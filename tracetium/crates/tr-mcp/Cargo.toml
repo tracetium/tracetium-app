@@ -15,6 +15,7 @@ workspace = true
 tr-ui = { path = "../tr-ui" }
 tr-edit = { path = "../tr-edit" }
 tr-conn = { path = "../tr-conn" }
+tr-pdn-tree = { path = "../tr-pdn-tree" }
 tr-check = { path = "../tr-check" }
 tr-render = { path = "../tr-render" }
 tr-model = { workspace = true }
