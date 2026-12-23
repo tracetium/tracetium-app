@@ -119,6 +119,8 @@ pub struct Scene3d {
     pub tris: Vec<Tri>,
     /// Placed component bodies drawn (extruded + STEP).
     pub bodies: usize,
+    /// Those of [`Scene3d::bodies`] mounted on the bottom side (QUEUE Q-249).
+    pub bottom_bodies: usize,
     /// Embedded STEP models meshed / not readable.
     pub models_ok: usize,
     pub models_failed: usize,
@@ -299,15 +301,17 @@ pub fn build_scene(board: &tr_model::Board, path: Option<&Path>) -> Scene3d {
             }
         }
     }
-    let (pls, _, _) = fm::body_placements(board, spec.thickness);
-    for pl in &pls {
+    let (pls, _, _) = fm::placed_bodies(board, spec.thickness);
+    for (side, pl) in &pls {
         if let Some(m) = meshes.get(&pl.model) {
-            let g = match pl.side {
-                tr_3d::assembly::Side::Bottom => BOTTOM_BODY,
-                _ => TOP_BODY,
+            // the body's own side: the painter path draws the far side's bodies before the board (Q-249)
+            let g = match side {
+                tr_model::Side::Bottom => BOTTOM_BODY,
+                tr_model::Side::Top => TOP_BODY,
             };
             s.push_mesh(m, &pl.transform(spec.thickness), g);
             s.bodies += 1;
+            s.bottom_bodies += usize::from(g == BOTTOM_BODY);
         }
     }
     s.finish();
@@ -594,6 +598,70 @@ mod tests {
 
     fn rect() -> egui::Rect {
         egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(200.0, 100.0))
+    }
+
+    /// QUEUE Q-249: a body on the bottom side was in the top bodies' draw group, so the painter path drew it over the
+    /// board seen from the top. Two boxes of different heights at the same place, one on each side: the painter draws
+    /// the far one before the board and the near one after it, from either side and tilted.
+    #[test]
+    fn bodies_are_painted_on_their_own_side_of_the_board() {
+        use tr_model::units::{mm, Point};
+        let square = |x0: f64, y0: f64, x1: f64, y1: f64| {
+            tr_model::Contour::from_points([
+                Point::mm(x0, y0),
+                Point::mm(x1, y0),
+                Point::mm(x1, y1),
+                Point::mm(x0, y1),
+            ])
+        };
+        let mut b = tr_model::BoardBuilder::new(2, mm(1.6));
+        b.outline(square(0.0, 0.0, 40.0, 20.0));
+        for (side, layer, h) in [
+            (tr_model::Side::Top, tr_model::Layer::Mechanical(13), 2.0),
+            (tr_model::Side::Bottom, tr_model::Layer::Mechanical(14), 5.0),
+        ] {
+            let outline = square(10.0, 5.0, 20.0, 15.0);
+            let at = outline.vertices[0].p;
+            let model = tr_model::BodyModel::Extruded;
+            let id = b.add_body(None, layer, side, model, at, [0.0; 3], 0);
+            let body = b.body_mut(id).unwrap();
+            (body.outline, body.standoff, body.overall) = (outline, 0, mm(h));
+        }
+        let s = build_scene(&b.build(), None);
+        assert_eq!((s.bodies, s.bottom_bodies), (2, 1));
+        let z = |g: u8| -> (f32, f32) {
+            let zs = s.tris.iter().filter(|t| t.group == g).flat_map(|t| t.p);
+            zs.fold((f32::MAX, f32::MIN), |(lo, hi), p| {
+                (lo.min(p[2]), hi.max(p[2]))
+            })
+        };
+        let th = z(BOARD).1;
+        assert!(z(TOP_BODY).0 >= th - 1e-3 && (z(TOP_BODY).1 - th - 2.0).abs() < 1e-3);
+        assert!(z(BOTTOM_BODY).1 <= 1e-3 && (z(BOTTOM_BODY).0 + 5.0).abs() < 1e-3);
+        // rank 0 is drawn first, the board has rank 2, rank 4 is drawn last
+        let mut cam = Camera::fit(&s, rect());
+        for (pitch, near) in [
+            (0.0, TOP_BODY),
+            (1.0, TOP_BODY),
+            (std::f32::consts::PI, BOTTOM_BODY),
+            (std::f32::consts::PI - 1.0, BOTTOM_BODY),
+        ] {
+            cam.pitch = pitch;
+            let one = |g: u8| {
+                let mut only = s.clone();
+                only.tris.retain(|t| t.group == g || t.group == BOARD);
+                let o = draw_order(&only, &cam, rect());
+                let board = o.iter().position(|d| d.0 == 2).unwrap();
+                let body = o.iter().position(|d| d.0 != 2).unwrap();
+                (board < body, o.iter().filter(|d| d.0 != 2).count() > 0)
+            };
+            assert_eq!(one(TOP_BODY), (near == TOP_BODY, true), "pitch {pitch}");
+            assert_eq!(
+                one(BOTTOM_BODY),
+                (near == BOTTOM_BODY, true),
+                "pitch {pitch}"
+            );
+        }
     }
 
     /// Side wall of a 12-segment cylinder (radius 1, height 2) with outward surface normals per vertex.
