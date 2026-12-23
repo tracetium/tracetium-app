@@ -62,6 +62,7 @@ mod import_symbol;
 mod inplace_labels;
 mod inspector;
 mod keymap;
+mod kicad_stackup;
 mod layer_sets;
 mod layout;
 mod location_links;

@@ -1,0 +1,269 @@
+//! The layer stack-up of a `.kicad_pcb` file: `(setup (stackup …))` → [`tr_model::Stackup`].
+//!
+//! Format source: the public file format documentation of the board file, real public files, and files loaded and
+//! saved again by the tool (version 7). One `(layer "NAME" (type …) (thickness …) …)` per layer, top to bottom:
+//! - copper layers carry their canonical name (`F.Cu`, `In1.Cu` …), so they are matched by name, never by position;
+//! - a dielectric made of several plies repeats its values in the SAME list, separated by the bare word
+//!   `addsublayer` – each ply becomes its own entry, as the tool's own job file lists them (`… (1/2)`, `… (2/2)`);
+//! - a thickness may carry the word `locked` after the number.
+//!
+//! The stack-up is optional in the file. Without one the default of [`Stackup::simple`] stays. Nothing is guessed
+//! silently: every value that is not in the file, or that cannot be used, gives a note for the user. A stack-up whose layers or
+//! dielectric thicknesses are unusable is not taken over in part, because a mix of real and invented distances
+//! would look like measured data.
+
+use crate::num::{decimal, mm_to_coord};
+use crate::sexpr::Node;
+use std::collections::BTreeSet;
+use tr_model::units::{um, Coord, UNITS_PER_MM};
+use tr_model::{CopperKind, DielectricKind, MaskCoat, StackEntry, Stackup};
+
+/// The word between the plies of one dielectric.
+const NEXT_PLY: &str = "addsublayer";
+/// Copper of a layer without a thickness: 35 µm, as in [`Stackup::simple`] (the tool saves the same value).
+const DEFAULT_COPPER_UM: f64 = 35.0;
+/// "Not in the file" of a single dielectric, as every reader stores it: no solid has εr 1 or no loss. What uses the
+/// values can tell them from real ones, which a made-up 4.5 would hide. The tool's job file shows the same pair.
+const UNSET_DK: f64 = 1.0;
+const UNSET_DF: f64 = 0.0;
+/// Limits of a believable value. A layer thicker than 100 mm is a damaged number, and the limit keeps every sum of
+/// thicknesses far from the end of the number range.
+const MAX_THICKNESS: Coord = 100 * UNITS_PER_MM;
+const MAX_DK: f64 = 1000.0;
+const MAX_DF: f64 = 10.0;
+
+/// Take the stack-up of the board list `root` over into `stack` (the default stack, which already has the copper
+/// names of the file). `copper` finds the copper index of a layer name, `total` is the file's general board
+/// thickness, if it has one. Returns the notes for the user: what is not in the file or could not be used.
+pub(crate) fn read_stackup(
+    root: &Node,
+    src: &str,
+    copper: impl Fn(&str) -> Option<u8>,
+    total: Option<Coord>,
+    stack: &mut Stackup,
+) -> Vec<String> {
+    let Some(list) = root
+        .child(src, "setup")
+        .and_then(|s| s.child(src, "stackup"))
+    else {
+        return vec![
+            "no layer stack-up in the file, default thicknesses and dielectric values used".into(),
+        ];
+    };
+    let mut r = StackReader {
+        src,
+        entries: Vec::new(),
+        masks: [None, None],
+        notes: BTreeSet::new(),
+    };
+    let count = stack
+        .entries
+        .iter()
+        .filter(|e| matches!(e, StackEntry::Copper { .. }))
+        .count();
+    if let Err(why) = r.layers(list, &copper, count) {
+        return vec![format!(
+            "layer stack-up of the file not used ({why}), default thicknesses and dielectric values used"
+        )];
+    }
+    r.compare_total(total);
+    stack.entries = r.entries;
+    stack.solder_mask = r.masks;
+    r.notes.into_iter().collect()
+}
+
+struct StackReader<'a> {
+    src: &'a str,
+    entries: Vec<StackEntry>,
+    masks: [Option<MaskCoat>; 2],
+    notes: BTreeSet<String>,
+}
+
+impl StackReader<'_> {
+    /// Read every layer; `Err` = the reason why the stack-up cannot be used at all.
+    fn layers(
+        &mut self,
+        list: &Node,
+        copper: &impl Fn(&str) -> Option<u8>,
+        count: usize,
+    ) -> Result<(), String> {
+        let src = self.src;
+        let mut seen = 0usize;
+        for l in list.children(src, "layer") {
+            let name = l.arg(src, 0).unwrap_or_default().into_owned();
+            let kind = l.prop(src, "type").unwrap_or_default().to_ascii_lowercase();
+            if let Some(index) = copper(&name) {
+                if usize::from(index) != seen {
+                    return Err(format!(
+                        "{name} stands where copper layer {} is expected",
+                        seen + 1
+                    ));
+                }
+                if seen > 0 && !matches!(self.entries.last(), Some(StackEntry::Dielectric { .. })) {
+                    return Err(format!("no dielectric above {name}"));
+                }
+                seen += 1;
+                self.copper(l, name, index);
+            } else if seen > 0 && seen < count {
+                self.dielectric(l, &name, &kind)?;
+            } else if kind.ends_with("solder mask") {
+                self.mask(l, &name, usize::from(seen > 0));
+            } else if l.child(src, "thickness").is_some() {
+                self.notes
+                    .insert(format!("stack-up layer {name} outside the copper not used"));
+            }
+        }
+        if seen != count {
+            return Err(format!("it lists {seen} of {count} copper layers"));
+        }
+        Ok(())
+    }
+
+    fn copper(&mut self, l: &Node, name: String, index: u8) {
+        let thickness = thickness(l.args(), self.src).unwrap_or_else(|| {
+            self.notes.insert(format!(
+                "no usable copper thickness of {name} in the stack-up, {DEFAULT_COPPER_UM} µm used"
+            ));
+            um(DEFAULT_COPPER_UM)
+        });
+        self.entries.push(StackEntry::Copper {
+            index,
+            name,
+            kind: CopperKind::Signal,
+            thickness,
+            plane_net: None,
+        });
+    }
+
+    /// The name of a dielectric, with a number behind it when an earlier one has the same: the manufacturing outputs
+    /// find a dielectric by its name.
+    fn unique(&self, name: &str) -> String {
+        let taken = |n: &str| {
+            self.entries.iter().any(|e| {
+                matches!(e, StackEntry::Dielectric { name, .. }
+                    if name.eq_ignore_ascii_case(n) || name.starts_with(&format!("{n} (")))
+            })
+        };
+        let mut out = name.to_string();
+        let mut k = 2;
+        while taken(&out) {
+            out = format!("{name} #{k}");
+            k += 1;
+        }
+        out
+    }
+
+    /// One dielectric layer: an entry per ply.
+    fn dielectric(&mut self, l: &Node, name: &str, kind: &str) -> Result<(), String> {
+        let src = self.src;
+        let kind = match kind {
+            "core" => DielectricKind::Core,
+            "prepreg" => DielectricKind::Prepreg,
+            _ => DielectricKind::Other,
+        };
+        let name = self.unique(name);
+        let plies: Vec<&[Node]> = l.args().split(|n| n.raw(src) == Some(NEXT_PLY)).collect();
+        for (i, ply) in plies.iter().enumerate() {
+            let name = match plies.len() {
+                1 => name.clone(),
+                n => format!("{name} ({}/{n})", i + 1),
+            };
+            let thickness =
+                thickness(ply, src).ok_or_else(|| format!("no usable thickness of {name}"))?;
+            let dk = self.value(ply, "epsilon_r", 1.0..=MAX_DK);
+            let df = self.value(ply, "loss_tangent", 0.0..=MAX_DF);
+            for (missing, what) in [
+                (dk.is_none(), "dielectric constant"),
+                (df.is_none(), "loss tangent"),
+            ] {
+                if missing {
+                    self.notes.insert(format!(
+                        "no usable {what} of {name} in the stack-up, it stays not set"
+                    ));
+                }
+            }
+            self.entries.push(StackEntry::Dielectric {
+                name,
+                kind,
+                thickness,
+                dk: dk.unwrap_or(UNSET_DK),
+                df: df.unwrap_or(UNSET_DF),
+                material: text(ply, src, "material"),
+            });
+        }
+        Ok(())
+    }
+
+    fn mask(&mut self, l: &Node, name: &str, side: usize) {
+        match thickness(l.args(), self.src) {
+            Some(thickness) => {
+                if let Some(m) = self.masks.get_mut(side) {
+                    *m = Some(MaskCoat {
+                        thickness,
+                        material: text(l.args(), self.src, "material"),
+                    });
+                }
+            }
+            // a mask without a thickness is normal; one that is written but unusable is not
+            None if l.child(self.src, "thickness").is_some() => {
+                self.notes.insert(format!(
+                    "no usable thickness of {name} in the stack-up, coating left out"
+                ));
+            }
+            None => {}
+        }
+    }
+
+    fn value(
+        &self,
+        items: &[Node],
+        name: &str,
+        range: std::ops::RangeInclusive<f64>,
+    ) -> Option<f64> {
+        decimal(&find(items, self.src, name)?.arg(self.src, 0)?).filter(|v| range.contains(v))
+    }
+
+    /// The file states the board thickness twice (stack-up and general settings); the stack-up counts. The masks are
+    /// part of the general value (MEASURED: real files add up exactly with them). A difference above 10 %, the usual
+    /// tolerance of a finished board, is worth a note.
+    fn compare_total(&mut self, total: Option<Coord>) {
+        let Some(total) = total.filter(|t| *t > 0) else {
+            return;
+        };
+        let sum: i128 =
+            self.entries
+                .iter()
+                .map(|e| match e {
+                    StackEntry::Copper { thickness, .. }
+                    | StackEntry::Dielectric { thickness, .. } => *thickness,
+                })
+                .chain(self.masks.iter().flatten().map(|m| m.thickness))
+                .map(i128::from)
+                .sum();
+        if (sum - i128::from(total)).abs() * 10 > i128::from(total) {
+            let mm = |v: i128| v as f64 / UNITS_PER_MM as f64;
+            self.notes.insert(format!(
+                "the stack-up adds up to {:.3} mm but the board thickness is set to {:.3} mm, stack-up used",
+                mm(sum),
+                mm(i128::from(total))
+            ));
+        }
+    }
+}
+
+fn find<'a>(items: &'a [Node], src: &str, name: &str) -> Option<&'a Node> {
+    items.iter().find(|n| n.is(src, name))
+}
+
+/// A thickness that can be used: a number above zero and within the limit.
+fn thickness(items: &[Node], src: &str) -> Option<Coord> {
+    mm_to_coord(&find(items, src, "thickness")?.arg(src, 0)?)
+        .filter(|t| (1..=MAX_THICKNESS).contains(t))
+}
+
+fn text(items: &[Node], src: &str, name: &str) -> String {
+    find(items, src, name)
+        .and_then(|n| n.arg(src, 0))
+        .unwrap_or_default()
+        .into_owned()
+}

@@ -1232,6 +1232,10 @@ pub(super) fn kicad_pcb(arg: &str) -> Option<Vec<(String, Step)>> {
         ),
         k("demo.kicad_pcb tab open", Step::WaitTab(pcb.clone())),
         k(
+            "Messages: the file has no layer stack-up, default values are used",
+            Step::WaitContains(c("no layer stack-up in the file")),
+        ),
+        k(
             "layer bar: the file's own layer names",
             Step::WaitLabel(c("Edge.Cuts"), 1),
         ),
