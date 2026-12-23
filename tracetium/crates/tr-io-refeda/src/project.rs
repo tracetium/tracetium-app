@@ -665,6 +665,27 @@ pub fn retarget_prjpcb(bytes: &[u8], old_stem: &str, new_stem: &str) -> Result<V
         .collect()
 }
 
+/// The sheet a project file on disk ends with: the `DocumentPath` of its last section when that is a `[DocumentN]`
+/// one naming a schematic – the sheet the reference tool leaves out (see [`closing_section`]). `None` for every other
+/// file and for one that cannot be read.
+pub fn last_sheet_file(prj: &std::path::Path) -> Option<String> {
+    let bytes = std::fs::read(prj).ok()?;
+    let text = String::from_utf8(bytes)
+        .unwrap_or_else(|e| e.as_bytes().iter().map(|&b| b as char).collect());
+    let mut last = None;
+    let mut in_doc = false;
+    for raw in text.lines() {
+        let line = raw.trim().trim_start_matches('\u{feff}');
+        if line.starts_with('[') {
+            in_doc = numbered(line.trim_matches(|c| c == '[' || c == ']'), "Document");
+            last = None;
+        } else if let Some(p) = line.strip_prefix("DocumentPath=").filter(|_| in_doc) {
+            last = Some(p.to_string());
+        }
+    }
+    last.filter(|p| kind_of(p) == DocKind::Schematic)
+}
+
 /// [`end_after_documents`] for the bytes of a project file in either encoding (what is appended is ASCII).
 pub fn end_after_documents_bytes(mut bytes: Vec<u8>) -> Vec<u8> {
     if let Some(add) = closing_section(&String::from_utf8_lossy(&bytes)) {

@@ -4258,6 +4258,13 @@ $uq147 = Read-Json (Join-Path $Out "ui_script_q147.json")
 $q147Ok = ($uq147.ok -eq $true) -and ($uq147.steps_done -eq $uq147.steps_total)
 Write-Host "Q-147 q147 $q147Ok $($uq147.steps_done) / $($uq147.steps_total)"
 $sheetsOk = $sheetsOk -and $q147Ok; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $q147Ok'
+# QUEUE Q-442: prjend - Repair Project File appended one empty section to Old.PrjPcb (it ended with its sheet)
+$uq442 = Read-Json (Join-Path $Out "ui_script_prjend.json")
+$q442Prj = Join-Path (Join-Path $Out "sample_prjend") "Old.PrjPcb"
+$q442Saved = (Test-Path $q442Prj) -and ([System.IO.File]::ReadAllText($q442Prj).Replace("`r`n", "`n").EndsWith("[Document2]`nDocumentPath=Top.SchDoc`n[Configuration1]`nName=`n"))
+$q442Ok = ($uq442.ok -eq $true) -and ($uq442.steps_done -eq $uq442.steps_total) -and $q442Saved
+Write-Host "Q-442 prjend $q442Ok $($uq442.steps_done) / $($uq442.steps_total) saved $q442Saved"
+$sheetsOk = $sheetsOk -and $q442Ok; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $q442Ok'
 # QUEUE Q-163 (D-080): wslink - a project linked to a Workspace warns on open and before the first save (Cancel saves
 # nothing, Save Anyway saves); checked here: the sheet on disk differs from the fresh sample (it was saved) and the
 # project file is unchanged (nothing rewrote the mark)

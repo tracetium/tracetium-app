@@ -3124,6 +3124,13 @@ q147_ok = uq147.get("ok") is True and uq147.get("steps_done") == uq147.get("step
 print("Q-147 q147", q147_ok, uq147.get("steps_done"), "/", uq147.get("steps_total"), file=sys.stderr)
 sheets_ok = sheets_ok and q147_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and q147_ok")
+# QUEUE Q-442: prjend – Repair Project File appended one empty section to Old.PrjPcb (it ended with its sheet)
+uq442 = json.load(open(os.path.join(sys.argv[6], "ui_script_prjend.json")))
+_q442_saved = open(os.path.join(sys.argv[6], "sample_prjend", "Old.PrjPcb"), "rb").read().replace(b"\r\n", b"\n").endswith(b"[Document2]\nDocumentPath=Top.SchDoc\n[Configuration1]\nName=\n")
+q442_ok = uq442.get("ok") is True and uq442.get("steps_done") == uq442.get("steps_total") and _q442_saved
+print("Q-442 prjend", q442_ok, uq442.get("steps_done"), "/", uq442.get("steps_total"), "saved", _q442_saved, file=sys.stderr)
+sheets_ok = sheets_ok and q442_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and q442_ok")
 # QUEUE Q-163 (D-080): wslink – a project linked to a Workspace warns on open and before the first save (Cancel saves
 # nothing, Save Anyway saves); checked here: the sheet on disk differs from the fresh sample (it was saved) and the
 # project file is unchanged (nothing rewrote the mark)

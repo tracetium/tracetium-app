@@ -72,6 +72,7 @@ mod placing_ui;
 pub mod polyops;
 pub mod pour_edit;
 pub mod pour_manager;
+pub mod prjend;
 pub mod project;
 pub mod projopts;
 pub mod propfield;
@@ -471,6 +472,8 @@ enum Action {
     Message(String),
     /// Messages panel: go to the place of this line (double-click / Enter / Cross Probe).
     MessageJump(usize),
+    /// Messages panel › Repair Project File (Q-442).
+    RepairProjectFile,
     /// A click in the Differences panel (Q-050).
     Differences(differences::PanelAct),
     /// Messages panel › Run again: repeat the design rule check of this board (worker thread).
@@ -1767,6 +1770,8 @@ pub struct TracetiumApp {
     pub annotate_confirm: Option<annotate::AnnotateConfirm>,
     /// D-080 (Q-163): the warning window of a project linked to a Workspace (on open; before the first save).
     pub ws_ask: Option<wslink::WsAsk>,
+    /// Q-442: the open project file ends with a sheet – Repair Project File in the Messages panel.
+    pub(crate) prj_end: Option<prjend::Offer>,
     /// Tools › Annotation › Number Schematic Sheets…: the open Sheet Numbering For Project window (Q-073).
     pub sheet_numbering: Option<sheetnum::SheetNumDialog>,
     /// The open Project › Project Options window (QUEUE Q-054 phase 7).
@@ -1962,6 +1967,7 @@ impl TracetiumApp {
             annotate_settings: Default::default(),
             annotate_confirm: None,
             ws_ask: None,
+            prj_end: None,
             sheet_numbering: None,
             project_options: None,
             annotate_eco: None,
@@ -2200,6 +2206,7 @@ impl TracetiumApp {
             self.messages.push(format!("[Warning] {}", wslink::WARNING));
             self.ws_ask = Some(wslink::WsAsk::Open);
         }
+        self.prj_end_opened();
         self.autosave_project_opened();
         recent::push(&mut self.recent, file);
         if let Err(e) = recent::save(self.config_dir.as_deref(), &self.recent) {
@@ -5956,10 +5963,12 @@ impl TracetiumApp {
             now,
             &mut self.messages,
         );
+        self.prj_end_refresh(now);
         let mut viewer = Viewer {
             capture_canvas: self.capture_canvas,
             messages: &self.messages,
             message_targets: &self.message_targets,
+            prj_end: self.prj_end.as_ref(),
             project: self.project.as_mut(),
             actions: &mut actions,
             paint: &mut self.last_paint,
@@ -6135,6 +6144,7 @@ impl TracetiumApp {
                 Action::MessageJump(line) => {
                     self.message_jump(line);
                 }
+                Action::RepairProjectFile => self.repair_project_file(),
                 Action::DrcRunAgain(doc) => {
                     self.drc_start(&doc);
                 }
@@ -10142,6 +10152,7 @@ struct Viewer<'a> {
     capture_canvas: bool,
     messages: &'a [String],
     message_targets: &'a messages::Targets,
+    prj_end: Option<&'a prjend::Offer>,
     project: Option<&'a mut OpenProject>,
     actions: &'a mut Vec<Action>,
     paint: &'a mut std::collections::HashMap<String, tr_render::PaintStats>,
@@ -10620,6 +10631,9 @@ impl TabViewer for Viewer<'_> {
                     {
                         self.actions.push(Action::DrcRunAgain(d));
                     }
+                }
+                if self.prj_end.is_some_and(|o| prjend::strip(ui, o)) {
+                    self.actions.push(Action::RepairProjectFile);
                 }
                 // Workspace v2 Messages panel: tabs, severity chips, filter, columns (messages.rs)
                 if let Some(messages::PanelAction::Jump(line)) =
