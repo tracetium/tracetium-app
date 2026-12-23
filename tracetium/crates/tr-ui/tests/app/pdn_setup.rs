@@ -87,7 +87,9 @@ fn a_setup_is_saved_beside_the_project_and_the_board_keeps_its_bytes() {
     assert_eq!(after, before);
 
     let mut again = open(&prj);
-    assert_eq!(setup(&mut again), Some(made));
+    // the file has its own order of nets and devices
+    let read = setup(&mut again).unwrap();
+    assert_eq!(read.to_text(), made.to_text());
     // reading marks nothing, and a save without a change writes the same bytes (D-162)
     assert!(again.unsaved_power_setups().is_empty());
     assert!(again.save_power_setup(DOC));

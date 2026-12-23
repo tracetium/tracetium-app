@@ -97,7 +97,12 @@ impl View {
             .collect();
         let rest = |unfed: bool| {
             let ids = doc.devices.iter().map(|d| d.id);
-            ids.filter(|id| !shown.contains(id) && tree.unfed.contains(id) == unfed)
+            // not in the order of the document: a saved file has another one
+            let mut ids: Vec<OurId> = ids
+                .filter(|id| !shown.contains(id) && tree.unfed.contains(id) == unfed)
+                .collect();
+            ids.sort_by(|a, b| tr_conn::natural(designator(&doc, *a), designator(&doc, *b)));
+            ids.into_iter()
                 .map(|id| Line::Device { id, depth: 0 })
                 .collect::<Vec<_>>()
         };
@@ -135,11 +140,15 @@ impl View {
     }
 }
 
+fn designator(doc: &PowerNetwork, id: OurId) -> &str {
+    let d = doc.devices.iter().find(|d| d.id == id);
+    d.map_or("?", |d| d.component.designator.as_str())
+}
+
+/// Lines of the tree, which has its own fixed order.
 fn branch(b: &Branch, depth: usize, out: &mut Vec<Line>) {
-    out.push(Line::Device {
-        id: b.device,
-        depth,
-    });
+    let id = b.device;
+    out.push(Line::Device { id, depth });
     let Some(net) = b.feeds.filter(|_| !b.again) else {
         return;
     };
@@ -191,7 +200,10 @@ fn net_rows(doc: &PowerNetwork, basis: &Basis, volts: &Voltages) -> Vec<NetRow> 
             sure: p.confidence > Confidence::Weak && said,
         });
     }
-    for n in doc.nets.iter().filter(|n| n.role != NetRole::NotPower) {
+    let mut chosen: Vec<_> = doc.nets.iter().collect();
+    chosen.retain(|n| n.role != NetRole::NotPower);
+    chosen.sort_by(|a, b| tr_conn::natural(&a.net, &b.net));
+    for n in chosen {
         let i = match rows.iter().position(|r| r.net == n.net) {
             Some(i) => i,
             None => {
@@ -257,8 +269,7 @@ fn blockers(
         say(step, f.describe(doc));
     }
     for id in &volts.conflicts {
-        let name = doc.devices.iter().find(|d| d.id == *id);
-        let name = name.map_or("?", |d| d.component.designator.as_str());
+        let name = designator(doc, *id);
         say(
             Step::Devices,
             format!("{name}: its voltage does not fit the other sources"),
