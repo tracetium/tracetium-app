@@ -1,0 +1,415 @@
+//! Changes of the document and what follows from them: voltages, currents of the rails, texts of the findings.
+use tr_conn::Netlist;
+use tr_model::our_id::{OurId, SeededIds};
+use tr_pdn_tree::check::check;
+use tr_pdn_tree::edit::{self, component_ref, Part};
+use tr_pdn_tree::problem;
+use tr_pdn_tree::rail::{draws, voltages, Draw};
+use tr_pdn_tree::settings::{
+    ComponentRef, Copper, Detail, DeviceKind, LoadCurrent, NetRole, PowerDevice, PowerNetwork,
+    RegulatorInput,
+};
+use tr_pdn_tree::tree;
+
+use crate::sample::{three_levels, Sample};
+
+struct Setup {
+    s: Sample,
+    ids: SeededIds,
+    doc: PowerNetwork,
+}
+
+impl Setup {
+    fn new() -> Setup {
+        let mut ids = SeededIds::new(3);
+        let doc = PowerNetwork::new(&mut ids);
+        Setup {
+            s: three_levels(str::to_string),
+            ids,
+            doc,
+        }
+    }
+
+    fn netlist(&self) -> &Netlist {
+        &self.s.netlist
+    }
+
+    fn take(&mut self, net: &str, role: NetRole) -> OurId {
+        edit::take_net(&mut self.doc, &self.s.netlist, net, role, &mut self.ids).unwrap()
+    }
+
+    fn part(&self, designator: &str) -> ComponentRef {
+        let c = self.netlist().components.iter();
+        component_ref(c.clone().find(|c| c.designator == designator).unwrap())
+    }
+
+    fn add(&mut self, designator: &str, net: &str, part: Part) -> Result<OurId, String> {
+        let c = self.part(designator);
+        let net = self.id(net);
+        edit::add_part(&mut self.doc, &self.s.netlist, &c, net, part, &mut self.ids)
+    }
+
+    fn id(&self, net: &str) -> OurId {
+        self.doc.nets.iter().find(|n| n.net == net).unwrap().id
+    }
+
+    fn device(&mut self, id: OurId) -> &mut PowerDevice {
+        self.doc.devices.iter_mut().find(|d| d.id == id).unwrap()
+    }
+
+    /// (designator, net of the first terminal) of the devices, in document order.
+    fn devices(&self) -> Vec<(String, String)> {
+        let row = |d: &PowerDevice| {
+            let net = d.kind.terminals()[0].1.net;
+            let net = self.doc.net(net).unwrap().net.clone();
+            (d.component.designator.clone(), net)
+        };
+        self.doc.devices.iter().map(row).collect()
+    }
+
+    fn load_current(&mut self, designator: &str, ua: i64) {
+        for d in &mut self.doc.devices {
+            if let (true, DeviceKind::Load { current, .. }) =
+                (d.component.designator == designator, &mut d.kind)
+            {
+                *current = LoadCurrent::Total(Some(ua));
+            }
+        }
+    }
+
+    fn draw(&self, net: &str) -> Draw {
+        let volts = voltages(&self.doc);
+        draws(&self.doc, &tree::build(&self.doc), &volts)[&self.id(net)].clone()
+    }
+
+    /// J1 12 V – F1 – U1 5 V out of `MAIN` – U2 3.3 V – U3 on `CORE`.
+    fn complete() -> (Setup, OurId, OurId) {
+        let mut t = Setup::new();
+        t.take("RET", NetRole::Ground);
+        for net in ["VIN_RAW", "MAIN", "CORE"] {
+            t.take(net, NetRole::Supply);
+        }
+        let j1 = t.add("J1", "VIN_RAW", Part::Source).unwrap();
+        if let DeviceKind::Source { v_uv, .. } = &mut t.device(j1).kind {
+            *v_uv = Some(12_000_000);
+        }
+        t.device(j1).max_current_ua = Some(2_000_000);
+        t.add("F1", "VIN_RAW", Part::Resistor).unwrap();
+        let u1 = t
+            .doc
+            .devices
+            .iter()
+            .find(|d| d.component.designator == "U1");
+        assert!(
+            u1.is_none(),
+            "U1 has no power pin on a net of the document yet"
+        );
+        // the fuse brought VIN in
+        edit::add_loads(&mut t.doc, &t.s.netlist, &mut t.ids);
+        let u1 = t
+            .doc
+            .devices
+            .iter()
+            .find(|d| d.component.designator == "U1");
+        let u1 = u1.unwrap().id;
+        edit::change_part(&mut t.doc, &t.s.netlist, u1, Part::Regulator, &mut t.ids).unwrap();
+        let u2 = t
+            .doc
+            .devices
+            .iter()
+            .find(|d| d.component.designator == "U2");
+        let u2 = u2.unwrap().id;
+        edit::change_part(&mut t.doc, &t.s.netlist, u2, Part::Regulator, &mut t.ids).unwrap();
+        for (id, v, i) in [
+            (
+                u1,
+                5_000_000,
+                RegulatorInput::Efficiency { ppm: Some(800_000) },
+            ),
+            (u2, 3_300_000, RegulatorInput::Bias { na: Some(1_500) }),
+        ] {
+            if let DeviceKind::Regulator {
+                v_out_uv, input, ..
+            } = &mut t.device(id).kind
+            {
+                (*v_out_uv, *input) = (Some(v), i);
+            }
+        }
+        t.load_current("U3", 1_000_000);
+        (t, u1, u2)
+    }
+}
+
+#[test]
+fn a_ticked_net_brings_its_power_pins_as_loads_without_a_current() {
+    let mut t = Setup::new();
+    t.take("CORE", NetRole::Supply);
+    // nothing to return to yet
+    assert_eq!(t.devices(), []);
+    t.take("RET", NetRole::Ground);
+    let on = |a: &str, b: &str| (a.to_string(), b.to_string());
+    assert_eq!(t.devices(), [on("U2", "CORE"), on("U3", "CORE")]);
+    for d in &t.doc.devices {
+        assert_eq!(d.kind.missing_values(), ["current_ua"], "never 0");
+    }
+    // ticking again adds nothing
+    t.take("CORE", NetRole::Supply);
+    assert_eq!(t.doc.devices.len(), 2);
+    t.doc.validate().unwrap();
+    let e = edit::take_net(
+        &mut t.doc,
+        &t.s.netlist,
+        "NOPE",
+        NetRole::Supply,
+        &mut t.ids,
+    );
+    assert_eq!(e.unwrap_err(), "The design has no net NOPE");
+}
+
+#[test]
+fn a_net_taken_out_takes_its_devices_along_and_can_be_refused() {
+    let mut t = Setup::new();
+    t.take("RET", NetRole::Ground);
+    t.take("CORE", NetRole::Supply);
+    edit::drop_net(&mut t.doc, "CORE", true);
+    assert_eq!(t.devices(), []);
+    assert_eq!(t.doc.net(t.id("CORE")).unwrap().role, NetRole::NotPower);
+    edit::drop_net(&mut t.doc, "RET", false);
+    assert_eq!(t.doc.nets.len(), 1);
+}
+
+#[test]
+fn a_regulator_takes_the_place_of_both_loads_and_finds_its_input() {
+    let (t, u1, u2) = Setup::complete();
+    let on = |a: &str, b: &str| (a.to_string(), b.to_string());
+    let mut devices = t.devices();
+    devices.sort();
+    // U2 had a load on MAIN and one on CORE
+    assert_eq!(
+        devices,
+        [
+            on("F1", "VIN_RAW"),
+            on("J1", "VIN_RAW"),
+            on("U1", "VIN"),
+            on("U2", "MAIN"),
+            on("U3", "CORE")
+        ]
+    );
+    let findings = check(&t.doc, t.netlist());
+    let texts: Vec<String> = findings.iter().map(|f| f.describe(&t.doc)).collect();
+    assert_eq!(texts, ["F1: Resistance missing"]);
+    assert_ne!(u1, u2);
+}
+
+#[test]
+fn a_change_that_is_not_possible_says_why_and_changes_nothing() {
+    let mut t = Setup::new();
+    t.take("CORE", NetRole::Supply);
+    let before = t.doc.clone();
+    for (part, why) in [
+        (Part::Source, "Choose the return net first"),
+        (
+            Part::Regulator,
+            "U3 is on one supply net only: tick its input and its output net",
+        ),
+        (Part::Resistor, "U3 does not lead to another power net"),
+    ] {
+        assert_eq!(t.add("U3", "CORE", part).unwrap_err(), why);
+        assert_eq!(t.doc, before);
+    }
+}
+
+#[test]
+fn a_series_part_brings_the_net_behind_it_and_can_be_turned_round() {
+    let mut t = Setup::new();
+    t.take("RET", NetRole::Ground);
+    t.take("CORE", NetRole::Supply);
+    let fb1 = t.add("FB1", "CORE", Part::Series).unwrap();
+    assert_eq!(t.doc.net(t.id("CORE_A")).unwrap().role, NetRole::Supply);
+    assert_eq!(t.device(fb1).kind.missing_values(), ["r_uohm", "v_drop_uv"]);
+    let before = t.device(fb1).kind.clone();
+    assert!(edit::swap_sides(&mut t.doc, fb1));
+    let DeviceKind::Series { a, .. } = &t.device(fb1).kind.clone() else {
+        panic!("a series part")
+    };
+    assert_eq!(a.net, t.id("CORE_A"));
+    edit::swap_sides(&mut t.doc, fb1);
+    assert_eq!(t.device(fb1).kind, before);
+    // a resistor is the same part without a fixed drop
+    edit::change_part(&mut t.doc, &t.s.netlist, fb1, Part::Resistor, &mut t.ids).unwrap();
+    assert_eq!(Part::of(&t.device(fb1).kind), Part::Resistor);
+    assert_eq!(t.device(fb1).kind.missing_values(), ["r_uohm"]);
+}
+
+#[test]
+fn an_ignored_component_is_not_asked_for_again() {
+    let mut t = Setup::new();
+    t.take("RET", NetRole::Ground);
+    t.take("CORE", NetRole::Supply);
+    let u3 = t.part("U3");
+    edit::ignore(&mut t.doc, &u3);
+    assert_eq!(edit::add_loads(&mut t.doc, &t.s.netlist, &mut t.ids), 0);
+    let listed = |t: &Setup| {
+        let all = edit::candidates(&t.doc, t.netlist());
+        all.iter().any(|c| c.component == u3)
+            || check(&t.doc, t.netlist())
+                .iter()
+                .any(|f| f.describe(&t.doc).starts_with("U3"))
+    };
+    assert!(!listed(&t));
+    t.doc.validate().unwrap();
+    edit::unignore(&mut t.doc, &u3);
+    assert!(listed(&t));
+}
+
+#[test]
+fn voltages_are_counted_from_the_return() {
+    let (mut t, u1, _) = Setup::complete();
+    let at = |t: &Setup, net: &str| voltages(&t.doc).nets.get(&t.id(net)).copied();
+    for (net, uv) in [
+        ("RET", 0),
+        ("VIN_RAW", 12_000_000),
+        ("VIN", 12_000_000),
+        ("MAIN", 5_000_000),
+        ("CORE", 3_300_000),
+    ] {
+        assert_eq!(at(&t, net), Some(uv), "{net}");
+    }
+    // a diode drop in the fuse's place
+    for d in &mut t.doc.devices {
+        if let DeviceKind::Series { v_drop_uv, .. } = &mut d.kind {
+            *v_drop_uv = Some(300_000);
+        }
+    }
+    assert_eq!(at(&t, "VIN"), Some(11_700_000));
+    // the return moved to the output of the regulator: the same source now makes negative rails
+    t.doc.nets.iter_mut().for_each(|n| {
+        n.role = match n.net.as_str() {
+            "MAIN" => NetRole::Ground,
+            _ => NetRole::Supply,
+        }
+    });
+    assert_eq!(at(&t, "MAIN"), Some(0));
+    assert_eq!(at(&t, "RET"), Some(-5_000_000));
+    assert_eq!(at(&t, "CORE"), Some(-1_700_000));
+    // without a return nothing has a voltage
+    edit::drop_net(&mut t.doc, "MAIN", false);
+    assert_eq!(voltages(&t.doc).nets.len(), 0);
+    let _ = u1;
+}
+
+#[test]
+fn a_negative_supply_is_below_the_return_and_a_contradiction_is_named() {
+    let mut t = Setup::new();
+    t.take("RET", NetRole::Ground);
+    t.take("VIN_RAW", NetRole::Supply);
+    let j1 = t.add("J1", "VIN_RAW", Part::Source).unwrap();
+    let set = |t: &mut Setup, id, v| {
+        if let DeviceKind::Source { v_uv, .. } = &mut t.device(id).kind {
+            *v_uv = Some(v);
+        }
+    };
+    set(&mut t, j1, -5_000_000);
+    let v = voltages(&t.doc);
+    assert_eq!(v.nets[&t.id("VIN_RAW")], -5_000_000);
+    assert_eq!(v.conflicts, []);
+    // a second source on the same net with another voltage
+    let twin = t.doc.devices[0].clone();
+    let second = t.doc.add_device(twin.component, twin.kind, &mut t.ids);
+    set(&mut t, second, 3_000_000);
+    assert_eq!(voltages(&t.doc).conflicts, [second]);
+}
+
+#[test]
+fn the_current_of_a_rail_adds_up_through_series_parts_and_regulators() {
+    let (mut t, ..) = Setup::complete();
+    let (core, main) = (t.draw("CORE"), t.draw("MAIN"));
+    assert_eq!((core.ua, core.unknown.len()), (1_000_000, 0));
+    // linear: output current + 1.5 µA of its own, rounded up
+    assert_eq!(main.ua, 1_000_002);
+    // switching: 5 V · 1.000002 A / (80 % · 12 V) = 0.520834 A
+    let raw = t.draw("VIN_RAW");
+    assert_eq!(raw.ua, 520_834);
+    assert_eq!(t.draw("VIN").ua, raw.ua);
+    assert_eq!(raw.available_ua, Some(2_000_000));
+    assert_eq!(main.available_ua, None);
+    assert!(!raw.shared && !main.shared);
+
+    // an open current is named on every rail above it
+    for d in &mut t.doc.devices {
+        if let DeviceKind::Load { current, .. } = &mut d.kind {
+            *current = LoadCurrent::Total(None);
+        }
+    }
+    let raw = t.draw("VIN_RAW");
+    let u3 = t
+        .doc
+        .devices
+        .iter()
+        .find(|d| d.component.designator == "U3");
+    assert_eq!(raw.unknown, [u3.unwrap().id]);
+}
+
+#[test]
+fn parts_in_parallel_do_not_count_a_load_twice() {
+    let (mut t, ..) = Setup::complete();
+    let f1 = t
+        .doc
+        .devices
+        .iter()
+        .find(|d| d.component.designator == "F1");
+    let twin = f1.unwrap().clone();
+    let mut second = twin.component;
+    second.designator = "F2".into();
+    t.doc.add_device(second, twin.kind, &mut t.ids);
+    let raw = t.draw("VIN_RAW");
+    assert_eq!((raw.ua, raw.shared), (520_834, false));
+}
+
+#[test]
+fn a_resistor_to_the_return_is_a_load() {
+    let (mut t, ..) = Setup::complete();
+    let fuse = t
+        .doc
+        .devices
+        .iter()
+        .position(|d| d.component.designator == "F1");
+    let ret = t.id("RET");
+    let mut bleed = t.doc.devices[fuse.unwrap()].kind.clone();
+    if let DeviceKind::Series { r_uohm, b, .. } = &mut bleed {
+        b.net = ret;
+        *r_uohm = Some(24_000_000);
+    }
+    let part = ComponentRef {
+        designator: "R9".into(),
+        source_key: None,
+    };
+    let r9 = t.doc.add_device(part, bleed, &mut t.ids);
+    // 12 V / 24 Ω
+    assert_eq!(t.draw("VIN_RAW").ua, 520_834 + 500_000);
+    if let DeviceKind::Series { r_uohm, .. } = &mut t.device(r9).kind {
+        *r_uohm = None;
+    }
+    assert_eq!(t.draw("VIN_RAW").unknown, [r9]);
+}
+
+#[test]
+fn the_physical_data_reach_the_problem_and_an_assumption_is_named() {
+    let given = Copper {
+        temperature_mc: Some(85_000),
+        plating_nm: Some(20_000),
+    };
+    assert_eq!(problem::material(&given).temp_c, 85.0);
+    assert_eq!(problem::plating(&given), Some(20e-6));
+    assert_eq!(problem::copper_assumptions(&given), []);
+    let open = Copper::default();
+    assert_eq!(problem::material(&open).temp_c, 20.0);
+    assert_eq!(problem::plating(&open), None);
+    assert!(problem::copper_assumptions(&open)[0]
+        .detail
+        .contains("20 °C"));
+    let edge = |d| problem::mesh(d).max_edge_m;
+    assert!(
+        edge(Detail::Coarse) > edge(Detail::Normal) && edge(Detail::Normal) > edge(Detail::Fine)
+    );
+}

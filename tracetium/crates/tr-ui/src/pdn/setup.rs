@@ -1,0 +1,529 @@
+//! The power analysis setups of the open project: one document per board ([`PowerNetwork`]), its undo steps, its
+//! `.TrPdn` file beside the project. The panel and the MCP tools change it through the same functions
+//! ([`TracetiumApp::power_setup`], [`TracetiumApp::edit_power_setup`], [`TracetiumApp::set_power_setup`]), so there is
+//! one place and one undo list. The undo steps are the setup's own: a board edit is not undone with them.
+//!
+//! Nothing here writes a design file, and opening a setup writes nothing at all.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use tr_conn::Netlist;
+use tr_model::our_id::{IdSource, OsIds};
+use tr_pdn_tree::propose::{self, Proposals};
+use tr_pdn_tree::settings::PowerNetwork;
+use tr_pdn_tree::settings_file::EXTENSION;
+
+use tr_model::sch::DocKind;
+
+use crate::project::OpenProject;
+use crate::TracetiumApp;
+
+/// What is known about the design a setup belongs to: the same for the panel and the tools.
+#[derive(Debug, Default)]
+pub struct Basis {
+    /// The compiled schematics, or the board's own nets and components when the project has no sheet.
+    pub netlist: Netlist,
+    pub proposals: Proposals,
+    /// Sheets that could not be read: their nets and components are missing here.
+    pub errors: Vec<String>,
+    /// Names of the board's nets.
+    pub board_nets: std::collections::BTreeSet<String>,
+    /// Revisions of the documents it was made from.
+    stamp: Vec<(String, u64)>,
+}
+
+/// One setup.
+pub struct Setup {
+    pub net: PowerNetwork,
+    /// The file it was read from or saved to; `None`: never saved.
+    pub path: Option<PathBuf>,
+    /// Steps: (what, document before, revision before).
+    undo: Vec<(String, PowerNetwork, u64)>,
+    redo: Vec<(String, PowerNetwork, u64)>,
+    rev: u64,
+    next_rev: u64,
+    saved_rev: u64,
+}
+
+impl Setup {
+    fn new(net: PowerNetwork, path: Option<PathBuf>) -> Setup {
+        Setup {
+            net,
+            path,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            rev: 0,
+            next_rev: 1,
+            saved_rev: 0,
+        }
+    }
+
+    pub fn is_dirty(&self) -> bool {
+        self.rev != self.saved_rev
+    }
+
+    /// Text of the step Undo takes back.
+    pub fn undo_label(&self) -> Option<&str> {
+        self.undo.last().map(|s| s.0.as_str())
+    }
+
+    pub fn redo_label(&self) -> Option<&str> {
+        self.redo.last().map(|s| s.0.as_str())
+    }
+
+    /// Takes over a changed document as one step; an equal one is no step.
+    fn put(&mut self, what: &str, new: PowerNetwork) -> bool {
+        if new == self.net {
+            return false;
+        }
+        let before = std::mem::replace(&mut self.net, new);
+        self.undo.push((what.to_string(), before, self.rev));
+        self.redo.clear();
+        self.rev = self.next_rev;
+        self.next_rev += 1;
+        true
+    }
+
+    fn step(&mut self, back: bool) -> bool {
+        let (from, to) = match back {
+            true => (&mut self.undo, &mut self.redo),
+            false => (&mut self.redo, &mut self.undo),
+        };
+        let Some((what, net, rev)) = from.pop() else {
+            return false;
+        };
+        let now = std::mem::replace(&mut self.net, net);
+        to.push((what, now, self.rev));
+        self.rev = rev;
+        true
+    }
+}
+
+/// The setups of the open project.
+#[derive(Default)]
+pub struct Setups {
+    /// The project they belong to: with another one open they are gone.
+    project: Option<PathBuf>,
+    /// By board document. `Err`: the file of the board cannot be read; it is never written over.
+    by_board: BTreeMap<String, Result<Setup, String>>,
+    /// Boards whose file was looked for.
+    looked: std::collections::BTreeSet<String>,
+    basis: BTreeMap<String, Arc<Basis>>,
+}
+
+impl Setups {
+    /// The setup of a board, when there is one.
+    pub fn get(&self, board: &str) -> Option<&Setup> {
+        self.by_board.get(board)?.as_ref().ok()
+    }
+
+    /// Why the board's setup file cannot be used.
+    pub fn broken(&self, board: &str) -> Option<&str> {
+        self.by_board.get(board)?.as_ref().err().map(String::as_str)
+    }
+
+    /// The boards whose setup has unsaved changes.
+    pub fn dirty(&self) -> Vec<String> {
+        self.by_board
+            .iter()
+            .filter(|(_, s)| s.as_ref().is_ok_and(Setup::is_dirty))
+            .map(|(b, _)| b.clone())
+            .collect()
+    }
+
+    /// Forgets a setup and its unsaved changes.
+    pub(crate) fn forget(&mut self, board: &str) {
+        self.by_board.remove(board);
+        self.looked.remove(board);
+    }
+}
+
+/// True for a path with the extension of a setup file.
+pub fn is_setup_path(p: &str) -> bool {
+    Path::new(p.trim())
+        .extension()
+        .is_some_and(|e| e.to_string_lossy().eq_ignore_ascii_case(EXTENSION))
+}
+
+/// The setup files in a folder, in name order.
+pub fn setup_files(dir: &Path) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| is_setup_path(&p.to_string_lossy()))
+        .collect();
+    out.sort();
+    out
+}
+
+/// A document path as the project writes it, comparable: one kind of separator, one case.
+fn same_doc(a: &str, b: &str) -> bool {
+    let plain = |s: &str| s.replace('\\', "/").to_lowercase();
+    plain(a) == plain(b)
+}
+
+fn read(path: &Path) -> Result<PowerNetwork, String> {
+    let bytes = std::fs::read(path).map_err(|e| crate::open_input::readable_io_error(&e, path))?;
+    PowerNetwork::from_bytes(&bytes).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// The board document of the project a setup names.
+pub fn board_of(p: &OpenProject, net: &PowerNetwork) -> Option<String> {
+    let wanted = net.board.as_deref()?;
+    boards(p).into_iter().find(|b| same_doc(b, wanted))
+}
+
+/// The board documents of a project.
+pub fn boards(p: &OpenProject) -> Vec<String> {
+    let docs = p.project.documents.iter();
+    docs.filter(|d| d.kind == DocKind::Pcb)
+        .map(|d| d.path.clone())
+        .collect()
+}
+
+impl TracetiumApp {
+    /// Drops the setups of a project that is not open any more.
+    pub(crate) fn sync_power_setups(&mut self) {
+        let now = self.project.as_ref().map(|p| p.file.clone());
+        if self.pdn.setups.project != now {
+            self.pdn.setups = Setups {
+                project: now,
+                ..Setups::default()
+            };
+        }
+    }
+
+    /// The setup of a board: the one being edited, else the board's file beside the project. `Ok(None)`: the board
+    /// has none. Reading creates nothing and marks nothing as changed.
+    pub fn power_setup(&mut self, board: &str) -> Result<Option<&PowerNetwork>, String> {
+        self.load_power_setup(board);
+        match self.pdn.setups.by_board.get(board) {
+            None => Ok(None),
+            Some(Ok(s)) => Ok(Some(&s.net)),
+            Some(Err(e)) => Err(e.clone()),
+        }
+    }
+
+    fn load_power_setup(&mut self, board: &str) {
+        self.sync_power_setups();
+        let Some(p) = self.project.as_ref() else {
+            return;
+        };
+        let setups = &mut self.pdn.setups;
+        if setups.by_board.contains_key(board) || !setups.looked.insert(board.to_string()) {
+            return;
+        }
+        let own_name = p.dir.join(file_name(board));
+        let mut found: Option<(PathBuf, PowerNetwork)> = None;
+        for path in setup_files(&p.dir) {
+            match read(&path) {
+                Ok(net) if board_of(p, &net).as_deref() == Some(board) => {
+                    // the file with the board's name goes before others
+                    if found.is_none() || path == own_name {
+                        found = Some((path, net));
+                    }
+                }
+                Err(e) if path == own_name => {
+                    setups.by_board.insert(board.to_string(), Err(e));
+                    return;
+                }
+                _ => {}
+            }
+        }
+        if let Some((path, net)) = found {
+            let setup = Setup::new(net, Some(path));
+            setups.by_board.insert(board.to_string(), Ok(setup));
+        }
+    }
+
+    /// Changes the setup of a board as one undo step named `what`; a board without a setup gets one with the same
+    /// step. `Ok(false)`: nothing was different, so there is no step. With an error, or when the changed document
+    /// breaks a rule of the format, nothing changes.
+    pub fn edit_power_setup(
+        &mut self,
+        board: &str,
+        what: &str,
+        change: impl FnOnce(&mut PowerNetwork, &Basis, &mut dyn IdSource) -> Result<(), String>,
+    ) -> Result<bool, String> {
+        let basis = self.power_basis(board)?;
+        let known = self.power_setup(board)?.cloned();
+        let created = known.is_none();
+        let before = known.unwrap_or_else(|| self.blank_power_setup(board));
+        let mut new = before.clone();
+        change(&mut new, &basis, &mut OsIds)?;
+        // the setup of this board stays the setup of this board
+        new.board = Some(board.to_string());
+        new.validate().map_err(|e| e.to_string())?;
+        if created && new == before {
+            return Ok(false);
+        }
+        let slot = self.pdn.setups.by_board.entry(board.to_string());
+        match slot.or_insert_with(|| Ok(Setup::new(before, None))) {
+            Ok(s) => Ok(s.put(what, new)),
+            Err(e) => Err(e.clone()),
+        }
+    }
+
+    /// Replaces the whole document as one undo step ([`Self::edit_power_setup`]).
+    pub fn set_power_setup(
+        &mut self,
+        board: &str,
+        new: PowerNetwork,
+        what: &str,
+    ) -> Result<bool, String> {
+        self.edit_power_setup(board, what, |net, _, _| {
+            *net = new;
+            Ok(())
+        })
+    }
+
+    /// An empty document for a board, not kept anywhere.
+    pub(crate) fn blank_power_setup(&mut self, board: &str) -> PowerNetwork {
+        let mut net = PowerNetwork::new(&mut OsIds);
+        net.board = Some(board.to_string());
+        net
+    }
+
+    /// Takes back (or repeats) the last step of the board's setup. False when there is none.
+    pub fn undo_power_setup(&mut self, board: &str, back: bool) -> bool {
+        match self.pdn.setups.by_board.get_mut(board) {
+            Some(Ok(s)) => s.step(back),
+            _ => false,
+        }
+    }
+
+    /// The compiled design and the proposed nets for a board. Made anew when a sheet or the board has changed.
+    pub fn power_basis(&mut self, board: &str) -> Result<Arc<Basis>, String> {
+        self.sync_power_setups();
+        let p = self.project.as_mut().ok_or("Open a project first")?;
+        if let Err(e) = p.load_board(board) {
+            return Err(e.clone());
+        }
+        let known = self.pdn.setups.basis.get(board);
+        if let Some(b) = known.filter(|b| b.stamp == stamp(p, board)) {
+            return Ok(b.clone());
+        }
+        let basis = Arc::new(make_basis(p, board)?);
+        let all = &mut self.pdn.setups.basis;
+        all.insert(board.to_string(), basis.clone());
+        Ok(basis)
+    }
+
+    /// Saves the setup of a board into its own file. A failure goes to Messages.
+    pub fn save_power_setup(&mut self, board: &str) -> bool {
+        let Some(p) = self.project.as_ref() else {
+            return false;
+        };
+        let Some(Ok(s)) = self.pdn.setups.by_board.get_mut(board) else {
+            return false;
+        };
+        let path = s.path.clone().unwrap_or_else(|| free_path(&p.dir, board));
+        let written = s
+            .net
+            .to_text()
+            .map_err(|e| format!("{} not saved: {e}", path.display()))
+            .and_then(|text| {
+                std::fs::write(&path, text)
+                    .map_err(|e| crate::open_input::readable_io_error(&e, &path))
+            });
+        match written {
+            Ok(()) => {
+                s.saved_rev = s.rev;
+                s.path = Some(path.clone());
+                self.messages.push(format!("Saved {}", path.display()));
+                self.record_recent_path(&path, None);
+                true
+            }
+            Err(e) => {
+                self.messages.push(e);
+                false
+            }
+        }
+    }
+
+    /// Takes a read file as the setup of `board`; a setup with unsaved changes stays.
+    pub(crate) fn adopt_power_setup(
+        &mut self,
+        board: &str,
+        net: PowerNetwork,
+        path: PathBuf,
+    ) -> Result<(), String> {
+        self.sync_power_setups();
+        let setups = &mut self.pdn.setups;
+        if let Some(s) = setups.get(board) {
+            if s.path.as_ref() == Some(&path) {
+                return Ok(());
+            }
+            if s.is_dirty() {
+                return Err(format!(
+                    "The power analysis setup of {board} has unsaved changes: save it first"
+                ));
+            }
+        }
+        setups.looked.insert(board.to_string());
+        let mut setup = Setup::new(net, Some(path));
+        if !setup
+            .net
+            .board
+            .as_deref()
+            .is_some_and(|b| same_doc(b, board))
+        {
+            let mut moved = setup.net.clone();
+            moved.board = Some(board.to_string());
+            setup.put("Choose Board", moved);
+        }
+        setups.by_board.insert(board.to_string(), Ok(setup));
+        Ok(())
+    }
+
+    /// Reads a setup file.
+    pub(crate) fn read_power_setup(path: &Path) -> Result<PowerNetwork, String> {
+        read(path)
+    }
+}
+
+/// `<board>.TrPdn`.
+fn file_name(board: &str) -> String {
+    let stem = Path::new(crate::tab_name(board))
+        .file_stem()
+        .map_or_else(|| "Board".into(), |s| s.to_string_lossy().to_string());
+    format!("{stem}.{EXTENSION}")
+}
+
+/// A file for a new setup that no other setup uses.
+fn free_path(dir: &Path, board: &str) -> PathBuf {
+    let first = dir.join(file_name(board));
+    let stem = file_name(board);
+    let stem = stem.trim_end_matches(EXTENSION).trim_end_matches('.');
+    std::iter::once(first)
+        .chain((2..).map(|i| dir.join(format!("{stem} ({i}).{EXTENSION}"))))
+        .find(|p| !p.exists())
+        .unwrap_or_default()
+}
+
+/// Revisions of everything a [`Basis`] is made from.
+fn stamp(p: &OpenProject, board: &str) -> Vec<(String, u64)> {
+    let mut out: Vec<(String, u64)> = p
+        .project
+        .documents
+        .iter()
+        .filter(|d| d.kind == DocKind::Schematic)
+        .map(|d| {
+            let rev = match p.sheets.get(&d.path) {
+                Some(Ok(s)) => s.revision,
+                _ => u64::MAX,
+            };
+            (d.path.clone(), rev)
+        })
+        .collect();
+    if let Some(Ok(b)) = p.boards.get(board) {
+        out.push((board.to_string(), b.ed.revision));
+    }
+    out
+}
+
+fn make_basis(p: &mut OpenProject, board: &str) -> Result<Basis, String> {
+    let (mut netlist, errors) = p.compiled_netlist();
+    let stamp = stamp(p, board);
+    let Some(Ok(lb)) = p.boards.get(board) else {
+        return Err(format!("{board} is not loaded"));
+    };
+    let b = lb.board();
+    let sheets: Vec<tr_conn::SheetIn> = p
+        .project
+        .documents
+        .iter()
+        .filter_map(|d| match p.sheets.get(&d.path) {
+            Some(Ok(s)) if d.kind == DocKind::Schematic => Some(tr_conn::SheetIn {
+                doc: &d.path,
+                sheet: &s.sheet,
+            }),
+            _ => None,
+        })
+        .collect();
+    if sheets.is_empty() {
+        netlist = netlist_of_board(b);
+    }
+    let classes: Vec<(String, Vec<String>)> = b
+        .net_classes()
+        .iter()
+        .map(|c| {
+            let nets = c.nets.iter();
+            let names = nets.filter_map(|n| b.net_name(Some(*n)));
+            (c.name.clone(), names.map(str::to_string).collect())
+        })
+        .collect();
+    let design = propose::Design {
+        netlist: &netlist,
+        sheets: &sheets,
+        net_classes: &classes,
+    };
+    let proposals = propose::propose(design, &propose::Options::default());
+    Ok(Basis {
+        proposals,
+        errors,
+        board_nets: b.nets().iter().map(|n| n.name.clone()).collect(),
+        stamp,
+        netlist,
+    })
+}
+
+/// Nets, components and pads of a board as a netlist: for a board without schematics. It has no electrical types and
+/// no symbols, so only net classes, series parts, pin counts and names can propose anything.
+fn netlist_of_board(b: &tr_model::Board) -> Netlist {
+    let mut nets: BTreeMap<tr_model::NetId, tr_conn::Net> = b
+        .nets()
+        .iter()
+        .map(|n| {
+            let net = tr_conn::Net {
+                name: n.name.clone(),
+                named: true,
+                pins: Vec::new(),
+                identifiers: Vec::new(),
+                no_erc: false,
+            };
+            (n.id, net)
+        })
+        .collect();
+    let mut components = Vec::new();
+    for c in b.components().iter().filter(|c| !c.designator.is_empty()) {
+        let mut pins: Vec<(String, Option<String>)> = Vec::new();
+        for pad in b.pads_of(c.id).filter(|p| !p.name.is_empty()) {
+            let net = b.net_name(pad.net).map(str::to_string);
+            // several pads of one name are one pin
+            if pins.iter().any(|(name, n)| *name == pad.name && *n == net) {
+                continue;
+            }
+            if let Some(n) = pad.net.and_then(|id| nets.get_mut(&id)) {
+                n.pins.push(tr_conn::PinRef {
+                    designator: c.designator.clone(),
+                    pin: pad.name.clone(),
+                    name: String::new(),
+                    sheet: String::new(),
+                    electrical: None,
+                    object: None,
+                });
+            }
+            pins.push((pad.name.clone(), net));
+        }
+        components.push(tr_conn::CompiledComponent {
+            designator: c.designator.clone(),
+            source_designator: c.designator.clone(),
+            comment: c.comment.clone(),
+            footprint: c.footprint.clone(),
+            kind: c.kind,
+            pins,
+            ..Default::default()
+        });
+    }
+    components.sort_by(|a, b| tr_conn::natural(&a.designator, &b.designator));
+    Netlist {
+        nets: nets.into_values().collect(),
+        components,
+        ..Default::default()
+    }
+}

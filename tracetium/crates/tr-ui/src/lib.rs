@@ -65,6 +65,7 @@ pub mod order;
 pub mod outline_edit;
 pub mod palette;
 mod params_grid;
+pub mod pdn;
 pub mod pin_place;
 pub mod place;
 pub mod placedefs;
@@ -1868,6 +1869,8 @@ pub struct TracetiumApp {
     pub close_prompt: Option<ClosePrompt>,
     /// Q-216 ph2: open harness libraries by file path (key of their [`Tab::HarnessLib`]).
     pub harness_docs: std::collections::BTreeMap<String, harness_doc::HarnessDoc>,
+    /// Tools › Power Analysis…: the setups of the open project and the panel's own state.
+    pub pdn: pdn::Pdn,
     /// Q-216 ph2: File › New › Harness Library… / File › Open Harness Library… shown.
     pub harness_file: Option<harness_doc::FileDialog>,
     /// Q-216 ph3: the harness libraries of Preferences › Harness Libraries, read (Properties of a board connector).
@@ -1942,6 +1945,7 @@ impl TracetiumApp {
             sheet_images: std::collections::HashMap::new(),
             close_prompt: None,
             harness_docs: std::collections::BTreeMap::new(),
+            pdn: pdn::Pdn::default(),
             harness_file: None,
             harness_libs: harness_use::LibsInUse::default(),
             own_close: None,
