@@ -776,8 +776,8 @@ pub fn set_clip_designator(clip: &mut [SchObject], text: &str) -> bool {
     true
 }
 
-/// Properties › Comment of the part on the cursor. A library part without a Comment parameter (a part made by
-/// create_symbol stores none, Q-329) gets one owned by the component, as Properties › Parameters › Add makes it
+/// Properties › Comment of the part on the cursor. A library part without a Comment parameter (a library
+/// may hold such parts) gets one owned by the component, as Properties › Parameters › Add makes it
 /// (hidden, record 41 – Q-361). False when the text is not acceptable or the clip has no component.
 pub fn set_clip_comment(clip: &mut Vec<SchObject>, text: &str) -> bool {
     let Some(t) = clip_text(text) else {
