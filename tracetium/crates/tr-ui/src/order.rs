@@ -65,8 +65,8 @@ fn build_package(inp: &Inputs) -> (FabPackage, String, usize) {
     };
     let gopts = tr_out::gerber::GerberOptions {
         software_version: format!("Tracetium {}", VERSION),
-        creation_date: None,
         project_id: Some(inp.project.clone()),
+        ..Default::default()
     };
     let mut pkg = fab_package::build(board, &variant, &gopts, &Default::default());
     let bom_aug = match inp.bom_source {

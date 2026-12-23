@@ -647,15 +647,11 @@ pub(crate) fn custom_pad_regions(
         .collect()
 }
 
-pub fn layer_image(board: &Board, layer: OutLayer) -> LayerImage {
-    if layer == OutLayer::DrillMap {
-        return crate::drillmap::drill_map_image(board);
-    }
-    if layer == OutLayer::DrillGuide {
-        return crate::drillmap::drill_guide_image(board);
-    }
+/// `.FileFunction` of a layer's file and whether its `.FilePolarity` is `Negative` – what [`layer_image`] writes and
+/// the Gerber job file lists.
+pub(crate) fn layer_file_attrs(board: &Board, layer: OutLayer) -> (String, bool) {
     let n = board.copper_count();
-    let (ff, negative, copper) = match layer {
+    match layer {
         OutLayer::Copper(i) => {
             let pos = if i == 0 {
                 "Top"
@@ -668,19 +664,31 @@ pub fn layer_image(board: &Board, layer: OutLayer) -> LayerImage {
                 Some(tr_model::CopperKind::Plane) => "Plane",
                 _ => "Signal",
             };
-            (format!("Copper,L{},{pos},{kind}", i + 1), false, true)
+            (format!("Copper,L{},{pos},{kind}", i + 1), false)
         }
-        OutLayer::Mask(s) => (format!("Soldermask,{}", side_text(s)), true, false),
-        OutLayer::Paste(s) => (format!("Paste,{}", side_text(s)), false, false),
-        OutLayer::Silk(s) => (format!("Legend,{}", side_text(s)), false, false),
-        OutLayer::Profile => ("Profile,NP".to_string(), false, false),
+        OutLayer::Mask(s) => (format!("Soldermask,{}", side_text(s)), true),
+        OutLayer::Paste(s) => (format!("Paste,{}", side_text(s)), false),
+        OutLayer::Silk(s) => (format!("Legend,{}", side_text(s)), false),
+        OutLayer::Profile => ("Profile,NP".to_string(), false),
         OutLayer::Mechanical(m) => (
             format!("Other,{}", mechanical_function_name(board, m)),
             false,
-            false,
         ),
-        OutLayer::DrillMap | OutLayer::DrillGuide => unreachable!(),
-    };
+        OutLayer::DrillMap => ("Drawing".to_string(), false),
+        OutLayer::DrillGuide => ("Drillmap".to_string(), false),
+    }
+}
+
+pub fn layer_image(board: &Board, layer: OutLayer) -> LayerImage {
+    if layer == OutLayer::DrillMap {
+        return crate::drillmap::drill_map_image(board);
+    }
+    if layer == OutLayer::DrillGuide {
+        return crate::drillmap::drill_guide_image(board);
+    }
+    let n = board.copper_count();
+    let (ff, negative) = layer_file_attrs(board, layer);
+    let copper = matches!(layer, OutLayer::Copper(_));
     let mut img = LayerImage {
         file_function: ff,
         negative,
