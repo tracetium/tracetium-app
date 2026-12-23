@@ -3804,6 +3804,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "tr-pdn-ac-extract"
+version = "0.8.0"
+dependencies = [
+ "tr-geom",
+ "tr-model",
+ "tr-pdn",
+ "tr-pdn-ac",
+ "tr-pdn-extract",
+]
+
+[[package]]
 name = "tr-pdn-cases"
 version = "0.8.0"
 dependencies = [
