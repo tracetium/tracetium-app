@@ -3104,6 +3104,18 @@ $pgLock = (@($pgRecs | Where-Object { $_.Contains('|ReadOnlyState=3|') }).Count 
 $q340Ok = $pgTwo -and $pgFive -and $pgShow -and $pgLock -and $pgComment -and ($uq340.ok -eq $true) -and ($uq340.steps_done -eq $uq340.steps_total)
 $sheetsOk = $sheetsOk -and $q340Ok; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $q340Ok'
 Write-Host "Q-340 paramgrid two=$pgTwo five=$pgFive show=$pgShow lock=$pgLock comment=$pgComment $($uq340.steps_done)/$($uq340.steps_total)"
+# QUEUE Q-349: partprops - the placed DUAL is saved as part 2 with the lock of its designator; the lock of the sub-part was
+# taken off after the reopen
+$uq349 = Read-Json (Join-Path $Out "ui_script_partprops.json")
+$ppText = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_partprops") "Child.SchDoc")))
+$ppRecs = @([regex]::Matches($ppText, '\|RECORD=1\|[^\x00]*') | ForEach-Object { $_.Value + '|' })
+$ppDual = @($ppRecs | Where-Object { $_ -match '\|LibReference=DUAL\|' })
+$ppPart = ($ppDual.Count -eq 1) -and ($ppDual[0] -match '\|CurrentPartId=2\|')
+$ppDes = ($ppDual.Count -eq 1) -and $ppDual[0].Contains('|DesignatorLocked=T|') -and (@($ppRecs | Where-Object { $_.Contains('|DesignatorLocked=') }).Count -eq 1)
+$ppNoPart = ($ppDual.Count -eq 1) -and $ppDual[0].Contains('|PartIDLocked=F|') -and (@($ppRecs | Where-Object { $_.Contains('|PartIDLocked=') }).Count -eq 1)
+$q349Ok = $ppPart -and $ppDes -and $ppNoPart -and ($uq349.ok -eq $true) -and ($uq349.steps_done -eq $uq349.steps_total)
+$sheetsOk = $sheetsOk -and $q349Ok; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $q349Ok'
+Write-Host "Q-349 partprops part=$ppPart designator=$ppDes unlocked=$ppNoPart $($uq349.steps_done)/$($uq349.steps_total)"
 # Q-212: --text-bench measured 60 frames of the most text-heavy sample sheet, the report names no file
 $tb = Read-Json $tbF
 $textBenchOk = ($tb.ok -eq $true) -and ($tb.frames -eq 60) -and ($tb.ms_p95 -gt 0) -and ($tb.texts -gt 0) -and ("$($tb.sheet)".StartsWith("sheet 1 of ")) -and (-not ((Get-Content -Raw -LiteralPath $tbF).Contains(".SchDoc")))

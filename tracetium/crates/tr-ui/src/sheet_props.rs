@@ -1,6 +1,7 @@
 //! Properties panel of the objects on a schematic sheet: lines, directives, texts, pins and components.
 //! A module of its own (G22 / G23 split of lib.rs).
 use super::*;
+use tr_edit::annotate::PartLock;
 
 /// Width + Colour of wires / buses / lines (one or many, one undo step per change; mixed values show "*").
 pub(crate) fn line_properties(
@@ -749,12 +750,21 @@ pub(crate) fn component_properties(
         ("Comment", child(SchKindAlias::Parameter, Some("Comment"))),
     ];
     for (label, found) in texts {
-        ui.label(label);
+        ui.horizontal(|ui| {
+            ui.label(label);
+            match &found {
+                Some(c) if c.kind == SchKindAlias::Parameter => params_grid::lock_box(ui, ed, c),
+                Some(_) => part_properties::lock_box(ui, ed, o, PartLock::Designator),
+                None => {}
+            }
+        });
         match found {
             Some(c) if c.kind == SchKindAlias::Parameter => params_grid::comment_cell(ui, ed, &c),
             Some(c) => {
                 ui.horizontal(|ui| {
-                    if let Some(t) = prop_text(ui, ("ptxt", c.id.0), &c.text) {
+                    if PartLock::Designator.is_on(o) {
+                        part_properties::locked_text(ui, &c.text);
+                    } else if let Some(t) = prop_text(ui, ("ptxt", c.id.0), &c.text) {
                         ed.modify(c.id, &format!("Change {label}"), |x| x.text = t.clone());
                     }
                     let mut vis = !c.hidden;
@@ -808,30 +818,7 @@ pub(crate) fn component_properties(
         }
     }
     ui.end_row();
-    if o.part_count > 2 {
-        // PartCount is stored as parts + 1; Q-015: the drop-down picks the part this symbol shows (one undo step)
-        let (n, cur) = (o.part_count - 1, o.current_part.max(1));
-        ui.label("Part");
-        let mut pick = cur;
-        egui::ComboBox::from_id_salt(("ppart", o.id.0))
-            .selected_text(format!(
-                "{} ({cur} of {n})",
-                tr_model::sch::part_suffix(cur)
-            ))
-            .show_ui(ui, |ui| {
-                for k in 1..=n {
-                    ui.selectable_value(
-                        &mut pick,
-                        k,
-                        format!("{} ({k} of {n})", tr_model::sch::part_suffix(k)),
-                    );
-                }
-            });
-        if pick != cur {
-            ed.modify(o.id, "Change Part", |x| x.current_part = pick);
-        }
-        ui.end_row();
-    }
+    part_properties::part_row(ui, ed, o);
 }
 
 /// Properties of a Parameter Set directive (QUEUE Q-054): its Label and what it gives the net it touches – Net

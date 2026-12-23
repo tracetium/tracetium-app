@@ -636,14 +636,58 @@ pub fn apply(ed: &mut SheetEditor, edits: &[PartEdit], label: &str) -> usize {
     changed
 }
 
-/// Set / clear a lock flag of a component record (`T` / key absent – the corpus writes the keys after `Color`, before
-/// `DesignItemId`).
+/// The two annotation locks of a component record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PartLock {
+    /// Annotate and Update Schematics keep the designator.
+    Designator,
+    /// Annotate keeps the sub-part.
+    Part,
+}
+
+impl PartLock {
+    fn key(self) -> &'static str {
+        match self {
+            PartLock::Designator => "DesignatorLocked",
+            PartLock::Part => "PartIDLocked",
+        }
+    }
+
+    /// Is this lock of component `c` on?
+    pub fn is_on(self, c: &tr_model::sch::SchObject) -> bool {
+        c.props.flag(self.key())
+    }
+}
+
+/// Lock or unlock the components `ids` as one undo step; a component that already has the state is not touched.
+pub fn set_part_lock(ed: &mut SheetEditor, ids: &[SchId], lock: PartLock, on: bool) {
+    let label = match (lock, on) {
+        (PartLock::Designator, true) => "Lock Designator",
+        (PartLock::Designator, false) => "Unlock Designator",
+        (PartLock::Part, true) => "Lock Part",
+        (PartLock::Part, false) => "Unlock Part",
+    };
+    ed.modify_many(ids, label, |o| {
+        if o.kind == SchKind::Component {
+            set_lock(&mut o.props, lock.key(), on);
+        }
+    });
+}
+
+/// Set / clear a lock flag of a component record: `T` after `Color`, before `DesignItemId`. Off is `F` for the
+/// sub-part and no key for the designator, as original files have it; a missing key reads as off. A key the record
+/// already has (`PartIDLocked=F`) is changed in place. The designator's own record is left alone: only the key of the
+/// component decides (all measured, Q-349).
 fn set_lock(p: &mut tr_model::sch::Props, key: &str, on: bool) {
     if p.flag(key) == on {
         return;
     }
-    if !on {
+    if !on && key.eq_ignore_ascii_case("DesignatorLocked") {
         p.remove(key);
+        return;
+    }
+    if !on || p.get(key).is_some() {
+        p.set(key, if on { "T" } else { "F" });
         return;
     }
     let pos =
@@ -1020,6 +1064,76 @@ mod tests {
         assert!(!ed.can_undo());
         assert_eq!(ed.sheet.get(parts[0].designator_obj).unwrap().text, "U?");
         assert!(!ed.sheet.get(u).unwrap().props.flag("DesignatorLocked"));
+    }
+
+    /// Q-349: one lock at a time, from any order; the keys stand where original files have them.
+    #[test]
+    fn part_locks_are_one_step_and_keep_the_key_order() {
+        let mut a = sheet();
+        let u = comp(&mut a, 100.0, 500.0, "U1", "DUAL", 2, 1);
+        let v = comp(&mut a, 900.0, 500.0, "U2", "DUAL", 2, 1);
+        for id in [u, v] {
+            a.objects[id.0 as usize].props.set("Color", "128");
+            a.objects[id.0 as usize].props.set("DesignItemId", "DUAL");
+        }
+        let mut ed = SheetEditor::new(a);
+        let before = ed.sheet.objects.clone();
+        set_part_lock(&mut ed, &[u, v], PartLock::Part, true);
+        assert_eq!(ed.undo_label(), Some("Lock Part"));
+        set_part_lock(&mut ed, &[u], PartLock::Designator, true);
+        let keys = |ed: &SheetEditor, id| -> Vec<String> {
+            let c = ed.sheet.get(id).unwrap();
+            c.props.0.iter().map(|(k, _)| k.clone()).collect()
+        };
+        assert_eq!(
+            keys(&ed, u)[1..],
+            ["Color", "DesignatorLocked", "PartIDLocked", "DesignItemId"]
+        );
+        assert_eq!(keys(&ed, v)[1..], ["Color", "PartIDLocked", "DesignItemId"]);
+        let steps = ed.undo_depth();
+        set_part_lock(&mut ed, &[u], PartLock::Designator, true);
+        assert_eq!(ed.undo_depth(), steps, "already locked: nothing to undo");
+        // both parts in one step, although only one of them has the lock of the designator
+        set_part_lock(&mut ed, &[u, v], PartLock::Designator, true);
+        assert_eq!(ed.undo_depth(), steps + 1);
+        for _ in 0..3 {
+            assert!(ed.undo());
+        }
+        assert!(!ed.can_undo());
+        assert_eq!(ed.sheet.objects, before);
+        set_part_lock(&mut ed, &[u], PartLock::Part, false);
+        assert!(!ed.can_undo(), "not locked: nothing to do");
+    }
+
+    /// Original files carry `PartIDLocked=F` on every unlocked part: locking changes that key, it adds no second one.
+    #[test]
+    fn a_lock_key_that_is_off_is_changed_in_place() {
+        let mut a = sheet();
+        let u = comp(&mut a, 100.0, 500.0, "U1", "DUAL", 2, 1);
+        for (k, v) in [("PartIDLocked", "F"), ("DesignItemId", "DUAL")] {
+            a.objects[u.0 as usize].props.set(k, v);
+        }
+        let mut ed = SheetEditor::new(a);
+        let keys = |ed: &SheetEditor| -> Vec<String> {
+            let c = ed.sheet.get(u).unwrap();
+            c.props.0[1..]
+                .iter()
+                .map(|(k, v)| format!("{k}={v}"))
+                .collect()
+        };
+        let off = keys(&ed);
+        assert_eq!(off, ["PartIDLocked=F", "DesignItemId=DUAL"]);
+        set_part_lock(&mut ed, &[u], PartLock::Part, true);
+        assert_eq!(keys(&ed), ["PartIDLocked=T", "DesignItemId=DUAL"]);
+        assert!(PartLock::Part.is_on(ed.sheet.get(u).unwrap()));
+        set_part_lock(&mut ed, &[u], PartLock::Designator, true);
+        assert_eq!(
+            keys(&ed),
+            ["DesignatorLocked=T", "PartIDLocked=T", "DesignItemId=DUAL"]
+        );
+        set_part_lock(&mut ed, &[u], PartLock::Part, false);
+        set_part_lock(&mut ed, &[u], PartLock::Designator, false);
+        assert_eq!(keys(&ed), off);
     }
 
     #[test]

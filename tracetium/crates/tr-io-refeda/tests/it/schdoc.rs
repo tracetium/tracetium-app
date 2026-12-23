@@ -157,6 +157,33 @@ fn parameter_lock_is_read_only_state_3() {
     assert_eq!(l.props, p.props, "unlocked = the record without the key");
 }
 
+/// Q-349, measured on a part: its Comment reads 2 as locked too, locking writes 3 and unlocking leaves 1. An edit that
+/// does not touch the lock keeps the state.
+#[test]
+fn the_comment_is_locked_by_2_and_3_and_keeps_the_key_when_unlocked() {
+    for (state, locked) in [
+        (None, false),
+        (Some("1"), false),
+        (Some("2"), true),
+        (Some("3"), true),
+    ] {
+        let mut p = schdoc::new::parameter(SchId(1), Point::mil(0.0, 0.0), "Comment", "10k").props;
+        if let Some(s) = state {
+            p.set("ReadOnlyState", s);
+        }
+        let read = schdoc::object_from_props(9, p);
+        assert_eq!(read.locked, locked, "{state:?}");
+        let mut o = read.clone();
+        o.text = "22k".into();
+        schdoc::sync_props(&mut o);
+        assert_eq!(o.props.get("ReadOnlyState"), state);
+        o.locked = !locked;
+        schdoc::sync_props(&mut o);
+        let want = if locked { "1" } else { "3" };
+        assert_eq!(o.props.get("ReadOnlyState"), Some(want), "{state:?}");
+    }
+}
+
 /// Q-355: only 3 is the lock. Every other `ReadOnlyState` reads as unlocked and survives an edit of its record; the
 /// key of another record kind (a designator carries `ReadOnlyState=1`) is never the lock; records that were not
 /// edited stay byte for byte.

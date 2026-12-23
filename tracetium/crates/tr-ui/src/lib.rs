@@ -65,6 +65,7 @@ pub mod order;
 pub mod outline_edit;
 pub mod palette;
 mod params_grid;
+mod part_properties;
 pub mod pin_place;
 pub mod place;
 pub mod placedefs;
@@ -13146,15 +13147,19 @@ impl Viewer<'_> {
             {
                 start = Some(sel[0]);
             }
-            if let Some(o) = start.and_then(|id| ed.sheet.get(id)).filter(|o| o.locked) {
-                // a locked parameter keeps its text; the refusal is told in Messages (Q-340)
+            let locked = start.and_then(|id| {
+                let reason = place::text_locked_reason(&ed.sheet, id)?;
+                Some((ed.sheet.get(id)?, reason))
+            });
+            if let Some((o, reason)) = locked {
+                // a locked parameter or designator keeps its text; the refusal is told in Messages (Q-340)
                 let _ = propfield::refuse_on_canvas(
                     ui.ctx(),
                     doc,
                     ("Value", &o.name),
                     &o.text,
                     &o.text,
-                    &place::locked_reason(&o.name),
+                    &reason,
                 );
                 start = None;
             }

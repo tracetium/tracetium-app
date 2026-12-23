@@ -71,9 +71,16 @@ pub(crate) fn count_key(i: usize, p: &Props, key: &str, body_len: usize) -> crat
 }
 
 /// The key of a parameter's Lock and its value (measured, Q-355): absent when unlocked. Other values are not the lock
-/// (document parameters carry `1`) and stay as read.
+/// (document parameters carry `1`) and stay as read. The Comment is different (measured, Q-349): `2` is locked too and
+/// an unlocked one that was locked keeps the key as `1`.
 const READ_ONLY_STATE: &str = "ReadOnlyState";
 const PARAMETER_LOCK: &str = "3";
+const COMMENT_UNLOCKED: &str = "1";
+
+/// Is a parameter with this name and `ReadOnlyState` locked?
+fn parameter_locked(name: &str, state: Option<&str>) -> bool {
+    state == Some(PARAMETER_LOCK) || (name.eq_ignore_ascii_case("Comment") && state == Some("2"))
+}
 
 fn object(id: u32, p: Props) -> SchObject {
     let rec = p.get_i64("RECORD").unwrap_or(-1);
@@ -112,7 +119,7 @@ fn object(id: u32, p: Props) -> SchObject {
     o.hidden = p.flag("IsHidden");
     o.mirrored = p.flag("IsMirrored");
     o.param_name_shown = kind == SchKind::Parameter && p.flag("ShowName");
-    o.locked = kind == SchKind::Parameter && p.get(READ_ONLY_STATE) == Some(PARAMETER_LOCK);
+    o.locked = kind == SchKind::Parameter && parameter_locked(&o.name, p.get(READ_ONLY_STATE));
     o.style = int(&p, "Style") as i32;
     match kind {
         SchKind::Component => {
@@ -543,10 +550,12 @@ pub fn sync_props(o: &mut SchObject) {
             set_flag(p, "ShowName", o.param_name_shown);
         }
         if o.kind == SchKind::Parameter && now.locked != o.locked {
-            // only a changed lock touches the key. UNVERIFIED: what the reference tool writes when a parameter that
-            // had another value is locked, saved and unlocked again (here the key goes, as for any unlocked one)
+            // only a changed lock touches the key; the key of an unlocked parameter goes, whatever it was before
+            // (measured, Q-355), the Comment keeps it
             if o.locked {
                 p.set(READ_ONLY_STATE, PARAMETER_LOCK);
+            } else if o.name.eq_ignore_ascii_case("Comment") {
+                p.set(READ_ONLY_STATE, COMMENT_UNLOCKED);
             } else {
                 p.remove(READ_ONLY_STATE);
             }

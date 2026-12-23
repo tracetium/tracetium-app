@@ -82,6 +82,7 @@ mod online_drc;
 mod order;
 mod palette;
 mod params_grid;
+mod part_properties;
 mod pin_placement;
 mod pin_properties;
 mod place_sheet_entry;
