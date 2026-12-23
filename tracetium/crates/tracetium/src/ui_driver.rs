@@ -7099,6 +7099,9 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
             ),
             k("settle", Step::Frames(5)),
         ]),
+        // QUEUE Q-351: ui_driver/close_scripts.rs (G23)
+        "freeclose" => close_scripts::freeclose(arg),
+        "folderclose" => close_scripts::folderclose(arg),
         "kicad_sch" => kicad_scripts::kicad_sch(arg),
         "kicad_inst" => kicad_scripts::kicad_inst(arg),
         "kicad_turn" => kicad_scripts::kicad_turn(arg),
@@ -26018,6 +26021,7 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
 mod addnew_scripts;
 mod assembly_scripts;
 mod clip_scripts;
+mod close_scripts;
 mod design_sync_scripts;
 mod draft_scripts;
 mod eco_scripts;

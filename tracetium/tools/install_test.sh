@@ -3282,6 +3282,25 @@ hlmenu_ok = _hmn_fams == ["SYN-M1", "SYN-M2"] and uhm2.get("ok") is True and uhm
 print("Q-257 hlmenu", hlmenu_ok, uhm2.get("steps_done"), "/", uhm2.get("steps_total"), "families", _hmn_fams, file=sys.stderr)
 sheets_ok = sheets_ok and hlmenu_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and hlmenu_ok")
+# QUEUE Q-351: freeclose – an assembly and a harness library close from Projects › Free Documents and by Window › Close
+# All (saved: one board, the family SYN-F1; the sheet answered with Don't Save keeps its note); folderclose – Close All
+# of the panel's folders (the library answered with Don't Save has no family)
+def _fc_json(*path):
+    try:
+        return json.load(open(os.path.join(sys.argv[6], *path), encoding="utf-8"))
+    except Exception:
+        return {}
+ufrc = _fc_json("ui_script_freeclose.json")
+ufoc = _fc_json("ui_script_folderclose.json")
+_fc_boards = len(_fc_json("sample_freeclose", "Sys", "Sys.TrMbd").get("boards", []))
+_fc_fams = [f.get("name") for f in _fc_json("sample_freeclose", "Loose.TrHlib").get("families", [])]
+_fc_rec = next((r for r in open(os.path.join(sys.argv[6], "sample_freeclose", "Child.SchDoc"), "rb").read().split(b"|RECORD=28|")[1:2]), b"").split(b"\x00")[0]
+freeclose_ok = _fc_boards == 1 and _fc_fams == ["SYN-F1"] and b"Location.X=600" in _fc_rec and ufrc.get("ok") is True and ufrc.get("steps_done") == ufrc.get("steps_total")
+_fo_lib = _fc_json("sample_folderclose", "Loose.TrHlib")
+folderclose_ok = _fo_lib != {} and not _fo_lib.get("families") and ufoc.get("ok") is True and ufoc.get("steps_done") == ufoc.get("steps_total")
+print("Q-351 freeclose", freeclose_ok, ufrc.get("steps_done"), "/", ufrc.get("steps_total"), "boards", _fc_boards, "families", _fc_fams, "folderclose", folderclose_ok, ufoc.get("steps_done"), "/", ufoc.get("steps_total"), file=sys.stderr)
+sheets_ok = sheets_ok and freeclose_ok and folderclose_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and freeclose_ok and folderclose_ok")
 # QUEUE Q-216 ph3: hlmate – Tools › Preferences… › Harness Libraries gets the sample Syn.TrHlib (path field, Add Library,
 # OK); on the synthetic KiCad board J1 (MPN SYN-B2) shows its family and the verified / suggested housings in Properties,
 # J2 (MPN in no table) "unknown family"; the board file is only read (sha256 of the fixture text as this script writes it,

@@ -37,6 +37,7 @@ mod fill_place;
 pub mod find_similar;
 pub mod find_text;
 pub mod fpwizard;
+mod free_documents;
 pub mod golden3d;
 pub mod gpu3d;
 pub mod grids;
@@ -397,10 +398,8 @@ enum Action {
     AssemblyMenu(String, assembly_doc::MenuCmd),
     /// Q-215 ph2 (c): a click on an assembly node / board row of the Projects panel.
     AssemblyProjects(assembly_doc::ProjectsClick),
-    /// Q-216 ph2 / Q-215 ph2: × on a modified tab of our own format – Save / Don't Save / Cancel first.
-    OwnAskClose(Tab),
-    /// Q-216 ph2 / Q-215 ph2: a tab of our own format was closed (its document is dropped).
-    OwnClosed(Tab),
+    /// Q-351: a click on a harness library row of the Projects panel.
+    ShowHarness(String),
     /// Q-232 ph2: tab menu › Move to New Window / Move to Main Window / Move to Window ▸ <title>.
     MoveTab(Tab, windows::MoveTo),
     /// Q-104: a click on a row of the physical comparison in the Differences panel.
@@ -1865,16 +1864,13 @@ pub struct TracetiumApp {
     library_pick: Option<usize>,
     /// RUNBOOK §4g (data loss): closing a modified document / exiting asks Save / Don't Save / Cancel – the documents
     /// still to answer for and whether the app exits afterwards.
-    pub close_prompt: Option<ClosePrompt>,
+    pub close_prompt: Option<closecmd::ClosePrompt>,
     /// Q-216 ph2: open harness libraries by file path (key of their [`Tab::HarnessLib`]).
     pub harness_docs: std::collections::BTreeMap<String, harness_doc::HarnessDoc>,
     /// Q-216 ph2: File › New › Harness Library… / File › Open Harness Library… shown.
     pub harness_file: Option<harness_doc::FileDialog>,
     /// Q-216 ph3: the harness libraries of Preferences › Harness Libraries, read (Properties of a board connector).
     pub harness_libs: harness_use::LibsInUse,
-    /// Q-216 ph2, generalised by Q-215 ph2 (spec §7b.9): "Save changes to <file>?" for a document of our own format
-    /// – (its tab, exit afterwards).
-    pub own_close: Option<(Tab, bool)>,
     /// Q-215 ph2: open multi-board assemblies by file path (key of their [`Tab::Assembly`]).
     pub assembly_docs: std::collections::BTreeMap<String, assembly_doc::AssemblyDoc>,
     /// Q-215 ph5 (b): the assembly the Properties panel looks at ([`assembly_props`]).
@@ -1902,25 +1898,14 @@ enum DraftCmd {
     CloseTab,
     /// The window's close button: exit (asks for modified documents).
     Exit,
-    /// A close command (File › Exit, Close, Close All, Close Project, the tab menu …): `close_documents` again.
-    Close(Vec<String>, closecmd::CloseThen),
+    /// A close command (File › Exit, Close, Close All, Close Project, the tab menu …): its documents, each by its tab.
+    Close(Vec<Tab>, closecmd::CloseThen),
 }
 
 /// The text field that holds the keyboard, if any (a clicked check box / button also holds the focus – not a field).
 fn focused_text_field(ctx: &egui::Context) -> Option<egui::Id> {
     ctx.memory(|m| m.focused())
         .filter(|f| egui::TextEdit::load_state(ctx, *f).is_some())
-}
-
-/// Pending "save changes?" question (RUNBOOK §4g).
-#[derive(Debug, Clone, PartialEq)]
-pub struct ClosePrompt {
-    /// Modified documents (first = the one asked about now).
-    pub docs: Vec<String>,
-    /// Unmodified documents of the same close command – closed once every question is answered (QUEUE Q-014).
-    pub rest: Vec<String>,
-    /// What follows when every document is answered (exit, close the project, open another project).
-    pub then: closecmd::CloseThen,
 }
 
 impl Default for TracetiumApp {
@@ -1944,7 +1929,6 @@ impl TracetiumApp {
             harness_docs: std::collections::BTreeMap::new(),
             harness_file: None,
             harness_libs: harness_use::LibsInUse::default(),
-            own_close: None,
             assembly_docs: std::collections::BTreeMap::new(),
             props_assembly: None,
             assembly_add: None,
@@ -4346,7 +4330,7 @@ impl TracetiumApp {
                 }
                 DraftCmd::CloseTab => self.close_active_document_tab(),
                 DraftCmd::Exit => self.request_exit(),
-                DraftCmd::Close(docs, then) => self.close_documents(docs, then),
+                DraftCmd::Close(tabs, then) => self.close_tabs_now(tabs, then),
             }
         }
         let Some(field) = focused_text_field(&ctx) else {
@@ -4729,27 +4713,6 @@ impl TracetiumApp {
         }
     }
 
-    /// Q-215 ph2: closes an assembly tab – a modified one asks Save / Don't Save / Cancel first.
-    pub fn close_assembly(&mut self, key: &str) {
-        if self.assembly_docs.get(key).is_some_and(|d| d.is_dirty()) {
-            self.own_close = Some((Tab::Assembly(key.to_string()), false));
-        } else {
-            self.drop_assembly(key);
-        }
-    }
-
-    fn drop_assembly(&mut self, key: &str) {
-        self.windows
-            .take(&mut self.dock, &Tab::Assembly(key.to_string()));
-        self.assembly_docs.remove(key);
-        if self.assembly_add.as_ref().is_some_and(|d| d.key == key) {
-            self.assembly_add = None;
-        }
-        if self.assembly_import.as_ref().is_some_and(|d| d.key == key) {
-            self.assembly_import = None;
-        }
-    }
-
     /// Q-215 ph2: the keys of a focused assembly tab – Ctrl+S (save; a designator being edited is committed first),
     /// Ctrl+F4 (close), Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z (undo / redo; inside the designator editor they stay with its
     /// text). Taken before the project's own handlers, which would act on the active project document.
@@ -4770,7 +4733,7 @@ impl TracetiumApp {
         let Some(k) = self.edit_assembly() else {
             return;
         };
-        if self.own_close.is_some() || self.close_prompt.is_some() {
+        if self.close_prompt.is_some() {
             return;
         }
         // from the Properties panel: Ctrl+F4 is not the tab's, Ctrl+Z / Ctrl+Y stay with a text field being typed in
@@ -4809,9 +4772,6 @@ impl TracetiumApp {
             self.save_assembly(&k);
         }
         if close {
-            if let Some(d) = self.assembly_docs.get_mut(&k) {
-                let _ = d.commit_rename();
-            }
             self.close_assembly(&k);
         }
         if let Some(d) = self.assembly_docs.get_mut(&k) {
@@ -4912,21 +4872,6 @@ impl TracetiumApp {
         written
     }
 
-    /// Q-216 ph2: closes a library tab – a modified one asks Save / Don't Save / Cancel first.
-    pub fn close_harness(&mut self, key: &str) {
-        if self.harness_docs.get(key).is_some_and(|d| d.is_dirty()) {
-            self.own_close = Some((Tab::HarnessLib(key.to_string()), false));
-        } else {
-            self.drop_harness(key);
-        }
-    }
-
-    fn drop_harness(&mut self, key: &str) {
-        self.windows
-            .take(&mut self.dock, &Tab::HarnessLib(key.to_string()));
-        self.harness_docs.remove(key);
-    }
-
     /// Q-216 ph2: the keys of a focused harness library tab – Ctrl+S (save; a cell being edited is committed first),
     /// Ctrl+F4 (close), Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z (undo / redo; inside a cell editor they stay with its text).
     /// Taken before the project's own handlers, which would act on the active project document.
@@ -4948,7 +4893,7 @@ impl TracetiumApp {
         let Some(k) = self.focused_harness() else {
             return;
         };
-        if self.own_close.is_some() || self.close_prompt.is_some() {
+        if self.close_prompt.is_some() {
             return;
         }
         let editing = self.harness_docs.get(&k).is_some_and(|d| d.edit.is_some());
@@ -4975,9 +4920,6 @@ impl TracetiumApp {
             self.save_harness(&k);
         }
         if close {
-            if let Some(d) = self.harness_docs.get_mut(&k) {
-                let _ = d.commit_edit(None);
-            }
             self.close_harness(&k);
         }
         if let Some(d) = self.harness_docs.get_mut(&k) {
@@ -4989,7 +4931,7 @@ impl TracetiumApp {
         }
     }
 
-    /// Q-216 ph2: the New / Open Harness Library dialog and the "Save changes to <library>?" question.
+    /// Q-216 ph2: the New / Open Harness Library dialog.
     fn harness_windows(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         if let Some(mut d) = self.harness_file.take() {
@@ -5013,66 +4955,6 @@ impl TracetiumApp {
         }
         self.assembly_windows(&ctx);
         self.assembly_open_window(&ctx);
-        // Q-215 ph2 (spec §7b.9): one prompt for every document of our own format, keyed by its tab
-        let Some((tab, exit)) = self.own_close.clone() else {
-            return;
-        };
-        let open_now = match &tab {
-            Tab::HarnessLib(k) => self.harness_docs.contains_key(k),
-            Tab::Assembly(k) => self.assembly_docs.contains_key(k),
-            _ => false,
-        };
-        if !open_now {
-            self.own_close = None;
-            return;
-        }
-        let mut answer: Option<Option<bool>> = None;
-        let mut open = true;
-        prompt_window(&ctx, "Save Changes")
-            .id(egui::Id::new("hlib_save_changes"))
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .show(&ctx, |ui| {
-                ui.label(format!("Save changes to {}?", tab.title()));
-                ui.horizontal(|ui| {
-                    if ui.button("Save").clicked() {
-                        answer = Some(Some(true));
-                    }
-                    if ui.button("Don't Save").clicked() {
-                        answer = Some(Some(false));
-                    }
-                    if ui.button("Cancel").clicked() {
-                        answer = Some(None);
-                    }
-                });
-            });
-        if !open || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-            answer = Some(None);
-        }
-        match answer {
-            None => {}
-            Some(None) => self.own_close = None,
-            Some(Some(save)) => {
-                self.own_close = None;
-                let written = match &tab {
-                    Tab::HarnessLib(k) => !save || self.save_harness(k),
-                    Tab::Assembly(k) => !save || self.save_assembly(k),
-                    _ => true,
-                };
-                if !written {
-                    return; // not written: the document stays open
-                }
-                match &tab {
-                    Tab::HarnessLib(k) => self.drop_harness(k),
-                    Tab::Assembly(k) => self.drop_assembly(k),
-                    _ => {}
-                }
-                if exit {
-                    self.request_exit();
-                }
-            }
-        }
     }
 
     /// Document tabs currently open (dock order).
@@ -5084,114 +4966,6 @@ impl TracetiumApp {
                 _ => None,
             })
             .collect()
-    }
-
-    /// QUEUE Q-014: run a close command (tab menu, File / Project / Window menus, the project's right-click menu).
-    pub fn close_scope(&mut self, scope: closecmd::CloseScope) {
-        let (docs, then) = scope.plan(&self.open_document_tabs());
-        self.close_documents(docs, then);
-    }
-
-    /// Close `docs` and then do `then`; every modified document is asked about first (Save / Don't Save / Cancel –
-    /// Cancel stops the whole command). Exiting, closing the project or opening another one asks for EVERY modified
-    /// document of the project, open as a tab or not.
-    pub fn close_documents(&mut self, docs: Vec<String>, then: closecmd::CloseThen) {
-        // Q-212: a value still being typed into a field (a menu reached by keyboard, an accessibility click, or a
-        // project dropped onto the window – none of these moves the pointer) is committed first – the command runs
-        // two frames later and asks for it. Open is included too (Q-245): the drop / keyboard open routes never
-        // move egui focus, so an unconfirmed Properties value would otherwise be lost without a prompt.
-        if let Some(ctx) = self.egui_ctx.clone() {
-            if let Some(f) = focused_text_field(&ctx) {
-                ctx.memory_mut(|m| m.surrender_focus(f));
-                self.draft_cmd = Some((ctx.cumulative_frame_nr(), DraftCmd::Close(docs, then)));
-                ctx.request_repaint();
-                return;
-            }
-        }
-        // Q-216 ph2: a modified harness library is asked about before the app exits
-        if then == closecmd::CloseThen::Exit {
-            if let Some(k) = self
-                .harness_docs
-                .iter()
-                .find(|(_, d)| d.is_dirty())
-                .map(|(k, _)| k.clone())
-            {
-                self.own_close = Some((Tab::HarnessLib(k), true));
-                return;
-            }
-            // Q-215 ph2: and a modified assembly
-            if let Some(k) = self
-                .assembly_docs
-                .iter()
-                .find(|(_, d)| d.is_dirty())
-                .map(|(k, _)| k.clone())
-            {
-                self.own_close = Some((Tab::Assembly(k), true));
-                return;
-            }
-        }
-        let dirty = |d: &String| self.project.as_ref().is_some_and(|p| p.is_dirty(d));
-        let mut ask: Vec<String> = docs.iter().filter(|d| dirty(d)).cloned().collect();
-        if then != closecmd::CloseThen::Nothing {
-            for d in self.dirty_documents() {
-                if !ask.contains(&d) {
-                    ask.push(d);
-                }
-            }
-        }
-        let rest: Vec<String> = docs.into_iter().filter(|d| !ask.contains(d)).collect();
-        if ask.is_empty() {
-            self.finish_close(rest, then);
-        } else {
-            self.close_prompt = Some(ClosePrompt {
-                docs: ask,
-                rest,
-                then,
-            });
-        }
-    }
-
-    /// Every question answered: close the unmodified documents, then exit / close the project / open the other one.
-    fn finish_close(&mut self, rest: Vec<String>, then: closecmd::CloseThen) {
-        for d in rest {
-            self.remove_document_tab(&d);
-        }
-        match then {
-            closecmd::CloseThen::Nothing => {}
-            closecmd::CloseThen::Exit => {
-                self.exit_confirmed = true;
-                self.requests.push(AppRequest::Exit);
-            }
-            closecmd::CloseThen::CloseProject => self.close_project_now(),
-            closecmd::CloseThen::Open(input) => {
-                let pending = self.pending_description.take();
-                if let Err(e) = self.open_input_now(&input) {
-                    if self.open_choices.is_empty() {
-                        self.messages.push(e);
-                    }
-                }
-                // Q-353 (D3 b): the Description of a new project whose open waited for the save question
-                if let (Some((f, d)), Some(p)) = (pending, self.project.as_mut()) {
-                    if p.file == f {
-                        p.description = d;
-                    }
-                }
-            }
-        }
-    }
-
-    fn remove_document_tab(&mut self, d: &str) {
-        self.windows
-            .take(&mut self.dock, &Tab::Document(d.to_string()));
-        for a in [
-            &mut self.active_doc,
-            &mut self.active_sheet,
-            &mut self.active_board,
-        ] {
-            if a.as_deref() == Some(d) {
-                *a = None;
-            }
-        }
     }
 
     /// Close the project without asking (the caller asked already): its document tabs, the project, every window
@@ -5230,101 +5004,6 @@ impl TracetiumApp {
             .push(format!("Closed project {}", p.file_label()));
     }
 
-    /// Answer the pending save question: `Some(true)` = Save, `Some(false)` = Don't Save (the edits are dropped – the
-    /// document reloads from disk when opened again), `None` = Cancel (nothing closes, no exit).
-    pub fn answer_close_prompt(&mut self, save: Option<bool>) {
-        let Some(mut cp) = self.close_prompt.take() else {
-            return;
-        };
-        let Some(save) = save else {
-            self.pending_description = None;
-            return;
-        };
-        if cp.docs.is_empty() {
-            return;
-        }
-        let d = cp.docs.remove(0);
-        if save {
-            // D-080: the close question already asked – the Workspace warning goes to Messages once
-            self.ws_save_warning_once();
-        }
-        if let Some(p) = self.project.as_mut() {
-            if save {
-                match p.save(&d) {
-                    Ok(m) => self.messages.push(m),
-                    Err(e) => {
-                        // a failed save keeps the document open and stops an exit
-                        self.messages.push(e);
-                        return;
-                    }
-                }
-            } else if !p.discard_new(&d) {
-                p.sheets.remove(&d);
-                p.boards.remove(&d);
-            }
-        }
-        self.windows.take(&mut self.dock, &Tab::Document(d.clone()));
-        if self.active_doc.as_deref() == Some(d.as_str()) {
-            self.active_doc = None;
-        }
-        if self.active_sheet.as_deref() == Some(d.as_str()) {
-            self.active_sheet = None;
-        }
-        if self.active_board.as_deref() == Some(d.as_str()) {
-            self.active_board = None;
-        }
-        if !cp.docs.is_empty() {
-            self.close_prompt = Some(cp);
-        } else {
-            self.finish_close(cp.rest, cp.then);
-        }
-    }
-
-    /// The save question (RefEDA "Confirm": Save / Don't Save / Cancel; Enter = Save, Esc = Cancel).
-    fn close_prompt_window(&mut self, ui: &mut egui::Ui) {
-        let Some(cp) = self.close_prompt.clone() else {
-            return;
-        };
-        let Some(d) = cp.docs.first().cloned() else {
-            self.close_prompt = None;
-            return;
-        };
-        let mut answer: Option<Option<bool>> = None;
-        let mut open = true;
-        prompt_window(ui.ctx(), "Save Changes")
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .show(ui.ctx(), |ui| {
-                ui.label(format!("Save changes to {}?", tab_name(&d)));
-                if cp.docs.len() > 1 {
-                    ui.label(format!(
-                        "{} more modified documents follow.",
-                        cp.docs.len() - 1
-                    ));
-                }
-                ui.horizontal(|ui| {
-                    if ui.button("Save").clicked() {
-                        answer = Some(Some(true));
-                    }
-                    if ui.button("Don't Save").clicked() {
-                        answer = Some(Some(false));
-                    }
-                    if ui.button("Cancel").clicked() {
-                        answer = Some(None);
-                    }
-                });
-            });
-        if !open || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-            answer = Some(None);
-        } else if answer.is_none() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-            answer = Some(Some(true));
-        }
-        if let Some(a) = answer {
-            self.answer_close_prompt(a);
-        }
-    }
-
     pub fn close_active_document_tab(&mut self) {
         let focused = self.dock.focused_leaf();
         let pick = focused
@@ -5354,16 +5033,9 @@ impl TracetiumApp {
                 .find(|(p, _)| *p == path)
                 .map(|(_, t)| t.clone());
             // Q-215 ph2: a tab of our own format closes through its own path (its document is dropped too)
-            match &tab {
-                Some(Tab::HarnessLib(k)) => {
-                    self.close_harness(&k.clone());
-                    return;
-                }
-                Some(Tab::Assembly(k)) => {
-                    self.close_assembly(&k.clone());
-                    return;
-                }
-                _ => {}
+            if let Some(t @ (Tab::HarnessLib(_) | Tab::Assembly(_))) = tab {
+                self.close_tabs(vec![t], closecmd::CloseThen::Nothing);
+                return;
             }
             if let Some(Tab::Document(d)) = tab {
                 if self.project.as_ref().is_some_and(|p| p.is_dirty(&d)) {
@@ -5938,8 +5610,11 @@ impl TracetiumApp {
             }
         }
         let mut actions = Vec::new();
-        let hl_keys = self.focused_harness();
-        let asm_keys = self.focused_assembly();
+        // while a save question is open its Enter and Esc are not the document's behind it
+        let asked = self.close_prompt.is_some();
+        let hl_keys = self.focused_harness().filter(|_| !asked);
+        let asm_keys = self.focused_assembly().filter(|_| !asked);
+        let closable = self.closable_tabs();
         self.track_props_assembly();
         let now = ui.input(|i| i.time);
         self.harness_libs.refresh(
@@ -5997,6 +5672,7 @@ impl TracetiumApp {
             mpn_params: &self.autosave.prefs.connector_mpn_params,
             here: None,
             win_list: self.windows.list(),
+            closable,
         };
         let before = self.dock.clone();
         // tester issue #1: a panel dropped anywhere on another panel docks there by the region under the pointer
@@ -6068,14 +5744,7 @@ impl TracetiumApp {
                 }
                 Action::AssemblyProjects(c) => self.assembly_projects_click(c),
                 Action::AssemblyMenu(k, c) => self.assembly_canvas_command(&k, c),
-                Action::OwnAskClose(t) => self.own_close = Some((t, false)),
-                Action::OwnClosed(Tab::HarnessLib(k)) => {
-                    self.harness_docs.remove(&k);
-                }
-                Action::OwnClosed(Tab::Assembly(k)) => {
-                    self.assembly_docs.remove(&k);
-                }
-                Action::OwnClosed(_) => {}
+                Action::ShowHarness(k) => self.show_harness(&k),
                 Action::ViewConfig(d) => {
                     // L over a board / its layer-tab menu: that board's configuration in the panel
                     self.active_board = Some(d);
@@ -6349,14 +6018,14 @@ impl TracetiumApp {
         // the program ends normally: the auto-saved copies are not needed (Q-072)
         if ui.input(|i| i.viewport().close_requested())
             && self.draft_cmd.is_none()
-            && (self.exit_confirmed || self.dirty_documents().is_empty())
+            && (self.exit_confirmed || !self.any_unsaved())
         {
             self.autosave_clear();
         }
         if ui.input(|i| i.viewport().close_requested())
             && self.draft_cmd.is_none()
             && !self.exit_confirmed
-            && !self.dirty_documents().is_empty()
+            && self.any_unsaved()
         {
             ui.ctx()
                 .send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -8054,7 +7723,7 @@ impl TracetiumApp {
             }
             self.recent_menus(ui);
             // QUEUE Q-014: File › Close (Ctrl+F4) – the active document, asking first when it is modified
-            let any_doc = !self.open_document_tabs().is_empty();
+            let any_doc = !self.closable_tabs().is_empty();
             if ui
                 .add_enabled(any_doc, egui::Button::new("Close  Ctrl+F4"))
                 .clicked()
@@ -10028,7 +9697,7 @@ impl TracetiumApp {
                 ui.close();
             }
             // QUEUE Q-014: Window › Close Documents (every document) / Close All (documents and the project)
-            let any_doc = !self.open_document_tabs().is_empty();
+            let any_doc = !self.closable_tabs().is_empty();
             if ui
                 .add_enabled(any_doc, egui::Button::new("Close Documents"))
                 .clicked()
@@ -10174,6 +9843,8 @@ struct Viewer<'a> {
     /// Q-232 ph2: the window being drawn (`None` = main) and the extra windows (tab menu "Move to Window ▸").
     here: Option<u64>,
     win_list: Vec<(u64, String)>,
+    /// Q-351: what the close commands can close now ([`TracetiumApp::closable_tabs`]).
+    closable: Vec<Tab>,
 }
 
 /// What drawing the extra windows of one frame left for the app (Q-232 ph2).
@@ -10420,7 +10091,7 @@ impl TabViewer for Viewer<'_> {
                 // Q-215 ph2 (c) (spec §7b.8): the open assemblies are nodes of their own below the board project
                 match self.project.as_deref_mut() {
                     None => {
-                        if self.assembly_docs.is_empty() {
+                        if self.assembly_docs.is_empty() && self.harness_docs.is_empty() {
                             ui.label("No project in the workspace");
                         }
                     }
@@ -10466,7 +10137,7 @@ impl TabViewer for Viewer<'_> {
                             });
                         let (top, children) = p.hierarchy();
                         let docs = p.project.documents.clone();
-                        egui::CollapsingHeader::new("Source Documents")
+                        let source = egui::CollapsingHeader::new("Source Documents")
                             .default_open(true)
                             .show(ui, |ui| {
                                 for t in &top {
@@ -10476,18 +10147,23 @@ impl TabViewer for Viewer<'_> {
                                     self.doc_label(ui, &d.path);
                                 }
                             });
-                        let others: Vec<_> = docs
+                        let (sources, others): (Vec<_>, Vec<_>) = docs
                             .iter()
-                            .filter(|d| !matches!(d.kind, DocKind::Schematic | DocKind::Pcb))
-                            .collect();
+                            .partition(|d| matches!(d.kind, DocKind::Schematic | DocKind::Pcb));
+                        self.folder_menu(&source.header_response, "Source Documents", |t| {
+                            free_documents::is_member(t, &sources)
+                        });
                         if !others.is_empty() {
-                            egui::CollapsingHeader::new("Other Documents")
+                            let other = egui::CollapsingHeader::new("Other Documents")
                                 .default_open(false)
                                 .show(ui, |ui| {
-                                    for d in others {
+                                    for d in &others {
                                         self.doc_label(ui, &d.path);
                                     }
                                 });
+                            self.folder_menu(&other.header_response, "Other Documents", |t| {
+                                free_documents::is_member(t, &others)
+                            });
                         }
                         // a KiCad project (Q-094 phase 4): the rows of its own library tables and its side files.
                         // Read only – a row says in its hover text where it points; a library that is not there is
@@ -10497,14 +10173,7 @@ impl TabViewer for Viewer<'_> {
                         }
                     }
                 }
-                if !self.assembly_docs.is_empty() {
-                    if self.project.is_some() {
-                        ui.separator();
-                    }
-                    if let Some(c) = assembly_doc::projects_nodes(ui, self.assembly_docs) {
-                        self.actions.push(Action::AssemblyProjects(c));
-                    }
-                }
+                self.free_documents(ui);
             }
             Tab::Document(doc) => {
                 // the document drawn decides the file grid of what its editor places (Q-115); afterwards the
@@ -10647,17 +10316,18 @@ impl TabViewer for Viewer<'_> {
             ui.close();
         }
         ui.separator();
-        let Tab::Document(d) = &*tab else {
+        if !free_documents::is_closable(tab) {
             return;
-        };
-        let name = tab.title().to_string();
-        let mut pick = None;
-        if ui.button(format!("Close {name}")).clicked() {
-            pick = Some(closecmd::CloseScope::Doc(d.clone()));
         }
-        let g = closecmd::DocGroup::of(d);
-        if ui.button(g.close_all_caption()).clicked() {
-            pick = Some(closecmd::CloseScope::SameKind(d.clone()));
+        let mut pick = None;
+        if ui.button(format!("Close {}", tab.title())).clicked() {
+            pick = Some(closecmd::CloseScope::Tabs(vec![tab.clone()]));
+        }
+        if let Tab::Document(d) = &*tab {
+            let g = closecmd::DocGroup::of(d);
+            if ui.button(g.close_all_caption()).clicked() {
+                pick = Some(closecmd::CloseScope::SameKind(d.clone()));
+            }
         }
         if ui.button("Close All Documents").clicked() {
             pick = Some(closecmd::CloseScope::AllDocuments);
@@ -10683,18 +10353,12 @@ impl TabViewer for Viewer<'_> {
                 return egui_dock::tab_viewer::OnCloseResponse::Ignore;
             }
         }
-        let dirty = match &*tab {
-            Tab::HarnessLib(k) => Some(self.harness_docs.get(k).is_some_and(|d| d.is_dirty())),
-            Tab::Assembly(k) => Some(self.assembly_docs.get(k).is_some_and(|d| d.is_dirty())),
-            _ => None,
-        };
-        match dirty {
-            Some(true) => {
-                self.actions.push(Action::OwnAskClose(tab.clone()));
-                return egui_dock::tab_viewer::OnCloseResponse::Ignore;
-            }
-            Some(false) => self.actions.push(Action::OwnClosed(tab.clone())),
-            None => {}
+        // Q-351: a document of our own format always closes through the close command – it takes a value still being
+        // typed, asks when needed and drops the document with its windows
+        if matches!(&*tab, Tab::HarnessLib(_) | Tab::Assembly(_)) {
+            self.actions
+                .push(Action::Close(closecmd::CloseScope::Tabs(vec![tab.clone()])));
+            return egui_dock::tab_viewer::OnCloseResponse::Ignore;
         }
         egui_dock::tab_viewer::OnCloseResponse::Close
     }

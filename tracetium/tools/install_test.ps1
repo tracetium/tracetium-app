@@ -4422,6 +4422,26 @@ if (Test-Path $hmnPath) { try { $hmnFams = ((([System.Text.Encoding]::UTF8.GetSt
 $hlmenuOk = ($hmnFams -eq "SYN-M1,SYN-M2") -and ($uhmn.ok -eq $true) -and ($uhmn.steps_done -eq $uhmn.steps_total)
 Write-Host "Q-257 hlmenu $hlmenuOk $($uhmn.steps_done) / $($uhmn.steps_total) families $hmnFams"
 $sheetsOk = $sheetsOk -and $hlmenuOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $hlmenuOk'
+# QUEUE Q-351: freeclose - an assembly and a harness library close from Projects > Free Documents and by Window > Close
+# All (saved: one board, the family SYN-F1; the sheet answered with Don't Save keeps its note); folderclose - Close All
+# of the panel's folders (the library answered with Don't Save has no family)
+$ufrc = Read-Json (Join-Path $Out "ui_script_freeclose.json")
+$ufoc = Read-Json (Join-Path $Out "ui_script_folderclose.json")
+$fcDir = Join-Path $Out "sample_freeclose"
+$fcAsm = Join-Path (Join-Path $fcDir "Sys") "Sys.TrMbd"
+$fcLib = Join-Path $fcDir "Loose.TrHlib"
+$foLib = Join-Path (Join-Path $Out "sample_folderclose") "Loose.TrHlib"
+$fcBoards = -1; $fcFams = "?"; $foFams = -1
+if (Test-Path $fcAsm) { try { $fcBoards = @((([System.Text.Encoding]::UTF8.GetString([System.IO.File]::ReadAllBytes($fcAsm))) | ConvertFrom-Json).boards | Where-Object { $_ }).Count } catch { $fcBoards = -1 } }
+if (Test-Path $fcLib) { try { $fcFams = ((([System.Text.Encoding]::UTF8.GetString([System.IO.File]::ReadAllBytes($fcLib))) | ConvertFrom-Json).families | ForEach-Object { $_.name }) -join "," } catch { $fcFams = "?" } }
+if (Test-Path $foLib) { try { $foFams = @((([System.Text.Encoding]::UTF8.GetString([System.IO.File]::ReadAllBytes($foLib))) | ConvertFrom-Json).families | Where-Object { $_ }).Count } catch { $foFams = -1 } }
+$fcText = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path $fcDir "Child.SchDoc")))
+$fcRec = ($fcText -split "\|RECORD=28\|")[1]
+if ($fcRec) { $fcRec = ($fcRec -split [char]0)[0] }
+$freecloseOk = ($fcBoards -eq 1) -and ($fcFams -eq "SYN-F1") -and ($fcRec -match "Location\.X=600") -and ($ufrc.ok -eq $true) -and ($ufrc.steps_done -eq $ufrc.steps_total)
+$foldercloseOk = ($foFams -eq 0) -and ($ufoc.ok -eq $true) -and ($ufoc.steps_done -eq $ufoc.steps_total)
+Write-Host "Q-351 freeclose $freecloseOk $($ufrc.steps_done) / $($ufrc.steps_total) boards $fcBoards families $fcFams folderclose $foldercloseOk $($ufoc.steps_done) / $($ufoc.steps_total)"
+$sheetsOk = $sheetsOk -and $freecloseOk -and $foldercloseOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $freecloseOk -and $foldercloseOk'
 # QUEUE Q-216 ph3: hlmate - Tools > Preferences... > Harness Libraries gets the sample Syn.TrHlib (path field, Add Library,
 # OK); on the synthetic KiCad board J1 (MPN SYN-B2) shows its family and the verified / suggested housings in Properties,
 # J2 (MPN in no table) "unknown family"; the board file is only read (sha256 of the fixture text as THIS script writes

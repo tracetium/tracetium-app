@@ -54,6 +54,7 @@ mod find_similar;
 mod find_text;
 mod footprint_new_pad_designator;
 mod fpwizard;
+mod free_documents;
 mod gestures;
 mod harness_lib_doc;
 mod harness_mate;
