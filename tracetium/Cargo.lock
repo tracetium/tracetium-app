@@ -3809,7 +3809,9 @@ version = "0.8.0"
 dependencies = [
  "serde",
  "serde_json",
+ "tr-model",
  "tr-pdn",
+ "tr-pdn-extract",
 ]
 
 [[package]]
