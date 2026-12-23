@@ -6,6 +6,8 @@ use super::*;
 mod board_select_scripts;
 #[path = "drc_scripts.rs"]
 mod drc_scripts;
+#[path = "view3d_scripts.rs"]
+mod view3d_scripts;
 
 /// The scripts ui_driver.rs reaches through this module – its G23 ceiling leaves no line for a new match arm or
 /// `mod` line: `sheetsnap` (Q-348, below), `selcopper` (Q-371, board_select_scripts.rs) and `pinshort` (Q-285,
@@ -16,6 +18,7 @@ pub(super) fn by_name(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
         "arrangerect" => board_select_scripts::arrange_within_rectangle(arg), // Q-398
         "selphys" => board_select_scripts::select_physical_connection(arg),   // Q-372
         "pinshort" => drc_scripts::pin_short(arg),                            // Q-285
+        "view3dpresets" => view3d_scripts::presets(arg),                      // Q-396
         _ => sheet_snap(arg),
     }
 }

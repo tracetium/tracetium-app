@@ -1,5 +1,5 @@
 //! QUEUE Q-015 (P-schematic-0170 / P-schematic-0182): Place › Part with a two-part library component – the part floats
-//! on the cursor (drawn before the click), Tab › Properties shows "Part A (1 of 2)", the designator typed there (U1)
+//! on the cursor (drawn before the click), Tab › Properties shows "Part A of Parts 2", the designator typed there (U1)
 //! walks the parts (U1A, U1B) and then counts up (U2A); the saved sheet keeps the designators U1 / U1 / U2 and the
 //! parts as CurrentPartId 1 / 2 / 1.
 use egui::accesskit::Role;
@@ -120,7 +120,7 @@ fn two_part_component_floats_walks_its_parts_and_counts_up() {
     assert!(h.state().placement_paused);
     assert!(h
         .query_all(by())
-        .any(|n| n.value().as_deref() == Some("A (1 of 2)")));
+        .any(|n| n.value().as_deref() == Some("Part A")));
     retype(&mut h, "U?", "U1");
     h.key_press(egui::Key::Tab);
     h.run();
@@ -141,7 +141,7 @@ fn two_part_component_floats_walks_its_parts_and_counts_up() {
     h.run();
     assert!(h
         .query_all(by())
-        .any(|n| n.value().as_deref() == Some("B (2 of 2)")));
+        .any(|n| n.value().as_deref() == Some("Part B")));
     assert!(h
         .query_all(by().role(Role::TextInput))
         .any(|n| n.value().as_deref() == Some("U2")));
@@ -153,11 +153,11 @@ fn two_part_component_floats_walks_its_parts_and_counts_up() {
     // a placed part: Properties › Part picks the other part of U2 (one undo step) – U2A becomes U2B
     click(&mut h, at(8000.0));
     h.query_all(by())
-        .find(|n| n.value().as_deref() == Some("A (1 of 2)"))
+        .find(|n| n.value().as_deref() == Some("Part A"))
         .expect("Properties › Part of the selected U2A")
         .click();
     h.run();
-    h.get_by_label("B (2 of 2)").click();
+    h.get_by_label("Part B").click();
     h.run();
     assert_eq!(duals(&sheet(&h))[2], (8000, 2, "U2B".to_string()));
     h.get_by_label("File").click();

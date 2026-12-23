@@ -84,6 +84,7 @@ pub mod route;
 pub mod rules_editor;
 pub mod saveas;
 pub mod sch_clip;
+pub mod sheet_align;
 mod sheet_props;
 pub mod sheetgrid;
 pub mod sheetnum;
@@ -92,6 +93,7 @@ pub mod textbench;
 pub mod theme;
 pub mod toast;
 pub mod view3d;
+pub mod view3d_presets;
 pub mod viewcfg;
 pub mod violations;
 pub mod windows;
@@ -410,6 +412,8 @@ enum Action {
     ShowDifferencesOf(String),
     /// Q-025: post-selection filter – the narrowed selection of this document (board = board ids, else sheet ids).
     SetSelection(String, bool, Vec<u64>),
+    /// Right-click menu of a sheet: Align ⏵ / Move Selection by X, Y….
+    Align(String, sheet_align::Cmd),
     OpenDocument(String),
     /// Open the project document with this file name (sheet symbol target).
     OpenSheetFile(String),
@@ -1685,6 +1689,7 @@ pub struct TracetiumApp {
     pub last_matches: Vec<(String, Vec<u64>)>,
     /// Q-408: the Find Text window and its last search.
     pub find_text: find_text::FindText,
+    pub sheet_align: sheet_align::SheetAlign,
     /// Q-025: the open Find Similar Objects window.
     pub find_similar: Option<find_similar::FindSimilar>,
     /// Q-025: post-selection filter of the Properties panel – the selection it narrowed (document, full selection).
@@ -2072,6 +2077,7 @@ impl TracetiumApp {
             last_match_docs: 0,
             last_matches: Vec::new(),
             find_text: Default::default(),
+            sheet_align: Default::default(),
             find_similar: None,
             post_filter: None,
             string_defaults: Default::default(),
@@ -3424,6 +3430,7 @@ impl TracetiumApp {
             self.chord.clear();
             return;
         }
+        self.align_keys(&ctx);
         // Q-025: Shift+F = Find Similar Objects (click the reference); Esc cancels a command waiting for a click
         if self.tool.is_none()
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::SHIFT, egui::Key::F))
@@ -4071,6 +4078,8 @@ impl TracetiumApp {
                     self.jump_text.clear();
                 }
                 C::FindText => self.find_text_open(),
+                C::Align => self.align_palette(sheet_align::Cmd::Window),
+                C::MoveBy => self.align_palette(sheet_align::Cmd::MoveBy),
                 C::FitDocument => {
                     if let Some(d) = &self.active_doc {
                         ctx.memory_mut(|m| {
@@ -6095,6 +6104,7 @@ impl TracetiumApp {
                 Action::FilterApply => {
                     self.filter_panel_apply();
                 }
+                Action::Align(d, c) => self.align_command(&d, c),
                 Action::ClearFilter(d) => {
                     self.clear_result_filter(&d);
                 }
@@ -6340,6 +6350,7 @@ impl TracetiumApp {
         self.kicad_part_dialog(ui);
         self.jump_window(ui);
         self.find_text_window(ui);
+        self.align_windows(ui);
         self.find_similar_window(&ui.ctx().clone());
         self.connections_windows(ui);
         self.palette_window(ui);
@@ -8307,6 +8318,7 @@ impl TracetiumApp {
             // Q-097: on a board the drawing-order commands restack polygon pours (pour order of their layer)
             ui.add_enabled_ui(on_sheet || on_board, |ui| {
                 ui.menu_button("Move", |ui| {
+                    self.move_by_menu(ui);
                     for cmd in PickCmd::ORDER {
                         let hover = match (cmd, on_board) {
                             (PickCmd::BringToFrontOf { .. }, false) => "Click the object, then the object it is drawn directly above.",
@@ -8325,6 +8337,7 @@ impl TracetiumApp {
                     }
                 });
             });
+            self.align_menu(ui);
             ui.separator();
             // QUEUE Q-257: a focused harness library tab – Undo / Redo name its step (as Ctrl+Z / Ctrl+Y do); a cell
             // being edited is committed first (a refused value keeps its editor and nothing is undone). The project's
@@ -8921,6 +8934,11 @@ impl TracetiumApp {
                     ui.close();
                 }
             }
+            let v3 = match (&board, self.project.as_mut()) {
+                (Some(b), Some(p)) => Some(p.view3d.entry(b.clone()).or_default()),
+                _ => None,
+            };
+            view3d_presets::view_menu(ui, v3);
             if ui
                 .add_enabled(board.is_some(), egui::Button::new("View Configuration…  L"))
                 .clicked()
@@ -12950,6 +12968,9 @@ impl Viewer<'_> {
                         ui.close();
                     }
                 }
+                let c = sheet_align::context_items(ui, &ed.sheet, sel);
+                self.actions
+                    .extend(c.map(|c| Action::Align(doc.to_string(), c)));
                 ui.separator();
                 ui.menu_button("Place", |ui| {
                     for (label, tool) in [
@@ -15009,7 +15030,7 @@ fn navigate(
 
 impl Viewer<'_> {
     /// 3D Layout Mode of a board tab: the tr-3d scene (built on a worker thread), Shift+right-drag or middle-drag
-    /// orbits, right-drag pans, wheel zooms, 0 = top view again (RefEDA's 3D mouse map).
+    /// orbits, right-drag pans, wheel zooms (RefEDA's 3D mouse map); preset views: [`view3d_presets`].
     fn board_3d(
         ui: &mut egui::Ui,
         v3: &mut view3d::View3d,
@@ -15042,19 +15063,11 @@ impl Viewer<'_> {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(50));
         }
+        view3d_presets::apply(ui, &resp, v3, &scene);
         let cam = v3
             .camera
             .get_or_insert_with(|| view3d::Camera::fit(&scene, rect));
-        let (shift, zero, scroll) = ui.input(|i| {
-            (
-                i.modifiers.shift,
-                !i.modifiers.any() && i.key_pressed(egui::Key::Num0),
-                i.smooth_scroll_delta.y,
-            )
-        });
-        if resp.hovered() && zero {
-            *cam = view3d::Camera::fit(&scene, rect);
-        }
+        let (shift, scroll) = ui.input(|i| (i.modifiers.shift, i.smooth_scroll_delta.y));
         if resp.dragged_by(egui::PointerButton::Middle)
             || (shift && resp.dragged_by(egui::PointerButton::Secondary))
         {
@@ -15106,7 +15119,7 @@ impl Viewer<'_> {
             rect.left_bottom() + egui::vec2(8.0, -8.0),
             egui::Align2::LEFT_BOTTOM,
             format!(
-                "3D {how}{adapter} · {shown} triangles drawn · Shift+right-drag rotate · right-drag pan · wheel zoom · 0 top view · 2 = 2D"
+                "Right-click views · Shift+right-drag rotate · right-drag pan · wheel zoom · 0 top view · 2 = 2D · {shown} triangles drawn · 3D {how}{adapter}"
             ),
             egui::FontId::monospace(11.0),
             ui.visuals().weak_text_color(),
@@ -21934,5 +21947,20 @@ mod place_name_tests {
         assert_eq!(super::next_place_name("A007"), "A008");
         assert_eq!(super::next_place_name("CLK"), "CLK");
         assert_eq!(super::next_place_name("9"), "10");
+        // measured in the reference tool (Q-338): only a number at the very end counts, a negation mark ends it
+        for (typed, next) in [
+            ("D9", "D10"),
+            ("D09", "D10"),
+            ("D007", "D008"),
+            ("A1B", "A1B"),
+            ("NET", "NET"),
+            (r"D\0\", r"D\0\"),
+            (r"D\9\", r"D\9\"),
+            (r"D\8", r"D\9"),
+            (r"D\9", r"D\10"),
+            (r"\S0", r"\S1"),
+        ] {
+            assert_eq!(super::next_place_name(typed), next, "{typed}");
+        }
     }
 }

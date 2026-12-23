@@ -246,18 +246,8 @@ fn copper_slivers_agree_with_a_raster_of_the_same_copper() {
                 })
                 .collect()
         };
-        // small pieces of its own a pour with the limit as its threshold keeps: only four tolerances under it
-        let kept = |q: &Patch| {
-            let span = (q.bb[2] - q.bb[0]).max(q.bb[3] - q.bb[1]) as f64;
-            neck >= LIMIT && q.contacts == 0 && span <= 3.0 * limit
-        };
-        let mut sure = slivers(edge, -SLOP);
-        sure.retain(|q| !kept(q));
-        let mut maybe = slivers(edge, SLOP);
-        maybe.retain(|q| !kept(q));
-        if neck >= LIMIT {
-            maybe.extend(slivers(limit - 4.0 * tol, SLOP));
-        }
+        let sure = slivers(edge, -SLOP);
+        let maybe = slivers(edge, SLOP);
         let limits = Limits {
             copper_sliver: Some(Limit {
                 min: LIMIT * UM,
