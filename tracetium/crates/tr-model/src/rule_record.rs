@@ -121,6 +121,11 @@ impl<'a> Rec<'a> {
             .and_then(|v| v.trim().parse().ok())
             .unwrap_or_default()
     }
+    /// A number > 0 and at most `max`; `None` = the key is missing, unreadable or out of that range.
+    fn limit(&self, key: &str, max: f64) -> Option<f64> {
+        let v: f64 = self.get(key)?.trim().parse().ok()?;
+        (v > 0.0 && v <= max).then_some(v)
+    }
     fn r3(&self, min: &str, pref: &str, max: &str) -> Range3 {
         Range3 {
             min: self.len(min),
@@ -406,6 +411,15 @@ pub fn kind_of(raw: &[(String, String)], layer_keys: &[(String, u8)]) -> RuleKin
             assembly: k.starts_with("Assembly"),
             valid: p.get("VALID").and_then(|v| v.trim().parse().ok()),
             allow_multiple: p.flag("ALLOWMULTIPLE"),
+        },
+        // keys measured in RefEDA (rules_zoo.PcbDoc DEF_21 / DEF_47, Q-299); a record whose limit cannot be read stays
+        // `Other` (kept, never checked against a made-up limit)
+        "AcuteAngle" if p.limit("MINIMUM", 180.0).is_some() => RuleKind::AcuteAngle {
+            min_angle_deg: p.limit("MINIMUM", 180.0).unwrap_or_default(),
+            tracks_only: p.flag("CHECKTRACKSONLY"),
+        },
+        "SMDNeckDown" if p.limit("PERCENT", f64::MAX).is_some() => RuleKind::SmdNeckDown {
+            percent: p.limit("PERCENT", f64::MAX).unwrap_or_default(),
         },
         other => RuleKind::Other {
             kind: other.to_string(),

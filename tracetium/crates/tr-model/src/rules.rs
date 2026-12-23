@@ -169,16 +169,16 @@ pub enum RuleKind {
         corner: bool,
         side: bool,
     },
-    /// Code-only kind (since Q-052 phase 4): the file keys of the Acute Angle rule are UNVERIFIED (no corpus
-    /// sample), so no reader makes it and no writer stores it – a file rule of the type stays [`RuleKind::Other`].
+    /// Acute Angle (`MINIMUM`, `CHECKTRACKSONLY`; read from files since Q-431). A record without a readable limit stays
+    /// [`RuleKind::Other`].
     /// `min_angle_deg`: the smallest angle allowed between two pieces of copper that meet; `tracks_only`: only
     /// track-to-track corners are looked at.
     AcuteAngle {
         min_angle_deg: f64,
         tracks_only: bool,
     },
-    /// Code-only kind (since Q-052 phase 4; keys UNVERIFIED like [`RuleKind::AcuteAngle`]): the largest allowed
-    /// track width on an SMD pad in percent of the pad's width.
+    /// SMD Neck-Down (`PERCENT`; read from files since Q-431, like [`RuleKind::AcuteAngle`]): the largest allowed
+    /// track width on an SMD pad in percent of the pad's shorter side.
     SmdNeckDown {
         percent: f64,
     },
@@ -308,7 +308,6 @@ impl RuleKind {
             RuleKind::SmdToCorner { .. } => "SMDToCorner",
             RuleKind::SmdToPlane { .. } => "SMDToPlane",
             RuleKind::SmdEntry { .. } => "SMDEntry",
-            // code-only kinds: these names are never written to a file
             RuleKind::AcuteAngle { .. } => "AcuteAngle",
             RuleKind::SmdNeckDown { .. } => "SMDNeckDown",
             RuleKind::RoutingCorners { .. } => "RoutingCorners",
@@ -397,12 +396,6 @@ impl NetScope {
 impl Rule {
     /// The rule's type in the catalogue: from the record's `RULEKIND` when it has one, else from the typed kind.
     pub fn rule_type(&self) -> crate::rule_types::RuleType {
-        // the code-only kinds have no file spelling to look up
-        match self.kind {
-            RuleKind::AcuteAngle { .. } => return crate::rule_types::RuleType::AcuteAngle,
-            RuleKind::SmdNeckDown { .. } => return crate::rule_types::RuleType::SmdNeckDown,
-            _ => {}
-        }
         crate::rule_types::RuleType::from_kind(self.param("RULEKIND").unwrap_or(self.kind.name()))
     }
     /// Value of a record key (ASCII case-insensitive, like the file readers).

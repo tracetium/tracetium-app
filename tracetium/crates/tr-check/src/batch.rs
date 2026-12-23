@@ -1177,10 +1177,6 @@ pub fn run_batch(
         let state = match info.usage {
             RuleUse::Checked if ticked => TypeState::Checked,
             RuleUse::Checked if enabled > 0 => TypeState::NotTicked,
-            // an engine-only type the caller asked for by name was evaluated
-            RuleUse::NotYet if ticked && crate::more::ENGINE_ONLY.contains(&info.ty) => {
-                TypeState::Checked
-            }
             RuleUse::NotYet if enabled > 0 => TypeState::NoCheck,
             _ => continue,
         };
@@ -1200,6 +1196,22 @@ pub fn run_batch(
             .is_some_and(|r| r.enabled && opts.types.contains(&r.ty));
         if checked {
             res.warnings.push(i.message.clone());
+        }
+    }
+    // a rule whose limit could not be read from its record was not evaluated: said, never passed over
+    for ty in [RuleType::AcuteAngle, RuleType::SmdNeckDown] {
+        if !opts.types.contains(&ty) {
+            continue;
+        }
+        for r in rules.of_type(&ty).iter().filter(|r| r.enabled) {
+            let kind = board.rules().get(r.id).map(|m| &m.kind);
+            if matches!(kind, Some(RuleKind::Other { .. })) {
+                res.warnings.push(format!(
+                    "{}: rule {} not checked – its limit is missing or cannot be read",
+                    ty.display_name(),
+                    r.name
+                ));
+            }
         }
     }
     for s in &res.summary {

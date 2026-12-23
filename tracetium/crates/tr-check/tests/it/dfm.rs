@@ -893,7 +893,8 @@ fn acid_traps_are_sharp_corners_and_only_warn() {
     let v = of(&r, DfmCheck::AcidTrap);
     assert_eq!(v.len(), 1, "{:?}", r.findings);
     assert_eq!(v[0].severity, Severity::Warning);
-    assert_eq!(v[0].at, p(10_000, 5_000));
+    // the tip of the notch between the copper edges (Q-431)
+    assert_eq!(v[0].at, tr_model::Point::new(975_857_864, 510_000_000));
     assert!(v[0].message.starts_with("Acid trap: "), "{}", v[0].message);
     assert!(check(&corner((10_000, 8_000)), l()).findings.is_empty());
     assert_eq!(r.summary[8].limit.0, "90° at least");
