@@ -984,7 +984,7 @@ pub fn all() -> Vec<ToolDef> {
                 case. A parameter ClassName puts the part into the component class of that name (several classes: \
                 names separated by commas) – the class reaches the board with update_pcb, and the answer lists the \
                 component classes the design now gives the part. get_sheet lists a part's parameters. A \
-                locked parameter refuses a new value (only the user can unlock it, in Properties) but can be \
+                parameter whose value is locked refuses a new one (only the user can unlock it, in Properties) but can be \
                 removed. The designator is changed with set_text. One undo step.",
             input: obj(json!({"document": {"type": "string", "description": DOC},
                 "id": {"type": "integer", "minimum": 0, "description": "The part (kind Component)"},

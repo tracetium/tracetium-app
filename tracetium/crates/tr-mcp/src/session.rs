@@ -3081,11 +3081,8 @@ fn set_text(app: &mut TracetiumApp, args: &Value) -> ToolResult {
             format!("The text already is {stored:?} – nothing changed"),
         ));
     }
-    if tr_ui::place::parameter_locked(&ed.sheet, id) {
-        return Err(ToolError::new(
-            "invalid",
-            tr_ui::place::locked_reason(&o.name),
-        ));
+    if tr_ui::place::parameter_value_locked(&ed.sheet, id) {
+        return Err(ToolError::new("invalid", tr_ui::place::locked_reason(o)));
     }
     let label =
         tr_ui::place::edit_text(ed, id, &stored).ok_or_else(|| failed("object vanished"))?;

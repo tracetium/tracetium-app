@@ -238,6 +238,13 @@ pub enum LineStyle {
     DashDot,
 }
 
+/// The part of a parameter that is read-only on its own (see [`SchObject::half_lock`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HalfLock {
+    Name,
+    Value,
+}
+
 /// One schematic object with the typed fields viewers need plus the raw record.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SchObject {
@@ -284,9 +291,13 @@ pub struct SchObject {
     pub show_designator: bool,
     /// Lock of a parameter row (Properties › Parameters, QUEUE Q-340): its name and value are read-only until
     /// unlocked; the row itself can still be removed. Record key `ReadOnlyState=3`, absent when off (measured, Q-355);
-    /// any other value of that key is not the lock.
+    /// see `half_lock` for its other values.
     #[serde(default)]
     pub locked: bool,
+    /// A parameter whose name alone or value alone is read-only while its lock is open (`ReadOnlyState=1` / `2`,
+    /// measured). Locking the parameter ends it, and unlocking then frees both.
+    #[serde(default)]
+    pub half_lock: Option<HalfLock>,
     /// "Show Parameter Name" of a parameter (record key `ShowName=T`, seen in original files): the sheet draws
     /// `<Name>: <Value>` instead of the value alone. Not the pin's `show_name`.
     #[serde(default)]
@@ -338,12 +349,21 @@ impl SchObject {
             show_name: true,
             show_designator: true,
             locked: false,
+            half_lock: None,
             param_name_shown: false,
             style: 0,
             props: Props::default(),
             raw: None,
             deleted: false,
         }
+    }
+    /// The name of this parameter is read-only.
+    pub fn name_locked(&self) -> bool {
+        self.locked || self.half_lock == Some(HalfLock::Name)
+    }
+    /// The value of this parameter is read-only.
+    pub fn value_locked(&self) -> bool {
+        self.locked || self.half_lock == Some(HalfLock::Value)
     }
     /// Mark the object edited: the writer re-serialises it from `props` instead of copying the original record.
     pub fn touch(&mut self) {
