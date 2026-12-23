@@ -10416,10 +10416,8 @@ impl TabViewer for Viewer<'_> {
                 return format!("{} *", tab.title()).into();
             }
         }
-        if let (Tab::PowerAnalysis, Ok(v)) = (&*tab, &self.power.shown) {
-            if self.power.setups.dirty().contains(&v.board) {
-                return format!("{} *", tab.title()).into();
-            }
+        if *tab == Tab::PowerAnalysis {
+            return pdn::app::title(self.power).into();
         }
         tab_label(tab, self.project.as_deref()).into()
     }

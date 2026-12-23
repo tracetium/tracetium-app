@@ -108,6 +108,7 @@ impl TracetiumApp {
         };
         let view = Arc::new(View::new(board, doc, key.basis.clone()));
         self.pdn.shown_key = Some(key);
+        self.pdn.shown = Ok(view.clone());
         Ok(view)
     }
 
@@ -725,6 +726,15 @@ pub(crate) fn net_menu(ui: &mut Ui, board: &str, nets: &[NetId]) -> Option<Cmd> 
         .map(|n| Cmd::AnalyseNet(board.to_string(), n))
 }
 
+/// Title of the panel's tab: marked while the setup it shows has changes that are not saved.
+pub fn title(pdn: &super::Pdn) -> String {
+    let name = Tab::PowerAnalysis.title().to_string();
+    match &pdn.shown {
+        Ok(v) if pdn.setups.dirty().contains(&v.board) => format!("{name} *"),
+        _ => name,
+    }
+}
+
 /// The panel in its dock tab.
 pub(crate) fn tab(
     ui: &mut Ui,
@@ -749,4 +759,40 @@ pub(crate) fn tab(
         ui.colored_label(crate::theme::palette(ui.ctx()).err, e);
     }
     panel::show(ui, &mut pdn.panel, &v, selected)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui_kittest::kittest::Queryable;
+    use egui_kittest::Harness;
+
+    /// E3: the entry works for the objects of one net and says why it does not for others.
+    #[test]
+    fn the_net_entry_needs_exactly_one_net() {
+        for (nets, why) in [
+            (vec![], Some("The selected object has no net")),
+            (
+                vec![NetId(1), NetId(2)],
+                Some("Select objects of one net only"),
+            ),
+            (vec![NetId(1)], None),
+        ] {
+            let mut h = Harness::new_ui_state(
+                |ui, got: &mut Option<Cmd>| {
+                    *got = net_menu(ui, "B", &nets).or(got.take());
+                },
+                None,
+            );
+            h.get_by_label("Analyse Power of This Net…").hover();
+            h.run_steps(60);
+            if let Some(why) = why {
+                assert!(h.query_by_label(why).is_some(), "{why}");
+            }
+            h.get_by_label("Analyse Power of This Net…").click();
+            h.run_steps(3);
+            let want = why.is_none().then(|| Cmd::AnalyseNet("B".into(), NetId(1)));
+            assert_eq!(*h.state(), want);
+        }
+    }
 }
