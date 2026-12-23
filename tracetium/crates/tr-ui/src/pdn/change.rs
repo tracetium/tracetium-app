@@ -89,10 +89,15 @@ impl Change {
                 let proposed = basis.proposals.nets.iter().any(|p| p.net == net);
                 edit::drop_net(doc, &net, proposed);
             }
+            // the net behind a series part comes in with it, and that net has loads too
             Change::AddPart(c, net, part) => {
                 edit::add_part(doc, netlist, &c, net, part, ids)?;
+                edit::add_loads(doc, netlist, ids);
             }
-            Change::SetPart(id, part) => edit::change_part(doc, netlist, id, part, ids)?,
+            Change::SetPart(id, part) => {
+                edit::change_part(doc, netlist, id, part, ids)?;
+                edit::add_loads(doc, netlist, ids);
+            }
             Change::Swap(id) => {
                 edit::swap_sides(doc, id);
             }
@@ -108,6 +113,7 @@ impl Change {
                 let net = place
                     .ok_or_else(|| format!("{} is on none of the ticked nets", c.designator))?;
                 edit::add_part(doc, netlist, &c, net, part, ids)?;
+                edit::add_loads(doc, netlist, ids);
             }
             Change::Value(id, field, value) => set_value(doc, id, &field, value),
             Change::PerPin(id, per_pin) => {

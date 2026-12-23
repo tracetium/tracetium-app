@@ -340,10 +340,7 @@ impl TracetiumApp {
             .net
             .to_text()
             .map_err(|e| format!("{} not saved: {e}", path.display()))
-            .and_then(|text| {
-                std::fs::write(&path, text)
-                    .map_err(|e| crate::open_input::readable_io_error(&e, &path))
-            });
+            .and_then(|text| crate::kicad::write_atomic(&path, text.as_bytes()));
         match written {
             Ok(()) => {
                 s.saved_rev = s.rev;

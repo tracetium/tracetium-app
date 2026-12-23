@@ -14,8 +14,10 @@ pub const NOT_NEGATIVE: Range = (0, 1 << 53);
 
 /// The parts of a field that stay the same.
 pub struct Spec<'a> {
-    /// Accessible name, also drawn in front of the field.
+    /// Drawn in front of the field.
     pub label: &'a str,
+    /// Accessible name: the label with what it belongs to.
+    pub name: &'a str,
     pub unit: Unit,
     pub range: Range,
     /// Drawn in the empty field.
@@ -29,7 +31,7 @@ pub fn show(
     spec: &Spec<'_>,
     stored: Option<i64>,
 ) -> (egui::Response, Option<Option<i64>>) {
-    let label = ui.label(spec.label);
+    ui.label(spec.label);
     let (draft_id, note_id) = (id.with("draft"), id.with("note"));
     let draft: Option<String> = ui.data(|d| d.get_temp(draft_id));
     let mut text = draft
@@ -42,8 +44,8 @@ pub fn show(
                 .desired_width(76.0)
                 .hint_text(spec.empty),
         )
-        .labelled_by(label.id)
         .on_hover_text(spec.unit.hint());
+    name(ui, &field, spec.name);
     if field.changed() {
         ui.data_mut(|d| {
             d.insert_temp(draft_id, text.clone());
@@ -66,6 +68,11 @@ pub fn show(
             (field, None)
         }
     }
+}
+
+/// Gives a control the name a screen reader says.
+pub fn name(ui: &Ui, r: &egui::Response, name: &str) {
+    ui.ctx().accesskit_node_builder(r.id, |n| n.set_label(name));
 }
 
 /// The value of a text, in the range of the field.
