@@ -789,6 +789,86 @@ fn parts_without_a_usable_connection_are_reported() {
     ));
 }
 
+/// A load whose supply pad sits in its via while the pad on the net of the nearer plane is open.
+#[test]
+fn a_load_with_an_open_pad_on_the_nearer_plane_is_reported() {
+    let dot = || PadShape::round(mm(0.2));
+    for connected in [false, true] {
+        let mut r = Rail::new(full(), &[(20.0, 15.0)], &[(25.0, 15.0)]);
+        let u = r.b.add_component("U1", "IC", p(20.0, 15.0), 0.0, Side::Top);
+        let (vdd, gnd) = (r.vdd, r.gnd);
+        for (pin, x, net) in [("1", 20.0, vdd), ("2", 22.0, gnd), ("3", 23.0, gnd)] {
+            r.b.add_smd_pad(Some(u), pin, p(x, 15.0), TOP, dot(), Some(net));
+        }
+        if connected {
+            // one of the two pads is enough
+            r.b.add_track(TOP, p(23.0, 15.0), p(25.0, 15.0), mm(0.2), Some(gnd));
+        }
+        let mut q = r.request();
+        q.load = Some(u);
+        let i = extract(r.b.board(), &q).unwrap();
+        assert_eq!(i.load.len(), 1);
+        let open = i.findings.contains(&Finding::NotConnected {
+            designator: "U1".into(),
+            net: NetRole::Return,
+            why: Connection::NoVia,
+        });
+        assert_eq!(open, !connected, "{:?}", i.findings);
+        assert!(codes(&i).contains(&"load-connection-not-included"));
+    }
+}
+
+/// Six layers, the pair on layers 3 and 4: the two layers above it are named for a capacitor on top, none for one at
+/// the bottom, which sits directly over its plane.
+#[test]
+fn copper_layers_above_the_pair_are_named() {
+    let mut b = Board::builder(6, mm(1.6));
+    b.outline(rect(0.0, 0.0, 60.0, 40.0));
+    let (vdd, gnd) = (b.net("VDD"), b.net("GND"));
+    let mut r = Rail { b, vdd, gnd };
+    let plane = |holes: [f64; 2]| Shape {
+        outer: full(),
+        holes: holes
+            .iter()
+            .map(|x| Contour::circle(p(*x, 15.0), mm(0.5)))
+            .collect(),
+    };
+    for (layer, net, holes) in [(3, gnd, [18.5, 38.5]), (4, vdd, [21.5, 41.5])] {
+        r.b.add_region(
+            Layer::Copper(layer),
+            plane(holes),
+            RegionKind::Copper,
+            Some(net),
+        );
+    }
+    for (x, net) in [(18.5, vdd), (21.5, gnd), (38.5, vdd), (41.5, gnd)] {
+        r.b.add_via(p(x, 15.0), mm(0.6), mm(0.3), Some(net));
+    }
+    let said = |r: &Rail| {
+        let i = r.read();
+        assert_eq!(i.capacitors.len(), 1, "{:?}", i.findings);
+        i.assumptions
+            .into_iter()
+            .find(|a| a.code == "copper-above-planes")
+            .map(|a| a.detail)
+    };
+    let c =
+        r.b.add_component("C1", "C0402", p(40.0, 15.0), 0.0, Side::Bottom);
+    r.b.component_mut(c).unwrap().comment = "100nF".into();
+    for (pin, x, net) in [("1", 38.5, vdd), ("2", 41.5, gnd)] {
+        let sq = PadShape::rect(mm(0.5), mm(0.5));
+        r.b.add_smd_pad(Some(c), pin, p(x, 15.0), Layer::Copper(5), sq, Some(net));
+    }
+    assert_eq!(said(&r), None);
+    r.b.remove(c);
+    r.capacitor("C2", "100nF", 20.0, 15.0, Side::Top);
+    let text = said(&r).unwrap();
+    assert!(
+        text.contains("on layer 0") && text.contains("layers 1, 2."),
+        "{text}"
+    );
+}
+
 #[test]
 fn a_via_at_the_edge_of_the_plane_is_moved_onto_the_rectangle() {
     let mut r = rail_at(full(), &[(6.7, 15.0)]);

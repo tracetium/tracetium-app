@@ -10,7 +10,7 @@
 //!   of its bounding box. Clearance holes count as missing area. Places are scaled with it ([`PlaneFit::to_plane`]).
 //!   [`PlaneFit::mismatch`] says how much of the area lies elsewhere.
 //! - **Port.** The via that crosses the dielectric of the pair: the one of the net whose plane is farther from the
-//!   component. The connection between the pins of the load and that via is not part of the result.
+//!   component. The connection between the pins of the load and the planes is not part of the result.
 //! - **Mount.** Per side the via with the shortest way along the copper of the component side, measured from the edge
 //!   of the pad to the centre of the via. Every trace piece counts with its own width.
 //! - **Missing values are never guessed.** A permittivity up to 1 and a loss tangent of 0 are what readers store for

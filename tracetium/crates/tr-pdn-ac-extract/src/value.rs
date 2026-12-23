@@ -1,5 +1,7 @@
 //! Capacitance, resistance and inductance as written in a comment or a parameter ("100nF", "4u7", "10 mOhm", "0.4 nH").
 
+use std::borrow::Cow;
+
 /// Unit of a quantity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Unit {
@@ -17,9 +19,11 @@ pub(crate) struct Reading {
 }
 
 /// The quantity at the start of `text`; only the first word counts (`10uF 16V`), or the first two when the unit
-/// stands apart (`10 uF`). A bare number is a resistance in ohms and no capacitance or inductance: `104` or `0402`
-/// means something else on a capacitor.
+/// stands apart (`10 uF`). A bare number is no capacitance or inductance: `104` or `0402` means something else on a
+/// capacitor. It is a resistance in ohms only when it is the whole text: what follows it may be a unit or a second
+/// number that is not understood (`20 milliohms`, `10 - 20 mOhm`).
 pub(crate) fn quantity(text: &str, unit: Unit) -> Option<Reading> {
+    let text = decimal_comma(text.trim_start())?;
     let mut words = text
         .split(|c: char| c.is_whitespace() || matches!(c, '/' | ',' | ';'))
         .filter(|w| !w.is_empty());
@@ -29,10 +33,11 @@ pub(crate) fn quantity(text: &str, unit: Unit) -> Option<Reading> {
         .unwrap_or(first.len());
     let (number, mut rest) = first.split_at(end);
     if rest.is_empty() {
-        rest = words
-            .next()
-            .filter(|w| !w.contains(|c: char| c.is_ascii_digit()) && scale(w, unit).is_some())
-            .unwrap_or("");
+        rest = match words.next() {
+            Some(w) if !w.contains(|c: char| c.is_ascii_digit()) && scale(w, unit).is_some() => w,
+            Some(_) => return None,
+            None => "",
+        };
     }
     // the prefix may stand for the decimal point: `4u7`, `4u7F`, `0R01`
     let digits = rest
@@ -71,6 +76,21 @@ pub(crate) fn quantity(text: &str, unit: Unit) -> Option<Reading> {
     })
 }
 
+/// The text with a decimal comma in its first number written as a point. `None` when the comma may as well separate
+/// thousands (`1,000 pF`). A comma after a unit separates words (`10uF,16V`).
+fn decimal_comma(text: &str) -> Option<Cow<'_, str>> {
+    let digits = |t: &str| t.len() - t.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+    let (whole, rest) = text.split_at(digits(text));
+    let Some(after) = rest.strip_prefix(',').filter(|_| !whole.is_empty()) else {
+        return Some(text.into());
+    };
+    match digits(after) {
+        0 => Some(text.into()),
+        3 if whole != "0" => None,
+        _ => Some(format!("{whole}.{after}").into()),
+    }
+}
+
 fn is_unit(text: &str, unit: Unit) -> bool {
     match unit {
         Unit::Farad => matches!(text, "F" | "f"),
@@ -84,7 +104,8 @@ fn is_unit(text: &str, unit: Unit) -> bool {
     }
 }
 
-/// Factor of a text of prefix and unit, whether it has a prefix and whether it has the unit.
+/// Factor of a text of prefix and unit, whether it has a prefix and whether it has the unit. A capital `M` is no
+/// prefix: the resistances read here are those of capacitors, and texts in capitals write milliohms as `MOHM`.
 fn scale(text: &str, unit: Unit) -> Option<(f64, bool, bool)> {
     let split = text
         .char_indices()
@@ -98,7 +119,6 @@ fn scale(text: &str, unit: Unit) -> Option<(f64, bool, bool)> {
         ("u" | "U" | "µ" | "μ", _) => 1e-6,
         ("m", _) => 1e-3,
         ("k" | "K", Unit::Ohm) => 1e3,
-        ("M", Unit::Ohm) => 1e6,
         _ => return None,
     };
     Some((factor, !prefix.is_empty(), split.is_some()))
@@ -127,7 +147,17 @@ mod tests {
             ("R010", Unit::Ohm, 0.01, false),
             ("0.02", Unit::Ohm, 0.02, false),
             ("5mΩ", Unit::Ohm, 0.005, true),
+            ("1,5 mOhm", Unit::Ohm, 0.0015, true),
+            ("1,5mOhm", Unit::Ohm, 0.0015, true),
+            ("0,015", Unit::Ohm, 0.015, false),
+            ("0,015 Ohm 5 %", Unit::Ohm, 0.015, false),
+            ("10 mOhm @ 100 kHz", Unit::Ohm, 0.01, true),
+            ("4,7uF", Unit::Farad, 4.7e-6, true),
+            ("4,7 µF, 6,3 V", Unit::Farad, 4.7e-6, true),
+            ("10uF,16V", Unit::Farad, 10e-6, true),
+            ("4u7,16V", Unit::Farad, 4.7e-6, false),
             ("0.4nH", Unit::Henry, 0.4e-9, true),
+            ("0,4 nH", Unit::Henry, 0.4e-9, true),
             ("400p", Unit::Henry, 400e-12, false),
         ] {
             let got = quantity(text, unit).unwrap_or_else(|| panic!("{text} is not read"));
@@ -156,5 +186,30 @@ mod tests {
             assert_eq!(quantity(text, Unit::Farad), None, "{text}");
         }
         assert_eq!(quantity("0.4", Unit::Henry), None);
+        assert_eq!(quantity("1,000 pF", Unit::Farad), None);
+    }
+
+    #[test]
+    fn a_resistance_that_is_not_understood_completely_is_no_value() {
+        for text in [
+            "20 milliohms",
+            "20 milliohm",
+            "10 MOHM",
+            "10MOHM",
+            "10M",
+            "10 MΩ",
+            "10 20",
+            "10 - 20 mOhm",
+            "10-20 mOhm",
+            "1 500 mOhm",
+            "1,500 mOhm",
+            "1,5,2 mOhm",
+            "0.02 typ.",
+            "0.02 @ 100 kHz",
+            "5 %",
+            "<20 mOhm",
+        ] {
+            assert_eq!(quantity(text, Unit::Ohm), None, "{text}");
+        }
     }
 }

@@ -248,7 +248,8 @@ pub fn extract(board: &Board, request: &AcRequest) -> Result<AcInput, AcExtractE
         .collect();
     let capacitors = reader.capacitors(request);
     let Reader { findings, used, .. } = reader;
-    let assumptions = assumptions(board, &plane, pair.between, layers, &used);
+    let ports = !request.regulators.is_empty() || request.load.is_some();
+    let assumptions = assumptions(board, &plane, pair.between, layers, &used, ports);
     Ok(AcInput {
         plane,
         load,
@@ -316,6 +317,8 @@ struct Used {
     most_moved: f64,
     through_area: Vec<String>,
     on_plane_layer: Vec<String>,
+    /// Component sides (copper layers) with a capacitor connection that runs down to the nearer plane.
+    mount_sides: BTreeSet<u8>,
 }
 
 struct Reader<'a> {
@@ -424,6 +427,8 @@ impl<'a> Reader<'a> {
         let mut pads: Vec<&Pad> = board.pads_of(id).collect();
         pads.sort_by_key(|p| p.id);
         let (mut found, mut why) = ([false; 2], None);
+        // the net of the nearer plane gives no port, but the load needs it: one pad that reaches the plane is enough
+        let (mut near_reached, mut near_why) = ([false; 2], [None; 2]);
         for pad in pads {
             let Some((role, layer)) = self.role(pad.net).zip(self.layer_of(c, pad)) else {
                 continue;
@@ -434,6 +439,12 @@ impl<'a> Reader<'a> {
                 continue;
             };
             if role != far {
+                let k = role as usize;
+                if !near_reached[k] {
+                    let open = self.near_open(role, pad, layer);
+                    near_reached[k] = open.is_none();
+                    near_why[k] = near_why[k].or(open);
+                }
                 continue;
             }
             let route = self.view(role).route(pad, layer);
@@ -467,9 +478,26 @@ impl<'a> Reader<'a> {
         if let Some((role, why)) = why {
             self.not_connected(c, role, why);
         }
+        for role in [NetRole::Supply, NetRole::Return] {
+            if let (false, Some(why)) = (near_reached[role as usize], near_why[role as usize]) {
+                self.not_connected(c, role, why);
+            }
+        }
         let mut ports: Vec<BoardPort> = out.into_values().collect();
         ports.sort_by(|a, b| a.pins.cmp(&b.pins));
         ports
+    }
+
+    /// Why `pad` does not reach the plane nearest to it; `None` when it does.
+    fn near_open(&mut self, role: NetRole, pad: &Pad, layer: u8) -> Option<Connection> {
+        let view = self.view(role);
+        if view.plane_layer == layer {
+            (!view.on_plane(pad)).then_some(Connection::BesidePlane)
+        } else {
+            view.route(pad, layer)
+                .is_none()
+                .then_some(Connection::NoVia)
+        }
     }
 
     fn note_via(&mut self, via: &Via) {
@@ -642,6 +670,8 @@ impl<'a> Reader<'a> {
         }
         if on_plane {
             self.used.on_plane_layer.push(c.designator.clone());
+        } else {
+            self.used.mount_sides.insert(layer);
         }
         if far_way.through_area || near_way.is_some_and(|w| w.through_area) {
             self.used.through_area.push(c.designator.clone());
@@ -780,6 +810,7 @@ fn assumptions(
     between: bool,
     layers: &[CopperLayer],
     used: &Used,
+    ports: bool,
 ) -> Vec<Assumption> {
     let mut out = Vec::new();
     let mut add = |code: &str, detail: String| out.push(Assumption::new(code, detail));
@@ -837,6 +868,38 @@ fn assumptions(
         add(
             "mount-one-via",
             "Each capacitor side counts with its nearest via only; more vias per pad lower the real inductance.".into(),
+        );
+    }
+    let (upper, lower) = (
+        plane.supply_layer.min(plane.return_layer),
+        plane.supply_layer.max(plane.return_layer),
+    );
+    for &side in &used.mount_sides {
+        let over: Vec<String> = if side < upper {
+            side + 1..upper
+        } else {
+            lower + 1..side
+        }
+        .map(|l| l.to_string())
+        .collect();
+        if !over.is_empty() {
+            add(
+                "copper-above-planes",
+                format!(
+                    "Between the capacitors on layer {side} and the nearer plane lie the copper layers {}. They are not \
+                     looked at: the connections count with the whole depth down to the plane. A plane on one of these \
+                     layers lowers the real inductance.",
+                    over.join(", ")
+                ),
+            );
+        }
+    }
+    if ports {
+        add(
+            "load-connection-not-included",
+            "The traces and vias between the planes and the pins of the load, and of every regulator, are not in the \
+             result; the impedance is that at the planes."
+                .into(),
         );
     }
     if used.vias {
