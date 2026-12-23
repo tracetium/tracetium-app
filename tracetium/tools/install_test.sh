@@ -1025,6 +1025,12 @@ arrangerect_ok = arrangerect_saved == [True] * 2 and uar398.get("ok") is True an
 sheets_ok = sheets_ok and arrangerect_ok
 note_sheets("install_test.sh Q-398 arrangerect_ok")
 print("Q-398 arrangerect", arrangerect_saved, uar398.get("steps_done"), "/", uar398.get("steps_total"), file=sys.stderr)
+# QUEUE Q-233: xprobe – Tools › Cross Probe between the sheet and the board (edits nothing, so the report is the proof)
+uxp233 = json.load(open(os.path.join(sys.argv[6], "ui_script_xprobe.json")))
+xprobe_ok = uxp233.get("ok") is True and uxp233.get("steps_done") == uxp233.get("steps_total")
+sheets_ok = sheets_ok and xprobe_ok
+note_sheets("install_test.sh Q-233 xprobe_ok")
+print("Q-233 xprobe", xprobe_ok, uxp233.get("steps_done"), "/", uxp233.get("steps_total"), file=sys.stderr)
 # QUEUE Q-285: pinshort – pads of R1 and R2 without a net dragged onto each other are a short; the report page (written
 # by the last check, after Redo) names both pads
 uq285 = json.load(open(os.path.join(sys.argv[6], "ui_script_pinshort.json")))
