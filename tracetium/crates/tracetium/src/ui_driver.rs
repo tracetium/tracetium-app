@@ -4616,6 +4616,7 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
         // G23
         "arrangerect" | "sheetsnap" | "selcopper" | "selphys" | "pinshort" => sheet_grid_scripts::by_name(name, arg),
         "altdrag" => drag_scripts::alt_drag(arg), // Q-344 (G23)
+        "ctrldrag" => drag_scripts::ctrl_drag(arg), // Q-293 (G23)
         "paramgrid" => param_scripts::param_grid(arg), // Q-340 step 2 (G23)
         "partupright" => param_scripts::part_upright(arg), // Q-364 (G23)
         // QUEUE Q-041 phase 4 (spec §4.6, acceptance 5): a Design Rule Check row takes the user to its violation –
