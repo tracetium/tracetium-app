@@ -276,10 +276,17 @@ fn a_part_changes_its_designator_and_comment_and_keeps_its_pins() {
         json!({"document": SCH, "id": id, "text": "R77"}),
     );
     assert_eq!(t["kind"], "Designator");
-    // the sample resistor has no Comment parameter: the tool names the fields the part has
+    // the sample resistor has no Comment in the library: placing gives it one with the part's name (measured)
+    assert_eq!(part["object"]["comment"], "RES");
+    let t = c.ok(
+        "set_text",
+        json!({"document": SCH, "id": id, "text": "1k", "field": "Comment"}),
+    );
+    assert_eq!(t["kind"], "Parameter");
+    // a field the part does not have: the tool names those it has
     let e = c.err(
         "set_text",
-        json!({"document": SCH, "id": id, "text": "x", "field": "Comment"}),
+        json!({"document": SCH, "id": id, "text": "x", "field": "Tolerance"}),
     );
     assert_eq!(e["code"], "not_found");
     let s = c.ok(
@@ -894,9 +901,17 @@ fn a_part_placed_at_180_keeps_its_designator_upright_also_in_the_pdf() {
         "designator upside down: orientation {}",
         d.orientation
     );
-    // turned with the string: the library's bottom-left (0) becomes top-right (8), so it covers the same box
-    assert_eq!(d.justification, 8);
-    // File › Save keeps it: the record has no Orientation 2 / 3 and carries Justification=8 (read back after reopen)
+    // measured (Q-446): a designator with automatic position stands level at the top left of the turned body, its
+    // anchor at the lower left
+    let body = s
+        .children(id)
+        .find(|o| o.kind == SchKind::Rectangle)
+        .expect("the body");
+    let far = body.corner.unwrap();
+    assert_eq!((d.orientation, d.justification), (0, 0));
+    assert_eq!(d.location.x, body.location.x.min(far.x));
+    assert_eq!(d.location.y, body.location.y.max(far.y));
+    // File › Save keeps it: the record has no Orientation and no Justification (read back after reopen)
     c.ok("save", json!({"document": SCH}));
     let file = c.app.project.as_ref().unwrap().dir.join(SCH);
     let bytes = std::fs::read(&file).unwrap();
@@ -907,9 +922,8 @@ fn a_part_placed_at_180_keeps_its_designator_upright_also_in_the_pdf() {
         .expect("the saved designator R180")
         .to_string()
         + "|";
-    assert!(rec.contains("|Justification=8|"), "{rec}");
     assert!(
-        !rec.contains("|Orientation=2|") && !rec.contains("|Orientation=3|"),
+        !rec.contains("|Orientation=") && !rec.contains("|Justification="),
         "{rec}"
     );
 

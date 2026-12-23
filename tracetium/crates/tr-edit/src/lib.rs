@@ -13,6 +13,7 @@
 
 pub mod annotate;
 pub mod assembly;
+pub mod autotext;
 pub mod board;
 mod contacts;
 pub mod junctions;
@@ -863,10 +864,44 @@ impl SheetEditor {
             self.sheet.objects[i] = o.clone();
             changes.push((i, Some(before), Some(o)));
         }
+        if !turns.is_multiple_of(4) && has_extension(&self.sheet.file_name, "SchDoc") {
+            self.settle_turned_texts(&mut changes);
+        }
         self.push(Txn {
             label: label.to_string(),
             changes,
         });
+    }
+
+    /// The automatic Designator and Comment of every part that was turned stand where they would after placing it
+    /// turned (measured, Q-446). A text turned without its part keeps the turned place.
+    fn settle_turned_texts(
+        &mut self,
+        changes: &mut [(usize, Option<SchObject>, Option<SchObject>)],
+    ) {
+        let parts: Vec<SchId> = changes
+            .iter()
+            .filter_map(|c| c.2.as_ref())
+            .filter(|o| o.kind == SchKind::Component)
+            .map(|o| o.id)
+            .collect();
+        for id in parts {
+            let of_part = |o: &SchObject| o.id == id || o.owner == Some(id);
+            let mut rows: Vec<&mut SchObject> = changes
+                .iter_mut()
+                .filter_map(|c| c.2.as_mut())
+                .filter(|o| of_part(o))
+                .collect();
+            rows.sort_by_key(|o| o.id != id);
+            let mut objects: Vec<SchObject> = rows.iter().map(|o| (**o).clone()).collect();
+            autotext::settle_texts(&mut objects, true);
+            for (row, o) in rows.into_iter().zip(objects) {
+                if matches!(o.kind, SchKind::Designator | SchKind::Parameter) {
+                    self.sheet.objects[o.id.0 as usize] = o.clone();
+                    *row = o;
+                }
+            }
+        }
     }
 
     /// Mirror objects (with descendants) about the vertical line through `center` (`horizontal = true`, RefEDA key X)
@@ -1395,6 +1430,12 @@ pub fn translate(o: &mut SchObject, d: Point) {
         *p = *p + d;
     }
     o.touch();
+}
+
+fn has_extension(file: &str, ext: &str) -> bool {
+    std::path::Path::new(file)
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case(ext))
 }
 
 /// Rotate one object `turns` × 90° counter-clockwise about `center` (the geometry part of

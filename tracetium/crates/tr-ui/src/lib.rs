@@ -11862,6 +11862,7 @@ impl Viewer<'_> {
                 Tool::Part(name, clip) => {
                     // Space / Shift+Space turn, X / Y mirror the part on the cursor (gap 17 slice 8, RefEDA placement
                     // keys) – not while a Properties field has the keyboard
+                    let mut space = false;
                     if ui.memory(|m| m.focused().is_none()) {
                         let (sp, shift, kx, ky) = ui.input(|i| {
                             (
@@ -11873,13 +11874,15 @@ impl Viewer<'_> {
                         });
                         if sp {
                             turn_clip(clip, if shift { 3 } else { 1 });
+                            space = true;
                         }
                         if kx || ky {
                             mirror_clip(clip, kx);
                         }
                     }
                     if kicad::kicad_ext(doc).is_none() {
-                        libclip::settle_comment(clip);
+                        let turned = space || clip.first().is_some_and(|c| c.orientation != 0);
+                        libclip::settle_texts(clip, turned);
                     }
                     // paused by Tab (gap 17): Properties edits designator / comment, clicks place nothing
                     if click && !paused {

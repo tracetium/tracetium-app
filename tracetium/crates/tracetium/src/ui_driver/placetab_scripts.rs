@@ -46,8 +46,8 @@ pub(super) fn placetabp(arg: &str) -> Option<Vec<(String, Step)>> {
             Step::WaitLabel(paused.clone(), 1),
         ),
         k(
-            "Properties shows the comment state",
-            Step::WaitLabel(c("— (none in the library part)"), 1),
+            "Properties › Comment holds the part\'s name (RES has none in the library)",
+            Step::WaitLabel(c("RES"), 1),
         ),
         k(
             "click while paused (places nothing)",

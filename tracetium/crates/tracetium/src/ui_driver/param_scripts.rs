@@ -221,7 +221,9 @@ pub(super) fn param_grid(arg: &str) -> Option<Vec<(String, Step)>> {
 /// by default). Child.SchDoc – Place › Part… › RES › OK, Space twice turns the part on the cursor 180°, a click
 /// places it at (1500,1500) mil, Esc; File › Save. The install tests read the saved part at 150,150 with
 /// Orientation=2 and require that no designator record is stored at 180° / 270° (before the fix it stood on its head)
-/// and that the new one carries Justification=8 (turned with it, so it stays in place after a reopen).
+/// and no Justification (Q-446, measured: the automatic designator is level, its anchor at the lower left).
+/// A second part at (2500,1500) mil is selected and turned with Space after it was placed: its designator and comment
+/// (RES has none in the library, it gets its name) stand where placing it at 270° would put them.
 pub(super) fn part_upright(arg: &str) -> Option<Vec<(String, Step)>> {
     let k = |path: &str, s: Step| (c(path), s);
     let sch = c("Child.SchDoc");
@@ -264,7 +266,19 @@ pub(super) fn part_upright(arg: &str) -> Option<Vec<(String, Step)>> {
             Step::ClickWorld(sch.clone(), 1500.0, 1500.0),
         ),
         k("settle", Step::Frames(3)),
+        k(
+            "click places a second part turned 180° (2500,1500) mil",
+            Step::ClickWorld(sch.clone(), 2500.0, 1500.0),
+        ),
+        k("settle", Step::Frames(3)),
         key("Esc leaves the tool", egui::Key::Escape),
+        k("settle", Step::Frames(3)),
+        k(
+            "click selects the second part (2500,1500) mil",
+            Step::ClickWorld(sch.clone(), 2500.0, 1500.0),
+        ),
+        k("settle", Step::Frames(3)),
+        key("Space turns the placed part to 270°", egui::Key::Space),
         k("settle", Step::Frames(3)),
         k("File", Step::Click(c("File"))),
         k("File › Save", Step::Click(c("Save  Ctrl+S"))),
