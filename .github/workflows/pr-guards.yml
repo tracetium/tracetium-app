@@ -11,7 +11,7 @@ jobs:
   guards:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
           # check the PR head itself, not GitHub's synthetic merge commit (its author is the account e-mail)
@@ -21,7 +21,7 @@ jobs:
         run: |
           range="${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}"
           bad=$(git log --format='%H %an <%ae> | %cn <%ce>' "$range" | grep -v -E '^[0-9a-f]+ arthurkingsfield <arthurkingsfield@users\.noreply\.github\.com> \| (arthurkingsfield <arthurkingsfield@users\.noreply\.github\.com>|GitHub <noreply@github\.com>)$' || true)
-          if [ -n "$bad" ]; then echo "wrong commit identity:"; echo "$bad"; exit 1; fi
+          if [ -n "$bad" ]; then echo "wrong commit identity (AGENTS.md; the addresses are not shown here):"; echo "$bad" | cut -c1-10; exit 1; fi
           echo "identity OK ($(git rev-list --count "$range") commits)"
       - name: guards (trademark, customer data, names, old name, PR text)
         env:

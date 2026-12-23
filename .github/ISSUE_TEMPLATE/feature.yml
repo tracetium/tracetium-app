@@ -1,6 +1,6 @@
 name: Missing feature
 description: Something the reference tool can do that Tracetium cannot do yet
-labels: ["feature"]
+labels: ["enhancement"]
 body:
   - type: markdown
     attributes:

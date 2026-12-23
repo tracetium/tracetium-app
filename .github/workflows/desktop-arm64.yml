@@ -14,10 +14,10 @@ jobs:
       LIBGL_ALWAYS_SOFTWARE: "1"
       GALLIUM_DRIVER: llvmpipe
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: system libraries
         run: sudo apt-get update -q && sudo apt-get install -y -q libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dri libgl1 libegl1 xvfb xauth fonts-dejavu-core
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: tracetium
       - run: cargo install --locked --version 0.11.8 --root "$RUNNER_TEMP/packager" cargo-packager
@@ -30,7 +30,7 @@ jobs:
           dpkg-deb -x "$deb" pkg
           timeout 600 xvfb-run -a -s "-screen 0 1600x1000x24" pkg/usr/bin/tracetium --smoke smoke.json; cat smoke.json
           python3 -c 'import json,sys; sys.exit(0 if json.load(open("smoke.json")).get("ok") is True else 1)'
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: deb-arm64
           retention-days: 1

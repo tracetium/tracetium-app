@@ -154,7 +154,7 @@ fn deleting_wires_and_junctions_before_a_part_keeps_the_part_whole_after_save_an
         json!({"document": SCH, "name": "RES", "at": {"x": 4000, "y": 2000},
             "designator": "J3", "library": lib.display().to_string()}),
     );
-    // more records after the deleted ones than there are deleted ones (the owner's USB sheet): a second part and
+    // more records after the deleted ones than there are deleted ones (a private file): a second part and
     // 20 wires, so a raw record shifted by the deleted count lands on a live object
     c.ok(
         "place_part",

@@ -6,7 +6,7 @@ import os, subprocess, sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from guard_patterns import load  # noqa: E402
+from guard_patterns import load, report  # noqa: E402
 
 _p = load("personal", "company", "company_bytes", binary=("company_bytes",))
 PERSONAL, COMPANY, COMPANY_BYTES = _p["personal"], _p["company"], _p["company_bytes"]
@@ -36,7 +36,10 @@ for rel in subprocess.run(["git", "ls-files"], cwd=root, capture_output=True, te
 # Commit authors, committers and messages of every ref (RUNBOOK rule 8; audit F-E06: four 2026-10-25 commits carried a
 # personal identity and this guard only looked at tracked files). Needs the full history: CI checks out with fetch-depth 0.
 ALLOWED_EMAIL = "arthurkingsfield@users.noreply.github.com"
-NEUTRAL_EMAILS = {ALLOWED_EMAIL, "noreply@anthropic.com"}
+NEUTRAL_EMAILS = {ALLOWED_EMAIL, "noreply@anthropic.com", "noreply@github.com"}
+# GitHub's own no-reply form of any account (`name@…` or `<id>+name@…`): what a merge on the website writes. The account
+# name in it is still checked against the personal patterns.
+NEUTRAL_DOMAIN = "users.noreply.github.com"
 # History the owner kept (decision 2026-11-03: not rewritten, RUNBOOK rule 8) – SHA prefixes, one per line, in
 # tracetium/tools/names_known_commits.txt; a second argument (comma-separated prefixes) adds more.
 known_file = Path(__file__).with_name("names_known_commits.txt")
@@ -70,13 +73,12 @@ for rec in log.split("\x1e"):
             hits.append(f"commit {sha[:10]} {label} has a personal name")
     for label, mail in (("author", ae), ("committer", ce)):
         dom = mail.lower().split("@")[-1]
-        if mail.lower() not in NEUTRAL_EMAILS and not (dom.endswith((".local", "localhost")) or dom in ("local", "localhost")):
+        if mail.lower() not in NEUTRAL_EMAILS and dom != NEUTRAL_DOMAIN and not (dom.endswith((".local", "localhost")) or dom in ("local", "localhost")):
             hits.append(f"commit {sha[:10]} {label} e-mail is not a neutral identity: {dom}")
     if PERSONAL.search(body):
         hits.append(f"commit {sha[:10]} message has a personal name")
     if COMPANY.search(body) and not any(sha.startswith(k) for k in KNOWN_COMPANY):
         hits.append(f"commit {sha[:10]} message names the company")
 print(f"files + {log.count(chr(0x1e))} commits checked ({len(KNOWN_BAD)} kept commits skipped); hits={len(hits)}")
-for h in hits[:50]:
-    print(h)
+report(hits, 50)
 sys.exit(1 if hits else 0)

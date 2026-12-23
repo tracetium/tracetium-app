@@ -20,7 +20,7 @@
 //! Duplicate designators: of several different parts with one designator only the first in compile order is in the
 //! netlist ([`Netlist::duplicates`]).
 //! Hierarchical scope: a port / sheet entry name (as drawn) that ends up on several different nets names none of
-//! them – each falls back to its next name or its auto name (a corpus project's "LED_DATA_IN" / "LED_DATA_OUT" ports
+//! them – each falls back to its next name or its auto name (e.g. the input and output port
 //! of a multi-channel sheet: the reference tool auto-names those nets).
 //! Not yet: buses / harnesses, `Repeat(…)` symbols, hidden power pins – reported in `Netlist::unsupported`.
 //!
@@ -86,7 +86,7 @@ pub struct Netlist {
     /// The netlist knows a part only by its designator, so of several different parts named alike (another library
     /// part, or the same part id again) only the first in compile order – project document order, then sheet
     /// instance – gives pins; the parts of one multi-part component (same library reference, other part id) are not
-    /// duplicates. Matches the reference tool's netlist (a corpus project with two "J2" and two "R24" on different
+    /// duplicates. Matches the reference tool's netlist (a private project with repeated designators on different
     /// sheets lists only the pins of the first of each).
     pub duplicates: Vec<(String, String)>,
     /// Net name of every wire by its UniqueID (first sheet instance) – tester issue #3: a text frame's object mention
@@ -645,8 +645,8 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
         let parent_sheet = insts[pi].sheet;
         // RefEDA letters the channels by the sheet-symbol designator (SheetName): not file order / IndexInSheet /
         // UniqueID / position. Synthetic probes (RefEDA lane): CH1 R20261106T1809 equal prefixes → alphabetical; CH2
-        // R20261106T2009 AB3, K2-Z, K1, K4, K10 → letters A..E in that order; corpus switch group BTN2-FIN, BTN1, BTN3,
-        // BTN4, BTN5. Rule fitting all three: leading non-digit prefix alphabetical, inside one prefix a suffixed
+        // R20261106T2009 AB3, K2-Z, K1, K4, K10 → letters A..E in that order; a private file with S2-X, S1, S3,
+        // S4, S5. Rule fitting all three: leading non-digit prefix alphabetical, inside one prefix a suffixed
         // designator (rest not all digits) first, then natural order of the rest (UNVERIFIED beyond these – probe
         // R20261106T2308_CH3 separates suffix order and mixed prefixes)
         let mut same: Vec<&(SchId, Option<usize>, String)> = syms[parent_sheet]
@@ -1376,7 +1376,7 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
             ),
             None => {
                 // RefEDA's auto name: pins of single (non-channel) parts first, then natural order with digit runs
-                // AFTER other characters ("RGB_LINE" < "RGB1B") – fits every auto-named net of the 3 corpus
+                // AFTER other characters ("SIG_LINE" < "SIG1B") – fits every auto-named net of the 3 corpus
                 // projects' RefEDA netlists (116 nets; the plain natural first pin missed 3 on the multi-channel
                 // project)
                 let p = ps
@@ -1760,8 +1760,8 @@ pub fn natural(a: &str, b: &str) -> std::cmp::Ordering {
     key(a).cmp(&key(b))
 }
 
-/// Natural order in which a digit run sorts after any other character at the same position ("RGB_LINE" <
-/// "RGB1B", "R2" < "R10") – RefEDA's choice of the pin an auto net name comes from.
+/// Natural order in which a digit run sorts after any other character at the same position ("SIG_LINE" <
+/// "SIG1B", "R2" < "R10") – RefEDA's choice of the pin an auto net name comes from.
 fn natural_digits_last(a: &str, b: &str) -> std::cmp::Ordering {
     // token: (0, char, 0) for a character, (1, 0, number) for a digit run
     let key = |s: &str| {
@@ -2120,7 +2120,7 @@ mod tests {
     use std::cmp::Ordering::*;
     #[test]
     fn digit_runs_sort_after_characters() {
-        assert_eq!(n("RGB_LINE", "RGB1B"), Less);
+        assert_eq!(n("SIG_LINE", "SIG1B"), Less);
         assert_eq!(n("RGB_BYPASS", "RGB20"), Less);
         assert_eq!(n("R2", "R10"), Less);
         assert_eq!(n("RGB9", "RGB10"), Less);

@@ -688,7 +688,7 @@ impl PourSurfaces {
 
     /// Only the fill flashes of a layer (index of its 0 / 90 / 180 / 270° fills) – also used for the paste and
     /// solder-mask layers: RefEDA's own ODB++ export flashes a fill on a paste layer as `rect<w>x<h>` at its centre
-    /// like on copper (oracle R20261103T2107: the nine 1 × 1 mm paste windows of a battery-holder footprint).
+    /// like on copper (oracle R20261103T2107: the paste windows of one footprint).
     fn fills_on(board: &Board, layer: tr_model::Layer) -> PourSurfaces {
         let mut ps = PourSurfaces::default();
         for fl in board

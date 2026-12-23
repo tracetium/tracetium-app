@@ -316,7 +316,7 @@ fn face_version(family: &str) -> Option<String> {
 
 /// Arial versions the TTINV cases are checked against (owner decision N-067 option 2: on any other version they
 /// print a visible skip; the tolerance is unchanged). The numbers were measured in the reference tool on the
-/// owner's build machine, whose Arial is "Version 7.07" (arial.ttf, 1 045 956 bytes); with the N-072 grid model
+/// Windows build PC, whose Arial is "Version 7.07" (arial.ttf, 1 045 956 bytes); with the N-072 grid model
 /// (glyphs hinted at a fixed 1200-unit cell, unit = round(height_coords / 1200) coords) "Version 7.06" (1 045 720
 /// bytes) reproduces all three Arial boxes within 0.01 µm (R20261120T1110, container). 7.07 is proven by the
 /// Windows build (desktop.yml), where it is the installed Arial.

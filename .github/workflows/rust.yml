@@ -11,7 +11,7 @@ permissions:
   contents: read
 concurrency:
   group: rust-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}   # every main run finishes
 defaults:
   run:
     working-directory: tracetium
@@ -26,10 +26,10 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: system libraries
         run: sudo apt-get update -q && sudo apt-get install -y -q libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: tracetium
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -47,7 +47,7 @@ jobs:
       LIBGL_ALWAYS_SOFTWARE: "1"
       TR_PERF_SLACK: "2"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: disk – preinstalled toolchains this job does not use
         working-directory: .
         run: |
@@ -56,7 +56,7 @@ jobs:
           df -h / | tail -1
       - name: system libraries
         run: sudo apt-get update -q && sudo apt-get install -y -q libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dri libgl1 libegl1 mesa-vulkan-drivers fontconfig fonts-dejavu-core fonts-liberation
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: tracetium
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -66,7 +66,7 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       # Q-267: the coil ABI tests also run on wasm32 under wasmtime (CI-only tool, pinned with the sha256 of its release)
       - name: wasm32 ABI test (tr-tools-wasm under wasmtime)
         env:
@@ -85,18 +85,18 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: taiki-e/install-action@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
           tool: cargo-deny
       - run: cargo deny --manifest-path Cargo.toml check licenses bans sources advisories
-  guards:
+  guards-main:   # own name: `guards` of pr-guards.yml is a required check of a pull request, a skipped twin would satisfy it
     # the name and customer-data guards need the secret, which a pull request does not get from a fork: pr-guards.yml
     runs-on: ubuntu-latest
     if: github.event_name != 'pull_request'
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
       - name: guards
@@ -120,7 +120,7 @@ jobs:
     timeout-minutes: 60
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: the other program (7.x from its PPA)
         run: sudo add-apt-repository -y ppa:kicad/kicad-7.0-releases && sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends kicad kicad-demos
       - name: black box – read, save, load in the tool, compare its exports

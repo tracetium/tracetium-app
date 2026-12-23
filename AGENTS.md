@@ -26,7 +26,7 @@ No new runtime processes, no new languages, no C/C++ in the build.
 - Anything a user can reach: a permanent ui-script in BOTH `tracetium/tools/install_test.sh` and `install_test.ps1`
   (same commit). Bug fixes get a test reproducing the reported sequence. Commit message: `refs #<n>`, never `fixes` / `closes`.
 - A fixed look bug (an object drawn wrong, not drawn, or drawn although the file hides it): ONE synthetic object with
-  its expected attributes in `tracetium/crates/tr-render/tests/look_zoo.rs` (only measured or rule-backed attributes).
+  its expected attributes in `tracetium/crates/tr-render/tests/it/look_zoo.rs` (only measured or rule-backed attributes).
 - Code follows `docs/CODE_GUIDELINES.md`; reviews check its G26 list.
 
 ## Lanes

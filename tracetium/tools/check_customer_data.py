@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from guard_patterns import load  # noqa: E402
+from guard_patterns import load, report  # noqa: E402
 
 CUSTOMER = load("customer")["customer"]
 FORBIDDEN_DIRS = ("reports", "oracle", "corpus", "out", "secrets")
@@ -55,7 +55,6 @@ for rec in proc.stdout.split("\x1e"):
     commits += 1
     if CUSTOMER.search(body):
         bad.append(f"CUSTOMER-DATA name in the message of commit {sha[:10]}")
-for b in bad[:100]:
-    print(b)
+report(bad)
 print(f"tracked={len(files)} commits={commits} findings={len(bad)}")
 sys.exit(1 if bad else 0)

@@ -47,6 +47,16 @@ class Patterns:
         return any(r.search(s) for r in self.res)
 
 
+def report(hits, limit=100):
+    """Print the findings of a guard whose patterns are private. The logs of a public repository are public and a place
+    points at the name found there, so an Actions run prints only a note; the guard's own count line always follows."""
+    if hits and os.environ.get("GITHUB_ACTIONS") == "true":
+        print("findings are not listed in a public log; run this guard locally with the pattern file to see the places")
+        return
+    for h in hits[:limit]:
+        print(h)
+
+
 def load(*sections, binary=()):
     """Patterns of the named sections (fails closed when the file or a section is missing / empty)."""
     p = os.environ.get(ENV, "").strip()

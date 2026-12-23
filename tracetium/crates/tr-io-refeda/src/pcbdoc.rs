@@ -734,7 +734,7 @@ pub(crate) const PAD_NO_OPENING: i32 = -999_989_999;
 /// byte @101 (paste) / @102 (mask) – 2 = manual value (census R20261104T1316 on the RefEDA ODB++ oracle board: every
 /// pad with a stored non-zero value or the "no opening" value has mode 2), anything else = from the rules. A manual
 /// value <= [`PAD_NO_OPENING`] = no opening; other manual values are kept as `Manual` – also 0 and negative ones that
-/// shrink the opening to nothing: -2 mm on a 4 mm battery-contact pad and -1000 mm on five SOT pads, where the
+/// shrink the opening to nothing: -2 mm on a large contact pad and -1000 mm on some small pads, where the
 /// footprint's own paste-layer fills are the stencil windows (RefEDA writes no pad paste there, only the fills).
 /// Tents a pad on the sides given (top / bottom). An SMD pad is tented when its own side is; a through-hole pad only when
 /// both sides are (the model's pad mask has no side – one-sided tenting keeps the openings and is counted as skipped).

@@ -44,7 +44,7 @@ jobs:
       LIBGL_ALWAYS_SOFTWARE: "1"
       GALLIUM_DRIVER: llvmpipe
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: disk and system libraries (Linux)
         if: runner.os == 'Linux'
         run: |
@@ -52,7 +52,7 @@ jobs:
           sudo apt-get update -q && sudo apt-get install -y -q libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dri libgl1 libegl1 mesa-vulkan-drivers fontconfig fonts-dejavu-core fonts-liberation
       - name: free disk
         run: df -h
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: tracetium
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -76,11 +76,11 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: system libraries (Linux)
         if: runner.os == 'Linux'
         run: sudo apt-get update -q && sudo apt-get install -y -q libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev libfuse2
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: tracetium
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -96,7 +96,7 @@ jobs:
           echo "TRACETIUM_VERSION=$ver" >> "$GITHUB_ENV"
           echo "version=$ver" >> "$GITHUB_OUTPUT"
           grep -m1 '^version' tracetium/Cargo.toml
-      - uses: actions/cache@v4
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         id: packager
         with:
           path: ${{ runner.temp }}/cargo-packager
@@ -107,13 +107,20 @@ jobs:
       - name: package
         working-directory: tracetium/crates/tracetium
         run: |
+          # cargo-packager gives its AppRun mode 0764, which today's appimagetool refuses: put the file there first, 0755
+          if [ "$RUNNER_OS" = Linux ]; then
+            d="$HOME/.cache/.cargo-packager/AppImage"; mkdir -p "$d"
+            curl -fsSL --retry 3 -o "$d/AppRun-x86_64" https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-x86_64
+            echo "f30140a43a0a59e46db21bdefdf749b9e9f2c6946e92afabbacf98b8ae73fb4f  $d/AppRun-x86_64" | sha256sum -c -
+            chmod 755 "$d/AppRun-x86_64"
+          fi
           case "$RUNNER_OS" in Windows) f=nsis ;; Linux) f=deb,appimage ;; macOS) f=dmg ;; esac
           "$RUNNER_TEMP/cargo-packager/bin/cargo-packager" --release -f "$f"
           ls -l ../../target/packager
       - name: smoke (macOS, unpacked binary)
         if: runner.os == 'macOS'
         run: mkdir -p out && tracetium/target/release/tracetium --smoke out/smoke.json && cat out/smoke.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: installer-${{ runner.os }}
           retention-days: 1
@@ -130,8 +137,8 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: installer-Linux
           path: ${{ runner.temp }}/installer
@@ -142,7 +149,7 @@ jobs:
           GALLIUM_DRIVER: llvmpipe
           LIBGL_ALWAYS_SOFTWARE: "1"
         run: tracetium/tools/install_test.sh "$RUNNER_TEMP"/installer/tracetium_*_amd64.deb install-test-out
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: failure()
         with:
           name: install-test-Linux
@@ -161,8 +168,8 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: installer-Windows
           path: ${{ runner.temp }}/installer
@@ -183,7 +190,7 @@ jobs:
             }
           }
           if (Test-Path install-test-out/steps.log) { Get-Content install-test-out/steps.log -Tail 5 | ForEach-Object { Write-Output "::warning::steps.log: $_" } }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: install-test-Windows-shard-${{ matrix.shard }}
@@ -197,12 +204,12 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: installer-Windows
           path: ${{ runner.temp }}/installer
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: install-test-Windows-shard-*
           path: ${{ runner.temp }}/sh   # short: the deepest output path is ~175 characters (MAX_PATH 260)
@@ -211,7 +218,7 @@ jobs:
         run: |
           $inst = Get-ChildItem "$env:RUNNER_TEMP/installer" -Filter "*.exe" | Select-Object -First 1
           powershell -ExecutionPolicy Bypass -File tracetium/tools/install_test.ps1 -Installer $inst.FullName -Out install-test-out -MergeShards "$env:RUNNER_TEMP/sh"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: failure()
         with:
           name: install-test-Windows
@@ -226,7 +233,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: installer-*
           path: installers

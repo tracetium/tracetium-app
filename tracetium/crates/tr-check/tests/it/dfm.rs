@@ -1716,7 +1716,7 @@ fn user_profiles_join_the_bundled_ones_and_a_broken_file_is_named() {
 /// Acceptance 8 (budget): the whole check of the repository's largest synthetic board – 4 layers, 100 × 100 mm,
 /// 2 000 pads, 10 000 track segments, 500 vias – against a bundled 4-layer profile stays under 5 s in a release
 /// build (a debug build only reports its time). The corpus boards are not in the repository: their time is
-/// measured on the owner's machine, not here.
+/// measured on a local PC, not here.
 #[test]
 fn budget_the_largest_synthetic_board_is_checked_in_under_five_seconds() {
     let s = tr_geom::synth::generate(&tr_geom::synth::GenSpec::budget());
