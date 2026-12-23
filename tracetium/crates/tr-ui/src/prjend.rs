@@ -2,7 +2,7 @@
 //! reference tool leaves that sheet out when it compiles the project, without a message, and a board update there
 //! removes its parts. Opening such a project says so (Messages, toast) and the Messages panel offers Repair Project
 //! File; the file is never rewritten without that click. The offer goes away as soon as the file is in order,
-//! whoever changed it.
+//! whoever changed it; while the file cannot be read the offer stays and says why.
 
 use crate::TracetiumApp;
 
@@ -21,6 +21,8 @@ pub struct Offer {
     sheet: String,
     /// `egui` time of the last look at the file.
     checked: f64,
+    /// Path and reason when that look could not read the file.
+    unreadable: Option<String>,
 }
 
 impl Offer {
@@ -36,7 +38,15 @@ impl Offer {
 impl TracetiumApp {
     /// A project was opened: the warning when its file ends with a sheet, nothing for every other project.
     pub(crate) fn prj_end_opened(&mut self) {
-        self.prj_end = self.prj_end_look();
+        self.prj_end = match self.prj_end_look() {
+            Ok(o) => o,
+            Err(e) => {
+                self.messages.push(format!(
+                    "[Warning] The end of the project file was not checked – {e}"
+                ));
+                None
+            }
+        };
         if let Some(o) = &self.prj_end {
             self.messages
                 .push(format!("[Warning] {} – use {REPAIR}", o.notice()));
@@ -50,14 +60,22 @@ impl TracetiumApp {
         }
     }
 
-    fn prj_end_look(&self) -> Option<Offer> {
-        let p = self.project.as_ref().filter(|p| !p.is_kicad())?;
+    /// The offer the project file calls for now (`None` = it is in order); an error when it cannot be read.
+    fn prj_end_look(&self) -> Result<Option<Offer>, String> {
+        let Some(p) = self.project.as_ref().filter(|p| !p.is_kicad()) else {
+            return Ok(None);
+        };
         let sheet = tr_io_refeda::project::last_sheet_file(&p.file)?;
-        Some(Offer {
-            project: p.file.file_name()?.to_string_lossy().into_owned(),
+        Ok(sheet.map(|sheet| Offer {
+            project: p
+                .file
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
             sheet,
             checked: 0.0,
-        })
+            unreadable: None,
+        }))
     }
 
     /// While the offer is shown: look at the file again now and then – another change of the project (a document
@@ -66,20 +84,41 @@ impl TracetiumApp {
         if self
             .prj_end
             .as_ref()
-            .is_some_and(|o| (now - o.checked).abs() >= RECHECK_S)
+            .is_none_or(|o| (now - o.checked).abs() < RECHECK_S)
         {
-            self.prj_end = self.prj_end_look().map(|o| Offer { checked: now, ..o });
+            return;
+        }
+        match self.prj_end_look() {
+            Ok(o) => self.prj_end = o.map(|o| Offer { checked: now, ..o }),
+            Err(e) => self.prj_end_unreadable(e, now),
+        }
+    }
+
+    fn prj_end_unreadable(&mut self, why: String, now: f64) {
+        if let Some(o) = &mut self.prj_end {
+            o.checked = now;
+            o.unreadable = Some(why);
         }
     }
 
     /// Repair Project File: an empty section goes to the end of the file, every other byte stays. A file that cannot
     /// be written is named in Messages and the offer stays.
     pub fn repair_project_file(&mut self) {
-        let Some(o) = self.prj_end_look() else {
-            self.prj_end = None;
-            self.messages
-                .push("The project file needs no repair".to_string());
-            return;
+        let o = match self.prj_end_look() {
+            Ok(Some(o)) => o,
+            Ok(None) => {
+                self.prj_end = None;
+                self.messages
+                    .push("The project file needs no repair".to_string());
+                return;
+            }
+            Err(e) => {
+                self.messages
+                    .push(format!("[Error] The project file was not repaired – {e}"));
+                let checked = self.prj_end.as_ref().map_or(0.0, |o| o.checked);
+                self.prj_end_unreadable(e, checked);
+                return;
+            }
         };
         let Some(file) = self.project.as_ref().map(|p| p.file.clone()) else {
             return;
@@ -115,6 +154,9 @@ pub(crate) fn strip(ui: &mut egui::Ui, offer: &Offer) -> bool {
         .inner_margin(6.0)
         .show(ui, |ui| {
             ui.add(egui::Label::new(offer.notice()).wrap());
+            if let Some(e) = &offer.unreadable {
+                ui.add(egui::Label::new(format!("The project file cannot be read now – {e}")).wrap());
+            }
             clicked = ui
                 .button(REPAIR)
                 .on_hover_text(

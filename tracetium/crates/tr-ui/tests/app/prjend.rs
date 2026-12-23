@@ -62,6 +62,53 @@ fn a_project_ending_with_a_sheet_is_repaired_by_one_click_only() {
     let _ = std::fs::remove_dir_all(prj.parent().unwrap());
 }
 
+/// Review of Q-442: a file of the user named like the temporary file survives the repair.
+#[test]
+fn a_repair_keeps_a_file_named_like_the_temporary_file() {
+    let old = format!("{HEAD}{SHEET_LAST}");
+    let (mut h, prj) = open("tmpfile", &old);
+    let other = prj.with_extension("PrjPcb.tmp");
+    std::fs::write(&other, "not ours").unwrap();
+    h.get_by_label(REPAIR).click();
+    h.run_steps(3);
+    assert_eq!(text(&prj), format!("{old}{TAIL}"));
+    assert_eq!(text(&other), "not ours");
+    assert!(!prj.with_extension("PrjPcb.2.tmp").exists());
+    assert!(h.query_by_label(REPAIR).is_none());
+    let _ = std::fs::remove_dir_all(prj.parent().unwrap());
+}
+
+/// Review of Q-442: while the project file cannot be read the offer stays and names path and reason; it goes on
+/// when the file is back.
+#[test]
+fn the_offer_stays_while_the_file_cannot_be_read() {
+    let old = format!("{HEAD}{SHEET_LAST}");
+    let (mut h, prj) = open("unreadable", &old);
+    let away = prj.with_extension("away");
+    std::fs::rename(&prj, &away).unwrap();
+    h.run_steps(8);
+    let why = format!("The project file cannot be read now – {}: ", prj.display());
+    assert!(h.query_by_label(REPAIR).is_some());
+    assert!(h.query_by_label_contains(&why).is_some());
+    h.get_by_label(REPAIR).click();
+    h.run_steps(3);
+    assert!(h.query_by_label(REPAIR).is_some());
+    assert!(!prj.exists(), "nothing is written");
+    let failed = format!(
+        "[Error] The project file was not repaired – {}: ",
+        prj.display()
+    );
+    assert!(h.state().messages.iter().any(|m| m.starts_with(&failed)));
+    std::fs::rename(&away, &prj).unwrap();
+    h.run_steps(8);
+    assert!(h.query_by_label_contains(&why).is_none());
+    h.get_by_label(REPAIR).click();
+    h.run_steps(3);
+    assert_eq!(text(&prj), format!("{old}{TAIL}"));
+    assert!(h.query_by_label(REPAIR).is_none());
+    let _ = std::fs::remove_dir_all(prj.parent().unwrap());
+}
+
 #[test]
 fn other_projects_get_no_offer() {
     let board_last = "[Design]\r\n[Document1]\r\nDocumentPath=Top.SchDoc\r\n[Document2]\r\nDocumentPath=Demo.PcbDoc\r\n";
