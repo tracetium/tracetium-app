@@ -5,7 +5,7 @@
 //!
 //! Nothing here writes a design file, and opening a setup writes nothing at all.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -24,12 +24,18 @@ use crate::TracetiumApp;
 #[derive(Debug, Default)]
 pub struct Basis {
     /// The compiled schematics, or the board's own nets and components when the project has no sheet.
-    pub netlist: Netlist,
+    pub netlist: Arc<Netlist>,
     pub proposals: Proposals,
     /// Sheets that could not be read: their nets and components are missing here.
     pub errors: Vec<String>,
     /// Names of the board's nets.
-    pub board_nets: std::collections::BTreeSet<String>,
+    pub board_nets: BTreeSet<String>,
+    /// Names of the board's nets with a via or a plated pad hole.
+    pub plated_nets: BTreeSet<String>,
+    /// Copper layers from the top: (name, thickness in nm; 0 = not given).
+    pub layers: Vec<(String, i64)>,
+    /// Why the layer stack cannot be used.
+    pub stack_fault: Option<String>,
     /// Revisions of the documents it was made from.
     stamp: Vec<(String, u64)>,
 }
@@ -101,6 +107,12 @@ impl Setup {
     }
 }
 
+struct Compiled {
+    stamp: Vec<(String, u64)>,
+    netlist: Arc<Netlist>,
+    errors: Vec<String>,
+}
+
 /// The setups of the open project.
 #[derive(Default)]
 pub struct Setups {
@@ -109,8 +121,10 @@ pub struct Setups {
     /// By board document. `Err`: the file of the board cannot be read; it is never written over.
     by_board: BTreeMap<String, Result<Setup, String>>,
     /// Boards whose file was looked for.
-    looked: std::collections::BTreeSet<String>,
+    looked: BTreeSet<String>,
     basis: BTreeMap<String, Arc<Basis>>,
+    /// The compiled sheets with their revisions: a change of the board does not compile them again.
+    compiled: Option<Compiled>,
 }
 
 impl Setups {
@@ -304,10 +318,10 @@ impl TracetiumApp {
             return Err(e.clone());
         }
         let known = self.pdn.setups.basis.get(board);
-        if let Some(b) = known.filter(|b| b.stamp == stamp(p, board)) {
+        if let Some(b) = known.filter(|b| b.stamp == stamp(p, Some(board))) {
             return Ok(b.clone());
         }
-        let basis = Arc::new(make_basis(p, board)?);
+        let basis = Arc::new(make_basis(p, board, &mut self.pdn.setups.compiled)?);
         let all = &mut self.pdn.setups.basis;
         all.insert(board.to_string(), basis.clone());
         Ok(basis)
@@ -380,6 +394,23 @@ impl TracetiumApp {
         Ok(())
     }
 
+    /// The file name of a board's setup, also before the first save.
+    pub fn power_setup_name(&mut self, board: &str) -> String {
+        self.load_power_setup(board);
+        let dir = self.project.as_ref().map(|p| p.dir.clone());
+        let known = self.pdn.setups.get(board).and_then(|s| s.path.clone());
+        let path = known.or_else(|| dir.map(|d| free_path(&d, board)));
+        path.as_deref()
+            .and_then(Path::file_name)
+            .map_or_else(|| file_name(board), |n| n.to_string_lossy().to_string())
+    }
+
+    /// Boards whose setup has changes that are not saved. They are no project documents, so
+    /// [`TracetiumApp::dirty_documents`] does not list them.
+    pub fn unsaved_power_setups(&self) -> Vec<String> {
+        self.pdn.setups.dirty()
+    }
+
     /// Reads a setup file.
     pub(crate) fn read_power_setup(path: &Path) -> Result<PowerNetwork, String> {
         read(path)
@@ -406,7 +437,7 @@ fn free_path(dir: &Path, board: &str) -> PathBuf {
 }
 
 /// Revisions of everything a [`Basis`] is made from.
-fn stamp(p: &OpenProject, board: &str) -> Vec<(String, u64)> {
+fn stamp(p: &OpenProject, board: Option<&str>) -> Vec<(String, u64)> {
     let mut out: Vec<(String, u64)> = p
         .project
         .documents
@@ -420,15 +451,32 @@ fn stamp(p: &OpenProject, board: &str) -> Vec<(String, u64)> {
             (d.path.clone(), rev)
         })
         .collect();
-    if let Some(Ok(b)) = p.boards.get(board) {
+    if let Some((board, Some(Ok(b)))) = board.map(|b| (b, p.boards.get(b))) {
         out.push((board.to_string(), b.ed.revision));
     }
     out
 }
 
-fn make_basis(p: &mut OpenProject, board: &str) -> Result<Basis, String> {
-    let (mut netlist, errors) = p.compiled_netlist();
-    let stamp = stamp(p, board);
+fn make_basis(
+    p: &mut OpenProject,
+    board: &str,
+    compiled: &mut Option<Compiled>,
+) -> Result<Basis, String> {
+    let sheets_now = stamp(p, None);
+    let known = compiled.as_ref().filter(|c| c.stamp == sheets_now);
+    let (mut netlist, errors) = match known {
+        Some(c) => (c.netlist.clone(), c.errors.clone()),
+        None => {
+            let (netlist, errors) = p.compiled_netlist();
+            let c = compiled.insert(Compiled {
+                stamp: stamp(p, None),
+                netlist: Arc::new(netlist),
+                errors,
+            });
+            (c.netlist.clone(), c.errors.clone())
+        }
+    };
+    let stamp = stamp(p, Some(board));
     let Some(Ok(lb)) = p.boards.get(board) else {
         return Err(format!("{board} is not loaded"));
     };
@@ -446,7 +494,7 @@ fn make_basis(p: &mut OpenProject, board: &str) -> Result<Basis, String> {
         })
         .collect();
     if sheets.is_empty() {
-        netlist = netlist_of_board(b);
+        netlist = Arc::new(netlist_of_board(b));
     }
     let classes: Vec<(String, Vec<String>)> = b
         .net_classes()
@@ -463,7 +511,28 @@ fn make_basis(p: &mut OpenProject, board: &str) -> Result<Basis, String> {
         net_classes: &classes,
     };
     let proposals = propose::propose(design, &propose::Options::default());
+    let vias = b.vias().iter().map(|v| v.net);
+    let plated = |p: &&tr_model::Pad| p.hole.as_ref().is_some_and(|h| h.plated);
+    let holes = b.pads().iter().filter(plated).map(|p| p.net);
+    let layers = b.stackup().entries.iter().filter_map(|e| match e {
+        tr_model::StackEntry::Copper {
+            name, thickness, ..
+        } => Some((
+            name.clone(),
+            *thickness * 1_000_000 / tr_model::units::UNITS_PER_MM,
+        )),
+        _ => None,
+    });
     Ok(Basis {
+        plated_nets: vias
+            .chain(holes)
+            .filter_map(|n| b.net_name(n))
+            .map(str::to_string)
+            .collect(),
+        layers: layers.collect(),
+        stack_fault: tr_pdn_extract::copper_layers(b)
+            .err()
+            .map(|e| e.to_string()),
         proposals,
         errors,
         board_nets: b.nets().iter().map(|n| n.name.clone()).collect(),
