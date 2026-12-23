@@ -1821,10 +1821,10 @@ pub fn neck_width(b: &Board, p: &tr_model::Polygon) -> Coord {
     let s = &p.settings;
     if s.neck_from_rule {
         if let Some(w) = width_rule_min(b, p) {
-            return w;
+            return w.min(MAX_NECK_WIDTH);
         }
     }
-    s.min_neck.max(0)
+    s.min_neck.clamp(0, MAX_NECK_WIDTH)
 }
 
 /// Min Width of the Width rule for a track of the pour's net on the pour's
@@ -1860,13 +1860,24 @@ pub fn width_rule_min(b: &Board, p: &tr_model::Polygon) -> Option<Coord> {
 /// raised to it: vertex counts and pour time grow as 1/√tol).
 pub const MIN_POUR_TOL: Coord = UM;
 
+/// Largest chord tolerance a pour uses. Real designs stay below 0.1 mm; a
+/// larger value comes from a damaged file and overflowed the offsets built
+/// from it (Q-432).
+pub const MAX_POUR_TOL: Coord = 1000 * UM;
+
+/// Largest neck width a pour uses: far above any real one, while the sums
+/// built from it (a few neck widths) do not overflow (Q-432). Windows grown by it
+/// may leave the coordinate range; [`crate::boolean::in_range`] cuts them.
+pub const MAX_NECK_WIDTH: Coord = 250_000 * UM;
+
 /// Pour chord tolerance from `PourSettings::arc_tolerance` (tr-model 0.4:
-/// max deviation arc ↔ segments); 0 / negative = 5 µm.
+/// max deviation arc ↔ segments); 0 / negative = 5 µm, at most
+/// [`MAX_POUR_TOL`].
 pub fn pour_tol(arc_tolerance: Coord) -> Coord {
     if arc_tolerance <= 0 {
         5 * UM
     } else {
-        arc_tolerance.max(MIN_POUR_TOL)
+        arc_tolerance.clamp(MIN_POUR_TOL, MAX_POUR_TOL)
     }
 }
 

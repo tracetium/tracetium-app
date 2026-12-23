@@ -70,6 +70,33 @@ pub(crate) fn count_key(i: usize, p: &Props, key: &str, body_len: usize) -> crat
     Ok(n as usize)
 }
 
+/// The place of a sheet entry on its edge (measured, Q-274): `DistanceFromTop` counts 100 mil steps,
+/// `DistanceFromTop_Frac1` 1/10000 mil. Each key is left out when its part is zero. Values of a damaged file are
+/// bounded, so that adding the distance to a place on the sheet cannot leave the coordinate range.
+fn distance_from_top(p: &Props) -> Coord {
+    let part = |k: &str| int(p, k).clamp(i32::MIN.into(), i32::MAX.into());
+    part("DistanceFromTop") * 10 * UNIT + part("DistanceFromTop_Frac1") * FRAC
+}
+
+/// Write [`distance_from_top`]: both keys side by side where the record had one of them, else in the measured place
+/// (after `Side`, before `Color`).
+fn set_distance_from_top(p: &mut Props, distance: Coord) {
+    let pos = |p: &Props, k: &str| p.0.iter().position(|(a, _)| a.eq_ignore_ascii_case(k));
+    let old = [pos(p, "DistanceFromTop"), pos(p, "DistanceFromTop_Frac1")];
+    let at = old.into_iter().flatten().min();
+    p.remove("DistanceFromTop");
+    p.remove("DistanceFromTop_Frac1");
+    let mut at = at.or_else(|| pos(p, "Color")).unwrap_or(p.0.len());
+    let whole = distance / (10 * UNIT);
+    let frac = (distance - whole * 10 * UNIT) / FRAC;
+    for (k, v) in [("DistanceFromTop", whole), ("DistanceFromTop_Frac1", frac)] {
+        if v != 0 {
+            p.0.insert(at, (k.into(), v.to_string()));
+            at += 1;
+        }
+    }
+}
+
 /// The key of a parameter's Lock and its value (measured, Q-355): absent when unlocked. Other values are not the lock
 /// (document parameters carry `1`) and stay as read.
 const READ_ONLY_STATE: &str = "ReadOnlyState";
@@ -137,9 +164,7 @@ fn object(id: u32, p: Props) -> SchObject {
         }
         SchKind::SheetEntry => {
             o.style = int(&p, "Side") as i32;
-            // DistanceFromTop counts 100 mil steps (10 file units): entries sit on the 100 mil grid of the symbol
-            o.radius = int(&p, "DistanceFromTop") * 10 * UNIT
-                + p.get_i64("DistanceFromTop_Frac1").unwrap_or(0) * FRAC;
+            o.radius = distance_from_top(&p);
         }
         SchKind::Port => {
             o.radius = num(&p, "Width");
@@ -464,15 +489,7 @@ pub fn sync_props(o: &mut SchObject) {
             }
         }
         if now.radius != o.radius {
-            // DistanceFromTop in 100 mil steps (10 file units) + fraction (reader: radius = n * 10 * UNIT + frac * FRAC)
-            let whole = o.radius / (10 * UNIT);
-            let frac = (o.radius - whole * 10 * UNIT) / FRAC;
-            p.set("DistanceFromTop", whole.to_string());
-            if frac == 0 {
-                p.remove("DistanceFromTop_Frac1");
-            } else {
-                p.set("DistanceFromTop_Frac1", frac.to_string());
-            }
+            set_distance_from_top(p, o.radius);
         }
     }
     if o.kind == SchKind::Pin {
@@ -1000,13 +1017,7 @@ pub mod new {
         if side != 0 {
             p.set("Side", side.to_string());
         }
-        // DistanceFromTop counts 100 mil steps (10 file units) + a fraction – what the reader decodes
-        let whole = distance / (10 * UNIT);
-        let frac = (distance - whole * 10 * UNIT) / FRAC;
-        p.set("DistanceFromTop", whole.to_string());
-        if frac != 0 {
-            p.set("DistanceFromTop_Frac1", frac.to_string());
-        }
+        set_distance_from_top(&mut p, distance);
         p.set("Color", "128");
         p.set("AreaColor", "8454143");
         p.set("TextColor", "128");

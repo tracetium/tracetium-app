@@ -62,7 +62,7 @@
       "quote": "Solder mask bridge (pad edge to pad edge): green 3.5 mil, black / white 5 mil, other colours 4 mil (this profile: green)"
     },
     "mask_expansion": {
-      "min": 0.038,
+      "min": 0.0381,
       "source": "https://www.nextpcb.com/pcb-capabilities",
       "checked": "2026-11-20",
       "quote": "Solder mask opening around a pad: ≥ 1.5 mil"

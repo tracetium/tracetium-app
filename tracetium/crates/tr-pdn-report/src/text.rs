@@ -73,6 +73,35 @@ pub(crate) fn given(x: f64, factor: f64, unit: &str) -> String {
     }
 }
 
+/// `x` in the SI unit `unit` with the prefix that fits it (`2.200 µF`), or [`NOT_AVAILABLE`].
+pub(crate) fn si(x: f64, unit: &str) -> String {
+    let (factor, prefix) = prefix(x);
+    quantity(x, factor, &format!("{prefix}{unit}"))
+}
+
+/// Like [`si`] for a value somebody entered, see [`given`].
+pub(crate) fn si_given(x: f64, unit: &str) -> String {
+    let (factor, prefix) = prefix(x);
+    given(x, factor, &format!("{prefix}{unit}"))
+}
+
+/// Factor and prefix for a value in an SI unit.
+fn prefix(x: f64) -> (f64, &'static str) {
+    if x == 0.0 || !x.is_finite() {
+        return (1.0, "");
+    }
+    match exponent(x, 4) {
+        ..=-10 => (1e12, "p"),
+        -9..=-7 => (1e9, "n"),
+        -6..=-4 => (1e6, "µ"),
+        -3..=-1 => (1e3, "m"),
+        0..=2 => (1.0, ""),
+        3..=5 => (1e-3, "k"),
+        6..=8 => (1e-6, "M"),
+        9.. => (1e-9, "G"),
+    }
+}
+
 /// Volts with four places (0.1 mV).
 pub(crate) fn volts(v: f64) -> String {
     if v.is_finite() {
@@ -126,6 +155,18 @@ mod tests {
         assert_eq!(given(1.234_56, 1.0, "A"), "1.23456 A");
         assert_eq!(given(100.0, 1e3, "mV"), "100000 mV");
         assert_eq!(given(f64::NAN, 1.0, "A"), NOT_AVAILABLE);
+    }
+
+    #[test]
+    fn the_prefix_follows_the_rounded_value() {
+        assert_eq!(si(0.0825, "Ω"), "82.50 mΩ");
+        assert_eq!(si(999_999.0, "Hz"), "1.000 MHz");
+        assert_eq!(si(-2.5e-10, "H"), "-250.0 pH");
+        assert_eq!(si(0.0, "F"), "0 F");
+        assert_eq!(si(f64::INFINITY, "Hz"), NOT_AVAILABLE);
+        assert_eq!(si_given(100e-9, "F"), "100 nF");
+        assert_eq!(si_given(4.7e-6, "F"), "4.7 µF");
+        assert_eq!(si_given(1e9, "Hz"), "1 GHz");
     }
 
     #[test]
