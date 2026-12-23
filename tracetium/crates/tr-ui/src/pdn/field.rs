@@ -12,6 +12,8 @@ pub type Range = (i64, i64);
 pub const ANY: Range = (-(1 << 53), 1 << 53);
 pub const NOT_NEGATIVE: Range = (0, 1 << 53);
 
+const WIDTH: f32 = 76.0;
+
 /// The parts of a field that stay the same.
 pub struct Spec<'a> {
     /// Drawn in front of the field.
@@ -41,7 +43,9 @@ pub fn show(
         .add(
             TextEdit::singleline(&mut text)
                 .id(id)
-                .desired_width(76.0)
+                .desired_width(WIDTH)
+                // a table gives a new field only the width of its heading
+                .min_size(egui::vec2(WIDTH, 0.0))
                 .hint_text(spec.empty),
         )
         .on_hover_text(spec.unit.hint());
