@@ -20,6 +20,8 @@ const BOTTOM: f64 = 372.0;
 const HATCH: f64 = 8.0;
 /// Most decades of an axis that all get a label.
 const LABELLED_DECADES: i32 = 9;
+/// Room of a label at the end of the frequency axis.
+const END_LABEL: f64 = 120.0;
 
 const INK: &str = "#222";
 const RAIL_COLOUR: &str = "#257de0";
@@ -500,8 +502,13 @@ fn proposal(out: &mut String, r: &RailImpedance<'_>, input: &DesignInput, design
             "<p class=\"note\">The proposal was made for another state of this rail than the one shown above.</p>"
         );
     }
-    let same = target(r).is_some_and(|t| (t - input.target_ohm).abs() <= 1e-9 * t);
-    if !same {
+    let same = |t: f64| (t - input.target_ohm).abs() <= 1e-9 * t;
+    if r.target.is_none() {
+        line!(
+            out,
+            "<p class=\"note\">The proposal was made for a target of {goal}. This rail has no target of its own.</p>"
+        );
+    } else if !target(r).is_some_and(same) {
         line!(
             out,
             "<p class=\"note\">The proposal was made for a target of {goal}, not for the target of this section.</p>"
@@ -540,8 +547,10 @@ fn proposal(out: &mut String, r: &RailImpedance<'_>, input: &DesignInput, design
                 line!(
                     out,
                     "<p class=\"note\">Target not reached: this search found no set of capacitors that keeps |Z| at or \
-                     below {goal}{} {range}. That is no proof that there is none. {with}: {highest}.</p>",
-                    mark(r)
+                     below {goal}{} {range}. It was allowed to add at most {}. That is no proof that there is none. \
+                     {with}: {highest}.</p>",
+                    mark(r),
+                    input.max_added,
                 );
             }
         }
@@ -768,16 +777,26 @@ fn grid(out: &mut String, x: &Axis, y: &Axis) {
     );
     let mut major = String::new();
     let mut labels = String::new();
+    let mut label = |px: f64, v: f64, anchor: &str| {
+        let _ = write!(
+            labels,
+            "<text x=\"{px:.1}\" y=\"{}\" text-anchor=\"{anchor}\">{}</text>",
+            BOTTOM + 16.0,
+            si_given(v, "Hz")
+        );
+    };
+    // one power of ten or none does not say how wide the range is: then the ends are named
+    let ends = x.decades().count() < 2;
+    if ends {
+        label(LEFT, x.lo, "start");
+        label(RIGHT, x.hi, "end");
+    }
     for (v, labelled) in x.decades() {
         let px = x.at(v);
         let _ = write!(major, "M{px:.1} {TOP}V{BOTTOM}");
-        if labelled {
-            let _ = write!(
-                labels,
-                "<text x=\"{px:.1}\" y=\"{}\" text-anchor=\"middle\">{}</text>",
-                BOTTOM + 16.0,
-                si_given(v, "Hz")
-            );
+        let room = !ends || (LEFT + END_LABEL..=RIGHT - END_LABEL).contains(&px);
+        if labelled && room {
+            label(px, v, "middle");
         }
     }
     for (v, labelled) in y.decades() {

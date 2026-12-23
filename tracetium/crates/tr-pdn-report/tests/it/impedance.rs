@@ -100,7 +100,11 @@ impl Rail {
         }
     }
 
-    fn propose(mut self, parts: Vec<Capacitor>, sites: Vec<Site>) -> Self {
+    fn propose(self, parts: Vec<Capacitor>, sites: Vec<Site>) -> Self {
+        self.propose_up_to(8, parts, sites)
+    }
+
+    fn propose_up_to(mut self, max_added: usize, parts: Vec<Capacitor>, sites: Vec<Site>) -> Self {
         let input = DesignInput {
             pdn: self.pdn.clone(),
             target_ohm: 0.0825,
@@ -110,7 +114,7 @@ impl Rail {
             },
             parts,
             sites,
-            max_added: 8,
+            max_added,
         };
         let proposal = design(&input).expect("a valid input");
         self.design = Some((input, proposal));
@@ -370,7 +374,8 @@ fn capacitors_are_listed_with_their_values() {
 
 #[test]
 fn a_proposal_that_reaches_the_target_says_so_with_its_reasons() {
-    let rail = Rail::new(two_capacitors()).propose(
+    let rail = Rail::new(two_capacitors()).propose_up_to(
+        12,
         vec![
             part("22 µF", 22e-6, 0.02, 0.4e-9),
             part("1 µF", 1e-6, 0.03, 0.3e-9),
@@ -381,13 +386,11 @@ fn a_proposal_that_reaches_the_target_says_so_with_its_reasons() {
     let page = rail.page();
     let part = impedance(&page);
     assert!(part.contains(&format!("Proposed capacitors ({})", proposal.added.len())));
-    if proposal.met {
-        assert!(part.contains(
-            "With these capacitors |Z| stays at or below 82.50 mΩ from 10 kHz to 50 MHz"
-        ));
-    } else {
-        assert!(part.contains("Target not reached"));
-    }
+    assert!(proposal.met);
+    assert!(part.contains(
+        "With these capacitors |Z| stays at or below 82.50 mΩ from 10 kHz to 50 MHz, highest "
+    ));
+    assert!(!part.contains("Target not reached"));
     for s in &proposal.added {
         assert!(part.contains(&format!("<td>{}</td><td>{}</td>", s.part_name, s.site_name)));
     }
@@ -399,11 +402,72 @@ fn a_proposal_that_reaches_the_target_says_so_with_its_reasons() {
 }
 
 #[test]
+fn a_rail_that_needs_nothing_gets_no_capacitor() {
+    // 10 kHz: 1 / (2π · 10 kHz · 1 mF) = 16 mΩ; 50 MHz: 2π · 50 MHz · 0.2 nH = 63 mΩ
+    let mut pdn = two_capacitors();
+    pdn.capacitors.truncate(1);
+    pdn.capacitors[0].part = part("1 mF", 1e-3, 5e-3, 0.1e-9);
+    pdn.capacitors[0].mount_l_h = 0.1e-9;
+    let rail = Rail::new(pdn).propose(vec![part("1 µF", 1e-6, 0.03, 0.3e-9)], sites(3));
+    let page = rail.page();
+    let part = impedance(&page);
+    assert!(part.contains("Proposed capacitors (0)"));
+    assert!(part.contains(
+        "Nothing to add: |Z| stays at or below 82.50 mΩ from 10 kHz to 50 MHz, highest "
+    ));
+    assert!(!part.contains("With these capacitors"));
+    // the curve would be the same
+    assert!(!part.contains("With proposed capacitors"));
+}
+
+#[test]
+fn a_proposal_for_a_rail_without_a_target_says_so() {
+    let mut rail =
+        Rail::new(two_capacitors()).propose(vec![part("1 pF", 1e-12, 1.0, 1e-9)], sites(1));
+    rail.target = None;
+    let page = rail.page();
+    let part = impedance(&page);
+    assert!(part.contains("made for a target of 82.50 mΩ. This rail has no target of its own."));
+    assert!(!part.contains("not for the target of this section"));
+}
+
+#[test]
+fn a_range_without_two_powers_of_ten_names_its_ends() {
+    let labels = |lo: f64, hi: f64| {
+        let mut rail = Rail::new(two_capacitors());
+        rail.sweep = rail
+            .pdn
+            .sweep(SweepRange {
+                f_min_hz: lo,
+                f_max_hz: hi,
+                per_decade: 60,
+            })
+            .expect("a valid range");
+        let page = rail.page();
+        let svg = impedance(&page).split_once("<svg").expect("a chart").1;
+        let svg = svg.split_once("</svg>").expect("its end").0;
+        svg.split("<text ")
+            .filter(|t| t.contains("Hz</text>") && t.contains("y=\"388\""))
+            .map(|t| {
+                let text = t.split_once('>').expect("a text").1;
+                text.split_once('<').expect("its end").0.to_string()
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(labels(2e6, 9e6), ["2 MHz", "9 MHz"]);
+    assert_eq!(labels(2e6, 5e7), ["2 MHz", "50 MHz", "10 MHz"]);
+    // no room for the power of ten beside the end
+    assert_eq!(labels(9.5e6, 5e7), ["9.5 MHz", "50 MHz"]);
+    assert_eq!(labels(1e6, 1e7), ["1 MHz", "10 MHz"]);
+}
+
+#[test]
 fn a_search_without_success_is_no_proof() {
     let rail = Rail::new(two_capacitors()).propose(vec![part("1 pF", 1e-12, 1.0, 1e-9)], sites(1));
     assert!(!rail.design.as_ref().expect("a proposal").1.met);
     let page = rail.page();
-    assert!(impedance(&page).contains("That is no proof that there is none."));
+    assert!(impedance(&page)
+        .contains("It was allowed to add at most 8. That is no proof that there is none."));
     assert!(!impedance(&page).contains("stays at or below"));
 }
 
