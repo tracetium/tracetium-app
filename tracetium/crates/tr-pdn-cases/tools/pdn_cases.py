@@ -230,6 +230,40 @@ def dc_via_row(case):
     return out
 
 
+def sample_branches(p):
+    """Lengths of the sample board: the track, the row up to and behind the vias, and the ground."""
+    x0, x1 = (p.contact(q)["drilled_rect"]["rect"][2] for q in ("J1.1", "J1.2"))
+    row = [b for b in p.barrels() if b["id"].startswith("V")]
+    x_via, u1, u2 = row[0]["at"][0], p.contact("U1.1")["rect"], p.contact("U1.2")["rect"]
+    gnd = p.contact("U1.3")["drilled_rect"]["rect"]
+    track = (u1[0] - x0) / ((u1[3] - u1[1]) * p.sheet(0))
+    ground = (gnd[0] - x1) / ((gnd[3] - gnd[1]) * p.sheet(1))
+    return track, row, x_via - x0, u2[0] - x_via, ground
+
+
+def sample_values(p, drop, currents, ground_r, row):
+    """Expected values from the drop of the supply and the currents of the two supply pins."""
+    i = p.devices["U1"]["i_a"]
+    out = {dv("J1.1", "U1.1"): drop, key({"rail_worst_drop": {"net": "P3V3"}}): drop,
+           dv("U1.3", "J1.2"): i * ground_r, dv("U1.1", "U1.3"): p.devices["PS1"]["v"] - drop - i * ground_r}
+    for pin, c in zip(("U1.1", "U1.2"), currents):
+        out[key({"pin_current": {"pin": pin}})] = c
+    for b in row:
+        out[key({"barrel_current": {"barrel": b["id"]}})] = currents[1] / len(row)
+    return out
+
+
+def dc_sample(case):
+    p = Dc(case)
+    i = p.devices["U1"]["i_a"]
+    r_a, row, x0, x1, ground_r = sample_branches(p)
+    pitch, a = row[1]["at"][1] - row[0]["at"][1], barrel_a(row[0])
+    cell = via_cell_squares(x0, pitch, a) / p.sheet(1) + via_cell_squares(x1, pitch, a) / p.sheet(0)
+    r_b = (cell + p.barrel_r(row[0])) / len(row)
+    r = r_a * r_b / (r_a + r_b)
+    return sample_values(p, i * r, (i * r / r_a, i * r / r_b), ground_r, row)
+
+
 def dc_bus(case):
     p = Dc(case)
     n = sum(d["type"] == "current_sink" for d in p.devices.values())
@@ -508,7 +542,7 @@ def ac_target(case):
 CLOSED = {
     "dc-strip": dc_strip, "dc-strip-hot": dc_strip, "dc-annulus": dc_annulus, "dc-arc-90": dc_arc,
     "dc-corner": dc_corner, "dc-width-step": dc_step, "dc-plate-4-corners": dc_plate,
-    "dc-barrel-coaxial": dc_barrel, "dc-via-row": dc_via_row, "dc-bus-5-loads": dc_bus,
+    "dc-barrel-coaxial": dc_barrel, "dc-via-row": dc_via_row, "dc-sample-board": dc_sample, "dc-bus-5-loads": dc_bus,
     "dc-supply-loop": dc_supply, "dc-regulator-chain": dc_regulator, "dc-regulator-1a": dc_regulator,
     "dc-regulator-10ma": dc_regulator, "dc-barrel-polygon-hole": dc_barrel, "dc-slot-hole": dc_slot,
     "dc-via-row-polygon-holes": dc_via_row,
@@ -613,10 +647,9 @@ def fd_plate(case):
     return {dv("D.1", "C.1"): p.devices["I1"]["i_a"] * r / p.sheet()}, 2e-3
 
 
-def fd_via_row(case):
-    """One half cell of the row (mirror walls), 3 pitches long, then the rest of the strip in squares."""
-    p = Dc(case)
-    bs = p.barrels()
+def fd_row_r(p, bs, parts):
+    """Resistance of a row of vias by one half cell (mirror walls), 3 pitches long, then the rest of the strip in
+    squares; `parts` = (length, layer) of the strip on both sides of the vias."""
     a, pitch = barrel_a(bs[0]), bs[1]["at"][1] - bs[0]["at"][1]
     n = 40
     h = pitch / 2 / n
@@ -627,12 +660,29 @@ def fd_via_row(case):
             return 1.0
         return 0.0 if math.hypot(i - 1 + 0.5 - left, j + 0.5) * h < a else None
     sq = grid_squares(left + dead + 1, n, lambda i, j: True, contact) / 2
+    r = p.barrel_r(bs[0])
+    for x, layer in parts:
+        r += (sq + x / pitch - 3) / p.sheet(layer)
+    return r / len(bs)
+
+
+def fd_via_row(case):
+    p = Dc(case)
+    bs = p.barrels()
     x0 = bs[0]["at"][0] - p.contact("J1.1")["rect"][2]
     x1 = p.contact("U1.1")["rect"][0] - bs[0]["at"][0]
-    r = p.barrel_r(bs[0])
-    for x, layer in ((x0, 0), (x1, 1)):
-        r += (sq + x / pitch - 3) / p.sheet(layer)
-    return {dv("J1.1", "U1.1"): p.devices["I1"]["i_a"] * r / len(bs)}, 2e-3
+    return {dv("J1.1", "U1.1"): p.devices["I1"]["i_a"] * fd_row_r(p, bs, ((x0, 0), (x1, 1)))}, 2e-3
+
+
+def fd_sample(case):
+    """The row of vias from the grid; both branches as one circuit with the pins of the load at one voltage."""
+    p = Dc(case)
+    r_a, row, x0, x1, ground_r = sample_branches(p)
+    r_b = fd_row_r(p, row, ((x0, 1), (x1, 0)))
+    # unknowns: current of the track, current of the row, drop
+    i_a, i_b, drop = linear_solve([[r_a, 0.0, -1.0], [0.0, r_b, -1.0], [1.0, 1.0, 0.0]],
+                                  [0.0, 0.0, p.devices["U1"]["i_a"]])
+    return sample_values(p, drop, (i_a, i_b), ground_r, row), 2e-3
 
 
 def fd_slot(case):
@@ -858,7 +908,7 @@ def scan_target(case):
 SECOND = {
     "dc-strip": nodal, "dc-strip-hot": nodal, "dc-annulus": int_annulus, "dc-arc-90": int_arc,
     "dc-corner": fd_corner, "dc-width-step": fd_step, "dc-plate-4-corners": fd_plate,
-    "dc-barrel-coaxial": int_barrel, "dc-via-row": fd_via_row, "dc-bus-5-loads": nodal,
+    "dc-barrel-coaxial": int_barrel, "dc-via-row": fd_via_row, "dc-sample-board": fd_sample, "dc-bus-5-loads": nodal,
     "dc-supply-loop": nodal, "dc-regulator-chain": nodal, "dc-regulator-1a": nodal, "dc-regulator-10ma": nodal,
     "dc-barrel-polygon-hole": int_barrel, "dc-slot-hole": fd_slot, "dc-via-row-polygon-holes": fd_via_row,
     "dc-limit-remote-ground": nodal, "dc-limit-two-regulators": nodal, "dc-limit-stacked-sources": nodal,
