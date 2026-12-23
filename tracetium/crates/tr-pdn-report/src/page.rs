@@ -10,9 +10,10 @@ use tr_pdn::{
     ViolationKind,
 };
 
+use crate::ac;
 use crate::map::{self, Frame, Value, Zero};
 use crate::text::{esc, fixed, given, percent, quantity, step_labels, volts, NOT_AVAILABLE};
-use crate::{LimitBasis, ReportInfo};
+use crate::{LimitBasis, RailImpedance, ReportInfo};
 
 /// Violations marked in one picture; the tables hold all of them.
 const MARKS_PER_PICTURE: usize = 50;
@@ -20,7 +21,7 @@ const MARKS_PER_PICTURE: usize = 50;
 const DENSITY_SHARE: f64 = 0.995;
 /// Code of the assumptions the settings add for limits nobody confirmed (`LIMIT_ESTIMATE` of `tr-pdn-tree`).
 const LIMIT_ESTIMATE: &str = "limit-estimate";
-const DASH: &str = "–";
+pub(crate) const DASH: &str = "–";
 
 const STYLE: &str = "\
 body{font-family:sans-serif;margin:24px auto;padding:0 24px;max-width:1040px;color:#222;line-height:1.4}\
@@ -107,6 +108,7 @@ pub(crate) struct Page<'a> {
     problem: &'a DcProblem,
     result: &'a DcResult,
     info: &'a ReportInfo,
+    impedance: &'a [RailImpedance<'a>],
     limits: [Limit<'a>; 3],
     /// Violations, the largest excess first; their place in this list is their number on the page.
     violations: Vec<&'a Violation>,
@@ -126,7 +128,12 @@ macro_rules! line {
 }
 
 impl<'a> Page<'a> {
-    pub(crate) fn new(problem: &'a DcProblem, result: &'a DcResult, info: &'a ReportInfo) -> Self {
+    pub(crate) fn new(
+        problem: &'a DcProblem,
+        result: &'a DcResult,
+        info: &'a ReportInfo,
+        impedance: &'a [RailImpedance<'a>],
+    ) -> Self {
         let l = &problem.limits;
         let limits = [
             Limit {
@@ -161,6 +168,7 @@ impl<'a> Page<'a> {
             problem,
             result,
             info,
+            impedance,
             limits,
             violations,
             bases: result
@@ -179,6 +187,7 @@ impl<'a> Page<'a> {
         self.violation_table();
         self.maps();
         self.tables();
+        self.impedance();
         self.inputs();
         self.limit_table();
         self.assumptions();
@@ -389,8 +398,16 @@ impl<'a> Page<'a> {
         )
     }
 
+    fn impedance(&mut self) {
+        let text = ac::section(self.impedance, |net| self.net(net));
+        self.out.push_str(&text);
+    }
+
     fn violation_table(&mut self) {
         line!(self, "<h2>Violations ({})</h2>", self.violations.len());
+        if !self.impedance.is_empty() {
+            line!(self, "{}", ac::pointer(self.impedance));
+        }
         if self.limits.iter().all(|l| l.value.is_none()) {
             line!(
                 self,
@@ -981,6 +998,19 @@ impl<'a> Page<'a> {
                 ),
                 "Not a value of this design: every verdict against it is an estimate, too.".into(),
             ));
+        }
+        for r in self.impedance {
+            let of = format!("Impedance of {} at {}", self.net(r.net), esc(r.seen_from));
+            if ac::target_is_estimate(r) {
+                rows.push((
+                    format!("{of}: target (estimate)"),
+                    "Not a value of this design: every verdict against it is an estimate, too."
+                        .into(),
+                ));
+            }
+            for a in r.assumptions {
+                rows.push((of.clone(), esc(&self.with_net_names(a))));
+            }
         }
         let filled = self.filled_holes().len();
         if filled > 0 {
