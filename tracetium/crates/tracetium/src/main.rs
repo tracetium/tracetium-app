@@ -213,6 +213,12 @@ impl eframe::App for Host {
             st.paint = self.app.last_paint.clone();
             if let Some(p) = &self.app.project {
                 st.views = p.views.clone();
+                // Q-357: a fabrication tab seen from the top, under the name of its view commands
+                st.views
+                    .extend(self.app.fab.views.iter().filter_map(|(k, d)| {
+                        let side = d.ready()?.side().filter(|s| !s.flip)?;
+                        Some((tr_ui::fab_view::zoom_key(k), side.view))
+                    }));
                 st.selected = p
                     .board_selection
                     .iter()

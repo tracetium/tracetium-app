@@ -187,15 +187,15 @@ pub fn visible_by_default(l: Layer) -> bool {
     )
 }
 
-struct Tess {
-    pos: Vec<[f64; 2]>,
+pub(crate) struct Tess {
+    pub(crate) pos: Vec<[f64; 2]>,
     idx: Vec<u32>,
     ec: earcut::Earcut<f64>,
     tmp: Vec<u32>,
 }
 
 impl Tess {
-    fn new() -> Tess {
+    pub(crate) fn new() -> Tess {
         Tess {
             pos: Vec::new(),
             idx: Vec::new(),
@@ -215,7 +215,7 @@ impl Tess {
         }
     }
     /// Any polygon with holes (earcut).
-    fn polygon(&mut self, outer: &[[f64; 2]], holes: &[Vec<[f64; 2]>]) {
+    pub(crate) fn polygon(&mut self, outer: &[[f64; 2]], holes: &[Vec<[f64; 2]>]) {
         if outer.len() < 3 {
             return;
         }
@@ -259,7 +259,7 @@ impl Tess {
         }
         self.convex(&pts);
     }
-    fn take(&mut self) -> (Vec<[f64; 2]>, Vec<u32>) {
+    pub(crate) fn take(&mut self) -> (Vec<[f64; 2]>, Vec<u32>) {
         (std::mem::take(&mut self.pos), std::mem::take(&mut self.idx))
     }
 }
@@ -271,7 +271,7 @@ fn ring(c: &Contour) -> Vec<[f64; 2]> {
         .collect()
 }
 
-fn shape_pts(s: &WShape) -> (Vec<[f64; 2]>, Vec<Vec<[f64; 2]>>) {
+pub(crate) fn shape_pts(s: &WShape) -> (Vec<[f64; 2]>, Vec<Vec<[f64; 2]>>) {
     (ring(&s.outer), s.holes.iter().map(ring).collect())
 }
 

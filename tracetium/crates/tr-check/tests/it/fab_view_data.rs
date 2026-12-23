@@ -7,8 +7,8 @@ use tr_check::fab_view_data::{
     read_fab_set, FabFunction, FabKind, FabObject, FabSet, FunctionSource,
 };
 use tr_model::{
-    Board, BoardBuilder, Contour, CopperKind, Hole, HoleKind, Layer, PadShape, PourSettings, Rect,
-    Shape, Side, StackEntry, Stackup,
+    Board, BoardBuilder, Contour, CopperKind, Hole, HoleKind, Layer, PadShape, Point, PourSettings,
+    Rect, Shape, Side, StackEntry, Stackup,
 };
 use tr_out::gerber::GerberOptions;
 
@@ -487,4 +487,65 @@ fn a_drill_header_says_plated_when_no_attribute_does() {
     assert_eq!(read("npth.txt", ";"), (false, Name));
     let attribute = "; #@! TF.FileFunction,Plated,1,2,PTH\n;TYPE=NON_PLATED";
     assert_eq!(read("npth.txt", attribute), (true, Attribute));
+}
+
+/// Is a point inside the areas (odd number of contours around it)?
+fn covered(areas: &[Shape], at: Point) -> bool {
+    let inside = |c: &Contour| {
+        let v: Vec<Point> = c.vertices.iter().map(|v| v.p).collect();
+        let mut odd = false;
+        for i in 0..v.len() {
+            let (a, b) = (v[i], v[(i + 1) % v.len()]);
+            if (a.y > at.y) != (b.y > at.y) {
+                let t = (at.y - a.y) as f64 / (b.y - a.y) as f64;
+                odd ^= (at.x as f64) < a.x as f64 + t * (b.x - a.x) as f64;
+            }
+        }
+        odd
+    };
+    areas
+        .iter()
+        .any(|s| inside(&s.outer) && !s.holes.iter().any(inside))
+}
+
+#[test]
+fn the_picture_of_a_file_is_what_it_leaves_on_the_board() {
+    let mut files = files_of(&board(), true);
+    let set = read_fab_set(&files);
+    let copper = set.picture(index(&set, "copper_l1.gbr"), 2 * UM);
+    // pad, pour and the gap the pour keeps around the via of another net
+    for (x, y, want) in [
+        (8_000, 10_000, true),
+        (4_500, 16_000, true),
+        (6_500, 19_500, false),
+        (7_000, 20_000, true),
+        (1_000, 1_000, false),
+    ] {
+        assert_eq!(covered(&copper, p(x, y)), want, "{x} {y}");
+    }
+    let drill = (0..set.files.len())
+        .find(|i| set.drill_table(*i).iter().any(|t| t.slots > 0))
+        .unwrap();
+    let holes = set.picture(drill, 2 * UM);
+    assert!(covered(&holes, p(25_900, 20_000)), "the slot in its length");
+    assert!(!covered(&holes, p(25_900, 20_450)));
+    assert!(set.holes_of_unknown_size(drill).is_empty());
+
+    headerless(&mut files);
+    let set = read_fab_set(&files);
+    assert!(set.picture(drill, 2 * UM).is_empty(), "no size is invented");
+    assert!(!set.holes_of_unknown_size(drill).is_empty());
+}
+
+#[test]
+fn the_areas_of_a_net_are_its_copper_and_holes_only() {
+    let set = read_fab_set(&files_of(&board(), true));
+    let gnd = set.object_areas(&set.net_objects("GND"), 2 * UM, &|| false);
+    assert!(covered(&gnd, p(4_500, 16_000)) && covered(&gnd, p(25_900, 20_000)));
+    // via of net A, the gap around it, pad of net A
+    for (x, y) in [(7_000, 20_000), (6_500, 19_500), (8_000, 10_000)] {
+        assert!(!covered(&gnd, p(x, y)), "{x} {y}");
+    }
+    let stopped = set.object_areas(&set.net_objects("GND"), 2 * UM, &|| true);
+    assert!(stopped.len() < gnd.len());
 }

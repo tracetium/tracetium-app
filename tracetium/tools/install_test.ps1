@@ -3808,6 +3808,23 @@ $dfmfilesSaved = @(
 $q151Ok = (@($dfmfilesSaved | Where-Object { $_ -ne $true }).Count -eq 0) -and ($uq151.ok -eq $true) -and ($uq151.steps_done -eq $uq151.steps_total)
 Write-Host "Q-151 dfmfiles $q151Ok $($uq151.steps_done) / $($uq151.steps_total) $dfmfilesSaved"
 $sheetsOk = $sheetsOk -and $q151Ok; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $q151Ok'
+# QUEUE Q-357: fabview - File > Open Fabrication Files... on the files the board's Gerber output wrote (layer list, click,
+# measuring, DFM check, Esc) is checked by the ui-script itself; here: the screenshot is a picture and the viewer put
+# nothing beside the project (no DFM report page)
+$uq357 = Read-Json (Join-Path $Out "ui_script_fabview.json")
+$q357dir = Join-Path $Out "sample_fabview"
+$q357png = Join-Path $q357dir "fabview.png"
+$q357shot = $false
+if (Test-Path $q357png) {
+  $q357b = [System.IO.File]::ReadAllBytes($q357png)
+  $q357shot = ($q357b.Length -gt 8) -and ($q357b[0] -eq 0x89) -and ($q357b[1] -eq 0x50) -and ($q357b[2] -eq 0x4E) -and ($q357b[3] -eq 0x47)
+}
+$q357out = Join-Path (Join-Path $q357dir "Violations") "Project Outputs for Violations"
+$q357only = $false
+if (Test-Path $q357out) { $q357only = ((@(Get-ChildItem -LiteralPath $q357out | ForEach-Object { $_.Name }) -join "|") -eq "Gerber") }
+$q357Ok = $q357shot -and $q357only -and ($uq357.ok -eq $true) -and ($uq357.steps_done -eq $uq357.steps_total)
+Write-Host "Q-357 fabview $q357Ok $($uq357.steps_done) / $($uq357.steps_total) screenshot $q357shot only the Gerber folder $q357only"
+$sheetsOk = $sheetsOk -and $q357Ok; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $q357Ok'
 # QUEUE Q-183: regionbad - the sample board with a damaged pour fill region (ring count larger than its record, patched
 # once) opens and Repour All works; the ui-script checks the window, here: the patch hit exactly once
 $uq183 = Read-Json (Join-Path $Out "ui_script_regionbad.json")

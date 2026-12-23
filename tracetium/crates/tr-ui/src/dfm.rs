@@ -46,6 +46,8 @@ pub struct FabSource {
     pub folder: String,
     /// What each file of the folder was read as.
     pub files: Vec<tr_check::fab::FabFileUse>,
+    /// Q-357: the files are open in this fabrication tab (its key): the markers and jumps are there.
+    pub view: Option<String>,
 }
 
 /// What the worker sends back: the result and, for a file check, the board read from the files and what was read.
@@ -65,6 +67,17 @@ pub struct DfmDialog {
     pub folder: String,
     /// Write the report file after the run.
     pub report: bool,
+    /// Q-357: the files of this fabrication tab (its key) are checked, no board.
+    pub view: Option<String>,
+}
+
+/// What a run checks.
+enum Source {
+    Board(Arc<tr_model::Board>),
+    /// Files of a folder, for the open board.
+    Folder(Arc<tr_model::Board>, String),
+    /// The files of an open fabrication tab: key and folder.
+    View(Arc<tr_check::fab_view_data::FabSet>, String, String),
 }
 
 /// A running check.
@@ -75,8 +88,10 @@ pub struct DfmRun {
     progress: Arc<Mutex<(usize, usize, String)>>,
     started: std::time::Instant,
     profile: Profile,
-    /// The checked snapshot (texts of the result refer to it).
-    board: Arc<tr_model::Board>,
+    /// The checked snapshot (texts of the result refer to it); `None` = files are checked.
+    board: Option<Arc<tr_model::Board>>,
+    /// The fabrication tab whose files are checked (its key).
+    view: Option<String>,
 }
 
 impl DfmRun {
@@ -206,16 +221,23 @@ pub fn dfm_messages(
                 mm(v.at.x - board.origin().x),
                 mm(v.at.y - board.origin().y)
             ),
-            Target::Board {
-                doc: doc.to_string(),
-                at: v.at,
-                bbox: v.bbox,
-                layer: v.layer,
-                // the objects of files read back are not the board's: a jump goes to the place only
-                objects: if files.is_some() {
-                    Vec::new()
-                } else {
-                    v.objects.clone()
+            match files.and_then(|f| f.view.clone()) {
+                Some(key) => Target::Fabrication {
+                    key,
+                    at: v.at,
+                    bbox: v.bbox,
+                },
+                None => Target::Board {
+                    doc: doc.to_string(),
+                    at: v.at,
+                    bbox: v.bbox,
+                    layer: v.layer,
+                    // the objects of files read back are not the board's: a jump goes to the place only
+                    objects: if files.is_some() {
+                        Vec::new()
+                    } else {
+                        v.objects.clone()
+                    },
                 },
             },
         ));
@@ -323,7 +345,46 @@ impl TracetiumApp {
             files: false,
             folder,
             report,
+            view: None,
         });
+    }
+
+    /// DFM Check… of an open fabrication tab (Q-357): the same window for its files.
+    pub(crate) fn open_dfm_dialog_for_files(&mut self, key: &str) {
+        let Some(r) = self.fab.views.get(key).and_then(|d| d.ready()) else {
+            return;
+        };
+        let layers = r.set.copper_count();
+        let (profiles, problems) = self.dfm_profiles();
+        let last = self.dfm_last_profile();
+        let chosen = last
+            .and_then(|id| profiles.iter().position(|p| p.id == id))
+            .or_else(|| {
+                profiles
+                    .iter()
+                    .position(|p| p.copper_layers.contains(&layers))
+            })
+            .unwrap_or(0);
+        self.dfm_dialog = Some(DfmDialog {
+            doc: crate::fab_view::title(key),
+            profiles,
+            problems,
+            chosen,
+            files: true,
+            folder: String::new(),
+            report: false,
+            view: Some(key.to_string()),
+        });
+    }
+
+    /// Check the files of the fabrication tab `key`, as it shows them (chosen functions included), against the
+    /// profile `profile_id`.
+    pub fn dfm_start_view(&mut self, key: &str, profile_id: &str) -> Result<(), String> {
+        let d = self.fab.views.get(key).ok_or("The tab is closed.")?;
+        let r = d.ready().ok_or("DFM Check: the files are not read yet")?;
+        let folder = d.folder.display().to_string();
+        let source = Source::View(r.set.clone(), key.to_string(), folder);
+        self.dfm_start_source(&crate::fab_view::title(key), profile_id, source)
     }
 
     /// Start the check of board `doc` against the profile `profile_id` on a worker thread with a snapshot of the
@@ -355,6 +416,22 @@ impl TracetiumApp {
         profile_id: &str,
         folder: Option<&str>,
     ) -> Result<(), String> {
+        let p = self.project.as_mut().ok_or("No project is open.")?;
+        let lb = p.load_board(doc).as_ref().map_err(|e| e.clone())?;
+        let board = Arc::new(lb.board().clone());
+        let source = match folder {
+            Some(f) => Source::Folder(board, f.to_string()),
+            None => Source::Board(board),
+        };
+        self.dfm_start_source(doc, profile_id, source)
+    }
+
+    fn dfm_start_source(
+        &mut self,
+        doc: &str,
+        profile_id: &str,
+        source: Source,
+    ) -> Result<(), String> {
         self.dfm_cancel();
         let (profiles, problems) = self.dfm_profiles();
         let Some(profile) = profiles.into_iter().find(|p| p.id == profile_id) else {
@@ -366,20 +443,16 @@ impl TracetiumApp {
                 None => format!("DFM Check: there is no profile \"{profile_id}\""),
             });
         };
-        let p = self.project.as_mut().ok_or("No project is open.")?;
-        let lb = p.load_board(doc).as_ref().map_err(|e| e.clone())?;
-        let board = Arc::new(lb.board().clone());
+        let (board, view_key) = match &source {
+            Source::Board(b) => (Some(b.clone()), None),
+            Source::Folder(..) => (None, None),
+            Source::View(_, key, _) => (None, Some(key.clone())),
+        };
         let (tx, rx) = mpsc::channel();
         let cancel = Arc::new(AtomicBool::new(false));
         let progress = Arc::new(Mutex::new((0, 9, "Starting".to_string())));
-        let (b, pf, c, pr) = (
-            board.clone(),
-            profile.clone(),
-            cancel.clone(),
-            progress.clone(),
-        );
+        let (pf, c, pr) = (profile.clone(), cancel.clone(), progress.clone());
         let ctx = self.egui_ctx.clone();
-        let folder = folder.map(str::to_string);
         std::thread::Builder::new()
             .name("dfm-check".into())
             .spawn(move || {
@@ -391,27 +464,41 @@ impl TracetiumApp {
                         ctx.request_repaint();
                     }
                 };
-                let done: Done = match &folder {
-                    None => Ok((tr_check::dfm::run(&b, &pf, &c, &mut prog), None)),
-                    Some(f) => {
-                        if let Ok(mut g) = pr.lock() {
-                            *g = (1, 9, "Reading the fabrication files".to_string());
-                        }
-                        // the open board's thickness when no job file states one
-                        let thick = b.stackup().thickness().max(tr_model::units::mm(0.1));
-                        match tr_check::fab::read_fab_dir(std::path::Path::new(f), thick) {
-                            Ok(fab) => {
-                                let res = tr_check::fab::run_fab(&fab, &pf, &c, &mut prog);
-                                let src = FabSource {
-                                    folder: f.clone(),
-                                    files: fab.files.clone(),
-                                };
-                                Ok((res, Some((Arc::new(fab.board), src))))
-                            }
-                            Err(e) => Err(e),
-                        }
+                let reading = || {
+                    if let Ok(mut g) = pr.lock() {
+                        *g = (1, 9, "Reading the fabrication files".to_string());
                     }
                 };
+                let (fab, folder, view) = match source {
+                    Source::Board(b) => {
+                        let _ = tx.send(Ok((tr_check::dfm::run(&b, &pf, &c, &mut prog), None)));
+                        if let Some(ctx) = &ctx {
+                            ctx.request_repaint();
+                        }
+                        return;
+                    }
+                    Source::Folder(b, f) => {
+                        reading();
+                        // the open board's thickness when no job file states one
+                        let thick = b.stackup().thickness().max(tr_model::units::mm(0.1));
+                        let fab = tr_check::fab::read_fab_dir(std::path::Path::new(&f), thick);
+                        (fab, f, None)
+                    }
+                    Source::View(set, key, f) => {
+                        reading();
+                        let thick = tr_model::units::mm(1.6);
+                        (tr_check::fab::build_fab_board(&set, thick), f, Some(key))
+                    }
+                };
+                let done: Done = fab.map(|fab| {
+                    let res = tr_check::fab::run_fab(&fab, &pf, &c, &mut prog);
+                    let src = FabSource {
+                        folder,
+                        files: fab.files.clone(),
+                        view,
+                    };
+                    (res, Some((Arc::new(fab.board), src)))
+                });
                 let _ = tx.send(done);
                 if let Some(ctx) = &ctx {
                     ctx.request_repaint();
@@ -427,6 +514,7 @@ impl TracetiumApp {
             started: std::time::Instant::now(),
             profile,
             board,
+            view: view_key,
         });
         Ok(())
     }
@@ -444,6 +532,14 @@ impl TracetiumApp {
                 true
             }
             None => false,
+        }
+    }
+
+    /// The files of the fabrication tab `key` are read again: a check of the former ones ends without a result.
+    pub(crate) fn dfm_cancel_files(&mut self, key: &str) {
+        let of_key = |r: &DfmRun| r.view.as_deref() == Some(key);
+        if self.dfm_run.as_ref().is_some_and(of_key) {
+            self.dfm_cancel();
         }
     }
 
@@ -492,11 +588,14 @@ impl TracetiumApp {
                     return;
                 }
                 let ms = run.started.elapsed().as_secs_f64() * 1000.0;
-                match fab {
-                    None => self.dfm_finish(&run.doc, &run.board, run.profile, res, ms),
-                    Some((board, src)) => {
+                match (fab, &run.board) {
+                    (Some((board, src)), _) => {
                         self.dfm_finish_with(&run.doc, &board, run.profile, res, ms, Some(src))
                     }
+                    (None, Some(board)) => {
+                        self.dfm_finish(&run.doc, board, run.profile, res, ms);
+                    }
+                    (None, None) => {}
                 }
             }
             Ok(Err(e)) => {
@@ -544,7 +643,8 @@ impl TracetiumApp {
             report: None,
         };
         let mut report_error = None;
-        if self.dfm_report == Some(true) {
+        let view = last.files.as_ref().and_then(|f| f.view.clone());
+        if self.dfm_report == Some(true) && view.is_none() {
             match self.write_dfm_report(doc, board, &last) {
                 Ok(p) => last.report = Some(p),
                 Err(e) => report_error = Some(e),
@@ -552,7 +652,13 @@ impl TracetiumApp {
         }
         let msgs = dfm_messages(doc, board, &last);
         let (errors, warnings) = (last.result.errors(), last.result.warnings());
-        if let Some(p) = self.project.as_mut() {
+        if let Some(key) = view {
+            match self.fab.views.get_mut(&key).and_then(|d| d.ready_mut()) {
+                Some(r) => r.dfm = Some(last),
+                // the tab was closed while the check ran: nobody asks for its result any more
+                None => return,
+            }
+        } else if let Some(p) = self.project.as_mut() {
             p.dfm.insert(doc.to_string(), last);
         }
         let mut msgs = msgs;
@@ -643,6 +749,7 @@ impl TracetiumApp {
             return;
         };
         let doc = w.doc.clone();
+        let view = w.view.clone();
         let profiles = w.profiles.clone();
         let problems = w.problems.clone();
         let mut chosen = w.chosen.min(profiles.len().saturating_sub(1));
@@ -658,50 +765,18 @@ impl TracetiumApp {
             .resizable(true)
             .default_width(520.0)
             .show(ui.ctx(), |ui| {
-                ui.label(format!("Board: {}", tab_name(&doc)));
+                match &view {
+                    Some(_) => ui.label(format!("Files: {doc}")),
+                    None => ui.label(format!("Board: {}", tab_name(&doc))),
+                };
                 ui.label(
                     "Checks the board against what a PCB maker's process can build. Offline: nothing is uploaded.",
                 );
                 ui.separator();
-                // Q-151: what is checked – the design, or the files the maker receives
-                ui.horizontal(|ui| {
-                    ui.label("Check");
-                    ui.radio_value(&mut files, false, "The board design")
-                        .on_hover_text("The board as it is open now");
-                    ui.radio_value(&mut files, true, "Fabrication files in a folder")
-                        .on_hover_text(
-                            "Gerber, drill and Gerber job files (as File › Fabrication Outputs › Gerber Files + NC Drill writes them) are read back and checked – what the maker receives",
-                        );
-                });
-                if files {
-                    ui.horizontal(|ui| {
-                        ui.label("Folder");
-                        ui.add(
-                            egui::TextEdit::singleline(&mut folder_text)
-                                .desired_width(380.0)
-                                .hint_text("folder with the Gerber and drill files"),
-                        )
-                        .on_hover_text("The folder whose Gerber (.gbr / .gtl …), drill (.drl) and job (.gbrjob) files are checked");
-                    });
-                    let exists = std::path::Path::new(folder_text.trim()).is_dir();
-                    if !exists {
-                        ui.colored_label(
-                            crate::theme::palette(ui.ctx()).err,
-                            "The folder does not exist – write the files first (File › Fabrication Outputs › Gerber Files + NC Drill) or type another folder.",
-                        );
-                    } else {
-                        ui.label(
-                            egui::RichText::new(
-                                "The findings are marked on this board (same coordinates). A finding's jump goes to its place; the files' objects are not the board's.",
-                            )
-                            .weak()
-                            .small(),
-                        );
-                    }
+                if view.is_none() {
+                    what_to_check(ui, &mut files, &mut folder_text, &mut report);
+                    ui.separator();
                 }
-                ui.checkbox(&mut report, "Report file")
-                    .on_hover_text("After the run, write the result as an HTML page: Project Outputs for <project> / DFM Check - <board>.html");
-                ui.separator();
                 let Some(cur) = profiles.get(chosen).cloned() else {
                     ui.colored_label(
                         crate::theme::palette(ui.ctx()).err,
@@ -845,9 +920,13 @@ impl TracetiumApp {
         if run {
             if let Some(p) = profiles.get(chosen) {
                 self.dfm_dialog = None;
-                self.dfm_report = Some(report);
+                if view.is_none() {
+                    self.dfm_report = Some(report);
+                }
                 let id = p.id.clone();
-                let started = if files {
+                let started = if let Some(key) = &view {
+                    self.dfm_start_view(key, &id)
+                } else if files {
                     self.dfm_start_files(&doc, folder_text.trim(), &id)
                 } else {
                     self.dfm_start(&doc, &id)
@@ -860,6 +939,48 @@ impl TracetiumApp {
             self.dfm_dialog = None;
         }
     }
+}
+
+/// The part of the window that chooses between the board and the files of a folder, and the report option.
+fn what_to_check(ui: &mut egui::Ui, files: &mut bool, folder_text: &mut String, report: &mut bool) {
+    // Q-151: what is checked – the design, or the files the maker receives
+    ui.horizontal(|ui| {
+        ui.label("Check");
+        ui.radio_value(files, false, "The board design")
+            .on_hover_text("The board as it is open now");
+        ui.radio_value(files, true, "Fabrication files in a folder")
+            .on_hover_text(
+                "Gerber, drill and Gerber job files (as File › Fabrication Outputs › Gerber Files + NC Drill writes them) are read back and checked – what the maker receives",
+            );
+    });
+    if *files {
+        ui.horizontal(|ui| {
+            ui.label("Folder");
+            ui.add(
+                egui::TextEdit::singleline(folder_text)
+                    .desired_width(380.0)
+                    .hint_text("folder with the Gerber and drill files"),
+            )
+            .on_hover_text("The folder whose Gerber (.gbr / .gtl …), drill (.drl) and job (.gbrjob) files are checked");
+        });
+        let exists = std::path::Path::new(folder_text.trim()).is_dir();
+        if !exists {
+            ui.colored_label(
+                crate::theme::palette(ui.ctx()).err,
+                "The folder does not exist – write the files first (File › Fabrication Outputs › Gerber Files + NC Drill) or type another folder.",
+            );
+        } else {
+            ui.label(
+                egui::RichText::new(
+                    "The findings are marked on this board (same coordinates). A finding's jump goes to its place; the files' objects are not the board's.",
+                )
+                .weak()
+                .small(),
+            );
+        }
+    }
+    ui.checkbox(report, "Report file")
+        .on_hover_text("After the run, write the result as an HTML page: Project Outputs for <project> / DFM Check - <board>.html");
 }
 
 /// Marker points of a result whose layer is shown (a finding without a layer – a hole – is always shown), with
@@ -894,7 +1015,8 @@ pub fn painted(ctx: &egui::Context, doc: &str) -> (usize, usize) {
 pub fn paint(
     ui: &egui::Ui,
     painter: &egui::Painter,
-    view: &tr_render::View,
+    screen: egui::Rect,
+    to_screen: &dyn Fn(Point) -> egui::Pos2,
     doc: &str,
     last: Option<&LastDfm>,
     visible: &dyn Fn(Layer) -> bool,
@@ -902,9 +1024,9 @@ pub fn paint(
     let (mut e, mut w) = (0usize, 0usize);
     if let Some(last) = last {
         let pal = crate::theme::palette(ui.ctx());
-        let screen = view.screen.expand(8.0);
+        let screen = screen.expand(8.0);
         for (at, sev) in marker_points(last, visible) {
-            let c = view.to_screen(at);
+            let c = to_screen(at);
             if !screen.contains(c) {
                 continue;
             }
@@ -944,7 +1066,7 @@ pub fn paint(
 pub fn hover_lines(
     last: Option<&LastDfm>,
     visible: &dyn Fn(Layer) -> bool,
-    view: &tr_render::View,
+    to_screen: &dyn Fn(Point) -> egui::Pos2,
     pointer: egui::Pos2,
 ) -> Vec<String> {
     let Some(last) = last else {
@@ -955,7 +1077,7 @@ pub fn hover_lines(
         .findings
         .iter()
         .filter(|f| f.violation.layer.is_none_or(visible))
-        .filter(|f| view.to_screen(f.violation.at).distance(pointer) <= crate::violations::HOVER_PX)
+        .filter(|f| to_screen(f.violation.at).distance(pointer) <= crate::violations::HOVER_PX)
         .collect();
     let mut out = Vec::new();
     for f in near.iter().take(5) {
