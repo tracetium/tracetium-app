@@ -6,9 +6,9 @@ use tr_pdn::*;
 use tr_pdn_report::{file_name, html, LimitBases, LimitBasis, ReportInfo};
 
 const MM: f64 = 1e-3;
-const ESTIMATE: &str = "Estimate - change it to the value of your design";
+pub(crate) const ESTIMATE: &str = "Estimate - change it to the value of your design";
 
-fn key(s: &str) -> NetKey {
+pub(crate) fn key(s: &str) -> NetKey {
     NetKey(s.into())
 }
 
@@ -46,7 +46,7 @@ fn copper(net: &str, layers: &[u32], barrels: Vec<Barrel>) -> NetCopper {
     }
 }
 
-fn problem() -> DcProblem {
+pub(crate) fn problem() -> DcProblem {
     let via = |id: &str, x: f64| Barrel {
         id: id.into(),
         at: Point::new(x * MM, MM),
@@ -119,7 +119,7 @@ fn field(net: &str, layer: u32, v0: f64, v1: f64, j: [f64; 2]) -> LayerField {
     }
 }
 
-fn result() -> DcResult {
+pub(crate) fn result() -> DcResult {
     let pin = |net: &str, c: &str, p: &str, voltage, current| PinResult {
         pin: PinRef::new(c, p),
         net: key(net),
@@ -190,7 +190,7 @@ fn estimate() -> LimitBasis {
     }
 }
 
-fn info() -> ReportInfo {
+pub(crate) fn info() -> ReportInfo {
     ReportInfo {
         board: "Main.PcbDoc".into(),
         project: "Demo".into(),
@@ -213,7 +213,7 @@ fn info() -> ReportInfo {
     }
 }
 
-fn confirmed() -> ReportInfo {
+pub(crate) fn confirmed() -> ReportInfo {
     ReportInfo {
         limits: LimitBases {
             drop: LimitBasis::Confirmed,
@@ -226,7 +226,7 @@ fn confirmed() -> ReportInfo {
 }
 
 /// The page from the heading `from` up to the next heading of the same level.
-fn section<'a>(page: &'a str, from: &str) -> &'a str {
+pub(crate) fn section<'a>(page: &'a str, from: &str) -> &'a str {
     let start = page
         .find(&format!("<h2>{from}"))
         .unwrap_or_else(|| panic!("no section {from}"));
@@ -237,7 +237,7 @@ fn section<'a>(page: &'a str, from: &str) -> &'a str {
 }
 
 /// The table row that holds `cell`.
-fn row<'a>(part: &'a str, cell: &str) -> &'a str {
+pub(crate) fn row<'a>(part: &'a str, cell: &str) -> &'a str {
     part.split("<tr>")
         .find(|r| r.contains(cell))
         .unwrap_or_else(|| panic!("no row with {cell}"))

@@ -56,6 +56,12 @@ jobs:
         with:
           workspaces: tracetium
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: temporary folder without a short (8.3) name (Windows)
+        # TEMP is C:\Users\RUNNER~1\… here; the app shows and stores the long form of a path, the tests compare the text
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          "TEMP=$env:RUNNER_TEMP", "TMP=$env:RUNNER_TEMP" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
       - name: test
         run: tools/ci_cargo_test.sh
       - name: GPU tests (headless wgpu, software renderer) – own step, 15 min limit
@@ -175,6 +181,10 @@ jobs:
           path: ${{ runner.temp }}/installer
       - name: installed-app test (Windows NSIS) – shard ${{ matrix.shard }} of 2
         shell: powershell
+        env:
+          # these machines have no GPU. With the app's own choice (DX12 with GL as the fallback) a frame of the software
+          # renderer takes 240 ms, with DX12 alone 20 ms (measured 2026-12-23): a script would pass its 120 s limit
+          WGPU_BACKEND: dx12
         run: |
           $inst = Get-ChildItem "$env:RUNNER_TEMP/installer" -Filter "*.exe" | Select-Object -First 1
           powershell -ExecutionPolicy Bypass -File tracetium/tools/install_test.ps1 -Installer $inst.FullName -Out install-test-out -Shard ${{ matrix.shard }} -Shards 2
@@ -215,6 +225,8 @@ jobs:
           path: ${{ runner.temp }}/sh   # short: the deepest output path is ~175 characters (MAX_PATH 260)
       - name: both shards merged, every step exactly once, checks + summary
         shell: powershell
+        env:
+          WGPU_BACKEND: dx12   # as in install-windows
         run: |
           $inst = Get-ChildItem "$env:RUNNER_TEMP/installer" -Filter "*.exe" | Select-Object -First 1
           powershell -ExecutionPolicy Bypass -File tracetium/tools/install_test.ps1 -Installer $inst.FullName -Out install-test-out -MergeShards "$env:RUNNER_TEMP/sh"
