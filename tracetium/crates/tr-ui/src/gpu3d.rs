@@ -31,21 +31,87 @@ pub const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrg
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
 /// Graphics APIs the app and the GPU tests may pick (QUEUE Q-265): `WGPU_BACKEND` wins when it is set; otherwise
-/// Windows gets DX12 with GL as the fallback and never Vulkan, every other system the egui default (primary + GL).
-/// On Windows the Vulkan path is a driver risk without a gain: on an Intel UHD 630 (driver 31.0.101.2145, one GPU
-/// listed twice through a virtual display) `vkCreateDevice` itself ends the process with 0xc0000005 before any
-/// drawing, while DX12 and GL render the same scenes correctly.
+/// Windows gets what [`windows_backends`] picks from the adapters it finds, never Vulkan, every other system the egui
+/// default (primary + GL). On Windows the Vulkan path is a driver risk without a gain: on an Intel UHD 630 (driver
+/// 31.0.101.2145, one GPU listed twice through a virtual display) `vkCreateDevice` itself ends the process with
+/// 0xc0000005 before any drawing, while DX12 and GL render the same scenes correctly.
 pub fn backends() -> wgpu::Backends {
-    backends_for(wgpu::Backends::from_env(), cfg!(windows))
+    static CHOICE: OnceLock<wgpu::Backends> = OnceLock::new();
+    *CHOICE.get_or_init(|| {
+        backends_for(wgpu::Backends::from_env(), cfg!(windows), || {
+            windows_backends(&adapters(wgpu::Backends::DX12), || {
+                adapters(wgpu::Backends::GL)
+            })
+        })
+    })
 }
 
-/// [`backends`] for a given `WGPU_BACKEND` value and system, so the choice is testable on every machine.
-pub fn backends_for(from_env: Option<wgpu::Backends>, windows: bool) -> wgpu::Backends {
+/// [`backends`] for a given `WGPU_BACKEND` value and system, so the choice is testable on every machine; `on_windows`
+/// looks at the adapters and is asked only on Windows without `WGPU_BACKEND`.
+pub fn backends_for(
+    from_env: Option<wgpu::Backends>,
+    windows: bool,
+    on_windows: impl FnOnce() -> wgpu::Backends,
+) -> wgpu::Backends {
     match from_env {
         Some(b) => b,
-        None if windows => wgpu::Backends::DX12 | wgpu::Backends::GL,
+        None if windows => on_windows(),
         None => wgpu::Backends::PRIMARY | wgpu::Backends::GL,
     }
+}
+
+/// Adapters of one graphics API as `(type, name)`, without a window.
+#[cfg(windows)]
+fn adapters(api: wgpu::Backends) -> Vec<(wgpu::DeviceType, String)> {
+    let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
+    desc.backends = api;
+    pollster::block_on(wgpu::Instance::new(desc).enumerate_adapters(api))
+        .iter()
+        .map(|a| {
+            let i = a.get_info();
+            (i.device_type, i.name)
+        })
+        .collect()
+}
+
+/// Only Windows looks at the adapters before it chooses.
+#[cfg(not(windows))]
+fn adapters(_: wgpu::Backends) -> Vec<(wgpu::DeviceType, String)> {
+    Vec::new()
+}
+
+/// The backends for Windows, given the adapters DX12 finds; `gl` lists those of GL and is asked only when DX12 has no
+/// graphics card. DX12 alone, unless GL is of use: it has a graphics card where DX12 has only its software renderer, or
+/// DX12 finds nothing at all. With both allowed wgpu prefers GL to the DX12 software renderer even when GL is a software
+/// renderer too (it cannot tell and calls it "Other"), and that one is far slower: 240 ms a frame against 20 ms on a
+/// machine without a graphics card.
+pub fn windows_backends(
+    dx12: &[(wgpu::DeviceType, String)],
+    gl: impl FnOnce() -> Vec<(wgpu::DeviceType, String)>,
+) -> wgpu::Backends {
+    let card = |a: &(wgpu::DeviceType, String)| !is_software(a.0, &a.1);
+    let gl_helps = dx12.is_empty() || (!dx12.iter().any(card) && gl().iter().any(card));
+    if gl_helps {
+        wgpu::Backends::DX12 | wgpu::Backends::GL
+    } else {
+        wgpu::Backends::DX12
+    }
+}
+
+/// A renderer that runs on the processor. GL tells no device type, so its known software renderers are recognised by
+/// name; "Microsoft Basic Render Driver" is also the name inside "D3D12 (…)", GL translated to the DX12 one.
+fn is_software(kind: wgpu::DeviceType, name: &str) -> bool {
+    let name = name.to_lowercase();
+    kind == wgpu::DeviceType::Cpu
+        || [
+            "microsoft basic render",
+            "llvmpipe",
+            "softpipe",
+            "swiftshader",
+            "gdi generic",
+        ]
+        .iter()
+        .any(|s| name.contains(s))
 }
 
 /// How eframe creates its wgpu device: egui's own defaults with the backends of [`backends`].
@@ -638,17 +704,59 @@ mod tests {
 
     #[test]
     fn windows_never_picks_vulkan_unless_wgpu_backend_asks_for_it() {
-        let win = backends_for(None, true);
+        let look = || windows_backends(&[], Vec::new);
+        let win = backends_for(None, true, look);
         assert!(!win.contains(wgpu::Backends::VULKAN), "{win:?}");
         assert!(
             win.contains(wgpu::Backends::DX12) && win.contains(wgpu::Backends::GL),
             "{win:?}"
         );
-        let other = backends_for(None, false);
+        let other = backends_for(None, false, || panic!("asked"));
         assert_eq!(other, wgpu::Backends::PRIMARY | wgpu::Backends::GL);
         let env = wgpu::Backends::from_comma_list("vulkan");
-        assert_eq!(backends_for(Some(env), true), wgpu::Backends::VULKAN);
-        assert_eq!(backends_for(Some(env), false), wgpu::Backends::VULKAN);
+        for windows in [true, false] {
+            let got = backends_for(Some(env), windows, || panic!("asked"));
+            assert_eq!(got, wgpu::Backends::VULKAN);
+        }
+    }
+
+    /// Every case of the Windows choice – no graphics card is needed to run this.
+    #[test]
+    fn windows_takes_gl_only_when_it_has_a_card_that_dx12_does_not_see() {
+        use wgpu::DeviceType::{Cpu, DiscreteGpu, IntegratedGpu, Other};
+        let (dx12, both) = (
+            wgpu::Backends::DX12,
+            wgpu::Backends::DX12 | wgpu::Backends::GL,
+        );
+        let warp = (Cpu, "Microsoft Basic Render Driver");
+        let uhd = (IntegratedGpu, "Intel(R) UHD Graphics 630");
+        let card = (Other, "Radeon Pro WX 3100");
+        type Adapter = (wgpu::DeviceType, &'static str);
+        let list = |a: &[Adapter]| -> Vec<(wgpu::DeviceType, String)> {
+            a.iter().map(|(k, n)| (*k, n.to_string())).collect()
+        };
+        let cases: [(&[Adapter], &[Adapter], wgpu::Backends); 8] = [
+            (&[warp], &[], dx12),
+            (
+                &[warp],
+                &[(Other, "D3D12 (Microsoft Basic Render Driver)")],
+                dx12,
+            ),
+            (&[warp], &[(Cpu, "llvmpipe (LLVM 19.1.7, 256 bits)")], dx12),
+            (&[warp], &[(Other, "GDI Generic")], dx12),
+            (&[warp], &[card], both),
+            (&[warp], &[uhd], both),
+            (&[], &[], both),
+            (&[], &[(Cpu, "llvmpipe")], both),
+        ];
+        for (a, b, want) in cases {
+            assert_eq!(windows_backends(&list(a), || list(b)), want, "{a:?} {b:?}");
+        }
+        // with a card on DX12 (the software renderer is always listed next to it) GL is not even asked
+        for gpu in [uhd, (DiscreteGpu, "NVIDIA GeForce RTX 3060")] {
+            let got = windows_backends(&list(&[gpu, warp]), || panic!("GL asked"));
+            assert_eq!(got, dx12);
+        }
     }
 
     fn scene_one_tri(group: u8) -> Scene3d {

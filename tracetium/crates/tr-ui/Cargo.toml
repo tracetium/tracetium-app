@@ -47,6 +47,8 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 # projects folder <Documents>/Tracetium/Projects
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell"] }
+# gpu3d.rs: waits for the list of graphics adapters
+pollster = "1"
 
 [dev-dependencies]
 cfb = "0.15.0"
