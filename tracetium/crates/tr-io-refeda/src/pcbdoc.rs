@@ -767,6 +767,36 @@ fn pad_expansion(value: i32, mode: u8) -> tr_model::Expansion {
     }
 }
 
+/// Byte of the pad geometry block that switches a manual paste of a through-hole pad (bits [`PASTE_TOP`],
+/// [`PASTE_BOTTOM`]) and says whether its value counts: bit 2 set or bit 1 clear, and bit 4 clear – else the value is
+/// 0. Measured in the reference tool 26.10.1 for all values 0–31. With the paste from the rules the byte has no say.
+pub(crate) const PAD_PASTE_SWITCH: usize = 185;
+pub(crate) const PASTE_TOP: u8 = 0x08;
+pub(crate) const PASTE_BOTTOM: u8 = 0x10;
+
+/// Paste setting of a through-hole pad, `g` = its geometry block of at least 103 bytes. A block too short for the
+/// switch has a manual paste switched off (measured on a block of 103 bytes). The model has one paste setting for both
+/// sides: a pad with paste on one side only is counted as skipped.
+fn through_hole_paste(g: &[u8], skipped: &mut Vec<String>) -> tr_model::Expansion {
+    let raw = i32_at(g, 86);
+    if g[101] != 2 {
+        return pad_expansion(raw, g[101]);
+    }
+    let switch = g.get(PAD_PASTE_SWITCH).copied().unwrap_or(0);
+    let (top, bottom) = (switch & PASTE_TOP != 0, switch & PASTE_BOTTOM != 0);
+    if !top && !bottom {
+        return tr_model::Expansion::None;
+    }
+    if top != bottom {
+        skipped.push(
+            "through-hole pad with manual paste on one side only (read as paste on both sides)"
+                .into(),
+        );
+    }
+    let counts = switch & 4 == 0 && (switch & 2 != 0 || switch & 1 == 0);
+    pad_expansion(if counts { raw } else { 0 }, 2)
+}
+
 /// Head flag of a polygon pour's track that runs along the pour's border (N-051, measured: border 0x000E, hatch
 /// 0x000C).
 pub(crate) const POUR_OUTLINE_FLAG: u16 = 0x0002;
@@ -1334,7 +1364,11 @@ pub fn read_pcbdoc_mapped(
             // <= PAD_NO_OPENING means RefEDA writes no paste (41 pads) / no mask opening (18 pads) for that pad,
             // whatever the rule; other values keep the rule-driven expansion (unchanged)
             if g.len() >= 103 {
-                p.paste_mask = pad_expansion(i32_at(g, 86), g[101]);
+                p.paste_mask = if h.layer == 74 {
+                    through_hole_paste(g, &mut st.skipped)
+                } else {
+                    pad_expansion(i32_at(g, 86), g[101])
+                };
                 p.solder_mask = pad_expansion(i32_at(g, 90), g[102]);
             } else if g.len() >= 94 {
                 if i32_at(g, 86) <= PAD_NO_OPENING {

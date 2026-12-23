@@ -15,23 +15,23 @@ const BOTTOM: u8 = 0x40;
 // pads of the sample board in file order: 0 / 1 belong to R1 (top side), 2 is the free through-hole pad, 3 a free SMD
 // pad on the top side
 const R1_1: usize = 0;
-const HOLE_PAD: usize = 2;
-const SMD_PAD: usize = 3;
+pub(crate) const HOLE_PAD: usize = 2;
+pub(crate) const SMD_PAD: usize = 3;
 
-struct Tmp(std::path::PathBuf);
+pub(crate) struct Tmp(std::path::PathBuf);
 impl Tmp {
-    fn new(tag: &str) -> Tmp {
+    pub(crate) fn new(tag: &str) -> Tmp {
         let d = std::env::temp_dir().join(format!("tr_mask_rec_{}_{tag}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         Tmp(d)
     }
-    fn sample(&self) -> Vec<u8> {
+    pub(crate) fn sample(&self) -> Vec<u8> {
         let f = self.0.join("sample.PcbDoc");
         tr_io_refeda::sample::write_sample_pcbdoc(&f).unwrap();
         std::fs::read(f).unwrap()
     }
     /// Save `b` over a copy of `file` and give the written bytes, or the error – then the copy must be untouched.
-    fn save(&self, b: &Board, file: &[u8]) -> Result<Vec<u8>, String> {
+    pub(crate) fn save(&self, b: &Board, file: &[u8]) -> Result<Vec<u8>, String> {
         let f = self.0.join("out.PcbDoc");
         std::fs::write(&f, file).unwrap();
         let r = write_pcbdoc(b, file, &f).map_err(|e| e.to_string());
@@ -48,11 +48,11 @@ impl Drop for Tmp {
     }
 }
 
-fn read(file: &[u8]) -> Board {
+pub(crate) fn read(file: &[u8]) -> Board {
     read_pcbdoc_bytes("t", file).unwrap().0
 }
 
-fn streams(file: &[u8]) -> BTreeMap<String, Vec<u8>> {
+pub(crate) fn streams(file: &[u8]) -> BTreeMap<String, Vec<u8>> {
     let mut c = cfb::CompoundFile::open(std::io::Cursor::new(file)).unwrap();
     let names: Vec<_> = c
         .walk()
@@ -70,7 +70,7 @@ fn streams(file: &[u8]) -> BTreeMap<String, Vec<u8>> {
 }
 
 /// `file` with one stream changed by `f`.
-fn with_stream(file: &[u8], name: &str, f: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
+pub(crate) fn with_stream(file: &[u8], name: &str, f: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
     let mut data = streams(file).remove(name).unwrap();
     f(&mut data);
     let mut c = cfb::CompoundFile::open(std::io::Cursor::new(file.to_vec())).unwrap();
@@ -79,11 +79,11 @@ fn with_stream(file: &[u8], name: &str, f: impl FnOnce(&mut Vec<u8>)) -> Vec<u8>
     c.into_inner().into_inner()
 }
 
-const PADS: &str = "/Pads6/Data";
+pub(crate) const PADS: &str = "/Pads6/Data";
 const VIAS: &str = "/Vias6/Data";
 
 /// Start of the geometry block of pad record `k`.
-fn pad_at(d: &[u8], k: usize) -> usize {
+pub(crate) fn pad_at(d: &[u8], k: usize) -> usize {
     let len = |i: usize| u32::from_le_bytes(d[i..i + 4].try_into().unwrap()) as usize;
     let mut i = 0;
     for rec in 0.. {
@@ -106,7 +106,7 @@ struct Fields {
     paste: (u8, i32),
 }
 
-fn i32_at(d: &[u8], at: usize) -> i32 {
+pub(crate) fn i32_at(d: &[u8], at: usize) -> i32 {
     i32::from_le_bytes(d[at..at + 4].try_into().unwrap())
 }
 
@@ -145,7 +145,7 @@ fn with_via_fields(file: &[u8], (tent, mode, value): (u8, u8, i32)) -> Vec<u8> {
     })
 }
 
-fn pad_id(b: &Board, k: usize) -> PadId {
+pub(crate) fn pad_id(b: &Board, k: usize) -> PadId {
     b.pads().iter().nth(k).unwrap().id
 }
 fn via_id(b: &Board) -> ViaId {
@@ -157,7 +157,7 @@ fn edit(file: &[u8], f: impl FnOnce(&mut BoardBuilder)) -> Board {
     f(&mut b);
     b.build()
 }
-fn edit_pad(file: &[u8], k: usize, f: impl FnOnce(&mut tr_model::Pad)) -> Board {
+pub(crate) fn edit_pad(file: &[u8], k: usize, f: impl FnOnce(&mut tr_model::Pad)) -> Board {
     edit(file, |b| {
         let id = pad_id(b.board(), k);
         f(b.pad_mut(id).unwrap());
