@@ -1,0 +1,56 @@
+# Temporary, on this branch only: why a ui-script takes 10 times longer on a Windows machine without a GPU.
+name: frame-time
+on:
+  push:
+    branches: [claude/windows-frame-time-1]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  measure:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [default, dx12, gl, mesa-gl, mesa-vulkan]
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: installer-Windows
+          path: ${{ runner.temp }}/installer
+          run-id: 51443697197
+          github-token: ${{ github.token }}
+      - name: measure
+        shell: pwsh
+        run: |
+          $inst = Get-ChildItem "$env:RUNNER_TEMP/installer" -Filter "*.exe" | Select-Object -First 1
+          Start-Process $inst.FullName -ArgumentList "/S" -Wait
+          $exe = Get-ChildItem "$env:LOCALAPPDATA","$env:ProgramFiles" -Recurse -Filter tracetium.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          "exe $($exe.FullName)"
+          Get-CimInstance Win32_VideoController | Format-List Name,DriverVersion,CurrentHorizontalResolution,CurrentVerticalResolution,CurrentRefreshRate
+          $v = "${{ matrix.variant }}"
+          $env:RUST_LOG = "wgpu_core=info,wgpu_hal=warn,egui_wgpu=debug,eframe=debug"
+          if ($v -eq "dx12") { $env:WGPU_BACKEND = "dx12" }
+          if ($v -eq "gl") { $env:WGPU_BACKEND = "gl" }
+          if ($v -like "mesa-*") {
+            $rel = gh api repos/pal1000/mesa-dist-win/releases/latest | ConvertFrom-Json
+            $a = $rel.assets | Where-Object { $_.name -like "mesa3d-*-release-msvc.7z" } | Select-Object -First 1
+            "mesa $($a.name) $($a.digest)"
+            Invoke-WebRequest $a.browser_download_url -OutFile mesa.7z; 7z x mesa.7z -omesa | Select-Object -Last 3
+            Copy-Item mesa/x64/*.dll $exe.DirectoryName -Force
+            if ($v -eq "mesa-gl") { $env:WGPU_BACKEND = "gl"; $env:GALLIUM_DRIVER = "llvmpipe" }
+            if ($v -eq "mesa-vulkan") { $env:WGPU_BACKEND = "vulkan"; $env:VK_DRIVER_FILES = (Get-ChildItem mesa/x64 -Filter "lvp_icd*.json" | Select-Object -First 1).FullName; "icd $env:VK_DRIVER_FILES" }
+          }
+          foreach ($s in @("board","pair")) {
+            & $exe.FullName --write-sample "$PWD\s_$s" | Out-Null; Start-Sleep 2
+            $w = [Diagnostics.Stopwatch]::StartNew()
+            $p = Start-Process $exe.FullName -ArgumentList "--ui-script",$s,"$PWD\$s.json","$PWD\s_$s\Demo.PrjPcb" -PassThru -RedirectStandardError "$s.err" -RedirectStandardOutput "$s.out"
+            $null = $p.Handle
+            $done = $p.WaitForExit(170000); if (-not $done) { $p.Kill() }
+            "RESULT $v $s finished=$done exit=$($p.ExitCode) wall=$([int]$w.Elapsed.TotalSeconds)s cpu=$([int]$p.TotalProcessorTime.TotalSeconds)s"
+            Get-Content "$s.err" -TotalCount 25
+            if (Test-Path "$s.json") { $j = Get-Content "$s.json" -Raw; "json $($j.Length)"; $j.Substring(0, [Math]::Min(1500, $j.Length)) }
+          }
+        env:
+          GH_TOKEN: ${{ github.token }}
