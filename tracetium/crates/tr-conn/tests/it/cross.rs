@@ -325,3 +325,62 @@ fn pins_follow_a_designator_the_board_annotation_gives_their_part() {
         [pad(&bd, "R101", "2")]
     );
 }
+
+/// The annotation file may give two components one designator; a component and its pins still go to the same
+/// component of the board.
+#[test]
+fn two_components_with_one_board_level_designator_keep_their_own_pins() {
+    let mut b = B::default();
+    let r1 = b.part("R1", "AAAAAAAA", "RES", 1, ["1", "2"], (0.0, 0.0));
+    let r2 = b.part("R2", "BBBBBBBB", "RES", 1, ["1", "2"], (0.0, 1000.0));
+    let r10 = b.part("R10", "CCCCCCCC", "RES", 1, ["1", "2"], (0.0, 2000.0));
+    let sh = b.sheet("Main.SchDoc");
+    let mut bd = board();
+    let pads = [("1", None), ("2", None)];
+    let one = bcomp(&mut bd, "R77", "\\AAAAAAAA", "R", (5.0, 5.0), &pads);
+    let two = bcomp(&mut bd, "R77", "\\BBBBBBBB", "R", (15.0, 5.0), &pads);
+    let ten = bcomp(&mut bd, "A1", "\\CCCCCCCC", "R", (25.0, 5.0), &pads);
+    let bd = bd.build();
+    let to = |uid: &str, designator: &str| (format!("\\{uid}"), designator.to_string());
+    let opts = Options {
+        // the last one also changes the order of the components
+        board_designators: [
+            to("AAAAAAAA", "R77"),
+            to("BBBBBBBB", "R77"),
+            to("CCCCCCCC", "A1"),
+        ]
+        .into(),
+        ..Default::default()
+    };
+    let m = map(&[("Main.SchDoc", &sh)], &opts, &bd);
+    for (part, component) in [(r1, one), (r2, two), (r10, ten)] {
+        assert_eq!(m.components_of_part("Main.SchDoc", part), [component]);
+        for name in ["1", "2"] {
+            let id = pin(&sh, part, name);
+            let want = bd.pads_of(component).find(|p| p.name == name).unwrap().id;
+            assert_eq!(m.pads_of_pin("Main.SchDoc", id), [want]);
+            assert_eq!(m.pins_of_pad(want), on("Main.SchDoc", &[id]));
+        }
+    }
+}
+
+#[test]
+fn a_connection_point_of_a_damaged_sheet_is_a_warning_of_the_mapping() {
+    let mut b = B::default();
+    let r1 = b.part("R1", "AAAAAAAA", "RES", 1, ["1", "2"], (0.0, 0.0));
+    let sound = b.sheet("Main.SchDoc");
+    let bd = board().build();
+    let opts = Options::default();
+    assert!(map(&[("Main.SchDoc", &sound)], &opts, &bd)
+        .warnings()
+        .is_empty());
+    let mut sheet = sound;
+    let id = pin(&sheet, r1, "2");
+    let o = &mut sheet.objects[id.0 as usize];
+    o.location.x = i64::MAX;
+    let m = map(&[("Main.SchDoc", &sheet)], &opts, &bd);
+    let [line] = m.warnings() else {
+        panic!("{:?}", m.warnings());
+    };
+    assert!(line.contains("Main.SchDoc: pin 2 of R1"), "{line}");
+}

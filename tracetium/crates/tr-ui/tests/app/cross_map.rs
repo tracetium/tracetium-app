@@ -151,6 +151,36 @@ fn a_sheet_or_board_that_does_not_load_is_an_error_not_a_mapping_without_it() {
     let _ = std::fs::remove_dir_all(dir2);
 }
 
+#[test]
+fn the_warnings_of_a_damaged_sheet_stay_with_the_kept_mapping() {
+    let (mut p, dir) = sample("damaged");
+    assert!(map(&mut p).warnings().is_empty());
+    let part = sheet_part(&p, CHILD, "R1");
+    let ed = p.editor(CHILD).unwrap();
+    let pins: Vec<SchId> = ed
+        .sheet
+        .children(part)
+        .filter(|o| o.kind == SchKind::Pin)
+        .map(|o| o.id)
+        .collect();
+    for pin in pins {
+        // one of the two pins ends above and one below: one end is outside the range
+        ed.modify(pin, "damage", |o| {
+            o.location = tr_model::Point::new(i64::MAX, i64::MAX)
+        });
+    }
+    let first = map(&mut p);
+    assert!(
+        first.warnings().iter().any(|w| w.contains("of R1")),
+        "{:?}",
+        first.warnings()
+    );
+    let kept = map(&mut p);
+    assert!(Arc::ptr_eq(&first, &kept));
+    assert_eq!(kept.warnings(), first.warnings());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// The two-sheet KiCad project of the tr-io-kicad fixtures and its board: R1 and R2 are on both, H1 and J1 on the
 /// board only (the change order of tests/app/eco_kicad.rs says the same).
 #[test]

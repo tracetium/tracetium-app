@@ -129,6 +129,9 @@ pub struct Netlist {
     /// QUEUE Q-233: what every connected object of every sheet placement stands for – its net and, for a pin, the
     /// pads it feeds ([`cross::CrossMap`] is built from it). One entry per object and placement, in compile order.
     pub links: Vec<cross::SheetLink>,
+    /// Connection points a damaged file puts outside the coordinate range, one sentence each: nothing connects there,
+    /// so nets and `links` are not complete. The same sentences are in `classes.warnings`.
+    pub damaged: Vec<String>,
 }
 
 /// A footprint model (`ModelType=PCBLIB` implementation) of a schematic part.
@@ -494,11 +497,6 @@ pub fn apply_board_designators(nl: &mut Netlist, map: &BTreeMap<String, String>)
             if let Some(b) = to.get(p.designator.as_str()) {
                 p.designator = b.to_string();
             }
-        }
-    }
-    for l in &mut nl.links {
-        if let Some(b) = to.get(l.designator.as_str()) {
-            l.designator = b.to_string();
         }
     }
 }
@@ -1621,6 +1619,8 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
             }
         }
     }
+    // Q-233: the place of every component by its designator, which is unique until the board-level ones are applied
+    let number_of: HashMap<String, usize> = comps.keys().cloned().zip(0..).collect();
     nl.components = comps.into_values().collect();
     // sheet objects that stand for more than one physical component (Q-050: no change goes back through them)
     let mut users: HashMap<(String, SchId), usize> = HashMap::new();
@@ -1663,7 +1663,7 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
             doc: sheets[si].doc.to_string(),
             object,
             nets: net.into_iter().collect(),
-            designator: String::new(),
+            component: None,
             pads: Vec::new(),
             bus: false,
         });
@@ -1677,7 +1677,7 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
             doc: sheets[si].doc.to_string(),
             object,
             nets: net.into_iter().collect(),
-            designator,
+            component: number_of.get(&designator).copied(),
             pads,
             bus: false,
         });
@@ -1697,14 +1697,25 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
             doc: sheets[insts[ii].sheet].doc.to_string(),
             object,
             nets,
-            designator: String::new(),
+            component: None,
             pads: Vec::new(),
             bus: true,
         });
     }
     apply_board_designators(&mut nl, &opts.board_designators);
-    nl.components
-        .sort_by(|a, b| natural(&a.designator, &b.designator));
+    let mut sorted: Vec<(usize, CompiledComponent)> = std::mem::take(&mut nl.components)
+        .into_iter()
+        .enumerate()
+        .collect();
+    sorted.sort_by(|a, b| natural(&a.1.designator, &b.1.designator));
+    let mut place = vec![0; sorted.len()];
+    for (new, (old, _)) in sorted.iter().enumerate() {
+        place[*old] = new;
+    }
+    for l in &mut nl.links {
+        l.component = l.component.map(|old| place[old]);
+    }
+    nl.components = sorted.into_iter().map(|(_, c)| c).collect();
     for (u, n) in wire_uids {
         if let Some(name) = name_of_root.get(&d.find(n)) {
             nl.wire_nets.insert(u, name.clone());
@@ -1853,9 +1864,13 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
     // once for a sheet that is placed more than once
     let mut said = std::collections::HashSet::new();
     out_of_range.retain(|w| said.insert(w.clone()));
-    nl.classes.warnings.extend(out_of_range.into_iter().map(|w| {
-        format!("{w}: a connection point outside the coordinate range – the file is damaged, nothing connects there")
-    }));
+    nl.damaged = out_of_range
+        .into_iter()
+        .map(|w| {
+            format!("{w}: a connection point outside the coordinate range – the file is damaged, nothing connects there")
+        })
+        .collect();
+    nl.classes.warnings.extend(nl.damaged.iter().cloned());
     nl.rules_read = opts.class_gen.any();
     nl.rooms = classes::sheet_rooms(&opts.class_gen, &comps_in);
     nl

@@ -24,8 +24,9 @@ pub struct SheetLink {
     /// Name of its net – none for an object that connects nothing. A bus line or bus entry: the nets of the members
     /// that have a net label on its sheet, in the order of the bus name.
     pub nets: Vec<String>,
-    /// A pin: physical designator of its part.
-    pub designator: String,
+    /// A pin: its component, as an index in [`Netlist::components`]. Not the designator: two components can get the
+    /// same one from the board-level designators.
+    pub component: Option<usize>,
     /// A pin: the pads it feeds (the footprint model's pin map, else the pad of its own name).
     pub pads: Vec<String>,
     /// A bus line or a bus entry.
@@ -46,6 +47,7 @@ pub struct CrossMap {
     nets: HashMap<SheetObject, Vec<String>>,
     objects: HashMap<String, Vec<SheetObject>>,
     board_nets: HashMap<String, NetId>,
+    warnings: Vec<String>,
 }
 
 /// Append `v` to the list of `k` unless it is there.
@@ -63,11 +65,14 @@ fn list<'a, K: std::hash::Hash + Eq, V>(m: &'a HashMap<K, Vec<V>>, k: &K) -> &'a
 impl CrossMap {
     /// The counterparts between the compiled design and `board`.
     pub fn build(design: &Netlist, board: &Board) -> CrossMap {
-        let mut m = CrossMap::default();
-        let mut component_of: HashMap<&str, ComponentId> = HashMap::new();
+        let mut m = CrossMap {
+            warnings: design.damaged.clone(),
+            ..Default::default()
+        };
+        let mut component_of: HashMap<usize, ComponentId> = HashMap::new();
         for (id, i) in sync::component_pairs(design, board) {
             let c = &design.components[i];
-            component_of.insert(c.designator.as_str(), id);
+            component_of.insert(i, id);
             for o in &c.objects {
                 put(&mut m.parts, id, o.clone());
                 put(&mut m.components, o.clone(), id);
@@ -90,7 +95,7 @@ impl CrossMap {
                     m.objects.entry(n.clone()).or_default().push(o.clone());
                 }
             }
-            let Some(c) = component_of.get(l.designator.as_str()) else {
+            let Some(c) = l.component.and_then(|i| component_of.get(&i)) else {
                 continue;
             };
             for pad in &l.pads {
@@ -104,6 +109,11 @@ impl CrossMap {
             m.board_nets.entry(n.name.clone()).or_insert(n.id);
         }
         m
+    }
+
+    /// Why the mapping is not complete: connections of a damaged sheet that could not be made, one sentence each.
+    pub fn warnings(&self) -> &[String] {
+        &self.warnings
     }
 
     /// The part objects behind a board component: every part of a multi-part component, on every sheet.
