@@ -21225,14 +21225,33 @@ pub fn rule_value(k: &tr_model::RuleKind) -> String {
             th_pad,
             smd_pad,
             via,
-            relief_angle,
-        } => format!(
-            "through-hole pad: {}; SMD pad: {}; via: {}; conductors at {}°",
-            connect(th_pad),
-            connect(smd_pad),
-            connect(via),
-            num(*relief_angle)
-        ),
+            th_pad_angle,
+            smd_pad_angle,
+            via_angle,
+        } => {
+            // the angle once when all kinds share it, else with each kind
+            let angles = [*th_pad_angle, *smd_pad_angle, *via_angle];
+            let shared = angles.iter().all(|a| *a == angles[0]);
+            let kind = |name: &str, style, a: f64| {
+                let at = match style {
+                    &tr_model::ConnectStyle::Relief { .. } if !shared => {
+                        format!(", conductors at {}°", num(a))
+                    }
+                    _ => String::new(),
+                };
+                format!("{name}: {}{at}", connect(style))
+            };
+            let mut t = [
+                kind("through-hole pad", th_pad, angles[0]),
+                kind("SMD pad", smd_pad, angles[1]),
+                kind("via", via, angles[2]),
+            ]
+            .join("; ");
+            if shared {
+                t.push_str(&format!("; conductors at {}°", num(angles[0])));
+            }
+            t
+        }
         K::PlaneConnectFull {
             pad,
             via,

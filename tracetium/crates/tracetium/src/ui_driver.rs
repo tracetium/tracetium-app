@@ -5766,7 +5766,8 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
         // then as a Custom Query with a syntax error (the error names the column) and corrected, Max Width typed,
         // Priorities… (Width_1 one step down), Apply (one undo step), OK, File › Save, and the window opened
         // again shows the saved rule; then the clearance form (second scope, Advanced matrix: Via / Track gets its
-        // own value) and Cancel, which asks before the pending edit is dropped.
+        // own value), No Connect for a new polygon connect rule, and Cancel, which asks before the pending edits
+        // are dropped.
         "rulesedit" => {
             let pcb = c("Demo.PcbDoc");
             let ctrl_a = || Step::Key(egui::Key::A, egui::Modifiers::COMMAND);
@@ -5935,6 +5936,30 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                     Step::WaitContains(c("1 object pairs differ from the minimum clearance")),
                 ),
                 k("settle (matrix shown)", Step::Frames(20)),
+                // Q-438: No Connect can be chosen for a polygon connect rule, the grid follows
+                k(
+                    "tree › Polygon Connect Style",
+                    Step::Click(c("Polygon Connect Style rules")),
+                ),
+                k("settle (grid shown)", Step::Frames(10)),
+                k("Polygon Connect Style › New Rule", Step::Click(c("New Rule"))),
+                k(
+                    "the new rule is in the tree and open",
+                    Step::WaitLabel(c("Rule PolygonConnect"), 1),
+                ),
+                k("settle (form shown)", Step::Frames(20)),
+                // 0 and 1 = the row label and its text run
+                k("Connect Style drop-down", Step::ClickNth(c("Connect Style"), 2)),
+                k("Connect Style › NoConnect", Step::Click(c("NoConnect"))),
+                k("settle (value taken)", Step::Frames(10)),
+                k(
+                    "tree › Polygon Connect Style again",
+                    Step::Click(c("Polygon Connect Style rules")),
+                ),
+                k(
+                    "the grid lists the new value",
+                    Step::WaitContains(c("Connect Style = NoConnect")),
+                ),
                 k("Cancel", Step::Click(c("Cancel"))),
                 k(
                     "Cancel asks: pending edits",
