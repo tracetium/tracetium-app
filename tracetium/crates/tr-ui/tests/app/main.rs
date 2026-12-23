@@ -101,6 +101,7 @@ mod recent_all;
 mod recent_docs;
 mod refused_value;
 mod refused_value_board;
+mod replace_text;
 mod rules_editor;
 mod save_after_delete;
 mod save_all;
