@@ -110,6 +110,8 @@ fn rail(net: &str, nominal: f64, drop: f64, layer: LayerIndex, (x, y): (f64, f64
             at: Point::new(x, y),
         },
         copper_power: 0.0,
+        limit_basis: nominal.abs(),
+        measured_from: Vec::new(),
     }
 }
 

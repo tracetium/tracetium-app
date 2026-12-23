@@ -271,7 +271,10 @@ pub enum DeviceKind {
         r_out: f64,
         /// Input side model.
         input: RegulatorInput,
-        /// Positive input terminal.
+        /// Positive input terminal: the input voltage `in_pos − in_neg` must be positive (≥ 1 mV), so a regulator
+        /// on a negative rail has `in_pos` on ground and `in_neg` on the negative rail; otherwise the solve fails
+        /// with [`PdnError::InvalidInput`]. A linear regulator ([`RegulatorInput::Bias`]) draws |output current| +
+        /// quiescent current, whatever the sign of `v_out`.
         in_pos: DeviceTerminal,
         /// Input return terminal.
         in_neg: DeviceTerminal,
@@ -450,12 +453,29 @@ pub struct BarrelResult {
 
 /// Summary of one rail.
 ///
-/// Every net whose potential the ideal sources fix is a rail: the `pos` net of a voltage source or regulator output,
-/// a net behind a series part (ferrite, shunt) fed from such a net, and the return nets (`neg`, ground) with a
-/// nominal of 0 V. Nominal voltages are relative to the return pin of the source or regulator output that feeds the
-/// rail and take the ideal values only (`v`, `v_out`, minus `v_drop` of series parts), never the drops across
-/// `r_out` or series resistance. A negative rail (`v < 0`, or `pos` on ground and `neg` on the negative net) has a
-/// negative nominal. A net that no source fixes (e.g. behind a resistor) is no rail and is listed in an assumption.
+/// Every net whose potential the ideal sources fix is a rail, decided by the circuit, never by the order or the
+/// ids of the devices. A net can be judged in two roles, and is checked against the stricter of them:
+/// - as an output: the net on the output side (`pos`, `out_pos`) of a voltage source or regulator of at least
+///   1 mV, with that device's `v` (`v_out`) as nominal, measured from the device's own return pin;
+/// - as a return: the net on the return side (`neg`, `out_neg`) of one, with a nominal of 0 V, judged against the
+///   lowest |voltage| among the devices that return into it and measured from their return pins.
+///
+/// A ground that is the return of +5 V and, written as `pos` = ground and `neg` = VEE, also the output of a −5 V
+/// supply holds both roles: its rise against the +5 V return pin counts however the −5 V supply is written. Of the
+/// two, the role whose worst drop is the larger fraction of its basis decides the result (an output on equal
+/// terms). A net joined to no source or regulator takes the roles of the nets around it through series parts
+/// (ferrite, shunt, diode), less their `v_drop`: an output behind them is a rail of its own nominal however small,
+/// and over all paths the lowest |nominal| wins; a return behind them stays a return, judged against the voltage
+/// of its sources (not the diode's), over all paths the lowest. Where devices of equal |voltage| qualify (several
+/// feed one net, or several of the lowest voltage return into it), the drop is the worst measured from any of
+/// their return pins, each in its own polarity (+5 V and −5 V on one net are each judged their way), so neither
+/// ids nor order can change a verdict. A source or regulator output below 1 mV (a net tie or current probe) fixes
+/// a potential but feeds no rail: it joins its two nets like a series part with `v_drop` = its voltage, so 1 µV
+/// behaves like 0 V. A net with no voltage of at least 1 mV to be judged against is no rail and is named in a
+/// [`Assumption::NET_NOT_A_RAIL`] entry: the check is never skipped in silence. Nominal voltages take the ideal
+/// values only (`v`, `v_out`, minus `v_drop` of series parts), never the drops across `r_out` or series
+/// resistance; a source with `v < 0` gives a negative nominal. A net that no source fixes (e.g. behind a resistor)
+/// is no rail and is listed in an assumption.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RailResult {
     /// Net of the rail.
@@ -468,12 +488,53 @@ pub struct RailResult {
     /// is the largest shortfall of that voltage, in magnitude, at any point of the net's copper, against the voltage
     /// the source or regulator delivers at its own pins (its `r_out` sag is not counted, the copper and series parts
     /// are); for a return net (nominal 0) the largest |voltage| away from that return pin. Compared with
-    /// [`Limits::max_drop_fraction`] times |nominal| (for a return net, |nominal| of its source).
+    /// [`Limits::max_drop_fraction`] times |nominal| (for a return net, the lowest |voltage| of the sources and
+    /// regulators returning into it).
     pub worst_drop: f64,
     /// Where the worst drop occurs.
     pub worst_at: Location,
     /// Power dissipated in the rail's copper, watts.
     pub copper_power: f64,
+    /// Voltage the drop is judged against, volts (≥ 0): [`Limits::max_drop_fraction`] times this is the limit.
+    /// |nominal| for a rail, for a return net the lowest |voltage| of the sources and regulators returning into it.
+    /// A report or map reads it from here rather than working it out again.
+    #[serde(default)]
+    pub limit_basis: f64,
+    /// What the voltages of `worst_drop` are measured from: the return terminal of each source or regulator output
+    /// that decides the rail (several only where devices of equal |voltage| tie; the drop is then the worst over
+    /// them). A place at voltage `u` has, with `rel = u − reference.voltage`, the drop `target − rel` for an output
+    /// reference (sign as `target`: `rel − target` for a negative one) and `|rel − target|` for a return reference.
+    #[serde(default)]
+    pub measured_from: Vec<RailReference>,
+}
+
+/// A return terminal a rail's drop is measured from (see [`RailResult::measured_from`]).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RailReference {
+    /// Source or regulator whose return terminal it is.
+    pub device: DeviceId,
+    /// That terminal (`neg` of a source, `out_neg` of a regulator).
+    pub terminal: DeviceTerminal,
+    /// Voltage of the terminal in the result's zero (see [`LayerField`]), volts.
+    pub voltage: f64,
+    /// Voltage the device delivers between its output and this terminal, volts (after `r_out`); 0 for a return
+    /// net. A net behind a series part has it less the part's `v_drop`.
+    pub target: f64,
+    /// Which role of the rail this reference judges (see [`RailResult`]).
+    #[serde(default)]
+    pub role: RailRole,
+}
+
+/// Role in which a rail is judged (see [`RailResult`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RailRole {
+    /// The output of a source or regulator (or a net behind one): the drop is the shortfall of the delivered
+    /// voltage.
+    #[default]
+    Output,
+    /// The return of sources or regulators (or a net behind one): the drop is the deviation either way.
+    Return,
 }
 
 /// Which limit a violation breaks.
@@ -522,6 +583,12 @@ impl Assumption {
     pub const BARREL_NOT_CONNECTED: &'static str = "barrel-not-connected";
     /// A net with devices that no ideal source fixes (no rail); its voltage drop is not checked against limits.
     pub const NET_NOT_A_RAIL: &'static str = "net-not-a-rail";
+    /// Several pads touch the ring of one via: they are one node, the via's current is reported on the first of
+    /// them by pin name and the split between them is not defined.
+    pub const SHARED_VIA_RING: &'static str = "shared-via-ring";
+    /// A net's copper falls into separate pieces that each carry device terminals (for example a ground cut under a
+    /// regulator); the pieces are joined only through the devices, as drawn.
+    pub const NET_SPLIT: &'static str = "net-split";
 
     /// Creates an assumption from one of the codes above (or a new one) and an explanation.
     pub fn new(code: &str, detail: impl Into<String>) -> Self {

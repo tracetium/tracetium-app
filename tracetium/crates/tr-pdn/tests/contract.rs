@@ -288,3 +288,55 @@ fn the_barrel_and_rail_codes_are_stable() {
     assert_eq!(Assumption::NET_NOT_A_RAIL, "net-not-a-rail");
     assert_eq!(Assumption::PIN_CURRENT_SHARED, "pin-current-shared");
 }
+
+#[test]
+fn a_rail_result_carries_what_its_drop_is_judged_against_and_measured_from() {
+    let rail = RailResult {
+        net: NetKey("gnd".into()),
+        nominal: 0.0,
+        worst_drop: 0.0044,
+        worst_at: Location {
+            net: NetKey("gnd".into()),
+            layer: LayerIndex(1),
+            at: Point::new(0.019, 0.0),
+        },
+        copper_power: 0.01,
+        limit_basis: 1.0,
+        measured_from: vec![RailReference {
+            device: DeviceId("ps1v".into()),
+            terminal: DeviceTerminal {
+                net: NetKey("gnd".into()),
+                pins: vec![PinRef::new("J1", "2")],
+            },
+            voltage: 0.0,
+            target: 0.0,
+            role: RailRole::Output,
+        }],
+    };
+    let json = serde_json::to_string(&rail).expect("serializes");
+    assert_eq!(
+        serde_json::from_str::<RailResult>(&json).expect("reads back"),
+        rail
+    );
+    // a result written before the two fields existed still reads, with nothing to go by
+    let old = r#"{"net":"gnd","nominal":0.0,"worst_drop":0.0044,
+        "worst_at":{"net":"gnd","layer":1,"at":{"x":0.019,"y":0.0}},"copper_power":0.01}"#;
+    let read: RailResult = serde_json::from_str(old).expect("reads");
+    assert_eq!((read.limit_basis, read.measured_from.len()), (0.0, 0));
+}
+
+#[test]
+fn a_rail_reference_names_its_role_and_reads_as_an_output_without_it() {
+    assert_eq!(
+        serde_json::to_string(&RailRole::Return).unwrap(),
+        "\"return\""
+    );
+    assert_eq!(
+        serde_json::to_string(&RailRole::Output).unwrap(),
+        "\"output\""
+    );
+    let old = r#"{"device":"src","terminal":{"net":"gnd","pins":[{"component":"J1","pin":"2"}]},"voltage":0.0,"target":0.0}"#;
+    let r: RailReference = serde_json::from_str(old).expect("reads");
+    assert_eq!(r.role, RailRole::Output);
+    assert_ne!(Assumption::SHARED_VIA_RING, Assumption::NET_SPLIT);
+}

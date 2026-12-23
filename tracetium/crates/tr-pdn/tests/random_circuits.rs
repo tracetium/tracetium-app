@@ -1,0 +1,968 @@
+//! Random small circuits (2 to 8 nets) against an independent nodal analysis written in this file.
+//!
+//! Every net is a straight strip whose pads span its full width, so the copper between two neighbouring pads is
+//! exactly the resistor `gap / (σ t w)` and the whole circuit is a lumped network. The oracle solves that network with
+//! a dense Newton iteration over node voltages, branch currents and regulator input currents; it shares no code with
+//! the solver. The rail rules (basis, references, verdict) are written down again from the contract.
+//!
+//! Not covered: barrels, pads on several layers, copper islands, a linear regulator given with `v_out < 0`, equal
+//! supplies joined through series parts.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use tr_pdn::*;
+
+const MM: f64 = 1e-3;
+const T: f64 = 35e-6;
+const SIGMA: f64 = 5.8e7;
+const CASES: u64 = 600;
+
+/// splitmix64: fixed seeds, no dependency.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
+    }
+    fn chance(&mut self, p: f64) -> bool {
+        self.range(0.0, 1.0) < p
+    }
+    fn range(&mut self, a: f64, b: f64) -> f64 {
+        a + (b - a) * (self.next() >> 11) as f64 / (1u64 << 53) as f64
+    }
+    fn pick<T: Copy>(&mut self, v: &[T]) -> T {
+        v[self.below(v.len())]
+    }
+    fn shuffle<T>(&mut self, v: &mut [T]) {
+        for i in (1..v.len()).rev() {
+            v.swap(i, self.below(i + 1));
+        }
+    }
+}
+
+/// Pads of a device terminal: (net, pads); several pads are one node.
+type Term = (usize, Vec<usize>);
+
+#[derive(Clone, Debug)]
+enum Kind {
+    /// `u(p) − u(n) = v − r·i`, `i` out of `p`.
+    Source {
+        v: f64,
+        r: f64,
+        p: Term,
+        n: Term,
+    },
+    Sink {
+        i: f64,
+        p: Term,
+        n: Term,
+    },
+    Resistor {
+        r: f64,
+        p: Term,
+        n: Term,
+    },
+    /// `u(p) − u(n) = v + r·i`, `i` from `p` to `n`.
+    Series {
+        v: f64,
+        r: f64,
+        p: Term,
+        n: Term,
+    },
+    Reg {
+        v: f64,
+        r: f64,
+        input: RegulatorInput,
+        ip: Term,
+        inn: Term,
+        p: Term,
+        n: Term,
+    },
+}
+
+/// A strip: width, and per pad in drawing order its left edge (pads are 1 mm long).
+struct Strip {
+    w: f64,
+    x: Vec<f64>,
+}
+
+struct Circuit {
+    nets: Vec<Strip>,
+    devs: Vec<Kind>,
+    limit: f64,
+    j_limit: f64,
+    rng: Rng,
+}
+
+impl Circuit {
+    fn net(&mut self) -> usize {
+        let w = self.rng.pick(&[1.0, 1.5, 2.0, 4.0]);
+        self.nets.push(Strip { w, x: Vec::new() });
+        self.nets.len() - 1
+    }
+    fn new_pad(&mut self, net: usize) -> usize {
+        let gap = self.rng.pick(&[2.0, 5.0, 12.0]);
+        let x = self.nets[net].x.last().map_or(0.0, |l| l + 1.0 + gap);
+        self.nets[net].x.push(x);
+        self.nets[net].x.len() - 1
+    }
+    fn own(&mut self, net: usize) -> Term {
+        let p = self.new_pad(net);
+        (net, vec![p])
+    }
+    /// A terminal that may share a pad with other devices (a common ground pin) or have two pins.
+    fn shared(&mut self, net: usize) -> Term {
+        let n = self.nets[net].x.len();
+        if n > 0 && self.rng.chance(0.4) {
+            return (net, vec![self.rng.below(n)]);
+        }
+        let mut pads = vec![self.new_pad(net)];
+        if self.rng.chance(0.15) {
+            pads.push(self.new_pad(net));
+        }
+        (net, pads)
+    }
+    fn r_out(&mut self) -> f64 {
+        self.rng.pick(&[0.0, 0.0, 0.001, 0.02])
+    }
+    /// Output terminals and voltage of a supply `volts` (signed, against `gnd`), written either way round.
+    fn output(&mut self, hot: usize, gnd: usize, volts: f64, flip: bool) -> (Term, Term, f64) {
+        let (h, g) = (self.own(hot), self.shared(gnd));
+        if flip {
+            (g, h, -volts)
+        } else {
+            (h, g, volts)
+        }
+    }
+    fn source(&mut self, hot: usize, gnd: usize, volts: f64, flip: bool) {
+        let r = self.r_out();
+        let (p, n, v) = self.output(hot, gnd, volts, flip);
+        self.devs.push(Kind::Source { v, r, p, n });
+    }
+    fn load(&mut self, hot: usize, gnd: usize, volts: f64, max: f64) {
+        let (h, g) = (self.shared(hot), self.shared(gnd));
+        let (p, n) = if volts > 0.0 { (h, g) } else { (g, h) };
+        if self.rng.chance(0.2) {
+            let r = volts.abs() / self.rng.range(0.05, 1.0) / max;
+            self.devs.push(Kind::Resistor { r, p, n });
+        } else {
+            let i = if self.rng.chance(0.15) {
+                0.0
+            } else {
+                self.rng.range(0.01, max)
+            };
+            // a sink written the other way round with a negative current is the same load
+            self.devs.push(if self.rng.chance(0.2) {
+                Kind::Sink { i: -i, p: n, n: p }
+            } else {
+                Kind::Sink { i, p, n }
+            });
+        }
+    }
+    /// Series part from `up` to `down` (in the direction of the supply), written either way round.
+    fn series(&mut self, up: usize, down: usize, sign: f64, drop: f64, r: f64) {
+        let (a, b) = (self.own(up), self.own(down));
+        // the magnitude falls by `drop`: u(up) − u(down) = sign · drop
+        let v = sign * drop;
+        self.devs.push(if self.rng.chance(0.5) {
+            Kind::Series { v, r, p: a, n: b }
+        } else {
+            Kind::Series {
+                v: -v,
+                r,
+                p: b,
+                n: a,
+            }
+        });
+    }
+    fn generate(seed: u64) -> Self {
+        let mut rng = Rng(seed);
+        let limit = rng.pick(&[0.005, 0.01, 0.02, 0.05]);
+        let j_limit = rng.pick(&[5e6, 2e7, 1e8]);
+        let mut c = Self {
+            nets: vec![],
+            devs: vec![],
+            limit,
+            j_limit,
+            rng,
+        };
+        let budget = 2 + c.rng.below(7);
+        let gnd = c.net();
+        let mut grounds = vec![gnd];
+        // (net, volts): supplies further stages can draw from
+        let mut rails: Vec<(usize, f64)> = Vec::new();
+        for k in 0..1 + c.rng.below(2) {
+            if k > 0 && c.nets.len() >= budget {
+                break;
+            }
+            let v = c.rng.pick(&[5.0, 12.0, 24.0, -5.0, -12.0]);
+            let hot = c.net();
+            let flip = c.rng.chance(0.4);
+            c.source(hot, gnd, v, flip);
+            if c.rng.chance(0.25) {
+                c.source(hot, gnd, v, flip);
+            }
+            rails.push((hot, v));
+        }
+        while c.nets.len() < budget {
+            match c.rng.below(10) {
+                0 if grounds.len() < 2 => {
+                    let ag = c.net();
+                    let r = c.rng.pick(&[0.0, 0.005]);
+                    c.series(gnd, ag, 1.0, 0.0, r);
+                    grounds.push(ag);
+                }
+                1 | 2 => {
+                    let (up, v) = c.rng.pick(&rails);
+                    let down = c.net();
+                    let drop = if v.abs() > 2.0 {
+                        c.rng.pick(&[0.0, 0.0, 0.3, 0.7])
+                    } else {
+                        0.0
+                    };
+                    let r = c.rng.pick(&[0.0, 0.02]);
+                    c.series(up, down, v.signum(), drop, r);
+                    rails.push((down, v.signum() * (v.abs() - drop)));
+                }
+                3 => {
+                    // a net behind a resistor: no rail
+                    let (up, v) = c.rng.pick(&rails);
+                    let down = c.net();
+                    let (p, n) = (c.own(up), c.own(down));
+                    c.devs.push(Kind::Resistor { r: 10.0, p, n });
+                    c.load(down, gnd, v, 0.05);
+                }
+                4 | 5 if c.nets.len() + 4 <= budget => {
+                    // two supplies joined through series parts, the lower one behind one part more
+                    let sign = c.rng.pick(&[1.0, -1.0]);
+                    let (hi, lo, f, x) = (c.net(), c.net(), c.net(), c.net());
+                    c.source(hi, gnd, sign * 5.0, false);
+                    let low = c.rng.pick(&[3.3, 4.5]);
+                    c.source(lo, gnd, sign * low, false);
+                    c.series(hi, x, sign, 0.0, 2.0);
+                    c.series(lo, f, sign, 0.0, 0.02);
+                    c.series(f, x, sign, 0.0, 2.0);
+                    c.load(x, gnd, sign * low, 0.2);
+                }
+                _ => c.regulator(&mut rails, &mut grounds, budget),
+            }
+        }
+        for (hot, v) in rails {
+            for _ in 0..1 + c.rng.below(2) {
+                // an isolated rail returns to its own ground, kept as the partner of the regulator output
+                let g = c.ground_of(hot, &grounds);
+                c.load(hot, g, v, 2.0);
+            }
+        }
+        for n in 0..c.nets.len() {
+            if c.nets[n].x.is_empty() {
+                c.new_pad(n);
+            }
+        }
+        let mut devs = std::mem::take(&mut c.devs);
+        c.rng.shuffle(&mut devs);
+        c.devs = devs;
+        c
+    }
+    fn regulator(&mut self, rails: &mut Vec<(usize, f64)>, grounds: &mut [usize], budget: usize) {
+        // from a stiff enough rail: a constant-power load on a weak one has no solution
+        let strong: Vec<_> = rails.iter().copied().filter(|r| r.1.abs() >= 4.0).collect();
+        let (up, vin) = self.rng.pick(&strong);
+        let gi = self.ground_of(up, grounds);
+        let out = self.net();
+        let linear = self.rng.chance(0.4);
+        let isolated = !linear && self.nets.len() < budget && self.rng.chance(0.2);
+        let go = if isolated {
+            self.net()
+        } else {
+            self.ground_of(up, grounds)
+        };
+        let mag = self.rng.pick(&[1.0, 1.8, 3.3]);
+        let sign = if linear || self.rng.chance(0.6) {
+            vin.signum()
+        } else {
+            -vin.signum()
+        };
+        // a linear regulator is written so that its output voltage and current are positive
+        let flip = if linear {
+            sign < 0.0
+        } else {
+            self.rng.chance(0.4)
+        };
+        let r = self.r_out();
+        // the ground side of input and output is often one pin of the part
+        let (h, g) = (self.shared(up), self.shared(gi));
+        let (mut p, mut n, v) = self.output(out, go, sign * mag, flip);
+        if go == gi && self.rng.chance(0.5) {
+            *(if flip { &mut p } else { &mut n }) = g.clone();
+        }
+        let (ip, inn) = if vin > 0.0 { (h, g) } else { (g, h) };
+        let input = if linear {
+            RegulatorInput::Bias(self.rng.pick(&[0.0, 0.005, 0.1]))
+        } else {
+            RegulatorInput::Efficiency(self.rng.pick(&[0.8, 0.9, 1.0]))
+        };
+        self.devs.push(Kind::Reg {
+            v,
+            r,
+            input,
+            ip,
+            inn,
+            p,
+            n,
+        });
+        rails.push((out, sign * mag));
+    }
+    /// A ground of the circuit `hot` belongs to: its isolated ground, or one of the common grounds.
+    fn ground_of(&mut self, hot: usize, grounds: &[usize]) -> usize {
+        let comp = self.circuits();
+        let own: Vec<usize> = grounds
+            .iter()
+            .copied()
+            .filter(|&g| comp[g] == comp[hot])
+            .collect();
+        if !own.is_empty() {
+            return self.rng.pick(&own);
+        }
+        // isolated: follow the series parts back to the regulator output and take its other side
+        let mut at = BTreeSet::from([hot]);
+        loop {
+            for d in &self.devs {
+                if let Kind::Reg { p, n, .. } = d {
+                    if at.contains(&p.0) {
+                        return n.0;
+                    }
+                    if at.contains(&n.0) {
+                        return p.0;
+                    }
+                }
+            }
+            for d in &self.devs {
+                if let Kind::Series { p, n, .. } = d {
+                    if at.contains(&p.0) || at.contains(&n.0) {
+                        at.extend([p.0, n.0]);
+                    }
+                }
+            }
+        }
+    }
+    /// Circuit number of every net: joined by resistors, series parts, sources and regulator outputs.
+    fn circuits(&self) -> Vec<usize> {
+        let mut c: Vec<usize> = (0..self.nets.len()).collect();
+        for d in &self.devs {
+            if let Kind::Source { p, n, .. }
+            | Kind::Resistor { p, n, .. }
+            | Kind::Series { p, n, .. }
+            | Kind::Reg { p, n, .. } = d
+            {
+                let (a, b) = (c[p.0], c[n.0]);
+                c.iter_mut().filter(|x| **x == b).for_each(|x| *x = a);
+            }
+        }
+        c
+    }
+
+    fn problem(&mut self) -> DcProblem {
+        let y = |w: f64| w * MM;
+        let mut nets: Vec<NetCopper> = Vec::new();
+        for (k, s) in self.nets.iter().enumerate() {
+            let len = s.x.last().copied().unwrap_or(0.0) + 1.0;
+            let mut terminals: Vec<Terminal> =
+                s.x.iter()
+                    .enumerate()
+                    .map(|(i, x)| Terminal {
+                        pad_id: format!("n{k}p{i}"),
+                        pin: pin(k, i),
+                        contacts: vec![LayerContact {
+                            layer: LayerIndex(0),
+                            poly: Poly::rect(
+                                Point::new(x * MM, 0.0),
+                                Point::new((x + 1.0) * MM, y(s.w)),
+                            ),
+                        }],
+                    })
+                    .collect();
+            self.rng.shuffle(&mut terminals);
+            nets.push(NetCopper {
+                net: key(k),
+                areas: vec![LayerCopper {
+                    layer: LayerIndex(0),
+                    polys: vec![Poly::rect(
+                        Point::new(0.0, 0.0),
+                        Point::new(len * MM, y(s.w)),
+                    )],
+                }],
+                barrels: vec![],
+                terminals,
+            });
+        }
+        self.rng.shuffle(&mut nets);
+        let t = |t: &Term| DeviceTerminal {
+            net: key(t.0),
+            pins: t.1.iter().map(|&i| pin(t.0, i)).collect(),
+        };
+        let devices = self
+            .devs
+            .iter()
+            .enumerate()
+            .map(|(d, k)| Device {
+                id: DeviceId(format!("d{d}")),
+                kind: match k {
+                    Kind::Source { v, r, p, n } => DeviceKind::VoltageSource {
+                        v: *v,
+                        r_out: *r,
+                        pos: t(p),
+                        neg: t(n),
+                    },
+                    Kind::Sink { i, p, n } => DeviceKind::CurrentSink {
+                        i: *i,
+                        pos: t(p),
+                        neg: t(n),
+                    },
+                    Kind::Resistor { r, p, n } => DeviceKind::Resistor {
+                        r: *r,
+                        a: t(p),
+                        b: t(n),
+                    },
+                    Kind::Series { v, r, p, n } => DeviceKind::Series {
+                        r: *r,
+                        v_drop: *v,
+                        a: t(p),
+                        b: t(n),
+                    },
+                    Kind::Reg {
+                        v,
+                        r,
+                        input,
+                        ip,
+                        inn,
+                        p,
+                        n,
+                    } => DeviceKind::Regulator {
+                        v_out: *v,
+                        r_out: *r,
+                        input: *input,
+                        in_pos: t(ip),
+                        in_neg: t(inn),
+                        out_pos: t(p),
+                        out_neg: t(n),
+                    },
+                },
+            })
+            .collect();
+        DcProblem {
+            layers: vec![CopperLayer {
+                index: LayerIndex(0),
+                thickness_m: T,
+                z_m: 0.0,
+            }],
+            nets,
+            devices,
+            material: Material::annealed_copper(20.0),
+            mesh: MeshSettings {
+                max_edge_m: 2.0 * MM,
+                min_edge_m: 0.2 * MM,
+            },
+            limits: Limits {
+                max_drop_fraction: Some(self.limit),
+                max_current_density: Some(self.j_limit),
+                max_barrel_current: None,
+            },
+        }
+    }
+}
+
+fn key(k: usize) -> NetKey {
+    NetKey(format!("n{k}"))
+}
+
+fn pin(net: usize, pad: usize) -> PinRef {
+    PinRef::new(format!("N{net}"), pad.to_string())
+}
+
+/// Dense Gaussian elimination with partial pivoting.
+fn gauss(mut a: Vec<Vec<f64>>, mut b: Vec<f64>) -> Vec<f64> {
+    let n = b.len();
+    for c in 0..n {
+        let p = (c..n)
+            .max_by(|&i, &j| a[i][c].abs().total_cmp(&a[j][c].abs()))
+            .unwrap();
+        assert!(a[p][c].abs() > 1e-12, "the generated circuit is singular");
+        a.swap(c, p);
+        b.swap(c, p);
+        let pivot = a[c].clone();
+        for r in c + 1..n {
+            let f = a[r][c] / pivot[c];
+            if f != 0.0 {
+                a[r].iter_mut()
+                    .zip(&pivot)
+                    .skip(c)
+                    .for_each(|(x, y)| *x -= f * y);
+                b[r] -= f * b[c];
+            }
+        }
+    }
+    for c in (0..n).rev() {
+        b[c] = (b[c] - (c + 1..n).map(|k| a[c][k] * b[k]).sum::<f64>()) / a[c][c];
+    }
+    b
+}
+
+/// The oracle's solution: pad voltages (in the contract's zero) and pad currents per net.
+struct Truth {
+    u: Vec<Vec<f64>>,
+    i: Vec<Vec<f64>>,
+    /// largest |J| and copper loss per net
+    j: Vec<f64>,
+    power: Vec<f64>,
+}
+
+/// Nodal analysis: node voltages, a current per voltage-defined branch, an input current per regulator.
+fn nodal(c: &Circuit) -> Truth {
+    let mut first = Vec::new();
+    let mut n = 0;
+    for s in &c.nets {
+        first.push(n);
+        n += s.x.len();
+    }
+    // pads of one terminal are one node
+    let mut node: Vec<usize> = (0..n).collect();
+    for d in &c.devs {
+        let terms = match d {
+            Kind::Reg { ip, inn, p, n, .. } => vec![ip, inn, p, n],
+            Kind::Source { p, n, .. }
+            | Kind::Sink { p, n, .. }
+            | Kind::Resistor { p, n, .. }
+            | Kind::Series { p, n, .. } => vec![p, n],
+        };
+        for (net, pads) in terms {
+            for w in pads.windows(2) {
+                let (a, b) = (node[first[*net] + w[0]], node[first[*net] + w[1]]);
+                node.iter_mut().filter(|x| **x == b).for_each(|x| *x = a);
+            }
+        }
+    }
+    let at = |t: &Term| node[first[t.0] + t.1[0]];
+    let mut size = n;
+    let mut branch = vec![0; c.devs.len()];
+    let mut input = vec![0; c.devs.len()];
+    for (d, k) in c.devs.iter().enumerate() {
+        if matches!(
+            k,
+            Kind::Source { .. } | Kind::Series { .. } | Kind::Reg { .. }
+        ) {
+            branch[d] = size;
+            size += 1;
+        }
+        if matches!(k, Kind::Reg { .. }) {
+            input[d] = size;
+            size += 1;
+        }
+    }
+    let g = |s: &Strip, k: usize| SIGMA * T * s.w / (s.x[k + 1] - s.x[k] - 1.0);
+    // one grounded node per circuit replaces its Kirchhoff equation (the sum of the others)
+    let comp = c.circuits();
+    let mut pinned = BTreeMap::new();
+    for net in 0..c.nets.len() {
+        pinned.entry(comp[net]).or_insert(node[first[net]]);
+    }
+    let pinned: BTreeSet<usize> = pinned.into_values().collect();
+    let mut x = vec![0.0; size];
+    for step in 0..60 {
+        // residual f(x) and Jacobian; rows of nodes: current flowing out into the copper and devices
+        let mut a = vec![vec![0.0; size]; size];
+        let mut f = vec![0.0; size];
+        let cond = |p: usize, q: usize, g: f64, a: &mut Vec<Vec<f64>>, f: &mut Vec<f64>| {
+            for (s, o) in [(p, q), (q, p)] {
+                a[s][s] += g;
+                a[s][o] -= g;
+                f[s] += g * (x[s] - x[o]);
+            }
+        };
+        for (net, s) in c.nets.iter().enumerate() {
+            for k in 0..s.x.len() - 1 {
+                let (p, q) = (node[first[net] + k], node[first[net] + k + 1]);
+                if p != q {
+                    cond(p, q, g(s, k), &mut a, &mut f);
+                }
+            }
+        }
+        // current x[k]·s leaves node p and enters q
+        let flow = |p: usize, q: usize, k: usize, a: &mut Vec<Vec<f64>>, f: &mut Vec<f64>| {
+            a[p][k] += 1.0;
+            a[q][k] -= 1.0;
+            f[p] += x[k];
+            f[q] -= x[k];
+        };
+        for (d, k) in c.devs.iter().enumerate() {
+            let b = branch[d];
+            match k {
+                Kind::Sink { i, p, n } => {
+                    f[at(p)] += i;
+                    f[at(n)] -= i;
+                }
+                Kind::Resistor { r, p, n } => cond(at(p), at(n), 1.0 / r, &mut a, &mut f),
+                Kind::Series { v, r, p, n } => {
+                    let (p, n) = (at(p), at(n));
+                    flow(p, n, b, &mut a, &mut f);
+                    a[b][p] += 1.0;
+                    a[b][n] -= 1.0;
+                    a[b][b] -= r;
+                    f[b] = x[p] - x[n] - v - r * x[b];
+                }
+                Kind::Source { v, r, p, n } | Kind::Reg { v, r, p, n, .. } => {
+                    let (p, n) = (at(p), at(n));
+                    flow(n, p, b, &mut a, &mut f);
+                    a[b][p] += 1.0;
+                    a[b][n] -= 1.0;
+                    a[b][b] += r;
+                    f[b] = x[p] - x[n] - v + r * x[b];
+                }
+            }
+            if let Kind::Reg {
+                input: law,
+                ip,
+                inn,
+                p,
+                n,
+                ..
+            } = k
+            {
+                let (ip, inn, p, n, i) = (at(ip), at(inn), at(p), at(n), input[d]);
+                flow(ip, inn, i, &mut a, &mut f);
+                match law {
+                    RegulatorInput::Bias(iq) => {
+                        a[i][i] = 1.0;
+                        a[i][b] = -1.0;
+                        f[i] = x[i] - x[b] - iq;
+                    }
+                    RegulatorInput::Efficiency(_) if step == 0 => {
+                        // start: no input current
+                        a[i][i] = 1.0;
+                    }
+                    RegulatorInput::Efficiency(e) => {
+                        // e · v_in · i_in = v_out · i_out
+                        let (vi, vo) = (x[ip] - x[inn], x[p] - x[n]);
+                        a[i][ip] += e * x[i];
+                        a[i][inn] -= e * x[i];
+                        a[i][i] += e * vi;
+                        a[i][p] -= x[b];
+                        a[i][n] += x[b];
+                        a[i][b] -= vo;
+                        f[i] = e * vi * x[i] - vo * x[b];
+                    }
+                }
+            }
+        }
+        for k in 0..n {
+            if node[k] != k || pinned.contains(&k) {
+                a[k] = vec![0.0; size];
+                a[k][k] = 1.0;
+                f[k] = 0.0;
+            }
+        }
+        let dx = gauss(a, f);
+        let change = dx.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+        x.iter_mut().zip(&dx).for_each(|(x, d)| *x -= d);
+        let size = x.iter().fold(1.0f64, |m, v| m.max(v.abs()));
+        if step > 1 && change < 1e-10 * size {
+            break;
+        }
+        assert!(
+            step < 59,
+            "the oracle's Newton iteration does not converge: {change:e} {:?}",
+            c.devs
+        );
+    }
+    // zero of each circuit: return terminal of the first source or regulator output in device order
+    let mut zero = BTreeMap::new();
+    for k in &c.devs {
+        if let Kind::Source { n, .. } | Kind::Reg { n, .. } = k {
+            zero.entry(comp[n.0]).or_insert(x[at(n)]);
+        }
+    }
+    let mut t = Truth {
+        u: vec![],
+        i: vec![],
+        j: vec![],
+        power: vec![],
+    };
+    for (net, s) in c.nets.iter().enumerate() {
+        let u: Vec<f64> = (0..s.x.len())
+            .map(|k| x[node[first[net] + k]] - zero[&comp[net]])
+            .collect();
+        let mut i = vec![0.0; u.len()];
+        let (mut j, mut power) = (0.0f64, 0.0);
+        for k in 0..u.len() - 1 {
+            let cur = g(s, k) * (u[k] - u[k + 1]);
+            i[k] -= cur;
+            i[k + 1] += cur;
+            j = j.max(cur.abs() / (s.w * MM * T));
+            power += cur * (u[k] - u[k + 1]);
+        }
+        t.u.push(u);
+        t.i.push(i);
+        t.j.push(j);
+        t.power.push(power);
+    }
+    t
+}
+
+/// One way a net is judged: against `basis`, as the output (`supply`) or the return of the referenced devices.
+#[derive(Clone, Debug)]
+struct Role {
+    supply: bool,
+    basis: f64,
+    /// return terminal's voltage, expected voltage above it, sign of the feeding voltage
+    refs: Vec<(f64, f64, f64)>,
+}
+
+impl Role {
+    fn drop(&self, u: &[f64]) -> f64 {
+        let mut worst = 0.0f64;
+        for &(zero, target, sign) in &self.refs {
+            for x in u {
+                let short = target - (x - zero);
+                worst = worst.max(if self.supply {
+                    sign * short
+                } else {
+                    short.abs()
+                });
+            }
+        }
+        worst
+    }
+}
+
+/// Roles of every net by the contract. A net on the output of one device and the return of another has two: it must
+/// keep both limits. A net behind series parts takes the roles of the net that feeds it, the lowest voltage of several.
+fn roles(c: &Circuit, t: &Truth) -> Vec<Vec<Role>> {
+    let mut out: Vec<Vec<Role>> = vec![Vec::new(); c.nets.len()];
+    for (net, slot) in out.iter_mut().enumerate() {
+        for supply in [true, false] {
+            let mut found: Vec<(f64, (f64, f64, f64))> = Vec::new();
+            for d in &c.devs {
+                if let Kind::Source { v, p, n, .. } | Kind::Reg { v, p, n, .. } = d {
+                    let zero = t.u[n.0][n.1[0]];
+                    if supply && p.0 == net {
+                        found.push((v.abs(), (zero, t.u[p.0][p.1[0]] - zero, v.signum())));
+                    }
+                    if !supply && n.0 == net {
+                        found.push((v.abs(), (zero, 0.0, 0.0)));
+                    }
+                }
+            }
+            let Some(basis) = found.iter().map(|f| f.0).min_by(f64::total_cmp) else {
+                continue;
+            };
+            let refs = found
+                .iter()
+                .filter(|f| f.0 < basis * (1.0 + 1e-9))
+                .map(|f| f.1)
+                .collect();
+            slot.push(Role {
+                supply,
+                basis,
+                refs,
+            });
+        }
+    }
+    let fixed: Vec<bool> = out.iter().map(|r| !r.is_empty()).collect();
+    for _ in 0..c.nets.len() {
+        let mut next: Vec<Vec<Role>> = out.clone();
+        for (net, slot) in next.iter_mut().enumerate().filter(|(k, _)| !fixed[*k]) {
+            for d in &c.devs {
+                let Kind::Series { v, p, n, .. } = d else {
+                    continue;
+                };
+                let (from, rise) = if n.0 == net {
+                    (p.0, -v)
+                } else if p.0 == net {
+                    (n.0, *v)
+                } else {
+                    continue;
+                };
+                for r in &out[from] {
+                    let r = Role {
+                        supply: r.supply,
+                        // a supply's own nominal falls by the drop; a return keeps its sources' voltage
+                        basis: if r.supply {
+                            (r.refs[0].2 * r.basis + rise).abs()
+                        } else {
+                            r.basis
+                        },
+                        refs: r.refs.iter().map(|&(z, a, s)| (z, a + rise, s)).collect(),
+                    };
+                    match slot.iter_mut().find(|q| q.supply == r.supply) {
+                        None => slot.push(r),
+                        Some(q) if r.basis < q.basis * (1.0 - 1e-9) => *q = r,
+                        Some(q) if r.basis <= q.basis * (1.0 + 1e-9) => {
+                            for x in r.refs {
+                                if !q.refs.contains(&x) {
+                                    q.refs.push(x);
+                                }
+                            }
+                        }
+                        Some(_) => {}
+                    }
+                }
+            }
+        }
+        out = next;
+    }
+    out
+}
+
+fn close(a: f64, b: f64, abs: f64) -> bool {
+    (a - b).abs() <= abs + 1e-6 * b.abs()
+}
+
+/// Differences between the solver and the oracle, as (what, detail).
+fn compare(c: &mut Circuit) -> Vec<(&'static str, String)> {
+    let problem = c.problem();
+    let truth = nodal(c);
+    let mut bad = Vec::new();
+    let r = match solve_dc(&problem) {
+        Ok(r) => r,
+        Err(e) => return vec![("solve error", e.to_string())],
+    };
+    let mut wrong_pins = (false, false);
+    for (net, s) in c.nets.iter().enumerate() {
+        for k in 0..s.x.len() {
+            let Some(p) = r.pins.iter().find(|p| p.pin == pin(net, k)) else {
+                bad.push(("pin missing", format!("n{net} pad {k}")));
+                continue;
+            };
+            if !close(p.voltage, truth.u[net][k], 1e-6) && !wrong_pins.0 {
+                wrong_pins.0 = true;
+                bad.push((
+                    "voltage",
+                    format!(
+                        "n{net} pad {k}: {} V, expected {}",
+                        p.voltage, truth.u[net][k]
+                    ),
+                ));
+            }
+            if !close(p.current, truth.i[net][k], 1e-5) && !wrong_pins.1 {
+                wrong_pins.1 = true;
+                bad.push((
+                    "current",
+                    format!(
+                        "n{net} pad {k}: {} A, expected {}",
+                        p.current, truth.i[net][k]
+                    ),
+                ));
+            }
+        }
+    }
+    if wrong_pins.0 || wrong_pins.1 {
+        // the rails follow from the potentials: do not report one cause twice
+        return bad;
+    }
+    let roles = roles(c, &truth);
+    for (net, roles) in roles.iter().enumerate() {
+        let rail = r.rails.iter().find(|x| x.net == key(net));
+        let flagged = |kind| {
+            r.violations
+                .iter()
+                .any(|v| v.kind == kind && v.at.net == key(net))
+        };
+        if (truth.j[net] / c.j_limit - 1.0).abs() > 1e-4
+            && flagged(ViolationKind::CurrentDensity) != (truth.j[net] > c.j_limit)
+        {
+            bad.push(("density verdict", format!("n{net}: |J| = {}", truth.j[net])));
+        }
+        if roles.is_empty() {
+            let named = r.assumptions.iter().any(|a| {
+                a.code == Assumption::NET_NOT_A_RAIL && a.detail.contains(&format!("n{net}:"))
+            });
+            if rail.is_some() || !named {
+                bad.push((
+                    "no rail",
+                    format!("n{net}: rail {}, named {named}", rail.is_some()),
+                ));
+            }
+            continue;
+        }
+        let Some(rail) = rail else {
+            bad.push(("rail missing", format!("n{net}")));
+            continue;
+        };
+        if !close(rail.copper_power, truth.power[net], 1e-6) {
+            bad.push((
+                "power",
+                format!(
+                    "n{net}: {} W, expected {}",
+                    rail.copper_power, truth.power[net]
+                ),
+            ));
+        }
+        let ratio = roles
+            .iter()
+            .map(|q| q.drop(&truth.u[net]) / q.basis)
+            .fold(0.0, f64::max);
+        if (ratio / c.limit - 1.0).abs() > 1e-4
+            && flagged(ViolationKind::VoltageDrop) != (ratio > c.limit)
+        {
+            let what = if ratio > c.limit {
+                "missed drop violation"
+            } else {
+                "false drop violation"
+            };
+            bad.push((
+                what,
+                format!(
+                    "n{net}: {ratio:.5} of the limit's basis, limit {}, {roles:?}",
+                    c.limit
+                ),
+            ));
+        }
+        // with two roles the contract leaves open which one the summary shows; the verdict above counts
+        if let [only] = roles.as_slice() {
+            if !close(rail.limit_basis, only.basis, 1e-9) {
+                bad.push((
+                    "basis",
+                    format!("n{net}: {} V, expected {}", rail.limit_basis, only.basis),
+                ));
+            } else if !close(rail.worst_drop, only.drop(&truth.u[net]), 1e-6) {
+                bad.push((
+                    "worst drop",
+                    format!(
+                        "n{net}: {}, expected {}",
+                        rail.worst_drop,
+                        only.drop(&truth.u[net])
+                    ),
+                ));
+            }
+        }
+    }
+    bad
+}
+
+#[test]
+fn random_circuits_agree_with_an_independent_nodal_analysis() {
+    let mut count: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut shown = Vec::new();
+    for seed in 1..=CASES {
+        let mut c = Circuit::generate(seed);
+        for (what, detail) in compare(&mut c) {
+            let n = count.entry(what).or_insert(0);
+            *n += 1;
+            if *n <= 3 {
+                shown.push(format!("seed {seed}: {what}: {detail}"));
+            }
+        }
+    }
+    assert!(
+        count.is_empty(),
+        "{count:?} in {CASES} circuits\n{}",
+        shown.join("\n")
+    );
+}
