@@ -15,6 +15,7 @@ mod paste;
 mod place;
 mod placements;
 mod project_rule_values_round_trip;
+mod range;
 mod roundtrip;
 mod rules;
 mod rules_kinds;
