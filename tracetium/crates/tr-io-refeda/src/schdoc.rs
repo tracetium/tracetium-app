@@ -620,9 +620,9 @@ pub fn write_schdoc(
         }
     }
     streams.push(("/FileHeader".into(), write_file_header(sheet)));
-    let tmp = path.with_extension("SchDoc.tmp");
-    crate::records::write_compound_like(&tmp, template, &streams)?;
-    std::fs::rename(&tmp, path)?;
+    let tmp = crate::temp::Temp::beside(path, "SchDoc")?;
+    crate::records::write_compound_like(tmp.path(), template, &streams)?;
+    tmp.replace(path)?;
     Ok(())
 }
 

@@ -361,40 +361,9 @@ fn rewrite_project(
     } else {
         new.into_bytes()
     };
-    let (tmp, mut file) = new_temp_beside(prj)?;
-    let written = std::io::Write::write_all(&mut file, &out);
-    drop(file);
-    written
-        .map_err(|e| format!("{}: {e}", tmp.display()))
-        .and_then(|()| std::fs::rename(&tmp, prj).map_err(|e| format!("{}: {e}", prj.display())))
-        .inspect_err(|_| {
-            // our own file only: it was created above
-            let _ = std::fs::remove_file(&tmp);
-        })
-}
-
-/// A new, empty file beside `prj` to write its next content into: `<name>.PrjPcb.tmp`, or `<name>.PrjPcb.<n>.tmp`
-/// when that name is taken. A file that is already there is never opened (Q-442 review); a folder of the name is an
-/// error.
-fn new_temp_beside(prj: &std::path::Path) -> Result<(std::path::PathBuf, std::fs::File), String> {
-    let mut taken = String::new();
-    for n in 1..=100 {
-        let tmp = prj.with_extension(match n {
-            1 => "PrjPcb.tmp".to_string(),
-            n => format!("PrjPcb.{n}.tmp"),
-        });
-        if tmp.is_dir() {
-            return Err(format!("{}: a folder has this name", tmp.display()));
-        }
-        match std::fs::File::create_new(&tmp) {
-            Ok(f) => return Ok((tmp, f)),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                taken = format!("{}: {e}", tmp.display());
-            }
-            Err(e) => return Err(format!("{}: {e}", tmp.display())),
-        }
-    }
-    Err(taken)
+    let tmp = crate::temp::Temp::beside(prj, "PrjPcb").map_err(|e| e.to_string())?;
+    std::fs::write(tmp.path(), &out).map_err(|e| format!("{}: {e}", tmp.path().display()))?;
+    tmp.replace(prj).map_err(|e| e.to_string())
 }
 
 /// `(key, value)` lines of section `[name]` (first section of that name, case-insensitive), in file order.
