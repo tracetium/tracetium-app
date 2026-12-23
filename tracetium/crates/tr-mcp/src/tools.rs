@@ -666,7 +666,7 @@ pub fn all() -> Vec<ToolDef> {
                 value; `unset` lists those without a value (number_sheets sets SheetNumber, SheetTotal and \
                 DocumentNumber, set_project_options the project parameters). A field that already shows its \
                 parameter (status present) or holds another text (occupied) is left alone, so calling it again \
-                changes nothing. Only for the Standard block of an A4 sheet with its border on. One undo step.",
+                changes nothing. Only for the Standard block (not ANSI) of an A4 to A0, A, Letter, Legal, Tabloid or custom sheet. One undo step.",
             input: obj(json!({"document": {"type": "string", "description": DOC}}), &["document"]),
             output: out(json!({"document": {"type": "string"}, "placed": {"type": "integer"},
                 "fields": {"type": "array", "items": {"type": "object"}},

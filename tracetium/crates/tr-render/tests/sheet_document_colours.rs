@@ -429,6 +429,139 @@ fn title_block_moves_into_the_sheet_corner_when_the_zones_are_off() {
     );
 }
 
+/// Q-306: every line of both title blocks at its measured place (RefEDA 26.10.1), the same on every sheet size: from
+/// the frame corner, x to the left. The numbers are the measured ones, not taken from the drawing code.
+#[test]
+fn title_blocks_are_drawn_as_measured() {
+    // [x0, y0, x1, y1] from the lower right corner of the frame
+    let standard = [
+        [-3500, 0, -3500, 800],
+        [-3500, 100, 0, 100],
+        [-3500, 200, 0, 200],
+        [-3500, 500, 0, 500],
+        [-3500, 800, 0, 800],
+        [-3000, 200, -3000, 500],
+        [-1500, 0, -1500, 200],
+        [-1000, 200, -1000, 500],
+    ];
+    let ansi = [
+        [-4250, 0, -4250, 1750],
+        [-4250, 250, 0, 250],
+        [-4250, 630, 0, 630],
+        [-4250, 1250, 0, 1250],
+        [-3870, 250, -3870, 630],
+        [-3250, 0, -3250, 250],
+        [-2760, 250, -2760, 630],
+        [-1750, 0, -1750, 250],
+        [-360, 250, -360, 630],
+    ];
+    // the block's lines: those of the drawing with the block that the drawing without it does not have
+    let block = |w10: i64, h10: i64, keys: &[(&str, &str)], corner: (f64, f64)| {
+        let page = |keys: &[(&str, &str)]| {
+            let mut sh = sheet(w10, h10, keys);
+            sh.border = keys.contains(&("BorderOn", "T"));
+            draw(&sh)
+        };
+        let d = page(keys);
+        let r = d.screen_sheet;
+        let k = w10 as f64 * 10.0 / r.width() as f64;
+        let without: Vec<_> = keys
+            .iter()
+            .copied()
+            .filter(|(k, _)| *k != "TitleBlockOn")
+            .collect();
+        let plain = page(&without);
+        let mut got: Vec<[i64; 4]> = d
+            .segments
+            .iter()
+            .filter(|s| !plain.segments.contains(s))
+            .map(|s| {
+                let at = |p: egui::Pos2| {
+                    let x = (p.x - r.left()) as f64 * k - corner.0;
+                    let y = (r.bottom() - p.y) as f64 * k - corner.1;
+                    // the measurement is good to 5 mil and its values are whole tens
+                    (
+                        (x / 10.0).round() as i64 * 10,
+                        (y / 10.0).round() as i64 * 10,
+                    )
+                };
+                let (mut a, mut b) = (at(s[0]), at(s[1]));
+                if b < a {
+                    std::mem::swap(&mut a, &mut b);
+                }
+                [a.0, a.1, b.0, b.1]
+            })
+            .collect();
+        got.sort_unstable();
+        got
+    };
+    let on = [("BorderOn", "T"), ("TitleBlockOn", "T")];
+    let with = |more: &[(&'static str, &'static str)]| [&on[..], more].concat();
+    const ANSI: (&str, &str) = ("DocumentBorderStyle", "1");
+    let custom = [
+        ("UseCustomSheet", "T"),
+        ("CustomXZones", "5"),
+        ("CustomYZones", "3"),
+        ("CustomMarginWidth", "25"),
+    ];
+    let sizes: [(i64, i64, &str, f64, bool, bool); 7] = [
+        (1150, 760, "0", 200.0, true, true),
+        (1550, 1110, "1", 200.0, true, true),
+        (2230, 1570, "2", 300.0, true, false),
+        (4460, 3150, "4", 400.0, true, false),
+        (1100, 850, "10", 200.0, true, true),
+        (1700, 1100, "12", 200.0, true, false),
+        (2000, 1500, "7", 300.0, false, true),
+    ];
+    for (w, h, style, m, has_standard, has_ansi) in sizes {
+        let corner = (w as f64 * 10.0 - m, m);
+        let none: &[[i64; 4]] = &[];
+        let want = if has_standard { &standard[..] } else { none };
+        assert_eq!(
+            block(w, h, &with(&[("SheetStyle", style)]), corner),
+            want,
+            "{style}"
+        );
+        let want = if has_ansi { &ansi[..] } else { none };
+        let keys = with(&[("SheetStyle", style), ANSI]);
+        assert_eq!(block(w, h, &keys, corner), want, "ANSI {style}");
+    }
+    let c = (12750.0, 250.0);
+    assert_eq!(block(1300, 900, &with(&custom), c), standard);
+    let keys = with(&[&custom[..], &[ANSI]].concat());
+    assert_eq!(block(1300, 900, &keys, c), ansi);
+    // border off: the block stays; border on without the zones: the sheet corner
+    let off = [("TitleBlockOn", "T"), ("SheetStyle", "1")];
+    assert_eq!(block(1550, 1110, &off, (15300.0, 200.0)), standard);
+    let keys = with(&[("SheetStyle", "1"), ("ReferenceZonesOn", "T")]);
+    assert_eq!(block(1550, 1110, &keys, (15500.0, 0.0)), standard);
+}
+
+/// Q-306: the size field shows the name of the sheet style, "A4" on a custom sheet; the ANSI block has its own captions
+/// and no date or file.
+#[test]
+fn title_blocks_name_the_sheet_size() {
+    let texts = |keys: &[(&str, &str)]| -> Vec<String> {
+        let mut all = keys.to_vec();
+        all.extend([
+            ("BorderOn", "T"),
+            ("ReferenceZonesOn", "T"),
+            ("TitleBlockOn", "T"),
+        ]);
+        let d = draw(&sheet(1700, 1100, &all));
+        d.texts.into_iter().map(|t| t.0).collect()
+    };
+    for (style, name) in [("0", "A4"), ("5", "A"), ("10", "Letter"), ("12", "Tabloid")] {
+        let t = texts(&[("SheetStyle", style)]);
+        assert!(t.iter().any(|s| s == name), "{name}: {t:?}");
+        assert!(t.iter().any(|s| s == "Z.SchDoc"), "{t:?}");
+    }
+    let mut t = texts(&[("UseCustomSheet", "T"), ("DocumentBorderStyle", "1")]);
+    t.sort();
+    let want = ["A4", "DWG No.", "FCSM No.", "Rev", "Scale", "Sheet", "Size"];
+    assert_eq!(t, want);
+}
+
 /// Q-428: the form of real sheets: a custom size, no `SheetStyle`, no title block and no `ReferenceZonesOn` – inner
 /// frame, ticks and labels stay where they were (custom zone counts and margin, zones shown).
 #[test]

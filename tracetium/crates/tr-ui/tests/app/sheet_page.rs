@@ -139,3 +139,24 @@ fn a_kicad_sheet_shows_its_size_and_no_page_controls() {
     h.get_by_label("The page of a .kicad_sch sheet cannot be changed here.");
     assert!(h.query_by_label("Sheet Border").is_none());
 }
+
+/// A damaged file with a custom page of size 0: the refusal names the way out, and that way works.
+#[test]
+fn a_zero_sized_custom_page_can_be_mended() {
+    let mut h = harness();
+    ed(&mut h).modify(tr_model::sch::SchId(0), "Damage", |o| {
+        for (key, value) in [("UseCustomSheet", "T"), ("CustomX", "0"), ("CustomY", "0")] {
+            o.props.set(key, value);
+        }
+    });
+    let e = ed(&mut h);
+    assert_eq!((e.sheet.width, e.sheet.height), (0, 0));
+    h.run();
+    pick(&mut h, "Custom", "A4");
+    pick(&mut h, "A4", "Custom");
+    let p = page(&mut h);
+    assert_eq!((p.style, p.page.width), (None, mil(11500.0)));
+    type_into(&mut h, "11500mil", "0");
+    let line = |l: &String| l.contains("Sheet Size A4, then Custom");
+    assert!(h.state().messages.iter().any(line));
+}

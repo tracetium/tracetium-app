@@ -1,7 +1,7 @@
-//! Page options of a SchDoc sheet record (QUEUE Q-347, Q-306): size, border, reference zones and title block. The keys are
-//! the ones measured in RefEDA 26.10.1: `SheetStyle` (absent = A4), `UseCustomSheet=T` with `CustomX` / `CustomY` in 10 mil
-//! units and no `SheetStyle`, `BorderOn`, `TitleBlockOn` and `DocumentBorderStyle=1` (ANSI); a switched-off flag has no
-//! key. `ReferenceZonesOn` is the exception: `T` hides the zones (Q-428).
+//! Page options of a SchDoc sheet record (QUEUE Q-347, Q-306): size, border, reference zones and title block. The keys
+//! are the ones measured in RefEDA 26.10.1: `SheetStyle` (absent = A4), `UseCustomSheet=T` with `CustomX` / `CustomY` in
+//! 10 mil units and no `SheetStyle`, `BorderOn`, `TitleBlockOn` and `DocumentBorderStyle=1` (ANSI); a switched-off flag
+//! has no key. `ReferenceZonesOn` is the exception: `T` hides the zones (Q-428).
 use tr_model::sch::{Props, SchObject, Sheet, STANDARD_SHEET_ZONES};
 use tr_model::units::{mil, Coord};
 
@@ -28,7 +28,11 @@ impl CustomPage {
             ..self
         };
         if p.width <= 0 || p.height <= 0 {
-            return Err("must be at least 10mil".into());
+            // a damaged file can hold both as 0, and one field cannot mend the other: name the way out
+            return Err(
+                "width and height must be at least 10mil; Sheet Size A4, then Custom, resets both"
+                    .into(),
+            );
         }
         if p.margin < 0 {
             return Err("must not be below 0".into());

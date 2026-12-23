@@ -42,7 +42,7 @@ pub fn placeholder_text(file: &str, inv: &Inventory) -> Option<String> {
     })
 }
 
-/// QUEUE Q-240 / D-112: the Messages line of a sheet whose Standard title block is on but has no measured look on its
+/// QUEUE Q-240 / D-112: the Messages line of a sheet whose title block is on but has no measured look on its
 /// sheet form (drawn as the placeholder `unsupported: standard title block`). None otherwise.
 pub fn title_block_message(doc: &str, sheet: &Sheet) -> Option<Message> {
     if tr_render::sheet::title_block(sheet) != tr_render::sheet::TitleBlock::Unmeasured {
