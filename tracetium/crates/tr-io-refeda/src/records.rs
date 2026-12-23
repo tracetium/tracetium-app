@@ -39,7 +39,20 @@ pub fn split(data: &[u8]) -> crate::Result<Vec<Record>> {
         });
         i = end;
     }
+    check_tail(data, i)?;
     Ok(out)
+}
+
+/// What follows the last record: at most three bytes, too few for a header. Zeros carry nothing; anything else is the
+/// rest of a record whose length is damaged.
+fn check_tail(data: &[u8], end: usize) -> crate::Result<()> {
+    if data[end..].iter().any(|b| *b != 0) {
+        return Err(crate::Error::Format(format!(
+            "{} byte(s) after the last record at byte {end}",
+            data.len() - end
+        )));
+    }
+    Ok(())
 }
 
 /// Split a stream into raw records: (type, full record bytes incl. the 4-byte header, payload range start).
@@ -58,6 +71,7 @@ pub fn split_raw(data: &[u8]) -> crate::Result<Vec<(u8, &[u8])>> {
         out.push(((h >> 24) as u8, &data[i..end]));
         i = end;
     }
+    check_tail(data, i)?;
     Ok(out)
 }
 
