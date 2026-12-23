@@ -34,27 +34,7 @@ fn int(p: &Props, k: &str) -> i64 {
 
 /// Standard sheet sizes (style index → width, height in 10 mil units).
 pub fn sheet_style_size(style: i64) -> (i64, i64) {
-    match style {
-        0 => (1150, 760),   // A4
-        1 => (1550, 1110),  // A3
-        2 => (2230, 1570),  // A2
-        3 => (3150, 2230),  // A1
-        4 => (4460, 3150),  // A0
-        5 => (950, 750),    // A
-        6 => (1500, 950),   // B
-        7 => (2000, 1500),  // C
-        8 => (3200, 2000),  // D
-        9 => (4200, 3200),  // E
-        10 => (1100, 850),  // Letter
-        11 => (1400, 850),  // Legal
-        12 => (1700, 1100), // Tabloid
-        13 => (990, 790),   // OrCAD A
-        14 => (1540, 990),  // OrCAD B
-        15 => (2060, 1560), // OrCAD C
-        16 => (3260, 2060), // OrCAD D
-        17 => (4280, 3280), // OrCAD E
-        _ => (1150, 760),
-    }
+    tr_model::sch::standard_sheet_size(style)
 }
 
 /// A count key of a text record (`LocationCount`, `FontIdCount`) checked against the record body (QUEUE Q-250): every
@@ -155,11 +135,7 @@ fn object(id: u32, p: Props) -> SchObject {
 
 fn sheet_from(file_name: &str, header: Props, rest: Vec<Props>) -> Sheet {
     let sp = rest.first().cloned().unwrap_or_default();
-    let (w, h) = if sp.flag("UseCustomSheet") {
-        (int(&sp, "CustomX"), int(&sp, "CustomY"))
-    } else {
-        sheet_style_size(int(&sp, "SheetStyle"))
-    };
+    let (width, height) = Sheet::record_size(&sp);
     let fonts = SchFont::table_from(&sp);
     let objects: Vec<SchObject> = rest
         .into_iter()
@@ -168,8 +144,8 @@ fn sheet_from(file_name: &str, header: Props, rest: Vec<Props>) -> Sheet {
         .collect();
     Sheet {
         file_name: file_name.to_string(),
-        width: w * UNIT,
-        height: h * UNIT,
+        width,
+        height,
         fonts,
         snap_grid: num(&sp, "SnapGridSize"),
         visible_grid: num(&sp, "VisibleGridSize"),

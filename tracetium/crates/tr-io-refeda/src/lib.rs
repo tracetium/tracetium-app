@@ -21,6 +21,7 @@ pub mod records;
 pub mod sample;
 pub mod schdoc;
 pub mod schlib;
+pub mod sheetpage;
 pub mod smartunion;
 pub mod storage;
 

@@ -971,6 +971,16 @@ sheetsnap_ok = sheetsnap_saved == [True] * 3 and usn348.get("ok") is True and us
 sheets_ok = sheets_ok and sheetsnap_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and sheetsnap_ok")
 print("Q-348 sheetsnap", sheetsnap_saved, file=sys.stderr)
+# QUEUE Q-347 / Q-306: docoptions – Properties › Page Options of Child.SchDoc, saved: a custom page with a title block
+udo347 = json.load(open(os.path.join(sys.argv[6], "ui_script_docoptions.json")))
+_do347 = open(os.path.join(sys.argv[6], "sample_docoptions", "Child.SchDoc"), "rb").read()
+_do347_recs = [r.split(b"\x00")[0] + b"|" for r in _do347.split(b"|RECORD=")[1:]]
+_do347_sheet = next((r for r in _do347_recs if r.startswith(b"31|")), b"")
+docoptions_saved = [(b"|" + kv + b"|") in _do347_sheet for kv in (b"UseCustomSheet=T", b"CustomX=1300", b"CustomY=1570", b"CustomXZones=5", b"CustomYZones=4", b"CustomMarginWidth=30", b"TitleBlockOn=T", b"BorderOn=T")] + [key not in _do347_sheet for key in (b"|SheetStyle=", b"|ReferenceZonesOn=")]
+docoptions_ok = docoptions_saved == [True] * 10 and udo347.get("ok") is True and udo347.get("steps_done") == udo347.get("steps_total")
+sheets_ok = sheets_ok and docoptions_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and docoptions_ok")
+print("Q-347 docoptions", docoptions_saved, file=sys.stderr)
 # QUEUE Q-371: selcopper – Edit › Select › Connected Copper / Ctrl+H on Demo.PcbDoc: the copper piece under each click is
 # the selection, Esc ends the command (every check is a step of the script)
 usc371 = json.load(open(os.path.join(sys.argv[6], "ui_script_selcopper.json")))

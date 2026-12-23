@@ -485,7 +485,40 @@ pub const STANDARD_SHEET_ZONES: [(&str, i64, i64, i64, i64, i64); 18] = [
     ("OrCAD E", 4280, 3280, 16, 4, 40),
 ];
 
+/// Size of a standard sheet style (`SheetStyle`) in 10 mil units; an unknown style counts as A4.
+pub fn standard_sheet_size(style: i64) -> (i64, i64) {
+    let z = usize::try_from(style)
+        .ok()
+        .and_then(|i| STANDARD_SHEET_ZONES.get(i))
+        .unwrap_or(&STANDARD_SHEET_ZONES[0]);
+    (z.1, z.2)
+}
+
 impl Sheet {
+    /// Width and height a sheet record gives: `CustomX` / `CustomY` with `UseCustomSheet`, else its `SheetStyle`.
+    pub fn record_size(p: &Props) -> (Coord, Coord) {
+        let (w, h) = if p.flag("UseCustomSheet") {
+            let get = |k: &str| p.get_i64(k).unwrap_or(0);
+            (get("CustomX"), get("CustomY"))
+        } else {
+            standard_sheet_size(p.get_i64("SheetStyle").unwrap_or(0))
+        };
+        let unit = crate::units::mil(10.0);
+        (w.saturating_mul(unit), h.saturating_mul(unit))
+    }
+
+    /// Re-read the typed page fields (`width`, `height`, `border`) from the sheet record, after a Document Options edit
+    /// and its undo / redo. Only a sheet read from a sheet file stores them (see [`Sheet::snap`]); others keep theirs.
+    pub fn refresh_page(&mut self) {
+        if self.header.get("HEADER").is_none() {
+            return;
+        }
+        if let Some(o) = self.objects.first().filter(|o| o.kind == SchKind::Sheet) {
+            (self.width, self.height) = Sheet::record_size(&o.props);
+            self.border = o.props.flag("BorderOn");
+        }
+    }
+
     /// Snap grid state of the sheet (QUEUE Q-348): whether the sheet record stores it (`stored`), snap on / off and the
     /// effective step. Only a sheet read from a sheet file (header record `HEADER` + sheet record first) stores the
     /// grid; other sheets (`.kicad_sch`, library symbols) report snap on with today's step. `step` falls back to
@@ -544,6 +577,13 @@ impl Sheet {
         if p.is_some_and(|p| p.flag("ReferenceZonesOn")) {
             return None;
         }
+        Some(self.zone_layout())
+    }
+
+    /// `(columns, rows, margin)` of the sheet as [`Sheet::reference_zones`] describes them, also while the border or
+    /// the zones are switched off.
+    pub fn zone_layout(&self) -> (u32, u32, Coord) {
+        let p = self.objects.first().map(|o| &o.props);
         let get = |k: &str, d: i64| p.and_then(|p| p.get_i64(k)).unwrap_or(d);
         let custom = p.map(|p| p.flag("UseCustomSheet")).unwrap_or(false);
         let (x, y, m) = if custom {
@@ -563,11 +603,11 @@ impl Sheet {
                 None => (((w10 as f64) / 280.0).round() as i64, 4, 20),
             }
         };
-        Some((
+        (
             x.clamp(1, 64) as u32,
             y.clamp(1, 26) as u32,
             crate::units::mil(10.0) * m.max(0) as Coord,
-        ))
+        )
     }
 
     pub fn get(&self, id: SchId) -> Option<&SchObject> {

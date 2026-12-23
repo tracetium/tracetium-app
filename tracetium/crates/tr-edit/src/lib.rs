@@ -123,6 +123,7 @@ impl SheetEditor {
                 // the sheet record carries the font table: keep the decoded table in step (Properties › Font)
                 if idx == 0 && self.sheet.objects[0].kind == SchKind::Sheet {
                     self.sheet.fonts = SchFont::table_from(&self.sheet.objects[0].props);
+                    self.sheet.refresh_page();
                 }
             }
             None => {
@@ -744,6 +745,9 @@ impl SheetEditor {
         }
         after.touch();
         self.sheet.objects[i] = after.clone();
+        if i == 0 {
+            self.sheet.refresh_page(); // Document Options edit the sheet record (Q-347)
+        }
         self.push(Txn {
             label: label.to_string(),
             changes: vec![(i, Some(before), Some(after))],

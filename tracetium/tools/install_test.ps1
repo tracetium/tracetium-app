@@ -1403,6 +1403,22 @@ foreach ($sn348R in ($sn348Text -split "\|RECORD=" | Select-Object -Skip 1)) {
 $sheetsnapOk = $sn348Sheet -and ($usn348.ok -eq $true) -and ($usn348.steps_done -eq $usn348.steps_total)
 $sheetsOk = $sheetsOk -and $sheetsnapOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $sheetsnapOk'
 Write-Host "Q-348 sheetsnap $sn348Sheet"
+# QUEUE Q-347 / Q-306: docoptions - Properties > Page Options of Child.SchDoc, saved: a custom page with a title block
+$udo347 = Read-Json (Join-Path $Out "ui_script_docoptions.json")
+$do347Text = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_docoptions") "Child.SchDoc")))
+$do347Saved = $false
+foreach ($do347R in ($do347Text -split "\|RECORD=" | Select-Object -Skip 1)) {
+    $do347Rec = (($do347R -split [char]0)[0]) + "|"
+    if ($do347Rec.StartsWith("31|")) {
+        $do347Saved = ($do347Rec -notmatch "\|(SheetStyle|ReferenceZonesOn)=")
+        foreach ($do347Key in @("UseCustomSheet=T", "CustomX=1300", "CustomY=1570", "CustomXZones=5", "CustomYZones=4", "CustomMarginWidth=30", "TitleBlockOn=T", "BorderOn=T")) {
+            $do347Saved = $do347Saved -and $do347Rec.Contains("|$do347Key|")
+        }
+    }
+}
+$docoptionsOk = $do347Saved -and ($udo347.ok -eq $true) -and ($udo347.steps_done -eq $udo347.steps_total)
+$sheetsOk = $sheetsOk -and $docoptionsOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $docoptionsOk'
+Write-Host "Q-347 docoptions $do347Saved"
 # QUEUE Q-371: selcopper - Edit > Select > Connected Copper / Ctrl+H on Demo.PcbDoc: the copper piece under each click is
 # the selection, Esc ends the command (every check is a step of the script)
 $usc371 = Read-Json (Join-Path $Out "ui_script_selcopper.json")

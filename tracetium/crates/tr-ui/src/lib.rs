@@ -30,6 +30,7 @@ pub mod dfm;
 pub mod dialog;
 pub mod differences;
 pub mod dim_edit;
+pub mod doc_options;
 pub mod drc_dialog;
 pub mod eco;
 pub mod editnet;
@@ -14075,7 +14076,7 @@ impl Viewer<'_> {
             [] => {
                 // the Selection Filter on top (UX baseline gap 16, reference Properties › Document Options)
                 selection_filter_ui(ui, self.sel_filter, false);
-                document_options_ui(ui, ed);
+                doc_options::document_options_ui(ui, &doc, ed);
                 ui.label("Nothing selected");
             }
             [id] => {
@@ -21683,64 +21684,6 @@ fn snap_shape(s: &tr_model::Shape) -> tr_model::Shape {
 /// `[0,0]` for wires, buses, net labels, power ports, ports, junctions and No-ERC markers; both ends of a bus entry;
 /// the pin ends of the shown part of a library part. `None` = the tool places no electrical object (drawing tools,
 /// text, sheet symbols, library editor tools) – the snap grid alone applies.
-/// Properties › Document Options › General of a schematic sheet (nothing selected; QUEUE Q-016, P-schematic-0036):
-/// Snap Grid, Snap to Electrical Object Hotspots and its Snap Distance (the electrical grid range). Every field is
-/// stored in the sheet record and applies at once as one undo step; lengths accept units ("50mil", "1.27mm").
-pub fn document_options_ui(ui: &mut egui::Ui, ed: &mut tr_edit::SheetEditor) {
-    if ed.sheet.objects.first().map(|o| o.kind) != Some(SchKindAlias::Sheet) {
-        return;
-    }
-    inspector_section(ui, "DOCUMENT OPTIONS · GENERAL");
-    let fmt_mil = |c: i64| format!("{}mil", fmt_num(tr_model::units::to_mil(c)));
-    let snap = if ed.sheet.snap_grid > 0 {
-        ed.sheet.snap_grid
-    } else {
-        tr_model::units::mil(100.0)
-    };
-    let (on, range) = tr_io_refeda::schdoc::hotspot_grid(&ed.sheet);
-    let sheet_id = tr_model::sch::SchId(0);
-    egui::Grid::new("sch_doc_options")
-        .num_columns(2)
-        .show(ui, |ui| {
-            ui.label("Snap Grid");
-            let len = |t: &str| {
-                propfield::length_reason(t, tr_model::units::UNITS_PER_MIL).and_then(propfield::above_zero)
-            };
-            if let Some(v) = prop_value(ui, "doc_snap_grid", &fmt_mil(snap), "Snap Grid", len) {
-                ed.modify(sheet_id, "Change Snap Grid", |o| {
-                    tr_io_refeda::schdoc::set_snap_grid(o, v)
-                });
-                tr_io_refeda::schdoc::refresh_grids(&mut ed.sheet);
-            }
-            ui.end_row();
-            let mut want = on;
-            ui.label("Electrical Grid");
-            if ui
-                .checkbox(&mut want, "Snap to Electrical Object Hotspots")
-                .on_hover_text("Electrical grid: objects being placed snap onto connection points in range (Shift+E)")
-                .changed()
-            {
-                ed.modify(sheet_id, "Toggle Electrical Grid", |o| {
-                    tr_io_refeda::schdoc::set_hotspot_grid(o, want, range)
-                });
-            }
-            ui.end_row();
-            ui.label("Snap Distance");
-            let shown = if range > 0 {
-                range
-            } else {
-                tr_io_refeda::schdoc::DEFAULT_HOTSPOT_GRID
-            };
-            let shown = fmt_mil(shown);
-            if let Some(v) = prop_value(ui, "doc_hotspot_grid", &shown, "Snap Distance", len) {
-                ed.modify(sheet_id, "Change Snap Distance", |o| {
-                    tr_io_refeda::schdoc::set_hotspot_grid(o, on, v)
-                });
-            }
-            ui.end_row();
-        });
-}
-
 pub fn electrical_moving_spots(t: &Tool) -> Option<Vec<tr_model::units::Point>> {
     let o = tr_model::units::Point::new(0, 0);
     match t {
