@@ -20,7 +20,6 @@ tr-conn = { path = "../tr-conn" }
 tr-export = { path = "../tr-export" }
 tr-libgen = { path = "../tr-libgen" }
 tr-check = { path = "../tr-check" }
-tr-pdn = { path = "../tr-pdn" }
 tr-pdn-extract = { path = "../tr-pdn-extract" }
 tr-pdn-tree = { path = "../tr-pdn-tree" }
 # LRT lane router (path dependency, like tr-out / tr-geom)
