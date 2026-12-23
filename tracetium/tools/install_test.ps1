@@ -1269,11 +1269,12 @@ $noercvalOk = ($nvHits -eq "1 1") -and ($nvRecs.Count -eq 3) -and ($nvSuppress -
 $sheetsOk = $sheetsOk -and $noercvalOk; Note-Sheets 'install_test.ps1 Q-402 noercvalOk'
 Write-Host "Q-402 noercval patch=$nvHits recs=$($nvRecs.Count) suppress=$nvSuppress messages=$($unv.extra.messages) pin=$nvPin $($unv.steps_done)/$($unv.steps_total)"
 # QUEUE Q-400 step 1: offsheet - an Off Sheet Connector and a net label of one name stay two nets (both patches of
-# Child.SchDoc hit once; the findings are steps of the script); the saved connector is renamed and still a connector
+# Child.SchDoc hit once; the findings are steps of the script); the saved connector is renamed and still a connector;
+# step 2: picked on its own symbol, Style changed from Right to Left (stored without the key)
 $uos = Read-Json (Join-Path $Out "ui_script_offsheet.json")
 $osText = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_offsheet") "Child.SchDoc")))
 $osRecs = @([regex]::Matches($osText, "\|RECORD=17\|[^\x00]*") | ForEach-Object { $_.Value })
-$osGood = @($osRecs | Where-Object { $_.Contains("|Text=OS1") -and $_.Contains("|IsCrossSheetConnector=T") }).Count
+$osGood = @($osRecs | Where-Object { $_.Contains("|Text=OS1") -and $_.Contains("|IsCrossSheetConnector=T") -and -not $_.Contains("|Style=") }).Count
 $osHitsF = Join-Path $Out "patch_offsheet.txt"
 $osHits = ""
 if (Test-Path $osHitsF) { $osHits = (Get-Content $osHitsF -Raw).Trim() }

@@ -183,7 +183,7 @@ fn matched(q: &Query, text: &str) -> Option<String> {
 /// The texts of one object as (kind, text, hidden).
 fn texts(sheet: &Sheet, o: &SchObject) -> Vec<(String, String, bool)> {
     use tr_render::harness::{CONNECTOR_TYPE, ENTRY};
-    let kind = crate::kind_name(o.kind);
+    let kind = crate::sheet_props::object_kind_name(o);
     let one = |what: String, text: &str, hidden: bool| vec![(what, text.to_string(), hidden)];
     match o.kind {
         SchKind::Label | SchKind::SheetName | SchKind::SheetFileName => {
