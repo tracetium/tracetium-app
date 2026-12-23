@@ -131,7 +131,8 @@ fn net_of(b: &Board, id: ObjectId) -> Option<tr_model::NetId> {
     }
 }
 
-/// The copper of a net a probe selects: pads, tracks, arcs and vias – not the pours, and not what a pour is made of.
+/// The copper of a net a probe selects: pads, tracks, arcs and vias – not what a pour is made of. The areas (polygons,
+/// fills, regions) of a net stand for it only when it has nothing else.
 fn copper_of(b: &Board, net: tr_model::NetId) -> Vec<ObjectId> {
     let n = Some(net);
     let pads = b.pads().iter().filter(|x| x.net == n);
@@ -149,6 +150,22 @@ fn copper_of(b: &Board, net: tr_model::NetId) -> Vec<ObjectId> {
             .map(|x| ObjectId::from(x.id)),
     );
     out.extend(vias.map(|x| ObjectId::from(x.id)));
+    if out.is_empty() {
+        let polygons = b.polygons().iter().filter(|x| x.net == n);
+        let fills = b.fills().iter().filter(|x| x.net == n);
+        let regions = b.regions().iter().filter(|x| x.net == n);
+        out.extend(polygons.map(|x| ObjectId::from(x.id)));
+        out.extend(
+            fills
+                .filter(|x| !x.flags.polygon_fill)
+                .map(|x| ObjectId::from(x.id)),
+        );
+        out.extend(
+            regions
+                .filter(|x| !x.flags.polygon_fill)
+                .map(|x| ObjectId::from(x.id)),
+        );
+    }
     out
 }
 
@@ -479,14 +496,32 @@ impl TracetiumApp {
             ));
         }
         let map = p.cross_map(&board)?;
+        // a damaged sheet: what is missing is said once, and an answer "no counterpart" names the reason
+        for w in map.warnings() {
+            let line = format!("{NAME}: {w}");
+            if !self.messages.contains(&line) {
+                self.messages.push(line);
+            }
+        }
+        let doubt = |why: String| {
+            if map.warnings().is_empty() {
+                why
+            } else {
+                format!(
+                    "{why} (a sheet is damaged and not everything on it connects, see Messages)"
+                )
+            }
+        };
         let b = match p.boards.get(&board) {
             Some(Ok(lb)) => lb.board(),
             _ => return Err(format!("{board} is not loaded")),
         };
         let found = match from {
-            Picked::Board(id) => from_board(&map, b, id)?,
+            Picked::Board(id) => from_board(&map, b, id).map_err(doubt)?,
             Picked::Sheet(id) => match p.sheets.get(doc) {
-                Some(Ok(ed)) => from_sheet(&map, doc, &ed.sheet, b, file_name(&board), id)?,
+                Some(Ok(ed)) => {
+                    from_sheet(&map, doc, &ed.sheet, b, file_name(&board), id).map_err(doubt)?
+                }
                 _ => return Err(format!("{doc} is not loaded")),
             },
         };

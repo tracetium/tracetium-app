@@ -283,6 +283,59 @@ fn a_wire_shows_the_copper_of_its_net_without_the_pours() {
 }
 
 #[test]
+fn a_wire_of_a_net_with_nothing_but_a_polygon_shows_the_polygon() {
+    let mut h = harness(&[CHILD, BOARD]);
+    split(&mut h, &[BOARD]);
+    focus_tab(&mut h, CHILD);
+    let b = board(&h);
+    let gnd = b.nets().iter().find(|n| n.name == "GND").unwrap().id;
+    let polygons: Vec<ObjectId> = (b.polygons().iter().filter(|p| p.net == Some(gnd)))
+        .map(|p| p.id.into())
+        .collect();
+    assert!(!polygons.is_empty());
+    let mut gone: Vec<ObjectId> = Vec::new();
+    gone.extend(
+        b.pads()
+            .iter()
+            .filter(|p| p.net == Some(gnd))
+            .map(|p| ObjectId::from(p.id)),
+    );
+    gone.extend(
+        b.vias()
+            .iter()
+            .filter(|p| p.net == Some(gnd))
+            .map(|p| ObjectId::from(p.id)),
+    );
+    gone.extend(
+        b.tracks()
+            .iter()
+            .filter(|p| p.net == Some(gnd))
+            .map(|p| ObjectId::from(p.id)),
+    );
+    gone.extend(
+        b.arcs()
+            .iter()
+            .filter(|p| p.net == Some(gnd))
+            .map(|p| ObjectId::from(p.id)),
+    );
+    let p = h.state_mut().project.as_mut().unwrap();
+    p.board_editor(BOARD).unwrap().edit_with("test", |b| {
+        for id in gone {
+            b.remove(id);
+        }
+    });
+    h.run();
+    start(&mut h);
+    probe(&mut h, CHILD, mil(3000.0, 3700.0));
+    let line = said(&h);
+    assert!(
+        line.starts_with("Cross Probe: Net GND – shown in"),
+        "{line}"
+    );
+    assert_eq!(board_sel(&h), polygons);
+}
+
+#[test]
 fn a_net_of_several_sheets_shows_the_first_and_names_the_rest() {
     let mut h = harness(&[BOARD]);
     start(&mut h);
@@ -414,4 +467,39 @@ fn the_menu_entry_is_off_where_nothing_can_be_probed() {
         said(&h),
         "Cross Probe: Open a schematic or a board of the project first"
     );
+}
+
+#[test]
+fn a_damaged_sheet_is_said_once_and_named_as_the_reason() {
+    let mut h = harness(&[CHILD, BOARD]);
+    let part = part(&h);
+    let c = comp(&h);
+    let p = h.state_mut().project.as_mut().unwrap();
+    p.board_editor(BOARD).unwrap().edit_with("ECO", |b| {
+        b.remove(ObjectId::from(c));
+    });
+    let ed = p.editor(CHILD).unwrap();
+    let pins: Vec<SchId> = (ed.sheet.children(part))
+        .filter(|o| o.kind == tr_model::sch::SchKind::Pin)
+        .map(|o| o.id)
+        .collect();
+    for pin in pins {
+        ed.modify(pin, "damage", |o| {
+            o.location = Point::new(i64::MAX, i64::MAX)
+        });
+    }
+    let damaged = |h: &H| {
+        let said = |m: &&String| m.contains("the file is damaged");
+        h.state().messages.iter().filter(said).count()
+    };
+    assert!(!h.state_mut().cross_probe(CHILD, Picked::Sheet(part), false));
+    assert_eq!(
+        said(&h),
+        "Cross Probe: Part R1 has no counterpart on Demo.PcbDoc \
+(a sheet is damaged and not everything on it connects, see Messages)"
+    );
+    let n = damaged(&h);
+    assert!(n > 0);
+    h.state_mut().cross_probe(CHILD, Picked::Sheet(part), false);
+    assert_eq!(damaged(&h), n);
 }
