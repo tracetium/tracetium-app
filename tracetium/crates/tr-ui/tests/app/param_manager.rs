@@ -11,7 +11,8 @@ type H = Harness<'static, TracetiumApp>;
 const TOP: &str = "Top.SchDoc";
 const CHILD: &str = "Child.SchDoc";
 
-/// Child.SchDoc: R1 (Comment, Tolerance 1%, a locked Maker), R2 (Comment, no Tolerance), R10 (no Comment, TOLERANCE 5%).
+/// Child.SchDoc: R1 (Comment, Tolerance 1%, a locked Maker), R2 (Comment, no Tolerance), R10 (no Comment, but a
+/// TOLERANCE 5%).
 const CHILD_RECORDS: [&str; 13] = [
     "|RECORD=1|Location.X=300|Location.Y=300|CurrentPartId=1|PartCount=2|LibReference=RES|UniqueID=CHILDR01",
     "|RECORD=34|OwnerIndex=1|Location.X=320|Location.Y=305|Text=R1|Name=Designator|Color=8388608",
