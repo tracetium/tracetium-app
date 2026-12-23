@@ -705,3 +705,33 @@ fn multi_channel_format_through_the_tools() {
         "{r}"
     );
 }
+
+/// QUEUE Q-390: the Net Identifier Scope through the tools – read, set, an unknown stored number kept and named.
+#[test]
+fn net_identifier_scope_through_the_tools() {
+    let mut c = Client::open("scope");
+    let o = c.ok("get_project_options", json!({}));
+    assert_eq!(o["net_identifier_scope"], "automatic", "{o}");
+    for (word, stored) in [
+        ("flat", "1"),
+        ("hierarchical", "2"),
+        ("global", "3"),
+        ("automatic", "0"),
+    ] {
+        let r = c.ok("set_project_options", json!({"net_identifier_scope": word}));
+        assert_eq!(r["net_identifier_scope"], word, "{r}");
+        assert_eq!(r["changed"].as_array().unwrap().len(), 1, "{r}");
+        let f = c.file();
+        assert_eq!(f.matches("HierarchyMode=").count(), 1, "{f}");
+        assert!(f.contains(&format!("HierarchyMode={stored}\r\n")), "{f}");
+    }
+    let f = c.file().replace("HierarchyMode=0", "HierarchyMode=4");
+    std::fs::write(&c.prj, &f).unwrap();
+    let r = c.ok(
+        "set_project_options",
+        json!({"set_parameters": [{"name": "Revision", "value": "C"}]}),
+    );
+    assert_eq!(r["net_identifier_scope"], Value::Null, "{r}");
+    assert_eq!(r["stored_hierarchy_mode"], "4", "{r}");
+    assert!(c.file().contains("HierarchyMode=4\r\n"));
+}

@@ -134,18 +134,26 @@ fn labels_power_ports_and_scope() {
             sheet: &c,
         },
     ];
-    let flat = compile(&ins, &opts(Scope::Flat));
+    let global = compile(&ins, &opts(Scope::Global));
     assert_eq!(
-        flat.net_of("R1", "1"),
-        flat.net_of("R2", "1"),
-        "flat: labels are global"
+        global.net_of("R1", "1"),
+        global.net_of("R2", "1"),
+        "global: labels are global"
     );
-    assert_eq!(flat.net_of("R1", "2").unwrap().name, "VCC");
+    assert_eq!(global.net_of("R1", "2").unwrap().name, "VCC");
     assert_eq!(
-        flat.net_of("R1", "2"),
-        flat.net_of("R2", "2"),
+        global.net_of("R1", "2"),
+        global.net_of("R2", "2"),
         "power ports are global"
     );
+    // Q-390: "only ports global"
+    let flat = compile(&ins, &opts(Scope::Flat));
+    assert_ne!(
+        flat.net_of("R1", "1"),
+        flat.net_of("R2", "1"),
+        "flat: labels stay on their sheet"
+    );
+    assert_eq!(flat.net_of("R1", "2"), flat.net_of("R2", "2"));
     let hier = compile(&ins, &opts(Scope::Hierarchical));
     assert_ne!(
         hier.net_of("R1", "1"),
@@ -153,6 +161,170 @@ fn labels_power_ports_and_scope() {
         "hierarchical: labels stay on their sheet"
     );
     assert_eq!(hier.net_of("R1", "2"), hier.net_of("R2", "2"));
+}
+
+/// Q-390: what each scope joins, with the expected pins written out by hand. Two sheets, each with a part whose pin 1
+/// is on the net label LBL and pin 2 on the port PRT, and a second part on the power port VCC.
+#[test]
+fn each_scope_joins_what_its_description_says() {
+    let mk = |a: &str, p: &str, doc: &str| {
+        let mut b = B::new();
+        b.part(a, 0.0, 0.0);
+        b.named(SchKind::NetLabel, 0.0, 0.0, "LBL");
+        b.named(SchKind::Port, 300.0, 0.0, "PRT");
+        b.part(p, 0.0, 3000.0);
+        b.named(SchKind::PowerPort, 0.0, 3000.0, "VCC");
+        b.sheet(doc)
+    };
+    let (a, c) = (mk("R1", "R3", "a.SchDoc"), mk("R2", "R4", "c.SchDoc"));
+    let ins = [
+        SheetIn {
+            doc: "a.SchDoc",
+            sheet: &a,
+        },
+        SheetIn {
+            doc: "c.SchDoc",
+            sheet: &c,
+        },
+    ];
+    // (scope, labels join, ports join); power ports join in every scope
+    for (scope, labels, ports) in [
+        (Scope::Global, true, true),
+        (Scope::Flat, false, true),
+        (Scope::Hierarchical, false, false),
+        // ports and no sheet entry: Flat
+        (Scope::Automatic, false, true),
+    ] {
+        let nl = compile(&ins, &opts(scope));
+        for (pin, joined) in [("1", labels), ("2", ports)] {
+            let pins: Vec<String> = nl
+                .net_of("R1", pin)
+                .unwrap()
+                .pins
+                .iter()
+                .map(|p| format!("{}-{}", p.designator, p.pin))
+                .collect();
+            let want: Vec<String> = ["R1", "R2"]
+                .iter()
+                .take(if joined { 2 } else { 1 })
+                .map(|d| format!("{d}-{pin}"))
+                .collect();
+            assert_eq!(pins, want, "{scope:?} pin {pin}");
+        }
+        assert_eq!(nl.net_of("R3", "1"), nl.net_of("R4", "1"), "{scope:?}");
+        assert_eq!(nl.net_of("R3", "1").unwrap().pins.len(), 2, "{scope:?}");
+    }
+}
+
+/// Q-390: Automatic is Hierarchical with sheet entries, Flat with ports only, Global with neither.
+#[test]
+fn automatic_scope_follows_the_sheets() {
+    let sheet = |port: bool, entry: bool| {
+        let mut b = B::new();
+        b.part("R1", 0.0, 0.0);
+        if port {
+            b.named(SchKind::Port, 0.0, 0.0, "P");
+        }
+        if entry {
+            b.add(B::obj(SchKind::SheetEntry, 0.0, 0.0));
+        }
+        b.sheet("s.SchDoc")
+    };
+    for (port, entry, want) in [
+        (false, false, Scope::Global),
+        (true, false, Scope::Flat),
+        (false, true, Scope::Hierarchical),
+        (true, true, Scope::Hierarchical),
+    ] {
+        let s = sheet(port, entry);
+        let ins = [SheetIn {
+            doc: "s.SchDoc",
+            sheet: &s,
+        }];
+        assert_eq!(Scope::Automatic.in_use(&ins), want, "{port} {entry}");
+        for chosen in [Scope::Flat, Scope::Hierarchical, Scope::Global] {
+            assert_eq!(chosen.in_use(&ins), chosen);
+        }
+    }
+}
+
+/// Q-390: in flat scope a port `D[0..1]` on two sheets carries D0 and D1 between them, D2 stays on its sheet; without
+/// the bus port the labels stay apart.
+#[test]
+fn a_bus_port_joins_its_elements_in_flat_scope() {
+    for (port, joined) in [("D[0..1]", true), ("DATA", false)] {
+        let mk = |n: usize, doc: &str| {
+            let mut b = B::new();
+            for (i, l) in ["D0", "D1", "D2"].iter().enumerate() {
+                let y = 1000.0 * i as f64;
+                b.part(&format!("R{}", n + i), 0.0, y);
+                b.named(SchKind::NetLabel, 0.0, y, l);
+            }
+            b.named(SchKind::Port, 5000.0, 5000.0, port);
+            b.sheet(doc)
+        };
+        let (a, c) = (mk(1, "a.SchDoc"), mk(4, "c.SchDoc"));
+        let ins = [
+            SheetIn {
+                doc: "a.SchDoc",
+                sheet: &a,
+            },
+            SheetIn {
+                doc: "c.SchDoc",
+                sheet: &c,
+            },
+        ];
+        let nl = compile(&ins, &opts(Scope::Flat));
+        let count = |d: &str| nl.net_of(d, "1").unwrap().pins.len();
+        let n = if joined { 2 } else { 1 };
+        assert_eq!((count("R1"), count("R2"), count("R3")), (n, n, 1), "{port}");
+    }
+}
+
+/// Q-390: `HierarchyMode` is read from `[Design]` only; a number without a known meaning compiles as Automatic.
+#[test]
+fn the_stored_scope_is_read_from_the_design_section() {
+    for (text, stored, scope) in [
+        ("[Design]\r\nVersion=1.0\r\n", None, Scope::Automatic),
+        (
+            "[Design]\r\nHierarchyMode=0\r\n",
+            Some("0"),
+            Scope::Automatic,
+        ),
+        ("[Design]\nHierarchyMode=1\n", Some("1"), Scope::Flat),
+        (
+            "\u{feff}[Design]\r\nhierarchymode = 2\r\n",
+            Some("2"),
+            Scope::Hierarchical,
+        ),
+        ("[Design]\r\nHierarchyMode=3\r\n", Some("3"), Scope::Global),
+        (
+            "[Design]\r\nHierarchyMode=4\r\n",
+            Some("4"),
+            Scope::Automatic,
+        ),
+        (
+            "[Design]\r\nHierarchyMode=-1\r\n",
+            Some("-1"),
+            Scope::Automatic,
+        ),
+        (
+            "[Design]\r\nHierarchyMode=99999999999999999999999\r\n",
+            Some("99999999999999999999999"),
+            Scope::Automatic,
+        ),
+        (
+            "[Other]\r\nHierarchyMode=3\r\n[Design]\r\nVersion=1.0\r\n",
+            None,
+            Scope::Automatic,
+        ),
+    ] {
+        assert_eq!(tr_conn::stored_hierarchy_mode(text), stored, "{text:?}");
+        assert_eq!(Options::from_prjpcb(text).scope, scope, "{text:?}");
+    }
+    for s in Scope::ALL {
+        assert_eq!(Scope::of_stored(s.stored()), Some(s));
+    }
 }
 
 /// R2 bus: a sheet entry / port named `D[0..1]` carries D0 and D1 between parent and child – in hierarchical scope

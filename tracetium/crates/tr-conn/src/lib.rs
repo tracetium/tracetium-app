@@ -14,9 +14,9 @@
 //!
 //! Off Sheet Connectors join only connectors and ports of their name ([`off_sheet`]).
 //!
-//! Naming: power ports are global; net labels are global in Flat / Global scope and sheet-local in Hierarchical
+//! Naming: power ports are global; net labels are global in Global scope only and sheet-local in Flat and Hierarchical
 //! scope; ports are global in Flat / Global scope and connect to the matching sheet entry of the parent sheet symbol in
-//! Hierarchical scope. Auto names `Net<designator>_<pin>` are taken from the first pin in designator order.
+//! Hierarchical scope; Automatic picks one of the three ([`Scope::in_use`]). Auto names `Net<designator>_<pin>` are taken from the first pin in designator order.
 //! Multi-channel: a sheet placed by several sheet symbols is compiled once per symbol; its designators follow the
 //! project's channel designator format (`$Component`, `$RoomName` = symbol name, `$ChannelAlpha`, `$ChannelIndex`).
 //! Duplicate designators: of several different parts with one designator only the first in compile order is in the
@@ -28,11 +28,12 @@
 //!
 //! Licence: MIT OR Apache-2.0.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use tr_model::sch::{SchId, SchKind, SchObject, Sheet};
 use tr_model::units::{Coord, Point};
 
 /// Net identifier scope (project option; PrjPcb `HierarchyMode`: 0 automatic, 1 flat, 2 hierarchical, 3 global).
+/// The reference tool also has a strict hierarchical scope (power ports local); its stored number is not known.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scope {
     Automatic,
@@ -42,14 +43,54 @@ pub enum Scope {
 }
 
 impl Scope {
-    pub fn from_hierarchy_mode(v: i64) -> Scope {
-        match v {
-            1 => Scope::Flat,
-            2 => Scope::Hierarchical,
-            3 => Scope::Global,
-            _ => Scope::Automatic,
+    /// The four scopes in the order of their stored numbers.
+    pub const ALL: [Scope; 4] = [
+        Scope::Automatic,
+        Scope::Flat,
+        Scope::Hierarchical,
+        Scope::Global,
+    ];
+
+    /// The scope a stored `HierarchyMode` names; `None` for a value this version does not know (compiled as
+    /// Automatic).
+    pub fn of_stored(v: &str) -> Option<Scope> {
+        let n: usize = v.trim().parse().ok()?;
+        Scope::ALL.get(n).copied()
+    }
+
+    /// The number stored as `HierarchyMode`.
+    pub fn stored(self) -> &'static str {
+        match self {
+            Scope::Automatic => "0",
+            Scope::Flat => "1",
+            Scope::Hierarchical => "2",
+            Scope::Global => "3",
         }
     }
+
+    /// The scope the sheets are compiled with. Automatic, as the reference tool documents it: Hierarchical when
+    /// there are sheet entries, else Flat when there are ports, else Global.
+    pub fn in_use(self, sheets: &[SheetIn<'_>]) -> Scope {
+        let any = |kind: SchKind| {
+            sheets
+                .iter()
+                .any(|s| s.sheet.of_kind(kind).next().is_some())
+        };
+        match self {
+            Scope::Automatic if any(SchKind::SheetEntry) => Scope::Hierarchical,
+            Scope::Automatic if any(SchKind::Port) => Scope::Flat,
+            Scope::Automatic => Scope::Global,
+            s => s,
+        }
+    }
+}
+
+/// `HierarchyMode` of the project's `[Design]` section as stored; `None` = the key is not there (Automatic).
+pub fn stored_hierarchy_mode(prjpcb: &str) -> Option<&str> {
+    options::section(prjpcb, "Design")
+        .into_iter()
+        .find(|(k, _)| k.trim().eq_ignore_ascii_case("HierarchyMode"))
+        .map(|(_, v)| v.trim())
 }
 
 /// One component pin in a net.
@@ -392,11 +433,9 @@ impl Options {
                 .find_map(|l| l.trim().strip_prefix(k).map(|v| v.trim().to_string()))
         };
         Options {
-            scope: Scope::from_hierarchy_mode(
-                get("HierarchyMode=")
-                    .and_then(|v| v.parse().ok())
-                    .unwrap_or(0),
-            ),
+            scope: stored_hierarchy_mode(text)
+                .and_then(Scope::of_stored)
+                .unwrap_or(Scope::Automatic),
             channel_format: get("ChannelDesignatorFormatString=")
                 .unwrap_or_else(|| "$Component_$RoomName".into()),
             end_points_only: false,
@@ -548,14 +587,7 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
     let mut no_erc_nodes: Vec<usize> = Vec::new();
     let mut join: HashMap<String, Vec<usize>> = HashMap::new();
     let mut idents: Vec<(usize, &'static str, String)> = Vec::new();
-    let has_entries = sheets
-        .iter()
-        .any(|s| s.sheet.of_kind(SchKind::SheetEntry).next().is_some());
-    let scope = match opts.scope {
-        Scope::Automatic if has_entries => Scope::Hierarchical,
-        Scope::Automatic => Scope::Flat,
-        s => s,
-    };
+    let scope = opts.scope.in_use(sheets);
     let by_file: HashMap<String, usize> = sheets
         .iter()
         .enumerate()
@@ -739,6 +771,8 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
     let mut entry_links: Vec<(usize, String, usize)> = Vec::new(); // (child instance, entry name, node)
                                                                    // bus sheet entries: (parent instance, child instance, entry name) – their elements join same-named net labels
     let mut bus_links: Vec<(usize, usize, String)> = Vec::new();
+    // flat scope: the sheets with a port of a bus name
+    let mut flat_buses: BTreeMap<String, BTreeSet<usize>> = BTreeMap::new();
     // net label nodes per (instance, label text as drawn)
     let mut labels_at: HashMap<(usize, String), Vec<usize>> = HashMap::new();
 
@@ -1008,7 +1042,7 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
             names.push((n, prio, text.to_string()));
             join.entry(format!("here:{ii}:{text}")).or_default().push(n);
         }
-        // local names (net labels in hierarchical scope, ports) of a channel copy carry the room name
+        // local names (net labels, ports in hierarchical scope) of a channel copy carry the room name
         let local = |text: &str| match &chan {
             Some((room, _)) if scope == Scope::Hierarchical && !text.is_empty() => {
                 format!("{text}_{room}")
@@ -1049,7 +1083,7 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
             knames.push((n, (2, kdepth), format!("{kpath}{}", kicad_escape(&o.text))));
             idents.push((n, "Net Label", o.text.clone()));
             labels_at.entry((ii, o.text.clone())).or_default().push(n);
-            if scope != Scope::Hierarchical {
+            if scope == Scope::Global {
                 join.entry(format!("lbl:{}", o.text)).or_default().push(n);
             }
         }
@@ -1068,6 +1102,9 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
             match scope {
                 Scope::Hierarchical => inst_ports[ii].entry(o.name.clone()).or_default().push(n),
                 _ => join.entry(format!("port:{}", o.name)).or_default().push(n),
+            }
+            if scope == Scope::Flat && bus_elements(&o.name).is_some() {
+                flat_buses.entry(o.name.clone()).or_default().insert(ii);
             }
         }
         for sym in sh.of_kind(SchKind::SheetSymbol) {
@@ -1308,13 +1345,21 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
     }
     off_sheet_links.join(&mut d);
     // R2 bus: a sheet entry / port named like `D[0..7]` carries the signals D0 … D7 between the parent and the child
-    // sheet – each element joins the net labels of that name on both sides (hierarchical scope; in flat / global
-    // scope same-named labels connect anyway)
-    for (pi, ci, name) in bus_links.iter().filter(|_| !opts.positional_buses) {
+    // sheet (hierarchical scope), or between all sheets with a port of that name (flat scope) – each element joins the
+    // net labels of that name on them (in global scope same-named labels connect anyway)
+    let buses = bus_links
+        .iter()
+        .map(|(pi, ci, name)| (vec![*pi, *ci], name))
+        .chain(
+            flat_buses
+                .iter()
+                .map(|(name, on)| (on.iter().copied().collect(), name)),
+        );
+    for (on, name) in buses.filter(|_| !opts.positional_buses) {
         for elem in bus_elements(name).unwrap_or_default() {
             let mut nodes: Vec<usize> = Vec::new();
-            for inst in [*pi, *ci] {
-                if let Some(v) = labels_at.get(&(inst, elem.clone())) {
+            for inst in &on {
+                if let Some(v) = labels_at.get(&(*inst, elem.clone())) {
                     nodes.extend(v.iter().copied());
                 }
             }
