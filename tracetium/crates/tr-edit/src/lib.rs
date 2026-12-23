@@ -14,11 +14,13 @@
 pub mod annotate;
 pub mod assembly;
 pub mod board;
+mod contacts;
 pub mod junctions;
 pub mod was;
 pub mod wiring;
 pub use assembly::{AssemblyCommand, AssemblyEditor, AssemblyTxn};
 pub use board::{next_free_designator, BoardClip, BoardEditor, ClipComponent, PasteOptions};
+pub use contacts::ContactChange;
 
 use std::collections::{BTreeMap, BTreeSet};
 use tr_model::sch::{SchFont, SchId, SchKind, SchObject, Sheet};

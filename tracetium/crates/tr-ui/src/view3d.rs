@@ -371,9 +371,10 @@ impl Camera {
     /// Orbit by a mouse drag (pixels): the surface under the cursor follows the drag (QUEUE Q-057). Dragging up
     /// tilts the board's front (−Y) edge towards the viewer, dragging down its back edge; a horizontal drag turns the
     /// board about its Z axis so that the side facing the viewer moves with the pointer – the front edge when the
-    /// view shows it (sin pitch ≥ 0, also from below), the back edge otherwise.
+    /// view shows it (pitch ≥ 0, also from below), the back edge otherwise.
     pub fn orbit(&mut self, d: egui::Vec2) {
-        let turn = if self.pitch.sin() >= 0.0 { -1.0 } else { 1.0 };
+        // the pitch itself, not its sine: the sine of π rounded to f32 is negative
+        let turn = if self.pitch >= 0.0 { -1.0 } else { 1.0 };
         self.yaw += turn * d.x * 0.01;
         self.pitch = (self.pitch - d.y * 0.01).clamp(-std::f32::consts::PI, std::f32::consts::PI);
     }
@@ -550,6 +551,8 @@ fn part_order(
 pub struct View3d {
     pub on: bool,
     pub camera: Option<Camera>,
+    /// A preset view chosen in a menu, shown as soon as the scene is there.
+    pub preset: Option<crate::view3d_presets::Preset>,
     pub scene: Option<std::sync::Arc<Scene3d>>,
     /// Model revision the scene was built from.
     pub rev: Option<u64>,
