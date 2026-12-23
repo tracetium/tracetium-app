@@ -1,0 +1,301 @@
+//! PcbDoc writer: changed solder-mask and paste-mask settings of the pads and vias of the file (Q-284), patched into
+//! their own records. A record whose masks did not change is not touched, whatever mode or dormant value it holds.
+//! A child module of `pcbwrite` (G23 split); it uses the writer's record helpers.
+//!
+//! Offsets as the reader takes them (`pcbdoc`): pad geometry block – paste i32 @86 / mode @101, solder i32 @90 / mode
+//! @102; via body – solder i32 @54 / mode @66; head flag bits 0x20 / 0x40 tent the top / bottom side, but only while
+//! the solder-mask mode is manual. A through-hole pad and a via hold a second solder value for the bottom side (pad i32
+//! @121, via i32 @242); it counts only while the flag byte before it is 1, else the first value is both sides'. The
+//! model has one value per object, so a changed mask is written as one value for both sides.
+//!
+//! Measured in the reference tool 26.10.1 (Q-284, 2026-12-23): manual, tented, separate sides and back to the rules.
+//! Files written here open there with the masks they were given; "no opening" shows as a manual value and has none.
+//! Known limit: a paste value of a through-hole pad whose geometry block has only 103 bytes is switched off there.
+
+use super::*;
+use crate::pcbdoc::{PAD_NO_OPENING, VIA_TENTED_BOTTOM, VIA_TENTED_TOP};
+use tr_model::{Expansion, Side};
+
+/// Mode byte of a manual value.
+const MODE_MANUAL: u8 = 2;
+/// Mode byte of a mask that follows the rules; the value next to it is the rule's (measured after a manual mask was
+/// given back to the rules, pads and vias).
+const MODE_FROM_RULES: u8 = 1;
+/// (value, mode byte) offsets in the geometry block of a pad, and the length that holds them.
+const PAD_PASTE: (usize, usize) = (86, 101);
+const PAD_SOLDER: (usize, usize) = (90, 102);
+const PAD_MASK_END: usize = 103;
+/// Flag byte "the bottom side has its own solder value" of a through-hole pad and of a via; the value follows it.
+/// Shorter records have neither.
+const PAD_BOTTOM: usize = 120;
+const VIA_BOTTOM: usize = 241;
+/// (value, mode byte) offsets in the body of a via.
+const VIA_SOLDER: (usize, usize) = (54, 66);
+
+/// The changed mask settings of one record; `None` = that setting did not change.
+#[derive(Debug, Clone, Default)]
+pub(super) struct MaskPatch {
+    solder: Option<Setting>,
+    /// Pads only.
+    paste: Option<Setting>,
+    /// Vias only: the tenting bits after the edit (top, bottom).
+    tented: Option<(bool, bool)>,
+}
+
+/// A mask setting with the values the file stores for it.
+#[derive(Debug, Clone, Copy)]
+struct Setting {
+    own: Expansion,
+    /// The value of the object – of its top side, if it has two.
+    value: i32,
+    bottom: i32,
+}
+
+impl Setting {
+    /// `rule` = what the rules give the object (top, bottom); used only when it follows them.
+    fn new(own: Expansion, rule: (Option<Coord>, Option<Coord>)) -> crate::Result<Setting> {
+        let (value, bottom) = match own {
+            Expansion::Manual(v) => (manual_value(v)?, manual_value(v)?),
+            Expansion::None => (PAD_NO_OPENING, PAD_NO_OPENING),
+            Expansion::FromRules => (rule_value(rule.0)?, rule_value(rule.1)?),
+        };
+        Ok(Setting { own, value, bottom })
+    }
+}
+
+/// A pad's own solder-mask setting: an opening closed by the rule is still "from the rules".
+fn own_solder(b: &Board, p: &tr_model::Pad) -> Expansion {
+    if p.solder_mask == Expansion::None && b.rule_tented_pads().contains(&p.id) {
+        Expansion::FromRules
+    } else {
+        p.solder_mask
+    }
+}
+
+/// Mask changes of the pads and vias of the file: `edited` against `expect`, the file's board with every other change
+/// (moves, flips, rules) already made. Records them in `props` and makes them in `expect`.
+pub(super) fn plan_masks(
+    expect: &mut BoardBuilder,
+    edited: &Board,
+    map: &crate::pcbdoc::SourceMap,
+    props: &mut HashMap<(Rec, usize), PropPatch>,
+) -> crate::Result<()> {
+    let rec_of = |id: tr_model::ObjectId| -> crate::Result<(Rec, usize)> {
+        map.recs
+            .get(&id.0)
+            .copied()
+            .ok_or_else(|| err("a pad or via whose mask changed has no source record"))
+    };
+    for x in edited.pads().iter() {
+        let Some(o) = expect.board().pad(x.id) else {
+            continue; // an added pad
+        };
+        let (old, new) = (own_solder(expect.board(), o), own_solder(edited, x));
+        let (solder, paste) = (old != new, o.paste_mask != x.paste_mask);
+        if !solder && !paste {
+            continue;
+        }
+        let ruled = tr_model::Pad {
+            solder_mask: Expansion::FromRules,
+            paste_mask: Expansion::FromRules,
+            ..x.clone()
+        };
+        let sides = match x.stack {
+            tr_model::PadStack::Smd { layer, .. } if layer != tr_model::Layer::Copper(0) => {
+                (Side::Bottom, Side::Bottom)
+            }
+            _ => (Side::Top, Side::Bottom),
+        };
+        let rule = |f: fn(&Board, &tr_model::Pad, Side) -> Option<Coord>| {
+            (f(edited, &ruled, sides.0), f(edited, &ruled, sides.1))
+        };
+        let solder = solder.then(|| Setting::new(new, rule(Board::mask_expansion_on)));
+        let paste = paste.then(|| Setting::new(x.paste_mask, rule(Board::paste_expansion_on)));
+        props.entry(rec_of(x.id.into())?).or_default().masks = Some(MaskPatch {
+            solder: solder.transpose()?,
+            paste: paste.transpose()?,
+            tented: None,
+        });
+        if let Some(p) = expect.pad_mut(x.id) {
+            (p.solder_mask, p.paste_mask) = (x.solder_mask, x.paste_mask);
+        }
+    }
+    for x in edited.vias().iter() {
+        let Some(o) = expect.board().via(x.id) else {
+            continue; // an added via
+        };
+        let solder = o.solder_mask != x.solder_mask;
+        let tents = (x.tented_top, x.tented_bottom);
+        // the tenting of a via that follows the rules is what the rules say, not a setting of the via
+        let ruled = x.solder_mask == Expansion::FromRules;
+        if !solder && (ruled || (o.tented_top, o.tented_bottom) == tents) {
+            continue;
+        }
+        let by_rule = tr_model::Via {
+            solder_mask: Expansion::FromRules,
+            tented_top: false,
+            tented_bottom: false,
+            ..x.clone()
+        };
+        let rule = |side| edited.via_mask_expansion_on(&by_rule, side);
+        let solder = solder
+            .then(|| Setting::new(x.solder_mask, (rule(Side::Top), rule(Side::Bottom))))
+            .transpose()?;
+        props.entry(rec_of(x.id.into())?).or_default().masks = Some(MaskPatch {
+            solder,
+            paste: None,
+            tented: Some(if ruled { (false, false) } else { tents }),
+        });
+        if let Some(v) = expect.via_mut(x.id) {
+            v.solder_mask = x.solder_mask;
+            (v.tented_top, v.tented_bottom) = tents;
+        }
+    }
+    Ok(())
+}
+
+/// Write the changed masks into a framed `Pads6` / `Vias6` record. The record keeps its length: one too short to hold
+/// the settings is refused.
+pub(super) fn patch_masks(rec: Rec, r: &mut [u8], m: &MaskPatch) -> crate::Result<()> {
+    match rec {
+        Rec::Pads => patch_pad(pad_geometry(r)?, m),
+        Rec::Vias => patch_via(r.get_mut(5..).unwrap_or_default(), m),
+        _ => Err(err("a mask setting of an object that is no pad or via")),
+    }
+}
+
+fn patch_pad(g: &mut [u8], m: &MaskPatch) -> crate::Result<()> {
+    if g.len() < PAD_MASK_END {
+        return Err(err(
+            "the record of this pad has no place for a mask setting of its own",
+        ));
+    }
+    if let Some(p) = m.paste {
+        put_mask(g, PAD_PASTE, &p)?;
+    }
+    if let Some(p) = m.solder {
+        let was_manual = g[PAD_SOLDER.1] == MODE_MANUAL;
+        put_mask(g, PAD_SOLDER, &p)?;
+        if g[0] == 74 {
+            put_bottom(g, PAD_BOTTOM, p.bottom)?;
+        }
+        let (top, bottom) = tenting(g);
+        if !was_manual || p.own == Expansion::FromRules {
+            // bits of a mask that follows the rules have no meaning: they must not get one with the manual mode (the
+            // value alone says what the pad is), and none are left behind when the pad goes back
+            set_tenting(g, false, false);
+        } else if matches!(p.own, Expansion::Manual(_)) {
+            // open the sides the pad has: a surface pad its own, a through-hole pad tented on both sides both. One
+            // tented side of a through-hole pad stays – the model does not know it, so it was not edited.
+            match g[0] {
+                74 if top && bottom => set_tenting(g, false, false),
+                74 => {}
+                32 => set_tenting(g, top, false),
+                _ => set_tenting(g, false, bottom),
+            }
+        }
+    }
+    Ok(())
+}
+
+fn patch_via(g: &mut [u8], m: &MaskPatch) -> crate::Result<()> {
+    if g.len() <= VIA_SOLDER.1 {
+        return Err(err(
+            "the record of this via has no place for a mask setting of its own",
+        ));
+    }
+    if let Some(p) = m.solder {
+        put_mask(g, VIA_SOLDER, &p)?;
+        put_bottom(g, VIA_BOTTOM, p.bottom)?;
+    }
+    if let Some((top, bottom)) = m.tented {
+        // both bits, also when only the value changed: a via that followed the rules may carry set bits which had no
+        // meaning until now
+        set_tenting(g, top, bottom);
+    }
+    Ok(())
+}
+
+/// Value and mode byte of one mask; the block is long enough for both.
+fn put_mask(g: &mut [u8], (value, mode): (usize, usize), p: &Setting) -> crate::Result<()> {
+    let to = if p.own == Expansion::FromRules {
+        // "no opening" stored without the manual mode: how the tool gives such a mask back to the rules is not known
+        if g[mode] != MODE_MANUAL {
+            return Err(err(
+                "this mask cannot be set back to the rules and saved yet",
+            ));
+        }
+        MODE_FROM_RULES
+    } else {
+        MODE_MANUAL
+    };
+    set_i32(g, value, p.value.into())?;
+    g[mode] = to;
+    Ok(())
+}
+
+/// One value for both sides: the flag of a separate bottom value off, and the value there as the tool writes it.
+fn put_bottom(g: &mut [u8], flag: usize, value: i32) -> crate::Result<()> {
+    if g.len() >= flag + 5 {
+        g[flag] = 0;
+        set_i32(g, flag + 1, value.into())?;
+    }
+    Ok(())
+}
+
+/// The stored value of a manual mask. A value the file cannot hold exactly is refused.
+fn manual_value(v: Coord) -> crate::Result<i32> {
+    i32::try_from(to_refeda(v))
+        .ok()
+        .filter(|raw| *raw > PAD_NO_OPENING && from_refeda((*raw).into()) == v)
+        .ok_or_else(|| {
+            err("a mask expansion must be a multiple of 0.0001 mil within the file's range")
+        })
+}
+
+/// The stored copy of a rule's value (rounded to the file's unit: the mode byte says that the rule itself counts).
+fn rule_value(v: Option<Coord>) -> crate::Result<i32> {
+    i32::try_from(to_refeda(v.unwrap_or(0)))
+        .map_err(|_| err("the expansion of a mask rule is outside the file's range"))
+}
+
+/// The geometry block of a framed pad record, cut to its stored length.
+fn pad_geometry(r: &mut [u8]) -> crate::Result<&mut [u8]> {
+    let at = pad_geometry_offset(r)?;
+    let n = u32_at(r, at - 4)?;
+    at.checked_add(n)
+        .and_then(|end| r.get_mut(at..end))
+        .ok_or_else(|| err("pad geometry truncated"))
+}
+
+/// Tenting bits (top, bottom) of a record head; `g` starts at the head and is longer than it.
+fn tenting(g: &[u8]) -> (bool, bool) {
+    let f = u16::from_le_bytes([g[1], g[2]]);
+    (f & VIA_TENTED_TOP != 0, f & VIA_TENTED_BOTTOM != 0)
+}
+
+/// Set both tenting bits, keep every other head flag.
+fn set_tenting(g: &mut [u8], top: bool, bottom: bool) {
+    let mut f = u16::from_le_bytes([g[1], g[2]]) & !(VIA_TENTED_TOP | VIA_TENTED_BOTTOM);
+    if top {
+        f |= VIA_TENTED_TOP;
+    }
+    if bottom {
+        f |= VIA_TENTED_BOTTOM;
+    }
+    g[1..3].copy_from_slice(&f.to_le_bytes());
+}
+
+/// A pad or via of a flipped component: the tenting of a manual solder mask changes sides. Bits without a manual mode
+/// have no meaning and stay.
+pub(super) fn flip_tenting(rec: Rec, r: &mut [u8]) -> crate::Result<()> {
+    let (g, mode) = match rec {
+        Rec::Pads => (pad_geometry(r)?, PAD_SOLDER.1),
+        _ => (r.get_mut(5..).unwrap_or_default(), VIA_SOLDER.1),
+    };
+    if g.get(mode) == Some(&MODE_MANUAL) {
+        let (top, bottom) = tenting(g);
+        set_tenting(g, bottom, top);
+    }
+    Ok(())
+}
