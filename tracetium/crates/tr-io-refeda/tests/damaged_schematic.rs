@@ -244,7 +244,10 @@ fn a_component_without_its_first_record_is_named() {
     assert!(parts.is_empty());
     assert_eq!(
         notes,
-        ["/RES: left out, its first record is not a component"]
+        [
+            "/RES: left out, its first record is not a component",
+            "RES: in the library's list, but the file has no such component"
+        ]
     );
 }
 
@@ -265,6 +268,72 @@ fn a_last_record_cut_short_is_an_error_and_zeros_after_it_are_not() {
     short[s..s + 4].copy_from_slice(&len.to_le_bytes());
     let e = read(&short).unwrap_err().to_string();
     assert!(e.contains("3 byte(s) after the last record"), "{e}");
+}
+
+/// `data` with the length of record `ix` made so long that it takes in the next record.
+fn swallow(data: &[u8], ix: usize) -> Vec<u8> {
+    let recs = walk(data).unwrap();
+    let (s, e) = (recs[ix].0, recs[ix + 1].1);
+    let mut out = data.to_vec();
+    out[s..s + 3].copy_from_slice(&((e - s - 4) as u32).to_le_bytes()[..3]);
+    out
+}
+
+#[test]
+fn a_record_that_takes_in_the_next_one_is_an_error() {
+    let lib = sample_library();
+    let data = stream(&lib, "/RES/Data");
+    let records = walk(&data).unwrap();
+    let pins = records.iter().filter(|(s, _)| data[s + 3] == 1).count();
+    assert!(pins > 0 && pins < records.len(), "texts and pins");
+    for ix in 0..records.len() - 1 {
+        let file = with_stream(&lib, "/RES/Data", &swallow(&data, ix));
+        let e = schlib::read_schlib_reported(&file).unwrap_err().to_string();
+        assert!(e.contains(&format!("record {ix} is too long")), "{e}");
+    }
+    let sheet = sheet_with(&["|RECORD=29|Location.X=10"]);
+    let data = swallow(&stream(&sheet, "/FileHeader"), 1);
+    let e = schdoc::read_schdoc_bytes("t.SchDoc", &with_stream(&sheet, "/FileHeader", &data));
+    assert!(e.unwrap_err().to_string().contains("record 1 is too long"));
+}
+
+#[test]
+fn a_gap_in_the_library_list_costs_no_entry() {
+    // three listed components, the entry of the second is lost
+    let gap = library_with("CompCount", "3|LibRef2=C3");
+    let h = header_after_adding(&gap, "gap");
+    assert!(h.contains("|LibRef2=C3|"), "{h}");
+    assert!(
+        h.contains("|LibRef3=NEW|") && h.contains("|CompCount=4|"),
+        "{h}"
+    );
+}
+
+#[test]
+fn a_listed_component_that_is_not_in_the_file_is_named() {
+    let (parts, notes) =
+        schlib::read_schlib_reported(&library_with("CompCount", "2|LibRef1=GONE")).unwrap();
+    assert_eq!(parts.len(), 1);
+    assert_eq!(
+        notes,
+        ["GONE: in the library's list, but the file has no such component"]
+    );
+}
+
+#[test]
+fn bytes_after_the_harness_objects_do_not_cost_them() {
+    let (_, file) = of_kind(".SchDoc")
+        .into_iter()
+        .find(|(n, _)| n == "Harness.SchDoc")
+        .unwrap();
+    let mut data = stream(&file, "/Additional");
+    data.extend([1, 2]);
+    let count = |f: &[u8]| schdoc::read_schdoc_bytes("h", f).unwrap().additional.len();
+    assert!(count(&file) > 0);
+    assert_eq!(
+        count(&with_stream(&file, "/Additional", &data)),
+        count(&file)
+    );
 }
 
 /// The blank sheet with the records `more` behind its sheet record.

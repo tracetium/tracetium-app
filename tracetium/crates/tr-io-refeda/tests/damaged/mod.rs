@@ -163,15 +163,23 @@ pub fn run(
 }
 
 /// The records of a stream of `u32 header (length in the low 24 bits, kind in the top byte) | body`: (start, end)
-/// with the header. `None` when a record runs past the end or bytes that are not zero are left over. Written for the
-/// tests, not shared with the reader.
+/// with the header. `None` when a record runs past the end, bytes that are not zero are left over, or a text goes on
+/// with another record behind its end mark. Written for the tests, not shared with the reader.
 pub fn walk(data: &[u8]) -> Option<Vec<(usize, usize)>> {
     let mut out = Vec::new();
     let mut rest = data;
     while let Some((head, tail)) = rest.split_first_chunk::<4>() {
         let len = u32::from_le_bytes([head[0], head[1], head[2], 0]) as usize;
         let at = data.len() - rest.len();
-        rest = tail.get(len..)?;
+        let body = tail.get(..len)?;
+        let after = body.split(|b| *b == 0).skip(1).any(|t| {
+            let t = t.to_ascii_uppercase();
+            t.windows(8).any(|w| w == b"|RECORD=")
+        });
+        if head[3] == 0 && after {
+            return None;
+        }
+        rest = &tail[len..];
         out.push((at, at + 4 + len));
     }
     rest.iter().all(|b| *b == 0).then_some(out)
@@ -214,6 +222,10 @@ pub fn damage_record(data: &[u8], rng: &mut Rng) -> (Vec<u8>, String) {
         // the length alone: the body stays, so the next record starts at the wrong place
         0 => {
             let len = body.len() as u32;
+            // the length that also takes in the next record
+            let two = recs
+                .get(ix + 1)
+                .map_or(len, |(_, e)| (e - start - 4) as u32);
             let wrong = *rng.pick(&[
                 0,
                 1,
@@ -222,6 +234,8 @@ pub fn damage_record(data: &[u8], rng: &mut Rng) -> (Vec<u8>, String) {
                 len + 1,
                 len + 4,
                 len / 2,
+                two,
+                two,
                 0x7F_FFFF,
                 0xFF_FFFF,
             ]);

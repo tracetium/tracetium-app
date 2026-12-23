@@ -419,8 +419,8 @@ pub fn read_schlib_bytes(bytes: &[u8]) -> crate::Result<Vec<LibComponent>> {
     read_schlib_reported(bytes).map(|(parts, _)| parts)
 }
 
-/// [`read_schlib_bytes`] with one message for every storage that holds records but no component (it is left out), and
-/// for every component with records that do not decode. Each message names the storage.
+/// [`read_schlib_bytes`] with one message for every storage that holds records but no component (it is left out), for
+/// every component with records that do not decode, and for every name in the library's list without a component.
 pub fn read_schlib_reported(bytes: &[u8]) -> crate::Result<(Vec<LibComponent>, Vec<String>)> {
     let mut comp = cfb::CompoundFile::open(std::io::Cursor::new(bytes))
         .map_err(|e| crate::Error::Format(format!("not a compound file: {e}")))?;
@@ -507,6 +507,21 @@ pub fn read_schlib_reported(bytes: &[u8]) -> crate::Result<(Vec<LibComponent>, V
             .to_ascii_lowercase()
             .cmp(&b.name.to_ascii_lowercase())
     });
+    if let Ok(mut header) = comp.open_stream("/FileHeader") {
+        let mut data = Vec::new();
+        header.read_to_end(&mut data)?;
+        let h = records::parse_props(data.get(4..).unwrap_or(&[]));
+        for (_, name) in h.0.iter().filter(|(k, _)| is_list_key(k)) {
+            if !out
+                .iter()
+                .any(|c: &LibComponent| c.name.eq_ignore_ascii_case(name))
+            {
+                notes.push(format!(
+                    "{name}: in the library's list, but the file has no such component"
+                ));
+            }
+        }
+    }
     Ok((out, notes))
 }
 
@@ -955,21 +970,27 @@ fn header_props(streams: &[(String, Vec<u8>)]) -> crate::Result<Props> {
 /// How many components the `FileHeader` lists (its `LibRef<i>` entries). `CompCount` says the same in a sound file; a
 /// damaged count must not drive a loop (QUEUE Q-250), overflow or overwrite an entry.
 fn listed(h: &Props) -> usize {
-    h.0.iter()
-        .filter(|(k, _)| {
-            k.get(..6).is_some_and(|p| p.eq_ignore_ascii_case("LibRef"))
-                && k.len() > 6
-                && k[6..].bytes().all(|b| b.is_ascii_digit())
-        })
-        .count()
+    h.0.iter().filter(|(k, _)| is_list_key(k)).count()
 }
 
-/// List index of a component added to a library that holds `parts` components.
+/// `LibRef<i>`: the name of component `i` in the `FileHeader` list.
+fn is_list_key(k: &str) -> bool {
+    k.split_at_checked(6).is_some_and(|(p, i)| {
+        p.eq_ignore_ascii_case("LibRef") && !i.is_empty() && i.bytes().all(|b| b.is_ascii_digit())
+    })
+}
+
+/// List index of a component added to a library that holds `parts` components: the first free one after as many as the
+/// list has (a damaged list may have gaps, no entry is overwritten).
 fn next_listed(h: &Props, parts: usize) -> usize {
-    match listed(h) {
+    let mut n = match listed(h) {
         0 => parts,
         n => n,
+    };
+    while h.get(&format!("LibRef{n}")).is_some() {
+        n += 1;
     }
+    n
 }
 
 fn finish(
