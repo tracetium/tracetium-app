@@ -8,6 +8,7 @@
 
 use crate::board::{GeomBoard, Kind, Obj, Part, Pin};
 use crate::boolean::{self, Shapes};
+use crate::check::{chord_slack, short_of, EDGE_SLACK};
 use crate::drc::ClearanceRule;
 use crate::index::{LayerId, LayerMask, ObjId, Placement};
 use crate::pour::{Hatch, PadConnect, PourOpts, Zone};
@@ -2681,7 +2682,8 @@ type EdgeSeg = rstar::primitives::GeomWithData<rstar::primitives::Rectangle<[f64
 /// until the outline, a cut-out or a `BoardOutlineClearance` rule changes.
 pub struct EdgeChecker {
     /// (id, ring, closed polyline core)
-    contours: Vec<(ObjId, Vec<Pt>, crate::dist::Core)>,
+    /// Id, ring, edge line and how far its flattened arcs may be off.
+    contours: Vec<(ObjId, Vec<Pt>, crate::dist::Core, Coord)>,
     tree: rstar::RTree<EdgeSeg>,
     outline_k: Option<usize>,
     gaps: std::collections::HashMap<(Option<NetId>, u8, u8), Coord>,
@@ -2699,7 +2701,7 @@ impl EdgeChecker {
     pub fn with_plane_edge_rule(b: &Board, plane_rule: bool) -> Self {
         use crate::dist::{Core, CoreKind};
         use rstar::primitives::{GeomWithData, Rectangle};
-        let mut contours: Vec<(ObjId, Vec<Pt>, Core)> = Vec::new();
+        let mut contours: Vec<(ObjId, Vec<Pt>, Core, Coord)> = Vec::new();
         let mut add = |id: ObjId, c: &Contour, cutout: bool| {
             let ring = ring_of(c, CONTOUR_TOL);
             // the outline's zero-width slits are no board edge when pours
@@ -2715,7 +2717,9 @@ impl EdgeChecker {
             }
             let mut closed = ring.clone();
             closed.push(ring[0]);
-            contours.push((id, ring, Core::new(CoreKind::Polyline(closed), 0.0)));
+            let edge_slack = if c.has_arcs() { CONTOUR_TOL } else { 0 };
+            let core = Core::new(CoreKind::Polyline(closed), 0.0);
+            contours.push((id, ring, core, edge_slack));
         };
         if !b.outline().is_empty() {
             add(OUTLINE_ID, b.outline(), false);
@@ -2724,7 +2728,7 @@ impl EdgeChecker {
             add(id.0, c, true);
         }
         let mut segs: Vec<EdgeSeg> = Vec::new();
-        for (k, (_, ring, _)) in contours.iter().enumerate() {
+        for (k, (_, ring, _, _)) in contours.iter().enumerate() {
             for i in 0..ring.len() {
                 let (p, q) = (ring[i], ring[(i + 1) % ring.len()]);
                 let r = Rectangle::from_corners(
@@ -2780,7 +2784,7 @@ impl EdgeChecker {
                 );
                 near.sort_unstable();
                 near.dedup();
-                for (k, (eid, ring, e)) in self.contours.iter().enumerate() {
+                for (k, (eid, ring, e, edge_slack)) in self.contours.iter().enumerate() {
                     let is_outline = Some(k) == self.outline_k;
                     if near.binary_search(&k).is_err() {
                         // no edge within reach: entirely inside or outside this contour
@@ -2802,7 +2806,11 @@ impl EdgeChecker {
                     let wrong_side =
                         raw <= 0.0 || point_in_rings(rep, std::slice::from_ref(ring)) != is_outline;
                     let actual = if wrong_side { 0.0 } else { raw };
-                    if wrong_side || raw < gap as f64 - 1e-6 {
+                    let short = || {
+                        let slack = EDGE_SLACK + edge_slack + chord_slack(b, o.id, l);
+                        short_of(raw, gap, slack)
+                    };
+                    if wrong_side || short() {
                         out.push(crate::drc::Violation {
                             layer: l,
                             a: o.id,
