@@ -1423,6 +1423,14 @@ $ar398Saved = $ar398Text.Contains("|X=850.3937mil|Y=980.315mil|PATTERN=R0603|") 
 $arrangerectOk = $ar398Saved -and ($uar398.ok -eq $true) -and ($uar398.steps_done -eq $uar398.steps_total)
 $sheetsOk = $sheetsOk -and $arrangerectOk; Note-Sheets 'install_test.ps1 Q-398 arrangerectOk'
 Write-Host "Q-398 arrangerect saved=$ar398Saved $($uar398.steps_done) / $($uar398.steps_total)"
+# QUEUE Q-344: altdrag - Alt held during a board drag keeps one axis: the saved Demo.PcbDoc has R1 still at Y 600 mil and
+# the free pad 1 (70 mil) still at X 300 mil, both moved along the other axis on the 0.1 mm snap grid
+$uad344 = Read-Json (Join-Path $Out "ui_script_altdrag.json")
+$ad344Text = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_altdrag") "Demo.PcbDoc")))
+$ad344Saved = $ad344Text.Contains("|X=450.3937mil|Y=600mil|PATTERN=R0603|") -and $ad344Text.Contains((Get-I32Pattern @(3000000, 9905512, 700000)))
+$altdragOk = $ad344Saved -and ($uad344.ok -eq $true) -and ($uad344.steps_done -eq $uad344.steps_total)
+$sheetsOk = $sheetsOk -and $altdragOk; Note-Sheets 'install_test.ps1 Q-344 altdragOk'
+Write-Host "Q-344 altdrag saved=$ad344Saved $($uad344.steps_done) / $($uad344.steps_total)"
 # QUEUE Q-285: pinshort - pads of R1 and R2 without a net dragged onto each other are a short; the report page (written
 # by the last check, after Redo) names both pads
 $uq285 = Read-Json (Join-Path $Out "ui_script_pinshort.json")

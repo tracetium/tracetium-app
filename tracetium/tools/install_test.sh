@@ -994,6 +994,15 @@ arrangerect_ok = arrangerect_saved == [True] * 2 and uar398.get("ok") is True an
 sheets_ok = sheets_ok and arrangerect_ok
 note_sheets("install_test.sh Q-398 arrangerect_ok")
 print("Q-398 arrangerect", arrangerect_saved, uar398.get("steps_done"), "/", uar398.get("steps_total"), file=sys.stderr)
+# QUEUE Q-344: altdrag – Alt held during a board drag keeps one axis: the saved Demo.PcbDoc has R1 still at Y 600 mil and
+# the free pad 1 (70 mil) still at X 300 mil, both moved along the other axis on the 0.1 mm snap grid
+uad344 = json.load(open(os.path.join(sys.argv[6], "ui_script_altdrag.json")))
+_ad344 = open(os.path.join(sys.argv[6], "sample_altdrag", "Demo.PcbDoc"), "rb").read()
+altdrag_saved = [x in _ad344 for x in (b"|X=450.3937mil|Y=600mil|PATTERN=R0603|", _st.pack("<3i", 3000000, 9905512, 700000))]
+altdrag_ok = altdrag_saved == [True] * 2 and uad344.get("ok") is True and uad344.get("steps_done") == uad344.get("steps_total")
+sheets_ok = sheets_ok and altdrag_ok
+note_sheets("install_test.sh Q-344 altdrag_ok")
+print("Q-344 altdrag", altdrag_saved, uad344.get("steps_done"), "/", uad344.get("steps_total"), file=sys.stderr)
 # QUEUE Q-285: pinshort – pads of R1 and R2 without a net dragged onto each other are a short; the report page (written
 # by the last check, after Redo) names both pads
 uq285 = json.load(open(os.path.join(sys.argv[6], "ui_script_pinshort.json")))
