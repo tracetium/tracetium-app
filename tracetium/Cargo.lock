@@ -3909,7 +3909,6 @@ dependencies = [
  "tr-libgen",
  "tr-model",
  "tr-out",
- "tr-pdn",
  "tr-pdn-extract",
  "tr-pdn-tree",
  "tr-render",
