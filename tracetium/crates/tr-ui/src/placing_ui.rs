@@ -463,21 +463,7 @@ pub fn placement_part_ui(
                 .map(|c| (c.part_count - 1, c.current_part.max(1)));
             if let Some((n, cur)) = parts.filter(|(n, _)| *n > 1) {
                 ui.label("Part");
-                let mut pick = cur;
-                egui::ComboBox::from_id_salt("pl_part_part")
-                    .selected_text(format!(
-                        "{} ({cur} of {n})",
-                        tr_model::sch::part_suffix(cur)
-                    ))
-                    .show_ui(ui, |ui| {
-                        for k in 1..=n {
-                            ui.selectable_value(
-                                &mut pick,
-                                k,
-                                format!("{} ({k} of {n})", tr_model::sch::part_suffix(k)),
-                            );
-                        }
-                    });
+                let pick = crate::sheet_props::part_combo(ui, "pl_part_part", n, cur);
                 if pick != cur {
                     set_clip_part(clip, pick);
                 }

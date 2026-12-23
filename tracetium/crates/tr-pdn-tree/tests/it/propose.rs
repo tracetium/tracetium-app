@@ -288,6 +288,24 @@ fn imported_global_labels_are_no_power_ports_and_imported_symbols_give_no_role()
 }
 
 #[test]
+fn an_off_sheet_connector_says_nothing_about_power() {
+    let mut d = Draw::new();
+    d.part("U1", "", &[("1", PASSIVE, Port("SDA", BAR))]);
+    d.part("U2", "", &[("1", PASSIVE, Port("SDA", GROUND))]);
+    d.part("U3", "", &[("1", PASSIVE, Port("AUX", BAR))]);
+    d.part("U4", "", &[("1", PASSIVE, Port("AUX", BAR))]);
+    d.ports("SDA")
+        .for_each(|o| o.props.set("IsCrossSheetConnector", "T"));
+    // a connector next to a real power port of its name is another net and does not count as a port
+    d.ports("AUX")
+        .take(1)
+        .for_each(|o| o.props.set("IsCrossSheetConnector", "T"));
+    let p = run(&Sample::of(vec![d]));
+    assert_eq!(find(&p, "SDA"), None);
+    assert_eq!(get(&p, "AUX").reasons[0], Reason::PowerPort { count: 1 });
+}
+
+#[test]
 fn a_jumper_type_part_carries_the_supply_on_whatever_its_designator() {
     let mut d = Draw::new();
     d.part("U1", "", &[("1", POWER, Label("A"))]);

@@ -2,8 +2,8 @@
 //! size ceiling, G22 module split).
 use super::*;
 
-/// `ecobodies` (QUEUE Q-096 phase 5), `ecoturn` (QUEUE Q-319) and `ecoarcs` (QUEUE Q-321) on a fresh sample folder
-/// given as `arg`.
+/// `ecobodies` (QUEUE Q-096 phase 5), `ecoturn` (QUEUE Q-319), `ecoarcs` (QUEUE Q-321) and `bodies2d` (QUEUE Q-437)
+/// on a fresh sample folder given as `arg`.
 pub(super) fn bodies(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
     let k = |path: &str, s: Step| (c(path), s);
     // QUEUE Q-096 phase 5: a footprint placed from a library comes with its vias and 3D bodies. The
@@ -193,6 +193,11 @@ pub(super) fn bodies(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
             Step::WaitPrefix(c("Added SampleBody.PcbLib to project")),
         ),
     ]);
+    if name == "bodies2d" {
+        v.extend(change("R0603", "R0603B"));
+        v.extend(body_scripts::look(&pcb));
+        return Some(v);
+    }
     if name == "ecoturn" || name == "ecoarcs" {
         // QUEUE Q-321 (`ecoarcs`): the same with R0603A – ONE older-form body whose corners are 10 mil arcs
         // (install_test checks the saved board: R1 on the bottom, the body record with ISSHAPEBASED=TRUE,
