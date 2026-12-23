@@ -207,7 +207,6 @@ impl Sums<'_> {
             };
             let below = child
                 .feeds
-                .filter(|_| self.to_return(device).is_none())
                 .map(|n| self.net(n, shown, path))
                 .unwrap_or_default();
             let own = match self.to_return(device) {
@@ -229,7 +228,8 @@ impl Sums<'_> {
     }
 
     /// A resistor from the rail to a return net is a load of its own: `Some` with its current at the nominal voltage,
-    /// open when that is not known. `None` for every other device.
+    /// open when that is not known. One with a fixed drop is a diode: it carries nothing against its direction. `None`
+    /// for every other device.
     fn to_return(&self, d: &PowerDevice) -> Option<Option<i64>> {
         let DeviceKind::Series {
             r_uohm,
@@ -246,6 +246,9 @@ impl Sums<'_> {
         let current = || {
             let at = |net| self.volts.nets.get(net).copied();
             let v = i128::from(at(&a.net)?) - i128::from(at(&b.net)?) - i128::from((*v_drop_uv)?);
+            if v < 0 && *v_drop_uv != Some(0) {
+                return Some(0);
+            }
             let ua = (v.abs() * 1_000_000).checked_div(i128::from((*r_uohm)?))?;
             i64::try_from(ua).ok()
         };
