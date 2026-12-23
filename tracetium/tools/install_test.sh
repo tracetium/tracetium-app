@@ -1839,6 +1839,19 @@ mlib_ok = mlib_saved == [True] * 10 and umlib.get("ok") is True and umlib.get("s
 sheets_ok = sheets_ok and mlib_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and mlib_ok")
 print("Q-302/Q-330 mcp_lib", umlib.get("ok"), f'{umlib.get("steps_done")}/{umlib.get("steps_total")}', "saved", mlib_saved, file=sys.stderr)
+# QUEUE Q-430: ui-script mcp_harness is an MCP client that calls harness_library_summary, connector_family, mating_parts
+# and contact_options of the installed app on the synthetic board and harness library of hlmate, without and with the
+# library in Preferences. The tools only read: the board and the library keep the bytes this script wrote (LF line ends;
+# install_test.ps1 writes CRLF and checks that text's hashes).
+import hashlib as _mhl_hash
+umhl = json.load(open(os.path.join(sys.argv[6], "ui_script_mcp_harness.json")))
+_mhl_sha = lambda n: _mhl_hash.sha256(open(os.path.join(sys.argv[6], "sample_mcp_harness", n), "rb").read()).hexdigest() if os.path.isfile(os.path.join(sys.argv[6], "sample_mcp_harness", n)) else ""
+mhl_same = [_mhl_sha("demo.kicad_pcb") == "836f26096336650affc725629d02f3171c33f5690d3d29d938d460f774c8123d",
+            _mhl_sha("Syn.TrHlib") == "c3bbb32795b05bf621a80607d31774fa9385d513c874dd8756177122e58c7f78"]
+mhl_ok = mhl_same == [True] * 2 and umhl.get("ok") is True and umhl.get("steps_done") == umhl.get("steps_total") == 7
+sheets_ok = sheets_ok and mhl_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and mhl_ok")
+print("Q-430 mcp_harness", umhl.get("ok"), f'{umhl.get("steps_done")}/{umhl.get("steps_total")}', "unchanged", mhl_same, file=sys.stderr)
 # QUEUE Q-094 phases 2, 3, 5, 6: a native KiCad project opened by path, its sheets (kicad_sch) and its board (kicad_pcb).
 # kicad_sch drags R4 on the child sheet and saves: load.kicad_sch must be the patched KiCad file (same format line,
 # the symbol and its value field 7.62 mm further left, the two wires re-shaped into four). kicad_pcb drags the via
