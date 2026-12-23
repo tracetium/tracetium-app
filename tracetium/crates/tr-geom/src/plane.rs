@@ -63,9 +63,8 @@ pub const DEFAULT_PLANE_CLEARANCE: Coord = 20 * tr_model::units::UNITS_PER_MIL;
 pub struct PlaneOpts {
     /// Chord tolerance of the polygonized cuts.
     pub tol: Coord,
-    /// Spoke angle (degrees) when the plane-connect rule stores none – the
-    /// reference default is UNVERIFIED (probe L2); default
-    /// [`crate::model::PLANE_RELIEF_ANGLE`] = 0 = spokes at 0/90/180/270°.
+    /// Spoke angle (degrees) when the plane-connect rule stores none; default
+    /// [`crate::model::PLANE_RELIEF_ANGLE`] = 45 = spokes at 45/135/225/315°.
     pub relief_angle: f64,
     /// Meaning of a relief with zero conductor width (probe L3); default
     /// [`crate::model::PLANE_ZERO_WIDTH_RELIEF`].
