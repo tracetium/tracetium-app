@@ -1,0 +1,48 @@
+{
+  "schema": 1,
+  "source": "tracetium/crates/tr-render/src/sheet_entry.rs",
+  "source_sha256": "43f514886d1eb798bd013d703bcaad433068ac80300b4d0713f1ba2d44e85d7b",
+  "status": "candidate-superset; semantic sink classification pending spec review",
+  "excluded_test_literals": 19,
+  "counts": {
+    "unclassified-literal": 6
+  },
+  "entries": [
+    {
+      "region": "/look:87d166a0c21e",
+      "category": "unclassified-literal",
+      "literal_sha256": "38575f9f6d6d3dc78dec4ed2c809b8c1620a2ef5095e3e7f05ae4cadf5048e8f",
+      "occurrences": 1
+    },
+    {
+      "region": "/look:87d166a0c21e",
+      "category": "unclassified-literal",
+      "literal_sha256": "83eb51e6e151c1bccd98288552710aec5e78e7503b1b6d8ce4c8152b9bc5bc98",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:8cac6a6a92fa/of:f89c80022a89",
+      "category": "unclassified-literal",
+      "literal_sha256": "23ff17812007d5ace42183efaa37873518e8e4e61b0fd506cb4baf7a1ec31ef6",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:8cac6a6a92fa/of:f89c80022a89",
+      "category": "unclassified-literal",
+      "literal_sha256": "266246f09e1d9d730cce4a3d3a8fa35b3bd26a5c5a077f499c3bb4985433b407",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:8cac6a6a92fa/of:f89c80022a89",
+      "category": "unclassified-literal",
+      "literal_sha256": "8c9354ea42e955cc531b6371509eb9845a88d1b2a71827056de35af80a88d5f5",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:8cac6a6a92fa/of:f89c80022a89",
+      "category": "unclassified-literal",
+      "literal_sha256": "e50bafc7ae1fb4744bbc17fd0002d79ad255b924e6e21f6e161955b37e2cf9f8",
+      "occurrences": 1
+    }
+  ]
+}

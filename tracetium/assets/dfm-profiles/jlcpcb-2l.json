@@ -1,0 +1,97 @@
+{
+  "id": "jlcpcb-2l",
+  "name": "JLCPCB",
+  "process": "standard 2-layer",
+  "copper_layers": [
+    1,
+    2
+  ],
+  "thickness_mm": [
+    0.8,
+    1.0,
+    1.2,
+    1.6,
+    2.0
+  ],
+  "verified": "2026-11-20",
+  "capability_page": "https://jlcpcb.com/capabilities/pcb-capabilities",
+  "note": "Standard process, 1 oz outer copper, green solder mask. Limits cite source/date/quote; a check the page does not state for the standard process is not in the profile and is not run. Copy to your user profile folder to change them. Via ring derivation (not quoted): (diameter - hole) / 2; minimum 0.10 / 2 = 0.050 mm, preferred 0.15 / 2 = 0.075 mm.",
+  "limits": {
+    "track_width": {
+      "min": 0.1,
+      "source": "https://jlcpcb.com/capabilities/pcb-capabilities",
+      "checked": "2026-11-18",
+      "quote": "Min. trace width/spacing, 1-2 layer, 1 oz: 0.10 / 0.10 mm (4 / 4 mil)"
+    },
+    "clearance": {
+      "min": 0.1,
+      "source": "https://jlcpcb.com/capabilities/pcb-capabilities",
+      "checked": "2026-11-18",
+      "quote": "Min. trace width/spacing, 1-2 layer, 1 oz: 0.10 / 0.10 mm (4 / 4 mil)"
+    },
+    "annular_ring": {
+      "min": 0.18,
+      "recommended": 0.25,
+      "source": "https://jlcpcb.com/capabilities/pcb-capabilities",
+      "checked": "2026-11-20",
+      "quote": "PTH annular ring 1–2 layer, 1 oz: recommended 0.25 mm, absolute minimum 0.18 mm"
+    },
+    "via_annular_ring": {
+      "min": 0.05,
+      "recommended": 0.075,
+      "source": "https://jlcpcb.com/capabilities/pcb-capabilities",
+      "checked": "2026-11-27",
+      "quote": "Via diameter should be 0.1mm(0.15mm preferred) larger than Via hole size."
+    },
+    "drill": {
+      "min": 0.15,
+      "max": 6.3,
+      "source": "https://jlcpcb.com/capabilities/pcb-capabilities",
+      "checked": "2026-11-18",
+      "quote": "Drill hole size, 2-layer: 0.15 - 6.3 mm (0.1 mm possible at extra cost)"
+    },
+    "hole_to_hole": {
+      "min": 0.2,
+      "source": "https://jlcpcb.com/capabilities/pcb-capabilities",
+      "checked": "2026-11-18",
+      "quote": "Min. hole to hole spacing: via 0.2 mm, pad 0.45 mm"
+    },
+    "copper_to_edge": {
+      "min": 0.2,
+      "source": "https://jlcpcb.com/capabilities/pcb-capabilities",
+      "checked": "2026-11-20",
+      "quote": "Copper to board edge: routed ≥ 0.2 mm, V-cut ≥ 0.4 mm (this check: routed edge)"
+    },
+    "copper_islands": true,
+    "mask_bridge": {
+      "min": 0.1,
+      "source": "https://jlcpcb.com/capabilities/pcb-capabilities",
+      "checked": "2026-11-18",
+      "quote": "Min. solder mask bridge, 1 oz: 0.10 mm (green, red, yellow, blue, purple; 0.13 mm black / white)"
+    },
+    "mask_expansion": {
+      "min": 0.0,
+      "source": "https://jlcpcb.com/capabilities/pcb-capabilities",
+      "checked": "2026-11-18",
+      "quote": "Solder mask expansion: 1:1"
+    },
+    "silk_to_pad": {
+      "min": 0.15,
+      "source": "https://jlcpcb.com/capabilities/pcb-capabilities",
+      "checked": "2026-11-20",
+      "quote": "Silkscreen to pad clearance: 0.15 mm"
+    },
+    "silk_line_width": {
+      "min": 0.15,
+      "source": "https://jlcpcb.com/capabilities/pcb-capabilities",
+      "checked": "2026-11-20",
+      "quote": "Silkscreen minimum line width: ≥ 0.15 mm"
+    },
+    "silk_text_height": {
+      "min": 1.0,
+      "source": "https://jlcpcb.com/capabilities/pcb-capabilities",
+      "checked": "2026-11-20",
+      "quote": "Minimum text height: 1.0 mm (40 mil), width:height 1:6 preferred"
+    }
+  }
+}

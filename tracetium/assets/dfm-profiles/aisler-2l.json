@@ -1,0 +1,84 @@
+{
+  "id": "aisler-2l",
+  "name": "AISLER",
+  "process": "standard 2-layer",
+  "copper_layers": [
+    2
+  ],
+  "thickness_mm": [
+    1.6
+  ],
+  "verified": "2026-11-20",
+  "capability_page": "https://community.aisler.net/t/2-layer-1-6mm-hasl-design-rules/3735",
+  "note": "Standard process, 1 oz outer copper, green solder mask. Every limit here was read on the maker's public capability page (each names its source, date and the page's words); a check the page does not state for the standard process is not in the profile and is not run. Copy this file into the user profile folder to change it.",
+  "limits": {
+    "track_width": {
+      "min": 0.2,
+      "source": "https://community.aisler.net/t/2-layer-1-6mm-hasl-design-rules/3735",
+      "checked": "2026-11-18",
+      "quote": "Minimum trace width: 200 µm / 8 mil"
+    },
+    "clearance": {
+      "min": 0.15,
+      "source": "https://community.aisler.net/t/2-layer-1-6mm-hasl-design-rules/3735",
+      "checked": "2026-11-18",
+      "quote": "Copper / copper: 150 µm / 6 mil"
+    },
+    "annular_ring": {
+      "min": 0.2,
+      "source": "https://community.aisler.net/t/2-layer-1-6mm-hasl-design-rules/3735",
+      "checked": "2026-11-18",
+      "quote": "Annular ring: via 200 μm / 8 mil, PTH 300 μm / 12 mil (this check covers both: via value)"
+    },
+    "drill": {
+      "min": 0.3,
+      "max": 5.6,
+      "source": "https://community.aisler.net/t/2-layer-1-6mm-hasl-design-rules/3735",
+      "checked": "2026-11-18",
+      "quote": "Drill: via 0.3 mm / 12 mil to 0.45 mm, PTH 0.5 mm to 5.6 mm / 0.22 in"
+    },
+    "hole_to_hole": {
+      "min": 0.3,
+      "source": "https://community.aisler.net/t/2-layer-1-6mm-hasl-design-rules/3735",
+      "checked": "2026-11-18",
+      "quote": "Drill spacing: 300 μm / 12 mil"
+    },
+    "copper_to_edge": {
+      "min": 0.3,
+      "source": "https://community.aisler.net/t/2-layer-1-6mm-hasl-design-rules/3735",
+      "checked": "2026-11-18",
+      "quote": "Copper to board edge: 300 μm / 12 mil"
+    },
+    "copper_islands": true,
+    "mask_bridge": {
+      "min": 0.1,
+      "source": "https://community.aisler.net/t/2-layer-1-6mm-hasl-design-rules/3735",
+      "checked": "2026-11-18",
+      "quote": "Soldermask dam: 100µm / 4 mil"
+    },
+    "mask_expansion": {
+      "min": 0.05,
+      "source": "https://community.aisler.net/t/2-layer-1-6mm-hasl-design-rules/3735",
+      "checked": "2026-11-18",
+      "quote": "Soldermask expansion (suggested): 50 µm / 2 mil"
+    },
+    "silk_to_pad": {
+      "min": 0.125,
+      "source": "https://community.aisler.net/t/2-layer-1-6mm-hasl-design-rules/3735",
+      "checked": "2026-11-18",
+      "quote": "Silkscreen to pad: 125 µm / 5 mil"
+    },
+    "silk_line_width": {
+      "min": 0.15,
+      "source": "https://community.aisler.net/t/2-layer-1-6mm-hasl-design-rules/3735",
+      "checked": "2026-11-18",
+      "quote": "Silkscreen min. line width: 150 µm / 6 mil"
+    },
+    "silk_text_height": {
+      "min": 0.8,
+      "source": "https://community.aisler.net/t/2-layer-1-6mm-hasl-design-rules/3735",
+      "checked": "2026-11-18",
+      "quote": "Silkscreen min. text height: 800µm / 32 mil"
+    }
+  }
+}

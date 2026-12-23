@@ -1,0 +1,88 @@
+{
+  "id": "nextpcb-4l",
+  "name": "NextPCB",
+  "process": "standard 4-layer",
+  "copper_layers": [
+    4
+  ],
+  "thickness_mm": [
+    0.8,
+    1.0,
+    1.2,
+    1.6,
+    2.0
+  ],
+  "verified": "2026-11-20",
+  "capability_page": "https://www.nextpcb.com/pcb-capabilities",
+  "note": "Standard process, 1 oz outer copper, green solder mask. Every limit here was read on the maker's public capability page (each names its source, date and the page's words); a check the page does not state for the standard process is not in the profile and is not run. Copy this file into the user profile folder to change it.",
+  "limits": {
+    "track_width": {
+      "min": 0.0762,
+      "source": "https://www.nextpcb.com/pcb-capabilities",
+      "checked": "2026-11-18",
+      "quote": "Min trace width, 1 oz outer copper: 3mil (3mil≈0.08mm)"
+    },
+    "clearance": {
+      "min": 0.0762,
+      "source": "https://www.nextpcb.com/pcb-capabilities",
+      "checked": "2026-11-18",
+      "quote": "Min spacing, 1 oz copper: 3mil (3mil≈0.08mm)"
+    },
+    "annular_ring": {
+      "min": 0.0889,
+      "source": "https://www.nextpcb.com/pcb-capabilities",
+      "checked": "2026-11-18",
+      "quote": "Annular ring, 1 oz copper: 3.5mil (single side) (3.5mil≈0.09mm)"
+    },
+    "drill": {
+      "min": 0.15,
+      "max": 6.5,
+      "source": "https://www.nextpcb.com/pcb-capabilities",
+      "checked": "2026-11-18",
+      "quote": "Drill hole size (Mechanical) 0.15-6.5mm; 0.15 mm only for PCB thickness ≤ 1.2 mm"
+    },
+    "hole_to_hole": {
+      "min": 0.3048,
+      "source": "https://www.nextpcb.com/pcb-capabilities",
+      "checked": "2026-11-18",
+      "quote": "Hole to hole clearance (Different nets) ≥12mil (≈0.30mm)"
+    },
+    "copper_to_edge": {
+      "min": 0.2,
+      "source": "https://www.nextpcb.com/pcb-capabilities",
+      "checked": "2026-11-20",
+      "quote": "Trace to CNC-routed outline ≥ 0.2 mm, to V-cut ≥ 0.4 mm (this check: routed edge)"
+    },
+    "copper_islands": true,
+    "mask_bridge": {
+      "min": 0.089,
+      "source": "https://www.nextpcb.com/pcb-capabilities",
+      "checked": "2026-11-20",
+      "quote": "Solder mask bridge (pad edge to pad edge): green 3.5 mil, black / white 5 mil, other colours 4 mil (this profile: green)"
+    },
+    "mask_expansion": {
+      "min": 0.038,
+      "source": "https://www.nextpcb.com/pcb-capabilities",
+      "checked": "2026-11-20",
+      "quote": "Solder mask opening around a pad: ≥ 1.5 mil"
+    },
+    "silk_to_pad": {
+      "min": 0.153,
+      "source": "https://www.nextpcb.com/pcb-capabilities",
+      "checked": "2026-11-20",
+      "quote": "Silkscreen to pad clearance: > 6 mil"
+    },
+    "silk_line_width": {
+      "min": 0.127,
+      "source": "https://www.nextpcb.com/pcb-capabilities",
+      "checked": "2026-11-20",
+      "quote": "Silkscreen minimum line width: 5 mil (screen printing; 3 mil with the printer)"
+    },
+    "silk_text_height": {
+      "min": 0.762,
+      "source": "https://www.nextpcb.com/pcb-capabilities",
+      "checked": "2026-11-20",
+      "quote": "Silkscreen minimum text height: 30 mil (screen printing; 24 mil with the printer)"
+    }
+  }
+}

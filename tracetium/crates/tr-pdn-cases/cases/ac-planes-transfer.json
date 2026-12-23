@@ -1,0 +1,107 @@
+{
+  "schema": 1,
+  "id": "ac-planes-transfer",
+  "title": "Transfer impedance of a plane pair",
+  "checks": "wave propagation and the first resonance of a plane pair",
+  "model": {
+    "ac": {
+      "plane_pair": {
+        "size_m": [
+          0.1,
+          0.06
+        ],
+        "separation_m": 0.0001,
+        "eps_r": 4.2,
+        "tan_delta": 0.02,
+        "lossless_conductors": true,
+        "ports": [
+          {
+            "id": "A",
+            "at": [
+              0.01,
+              0.01
+            ]
+          },
+          {
+            "id": "B",
+            "at": [
+              0.09,
+              0.05
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "expected": [
+    {
+      "quantity": {
+        "transfer_impedance": {
+          "from": "A",
+          "to": "B",
+          "f_hz": 100000000.0
+        }
+      },
+      "unit": "ohm",
+      "re": 0.014251053844597687,
+      "im": -0.7346009108199504,
+      "rel_tol": 0.01
+    },
+    {
+      "quantity": {
+        "transfer_impedance": {
+          "from": "A",
+          "to": "B",
+          "f_hz": 500000000.0
+        }
+      },
+      "unit": "ohm",
+      "re": -0.0011061081273412447,
+      "im": -0.3531243339163743,
+      "rel_tol": 0.01
+    },
+    {
+      "quantity": {
+        "transfer_impedance": {
+          "from": "A",
+          "to": "B",
+          "f_hz": 731400000.0
+        }
+      },
+      "unit": "ohm",
+      "re": -8.81928500496959,
+      "im": -0.09702183848392483,
+      "rel_tol": 0.01
+    },
+    {
+      "quantity": {
+        "transfer_impedance": {
+          "from": "A",
+          "to": "B",
+          "f_hz": 1500000000.0
+        }
+      },
+      "unit": "ohm",
+      "re": 0.6658320352722171,
+      "im": -2.1906744620213834,
+      "rel_tol": 0.01
+    },
+    {
+      "quantity": "first_plane_resonance_hz",
+      "unit": "Hz",
+      "value": 731418704.0790501,
+      "rel_tol": 0.01
+    }
+  ],
+  "derivation": [
+    "Planes with open edges (no current across the edge), separation far below the wavelength:",
+    "Z_AB = j w mu0 d / (a b) · sum over m, n of c_m c_n cos(m pi xA/a) cos(m pi xB/a) cos(n pi yA/b) cos(n pi yB/b) / ((m pi/a)^2 + (n pi/b)^2 - k^2),",
+    "c_0 = 1, c_m = 2 otherwise, k^2 = w^2 mu0 eps0 eps_r (1 - j tan_delta), time factor exp(+j w t).",
+    "The sum over m is done in closed form (cosh / sinh), the sum over n converges exponentially.",
+    "First resonance (m = 1, n = 0): c / (2 a sqrt(eps_r)), here a = 100 mm."
+  ],
+  "references": [
+    "T. Okoshi, Planar Circuits for Microwaves and Lightwaves, Springer 1985 (segmentation and Green's function of a rectangle)"
+  ],
+  "limits": "Point ports (a transfer impedance stays finite for them, a self impedance does not); conductor loss left out on purpose (lossless_conductors), a solver that always adds it cannot be compared near the resonance."
+}

@@ -1,0 +1,80 @@
+{
+  "schema": 1,
+  "id": "ac-regulator-capacitor",
+  "title": "Regulator with an output capacitor",
+  "checks": "regulator as R-L in parallel with a capacitor",
+  "model": {
+    "ac": {
+      "parallel": [
+        {
+          "id": "VR1",
+          "r_ohm": 0.002,
+          "l_h": 2e-08,
+          "c_f": null,
+          "count": 1
+        },
+        {
+          "id": "C1",
+          "r_ohm": 0.005,
+          "l_h": 2e-09,
+          "c_f": 4.7e-05,
+          "count": 1
+        }
+      ]
+    }
+  },
+  "expected": [
+    {
+      "quantity": {
+        "impedance": {
+          "f_hz": 1000.0
+        }
+      },
+      "unit": "ohm",
+      "re": 0.0020001460119080795,
+      "im": 0.0001244867807758173,
+      "rel_tol": 0.01
+    },
+    {
+      "quantity": {
+        "impedance": {
+          "f_hz": 160000.0
+        }
+      },
+      "unit": "ohm",
+      "re": 0.05660511707255565,
+      "im": 0.0011860327174669312,
+      "rel_tol": 0.01
+    },
+    {
+      "quantity": {
+        "impedance": {
+          "f_hz": 1000000.0
+        }
+      },
+      "unit": "ohm",
+      "re": 0.004343792877100926,
+      "im": 0.008706453893069448,
+      "rel_tol": 0.01
+    },
+    {
+      "quantity": {
+        "impedance": {
+          "f_hz": 10000000.0
+        }
+      },
+      "unit": "ohm",
+      "re": 0.004150634908693636,
+      "im": 0.11397359477751125,
+      "rel_tol": 0.01
+    }
+  ],
+  "derivation": [
+    "Regulator Z = R + j w L (no capacitor in the branch, c_f = null), in parallel with the capacitor branch.",
+    "At 1 kHz the regulator wins (about R), at 10 MHz the two inductances in parallel."
+  ],
+  "references": [
+    "Series R-L-C circuit, any circuit theory textbook"
+  ],
+  "limits": "The regulator is linear and its control loop is not modelled."
+}

@@ -1,0 +1,20 @@
+[package]
+name = "tr-model"
+description = "Tracetium document model (PCB side v0): units, layers, stack-up, nets, components, pads, tracks, arcs, vias, fills, regions, polygons, outline, keepouts, rules"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde = { workspace = true }
+# operating system random source for the IDs of our own formats (our_id; MIT OR Apache-2.0)
+getrandom = "0.3"
+
+[dev-dependencies]
+serde_json = { workspace = true }

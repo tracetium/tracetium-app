@@ -1,0 +1,206 @@
+{
+  "schema": 1,
+  "id": "dc-annulus",
+  "title": "Radial flow in a ring",
+  "checks": "radial spreading, curved contacts, current density growing towards the centre",
+  "model": {
+    "dc": {
+      "layers": [
+        {
+          "index": 0,
+          "thickness_m": 3.5e-05,
+          "z_m": 0.0015
+        }
+      ],
+      "material": {
+        "sigma_20_s_per_m": 58000000.0,
+        "alpha_per_k": 0.00393,
+        "temp_c": 20.0
+      },
+      "nets": [
+        {
+          "name": "P",
+          "copper": [
+            {
+              "layer": 0,
+              "shape": {
+                "ring": {
+                  "center": [
+                    0.0,
+                    0.0
+                  ],
+                  "r_in": 0.00195,
+                  "r_out": 0.01205
+                }
+              }
+            }
+          ],
+          "barrels": [],
+          "terminals": [
+            {
+              "pin": "J1.1",
+              "contacts": [
+                {
+                  "layer": 0,
+                  "shape": {
+                    "ring": {
+                      "center": [
+                        0.0,
+                        0.0
+                      ],
+                      "r_in": 0.00195,
+                      "r_out": 0.002
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "pin": "U1.1",
+              "contacts": [
+                {
+                  "layer": 0,
+                  "shape": {
+                    "ring": {
+                      "center": [
+                        0.0,
+                        0.0
+                      ],
+                      "r_in": 0.012,
+                      "r_out": 0.01205
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "RETURN",
+          "copper": [
+            {
+              "layer": 0,
+              "shape": {
+                "rect": [
+                  0.0,
+                  -0.03,
+                  0.0051,
+                  -0.025
+                ]
+              }
+            }
+          ],
+          "barrels": [],
+          "terminals": [
+            {
+              "pin": "PS1.2",
+              "contacts": [
+                {
+                  "layer": 0,
+                  "shape": {
+                    "rect": [
+                      0.0,
+                      -0.03,
+                      0.0001,
+                      -0.025
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "pin": "RT1.1",
+              "contacts": [
+                {
+                  "layer": 0,
+                  "shape": {
+                    "rect": [
+                      0.005,
+                      -0.03,
+                      0.0051,
+                      -0.025
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "devices": [
+        {
+          "id": "PS1",
+          "type": "voltage_source",
+          "plus": [
+            "J1.1"
+          ],
+          "minus": [
+            "PS1.2"
+          ],
+          "v": 1.0,
+          "r_out_ohm": 0.0
+        },
+        {
+          "id": "I1",
+          "type": "current_sink",
+          "plus": [
+            "U1.1"
+          ],
+          "minus": [
+            "RT1.1"
+          ],
+          "i_a": 5.0
+        }
+      ]
+    }
+  },
+  "expected": [
+    {
+      "quantity": {
+        "voltage_between": {
+          "plus": "J1.1",
+          "minus": "U1.1"
+        }
+      },
+      "unit": "V",
+      "value": 0.0007023827003925017,
+      "rel_tol": 0.01
+    },
+    {
+      "quantity": {
+        "current_density_at": {
+          "layer": 0,
+          "at": [
+            0.003,
+            0.0
+          ]
+        }
+      },
+      "unit": "A/m2",
+      "value": 7578806.813899779,
+      "rel_tol": 0.03
+    },
+    {
+      "quantity": {
+        "current_density_at": {
+          "layer": 0,
+          "at": [
+            0.0,
+            0.006
+          ]
+        }
+      },
+      "unit": "A/m2",
+      "value": 3789403.4069498894,
+      "rel_tol": 0.03
+    }
+  ],
+  "derivation": [
+    "The current crosses every circle of radius r evenly: J(r) = I / (2 pi r t).",
+    "V = integral of J / sigma dr from a to b = I ln(b/a) / (2 pi sigma t), a = 2 mm, b = 12 mm."
+  ],
+  "references": [
+    "Steady conduction in two dimensions (Laplace equation), any electromagnetics textbook"
+  ],
+  "limits": "Exact for circles; a contact drawn as a polygon with 128 or more corners changes it by less than 0.1 %. The density has a wider tolerance because it is a derivative of the solved voltage."
+}

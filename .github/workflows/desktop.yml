@@ -1,0 +1,251 @@
+# Tracetium installers: ONE native binary packed by cargo-packager – Windows NSIS, Linux deb + AppImage, macOS dmg – and
+# the installed-app test: install → launch the INSTALLED binary (real window) → checks → uninstall.
+# Only GitHub's own machines, never a self-hosted runner (see rust.yml). Tests, packaging and the installed-app test are
+# separate jobs: they run at the same time and none of them needs more than the 14 GB of disk a standard machine has.
+# A run on main by hand publishes the installers to the Nightly release after every job passed.
+name: desktop
+on:
+  workflow_dispatch:
+    inputs:
+      macos:
+        description: "also build the macOS dmg (smoke run only)"
+        type: boolean
+        default: false
+      publish:
+        description: "main only: publish to the Nightly release when everything passed"
+        type: boolean
+        default: true
+  workflow_call:
+permissions:
+  contents: read
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: never
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 240
+    defaults:
+      run:
+        shell: bash
+        working-directory: tracetium
+    env:
+      TR_SKIP_GPU_TESTS: "1"   # own step below: a hanging driver must not block the whole test step
+      TR_PERF_SLACK: "2"
+      LIBGL_ALWAYS_SOFTWARE: "1"
+      GALLIUM_DRIVER: llvmpipe
+    steps:
+      - uses: actions/checkout@v4
+      - name: disk and system libraries (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          sudo apt-get update -q && sudo apt-get install -y -q libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dri libgl1 libegl1 mesa-vulkan-drivers fontconfig fonts-dejavu-core fonts-liberation
+      - name: free disk
+        run: df -h
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tracetium
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: test
+        run: tools/ci_cargo_test.sh
+      - name: GPU tests (headless wgpu, software renderer) – own step, 15 min limit
+        timeout-minutes: 15
+        env:
+          TR_SKIP_GPU_TESTS: ""
+        run: env -u TR_SKIP_GPU_TESTS cargo test -p tr-ui --test gpu3d -- --nocapture --skip timing_
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ inputs.macos && fromJSON('["windows-latest","ubuntu-22.04","macos-latest"]') || fromJSON('["windows-latest","ubuntu-22.04"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: system libraries (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev libfuse2
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tracetium
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: version – major.minor.<run number + 300> + commit (testers cite it in issues)
+        id: version
+        # + 300: this repository started after build 177 of the earlier one; a tester's update must get a higher number
+        run: |
+          base=$(grep -m1 '^version' tracetium/Cargo.toml | sed -E 's/version *= *"([0-9]+)\.([0-9]+)\..*"/\1.\2/')
+          ver="$base.$(( GITHUB_RUN_NUMBER + 300 ))"
+          sed -i.bak -E "/^version *= *\"[^\"]*\"/s//version = \"$ver\"/" tracetium/Cargo.toml && rm tracetium/Cargo.toml.bak
+          [ "$(grep -c '^version' tracetium/Cargo.toml)" = 1 ]
+          echo "TRACETIUM_COMMIT=${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+          echo "TRACETIUM_VERSION=$ver" >> "$GITHUB_ENV"
+          echo "version=$ver" >> "$GITHUB_OUTPUT"
+          grep -m1 '^version' tracetium/Cargo.toml
+      - uses: actions/cache@v4
+        id: packager
+        with:
+          path: ${{ runner.temp }}/cargo-packager
+          key: cargo-packager-0.11.8-${{ matrix.os }}
+      - name: cargo-packager (pinned)
+        if: steps.packager.outputs.cache-hit != 'true'
+        run: cargo install --locked --version 0.11.8 --root "$RUNNER_TEMP/cargo-packager" cargo-packager
+      - name: package
+        working-directory: tracetium/crates/tracetium
+        run: |
+          case "$RUNNER_OS" in Windows) f=nsis ;; Linux) f=deb,appimage ;; macOS) f=dmg ;; esac
+          "$RUNNER_TEMP/cargo-packager/bin/cargo-packager" --release -f "$f"
+          ls -l ../../target/packager
+      - name: smoke (macOS, unpacked binary)
+        if: runner.os == 'macOS'
+        run: mkdir -p out && tracetium/target/release/tracetium --smoke out/smoke.json && cat out/smoke.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer-${{ runner.os }}
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+          path: |
+            tracetium/target/packager/*.exe
+            tracetium/target/packager/*.deb
+            tracetium/target/packager/*.AppImage
+            tracetium/target/packager/*.dmg
+  install-linux:
+    needs: package
+    if: ${{ !cancelled() }}   # also when only another system's package failed; the download below fails without its own
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: installer-Linux
+          path: ${{ runner.temp }}/installer
+      - name: system libraries
+        run: sudo apt-get update -q && sudo apt-get install -y -q libxkbcommon-x11-0 libwayland-client0 libx11-6 libxcursor1 libxrandr2 libxi6 libxtst6 libgl1-mesa-dri libgl1 libegl1 xvfb xauth fontconfig fonts-dejavu-core fonts-liberation
+      - name: installed-app test (Linux deb, real window under Xvfb)
+        env:
+          GALLIUM_DRIVER: llvmpipe
+          LIBGL_ALWAYS_SOFTWARE: "1"
+        run: tracetium/tools/install_test.sh "$RUNNER_TEMP"/installer/tracetium_*_amd64.deb install-test-out
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: install-test-Linux
+          retention-days: 3
+          path: install-test-out/
+  # The Windows installed-app test in shards: each is serial in ONE process and takes whole step groups of
+  # tools/install_step_groups.py. install-windows-result merges the outputs, fails when a step did not run exactly once and
+  # runs the smoke runs, checks and summary once.
+  install-windows:
+    needs: package
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1]
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: installer-Windows
+          path: ${{ runner.temp }}/installer
+      - name: installed-app test (Windows NSIS) – shard ${{ matrix.shard }} of 2
+        shell: powershell
+        run: |
+          $inst = Get-ChildItem "$env:RUNNER_TEMP/installer" -Filter "*.exe" | Select-Object -First 1
+          powershell -ExecutionPolicy Bypass -File tracetium/tools/install_test.ps1 -Installer $inst.FullName -Out install-test-out -Shard ${{ matrix.shard }} -Shards 2
+      - name: failing steps as annotations
+        if: failure()
+        shell: powershell
+        run: |
+          Get-ChildItem install-test-out -Filter "ui_script*.json" -ErrorAction SilentlyContinue | ForEach-Object {
+            try { $u = Get-Content $_.FullName -Raw | ConvertFrom-Json } catch { Write-Output "::error::$($_.Name): unreadable JSON"; return }
+            if (-not $u.ok -or $u.steps_done -ne $u.steps_total) {
+              $f = @($u.steps | Where-Object { $_.ok -eq $false }) | Select-Object -First 1
+              Write-Output "::error::$($_.Name) $($u.steps_done)/$($u.steps_total) - step '$($f.path)' $($f.step) - $($f.detail)"
+            }
+          }
+          if (Test-Path install-test-out/steps.log) { Get-Content install-test-out/steps.log -Tail 5 | ForEach-Object { Write-Output "::warning::steps.log: $_" } }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: install-test-Windows-shard-${{ matrix.shard }}
+          retention-days: 1
+          overwrite: true
+          include-hidden-files: true   # the checks read .tracetium-recovery folders
+          path: install-test-out/
+  install-windows-result:
+    needs: install-windows
+    if: ${{ !cancelled() }}
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: installer-Windows
+          path: ${{ runner.temp }}/installer
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: install-test-Windows-shard-*
+          path: ${{ runner.temp }}/sh   # short: the deepest output path is ~175 characters (MAX_PATH 260)
+      - name: both shards merged, every step exactly once, checks + summary
+        shell: powershell
+        run: |
+          $inst = Get-ChildItem "$env:RUNNER_TEMP/installer" -Filter "*.exe" | Select-Object -First 1
+          powershell -ExecutionPolicy Bypass -File tracetium/tools/install_test.ps1 -Installer $inst.FullName -Out install-test-out -MergeShards "$env:RUNNER_TEMP/sh"
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: install-test-Windows
+          retention-days: 3
+          overwrite: true
+          path: install-test-out/
+  nightly:
+    needs: [test, package, install-linux, install-windows, install-windows-result]
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: installer-*
+          path: installers
+          merge-multiple: true
+      - name: publish the installers to the Nightly release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          R: ${{ github.repository }}
+          VERSION: ${{ needs.package.outputs.version }}
+        run: |
+          set -euo pipefail
+          short=${GITHUB_SHA::7}; ls -l installers
+          title="Nightly $VERSION · $short ($(date -u +%Y-%m-%d)) – Tracetium"
+          notes="Tracetium $VERSION (main @ $short) – tester build. In bug reports write the version from Help › About, e.g. $VERSION ($short). Unsigned prototype – Windows: *-setup.exe; Linux: *_amd64.deb (sudo apt install ./file.deb) or *.AppImage. CI run: $GITHUB_SERVER_URL/$R/actions/runs/$GITHUB_RUN_ID"
+          if gh release view nightly -R "$R" > /dev/null 2>&1; then
+            gh api -X PATCH "repos/$R/git/refs/tags/nightly" -f sha="$GITHUB_SHA" -F force=true --jq '"nightly tag -> " + .object.sha'
+          else gh release create nightly --prerelease --target "$GITHUB_SHA" --title "$title" --notes "$notes" -R "$R"; fi
+          gh release upload nightly installers/* --clobber -R "$R"
+          gh release view nightly -R "$R" --json assets --jq '.assets[].name' | while read -r a; do
+            [ -e "installers/$a" ] || gh release delete-asset nightly "$a" -y -R "$R"
+          done
+          gh release edit nightly --title "$title" --notes "$notes" -R "$R"

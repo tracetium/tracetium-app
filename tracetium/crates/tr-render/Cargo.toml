@@ -1,0 +1,30 @@
+[package]
+name = "tr-render"
+description = "Tracetium 2D rendering of schematic sheets and boards (v0: egui painter backend on wgpu)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+tr-model = { workspace = true }
+# result of a power analysis, drawn as a map over the board (docs/pdn-ui.md M2-M6, A1, A2)
+tr-pdn = { path = "../tr-pdn" }
+egui = "0.36"
+earcut = "0.4.11"
+# View Configuration styles are stored as JSON by the UI (QUEUE Q-146)
+serde = { workspace = true }
+# sheet fonts (QUEUE Q-055): installed-face lookup + embedded PDF fonts (lane crate, path dependency)
+tr-out = { path = "../tr-out" }
+# family name of an installed face in the font file's own spelling (same version and features as tr-out)
+ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+tr-io-refeda = { path = "../tr-io-refeda" }
+# reading a stream back in the harness test (already a dependency of tr-io-refeda)
+cfb = "0.15.0"

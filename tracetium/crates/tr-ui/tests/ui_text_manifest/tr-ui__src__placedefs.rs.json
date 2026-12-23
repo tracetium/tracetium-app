@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "source": "tracetium/crates/tr-ui/src/placedefs.rs",
+  "source_sha256": "431bbe4beb8bdc6425424cc4eb3a26a3a1735490486add204b6d588e1ce69945",
+  "status": "candidate-superset; semantic sink classification pending spec review",
+  "excluded_test_literals": 28,
+  "counts": {
+    "indirect-format-candidate": 2,
+    "presentation-candidate": 1,
+    "unclassified-literal": 1
+  },
+  "entries": [
+    {
+      "region": "/save:8e6c84ee7eda",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "0c97950ede75d7c867c31f9bc760e880189e08d4e89cecf5ba6fb7cba09a0271",
+      "occurrences": 1
+    },
+    {
+      "region": "/save:8e6c84ee7eda",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "85e1b82f9c0d7db5fe94e7c435b92de77f8722a84cfff949934d106c0f1b1320",
+      "occurrences": 1
+    },
+    {
+      "region": "/save:8e6c84ee7eda",
+      "category": "presentation-candidate",
+      "literal_sha256": "0c97950ede75d7c867c31f9bc760e880189e08d4e89cecf5ba6fb7cba09a0271",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "298e92b3ef52528d648a726f3024b400c0eff83a639a9864a7357595cdeb268a",
+      "occurrences": 1
+    }
+  ]
+}

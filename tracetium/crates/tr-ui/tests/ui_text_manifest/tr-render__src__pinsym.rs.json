@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "source": "tracetium/crates/tr-render/src/pinsym.rs",
+  "source_sha256": "7db613ad2d51414f96bb7470f4af72f61a0480bd4cc944031367a6a27659825d",
+  "status": "candidate-superset; semantic sink classification pending spec review",
+  "excluded_test_literals": 1,
+  "counts": {},
+  "entries": []
+}

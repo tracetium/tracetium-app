@@ -1,0 +1,268 @@
+{
+  "schema": 1,
+  "id": "dc-limit-negative-source",
+  "title": "Drop limit with a negative source voltage",
+  "checks": "the drop limit is checked when the voltage of the source is negative",
+  "model": {
+    "dc": {
+      "layers": [
+        {
+          "index": 0,
+          "thickness_m": 3.5e-05,
+          "z_m": 0.0015
+        },
+        {
+          "index": 1,
+          "thickness_m": 3.5e-05,
+          "z_m": 0.0
+        }
+      ],
+      "material": {
+        "sigma_20_s_per_m": 58000000.0,
+        "alpha_per_k": 0.00393,
+        "temp_c": 20.0
+      },
+      "nets": [
+        {
+          "name": "VEE",
+          "copper": [
+            {
+              "layer": 0,
+              "shape": {
+                "rect": [
+                  -0.0001,
+                  0.0,
+                  0.0501,
+                  0.002
+                ]
+              }
+            }
+          ],
+          "barrels": [],
+          "terminals": [
+            {
+              "pin": "J1.1",
+              "contacts": [
+                {
+                  "layer": 0,
+                  "shape": {
+                    "rect": [
+                      -0.0001,
+                      0.0,
+                      0.0,
+                      0.002
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "pin": "U1.1",
+              "contacts": [
+                {
+                  "layer": 0,
+                  "shape": {
+                    "rect": [
+                      0.05,
+                      0.0,
+                      0.0501,
+                      0.002
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "GND",
+          "copper": [
+            {
+              "layer": 1,
+              "shape": {
+                "rect": [
+                  -0.0001,
+                  0.0,
+                  0.0501,
+                  0.04
+                ]
+              }
+            }
+          ],
+          "barrels": [],
+          "terminals": [
+            {
+              "pin": "J1.2",
+              "contacts": [
+                {
+                  "layer": 1,
+                  "shape": {
+                    "rect": [
+                      -0.0001,
+                      0.0,
+                      0.0,
+                      0.04
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "pin": "U1.2",
+              "contacts": [
+                {
+                  "layer": 1,
+                  "shape": {
+                    "rect": [
+                      0.05,
+                      0.0,
+                      0.0501,
+                      0.04
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "devices": [
+        {
+          "id": "PS1",
+          "type": "voltage_source",
+          "plus": [
+            "J1.1"
+          ],
+          "minus": [
+            "J1.2"
+          ],
+          "v": -5.0,
+          "r_out_ohm": 0.0
+        },
+        {
+          "id": "U1",
+          "type": "current_sink",
+          "plus": [
+            "U1.2"
+          ],
+          "minus": [
+            "U1.1"
+          ],
+          "i_a": 5.0
+        }
+      ],
+      "max_drop_fraction": 0.01
+    }
+  },
+  "expected": [
+    {
+      "quantity": {
+        "drop_over_limit": {
+          "nets": [
+            "VEE",
+            "GND"
+          ]
+        }
+      },
+      "unit": "1",
+      "value": 1.0,
+      "rel_tol": 0.0,
+      "abs_tol": 0.0
+    },
+    {
+      "quantity": {
+        "voltage_between": {
+          "plus": "U1.2",
+          "minus": "U1.1"
+        }
+      },
+      "unit": "V",
+      "value": 4.935344827586206,
+      "rel_tol": 0.0001
+    },
+    {
+      "quantity": {
+        "voltage_between": {
+          "plus": "U1.1",
+          "minus": "J1.1"
+        }
+      },
+      "unit": "V",
+      "value": 0.061576354679802964,
+      "rel_tol": 0.01
+    },
+    {
+      "quantity": {
+        "rail_worst_drop": {
+          "net": "VEE"
+        }
+      },
+      "unit": "V",
+      "value": 0.061576354679802964,
+      "rel_tol": 0.01
+    },
+    {
+      "quantity": {
+        "rail_worst_drop": {
+          "net": "GND"
+        }
+      },
+      "unit": "V",
+      "value": 0.0030788177339901484,
+      "rel_tol": 0.01
+    },
+    {
+      "quantity": {
+        "voltage_at": {
+          "pin": "J1.1"
+        }
+      },
+      "unit": "V",
+      "value": -5.0,
+      "rel_tol": 0.0,
+      "abs_tol": 0.0001
+    },
+    {
+      "quantity": {
+        "voltage_at": {
+          "pin": "J1.2"
+        }
+      },
+      "unit": "V",
+      "value": 0.0,
+      "rel_tol": 0.0,
+      "abs_tol": 0.0001
+    },
+    {
+      "quantity": {
+        "voltage_at": {
+          "pin": "U1.1"
+        }
+      },
+      "unit": "V",
+      "value": -4.938423645320197,
+      "rel_tol": 0.0,
+      "abs_tol": 0.0001
+    },
+    {
+      "quantity": {
+        "voltage_at": {
+          "pin": "U1.2"
+        }
+      },
+      "unit": "V",
+      "value": -0.0030788177339902134,
+      "rel_tol": 0.0,
+      "abs_tol": 0.0001
+    }
+  ],
+  "derivation": [
+    "VEE is 5 V below ground. The load current of 5 A comes from ground and returns through the 2 mm VEE strip, which loses 61.6 mV; the ground strip loses 3.1 mV. The limit is 1 % of 5 V = 50 mV.",
+    "The worst drop of a net is a size, never negative, also when the voltages of the rail are.",
+    "The zero is the return pin of the source, the ground pin J1.2, so VEE lies at - 5 V."
+  ],
+  "references": [
+    "Ohm's law for a uniform conductor, R = L / (sigma t W)"
+  ],
+  "limits": "Exact. The size of the rail voltage counts, not its sign."
+}

@@ -1,0 +1,116 @@
+{
+  "schema": 1,
+  "source": "tracetium/crates/tr-ui/src/harness_use.rs",
+  "source_sha256": "65840902534be11c14051bf44b5164823743110a0f4b822fdc0b5bbecaaab2e1",
+  "status": "candidate-superset; semantic sink classification pending spec review",
+  "excluded_test_literals": 10,
+  "counts": {
+    "indirect-format-candidate": 2,
+    "presentation-candidate": 15,
+    "unclassified-literal": 2
+  },
+  "entries": [
+    {
+      "region": "/connector_ui:74c6a4591f12",
+      "category": "presentation-candidate",
+      "literal_sha256": "239131737d80577ed7791c98ade075882756966d73c0ecf19108344cbb7ce7ee",
+      "occurrences": 1
+    },
+    {
+      "region": "/connector_ui:74c6a4591f12",
+      "category": "presentation-candidate",
+      "literal_sha256": "2ab0b7731b3b1acafce264f670fff1facccf0276e5697f2e8d56457e097e2572",
+      "occurrences": 1
+    },
+    {
+      "region": "/connector_ui:74c6a4591f12",
+      "category": "presentation-candidate",
+      "literal_sha256": "35e2480d7f10d5a2a2b9783bbd69048065fa34a5661e423f3641efde89c4b52a",
+      "occurrences": 1
+    },
+    {
+      "region": "/connector_ui:74c6a4591f12",
+      "category": "presentation-candidate",
+      "literal_sha256": "51f92a0625a3adf4c36ca5093bc51ce1d9c608cbae08766665d6230cab4de298",
+      "occurrences": 1
+    },
+    {
+      "region": "/connector_ui:74c6a4591f12",
+      "category": "presentation-candidate",
+      "literal_sha256": "53e8ea77422c22162d5aabbc739e102202ea2b2753106d0e0db87671b09b2693",
+      "occurrences": 1
+    },
+    {
+      "region": "/connector_ui:74c6a4591f12",
+      "category": "presentation-candidate",
+      "literal_sha256": "6e5142293e4517b3b887532d939829b372d6567ab0bb58980262861f98b299f4",
+      "occurrences": 1
+    },
+    {
+      "region": "/connector_ui:74c6a4591f12",
+      "category": "presentation-candidate",
+      "literal_sha256": "8cdc2e9cf127ae71a0422a993c13ee8dd6496962478b38d66cebaa92717dd2de",
+      "occurrences": 1
+    },
+    {
+      "region": "/connector_ui:74c6a4591f12",
+      "category": "presentation-candidate",
+      "literal_sha256": "90c12aaaf1457c5575328c63a603f7108760990c9615b3714d3f2cf785d030f4",
+      "occurrences": 1
+    },
+    {
+      "region": "/connector_ui:74c6a4591f12",
+      "category": "presentation-candidate",
+      "literal_sha256": "964a3eccaa090c468d29c6e8ada0d85af1afa31908e06f8657e6d5fae35cf2ce",
+      "occurrences": 2
+    },
+    {
+      "region": "/connector_ui:74c6a4591f12",
+      "category": "presentation-candidate",
+      "literal_sha256": "98c138fa2b50b9c04c0138c52420879ad5606c7bbed4c011b0f1b536907370c6",
+      "occurrences": 1
+    },
+    {
+      "region": "/connector_ui:74c6a4591f12",
+      "category": "presentation-candidate",
+      "literal_sha256": "a345ceb79eb518b38c5e0a886e321b89513a568ef29eb088382a22e971e65b49",
+      "occurrences": 1
+    },
+    {
+      "region": "/connector_ui:74c6a4591f12",
+      "category": "presentation-candidate",
+      "literal_sha256": "e932b88121f0be05817adea06f66c7ba16daa3a3f57636a095e8b32c25968f92",
+      "occurrences": 1
+    },
+    {
+      "region": "/connector_ui:74c6a4591f12",
+      "category": "presentation-candidate",
+      "literal_sha256": "ff48b1db90475c311761b9cc096e19a3f5674df819571279d6a6cde8b3be6da7",
+      "occurrences": 2
+    },
+    {
+      "region": "/connector_ui:74c6a4591f12",
+      "category": "unclassified-literal",
+      "literal_sha256": "27a65532611f43a0dfc204b489d482bce647984902204591b342c085bbbfd853",
+      "occurrences": 1
+    },
+    {
+      "region": "/connector_ui:74c6a4591f12",
+      "category": "unclassified-literal",
+      "literal_sha256": "6394bbb71c6e30f7a45fdb6f879a4cecc6308d269dbf29afb6ed37a5f44527b1",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:9561a1cf8ef4/refresh:c6853859aab5",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "3e30f832b83c4599325fa5ad4ac0a15d7c1eae7b7a63cf5663adadaddab721dc",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:9561a1cf8ef4/refresh:c6853859aab5",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "adcce5a04390ac70f49eff998bc69d59d81913a3154afd46055dcf5ddabe8ad3",
+      "occurrences": 1
+    }
+  ]
+}

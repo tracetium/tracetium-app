@@ -1,0 +1,38 @@
+# Linux arm64 .deb on GitHub's own arm64 machine + a smoke run of the unpacked binary under Xvfb. By hand only, nothing
+# is published. How it runs on a small arm64 computer is measured there, not here.
+name: desktop-arm64
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 180
+    env:
+      WGPU_BACKEND: gl
+      LIBGL_ALWAYS_SOFTWARE: "1"
+      GALLIUM_DRIVER: llvmpipe
+    steps:
+      - uses: actions/checkout@v4
+      - name: system libraries
+        run: sudo apt-get update -q && sudo apt-get install -y -q libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dri libgl1 libegl1 xvfb xauth fonts-dejavu-core
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tracetium
+      - run: cargo install --locked --version 0.11.8 --root "$RUNNER_TEMP/packager" cargo-packager
+      - name: package
+        working-directory: tracetium/crates/tracetium
+        run: '"$RUNNER_TEMP/packager/bin/cargo-packager" --release -f deb'
+      - name: deb check and smoke run
+        run: |
+          deb=$(ls tracetium/target/packager/*.deb); dpkg-deb -I "$deb" | tee info.txt; grep -q '^ *Architecture: arm64$' info.txt
+          dpkg-deb -x "$deb" pkg
+          timeout 600 xvfb-run -a -s "-screen 0 1600x1000x24" pkg/usr/bin/tracetium --smoke smoke.json; cat smoke.json
+          python3 -c 'import json,sys; sys.exit(0 if json.load(open("smoke.json")).get("ok") is True else 1)'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deb-arm64
+          retention-days: 1
+          compression-level: 0
+          path: tracetium/target/packager/*.deb

@@ -1,0 +1,314 @@
+{
+  "schema": 1,
+  "id": "dc-regulator-10ma",
+  "title": "Ideal 48 V to 3.3 V regulator with a load of 10 mA",
+  "checks": "the working point of a regulator is found with ideal sources and at any load current",
+  "model": {
+    "dc": {
+      "layers": [
+        {
+          "index": 0,
+          "thickness_m": 3.5e-05,
+          "z_m": 0.0015
+        },
+        {
+          "index": 1,
+          "thickness_m": 3.5e-05,
+          "z_m": 0.0
+        }
+      ],
+      "material": {
+        "sigma_20_s_per_m": 58000000.0,
+        "alpha_per_k": 0.00393,
+        "temp_c": 20.0
+      },
+      "nets": [
+        {
+          "name": "P5V",
+          "copper": [
+            {
+              "layer": 0,
+              "shape": {
+                "rect": [
+                  -0.0001,
+                  0.0,
+                  0.0501,
+                  0.002
+                ]
+              }
+            }
+          ],
+          "barrels": [],
+          "terminals": [
+            {
+              "pin": "J1.1",
+              "contacts": [
+                {
+                  "layer": 0,
+                  "shape": {
+                    "rect": [
+                      -0.0001,
+                      0.0,
+                      0.0,
+                      0.002
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "pin": "U1.1",
+              "contacts": [
+                {
+                  "layer": 0,
+                  "shape": {
+                    "rect": [
+                      0.05,
+                      0.0,
+                      0.0501,
+                      0.002
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "P1V2",
+          "copper": [
+            {
+              "layer": 0,
+              "shape": {
+                "rect": [
+                  0.051,
+                  0.0,
+                  0.1011,
+                  0.005
+                ]
+              }
+            }
+          ],
+          "barrels": [],
+          "terminals": [
+            {
+              "pin": "U1.3",
+              "contacts": [
+                {
+                  "layer": 0,
+                  "shape": {
+                    "rect": [
+                      0.051,
+                      0.0,
+                      0.0511,
+                      0.005
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "pin": "U2.1",
+              "contacts": [
+                {
+                  "layer": 0,
+                  "shape": {
+                    "rect": [
+                      0.101,
+                      0.0,
+                      0.1011,
+                      0.005
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "GND",
+          "copper": [
+            {
+              "layer": 1,
+              "shape": {
+                "rect": [
+                  -0.0001,
+                  0.0,
+                  0.1011,
+                  0.01
+                ]
+              }
+            }
+          ],
+          "barrels": [],
+          "terminals": [
+            {
+              "pin": "J1.2",
+              "contacts": [
+                {
+                  "layer": 1,
+                  "shape": {
+                    "rect": [
+                      -0.0001,
+                      0.0,
+                      0.0,
+                      0.01
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "pin": "U1.2",
+              "contacts": [
+                {
+                  "layer": 1,
+                  "shape": {
+                    "rect": [
+                      0.05,
+                      0.0,
+                      0.0501,
+                      0.01
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "pin": "U2.2",
+              "contacts": [
+                {
+                  "layer": 1,
+                  "shape": {
+                    "rect": [
+                      0.101,
+                      0.0,
+                      0.1011,
+                      0.01
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "devices": [
+        {
+          "id": "PS1",
+          "type": "voltage_source",
+          "plus": [
+            "J1.1"
+          ],
+          "minus": [
+            "J1.2"
+          ],
+          "v": 48.0,
+          "r_out_ohm": 0.0
+        },
+        {
+          "id": "U1",
+          "type": "regulator",
+          "input": [
+            "U1.1"
+          ],
+          "output": [
+            "U1.3"
+          ],
+          "ground": [
+            "U1.2"
+          ],
+          "v_out": 3.3,
+          "r_out_ohm": 0.0,
+          "efficiency": 0.9
+        },
+        {
+          "id": "U2",
+          "type": "current_sink",
+          "plus": [
+            "U2.1"
+          ],
+          "minus": [
+            "U2.2"
+          ],
+          "i_a": 0.01
+        }
+      ]
+    }
+  },
+  "expected": [
+    {
+      "quantity": {
+        "device_input_current": {
+          "device": "U1"
+        }
+      },
+      "unit": "A",
+      "value": 0.0007638890685460652,
+      "rel_tol": 0.002
+    },
+    {
+      "quantity": {
+        "voltage_between": {
+          "plus": "U1.1",
+          "minus": "U1.2"
+        }
+      },
+      "unit": "V",
+      "value": 47.999988710998984,
+      "rel_tol": 0.001
+    },
+    {
+      "quantity": {
+        "voltage_between": {
+          "plus": "U1.3",
+          "minus": "U1.2"
+        }
+      },
+      "unit": "V",
+      "value": 3.3,
+      "rel_tol": 0.001
+    },
+    {
+      "quantity": {
+        "voltage_between": {
+          "plus": "U2.1",
+          "minus": "U2.2"
+        }
+      },
+      "unit": "V",
+      "value": 3.299925763546798,
+      "rel_tol": 0.002
+    },
+    {
+      "quantity": {
+        "voltage_between": {
+          "plus": "U2.2",
+          "minus": "U1.2"
+        }
+      },
+      "unit": "V",
+      "value": 2.5073891625615773e-05,
+      "rel_tol": 0.01
+    },
+    {
+      "quantity": {
+        "voltage_between": {
+          "plus": "J1.1",
+          "minus": "U1.1"
+        }
+      },
+      "unit": "V",
+      "value": 9.407500844163367e-06,
+      "rel_tol": 0.01
+    }
+  ],
+  "derivation": [
+    "As dc-regulator-chain with a load of 10 mA, a source of 48 V and an output of 3.3 V, both without resistance."
+  ],
+  "references": [
+    "Ohm's law for a uniform conductor, R = L / (sigma t W)",
+    "Energy balance of a converter with a given efficiency"
+  ],
+  "limits": "Convention of this set: the efficiency covers the power at the output pins; the loss in r_out is inside v_out - r_out I."
+}

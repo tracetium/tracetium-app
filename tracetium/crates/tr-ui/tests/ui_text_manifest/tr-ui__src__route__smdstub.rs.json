@@ -1,0 +1,48 @@
+{
+  "schema": 1,
+  "source": "tracetium/crates/tr-ui/src/route/smdstub.rs",
+  "source_sha256": "26c44a67c988ed887cec5efc55c59fe730a8a60edf2ff50c1487d42ea1618455",
+  "status": "candidate-superset; semantic sink classification pending spec review",
+  "excluded_test_literals": 0,
+  "counts": {
+    "indirect-format-candidate": 6
+  },
+  "entries": [
+    {
+      "region": "/pad_name:50e7b260223d",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "a574c5b46b999647aa0bb2d6f8a2c435bc1068385019bc5f2dac9a3826e425a6",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:06ece0039041/message:a13223b1028b",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "3086dd16ecdb95c9fc254c38605a3e83916ff9abdb8df5afae1682595909e2d7",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:06ece0039041/message:a13223b1028b",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "844a32dc95089a4be26186b55ecafb1849176d2ebc5ebf083091e82714f2eaf1",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:06ece0039041/message:a13223b1028b",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "883944d131a16def25c3897bfea94c3cb102fbe765d09600d98fd6185b15bdb9",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:06ece0039041/message:a13223b1028b",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "99f1d563af11d0bb2617519e80ee5dd1df6239da2e10df6c653416e26f3b98df",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:06ece0039041/message:a13223b1028b",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "e649b20ce5d23ab7a6bc208c9fa725b5ffc4a121df82bafe4e6dcc0dfba4bd6e",
+      "occurrences": 1
+    }
+  ]
+}

@@ -1,0 +1,333 @@
+//! A new SchLib component with its content in one write (R14: a part made over MCP): into a new library file or
+//! appended to an existing one; owners, header list, `Weight` and the untouched streams checked on the written bytes.
+use std::path::{Path, PathBuf};
+use tr_io_refeda::records;
+use tr_io_refeda::schlib::{self, LibEdit};
+use tr_model::sch::{Props, SchKind};
+use tr_model::units::{mil, Point};
+
+fn dir(tag: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("tr_schlib_np_{tag}_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+fn edit(props: Props) -> LibEdit {
+    LibEdit {
+        props,
+        record: None,
+        untouched: false,
+    }
+}
+
+fn text(s: &str) -> Props {
+    records::parse_props(s.as_bytes())
+}
+
+fn pin(x: f64, y: f64, name: &str, des: &str, orientation: u8) -> LibEdit {
+    let mut p =
+        tr_io_refeda::schdoc::new::pin(Point::mil(x, y), name, des, mil(300.0), orientation);
+    tr_io_refeda::schdoc::sync_props(&mut p);
+    edit(p.props)
+}
+
+/// LDO3: component, body rectangle, designator, implementation list (index 3) and its model, then three pins given
+/// last (the writer moves them in front of the graphics).
+fn ldo_objects() -> Vec<LibEdit> {
+    let mut rect =
+        tr_io_refeda::schdoc::new::lib_rect(Point::mil(-300.0, -200.0), Point::mil(300.0, 200.0));
+    tr_io_refeda::schdoc::sync_props(&mut rect);
+    vec![
+        edit(text("|RECORD=1|PartCount=2|DisplayModeCount=1|OwnerPartId=-1|CurrentPartId=1|LibraryPath=*|AreaColor=11599871|Color=128")),
+        edit(rect.props),
+        edit(text("|RECORD=34|OwnerPartId=-1|Location.X=-30|Location.Y=22|Color=8388608|FontID=1|Text=U?|Name=Designator")),
+        edit(text("|RECORD=44")),
+        edit(text("|RECORD=45|OwnerIndex=3|ModelName=SOT23|ModelType=PCBLIB|DatafileCount=1|ModelDatafileEntity0=Lib.PcbLib|ModelDatafileKind0=PCBLib|IsCurrent=T")),
+        pin(-600.0, 0.0, "VIN", "3", 0),
+        pin(600.0, 0.0, "VOUT", "2", 2),
+        pin(0.0, -500.0, "GND", "1", 1),
+    ]
+}
+
+fn streams(bytes: &[u8]) -> Vec<(String, Vec<u8>)> {
+    use std::io::Read;
+    let mut c = cfb::CompoundFile::open(std::io::Cursor::new(bytes)).unwrap();
+    let names: Vec<String> = c
+        .walk()
+        .filter(|e| e.is_stream())
+        .map(|e| e.path().to_string_lossy().replace('\\', "/"))
+        .collect();
+    let mut out = Vec::new();
+    for n in names {
+        let mut d = Vec::new();
+        c.open_stream(&n).unwrap().read_to_end(&mut d).unwrap();
+        out.push((n, d));
+    }
+    out.sort();
+    out
+}
+
+fn stream(bytes: &[u8], name: &str) -> Vec<u8> {
+    streams(bytes).into_iter().find(|x| x.0 == name).unwrap().1
+}
+
+fn header(bytes: &[u8]) -> Props {
+    records::parse_props(&stream(bytes, "/FileHeader")[4..])
+}
+
+fn sample(d: &Path) -> PathBuf {
+    let p = d.join("Sample.SchLib");
+    tr_io_refeda::sample::write_sample_schlib(&p).unwrap();
+    p
+}
+
+/// The raw `OWNERINDEX` of the model record and the record index of the implementation list in a `Data` stream.
+fn raw_model_owner(data: &[u8]) -> (Option<i64>, usize) {
+    let recs = records::split_raw(data).unwrap();
+    let props: Vec<Props> = recs
+        .iter()
+        .map(|(k, r)| {
+            if *k == 0 {
+                records::parse_props(&r[4..])
+            } else {
+                Props::default()
+            }
+        })
+        .collect();
+    let model = props
+        .iter()
+        .find(|p| p.get("RECORD") == Some("45"))
+        .unwrap();
+    let list = props
+        .iter()
+        .position(|p| p.get("RECORD") == Some("44"))
+        .unwrap();
+    (model.get_i64("OwnerIndex"), list)
+}
+
+#[test]
+fn a_new_library_holds_the_new_part_with_its_pins_and_footprint_model() {
+    let d = dir("new");
+    let path = d.join("Proj.SchLib");
+    schlib::add_schlib_component_with_objects(
+        None,
+        &path,
+        "LDO3",
+        "3.3 V regulator",
+        &ldo_objects(),
+    )
+    .unwrap();
+    let bytes = std::fs::read(&path).unwrap();
+    let lib = schlib::read_schlib_bytes(&bytes).unwrap();
+    assert_eq!(lib.len(), 1);
+    let c = &lib[0];
+    assert_eq!(
+        (c.name.as_str(), c.description.as_str()),
+        ("LDO3", "3.3 V regulator")
+    );
+    assert_eq!(c.storage, "/LDO3");
+    let pins: Vec<_> = c
+        .objects
+        .iter()
+        .filter(|o| o.kind == SchKind::Pin)
+        .collect();
+    let des: Vec<_> = pins
+        .iter()
+        .map(|p| p.props.get("Designator").unwrap())
+        .collect();
+    assert_eq!(des, ["3", "2", "1"]);
+    assert_eq!(pins[0].props.get("Name"), Some("VIN"));
+    assert_eq!(pins[0].location, Point::mil(-600.0, 0.0));
+    assert_eq!(pins[2].location, Point::mil(0.0, -500.0));
+    assert_eq!(pins[0].pin_length, mil(300.0));
+    // the model stays under its implementation list
+    let list = c
+        .objects
+        .iter()
+        .position(|o| o.props.get("RECORD") == Some("44"))
+        .unwrap();
+    let model = c
+        .objects
+        .iter()
+        .find(|o| o.props.get("RECORD") == Some("45"))
+        .unwrap();
+    assert_eq!(model.owner.map(|o| o.0 as usize), Some(list));
+    assert_eq!(model.props.get("ModelName"), Some("SOT23"));
+    // raw bytes: OWNERINDEX = record index of the list in the final order; pins in front, no pin last; keys upper case
+    let data = stream(&bytes, "/LDO3/Data");
+    let (owner, list_rec) = raw_model_owner(&data);
+    assert_eq!(owner, Some(list_rec as i64));
+    let recs = records::split_raw(&data).unwrap();
+    let kinds: Vec<u8> = recs.iter().map(|r| r.0).collect();
+    assert_eq!(kinds, [0, 1, 1, 1, 0, 0, 0, 0]);
+    assert!(String::from_utf8_lossy(recs[0].1).contains("|LIBREFERENCE=LDO3|"));
+    // header: the sample's keys, a fresh UniqueID, one component, Weight = record count
+    let h = header(&bytes);
+    assert_eq!(h.get("CompCount"), Some("1"));
+    assert_eq!(h.get("LibRef0"), Some("LDO3"));
+    assert_eq!(h.get("CompDescr0"), Some("3.3 V regulator"));
+    assert_eq!(h.get("PartCount0"), Some("2"));
+    assert_eq!(h.get_i64("Weight"), Some(recs.len() as i64));
+    assert_eq!(h.get("FontName1"), Some("Times New Roman"));
+    let uid = h.get("UniqueID").unwrap();
+    assert!(uid != "ESSAMPLE" && uid.len() == 8 && uid.chars().all(|c| c.is_ascii_uppercase()));
+    let names: Vec<String> = streams(&bytes).into_iter().map(|x| x.0).collect();
+    assert_eq!(names, ["/FileHeader", "/LDO3/Data", "/Storage"]);
+    // the compound-file version of the sample (the reference writes version 3)
+    let sample_bytes = std::fs::read(sample(&d)).unwrap();
+    let v = |b: &[u8]| {
+        cfb::CompoundFile::open(std::io::Cursor::new(b.to_vec()))
+            .unwrap()
+            .version()
+    };
+    assert_eq!(v(&bytes), v(&sample_bytes));
+    assert!(!d.join("Proj.SchLib.tmp").exists());
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Corpus (not in CI): every decodable component of the library in `TR_SCHLIB`, rebuilt as a NEW part from its read
+/// properties, reads back record for record with the same properties and owners.
+#[test]
+fn corpus_parts_rebuilt_as_new_parts_read_back_alike() {
+    let Ok(src) = std::env::var("TR_SCHLIB") else {
+        eprintln!("TR_SCHLIB unset – skipped");
+        return;
+    };
+    let d = dir("corpus");
+    let mut n = 0;
+    for (k, c) in schlib::read_schlib(Path::new(&src))
+        .unwrap()
+        .iter()
+        .enumerate()
+    {
+        if c.undecoded > 0 {
+            continue;
+        }
+        let objs: Vec<LibEdit> = c.objects.iter().map(|o| edit(o.props.clone())).collect();
+        let path = d.join(format!("c{k}.SchLib"));
+        if let Err(e) =
+            schlib::add_schlib_component_with_objects(None, &path, &c.name, &c.description, &objs)
+        {
+            assert!(e.to_string().contains("component name"), "{}: {e}", c.name);
+            continue;
+        }
+        let back = schlib::read_schlib(&path).unwrap();
+        let b = &back[0];
+        let order = schlib::pins_not_last(&objs);
+        assert_eq!(b.objects.len(), order.len(), "{}", c.name);
+        for (o, w) in b.objects.iter().zip(&order) {
+            for (key, v) in &w.props.0 {
+                if key != "OwnerIndex" {
+                    assert_eq!(o.props.get(key), Some(v.as_str()), "{}: {key}", c.name);
+                }
+            }
+        }
+        let kinds = |v: &[tr_model::sch::SchObject]| v.iter().map(|o| o.kind).collect::<Vec<_>>();
+        if order.len() == c.objects.len() && kinds(&b.objects) == kinds(&c.objects) {
+            let owners =
+                |v: &[tr_model::sch::SchObject]| v.iter().map(|o| o.owner).collect::<Vec<_>>();
+            assert_eq!(owners(&b.objects), owners(&c.objects), "{} owners", c.name);
+        }
+        n += 1;
+    }
+    eprintln!("{n} corpus parts rebuilt");
+    assert!(n > 0);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn a_new_library_never_overwrites_an_existing_file() {
+    let d = dir("exists");
+    let path = d.join("Proj.SchLib");
+    std::fs::write(&path, b"not a library").unwrap();
+    let e = schlib::add_schlib_component_with_objects(None, &path, "LDO3", "", &ldo_objects())
+        .unwrap_err();
+    assert!(e.to_string().contains("exists"), "{e}");
+    assert_eq!(std::fs::read(&path).unwrap(), b"not a library");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn a_part_appended_to_a_library_extends_its_header_and_leaves_the_rest_byte_identical() {
+    let d = dir("append");
+    let p = sample(&d);
+    let before = std::fs::read(&p).unwrap();
+    let objs = ldo_objects();
+    schlib::add_schlib_component_with_objects(Some(&p), &p, "LDO3", "Regulator", &objs).unwrap();
+    let after = std::fs::read(&p).unwrap();
+    let lib = schlib::read_schlib_bytes(&after).unwrap();
+    let names: Vec<_> = lib.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["LDO3", "RES"]);
+    let (hb, ha) = (header(&before), header(&after));
+    assert_eq!(ha.get("CompCount"), Some("2"));
+    assert_eq!(ha.get("LibRef0"), Some("RES"));
+    assert_eq!(ha.get("LibRef1"), Some("LDO3"));
+    assert_eq!(ha.get("CompDescr1"), Some("Regulator"));
+    assert_eq!(ha.get("PartCount1"), Some("2"));
+    assert_eq!(ha.get("UniqueID"), hb.get("UniqueID"));
+    assert_eq!(
+        ha.get_i64("Weight"),
+        hb.get_i64("Weight").map(|w| w + objs.len() as i64)
+    );
+    for (n, data) in streams(&before) {
+        if n != "/FileHeader" {
+            assert!(stream(&after, &n) == data, "{n} changed");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn bad_names_and_owners_are_refused_and_write_nothing() {
+    let d = dir("bad");
+    let p = sample(&d);
+    let before = std::fs::read(&p).unwrap();
+    let out = d.join("out.SchLib");
+    let objs = ldo_objects();
+    for name in ["res", "A:B", "A/B", "A!B", "A\\B", "", &"X".repeat(32)] {
+        assert!(
+            schlib::add_schlib_component_with_objects(Some(&p), &out, name, "", &objs).is_err(),
+            "{name:?}"
+        );
+        assert!(
+            schlib::add_schlib_component_with_objects(None, &out, name, "", &objs).is_err()
+                || name == "res"
+        );
+    }
+    let _ = std::fs::remove_file(&out);
+    // an owner that is not an earlier object (itself, or no object at all)
+    for owner in ["4", "99"] {
+        let mut bad = ldo_objects();
+        bad[4].props.set("OwnerIndex", owner);
+        assert!(
+            schlib::add_schlib_component_with_objects(Some(&p), &out, "LDO3", "", &bad).is_err()
+        );
+    }
+    // objects read from a file are not new
+    let mut read = ldo_objects();
+    read[1].record = Some(1);
+    assert!(schlib::add_schlib_component_with_objects(Some(&p), &out, "LDO3", "", &read).is_err());
+    // the component record first
+    let mut first = ldo_objects();
+    first.swap(0, 1);
+    assert!(schlib::add_schlib_component_with_objects(Some(&p), &out, "LDO3", "", &first).is_err());
+    assert!(!out.exists());
+    assert_eq!(std::fs::read(&p).unwrap(), before);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn a_failed_self_check_leaves_the_library_as_it_was() {
+    let d = dir("check");
+    let p = sample(&d);
+    let before = std::fs::read(&p).unwrap();
+    // IndexInSheet is not a library property: the reader drops it, so the written part does not read back equal
+    let mut objs = ldo_objects();
+    objs[2].props.set("IndexInSheet", "3");
+    let e = schlib::add_schlib_component_with_objects(Some(&p), &p, "LDO3", "", &objs).unwrap_err();
+    assert!(e.to_string().contains("self-check"), "{e}");
+    assert_eq!(std::fs::read(&p).unwrap(), before);
+    assert!(!d.join("Sample.SchLib.tmp").exists());
+    let _ = std::fs::remove_dir_all(&d);
+}

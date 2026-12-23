@@ -1,0 +1,278 @@
+{
+  "schema": 1,
+  "id": "dc-limit-behind-series-met",
+  "title": "Drop limit behind a series element, met",
+  "checks": "no false alarm behind a series element",
+  "model": {
+    "dc": {
+      "layers": [
+        {
+          "index": 0,
+          "thickness_m": 3.5e-05,
+          "z_m": 0.0015
+        },
+        {
+          "index": 1,
+          "thickness_m": 3.5e-05,
+          "z_m": 0.0
+        }
+      ],
+      "material": {
+        "sigma_20_s_per_m": 58000000.0,
+        "alpha_per_k": 0.00393,
+        "temp_c": 20.0
+      },
+      "nets": [
+        {
+          "name": "P5V",
+          "copper": [
+            {
+              "layer": 0,
+              "shape": {
+                "rect": [
+                  -0.0001,
+                  0.0,
+                  0.0501,
+                  0.01
+                ]
+              }
+            }
+          ],
+          "barrels": [],
+          "terminals": [
+            {
+              "pin": "J1.1",
+              "contacts": [
+                {
+                  "layer": 0,
+                  "shape": {
+                    "rect": [
+                      -0.0001,
+                      0.0,
+                      0.0,
+                      0.01
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "pin": "D1.1",
+              "contacts": [
+                {
+                  "layer": 0,
+                  "shape": {
+                    "rect": [
+                      0.05,
+                      0.0,
+                      0.0501,
+                      0.01
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "P5V_F",
+          "copper": [
+            {
+              "layer": 0,
+              "shape": {
+                "rect": [
+                  0.0519,
+                  0.0,
+                  0.1021,
+                  0.002
+                ]
+              }
+            }
+          ],
+          "barrels": [],
+          "terminals": [
+            {
+              "pin": "D1.2",
+              "contacts": [
+                {
+                  "layer": 0,
+                  "shape": {
+                    "rect": [
+                      0.0519,
+                      0.0,
+                      0.052,
+                      0.002
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "pin": "U1.1",
+              "contacts": [
+                {
+                  "layer": 0,
+                  "shape": {
+                    "rect": [
+                      0.102,
+                      0.0,
+                      0.1021,
+                      0.002
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "GND",
+          "copper": [
+            {
+              "layer": 1,
+              "shape": {
+                "rect": [
+                  -0.0001,
+                  0.0,
+                  0.1021,
+                  0.04
+                ]
+              }
+            }
+          ],
+          "barrels": [],
+          "terminals": [
+            {
+              "pin": "J1.2",
+              "contacts": [
+                {
+                  "layer": 1,
+                  "shape": {
+                    "rect": [
+                      -0.0001,
+                      0.0,
+                      0.0,
+                      0.04
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "pin": "U1.2",
+              "contacts": [
+                {
+                  "layer": 1,
+                  "shape": {
+                    "rect": [
+                      0.102,
+                      0.0,
+                      0.1021,
+                      0.04
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "devices": [
+        {
+          "id": "PS1",
+          "type": "voltage_source",
+          "plus": [
+            "J1.1"
+          ],
+          "minus": [
+            "J1.2"
+          ],
+          "v": 5.0,
+          "r_out_ohm": 0.0
+        },
+        {
+          "id": "D1",
+          "type": "series",
+          "plus": [
+            "D1.1"
+          ],
+          "minus": [
+            "D1.2"
+          ],
+          "r_ohm": 0.0001,
+          "v_drop": 0.0
+        },
+        {
+          "id": "U1",
+          "type": "current_sink",
+          "plus": [
+            "U1.1"
+          ],
+          "minus": [
+            "U1.2"
+          ],
+          "i_a": 5.0
+        }
+      ],
+      "max_drop_fraction": 0.03
+    }
+  },
+  "expected": [
+    {
+      "quantity": {
+        "drop_over_limit": {
+          "nets": [
+            "P5V",
+            "P5V_F",
+            "GND"
+          ]
+        }
+      },
+      "unit": "1",
+      "value": 0.0,
+      "rel_tol": 0.0,
+      "abs_tol": 0.0
+    },
+    {
+      "quantity": {
+        "voltage_between": {
+          "plus": "U1.1",
+          "minus": "U1.2"
+        }
+      },
+      "unit": "V",
+      "value": 4.919327586206896,
+      "rel_tol": 0.0001
+    },
+    {
+      "quantity": {
+        "voltage_between": {
+          "plus": "D1.2",
+          "minus": "U1.1"
+        }
+      },
+      "unit": "V",
+      "value": 0.06157635467980296,
+      "rel_tol": 0.01
+    },
+    {
+      "quantity": {
+        "voltage_between": {
+          "plus": "U1.2",
+          "minus": "J1.2"
+        }
+      },
+      "unit": "V",
+      "value": 0.006280788177339902,
+      "rel_tol": 0.01
+    }
+  ],
+  "derivation": [
+    "The circuit of dc-limit-behind-series with a limit of 3 % = 150 mV; everything together drops 80.7 mV.",
+    "Load voltage: 5 V - I (sum of the strips + 0.1 mohm of the element)."
+  ],
+  "references": [
+    "Ohm's law for a uniform conductor, R = L / (sigma t W)"
+  ],
+  "limits": "Which voltage the limit refers to does not matter here: 1 % of 5 V or of the voltage after the element is the same, and the outcome is the same for the drop of the copper alone and for the drop from the source."
+}

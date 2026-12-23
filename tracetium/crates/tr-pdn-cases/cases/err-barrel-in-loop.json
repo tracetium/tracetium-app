@@ -1,0 +1,199 @@
+{
+  "schema": 1,
+  "id": "err-barrel-in-loop",
+  "title": "Via in the middle of a copper loop",
+  "checks": "a via is not joined to copper that only surrounds it",
+  "model": {
+    "dc": {
+      "layers": [
+        {
+          "index": 0,
+          "thickness_m": 3.5e-05,
+          "z_m": 0.0015
+        },
+        {
+          "index": 1,
+          "thickness_m": 3.5e-05,
+          "z_m": 0.0
+        }
+      ],
+      "material": {
+        "sigma_20_s_per_m": 58000000.0,
+        "alpha_per_k": 0.00393,
+        "temp_c": 20.0
+      },
+      "nets": [
+        {
+          "name": "P",
+          "copper": [
+            {
+              "layer": 0,
+              "shape": {
+                "frame": {
+                  "outer": [
+                    -0.01,
+                    -0.01,
+                    0.01,
+                    0.01
+                  ],
+                  "inner": [
+                    -0.009,
+                    -0.009,
+                    0.009,
+                    0.009
+                  ]
+                }
+              }
+            },
+            {
+              "layer": 1,
+              "shape": {
+                "rect": [
+                  -0.01,
+                  -0.01,
+                  0.01,
+                  0.01
+                ]
+              }
+            }
+          ],
+          "barrels": [
+            {
+              "id": "V1",
+              "at": [
+                0,
+                0
+              ],
+              "drill_m": 0.0003,
+              "plating_m": 2.5e-05,
+              "from": 0,
+              "to": 1
+            }
+          ],
+          "terminals": [
+            {
+              "pin": "J1.1",
+              "contacts": [
+                {
+                  "layer": 0,
+                  "shape": {
+                    "rect": [
+                      -0.01,
+                      -0.01,
+                      -0.009,
+                      -0.009
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "pin": "U1.1",
+              "contacts": [
+                {
+                  "layer": 1,
+                  "shape": {
+                    "rect": [
+                      -0.01,
+                      0.009,
+                      -0.009,
+                      0.01
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "RETURN",
+          "copper": [
+            {
+              "layer": 0,
+              "shape": {
+                "rect": [
+                  0.0,
+                  -0.03,
+                  0.0051,
+                  -0.025
+                ]
+              }
+            }
+          ],
+          "barrels": [],
+          "terminals": [
+            {
+              "pin": "PS1.2",
+              "contacts": [
+                {
+                  "layer": 0,
+                  "shape": {
+                    "rect": [
+                      0.0,
+                      -0.03,
+                      0.0001,
+                      -0.025
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "pin": "RT1.1",
+              "contacts": [
+                {
+                  "layer": 0,
+                  "shape": {
+                    "rect": [
+                      0.005,
+                      -0.03,
+                      0.0051,
+                      -0.025
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "devices": [
+        {
+          "id": "PS1",
+          "type": "voltage_source",
+          "plus": [
+            "J1.1"
+          ],
+          "minus": [
+            "PS1.2"
+          ],
+          "v": 1.0,
+          "r_out_ohm": 0.0
+        },
+        {
+          "id": "I1",
+          "type": "current_sink",
+          "plus": [
+            "U1.1"
+          ],
+          "minus": [
+            "RT1.1"
+          ],
+          "i_a": 1.0
+        }
+      ]
+    }
+  },
+  "expected": [
+    {
+      "error": [
+        "disconnected"
+      ]
+    }
+  ],
+  "derivation": [
+    "The top copper is a loop of 20 mm x 20 mm, 1 mm wide, of the same net; the only via stands in its middle, 9 mm from it, so nothing joins the layers."
+  ],
+  "references": [],
+  "limits": "The case fixes the reason, not the wording. Where two reasons describe the same fault, either is accepted."
+}

@@ -1,0 +1,248 @@
+{
+  "schema": 1,
+  "id": "dc-via-through-cutout",
+  "title": "Via through a cut-out of its own net",
+  "checks": "a via is not joined to copper it does not touch",
+  "model": {
+    "dc": {
+      "layers": [
+        {
+          "index": 0,
+          "thickness_m": 3.5e-05,
+          "z_m": 0.0015
+        },
+        {
+          "index": 1,
+          "thickness_m": 3.5e-05,
+          "z_m": 0.001
+        },
+        {
+          "index": 2,
+          "thickness_m": 3.5e-05,
+          "z_m": 0.0
+        }
+      ],
+      "material": {
+        "sigma_20_s_per_m": 58000000.0,
+        "alpha_per_k": 0.00393,
+        "temp_c": 20.0
+      },
+      "nets": [
+        {
+          "name": "P",
+          "copper": [
+            {
+              "layer": 0,
+              "shape": {
+                "ring": {
+                  "center": [
+                    0.0,
+                    0.0
+                  ],
+                  "r_in": 0.003,
+                  "r_out": 0.0051
+                }
+              }
+            },
+            {
+              "layer": 1,
+              "shape": {
+                "circle": {
+                  "center": [
+                    0.0,
+                    0.0
+                  ],
+                  "r": 0.0051
+                }
+              }
+            },
+            {
+              "layer": 2,
+              "shape": {
+                "circle": {
+                  "center": [
+                    0.0,
+                    0.0
+                  ],
+                  "r": 0.0051
+                }
+              }
+            }
+          ],
+          "barrels": [
+            {
+              "id": "V1",
+              "at": [
+                0,
+                0
+              ],
+              "drill_m": 0.0003,
+              "plating_m": 2.5e-05,
+              "from": 0,
+              "to": 2
+            }
+          ],
+          "terminals": [
+            {
+              "pin": "J1.1",
+              "contacts": [
+                {
+                  "layer": 1,
+                  "shape": {
+                    "ring": {
+                      "center": [
+                        0.0,
+                        0.0
+                      ],
+                      "r_in": 0.005,
+                      "r_out": 0.0051
+                    }
+                  }
+                },
+                {
+                  "layer": 0,
+                  "shape": {
+                    "ring": {
+                      "center": [
+                        0.0,
+                        0.0
+                      ],
+                      "r_in": 0.005,
+                      "r_out": 0.0051
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "pin": "U1.1",
+              "contacts": [
+                {
+                  "layer": 2,
+                  "shape": {
+                    "ring": {
+                      "center": [
+                        0.0,
+                        0.0
+                      ],
+                      "r_in": 0.005,
+                      "r_out": 0.0051
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "RETURN",
+          "copper": [
+            {
+              "layer": 0,
+              "shape": {
+                "rect": [
+                  0.0,
+                  -0.03,
+                  0.0051,
+                  -0.025
+                ]
+              }
+            }
+          ],
+          "barrels": [],
+          "terminals": [
+            {
+              "pin": "PS1.2",
+              "contacts": [
+                {
+                  "layer": 0,
+                  "shape": {
+                    "rect": [
+                      0.0,
+                      -0.03,
+                      0.0001,
+                      -0.025
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "pin": "RT1.1",
+              "contacts": [
+                {
+                  "layer": 0,
+                  "shape": {
+                    "rect": [
+                      0.005,
+                      -0.03,
+                      0.0051,
+                      -0.025
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "devices": [
+        {
+          "id": "PS1",
+          "type": "voltage_source",
+          "plus": [
+            "J1.1"
+          ],
+          "minus": [
+            "PS1.2"
+          ],
+          "v": 1.0,
+          "r_out_ohm": 0.0
+        },
+        {
+          "id": "I1",
+          "type": "current_sink",
+          "plus": [
+            "U1.1"
+          ],
+          "minus": [
+            "RT1.1"
+          ],
+          "i_a": 1.0
+        }
+      ]
+    }
+  },
+  "expected": [
+    {
+      "quantity": {
+        "voltage_between": {
+          "plus": "J1.1",
+          "minus": "U1.1"
+        }
+      },
+      "unit": "V",
+      "value": 0.00134810775295177,
+      "rel_tol": 0.01
+    },
+    {
+      "quantity": {
+        "barrel_current": {
+          "barrel": "V1"
+        }
+      },
+      "unit": "A",
+      "value": 1.0,
+      "rel_tol": 0.0001
+    }
+  ],
+  "derivation": [
+    "On the top layer the copper ends 3 mm from the centre of the via, 2.85 mm from its wall; it carries no current.",
+    "As dc-barrel-coaxial between the second and the third layer: two discs and 1.0 mm of barrel. A via joined to the edge of the cut-out would give a second path and about half the resistance of the first disc."
+  ],
+  "references": [
+    "Steady conduction in two dimensions (Laplace equation), any electromagnetics textbook",
+    "Ohm's law for a uniform conductor, R = L / (sigma t W)"
+  ],
+  "limits": "The hole in the top copper is 20 times wider than the drill; how much wider a hole may be and still count as the hole of the via is for the contract to say."
+}

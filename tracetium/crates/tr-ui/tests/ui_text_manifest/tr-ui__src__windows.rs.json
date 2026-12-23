@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "source": "tracetium/crates/tr-ui/src/windows.rs",
+  "source_sha256": "038fc27bfeecb2449195360bfc7b117bf8c99f256498811ac7812f40c5d67951",
+  "status": "candidate-superset; semantic sink classification pending spec review",
+  "excluded_test_literals": 22,
+  "counts": {
+    "presentation-candidate": 1,
+    "unclassified-literal": 1
+  },
+  "entries": [
+    {
+      "region": "/viewport_of:ce29baab64fe",
+      "category": "unclassified-literal",
+      "literal_sha256": "a299ef67bfb8a4de08ea80c88c2a8776bdc7c8007f52c674c061565123d793dc",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:eba4cd6b2294/title:faed15e3495e",
+      "category": "presentation-candidate",
+      "literal_sha256": "b5c34ff75671f842d966f0ad48b947adcd05d59cad2f84727866248b482b24a5",
+      "occurrences": 1
+    }
+  ]
+}

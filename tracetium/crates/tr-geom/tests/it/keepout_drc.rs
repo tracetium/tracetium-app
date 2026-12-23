@@ -1,0 +1,510 @@
+//! Copper ↔ keep-out primitive DRC (run 35, DESIGN.md §6w): RefEDA reports
+//! copper too close to a region / track / fill on the Keep-Out layer (every
+//! copper layer) or to a copper primitive with the keep-out flag (its own
+//! layer) as a clearance violation. `check_all` reports them as
+//! `FindingKind::Keepout` (objs = [copper, keep-out]) with the gap of the
+//! clearance rule between the copper object and the keep-out (no net);
+//! `OnlineCheck` keeps them current per edit.
+
+use tr_geom::check::{check_all, CheckOpts, FindingKind, OnlineCheck};
+use tr_geom::model::{check_keepouts, from_model, keepout_gap_for, ModelClearance, PourCache};
+use tr_geom::shape::*;
+use tr_model::*;
+
+const RULE: Coord = 150 * UM;
+const GND_RULE: Coord = MM;
+
+struct Ids {
+    region: RegionId,
+    ko_trk: TrackId,
+    fill: FillId,
+    /// top track crossing the region (SIG)
+    cross: TrackId,
+    /// top track 100 µm right of the region (SIG): 100 < 150
+    near: TrackId,
+    /// top track 200 µm right of the region (SIG): clean
+    far: TrackId,
+    /// GND track 600 µm below the region: 600 < 1000
+    gnd_trk: TrackId,
+    /// SIG tracks 100 µm above the flagged bottom track, on top (clean) and bottom (violation)
+    over_top: TrackId,
+    over_bot: TrackId,
+    /// pad of U1 inside U1's own keep-out region (not checked)
+    own_pad: PadId,
+    own_ko: RegionId,
+}
+
+fn board() -> (BoardBuilder, Ids) {
+    let mut b = Board::builder(2, MM * 16 / 10);
+    b.outline_rect(Rect::new(Point::new(0, 0), Point::new(40 * MM, 30 * MM)));
+    let gnd = b.net("GND");
+    let sig = b.net("SIG");
+    b.add_rule(
+        "all",
+        2,
+        Scope::All,
+        Scope::All,
+        RuleKind::Clearance { gap: RULE },
+    );
+    b.add_rule(
+        "gnd",
+        1,
+        Scope::Net("GND".into()),
+        Scope::All,
+        RuleKind::Clearance { gap: GND_RULE },
+    );
+    b.add_rule(
+        "gnd",
+        1,
+        Scope::Net("GND".into()),
+        Scope::All,
+        RuleKind::ClearanceObjects {
+            pairs: vec![("Poly".into(), "Fill".into(), 500 * UM)],
+        },
+    );
+    let sq = Contour::rect(Rect::new(
+        Point::new(10 * MM, 10 * MM),
+        Point::new(14 * MM, 14 * MM),
+    ));
+    let region = b.add_region(
+        Layer::KeepOut,
+        tr_model::Shape::new(sq),
+        RegionKind::Copper,
+        None,
+    );
+    let ko_trk = b.add_track(
+        Layer::Copper(1),
+        Point::new(20 * MM, 20 * MM),
+        Point::new(30 * MM, 20 * MM),
+        200 * UM,
+        None,
+    );
+    b.track_mut(ko_trk).unwrap().flags.keepout = true;
+    let fill = b.add_fill(
+        Layer::KeepOut,
+        Point::new(30 * MM, 5 * MM),
+        Point::new(34 * MM, 8 * MM),
+        0.0,
+        None,
+    );
+    let w = 200 * UM;
+    let t = Layer::Copper(0);
+    let cross = b.add_track(
+        t,
+        Point::new(8 * MM, 12 * MM),
+        Point::new(16 * MM, 12 * MM),
+        w,
+        Some(sig),
+    );
+    let x = 14 * MM + w / 2;
+    let near = b.add_track(
+        t,
+        Point::new(x + 100 * UM, 11 * MM),
+        Point::new(x + 100 * UM, 12 * MM),
+        w,
+        Some(sig),
+    );
+    let far = b.add_track(
+        t,
+        Point::new(x + 200 * UM, 15 * MM),
+        Point::new(x + 200 * UM, 16 * MM),
+        w,
+        Some(sig),
+    );
+    let y = 10 * MM - w / 2 - 600 * UM;
+    let gnd_trk = b.add_track(
+        t,
+        Point::new(11 * MM, y),
+        Point::new(13 * MM, y),
+        w,
+        Some(gnd),
+    );
+    let y = 20 * MM + 100 * UM + w / 2 + 100 * UM;
+    let over_top = b.add_track(
+        t,
+        Point::new(22 * MM, y),
+        Point::new(24 * MM, y),
+        w,
+        Some(sig),
+    );
+    let over_bot = b.add_track(
+        Layer::Copper(1),
+        Point::new(22 * MM, y),
+        Point::new(24 * MM, y),
+        w,
+        Some(sig),
+    );
+    let u1 = b.add_component("U1", "KO", Point::new(5 * MM, 25 * MM), 0.0, Side::Top);
+    let own = Contour::rect(Rect::new(
+        Point::new(4 * MM, 24 * MM),
+        Point::new(6 * MM, 26 * MM),
+    ));
+    let own_ko = b.add_region(
+        Layer::KeepOut,
+        tr_model::Shape::new(own),
+        RegionKind::Copper,
+        None,
+    );
+    b.region_mut(own_ko).unwrap().component = Some(u1);
+    let own_pad = b.add_smd_pad(
+        Some(u1),
+        "1",
+        Point::new(5 * MM, 25 * MM),
+        t,
+        PadShape::rect(MM / 2, MM / 2),
+        Some(sig),
+    );
+    let _ = b.take_changes();
+    (
+        b,
+        Ids {
+            region,
+            ko_trk,
+            fill,
+            cross,
+            near,
+            far,
+            gnd_trk,
+            over_top,
+            over_bot,
+            own_pad,
+            own_ko,
+        },
+    )
+}
+
+fn ko_findings(g: &tr_geom::board::GeomBoard, b: &Board) -> Vec<tr_geom::check::Finding> {
+    let opts = CheckOpts {
+        keepouts: true,
+        ..CheckOpts::none()
+    };
+    check_all(g, b, None, &opts)
+}
+
+#[test]
+fn copper_near_keepouts_is_reported_with_the_rule_gap() {
+    let (b, ids) = board();
+    let bd = b.board();
+    assert_eq!(
+        keepout_gap_for(
+            bd,
+            bd.net_by_name("GND").map(|n| n.id),
+            Some("Track"),
+            None,
+            Layer::Copper(0),
+            "Fill",
+            None
+        ),
+        GND_RULE
+    );
+    assert_eq!(
+        keepout_gap_for(
+            bd,
+            bd.net_by_name("GND").map(|n| n.id),
+            Some("Polygon"),
+            None,
+            Layer::Copper(0),
+            "Fill",
+            None
+        ),
+        500 * UM
+    );
+    assert_eq!(
+        keepout_gap_for(
+            bd,
+            bd.net_by_name("SIG").map(|n| n.id),
+            Some("Track"),
+            None,
+            Layer::Copper(0),
+            "Region",
+            None
+        ),
+        RULE
+    );
+    let g = from_model(bd);
+    let f = ko_findings(&g, bd);
+    let got: Vec<(u8, u64, u64, i64, i64)> = f
+        .iter()
+        .map(|x| {
+            (
+                x.layer.unwrap(),
+                x.objs[0],
+                x.objs[1],
+                x.actual.round() as i64,
+                x.required,
+            )
+        })
+        .collect();
+    let want = vec![
+        (0, ids.cross.0, ids.region.0, 0, RULE),
+        (0, ids.near.0, ids.region.0, 100 * UM, RULE),
+        (0, ids.gnd_trk.0, ids.region.0, 600 * UM, GND_RULE),
+        (1, ids.over_bot.0, ids.ko_trk.0, 100 * UM, RULE),
+        // RefEDA probe K1 (run 45): a component-owned keep-out is checked against its own pad
+        (0, ids.own_pad.0, ids.own_ko.0, 0, RULE),
+    ];
+    let mut want = want;
+    want.sort_by_key(|w| (w.0, w.1, w.2));
+    assert_eq!(got, want);
+    assert!(f.iter().all(|x| x.kind == FindingKind::Keepout));
+    for clean in [ids.far.0, ids.over_top.0] {
+        assert!(f.iter().all(|x| x.objs[0] != clean), "{clean} reported");
+    }
+    assert!(f.iter().all(|x| x.objs[1] != ids.fill.0));
+    // the SIG net on the GND finding? no: nets = the copper object's net only
+    let gf = f.iter().find(|x| x.objs[0] == ids.gnd_trk.0).unwrap();
+    assert_eq!(gf.nets, vec![bd.net_by_name("GND").map(|n| n.id).unwrap()]);
+    // witness point on the crossing track lies inside the region
+    let cf = f.iter().find(|x| x.objs[0] == ids.cross.0).unwrap();
+    assert!(
+        cf.at.x >= 10 * MM - UM
+            && cf.at.x <= 14 * MM + UM
+            && (cf.at.y - 12 * MM).abs() <= 100 * UM + UM,
+        "{:?}",
+        cf.at
+    );
+    // the default check set includes the keep-out check
+    assert!(CheckOpts::default().keepouts);
+    assert_eq!(check_keepouts(&g, bd).len(), 5);
+}
+
+#[test]
+fn pours_cut_by_keepouts_are_keepout_clean() {
+    let (mut b, _) = board();
+    let gnd = b.board().net_by_name("GND").map(|n| n.id);
+    for l in 0..2u8 {
+        let zone = Contour::rect(Rect::new(Point::new(MM, MM), Point::new(39 * MM, 29 * MM)));
+        b.add_polygon("GND", Layer::Copper(l), zone, gnd, PourSettings::default());
+    }
+    let _ = b.take_changes();
+    let rule = ModelClearance::new(b.board());
+    let mut g = from_model(b.board());
+    let mut cache = PourCache::new(PourCache::RECOMMENDED_TILE);
+    cache.pour_all(&mut g, &mut b, &rule);
+    let f = ko_findings(&g, b.board());
+    let pours: Vec<u64> = b.board().polygons().iter().map(|p| p.id.0).collect();
+    assert!(
+        f.iter().all(|x| !pours.contains(&x.objs[0])),
+        "pour copper reported against a keep-out: {f:?}"
+    );
+    assert_eq!(f.len(), 5, "{f:?}"); // incl. U1 pad ↔ U1 keep-out (probe K1)
+}
+
+/// Live report = `check_all` through moves of copper and keep-outs, a flag
+/// toggle, a removal and a keep-out region added.
+#[test]
+fn online_keepout_findings_follow_edits() {
+    let (mut b, ids) = board();
+    let gnd = b.board().net_by_name("GND").map(|n| n.id);
+    let zone = Contour::rect(Rect::new(Point::new(MM, MM), Point::new(39 * MM, 29 * MM)));
+    b.add_polygon("GND", Layer::Copper(0), zone, gnd, PourSettings::default());
+    let _ = b.take_changes();
+    let rule = ModelClearance::new(b.board());
+    let mut g = from_model(b.board());
+    let mut cache = PourCache::new(PourCache::RECOMMENDED_TILE);
+    cache.pour_all(&mut g, &mut b, &rule);
+    let opts = CheckOpts::default();
+    let mut oc = OnlineCheck::full(&g, b.board(), &rule, Some(&cache), &opts);
+    let n_ko =
+        |v: &[tr_geom::check::Finding]| v.iter().filter(|f| f.kind == FindingKind::Keepout).count();
+    // +1 everywhere: U1's pad under U1's own keep-out (RefEDA probe K1)
+    assert_eq!(n_ko(&oc.findings()), 5);
+    type Edit = Box<dyn Fn(&mut BoardBuilder)>;
+    let (far, region, ko_trk, near, fill) = (ids.far, ids.region, ids.ko_trk, ids.near, ids.fill);
+    let steps: Vec<(&str, Edit, usize)> = vec![
+        (
+            "far track onto the region",
+            Box::new(move |b| assert!(b.translate(far, Point::new(-2 * MM, -4 * MM)))),
+            6,
+        ),
+        (
+            "region 6 mm right",
+            Box::new(move |b| assert!(b.translate(region, Point::new(6 * MM, 0)))),
+            3,
+        ),
+        (
+            "keep-out flag off",
+            Box::new(move |b| b.track_mut(ko_trk).unwrap().flags.keepout = false),
+            2,
+        ),
+        (
+            "keep-out flag on",
+            Box::new(move |b| b.track_mut(ko_trk).unwrap().flags.keepout = true),
+            3,
+        ),
+        (
+            "near track into the fill",
+            Box::new(move |b| assert!(b.translate(near, Point::new(17 * MM, -3 * MM)))),
+            4,
+        ),
+        (
+            "fill removed",
+            Box::new(move |b| assert!(b.remove(fill).is_some())),
+            3,
+        ),
+        (
+            "new keep-out region over the far track",
+            Box::new(|b| {
+                let sq = Contour::rect(Rect::new(
+                    Point::new(11 * MM, 8 * MM),
+                    Point::new(15 * MM, 15 * MM),
+                ));
+                b.add_region(
+                    Layer::KeepOut,
+                    tr_model::Shape::new(sq),
+                    RegionKind::Copper,
+                    None,
+                );
+            }),
+            6,
+        ),
+    ];
+    for (what, edit, want) in steps {
+        edit(&mut b);
+        let applied = cache.apply(&mut g, &mut b, &rule);
+        oc.update(&g, b.board(), &rule, Some(&cache), &applied);
+        let live = oc.findings();
+        let full = check_all(&g, b.board(), Some(&cache), &opts);
+        assert_eq!(live, full, "{what}: live vs check_all");
+        let ko: Vec<_> = live
+            .iter()
+            .filter(|f| f.kind == FindingKind::Keepout)
+            .map(|f| (f.layer, f.objs.clone(), f.actual.round()))
+            .collect();
+        assert_eq!(ko.len(), want, "{what}: {ko:?}");
+    }
+}
+
+/// Model `Keepout` objects (the editor's own keep-outs, restriction flags):
+/// copper of a restricted kind overlapping one is reported with gap 0
+/// (touching the edge is allowed, like the pour cut); unrestricted kinds and
+/// other layers are not.
+#[test]
+fn model_keepouts_report_overlapping_restricted_copper() {
+    let mut b = Board::builder(2, MM * 16 / 10);
+    b.outline_rect(Rect::new(Point::new(0, 0), Point::new(40 * MM, 30 * MM)));
+    let sig = b.net("SIG");
+    let gnd = b.net("GND");
+    b.add_rule(
+        "all",
+        2,
+        Scope::All,
+        Scope::All,
+        RuleKind::Clearance { gap: RULE },
+    );
+    let area = |x0, y0, x1, y1| {
+        KeepoutGeom::Area(tr_model::Shape::new(Contour::rect(Rect::new(
+            Point::new(x0, y0),
+            Point::new(x1, y1),
+        ))))
+    };
+    let ko = b.add_keepout(
+        LayerSet::One(Layer::Copper(0)),
+        area(20 * MM, 2 * MM, 24 * MM, 6 * MM),
+        KeepoutRestrict {
+            pads: false,
+            ..KeepoutRestrict::default()
+        },
+    );
+    let w = 200 * UM;
+    let t = Layer::Copper(0);
+    let cross = b.add_track(
+        t,
+        Point::new(18 * MM, 4 * MM),
+        Point::new(22 * MM, 4 * MM),
+        w,
+        Some(sig),
+    );
+    // ends exactly on the edge (cap touching): allowed
+    let touch = b.add_track(
+        t,
+        Point::new(18 * MM, 3 * MM),
+        Point::new(20 * MM - w / 2, 3 * MM),
+        w,
+        Some(sig),
+    );
+    // 10 µm away: allowed (no rule gap for model keep-outs)
+    let near = b.add_track(
+        t,
+        Point::new(18 * MM, 5 * MM),
+        Point::new(20 * MM - w / 2 - 10 * UM, 5 * MM),
+        w,
+        Some(sig),
+    );
+    let bottom = b.add_track(
+        Layer::Copper(1),
+        Point::new(18 * MM, 4 * MM),
+        Point::new(22 * MM, 4 * MM),
+        w,
+        Some(sig),
+    );
+    let via = b.add_via(Point::new(23 * MM, 5 * MM), 600 * UM, 300 * UM, Some(gnd));
+    let pad = b.add_smd_pad(
+        None,
+        "1",
+        Point::new(23 * MM, 3 * MM),
+        t,
+        PadShape::rect(MM / 2, MM / 2),
+        Some(sig),
+    );
+    let zone = Contour::rect(Rect::new(Point::new(MM, MM), Point::new(39 * MM, 29 * MM)));
+    b.add_polygon("GND", t, zone, Some(gnd), PourSettings::default());
+    let _ = b.take_changes();
+    let rule = ModelClearance::new(b.board());
+    let mut g = from_model(b.board());
+    let mut cache = PourCache::new(PourCache::RECOMMENDED_TILE);
+    cache.pour_all(&mut g, &mut b, &rule);
+    let got = |g: &tr_geom::board::GeomBoard, b: &Board| -> Vec<(u8, u64, u64)> {
+        ko_findings(g, b)
+            .iter()
+            .map(|x| (x.layer.unwrap(), x.objs[0], x.objs[1]))
+            .collect()
+    };
+    let mut want = vec![(0, cross.0, ko.0), (0, via.0, ko.0)];
+    want.sort();
+    assert_eq!(got(&g, b.board()), want);
+    for clean in [touch.0, near.0, bottom.0, pad.0] {
+        assert!(got(&g, b.board()).iter().all(|x| x.1 != clean));
+    }
+    // live: restrict pads too (replace the keep-out), move the via out, remove it
+    let opts = CheckOpts::default();
+    let mut oc = OnlineCheck::full(&g, b.board(), &rule, Some(&cache), &opts);
+    assert!(b.remove(ko).is_some());
+    let ko2 = b.add_keepout(
+        LayerSet::One(t),
+        area(20 * MM, 2 * MM, 24 * MM, 6 * MM),
+        KeepoutRestrict::default(),
+    );
+    let mut step = |b: &mut BoardBuilder, what: &str, want: Vec<(u8, u64, u64)>| {
+        let applied = cache.apply(&mut g, b, &rule);
+        oc.update(&g, b.board(), &rule, Some(&cache), &applied);
+        let live = oc.findings();
+        assert_eq!(
+            live,
+            check_all(&g, b.board(), Some(&cache), &opts),
+            "{what}: live vs check_all"
+        );
+        let mut ko: Vec<_> = live
+            .iter()
+            .filter(|f| f.kind == FindingKind::Keepout)
+            .map(|f| (f.layer.unwrap(), f.objs[0], f.objs[1]))
+            .collect();
+        ko.sort();
+        let mut want = want;
+        want.sort();
+        assert_eq!(ko, want, "{what}");
+    };
+    step(
+        &mut b,
+        "pads restricted",
+        vec![(0, cross.0, ko2.0), (0, via.0, ko2.0), (0, pad.0, ko2.0)],
+    );
+    assert!(b.translate(via, Point::new(5 * MM, 0)));
+    step(
+        &mut b,
+        "via moved out",
+        vec![(0, cross.0, ko2.0), (0, pad.0, ko2.0)],
+    );
+    assert!(b.remove(ko2).is_some());
+    step(&mut b, "keep-out removed", vec![]);
+}

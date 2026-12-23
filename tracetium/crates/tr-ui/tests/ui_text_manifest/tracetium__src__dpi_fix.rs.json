@@ -1,0 +1,121 @@
+{
+  "schema": 1,
+  "source": "tracetium/crates/tracetium/src/dpi_fix.rs",
+  "source_sha256": "0a9393ddfd81372bfc664e87347ab17f60a40ec509fd306f1511709de1cf2531",
+  "status": "candidate-superset; semantic sink classification pending spec review",
+  "excluded_test_literals": 7,
+  "counts": {
+    "indirect-format-candidate": 12,
+    "unclassified-literal": 6
+  },
+  "entries": [
+    {
+      "region": "/check_sequence:2854276ce63b",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "9bee81a5f506f5990ab408895ec301b89c136eb9192319260d8541638cd17f75",
+      "occurrences": 1
+    },
+    {
+      "region": "/check_sequence:7b22f1ce9999",
+      "category": "unclassified-literal",
+      "literal_sha256": "3cf9e26637f19f1be0592934a0497841c3ba39bd594062a75cf614a16e40f561",
+      "occurrences": 1
+    },
+    {
+      "region": "/check_sequence:7b22f1ce9999",
+      "category": "unclassified-literal",
+      "literal_sha256": "994c7275553af4aaf06fbd37839a91ce98711171b082f43510186de815d4e125",
+      "occurrences": 1
+    },
+    {
+      "region": "/check_sequence:7b22f1ce9999",
+      "category": "unclassified-literal",
+      "literal_sha256": "e955f25291c4e58657d51e045d074d1be0ec1c083e3f7108aa7ab20f860b77cb",
+      "occurrences": 1
+    },
+    {
+      "region": "/live_steps:66719a746d4a",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "09720fe86ff5729094f7bc2dee21fd83f376a2dc524551d621af286ae51f9da8",
+      "occurrences": 1
+    },
+    {
+      "region": "/live_steps:66719a746d4a",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "17bafb21c003c158ab26720de0cfb86c8bbbae4cf69a31395f9ee1155aad088b",
+      "occurrences": 1
+    },
+    {
+      "region": "/live_steps:66719a746d4a",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "1db3bb70fd83aa802ee8080c8d9f1859a0b6b41af68658caa28f8d807b110ec2",
+      "occurrences": 1
+    },
+    {
+      "region": "/live_steps:66719a746d4a",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "83b936dfd09f96cbeca476cb2c7677082a04bb45ec354696362d2050c468b1e2",
+      "occurrences": 1
+    },
+    {
+      "region": "/live_steps:66719a746d4a",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "d56e69ef892d4c3f6773d11e01acf89aca87fdc95f33d794f473a2cca354a5b9",
+      "occurrences": 1
+    },
+    {
+      "region": "/live_steps:66719a746d4a",
+      "category": "unclassified-literal",
+      "literal_sha256": "9d913f1d9ac55f082cf0b073e9b0652de35ca91e8970b86a2608ba701408a3ca",
+      "occurrences": 1
+    },
+    {
+      "region": "/live_steps:66719a746d4a",
+      "category": "unclassified-literal",
+      "literal_sha256": "f2c4ac23f2bcd4236e677ea3136ff19191d20bf1b9970bbf32742ae9d9b9ac7c",
+      "occurrences": 1
+    },
+    {
+      "region": "/model_sequence:2cb2a51142ec",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "092a4db8daef06e8c0493a1d866506bea7813490e785267c53acb44bb21fdc19",
+      "occurrences": 1
+    },
+    {
+      "region": "/model_sequence:2cb2a51142ec",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "264ede843846371c330c74722ba19bead2456c0ecb00a9166225a9a485590f86",
+      "occurrences": 1
+    },
+    {
+      "region": "/model_sequence:2cb2a51142ec",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "3de61e5aff5aa49732813446d7332ec4faacf69347913c52bd0d06b518bb5fbc",
+      "occurrences": 1
+    },
+    {
+      "region": "/model_sequence:2cb2a51142ec",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "bc8fdf16cdb8eaccf1e196065eba9e843c1cba88222b528bf81f48c5ecef1652",
+      "occurrences": 1
+    },
+    {
+      "region": "/model_sequence:2cb2a51142ec",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "cda61e961de6ee798bf596223808c8e2ef67f85b56fc559e936553f53a2add44",
+      "occurrences": 1
+    },
+    {
+      "region": "/model_sequence:2cb2a51142ec",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "dae0a621303081f12054bf7ef55fb28e8bcb127f1438ede0e38457715cb81dab",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "0dc8cd0a92280156c12ba5073f5049586727ba0bef2ff72099577bd332db18f5",
+      "occurrences": 1
+    }
+  ]
+}

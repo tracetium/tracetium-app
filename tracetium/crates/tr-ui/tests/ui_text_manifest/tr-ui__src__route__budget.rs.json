@@ -1,0 +1,181 @@
+{
+  "schema": 1,
+  "source": "tracetium/crates/tr-ui/src/route/budget.rs",
+  "source_sha256": "86b9b681612dac0e7295dac991b460ee5f94ce76e9d88f5c9cd67fbcabb62415",
+  "status": "candidate-superset; semantic sink classification pending spec review",
+  "excluded_test_literals": 0,
+  "counts": {
+    "indirect-format-candidate": 10,
+    "unclassified-literal": 22
+  },
+  "entries": [
+    {
+      "region": "/board:e6e26f8d1392",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "de7e0fb10cb28983ab70adb69fed9cc765f30446c41c62fa3753d8c3f126215b",
+      "occurrences": 1
+    },
+    {
+      "region": "/board:e6e26f8d1392",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "eab52c457f9092ef7ede6005832d9f6543ddb908f9ba52a3eea9e356dee06c4e",
+      "occurrences": 1
+    },
+    {
+      "region": "/board:e6e26f8d1392",
+      "category": "unclassified-literal",
+      "literal_sha256": "1c2c25be71109486878892fb0fff6a8d2d8dd79a8b7bfcd854b430e79a8991d0",
+      "occurrences": 1
+    },
+    {
+      "region": "/board:e6e26f8d1392",
+      "category": "unclassified-literal",
+      "literal_sha256": "2bf175f9655e7bb7357b9f0a7c6051465a5ae701104ffe741b98e852c0e4d460",
+      "occurrences": 1
+    },
+    {
+      "region": "/board:e6e26f8d1392",
+      "category": "unclassified-literal",
+      "literal_sha256": "354503894b121dd63b8bc1fef7cde1427d12618d417fe64b18034d2d13803d74",
+      "occurrences": 1
+    },
+    {
+      "region": "/board:e6e26f8d1392",
+      "category": "unclassified-literal",
+      "literal_sha256": "377a0b070660808e7567305f86644647995f3d6825bd29872cfd3a52ecfa4a94",
+      "occurrences": 1
+    },
+    {
+      "region": "/board:e6e26f8d1392",
+      "category": "unclassified-literal",
+      "literal_sha256": "391552c099c101b131feaf24c5795a6a15bc8ec82015424e0d2b4274a369a0bf",
+      "occurrences": 3
+    },
+    {
+      "region": "/board:e6e26f8d1392",
+      "category": "unclassified-literal",
+      "literal_sha256": "5d5623509cef466fe9b48039b9b3b5028ed4f2376773b1766b2f99e977f05a2d",
+      "occurrences": 1
+    },
+    {
+      "region": "/board:e6e26f8d1392",
+      "category": "unclassified-literal",
+      "literal_sha256": "84026c0ad212c2e287fc8579b9a89c9d9c7e2e5c18d9f157d2f28f95e9def66e",
+      "occurrences": 1
+    },
+    {
+      "region": "/board:e6e26f8d1392",
+      "category": "unclassified-literal",
+      "literal_sha256": "97d80810dfe93b9464b9cf1056e57af17ea27a5b8c983f8c656fd2689506b322",
+      "occurrences": 1
+    },
+    {
+      "region": "/board:e6e26f8d1392",
+      "category": "unclassified-literal",
+      "literal_sha256": "9828ce9a79e8d67f503ed8c6fac7303a480fecd965d3c49a4ea3a6415cf70cdb",
+      "occurrences": 1
+    },
+    {
+      "region": "/board:e6e26f8d1392",
+      "category": "unclassified-literal",
+      "literal_sha256": "a4aab3f1f08004e907d2357fafe74cab56359bcb32e23f52e7eb1d3a9c0a2ad3",
+      "occurrences": 1
+    },
+    {
+      "region": "/board:e6e26f8d1392",
+      "category": "unclassified-literal",
+      "literal_sha256": "cc11310c456c3690d5a74c23aa31cc25b4e74cdae146c71e54ad9dbc1d109fde",
+      "occurrences": 3
+    },
+    {
+      "region": "/drag_segment:d3f20e42c7ac",
+      "category": "unclassified-literal",
+      "literal_sha256": "d7c979298a6f7e98449f38b878a62f4ad9068aaf6148005d7b16256fe7595889",
+      "occurrences": 1
+    },
+    {
+      "region": "/drag_via_pair:e188ca0cf3c3",
+      "category": "unclassified-literal",
+      "literal_sha256": "9009e3e0178ebff50678105f7c097503e71d6d29aebc3e8f9901eec82a3db900",
+      "occurrences": 1
+    },
+    {
+      "region": "/drag_via_pair:e188ca0cf3c3",
+      "category": "unclassified-literal",
+      "literal_sha256": "e4c48cf0505d3a658dc63d7731aa965b5fa2c21a5a914e911b5ab0081f8be315",
+      "occurrences": 1
+    },
+    {
+      "region": "/pair_route:1c7d37200155",
+      "category": "unclassified-literal",
+      "literal_sha256": "451796f594207f4e40d5f2e3e4aed43e20e55b34cd97b5daa7c6f46a0af34e19",
+      "occurrences": 1
+    },
+    {
+      "region": "/route:dd7813098880",
+      "category": "unclassified-literal",
+      "literal_sha256": "e050efd0a0e23d85c6a1f4dc256aaf88bc6179d0a5a69a50fe274c3e414ddda7",
+      "occurrences": 1
+    },
+    {
+      "region": "/run:aa6a89f6f4c0",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "42d0dea9f36fbb39dfc88e39a30d4ac9911ef2e6e6a3675f80092a8b2adcc13f",
+      "occurrences": 1
+    },
+    {
+      "region": "/run:aa6a89f6f4c0",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "47a868c85f209a5991297c6c79ac079451061e3b753502bb997d859782b83de9",
+      "occurrences": 1
+    },
+    {
+      "region": "/run:aa6a89f6f4c0",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "d04027ad16c2dfa94327aa9b207a26ab0a54abf93eb6dd659bf92cb60e92de53",
+      "occurrences": 1
+    },
+    {
+      "region": "/run:aa6a89f6f4c0",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "e4c48cf0505d3a658dc63d7731aa965b5fa2c21a5a914e911b5ab0081f8be315",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:ce9f0641d9f3/lines:dd156c5a711b",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "d3e82308b4ebf834453c3451367fa821ff79bd78743a059814181906bc911b51",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:ce9f0641d9f3/lines:dd156c5a711b",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "eefe1161613bf92870d6b2cbfbf2ea8964cefb3f84ee1958b238b5e83956fbb0",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:ce9f0641d9f3/to_json:b56adb396b3c",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "543d2e5eb16c7e9bb49fa50f03c4995d1c2910bba1fb402bb8f40217c5088efb",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:ce9f0641d9f3/to_json:b56adb396b3c",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "a03135dcc4c485e0a5571f643131daf63c427575386afdb675dacb5df34d05d7",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:ce9f0641d9f3/to_json:b56adb396b3c",
+      "category": "unclassified-literal",
+      "literal_sha256": "08b53b7d666cf717c2136d704d53b965a6557080d27d1ba4c884dee6b2fb8a0a",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "2d57667f52bef51ac112b72ad424ca2264f6d4a5ef7191a7828620d47de3a435",
+      "occurrences": 1
+    }
+  ]
+}

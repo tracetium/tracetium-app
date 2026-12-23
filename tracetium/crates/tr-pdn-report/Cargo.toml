@@ -1,0 +1,17 @@
+[package]
+name = "tr-pdn-report"
+description = "Tracetium power delivery network analysis: the report page (HTML text) of a DC result"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+tr-pdn = { path = "../tr-pdn" }
+# zlib stream of the map pictures (PNG); already used by tr-3d and tr-io-refeda
+miniz_oxide = "0.8"

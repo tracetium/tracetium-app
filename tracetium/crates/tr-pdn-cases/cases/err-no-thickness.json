@@ -1,0 +1,164 @@
+{
+  "schema": 1,
+  "id": "err-no-thickness",
+  "title": "Copper thickness missing",
+  "checks": "missing data is reported, never replaced by a silent default",
+  "model": {
+    "dc": {
+      "layers": [
+        {
+          "index": 0,
+          "thickness_m": 0.0,
+          "z_m": 0.0015
+        }
+      ],
+      "material": {
+        "sigma_20_s_per_m": 58000000.0,
+        "alpha_per_k": 0.00393,
+        "temp_c": 20.0
+      },
+      "nets": [
+        {
+          "name": "P",
+          "copper": [
+            {
+              "layer": 0,
+              "shape": {
+                "rect": [
+                  -0.0001,
+                  0.0,
+                  0.0501,
+                  0.002
+                ]
+              }
+            }
+          ],
+          "barrels": [],
+          "terminals": [
+            {
+              "pin": "J1.1",
+              "contacts": [
+                {
+                  "layer": 0,
+                  "shape": {
+                    "rect": [
+                      -0.0001,
+                      0.0,
+                      0.0,
+                      0.002
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "pin": "U1.1",
+              "contacts": [
+                {
+                  "layer": 0,
+                  "shape": {
+                    "rect": [
+                      0.05,
+                      0.0,
+                      0.0501,
+                      0.002
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "RETURN",
+          "copper": [
+            {
+              "layer": 0,
+              "shape": {
+                "rect": [
+                  0.0,
+                  -0.03,
+                  0.0051,
+                  -0.025
+                ]
+              }
+            }
+          ],
+          "barrels": [],
+          "terminals": [
+            {
+              "pin": "PS1.2",
+              "contacts": [
+                {
+                  "layer": 0,
+                  "shape": {
+                    "rect": [
+                      0.0,
+                      -0.03,
+                      0.0001,
+                      -0.025
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "pin": "RT1.1",
+              "contacts": [
+                {
+                  "layer": 0,
+                  "shape": {
+                    "rect": [
+                      0.005,
+                      -0.03,
+                      0.0051,
+                      -0.025
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "devices": [
+        {
+          "id": "PS1",
+          "type": "voltage_source",
+          "plus": [
+            "J1.1"
+          ],
+          "minus": [
+            "PS1.2"
+          ],
+          "v": 1.0,
+          "r_out_ohm": 0.0
+        },
+        {
+          "id": "I1",
+          "type": "current_sink",
+          "plus": [
+            "U1.1"
+          ],
+          "minus": [
+            "RT1.1"
+          ],
+          "i_a": 1.0
+        }
+      ]
+    }
+  },
+  "expected": [
+    {
+      "error": [
+        "invalid_input",
+        "missing_data"
+      ]
+    }
+  ],
+  "derivation": [
+    "The thickness of the copper layer is 0 (not known), so its sheet resistance is not defined."
+  ],
+  "references": [],
+  "limits": "The case fixes the reason, not the wording. Where two reasons describe the same fault, either is accepted."
+}

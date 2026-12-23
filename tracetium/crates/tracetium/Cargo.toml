@@ -1,0 +1,81 @@
+[package]
+name = "tracetium"
+description = "Tracetium – PCB / schematic editor (single process)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+eframe = { version = "0.36", default-features = false, features = ["wgpu", "accesskit", "default_fonts", "wayland", "x11"] }
+egui = "0.36"
+# ui-driver step SaveShot: a screenshot of the window as a PNG file (the crate tr-ui already uses)
+image = { version = "0.25", default-features = false, features = ["png"] }
+tr-ui = { path = "../tr-ui" }
+# the application as an MCP server over stdio (`tracetium --mcp`): no port, no sidecar
+tr-mcp = { version = "0.8.0", path = "../tr-mcp" }
+tr-model = { workspace = true }
+tr-io-refeda = { version = "0.8.0", path = "../tr-io-refeda" }
+tr-render = { version = "0.8.0", path = "../tr-render" }
+tr-out = { path = "../tr-out" }
+tr-route = { path = "../tr-route" }
+
+# native open dialog (MIT; Windows IFileDialog, macOS NSOpenPanel – no C/C++ build). Not on Linux / BSD: its portal
+# backend starts a helper program when no portal answers (audit F-E03) – src/portal.rs talks to the portal itself.
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+rfd = "0.17"
+
+# Linux / BSD open dialog = xdg desktop portal over D-Bus (MIT OR Apache-2.0; already in the tree via AccessKit, same
+# features + the blocking API – no new crate)
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+zbus = { version = "5.5", default-features = false, features = ["async-io", "blocking-api"] }
+# Q-139: the ui-script `nofocus` sends real X11 input (XTest) to its own window and reads the window id (both already
+# in the tree via the windowing library: MIT / Apache-2.0)
+x11-dl = "2.21"
+raw-window-handle = "0.6"
+
+# owner click-test #4 item 3: WM_DPICHANGED fix on the main window (MIT OR Apache-2.0, Windows only)
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_Console", "Win32_System_LibraryLoader", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+raw-window-handle = "0.6"
+
+# Installers (R0): cargo-packager – NSIS on Windows, deb + AppImage on Linux, dmg on macOS. One binary, no sidecar.
+[package.metadata.packager]
+product-name = "Tracetium"
+identifier = "app.tracetium.desktop"
+category = "DeveloperTool"
+description = "PCB and schematic editor – single native program"
+publisher = "Tracetium Project"
+copyright = "© 2026 Tracetium Project"
+licenseFile = "../../LICENSE-MIT"
+out-dir = "../../target/packager"
+before-packaging-command = "cargo build --release -p tracetium"
+# brand slice 1 (BRAND.md §1 / §7): the owner's icon set – deb / AppImage take the PNGs, NSIS the .ico
+icons = [
+  "../../assets/brand/icons/tracetium-32.png",
+  "../../assets/brand/icons/tracetium-128.png",
+  "../../assets/brand/icons/tracetium-256.png",
+  "../../assets/brand/icons/tracetium.ico",
+]
+binaries = [{ path = "tracetium", main = true }]
+# Q-112: the design rule check report's location links (tracetium://<board>?at=x,y) open in the app – the .deb desktop
+# entry gets MimeType=x-scheme-handler/tracetium (Exec … %U), the NSIS installer Software\Classes\tracetium
+deep-link-protocols = [{ schemes = ["tracetium"] }]
+
+# Windows installer branding (BRAND.md §7): installer + uninstaller icon, Welcome/Finish sidebar, inner-page header,
+# page texts (template = cargo-packager 0.11.8 default + the marked Tracetium changes; the workflows pin 0.11.8)
+[package.metadata.packager.nsis]
+template = "../../assets/nsis/installer.nsi"
+installer-icon = "../../assets/brand/icons/tracetium.ico"
+sidebar-image = "../../assets/nsis/sidebar.bmp"
+header-image = "../../assets/nsis/header.bmp"
+
+# runtime libraries winit / wgpu load with dlopen (not seen by the linker): a .deb without them installs, then panics
+# at start on a box without an X11 keyboard library (CI R20261102T1725: "Library libxkbcommon-x11.so could not be loaded")
+[package.metadata.packager.deb]
+depends = ["libxkbcommon-x11-0", "libxkbcommon0", "libx11-6", "libxcursor1", "libxrandr2", "libxi6", "libgl1", "libegl1"]

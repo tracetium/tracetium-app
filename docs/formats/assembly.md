@@ -1,0 +1,328 @@
+# Assembly file (`.TrMbd`) – format version 1
+
+Status: the document model, the reader and the writer exist (`tr-model`: `our_id`, `assembly`, `assembly_file`),
+with undo / redo of the edits (`tr-edit`). The application creates, opens, edits and saves the file (see "In the
+application" below) – the Assembly menu, the Add Board Project window and the Projects panel included. Three
+installed-application tests run these steps: `mbnew` (new assembly, two board entries, undo / redo, save, reopen),
+`mbconnect` (Import Connectors, Connect Direct on two selected connectors, the pin map changed in its pick
+lists, undo / redo, save, reopen with the same pairs) and `mbcheck` (Check Assembly on a prepared assembly with
+exactly one finding of each kind, read from Messages row by row; the files are only read).
+
+The block view (boards as blocks, connectors as ports, connections as lines) exists in the model only: the
+stored block place, its undo step and the computed layout (`tr-model`: `assembly_view`; see "Block view"). The
+window does not draw it yet – UNPROVEN in the application.
+
+An assembly describes a system of several boards. It is a small text file of our own format that only
+**references** board projects in their own formats (`.PrjPcb`, `.kicad_pro`); those projects are read, never
+written. The assembly stores which boards take part and where they sit, which connectors of those boards are
+used, and which connectors are joined, pin by pin. Nets, pin names and net names are **not** stored: they are
+read from the boards every time.
+
+## Stable IDs
+
+Every object has an ID of the form `<kind>_<32 lowercase hex digits>` (128 random bits):
+
+| prefix | object |
+|---|---|
+| `asm` | the assembly document |
+| `brd` | a board entry |
+| `con` | a reference to a connector on a board |
+| `cnx` | a connection |
+
+- An ID is made once, when the object is created, and never changes – not by editing, moving, undo / redo,
+  saving, reloading or reordering the file. A copy of an object gets a new ID.
+- IDs are random, not counted, so two branches of one file can be merged without renumbering.
+- The form cannot be confused with the IDs of imported files (8 upper case letters, dashed UUIDs) or with
+  plain numbers; the reader accepts nothing else in an ID field, and only the kind the field requires.
+
+## Canonical text
+
+The file is one JSON object, always written the same way, so equal documents give equal bytes and a change
+shows as a small difference in version control:
+
+- UTF-8 without a byte order mark, LF line ends, 2 spaces of indent, a final newline;
+- keys in the fixed order shown below (the optional `block` of a board entry comes last in its entry);
+- `boards`, `connectors`, `connections` sorted by ID;
+- `pins` and `pin_map` in pin order: runs of digits compare as numbers (`2` before `10`, `A2` before `A10`),
+  everything else byte by byte;
+- lists of plain values on one line, lists of objects and of pairs one entry per line;
+- only integers – a number with a fraction or an exponent is never written and never accepted.
+
+```json
+{
+  "format": "tracetium-assembly",
+  "version": 1,
+  "id": "asm_e65f073cd213517948802a2f667f2a6e",
+  "name": "Demo",
+  "boards": [
+    {
+      "id": "brd_762d5772c5427ff8eb27dbc93914dae5",
+      "designator": "MB1",
+      "project": "main/Main.PrjPcb",
+      "board": "Main.PcbDoc",
+      "transform": {
+        "origin": [0, 0, 2000000000],
+        "rotation": [
+          [1000000000, 0, 0],
+          [0, -1000000000, 0],
+          [0, 0, -1000000000]
+        ]
+      },
+      "side_up": "top"
+    }
+  ],
+  "connectors": [
+    {
+      "id": "con_65567921572fa01b53ee3479065d8244",
+      "board": "brd_762d5772c5427ff8eb27dbc93914dae5",
+      "designator": "J1",
+      "source_key": null,
+      "pins": ["1", "2", "3", "10"]
+    }
+  ],
+  "connections": [
+    {
+      "id": "cnx_1723b0dd875d38560591ae3875a26298",
+      "kind": "harness",
+      "a": "con_65567921572fa01b53ee3479065d8244",
+      "b": null,
+      "pin_map": []
+    }
+  ]
+}
+```
+
+## Fields
+
+| field | meaning |
+|---|---|
+| `format` | always `tracetium-assembly` |
+| `version` | format version, `1` |
+| `id`, `name` | the document's own ID and its display name (not empty) |
+| `harness_libraries` | optional: harness libraries (`.TrHlib`) of this assembly, paths relative to the assembly file, `/` between folders, in the order the user set (not sorted); written only when not empty |
+| `boards[].designator` | user text, unique in the assembly; new entries get `MB1`, `MB2`, … |
+| `boards[].project` | the board project, path relative to the assembly file, `/` between folders |
+| `boards[].board` | the board document inside that project, relative as the project lists it, `/` between folders |
+| `boards[].transform.origin` | position of the board origin, X / Y / Z, integers in units of 10 pm (1 mm = 100 000 000) |
+| `boards[].transform.rotation` | rotation matrix, row by row, entries are integers ×1e9; `p_assembly = rotation · p_board + origin` |
+| `boards[].side_up` | `top` or `bottom`: which side of the board faces up; a summary of `transform.rotation` (see "Placement in space") |
+| `boards[].block` | optional: `[x, y]`, where the user put this board's block in the block view (see "Block view"); written only for a placed block |
+| `connectors[].board` | the board entry (`brd_…`) the connector is on |
+| `connectors[].designator` | the component's designator on its board when the reference was last resolved |
+| `connectors[].source_key` | the board file's own identity of the component when the file has one, else `null` |
+| `connectors[].pins` | the connector's pin numbers when the reference was last resolved; no pin twice |
+| `connections[].kind` | `direct` (board to board) or `harness` |
+| `connections[].a`, `.b` | connector references (`con_…`); `direct` needs two different ones, `harness` has `b: null` (the harness end is added by the harness project) |
+| `connections[].pin_map` | pairs `[pin of a, pin of b]`; no pair twice |
+
+Integers are stored instead of decimal numbers so that a placement written and read back is exactly the same.
+A rotation must be a rotation: entries within ±1e9, rows of length 1 and at right angles within 1e-6, no mirror.
+
+## Harness libraries of the assembly
+
+`harness_libraries` lists the harness libraries the assembly brings with it. The lookups for this assembly
+(connector family, mating housings, contacts) use them **first**, in the listed order, and then the libraries of
+Preferences › Harness Libraries; a Preferences entry naming the same file as an assembly entry is read only once,
+in the assembly's place. Without the key only the Preferences list is used. The key is written after `name` on
+one line, e.g. `"harness_libraries": ["libs/connectors.TrHlib", "../shared/common.TrHlib"],`; absent and `[]`
+mean the same. The reader refuses a path that is not relative, uses `\`, is empty or is listed twice.
+
+## Block view (view-only data)
+
+The block view is a second picture of the same document: every board entry is a block, the connector references
+of the assembly are ports on the left or right edge of their block, a `direct` connection is a line from port to
+port and a `harness` connection a line from its port to a stub. The file keeps exactly one thing for it:
+
+- `boards[].block` = `[x, y]`: the top-left corner of the block, X to the right, Y **down**, integers in the
+  file's length unit (10 pm), each within ±10 m. The application writes places on a 2.54 mm grid; the reader
+  accepts any integer in the range.
+- The key is optional and stands last in its board entry, e.g. `"side_up": "top",` then
+  `"block": [5080000000, 0]`. It is written only for a block the user has placed. Absent = not placed; `null` is
+  not accepted in its place. A file without any `block` key is byte for byte what earlier programs wrote, and the
+  `version` stays `1`. A program older than this key refuses a file that holds it (unknown key, with line and
+  field) instead of dropping the places silently.
+- A block without a stored place gets an automatic one: one row in designator order (`MB2` before `MB10`), the
+  first block at `[0, 0]` – or right of the right-most placed block – with 20.32 mm between blocks. Moving a block
+  is one Undo step (`Move Block MB1`); the first move also stores the automatic places of the blocks that had
+  none, so no block shifts because another one was placed. A board entry added later starts without a place.
+- Everything else is computed and never stored: a block is 30.48 mm wide and as high as the ports of its fuller
+  edge need (5.08 mm per port under a 5.08 mm title, at least 15.24 mm) – the corner is stored so that a block
+  that gets more ports grows down and does not move; a port with a direct connection sits on the edge that faces
+  the block of its mate, any other port on the edge that faces the other blocks; ports of one edge are in
+  designator order.
+- Dropping a port on a port joins the two connectors with the ordinary Connect Direct (same default pin map, one
+  Undo step). A drop is stricter than the menu command: it is refused, with the reason, when the two ports are on
+  the same board entry or when one of them already has a direct connection.
+
+The place says nothing about the board itself or about its position in space (`transform`).
+
+## Placement in space
+
+`boards[].transform` places a board in the space of the assembly: `p_assembly = rotation · p_board + origin`.
+Board coordinates are those of the board file (X to the right, Y up as the board editor shows them, Z out of the top
+side); the assembly's space is right-handed with Z up.
+
+- `origin` is where the board's own origin lies, integers in units of 10 pm. The application sets values within
+  ±10 000 mm per axis.
+- `rotation` is a rotation matrix, row by row, integers ×1e9 (1.0 = `1000000000`). The reader accepts a matrix
+  whose rows have length 1 and are at right angles within 1e-6 and that does not mirror.
+- A turn by 90° about an axis of the assembly (through the board's origin, counter-clockwise seen from the positive
+  end of the axis) moves and negates rows of the matrix and computes nothing: about X the rows become
+  `[row1, −row3, row2]`, about Y `[row3, row2, −row1]`, about Z `[−row2, row1, row3]`. Four such turns give the same
+  integers again, and a placement made only of them holds nothing but `0` and `±1000000000`.
+- The application also shows the rotation as three angles in degrees: the board is turned about X first, then about
+  Y, then about Z (`rotation = Rz · Ry · Rx`). An angle that is a whole number of quarter turns gives exact entries;
+  any other entry is rounded to 1e-9. Read back from a matrix, the angles about X and Z are in (−180°, 180°] and the
+  one about Y in [−90°, 90°]; at ±90° about Y the angle about Z is given as 0. Angles are never stored.
+- `side_up` is `bottom` when the board's own +Z points down in the assembly (`rotation[2][2]` negative), else `top`
+  (a board standing on its edge counts as `top`). The application writes it that way with every change of the
+  placement; the placement itself is the matrix alone, and a file whose `side_up` says otherwise is read as it is.
+- In the application the placement is edited in the Properties panel of a selected board entry (a row of Boards
+  or a block; also Assembly › Board Placement… and right-click a block › Placement…), section Placement: `X`, `Y`,
+  `Z` (millimetres shown; a typed value may carry a unit, a bare number is millimetres; within ±10 000 mm),
+  `Rotation X`, `Rotation Y`, `Rotation Z` in degrees with a `−90°` and a `+90°` button each (the exact quarter
+  turn above), `Side up` (read-only) and Reset Placement (origin 0, no rotation). Each change is one undo step. A
+  typed angle sets the matrix from the three angles shown. A text that is not a number, or a place out of range,
+  changes nothing: it stays in its field with the reason under it and in the status bar. The placement is not
+  part of what Check Assembly looks at – placing a board does not make the last check old.
+
+Example: a board 20 mm above the origin, turned half a turn about X (its bottom side up):
+`"origin": [0, 0, 2000000000]`, `"rotation": [[1000000000, 0, 0], [0, -1000000000, 0], [0, 0, -1000000000]]`,
+`"side_up": "bottom"`.
+
+## Reading
+
+The reader checks the whole file before anything is replaced; a problem is reported with the line and – except
+for text that is not JSON or is over a limit – the field, and nothing is loaded. It accepts keys and list entries
+in any order, CR LF line ends and a leading byte order mark (the next save writes the canonical form). It refuses:
+
+- text that is not JSON, text after the document;
+- unknown keys, a key written twice, a missing key, a value of the wrong type;
+- an ID of the wrong form or kind, an ID used twice;
+- a connector on a board entry that is not in the file, a connection to a connector that is not in the file;
+- a board designator used twice, an empty name / designator / pin number, control characters in texts,
+  a path that is not relative or uses `\`;
+- a matrix that is not a rotation;
+- a `block` that is not a list of two integers, or lies outside ±10 m;
+- a `version` newer than the program knows (and versions below 1);
+- more than 16 MiB, more than 1 000 000 entries in one list, more than 4 000 000 values, nesting deeper than 8.
+
+Whether pins of a pin map exist, whether pin counts match and similar questions are **not** reasons to refuse a
+file – they are findings of the assembly check, which runs only on command.
+
+## Connector references and a board that changed
+
+A connector reference stores what the board said about the component when the reference was made or last
+resolved; the board file stays the source of truth.
+
+- `source_key` is the board file's own identity of the placed component: for a `.PcbDoc` the path of schematic
+  unique ids the component was transferred from, for a `.kicad_pcb` the footprint's `path`. A component placed by
+  hand has none (`null`).
+- `pins` are the names of the component's pads, each once; pads without a name are left out.
+- The components offered as connectors of a board are those with the parameter `System` = `Connector` (name and
+  value compared without case). A board that marks none offers the components whose designator starts with `J`,
+  `P`, `X` or `CN` followed by a digit, for the user to pick from.
+- When a board is read again, each reference of that board is looked up by `source_key` first (exactly one
+  component with that key; when the file repeats the key, the one that also has the stored designator), then by
+  `designator` (exactly one component with it). A reference found gets the component's designator, key and pins –
+  a renamed connector is followed and reported (`J3 is now J5 on MB2`). A reference that matches nothing, or
+  several components, is **unresolved**: it stays in the file unchanged together with its connections, and is
+  reported. Unresolved is a state of the open document, not a field of the file.
+- A reload never rewrites a pin map. A connector in two direct connections, a pin in two pairs and a mapped pin
+  the connector no longer has are kept as stored (findings of the assembly check).
+
+Status of the application: the rules above are implemented in the model and its undo history (import of
+connector references, connect / disconnect, pin map edit, update after a reload – each one Undo step) and in the
+assembly tab (see "In the application": Connectors, Connections, pin map, Import Connectors, Reload Boards).
+
+## System nets and the check (computed, never stored)
+
+The file stores no nets. They are computed from the boards as read now (`tr-model`, module `assembly_check`) and
+shown by Assembly › Check Assembly, View › System Nets and the MCP tools `assembly_summary` / `assembly_check`
+(see "In the application"):
+
+- A connector reference is looked up on its board as in a reload (source key first, then designator).
+- A **system net** is the set of board nets joined through the pin maps of the `direct` connections. Members read
+  `MB1:GND`; the name of a system net is its first member in alphabetical order. A pin without a net joins nothing;
+  a `harness` connection joins nothing in version 1.
+- The check returns findings, each with a severity and the row it points at:
+
+| Finding | Severity | Text |
+|---|---|---|
+| board not read | error | `MB2: <reason>` |
+| connector not on its board | error | `MB2:J3 is not on the board any more` |
+| two references to one component | error | `MB1:J1 is referenced 2 times` |
+| connector in several direct connections | error | `MB1:J1 is used by 2 direct connections` |
+| pin counts differ | warning | `MB1:J1 – MB2:J1: pin count differs (A 3 / B 4)` |
+| pair names a pin its connector does not have | error | `MB1:J1 – MB2:J1: pair 4-4: MB1:J1 has no pin 4` |
+| one pin in several pairs | error | `MB1:J1 – MB2:J1: pin 2 of MB2:J1 is in 2 pairs` |
+| net names differ across a pair | info | `MB1:J1 – MB2:J1: pair 1-2: net names differ (GND / 0V)` |
+| two named nets of one board in one system net | error | `system net MB1:+5V joins +5V and GND of MB1` |
+
+A board file has no mark for a power net. The last finding therefore looks at **named** nets: every net whose name
+is not one a tool generates for an unnamed net (`Net<designator>_<pin>`, `Net-(…)`, `unconnected-(…)`).
+
+## In the application
+
+- File › New › Multi-board Assembly… (also the Start page's Create Assembly… and File › New › Project… › Multi-board)
+  creates `<location>/<name>/<name>.TrMbd` (folder optional, as for a board project) holding an empty assembly, saved
+  at once, and opens it as a document tab `<name>.TrMbd`. The first two open the Create Project window locked to an
+  assembly (no type row). No file of the original multi-board format is ever written; opening one is refused with a
+  pointer to File › New › Multi-board Assembly….
+- File › Open Multi-board Assembly… (also the Start page's Open Assembly…) shows the system open dialog filtered to
+  `.TrMbd`; without one (or in a ui-script) a window with a path field, Browse… off with the reason. File › Open
+  Project… / Open Project by Path…, drag and drop and the command line open a `.TrMbd` as its own tab too.
+  An open board project stays open; the assembly is not a member of it. A file the reader refuses (incl. a newer
+  `version`) opens nothing and the reader's text (line, field) is the message.
+- The tab shows the Boards table – Designator, Project, Board, Status. Adding a board project reads that project
+  (only reads it) to list its board documents; the entry stores the project path relative to the folder of the
+  `.TrMbd` (`/`, `..` where needed; another drive cannot be referenced) and the board document as the project lists
+  it. The same project may be added more than once. Status is `ok` or, in red, `board project missing: <path>` /
+  `board document not in the project: <doc>`; the entry always stays in the file. Status is read again at open and
+  after an edit – there is no file watcher.
+- The menu Assembly is listed while an assembly tab is the active document: Add Board Project…, Remove Board (the
+  selected row), Reload Boards (reads the board projects again, refreshes Status, one Messages line). Add Board
+  Project… is the application's own window: a path field and below it the sub-folders and board project files
+  (`.PrjPcb`, `.kicad_pro`) of the folder the path points into – a click takes the row, Up goes one folder up. A
+  project that lists several board documents shows them to pick one; one that lists none is refused with the reason.
+- The Projects panel lists every open assembly as a node of its own, `<name>.TrMbd` (`*` while modified), with its
+  board entries below as `MB1  Main.PrjPcb › Main.PcbDoc` (red when the project or the board document is missing).
+  A click brings the assembly tab to the front and selects that row. The rows are read-only; a board is not opened
+  from there.
+- The designator is edited in its cell (Enter commits, Esc cancels; an empty or used name is refused there). Delete
+  removes the selected entry with its connectors and connections. Every edit is one Undo step named in Edit › Undo /
+  Redo; IDs survive undo and redo; undoing back to the saved state makes the document unmodified again.
+- Ctrl+S / File › Save / Save All write only the `.TrMbd`, never a board file. Closing a modified tab or the
+  application asks Save / Don't Save / Cancel. The assembly has no autosave copy yet.
+- Connectors. The board document of every board entry is read (only read) when the assembly is opened, when a
+  board is added and on Reload Boards. Assembly › Import Connectors… lists, per board entry, the components
+  offered as connectors (rule above) with a tick box each – marked connectors are ticked, connectors offered by
+  designator are not; a component that already is a connector of the assembly is greyed. Import adds the ticked
+  ones (one Undo step per board entry). The Connectors table shows Connector (`MB1:J1`), Pins and Status: `ok`,
+  `changed on the board (<what>) – Reload Boards updates it`, in red `not on the board any more`, or `board not
+  read`. Opening an assembly never modifies it: a difference to the board is shown in Status, and Reload Boards
+  stores it (one Undo step `Update Connectors <board>`, one Messages line per change). A board that cannot be read
+  changes nothing and reports nothing about its connectors.
+- Connections. A click selects a connector, Ctrl+click adds a second one; Assembly › Connect Direct joins the two
+  with the default pin map (equal pin numbers). The Connections table shows Connection (`MB1:J1 – MB2:J1`), Kind
+  and Pairs. Under it the pin map of the selected direct connection: Pin A, Net A, Pin B, Net B – one row per pin
+  of A; the Pin B cell is a pick list of B's pins (`–` = not connected), each change one Undo step. Assistive
+  technology reads a cell as `Pin B of <pin of A>` with the joined pin as its value. The net
+  names are read from the two boards and are not stored. Assembly › Disconnect and Remove Connector (or Delete on
+  the selected row) remove a connection, or a connector with its connections. Removing a board entry that has
+  connectors asks first.
+- Check and system nets. Assembly › Check Assembly (also a button of the tab) runs the check above on command only,
+  on the assembly as the tab holds it and its boards as read last (Reload Boards reads them again). Messages get one
+  summary line – `Check Assembly Sys.TrMbd: 3 errors, 4 info – 2 boards, 2 connections, 2 system nets` – and one row
+  per finding; the jump of a row (double-click, Enter, F3) selects the board entry, connector, connection, pin pair
+  or system net it is about. The tab keeps `Last check: …` and says when the assembly changed since. View › System
+  Nets (a tick box of the tab too) lists the system nets with their members. The check changes nothing: no undo
+  step, no file written.
+- MCP (`tracetium --mcp`, read-only): `assembly_summary` returns the boards, connectors and connections with their
+  statuses and pin maps, and for every board its placement (`origin_mm`, `rotation` as the 3 × 3 matrix of
+  numbers, `rotation_deg` as the three angles, `side_up`); `assembly_check` returns the findings – `kind` is one of `missing_board`,
+  `unresolved_connector`, `duplicate_reference`, `connector_in_several_connections`, `pin_count_differs`,
+  `mapped_pin_missing`, `pin_in_several_pairs`, `net_names_differ`, `power_nets_joined` (the rows of the table
+  above, in that order), with `severity`, the sentence and the row it is about – and the system nets. Both read the
+  assembly open in the window (unsaved edits included) or, given the path of a `.TrMbd` file, that file from the
+  disk without opening it; neither touches Messages or the tab.

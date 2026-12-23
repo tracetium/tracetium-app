@@ -1,0 +1,127 @@
+# fmt, clippy, tests, licence gate, wasm ABI and guards on GitHub's own machines (free for a public repository).
+# This repository uses NO self-hosted runner: a pull request from a fork could run its own code on it.
+# Installers and the installed-app tests: desktop.yml. Wall-clock (timing_*) tests: on a quiet machine, not here.
+name: rust
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: rust-${{ github.ref }}
+  cancel-in-progress: true
+defaults:
+  run:
+    working-directory: tracetium
+env:
+  # the standard machines guarantee 14 GB of disk: no debug info, no incremental files
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: never
+jobs:
+  lint:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: system libraries
+        run: sudo apt-get update -q && sudo apt-get install -y -q libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tracetium
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: toolchain (rust-toolchain.toml pins the compiler)
+        run: rustup show active-toolchain || rustup toolchain install; rustup component add rustfmt clippy
+      - name: fmt
+        run: cargo fmt --all --check
+      - name: clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+  test:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 180
+    env:
+      GALLIUM_DRIVER: llvmpipe
+      LIBGL_ALWAYS_SOFTWARE: "1"
+      TR_PERF_SLACK: "2"
+    steps:
+      - uses: actions/checkout@v4
+      - name: disk – preinstalled toolchains this job does not use
+        working-directory: .
+        run: |
+          df -h / | tail -1
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h / | tail -1
+      - name: system libraries
+        run: sudo apt-get update -q && sudo apt-get install -y -q libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dri libgl1 libegl1 mesa-vulkan-drivers fontconfig fonts-dejavu-core fonts-liberation
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tracetium
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: test
+        run: tools/ci_cargo_test.sh
+  wasm:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      # Q-267: the coil ABI tests also run on wasm32 under wasmtime (CI-only tool, pinned with the sha256 of its release)
+      - name: wasm32 ABI test (tr-tools-wasm under wasmtime)
+        env:
+          WASMTIME_VERSION: "51.0.1"
+          WASMTIME_SHA256: 8c811009ab8a6eb455848db88de26b4f907fda6369327eb8f836e2c1c05f48f8
+        run: |
+          name="wasmtime-v$WASMTIME_VERSION-x86_64-linux"
+          curl --fail --location --silent --show-error -o "$RUNNER_TEMP/$name.tar.xz" "https://github.com/bytecodealliance/wasmtime/releases/download/v$WASMTIME_VERSION/$name.tar.xz"
+          echo "$WASMTIME_SHA256  $RUNNER_TEMP/$name.tar.xz" | sha256sum -c
+          tar -xJf "$RUNNER_TEMP/$name.tar.xz" -C "$RUNNER_TEMP"
+          rustup target add wasm32-wasip1 wasm32-unknown-unknown
+          CARGO_TARGET_WASM32_WASIP1_RUNNER="$RUNNER_TEMP/$name/wasmtime" cargo test -p tr-tools-wasm --target wasm32-wasip1 --test abi
+          cargo build -p tr-tools-wasm --target wasm32-unknown-unknown --release
+          ls -l target/wasm32-unknown-unknown/release/*.wasm
+  deny:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+      - run: cargo deny --manifest-path Cargo.toml check licenses bans sources advisories
+  guards:
+    # the name and customer-data guards need the secret, which a pull request does not get from a fork: pr-guards.yml
+    runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request'
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: guards
+        working-directory: .
+        env:
+          GUARD_PATTERNS_TEXT: ${{ secrets.TR_GUARD_PATTERNS }}
+        run: |
+          export TR_GUARD_PATTERNS="$RUNNER_TEMP/guard_patterns.txt"
+          printf '%s\n' "$GUARD_PATTERNS_TEXT" > "$TR_GUARD_PATTERNS"
+          python3 tracetium/tools/check_trademark.py .
+          python3 tracetium/tools/check_old_name.py .
+          python3 tracetium/tools/test_guards.py
+          python3 tracetium/tools/check_install_parity.py tracetium
+          python3 tracetium/tools/check_customer_data.py .
+          python3 tracetium/tools/check_names.py .
+  # native KiCad projects against the other program's own command-line tool, run as a black box (only executed – never
+  # linked, bundled or shipped). By hand only, and never red for the workflow.
+  kicad:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - name: the other program (7.x from its PPA)
+        run: sudo add-apt-repository -y ppa:kicad/kicad-7.0-releases && sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends kicad kicad-demos
+      - name: black box – read, save, load in the tool, compare its exports
+        run: tools/kicad/blackbox.sh /usr/share/kicad/demos "$RUNNER_TEMP/kicad-blackbox"

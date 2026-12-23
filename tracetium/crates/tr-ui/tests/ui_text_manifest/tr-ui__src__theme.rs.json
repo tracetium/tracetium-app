@@ -1,0 +1,72 @@
+{
+  "schema": 1,
+  "source": "tracetium/crates/tr-ui/src/theme.rs",
+  "source_sha256": "223a25d4624d1e1d8ffe47c0fafe52694830032e298800954148b07f9dee971e",
+  "status": "candidate-superset; semantic sink classification pending spec review",
+  "excluded_test_literals": 166,
+  "counts": {
+    "unclassified-literal": 14
+  },
+  "entries": [
+    {
+      "region": "/fonts:3cd15e221006",
+      "category": "unclassified-literal",
+      "literal_sha256": "00b043bf48e9f57b25a84cd69c04ef0aa903d4a30e44306e067edb75b28cdf16",
+      "occurrences": 1
+    },
+    {
+      "region": "/fonts:3cd15e221006",
+      "category": "unclassified-literal",
+      "literal_sha256": "274d7e6de2d7de2aa5726d25f7ebe8d20eab8963ac69458ffbd19bb743637884",
+      "occurrences": 1
+    },
+    {
+      "region": "/fonts:3cd15e221006",
+      "category": "unclassified-literal",
+      "literal_sha256": "a812efe1558c72bf0541a6eb04b6f7c375287b060928b26965d45a0c951b2bcf",
+      "occurrences": 3
+    },
+    {
+      "region": "/fonts:3cd15e221006",
+      "category": "unclassified-literal",
+      "literal_sha256": "b80ab6b325153f481da62bb20f460938467ac5f14e69e970e33a5b2b41700835",
+      "occurrences": 1
+    },
+    {
+      "region": "/fonts:3cd15e221006",
+      "category": "unclassified-literal",
+      "literal_sha256": "b87d18d5cd035d42b4756b90df15c6cf46ca38dcacaef2d87fa1802a40da65b7",
+      "occurrences": 2
+    },
+    {
+      "region": "/fonts:3cd15e221006",
+      "category": "unclassified-literal",
+      "literal_sha256": "e6486aab168f44c96a6254fd81081e27d74549d21f8be7c95a2a23d67b2dabf0",
+      "occurrences": 2
+    },
+    {
+      "region": "/semibold:f8e7e12a927b",
+      "category": "unclassified-literal",
+      "literal_sha256": "03d4bacdea071ea112722cd1673d2c4cbf4efa79564df94255fee3e6a71e7f9d",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "24361eb1cf0e093840ece9ea722648b255f09020868259c455e0ea3a16cb647a",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "6ae219b4aef2f45395bb5b47f69fbf281013a9c079b3d14579dfe099e3c01a84",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "e816338a2b295527cabb7419f0bc5bead3eb2b6b3e650bc2e9a8e1be35d8e99c",
+      "occurrences": 1
+    }
+  ]
+}

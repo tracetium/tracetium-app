@@ -1,0 +1,204 @@
+{
+  "schema": 1,
+  "id": "dc-plate-4-corners",
+  "title": "Square plate, four corner contacts",
+  "checks": "two-dimensional field of a whole plane, voltage of pins without a device",
+  "model": {
+    "dc": {
+      "layers": [
+        {
+          "index": 0,
+          "thickness_m": 3.5e-05,
+          "z_m": 0.0015
+        }
+      ],
+      "material": {
+        "sigma_20_s_per_m": 58000000.0,
+        "alpha_per_k": 0.00393,
+        "temp_c": 20.0
+      },
+      "nets": [
+        {
+          "name": "P",
+          "copper": [
+            {
+              "layer": 0,
+              "shape": {
+                "rect": [
+                  0.0,
+                  0.0,
+                  0.04,
+                  0.04
+                ]
+              }
+            }
+          ],
+          "barrels": [],
+          "terminals": [
+            {
+              "pin": "A.1",
+              "contacts": [
+                {
+                  "layer": 0,
+                  "shape": {
+                    "rect": [
+                      0.0,
+                      0.0,
+                      0.0004,
+                      0.0004
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "pin": "B.1",
+              "contacts": [
+                {
+                  "layer": 0,
+                  "shape": {
+                    "rect": [
+                      0.0396,
+                      0.0,
+                      0.04,
+                      0.0004
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "pin": "C.1",
+              "contacts": [
+                {
+                  "layer": 0,
+                  "shape": {
+                    "rect": [
+                      0.0396,
+                      0.0396,
+                      0.04,
+                      0.04
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "pin": "D.1",
+              "contacts": [
+                {
+                  "layer": 0,
+                  "shape": {
+                    "rect": [
+                      0.0,
+                      0.0396,
+                      0.0004,
+                      0.04
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "RETURN",
+          "copper": [
+            {
+              "layer": 0,
+              "shape": {
+                "rect": [
+                  0.0,
+                  -0.03,
+                  0.0051,
+                  -0.025
+                ]
+              }
+            }
+          ],
+          "barrels": [],
+          "terminals": [
+            {
+              "pin": "PS1.2",
+              "contacts": [
+                {
+                  "layer": 0,
+                  "shape": {
+                    "rect": [
+                      0.0,
+                      -0.03,
+                      0.0001,
+                      -0.025
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "pin": "RT1.1",
+              "contacts": [
+                {
+                  "layer": 0,
+                  "shape": {
+                    "rect": [
+                      0.005,
+                      -0.03,
+                      0.0051,
+                      -0.025
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "devices": [
+        {
+          "id": "PS1",
+          "type": "voltage_source",
+          "plus": [
+            "A.1"
+          ],
+          "minus": [
+            "PS1.2"
+          ],
+          "v": 1.0,
+          "r_out_ohm": 0.0
+        },
+        {
+          "id": "I1",
+          "type": "current_sink",
+          "plus": [
+            "B.1"
+          ],
+          "minus": [
+            "RT1.1"
+          ],
+          "i_a": 10.0
+        }
+      ]
+    }
+  },
+  "expected": [
+    {
+      "quantity": {
+        "voltage_between": {
+          "plus": "D.1",
+          "minus": "C.1"
+        }
+      },
+      "unit": "V",
+      "value": 0.0010868748775992691,
+      "rel_tol": 0.01
+    }
+  ],
+  "derivation": [
+    "10 A enter at corner A (0, 0) and leave at the neighbour B; the voltage is read between the other two corners D and C, which have a pin but no device.",
+    "For point contacts on the edge of a plate without holes: exp(-pi sigma t R1) + exp(-pi sigma t R2) = 1; the square has R1 = R2, so R = ln 2 / (pi sigma t)."
+  ],
+  "references": [
+    "L. J. van der Pauw, A method of measuring specific resistivity and Hall effect of discs of arbitrary shape, Philips Research Reports 13 (1958) 1-9"
+  ],
+  "limits": "Point contacts; the 0.4 mm contacts (1 % of the side) change the value by about (0.4/40)^2."
+}

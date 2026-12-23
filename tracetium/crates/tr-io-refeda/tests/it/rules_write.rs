@@ -1,0 +1,346 @@
+//! Design rules through the PcbDoc reader and writer (Q-041 phase 2): every record is kept on its rule, an unchanged
+//! board writes `Rules6` byte for byte, an edited / added / deleted / re-prioritised rule is saved and reads back.
+//! Synthetic board (probe P1) with synthetic rule records in the reference's own key order.
+use std::io::Read;
+use std::path::PathBuf;
+use tr_io_refeda::pcbdoc::read_pcbdoc_bytes;
+use tr_io_refeda::pcbwrite::write_pcbdoc;
+use tr_io_refeda::sample::{clearance_rule, polygon_connect_rule, write_probe_p1_rules};
+use tr_model::rule_record::length_text;
+use tr_model::units::mil;
+use tr_model::{Board, BoardBuilder, RuleKind, RuleType};
+
+fn width_rule(name: &str, prio: u32, scope: &str, pref_mil: f64) -> String {
+    format!(
+        "|SELECTION=FALSE|LAYER=UNKNOWN|LOCKED=FALSE|POLYGONOUTLINE=FALSE|USERROUTED=TRUE|KEEPOUT=FALSE|UNIONINDEX=0|RULEKIND=Width|NETSCOPE=DifferentNets|LAYERKIND=SameLayer|SCOPE1EXPRESSION={scope}|SCOPE2EXPRESSION=All|NAME={name}|ENABLED=TRUE|PRIORITY={prio}|COMMENT=|UNIQUEID=W{prio}PROBEX|DEFINEDBYLOGICALDOCUMENT=FALSE|MAXLIMIT=100mil|MINLIMIT=5mil|PREFEREDWIDTH={pref_mil}mil"
+    )
+}
+
+/// The probe board with five rules; returns (directory, file bytes).
+fn sample(tag: &str) -> (PathBuf, Vec<u8>) {
+    let dir = std::env::temp_dir().join(format!("tr_rules_write_{}_{tag}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let f = dir.join("rules.PcbDoc");
+    write_probe_p1_rules(
+        &f,
+        false,
+        true,
+        &[
+            (0, clearance_rule(8.0)),
+            (2, width_rule("Width_GND", 1, "InNet('GND')", 20.0)),
+            (20, polygon_connect_rule("Relief", 10.0, 4, 90, 10.0)),
+            (2, width_rule("Width", 2, "All", 10.0)),
+            (99, "|RULEKIND=FutureKind|NAME=Future|ENABLED=TRUE|PRIORITY=1|SCOPE1EXPRESSION=All|SCOPE2EXPRESSION=All|UNIQUEID=FUTUREXX|SOMEKEY=some value".to_string()),
+        ],
+    )
+    .unwrap();
+    let bytes = std::fs::read(&f).unwrap();
+    (dir, bytes)
+}
+
+fn stream(file: &[u8], name: &str) -> Vec<u8> {
+    let mut c = cfb::CompoundFile::open(std::io::Cursor::new(file)).unwrap();
+    let mut d = Vec::new();
+    c.open_stream(name).unwrap().read_to_end(&mut d).unwrap();
+    d
+}
+
+/// `Rules6/Data` split into records (ordinal, body).
+fn records(file: &[u8]) -> Vec<(u16, Vec<u8>)> {
+    let d = stream(file, "/Rules6/Data");
+    let (mut i, mut out) = (0, Vec::new());
+    while i + 6 <= d.len() {
+        let n = u32::from_le_bytes([d[i + 2], d[i + 3], d[i + 4], d[i + 5]]) as usize;
+        out.push((
+            u16::from_le_bytes([d[i], d[i + 1]]),
+            d[i + 6..i + 6 + n].to_vec(),
+        ));
+        i += 6 + n;
+    }
+    assert_eq!(i, d.len());
+    out
+}
+
+fn header_count(file: &[u8]) -> u32 {
+    let h = stream(file, "/Rules6/Header");
+    u32::from_le_bytes([h[0], h[1], h[2], h[3]])
+}
+
+fn rule<'a>(b: &'a Board, name: &str) -> &'a tr_model::Rule {
+    b.rules()
+        .iter()
+        .find(|r| !r.is_derived() && r.name == name)
+        .unwrap_or_else(|| panic!("no rule {name}"))
+}
+
+/// Edit the board read from `bytes`, write it, return (stats, written bytes, re-read board).
+fn edit(
+    tag: &str,
+    f: impl FnOnce(&mut BoardBuilder),
+) -> (
+    tr_io_refeda::pcbwrite::PcbWriteStats,
+    Vec<u8>,
+    Vec<u8>,
+    Board,
+) {
+    let (dir, bytes) = sample(tag);
+    let (board, _) = read_pcbdoc_bytes("t", &bytes).unwrap();
+    let mut b = BoardBuilder::from_board(board);
+    f(&mut b);
+    let out = dir.join("out.PcbDoc");
+    let st = write_pcbdoc(&b.build(), &bytes, &out).unwrap();
+    let written = std::fs::read(&out).unwrap();
+    let (back, _) = read_pcbdoc_bytes("t", &written).unwrap();
+    (st, bytes, written, back)
+}
+
+#[test]
+fn reader_keeps_every_record_and_types_it() {
+    let (_, bytes) = sample("read");
+    let (b, st) = read_pcbdoc_bytes("t", &bytes).unwrap();
+    let file: Vec<&tr_model::Rule> = b.rules().iter().filter(|r| !r.is_derived()).collect();
+    assert_eq!(file.len(), 5);
+    // + the polygon-connect per-kind view; the clearance rule has no object table
+    assert_eq!(st.rules, 6);
+    let recs = records(&bytes);
+    for (r, (ord, body)) in file.iter().zip(&recs) {
+        assert_eq!(r.ordinal, Some(*ord));
+        // the record rebuilds from the rule byte for byte
+        let mut t = Vec::new();
+        for (k, v) in &r.raw {
+            t.extend(format!("|{k}={v}").bytes());
+        }
+        t.push(0);
+        assert_eq!(&t, body, "{}", r.name);
+    }
+    let w = rule(&b, "Width_GND");
+    assert_eq!(
+        (w.rule_type(), w.priority, w.unique_id.as_str()),
+        (RuleType::Width, 1, "W1PROBEX")
+    );
+    assert_eq!(w.scope_text(1), Some("InNet('GND')"));
+    assert_eq!(
+        rule(&b, "Clearance").kind,
+        RuleKind::Clearance { gap: mil(8.0) }
+    );
+    assert_eq!(
+        rule(&b, "Future").rule_type(),
+        RuleType::Unknown("FutureKind".into())
+    );
+    assert_eq!(
+        b.rules_of_type(&RuleType::Width)
+            .iter()
+            .map(|r| r.name.as_str())
+            .collect::<Vec<_>>(),
+        ["Width_GND", "Width"]
+    );
+}
+
+#[test]
+fn unchanged_rules_are_not_rewritten() {
+    let (st, bytes, written, _) = edit("same", |_| {});
+    assert!(st.streams.is_empty(), "{:?}", st.streams);
+    assert_eq!(
+        stream(&written, "/Rules6/Data"),
+        stream(&bytes, "/Rules6/Data")
+    );
+}
+
+#[test]
+fn edited_value_changes_only_its_record() {
+    let (st, bytes, written, back) = edit("edit", |b| {
+        let id = rule(b.board(), "Width_GND").id;
+        assert!(b.set_rule_param(id, "PREFEREDWIDTH", &length_text(mil(25.0))));
+        assert!(b.set_rule_param(id, "SCOPE1EXPRESSION", "InNetClass('Power')"));
+    });
+    assert_eq!(st.streams, ["Rules6/Data"]);
+    assert_eq!((st.patched, st.added, st.deleted), (1, 0, 0));
+    assert!(!st.structural());
+    let (old, new) = (records(&bytes), records(&written));
+    assert_eq!(old.len(), new.len());
+    for (i, (o, n)) in old.iter().zip(&new).enumerate() {
+        assert_eq!(o == n, i != 1, "record {i}");
+    }
+    let text = String::from_utf8(new[1].1.clone()).unwrap();
+    assert_eq!(
+        text,
+        String::from_utf8(old[1].1.clone())
+            .unwrap()
+            .replace("PREFEREDWIDTH=20mil", "PREFEREDWIDTH=25mil")
+            .replace(
+                "SCOPE1EXPRESSION=InNet('GND')",
+                "SCOPE1EXPRESSION=InNetClass('Power')"
+            )
+    );
+    let w = rule(&back, "Width_GND");
+    assert!(matches!(w.kind, RuleKind::Width { width } if width.preferred == mil(25.0)));
+    assert_eq!(w.scope1, tr_model::Scope::NetClass("Power".into()));
+    assert_eq!(header_count(&written), 5);
+}
+
+#[test]
+fn new_rule_is_appended_with_a_fresh_unique_id() {
+    let (st, bytes, written, back) = edit("add", |b| {
+        let id = b.new_rule(&RuleType::Width).unwrap();
+        assert!(b.set_rule_param(id, "MINLIMIT", "7mil"));
+    });
+    assert_eq!((st.added, st.deleted), (1, 0));
+    assert!(
+        st.structural(),
+        "the editor reloads: the new rule got its unique id in the file"
+    );
+    assert_eq!(header_count(&bytes), 5);
+    assert_eq!(header_count(&written), 6);
+    let new = records(&written);
+    assert_eq!(new.len(), 6);
+    assert_eq!(new[5].0, 2, "kind ordinal of the copied rule");
+    // the clearance, polygon-connect and unknown-kind records are untouched; both old width rules moved one down
+    let old = records(&bytes);
+    assert!(old[0] == new[0] && old[2] == new[2] && old[4] == new[4]);
+    let ws = back.rules_of_type(&RuleType::Width);
+    assert_eq!(
+        ws.iter()
+            .map(|r| (r.name.as_str(), r.priority))
+            .collect::<Vec<_>>(),
+        [("Width_1", 1), ("Width_GND", 2), ("Width", 3)]
+    );
+    let n = ws[0];
+    assert_eq!(n.scope_text(1), Some("All"));
+    assert!(
+        matches!(n.kind, RuleKind::Width { width } if width.min == mil(7.0) && width.preferred == mil(10.0))
+    );
+    assert_eq!(n.unique_id.len(), 8);
+    assert!(n.unique_id.chars().all(|c| c.is_ascii_uppercase()));
+    let mut ids: Vec<&str> = back
+        .rules()
+        .iter()
+        .filter(|r| !r.is_derived())
+        .map(|r| r.unique_id.as_str())
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    assert_eq!(ids.len(), 6, "unique ids stay unique");
+}
+
+#[test]
+fn deleted_rule_is_dropped_and_priorities_close_up() {
+    let (st, _, written, back) = edit("del", |b| {
+        let id = rule(b.board(), "Width_GND").id;
+        assert!(b.remove_rule(id));
+        let pc = rule(b.board(), "PolygonConnect").id;
+        assert!(b.remove_rule(pc));
+    });
+    assert_eq!((st.added, st.deleted, st.patched), (0, 2, 1));
+    assert_eq!(header_count(&written), 3);
+    assert_eq!(records(&written).len(), 3);
+    assert_eq!(
+        back.rules_of_type(&RuleType::Width)
+            .iter()
+            .map(|r| (r.name.as_str(), r.priority))
+            .collect::<Vec<_>>(),
+        [("Width", 1)]
+    );
+    assert!(back.rules_of_type(&RuleType::PolygonConnect).is_empty());
+    assert!(!back
+        .rules()
+        .iter()
+        .any(|r| matches!(r.kind, RuleKind::PolygonConnectFull { .. })));
+}
+
+#[test]
+fn priority_swap_round_trips() {
+    let (st, bytes, written, back) = edit("prio", |b| {
+        let order: Vec<_> = b
+            .board()
+            .rules_of_type(&RuleType::Width)
+            .iter()
+            .rev()
+            .map(|r| r.id)
+            .collect();
+        b.set_rule_priorities(&order);
+    });
+    assert_eq!((st.patched, st.added, st.deleted), (2, 0, 0));
+    assert_eq!(
+        back.rules_of_type(&RuleType::Width)
+            .iter()
+            .map(|r| r.name.as_str())
+            .collect::<Vec<_>>(),
+        ["Width", "Width_GND"]
+    );
+    // record order in the file is unchanged – only the PRIORITY values moved
+    let names = |f: &[u8]| -> Vec<String> {
+        records(f)
+            .iter()
+            .map(|(_, b)| {
+                let t = String::from_utf8_lossy(b).into_owned();
+                t.split('|')
+                    .find_map(|kv| kv.strip_prefix("NAME="))
+                    .unwrap()
+                    .to_string()
+            })
+            .collect()
+    };
+    assert_eq!(names(&bytes), names(&written));
+}
+
+#[test]
+fn a_value_the_format_cannot_hold_is_refused() {
+    let (dir, bytes) = sample("refuse");
+    let (board, _) = read_pcbdoc_bytes("t", &bytes).unwrap();
+    for bad in ["a|b", "Ω"] {
+        let mut b = BoardBuilder::from_board(board.clone());
+        let id = rule(b.board(), "Width").id;
+        b.set_rule_param(id, "COMMENT", bad);
+        let out = dir.join("refused.PcbDoc");
+        let e = write_pcbdoc(&b.build(), &bytes, &out)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("COMMENT"), "{e}");
+        assert!(!out.exists(), "nothing is written");
+    }
+}
+
+/// Q-041 phase 6: a new SolderMaskExpansion rule that tents everything changes what the reader bakes into the
+/// primitives (via tenting, the opening of "from rule" pads). After `refresh_rule_tenting` the edited board saves and
+/// re-reads as it is; without it the writer refuses (the board would not be what the file says).
+#[test]
+fn mask_rule_edit_keeps_via_tenting_and_pad_openings_in_step_with_the_file() {
+    let dir = std::env::temp_dir().join(format!("tr_rules_write_{}_tent", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let f = dir.join("Demo.PcbDoc");
+    tr_io_refeda::sample::write_sample_pcbdoc(&f).unwrap();
+    let bytes = std::fs::read(&f).unwrap();
+    let (board, _) = read_pcbdoc_bytes("t", &bytes).unwrap();
+    assert!(board
+        .vias()
+        .iter()
+        .all(|v| !v.tented_top && !v.tented_bottom));
+    assert!(board.rule_tented_pads().is_empty());
+    let rule: Vec<(String, String)> = "SELECTION=FALSE|LAYER=TOP|LOCKED=FALSE|POLYGONOUTLINE=FALSE|USERROUTED=TRUE|KEEPOUT=FALSE|UNIONINDEX=0|RULEKIND=SolderMaskExpansion|NETSCOPE=AnyNet|LAYERKIND=SameLayer|SCOPE1EXPRESSION=All|SCOPE2EXPRESSION=All|NAME=SolderMaskExpansion|ENABLED=TRUE|PRIORITY=1|COMMENT=|UNIQUEID=|DEFINEDBYLOGICALDOCUMENT=FALSE|EXPANSION=4mil|ISTENTINGTOP=TRUE"
+        .split('|')
+        .filter_map(|kv| kv.split_once('='))
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+    // without the refresh the board no longer is what the file would say: refused
+    let mut b = BoardBuilder::from_board(board.clone());
+    b.add_rule_record(Some(13), rule.clone());
+    let out = dir.join("out.PcbDoc");
+    assert!(write_pcbdoc(&b.build(), &bytes, &out).is_err());
+    // with it: saved, and the file re-reads as the edited board
+    let mut b = BoardBuilder::from_board(board.clone());
+    b.add_rule_record(Some(13), rule);
+    let changed = b.refresh_rule_tenting();
+    let edited = b.build();
+    let smd = edited.pads().iter().filter(|p| p.is_smd()).count();
+    assert_eq!(changed, edited.vias().len() + edited.pads().len());
+    assert!(smd > 0);
+    write_pcbdoc(&edited, &bytes, &out).unwrap();
+    let (back, _) = read_pcbdoc_bytes("t", &std::fs::read(&out).unwrap()).unwrap();
+    assert!(back.vias().iter().all(|v| v.tented_top && v.tented_bottom));
+    assert!(back
+        .pads()
+        .iter()
+        .all(|p| p.solder_mask == tr_model::Expansion::None));
+    assert_eq!(back.rule_tented_pads().len(), back.pads().len());
+    assert_eq!(back.rules().iter().filter(|r| !r.is_derived()).count(), 8);
+}

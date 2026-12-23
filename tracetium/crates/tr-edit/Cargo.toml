@@ -1,0 +1,20 @@
+[package]
+name = "tr-edit"
+description = "Tracetium edit commands: transactions, undo / redo, dirty tracking (schematic sheets in R2, boards in R3)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+tr-model = { workspace = true }
+serde = { workspace = true }
+
+[dev-dependencies]
+tr-conn = { path = "../tr-conn" }
+tr-io-refeda = { path = "../tr-io-refeda" }

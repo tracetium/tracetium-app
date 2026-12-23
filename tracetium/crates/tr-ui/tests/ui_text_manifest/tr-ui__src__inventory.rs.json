@@ -1,0 +1,198 @@
+{
+  "schema": 1,
+  "source": "tracetium/crates/tr-ui/src/inventory.rs",
+  "source_sha256": "c91450c9c43d09f9c7683b10b119a4affd561cb129df485e7d6326c3a5d3a818",
+  "status": "candidate-superset; semantic sink classification pending spec review",
+  "excluded_test_literals": 0,
+  "counts": {
+    "frozen-placeholder-review": 37
+  },
+  "entries": [
+    {
+      "region": "/board_text:666f777df172",
+      "category": "frozen-placeholder-review",
+      "literal_sha256": "310489e0fcf9175843b5e826ea98193dfe0a3931363109ee9df7cb36782ea882",
+      "occurrences": 1
+    },
+    {
+      "region": "/board_text:666f777df172",
+      "category": "frozen-placeholder-review",
+      "literal_sha256": "3eda01b90e1592471c0306b38efb83ad36b910a8e6ed4aa332d5154e6ec7ee3a",
+      "occurrences": 1
+    },
+    {
+      "region": "/board_text:666f777df172",
+      "category": "frozen-placeholder-review",
+      "literal_sha256": "6d922425a34671f7834f720efe1482fe2b4e13eee34592724f08b0da0d03f9fc",
+      "occurrences": 1
+    },
+    {
+      "region": "/board_text:666f777df172",
+      "category": "frozen-placeholder-review",
+      "literal_sha256": "722dd43c5de9376b06e44f3d06975a1dcf026590717c9286070063b87dc4af07",
+      "occurrences": 1
+    },
+    {
+      "region": "/board_text:666f777df172",
+      "category": "frozen-placeholder-review",
+      "literal_sha256": "75f298dfe345c5dd50812aaa1eb0d4a2c08bd48cff24905047de88e7ab9b425a",
+      "occurrences": 1
+    },
+    {
+      "region": "/board_text:666f777df172",
+      "category": "frozen-placeholder-review",
+      "literal_sha256": "827ae87bef7c1b5759c0a5246ba8584010f56cf159144e9b26ea36c0e6c2acd0",
+      "occurrences": 1
+    },
+    {
+      "region": "/board_text:666f777df172",
+      "category": "frozen-placeholder-review",
+      "literal_sha256": "8334876688ca5b53e11cf19c825455cba6c3ffab6ed1c0300bd09399efc0e8a9",
+      "occurrences": 2
+    },
+    {
+      "region": "/board_text:666f777df172",
+      "category": "frozen-placeholder-review",
+      "literal_sha256": "e649b20ce5d23ab7a6bc208c9fa725b5ffc4a121df82bafe4e6dcc0dfba4bd6e",
+      "occurrences": 1
+    },
+    {
+      "region": "/board_text:666f777df172",
+      "category": "frozen-placeholder-review",
+      "literal_sha256": "f240463dada079fc3d64b63fd6c50a01e772da977083807d79b1027d1a31253e",
+      "occurrences": 2
+    },
+    {
+      "region": "/board_text:666f777df172",
+      "category": "frozen-placeholder-review",
+      "literal_sha256": "f4f850d10daf802e4ee7f9947f644b38f521e18a93ebbae2bd0c2fb0f417d6fd",
+      "occurrences": 1
+    },
+    {
+      "region": "/counted:17538cc797f0",
+      "category": "frozen-placeholder-review",
+      "literal_sha256": "398aa3985f4b7d0c4876125d267ca8cb035d6674a3f4a5b4eea8151642323bc7",
+      "occurrences": 1
+    },
+    {
+      "region": "/counted:17538cc797f0",
+      "category": "frozen-placeholder-review",
+      "literal_sha256": "f240463dada079fc3d64b63fd6c50a01e772da977083807d79b1027d1a31253e",
+      "occurrences": 1
+    },
+    {
+      "region": "/objects_are:b0837af4eb13",
+      "category": "frozen-placeholder-review",
+      "literal_sha256": "d3fc4f9247f0f9b5c9188fdbc9935445ab1a28891ff9ccbb0a742a81786f6eb7",
+      "occurrences": 1
+    },
+    {
+      "region": "/objects_are:b0837af4eb13",
+      "category": "frozen-placeholder-review",
+      "literal_sha256": "d510b2e77f9ee44bb7defbd43c986ba8cc4193326ad38eaa453d267d5c90cd07",
+      "occurrences": 1
+    },
+    {
+      "region": "/placeholder_text:f975bba54858",
+      "category": "frozen-placeholder-review",
+      "literal_sha256": "638035ff9bca0f2091bf930b4e3650dee57ba1fc98e93d7d1aa4e6697e38c799",
+      "occurrences": 1
+    },
+    {
+      "region": "/placeholder_text:f975bba54858",
+      "category": "frozen-placeholder-review",
+      "literal_sha256": "700595123f94099070323fd7446211fab86cfb014773342bc4ce33ebb4ea49b4",
+      "occurrences": 1
+    },
+    {
+      "region": "/placeholder_text:f975bba54858",
+      "category": "frozen-placeholder-review",
+      "literal_sha256": "d0d32a2b880a082aa776365b9ee9b59b35f894122645d92ddd0de711b0c03eb8",
+      "occurrences": 1
+    },
+    {
+      "region": "/placeholder_text:f975bba54858",
+      "category": "frozen-placeholder-review",
+      "literal_sha256": "f240463dada079fc3d64b63fd6c50a01e772da977083807d79b1027d1a31253e",
+      "occurrences": 1
+    },
+    {
+      "region": "/run:c6e57bbb2297",
+      "category": "frozen-placeholder-review",
+      "literal_sha256": "78f47dc9e9951c7d1b05354de81b87d09193504fff4b088c782e7d31cd66d603",
+      "occurrences": 2
+    },
+    {
+      "region": "/run:c6e57bbb2297",
+      "category": "frozen-placeholder-review",
+      "literal_sha256": "fe1b035d212a433d38c3298a43f3b396b1987ea12bd2d42cc14ff9ba952936f3",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:8e4f692472ec/lines:dd156c5a711b",
+      "category": "frozen-placeholder-review",
+      "literal_sha256": "8b8c4944a3ac4a64e63aabd0f286d6e96c2f4c04c27e6e1844caf6933966adac",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:8e4f692472ec/lines:dd156c5a711b",
+      "category": "frozen-placeholder-review",
+      "literal_sha256": "a46dda1f8389a1427197418879a7e40ccafdf65ee555855e8352ed0eeb48bb9e",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:8e4f692472ec/lines:dd156c5a711b",
+      "category": "frozen-placeholder-review",
+      "literal_sha256": "a7366534fde83f1f43b6f81eae1dab73068fff6597450f12b2d2a25c5971a331",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:8e4f692472ec/to_json:411645e85d8e",
+      "category": "frozen-placeholder-review",
+      "literal_sha256": "08b53b7d666cf717c2136d704d53b965a6557080d27d1ba4c884dee6b2fb8a0a",
+      "occurrences": 4
+    },
+    {
+      "region": "impl:8e4f692472ec/to_json:411645e85d8e",
+      "category": "frozen-placeholder-review",
+      "literal_sha256": "2b1d88f19c0edced39062825083093194a64e10015d73ff4b933a9b3b9856cac",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:8e4f692472ec/to_json:411645e85d8e",
+      "category": "frozen-placeholder-review",
+      "literal_sha256": "37cb1650f975a15c839e4ce54cb239181af4bb6082b5aa0e777e9b9833bd70aa",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:8e4f692472ec/to_json:411645e85d8e",
+      "category": "frozen-placeholder-review",
+      "literal_sha256": "b2e4f8c7689b43bd1637d541291b94d5374da15593c13bb0a3d78837e9aa181d",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:8e4f692472ec/to_json:411645e85d8e",
+      "category": "frozen-placeholder-review",
+      "literal_sha256": "b8649dd07f3b2b6313a41e3a2db97ba6df2fd5d9cccf3c6c5f6ebe797bd75ab4",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:8e4f692472ec/to_json:411645e85d8e",
+      "category": "frozen-placeholder-review",
+      "literal_sha256": "be0535f8eddb5209f76d1df8f24b567819efe82bc856a407128a8c0ef8837edc",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:8e4f692472ec/to_json:411645e85d8e",
+      "category": "frozen-placeholder-review",
+      "literal_sha256": "f072cbec3bf8841871d4284230c5e983dc211a56837aed862487148f947d1a1f",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:8e4f692472ec/to_json:411645e85d8e",
+      "category": "frozen-placeholder-review",
+      "literal_sha256": "f87dd07fde7baac66b269c8f9396e4be4b9d634279366fceef319ad11d8a81de",
+      "occurrences": 1
+    }
+  ]
+}

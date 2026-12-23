@@ -1,0 +1,583 @@
+//! Text form of the settings document ([`crate::settings`]): the `.TrPdn` file beside the project.
+//!
+//! One document has exactly one text: UTF-8 JSON, LF, 2 spaces of indent, a final newline, keys in the order below,
+//! nets and devices sorted by ID, pins in pin order, integers only.
+//!
+//! ```text
+//! format   "tracetium-pdn"
+//! version  1
+//! id       pdn_…
+//! limits   { max_drop_ppm, max_current_density, max_barrel_current_ua }
+//!          each { estimate: n } filled in by the program, { value: n } the user's, or null = not checked
+//! nets     [ { id: prl_…, net: name, role: supply | ground | not_power } ]
+//! devices  [ { id: pdv_…, component: { designator, source_key: text or null }, kind, … } ]
+//!   source     v_uv, r_out_uohm, pos, neg
+//!   regulator  v_out_uv, r_out_uohm, input: { efficiency_ppm } or { bias_na }, in_pos, in_neg, out_pos, out_neg
+//!   load       current_ua or pin_currents_ua: [ [pin, µA] ], pos, neg
+//!   series     r_uohm, v_drop_uv, a, b
+//! ```
+//! A terminal is `{ net: prl_…, pins: [ … ] }`. A value the user has not given is `null`.
+//!
+//! The reader is strict and never panics: unknown, missing and repeated keys, fractions, wrong IDs and a newer
+//! version are errors that name the line and the field, and nothing is returned. It accepts any order of keys and
+//! list entries, CR LF and a leading byte order mark.
+
+use tr_model::our_id::{self, IdKind, OurId};
+use tr_model::our_json::{self, quoted, JsonErrorKind, Limits as TextLimits, Node, Val};
+
+use crate::settings::{
+    ComponentRef, DeviceKind, ErrorKind, Limit, Limits, LoadCurrent, NetRole, Pins, PowerDevice,
+    PowerNet, PowerNetwork, RegulatorInput, SettingsError,
+};
+
+/// Value of the `format` key.
+pub const FORMAT: &str = "tracetium-pdn";
+/// The format version this program writes, and the newest it reads.
+pub const VERSION: i64 = 1;
+/// File name extension (without the dot).
+pub const EXTENSION: &str = "TrPdn";
+
+impl PowerNetwork {
+    /// The one text of the document. `Err` when [`PowerNetwork::validate`] finds a problem.
+    pub fn to_text(&self) -> Result<String, SettingsError> {
+        self.validate()?;
+        let mut doc = self.clone();
+        doc.normalize();
+        let mut out = String::new();
+        write(&mut out, &document(&doc), 0);
+        out.push('\n');
+        Ok(out)
+    }
+
+    /// Reads a document from its text.
+    pub fn from_text(text: &str) -> Result<PowerNetwork, SettingsError> {
+        let root = our_json::parse(text, TextLimits::default()).map_err(|e| SettingsError {
+            kind: match e.kind {
+                JsonErrorKind::Syntax => ErrorKind::Syntax,
+                JsonErrorKind::TooLarge => ErrorKind::TooLarge,
+            },
+            field: String::new(),
+            line: Some(e.line),
+            message: e.message,
+        })?;
+        let mut doc = read(&root)?;
+        // checked in file order, so the field names the entry of the file
+        doc.validate().map_err(|mut e| {
+            e.line = Some(line_of(&root, &e.field));
+            e
+        })?;
+        doc.normalize();
+        Ok(doc)
+    }
+
+    /// Reads a document from the bytes of a file (must be UTF-8).
+    pub fn from_bytes(bytes: &[u8]) -> Result<PowerNetwork, SettingsError> {
+        let max = TextLimits::default().max_bytes;
+        if bytes.len() > max {
+            let text = format!("the file has {} bytes, more than {max}", bytes.len());
+            return Err(SettingsError::new(ErrorKind::TooLarge, "", text));
+        }
+        let text = std::str::from_utf8(bytes)
+            .map_err(|_| SettingsError::new(ErrorKind::Syntax, "", "the file is not UTF-8 text"))?;
+        PowerNetwork::from_text(text)
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// writer: document → tree of values → text
+
+type Keys = Vec<(String, Node)>;
+
+fn node(val: Val) -> Node {
+    Node { line: 0, val }
+}
+
+fn object(keys: Vec<(&str, Node)>) -> Node {
+    node(Val::Obj(
+        keys.into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
+    ))
+}
+
+fn text(s: impl ToString) -> Node {
+    node(Val::Str(s.to_string()))
+}
+
+fn number(v: Option<i64>) -> Node {
+    node(v.map_or(Val::Null, Val::Int))
+}
+
+fn list(items: impl Iterator<Item = Node>) -> Node {
+    node(Val::Arr(items.collect()))
+}
+
+fn document(doc: &PowerNetwork) -> Node {
+    object(vec![
+        ("format", text(FORMAT)),
+        ("version", number(Some(VERSION))),
+        ("id", text(doc.id)),
+        (
+            "limits",
+            object(
+                doc.limits
+                    .entries()
+                    .into_iter()
+                    .map(|(about, l)| (about.key, limit(l)))
+                    .collect(),
+            ),
+        ),
+        (
+            "nets",
+            list(doc.nets.iter().map(|n| {
+                object(vec![
+                    ("id", text(n.id)),
+                    ("net", text(&n.net)),
+                    ("role", text(n.role.as_str())),
+                ])
+            })),
+        ),
+        ("devices", list(doc.devices.iter().map(device))),
+    ])
+}
+
+fn limit(l: Limit) -> Node {
+    match l {
+        Limit::Estimate(v) => object(vec![("estimate", number(Some(v)))]),
+        Limit::Set(v) => object(vec![("value", number(Some(v)))]),
+        Limit::Off => node(Val::Null),
+    }
+}
+
+fn device(d: &PowerDevice) -> Node {
+    let key = d.component.source_key.as_ref();
+    let mut keys = vec![
+        ("id", text(d.id)),
+        (
+            "component",
+            object(vec![
+                ("designator", text(&d.component.designator)),
+                ("source_key", key.map_or(node(Val::Null), text)),
+            ]),
+        ),
+        ("kind", text(d.kind.as_str())),
+    ];
+    match &d.kind {
+        DeviceKind::Source {
+            v_uv, r_out_uohm, ..
+        } => keys.extend([("v_uv", number(*v_uv)), ("r_out_uohm", number(*r_out_uohm))]),
+        DeviceKind::Regulator {
+            v_out_uv,
+            r_out_uohm,
+            input,
+            ..
+        } => keys.extend([
+            ("v_out_uv", number(*v_out_uv)),
+            ("r_out_uohm", number(*r_out_uohm)),
+            (
+                "input",
+                object(vec![match input {
+                    RegulatorInput::Efficiency { ppm } => ("efficiency_ppm", number(*ppm)),
+                    RegulatorInput::Bias { na } => ("bias_na", number(*na)),
+                }]),
+            ),
+        ]),
+        DeviceKind::Load { current, .. } => keys.push(match current {
+            LoadCurrent::Total(ua) => ("current_ua", number(*ua)),
+            LoadCurrent::PerPin(pins) => (
+                "pin_currents_ua",
+                list(
+                    pins.iter()
+                        .map(|(p, ua)| list([text(p), number(*ua)].into_iter())),
+                ),
+            ),
+        }),
+        DeviceKind::Series {
+            r_uohm, v_drop_uv, ..
+        } => keys.extend([
+            ("r_uohm", number(*r_uohm)),
+            ("v_drop_uv", number(*v_drop_uv)),
+        ]),
+    }
+    for (key, t) in d.kind.terminals() {
+        let pins = list(t.pins.iter().map(text));
+        keys.push((key, object(vec![("net", text(t.net)), ("pins", pins)])));
+    }
+    object(keys)
+}
+
+/// Objects and lists of objects take a line per entry; other lists stay on one line.
+fn write(out: &mut String, node: &Node, depth: usize) {
+    let inner = "  ".repeat(depth + 1);
+    match &node.val {
+        Val::Null => out.push_str("null"),
+        Val::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+        Val::Int(v) => out.push_str(&v.to_string()),
+        Val::OtherNumber(v) => out.push_str(v),
+        Val::Str(s) => out.push_str(&quoted(s)),
+        Val::Arr(items) => {
+            let lines = items.iter().any(|i| matches!(i.val, Val::Obj(_)));
+            out.push('[');
+            for (i, item) in items.iter().enumerate() {
+                if lines {
+                    out.push_str(if i > 0 { ",\n" } else { "\n" });
+                    out.push_str(&inner);
+                } else if i > 0 {
+                    out.push_str(", ");
+                }
+                write(out, item, depth + 1);
+            }
+            if lines {
+                out.push('\n');
+                out.push_str(&"  ".repeat(depth));
+            }
+            out.push(']');
+        }
+        Val::Obj(keys) => {
+            out.push('{');
+            for (i, (key, value)) in keys.iter().enumerate() {
+                out.push_str(if i > 0 { ",\n" } else { "\n" });
+                out.push_str(&inner);
+                out.push_str(&quoted(key));
+                out.push_str(": ");
+                write(out, value, depth + 1);
+            }
+            out.push('\n');
+            out.push_str(&"  ".repeat(depth));
+            out.push('}');
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// reader: tree of values with lines → document
+
+fn fail(kind: ErrorKind, at: &At<'_>, message: impl Into<String>) -> SettingsError {
+    SettingsError {
+        line: Some(at.node.line),
+        ..SettingsError::new(kind, &at.path, message)
+    }
+}
+
+/// A value of the file and where it is.
+struct At<'a> {
+    node: &'a Node,
+    path: String,
+}
+
+impl<'a> At<'a> {
+    fn wrong(&self, wanted: &str) -> SettingsError {
+        let found = self.node.val.what();
+        fail(
+            ErrorKind::Type,
+            self,
+            format!("{wanted} is needed here, not {found}"),
+        )
+    }
+
+    fn keys(&self) -> Result<&'a Keys, SettingsError> {
+        match &self.node.val {
+            Val::Obj(keys) => Ok(keys),
+            _ => Err(self.wrong("an object")),
+        }
+    }
+
+    /// The object must have no key outside `known` and none twice.
+    fn only(&self, known: &[&str]) -> Result<(), SettingsError> {
+        for (i, (key, value)) in self.keys()?.iter().enumerate() {
+            let at = self.child(key, value);
+            if !known.contains(&key.as_str()) {
+                return Err(fail(
+                    ErrorKind::UnknownField,
+                    &at,
+                    "the format has no such key here",
+                ));
+            }
+            // bounded: at most `known.len()` different keys come before a repeated one
+            if self.keys()?[..i].iter().any(|(k, _)| k == key) {
+                return Err(fail(ErrorKind::Duplicate, &at, "the key is written twice"));
+            }
+        }
+        Ok(())
+    }
+
+    fn child(&self, key: &str, node: &'a Node) -> At<'a> {
+        let dot = if self.path.is_empty() { "" } else { "." };
+        At {
+            node,
+            path: format!("{}{dot}{key}", self.path),
+        }
+    }
+
+    fn find(&self, key: &str) -> Result<Option<At<'a>>, SettingsError> {
+        let found = self.keys()?.iter().find(|(k, _)| k == key);
+        Ok(found.map(|(_, node)| self.child(key, node)))
+    }
+
+    fn get(&self, key: &str) -> Result<At<'a>, SettingsError> {
+        self.find(key)?.ok_or_else(|| {
+            let message = format!("the key \"{key}\" is missing");
+            fail(ErrorKind::Missing, self, message)
+        })
+    }
+
+    fn items(&self) -> Result<Vec<At<'a>>, SettingsError> {
+        let Val::Arr(items) = &self.node.val else {
+            return Err(self.wrong("a list"));
+        };
+        Ok(items
+            .iter()
+            .enumerate()
+            .map(|(i, node)| At {
+                node,
+                path: format!("{}[{i}]", self.path),
+            })
+            .collect())
+    }
+
+    fn text(&self) -> Result<&'a str, SettingsError> {
+        match &self.node.val {
+            Val::Str(s) => Ok(s),
+            _ => Err(self.wrong("a text")),
+        }
+    }
+
+    fn int(&self) -> Result<i64, SettingsError> {
+        match self.node.val {
+            Val::Int(v) => Ok(v),
+            _ => Err(self.wrong("a whole number")),
+        }
+    }
+
+    fn int_or_null(&self) -> Result<Option<i64>, SettingsError> {
+        match self.node.val {
+            Val::Null => Ok(None),
+            _ => self.int().map(Some),
+        }
+    }
+
+    fn id(&self, kind: IdKind) -> Result<OurId, SettingsError> {
+        our_id::parse_kind(self.text()?, kind)
+            .map_err(|e| fail(ErrorKind::Value, self, format!("the ID is {e}")))
+    }
+
+    fn pins(&self) -> Result<Pins, SettingsError> {
+        self.only(&["net", "pins"])?;
+        let pins = self.get("pins")?.items()?;
+        Ok(Pins {
+            net: self.get("net")?.id(IdKind::PowerRail)?,
+            pins: pins
+                .iter()
+                .map(|p| p.text().map(str::to_string))
+                .collect::<Result<_, _>>()?,
+        })
+    }
+}
+
+fn read(root: &Node) -> Result<PowerNetwork, SettingsError> {
+    let root = At {
+        node: root,
+        path: String::new(),
+    };
+    // format and version first: a newer file may have keys this program does not know
+    let format = root.get("format")?;
+    if format.text()? != FORMAT {
+        let message = format!("not a power network settings file (\"{FORMAT}\")");
+        return Err(fail(ErrorKind::Format, &format, message));
+    }
+    let version = root.get("version")?;
+    match version.int()? {
+        VERSION => {}
+        v if v > VERSION => {
+            let message = format!("version {v} is newer than this program reads ({VERSION})");
+            return Err(fail(ErrorKind::Version, &version, message));
+        }
+        v => return Err(fail(ErrorKind::Value, &version, format!("no version {v}"))),
+    }
+    root.only(&["format", "version", "id", "limits", "nets", "devices"])?;
+
+    let limits = root.get("limits")?;
+    limits.only(&[
+        "max_drop_ppm",
+        "max_current_density",
+        "max_barrel_current_ua",
+    ])?;
+    Ok(PowerNetwork {
+        id: root.get("id")?.id(IdKind::PowerNetwork)?,
+        limits: Limits {
+            max_drop_ppm: read_limit(&limits.get("max_drop_ppm")?)?,
+            max_current_density: read_limit(&limits.get("max_current_density")?)?,
+            max_barrel_current_ua: read_limit(&limits.get("max_barrel_current_ua")?)?,
+        },
+        nets: root
+            .get("nets")?
+            .items()?
+            .iter()
+            .map(read_net)
+            .collect::<Result<_, _>>()?,
+        devices: root
+            .get("devices")?
+            .items()?
+            .iter()
+            .map(read_device)
+            .collect::<Result<_, _>>()?,
+    })
+}
+
+fn read_limit(l: &At<'_>) -> Result<Limit, SettingsError> {
+    if l.node.val == Val::Null {
+        return Ok(Limit::Off);
+    }
+    l.only(&["estimate", "value"])?;
+    match (l.find("estimate")?, l.find("value")?) {
+        (Some(v), None) => Ok(Limit::Estimate(v.int()?)),
+        (None, Some(v)) => Ok(Limit::Set(v.int()?)),
+        _ => Err(fail(
+            ErrorKind::Missing,
+            l,
+            "exactly one of \"estimate\" and \"value\" is needed, or null for no limit",
+        )),
+    }
+}
+
+fn read_net(n: &At<'_>) -> Result<PowerNet, SettingsError> {
+    n.only(&["id", "net", "role"])?;
+    let role = n.get("role")?;
+    let word = role.text()?;
+    Ok(PowerNet {
+        id: n.get("id")?.id(IdKind::PowerRail)?,
+        net: n.get("net")?.text()?.to_string(),
+        role: NetRole::ALL
+            .into_iter()
+            .find(|r| r.as_str() == word)
+            .ok_or_else(|| fail(ErrorKind::Value, &role, format!("unknown role \"{word}\"")))?,
+    })
+}
+
+fn read_device(d: &At<'_>) -> Result<PowerDevice, SettingsError> {
+    let kind_at = d.get("kind")?;
+    let only = |own: &[&str]| d.only(&[&["id", "component", "kind"], own].concat());
+    let int = |key: &str| d.get(key)?.int_or_null();
+    let pins = |key: &str| d.get(key)?.pins();
+    let kind = match kind_at.text()? {
+        "source" => {
+            only(&["v_uv", "r_out_uohm", "pos", "neg"])?;
+            DeviceKind::Source {
+                v_uv: int("v_uv")?,
+                r_out_uohm: int("r_out_uohm")?,
+                pos: pins("pos")?,
+                neg: pins("neg")?,
+            }
+        }
+        "regulator" => {
+            only(&[
+                "v_out_uv",
+                "r_out_uohm",
+                "input",
+                "in_pos",
+                "in_neg",
+                "out_pos",
+                "out_neg",
+            ])?;
+            DeviceKind::Regulator {
+                v_out_uv: int("v_out_uv")?,
+                r_out_uohm: int("r_out_uohm")?,
+                input: read_input(&d.get("input")?)?,
+                in_pos: pins("in_pos")?,
+                in_neg: pins("in_neg")?,
+                out_pos: pins("out_pos")?,
+                out_neg: pins("out_neg")?,
+            }
+        }
+        "load" => {
+            only(&["current_ua", "pin_currents_ua", "pos", "neg"])?;
+            let current = match (d.find("current_ua")?, d.find("pin_currents_ua")?) {
+                (_, None) => LoadCurrent::Total(int("current_ua")?),
+                (None, Some(list)) => LoadCurrent::PerPin(read_pin_currents(&list)?),
+                (Some(_), Some(list)) => {
+                    let message = "either \"current_ua\" or \"pin_currents_ua\", not both";
+                    return Err(fail(ErrorKind::UnknownField, &list, message));
+                }
+            };
+            DeviceKind::Load {
+                current,
+                pos: pins("pos")?,
+                neg: pins("neg")?,
+            }
+        }
+        "series" => {
+            only(&["r_uohm", "v_drop_uv", "a", "b"])?;
+            DeviceKind::Series {
+                r_uohm: int("r_uohm")?,
+                v_drop_uv: int("v_drop_uv")?,
+                a: pins("a")?,
+                b: pins("b")?,
+            }
+        }
+        other => {
+            let message = format!("unknown device kind \"{other}\"");
+            return Err(fail(ErrorKind::Value, &kind_at, message));
+        }
+    };
+    let component = d.get("component")?;
+    component.only(&["designator", "source_key"])?;
+    let key = component.get("source_key")?;
+    Ok(PowerDevice {
+        id: d.get("id")?.id(IdKind::PowerDevice)?,
+        component: ComponentRef {
+            designator: component.get("designator")?.text()?.to_string(),
+            source_key: match key.node.val {
+                Val::Null => None,
+                _ => Some(key.text()?.to_string()),
+            },
+        },
+        kind,
+    })
+}
+
+fn read_input(input: &At<'_>) -> Result<RegulatorInput, SettingsError> {
+    input.only(&["efficiency_ppm", "bias_na"])?;
+    match (input.find("efficiency_ppm")?, input.find("bias_na")?) {
+        (Some(v), None) => Ok(RegulatorInput::Efficiency {
+            ppm: v.int_or_null()?,
+        }),
+        (None, Some(v)) => Ok(RegulatorInput::Bias {
+            na: v.int_or_null()?,
+        }),
+        _ => Err(fail(
+            ErrorKind::Missing,
+            input,
+            "exactly one of \"efficiency_ppm\" and \"bias_na\" is needed",
+        )),
+    }
+}
+
+fn read_pin_currents(list: &At<'_>) -> Result<Vec<(String, Option<i64>)>, SettingsError> {
+    let mut out = Vec::new();
+    for pair in list.items()? {
+        let [pin, ua] = &pair.items()?[..] else {
+            return Err(pair.wrong("a pair [pin, current]"));
+        };
+        out.push((pin.text()?.to_string(), ua.int_or_null()?));
+    }
+    Ok(out)
+}
+
+/// The line of a field path such as `devices[2].pos.net`; of the deepest part of it that the text has.
+fn line_of(root: &Node, path: &str) -> u32 {
+    let mut at = root;
+    for part in path.split(['.', '[']).filter(|p| !p.is_empty()) {
+        let next = match &at.val {
+            Val::Obj(keys) => keys.iter().find(|(k, _)| k == part).map(|(_, n)| n),
+            Val::Arr(items) => part
+                .trim_end_matches(']')
+                .parse::<usize>()
+                .ok()
+                .and_then(|i| items.get(i)),
+            _ => None,
+        };
+        match next {
+            Some(n) => at = n,
+            None => break,
+        }
+    }
+    at.line
+}

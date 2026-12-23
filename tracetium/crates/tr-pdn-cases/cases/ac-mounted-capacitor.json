@@ -1,0 +1,73 @@
+{
+  "schema": 1,
+  "id": "ac-mounted-capacitor",
+  "title": "Capacitor with its connection",
+  "checks": "connection inductance adds to that of the capacitor",
+  "model": {
+    "ac": {
+      "parallel": [
+        {
+          "id": "C1",
+          "r_ohm": 0.01,
+          "l_h": 5e-10,
+          "c_f": 1e-07,
+          "count": 1,
+          "mount": {
+            "length_m": 0.0015,
+            "spacing_m": 0.001,
+            "diameter_m": 0.0003
+          }
+        }
+      ]
+    }
+  },
+  "expected": [
+    {
+      "quantity": {
+        "impedance": {
+          "f_hz": 1000000.0
+        }
+      },
+      "unit": "ohm",
+      "re": 0.010000000000000002,
+      "im": -1.5813437023766101,
+      "rel_tol": 0.01
+    },
+    {
+      "quantity": {
+        "impedance": {
+          "f_hz": 10000000.0
+        }
+      },
+      "unit": "ohm",
+      "re": 0.01,
+      "im": -0.057097657668460755,
+      "rel_tol": 0.01
+    },
+    {
+      "quantity": {
+        "impedance": {
+          "f_hz": 100000000.0
+        }
+      },
+      "unit": "ohm",
+      "re": 0.010000000000000002,
+      "im": 1.0046573599251563,
+      "rel_tol": 0.01
+    },
+    {
+      "quantity": "series_resonance_hz",
+      "unit": "Hz",
+      "value": 12487861.101134686,
+      "rel_tol": 0.005
+    }
+  ],
+  "derivation": [
+    "Total L = L of the capacitor + L of the via pair (ac-via-pair), then as ac-capacitor."
+  ],
+  "references": [
+    "Series R-L-C circuit, any circuit theory textbook",
+    "Inductance per length of a two-wire line, any transmission line textbook"
+  ],
+  "limits": "Pads and tracks between the via and the capacitor are left out."
+}

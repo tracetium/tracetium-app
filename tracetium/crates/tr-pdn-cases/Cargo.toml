@@ -1,0 +1,18 @@
+[package]
+name = "tr-pdn-cases"
+description = "Reference cases of the power delivery network analysis: inputs, analytic values and the comparison"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+tr-pdn = { path = "../tr-pdn" }

@@ -1,0 +1,17 @@
+[package]
+name = "tr-pdn-tree"
+description = "Tracetium power tree: which nets carry power and why, sources, regulators and loads, settings file"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+tr-model = { workspace = true }
+tr-conn = { path = "../tr-conn" }
+tr-pdn = { path = "../tr-pdn" }

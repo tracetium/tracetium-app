@@ -1,0 +1,17 @@
+[package]
+name = "tr-pdn-extract"
+description = "Tracetium power delivery network analysis: copper of a board net as solver input (areas, barrels, terminals)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+tr-geom = { path = "../tr-geom" }
+tr-model = { workspace = true }
+tr-pdn = { path = "../tr-pdn" }

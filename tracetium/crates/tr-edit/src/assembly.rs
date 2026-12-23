@@ -1,0 +1,852 @@
+//! Undo / redo for the multi-board assembly document (`.TrMbd`, QUEUE Q-215 phase 2, spec §7b.2).
+//!
+//! An edit is a **transaction**: a label (shown by Edit › Undo / Redo) and a list of commands. Commands carry the
+//! objects they add or take out, never a snapshot of the whole assembly – an assembly with many pin maps stays cheap
+//! to edit. Undo runs the inverse commands in reverse order; redo runs the commands again. Objects keep their IDs
+//! through undo / redo: a removed board entry is put back with [`Assembly::restore_board`], the same object.
+//!
+//! Removing a board takes out its dependants first (the connections that use one of its connectors, then its
+//! connector references) and undo restores them in reverse order, so the model's "refused while referenced" rule
+//! holds at every step.
+//!
+//! Dirty tracking: every content state has a number ([`AssemblyEditor::revision`]); a new transaction gets a new
+//! number, undo / redo go back to the number the state had. The document is modified while the revision differs from
+//! the one saved last ([`AssemblyEditor::mark_saved`]) – undoing back to the saved state makes it clean again.
+//!
+//! Phase 3 (spec §7c): connector references and connections. Import Connectors adds references to components of
+//! a board, Connect Direct joins two of them (default pin map: equal pin numbers), the pin map is replaced as a
+//! whole, and a reload of a board stores what [`tr_model::assembly_link::resolve`] found (a followed designator,
+//! a changed pin list) as one transaction. Removing a connector reference takes its connections out first.
+//! Phase 4b (spec §7e): the place of a board's block in the block view. Moving a block is one transaction; the
+//! first move also stores the automatic places of the blocks that had none, so no block shifts because another one
+//! was placed. Phase 5 (spec §7f): the placement of a board in space. Setting the origin, a quarter turn and
+//! setting the three angles are one transaction each; the stored `side_up` follows the rotation in the same step.
+//!
+//! Licence: MIT OR Apache-2.0.
+
+use tr_model::assembly::{
+    check_block, check_origin, Assembly, AssemblyError, Axis, BoardEntry, Connection, ConnectorRef,
+    ConnectorState, ErrorKind, SideUp, Transform,
+};
+use tr_model::assembly_link::{is_referenced_by, BoardComponent, Resolved};
+use tr_model::assembly_view;
+use tr_model::our_id::{IdSource, OsIds, OurId};
+use tr_model::units::Coord;
+
+/// One reversible step of an assembly edit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AssemblyCommand {
+    /// Puts the board entry in (undo takes it out again).
+    AddBoard(BoardEntry),
+    /// Takes the board entry out together with its dependants: `connections` (those using one of its connectors) go
+    /// first, then `connectors`, then the entry; undo restores them in the reverse order.
+    RemoveBoard {
+        entry: BoardEntry,
+        connectors: Vec<ConnectorRef>,
+        connections: Vec<Connection>,
+    },
+    /// Changes the designator of board entry `id` from `old` to `new`.
+    SetDesignator { id: OurId, old: String, new: String },
+    /// Puts the connector reference in (undo takes it out again).
+    AddConnector(ConnectorRef),
+    /// Takes the connector reference out; the `connections` using it go first and undo restores them last.
+    RemoveConnector {
+        entry: ConnectorRef,
+        connections: Vec<Connection>,
+    },
+    /// Changes what connector reference `id` stores about its component (designator, source key, pins).
+    SetConnector {
+        id: OurId,
+        old: ConnectorState,
+        new: ConnectorState,
+    },
+    /// Puts the connection in (undo takes it out again).
+    AddConnection(Connection),
+    /// Takes the connection out (undo puts the same object back).
+    RemoveConnection(Connection),
+    /// Replaces the pin map of connection `id`.
+    SetPinMap {
+        id: OurId,
+        old: Vec<(String, String)>,
+        new: Vec<(String, String)>,
+    },
+    /// Changes the stored place of board entry `id`'s block in the block view (`None` = not placed).
+    SetBlock {
+        id: OurId,
+        old: Option<[Coord; 2]>,
+        new: Option<[Coord; 2]>,
+    },
+    /// Changes the placement of board entry `id` in space: the transform and the side that faces up.
+    SetPlacement {
+        id: OurId,
+        old: (Transform, SideUp),
+        new: (Transform, SideUp),
+    },
+}
+
+/// A labelled list of commands: one Undo step.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AssemblyTxn {
+    pub label: String,
+    pub commands: Vec<AssemblyCommand>,
+    /// Revision of the content before / after the transaction.
+    before: u64,
+    after: u64,
+}
+
+/// An assembly with its undo / redo history and its modified state.
+pub struct AssemblyEditor {
+    asm: Assembly,
+    undo: Vec<AssemblyTxn>,
+    redo: Vec<AssemblyTxn>,
+    /// Number of the current content state (changes on every edit, undo and redo).
+    revision: u64,
+    /// The revision written to the file last; `None` = no saved state is reachable any more.
+    saved_revision: Option<u64>,
+    /// The next unused revision number.
+    next_revision: u64,
+    /// Where the IDs of new objects come from.
+    ids: Box<dyn IdSource>,
+}
+
+impl std::fmt::Debug for AssemblyEditor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AssemblyEditor")
+            .field("asm", &self.asm)
+            .field("undo", &self.undo.len())
+            .field("redo", &self.redo.len())
+            .field("revision", &self.revision)
+            .field("saved_revision", &self.saved_revision)
+            .finish_non_exhaustive()
+    }
+}
+
+impl AssemblyEditor {
+    /// An editor for an assembly as read from its file (or just created and saved): clean, no history; new IDs come
+    /// from the operating system's random source.
+    pub fn new(asm: Assembly) -> AssemblyEditor {
+        AssemblyEditor::with_ids(asm, Box::new(OsIds))
+    }
+
+    /// As [`AssemblyEditor::new`] with a given ID source (tests and samples use a seeded one).
+    pub fn with_ids(asm: Assembly, ids: Box<dyn IdSource>) -> AssemblyEditor {
+        AssemblyEditor {
+            asm,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            revision: 0,
+            saved_revision: Some(0),
+            next_revision: 1,
+            ids,
+        }
+    }
+
+    /// The assembly as it is now.
+    pub fn assembly(&self) -> &Assembly {
+        &self.asm
+    }
+
+    /// Number of the current content state: differs whenever the content may differ (UI caches compare it).
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// The revision written to the file last (`None` when that state can no longer be reached by undo / redo).
+    pub fn saved_revision(&self) -> Option<u64> {
+        self.saved_revision
+    }
+
+    /// The content differs from the file written last.
+    pub fn is_dirty(&self) -> bool {
+        self.saved_revision != Some(self.revision)
+    }
+
+    /// The current content was written to the file.
+    pub fn mark_saved(&mut self) {
+        self.saved_revision = Some(self.revision);
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+
+    pub fn undo_label(&self) -> Option<&str> {
+        self.undo.last().map(|t| t.label.as_str())
+    }
+
+    pub fn redo_label(&self) -> Option<&str> {
+        self.redo.last().map(|t| t.label.as_str())
+    }
+
+    /// Number of undo steps.
+    pub fn undo_depth(&self) -> usize {
+        self.undo.len()
+    }
+
+    /// Adds a board entry (next free designator `MB<n>`, identity transform, top side up) as one transaction
+    /// "Add Board MB<n>". `project` is relative to the assembly file, `board` as the project lists it, both with
+    /// `/`. Refused – nothing changed, no transaction – when a path is not valid.
+    pub fn add_board(&mut self, project: &str, board: &str) -> Result<OurId, AssemblyError> {
+        // the model builds the entry (ID, designator, defaults); it is taken out again and put in by the command,
+        // so the forward step of the transaction and its redo are the same code
+        let id = self.asm.add_board(self.ids.as_mut(), project, board)?;
+        let entry = self.asm.remove_board(id)?;
+        let label = format!("Add Board {}", entry.designator);
+        self.run(&label, vec![AssemblyCommand::AddBoard(entry)])?;
+        Ok(id)
+    }
+
+    /// Removes board entry `id` with its connector references and the connections using them, as one transaction
+    /// "Remove Board <designator>".
+    pub fn remove_board(&mut self, id: OurId) -> Result<(), AssemblyError> {
+        let entry = self
+            .asm
+            .board(id)
+            .cloned()
+            .ok_or_else(|| unknown("boards", id, "no such board entry"))?;
+        let connectors: Vec<ConnectorRef> = self
+            .asm
+            .connectors()
+            .filter(|c| c.board() == id)
+            .cloned()
+            .collect();
+        let connections: Vec<Connection> = self
+            .asm
+            .connections()
+            .filter(|n| {
+                connectors
+                    .iter()
+                    .any(|c| n.a() == c.id() || n.b() == Some(c.id()))
+            })
+            .cloned()
+            .collect();
+        let label = format!("Remove Board {}", entry.designator);
+        self.run(
+            &label,
+            vec![AssemblyCommand::RemoveBoard {
+                entry,
+                connectors,
+                connections,
+            }],
+        )
+    }
+
+    /// Renames board entry `id` as one transaction "Rename <old> to <new>". Refused – nothing changed, no
+    /// transaction – when `new` is empty, holds a control character or is the designator of another entry; the same
+    /// name again is no edit (`Ok`, no transaction).
+    pub fn rename_board(&mut self, id: OurId, new: &str) -> Result<(), AssemblyError> {
+        let old = self
+            .asm
+            .board(id)
+            .map(|b| b.designator.clone())
+            .ok_or_else(|| unknown("boards", id, "no such board entry"))?;
+        if new == old {
+            return Ok(());
+        }
+        let label = format!("Rename {old} to {new}");
+        self.run(
+            &label,
+            vec![AssemblyCommand::SetDesignator {
+                id,
+                old,
+                new: new.to_string(),
+            }],
+        )
+    }
+
+    /// Puts the block of board entry `id` at `to` (top-left corner, snapped to the grid of the block view) as one
+    /// transaction "Move Block <designator>". Blocks that have no stored place yet get their automatic place stored
+    /// in the same transaction, so they stay where the user sees them. The place the block already has is no edit
+    /// (`Ok`, no transaction); a place outside the view's range is refused and changes nothing.
+    pub fn move_block(&mut self, id: OurId, to: [Coord; 2]) -> Result<(), AssemblyError> {
+        let entry = self
+            .asm
+            .board(id)
+            .ok_or_else(|| unknown("boards", id, "no such board entry"))?;
+        let to = [assembly_view::snap(to[0]), assembly_view::snap(to[1])];
+        if entry.block == Some(to) {
+            return Ok(());
+        }
+        let label = format!("Move Block {}", entry.designator);
+        let old = entry.block;
+        let mut commands: Vec<AssemblyCommand> = assembly_view::layout(&self.asm)
+            .blocks
+            .iter()
+            .filter(|b| !b.placed && b.board != id)
+            .map(|b| AssemblyCommand::SetBlock {
+                id: b.board,
+                old: None,
+                new: Some(b.at),
+            })
+            .collect();
+        commands.push(AssemblyCommand::SetBlock {
+            id,
+            old,
+            new: Some(to),
+        });
+        self.run(&label, commands)
+    }
+
+    /// Puts the origin of board entry `id` at `origin` (X / Y / Z of the assembly, internal units) as one
+    /// transaction "Move <designator>"; the rotation stays. The place it already has is no edit (`Ok`, no
+    /// transaction); a place further than the placement limit from the assembly's origin is refused.
+    pub fn set_origin(&mut self, id: OurId, origin: [Coord; 3]) -> Result<(), AssemblyError> {
+        let entry = self.placed(id)?;
+        let label = format!("Move {}", entry.designator);
+        let to = Transform {
+            origin,
+            rotation: entry.transform.rotation,
+        };
+        self.set_placement(id, &label, to)
+    }
+
+    /// Turns board entry `id` by `quarters` × 90° about `axis` of the assembly through the board's origin as one
+    /// transaction "Rotate <designator> 90° about X" (the angle named is the turn made: 90°, 180° or −90°).
+    /// Exact – four turns give the first matrix again. A whole number of full turns is no edit.
+    pub fn turn_board(
+        &mut self,
+        id: OurId,
+        axis: Axis,
+        quarters: i32,
+    ) -> Result<(), AssemblyError> {
+        let entry = self.placed(id)?;
+        let angle = match quarters.rem_euclid(4) {
+            0 => return Ok(()),
+            1 => "90°",
+            2 => "180°",
+            _ => "−90°",
+        };
+        let label = format!(
+            "Rotate {} {angle} about {}",
+            entry.designator,
+            axis.as_str()
+        );
+        let to = entry.transform.quarter_turned(axis, quarters);
+        self.set_placement(id, &label, to)
+    }
+
+    /// Sets the rotation of board entry `id` from three angles in degrees (about X first, then Y, then Z of the
+    /// assembly – [`Transform::rotation_of_angles`]) as one transaction "Rotate <designator>"; the origin stays.
+    /// The rotation it already has is no edit; an angle that is not a number is refused.
+    pub fn set_angles(&mut self, id: OurId, degrees: [f64; 3]) -> Result<(), AssemblyError> {
+        let entry = self.placed(id)?;
+        let label = format!("Rotate {}", entry.designator);
+        let rotation = Transform::rotation_of_angles(degrees).map_err(|why| AssemblyError {
+            kind: ErrorKind::Value,
+            field: format!("boards[{id}].transform.rotation"),
+            line: None,
+            message: why,
+        })?;
+        let to = Transform {
+            origin: entry.transform.origin,
+            rotation,
+        };
+        self.set_placement(id, &label, to)
+    }
+
+    /// Puts board entry `id` back where a new board entry is: origin at the assembly's origin, no rotation, top
+    /// side up – one transaction "Reset Placement <designator>". A board that is there already is no edit.
+    pub fn reset_placement(&mut self, id: OurId) -> Result<(), AssemblyError> {
+        let label = format!("Reset Placement {}", self.placed(id)?.designator);
+        self.set_placement(id, &label, Transform::IDENTITY)
+    }
+
+    fn placed(&self, id: OurId) -> Result<&BoardEntry, AssemblyError> {
+        self.asm
+            .board(id)
+            .ok_or_else(|| unknown("boards", id, "no such board entry"))
+    }
+
+    /// One transaction `label` that gives board entry `id` the transform `to` and the side up that follows from
+    /// it. Nothing to change = no transaction; an origin out of range is refused.
+    fn set_placement(
+        &mut self,
+        id: OurId,
+        label: &str,
+        to: Transform,
+    ) -> Result<(), AssemblyError> {
+        let entry = self.placed(id)?;
+        let old = (entry.transform, entry.side_up);
+        let new = (to, to.side_up());
+        if old == new {
+            return Ok(());
+        }
+        if let Err(why) = check_origin(to.origin) {
+            return Err(AssemblyError {
+                kind: ErrorKind::Value,
+                field: format!("boards[{id}].transform.origin"),
+                line: None,
+                message: why,
+            });
+        }
+        self.run(label, vec![AssemblyCommand::SetPlacement { id, old, new }])
+    }
+
+    /// Import Connectors: adds a connector reference on board entry `board` for each of `components` that the
+    /// board entry does not reference yet (same source key, or – when one side has no key – same designator), as
+    /// one transaction "Import Connectors <board> (<n>)". Returns the new references in the order given; nothing
+    /// new = no transaction.
+    pub fn import_connectors(
+        &mut self,
+        board: OurId,
+        components: &[BoardComponent],
+    ) -> Result<Vec<OurId>, AssemblyError> {
+        let name = self
+            .asm
+            .board(board)
+            .map(|b| b.designator.clone())
+            .ok_or_else(|| unknown("boards", board, "no such board entry"))?;
+        let mut entries: Vec<ConnectorRef> = Vec::new();
+        for component in components {
+            let known = self
+                .asm
+                .connectors()
+                .filter(|c| c.board() == board)
+                .chain(entries.iter())
+                .any(|c| is_referenced_by(component, &c.designator, c.source_key.as_deref()));
+            if known {
+                continue;
+            }
+            let pins: Vec<&str> = component.pins.iter().map(String::as_str).collect();
+            // built by the model (ID, checks), taken out again and put in by the command – as `add_board`
+            let id = self.asm.add_connector(
+                self.ids.as_mut(),
+                board,
+                &component.designator,
+                component.source_key.as_deref(),
+                &pins,
+            )?;
+            entries.push(self.asm.remove_connector(id)?);
+        }
+        let ids: Vec<OurId> = entries.iter().map(ConnectorRef::id).collect();
+        let label = format!("Import Connectors {name} ({})", entries.len());
+        self.run(
+            &label,
+            entries
+                .into_iter()
+                .map(AssemblyCommand::AddConnector)
+                .collect(),
+        )?;
+        Ok(ids)
+    }
+
+    /// Removes connector reference `id` with the connections using it, as one transaction
+    /// "Remove Connector <board>:<designator>".
+    pub fn remove_connector(&mut self, id: OurId) -> Result<(), AssemblyError> {
+        let entry = self
+            .asm
+            .connector(id)
+            .cloned()
+            .ok_or_else(|| unknown("connectors", id, "no such connector reference"))?;
+        let connections: Vec<Connection> = self
+            .asm
+            .connections()
+            .filter(|n| n.a() == id || n.b() == Some(id))
+            .cloned()
+            .collect();
+        let label = format!("Remove Connector {}", self.end_name(id));
+        self.run(
+            &label,
+            vec![AssemblyCommand::RemoveConnector { entry, connections }],
+        )
+    }
+
+    /// Connect Direct: joins connector references `a` and `b` with the default pin map (every pin number both
+    /// have, paired with itself) as one transaction "Connect <a> – <b>".
+    pub fn connect_direct(&mut self, a: OurId, b: OurId) -> Result<OurId, AssemblyError> {
+        let id = self.asm.connect_direct(self.ids.as_mut(), a, b)?;
+        let entry = self.asm.remove_connection(id)?;
+        let label = format!("Connect {}", self.connection_name(&entry));
+        self.run(&label, vec![AssemblyCommand::AddConnection(entry)])?;
+        Ok(id)
+    }
+
+    /// Removes connection `id` as one transaction "Disconnect <a> – <b>".
+    pub fn disconnect(&mut self, id: OurId) -> Result<(), AssemblyError> {
+        let entry = self
+            .asm
+            .connection(id)
+            .cloned()
+            .ok_or_else(|| unknown("connections", id, "no such connection"))?;
+        let label = format!("Disconnect {}", self.connection_name(&entry));
+        self.run(&label, vec![AssemblyCommand::RemoveConnection(entry)])
+    }
+
+    /// Replaces the pin map of connection `id` (pairs in any order) as one transaction
+    /// "Change Pin Map <a> – <b>". The same map again is no edit (`Ok`, no transaction); a pair named twice or an
+    /// unusable pin text is refused.
+    pub fn set_pin_map(&mut self, id: OurId, pairs: &[(&str, &str)]) -> Result<(), AssemblyError> {
+        let entry = self
+            .asm
+            .connection(id)
+            .cloned()
+            .ok_or_else(|| unknown("connections", id, "no such connection"))?;
+        // the canonical form of the new map, from a scratch copy
+        let mut scratch = entry.clone();
+        scratch.set_pin_map(pairs)?;
+        if scratch.pin_map() == entry.pin_map() {
+            return Ok(());
+        }
+        let label = format!("Change Pin Map {}", self.connection_name(&entry));
+        self.run(
+            &label,
+            vec![AssemblyCommand::SetPinMap {
+                id,
+                old: entry.pin_map().to_vec(),
+                new: scratch.pin_map().to_vec(),
+            }],
+        )
+    }
+
+    /// After board entry `board` was read again: stores what the resolution found for each resolved reference
+    /// whose stored state differs (designator followed, key taken over, pins changed) as one transaction
+    /// "Update Connectors <board>". Unresolved references and references of other board entries are left alone.
+    /// Returns the number of references changed; 0 = no transaction, the document stays as it was.
+    pub fn apply_resolution(
+        &mut self,
+        board: OurId,
+        resolved: &[Resolved],
+    ) -> Result<usize, AssemblyError> {
+        let name = self
+            .asm
+            .board(board)
+            .map(|b| b.designator.clone())
+            .ok_or_else(|| unknown("boards", board, "no such board entry"))?;
+        let mut commands = Vec::new();
+        for r in resolved.iter().filter(|r| r.is_resolved()) {
+            let Some(stored) = self.asm.connector(r.connector) else {
+                continue;
+            };
+            if stored.board() != board {
+                continue;
+            }
+            // compare in the stored (canonical) form
+            let mut scratch = stored.clone();
+            scratch.set_state(&r.state)?;
+            if scratch != *stored {
+                commands.push(AssemblyCommand::SetConnector {
+                    id: r.connector,
+                    old: stored.state(),
+                    new: scratch.state(),
+                });
+            }
+        }
+        let changed = commands.len();
+        self.run(&format!("Update Connectors {name}"), commands)?;
+        Ok(changed)
+    }
+
+    /// `<board designator>:<connector designator>` of connector reference `id` (the text of labels and lists).
+    pub fn end_name(&self, id: OurId) -> String {
+        end_name(&self.asm, id)
+    }
+
+    /// `<a> – <b>` of a connection; a harness connection reads `<a> – harness`.
+    pub fn connection_name(&self, connection: &Connection) -> String {
+        let b = match connection.b() {
+            Some(b) => end_name(&self.asm, b),
+            None => "harness".to_string(),
+        };
+        format!("{} – {b}", end_name(&self.asm, connection.a()))
+    }
+
+    /// Applies `commands` in order as ONE transaction named `label`. When a command is refused, the commands
+    /// already applied are undone and the error is returned: the assembly is unchanged and no transaction is
+    /// recorded. A successful transaction clears the redo history.
+    pub fn run(
+        &mut self,
+        label: &str,
+        commands: Vec<AssemblyCommand>,
+    ) -> Result<(), AssemblyError> {
+        if commands.is_empty() {
+            return Ok(());
+        }
+        for (done, command) in commands.iter().enumerate() {
+            if let Err(error) = forward(&mut self.asm, command) {
+                for applied in commands[..done].iter().rev() {
+                    backward(&mut self.asm, applied).expect("undo of a command just applied");
+                }
+                return Err(error);
+            }
+        }
+        let before = self.revision;
+        let after = self.fresh_revision();
+        self.revision = after;
+        self.undo.push(AssemblyTxn {
+            label: label.to_string(),
+            commands,
+            before,
+            after,
+        });
+        // a saved state that only redo could reach is gone with the redo history
+        if let Some(saved) = self.saved_revision {
+            if self.redo.iter().any(|t| t.after == saved) {
+                self.saved_revision = None;
+            }
+        }
+        self.redo.clear();
+        Ok(())
+    }
+
+    /// Undoes the last transaction; `false` when there is none.
+    pub fn undo(&mut self) -> bool {
+        let Some(txn) = self.undo.pop() else {
+            return false;
+        };
+        for command in txn.commands.iter().rev() {
+            backward(&mut self.asm, command).expect("undo of a recorded command");
+        }
+        self.revision = txn.before;
+        self.redo.push(txn);
+        true
+    }
+
+    /// Redoes the transaction undone last; `false` when there is none.
+    pub fn redo(&mut self) -> bool {
+        let Some(txn) = self.redo.pop() else {
+            return false;
+        };
+        for command in &txn.commands {
+            forward(&mut self.asm, command).expect("redo of a recorded command");
+        }
+        self.revision = txn.after;
+        self.undo.push(txn);
+        true
+    }
+
+    fn fresh_revision(&mut self) -> u64 {
+        let r = self.next_revision;
+        self.next_revision += 1;
+        r
+    }
+}
+
+fn unknown(list: &str, id: OurId, message: &str) -> AssemblyError {
+    AssemblyError {
+        kind: ErrorKind::UnknownReference,
+        field: format!("{list}[{id}]"),
+        line: None,
+        message: message.to_string(),
+    }
+}
+
+fn designator_error(id: OurId, message: String) -> AssemblyError {
+    AssemblyError {
+        kind: ErrorKind::Value,
+        field: format!("boards[{id}].designator"),
+        line: None,
+        message,
+    }
+}
+
+fn end_name(asm: &Assembly, id: OurId) -> String {
+    let Some(connector) = asm.connector(id) else {
+        return id.to_string();
+    };
+    match asm.board(connector.board()) {
+        Some(board) => format!("{}:{}", board.designator, connector.designator),
+        None => connector.designator.clone(),
+    }
+}
+
+fn set_connector(
+    asm: &mut Assembly,
+    id: OurId,
+    state: &ConnectorState,
+) -> Result<(), AssemblyError> {
+    asm.connector_mut(id)
+        .ok_or_else(|| unknown("connectors", id, "no such connector reference"))?
+        .set_state(state)
+}
+
+fn set_pin_map(
+    asm: &mut Assembly,
+    id: OurId,
+    pairs: &[(String, String)],
+) -> Result<(), AssemblyError> {
+    let pairs: Vec<(&str, &str)> = pairs
+        .iter()
+        .map(|(a, b)| (a.as_str(), b.as_str()))
+        .collect();
+    asm.connection_mut(id)
+        .ok_or_else(|| unknown("connections", id, "no such connection"))?
+        .set_pin_map(&pairs)
+}
+
+fn set_block(asm: &mut Assembly, id: OurId, at: Option<[Coord; 2]>) -> Result<(), AssemblyError> {
+    if let Some(Err(why)) = at.map(check_block) {
+        return Err(AssemblyError {
+            kind: ErrorKind::Value,
+            field: format!("boards[{id}].block"),
+            line: None,
+            message: why,
+        });
+    }
+    asm.board_mut(id)
+        .ok_or_else(|| unknown("boards", id, "no such board entry"))?
+        .block = at;
+    Ok(())
+}
+
+fn set_placement(
+    asm: &mut Assembly,
+    id: OurId,
+    to: &(Transform, SideUp),
+) -> Result<(), AssemblyError> {
+    if let Err(why) = to.0.check() {
+        return Err(AssemblyError {
+            kind: ErrorKind::Value,
+            field: format!("boards[{id}].transform.rotation"),
+            line: None,
+            message: why,
+        });
+    }
+    let entry = asm
+        .board_mut(id)
+        .ok_or_else(|| unknown("boards", id, "no such board entry"))?;
+    entry.transform = to.0;
+    entry.side_up = to.1;
+    Ok(())
+}
+
+/// Forward step of [`AssemblyCommand::RemoveConnector`]; on a refusal the connections already taken out are put
+/// back.
+fn remove_connector_with_connections(
+    asm: &mut Assembly,
+    entry: &ConnectorRef,
+    connections: &[Connection],
+) -> Result<(), AssemblyError> {
+    let mut gone = Vec::new();
+    let result = (|| {
+        for n in connections {
+            gone.push(asm.remove_connection(n.id())?);
+        }
+        asm.remove_connector(entry.id()).map(|_| ())
+    })();
+    if result.is_err() {
+        for n in gone {
+            asm.restore_connection(n)
+                .expect("put back a connection just taken out");
+        }
+    }
+    result
+}
+
+/// Changes the designator of `id` to `new` after checking it (the model leaves plain fields to the caller).
+fn set_designator(asm: &mut Assembly, id: OurId, new: &str) -> Result<(), AssemblyError> {
+    if new.is_empty() {
+        return Err(designator_error(
+            id,
+            "a designator must not be empty".into(),
+        ));
+    }
+    if new.chars().any(char::is_control) {
+        return Err(designator_error(
+            id,
+            "a designator must not contain control characters".into(),
+        ));
+    }
+    if asm.boards().any(|b| b.id() != id && b.designator == new) {
+        return Err(designator_error(
+            id,
+            format!("designator '{new}' is already used"),
+        ));
+    }
+    let entry = asm
+        .board_mut(id)
+        .ok_or_else(|| unknown("boards", id, "no such board entry"))?;
+    entry.designator = new.to_string();
+    Ok(())
+}
+
+fn forward(asm: &mut Assembly, command: &AssemblyCommand) -> Result<(), AssemblyError> {
+    match command {
+        AssemblyCommand::AddBoard(entry) => asm.restore_board(entry.clone()),
+        AssemblyCommand::RemoveBoard {
+            entry,
+            connectors,
+            connections,
+        } => remove_with_dependants(asm, entry, connectors, connections),
+        AssemblyCommand::SetDesignator { id, new, .. } => set_designator(asm, *id, new),
+        AssemblyCommand::AddConnector(entry) => asm.restore_connector(entry.clone()),
+        AssemblyCommand::RemoveConnector { entry, connections } => {
+            remove_connector_with_connections(asm, entry, connections)
+        }
+        AssemblyCommand::SetConnector { id, new, .. } => set_connector(asm, *id, new),
+        AssemblyCommand::AddConnection(entry) => asm.restore_connection(entry.clone()),
+        AssemblyCommand::RemoveConnection(entry) => asm.remove_connection(entry.id()).map(|_| ()),
+        AssemblyCommand::SetPinMap { id, new, .. } => set_pin_map(asm, *id, new),
+        AssemblyCommand::SetBlock { id, new, .. } => set_block(asm, *id, *new),
+        AssemblyCommand::SetPlacement { id, new, .. } => set_placement(asm, *id, new),
+    }
+}
+
+fn backward(asm: &mut Assembly, command: &AssemblyCommand) -> Result<(), AssemblyError> {
+    match command {
+        AssemblyCommand::AddBoard(entry) => asm.remove_board(entry.id()).map(|_| ()),
+        AssemblyCommand::RemoveBoard {
+            entry,
+            connectors,
+            connections,
+        } => {
+            asm.restore_board(entry.clone())?;
+            for c in connectors {
+                asm.restore_connector(c.clone())?;
+            }
+            for n in connections {
+                asm.restore_connection(n.clone())?;
+            }
+            Ok(())
+        }
+        AssemblyCommand::SetDesignator { id, old, .. } => set_designator(asm, *id, old),
+        AssemblyCommand::AddConnector(entry) => asm.remove_connector(entry.id()).map(|_| ()),
+        AssemblyCommand::RemoveConnector { entry, connections } => {
+            asm.restore_connector(entry.clone())?;
+            for n in connections {
+                asm.restore_connection(n.clone())?;
+            }
+            Ok(())
+        }
+        AssemblyCommand::SetConnector { id, old, .. } => set_connector(asm, *id, old),
+        AssemblyCommand::AddConnection(entry) => asm.remove_connection(entry.id()).map(|_| ()),
+        AssemblyCommand::RemoveConnection(entry) => asm.restore_connection(entry.clone()),
+        AssemblyCommand::SetPinMap { id, old, .. } => set_pin_map(asm, *id, old),
+        AssemblyCommand::SetBlock { id, old, .. } => set_block(asm, *id, *old),
+        AssemblyCommand::SetPlacement { id, old, .. } => set_placement(asm, *id, old),
+    }
+}
+
+/// Forward step of [`AssemblyCommand::RemoveBoard`]; on a refusal the parts already taken out are put back.
+fn remove_with_dependants(
+    asm: &mut Assembly,
+    entry: &BoardEntry,
+    connectors: &[ConnectorRef],
+    connections: &[Connection],
+) -> Result<(), AssemblyError> {
+    let mut gone_connections = Vec::new();
+    let mut gone_connectors = Vec::new();
+    let result = (|| {
+        for n in connections {
+            gone_connections.push(asm.remove_connection(n.id())?);
+        }
+        for c in connectors {
+            gone_connectors.push(asm.remove_connector(c.id())?);
+        }
+        asm.remove_board(entry.id()).map(|_| ())
+    })();
+    if result.is_err() {
+        for c in gone_connectors {
+            asm.restore_connector(c)
+                .expect("put back a connector just taken out");
+        }
+        for n in gone_connections {
+            asm.restore_connection(n)
+                .expect("put back a connection just taken out");
+        }
+    }
+    result
+}

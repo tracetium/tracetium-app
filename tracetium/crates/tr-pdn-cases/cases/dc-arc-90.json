@@ -1,0 +1,204 @@
+{
+  "schema": 1,
+  "id": "dc-arc-90",
+  "title": "Quarter-circle track",
+  "checks": "flow along a curved track, current density higher at the inner edge",
+  "model": {
+    "dc": {
+      "layers": [
+        {
+          "index": 0,
+          "thickness_m": 3.5e-05,
+          "z_m": 0.0015
+        }
+      ],
+      "material": {
+        "sigma_20_s_per_m": 58000000.0,
+        "alpha_per_k": 0.00393,
+        "temp_c": 20.0
+      },
+      "nets": [
+        {
+          "name": "P",
+          "copper": [
+            {
+              "layer": 0,
+              "shape": {
+                "arc_track": {
+                  "center": [
+                    0,
+                    0
+                  ],
+                  "r_in": 0.005,
+                  "r_out": 0.006,
+                  "end_length": 0.0001
+                }
+              }
+            }
+          ],
+          "barrels": [],
+          "terminals": [
+            {
+              "pin": "J1.1",
+              "contacts": [
+                {
+                  "layer": 0,
+                  "shape": {
+                    "rect": [
+                      0.005,
+                      -0.0001,
+                      0.006,
+                      0.0
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "pin": "U1.1",
+              "contacts": [
+                {
+                  "layer": 0,
+                  "shape": {
+                    "rect": [
+                      -0.0001,
+                      0.005,
+                      0.0,
+                      0.006
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "RETURN",
+          "copper": [
+            {
+              "layer": 0,
+              "shape": {
+                "rect": [
+                  0.0,
+                  -0.03,
+                  0.0051,
+                  -0.025
+                ]
+              }
+            }
+          ],
+          "barrels": [],
+          "terminals": [
+            {
+              "pin": "PS1.2",
+              "contacts": [
+                {
+                  "layer": 0,
+                  "shape": {
+                    "rect": [
+                      0.0,
+                      -0.03,
+                      0.0001,
+                      -0.025
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "pin": "RT1.1",
+              "contacts": [
+                {
+                  "layer": 0,
+                  "shape": {
+                    "rect": [
+                      0.005,
+                      -0.03,
+                      0.0051,
+                      -0.025
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "devices": [
+        {
+          "id": "PS1",
+          "type": "voltage_source",
+          "plus": [
+            "J1.1"
+          ],
+          "minus": [
+            "PS1.2"
+          ],
+          "v": 1.0,
+          "r_out_ohm": 0.0
+        },
+        {
+          "id": "I1",
+          "type": "current_sink",
+          "plus": [
+            "U1.1"
+          ],
+          "minus": [
+            "RT1.1"
+          ],
+          "i_a": 2.0
+        }
+      ]
+    }
+  },
+  "expected": [
+    {
+      "quantity": {
+        "voltage_between": {
+          "plus": "J1.1",
+          "minus": "U1.1"
+        }
+      },
+      "unit": "V",
+      "value": 0.008488204111399856,
+      "rel_tol": 0.01
+    },
+    {
+      "quantity": {
+        "current_density_at": {
+          "layer": 0,
+          "at": [
+            0.003676955262,
+            0.003676955262
+          ]
+        }
+      },
+      "unit": "A/m2",
+      "value": 60272691.73627179,
+      "rel_tol": 0.03
+    },
+    {
+      "quantity": {
+        "current_density_at": {
+          "layer": 0,
+          "at": [
+            0.004171930009,
+            0.004171930009
+          ]
+        }
+      },
+      "unit": "A/m2",
+      "value": 53121694.4091807,
+      "rel_tol": 0.03
+    }
+  ],
+  "derivation": [
+    "Shape: a 90° ring sector from +x to +y with a 0.1 mm straight end at each side; the ends are the contacts.",
+    "The potential depends on the angle only: E = V / (theta r), so I = sigma t V ln(b/a) / theta.",
+    "V = I theta / (sigma t ln(b/a)), theta = pi/2, a = 5 mm, b = 6 mm; J(r) = I / (t r ln(b/a)), checked at r = 5.2 mm and 5.9 mm on the 45° line."
+  ],
+  "references": [
+    "Steady conduction in two dimensions (Laplace equation), any electromagnetics textbook"
+  ],
+  "limits": "Exact."
+}

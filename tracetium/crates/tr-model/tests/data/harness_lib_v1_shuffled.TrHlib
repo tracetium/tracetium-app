@@ -1,0 +1,238 @@
+{
+ "board_mpns": [
+  {
+   "source": "synthetic board table",
+   "keying": "",
+   "rows": 1,
+   "positions": 3,
+   "role": "header",
+   "family": "fam_ac2e7808ecef3983e572fe479b8b44ea",
+   "maker": "Synthetic",
+   "mpn": "syn b125 03",
+   "id": "bmp_40eceffe60a79fef7056c48e696ba0ec"
+  },
+  {
+   "source": "synthetic board table",
+   "keying": "",
+   "rows": 1,
+   "positions": 4,
+   "role": "header",
+   "family": "fam_853721666a23950506d49078d649b3db",
+   "maker": "Synthetic",
+   "mpn": "SYN-B254-04",
+   "id": "bmp_3559719744fed7e2cf42af708ee19cd5"
+  },
+  {
+   "source": "synthetic board table",
+   "keying": "A",
+   "rows": 2,
+   "positions": 10,
+   "role": "header",
+   "family": "fam_a278bc2e17195340e05de7732ddb865c",
+   "maker": "Synthetic",
+   "mpn": "SYN-B200-10A",
+   "id": "bmp_028947cc8ff405d468c7d93c05976ece"
+  },
+  {
+   "source": "synthetic board table",
+   "keying": "",
+   "rows": 1,
+   "positions": 6,
+   "role": "header",
+   "family": "fam_853721666a23950506d49078d649b3db",
+   "maker": "",
+   "mpn": "SYN-B254-06",
+   "id": "bmp_e759552924396795a9f3dbe7905304a9"
+  }
+ ],
+ "contacts": [
+  {
+   "source": "synthetic datasheet contact 3",
+   "rating_ma": 5000,
+   "plating": "Sn",
+   "insulation_max": 190000000,
+   "insulation_min": 100000000,
+   "wire_max": 520000,
+   "wire_min": 130000,
+   "gender": "pin",
+   "families": [
+    "fam_a278bc2e17195340e05de7732ddb865c"
+   ],
+   "maker": "Synthetic",
+   "mpn": "SYN-C200-P",
+   "id": "ctc_b95e4f84359261d1b44aee843c1c9582"
+  },
+  {
+   "source": "synthetic datasheet contact 4",
+   "rating_ma": 1000,
+   "plating": "Ag",
+   "insulation_max": 100000000,
+   "insulation_min": 60000000,
+   "wire_max": 130000,
+   "wire_min": 30000,
+   "gender": "socket",
+   "families": [
+    "fam_ac2e7808ecef3983e572fe479b8b44ea",
+    "fam_853721666a23950506d49078d649b3db"
+   ],
+   "maker": "Synthetic",
+   "mpn": "SYN-C125-S",
+   "id": "ctc_736e931a3d8e08f5d46712d3b2574d92"
+  },
+  {
+   "source": "synthetic datasheet contact 1",
+   "rating_ma": 3000,
+   "plating": "Au",
+   "insulation_max": 160000000,
+   "insulation_min": 90000000,
+   "wire_max": 330000,
+   "wire_min": 80000,
+   "gender": "socket",
+   "families": [
+    "fam_853721666a23950506d49078d649b3db"
+   ],
+   "maker": "Synthetic",
+   "mpn": "SYN-C254-G",
+   "id": "ctc_71b027af4e1ff11a846f7e9c909e0a6a"
+  },
+  {
+   "source": "synthetic datasheet contact 0",
+   "rating_ma": 3000,
+   "plating": "Sn",
+   "insulation_max": 160000000,
+   "insulation_min": 90000000,
+   "wire_max": 330000,
+   "wire_min": 80000,
+   "gender": "socket",
+   "families": [
+    "fam_853721666a23950506d49078d649b3db"
+   ],
+   "maker": "Synthetic",
+   "mpn": "SYN-C254-S",
+   "id": "ctc_537a7e3da850df959ca286bad68dfd59"
+  },
+  {
+   "source": "synthetic datasheet contact 2",
+   "rating_ma": 5000,
+   "plating": "Sn",
+   "insulation_max": 190000000,
+   "insulation_min": 100000000,
+   "wire_max": 520000,
+   "wire_min": 130000,
+   "gender": "socket",
+   "families": [
+    "fam_a278bc2e17195340e05de7732ddb865c"
+   ],
+   "maker": "Synthetic",
+   "mpn": "SYN-C200-S",
+   "id": "ctc_e236e002b28f90ee1123adf78f5f0765"
+  }
+ ],
+ "housings": [
+  {
+   "source": "synthetic datasheet housing",
+   "mates": [],
+   "contacts": [
+    "ctc_736e931a3d8e08f5d46712d3b2574d92"
+   ],
+   "keying": "",
+   "rows": 1,
+   "positions": 3,
+   "role": "receptacle",
+   "family": "fam_ac2e7808ecef3983e572fe479b8b44ea",
+   "maker": "Synthetic",
+   "mpn": "SYN-H125-03",
+   "id": "hsg_c2b699d18d9e9a28d6ad9cfcf9d7a839"
+  },
+  {
+   "source": "synthetic datasheet housing",
+   "mates": [
+    "SYN-B200-10A",
+    "SYN-H200-10P"
+   ],
+   "contacts": [
+    "ctc_e236e002b28f90ee1123adf78f5f0765"
+   ],
+   "keying": "A",
+   "rows": 2,
+   "positions": 10,
+   "role": "plug",
+   "family": "fam_a278bc2e17195340e05de7732ddb865c",
+   "maker": "Synthetic",
+   "mpn": "SYN-H200-10A",
+   "id": "hsg_9000297d84d80cbabeec1013e9af4fb1"
+  },
+  {
+   "source": "synthetic datasheet housing",
+   "mates": [
+    "SYN-B254-04"
+   ],
+   "contacts": [
+    "ctc_71b027af4e1ff11a846f7e9c909e0a6a",
+    "ctc_537a7e3da850df959ca286bad68dfd59"
+   ],
+   "keying": "",
+   "rows": 1,
+   "positions": 4,
+   "role": "receptacle",
+   "family": "fam_853721666a23950506d49078d649b3db",
+   "maker": "Synthetic",
+   "mpn": "SYN-H254-04",
+   "id": "hsg_41e7ae69f67452d4816e2a58b86787e5"
+  },
+  {
+   "source": "synthetic datasheet housing",
+   "mates": [],
+   "contacts": [
+    "ctc_537a7e3da850df959ca286bad68dfd59"
+   ],
+   "keying": "",
+   "rows": 1,
+   "positions": 6,
+   "role": "receptacle",
+   "family": "fam_853721666a23950506d49078d649b3db",
+   "maker": "Synthetic",
+   "mpn": "SYN-H254-06",
+   "id": "hsg_e4e158d380c67a6882206782736f70ee"
+  }
+ ],
+ "families": [
+  {
+   "note": "keyed \"A\" / \"B\"",
+   "source": "synthetic datasheet SYN-200 rev C",
+   "keying": [
+    "A",
+    "B"
+   ],
+   "rows": 2,
+   "pitch": 200000000,
+   "maker": "Synthetic",
+   "name": "SYN-2.00 dual",
+   "id": "fam_a278bc2e17195340e05de7732ddb865c"
+  },
+  {
+   "note": "",
+   "source": "synthetic datasheet SYN-254 rev A",
+   "keying": [],
+   "rows": 1,
+   "pitch": 254000000,
+   "maker": "Synthetic",
+   "name": "SYN-2.54 crimp",
+   "id": "fam_853721666a23950506d49078d649b3db"
+  },
+  {
+   "note": "",
+   "source": "measured",
+   "keying": [],
+   "rows": 1,
+   "pitch": 125000000,
+   "maker": "Synthetic",
+   "name": "SYN-1.25 micro",
+   "id": "fam_ac2e7808ecef3983e572fe479b8b44ea"
+  }
+ ],
+ "name": "Synthetic sample",
+ "id": "hlb_c9a246f21baecb688a9d88954cb83c05",
+ "version": 1,
+ "format": "tracetium-harness-library"
+}

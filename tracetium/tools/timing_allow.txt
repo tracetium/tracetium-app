@@ -1,0 +1,26 @@
+# Allow-list of check_timing_names.py (Q-304 step 7): tests that read the clock but assert nothing on time.
+# One `<repo path>::<test fn>  # reason` per line. A listed test that gets a time assert fails the guard: rename it timing_<name> instead.
+tracetium/crates/tr-3d/src/facemesh.rs::phase_grace_counts_cpu_time_not_wall_time  # asserts on the CPU-time budget flag, not on a wall-clock value
+tracetium/crates/tr-3d/tests/it/robust.rs::own_mesher_budget_cuts_refinement_short  # asserts compare triangle counts; times are printed
+tracetium/crates/tr-3d/tests/it/tess.rs::cloned_faces_are_meshed_once  # prints a time only, no time assert
+tracetium/crates/tr-3d/tests/it/view.rs::stl_fallback_through_cache  # clock only makes a unique temp folder name
+tracetium/crates/tr-geom/tests/it/block_edit.rs::block_edits_live_equal_check_all  # prints a time only, no time assert
+tracetium/crates/tr-geom/tests/it/flip.rs::component_moves_rotations_flips_live_equal_check_all  # prints a time only, no time assert
+tracetium/crates/tr-geom/tests/it/routed.rs::budget_routed_board_checks_and_pours  # prints a time only, no time assert
+tracetium/crates/tr-route/tests/it/diffpair.rs::blocked_lead_in_finds_a_gateway  # prints a time only, no time assert
+tracetium/crates/tr-route/tests/it/diffpair.rs::pair_tune_session_tunes_an_existing_pair  # prints a time only, no time assert
+tracetium/crates/tr-route/tests/it/diffpair_shove.rs::pair_shove_limit_stops_before_locked_copper  # prints a time only, no time assert
+tracetium/crates/tr-route/tests/it/drag.rs::drag_pair_segment_keeps_pitch_and_shoves  # prints a time only, no time assert
+tracetium/crates/tr-route/tests/it/drag.rs::drag_segment_pushes_free_via  # prints a time only, no time assert
+tracetium/crates/tr-route/tests/it/drag.rs::drag_pair_corner_keeps_pitch_and_shoves  # prints a time only, no time assert
+tracetium/crates/tr-route/tests/it/drag.rs::drag_pair_corner_next_to_end  # prints a time only, no time assert
+tracetium/crates/tr-route/tests/it/drag.rs::drag_fuzz_is_clean_and_deterministic  # prints a time only, no time assert
+tracetium/crates/tr-route/tests/it/frame.rs::import_split  # prints a time only, no time assert
+tracetium/crates/tr-route/tests/it/incremental.rs::search_cache_across_frames_is_exact  # prints a time only, no time assert
+tracetium/crates/tr-route/tests/it/shove.rs::shove_limit_stops_head_before_locked_copper  # prints a time only, no time assert
+tracetium/crates/tr-route/tests/it/shove.rs::shove_limits_keep_arc_corners  # prints a time only, no time assert
+tracetium/crates/tr-route/tests/it/tune.rs::tune_session_places_meanders_in_the_dragged_region  # prints a time only, no time assert
+tracetium/crates/tr-ui/tests/app/connections_q123.rs::a_drag_opening_a_ring_of_anti_pads_joins_the_plane_while_the_button_is_down  # clock bounds a poll loop (timeout), the asserts check the result
+tracetium/crates/tr-ui/tests/app/view3d.rs::corpus_board_scene_timing  # prints a time only, no time assert
+tracetium/crates/tr-ui/tests/gpu3d.rs::corpus_board_gpu_frame_time  # prints a time only, no time assert
+tracetium/crates/xcheck-lout/tests/it/planes.rs::budget_board_plane_differences_are_spoke_only  # prints a time only, no time assert

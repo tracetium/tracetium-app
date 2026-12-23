@@ -1,0 +1,45 @@
+# Guards on every pull request: names / customer-data / trademark / old-name on the PR tree and on its title and
+# description. Small job, no build. A pull request from a fork gets no secret: it runs only the guards that need none.
+name: pr-guards
+on:
+  pull_request:
+    # edited: the title and the description are checked too, so a later change of them runs the guards again
+    types: [opened, synchronize, reopened, edited]
+permissions:
+  contents: read
+jobs:
+  guards:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          # check the PR head itself, not GitHub's synthetic merge commit (its author is the account e-mail)
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: commit identity (every commit of a branch of this repository)
+        if: github.event.pull_request.head.repo.full_name == github.repository
+        run: |
+          range="${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}"
+          bad=$(git log --format='%H %an <%ae> | %cn <%ce>' "$range" | grep -v -E '^[0-9a-f]+ arthurkingsfield <arthurkingsfield@users\.noreply\.github\.com> \| (arthurkingsfield <arthurkingsfield@users\.noreply\.github\.com>|GitHub <noreply@github\.com>)$' || true)
+          if [ -n "$bad" ]; then echo "wrong commit identity:"; echo "$bad"; exit 1; fi
+          echo "identity OK ($(git rev-list --count "$range") commits)"
+      - name: guards (trademark, customer data, names, old name, PR text)
+        env:
+          GUARD_PATTERNS_TEXT: ${{ secrets.TR_GUARD_PATTERNS }}
+          FORK: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
+        run: |
+          if [ "$FORK" = true ]; then
+            python3 tracetium/tools/check_trademark.py .; python3 tracetium/tools/check_old_name.py .
+            echo "::notice title=guards::fork: the name guards run when a maintainer takes the change over"; exit 0
+          fi
+          export TR_GUARD_PATTERNS="$RUNNER_TEMP/guard_patterns.txt"
+          printf '%s\n' "$GUARD_PATTERNS_TEXT" > "$TR_GUARD_PATTERNS"
+          python3 tracetium/tools/check_trademark.py .
+          python3 tracetium/tools/check_customer_data.py .
+          python3 tracetium/tools/check_names.py .
+          python3 tracetium/tools/check_old_name.py .
+          python3 tracetium/tools/check_pr_text.py
+          # Q-313 step 1b: ui-script steps that share a resource stay in one group (install_test.sh workers, later steps)
+          python3 tracetium/tools/install_step_groups.py --check > /dev/null
+          # Q-333: the PowerShell port of the groups / shards gives the same answer as the Python file (pwsh is on ubuntu-latest)
+          python3 tracetium/tools/test_install_shards.py

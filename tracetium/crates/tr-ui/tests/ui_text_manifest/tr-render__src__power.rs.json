@@ -1,0 +1,78 @@
+{
+  "schema": 1,
+  "source": "tracetium/crates/tr-render/src/power.rs",
+  "source_sha256": "3814009c7b98753bf78b71385ae16a80bbd78ed22f576a532c368e335dd6587e",
+  "status": "candidate-superset; semantic sink classification pending spec review",
+  "excluded_test_literals": 7,
+  "counts": {
+    "unclassified-literal": 11
+  },
+  "entries": [
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "1f8048d41ceaffa6dd7f855cac3370e2165777c71925da611f67de00726c687c",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "207a787bb31c4bc350fc450bec1a8516961aef4b0fe3763c69d2abe72d7764dd",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "23ff17812007d5ace42183efaa37873518e8e4e61b0fd506cb4baf7a1ec31ef6",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "27b98f142c0fe4755393236251c23c4b44e8f2220575f59d5dfb10fb4f468f28",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "2a5ef00d5c7d7a7cc2a0879062b4ad23b1a6fe141c7a9138f06ad64af7e41bbf",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "3540163a05e011fa3815a49cf6359c4b6713c7cb4a9fd1147047ae7175de3d1b",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "375ad9c7eb21232934c0e4ee8308eef2d840dc1800d57b61358800a93a86cb65",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "5c58c349310b5780c1f83b2e8d57dd56901b0b647287ef1a33a6a1d11ad1dcd5",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "62dae01b82b93def1810353ca1537dc98ef3bf455823f6d34ab6ab96c735ce37",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "9cf3754f15467c507012911cc590ee7a571bdb4c6bba30c605868304033db330",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "f0a1dc7cfe72eaad98c79cbc26363f5a9de2b25e32ce6502596ee71486686396",
+      "occurrences": 1
+    }
+  ]
+}

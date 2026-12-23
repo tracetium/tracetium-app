@@ -1,0 +1,221 @@
+{
+  "schema": 1,
+  "id": "dc-barrel-polygon-hole",
+  "title": "One via in a hole with 32 corners",
+  "checks": "a barrel is joined to the copper although the corners of its hole lie outside the drill radius",
+  "model": {
+    "dc": {
+      "layers": [
+        {
+          "index": 0,
+          "thickness_m": 3.5e-05,
+          "z_m": 0.0015
+        },
+        {
+          "index": 1,
+          "thickness_m": 3.5e-05,
+          "z_m": 0.0
+        }
+      ],
+      "material": {
+        "sigma_20_s_per_m": 58000000.0,
+        "alpha_per_k": 0.00393,
+        "temp_c": 20.0
+      },
+      "nets": [
+        {
+          "name": "P",
+          "copper": [
+            {
+              "layer": 0,
+              "shape": {
+                "circle": {
+                  "center": [
+                    0.0,
+                    0.0
+                  ],
+                  "r": 0.0051
+                }
+              }
+            },
+            {
+              "layer": 1,
+              "shape": {
+                "circle": {
+                  "center": [
+                    0.0,
+                    0.0
+                  ],
+                  "r": 0.0051
+                }
+              }
+            }
+          ],
+          "barrels": [
+            {
+              "id": "V1",
+              "at": [
+                0,
+                0
+              ],
+              "drill_m": 0.0003,
+              "plating_m": 2.5e-05,
+              "from": 0,
+              "to": 1,
+              "hole": {
+                "polygon": {
+                  "corners": 32
+                }
+              }
+            }
+          ],
+          "terminals": [
+            {
+              "pin": "J1.1",
+              "contacts": [
+                {
+                  "layer": 0,
+                  "shape": {
+                    "ring": {
+                      "center": [
+                        0.0,
+                        0.0
+                      ],
+                      "r_in": 0.005,
+                      "r_out": 0.0051
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "pin": "U1.1",
+              "contacts": [
+                {
+                  "layer": 1,
+                  "shape": {
+                    "ring": {
+                      "center": [
+                        0.0,
+                        0.0
+                      ],
+                      "r_in": 0.005,
+                      "r_out": 0.0051
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "RETURN",
+          "copper": [
+            {
+              "layer": 0,
+              "shape": {
+                "rect": [
+                  0.0,
+                  -0.03,
+                  0.0051,
+                  -0.025
+                ]
+              }
+            }
+          ],
+          "barrels": [],
+          "terminals": [
+            {
+              "pin": "PS1.2",
+              "contacts": [
+                {
+                  "layer": 0,
+                  "shape": {
+                    "rect": [
+                      0.0,
+                      -0.03,
+                      0.0001,
+                      -0.025
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "pin": "RT1.1",
+              "contacts": [
+                {
+                  "layer": 0,
+                  "shape": {
+                    "rect": [
+                      0.005,
+                      -0.03,
+                      0.0051,
+                      -0.025
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "devices": [
+        {
+          "id": "PS1",
+          "type": "voltage_source",
+          "plus": [
+            "J1.1"
+          ],
+          "minus": [
+            "PS1.2"
+          ],
+          "v": 1.0,
+          "r_out_ohm": 0.0
+        },
+        {
+          "id": "I1",
+          "type": "current_sink",
+          "plus": [
+            "U1.1"
+          ],
+          "minus": [
+            "RT1.1"
+          ],
+          "i_a": 1.0
+        }
+      ]
+    }
+  },
+  "expected": [
+    {
+      "quantity": {
+        "voltage_between": {
+          "plus": "J1.1",
+          "minus": "U1.1"
+        }
+      },
+      "unit": "V",
+      "value": 0.0017472424064737643,
+      "rel_tol": 0.01
+    },
+    {
+      "quantity": {
+        "barrel_current": {
+          "barrel": "V1"
+        }
+      },
+      "unit": "A",
+      "value": 1.0,
+      "rel_tol": 0.0001
+    }
+  ],
+  "derivation": [
+    "As dc-barrel-coaxial."
+  ],
+  "references": [
+    "Steady conduction in two dimensions (Laplace equation), any electromagnetics textbook",
+    "Ohm's law for a uniform conductor, R = L / (sigma t W)"
+  ],
+  "limits": "The hole is a regular polygon with 32 corners and the area of the drill circle, the form a board extractor gives: the corners are 0.32 % farther out than drill / 2, the middles of the sides 0.16 % nearer. Its effective radius differs by less than 0.1 %, which changes the value by less than 0.02 %."
+}

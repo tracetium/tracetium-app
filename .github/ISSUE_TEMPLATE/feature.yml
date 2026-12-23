@@ -1,0 +1,20 @@
+name: Missing feature
+description: Something the reference tool can do that Tracetium cannot do yet
+labels: ["feature"]
+body:
+  - type: markdown
+    attributes:
+      value: "Screenshots welcome; no design files, no people's or companies' names in the text."
+  - type: input
+    id: version
+    attributes:
+      label: Build
+      placeholder: "0.8.25 (f7b8ccc)"
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What is missing and how you use it (menu path / shortcut in the reference tool)
+    validations:
+      required: true

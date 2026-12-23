@@ -1,0 +1,6 @@
+# Q-315 (D-151 D): link Windows MSVC builds with the bundled rust-lld instead of link.exe.
+# Measured on the self-hosted Windows PC (R20261211T1907, cargo test --workspace --no-run, 4 jobs):
+# cold 984 s -> 805 s, after touching tr-model 629 s -> 384 s; PDBs read by backtraces; workspace tests green.
+# Other targets are unchanged. Remove this table to go back to link.exe.
+[target.x86_64-pc-windows-msvc]
+linker = "rust-lld"

@@ -1,0 +1,17 @@
+[package]
+name = "tr-geom-xcheck-lout"
+version = "0.0.1"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "LGEO cross-check: tr-geom plane copper vs the LOUT plane Gerber image (tests only)"
+publish = false
+
+# Kept out of tr-geom on purpose: tr-geom's own `cargo test` must not depend on
+# another lane's crate. This crate has no external dependencies of its own.
+[lints]
+workspace = true
+
+[dependencies]
+tr-model = { path = "../tr-model" }
+tr-geom = { path = "../tr-geom" }
+tr-out = { path = "../tr-out", default-features = false }

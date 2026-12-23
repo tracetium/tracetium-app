@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "source": "tracetium/crates/tr-render/src/view.rs",
+  "source_sha256": "160d9a26b8bb627ae07b82743795654bffa8d9dae0ae4ec989f323ef6f6889d8",
+  "status": "candidate-superset; semantic sink classification pending spec review",
+  "excluded_test_literals": 0,
+  "counts": {},
+  "entries": []
+}

@@ -1,0 +1,78 @@
+{
+  "schema": 1,
+  "id": "ac-capacitor",
+  "title": "One capacitor",
+  "checks": "R-L-C model of a capacitor and its self-resonance",
+  "model": {
+    "ac": {
+      "parallel": [
+        {
+          "id": "C1",
+          "r_ohm": 0.01,
+          "l_h": 1e-09,
+          "c_f": 1e-07,
+          "count": 1
+        }
+      ]
+    }
+  },
+  "expected": [
+    {
+      "quantity": {
+        "impedance": {
+          "f_hz": 100000.0
+        }
+      },
+      "unit": "ohm",
+      "re": 0.010000000000000002,
+      "im": -15.91486599065882,
+      "rel_tol": 0.01
+    },
+    {
+      "quantity": {
+        "impedance": {
+          "f_hz": 1000000.0
+        }
+      },
+      "unit": "ohm",
+      "re": 0.009999999999999998,
+      "im": -1.5852662456117737,
+      "rel_tol": 0.01
+    },
+    {
+      "quantity": {
+        "impedance": {
+          "f_hz": 15915494.309
+        }
+      },
+      "unit": "ohm",
+      "re": 0.01,
+      "im": -2.3817336991527327e-12,
+      "rel_tol": 0.01
+    },
+    {
+      "quantity": {
+        "impedance": {
+          "f_hz": 100000000.0
+        }
+      },
+      "unit": "ohm",
+      "re": 0.009999999999999998,
+      "im": 0.6124030364087691,
+      "rel_tol": 0.01
+    },
+    {
+      "quantity": "series_resonance_hz",
+      "unit": "Hz",
+      "value": 15915494.309189534,
+      "rel_tol": 0.001
+    }
+  ],
+  "derivation": [
+    "Z = R + j (w L - 1 / (w C)); f0 = 1 / (2 pi sqrt(L C)). R = 10 mohm, L = 1 nH, C = 100 nF."
+  ],
+  "references": [
+    "Series R-L-C circuit, any circuit theory textbook"
+  ],
+  "limits": "Exact for the model. Close to f0 the phase moves fast: 15.915494309 MHz is f0, where Z = R."
+}

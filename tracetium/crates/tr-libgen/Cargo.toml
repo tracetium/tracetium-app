@@ -1,0 +1,19 @@
+[package]
+name = "tr-libgen"
+description = "Tracetium library generators (R5): IPC-7351B land patterns (footprint wizard) as plain geometry in mm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+tr-model = { workspace = true }
+tr-io-refeda = { path = "../tr-io-refeda" }
+
+[dev-dependencies]
+cfb = "0.15.0"

@@ -1,0 +1,121 @@
+{
+  "schema": 1,
+  "source": "tracetium/crates/tr-ui/src/copytext.rs",
+  "source_sha256": "2c79a01a6e0ef8e9a8f1aeb77885a3f1b434aa0cb1176585b658435b0af691fb",
+  "status": "candidate-superset; semantic sink classification pending spec review",
+  "excluded_test_literals": 4,
+  "counts": {
+    "indirect-format-candidate": 14,
+    "unclassified-literal": 4
+  },
+  "entries": [
+    {
+      "region": "/board_object_lines:2303490ae959",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "1868b834d484c70eee77323c1245c8db75306750cad39e1be0e4863b264ef3de",
+      "occurrences": 1
+    },
+    {
+      "region": "/board_object_lines:2303490ae959",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "1c75abac865e7fd21120623efafa4e6976141cbfa10a215105d8a1b362eae728",
+      "occurrences": 1
+    },
+    {
+      "region": "/board_object_lines:2303490ae959",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "1e6734e6cf5077fd2d05291f5d342dbcaeb4c52ac4caa5ab210f32fb179e0261",
+      "occurrences": 1
+    },
+    {
+      "region": "/board_object_lines:2303490ae959",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "349a37e87224648b058c583e5b45f514db3d00f980937d6f56e4066fc8cc7b5b",
+      "occurrences": 1
+    },
+    {
+      "region": "/board_object_lines:2303490ae959",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "442c62170db53e28d30df2c5a4b2c9bb7f5f52f702d756b2dfdd2cd8445153f6",
+      "occurrences": 1
+    },
+    {
+      "region": "/board_object_lines:2303490ae959",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "559ee5a08584ed3bdbc5836804eb771d78a7060fa719089a6c34c1ac1be36ef8",
+      "occurrences": 1
+    },
+    {
+      "region": "/board_object_lines:2303490ae959",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "57c2efd5fb7efde4ea9f0d7d224c27a7f13166c9564ccb1345ef14ccb6d6601b",
+      "occurrences": 1
+    },
+    {
+      "region": "/board_object_lines:2303490ae959",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "58768f2fd243d2c603d3d3b6fa7be32d52a128f3dd2adf520b70bde8306b6029",
+      "occurrences": 1
+    },
+    {
+      "region": "/board_object_lines:2303490ae959",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "7b65dedcba8ac8036f41af023f527f36de1dfa0e075de00bb3f4b527a02211ce",
+      "occurrences": 1
+    },
+    {
+      "region": "/board_object_lines:2303490ae959",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "b8ee39ae65651fbc34da4a00da31c1abc65aa60fc584bde969b435f381693b70",
+      "occurrences": 1
+    },
+    {
+      "region": "/board_object_lines:2303490ae959",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "bd6bd4dc6eb8493f0fd6ee45911dbdec2dce4945fa059567897dcd222eb1233d",
+      "occurrences": 1
+    },
+    {
+      "region": "/board_object_lines:2303490ae959",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "cd5940df6ece620b9f834d75e90db4c60de4f7a3ba00c606c9234aba9ab13887",
+      "occurrences": 1
+    },
+    {
+      "region": "/board_object_lines:2303490ae959",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "f16b4689e1e317790f6a9dc9eff80c5b6436be9673b1f18ea2ac64a5031a9ae9",
+      "occurrences": 1
+    },
+    {
+      "region": "/board_object_lines:2303490ae959",
+      "category": "unclassified-literal",
+      "literal_sha256": "893698089b51976c17b3813cc30ef5de50929e43afb44380d293217b7fa5ce8c",
+      "occurrences": 1
+    },
+    {
+      "region": "/board_objects_text:00de34677f88",
+      "category": "unclassified-literal",
+      "literal_sha256": "d7a5e915306d21dc1937ad5616f1dc9682e759e75ef51dd05fd9ddc98a078ea1",
+      "occurrences": 1
+    },
+    {
+      "region": "/trim:c776bbe0f0e2",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "7c55f807167f4f5e7a58b567eeeb2214f4f1ea7a2e024f3f7aad2d501b00fdef",
+      "occurrences": 1
+    },
+    {
+      "region": "/trim:c776bbe0f0e2",
+      "category": "unclassified-literal",
+      "literal_sha256": "2650ae54b0fa5b66764b64f9bc9034fa79feef245fb36ef52c4b1a31d5be148f",
+      "occurrences": 1
+    },
+    {
+      "region": "/trim:c776bbe0f0e2",
+      "category": "unclassified-literal",
+      "literal_sha256": "98089e6d36f78e9766c9ea34d5acb3611f3a92cd81c5eb102095d924ffc7d08b",
+      "occurrences": 1
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+[package]
+name = "tr-pdn-ac"
+description = "Tracetium power distribution network, AC part (R15): impedance Z(f), target impedance, decoupling capacitor design"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+num-complex = "0.4.6"

@@ -1,0 +1,24 @@
+[package]
+name = "tr-io-refeda"
+description = "Tracetium readers / writers for the reference EDA tool's file formats (clean room): PrjPcb, SchDoc (R1), PcbDoc (next)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+cfb = "0.15.0"
+# zlib for IntLib streams (MIT OR Zlib OR Apache-2.0)
+miniz_oxide = "0.8"
+# CLSIDs of compound-file storages (the cfb crate's id type; Apache-2.0 OR MIT)
+uuid = "1"
+tr-model = { workspace = true }
+
+[dev-dependencies]
+tr-conn = { path = "../tr-conn" }
+serde_json.workspace = true

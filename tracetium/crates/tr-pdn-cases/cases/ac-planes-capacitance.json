@@ -1,0 +1,65 @@
+{
+  "schema": 1,
+  "id": "ac-planes-capacitance",
+  "title": "Plane pair at low frequency",
+  "checks": "plate capacitance of a plane pair",
+  "model": {
+    "ac": {
+      "plane_pair": {
+        "size_m": [
+          0.1,
+          0.06
+        ],
+        "separation_m": 0.0001,
+        "eps_r": 4.2,
+        "tan_delta": 0.02,
+        "lossless_conductors": true,
+        "ports": [
+          {
+            "id": "A",
+            "at": [
+              0.01,
+              0.01
+            ]
+          },
+          {
+            "id": "B",
+            "at": [
+              0.09,
+              0.05
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "expected": [
+    {
+      "quantity": "plane_capacitance_f",
+      "unit": "F",
+      "value": 2.2312553303376e-09,
+      "rel_tol": 0.01
+    },
+    {
+      "quantity": {
+        "transfer_impedance": {
+          "from": "A",
+          "to": "B",
+          "f_hz": 1000000.0
+        }
+      },
+      "unit": "ohm",
+      "re": 1.4260251115602716,
+      "im": -71.30146695168588,
+      "rel_tol": 0.01
+    }
+  ],
+  "derivation": [
+    "C = eps0 eps_r a b / d.",
+    "At 1 MHz the planes are far smaller than the wavelength: Z = 1 / (j w C (1 - j tan_delta)) plus the small inductive part of the full sum (see ac-planes-transfer)."
+  ],
+  "references": [
+    "Parallel-plate capacitor, any electromagnetics textbook"
+  ],
+  "limits": "No fringing field: d is 1/600 of the shorter side."
+}

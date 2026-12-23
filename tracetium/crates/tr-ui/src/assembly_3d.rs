@@ -1,0 +1,920 @@
+//! The 3D view of a multi-board assembly tab (QUEUE Q-215 phase 5 step c, spec §7f.5): every board entry whose
+//! board document is read is drawn where its placement (Properties › Placement) puts it.
+//!
+//! * The scene of ONE board is the scene of the board's own 3D view ([`crate::view3d::build_scene`]). It is built
+//!   on a worker thread, once per board document and reading (Reload Boards reads again); the board file is only
+//!   read. Two entries of the same board document share it.
+//! * The scene of the assembly is those triangles with each entry's transform applied (`p = rotation · p_board +
+//!   origin`, the normals turned with it). A placement edit places the kept triangles again – nothing is meshed.
+//! * A board that is not read is drawn as nothing and named in a line under the view (`MB3: board not read`),
+//!   never as an invented shape.
+//! * Camera and mouse map are those of the board's 3D view: Shift+right-drag or middle-drag orbits, right-drag
+//!   pans, the wheel zooms, 0 = top view. The first view looks at the boards from the front at an angle, so boards
+//!   placed above each other are all in sight; until the user turns, moves or zooms it, it keeps every board in
+//!   sight (a board added or moved is not out of the picture). **Fit** keeps the direction and shows everything.
+//! * A click on a board selects its row (the tab's one selection); the selected board gets an outline box. A
+//!   double-click or right-click › Placement… brings its Properties › Placement to the front; hovering names it.
+//! * An empty view carries the button that fills it (`+ Add Board Project…`, `Reload Boards`).
+//! * AccessKit: one node `Assembly 3D view` whose value is `2 boards, bounds X a..b Y c..d Z e..f mm · yaw … pitch …`
+//!   (millimetres of the assembly) for screen readers, the ui-script and the app tests.
+//!
+//! Licence: MIT OR Apache-2.0.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, TryRecvError};
+use std::sync::Arc;
+
+use tr_model::assembly::{Transform, ROTATION_ONE};
+use tr_model::our_id::OurId;
+
+use crate::assembly_doc::{AssemblyDoc, DocReply, MenuCmd};
+use crate::view3d::{self, Camera, Part, Scene3d, Tri, FLAT};
+
+/// The accessible name of the view (its value text holds the board count and the bounds).
+pub const VIEW_LABEL: &str = "Assembly 3D view";
+
+/// Direction of the first view: turned 30° about Z, tilted 55° from the top view towards the front edge.
+pub const FIRST_YAW: f32 = -std::f32::consts::FRAC_PI_6;
+pub const FIRST_PITCH: f32 = 55.0 * std::f32::consts::PI / 180.0;
+
+/// The scene of one board document, as read at one reading of the boards.
+#[derive(Default)]
+struct BoardScene {
+    /// The reading ([`AssemblyDoc::reloads`]) `scene` was built for.
+    reading: Option<u64>,
+    /// The scene, or why the board file could not be read by the worker.
+    scene: Option<Result<Arc<Scene3d>, String>>,
+    /// Goes up with every finished build (tells the placed scene that its triangles are old).
+    serial: u64,
+    pending: Option<(u64, Receiver<Result<Scene3d, String>>)>,
+}
+
+impl BoardScene {
+    /// Collects a finished build and starts one when the scene is not of `reading`.
+    fn update(&mut self, project_file: &Path, board: &str, reading: u64) {
+        if let Some((r, rx)) = &self.pending {
+            match rx.try_recv() {
+                Ok(s) => {
+                    self.reading = Some(*r);
+                    self.scene = Some(s.map(Arc::new));
+                    self.serial += 1;
+                    self.pending = None;
+                }
+                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Disconnected) => self.pending = None,
+            }
+        }
+        if self.reading == Some(reading) || self.pending.is_some() {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (file, board) = (project_file.to_path_buf(), board.to_string());
+        std::thread::spawn(move || {
+            let _ = tx.send(board_scene(&file, &board));
+        });
+        self.pending = Some((reading, rx));
+    }
+}
+
+/// Reads the board document `board` of the board project `project_file` (only reads) and builds its 3D scene.
+pub fn board_scene(project_file: &Path, board: &str) -> Result<Scene3d, String> {
+    let path = crate::assembly_doc::board_file(project_file, board);
+    if crate::kicad::is_kicad_file(project_file) {
+        let f = crate::kicad::read_board(&path, board)?;
+        Ok(view3d::build_scene(&f.board, None))
+    } else {
+        let (b, _) = tr_io_refeda::pcbdoc::read_pcbdoc(&path)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        Ok(view3d::build_scene(&b, Some(&path)))
+    }
+}
+
+/// A drawn board of the assembly: its entry, its placement and the bounds of its own scene (board coordinates, mm).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BoardBox {
+    pub id: OurId,
+    pub transform: Transform,
+    pub min: [f32; 3],
+    pub max: [f32; 3],
+}
+
+impl BoardBox {
+    /// The eight corners of the box in the assembly, mm.
+    pub fn corners(&self) -> [[f32; 3]; 8] {
+        let mut out = [[0f32; 3]; 8];
+        for (i, c) in out.iter_mut().enumerate() {
+            let p = [0, 1, 2].map(|k| {
+                if i >> k & 1 == 0 {
+                    self.min[k]
+                } else {
+                    self.max[k]
+                }
+            });
+            *c = placed_point(&self.transform, p);
+        }
+        out
+    }
+}
+
+/// The rotation of `t` as plain numbers.
+fn rotation(t: &Transform) -> [[f64; 3]; 3] {
+    t.rotation
+        .map(|row| row.map(|v| v as f64 / ROTATION_ONE as f64))
+}
+
+/// Where the point `p` of a board (mm) is in the assembly.
+fn placed_point(t: &Transform, p: [f32; 3]) -> [f32; 3] {
+    t.apply_mm(p.map(f64::from)).map(|v| v as f32)
+}
+
+/// The direction `d` of a board, in the assembly.
+fn placed_direction(r: &[[f64; 3]; 3], d: [f32; 3]) -> [f32; 3] {
+    [0, 1, 2].map(|i| (0..3).map(|k| r[i][k] * d[k] as f64).sum::<f64>() as f32)
+}
+
+/// The scene of the assembly: the triangles of every board scene at its placement, one [`Part`] per board in the
+/// order given. Nothing is meshed here.
+pub fn place(boards: &[(Transform, &Scene3d)]) -> Scene3d {
+    let mut out = Scene3d::default();
+    out.tris
+        .reserve(boards.iter().map(|(_, s)| s.tris.len()).sum());
+    for (t, s) in boards {
+        let r = rotation(t);
+        let start = out.tris.len();
+        out.tris.extend(s.tris.iter().map(|tri| Tri {
+            p: tri.p.map(|p| placed_point(t, p)),
+            color: tri.color,
+            group: tri.group,
+            n: if tri.n == FLAT {
+                FLAT
+            } else {
+                tri.n.map(|n| {
+                    let v = placed_direction(&r, n.map(f32::from));
+                    let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-6);
+                    v.map(|c| (c / l * 127.0).round().clamp(-127.0, 127.0) as i8)
+                })
+            },
+        }));
+        out.bodies += s.bodies;
+        out.models_ok += s.models_ok;
+        out.models_failed += s.models_failed;
+        out.mask += s.mask;
+        let mid = [0, 1, 2].map(|k| (s.min[k] + s.max[k]) / 2.0);
+        out.parts.push(Part {
+            start,
+            end: out.tris.len(),
+            normal: placed_direction(&r, [0.0, 0.0, 1.0]),
+            center: placed_point(t, mid),
+        });
+    }
+    out.finish();
+    out
+}
+
+/// A length in mm with at most three decimals, without trailing zeros (`20`, `1.635`, `-0.035`).
+fn mm(v: f32) -> String {
+    let s = format!("{v:.3}");
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    if s == "-0" || s.is_empty() {
+        "0".to_string()
+    } else {
+        s.to_string()
+    }
+}
+
+/// The bounds of a scene as the view's value text has them: `X a..b Y c..d Z e..f mm`.
+pub fn bounds_text(scene: &Scene3d) -> String {
+    let axis = |k: usize| format!("{}..{}", mm(scene.min[k]), mm(scene.max[k]));
+    format!("X {} Y {} Z {} mm", axis(0), axis(1), axis(2))
+}
+
+/// The camera looking along `yaw` / `pitch` with the whole scene in `rect`.
+pub fn fit_oriented(scene: &Scene3d, rect: egui::Rect, yaw: f32, pitch: f32) -> Camera {
+    let mut cam = Camera {
+        yaw,
+        pitch,
+        target: [0, 1, 2].map(|k| (scene.min[k] + scene.max[k]) / 2.0),
+        scale: 1.0,
+    };
+    let (mut w, mut h) = (0f32, 0f32);
+    for i in 0..8 {
+        let p = [0, 1, 2].map(|k| {
+            if i >> k & 1 == 0 {
+                scene.min[k]
+            } else {
+                scene.max[k]
+            }
+        });
+        let v = cam.view(p);
+        w = w.max(v[0].abs() * 2.0);
+        h = h.max(v[1].abs() * 2.0);
+    }
+    cam.scale = ((rect.width() / w.max(1.0)).min(rect.height() / h.max(1.0)) * 0.9).max(1e-3);
+    cam
+}
+
+/// The board under the screen point `pos`: the one whose box the line of sight leaves nearest to the viewer.
+/// `slack` (mm) widens the boxes, so a board seen on its edge can still be hit.
+pub fn pick(
+    boxes: &[BoardBox],
+    cam: &Camera,
+    rect: egui::Rect,
+    pos: egui::Pos2,
+    slack: f32,
+) -> Option<OurId> {
+    let (sy, cy) = (cam.yaw.sin_cos().0 as f64, cam.yaw.sin_cos().1 as f64);
+    let (sp, cp) = (cam.pitch.sin_cos().0 as f64, cam.pitch.sin_cos().1 as f64);
+    // the view's axes in the assembly (the inverse of Camera::view): right, up, towards the viewer
+    let right = [cy, sy, 0.0];
+    let up = [-cp * sy, cp * cy, sp];
+    let near = [sp * sy, -sp * cy, cp];
+    let c = rect.center();
+    let (vx, vy) = (
+        ((pos.x - c.x) / cam.scale) as f64,
+        (-(pos.y - c.y) / cam.scale) as f64,
+    );
+    let from = [0, 1, 2].map(|k| cam.target[k] as f64 + right[k] * vx + up[k] * vy);
+    let mut best: Option<(f64, OurId)> = None;
+    for b in boxes {
+        let r = rotation(&b.transform);
+        let o = b
+            .transform
+            .origin
+            .map(|v| v as f64 / tr_model::units::UNITS_PER_MM as f64);
+        // into the board's own coordinates: the transpose of the rotation
+        let local = |w: [f64; 3]| [0, 1, 2].map(|k| (0..3).map(|i| r[i][k] * w[i]).sum::<f64>());
+        let p = local([0, 1, 2].map(|k| from[k] - o[k]));
+        let d = local(near);
+        let (mut t0, mut t1) = (f64::NEG_INFINITY, f64::INFINITY);
+        let mut hit = true;
+        for k in 0..3 {
+            let (lo, hi) = ((b.min[k] - slack) as f64, (b.max[k] + slack) as f64);
+            if d[k].abs() < 1e-9 {
+                hit &= p[k] >= lo && p[k] <= hi;
+            } else {
+                let (a, z) = ((lo - p[k]) / d[k], (hi - p[k]) / d[k]);
+                t0 = t0.max(a.min(z));
+                t1 = t1.min(a.max(z));
+            }
+        }
+        if hit && t0 <= t1 && best.is_none_or(|(t, _)| t1 > t) {
+            best = Some((t1, b.id));
+        }
+    }
+    best.map(|(_, id)| id)
+}
+
+/// The placed scene and what it was made of.
+struct Placed {
+    /// Entry, placement and build serial of every drawn board, in drawing order.
+    key: Vec<(OurId, Transform, u64)>,
+    scene: Arc<Scene3d>,
+    boxes: Vec<BoardBox>,
+}
+
+/// What the 3D view of one assembly tab remembers between frames.
+#[derive(Default)]
+pub struct Assembly3d {
+    /// `None` = not drawn yet.
+    pub camera: Option<Camera>,
+    /// The user turned, moved or zoomed the view: the camera is kept. Until then every frame keeps all boards
+    /// in sight.
+    pub touched: bool,
+    /// The view the tab showed last besides the tables was this one (Show: Both then shows it, not the block view).
+    pub last: bool,
+    scenes: BTreeMap<(PathBuf, String), BoardScene>,
+    placed: Option<Placed>,
+    /// What the untouched camera was fitted to: number of the placed scene, size of the view.
+    fitted: Option<(u64, [i32; 2])>,
+    /// Counts the placed scenes.
+    placings: u64,
+    value: String,
+    notes: Vec<(String, String)>,
+}
+
+impl Assembly3d {
+    /// The scene drawn last (`None` before the first frame of the view).
+    pub fn scene(&self) -> Option<Arc<Scene3d>> {
+        self.placed.as_ref().map(|p| p.scene.clone())
+    }
+
+    /// The boards drawn last, in drawing order.
+    pub fn boxes(&self) -> &[BoardBox] {
+        self.placed.as_ref().map_or(&[], |p| &p.boxes)
+    }
+
+    /// The value text of the view's AccessKit node as drawn last.
+    pub fn value(&self) -> &str {
+        &self.value
+    }
+
+    /// The lines under the view as drawn last: a board that is not shown and why (`MB3: board not read`, reason).
+    pub fn notes(&self) -> &[(String, String)] {
+        &self.notes
+    }
+
+    /// A build of a board scene is running.
+    pub fn building(&self) -> bool {
+        self.scenes.values().any(|s| s.pending.is_some())
+    }
+
+    /// Collects finished builds, starts missing ones and places the scenes of the boards that are read.
+    fn update(&mut self, doc: &AssemblyDoc) {
+        let reading = doc.reloads();
+        let mut used = BTreeSet::new();
+        let mut parts: Vec<(OurId, Transform, u64, Arc<Scene3d>)> = Vec::new();
+        self.notes.clear();
+        for id in doc.rows() {
+            let Some(b) = doc.assembly().board(id) else {
+                continue;
+            };
+            if let Err(why) = doc.board_read(id) {
+                self.notes
+                    .push((format!("{}: board not read", b.designator), why));
+                continue;
+            }
+            let key = (doc.project_path(&b.project), b.board.clone());
+            let e = self.scenes.entry(key.clone()).or_default();
+            e.update(&key.0, &key.1, reading);
+            match &e.scene {
+                Some(Ok(s)) => parts.push((id, b.transform, e.serial, s.clone())),
+                Some(Err(why)) => self
+                    .notes
+                    .push((format!("{}: board not read", b.designator), why.clone())),
+                None => {}
+            }
+            used.insert(key);
+        }
+        self.scenes.retain(|k, _| used.contains(k));
+        let key: Vec<(OurId, Transform, u64)> =
+            parts.iter().map(|(id, t, n, _)| (*id, *t, *n)).collect();
+        if self.placed.as_ref().is_some_and(|p| p.key == key) {
+            return;
+        }
+        let placed: Vec<(Transform, &Scene3d)> =
+            parts.iter().map(|(_, t, _, s)| (*t, s.as_ref())).collect();
+        self.placings += 1;
+        self.placed = Some(Placed {
+            key,
+            scene: Arc::new(place(&placed)),
+            boxes: parts
+                .iter()
+                .filter(|(_, _, _, s)| !s.tris.is_empty())
+                .map(|(id, t, _, s)| BoardBox {
+                    id: *id,
+                    transform: *t,
+                    min: s.min,
+                    max: s.max,
+                })
+                .collect(),
+        });
+    }
+
+    /// The value text: how many boards are drawn, the bounds, what is missing, the direction of the view.
+    fn value_text(&self, scene: &Scene3d, cam: Option<&Camera>) -> String {
+        let n = scene.parts.len();
+        let mut v = format!("{n} board{}", if n == 1 { "" } else { "s" });
+        if n > 0 {
+            v.push_str(&format!(", bounds {}", bounds_text(scene)));
+        }
+        if !self.notes.is_empty() {
+            v.push_str(&format!(", {} not read", self.notes.len()));
+        }
+        if self.building() {
+            v.push_str(", building");
+        }
+        if let Some(c) = cam {
+            v.push_str(&format!(" · {}", c.orientation_label()));
+        }
+        v
+    }
+
+    fn frame(&mut self, ui: &mut egui::Ui, doc: &mut AssemblyDoc, out: &mut Vec<DocReply>) {
+        self.update(doc);
+        let scene = self.scene().unwrap_or_default();
+        let boxes = self.boxes().to_vec();
+        let drawn = !scene.tris.is_empty();
+        let (mut fit, mut top) = (false, false);
+        ui.horizontal(|ui| {
+            fit = ui
+                .add_enabled(drawn, egui::Button::new("Fit"))
+                .on_hover_text("Show every board, looking the same way")
+                .on_disabled_hover_text("No board is drawn")
+                .clicked();
+            top = ui
+                .add_enabled(drawn, egui::Button::new("Top View"))
+                .on_hover_text("Look straight down at the assembly (0)")
+                .on_disabled_hover_text("No board is drawn")
+                .clicked();
+            ui.weak("Shift+right-drag or middle-drag turns · right-drag moves · wheel zooms · click selects a board");
+        });
+        let notes = self.notes.clone();
+        let mut size = ui.available_size();
+        if !notes.is_empty() {
+            size.y = (size.y - ui.text_style_height(&egui::TextStyle::Body) - 8.0).max(40.0);
+        }
+        let (resp, painter) = ui.allocate_painter(size, egui::Sense::click_and_drag());
+        let rect = resp.rect;
+        painter.rect_filled(rect, 0.0, tr_render::palette::PCB_BG);
+        if self.building() {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(50));
+        }
+        if !drawn {
+            // an empty view carries the button that fills it (desktop-ux-review D2)
+            let (text, button) = if self.building() {
+                ("Building the 3D view…", None)
+            } else if doc.assembly().boards().next().is_none() {
+                (
+                    "No boards yet",
+                    Some((
+                        "+ Add Board Project…",
+                        "Reference a board of a board project; it is drawn here",
+                        MenuCmd::AddBoard,
+                    )),
+                )
+            } else {
+                (
+                    "No board is read – the Status column of the Boards table says why",
+                    Some((
+                        "Reload Boards",
+                        "Read every board project and board document again",
+                        MenuCmd::ReloadBoards,
+                    )),
+                )
+            };
+            painter.text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                text,
+                egui::FontId::proportional(14.0),
+                ui.visuals().weak_text_color(),
+            );
+            if let Some((label, hint, cmd)) = button {
+                let at = egui::Rect::from_center_size(
+                    rect.center() + egui::vec2(0.0, 30.0),
+                    egui::vec2(190.0, 26.0),
+                );
+                if ui
+                    .put(at, egui::Button::new(label))
+                    .on_hover_text(hint)
+                    .clicked()
+                {
+                    out.push(DocReply::Menu(cmd));
+                }
+            }
+            self.camera = None;
+            self.fitted = None;
+        } else {
+            self.draw(ui, doc, &resp, &painter, &scene, &boxes, (fit, top), out);
+        }
+        self.value = self.value_text(&scene, self.camera.as_ref());
+        let value = self.value.clone();
+        resp.widget_info(|| {
+            let mut info = egui::WidgetInfo::labeled(egui::WidgetType::Other, true, VIEW_LABEL);
+            info.current_text_value = Some(value.clone());
+            info
+        });
+        if !notes.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                for (text, why) in &notes {
+                    ui.colored_label(ui.visuals().warn_fg_color, text)
+                        .on_hover_text(why);
+                }
+                if ui
+                    .small_button("Reload Boards")
+                    .on_hover_text("Read every board project and board document again")
+                    .clicked()
+                {
+                    out.push(DocReply::Menu(MenuCmd::ReloadBoards));
+                }
+            });
+        }
+    }
+
+    /// Camera, pointer, picture, the outline of the selected board, the right-click menu.
+    #[allow(clippy::too_many_arguments)]
+    fn draw(
+        &mut self,
+        ui: &mut egui::Ui,
+        doc: &mut AssemblyDoc,
+        resp: &egui::Response,
+        painter: &egui::Painter,
+        scene: &Arc<Scene3d>,
+        boxes: &[BoardBox],
+        (fit, top): (bool, bool),
+        out: &mut Vec<DocReply>,
+    ) {
+        let rect = resp.rect;
+        let stamp = (
+            self.placings,
+            [rect.width().round() as i32, rect.height().round() as i32],
+        );
+        if self.camera.is_none() || (!self.touched && self.fitted != Some(stamp)) {
+            self.camera = Some(fit_oriented(scene, rect, FIRST_YAW, FIRST_PITCH));
+            self.fitted = Some(stamp);
+        }
+        let mut cam = self.camera.unwrap_or_else(|| Camera::fit(scene, rect));
+        let (shift, zero, scroll) = ui.input(|i| {
+            (
+                i.modifiers.shift,
+                !i.modifiers.any() && i.key_pressed(egui::Key::Num0),
+                i.smooth_scroll_delta.y,
+            )
+        });
+        let mut menu_fit = false;
+        let mut menu_top = false;
+        // the right-click menu is about the board under the pointer: it is selected first
+        if resp.secondary_clicked() {
+            if let Some(id) = resp
+                .interact_pointer_pos()
+                .and_then(|p| pick(boxes, &cam, rect, p, 3.0 / cam.scale))
+            {
+                if doc.selected != Some(id) {
+                    doc.select_board(id);
+                }
+            }
+        }
+        let selected = doc.selected;
+        resp.context_menu(|ui| {
+            if ui
+                .add_enabled(selected.is_some(), egui::Button::new("Placement…"))
+                .on_hover_text(
+                    "Position and rotation of the selected board, in the Properties panel",
+                )
+                .on_disabled_hover_text("Right-click a board")
+                .clicked()
+            {
+                out.push(DocReply::Menu(MenuCmd::Placement));
+                ui.close();
+            }
+            if ui
+                .button("Add Board Project…")
+                .on_hover_text("Reference a board of a board project; it is drawn here")
+                .clicked()
+            {
+                out.push(DocReply::Menu(MenuCmd::AddBoard));
+                ui.close();
+            }
+            if ui
+                .button("Reload Boards")
+                .on_hover_text("Read every board project and board document again")
+                .clicked()
+            {
+                out.push(DocReply::Menu(MenuCmd::ReloadBoards));
+                ui.close();
+            }
+            ui.separator();
+            if ui.button("Fit").clicked() {
+                menu_fit = true;
+                ui.close();
+            }
+            if ui.button("Top View").clicked() {
+                menu_top = true;
+                ui.close();
+            }
+        });
+        if top || menu_top || (resp.hovered() && zero) {
+            cam = Camera::fit(scene, rect);
+            self.touched = true;
+        } else if fit || menu_fit {
+            cam = fit_oriented(scene, rect, cam.yaw, cam.pitch);
+            self.touched = true;
+        }
+        if resp.dragged_by(egui::PointerButton::Middle)
+            || (shift && resp.dragged_by(egui::PointerButton::Secondary))
+        {
+            cam.orbit(resp.drag_delta());
+            self.touched = true;
+        } else if resp.dragged_by(egui::PointerButton::Secondary) {
+            cam.pan(resp.drag_delta());
+            self.touched = true;
+        }
+        if resp.hovered() && scroll != 0.0 {
+            cam.zoom((scroll * 0.002).exp());
+            self.touched = true;
+        }
+        self.camera = Some(cam);
+        if resp.clicked() {
+            match resp
+                .interact_pointer_pos()
+                .and_then(|p| pick(boxes, &cam, rect, p, 3.0 / cam.scale))
+            {
+                Some(id) => {
+                    if doc.selected != Some(id) {
+                        doc.select_board(id);
+                    }
+                }
+                None => doc.clear_selection(),
+            }
+        }
+        // a double-click on a board is its Placement (Properties to the front), as the block's menu entry
+        if resp.double_clicked() && doc.selected.is_some() {
+            out.push(DocReply::Menu(MenuCmd::Placement));
+        }
+        // the board under the pointer says which one it is
+        if let Some(name) = resp
+            .hover_pos()
+            .filter(|_| !resp.dragged() && !resp.context_menu_opened())
+            .and_then(|p| pick(boxes, &cam, rect, p, 3.0 / cam.scale))
+            .and_then(|id| doc.assembly().board(id))
+            .map(|b| b.designator.clone())
+        {
+            resp.clone().on_hover_text_at_pointer(format!(
+                "{name} – click selects it, double-click or right-click › Placement… places it"
+            ));
+        }
+        // GPU path (depth buffer) when the app runs on wgpu, the painter path otherwise – as the board's 3D view
+        let (shown, how, adapter) = match crate::gpu3d::renderer() {
+            Some(g) => {
+                let mut g = g.lock().unwrap_or_else(|e| e.into_inner());
+                let tex = g.frame(
+                    &format!("assembly-3d:{}", doc.path.display()),
+                    scene,
+                    &cam,
+                    rect,
+                    ui.ctx().pixels_per_point(),
+                    tr_render::palette::PCB_BG,
+                );
+                painter.image(
+                    tex,
+                    rect,
+                    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                    egui::Color32::WHITE,
+                );
+                (scene.tris.len(), "GPU", format!(" {}", g.adapter()))
+            }
+            None => (
+                view3d::paint(&painter.with_clip_rect(rect), scene, &cam, rect),
+                "CPU",
+                String::new(),
+            ),
+        };
+        // the selected board: the edges of its box
+        if let Some(b) = boxes.iter().find(|b| Some(b.id) == doc.selected) {
+            let c = b.corners().map(|p| cam.project(p, rect).0);
+            let stroke = egui::Stroke::new(1.5, tr_render::palette::ACCENT);
+            let lines = painter.with_clip_rect(rect);
+            for i in 0..8usize {
+                for k in 0..3 {
+                    if i >> k & 1 == 0 {
+                        lines.line_segment([c[i], c[i | 1 << k]], stroke);
+                    }
+                }
+            }
+        }
+        let font = egui::FontId::monospace(11.0);
+        let weak = ui.visuals().weak_text_color();
+        let room = rect.width() - 16.0;
+        let line = status_line(
+            how,
+            &adapter,
+            shown,
+            &bounds_text(scene),
+            &cam.orientation_label(),
+            |t| {
+                painter
+                    .layout_no_wrap(t.to_string(), font.clone(), weak)
+                    .size()
+                    .x
+                    <= room
+            },
+        );
+        painter.with_clip_rect(rect).text(
+            rect.left_bottom() + egui::vec2(8.0, -8.0),
+            egui::Align2::LEFT_BOTTOM,
+            line,
+            font,
+            weak,
+        );
+    }
+}
+
+/// Q-323 (ux review ph5-d #4): the status line under the 3D view – the longest of these that `fits`: everything;
+/// without the graphics adapter's name; without the triangle count too; bounds and view only. Before, the line
+/// was cut at the right edge of a 1280 px window and the view's orientation was lost.
+pub fn status_line(
+    how: &str,
+    adapter: &str,
+    triangles: usize,
+    bounds: &str,
+    view: &str,
+    fits: impl Fn(&str) -> bool,
+) -> String {
+    let all = [
+        format!("3D {how}{adapter} · {triangles} triangles drawn · {bounds} · {view}"),
+        format!("3D {how} · {triangles} triangles drawn · {bounds} · {view}"),
+        format!("3D {how} · {bounds} · {view}"),
+        format!("{bounds} · {view}"),
+    ];
+    let last = all[3].clone();
+    all.into_iter().find(|t| fits(t)).unwrap_or(last)
+}
+
+/// Draws the 3D view of the assembly `doc` into the rest of `ui`.
+pub fn show(ui: &mut egui::Ui, doc: &mut AssemblyDoc) -> Vec<DocReply> {
+    let mut out = Vec::new();
+    let mut state = std::mem::take(&mut doc.view3d);
+    state.frame(ui, doc, &mut out);
+    doc.view3d = state;
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tr_model::assembly::Axis;
+
+    const MM: i64 = tr_model::units::UNITS_PER_MM;
+
+    /// Q-323 (ux review ph5-d #4): the status line drops the adapter name first, then the triangle count, then the
+    /// renderer – bounds and view orientation stay.
+    #[test]
+    fn the_status_line_drops_the_adapter_first_and_keeps_bounds_and_view() {
+        let line = |room: usize| {
+            status_line(
+                "GPU",
+                " Intel(R) UHD Graphics 630 (Dx12)",
+                6572,
+                "X 100..180 Y -80..80 Z -0.035..20.035 mm",
+                "yaw -30° pitch +55°",
+                |t| t.chars().count() <= room,
+            )
+        };
+        let full = concat!(
+            "3D GPU Intel(R) UHD Graphics 630 (Dx12) · 6572 triangles drawn · ",
+            "X 100..180 Y -80..80 Z -0.035..20.035 mm · yaw -30° pitch +55°"
+        );
+        assert_eq!(line(500), full);
+        assert_eq!(
+            line(110),
+            "3D GPU · 6572 triangles drawn · X 100..180 Y -80..80 Z -0.035..20.035 mm · yaw -30° pitch +55°"
+        );
+        assert_eq!(
+            line(80),
+            "3D GPU · X 100..180 Y -80..80 Z -0.035..20.035 mm · yaw -30° pitch +55°"
+        );
+        assert_eq!(
+            line(10),
+            "X 100..180 Y -80..80 Z -0.035..20.035 mm · yaw -30° pitch +55°"
+        );
+    }
+
+    /// A "board" 40 × 20 × 2 mm: one flat triangle on its top side and one smooth one on its bottom side.
+    fn slab() -> Scene3d {
+        let mut s = Scene3d::default();
+        s.tris.push(Tri {
+            p: [[0.0, 0.0, 2.0], [40.0, 0.0, 2.0], [40.0, 20.0, 2.0]],
+            color: [0.1, 0.5, 0.1],
+            group: view3d::TOP_ART,
+            n: FLAT,
+        });
+        s.tris.push(Tri {
+            p: [[0.0, 0.0, 0.0], [40.0, 20.0, 0.0], [40.0, 0.0, 0.0]],
+            color: [0.5, 0.5, 0.5],
+            group: view3d::BOTTOM_BODY,
+            n: [[0, 0, -127], [0, 90, -90], [90, 0, -90]],
+        });
+        s.finish();
+        s
+    }
+
+    fn rect() -> egui::Rect {
+        egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(400.0, 300.0))
+    }
+
+    #[test]
+    fn placing_moves_and_turns_the_triangles_and_keeps_their_number() {
+        let s = slab();
+        // MB2 of the spec's sample: 20 mm up, half a turn about X
+        let up = Transform {
+            origin: [0, 0, 20 * MM],
+            ..Transform::IDENTITY
+        }
+        .quarter_turned(Axis::X, 2);
+        let a = place(&[(Transform::IDENTITY, &s), (up, &s)]);
+        assert_eq!(a.tris.len(), 4);
+        assert_eq!(a.parts.len(), 2);
+        assert_eq!((a.parts[0].start, a.parts[0].end), (0, 2));
+        assert_eq!((a.parts[1].start, a.parts[1].end), (2, 4));
+        // the first board is where its own scene has it
+        assert_eq!(a.tris[0].p, s.tris[0].p);
+        assert_eq!(a.tris[1].n, s.tris[1].n);
+        assert_eq!(a.parts[0].normal, [0.0, 0.0, 1.0]);
+        // half a turn about X through the board's origin: (x, y, z) → (x, −y, −z), then 20 mm up
+        assert_eq!(
+            a.tris[2].p,
+            [[0.0, 0.0, 18.0], [40.0, 0.0, 18.0], [40.0, -20.0, 18.0]]
+        );
+        assert_eq!(a.tris[2].n, FLAT);
+        assert_eq!(a.tris[3].n, [[0, 0, 127], [0, -90, 90], [90, 0, 90]]);
+        assert_eq!(a.parts[1].normal, [0.0, 0.0, -1.0]);
+        assert_eq!(a.parts[1].center, [20.0, -10.0, 19.0]);
+        assert_eq!((a.min, a.max), ([0.0, -20.0, 0.0], [40.0, 20.0, 20.0]));
+        assert_eq!(bounds_text(&a), "X 0..40 Y -20..20 Z 0..20 mm");
+        assert_eq!(a.smooth, 2);
+    }
+
+    #[test]
+    fn four_quarter_turns_put_every_triangle_back() {
+        let s = slab();
+        let mut t = Transform {
+            origin: [3 * MM, -7 * MM, 11 * MM],
+            ..Transform::IDENTITY
+        };
+        let start = place(&[(t, &s)]);
+        for axis in Axis::ALL {
+            for _ in 0..4 {
+                t = t.quarter_turned(axis, 1);
+            }
+            let again = place(&[(t, &s)]);
+            for (a, b) in start.tris.iter().zip(&again.tris) {
+                assert_eq!((a.p, a.n), (b.p, b.n));
+            }
+        }
+    }
+
+    #[test]
+    fn lengths_are_written_without_trailing_zeros() {
+        assert_eq!(mm(20.0), "20");
+        assert_eq!(mm(1.635), "1.635");
+        assert_eq!(mm(-0.0351), "-0.035");
+        assert_eq!(mm(-0.0001), "0");
+        assert_eq!(mm(100.5), "100.5");
+    }
+
+    #[test]
+    fn a_click_takes_the_board_nearest_to_the_viewer() {
+        let s = slab();
+        let mut ids = tr_model::our_id::SeededIds::new(7);
+        let mut id = || tr_model::our_id::mint(tr_model::our_id::IdKind::Board, &mut ids);
+        let (lo, hi) = (id(), id());
+        let above = Transform {
+            origin: [10 * MM, 0, 20 * MM],
+            ..Transform::IDENTITY
+        };
+        let boxes = [
+            BoardBox {
+                id: lo,
+                transform: Transform::IDENTITY,
+                min: s.min,
+                max: s.max,
+            },
+            BoardBox {
+                id: hi,
+                transform: above,
+                min: s.min,
+                max: s.max,
+            },
+        ];
+        let scene = place(&[(Transform::IDENTITY, &s), (above, &s)]);
+        let r = rect();
+        // from the top: where both are, the upper one; left of it the lower one; outside nothing
+        let cam = Camera::fit(&scene, r);
+        let at = |p: [f32; 3]| cam.project(p, r).0;
+        assert_eq!(pick(&boxes, &cam, r, at([30.0, 10.0, 0.0]), 0.0), Some(hi));
+        assert_eq!(pick(&boxes, &cam, r, at([5.0, 10.0, 0.0]), 0.0), Some(lo));
+        assert_eq!(pick(&boxes, &cam, r, at([45.0, 10.0, 0.0]), 0.0), Some(hi));
+        assert_eq!(pick(&boxes, &cam, r, at([-5.0, 10.0, 0.0]), 0.0), None);
+        // from below the lower board is the nearer one
+        let mut below = cam;
+        below.pitch = std::f32::consts::PI;
+        let at = |p: [f32; 3]| below.project(p, r).0;
+        assert_eq!(
+            pick(&boxes, &below, r, at([30.0, 10.0, 0.0]), 0.0),
+            Some(lo)
+        );
+        // turned view: a point of the upper board's top side is that board
+        let turned = fit_oriented(&scene, r, FIRST_YAW, FIRST_PITCH);
+        let at = |p: [f32; 3]| turned.project(p, r).0;
+        assert_eq!(
+            pick(&boxes, &turned, r, at([48.0, 18.0, 22.0]), 0.0),
+            Some(hi)
+        );
+    }
+
+    #[test]
+    fn the_fitted_view_holds_every_corner_of_the_scene() {
+        let s = slab();
+        let up = Transform {
+            origin: [0, 0, 60 * MM],
+            ..Transform::IDENTITY
+        };
+        let scene = place(&[(Transform::IDENTITY, &s), (up, &s)]);
+        let r = rect();
+        for (yaw, pitch) in [
+            (FIRST_YAW, FIRST_PITCH),
+            (0.0, 0.0),
+            (1.2, -2.0),
+            (3.0, 1.57),
+        ] {
+            let cam = fit_oriented(&scene, r, yaw, pitch);
+            for t in &scene.tris {
+                for p in t.p {
+                    assert!(r.contains(cam.project(p, r).0), "{yaw} {pitch} {p:?}");
+                }
+            }
+        }
+    }
+}

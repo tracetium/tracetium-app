@@ -1,0 +1,59 @@
+{
+  "id": "pcbway-2l",
+  "name": "PCBWay",
+  "process": "standard 2-layer",
+  "copper_layers": [
+    1,
+    2
+  ],
+  "thickness_mm": [
+    0.8,
+    1.0,
+    1.2,
+    1.6,
+    2.0
+  ],
+  "verified": "2026-11-20",
+  "capability_page": "https://www.pcbway.com/capabilities.html",
+  "note": "Standard process, 1 oz outer copper, green solder mask. Every limit here was read on the maker's public capability page (each names its source, date and the page's words); a check the page does not state for the standard process is not in the profile and is not run. Copy this file into the user profile folder to change it.",
+  "limits": {
+    "track_width": {
+      "min": 0.1,
+      "source": "https://www.pcbway.com/capabilities.html",
+      "checked": "2026-11-18",
+      "quote": "Min trace width (standard): 0.1mm/4mil"
+    },
+    "clearance": {
+      "min": 0.1,
+      "source": "https://www.pcbway.com/capabilities.html",
+      "checked": "2026-11-18",
+      "quote": "Min manufacturable spacing is 4mil(0.1mm)"
+    },
+    "annular_ring": {
+      "min": 0.15,
+      "source": "https://www.pcbway.com/capabilities.html",
+      "checked": "2026-11-18",
+      "quote": "Min annular ring (standard): 0.15mm(6mil)"
+    },
+    "drill": {
+      "min": 0.15,
+      "max": 6.0,
+      "source": "https://www.pcbway.com/capabilities.html",
+      "checked": "2026-11-18",
+      "quote": "Drill Sizes (CNC): 0.15-6.0mm"
+    },
+    "copper_islands": true,
+    "silk_line_width": {
+      "min": 0.15,
+      "source": "https://www.pcbway.com/capabilities.html",
+      "checked": "2026-11-18",
+      "quote": "Minimum Character Width (Legend): 0.15mm"
+    },
+    "silk_text_height": {
+      "min": 0.8,
+      "source": "https://www.pcbway.com/capabilities.html",
+      "checked": "2026-11-18",
+      "quote": "Minimum Character Height (Legend): 0.8mm"
+    }
+  }
+}

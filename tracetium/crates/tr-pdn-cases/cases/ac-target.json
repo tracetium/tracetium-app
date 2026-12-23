@@ -1,0 +1,48 @@
+{
+  "schema": 1,
+  "id": "ac-target",
+  "title": "Target impedance and number of capacitors",
+  "checks": "target impedance and the smallest count of equal capacitors that meets it",
+  "model": {
+    "ac": {
+      "target": {
+        "rail_v": 1.2,
+        "ripple_fraction": 0.03,
+        "step_a": 4.0,
+        "band_hz": [
+          1000000.0,
+          20000000.0
+        ],
+        "capacitor": {
+          "id": "C1",
+          "r_ohm": 0.008,
+          "l_h": 5e-10,
+          "c_f": 2.2e-06,
+          "count": 1
+        }
+      }
+    }
+  },
+  "expected": [
+    {
+      "quantity": "target_impedance_ohm",
+      "unit": "ohm",
+      "value": 0.009,
+      "rel_tol": 1e-06
+    },
+    {
+      "quantity": "capacitor_count",
+      "unit": "1",
+      "value": 8,
+      "rel_tol": 0.0
+    }
+  ],
+  "derivation": [
+    "Target = rail voltage · allowed ripple / current step = 1.2 V · 3 % / 4 A = 9 mohm.",
+    "|Z| of one capacitor falls and then rises around its resonance, so its largest value in the band is at one of the ends; count = that value / target, rounded up."
+  ],
+  "references": [
+    "L. D. Smith et al., Power distribution system design methodology and capacitor selection for modern CMOS technology, IEEE Trans. Advanced Packaging 22 (1999) 284-291"
+  ],
+  "limits": "Capacitors only: no regulator, no planes, no connection inductance."
+}

@@ -1,0 +1,232 @@
+//! Q-250 (review tracetium#1-r3-1): a count key of a schematic text record (`LocationCount` of a wire / polyline /
+//! harness, `FontIdCount` of the sheet record) larger than the record itself is a damaged record – the SchDoc / SchLib
+//! reader reports it as an error instead of reserving memory for the count (allocation abort) or looping over it.
+//! A damaged `Additional` stream only drops the harness objects; `CompCount` of a SchLib header is capped by its
+//! `LibRef<i>` entries.
+use std::io::{Cursor, Read, Write};
+use tr_io_refeda::schdoc::read_schdoc_bytes;
+use tr_io_refeda::schlib::{read_schlib_bytes, remove_schlib_component};
+
+fn rec(s: &str) -> Vec<u8> {
+    let mut b = s.as_bytes().to_vec();
+    b.push(0);
+    let mut out = (b.len() as u32).to_le_bytes().to_vec();
+    out.extend(b);
+    out
+}
+
+fn stream(bytes: &[u8], name: &str) -> Vec<u8> {
+    let mut c = cfb::CompoundFile::open(Cursor::new(bytes)).unwrap();
+    let mut v = Vec::new();
+    c.open_stream(name).unwrap().read_to_end(&mut v).unwrap();
+    v
+}
+
+/// A copy of the compound file `bytes` with stream `name` replaced by `data`.
+fn with_stream(bytes: &[u8], name: &str, data: &[u8]) -> Vec<u8> {
+    let mut c = cfb::CompoundFile::open(Cursor::new(bytes.to_vec())).unwrap();
+    c.create_stream(name).unwrap().write_all(data).unwrap();
+    c.flush().unwrap();
+    c.into_inner().into_inner()
+}
+
+/// The text bodies (without the NUL) of a stream of text records.
+fn text_records(data: &[u8]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i + 4 <= data.len() {
+        let len = u32::from_le_bytes(data[i..i + 4].try_into().unwrap()) as usize;
+        let body = &data[i + 4..i + 4 + len];
+        out.push(String::from_utf8(body.strip_suffix(&[0]).unwrap_or(body).to_vec()).unwrap());
+        i += 4 + len;
+    }
+    out
+}
+
+fn blank() -> Vec<u8> {
+    tr_io_refeda::blank::blank_schdoc_bytes().unwrap()
+}
+
+/// The blank sheet with its sheet record's `FontIdCount` set to `fonts` and one wire with `LocationCount=count`.
+fn sheet_with(count: &str, fonts: &str) -> Vec<u8> {
+    let b = blank();
+    let recs = text_records(&stream(&b, "/FileHeader"));
+    assert_eq!(recs.len(), 2);
+    let header = recs[0].replace("Weight=1", "Weight=2");
+    let sheet = recs[1].replace("FontIdCount=1", &format!("FontIdCount={fonts}"));
+    let mut data = rec(&header);
+    data.extend(rec(&sheet));
+    data.extend(rec(&format!(
+        "|RECORD=27|LocationCount={count}|X1=300|Y1=450|X2=500|Y2=450|Color=8388608"
+    )));
+    with_stream(&b, "/FileHeader", &data)
+}
+
+/// The blank sheet plus an `Additional` stream with one signal harness of `LocationCount=count`.
+fn sheet_with_additional(count: &str) -> Vec<u8> {
+    let mut data =
+        rec("|HEADER=Protel for Windows - Schematic Capture Binary File Version 5.0|Weight=1");
+    data.extend(rec(&format!(
+        "|RECORD=218|OwnerPartId=-1|LineWidth=1|Color=15187117|LocationCount={count}|X1=100|Y1=240|X2=300|Y2=240"
+    )));
+    with_stream(&sheet_with("2", "1"), "/Additional", &data)
+}
+
+fn sample_schlib() -> Vec<u8> {
+    // one directory per call: the tests run in parallel
+    static SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let k = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("tr_q250_lib_{}_{k}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let p = dir.join("Sample.SchLib");
+    tr_io_refeda::sample::write_sample_schlib(&p).unwrap();
+    let b = std::fs::read(&p).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    b
+}
+
+/// The sample SchLib with one polyline of `LOCATIONCOUNT=count` appended to the component `RES`.
+fn schlib_with(count: &str) -> Vec<u8> {
+    let b = sample_schlib();
+    let mut data = stream(&b, "/RES/Data");
+    data.extend(rec(&format!(
+        "|RECORD=6|OWNERPARTID=1|LOCATIONCOUNT={count}|X1=-10|Y1=0|X2=10|Y2=0|COLOR=128"
+    )));
+    with_stream(&b, "/RES/Data", &data)
+}
+
+fn format_error(e: tr_io_refeda::Error, key: &str) {
+    let msg = e.to_string();
+    assert!(
+        msg.contains(key) && msg.contains("exceeds the record"),
+        "unexpected error: {msg}"
+    );
+}
+
+#[test]
+fn valid_files_read_back_unchanged() {
+    let s = read_schdoc_bytes("Sheet1.SchDoc", &blank()).unwrap();
+    assert_eq!(s.objects.len(), 1);
+    assert_eq!(s.fonts.len(), 1);
+    let s = read_schdoc_bytes("t.SchDoc", &sheet_with("2", "1")).unwrap();
+    assert_eq!(s.objects.len(), 2);
+    assert_eq!(s.objects[1].points.len(), 2);
+    let s = read_schdoc_bytes("t.SchDoc", &sheet_with_additional("2")).unwrap();
+    assert_eq!(s.additional.len(), 1);
+    assert_eq!(s.additional[0].points.len(), 2);
+    let lib = read_schlib_bytes(&sample_schlib()).unwrap();
+    assert_eq!(lib.len(), 1);
+    assert_eq!(lib[0].name, "RES");
+    let lib = read_schlib_bytes(&schlib_with("2")).unwrap();
+    assert_eq!(lib[0].objects.last().unwrap().points.len(), 2);
+}
+
+#[test]
+fn location_count_larger_than_the_record_is_an_error() {
+    for n in ["2000000000", &i64::MAX.to_string(), "4294967295"] {
+        let e = read_schdoc_bytes("t.SchDoc", &sheet_with(n, "1")).unwrap_err();
+        format_error(e, "LocationCount");
+        let e = read_schlib_bytes(&schlib_with(n)).unwrap_err();
+        format_error(e, "LocationCount");
+    }
+    // a negative count stays 0 points, as before
+    let s = read_schdoc_bytes("t.SchDoc", &sheet_with("-5", "1")).unwrap();
+    assert!(s.objects[1].points.is_empty());
+    let lib = read_schlib_bytes(&schlib_with("-5")).unwrap();
+    assert!(lib[0].objects.last().unwrap().points.is_empty());
+}
+
+#[test]
+fn font_id_count_larger_than_the_sheet_record_is_an_error() {
+    for n in ["2000000000", &i64::MAX.to_string()] {
+        let e = read_schdoc_bytes("t.SchDoc", &sheet_with("2", n)).unwrap_err();
+        format_error(e, "FontIdCount");
+    }
+    let s = read_schdoc_bytes("t.SchDoc", &sheet_with("2", "-5")).unwrap();
+    assert!(s.fonts.is_empty());
+}
+
+#[test]
+fn damaged_additional_stream_drops_only_the_harness_objects() {
+    let s = read_schdoc_bytes("t.SchDoc", &sheet_with_additional("2000000000")).unwrap();
+    assert!(s.additional.is_empty());
+    assert_eq!(s.objects.len(), 2);
+    assert_eq!(s.objects[1].points.len(), 2);
+}
+
+#[test]
+fn comp_count_larger_than_the_header_list_is_capped() {
+    let b = sample_schlib();
+    let recs = text_records(&stream(&b, "/FileHeader"));
+    assert_eq!(recs.len(), 1);
+    let header = recs[0].replace("CompCount=1", "CompCount=2000000000");
+    assert_ne!(header, recs[0]);
+    let b = with_stream(&b, "/FileHeader", &rec(&header));
+    let dir = std::env::temp_dir().join(format!("tr_q250_rm_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let p = dir.join("Removed.SchLib");
+    remove_schlib_component(&b, "RES", &p).unwrap();
+    let back = std::fs::read(&p).unwrap();
+    assert!(read_schlib_bytes(&back).unwrap().is_empty());
+    let h = text_records(&stream(&back, "/FileHeader"));
+    assert!(h[0].split('|').any(|kv| kv == "CompCount=0"), "{}", h[0]);
+    assert!(!h[0].contains("LibRef0"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Fixed-seed fuzz case: 64 random counts in 0..=u32::MAX (half of them folded below 64 so the accepting path is
+/// exercised too) for each of the three keys. Counts within the record read with at most that many items; larger
+/// ones are errors (resp. no harness objects) – never an abort.
+#[test]
+fn random_counts_never_abort() {
+    let mut x: u64 = 0x5DEE_CE66_D1CE_4E5B;
+    let mut next = || {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        let r = (x >> 16) as u32;
+        if x & 1 == 0 {
+            r % 64
+        } else {
+            r
+        }
+    };
+    let lib_body =
+        rec("|RECORD=6|OWNERPARTID=1|LOCATIONCOUNT=0|X1=-10|Y1=0|X2=10|Y2=0|COLOR=128").len() - 4;
+    for _ in 0..64 {
+        // LocationCount of a wire
+        let n = next();
+        let body =
+            format!("|RECORD=27|LocationCount={n}|X1=300|Y1=450|X2=500|Y2=450|Color=8388608").len()
+                + 1;
+        match read_schdoc_bytes("t.SchDoc", &sheet_with(&n.to_string(), "1")) {
+            Ok(s) => {
+                assert!(n as usize <= body, "count {n} accepted");
+                assert!(s.objects[1].points.len() <= n as usize);
+            }
+            Err(e) => {
+                assert!(n as usize > body, "count {n} rejected");
+                format_error(e, "LocationCount");
+            }
+        }
+        // FontIdCount of the sheet record
+        let n = next();
+        match read_schdoc_bytes("t.SchDoc", &sheet_with("2", &n.to_string())) {
+            Ok(s) => assert_eq!(s.fonts.len(), n as usize),
+            Err(e) => format_error(e, "FontIdCount"),
+        }
+        // LocationCount of a SchLib polyline
+        let n = next();
+        let body = lib_body + n.to_string().len() - 1;
+        match read_schlib_bytes(&schlib_with(&n.to_string())) {
+            Ok(lib) => {
+                assert!(n as usize <= body, "count {n} accepted");
+                assert!(lib[0].objects.last().unwrap().points.len() <= n as usize);
+            }
+            Err(e) => {
+                assert!(n as usize > body, "count {n} rejected");
+                format_error(e, "LocationCount");
+            }
+        }
+    }
+}

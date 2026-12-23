@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "source": "tracetium/crates/tr-ui/src/view3d.rs",
+  "source_sha256": "2825ba48c79c3c6f0475462573ce8637213ac070f63704827a9aa20cdd7d0cf3",
+  "status": "candidate-superset; semantic sink classification pending spec review",
+  "excluded_test_literals": 27,
+  "counts": {
+    "indirect-format-candidate": 1
+  },
+  "entries": [
+    {
+      "region": "impl:5b064648401e/orientation_label:cc28be096493",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "7b92eddd4c56a93a2d5b811f28112365e320c36c09b01bb6d8b525bf96395544",
+      "occurrences": 1
+    }
+  ]
+}

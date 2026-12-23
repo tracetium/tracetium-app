@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "source": "tracetium/crates/tr-render/src/textlayout.rs",
+  "source_sha256": "a2edd771cc9cf6c5f812081adbfc72a22bb1387a0c507e8aa60279657ea8a8d2",
+  "status": "candidate-superset; semantic sink classification pending spec review",
+  "excluded_test_literals": 0,
+  "counts": {
+    "presentation-candidate": 5
+  },
+  "entries": [
+    {
+      "region": "/hard_lines:deec1c83260e",
+      "category": "presentation-candidate",
+      "literal_sha256": "093f97d967c86f9d30c7b61566f67e5a0a5d1bc9ca2768d5944e8f156e5c22c7",
+      "occurrences": 1
+    },
+    {
+      "region": "/hard_lines:deec1c83260e",
+      "category": "presentation-candidate",
+      "literal_sha256": "645e13cf9b57d854c950a571c2fb9e25a0aea0d8cf2c4b020a8faa4dad6e16c5",
+      "occurrences": 1
+    },
+    {
+      "region": "/hard_lines:deec1c83260e",
+      "category": "presentation-candidate",
+      "literal_sha256": "d7a5e915306d21dc1937ad5616f1dc9682e759e75ef51dd05fd9ddc98a078ea1",
+      "occurrences": 3
+    }
+  ]
+}

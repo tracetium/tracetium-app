@@ -1,0 +1,229 @@
+{
+  "schema": 1,
+  "id": "dc-supply-loop",
+  "title": "Supply, load and return path",
+  "checks": "voltage at the load including the ground return and the source resistance",
+  "model": {
+    "dc": {
+      "layers": [
+        {
+          "index": 0,
+          "thickness_m": 3.5e-05,
+          "z_m": 0.0015
+        },
+        {
+          "index": 1,
+          "thickness_m": 3.5e-05,
+          "z_m": 0.0
+        }
+      ],
+      "material": {
+        "sigma_20_s_per_m": 58000000.0,
+        "alpha_per_k": 0.00393,
+        "temp_c": 20.0
+      },
+      "nets": [
+        {
+          "name": "P3V3",
+          "copper": [
+            {
+              "layer": 0,
+              "shape": {
+                "rect": [
+                  -0.0001,
+                  0.0,
+                  0.0501,
+                  0.002
+                ]
+              }
+            }
+          ],
+          "barrels": [],
+          "terminals": [
+            {
+              "pin": "J1.1",
+              "contacts": [
+                {
+                  "layer": 0,
+                  "shape": {
+                    "rect": [
+                      -0.0001,
+                      0.0,
+                      0.0,
+                      0.002
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "pin": "U1.1",
+              "contacts": [
+                {
+                  "layer": 0,
+                  "shape": {
+                    "rect": [
+                      0.05,
+                      0.0,
+                      0.0501,
+                      0.002
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "GND",
+          "copper": [
+            {
+              "layer": 1,
+              "shape": {
+                "rect": [
+                  -0.0001,
+                  0.0,
+                  0.0501,
+                  0.01
+                ]
+              }
+            }
+          ],
+          "barrels": [],
+          "terminals": [
+            {
+              "pin": "J1.2",
+              "contacts": [
+                {
+                  "layer": 1,
+                  "shape": {
+                    "rect": [
+                      -0.0001,
+                      0.0,
+                      0.0,
+                      0.01
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "pin": "U1.2",
+              "contacts": [
+                {
+                  "layer": 1,
+                  "shape": {
+                    "rect": [
+                      0.05,
+                      0.0,
+                      0.0501,
+                      0.01
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "devices": [
+        {
+          "id": "PS1",
+          "type": "voltage_source",
+          "plus": [
+            "J1.1"
+          ],
+          "minus": [
+            "J1.2"
+          ],
+          "v": 3.3,
+          "r_out_ohm": 0.01
+        },
+        {
+          "id": "U1",
+          "type": "current_sink",
+          "plus": [
+            "U1.1"
+          ],
+          "minus": [
+            "U1.2"
+          ],
+          "i_a": 2.0
+        }
+      ]
+    }
+  },
+  "expected": [
+    {
+      "quantity": {
+        "voltage_between": {
+          "plus": "J1.1",
+          "minus": "J1.2"
+        }
+      },
+      "unit": "V",
+      "value": 3.28,
+      "rel_tol": 0.001
+    },
+    {
+      "quantity": {
+        "voltage_between": {
+          "plus": "U1.1",
+          "minus": "U1.2"
+        }
+      },
+      "unit": "V",
+      "value": 3.250443349753694,
+      "rel_tol": 0.001
+    },
+    {
+      "quantity": {
+        "voltage_between": {
+          "plus": "J1.1",
+          "minus": "U1.1"
+        }
+      },
+      "unit": "V",
+      "value": 0.024630541871921187,
+      "rel_tol": 0.01
+    },
+    {
+      "quantity": {
+        "voltage_between": {
+          "plus": "U1.2",
+          "minus": "J1.2"
+        }
+      },
+      "unit": "V",
+      "value": 0.004926108374384237,
+      "rel_tol": 0.01
+    },
+    {
+      "quantity": {
+        "copper_power": {
+          "net": "P3V3"
+        }
+      },
+      "unit": "W",
+      "value": 0.049261083743842374,
+      "rel_tol": 0.01
+    },
+    {
+      "quantity": {
+        "copper_power": {
+          "net": "GND"
+        }
+      },
+      "unit": "W",
+      "value": 0.009852216748768475,
+      "rel_tol": 0.01
+    }
+  ],
+  "derivation": [
+    "Loop: V_load = V - I (r_out + R_supply + R_ground), each strip as in dc-strip (supply 2 mm wide, ground 10 mm wide, both 50 mm)."
+  ],
+  "references": [
+    "Ohm's law for a uniform conductor, R = L / (sigma t W)"
+  ],
+  "limits": "Exact. The voltages at the pins have a tight tolerance because the drop is a small part of them; the drops themselves have 1 %."
+}

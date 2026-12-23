@@ -1,0 +1,324 @@
+//! The commands of the multi-board assembly in one table (QUEUE Q-295 step 2/6, G27 D4): label, shortcut text,
+//! hover, the reason shown while a command is greyed, and when it is enabled. The Assembly menu is drawn from this
+//! table, View › System Nets takes its text from it; the tab toolbar and the right-click menus of the later steps use
+//! the same entries, so the places cannot drift apart.
+//!
+//! The menu acts on [`crate::TracetiumApp::assembly_target`]: the focused assembly tab, else the only open assembly.
+//! Without a target every item is greyed with what to do first ([`crate::assembly_doc::NONE_OPEN`] /
+//! [`crate::assembly_doc::NONE_FOCUSED`]).
+
+use crate::assembly_doc::AssemblyDoc;
+use crate::AssemblyCommandKind;
+
+/// One command of the assembly.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AsmCmd {
+    AddBoard,
+    RemoveBoard,
+    BoardPlacement,
+    ReloadBoards,
+    ImportConnectors,
+    ConnectDirect,
+    Disconnect,
+    RemoveConnector,
+    CheckAssembly,
+    SystemNets,
+}
+
+impl AsmCmd {
+    /// Every command, in menu order.
+    pub const ALL: [AsmCmd; 10] = [
+        AsmCmd::AddBoard,
+        AsmCmd::RemoveBoard,
+        AsmCmd::BoardPlacement,
+        AsmCmd::ReloadBoards,
+        AsmCmd::ImportConnectors,
+        AsmCmd::ConnectDirect,
+        AsmCmd::Disconnect,
+        AsmCmd::RemoveConnector,
+        AsmCmd::CheckAssembly,
+        AsmCmd::SystemNets,
+    ];
+
+    /// The items of the Assembly menu (System Nets is listed under View).
+    pub const MENU: [AsmCmd; 9] = [
+        AsmCmd::AddBoard,
+        AsmCmd::RemoveBoard,
+        AsmCmd::BoardPlacement,
+        AsmCmd::ReloadBoards,
+        AsmCmd::ImportConnectors,
+        AsmCmd::ConnectDirect,
+        AsmCmd::Disconnect,
+        AsmCmd::RemoveConnector,
+        AsmCmd::CheckAssembly,
+    ];
+
+    /// The name of the command (the same on every button and menu item).
+    pub fn label(self) -> &'static str {
+        match self {
+            AsmCmd::AddBoard => "Add Board Project…",
+            AsmCmd::RemoveBoard => "Remove Board",
+            AsmCmd::BoardPlacement => "Board Placement…",
+            AsmCmd::ReloadBoards => "Reload Boards",
+            AsmCmd::ImportConnectors => "Import Connectors…",
+            AsmCmd::ConnectDirect => "Connect Direct",
+            AsmCmd::Disconnect => "Disconnect",
+            AsmCmd::RemoveConnector => "Remove Connector",
+            AsmCmd::CheckAssembly => "Check Assembly",
+            AsmCmd::SystemNets => "System Nets",
+        }
+    }
+
+    /// The key of the command in the focused assembly tab, if it has one.
+    pub fn shortcut(self) -> Option<&'static str> {
+        match self {
+            AsmCmd::RemoveBoard | AsmCmd::Disconnect | AsmCmd::RemoveConnector => Some("Del"),
+            _ => None,
+        }
+    }
+
+    /// The text of the menu item: the label, then the shortcut after two spaces (`Remove Board  Del`).
+    pub fn menu_text(self) -> String {
+        match self.shortcut() {
+            Some(key) => format!("{}  {key}", self.label()),
+            None => self.label().to_string(),
+        }
+    }
+
+    /// What the command does (hover of the enabled item).
+    pub fn hover(self) -> &'static str {
+        match self {
+            AsmCmd::AddBoard => {
+                "Reference a board of a board project (.PrjPcb / .kicad_pro); the project is only read"
+            }
+            AsmCmd::RemoveBoard => {
+                "Remove the selected board entry from the assembly (the board files stay)"
+            }
+            AsmCmd::BoardPlacement => {
+                "Where the selected board is in the space of the assembly: X / Y / Z and rotation, in Properties"
+            }
+            AsmCmd::ReloadBoards => "Read the board projects again and refresh the Status column",
+            AsmCmd::ImportConnectors => {
+                "Take the connectors of the boards into the assembly (the boards are only read)"
+            }
+            AsmCmd::ConnectDirect => "Join the two selected connectors pin to pin",
+            AsmCmd::Disconnect => "Remove the selected connection (the connectors stay)",
+            AsmCmd::RemoveConnector => {
+                "Remove the selected connectors and their connections from the assembly (the boards stay)"
+            }
+            AsmCmd::CheckAssembly => {
+                "Check connectors, pin maps and joined nets against the boards as read last; findings go to Messages"
+            }
+            AsmCmd::SystemNets => {
+                "List the board nets that the direct connections of the assembly join into one system net"
+            }
+        }
+    }
+
+    /// What to do first while the command is greyed although an assembly is the target (empty: never greyed then).
+    pub fn needs(self) -> &'static str {
+        match self {
+            AsmCmd::AddBoard | AsmCmd::ReloadBoards | AsmCmd::SystemNets => "",
+            AsmCmd::RemoveBoard | AsmCmd::BoardPlacement => "Select a board row first",
+            AsmCmd::ImportConnectors | AsmCmd::CheckAssembly => "Add a board first",
+            AsmCmd::ConnectDirect => "Select two connectors first (Ctrl+click adds the second)",
+            AsmCmd::Disconnect => "Select a connection first",
+            AsmCmd::RemoveConnector => "Select a connector first",
+        }
+    }
+
+    /// Whether the command can run on `doc` as it is now.
+    pub fn enabled(self, doc: &AssemblyDoc) -> bool {
+        match self {
+            AsmCmd::AddBoard | AsmCmd::ReloadBoards | AsmCmd::SystemNets => true,
+            AsmCmd::RemoveBoard | AsmCmd::BoardPlacement => doc.selected.is_some(),
+            AsmCmd::ImportConnectors | AsmCmd::CheckAssembly => {
+                doc.assembly().boards().next().is_some()
+            }
+            AsmCmd::ConnectDirect => doc.connect_pair().is_ok(),
+            AsmCmd::Disconnect => doc.sel_connection.is_some(),
+            AsmCmd::RemoveConnector => !doc.sel_connectors.is_empty(),
+        }
+    }
+
+    /// A separator goes above this item in a menu (the groups boards / connectors / check).
+    pub fn starts_group(self) -> bool {
+        matches!(self, AsmCmd::ImportConnectors | AsmCmd::CheckAssembly)
+    }
+}
+
+impl crate::TracetiumApp {
+    /// Runs `cmd` on the assembly `key` (the menu, and later the toolbar and the right-click menus, call this).
+    pub fn assembly_run(&mut self, key: &str, cmd: AsmCmd) {
+        match cmd {
+            AsmCmd::AddBoard => self.open_add_board(key),
+            AsmCmd::RemoveBoard => {
+                self.assembly_remove_selected(key);
+            }
+            AsmCmd::BoardPlacement => self.assembly_show_placement(key),
+            AsmCmd::ReloadBoards => self.assembly_reload(key),
+            AsmCmd::ImportConnectors => self.open_import_connectors(key),
+            AsmCmd::ConnectDirect => {
+                self.assembly_command(key, AssemblyCommandKind::ConnectDirect);
+            }
+            AsmCmd::Disconnect => {
+                self.assembly_command(key, AssemblyCommandKind::Disconnect);
+            }
+            AsmCmd::RemoveConnector => {
+                self.assembly_command(key, AssemblyCommandKind::RemoveConnector);
+            }
+            AsmCmd::CheckAssembly => {
+                self.assembly_check(key);
+            }
+            AsmCmd::SystemNets => {
+                self.assembly_toggle_system_nets(key);
+            }
+        }
+    }
+
+    /// Q-215 ph2 (c) (spec §7b.5): the Assembly menu of the menu bar, drawn from [`AsmCmd::MENU`]. Q-295 (G27 D4):
+    /// always listed; it acts on the focused assembly, else on the only open one (fronted on use); without one every
+    /// item is greyed with the reason.
+    pub(crate) fn assembly_menu(&mut self, ui: &mut egui::Ui) {
+        let target = self.assembly_target();
+        let none = target.as_ref().err().copied();
+        let k = target.clone().unwrap_or_default();
+        let mut used = None;
+        ui.menu_button("Assembly", |ui| {
+            let doc = self.assembly_docs.get(&k);
+            for cmd in AsmCmd::MENU {
+                if cmd.starts_group() {
+                    ui.separator();
+                }
+                let on = none.is_none() && doc.is_some_and(|d| cmd.enabled(d));
+                if ui
+                    .add_enabled(on, egui::Button::new(cmd.menu_text()))
+                    .on_hover_text(cmd.hover())
+                    .on_disabled_hover_text(none.unwrap_or(cmd.needs()))
+                    .clicked()
+                {
+                    used = Some(cmd);
+                }
+            }
+            if used.is_some() {
+                ui.close();
+            }
+        });
+        if let Some(cmd) = used {
+            self.assembly_run(&k, cmd);
+            if self.focused_assembly().as_deref() != Some(k.as_str()) {
+                self.show_assembly(&k);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tr_model::assembly::Assembly;
+    use tr_model::our_id::SeededIds;
+
+    fn doc(boards: usize, connectors: usize) -> AssemblyDoc {
+        let mut ids = SeededIds::new(7);
+        let mut asm = Assembly::new("Sys", &mut ids).unwrap();
+        let mut bs = Vec::new();
+        for i in 0..boards {
+            bs.push(
+                asm.add_board(&mut ids, &format!("b{i}.PrjPcb"), &format!("b{i}.PcbDoc"))
+                    .unwrap(),
+            );
+        }
+        for i in 0..connectors {
+            asm.add_connector(
+                &mut ids,
+                bs[i % bs.len()],
+                &format!("J{i}"),
+                None,
+                &["1", "2"],
+            )
+            .unwrap();
+        }
+        let dir = std::env::temp_dir().join(format!("tr-asm-cmds-{}", std::process::id()));
+        AssemblyDoc::with_ids(dir.join("Sys.TrMbd"), asm, Box::new(SeededIds::new(9)))
+    }
+
+    fn on(d: &AssemblyDoc) -> Vec<AsmCmd> {
+        AsmCmd::ALL.into_iter().filter(|c| c.enabled(d)).collect()
+    }
+
+    #[test]
+    fn an_empty_assembly_offers_add_reload_and_system_nets_only() {
+        let d = doc(0, 0);
+        assert_eq!(
+            on(&d),
+            vec![AsmCmd::AddBoard, AsmCmd::ReloadBoards, AsmCmd::SystemNets]
+        );
+    }
+
+    #[test]
+    fn a_board_enables_import_and_check_a_selected_row_remove_board() {
+        let mut d = doc(1, 0);
+        assert_eq!(
+            on(&d),
+            vec![
+                AsmCmd::AddBoard,
+                AsmCmd::ReloadBoards,
+                AsmCmd::ImportConnectors,
+                AsmCmd::CheckAssembly,
+                AsmCmd::SystemNets
+            ]
+        );
+        let first = d.assembly().boards().next().map(|b| b.id());
+        d.selected = first;
+        assert!(AsmCmd::RemoveBoard.enabled(&d));
+        assert!(AsmCmd::BoardPlacement.enabled(&d));
+    }
+
+    #[test]
+    fn connector_selection_drives_connect_remove_and_disconnect() {
+        let mut d = doc(2, 2);
+        let cs: Vec<_> = d.assembly().connectors().map(|c| c.id()).collect();
+        assert!(!AsmCmd::ConnectDirect.enabled(&d));
+        assert!(!AsmCmd::RemoveConnector.enabled(&d));
+        d.sel_connectors = vec![cs[0]];
+        assert!(!AsmCmd::ConnectDirect.enabled(&d));
+        assert!(AsmCmd::RemoveConnector.enabled(&d));
+        d.sel_connectors = cs.clone();
+        assert!(AsmCmd::ConnectDirect.enabled(&d));
+        assert!(!AsmCmd::Disconnect.enabled(&d));
+        let c = d.connect_selected().unwrap();
+        assert_eq!(d.sel_connection, Some(c));
+        assert!(AsmCmd::Disconnect.enabled(&d));
+    }
+
+    #[test]
+    fn labels_are_unique_and_menu_texts_keep_the_known_labels() {
+        let labels: std::collections::BTreeSet<_> = AsmCmd::ALL.iter().map(|c| c.label()).collect();
+        assert_eq!(labels.len(), AsmCmd::ALL.len());
+        let menu: Vec<String> = AsmCmd::MENU.iter().map(|c| c.menu_text()).collect();
+        assert_eq!(
+            menu,
+            [
+                "Add Board Project…",
+                "Remove Board  Del",
+                "Board Placement…",
+                "Reload Boards",
+                "Import Connectors…",
+                "Connect Direct",
+                "Disconnect  Del",
+                "Remove Connector  Del",
+                "Check Assembly",
+            ]
+        );
+        // every greyed state says what to do, unless the command is always enabled with a target
+        for c in AsmCmd::ALL {
+            let always = matches!(
+                c,
+                AsmCmd::AddBoard | AsmCmd::ReloadBoards | AsmCmd::SystemNets
+            );
+            assert_eq!(c.needs().is_empty(), always, "{c:?}");
+            assert!(!c.hover().is_empty(), "{c:?}");
+        }
+    }
+}

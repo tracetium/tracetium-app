@@ -1,0 +1,6 @@
+# Q-004 (process audit 2026-11-10 §3): one compiler for the hosted Linux CI (rust.yml pins the same version), the
+# self-hosted Windows build (desktop.yml) and the main runner. Bump here and in rust.yml together, on purpose.
+[toolchain]
+channel = "1.97.0"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

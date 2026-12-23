@@ -1,0 +1,111 @@
+{
+  "format": "tracetium-assembly",
+  "version": 1,
+  "id": "asm_e65f073cd213517948802a2f667f2a6e",
+  "name": "Demo \"A\" – systém",
+  "boards": [
+    {
+      "id": "brd_762d5772c5427ff8eb27dbc93914dae5",
+      "designator": "MB1",
+      "project": "main/Main.PrjPcb",
+      "board": "Main.PcbDoc",
+      "transform": {
+        "origin": [0, 0, 0],
+        "rotation": [
+          [1000000000, 0, 0],
+          [0, 1000000000, 0],
+          [0, 0, 1000000000]
+        ]
+      },
+      "side_up": "top"
+    },
+    {
+      "id": "brd_8f8eff4efc8bfb4a355c38108b715be5",
+      "designator": "MB2",
+      "project": "io/IO.kicad_pro",
+      "board": "IO.kicad_pcb",
+      "transform": {
+        "origin": [0, 0, 2000000000],
+        "rotation": [
+          [1000000000, 0, 0],
+          [0, -1000000000, 0],
+          [0, 0, -1000000000]
+        ]
+      },
+      "side_up": "top"
+    },
+    {
+      "id": "brd_bb752773404975becbbdcfdb4f95e06a",
+      "designator": "MB3",
+      "project": "../shared/panel/Panel.PrjPcb",
+      "board": "boards/Panel.PcbDoc",
+      "transform": {
+        "origin": [-1250000000, 4000000000, 0],
+        "rotation": [
+          [866025404, -500000000, 0],
+          [500000000, 866025404, 0],
+          [0, 0, 1000000000]
+        ]
+      },
+      "side_up": "bottom"
+    }
+  ],
+  "connectors": [
+    {
+      "id": "con_1b6178a12e90715db248943e0d9d2495",
+      "board": "brd_bb752773404975becbbdcfdb4f95e06a",
+      "designator": "X2",
+      "source_key": null,
+      "pins": ["A1", "A2", "B1"]
+    },
+    {
+      "id": "con_1faffadc3bcaaf0e5ef8c2ee8f6ea494",
+      "board": "brd_8f8eff4efc8bfb4a355c38108b715be5",
+      "designator": "J1",
+      "source_key": "0a1b2c3d-1111-2222-3333-444455556666",
+      "pins": ["1", "2", "3", "4"]
+    },
+    {
+      "id": "con_26ea5720e2afbbd57afac3a791893f1f",
+      "board": "brd_762d5772c5427ff8eb27dbc93914dae5",
+      "designator": "J7",
+      "source_key": null,
+      "pins": ["1", "2"]
+    },
+    {
+      "id": "con_65567921572fa01b53ee3479065d8244",
+      "board": "brd_762d5772c5427ff8eb27dbc93914dae5",
+      "designator": "J1",
+      "source_key": "ABCDEFGH",
+      "pins": ["1", "2", "3", "10"]
+    }
+  ],
+  "connections": [
+    {
+      "id": "cnx_009a12463547204234654255ae51bd5f",
+      "kind": "direct",
+      "a": "con_65567921572fa01b53ee3479065d8244",
+      "b": "con_1faffadc3bcaaf0e5ef8c2ee8f6ea494",
+      "pin_map": [
+        ["1", "1"],
+        ["2", "3"],
+        ["3", "2"],
+        ["10", "4"]
+      ]
+    },
+    {
+      "id": "cnx_13657428371aba93fe732524830cd87f",
+      "kind": "direct",
+      "a": "con_26ea5720e2afbbd57afac3a791893f1f",
+      "b": "con_1b6178a12e90715db248943e0d9d2495",
+      "pin_map": []
+    },
+    {
+      "id": "cnx_1723b0dd875d38560591ae3875a26298",
+      "kind": "harness",
+      "a": "con_1b6178a12e90715db248943e0d9d2495",
+      "b": null,
+      "pin_map": []
+    }
+  ]
+}

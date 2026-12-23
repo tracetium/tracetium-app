@@ -1,0 +1,306 @@
+{
+  "schema": 1,
+  "id": "dc-regulator-chain",
+  "title": "Supply, switching regulator, load",
+  "checks": "input current of a regulator given by its efficiency, two rails sharing one ground",
+  "model": {
+    "dc": {
+      "layers": [
+        {
+          "index": 0,
+          "thickness_m": 3.5e-05,
+          "z_m": 0.0015
+        },
+        {
+          "index": 1,
+          "thickness_m": 3.5e-05,
+          "z_m": 0.0
+        }
+      ],
+      "material": {
+        "sigma_20_s_per_m": 58000000.0,
+        "alpha_per_k": 0.00393,
+        "temp_c": 20.0
+      },
+      "nets": [
+        {
+          "name": "P5V",
+          "copper": [
+            {
+              "layer": 0,
+              "shape": {
+                "rect": [
+                  -0.0001,
+                  0.0,
+                  0.0501,
+                  0.002
+                ]
+              }
+            }
+          ],
+          "barrels": [],
+          "terminals": [
+            {
+              "pin": "J1.1",
+              "contacts": [
+                {
+                  "layer": 0,
+                  "shape": {
+                    "rect": [
+                      -0.0001,
+                      0.0,
+                      0.0,
+                      0.002
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "pin": "U1.1",
+              "contacts": [
+                {
+                  "layer": 0,
+                  "shape": {
+                    "rect": [
+                      0.05,
+                      0.0,
+                      0.0501,
+                      0.002
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "P1V2",
+          "copper": [
+            {
+              "layer": 0,
+              "shape": {
+                "rect": [
+                  0.051,
+                  0.0,
+                  0.1011,
+                  0.005
+                ]
+              }
+            }
+          ],
+          "barrels": [],
+          "terminals": [
+            {
+              "pin": "U1.3",
+              "contacts": [
+                {
+                  "layer": 0,
+                  "shape": {
+                    "rect": [
+                      0.051,
+                      0.0,
+                      0.0511,
+                      0.005
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "pin": "U2.1",
+              "contacts": [
+                {
+                  "layer": 0,
+                  "shape": {
+                    "rect": [
+                      0.101,
+                      0.0,
+                      0.1011,
+                      0.005
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "GND",
+          "copper": [
+            {
+              "layer": 1,
+              "shape": {
+                "rect": [
+                  -0.0001,
+                  0.0,
+                  0.1011,
+                  0.01
+                ]
+              }
+            }
+          ],
+          "barrels": [],
+          "terminals": [
+            {
+              "pin": "J1.2",
+              "contacts": [
+                {
+                  "layer": 1,
+                  "shape": {
+                    "rect": [
+                      -0.0001,
+                      0.0,
+                      0.0,
+                      0.01
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "pin": "U1.2",
+              "contacts": [
+                {
+                  "layer": 1,
+                  "shape": {
+                    "rect": [
+                      0.05,
+                      0.0,
+                      0.0501,
+                      0.01
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "pin": "U2.2",
+              "contacts": [
+                {
+                  "layer": 1,
+                  "shape": {
+                    "rect": [
+                      0.101,
+                      0.0,
+                      0.1011,
+                      0.01
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "devices": [
+        {
+          "id": "PS1",
+          "type": "voltage_source",
+          "plus": [
+            "J1.1"
+          ],
+          "minus": [
+            "J1.2"
+          ],
+          "v": 5.0,
+          "r_out_ohm": 0.02
+        },
+        {
+          "id": "U1",
+          "type": "regulator",
+          "input": [
+            "U1.1"
+          ],
+          "output": [
+            "U1.3"
+          ],
+          "ground": [
+            "U1.2"
+          ],
+          "v_out": 1.2,
+          "r_out_ohm": 0.001,
+          "efficiency": 0.9
+        },
+        {
+          "id": "U2",
+          "type": "current_sink",
+          "plus": [
+            "U2.1"
+          ],
+          "minus": [
+            "U2.2"
+          ],
+          "i_a": 3.0
+        }
+      ]
+    }
+  },
+  "expected": [
+    {
+      "quantity": {
+        "device_input_current": {
+          "device": "U1"
+        }
+      },
+      "unit": "A",
+      "value": 0.8024792602160821,
+      "rel_tol": 0.002
+    },
+    {
+      "quantity": {
+        "voltage_between": {
+          "plus": "U1.1",
+          "minus": "U1.2"
+        }
+      },
+      "unit": "V",
+      "value": 4.972091115383618,
+      "rel_tol": 0.001
+    },
+    {
+      "quantity": {
+        "voltage_between": {
+          "plus": "U1.3",
+          "minus": "U1.2"
+        }
+      },
+      "unit": "V",
+      "value": 1.197,
+      "rel_tol": 0.001
+    },
+    {
+      "quantity": {
+        "voltage_between": {
+          "plus": "U2.1",
+          "minus": "U2.2"
+        }
+      },
+      "unit": "V",
+      "value": 1.174729064039409,
+      "rel_tol": 0.002
+    },
+    {
+      "quantity": {
+        "voltage_between": {
+          "plus": "U2.2",
+          "minus": "U1.2"
+        }
+      },
+      "unit": "V",
+      "value": 0.007522167487684731,
+      "rel_tol": 0.01
+    }
+  ],
+  "derivation": [
+    "Output pins: V_o = v_out - r_out I. Load: V_o - I (R_out strip + R_ground right).",
+    "Input power = V_o I / efficiency = V_in I_in, with V_in = V_s - I_in R, R = r_source + R_in strip + R_ground left.",
+    "So R I_in^2 - V_s I_in + V_o I / efficiency = 0; the smaller root is the working point.",
+    "In the ground strip the load current flows on the right part only, the input current on the left part only."
+  ],
+  "references": [
+    "Ohm's law for a uniform conductor, R = L / (sigma t W)",
+    "Energy balance of a converter with a given efficiency"
+  ],
+  "limits": "Convention of this set: the efficiency covers the power at the output pins; the loss in r_out is inside v_out - r_out I."
+}

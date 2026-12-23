@@ -1,0 +1,56 @@
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.8.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+rust-version = "1.90"
+repository = "https://github.com/tracetium/tracetium-app"
+authors = ["Tracetium contributors"]
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tr-model = { path = "crates/tr-model" }
+
+# Shared lint policy (docs/CODE_GUIDELINES.md G5, G6): every crate has `[lints] workspace = true`. Code that needs
+# unsafe puts `#[allow(unsafe_code)]` on the smallest item and a `// SAFETY:` comment above each unsafe block.
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "warn"
+
+# 2026-11-26 disk on the build PC: full debug info made one debug/test target ~100 GB (74 GB of PDB files for ~300
+# test binaries) in each of ~9 build folders. Line tables keep file:line in panics and backtraces; dependencies
+# get none. Incremental caches (~17 GB per target) are off as well.
+[profile.dev]
+debug = "line-tables-only"
+incremental = false
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = true
+
+# moved from the former lane workspaces (they had their own profiles): optimised test builds of the
+# geometry-heavy crates keep their time budgets
+[profile.test.package.tr-geom]
+opt-level = 3
+
+[profile.test.package.tr-geom-xcheck-lout]
+opt-level = 3
+
+[profile.test.package.tr-3d]
+opt-level = 2
+
+# spade's exact geometric predicates (robust crate, not generic, so not covered by tr-3d's opt-level): the hole
+# circles of a board are exactly cocircular, every in-circle test falls back to exact arithmetic, and unoptimised
+# that was ~3/4 of timing_perf_board_mesh_and_scene (2000 holes: 150-190 ms -> ~62 ms on the build PC, D-133 RED b676d49)
+[profile.test.package.robust]
+opt-level = 3

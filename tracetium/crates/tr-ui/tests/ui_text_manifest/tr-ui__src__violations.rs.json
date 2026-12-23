@@ -1,0 +1,49 @@
+{
+  "schema": 1,
+  "source": "tracetium/crates/tr-ui/src/violations.rs",
+  "source_sha256": "1224a4e754ac9d9ee7f33c666240b2d574282b65c5e9be846e7b5247cde4c47b",
+  "status": "candidate-superset; semantic sink classification pending spec review",
+  "excluded_test_literals": 0,
+  "counts": {
+    "indirect-format-candidate": 2,
+    "presentation-candidate": 4
+  },
+  "entries": [
+    {
+      "region": "/count_id:12c0e49cda18",
+      "category": "presentation-candidate",
+      "literal_sha256": "cd6a1e0ede868034f96e3313e2b871105eeef6cfdbc15ca351dc995e0432ea2a",
+      "occurrences": 1
+    },
+    {
+      "region": "/hover_lines:16e37b039dc4",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "3a7a9b4ccb8f3e32c2ec72226a480473b30e012d315b1d7633ef2b0d5db0e665",
+      "occurrences": 1
+    },
+    {
+      "region": "/hover_lines:16e37b039dc4",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "56d0a9d5ebe4c40038a4e6b29ced873df6e1f7eb19c0f0c3c04fbfdd6a0fe1f4",
+      "occurrences": 1
+    },
+    {
+      "region": "/hover_lines:16e37b039dc4",
+      "category": "presentation-candidate",
+      "literal_sha256": "b592de84d0a3b7b30c0bc5814b247f65831cb0dc2ef7d93601fc1580e49c3244",
+      "occurrences": 1
+    },
+    {
+      "region": "/lines_id:d1f91856e7f8",
+      "category": "presentation-candidate",
+      "literal_sha256": "c2a6ac6aba1a4e10a45efbe2304b9f0882dcfbdc1c23d12060ee824a912e610e",
+      "occurrences": 1
+    },
+    {
+      "region": "/paint:7f132aace3a8",
+      "category": "presentation-candidate",
+      "literal_sha256": "c28d637ccc0f4d7182ce09265f6acf80a44c7a8591a7eece3f62eb88142528da",
+      "occurrences": 1
+    }
+  ]
+}

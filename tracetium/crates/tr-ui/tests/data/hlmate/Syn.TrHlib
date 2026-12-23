@@ -1,0 +1,88 @@
+{
+  "format": "tracetium-harness-library",
+  "version": 1,
+  "id": "hlb_216000000000000000000000000000a1",
+  "name": "Syn",
+  "families": [
+    {
+      "id": "fam_216000000000000000000000000000f1",
+      "name": "SYN-2.54 crimp",
+      "maker": "Synthetic",
+      "pitch": 254000000,
+      "rows": 1,
+      "keying": [],
+      "source": "measured",
+      "note": ""
+    }
+  ],
+  "housings": [
+    {
+      "id": "hsg_216000000000000000000000000000b1",
+      "mpn": "SYN-H2",
+      "maker": "Synthetic",
+      "family": "fam_216000000000000000000000000000f1",
+      "role": "receptacle",
+      "positions": 2,
+      "rows": 1,
+      "keying": "",
+      "contacts": ["ctc_216000000000000000000000000000c1"],
+      "mates": ["SYN-B2"],
+      "source": "measured"
+    },
+    {
+      "id": "hsg_216000000000000000000000000000b2",
+      "mpn": "SYN-H2S",
+      "maker": "Synthetic",
+      "family": "fam_216000000000000000000000000000f1",
+      "role": "receptacle",
+      "positions": 2,
+      "rows": 1,
+      "keying": "",
+      "contacts": ["ctc_216000000000000000000000000000c1"],
+      "mates": [],
+      "source": "measured"
+    },
+    {
+      "id": "hsg_216000000000000000000000000000b3",
+      "mpn": "SYN-H4",
+      "maker": "Synthetic",
+      "family": "fam_216000000000000000000000000000f1",
+      "role": "receptacle",
+      "positions": 4,
+      "rows": 1,
+      "keying": "",
+      "contacts": ["ctc_216000000000000000000000000000c1"],
+      "mates": [],
+      "source": "measured"
+    }
+  ],
+  "contacts": [
+    {
+      "id": "ctc_216000000000000000000000000000c1",
+      "mpn": "SYN-C1",
+      "maker": "Synthetic",
+      "families": ["fam_216000000000000000000000000000f1"],
+      "gender": "socket",
+      "wire_min": 200000,
+      "wire_max": 500000,
+      "insulation_min": 100000000,
+      "insulation_max": 160000000,
+      "plating": "Sn",
+      "rating_ma": 3000,
+      "source": "measured"
+    }
+  ],
+  "board_mpns": [
+    {
+      "id": "bmp_216000000000000000000000000000d1",
+      "mpn": "SYN-B2",
+      "maker": "Synthetic",
+      "family": "fam_216000000000000000000000000000f1",
+      "role": "header",
+      "positions": 2,
+      "rows": 1,
+      "keying": "",
+      "source": "measured"
+    }
+  ]
+}

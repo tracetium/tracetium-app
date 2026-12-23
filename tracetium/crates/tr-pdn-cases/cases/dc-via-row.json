@@ -1,0 +1,275 @@
+{
+  "schema": 1,
+  "id": "dc-via-row",
+  "title": "Two layers joined by a row of 4 vias",
+  "checks": "layer change through several vias, equal share of the current",
+  "model": {
+    "dc": {
+      "layers": [
+        {
+          "index": 0,
+          "thickness_m": 3.5e-05,
+          "z_m": 0.0015
+        },
+        {
+          "index": 1,
+          "thickness_m": 3.5e-05,
+          "z_m": 0.0
+        }
+      ],
+      "material": {
+        "sigma_20_s_per_m": 58000000.0,
+        "alpha_per_k": 0.00393,
+        "temp_c": 20.0
+      },
+      "nets": [
+        {
+          "name": "P",
+          "copper": [
+            {
+              "layer": 0,
+              "shape": {
+                "rect": [
+                  -0.0001,
+                  0.0,
+                  0.04,
+                  0.008
+                ]
+              }
+            },
+            {
+              "layer": 1,
+              "shape": {
+                "rect": [
+                  0.02,
+                  0.0,
+                  0.0601,
+                  0.008
+                ]
+              }
+            }
+          ],
+          "barrels": [
+            {
+              "id": "V1",
+              "at": [
+                0.03,
+                0.001
+              ],
+              "drill_m": 0.0004,
+              "plating_m": 2.5e-05,
+              "from": 0,
+              "to": 1
+            },
+            {
+              "id": "V2",
+              "at": [
+                0.03,
+                0.003
+              ],
+              "drill_m": 0.0004,
+              "plating_m": 2.5e-05,
+              "from": 0,
+              "to": 1
+            },
+            {
+              "id": "V3",
+              "at": [
+                0.03,
+                0.005
+              ],
+              "drill_m": 0.0004,
+              "plating_m": 2.5e-05,
+              "from": 0,
+              "to": 1
+            },
+            {
+              "id": "V4",
+              "at": [
+                0.03,
+                0.007
+              ],
+              "drill_m": 0.0004,
+              "plating_m": 2.5e-05,
+              "from": 0,
+              "to": 1
+            }
+          ],
+          "terminals": [
+            {
+              "pin": "J1.1",
+              "contacts": [
+                {
+                  "layer": 0,
+                  "shape": {
+                    "rect": [
+                      -0.0001,
+                      0.0,
+                      0.0,
+                      0.008
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "pin": "U1.1",
+              "contacts": [
+                {
+                  "layer": 1,
+                  "shape": {
+                    "rect": [
+                      0.06,
+                      0.0,
+                      0.0601,
+                      0.008
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "RETURN",
+          "copper": [
+            {
+              "layer": 0,
+              "shape": {
+                "rect": [
+                  0.0,
+                  -0.03,
+                  0.0051,
+                  -0.025
+                ]
+              }
+            }
+          ],
+          "barrels": [],
+          "terminals": [
+            {
+              "pin": "PS1.2",
+              "contacts": [
+                {
+                  "layer": 0,
+                  "shape": {
+                    "rect": [
+                      0.0,
+                      -0.03,
+                      0.0001,
+                      -0.025
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "pin": "RT1.1",
+              "contacts": [
+                {
+                  "layer": 0,
+                  "shape": {
+                    "rect": [
+                      0.005,
+                      -0.03,
+                      0.0051,
+                      -0.025
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "devices": [
+        {
+          "id": "PS1",
+          "type": "voltage_source",
+          "plus": [
+            "J1.1"
+          ],
+          "minus": [
+            "PS1.2"
+          ],
+          "v": 1.0,
+          "r_out_ohm": 0.0
+        },
+        {
+          "id": "I1",
+          "type": "current_sink",
+          "plus": [
+            "U1.1"
+          ],
+          "minus": [
+            "RT1.1"
+          ],
+          "i_a": 8.0
+        }
+      ]
+    }
+  },
+  "expected": [
+    {
+      "quantity": {
+        "voltage_between": {
+          "plus": "J1.1",
+          "minus": "U1.1"
+        }
+      },
+      "unit": "V",
+      "value": 0.031427626202112514,
+      "rel_tol": 0.01
+    },
+    {
+      "quantity": {
+        "barrel_current": {
+          "barrel": "V1"
+        }
+      },
+      "unit": "A",
+      "value": 2.0,
+      "rel_tol": 0.01
+    },
+    {
+      "quantity": {
+        "barrel_current": {
+          "barrel": "V2"
+        }
+      },
+      "unit": "A",
+      "value": 2.0,
+      "rel_tol": 0.01
+    },
+    {
+      "quantity": {
+        "barrel_current": {
+          "barrel": "V3"
+        }
+      },
+      "unit": "A",
+      "value": 2.0,
+      "rel_tol": 0.01
+    },
+    {
+      "quantity": {
+        "barrel_current": {
+          "barrel": "V4"
+        }
+      },
+      "unit": "A",
+      "value": 2.0,
+      "rel_tol": 0.01
+    }
+  ],
+  "derivation": [
+    "Four vias, pitch p = 2 mm, across an 8 mm wide strip; the walls between the 2 mm cells carry no cross current (mirror symmetry), so each via carries I / 4.",
+    "Field of a periodic row of line contacts of radius a in a strip fed from one side: phi ~ ln|2 sinh(pi z/p)| - pi x/p; the circle in the uniform part of the field adds a dipole term.",
+    "Per cell and layer: R = (X/p - ln(2 pi a/p) / (2 pi) - (pi a/p)^2 / (2 pi)) / (sigma t), X = 30 mm from the contact to the via centre, a = drill/2 = 0.2 mm.",
+    "Barrel as in dc-barrel-coaxial. Total = (2 R + R_barrel) / 4. The copper behind the vias carries no net current."
+  ],
+  "references": [
+    "Steady conduction in two dimensions (Laplace equation), any electromagnetics textbook"
+  ],
+  "limits": "a/p = 0.1: neglected terms are of the order (pi a/p)^4; copper continues at least one pitch behind the row."
+}

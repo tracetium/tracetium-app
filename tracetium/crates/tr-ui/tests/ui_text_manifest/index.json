@@ -1,0 +1,634 @@
+{
+  "schema": 1,
+  "base_sha": "b6ad75b9df9423b495fa99fd3db74b578c9e4a5d",
+  "temporary_generator_sha256": "5517ed491181a729436dac7b82bb06a7f2fe504521c76780c88df6f1f1e895fd",
+  "historical_direct_tr_ui_lower_bound": 991,
+  "category_totals": {
+    "frozen-placeholder-review": 37,
+    "indirect-format-candidate": 1699,
+    "legal-source-exempt": 1,
+    "presentation-candidate": 2754,
+    "script-or-test-support": 17309,
+    "unclassified-literal": 3635
+  },
+  "sources": [
+    {
+      "shard": "tr-render__src__board.rs.json",
+      "source": "tracetium/crates/tr-render/src/board.rs",
+      "literals": 3,
+      "excluded_test_literals": 0
+    },
+    {
+      "shard": "tr-render__src__board_inventory.rs.json",
+      "source": "tracetium/crates/tr-render/src/board_inventory.rs",
+      "literals": 16,
+      "excluded_test_literals": 0
+    },
+    {
+      "shard": "tr-render__src__board_pick.rs.json",
+      "source": "tracetium/crates/tr-render/src/board_pick.rs",
+      "literals": 0,
+      "excluded_test_literals": 12
+    },
+    {
+      "shard": "tr-render__src__directive.rs.json",
+      "source": "tracetium/crates/tr-render/src/directive.rs",
+      "literals": 3,
+      "excluded_test_literals": 3
+    },
+    {
+      "shard": "tr-render__src__lib.rs.json",
+      "source": "tracetium/crates/tr-render/src/lib.rs",
+      "literals": 0,
+      "excluded_test_literals": 0
+    },
+    {
+      "shard": "tr-render__src__linestyle.rs.json",
+      "source": "tracetium/crates/tr-render/src/linestyle.rs",
+      "literals": 0,
+      "excluded_test_literals": 12
+    },
+    {
+      "shard": "tr-render__src__noerc.rs.json",
+      "source": "tracetium/crates/tr-render/src/noerc.rs",
+      "literals": 5,
+      "excluded_test_literals": 15
+    },
+    {
+      "shard": "tr-render__src__palette.rs.json",
+      "source": "tracetium/crates/tr-render/src/palette.rs",
+      "literals": 0,
+      "excluded_test_literals": 26
+    },
+    {
+      "shard": "tr-render__src__pick.rs.json",
+      "source": "tracetium/crates/tr-render/src/pick.rs",
+      "literals": 2,
+      "excluded_test_literals": 0
+    },
+    {
+      "shard": "tr-render__src__pinsym.rs.json",
+      "source": "tracetium/crates/tr-render/src/pinsym.rs",
+      "literals": 0,
+      "excluded_test_literals": 1
+    },
+    {
+      "shard": "tr-render__src__port.rs.json",
+      "source": "tracetium/crates/tr-render/src/port.rs",
+      "literals": 1,
+      "excluded_test_literals": 3
+    },
+    {
+      "shard": "tr-render__src__power.rs.json",
+      "source": "tracetium/crates/tr-render/src/power.rs",
+      "literals": 11,
+      "excluded_test_literals": 7
+    },
+    {
+      "shard": "tr-render__src__selfilter.rs.json",
+      "source": "tracetium/crates/tr-render/src/selfilter.rs",
+      "literals": 23,
+      "excluded_test_literals": 0
+    },
+    {
+      "shard": "tr-render__src__sheet.rs.json",
+      "source": "tracetium/crates/tr-render/src/sheet.rs",
+      "literals": 36,
+      "excluded_test_literals": 54
+    },
+    {
+      "shard": "tr-render__src__sheet_entry.rs.json",
+      "source": "tracetium/crates/tr-render/src/sheet_entry.rs",
+      "literals": 6,
+      "excluded_test_literals": 19
+    },
+    {
+      "shard": "tr-render__src__sheet_fonts.rs.json",
+      "source": "tracetium/crates/tr-render/src/sheet_fonts.rs",
+      "literals": 39,
+      "excluded_test_literals": 0
+    },
+    {
+      "shard": "tr-render__src__sheet_pdf.rs.json",
+      "source": "tracetium/crates/tr-render/src/sheet_pdf.rs",
+      "literals": 40,
+      "excluded_test_literals": 0
+    },
+    {
+      "shard": "tr-render__src__special.rs.json",
+      "source": "tracetium/crates/tr-render/src/special.rs",
+      "literals": 15,
+      "excluded_test_literals": 75
+    },
+    {
+      "shard": "tr-render__src__textlayout.rs.json",
+      "source": "tracetium/crates/tr-render/src/textlayout.rs",
+      "literals": 5,
+      "excluded_test_literals": 0
+    },
+    {
+      "shard": "tr-render__src__view.rs.json",
+      "source": "tracetium/crates/tr-render/src/view.rs",
+      "literals": 0,
+      "excluded_test_literals": 0
+    },
+    {
+      "shard": "tr-render__src__viewcfg.rs.json",
+      "source": "tracetium/crates/tr-render/src/viewcfg.rs",
+      "literals": 28,
+      "excluded_test_literals": 0
+    },
+    {
+      "shard": "tr-ui__src__activebar.rs.json",
+      "source": "tracetium/crates/tr-ui/src/activebar.rs",
+      "literals": 97,
+      "excluded_test_literals": 2
+    },
+    {
+      "shard": "tr-ui__src__adddoc.rs.json",
+      "source": "tracetium/crates/tr-ui/src/adddoc.rs",
+      "literals": 29,
+      "excluded_test_literals": 14
+    },
+    {
+      "shard": "tr-ui__src__annotate.rs.json",
+      "source": "tracetium/crates/tr-ui/src/annotate.rs",
+      "literals": 210,
+      "excluded_test_literals": 0
+    },
+    {
+      "shard": "tr-ui__src__autosave.rs.json",
+      "source": "tracetium/crates/tr-ui/src/autosave.rs",
+      "literals": 78,
+      "excluded_test_literals": 5
+    },
+    {
+      "shard": "tr-ui__src__boardops.rs.json",
+      "source": "tracetium/crates/tr-ui/src/boardops.rs",
+      "literals": 49,
+      "excluded_test_literals": 0
+    },
+    {
+      "shard": "tr-ui__src__closecmd.rs.json",
+      "source": "tracetium/crates/tr-ui/src/closecmd.rs",
+      "literals": 11,
+      "excluded_test_literals": 15
+    },
+    {
+      "shard": "tr-ui__src__complinks.rs.json",
+      "source": "tracetium/crates/tr-ui/src/complinks.rs",
+      "literals": 72,
+      "excluded_test_literals": 0
+    },
+    {
+      "shard": "tr-ui__src__connections.rs.json",
+      "source": "tracetium/crates/tr-ui/src/connections.rs",
+      "literals": 81,
+      "excluded_test_literals": 0
+    },
+    {
+      "shard": "tr-ui__src__convert.rs.json",
+      "source": "tracetium/crates/tr-ui/src/convert.rs",
+      "literals": 45,
+      "excluded_test_literals": 0
+    },
+    {
+      "shard": "tr-ui__src__copytext.rs.json",
+      "source": "tracetium/crates/tr-ui/src/copytext.rs",
+      "literals": 18,
+      "excluded_test_literals": 4
+    },
+    {
+      "shard": "tr-ui__src__dfm.rs.json",
+      "source": "tracetium/crates/tr-ui/src/dfm.rs",
+      "literals": 114,
+      "excluded_test_literals": 0
+    },
+    {
+      "shard": "tr-ui__src__differences.rs.json",
+      "source": "tracetium/crates/tr-ui/src/differences.rs",
+      "literals": 134,
+      "excluded_test_literals": 0
+    },
+    {
+      "shard": "tr-ui__src__dim_edit.rs.json",
+      "source": "tracetium/crates/tr-ui/src/dim_edit.rs",
+      "literals": 19,
+      "excluded_test_literals": 0
+    },
+    {
+      "shard": "tr-ui__src__drc_dialog.rs.json",
+      "source": "tracetium/crates/tr-ui/src/drc_dialog.rs",
+      "literals": 84,
+      "excluded_test_literals": 24
+    },
+    {
+      "shard": "tr-ui__src__eco.rs.json",
+      "source": "tracetium/crates/tr-ui/src/eco.rs",
+      "literals": 160,
+      "excluded_test_literals": 0
+    },
+    {
+      "shard": "tr-ui__src__editnet.rs.json",
+      "source": "tracetium/crates/tr-ui/src/editnet.rs",
+      "literals": 26,
+      "excluded_test_literals": 0
+    },
+    {
+      "shard": "tr-ui__src__find_similar.rs.json",
+      "source": "tracetium/crates/tr-ui/src/find_similar.rs",
+      "literals": 397,
+      "excluded_test_literals": 182
+    },
+    {
+      "shard": "tr-ui__src__fpwizard.rs.json",
+      "source": "tracetium/crates/tr-ui/src/fpwizard.rs",
+      "literals": 151,
+      "excluded_test_literals": 0
+    },
+    {
+      "shard": "tr-ui__src__golden3d.rs.json",
+      "source": "tracetium/crates/tr-ui/src/golden3d.rs",
+      "literals": 45,
+      "excluded_test_literals": 13
+    },
+    {
+      "shard": "tr-ui__src__gpu3d.rs.json",
+      "source": "tracetium/crates/tr-ui/src/gpu3d.rs",
+      "literals": 17,
+      "excluded_test_literals": 2
+    },
+    {
+      "shard": "tr-ui__src__grids.rs.json",
+      "source": "tracetium/crates/tr-ui/src/grids.rs",
+      "literals": 233,
+      "excluded_test_literals": 13
+    },
+    {
+      "shard": "tr-ui__src__harness_doc.rs.json",
+      "source": "tracetium/crates/tr-ui/src/harness_doc.rs",
+      "literals": 173,
+      "excluded_test_literals": 88
+    },
+    {
+      "shard": "tr-ui__src__harness_use.rs.json",
+      "source": "tracetium/crates/tr-ui/src/harness_use.rs",
+      "literals": 19,
+      "excluded_test_literals": 10
+    },
+    {
+      "shard": "tr-ui__src__icons.rs.json",
+      "source": "tracetium/crates/tr-ui/src/icons.rs",
+      "literals": 142,
+      "excluded_test_literals": 9
+    },
+    {
+      "shard": "tr-ui__src__inventory.rs.json",
+      "source": "tracetium/crates/tr-ui/src/inventory.rs",
+      "literals": 37,
+      "excluded_test_literals": 0
+    },
+    {
+      "shard": "tr-ui__src__kicad.rs.json",
+      "source": "tracetium/crates/tr-ui/src/kicad.rs",
+      "literals": 134,
+      "excluded_test_literals": 699
+    },
+    {
+      "shard": "tr-ui__src__layout.rs.json",
+      "source": "tracetium/crates/tr-ui/src/layout.rs",
+      "literals": 6,
+      "excluded_test_literals": 10
+    },
+    {
+      "shard": "tr-ui__src__lib.rs.json",
+      "source": "tracetium/crates/tr-ui/src/lib.rs",
+      "literals": 2535,
+      "excluded_test_literals": 22
+    },
+    {
+      "shard": "tr-ui__src__links.rs.json",
+      "source": "tracetium/crates/tr-ui/src/links.rs",
+      "literals": 13,
+      "excluded_test_literals": 28
+    },
+    {
+      "shard": "tr-ui__src__measure.rs.json",
+      "source": "tracetium/crates/tr-ui/src/measure.rs",
+      "literals": 20,
+      "excluded_test_literals": 5
+    },
+    {
+      "shard": "tr-ui__src__messages.rs.json",
+      "source": "tracetium/crates/tr-ui/src/messages.rs",
+      "literals": 89,
+      "excluded_test_literals": 42
+    },
+    {
+      "shard": "tr-ui__src__migrate.rs.json",
+      "source": "tracetium/crates/tr-ui/src/migrate.rs",
+      "literals": 13,
+      "excluded_test_literals": 43
+    },
+    {
+      "shard": "tr-ui__src__moveshape.rs.json",
+      "source": "tracetium/crates/tr-ui/src/moveshape.rs",
+      "literals": 9,
+      "excluded_test_literals": 1
+    },
+    {
+      "shard": "tr-ui__src__newproject.rs.json",
+      "source": "tracetium/crates/tr-ui/src/newproject.rs",
+      "literals": 43,
+      "excluded_test_literals": 56
+    },
+    {
+      "shard": "tr-ui__src__notice.rs.json",
+      "source": "tracetium/crates/tr-ui/src/notice.rs",
+      "literals": 1,
+      "excluded_test_literals": 0
+    },
+    {
+      "shard": "tr-ui__src__online_drc.rs.json",
+      "source": "tracetium/crates/tr-ui/src/online_drc.rs",
+      "literals": 17,
+      "excluded_test_literals": 0
+    },
+    {
+      "shard": "tr-ui__src__open_input.rs.json",
+      "source": "tracetium/crates/tr-ui/src/open_input.rs",
+      "literals": 36,
+      "excluded_test_literals": 52
+    },
+    {
+      "shard": "tr-ui__src__order.rs.json",
+      "source": "tracetium/crates/tr-ui/src/order.rs",
+      "literals": 84,
+      "excluded_test_literals": 0
+    },
+    {
+      "shard": "tr-ui__src__outline_edit.rs.json",
+      "source": "tracetium/crates/tr-ui/src/outline_edit.rs",
+      "literals": 16,
+      "excluded_test_literals": 19
+    },
+    {
+      "shard": "tr-ui__src__palette.rs.json",
+      "source": "tracetium/crates/tr-ui/src/palette.rs",
+      "literals": 35,
+      "excluded_test_literals": 19
+    },
+    {
+      "shard": "tr-ui__src__place.rs.json",
+      "source": "tracetium/crates/tr-ui/src/place.rs",
+      "literals": 97,
+      "excluded_test_literals": 0
+    },
+    {
+      "shard": "tr-ui__src__placedefs.rs.json",
+      "source": "tracetium/crates/tr-ui/src/placedefs.rs",
+      "literals": 4,
+      "excluded_test_literals": 28
+    },
+    {
+      "shard": "tr-ui__src__polyops.rs.json",
+      "source": "tracetium/crates/tr-ui/src/polyops.rs",
+      "literals": 47,
+      "excluded_test_literals": 0
+    },
+    {
+      "shard": "tr-ui__src__pour_edit.rs.json",
+      "source": "tracetium/crates/tr-ui/src/pour_edit.rs",
+      "literals": 210,
+      "excluded_test_literals": 22
+    },
+    {
+      "shard": "tr-ui__src__pour_manager.rs.json",
+      "source": "tracetium/crates/tr-ui/src/pour_manager.rs",
+      "literals": 130,
+      "excluded_test_literals": 19
+    },
+    {
+      "shard": "tr-ui__src__project.rs.json",
+      "source": "tracetium/crates/tr-ui/src/project.rs",
+      "literals": 75,
+      "excluded_test_literals": 0
+    },
+    {
+      "shard": "tr-ui__src__projopts.rs.json",
+      "source": "tracetium/crates/tr-ui/src/projopts.rs",
+      "literals": 379,
+      "excluded_test_literals": 167
+    },
+    {
+      "shard": "tr-ui__src__recent.rs.json",
+      "source": "tracetium/crates/tr-ui/src/recent.rs",
+      "literals": 14,
+      "excluded_test_literals": 5
+    },
+    {
+      "shard": "tr-ui__src__release.rs.json",
+      "source": "tracetium/crates/tr-ui/src/release.rs",
+      "literals": 24,
+      "excluded_test_literals": 0
+    },
+    {
+      "shard": "tr-ui__src__route__autotune.rs.json",
+      "source": "tracetium/crates/tr-ui/src/route/autotune.rs",
+      "literals": 87,
+      "excluded_test_literals": 0
+    },
+    {
+      "shard": "tr-ui__src__route__blocking.rs.json",
+      "source": "tracetium/crates/tr-ui/src/route/blocking.rs",
+      "literals": 16,
+      "excluded_test_literals": 0
+    },
+    {
+      "shard": "tr-ui__src__route__budget.rs.json",
+      "source": "tracetium/crates/tr-ui/src/route/budget.rs",
+      "literals": 32,
+      "excluded_test_literals": 0
+    },
+    {
+      "shard": "tr-ui__src__route__drag.rs.json",
+      "source": "tracetium/crates/tr-ui/src/route/drag.rs",
+      "literals": 38,
+      "excluded_test_literals": 1
+    },
+    {
+      "shard": "tr-ui__src__route__gloss.rs.json",
+      "source": "tracetium/crates/tr-ui/src/route/gloss.rs",
+      "literals": 43,
+      "excluded_test_literals": 0
+    },
+    {
+      "shard": "tr-ui__src__route__hud.rs.json",
+      "source": "tracetium/crates/tr-ui/src/route/hud.rs",
+      "literals": 62,
+      "excluded_test_literals": 0
+    },
+    {
+      "shard": "tr-ui__src__route__keys.rs.json",
+      "source": "tracetium/crates/tr-ui/src/route/keys.rs",
+      "literals": 77,
+      "excluded_test_literals": 11
+    },
+    {
+      "shard": "tr-ui__src__route__matched.rs.json",
+      "source": "tracetium/crates/tr-ui/src/route/matched.rs",
+      "literals": 29,
+      "excluded_test_literals": 0
+    },
+    {
+      "shard": "tr-ui__src__route__mod.rs.json",
+      "source": "tracetium/crates/tr-ui/src/route/mod.rs",
+      "literals": 16,
+      "excluded_test_literals": 4
+    },
+    {
+      "shard": "tr-ui__src__route__pair.rs.json",
+      "source": "tracetium/crates/tr-ui/src/route/pair.rs",
+      "literals": 29,
+      "excluded_test_literals": 7
+    },
+    {
+      "shard": "tr-ui__src__route__single.rs.json",
+      "source": "tracetium/crates/tr-ui/src/route/single.rs",
+      "literals": 53,
+      "excluded_test_literals": 0
+    },
+    {
+      "shard": "tr-ui__src__route__smdstub.rs.json",
+      "source": "tracetium/crates/tr-ui/src/route/smdstub.rs",
+      "literals": 6,
+      "excluded_test_literals": 0
+    },
+    {
+      "shard": "tr-ui__src__route__tune.rs.json",
+      "source": "tracetium/crates/tr-ui/src/route/tune.rs",
+      "literals": 85,
+      "excluded_test_literals": 1
+    },
+    {
+      "shard": "tr-ui__src__rules_editor.rs.json",
+      "source": "tracetium/crates/tr-ui/src/rules_editor.rs",
+      "literals": 348,
+      "excluded_test_literals": 0
+    },
+    {
+      "shard": "tr-ui__src__saveas.rs.json",
+      "source": "tracetium/crates/tr-ui/src/saveas.rs",
+      "literals": 30,
+      "excluded_test_literals": 13
+    },
+    {
+      "shard": "tr-ui__src__sheetnum.rs.json",
+      "source": "tracetium/crates/tr-ui/src/sheetnum.rs",
+      "literals": 40,
+      "excluded_test_literals": 56
+    },
+    {
+      "shard": "tr-ui__src__syncopts.rs.json",
+      "source": "tracetium/crates/tr-ui/src/syncopts.rs",
+      "literals": 84,
+      "excluded_test_literals": 22
+    },
+    {
+      "shard": "tr-ui__src__textbench.rs.json",
+      "source": "tracetium/crates/tr-ui/src/textbench.rs",
+      "literals": 6,
+      "excluded_test_literals": 0
+    },
+    {
+      "shard": "tr-ui__src__theme.rs.json",
+      "source": "tracetium/crates/tr-ui/src/theme.rs",
+      "literals": 14,
+      "excluded_test_literals": 166
+    },
+    {
+      "shard": "tr-ui__src__toast.rs.json",
+      "source": "tracetium/crates/tr-ui/src/toast.rs",
+      "literals": 30,
+      "excluded_test_literals": 21
+    },
+    {
+      "shard": "tr-ui__src__view3d.rs.json",
+      "source": "tracetium/crates/tr-ui/src/view3d.rs",
+      "literals": 1,
+      "excluded_test_literals": 27
+    },
+    {
+      "shard": "tr-ui__src__viewcfg.rs.json",
+      "source": "tracetium/crates/tr-ui/src/viewcfg.rs",
+      "literals": 52,
+      "excluded_test_literals": 15
+    },
+    {
+      "shard": "tr-ui__src__violations.rs.json",
+      "source": "tracetium/crates/tr-ui/src/violations.rs",
+      "literals": 6,
+      "excluded_test_literals": 0
+    },
+    {
+      "shard": "tr-ui__src__windows.rs.json",
+      "source": "tracetium/crates/tr-ui/src/windows.rs",
+      "literals": 2,
+      "excluded_test_literals": 22
+    },
+    {
+      "shard": "tr-ui__src__wslink.rs.json",
+      "source": "tracetium/crates/tr-ui/src/wslink.rs",
+      "literals": 10,
+      "excluded_test_literals": 6
+    },
+    {
+      "shard": "tr-ui__src__zoom.rs.json",
+      "source": "tracetium/crates/tr-ui/src/zoom.rs",
+      "literals": 25,
+      "excluded_test_literals": 0
+    },
+    {
+      "shard": "tracetium__src__dpi_fix.rs.json",
+      "source": "tracetium/crates/tracetium/src/dpi_fix.rs",
+      "literals": 18,
+      "excluded_test_literals": 7
+    },
+    {
+      "shard": "tracetium__src__folder.rs.json",
+      "source": "tracetium/crates/tracetium/src/folder.rs",
+      "literals": 32,
+      "excluded_test_literals": 13
+    },
+    {
+      "shard": "tracetium__src__main.rs.json",
+      "source": "tracetium/crates/tracetium/src/main.rs",
+      "literals": 110,
+      "excluded_test_literals": 19
+    },
+    {
+      "shard": "tracetium__src__nofocus.rs.json",
+      "source": "tracetium/crates/tracetium/src/nofocus.rs",
+      "literals": 17,
+      "excluded_test_literals": 9
+    },
+    {
+      "shard": "tracetium__src__portal.rs.json",
+      "source": "tracetium/crates/tracetium/src/portal.rs",
+      "literals": 40,
+      "excluded_test_literals": 70
+    },
+    {
+      "shard": "tracetium__src__smoke.rs.json",
+      "source": "tracetium/crates/tracetium/src/smoke.rs",
+      "literals": 116,
+      "excluded_test_literals": 0
+    },
+    {
+      "shard": "tracetium__src__ui_driver.rs.json",
+      "source": "tracetium/crates/tracetium/src/ui_driver.rs",
+      "literals": 17176,
+      "excluded_test_literals": 31
+    }
+  ]
+}

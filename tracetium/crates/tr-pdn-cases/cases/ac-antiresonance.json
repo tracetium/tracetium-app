@@ -1,0 +1,86 @@
+{
+  "schema": 1,
+  "id": "ac-antiresonance",
+  "title": "Two capacitors with an antiresonance",
+  "checks": "parallel connection of different capacitors and the peak between their resonances",
+  "model": {
+    "ac": {
+      "parallel": [
+        {
+          "id": "C1",
+          "r_ohm": 0.005,
+          "l_h": 1.5e-09,
+          "c_f": 1e-05,
+          "count": 1
+        },
+        {
+          "id": "C2",
+          "r_ohm": 0.02,
+          "l_h": 5e-10,
+          "c_f": 1e-07,
+          "count": 1
+        }
+      ]
+    }
+  },
+  "expected": [
+    {
+      "quantity": {
+        "impedance": {
+          "f_hz": 1000000.0
+        }
+      },
+      "unit": "ohm",
+      "re": 0.004959481571909552,
+      "im": -0.006479341104919289,
+      "rel_tol": 0.01
+    },
+    {
+      "quantity": {
+        "impedance": {
+          "f_hz": 5000000.0
+        }
+      },
+      "unit": "ohm",
+      "re": 0.007388585617244144,
+      "im": 0.051077844948116846,
+      "rel_tol": 0.01
+    },
+    {
+      "quantity": {
+        "impedance": {
+          "f_hz": 11000000.0
+        }
+      },
+      "unit": "ohm",
+      "re": 0.3958688765698358,
+      "im": 0.1848984222455677,
+      "rel_tol": 0.01
+    },
+    {
+      "quantity": {
+        "impedance": {
+          "f_hz": 100000000.0
+        }
+      },
+      "unit": "ohm",
+      "re": 0.011825342615937654,
+      "im": 0.22670064469601217,
+      "rel_tol": 0.01
+    },
+    {
+      "quantity": "antiresonance_hz",
+      "unit": "Hz",
+      "value": 11258846.820690602,
+      "rel_tol": 0.01
+    }
+  ],
+  "derivation": [
+    "1/Z = 1/Z1 + 1/Z2 with Z of ac-capacitor.",
+    "The antiresonance is the frequency of the largest |Z| between the two series resonances, found numerically; without losses it is 1 / (2 pi sqrt((L1 + L2) C1 C2 / (C1 + C2)))."
+  ],
+  "references": [
+    "Series R-L-C circuit, any circuit theory textbook"
+  ],
+  "limits": "The lossless formula differs from the peak of |Z| by a few parts in a thousand."
+}

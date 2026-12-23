@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "source": "tracetium/crates/tr-ui/src/notice.rs",
+  "source_sha256": "9657862b55b32ed4c1969a08fc3d74dd01271dcea7610259fcdf38b628086809",
+  "status": "candidate-superset; semantic sink classification pending spec review",
+  "excluded_test_literals": 0,
+  "counts": {
+    "legal-source-exempt": 1
+  },
+  "entries": [
+    {
+      "region": "module",
+      "category": "legal-source-exempt",
+      "literal_sha256": "980d1735c4b7b5feb0a8edb6a1f034e3b5d7e00777700d9d914961d74c4b6919",
+      "occurrences": 1
+    }
+  ]
+}

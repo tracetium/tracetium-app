@@ -1,0 +1,387 @@
+{
+  "schema": 1,
+  "id": "dc-isolated-regulator",
+  "title": "Regulator with separate grounds",
+  "checks": "every isolated circuit has its own zero of the voltages",
+  "model": {
+    "dc": {
+      "layers": [
+        {
+          "index": 0,
+          "thickness_m": 3.5e-05,
+          "z_m": 0.0015
+        },
+        {
+          "index": 1,
+          "thickness_m": 3.5e-05,
+          "z_m": 0.0
+        }
+      ],
+      "material": {
+        "sigma_20_s_per_m": 58000000.0,
+        "alpha_per_k": 0.00393,
+        "temp_c": 20.0
+      },
+      "nets": [
+        {
+          "name": "P12V",
+          "copper": [
+            {
+              "layer": 0,
+              "shape": {
+                "rect": [
+                  -0.0001,
+                  0.0,
+                  0.0501,
+                  0.002
+                ]
+              }
+            }
+          ],
+          "barrels": [],
+          "terminals": [
+            {
+              "pin": "J1.1",
+              "contacts": [
+                {
+                  "layer": 0,
+                  "shape": {
+                    "rect": [
+                      -0.0001,
+                      0.0,
+                      0.0,
+                      0.002
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "pin": "U1.1",
+              "contacts": [
+                {
+                  "layer": 0,
+                  "shape": {
+                    "rect": [
+                      0.05,
+                      0.0,
+                      0.0501,
+                      0.002
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "GND",
+          "copper": [
+            {
+              "layer": 1,
+              "shape": {
+                "rect": [
+                  -0.0001,
+                  0.0,
+                  0.0501,
+                  0.01
+                ]
+              }
+            }
+          ],
+          "barrels": [],
+          "terminals": [
+            {
+              "pin": "J1.2",
+              "contacts": [
+                {
+                  "layer": 1,
+                  "shape": {
+                    "rect": [
+                      -0.0001,
+                      0.0,
+                      0.0,
+                      0.01
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "pin": "U1.2",
+              "contacts": [
+                {
+                  "layer": 1,
+                  "shape": {
+                    "rect": [
+                      0.05,
+                      0.0,
+                      0.0501,
+                      0.01
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "P5V",
+          "copper": [
+            {
+              "layer": 0,
+              "shape": {
+                "rect": [
+                  0.0519,
+                  0.0,
+                  0.1021,
+                  0.002
+                ]
+              }
+            }
+          ],
+          "barrels": [],
+          "terminals": [
+            {
+              "pin": "U1.3",
+              "contacts": [
+                {
+                  "layer": 0,
+                  "shape": {
+                    "rect": [
+                      0.0519,
+                      0.0,
+                      0.052,
+                      0.002
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "pin": "U2.1",
+              "contacts": [
+                {
+                  "layer": 0,
+                  "shape": {
+                    "rect": [
+                      0.102,
+                      0.0,
+                      0.1021,
+                      0.002
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "GND_ISO",
+          "copper": [
+            {
+              "layer": 1,
+              "shape": {
+                "rect": [
+                  0.0519,
+                  0.0,
+                  0.1021,
+                  0.01
+                ]
+              }
+            }
+          ],
+          "barrels": [],
+          "terminals": [
+            {
+              "pin": "U1.4",
+              "contacts": [
+                {
+                  "layer": 1,
+                  "shape": {
+                    "rect": [
+                      0.0519,
+                      0.0,
+                      0.052,
+                      0.01
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "pin": "U2.2",
+              "contacts": [
+                {
+                  "layer": 1,
+                  "shape": {
+                    "rect": [
+                      0.102,
+                      0.0,
+                      0.1021,
+                      0.01
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "devices": [
+        {
+          "id": "U2",
+          "type": "current_sink",
+          "plus": [
+            "U2.1"
+          ],
+          "minus": [
+            "U2.2"
+          ],
+          "i_a": 2.0
+        },
+        {
+          "id": "U1",
+          "type": "regulator",
+          "input": [
+            "U1.1"
+          ],
+          "output": [
+            "U1.3"
+          ],
+          "ground": [
+            "U1.2"
+          ],
+          "output_ground": [
+            "U1.4"
+          ],
+          "v_out": 5.0,
+          "r_out_ohm": 0.01,
+          "efficiency": 0.85
+        },
+        {
+          "id": "PS1",
+          "type": "voltage_source",
+          "plus": [
+            "J1.1"
+          ],
+          "minus": [
+            "J1.2"
+          ],
+          "v": 12.0,
+          "r_out_ohm": 0.02
+        }
+      ]
+    }
+  },
+  "expected": [
+    {
+      "quantity": {
+        "voltage_at": {
+          "pin": "J1.2"
+        }
+      },
+      "unit": "V",
+      "value": 0.0,
+      "rel_tol": 0.0,
+      "abs_tol": 0.0001
+    },
+    {
+      "quantity": {
+        "voltage_at": {
+          "pin": "J1.1"
+        }
+      },
+      "unit": "V",
+      "value": 11.980415004931832,
+      "rel_tol": 0.0,
+      "abs_tol": 0.0001
+    },
+    {
+      "quantity": {
+        "voltage_at": {
+          "pin": "U1.1"
+        }
+      },
+      "unit": "V",
+      "value": 11.968355278904635,
+      "rel_tol": 0.0,
+      "abs_tol": 0.0001
+    },
+    {
+      "quantity": {
+        "voltage_at": {
+          "pin": "U1.2"
+        }
+      },
+      "unit": "V",
+      "value": 0.0024119452054393482,
+      "rel_tol": 0.0,
+      "abs_tol": 0.0001
+    },
+    {
+      "quantity": {
+        "voltage_at": {
+          "pin": "U1.4"
+        }
+      },
+      "unit": "V",
+      "value": 0.0,
+      "rel_tol": 0.0,
+      "abs_tol": 0.0001
+    },
+    {
+      "quantity": {
+        "voltage_at": {
+          "pin": "U1.3"
+        }
+      },
+      "unit": "V",
+      "value": 4.98,
+      "rel_tol": 0.0,
+      "abs_tol": 0.0001
+    },
+    {
+      "quantity": {
+        "voltage_at": {
+          "pin": "U2.1"
+        }
+      },
+      "unit": "V",
+      "value": 4.95536945812808,
+      "rel_tol": 0.0,
+      "abs_tol": 0.0001
+    },
+    {
+      "quantity": {
+        "voltage_at": {
+          "pin": "U2.2"
+        }
+      },
+      "unit": "V",
+      "value": 0.0049261083743842365,
+      "rel_tol": 0.0,
+      "abs_tol": 0.0001
+    },
+    {
+      "quantity": {
+        "device_input_current": {
+          "device": "U1"
+        }
+      },
+      "unit": "A",
+      "value": 0.9792497534083753,
+      "rel_tol": 0.002
+    }
+  ],
+  "derivation": [
+    "No copper and no two-pin device joins GND and GND_ISO, so there are two circuits. The zero of the first is the return pin J1.2 of the source, that of the second the output return pin U1.4 of the regulator.",
+    "Output: V(U1.3) = v_out - r_out I; the strips of P5V and GND_ISO shift the voltages at the load.",
+    "Input: working point as in dc-regulator-chain, R = r_source + R_P12V + R_GND."
+  ],
+  "references": [
+    "Ohm's law for a uniform conductor, R = L / (sigma t W)",
+    "Energy balance of a converter with a given efficiency"
+  ],
+  "limits": "Exact. Voltages of the two circuits must not be compared with each other. The devices are listed from the load to the source on purpose."
+}

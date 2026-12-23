@@ -1,0 +1,352 @@
+//! The ui-scripts of Edit › Select › Connected Copper (QUEUE Q-371, parity P-pcb-0003) and Physical Connection
+//! (+ Single Layer; QUEUE Q-372, parity P-pcb-0004); a module of its own for the G23
+//! size ceiling of ui_driver.rs, G22 module split.
+use super::super::*;
+
+/// QUEUE Q-371: File › Open Project by Path… the sample, Demo.PcbDoc; Edit › Select › Connected Copper – the prompt
+/// is in Messages; a click on the free track at (815, 600) mil selects the 2 free object(s) of its copper piece
+/// (Messages names the count); Esc ends the command – the same click then selects the one track as always and
+/// right-click › Select Connected Copper grows that selection to the piece (2), a click selects 1 again; Ctrl+H on
+/// the hovered board starts it again, a click on the pad of a part at (630, 600) mil selects the 2 free object(s)
+/// its copper reaches and Messages says that the copper of components connects them without being selected; Esc.
+pub(super) fn select_connected_copper(arg: &str) -> Option<Vec<(String, Step)>> {
+    let k = |path: &str, s: Step| (c(path), s);
+    let pcb = c("Demo.PcbDoc");
+    let esc = |name: &str| k(name, Step::Key(egui::Key::Escape, egui::Modifiers::NONE));
+    let (t1, p2) = ((815.0, 600.0), (630.0, 600.0));
+    Some(vec![
+        k("File", Step::Click(c("File"))),
+        k(
+            "File › Open Project by Path…",
+            Step::Click(c("Open Project by Path…")),
+        ),
+        k("Open Project › path field", Step::ClickTextInput),
+        k("Open Project › type the path", Step::Type(arg.to_string())),
+        k("Open Project › Open", Step::Click(c("Open"))),
+        k(
+            "Projects panel shows Demo.PrjPcb",
+            Step::WaitLabel(c("Demo.PrjPcb"), 1),
+        ),
+        k("window 1600 × 1000", Step::SetWindowSize(1600.0, 1000.0)),
+        k("settle", Step::Frames(5)),
+        k(
+            "Projects › double-click Demo.PcbDoc",
+            Step::DoubleClick(pcb.clone(), false),
+        ),
+        k("Demo.PcbDoc tab open", Step::WaitTab(pcb.clone())),
+        k("settle (board fitted)", Step::Frames(10)),
+        k("Edit", Step::Click(c("Edit"))),
+        k("Edit › Select", Step::ClickContains(c("Select ⏵"))),
+        k(
+            "Edit › Select › Connected Copper",
+            Step::Click(c("Connected Copper  Ctrl+H")),
+        ),
+        k(
+            "Messages: the command waits for a click on copper",
+            Step::WaitPrefix(c(
+                "Select Connected Copper: click a track, pad, via or pour",
+            )),
+        ),
+        k(
+            "board: click the free track",
+            Step::ClickWorld(pcb.clone(), t1.0, t1.1),
+        ),
+        k(
+            "Messages: the copper piece of the track is selected",
+            Step::WaitPrefix(c("Select Connected Copper: 2 object(s) selected")),
+        ),
+        k(
+            "board: 2 object(s) selected",
+            Step::WaitSelected(pcb.clone(), 2),
+        ),
+        esc("Esc ends the command"),
+        k("settle", Step::Frames(3)),
+        k(
+            "board: the same click is a plain click again",
+            Step::ClickWorld(pcb.clone(), t1.0, t1.1),
+        ),
+        k(
+            "board: 1 object selected",
+            Step::WaitSelected(pcb.clone(), 1),
+        ),
+        k(
+            "board: right-click the selected track",
+            Step::RightClickWorld(pcb.clone(), t1.0, t1.1),
+        ),
+        k(
+            "right-click › Select Connected Copper",
+            Step::Click(c("Select Connected Copper")),
+        ),
+        k(
+            "board: its copper piece joined the selection (2)",
+            Step::WaitSelected(pcb.clone(), 2),
+        ),
+        k(
+            "board: a plain click selects the track alone again",
+            Step::ClickWorld(pcb.clone(), t1.0, t1.1),
+        ),
+        k(
+            "board: 1 object selected",
+            Step::WaitSelected(pcb.clone(), 1),
+        ),
+        k(
+            "pointer on the pad of a part",
+            Step::HoverWorld(pcb.clone(), p2.0, p2.1),
+        ),
+        k(
+            "Ctrl+H (Select Connected Copper)",
+            Step::Key(egui::Key::H, egui::Modifiers::COMMAND),
+        ),
+        k("settle", Step::Frames(3)),
+        k(
+            "board: click the pad of the part",
+            Step::ClickWorld(pcb.clone(), p2.0, p2.1),
+        ),
+        k(
+            "Messages: the part's copper connects, it is not selected",
+            Step::WaitContains(c("of components connect them and are not selected")),
+        ),
+        k(
+            "board: 2 object(s) selected",
+            Step::WaitSelected(pcb.clone(), 2),
+        ),
+        esc("Esc ends the command"),
+    ])
+}
+
+/// QUEUE Q-372 (parity P-pcb-0004): File › Open Project by Path… the sample, Demo.PcbDoc; Edit › Select › Physical
+/// Connection – the prompt is in Messages; a click on the free track at (815, 600) mil selects the routing between
+/// the pad of R1 and the end of the connection: the track and its via (2), the pad is not selected; Esc; Edit ›
+/// Select › Physical Connection Single Layer – the same click selects the track alone (the via ends the layer);
+/// Esc; right-click on the selected track › Select Physical Connection adds the via again (2).
+pub(super) fn select_physical_connection(arg: &str) -> Option<Vec<(String, Step)>> {
+    let k = |path: &str, s: Step| (c(path), s);
+    let pcb = c("Demo.PcbDoc");
+    let esc = |name: &str| k(name, Step::Key(egui::Key::Escape, egui::Modifiers::NONE));
+    let t1 = (815.0, 600.0);
+    Some(vec![
+        k("File", Step::Click(c("File"))),
+        k(
+            "File › Open Project by Path…",
+            Step::Click(c("Open Project by Path…")),
+        ),
+        k("Open Project › path field", Step::ClickTextInput),
+        k("Open Project › type the path", Step::Type(arg.to_string())),
+        k("Open Project › Open", Step::Click(c("Open"))),
+        k(
+            "Projects panel shows Demo.PrjPcb",
+            Step::WaitLabel(c("Demo.PrjPcb"), 1),
+        ),
+        k("window 1600 × 1000", Step::SetWindowSize(1600.0, 1000.0)),
+        k("settle", Step::Frames(5)),
+        k(
+            "Projects › double-click Demo.PcbDoc",
+            Step::DoubleClick(pcb.clone(), false),
+        ),
+        k("Demo.PcbDoc tab open", Step::WaitTab(pcb.clone())),
+        k("settle (board fitted)", Step::Frames(10)),
+        k("Edit", Step::Click(c("Edit"))),
+        k("Edit › Select", Step::ClickContains(c("Select ⏵"))),
+        k(
+            "Edit › Select › Physical Connection",
+            Step::Click(c("Physical Connection")),
+        ),
+        k(
+            "Messages: the command waits for a click on routing",
+            Step::WaitPrefix(c("Select Physical Connection: click a track, arc or via")),
+        ),
+        k(
+            "board: click the free track",
+            Step::ClickWorld(pcb.clone(), t1.0, t1.1),
+        ),
+        k(
+            "Messages: the track and its via are selected",
+            Step::WaitPrefix(c("Select Physical Connection: 2 object(s) selected")),
+        ),
+        k(
+            "board: 2 object(s) selected",
+            Step::WaitSelected(pcb.clone(), 2),
+        ),
+        esc("Esc ends the command"),
+        k("settle", Step::Frames(3)),
+        k("Edit", Step::Click(c("Edit"))),
+        k("Edit › Select", Step::ClickContains(c("Select ⏵"))),
+        k(
+            "Edit › Select › Physical Connection Single Layer",
+            Step::Click(c("Physical Connection Single Layer")),
+        ),
+        k(
+            "Messages: the command waits for a click on a track",
+            Step::WaitPrefix(c(
+                "Select Physical Connection Single Layer: click a track or arc",
+            )),
+        ),
+        k(
+            "board: click the free track",
+            Step::ClickWorld(pcb.clone(), t1.0, t1.1),
+        ),
+        k(
+            "Messages: the track alone – the via ends the layer",
+            Step::WaitPrefix(c(
+                "Select Physical Connection Single Layer: 1 object(s) selected",
+            )),
+        ),
+        k(
+            "board: 1 object selected",
+            Step::WaitSelected(pcb.clone(), 1),
+        ),
+        esc("Esc ends the command"),
+        k("settle", Step::Frames(3)),
+        k(
+            "board: right-click the selected track",
+            Step::RightClickWorld(pcb.clone(), t1.0, t1.1),
+        ),
+        k(
+            "right-click › Select Physical Connection",
+            Step::Click(c("Select Physical Connection")),
+        ),
+        k(
+            "board: the via joined the selection (2)",
+            Step::WaitSelected(pcb.clone(), 2),
+        ),
+    ])
+}
+
+/// QUEUE Q-398: File › Open Project by Path… the sample, Demo.PcbDoc; Tools › Component Placement › Arrange Within
+/// Rectangle is disabled with nothing selected. Edit › Select › All, the command, two clicks at (1300, 700) and
+/// (800, 1000) mil: Messages names 2 components, Edit shows the one undo step; Undo, Redo. Right-click on R1 ›
+/// Component Actions › Arrange Within Rectangle with a rectangle of 20 × 20 mil at (200, 500): enlarged, said in
+/// Messages; Undo takes it back. File › Save (the install tests read the places of R1 and MH1 from the file).
+pub(super) fn arrange_within_rectangle(arg: &str) -> Option<Vec<(String, Step)>> {
+    let k = |path: &str, s: Step| (c(path), s);
+    let pcb = c("Demo.PcbDoc");
+    let name = "Arrange Within Rectangle";
+    let menu = || {
+        vec![
+            k("Tools", Step::Click(c("Tools"))),
+            k(
+                "Tools › Component Placement",
+                Step::Click(c("Component Placement ⏵")),
+            ),
+        ]
+    };
+    let edit = |item: &str| {
+        vec![
+            k("Edit", Step::Click(c("Edit"))),
+            k(&format!("Edit › {item}"), Step::ClickContains(c(item))),
+            k("settle", Step::Frames(3)),
+        ]
+    };
+    let corner = |x: f64, y: f64| {
+        k(
+            &format!("board: click the corner ({x}, {y}) mil"),
+            Step::ClickWorld(pcb.clone(), x, y),
+        )
+    };
+    let mut v = vec![
+        k("File", Step::Click(c("File"))),
+        k(
+            "File › Open Project by Path…",
+            Step::Click(c("Open Project by Path…")),
+        ),
+        k("Open Project › path field", Step::ClickTextInput),
+        k("Open Project › type the path", Step::Type(arg.to_string())),
+        k("Open Project › Open", Step::Click(c("Open"))),
+        k(
+            "Projects panel shows Demo.PrjPcb",
+            Step::WaitLabel(c("Demo.PrjPcb"), 1),
+        ),
+        k("window 1600 × 1000", Step::SetWindowSize(1600.0, 1000.0)),
+        k("settle", Step::Frames(5)),
+        k(
+            "Projects › double-click Demo.PcbDoc",
+            Step::DoubleClick(pcb.clone(), false),
+        ),
+        k("Demo.PcbDoc tab open", Step::WaitTab(pcb.clone())),
+        k("settle (board fitted)", Step::Frames(10)),
+    ];
+    v.extend(menu());
+    v.extend([
+        k(
+            "disabled with nothing selected",
+            Step::WaitEnabled(c(name), false),
+        ),
+        k(
+            "close the submenu (Escape)",
+            Step::Key(egui::Key::Escape, egui::Modifiers::NONE),
+        ),
+        k(
+            "close the menu (Escape)",
+            Step::Key(egui::Key::Escape, egui::Modifiers::NONE),
+        ),
+        k("Edit", Step::Click(c("Edit"))),
+        k("Edit › Select", Step::ClickContains(c("Select ⏵"))),
+        k("Edit › Select › All", Step::Click(c("All  Ctrl+A"))),
+    ]);
+    v.extend(menu());
+    v.extend([
+        k(
+            "Tools › Component Placement › Arrange Within Rectangle",
+            Step::Click(c(name)),
+        ),
+        k(
+            "the tool waits for a corner",
+            Step::WaitTool(c("BoardArrange")),
+        ),
+        corner(1300.0, 700.0),
+        k(
+            "the first corner is set",
+            Step::WaitTool(c("BoardArrange(Some")),
+        ),
+        corner(800.0, 1000.0),
+        k("select tool", Step::WaitTool(c("None"))),
+        k(
+            "Messages: two components arranged",
+            Step::WaitPrefix(c("Arrange Within Rectangle: 2 component(s) in")),
+        ),
+    ]);
+    v.extend(edit("Undo Arrange Within Rectangle"));
+    v.extend(edit("Redo Arrange Within Rectangle"));
+    v.extend([
+        k(
+            "board: click R1 at its new place",
+            Step::ClickWorld(pcb.clone(), 820.0, 980.0),
+        ),
+        k("board: R1 selected", Step::WaitSelected(pcb.clone(), 1)),
+        k(
+            "board: right-click R1",
+            Step::RightClickWorld(pcb.clone(), 820.0, 980.0),
+        ),
+        k(
+            "right-click › Component Actions",
+            Step::Click(c("Component Actions ⏵")),
+        ),
+        k(
+            "right-click › Component Actions › Arrange Within Rectangle",
+            Step::Click(c(name)),
+        ),
+        corner(200.0, 520.0),
+        corner(220.0, 500.0),
+        k(
+            "Messages: the rectangle was too small and was enlarged",
+            Step::WaitContains(c("was enlarged from its upper-left corner")),
+        ),
+    ]);
+    v.extend(edit("Undo Arrange Within Rectangle"));
+    v.extend([
+        k("File", Step::Click(c("File"))),
+        k("File › Save", Step::Click(c("Save  Ctrl+S"))),
+        k("saved", Step::Frames(10)),
+        k("File (again)", Step::Click(c("File"))),
+        k(
+            "File › Save is disabled after saving",
+            Step::WaitEnabled(c("Save  Ctrl+S"), false),
+        ),
+        k(
+            "close the menu (Escape)",
+            Step::Key(egui::Key::Escape, egui::Modifiers::NONE),
+        ),
+        k("settle", Step::Frames(5)),
+    ]);
+    Some(v)
+}

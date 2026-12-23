@@ -1,0 +1,539 @@
+//! Netlist exports: IPC-D-356A (bare-board test, fixed 80-column records) and a simple CSV pin list.
+//!
+//! IPC-D-356A layout used (1-based columns): 1–3 record code (317 through, 327 SMD, 367 non-plated hole),
+//! 4–17 net name (`N/C` = unconnected; longer names via `P  NNAME<k> <name>` aliases), 21–26 designator (`VIA` for
+//! vias), 27 `-`, 28–31 pin, 32 `M` (mid-net point: vias), 33 `D` + 34–37 hole diameter, 38 `P`/`U` plating,
+//! 39 `A` + 40–41 access layer (00 = both sides, else copper layer 1..n), 42 `X` + 43–49 signed X, 50 `Y` + 51–57
+//! signed Y, 58 `X` + 59–62 width, 63 `Y` + 64–67 height, 68 `R` + 69–71 rotation (degrees), 73 `S` + 74 mask
+//! (0 none, 1 primary / top, 2 secondary / bottom, 3 both). Units `P  UNITS CUST 1`: mm, lengths in 0.001 mm.
+//!
+//! Field overflow (designators > 6 or pins > 4 characters, sizes ≥ 10 mm) cannot be expressed: such fields are
+//! clamped / truncated and counted in [`Ipc356::clamped`] so the caller can report it.
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+
+use tr_model::{Board, NetId, Pad, PadShape, Side};
+
+use crate::assembly::natural_cmp;
+use crate::expansion::Mask;
+use crate::geom::{mdeg, nm, pt, Nm};
+use crate::image::hole_geometry;
+
+/// Result of the IPC-D-356A export.
+#[derive(Debug, Clone)]
+pub struct Ipc356 {
+    pub bytes: Vec<u8>,
+    pub records: usize,
+    /// Fields that had to be truncated or clamped (field → count).
+    pub clamped: BTreeMap<&'static str, usize>,
+}
+
+struct Rec {
+    code: u16,
+    net: String,
+    refdes: String,
+    pin: String,
+    mid: bool,
+    hole: Option<(Nm, bool)>,
+    access: u8,
+    x: Nm,
+    y: Nm,
+    w: Nm,
+    h: Nm,
+    rot: i32,
+    mask: u8,
+}
+
+/// Length in µm (CUST 1), rounded half away from zero.
+fn um(v: Nm) -> i64 {
+    if v >= 0 {
+        (v + 500) / 1000
+    } else {
+        -((-v + 500) / 1000)
+    }
+}
+
+fn field(
+    out: &mut String,
+    s: &str,
+    width: usize,
+    clamped: &mut BTreeMap<&'static str, usize>,
+    what: &'static str,
+) {
+    let n = s.chars().count();
+    if n > width {
+        *clamped.entry(what).or_default() += 1;
+    }
+    let t: String = s.chars().take(width).collect();
+    let _ = write!(out, "{t:<width$}");
+}
+
+fn num(
+    out: &mut String,
+    v: i64,
+    digits: u32,
+    clamped: &mut BTreeMap<&'static str, usize>,
+    what: &'static str,
+) {
+    let max = 10i64.pow(digits) - 1;
+    if v.abs() > max {
+        *clamped.entry(what).or_default() += 1;
+    }
+    let _ = write!(out, "{:0>w$}", v.abs().min(max), w = digits as usize);
+}
+
+fn net_ok(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 14
+        && s.is_ascii()
+        && !s.contains(' ')
+        && s != "N/C"
+        && !s.starts_with("NNAME")
+}
+
+fn mask_code(top: bool, bottom: bool) -> u8 {
+    match (top, bottom) {
+        (false, false) => 0,
+        (true, false) => 1,
+        (false, true) => 2,
+        (true, true) => 3,
+    }
+}
+
+/// Unrotated feature size of a pad shape (nm).
+fn shape_size(s: &PadShape) -> (Nm, Nm) {
+    match s {
+        PadShape::Simple { size_x, size_y, .. } => (nm(*size_x), nm(*size_y)),
+        PadShape::Custom { shape } => {
+            let b = shape.bbox();
+            if b.is_empty() {
+                (0, 0)
+            } else {
+                (nm(b.width()), nm(b.height()))
+            }
+        }
+    }
+}
+
+fn pad_mask_open(board: &Board, p: &Pad, side: Side) -> bool {
+    let n = board.copper_count();
+    let li = if side == Side::Top {
+        0
+    } else {
+        n.saturating_sub(1)
+    };
+    if p.shape_on(li, n).is_none() {
+        return false;
+    }
+    crate::expansion::pad_expansion(board, p, Mask::Solder, side).is_some()
+}
+
+/// IPC-D-356A netlist of all pads and vias.
+pub fn ipc356(board: &Board) -> Ipc356 {
+    let n = board.copper_count();
+    let mut clamped: BTreeMap<&'static str, usize> = BTreeMap::new();
+    // Net names / aliases.
+    let mut alias: BTreeMap<NetId, String> = BTreeMap::new();
+    let mut alias_lines = Vec::new();
+    for net in board.nets().iter() {
+        if net_ok(&net.name) {
+            alias.insert(net.id, net.name.clone());
+        } else {
+            let a = format!("NNAME{}", alias_lines.len() + 1);
+            alias_lines.push(format!("P  {a} {}", net.name));
+            alias.insert(net.id, a);
+        }
+    }
+    let net_of = |id: Option<NetId>| -> String {
+        id.and_then(|i| alias.get(&i).cloned())
+            .unwrap_or_else(|| "N/C".into())
+    };
+
+    let mut recs: Vec<Rec> = Vec::new();
+    for p in board.pads().iter() {
+        let refdes = p
+            .component
+            .and_then(|c| board.component(c))
+            .map(|c| c.designator.clone())
+            .unwrap_or_default();
+        let (top, bot) = (
+            pad_mask_open(board, p, Side::Top),
+            pad_mask_open(board, p, Side::Bottom),
+        );
+        let rot = mdeg(p.rotation);
+        match &p.hole {
+            Some(h) => {
+                let (c, _) = hole_geometry(p, h);
+                let shape = p
+                    .shape_on(0, n)
+                    .or_else(|| p.shape_on(n.saturating_sub(1), n));
+                let (w, hh) = shape
+                    .map(shape_size)
+                    .unwrap_or((nm(h.diameter), nm(h.diameter)));
+                recs.push(Rec {
+                    code: if h.plated { 317 } else { 367 },
+                    net: net_of(p.net),
+                    refdes,
+                    pin: p.name.clone(),
+                    mid: false,
+                    hole: Some((nm(h.diameter), h.plated)),
+                    access: 0,
+                    x: c.x,
+                    y: c.y,
+                    w,
+                    h: hh,
+                    rot,
+                    mask: mask_code(top, bot),
+                });
+            }
+            None => {
+                let tr_model::PadStack::Smd { layer, shape } = &p.stack else {
+                    continue;
+                };
+                let tr_model::Layer::Copper(li) = *layer else {
+                    continue;
+                };
+                let g = crate::pads::pad_geom(shape, p.rotation, 0);
+                let at = pt(p.position) + g.offset;
+                let (w, hh) = shape_size(shape);
+                recs.push(Rec {
+                    code: 327,
+                    net: net_of(p.net),
+                    refdes,
+                    pin: p.name.clone(),
+                    mid: false,
+                    hole: None,
+                    access: li + 1,
+                    x: at.x,
+                    y: at.y,
+                    w,
+                    h: hh,
+                    rot,
+                    mask: mask_code(top, bot),
+                });
+            }
+        }
+    }
+    for v in board.vias().iter() {
+        let access = match crate::excellon::via_span(v, n) {
+            None => continue, // wholly outside the stack: not a feature of this board
+            Some((crate::excellon::Span::Pth, _)) => 0,
+            Some((crate::excellon::Span::Blind(0, _), _)) => 1,
+            Some((crate::excellon::Span::Blind(..), _)) => n,
+            Some((crate::excellon::Span::Buried(a, _), _)) => a + 1,
+            Some((crate::excellon::Span::Npth, _)) => 0,
+        };
+        let open = |side: Side, tented: bool| -> bool {
+            let li = if side == Side::Top {
+                0
+            } else {
+                n.saturating_sub(1)
+            };
+            !tented && v.spans(li) && crate::expansion::via_expansion(board, v, side).is_some()
+        };
+        let d = nm(v.diameter);
+        recs.push(Rec {
+            code: 317,
+            net: net_of(v.net),
+            refdes: "VIA".into(),
+            pin: String::new(),
+            mid: true,
+            hole: Some((nm(v.hole), true)),
+            access,
+            x: nm(v.position.x),
+            y: nm(v.position.y),
+            w: d,
+            h: d,
+            rot: 0,
+            mask: mask_code(
+                open(Side::Top, v.tented_top),
+                open(Side::Bottom, v.tented_bottom),
+            ),
+        });
+    }
+    // Grouped by net, then designator / pin in natural order (vias last within a net).
+    recs.sort_by(|a, b| {
+        a.net
+            .cmp(&b.net)
+            .then((a.refdes == "VIA").cmp(&(b.refdes == "VIA")))
+            .then_with(|| natural_cmp(&a.refdes, &b.refdes))
+            .then_with(|| natural_cmp(&a.pin, &b.pin))
+            .then(a.x.cmp(&b.x))
+            .then(a.y.cmp(&b.y))
+    });
+
+    let mut s = String::with_capacity(96 * (recs.len() + 8));
+    s.push_str("C  IPC-D-356A netlist generated by Tracetium tr-out\n");
+    let job: String = board
+        .name()
+        .chars()
+        .filter(|c| c.is_ascii_graphic() || *c == ' ')
+        .collect();
+    let _ = writeln!(s, "P  JOB {}", if job.is_empty() { "board" } else { &job });
+    s.push_str("P  UNITS CUST 1\n");
+    for l in &alias_lines {
+        s.push_str(l);
+        s.push('\n');
+    }
+    for r in &recs {
+        let start = s.len();
+        let _ = write!(s, "{}", r.code);
+        field(&mut s, &r.net, 14, &mut clamped, "net");
+        s.push_str("   ");
+        field(&mut s, &r.refdes, 6, &mut clamped, "designator");
+        s.push('-');
+        field(&mut s, &r.pin, 4, &mut clamped, "pin");
+        s.push(if r.mid { 'M' } else { ' ' });
+        match r.hole {
+            Some((d, plated)) => {
+                s.push('D');
+                num(&mut s, um(d), 4, &mut clamped, "hole diameter");
+                s.push(if plated { 'P' } else { 'U' });
+            }
+            None => s.push_str("      "),
+        }
+        s.push('A');
+        num(&mut s, r.access as i64, 2, &mut clamped, "access");
+        for (k, v) in [('X', r.x), ('Y', r.y)] {
+            s.push(k);
+            s.push(if v < 0 { '-' } else { '+' });
+            num(&mut s, um(v), 6, &mut clamped, "coordinate");
+        }
+        s.push('X');
+        num(&mut s, um(r.w), 4, &mut clamped, "feature size");
+        s.push('Y');
+        num(&mut s, um(r.h), 4, &mut clamped, "feature size");
+        s.push('R');
+        num(
+            &mut s,
+            (r.rot as i64 + 500) / 1000 % 360,
+            3,
+            &mut clamped,
+            "rotation",
+        );
+        s.push_str(" S");
+        let _ = write!(s, "{}", r.mask);
+        s.push_str("      \n");
+        debug_assert_eq!(s.len() - start, 81, "{}", &s[start..]);
+    }
+    s.push_str("999\n");
+    Ipc356 {
+        bytes: s.into_bytes(),
+        records: recs.len(),
+        clamped,
+    }
+}
+
+/// CSV pin list: `Net,Designator,Pin` (one row per component pad, natural order; unconnected pads have an empty net).
+pub fn netlist_csv(board: &Board) -> Vec<u8> {
+    let mut rows: Vec<(String, String, String)> = board
+        .pads()
+        .iter()
+        .filter_map(|p| {
+            let c = board.component(p.component?)?;
+            Some((
+                board.net_name(p.net).unwrap_or("").to_string(),
+                c.designator.clone(),
+                p.name.clone(),
+            ))
+        })
+        .collect();
+    rows.sort_by(|a, b| {
+        natural_cmp(&a.0, &b.0)
+            .then_with(|| natural_cmp(&a.1, &b.1))
+            .then_with(|| natural_cmp(&a.2, &b.2))
+    });
+    let mut s = String::from("Net,Designator,Pin\r\n");
+    for (n, d, p) in rows {
+        crate::assembly::csv_field(&mut s, &n);
+        s.push(',');
+        crate::assembly::csv_field(&mut s, &d);
+        s.push(',');
+        crate::assembly::csv_field(&mut s, &p);
+        s.push_str("\r\n");
+    }
+    s.into_bytes()
+}
+
+/// Protel netlist (`.NET`, CRLF), the classic public layout – the same as tr-conn's schematic-side writer: one
+/// `[` … `]` block per component (designator, footprint, comment and three empty lines), then one `(` … `)` block
+/// per net with at least one component pin (net name, then `DESIGNATOR-PIN` lines). Components, nets and pins in
+/// natural order, duplicate pins (several pads with one name) listed once. The frozen reference writes two empty
+/// lines per component block; otherwise its output is byte-identical (`tests/reference.rs`).
+pub fn protel_netlist(board: &Board) -> Vec<u8> {
+    use std::collections::{BTreeMap, BTreeSet};
+    let mut comps: Vec<_> = board.components().iter().collect();
+    comps.sort_by(|a, b| natural_cmp(&a.designator, &b.designator));
+    let mut s = String::new();
+    for c in comps {
+        for l in [
+            "[",
+            &c.designator,
+            &c.footprint,
+            &c.comment,
+            "",
+            "",
+            "",
+            "]",
+        ] {
+            s.push_str(l);
+            s.push_str("\r\n");
+        }
+    }
+    let mut nets: BTreeMap<&str, BTreeSet<(String, String)>> = BTreeMap::new();
+    for p in board.pads().iter() {
+        let (Some(cid), Some(name)) = (p.component, board.net_name(p.net)) else {
+            continue;
+        };
+        let Some(c) = board.component(cid) else {
+            continue;
+        };
+        nets.entry(name)
+            .or_default()
+            .insert((c.designator.clone(), p.name.clone()));
+    }
+    let mut names: Vec<&str> = nets.keys().copied().collect();
+    names.sort_by(|a, b| natural_cmp(a, b));
+    for n in names {
+        let mut pins: Vec<&(String, String)> = nets[n].iter().collect();
+        pins.sort_by(|a, b| natural_cmp(&a.0, &b.0).then_with(|| natural_cmp(&a.1, &b.1)));
+        s.push_str("(\r\n");
+        s.push_str(n);
+        s.push_str("\r\n");
+        for (d, p) in pins {
+            s.push_str(d);
+            s.push('-');
+            s.push_str(p);
+            s.push_str("\r\n");
+        }
+        s.push_str(")\r\n");
+    }
+    s.into_bytes()
+}
+
+#[cfg(test)]
+mod t {
+    use super::*;
+    use tr_model::{mm, Hole, Layer, PadShape, Point};
+
+    #[test]
+    fn protel_layout() {
+        let mut b = Board::builder(2, mm(1.6));
+        let gnd = b.net("GND");
+        let n10 = b.net("N10");
+        let n2 = b.net("N2");
+        let _empty = b.net("UNUSED");
+        for (d, x) in [("R10", 1.0), ("R2", 5.0), ("C1", 9.0)] {
+            let c = b.add_component(d, "FP", Point::mm(x, 1.0), 0.0, Side::Top);
+            b.component_mut(c).unwrap().comment = format!("v{d}");
+            for (pin, net) in [
+                ("2", Some(gnd)),
+                ("1", Some(if d == "R2" { n2 } else { n10 })),
+                ("10", None),
+            ] {
+                b.add_smd_pad(
+                    Some(c),
+                    pin,
+                    Point::mm(x, 1.0),
+                    Layer::Copper(0),
+                    PadShape::round(mm(0.5)),
+                    net,
+                );
+            }
+            // a second pad with the same name (split land): listed once
+            b.add_smd_pad(
+                Some(c),
+                "2",
+                Point::mm(x, 2.0),
+                Layer::Copper(0),
+                PadShape::round(mm(0.5)),
+                Some(gnd),
+            );
+        }
+        let t = String::from_utf8(protel_netlist(&b.build())).unwrap();
+        let want = "[\r\nC1\r\nFP\r\nvC1\r\n\r\n\r\n\r\n]\r\n[\r\nR2\r\nFP\r\nvR2\r\n\r\n\r\n\r\n]\r\n\
+[\r\nR10\r\nFP\r\nvR10\r\n\r\n\r\n\r\n]\r\n\
+(\r\nGND\r\nC1-2\r\nR2-2\r\nR10-2\r\n)\r\n(\r\nN2\r\nR2-1\r\n)\r\n(\r\nN10\r\nC1-1\r\nR10-1\r\n)\r\n";
+        assert_eq!(t, want);
+    }
+
+    #[test]
+    fn exact_records() {
+        let mut b = Board::builder(4, mm(1.6));
+        b.name("t1");
+        let gnd = b.net("GND");
+        let long = b.net("VERY_LONG_NET_NAME_X");
+        let u1 = b.add_component("U1", "QFN", Point::mm(10.0, 5.0), 90.0, Side::Top);
+        let p = b.add_smd_pad(
+            Some(u1),
+            "1",
+            Point::mm(10.0, 5.0),
+            Layer::Copper(0),
+            PadShape::rect(mm(0.3), mm(0.8)),
+            Some(long),
+        );
+        b.pad_mut(p).unwrap().rotation = 90.0;
+        let j1 = b.add_component("J1", "HDR", Point::mm(-1.5, 2.0), 0.0, Side::Top);
+        b.add_th_pad(
+            Some(j1),
+            "2",
+            Point::mm(-1.5, 2.0),
+            PadShape::round(mm(1.7)),
+            Hole::round(mm(1.0), true),
+            Some(gnd),
+        );
+        let v = b.add_via_span(Point::mm(1.0, 1.0), mm(0.45), mm(0.2), 3, 2, Some(gnd));
+        b.via_mut(v).unwrap().tented_top = true;
+        let board = b.build();
+        let r = ipc356(&board);
+        let s = String::from_utf8(r.bytes).unwrap();
+        let lines: Vec<&str> = s.lines().collect();
+        assert_eq!(
+            lines,
+            [
+                "C  IPC-D-356A netlist generated by Tracetium tr-out",
+                "P  JOB t1",
+                "P  UNITS CUST 1",
+                "P  NNAME1 VERY_LONG_NET_NAME_X",
+                "317GND              J1    -2    D1000PA00X-001500Y+002000X1700Y1700R000 S3      ",
+                "317GND              VIA   -    MD0200PA04X+001000Y+001000X0450Y0450R000 S2      ",
+                "327NNAME1           U1    -1          A01X+010000Y+005000X0300Y0800R090 S1      ",
+                "999",
+            ]
+        );
+        assert!(r.clamped.is_empty());
+        assert_eq!(r.records, 3);
+    }
+
+    #[test]
+    fn csv_pins() {
+        let mut b = Board::builder(2, mm(1.6));
+        let n = b.net("N1");
+        let r = b.add_component("R10", "R", Point::ORIGIN, 0.0, Side::Top);
+        let r2 = b.add_component("R2", "R", Point::ORIGIN, 0.0, Side::Top);
+        for (c, pin) in [(r, "2"), (r, "1"), (r2, "1")] {
+            b.add_smd_pad(
+                Some(c),
+                pin,
+                Point::ORIGIN,
+                Layer::Copper(0),
+                PadShape::round(mm(1.0)),
+                Some(n),
+            );
+        }
+        b.add_smd_pad(
+            Some(r2),
+            "2",
+            Point::ORIGIN,
+            Layer::Copper(0),
+            PadShape::round(mm(1.0)),
+            None,
+        );
+        let s = String::from_utf8(netlist_csv(&b.build())).unwrap();
+        assert_eq!(
+            s,
+            "Net,Designator,Pin\r\n,R2,2\r\nN1,R2,1\r\nN1,R10,1\r\nN1,R10,2\r\n"
+        );
+    }
+}

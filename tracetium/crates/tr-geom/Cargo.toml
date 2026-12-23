@@ -1,0 +1,24 @@
+[package]
+name = "tr-geom"
+version = "0.0.1"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "Tracetium geometry core: spatial index, shapes, clearance, polygon booleans, copper pour (on tr-model)"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+# 0.13.0 panics ("This is a bug in rstar") on insert after removals in a
+# bulk-loaded tree – reproduced by tests/index_regress.rs. Pinned until fixed.
+rstar = "=0.14.0"
+i_overlay = "9.1"
+tr-model = { path = "../tr-model" }
+
+[dev-dependencies]
+serde_json = "1"
+
+[features]
+# stage timing of tile re-pours (examples/repour_profile.rs); off by default
+prof = []

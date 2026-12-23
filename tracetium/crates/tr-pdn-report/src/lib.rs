@@ -1,0 +1,86 @@
+//! The report of a power analysis: one HTML page of own layout, built from a finished [`DcResult`], the
+//! [`DcProblem`] it was solved for and what the caller knows beyond them ([`ReportInfo`]).
+//!
+//! Nothing is computed again and nothing is written: the caller writes the text to a file when the user asks for a
+//! report. The page needs no other file and no network (the map pictures are inside). The same input gives the same
+//! bytes; the date stands on a line of its own.
+//!
+//! The page never says more than the result does: `OK` needs a limit, a limit nobody confirmed is called an estimate
+//! wherever a verdict rests on it, and values that are missing or not finite are named so.
+
+#![forbid(unsafe_code)]
+
+mod map;
+mod page;
+mod text;
+
+use std::collections::BTreeMap;
+
+use tr_pdn::{DcProblem, DcResult, NetKey, Point};
+
+/// Where the value of a limit comes from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LimitBasis {
+    /// The user entered or confirmed the value.
+    Confirmed,
+    /// Filled in by the application and not confirmed by the user.
+    Estimate {
+        /// Why this value, in plain words, from the table the value was taken from; empty when the reason is not known,
+        /// e.g. for a number stored by an older version.
+        reason: String,
+    },
+}
+
+/// Where each value of [`tr_pdn::Limits`] comes from. It has no meaning for a limit that is `None` (left empty by the
+/// user: not checked).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LimitBases {
+    /// Basis of [`tr_pdn::Limits::max_drop_fraction`].
+    pub drop: LimitBasis,
+    /// Basis of [`tr_pdn::Limits::max_current_density`].
+    pub current_density: LimitBasis,
+    /// Basis of [`tr_pdn::Limits::max_barrel_current`].
+    pub barrel_current: LimitBasis,
+}
+
+/// What the page says besides the problem and its result.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReportInfo {
+    /// Board document name, e.g. `Main.PcbDoc`.
+    pub board: String,
+    /// Project name; empty = not shown.
+    pub project: String,
+    /// Date and time of the report as text.
+    pub date: String,
+    /// Version of the application as text.
+    pub version: String,
+    /// Name of the chosen mesh detail, e.g. `Normal`.
+    pub detail: String,
+    /// The board or an input changed after the run.
+    pub outdated: bool,
+    /// Origin of the board in the coordinates of the problem; places are shown relative to it.
+    pub origin: Point,
+    /// Display name of each net. A net without an entry is shown by its key.
+    pub net_names: BTreeMap<NetKey, String>,
+    /// Display name of each copper layer, in the order of [`DcProblem::layers`]. A layer without a name is `L<n>`.
+    pub layer_names: Vec<String>,
+    /// Where the limits come from.
+    pub limits: LimitBases,
+    /// The copper temperature is the application's default, not the user's value.
+    pub temperature_assumed: bool,
+}
+
+/// File name of the report of a board: `Power Analysis - <board without extension>.html`.
+pub fn file_name(board_doc: &str) -> String {
+    let base = board_doc.rsplit(['/', '\\']).next().unwrap_or(board_doc);
+    let stem = match base.rfind('.') {
+        Some(i) if i > 0 => &base[..i],
+        _ => base,
+    };
+    format!("Power Analysis - {stem}.html")
+}
+
+/// The report page.
+pub fn html(problem: &DcProblem, result: &DcResult, info: &ReportInfo) -> String {
+    page::Page::new(problem, result, info).build()
+}

@@ -1,0 +1,68 @@
+{
+  "schema": 1,
+  "source": "tracetium/crates/tr-ui/src/moveshape.rs",
+  "source_sha256": "38f6eb28188a59096ff3dca5759918e523ee5c11da3ecce26c8043aa9d85da9c",
+  "status": "candidate-superset; semantic sink classification pending spec review",
+  "excluded_test_literals": 1,
+  "counts": {
+    "indirect-format-candidate": 4,
+    "presentation-candidate": 2,
+    "unclassified-literal": 3
+  },
+  "entries": [
+    {
+      "region": "/move_board_shape:759784c8b40f",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "9f139fb31a0b6cceaf51701b2a66e26df482ffe6bf20fdf9476d4e702c22c1bf",
+      "occurrences": 1
+    },
+    {
+      "region": "/move_board_shape:759784c8b40f",
+      "category": "unclassified-literal",
+      "literal_sha256": "3956edc141b4bcb74bccfaa371affa3156c36524b55edd6692f3b85af42a4eb0",
+      "occurrences": 1
+    },
+    {
+      "region": "/move_board_shape:759784c8b40f",
+      "category": "unclassified-literal",
+      "literal_sha256": "db687f67d5b4c1d716df741ba1f6a1501b8502f75b2aaaf750beb4dd2de206d9",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:3e5eb3ade77d/move_board_shape_here:782562409c50",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "5dea8578b8d289ea62cf75e6aaf056d7078556b70ac119532e6fa2a0b5f043b4",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:3e5eb3ade77d/move_board_shape_tool:467890d57bd7",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "cc85fc185e4e3f44519400c49511ba167c41547f46bce79c7dd541bbb3ba52ba",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:3e5eb3ade77d/move_board_shape_tool:467890d57bd7",
+      "category": "presentation-candidate",
+      "literal_sha256": "1b2e8c1fe80e60021452e386191b74767ce841c82123c807cc76ff2d4bb6bfe2",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:a451a6d9c181/label:662c7aaac7c9",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "0640bdcddb02024220c9564d38c8082aa93128ab4fdff0521084c9edf044f6f9",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:a451a6d9c181/label:662c7aaac7c9",
+      "category": "presentation-candidate",
+      "literal_sha256": "b2f694b8e39bd6144a93110b9bfea4190c420edb60343d314cc79244abe1297d",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:a451a6d9c181/label:662c7aaac7c9",
+      "category": "unclassified-literal",
+      "literal_sha256": "12ae32cb1ec02d01eda3581b127c1fee3b0dc53572ed6baf239721a03d82e126",
+      "occurrences": 1
+    }
+  ]
+}

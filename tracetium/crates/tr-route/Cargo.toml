@@ -1,0 +1,23 @@
+[package]
+name = "tr-route"
+version = "0.0.1"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "Interactive PCB router for Tracetium (on tr-model v0)"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+tr-model = { path = "../tr-model" }
+
+[features]
+# phase timing for profiling runs (src/prof.rs); off by default
+prof = []
+
+[dev-dependencies]
+# independent clearance oracle for the router tests (LGEO lane, on main; dev only)
+tr-geom = { path = "../tr-geom" }
+# editor undo / redo of a router commit (main workspace; dev only, the library stays model-only)
+tr-edit = { path = "../tr-edit" }

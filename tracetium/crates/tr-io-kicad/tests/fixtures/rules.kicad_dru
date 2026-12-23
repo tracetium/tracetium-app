@@ -1,0 +1,6 @@
+(version 1)
+# High-voltage nets keep their distance (a "quote" and a ( parenthesis in a comment must not matter)
+(rule "HV clearance"
+	(condition "A.NetClass == 'HV'")
+	(constraint clearance (min 1.5mm)))
+# end

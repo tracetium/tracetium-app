@@ -1,0 +1,31 @@
+[package]
+name = "tr-mcp"
+description = "Tracetium – the application as an MCP server over stdio (no port, no sidecar): tools call the commands the UI uses"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+tr-ui = { path = "../tr-ui" }
+tr-edit = { path = "../tr-edit" }
+tr-conn = { path = "../tr-conn" }
+tr-check = { path = "../tr-check" }
+tr-render = { path = "../tr-render" }
+tr-model = { workspace = true }
+serde_json = { workspace = true }
+egui = "0.36"
+# PNG of the window's frame for the tool get_image (the same crate and version tr-ui decodes sheet images with)
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+[dev-dependencies]
+# a board file with an unknown stream (tests/eco.rs, Q-096)
+cfb = "0.15.0"
+# the application driven frame by frame with the tool pump inside it (tests/mcp_drive.rs)
+egui_kittest = "0.36"
+tr-io-refeda = { path = "../tr-io-refeda" }

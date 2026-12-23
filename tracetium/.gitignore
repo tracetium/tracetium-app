@@ -1,0 +1,4 @@
+target/
+
+# install test output (tools/install_test.sh <deb> install-test-out) – never committed
+install-test-out/

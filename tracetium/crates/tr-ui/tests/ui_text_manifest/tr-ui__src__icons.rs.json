@@ -1,0 +1,866 @@
+{
+  "schema": 1,
+  "source": "tracetium/crates/tr-ui/src/icons.rs",
+  "source_sha256": "1523acbce9c293fcba1f03d5a64dfc0945cdbb86af68ff96fe9792135fb418ea",
+  "status": "candidate-superset; semantic sink classification pending spec review",
+  "excluded_test_literals": 9,
+  "counts": {
+    "indirect-format-candidate": 1,
+    "presentation-candidate": 7,
+    "unclassified-literal": 134
+  },
+  "entries": [
+    {
+      "region": "/c:391889f233a7",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "435e300f9ea9b41eb732d8ac629b4f67115c1ef23ffd12af1b2e7d1ead4dacb4",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "presentation-candidate",
+      "literal_sha256": "1915cd692d3b19d814007446d9ab8c0a2cff60dc516035caba9cd00434802e94",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "presentation-candidate",
+      "literal_sha256": "2549204bfd8e672049800960a7a1c8cc3382931f58c46ce8950271ba3fc35d14",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "presentation-candidate",
+      "literal_sha256": "2ffb45a623ed2e2bff6e435b35f0ab660580ea1e063a343b7169fa77d02d61b9",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "presentation-candidate",
+      "literal_sha256": "3849c562b0c6883a0bc0568beb9a9ee796006144e7c59fd906f3dfd01af1e3a1",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "presentation-candidate",
+      "literal_sha256": "8dac625925dff4ce3ce795479774c56113af2e44edb49e4dd648038826bc45e2",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "presentation-candidate",
+      "literal_sha256": "c1becffaa3515c695c890a2330d8f07dc5e8247db6f2bb20f0dae89f94761791",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "presentation-candidate",
+      "literal_sha256": "d5092b3a71e36ffe8db5ffefa652a1a713c0774540f5c1fc0b46904992ae85db",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "058f039cbecdab3fad9ade12d7fcd3ef5742fcd2bd3d3104a0b6a3754a6d2e99",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "0914208e63cc358bd13f89b2910cd36704ab2cfdfb25d3f71caafae81ac9dc0e",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "09745052f1f956809fbf528988178f2c2ed4abf7706ecc47275ba543fc326391",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "09cfef811f7b7d2558b2008a93843c9001f932a081f87d440178b5747936bbba",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "0d8208b51344eb668cb06fdff9eb591ec87d0d097d590eb8332388064f472d80",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "11a53910e309f881c32cd04d9b3d2d268686c295184b59e6d117865d7542bda0",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "15d4cfca4267093b96cbe5e38b18d8a29f49259030dc77dd0aee7b439353633a",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "19411ddb0e2d306419c7affb9ee0788057cbfb0eeffa7e8274e042218f348731",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "1a91771e7c70449e557d4e15e4cca1423f1bf267b39f0faa87def0114cef8f00",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "1be2c99ac5fa80b2fedb56e1ccdc6ad2406433e3e67b3f58c04c021f066aa2d0",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "1c26d9265cb7df4974aba68adfedb98765d646bb57bed0a050150c1b243e7f9f",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "1c75b55859cb632a7e47ea32adbb945a912be71c3e767b2b8287669284ef95fc",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "1e1d0f251d3a76fa2b1bfc81164078572623403887db02988b504b0492e9f076",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "1ec626e63c14757e7dcec01a86427954f0b0ebcd37e3add90538475a175cedf1",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "1f3055ba62bd8a1dfab19f5f663c71d9e04039894a2ac28ec61da7d0fd27791f",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "227af78a19e5f6dbdb40138b3b4c3e9cfbd2e1be0a86722bc3a3c507b4993396",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "2d0dd45b956427d71abd4cedeb014019c76b4770c5c422dc1e60178f9bbdd85d",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "306d4341737da79ea54041e19057baf7f5254a139860e9f4df6dc7c699e06d03",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "30bc3b5acc83e871db4a2ca21b00ec81b71bbf40f24543a8615c0ca25518913b",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "3262b7a621893b2fba1d80f03550e371492fdc4cbfd6a5e54a93e2bd5f9c2d4d",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "3490092cdb6a15e4eb55ee8e654c63a721248a50059cec2d4c2ab48c409291f0",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "3940acae5272eb4f4c0bc154b02b0ab7bf9a774fea1211bf7942bdfb3a796bf5",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "3a3d6de92121092b26a78dd5c1fca8e1aa76ea40de951035c719510428993f60",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "3d2f82f5f5159fb42a8950f3f41683eec05af4d762a7933784e3160b0d61f71c",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "40ec3e736707dbfffeb440d8b0d9dcc830da4750e626f731f6616cb57f907047",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "42d0dea9f36fbb39dfc88e39a30d4ac9911ef2e6e6a3675f80092a8b2adcc13f",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "44e683a24c6094b0ab2a28c1f26cde50c93fd0c629db8b36362911c198b38d77",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "46c84bb4a6a8200e71b1b6ea1392889f85fdf9927f79fa21c1e5fde22a157927",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "4a36678c09a307e3174c4eb9ba57746141b64a6a81b0c4c069e1b85272609b8b",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "4a7ffdcdc15b67353c1a2f3810eece85c5049453c4e473a8ad5ab8d94abb8e43",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "4c78faca29505a2025e0d7c6b86b36b4e7587f36b611385f10214a25a9e9df44",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "528b62bfb1e8beaeafe9a31423d08c151159d3569910e0dd98afd5a59dee5642",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "52b45493d840b961039b143fca98d878cf23111af30bb1d299aba81c55d270b1",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "5d14e59dd00bb19cad15132d0ae6cbec5915a1d379c9b4a52fcc9eaded335893",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "5e5c589de339e3cfa4638693721f1ee05f4eb454eb38b1d45a8821d33c57dd26",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "5f7ea95605559629e65a53bf6eddba3454adf9c52bb2c60f454c9cb9d45942f9",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "61c809db4585878ef47e2282cdabd400e4cba955c9ab3186f246acb886a58d4d",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "69f5b87b37f6e7c25a8ae9d5d8934f04d4671fa50156d9489dacdc68b310706e",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "6a26b6f507ec5dda70fc60306042c44e4107231d199ea91e691132c215533a41",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "6ad21f9d2ea182f9fe66f7791944c3bfa4eb4281c1609ca95e82a89c65e6a413",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "6ce03ddbf22bac51e0d5d2c6d7fa5f7ca1dc0b3fdba14b7a61e9630808ba5206",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "6d86a63664bdfc5f3f5354be2556a065034b81b5b08665b96417c5bc3c6b75f2",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "714c3c44938c3101e2483a26aebf100c9153c32c60746255d5a97660aa955c59",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "76729784957c3f196a597d9b4d7c40394c6e0a500cc75ceb190962a28c029d5e",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "794b9442dad2887a6eae8986a825c0615c703971ed11493f75d7145bb3d13804",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "7b1ac1e792f703512e95dcf10a4af641898329102a9863980fb2781265eb1ca0",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "7bf38eea04927d8320a7efef572722e9d034b8fcd1c72b483cd55d92eb7828e0",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "7de04c245d20cda8af05addf5346400b3b49ad2d410fde43226a2053a79cd722",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "80115a533d90aa1f4a10d40aaf9bf9b954419b635af4ee675e0fe83a9ebca582",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "84d112783f0ebd0297725834aa3c55095b3800e24d892f4850c9ab9e2ddee661",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "8793d079a0d6312c79421d2b1f718d925c8bfb516570f0b7a987d78a0ebfa28c",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "889042650d998a3ed15c51375168893aae1708eeaac6f508dc6d3a7b7e14d57c",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "8c1aedf2c8c82133551e6ea2a25ae705ed018ede6caf74e5ff23f3b3bcddb219",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "8fc9a075999a5d642fcbd37355138f0e0ca90bfc37415e16a13d1b8b782921e6",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "977a0be5b459b8914ab7c286cbb34e0945c0b1e0044ae532daaf1857fb6e8779",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "97959247360c5f0b8faf336aea5eba322af7be295958302fdb8a3fe8c6eb8ab8",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "99a67449dea5df06334af42aad849f3c0223cc2d9001ace5fe231ffdb2154aa2",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "9c6c4a0032b525a9a731b3f414866ab9aa6cdca501ca1d36d05f188d7e552922",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "9d623646ad975e3c4b592ca3500876ae426730ea6976ec227479e4c17fa97b81",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "9f8bce6a0f469f0a823a32bc247b3419317ad5a7d73802e0d910cf7458989b9b",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "a0351c5b0624deb52ac00d5971b189e4c2b668cc71f033f5e74df13885b6ad8b",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "a476fa8ddc4e85c6a173bb31e32a343edb3b59c310e0b925b44535825eb75a86",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "aa476dc5c583dde9a18c1711ba4fb6f27641bcd586e59926cd80ccf7b0dfb851",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "ae29a11a4a7ef2aeb5402d4c7b6dd940e483adc5305a7536287608ce9dda4948",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "b198013d46f390fedf6d844734a8fd62d850fa22de9a744e3c94a35c8381fe89",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "b370d8b8942b74317f6d91fe34c2cae3a09b25d392066e80cb9ff7de36136d5a",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "b38f8a1f5f32f7346478addec666193fa08ac4ebc75c165f212b8a079e17e3b1",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "b917f4e84c4ffd77e754bc73c9672b37dacb61e65388707aaf737f89066fcbe6",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "ba2a8232349d2f54e00d91cf3585cb9df37fc99ab9f7e90347fc0a65200fd215",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "c04a92db1ed7927cc496fb62913f7aa1ad1cb269c0d0bd71d3f01971646dd5b2",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "c5d3d89d1ab70fad79c33a11cf1cb8809ac7f00791b6c3f30c7cd571a89e3df6",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "c66e6872fb6677e90706fc5bcca8c0499d5a7f771274595412d3c34b2621b16e",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "cdcd049da0733f89f53cccb12ce5cba8eb0444ad2f1c8efc7712254b9b8c576a",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "d7eab665bd1285608248c6cc645f10b7e7f0a01cf1d1a88217add0b7d7ac919b",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "dac081e94f40b9fb0bfa719417dbee460582cd50faae0bfffa3617ba1d496d3c",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "db1b1cd3d6fd21bbeaac69817bcf9cf47e8685636a7432e6326ecb7c540a0299",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "e050efd0a0e23d85c6a1f4dc256aaf88bc6179d0a5a69a50fe274c3e414ddda7",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "e1a47787cc0897991dbeb09a47aa88ee0b40c0f51ed65e6d132a4ddac2e98da0",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "e9deb04763ac1bbf5687ea1ee52a5a92a54b495c3330cc1ebcee646634daa471",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "eae9654dcf8e361104c2eba1340b9d290d23d7d0dea1c5a0b9330d1ecf1b8181",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "eb19cec52c10af75f1d2e822d4a480d4a116bcd5abcdd14625d1be6fa61a73fc",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "efaeb9905f5f669bb93c2ff87c179f5f7e5913608e0601c446cfc6035b618e7a",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "f2c365d311cee6103b4807d25c4ffc3789e1e7388e6ab09d8591e28db56faf44",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "f731878e550f014fb6c962cd11519f5f40d334d6a2de5daade494b9d2bd8d760",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "fb32257954513add2332fdcb67a4f10350fed24ab5c9699c87db169004ae0d8d",
+      "occurrences": 1
+    },
+    {
+      "region": "/glyph:8e865ed7a750",
+      "category": "unclassified-literal",
+      "literal_sha256": "fed756bea1a97e33173f97f1aef3145b781b9a9dbf7a11001cd66b5e2d5a5a37",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "058f039cbecdab3fad9ade12d7fcd3ef5742fcd2bd3d3104a0b6a3754a6d2e99",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "0914208e63cc358bd13f89b2910cd36704ab2cfdfb25d3f71caafae81ac9dc0e",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "09745052f1f956809fbf528988178f2c2ed4abf7706ecc47275ba543fc326391",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "0d8208b51344eb668cb06fdff9eb591ec87d0d097d590eb8332388064f472d80",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "1915cd692d3b19d814007446d9ab8c0a2cff60dc516035caba9cd00434802e94",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "1c26d9265cb7df4974aba68adfedb98765d646bb57bed0a050150c1b243e7f9f",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "1e1d0f251d3a76fa2b1bfc81164078572623403887db02988b504b0492e9f076",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "1ec626e63c14757e7dcec01a86427954f0b0ebcd37e3add90538475a175cedf1",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "1f3055ba62bd8a1dfab19f5f663c71d9e04039894a2ac28ec61da7d0fd27791f",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "2ffb45a623ed2e2bff6e435b35f0ab660580ea1e063a343b7169fa77d02d61b9",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "306d4341737da79ea54041e19057baf7f5254a139860e9f4df6dc7c699e06d03",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "3262b7a621893b2fba1d80f03550e371492fdc4cbfd6a5e54a93e2bd5f9c2d4d",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "3490092cdb6a15e4eb55ee8e654c63a721248a50059cec2d4c2ab48c409291f0",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "3940acae5272eb4f4c0bc154b02b0ab7bf9a774fea1211bf7942bdfb3a796bf5",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "3d2f82f5f5159fb42a8950f3f41683eec05af4d762a7933784e3160b0d61f71c",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "42d0dea9f36fbb39dfc88e39a30d4ac9911ef2e6e6a3675f80092a8b2adcc13f",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "44e683a24c6094b0ab2a28c1f26cde50c93fd0c629db8b36362911c198b38d77",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "46c84bb4a6a8200e71b1b6ea1392889f85fdf9927f79fa21c1e5fde22a157927",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "4a36678c09a307e3174c4eb9ba57746141b64a6a81b0c4c069e1b85272609b8b",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "4c78faca29505a2025e0d7c6b86b36b4e7587f36b611385f10214a25a9e9df44",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "5d14e59dd00bb19cad15132d0ae6cbec5915a1d379c9b4a52fcc9eaded335893",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "6ad21f9d2ea182f9fe66f7791944c3bfa4eb4281c1609ca95e82a89c65e6a413",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "6d86a63664bdfc5f3f5354be2556a065034b81b5b08665b96417c5bc3c6b75f2",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "794b9442dad2887a6eae8986a825c0615c703971ed11493f75d7145bb3d13804",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "7bf38eea04927d8320a7efef572722e9d034b8fcd1c72b483cd55d92eb7828e0",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "7de04c245d20cda8af05addf5346400b3b49ad2d410fde43226a2053a79cd722",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "84d112783f0ebd0297725834aa3c55095b3800e24d892f4850c9ab9e2ddee661",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "8dac625925dff4ce3ce795479774c56113af2e44edb49e4dd648038826bc45e2",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "977a0be5b459b8914ab7c286cbb34e0945c0b1e0044ae532daaf1857fb6e8779",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "97959247360c5f0b8faf336aea5eba322af7be295958302fdb8a3fe8c6eb8ab8",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "9c6c4a0032b525a9a731b3f414866ab9aa6cdca501ca1d36d05f188d7e552922",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "9d623646ad975e3c4b592ca3500876ae426730ea6976ec227479e4c17fa97b81",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "9f8bce6a0f469f0a823a32bc247b3419317ad5a7d73802e0d910cf7458989b9b",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "a0351c5b0624deb52ac00d5971b189e4c2b668cc71f033f5e74df13885b6ad8b",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "ae29a11a4a7ef2aeb5402d4c7b6dd940e483adc5305a7536287608ce9dda4948",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "b198013d46f390fedf6d844734a8fd62d850fa22de9a744e3c94a35c8381fe89",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "b917f4e84c4ffd77e754bc73c9672b37dacb61e65388707aaf737f89066fcbe6",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "ba2a8232349d2f54e00d91cf3585cb9df37fc99ab9f7e90347fc0a65200fd215",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "c04a92db1ed7927cc496fb62913f7aa1ad1cb269c0d0bd71d3f01971646dd5b2",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "c1becffaa3515c695c890a2330d8f07dc5e8247db6f2bb20f0dae89f94761791",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "cdcd049da0733f89f53cccb12ce5cba8eb0444ad2f1c8efc7712254b9b8c576a",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "d7eab665bd1285608248c6cc645f10b7e7f0a01cf1d1a88217add0b7d7ac919b",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "db1b1cd3d6fd21bbeaac69817bcf9cf47e8685636a7432e6326ecb7c540a0299",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "e050efd0a0e23d85c6a1f4dc256aaf88bc6179d0a5a69a50fe274c3e414ddda7",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "e9deb04763ac1bbf5687ea1ee52a5a92a54b495c3330cc1ebcee646634daa471",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "eae9654dcf8e361104c2eba1340b9d290d23d7d0dea1c5a0b9330d1ecf1b8181",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "eb19cec52c10af75f1d2e822d4a480d4a116bcd5abcdd14625d1be6fa61a73fc",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "f2c365d311cee6103b4807d25c4ffc3789e1e7388e6ab09d8591e28db56faf44",
+      "occurrences": 1
+    }
+  ]
+}

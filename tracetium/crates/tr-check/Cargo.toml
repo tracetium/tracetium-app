@@ -1,0 +1,29 @@
+[package]
+name = "tr-check"
+description = "Tracetium checks: design-rule resolution (rule set), violations and the batch design rule check"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+tr-model = { workspace = true }
+# geometry checks of the LGEO lane (path dependency, used read-only as a library)
+tr-geom = { path = "../tr-geom" }
+# text ink of the LOUT lane (the stroke font the outputs draw) for the silkscreen checks
+tr-out = { path = "../tr-out" }
+# readers of Gerber / drill files for the manufacturability check of fabrication files (Q-151)
+tr-io-gerber = { path = "../tr-io-gerber" }
+
+# maker profiles of the manufacturability check are JSON files
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+# sample boards read from their files
+tr-io-refeda = { path = "../tr-io-refeda" }

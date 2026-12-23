@@ -1,0 +1,61 @@
+{
+  "schema": 1,
+  "id": "ac-ten-capacitors",
+  "title": "Ten equal capacitors",
+  "checks": "the count of equal capacitors divides the impedance",
+  "model": {
+    "ac": {
+      "parallel": [
+        {
+          "id": "C1",
+          "r_ohm": 0.01,
+          "l_h": 1e-09,
+          "c_f": 1e-07,
+          "count": 10
+        }
+      ]
+    }
+  },
+  "expected": [
+    {
+      "quantity": {
+        "impedance": {
+          "f_hz": 1000000.0
+        }
+      },
+      "unit": "ohm",
+      "re": 0.001,
+      "im": -0.1585266245611774,
+      "rel_tol": 0.01
+    },
+    {
+      "quantity": {
+        "impedance": {
+          "f_hz": 10000000.0
+        }
+      },
+      "unit": "ohm",
+      "re": 0.0010000000000000002,
+      "im": -0.00963230900200995,
+      "rel_tol": 0.01
+    },
+    {
+      "quantity": {
+        "impedance": {
+          "f_hz": 100000000.0
+        }
+      },
+      "unit": "ohm",
+      "re": 0.001,
+      "im": 0.061240303640876924,
+      "rel_tol": 0.01
+    }
+  ],
+  "derivation": [
+    "Ten equal branches in parallel: Z / 10."
+  ],
+  "references": [
+    "Series R-L-C circuit, any circuit theory textbook"
+  ],
+  "limits": "No coupling between the capacitors."
+}

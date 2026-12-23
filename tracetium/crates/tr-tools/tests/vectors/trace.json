@@ -1,0 +1,148 @@
+{
+  "dc_resistance_vectors": [
+    {
+      "id": "iacs_1m_1mm2_20c",
+      "source": "NBS Handbook 100 (1966), Section 2 (100% IACS standard annealed copper at 20 C: 0.017241 ohm*mm^2/m), https://archive.org/details/copperwiretables100unit",
+      "length_m": 1.0,
+      "width_m": 0.001,
+      "thickness_m": 0.001,
+      "temperature_c": 20.0,
+      "current_a": 1.0,
+      "expected_resistance_ohm": 0.017241,
+      "expected_voltage_drop_v": 0.017241,
+      "expected_power_w": 0.017241,
+      "relative_tolerance": 1e-12
+    },
+    {
+      "id": "iacs_1m_1mm2_120c",
+      "source": "NBS Handbook 100 (1966), Section 2 (alpha_20 = 0.00393 /C over +100 C rise: 1.393 * 0.017241 = 0.024016713 ohm), https://archive.org/details/copperwiretables100unit",
+      "length_m": 1.0,
+      "width_m": 0.001,
+      "thickness_m": 0.001,
+      "temperature_c": 120.0,
+      "current_a": 2.5,
+      "expected_resistance_ohm": 0.024016713,
+      "expected_voltage_drop_v": 0.0600417825,
+      "expected_power_w": 0.15010445625,
+      "relative_tolerance": 1e-12
+    },
+    {
+      "id": "nbs_hb100_awg10_1000ft_20c",
+      "source": "NBS Handbook 100 (1966), Table 1 (AWG 10 solid copper at 20 C: diameter 0.1019 in, cross-section 5.261e-6 m^2, 0.9989 ohm per 1000 ft = 304.8 m), https://archive.org/details/copperwiretables100unit",
+      "length_m": 304.8,
+      "width_m": 0.005261,
+      "thickness_m": 0.001,
+      "temperature_c": 20.0,
+      "current_a": 10.0,
+      "expected_resistance_ohm": 0.9989,
+      "expected_voltage_drop_v": 9.989,
+      "expected_power_w": 99.89,
+      "relative_tolerance": 0.0005
+    },
+    {
+      "id": "nbs_hb100_awg20_1000ft_25c",
+      "source": "NBS Handbook 100 (1966), Table 1 (AWG 20 solid copper: diameter 0.03196 in, cross-section 5.1887e-7 m^2, 10.13 ohm/1000 ft at 20 C, 10.33 ohm/1000 ft at 25 C), https://archive.org/details/copperwiretables100unit",
+      "length_m": 304.8,
+      "width_m": 0.00051887,
+      "thickness_m": 0.001,
+      "temperature_c": 25.0,
+      "current_a": 0.5,
+      "expected_resistance_ohm": 10.33,
+      "expected_voltage_drop_v": 5.165,
+      "expected_power_w": 2.5825,
+      "relative_tolerance": 0.0005
+    },
+    {
+      "id": "pcb_1oz_weight_100mm_1mm_25c",
+      "source": "NBS Handbook 100 (1966) 100% IACS density 8.89 g/cm^3 (1 oz/ft^2 = 34.32527851997223 um) and resistivity at 25 C (1.7241e-8 * 1.01965 = 1.757978565e-8 ohm*m), https://archive.org/details/copperwiretables100unit",
+      "length_m": 0.1,
+      "width_m": 0.001,
+      "weight_oz_per_ft2": 1.0,
+      "temperature_c": 25.0,
+      "current_a": 2.0,
+      "expected_resistance_ohm": 0.0512152743897794,
+      "expected_voltage_drop_v": 0.1024305487795588,
+      "expected_power_w": 0.2048610975591176,
+      "relative_tolerance": 1e-12
+    }
+  ],
+  "ipc2221_current_vectors": [
+    {
+      "id": "ipc2221_fig6_4_ext_100mil2_20c",
+      "source": "IPC-2221 Fig. 6-4 External Conductors chart reproduced in Brooks & Adam (2015) Appendix 2 p. 38, bottom chart (https://www.mathscinotes.com/wp-content/uploads/2016/06/pcbtempr.pdf): the 20 C curve crosses the 100 sq-mils grid line at the 5.0 A grid line",
+      "width_m": 0.00254,
+      "thickness_m": 0.0000254,
+      "layer": "external",
+      "temp_rise_c": 20.0,
+      "expected_current_a": 5.0,
+      "role": "chart_reading",
+      "half_division_a": 0.5,
+      "relative_tolerance": 0.1000,
+      "tolerance_reason": "Half a grid division: the current lines next to the reading are 4, 5 and 6 A, so 0.5 A."
+    },
+    {
+      "id": "ipc2221_fig6_4_ext_200mil2_30c",
+      "source": "IPC-2221 Fig. 6-4 External Conductors chart reproduced in Brooks & Adam (2015) Appendix 2 p. 38, bottom chart (https://www.mathscinotes.com/wp-content/uploads/2016/06/pcbtempr.pdf): the 30 C curve crosses the 200 sq-mils grid line above the 10 A line, at 10.7 A (interpolated between the 10 and 12 A lines)",
+      "width_m": 0.00254,
+      "thickness_m": 0.0000508,
+      "layer": "external",
+      "temp_rise_c": 30.0,
+      "expected_current_a": 10.7,
+      "role": "chart_reading",
+      "half_division_a": 1.0,
+      "relative_tolerance": 0.0935,
+      "tolerance_reason": "Half a grid division: the reading lies between the 10 and 12 A lines, so 1.0 A."
+    },
+    {
+      "id": "ipc2221_derived_int_200mil2_30c",
+      "source": "Derived, not an independent reading: half of the external chart reading ipc2221_fig6_4_ext_200mil2_30c (10.7 A / 2), because the internal charts were made by derating the external ones by a factor of two (Brooks & Adam 2015 Section 1 p. 1, https://www.mathscinotes.com/wp-content/uploads/2016/06/pcbtempr.pdf)",
+      "width_m": 0.00254,
+      "thickness_m": 0.0000508,
+      "layer": "internal",
+      "temp_rise_c": 30.0,
+      "expected_current_a": 5.35,
+      "role": "derived",
+      "half_division_a": 0.5,
+      "relative_tolerance": 0.0935,
+      "tolerance_reason": "Half a grid division of the external reading (1.0 A), halved with the reading."
+    },
+    {
+      "id": "ipc2221_fig6_4_ext_300mil2_45c",
+      "source": "IPC-2221 Fig. 6-4 External Conductors chart reproduced in Brooks & Adam (2015) Appendix 2 p. 38, bottom chart (https://www.mathscinotes.com/wp-content/uploads/2016/06/pcbtempr.pdf): the 45 C curve crosses the 300 sq-mils grid line at 16.2 A (interpolated between the 15 and 20 A lines)",
+      "width_m": 0.00381,
+      "thickness_m": 0.0000508,
+      "layer": "external",
+      "temp_rise_c": 45.0,
+      "expected_current_a": 16.2,
+      "role": "chart_reading",
+      "half_division_a": 2.5,
+      "relative_tolerance": 0.1543,
+      "tolerance_reason": "Half a grid division: the reading lies between the 15 and 20 A lines, so 2.5 A."
+    },
+    {
+      "id": "ipc2221_fig6_4_ext_600mil2_60c",
+      "source": "IPC-2221 Fig. 6-4 External Conductors chart reproduced in Brooks & Adam (2015) Appendix 2 p. 38, bottom chart (https://www.mathscinotes.com/wp-content/uploads/2016/06/pcbtempr.pdf): the 60 C curve crosses the 600 sq-mils grid line at the 30 A grid line",
+      "width_m": 0.00508,
+      "thickness_m": 0.0000762,
+      "layer": "external",
+      "temp_rise_c": 60.0,
+      "expected_current_a": 30.0,
+      "role": "chart_reading",
+      "half_division_a": 2.5,
+      "relative_tolerance": 0.0833,
+      "tolerance_reason": "Half a grid division: the current lines next to the reading are 25, 30 and 35 A, so 2.5 A."
+    },
+    {
+      "id": "ipc2221_fit_ext_100mil_1oz_10c",
+      "source": "IPC-2221 Section 6.2 power-law curve fit I = k * dT^0.44 * A^0.725 with k = 0.048 (https://standardclarity.com/standards/ipc-2221/, https://www.protoexpress.com/blog/ipc-2221-circuit-board-design/) and NBS Handbook 100 100% IACS copper density 8.89 g/cm^3 (https://archive.org/details/copperwiretables100unit): W = 100 mil (0.00254 m), 1.0 oz/ft^2 = 34.32527851997223 um = 1.3513889181091428 mil -> A = 135.13889181091428 mil^2; dT = 10 C (10^0.44 = 2.7542287033381663, A^0.725 = 35.060292694847746) -> I = 0.048 * 2.7542287033381663 * 35.060292694847746 = 4.635077442903931 A (agrees with ~4.6 A on IPC-2221 Fig. 6-4 in Brooks & Adam 2015 Appendix 2 p. 38)",
+      "width_m": 0.00254,
+      "weight_oz_per_ft2": 1.0,
+      "layer": "external",
+      "temp_rise_c": 10.0,
+      "expected_current_a": 4.635077442903931,
+      "role": "formula",
+      "relative_tolerance": 1e-12,
+      "tolerance_reason": "Arithmetic check of the published formula, not a statement about its accuracy."
+    }
+  ]
+}

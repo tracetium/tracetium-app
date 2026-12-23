@@ -1,0 +1,6 @@
+# One line-end form in every checkout: LF, whatever core.autocrlf says on the machine. A Windows checkout turned
+# the text fixtures into CR LF and tests that compare bytes failed (desktop runs on 0d5c4ba: tr-io-kicad place
+# test). Git still decides by content what is text; files it sees as binary are never touched.
+* text=auto eol=lf
+# stored with CR LF and kept byte for byte (a licence text as its authors ship it)
+tracetium/assets/fonts/OFL.txt -text

@@ -1,0 +1,19 @@
+[package]
+name = "tr-io-gerber"
+description = "Tracetium readers of fabrication files: Gerber (RS-274X / X2) and Excellon drill, clean room from the public specifications"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+tr-model = { workspace = true }
+
+[dev-dependencies]
+# round trip: files written by the output writers are read back
+tr-out = { path = "../tr-out" }

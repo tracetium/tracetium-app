@@ -1,0 +1,19 @@
+[package]
+name = "tr-mcad"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "Tracetium MCAD live link: read-only assembly snapshot, external 3D model references, structural diff and content-addressed file watcher"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = "0.10"
+tr-3d = { path = "../tr-3d" }
+tr-io-kicad = { path = "../tr-io-kicad" }
+tr-io-refeda = { path = "../tr-io-refeda" }
+tr-model = { workspace = true }

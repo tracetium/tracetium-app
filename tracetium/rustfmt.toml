@@ -1,0 +1,16 @@
+# docs/CODE_GUIDELINES.md G1: pins the formatting the tree already has (stable options only, every value = the rustfmt
+# default of toolchain 1.97.0, edition = workspace edition). Changing a value reformats the whole tree: own queue row.
+edition = "2021"
+style_edition = "2021"
+max_width = 100
+hard_tabs = false
+tab_spaces = 4
+newline_style = "Auto"
+use_small_heuristics = "Default"
+reorder_imports = true
+reorder_modules = true
+remove_nested_parens = true
+merge_derives = true
+use_try_shorthand = false
+use_field_init_shorthand = false
+force_explicit_abi = true

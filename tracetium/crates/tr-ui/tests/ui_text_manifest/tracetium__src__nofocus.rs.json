@@ -1,0 +1,96 @@
+{
+  "schema": 1,
+  "source": "tracetium/crates/tracetium/src/nofocus.rs",
+  "source_sha256": "c42f9404cbc24eeb69df44e2bc3261a415046359fbaad586772c0a589935b58f",
+  "status": "candidate-superset; semantic sink classification pending spec review",
+  "excluded_test_literals": 9,
+  "counts": {
+    "script-or-test-support": 17
+  },
+  "entries": [
+    {
+      "region": "/env_requested:0de7397a1b68",
+      "category": "script-or-test-support",
+      "literal_sha256": "391552c099c101b131feaf24c5795a6a15bc8ec82015424e0d2b4274a369a0bf",
+      "occurrences": 1
+    },
+    {
+      "region": "/is_foreground:53985c186bd3",
+      "category": "script-or-test-support",
+      "literal_sha256": "cd467cbf7e30ae595db114479dfa3383edb480233569129a1c6d718175393739",
+      "occurrences": 1
+    },
+    {
+      "region": "/send_os_input:f451c8d2c3c8",
+      "category": "script-or-test-support",
+      "literal_sha256": "bc2fb7718e422e091b0e73e14d0238ff103caa0cc224dc35e5d05f197e2cdc27",
+      "occurrences": 1
+    },
+    {
+      "region": "/send_os_input:f451c8d2c3c8",
+      "category": "script-or-test-support",
+      "literal_sha256": "cd467cbf7e30ae595db114479dfa3383edb480233569129a1c6d718175393739",
+      "occurrences": 1
+    },
+    {
+      "region": "/send_os_input:f451c8d2c3c8",
+      "category": "script-or-test-support",
+      "literal_sha256": "f720072eabdb05e58a9a815264c425b94ecea9f7501c26170969d662ff6350d9",
+      "occurrences": 1
+    },
+    {
+      "region": "/send_win32:9b84f5aefdab",
+      "category": "script-or-test-support",
+      "literal_sha256": "2bd93c8b491d04e7f66153ad73521114117375773d67942dc3e266076643065a",
+      "occurrences": 1
+    },
+    {
+      "region": "/send_win32:9b84f5aefdab",
+      "category": "script-or-test-support",
+      "literal_sha256": "a460b9853b3aec9ce8c75cb9e3c890e5b3e3ad82831a7e8a5c368e338cce5e4e",
+      "occurrences": 1
+    },
+    {
+      "region": "/send_x11:be5cabeda750",
+      "category": "script-or-test-support",
+      "literal_sha256": "48543ebd3958bae9a0786e78d27e8e770a19d711df133f55b2c8191f7a4e921a",
+      "occurrences": 1
+    },
+    {
+      "region": "/send_x11:be5cabeda750",
+      "category": "script-or-test-support",
+      "literal_sha256": "5841fdc34f5bafdef1c804319330154435d8df5296c22a55a6901a487e0eb80c",
+      "occurrences": 1
+    },
+    {
+      "region": "/send_x11:be5cabeda750",
+      "category": "script-or-test-support",
+      "literal_sha256": "9e2ec1c65c42efcff8218544fe8af1055167425d446dad8bf57b60f2a8f5dd46",
+      "occurrences": 1
+    },
+    {
+      "region": "/send_x11:be5cabeda750",
+      "category": "script-or-test-support",
+      "literal_sha256": "9f81b35f28376bc4ecd1f64849f0773eaeb02286cbf7c4519146190aaa392e7b",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:490eb39f77a3/debug_name:608aa5377f18",
+      "category": "script-or-test-support",
+      "literal_sha256": "7aa22e225f4f56213ae89d2bc3ad664d8a14c40bd3aa2d88c051eb258504f023",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "script-or-test-support",
+      "literal_sha256": "43b0bc1aa6e8ec7ab96ee8caa22e9788c7d558dd4eb05988fe1d98fafd4a743f",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "script-or-test-support",
+      "literal_sha256": "f720072eabdb05e58a9a815264c425b94ecea9f7501c26170969d662ff6350d9",
+      "occurrences": 4
+    }
+  ]
+}

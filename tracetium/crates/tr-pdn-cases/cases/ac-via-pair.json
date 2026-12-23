@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "id": "ac-via-pair",
+  "title": "Loop inductance of a via pair",
+  "checks": "inductance of a power via and its ground via",
+  "model": {
+    "ac": {
+      "via_pair": {
+        "length_m": 0.0015,
+        "spacing_m": 0.001,
+        "diameter_m": 0.0003
+      }
+    }
+  },
+  "expected": [
+    {
+      "quantity": "loop_inductance_h",
+      "unit": "H",
+      "value": 1.1242921453680052e-09,
+      "rel_tol": 0.01
+    }
+  ],
+  "derivation": [
+    "Two parallel round conductors with the current on their surface: L = mu0 h / pi · arccosh(s / D), h = 1.5 mm, s = 1 mm centre to centre, D = 0.3 mm."
+  ],
+  "references": [
+    "Inductance per length of a two-wire line, any transmission line textbook"
+  ],
+  "limits": "High frequency (current on the surface, nothing inside), both vias end on planes. The common form ln(2 s / D) is 1.2 % higher here."
+}

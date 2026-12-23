@@ -1,0 +1,512 @@
+{
+  "schema": 1,
+  "source": "tracetium/crates/tr-ui/src/order.rs",
+  "source_sha256": "694fbcc0d7844ea6a5799dfdeaeb8c8771293b4d8329edbcd2bdb3ee66348c9b",
+  "status": "candidate-superset; semantic sink classification pending spec review",
+  "excluded_test_literals": 0,
+  "counts": {
+    "indirect-format-candidate": 30,
+    "presentation-candidate": 24,
+    "unclassified-literal": 30
+  },
+  "entries": [
+    {
+      "region": "/build_package:21b9d2c57909",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "3f0c33b798c46391ec3539ccb6adf2bedb13488cb6b166f56f5cdfcb9225e4a3",
+      "occurrences": 1
+    },
+    {
+      "region": "/build_package:21b9d2c57909",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "827923dd6991d9470186029f4d8230100dbd11e1c250da2788e761b7a7e6995f",
+      "occurrences": 1
+    },
+    {
+      "region": "/build_package:21b9d2c57909",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "b31c5f43645efb39ce2814d6aa8c123b213a1a3ffd0a741412394447525604f3",
+      "occurrences": 1
+    },
+    {
+      "region": "/build_package:21b9d2c57909",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "c2a1a6ffed83bae268c6474ddd98a0393fc3207a938c4b63c0bf45c919dd6620",
+      "occurrences": 1
+    },
+    {
+      "region": "/build_package:21b9d2c57909",
+      "category": "unclassified-literal",
+      "literal_sha256": "12ae32cb1ec02d01eda3581b127c1fee3b0dc53572ed6baf239721a03d82e126",
+      "occurrences": 1
+    },
+    {
+      "region": "/mm_text:1c27fa69d56c",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "efdffdea88d6daaa43d13d262da28a436ff4d52bbda82fea2f7b39314035d5a1",
+      "occurrences": 1
+    },
+    {
+      "region": "/mm_text:1c27fa69d56c",
+      "category": "unclassified-literal",
+      "literal_sha256": "6394bbb71c6e30f7a45fdb6f879a4cecc6308d269dbf29afb6ed37a5f44527b1",
+      "occurrences": 1
+    },
+    {
+      "region": "/parameter_rows:e72903f61e41",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "15cb50748f4370838855cdd4f816ea68d23aa9b2baf6f5026b3f19874776e2f7",
+      "occurrences": 1
+    },
+    {
+      "region": "/parameter_rows:e72903f61e41",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "6078d02a75ce9fe3f13fee8b13438c018c5f30e14b4454832a0944f934b973c7",
+      "occurrences": 1
+    },
+    {
+      "region": "/parameter_rows:e72903f61e41",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "61b667ae313b4e0b1c7daac9e3dede119093dbcb3a101f4da0d38224e267b4c2",
+      "occurrences": 1
+    },
+    {
+      "region": "/parameter_rows:e72903f61e41",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "7da8c60e4719dbade1597a212e32a3cd80ea0dec3b95569a01b20d54499b44e8",
+      "occurrences": 1
+    },
+    {
+      "region": "/parameter_rows:e72903f61e41",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "a1eb29a9806a3d546f673cdb0be83130f3590ca07f3c3ec082449b7e55234900",
+      "occurrences": 1
+    },
+    {
+      "region": "/parameter_rows:e72903f61e41",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "bf3d0d17cbe6e173e5fffc9c1813417db2bcbcce34e39c096e587923ff1b3432",
+      "occurrences": 2
+    },
+    {
+      "region": "/parameter_rows:e72903f61e41",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "c960ee307183826e6fa2c305f6c61efe1b3c28f10574cb92751cb6ed8e0117f1",
+      "occurrences": 1
+    },
+    {
+      "region": "/parameter_rows:e72903f61e41",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "e20099b19ee65f4eb560124a220b95e882cd395fc459681c0174ba1b198dfbb2",
+      "occurrences": 1
+    },
+    {
+      "region": "/parameter_rows:e72903f61e41",
+      "category": "unclassified-literal",
+      "literal_sha256": "0218cf02bda5bcd40dc6852ce4d07c5204f58874af609d723d71481ede75f283",
+      "occurrences": 1
+    },
+    {
+      "region": "/parameter_rows:e72903f61e41",
+      "category": "unclassified-literal",
+      "literal_sha256": "19e4e703f65dc5edbf3f5e305f7fc0b13460be304b3a024cd6328ba4e5325987",
+      "occurrences": 1
+    },
+    {
+      "region": "/parameter_rows:e72903f61e41",
+      "category": "unclassified-literal",
+      "literal_sha256": "2511d0521e3e7d9241975a7b3f42dd6b5c13d3cda3359f395a9695a564e81c7b",
+      "occurrences": 1
+    },
+    {
+      "region": "/parameter_rows:e72903f61e41",
+      "category": "unclassified-literal",
+      "literal_sha256": "34504c6ca6445e769c62215b4a21a99cf47b6b1904aff32c3c0ff770ae4cbe67",
+      "occurrences": 1
+    },
+    {
+      "region": "/parameter_rows:e72903f61e41",
+      "category": "unclassified-literal",
+      "literal_sha256": "3f49b932d0398c33fe03942e01ca13e9688d9d388c6e97c917bae2ed960fe4d5",
+      "occurrences": 1
+    },
+    {
+      "region": "/parameter_rows:e72903f61e41",
+      "category": "unclassified-literal",
+      "literal_sha256": "4ab317e865682eee0d1b92b6510c6e8010450e75290e922dd29517bdb99e88a4",
+      "occurrences": 1
+    },
+    {
+      "region": "/parameter_rows:e72903f61e41",
+      "category": "unclassified-literal",
+      "literal_sha256": "4ddbd3904307ad8e86778fd497d564c8edbfe4381f51afd40eaa9adb81f1c701",
+      "occurrences": 1
+    },
+    {
+      "region": "/parameter_rows:e72903f61e41",
+      "category": "unclassified-literal",
+      "literal_sha256": "6394bbb71c6e30f7a45fdb6f879a4cecc6308d269dbf29afb6ed37a5f44527b1",
+      "occurrences": 1
+    },
+    {
+      "region": "/parameter_rows:e72903f61e41",
+      "category": "unclassified-literal",
+      "literal_sha256": "84007200d45c971114e3040424b88d8fb3f0b4d9cd071503d61ff6054da44972",
+      "occurrences": 1
+    },
+    {
+      "region": "/parameter_rows:e72903f61e41",
+      "category": "unclassified-literal",
+      "literal_sha256": "8944a9a8006823ce9d5419d570369bad75696fd5bb6dffe3b4be6ad669d3c5e4",
+      "occurrences": 1
+    },
+    {
+      "region": "/parameter_rows:e72903f61e41",
+      "category": "unclassified-literal",
+      "literal_sha256": "9589dbf20abcf728d078c35ae07f431a47f4533784249886a2b5ad65d964786a",
+      "occurrences": 1
+    },
+    {
+      "region": "/parameter_rows:e72903f61e41",
+      "category": "unclassified-literal",
+      "literal_sha256": "97cf49970de2412401f0155bc00251b9b26175d3747c9f07f9077fb82d41c028",
+      "occurrences": 1
+    },
+    {
+      "region": "/parameter_rows:e72903f61e41",
+      "category": "unclassified-literal",
+      "literal_sha256": "9d7f7658e3831dc660427d0f27f093f3bb7b73cb5a63d2222319f6df4b936a56",
+      "occurrences": 1
+    },
+    {
+      "region": "/parameter_rows:e72903f61e41",
+      "category": "unclassified-literal",
+      "literal_sha256": "9ef6e74f2f54cfbc9ee776f2d1655e3257c02328c8e04ba6e56146f7f93ee510",
+      "occurrences": 1
+    },
+    {
+      "region": "/parameter_rows:e72903f61e41",
+      "category": "unclassified-literal",
+      "literal_sha256": "e6fd22f2c70733f31b233363afa3940926c670bfa3517ebd3e93e1925cbb4bb9",
+      "occurrences": 1
+    },
+    {
+      "region": "/parameter_rows:e72903f61e41",
+      "category": "unclassified-literal",
+      "literal_sha256": "fdbb503f0941bd564ae0fd8ab194ce7333243a658fa600251befcd924ff039fd",
+      "occurrences": 1
+    },
+    {
+      "region": "/parameter_rows:e72903f61e41",
+      "category": "unclassified-literal",
+      "literal_sha256": "ff474c1edd620cbf527672e1cc2a84bd3f1170443ef28bbcc544ca61e815ce7a",
+      "occurrences": 1
+    },
+    {
+      "region": "/size_text:a84129f31410",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "8980690432e28451af683ccbc3fb4fe842b85f7730dd806d6de3f0f157df4c0f",
+      "occurrences": 1
+    },
+    {
+      "region": "/size_text:a84129f31410",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "924497b9e82f02798292eae1e5934532ee4c0f89f5025fbd5757896d77fa400c",
+      "occurrences": 1
+    },
+    {
+      "region": "/size_text:a84129f31410",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "a11b11e28d4a7c0668f88a21638e6e541a69ab90f0ddcd12cb5f24ab86ccc8da",
+      "occurrences": 1
+    },
+    {
+      "region": "/zip_files:dec948f9d108",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "78f47dc9e9951c7d1b05354de81b87d09193504fff4b088c782e7d31cd66d603",
+      "occurrences": 1
+    },
+    {
+      "region": "/zip_files:dec948f9d108",
+      "category": "unclassified-literal",
+      "literal_sha256": "8bb6c54cf824b2f1a7cdcaff27667e0684f24a607cf32b9093db5b9f72a9f2fb",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:979bfb9b98ce/order_pcb_path:0efef7d35201",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "7af0949f7a51d2a385940ce955e144e2381a45d49a7f254b908c9953f77de50c",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:979bfb9b98ce/order_pcb_path:0efef7d35201",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "c441e3347872c8852f371235e6868acd1d1f4df1b0ff31b2087bf32f7f136f4f",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:979bfb9b98ce/order_pcb_refresh:f2e88564b03d",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "3eb3445f8bec1f0d9283172fb9c42dcefffea56b18d3665c28978e99081907a6",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:979bfb9b98ce/order_pcb_refresh:f2e88564b03d",
+      "category": "presentation-candidate",
+      "literal_sha256": "4748f614d467c4db58ec72c69d48ef72f23f8068e580e264bb2c64cb057f6ee8",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:979bfb9b98ce/order_pcb_refresh:f2e88564b03d",
+      "category": "unclassified-literal",
+      "literal_sha256": "14ed65219a252f055cf735654cc0a1b62fc2968454a04654e79f4b9c06c42b3a",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:979bfb9b98ce/order_pcb_refresh:f2e88564b03d",
+      "category": "unclassified-literal",
+      "literal_sha256": "8f5632e562c663643796491225e36e79eb0409efb928c6b5e30b4f585ca02937",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:979bfb9b98ce/order_pcb_wait:a96dc267aa65",
+      "category": "unclassified-literal",
+      "literal_sha256": "14ed65219a252f055cf735654cc0a1b62fc2968454a04654e79f4b9c06c42b3a",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:979bfb9b98ce/order_pcb_window:a4e6dfccaf34",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "0fa34be9147fbd9aa27e19bfe47bc7989273f99f497af9bc217455c1becc2f7c",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:979bfb9b98ce/order_pcb_window:a4e6dfccaf34",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "2abf08249f6a22ecb1379d69c6868e538540c8d9e97fb501b16f63a012003a7a",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:979bfb9b98ce/order_pcb_window:a4e6dfccaf34",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "3fb6573735c39231ab46b98c07fdc7318b0218f3bef352d83f52d3928702b584",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:979bfb9b98ce/order_pcb_window:a4e6dfccaf34",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "d1a6171668d065c2ac3f3fc7a34808073a36cd1755bac0897866be3ca8b93f7f",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:979bfb9b98ce/order_pcb_window:a4e6dfccaf34",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "fc5b8a08ee7d2148ce38ffa9656f65a29ae6f7a315410278f15fc1eb0e3a197f",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:979bfb9b98ce/order_pcb_window:a4e6dfccaf34",
+      "category": "presentation-candidate",
+      "literal_sha256": "005300a0adbc26b9d8a477f521af9bdddfec1b1941c491788285ed91650cd74d",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:979bfb9b98ce/order_pcb_window:a4e6dfccaf34",
+      "category": "presentation-candidate",
+      "literal_sha256": "0781cdb921ec9e0ea02332c9210c06884ea5f9b59ac16c7b60586e1a6b69d48c",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:979bfb9b98ce/order_pcb_window:a4e6dfccaf34",
+      "category": "presentation-candidate",
+      "literal_sha256": "0898a14055331dbbc672bbfc417ccff55a084fe7bd6222243d3d7c2c2ac221b0",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:979bfb9b98ce/order_pcb_window:a4e6dfccaf34",
+      "category": "presentation-candidate",
+      "literal_sha256": "08e08b113371f41317917074a1efbc6ec678515ea5ababd20b6d87b68bd824eb",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:979bfb9b98ce/order_pcb_window:a4e6dfccaf34",
+      "category": "presentation-candidate",
+      "literal_sha256": "0c31cda96378b91be5a67cf169d6b0e09fc2b8232640050ab538a4e8c2970ef3",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:979bfb9b98ce/order_pcb_window:a4e6dfccaf34",
+      "category": "presentation-candidate",
+      "literal_sha256": "0f4e68a355f58b5d51f87d20fdcb80e9fb1610f109b89f0cb6a64a7de6599031",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:979bfb9b98ce/order_pcb_window:a4e6dfccaf34",
+      "category": "presentation-candidate",
+      "literal_sha256": "1bfd4794bcd094e2b404e5fb8d6a1c5c460f0ea1ecda064c6bdb246451d4bdca",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:979bfb9b98ce/order_pcb_window:a4e6dfccaf34",
+      "category": "presentation-candidate",
+      "literal_sha256": "20a4451a2936e4b27754314af65c2353b105c23574c9a4455a80e0e32646aedd",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:979bfb9b98ce/order_pcb_window:a4e6dfccaf34",
+      "category": "presentation-candidate",
+      "literal_sha256": "23ecd62969028286175d355fe4660b4128ee07b4ad556a42dab8493cde8bb7cd",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:979bfb9b98ce/order_pcb_window:a4e6dfccaf34",
+      "category": "presentation-candidate",
+      "literal_sha256": "2738dfc6b5edbc9a482353023b9e04e7dcfd406e2fc2f6d4bfd8a78582501288",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:979bfb9b98ce/order_pcb_window:a4e6dfccaf34",
+      "category": "presentation-candidate",
+      "literal_sha256": "3233345fa6494620d138ecfd8f5b0c608795e8586fcd4a8c7be9d8e017240d4d",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:979bfb9b98ce/order_pcb_window:a4e6dfccaf34",
+      "category": "presentation-candidate",
+      "literal_sha256": "3ee99f67802fb959a13c8a80a23eed83fba0365d35b940bb96b1a9ecd0309a3b",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:979bfb9b98ce/order_pcb_window:a4e6dfccaf34",
+      "category": "presentation-candidate",
+      "literal_sha256": "3f543b31585af1186a1e2d4348ffcde404fef3ac157f7d9390348c5cdffa6329",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:979bfb9b98ce/order_pcb_window:a4e6dfccaf34",
+      "category": "presentation-candidate",
+      "literal_sha256": "427f64f140f5566a3d0ff0055a41206cab9e26a8fdd3aa45962ea7c75f9475b6",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:979bfb9b98ce/order_pcb_window:a4e6dfccaf34",
+      "category": "presentation-candidate",
+      "literal_sha256": "661195428687c40d26cd370f96c73d69ccca707216901e0e984fdce31f220f16",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:979bfb9b98ce/order_pcb_window:a4e6dfccaf34",
+      "category": "presentation-candidate",
+      "literal_sha256": "6da61742df6030ef6b2928eb7971bf318d36cd735b0b486ca261fad0aff24a0d",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:979bfb9b98ce/order_pcb_window:a4e6dfccaf34",
+      "category": "presentation-candidate",
+      "literal_sha256": "871dff334a6801e0ddaddfc4eef147684a1a4489a13235caf722de6be494424a",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:979bfb9b98ce/order_pcb_window:a4e6dfccaf34",
+      "category": "presentation-candidate",
+      "literal_sha256": "8f565a7b10e5d86a012c9ebcc2d53d0fc68d66a96f3a28cad020d129b3347751",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:979bfb9b98ce/order_pcb_window:a4e6dfccaf34",
+      "category": "presentation-candidate",
+      "literal_sha256": "9537119829c52f47f79f79c8da45f8469a5cbc0806abb31474948459d1d2932b",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:979bfb9b98ce/order_pcb_window:a4e6dfccaf34",
+      "category": "presentation-candidate",
+      "literal_sha256": "cb9bd0a86fe4e792dbd8b2fa411b90620226c70b5b82e699ef15bf061af2a378",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:979bfb9b98ce/order_pcb_window:a4e6dfccaf34",
+      "category": "presentation-candidate",
+      "literal_sha256": "d3e098f9e040764285a95e79a92ef2814749dc4bdcc73df41cb3943c9069eeb4",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:979bfb9b98ce/order_pcb_window:a4e6dfccaf34",
+      "category": "presentation-candidate",
+      "literal_sha256": "d7cf5045c01b2eb981a4b2640ddf66c8de124d3874c0df894afd23a04e256eca",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:979bfb9b98ce/order_pcb_window:a4e6dfccaf34",
+      "category": "presentation-candidate",
+      "literal_sha256": "dbe5d5e4109b17648d5341e80238f54aafedbf05470d261988a3410ba6a33c2e",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:979bfb9b98ce/order_pcb_window:a4e6dfccaf34",
+      "category": "unclassified-literal",
+      "literal_sha256": "236588bfba69e3525fc46e1baca970d224bd0ad632844b0745218ccfb6374fe3",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:979bfb9b98ce/order_pcb_window:a4e6dfccaf34",
+      "category": "unclassified-literal",
+      "literal_sha256": "c15e15367ea4a121501a3d6d00f7d239260ad7aed761d688d1d20d979a97ddf6",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:979bfb9b98ce/save_order_package:368ea47377e0",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "73a538d4d174e523b995d63b49976060b9b79a30e96ebe88aff1f903620e7f03",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:979bfb9b98ce/save_order_package:368ea47377e0",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "78f47dc9e9951c7d1b05354de81b87d09193504fff4b088c782e7d31cd66d603",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:979bfb9b98ce/save_order_package:368ea47377e0",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "ace0dae4b34b705322816f2c83ca98e425a93ea0de007d68061dd2db0034df89",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:979bfb9b98ce/save_order_package:368ea47377e0",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "cd00179a39253fbd293e0b17d5e96e270bd13b8de5bac303d9127da3ab0adc0b",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:979bfb9b98ce/save_order_package:368ea47377e0",
+      "category": "unclassified-literal",
+      "literal_sha256": "12fb14467616a5de7576867f587fd1987284aa95c781a26d950c78525df8b54f",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:979bfb9b98ce/save_order_package:368ea47377e0",
+      "category": "unclassified-literal",
+      "literal_sha256": "8f5632e562c663643796491225e36e79eb0409efb928c6b5e30b4f585ca02937",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:979bfb9b98ce/save_order_package:368ea47377e0",
+      "category": "unclassified-literal",
+      "literal_sha256": "91a2d8d99ec44df7bf2d9282b1802b78fdcb40058bbe4ed7ce650803614ac87d",
+      "occurrences": 1
+    },
+    {
+      "region": "impl:979bfb9b98ce/save_order_package:368ea47377e0",
+      "category": "unclassified-literal",
+      "literal_sha256": "ab248bb377773f223d8f07c0b54b259ca0c9fb36d872cf6756c80d7125b50d28",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "1a092fbf09e0e09cb33f6e91059f4badebd686b6fbeba42afb24df7d95a679f8",
+      "occurrences": 1
+    }
+  ]
+}

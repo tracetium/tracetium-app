@@ -1,0 +1,16 @@
+__pycache__/
+*.egg-info/
+.pytest_cache/
+build/
+# W98 3D view: the shipped three.js build (MIT) is part of the package
+!src/tracetium/web/view3d/three/build/
+
+# private-derived example specs stay local only (designer 2026-10-22, D-004 b)
+examples/pwr_in.spec.json
+secrets/
+
+# W59: private-derived router outputs (never committed)
+out/
+
+# reports with corpus-derived content stay in the local workspace (RUNBOOK 0c private data) – never in the repo
+reports/

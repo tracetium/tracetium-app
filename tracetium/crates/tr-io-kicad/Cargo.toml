@@ -1,0 +1,28 @@
+[package]
+name = "tr-io-kicad"
+description = "Tracetium native KiCad project files (clean room): lossless S-expression reader / writer, schematic, board, libraries, project"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+tr-model = { workspace = true }
+# the project file is JSON
+serde_json = { workspace = true }
+
+[dev-dependencies]
+# the netlist comparison example compiles the sheets read here with the project's own connectivity engine
+tr-conn = { path = "../tr-conn" }
+# the board edits of the writer's black-box example are the editor's own operations
+tr-edit = { path = "../tr-edit" }
+# the rules read from a project file are checked with the project's own design rule check against the other
+# program's recorded results
+tr-check = { path = "../tr-check" }
+# the library-footprint comparison example compares pad copper as areas
+tr-geom = { path = "../tr-geom" }

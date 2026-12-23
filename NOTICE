@@ -1,0 +1,18 @@
+Tracetium
+Copyright (c) 2026 Tracetium Project and Tracetium contributors
+
+Tracetium (tracetium/) is licensed under either of the Apache License, Version 2.0 (tracetium/LICENSE-APACHE) or the MIT
+licence (tracetium/LICENSE-MIT) at your option. Its Rust dependencies are permissive only (cargo deny, tracetium/deny.toml).
+
+Bundled with Tracetium (not code dependencies):
+- IBM Plex Sans / IBM Plex Mono fonts (tracetium/assets/fonts/IBMPlex*.ttf, the unmodified upstream TrueType files of
+  IBM Plex release 6.1.1) – Copyright © 2017 IBM Corp., SIL Open Font License 1.1 (tracetium/assets/fonts/OFL.txt).
+- Tinos / Arimo / Cousine fonts, Regular + Bold (tracetium/assets/fonts/{Tinos,Arimo,Cousine}-*.ttf, the unmodified
+  Croscore files 1.33 / 1.33 / 1.23) – Copyright 2010 Google Inc., SIL Open Font License 1.1
+  (tracetium/assets/fonts/OFL-croscore.txt); metric-compatible substitutes for sheet fonts that are not installed.
+- tracetium/assets/nsis/installer.nsi is derived from the default NSIS template of cargo-packager 0.11.8
+  (Apache-2.0 OR MIT, © CrabNebula Ltd.); the Tracetium changes are marked in the file.
+
+Altium and Altium Designer are trademarks of Altium Ltd. Tracetium is not affiliated with or endorsed by Altium Ltd.
+Tracetium reads and writes files in formats used by Altium Designer® (nominative use only).
+

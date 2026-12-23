@@ -1,0 +1,36 @@
+[package]
+name = "tr-3d"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "Tracetium 3D: STEP AP214 assembly export without a CAD kernel, STEP tessellation and glTF mesh cache"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+truck-stepio = "0.3.0"
+# default features minus "vtk" (Q-336): the VTK writer is unused and its vtkio 0.6.3 pulls lz4_flex 0.7.5 + quick-xml 0.22 (RUSTSEC-2026-0041/0194/0195)
+truck-meshalgo = { version = "0.4.0", default-features = false, features = ["analyzers", "filters", "tessellation"] }
+truck-polymesh = "*"
+truck-topology = "*"
+truck-modeling = "*"
+sha2 = "0.10"
+tr-model = { path = "../tr-model" }
+earcut = "0.4"
+spade = "2.15.1"
+miniz_oxide = "0.8"
+# polygon booleans (solder mask, merged copper) – LGEO lane crate, same project
+tr-geom = { path = "../tr-geom" }
+
+
+# thread CPU clock for the phase grace (run 19); already in the tree via truck
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+serde_json = "1.0.154"
+# synthetic PcbDoc round trip through the main reader (tests only)
+tr-io-refeda = { path = "../tr-io-refeda" }
+cfb = "0.15"

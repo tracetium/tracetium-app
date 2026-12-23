@@ -1,0 +1,32 @@
+//! tr-geom — Tracetium geometry core (LGEO lane).
+//!
+//! Works on the shared document model `tr-model` (units: 1 = 10 pm, Y up):
+//! [`model`] turns a model board into per-layer shapes ([`board::GeomBoard`],
+//! kept in an R*-tree [`index`]), [`dist`] gives exact-enough distances,
+//! [`boolean`] polygon booleans / offsets, [`pour`] / [`tiled`] copper pour,
+//! [`drc`] clearance checking. See `lanes/lgeo/DESIGN.md`.
+#![forbid(unsafe_code)]
+
+pub mod board;
+pub mod boolean;
+pub mod check;
+pub mod conn;
+pub mod diag;
+pub mod dist;
+pub mod drc;
+pub mod edgegrid;
+pub mod holes;
+pub mod index;
+pub mod model;
+pub mod neck;
+pub mod outline_ops;
+pub mod plane;
+pub mod pour;
+pub mod prof;
+pub mod ratsnest;
+pub mod routed;
+pub mod shape;
+pub mod stored;
+pub mod synth;
+pub mod tiled;
+pub mod unused;

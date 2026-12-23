@@ -1,0 +1,57 @@
+name: Bug / problem
+description: Something in Tracetium does not work or behaves differently from the reference tool
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Screenshots are welcome (drag them into the text boxes). Do not attach design files (.SchDoc, .PcbDoc, .PrjPcb, libraries, Gerbers, zip) – describe the problem, or reproduce it on the built-in sample project. Do not write people's or companies' names into the text.
+  - type: input
+    id: version
+    attributes:
+      label: Build
+      description: Help › About shows it, e.g. "Tracetium 0.8.25 (f7b8ccc)" – or the Nightly release name
+      placeholder: "0.8.25 (f7b8ccc)"
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: System
+      options: ["Windows 11", "Windows 10", "Linux", "macOS", "other"]
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options: ["Schematic", "PCB", "Library", "Outputs (Gerber, BOM, P&P, PDF…)", "Project / opening files", "Window / UI", "Crash / freeze", "Other"]
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open …
+        2. Click …
+        3. …
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected (how the reference tool does it, if relevant)
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened instead
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else
+      description: Screenshots, error message text, monitor setup for window problems

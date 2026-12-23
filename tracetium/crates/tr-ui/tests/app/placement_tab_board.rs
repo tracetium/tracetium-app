@@ -1,0 +1,202 @@
+//! RUNBOOK §4g gap 17 [UX-BASE placement Tab] slice 3 (board Place › Via / Place › Line): Tab during the placement
+//! pauses it – Properties shows the via (Diameter, Hole Size) or the track (Width) being placed with the board's rule
+//! values; an edited value is used for every later via / track (Use rule goes back), a click while paused places
+//! nothing; Resume placement (or Tab again) continues; Esc leaves; the saved file holds the placed objects.
+use egui::accesskit::Role;
+use egui_kittest::kittest::{by, Queryable};
+use egui_kittest::Harness;
+use tr_model::units::{mil, mm, Point};
+use tr_ui::{Tab, Tool, TracetiumApp};
+
+const DOC: &str = "Demo.PcbDoc";
+
+fn harness() -> Harness<'static, TracetiumApp> {
+    let dir = std::env::temp_dir().join(format!(
+        "tr-ui-placetabb-{}-{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    let prj = tr_io_refeda::sample::write_sample_project(&dir).unwrap();
+    let mut app = TracetiumApp::new();
+    app.open_project(&prj).unwrap();
+    app.open_document(DOC);
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .with_step_dt(0.005)
+        .build_ui_state(|ui, app: &mut TracetiumApp| app.ui(ui), app);
+    h.run();
+    h
+}
+
+fn board(h: &Harness<'static, TracetiumApp>) -> tr_model::Board {
+    h.state().project.as_ref().unwrap().boards[DOC]
+        .as_ref()
+        .unwrap()
+        .board()
+        .clone()
+}
+
+fn click(h: &mut Harness<'static, TracetiumApp>, pos: egui::Pos2) {
+    h.hover_at(pos);
+    h.run();
+    h.run_steps(150);
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+    }
+    h.run();
+}
+
+fn key(h: &mut Harness<'static, TracetiumApp>, k: egui::Key) {
+    h.key_press(k);
+    h.run();
+}
+
+fn mm_text(c: i64) -> String {
+    let s = format!("{:.4}", tr_model::units::to_mm(c));
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    format!("{}mm", if s == "-0" { "0" } else { s })
+}
+
+fn retype(h: &mut Harness<'static, TracetiumApp>, old: &str, new: &str) {
+    h.query_all(by().role(Role::TextInput))
+        .find(|n| n.value().as_deref() == Some(old))
+        .unwrap_or_else(|| panic!("a field showing {old:?}"))
+        .focus();
+    h.run();
+    h.key_press(egui::Key::End);
+    for _ in 0..old.chars().count() {
+        h.key_press(egui::Key::Backspace);
+    }
+    h.run();
+    h.query_all(by().role(Role::TextInput))
+        .find(|n| n.is_focused())
+        .expect("focused field")
+        .type_text(new);
+    h.run();
+    h.key_press(egui::Key::Enter);
+    h.run();
+    h.run();
+}
+
+fn close(a: i64, b: i64) -> bool {
+    (a - b).abs() <= mil(0.01)
+}
+
+#[test]
+fn tab_pauses_via_placement_and_properties_set_diameter_and_hole() {
+    let mut h = harness();
+    let view = *h.state().project.as_ref().unwrap().views.get(DOC).unwrap();
+    let at = view.to_screen(Point::new(mil(400.0), mil(250.0)));
+    let at2 = view.to_screen(Point::new(mil(500.0), mil(250.0)));
+    let n0 = board(&h).vias().len();
+    let (rd, rh) = board(&h).via_style(None);
+    h.hover_at(at);
+    h.run();
+    key(&mut h, egui::Key::P);
+    key(&mut h, egui::Key::V);
+    assert_eq!(h.state().tool, Some(Tool::BoardVia));
+    key(&mut h, egui::Key::Tab);
+    assert!(h.state().placement_paused);
+    assert!(h
+        .query_by_label("PLACEMENT · PAUSED (Tab resumes)")
+        .is_some());
+    // the rule values are shown; a click while paused places nothing
+    click(&mut h, at);
+    assert_eq!(board(&h).vias().len(), n0);
+    assert_eq!(h.state().tool, Some(Tool::BoardVia), "the tool stays");
+    // a hole as large as the diameter is refused
+    retype(&mut h, &mm_text(rh.preferred), &mm_text(rd.preferred));
+    assert_eq!(h.state().board_defaults.via_hole, None);
+    retype(&mut h, &mm_text(rd.preferred), "1.2mm");
+    retype(&mut h, &mm_text(rh.preferred), "0.6mm");
+    assert!(close(
+        h.state().board_defaults.via_diameter.unwrap(),
+        mm(1.2)
+    ));
+    assert!(close(h.state().board_defaults.via_hole.unwrap(), mm(0.6)));
+    h.get_by_label("Resume placement").click();
+    h.run();
+    assert!(!h.state().placement_paused);
+    click(&mut h, at);
+    click(&mut h, at2);
+    let b = board(&h);
+    assert_eq!(b.vias().len(), n0 + 2);
+    let new: Vec<_> = b
+        .vias()
+        .iter()
+        .filter(|v| close(v.diameter, mm(1.2)) && close(v.hole, mm(0.6)))
+        .collect();
+    assert_eq!(new.len(), 2, "both vias use the edited size");
+    // Tab pauses, Tab resumes; Use rule goes back to the rule values
+    key(&mut h, egui::Key::Tab);
+    assert!(h.state().placement_paused);
+    h.get_by_label("Use rule").click();
+    h.run();
+    assert_eq!(h.state().board_defaults.via_diameter, None);
+    key(&mut h, egui::Key::Tab);
+    assert!(!h.state().placement_paused);
+    key(&mut h, egui::Key::Escape);
+    assert!(h.state().tool.is_none());
+    assert!(!h.state().placement_paused);
+    h.get_by_label("File").click();
+    h.run();
+    h.get_by_label("Save  Ctrl+S").click();
+    h.run();
+    assert!(!h.state().project.as_ref().unwrap().is_dirty(DOC));
+}
+
+#[test]
+fn tab_pauses_line_placement_and_properties_set_the_width() {
+    let mut h = harness();
+    let view = *h.state().project.as_ref().unwrap().views.get(DOC).unwrap();
+    let at = view.to_screen(Point::new(mil(250.0), mil(700.0)));
+    let at2 = view.to_screen(Point::new(mil(650.0), mil(700.0)));
+    let n0 = board(&h).tracks().len();
+    let rw = board(&h)
+        .width_rule(None, tr_model::Layer::Copper(0))
+        .preferred;
+    h.hover_at(at);
+    h.run();
+    key(&mut h, egui::Key::P);
+    key(&mut h, egui::Key::L);
+    assert!(matches!(h.state().tool, Some(Tool::BoardTrack(..))));
+    // P, L starts the line only (it used to open View Configuration too, which then took the Esc)
+    assert!(!h.state().open_tabs().contains(&Tab::ViewConfiguration));
+    key(&mut h, egui::Key::Tab);
+    assert!(h.state().placement_paused);
+    assert!(h
+        .query_by_label("PLACEMENT · PAUSED (Tab resumes)")
+        .is_some());
+    // a click while paused adds no corner
+    click(&mut h, at);
+    assert!(matches!(&h.state().tool, Some(Tool::BoardTrack(p, _)) if p.is_empty()));
+    retype(&mut h, &mm_text(rw), "0.5mm");
+    assert!(close(
+        h.state().board_defaults.track_width.unwrap(),
+        mm(0.5)
+    ));
+    key(&mut h, egui::Key::Tab);
+    assert!(!h.state().placement_paused);
+    click(&mut h, at);
+    click(&mut h, at2);
+    key(&mut h, egui::Key::Escape);
+    let b = board(&h);
+    assert_eq!(b.tracks().len(), n0 + 1);
+    // a straight horizontal track (both clicks on the same grid row) with the edited width
+    assert!(b
+        .tracks()
+        .iter()
+        .any(|t| close(t.width, mm(0.5)) && t.start.y == t.end.y && t.start.x != t.end.x));
+    key(&mut h, egui::Key::Escape);
+    assert!(h.state().tool.is_none());
+    h.get_by_label("File").click();
+    h.run();
+    h.get_by_label("Save  Ctrl+S").click();
+    h.run();
+    assert!(!h.state().project.as_ref().unwrap().is_dirty(DOC));
+}

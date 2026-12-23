@@ -1,0 +1,92 @@
+{
+  "schema": 1,
+  "source": "tracetium/crates/tr-ui/src/migrate.rs",
+  "source_sha256": "92224e83c904ae32f3db1d26edb789c38b55b6d5f3561fa3c191ca73dd8328fe",
+  "status": "candidate-superset; semantic sink classification pending spec review",
+  "excluded_test_literals": 43,
+  "counts": {
+    "indirect-format-candidate": 2,
+    "presentation-candidate": 1,
+    "unclassified-literal": 10
+  },
+  "entries": [
+    {
+      "region": "/config_once:a540b34018d7",
+      "category": "presentation-candidate",
+      "literal_sha256": "333bf001e10ed22fa6379aa6153d7fee660dccc3283e53537e2129498a8a0cd9",
+      "occurrences": 1
+    },
+    {
+      "region": "/legacy_config_dir:266e936dfdb8",
+      "category": "unclassified-literal",
+      "literal_sha256": "01843e195a5b7de24bfe63c306adb5b2620df9016676b5ed5b2fb741d85326c8",
+      "occurrences": 1
+    },
+    {
+      "region": "/legacy_config_dir:266e936dfdb8",
+      "category": "unclassified-literal",
+      "literal_sha256": "6f256a7c171e50267593d20b0ab4900ad1263576749f43969a7da7d33cc4fcaa",
+      "occurrences": 1
+    },
+    {
+      "region": "/legacy_config_dir:266e936dfdb8",
+      "category": "unclassified-literal",
+      "literal_sha256": "7ebe49d7bc7ab8841b895cca6efa744e01af7b6de7370bada025edb313a15a39",
+      "occurrences": 1
+    },
+    {
+      "region": "/legacy_config_dir:266e936dfdb8",
+      "category": "unclassified-literal",
+      "literal_sha256": "8c22023be663b439f2caa1124688d835f7c4d0900a58cb352fd3bcd78dec36af",
+      "occurrences": 1
+    },
+    {
+      "region": "/legacy_config_dir:266e936dfdb8",
+      "category": "unclassified-literal",
+      "literal_sha256": "9fe132f179fcc05f5f3711f4daa2b310f4349b6cec624709d8ff4bf509be565e",
+      "occurrences": 1
+    },
+    {
+      "region": "/legacy_config_dir:266e936dfdb8",
+      "category": "unclassified-literal",
+      "literal_sha256": "e2946cabbb26da3c076d98f3395e9fe1e0725ba39df2fe6e79f955408c07ed90",
+      "occurrences": 1
+    },
+    {
+      "region": "/legacy_config_dir:266e936dfdb8",
+      "category": "unclassified-literal",
+      "literal_sha256": "e4b81123a45ddf9921263393f97e677c52f674d11947e1248e701041eb66eab6",
+      "occurrences": 1
+    },
+    {
+      "region": "/legacy_config_dir:266e936dfdb8",
+      "category": "unclassified-literal",
+      "literal_sha256": "f720072eabdb05e58a9a815264c425b94ecea9f7501c26170969d662ff6350d9",
+      "occurrences": 1
+    },
+    {
+      "region": "/legacy_env:a3f71a330269",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "a14678fc2c4d4d2228b77a3b262e368aa8e9b203c8b3db1d1351069cad5981e4",
+      "occurrences": 1
+    },
+    {
+      "region": "/legacy_recovery_folder:9e0743e2a3f8",
+      "category": "indirect-format-candidate",
+      "literal_sha256": "5aeb7c890df23f9bd48bd81a2ddfc16659a1d49d503620c5d48fda44774ec67e",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "131979fbe504bbeec016b248e7c78bfc538e4f5601efb50efc7835abb29ecac7",
+      "occurrences": 1
+    },
+    {
+      "region": "module",
+      "category": "unclassified-literal",
+      "literal_sha256": "ecc42c647cc4beed57069fb2d694e7d4bf706388b935514eef2e095b34945456",
+      "occurrences": 1
+    }
+  ]
+}

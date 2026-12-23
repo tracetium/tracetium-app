@@ -1,0 +1,5 @@
+# path | category + reason (W94 / D-041). Only these files may name the reference EDA tool; everything else uses "RefEDA".
+NOTICE | b: trademark notice (Tracetium, repo root)
+README.md | a+b: compatibility sentence + trademark notice (repo root)
+tracetium/crates/tr-ui/src/notice.rs | b: trademark notice shown in Help › About (Tracetium)
+tracetium/tools/check_trademark.py | guard implementation (patterns name the word it looks for)
