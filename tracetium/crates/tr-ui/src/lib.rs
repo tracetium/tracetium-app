@@ -26,6 +26,7 @@ pub mod complinks;
 pub mod connections;
 pub mod convert;
 pub mod copytext;
+pub mod cross_map;
 pub mod dfm;
 pub mod dialog;
 pub mod differences;

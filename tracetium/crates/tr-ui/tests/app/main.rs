@@ -37,6 +37,7 @@ mod connections_q093;
 mod connections_q123;
 mod context_menu_q178;
 mod create_lib_symbol;
+mod cross_map;
 mod dfm;
 mod dialogs_close;
 mod directives;
