@@ -570,7 +570,8 @@ fn body_name(b: &Board, body: &ComponentBody) -> String {
 
 /// Placement that reproduces [`body_transform`] through the generic
 /// assembly placement (`T(0, 0, thickness) · model_offset` for a top
-/// placement at the origin).
+/// placement at the origin). `Placement::side` is the frame of the placement, always the top one here: the side the
+/// body is mounted on comes from [`placed_bodies`].
 fn body_placement(name: String, key: String, t: Transform, thickness: f64) -> Placement {
     Placement {
         refdes: name,
@@ -629,24 +630,39 @@ pub fn body_placements(
     b: &Board,
     thickness: f64,
 ) -> (Vec<Placement>, BTreeMap<String, StepFile>, Vec<String>) {
+    let (placed, generated, notes) = placed_bodies(b, thickness);
+    let pls = placed.into_iter().map(|(_, p)| p).collect();
+    (pls, generated, notes)
+}
+
+/// A 3D body's placement with the board side the body is mounted on.
+pub type PlacedBody = (tr_model::Side, Placement);
+
+/// [`body_placements`] with the side of every body (QUEUE Q-249), for a view that treats the two sides differently.
+pub fn placed_bodies(
+    b: &Board,
+    thickness: f64,
+) -> (Vec<PlacedBody>, BTreeMap<String, StepFile>, Vec<String>) {
     let mut pls = vec![];
     let mut generated = BTreeMap::new();
     let mut notes = vec![];
     for body in b.bodies().iter() {
         let name = body_name(b, body);
         match &body.model {
-            BodyModel::Step { model_id } => pls.push(body_placement(
-                name,
-                model_id.clone(),
-                body_transform(body, thickness),
-                thickness,
-            )),
+            BodyModel::Step { model_id } => {
+                let t = body_transform(body, thickness);
+                pls.push((
+                    body.side,
+                    body_placement(name, model_id.clone(), t, thickness),
+                ));
+            }
             BodyModel::Extruded => match extruded_body_model(body, thickness) {
                 Some(f) => {
                     let key = extruded_key(body);
                     generated.insert(key.clone(), f);
                     // geometry is already in board coordinates
-                    pls.push(body_placement(name, key, Transform::IDENTITY, thickness));
+                    let pl = body_placement(name, key, Transform::IDENTITY, thickness);
+                    pls.push((body.side, pl));
                 }
                 None => notes.push(format!("{name}: extruded body without outline / height")),
             },

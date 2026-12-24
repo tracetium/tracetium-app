@@ -346,3 +346,40 @@ fn a_power_port_without_the_key_keeps_its_rules() {
     let nl = two_on_one_sheet(Power("VCC"), Label("VCC")).compile(Scope::Hierarchical);
     assert_eq!(nets(&nl), ["VCC: A1 A2"]);
 }
+
+#[test]
+fn a_repeated_sheet_names_no_net_after_its_connector_or_port() {
+    // not measured: a connector is treated like a port, so the nets of the two placements never share a name
+    let run = |on: On| {
+        let top = Draw::default()
+            .symbol("S0", "A.SchDoc")
+            .symbol("S1", "A.SchDoc");
+        let a = Draw::default()
+            .part("A1", true, &[on])
+            .part("A2", true, &[on]);
+        let p = Project::of(vec![("A.SchDoc", a), ("Top.SchDoc", top)]);
+        nets(&p.compile(Scope::Hierarchical))
+    };
+    let automatic = ["NetA1_S0_1: A1_S0 A2_S0", "NetA1_S1_1: A1_S1 A2_S1"];
+    assert_eq!(run(Connector("X")), automatic);
+    assert_eq!(run(Port("X")), automatic);
+    assert_eq!(run(Label("X")), ["X_S0: A1_S0 A2_S0", "X_S1: A1_S1 A2_S1"]);
+}
+
+#[test]
+fn a_connector_joins_the_ports_of_two_other_sheets_of_its_symbol() {
+    // follows from the measured pairs (connector + port joined); this case itself is not measured
+    let run = |a: On| {
+        let top = Draw::default().symbol("S0", "A.SchDoc;B.SchDoc;C.SchDoc");
+        let one = |des: &str, on: On| Draw::default().part(des, true, &[on]);
+        let p = Project::of(vec![
+            ("A.SchDoc", one("A1", a)),
+            ("B.SchDoc", one("B1", Port("X"))),
+            ("C.SchDoc", one("C1", Port("X"))),
+            ("Top.SchDoc", top),
+        ]);
+        nets(&p.compile(Scope::Hierarchical))
+    };
+    assert_eq!(run(Connector("X")), ["X: A1 B1 C1"]);
+    assert_eq!(run(Connector("Y")).len(), 3, "the ports alone stay apart");
+}

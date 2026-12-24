@@ -211,6 +211,68 @@ fn board_with_bodies_exports_valid_step() {
     assert!((em.volume() - 62.5).abs() < 1e-6, "{}", em.volume());
 }
 
+/// QUEUE Q-249: every placement comes with the side its body is mounted on, and the geometry agrees with it: a bottom
+/// body lies below the board, a top one above. The placements themselves are the ones the STEP export writes.
+#[test]
+fn placed_bodies_carry_the_side_of_their_body() {
+    use tr_3d::from_model::{body_placements, placed_bodies};
+    use tr_model::units::mm;
+    use tr_model::Side::{Bottom, Top};
+    let mut b = tr_model::BoardBuilder::from_board(synth::model_board_with_bodies());
+    // free extruded bodies on both sides: an L (polygon) and a full circle (one arc)
+    let ell = tr_model::Contour::from_points([
+        Point::mm(2.0, 2.0),
+        Point::mm(8.0, 2.0),
+        Point::mm(8.0, 4.0),
+        Point::mm(4.0, 4.0),
+        Point::mm(4.0, 9.0),
+        Point::mm(2.0, 9.0),
+    ]);
+    let circle = tr_model::Contour::circle(Point::mm(50.0, 30.0), mm(2.0));
+    for (side, layer) in [(Top, 13), (Bottom, 14)] {
+        for outline in [&ell, &circle] {
+            let layer = tr_model::Layer::Mechanical(layer);
+            let model = tr_model::BodyModel::Extruded;
+            let id = b.add_body(None, layer, side, model, Point::mm(0.0, 0.0), [0.0; 3], 0);
+            let body = b.body_mut(id).unwrap();
+            body.outline = outline.clone();
+            (body.standoff, body.overall) = (mm(0.5), mm(3.0));
+        }
+    }
+    let b = b.build();
+    let th = 1.6;
+    let (placed, generated, _) = placed_bodies(&b, th);
+    let (plain, _, _) = body_placements(&b, th);
+    assert_eq!(placed.len(), b.bodies().len());
+    let models = models();
+    let mut seen = [0; 2];
+    for (((side, pl), body), p) in placed.iter().zip(b.bodies()).zip(&plain) {
+        assert_eq!(*side, body.side, "{}", pl.refdes);
+        let (t, u) = (pl.transform(th), p.transform(th));
+        assert_eq!((&pl.model, t.r, t.t), (&p.model, u.r, u.t));
+        let Some(f) = generated.get(&pl.model).or_else(|| models.get(&pl.model)) else {
+            assert_eq!(pl.refdes, "X1", "only X1 has no model");
+            continue;
+        };
+        let (m, _) = tessellate(&f.to_string(), &MeshOptions::default()).unwrap();
+        for q in &m.positions {
+            let z = t
+                .apply(tr_3d::geom::v3(q[0].into(), q[1].into(), q[2].into()))
+                .z;
+            match side {
+                Top => assert!(z > th - 1e-3, "{}: z {z}", pl.refdes),
+                Bottom => assert!(z < 1e-3, "{}: z {z}", pl.refdes),
+            }
+        }
+        seen[usize::from(*side == Bottom)] += 1;
+    }
+    assert_eq!(
+        seen,
+        [4, 3],
+        "top: U1, J1 and two free ones; bottom: U2 and two free ones"
+    );
+}
+
 #[test]
 fn bodies_scene_matches_step_export() {
     use tr_3d::from_model::{bodies_scene, export_board_step_bodies};
