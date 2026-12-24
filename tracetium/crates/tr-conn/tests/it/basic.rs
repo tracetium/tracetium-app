@@ -799,3 +799,63 @@ fn sole_labels_name_the_pins_local_nets() {
         Some((label("E"), "E".to_string()))
     );
 }
+
+/// Q-390: several top sheets are said by the ERC, too, in the scopes the project names (measured there only).
+#[test]
+fn several_top_sheets_are_a_violation_of_the_erc() {
+    let mk = |des: &str, doc: &str| {
+        let mut b = B::new();
+        b.part(des, 0.0, 0.0);
+        b.sheet(doc)
+    };
+    let (a, b) = (mk("R1", "a.SchDoc"), mk("R2", "b.SchDoc"));
+    let sheets = [("a.SchDoc", &a), ("b.SchDoc", &b)];
+    let ins = sheets.map(|(doc, sheet)| SheetIn { doc, sheet });
+    for (scope, times) in [
+        (Scope::Hierarchical, 1),
+        (Scope::StrictHierarchical, 1),
+        (Scope::Automatic, 0),
+        (Scope::Flat, 0),
+        (Scope::Global, 0),
+    ] {
+        let nl = compile(&ins, &opts(scope));
+        let said: Vec<_> = tr_conn::erc::check(&nl, &sheets)
+            .into_iter()
+            .filter(|v| v.kind == "Sheet symbols" && v.level == 1)
+            .collect();
+        assert_eq!(said.len(), times, "{scope:?} {said:?}");
+        for v in said {
+            assert!(v.text.contains("(a.SchDoc, b.SchDoc)"));
+            assert!(nl.classes.warnings.contains(&v.text));
+        }
+    }
+}
+
+/// Q-390: two sheets, each with one pin on the power port VCC. The matrix reports every pair, and only the scopes with
+/// project-wide power ports connect the two pins.
+#[test]
+fn power_ports_of_strict_hierarchical_scope_stay_on_their_sheet_in_the_erc() {
+    let mk = |des: &str, doc: &str| {
+        let mut b = B::new();
+        b.part(des, 0.0, 0.0);
+        b.named(SchKind::PowerPort, 0.0, 0.0, "VCC");
+        b.sheet(doc)
+    };
+    let (a, b) = (mk("R1", "a.SchDoc"), mk("R2", "b.SchDoc"));
+    let sheets = [("a.SchDoc", &a), ("b.SchDoc", &b)];
+    let ins = sheets.map(|(doc, sheet)| SheetIn { doc, sheet });
+    let matrix: String = (1..=17)
+        .map(|k| format!("L{k}={}\n", "W".repeat(17)))
+        .collect();
+    for (mode, joined) in [(1, true), (2, true), (3, true), (4, false)] {
+        let text = format!("[Design]\nHierarchyMode={mode}\n[ERC Connection Matrix]\n{matrix}");
+        let nl = compile(&ins, &Options::from_prjpcb(&text));
+        assert_eq!(nl.net_of("R1", "1") == nl.net_of("R2", "1"), joined);
+        let v: Vec<String> = tr_conn::erc::connection_problems(&nl, &sheets, &text)
+            .into_iter()
+            .map(|v| v.text)
+            .collect();
+        let want: &[&str] = if joined { &["Pin R1-1, Pin R2-1"] } else { &[] };
+        assert_eq!(v, want, "HierarchyMode={mode}");
+    }
+}

@@ -4,7 +4,7 @@
 use egui_kittest::kittest::Queryable;
 use egui_kittest::Harness;
 use std::path::PathBuf;
-use tr_io_refeda::sample::write_schdoc_records;
+use tr_io_refeda::sample::{write_sample_pcbdoc, write_schdoc_records};
 use tr_ui::projopts::{net_scope_text, Settings, Tab};
 use tr_ui::TracetiumApp;
 
@@ -152,4 +152,30 @@ fn a_project_without_the_key_is_automatic() {
         now.write(&was, &t),
         format!("[Design]\r\nVersion=1.0\r\nHierarchyMode=3\r\n{TAIL}")
     );
+}
+
+/// Two sheets without a sheet symbol: in a hierarchical scope Validate, the netlist export and Update PCB say that the
+/// reference tool leaves the parts of one out.
+#[test]
+fn several_top_sheets_are_said_wherever_the_netlist_is_used() {
+    for (mode, times) in [(1, 0), (2, 1)] {
+        let head = format!(
+            "[Design]\r\nVersion=1.0\r\nHierarchyMode={mode}\r\n[Document3]\r\nDocumentPath=Board.PcbDoc\r\n"
+        );
+        let (mut h, prj) = open(&format!("tops{mode}"), &head);
+        let said = |app: &TracetiumApp| {
+            let what = "2 sheets have no sheet symbol (A.SchDoc, B.SchDoc)";
+            let warning = |m: &&String| m.starts_with("[Warning]") && m.contains(what);
+            app.messages.iter().filter(warning).count()
+        };
+        h.state_mut().validate();
+        assert_eq!(said(h.state()), times, "Validate {:?}", h.state().messages);
+        assert!(h.state_mut().export_netlist().is_some());
+        assert_eq!(said(h.state()), times, "netlist {:?}", h.state().messages);
+        h.state_mut().messages.clear();
+        write_sample_pcbdoc(&prj.with_file_name("Board.PcbDoc")).unwrap();
+        assert!(h.state_mut().open_eco("Board.PcbDoc").is_some());
+        assert_eq!(said(h.state()), times, "board {:?}", h.state().messages);
+        let _ = std::fs::remove_dir_all(prj.parent().unwrap());
+    }
 }
