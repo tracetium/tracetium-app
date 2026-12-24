@@ -457,28 +457,14 @@ pub fn placement_part_ui(
                 ui.end_row();
             }
             // Q-015: which part of a multi-part component is on the cursor (PartCount = parts + 1)
-            let parts = clip
-                .first()
-                .filter(|c| c.kind == SchKind::Component)
-                .map(|c| (c.part_count - 1, c.current_part.max(1)));
-            if let Some((n, cur)) = parts.filter(|(n, _)| *n > 1) {
+            if let Some((c, kids)) = clip
+                .split_first()
+                .filter(|(c, _)| c.kind == SchKind::Component && c.part_count > 2)
+            {
                 ui.label("Part");
-                let mut pick = cur;
-                egui::ComboBox::from_id_salt("pl_part_part")
-                    .selected_text(format!(
-                        "{} ({cur} of {n})",
-                        tr_model::sch::part_suffix(cur)
-                    ))
-                    .show_ui(ui, |ui| {
-                        for k in 1..=n {
-                            ui.selectable_value(
-                                &mut pick,
-                                k,
-                                format!("{} ({k} of {n})", tr_model::sch::part_suffix(k)),
-                            );
-                        }
-                    });
-                if pick != cur {
+                let cur = c.current_part.max(1);
+                let pick = crate::part_properties::part_combo(ui, "pl_part_part", c, kids.iter());
+                if let Some(pick) = pick.filter(|p| *p != cur) {
                     set_clip_part(clip, pick);
                 }
                 ui.end_row();

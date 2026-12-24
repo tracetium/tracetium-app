@@ -170,6 +170,8 @@ pub enum Step {
     WaitPartSuffixes(String, [usize; 3]),
     /// Wait until the last paint of a document drew exactly `n` parameters as `<Name>: <Value>` (Q-340).
     WaitParamNames(String, usize),
+    /// Wait until the document's last paint drew exactly this many negation bars over net labels (Q-338).
+    WaitOverbars(String, usize),
     /// Wait until the last paint of a document drew (`true`) / did not draw (`false`) the electrical hot spot cross
     /// of the electrical grid snap (QUEUE Q-016).
     WaitHotspot(String, bool),
@@ -196,6 +198,8 @@ pub enum Step {
     /// Wait until the sheet painter of this document drew exactly this many placeholders `unsupported: record <n>`
     /// (paint stats `unsupported`, QUEUE Q-227).
     WaitUnsupported(String, usize),
+    /// Wait until the board's last paint drew exactly .1 3D bodies, .2 of them hatched (QUEUE Q-437).
+    WaitBodies(String, usize, usize),
     /// Wait until the sheet painter of this document drew exactly .1 Standard title blocks as measured, exactly .2 as
     /// the placeholder `unsupported: standard title block`, and at least .3 special strings with a value from a
     /// project parameter (paint stats `title_block` / `title_block_placeholder` / `special_from_project`, QUEUE Q-240).
@@ -2186,6 +2190,7 @@ impl DriverState {
                     self.finish_step(false, d);
                 }
             }
+            Step::WaitOverbars(doc, n) => self.wait_overbars(&doc, n, timeout),
             Step::WaitHotspot(doc, want) => {
                 let st = self.paint.get(&doc).copied().unwrap_or_default();
                 let d = format!("hotspot crosses {}", st.hotspots);
@@ -2265,6 +2270,7 @@ impl DriverState {
                     self.finish_step(false, d);
                 }
             }
+            Step::WaitBodies(doc, n, h) => body_scripts::wait(self, &doc, n, h, timeout),
             Step::WaitUnsupported(doc, n) => {
                 let st = self.paint.get(&doc).copied().unwrap_or_default();
                 let d = format!("unsupported {} objects {}", st.unsupported, st.objects);
@@ -4607,10 +4613,13 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
         "schclip" => clip_scripts::sch_clip(arg),
         "pinplace" => lib_scripts::pin_place(arg), // Q-342 step 2 (G23)
         "noercval" => erc_scripts::noerc_validate(arg), // Q-402 step 2 (G23)
+        "offsheet" => erc_scripts::off_sheet_connector(arg), // Q-400 step 1 (G23)
         "findtext" => find_scripts::find_text(arg), // Q-408 (G22)
+        "netnegate" | "netnegate2" => net_label_scripts::by_name(name, arg), // Q-338 (G22)
+        "alignsheet" => align_scripts::align_sheet(arg), // Q-406, Q-407 (G22)
         "recentdocs" => env_scripts::recent_docs(arg), // Q-343 (G23)
         // G23
-        "arrangerect" | "sheetsnap" | "selcopper" | "selphys" | "pinshort" => sheet_grid_scripts::by_name(name, arg),
+        "arrangerect" | "sheetsnap" | "selcopper" | "selphys" | "pinshort" | "view3dpresets" => sheet_grid_scripts::by_name(name, arg),
         "paramgrid" => param_scripts::param_grid(arg), // Q-340 step 2 (G23)
         "partprops" => part_properties_scripts::part_props(arg), // Q-349
         "partupright" => param_scripts::part_upright(arg), // Q-364 (G23)
@@ -10830,11 +10839,11 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
         }
         "partmulti" => {
             // QUEUE Q-015 (P-schematic-0170 / 0182): Child.SchDoc – Place › Part… › Library = Dual.SchLib › Load ›
-            // DUAL › OK; the two-part component floats on the cursor (drawn), Tab pauses (Properties › Part A (1 of 2)),
+            // DUAL › OK; the two-part component floats on the cursor (drawn), Tab pauses (Properties › Part A of Parts 2),
             // Designator U? → U1, Tab resumes, three clicks place U1A (1500,1500), U1B (2500,1500), U2A (3500,1500)
-            // mil, Tab shows part B (2 of 2) and U2 for the next one, Tab resumes, Esc; a click selects U2A and
-            // Properties › Part picks B (2 of 2); File › Save (install_test checks the saved parts: CurrentPartId
-            // 1 / 2 / 2 and designators U1, U1, U2)
+            // mil, Tab shows Part B and U2 for the next one, Tab resumes, Esc; a click selects U2A and
+            // Properties › Part picks Part B; File › Save (install_test checks the saved parts: CurrentPartId
+            // 1 / 2 / 2 and designators U1, U1, U2); Tools › Annotate shows the parts as numbers (Q-305)
             let sch = c("Child.SchDoc");
             let paused = c("PLACEMENT · PAUSED (Tab resumes)");
             let key = |name: &str, kk: egui::Key| k(name, Step::Key(kk, egui::Modifiers::NONE));
@@ -10894,8 +10903,8 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                     Step::WaitLabel(paused.clone(), 1),
                 ),
                 k(
-                    "Properties › Part A (1 of 2)",
-                    Step::WaitLabel(c("A (1 of 2)"), 1),
+                    "Properties › Part A of Parts 2",
+                    Step::WaitLabel(c("Part A"), 1),
                 ),
                 k("Properties › field U?", Step::ClickField(c("U?"))),
                 k("settle (field focused)", Step::Frames(5)),
@@ -10925,8 +10934,8 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                 key("Tab pauses again", egui::Key::Tab),
                 k("paused", Step::WaitLabel(paused.clone(), 1)),
                 k(
-                    "the next one is part B (2 of 2)",
-                    Step::WaitLabel(c("B (2 of 2)"), 1),
+                    "the next one is Part B",
+                    Step::WaitLabel(c("Part B"), 1),
                 ),
                 k("… of U2", Step::WaitLabel(c("U2"), 1)),
                 key("Tab resumes", egui::Key::Tab),
@@ -10945,11 +10954,11 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                     Step::ClickWorld(sch.clone(), 3500.0, 1500.0),
                 ),
                 k(
-                    "Properties › Part A (1 of 2)",
-                    Step::WaitLabel(c("A (1 of 2)"), 1),
+                    "Properties › Part A of Parts 2",
+                    Step::WaitLabel(c("Part A"), 1),
                 ),
-                k("open the Part drop-down", Step::Click(c("A (1 of 2)"))),
-                k("pick B (2 of 2)", Step::Click(c("B (2 of 2)"))),
+                k("open the Part drop-down", Step::Click(c("Part A"))),
+                k("pick Part B", Step::Click(c("Part B"))),
                 k("settle", Step::Frames(3)),
                 k("Edit", Step::Click(c("Edit"))),
                 k(
@@ -10966,6 +10975,22 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                 ),
                 key("close the menu (Escape)", egui::Key::Escape),
                 k("settle", Step::Frames(5)),
+                // Q-305: the Sub columns of the Annotate window hold part numbers, not letters
+                k("Tools", Step::Click(c("Tools"))),
+                k("Tools › Annotation", Step::ClickContains(c("Annotation"))),
+                k(
+                    "Tools › Annotation › Annotate Schematics…",
+                    Step::Click(c("Annotate Schematics…")),
+                ),
+                k(
+                    "Annotate window: Proposed Change List",
+                    Step::WaitLabel(c("Proposed Change List"), 1),
+                ),
+                k(
+                    "Sub of U1B and U2B is 2 (current and proposed)",
+                    Step::WaitLabel(c("2"), 4),
+                ),
+                k("no part letters in the list", Step::WaitGone(c("B"))),
             ];
             Some(v)
         }
@@ -13845,8 +13870,8 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
             ]);
             Some(v)
         }
-        // QUEUE Q-096 phase 5 / Q-319: ui_driver/eco_scripts.rs (G23)
-        "ecobodies" | "ecoturn" | "ecoarcs" => eco_scripts::bodies(name, arg),
+        // QUEUE Q-096 phase 5 / Q-319 / Q-437: ui_driver/eco_scripts.rs (G23)
+        "ecobodies" | "ecoturn" | "ecoarcs" | "bodies2d" => eco_scripts::bodies(name, arg),
         "diffrules" => eco_scripts::rule_differences(arg), // Q-303 (G23)
         "ecoclasses" => design_sync_scripts::ecoclasses(arg),
         "ecoparams" => design_sync_scripts::ecoparams(arg),
@@ -26017,7 +26042,9 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
 }
 
 mod addnew_scripts;
+mod align_scripts;
 mod assembly_scripts;
+mod body_scripts;
 mod clip_scripts;
 mod design_sync_scripts;
 mod draft_scripts;
@@ -26028,6 +26055,7 @@ mod fill_scripts;
 mod find_scripts;
 mod kicad_scripts;
 mod lib_scripts;
+mod net_label_scripts;
 mod param_scripts;
 mod part_properties_scripts;
 mod placetab_scripts;

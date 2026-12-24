@@ -2,7 +2,7 @@
 //! the sub-part, and the choice of the part a multi-part symbol shows. A module of its own (G22).
 use std::collections::BTreeSet;
 use tr_edit::annotate::PartLock;
-use tr_model::sch::{SchKind, SchObject, Sheet};
+use tr_model::sch::{SchKind, SchObject};
 
 /// The Part list shows every part up to this number. A file that claims more (its count is not trusted, G11) lists
 /// only the parts it has drawn objects for.
@@ -17,10 +17,13 @@ struct PartChoice {
     drawn: bool,
 }
 
-/// The parts component `c` can show, `n` = the number of parts its record gives.
-fn part_choices(sheet: &Sheet, c: &SchObject, n: i32) -> Vec<PartChoice> {
-    let owned: BTreeSet<i32> = sheet
-        .children(c.id)
+/// The parts component `c` with the child objects `kids` can show, `n` = the number of parts its record gives.
+fn part_choices<'a>(
+    kids: impl Iterator<Item = &'a SchObject>,
+    c: &SchObject,
+    n: i32,
+) -> Vec<PartChoice> {
+    let owned: BTreeSet<i32> = kids
         .filter(|o| o.owner_display_mode == c.display_mode && is_symbol_body(o.kind))
         .map(|o| o.owner_part)
         .collect();
@@ -57,41 +60,62 @@ fn is_symbol_body(k: SchKind) -> bool {
     )
 }
 
-fn part_text(k: i32, n: i32) -> String {
-    format!("{} ({k} of {n})", tr_model::sch::part_suffix(k))
-}
-
-/// The row Part of a component with more than one part: its lock and the drop-down with the part the symbol shows
-/// (Q-015; one undo step). `PartCount` is stored as parts + 1.
-pub(crate) fn part_row(ui: &mut egui::Ui, ed: &mut tr_edit::SheetEditor, c: &SchObject) {
+/// The Part list: `Part AA` (`Part 27` with a numeric suffix style), then `of Parts 60` (measured, Q-305). `None` when
+/// component `c` has one part; else the picked part, the current one when nothing was picked. `kids` = its objects.
+/// `PartCount` is stored as parts + 1.
+pub(crate) fn part_combo<'a>(
+    ui: &mut egui::Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    c: &SchObject,
+    kids: impl Iterator<Item = &'a SchObject>,
+) -> Option<i32> {
     if c.part_count <= 2 {
-        return;
+        return None;
     }
     let (n, cur) = (c.part_count - 1, c.current_part.max(1));
-    ui.horizontal(|ui| {
-        ui.label("Part");
-        lock_box(ui, ed, c, PartLock::Part);
-    });
+    let text = |k| {
+        let style = tr_model::sch::part_suffix_style();
+        format!("Part {}", tr_model::sch::part_name_in(k, style))
+    };
     let mut pick = cur;
-    // a locked part cannot be picked until it is unlocked (measured: its list opens only then)
-    let list = ui.add_enabled_ui(!PartLock::Part.is_on(c), |ui| {
-        egui::ComboBox::from_id_salt(("ppart", c.id.0))
-            .selected_text(part_text(cur, n))
+    ui.horizontal(|ui| {
+        egui::ComboBox::from_id_salt(id)
+            .width(64.0)
+            .selected_text(text(cur))
             .show_ui(ui, |ui| {
-                for k in part_choices(&ed.sheet, c, n) {
+                for k in part_choices(kids, c, n) {
                     ui.add_enabled_ui(k.drawn, |ui| {
-                        ui.selectable_value(&mut pick, k.part, part_text(k.part, n))
+                        ui.selectable_value(&mut pick, k.part, text(k.part))
                             .on_disabled_hover_text(
-                                "This part has no pins or graphics in the display mode of the symbol",
-                            );
+                            "This part has no pins or graphics in the display mode of the symbol",
+                        );
                     });
                 }
             })
             .response
+            .on_disabled_hover_text("Locked – unlock to change the part");
+        ui.label(format!("of Parts {n}"));
     });
-    list.inner
-        .on_disabled_hover_text("Locked – unlock to change the part");
-    if pick != cur {
+    Some(pick)
+}
+
+/// The row Part of a component with more than one part: its lock and the list with the part the symbol shows (Q-015;
+/// one undo step). A locked part cannot be picked until it is unlocked (measured: its list opens only then).
+pub(crate) fn part_row(ui: &mut egui::Ui, ed: &mut tr_edit::SheetEditor, c: &SchObject) {
+    if c.part_count <= 2 {
+        return;
+    }
+    ui.horizontal(|ui| {
+        ui.label("Part");
+        lock_box(ui, ed, c, PartLock::Part);
+    });
+    let open = !PartLock::Part.is_on(c);
+    let pick = ui
+        .add_enabled_ui(open, |ui| {
+            part_combo(ui, ("ppart", c.id.0), c, ed.sheet.children(c.id))
+        })
+        .inner;
+    if let Some(pick) = pick.filter(|p| *p != c.current_part.max(1)) {
         ed.modify(c.id, "Change Part", |x| x.current_part = pick);
     }
     ui.end_row();
@@ -138,7 +162,7 @@ pub(crate) fn lock_box(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tr_model::sch::SchId;
+    use tr_model::sch::{SchId, Sheet};
 
     /// A component (id 0) with `objs` = (kind, owner part, display mode).
     fn sheet(objs: &[(SchKind, i32, i32)]) -> Sheet {
@@ -156,7 +180,7 @@ mod tests {
     }
 
     fn drawn(s: &Sheet, n: i32) -> Vec<i32> {
-        part_choices(s, &s.objects[0], n)
+        part_choices(s.children(SchId(0)), &s.objects[0], n)
             .iter()
             .filter(|c| c.drawn)
             .map(|c| c.part)
@@ -174,7 +198,11 @@ mod tests {
             (Parameter, 3, 0),
             (Implementation, -1, 0),
         ]);
-        assert_eq!(part_choices(&s, &s.objects[0], 4).len(), 4, "all listed");
+        assert_eq!(
+            part_choices(s.children(SchId(0)), &s.objects[0], 4).len(),
+            4,
+            "all listed"
+        );
         assert_eq!(drawn(&s, 4), [1, 4]);
         s.objects[0].display_mode = 1;
         assert_eq!(drawn(&s, 4), [2]);
@@ -197,7 +225,7 @@ mod tests {
             (SchKind::Pin, 5000, 0),
             (SchKind::Pin, i32::MIN, 1),
         ]);
-        let all = part_choices(&s, &s.objects[0], i32::MAX - 1);
+        let all = part_choices(s.children(SchId(0)), &s.objects[0], i32::MAX - 1);
         assert_eq!(all.len(), LISTED_PARTS as usize + 1);
         assert_eq!(drawn(&s, i32::MAX - 1), [1, 5000]);
         assert_eq!(drawn(&s, 4999), [1], "a part past the count is not one");

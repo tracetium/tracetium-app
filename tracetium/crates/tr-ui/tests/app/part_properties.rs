@@ -164,19 +164,19 @@ fn annotate_reads_the_locks_and_a_locked_part_cannot_be_picked_until_unlocked() 
 
     // the list of a locked part stays closed (measured in the reference tool), unlocking opens it
     let list_off = |h: &Harness<'static, TracetiumApp>| {
-        h.get_by(|n| n.role() == Role::ComboBox && n.value().as_deref() == Some("A (1 of 3)"))
+        h.get_by(|n| n.role() == Role::ComboBox && n.value().as_deref() == Some("Part A"))
             .accesskit_node()
             .is_disabled()
     };
     assert!(list_off(&h));
-    h.get_by(|n| n.role() == Role::ComboBox && n.value().as_deref() == Some("A (1 of 3)"))
+    h.get_by(|n| n.role() == Role::ComboBox && n.value().as_deref() == Some("Part A"))
         .click();
     h.run_steps(4);
-    assert!(h.query_by_label("B (2 of 3)").is_none());
+    assert!(h.query_by_label("Part B").is_none());
     click_box(&mut h, "Lock Part");
     assert!(!list_off(&h));
     let d = depth(&mut h);
-    pick_part(&mut h, "A (1 of 3)", "B (2 of 3)");
+    pick_part(&mut h, "Part A", "Part B");
     assert_eq!(comp(&sheet(&h), 0).current_part, 2);
     assert_eq!(depth(&mut h), d + 1);
     let field = |h: &Harness<'static, TracetiumApp>, v: &str| {
@@ -226,16 +226,15 @@ fn a_part_with_nothing_to_draw_is_listed_but_cannot_be_picked() {
     let (mut h, _dir) = harness();
     let before = sheet(&h).objects;
     let d = depth(&mut h);
-    open_part_list(&mut h, "A (1 of 3)");
+    open_part_list(&mut h, "Part A");
     let entry = |h: &Harness<'static, TracetiumApp>, l: &str| {
         h.get_by(|n| n.role() == Role::Button && n.label().as_deref() == Some(l))
             .accesskit_node()
             .is_disabled()
     };
-    assert!(!entry(&h, "A (1 of 3)") && !entry(&h, "B (2 of 3)"));
-    assert!(entry(&h, "C (3 of 3)"), "part 3 has no pins or graphics");
-    h.get_by(|n| n.label().as_deref() == Some("C (3 of 3)"))
-        .click();
+    assert!(!entry(&h, "Part A") && !entry(&h, "Part B"));
+    assert!(entry(&h, "Part C"), "part 3 has no pins or graphics");
+    h.get_by(|n| n.label().as_deref() == Some("Part C")).click();
     h.run_steps(4);
     assert_eq!(sheet(&h).objects, before);
     assert_eq!(depth(&mut h), d);

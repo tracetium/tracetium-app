@@ -101,6 +101,7 @@ fn hidden_kinds_are_not_picked() {
     s.set_look(
         ObjClass::Tracks,
         ObjLook {
+            draft: false,
             hidden: true,
             transparency: 0,
         },
@@ -115,6 +116,7 @@ fn hidden_kinds_are_not_picked() {
     s.set_look(
         ObjClass::Tracks,
         ObjLook {
+            draft: false,
             hidden: false,
             transparency: 100,
         },
@@ -124,6 +126,7 @@ fn hidden_kinds_are_not_picked() {
     s.set_look(
         ObjClass::Tracks,
         ObjLook {
+            draft: false,
             hidden: false,
             transparency: 70,
         },

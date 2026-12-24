@@ -72,13 +72,27 @@ pub const PCB_BOTTOM: Color32 = hex(0x4697e4);
 pub const PCB_TOP_OVERLAY: Color32 = hex(0xf1eabc);
 pub const PCB_BOTTOM_OVERLAY: Color32 = hex(0xf0ad7f);
 pub const PCB_SOLDER: Color32 = hex(0x9e6199);
-pub const PCB_MECH: Color32 = hex(0xf0a7e9);
+pub const PCB_MECH: Color32 = MECH_REPEAT[0];
+/// Mechanical 16 and 32 on screen. Their measured colour is black, which nobody sees on the dark canvas.
+pub const PCB_MECH_BLACK: Color32 = hex(0x5a5e66);
 pub const PCB_KEEPOUT: Color32 = hex(0xbbc855);
 pub const PCB_MULTI: Color32 = hex(0xe1b75c);
 pub const PCB_PASTE: Color32 = hex(0x8f949c);
 pub const PCB_OUTLINE: Color32 = hex(0xeceef0);
 /// Connection lines (what is left to route) – a light neutral that reads on every layer colour.
 pub const PCB_CONNECTION: Color32 = hex(0xb9bec6);
+
+/// Measured default colours of the mechanical layers 1 to 4 (Q-279); the following layers repeat them in fours.
+pub const MECH_REPEAT: [Color32; 4] = [hex(0xff00ff), hex(0x800080), hex(0x008000), hex(0x808000)];
+
+/// Default colour of mechanical layer `n` (1-based): the measured repeat of four, `black` for 16 and 32. Measured up to
+/// layer 32; above it the repeat simply goes on.
+pub fn mechanical(n: u16, black: Color32) -> Color32 {
+    match n {
+        16 | 32 => black,
+        n => MECH_REPEAT[usize::from(n.saturating_sub(1) % 4)],
+    }
+}
 
 // power map (Tools > Power Analysis, docs/pdn-ui.md M4): one ordered scale from dark to light. The order is carried by
 // lightness, so it also reads with a colour vision deficiency and in greyscale.
@@ -197,6 +211,10 @@ mod tests {
             ("Bottom Overlay", PCB_BOTTOM_OVERLAY),
             ("Top Solder", PCB_SOLDER),
             ("Mechanical 1", PCB_MECH),
+            ("Mechanical 2", MECH_REPEAT[1]),
+            ("Mechanical 3", MECH_REPEAT[2]),
+            ("Mechanical 4", MECH_REPEAT[3]),
+            ("Mechanical 16", PCB_MECH_BLACK),
             ("Keep-Out", PCB_KEEPOUT),
             ("Multi-Layer", PCB_MULTI),
             ("Top Paste", PCB_PASTE),

@@ -2,8 +2,8 @@
 use super::*;
 
 /// QUEUE Q-349: Child.SchDoc – Place › Part DUAL of Dual.SchLib at (1500,1500) mil; selected, Properties › Lock
-/// Designator and Lock Part (the Part list is disabled), unlocked Part A → B, Undo and Redo, locked, File › Save; the tab is closed
-/// and the sheet opened again: Lock Part off is an unlock (Edit shows Undo Unlock Part), so the lock was read from
+/// Designator and Lock Part (the Part list is disabled), unlocked Part A → B, Undo and Redo, locked, File › Save; the
+/// tab is closed and the sheet opened again: Lock Part off is an unlock (Edit shows Undo Unlock Part), so the lock was read from
 /// the file; File › Save. The install tests read CurrentPartId=2 and DesignatorLocked=T and PartIDLocked=F.
 pub(super) fn part_props(arg: &str) -> Option<Vec<(String, Step)>> {
     let k = |path: &str, s: Step| (c(path), s);
@@ -113,17 +113,17 @@ pub(super) fn part_props(arg: &str) -> Option<Vec<(String, Step)>> {
     v.extend([
         k(
             "the Part drop-down of a locked part is disabled",
-            Step::WaitEnabled(c("A (1 of 2)"), false),
+            Step::WaitEnabled(c("Part A"), false),
         ),
         k("Properties › Lock Part off", Step::Click(c("Lock Part"))),
         settle(3),
-        k("open the Part drop-down", Step::Click(c("A (1 of 2)"))),
-        k("pick B (2 of 2)", Step::Click(c("B (2 of 2)"))),
+        k("open the Part drop-down", Step::Click(c("Part A"))),
+        k("pick Part B", Step::Click(c("Part B"))),
         settle(3),
         ctrl("Ctrl+Z", egui::Key::Z),
-        k("Undo: part A again", Step::WaitLabel(c("A (1 of 2)"), 1)),
+        k("Undo: part A again", Step::WaitLabel(c("Part A"), 1)),
         ctrl("Ctrl+Y", egui::Key::Y),
-        k("Redo: part B", Step::WaitLabel(c("B (2 of 2)"), 1)),
+        k("Redo: part B", Step::WaitLabel(c("Part B"), 1)),
         k("Properties › Lock Part again", Step::Click(c("Lock Part"))),
         settle(3),
     ]);
@@ -140,7 +140,7 @@ pub(super) fn part_props(arg: &str) -> Option<Vec<(String, Step)>> {
     v.extend([
         k(
             "after the reopen it is part B",
-            Step::WaitLabel(c("B (2 of 2)"), 1),
+            Step::WaitLabel(c("Part B"), 1),
         ),
         k("Properties › Lock Part off", Step::Click(c("Lock Part"))),
         settle(3),
