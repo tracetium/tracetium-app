@@ -572,3 +572,70 @@ fn gerber_attributes_can_be_left_out() {
     assert!(x2.len() > 5 && x2.iter().all(|n| *n > 0));
     assert!(plain.len() == x2.len() && plain.iter().all(|n| *n == 0));
 }
+
+#[test]
+fn gerber_files_get_the_usual_extensions_and_a_misleading_board_name_is_said() {
+    let dir = std::env::temp_dir().join(format!("tr-ui-fab-{}-ext", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    tr_io_refeda::sample::write_sample_project(&dir).unwrap();
+    let prj = dir.join("Violations");
+    // the same board under a name with "comp" in it
+    std::fs::copy(prj.join("Violations.PcbDoc"), prj.join("Compact.PcbDoc")).unwrap();
+    let prj_file = prj.join("Violations.PrjPcb");
+    let text = std::fs::read_to_string(&prj_file).unwrap();
+    std::fs::write(
+        &prj_file,
+        text.replace("Violations.PcbDoc", "Compact.PcbDoc"),
+    )
+    .unwrap();
+    let doc = "Compact.PcbDoc";
+    let mut h = harness(TracetiumApp::new());
+    h.state_mut().open_project(&prj_file).unwrap();
+    h.state_mut().open_document(doc);
+    h.run_steps(3);
+    let names = |files: &[PathBuf]| -> Vec<String> {
+        let name = |f: &PathBuf| f.file_name().unwrap().to_string_lossy().to_string();
+        files.iter().map(name).collect()
+    };
+    let usual = h.state_mut().generate_outputs(doc, OutputKind::Gerber);
+    assert!(names(&usual).contains(&"copper_l1.gbr".into()));
+    let warned = |h: &H| -> Vec<String> {
+        let m = h.state().messages.iter();
+        m.filter(|m| m.starts_with("[Warning]")).cloned().collect()
+    };
+    assert!(warned(&h).iter().all(|m| !m.contains("file names")));
+    // the menu item
+    h.get_by_label("File").click();
+    h.run_steps(3);
+    h.get_by_label_contains("Fabrication Outputs").click();
+    h.run_steps(3);
+    h.get_by_label("Usual Gerber Extensions (.GTL, .GBL, …)")
+        .click();
+    h.run_steps(2);
+    assert!(h.state().fab.gerber_extensions);
+    h.state_mut().generate_outputs(doc, OutputKind::Gerber);
+    let folder = usual[0].parent().unwrap();
+    for f in ["Compact.GTL", "Compact.GBL", "Compact.GKO", "drill_pth.drl"] {
+        assert!(folder.join(f).is_file(), "{f}");
+    }
+    let said = warned(&h);
+    assert!(said.iter().any(|m| m.contains("contains \"comp\"")));
+    let old = |m: &String| m.contains("11 Gerber files with the other file names");
+    assert!(said.iter().any(old), "{said:?}");
+    // without the older files: only the name is said, and the folder reads as one set
+    for f in usual.iter().filter(|f| f.extension().unwrap() == "gbr") {
+        std::fs::remove_file(f).unwrap();
+    }
+    let files = h.state_mut().generate_outputs(doc, OutputKind::Gerber);
+    assert_eq!(files.len(), usual.len());
+    assert!(!warned(&h).iter().any(old));
+    let k = h.state_mut().open_fabrication(folder).unwrap();
+    assert!(h.state_mut().fab_wait(&k));
+    let set = &ready(&h, &k).set;
+    assert_eq!(set.copper_count(), 2);
+    assert_eq!(set.what(file(&h, &k, "Compact.GTL")), "copper L1");
+    // back to the default names: now those files are the older ones
+    h.state_mut().fab.gerber_extensions = false;
+    h.state_mut().generate_outputs(doc, OutputKind::Gerber);
+    assert!(warned(&h).iter().any(old));
+}

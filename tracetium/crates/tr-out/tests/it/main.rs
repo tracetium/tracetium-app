@@ -15,6 +15,7 @@ mod fab_package;
 mod footprint;
 mod gbrjob;
 mod gerber_drill;
+mod gerber_names;
 mod gerbonara;
 mod ipc2581;
 mod ipc2581_custom_pad_openings;

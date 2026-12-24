@@ -102,6 +102,9 @@ impl FabFunction {
             "gtp" => FabFunction::Paste(Side::Top),
             "gbp" => FabFunction::Paste(Side::Bottom),
             "gko" | "gm1" => FabFunction::Profile,
+            // drill drawing and drill guide of all layers
+            "gd1" => FabFunction::Other,
+            "gg1" => FabFunction::DrillMap,
             // inner signal layer n = copper index n
             e => match e.strip_prefix('g').and_then(|n| n.parse::<u8>().ok()) {
                 Some(n) if n < MAX_COPPER => FabFunction::Copper(n),

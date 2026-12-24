@@ -13,6 +13,7 @@ use crate::fmt::push_mm;
 use crate::geom::nm;
 use crate::gerber::GerberOptions;
 use crate::gerber_drill;
+use crate::gerber_names::GerberNames;
 use crate::image::{layer_file_attrs, OutLayer};
 use crate::OutFile;
 
@@ -83,14 +84,21 @@ fn project_guid(name: &str) -> String {
 }
 
 /// `(FileFunction, FilePolarity)` of the fabrication files by name, for files that carry no attributes themselves.
-fn attributes_by_name(board: &Board, files: &[OutFile]) -> HashMap<String, (String, &'static str)> {
+fn attributes_by_name(
+    board: &Board,
+    files: &[OutFile],
+    names: &GerberNames,
+) -> HashMap<String, (String, &'static str)> {
     let mechanical = files.iter().filter_map(|f| {
-        let n = crate::mechanical_file_layer(&f.name)?;
+        let n = names.mechanical_layer(&f.name)?;
         Some((OutLayer::Mechanical(n), f.name.clone()))
     });
     let polarity = |negative: bool| if negative { "Negative" } else { "Positive" };
     let mut m = HashMap::new();
-    for (layer, name) in crate::gerber_layers(board).into_iter().chain(mechanical) {
+    for (layer, name) in crate::gerber_layers_named(board, names)
+        .into_iter()
+        .chain(mechanical)
+    {
         let (function, negative) = layer_file_attrs(board, layer);
         m.insert(name, (function, polarity(negative)));
     }
@@ -156,13 +164,14 @@ pub fn gerber_job(board: &Board, files: &[OutFile], opts: &GerberOptions) -> Out
     let mut first = true;
     let mut by_name = None;
     for f in files {
-        if !(f.name.ends_with(".gbr") || f.name.ends_with(".drl")) {
+        if !opts.names.is_fabrication_file(board, &f.name) {
             continue;
         }
         let (ff, pol) = match file_attributes(&f.bytes) {
             (Some(ff), pol) => (ff, pol),
             (None, _) => {
-                let by_name = by_name.get_or_insert_with(|| attributes_by_name(board, files));
+                let by_name =
+                    by_name.get_or_insert_with(|| attributes_by_name(board, files, &opts.names));
                 let Some((ff, pol)) = by_name.get(&f.name) else {
                     continue;
                 };

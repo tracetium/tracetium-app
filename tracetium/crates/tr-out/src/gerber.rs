@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 
 use crate::fmt::{push_i64, push_mm};
+use crate::gerber_names::GerberNames;
 use tr_model::{Board, NetId, PadId};
 
 use crate::geom::{Nm, Pt};
@@ -249,6 +250,8 @@ pub struct GerberOptions {
     /// X2 attributes (`%TF`, `%TA`, `%TO`, `%TD`: file function, net, pin and component of every object). `false` =
     /// plain RS-274X for readers that stop at attributes: the same objects and apertures, only without those lines.
     pub attributes: bool,
+    /// How the files of the layers are called. Drill files and component layers keep their names.
+    pub names: GerberNames,
 }
 
 impl Default for GerberOptions {
@@ -258,6 +261,7 @@ impl Default for GerberOptions {
             creation_date: None,
             project_id: None,
             attributes: true,
+            names: GerberNames::default(),
         }
     }
 }
