@@ -4635,6 +4635,7 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
         "recentdocs" => env_scripts::recent_docs(arg), // Q-343 (G23)
         // G23
         "arrangerect" | "sheetsnap" | "selcopper" | "selphys" | "pinshort" | "view3dpresets" | "entrysync" | "boardorigin" | "pourshelve" => sheet_grid_scripts::by_name(name, arg),
+        "picklist" => sheet_grid_scripts::by_name(name, arg), // Q-397 (G23)
         "docoptions" => doc_option_scripts::doc_options(arg), // Q-347
         "altdrag" => drag_scripts::alt_drag(arg), // Q-344 (G23)
         "ctrldrag" => drag_scripts::ctrl_drag(arg), // Q-293 (G23)
@@ -8310,6 +8311,7 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                     "board: click the via at (1000,600) mil",
                     Step::ClickWorld(pcb.clone(), 1000.0, 600.0),
                 ),
+                k("pick list › the via", Step::ClickContains(c("Via "))), // Q-397: it lies on the track's end
                 k("Properties shows Via", Step::WaitLabel(c("Via"), 1)),
             ]);
             v.extend(retype("0.6096mm", 8, "1.2mm"));

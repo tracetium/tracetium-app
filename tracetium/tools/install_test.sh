@@ -1049,6 +1049,13 @@ selphys_ok = usc372.get("ok") is True and usc372.get("steps_done") == usc372.get
 sheets_ok = sheets_ok and selphys_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and selphys_ok")
 print("Q-372 selphys", selphys_ok, usc372.get("steps_done"), "/", usc372.get("steps_total"), file=sys.stderr)
+# QUEUE Q-397: picklist – a click on two board objects on top of each other opens the pick list; Esc, a chosen row, one
+# object without a list, the preference off (every check is a step of the script)
+upl397 = json.load(open(os.path.join(sys.argv[6], "ui_script_picklist.json")))
+picklist_ok = upl397.get("ok") is True and upl397.get("steps_done") == upl397.get("steps_total")
+sheets_ok = sheets_ok and picklist_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and picklist_ok")
+print("Q-397 picklist", picklist_ok, upl397.get("steps_done"), "/", upl397.get("steps_total"), file=sys.stderr)
 # QUEUE Q-398: arrangerect – Tools › Component Placement › Arrange Within Rectangle: the saved Demo.PcbDoc has R1 and MH1
 # at their places in the clicked rectangle (800 ... 1300 x 700 ... 1000 mil), side by side on the 0.1 mm snap grid
 uar398 = json.load(open(os.path.join(sys.argv[6], "ui_script_arrangerect.json")))

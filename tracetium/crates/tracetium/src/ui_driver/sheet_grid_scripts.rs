@@ -18,6 +18,7 @@ mod view3d_scripts;
 /// drc_scripts.rs), `view3dpresets` (Q-396, view3d_scripts.rs) and `entrysync` (Q-399, entrysync_scripts.rs).
 pub(super) fn by_name(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
     match name {
+        "picklist" => board_select_scripts::pick_list(arg), // Q-397
         "selcopper" => board_select_scripts::select_connected_copper(arg),
         "arrangerect" => board_select_scripts::arrange_within_rectangle(arg), // Q-398
         "selphys" => board_select_scripts::select_physical_connection(arg),   // Q-372

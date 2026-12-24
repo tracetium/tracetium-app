@@ -1511,6 +1511,12 @@ $usc372 = Read-Json (Join-Path $Out "ui_script_selphys.json")
 $selphysOk = ($usc372.ok -eq $true) -and ($usc372.steps_done -eq $usc372.steps_total)
 $sheetsOk = $sheetsOk -and $selphysOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $selphysOk'
 Write-Host "Q-372 selphys $selphysOk $($usc372.steps_done) / $($usc372.steps_total)"
+# QUEUE Q-397: picklist - a click on two board objects on top of each other opens the pick list; Esc, a chosen row, one
+# object without a list, the preference off (every check is a step of the script)
+$upl397 = Read-Json (Join-Path $Out "ui_script_picklist.json")
+$picklistOk = ($upl397.ok -eq $true) -and ($upl397.steps_done -eq $upl397.steps_total)
+$sheetsOk = $sheetsOk -and $picklistOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $picklistOk'
+Write-Host "Q-397 picklist $picklistOk $($upl397.steps_done) / $($upl397.steps_total)"
 # QUEUE Q-398: arrangerect - Tools > Component Placement > Arrange Within Rectangle: the saved Demo.PcbDoc has R1 and MH1
 # at their places in the clicked rectangle (800 ... 1300 x 700 ... 1000 mil), side by side on the 0.1 mm snap grid
 $uar398 = Read-Json (Join-Path $Out "ui_script_arrangerect.json")
