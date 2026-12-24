@@ -289,6 +289,18 @@ pub struct PnpOptions {
     pub include_no_bom: bool,
 }
 
+impl PnpOptions {
+    /// The file that goes into ONE set with the Gerber and drill files of [`crate::fabrication_set`]: those count
+    /// from the absolute origin, so the positions do too – else the parts of a board with an origin of its own land
+    /// beside their pads.
+    pub fn beside_gerber() -> PnpOptions {
+        PnpOptions {
+            origin: Some(Point::ORIGIN),
+            ..Default::default()
+        }
+    }
+}
+
 /// Pick-and-place CSV: `Designator,Value,Footprint,Layer,X,Y,Rotation` (mm, degrees).
 /// Fitted parts only (and only BOM component types unless `include_no_bom`), natural-sorted by designator.
 pub fn pick_and_place_csv(board: &Board, variant: &Variant, opts: &PnpOptions) -> Vec<u8> {
