@@ -282,3 +282,28 @@ for k, l in sorted(s.graphic_layers.items(), key=str):
         assert!(said.lines().any(|l| l == line), "{line}\n{said}\n{errors}");
     }
 }
+
+/// Counting from the board origin goes by what is in a file: a set with the usual extensions moves like the default set,
+/// file by file, and its holes stay on its copper.
+#[test]
+fn the_usual_extensions_move_to_the_board_origin_like_the_default_names() {
+    let board = synth_board(7, 6, 1500);
+    let origin = (25_400_000, -12_700_000);
+    for attributes in [true, false] {
+        let moved = |base: Option<&str>| {
+            let mut files = set(&board, &opts(base, attributes));
+            let move_one = |f: &mut OutFile| {
+                let before = text(f);
+                tr_out::count_from_origin(f, origin);
+                assert!(before != text(f), "{} did not move", f.name);
+                text(f)
+            };
+            let mut texts: Vec<String> = files.iter_mut().map(move_one).collect();
+            texts.sort(); // the files come in the order of their names
+            texts
+        };
+        let (usual, named) = (moved(None), moved(Some("Main Board")));
+        assert!(usual.len() > 8);
+        assert!(usual == named, "attributes {attributes}");
+    }
+}

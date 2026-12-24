@@ -9,10 +9,14 @@ use std::path::{Path, PathBuf};
 /// The outer `None` = no Gerber file this program can tell the origin of.
 fn origin_of(path: &Path) -> Option<Option<String>> {
     use std::io::Read;
-    let gerber = path.extension()?.eq_ignore_ascii_case("gbr");
+    // `.gbr` as well as the usual extensions (`.GTL`, `.GKO`, …)
+    let named = path.is_file() && crate::fab_view::is_fabrication_file(path);
     let mut head = Vec::new();
-    let file = gerber.then(|| std::fs::File::open(path).ok())??;
+    let file = named.then(|| std::fs::File::open(path).ok())??;
     file.take(4096).read_to_end(&mut head).ok()?;
+    if !tr_out::gerber::is_gerber(&head) {
+        return None;
+    }
     let head = String::from_utf8_lossy(&head);
     if let Some((_, rest)) = head.split_once("G04 Board_Origin=") {
         return Some(Some(rest.split('*').next()?.to_string()));

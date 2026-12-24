@@ -688,6 +688,11 @@ pub fn outline_macro_text(k: usize, cs: &[Vec<Pt>]) -> String {
     String::from_utf8(v).expect("ascii")
 }
 
+/// Whether `bytes` are a Gerber file with absolute coordinates: its format statement `%FSLA` is there.
+pub fn is_gerber(bytes: &[u8]) -> bool {
+    bytes.windows(5).any(|w| w == b"%FSLA")
+}
+
 /// Gerber X2 coordinates relative to the board origin, as RefEDA writes its "Gerber X2" output (R20261106T2109,
 /// REFEDA_STANDING refout of a board whose origin is not 0/0: every coordinate = absolute − origin, header comment
 /// `G04 Board_Origin=…` in 1/10000 mil). `origin` in nm; works on files written by this module (`%FSLAX46Y46%`, absolute coordinates):

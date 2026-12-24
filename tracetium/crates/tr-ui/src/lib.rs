@@ -6600,8 +6600,8 @@ impl TracetiumApp {
         let gopts = tr_out::gerber::GerberOptions {
             software_version: format!("Tracetium {}", VERSION),
             project_id: Some(prj_name.clone()),
-            attributes: !self.fab.gerber_plain || self.outjob_naming.is_some(),
-            names: if self.fab.gerber_extensions && self.outjob_naming.is_none() {
+            attributes: !self.fab.gerber_plain,
+            names: if self.fab.gerber_extensions {
                 fab_view::gerber_names(tab_name(doc))
             } else {
                 Default::default()
@@ -6986,6 +6986,9 @@ impl TracetiumApp {
                 )
             })
             .collect();
+        // the menu's choices for Gerber files are not the job's
+        let (plain, usual) = (self.fab.gerber_plain, self.fab.gerber_extensions);
+        (self.fab.gerber_plain, self.fab.gerber_extensions) = (false, false);
         for o in &job.outputs {
             if !o.enabled {
                 disabled += 1;
@@ -7049,6 +7052,7 @@ impl TracetiumApp {
                 }
             }
         }
+        (self.fab.gerber_plain, self.fab.gerber_extensions) = (plain, usual);
         let mut msgs = vec![format!(
             "OutJob {}: {done} outputs generated ({} files), {skipped} not supported yet, {disabled} disabled",
             job.name,
