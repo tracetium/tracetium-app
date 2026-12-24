@@ -6,6 +6,7 @@ use egui_kittest::kittest::Queryable;
 use egui_kittest::Harness;
 use tr_model::pcb::{PourSettings, RegionKind};
 use tr_model::shape::{Contour, Shape};
+use tr_model::PadStack;
 use tr_model::{mil, Board, BoardBuilder, Hole, Layer, ObjectId, PadShape, Point, Side, TextRole};
 use tr_ui::flip_selection::{flippable, selection_axis};
 use tr_ui::palette::{PaletteCmd, PaletteItem};
@@ -54,6 +55,20 @@ fn the_line_is_the_middle_of_the_real_edges_of_everything_selected() {
         assert!(axis(&b, &[r1.into()]) > mil(1900.0));
         b.text_mut(i).unwrap().hidden = true;
     }
+}
+
+#[test]
+fn a_pad_with_lands_of_its_own_on_some_layers_is_not_flipped() {
+    let mut b = BoardBuilder::new(4, 0);
+    let ids = free_objects(&mut b);
+    let all = flippable(b.board(), &ids).len();
+    let pads: Vec<_> = b.board().pads().iter().map(|p| p.id).collect();
+    for i in pads {
+        if let PadStack::Through { per_layer, .. } = &mut b.pad_mut(i).unwrap().stack {
+            per_layer.insert(1, PadShape::rect(mil(40.0), mil(40.0)));
+        }
+    }
+    assert_eq!(flippable(b.board(), &ids).len(), all - 1);
 }
 
 /// One free object of every kind on `b`, some of them on the inner side of the board.

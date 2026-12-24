@@ -3,7 +3,8 @@
 use super::Xf;
 use std::collections::BTreeMap;
 use tr_model::{
-    Angle, Board, BoardBuilder, Coord, Hole, Layer, ObjKind, ObjectId, PadStack, Point, Shape,
+    Angle, Board, BoardBuilder, Coord, Hole, Layer, MaskSides, ObjKind, ObjectId, PadStack, Point,
+    Shape,
 };
 
 /// What a flip changes in an object besides its place.
@@ -14,7 +15,7 @@ enum Look {
     Fill(Layer, Point, Angle),
     Region(Layer, Shape),
     Text(Layer, Angle, bool),
-    Pad(Angle, Box<PadStack>, Option<Hole>),
+    Pad(Angle, Box<PadStack>, Option<Hole>, MaskSides),
     Via((u8, u8), BTreeMap<u8, Coord>, (bool, bool)),
 }
 
@@ -54,7 +55,7 @@ fn look(b: &Board, id: ObjectId) -> Option<(Look, Point)> {
         }
         ObjKind::Pad => {
             let x = b.pad(tr_model::PadId(i))?;
-            let look = Look::Pad(x.rotation, Box::new(x.stack.clone()), x.hole);
+            let look = Look::Pad(x.rotation, Box::new(x.stack.clone()), x.hole, x.read_sides);
             x.component.is_none().then_some((look, x.position))
         }
         ObjKind::Via => {

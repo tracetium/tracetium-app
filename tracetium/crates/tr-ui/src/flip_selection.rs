@@ -6,7 +6,9 @@ use crate::flip::drawn_box;
 use crate::project::{footprint_key, LoadedBoard};
 use crate::{pour_edit, TracetiumApp};
 use tr_model::units::file_len;
-use tr_model::{Board, ComponentId, ComponentParts, Coord, Layer, ObjKind, ObjectId, PolygonId};
+use tr_model::{
+    Board, ComponentId, ComponentParts, Coord, Layer, ObjKind, ObjectId, Pad, PadStack, PolygonId,
+};
 
 /// The name of the command and of its undo step.
 pub const NAME: &str = "Flip Selection";
@@ -43,6 +45,11 @@ pub fn flippable(board: &Board, ids: &[ObjectId]) -> Vec<ObjectId> {
         let i = id.0;
         match board.kind_of(*id) {
             Some(ObjKind::Component | ObjKind::Polygon) => true,
+            // lands of their own on some layers: the PcbDoc writer cannot turn that list round
+            Some(ObjKind::Pad) => {
+                let p = board.pad(tr_model::PadId(i));
+                p.is_some_and(|p| p.component.is_none() && !lands_by_layer(p))
+            }
             Some(ObjKind::Region) => {
                 let r = board.region(tr_model::RegionId(i));
                 r.is_some_and(|r| r.component.is_none() && r.pad.is_none())
@@ -54,6 +61,10 @@ pub fn flippable(board: &Board, ids: &[ObjectId]) -> Vec<ObjectId> {
     out.sort_unstable();
     out.dedup();
     out
+}
+
+fn lands_by_layer(p: &Pad) -> bool {
+    matches!(&p.stack, PadStack::Through { per_layer, .. } if !per_layer.is_empty())
 }
 
 /// The free primitive `id` as a list of one, everything a component owns as the whole list; else nothing.
@@ -81,8 +92,7 @@ fn primitives(b: &Board, id: ObjectId) -> ComponentParts {
 }
 
 /// The vertical line through the middle of the real edges of the objects, in the directions of the board. Unlike a
-/// layer change in Properties, a shown designator or comment counts. The line lies so that points on the grid of the
-/// file stay on it.
+/// layer change in Properties, a shown designator or comment counts. The line lies so that points on the grid of the file stay on it.
 pub fn selection_axis(board: &Board, ids: &[ObjectId]) -> Option<Coord> {
     let mut r = tr_model::Rect::EMPTY;
     for id in ids {
@@ -123,11 +133,14 @@ pub(crate) fn flip(lb: &mut LoadedBoard, auto_repour: bool, ids: &[ObjectId]) ->
         }
     };
     let count = objects.len();
+    let depth = lb.ed.undo_depth();
+    let assoc = crate::assoc_before(lb.board());
     if pours.is_empty() {
         lb.ed.edit_with(NAME, change);
     } else {
         pour_edit::apply(lb, auto_repour, NAME, &pours, change);
     }
+    crate::follow_associative_dims(&mut lb.ed, assoc.as_ref(), depth);
     Some(Flipped {
         count,
         left: ids.len().saturating_sub(count),
