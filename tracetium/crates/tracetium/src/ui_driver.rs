@@ -142,6 +142,8 @@ pub enum Step {
     ReleaseWorld(String, f64, f64),
     /// Like `DragWorld`, with a key pressed halfway while the button is held (e.g. L flips a part while dragging).
     DragWorldKey(String, (f64, f64), (f64, f64), egui::Key),
+    /// A drag through world points (mil) with modifiers held from the press to the release (QUEUE Q-344).
+    DragWorldMods(String, Vec<(f64, f64)>, egui::Modifiers),
     /// Like `DragWorldKey` with modifiers, the key pressed `n` times halfway (QUEUE Q-043: Shift+Space cycles the
     /// mode of a held outline handle).
     DragWorldKeys(
@@ -1570,6 +1572,7 @@ impl DriverState {
                     );
                 }
             }
+            Step::DragWorldMods(..) => drag_scripts::drag_world_mods(self, &step, timeout),
             Step::PathWorldMods(..) => lib_scripts::path_world_mods(self, &step, timeout),
             Step::ClickWorldMods(doc, x, y, mods) => match self.world(&doc, x, y) {
                 Some(p) => {
@@ -2597,6 +2600,7 @@ impl DriverState {
             | Step::DragWorldHold(d, a, b)
             | Step::DragWorldKey(d, a, b, _)
             | Step::DragWorldKeys(d, a, b, _, _, _) => (d, vec![*a, *b]),
+            Step::DragWorldMods(d, p, _) => (d, p.clone()),
             Step::PathWorldMods(d, p, _, _) => (d, p.clone()),
             _ => return None,
         };
@@ -4620,6 +4624,8 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
         "recentdocs" => env_scripts::recent_docs(arg), // Q-343 (G23)
         // G23
         "arrangerect" | "sheetsnap" | "selcopper" | "selphys" | "pinshort" | "view3dpresets" | "boardorigin" | "pourshelve" => sheet_grid_scripts::by_name(name, arg),
+        "altdrag" => drag_scripts::alt_drag(arg), // Q-344 (G23)
+        "ctrldrag" => drag_scripts::ctrl_drag(arg), // Q-293 (G23)
         "paramgrid" => param_scripts::param_grid(arg), // Q-340 step 2 (G23)
         "partupright" => param_scripts::part_upright(arg), // Q-364 (G23)
         // QUEUE Q-041 phase 4 (spec §4.6, acceptance 5): a Design Rule Check row takes the user to its violation –
@@ -26028,6 +26034,7 @@ mod body_scripts;
 mod clip_scripts;
 mod design_sync_scripts;
 mod draft_scripts;
+mod drag_scripts;
 mod eco_scripts;
 mod env_scripts;
 mod erc_scripts;
