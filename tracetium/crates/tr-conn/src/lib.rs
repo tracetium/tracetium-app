@@ -186,6 +186,9 @@ pub struct Netlist {
     /// Connection points a damaged file puts outside the coordinate range, one sentence each: nothing connects there,
     /// so nets and `links` are not complete. The same sentences are in `classes.warnings`.
     pub damaged: Vec<String>,
+    /// Where the hierarchy of the sheets is not compiled as the reference tool does – (ERC level, sentence): several top
+    /// sheets (QUEUE Q-390). The same sentences are in `classes.warnings`.
+    pub placing_notes: Vec<(u8, String)>,
 }
 
 /// A footprint model (`ModelType=PCBLIB` implementation) of a schematic part.
@@ -1919,10 +1922,10 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
     );
     nl.classes.warnings.extend(rule_warnings);
     // chosen, not found by Automatic: there the reference tool was not measured
-    if opts.scope.is_hierarchical() {
-        nl.classes
-            .warnings
-            .extend(several_top_sheets(sheets, &refs, &shared_symbols));
+    if opts.scope.is_hierarchical() && opts.kicad_names.is_none() {
+        let note = several_top_sheets(sheets, &refs, &shared_symbols);
+        nl.classes.warnings.extend(note.clone());
+        nl.placing_notes.extend(note.map(|n| (1, n)));
     }
     nl.classes.warnings.extend(
         off_sheet::clashes(&nl.nets)
