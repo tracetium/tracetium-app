@@ -362,6 +362,17 @@ pub struct MaskSides {
     pub own_bottom: Option<(Expansion, Expansion)>,
 }
 
+impl MaskSides {
+    /// For the pad on the other side of the board: a bottom value of its own stays where it is, as in the file.
+    pub(crate) fn flipped(self) -> MaskSides {
+        MaskSides {
+            no_paste: self.no_paste.map(Side::flip),
+            tented: self.tented.map(Side::flip),
+            own_bottom: self.own_bottom,
+        }
+    }
+}
+
 impl Pad {
     /// The difference between the sides that still counts with the pad's masks as they are now.
     pub fn mask_sides(&self) -> MaskSides {
@@ -992,10 +1003,16 @@ pub struct Keepout {
 }
 
 /// Board outline + cut-outs (holes in the board, milled).
+///
+/// `regions` = the areas the file keeps next to the outline as the shape of the board (RefEDA `BoardRegions`: one on an
+/// ordinary board, more on a rigid-flex board; arcs already flattened). The board-edge check measures to them. Empty
+/// when the file has none and after every edit of the outline, which then is the shape.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct BoardShape {
     pub outline: Contour,
     pub cutouts: Vec<(CutoutId, Contour)>,
+    #[serde(default)]
+    pub regions: Vec<Contour>,
 }
 
 /// What a [`ComponentBody`] shows in 3D (since 0.3.0).

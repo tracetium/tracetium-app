@@ -7,7 +7,7 @@ use tr_model::BoardBuilder;
 use tr_pdn::{
     Barrel, BarrelResult, CopperLayer, DcProblem, DcResult, Device, DeviceId, DeviceKind,
     DeviceTerminal, LayerField, LayerIndex, Limits, Location, Material, MeshSettings, NetCopper,
-    NetKey, PinRef, PinResult, Point, RailResult,
+    NetKey, PinRef, PinResult, Point, RailReference, RailResult, RailRole,
 };
 use tr_render::board::{build_scene, mask_grey};
 use tr_render::palette::PDN_SCALE;
@@ -99,7 +99,18 @@ fn barrel(id: &str, current: f64, voltage_drop: f64) -> BarrelResult {
     }
 }
 
+/// A rail of the 3.3 V source J1, whose return pin is at 0 V; `nominal` 0 = its return net.
 fn rail(net: &str, nominal: f64, drop: f64, layer: LayerIndex, (x, y): (f64, f64)) -> RailResult {
+    let from = RailReference {
+        device: DeviceId("J1".into()),
+        terminal: terminal("GND", "J1", "2"),
+        voltage: 0.0,
+        target: nominal,
+        role: match nominal == 0.0 {
+            true => RailRole::Return,
+            false => RailRole::Output,
+        },
+    };
     RailResult {
         net: key(net),
         nominal,
@@ -110,6 +121,8 @@ fn rail(net: &str, nominal: f64, drop: f64, layer: LayerIndex, (x, y): (f64, f64
             at: Point::new(x, y),
         },
         copper_power: 0.0,
+        limit_basis: 3.3,
+        measured_from: vec![from],
     }
 }
 
@@ -544,6 +557,9 @@ fn a_shift_of_all_voltages_does_not_change_the_drop() {
     for x in &mut r.pins {
         x.voltage -= 3.3;
     }
+    for x in r.rails.iter_mut().flat_map(|r| &mut r.measured_from) {
+        x.voltage -= 3.3;
+    }
     let after = PowerScene::build(&p, &r, &o).unwrap();
     for (a, b) in before.meshes.iter().zip(&after.meshes) {
         assert_eq!(a.above_limit, b.above_limit);
@@ -579,6 +595,7 @@ fn a_negative_rail_loses_voltage_towards_zero() {
         x.voltage = -x.voltage;
     }
     r.rails[0].nominal = -3.3;
+    r.rails[0].measured_from[0].target = -3.3;
     let negative = PowerScene::build(&p, &r, &MapOptions::new(MapKind::Drop, MapLayers::All));
     let positive = scene(MapKind::Drop, MapLayers::All);
     for (a, b) in negative.unwrap().meshes.iter().zip(&positive.meshes) {
@@ -863,5 +880,38 @@ fn an_empty_result_draws_nothing() {
         let (shapes, st) = painted(|p| paint_map(p, &view(1.0), &map, true));
         assert!(shapes.is_empty());
         assert_eq!(st, MapPaintStats::default());
+    }
+}
+
+/// P1: the values under the pointer are the solved ones of that place.
+#[test]
+fn the_probe_gives_the_solved_values_of_a_place() {
+    let (p, r) = case();
+    for kind in [MapKind::Voltage, MapKind::Drop, MapKind::CurrentDensity] {
+        let o = MapOptions::new(kind, MapLayers::One(TOP));
+        let map = PowerScene::build(&p, &r, &o).unwrap();
+        // the strip starts at x = 0 and is 40 mm long: 3.3 V to 3.2 V
+        let at = |mm: f64, y: f64| {
+            map.probe(
+                &r,
+                [
+                    mm * tr_model::units::UNITS_PER_MM as f64,
+                    y * tr_model::units::UNITS_PER_MM as f64,
+                ],
+            )
+        };
+        let y = r.fields[0].nodes.iter().map(|n| n.y).fold(0.0, f64::max) * 500.0;
+        for (mm, volts) in [(0.4, 3.299), (10.0, 3.275), (33.0, 3.2175)] {
+            let v = at(mm, y).unwrap();
+            assert_eq!((v.net, v.layer), (key("P3V3"), TOP));
+            assert!(
+                (v.voltage - volts).abs() < 1e-9,
+                "{kind:?} {mm}: {}",
+                v.voltage
+            );
+            assert!((v.drop.unwrap() - (3.3 - volts)).abs() < 1e-9);
+            assert!((v.density - 20e6).abs() < 1.0);
+        }
+        assert_eq!(at(60.0, y), None, "outside the copper");
     }
 }

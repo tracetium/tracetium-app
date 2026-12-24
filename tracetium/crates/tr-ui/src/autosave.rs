@@ -656,6 +656,10 @@ impl TracetiumApp {
                     if self.autosave.prefs.autosave_minutes != m {
                         self.autosave.last = None; // the new interval counts from now
                     }
+                    // what a menu switched while the window was open stays
+                    let now = &self.autosave.prefs;
+                    w.prefs.cross_select = now.cross_select;
+                    w.prefs.reset_designators_on_paste = now.reset_designators_on_paste;
                     self.autosave.prefs = w.prefs;
                     tr_model::sch::set_part_suffix_style(self.autosave.prefs.part_suffix);
                     ui.ctx().request_repaint();

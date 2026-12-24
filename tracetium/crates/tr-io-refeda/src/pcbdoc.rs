@@ -17,6 +17,14 @@ use tr_model::shape::{ArcEdge, Contour, Shape, Vertex};
 use tr_model::units::{from_refeda, mil, to_refeda, Coord, Point};
 use tr_model::{Board, BoardBuilder, ComponentId, NetId};
 
+#[path = "pcbdoc_board_regions.rs"]
+mod board_regions;
+#[path = "pcbdoc_pad_sides.rs"]
+mod pad_sides;
+
+use board_regions::{board_region_ring, wider_than};
+use pad_sides::{mask_sides, through_hole_paste};
+
 /// Statistics of one read (counts per kind, skipped records) – for oracle tests and the Messages panel.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PcbReadStats {
@@ -36,6 +44,8 @@ pub struct PcbReadStats {
     /// Design rules read (tr-model 0.4.0).
     pub rules: usize,
     pub skipped: Vec<String>,
+    /// Values the file does not state or that could not be used, one sentence each; no object is lost by them.
+    pub notes: Vec<String>,
     /// Records of the `BoardRegions` stream (Q-043 spec §11a): 1 on an ordinary board (the board shape, flattened), more
     /// on a rigid-flex board – there the board shape commands are disabled; 0 = the file has no such stream.
     pub board_regions: usize,
@@ -158,6 +168,17 @@ fn bin_records(data: &[u8]) -> Vec<(u8, &[u8])> {
         i = end;
     }
     out
+}
+
+/// Do the records of [`bin_records`] fill the stream? A last one that is cut off, also within its first 5 bytes, does
+/// not.
+pub(crate) fn records_whole(data: &[u8]) -> bool {
+    let mut at = 0usize;
+    while let Some(n) = data.get(at..).and_then(|d| d.get(1..5)) {
+        let n = u32::from_le_bytes([n[0], n[1], n[2], n[3]]) as usize;
+        at = at.saturating_add(5).saturating_add(n);
+    }
+    at == data.len()
 }
 
 fn u16_at(b: &[u8], o: usize) -> u16 {
@@ -542,6 +563,7 @@ fn stack_from_board(p: &Props) -> (Stackup, HashMap<u8, u8>) {
             mechanical_names,
             mechanical_kinds,
             solder_mask,
+            finished_thickness: None,
         },
         map,
     )
@@ -774,54 +796,6 @@ pub(crate) const PAD_PASTE_SWITCH: usize = 185;
 pub(crate) const PASTE_TOP: u8 = 0x08;
 pub(crate) const PASTE_BOTTOM: u8 = 0x10;
 
-/// Paste setting of a through-hole pad, `g` = its geometry block of at least 103 bytes. A block too short for the
-/// switch has a manual paste switched off (measured on a block of 103 bytes). The model has one paste setting for both
-/// sides: a pad with paste on one side only is counted as skipped.
-fn through_hole_paste(g: &[u8], skipped: &mut Vec<String>) -> tr_model::Expansion {
-    let raw = i32_at(g, 86);
-    if g[101] != 2 {
-        return pad_expansion(raw, g[101]);
-    }
-    let switch = g.get(PAD_PASTE_SWITCH).copied().unwrap_or(0);
-    let (top, bottom) = (switch & PASTE_TOP != 0, switch & PASTE_BOTTOM != 0);
-    if !top && !bottom {
-        return tr_model::Expansion::None;
-    }
-    if top != bottom {
-        skipped.push(
-            "through-hole pad with manual paste on one side only (read as paste on both sides)"
-                .into(),
-        );
-    }
-    let counts = switch & 4 == 0 && (switch & 2 != 0 || switch & 1 == 0);
-    pad_expansion(if counts { raw } else { 0 }, 2)
-}
-
-/// How the manual masks of a through-hole pad differ between its sides; `g` = its geometry block, `p` = the pad with the
-/// masks of that block, `tented` = its tenting bits (top, bottom).
-fn mask_sides(g: &[u8], p: &tr_model::Pad, tented: (bool, bool)) -> tr_model::MaskSides {
-    let one = |top: bool, bottom: bool| match (top, bottom) {
-        (true, false) => Some(Side::Top),
-        (false, true) => Some(Side::Bottom),
-        _ => None,
-    };
-    let switch = g.get(PAD_PASTE_SWITCH).copied().unwrap_or(0);
-    let manual = g.get(102) == Some(&2);
-    let own = (manual && !tented.1 && g.len() >= PAD_BOTTOM + 5 && g[PAD_BOTTOM] == 1)
-        .then(|| pad_expansion(i32_at(g, PAD_BOTTOM + 1), 2))
-        .map(|below| match g.get(hole_masks::PAD_FROM_HOLE) {
-            Some(1) => hole_masks::from_hole(below),
-            _ => below,
-        })
-        .filter(|below| *below != p.solder_mask);
-    tr_model::MaskSides {
-        no_paste: one(switch & PASTE_TOP == 0, switch & PASTE_BOTTOM == 0)
-            .filter(|_| g.get(101) == Some(&2)),
-        tented: one(tented.0, tented.1).filter(|_| manual),
-        own_bottom: own.map(|below| (below, p.solder_mask)),
-    }
-}
-
 /// Flag byte "the bottom side has its own solder value" of a through-hole pad's geometry block; the value follows it.
 /// Shorter records have neither.
 pub(crate) const PAD_BOTTOM: usize = 120;
@@ -909,12 +883,31 @@ pub fn read_pcbdoc_mapped(
         &board_p,
         stream(&mut comp, "/DrillManager/Data").as_deref(),
     ));
+    let region_data = stream(&mut comp, "/BoardRegions/Data").unwrap_or_default();
+    let region_recs = bin_records(&region_data);
     let mut st = PcbReadStats {
-        board_regions: stream(&mut comp, "/BoardRegions/Data")
-            .map(|d| bin_records(&d).len())
-            .unwrap_or(0),
+        board_regions: region_recs.len(),
         ..Default::default()
     };
+    // all or none: a missing region would make the copper on it lie outside the board
+    let regions = region_recs.iter().map(|(_, r)| board_region_ring(r));
+    match regions.collect::<Option<Vec<Contour>>>() {
+        // several regions are joined to one shape; the overlay of the rule check holds about a metre
+        Some(regions) if regions.len() > 1 && wider_than(&regions, tr_model::units::mm(1000.0)) => {
+            (st.skipped).push("board regions (over 1 m wide; the board outline is used)".into());
+        }
+        Some(regions) if records_whole(&region_data) => {
+            b.board_regions(regions);
+        }
+        _ => (st.skipped).push("board regions (malformed; the board outline is used)".into()),
+    }
+    // the u16 at 14..16 of a region's head counts its holes; RefEDA itself stores none here but respects one (Q-224)
+    if region_recs
+        .iter()
+        .any(|(_, r)| r.len() > 15 && u16_at(r, 14) != 0)
+    {
+        (st.skipped).push("hole in a board region (not read)".into());
+    }
     let mut map = SourceMap {
         copper: copper.clone(),
         ..Default::default()

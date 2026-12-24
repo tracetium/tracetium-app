@@ -400,3 +400,92 @@ pub(super) fn prj_end(arg: &str) -> Option<Vec<(String, Step)>> {
         k("settle", Step::Frames(5)),
     ])
 }
+
+/// QUEUE Q-390: Project › Project Options… › Options – Net Identifier Scope from Automatic to Flat, OK: Messages name
+/// the scope, Validate runs on it; opened again the list shows Flat, Esc closes (install_test checks HierarchyMode).
+pub(super) fn net_scope(arg: &str) -> Option<Vec<(String, Step)>> {
+    let title = c("Project Options – Demo.PrjPcb");
+    let (auto, flat) = (
+        c("Automatic (based on the sheets)"),
+        c("Flat (only ports global)"),
+    );
+    let options = || {
+        vec![
+            k("Project menu", Step::Click(c("Project"))),
+            k(
+                "Project › Project Options…",
+                Step::Click(c("Project Options…")),
+            ),
+            k("the window is open", Step::WaitLabel(title.clone(), 1)),
+            k("tab Options", Step::Click(c("Options"))),
+        ]
+    };
+    let mut v = vec![
+        k("File", Step::Click(c("File"))),
+        k(
+            "File › Open Project by Path…",
+            Step::Click(c("Open Project by Path…")),
+        ),
+        k("Open Project › path field", Step::ClickTextInput),
+        ctrl_a(),
+        k("Open Project › type the path", Step::Type(arg.to_string())),
+        k("Open Project › Open", Step::Click(c("Open"))),
+        k(
+            "Projects panel lists Child.SchDoc",
+            Step::WaitLabel(c("Child.SchDoc"), 1),
+        ),
+    ];
+    v.extend(options());
+    v.extend([
+        k("the scope is Automatic: open the list", Step::Click(auto)),
+        k("choose Flat", Step::Click(flat.clone())),
+        k(
+            "Allow Ports to Name Nets off",
+            Step::Click(c("Allow Ports to Name Nets")),
+        ),
+        k(
+            "Power Port Names Take Priority on",
+            Step::Click(c("Power Port Names Take Priority")),
+        ),
+        k(
+            "Higher Level Names Take Priority on",
+            Step::Click(c("Higher Level Names Take Priority")),
+        ),
+        k(
+            "4 options changed",
+            Step::WaitLabel(c("4 options changed – OK writes the project file"), 1),
+        ),
+        k("OK", Step::Click(c("OK"))),
+        k("the window is closed", Step::WaitGone(title.clone())),
+        k(
+            "Messages: the scope is stored",
+            Step::WaitPrefix(c(
+                "Project Options: stored in Demo.PrjPcb – Net Identifier Scope Flat (only ports global)",
+            )),
+        ),
+    ]);
+    v.extend(options());
+    v.extend([
+        k("Flat read back", Step::WaitLabel(flat, 1)),
+        k(
+            "No option changed",
+            Step::WaitLabel(c("No option changed"), 1),
+        ),
+        k(
+            "Esc closes the window",
+            Step::Key(egui::Key::Escape, egui::Modifiers::NONE),
+        ),
+        k("the window is closed again", Step::WaitGone(title)),
+        k("Project menu", Step::Click(c("Project"))),
+        k(
+            "Project › Validate PCB Project",
+            Step::Click(c("Validate PCB Project")),
+        ),
+        k(
+            "Messages: validated",
+            Step::WaitPrefix(c("Validate Demo: 2 sheets")),
+        ),
+        k("settle", Step::Frames(5)),
+    ]);
+    Some(v)
+}
