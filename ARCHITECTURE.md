@@ -36,6 +36,7 @@ One native Rust process (no WebView, no local HTTP server, no sidecar).
 | `tr-geom` | geometry: R-tree spatial index (`rstar`), polygon booleans / offsets (`i_overlay`), clearance, pour fill |
 | `tr-dim` | dimension geometry: lines, arrow heads, texts and handles of the ten board dimension kinds from the values of a record; no file or UI code |
 | `tr-io-refeda` | SchDoc / PcbDoc / PrjPcb / SchLib / PcbLib / OutJob / BomDoc read + write via OLE (`cfb`), clean room |
+| `tr-io-dxf` | ASCII DXF drawings: reader (clean room, public format reference) and their placing in board units on board layers |
 | `tr-io-*` | KiCad, Eagle, PADS, Gerber import; later own open text format (owner decision later) |
 | `tr-out` | Gerber X2, NC drill, ODB++, IPC-2581, BOM, pick & place, netlists, reports, vector PDF (`krilla`), DXF |
 | `tr-check` | ERC, DRC (on demand); rule packs (house rules = optional data file) |

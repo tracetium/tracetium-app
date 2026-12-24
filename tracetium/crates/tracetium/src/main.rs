@@ -461,6 +461,35 @@ fn native_was_dialog(
     portal::open_file(tr_ui::backannot::TITLE, &filters, start)
 }
 
+/// File › Import › DXF…: the platform's own open dialog. Same hosts as [`native_open_dialog`].
+#[cfg(any(windows, target_os = "macos"))]
+fn native_dxf_dialog(
+    start: Option<&std::path::Path>,
+) -> Result<Option<std::path::PathBuf>, String> {
+    let mut d = rfd::FileDialog::new().set_title(tr_ui::import_dxf::LABEL);
+    for (name, exts) in tr_ui::import_dxf::FILTERS {
+        d = d.add_filter(name, exts);
+    }
+    if let Some(s) = start {
+        d = d.set_directory(s);
+    }
+    Ok(d.pick_file())
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn native_dxf_dialog(
+    start: Option<&std::path::Path>,
+) -> Result<Option<std::path::PathBuf>, String> {
+    portal::open_file(
+        tr_ui::import_dxf::LABEL,
+        &[
+            ("DXF drawing (*.dxf)", &["*.dxf", "*.DXF"]),
+            ("All files", &["*"]),
+        ],
+        start,
+    )
+}
+
 /// A ui-script never opens a system dialog (it would wait for a person): Add Board Project › Browse… goes off with
 /// this reason (Q-297, ui-script `mbbrowse`).
 fn no_file_dialog_in_scripts(
@@ -918,6 +947,12 @@ fn main() -> eframe::Result {
         native_was_dialog
     };
     app.was_picker = Some(was_picker);
+    let dxf_picker: tr_ui::FilePicker = if driver.is_some() {
+        no_file_dialog_in_scripts
+    } else {
+        native_dxf_dialog
+    };
+    app.import_dxf.picker = Some(dxf_picker);
     let save_picker: tr_ui::SavePicker = if driver.is_some() {
         no_save_dialog_in_scripts
     } else {

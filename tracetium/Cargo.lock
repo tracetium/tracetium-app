@@ -3702,6 +3702,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "tr-io-dxf"
+version = "0.8.0"
+dependencies = [
+ "tr-export",
+ "tr-model",
+]
+
+[[package]]
 name = "tr-io-gerber"
 version = "0.8.0"
 dependencies = [
@@ -3931,6 +3939,7 @@ dependencies = [
  "tr-edit",
  "tr-export",
  "tr-geom",
+ "tr-io-dxf",
  "tr-io-kicad",
  "tr-io-refeda",
  "tr-libgen",

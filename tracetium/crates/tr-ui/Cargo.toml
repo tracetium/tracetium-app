@@ -18,6 +18,7 @@ tr-render = { path = "../tr-render" }
 tr-edit = { path = "../tr-edit" }
 tr-conn = { path = "../tr-conn" }
 tr-export = { path = "../tr-export" }
+tr-io-dxf = { path = "../tr-io-dxf" }
 tr-libgen = { path = "../tr-libgen" }
 tr-check = { path = "../tr-check" }
 tr-pdn = { path = "../tr-pdn" }

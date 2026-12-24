@@ -1085,6 +1085,13 @@ $bshRec = Get-Q43BoardRecord (Join-Path (Join-Path $Out "sample_boardshape") "De
 $bshArcs = ([regex]::Matches($bshRec, "\|KIND\d+=1(?=\|)")).Count
 $boardshapeOk = $bshRec.Contains("|VX0=255.9055mil|VY0=78.7402mil|") -and $bshRec.Contains("|VX1=1496.063mil|VY1=78.7402mil|") -and $bshRec.Contains("|VX2=1535.4331mil|VY2=1141.7323mil|") -and ($bshArcs -eq 1) -and $bshRec.Contains("|VX5=") -and (-not $bshRec.Contains("|VX6="))
 $sheetsOk = $sheetsOk -and ($ubsh.ok -eq $true) -and ($ubsh.steps_done -eq $ubsh.steps_total) -and $boardshapeOk; Note-Sheets 'install_test.ps1 Q-043 boardshapeOk'
+# File > Import > DXF...: the board shape of the drawing (corners 10 / 10 and 60 / 50 mm), its text in the saved board
+$udxf = Read-Json (Join-Path $Out "ui_script_importdxf.json")
+$dxfPcb = Join-Path (Join-Path $Out "sample_importdxf") "Demo.PcbDoc"
+$dxfRec = Get-Q43BoardRecord $dxfPcb
+$dxfText = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes($dxfPcb))
+$importdxfOk = $dxfRec.Contains("=393.7008mil|VY0=393.7008mil|") -and $dxfRec.Contains("=2362.2047mil|VY2=1968.5039mil|") -and $dxfText.Contains("IMPORTED")
+$sheetsOk = $sheetsOk -and ($udxf.ok -eq $true) -and ($udxf.steps_done -eq $udxf.steps_total) -and $importdxfOk; Note-Sheets 'install_test.ps1 importdxfOk'
 # RUNBOOK §4g gap 16: Selection Filter in Properties + Active Bar pop-up, board + sheet (steps only)
 $sampleSf = Join-Path $Out "sample_selfilter"
 $usfF = Join-Path $Out "ui_script_selfilter.json"

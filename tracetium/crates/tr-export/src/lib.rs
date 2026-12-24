@@ -50,7 +50,8 @@ impl Dxf {
         to_mm(p.y - self.origin.y)
     }
     fn f(v: f64) -> String {
-        let s = format!("{:.6}", v);
+        // 10 pm, the unit of the model: nothing is rounded
+        let s = format!("{:.8}", v);
         let s = s.trim_end_matches('0').trim_end_matches('.');
         if s == "-0" {
             "0".into()
@@ -89,7 +90,8 @@ impl Dxf {
             self.g(8, layer);
             self.xy(*p);
             if let Some(b) = bulges.get(i).filter(|b| **b != 0.0) {
-                self.g(42, Self::f(*b));
+                // a flat arc has a small bulge: six decimals would move its centre by micrometres
+                self.g(42, format!("{b:.12}"));
             }
         }
         self.g(0, "SEQEND");
@@ -131,8 +133,10 @@ impl Dxf {
         self.g(40, Self::f(r));
         self.count(layer);
     }
-    fn text(&mut self, layer: &str, at: Point, h: f64, rot: f64, s: &str) {
-        let s: String = s
+    fn text(&mut self, layer: &str, t: &tr_model::Text) {
+        let (h, rot) = (to_mm(t.height), t.rotation);
+        let s: String = t
+            .text
             .chars()
             .map(|c| if (' '..='~').contains(&c) { c } else { '?' })
             .collect();
@@ -141,11 +145,14 @@ impl Dxf {
         }
         self.g(0, "TEXT");
         self.g(8, layer);
-        self.xy(at);
+        self.xy(t.position);
         self.g(40, Self::f(h.max(0.01)));
         self.g(1, s);
         if rot != 0.0 {
             self.g(50, Self::f(rot));
+        }
+        if t.mirrored {
+            self.g(71, 2); // backwards
         }
         self.count(layer);
     }
@@ -332,7 +339,7 @@ pub fn board_dxf(b: &Board) -> (String, DxfStats) {
     }
     for t in b.texts().iter().filter(|t| !t.hidden) {
         let l = layer_name(b, t.layer);
-        d.text(&l, t.position, to_mm(t.height), t.rotation, &t.text);
+        d.text(&l, t);
     }
     let entities = std::mem::take(&mut d.out);
     // header
