@@ -1570,11 +1570,18 @@ pub fn read_pcbdoc_mapped(
         }
         // Q-143: KIND 4 = Cavity with its depth in CAVITYHEIGHT (RefEDA 26 measured, refeda-session Item 6h:
         // eRegionKind_Cavity 4, `CAVITYHEIGHT=20mil` / `12.5mil`, the key written on every region, `0mil` default)
+        // Q-224 (RefEDA 26 measured): RefEDA stores a board cut-out as `KIND=0` with `ISBOARDCUTOUT=TRUE`, layer byte
+        // Keep-Out and `V7_LAYER=MULTILAYER`; it takes `KIND=3` alone as one too. Its layer here is Multi-Layer.
         let kind = match props.get_i64("KIND").unwrap_or(0) {
+            _ if props.flag("ISBOARDCUTOUT") => RegionKind::BoardCutout,
             1 => RegionKind::PolygonCutout,
             3 => RegionKind::BoardCutout,
             4 => RegionKind::Cavity,
             _ => RegionKind::Copper,
+        };
+        let layer = match kind {
+            RegionKind::BoardCutout if layer == Layer::KeepOut => Layer::MultiLayer,
+            _ => layer,
         };
         let id = b.add_region(layer, shape, kind, net(h.net));
         if let Some(x) = b.region_mut(id) {
