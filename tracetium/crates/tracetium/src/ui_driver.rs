@@ -4668,7 +4668,7 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
         "xwindows" => cross_scripts::cross_windows(arg),
         "recentdocs" => env_scripts::recent_docs(arg), // Q-343 (G23)
         // G23
-        "arrangerect" | "sheetsnap" | "selcopper" | "selphys" | "pinshort" | "view3dpresets" | "entrysync" | "boardorigin" | "pourshelve" => sheet_grid_scripts::by_name(name, arg),
+        "arrangerect" | "sheetsnap" | "selcopper" | "selphys" | "pinshort" | "view3dpresets" | "entrysync" | "makeschlib" | "boardorigin" | "pourshelve" => sheet_grid_scripts::by_name(name, arg),
         "picklist" => sheet_grid_scripts::by_name(name, arg), // Q-397 (G23)
         "docoptions" => doc_option_scripts::doc_options(arg), // Q-347
         "altdrag" => drag_scripts::alt_drag(arg), // Q-344 (G23)

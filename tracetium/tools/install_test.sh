@@ -1203,6 +1203,14 @@ entrysync_ok = entrysync_saved == [True] * 2 and ues399.get("ok") is True and ue
 sheets_ok = sheets_ok and entrysync_ok
 note_sheets("install_test.sh Q-399 entrysync_ok")
 print("Q-399 entrysync", entrysync_saved, ues399.get("steps_done"), "/", ues399.get("steps_total"), file=sys.stderr)
+# QUEUE Q-488: makeschlib – Make Schematic Library: Demo.SchLib with the one component of the sheets, in the project once
+uml488 = json.load(open(os.path.join(sys.argv[6], "ui_script_makeschlib.json")))
+_ml488 = [open(os.path.join(sys.argv[6], "sample_makeschlib", f), "rb").read() for f in ("Demo.SchLib", "Demo.PrjPcb")]
+makeschlib_saved = [_ml488[0].count(b"|LIBREFERENCE=RES|"), _ml488[0].count(b"|TEXT=R?|"), _ml488[1].count(b"DocumentPath=Demo.SchLib")]
+makeschlib_ok = makeschlib_saved == [1, 1, 1] and uml488.get("ok") is True and uml488.get("steps_done") == uml488.get("steps_total")
+sheets_ok = sheets_ok and makeschlib_ok
+note_sheets("install_test.sh Q-488 makeschlib_ok")
+print("Q-488 makeschlib", makeschlib_saved, uml488.get("steps_done"), "/", uml488.get("steps_total"), file=sys.stderr)
 # QUEUE Q-017: wire modes on Top.SchDoc (file units of 10 mil) – 45 Degree End wire with the last segment undone, an
 # Any Angle wire and an Auto Wire routed orthogonally round the sheet symbol (100..300 x 400..500)
 uwm17 = json.load(open(os.path.join(sys.argv[6], "ui_script_wiremode.json")))

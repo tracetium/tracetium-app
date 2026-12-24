@@ -23,6 +23,7 @@ pub mod records;
 pub mod sample;
 pub mod schdoc;
 pub mod schlib;
+pub mod schlib_build;
 pub mod sheetpage;
 pub mod smartunion;
 pub mod storage;
