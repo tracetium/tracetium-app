@@ -40,6 +40,7 @@ mod probe_rules;
 mod region_arcs;
 mod region_cavity;
 mod region_malformed;
+mod removed_component_connections;
 mod removed_component_reliefs;
 mod robust_helpers;
 mod roundtrip;
