@@ -135,8 +135,8 @@ fn rect_of(ctx: &egui::Context, target: Target) -> Option<egui::Rect> {
 const SIZE: egui::Vec2 = egui::vec2(360.0, 170.0);
 const GAP: f32 = 12.0;
 
-/// Upper left corner of the card: below the target, else above it, right of it or left of it, whatever fits into
-/// `screen`; in the middle without a target.
+/// Upper left corner of the card: below the target, else above it, right of it or left of it (a panel: beside it first),
+/// whatever fits into `screen`; in the middle without a target.
 fn place(screen: egui::Rect, target: Option<egui::Rect>) -> egui::Pos2 {
     let Some(t) = target else {
         return screen.center() - SIZE * 0.5;
@@ -145,7 +145,7 @@ fn place(screen: egui::Rect, target: Option<egui::Rect>) -> egui::Pos2 {
     // beside a tall panel the card stands at its head, where its content begins
     let y = t.top() + GAP;
     let inner = screen.shrink(GAP);
-    let spots = [
+    let mut spots = [
         (
             t.bottom() + GAP + SIZE.y <= inner.bottom(),
             egui::pos2(x, t.bottom() + GAP),
@@ -163,6 +163,10 @@ fn place(screen: egui::Rect, target: Option<egui::Rect>) -> egui::Pos2 {
             egui::pos2(t.left() - GAP - SIZE.x, y),
         ),
     ];
+    // a panel is taller than the card: beside it, not over the next panel of its column
+    if t.height() > SIZE.y {
+        spots.rotate_left(2);
+    }
     let at = spots
         .iter()
         .find(|(fits, _)| *fits)
