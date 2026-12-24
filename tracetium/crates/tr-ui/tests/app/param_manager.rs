@@ -479,3 +479,58 @@ fn five_hundred_parts_lay_out_only_what_is_in_view() {
         "500 parts: open {open:.1} ms, frame {shown:.2} ms (window closed {closed:.2} ms), new column on all {apply:.1} ms"
     );
 }
+
+/// Row and column of R1's Tolerance, with 77 % typed there.
+fn type_tolerance(h: &mut H) -> (usize, usize) {
+    let m = h.state_mut().param_manager.as_mut().unwrap();
+    let row = m.rows().iter().position(|r| r.designator == "R1").unwrap();
+    let col = m.column("Tolerance").unwrap();
+    assert!(m.set_value(row, col, "77%"));
+    (row, col)
+}
+
+/// Another project with a sheet of the same name is opened (and the same one again) while a change waits: the window
+/// closes, the change is told and reaches neither project.
+#[test]
+fn a_waiting_change_never_reaches_another_project() {
+    let (a, b) = (project("switch-a"), project("switch-b"));
+    for next in [&b, &a] {
+        let mut h = harness(&a);
+        type_tolerance(&mut h);
+        h.state_mut().open_project(next).unwrap();
+        h.run_steps(4);
+        assert!(h.state().param_manager.is_none());
+        let told = |m: &String| m.ends_with("not applied: 1 value");
+        assert!(h.state().messages.iter().any(told));
+        h.state_mut().apply_param_manager();
+        click(&mut h, "Tools");
+        click(&mut h, "Parameter Manager…");
+        let m = h.state().param_manager.as_ref().unwrap();
+        assert!(!m.pending());
+        let row = m.rows().iter().position(|r| r.designator == "R1").unwrap();
+        let tolerance = m.column("Tolerance").unwrap();
+        assert_eq!(m.cell(row, tolerance).text, Some("1%"));
+    }
+    // closed without a change: nothing to tell
+    let mut h = harness(&a);
+    h.state_mut().close_project_now();
+    assert!(h.state().param_manager.is_none());
+    assert!(!h.state().messages.iter().any(|m| m.contains("not applied")));
+}
+
+/// A parameter locked in Properties while its new value waits: the value is dropped and the window says so.
+#[test]
+fn a_value_waiting_for_a_parameter_locked_meanwhile_is_counted_as_lost() {
+    let mut h = harness(&project("locked-meanwhile"));
+    let (row, col) = type_tolerance(&mut h);
+    let p = h.state_mut().project.as_mut().unwrap();
+    let ed = p.editor(CHILD).unwrap();
+    let id = ed.sheet.live().find(|o| o.name == "Tolerance").unwrap().id;
+    tr_ui::place::set_parameter_locked(ed, id, true).unwrap();
+    h.run_steps(4);
+    let m = h.state().param_manager.as_ref().unwrap();
+    assert!(!m.pending());
+    assert_eq!(m.cell(row, col).text, Some("1%"));
+    let said = "The sheets were edited meanwhile: 1 change no longer possible";
+    assert!(h.query_by_label_contains(said).is_some());
+}

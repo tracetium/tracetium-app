@@ -330,7 +330,8 @@ impl ParamManager {
             match rows.get(&(doc, part)) {
                 Some(row) => {
                     self.columns[col].gone = false;
-                    self.set_value(*row, col, &text);
+                    // read-only by now (locked in Properties)
+                    lost += usize::from(!self.set_value(*row, col, &text));
                 }
                 None => lost += 1,
             }
@@ -642,8 +643,8 @@ impl ParamManager {
         }
     }
 
-    /// The line of what waits for OK / Apply.
-    fn waiting_text(&self) -> String {
+    /// What waits for OK / Apply: `2 values, 1 renamed column`.
+    fn waiting_list(&self) -> String {
         let (v, r, x) = self.waiting();
         let parts: Vec<String> = [(v, "value"), (r, "renamed column"), (x, "column to remove")]
             .into_iter()
@@ -653,10 +654,15 @@ impl ParamManager {
                 _ => plural(n, what),
             })
             .collect();
-        if parts.is_empty() {
-            self.info.clone()
+        parts.join(", ")
+    }
+
+    /// The line under the table: what waits, else what the last command did.
+    fn waiting_text(&self) -> String {
+        if self.pending() {
+            format!("Waiting for OK or Apply: {}", self.waiting_list())
         } else {
-            format!("Waiting for OK or Apply: {}", parts.join(", "))
+            self.info.clone()
         }
     }
 }
@@ -728,12 +734,27 @@ impl crate::TracetiumApp {
         done
     }
 
+    /// The project leaves: its Parameter Manager closes with it – another project may have sheets of the same name.
+    /// Changes that waited for OK / Apply are said in Messages.
+    pub(crate) fn drop_param_manager(&mut self) {
+        let Some(mut m) = self.param_manager.take() else {
+            return;
+        };
+        m.commit();
+        if m.pending() {
+            self.messages.push(format!(
+                "Parameter Manager closed with its project, not applied: {}",
+                m.waiting_list()
+            ));
+        }
+    }
+
     /// The Parameter Manager window.
     pub(crate) fn param_manager_window(&mut self, ui: &mut egui::Ui) {
         let Some(mut m) = self.param_manager.take() else {
             return;
         };
-        // another project (or none): its parts are gone
+        // the project has no schematic sheet any more
         if self.schematic_docs().is_empty() {
             return;
         }

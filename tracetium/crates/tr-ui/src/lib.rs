@@ -2194,6 +2194,7 @@ impl TracetiumApp {
         }
         // Q-308 step 3: a value the Properties panel just refused is told in the opened project too
         self.messages = propfield::take_shown(self.egui_ctx.as_ref());
+        self.drop_param_manager();
         // copies of the previous project stay only when the user answered nothing for them
         self.autosave_clear();
         p.conn_defaults = self.conn_prefs;
@@ -5240,6 +5241,7 @@ impl TracetiumApp {
         self.physical_choose = None;
         self.physical_panel = None;
         self.complinks = None;
+        self.drop_param_manager();
         self.messages
             .push(format!("Closed project {}", p.file_label()));
     }
