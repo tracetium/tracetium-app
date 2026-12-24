@@ -3,8 +3,8 @@
 //! Windows test step slow. The test files live in tests/it/; add a new one to tests/it/main.rs, or to
 //! tests/timing/main.rs when it has a `timing_*` test (run serially, `--test-threads=1`, Q-304). A test that changes
 //! process-wide state (environment variables, global setters) keeps its own file directly in tests/ – here
-//! tests/export_design.rs: it compares the pixels of two sheet exports, which tr_render's process-wide project
-//! parameters / document paths set by other tests change.
+//! tests/export_design.rs and tests/sheet_picture.rs: they compare the pixels of sheet pictures, which tr_render's
+//! process-wide project parameters / document paths / images set by other tests change.
 
 mod annotate;
 mod assembly;

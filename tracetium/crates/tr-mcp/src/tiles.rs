@@ -340,7 +340,12 @@ impl TileRenderer {
         let mut shapes = Vec::new();
         let mut full = self.ctx.run_ui(egui::RawInput::default(), |ui| {
             let painter = ui.ctx().layer_painter(egui::LayerId::background());
-            let paint = || tr_render::sheet::sheet_shapes(&painter, view, sheet).0;
+            // this context does not know the window's textures: the images are painted from their pixels
+            let paint = || {
+                tr_render::sheet::with_image_pixels(|| {
+                    tr_render::sheet::sheet_shapes(&painter, view, sheet).0
+                })
+            };
             shapes = if document {
                 tr_render::palette::with_document_colours(paint)
             } else {

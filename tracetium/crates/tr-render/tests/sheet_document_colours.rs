@@ -429,6 +429,223 @@ fn title_block_moves_into_the_sheet_corner_when_the_zones_are_off() {
     );
 }
 
+/// Q-306: every line of both title blocks at its measured place (RefEDA 26.10.1), the same on every sheet size: from
+/// the frame corner, x to the left. The numbers are the measured ones, not taken from the drawing code.
+#[test]
+fn title_blocks_are_drawn_as_measured() {
+    // [x0, y0, x1, y1] from the lower right corner of the frame
+    let standard = [
+        [-3500, 0, -3500, 800],
+        [-3500, 100, 0, 100],
+        [-3500, 200, 0, 200],
+        [-3500, 500, 0, 500],
+        [-3500, 800, 0, 800],
+        [-3000, 200, -3000, 500],
+        [-1500, 0, -1500, 200],
+        [-1000, 200, -1000, 500],
+    ];
+    let ansi = [
+        [-4250, 0, -4250, 1750],
+        [-4250, 250, 0, 250],
+        [-4250, 630, 0, 630],
+        [-4250, 1250, 0, 1250],
+        [-3870, 250, -3870, 630],
+        [-3250, 0, -3250, 250],
+        [-2760, 250, -2760, 630],
+        [-1750, 0, -1750, 250],
+        [-360, 250, -360, 630],
+    ];
+    // the block's lines: those of the drawing with the block that the drawing without it does not have
+    let block = |w10: i64, h10: i64, keys: &[(&str, &str)], corner: (f64, f64)| {
+        let page = |keys: &[(&str, &str)]| {
+            let mut sh = sheet(w10, h10, keys);
+            sh.header.set("HEADER", "Schematic");
+            sh.border = keys.contains(&("BorderOn", "T"));
+            draw(&sh)
+        };
+        let d = page(keys);
+        let r = d.screen_sheet;
+        let k = w10 as f64 * 10.0 / r.width() as f64;
+        let without: Vec<_> = keys
+            .iter()
+            .copied()
+            .filter(|(k, _)| *k != "TitleBlockOn")
+            .collect();
+        let plain = page(&without);
+        let mut got: Vec<[i64; 4]> = d
+            .segments
+            .iter()
+            .filter(|s| !plain.segments.contains(s))
+            .map(|s| {
+                let at = |p: egui::Pos2| {
+                    let x = (p.x - r.left()) as f64 * k - corner.0;
+                    let y = (r.bottom() - p.y) as f64 * k - corner.1;
+                    // the measurement is good to 5 mil and its values are whole tens
+                    (
+                        (x / 10.0).round() as i64 * 10,
+                        (y / 10.0).round() as i64 * 10,
+                    )
+                };
+                let (mut a, mut b) = (at(s[0]), at(s[1]));
+                if b < a {
+                    std::mem::swap(&mut a, &mut b);
+                }
+                [a.0, a.1, b.0, b.1]
+            })
+            .collect();
+        got.sort_unstable();
+        got
+    };
+    let on = [("BorderOn", "T"), ("TitleBlockOn", "T")];
+    let with = |more: &[(&'static str, &'static str)]| [&on[..], more].concat();
+    const ANSI: (&str, &str) = ("DocumentBorderStyle", "1");
+    let custom = [
+        ("UseCustomSheet", "T"),
+        ("CustomXZones", "5"),
+        ("CustomYZones", "3"),
+        ("CustomMarginWidth", "25"),
+    ];
+    // width, height (10 mil), SheetStyle, zone margin (mil), measured
+    let sizes: [(i64, i64, &str, f64, bool); 13] = [
+        (1150, 760, "0", 200.0, true),
+        (1550, 1110, "1", 200.0, true),
+        (2230, 1570, "2", 300.0, true),
+        (3150, 2230, "3", 300.0, true),
+        (4460, 3150, "4", 400.0, true),
+        (950, 750, "5", 200.0, true),
+        (2000, 1500, "7", 300.0, true),
+        (4200, 3200, "9", 400.0, true),
+        (1100, 850, "10", 200.0, true),
+        (1700, 1100, "12", 200.0, true),
+        (990, 790, "13", 200.0, true),
+        (1540, 990, "14", 200.0, false),
+        (4280, 3280, "17", 400.0, true),
+    ];
+    for (w, h, style, m, measured) in sizes {
+        let corner = (w as f64 * 10.0 - m, m);
+        let want = |lines: &[[i64; 4]]| if measured { lines.to_vec() } else { vec![] };
+        let keys = with(&[("SheetStyle", style)]);
+        assert_eq!(block(w, h, &keys, corner), want(&standard), "{style}");
+        let keys = with(&[("SheetStyle", style), ANSI]);
+        assert_eq!(block(w, h, &keys, corner), want(&ansi), "ANSI {style}");
+    }
+    let c = (12750.0, 250.0);
+    assert_eq!(block(1300, 900, &with(&custom), c), standard);
+    let keys = with(&[&custom[..], &[ANSI]].concat());
+    assert_eq!(block(1300, 900, &keys, c), ansi);
+    // border off: the block stays; border on without the zones: the sheet corner
+    let off = [("TitleBlockOn", "T"), ("SheetStyle", "1")];
+    assert_eq!(block(1550, 1110, &off, (15300.0, 200.0)), standard);
+    let keys = with(&[("SheetStyle", "1"), ("ReferenceZonesOn", "T")]);
+    assert_eq!(block(1550, 1110, &keys, (15500.0, 0.0)), standard);
+    let off = [off[0], off[1], ("ReferenceZonesOn", "T")];
+    assert_eq!(block(1550, 1110, &off, (15500.0, 0.0)), standard);
+    // a sheet that stores no page options has zones only with its border: without them the sheet corner
+    let mut plain = sheet(1550, 1110, &on);
+    let corner = |s: &Sheet| tr_render::sheet::standard_block_origin(s).unwrap();
+    assert_eq!(corner(&plain), Point::mil(11800.0, 200.0));
+    plain.border = false;
+    assert_eq!(corner(&plain), Point::mil(12000.0, 0.0));
+}
+
+/// Q-306: switching the border off takes both frames away; the zone ticks and labels stay where they were.
+#[test]
+fn the_zones_stay_when_the_border_is_off() {
+    let mut on = sheet(1550, 1110, &[("SheetStyle", "1"), ("BorderOn", "T")]);
+    on.header.set("HEADER", "Schematic");
+    let mut off = on.clone();
+    off.objects[0].props.remove("BorderOn");
+    off.border = false;
+    let (a, b) = (draw(&on), draw(&off));
+    assert_eq!((a.frames.len(), b.frames.len()), (2, 0));
+    assert_eq!(b.zone_labels, 24);
+    assert_eq!(a.segments, b.segments);
+    assert_eq!(a.texts, b.texts);
+    // a sheet that stores no page options (a library symbol) stays plain
+    off.header.remove("HEADER");
+    let c = draw(&off);
+    assert_eq!((c.zone_labels, c.segments.len()), (0, 0));
+}
+
+/// Q-306: the size field shows the name of the sheet style, "A4" on a custom sheet; the ANSI block has its own captions
+/// and no date or file.
+#[test]
+fn title_blocks_name_the_sheet_size() {
+    let texts = |keys: &[(&str, &str)]| -> Vec<String> {
+        let mut all = keys.to_vec();
+        all.extend([
+            ("BorderOn", "T"),
+            ("ReferenceZonesOn", "T"),
+            ("TitleBlockOn", "T"),
+        ]);
+        let d = draw(&sheet(1700, 1100, &all));
+        d.texts.into_iter().map(|t| t.0).collect()
+    };
+    for (style, name) in [
+        ("0", "A4"),
+        ("3", "A1"),
+        ("5", "A"),
+        ("6", "B"),
+        ("10", "Letter"),
+        ("12", "Tabloid"),
+        ("17", "Orcad E"),
+    ] {
+        let t = texts(&[("SheetStyle", style)]);
+        assert!(t.iter().any(|s| s == name), "{name}: {t:?}");
+        assert!(t.iter().any(|s| s == "Z.SchDoc"), "{t:?}");
+    }
+    let mut t = texts(&[("UseCustomSheet", "T"), ("DocumentBorderStyle", "1")]);
+    t.sort();
+    let want = ["A4", "DWG No.", "FCSM No.", "Rev", "Scale", "Sheet", "Size"];
+    assert_eq!(t, want);
+}
+
+/// G12: a damaged custom page with absurd numbers is drawn without an overflow, whatever is switched on; the size and
+/// the margin stay within bounds, a sane page keeps its numbers.
+#[test]
+fn a_custom_page_with_absurd_numbers_is_drawn_without_an_overflow() {
+    let limit = mil(1_000_000.0);
+    let (max, min) = (i64::MAX.to_string(), i64::MIN.to_string());
+    let absurd = [max.as_str(), min.as_str(), "99999999999999", "0"];
+    let page = |size: &str, margin: &str, more: [(&str, &str); 3]| {
+        let mut keys = vec![
+            ("UseCustomSheet", "T"),
+            ("TitleBlockOn", "T"),
+            ("CustomX", size),
+            ("CustomY", size),
+            ("CustomMarginWidth", margin),
+        ];
+        keys.extend(more);
+        let mut sh = sheet(0, 0, &keys);
+        sh.header.set("HEADER", "Schematic");
+        sh.refresh_page();
+        sh
+    };
+    for border in ["T", "F"] {
+        for zones in ["T", "F"] {
+            for style in ["0", "1"] {
+                let more = [
+                    ("BorderOn", border),
+                    ("ReferenceZonesOn", zones),
+                    ("DocumentBorderStyle", style),
+                ];
+                for v in absurd {
+                    for sh in [page(v, "20", more), page("1000", v, more), page(v, v, more)] {
+                        assert!(sh.width.abs() <= limit && sh.height.abs() <= limit, "{v}");
+                        assert!((0..=limit).contains(&sh.zone_layout().2), "{v}");
+                        draw(&sh);
+                    }
+                }
+                let sane = page("1300", "25", more);
+                assert_eq!(
+                    (sane.width, sane.zone_layout().2),
+                    (mil(13000.0), mil(250.0))
+                );
+            }
+        }
+    }
+}
+
 /// Q-428: the form of real sheets: a custom size, no `SheetStyle`, no title block and no `ReferenceZonesOn` – inner
 /// frame, ticks and labels stay where they were (custom zone counts and margin, zones shown).
 #[test]

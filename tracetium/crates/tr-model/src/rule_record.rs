@@ -121,6 +121,11 @@ impl<'a> Rec<'a> {
             .and_then(|v| v.trim().parse().ok())
             .unwrap_or_default()
     }
+    /// A number > 0 and at most `max`; `None` = the key is missing, unreadable or out of that range.
+    fn limit(&self, key: &str, max: f64) -> Option<f64> {
+        let v: f64 = self.get(key)?.trim().parse().ok()?;
+        (v > 0.0 && v <= max).then_some(v)
+    }
     fn r3(&self, min: &str, pref: &str, max: &str) -> Range3 {
         Range3 {
             min: self.len(min),
@@ -412,6 +417,15 @@ pub fn kind_of(raw: &[(String, String)], layer_keys: &[(String, u8)]) -> RuleKin
             valid: p.get("VALID").and_then(|v| v.trim().parse().ok()),
             allow_multiple: p.flag("ALLOWMULTIPLE"),
         },
+        // keys measured in RefEDA (rules_zoo.PcbDoc DEF_21 / DEF_47, Q-299); a record whose limit cannot be read stays
+        // `Other` (kept, never checked against a made-up limit)
+        "AcuteAngle" if p.limit("MINIMUM", 180.0).is_some() => RuleKind::AcuteAngle {
+            min_angle_deg: p.limit("MINIMUM", 180.0).unwrap_or_default(),
+            tracks_only: p.flag("CHECKTRACKSONLY"),
+        },
+        "SMDNeckDown" if p.limit("PERCENT", f64::MAX).is_some() => RuleKind::SmdNeckDown {
+            percent: p.limit("PERCENT", f64::MAX).unwrap_or_default(),
+        },
         other => RuleKind::Other {
             kind: other.to_string(),
             params: raw
@@ -433,35 +447,24 @@ pub fn kind_of(raw: &[(String, String)], layer_keys: &[(String, u8)]) -> RuleKin
     }
 }
 
-/// Options of a polygon connect rule the pour does not follow yet, as texts for the Messages line of the file: the pour
-/// keeps the stored number of conductors.
+fn is_true(v: &str) -> bool {
+    v.trim().eq_ignore_ascii_case("TRUE")
+}
+
+/// Options of a polygon connect rule the pour does not follow, as texts for the Messages line of the file. Min
+/// Distance belongs to Conductors Auto; what it does to a fixed number of conductors is not measured.
 pub fn ignored_connect_options(raw: &[(String, String)]) -> Vec<&'static str> {
     let p = Rec(raw);
-    let on = |key: &str| {
-        ["THPAD", "SMDPAD", "VIA"]
-            .iter()
-            .any(|k| per_kind(p, k, key).is_some_and(|v| v.trim().eq_ignore_ascii_case("TRUE")))
-    };
-    if p.get("RULEKIND") != Some("PolygonConnect")
-        || p.get("ENABLED")
-            .is_some_and(|v| v.trim().eq_ignore_ascii_case("FALSE"))
+    if p.get("RULEKIND") != Some("PolygonConnect") || p.get("ENABLED").is_some_and(|v| !is_true(v))
     {
         return Vec::new();
     }
-    [
-        (
-            "CONDUCTORBYPADEDGE",
-            "polygon connect rule: Conductors Auto is not followed, the stored number is used",
-        ),
-        (
-            "ENABLEMINDISTANCE",
-            "polygon connect rule: Min Distance between conductors is not followed",
-        ),
-    ]
-    .into_iter()
-    .filter(|(key, _)| on(key))
-    .map(|(_, text)| text)
-    .collect()
+    let on = |prefix: &str, key: &str| per_kind(p, prefix, key).is_some_and(is_true);
+    let ignored = ["THPAD", "SMDPAD", "VIA"]
+        .iter()
+        .any(|k| on(k, "ENABLEMINDISTANCE") && !on(k, "CONDUCTORBYPADEDGE"));
+    let text = "polygon connect rule: Min Distance without Conductors Auto is not followed";
+    ignored.then_some(text).into_iter().collect()
 }
 
 /// The extra view kinds of a record (see [`crate::Rule::derived_from`]).
@@ -476,6 +479,16 @@ pub fn extras_of(raw: &[(String, String)]) -> Vec<RuleKind> {
                     .filter(|a: &f64| a.is_finite())
                     .unwrap_or(90.0)
             };
+            let on = |prefix: &str, key: &str| per_kind(p, prefix, key).is_some_and(is_true);
+            let auto = |prefix: &str| {
+                on(prefix, "CONDUCTORBYPADEDGE").then(|| {
+                    if on(prefix, "ENABLEMINDISTANCE") {
+                        per_kind(p, prefix, "MINDISTANCE").map_or(0, |v| parse_length(v).max(0))
+                    } else {
+                        0
+                    }
+                })
+            };
             out.push(RuleKind::PolygonConnectFull {
                 th_pad: connect(p, "THPAD", "CONNECTSTYLE", "AIRGAPWIDTH"),
                 smd_pad: connect(p, "SMDPAD", "CONNECTSTYLE", "AIRGAPWIDTH"),
@@ -483,6 +496,9 @@ pub fn extras_of(raw: &[(String, String)]) -> Vec<RuleKind> {
                 th_pad_angle: angle("THPAD"),
                 smd_pad_angle: angle("SMDPAD"),
                 via_angle: angle("VIA"),
+                th_pad_auto: auto("THPAD"),
+                smd_pad_auto: auto("SMDPAD"),
+                via_auto: auto("VIA"),
             });
         }
         "PlaneConnect" => {

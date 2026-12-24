@@ -338,7 +338,7 @@ fn template_record<'a>(recs: &[&'a [u8]], prefer_len: Option<usize>) -> Option<&
 mod polygons;
 use polygons::{
     hatch_fill_as_tracks, hatch_keys, patch_polygon_records, pour_over_style, pour_track_head,
-    pour_track_leaves, pour_track_ok, SHELVED_NET_REFUSAL,
+    pour_track_leaves, pour_track_ok, write_restore_nets,
 };
 
 fn net_index(net: Option<tr_model::NetId>, map: &crate::pcbdoc::SourceMap) -> crate::Result<u16> {
@@ -650,9 +650,6 @@ fn new_polygon_record(
             "Remove Necks with Obey Rules needs a neck width above 0 to be saved",
         ));
     }
-    if p.shelved && p.net.is_some() {
-        return Err(err(SHELVED_NET_REFUSAL));
-    }
     // Q-121: HATCHSTYLE, TRACKWIDTH and GRIDSIZE of the fill mode (N-051, measured)
     let hatch = hatch_keys(s);
     let mut t = format!(
@@ -671,7 +668,8 @@ fn new_polygon_record(
         "|SHELVED={}|RESTORELAYER={}|RESTORENET=|REMOVEISLANDSBYAREA={}|REMOVENECKS={}|AREATHRESHOLD={area}|\
          ARCRESOLUTION={}|NECKWIDTHTHRESHOLD={}{}|POUROVERSTYLE={}|NAME={}|POURINDEX={}|IGNOREVIOLATIONS={}|\
          OPTIMALVOIDROTATION=TRUE|OBEYPOLYGONCUTOUT=TRUE",
-        // shelved (N-051, measured): SHELVED=TRUE + RESTORELAYER = the layer it had, LAYER unchanged
+        // shelved (N-051, measured): SHELVED=TRUE + RESTORELAYER = the layer it had, LAYER unchanged; RESTORENET is
+        // filled by `write_restore_nets`
         tf(p.shelved),
         if p.shelved { lname.as_str() } else { "UNKNOWN" },
         tf(islands),
@@ -2934,6 +2932,8 @@ struct PropPatch {
     net: Option<u16>,
     /// Locked / unlocked (Properties › Locked, R3): the head flag bit [`crate::pcbdoc::PRIM_UNLOCKED`].
     locked: Option<bool>,
+    /// Changed solder / paste mask of a pad or via (Q-284).
+    masks: Option<masks::MaskPatch>,
 }
 
 impl Structure {
@@ -3132,10 +3132,10 @@ fn rule_record(ordinal: u16, raw: &[(String, String)]) -> crate::Result<Vec<u8>>
     Ok(out)
 }
 
-/// Design rules (Q-041 phase 2): `Rules6/Data` is rebuilt only when a rule's record differs from the file. An
-/// untouched rule keeps its record bytes; an edited rule's record is rebuilt from `Rule::raw` (key order kept, only
-/// the touched values differ); a deleted rule's record is dropped; an added rule (a record cloned in the model) is
-/// written where [`crate::pcbwrite_rules::added_rules`] says, with a fresh `UNIQUEID` when it has none or one the file already uses.
+/// Design rules (Q-041 phase 2): `Rules6/Data` is rebuilt only when a rule's record differs from the file. An untouched
+/// rule keeps its record bytes; an edited rule's record is rebuilt from `Rule::raw` (key order kept, only the touched
+/// values differ); a deleted rule's record is dropped; an added rule (a record cloned in the model) is written where
+/// [`crate::pcbwrite_rules::added_rules`] says, with a fresh `UNIQUEID` when it has none or one the file already uses.
 /// `Rules6/Header` gets the count.
 fn patch_rules(
     streams: &mut Vec<(String, Vec<u8>)>,
@@ -3372,6 +3372,11 @@ fn patch_outline(
         Some(pos) if !streams[pos].1.is_empty() => {
             let data = &streams[pos].1;
             let fr = frames(data, Framing::Bin);
+            if !crate::pcbdoc::records_whole(data) {
+                return Err(err(
+                    "the board region record of the file is damaged – the board shape cannot be saved into it",
+                ));
+            }
             if fr.len() != 1 {
                 return Err(err(format!(
                     "the board has {} board regions (rigid-flex) – its shape cannot be saved by this version",
@@ -4095,21 +4100,13 @@ fn plan(
     }
     // show designator / show comment: the byte-flagged designator / comment text of a component turned hidden or
     // visible → the component record's NAMEON / COMMENTON (the reader derives `hidden` from them)
+    let (flags_before, flags_after) = (TextFlags::new(orig), TextFlags::new(e));
     for c in e.components().iter() {
         for (role, key) in [
             (tr_model::TextRole::Designator, "NAMEON"),
             (tr_model::TextRole::Comment, "COMMENTON"),
         ] {
-            let flagged = |b: &Board| -> Vec<(tr_model::TextId, bool)> {
-                b.texts()
-                    .iter()
-                    .filter(|t| {
-                        t.component == Some(c.id) && t.role == role && !t.text.starts_with('.')
-                    })
-                    .map(|t| (t.id, t.hidden))
-                    .collect()
-            };
-            let (o, n) = (flagged(orig), flagged(e));
+            let (o, n) = (flags_before.of(c.id, role), flags_after.of(c.id, role));
             if o.len() != n.len() || o == n {
                 continue;
             }
@@ -4119,8 +4116,8 @@ fn plan(
             };
             st.comp_flags.entry(ix).or_default().push((key, show));
             for (tid, h) in n {
-                if let Some(t) = expect.text_mut(tid) {
-                    t.hidden = h;
+                if let Some(t) = expect.text_mut(*tid) {
+                    t.hidden = *h;
                 }
             }
         }
@@ -4197,18 +4194,13 @@ fn plan(
         };
     }
     // net of a pad (writer v6, QUEUE Q-044 Add / Remove Pin To / From Net of a component's pad; since Q-099 also a
-    // free pad's net from its Properties): the record's net index is patched in place – the pad itself does not move
+    // free pad's net from its Properties): the record's net index is patched in place, whatever else changes with it
     for x in e.pads().iter() {
         let Some(o) = orig.pads().get(x.id) else {
             continue;
         };
         if o.net == x.net {
             continue;
-        }
-        let mut o2 = o.clone();
-        o2.net = x.net;
-        if &o2 != x {
-            continue; // something else changed too – the move / rotate paths above or a refusal below handle it
         }
         let Some(&(rec, ix)) = map.recs.get(&tr_model::ObjectId::from(x.id).0) else {
             return Err(err("a pad whose net changed has no source record"));
@@ -4655,6 +4647,7 @@ fn plan(
         expect.copy_rules_from(e);
         expect.refresh_rule_tenting();
     }
+    masks::plan_masks(&mut expect, e, map, &mut st.props)?;
     if let Some(diff) = board_difference(&expect.build(), &e_old.build()) {
         return Err(err(format!(
             "PcbDoc writer saves component moves / rotations / flips, primitive moves, added / deleted tracks, arcs and vias, free track / arc width, layer, net and via size, net only – other change: {}",
@@ -4908,7 +4901,7 @@ fn set_region_pad_index(r: &mut Vec<u8>, index: usize) -> crate::Result<()> {
 }
 
 /// Set `|key=value` in a text record body, appending it before the closing NUL when the key is missing.
-fn set_or_add_key(text: &mut Vec<u8>, key: &str, value: &str) {
+pub(crate) fn set_or_add_key(text: &mut Vec<u8>, key: &str, value: &str) {
     if set_key(text, key, |_| value.to_string()).is_ok() {
         return;
     }
@@ -5267,6 +5260,7 @@ fn patch_record(
                     r.swap(g + 21 + k, g + 37 + k);
                 }
                 r.swap(g + 49, g + 51);
+                masks::flip_tenting(rec, r)?;
                 // the pad's own frame is mirrored in Y (the model's flip): a slot turned against its pad turns the
                 // other way – per-layer block byte 262 = hole type (2 = slot), f64 at 267 = its angle (Q-148: a
                 // library pad with a slot at 90° was refused by the self-check after a flip, 90 in the file / 270
@@ -5359,22 +5353,7 @@ fn patch_record(
                 }
                 let (a, b) = (lf(r[5 + 29])?, lf(r[5 + 30])?);
                 (r[5 + 29], r[5 + 30]) = (b, a);
-                if r.get(5 + 66) == Some(&2) {
-                    let f = u16::from_le_bytes([r[6], r[7]]);
-                    let (top, bottom) = (
-                        f & crate::pcbdoc::VIA_TENTED_TOP != 0,
-                        f & crate::pcbdoc::VIA_TENTED_BOTTOM != 0,
-                    );
-                    let mut g =
-                        f & !(crate::pcbdoc::VIA_TENTED_TOP | crate::pcbdoc::VIA_TENTED_BOTTOM);
-                    if bottom {
-                        g |= crate::pcbdoc::VIA_TENTED_TOP;
-                    }
-                    if top {
-                        g |= crate::pcbdoc::VIA_TENTED_BOTTOM;
-                    }
-                    r[6..8].copy_from_slice(&g.to_le_bytes());
-                }
+                masks::flip_tenting(rec, r)?;
             }
         }
         Rec::Regions | Rec::Bodies => {
@@ -5385,8 +5364,14 @@ fn patch_record(
     Ok(())
 }
 
+#[path = "pcbwrite_text_flags.rs"]
+mod text_flags;
+use text_flags::TextFlags;
+
 #[path = "pcbwrite_bodies.rs"]
 mod bodies;
+#[path = "pcbwrite_masks.rs"]
+mod masks;
 use bodies::{finish_extruded_body, old_form_to_board};
 
 /// Write `edited` (read from `template` and then moved / rotated) to `path`.
@@ -6183,6 +6168,9 @@ fn write_pcbdoc_on(
                     }
                     r[fo..fo + 2].copy_from_slice(&f.to_le_bytes());
                 }
+                if let Some(m) = &pp.masks {
+                    masks::patch_masks(rec, &mut r, m)?;
+                }
                 stats.patched += 1;
             }
             if rec == Rec::Texts {
@@ -6722,6 +6710,18 @@ fn write_pcbdoc_on(
     patch_drc_options(&mut streams, &orig, edited, &mut stats)?;
     patch_grids(&mut streams, &orig, edited, &mut stats)?;
     patch_outline(&mut streams, &orig, edited, &mut stats)?;
+    let polys = streams
+        .iter_mut()
+        .find(|(n, _)| n.trim_start_matches('/') == "Polygons6/Data");
+    if let Some((_, d)) = polys {
+        if write_restore_nets(d, &structure.add_polys, &orig, edited)? > 0 {
+            stats.streams.push("Polygons6/Data".into());
+        }
+    }
+    if crate::pcbwrite_origin::patch_origin(&mut streams, &orig, edited)? {
+        stats.patched += 1;
+        stats.streams.push("Board6/Data".into());
+    }
     stats.streams.sort();
     let tmp = crate::temp::Temp::beside(path, "PcbDoc")?;
     crate::records::write_compound_like(tmp.path(), Some(template), &streams)?;
@@ -6831,6 +6831,7 @@ fn write_pcbdoc_on(
         })
     })
     .or_else(|| rules_difference(&rb, edited, &map))
+    .or_else(|| crate::pcbwrite_origin::origin_difference(&rb, edited))
     .or_else(|| {
         (rb.drc_options() != edited.drc_options())
             .then(|| "Design Rule Checker options differ after the write".to_string())

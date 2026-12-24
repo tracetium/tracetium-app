@@ -458,7 +458,7 @@ fn interacting_cuts_known_difference() {
 }
 
 /// The smallest example of the difference: a GND via whose relief spoke
-/// points into the anti-pad of a SIG via 0.75 mm away.
+/// points into the anti-pad of a SIG via 0.75 mm away on the 45° diagonal.
 #[test]
 fn spoke_into_other_net_anti_pad() {
     let (mut b, gnd, sig) = small();
@@ -468,24 +468,21 @@ fn spoke_into_other_net_anti_pad() {
         3 * MM / 10,
         Some(gnd),
     );
-    b.add_via(
-        Point::new(10 * MM + 75 * MM / 100, 10 * MM),
-        6 * MM / 10,
-        3 * MM / 10,
-        Some(sig),
-    );
+    // 0.53 mm in x and y = 0.75 mm
+    let sig_at = Point::new(10 * MM + 53 * MM / 100, 10 * MM + 53 * MM / 100);
+    b.add_via(sig_at, 6 * MM / 10, 3 * MM / 10, Some(sig));
     let (d, _) = diffs(b.board(), 1);
     eprintln!("{}", show("spoke", &d));
     assert!(!d.is_empty() && d.iter().all(|x| !x.only_in_a));
     // the LOUT-only copper lies inside the SIG via's anti-pad
-    // (hole/2 + 20 mil default plane clearance around (10.75, 10))
+    // (hole/2 + 20 mil default plane clearance around it)
     let sig_ap = 15 * MM / 100 + 20 * MIL;
     assert!(d.iter().any(|x| {
         let c = Point::new(
             (x.bbox.min.x + x.bbox.max.x) / 2,
             (x.bbox.min.y + x.bbox.max.y) / 2,
         );
-        (((c.x - (10 * MM + 75 * MM / 100)) as f64).hypot((c.y - 10 * MM) as f64)) < sig_ap as f64
+        ((c.x - sig_at.x) as f64).hypot((c.y - sig_at.y) as f64) < sig_ap as f64
     }));
 }
 
