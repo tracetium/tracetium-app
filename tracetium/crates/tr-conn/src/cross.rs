@@ -22,7 +22,7 @@ pub struct SheetLink {
     pub doc: String,
     pub object: SchId,
     /// Name of its net – none for an object that connects nothing. A bus line or bus entry: the nets of the members
-    /// that have a net label on its sheet, in the order of the bus name.
+    /// that have a net label on its sheet (in a KiCad project of all members), in the order of the bus name.
     pub nets: Vec<String>,
     /// A pin: its component, as an index in [`Netlist::components`]. Not the designator: two components can get the
     /// same one from the board-level designators.

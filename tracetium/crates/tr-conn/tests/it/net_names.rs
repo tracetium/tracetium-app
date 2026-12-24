@@ -50,6 +50,9 @@ fn a_power_port_goes_before_a_label_only_with_its_option() {
     }
 }
 
+/// UniqueID of the wire between the two entries of [`entries`].
+const TOP_WIRE: &str = "TOPWIRE";
+
 /// A top sheet with two sheet symbols whose entries SIG_A and SIG_B a wire connects; with `part` a pin is on it, too.
 fn entries(part: bool) -> Project {
     let mut top = Draw::default();
@@ -74,6 +77,7 @@ fn entries(part: bool) -> Project {
         Point::mil(1500.0, 3500.0),
         Point::mil(2000.0, 3500.0),
     ];
+    w.props.set("UniqueID", TOP_WIRE);
     top.add(w);
     if part {
         let c = top.add(Draw::at(SchKind::Component, 1400.0, 4500.0));
@@ -118,6 +122,42 @@ fn a_sheet_entry_never_names_a_net_with_a_pin() {
     };
     assert_eq!(of(false), ["NetA1_1: A1 B1"]);
     assert_eq!(of(true), ["SIG_A: A1 B1"]);
+}
+
+/// MEASURED (reports/refeda-session/Q-418-netnames-20261224T0517.md, "Allow Sheet Entries to Name Nets"): the one case
+/// where the option shows – Flat and Global scope, a wire of the top sheet between two sheet entries and without a pin –
+/// gets the name of an entry when the option is on and none when it is off. RefEDA then calls it `N000-1`, its own name
+/// of a net without pins; such a net is in no netlist, so here the wire just has no name. Which of the two entries names
+/// it was not separated by the measurement: the first in the alphabet, as among labels. Entries do not join the ports
+/// of the sheets in these scopes, so the nets of the pins do not change.
+#[test]
+fn a_sheet_entry_names_a_wire_without_a_pin_in_flat_and_global_scope() {
+    for scope in [Scope::Flat, Scope::Global] {
+        let of = |on| entries(false).compile_with(&options(scope, false, on, false));
+        let wire_names = |nl: &Netlist| {
+            let mut v: Vec<String> = nl
+                .links
+                .iter()
+                .filter(|l| l.doc == "Top.SchDoc")
+                .flat_map(|l| l.nets.iter().cloned())
+                .collect();
+            v.sort();
+            v.dedup();
+            v
+        };
+        let on = of(true);
+        assert_eq!(
+            on.wire_nets.get(TOP_WIRE).map(String::as_str),
+            Some("SIG_A"),
+            "{scope:?}"
+        );
+        assert_eq!(wire_names(&on), ["SIG_A"], "{scope:?}");
+        assert_eq!(nets(&on), ["NetA1_1: A1", "NetB1_1: B1"], "{scope:?}");
+        let off = of(false);
+        assert_eq!(off.wire_nets.get(TOP_WIRE), None, "{scope:?}");
+        assert!(wire_names(&off).is_empty(), "{scope:?}");
+        assert_eq!(nets(&off), nets(&on), "{scope:?}");
+    }
 }
 
 #[test]

@@ -1623,10 +1623,18 @@ impl BoardBuilder {
         i
     }
     pub fn outline(&mut self, c: Contour) -> &mut Self {
+        if self.b.shape.outline != c {
+            self.b.shape.regions.clear();
+        }
         self.b.shape.outline = c;
         // since 0.7.0 (LGEO 15): outline edits are journaled under the fixed marker id
         self.journal
             .push(Change::Modified(Board::OUTLINE_ID, ObjKind::Outline));
+        self
+    }
+    /// The areas the file keeps as the shape of the board ([`BoardShape::regions`]); given after the outline.
+    pub fn board_regions(&mut self, regions: Vec<Contour>) -> &mut Self {
+        self.b.shape.regions = regions;
         self
     }
     pub fn outline_rect(&mut self, r: Rect) -> &mut Self {
@@ -1743,6 +1751,7 @@ impl BoardBuilder {
             clearance: None,
             connect: None,
             flags: PrimFlags::default(),
+            read_sides: Default::default(),
         });
         id
     }
@@ -1777,6 +1786,7 @@ impl BoardBuilder {
             clearance: None,
             connect: None,
             flags: PrimFlags::default(),
+            read_sides: Default::default(),
         });
         id
     }
@@ -2776,6 +2786,7 @@ impl BoardBuilder {
                 // so the pad-local frame is mirrored in Y (offset lands, chamfered corners, custom shapes, hole offset /
                 // slot angle – LGEO #21; 0.13.1, was R(−θ) · Mx – the same world geometry).
                 x.rotation = norm_deg(180.0 - x.rotation);
+                x.read_sides = x.read_sides.flipped();
                 if let Some(h) = x.hole.as_mut() {
                     h.offset.y = -h.offset.y;
                     if let HoleKind::Slot { rotation, .. } = &mut h.kind {

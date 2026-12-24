@@ -541,6 +541,10 @@ $sheetsOk = $sheetsOk -and ($us.ok -eq $true) -and ($us.steps_done -eq $us.steps
 $uagF = Join-Path $Out "ui_script_assistant_guide.json"
 $uag = Read-Json $uagF
 $sheetsOk = $sheetsOk -and ($uag.ok -eq $true) -and ($uag.steps_done -eq $uag.steps_total); Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and ($uag.ok -eq $true) -and ($uag.steps_done -eq $uag.steps_total)'
+# the welcome tour of a first start, the quick guides and the light bulb
+$utrF = Join-Path $Out "ui_script_tour.json"
+$utr = Read-Json $utrF
+$sheetsOk = $sheetsOk -and ($utr.ok -eq $true) -and ($utr.steps_done -eq $utr.steps_total); Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and ($utr.ok -eq $true) -and ($utr.steps_done -eq $utr.steps_total)'
 $sheetsOk = $sheetsOk -and ($ui.ok -eq $true) -and ($ui.steps_done -eq $ui.steps_total) -and ($ui.steps_total -ge 30); Note-Sheets 'install_test.ps1:204 $sheetsOk = $sheetsOk -and ($ui.ok -eq $true) -and ($ui.steps_done -eq $ui.steps_total) -and ($ui.steps_total '
 # R2–R5 editing paths through real pointer input (drag + Save, Ctrl+double-click, Gerber, library tab)
 $sampleEd = Join-Path $Out "sample_edit"; $sampleFr = Join-Path $Out "sample_fresh"
@@ -1139,12 +1143,12 @@ $upk = Read-Json $upkF
 $pk = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path $samplePk "Child.SchDoc")))
 $pkOk = $pk -match '\|RECORD=1\|(?=[^\x00]*Location\.X=150(\||\x00|$))(?=[^\x00]*Location\.Y=150(\||\x00|$))(?=[^\x00]*Orientation=1(\||\x00|$))[^\x00]*IsMirrored=T(\||\x00|$)'
 $sheetsOk = $sheetsOk -and ($upk.ok -eq $true) -and ($upk.steps_done -eq $upk.steps_total) -and $pkOk; Note-Sheets 'install_test.ps1:741 $sheetsOk = $sheetsOk -and ($upk.ok -eq $true) -and ($upk.steps_done -eq $upk.steps_total) -and $pkOk'
-# Q-364: a part turned 180° keeps its designator readable - saved part at 150,150 with Orientation=2, no designator at 180/270, its justification turned (8)
+# Q-364: a part turned 180° keeps its designator readable - saved part at 150,150 with Orientation=2, no designator at 180/270, the new one level at its automatic place, the top left corner of the body (Q-466)
 $upu = Read-Json (Join-Path $Out "ui_script_partupright.json")
 $pu = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_partupright") "Child.SchDoc")))
 $puPart = $pu -match '\|RECORD=1\|(?=[^\x00]*Location\.X=150(\||\x00|$))(?=[^\x00]*Location\.Y=150(\||\x00|$))[^\x00]*Orientation=2(\||\x00|$)'
 $puDesig = @([regex]::Matches($pu, '\|RECORD=34\|[^\x00]*') | ForEach-Object { $_.Value + '|' })
-$puOk = $puPart -and ($puDesig.Count -ge 2) -and -not (@($puDesig | Where-Object { $_.Contains('Orientation=2|') -or $_.Contains('Orientation=3|') }).Count) -and (@($puDesig | Where-Object { $_.Contains('Justification=8|') }).Count -ge 1)
+$puOk = $puPart -and ($puDesig.Count -ge 2) -and -not (@($puDesig | Where-Object { $_.Contains('Orientation=2|') -or $_.Contains('Orientation=3|') }).Count) -and (@($puDesig | Where-Object { $_.Contains('Location.X=140|') -and $_.Contains('Location.Y=154|') -and -not $_.Contains('Justification=') }).Count -ge 1)
 $sheetsOk = $sheetsOk -and ($upu.ok -eq $true) -and ($upu.steps_done -eq $upu.steps_total) -and $puOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and ($upu.ok -eq $true) -and ($upu.steps_done -eq $upu.steps_total) -and $puOk'
 # RUNBOOK §4g gap 17 slice 7: Tab pauses sheet Place › Drawing Tools › Rectangle / Line and Place › Bus Entry; saved
 # Large unfilled rectangle, Medium line, bus entry turned to 90
@@ -1576,6 +1580,11 @@ $uxs233 = Read-Json (Join-Path $Out "ui_script_xselect.json")
 $xselectOk = ($uxs233.ok -eq $true) -and ($uxs233.steps_done -eq $uxs233.steps_total)
 $sheetsOk = $sheetsOk -and $xselectOk; Note-Sheets 'install_test.ps1 Q-233 xselectOk'
 Write-Host "Q-233 xselect $xselectOk $($uxs233.steps_done) / $($uxs233.steps_total)"
+# QUEUE Q-233: xwindows - the sheet in a window of its own, the board in the main window (edits nothing)
+$uxw233 = Read-Json (Join-Path $Out "ui_script_xwindows.json")
+$xwindowsOk = ($uxw233.ok -eq $true) -and ($uxw233.steps_done -eq $uxw233.steps_total)
+$sheetsOk = $sheetsOk -and $xwindowsOk; Note-Sheets 'install_test.ps1 Q-233 xwindowsOk'
+Write-Host "Q-233 xwindows $xwindowsOk $($uxw233.steps_done) / $($uxw233.steps_total)"
 # QUEUE Q-285: pinshort - pads of R1 and R2 without a net dragged onto each other are a short; the report page (written
 # by the last check, after Redo) names both pads
 $uq285 = Read-Json (Join-Path $Out "ui_script_pinshort.json")

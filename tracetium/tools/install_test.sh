@@ -301,6 +301,10 @@ note_sheets("install_test.sh sheets_ok = sheets_ok and us.get(\"ok\") is True an
 uag = json.load(open(os.path.join(sys.argv[6], "ui_script_assistant_guide.json")))
 sheets_ok = sheets_ok and uag.get("ok") is True and uag.get("steps_done") == uag.get("steps_total")
 note_sheets("install_test.sh sheets_ok = sheets_ok and uag.get(\"ok\") is True and uag.get(\"steps_done\") == uag.get(\"steps_total\")")
+# the welcome tour of a first start, the quick guides and the light bulb
+utr = json.load(open(os.path.join(sys.argv[6], "ui_script_tour.json")))
+sheets_ok = sheets_ok and utr.get("ok") is True and utr.get("steps_done") == utr.get("steps_total")
+note_sheets("install_test.sh sheets_ok = sheets_ok and utr.get(\"ok\") is True and utr.get(\"steps_done\") == utr.get(\"steps_total\")")
 up = json.load(open(os.path.join(sys.argv[6], "ui_script_pair.json")))
 sheets_ok = sheets_ok and up.get("ok") is True and up.get("steps_done") == up.get("steps_total")
 note_sheets("install_test.sh sheets_ok = sheets_ok and up.get(\"ok\") is True and up.get(\"steps_done\") == up.get(\"steps_total\")")
@@ -725,14 +729,14 @@ partkeys_saved = [r.split(b"\x00")[0] + b"|" for r in _pk.split(b"|RECORD=1|")[1
 partkeys_ok = len(partkeys_saved) == 1 and b"Orientation=1|" in partkeys_saved[0] and b"IsMirrored=T|" in partkeys_saved[0]
 sheets_ok = sheets_ok and upk.get("ok") is True and upk.get("steps_done") == upk.get("steps_total") and partkeys_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and upk.get(\"ok\") is True and upk.get(\"steps_done\") == upk.get(\"steps_total\") and partke")
-# Q-364: a part turned 180° keeps its designator readable - saved part at 150,150 with Orientation=2, no designator at 180/270, its justification turned (8)
+# Q-364: a part turned 180° keeps its designator readable - saved part at 150,150 with Orientation=2, no designator at 180/270, the new one level at its automatic place, the top left corner of the body (Q-466)
 upu = json.load(open(os.path.join(sys.argv[6], "ui_script_partupright.json")))
 _pu = open(os.path.join(sys.argv[6], "sample_partupright", "Child.SchDoc"), "rb").read()
 _pu_parts = [r.split(b"\x00")[0] + b"|" for r in _pu.split(b"|RECORD=1|")[1:] if all(k in r.split(b"\x00")[0] + b"|" for k in (b"Location.X=150|", b"Location.Y=150|"))]
 _pu_desig = [r.split(b"\x00")[0] + b"|" for r in _pu.split(b"|RECORD=34|")[1:]]
 partupright_ok = (len(_pu_parts) == 1 and b"Orientation=2|" in _pu_parts[0] and len(_pu_desig) >= 2
                   and not any(b"Orientation=2|" in r or b"Orientation=3|" in r for r in _pu_desig)
-                  and any(b"Justification=8|" in r for r in _pu_desig))
+                  and any(b"Location.X=140|" in r and b"Location.Y=154|" in r and b"Justification=" not in r for r in _pu_desig))
 sheets_ok = sheets_ok and upu.get("ok") is True and upu.get("steps_done") == upu.get("steps_total") and partupright_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and upu.get(\"ok\") is True and upu.get(\"steps_done\") == upu.get(\"steps_total\") and partupright_ok")
 # gap 17 slice 7: the rectangle (1500,1200)-(1900,1500) mil placed after the Tab pause is Large (LineWidth=3) and not
@@ -1122,6 +1126,12 @@ xselect_ok = uxs233.get("ok") is True and uxs233.get("steps_done") == uxs233.get
 sheets_ok = sheets_ok and xselect_ok
 note_sheets("install_test.sh Q-233 xselect_ok")
 print("Q-233 xselect", xselect_ok, uxs233.get("steps_done"), "/", uxs233.get("steps_total"), file=sys.stderr)
+# QUEUE Q-233: xwindows – the sheet in a window of its own, the board in the main window (edits nothing)
+uxw233 = json.load(open(os.path.join(sys.argv[6], "ui_script_xwindows.json")))
+xwindows_ok = uxw233.get("ok") is True and uxw233.get("steps_done") == uxw233.get("steps_total")
+sheets_ok = sheets_ok and xwindows_ok
+note_sheets("install_test.sh Q-233 xwindows_ok")
+print("Q-233 xwindows", xwindows_ok, uxw233.get("steps_done"), "/", uxw233.get("steps_total"), file=sys.stderr)
 # QUEUE Q-285: pinshort – pads of R1 and R2 without a net dragged onto each other are a short; the report page (written
 # by the last check, after Redo) names both pads
 uq285 = json.load(open(os.path.join(sys.argv[6], "ui_script_pinshort.json")))
