@@ -107,9 +107,9 @@ fn extension(layer: OutLayer, copper: u8) -> String {
 /// Parts of a file name that decide the layer type before the extension of at least one file of the set is reached
 /// (`.g` = an extension inside the base name). `out`, a part of the board outline, is no danger: only mechanical
 /// layers come after it.
-const PARTS: [&str; 12] = [
+const PARTS: [&str; 13] = [
     "top.", "bottom", "comp", "art", "signal", "internal", "gnd", "ground", "silk", "mask", "sm",
-    ".g",
+    "paste", ".g",
 ];
 
 /// Parts of the base name `base` by which a reader that goes by names takes files for another layer: `desktop` →

@@ -146,7 +146,7 @@ fn type_by_name(file: &str) -> &'static str {
         ("silk bottom", &[".gbo"]),
         ("mask top", &["mask", ".gts"]),
         ("mask bottom", &["sm", ".gbs"]),
-        ("paste top", &[".gtp"]),
+        ("paste top", &["paste", ".gtp"]),
         ("paste bottom", &[".gbp"]),
         ("drill top", &[".gd1", ".gg1"]),
         ("drill bottom", &[".gd2", ".gg2"]),
@@ -200,6 +200,7 @@ fn a_base_name_that_spoils_the_layers_is_found() {
         ("mask", "mask"),
         ("sma", "sm"),
         ("small", "sm"),
+        ("paste", "paste"),
         ("x.gtl", ".g"),
     ] {
         assert!(misleading_parts(base).contains(&part), "{base}");
