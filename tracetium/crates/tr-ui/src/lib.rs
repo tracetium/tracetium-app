@@ -13787,7 +13787,7 @@ impl Viewer<'_> {
                 let Some(o) = ed.sheet.get(*id).cloned() else {
                     return;
                 };
-                ui.strong(kind_name(o.kind));
+                ui.strong(sheet_props::object_kind_name(&o));
                 inspector_section(ui, "GENERAL · PLACEMENT");
                 // owner click-test #4 item 2: editable fields – typing is kept while a field has focus, Enter or
                 // leaving the field applies it as one undo step; lengths accept units ("100mil", "2.54mm", "0.1in")
@@ -20203,8 +20203,8 @@ pub fn sheet_find_similar(
         .iter()
         .find(|(n, _)| n == "Designator" || n == "Text" || n == "Name")
     {
-        Some((_, v)) => format!("{} {v}", kind_name(o.kind)),
-        None => kind_name(o.kind),
+        Some((_, v)) => format!("{} {v}", sheet_props::object_kind_name(o)),
+        None => sheet_props::object_kind_name(o),
     };
     Some(find_similar::FindSimilar::new(
         doc,
@@ -20249,7 +20249,7 @@ pub fn sheet_draw_order(
     let name = ed
         .sheet
         .get(top)
-        .map(|o| kind_name(o.kind))
+        .map(sheet_props::object_kind_name)
         .unwrap_or_default();
     let moved = if front {
         ed.move_to_front(&[top], "Bring To Front")
@@ -20457,7 +20457,7 @@ pub fn sheet_obj_label(sheet: &tr_model::sch::Sheet, id: tr_model::sch::SchId) -
     let Some(o) = sheet.get(id) else {
         return String::new();
     };
-    let mut t = kind_name(o.kind);
+    let mut t = sheet_props::object_kind_name(o);
     let text = if o.kind == tr_model::sch::SchKind::Component {
         sheet
             .children(o.id)
@@ -20527,7 +20527,7 @@ pub fn sheet_draw_order_of(
     let name = |t: tr_model::sch::SchId| {
         ed.sheet
             .get(t)
-            .map(|o| kind_name(o.kind))
+            .map(sheet_props::object_kind_name)
             .unwrap_or_default()
     };
     let (na, nb) = (name(a), name(b));

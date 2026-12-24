@@ -854,12 +854,13 @@ sheets_ok = sheets_ok and noercval_ok
 note_sheets("install_test.sh Q-402 noercval_ok")
 print("Q-402 noercval", noercval_saved, f'{unv.get("steps_done")}/{unv.get("steps_total")}', file=sys.stderr)
 # QUEUE Q-400 step 1: offsheet – an Off Sheet Connector and a net label of one name stay two nets (both patches of
-# Child.SchDoc hit once; the findings are steps of the script); the saved connector is renamed and still a connector
+# Child.SchDoc hit once; the findings are steps of the script); the saved connector is renamed and still a connector;
+# step 2: picked on its own symbol, Style changed from Right to Left (stored without the key)
 uos = json.load(open(os.path.join(sys.argv[6], "ui_script_offsheet.json")))
 _osr = _re.findall(rb"\|RECORD=17\|[^\x00]*", open(os.path.join(sys.argv[6], "sample_offsheet", "Child.SchDoc"), "rb").read())
 _osp = os.path.join(sys.argv[6], "patch_offsheet.txt")
 offsheet_saved = [os.path.isfile(_osp) and open(_osp).read().strip() == "1 1", len(_osr) == 1,
-                  all(b"|Text=OS1" in r and b"|IsCrossSheetConnector=T" in r for r in _osr)]
+                  all(b"|Text=OS1" in r and b"|IsCrossSheetConnector=T" in r and b"|Style=" not in r for r in _osr)]
 offsheet_ok = offsheet_saved == [True] * 3 and uos.get("ok") is True and uos.get("steps_done") == uos.get("steps_total")
 sheets_ok = sheets_ok and offsheet_ok
 note_sheets("install_test.sh Q-400 offsheet_ok")
