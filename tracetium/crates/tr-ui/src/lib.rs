@@ -115,6 +115,7 @@ pub mod textbench;
 pub mod theme;
 pub mod toast;
 pub mod tour;
+pub mod update_from_libs;
 pub mod view3d;
 pub mod view3d_presets;
 pub mod viewcfg;
@@ -1835,6 +1836,8 @@ pub struct TracetiumApp {
     pub annotate_confirm: Option<annotate::AnnotateConfirm>,
     /// Tools › Parameter Manager…: the open window (Q-410).
     pub param_manager: Option<param_manager::ParamManager>,
+    /// The open Update From Libraries window (Q-492).
+    pub lib_update: Option<update_from_libs::LibUpdate>,
     /// D-080 (Q-163): the warning window of a project linked to a Workspace (on open; before the first save).
     pub ws_ask: Option<wslink::WsAsk>,
     /// Q-442: the open project file ends with a sheet – Repair Project File in the Messages panel.
@@ -2034,6 +2037,7 @@ impl TracetiumApp {
             annotate_settings: Default::default(),
             annotate_confirm: None,
             param_manager: None,
+            lib_update: None,
             ws_ask: None,
             prj_end: None,
             sheet_numbering: None,
@@ -4181,6 +4185,7 @@ impl TracetiumApp {
                 C::FindText => self.find_text_open(),
                 C::ReplaceText => self.replace_text_open(),
                 C::ParameterManager => self.open_param_manager(),
+                C::UpdateFromLibraries => self.open_update_from_libs(),
                 C::Align => self.align_palette(sheet_align::Cmd::Window),
                 C::MoveBy => self.align_palette(sheet_align::Cmd::MoveBy),
                 C::FitDocument => {
@@ -6142,6 +6147,7 @@ impl TracetiumApp {
         self.annotate_window(ui);
         self.annotate_confirm_window(ui);
         self.param_manager_window(ui);
+        self.update_from_libs_window(ui);
         self.ws_window(ui);
         self.convert_window(ui);
         self.prims_window(ui);
@@ -9319,6 +9325,7 @@ impl TracetiumApp {
             // Q-070: Annotate Schematics…, the reset commands, Annotate Quietly, Force Annotate
             self.annotation_menu(ui);
             self.param_manager_menu(ui); // Q-410
+            self.update_from_libs_menu(ui); // Q-492
             ui.separator();
             self.cross_probe_menu(ui); // Q-233
             self.cross_select_menu(ui);

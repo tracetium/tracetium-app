@@ -2421,6 +2421,21 @@ q410_ok = parammgr_saved == [True] * 4 and uq410.get("ok") is True and uq410.get
 sheets_ok = sheets_ok and q410_ok
 note_sheets("install_test.sh Q-410 q410_ok")
 print("Q-410 parammgr", parammgr_saved, f'{uq410.get("steps_done")}/{uq410.get("steps_total")}', file=sys.stderr)
+# QUEUE Q-492: libupdate – Tools › Update From Libraries… gave R1 the body and the pins of the library component; the part
+# itself (place, unique ID, designator, Comment) is as it was
+uq492 = json.load(open(os.path.join(sys.argv[6], "ui_script_libupdate.json")))
+_lu = [m.group().decode("latin-1") + "|" for m in _re.finditer(rb"\|RECORD=\d+\|[^\x00]*", open(os.path.join(sys.argv[6], "sample_libupdate", "Child.SchDoc"), "rb").read())]
+_luc = [x for x in _lu if x.startswith("|RECORD=1|")]
+_lup = [x for x in _lu if x.startswith("|RECORD=2|")]
+_lub = [x for x in _lu if x.startswith("|RECORD=14|")]
+libupdate_saved = [len(_luc) == 1 and all(t in _luc[0] for t in ("|Location.X=300|", "|Location.Y=300|", "|UniqueID=ABCDEFGH|", "|ComponentDescription=Resistor|")),
+                   sorted(x.split("|Name=")[1][:2] for x in _lup) == ["A|", "B|"] and all("|PinLength=10|" in x for x in _lup),
+                   len(_lub) == 1 and "|Location.Y=296|" in _lub[0] and "|Corner.Y=304|" in _lub[0],
+                   sum("|Text=R1|" in x or "|Text=10k|" in x for x in _lu) == 2]
+q492_ok = libupdate_saved == [True] * 4 and uq492.get("ok") is True and uq492.get("steps_done") == uq492.get("steps_total")
+sheets_ok = sheets_ok and q492_ok
+note_sheets("install_test.sh Q-492 q492_ok")
+print("Q-492 libupdate", libupdate_saved, f'{uq492.get("steps_done")}/{uq492.get("steps_total")}', file=sys.stderr)
 # QUEUE Q-340 step 2: paramgrid – Parameters grid Add / Duplicate / Value ▾ / Lock / Visible / Show Parameter Name; the
 # saved Child.SchDoc holds Parameter1=5% on R1 and on its copy, and ShowName=T and the lock (ReadOnlyState=3, Q-355) on exactly one; one of the two Comments is locked too
 uq340 = json.load(open(os.path.join(sys.argv[6], "ui_script_paramgrid.json")))

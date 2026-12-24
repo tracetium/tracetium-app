@@ -3324,6 +3324,21 @@ $pmComment = @($pmAll | Where-Object { $_.Contains("|Name=Comment|") -and $_.Con
 $q410Ok = ($pmNew.Count -eq 1) -and ($pmGood -eq 1) -and ($pmLeft -eq 0) -and ($pmComment -eq 1) -and ($uq410.ok -eq $true) -and ($uq410.steps_done -eq $uq410.steps_total)
 $sheetsOk = $sheetsOk -and $q410Ok; Note-Sheets 'install_test.ps1 Q-410 q410Ok'
 Write-Host "Q-410 parammgr new=$($pmNew.Count) good=$pmGood left=$pmLeft comment=$pmComment $($uq410.steps_done)/$($uq410.steps_total)"
+# QUEUE Q-492: libupdate - Tools > Update From Libraries... gave R1 the body and the pins of the library component; the part
+# itself (place, unique ID, designator, Comment) is as it was
+$uq492 = Read-Json (Join-Path $Out "ui_script_libupdate.json")
+$luText = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_libupdate") "Child.SchDoc")))
+$luAll = @([regex]::Matches($luText, '\|RECORD=\d+\|[^\x00]*') | ForEach-Object { $_.Value + '|' })
+$luPart = @($luAll | Where-Object { $_.StartsWith('|RECORD=1|') })
+$luPins = @($luAll | Where-Object { $_.StartsWith('|RECORD=2|') })
+$luBody = @($luAll | Where-Object { $_.StartsWith('|RECORD=14|') })
+$luSelf = ($luPart.Count -eq 1) -and $luPart[0].Contains('|Location.X=300|') -and $luPart[0].Contains('|Location.Y=300|') -and $luPart[0].Contains('|UniqueID=ABCDEFGH|') -and $luPart[0].Contains('|ComponentDescription=Resistor|')
+$luPinsOk = ($luPins.Count -eq 2) -and (@($luPins | Where-Object { $_.Contains('|Name=A|') -and $_.Contains('|PinLength=10|') }).Count -eq 1) -and (@($luPins | Where-Object { $_.Contains('|Name=B|') -and $_.Contains('|PinLength=10|') }).Count -eq 1)
+$luBodyOk = ($luBody.Count -eq 1) -and $luBody[0].Contains('|Location.Y=296|') -and $luBody[0].Contains('|Corner.Y=304|')
+$luTexts = @($luAll | Where-Object { $_.Contains('|Text=R1|') -or $_.Contains('|Text=10k|') }).Count -eq 2
+$q492Ok = $luSelf -and $luPinsOk -and $luBodyOk -and $luTexts -and ($uq492.ok -eq $true) -and ($uq492.steps_done -eq $uq492.steps_total)
+$sheetsOk = $sheetsOk -and $q492Ok; Note-Sheets 'install_test.ps1 Q-492 q492Ok'
+Write-Host "Q-492 libupdate part=$luSelf pins=$luPinsOk body=$luBodyOk texts=$luTexts $($uq492.steps_done)/$($uq492.steps_total)"
 # QUEUE Q-340 step 2: paramgrid - Parameters grid Add / Duplicate / Value dropdown / Lock / Visible / Show Parameter Name; the
 # saved Child.SchDoc holds Parameter1=5% on R1 and on its copy, and ShowName=T and the lock (ReadOnlyState=3, Q-355) on exactly one; one of the two Comments is locked too
 $uq340 = Read-Json (Join-Path $Out "ui_script_paramgrid.json")
