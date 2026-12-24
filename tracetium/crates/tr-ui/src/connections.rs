@@ -902,13 +902,8 @@ pub fn copper_under(
 
 /// Q-394: the Messages line of a move that leaves pads behind – pads selected without their component stay in the
 /// footprint (`BoardEditor::movable`). `None` when everything selected moves.
-pub(crate) fn pads_stay_message(board: &Board, sel: &[ObjectId]) -> Option<String> {
-    let n = sel
-        .iter()
-        .filter(|id| board.kind_of(**id) == Some(ObjKind::Pad))
-        .filter_map(|id| board.pad(tr_model::PadId(id.0))?.component)
-        .filter(|c| !sel.contains(&(*c).into()))
-        .count();
+pub(crate) fn pads_stay_message(ed: &tr_edit::BoardEditor, sel: &[ObjectId]) -> Option<String> {
+    let n = ed.left_behind(sel).len();
     (n > 0).then(|| {
         format!("{n} pad(s) of components not moved – a pad moves with its component, select that")
     })

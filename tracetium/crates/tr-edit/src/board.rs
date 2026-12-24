@@ -518,6 +518,18 @@ impl BoardEditor {
             .collect()
     }
 
+    /// The objects among `ids` a move leaves where they are: pads whose component is not among `ids`.
+    pub fn left_behind(&self, ids: &[ObjectId]) -> Vec<ObjectId> {
+        let stays = |id: &ObjectId| {
+            let pad = (self.board.kind_of(*id) == Some(ObjKind::Pad))
+                .then(|| self.board.pad(tr_model::PadId(id.0)))
+                .flatten();
+            pad.and_then(|p| p.component)
+                .is_some_and(|c| !ids.contains(&c.into()))
+        };
+        ids.iter().copied().filter(stays).collect()
+    }
+
     /// Number of undo steps (a cancelled gesture rolls back to the depth it started at).
     pub fn undo_depth(&self) -> usize {
         self.undo.len()

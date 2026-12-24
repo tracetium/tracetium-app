@@ -17577,7 +17577,7 @@ impl Viewer<'_> {
                                 lb.board(),
                                 &project::dims_valid(dims_map, doc, lb.board().dimensions().len()),
                             );
-                            let stay = connections::pads_stay_message(lb.board(), sel);
+                            let stay = connections::pads_stay_message(&lb.ed, sel);
                             self.actions.extend(stay.map(Action::Message));
                             lb.ed.drag_begin_with_dimensions(sel, &mdims, "Move");
                             ui.memory_mut(|m| {
@@ -17606,6 +17606,8 @@ impl Viewer<'_> {
                             )));
                         }
                         if !(mdims.is_empty() && sel.is_empty()) {
+                            let stay = connections::pads_stay_message(&lb.ed, sel);
+                            self.actions.extend(stay.map(Action::Message));
                             let depth = lb.ed.undo_depth();
                             lb.ed.drag_begin_with_dimensions(sel, &mdims, "Move");
                             ui.memory_mut(|m| {
@@ -17631,6 +17633,8 @@ impl Viewer<'_> {
                             lb.board(),
                             &project::dims_valid(dims_map, doc, lb.board().dimensions().len()),
                         );
+                        let stay = connections::pads_stay_message(&lb.ed, sel);
+                        self.actions.extend(stay.map(Action::Message));
                         let depth = lb.ed.undo_depth();
                         lb.ed.drag_begin_with_dimensions(sel, &mdims, "Move");
                         ui.memory_mut(|m| {
@@ -17944,6 +17948,8 @@ impl Viewer<'_> {
                 if let Some(yes) = answer {
                     ui.memory_mut(|m| m.data.remove::<LockPend>(pend_id));
                     if yes {
+                        let stay = connections::pads_stay_message(&lb.ed, &ids);
+                        self.actions.extend(stay.map(Action::Message));
                         lb.ed.drag_begin(&ids, "Move");
                         ui.memory_mut(|m| {
                             m.data.insert_temp(egui::Id::new(("bdrag0", doc)), start);
@@ -18843,7 +18849,7 @@ impl Viewer<'_> {
                             &pours,
                             pours.len() == free.len() && mdims.is_empty(),
                         );
-                        let stay = connections::pads_stay_message(lb.board(), sel);
+                        let stay = connections::pads_stay_message(&lb.ed, sel);
                         self.actions.extend(stay.map(Action::Message));
                         if !locked.is_empty() {
                             let names = lb.ed.locked_objects(&locked).join(", ");

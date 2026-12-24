@@ -1060,12 +1060,14 @@ pub fn all() -> Vec<ToolDef> {
             title: "Move objects",
             description: "Move objects of a sheet (dx, dy in mil) or of a board (dx, dy in mm) by an offset, like \
                 dragging the selection: x right, y up. A part moves with its pins and texts; wires do not follow – \
-                move or redraw them too. Locked board objects are refused. One undo step (\"Move\").",
+                move or redraw them too. Locked board objects are refused. A pad of a component moves only with the \
+                component; without it the pad is listed in not_moved. One undo step (\"Move\").",
             input: obj(json!({"document": {"type": "string", "description": DOC},
                 "ids": {"type": "array", "minItems": 1, "maxItems": 1000, "items": {"type": "integer", "minimum": 0}},
                 "dx": {"type": "number", "minimum": -1000000, "maximum": 1000000},
                 "dy": {"type": "number", "minimum": -1000000, "maximum": 1000000}}), &["document", "ids", "dx", "dy"]),
             output: out(json!({"document": {"type": "string"}, "moved": {"type": "array", "items": {"type": "integer"}},
+                "not_moved": {"type": "array", "items": {"type": "integer"}},
                 "units": {"type": "string"}, "undo": {"type": "string"}})),
             read_only: false,
             edits: true,

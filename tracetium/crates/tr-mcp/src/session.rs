@@ -2905,7 +2905,7 @@ fn move_objects(app: &mut TracetiumApp, args: &Value) -> ToolResult {
         args["dy"].as_f64().unwrap_or_default(),
     );
     let p = app.project.as_mut().ok_or_else(no_project)?;
-    let (delta, unit, undo) = if kind == DocKind::Schematic {
+    let (left, unit, undo) = if kind == DocKind::Schematic {
         let ed = p.editor(&doc).ok_or_else(|| failed("sheet not loaded"))?;
         let sids = sheet_ids(&ed.sheet, &ids)?;
         let delta = Point::mil(dx, dy);
@@ -2917,7 +2917,7 @@ fn move_objects(app: &mut TracetiumApp, args: &Value) -> ToolResult {
         }
         ed.move_by(&sids, delta, "Move");
         (
-            delta,
+            Vec::new(),
             "mil",
             ed.undo_label().unwrap_or_default().to_string(),
         )
@@ -2944,16 +2944,33 @@ fn move_objects(app: &mut TracetiumApp, args: &Value) -> ToolResult {
                 "dx and dy are both 0 – nothing to move",
             ));
         }
+        // a pad of a component stays in its footprint unless the component moves too
+        let left: Vec<u64> = ed.left_behind(&bids).iter().map(|id| id.0).collect();
+        if left.len() == bids.len() {
+            return Err(ToolError::new(
+                "invalid",
+                "nothing moved – a pad of a component moves only with its component",
+            )
+            .hint("move the component: get_board, part \"components\", lists their ids"));
+        }
         ed.move_by(&bids, delta, "Move");
-        (delta, "mm", ed.undo_label().unwrap_or_default().to_string())
+        let undo = ed.undo_label().unwrap_or_default().to_string();
+        (left, "mm", undo)
     };
-    let _ = delta;
+    let moved: Vec<u64> = ids.iter().copied().filter(|i| !left.contains(i)).collect();
+    let mut text = format!(
+        "{doc}: moved {} object(s) by ({dx}, {dy}) {unit} (undo: {undo})",
+        moved.len()
+    );
+    if !left.is_empty() {
+        text.push_str(&format!(
+            "; not moved: {} pad(s) of components, they move only with the component",
+            left.len()
+        ));
+    }
     ok(
-        format!(
-            "{doc}: moved {} object(s) by ({dx}, {dy}) {unit} (undo: {undo})",
-            ids.len()
-        ),
-        json!({"document": doc, "moved": ids, "by": [dx, dy], "units": unit, "undo": undo, "modified": [doc]}),
+        text,
+        json!({"document": doc, "moved": moved, "not_moved": left, "by": [dx, dy], "units": unit, "undo": undo, "modified": [doc]}),
     )
 }
 
