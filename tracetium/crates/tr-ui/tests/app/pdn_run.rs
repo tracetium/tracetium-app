@@ -98,7 +98,9 @@ fn click(h: &mut H, label: &str) {
 /// Presses the button and waits for the worker.
 fn run(h: &mut H, button: &str) {
     click(h, button);
-    h.state_mut().wait_power_analysis();
+    assert!(h
+        .state_mut()
+        .wait_power_analysis(std::time::Duration::from_secs(120)));
     h.run_steps(6);
 }
 
@@ -472,7 +474,9 @@ fn coarse_detail_is_one_step_and_a_new_run() {
     );
     h.run_steps(3);
     click(&mut h, "Try Coarse Detail");
-    h.state_mut().wait_power_analysis();
+    assert!(h
+        .state_mut()
+        .wait_power_analysis(std::time::Duration::from_secs(120)));
     h.run_steps(4);
     assert_eq!(
         done(&h).inputs.detail,

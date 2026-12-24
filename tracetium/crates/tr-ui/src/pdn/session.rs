@@ -5,6 +5,8 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::Duration;
 
 use tr_pdn::{PinRef, Point};
 use tr_pdn_report::{LimitBases, LimitBasis, ReportInfo};
@@ -23,13 +25,21 @@ use crate::{tab_name, Tab, TracetiumApp};
 
 /// Start of the summary line in Messages; the panel reads the source of its rows from it.
 const HEAD: &str = "Power Analysis ";
+/// Most calculations given up but still at work. The solver cannot be stopped half-way: one that never ends would keep
+/// a processor core and its copy of the board for each new try.
+const MOST_LEFT: usize = 3;
+
+type Answer = Option<Result<Analysis, RunError>>;
 
 /// A calculation under way.
 pub struct Running {
     pub board: String,
-    rx: mpsc::Receiver<Option<Result<Analysis, RunError>>>,
+    rx: mpsc::Receiver<Answer>,
     cancel: Arc<AtomicBool>,
     stage: Arc<Mutex<Stage>>,
+    worker: JoinHandle<()>,
+    /// The board had a tab when the run started: closing it ends the run.
+    in_tab: bool,
 }
 
 impl Running {
@@ -75,6 +85,8 @@ pub struct Outcome {
 pub struct Runs {
     pub running: Option<Running>,
     pub(super) by_board: BTreeMap<String, Outcome>,
+    /// Workers of runs that were given up, until they end.
+    left: Vec<JoinHandle<()>>,
 }
 
 impl Runs {
@@ -101,7 +113,20 @@ impl Runs {
     fn stop(&mut self) -> Option<String> {
         let run = self.running.take()?;
         run.cancel.store(true, Ordering::Relaxed);
+        self.left.push(run.worker);
         Some(run.board)
+    }
+
+    /// Drops everything of the project that closes; workers still at work stay counted.
+    pub(super) fn clear(&mut self) {
+        self.stop();
+        self.by_board.clear();
+    }
+
+    /// Calculations given up that are still at work.
+    pub fn left(&mut self) -> usize {
+        self.left.retain(|w| !w.is_finished());
+        self.left.len()
     }
 }
 
@@ -136,12 +161,29 @@ impl TracetiumApp {
             }
         };
         let snapshot = Arc::new(lb.board().clone());
+        self.start_power_job(board, move |cancel, tell| {
+            run::analyse(snapshot, inputs, cancel, tell)
+        })
+    }
+
+    /// Gives the calculation of a board to a worker thread in place of the one under way.
+    fn start_power_job(
+        &mut self,
+        board: &str,
+        job: impl FnOnce(&AtomicBool, &dyn Fn(Stage)) -> Answer + Send + 'static,
+    ) -> Result<(), String> {
+        self.pdn.runs.stop();
+        if self.pdn.runs.left() >= MOST_LEFT {
+            return Err(format!(
+                "{MOST_LEFT} cancelled calculations are still at work; wait for them or start Tracetium again"
+            ));
+        }
         let (tx, rx) = mpsc::channel();
         let cancel = Arc::new(AtomicBool::new(false));
         let stage = Arc::new(Mutex::new(Stage::Copper));
         let ctx = self.egui_ctx.clone();
         let (c, s) = (cancel.clone(), stage.clone());
-        std::thread::Builder::new()
+        let worker = std::thread::Builder::new()
             .name("power-analysis".into())
             .spawn(move || {
                 let repaint = || {
@@ -156,7 +198,7 @@ impl TracetiumApp {
                     repaint();
                 };
                 // the receiver is gone after a cancel
-                let _ = tx.send(run::analyse(snapshot, inputs, &c, &tell));
+                let _ = tx.send(job(&c, &tell));
                 repaint();
             })
             .map_err(|e| format!("the calculation could not be started ({e})"))?;
@@ -167,6 +209,8 @@ impl TracetiumApp {
             rx,
             cancel,
             stage,
+            worker,
+            in_tab: self.open_document_tabs().iter().any(|d| d == board),
         });
         Ok(())
     }
@@ -183,15 +227,24 @@ impl TracetiumApp {
 
     /// Start of a frame: takes the result of the worker, stops it on Esc, and compares the results with their boards.
     pub(crate) fn power_poll(&mut self, ctx: &egui::Context) {
+        let closed = self
+            .pdn
+            .runs
+            .running
+            .as_ref()
+            .is_some_and(|r| r.in_tab && !self.open_document_tabs().contains(&r.board));
+        if closed {
+            self.cancel_power_analysis();
+        }
         if self.pdn.runs.running.is_some() {
             if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
                 self.cancel_power_analysis();
             } else {
-                self.power_take(false);
+                self.power_take(None);
             }
         }
         if self.pdn.runs.running.is_some() {
-            ctx.request_repaint_after(std::time::Duration::from_millis(50));
+            ctx.request_repaint_after(Duration::from_millis(50));
         }
         let boards = self.pdn.runs.by_board.iter();
         let done: Vec<String> = boards
@@ -204,20 +257,22 @@ impl TracetiumApp {
     }
 
     /// Waits for the run under way and shows its result (scripts, tools and tests; the window polls instead). False:
-    /// there was none.
-    pub fn wait_power_analysis(&mut self) -> bool {
-        let had = self.pdn.runs.running.is_some();
-        self.power_take(true);
-        had
+    /// it has not ended in this time and goes on.
+    pub fn wait_power_analysis(&mut self, most: Duration) -> bool {
+        self.power_take(Some(most));
+        self.pdn.runs.running.is_none()
     }
 
-    fn power_take(&mut self, block: bool) {
+    fn power_take(&mut self, wait: Option<Duration>) {
         let Some(run) = self.pdn.runs.running.as_ref() else {
             return;
         };
-        let got = match block {
-            true => run.rx.recv().map_err(|_| mpsc::TryRecvError::Disconnected),
-            false => run.rx.try_recv(),
+        let got = match wait {
+            Some(most) => run.rx.recv_timeout(most).map_err(|e| match e {
+                mpsc::RecvTimeoutError::Timeout => mpsc::TryRecvError::Empty,
+                mpsc::RecvTimeoutError::Disconnected => mpsc::TryRecvError::Disconnected,
+            }),
+            None => run.rx.try_recv(),
         };
         if matches!(got, Err(mpsc::TryRecvError::Empty)) {
             return;
@@ -510,4 +565,113 @@ fn messages(board: &str, a: &Analysis) -> Vec<Message> {
         out.push(Message::at(text, target(board, place)));
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui_kittest::kittest::Queryable;
+    use egui_kittest::Harness;
+
+    const DOC: &str = "Demo.PcbDoc";
+    type H = Harness<'static, TracetiumApp>;
+
+    fn start(tag: &str) -> H {
+        let dir = std::env::temp_dir().join(format!("tr-ui-pdns-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let prj = tr_io_refeda::sample::write_sample_project(&dir).unwrap();
+        let mut app = TracetiumApp::new();
+        app.open_project(&prj).unwrap();
+        app.open_document(DOC);
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(1600.0, 900.0))
+            .with_step_dt(0.005)
+            .build_ui_state(|ui, app: &mut TracetiumApp| app.ui(ui), app);
+        h.run_steps(4);
+        h
+    }
+
+    /// A calculation that takes no notice of a cancel, like a solver that never ends, until the test lets it go.
+    fn endless(h: &mut H, free: &Arc<AtomicBool>) -> Result<(), String> {
+        let free = free.clone();
+        let r = h.state_mut().start_power_job(DOC, move |_, tell| {
+            tell(Stage::Solve);
+            while !free.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            None
+        });
+        h.run_steps(3);
+        r
+    }
+
+    fn quick(h: &mut H) {
+        let text = "the new run has answered".to_string();
+        let answer = RunError { text, way: None };
+        let app = h.state_mut();
+        app.start_power_job(DOC, |_, _| Some(Err(answer))).unwrap();
+        assert!(app.wait_power_analysis(Duration::from_secs(20)));
+        let said = app.pdn.runs.outcome(DOC).unwrap().error.as_ref().unwrap();
+        assert_eq!(said.text, "the new run has answered");
+    }
+
+    fn idle(h: &H) -> bool {
+        h.state().pdn.runs.running.is_none()
+    }
+
+    #[test]
+    fn a_calculation_that_never_ends_is_given_up_and_a_new_one_runs() {
+        let mut h = start("cancel");
+        let free = Arc::new(AtomicBool::new(false));
+        endless(&mut h, &free).unwrap();
+        assert!(!h.state_mut().wait_power_analysis(Duration::from_millis(20)));
+        h.get_by_label("Cancel Power Analysis").click();
+        h.run_steps(3);
+        assert!(idle(&h));
+        assert_eq!(h.state_mut().pdn.runs.left(), 1);
+        quick(&mut h);
+
+        endless(&mut h, &free).unwrap();
+        h.key_press(egui::Key::Escape);
+        h.run_steps(3);
+        assert!(idle(&h));
+        quick(&mut h);
+
+        // a new run takes the place of one under way; the third one given up is the last
+        endless(&mut h, &free).unwrap();
+        let e = endless(&mut h, &free).unwrap_err();
+        assert!(e.contains("still at work"), "{e}");
+        assert!(idle(&h));
+
+        free.store(true, Ordering::Relaxed);
+        for _ in 0..2000 {
+            if h.state_mut().pdn.runs.left() == 0 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        quick(&mut h);
+    }
+
+    #[test]
+    fn closing_the_board_or_the_project_gives_the_calculation_up() {
+        let mut h = start("close");
+        let free = Arc::new(AtomicBool::new(false));
+        endless(&mut h, &free).unwrap();
+        h.state_mut()
+            .close_documents(vec![DOC.to_string()], crate::closecmd::CloseThen::Nothing);
+        h.run_steps(4);
+        assert!(!h.state().open_document_tabs().contains(&DOC.to_string()));
+        assert!(idle(&h));
+        h.state_mut().open_document(DOC);
+        h.run_steps(3);
+        quick(&mut h);
+
+        endless(&mut h, &free).unwrap();
+        h.state_mut().close_project_now();
+        h.run_steps(3);
+        assert!(idle(&h));
+        assert_eq!(h.state_mut().pdn.runs.left(), 2, "still counted");
+        free.store(true, Ordering::Relaxed);
+    }
 }
