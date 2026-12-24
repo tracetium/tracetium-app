@@ -291,7 +291,12 @@ fn clearance_and_edge(
     let g = tr_geom::model::from_model(b);
     let mut v = Vec::new();
     if clearance {
-        let rule = tr_geom::model::ModelClearance::new(b);
+        let mut rule = tr_geom::model::ModelClearance::new(b);
+        // the regions `poured_board` added are poured copper
+        let pieces = b.regions().iter().map(|r| r.id);
+        if let Some(id) = pieces.filter(|id| board.region(*id).is_none()).min() {
+            rule.pour_pieces_from(id.0);
+        }
         // tolerance: pour-arc resolution for poured copper, 1 µm for other pairs
         let arc_tol = pour_tolerance(board);
         let is_pour = |id: u64| matches!(b.kind_of(ObjectId(id)), Some(ObjKind::Region));
@@ -306,6 +311,7 @@ fn clearance_and_edge(
                 // the rule the reference tool applies to THIS pair (queries such as InComponent / IsPad evaluated)
                 let need =
                     b.clearance_between(ObjectId(x.a), ObjectId(x.b), Layer::Copper(x.layer));
+                let need = kind_table_need(&rule, x, need);
                 clearance_violates(x, is_pour(x.a) || is_pour(x.b), need, arc_tol)
             })
             .collect();
@@ -318,9 +324,24 @@ fn clearance_and_edge(
     (v, e)
 }
 
+/// The clearance a pair needs (Q-439): `Board::clearance_between` knows the base value of a rule only, so on a board
+/// whose rules have a clearance matrix the value of the geometry counts, which takes the pair's own cell – a cell
+/// above the base value would be lost otherwise.
+pub(crate) fn kind_table_need(
+    rule: &tr_geom::model::ModelClearance,
+    x: &tr_geom::drc::Violation,
+    base: Coord,
+) -> Coord {
+    if rule.has_kind_tables() {
+        x.required
+    } else {
+        base
+    }
+}
+
 /// Is a copper-clearance finding of the geometry a violation to report? The gap must be short of the rule by more
 /// than the tolerance: the pour-arc resolution when a region is involved (`pour`), 1 µm for other pairs. `need` =
-/// `Board::clearance_between` of the pair. One function for the batch and the online check, so both list the
+/// `Board::clearance_between` of the pair, or its matrix value ([`kind_table_need`]). One function for the batch and the online check, so both list the
 /// same rows for the same board.
 pub(crate) fn clearance_violates(
     x: &tr_geom::drc::Violation,

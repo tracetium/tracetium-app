@@ -1160,10 +1160,14 @@ pub struct ModelClearance {
     /// (`RuleKind::ClearanceObjects`, tr-model 0.12) as [kind a × kind b]
     /// over [`KIND_NAMES`] codes + [`HOLE`]; `None` = the rule gap for all
     tables: Vec<Option<Box<[Coord; NK * NK]>>>,
+    /// region ids from here on are pieces of poured copper ([`ModelClearance::pour_pieces_from`])
+    pour_from: u64,
 }
 
 /// Object-kind code of a drill hole in the per-kind tables (RefEDA "Hole").
 const HOLE: u8 = 10;
+/// Object-kind code of poured copper (RefEDA "Poly").
+const POUR: u8 = 8;
 /// Kind codes in the per-kind tables (0 = unknown kind: the rule gap).
 const NK: usize = 11;
 
@@ -1177,7 +1181,7 @@ fn table_code(name: &str) -> Option<u8> {
         "Arc" => 5,
         "Fill" => 6,
         "Region" => 7,
-        "Poly" => 8,
+        "Poly" => POUR,
         "Text" => 9,
         "Hole" => HOLE,
         _ => return None,
@@ -1239,7 +1243,7 @@ fn kind_code(o: &Obj) -> u8 {
         Kind::Arc => 5,
         Kind::Fill => 6,
         Kind::Region => 7,
-        Kind::Pour => 8,
+        Kind::Pour => POUR,
         Kind::Text => 9,
     }
 }
@@ -1392,6 +1396,7 @@ impl ModelClearance {
         let max = rule_max.max(default).max(pad_max).max(plane_max);
         let mut mc = ModelClearance {
             tables,
+            pour_from: u64::MAX,
             planes,
             plane_gap,
             n_layers: n,
@@ -1591,14 +1596,18 @@ impl ModelClearance {
     /// object-kind table of the winning rule (tr-model 0.12).
     #[inline]
     pub fn between_objs(&self, a: &Obj, b: &Obj, layer: LayerId) -> Coord {
-        self.pick_kinds(self.mask_objs(a, b, layer), kind_code(a), kind_code(b))
+        self.pick_kinds(
+            self.mask_objs(a, b, layer),
+            self.table_kind(a),
+            self.table_kind(b),
+        )
     }
 
     /// Like [`Self::between_objs`] with `a` seen as a drill hole (table kind
     /// "Hole"; scopes still see `a`'s own kind, e.g. `IsPad`).
     #[inline]
     pub fn between_hole(&self, a: &Obj, b: &Obj, layer: LayerId) -> Coord {
-        self.pick_kinds(self.mask_objs(a, b, layer), HOLE, kind_code(b))
+        self.pick_kinds(self.mask_objs(a, b, layer), HOLE, self.table_kind(b))
     }
 
     /// Bits of the clearance rules that match the pair (either order).
@@ -1627,6 +1636,20 @@ impl ModelClearance {
             Some(t) if ka != 0 && kb != 0 => t[ka as usize * NK + kb as usize],
             _ => self.gaps[i],
         }
+    }
+
+    /// The regions with an id of `first` or above are the pieces of poured copper of a view that shows pours as
+    /// regions: the per-kind tables take them as "Poly" (Q-439); scopes still see a region.
+    pub fn pour_pieces_from(&mut self, first: u64) {
+        self.pour_from = first;
+    }
+
+    #[inline]
+    fn table_kind(&self, o: &Obj) -> u8 {
+        if o.kind == Kind::Region && o.id >= self.pour_from {
+            return POUR;
+        }
+        kind_code(o)
     }
 
     /// Do clearance rules carry per object-kind tables?
