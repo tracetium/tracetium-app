@@ -1242,7 +1242,8 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
                 join.entry(format!("lbl:{}", o.text)).or_default().push(n);
             }
         }
-        if opts.sheet_numbers && chan.is_none() {
+        // only a hierarchical scope has channels
+        if opts.sheet_numbers && (chan.is_none() || !scope.is_hierarchical()) {
             numbers.sheet(ii, sh, own_labels.into_iter());
         }
         for o in sh.of_kind(SchKind::Port) {

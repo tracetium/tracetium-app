@@ -177,8 +177,8 @@ fn the_options_are_read_from_the_design_section() {
     assert_eq!(read(&t.replace("[Design]", "[Other]")), without);
 }
 
-/// A sheet with the port SIG, placed by the symbols CH1 to CH3; with `joined` a wire connects their entries.
-fn channels(joined: bool) -> Project {
+/// A sheet with a part on `names`, placed by the symbols CH1 to CH3; with `joined` a wire connects their entries.
+fn channels(joined: bool, names: &[On]) -> Project {
     let mut top = Draw::default();
     for i in 1..=3 {
         let y = 1500.0 * f64::from(i);
@@ -206,7 +206,7 @@ fn channels(joined: bool) -> Project {
         w.points = vec![Point::mil(2000.0, 1000.0), Point::mil(2000.0, 4000.0)];
         top.add(w);
     }
-    let channel = Draw::default().part("J1", true, &[Port("SIG")]);
+    let channel = Draw::default().part("J1", true, names);
     Project::of(vec![("Top.SchDoc", top), ("A.SchDoc", channel)])
 }
 
@@ -214,7 +214,7 @@ fn channels(joined: bool) -> Project {
 fn a_port_of_a_channel_names_its_net_with_the_channel() {
     let names = |joined: bool, ports: bool| -> Vec<String> {
         let o = options(Scope::Automatic, ports, true, false);
-        let nl = channels(joined).compile_with(&o);
+        let nl = channels(joined, &[Port("SIG")]).compile_with(&o);
         nl.nets.iter().map(|n| n.name.clone()).collect()
     };
     assert_eq!(names(false, true), ["SIG_CH1", "SIG_CH2", "SIG_CH3"]);
@@ -418,32 +418,41 @@ fn the_number_is_that_of_the_sheet_of_the_label_that_names_the_net() {
 
 #[test]
 fn channels_and_bus_elements_get_no_sheet_number() {
-    let mut p = channels(false);
-    for (doc, sheet) in &mut p.0 {
-        if *doc == "A.SchDoc" {
-            let mut l = Draw::at(SchKind::NetLabel, 500.0, 0.0);
-            l.id = SchId(sheet.objects.len() as u32);
-            l.text = "LOC".into();
-            sheet.objects.push(l);
-        }
-    }
+    let p = channels(false, &[Label("LOC")]);
     let p = numbered(p, &[("A.SchDoc", "20")]);
     assert_eq!(
         with_numbers(&p, Scope::Automatic, false),
         ["LOC_CH1: J1_CH1", "LOC_CH2: J1_CH2", "LOC_CH3: J1_CH3"]
     );
-    let mut d = Draw::default()
-        .part("A1", true, &[Label("D0")])
-        .part("A2", true, &[Label("E0")]);
-    let mut bus = Draw::at(SchKind::Bus, 0.0, 0.0);
-    bus.points = vec![Point::mil(5000.0, 0.0), Point::mil(5000.0, 1000.0)];
-    d.add(bus);
-    let mut l = Draw::at(SchKind::NetLabel, 5000.0, 500.0);
-    l.text = "D[0..3]".into();
-    d.add(l);
-    let p = numbered(Project::one(d), &[("A.SchDoc", "20")]);
-    assert_eq!(
-        with_numbers(&p, Scope::Automatic, false),
-        ["D0: A1", "E0_20: A2"]
-    );
+    // no channels in Flat and Global scope: the sheet has its number like every other
+    for scope in [Scope::Flat, Scope::Global] {
+        let names = with_numbers(&p, scope, false);
+        assert!(!names.is_empty(), "{scope:?}");
+        for n in names {
+            assert!(n.starts_with("LOC_20: "), "{scope:?} {n}");
+        }
+    }
+    // the bus has its name from a net label, a port or a sheet entry
+    for kind in [SchKind::NetLabel, SchKind::Port, SchKind::SheetEntry] {
+        let mut d =
+            Draw::default()
+                .part("A1", true, &[Label("D0")])
+                .part("A2", true, &[Label("E0")]);
+        let mut bus = Draw::at(SchKind::Bus, 0.0, 0.0);
+        bus.points = vec![Point::mil(5000.0, 0.0), Point::mil(5000.0, 1000.0)];
+        d.add(bus);
+        let mut o = Draw::at(kind, 5000.0, 500.0);
+        o.text = "D[0..3]".into();
+        o.name = "D[0..3]".into();
+        if kind == SchKind::SheetEntry {
+            let mut s = Draw::at(SchKind::SheetSymbol, 5000.0, 1000.0);
+            s.corner = Some(Point::mil(6000.0, 0.0));
+            o.owner = Some(d.add(s));
+            o.radius = mil(500.0);
+        }
+        d.add(o);
+        let p = numbered(Project::one(d), &[("A.SchDoc", "20")]);
+        let names = with_numbers(&p, Scope::Automatic, false);
+        assert_eq!(names, ["D0: A1", "E0_20: A2"], "{kind:?}");
+    }
 }

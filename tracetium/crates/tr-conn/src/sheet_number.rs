@@ -1,14 +1,15 @@
 //! Append Sheet Numbers to Local Nets (QUEUE Q-390, `AppendSheetNumberToLocalNets`): a net named by a net label gets the
 //! number of the label's sheet, `LOC` → `LOC_20`. MEASURED: the number is the sheet parameter `SheetNumber` as
-//! text (`2A` too); no number when it is empty or `*`, on a sheet placed in channels (its names have the channel), for
-//! an element of a bus, with a power port on the net, and with a port on the net on the label's own sheet. The number
+//! text (`2A` too); no number when it is empty or `*`, on a sheet placed in channels (its names have the channel; Flat
+//! and Global scope have no channels), for an element of a bus that a label, port or sheet entry names, with a power
+//! port on the net, and with a port on the net on the label's own sheet. The number
 //! goes before the ending `_P` / `_N` (`USB_P` → `USB_20_P`, with a pair directive or without), so the halves of a
 //! pair stay a pair; after every other name (`USB+` → `USB+_20`). Not measured: endings the project adds, `_p` / `_n`.
 //!
 //! In Global scope one label on several sheets makes one net. Which sheet's number the reference tool takes there was
 //! not found out; here it is the first sheet of the project.
 
-use crate::{bus_elements, on_line, Dsu};
+use crate::Dsu;
 use std::collections::{HashMap, HashSet};
 use tr_model::sch::{SchKind, Sheet};
 
@@ -37,20 +38,6 @@ pub(crate) fn with_number(name: &str, number: &str) -> String {
     }
 }
 
-/// The names of the bus elements of `sheet`.
-fn members(sheet: &Sheet) -> HashSet<String> {
-    sheet
-        .of_kind(SchKind::NetLabel)
-        .filter(|l| {
-            sheet
-                .live()
-                .any(|b| b.kind == SchKind::Bus && b.points.len() >= 2 && on_line(b, l.location))
-        })
-        .filter_map(|l| bus_elements(&l.text))
-        .flatten()
-        .collect()
-}
-
 /// The labels and ports of the placed sheets.
 #[derive(Default)]
 pub(crate) struct Numbers {
@@ -61,7 +48,7 @@ pub(crate) struct Numbers {
 }
 
 impl Numbers {
-    /// The placed sheet `inst`, not one of several channels: its net labels as (node, text).
+    /// The placed sheet `inst`, not one of several channels of a hierarchical scope: its net labels as (node, text).
     pub fn sheet<'a>(
         &mut self,
         inst: usize,
@@ -71,7 +58,11 @@ impl Numbers {
         let Some(number) = number(sheet) else {
             return;
         };
-        let members = members(sheet);
+        let buses = crate::cross::buses(sheet);
+        let members: HashSet<&str> = buses
+            .iter()
+            .flat_map(|(_, names)| names.iter().map(String::as_str))
+            .collect();
         self.labels.extend(
             labels
                 .filter(|(_, text)| !members.contains(*text))
