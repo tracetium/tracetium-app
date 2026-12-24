@@ -4637,6 +4637,7 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
         "altdrag" => drag_scripts::alt_drag(arg), // Q-344 (G23)
         "ctrldrag" => drag_scripts::ctrl_drag(arg), // Q-293 (G23)
         "paramgrid" => param_scripts::param_grid(arg), // Q-340 step 2 (G23)
+        "ordervariant" => variant_scripts::order_variant(arg), // Q-288 (G22)
         "paramstate" => param_scripts::param_state(arg), // Q-355 (G23)
         "parammgr" => param_table_scripts::param_table(arg), // Q-410 (G22)
         "paramlockfields" => param_lock_scripts::param_lock_fields(arg), // Q-355 (G22)
@@ -26089,3 +26090,4 @@ mod sheet_grid_scripts;
 #[cfg(test)]
 mod tests;
 mod tune_scripts;
+mod variant_scripts;

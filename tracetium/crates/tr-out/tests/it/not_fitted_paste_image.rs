@@ -12,6 +12,11 @@ use tr_out::{FabOptions, OutFile};
 /// U1 around y 10 mm, U2 around y 30 mm; each with a plain SMD pad, a custom pad (anchor + linked copper region,
 /// manual paste expansion), a footprint paste fill, a footprint paste region and a footprint paste track.
 fn board() -> Board {
+    board_with(Expansion::Manual(mm(-0.2)))
+}
+
+/// [`board`] with this paste value of the custom pads.
+fn board_with(paste: Expansion) -> Board {
     let mut b = Board::builder(2, mm(1.6));
     b.outline_rect(Rect::new(Point::ORIGIN, Point::mm(40.0, 40.0)));
     for (des, y) in [("U1", 10.0), ("U2", 30.0)] {
@@ -44,7 +49,7 @@ fn board() -> Board {
         let reg = b.region_mut(r).unwrap();
         reg.pad = Some(p);
         reg.component = Some(c);
-        b.pad_mut(p).unwrap().paste_mask = Expansion::Manual(mm(-0.2));
+        b.pad_mut(p).unwrap().paste_mask = paste;
         let f = b.add_fill(
             Layer::Paste(Side::Top),
             Point::mm(14.0, y - 0.5),
@@ -196,5 +201,73 @@ fn gerbonara_finds_the_paste_of_the_fitted_parts_only() {
             .flat_map(|y| [50, 100, 150, 200, 250].map(|x| (*y, x)))
             .collect();
         assert_eq!(got, want, "not fitted: {not_fitted:?}");
+    }
+}
+
+/// How many lines of a paste layer lie at U1 (y 10 mm) and at U2 (y 30 mm); `y` finds the coordinate in a line.
+fn rows(layer: &str, y: impl Fn(&str) -> Option<f64>) -> [usize; 2] {
+    let ys: Vec<f64> = layer.lines().filter_map(y).collect();
+    [10.0, 30.0].map(|at| ys.iter().filter(|v| (**v - at).abs() <= 2.0).count())
+}
+
+/// ODB++ and IPC-2581 leave out the same paste as the Gerber files and nothing else. A custom pad without its own paste
+/// value is the one that ODB++ flashes on top of the regions, so both kinds are there.
+#[test]
+fn odb_and_ipc2581_leave_out_the_same_paste() {
+    let odb_y = |l: &str| {
+        let v: Vec<&str> = l.split(' ').collect();
+        let numbers = matches!(v[0], "P" | "L" | "OB" | "OS");
+        numbers.then(|| v[2].parse().unwrap())
+    };
+    let ipc_y = |l: &str| {
+        let (_, rest) = l
+            .split_once(" y=\"")
+            .or_else(|| l.split_once("startY=\""))?;
+        rest.split('"').next()?.parse().ok()
+    };
+    for paste in [Expansion::Manual(mm(-0.2)), Expansion::FromRules] {
+        let b = board_with(paste);
+        let odb = |v: &Variant| {
+            let opts = tr_out::odbpp::OdbOptions {
+                variant: v.clone(),
+                ..Default::default()
+            };
+            tr_out::odbpp::odbpp(&b, &opts).files
+        };
+        let (all, some) = (odb(&variant(&[])), odb(&variant(&["U2"])));
+        assert_eq!(all.len(), some.len());
+        for ((name, a), (other, s)) in all.iter().zip(&some) {
+            assert_eq!(name, other);
+            if name.ends_with("/top_paste/features") {
+                let [a, s] = [a, s].map(|b| rows(&String::from_utf8_lossy(b), odb_y));
+                assert!(a[0] >= 9 && a[0] == a[1], "{a:?}");
+                assert_eq!(s, [a[0], 0]);
+            } else if !name.ends_with("/eda/data") {
+                // eda/data names the paste features of every pad
+                assert!(a == s, "{name} changed with the variant");
+            }
+        }
+        // IPC-2581: the bill of materials follows the variant as before, of the layers only the paste
+        let ipc = |v: &Variant| {
+            let bytes = tr_out::ipc2581::ipc2581(&b, v, &Default::default()).bytes;
+            let text = String::from_utf8(bytes).unwrap();
+            let layers = text.split("<LayerFeature ").skip(1);
+            let end = |l: &str| l.split("</LayerFeature>").next().unwrap().to_string();
+            layers.map(end).collect::<Vec<String>>()
+        };
+        let (all, some) = (ipc(&variant(&[])), ipc(&variant(&["U2"])));
+        assert_eq!(all.len(), some.len());
+        let mut paste = 0;
+        for (a, s) in all.iter().zip(&some) {
+            if a.starts_with("layerRef=\"Top Paste\"") {
+                paste += 1;
+                let [a, s] = [a, s].map(|l| rows(l, ipc_y));
+                assert!(a[0] >= 9 && a[0] == a[1], "{a:?}");
+                assert_eq!(s, [a[0], 0]);
+            } else {
+                assert_eq!(a, s);
+            }
+        }
+        assert_eq!(paste, 1);
     }
 }

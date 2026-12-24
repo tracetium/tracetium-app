@@ -6544,9 +6544,16 @@ impl TracetiumApp {
             .to_string();
         // lines for Messages from the generators below (appended after the summary line)
         let mut extra_msgs: Vec<String> = Vec::new();
+        if matches!(
+            kind,
+            OutputKind::Gerber | OutputKind::Odb | OutputKind::Ipc2581
+        ) {
+            extra_msgs.extend(order::paste_note(board, &variant));
+        }
         let files: Vec<tr_out::OutFile> = match kind {
             OutputKind::Gerber => {
-                let mut f = tr_out::fabrication_set(board, &gopts);
+                let fab = Default::default();
+                let mut f = tr_out::fabrication_set_variant(board, &variant, &gopts, &fab);
                 if self.outjob_gerber_x2 {
                     f.extend(tr_out::gerber_drill::gerber_drill_set(board, &gopts));
                     f.extend(tr_out::mechanical_layer_files(
@@ -6658,7 +6665,13 @@ impl TracetiumApp {
                 }
                 v
             }
-            OutputKind::Odb => vec![tr_out::odbpp::odbpp_tgz(board, &Default::default())],
+            OutputKind::Odb => {
+                let odb = tr_out::odbpp::OdbOptions {
+                    variant,
+                    ..Default::default()
+                };
+                vec![tr_out::odbpp::odbpp_tgz(board, &odb)]
+            }
             OutputKind::TestPoint => {
                 let r = tr_out::netlist::ipc356(board);
                 // fields the 356A format had to truncate / clamp are reported like unrepresentable objects
@@ -6933,6 +6946,7 @@ impl TracetiumApp {
                             None
                         };
                         written.extend(self.generate_outputs(b, k));
+                        notes.extend(order::paste_notes_of(&self.messages, &o.name));
                         self.outjob_pnp = None;
                         self.outjob_naming = None;
                         self.outjob_gerber_x2 = false;

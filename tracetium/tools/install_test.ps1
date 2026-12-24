@@ -3681,6 +3681,34 @@ $orderpcbSaved = @(
 $q116Ok = (@($orderpcbSaved | Where-Object { $_ -ne $true }).Count -eq 0) -and ($orderpcbSaved.Count -eq 7) -and ($uq116.ok -eq $true) -and ($uq116.steps_done -eq $uq116.steps_total)
 $sheetsOk = $sheetsOk -and $q116Ok; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $q116Ok'
 Write-Host "Q-116 orderpcb $orderpcbSaved"
+# QUEUE Q-288: ordervariant - the variant Without R1 in the order package and in the Gerber files of the File menu: the
+# paste file has the other pads of the board and not the two of R1, copper and mask have them, no R1 in pick-and-place
+$uq288 = Read-Json (Join-Path $Out "ui_script_ordervariant.json")
+$v288d = Join-Path (Join-Path $Out "sample_ordervariant") "Project Outputs for Demo"
+$v288p = Join-Path (Join-Path $v288d "Order") "Demo_Demo.zip"
+$v288z = @{}
+if (Test-Path $v288p) {
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  $v288a = [System.IO.Compression.ZipFile]::OpenRead($v288p)
+  try {
+    foreach ($e in $v288a.Entries) {
+      $v288r = New-Object System.IO.StreamReader($e.Open(), [System.Text.Encoding]::UTF8)
+      try { $v288z[$e.FullName] = $v288r.ReadToEnd() } finally { $v288r.Dispose() }
+    }
+  } finally { $v288a.Dispose() }
+}
+function Get-Q288Count([string]$text) { (@("X14478000Y15240000D03*", "X16002000Y15240000D03*", "X6400000Y6600000D03*") | ForEach-Object { ([regex]::Matches($text, [regex]::Escape($_))).Count }) -join "," }
+function Get-Q288File([string]$name) { $p = Join-Path (Join-Path $v288d "Gerber") $name; if (Test-Path $p) { [System.IO.File]::ReadAllText($p) } else { "" } }
+$v288pnp = [string]$v288z["assembly/pick_place.csv"]
+$ordervariantSaved = @(
+  ((Get-Q288Count ([string]$v288z["gerber/paste_top.gbr"])) -eq "0,0,1"),
+  (((Get-Q288Count ([string]$v288z["gerber/copper_l1.gbr"])) -eq "1,1,1") -and ((Get-Q288Count ([string]$v288z["gerber/mask_top.gbr"])) -eq "1,1,1")),
+  ($v288pnp.Contains("Designator") -and (-not $v288pnp.Contains("R1"))),
+  (((Get-Q288Count (Get-Q288File "paste_top.gbr")) -eq "0,0,1") -and ((Get-Q288Count (Get-Q288File "copper_l1.gbr")) -eq "1,1,1"))
+)
+$q288Ok = (@($ordervariantSaved | Where-Object { $_ -ne $true }).Count -eq 0) -and ($ordervariantSaved.Count -eq 4) -and ($uq288.ok -eq $true) -and ($uq288.steps_done -eq $uq288.steps_total)
+$sheetsOk = $sheetsOk -and $q288Ok; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $q288Ok'
+Write-Host "Q-288 ordervariant $ordervariantSaved"
 # QUEUE Q-050: PCB -> schematic. backsync - Design > Update Schematics took the board's designator (R7), comment (4k7)
 # and footprint (R0603; the sheet had been changed to R0805) into Child.SchDoc: the saved sheet has all three and the
 # saved board its comment. showdiff - decisions in opposite directions from ONE change order: the saved sheet has the
