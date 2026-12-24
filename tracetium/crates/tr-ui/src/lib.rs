@@ -12401,6 +12401,14 @@ impl Viewer<'_> {
                                 tr_edit::mirror_object(o, st.anchor, kx);
                             }
                         }
+                        // the owners in a clip are positions in it; make the ids say the same (a paste gives new ones)
+                        for (k, o) in c.iter_mut().enumerate() {
+                            o.id = tr_model::sch::SchId(k as u32);
+                        }
+                        let turned: Vec<_> = c.iter().collect();
+                        for (k, at) in tr_edit::autotext::after_turn(&ed.sheet, &turned) {
+                            tr_edit::autotext::put(&mut c[k], at);
+                        }
                         st.clip = std::sync::Arc::new(c);
                         st.off = None;
                     }

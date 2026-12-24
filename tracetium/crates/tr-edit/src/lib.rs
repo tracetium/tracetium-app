@@ -896,44 +896,18 @@ impl SheetEditor {
         });
     }
 
-    /// After a turn or mirror of whole parts: put their texts with automatic position where the sides with pins leave room
-    /// (Q-466). `changes` holds the turned objects with all their children. Only on sheets of the reference format,
-    /// which carry a file header record: KiCad sheets have their own rule, library symbols none.
+    /// After a turn or mirror of whole parts: put their texts with automatic position where the sides with pins leave
+    /// room (Q-466). `changes` holds the turned objects with all their children.
     fn settle_texts(&mut self, changes: &mut [(usize, Option<SchObject>, Option<SchObject>)]) {
-        if self.sheet.header.get("HEADER").is_none() {
-            return;
-        }
-        let mut moved = Vec::new();
-        {
-            let sheet = &self.sheet;
-            let mut children: BTreeMap<SchId, Vec<&SchObject>> = BTreeMap::new();
-            let turned = || changes.iter().filter_map(|c| sheet.objects.get(c.0));
-            for o in turned() {
-                if let Some(owner) = o.owner {
-                    children.entry(owner).or_default().push(o);
-                }
-            }
-            let height = |o: &SchObject| {
-                let size = sheet.font(o.font_id).map_or(10, |f| f.size);
-                tr_model::units::mil(f64::from(size) * 10.0)
-            };
-            for part in turned().filter(|o| o.kind == SchKind::Component) {
-                let Some(kids) = children.get(&part.id) else {
-                    continue;
-                };
-                if !autotext::measured(part, kids) {
-                    continue;
-                }
-                let places = autotext::places(part, kids, &height).unwrap_or_default();
-                moved.extend(places.into_iter().map(|(k, at)| (kids[k].id, at)));
-            }
-        }
-        let moved: BTreeMap<SchId, Point> = moved.into_iter().collect();
-        for (i, _, after) in changes {
-            let Some(at) = moved.get(&self.sheet.objects[*i].id) else {
+        let turned: Vec<&SchObject> = changes
+            .iter()
+            .filter_map(|c| self.sheet.objects.get(c.0))
+            .collect();
+        for (k, at) in autotext::after_turn(&self.sheet, &turned) {
+            let Some((i, _, after)) = changes.get_mut(k) else {
                 continue;
             };
-            autotext::put(&mut self.sheet.objects[*i], *at);
+            autotext::put(&mut self.sheet.objects[*i], at);
             *after = Some(self.sheet.objects[*i].clone());
         }
     }
@@ -1517,8 +1491,8 @@ pub fn rotate_object_quarters(o: &mut SchObject, center: Point, turns: u8) {
     }
 }
 
-/// A designator or parameter string with Autoposition on (the default, see [`autotext::placed_by_hand`]) stays readable when its
-/// part turns: 180° is drawn as 0° and 270° as 90°, the justification turned with it (j → 8 − j), so the string covers
+/// A designator or parameter string with Autoposition on (the default, see [`autotext::placed_by_hand`]) stays readable
+/// when its part turns: 180° is drawn as 0° and 270° as 90°, the justification turned with it (j → 8 − j), so the string covers
 /// the same box upright instead of standing on its head (RefEDA notes schematic__parameters.md "Autoposition (default
 /// on): component parameter strings keep readable orientation when component rotated"; KB "why is my text upside
 /// down": upright at the same anchor; QUEUE Q-364). A string with Autoposition off keeps the turned orientation.

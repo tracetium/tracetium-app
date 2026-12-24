@@ -1,9 +1,10 @@
-//! Where the texts of a part with automatic position stand (Q-466, measured on 97 parts): the designator, the Comment
-//! and the visible parameters form rows beside the body, and the sides that have pins after a turn or mirror decide
-//! where the rows are.
+//! Where the texts of a part with automatic position stand (Q-466, measured on 97 parts; of a component of several
+//! parts the shown one decides): the designator, the Comment and the visible parameters form rows beside the body, and
+//! the sides that have pins after a turn or mirror decide where the rows are.
 //!
 //! The sheet editor leaves the parts that were not measured as they turn (see [`measured`]).
-use tr_model::sch::{SchKind, SchObject};
+use std::collections::BTreeMap;
+use tr_model::sch::{SchId, SchKind, SchObject, Sheet};
 use tr_model::units::{ellipse_sweep, mil, Coord, Point, Rect};
 
 /// Free room between the end of a pin and a text.
@@ -132,13 +133,14 @@ pub fn places(
 ) -> Option<Vec<(usize, Point)>> {
     let outline = Outline::of(part, children)?;
     let auto = |o: &SchObject| is_text(o) && !placed_by_hand(o);
+    // measured: a pin that all parts of a component share does not count (two pins of the part and a shared one: not
+    // measured); in a component of one part every pin is its own
+    let several = part.part_count > 2;
+    let own =
+        |o: &SchObject| o.owner_part == part.current_part.max(1) || (o.owner_part <= 0 && !several);
     let pins = children
         .iter()
-        .filter(|o| {
-            o.kind == SchKind::Pin
-                && (o.owner_part <= 0 || o.owner_part == part.current_part.max(1))
-                && o.owner_display_mode == part.display_mode
-        })
+        .filter(|o| o.kind == SchKind::Pin && own(o) && o.owner_display_mode == part.display_mode)
         .count();
     let mut rows: Vec<usize> = (0..children.len())
         .filter(|&k| auto(children[k]) && !children[k].hidden)
@@ -198,18 +200,49 @@ pub fn put(o: &mut SchObject, place: Point) -> bool {
     true
 }
 
-/// Was the automatic position of a part like this one measured on a sheet? A component of several parts was not, nor
-/// one whose designator is hidden or placed by hand, nor one with a label that starts outside the body (the label makes
+/// The places the texts of whole parts take after a turn or mirror: `(index in objects, bottom left corner)`. `objects`
+/// are the turned objects with all their children, on `sheet` or a clip that is to be placed there (an `owner` is the
+/// `id` of another one of them). Only for sheets of the reference format, which carry a file header record: KiCad
+/// sheets have their own rule, library symbols none. Parts that were not measured give no places ([`measured`]).
+pub fn after_turn(sheet: &Sheet, objects: &[&SchObject]) -> Vec<(usize, Point)> {
+    if sheet.header.get("HEADER").is_none() {
+        return Vec::new();
+    }
+    let mut children: BTreeMap<SchId, Vec<usize>> = BTreeMap::new();
+    for (k, o) in objects.iter().enumerate() {
+        if let Some(owner) = o.owner {
+            children.entry(owner).or_default().push(k);
+        }
+    }
+    let height = |o: &SchObject| {
+        let size = sheet.font(o.font_id).map_or(10, |f| f.size);
+        mil(f64::from(size) * 10.0)
+    };
+    let mut out = Vec::new();
+    for part in objects.iter().filter(|o| o.kind == SchKind::Component) {
+        let Some(at) = children.get(&part.id) else {
+            continue;
+        };
+        let kids: Vec<&SchObject> = at.iter().map(|&k| objects[k]).collect();
+        if measured(part, &kids) {
+            let places = places(part, &kids, &height).unwrap_or_default();
+            out.extend(places.into_iter().map(|(k, place)| (at[k], place)));
+        }
+    }
+    out
+}
+
+/// Was the automatic position of a part like this one measured on a sheet? One whose
+/// designator is hidden or placed by hand was not, nor one with a label that starts outside the body (the label makes
 /// the body box larger by its drawn size).
 pub fn measured(part: &SchObject, children: &[&SchObject]) -> bool {
     let Some(outline) = Outline::of(part, children) else {
         return false;
     };
     let (lo, hi) = (outline.body.min, outline.body.max);
-    part.part_count <= 2
-        && children
-            .iter()
-            .any(|o| o.kind == SchKind::Designator && !o.hidden && !placed_by_hand(o))
+    children
+        .iter()
+        .any(|o| o.kind == SchKind::Designator && !o.hidden && !placed_by_hand(o))
         && !children.iter().any(|o| {
             let p = o.location;
             o.kind == SchKind::Label
