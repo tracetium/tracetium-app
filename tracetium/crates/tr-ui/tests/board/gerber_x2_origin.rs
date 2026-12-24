@@ -329,3 +329,70 @@ fn old_files_with_another_origin_in_the_folder_are_named() {
     assert!(said[0].contains("_PTH_Drill.gbr"), "{said:?}");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// DFM Check over the folder of the menu's Gerber files marks the same places of the board whatever its origin is, also
+/// when the origin moved after the files were written; the rows of Messages count from the origin of the files. Files
+/// with different origins are said.
+#[test]
+fn the_findings_in_the_files_lie_on_the_board() {
+    let mut seen = Vec::new();
+    for origin in [Point::ORIGIN, Point::mm(25.4, -12.7)] {
+        let dir = std::env::temp_dir().join(format!("tr-ui-origin-dfm-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        tr_io_refeda::sample::write_sample_project(&dir).unwrap();
+        let mut app = moved_board(&dir, &[]);
+        let set = |app: &mut TracetiumApp, p: Point| {
+            let project = app.project.as_mut().unwrap();
+            project.board_editor(DOC).unwrap().edit_with("Test", |b| {
+                b.origin(p);
+            });
+        };
+        let project = app.project.as_mut().unwrap();
+        project.board_editor(DOC).unwrap().edit_with("Test", |b| {
+            b.add_via(
+                Point::mm(20.0, 9.0),
+                tr_model::mm(0.12),
+                tr_model::mm(0.1),
+                None,
+            );
+        });
+        set(&mut app, origin);
+        app.generate_outputs(DOC, tr_ui::OutputKind::Gerber);
+        set(&mut app, Point::mm(1.0, 2.0));
+        let folder = app.dfm_default_folder().unwrap();
+        let id = app.dfm_profiles().0[0].id.clone();
+        app.dfm_start_files(DOC, &folder, &id).unwrap();
+        assert!(app.dfm_wait());
+        let result = &app.project.as_ref().unwrap().dfm[DOC].result;
+        let places: Vec<_> = result
+            .findings
+            .iter()
+            .map(|f| (f.violation.at, f.violation.bbox))
+            .collect();
+        assert!(places
+            .iter()
+            .any(|(at, _)| (*at - Point::mm(20.0, 9.0)).x.abs() < 1000));
+        let x = 20.0 - tr_model::units::to_mm(origin.x);
+        let row = format!(" at ({x:.3}, ");
+        assert!(
+            app.messages.iter().any(|m| m.contains(&row)),
+            "{row}: {:?}",
+            app.messages
+        );
+        assert!(!app.messages.iter().any(|m| m.contains("different origins")));
+        seen.push(places);
+
+        let old =
+            "%TF.GenerationSoftware,Tracetium,x*%\n%FSLAX46Y46*%\nG04 Board_Origin=5|5*\nM02*\n";
+        std::fs::write(std::path::Path::new(&folder).join("old.gbr"), old).unwrap();
+        app.dfm_start_files(DOC, &folder, &id).unwrap();
+        assert!(app.dfm_wait());
+        assert!(
+            app.messages.iter().any(|m| m.contains("different origins")),
+            "{:?}",
+            app.messages
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    assert_eq!(seen[0], seen[1]);
+}

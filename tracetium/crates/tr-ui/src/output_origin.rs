@@ -1,9 +1,11 @@
-//! Which origin the Gerber files of an output folder count from. A Gerber X2 output counts from the board origin, the
-//! other outputs from the absolute one; files an earlier run left in a folder keep the origin of that run, and a
-//! folder sent to a board house with both has its holes off the copper.
+//! Which origin the Gerber files of an output folder count from: the board origin, or the absolute one where an OutJob
+//! output asks for it. Files an earlier run left in a folder keep the origin of that run, and a folder sent to a board
+//! house with both has its holes off the copper.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use tr_model::units::from_refeda;
+use tr_model::{Point, Rect};
 
 /// What the header of a Gerber file says about its origin: the value of `G04 Board_Origin=…`, or `None` = absolute.
 /// The outer `None` = no Gerber file this program can tell the origin of.
@@ -49,4 +51,33 @@ pub(crate) fn warnings(written: &[PathBuf]) -> Vec<String> {
         ));
     }
     out
+}
+
+/// The point the Gerber files of `dir` count from, by their own headers (the board may have got another origin since
+/// they were written); 0/0 where no file states one. The error names what the files say when that is no single point.
+pub(crate) fn of_folder(dir: &Path) -> Result<Point, String> {
+    let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    let stated: BTreeSet<Option<String>> = entries.filter_map(|e| origin_of(&e.path())).collect();
+    if stated.len() > 1 {
+        return Err("the files count from different origins".into());
+    }
+    let Some(text) = stated.into_iter().next().flatten() else {
+        return Ok(Point::ORIGIN);
+    };
+    // in 1/10000 mil, the unit of the board file: 32 bits
+    let number = |t: &str| t.trim().parse::<i32>().ok().map(|v| from_refeda(v.into()));
+    let point = text.split_once('|');
+    point
+        .and_then(|(x, y)| Some(Point::new(number(x)?, number(y)?)))
+        .ok_or_else(|| "the origin in their headers cannot be read".into())
+}
+
+/// Move the findings of files that count from `origin` onto the board they were made from.
+pub(crate) fn onto_board(result: &mut tr_check::dfm::DfmResult, origin: Point) {
+    for f in &mut result.findings {
+        let v = &mut f.violation;
+        v.at = v.at + origin;
+        v.bbox = Rect::new(v.bbox.min + origin, v.bbox.max + origin);
+        v.line = v.line.map(|(a, b)| (a + origin, b + origin));
+    }
 }
