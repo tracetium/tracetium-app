@@ -419,18 +419,9 @@ impl BoardConnections {
         if self.geom.get(seed.0).is_none() {
             return (Vec::new(), 0);
         }
-        let mut seen: BTreeSet<ObjId> = BTreeSet::from([seed.0]);
-        let mut todo = vec![seed.0];
-        while let Some(x) = todo.pop() {
-            for n in self.conn.neighbours(x) {
-                if seen.insert(*n) {
-                    todo.push(*n);
-                }
-            }
-        }
         let mut ids = Vec::new();
         let mut owned = 0;
-        for g in seen {
+        for g in self.conn.connected(seed.0) {
             let id = ObjectId(g);
             let of_part = match board.kind_of(id) {
                 // plane copper and other geometry without a board object
@@ -545,15 +536,14 @@ impl BoardConnections {
             let ends = routing_ends(board, ObjectId(x));
             self.conn
                 .neighbours(x)
-                .iter()
+                .into_iter()
                 .filter(|g| is_pad(g))
                 .filter(|g| {
                     ends.iter().any(|e| {
                         tr_render::board_pick::pad_at(board, *e, 0, None)
-                            .is_some_and(|p| p.id.0 == **g)
+                            .is_some_and(|p| p.id.0 == *g)
                     })
                 })
-                .copied()
                 .collect()
         };
         let mut seen: BTreeSet<ObjId> = BTreeSet::from([seed.0]);
@@ -561,17 +551,17 @@ impl BoardConnections {
         while let Some(x) = todo.pop() {
             let px = end_pads(x);
             for n in self.conn.neighbours(x) {
-                let Some(l) = routing_layer(board, ObjectId(*n)) else {
+                let Some(l) = routing_layer(board, ObjectId(n)) else {
                     continue;
                 };
-                if seen.contains(n) || (single_layer && l != l0) {
+                if seen.contains(&n) || (single_layer && l != l0) {
                     continue;
                 }
-                if !px.is_empty() && end_pads(*n).iter().any(|g| px.contains(g)) {
+                if !px.is_empty() && end_pads(n).iter().any(|g| px.contains(g)) {
                     continue;
                 }
-                seen.insert(*n);
-                todo.push(*n);
+                seen.insert(n);
+                todo.push(n);
             }
         }
         seen.into_iter().map(ObjectId).collect()

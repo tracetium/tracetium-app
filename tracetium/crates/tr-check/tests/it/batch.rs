@@ -475,3 +475,49 @@ fn the_sample_violations_board_lists_every_finding_kind() {
     assert_eq!(tr_check::starved_thermal_findings(&b, 25, false).len(), 0);
     assert_eq!(tr_check::starved_thermal_findings(&b, 26, false).len(), 1);
 }
+
+/// A pad fenced off from its pour keeps a piece of the pour's copper around it, but no way to the rest of its net:
+/// Un-Routed Net lists it.
+#[test]
+fn a_pad_cut_off_from_its_pour_is_an_un_routed_net() {
+    use tr_geom::model::{from_model, pour_all, ModelClearance};
+    use tr_model::{Contour, PadShape, PourSettings, Rect};
+    for fenced in [true, false] {
+        let mut b = empty_board();
+        zoo_rules(&mut b);
+        let (gnd, sig) = (b.net("GND"), b.net("SIG"));
+        let top = Layer::Copper(0);
+        let mut pads = Vec::new();
+        for (n, at) in [("1", p(10_000, 10_000)), ("2", p(20_000, 10_000))] {
+            let s = PadShape::rect(1_000 * UM, 1_000 * UM);
+            pads.push(b.add_smd_pad(None, n, at, top, s, Some(gnd)).0);
+        }
+        let c = [
+            (7_000, 7_000),
+            (13_000, 7_000),
+            (13_000, 13_000),
+            (7_000, 13_000),
+        ];
+        for i in 0..if fenced { 4 } else { 3 } {
+            let (a, z) = (c[i], c[(i + 1) % 4]);
+            b.add_track(top, p(a.0, a.1), p(z.0, z.1), 250 * UM, Some(sig));
+        }
+        let zone = Contour::rect(Rect::new(p(4_000, 4_000), p(24_000, 16_000)));
+        b.add_polygon("G", top, zone, Some(gnd), PourSettings::default());
+        let mut g = from_model(b.board());
+        let rule = ModelClearance::new(b.board());
+        pour_all(&mut g, &mut b, &rule);
+        let r = run(b.board(), &BatchOptions::default());
+        let open: Vec<_> = r
+            .violations
+            .iter()
+            .filter(|v| v.detail == ViolationKind::UnroutedNet)
+            .collect();
+        assert_eq!(open.len(), usize::from(fenced), "{:?}", open);
+        if let [v] = open[..] {
+            let ids: Vec<u64> = v.objects.iter().map(|o| o.0).collect();
+            assert_eq!(ids, pads);
+            assert_eq!(v.nets, ["GND"]);
+        }
+    }
+}
