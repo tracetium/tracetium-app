@@ -311,7 +311,7 @@ fn a_record_that_takes_in_the_next_one_is_an_error() {
 #[test]
 fn no_length_makes_the_records_after_it_disappear() {
     let lib = sample_library();
-    for zeros in [0, 3] {
+    for zeros in [0, 3, 4, 5, 12] {
         let mut data = stream(&lib, "/RES/Data");
         let recs = walk(&data).unwrap();
         data.extend(vec![0; zeros]);

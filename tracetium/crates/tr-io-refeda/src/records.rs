@@ -61,6 +61,9 @@ fn swallowed(kind: u8, body: &[u8]) -> bool {
 fn only_records(mut b: &[u8]) -> bool {
     let mut any = false;
     while let Some((head, rest)) = b.split_first_chunk::<4>() {
+        if any && b.iter().all(|b| *b == 0) {
+            return true;
+        }
         let len = u32::from_le_bytes([head[0], head[1], head[2], 0]) as usize;
         let start: &[u8] = match head[3] {
             0 => b"|",
