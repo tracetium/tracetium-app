@@ -33,6 +33,7 @@ pub mod dim_edit;
 pub mod drc_dialog;
 pub mod eco;
 pub mod editnet;
+pub mod entrysync;
 mod fill_place;
 pub mod find_similar;
 pub mod find_text;
@@ -415,6 +416,8 @@ enum Action {
     OpenDocument(String),
     /// Open the project document with this file name (sheet symbol target).
     OpenSheetFile(String),
+    /// Q-399: Synchronize Sheet Entries and Ports for this sheet symbol of this sheet.
+    SyncEntries(String, tr_model::sch::SchId),
     /// Show the View Configuration panel (Q-232 ph1: a dock tab; its content follows the board drawn last).
     ViewConfig(String),
     /// Q-123: View Configuration changed the connection-line options – they apply to every board.
@@ -1769,6 +1772,8 @@ pub struct TracetiumApp {
     pub ws_ask: Option<wslink::WsAsk>,
     /// Tools › Annotation › Number Schematic Sheets…: the open Sheet Numbering For Project window (Q-073).
     pub sheet_numbering: Option<sheetnum::SheetNumDialog>,
+    /// Q-399: Synchronize Sheet Entries and Ports, while open.
+    pub entry_sync: Option<entrysync::EntrySync>,
     /// The open Project › Project Options window (QUEUE Q-054 phase 7).
     pub project_options: Option<projopts::ProjectOptionsDialog>,
     /// Accept Changes of the Annotate window: the annotation's Engineering Change Order (Q-073).
@@ -1955,6 +1960,7 @@ impl TracetiumApp {
             annotate_confirm: None,
             ws_ask: None,
             sheet_numbering: None,
+            entry_sync: None,
             project_options: None,
             annotate_eco: None,
             back_annotate: None,
@@ -5871,6 +5877,7 @@ impl TracetiumApp {
                 }
                 Action::Save(d) => self.save_interactive(&d),
                 Action::OpenDocument(d) => self.open_document(&d),
+                Action::SyncEntries(doc, symbol) => self.open_entry_sync(Some((doc, symbol))),
                 Action::OpenSheetFile(f) => {
                     match self.project.as_ref().and_then(|p| p.find_by_file_name(&f)) {
                         Some(d) => self.open_document(&d),
@@ -6009,6 +6016,7 @@ impl TracetiumApp {
         self.slice_window(ui);
         self.shape_cutouts_window(ui);
         self.sheet_numbering_window(ui);
+        self.entry_sync_window(ui);
         self.project_options_window(ui);
         self.annotate_eco_window(ui);
         self.back_annotate_window(ui);
@@ -9636,6 +9644,7 @@ impl TracetiumApp {
                 }
             }
             ui.separator();
+            self.entry_sync_menu_item(ui); // Q-399
             let has_project = self.project.is_some();
             ui.menu_button("Netlist For Project", |ui| {
                 if ui
@@ -12629,7 +12638,9 @@ impl Viewer<'_> {
                         ui.close();
                     }
                 }
-                // Q-097: end a masked Find Similar / Filter result
+                self.actions
+                    .extend(entrysync::symbol_menu_item(ui, doc, &ed.sheet, sel)); // Q-399
+                                                                                   // Q-097: end a masked Find Similar / Filter result
                 if rf.is_some() && ui.button("Clear Filter  Shift+C").clicked() {
                     chosen = Some("Clear Filter  Shift+C");
                     ui.close();

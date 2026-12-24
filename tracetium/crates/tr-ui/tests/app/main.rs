@@ -50,6 +50,7 @@ mod drc_options;
 mod eco;
 mod eco_kicad;
 mod editor_beta;
+mod entry_sync;
 mod filter_query_q124;
 mod find_similar;
 mod find_text;

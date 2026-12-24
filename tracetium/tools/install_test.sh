@@ -1098,6 +1098,17 @@ sheetnum_ok = sheetnum_saved == [True] * 6 and usn73.get("ok") is True and usn73
 sheets_ok = sheets_ok and sheetnum_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and sheetnum_ok")
 print("Q-073 sheetnum", sheetnum_saved, file=sys.stderr)
+# QUEUE Q-399: entrysync – Synchronize Sheet Entries and Ports: the ports of the child sheet and the entry of the symbol
+ues399 = json.load(open(os.path.join(sys.argv[6], "ui_script_entrysync.json")))
+def _es399(doc, rec):
+    d = open(os.path.join(sys.argv[6], "sample_entrysync", doc), "rb").read()
+    recs = [r.split(b"\x00")[0] + b"|" for r in d.split(b"|RECORD=")[1:]]
+    return sorted((_pm15_get(r, b"Name"), _pm15_get(r, b"IOType")) for r in recs if r.startswith(rec))
+entrysync_saved = [_es399("Child.SchDoc", b"18|") == [(b"IN_POS", b"1"), (b"LIN_TX", b"2"), (b"SIG", b"3")], _es399("Top.SchDoc", b"16|") == [(b"IN_POS", b"1"), (b"LIN_TX", b"2"), (b"SIG", b"3")]]
+entrysync_ok = entrysync_saved == [True] * 2 and ues399.get("ok") is True and ues399.get("steps_done") == ues399.get("steps_total")
+sheets_ok = sheets_ok and entrysync_ok
+note_sheets("install_test.sh Q-399 entrysync_ok")
+print("Q-399 entrysync", entrysync_saved, ues399.get("steps_done"), "/", ues399.get("steps_total"), file=sys.stderr)
 # QUEUE Q-017: wire modes on Top.SchDoc (file units of 10 mil) – 45 Degree End wire with the last segment undone, an
 # Any Angle wire and an Auto Wire routed orthogonally round the sheet symbol (100..300 x 400..500)
 uwm17 = json.load(open(os.path.join(sys.argv[6], "ui_script_wiremode.json")))
