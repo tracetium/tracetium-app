@@ -262,7 +262,7 @@ fn encloses(c: &Contour) -> bool {
 /// overlay it is summed from the corners: the same for an outline that does not cross itself.
 pub fn area(c: &Contour, tol: Coord) -> f64 {
     let ring = c.flatten(tol.clamp(1, ARC_FLAT));
-    if ring.len() > 2 && boolean::shift_into_range([BBox::of_points(&ring)]).is_some() {
+    if ring.len() > 2 && boolean::place_of([BBox::of_points(&ring)]) != boolean::Place::InRange {
         let from = ring[0];
         let next = ring.iter().cycle().skip(1);
         let twice: i128 = ring

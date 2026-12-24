@@ -23,7 +23,7 @@
 //! width at the constriction (`w` for a bridge or spur of width `w`, ~0 for an
 //! acute corner). Deterministic (integer booleans, fixed iteration count).
 
-use crate::boolean::{self, Join, Shapes, GRID, OFFSET_REL};
+use crate::boolean::{self, Join, Place, Shapes, GRID, OFFSET_REL};
 use crate::shape::{BBox, Coord, Pt, NM};
 use rstar::primitives::{GeomWithData, Line, Rectangle};
 use rstar::{PointDistance, RTree, AABB};
@@ -1016,13 +1016,14 @@ pub fn sites_of_model_fill(
     width: Coord,
     tol: Coord,
 ) -> Option<(BlockSites, FillCells)> {
-    let Some(d) = far(fill) else {
-        let cells = FillCells::of_model_fill(fill, tol);
-        return Some((BlockSites::new(&cells, width, tol, BLOCK_PITCH), cells));
+    let d = match place(fill) {
+        Place::InRange => {
+            let cells = FillCells::of_model_fill(fill, tol);
+            return Some((BlockSites::new(&cells, width, tol, BLOCK_PITCH), cells));
+        }
+        Place::Move(d) => d,
+        Place::TooLarge => return None,
     };
-    if too_large(fill) {
-        return None;
-    }
     let moved: Vec<_> = fill.iter().map(|s| s.translated(d)).collect();
     let cells = FillCells::of_model_fill(&moved, tol);
     let mut found = BlockSites::new(&cells, width, tol, BLOCK_PITCH);
@@ -1037,15 +1038,13 @@ pub fn sites_of_model_fill(
     Some((found, cells))
 }
 
-/// The move that brings a fill beyond the range of the overlay near the origin.
-pub(crate) fn far(fill: &[tr_model::Shape]) -> Option<Pt> {
-    boolean::shift_into_range(fill.iter().map(|s| BBox::from(s.bbox())))
+pub(crate) fn place(fill: &[tr_model::Shape]) -> Place {
+    boolean::place_of(fill.iter().map(|s| BBox::from(s.bbox())))
 }
 
 /// Is the fill larger than the overlay can hold (over 2 m), so that its narrow places are not looked for?
 pub fn too_large(fill: &[tr_model::Shape]) -> bool {
-    far(fill)
-        .is_some_and(|d| far(&fill.iter().map(|s| s.translated(d)).collect::<Vec<_>>()).is_some())
+    place(fill) == Place::TooLarge
 }
 
 #[cfg(test)]

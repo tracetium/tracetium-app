@@ -1361,15 +1361,19 @@ fn core_bbox(s: &Shape) -> BBox {
 
 /// True if `outer` fully contains `inner`. Exact for area-like outers with r=0
 /// (polygons, sharp/chamfered rects, octagons); for round-cornered outers it
-/// uses a conservative polygonal inner approximation.
+/// uses a conservative polygonal inner approximation. False for shapes over 2 m, which the overlay cannot hold.
 pub fn contains(outer: &Shape, inner: &Shape) -> bool {
+    use crate::boolean::{place_of, Place};
     // Approach: inner ⊆ outer  <=>  inner ∩ complement(outer) = ∅.
     // Use booleans for generality; beyond the engine's range near the origin.
-    let far = crate::boolean::shift_into_range([core_bbox(outer), core_bbox(inner)]);
-    let moved = far.map(|d| [outer, inner].map(|s| crate::board::translate(s, d.x, d.y)));
-    let (outer, inner) = match &moved {
-        Some([o, i]) => (o, i),
-        None => (outer, inner),
+    let moved;
+    let (outer, inner) = match place_of([core_bbox(outer), core_bbox(inner)]) {
+        Place::InRange => (outer, inner),
+        Place::Move(d) => {
+            moved = [outer, inner].map(|s| crate::board::translate(s, d.x, d.y));
+            (&moved[0], &moved[1])
+        }
+        Place::TooLarge => return false,
     };
     let a = crate::boolean::to_polys(outer, DEFAULT_CHORD_TOL, false);
     let b = crate::boolean::to_polys(inner, DEFAULT_CHORD_TOL, true);

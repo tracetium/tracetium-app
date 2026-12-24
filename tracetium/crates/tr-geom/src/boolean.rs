@@ -41,15 +41,43 @@ pub fn in_range(bb: BBox) -> BBox {
     }
 }
 
-/// The move (whole grid steps) that brings copper lying beyond the range to the origin; `None`: it is in the range.
+/// Where copper lies for the overlay ([`place_of`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Place {
+    InRange,
+    /// Beyond the range, but in it once moved by this much (whole grid steps).
+    Move(Pt),
+    /// Larger than the range.
+    TooLarge,
+}
+
+/// Room left at the edge of the range: circumscribed polygons, slack and chord errors lie outside the box of a shape.
+const RANGE_MARGIN: Coord = 100 * crate::shape::UM;
+
 /// For questions whose answer does not depend on the place.
-pub(crate) fn shift_into_range(boxes: impl IntoIterator<Item = BBox>) -> Option<Pt> {
-    let bb = boxes.into_iter().reduce(|a, b| a.union(b))?;
-    if in_range(bb) == bb {
-        return None;
+pub(crate) fn place_of(boxes: impl IntoIterator<Item = BBox>) -> Place {
+    let Some(bb) = boxes.into_iter().reduce(|a, b| a.union(b)) else {
+        return Place::InRange;
+    };
+    let fits = |b: BBox| {
+        let b = b.inflate(RANGE_MARGIN);
+        in_range(b) == b
+    };
+    if fits(bb) {
+        return Place::InRange;
     }
     let mid = |a: Coord, b: Coord| -snap_down(a + (b - a) / 2);
-    Some(Pt::new(mid(bb.min.x, bb.max.x), mid(bb.min.y, bb.max.y)))
+    let d = Pt::new(mid(bb.min.x, bb.max.x), mid(bb.min.y, bb.max.y));
+    let at = |p: Pt| Pt::new(p.x + d.x, p.y + d.y);
+    let moved = BBox {
+        min: at(bb.min),
+        max: at(bb.max),
+    };
+    if fits(moved) {
+        Place::Move(d)
+    } else {
+        Place::TooLarge
+    }
 }
 
 /// Boolean grid size in model units (1 nm).
@@ -493,7 +521,20 @@ pub fn ring_is_flat(ring: &[Pt]) -> bool {
     if acc != 0 {
         return false;
     }
-    let d = shift_into_range([BBox::of_points(&r)]).unwrap_or(Pt::ORIGIN);
+    let d = match place_of([BBox::of_points(&r)]) {
+        Place::InRange => Pt::ORIGIN,
+        Place::Move(d) => d,
+        // too large for the overlay: flat when every point lies on one line
+        Place::TooLarge => {
+            let far = r
+                .iter()
+                .max_by_key(|p| (p.x - r[0].x).abs() + (p.y - r[0].y).abs());
+            let along = far.map_or(Pt::ORIGIN, |p| *p - r[0]);
+            return r
+                .iter()
+                .all(|p| tr_model::units::cross(along, *p - r[0]) == 0);
+        }
+    };
     let near = |p: &Pt| ip(Pt::new(p.x + d.x, p.y + d.y));
     let norm = normalize(vec![vec![r.iter().map(near).collect()]]);
     norm.iter().flatten().all(|c| c.len() < 3) || area(&norm) == 0.0

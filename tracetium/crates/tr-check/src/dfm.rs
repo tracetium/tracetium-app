@@ -1179,7 +1179,7 @@ pub fn run(
     found.extend(aspect_ratio(&ctx, l));
     found.extend(mask_openings(&ctx, l));
     found.extend(silk_sizes(&ctx, l));
-    res.copper = crate::fab::copper_coverage(board);
+    res.copper = crate::fab::copper_coverage(board, &mut res.notes);
 
     found.sort_by(|a, b| key(a).cmp(&key(b)));
     for c in DfmCheck::ALL {

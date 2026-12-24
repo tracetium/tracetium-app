@@ -465,3 +465,75 @@ fn a_flat_arc_of_a_fabrication_file_is_read() {
         f.notes
     );
 }
+
+/// One object too large for the polygon engine wherever it lies, but within the range of a board file.
+#[test]
+fn objects_of_over_two_metres_do_not_stop_a_check() {
+    let types: std::collections::BTreeSet<RuleType> = tr_check::online::online_types().collect();
+    let profile = &tr_check::dfm::bundled_profiles()[0];
+    let big = 2_500 * MM;
+    let ring =
+        |r: [(i64, i64); 4]| Shape::new(Contour::from_points(r.map(|(x, y)| Point::new(x, y))));
+    let flat = ring([(0, 0), (big, 0), (big, MM), (0, MM)]);
+    let crossed = ring([(0, 0), (big, MM), (big, 0), (0, MM)]);
+    let r = 950 * MM;
+    type Case<'a> = (&'a str, Box<dyn Fn(&mut BoardBuilder) + 'a>);
+    let cases: Vec<Case> = vec![
+        ("SMD pad", Box::new(|b| KINDS[0].1(b, Point::ORIGIN, big))),
+        ("pad", Box::new(|b| KINDS[1].1(b, Point::ORIGIN, big))),
+        ("via", Box::new(|b| KINDS[4].1(b, Point::ORIGIN, big))),
+        (
+            "region",
+            Box::new(|b| {
+                b.add_region(TOP, flat.clone(), RegionKind::Copper, None);
+            }),
+        ),
+        (
+            "crossed region",
+            Box::new(|b| {
+                b.add_region(TOP, crossed.clone(), RegionKind::Copper, None);
+            }),
+        ),
+        (
+            "pour",
+            Box::new(|b| {
+                let set = PourSettings {
+                    min_neck: MM / 5,
+                    ..PourSettings::default()
+                };
+                let id = b.add_polygon("P", TOP, flat.outer.clone(), None, set);
+                b.polygon_mut(id).unwrap().fill = Some(vec![flat.clone()]);
+            }),
+        ),
+        // the ends lie near the origin, the arc reaches 1.9 m away
+        (
+            "arc",
+            Box::new(|b| {
+                b.add_arc(TOP, Point::new(-r, 0), r, 1.0, 359.0, 200 * UM, None);
+            }),
+        ),
+    ];
+    for (name, add) in &cases {
+        let mut b = BoardBuilder::from_board(clean_board());
+        add(&mut b);
+        let b = b.build();
+        let said = batch(&b).warnings;
+        assert!(
+            !said.iter().any(|w| w.contains("left out")),
+            "{name}: {said:?}"
+        );
+        assert!(OnlineState::new(&b, &types).left_out().is_empty(), "{name}");
+        let d = tr_check::dfm::run(&b, profile, &AtomicBool::new(false), &mut |_| {});
+        let copper = d
+            .notes
+            .iter()
+            .filter(|n| n.starts_with("Copper share of "))
+            .count();
+        assert!(copper >= 1, "{name}: {:?}", d.notes);
+        if *name == "pour" {
+            assert!(said
+                .iter()
+                .any(|w| w.starts_with("Polygon P: larger than 2 m")));
+        }
+    }
+}

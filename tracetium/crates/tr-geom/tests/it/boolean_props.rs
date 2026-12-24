@@ -972,4 +972,22 @@ fn questions_about_a_shape_far_from_the_origin() {
         let area = outline_ops::area(&tr_model::Contour::from_points(big), 1000);
         assert_eq!(area, (100 * MM * MM) as f64, "{far}");
     }
+    // a circle at the very edge of the range: its circumscribed polygon is larger than its box
+    let edge = ((1i64 << 30) - 1) * boolean::GRID;
+    for d in (-3 * MM..=3 * MM).step_by(20_000) {
+        let circle = |r| Shape::Circle {
+            c: Pt::new(edge + d, 0),
+            r,
+        };
+        assert!(dist::contains(&circle(MM), &circle(MM / 2)), "{d}");
+        assert!(!dist::contains(&circle(MM / 2), &circle(MM)), "{d}");
+    }
+    // larger than the range: no answer from the overlay, and no stop
+    let far = |x: i64, y: i64| Pt::new(x * MM, y * MM);
+    let r = [far(0, 0), far(2_500, 0), far(2_500, 1), far(0, 1)];
+    assert!(!dist::contains(&poly(r), &poly(sq(Pt::ORIGIN, 0, 1))));
+    assert!(!boolean::ring_is_flat(&[r[0], r[2], r[1], r[3]]));
+    assert!(boolean::ring_is_flat(&[r[0], r[1], r[0]]));
+    let c = tr_model::Contour::from_points(r);
+    assert_eq!(outline_ops::area(&c, 1000), 2_500.0 * (MM * MM) as f64);
 }

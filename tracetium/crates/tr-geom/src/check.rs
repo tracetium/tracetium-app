@@ -430,7 +430,10 @@ pub fn neck_state_update(
     {
         return None;
     }
-    if width != old.width || tol != old.tol || crate::neck::far(fill).is_some() {
+    if width != old.width
+        || tol != old.tol
+        || crate::neck::place(fill) != crate::boolean::Place::InRange
+    {
         return neck_state(b, pours, id, override_width);
     }
     let cells = crate::neck::FillCells::of_model_fill_reusing(fill, tol, Some(&old.cells));

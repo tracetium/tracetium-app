@@ -1489,24 +1489,8 @@ pub fn image_area(img: &Image, tol: Coord) -> f64 {
         .sum::<f64>()
 }
 
-/// Move an image that reaches beyond the polygon engine to the origin. What does not fit there either (an image over
-/// 1.9 m) is dropped.
-fn near_origin(img: &mut Image) {
-    let mut r = tr_model::Rect::EMPTY;
-    for o in &img.objects {
-        match &o.shape {
-            GShape::Flash { at, .. } => r.include(*at),
-            GShape::Line { a, b, .. } => [*a, *b].into_iter().for_each(|p| r.include(p)),
-            GShape::Arc { start, end, .. } => [*start, *end].into_iter().for_each(|p| r.include(p)),
-            GShape::Region(c) => c.vertices.iter().for_each(|v| r.include(v.p)),
-        }
-    }
-    if reachable(r) {
-        return;
-    }
-    let mid = r.center();
-    let snap = |v: Coord| -boolean::snap_down(v);
-    let d = Point::new(snap(mid.x), snap(mid.y));
+/// Move an image by `d`.
+fn move_image(img: &mut Image, d: Point) {
     for o in &mut img.objects {
         match &mut o.shape {
             GShape::Flash { at, .. } => *at = *at + d,
@@ -1517,12 +1501,12 @@ fn near_origin(img: &mut Image) {
             GShape::Region(c) => *c = c.translated(d),
         }
     }
-    objects_in_range(img);
 }
 
 /// Copper balance (R5 phase 3): the share of the board area every copper layer covers, in percent, from the layer
-/// as the Gerber writer draws it (pours as stored, plane clearances cut). Empty without a board outline.
-pub fn copper_coverage(board: &Board) -> Vec<(u8, f64)> {
+/// as the Gerber writer draws it (pours as stored, plane clearances cut). Empty without a board outline. An outline far from the origin is computed near it;
+/// what the polygon engine cannot reach then is left out and said in `notes`.
+pub fn copper_coverage(board: &Board, notes: &mut Vec<String>) -> Vec<(u8, f64)> {
     let tol = units::mm(0.01);
     let outline = board.outline();
     if outline.is_empty() {
@@ -1535,6 +1519,14 @@ pub fn copper_coverage(board: &Board) -> Vec<(u8, f64)> {
     if area <= 0.0 {
         return Vec::new();
     }
+    let at = outline.bbox();
+    let mid = at.center();
+    let to_origin = |v: Coord| -boolean::snap_down(v);
+    let d = if reachable(at) {
+        Point::ORIGIN
+    } else {
+        Point::new(to_origin(mid.x), to_origin(mid.y))
+    };
     (0..board.copper_count())
         .map(|i| {
             let mut img = tr_out::image::layer_image(board, tr_out::image::OutLayer::Copper(i));
@@ -1544,7 +1536,14 @@ pub fn copper_coverage(board: &Board) -> Vec<(u8, f64)> {
                 &tr_out::gerber::GerberOptions::default(),
             );
             let mut read = read_gerber(&bytes, tol);
-            near_origin(&mut read);
+            move_image(&mut read, d);
+            let gone = objects_in_range(&mut read);
+            if gone > 0 {
+                notes.push(format!(
+                    "Copper share of {}: {gone} object(s) not counted – too large or too far from the board",
+                    board.stackup().layer_name(Layer::Copper(i))
+                ));
+            }
             (i, (image_area(&read, tol) / area * 100.0).clamp(0.0, 100.0))
         })
         .collect()
