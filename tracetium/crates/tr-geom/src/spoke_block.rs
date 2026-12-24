@@ -228,7 +228,7 @@ impl SpokeBlock<'_> {
                 let cl = kept_clearance(
                     self.rule, obj, part, self.zrep, self.net, self.layer, self.opts,
                 )?;
-                let own = measured_hole(obj, part, cl, self.net, self.opts.tol);
+                let own = measured_hole(obj, part, cl, self.net, self.opts.tol, query);
                 let (core, cl) = match &own {
                     Some(t) => (Cow::Owned(core_of_shapes(t)), 0),
                     None => (Cow::Borrowed(&part.core), cl),
