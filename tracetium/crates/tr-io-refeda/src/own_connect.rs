@@ -5,9 +5,10 @@
 //! A record says how many items it has and how long one is; an item names its layer. Item layer 0 stands for every
 //! layer of a simple pad or a via and for the middle of a Top-Middle-Bottom pad; a Full Stack pad does not use it.
 //!
-//! Conductors moved by hand (Edit Points) are kept in the `CustomReliefs` stream; they are not read, the land gets
-//! the conductors of its other values and that is reported. A copy of such a land has no points of its own, so its
-//! record says that nothing was moved.
+//! Conductors moved by hand (Edit Points) are kept in the `CustomReliefs` stream (`moved_conductors`). They are read
+//! for simple pads and vias; the item of a single layer keeps the conductors of its other values and that is reported.
+//! A copy and a flipped land have no points of their own, so their records say that nothing was moved.
+use crate::moved_conductors::Points;
 use std::collections::HashMap;
 use tr_model::units::from_refeda;
 use tr_model::{ConnectDetail, ConnectStyle, LayerConnect, LayerConnects};
@@ -115,14 +116,16 @@ fn item(b: &[u8]) -> Option<Item> {
     Some((layer, LayerConnect { style, detail }, moved))
 }
 
+pub(crate) fn not_moved(what: &str) -> String {
+    format!("{what} with moved thermal relief conductors (drawn at their places before the move)")
+}
+
 fn report(what: &str, items: Option<&[Item]>, skipped: &mut Vec<String>) {
     match items {
         None => skipped.push(format!(
             "polygon connection set on a {what}: its values cannot be read (the rule is used)"
         )),
-        Some(items) if items.iter().any(|i| i.2) => skipped.push(format!(
-            "{what} with moved thermal relief conductors (drawn at their places before the move)"
-        )),
+        Some(items) if items.iter().any(|i| i.2) => skipped.push(not_moved(what)),
         Some(_) => {}
     }
 }
@@ -131,9 +134,10 @@ pub(crate) fn read_pad(
     p: &mut tr_model::Pad,
     geometry: &[u8],
     copper: &HashMap<u8, u8>,
+    points: Option<Points>,
     skipped: &mut Vec<String>,
 ) {
-    let found = items(geometry, &PAD, PAD_PLAIN);
+    let mut found = items(geometry, &PAD, PAD_PLAIN);
     let mode = geometry.get(PAD_MODE).copied().unwrap_or(0);
     // what the pad's stack mode does not use stays out
     let used = |layer: u32| match mode {
@@ -141,7 +145,12 @@ pub(crate) fn read_pad(
         1 => matches!(layer, 0 | TOP | BOTTOM),
         _ => (TOP..=BOTTOM).contains(&layer),
     };
-    let found = found.map(|v| v.into_iter().filter(|i| used(i.0)).collect::<Vec<_>>());
+    if let Some(v) = &mut found {
+        v.retain(|i| used(i.0));
+        if let ([item], 0) = (&mut v[..], mode) {
+            p.conductor_points = take_points(item, points, crate::moved_conductors::sides(p));
+        }
+    }
     report("pad", found.as_deref(), skipped);
     let mut on = LayerConnects::default();
     for (layer, connect, _) in found.unwrap_or_default() {
@@ -161,6 +170,20 @@ pub(crate) fn read_pad(
     p.layer_connects = on;
 }
 
+/// The points of an item with moved conductors that can be drawn; the item then has nothing left to report.
+fn take_points(item: &mut Item, points: Option<Points>, sides: Option<u8>) -> Points {
+    let sides = sides.unwrap_or(0);
+    match points {
+        // the reference tool skips a point on a side the land does not have
+        Some(mut p) if item.2 && p.iter().any(|p| p.edge < sides) => {
+            p.retain(|p| p.edge < sides);
+            item.2 = false;
+            p
+        }
+        _ => Points::new(),
+    }
+}
+
 /// The connection of a via record; `Err` = it cannot be read.
 fn via_connect(record: &[u8]) -> Result<Option<Item>, ()> {
     let items = items(record, &VIA, VIA_PLAIN).ok_or(())?;
@@ -172,8 +195,16 @@ fn via_connect(record: &[u8]) -> Result<Option<Item>, ()> {
     Ok(every_layer)
 }
 
-pub(crate) fn read_via(v: &mut tr_model::Via, record: &[u8], skipped: &mut Vec<String>) {
-    let found = via_connect(record);
+pub(crate) fn read_via(
+    v: &mut tr_model::Via,
+    record: &[u8],
+    points: Option<Points>,
+    skipped: &mut Vec<String>,
+) {
+    let mut found = via_connect(record);
+    if let Ok(Some(item)) = &mut found {
+        v.conductor_points = take_points(item, points, Some(crate::moved_conductors::ROUND_SIDES));
+    }
     let list = found.map(|i| i.into_iter().collect::<Vec<_>>());
     report("via", list.as_deref().ok(), skipped);
     if let Ok(Some((_, connect, _))) = found {
@@ -216,6 +247,25 @@ pub(crate) fn forget_moved_on_via(record: &mut [u8]) {
     forget_moved(record, &VIA, VIA_PLAIN);
 }
 
+/// In a copied record of any kind; `head` = where its head (a pad's geometry block) starts.
+pub(crate) fn forget_moved_in(rec: crate::pcbdoc::Rec, record: &mut [u8], head: usize) {
+    let end = match rec {
+        crate::pcbdoc::Rec::Pads => {
+            i32_at(record, head - 4).and_then(|n| head.checked_add(usize::try_from(n).ok()?))
+        }
+        crate::pcbdoc::Rec::Vias => Some(record.len()),
+        _ => None,
+    };
+    let Some(block) = end.and_then(|end| record.get_mut(head..end)) else {
+        return;
+    };
+    if rec == crate::pcbdoc::Rec::Pads {
+        forget_moved_on_pad(block);
+    } else {
+        forget_moved_on_via(block);
+    }
+}
+
 fn forget_moved(r: &mut [u8], place: &Place, plain: usize) {
     let range = item_range(r, place, plain).unwrap_or(0..0);
     for b in r[range].chunks_exact_mut(ITEM) {
@@ -226,18 +276,25 @@ fn forget_moved(r: &mut [u8], place: &Place, plain: usize) {
     }
 }
 
-/// The items of a pad of a flipped component change their layers.
+/// The items of a pad of a flipped component change their layers. One that would come to a plane layer cannot be
+/// kept: planes have no such setting in the model.
 pub(crate) fn flip_pad(
     geometry: &mut [u8],
     flipped: &dyn Fn(u8) -> crate::Result<u8>,
 ) -> crate::Result<()> {
+    forget_moved_on_pad(geometry);
     let range = item_range(geometry, &PAD, PAD_PLAIN).unwrap_or(0..0);
     for b in geometry[range].chunks_exact_mut(ITEM) {
         let layer = u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
         let new = match layer {
             TOP => BOTTOM,
             BOTTOM => TOP,
-            2..BOTTOM => u32::from(flipped(layer as u8)?),
+            2..BOTTOM => match u32::from(flipped(layer as u8)?) {
+                new @ 2..BOTTOM => new,
+                _ => return Err(crate::Error::Format(
+                    "a pad of a flipped component has its own polygon connection on an inner layer that has a plane on the other side – remove that connection or keep the component on its side".into(),
+                )),
+            },
             other => other,
         };
         b[..4].copy_from_slice(&new.to_le_bytes());

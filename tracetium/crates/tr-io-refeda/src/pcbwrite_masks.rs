@@ -413,6 +413,7 @@ pub(super) fn pad_source(
         a.position = p.position;
         a.name = p.name.clone();
         a.read_sides = p.read_sides; // compared below
+        a.conductor_points.clone_from(&p.conductor_points); // a copy has none
         &a == p
     };
     let similar = |q: &tr_model::Pad| {

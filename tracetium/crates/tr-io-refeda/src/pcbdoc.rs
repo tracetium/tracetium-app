@@ -105,7 +105,7 @@ fn pour_settings(p: &Props) -> PourSettings {
     }
 }
 
-fn text_records(data: &[u8]) -> Vec<Props> {
+pub(crate) fn text_records(data: &[u8]) -> Vec<Props> {
     let mut out = Vec::new();
     let mut i = 0;
     while i + 4 <= data.len() {
@@ -1201,6 +1201,9 @@ pub fn read_pcbdoc_mapped(
         map.put(id, Rec::Arcs, rec_ix);
         st.arcs += 1;
     }
+    let mut moved = crate::moved_conductors::Moved::read(
+        &stream(&mut comp, "/CustomReliefs/Data").unwrap_or_default(),
+    );
     // vias: from / to copper layer ids at 29 / 30
     let mut via_ids = Vec::new();
     for (rec_ix, (_, r)) in bin_records(&stream(&mut comp, "/Vias6/Data").unwrap_or_default())
@@ -1243,7 +1246,7 @@ pub fn read_pcbdoc_mapped(
                 x.tented_top = h.flags & VIA_TENTED_TOP != 0;
                 x.tented_bottom = h.flags & VIA_TENTED_BOTTOM != 0;
             }
-            crate::own_connect::read_via(x, r, &mut st.skipped);
+            crate::own_connect::read_via(x, r, moved.via(rec_ix), &mut st.skipped);
         }
         if !manual {
             via_ids.push(id);
@@ -1381,7 +1384,7 @@ pub fn read_pcbdoc_mapped(
         if let Some(p) = b.pad_mut(id) {
             p.rotation = rot;
             p.flags = flags(&h);
-            crate::own_connect::read_pad(p, g, &copper, &mut st.skipped);
+            crate::own_connect::read_pad(p, g, &copper, moved.pad(this_ix), &mut st.skipped);
             // paste / solder-mask "no opening" (census R20261104T1108 on the RefEDA ODB++ oracle board, 553 pads):
             // geometry i32 @86 = paste-mask expansion, @90 = solder-mask expansion (internal units); a value
             // <= PAD_NO_OPENING means RefEDA writes no paste (41 pads) / no mask opening (18 pads) for that pad,
@@ -1660,6 +1663,7 @@ pub fn read_pcbdoc_mapped(
         map.put(id, Rec::Regions, rec_ix);
         st.regions += 1;
     }
+    crate::moved_conductors::leave_custom_shapes(&mut b, &mut st.skipped);
     // component 3D bodies: binary head (layer, flags, …, component index at 7) + u32 length + |K=V| props +
     // u32 vertex count + (f64 x, f64 y) vertices in RefEDA units (observed on the corpus)
     for (rec_ix, (_, r)) in
