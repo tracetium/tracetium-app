@@ -18,6 +18,7 @@ pub mod assembly_doc;
 pub mod assembly_props;
 pub mod autosave;
 pub mod backannot;
+mod board_clip;
 pub mod board_gpu;
 mod board_inplace;
 pub mod board_origin;
@@ -5647,6 +5648,9 @@ impl TracetiumApp {
                     if let Some(said) = cross_probe::status(&ctx, self.tool.as_ref()) {
                         hint = said;
                     }
+                    if let Some(t) = self.active_doc.as_ref().filter(|_| board) {
+                        hint = board_clip::status(&ctx, t).unwrap_or(hint);
+                    }
                     if matches!(self.tool, Some(Tool::Wire(_)) | Some(Tool::Bus(_))) {
                         // the wire placement mode (Q-017: Shift+Space cycles, Space Start / End)
                         let d = &self.sheet_defaults;
@@ -8381,6 +8385,7 @@ impl TracetiumApp {
                         dims: bdims.clone(),
                         referencing: referencing.clone(),
                         cut,
+                        anchor: None,
                     };
                     // Q-136: with only snap guides selected Cut / Copy / Duplicate take the guides
                     let n_guides = {
@@ -8425,7 +8430,10 @@ impl TracetiumApp {
                         ui.memory_mut(|m| {
                             m.data.insert_temp(
                                 egui::Id::new(("bref_pick", d.as_str())),
-                                BoardRefPick { cut: true },
+                                BoardRefPick {
+                                    cut: true,
+                                    with_ref: false,
+                                },
                             )
                         });
                         self.messages
@@ -8451,12 +8459,24 @@ impl TracetiumApp {
                             ui.memory_mut(|m| {
                                 m.data.insert_temp(
                                     egui::Id::new(("bref_pick", d.as_str())),
-                                    BoardRefPick { cut: false },
+                                    BoardRefPick {
+                                        cut: false,
+                                        with_ref: false,
+                                    },
                                 )
                             });
                             self.messages
                                 .push("Copy: click the reference point – Esc cancels".into());
                         }
+                        ui.close();
+                    }
+                    // Q-479: Cut / Copy With Reference
+                    let ok = board_clip::Can {
+                        copy: n_copy + n_dim_copy + n_comp > 0,
+                        cut: n_copy + n_dim_copy > 0,
+                    };
+                    if let Some(cut) = board_clip::menu_items(ui, ok) {
+                        self.messages.push(board_clip::start(ui.ctx(), &d, cut));
                         ui.close();
                     }
                     // Q-144 (P-pcb-0512): Edit › Copy As Text – one plain-text line per selected object (type,
@@ -8492,13 +8512,17 @@ impl TracetiumApp {
                         )
                         .clicked()
                     {
-                        if let Some(pk) = ref_pick_take(ui.ctx(), &d) {
+                        let pk = ref_pick_take(ui.ctx(), &d);
+                        let asks = pk.is_some_and(|pk| pk.cut) && !referencing.is_empty();
+                        if asks {
+                            self.dim_delete_ask = Some(ask(true));
+                        } else if let Some(pk) = pk {
                             let mut s2 = bsel.clone();
                             if board_copy_cut(
                                 ed,
                                 &mut s2,
                                 &bdims,
-                                pk.cut,
+                                pk,
                                 None,
                                 &mut self.board_clipboard,
                                 &mut self.guide_clipboard,
@@ -8511,7 +8535,9 @@ impl TracetiumApp {
                         // QUEUE Q-022: the copy floats on the cursor (from the menu it starts 1 mm right / 1 mm down
                         // of the copied objects) until a click places it – the board canvas takes the request
                         let id = egui::Id::new(("bpaste_req", d.as_str()));
-                        ui.memory_mut(|m| m.data.insert_temp(id, BoardPasteReq::default()));
+                        if !asks {
+                            ui.memory_mut(|m| m.data.insert_temp(id, BoardPasteReq::default()));
+                        }
                         ui.close();
                     }
                     if ui
@@ -8521,13 +8547,17 @@ impl TracetiumApp {
                         )
                         .clicked()
                     {
-                        if let Some(pk) = ref_pick_take(ui.ctx(), &d) {
+                        let pk = ref_pick_take(ui.ctx(), &d);
+                        let asks = pk.is_some_and(|pk| pk.cut) && !referencing.is_empty();
+                        if asks {
+                            self.dim_delete_ask = Some(ask(true));
+                        } else if let Some(pk) = pk {
                             let mut s2 = bsel.clone();
                             if board_copy_cut(
                                 ed,
                                 &mut s2,
                                 &bdims,
-                                pk.cut,
+                                pk,
                                 None,
                                 &mut self.board_clipboard,
                                 &mut self.guide_clipboard,
@@ -8537,7 +8567,7 @@ impl TracetiumApp {
                                 new_sel = Some(s2);
                             }
                         }
-                        self.paste_special = Some(d.to_string());
+                        self.paste_special = (!asks).then(|| d.to_string());
                         ui.close();
                     }
                     // gap 15: Edit › Duplicate (RefEDA rubber stamp) – the board canvas takes the request
@@ -14402,6 +14432,8 @@ impl Default for BoardPasteReq {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct BoardRefPick {
     pub cut: bool,
+    /// Asked for by name (Copy / Cut With Reference, Q-479): the paste puts the point exactly on the cursor.
+    pub with_ref: bool,
 }
 
 /// The board Cut / Copy itself (gap 7 / 8e / Q-144): the selection `sel` with the free dimensions `csel` into the
@@ -14413,13 +14445,14 @@ fn board_copy_cut(
     ed: &mut tr_edit::BoardEditor,
     sel: &mut Vec<tr_model::ObjectId>,
     csel: &[usize],
-    cut: bool,
+    pk: BoardRefPick,
     anchor: Option<tr_model::Point>,
     board_clipboard: &mut tr_edit::BoardClip,
     guide_clipboard: &mut Vec<tr_model::SnapGuide>,
     msgs: &mut Vec<String>,
 ) -> bool {
     let (mut clip, dims_left) = ed.copy_with_dimensions(sel, csel);
+    let cut = pk.cut;
     let what = if cut { "Cut" } else { "Copy" };
     if clip.is_empty() {
         msgs.push(format!(
@@ -14429,6 +14462,7 @@ fn board_copy_cut(
     }
     if anchor.is_some() {
         clip.anchor = anchor;
+        clip.picked = pk.with_ref;
     }
     let kept = sel.len().saturating_sub(clip.len());
     let n_comps = clip.components.len();
@@ -16781,6 +16815,9 @@ impl Viewer<'_> {
             let power_menu = self.power.in_menus && pdn::app::copper_selected(lb.board(), &sel_ids);
             let selection_menu =
                 pours_selected || !sel_nets.is_empty() || comps_selected || power_menu;
+            // Q-479: anything the board clipboard takes has a menu with Cut / Copy With Reference
+            let sel_dims = project::dims_valid(dims_map, doc, lb.ed.board.dimensions().len());
+            let selection_menu = selection_menu || !sel_ids.is_empty() || !sel_dims.is_empty();
             if rf.is_some()
                 && !selection_menu
                 && !board_tool
@@ -16794,7 +16831,7 @@ impl Viewer<'_> {
                     }
                 });
             }
-            if (pours_selected || !sel_nets.is_empty() || comps_selected || power_menu)
+            if selection_menu
                 && !board_tool
                 && !stamp_on
                 && !handle_held
@@ -16820,6 +16857,12 @@ impl Viewer<'_> {
                 resp.context_menu(|ui| {
                     if filtered && ui.button("Clear Filter  Shift+C").clicked() {
                         self.actions.push(Action::ClearFilter(doc.to_string()));
+                        ui.close();
+                    }
+                    let ok = board_clip::Can::of(&lb.ed, &sel_ids, &sel_dims);
+                    if let Some(cut) = board_clip::menu_items(ui, ok) {
+                        let said = board_clip::start(ui.ctx(), doc, cut);
+                        self.actions.push(Action::Message(said));
                         ui.close();
                     }
                     if cross_probe::menu_entry(ui, probe_refused, sel_ids.len()) {
@@ -18084,10 +18127,14 @@ impl Viewer<'_> {
             // QUEUE Q-144 (P-pcb-0512): a board Cut / Copy waiting for its reference point – a click on the board copies
             // with the snapped point as the paste reference (the release does not select); Esc / right-click cancels;
             // a paste while waiting copies with the default reference first, so the paste below takes the selection
+            let mut cut_asks = false; // Q-479: the Cut waits for the dimension question, so does the paste
             {
                 let pick_id = egui::Id::new(("bref_pick", doc));
                 if let Some(pk) = ui.memory(|m| m.data.get_temp::<BoardRefPick>(pick_id)) {
-                    let what = if pk.cut { "Cut" } else { "Copy" };
+                    let what = pk.name();
+                    if pk.with_ref && resp.hovered() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+                    }
                     let (esc, press, paste_key) = ui.input(|i| {
                         let c = i.modifiers.ctrl || i.modifiers.command;
                         (
@@ -18133,19 +18180,24 @@ impl Viewer<'_> {
                         let csel =
                             project::dims_valid(dims_map, doc, lb.ed.board.dimensions().len());
                         let mut msgs = Vec::new();
-                        let cleared = board_copy_cut(
-                            &mut lb.ed,
-                            sel,
-                            &csel,
-                            pk.cut,
-                            anchor,
-                            &mut *self.board_clipboard,
-                            &mut *self.guide_clipboard,
-                            &mut msgs,
-                        );
+                        let ask =
+                            board_clip::cut_question(&lb.ed.board, doc, pk, sel, &csel, anchor);
+                        cut_asks = ask.is_some();
+                        let cleared = ask.is_none()
+                            && board_copy_cut(
+                                &mut lb.ed,
+                                sel,
+                                &csel,
+                                pk,
+                                anchor,
+                                &mut *self.board_clipboard,
+                                &mut *self.guide_clipboard,
+                                &mut msgs,
+                            );
                         if cleared {
                             dims_map.remove(doc);
                         }
+                        self.actions.extend(ask.map(Action::DimDeleteAsk));
                         self.actions.extend(msgs.into_iter().map(Action::Message));
                     }
                 }
@@ -18192,7 +18244,8 @@ impl Viewer<'_> {
                         })
                     } else {
                         None
-                    });
+                    })
+                    .filter(|_| !cut_asks);
                 let cur_layer = st.current;
                 let to_opts = |r: BoardPasteReq| tr_edit::PasteOptions {
                     current_layer: if r.on_layer { cur_layer } else { None },
@@ -18210,7 +18263,8 @@ impl Viewer<'_> {
                              label: &str|
                  -> (usize, tr_model::Point, Vec<tr_model::ObjectId>, Vec<usize>) {
                     let a = clip.anchor.unwrap_or(at);
-                    let off = snap_d(at, tr_model::Point::new(at.x - a.x, at.y - a.y));
+                    let off = tr_model::Point::new(at.x - a.x, at.y - a.y);
+                    let off = if clip.picked { off } else { snap_d(at, off) };
                     let depth0 = ed.undo_depth();
                     let (new, dims) = ed.paste_special(
                         clip,
@@ -18233,6 +18287,25 @@ impl Viewer<'_> {
                         m.data.insert_temp(egui::Id::new(("bfollow", doc)), true);
                     });
                 };
+                // Q-479: Space / Shift+Space / L turn the floating copy about its reference point; the clipboard copy
+                // that the click places (and a rubber stamp repeats) is the turned one
+                if let Some(st) = stamp.as_mut().filter(|st| !st.next && lb.ed.dragging()) {
+                    let t = board_clip::turn_key(ui, resp.hovered());
+                    match t.map(|t| board_clip::turned(&st.clip, lb.board(), t)) {
+                        Some(Ok(clip)) => {
+                            lb.ed.rollback_to(st.depth0);
+                            let label = if st.once { "Paste" } else { "Duplicate" };
+                            let (depth0, off0, new, _) =
+                                float(&mut lb.ed, &clip, st.at, st.opts, label);
+                            *sel = new;
+                            follow(ui, st.at, depth0);
+                            (st.depth0, st.off0) = (depth0, off0);
+                            st.clip = std::sync::Arc::new(clip);
+                        }
+                        Some(Err(why)) => self.actions.push(Action::Message(why)),
+                        None => {}
+                    }
+                }
                 let idle = stamp.is_none() && self.tool.is_none() && !lb.ed.dragging();
                 // Q-136: snap guides – Duplicate with only guides selected puts copies 1 mm right / 1 mm down (OUR
                 // offset, the one a menu Paste starts with); Paste of copied guides puts them at the pointer (the
@@ -18311,7 +18384,7 @@ impl Viewer<'_> {
                             at,
                         });
                         self.actions.push(Action::Message(
-                            "Duplicate: click to place a copy, Esc or right-click ends".into(),
+                            "Duplicate: click to place a copy, Space turns it, L flips it to the other side, Esc or right-click ends".into(),
                         ));
                     }
                 } else if let (Some(r), true) = (preq, idle) {
@@ -18373,7 +18446,7 @@ impl Viewer<'_> {
                             at,
                         });
                         self.actions.push(Action::Message(
-                            "Paste: click to place, Esc or right-click cancels".into(),
+                            "Paste: click to place, Space turns, L flips to the other side, Esc or right-click cancels".into(),
                         ));
                     }
                 } else if let Some(st) = stamp.as_mut() {
@@ -18398,7 +18471,9 @@ impl Viewer<'_> {
                                 let w = view.to_world(p);
                                 let d = tr_model::Point::new(w.x - st.at.x, w.y - st.at.y);
                                 let from = lb.ed.drag_state().map(|x| x.1);
-                                pin_place::drag_axis(ui, doc, from, snap_d(w, d))
+                                let d = board_clip::exact_move(st, snap_pt(w))
+                                    .unwrap_or_else(|| snap_d(w, d));
+                                pin_place::drag_axis(ui, doc, from, d)
                             }
                             None => lb.ed.drag_state().map_or(tr_model::Point::ORIGIN, |x| x.1),
                         };
@@ -18587,6 +18662,7 @@ impl Viewer<'_> {
                         tr_model::Point::new(w.x - start.x, w.y - start.y),
                         comp,
                     );
+                    let d = board_clip::floating_move(ui.ctx(), doc, snap_pt(w)).unwrap_or(d);
                     let from = lb.ed.drag_state().map(|x| x.1);
                     lb.ed.drag_to(pin_place::drag_axis(ui, doc, from, d));
                 }
@@ -18886,6 +18962,7 @@ impl Viewer<'_> {
                         dims: csel.clone(),
                         referencing: cut_refs,
                         cut: true,
+                        anchor: None,
                     }));
                 } else if (copy || cut)
                     && sel.is_empty()
@@ -18936,7 +19013,10 @@ impl Viewer<'_> {
                         ui.memory_mut(|m| {
                             m.data.insert_temp(
                                 egui::Id::new(("bref_pick", doc)),
-                                BoardRefPick { cut },
+                                BoardRefPick {
+                                    cut,
+                                    with_ref: false,
+                                },
                             )
                         });
                         self.actions.push(Action::Message(format!(
@@ -18981,6 +19061,7 @@ impl Viewer<'_> {
                         dims: dsel.clone(),
                         referencing,
                         cut: false,
+                        anchor: None,
                     }));
                 } else if ui.input(|i| i.key_pressed(egui::Key::Delete))
                     && !(sel.is_empty() && dsel.is_empty())

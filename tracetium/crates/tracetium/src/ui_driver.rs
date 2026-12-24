@@ -4653,6 +4653,7 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
         // QUEUE Q-325 (Q-308 step 4): ui_driver/draft_scripts.rs (G23)
         "refusedvalue" => draft_scripts::refused_value(arg),
         "schclip" => clip_scripts::sch_clip(arg),
+        "copyref" => clip_scripts::board_reference(arg), // Q-479 (G23)
         "pinplace" => lib_scripts::pin_place(arg), // Q-342 step 2 (G23)
         "noercval" => erc_scripts::noerc_validate(arg), // Q-402 step 2 (G23)
         "offsheet" => erc_scripts::off_sheet_connector(arg), // Q-400 step 1 (G23)

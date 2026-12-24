@@ -162,3 +162,125 @@ pub(super) fn sch_clip(arg: &str) -> Option<Vec<(String, Step)>> {
     v.push(k("settle", Step::Frames(5)));
     Some(v)
 }
+
+/// QUEUE Q-479: Copy / Cut With Reference on the sample board. The free track (630, 600) – (1000, 600) mil is clicked,
+/// Edit › Copy With Reference waits (Messages, status bar), Esc cancels; right-click › Copy With Reference and a click at
+/// (18, 18) mm = the reference point; Ctrl+V at (25, 28) mm, Space turns the floating copy about the point, a click
+/// places it. Edit › Cut With Reference of that copy with the point (27.8, 30) mm, Ctrl+V at (35, 20) mm, L flips it to
+/// the bottom side, a click places it; File › Save. The install tests read the saved track records: the original, one
+/// bottom track at exactly (13795276, 6300000) – (…, 10000000) in 1e-4 mil, nothing left at the first place.
+pub(super) fn board_reference(arg: &str) -> Option<Vec<(String, Step)>> {
+    let k = |path: &str, s: Step| (c(path), s);
+    let pcb = c("Demo.PcbDoc");
+    let key = |name: &str, kk: egui::Key| k(name, Step::Key(kk, egui::Modifiers::NONE));
+    let click =
+        |what: &str, x: f64, y: f64| k(what, Step::ClickWorld(pcb.clone(), x / 0.0254, y / 0.0254));
+    let track = |what: &str| k(what, Step::ClickWorld(pcb.clone(), 815.0, 600.0));
+    let paste_at = |x: f64, y: f64| {
+        [
+            k(
+                &format!("pointer to ({x}, {y}) mm"),
+                Step::HoverWorld(pcb.clone(), x / 0.0254, y / 0.0254),
+            ),
+            k("Ctrl+V: the copy floats", Step::PasteKey),
+            k(
+                "status bar: Paste, the keys that turn the copy",
+                Step::WaitPrefix(c("Paste · click places the copy")),
+            ),
+        ]
+    };
+    let mut v = vec![
+        k("File", Step::Click(c("File"))),
+        k(
+            "File › Open Project by Path…",
+            Step::Click(c("Open Project by Path…")),
+        ),
+        k("Open Project › path field", Step::ClickTextInput),
+        k("Open Project › type the path", Step::Type(arg.to_string())),
+        k("Open Project › Open", Step::Click(c("Open"))),
+        k(
+            "Projects panel shows Demo.PrjPcb",
+            Step::WaitLabel(c("Demo.PrjPcb"), 1),
+        ),
+        k(
+            "Projects › double-click Demo.PcbDoc",
+            Step::DoubleClick(pcb.clone(), false),
+        ),
+        k("Demo.PcbDoc tab open", Step::WaitTab(pcb.clone())),
+        k("settle (view fitted)", Step::Frames(10)),
+        track("board: click the free track"),
+        k("Properties shows Track", Step::WaitLabel(c("Track"), 1)),
+        k("Edit", Step::Click(c("Edit"))),
+        k(
+            "Edit › Copy With Reference",
+            Step::Click(c("Copy With Reference")),
+        ),
+        k(
+            "status bar: click the reference point",
+            Step::WaitPrefix(c("Copy With Reference · click the reference point")),
+        ),
+        k(
+            "pointer over the board",
+            Step::HoverWorld(pcb.clone(), 700.0, 700.0),
+        ),
+        key("Esc cancels", egui::Key::Escape),
+        k(
+            "Messages: cancelled, nothing copied",
+            Step::WaitPrefix(c("Copy With Reference cancelled – nothing copied")),
+        ),
+        k("settle", Step::Frames(3)),
+        track("board: click the free track again"),
+        k("Properties shows Track", Step::WaitLabel(c("Track"), 1)),
+        k(
+            "right-click on the track",
+            Step::RightClickWorld(pcb.clone(), 815.0, 600.0),
+        ),
+        k(
+            "menu › Copy With Reference",
+            Step::Click(c("Copy With Reference")),
+        ),
+        k("settle", Step::Frames(3)),
+        click("click the reference point (18, 18) mm", 18.0, 18.0),
+        k(
+            "Messages: the reference point",
+            Step::WaitPrefix(c("Copy: reference point (")),
+        ),
+    ];
+    v.extend(paste_at(25.0, 28.0));
+    v.extend([
+        key(
+            "Space turns the copy about the reference point",
+            egui::Key::Space,
+        ),
+        k("settle", Step::Frames(3)),
+        click("click places it", 25.0, 28.0),
+        k("the copy is selected", Step::WaitLabel(c("Track"), 1)),
+        k("Edit", Step::Click(c("Edit"))),
+        k(
+            "Edit shows Undo Paste",
+            Step::WaitLabel(c("Undo Paste  Ctrl+Z"), 1),
+        ),
+        k(
+            "Edit › Cut With Reference",
+            Step::Click(c("Cut With Reference")),
+        ),
+        k("settle", Step::Frames(3)),
+        click("click the reference point (27.8, 30) mm", 27.8, 30.0),
+        k(
+            "Messages: Cut with the reference point",
+            Step::WaitPrefix(c("Cut: reference point (")),
+        ),
+    ]);
+    v.extend(paste_at(35.0, 20.0));
+    v.extend([
+        key("L flips the copy to the bottom side", egui::Key::L),
+        k("settle", Step::Frames(3)),
+        click("click places it", 35.0, 20.0),
+        k("the copy is selected", Step::WaitLabel(c("Track"), 1)),
+        k("File", Step::Click(c("File"))),
+        k("File › Save", Step::Click(c("Save  Ctrl+S"))),
+        k("Messages: saved", Step::WaitContains(c("Saved "))),
+        k("settle", Step::Frames(5)),
+    ]);
+    Some(v)
+}

@@ -139,6 +139,9 @@ pub struct BoardClip {
     pub polygons: Vec<(tr_model::Polygon, Option<String>)>,
     /// Paste reference point (first copied object's reference point).
     pub anchor: Option<Point>,
+    /// The anchor was picked with Copy / Cut With Reference (Q-479): a paste puts it exactly on the snapped cursor
+    /// instead of moving the copy by whole grid steps.
+    pub picked: bool,
 }
 
 impl BoardClip {
