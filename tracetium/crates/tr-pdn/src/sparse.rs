@@ -293,6 +293,7 @@ impl OrderedSystem {
         scale: f64,
         tol: f64,
         max_iter: usize,
+        stop: &dyn Fn() -> bool,
     ) -> PcgOutcome {
         let pb: Vec<f64> = self.perm.iter().map(|&o| b[o]).collect();
         let px0: Option<Vec<f64>> = x0.map(|x| self.perm.iter().map(|&o| x[o]).collect());
@@ -304,6 +305,7 @@ impl OrderedSystem {
             scale,
             tol,
             max_iter,
+            stop,
         );
         let mut x = vec![0.0; self.pa.n];
         for (new, &old) in self.perm.iter().enumerate() {
@@ -328,7 +330,7 @@ impl OrderedSystem {
 #[cfg(test)]
 pub(crate) fn pcg_ordered(a: &Csr, b: &[f64], tol: f64, max_iter: usize) -> PcgOutcome {
     let bnorm = b.iter().map(|x| x * x).sum::<f64>().sqrt();
-    OrderedSystem::new(a).solve(b, None, bnorm, tol, max_iter)
+    OrderedSystem::new(a).solve(b, None, bnorm, tol, max_iter, &|| false)
 }
 
 /// Zero fill-in incomplete Cholesky of the lower triangle; `None` when a pivot is not positive.
@@ -393,7 +395,12 @@ pub(crate) struct PcgOutcome {
     pub iterations: usize,
     pub residual: f64,
     pub converged: bool,
+    /// `stop` asked for the end before the tolerance was reached
+    pub cancelled: bool,
 }
+
+/// Iterations between two looks at the caller's `stop` (each costs one matrix product or so).
+const STOP_EVERY: usize = 16;
 
 fn dot(a: &[f64], b: &[f64]) -> f64 {
     a.iter().zip(b).map(|(x, y)| x * y).sum()
@@ -410,14 +417,25 @@ const ROUNDING_MARGIN: f64 = 64.0;
 #[cfg(test)]
 pub(crate) fn pcg(a: &Csr, b: &[f64], tol: f64, max_iter: usize) -> PcgOutcome {
     let bnorm = dot(b, b).sqrt();
-    pcg_scaled(a, &Precond::build(a), b, None, bnorm, tol, max_iter)
+    pcg_scaled(
+        a,
+        &Precond::build(a),
+        b,
+        None,
+        bnorm,
+        tol,
+        max_iter,
+        &|| false,
+    )
 }
 
 /// Solves A x = b for symmetric positive definite A until the true residual ‖b − A x‖ is at most `tol · scale`
 /// (`scale` = the size of the currents the caller cares about); `residual` is reported relative to `scale`. When
 /// the recurrence and the true residual part, the iteration restarts from the true residual (a few times).
 ///
-/// `m` is the preconditioner of `a` (built once by the caller); `x0` an optional start vector.
+/// `m` is the preconditioner of `a` (built once by the caller); `x0` an optional start vector. `stop` is asked every
+/// [`STOP_EVERY`] iterations; when it answers true the iteration ends with `cancelled`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn pcg_scaled(
     a: &Csr,
     m: &Precond,
@@ -426,6 +444,7 @@ pub(crate) fn pcg_scaled(
     scale: f64,
     tol: f64,
     max_iter: usize,
+    stop: &dyn Fn() -> bool,
 ) -> PcgOutcome {
     let n = a.n;
     let bnorm = dot(b, b).sqrt();
@@ -435,6 +454,7 @@ pub(crate) fn pcg_scaled(
             iterations: 0,
             residual: 0.0,
             converged: true,
+            cancelled: false,
         };
     }
     let target = tol * scale;
@@ -456,6 +476,7 @@ pub(crate) fn pcg_scaled(
             iterations: 0,
             residual: r_start / scale,
             converged: true,
+            cancelled: false,
         };
     }
     let mut z = vec![0.0; n];
@@ -466,6 +487,15 @@ pub(crate) fn pcg_scaled(
     let mut restarts = 0;
     let mut res = bnorm / scale;
     for it in 0..max_iter {
+        if it % STOP_EVERY == 0 && stop() {
+            return PcgOutcome {
+                x,
+                iterations: it,
+                residual: res,
+                converged: false,
+                cancelled: true,
+            };
+        }
         if fresh {
             m.apply(&r, &mut z);
             p.copy_from_slice(&z);
@@ -480,6 +510,7 @@ pub(crate) fn pcg_scaled(
                 iterations: it,
                 residual: res,
                 converged: false,
+                cancelled: false,
             };
         }
         let alpha = rz / pap;
@@ -507,6 +538,7 @@ pub(crate) fn pcg_scaled(
                     iterations: it + 1,
                     residual: res,
                     converged: true,
+                    cancelled: false,
                 };
             }
             if restarts == 5 {
@@ -515,6 +547,7 @@ pub(crate) fn pcg_scaled(
                     iterations: it + 1,
                     residual: res,
                     converged: false,
+                    cancelled: false,
                 };
             }
             restarts += 1;
@@ -534,6 +567,7 @@ pub(crate) fn pcg_scaled(
         iterations: max_iter,
         residual: res,
         converged: false,
+        cancelled: false,
     }
 }
 
@@ -689,6 +723,7 @@ mod conditioning_tests {
             1.0,
             1e-11,
             50,
+            &|| false,
         );
         assert!(out.converged, "residual {}", out.residual);
         assert_eq!((out.iterations, out.x), (0, x.to_vec()));
@@ -722,6 +757,7 @@ mod conditioning_tests {
             1e-9,
             1e-11,
             50,
+            &|| false,
         );
         assert!(
             !out.converged || out.residual <= MAX_FLOOR_RESIDUAL,
