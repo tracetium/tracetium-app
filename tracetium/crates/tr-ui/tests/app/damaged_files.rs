@@ -153,3 +153,33 @@ fn a_track_on_an_inner_layer_is_not_called_damage() {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+/// A rule length that cannot be used reads as 0: Messages names the rule once, a sound board has no such line.
+#[test]
+fn an_unusable_rule_length_of_a_board_is_named_once() {
+    let lines = |prj: &Path| {
+        let mut h = harness(prj);
+        for doc in ["Demo.PcbDoc", "Top.SchDoc", "Demo.PcbDoc"] {
+            h.state_mut().open_document(doc);
+            h.run();
+        }
+        let all = h.state().messages.iter();
+        all.filter(|m| m.contains("not a usable"))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let (dir, prj) = project("rule-length");
+    assert_eq!(lines(&prj), [""; 0]);
+    damage(&dir.join("Demo.PcbDoc"), "/Rules6/Data", |d| {
+        let at = d.windows(9).position(|w| w == b"MINLIMIT=").unwrap();
+        d[at + 9] = b'x';
+    });
+    let said = lines(&prj);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(
+        said[0].starts_with("[Warning] Demo.PcbDoc: rule ")
+            && said[0].contains(": not a usable length, read as 0: MINLIMIT \"x"),
+        "{said:?}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

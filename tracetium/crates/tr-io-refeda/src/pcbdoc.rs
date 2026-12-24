@@ -1732,6 +1732,8 @@ pub fn read_pcbdoc_mapped(
             let before = b.board().rules().len();
             let ignored = tr_model::rule_record::ignored_connect_options(&p.0);
             st.skipped.extend(ignored.into_iter().map(String::from));
+            st.notes
+                .extend(tr_model::rule_lengths::unusable_lengths(&p.0));
             let id = b.add_rule_record(Some(ordinal), p.0);
             map.rules.push(id);
             // via / pad tenting of a SolderMaskExpansion rule (applied below)

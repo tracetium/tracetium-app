@@ -41,6 +41,7 @@ pub mod pcb;
 pub mod query;
 pub mod rule_factory;
 pub mod rule_fields;
+pub mod rule_lengths;
 pub mod rule_record;
 pub mod rule_types;
 pub mod rules;
