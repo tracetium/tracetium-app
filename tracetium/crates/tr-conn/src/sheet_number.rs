@@ -10,15 +10,16 @@
 //! number away. Of `D[0..1],E[0..1]` only the first part counts, a range with a step counts for nothing, and upper and
 //! lower case are the same.
 //!
-//! The number goes before the ending `_P` / `_N` (`USB_P` → `USB_20_P`, with a pair directive or without), so the
-//! halves of a pair stay a pair; after every other name (`USB+` → `USB+_20`). Not measured: endings the project adds,
-//! `_p` / `_n`.
+//! The number goes before the ending `_P` / `_N` in upper or lower case (`USB_P` → `USB_20_P`, with a pair directive or
+//! without), so the halves of a pair stay a pair; after every other name (`USB+` → `USB+_20`, `A_DP` → `A_DP_20`;
+//! MEASURED). Not measured: endings the project adds for its pairs.
 //!
 //! In Global scope one label on several sheets makes one net. Which sheet's number the reference tool takes there was
 //! not found out; here it is the first sheet of the project.
 
 use crate::{bus_elements, bus_groups, on_line, port_points, sheet_entry_point, Dsu, Scope};
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use tr_model::sch::{SchKind, SchObject, Sheet};
 use tr_model::units::Point;
 
@@ -38,11 +39,9 @@ fn number(sheet: &Sheet) -> Option<String> {
 
 /// `name` with the sheet `number`.
 pub(crate) fn with_number(name: &str, number: &str) -> String {
-    match ["_P", "_N"]
-        .iter()
-        .find_map(|end| Some((name.strip_suffix(end)?, end)))
-    {
-        Some((pair, end)) if !pair.is_empty() => format!("{pair}_{number}{end}"),
+    let split = name.len().saturating_sub(2);
+    match name.get(split..) {
+        Some(end @ ("_P" | "_N" | "_p" | "_n")) => format!("{}_{number}{end}", &name[..split]),
         _ => format!("{name}_{number}"),
     }
 }
@@ -84,7 +83,7 @@ fn labelled(sheet: &Sheet) -> HashSet<String> {
 
 /// The bus entries on a bus line that leads to a port or sheet entry: the end away from the line, and the elements
 /// of the port or sheet entry.
-pub(crate) fn taps(sheet: &Sheet) -> Vec<(Point, HashSet<String>)> {
+pub(crate) fn taps(sheet: &Sheet) -> Vec<(Point, Rc<HashSet<String>>)> {
     let buses = Buses::new(sheet);
     let ports = sheet
         .of_kind(SchKind::Port)
@@ -98,6 +97,10 @@ pub(crate) fn taps(sheet: &Sheet) -> Vec<(Point, HashSet<String>)> {
             named.entry(bus).or_default().extend(elements(&o.name));
         }
     }
+    let named: HashMap<usize, Rc<HashSet<String>>> = named
+        .into_iter()
+        .map(|(bus, e)| (bus, Rc::new(e)))
+        .collect();
     let tap = |e: &SchObject| {
         let corner = e.corner?;
         let (bus, end) = match buses.at(e.location) {
@@ -117,7 +120,7 @@ pub(crate) struct Numbers {
     /// (node of a port, placed sheet)
     ports: Vec<(usize, usize)>,
     /// (node a bus entry ends on, placed sheet, elements of its bus)
-    taps: Vec<(usize, usize, HashSet<String>)>,
+    taps: Vec<(usize, usize, Rc<HashSet<String>>)>,
     /// Placed sheet → the elements of the net labels on its bus lines.
     buses: HashMap<usize, HashSet<String>>,
     /// Net labels hold in the whole project (Global scope).
@@ -151,7 +154,7 @@ impl Numbers {
         self.ports.push((node, inst));
     }
 
-    pub fn tap(&mut self, node: usize, inst: usize, elements: HashSet<String>) {
+    pub fn tap(&mut self, node: usize, inst: usize, elements: Rc<HashSet<String>>) {
         self.taps.push((node, inst, elements));
     }
 
@@ -168,7 +171,7 @@ impl Numbers {
         let mut on_net = |n: usize, i: usize| i == *inst && d.find(n) == net;
         let port = self.ports.iter().any(|(p, i)| on_net(*p, *i));
         let tapped =
-            |(n, i, e): &(usize, usize, HashSet<String>)| e.contains(text) && on_net(*n, *i);
+            |(n, i, e): &(usize, usize, Rc<HashSet<String>>)| e.contains(text) && on_net(*n, *i);
         (!port && !self.taps.iter().any(tapped)).then_some(number.as_str())
     }
 }

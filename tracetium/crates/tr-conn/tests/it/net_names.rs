@@ -382,6 +382,12 @@ fn a_local_label_gets_the_number_of_its_sheet() {
     for (label, want) in [
         ("USB_P", "USB_20_P"),
         ("USB_N", "USB_20_N"),
+        ("USB_p", "USB_20_p"),
+        ("USB_n", "USB_20_n"),
+        ("_P", "_20_P"),
+        ("P", "P_20"),
+        ("A_DP", "A_DP_20"),
+        ("Ωp", "Ωp_20"),
         ("USB+", "USB+_20"),
         ("USB_PX", "USB_PX_20"),
     ] {

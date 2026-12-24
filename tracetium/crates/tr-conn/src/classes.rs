@@ -6,8 +6,8 @@
 //! * a Parameter Set directive names its net by touching it; its parameters decide what it is: `ClassName` (also
 //!   `Net Class Name`) = net class, `DifferentialPair` = `True` = one half of a pair, `DifferentialPairClassName` =
 //!   class of that pair. The directive's label decides nothing.
-//! * a pair is two flagged nets `X<positive suffix>` / `X<negative suffix>`; its name is `X`. Suffixes: `_P` / `_N`
-//!   and the pairs the project file lists (`[DiffPairSuffix<n>]`).
+//! * a pair is two flagged nets `X<positive suffix>` / `X<negative suffix>`; its name is `X`. Suffixes: `_P` / `_N`,
+//!   `_p` / `_n` and the pairs the project file lists (`[DiffPairSuffix<n>]`).
 //! * every sheet with components gives a component class named after its sheet symbol.
 //! * Generate Net Classes for Components (QUEUE Q-117): one net class per component, named `<Designator>_Nets`,
 //!   members = the nets on its pins.
@@ -48,7 +48,7 @@ pub struct ClassGen {
     pub net_harness: bool,
     /// Differential pairs from directives.
     pub diff_pairs: bool,
-    /// (positive, negative) net name suffixes of the project, without the built-in `_P` / `_N`.
+    /// (positive, negative) net name suffixes of the project, without the built-in `_P` / `_N` and `_p` / `_n`.
     pub suffixes: Vec<(String, String)>,
 }
 
@@ -559,7 +559,9 @@ pub(crate) fn build(
                 }
             }
         }
-        let mut suffixes: Vec<(String, String)> = vec![("_P".into(), "_N".into())];
+        // MEASURED: upper and lower case are the same for the built-in endings
+        let mut suffixes: Vec<(String, String)> =
+            vec![("_P".into(), "_N".into()), ("_p".into(), "_n".into())];
         for s in &gen.suffixes {
             if !suffixes.contains(s) {
                 suffixes.push(s.clone());
