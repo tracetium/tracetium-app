@@ -127,8 +127,19 @@ fn check(p: &[Pt], n: &[Pt], walls: &[(Pt, Pt)], ctx: &str) -> Option<(f64, f64)
     for id in &r.tx.removed {
         w.remove(*id);
     }
+    // the app stores the ends on the file grid of 2.54 nm: every point moves by up to 1.27 nm
+    let on_grid = |p: Pt| {
+        Pt::new(
+            (p.x + 127).div_euclid(254) * 254,
+            (p.y + 127).div_euclid(254) * 254,
+        )
+    };
     for it in &r.tx.added {
-        w.insert(it.clone());
+        let mut it = it.clone();
+        if let Shape::Track { a, b, .. } = &mut it.shape {
+            (*a, *b) = (on_grid(*a), on_grid(*b));
+        }
+        w.insert(it);
     }
     if changed {
         let ends = |m: &[Pt]| (m[0], *m.last().unwrap());
@@ -306,6 +317,44 @@ fn a_real_branch_stays_a_branch() {
             "branch at {x}: {skipped:?}"
         );
     }
+}
+
+/// A pair of which one member touches a pad of its net from the side: that track stays, and so does the rest of the
+/// pair – the members are not glossed one by one out of the pair.
+#[test]
+fn a_pair_beside_a_pad_is_not_taken_apart() {
+    let mut w = World::new(MM);
+    // 45° corner pieces of 8.28 mil; P could go straight between its ends on its own
+    let p = pts(&[
+        (0., 30.),
+        (0., 15.8579),
+        (5.8579, 10.),
+        (994.1421, 10.),
+        (1000., 15.8579),
+        (1000., 30.),
+    ]);
+    let n = pts(&[(0., -10.), (1000., -10.)]);
+    let mut ids = add(&mut w, &p, 1);
+    ids.extend(add(&mut w, &n, 2));
+    let (x, y, h) = (mil(500.), mil(-25.), mil(12.));
+    w.insert(Item {
+        id: 0,
+        net: NetId(2),
+        shape: Shape::Poly {
+            pts: vec![
+                Pt::new(x - h, y - h),
+                Pt::new(x + h, y - h),
+                Pt::new(x + h, y + h),
+                Pt::new(x - h, y + h),
+            ],
+            r: 0,
+            layer: 0,
+        },
+        locked: true,
+    });
+    let r = gloss(&w, &ids);
+    assert_eq!(r.skipped, vec![(ids[5], Skip::Branch)]);
+    assert_eq!(r.changed(), 0);
 }
 
 // ---- random end positions -------------------------------------------------------------------------------------

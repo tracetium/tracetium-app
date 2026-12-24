@@ -673,13 +673,14 @@ pub fn gloss_with(
     let cp: &dyn ClearanceProvider = &margin;
     let mut ov = Overlay::new(world);
     let mut res = GlossResult {
-        skipped,
+        skipped: skipped.clone(),
         ..Default::default()
     };
     let corner = CornerMode::Mitred45 {
         diagonal_first: false,
     };
     let partners = pair_partners(&secs, pair_of);
+    let broken = broken_pairs(world, given, &skipped, pair_of);
     let mut done_pairs: BTreeSet<usize> = BTreeSet::new();
     for (si, s) in secs.iter().enumerate() {
         if done_pairs.contains(&si) {
@@ -798,6 +799,10 @@ pub fn gloss_with(
             }
         }
         let (start, end) = (work[0], *work.last().unwrap());
+        if broken.contains(&(s.net, s.layer)) {
+            res.sections.push(done);
+            continue;
+        }
         let hide = hidden_for(world, s);
         let (best, rounded) = {
             let view = Hidden {
@@ -952,6 +957,40 @@ pub fn gloss_with(
     }
     res.tx.removed.sort_unstable();
     res
+}
+
+/// The members (net, layer) of pairs given as a whole of which one track cannot move because other copper is attached
+/// to it, e.g. a pad of its net beside it: that member falls into pieces and is no partner any more. Glossing the rest
+/// one by one would take the pair apart, so it stays.
+fn broken_pairs(
+    world: &World,
+    given: &[ItemId],
+    skipped: &[(ItemId, Skip)],
+    pair_of: &dyn Fn(NetId, LayerId) -> Option<crate::diffpair::PairStyle>,
+) -> BTreeSet<(NetId, LayerId)> {
+    let mut out = BTreeSet::new();
+    for (id, _) in skipped.iter().filter(|(_, why)| *why == Skip::Branch) {
+        let Some(t) = world.get(*id) else { continue };
+        let Shape::Track { layer, .. } = t.shape else {
+            continue;
+        };
+        let Some(st) = pair_of(t.net, layer) else {
+            continue;
+        };
+        let partner = if t.net == st.net_p {
+            st.net_n
+        } else {
+            st.net_p
+        };
+        // side by side: at most one track width more than the pair's gap between them
+        let beside = given.iter().filter_map(|o| world.get(*o)).any(|o| {
+            o.net == partner && o.on_layer(layer) && t.gap_to(o) <= (st.gap + st.width) as f64
+        });
+        if beside {
+            out.extend([(st.net_p, layer), (st.net_n, layer)]);
+        }
+    }
+    out
 }
 
 /// Given sections of the two members of one pair that face each other: section index → (partner index, the pair's
