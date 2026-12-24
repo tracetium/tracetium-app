@@ -6,6 +6,7 @@
 use super::*;
 
 mod guide_scripts;
+mod paste_between_scripts;
 mod save_scripts;
 mod snippet_scripts;
 
@@ -18,6 +19,7 @@ pub(super) const MODULES: &[Lookup] = &[
     eco_scripts::script,
     guide_scripts::script,
     kicad_scripts::script,
+    paste_between_scripts::script,
     placetab_scripts::script,
     save_scripts::script,
     snippet_scripts::script,

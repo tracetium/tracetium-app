@@ -332,12 +332,7 @@ fn keepouts_note(n: usize) -> String {
 /// Give the components of `clip`, copied from `board`, the records another board's file needs. `file` = the bytes the
 /// board was read from.
 fn take_components(clip: &mut BoardClip, board: &Board, file: &[u8]) -> Result<(), String> {
-    let ids: Vec<_> = clip.components.iter().map(|c| c.comp.id).collect();
-    let taken = tr_io_refeda::board_footprint::take_components(board, file, &ids)
-        .map_err(|e| e.to_string())?;
-    for (c, t) in clip.components.iter_mut().zip(taken) {
-        (c.parts, c.records) = (t.parts, Some(t.records));
-    }
+    crate::other_board::give(clip, crate::other_board::taken(clip, board, file)?);
     Ok(())
 }
 
@@ -590,6 +585,7 @@ pub fn board_clip(
     }
     take_components(&mut clip, &ed.board, file)?;
     fit_layers(&mut clip, &from, to)?;
+    clip.origin = None;
     let mut notes = Vec::new();
     if kept.len() < ids.len() {
         notes.push(keepouts_note(ids.len() - kept.len()));

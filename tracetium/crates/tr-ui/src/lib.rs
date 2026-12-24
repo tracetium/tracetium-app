@@ -75,6 +75,7 @@ mod notice;
 pub mod online_drc;
 pub mod open_input;
 pub mod order;
+mod other_board;
 pub mod outline_edit;
 mod output_origin;
 pub mod overlay;
@@ -6186,6 +6187,7 @@ impl TracetiumApp {
         self.replace_text_window(ui);
         self.align_windows(ui);
         self.snippet_windows(ui);
+        self.keep_clipboard_source();
         self.find_similar_window(&ui.ctx().clone());
         self.connections_windows(ui);
         self.palette_window(ui);
@@ -18373,13 +18375,16 @@ impl Viewer<'_> {
                         ));
                     }
                 } else if let (Some(r), true) = (preq, idle) {
+                    let clip = other_board::clip_for(self.board_clipboard, &lb.ed, doc);
                     if self.board_clipboard.is_empty() {
                         self.actions.push(Action::Message(
                             "Paste: the board clipboard is empty – copy something first (Ctrl+C)"
                                 .into(),
                         ));
-                    } else {
-                        let clip = self.board_clipboard.clone();
+                    } else if let Err(why) = clip {
+                        self.actions
+                            .push(Action::Message(format!("Paste: nothing pasted – {why}")));
+                    } else if let Ok(clip) = clip {
                         let opts = to_opts(r);
                         // from the menu (no cursor on the board) the copy starts 1 mm right / 1 mm down of the
                         // copied objects and follows the pointer once it is over the board

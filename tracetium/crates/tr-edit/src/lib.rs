@@ -21,7 +21,10 @@ pub mod junctions;
 pub mod was;
 pub mod wiring;
 pub use assembly::{AssemblyCommand, AssemblyEditor, AssemblyTxn};
-pub use board::{next_free_designator, BoardClip, BoardEditor, ClipComponent, PasteOptions};
+pub use board::{
+    next_free_designator, BoardClip, BoardEditor, ClipComponent, ClipOrigin, ClipSource,
+    PartRecords, PasteOptions,
+};
 pub use contacts::{connection_points, ContactChange};
 
 use std::collections::{BTreeMap, BTreeSet};

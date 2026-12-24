@@ -141,7 +141,33 @@ pub struct BoardClip {
     pub polygons: Vec<(tr_model::Polygon, Option<String>)>,
     /// Paste reference point (first copied object's reference point).
     pub anchor: Option<Point>,
+    /// The board it was copied from; `None` = the objects fit any board as they are.
+    pub origin: Option<ClipOrigin>,
 }
+
+/// The board a [`BoardClip`] was copied from: a paste into another board counts the layers of that board and stores
+/// the components with records made from the file they came from.
+#[derive(Debug, Clone)]
+pub struct ClipOrigin {
+    /// [`BoardEditor::id`]
+    pub editor: u64,
+    pub stackup: tr_model::Stackup,
+    /// Kept by the window when components are copied: the board may be changed, saved or closed before the paste.
+    pub source: Option<Arc<ClipSource>>,
+}
+
+/// A board as it was when components were copied from it, and the file it was read from.
+#[derive(Debug)]
+pub struct ClipSource {
+    pub board: Board,
+    /// The bytes of the file, or why its components cannot be stored on another board.
+    pub file: Result<Vec<u8>, String>,
+    /// The components of the clipboard for another board, made at the first paste that needs them.
+    pub taken: std::sync::OnceLock<Result<Vec<PartRecords>, String>>,
+}
+
+/// The parts of a component and the records the file writer stores them with.
+pub type PartRecords = (tr_model::ComponentParts, Arc<tr_model::FootprintRecords>);
 
 impl BoardClip {
     pub fn is_empty(&self) -> bool {
@@ -201,6 +227,8 @@ impl BoardClip {
 #[derive(Debug, Clone)]
 pub struct BoardEditor {
     pub board: Board,
+    /// Tells the open boards apart ([`ClipOrigin::editor`]); a clone has the id of its original.
+    id: u64,
     undo: Vec<BoardTxn>,
     redo: Vec<BoardTxn>,
     saved_depth: Option<usize>,
@@ -221,8 +249,10 @@ const JOURNAL_STEPS: usize = 64;
 
 impl BoardEditor {
     pub fn new(board: Board) -> BoardEditor {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         BoardEditor {
             board,
+            id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             undo: Vec::new(),
             redo: Vec::new(),
             saved_depth: Some(0),
@@ -231,6 +261,17 @@ impl BoardEditor {
             revision: 0,
             journal: std::collections::VecDeque::new(),
         }
+    }
+
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
+    /// The same board read again from its file (after a save): it keeps the id and the revisions go on.
+    pub fn read_again(&mut self, board: Board) {
+        let (id, revision) = (self.id, self.revision + 1);
+        *self = BoardEditor::new(board);
+        (self.id, self.revision) = (id, revision);
     }
 
     /// The board continues under another file name (File › Save As, Q-362): the name changes in the model and in every
@@ -1012,7 +1053,14 @@ impl BoardEditor {
     pub fn copy(&self, ids: &[ObjectId]) -> BoardClip {
         let b = &self.board;
         let name = |n: Option<NetId>| b.net_name(n).map(str::to_string);
-        let mut c = BoardClip::default();
+        let mut c = BoardClip {
+            origin: Some(ClipOrigin {
+                editor: self.id,
+                stackup: b.stackup().clone(),
+                source: None,
+            }),
+            ..BoardClip::default()
+        };
         for id in self.deletable(ids) {
             match b.kind_of(id) {
                 Some(ObjKind::Track) => {

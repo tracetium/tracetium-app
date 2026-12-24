@@ -319,6 +319,12 @@ _snids = [_snsheet[i:i + 18] for i in range(len(_snsheet)) if _snsheet.startswit
 snippets_ok = usn.get("ok") is True and usn.get("steps_done") == usn.get("steps_total") and _snparts == [1, 3, 2, 6] and len(_snids) == len(set(_snids))
 sheets_ok = sheets_ok and snippets_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and snippets_ok")
+# components copied from one board and pasted twice on a new one, which is saved
+upb = json.load(open(os.path.join(sys.argv[6], "ui_script_pasteboards.json")))
+_pbparts = [_snip("sample_pasteboards", f).count(b"|SOURCEDESIGNATOR=") for f in ("Demo.PcbDoc", "PCB1.PcbDoc")]
+pasteboards_ok = upb.get("ok") is True and upb.get("steps_done") == upb.get("steps_total") and _pbparts == [2, 4]
+sheets_ok = sheets_ok and pasteboards_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and pasteboards_ok")
 up = json.load(open(os.path.join(sys.argv[6], "ui_script_pair.json")))
 sheets_ok = sheets_ok and up.get("ok") is True and up.get("steps_done") == up.get("steps_total")
 note_sheets("install_test.sh sheets_ok = sheets_ok and up.get(\"ok\") is True and up.get(\"steps_done\") == up.get(\"steps_total\")")
