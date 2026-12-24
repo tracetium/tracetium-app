@@ -1928,6 +1928,19 @@ mlib_ok = mlib_saved == [True] * 11 and umlib.get("ok") is True and umlib.get("s
 sheets_ok = sheets_ok and mlib_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and mlib_ok")
 print("Q-302/Q-330 mcp_lib", umlib.get("ok"), f'{umlib.get("steps_done")}/{umlib.get("steps_total")}', "saved", mlib_saved, file=sys.stderr)
+# QUEUE Q-430: ui-script mcp_harness is an MCP client that calls harness_library_summary, connector_family, mating_parts
+# and contact_options of the installed app on the synthetic board and harness library of hlmate, without and with the
+# library in Preferences. The tools only read: the board and the library keep the bytes this script wrote (LF line ends;
+# install_test.ps1 writes CRLF and checks that text's hashes).
+import hashlib as _mhl_hash
+umhl = json.load(open(os.path.join(sys.argv[6], "ui_script_mcp_harness.json")))
+_mhl_sha = lambda n: _mhl_hash.sha256(open(os.path.join(sys.argv[6], "sample_mcp_harness", n), "rb").read()).hexdigest() if os.path.isfile(os.path.join(sys.argv[6], "sample_mcp_harness", n)) else ""
+mhl_same = [_mhl_sha("demo.kicad_pcb") == "836f26096336650affc725629d02f3171c33f5690d3d29d938d460f774c8123d",
+            _mhl_sha("Syn.TrHlib") == "c3bbb32795b05bf621a80607d31774fa9385d513c874dd8756177122e58c7f78"]
+mhl_ok = mhl_same == [True] * 2 and umhl.get("ok") is True and umhl.get("steps_done") == umhl.get("steps_total") == 7
+sheets_ok = sheets_ok and mhl_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and mhl_ok")
+print("Q-430 mcp_harness", umhl.get("ok"), f'{umhl.get("steps_done")}/{umhl.get("steps_total")}', "unchanged", mhl_same, file=sys.stderr)
 # QUEUE Q-094 phases 2, 3, 5, 6: a native KiCad project opened by path, its sheets (kicad_sch) and its board (kicad_pcb).
 # kicad_sch drags R4 on the child sheet and saves: load.kicad_sch must be the patched KiCad file (same format line,
 # the symbol and its value field 7.62 mm further left, the two wires re-shaped into four). kicad_pcb drags the via
@@ -2314,6 +2327,18 @@ q325_ok = refused_saved == [True] * 3 and uq325.get("ok") is True and uq325.get(
 sheets_ok = sheets_ok and q325_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and q325_ok")
 print("Q-325 refusedvalue", refused_saved, f'{uq325.get("steps_done")}/{uq325.get("steps_total")}', file=sys.stderr)
+# QUEUE Q-410: parammgr – Tools › Parameter Manager… wrote ONE new parameter (Accuracy = 5%, hidden, no lock) into the
+# sheet that had no tab; the removed column left nothing, the Comment is as it was
+uq410 = json.load(open(os.path.join(sys.argv[6], "ui_script_parammgr.json")))
+_pm = [m.group().decode("latin-1") + "|" for m in _re.finditer(rb"\|RECORD=41\|[^\x00]*", open(os.path.join(sys.argv[6], "sample_parammgr", "Child.SchDoc"), "rb").read())]
+_pma = [x for x in _pm if "|Name=Accuracy|" in x]
+parammgr_saved = [len(_pma) == 1, all("|Text=5%|" in x and "|IsHidden=T|" in x and "|ReadOnlyState=" not in x for x in _pma),
+                  not any("|Name=Tolerance|" in x or "|Name=Draft|" in x for x in _pm),
+                  sum("|Name=Comment|" in x and "|Text=10k|" in x for x in _pm) == 1]
+q410_ok = parammgr_saved == [True] * 4 and uq410.get("ok") is True and uq410.get("steps_done") == uq410.get("steps_total")
+sheets_ok = sheets_ok and q410_ok
+note_sheets("install_test.sh Q-410 q410_ok")
+print("Q-410 parammgr", parammgr_saved, f'{uq410.get("steps_done")}/{uq410.get("steps_total")}', file=sys.stderr)
 # QUEUE Q-340 step 2: paramgrid – Parameters grid Add / Duplicate / Value ▾ / Lock / Visible / Show Parameter Name; the
 # saved Child.SchDoc holds Parameter1=5% on R1 and on its copy, and ShowName=T and the lock (ReadOnlyState=3, Q-355) on exactly one; one of the two Comments is locked too
 uq340 = json.load(open(os.path.join(sys.argv[6], "ui_script_paramgrid.json")))
@@ -2337,6 +2362,20 @@ q355_ok = paramstate_saved == [True] * 3 and uq355.get("ok") is True and uq355.g
 sheets_ok = sheets_ok and q355_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and q355_ok")
 print("Q-355 paramstate", paramstate_saved, f'{uq355.get("steps_done")}/{uq355.get("steps_total")}', file=sys.stderr)
+# Q-355: paramlockfields - the locked net class of a directive and the locked sheet number took their new values after they were unlocked, no lock is left
+uq355f = json.load(open(os.path.join(sys.argv[6], "ui_script_paramlockfields.json")))
+def _pl355(doc, name):
+    d = open(os.path.join(sys.argv[6], "sample_paramlockfields", doc), "rb").read()
+    recs = [m.group().decode("latin-1") + "|" for m in _re.finditer(rb"\|RECORD=41\|[^\x00]*", d)]
+    return [x for x in recs if "|Name=" + name + "|" in x]
+paramlock_saved = [open(os.path.join(sys.argv[6], "patch_paramlockfields.txt")).read().split() == ["1", "1"],
+                   [("|Text=Clocks|" in x, "|ReadOnlyState=" in x) for x in _pl355("Child.SchDoc", "ClassName")] == [(True, False)],
+                   [("|Text=1|" in x, "|ReadOnlyState=" in x) for x in _pl355("Top.SchDoc", "SheetNumber")] == [(True, False)],
+                   ["|Text=2|" in x for x in _pl355("Child.SchDoc", "SheetNumber")] == [True]]
+q355f_ok = paramlock_saved == [True] * 4 and uq355f.get("ok") is True and uq355f.get("steps_done") == uq355f.get("steps_total")
+sheets_ok = sheets_ok and q355f_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and q355f_ok")
+print("Q-355 paramlockfields", paramlock_saved, f'{uq355f.get("steps_done")}/{uq355f.get("steps_total")}', file=sys.stderr)
 # Q-212: --text-bench measured 60 frames of the most text-heavy sample sheet, the report names no file
 try:
     tb = json.load(open(os.path.join(sys.argv[6], "text_bench.json")))

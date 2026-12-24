@@ -57,6 +57,8 @@ impl TracetiumApp {
             // the Annotate window keeps its configuration in the project file when it closes: still the old project's
             self.annotate_close(false);
             self.clear_guide_selections();
+            // says in Messages what waited there, for the ways that ask no question
+            self.drop_param_manager();
         }
         let TracetiumApp {
             // ---- work on one document
@@ -143,6 +145,7 @@ impl TracetiumApp {
             replace_text,
             prj_end,
             entry_sync,
+            param_manager,
             // what stays: `STAYS` in the test below
             ..
         } = self;
@@ -250,6 +253,7 @@ impl TracetiumApp {
         replace_text.project_changed();
         *prj_end = None;
         *entry_sync = None;
+        *param_manager = None;
     }
 
     /// Snap guides are selected by document name and row: the next project's board must not inherit the rows.
@@ -329,6 +333,7 @@ impl TracetiumApp {
                 .annotate_eco
                 .as_ref()
                 .is_some_and(|w| !w.executed && !w.rows.is_empty());
+            let parameters = self.param_manager.as_ref().is_some_and(|w| w.pending());
             let nets = self.net_match.as_ref().is_some_and(|w| !w.pairs.is_empty());
             for (on, title) in [
                 (annotate, "Annotate"),
@@ -336,6 +341,7 @@ impl TracetiumApp {
                 (numbering, "Sheet Numbering For Project"),
                 (options, "Project Options"),
                 (nets, "Match Nets"),
+                (parameters, crate::param_manager::LABEL),
             ] {
                 if on {
                     out.push(title.to_string());

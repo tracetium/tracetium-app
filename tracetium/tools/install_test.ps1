@@ -2725,6 +2725,20 @@ $mlibSaved = @(
 $mlibOk = (@($mlibSaved | Where-Object { $_ -ne $true }).Count -eq 0) -and ($mlibSaved.Count -eq 11) -and ($umlib.ok -eq $true) -and ($umlib.steps_done -eq $umlib.steps_total)
 $sheetsOk = $sheetsOk -and $mlibOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $mlibOk'
 Write-Host "Q-302/Q-330 mcp_lib $($umlib.ok) $($umlib.steps_done)/$($umlib.steps_total) saved $($mlibSaved -join ',')"
+# QUEUE Q-430: ui-script mcp_harness is an MCP client that calls harness_library_summary, connector_family, mating_parts
+# and contact_options of the installed app on the synthetic board and harness library of hlmate, without and with the
+# library in Preferences. The tools only read: the board and the library keep the bytes this script wrote (Set-Content
+# ends every line with CRLF, so the hashes differ from install_test.sh's LF text).
+$umhl = Read-Json (Join-Path $Out "ui_script_mcp_harness.json")
+$mhlSha = [System.Security.Cryptography.SHA256]::Create()
+function Mhl-Sha([string]$Name) { $mhlP = Join-Path (Join-Path $Out "sample_mcp_harness") $Name; if (Test-Path -LiteralPath $mhlP) { return (($mhlSha.ComputeHash([System.IO.File]::ReadAllBytes($mhlP)) | ForEach-Object { $_.ToString('x2') }) -join '') } else { return "" } }
+$mhlSame = @(
+  ((Mhl-Sha "demo.kicad_pcb") -eq 'acf6bb83182bfcf6bba13066c22151c0f6643a645964f3321efbaca4596a78fe'),
+  ((Mhl-Sha "Syn.TrHlib") -eq '8ee719797248dfb4ace71e1a4c01ba3c3f83469dd560f894f6fd706ea4218ff7')
+)
+$mhlOk = (@($mhlSame | Where-Object { $_ -ne $true }).Count -eq 0) -and ($mhlSame.Count -eq 2) -and ($umhl.ok -eq $true) -and ($umhl.steps_done -eq $umhl.steps_total) -and ($umhl.steps_total -eq 7)
+$sheetsOk = $sheetsOk -and $mhlOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $mhlOk'
+Write-Host "Q-430 mcp_harness $($umhl.ok) $($umhl.steps_done)/$($umhl.steps_total) unchanged $($mhlSame -join ',')"
 # QUEUE Q-094 phases 2, 3, 5, 6: a native KiCad project opened by path, its sheets (kicad_sch) and its board (kicad_pcb).
 # kicad_sch drags R4 on the child sheet and saves: load.kicad_sch must be the patched KiCad file (same format line,
 # the symbol and its value field 7.62 mm further left, the two wires re-shaped into four). kicad_pcb drags the via
@@ -3214,6 +3228,18 @@ $rvOther300 = $rvoText -match '\|RECORD=1\|([^\x00]*\|)?Location\.X=300\|'
 $q325Ok = $rvX -and $rvNo300 -and $rvOther300 -and ($uq325.ok -eq $true) -and ($uq325.steps_done -eq $uq325.steps_total)
 $sheetsOk = $sheetsOk -and $q325Ok; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $q325Ok'
 Write-Host "Q-325 refusedvalue x250=$rvX no300=$rvNo300 other300=$rvOther300 $($uq325.steps_done)/$($uq325.steps_total)"
+# QUEUE Q-410: parammgr - Tools > Parameter Manager... wrote ONE new parameter (Accuracy = 5%, hidden, no lock) into the
+# sheet that had no tab; the removed column left nothing, the Comment is as it was
+$uq410 = Read-Json (Join-Path $Out "ui_script_parammgr.json")
+$pmText = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_parammgr") "Child.SchDoc")))
+$pmAll = @([regex]::Matches($pmText, "\|RECORD=41\|[^\x00]*") | ForEach-Object { $_.Value + "|" })
+$pmNew = @($pmAll | Where-Object { $_.Contains("|Name=Accuracy|") })
+$pmGood = @($pmNew | Where-Object { $_.Contains("|Text=5%|") -and $_.Contains("|IsHidden=T|") -and -not $_.Contains("|ReadOnlyState=") }).Count
+$pmLeft = @($pmAll | Where-Object { $_.Contains("|Name=Tolerance|") -or $_.Contains("|Name=Draft|") }).Count
+$pmComment = @($pmAll | Where-Object { $_.Contains("|Name=Comment|") -and $_.Contains("|Text=10k|") }).Count
+$q410Ok = ($pmNew.Count -eq 1) -and ($pmGood -eq 1) -and ($pmLeft -eq 0) -and ($pmComment -eq 1) -and ($uq410.ok -eq $true) -and ($uq410.steps_done -eq $uq410.steps_total)
+$sheetsOk = $sheetsOk -and $q410Ok; Note-Sheets 'install_test.ps1 Q-410 q410Ok'
+Write-Host "Q-410 parammgr new=$($pmNew.Count) good=$pmGood left=$pmLeft comment=$pmComment $($uq410.steps_done)/$($uq410.steps_total)"
 # QUEUE Q-340 step 2: paramgrid - Parameters grid Add / Duplicate / Value dropdown / Lock / Visible / Show Parameter Name; the
 # saved Child.SchDoc holds Parameter1=5% on R1 and on its copy, and ShowName=T and the lock (ReadOnlyState=3, Q-355) on exactly one; one of the two Comments is locked too
 $uq340 = Read-Json (Join-Path $Out "ui_script_paramgrid.json")
@@ -3239,6 +3265,21 @@ $psName = ($psRule.Count -eq 1) -and $psRule[0].Contains('|Text=Width2|') -and $
 $q355Ok = $psPatch -and $psValue -and $psName -and ($uq355.ok -eq $true) -and ($uq355.steps_done -eq $uq355.steps_total)
 $sheetsOk = $sheetsOk -and $q355Ok; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $q355Ok'
 Write-Host "Q-355 paramstate patch=$psPatch value=$psValue name=$psName $($uq355.steps_done)/$($uq355.steps_total)"
+# Q-355: paramlockfields - the locked net class of a directive and the locked sheet number took their new values after they were unlocked, no lock is left
+$uq355f = Read-Json (Join-Path $Out "ui_script_paramlockfields.json")
+function Get-Pl355([string]$doc, [string]$name) {
+    $t = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_paramlockfields") $doc)))
+    return @([regex]::Matches($t, '\|RECORD=41\|[^\x00]*') | ForEach-Object { $_.Value + '|' } | Where-Object { $_.Contains("|Name=$name|") })
+}
+$plClass = @(Get-Pl355 "Child.SchDoc" "ClassName")
+$plTop = @(Get-Pl355 "Top.SchDoc" "SheetNumber")
+$plChild = @(Get-Pl355 "Child.SchDoc" "SheetNumber")
+$plPatch = ((Get-Content -Raw -LiteralPath (Join-Path $Out "patch_paramlockfields.txt")).Trim() -eq "1 1")
+$plNet = ($plClass.Count -eq 1) -and $plClass[0].Contains('|Text=Clocks|') -and -not $plClass[0].Contains('|ReadOnlyState=')
+$plNum = ($plTop.Count -eq 1) -and $plTop[0].Contains('|Text=1|') -and -not $plTop[0].Contains('|ReadOnlyState=') -and ($plChild.Count -eq 1) -and $plChild[0].Contains('|Text=2|')
+$q355fOk = $plPatch -and $plNet -and $plNum -and ($uq355f.ok -eq $true) -and ($uq355f.steps_done -eq $uq355f.steps_total)
+$sheetsOk = $sheetsOk -and $q355fOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $q355fOk'
+Write-Host "Q-355 paramlockfields patch=$plPatch net=$plNet number=$plNum $($uq355f.steps_done)/$($uq355f.steps_total)"
 # Q-212: --text-bench measured 60 frames of the most text-heavy sample sheet, the report names no file
 $tb = Read-Json $tbF
 $textBenchOk = ($tb.ok -eq $true) -and ($tb.frames -eq 60) -and ($tb.ms_p95 -gt 0) -and ($tb.texts -gt 0) -and ("$($tb.sheet)".StartsWith("sheet 1 of ")) -and (-not ((Get-Content -Raw -LiteralPath $tbF).Contains(".SchDoc")))

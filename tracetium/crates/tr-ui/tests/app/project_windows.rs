@@ -529,3 +529,23 @@ fn delete_grid_leaves_a_grid_that_changed_behind_the_question() {
     h.run_steps(4);
     assert_eq!(board(h.state()).grids_or_default().len(), 1);
 }
+
+/// A value waiting in the Parameter Manager is asked about; Cancel keeps it, Discard Changes opens the other project.
+#[test]
+fn a_waiting_value_of_the_parameter_manager_is_asked_about() {
+    let (mut app, first, second) = two_projects("params");
+    app.open_param_manager();
+    assert!(app.unapplied_windows(Gone::Project).is_empty());
+    let m = app.param_manager.as_mut().unwrap();
+    m.add_column("Stock", "7").unwrap();
+    app.open_input(second.to_str().unwrap()).unwrap();
+    let ask = app.unapplied_ask.as_ref().unwrap();
+    assert_eq!(ask.windows, ["Parameter Manager"]);
+    app.answer_unapplied(false);
+    assert_eq!(open_file(&app), first);
+    assert!(app.param_manager.as_ref().unwrap().pending());
+    app.open_input(second.to_str().unwrap()).unwrap();
+    app.answer_unapplied(true);
+    assert_eq!(open_file(&app), second);
+    assert!(app.param_manager.is_none());
+}

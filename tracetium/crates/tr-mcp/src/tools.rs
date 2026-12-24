@@ -1853,7 +1853,8 @@ pub fn all() -> Vec<ToolDef> {
                 document_numbers = depth_first or breadth_first: the window's Auto buttons, numbering 1, 2, … along \
                 the sheet hierarchy. update_sheet_count = true writes the number of sheets into SheetTotal of every \
                 sheet. set = single cells as text. Called without any of these it changes nothing and returns the \
-                rows as they are. One undo step (Number Schematic Sheets) per changed sheet. When the project \
+                rows as they are. A parameter whose value is locked keeps it: the numbering passes it by and the \
+                message names it, set refuses it. One undo step (Number Schematic Sheets) per changed sheet. When the project \
                 option Automatic Sheet Numbering is on (automatic: true), the window numbers in project order and \
                 ignores what was asked – the option is switched in the window.",
             input: obj(json!({"sheet_numbers": {"type": "string", "enum": ["depth_first", "breadth_first"]},
