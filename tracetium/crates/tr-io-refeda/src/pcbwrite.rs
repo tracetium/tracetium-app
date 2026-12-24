@@ -890,15 +890,7 @@ fn new_pad_record(
     let (tpl_ix, patch_head) = match source {
         Some((ix, patch_head)) => (Some(ix), patch_head),
         None if sides != Default::default() => {
-            let mil = |v: tr_model::Coord| to_refeda(v) as f64 / 10_000.0;
-            return Err(err(format!(
-                "the copied pad {} at {:.1}, {:.1} mil has different masks on top and bottom, and this file has no \
-                 pad with the same ones to take them from: delete the copy, or copy the pad with its masks as they \
-                 are in the file",
-                p.name,
-                mil(p.position.x),
-                mil(p.position.y)
-            )));
+            return Err(masks::no_source(p));
         }
         None => (None, true),
     };
@@ -2992,7 +2984,7 @@ pub fn board_difference_by_value(a: &Board, b: &Board) -> Option<String> {
         };
         let any = o as &mut dyn std::any::Any;
         if let Some(x) = any.downcast_mut::<tr_model::Pad>() {
-            x.read_sides = Default::default(); // see `added_sides_difference`
+            x.read_sides = Default::default(); // see `masks::added_sides_difference`
             ord(&mut x.component);
         } else if let Some(x) = any.downcast_mut::<tr_model::Track>() {
             ord(&mut x.component);
@@ -3107,7 +3099,7 @@ pub fn board_difference(a: &Board, b: &Board) -> Option<String> {
         return Some("pads: another number of objects".into());
     }
     for (p, q) in a.pads().iter().zip(b.pads().iter()) {
-        // the sides of the masks: see `added_sides_difference`
+        // the sides of the masks: see `masks::added_sides_difference`
         let same = p == q || {
             let mut p = p.clone();
             p.read_sides = q.read_sides;
@@ -3119,17 +3111,6 @@ pub fn board_difference(a: &Board, b: &Board) -> Option<String> {
     }
     cmp!(tracks, arcs, vias, fills, regions, polygons, texts, bodies);
     dimension_difference(a, b)
-}
-
-/// First pad added to `orig` whose masks have other sides in the written board `a` than in the edited one, `b`. A pad of
-/// the file is not compared: what an edit does to its sides is up to the record (see `pcbwrite_masks`).
-fn added_sides_difference(a: &Board, b: &Board, orig: &Board) -> Option<String> {
-    (a.pads().iter().zip(b.pads().iter()))
-        .find(|(p, q)| orig.pad(q.id).is_none() && p.mask_sides() != q.mask_sides())
-        .map(|(p, q)| {
-            let sides = (p.mask_sides(), q.mask_sides());
-            format!("sides of the masks of pad {}: {sides:?}", q.name)
-        })
 }
 
 /// Body of a `Rules6` record from its key / value pairs: `|K=V|K=V…` + NUL (every corpus record has exactly this
@@ -6786,7 +6767,7 @@ fn write_pcbdoc_on(
     } else {
         board_difference_by_value(&rb, expect)
     }
-    .or_else(|| added_sides_difference(&rb, expect, &orig))
+    .or_else(|| masks::added_sides_difference(&rb, expect, &orig))
     .or_else(|| {
         let names = |b: &Board| b.nets().iter().map(|n| n.name.clone()).collect::<Vec<_>>();
         (names(&rb) != names(edited)).then(|| "nets differ after the write".to_string())

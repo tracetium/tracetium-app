@@ -387,3 +387,27 @@ pub(super) fn flip_tenting(rec: Rec, r: &mut [u8]) -> crate::Result<()> {
     }
     Ok(())
 }
+
+/// First pad added to `orig` whose masks have other sides in the written board `a` than in the edited one, `b`. A pad of
+/// the file is not compared: what an edit does to its sides is up to the record.
+pub(super) fn added_sides_difference(a: &Board, b: &Board, orig: &Board) -> Option<String> {
+    (a.pads().iter().zip(b.pads().iter()))
+        .find(|(p, q)| orig.pad(q.id).is_none() && p.mask_sides() != q.mask_sides())
+        .map(|(p, q)| {
+            let sides = (p.mask_sides(), q.mask_sides());
+            format!("sides of the masks of pad {}: {sides:?}", q.name)
+        })
+}
+
+/// The refusal of a copied pad whose sides no pad of the file has.
+pub(super) fn no_source(p: &tr_model::Pad) -> crate::Error {
+    let mil = |v: tr_model::Coord| to_refeda(v) as f64 / 10_000.0;
+    err(format!(
+        "the copied pad {} at {:.1}, {:.1} mil has different masks on top and bottom, and this file has no \
+         pad with the same ones to take them from: delete the copy, or copy the pad with its masks as they \
+         are in the file",
+        p.name,
+        mil(p.position.x),
+        mil(p.position.y)
+    ))
+}
