@@ -22,6 +22,22 @@ impl Variant {
     pub fn fitted(&self, c: &Component) -> bool {
         !self.not_fitted.contains(&c.designator)
     }
+
+    /// Ids of the board's components this variant does not fit (designators without a component are ignored).
+    pub fn not_fitted_ids(
+        &self,
+        board: &Board,
+    ) -> std::collections::HashSet<tr_model::ComponentId> {
+        if self.not_fitted.is_empty() {
+            return Default::default();
+        }
+        board
+            .components()
+            .iter()
+            .filter(|c| !self.fitted(c))
+            .map(|c| c.id)
+            .collect()
+    }
 }
 
 /// RFC 4180 field.
@@ -130,6 +146,10 @@ pub enum PlacePoint {
     /// pad sizes – connectors, SOT / QFN with an exposed pad). Parts without pads: see
     /// [`PnpOptions::padless_at_origin`] (RefEDA writes 0 / 0).
     PadCentres,
+    /// Like [`PlacePoint::PadCentres`], but the box stands in the axes of the part, not of the board. Both are the
+    /// same for a part turned by a multiple of 90°. At any other angle the box of the board moves off the middle of
+    /// a part whose pads are not symmetric (a SOT-23 at 45°: by 0.475 mm), this one turns with the part.
+    PartCentre,
 }
 
 /// Exact bounding box (model units) of `pad`: the copper shape on every copper index in `layers` (indices where the
@@ -234,6 +254,11 @@ pub fn pad_center(board: &Board, c: &Component, which: PlacePoint) -> Option<Poi
     } else {
         0
     };
+    // PartCentre: the pads turned back to the angle 0 of the part, and their centre turned with the part again
+    let turn = match which {
+        PlacePoint::PartCentre => c.rotation,
+        _ => 0.0,
+    };
     let mut r = Rect::EMPTY;
     for p in board.pads_of(c.id) {
         let b = match which {
@@ -242,6 +267,10 @@ pub fn pad_center(board: &Board, c: &Component, which: PlacePoint) -> Option<Poi
                 min: p.position,
                 max: p.position,
             },
+            PlacePoint::PartCentre => {
+                let at = p.position.rotated(c.position, -turn);
+                Rect { min: at, max: at }
+            }
             PlacePoint::PadCenter => pad_bbox_exact(p, n, 0..n.max(1)),
             PlacePoint::PadCenterSide => {
                 if p.is_smd() {
@@ -259,7 +288,8 @@ pub fn pad_center(board: &Board, c: &Component, which: PlacePoint) -> Option<Poi
     if r.min.x > r.max.x {
         return None;
     }
-    Some(Point::new(mid(r.min.x, r.max.x), mid(r.min.y, r.max.y)))
+    let centre = Point::new(mid(r.min.x, r.max.x), mid(r.min.y, r.max.y));
+    Some(centre.rotated(c.position, turn))
 }
 
 /// Midpoint rounded half away from zero (model units).
@@ -287,6 +317,28 @@ pub struct PnpOptions {
     /// RefEDA's P&P setting "Include Standard (No BOM) Items", off in the corpus OutJobs; its per-variant P&P leaves
     /// those parts out (main R20261102T2207, tr-ui tests/pnp_variants_reference.rs).
     pub include_no_bom: bool,
+}
+
+impl PnpOptions {
+    /// The file that goes into ONE set with the Gerber and drill files of [`crate::fabrication_set`]: those count
+    /// from the absolute origin, so the positions do too – else the parts of a board with an origin of its own land
+    /// beside their pads.
+    pub fn beside_gerber() -> PnpOptions {
+        PnpOptions {
+            origin: Some(Point::ORIGIN),
+            ..Default::default()
+        }
+    }
+
+    /// The placement file of an order package: beside its Gerber files, and each part at the centre of its pad
+    /// centres, whatever its angle. The reference point of a connector often is its first pin. A part without pads
+    /// stays at its reference point.
+    pub fn order_package() -> PnpOptions {
+        PnpOptions {
+            point: PlacePoint::PartCentre,
+            ..PnpOptions::beside_gerber()
+        }
+    }
 }
 
 /// Pick-and-place CSV: `Designator,Value,Footprint,Layer,X,Y,Rotation` (mm, degrees).

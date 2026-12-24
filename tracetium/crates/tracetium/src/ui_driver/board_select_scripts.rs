@@ -350,3 +350,90 @@ pub(super) fn arrange_within_rectangle(arg: &str) -> Option<Vec<(String, Step)>>
     ]);
     Some(v)
 }
+
+/// QUEUE Q-397: File › Open Project by Path… the sample, Demo.PcbDoc; at (1000, 600) mil a via lies on the end of a
+/// free track – a click opens the pick list with one row each, Esc closes it and nothing is selected; the same click,
+/// row Via: one object selected; a click on the track away from the via selects it without a list; Tools › PCB
+/// Preferences › Pick List For Overlapping Objects off: the click at the via takes one object at once; the preference
+/// goes back on (it is kept with the settings).
+pub(super) fn pick_list(arg: &str) -> Option<Vec<(String, Step)>> {
+    let k = |path: &str, s: Step| (c(path), s);
+    let pcb = c("Demo.PcbDoc");
+    let title = c("Choose an object");
+    let at_via = |what: &str| k(what, Step::ClickWorld(pcb.clone(), 1000.0, 600.0));
+    let selected = |n: usize| {
+        (
+            format!("board: {n} object(s) selected"),
+            Step::WaitSelected(pcb.clone(), n),
+        )
+    };
+    let preference = || {
+        [
+            k("Tools", Step::Click(c("Tools"))),
+            k(
+                "Tools › PCB Preferences",
+                Step::ClickContains(c("PCB Preferences")),
+            ),
+            k(
+                "PCB Preferences › Pick List For Overlapping Objects",
+                Step::Click(c("Pick List For Overlapping Objects")),
+            ),
+            k(
+                "Esc closes the menu",
+                Step::Key(egui::Key::Escape, egui::Modifiers::NONE),
+            ),
+            k("settle", Step::Frames(5)),
+        ]
+    };
+    let mut v = vec![
+        k("File", Step::Click(c("File"))),
+        k(
+            "File › Open Project by Path…",
+            Step::Click(c("Open Project by Path…")),
+        ),
+        k("Open Project › path field", Step::ClickTextInput),
+        k("Open Project › type the path", Step::Type(arg.to_string())),
+        k("Open Project › Open", Step::Click(c("Open"))),
+        k(
+            "Projects panel shows Demo.PrjPcb",
+            Step::WaitLabel(c("Demo.PrjPcb"), 1),
+        ),
+        k("window 1600 × 1000", Step::SetWindowSize(1600.0, 1000.0)),
+        k("settle", Step::Frames(5)),
+        k(
+            "Projects › double-click Demo.PcbDoc",
+            Step::DoubleClick(pcb.clone(), false),
+        ),
+        k("Demo.PcbDoc tab open", Step::WaitTab(pcb.clone())),
+        k("settle (board fitted)", Step::Frames(10)),
+        at_via("board: click the via on the end of a track"),
+        k("the pick list is open", Step::WaitLabel(title.clone(), 1)),
+        k(
+            "Esc closes the list",
+            Step::Key(egui::Key::Escape, egui::Modifiers::NONE),
+        ),
+        k("the pick list is closed", Step::WaitGone(title.clone())),
+        selected(0),
+        k("settle (no double-click)", Step::Frames(40)),
+        at_via("board: the same click again"),
+        k("the pick list is open", Step::WaitLabel(title.clone(), 1)),
+        k("pick list › the via", Step::ClickContains(c("Via "))),
+        k("the pick list is closed", Step::WaitGone(title.clone())),
+        selected(1),
+        k("settle (no double-click)", Step::Frames(40)),
+        k(
+            "board: click the free track away from the via",
+            Step::ClickWorld(pcb.clone(), 815.0, 600.0),
+        ),
+        k("no list for one object", Step::WaitGone(title.clone())),
+        selected(1),
+    ];
+    v.extend(preference());
+    v.extend([
+        at_via("board: click the via with the list switched off"),
+        k("no list", Step::WaitGone(title)),
+        selected(1),
+    ]);
+    v.extend(preference());
+    Some(v)
+}

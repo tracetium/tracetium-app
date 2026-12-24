@@ -382,6 +382,28 @@ impl<'b> BoardFacts<'b> {
         f(&facts)
     }
 
+    /// Run `f` with the query facts of the net `net` itself: it has a name, classes and a pair, and none of what a
+    /// primitive has.
+    pub fn with_net_facts<R>(&self, net: NetId, f: impl FnOnce(&Facts) -> R) -> R {
+        let no_classes: Vec<&str> = Vec::new();
+        let name = self.board.net_name(Some(net));
+        f(&Facts {
+            net: name,
+            net_classes: self.net_classes.get(&net).unwrap_or(&no_classes),
+            diff_pair: self.board.diff_pair_of(net).map(|d| d.name.as_str()),
+            kind: Some("Net"),
+            layer_name: Some(""),
+            copper_count: Some(self.board.copper_count()),
+            exists_on: Some(&[]),
+            polygon: Some(None),
+            keepout: Some(false),
+            locked: Some(false),
+            name,
+            net_pin_count: Some(self.net_pins.get(&net).copied().unwrap_or(0)),
+            ..Facts::default()
+        })
+    }
+
     /// Short description of an object for messages: `Track`, `Pad C12-1`, `Via`, `Polygon GND_L1`, `Component U3`.
     pub fn describe(&self, id: ObjectId) -> String {
         let Some(i) = self.index_of(id) else {

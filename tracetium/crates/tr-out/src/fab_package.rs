@@ -192,14 +192,15 @@ pub const ASSEMBLY_DIR: &str = "assembly";
 pub const MANIFEST_NAME: &str = "manifest.json";
 
 /// Build the fabrication package of `board` for `variant`: `gerber/` = the fabrication set (every Gerber layer, the
-/// drill files) and its Gerber job file, `assembly/bom.csv` and `assembly/pick_place.csv` of the fitted parts.
+/// drill files; paste only for the fitted parts) and its Gerber job file, `assembly/bom.csv` and
+/// `assembly/pick_place.csv` of the fitted parts.
 pub fn build(
     board: &Board,
     variant: &Variant,
     opts: &GerberOptions,
     fab: &FabOptions,
 ) -> FabPackage {
-    let mut set = crate::fabrication_set_with(board, opts, fab);
+    let mut set = crate::fabrication_set_variant(board, variant, opts, fab);
     let job = crate::gbrjob::gerber_job(board, &set, opts);
     set.push(job);
     let mut files: Vec<OutFile> = set
@@ -217,7 +218,11 @@ pub fn build(
     files.push(plain("bom.csv", crate::assembly::bom_csv(board, variant)));
     files.push(plain(
         "pick_place.csv",
-        crate::assembly::pick_and_place_csv(board, variant, &Default::default()),
+        crate::assembly::pick_and_place_csv(
+            board,
+            variant,
+            &crate::assembly::PnpOptions::order_package(),
+        ),
     ));
     files.sort_by(|a, b| a.name.cmp(&b.name));
     FabPackage {

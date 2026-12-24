@@ -611,7 +611,7 @@ pub(crate) fn sample_schlib_bytes() -> std::io::Result<Vec<u8>> {
 /// and part 2 each a rectangle with two pins, designator "U?" shared by both parts. Written next to the sample project
 /// but not a project document. Self-consistent with this crate's reader – not a compatibility proof.
 pub fn write_sample_dual_schlib(path: &Path) -> std::io::Result<()> {
-    let header = rec("|HEADER=Protel for Windows - Schematic Library Editor Binary File Version 5.0|Weight=5|MinorVersion=9|UniqueID=ESDUALPT|FontIdCount=1|Size1=10|FontName1=Times New Roman|UseMBCS=T|IsBOC=T|SheetStyle=9|BorderOn=T|SheetNumberSpaceSize=12|AreaColor=16317695|SnapGridOn=T|SnapGridSize=10|VisibleGridOn=T|VisibleGridSize=10|CustomX=18000|CustomY=18000|UseCustomSheet=T|ReferenceZonesOn=T|Display_Unit=0|CompCount=1|LibRef0=DUAL|CompDescr0=Two-part gate|PartCount0=3");
+    let header = rec("|HEADER=Protel for Windows - Schematic Library Editor Binary File Version 5.0|Weight=9|MinorVersion=9|UniqueID=ESDUALPT|FontIdCount=1|Size1=10|FontName1=Times New Roman|UseMBCS=T|IsBOC=T|SheetStyle=9|BorderOn=T|SheetNumberSpaceSize=12|AreaColor=16317695|SnapGridOn=T|SnapGridSize=10|VisibleGridOn=T|VisibleGridSize=10|CustomX=18000|CustomY=18000|UseCustomSheet=T|ReferenceZonesOn=T|Display_Unit=0|CompCount=1|LibRef0=DUAL|CompDescr0=Two-part gate|PartCount0=3");
     let mut data = rec("|RECORD=1|LIBREFERENCE=DUAL|COMPONENTDESCRIPTION=Two-part gate|PARTCOUNT=3|DISPLAYMODECOUNT=1|OWNERPARTID=-1|CURRENTPARTID=1|LIBRARYPATH=*|SOURCELIBRARYNAME=Dual.SchLib|AREACOLOR=11599871|COLOR=128");
     data.extend(bin_pin(1, "IN", "1", 0x3a, 10, -10, 0));
     data.extend(bin_pin(1, "OUT", "2", 0x38, 10, 10, 0));
@@ -620,6 +620,7 @@ pub fn write_sample_dual_schlib(path: &Path) -> std::io::Result<()> {
     data.extend(rec("|RECORD=14|OWNERPARTID=1|LOCATION.X=-10|LOCATION.Y=-6|CORNER.X=10|CORNER.Y=6|COLOR=128|AREACOLOR=11599871|ISSOLID=T"));
     data.extend(rec("|RECORD=14|OWNERPARTID=2|LOCATION.X=-10|LOCATION.Y=-6|CORNER.X=10|CORNER.Y=6|COLOR=128|AREACOLOR=11599871|ISSOLID=T"));
     data.extend(rec("|RECORD=34|OWNERPARTID=-1|LOCATION.X=-10|LOCATION.Y=8|COLOR=8388608|FONTID=1|TEXT=U?|NAME=Designator"));
+    data.extend(rec("|RECORD=41|INDEXINSHEET=-1|OWNERPARTID=-1|LOCATION.X=-5|LOCATION.Y=-15|COLOR=8388608|FONTID=1|TEXT=*|NAME=Comment|UNIQUEID=ESDUALCM"));
     let mut c = mem_cfb()?;
     for (name, d) in [
         ("/FileHeader", header),
