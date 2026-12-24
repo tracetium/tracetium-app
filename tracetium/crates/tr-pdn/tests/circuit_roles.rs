@@ -2141,8 +2141,9 @@ fn a_load_with_both_ends_behind_nets_of_other_supplies_keeps_its_supply_s_limit(
     }
 }
 
-#[test]
-fn many_paths_of_parts_with_different_drops_are_judged_quickly() {
+/// 5 V; its 0.1 A load returns into g16, reached from gnd through 16 stages of two parts side by side, one with no
+/// drop and one with 0.1 V / 2^stage (`distinct`, 65 536 paths of equal length with as many sums of drops) or 0 V.
+fn sixteen_stages(distinct: bool) -> Result<DcResult, PdnError> {
     // 5 V; its 0.1 A load returns into g16, reached from gnd through 16 stages of two parts side by side, one with
     // no drop and one with 0.1 V / 2^stage: 65 536 paths of equal length, each with its own sum of drops
     let mut nets = vec![
@@ -2177,7 +2178,17 @@ fn many_paths_of_parts_with_different_drops_are_judged_quickly() {
         }
         nets.push(st(&name, 1, 6.0 * i as f64, 20.0, 4.0, &pads));
         let prev = format!("g{}", i - 1);
-        for (id, drop) in [(&a, 0.0), (&b, 0.1 / f64::powi(2.0, i))] {
+        for (id, drop) in [
+            (&a, 0.0),
+            (
+                &b,
+                if distinct {
+                    0.1 / f64::powi(2.0, i)
+                } else {
+                    0.0
+                },
+            ),
+        ] {
             d.push(dev(
                 &id.to_lowercase(),
                 DeviceKind::Series {
@@ -2190,15 +2201,136 @@ fn many_paths_of_parts_with_different_drops_are_judged_quickly() {
         }
     }
     d.push(snk("l", 0.1, dt("p5", "L", "1"), dt("g16", "L", "2")));
+    solve_dc(&lim(problem(two_layers(), nets, d)))
+}
+
+#[test]
+fn too_many_different_drops_on_equal_paths_are_rejected_quickly_and_equal_ones_are_judged() {
     let start = std::time::Instant::now();
-    let r = solve_dc(&lim(problem(two_layers(), nets, d))).expect("solves");
+    let r = sixteen_stages(true);
     assert!(
         start.elapsed() < std::time::Duration::from_secs(20),
         "{:?}",
         start.elapsed()
     );
-    // the far ground is judged against 5 V from the source's return, at most a few references per terminal
+    assert!(
+        matches!(&r, Err(PdnError::TooManyReferences { count, .. }) if *count > 4096),
+        "{r:?}"
+    );
+    // the same paths with equal drops are one reference
+    let r = sixteen_stages(false).expect("solves");
     let g = rail_of(&r, "g16");
     assert_eq!(g.limit_basis, 5.0);
-    assert!(g.measured_from.len() <= 3, "{}", g.measured_from.len());
+    assert_eq!(g.measured_from.len(), 1, "{:?}", g.measured_from);
+}
+
+/// 12 V; four parts side by side to mid with 0, 1, 2 and 3 V drops (1 Ω, or 100 Ω for the two higher with `weak`),
+/// then a 10.9 V part to end, loaded with `amps`
+fn shifted(amps: f64, weak: bool) -> DcResult {
+    let sr = |id: &str, r: f64, v_drop: f64, a, b| dev(id, DeviceKind::Series { r, v_drop, a, b });
+    let nets = vec![
+        st(
+            "hi",
+            0,
+            0.0,
+            20.0,
+            4.0,
+            &[
+                ("J", "1", 0.0),
+                ("A", "1", 4.0),
+                ("B", "1", 8.0),
+                ("C", "1", 12.0),
+                ("D", "1", 16.0),
+            ],
+        ),
+        st(
+            "mid",
+            0,
+            10.0,
+            20.0,
+            4.0,
+            &[
+                ("A", "2", 0.0),
+                ("B", "2", 4.0),
+                ("C", "2", 8.0),
+                ("D", "2", 12.0),
+                ("T", "1", 19.0),
+            ],
+        ),
+        st(
+            "end",
+            0,
+            20.0,
+            20.0,
+            4.0,
+            &[("T", "2", 0.0), ("L", "1", 19.0)],
+        ),
+        st(
+            "gnd",
+            1,
+            0.0,
+            20.0,
+            4.0,
+            &[("J", "2", 0.0), ("L", "2", 19.0)],
+        ),
+    ];
+    let mut d = vec![
+        src("s", 12.0, 0.0, dt("hi", "J", "1"), dt("gnd", "J", "2")),
+        sr("t", 1.0, 10.9, dt("mid", "T", "1"), dt("end", "T", "2")),
+        snk("l", amps, dt("end", "L", "1"), dt("gnd", "L", "2")),
+    ];
+    for (k, (c, v)) in [("A", 0.0), ("B", 1.0), ("C", 2.0), ("D", 3.0)]
+        .into_iter()
+        .enumerate()
+    {
+        let r = if weak && k >= 2 { 100.0 } else { 1.0 };
+        d.push(sr(
+            &c.to_lowercase(),
+            r,
+            v,
+            dt("hi", c, "1"),
+            dt("mid", c, "2"),
+        ));
+    }
+    let mut pr = problem(two_layers(), nets, d);
+    pr.limits.max_drop_fraction = Some(if weak { 0.01 } else { 2.0 });
+    solve_dc(&pr).expect("solves")
+}
+
+#[test]
+fn a_later_drop_keeps_the_reference_that_ends_nearest_zero() {
+    // the four paths end at 1.1, 0.1, −0.9 and −1.9 V: the output's basis is the lowest |nominal|, 0.1 V from the
+    // 1 V part, which no choice of the extremes at mid would keep
+    for amps in [0.0, 0.1] {
+        let r = shifted(amps, false);
+        let g = rail_of(&r, "end");
+        assert!(
+            (g.limit_basis - 0.1).abs() < 1e-9,
+            "{amps} A: {}",
+            g.limit_basis
+        );
+        // 12 − 1.5 − amps/4 − 10.9 − amps (the four parts share the current, then 1 Ω) is at or below −0.4 V,
+        // more than twice 0.1 V below its basis
+        assert!(
+            r.violations
+                .iter()
+                .any(|v| v.kind == ViolationKind::VoltageDrop && v.at.net == key("end")),
+            "{amps} A: {:?}",
+            r.violations
+        );
+    }
+}
+
+#[test]
+fn a_later_drop_after_a_dropped_reference_gives_no_false_violation() {
+    // end at (12 + 11 + 0.1 + 0.09 − 0.1) / 2.02 − 10.9 − 0.1 ≈ 0.436 V, above its 0.1 V basis: no drop at all
+    let r = shifted(0.1, true);
+    let end = pin(&r, "L", "1").voltage;
+    let expected = (12.0 + 11.0 + 10.0 / 100.0 + 9.0 / 100.0 - 0.1) / 2.02 - 10.9 - 0.1;
+    assert!((end - expected).abs() < 1e-3, "{end} vs {expected}");
+    assert!(
+        r.violations.iter().all(|v| v.at.net != key("end")),
+        "{:?}",
+        r.violations
+    );
 }
