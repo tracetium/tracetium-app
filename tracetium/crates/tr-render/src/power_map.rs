@@ -18,9 +18,7 @@ use egui::Color32;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use tr_model::units::UNITS_PER_MM;
-use tr_pdn::{
-    Barrel, DcProblem, DcResult, DeviceKind, LayerField, LayerIndex, Location, NetKey, Point,
-};
+use tr_pdn::{Barrel, DcProblem, DcResult, LayerField, LayerIndex, NetKey, Point, RailResult};
 
 /// Internal units per metre.
 const UNITS_PER_M: f64 = UNITS_PER_MM as f64 * 1000.0;
@@ -119,22 +117,10 @@ impl std::error::Error for PowerMapError {}
 
 /// Where the drop of a net is counted from.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub enum DropReference {
-    /// Rail with a nominal voltage ([`tr_pdn::RailResult`]): the voltage its worst drop is measured from, so that the
-    /// largest value of the map is the drop in the table of the rails. The limit is a share of `nominal`.
-    Supply {
-        /// Voltage without any drop.
-        volts: f64,
-        /// Nominal voltage of the rail.
-        nominal: f64,
-    },
-    /// Return net: the source's pin on it; the drop is the voltage difference to that pin.
-    Return {
-        /// Solved voltage of the pin.
-        volts: f64,
-        /// Nominal voltage of the source, the limit is a share of it.
-        source: f64,
-    },
+pub enum DropReference<'a> {
+    /// A rail: its drop is the solver's own ([`RailResult::drop_at`]), so that the largest value of the map is the drop
+    /// in the table of the rails. The limit is a share of [`RailResult::limit_basis`].
+    Rail(&'a RailResult),
     /// Net that is no rail (behind a resistor): the pin where the current enters it. No limit applies, because the
     /// net has no nominal voltage.
     Entry {
@@ -143,23 +129,32 @@ pub enum DropReference {
     },
 }
 
-impl DropReference {
+impl<'a> DropReference<'a> {
+    /// The reference of `net`; `None` when no pin feeds it.
+    pub fn of(result: &'a DcResult, net: &NetKey) -> Option<Self> {
+        let rail = result.rails.iter().find(|r| r.net == *net);
+        if let Some(rail) = rail.filter(|r| !r.measured_from.is_empty()) {
+            return Some(Self::Rail(rail));
+        }
+        let pins = result.pins.iter().filter(|p| p.net == *net);
+        pins.filter(|p| p.current < 0.0)
+            .map(|p| p.voltage)
+            .max_by(|a, b| a.abs().total_cmp(&b.abs()))
+            .map(|volts| Self::Entry { volts })
+    }
+
     /// The drop at a place with voltage `v`; positive = voltage lost.
     pub fn drop_at(&self, v: f64) -> f64 {
         match *self {
-            // a negative rail loses voltage towards zero
-            Self::Supply { volts, nominal } if nominal < 0.0 => v - volts,
-            Self::Supply { volts, .. } => volts - v,
-            Self::Return { volts, .. } | Self::Entry { volts } => (volts - v).abs(),
+            Self::Rail(rail) => rail.drop_at(v).unwrap_or(0.0),
+            Self::Entry { volts } => (volts - v).abs(),
         }
     }
 
-    /// Largest allowed drop in volts for a limit given as a share of the nominal voltage.
+    /// Largest allowed drop in volts for a limit given as a share.
     fn allowed(&self, fraction: Option<f64>) -> Option<f64> {
         match *self {
-            Self::Supply { nominal: n, .. } | Self::Return { source: n, .. } => {
-                fraction.map(|f| f * n.abs())
-            }
+            Self::Rail(rail) => fraction.map(|f| f * rail.limit_basis),
             Self::Entry { .. } => None,
         }
     }
@@ -272,7 +267,7 @@ impl PowerScene {
         let nets: BTreeSet<&NetKey> = fields.iter().map(|f| &f.net).collect();
         let references: BTreeMap<&NetKey, DropReference> = nets
             .iter()
-            .filter_map(|n| drop_reference(problem, result, n).map(|r| (*n, r)))
+            .filter_map(|n| DropReference::of(result, n).map(|r| (*n, r)))
             .collect();
         let mut without_reference = Vec::new();
         if options.kind == MapKind::Drop {
@@ -463,70 +458,69 @@ impl DensityStats {
     }
 }
 
-/// The voltage the drop of `net` is counted from, `None` when no pin feeds the net.
-fn drop_reference(problem: &DcProblem, result: &DcResult, net: &NetKey) -> Option<DropReference> {
-    let rail = result
-        .rails
-        .iter()
-        .filter(|r| r.net == *net && r.nominal != 0.0)
-        .max_by(|a, b| a.nominal.abs().total_cmp(&b.nominal.abs()));
-    if let Some((rail, v)) = rail.and_then(|r| Some((r, voltage_at(result, &r.worst_at)?))) {
-        return Some(DropReference::Supply {
-            volts: v + rail.worst_drop.copysign(rail.nominal),
-            nominal: rail.nominal,
-        });
-    }
-
-    let pins = || result.pins.iter().filter(|p| p.net == *net);
-    // a voltage source before a regulator; of several sources the lowest voltage, which has the strictest limit
-    let source_pin = problem
-        .devices
-        .iter()
-        .filter_map(|d| {
-            let (regulator, v, pos, neg) = match &d.kind {
-                DeviceKind::VoltageSource { v, pos, neg, .. } => (false, *v, pos, neg),
-                DeviceKind::Regulator {
-                    v_out,
-                    out_pos,
-                    out_neg,
-                    ..
-                } => (true, *v_out, out_pos, out_neg),
-                DeviceKind::CurrentSink { .. }
-                | DeviceKind::Resistor { .. }
-                | DeviceKind::Series { .. } => return None,
-            };
-            let t = [neg, pos].into_iter().find(|t| t.net == *net)?;
-            let volts = pins().find(|p| t.pins.contains(&p.pin))?.voltage;
-            Some((regulator, v, volts))
-        })
-        .min_by(|a, b| (a.0.cmp(&b.0)).then_with(|| a.1.abs().total_cmp(&b.1.abs())));
-    if let Some((_, source, volts)) = source_pin {
-        return Some(DropReference::Return { volts, source });
-    }
-    pins()
-        .filter(|p| p.current < 0.0)
-        .map(|p| p.voltage)
-        .max_by(|a, b| a.abs().total_cmp(&b.abs()))
-        .map(|volts| DropReference::Entry { volts })
+/// The solved values at one place of the shown copper ([`PowerScene::probe`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Probe {
+    /// Net of the copper.
+    pub net: NetKey,
+    /// Its layer.
+    pub layer: LayerIndex,
+    /// Volts, linear between the mesh nodes.
+    pub voltage: f64,
+    /// Volts; `None` when no pin feeds the net.
+    pub drop: Option<f64>,
+    /// Magnitude of the current density, A/m².
+    pub density: f64,
 }
 
-/// Voltage of the mesh node nearest to a place the solver reports.
-fn voltage_at(result: &DcResult, at: &Location) -> Option<f64> {
-    let away = |p: &Point| (p.x - at.at.x).hypot(p.y - at.at.y);
-    result
-        .fields
-        .iter()
-        .filter(|f| f.net == at.net && f.layer == at.layer)
-        .flat_map(|f| f.nodes.iter().zip(&f.voltage))
-        .min_by(|a, b| away(a.0).total_cmp(&away(b.0)))
-        .map(|(_, v)| *v)
+impl PowerScene {
+    /// The values at `at` (world units) on the copper drawn on top there; `None` outside the shown copper. `result` is
+    /// the one the scene was built from.
+    pub fn probe(&self, result: &DcResult, at: [f64; 2]) -> Option<Probe> {
+        let (mesh, t) = self
+            .meshes
+            .iter()
+            .rev()
+            .find_map(|m| Some((m, m.lookup.at(&m.pos, &m.triangles, at)?)))?;
+        let field = result
+            .fields
+            .iter()
+            .find(|f| f.net == mesh.net && f.layer == mesh.layer)?;
+        let [a, b, c] = *field.triangles.get(t)?;
+        let node = |i: u32| {
+            let i = i as usize;
+            Some((world(*field.nodes.get(i)?), *field.voltage.get(i)?))
+        };
+        let ((a, va), (b, vb), (c, vc)) = (node(a)?, node(b)?, node(c)?);
+        let area = |p: [f64; 2], q: [f64; 2], r: [f64; 2]| {
+            (q[0] - p[0]) * (r[1] - p[1]) - (r[0] - p[0]) * (q[1] - p[1])
+        };
+        let whole = area(a, b, c);
+        let share = |part: f64| {
+            if whole == 0.0 {
+                1.0 / 3.0
+            } else {
+                part / whole
+            }
+        };
+        let voltage =
+            va * share(area(at, b, c)) + vb * share(area(a, at, c)) + vc * share(area(a, b, at));
+        let j = *mesh.density.get(t)?;
+        Some(Probe {
+            net: mesh.net.clone(),
+            layer: mesh.layer,
+            voltage,
+            drop: DropReference::of(result, &mesh.net).map(|r| r.drop_at(voltage)),
+            density: j[0].hypot(j[1]),
+        })
+    }
 }
 
 /// Voltage or drop: one value per mesh node, colours blend inside a triangle (M5).
 fn smooth_mesh(
     f: &LayerField,
     kind: MapKind,
-    reference: Option<&DropReference>,
+    reference: Option<&DropReference<'_>>,
     scale: &Scale,
     fraction: Option<f64>,
 ) -> MapMesh {

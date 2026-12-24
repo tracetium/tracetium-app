@@ -535,6 +535,31 @@ pub struct RailReference {
     pub role: RailRole,
 }
 
+impl RailReference {
+    /// Voltage a place without any drop has, in the result's zero, volts.
+    pub fn no_drop(&self) -> f64 {
+        self.voltage + self.target
+    }
+
+    /// Drop at a place with voltage `u`, volts; positive = voltage lost (for a return net the deviation either way).
+    pub fn drop_at(&self, u: f64) -> f64 {
+        let lost = self.no_drop() - u;
+        match self.role {
+            RailRole::Output => lost * self.target.signum(),
+            RailRole::Return => lost.abs(),
+        }
+    }
+}
+
+impl RailResult {
+    /// Drop at a place of the rail with voltage `u`, volts, counted as [`RailResult::worst_drop`] is: the largest over
+    /// [`RailResult::measured_from`]. `None` when the result names no reference.
+    pub fn drop_at(&self, u: f64) -> Option<f64> {
+        let drops = self.measured_from.iter().map(|r| r.drop_at(u));
+        drops.reduce(f64::max)
+    }
+}
+
 /// Role in which a rail is judged (see [`RailResult`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
