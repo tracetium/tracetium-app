@@ -8,6 +8,7 @@ mod assoc_dimension;
 mod back_annotation;
 mod blank_docs;
 mod board_cutout_read;
+mod board_origin;
 mod board_shape_write;
 mod component_copy;
 mod drc_options_write;

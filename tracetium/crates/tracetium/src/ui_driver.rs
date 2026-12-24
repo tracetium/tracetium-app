@@ -4633,7 +4633,7 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
         "xselect" => cross_scripts::cross_select(arg),
         "recentdocs" => env_scripts::recent_docs(arg), // Q-343 (G23)
         // G23
-        "arrangerect" | "sheetsnap" | "selcopper" | "selphys" | "pinshort" | "view3dpresets" | "entrysync" => sheet_grid_scripts::by_name(name, arg),
+        "arrangerect" | "sheetsnap" | "selcopper" | "selphys" | "pinshort" | "view3dpresets" | "entrysync" | "boardorigin" => sheet_grid_scripts::by_name(name, arg),
         "docoptions" => doc_option_scripts::doc_options(arg), // Q-347
         "altdrag" => drag_scripts::alt_drag(arg), // Q-344 (G23)
         "ctrldrag" => drag_scripts::ctrl_drag(arg), // Q-293 (G23)

@@ -485,6 +485,7 @@ pub(crate) fn guide_manager_ui(
     let mut cmd = None;
     crate::inspector_section(ui, "GUIDE MANAGER");
     let guides = board.guides();
+    let org = board.origin();
     if guides.is_empty() {
         ui.add(egui::Label::new("No snap guides yet.").wrap());
     } else {
@@ -528,7 +529,7 @@ pub(crate) fn guide_manager_ui(
                 }
             });
             ui.horizontal(|ui| {
-                for (axis, v) in [("x", g.at.x), ("y", g.at.y)] {
+                for (axis, v, o) in [("x", g.at.x, org.x), ("y", g.at.y, org.y)] {
                     // a horizontal guide has no X, a vertical one no Y
                     let used = !((axis == "x" && g.kind == GuideKind::Horizontal)
                         || (axis == "y" && g.kind == GuideKind::Vertical));
@@ -536,8 +537,10 @@ pub(crate) fn guide_manager_ui(
                         continue;
                     }
                     ui.label(if axis == "x" { "X" } else { "Y" });
-                    if let Some(n) = narrow_field(ui, ("guide", i, axis), &format_length(v, metric))
+                    let shown = format_length(v - o, metric);
+                    if let Some(n) = narrow_field(ui, ("guide", i, axis), &shown)
                         .and_then(|t| parse_length(&t, unit_of(metric)))
+                        .and_then(|n| n.checked_add(o))
                         .map(file_res)
                     {
                         let mut ng = g.clone();
@@ -1087,6 +1090,7 @@ impl TracetiumApp {
         let mut cancel = false;
         let mut pick: Option<GridPick> = None;
         let metric = e.grid.metric;
+        let org = self.board_origin(&e.doc);
         let len_text = |c: Coord| format_length(c, metric);
         let title = if polar {
             "Polar Grid Editor"
@@ -1250,19 +1254,19 @@ impl TracetiumApp {
                     egui::Grid::new("grid_editor_origin")
                         .num_columns(2)
                         .show(ui, |ui| {
-                            for (label, key, v) in [
-                                ("Origin X", "grid_ox", &mut g.origin.x),
-                                ("Origin Y", "grid_oy", &mut g.origin.y),
+                            for (label, key, v, o) in [
+                                ("Origin X", "grid_ox", &mut g.origin.x, org.x),
+                                ("Origin Y", "grid_oy", &mut g.origin.y, org.y),
                             ] {
                                 ui.label(label);
                                 if let Some(n) = crate::propfield::prop_value_of(
                                     ui,
                                     key,
-                                    &len_text(*v),
+                                    &len_text(*v - o),
                                     (label, Some("the grid")),
                                     |t| {
                                         crate::propfield::length_reason(t, unit_of(metric))
-                                            .map(file_res)
+                                            .map(|n| file_res(n.saturating_add(o)))
                                     },
                                 ) {
                                     *v = n;
@@ -2122,6 +2126,7 @@ pub(crate) fn guide_properties_ui(
     metric: bool,
 ) -> Option<GuideCmd> {
     let guides = board.guides();
+    let org = board.origin();
     let picked: Vec<(usize, &SnapGuide)> = sel
         .iter()
         .filter_map(|i| Some((*i, guides.get(*i)?)))
@@ -2181,8 +2186,9 @@ pub(crate) fn guide_properties_ui(
                     continue;
                 };
                 let val = |g: &SnapGuide| if axis == "x" { g.at.x } else { g.at.y };
+                let o = if axis == "x" { org.x } else { org.y };
                 let text = if users.iter().all(|g| val(g) == val(u0)) {
-                    format_length(val(u0), metric)
+                    format_length(val(u0) - o, metric)
                 } else {
                     "*".to_string()
                 };
@@ -2194,6 +2200,7 @@ pub(crate) fn guide_properties_ui(
                 if let Some(n) = narrow_field(ui, ("guide_props", axis, sel.to_vec()), &text)
                     .filter(|t| t.trim() != "*")
                     .and_then(|t| parse_length(&t, unit_of(metric)))
+                    .and_then(|n| n.checked_add(o))
                     .map(file_res)
                 {
                     cmd = apply(&|g| {

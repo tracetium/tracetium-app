@@ -478,7 +478,7 @@ fn guides_paused_by_tab_selected_dragged_and_deleted_on_the_canvas() {
 }
 
 /// Retype the field showing `old` in the row labelled `label` (the text input nearest to that label).
-fn retype(h: &mut Harness<'static, TracetiumApp>, label: &str, old: &str, new: &str) {
+pub(crate) fn retype(h: &mut Harness<'static, TracetiumApp>, label: &str, old: &str, new: &str) {
     use egui::accesskit::Role;
     use egui_kittest::kittest::By;
     let at = h.get_by_label(label).rect().center();
