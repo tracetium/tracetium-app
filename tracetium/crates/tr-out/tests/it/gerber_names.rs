@@ -144,7 +144,7 @@ fn type_by_name(file: &str) -> &'static str {
         ("silk bottom", &[".gbo"]),
         ("mask top", &["mask", ".gts"]),
         ("mask bottom", &["sm", ".gbs"]),
-        ("paste top", &["paste", ".gtp"]),
+        ("paste top", &[".gtp"]),
         ("paste bottom", &[".gbp"]),
         ("drill top", &[".gd1", ".gg1"]),
         ("drill bottom", &[".gd2", ".gg2"]),
