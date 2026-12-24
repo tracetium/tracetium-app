@@ -378,6 +378,17 @@ fn a_local_label_gets_the_number_of_its_sheet() {
         let got = with_numbers(&p, Scope::Flat, false);
         assert!(got.iter().any(|n| n == want), "{want}: {got:?}");
     }
+    // before the ending of a differential pair, after any other name
+    for (label, want) in [
+        ("USB_P", "USB_20_P"),
+        ("USB_N", "USB_20_N"),
+        ("USB+", "USB+_20"),
+        ("USB_PX", "USB_PX_20"),
+    ] {
+        let p = sheets(&[Label(label)], &[], ["20", ""]);
+        let got = with_numbers(&p, Scope::Flat, false);
+        assert!(got.contains(&format!("{want}: A1")), "{want}: {got:?}");
+    }
     // without the option no name has a number
     let off =
         sheets(loc, loc, ["30", "20"]).compile_with(&options(Scope::Flat, false, true, false));

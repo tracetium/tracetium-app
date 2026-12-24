@@ -345,6 +345,27 @@ fn two_flagged_nets_named_alike_are_a_pair_and_its_class() {
     assert_eq!(nl.classes.warnings.len(), 2, "{:?}", nl.classes.warnings);
 }
 
+/// MEASURED: the number of the sheet goes before `_P` / `_N`, so the pair stays and has the number in its name.
+#[test]
+fn a_pair_stays_a_pair_with_the_number_of_its_sheet() {
+    let mut b = pair_sheet();
+    for y in [0.0, 1000.0] {
+        b.directive(-300.0, y, &[("DifferentialPair", "True")]);
+    }
+    let mut number = B::obj(SchKind::Parameter, 0.0, 0.0);
+    number.name = "SheetNumber".into();
+    number.text = "20".into();
+    b.add(number);
+    let sh = b.sheet("Main.SchDoc");
+    let prj = format!("[Design]\r\nAppendSheetNumberToLocalNets=1\r\n{PRJ}");
+    let nl = run(&[("Main.SchDoc", &sh)], &prj);
+    let dp = &nl.classes.diff_pairs;
+    assert_eq!(dp.len(), 1, "{dp:?} {:?}", nl.classes.warnings);
+    let names = [&dp[0].name, &dp[0].positive, &dp[0].negative];
+    assert_eq!(names, ["D_20", "D_20_P", "D_20_N"]);
+    assert!(nl.classes.warnings.is_empty(), "{:?}", nl.classes.warnings);
+}
+
 #[test]
 fn half_a_pair_makes_no_pair_and_says_so_kb_0312() {
     let mut b = pair_sheet();

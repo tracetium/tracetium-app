@@ -1,7 +1,9 @@
 //! Append Sheet Numbers to Local Nets (QUEUE Q-390, `AppendSheetNumberToLocalNets`): a net named by a net label gets the
 //! number of the label's sheet, `LOC` → `LOC_20`. MEASURED: the number is the sheet parameter `SheetNumber` as
 //! text (`2A` too); no number when it is empty or `*`, on a sheet placed in channels (its names have the channel), for
-//! an element of a bus, with a power port on the net, and with a port on the net on the label's own sheet.
+//! an element of a bus, with a power port on the net, and with a port on the net on the label's own sheet. The number
+//! goes before the ending `_P` / `_N` (`USB_P` → `USB_20_P`, with a pair directive or without), so the halves of a
+//! pair stay a pair; after every other name (`USB+` → `USB+_20`). Not measured: endings the project adds, `_p` / `_n`.
 //!
 //! In Global scope one label on several sheets makes one net. Which sheet's number the reference tool takes there was
 //! not found out; here it is the first sheet of the project.
@@ -22,6 +24,17 @@ fn number(sheet: &Sheet) -> Option<String> {
         .text
         .trim();
     (!p.is_empty() && p != "*").then(|| p.to_string())
+}
+
+/// `name` with the sheet `number`.
+pub(crate) fn with_number(name: &str, number: &str) -> String {
+    match ["_P", "_N"]
+        .iter()
+        .find_map(|end| Some((name.strip_suffix(end)?, end)))
+    {
+        Some((pair, end)) if !pair.is_empty() => format!("{pair}_{number}{end}"),
+        _ => format!("{name}_{number}"),
+    }
 }
 
 /// The names of the bus elements of `sheet`.

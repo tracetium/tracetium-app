@@ -495,7 +495,8 @@ pub struct Options {
     /// power port always goes before a port (MEASURED).
     pub power_names_first: bool,
     /// Among names of one kind the one of the highest sheet names the net, and an auto name comes from a part of the
-    /// highest sheet ([`higher_level_first`], MEASURED on two levels); not in Flat and Global scope (MEASURED). Off = the first in the alphabet on any sheet.
+    /// highest sheet ([`higher_level_first`], MEASURED on two levels); not in Flat and Global scope (MEASURED). Off =
+    /// the first in the alphabet on any sheet.
     pub higher_level_first: bool,
     /// A net named by a net label gets the number of its sheet ([`sheet_numbers`]; what gets none:
     /// `sheet_number.rs`).
@@ -1620,7 +1621,7 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
                     .is_some_and(|v| v.iter().any(|(kind, _)| *kind == "Power Port"))
             };
             let name = match numbers.of(n, &mut d) {
-                Some(number) if !power() => format!("{name}_{number}"),
+                Some(number) if !power() => sheet_number::with_number(&name, number),
                 _ => name,
             };
             (r, (prio, name))
