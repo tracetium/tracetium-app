@@ -44,6 +44,7 @@
 //!   f64 start, end angle – corpus, Q-109) and the holes in the plain f64 form. A record with `ISSHAPEBASED=TRUE` keeps
 //!   true arcs there while `Regions6` holds its outline flattened. Bodies carry `MODEL.2D.X` / `.Y` / `MODEL.3D.ROTZ`.
 use crate::pcbdoc::{read_pcbdoc_bytes, read_pcbdoc_mapped, Rec};
+use crate::pcbdoc::{ARC_KEEPOUT_MASK, FILL_KEEPOUT_MASK, TRACK_KEEPOUT_MASK};
 use std::collections::HashMap;
 use std::io::Read;
 use tr_model::units::{from_refeda, norm_deg, to_refeda};
@@ -360,24 +361,6 @@ fn lock_into(r: &mut [u8], locked: bool) {
         let fl = u16::from_le_bytes([r[6], r[7]]) & !crate::pcbdoc::PRIM_UNLOCKED;
         r[6..8].copy_from_slice(&fl.to_le_bytes());
     }
-}
-
-/// A new record of a keep-out track, arc or fill (one that was deleted, saved and brought back by Undo): the head flag
-/// and the kinds it forbids at body byte `at` – `head_into` writes every new record as no keep-out.
-fn keepout_into(r: &mut [u8], f: &tr_model::PrimFlags, at: usize) {
-    if !f.keepout {
-        return;
-    }
-    r[7] |= 0x02;
-    if let Some(b) = r.get_mut(5 + at) {
-        *b = f.keepout_restrictions();
-    }
-}
-
-/// Can a copy of the template record `r` hold the flags `f`? A short record of an old file has no byte for the
-/// restrictions; it always means that everything is forbidden.
-fn has_room(r: &[u8], f: &tr_model::PrimFlags, at: usize) -> bool {
-    !f.keepout || f.keepout_allows == 0 || r.len() > 5 + at
 }
 
 fn head_into(r: &mut [u8], layer: u8, net: u16) {
@@ -731,8 +714,7 @@ fn new_polygon_record(
 /// `KIND` = 0 solid copper, 1 polygon pour cutout, 3 board cutout (QUEUE Q-053; the corpus records of kind 1 and 3
 /// have the key set and the head of a free copper region). A board cutout also gets RefEDA's own keys and layer byte
 /// (Q-224, measured: byte 56, `V7_LAYER=MULTILAYER|LAYER=KEEPOUT|KEEPOUT=TRUE|ISBOARDCUTOUT=TRUE`; `KIND` 0 or 3).
-/// The locked flag is the region's. A keep-out region (pasted, or brought back by Undo after a save) is a copy of a
-/// keep-out region's record when the file has one; its head flag and `KEEPOUTRESTRICTIONS` are set from the region.
+/// The locked flag is the region's.
 fn new_free_region_record(
     rg: &tr_model::Region,
     recs: &[&[u8]],
@@ -757,23 +739,9 @@ fn new_free_region_record(
         .ok_or_else(|| err(format!("layer {:?} cannot be written", rg.layer)))?;
     let lname =
         v7_layer_name(layer).ok_or_else(|| err(format!("layer {:?} has no V7 name", rg.layer)))?;
-    let free_keepout = |r: &&&[u8]| {
-        r.len() >= 5 + 22 && {
-            let b = &r[5..];
-            let pl = u32::from_le_bytes([b[18], b[19], b[20], b[21]]) as usize;
-            b[2] & 0x02 != 0
-                && b[5..9] == [0xff; 4]
-                && b.get(22..22 + pl).is_some_and(|p| {
-                    let p = String::from_utf8_lossy(p);
-                    p.split('|').any(|kv| kv == "KIND=0")
-                        && !p.contains("PADINDEX")
-                        && !p.contains("ISBOARDCUTOUT=TRUE")
-                })
-        }
-    };
-    let solid_keepout = rg.flags.keepout && rg.kind == tr_model::RegionKind::Copper;
-    let own = recs.iter().find(|r| solid_keepout && free_keepout(r));
-    let (ty, mut head, mut props) = match own.or_else(|| recs.iter().find(free_copper)) {
+    let (ty, mut head, mut props) = match keepout::region_template(rg, recs)
+        .or_else(|| recs.iter().find(free_copper))
+    {
         Some(t) => {
             let b = &t[5..];
             let pl = u32_at(b, 18)?;
@@ -806,9 +774,7 @@ fn new_free_region_record(
         let fl = u16::from_le_bytes([r5[6], r5[7]]) & !crate::pcbdoc::PRIM_UNLOCKED;
         r5[6..8].copy_from_slice(&fl.to_le_bytes());
     }
-    if rg.flags.keepout {
-        r5[7] |= 0x02;
-    }
+    keepout::mark(&mut r5, &rg.flags, usize::MAX);
     head.copy_from_slice(&r5[5..23]);
     let holes =
         u16::try_from(rg.shape.holes.len()).map_err(|_| err("too many holes in one region"))?;
@@ -838,14 +804,7 @@ fn new_free_region_record(
         set_or_add_key(&mut props, "KEEPOUT", "TRUE");
         set_or_add_key(&mut props, "ISBOARDCUTOUT", "TRUE");
     }
-    if solid_keepout {
-        // absent in a record copied from plain copper: left out
-        let _ = set_key(&mut props, "LAYER", |_| lname.clone());
-    }
-    if solid_keepout || (rg.flags.keepout && rg.flags.keepout_allows != 0) {
-        let mask = rg.flags.keepout_restrictions().to_string();
-        set_or_add_key(&mut props, "KEEPOUTRESTRICTIONS", &mask);
-    }
+    keepout::region_keys(&mut props, rg, &lname);
     set_or_add_key(&mut props, "KIND", kind);
     if rg.kind == tr_model::RegionKind::Cavity {
         set_or_add_key(&mut props, "CAVITYHEIGHT", &mil_text(rg.cavity_height));
@@ -1139,9 +1098,7 @@ fn new_track_record(
         r.extend(body);
         r
     };
-    let tpl = template_record(recs, None)
-        .filter(|r| has_room(r, &t.flags, crate::pcbdoc::TRACK_KEEPOUT_MASK))
-        .unwrap_or(&fresh);
+    let tpl = keepout::template(recs, None, &t.flags, TRACK_KEEPOUT_MASK).unwrap_or(&fresh);
     let mut r = tpl.to_vec();
     if r.len() < 5 + 33 {
         return Err(err("track template record too short"));
@@ -1151,7 +1108,7 @@ fn new_track_record(
     set_v7_new(&mut r, 5 + 41, layer); // RefEDA takes the layer from this code, not from the byte
     head_into(&mut r, layer, net_index(t.net, map)?);
     lock_into(&mut r, t.flags.locked);
-    keepout_into(&mut r, &t.flags, crate::pcbdoc::TRACK_KEEPOUT_MASK);
+    keepout::mark(&mut r, &t.flags, TRACK_KEEPOUT_MASK);
     set_i32(&mut r, 5 + 13, to_refeda(t.start.x))?;
     set_i32(&mut r, 5 + 17, to_refeda(t.start.y))?;
     set_i32(&mut r, 5 + 21, to_refeda(t.end.x))?;
@@ -1184,9 +1141,7 @@ fn new_arc_record(
         r.extend(body);
         r
     };
-    let tpl = template_record(recs, None)
-        .filter(|r| has_room(r, &a.flags, crate::pcbdoc::ARC_KEEPOUT_MASK))
-        .unwrap_or(&fresh);
+    let tpl = keepout::template(recs, None, &a.flags, ARC_KEEPOUT_MASK).unwrap_or(&fresh);
     let mut r = tpl.to_vec();
     if r.len() < 5 + 33 {
         return Err(err("arc template record too short"));
@@ -1196,7 +1151,7 @@ fn new_arc_record(
     set_v7_new(&mut r, 5 + 52, layer); // RefEDA takes the layer from this code, not from the byte
     head_into(&mut r, layer, net_index(a.net, map)?);
     lock_into(&mut r, a.flags.locked);
-    keepout_into(&mut r, &a.flags, crate::pcbdoc::ARC_KEEPOUT_MASK);
+    keepout::mark(&mut r, &a.flags, ARC_KEEPOUT_MASK);
     set_i32(&mut r, 5 + 13, to_refeda(a.center.x))?;
     set_i32(&mut r, 5 + 17, to_refeda(a.center.y))?;
     set_i32(&mut r, 5 + 21, to_refeda(a.radius))?;
@@ -1226,9 +1181,7 @@ fn new_fill_rect_record(
         r.extend(body);
         r
     };
-    let tpl = template_record(recs, Some(5 + 50))
-        .filter(|r| has_room(r, &f.flags, crate::pcbdoc::FILL_KEEPOUT_MASK))
-        .unwrap_or(&fresh);
+    let tpl = keepout::template(recs, Some(5 + 50), &f.flags, FILL_KEEPOUT_MASK).unwrap_or(&fresh);
     let mut r = tpl.to_vec();
     if r.len() < 5 + 46 {
         return Err(err("fill template record too short"));
@@ -1240,7 +1193,7 @@ fn new_fill_rect_record(
     }
     head_into(&mut r, layer, net_index(f.net, map)?);
     lock_into(&mut r, f.flags.locked);
-    keepout_into(&mut r, &f.flags, crate::pcbdoc::FILL_KEEPOUT_MASK);
+    keepout::mark(&mut r, &f.flags, FILL_KEEPOUT_MASK);
     set_i32(&mut r, 5 + 13, to_refeda(f.corner1.x))?;
     set_i32(&mut r, 5 + 17, to_refeda(f.corner1.y))?;
     set_i32(&mut r, 5 + 21, to_refeda(f.corner2.x))?;
@@ -5415,6 +5368,8 @@ use text_flags::TextFlags;
 
 #[path = "pcbwrite_bodies.rs"]
 mod bodies;
+#[path = "pcbwrite_keepout.rs"]
+mod keepout;
 #[path = "pcbwrite_masks.rs"]
 mod masks;
 use bodies::{finish_extruded_body, old_form_to_board};
