@@ -95,6 +95,8 @@ mod palette;
 mod param_manager;
 mod params_grid;
 mod part_properties;
+mod pdn_app;
+mod pdn_panel;
 mod pdn_setup;
 mod pick_list;
 mod pin_placement;
