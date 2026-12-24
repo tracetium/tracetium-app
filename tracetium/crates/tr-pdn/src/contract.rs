@@ -438,7 +438,9 @@ pub struct PinResult {
     pub pin: PinRef,
     /// Net of the pin.
     pub net: NetKey,
-    /// Average voltage over the pin's contact patches, volts.
+    /// Voltage of the pin, volts: of its contacts, which are one node; for a through-hole pad whose soldered layer
+    /// is used ([`Terminal::soldered`]), of its contact on that layer, where the lead joins the copper (its other
+    /// layers sit lower or higher by the drop in the plating).
     pub voltage: f64,
     /// Current flowing from the copper into the pin, amperes (negative = out of the pin into the copper).
     pub current: f64,
@@ -621,6 +623,8 @@ impl Assumption {
     /// Through-hole pads whose soldered layer cannot be used ([`Terminal::soldered`]): it is not given, the pad has
     /// no contact on it, or no plating or copper of the net joins every layer of the pad to it. All their contacts
     /// are held at one potential and the current in their plating is not compared with [`Limits::max_barrel_current`].
+    /// Also named: pads whose layers are joined, but by no barrel inside the pad (its own hole matches no drill), so
+    /// the current between them goes through the net's copper and barrels elsewhere.
     pub const PAD_PLATING_NOT_CHECKED: &'static str = "pad-plating-not-checked";
 
     /// Creates an assumption from one of the codes above (or a new one) and an explanation.

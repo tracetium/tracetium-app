@@ -612,23 +612,42 @@ impl Model {
             join(&mut root, l.a, l.b);
         }
         let mut plating_short: Vec<String> = Vec::new();
+        let mut plating_around: Vec<String> = Vec::new();
         for (ni, ti, by_layer, l, name) in split {
-            // each layer's contact as one patch
+            // each layer's contact is one patch either way: joined at once, without copying the sets
             let mut patch: Vec<(usize, usize)> = Vec::new();
             for v in by_layer.values() {
                 for w in v.windows(2) {
                     patch.push((w[0], w[1]));
+                    join(&mut root, w[0], w[1]);
                 }
             }
-            let mut trial = root.clone();
-            for &(a, b) in &patch {
-                join(&mut trial, a, b);
-            }
-            let lead = find(&mut trial, by_layer[&l][0]);
-            if by_layer.values().all(|v| find(&mut trial, v[0]) == lead) {
+            let lead = find(&mut root, by_layer[&l][0]);
+            if by_layer.values().all(|v| find(&mut root, v[0]) == lead) {
                 merges.extend(patch);
-                root = trial;
                 lead_node.insert((ni, ti), by_layer[&l][0]);
+                // joined, but by no barrel inside the pad that reaches two of its layers (its own hole matches no
+                // drill): the current between its layers goes round through the net's other copper, so say so
+                let net = &problem.nets[ni];
+                let t = &net.terminals[ti];
+                let own = net.barrels.iter().enumerate().any(|(bi, b)| {
+                    let inside = t.contacts.iter().any(|c| {
+                        let outline = Poly {
+                            outer: c.poly.outer.clone(),
+                            holes: Vec::new(),
+                        };
+                        mesh::inside_or_on(&outline, b.at)
+                    });
+                    inside
+                        && barrel_nodes[&(ni, bi)]
+                            .iter()
+                            .filter(|(tl, _)| by_layer.contains_key(tl))
+                            .count()
+                            >= 2
+                });
+                if !own {
+                    plating_around.push(name);
+                }
             } else {
                 let nodes: Vec<usize> = by_layer.values().flatten().copied().collect();
                 for w in nodes.windows(2) {
@@ -638,6 +657,17 @@ impl Model {
                 lead_node.insert((ni, ti), nodes[0]);
                 plating_short.push(name);
             }
+        }
+        if !plating_around.is_empty() {
+            assumptions.push(Assumption::new(
+                Assumption::PAD_PLATING_NOT_CHECKED,
+                format!(
+                    "through-hole pads {}: no barrel inside the pad joins two of its layers, so the current between \
+                     its layers is taken through the net's copper and barrels elsewhere and their own plating carries \
+                     none",
+                    plating_around.join(", ")
+                ),
+            ));
         }
         if !plating_short.is_empty() {
             assumptions.push(Assumption::new(

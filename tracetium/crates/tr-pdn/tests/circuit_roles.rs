@@ -2696,3 +2696,84 @@ fn a_pad_with_only_a_blind_via_short_of_its_soldered_layer_is_held_at_one_potent
     );
     says_plating_not_checked(&r);
 }
+
+#[test]
+fn a_pad_joined_only_by_a_via_elsewhere_is_solved_through_it_and_says_so() {
+    // the pad's own barrel meets a hole that matches no drill (as two overlapping holes do), but the bottom land
+    // runs on to a via 7 mm away: the 2 A reach the soldered bottom layer through that via
+    let hole = || {
+        let mut q = rect(17.5, 0.5, 20.5, 3.5);
+        q.holes.push(circ(19.3, 2.0, 0.85));
+        q
+    };
+    let strip = |x0: f64| {
+        let mut q = rect(x0, 0.5, 20.5, 3.5);
+        q.holes.push(circ(19.3, 2.0, 0.85));
+        q
+    };
+    let mut lead = pad("L", "1", 0, hole());
+    lead.contacts.push(LayerContact {
+        layer: LayerIndex(1),
+        poly: hole(),
+    });
+    lead.soldered = Some(LayerIndex(1));
+    let mut hot = net(
+        "p",
+        0,
+        vec![strip(0.0)],
+        vec![pad("J", "1", 0, rect(0.0, 0.5, 1.0, 3.5)), lead],
+    );
+    hot.areas.push(LayerCopper {
+        layer: LayerIndex(1),
+        polys: vec![strip(11.0)],
+    });
+    hot.barrels = vec![
+        Barrel {
+            id: "pad:L.1".into(),
+            at: p(19.0, 2.0),
+            drill_m: 1.0 * MM,
+            plating_m: 25e-6,
+            from: LayerIndex(0),
+            to: LayerIndex(1),
+        },
+        Barrel {
+            id: "via:far".into(),
+            at: p(12.0, 2.0),
+            drill_m: 0.3 * MM,
+            plating_m: 25e-6,
+            from: LayerIndex(0),
+            to: LayerIndex(1),
+        },
+    ];
+    let gnd = net(
+        "gnd",
+        1,
+        vec![rect(0.0, 10.0, 20.0, 14.0)],
+        vec![
+            pad("J", "2", 1, rect(0.0, 10.0, 1.0, 14.0)),
+            pad("L", "2", 1, rect(19.0, 10.0, 20.0, 14.0)),
+        ],
+    );
+    let r = solve_dc(&problem(
+        two_layers(),
+        vec![hot, gnd],
+        vec![
+            src("s", 5.0, 0.0, dt("p", "J", "1"), dt("gnd", "J", "2")),
+            snk("l", 2.0, dt("p", "L", "1"), dt("gnd", "L", "2")),
+        ],
+    ))
+    .expect("solves");
+    let far = r.barrels.iter().find(|b| b.id == "via:far").expect("via");
+    assert!(rel(far.current, 2.0) < 1e-6, "{}", far.current);
+    let a: Vec<_> = r
+        .assumptions
+        .iter()
+        .filter(|a| a.code == Assumption::PAD_PLATING_NOT_CHECKED)
+        .collect();
+    assert_eq!(a.len(), 1, "{:?}", r.assumptions);
+    assert!(
+        a[0].detail.contains("L.1") && a[0].detail.contains("no barrel inside the pad"),
+        "{}",
+        a[0].detail
+    );
+}
