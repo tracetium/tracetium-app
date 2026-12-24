@@ -1,4 +1,4 @@
-//! ui-script of Edit › Find Text… on sheets (QUEUE Q-408); a module of its own (G22 module split).
+//! ui-scripts of Edit › Find Text… (QUEUE Q-408) and Edit › Replace Text… (Q-409) on sheets; a module of its own (G22 module split).
 use super::*;
 
 /// QUEUE Q-408: File › Open Project by Path… the sample, Child.SchDoc in front, Edit › Find Text…, "LIN_TX" + Enter:
@@ -103,6 +103,104 @@ pub(super) fn find_text(arg: &str) -> Option<Vec<(String, Step)>> {
         k("Find Text shown", Step::WaitLabel(c("Text to find"), 1)),
         k("Close", Step::Click(c("Close"))),
         k("Find Text gone", Step::WaitGone(c("Text to find"))),
+        k("settle", Step::Frames(5)),
+    ]);
+    Some(v)
+}
+
+/// QUEUE Q-409: the sample, Child.SchDoc in front, Edit › Replace Text…: SIG by `{IG=YNC}` with the prompt – the port
+/// on Child.SchDoc, then the net label on Top.SchDoc; Ctrl+H again, R1 by R7 without the prompt: the question about
+/// designators, first canceled with Esc, then answered. Save All: install_test reads SYNC and R7 from both files.
+pub(super) fn replace_text(arg: &str) -> Option<Vec<(String, Step)>> {
+    let k = |path: &str, s: Step| (c(path), s);
+    let none = egui::Modifiers::NONE;
+    let (top, child) = (c("Top.SchDoc"), c("Child.SchDoc"));
+    let press = |name: &str| k(name, Step::Click(c(name)));
+    let shown = |text: &str| k(&format!("shown: {text}"), Step::WaitLabel(c(text), 1));
+    let says = |text: &str| k(&format!("Messages: {text}"), Step::WaitPrefix(c(text)));
+    let fields = |find: &str, with: &str| {
+        vec![
+            shown("Text to find"),
+            k("settle (the field has the keyboard)", Step::Frames(3)),
+            k(&format!("Text to find: {find}"), Step::Type(c(find))),
+            k("Tab to Replace with", Step::Key(egui::Key::Tab, none)),
+            k("settle", Step::Frames(3)),
+            k(
+                "select the old text",
+                Step::Key(egui::Key::A, egui::Modifiers::COMMAND),
+            ),
+            k(&format!("Replace with: {with}"), Step::Type(c(with))),
+        ]
+    };
+    let mut v = vec![
+        press("File"),
+        press("Open Project by Path…"),
+        k("Open Project › path field", Step::ClickTextInput),
+        k("Open Project › type the path", Step::Type(arg.to_string())),
+        press("Open"),
+        shown("Demo.PrjPcb"),
+        k(
+            "Projects › double-click Child.SchDoc",
+            Step::DoubleClick(child.clone(), false),
+        ),
+        k("Child.SchDoc tab open", Step::WaitTab(child.clone())),
+        k("settle (view fitted)", Step::Frames(10)),
+        press("Edit"),
+        press("Replace Text…  Ctrl+H"),
+        k(
+            "Replace waits for a text",
+            Step::WaitEnabled(c("Replace"), false),
+        ),
+    ];
+    v.extend(fields("SIG", "{IG=YNC}"));
+    v.extend([
+        press("Match Case"),
+        press("Replace"),
+        shown("Match 1 of 2: Port in Child.SchDoc"),
+        shown("\"SIG\" → \"SYNC\""),
+        k("the port is selected", Step::WaitSelected(child.clone(), 1)),
+        press("Replace This"),
+        shown("Match 2 of 2: Net Label in Top.SchDoc"),
+        k("Top.SchDoc tab open", Step::WaitTab(top.clone())),
+        k(
+            "the view is on the net label",
+            Step::WaitJumpFocus(top.clone(), true),
+        ),
+        k(
+            "the first button has the keyboard: Enter",
+            Step::Key(egui::Key::Enter, none),
+        ),
+        says("Replace Text Demo: \"SIG\" → \"{IG=YNC}\" – 2 texts changed on 2 sheets"),
+        says("[Info] \"SIG\" → \"SYNC\" – Port in Child.SchDoc at ("),
+        press("Close"),
+        k("Replace Text gone", Step::WaitGone(c("Text to find"))),
+        k("Ctrl+H", Step::Key(egui::Key::H, egui::Modifiers::COMMAND)),
+    ]);
+    v.extend(fields("R1", "R7"));
+    let question = "Only designators match (1). Change them?";
+    v.extend([
+        press("Prompt On Replace"),
+        press("Replace All"),
+        shown(question),
+        k("Esc ends the question", Step::Key(egui::Key::Escape, none)),
+        shown("Canceled, nothing changed"),
+        press("Replace All"),
+        shown(question),
+        press("Change Designators"),
+        says("Replace Text Demo: \"R1\" → \"R7\" – 1 text changed on 1 sheet"),
+        k("Esc closes the window", Step::Key(egui::Key::Escape, none)),
+        k("Replace Text gone", Step::WaitGone(c("Text to find"))),
+        press("File"),
+        press("Save All"),
+        press("File"),
+        k(
+            "File › Save All is disabled after saving",
+            Step::WaitEnabled(c("Save All"), false),
+        ),
+        k(
+            "close the menu (Escape)",
+            Step::Key(egui::Key::Escape, none),
+        ),
         k("settle", Step::Frames(5)),
     ]);
     Some(v)

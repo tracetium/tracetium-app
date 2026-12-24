@@ -5,6 +5,12 @@ use egui::{epaint::TextShape, Align2, Color32, FontId, Painter, Pos2, Shape, Str
 use tr_model::sch::{SchId, SchKind, SchObject, Sheet};
 use tr_model::units::{mil, Coord, Point, Rect as WRect};
 
+mod title_block;
+pub use title_block::{
+    set_document_paths, set_title_block_date, standard_block_origin, title_block, title_block_file,
+    title_block_placeholder_at, TitleBlock, STANDARD_BLOCK_SIZE_MIL, TITLE_BLOCK_PLACEHOLDER,
+};
+
 /// What a paint call drew (for tests and the smoke report).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PaintStats {
@@ -80,6 +86,8 @@ pub struct PaintStats {
     pub style_marks: usize,
     /// Power ports drawn per stored Style ordinal 0…10 (QUEUE Q-056; an unknown ordinal counts as Bar).
     pub power_styles: [usize; 11],
+    /// Off Sheet Connectors drawn (QUEUE Q-400).
+    pub off_sheet_connectors: usize,
     /// Texts drawn with the document's own font face (QUEUE Q-055, `sheet_fonts`) and texts still drawn with the UI
     /// font because their face is bound only from the next frame on.
     pub doc_font: usize,
@@ -98,10 +106,10 @@ pub struct PaintStats {
     /// Designators drawn with a part suffix, per [`tr_model::sch::PartSuffixStyle`] (Alpha `U1A`, dot `U1.1`, colon
     /// `U1:1`; QUEUE Q-032).
     pub part_suffixes: [usize; 3],
-    /// Standard title blocks drawn as measured (A4, QUEUE Q-240).
+    /// Title blocks (Standard or ANSI) drawn as measured (QUEUE Q-240, Q-306).
     pub title_block: usize,
-    /// Standard title blocks on a sheet form without a measured look, drawn as the placeholder
-    /// `unsupported: standard title block` (Q-240, D-112).
+    /// Title blocks on a sheet form without a measured look, drawn as the placeholder
+    /// `unsupported: title block` (Q-240, D-112).
     pub title_block_placeholder: usize,
     /// Special strings whose value came (at least partly) from a project parameter (QUEUE Q-240).
     pub special_from_project: usize,
@@ -189,9 +197,11 @@ pub fn text_ink(o: &SchObject) -> Color32 {
 
 static IMAGES: std::sync::Mutex<Vec<(String, egui::TextureId)>> = std::sync::Mutex::new(Vec::new());
 
+/// UniqueID of an object → the text its mentions show.
+type Names = std::collections::HashMap<String, String>;
+
 /// Display text of mentioned objects by their UniqueID (see [`mention_text`]); set by the UI per open project.
-static MENTIONS: std::sync::Mutex<Option<std::collections::HashMap<String, String>>> =
-    std::sync::Mutex::new(None);
+static MENTIONS: std::sync::Mutex<Option<Names>> = std::sync::Mutex::new(None);
 
 /// Set the names object mentions show (UniqueID → wire net name / component designator) – the UI computes them from
 /// the compiled project; an empty map clears them.
@@ -204,6 +214,109 @@ thread_local! {
     /// project is open. The headless report then never depends on the names another open document set in
     /// [`MENTIONS`] (QUEUE Q-241: parallel tests in one process shared the map and the counts differed run to run).
     static HEADLESS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The names of [`with_mentions`] on this thread; `None` = the ones of the window ([`MENTIONS`]).
+    static OWN_MENTIONS: std::cell::RefCell<Option<std::rc::Rc<Names>>> =
+        const { std::cell::RefCell::new(None) };
+    /// Set by [`with_image_pixels`]: sheet images are the registered pixels, not the window's textures.
+    static OWN_PIXELS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The images of [`with_images`] on this thread; `None` = the registered ones ([`IMAGE_PIXELS`]).
+    static OWN_IMAGES: std::cell::RefCell<Option<std::rc::Rc<[NamedPixels]>>> =
+        const { std::cell::RefCell::new(None) };
+    /// The sheet of [`with_sheet_images`] on this thread.
+    static OF_SHEET: std::cell::RefCell<Option<std::sync::Arc<SheetImages>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Run `f` with `names` for the object mentions painted on this thread. The names the window uses ([`set_mentions`])
+/// stay as they are.
+pub fn with_mentions<R>(
+    names: std::collections::HashMap<String, String>,
+    f: impl FnOnce() -> R,
+) -> R {
+    let old = OWN_MENTIONS.with(|m| m.replace(Some(names.into())));
+    let _back = crate::palette::AtEnd(|| {
+        OWN_MENTIONS.with(|m| m.replace(old.clone()));
+    });
+    f()
+}
+
+/// Run `f` for a picture painted outside the window: embedded images get the stand-in ids of their registered pixels
+/// ([`output_image`]) as in an output, because a texture of the window is unknown to another egui context. The colours
+/// stay the ones of the window.
+pub fn with_image_pixels<R>(f: impl FnOnce() -> R) -> R {
+    let old = OWN_PIXELS.with(|p| p.replace(true));
+    let _back = crate::palette::AtEnd(|| OWN_PIXELS.with(|p| p.set(old)));
+    f()
+}
+
+/// Run `f` with exactly `images` as the pixels of the embedded images painted on this thread. Two sheets can embed
+/// different images under one name: a picture of one sheet then never shows the image of the other. The registered
+/// images ([`register_image_pixels`]) stay as they are.
+pub fn with_images<R>(images: Vec<DecodedImage>, f: impl FnOnce() -> R) -> R {
+    let mut own = Vec::new();
+    for im in images {
+        put_pixels(&mut own, im);
+    }
+    let old = OWN_IMAGES.with(|m| m.replace(Some(own.into())));
+    let _back = crate::palette::AtEnd(|| {
+        OWN_IMAGES.with(|m| m.replace(old.clone()));
+    });
+    f()
+}
+
+/// The embedded images of one sheet of the open project ([`register_sheet_images`]).
+#[derive(Debug, Default)]
+pub struct SheetImages {
+    textures: Vec<(String, egui::TextureId)>,
+    pixels: Vec<NamedPixels>,
+    /// Lower-case names of embedded images nobody can decode: drawn as a frame, never as another sheet's image.
+    unreadable: Vec<String>,
+}
+
+/// The painted sheet embeds an image under this lower-case name, but it cannot be decoded.
+fn unreadable(key: &str) -> bool {
+    let of = |s: &SheetImages| s.unreadable.iter().any(|k| k == key);
+    OF_SHEET.with(|m| m.borrow().as_deref().is_some_and(of))
+}
+
+/// Run `f`, which paints a sheet of the open project, with the sheet's own `images` first: in the window their
+/// textures, in outputs and pictures outside the window their pixels. A name the sheet does not embed (an image pasted
+/// from another sheet) is still looked up among the registered images of the project.
+pub fn with_sheet_images<R>(
+    images: Option<std::sync::Arc<SheetImages>>,
+    f: impl FnOnce() -> R,
+) -> R {
+    let old = OF_SHEET.with(|m| m.replace(images));
+    let _back = crate::palette::AtEnd(|| {
+        OF_SHEET.with(|m| m.replace(old.clone()));
+    });
+    f()
+}
+
+/// Register the decoded images of one sheet with their window textures and return them for [`with_sheet_images`].
+/// `unreadable`: the names of its images that cannot be decoded.
+pub fn register_sheet_images(
+    images: Vec<(DecodedImage, egui::TextureId)>,
+    unreadable: &[String],
+) -> SheetImages {
+    let mut own = SheetImages {
+        unreadable: unreadable.iter().map(|n| n.to_ascii_lowercase()).collect(),
+        ..Default::default()
+    };
+    for (image, texture) in images {
+        put_texture(&mut own.textures, &image.0, texture);
+        put_pixels(&mut own.pixels, image);
+    }
+    let mut g = IMAGES.lock().unwrap_or_else(|e| e.into_inner());
+    for (name, texture) in &own.textures {
+        put_texture(&mut g, name, *texture);
+    }
+    let mut g = IMAGE_PIXELS.lock().unwrap_or_else(|e| e.into_inner());
+    for (key, px) in &own.pixels {
+        g.retain(|(k, _)| k != key);
+        g.push((key.clone(), px.clone()));
+    }
+    own
 }
 
 /// Tester issue #3: a text frame / text can hold OBJECT MENTIONS `@{"Id":"<sheet id>\<object id>","ObjectType":n}`
@@ -222,7 +335,9 @@ pub fn mention_text_counted(text: &str) -> (std::borrow::Cow<'_, str>, usize) {
     }
     let mut resolved = 0;
     let headless = HEADLESS.with(|h| h.get());
+    let own = OWN_MENTIONS.with(|m| m.borrow().clone());
     let g = MENTIONS.lock().unwrap_or_else(|e| e.into_inner());
+    let names = own.as_deref().or(g.as_ref()).filter(|_| !headless);
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(i) = rest.find("@{\"Id\":\"") {
@@ -236,7 +351,7 @@ pub fn mention_text_counted(text: &str) -> (std::borrow::Cow<'_, str>, usize) {
         let token = &after[..=end];
         let id = token["@{\"Id\":\"".len()..].split('"').next().unwrap_or("");
         let obj = id.rsplit('\\').next().unwrap_or(id);
-        if let Some(name) = g.as_ref().filter(|_| !headless).and_then(|m| m.get(obj)) {
+        if let Some(name) = names.and_then(|m| m.get(obj)) {
             out.push_str(name);
             resolved += 1;
         }
@@ -249,28 +364,38 @@ pub fn mention_text_counted(text: &str) -> (std::borrow::Cow<'_, str>, usize) {
 /// Register the texture of an embedded image under the Image record's `FileName` (case-insensitive; the UI decodes
 /// the SchDoc's `Storage` stream and keeps the texture alive).
 pub fn register_image(file_name: &str, tex: egui::TextureId) {
-    let key = file_name.to_ascii_lowercase();
     let mut g = IMAGES.lock().unwrap_or_else(|e| e.into_inner());
-    g.retain(|(k, _)| *k != key);
-    g.push((key, tex));
+    put_texture(&mut g, file_name, tex);
 }
 
-/// The registered texture of an embedded image, if any. While an output is drawn (Smart PDF) it is the stand-in id
-/// of the image's registered pixels ([`register_image_pixels`], [`output_image`]) – the PDF writer embeds them.
+/// Adds a texture to `list`; it replaces one of the same name.
+fn put_texture(list: &mut Vec<(String, egui::TextureId)>, file_name: &str, tex: egui::TextureId) {
+    let key = file_name.to_ascii_lowercase();
+    list.retain(|(k, _)| *k != key);
+    list.push((key, tex));
+}
+
+/// The registered texture of an embedded image, if any. While an output (Smart PDF) or a picture outside the window
+/// ([`with_image_pixels`]) is drawn it is the stand-in id of the image's registered pixels
+/// ([`register_image_pixels`], [`output_image`]) – the PDF writer embeds them.
 pub fn image_texture(file_name: &str) -> Option<egui::TextureId> {
     if file_name.is_empty() {
         return None;
     }
     let key = file_name.to_ascii_lowercase();
-    if crate::palette::in_output() {
-        let g = IMAGE_PIXELS.lock().unwrap_or_else(|e| e.into_inner());
-        return g
-            .iter()
-            .find(|(k, _)| *k == key)
-            .map(|(_, px)| egui::TextureId::User(OUTPUT_IMAGE_BASE + px.id));
+    if crate::palette::in_output() || OWN_PIXELS.with(|p| p.get()) {
+        return pixels(|(k, _)| *k == key, unreadable(&key))
+            .map(|px| egui::TextureId::User(OUTPUT_IMAGE_BASE + px.id));
     }
-    let g = IMAGES.lock().unwrap_or_else(|e| e.into_inner());
-    g.iter().find(|(k, _)| *k == key).map(|(_, t)| *t)
+    let find = |list: &[(String, egui::TextureId)]| {
+        let mut named = list.iter().filter(|(k, _)| *k == key);
+        named.next().map(|(_, t)| *t)
+    };
+    let own = OF_SHEET.with(|m| m.borrow().as_ref().and_then(|s| find(&s.textures)));
+    if own.is_none() && unreadable(&key) {
+        return None;
+    }
+    own.or_else(|| find(&IMAGES.lock().unwrap_or_else(|e| e.into_inner())))
 }
 
 /// Decoded pixels of an embedded image for outputs (QUEUE Q-228, RefEDA measurement "Kind 9": the Smart PDF holds
@@ -288,21 +413,49 @@ pub struct ImagePixels {
 /// First user texture id of the output stand-ins (far above any id the UI hands out).
 const OUTPUT_IMAGE_BASE: u64 = 0x7472_0000_0000;
 
-static IMAGE_PIXELS: std::sync::Mutex<Vec<(String, std::sync::Arc<ImagePixels>)>> =
-    std::sync::Mutex::new(Vec::new());
+/// An image under its lower-case file name.
+type NamedPixels = (String, std::sync::Arc<ImagePixels>);
+
+/// A decoded image of a sheet file: file name, width, height, straight RGBA rows from the top.
+pub type DecodedImage = (String, u32, u32, Vec<u8>);
+
+static IMAGE_PIXELS: std::sync::Mutex<Vec<NamedPixels>> = std::sync::Mutex::new(Vec::new());
 static IMAGE_PIXEL_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Register the decoded pixels of an embedded image under the Image record's `FileName` (case-insensitive) so
 /// outputs can embed it; `rgba` must hold `w * h * 4` bytes (otherwise nothing is registered).
 pub fn register_image_pixels(file_name: &str, w: u32, h: u32, rgba: Vec<u8>) {
+    let mut g = IMAGE_PIXELS.lock().unwrap_or_else(|e| e.into_inner());
+    put_pixels(&mut g, (file_name.to_string(), w, h, rgba));
+}
+
+/// Adds an image to `list`; it replaces one of the same name.
+fn put_pixels(list: &mut Vec<NamedPixels>, (file_name, w, h, rgba): DecodedImage) {
     if w == 0 || h == 0 || rgba.len() != w as usize * h as usize * 4 {
         return;
     }
     let key = file_name.to_ascii_lowercase();
     let id = IMAGE_PIXEL_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let mut g = IMAGE_PIXELS.lock().unwrap_or_else(|e| e.into_inner());
-    g.retain(|(k, _)| *k != key);
-    g.push((key, std::sync::Arc::new(ImagePixels { id, w, h, rgba })));
+    list.retain(|(k, _)| *k != key);
+    list.push((key, std::sync::Arc::new(ImagePixels { id, w, h, rgba })));
+}
+
+/// The first image for which `is` holds, among the ones this thread paints with.
+/// `own_only`: not among those of other sheets.
+fn pixels(
+    is: impl Fn(&NamedPixels) -> bool,
+    own_only: bool,
+) -> Option<std::sync::Arc<ImagePixels>> {
+    let find = |list: &[NamedPixels]| list.iter().find(|e| is(e)).map(|(_, px)| px.clone());
+    match OWN_IMAGES.with(|m| m.borrow().clone()) {
+        Some(own) => find(&own),
+        None => OF_SHEET
+            .with(|m| m.borrow().as_ref().and_then(|s| find(&s.pixels)))
+            .or_else(|| {
+                let all = IMAGE_PIXELS.lock().unwrap_or_else(|e| e.into_inner());
+                find(&all).filter(|_| !own_only)
+            }),
+    }
 }
 
 /// The registered pixels behind an output texture stand-in (see [`image_texture`]).
@@ -311,10 +464,7 @@ pub fn output_image(tex: egui::TextureId) -> Option<std::sync::Arc<ImagePixels>>
         return None;
     };
     let id = u.checked_sub(OUTPUT_IMAGE_BASE)?;
-    let g = IMAGE_PIXELS.lock().unwrap_or_else(|e| e.into_inner());
-    g.iter()
-        .find(|(_, px)| px.id == id)
-        .map(|(_, px)| px.clone())
+    pixels(|(_, px)| px.id == id, false)
 }
 
 /// How a sheet text's special string was shown (QUEUE Q-231).
@@ -455,137 +605,7 @@ fn anchor(j: u8) -> Align2 {
     }
 }
 
-/// The sheet's Standard title block (sheet record key `TitleBlockOn`, QUEUE Q-240).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TitleBlock {
-    /// `TitleBlockOn` is not `T` (an absent key counts as off – UNVERIFIED default; a new sheet stores `T`).
-    Off,
-    /// On, on the one sheet form measured in RefEDA: A4 standard sheet (`SheetStyle` 0 or absent, no custom size),
-    /// Standard block style (`DocumentBorderStyle` 0 or absent), border on.
-    StandardA4,
-    /// On, on a sheet form whose block was never measured (other sizes, custom size, ANSI style, no border): drawn
-    /// as the visible placeholder [`TITLE_BLOCK_PLACEHOLDER`] (D-112: never an invented shape, never dropped).
-    Unmeasured,
-}
-
-/// The placeholder text of a Standard title block on a sheet form without a measured look.
-pub const TITLE_BLOCK_PLACEHOLDER: &str = "unsupported: standard title block";
-
-/// Which title block `sheet` shows.
-pub fn title_block(sheet: &Sheet) -> TitleBlock {
-    let Some(p) = sheet.objects.first().map(|o| &o.props) else {
-        return TitleBlock::Off;
-    };
-    if !p.flag("TitleBlockOn") {
-        return TitleBlock::Off;
-    }
-    let measured = sheet.border
-        && !p.flag("UseCustomSheet")
-        && p.get_i64("SheetStyle").unwrap_or(0) == 0
-        && p.get_i64("DocumentBorderStyle").unwrap_or(0) == 0;
-    if measured {
-        TitleBlock::StandardA4
-    } else {
-        TitleBlock::Unmeasured
-    }
-}
-
-/// Today's date as the Standard title block shows it (RefEDA: MM.DD.YYYY, a different order than `=CurrentDate`);
-/// set by the UI (empty = the field stays empty).
-static TITLE_BLOCK_DATE: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
-
-/// Set the date of the Standard title block's Date field (already formatted MM.DD.YYYY).
-pub fn set_title_block_date(date: String) {
-    *TITLE_BLOCK_DATE.lock().unwrap_or_else(|e| e.into_inner()) = date;
-}
-
-/// Full paths of the open project's documents, for the title block's File field (set by the UI with the project
-/// parameters; a sheet not in the list shows its file name).
-static DOCUMENT_PATHS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
-
-/// Set the full paths of the open project's documents (an empty list clears them).
-pub fn set_document_paths(paths: Vec<String>) {
-    *DOCUMENT_PATHS.lock().unwrap_or_else(|e| e.into_inner()) = paths;
-}
-
-/// The File field of the Standard title block (measured: `C:\Users\..\Sheet2.SchDoc` = the first two parts of the
-/// full path, `..`, the file name). A path of three parts or fewer is shown whole (UNVERIFIED); without a known path
-/// the file name alone.
-pub fn title_block_file(sheet: &Sheet) -> String {
-    let paths = DOCUMENT_PATHS.lock().unwrap_or_else(|e| e.into_inner());
-    let full = paths.iter().find(|p| {
-        p.rsplit(['/', '\\'])
-            .next()
-            .is_some_and(|f| f.eq_ignore_ascii_case(&sheet.file_name))
-    });
-    let Some(full) = full else {
-        return sheet.file_name.clone();
-    };
-    let sep = if full.contains('\\') { '\\' } else { '/' };
-    let parts: Vec<&str> = full.split(['/', '\\']).collect();
-    if parts.len() <= 3 {
-        return full.clone();
-    }
-    let file = parts[parts.len() - 1];
-    format!("{}{sep}{}{sep}..{sep}{file}", parts[0], parts[1])
-}
-
-/// Standard title block of an A4 sheet as measured in RefEDA (reports/refeda-session/README.md › Kind 8, Smart PDF of
-/// tests-local/refeda-session/D112_titleblock): 3500 × 800 mil in the inner corner bottom right, thinnest lines,
-/// captions and values in the sheet's font 1 (Times New Roman 10 on a new sheet), black. Offsets in mil from the
-/// block's bottom-left corner; texts by their first glyph origin on the baseline. With the reference zones off the
-/// block sits in the sheet corner itself, 200 mil further right and down on A4 (measured, QUEUE Q-428).
-mod std_block {
-    pub const W: f64 = 3500.0;
-    pub const H: f64 = 800.0;
-    /// Lines inside the block (its right and bottom edge are the inner frame).
-    pub const LINES: [[f64; 4]; 8] = [
-        [0.0, 800.0, 3500.0, 800.0],
-        [0.0, 500.0, 3500.0, 500.0],
-        [0.0, 200.0, 3500.0, 200.0],
-        [0.0, 100.0, 3500.0, 100.0],
-        [0.0, 800.0, 0.0, 0.0],
-        [2500.0, 500.0, 2500.0, 200.0],
-        [500.0, 500.0, 500.0, 200.0],
-        [2000.0, 200.0, 2000.0, 0.0],
-    ];
-    pub const CAPTIONS: [(&str, f64, f64); 8] = [
-        ("Title", 47.7, 718.4),
-        ("Size", 47.7, 418.9),
-        ("Number", 550.3, 418.9),
-        ("Revision", 2547.5, 418.9),
-        ("Date:", 47.7, 119.4),
-        ("Sheet   of", 2048.2, 119.4),
-        ("File:", 47.7, 19.6),
-        ("Drawn By:", 2048.2, 19.6),
-    ];
-    /// The only filled fields (Title, Number, Revision, Sheet / of and Drawn By stay empty: the block reads no
-    /// parameters – measured with Title / DocumentNumber / Revision / DrawnBy set).
-    pub const SIZE_AT: (f64, f64) = (97.6, 269.2);
-    pub const DATE_AT: (f64, f64) = (500.4, 119.4);
-    pub const FILE_AT: (f64, f64) = (500.4, 19.6);
-}
-
-/// Width and height of the measured Standard title block, mil.
-pub const STANDARD_BLOCK_SIZE_MIL: (f64, f64) = (std_block::W, std_block::H);
-
-/// Bottom-left corner of the sheet's Standard title block; None when it shows none or one that was never measured.
-pub fn standard_block_origin(sheet: &Sheet) -> Option<Point> {
-    if title_block(sheet) != TitleBlock::StandardA4 {
-        return None;
-    }
-    let m = sheet.reference_zones().map(|z| z.2).unwrap_or(0);
-    Some(Point::new(sheet.width - m - mil(std_block::W), m))
-}
-
-/// Where the placeholder of an unmeasured title block sits (its square's centre): 2000 mil left of and 400 mil above
-/// the inner corner bottom right – inside the area a block occupies (the Messages row jumps here).
-pub fn title_block_placeholder_at(sheet: &Sheet) -> Point {
-    let m = sheet.reference_zones().map(|z| z.2).unwrap_or(0);
-    Point::new(sheet.width - m - mil(2000.0), m + mil(400.0))
-}
-
-/// Ink of the sheet frame, reference zones and Standard title block: black (document colours) or the brand frame colour.
+/// Ink of the sheet frame, reference zones and title block: black (document colours) or the brand frame colour.
 fn frame_ink(brand: bool) -> Color32 {
     if brand {
         crate::palette::SCH_FRAME
@@ -594,87 +614,13 @@ fn frame_ink(brand: bool) -> Color32 {
     }
 }
 
-/// Draw the sheet's Standard title block (QUEUE Q-240): the measured A4 block, or the placeholder on a sheet form
-/// without a measured look.
-fn standard_title_block(cx: &mut Ctx<'_>, brand: bool) {
-    if title_block(cx.sheet) == TitleBlock::Off {
-        return;
-    }
-    let Some(o) = standard_block_origin(cx.sheet) else {
-        let at = title_block_placeholder_at(cx.sheet);
-        let d = mil(20.0);
-        let s = Stroke::new(1.0, UNSUPPORTED_INK);
-        cx.poly(
-            &[
-                at + Point::new(-d, -d),
-                at + Point::new(d, -d),
-                at + Point::new(d, d),
-                at + Point::new(-d, d),
-            ],
-            true,
-            s,
-            None,
-        );
-        cx.text(
-            at + Point::new(2 * d, 0),
-            TITLE_BLOCK_PLACEHOLDER,
-            1,
-            0,
-            3,
-            UNSUPPORTED_INK,
-        );
-        cx.stats.title_block_placeholder += 1;
-        return;
-    };
-    let col = frame_ink(brand);
-    let at = |x: f64, y: f64| o + Point::new(mil(x), mil(y));
-    let st = Stroke::new(1.0, col);
-    for [x0, y0, x1, y1] in std_block::LINES {
-        let seg = [cx.v.to_screen(at(x0, y0)), cx.v.to_screen(at(x1, y1))];
-        cx.shapes.push(Shape::line_segment(seg, st));
-    }
-    for (s, x, y) in std_block::CAPTIONS {
-        cx.text_on_baseline(at(x, y), s, 1, 0, false, col);
-    }
-    let size = "A4";
-    cx.text_on_baseline(
-        at(std_block::SIZE_AT.0, std_block::SIZE_AT.1),
-        size,
-        1,
-        0,
-        false,
-        col,
-    );
-    let date = TITLE_BLOCK_DATE
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .clone();
-    cx.text_on_baseline(
-        at(std_block::DATE_AT.0, std_block::DATE_AT.1),
-        &date,
-        1,
-        0,
-        false,
-        col,
-    );
-    let file = title_block_file(cx.sheet);
-    cx.text_on_baseline(
-        at(std_block::FILE_AT.0, std_block::FILE_AT.1),
-        &file,
-        1,
-        0,
-        false,
-        col,
-    );
-    cx.stats.title_block += 1;
-}
-
 /// Reference zones (owner 2026-11-07, the reference tool's "Show Reference Zones"): inner frame at the margin,
 /// ticks at the zone boundaries in the margin bands, column numbers 1…n along top and bottom (left → right), row
 /// letters A…n along left and right (top → bottom), centred in their bands – positions as in the reference tool's
 /// own schematic print (zones divide the whole sheet width / height). Border colour: black (document colours) or
-/// the brand frame colour. Nothing is drawn when the file switches the zones off ([`Sheet::reference_zones`]).
-fn border_zones(cx: &mut Ctx<'_>, outer: egui::Rect, brand: bool) {
+/// the brand frame colour. Nothing is drawn when the file switches the zones off ([`Sheet::reference_zones`]); with the
+/// border off only the inner frame is missing (measured, Q-306).
+fn border_zones(cx: &mut Ctx<'_>, brand: bool) {
     let Some((nx, ny, m)) = cx.sheet.reference_zones() else {
         return;
     };
@@ -688,9 +634,10 @@ fn border_zones(cx: &mut Ctx<'_>, outer: egui::Rect, brand: bool) {
         cx.v.to_screen(Point::new(m, m)),
         cx.v.to_screen(Point::new(w - m, h - m)),
     );
-    cx.shapes
-        .push(Shape::rect_stroke(inner, 0.0, st, egui::StrokeKind::Inside));
-    let _ = outer;
+    if cx.sheet.border {
+        cx.shapes
+            .push(Shape::rect_stroke(inner, 0.0, st, egui::StrokeKind::Inside));
+    }
     let seg = |cx: &mut Ctx<'_>, a: Point, b: Point| {
         cx.shapes.push(Shape::line_segment(
             [cx.v.to_screen(a), cx.v.to_screen(b)],
@@ -857,8 +804,8 @@ enum TextAnchor {
     Just(u8),
     /// Horizontally centred, vertically on the baseline box like justification 0 (QUEUE Q-428).
     CentreOnBaseline,
-    /// A pin text on its measured baseline point.
-    Baseline { right_aligned: bool },
+    /// A text on its measured baseline point: starting at, centred on or ending at its x.
+    Baseline(egui::Align),
 }
 
 /// Row letter of zone `j` (0 = A … 25 = Z).
@@ -1162,7 +1109,11 @@ impl Ctx<'_> {
             s,
             font_id,
             orient,
-            TextAnchor::Baseline { right_aligned },
+            TextAnchor::Baseline(if right_aligned {
+                egui::Align::Max
+            } else {
+                egui::Align::Min
+            }),
             col,
         );
     }
@@ -1186,21 +1137,20 @@ impl Ctx<'_> {
         }
         let s = s.replace("~1", "\n");
         let doc_family = self.doc_family(font);
-        let fmt = text_format(font, px, col, self.bold_family, doc_family);
-        let galley = self
-            .p
-            .layout_job(egui::text::LayoutJob::simple_format(s, fmt));
+        let galley = crate::big_text::layout(self.p, s, px, |px| {
+            text_format(font, px, col, self.bold_family, doc_family.clone())
+        });
         let pos = self.v.to_screen(at);
         let just = match how {
             TextAnchor::Just(j) => j,
             TextAnchor::CentreOnBaseline => 1,
-            TextAnchor::Baseline { .. } => 6,
+            TextAnchor::Baseline(_) => 6,
         };
         let a = anchor(just);
         let size = galley.size();
         // offset of the anchor inside the unrotated text box
         let mut off = egui::vec2(a.x().to_factor() * size.x, a.y().to_factor() * size.y);
-        if let TextAnchor::Baseline { right_aligned } = how {
+        if let TextAnchor::Baseline(align) = how {
             let first = galley.rows.first().and_then(|r| {
                 r.row
                     .glyphs
@@ -1208,7 +1158,12 @@ impl Ctx<'_> {
                     .map(|g| (r.pos.x + g.pos.x, r.pos.y + g.pos.y))
             });
             if let Some((gx, gy)) = first {
-                off = egui::vec2(if right_aligned { size.x } else { gx }, gy);
+                let x = match align {
+                    egui::Align::Min => gx,
+                    egui::Align::Center => size.x / 2.0,
+                    egui::Align::Max => size.x,
+                };
+                off = egui::vec2(x, gy);
             }
         } else if just == 0 || matches!(how, TextAnchor::CentreOnBaseline) {
             let (name, bold) = font
@@ -1307,9 +1262,9 @@ impl Ctx<'_> {
                 continue;
             }
             let lay_line = |px: f32| {
-                let fmt = text_format(font, px, col, self.bold_family, doc_family.clone());
-                self.p
-                    .layout_job(egui::text::LayoutJob::simple_format(text.to_string(), fmt))
+                crate::big_text::layout(self.p, text.to_string(), px, |px| {
+                    text_format(font, px, col, self.bold_family, doc_family.clone())
+                })
             };
             let mut galley = lay_line(em_px);
             let want = self.v.len(mil(line.width));
@@ -1418,6 +1373,12 @@ fn cull_box(sheet: &Sheet, o: &SchObject) -> WRect {
     }
     if o.kind == SchKind::Port {
         r.include(o.location + Point::new(o.radius, o.radius));
+    }
+    if o.kind == SchKind::ParameterSet {
+        // the label starts beside the circle, so its extent is added to this box below
+        let reach = mil(crate::directive::REACH_MIL);
+        r.include(o.location + Point::new(reach, reach));
+        r.include(o.location - Point::new(reach, reach));
     }
     if kind_class(o.kind) == KindClass::Unsupported {
         // the placeholder text (font 1) starts beside the anchor
@@ -1569,9 +1530,9 @@ fn shapes_of(
                 ),
                 egui::StrokeKind::Inside,
             ));
-            border_zones(&mut cx, r, brand);
         }
-        standard_title_block(&mut cx, brand);
+        border_zones(&mut cx, brand);
+        title_block::draw(&mut cx, brand);
     }
     let comp_color = if brand {
         crate::palette::SCH_PIN
@@ -1849,6 +1810,25 @@ fn shapes_of(
                     }
                     cx.record_text(o.location, &shown, o, ink(o, false))
                 }
+            }
+            // stored as a power port, with a look of its own (QUEUE Q-400, crate::off_sheet)
+            SchKind::PowerPort if o.is_off_sheet_connector() => {
+                let c = ink(o, false);
+                let pen = view.len(mil(crate::off_sheet::PEN_MIL)).max(1.0);
+                for l in crate::off_sheet::segments(o) {
+                    cx.poly(&l, false, Stroke::new(pen, c), None);
+                }
+                if let Some(n) = crate::off_sheet::name_place(sheet, o) {
+                    let how = TextAnchor::Baseline(n.align);
+                    let k = cx.shapes.len();
+                    cx.text_anchored(n.at, &n.shown.text, n.font_id, 0, how, c);
+                    if let Some(t) = cx.shapes.get(k) {
+                        let bars = crate::net_label::bars(sheet, n.font_id, &n.shown, t, view, c);
+                        cx.stats.negation_bars += bars.len();
+                        cx.shapes.extend(bars);
+                    }
+                }
+                cx.stats.off_sheet_connectors += 1;
             }
             SchKind::PowerPort => {
                 // the symbol of the port's Style (QUEUE Q-056: 11 styles, crate::power)
@@ -2479,37 +2459,49 @@ mod special_string_tests {
         );
     }
 
-    /// Q-240: the Standard block is drawn only on the measured A4 form; other forms get the placeholder; the File
+    /// Q-240, Q-306: which block a sheet form shows; a form that was never measured gets the placeholder. The File
     /// field abbreviates like RefEDA (`C:\Users\..\Sheet2.SchDoc`).
     #[test]
-    fn standard_title_block_form_and_file_field() {
+    fn title_block_form_and_file_field() {
         let mut head = SchObject::new(SchId(0), SchKind::Sheet);
         head.props.set("TitleBlockOn", "T".to_string());
-        head.props.set("SheetStyle", "0".to_string());
         let mut s = sheet_with(vec![head]);
-        s.border = true;
-        assert_eq!(title_block(&s), TitleBlock::StandardA4);
-        s.objects[0].props.set("SheetStyle", "1".to_string());
-        assert_eq!(title_block(&s), TitleBlock::Unmeasured);
-        s.objects[0].props.set("SheetStyle", "0".to_string());
-        s.objects[0]
-            .props
-            .set("DocumentBorderStyle", "1".to_string());
-        assert_eq!(title_block(&s), TitleBlock::Unmeasured);
-        s.objects[0].props.set("TitleBlockOn", "F".to_string());
-        assert_eq!(title_block(&s), TitleBlock::Off);
+        let form = |border: bool, keys: &[(&str, &str)]| {
+            let mut t = s.clone();
+            t.border = border;
+            for (k, v) in keys {
+                t.objects[0].props.set(k, v.to_string());
+            }
+            title_block(&t)
+        };
+        use TitleBlock::*;
+        for style in -1..20 {
+            let n = style.to_string();
+            let measured = (0..=13).contains(&style) || style == 17;
+            for (key, block) in [("0", Standard), ("1", Ansi)] {
+                let got = form(true, &[("SheetStyle", &n), ("DocumentBorderStyle", key)]);
+                assert_eq!(got, if measured { block } else { Unmeasured }, "{n}");
+            }
+        }
+        let custom = ("UseCustomSheet", "T");
+        assert_eq!(form(true, &[custom]), Standard);
+        assert_eq!(form(true, &[custom, ("DocumentBorderStyle", "1")]), Ansi);
+        assert_eq!(form(true, &[custom, ("SheetStyle", "2")]), Unmeasured);
+        assert_eq!(form(true, &[("DocumentBorderStyle", "2")]), Unmeasured);
+        assert_eq!(form(false, &[]), Standard);
+        assert_eq!(form(true, &[("ReferenceZonesOn", "T")]), Standard);
+        assert_eq!(form(false, &[("ReferenceZonesOn", "T")]), Standard);
+        assert_eq!(form(true, &[("TitleBlockOn", "F")]), Off);
         s.file_name = "Sheet2.SchDoc".into();
         assert_eq!(title_block_file(&s), "Sheet2.SchDoc");
         set_document_paths(vec![r"C:\Users\Owner\Projects\T\Sheet2.SchDoc".into()]);
         let f = title_block_file(&s);
         set_document_paths(Vec::new());
         assert_eq!(f, r"C:\Users\..\Sheet2.SchDoc");
-        // painted: the A4 block once, the other forms as the placeholder
-        s.objects[0].props.set("TitleBlockOn", "T");
-        s.objects[0].props.set("DocumentBorderStyle", "0");
+        // painted: a measured form once, another one as the placeholder
         let (_, st) = inventory_headless(&s, None);
         assert_eq!((st.title_block, st.title_block_placeholder), (1, 0));
-        s.objects[0].props.set("SheetStyle", "2");
+        s.objects[0].props.set("SheetStyle", "14");
         let (_, st) = inventory_headless(&s, None);
         assert_eq!((st.title_block, st.title_block_placeholder), (0, 1));
     }

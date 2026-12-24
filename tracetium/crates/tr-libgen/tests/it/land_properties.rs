@@ -296,7 +296,7 @@ fn finite_extreme_inputs_do_not_produce_nonfinite_land_or_pads() {
                     "case={i} axis={axis} profile={profile:?} dims={dims:?} result={checked_land:?}");
                 // These inputs are unambiguously outside the checked API's
                 // documented domain, independently of its implementation.
-                if i == 0 || i == 1 || i == 3 || (i == 5 && axis == 0) {
+                if i <= 3 || (i == 5 && axis == 0) {
                     assert!(matches!(result, Ok(Err(_))),
                         "invalid package accepted: case={i} axis={axis} profile={profile:?} pkg={pkg:?}");
                     assert!(matches!(checked_land, Ok(Err(_))),
