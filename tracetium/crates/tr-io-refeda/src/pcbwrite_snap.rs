@@ -21,7 +21,7 @@ fn snap_point(p: Point) -> crate::Result<Point> {
     Ok(Point::new(snap(p.x)?, snap(p.y)?))
 }
 
-/// `edited` with its free tracks on the file grid and a record for every new clearance rule; `None` = already so.
+/// `edited` with its free tracks on the file grid and a record for every new clearance rule (also to the board edge); `None` = already so.
 /// Tracks of a component move with it and are not touched. A rule without a record that cannot be written is an error:
 /// leaving it out silently would change the result of the design rule check after reopening.
 pub(crate) fn file_form(edited: &Board, orig: &Board) -> crate::Result<Option<Board>> {
@@ -53,7 +53,7 @@ pub(crate) fn file_form(edited: &Board, orig: &Board) -> crate::Result<Option<Bo
     Ok(Some(b.build()))
 }
 
-/// The record of a clearance rule made without one: the measured record of a new rule with the values of `r`.
+/// The record of a clearance or board outline clearance rule made without one: the measured record of a new rule with the values of `r`.
 /// `saved` = the same rule in the file when the board was saved before; it lends its unique id.
 fn clearance_record(r: &Rule, saved: Option<&Rule>) -> crate::Result<Vec<(String, String)>> {
     let refuse = |why: &str| {
@@ -62,8 +62,10 @@ fn clearance_record(r: &Rule, saved: Option<&Rule>) -> crate::Result<Vec<(String
             r.name
         )))
     };
-    let RuleKind::Clearance { gap } = r.kind else {
-        return refuse("only a clearance rule can get a new one");
+    let (gap, ordinal) = match r.kind {
+        RuleKind::Clearance { gap } => (gap, 0),
+        RuleKind::BoardOutlineClearance { gap } => (gap, 63),
+        _ => return refuse("only a clearance rule can get a new one"),
     };
     if (&r.scope1, &r.scope2) != (&Scope::All, &Scope::All) {
         return refuse("a new one is known only for the scope All");
@@ -74,7 +76,7 @@ fn clearance_record(r: &Rule, saved: Option<&Rule>) -> crate::Result<Vec<(String
     if gap < 0 || snap(gap).is_err() {
         return refuse("its gap is out of the range of the file");
     }
-    let Some(text) = tr_model::rule_factory::factory_record(0) else {
+    let Some(text) = tr_model::rule_factory::factory_record(ordinal) else {
         return refuse("the record of a new clearance rule is missing");
     };
     let mut record: Vec<(String, String)> = text

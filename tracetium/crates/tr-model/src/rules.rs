@@ -419,7 +419,7 @@ pub struct Rule {
     /// The source record, key / value pairs in file order, untouched keys included (since 0.23.0). It is the truth
     /// for saving: `kind` and the other fields are the typed VIEW of it, refreshed by the `BoardBuilder` rule
     /// setters. Empty = a rule that did not come from a reference file (import, tests): the board
-    /// writer makes a record for a clearance rule between all objects and refuses to save any other one (Q-281).
+    /// writer makes a record for a clearance (or board edge) rule between all objects and refuses to save any other one (Q-281).
     #[serde(default)]
     pub raw: Vec<(String, String)>,
     /// Ordinal in front of the file record (= [`crate::rule_types::RuleTypeInfo::ordinal`] on the corpus).

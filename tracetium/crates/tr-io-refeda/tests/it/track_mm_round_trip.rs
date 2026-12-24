@@ -214,6 +214,31 @@ fn a_clearance_rule_without_a_record_gets_the_measured_one() {
 }
 
 #[test]
+fn a_board_outline_clearance_rule_without_a_record_gets_the_measured_one() {
+    let (dir, template, board) = sample("edge");
+    let edited = with_rule(&board, |b| {
+        let kind = RuleKind::BoardOutlineClearance { gap: mm(0.5) };
+        b.add_rule("Edge", 1, Scope::All, Scope::All, kind);
+    });
+    let out = save(&dir, &edited, &template).unwrap();
+    let old = stream(&template, "/Rules6/Data");
+    let new = stream(&out, "/Rules6/Data");
+    assert_eq!(new[..old.len()], old[..], "the rules of the file stay");
+    assert_eq!(new[old.len()..old.len() + 2], [63, 0], "the rule type");
+    let back = read(&out);
+    let r = back.rules().iter().find(|r| r.name == "Edge").unwrap();
+    // 0.5 mm = 19.6850 mil
+    let gap = 196_850 * 254;
+    assert_eq!(r.kind, RuleKind::BoardOutlineClearance { gap });
+    assert_eq!((r.priority, r.enabled, r.unique_id.len()), (1, true, 8));
+    let text = String::from_utf8_lossy(&new[old.len()..]);
+    assert!(text.contains("|RULEKIND=BoardOutlineClearance|NETSCOPE=DifferentNets|"));
+    assert!(text.contains("|GAP=19.685mil|GENERICCLEARANCE=19.685mil|"));
+    let again = save(&dir, &edited, &out).unwrap();
+    assert!(stream(&again, "/Rules6/Data") == new, "the same rule again");
+}
+
+#[test]
 fn a_rule_that_cannot_get_a_record_is_not_lost_silently() {
     let (dir, template, board) = sample("refuse");
     let width = tr_model::Range3 {
