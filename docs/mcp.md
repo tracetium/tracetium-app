@@ -219,17 +219,17 @@ Not every edit can be written to those files yet. The rule the assistant can rel
   name. Libraries are only read, from wherever they are – except that `create_symbol` and `import_library_items` add parts to a .SchLib and
   `footprint_wizard` and `import_library_items` add footprints to a library inside the project folder.
 - **New library parts are simple.** `create_symbol` writes a part into a .SchLib inside the project folder at once
-  (undo does not take it back): one body rectangle and its pins on the 100-mil grid, the designator and the footprint
-  link – only records known from original library files. The comment is not stored yet (the answer warns), a footprint
+  (undo does not take it back): one body rectangle and its pins on the 100-mil grid, the designator, the comment and the
+  footprint link – only records known from original library files. A footprint
   no project footprint library holds is not linked (warned too), and an existing file that is not a project document
-  is never overwritten. Parts with several sub-parts, other graphics and parameter tables come later.
+  is never overwritten. A part made without a comment shows its name as the comment once it is placed. Parts with several sub-parts, other graphics and parameter tables come later.
 - **Imported library items keep what the library can hold.** `import_library_items` takes from a `.kicad_mod` the pads
   (position, shape, size, hole, layers), lines, arcs and rectangles on top copper, top overlay, fab and courtyard; from
   a `.kicad_sym` the first unit of each symbol: pins (their ends on the 10-mil grid), rectangles, lines, polygons,
-  circles and arcs, the designator prefix, the description, and the footprint link when a footprint library of the
+  circles and arcs, the designator prefix, the Value as the part's comment, the description, and the footprint link when a footprint library of the
   project holds that footprint. What is not taken over is listed in the answer, never dropped silently: from a
   footprint back-side and other layers, texts, filled polygons and 3D models; from a symbol further units, the
-  alternate body style, texts, pin shapes and the Value (hidden pins are written visible, with a warning). A name the library
+  alternate body style, texts and pin shapes (hidden pins are written visible, with a warning). A name the library
   already has is refused (footprint) or skipped (part), nothing is overwritten; a file of a newer format version or
   over 16 MB is refused with the reason. There is no undo step for it.
 - **On the sheet only.** A part, wire, label, port or power port is refused when its position lies outside the sheet.

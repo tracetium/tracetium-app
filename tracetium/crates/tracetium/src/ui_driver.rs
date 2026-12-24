@@ -4620,13 +4620,16 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
         "offsheet" => erc_scripts::off_sheet_connector(arg), // Q-400 step 1 (G23)
         "findtext" => find_scripts::find_text(arg), // Q-408 (G22)
         "netnegate" | "netnegate2" => net_label_scripts::by_name(name, arg), // Q-338 (G22)
+        "replacetext" => find_scripts::replace_text(arg), // Q-409 (G22)
         "alignsheet" => align_scripts::align_sheet(arg), // Q-406, Q-407 (G22)
+        "xprobe" => cross_scripts::cross_probe(arg), // Q-233 (G22)
         "recentdocs" => env_scripts::recent_docs(arg), // Q-343 (G23)
         // G23
-        "arrangerect" | "sheetsnap" | "selcopper" | "selphys" | "pinshort" | "view3dpresets" => sheet_grid_scripts::by_name(name, arg),
+        "arrangerect" | "sheetsnap" | "selcopper" | "selphys" | "pinshort" | "view3dpresets" | "entrysync" => sheet_grid_scripts::by_name(name, arg),
         "altdrag" => drag_scripts::alt_drag(arg), // Q-344 (G23)
         "ctrldrag" => drag_scripts::ctrl_drag(arg), // Q-293 (G23)
         "paramgrid" => param_scripts::param_grid(arg), // Q-340 step 2 (G23)
+        "paramstate" => param_scripts::param_state(arg), // Q-355 (G23)
         "partupright" => param_scripts::part_upright(arg), // Q-364 (G23)
         // QUEUE Q-041 phase 4 (spec §4.6, acceptance 5): a Design Rule Check row takes the user to its violation –
         // Demo.PcbDoc, Tools › Design Rule Check… › Run (the sample board has three nets in pieces), a double-click
@@ -5772,7 +5775,8 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
         // then as a Custom Query with a syntax error (the error names the column) and corrected, Max Width typed,
         // Priorities… (Width_1 one step down), Apply (one undo step), OK, File › Save, and the window opened
         // again shows the saved rule; then the clearance form (second scope, Advanced matrix: Via / Track gets its
-        // own value) and Cancel, which asks before the pending edit is dropped.
+        // own value), No Connect for a new polygon connect rule, and Cancel, which asks before the pending edits
+        // are dropped.
         "rulesedit" => {
             let pcb = c("Demo.PcbDoc");
             let ctrl_a = || Step::Key(egui::Key::A, egui::Modifiers::COMMAND);
@@ -5941,6 +5945,30 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                     Step::WaitContains(c("1 object pairs differ from the minimum clearance")),
                 ),
                 k("settle (matrix shown)", Step::Frames(20)),
+                // Q-438: No Connect can be chosen for a polygon connect rule, the grid follows
+                k(
+                    "tree › Polygon Connect Style",
+                    Step::Click(c("Polygon Connect Style rules")),
+                ),
+                k("settle (grid shown)", Step::Frames(10)),
+                k("Polygon Connect Style › New Rule", Step::Click(c("New Rule"))),
+                k(
+                    "the new rule is in the tree and open",
+                    Step::WaitLabel(c("Rule PolygonConnect"), 1),
+                ),
+                k("settle (form shown)", Step::Frames(20)),
+                // 0 and 1 = the row label and its text run
+                k("Connect Style drop-down", Step::ClickNth(c("Connect Style"), 2)),
+                k("Connect Style › NoConnect", Step::Click(c("NoConnect"))),
+                k("settle (value taken)", Step::Frames(10)),
+                k(
+                    "tree › Polygon Connect Style again",
+                    Step::Click(c("Polygon Connect Style rules")),
+                ),
+                k(
+                    "the grid lists the new value",
+                    Step::WaitContains(c("Connect Style = NoConnect")),
+                ),
                 k("Cancel", Step::Click(c("Cancel"))),
                 k(
                     "Cancel asks: pending edits",
@@ -7114,6 +7142,9 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
             ),
             k("settle", Step::Frames(5)),
         ]),
+        // QUEUE Q-351: ui_driver/close_scripts.rs (G23)
+        "freeclose" => close_scripts::freeclose(arg),
+        "folderclose" => close_scripts::folderclose(arg),
         "kicad_sch" => kicad_scripts::kicad_sch(arg),
         "kicad_inst" => kicad_scripts::kicad_inst(arg),
         "kicad_turn" => kicad_scripts::kicad_turn(arg),
@@ -26053,6 +26084,8 @@ mod align_scripts;
 mod assembly_scripts;
 mod body_scripts;
 mod clip_scripts;
+mod close_scripts;
+mod cross_scripts;
 mod design_sync_scripts;
 mod draft_scripts;
 mod drag_scripts;
