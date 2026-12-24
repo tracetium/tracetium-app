@@ -74,6 +74,7 @@ mod output_origin;
 pub mod palette;
 pub mod param_manager;
 mod params_grid;
+pub mod pdn;
 pub mod pin_place;
 pub mod place;
 pub mod placedefs;
@@ -1907,6 +1908,8 @@ pub struct TracetiumApp {
     pub unapplied_ask: Option<project_windows::UnappliedAsk>,
     /// Q-216 ph2: open harness libraries by file path (key of their [`Tab::HarnessLib`]).
     pub harness_docs: std::collections::BTreeMap<String, harness_doc::HarnessDoc>,
+    /// Tools › Power Analysis…: the setups of the open project and the panel's own state.
+    pub pdn: pdn::Pdn,
     /// Q-216 ph2: File › New › Harness Library… / File › Open Harness Library… shown.
     pub harness_file: Option<harness_doc::FileDialog>,
     /// Q-216 ph3: the harness libraries of Preferences › Harness Libraries, read (Properties of a board connector).
@@ -1973,6 +1976,7 @@ impl TracetiumApp {
             close_prompt: None,
             unapplied_ask: None,
             harness_docs: std::collections::BTreeMap::new(),
+            pdn: pdn::Pdn::default(),
             harness_file: None,
             harness_libs: harness_use::LibsInUse::default(),
             assembly_docs: std::collections::BTreeMap::new(),
@@ -2226,6 +2230,7 @@ impl TracetiumApp {
         self.autosave_clear();
         p.conn_defaults = self.conn_prefs;
         self.project = Some(p);
+        self.drop_power_setups();
         // D-080 (Q-163): a project linked to a Workspace – the warning window (Continue) and a Messages line
         if self.workspace_linked() {
             self.messages.push(format!("[Warning] {}", wslink::WARNING));
@@ -5042,6 +5047,7 @@ impl TracetiumApp {
         self.autosave_clear();
         self.autosave.dir = None;
         self.close_windows(project_windows::Gone::Project);
+        self.drop_power_setups();
         let Some(p) = self.project.take() else {
             return;
         };

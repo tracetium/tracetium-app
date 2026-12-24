@@ -91,6 +91,7 @@ mod order;
 mod palette;
 mod param_manager;
 mod params_grid;
+mod pdn_setup;
 mod pin_placement;
 mod pin_properties;
 mod place_sheet_entry;

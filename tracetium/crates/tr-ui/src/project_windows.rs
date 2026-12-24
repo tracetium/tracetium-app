@@ -416,6 +416,8 @@ mod tests {
         "windows",
         "messages",
         "autosave",
+        // the power setups: where a project opens or closes, `drop_power_setups` forgets them
+        "pdn",
         // ---- the open that is under way
         "show_open",
         "open_path",
