@@ -12,6 +12,7 @@ use crate::check::{chord_slack, short_of, EDGE_SLACK};
 use crate::drc::ClearanceRule;
 use crate::index::{LayerId, LayerMask, ObjId, Placement};
 use crate::pour::{Hatch, PadConnect, PourOpts, ReliefAngles, Zone};
+use crate::range::bounded_gap;
 use crate::shape::*;
 use crate::spokes::{spoke_angle, AutoSpokes};
 use std::collections::HashMap;
@@ -1893,13 +1894,6 @@ pub const MAX_POUR_TOL: Coord = 1000 * UM;
 /// may leave the coordinate range; [`crate::boolean::in_range`] cuts them.
 pub const MAX_NECK_WIDTH: Coord = 250_000 * UM;
 
-/// A clearance, air gap or conductor width as pours and planes use it: at most
-/// 250 mm either way. No board has more, and with a damaged rule the
-/// grown outline would leave the coordinate range (Q-438).
-pub(crate) fn bounded_gap(v: Coord) -> Coord {
-    v.clamp(-MAX_NECK_WIDTH, MAX_NECK_WIDTH)
-}
-
 /// Pour chord tolerance from `PourSettings::arc_tolerance` (tr-model 0.4:
 /// max deviation arc ↔ segments); 0 / negative = 5 µm, at most
 /// [`MAX_POUR_TOL`].
@@ -1969,7 +1963,7 @@ pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) 
             false,
         )
     };
-    let edge = edge_clearance_for(b, p.net, p.layer, Some("Polygon"));
+    let edge = bounded_gap(edge_clearance_for(b, p.net, p.layer, Some("Polygon")));
     let mut z = poly(&p.outline);
     // The board contours are flattened with chord tolerance `tol` (chords
     // up to `tol` off the true arcs), and the DRC measures against the true
@@ -2074,7 +2068,7 @@ pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) 
     // keep-out flag their own layer), grown by the clearance rule between the
     // pour and the keep-out object (main's R3 RefEDA DRC finding 1, §6v)
     for (s, kind, comp) in keepout_prims(b, p.layer) {
-        let gap = keepout_gap(b, p, kind, comp);
+        let gap = bounded_gap(keepout_gap(b, p, kind, comp));
         cut.push(boolean::inflated(&s, gap + slack, tol, true));
     }
     if !cut.is_empty() {
