@@ -20,7 +20,7 @@ permissions:
   contents: read
 concurrency:
   group: desktop-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}   # a newer run of a branch replaces the older one
 env:
   CARGO_PROFILE_DEV_DEBUG: "0"
   CARGO_PROFILE_TEST_DEBUG: "0"
@@ -179,6 +179,9 @@ jobs:
         with:
           name: installer-Windows
           path: ${{ runner.temp }}/installer
+      - name: screen 1920 x 1080
+        shell: powershell
+        run: powershell -ExecutionPolicy Bypass -File tracetium/tools/ci_set_screen.ps1
       - name: software OpenGL driver (Mesa llvmpipe, pinned)
         # no GPU here: with the software DX12 adapter of Windows one ui-script takes about 75 s, with this driver about 5 s
         # (measured on four machines), so scripts would pass their 120 s limit. Registered as the system's driver: the
@@ -235,6 +238,9 @@ jobs:
         with:
           pattern: install-test-Windows-shard-*
           path: ${{ runner.temp }}/sh   # short: the deepest output path is ~175 characters (MAX_PATH 260)
+      - name: screen 1920 x 1080
+        shell: powershell
+        run: powershell -ExecutionPolicy Bypass -File tracetium/tools/ci_set_screen.ps1
       - name: software OpenGL driver (Mesa llvmpipe, pinned)
         # no GPU here: with the software DX12 adapter of Windows one ui-script takes about 75 s, with this driver about 5 s
         # (measured on four machines), so scripts would pass their 120 s limit. Registered as the system's driver: the
@@ -256,6 +262,18 @@ jobs:
         run: |
           $inst = Get-ChildItem "$env:RUNNER_TEMP/installer" -Filter "*.exe" | Select-Object -First 1
           powershell -ExecutionPolicy Bypass -File tracetium/tools/install_test.ps1 -Installer $inst.FullName -Out install-test-out -MergeShards "$env:RUNNER_TEMP/sh"
+      - name: failing steps as annotations
+        if: failure()
+        shell: powershell
+        run: |
+          Get-ChildItem install-test-out -Filter "ui_script*.json" -ErrorAction SilentlyContinue | ForEach-Object {
+            try { $u = Get-Content $_.FullName -Raw | ConvertFrom-Json } catch { Write-Output "::error::$($_.Name): unreadable JSON"; return }
+            if (-not $u.ok -or $u.steps_done -ne $u.steps_total) {
+              $f = @($u.steps | Where-Object { $_.ok -eq $false }) | Select-Object -First 1
+              Write-Output "::error::$($_.Name) $($u.steps_done)/$($u.steps_total) - step '$($f.path)' $($f.step) - $($f.detail)"
+            }
+          }
+          if (Test-Path install-test-out/steps.log) { Get-Content install-test-out/steps.log -Tail 5 | ForEach-Object { Write-Output "::warning::steps.log: $_" } }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: failure()
         with:
