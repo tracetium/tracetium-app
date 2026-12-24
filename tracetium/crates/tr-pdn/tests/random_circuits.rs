@@ -212,7 +212,7 @@ impl Circuit {
             rails.push((hot, v));
         }
         while c.nets.len() < budget {
-            match c.rng.below(17) {
+            match c.rng.below(18) {
                 0 if grounds.len() < 2 => {
                     let ag = c.net();
                     let r = c.rng.pick(&[0.0, 0.005]);
@@ -359,6 +359,24 @@ impl Circuit {
                         c.load(f, on, 1.2, 0.02);
                     }
                     c.load(mp, mg, v, 1.0);
+                }
+                17 if c.nets.len() + 2 <= budget => {
+                    // parts side by side with different drops, then one more part with a drop that shifts every
+                    // path's nominal, so the one that ends nearest 0 need not be an extreme on the way
+                    let strong: Vec<_> =
+                        rails.iter().copied().filter(|q| q.1.abs() >= 4.0).collect();
+                    let (up, v) = c.rng.pick(&strong);
+                    let g = c.ground_of(up, &grounds);
+                    let (mid, end) = (c.net(), c.net());
+                    let side = 2 + c.rng.below(3);
+                    for k in 0..side {
+                        let drop = c.rng.pick(&[0.0, 0.5, 1.0, 1.5]) + 0.01 * k as f64;
+                        let r = c.rng.pick(&[1.0, 100.0]);
+                        c.series(up, mid, v.signum(), drop, r);
+                    }
+                    let tail = v.abs() - c.rng.pick(&[0.6, 1.1, 2.0]);
+                    c.series(mid, end, v.signum(), tail, 1.0);
+                    c.load(end, g, v.signum() * 0.5, 0.05);
                 }
                 _ => c.regulator(&mut rails, &mut grounds, budget),
             }
