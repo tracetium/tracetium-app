@@ -8,12 +8,20 @@ use super::super::*;
 /// (Messages names the count); Esc ends the command – the same click then selects the one track as always and
 /// right-click › Select Connected Copper grows that selection to the piece (2), a click selects 1 again; Ctrl+H on
 /// the hovered board starts it again, a click on the pad of a part at (630, 600) mil selects the 2 free object(s)
-/// its copper reaches and Messages says that the copper of components connects them without being selected; Esc.
+/// its copper reaches and Messages says that the copper of components connects them without being selected.
+/// QUEUE Q-394: while the command waits the status bar says so (name · what to click · how it ends) and has the
+/// switch "Add to the selection: off  (Space)"; a click on the switch turns it on, a click on the free pad P1 adds
+/// its copper (3 selected, Messages names the total); Space turns it off – the same click selects the pad alone
+/// (1); Esc – the idle hint is back in the status bar; Shift+F – the status bar says that Find Similar Objects waits for a click; Esc.
 pub(super) fn select_connected_copper(arg: &str) -> Option<Vec<(String, Step)>> {
     let k = |path: &str, s: Step| (c(path), s);
     let pcb = c("Demo.PcbDoc");
     let esc = |name: &str| k(name, Step::Key(egui::Key::Escape, egui::Modifiers::NONE));
-    let (t1, p2) = ((815.0, 600.0), (630.0, 600.0));
+    let space = |name: &str| k(name, Step::Key(egui::Key::Space, egui::Modifiers::NONE));
+    let (t1, p2, p3) = ((815.0, 600.0), (630.0, 600.0), (251.9685, 322.8346));
+    let wait =
+        c("Select Connected Copper · click a track, pad, via or pour · Esc / right-click ends");
+    let add = |state: &str| format!("Add to the selection: {state}  (Space)");
     Some(vec![
         k("File", Step::Click(c("File"))),
         k(
@@ -46,6 +54,14 @@ pub(super) fn select_connected_copper(arg: &str) -> Option<Vec<(String, Step)>> 
             Step::WaitPrefix(c(
                 "Select Connected Copper: click a track, pad, via or pour",
             )),
+        ),
+        k(
+            "status bar: the command waits for a click (Q-394)",
+            Step::WaitLabel(wait, 1),
+        ),
+        k(
+            "status bar: the switch Add to the selection is off",
+            Step::WaitLabel(add("off"), 1),
         ),
         k(
             "board: click the free track",
@@ -110,7 +126,59 @@ pub(super) fn select_connected_copper(arg: &str) -> Option<Vec<(String, Step)>> 
             "board: 2 object(s) selected",
             Step::WaitSelected(pcb.clone(), 2),
         ),
+        k(
+            "status bar › Add to the selection (Q-394)",
+            Step::Click(add("off")),
+        ),
+        k(
+            "status bar: Add to the selection is on",
+            Step::WaitLabel(add("on"), 1),
+        ),
+        k(
+            "board: click the free pad P1",
+            Step::ClickWorld(pcb.clone(), p3.0, p3.1),
+        ),
+        k(
+            "Messages: its copper was added, 3 in the selection",
+            Step::WaitContains(c("added – 3 object(s) in the selection now")),
+        ),
+        k(
+            "board: 3 object(s) selected",
+            Step::WaitSelected(pcb.clone(), 3),
+        ),
+        space("Space: each click starts a new selection again"),
+        k(
+            "status bar: Add to the selection is off",
+            Step::WaitLabel(add("off"), 1),
+        ),
+        k(
+            "board: click the free pad P1 again",
+            Step::ClickWorld(pcb.clone(), p3.0, p3.1),
+        ),
+        k(
+            "board: 1 object selected",
+            Step::WaitSelected(pcb.clone(), 1),
+        ),
         esc("Esc ends the command"),
+        k(
+            "status bar: the idle hint is back",
+            Step::WaitLabel(
+                c("Select · drag moves · Space rotates · L flips while dragging"),
+                1,
+            ),
+        ),
+        k(
+            "Shift+F (Find Similar Objects)",
+            Step::Key(egui::Key::F, egui::Modifiers::SHIFT),
+        ),
+        k(
+            "status bar: Find Similar Objects waits for a click (Q-394)",
+            Step::WaitLabel(
+                c("Find Similar Objects · click the reference object · Esc / right-click cancels"),
+                1,
+            ),
+        ),
+        esc("Esc cancels it"),
     ])
 }
 

@@ -320,3 +320,206 @@ fn on_a_sheet_the_command_is_disabled_and_says_why() {
         .iter()
         .any(|m| m.starts_with("Select Connected Copper: open a board document first")));
 }
+
+const IDLE: &str = "Select · drag moves · Space rotates · L flips while dragging";
+const WAIT: &str =
+    "Select Connected Copper · click a track, pad, via or pour · Esc / right-click ends";
+const ADD_OFF: &str = "Add to the selection: off  (Space)";
+const ADD_ON: &str = "Add to the selection: on  (Space)";
+
+fn sorted(mut v: Vec<ObjectId>) -> Vec<ObjectId> {
+    v.sort();
+    v
+}
+
+/// QUEUE Q-394: while the command waits the status bar says so (name, what to click, how it ends) instead of the
+/// idle hint, with the switch "Add to the selection: off  (Space)" next to it; Space or a click on the switch
+/// makes the clicks add to the selection (shown on the switch and in Messages), again makes each click start a
+/// new selection; a new start of the command is not adding. The click points are
+/// the ones of the ui-script selcopper: the free track at (815, 600) mil and the free pad P1.
+#[test]
+fn the_status_bar_says_what_the_command_waits_for_and_space_makes_the_clicks_add() {
+    let mut h = harness("q394", DOC);
+    let all = pieces(board(&h));
+    let p1 = Point::new(mil(815.0), mil(600.0));
+    let p2 = Point::new(mil(251.9685), mil(322.8346));
+    let piece_at = |h: &Harness<'static, TracetiumApp>, at: Point, track: bool| -> usize {
+        let b = board(h);
+        let near = |q: Point| (q.x - at.x).abs() <= mil(1.0) && (q.y - at.y).abs() <= mil(1.0);
+        let id = if track {
+            b.tracks()
+                .iter()
+                .find(|t| t.component.is_none() && near(Point::new(at.x, t.start.y)))
+                .map(|t| t.id.0)
+        } else {
+            b.pads().iter().find(|p| near(p.position)).map(|p| p.id.0)
+        }
+        .expect("the sample board has the object of the ui-script");
+        all.iter().position(|(m, _)| m.contains(&id)).unwrap()
+    };
+    let (k1, k2) = (piece_at(&h, p1, true), piece_at(&h, p2, false));
+    assert_ne!(k1, k2, "two copper pieces");
+    let both: Vec<ObjectId> = sorted(all[k1].1.iter().chain(&all[k2].1).copied().collect());
+    assert_eq!(both.len(), 3, "the ui-script waits for 2 + 1 object(s)");
+
+    assert!(h.query_by_label(IDLE).is_some(), "idle hint");
+    start_from_menu(&mut h);
+    h.run();
+    assert!(
+        h.query_by_label(WAIT).is_some(),
+        "the status bar says what the command waits for"
+    );
+    assert!(h.query_by_label(ADD_OFF).is_some(), "with the switch");
+    assert!(h.query_by_label(IDLE).is_none(), "instead of the idle hint");
+    assert!(!h.state().pick_add);
+    click(&mut h, p1);
+    assert_eq!(selection(&h), all[k1].1);
+
+    h.key_press(egui::Key::Space);
+    h.run();
+    h.run();
+    assert!(h.state().pick_add, "Space: the clicks add");
+    assert_eq!(h.state().last_shortcut.as_deref(), Some("Space"));
+    assert_eq!(
+        selection(&h),
+        all[k1].1,
+        "Space itself changes nothing on the board"
+    );
+    assert!(
+        h.query_by_label(ADD_ON).is_some(),
+        "the status bar shows the switch"
+    );
+    assert!(h.query_by_label(WAIT).is_some());
+    assert!(h
+        .state()
+        .messages
+        .iter()
+        .any(|m| m == "Select Connected Copper: the next clicks add to the selection (Space again: each click starts a new selection)"));
+    click(&mut h, p2);
+    assert_eq!(
+        sorted(selection(&h)),
+        both,
+        "the second piece joined the first"
+    );
+    let line = "; added – 3 object(s) in the selection now (click again, Esc ends)";
+    assert!(
+        h.state().messages.iter().any(|m| m.ends_with(line)),
+        "{:?}",
+        h.state().messages
+    );
+    click(&mut h, p2);
+    assert_eq!(sorted(selection(&h)), both, "nothing is selected twice");
+    // a click beside copper keeps the selection
+    click(&mut h, Point::new(mil(40.0), mil(40.0)));
+    assert_eq!(sorted(selection(&h)), both);
+
+    h.key_press(egui::Key::Space);
+    h.run();
+    h.run();
+    assert!(!h.state().pick_add);
+    assert!(h.query_by_label(ADD_OFF).is_some());
+    click(&mut h, p2);
+    assert_eq!(
+        selection(&h),
+        all[k2].1,
+        "each click starts a new selection again"
+    );
+    // the switch in the status bar does the same as Space (never a key alone)
+    h.get_by_label(ADD_OFF).click();
+    h.run();
+    h.run();
+    assert!(h.state().pick_add, "a click on the switch");
+    assert_eq!(h.state().pick_cmd, Some(PickCmd::SelectConnectedCopper));
+    assert_eq!(selection(&h), all[k2].1);
+    click(&mut h, p1);
+    assert_eq!(sorted(selection(&h)), both);
+    h.get_by_label(ADD_ON).click();
+    h.run();
+    h.run();
+    assert!(!h.state().pick_add);
+
+    // a new start of the command never adds
+    h.key_press(egui::Key::Space);
+    h.run();
+    assert!(h.state().pick_add);
+    h.key_press(egui::Key::Escape);
+    h.run();
+    h.run();
+    assert_eq!(h.state().pick_cmd, None);
+    assert!(h.query_by_label(IDLE).is_some(), "the idle hint is back");
+    assert!(h.query_by_label(ADD_ON).is_none() && h.query_by_label(ADD_OFF).is_none());
+    assert!(h.state_mut().start_select_connected_copper());
+    h.run();
+    assert!(!h.state().pick_add);
+    assert!(h.query_by_label(ADD_OFF).is_some());
+    // Space without a waiting copper selection command is not taken
+    h.key_press(egui::Key::Escape);
+    h.run();
+    h.state_mut().last_shortcut = None; // the Space presses above are still noted there
+    h.key_press(egui::Key::Space);
+    h.run();
+    assert!(!h.state().pick_add);
+    assert_ne!(h.state().last_shortcut.as_deref(), Some("Space"));
+}
+
+/// QUEUE Q-394: the other commands that wait for a click say it in the status bar too – Find Similar Objects on a
+/// board and on a sheet, the drawing-order commands of Edit › Move (a polygon pour on a board), Physical Connection.
+#[test]
+fn every_command_that_waits_for_a_click_says_so_in_the_status_bar() {
+    let mut h = harness("q394b", DOC);
+    let view = *h.state().project.as_ref().unwrap().views.get(DOC).unwrap();
+    h.hover_at(view.to_screen(Point::new(mil(40.0), mil(40.0))));
+    h.run();
+    h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::F);
+    h.run();
+    h.run();
+    assert_eq!(h.state().pick_cmd, Some(PickCmd::FindSimilar));
+    let find = "Find Similar Objects · click the reference object · Esc / right-click cancels";
+    assert!(h.query_by_label(find).is_some(), "Find Similar on a board");
+    // Space is not taken by a command that selects nothing by itself, and it has no switch
+    h.key_press(egui::Key::Space);
+    h.run();
+    assert!(!h.state().pick_add);
+    assert!(h.query_by_label(ADD_OFF).is_none());
+    for (cmd, text) in [
+        (
+            PickCmd::BringToFront,
+            "Bring To Front · click the object – a polygon pour · Esc / right-click cancels",
+        ),
+        (
+            PickCmd::SelectPhysicalConnection {
+                single_layer: false,
+            },
+            "Select Physical Connection · click a track, arc or via · Esc / right-click ends",
+        ),
+    ] {
+        assert!(h.state_mut().start_pick(cmd));
+        h.run();
+        h.run();
+        assert!(h.query_by_label(text).is_some(), "{text}");
+    }
+    h.key_press(egui::Key::Escape);
+    h.run();
+    h.run();
+    assert!(h.query_by_label(IDLE).is_some());
+
+    let mut h = harness("q394c", SCH);
+    for (cmd, text) in [
+        (PickCmd::FindSimilar, find),
+        (
+            PickCmd::SendToBack,
+            "Send To Back · click the object · Esc / right-click cancels",
+        ),
+    ] {
+        assert!(h.state_mut().start_pick(cmd));
+        h.run();
+        h.run();
+        assert!(h.query_by_label(text).is_some(), "{text}");
+    }
+    h.key_press(egui::Key::Escape);
+    h.run();
+    h.run();
+    assert!(h
+        .query_by_label("Select · drag moves · Space rotates · X / Y mirror")
+        .is_some());
+}
