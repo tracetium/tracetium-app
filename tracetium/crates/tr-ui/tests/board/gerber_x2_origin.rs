@@ -160,6 +160,32 @@ fn the_holes_of_an_nc_drill_output_lie_on_the_copper_of_a_gerber_x2_output() {
     }
 }
 
+/// An ODB++ output counts from the board origin: next to an output set to the absolute origin that is said.
+#[test]
+fn an_odb_output_beside_an_absolute_one_is_said() {
+    for absolute in [false, true] {
+        let dir = std::env::temp_dir().join(format!("tr-ui-odb-{absolute}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        tr_io_refeda::sample::write_sample_project(&dir).unwrap();
+        let job = std::fs::read_to_string(dir.join("Demo.OutJob")).unwrap();
+        let mut job = with_nc_drill(&job, false, false);
+        if absolute {
+            job = absolute_drill(&job, 4);
+        }
+        let job = job.replace("OutputType1=Gerber X2", "OutputType1=ODB");
+        let job = job.replace("OutputName1=Gerber X2 Files", "OutputName1=ODB++ Files");
+        let mut app = moved_board(&dir, &[("Both", job)]);
+        app.generate_outjob("Both.OutJob");
+        let said = app.messages.iter().any(|m| {
+            m.starts_with("[Warning]")
+                && m.contains("do not lie on each other")
+                && m.contains("ODB")
+        });
+        assert_eq!(said, absolute, "{:?}", app.messages);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
 /// The outputs of the menus lie on each other on a board with its own origin: a hole of the Excellon file, of the test
 /// point report and of the drill drawing, all minus the origin.
 #[test]
@@ -336,7 +362,12 @@ fn old_files_with_another_origin_in_the_folder_are_named() {
 #[test]
 fn the_findings_in_the_files_lie_on_the_board() {
     let mut seen = Vec::new();
-    for origin in [Point::ORIGIN, Point::mm(25.4, -12.7)] {
+    // the last one is farther out than the 32 bits of a PcbDoc
+    for origin in [
+        Point::ORIGIN,
+        Point::mm(25.4, -12.7),
+        Point::mm(6096.0, -6096.0),
+    ] {
         let dir = std::env::temp_dir().join(format!("tr-ui-origin-dfm-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         tr_io_refeda::sample::write_sample_project(&dir).unwrap();
@@ -395,4 +426,5 @@ fn the_findings_in_the_files_lie_on_the_board() {
         let _ = std::fs::remove_dir_all(dir);
     }
     assert_eq!(seen[0], seen[1]);
+    assert_eq!(seen[0], seen[2]);
 }

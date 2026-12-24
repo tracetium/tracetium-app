@@ -47,11 +47,8 @@ struct Rec {
 
 /// Length in µm (CUST 1), rounded half away from zero.
 fn um(v: Nm) -> i64 {
-    if v >= 0 {
-        (v + 500) / 1000
-    } else {
-        -((-v + 500) / 1000)
-    }
+    // without a sum that could overflow at the ends of the range
+    v / 1000 + v % 1000 / 500
 }
 
 fn field(
@@ -541,5 +538,22 @@ mod t {
             s,
             "Net,Designator,Pin\r\n,R2,2\r\nN1,R2,1\r\nN1,R10,1\r\nN1,R10,2\r\n"
         );
+    }
+
+    #[test]
+    fn an_origin_at_the_ends_of_the_range_clamps_the_coordinates() {
+        assert_eq!(um(i64::MAX), i64::MAX / 1000 + 1);
+        assert_eq!(um(i64::MIN), i64::MIN / 1000 - 1);
+        for (nm, want) in [(499, 0), (500, 1), (1499, 1), (1500, 2)] {
+            assert_eq!((um(nm), um(-nm)), (want, -want), "{nm}");
+        }
+        let mut b = Board::builder(2, mm(1.6));
+        let land = PadShape::round(mm(1.0));
+        b.add_smd_pad(None, "1", Point::mm(1.0, 2.0), Layer::Copper(0), land, None);
+        let board = b.build();
+        for o in [i64::MIN, i64::MAX] {
+            let r = ipc356_from(&board, (o, o));
+            assert_eq!((r.records, r.clamped["coordinate"]), (1, 2));
+        }
     }
 }

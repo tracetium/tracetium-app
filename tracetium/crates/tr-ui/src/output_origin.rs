@@ -7,6 +7,9 @@ use std::path::{Path, PathBuf};
 use tr_model::units::from_refeda;
 use tr_model::{Point, Rect};
 
+/// The farthest origin accepted from a header: 1 km in 1/10000 mil.
+const MAX_STEPS: u64 = 1_000_000_000_000 / 254;
+
 /// What the header of a Gerber file says about its origin: the value of `G04 Board_Origin=…`, or `None` = absolute.
 /// The outer `None` = no Gerber file this program can tell the origin of.
 fn origin_of(path: &Path) -> Option<Option<String>> {
@@ -64,8 +67,11 @@ pub(crate) fn of_folder(dir: &Path) -> Result<Point, String> {
     let Some(text) = stated.into_iter().next().flatten() else {
         return Ok(Point::ORIGIN);
     };
-    // in 1/10000 mil, the unit of the board file: 32 bits
-    let number = |t: &str| t.trim().parse::<i32>().ok().map(|v| from_refeda(v.into()));
+    // in 1/10000 mil; a KiCad board may lie farther out than the 32 bits of a PcbDoc, up to 1 km
+    let number = |t: &str| {
+        let steps = t.trim().parse::<i64>().ok()?;
+        (steps.unsigned_abs() <= MAX_STEPS).then(|| from_refeda(steps))
+    };
     let point = text.split_once('|');
     point
         .and_then(|(x, y)| Some(Point::new(number(x)?, number(y)?)))

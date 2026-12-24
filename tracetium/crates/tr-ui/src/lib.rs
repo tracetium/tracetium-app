@@ -6992,7 +6992,10 @@ impl TracetiumApp {
                         if self.outjob_absolute {
                             absolute.push(o.name.clone());
                         } else if gerber
-                            || matches!(k, OutputKind::TestPoint | OutputKind::PickPlace)
+                            || matches!(
+                                k,
+                                OutputKind::TestPoint | OutputKind::PickPlace | OutputKind::Odb
+                            )
                         {
                             relative.push(o.name.clone());
                         }
