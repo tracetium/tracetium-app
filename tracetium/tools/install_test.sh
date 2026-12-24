@@ -301,6 +301,10 @@ note_sheets("install_test.sh sheets_ok = sheets_ok and us.get(\"ok\") is True an
 uag = json.load(open(os.path.join(sys.argv[6], "ui_script_assistant_guide.json")))
 sheets_ok = sheets_ok and uag.get("ok") is True and uag.get("steps_done") == uag.get("steps_total")
 note_sheets("install_test.sh sheets_ok = sheets_ok and uag.get(\"ok\") is True and uag.get(\"steps_done\") == uag.get(\"steps_total\")")
+# the welcome tour of a first start, the quick guides and the light bulb
+utr = json.load(open(os.path.join(sys.argv[6], "ui_script_tour.json")))
+sheets_ok = sheets_ok and utr.get("ok") is True and utr.get("steps_done") == utr.get("steps_total")
+note_sheets("install_test.sh sheets_ok = sheets_ok and utr.get(\"ok\") is True and utr.get(\"steps_done\") == utr.get(\"steps_total\")")
 up = json.load(open(os.path.join(sys.argv[6], "ui_script_pair.json")))
 sheets_ok = sheets_ok and up.get("ok") is True and up.get("steps_done") == up.get("steps_total")
 note_sheets("install_test.sh sheets_ok = sheets_ok and up.get(\"ok\") is True and up.get(\"steps_done\") == up.get(\"steps_total\")")
@@ -880,6 +884,13 @@ offplace_ok = offplace_saved == [1, 1] and uop.get("ok") is True and uop.get("st
 sheets_ok = sheets_ok and offplace_ok
 note_sheets("install_test.sh Q-400 offplace_ok")
 print("Q-400 offplace", offplace_saved, f'{uop.get("steps_done")}/{uop.get("steps_total")}', file=sys.stderr)
+# QUEUE Q-418: repeatsheet – a sheet symbol Repeat(CH,1,3) places its sheet three times (every check is a step of the
+# script; nothing is saved)
+urs = json.load(open(os.path.join(sys.argv[6], "ui_script_repeatsheet.json")))
+repeatsheet_ok = urs.get("ok") is True and urs.get("steps_done") == urs.get("steps_total")
+sheets_ok = sheets_ok and repeatsheet_ok
+note_sheets("install_test.sh Q-418 repeatsheet_ok")
+print("Q-418 repeatsheet", f'{urs.get("steps_done")}/{urs.get("steps_total")}', file=sys.stderr)
 # QUEUE Q-408: findtext – Edit › Find Text… (every check is a step of the script; nothing is saved)
 uft = json.load(open(os.path.join(sys.argv[6], "ui_script_findtext.json")))
 findtext_ok = uft.get("ok") is True and uft.get("steps_done") == uft.get("steps_total")
@@ -1115,6 +1126,12 @@ xselect_ok = uxs233.get("ok") is True and uxs233.get("steps_done") == uxs233.get
 sheets_ok = sheets_ok and xselect_ok
 note_sheets("install_test.sh Q-233 xselect_ok")
 print("Q-233 xselect", xselect_ok, uxs233.get("steps_done"), "/", uxs233.get("steps_total"), file=sys.stderr)
+# QUEUE Q-233: xwindows – the sheet in a window of its own, the board in the main window (edits nothing)
+uxw233 = json.load(open(os.path.join(sys.argv[6], "ui_script_xwindows.json")))
+xwindows_ok = uxw233.get("ok") is True and uxw233.get("steps_done") == uxw233.get("steps_total")
+sheets_ok = sheets_ok and xwindows_ok
+note_sheets("install_test.sh Q-233 xwindows_ok")
+print("Q-233 xwindows", xwindows_ok, uxw233.get("steps_done"), "/", uxw233.get("steps_total"), file=sys.stderr)
 # QUEUE Q-285: pinshort – pads of R1 and R2 without a net dragged onto each other are a short; the report page (written
 # by the last check, after Redo) names both pads
 uq285 = json.load(open(os.path.join(sys.argv[6], "ui_script_pinshort.json")))
