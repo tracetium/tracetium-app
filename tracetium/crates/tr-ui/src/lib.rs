@@ -107,6 +107,7 @@ pub mod rules_editor;
 pub mod saveas;
 pub mod sch_clip;
 pub mod sheet_align;
+pub mod sheet_hierarchy;
 mod sheet_images;
 mod sheet_props;
 pub mod sheetgrid;
@@ -444,8 +445,10 @@ enum Action {
     /// Right-click menu of a sheet: Align ⏵ / Move Selection by X, Y….
     Align(String, sheet_align::Cmd),
     OpenDocument(String),
-    /// Open the project document with this file name (sheet symbol target).
-    OpenSheetFile(String),
+    /// Q-481: go where a sheet symbol, sheet entry or port of a sheet leads; the click's place on the screen.
+    Hierarchy(String, tr_model::sch::SchId, egui::Pos2),
+    /// Q-481: a row of the list of the sheets above.
+    HierarchyUp(usize),
     /// Q-399: Synchronize Sheet Entries and Ports for this sheet symbol of this sheet.
     SyncEntries(String, tr_model::sch::SchId),
     /// Show the View Configuration panel (Q-232 ph1: a dock tab; its content follows the board drawn last).
@@ -1082,6 +1085,8 @@ pub enum Tool {
     /// Sheet and board: Tools › Cross Probe (Q-233) – a click shows the counterpart in the other editor; Esc /
     /// right-click ends.
     CrossProbe,
+    /// Sheet: Tools › Up/Down Hierarchy (Q-481) – a click goes to the sheet below or above; Esc / right-click ends.
+    Hierarchy,
 }
 
 pub use route::{
@@ -1148,6 +1153,7 @@ impl Tool {
             Tool::BoardArrange(_) => arrange::NAME,
             Tool::BoardReposition(_) => reposition::NAME,
             Tool::CrossProbe => cross_probe::NAME,
+            Tool::Hierarchy => sheet_hierarchy::NAME,
         }
     }
     /// The tuning command of a tuning tool.
@@ -1848,6 +1854,8 @@ pub struct TracetiumApp {
     pub sheet_numbering: Option<sheetnum::SheetNumDialog>,
     /// Q-399: Synchronize Sheet Entries and Ports, while open.
     pub entry_sync: Option<entrysync::EntrySync>,
+    /// Q-481: the list of the sheets above a port.
+    pub hierarchy_choice: Option<sheet_hierarchy::Choice>,
     /// The open Project › Project Options window (QUEUE Q-054 phase 7).
     pub project_options: Option<projopts::ProjectOptionsDialog>,
     /// Accept Changes of the Annotate window: the annotation's Engineering Change Order (Q-073).
@@ -2043,6 +2051,7 @@ impl TracetiumApp {
             prj_end: None,
             sheet_numbering: None,
             entry_sync: None,
+            hierarchy_choice: None,
             project_options: None,
             annotate_eco: None,
             back_annotate: None,
@@ -5807,6 +5816,7 @@ impl TracetiumApp {
             area_mode: &mut self.area_mode,
             pick_cmd: &mut self.pick_cmd,
             pick_choice: &mut self.pick_choice,
+            hierarchy_choice: &mut self.hierarchy_choice,
             filter_panel: &mut self.filter_panel,
             locked_ask: &mut self.locked_ask,
             find_similar: &mut self.find_similar,
@@ -6015,16 +6025,13 @@ impl TracetiumApp {
                 Action::Save(d) => self.save_interactive(&d),
                 Action::OpenDocument(d) => self.open_document(&d),
                 Action::SyncEntries(doc, symbol) => self.open_entry_sync(Some((doc, symbol))),
-                Action::OpenSheetFile(f) => {
-                    match self.project.as_ref().and_then(|p| p.find_by_file_name(&f)) {
-                        Some(d) => self.open_document(&d),
-                        None => self
-                            .messages
-                            .push(format!("Sheet {f} is not part of the project")),
-                    }
+                Action::Hierarchy(d, id, at) => {
+                    self.hierarchy_go(&d, id, at);
                 }
+                Action::HierarchyUp(row) => self.hierarchy_up(row),
             }
         }
+        self.hierarchy_tidy();
         if self.pick_pending {
             self.pick_pending = false;
             self.browse_open();
@@ -9328,6 +9335,7 @@ impl TracetiumApp {
             ui.separator();
             self.cross_probe_menu(ui); // Q-233
             self.cross_select_menu(ui);
+            self.hierarchy_menu(ui); // Q-481
             ui.separator();
             // R5 library wizard: enabled while a PCB library tab is the active document
             let pcblib = self
@@ -10148,6 +10156,7 @@ struct Viewer<'a> {
     area_mode: &'a mut Option<AreaMode>,
     pick_cmd: &'a mut Option<PickCmd>,
     pick_choice: &'a mut Option<PickChoice>,
+    hierarchy_choice: &'a mut Option<sheet_hierarchy::Choice>,
     filter_panel: &'a mut find_similar::FilterPanel,
     locked_ask: &'a mut Option<(String, pour_edit::Target)>,
     find_similar: &'a mut Option<find_similar::FindSimilar>,
@@ -11789,9 +11798,17 @@ impl Viewer<'_> {
                 *self.place_prefix = false;
             }
         }
-        let probing = matches!(self.tool, Some(Tool::CrossProbe));
+        let climbing = matches!(self.tool, Some(Tool::Hierarchy));
+        let probing = climbing || matches!(self.tool, Some(Tool::CrossProbe));
         let mut tool_active = probing;
-        if probing {
+        let choosing = self.hierarchy_choice.as_ref().is_some_and(|c| c.doc == doc);
+        sheet_hierarchy::choice_ui(ui, &resp, doc, self.hierarchy_choice, self.actions);
+        if climbing {
+            let acts = &mut *self.actions;
+            if sheet_hierarchy::tool_frame(ui, &resp, &ed.sheet, view, doc, choosing, acts) {
+                *self.tool = None;
+            }
+        } else if probing {
             let ends = cross_probe::tool_frame(ui, &resp, doc, self.actions, |pos| {
                 let allow = |o: &tr_model::sch::SchObject| {
                     sf.allows_sheet(&ed.sheet, o) && rf_allows_sheet(&ed.sheet, o)
@@ -12454,14 +12471,12 @@ impl Viewer<'_> {
         }
         let stamp_on =
             stamp_was_on || ui.memory(|m| m.data.get_temp::<SheetStamp>(stamp_id).is_some());
-        // Ctrl + double-click on a sheet symbol opens the child sheet (plain double-click = properties)
+        // Q-481: Ctrl + double-click on a sheet symbol, sheet entry or port goes down or up (plain = properties)
         if tool_active {
         } else if resp.double_clicked() && (mods.ctrl || mods.command) {
             if let Some(pos) = resp.interact_pointer_pos() {
-                let w = view.to_world(pos);
-                if let Some(file) = project::sheet_symbol_target(&ed.sheet, w) {
-                    self.actions.push(Action::OpenSheetFile(file));
-                }
+                let go = sheet_hierarchy::action_at(&ed.sheet, view, doc, pos);
+                self.actions.extend(go);
             }
         } else if resp.double_clicked() && !mods.any() {
             // RefEDA: a double-click on an object selects it and opens its properties (not in-place editing)
@@ -13023,6 +13038,8 @@ impl Viewer<'_> {
                     chosen = Some("Clear Filter  Shift+C");
                     ui.close();
                 }
+                self.actions
+                    .extend(sheet_hierarchy::menu_entry(ui, doc, &ed.sheet, sel)); // Q-481
                 if cross_probe::menu_entry(ui, probe_refused, sel.len()) {
                     self.actions.push(Action::CrossProbe(
                         doc.to_string(),
@@ -21236,6 +21253,7 @@ pub fn mode_hint(tool: Option<&Tool>, board: bool) -> String {
         }
         Tool::Part(..) => "Part · click places · Space / Shift+Space rotate · X / Y mirror · Tab properties · Esc finish".into(),
         Tool::CrossProbe => cross_probe::HINT.into(),
+        Tool::Hierarchy => sheet_hierarchy::HINT.into(),
         Tool::BoardArrange(_) => {
             "Arrange Within Rectangle · click two opposite corners · right-click / Esc back".into()
         }
