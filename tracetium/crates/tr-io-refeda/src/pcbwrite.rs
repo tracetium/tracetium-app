@@ -869,39 +869,8 @@ fn new_pad_record(
     orig: &Board,
     map: &crate::pcbdoc::SourceMap,
 ) -> crate::Result<Vec<u8>> {
-    let same = |q: &tr_model::Pad| {
-        let mut a = q.clone();
-        a.id = p.id;
-        a.position = p.position;
-        a.name = p.name.clone();
-        a.read_sides = p.read_sides; // compared below
-        &a == p
-    };
-    let similar = |q: &tr_model::Pad| {
-        q.stack == p.stack
-            && q.hole == p.hole
-            && q.rotation == p.rotation
-            && q.solder_mask == p.solder_mask
-            && q.paste_mask == p.paste_mask
-            && q.clearance == p.clearance
-            && q.connect == p.connect
-            && !q.flags.keepout
-    };
-    let rec_of = |q: &tr_model::Pad| map.recs.get(&tr_model::ObjectId::from(q.id).0).map(|r| r.1);
-    // the sides of the masks go with a copied pad: a record whose sides differ in another way is no source for it, or
-    // the new pad would get or lose the paste or the opening of one side
-    let sides = p.mask_sides();
-    let sided = || (orig.pads().iter()).filter(|q| q.mask_sides() == sides);
-    let exact = (sided().filter(|q| q.component.is_none() && same(q))).find_map(rec_of);
-    let source = exact.map(|ix| (ix, false)).or_else(|| {
-        let mut like = sided().filter(|q| similar(q));
-        like.find_map(rec_of).map(|ix| (ix, true))
-    });
-    let (tpl_ix, patch_head) = match source {
+    let (tpl_ix, patch_head) = match masks::pad_source(p, orig, map)? {
         Some((ix, patch_head)) => (Some(ix), patch_head),
-        None if sides != Default::default() => {
-            return Err(masks::no_source(p));
-        }
         None => (None, true),
     };
     let fresh;
