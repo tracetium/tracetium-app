@@ -15,12 +15,12 @@ pub use crate::land_connect::connect_of;
 use crate::land_connect::layer_connects;
 use crate::pour::{Hatch, PadConnect, PourOpts, ReliefAngles, Zone};
 use crate::shape::*;
-use crate::spokes::{spoke_angle, AutoSpokes};
+use crate::spokes::AutoSpokes;
 use std::collections::HashMap;
 use tr_model::rules::{scope_matches, scope_matches_kind, ObjCtx, Scope};
 use tr_model::{
-    Board, ConnectStyle, Contour, CopperRef, Layer, NetId, ObjKind, ObjectId, PadShape,
-    PadShapeKind, PolygonId, PourFill, RegionKind, RuleKind,
+    Board, Contour, CopperRef, Layer, NetId, ObjKind, ObjectId, PadShape, PadShapeKind, PolygonId,
+    PourFill, RegionKind, RuleKind,
 };
 
 /// Chord tolerance for contours with arc edges (regions, custom pads, outlines).
