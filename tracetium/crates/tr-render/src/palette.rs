@@ -108,6 +108,8 @@ pub const PDN_SCALE: [Color32; 5] = [
 pub const PDN_INK_DARK: Color32 = hex(0x111214);
 /// Hatch on dark map colours, core of arrows and marks, text of the scale and of the via labels.
 pub const PDN_INK_LIGHT: Color32 = hex(0xf4f5f7);
+/// Laid over a power map whose result no longer fits the board.
+pub const PDN_VEIL: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 140);
 
 #[cfg(test)]
 mod tests {

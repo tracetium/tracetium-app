@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use egui::{Align2, Color32, Pos2};
+use egui::{Align2, Pos2};
 use tr_model::Layer;
 use tr_pdn::LayerIndex;
 use tr_render::board::BoardScene;
@@ -144,7 +144,7 @@ impl super::Pdn {
         let screen = on.view.screen;
         if done.outdated {
             on.painter
-                .rect_filled(screen, 0.0, Color32::from_black_alpha(140));
+                .rect_filled(screen, 0.0, tr_render::palette::PDN_VEIL);
         }
         let scale = paint_scale(on.painter, screen, Align2::RIGHT_BOTTOM, &scene);
         if done.outdated {

@@ -208,9 +208,9 @@ fn the_tables_show_the_result() {
     let above =
         |h: &H, a: &str, b: &str| h.get_by_label(a).rect().top() < h.get_by_label(b).rect().top();
     assert!(above(&h, &first, &second));
-    click(&mut h, "Sort by Nominal");
+    click(&mut h, "Sort by Drop");
     assert!(above(&h, &first, &second));
-    click(&mut h, "Sort by Nominal");
+    click(&mut h, "Sort by Drop");
     assert!(above(&h, &second, &first));
     click(&mut h, "Pins");
     assert!(has(&h, "U1 | 1 | P3V3"));
