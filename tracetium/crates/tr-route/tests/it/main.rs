@@ -10,6 +10,7 @@ mod drag_q129;
 mod edit;
 mod follow;
 mod gloss;
+mod gloss_pair_stable;
 mod gloss_q102;
 mod gloss_q142;
 mod hug_rq129;

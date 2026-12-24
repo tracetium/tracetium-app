@@ -39,6 +39,9 @@ pub struct BatchOptions {
     /// islands that touch no other copper of their net from that size on, and every free copper object without a
     /// net (Q-074). Needs Un-Routed Net ticked, as in the reference. `None` = not looked at.
     pub dead_copper: Option<f64>,
+    /// Acute Angle: degrees below the limit that still pass. 0 = as measured in the reference tool; the DFM check
+    /// gives the rounding of coordinates to the file grid, which turns a drawn 90° into 89.999…°.
+    pub angle_tolerance: f64,
     /// Geometry checks on scoped threads (same result).
     pub parallel: bool,
 }
@@ -63,6 +66,7 @@ impl Default for BatchOptions {
             zero_hole_pads: false,
             broken_planes: false,
             dead_copper: None,
+            angle_tolerance: 0.0,
             parallel: true,
         }
     }
@@ -1147,7 +1151,7 @@ pub fn run_batch(
     ));
 
     stop_if_cancelled!("Manufacturing, placement and SMT checks");
-    all.extend(crate::more::connectivity_family(&ctx, &opts.types));
+    all.extend(crate::more::connectivity_family(&ctx, opts));
     all.extend(crate::surface::surface_family(
         &ctx,
         &opts.types,
@@ -1177,10 +1181,6 @@ pub fn run_batch(
         let state = match info.usage {
             RuleUse::Checked if ticked => TypeState::Checked,
             RuleUse::Checked if enabled > 0 => TypeState::NotTicked,
-            // an engine-only type the caller asked for by name was evaluated
-            RuleUse::NotYet if ticked && crate::more::ENGINE_ONLY.contains(&info.ty) => {
-                TypeState::Checked
-            }
             RuleUse::NotYet if enabled > 0 => TypeState::NoCheck,
             _ => continue,
         };
@@ -1200,6 +1200,30 @@ pub fn run_batch(
             .is_some_and(|r| r.enabled && opts.types.contains(&r.ty));
         if checked {
             res.warnings.push(i.message.clone());
+        }
+    }
+    // a rule whose limit could not be read from its record was not evaluated: said, never passed over
+    for ty in [RuleType::AcuteAngle, RuleType::SmdNeckDown] {
+        if !opts.types.contains(&ty) {
+            continue;
+        }
+        for r in rules.of_type(&ty).iter().filter(|r| r.enabled) {
+            let kind = board.rules().get(r.id).map(|m| &m.kind);
+            if matches!(kind, Some(RuleKind::Other { .. })) {
+                res.warnings.push(format!(
+                    "{}: rule {} not checked – its limit is missing or cannot be read",
+                    ty.display_name(),
+                    r.name
+                ));
+            }
+        }
+    }
+    if opts.types.contains(&RuleType::AcuteAngle) {
+        for r in rules.without_a_net(&RuleType::AcuteAngle, &facts) {
+            res.warnings.push(format!(
+                "Acute Angle: rule {} is not used – its scope selects no net, and this rule type is chosen by net (InNet, InNetClass)",
+                r.name
+            ));
         }
     }
     for s in &res.summary {

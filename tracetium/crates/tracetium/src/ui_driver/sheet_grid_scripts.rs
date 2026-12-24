@@ -4,8 +4,6 @@ use super::*;
 
 #[path = "board_select_scripts.rs"]
 mod board_select_scripts;
-#[path = "drc_scripts.rs"]
-mod drc_scripts;
 #[path = "entrysync_scripts.rs"]
 mod entrysync_scripts;
 #[path = "view3d_scripts.rs"]

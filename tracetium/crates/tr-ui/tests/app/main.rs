@@ -3,9 +3,10 @@
 //! One test binary per group instead of one per file (Q-090): every binary links the whole tr-ui crate, and ~100 of
 //! them made the Windows test step exceed its time limit. Add a new test file to the group that fits and list it here.
 //! Own binaries on purpose: tests/gpu3d.rs (headless GPU, own CI step), tests/route_budget.rs (timing budget,
-//! asserted in release builds – other tests in the same process would load the CPU while it measures) and
+//! asserted in release builds – other tests in the same process would load the CPU while it measures),
 //! tests/mentions.rs + tests/mention_open.rs (they set tr_render's process-wide mention names, which every project
-//! opened by another test resets).
+//! opened by another test resets) and tests/speed_tables.rs (a table of times that is run by hand: other tests in the
+//! same process would load the CPU while it measures).
 //! tests/activebar.rs also owns its process: unrelated sheet-font requests must not
 //! consume the toolbar harness's immediate-repaint settling budget.
 //! Tests in one binary run in parallel threads of ONE process: a test that changes process-wide state (tr_render's
