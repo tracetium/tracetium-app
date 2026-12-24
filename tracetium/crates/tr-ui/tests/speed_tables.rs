@@ -10,7 +10,8 @@
 //!
 //! What a row measures:
 //! - read: the file from its bytes to the model
-//! - first draw: the model to the triangles of the first frame, everything in the window (a board: with its scene)
+//! - first draw: the model to the triangles of the first frame, everything in the window (a board: with its scene);
+//!   every run starts without laid-out texts, which egui keeps from one frame to the next
 //! - whole view: the next frames of the same view
 //! - zoomed in: a frame of a window a tenth of the document wide, in its middle
 //! - save: the whole file again after one object moved
@@ -41,11 +42,17 @@ struct Times(Vec<f64>);
 impl Times {
     /// Run `f` often enough for a p95 (once in a plain test run) and hand out its last result.
     fn of<T>(mut f: impl FnMut() -> T) -> (Times, T) {
+        Self::after(|| (), |()| f())
+    }
+
+    /// As `of`, with something new for every run that `prepare` makes outside the measured time.
+    fn after<P, T>(prepare: impl Fn() -> P, mut f: impl FnMut(&P) -> T) -> (Times, T) {
         let start = Instant::now();
         let mut ms = Vec::new();
         loop {
+            let p = prepare();
             let t = Instant::now();
-            let r = std::hint::black_box(f());
+            let r = std::hint::black_box(f(&p));
             ms.push(t.elapsed().as_secs_f64() * 1000.0);
             let n = ms.len();
             if !full() || n >= RUNS.1 || (n >= RUNS.0 && start.elapsed() > TIME_FOR_ONE) {
@@ -217,7 +224,8 @@ fn frame(ctx: &Context, paint: impl Fn(&Painter)) -> usize {
         .sum()
 }
 
-/// A context whose fonts are ready: the first frame of a program pays for them once, not for the document.
+/// A context whose fonts are ready and that has no text of a document laid out yet: the first frame of a program pays
+/// for the fonts once, not for the document.
 fn context() -> Context {
     let ctx = Context::default();
     frame(&ctx, |p| {
@@ -263,18 +271,20 @@ fn board_speed_table() {
         let ctx = context();
         let all = window(b.outline().bbox());
         let near = window(middle(b.outline().bbox()));
-        let draw = |v: &View, scene: &tr_render::board::BoardScene| {
-            frame(&ctx, |p| {
+        let draw = |ctx: &Context, v: &View, scene: &tr_render::board::BoardScene| {
+            frame(ctx, |p| {
                 tr_render::board::paint_board(p, v, scene, &|_| true, None);
             })
         };
-        let (t, triangles) = Times::of(|| draw(&all, &tr_render::board::build_scene(&b)));
+        let (t, triangles) = Times::after(context, |new| {
+            draw(new, &all, &tr_render::board::build_scene(&b))
+        });
         table.row(n, "first draw", &t);
         assert!(triangles > n, "{triangles} triangles");
         let scene = tr_render::board::build_scene(&b);
-        let (t, _) = Times::of(|| draw(&all, &scene));
+        let (t, _) = Times::of(|| draw(&ctx, &all, &scene));
         table.row(n, "whole view", &t);
-        let (t, triangles) = Times::of(|| draw(&near, &scene));
+        let (t, triangles) = Times::of(|| draw(&ctx, &near, &scene));
         table.row(n, "zoomed in", &t);
         assert!(triangles > 0);
 
@@ -334,16 +344,17 @@ fn sheet_speed_table() {
             area.max.x = area.max.x.max(o.location.x + mil(500.0));
             area.max.y = area.max.y.max(o.location.y + mil(300.0));
         }
-        let draw = |v: &View, s: &Sheet| {
-            frame(&ctx, |p| {
+        let draw = |ctx: &Context, v: &View, s: &Sheet| {
+            frame(ctx, |p| {
                 tr_render::sheet::paint_sheet(p, v, s);
             })
         };
-        // a sheet keeps nothing between two frames: the first one is like the others
-        let (t, triangles) = Times::of(|| draw(&window(area), &s));
+        let (t, triangles) = Times::after(context, |new| draw(new, &window(area), &s));
         table.row(n, "first draw", &t);
         assert!(triangles > n, "{triangles} triangles");
-        let (t, triangles) = Times::of(|| draw(&window(middle(area)), &s));
+        let (t, _) = Times::of(|| draw(&ctx, &window(area), &s));
+        table.row(n, "whole view", &t);
+        let (t, triangles) = Times::of(|| draw(&ctx, &window(middle(area)), &s));
         table.row(n, "zoomed in", &t);
         assert!(triangles > 0);
 
