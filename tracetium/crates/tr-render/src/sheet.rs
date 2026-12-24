@@ -5,6 +5,12 @@ use egui::{epaint::TextShape, Align2, Color32, FontId, Painter, Pos2, Shape, Str
 use tr_model::sch::{SchId, SchKind, SchObject, Sheet};
 use tr_model::units::{mil, Coord, Point, Rect as WRect};
 
+mod title_block;
+pub use title_block::{
+    set_document_paths, set_title_block_date, standard_block_origin, title_block, title_block_file,
+    title_block_placeholder_at, TitleBlock, STANDARD_BLOCK_SIZE_MIL, TITLE_BLOCK_PLACEHOLDER,
+};
+
 /// What a paint call drew (for tests and the smoke report).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PaintStats {
@@ -100,10 +106,10 @@ pub struct PaintStats {
     /// Designators drawn with a part suffix, per [`tr_model::sch::PartSuffixStyle`] (Alpha `U1A`, dot `U1.1`, colon
     /// `U1:1`; QUEUE Q-032).
     pub part_suffixes: [usize; 3],
-    /// Standard title blocks drawn as measured (A4, QUEUE Q-240).
+    /// Title blocks (Standard or ANSI) drawn as measured (QUEUE Q-240, Q-306).
     pub title_block: usize,
-    /// Standard title blocks on a sheet form without a measured look, drawn as the placeholder
-    /// `unsupported: standard title block` (Q-240, D-112).
+    /// Title blocks on a sheet form without a measured look, drawn as the placeholder
+    /// `unsupported: title block` (Q-240, D-112).
     pub title_block_placeholder: usize,
     /// Special strings whose value came (at least partly) from a project parameter (QUEUE Q-240).
     pub special_from_project: usize,
@@ -520,218 +526,13 @@ fn anchor(j: u8) -> Align2 {
     }
 }
 
-/// The sheet's Standard title block (sheet record key `TitleBlockOn`, QUEUE Q-240).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TitleBlock {
-    /// `TitleBlockOn` is not `T` (an absent key counts as off – UNVERIFIED default; a new sheet stores `T`).
-    Off,
-    /// On, on the one sheet form measured in RefEDA: A4 standard sheet (`SheetStyle` 0 or absent, no custom size),
-    /// Standard block style (`DocumentBorderStyle` 0 or absent), border on.
-    StandardA4,
-    /// On, on a sheet form whose block was never measured (other sizes, custom size, ANSI style, no border): drawn
-    /// as the visible placeholder [`TITLE_BLOCK_PLACEHOLDER`] (D-112: never an invented shape, never dropped).
-    Unmeasured,
-}
-
-/// The placeholder text of a Standard title block on a sheet form without a measured look.
-pub const TITLE_BLOCK_PLACEHOLDER: &str = "unsupported: standard title block";
-
-/// Which title block `sheet` shows.
-pub fn title_block(sheet: &Sheet) -> TitleBlock {
-    let Some(p) = sheet.objects.first().map(|o| &o.props) else {
-        return TitleBlock::Off;
-    };
-    if !p.flag("TitleBlockOn") {
-        return TitleBlock::Off;
-    }
-    let measured = sheet.border
-        && !p.flag("UseCustomSheet")
-        && p.get_i64("SheetStyle").unwrap_or(0) == 0
-        && p.get_i64("DocumentBorderStyle").unwrap_or(0) == 0;
-    if measured {
-        TitleBlock::StandardA4
-    } else {
-        TitleBlock::Unmeasured
-    }
-}
-
-/// Today's date as the Standard title block shows it (RefEDA: MM.DD.YYYY, a different order than `=CurrentDate`);
-/// set by the UI (empty = the field stays empty).
-static TITLE_BLOCK_DATE: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
-
-/// Set the date of the Standard title block's Date field (already formatted MM.DD.YYYY).
-pub fn set_title_block_date(date: String) {
-    *TITLE_BLOCK_DATE.lock().unwrap_or_else(|e| e.into_inner()) = date;
-}
-
-/// Full paths of the open project's documents, for the title block's File field (set by the UI with the project
-/// parameters; a sheet not in the list shows its file name).
-static DOCUMENT_PATHS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
-
-/// Set the full paths of the open project's documents (an empty list clears them).
-pub fn set_document_paths(paths: Vec<String>) {
-    *DOCUMENT_PATHS.lock().unwrap_or_else(|e| e.into_inner()) = paths;
-}
-
-/// The File field of the Standard title block (measured: `C:\Users\..\Sheet2.SchDoc` = the first two parts of the
-/// full path, `..`, the file name). A path of three parts or fewer is shown whole (UNVERIFIED); without a known path
-/// the file name alone.
-pub fn title_block_file(sheet: &Sheet) -> String {
-    let paths = DOCUMENT_PATHS.lock().unwrap_or_else(|e| e.into_inner());
-    let full = paths.iter().find(|p| {
-        p.rsplit(['/', '\\'])
-            .next()
-            .is_some_and(|f| f.eq_ignore_ascii_case(&sheet.file_name))
-    });
-    let Some(full) = full else {
-        return sheet.file_name.clone();
-    };
-    let sep = if full.contains('\\') { '\\' } else { '/' };
-    let parts: Vec<&str> = full.split(['/', '\\']).collect();
-    if parts.len() <= 3 {
-        return full.clone();
-    }
-    let file = parts[parts.len() - 1];
-    format!("{}{sep}{}{sep}..{sep}{file}", parts[0], parts[1])
-}
-
-/// Standard title block of an A4 sheet as measured in RefEDA (reports/refeda-session/README.md › Kind 8, Smart PDF of
-/// tests-local/refeda-session/D112_titleblock): 3500 × 800 mil in the inner corner bottom right, thinnest lines,
-/// captions and values in the sheet's font 1 (Times New Roman 10 on a new sheet), black. Offsets in mil from the
-/// block's bottom-left corner; texts by their first glyph origin on the baseline. With the reference zones off the
-/// block sits in the sheet corner itself, 200 mil further right and down on A4 (measured, QUEUE Q-428).
-mod std_block {
-    pub const W: f64 = 3500.0;
-    pub const H: f64 = 800.0;
-    /// Lines inside the block (its right and bottom edge are the inner frame).
-    pub const LINES: [[f64; 4]; 8] = [
-        [0.0, 800.0, 3500.0, 800.0],
-        [0.0, 500.0, 3500.0, 500.0],
-        [0.0, 200.0, 3500.0, 200.0],
-        [0.0, 100.0, 3500.0, 100.0],
-        [0.0, 800.0, 0.0, 0.0],
-        [2500.0, 500.0, 2500.0, 200.0],
-        [500.0, 500.0, 500.0, 200.0],
-        [2000.0, 200.0, 2000.0, 0.0],
-    ];
-    pub const CAPTIONS: [(&str, f64, f64); 8] = [
-        ("Title", 47.7, 718.4),
-        ("Size", 47.7, 418.9),
-        ("Number", 550.3, 418.9),
-        ("Revision", 2547.5, 418.9),
-        ("Date:", 47.7, 119.4),
-        ("Sheet   of", 2048.2, 119.4),
-        ("File:", 47.7, 19.6),
-        ("Drawn By:", 2048.2, 19.6),
-    ];
-    /// The only filled fields (Title, Number, Revision, Sheet / of and Drawn By stay empty: the block reads no
-    /// parameters – measured with Title / DocumentNumber / Revision / DrawnBy set).
-    pub const SIZE_AT: (f64, f64) = (97.6, 269.2);
-    pub const DATE_AT: (f64, f64) = (500.4, 119.4);
-    pub const FILE_AT: (f64, f64) = (500.4, 19.6);
-}
-
-/// Width and height of the measured Standard title block, mil.
-pub const STANDARD_BLOCK_SIZE_MIL: (f64, f64) = (std_block::W, std_block::H);
-
-/// Bottom-left corner of the sheet's Standard title block; None when it shows none or one that was never measured.
-pub fn standard_block_origin(sheet: &Sheet) -> Option<Point> {
-    if title_block(sheet) != TitleBlock::StandardA4 {
-        return None;
-    }
-    let m = sheet.reference_zones().map(|z| z.2).unwrap_or(0);
-    Some(Point::new(sheet.width - m - mil(std_block::W), m))
-}
-
-/// Where the placeholder of an unmeasured title block sits (its square's centre): 2000 mil left of and 400 mil above
-/// the inner corner bottom right – inside the area a block occupies (the Messages row jumps here).
-pub fn title_block_placeholder_at(sheet: &Sheet) -> Point {
-    let m = sheet.reference_zones().map(|z| z.2).unwrap_or(0);
-    Point::new(sheet.width - m - mil(2000.0), m + mil(400.0))
-}
-
-/// Ink of the sheet frame, reference zones and Standard title block: black (document colours) or the brand frame colour.
+/// Ink of the sheet frame, reference zones and title block: black (document colours) or the brand frame colour.
 fn frame_ink(brand: bool) -> Color32 {
     if brand {
         crate::palette::SCH_FRAME
     } else {
         Color32::BLACK
     }
-}
-
-/// Draw the sheet's Standard title block (QUEUE Q-240): the measured A4 block, or the placeholder on a sheet form
-/// without a measured look.
-fn standard_title_block(cx: &mut Ctx<'_>, brand: bool) {
-    if title_block(cx.sheet) == TitleBlock::Off {
-        return;
-    }
-    let Some(o) = standard_block_origin(cx.sheet) else {
-        let at = title_block_placeholder_at(cx.sheet);
-        let d = mil(20.0);
-        let s = Stroke::new(1.0, UNSUPPORTED_INK);
-        cx.poly(
-            &[
-                at + Point::new(-d, -d),
-                at + Point::new(d, -d),
-                at + Point::new(d, d),
-                at + Point::new(-d, d),
-            ],
-            true,
-            s,
-            None,
-        );
-        cx.text(
-            at + Point::new(2 * d, 0),
-            TITLE_BLOCK_PLACEHOLDER,
-            1,
-            0,
-            3,
-            UNSUPPORTED_INK,
-        );
-        cx.stats.title_block_placeholder += 1;
-        return;
-    };
-    let col = frame_ink(brand);
-    let at = |x: f64, y: f64| o + Point::new(mil(x), mil(y));
-    let st = Stroke::new(1.0, col);
-    for [x0, y0, x1, y1] in std_block::LINES {
-        let seg = [cx.v.to_screen(at(x0, y0)), cx.v.to_screen(at(x1, y1))];
-        cx.shapes.push(Shape::line_segment(seg, st));
-    }
-    for (s, x, y) in std_block::CAPTIONS {
-        cx.text_on_baseline(at(x, y), s, 1, 0, false, col);
-    }
-    let size = "A4";
-    cx.text_on_baseline(
-        at(std_block::SIZE_AT.0, std_block::SIZE_AT.1),
-        size,
-        1,
-        0,
-        false,
-        col,
-    );
-    let date = TITLE_BLOCK_DATE
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .clone();
-    cx.text_on_baseline(
-        at(std_block::DATE_AT.0, std_block::DATE_AT.1),
-        &date,
-        1,
-        0,
-        false,
-        col,
-    );
-    let file = title_block_file(cx.sheet);
-    cx.text_on_baseline(
-        at(std_block::FILE_AT.0, std_block::FILE_AT.1),
-        &file,
-        1,
-        0,
-        false,
-        col,
-    );
-    cx.stats.title_block += 1;
 }
 
 /// Reference zones (owner 2026-11-07, the reference tool's "Show Reference Zones"): inner frame at the margin,
@@ -1652,7 +1453,7 @@ fn shapes_of(
             ));
         }
         border_zones(&mut cx, brand);
-        standard_title_block(&mut cx, brand);
+        title_block::draw(&mut cx, brand);
     }
     let comp_color = if brand {
         crate::palette::SCH_PIN
@@ -2579,37 +2380,49 @@ mod special_string_tests {
         );
     }
 
-    /// Q-240: the Standard block is drawn only on the measured A4 form; other forms get the placeholder; the File
+    /// Q-240, Q-306: which block a sheet form shows; a form that was never measured gets the placeholder. The File
     /// field abbreviates like RefEDA (`C:\Users\..\Sheet2.SchDoc`).
     #[test]
-    fn standard_title_block_form_and_file_field() {
+    fn title_block_form_and_file_field() {
         let mut head = SchObject::new(SchId(0), SchKind::Sheet);
         head.props.set("TitleBlockOn", "T".to_string());
-        head.props.set("SheetStyle", "0".to_string());
         let mut s = sheet_with(vec![head]);
-        s.border = true;
-        assert_eq!(title_block(&s), TitleBlock::StandardA4);
-        s.objects[0].props.set("SheetStyle", "1".to_string());
-        assert_eq!(title_block(&s), TitleBlock::Unmeasured);
-        s.objects[0].props.set("SheetStyle", "0".to_string());
-        s.objects[0]
-            .props
-            .set("DocumentBorderStyle", "1".to_string());
-        assert_eq!(title_block(&s), TitleBlock::Unmeasured);
-        s.objects[0].props.set("TitleBlockOn", "F".to_string());
-        assert_eq!(title_block(&s), TitleBlock::Off);
+        let form = |border: bool, keys: &[(&str, &str)]| {
+            let mut t = s.clone();
+            t.border = border;
+            for (k, v) in keys {
+                t.objects[0].props.set(k, v.to_string());
+            }
+            title_block(&t)
+        };
+        use TitleBlock::*;
+        for style in -1..20 {
+            let n = style.to_string();
+            let measured = (0..=13).contains(&style) || style == 17;
+            for (key, block) in [("0", Standard), ("1", Ansi)] {
+                let got = form(true, &[("SheetStyle", &n), ("DocumentBorderStyle", key)]);
+                assert_eq!(got, if measured { block } else { Unmeasured }, "{n}");
+            }
+        }
+        let custom = ("UseCustomSheet", "T");
+        assert_eq!(form(true, &[custom]), Standard);
+        assert_eq!(form(true, &[custom, ("DocumentBorderStyle", "1")]), Ansi);
+        assert_eq!(form(true, &[custom, ("SheetStyle", "2")]), Unmeasured);
+        assert_eq!(form(true, &[("DocumentBorderStyle", "2")]), Unmeasured);
+        assert_eq!(form(false, &[]), Standard);
+        assert_eq!(form(true, &[("ReferenceZonesOn", "T")]), Standard);
+        assert_eq!(form(false, &[("ReferenceZonesOn", "T")]), Standard);
+        assert_eq!(form(true, &[("TitleBlockOn", "F")]), Off);
         s.file_name = "Sheet2.SchDoc".into();
         assert_eq!(title_block_file(&s), "Sheet2.SchDoc");
         set_document_paths(vec![r"C:\Users\Owner\Projects\T\Sheet2.SchDoc".into()]);
         let f = title_block_file(&s);
         set_document_paths(Vec::new());
         assert_eq!(f, r"C:\Users\..\Sheet2.SchDoc");
-        // painted: the A4 block once, the other forms as the placeholder
-        s.objects[0].props.set("TitleBlockOn", "T");
-        s.objects[0].props.set("DocumentBorderStyle", "0");
+        // painted: a measured form once, another one as the placeholder
         let (_, st) = inventory_headless(&s, None);
         assert_eq!((st.title_block, st.title_block_placeholder), (1, 0));
-        s.objects[0].props.set("SheetStyle", "2");
+        s.objects[0].props.set("SheetStyle", "14");
         let (_, st) = inventory_headless(&s, None);
         assert_eq!((st.title_block, st.title_block_placeholder), (0, 1));
     }

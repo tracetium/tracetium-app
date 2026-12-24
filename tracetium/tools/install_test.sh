@@ -3769,7 +3769,7 @@ note_sheets("install_test.sh sheets_ok = sheets_ok and uth.get(\"ok\") is True a
 utb = json.load(open(os.path.join(sys.argv[6], "ui_script_titleblock.json")))
 sheets_ok = sheets_ok and utb.get("ok") is True and utb.get("steps_done") == utb.get("steps_total")
 note_sheets("install_test.sh sheets_ok = sheets_ok and utb.get(\"ok\") is True and utb.get(\"steps_done\") == utb.get(\"steps_total\")")
-# QUEUE Q-240: Standard title block (A4 drawn as measured, A3 placeholder + Messages line) and parameter precedence
+# QUEUE Q-240: Standard title block (A4 drawn as measured, OrCAD B placeholder + Messages line) and parameter precedence
 # (document value * -> project parameter); every byte patch of the sample hit exactly once
 utbp = json.load(open(os.path.join(sys.argv[6], "ui_script_tbprec.json")))
 _tbp_f = os.path.join(sys.argv[6], "patch_tbprec.txt")

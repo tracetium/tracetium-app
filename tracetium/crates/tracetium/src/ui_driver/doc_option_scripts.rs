@@ -1,9 +1,10 @@
 //! The ui-script of Properties › Document Options › Page Options (QUEUE Q-347, Q-306).
 use super::*;
 
-/// Child.SchDoc of the sample (A4, border with 4 × 4 zones), nothing selected: Sheet Size A2 → 24 zone labels,
+/// Child.SchDoc of the sample (A4, border with 4 × 4 zones), nothing selected: Sheet Size A2 → 24 zone labels, then
 /// Reference Zones off → none, on again; Sheet Size Custom, Width 13000mil, Margin 7000mil refused, X Zones 5; Show
-/// Title Block on; Undo and Redo of it from the Edit menu; File › Save (the install tests read the saved sheet record).
+/// Title Block on: drawn as Standard and as ANSI, Standard again; Undo and Redo of it from the Edit menu; File › Save
+/// (the install tests read the saved sheet record).
 pub(super) fn doc_options(arg: &str) -> Option<Vec<(String, Step)>> {
     let k = |path: &str, s: Step| (c(path), s);
     let doc = c("Child.SchDoc");
@@ -98,6 +99,11 @@ pub(super) fn doc_options(arg: &str) -> Option<Vec<(String, Step)>> {
     )]);
     v.extend(set("8", "5"));
     v.extend(tick("Show Title Block"));
+    let block = |what: &str| k(what, Step::WaitTitleBlock(doc.clone(), 1, 0, 0));
+    v.push(block("custom page: the Standard block is drawn"));
+    v.extend(pick("Standard", "ANSI"));
+    v.push(block("custom page: the ANSI block is drawn"));
+    v.extend(menu("Edit", "Undo Change Title Block Style  Ctrl+Z"));
     v.push(k("screenshot docoptions.png", Step::SaveShot(shot)));
     v.extend(menu("Edit", "Undo Toggle Title Block  Ctrl+Z"));
     v.extend(menu("Edit", "Redo Toggle Title Block  Ctrl+Y"));

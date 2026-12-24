@@ -203,7 +203,7 @@ pub enum Step {
     /// Wait until the board's last paint drew exactly .1 3D bodies, .2 of them hatched (QUEUE Q-437).
     WaitBodies(String, usize, usize),
     /// Wait until the sheet painter of this document drew exactly .1 Standard title blocks as measured, exactly .2 as
-    /// the placeholder `unsupported: standard title block`, and at least .3 special strings with a value from a
+    /// the placeholder `unsupported: title block`, and at least .3 special strings with a value from a
     /// project parameter (paint stats `title_block` / `title_block_placeholder` / `special_from_project`, QUEUE Q-240).
     WaitTitleBlock(String, usize, usize, usize),
     /// Wait until the sheet painter of this document drew exactly .1 lines in ClipToRect text frames and counted
@@ -24824,7 +24824,7 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
         // QUEUE Q-240 (RefEDA Kind 8): install_steps.json patches the sample: Top.SchDoc gets TitleBlockOn=T (A4 –
         // the measured Standard block: lines, captions, Size / Date / File) and its document parameter PartB the
         // value `*`, the project parameter PartB=PRJ9 (so =PartA+'-'+PartB takes the project value); Child.SchDoc
-        // becomes A3 with the block on – not measured, so the placeholder and ONE Messages line.
+        // becomes OrCAD B with the block on – not measured, so the placeholder and ONE Messages line.
         "tbprec" => {
             let top = c("Top.SchDoc");
             let child = c("Child.SchDoc");
@@ -24860,12 +24860,12 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                 ),
                 k("Child.SchDoc tab open", Step::WaitTab(child.clone())),
                 k(
-                    "A3: block not measured -> placeholder, not drawn",
+                    "OrCAD B: block not measured -> placeholder, not drawn",
                     Step::WaitTitleBlock(child.clone(), 0, 1, 0),
                 ),
                 k(
                     "Messages: the title block placeholder is said",
-                    Step::WaitPrefix(c("[Warning] Child.SchDoc: the standard title block")),
+                    Step::WaitPrefix(c("[Warning] Child.SchDoc: the title block")),
                 ),
                 k(
                     "Projects › double-click Top.SchDoc (another tab in front)",
@@ -24875,7 +24875,7 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                 k("settle", Step::Frames(5)),
                 k(
                     "Messages › double-click the title block row",
-                    Step::DoubleClickPrefix(c("[Warning] Child.SchDoc: the standard title block")),
+                    Step::DoubleClickPrefix(c("[Warning] Child.SchDoc: the title block")),
                 ),
                 k(
                     "Child.SchDoc is centred on the placeholder",
