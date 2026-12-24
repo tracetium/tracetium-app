@@ -271,7 +271,12 @@ pub fn set_parameter_locked(ed: &mut SheetEditor, id: SchId, locked: bool) -> Op
         return None;
     }
     let kicad = crate::kicad::is_kicad_document(&ed.sheet.file_name);
-    let left = (!locked && c.is_comment() && !kicad).then_some(HalfLock::Name);
+    // only of a part: a directive's own parameter of that name can be renamed, so its unlocked name must be free
+    let of_part = c.is_comment()
+        && c.owner
+            .and_then(|w| ed.sheet.get(w))
+            .is_some_and(|w| w.kind == SchKind::Component);
+    let left = (!locked && of_part && !kicad).then_some(HalfLock::Name);
     let label = format!("{} {}", if locked { "Lock" } else { "Unlock" }, c.name);
     ed.modify(id, &label, |x| {
         x.locked = locked;

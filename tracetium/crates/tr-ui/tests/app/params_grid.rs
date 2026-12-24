@@ -390,3 +390,21 @@ fn the_comment_of_a_part_has_a_closed_lock_when_its_value_is_read_only() {
         assert_eq!(saved(&mut h).as_deref(), Some(stored), "{stored}: undone");
     }
 }
+
+/// A parameter named Comment of a directive is an ordinary one: locking and unlocking frees its name too.
+#[test]
+fn a_comment_of_a_directive_is_free_after_unlocking() {
+    let (mut h, _dir) = harness_with(Some(&[
+        "|RECORD=43|Location.X=300|Location.Y=300|Name=PCB Rule|UniqueID=DIRCOMM1",
+        "|RECORD=41|OwnerIndex=1|Location.X=320|Location.Y=290|Text=10k|Name=Comment|Color=8388608|ReadOnlyState=1",
+        "|RECORD=1|Location.X=500|Location.Y=300|CurrentPartId=1|PartCount=1|LibReference=RES|UniqueID=DIRRES01",
+    ]));
+    let p = h.state_mut().project.as_mut().unwrap();
+    let ed = p.sheets.get_mut(DOC).unwrap().as_mut().unwrap();
+    let id = ed.sheet.of_kind(SchKind::Parameter).next().unwrap().id;
+    for locked in [true, false] {
+        tr_ui::place::set_parameter_locked(ed, id, locked).unwrap();
+    }
+    assert!(!ed.sheet.get(id).unwrap().name_locked());
+    assert!(tr_ui::place::rename_parameter(ed, id, "Note").is_some());
+}
