@@ -71,7 +71,6 @@ pub(crate) fn solve_with(
     model.solve(problem, stop)
 }
 
-/// [`PdnError::Cancelled`] when `stop` asks for it.
 #[cfg(test)]
 thread_local! {
     /// Whether this thread is judging roles (`Model::judgements`), for the cancel tests.
@@ -97,6 +96,7 @@ impl Drop for Judging {
     }
 }
 
+/// [`PdnError::Cancelled`] when `stop` asks for it.
 fn check(stop: &dyn Fn() -> bool) -> Result<(), PdnError> {
     if stop() {
         Err(PdnError::Cancelled)
