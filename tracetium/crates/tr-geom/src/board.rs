@@ -407,6 +407,31 @@ impl GeomBoard {
         true
     }
 
+    /// Take the objects `gone` out and put `new` in (no plane pieces). The index of a layer that loses or gets one is
+    /// built again as [`GeomBoard::new`] builds it, the others stay: every query answers in the order of a new board.
+    pub(crate) fn exchange(&mut self, gone: impl Iterator<Item = ObjId>, new: Vec<Obj>) {
+        let mut changed = LayerMask(0);
+        for id in gone {
+            let slot = self.objs.get_mut(id as usize);
+            if let Some(o) = slot.and_then(Option::take) {
+                changed.0 |= o.placement().mask().0;
+                self.index.forget(id);
+            }
+        }
+        for o in new {
+            let (i, p) = (o.id as usize, o.placement());
+            changed.0 |= p.mask().0;
+            self.index.note(o.id, p);
+            if self.objs.len() <= i {
+                self.objs.resize_with(i + 1, || None);
+            }
+            self.objs[i] = Some(Box::new(o));
+        }
+        let all = self.objs.iter().flatten().chain(self.planes.values());
+        let parts = all.flat_map(|o| o.parts.iter().map(|p| (o.id, p.layers, p.core.bbox())));
+        self.index.rebuild_layers(changed, parts);
+    }
+
     /// Remove an object; returns its bbox.
     pub fn remove(&mut self, id: ObjId) -> Option<BBox> {
         let o = if crate::plane::is_plane_id(id) {

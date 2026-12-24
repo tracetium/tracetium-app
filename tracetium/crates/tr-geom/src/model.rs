@@ -608,7 +608,7 @@ fn anchor_covered(b: &Board, p: &tr_model::Pad, o: &Obj) -> bool {
 }
 
 /// [`obj_of_planes`] + [`apply_pad_role`].
-fn model_obj(b: &Board, c: CopperRef<'_>, n: u8, planes: u64) -> Option<Obj> {
+pub(crate) fn model_obj(b: &Board, c: CopperRef<'_>, n: u8, planes: u64) -> Option<Obj> {
     let mut o = obj_of_planes(c, n, planes)?;
     apply_pad_role(b, &c, &mut o);
     Some(o)
@@ -911,7 +911,7 @@ pub fn text_obj(
     Some(o)
 }
 
-fn is_copper_obj(c: &CopperRef<'_>) -> bool {
+pub(crate) fn is_copper_obj(c: &CopperRef<'_>) -> bool {
     match c {
         CopperRef::Track(t) => !t.flags.keepout,
         CopperRef::Arc(t) => !t.flags.keepout,
@@ -929,6 +929,8 @@ fn is_copper_obj(c: &CopperRef<'_>) -> bool {
 pub fn from_model(b: &Board) -> GeomBoard {
     from_model_planes(b, crate::plane::PlaneOpts::default()).0
 }
+
+pub use crate::other_objects::with_other_objects;
 
 /// [`from_model`] plus the plane cache it used (empty without plane layers).
 pub fn from_model_planes(
