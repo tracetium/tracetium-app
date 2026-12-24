@@ -3345,7 +3345,7 @@ fn patch_grids(
 /// twice – the vertex series of the board record (`Board6/Data`: replaced in place, every other key and the key
 /// order kept) and the ring of the ONE `BoardRegions/Data` record (the same outline flattened, arcs as chords within
 /// the record's `ARCRESOLUTION`; head and properties kept). A file with more than one board region (rigid-flex) is
-/// refused – its regions are not ours to guess. A file without the `BoardRegions` stream gets the board record only.
+/// refused – its regions are not ours to guess. A file without a `BoardRegions` record gets the board record only.
 fn patch_outline(
     streams: &mut [(String, Vec<u8>)],
     orig: &Board,
@@ -3366,8 +3366,7 @@ fn patch_outline(
         .iter()
         .position(|(n, _)| n.trim_start_matches('/') == REGIONS)
     {
-        None => None,
-        Some(pos) => {
+        Some(pos) if !streams[pos].1.is_empty() => {
             let data = &streams[pos].1;
             let fr = frames(data, Framing::Bin);
             if fr.len() != 1 {
@@ -3409,6 +3408,7 @@ fn patch_outline(
             new.extend_from_slice(&data[fr[0].1..]);
             Some((pos, new))
         }
+        _ => None,
     };
     let Some(pos) = streams
         .iter()
