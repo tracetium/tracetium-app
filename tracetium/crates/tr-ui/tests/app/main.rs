@@ -130,6 +130,7 @@ mod sheet_align;
 mod sheet_duplicate;
 mod sheet_page;
 mod sheet_snap;
+mod smart_pdf;
 mod statusbar;
 mod sync_options;
 mod text_bench;

@@ -291,3 +291,22 @@ fn output_package_with_clip_recorded() {
     );
     assert!(clip < if release { 2000 } else { 120_000 }, "{clip} ms");
 }
+
+/// 20 000 bookmarks on two levels: the file is written in well under the limit (about 0.1 s in a debug build).
+#[test]
+fn timing_20k_bookmarks() {
+    use tr_out::pdf_outline::Bookmark;
+    let tree: Vec<Bookmark> = (0..200)
+        .map(|i| Bookmark {
+            children: (0..99)
+                .map(|k| Bookmark::page(format!("C{i}.{k}"), 0))
+                .collect(),
+            ..Bookmark::page(format!("S{i}"), 0)
+        })
+        .collect();
+    let t = Instant::now();
+    let pdf = tr_out::pdf::write_pdf_bookmarks(&[], "t", &[], &[], &tree);
+    let ms = t.elapsed().as_millis();
+    eprintln!("PERF 20 000 bookmarks: {} bytes, {ms} ms", pdf.len());
+    assert!(ms < 2000, "20 000 bookmarks took {ms} ms");
+}

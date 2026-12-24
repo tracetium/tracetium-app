@@ -24,6 +24,7 @@ pub mod netlist;
 pub mod odbpp;
 pub mod pads;
 pub mod pdf;
+pub mod pdf_outline;
 pub mod plane;
 pub mod pnp_report;
 pub mod regions;

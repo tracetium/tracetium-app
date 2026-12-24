@@ -2430,6 +2430,8 @@ $m1PdfF = Join-Path $m1Out "PDF\M1.pdf"
 if (Test-Path -LiteralPath $m1PdfF) {
   $m1PdfT = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes($m1PdfF))
   $m1OutPdf = $m1PdfT.StartsWith("%PDF-") -and (([regex]::Matches($m1PdfT, "/Type\s*/Page\b")).Count -ge 2)
+  # Q-418: the bookmarks of the board and of its first page
+  $m1OutPdf = $m1OutPdf -and $m1PdfT.Contains("/Type /Outlines") -and $m1PdfT.Contains("/Title (PCB1.PcbDoc) ") -and $m1PdfT.Contains("/Title (Top Layer) ")
 }
 $m1OutputsOk = $m1OutG1 -and $m1OutG2 -and $m1OutDrl -and $m1OutPp -and $m1OutBom -and $m1OutPdf
 $sheetsOk = $sheetsOk -and $m1OutputsOk; Note-Sheets 'install_test.ps1 Q-096 m1OutputsOk'
