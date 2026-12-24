@@ -407,11 +407,13 @@ pub fn apply(ed: &mut SheetEditor, edits: &[&Edit]) -> Vec<bool> {
     done
 }
 
+/// A name before a run; with its document and object where the name alone does not say which part it is.
+type Before<'a> = (&'a str, Option<(&'a str, SchId)>);
+
 /// The names two or more nets or parts share only since `done` was written, each with what they were called before.
 fn merged<'a>(plan: &'a Plan, done: &[&'a Edit]) -> Vec<(&'a str, Vec<&'a str>)> {
     // for each name now in use: the names before; parts without a number ("R?") are different parts under one name
-    let mut were: BTreeMap<(Group, &str), BTreeSet<(&str, Option<(&str, SchId)>)>> =
-        BTreeMap::new();
+    let mut were: BTreeMap<(Group, &str), BTreeSet<Before>> = BTreeMap::new();
     for e in done {
         let Some(g) = e.group else { continue };
         let part = (g == Group::Designator && e.old.contains('?')).then_some((&*e.doc, e.id));
