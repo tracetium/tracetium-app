@@ -295,7 +295,8 @@ pub struct SchObject {
     #[serde(default)]
     pub locked: bool,
     /// A parameter whose name alone or value alone is read-only while its lock is open (`ReadOnlyState=1` / `2`,
-    /// measured). Locking the parameter ends it, and unlocking then frees both.
+    /// measured). Locking the parameter ends it, and unlocking then frees both; an unlocked Comment keeps its name
+    /// read-only (see [`SchObject::lock_closed`]).
     #[serde(default)]
     pub half_lock: Option<HalfLock>,
     /// "Show Parameter Name" of a parameter (record key `ShowName=T`, seen in original files): the sheet draws
@@ -364,6 +365,18 @@ impl SchObject {
     /// The value of this parameter is read-only.
     pub fn value_locked(&self) -> bool {
         self.locked || self.half_lock == Some(HalfLock::Value)
+    }
+    /// The Comment of a part: a parameter of that name with an owner.
+    pub fn is_comment(&self) -> bool {
+        self.kind == SchKind::Parameter
+            && self.owner.is_some()
+            && self.name.eq_ignore_ascii_case("Comment")
+    }
+    /// The lock box of this parameter is closed: both its name and value are locked, or it is a Comment with a
+    /// read-only value (measured: such a Comment shows a closed lock, any other parameter an open one).
+    /// UNVERIFIED: a parameter named Comment of a directive or a sheet symbol, taken like the one of a part.
+    pub fn lock_closed(&self) -> bool {
+        self.locked || (self.is_comment() && self.half_lock == Some(HalfLock::Value))
     }
     /// Mark the object edited: the writer re-serialises it from `props` instead of copying the original record.
     pub fn touch(&mut self) {
