@@ -1771,10 +1771,7 @@ impl RulesEditor {
                 }
             }
         });
-        ui.weak(
-            "Bold = the pair has its own value in the file. The order in which the reference tool stores pairs \
-             other than the ones seen in files is not verified.",
-        );
+        ui.weak("Bold = the pair has its own value in the file.");
         if self.reveal_matrix {
             // Advanced was just chosen: bring the matrix and its value field into view
             ui.scroll_to_cursor(Some(egui::Align::BOTTOM));

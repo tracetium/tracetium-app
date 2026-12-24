@@ -6,8 +6,8 @@ use super::*;
 use tr_model::Board;
 
 /// `POUROVERSTYLE` of a Pour Over state (N-051, measured in RefEDA: the values 0 / 1 / 2, POUROVER=TRUE only with 1;
-/// corpus pairs POUROVER=TRUE ↔ 1, FALSE ↔ 2). Which label each number has is UNVERIFIED – taken in the order of the
-/// RefEDA list (Don't / All Same Net Objects / Same Net Polygons Only), the order the reader uses as well.
+/// corpus pairs POUROVER=TRUE ↔ 1, FALSE ↔ 2); the labels are measured too (Q-440): 0 = Don't Pour Over Same Net
+/// Objects, 1 = All Same Net Objects, 2 = Same Net Polygons Only.
 pub(super) fn pour_over_style(v: tr_model::PourOver) -> u8 {
     match v {
         tr_model::PourOver::Nothing => 0,
@@ -16,9 +16,87 @@ pub(super) fn pour_over_style(v: tr_model::PourOver) -> u8 {
     }
 }
 
-/// N-051: RESTORENET was measured only on a shelved pour without a net (empty) – a shelved pour with a net is not
-/// written until its stored form is measured (RUNBOOK §0.7, D-106).
-pub(super) const SHELVED_NET_REFUSAL: &str = "a shelved polygon pour with a net cannot be saved yet (how the file keeps its net is not measured, Q-121) – restore it or remove its net before saving";
+/// Q-440: `RESTORENET` of the shelved pours is the NAME of their net (measured: `SHELVED=TRUE|RESTORELAYER=TOP|
+/// RESTORENET=N1`, the index in `NET` stays). `data`: the finished `Polygons6` records, those of the file first (deleted
+/// ones dropped), then `added`. Written where the pour is new, was shelved, changed its net or its net was renamed;
+/// every other record keeps its bytes. What the reference tool restores after a rename is UNVERIFIED. Returns the
+/// number of changed records.
+pub(super) fn write_restore_nets(
+    data: &mut Vec<u8>,
+    added: &[tr_model::PolygonId],
+    orig: &Board,
+    edited: &Board,
+) -> crate::Result<usize> {
+    let net_name = |b: &Board, p: &tr_model::Polygon| {
+        p.net
+            .and_then(|n| b.nets().get(n))
+            .map(|n| n.name.clone())
+            .unwrap_or_default()
+    };
+    let kept = orig.polygons().iter().map(|p| p.id);
+    let ids: Vec<_> = kept
+        .filter(|id| edited.polygon(*id).is_some())
+        .chain(added.iter().copied())
+        .collect();
+    let mut want = std::collections::BTreeMap::new();
+    for (ix, id) in ids.iter().enumerate() {
+        let Some(p) = edited.polygon(*id).filter(|p| p.shelved) else {
+            continue;
+        };
+        let name = net_name(edited, p);
+        let unchanged = orig
+            .polygon(*id)
+            .is_some_and(|o| o.shelved && o.net == p.net && net_name(orig, o) == name);
+        if !unchanged {
+            want.insert(ix, name);
+        }
+    }
+    if want.is_empty() {
+        return Ok(0);
+    }
+    let fr = frames(data, Framing::Text);
+    if fr.len() != ids.len() {
+        return Err(err("the polygon records do not match the board's polygons"));
+    }
+    let mut out = Vec::with_capacity(data.len());
+    for (ix, (a, b)) in fr.iter().enumerate() {
+        let rec = &data[*a..*b];
+        let Some(name) = want.get(&ix) else {
+            out.extend_from_slice(rec);
+            continue;
+        };
+        let mut body = rec.get(4..).unwrap_or_default().to_vec();
+        set_restore_net(&mut body, name)?;
+        out.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        out.extend_from_slice(&body);
+    }
+    *data = out;
+    Ok(want.len())
+}
+
+/// `RESTORENET=` in the single-byte text of the record; a name that text cannot hold is refused.
+fn set_restore_net(body: &mut Vec<u8>, name: &str) -> crate::Result<()> {
+    let bytes: Option<Vec<u8>> = name
+        .chars()
+        .map(|c| match c {
+            '|' | '\0' | '\r' | '\n' => None,
+            c => crate::records::cp1252_encode(c),
+        })
+        .collect();
+    let bytes = bytes.ok_or_else(|| {
+        err(format!(
+            "the net name {name} of a shelved polygon pour cannot be stored in the board file"
+        ))
+    })?;
+    remove_key(body, "%UTF8%RESTORENET"); // a copy of the old name would win on reading
+    set_or_add_key(body, "RESTORENET", "");
+    let pat = b"|RESTORENET=";
+    if let Some(at) = body.windows(pat.len()).position(|w| w == pat) {
+        let at = at + pat.len();
+        body.splice(at..at, bytes);
+    }
+    Ok(())
+}
 
 /// Writer v7 (Q-043 spec §2.3): the `Polygons6` records of edited pours, patched in place – only the keys whose
 /// model value differs from the file's are touched (vertex series, LAYER, NET, NAME, POURINDEX, POUROVER +
@@ -82,12 +160,9 @@ pub(super) fn patch_polygon_records(
                 let _ = set_key(&mut body, "POUROVERSTYLE", |_| style.clone());
             }
         }
-        if o.shelved != p.shelved {
-            // N-051 (measured): shelved = SHELVED=TRUE + RESTORELAYER = the layer, LAYER unchanged; not shelved =
-            // SHELVED=FALSE + RESTORELAYER=UNKNOWN + RESTORENET empty
-            if p.shelved && p.net.is_some() {
-                return Err(err(SHELVED_NET_REFUSAL));
-            }
+        if o.shelved != p.shelved || (p.shelved && o.layer != p.layer) {
+            // N-051 (measured): shelved = SHELVED=TRUE + RESTORELAYER = the layer, LAYER unchanged (RESTORENET:
+            // `write_restore_nets`); not shelved = SHELVED=FALSE + RESTORELAYER=UNKNOWN + RESTORENET empty
             set_or_add_key(&mut body, "SHELVED", tf(p.shelved));
             let restore = if p.shelved {
                 let layer = crate::pcbdoc::layer_id(p.layer, &map.copper)
@@ -99,6 +174,7 @@ pub(super) fn patch_polygon_records(
             };
             set_or_add_key(&mut body, "RESTORELAYER", &restore);
             if !p.shelved {
+                remove_key(&mut body, "%UTF8%RESTORENET");
                 let _ = set_key(&mut body, "RESTORENET", |_| String::new());
             }
         }

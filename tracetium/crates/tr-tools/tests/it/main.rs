@@ -5,4 +5,5 @@
 //! process-wide state (environment variables, global setters) keeps its own file directly in tests/.
 
 mod coil;
+mod microstrip_field;
 mod trace;

@@ -11,6 +11,7 @@ mod copper_gen;
 #[path = "../common/opening.rs"]
 mod opening;
 
+mod auto_spokes;
 mod block_edit;
 mod boolean_props;
 mod bounded_dist;

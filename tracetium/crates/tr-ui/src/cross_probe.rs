@@ -7,10 +7,11 @@
 //! nothing is covered and the line says how to go there. Ctrl + click goes to the counterpart and ends the tool; so
 //! does Cross Probe of the right-click menu. Nothing here edits a document.
 use crate::{windows::WinRef, Action, Tab, Tool, TracetiumApp};
+use std::collections::{HashMap, HashSet};
 use tr_conn::cross::{CrossMap, SheetObject};
 use tr_model::sch::{DocKind, SchId, SchKind, SchObject, Sheet};
 use tr_model::units::{mil, mm, Coord, Point, Rect};
-use tr_model::{Board, Layer, ObjKind, ObjectId, PadId};
+use tr_model::{Board, Layer, NetId, ObjKind, ObjectId, PadId};
 use tr_render::viewcfg::ObjClass;
 
 pub const NAME: &str = "Cross Probe";
@@ -117,7 +118,7 @@ pub(crate) fn pick_board(
 }
 
 /// The net of a board object that carries one.
-fn net_of(b: &Board, id: ObjectId) -> Option<tr_model::NetId> {
+pub(crate) fn net_of(b: &Board, id: ObjectId) -> Option<NetId> {
     use tr_model::{ArcId, FillId, PolygonId, RegionId, TrackId, ViaId};
     match b.kind_of(id)? {
         ObjKind::Pad => b.pad(PadId(id.0))?.net,
@@ -131,40 +132,46 @@ fn net_of(b: &Board, id: ObjectId) -> Option<tr_model::NetId> {
     }
 }
 
-/// The copper of a net a probe selects: pads, tracks, arcs and vias – not what a pour is made of. The areas (polygons,
-/// fills, regions) of a net stand for it only when it has nothing else.
-fn copper_of(b: &Board, net: tr_model::NetId) -> Vec<ObjectId> {
-    let n = Some(net);
-    let pads = b.pads().iter().filter(|x| x.net == n);
-    let tracks = b.tracks().iter().filter(|x| x.net == n);
-    let arcs = b.arcs().iter().filter(|x| x.net == n);
-    let vias = b.vias().iter().filter(|x| x.net == n);
-    let mut out: Vec<ObjectId> = pads.map(|x| ObjectId::from(x.id)).collect();
-    out.extend(
-        tracks
-            .filter(|x| x.pour.is_none() && !x.flags.polygon_fill)
-            .map(|x| ObjectId::from(x.id)),
+/// The copper of nets a probe or Cross Select Mode selects: pads, tracks, arcs and vias – not what a pour is made of.
+/// The areas (polygons, fills, regions) of a net stand for it only when it has nothing else. One pass over the board
+/// for any number of nets; a net without copper is not in the map.
+pub(crate) fn copper_of(b: &Board, nets: &HashSet<NetId>) -> HashMap<NetId, Vec<ObjectId>> {
+    fn sort(
+        nets: &HashSet<NetId>,
+        out: &mut HashMap<NetId, Vec<ObjectId>>,
+        objects: impl Iterator<Item = (Option<NetId>, ObjectId)>,
+    ) {
+        for (net, id) in objects {
+            if let Some(n) = net.filter(|n| nets.contains(n)) {
+                out.entry(n).or_default().push(id);
+            }
+        }
+    }
+    let mut out = HashMap::new();
+    let tracks = (b.tracks().iter()).filter(|x| x.pour.is_none() && !x.flags.polygon_fill);
+    let arcs = b.arcs().iter().filter(|x| !x.flags.polygon_fill);
+    sort(
+        nets,
+        &mut out,
+        b.pads().iter().map(|x| (x.net, x.id.into())),
     );
-    out.extend(
-        arcs.filter(|x| !x.flags.polygon_fill)
-            .map(|x| ObjectId::from(x.id)),
+    sort(nets, &mut out, tracks.map(|x| (x.net, x.id.into())));
+    sort(nets, &mut out, arcs.map(|x| (x.net, x.id.into())));
+    sort(
+        nets,
+        &mut out,
+        b.vias().iter().map(|x| (x.net, x.id.into())),
     );
-    out.extend(vias.map(|x| ObjectId::from(x.id)));
-    if out.is_empty() {
-        let polygons = b.polygons().iter().filter(|x| x.net == n);
-        let fills = b.fills().iter().filter(|x| x.net == n);
-        let regions = b.regions().iter().filter(|x| x.net == n);
-        out.extend(polygons.map(|x| ObjectId::from(x.id)));
-        out.extend(
-            fills
-                .filter(|x| !x.flags.polygon_fill)
-                .map(|x| ObjectId::from(x.id)),
-        );
-        out.extend(
-            regions
-                .filter(|x| !x.flags.polygon_fill)
-                .map(|x| ObjectId::from(x.id)),
-        );
+    let rest: HashSet<NetId> = (nets.iter().copied())
+        .filter(|n| !out.contains_key(n))
+        .collect();
+    if !rest.is_empty() {
+        let fills = b.fills().iter().filter(|x| !x.flags.polygon_fill);
+        let regions = b.regions().iter().filter(|x| !x.flags.polygon_fill);
+        let polygons = b.polygons().iter().map(|x| (x.net, x.id.into()));
+        sort(&rest, &mut out, polygons);
+        sort(&rest, &mut out, fills.map(|x| (x.net, x.id.into())));
+        sort(&rest, &mut out, regions.map(|x| (x.net, x.id.into())));
     }
     out
 }
@@ -243,10 +250,8 @@ fn from_sheet(
                 let s = if n.len() == 1 { "" } else { "s" };
                 format!("Net{s} {}", n.join(", "))
             };
-            let on_board = |n: &String| {
-                let copper = m.board_net(n).map(|id| copper_of(b, id));
-                copper.filter(|c| !c.is_empty()).map(|c| (n.clone(), c))
-            };
+            let mut copper = copper_of(b, &nets.iter().filter_map(|n| m.board_net(n)).collect());
+            let on_board = |n: &String| Some((n.clone(), copper.remove(&m.board_net(n)?)?));
             let mut hits: Vec<(String, Vec<ObjectId>)> = nets.iter().filter_map(on_board).collect();
             if hits.is_empty() {
                 return Err(missing(&title(&nets)));
@@ -395,7 +400,7 @@ pub(crate) fn tool_frame(
 impl TracetiumApp {
     /// The PCB document a sheet probes into: the board in use last, else the first open one, else the project's
     /// first.
-    fn cross_board(&self) -> Option<String> {
+    pub(crate) fn cross_board(&self) -> Option<String> {
         let docs = self.pcb_docs();
         let open = self.open_document_tabs();
         self.active_board
@@ -498,10 +503,7 @@ impl TracetiumApp {
         let map = p.cross_map(&board)?;
         // a damaged sheet: what is missing is said once, and an answer "no counterpart" names the reason
         for w in map.warnings() {
-            let line = format!("{NAME}: {w}");
-            if !self.messages.contains(&line) {
-                self.messages.push(line);
-            }
+            crate::cross_select::say_once(&mut self.messages, format!("{NAME}: {w}"));
         }
         let doubt = |why: String| {
             if map.warnings().is_empty() {
@@ -593,6 +595,7 @@ impl TracetiumApp {
                 }),
             );
         }
+        self.cross_select_accept();
         let mut line = format!("{} – shown in {}", found.what, file_name(&target));
         if let Some(more) = found.more {
             line.push_str(&format!(" (also {more})"));
