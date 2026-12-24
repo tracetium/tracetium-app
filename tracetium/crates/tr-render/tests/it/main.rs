@@ -4,7 +4,9 @@
 //! tests/timing/main.rs when it has a `timing_*` test (run serially, `--test-threads=1`, Q-304). A test that changes
 //! process-wide state (environment variables, global setters) keeps its own file directly in tests/.
 
+mod board_cull;
 mod board_inventory;
+mod body_look;
 mod dimensions;
 mod directive_look;
 mod entry_look;
@@ -14,7 +16,9 @@ mod image_look;
 mod inventory;
 mod line_styles;
 mod look_zoo;
+mod net_label_look;
 mod noerc_look;
+mod off_sheet_look;
 mod pick_kinds;
 mod pin_symbols_look;
 mod port_look;

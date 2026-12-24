@@ -42,8 +42,8 @@ pub fn placeholder_text(file: &str, inv: &Inventory) -> Option<String> {
     })
 }
 
-/// QUEUE Q-240 / D-112: the Messages line of a sheet whose Standard title block is on but has no measured look on its
-/// sheet form (drawn as the placeholder `unsupported: standard title block`). None otherwise.
+/// QUEUE Q-240 / D-112: the Messages line of a sheet whose title block is on but has no measured look on its
+/// sheet form (drawn as the placeholder `unsupported: title block`). None otherwise.
 pub fn title_block_message(doc: &str, sheet: &Sheet) -> Option<Message> {
     if tr_render::sheet::title_block(sheet) != tr_render::sheet::TitleBlock::Unmeasured {
         return None;
@@ -52,7 +52,7 @@ pub fn title_block_message(doc: &str, sheet: &Sheet) -> Option<Message> {
     let at = tr_render::sheet::title_block_placeholder_at(sheet);
     Some(Message::at(
         format!(
-            "[Warning] {file}: the standard title block of this sheet size / style is not measured yet and is shown as a placeholder (the file is not changed)"
+            "[Warning] {file}: the title block of this sheet size / style is not measured yet and is shown as a placeholder (the file is not changed)"
         ),
         Target::Sheet {
             doc: doc.to_string(),
@@ -152,6 +152,18 @@ pub fn board_text(file: &str, inv: &BoardInventory, skipped: &[String]) -> Optio
         return None;
     }
     Some(format!("[Warning] {file}: {}", parts.join("; ")))
+}
+
+/// The Messages line about values of the board `doc` that its file does not state, or that cannot be used
+/// ([`tr_io_refeda::pcbdoc::PcbReadStats::notes`]). They are no lost objects, so the inventory does not count them.
+pub fn reader_notes(doc: &str, notes: &[String]) -> Option<String> {
+    const SAID: usize = 12;
+    let file = doc.rsplit(['/', '\\']).next().unwrap_or(doc);
+    let mut text = notes[..notes.len().min(SAID)].join("; ");
+    if notes.len() > SAID {
+        text.push_str(&format!("; and {} more", notes.len() - SAID));
+    }
+    (!notes.is_empty()).then(|| format!("[Warning] {file}: {text}"))
 }
 
 /// The Messages line of the board `doc` with its target: the first placeholder, else the first object the 2D view

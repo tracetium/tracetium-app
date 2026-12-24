@@ -1,6 +1,7 @@
 //! Properties panel of the objects on a schematic sheet: lines, directives, texts, pins and components.
 //! A module of its own (G22 / G23 split of lib.rs).
 use super::*;
+use tr_edit::annotate::PartLock;
 
 /// Width + Colour of wires / buses / lines (one or many, one undo step per change; mixed values show "*").
 pub(crate) fn line_properties(
@@ -749,12 +750,21 @@ pub(crate) fn component_properties(
         ("Comment", child(SchKindAlias::Parameter, Some("Comment"))),
     ];
     for (label, found) in texts {
-        ui.label(label);
+        ui.horizontal(|ui| {
+            ui.label(label);
+            match &found {
+                Some(c) if c.kind == SchKindAlias::Parameter => params_grid::lock_box(ui, ed, c),
+                Some(_) => part_properties::lock_box(ui, ed, o, PartLock::Designator),
+                None => {}
+            }
+        });
         match found {
             Some(c) if c.kind == SchKindAlias::Parameter => params_grid::comment_cell(ui, ed, &c),
             Some(c) => {
                 ui.horizontal(|ui| {
-                    if let Some(t) = prop_text(ui, ("ptxt", c.id.0), &c.text) {
+                    if PartLock::Designator.is_on(o) {
+                        part_properties::locked_text(ui, &c.text);
+                    } else if let Some(t) = prop_text(ui, ("ptxt", c.id.0), &c.text) {
                         ed.modify(c.id, &format!("Change {label}"), |x| x.text = t.clone());
                     }
                     let mut vis = !c.hidden;
@@ -808,36 +818,14 @@ pub(crate) fn component_properties(
         }
     }
     ui.end_row();
-    if o.part_count > 2 {
-        // PartCount is stored as parts + 1; Q-015: the drop-down picks the part this symbol shows (one undo step)
-        let (n, cur) = (o.part_count - 1, o.current_part.max(1));
-        ui.label("Part");
-        let mut pick = cur;
-        egui::ComboBox::from_id_salt(("ppart", o.id.0))
-            .selected_text(format!(
-                "{} ({cur} of {n})",
-                tr_model::sch::part_suffix(cur)
-            ))
-            .show_ui(ui, |ui| {
-                for k in 1..=n {
-                    ui.selectable_value(
-                        &mut pick,
-                        k,
-                        format!("{} ({k} of {n})", tr_model::sch::part_suffix(k)),
-                    );
-                }
-            });
-        if pick != cur {
-            ed.modify(o.id, "Change Part", |x| x.current_part = pick);
-        }
-        ui.end_row();
-    }
+    part_properties::part_row(ui, ed, o);
 }
 
 /// Properties of a Parameter Set directive (QUEUE Q-054): its Label and what it gives the net it touches – Net
 /// Class Name, Differential Pair, Diff. Pair Class Name. Each is a parameter of the directive (`ClassName`,
 /// `DifferentialPair`, `DifferentialPairClassName`): typing a name adds / changes the parameter, an empty field
-/// removes it; the table below lists every parameter. One undo step per change.
+/// removes it; the table below lists every parameter. One undo step per change. A field is read-only while the value
+/// of its parameter is locked in one of the directives (the table unlocks it).
 pub(crate) fn directive_properties(
     ui: &mut egui::Ui,
     ed: &mut tr_edit::SheetEditor,
@@ -868,6 +856,9 @@ pub(crate) fn directive_properties(
             "*".to_string()
         }
     };
+    let locked = |have: &[Option<tr_model::sch::SchObject>]| {
+        have.iter().flatten().find(|c| c.value_locked()).cloned()
+    };
     ui.separator();
     inspector_section(ui, "DIRECTIVE");
     egui::Grid::new(("sch_directive", salt))
@@ -895,7 +886,9 @@ pub(crate) fn directive_properties(
                     .map(|c| c.as_ref().map(|c| c.text.clone()).unwrap_or_default())
                     .collect();
                 let cur = shown(&vals);
-                if let Some(Some(t)) = prop_value(ui, (s, salt), &cur, label, |t| propfield::text_of_many(t.trim(), objs.len() > 1, TextLimits::CLASS_NAME)) {
+                if let Some(c) = locked(&have) {
+                    crate::params_grid::read_only_value(ui, &cur, &c);
+                } else if let Some(Some(t)) = prop_value(ui, (s, salt), &cur, label, |t| propfield::text_of_many(t.trim(), objs.len() > 1, TextLimits::CLASS_NAME)) {
                         let mut changed = Vec::new();
                         let mut added = Vec::new();
                         for (o, c) in objs.iter().zip(&have) {
@@ -939,8 +932,13 @@ pub(crate) fn directive_properties(
             let mixed = !all_on && pairs.iter().any(is_on);
             let mut on = all_on;
             ui.label("Differential Pair");
-            if ui
-                .add(egui::Checkbox::new(&mut on, "Half of a differential pair").indeterminate(mixed))
+            let lock = locked(&pairs);
+            let half = egui::Checkbox::new(&mut on, "Half of a differential pair").indeterminate(mixed);
+            let mut half = ui.add_enabled(lock.is_none(), half);
+            if let Some(c) = &lock {
+                half = half.on_disabled_hover_text(crate::params_grid::read_only_hint(c));
+            }
+            if half
                 .on_hover_text(
                     "Two nets named alike with the suffixes _P / _N (or the project's own) that both carry this \
                      become a differential pair on the board at Design › Update PCB Document.",
@@ -981,8 +979,19 @@ pub(crate) fn directive_properties(
         });
 }
 
+/// Display name of a sheet object: its kind, except an Off Sheet Connector, which the file stores as a power port.
+pub(crate) fn object_kind_name(o: &tr_model::sch::SchObject) -> String {
+    if o.is_off_sheet_connector() {
+        tr_conn::off_sheet::KIND.to_string()
+    } else {
+        crate::kind_name(o.kind)
+    }
+}
+
 /// Properties › Style of one or more power ports (QUEUE Q-056): one undo step for all, mixed styles show "*". The
-/// record keeps `Style` (a missing key reads as 0 = Circle).
+/// record keeps `Style` (a missing key reads as 0 = Circle). Off Sheet Connectors have two styles of their own (QUEUE
+/// Q-400): Left (0, also shown for the stored values the reference draws that way) and Right (1). A selection of both
+/// kinds has no common style.
 pub(crate) fn power_port_properties(
     ui: &mut egui::Ui,
     ed: &mut tr_edit::SheetEditor,
@@ -991,15 +1000,37 @@ pub(crate) fn power_port_properties(
     let Some(first) = objs.first() else {
         return;
     };
-    let same = objs.iter().all(|o| o.style == first.style);
+    let connector = first.is_off_sheet_connector();
+    if objs.iter().any(|o| o.is_off_sheet_connector() != connector) {
+        return;
+    }
+    let shown = |o: &tr_model::sch::SchObject| {
+        if connector {
+            tr_render::off_sheet::drawn_style(o.style).0
+        } else {
+            o.style
+        }
+    };
+    let cur = shown(first);
+    let same = objs.iter().all(|o| shown(o) == cur);
     let ids: Vec<tr_model::sch::SchId> = objs.iter().map(|o| o.id).collect();
     ui.horizontal(|ui| {
         ui.label("Style");
         let id = ("pstyle", first.id.0, objs.len());
-        if let Some(st) = power_style_combo_shown(ui, id, first.style, (!same).then_some("*")) {
+        let mixed = (!same).then_some("*");
+        let picked = if connector {
+            style_combo(ui, id, cur, mixed, &tr_render::off_sheet::STYLES)
+        } else {
+            style_combo(ui, id, cur, mixed, &tr_render::power::STYLES)
+        };
+        if let Some(st) = picked {
             ed.modify_many(&ids, "Change Style", |x| {
                 x.style = st;
-                x.props.set("Style", st.to_string());
+                if connector && st == 0 {
+                    x.props.remove("Style"); // the reference stores Left without the key
+                } else {
+                    x.props.set("Style", st.to_string());
+                }
             });
         }
     });
@@ -1012,32 +1043,45 @@ pub(crate) fn power_style_combo(
     id: impl std::hash::Hash + std::fmt::Debug,
     cur: i32,
 ) -> Option<i32> {
-    power_style_combo_shown(ui, id, cur, None)
+    style_combo(ui, id, cur, None, &tr_render::power::STYLES)
 }
 
-/// [`power_style_combo`] with the shown text overridden (`Some("*")` for a multi-selection with mixed styles).
-fn power_style_combo_shown(
+/// Style drop-down of an Off Sheet Connector (QUEUE Q-400).
+pub(crate) fn off_sheet_style_combo(
+    ui: &mut egui::Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    cur: i32,
+) -> Option<i32> {
+    style_combo(ui, id, cur, None, &tr_render::off_sheet::STYLES)
+}
+
+/// [`power_style_combo`] over any list of styles, with the shown text overridden (`Some("*")` for a multi-selection
+/// with mixed styles).
+fn style_combo(
     ui: &mut egui::Ui,
     id: impl std::hash::Hash + std::fmt::Debug,
     cur: i32,
     shown: Option<&str>,
+    styles: &[(i32, &'static str)],
 ) -> Option<i32> {
     // with an overridden text (mixed styles) every pick applies, also the first object's own style
     let any = shown.is_some();
     let shown = shown.map(str::to_string).unwrap_or_else(|| {
-        tr_render::power::style_name(cur)
-            .map(str::to_string)
+        styles
+            .iter()
+            .find(|(st, _)| *st == cur)
+            .map(|(_, name)| name.to_string())
             .unwrap_or_else(|| format!("Custom ({cur})"))
     });
     let mut picked = None;
-    // tall enough for all 11 styles without scrolling
+    // tall enough for all 11 power styles without scrolling
     egui::ComboBox::from_id_salt(id)
         .selected_text(shown)
         .height(400.0)
         .show_ui(ui, |ui| {
-            for (st, name) in tr_render::power::STYLES {
-                if ui.selectable_label(st == cur && !any, name).clicked() && (st != cur || any) {
-                    picked = Some(st);
+            for (st, name) in styles {
+                if ui.selectable_label(*st == cur && !any, *name).clicked() && (*st != cur || any) {
+                    picked = Some(*st);
                 }
             }
         });

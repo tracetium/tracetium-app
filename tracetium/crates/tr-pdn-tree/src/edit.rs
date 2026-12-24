@@ -66,6 +66,14 @@ pub fn component<'n>(netlist: &'n Netlist, wanted: &ComponentRef) -> Option<&'n 
     link::component(netlist, wanted).map(|(c, _)| c)
 }
 
+/// Both mean the same component of the design: a stored reference can have the designator of before a renumbering.
+fn same_part(netlist: &Netlist, a: &ComponentRef, b: &ComponentRef) -> bool {
+    match (component(netlist, a), component(netlist, b)) {
+        (Some(a), Some(b)) => std::ptr::eq(a, b),
+        _ => a == b,
+    }
+}
+
 /// Components with a pin on a supply net, without the ones that are a device there or that the user ignores: per net
 /// of the document the ones with a power pin first, then in natural designator order.
 pub fn candidates(doc: &PowerNetwork, netlist: &Netlist) -> Vec<Candidate> {
@@ -197,14 +205,15 @@ pub fn add_part(
         component,
     }
     .kind(net, part)?;
-    clear_place(&mut new, component, &kind, None);
+    clear_place(&mut new, netlist, component, &kind, None);
     let id = new.add_device(component.clone(), kind, ids);
     *doc = new;
     Ok(id)
 }
 
-/// Makes a device something else. It keeps its ID and its supply net; values that the new kind has too stay.
-/// Other devices of the same component on the pins the new kind takes are removed.
+/// Makes a device something else. It keeps its ID and its supply net. Values that the new kind has too stay: the
+/// resistance of a series part, and voltage, resistance and largest current of what delivers. Other devices of the
+/// same component on the pins the new kind takes are removed.
 pub fn change_part(
     doc: &mut PowerNetwork,
     netlist: &Netlist,
@@ -235,15 +244,17 @@ pub fn change_part(
             if matches!(part, Part::Series | Part::Resistor) {
                 take_other_side(&mut new, netlist, &old.component, net, ids);
             }
-            Ends {
+            let ends = Ends {
                 doc: &new,
                 netlist,
                 component: &old.component,
-            }
-            .kind(net, part)?
+            };
+            let mut kind = ends.kind(net, part)?;
+            keep_output(&old.kind, &mut kind);
+            kind
         }
     };
-    clear_place(&mut new, &old.component, &kind, Some(device));
+    clear_place(&mut new, netlist, &old.component, &kind, Some(device));
     for d in new.devices.iter_mut().filter(|d| d.id == device) {
         if !kind.delivers() {
             d.max_current_ua = None;
@@ -252,6 +263,34 @@ pub fn change_part(
     }
     *doc = new;
     Ok(())
+}
+
+/// Voltage and resistance of a source go on as those of a regulator's output, and the other way.
+fn keep_output(old: &DeviceKind, new: &mut DeviceKind) {
+    let (DeviceKind::Source {
+        v_uv: v,
+        r_out_uohm: r,
+        ..
+    }
+    | DeviceKind::Regulator {
+        v_out_uv: v,
+        r_out_uohm: r,
+        ..
+    }) = old
+    else {
+        return;
+    };
+    if let DeviceKind::Source {
+        v_uv, r_out_uohm, ..
+    }
+    | DeviceKind::Regulator {
+        v_out_uv: v_uv,
+        r_out_uohm,
+        ..
+    } = new
+    {
+        (*v_uv, *r_out_uohm) = (*v, *r);
+    }
 }
 
 /// Exchanges input and output of a regulator, or the two sides of a series part. False for other devices.
@@ -280,21 +319,23 @@ pub fn swap_sides(doc: &mut PowerNetwork, device: OurId) -> bool {
 }
 
 /// Leaves a component out on purpose: its devices go, and it is not asked for again.
-pub fn ignore(doc: &mut PowerNetwork, component: &ComponentRef) {
-    doc.devices.retain(|d| d.component != *component);
-    if !doc.ignored.contains(component) {
+pub fn ignore(doc: &mut PowerNetwork, netlist: &Netlist, component: &ComponentRef) {
+    let same = |c: &ComponentRef| same_part(netlist, c, component);
+    doc.devices.retain(|d| !same(&d.component));
+    if !doc.ignored.iter().any(same) {
         doc.ignored.push(component.clone());
     }
 }
 
 /// Takes back [`ignore`].
-pub fn unignore(doc: &mut PowerNetwork, component: &ComponentRef) {
-    doc.ignored.retain(|c| c != component);
+pub fn unignore(doc: &mut PowerNetwork, netlist: &Netlist, component: &ComponentRef) {
+    doc.ignored.retain(|c| !same_part(netlist, c, component));
 }
 
 /// Removes other devices of `component` that hold a pin `kind` takes on a supply net.
 fn clear_place(
     doc: &mut PowerNetwork,
+    netlist: &Netlist,
     component: &ComponentRef,
     kind: &DeviceKind,
     keep: Option<OurId>,
@@ -314,7 +355,9 @@ fn clear_place(
     };
     let taken = on_supply(kind);
     doc.devices.retain(|d: &PowerDevice| {
-        Some(d.id) == keep || d.component != *component || on_supply(&d.kind).is_disjoint(&taken)
+        Some(d.id) == keep
+            || !same_part(netlist, &d.component, component)
+            || on_supply(&d.kind).is_disjoint(&taken)
     });
 }
 
@@ -449,9 +492,8 @@ impl Ends<'_> {
 
     /// Something else feeds the net.
     fn fed(&self, net: OurId) -> bool {
-        self.doc
-            .devices
-            .iter()
-            .any(|d| d.component != *self.component && tree::flow(self.doc, d).1 == Some(net))
+        let own = |d: &PowerDevice| same_part(self.netlist, &d.component, self.component);
+        let mut all = self.doc.devices.iter();
+        all.any(|d| tree::flow(self.doc, d).1 == Some(net) && !own(d))
     }
 }

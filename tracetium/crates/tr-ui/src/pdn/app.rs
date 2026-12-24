@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use egui::Ui;
 use tr_model::NetId;
-use tr_pdn_tree::settings::{NetRole, PowerNetwork};
+use tr_pdn_tree::settings::{ComponentRef, NetRole, PowerNetwork};
 use tr_pdn_tree::settings_file::EXTENSION;
 
 use super::change::Change;
@@ -33,15 +33,21 @@ impl ViewKey {
     }
 }
 
+/// Save or not, asked by a close command that waits for the answer.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SaveAsk {
+    pub board: String,
+    pub tabs: Vec<Tab>,
+    pub then: CloseThen,
+    /// What was given up by earlier answers for the same command, as in `ClosePrompt`.
+    pub given_up: Vec<String>,
+}
+
 /// A question of the power analysis that is on screen.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Question {
     /// Save the setup of this board before the documents close.
-    Save {
-        board: String,
-        docs: Vec<String>,
-        then: CloseThen,
-    },
+    Save(SaveAsk),
     /// Which board a new setup is for.
     NewFor,
     /// A read setup whose board the project does not have. `list`: the boards are shown.
@@ -74,7 +80,12 @@ impl TracetiumApp {
 
     /// Start of a frame: keys of the focused panel, and what the panel shows.
     pub(crate) fn power_frame(&mut self, ui: &mut Ui) {
-        self.sync_power_setups();
+        // another board comes: a value being typed goes to the board it was typed for, drawn once more for that
+        let shown = self.pdn.shown.as_ref().ok().map(|v| v.board.clone());
+        if shown.is_some() && shown != self.power_board() && super::field::leave(ui.ctx()) {
+            ui.ctx().request_repaint();
+            return;
+        }
         self.power_keys(ui);
         if self.tab_window(&Tab::PowerAnalysis).is_none() {
             return;
@@ -108,6 +119,7 @@ impl TracetiumApp {
         };
         let view = Arc::new(View::new(board, doc, key.basis.clone()));
         self.pdn.shown_key = Some(key);
+        self.pdn.shown = Ok(view.clone());
         Ok(view)
     }
 
@@ -127,7 +139,10 @@ impl TracetiumApp {
             self.pdn.save_at = None;
             return;
         };
-        if self.pdn.question.is_some() || self.own_close.is_some() || self.close_prompt.is_some() {
+        if self.pdn.question.is_some()
+            || self.unapplied_ask.is_some()
+            || self.close_prompt.is_some()
+        {
             return;
         }
         let frame = ctx.cumulative_frame_nr();
@@ -176,51 +191,47 @@ impl TracetiumApp {
         }
     }
 
-    /// Does what the panel, the Projects panel or a board menu asked for.
-    pub(crate) fn power_command(&mut self, cmd: Cmd) {
-        match cmd {
-            Cmd::Change(c) => {
-                let Some(b) = self.power_board() else {
-                    return;
-                };
+    /// Does what the panel, the Projects panel or a board menu asked for. `board`: the one it was asked for.
+    pub(crate) fn power_command(&mut self, board: Option<String>, cmd: Cmd) {
+        match (cmd, board) {
+            (Cmd::Change(c), Some(b)) => {
                 self.change_power_setup(&b, c);
             }
-            Cmd::Select(component, pins) => {
-                let Some(b) = self.power_board() else {
-                    return;
-                };
-                let now = self.power_basis(&b).ok().and_then(|basis| {
-                    tr_pdn_tree::edit::component(&basis.netlist, &component)
-                        .map(|c| c.designator.clone())
-                });
-                let name = now.unwrap_or(component.designator);
-                self.open_document(&b);
-                if let Some(p) = self.project.as_mut() {
-                    let Some(Ok(lb)) = p.boards.get(&b) else {
-                        return;
-                    };
-                    let ids = panel::pads(lb.board(), &name, &pins);
-                    if ids.is_empty() {
-                        self.messages
-                            .push(format!("The board has no pins of {name} to select"));
-                        return;
-                    }
-                    p.board_selection.insert(b, ids);
-                }
-                // the board came to the front, the panel keeps the keys
-                self.activate_tab(&Tab::PowerAnalysis);
-            }
-            Cmd::LayerStack => self.layer_stack = self.power_board(),
-            Cmd::Run => self
+            (Cmd::Select(component, pins), Some(b)) => self.select_pins(&b, component, &pins),
+            (Cmd::LayerStack, Some(b)) => self.layer_stack = Some(b),
+            (Cmd::AnalyseNet(net), Some(b)) => self.analyse_net(&b, net),
+            (Cmd::Run, _) => self
                 .messages
                 .push(format!("Power Analysis: {}", panel::NOT_YET)),
-            Cmd::Open(path) => {
+            (Cmd::Open(path), _) => {
                 if let Err(e) = self.open_input(&path.to_string_lossy()) {
                     self.messages.push(e);
                 }
             }
-            Cmd::AnalyseNet(board, net) => self.analyse_net(&board, net),
+            (_, None) => {}
         }
+    }
+
+    fn select_pins(&mut self, board: &str, component: ComponentRef, pins: &[String]) {
+        let now = self.power_basis(board).ok().and_then(|basis| {
+            tr_pdn_tree::edit::component(&basis.netlist, &component).map(|c| c.designator.clone())
+        });
+        let name = now.unwrap_or(component.designator);
+        self.open_document(board);
+        if let Some(p) = self.project.as_mut() {
+            let Some(Ok(lb)) = p.boards.get(board) else {
+                return;
+            };
+            let ids = panel::pads(lb.board(), &name, pins);
+            if ids.is_empty() {
+                self.messages
+                    .push(format!("The board has no pins of {name} to select"));
+                return;
+            }
+            p.board_selection.insert(board.to_string(), ids);
+        }
+        // the board came to the front, the panel keeps the keys
+        self.activate_tab(&Tab::PowerAnalysis);
     }
 
     fn change_power_setup(&mut self, board: &str, c: Change) -> bool {
@@ -255,6 +266,13 @@ impl TracetiumApp {
     }
 
     // ---- files -------------------------------------------------------------------------------------------------
+
+    /// The path of a setup file in what the user gave to open; `None` for anything else, and while the program does
+    /// not offer the power analysis.
+    pub(crate) fn setup_input(&self, input: &str) -> Option<String> {
+        crate::open_input::clean_input(input)
+            .filter(|p| self.pdn.in_menus && setup::is_setup_path(p))
+    }
 
     /// The project file that has to be opened for a setup, when it is not the open one: a setup lies beside it.
     pub(crate) fn project_for_setup(&self, path: &Path) -> Option<PathBuf> {
@@ -346,21 +364,28 @@ impl TracetiumApp {
         }
     }
 
-    /// Before the project closes: asks for a setup with unsaved changes. True when a question is on screen; its answer
-    /// goes on with the command.
-    pub(crate) fn ask_power_setups(&mut self, docs: &[String], then: &CloseThen) -> bool {
-        if *then == CloseThen::Nothing {
-            return false;
-        }
-        let Some(board) = self.pdn.setups.dirty().into_iter().next() else {
-            return false;
-        };
-        self.pdn.question = Some(Question::Save {
+    /// A setup with unsaved changes the user did not give up yet by an answer for this close command.
+    pub(crate) fn power_setup_to_ask(&self, given_up: &[String]) -> Option<String> {
+        // by the board: two boards of one name can have setups of the same name before the first save
+        self.unsaved_power_setups()
+            .into_iter()
+            .find(|b| !given_up.contains(b))
+    }
+
+    /// Before the project closes: asks for the setup of `board`. The answer goes on with the command.
+    pub(crate) fn ask_power_setup(
+        &mut self,
+        board: String,
+        tabs: Vec<Tab>,
+        then: CloseThen,
+        given_up: Vec<String>,
+    ) {
+        self.pdn.question = Some(Question::Save(SaveAsk {
             board,
-            docs: docs.to_vec(),
-            then: then.clone(),
-        });
-        true
+            tabs,
+            then,
+            given_up,
+        }));
     }
 
     /// The windows of the power analysis.
@@ -368,9 +393,7 @@ impl TracetiumApp {
         self.open_setup_window(ctx);
         match self.pdn.question.clone() {
             None => {}
-            Some(Question::Save { board, docs, then }) => {
-                self.save_question(ctx, board, docs, then)
-            }
+            Some(Question::Save(ask)) => self.save_question(ctx, ask),
             Some(Question::NewFor) => {
                 if let Some(answer) = self.board_question(ctx, None) {
                     self.pdn.question = None;
@@ -385,14 +408,8 @@ impl TracetiumApp {
         }
     }
 
-    fn save_question(
-        &mut self,
-        ctx: &egui::Context,
-        board: String,
-        docs: Vec<String>,
-        then: CloseThen,
-    ) {
-        let name = self.power_setup_name(&board);
+    fn save_question(&mut self, ctx: &egui::Context, mut ask: SaveAsk) {
+        let name = self.power_setup_name(&ask.board);
         let mut answer: Option<Option<bool>> = None;
         let mut open = true;
         prompt_window(ctx, "Save Changes")
@@ -401,7 +418,8 @@ impl TracetiumApp {
             .collapsible(false)
             .resizable(false)
             .show(ctx, |ui| {
-                ui.label(format!("Save changes to {name}?"));
+                ui.label(format!("Save changes to {name}?"))
+                    .on_hover_text(&ask.board);
                 ui.horizontal(|ui| {
                     for (text, a) in [
                         ("Save", Some(true)),
@@ -422,15 +440,20 @@ impl TracetiumApp {
         };
         self.pdn.question = None;
         match answer {
-            None => return,
+            None => {
+                self.pending_description = None;
+                return;
+            }
             Some(true) => {
-                if !self.save_power_setup(&board) {
+                if !self.save_power_setup(&ask.board) {
+                    self.pending_description = None;
                     return; // not written: nothing closes
                 }
             }
-            Some(false) => self.pdn.setups.forget(&board),
+            // the changes are gone with the close, not before: a later question can still be cancelled
+            Some(false) => ask.given_up.push(ask.board),
         }
-        self.close_documents(docs, then);
+        self.close_when_answered(ask.tabs, ask.then, ask.given_up);
     }
 
     /// The list of the project's boards. `Some(None)`: closed without a choice.
@@ -706,7 +729,7 @@ pub(crate) fn copper_selected(b: &tr_model::Board, ids: &[tr_model::ObjectId]) -
 }
 
 /// Right-click on a board: the menu entry for the net of the selected copper.
-pub(crate) fn net_menu(ui: &mut Ui, board: &str, nets: &[NetId]) -> Option<Cmd> {
+pub(crate) fn net_menu(ui: &mut Ui, nets: &[NetId]) -> Option<Cmd> {
     let one = match nets {
         [n] => Ok(*n),
         [] => Err("The selected object has no net"),
@@ -720,22 +743,29 @@ pub(crate) fn net_menu(ui: &mut Ui, board: &str, nets: &[NetId]) -> Option<Cmd> 
     if clicked {
         ui.close();
     }
-    one.ok()
-        .filter(|_| clicked)
-        .map(|n| Cmd::AnalyseNet(board.to_string(), n))
+    one.ok().filter(|_| clicked).map(Cmd::AnalyseNet)
 }
 
-/// The panel in its dock tab.
+/// Title of the panel's tab: marked while the setup it shows has changes that are not saved.
+pub fn title(pdn: &super::Pdn) -> String {
+    let name = Tab::PowerAnalysis.title().to_string();
+    match &pdn.shown {
+        Ok(v) if pdn.setups.dirty().contains(&v.board) => format!("{name} *"),
+        _ => name,
+    }
+}
+
+/// The panel in its dock tab: the board it shows and what was asked for there.
 pub(crate) fn tab(
     ui: &mut Ui,
     pdn: &mut super::Pdn,
     project: Option<&crate::project::OpenProject>,
-) -> Vec<Cmd> {
+) -> (Option<String>, Vec<Cmd>) {
     let v = match &pdn.shown {
         Ok(v) => v.clone(),
         Err(e) => {
             ui.label(e);
-            return Vec::new();
+            return (None, Vec::new());
         }
     };
     let selected = project.and_then(|p| {
@@ -748,5 +778,42 @@ pub(crate) fn tab(
     for e in &v.basis.errors {
         ui.colored_label(crate::theme::palette(ui.ctx()).err, e);
     }
-    panel::show(ui, &mut pdn.panel, &v, selected)
+    let cmds = panel::show(ui, &mut pdn.panel, &v, selected);
+    (Some(v.board.clone()), cmds)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui_kittest::kittest::Queryable;
+    use egui_kittest::Harness;
+
+    /// E3: the entry works for the objects of one net and says why it does not for others.
+    #[test]
+    fn the_net_entry_needs_exactly_one_net() {
+        for (nets, why) in [
+            (vec![], Some("The selected object has no net")),
+            (
+                vec![NetId(1), NetId(2)],
+                Some("Select objects of one net only"),
+            ),
+            (vec![NetId(1)], None),
+        ] {
+            let mut h = Harness::new_ui_state(
+                |ui, got: &mut Option<Cmd>| {
+                    *got = net_menu(ui, &nets).or(got.take());
+                },
+                None,
+            );
+            h.get_by_label("Analyse Power of This Net…").hover();
+            h.run_steps(60);
+            if let Some(why) = why {
+                assert!(h.query_by_label(why).is_some(), "{why}");
+            }
+            h.get_by_label("Analyse Power of This Net…").click();
+            h.run_steps(3);
+            let want = why.is_none().then_some(Cmd::AnalyseNet(NetId(1)));
+            assert_eq!(*h.state(), want);
+        }
+    }
 }

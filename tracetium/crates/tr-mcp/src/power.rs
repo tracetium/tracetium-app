@@ -6,6 +6,7 @@ mod change;
 mod tests;
 
 use serde_json::{json, Map, Value};
+use tr_conn::natural;
 use tr_model::our_id::{OsIds, OurId};
 use tr_pdn_tree::propose::{Confidence, NetProposal, Reason, Role};
 use tr_pdn_tree::settings::{
@@ -227,9 +228,20 @@ fn in_unit(v: Option<i64>, per_unit: f64) -> Value {
 /// The setup as the tools answer it.
 fn setup_json(v: &View) -> Map<String, Value> {
     let doc = &v.doc;
-    let rails: Vec<Value> = doc.nets.iter().map(|n| rail_json(v, n)).collect();
-    let devices: Vec<Value> = doc.devices.iter().map(|d| device_json(doc, d)).collect();
-    let ignored: Vec<&String> = doc.ignored.iter().map(|c| &c.designator).collect();
+    // the file keeps nets and devices by ID: an order by name is the same before saving and after opening
+    let mut nets: Vec<&PowerNet> = doc.nets.iter().collect();
+    nets.sort_by(|a, b| {
+        let later = |n: &PowerNet| n.role != NetRole::Supply;
+        (later(a).cmp(&later(b))).then_with(|| natural(&a.net, &b.net))
+    });
+    let rails: Vec<Value> = nets.into_iter().map(|n| rail_json(v, n)).collect();
+    let mut parts: Vec<&PowerDevice> = doc.devices.iter().collect();
+    parts.sort_by(|a, b| {
+        natural(&a.component.designator, &b.component.designator).then(a.id.cmp(&b.id))
+    });
+    let devices: Vec<Value> = parts.into_iter().map(|d| device_json(doc, d)).collect();
+    let mut ignored: Vec<&String> = doc.ignored.iter().map(|c| &c.designator).collect();
+    ignored.sort_by(|a, b| natural(a, b));
     let missing: Vec<&String> = v.blockers.iter().map(|b| &b.text).collect();
     let temperature = doc.copper.temperature_mc;
     let mut m = Map::new();

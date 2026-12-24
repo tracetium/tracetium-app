@@ -15,7 +15,7 @@
 
 use std::collections::BTreeSet;
 use tr_edit::annotate::{
-    self as an, AnnotPart, Change, LocationOf, MatchParam, Order, Packages, Scope,
+    self as an, AnnotPart, Change, LocationOf, MatchParam, Order, Packages, PartLock, Scope,
 };
 use tr_model::sch::part_suffix;
 
@@ -495,6 +495,15 @@ pub struct AnnotateEco {
     pub rows: Vec<AnnotEcoRow>,
     pub executed: bool,
     pub info: Option<String>,
+}
+
+/// The Sub columns: the plain part number whatever the suffix style (measured, Q-305); empty for a one-part symbol.
+fn sub_text(parts: i32, part: i32) -> String {
+    if parts > 1 {
+        part.to_string()
+    } else {
+        String::new()
+    }
 }
 
 impl AnnotateEco {
@@ -1292,7 +1301,7 @@ impl crate::TracetiumApp {
                                     );
                                     ui.add_sized(
                                         [30.0, row_h],
-                                        egui::Label::new(if parts > 1 { part_suffix(o.part) } else { String::new() }),
+                                        egui::Label::new(sub_text(parts, o.part)),
                                     );
                                     ui.add_enabled_ui(parts > 1, |ui| {
                                         ui.add_sized(
@@ -1308,7 +1317,7 @@ impl crate::TracetiumApp {
                                     );
                                     ui.add_sized(
                                         [30.0, row_h],
-                                        egui::Label::new(if parts > 1 { part_suffix(n.part) } else { String::new() }),
+                                        egui::Label::new(sub_text(parts, n.part)),
                                     );
                                     ui.label(crate::tab_name(&w.docs[w.parts[i].sheet]));
                                     ui.end_row();
@@ -1443,10 +1452,7 @@ impl crate::TracetiumApp {
                     Some((
                         d.text.clone(),
                         c.current_part.max(1),
-                        (
-                            c.props.flag("DesignatorLocked"),
-                            c.props.flag("PartIDLocked"),
-                        ),
+                        (PartLock::Designator.is_on(c), PartLock::Part.is_on(c)),
                     ))
                 });
             r.check = Some(match now {
@@ -1625,7 +1631,7 @@ impl crate::TracetiumApp {
     }
 
     /// The lock flags of the dialog's parts as they are in the sheets.
-    fn annotate_original_locks(&self, w: &AnnotateDialog) -> Vec<(bool, bool)> {
+    pub(crate) fn annotate_original_locks(&self, w: &AnnotateDialog) -> Vec<(bool, bool)> {
         let p = self.project.as_ref();
         w.parts
             .iter()
@@ -1633,12 +1639,7 @@ impl crate::TracetiumApp {
                 p.and_then(|p| p.sheets.get(&w.docs[pt.sheet]))
                     .and_then(|r| r.as_ref().ok())
                     .and_then(|ed| ed.sheet.get(pt.component))
-                    .map(|c| {
-                        (
-                            c.props.flag("DesignatorLocked"),
-                            c.props.flag("PartIDLocked"),
-                        )
-                    })
+                    .map(|c| (PartLock::Designator.is_on(c), PartLock::Part.is_on(c)))
                     .unwrap_or((false, false))
             })
             .collect()

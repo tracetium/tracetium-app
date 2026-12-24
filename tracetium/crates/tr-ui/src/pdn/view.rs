@@ -97,7 +97,12 @@ impl View {
             .collect();
         let rest = |unfed: bool| {
             let ids = doc.devices.iter().map(|d| d.id);
-            ids.filter(|id| !shown.contains(id) && tree.unfed.contains(id) == unfed)
+            // not in the order of the document: a saved file has another one
+            let mut ids: Vec<OurId> = ids
+                .filter(|id| !shown.contains(id) && tree.unfed.contains(id) == unfed)
+                .collect();
+            ids.sort_by(|a, b| tr_conn::natural(designator(&doc, *a), designator(&doc, *b)));
+            ids.into_iter()
                 .map(|id| Line::Device { id, depth: 0 })
                 .collect::<Vec<_>>()
         };
@@ -135,11 +140,15 @@ impl View {
     }
 }
 
+fn designator(doc: &PowerNetwork, id: OurId) -> &str {
+    let d = doc.devices.iter().find(|d| d.id == id);
+    d.map_or("?", |d| d.component.designator.as_str())
+}
+
+/// Lines of the tree, which has its own fixed order.
 fn branch(b: &Branch, depth: usize, out: &mut Vec<Line>) {
-    out.push(Line::Device {
-        id: b.device,
-        depth,
-    });
+    let id = b.device;
+    out.push(Line::Device { id, depth });
     let Some(net) = b.feeds.filter(|_| !b.again) else {
         return;
     };
@@ -149,14 +158,16 @@ fn branch(b: &Branch, depth: usize, out: &mut Vec<Line>) {
     }
 }
 
-/// A role for a net whose drawing says none: its name is only good for a first guess the user sees in the list.
-fn guessed_role(p: &NetProposal) -> NetRole {
+/// The role a net would get, and whether that is more than a guess the user has to look at. Many a drawing gives the
+/// ground net the bar symbol of a supply, so a name that contradicts the symbol makes it a guess.
+fn role_of(p: &NetProposal) -> (NetRole, bool) {
     let name = p.net.to_ascii_uppercase();
+    let named_ground = name.contains("GND") || name.starts_with("VSS");
     match p.role {
-        Some(Role::Ground) => NetRole::Ground,
-        Some(Role::Supply) => NetRole::Supply,
-        None if name.contains("GND") || name.starts_with("VSS") => NetRole::Ground,
-        None => NetRole::Supply,
+        Some(Role::Ground) => (NetRole::Ground, true),
+        Some(Role::Supply) if !named_ground => (NetRole::Supply, true),
+        _ if named_ground => (NetRole::Ground, false),
+        _ => (NetRole::Supply, false),
     }
 }
 
@@ -179,16 +190,20 @@ fn why(p: &NetProposal) -> String {
 fn net_rows(doc: &PowerNetwork, basis: &Basis, volts: &Voltages) -> Vec<NetRow> {
     let mut rows: Vec<NetRow> = Vec::new();
     for p in &basis.proposals.nets {
+        let (role, said) = role_of(p);
         rows.push(NetRow {
             net: p.net.clone(),
             ticked: false,
-            role: guessed_role(p),
+            role,
             voltage: None,
             why: why(p),
-            sure: p.confidence > Confidence::Weak && p.role.is_some(),
+            sure: p.confidence > Confidence::Weak && said,
         });
     }
-    for n in doc.nets.iter().filter(|n| n.role != NetRole::NotPower) {
+    let mut chosen: Vec<_> = doc.nets.iter().collect();
+    chosen.retain(|n| n.role != NetRole::NotPower);
+    chosen.sort_by(|a, b| tr_conn::natural(&a.net, &b.net));
+    for n in chosen {
         let i = match rows.iter().position(|r| r.net == n.net) {
             Some(i) => i,
             None => {
@@ -254,8 +269,7 @@ fn blockers(
         say(step, f.describe(doc));
     }
     for id in &volts.conflicts {
-        let name = doc.devices.iter().find(|d| d.id == *id);
-        let name = name.map_or("?", |d| d.component.designator.as_str());
+        let name = designator(doc, *id);
         say(
             Step::Devices,
             format!("{name}: its voltage does not fit the other sources"),

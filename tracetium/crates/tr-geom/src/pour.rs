@@ -19,6 +19,9 @@ use crate::drc::ClearanceRule;
 use crate::edgegrid::{EdgeGrid, Nearest};
 use crate::index::{LayerId, ObjId};
 use crate::shape::*;
+use crate::spokes::{
+    land_spokes, spoke_angle, spoke_centre, spoke_lines, spoke_reach, AutoSpokes, SpokeLine,
+};
 use i_overlay::core::fill_rule::FillRule;
 use i_overlay::core::overlay::{Overlay, ShapeType};
 use i_overlay::core::overlay_rule::OverlayRule;
@@ -127,6 +130,25 @@ pub enum ThinPieces {
     Drop,
 }
 
+/// Spoke angle of each land kind (degrees); a connect rule stores one per
+/// kind (Q-438).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ReliefAngles {
+    pub pad: f64,
+    pub smd: f64,
+    pub via: f64,
+}
+
+impl ReliefAngles {
+    pub const fn all(deg: f64) -> Self {
+        Self {
+            pad: deg,
+            smd: deg,
+            via: deg,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct PourOpts {
     /// Through-hole pad connection.
@@ -136,7 +158,9 @@ pub struct PourOpts {
     /// Via connection (vias usually Direct).
     pub via_connect: PadConnect,
     /// Spoke angle for per-pad thermal overrides (they carry none).
-    pub relief_angle: f64,
+    pub relief_angles: ReliefAngles,
+    /// Land kinds whose rule places the spokes by the land's edges.
+    pub auto_spokes: AutoSpokes,
     /// Whether spoke angles are board-absolute or turn with the pad.
     pub spoke_frame: SpokeFrame,
     /// Spoke origin of custom pad shapes (bbox centre or the pad anchor).
@@ -188,7 +212,8 @@ impl Default for PourOpts {
                 angle_deg: 45.0,
             },
             via_connect: PadConnect::Direct,
-            relief_angle: 45.0,
+            relief_angles: ReliefAngles::all(45.0),
+            auto_spokes: AutoSpokes::default(),
             spoke_frame: SpokeFrame::Board,
             spoke_origin: SpokeOrigin::ShapeCentre,
             zero_width: ZeroWidthRelief::Isolated,
@@ -292,7 +317,14 @@ fn connect_mode_raw(o: &Obj, opts: &PourOpts) -> PadConnect {
             gap,
             spoke_hw,
             spokes,
-            angle_deg: opts.relief_angle,
+            angle_deg: spoke_angle(
+                spokes,
+                match o.kind {
+                    Kind::Via => opts.relief_angles.via,
+                    Kind::Pad if o.smd => opts.relief_angles.smd,
+                    _ => opts.relief_angles.pad,
+                },
+            ),
         },
         Some(c) => c,
         None => match o.kind {
@@ -464,9 +496,20 @@ pub fn hatch_holes(origin: BBox, region: BBox, h: &Hatch) -> Vec<Vec<IP>> {
 /// integer lattice indices alone, so tiles agree with the untiled pour.
 fn hatch_holes_45(origin: BBox, region: BBox, line: Coord, pitch: Coord) -> Vec<Vec<IP>> {
     let mut out = Vec::new();
-    if pitch <= line || pitch <= 0 {
+    if pitch <= line || pitch <= 0 || !region.intersects(&origin) {
         return out;
     }
+    // holes lie inside `origin`: a window far larger adds only lattice points
+    let region = BBox {
+        min: Pt::new(
+            region.min.x.max(origin.min.x),
+            region.min.y.max(origin.min.y),
+        ),
+        max: Pt::new(
+            region.max.x.min(origin.max.x),
+            region.max.y.min(origin.max.y),
+        ),
+    };
     let q = pitch as f64 / std::f64::consts::SQRT_2;
     let hd = ((pitch - line) as f64 / std::f64::consts::SQRT_2).floor() as Coord; // half diagonal
     let o = origin.min;
@@ -528,6 +571,7 @@ fn hatch_holes_45(origin: BBox, region: BBox, line: Coord, pitch: Coord) -> Vec<
 }
 
 pub fn rect_shapes(b: BBox) -> Shapes {
+    let b = boolean::in_range(b);
     vec![vec![ring_of(&[
         b.min,
         Pt::new(b.max.x, b.min.y),
@@ -786,16 +830,17 @@ pub(crate) fn pour_core(
                         );
                         n_obs += 1;
                     }
-                    PadConnect::Thermal { .. } => {
-                        let c = spoke_origin(o, &part.shape, opts);
+                    PadConnect::Thermal { gap, spoke_hw, .. } => {
+                        let lines = land_spokes(o, &part.shape, mode, opts);
                         add_clip(
                             &mut ov,
                             crate::stage!(
                                 13,
-                                thermal_obstacle_shaped(
+                                relief_obstacle(
                                     &part.shape,
-                                    c,
-                                    mode,
+                                    gap,
+                                    spoke_hw,
+                                    &lines,
                                     opts.tol,
                                     opts.relief_shape
                                 )
@@ -828,16 +873,21 @@ pub(crate) fn pour_core(
     // clips are united (NonZero) before the difference.
     let mut copper = crate::stage!(3, ov.overlay(OverlayRule::Difference, FillRule::NonZero));
     if opts.min_width > 0 {
-        copper = remove_necks_with(
+        let h = opts.min_width / 2;
+        let (kept, cuts) = remove_necks_cuts(
             &copper,
-            opts.min_width / 2,
+            h,
             opts.tol,
             window,
             opts.neck_erosion,
+            crate::model::CUSP_CUT,
         );
-        if opts.thin_pieces == ThinPieces::Drop {
-            copper = drop_thin_pieces(copper, opts.min_width / 2, opts.tol, window);
-        }
+        copper = if opts.thin_pieces == ThinPieces::Drop {
+            let kept = drop_thin_pieces(kept, h, opts.tol, window);
+            crate::full_width::full_width_pieces(kept, &copper, &cuts, h, opts.tol, window)
+        } else {
+            kept
+        };
     }
     (copper, anchors, n_obs)
 }
@@ -885,11 +935,25 @@ pub fn remove_necks_cusps(
     erosion: NeckErosion,
     cusp_cut: bool,
 ) -> Shapes {
+    remove_necks_cuts(copper, h, tol, window, erosion, cusp_cut).0
+}
+
+/// [`remove_necks_cusps`] and the straight cuts it made (acute tips and
+/// cusp caps) – what [`crate::full_width`] judges the small pieces by.
+pub fn remove_necks_cuts(
+    copper: &Shapes,
+    h: Coord,
+    tol: Coord,
+    window: Option<BBox>,
+    erosion: NeckErosion,
+    cusp_cut: bool,
+) -> (Shapes, Shapes) {
     if h <= 0 || copper.is_empty() {
-        return copper.clone();
+        return (copper.clone(), Vec::new());
     }
     let (out, tips) = remove_necks_once(copper, h, tol, window, erosion, cusp_cut);
-    settle_tips(out, &tips, h, tol, window, erosion, cusp_cut)
+    let out = settle_tips(out, &tips, h, tol, window, erosion, cusp_cut);
+    (out, tips)
 }
 
 /// Second, local pass after the flat tip cuts (run 62, DESIGN §7b addendum
@@ -950,7 +1014,7 @@ fn settle_tips(
         // (a whole thin piece is `drop_thin_pieces`' business; corner
         // roundings at the chord ends are no sites and stay)
         let zs = vec![z.clone()];
-        let sites: Vec<Pt> = crate::neck::neck_sites(&local, 2 * h, tol)
+        let sites: Vec<Pt> = crate::neck::neck_sites(&local, 2 * (h + tol), tol)
             .into_iter()
             .filter(|st| st.contacts > 0)
             .map(|st| st.at)
@@ -986,7 +1050,7 @@ fn settle_tips(
     res
 }
 
-fn ring_box(r: &[IP]) -> BBox {
+pub(crate) fn ring_box(r: &[IP]) -> BBox {
     BBox::of_points(&r.iter().map(|p| boolean::pt(*p)).collect::<Vec<_>>())
 }
 
@@ -1016,7 +1080,7 @@ fn tip_backed(near: &Shapes, tip: &[IP], h: Coord, tol: Coord) -> bool {
         .flatten()
         .map(|r| r.iter().map(|q| boolean::pt(*q)).collect())
         .collect();
-    let r = crate::neck::check_radius(2 * h, tol);
+    let r = crate::neck::check_radius(2 * (h + tol), tol);
     let hf = h as f64;
     for j in 0..n {
         let (a, b) = (p[j], p[(j + 1) % n]);
@@ -1208,7 +1272,7 @@ fn is_crumb(piece: &[Vec<boolean::IP>], h: Coord, tol: Coord, window: Option<BBo
 
 /// A whole piece whose outer ring's mean width (2 · area / perimeter) is
 /// below [`SLIVER`] grid units.
-fn is_sliver(piece: &[Vec<boolean::IP>]) -> bool {
+pub(crate) fn is_sliver(piece: &[Vec<boolean::IP>]) -> bool {
     let Some(outer) = piece.first().filter(|o| o.len() >= 3) else {
         return true;
     };
@@ -1222,7 +1286,7 @@ fn is_sliver(piece: &[Vec<boolean::IP>]) -> bool {
     per > 0.0 && (a2.unsigned_abs() as f64) / per < SLIVER as f64
 }
 
-fn is_speck(piece: &[Vec<boolean::IP>]) -> bool {
+pub(crate) fn is_speck(piece: &[Vec<boolean::IP>]) -> bool {
     let Some(outer) = piece.first() else {
         return true;
     };
@@ -1279,7 +1343,6 @@ pub fn drop_thin_pieces(copper: Shapes, h: Coord, tol: Coord, window: Option<BBo
     // whose largest disk lies between the two radii – no neck site, so a
     // `Drop` pour removed copper the check accepts; extra-seed sweep)
     let r = crate::neck::check_radius(2 * h, tol);
-    let span = THIN_PIECE_SPAN * h;
     copper
         .into_iter()
         .filter(|piece| {
@@ -1287,20 +1350,10 @@ pub fn drop_thin_pieces(copper: Shapes, h: Coord, tol: Coord, window: Option<BBo
                 return false;
             };
             let bb = BBox::of_points(&outer.iter().map(|p| boolean::pt(*p)).collect::<Vec<_>>());
-            let (w, hh) = (bb.max.x - bb.min.x, bb.max.y - bb.min.y);
-            if w.max(hh) > span {
+            if !crate::full_width::is_small_inside(&bb, h, window) {
                 return true;
             }
-            if let Some(win) = window {
-                if !(bb.min.x > win.min.x
-                    && bb.min.y > win.min.y
-                    && bb.max.x < win.max.x
-                    && bb.max.y < win.max.y)
-                {
-                    return true;
-                }
-            }
-            if w.min(hh) < 2 * r {
+            if (bb.max.x - bb.min.x).min(bb.max.y - bb.min.y) < 2 * r {
                 return false;
             }
             // eroded as the neck check sees it (run 57, sweep seed 45 case
@@ -3533,11 +3586,24 @@ pub fn thermal_obstacle_shaped(
     else {
         return Vec::new();
     };
+    let lines = spoke_lines(pad, c, angle_deg, spokes, spoke_hw, rs);
+    relief_obstacle(pad, gap, spoke_hw, &lines, tol, rs)
+}
+
+/// The relief ring of `pad` with a channel cut out along each of `lines`.
+fn relief_obstacle(
+    pad: &Shape,
+    gap: Coord,
+    spoke_hw: Coord,
+    lines: &[SpokeLine],
+    tol: Coord,
+    rs: ReliefShape,
+) -> Shapes {
     let ring = relief_ring(pad, gap, tol, true, rs);
     let mut ov = Overlay::new(64);
     ov.add_source(&ring, ShapeType::Subject);
     ov.add_source(&boolean::to_polys(pad, tol, false), ShapeType::Clip);
-    for (s, a) in spoke_lines(pad, c, angle_deg, spokes, spoke_hw, rs) {
+    for &(s, a) in lines {
         let reach = spoke_reach(
             &pad.bbox(),
             s,
@@ -3598,137 +3664,6 @@ pub(crate) fn relief_ring(
             )
         }
         _ => boolean::inflated(pad, gap, tol, circumscribe),
-    }
-}
-
-/// Start point and direction (radians) of each relief spoke of land `pad`
-/// whose spokes leave from `c` at `angle_deg + k·360°/n`: the ray from `c`,
-/// or under [`ReliefShape::corner_spokes`] for a diagonal spoke of a
-/// non-square rectangle the line through the rectangle's corner in that
-/// direction, started `2 spoke_hw` (+ the corner size) inside the corner so
-/// the channel's back edge lies in the land. Shared by the pour and the
-/// starved-thermal check.
-pub(crate) fn spoke_lines(
-    pad: &Shape,
-    c: Pt,
-    angle_deg: f64,
-    spokes: u8,
-    spoke_hw: Coord,
-    rs: ReliefShape,
-) -> Vec<(Pt, f64)> {
-    (0..spokes)
-        .map(|k| {
-            let a_deg = angle_deg + 360.0 * k as f64 / spokes as f64;
-            let a = a_deg.to_radians();
-            if rs.corner_spokes {
-                if let Some(s) = corner_spoke_start(pad, a_deg, spoke_hw) {
-                    return (s, a);
-                }
-            }
-            (c, a)
-        })
-        .collect()
-}
-
-fn corner_spoke_start(pad: &Shape, a_deg: f64, spoke_hw: Coord) -> Option<Pt> {
-    let Shape::Rect {
-        c,
-        hx,
-        hy,
-        rot_deg,
-        corner,
-    } = pad
-    else {
-        return None;
-    };
-    if hx == hy {
-        return None;
-    }
-    let rel = (a_deg - rot_deg).rem_euclid(360.0);
-    if ((rel % 90.0) - 45.0).abs() > 1e-6 {
-        return None;
-    }
-    let (sx, sy) = (
-        rel.to_radians().cos().signum(),
-        rel.to_radians().sin().signum(),
-    );
-    let csz = match corner {
-        Corner::Sharp => 0,
-        Corner::Round(r) | Corner::Chamfer(r) => *r,
-    };
-    // t = 2 hw: the back edge lies hw / √2 inside both pad edges (robust
-    // against rounding on rotated pads)
-    let t = (2 * spoke_hw + 2 * csz).max(1) as f64;
-    let r2 = std::f64::consts::FRAC_1_SQRT_2;
-    // local frame: start = corner − u·t, back edge = start ± n·hw
-    let (lx, ly) = (sx * (*hx as f64 - t * r2), sy * (*hy as f64 - t * r2));
-    let back = [
-        (
-            lx - sy * spoke_hw as f64 * r2,
-            ly + sx * spoke_hw as f64 * r2,
-        ),
-        (
-            lx + sy * spoke_hw as f64 * r2,
-            ly - sx * spoke_hw as f64 * r2,
-        ),
-    ];
-    let (ca, sa) = (rot_deg.to_radians().cos(), rot_deg.to_radians().sin());
-    let w = |x: f64, y: f64| {
-        Pt::new(
-            c.x + (x * ca - y * sa).round() as Coord,
-            c.y + (x * sa + y * ca).round() as Coord,
-        )
-    };
-    if back
-        .iter()
-        .any(|&(x, y)| crate::dist::distance(pad, &Shape::Circle { c: w(x, y), r: 0 }) > 0.0)
-    {
-        return None;
-    }
-    Some(w(lx, ly))
-}
-
-/// Where relief spokes leave from: the pad centre; a polygon (custom pad
-/// shape, RefEDA region linked to a pad) has no stored centre – its bbox
-/// centre, not a boundary vertex (run 43; before, spokes started at the
-/// first outline vertex). Shared by the pour and the starved-thermal check.
-/// Spoke channel length from `c`: past the farthest corner of the pad's
-/// bbox `pb` and the relief ring (`2 gap + spoke_hw` beyond it). For `c`
-/// at the bbox centre this is at least the old `max(w, h) + 2 gap + spoke_hw`
-/// bound minus nothing that matters (the ring lies within `gap` of the bbox).
-pub(crate) fn spoke_reach(pb: &BBox, c: Pt, gap: Coord, spoke_hw: Coord) -> Coord {
-    let far = [pb.min.x, pb.max.x]
-        .iter()
-        .flat_map(|&x| {
-            [pb.min.y, pb.max.y]
-                .map(move |y| (((x - c.x) as f64).powi(2) + ((y - c.y) as f64).powi(2)).sqrt())
-        })
-        .fold(0.0, f64::max);
-    let old = (pb.max.x - pb.min.x).max(pb.max.y - pb.min.y);
-    (far.ceil() as Coord).max(old) + 2 * gap + spoke_hw
-}
-
-/// Where the spokes of object `o`'s land `shape` leave from: the pad anchor
-/// for a custom pad shape under [`SpokeOrigin::Anchor`], else the shape's
-/// own centre ([`spoke_centre`]). Shared by the pour and the starved-thermal
-/// check.
-pub(crate) fn spoke_origin(o: &Obj, shape: &Shape, opts: &PourOpts) -> Pt {
-    match (opts.spoke_origin, o.anchor) {
-        (SpokeOrigin::Anchor, Some(a)) => a,
-        _ => spoke_centre(shape),
-    }
-}
-
-pub(crate) fn spoke_centre(s: &Shape) -> Pt {
-    match s {
-        Shape::Polygon(_) => {
-            let pb = s.bbox();
-            Pt::new(
-                pb.min.x + (pb.max.x - pb.min.x) / 2,
-                pb.min.y + (pb.max.y - pb.min.y) / 2,
-            )
-        }
-        _ => anchor_of(s),
     }
 }
 

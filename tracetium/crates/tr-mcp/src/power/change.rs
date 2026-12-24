@@ -59,11 +59,15 @@ pub fn changed(
     }
     for part in names(args, "ignore") {
         if let Some(c) = component(netlist, part) {
-            ignore(&mut doc, &component_ref(c));
+            ignore(&mut doc, netlist, &component_ref(c));
         }
     }
     for part in names(args, "unignore") {
+        // the setup may still name the component as before a renumbering
         doc.ignored.retain(|c| c.designator != part);
+        if let Some(c) = component(netlist, part) {
+            unignore(&mut doc, netlist, &component_ref(c));
+        }
     }
     for d in &doc.devices {
         for (_, terminal) in d.kind.terminals() {
@@ -293,7 +297,7 @@ fn change_device(
     let known = old.and_then(|i| doc.devices[i].max_current_ua);
     let most = call.value("max_current_a", MICRO, known.filter(|_| kind.delivers()))?;
     // a component that is a device is not left out any more
-    unignore(doc, &reference);
+    unignore(doc, netlist, &reference);
     let id = match old {
         Some(i) => {
             doc.devices[i].component = reference;

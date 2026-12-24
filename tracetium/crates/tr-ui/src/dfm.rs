@@ -71,7 +71,7 @@ pub struct DfmDialog {
 pub struct DfmRun {
     pub doc: String,
     rx: mpsc::Receiver<Done>,
-    cancel: Arc<AtomicBool>,
+    pub(crate) cancel: Arc<AtomicBool>,
     progress: Arc<Mutex<(usize, usize, String)>>,
     started: std::time::Instant,
     profile: Profile,
@@ -398,7 +398,7 @@ impl TracetiumApp {
                             *g = (1, 9, "Reading the fabrication files".to_string());
                         }
                         // the open board's thickness when no job file states one
-                        let thick = b.stackup().thickness().max(tr_model::units::mm(0.1));
+                        let thick = b.stackup().board_thickness().max(tr_model::units::mm(0.1));
                         match tr_check::fab::read_fab_dir(std::path::Path::new(f), thick) {
                             Ok(fab) => {
                                 let res = tr_check::fab::run_fab(&fab, &pf, &c, &mut prog);

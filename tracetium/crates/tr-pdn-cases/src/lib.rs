@@ -7,14 +7,18 @@
 //! A solver test runs every case of [`all`]: DC cases become a [`tr_pdn::DcProblem`] with [`DcModel::problem`], the
 //! answer goes to [`compare_dc`] (values) or [`compare_error`] (cases that must fail). AC cases give their inputs and
 //! values as data; [`Expected::deviation`] judges one value.
+//!
+//! [`sample_board`] builds the board of one of these cases for tests that start from a board.
 
 #![forbid(unsafe_code)]
 
+mod board;
 mod case;
 mod compare;
 mod problem;
 mod shape;
 
+pub use board::{sample_board, SAMPLE_CASE};
 pub use case::*;
 pub use compare::{compare_dc, compare_error, Deviation};
 pub use shape::{Shape, ARC_CORNERS};
@@ -59,6 +63,7 @@ case_files![
     "dc-regulator-10ma",
     "dc-regulator-1a",
     "dc-regulator-chain",
+    "dc-sample-board",
     "dc-series-element",
     "dc-slot-hole",
     "dc-small-load",

@@ -3,9 +3,11 @@
 //! Every check here is a pure scan of the board snapshot behind [`Ctx`]: routed copper (tracks and arcs with a net)
 //! is indexed per net and layer in [`Routed`], and each check walks that index. What each check measures is written
 //! at its function – the definitions come from the reference documentation text only (no oracle run), so parity of
-//! the thresholds is UNVERIFIED and said so in the spec.
+//! the thresholds is UNVERIFIED and said so in the spec. Acute Angle and SMD Neck-Down are measured: see [`notch`].
 //!
 //! Tolerance: 1 µm, as in the other checks.
+
+mod notch;
 
 use crate::batch::Ctx;
 use crate::violation::{f64_pair, mm_pair, mm_text, Violation, ViolationKind};
@@ -441,14 +443,13 @@ fn make(
     actual: Option<Coord>,
     required: Option<Coord>,
     at: Pt,
-    net: NetId,
+    nets: impl IntoIterator<Item = NetId>,
     message: String,
 ) -> Violation {
-    let nets = c
-        .board
-        .net_name(Some(net))
-        .map(str::to_string)
+    let nets = nets
         .into_iter()
+        .filter_map(|n| c.board.net_name(Some(n)))
+        .map(str::to_string)
         .collect();
     let mut v = c.violation(
         Some(ty),
@@ -545,7 +546,7 @@ pub(crate) fn net_antennae(c: &Ctx, r: &Routed) -> Vec<Violation> {
                 Some(len),
                 Some(tolerance),
                 open_at,
-                q.net,
+                Some(q.net),
                 message,
             );
             // every segment of the stub and the lone via are the culprits
@@ -707,7 +708,7 @@ pub(crate) fn smd_to_corner(c: &Ctx, r: &Routed) -> Vec<Violation> {
                 Some(run),
                 Some(distance),
                 far,
-                net,
+                Some(net),
                 message,
             );
             if let Some(o) = c.object(r.prims[next].id) {
@@ -896,7 +897,7 @@ pub(crate) fn smd_entry(c: &Ctx, r: &Routed) -> Vec<Violation> {
                 None,
                 None,
                 e.at,
-                net,
+                Some(net),
                 message,
             ));
         }
@@ -1025,7 +1026,7 @@ pub(crate) fn smd_to_plane(c: &Ctx, r: &Routed) -> Vec<Violation> {
                     Some(len),
                     Some(distance),
                     pad.position,
-                    net,
+                    Some(net),
                     format!(
                         "SMD To Plane: {len_s} > {dist_s} of track from {} to {}, which reaches the plane{on}",
                         c.text(pad.id.0),
@@ -1043,7 +1044,7 @@ pub(crate) fn smd_to_plane(c: &Ctx, r: &Routed) -> Vec<Violation> {
                 None,
                 Some(distance),
                 pad.position,
-                net,
+                Some(net),
                 format!(
                     "SMD To Plane: {} has no track to a via that reaches the plane of its net{on}",
                     c.text(pad.id.0)
@@ -1181,7 +1182,7 @@ pub(crate) fn uncoupled_length(c: &Ctx, r: &Routed) -> Vec<Violation> {
                     Some(width),
                     Some(limit_w),
                     if q.arc.is_some() { q.a } else { mid(q.a, q.b) },
-                    net,
+                    Some(net),
                     format!(
                         "Differential Pairs Routing: {} of net {name} (pair {}) is {w_s} wide, {word} {lim_s} (pair width)",
                         c.text(q.id),
@@ -1200,7 +1201,7 @@ pub(crate) fn uncoupled_length(c: &Ctx, r: &Routed) -> Vec<Violation> {
                     None,
                     Some(limit),
                     first.a,
-                    net,
+                    Some(net),
                     format!(
                         "Differential Pairs Routing: net {name} of pair {} is routed, its partner net is not",
                         pair.name
@@ -1240,7 +1241,7 @@ pub(crate) fn uncoupled_length(c: &Ctx, r: &Routed) -> Vec<Violation> {
                             Some(gap),
                             Some(g.min),
                             closest_mid(q, o),
-                            net,
+                            Some(net),
                             format!(
                                 "Differential Pairs Routing: {} and {} of pair {} are {gap_s} apart < {min_s} (pair gap)",
                                 c.text(q.id),
@@ -1342,7 +1343,7 @@ pub(crate) fn uncoupled_length(c: &Ctx, r: &Routed) -> Vec<Violation> {
                 Some(longest),
                 Some(limit),
                 at,
-                net,
+                Some(net),
                 format!(
                     "Differential Pairs Routing: net {name} of pair {} runs {long_s} without its partner > {lim_s} (max uncoupled length)",
                     pair.name,
@@ -1432,228 +1433,9 @@ fn dir_at(q: &Prim, p: Pt, from_a: bool) -> (f64, f64) {
     }
 }
 
-/// Angles below this are two pieces of copper on top of each other (the same direction), not a corner.
-const OVERLAP_DEG: f64 = 0.5;
-/// Angle tolerance of the comparison with the rule's limit.
-const ANGLE_TOL_DEG: f64 = 0.01;
-
-/// **Acute Angle** (engine only: no rule of this type can be stored yet – spec Q-052 §2): where two tracks / arcs
-/// of a net meet on a layer, the angle between their centre lines, each taken away from the meeting point (an arc
-/// by its tangent there). Two pieces that go on straight make 180°, a right-angle corner 90°. A track end on the
-/// body of another track (a T) makes two angles – the smaller one counts. Violation when the angle is smaller than
-/// the rule's minimum. Pieces that lie on top of each other (under 0.5°) are one piece of copper and not a corner.
-/// With the rule's Tracks Only off, the angle between a track and the edge of the rectangular SMD pad it leaves
-/// is checked too (other pad shapes, through-hole pads, fills and poured copper are NOT looked at).
-pub(crate) fn acute_angle(c: &Ctx, r: &Routed) -> Vec<Violation> {
-    let mut out = Vec::new();
-    let limit_of = |id: u64| -> Option<(&tr_model::Rule, f64, bool)> {
-        let rule = model_rule(c, &RuleType::AcuteAngle, id)?;
-        match rule.kind {
-            RuleKind::AcuteAngle {
-                min_angle_deg,
-                tracks_only,
-            } => Some((rule, min_angle_deg, tracks_only)),
-            _ => None,
-        }
-    };
-    for (i, q) in r.prims.iter().enumerate() {
-        if q.fill {
-            continue;
-        }
-        let Some((rule, min, _)) = limit_of(q.id) else {
-            continue;
-        };
-        for from_a in [true, false] {
-            let p = if from_a { q.a } else { q.b };
-            let di = dir_at(q, p, from_a);
-            for (j, hit) in r.at(q.net, q.layer, p, q.hw, Some(i)) {
-                let nx = &r.prims[j];
-                // a corner of two ends is taken once, from the primitive with the smaller id
-                if nx.fill || (hit != Hit::Body && nx.id < q.id) {
-                    continue;
-                }
-                let dj = dir_at(nx, p, hit != Hit::B);
-                let dot = (di.0 * dj.0 + di.1 * dj.1).clamp(-1.0, 1.0);
-                let angle = match hit {
-                    Hit::Body => dot.abs().acos().to_degrees(),
-                    _ => dot.acos().to_degrees(),
-                };
-                if angle < OVERLAP_DEG || angle + ANGLE_TOL_DEG >= min {
-                    continue;
-                }
-                let (ang_s, min_s) = f64_pair(angle, min, 1, 6);
-                let message = format!(
-                    "Acute Angle: {} and {} meet at {ang_s}° < {min_s}°{}",
-                    c.text(q.id),
-                    c.text(nx.id),
-                    c.layer_text(Some(Layer::Copper(q.layer)))
-                );
-                out.push(make(
-                    c,
-                    RuleType::AcuteAngle,
-                    ViolationKind::AcuteAngle,
-                    rule,
-                    q.layer,
-                    &[q.id, nx.id],
-                    None,
-                    None,
-                    p,
-                    q.net,
-                    message,
-                ));
-            }
-        }
-    }
-    // tracks to the edges of rectangular SMD pads
-    for (pad, net, layer, _, exits) in smd_exits(r) {
-        let Some(PadShape::Simple {
-            kind: PadShapeKind::Rect | PadShapeKind::RoundedRect { .. },
-            size_x,
-            size_y,
-            offset,
-        }) = pad.shape_on(layer, r.n)
-        else {
-            continue;
-        };
-        let (hx, hy) = (size_x / 2, size_y / 2);
-        for e in exits {
-            let q = &r.prims[e.prim];
-            let Some((rule, min, false)) = limit_of(q.id) else {
-                continue;
-            };
-            let local = |p: Pt| {
-                let u = p.rotated(pad.position, -pad.rotation);
-                (
-                    u.x - pad.position.x - offset.x,
-                    u.y - pad.position.y - offset.y,
-                )
-            };
-            let (x, y) = local(e.at);
-            let (ix, iy) = local(e.inside);
-            let (ox, oy) = local(e.outside);
-            let d = unit(Pt::new(ix, iy), Pt::new(ox, oy));
-            let (gx, gy) = (hx - x.abs(), hy - y.abs());
-            if gx <= q.hw && gy <= q.hw {
-                // through a corner of the pad: no single edge to measure against
-                continue;
-            }
-            // the edge crossed is the nearer one; it runs along y when it is an x edge
-            let along = if gx <= gy { d.1.abs() } else { d.0.abs() };
-            let angle = along.clamp(0.0, 1.0).acos().to_degrees();
-            if angle + ANGLE_TOL_DEG >= min {
-                continue;
-            }
-            let (ang_s, min_s) = f64_pair(angle, min, 1, 6);
-            let message = format!(
-                "Acute Angle: {} leaves the edge of {} at {ang_s}° < {min_s}°{}",
-                c.text(q.id),
-                c.text(pad.id.0),
-                c.layer_text(Some(Layer::Copper(layer)))
-            );
-            out.push(make(
-                c,
-                RuleType::AcuteAngle,
-                ViolationKind::AcuteAngle,
-                rule,
-                layer,
-                &[q.id, pad.id.0],
-                None,
-                None,
-                e.at,
-                net,
-                message,
-            ));
-        }
-    }
-    out
-}
-
-/// Width of the pad copper across the direction `d` (given in the pad's own frame).
-fn pad_width_across(kind: &PadShapeKind, size_x: Coord, size_y: Coord, d: (f64, f64)) -> f64 {
-    let (sx, sy) = (size_x as f64, size_y as f64);
-    // the normal of the direction is (-d.1, d.0)
-    let (nx, ny) = (d.1.abs(), d.0.abs());
-    match kind {
-        // a circle, or a stadium: the short side everywhere plus the straight part seen across
-        PadShapeKind::Round => {
-            let short = sx.min(sy);
-            short + (sx - short) * nx + (sy - short) * ny
-        }
-        // the box (rounded, cut and chamfered corners are not taken off)
-        _ => sx * nx + sy * ny,
-    }
-}
-
-/// **SMD Neck-Down** (engine only: no rule of this type can be stored yet – spec Q-052 §2): for every track that
-/// leaves an SMD pad, the track's width in percent of the pad's width – the pad copper measured across the track's
-/// direction (a rectangle by its box, a round or stadium pad exactly). Violation when the share is larger than the
-/// rule's percentage. Arcs that leave a pad and custom-shape pads are not measured.
-pub(crate) fn smd_neck_down(c: &Ctx, r: &Routed) -> Vec<Violation> {
-    let mut out = Vec::new();
-    for (pad, net, layer, _, exits) in smd_exits(r) {
-        let Some(PadShape::Simple {
-            kind,
-            size_x,
-            size_y,
-            ..
-        }) = pad.shape_on(layer, r.n)
-        else {
-            continue;
-        };
-        let Some(rule) = model_rule(c, &RuleType::SmdNeckDown, pad.id.0) else {
-            continue;
-        };
-        let RuleKind::SmdNeckDown { percent } = rule.kind else {
-            continue;
-        };
-        for e in exits {
-            let q = &r.prims[e.prim];
-            let turn = |p: Pt| p.rotated(pad.position, -pad.rotation);
-            let d = unit(turn(e.inside), turn(e.outside));
-            let across = pad_width_across(kind, *size_x, *size_y, d);
-            if across < 1.0 {
-                continue;
-            }
-            let width = 2 * q.hw;
-            let share = width as f64 * 100.0 / across;
-            if share <= percent + 1e-6 {
-                continue;
-            }
-            let across = across.round() as Coord;
-            let (share_s, pct_s) = f64_pair(share, percent, 1, 6);
-            let message = format!(
-                "SMD Neck-Down: {} is {} wide on {} which is {} across – {share_s} % > {pct_s} %{}",
-                c.text(q.id),
-                mm_text(width),
-                c.text(pad.id.0),
-                mm_text(across),
-                c.layer_text(Some(Layer::Copper(layer)))
-            );
-            out.push(make(
-                c,
-                RuleType::SmdNeckDown,
-                ViolationKind::SmdNeckDown,
-                rule,
-                layer,
-                &[pad.id.0, q.id],
-                Some(width),
-                Some((across as f64 * percent / 100.0).round() as Coord),
-                e.at,
-                net,
-                message,
-            ));
-        }
-    }
-    out
-}
-
-/// Rule types whose check exists as an engine only: their file keys are UNVERIFIED, so no board file can hold a
-/// rule of the type and the Design Rule Checker cannot tick them (spec Q-052 §2, DECISIONS N-046). A caller that
-/// builds such a rule in code and names the type in [`crate::BatchOptions::types`] gets it checked.
-pub const ENGINE_ONLY: [RuleType; 2] = [RuleType::AcuteAngle, RuleType::SmdNeckDown];
-
-/// The checks of this module for the ticked `types`.
-pub(crate) fn connectivity_family(c: &Ctx, types: &BTreeSet<RuleType>) -> Vec<Violation> {
+/// The checks of this module for the ticked types.
+pub(crate) fn connectivity_family(c: &Ctx, opts: &crate::BatchOptions) -> Vec<Violation> {
+    let types = &opts.types;
     let want = [
         RuleType::NetAntennae,
         RuleType::SmdToCorner,
@@ -1686,10 +1468,10 @@ pub(crate) fn connectivity_family(c: &Ctx, types: &BTreeSet<RuleType>) -> Vec<Vi
         out.extend(uncoupled_length(c, &r));
     }
     if has(&RuleType::AcuteAngle) {
-        out.extend(acute_angle(c, &r));
+        out.extend(notch::acute_angle(c, &r, opts.angle_tolerance));
     }
     if has(&RuleType::SmdNeckDown) {
-        out.extend(smd_neck_down(c, &r));
+        out.extend(notch::smd_neck_down(c));
     }
     out
 }

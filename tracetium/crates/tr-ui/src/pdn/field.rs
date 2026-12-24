@@ -12,10 +12,16 @@ pub type Range = (i64, i64);
 pub const ANY: Range = (-(1 << 53), 1 << 53);
 pub const NOT_NEGATIVE: Range = (0, 1 << 53);
 
+const WIDTH: f32 = 76.0;
+/// Where the field that had the keyboard last is kept.
+const EDITED: &str = "pdn_field_edited";
+
 /// The parts of a field that stay the same.
 pub struct Spec<'a> {
-    /// Accessible name, also drawn in front of the field.
+    /// Drawn in front of the field.
     pub label: &'a str,
+    /// Accessible name: the label with what it belongs to.
+    pub name: &'a str,
     pub unit: Unit,
     pub range: Range,
     /// Drawn in the empty field.
@@ -29,7 +35,7 @@ pub fn show(
     spec: &Spec<'_>,
     stored: Option<i64>,
 ) -> (egui::Response, Option<Option<i64>>) {
-    let label = ui.label(spec.label);
+    ui.label(spec.label);
     let (draft_id, note_id) = (id.with("draft"), id.with("note"));
     let draft: Option<String> = ui.data(|d| d.get_temp(draft_id));
     let mut text = draft
@@ -39,16 +45,21 @@ pub fn show(
         .add(
             TextEdit::singleline(&mut text)
                 .id(id)
-                .desired_width(76.0)
+                .desired_width(WIDTH)
+                // a table gives a new field only the width of its heading
+                .min_size(egui::vec2(WIDTH, 0.0))
                 .hint_text(spec.empty),
         )
-        .labelled_by(label.id)
         .on_hover_text(spec.unit.hint());
+    name(ui, &field, spec.name);
     if field.changed() {
         ui.data_mut(|d| {
             d.insert_temp(draft_id, text.clone());
             d.remove_temp::<String>(note_id);
         });
+    }
+    if field.has_focus() {
+        ui.data_mut(|d| d.insert_temp(Id::new(EDITED), id));
     }
     let typed = field.changed() || draft.is_some();
     if field.has_focus() || !typed {
@@ -66,6 +77,22 @@ pub fn show(
             (field, None)
         }
     }
+}
+
+/// Takes the keyboard from a field of the panel, so that it gives its value the next time it is drawn. False: no field
+/// of the panel has the keyboard.
+pub fn leave(ctx: &egui::Context) -> bool {
+    let id: Option<Id> = ctx.data(|d| d.get_temp(Id::new(EDITED)));
+    let Some(id) = id.filter(|id| ctx.memory(|m| m.has_focus(*id))) else {
+        return false;
+    };
+    ctx.memory_mut(|m| m.surrender_focus(id));
+    true
+}
+
+/// Gives a control the name a screen reader says.
+pub fn name(ui: &Ui, r: &egui::Response, name: &str) {
+    ui.ctx().accesskit_node_builder(r.id, |n| n.set_label(name));
 }
 
 /// The value of a text, in the range of the field.

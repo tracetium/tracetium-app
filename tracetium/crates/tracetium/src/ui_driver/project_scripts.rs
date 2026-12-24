@@ -269,3 +269,223 @@ pub(super) fn new_tmpl(arg: &str) -> Option<Vec<(String, Step)>> {
     ]);
     Some(v)
 }
+
+/// QUEUE Q-460: a window with changes nobody applied goes with its project, after a question – Number Schematic Sheets
+/// with two sheets renumbered; Project › Close Project asks: Esc keeps the window, its changes and the project;
+/// Discard Changes closes both. The same project opened again: no window, nothing was written to its sheets.
+pub(super) fn window_goes_with_project(arg: &str) -> Option<Vec<(String, Step)>> {
+    let esc = |what: &str| k(what, Step::Key(egui::Key::Escape, egui::Modifiers::NONE));
+    let open_project = || {
+        vec![
+            k("File", Step::Click(c("File"))),
+            k(
+                "File › Open Project by Path…",
+                Step::Click(c("Open Project by Path…")),
+            ),
+            k("Open Project › path field", Step::ClickTextInput),
+            ctrl_a(),
+            k("Open Project › type the path", Step::Type(arg.to_string())),
+            k("Open Project › Open", Step::Click(c("Open"))),
+            k(
+                "Projects panel shows Demo.PrjPcb",
+                Step::WaitLabel(c("Demo.PrjPcb"), 1),
+            ),
+        ]
+    };
+    let numbering = || {
+        vec![
+            k("Tools", Step::Click(c("Tools"))),
+            k("Tools › Annotation", Step::ClickContains(c("Annotation"))),
+            k(
+                "Tools › Annotation › Number Schematic Sheets…",
+                Step::Click(c("Number Schematic Sheets…")),
+            ),
+            k(
+                "Sheet Numbering For Project window",
+                Step::WaitLabel(c("Update Sheet Count"), 1),
+            ),
+            k("settle", Step::Frames(5)),
+        ]
+    };
+    let close_project = || {
+        vec![
+            k("Project", Step::Click(c("Project"))),
+            k("Project › Close Project", Step::Click(c("Close Project"))),
+            k(
+                "the question names the window",
+                Step::WaitLabel(c("• Sheet Numbering For Project"), 1),
+            ),
+        ]
+    };
+    let mut v = open_project();
+    v.extend(numbering());
+    v.extend([
+        k("Auto Sheet Number", Step::Click(c("Auto Sheet Number"))),
+        k(
+            "› Depth First",
+            Step::Click(c("Sheets Hierarchical Structure - Depth First")),
+        ),
+        k(
+            "2 sheets will change",
+            Step::WaitLabel(c("2 sheets will change"), 1),
+        ),
+    ]);
+    v.extend(close_project());
+    v.extend([
+        esc("Esc = Cancel"),
+        k("the question is gone", Step::WaitGone(c("Discard Changes"))),
+        k(
+            "the window kept its changes",
+            Step::WaitLabel(c("2 sheets will change"), 1),
+        ),
+        k("the project is open", Step::WaitLabel(c("Demo.PrjPcb"), 1)),
+    ]);
+    v.extend(close_project());
+    v.extend([
+        k("Discard Changes", Step::Click(c("Discard Changes"))),
+        k(
+            "the window is closed",
+            Step::WaitGone(c("Update Sheet Count")),
+        ),
+        k(
+            "the project is closed",
+            Step::WaitPrefix(c("Closed project")),
+        ),
+    ]);
+    v.extend(open_project());
+    v.extend([
+        k("settle", Step::Frames(5)),
+        k(
+            "no window came back",
+            Step::WaitGone(c("Update Sheet Count")),
+        ),
+    ]);
+    v.extend(numbering());
+    v.push(k(
+        "the sheets are as they were",
+        Step::WaitLabel(c("0 sheets will change"), 1),
+    ));
+    Some(v)
+}
+
+/// Q-442: Old.PrjPcb of the sample folder (a fixture of the install test) ends with its sheet – opening it says so
+/// (toast, Messages) and the Messages panel offers Repair Project File; one click closes the file and the offer goes.
+pub(super) fn prj_end(arg: &str) -> Option<Vec<(String, Step)>> {
+    let repair = c(tr_ui::prjend::REPAIR);
+    let project = std::path::Path::new(arg)
+        .with_file_name("Old.PrjPcb")
+        .to_string_lossy()
+        .to_string();
+    Some(vec![
+        k("File", Step::Click(c("File"))),
+        k(
+            "File › Open Project by Path…",
+            Step::Click(c("Open Project by Path…")),
+        ),
+        k("Open Project › path field", Step::ClickTextInput),
+        k("Open Project › type the path", Step::Type(project)),
+        k("Open Project › Open", Step::Click(c("Open"))),
+        k(
+            "Projects panel shows Old.PrjPcb",
+            Step::WaitLabel(c("Old.PrjPcb"), 1),
+        ),
+        k("toast › Show", Step::Click(c("Toast › Show"))),
+        k(
+            "Messages: the warning names the sheet",
+            Step::WaitPrefix(c("[Warning] Old.PrjPcb ends with the sheet Top.SchDoc")),
+        ),
+        k("Repair Project File", Step::Click(repair.clone())),
+        k("Messages: Repaired", Step::WaitPrefix(c("Repaired "))),
+        k("the offer is gone", Step::WaitGone(repair)),
+        k("settle", Step::Frames(5)),
+    ])
+}
+
+/// QUEUE Q-390: Project › Project Options… › Options – Net Identifier Scope from Automatic to Flat, OK: Messages name
+/// the scope, Validate runs on it; opened again the list shows Flat, Esc closes (install_test checks HierarchyMode).
+pub(super) fn net_scope(arg: &str) -> Option<Vec<(String, Step)>> {
+    let title = c("Project Options – Demo.PrjPcb");
+    let (auto, flat) = (
+        c("Automatic (based on the sheets)"),
+        c("Flat (only ports global)"),
+    );
+    let options = || {
+        vec![
+            k("Project menu", Step::Click(c("Project"))),
+            k(
+                "Project › Project Options…",
+                Step::Click(c("Project Options…")),
+            ),
+            k("the window is open", Step::WaitLabel(title.clone(), 1)),
+            k("tab Options", Step::Click(c("Options"))),
+        ]
+    };
+    let mut v = vec![
+        k("File", Step::Click(c("File"))),
+        k(
+            "File › Open Project by Path…",
+            Step::Click(c("Open Project by Path…")),
+        ),
+        k("Open Project › path field", Step::ClickTextInput),
+        ctrl_a(),
+        k("Open Project › type the path", Step::Type(arg.to_string())),
+        k("Open Project › Open", Step::Click(c("Open"))),
+        k(
+            "Projects panel lists Child.SchDoc",
+            Step::WaitLabel(c("Child.SchDoc"), 1),
+        ),
+    ];
+    v.extend(options());
+    v.extend([
+        k("the scope is Automatic: open the list", Step::Click(auto)),
+        k("choose Flat", Step::Click(flat.clone())),
+        k(
+            "Allow Ports to Name Nets off",
+            Step::Click(c("Allow Ports to Name Nets")),
+        ),
+        k(
+            "Power Port Names Take Priority on",
+            Step::Click(c("Power Port Names Take Priority")),
+        ),
+        k(
+            "Higher Level Names Take Priority on",
+            Step::Click(c("Higher Level Names Take Priority")),
+        ),
+        k(
+            "4 options changed",
+            Step::WaitLabel(c("4 options changed – OK writes the project file"), 1),
+        ),
+        k("OK", Step::Click(c("OK"))),
+        k("the window is closed", Step::WaitGone(title.clone())),
+        k(
+            "Messages: the scope is stored",
+            Step::WaitPrefix(c(
+                "Project Options: stored in Demo.PrjPcb – Net Identifier Scope Flat (only ports global)",
+            )),
+        ),
+    ]);
+    v.extend(options());
+    v.extend([
+        k("Flat read back", Step::WaitLabel(flat, 1)),
+        k(
+            "No option changed",
+            Step::WaitLabel(c("No option changed"), 1),
+        ),
+        k(
+            "Esc closes the window",
+            Step::Key(egui::Key::Escape, egui::Modifiers::NONE),
+        ),
+        k("the window is closed again", Step::WaitGone(title)),
+        k("Project menu", Step::Click(c("Project"))),
+        k(
+            "Project › Validate PCB Project",
+            Step::Click(c("Validate PCB Project")),
+        ),
+        k(
+            "Messages: validated",
+            Step::WaitPrefix(c("Validate Demo: 2 sheets")),
+        ),
+        k("settle", Step::Frames(5)),
+    ]);
+    Some(v)
+}

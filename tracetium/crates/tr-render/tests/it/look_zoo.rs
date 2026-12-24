@@ -90,6 +90,14 @@ fn cases() -> Vec<Case> {
         p.param_name_shown = named;
         p
     };
+    let mut a3 = at(0, SchKind::Sheet, 0.0, 0.0);
+    for (k, v) in [
+        ("SheetStyle", "1"),
+        ("BorderOn", "T"),
+        ("TitleBlockOn", "T"),
+    ] {
+        a3.props.set(k, v);
+    }
     vec![
         Case {
             refs: "Q-355: Show Parameter Name draws name, colon, one space, value (measured); without it the value only",
@@ -208,16 +216,43 @@ fn cases() -> Vec<Case> {
             placeholder: None,
             dashes: None,
         },
+        Case {
+            refs: "Q-306: the title block of an A3 sheet was a placeholder; now the measured Standard block at the frame corner (15300, 200)",
+            // the baselines are measured, the checked point is half a text height above
+            objects: vec![a3],
+            additional: vec![],
+            texts: vec![
+                Text {
+                    string: "A3",
+                    near: Some(((11900.0, 500.0), 30.0)),
+                },
+                Text {
+                    string: "Drawn By:",
+                    near: Some(((13850.0, 250.0), 30.0)),
+                },
+            ],
+            absent: vec!["A4", "unsupported: title block"],
+            placeholders: 0,
+            placeholder: None,
+            dashes: None,
+        },
     ]
 }
 
+/// A 6000 × 4000 mil sheet without a border, or the page its first object describes when that is a sheet record.
 fn sheet(objects: Vec<SchObject>) -> Sheet {
-    let mut all = vec![SchObject::new(SchId(0), SchKind::Sheet)];
+    let page = objects.first().filter(|o| o.kind == SchKind::Sheet);
+    let (width, height) = page.map_or((mil(6000.0), mil(4000.0)), |o| Sheet::record_size(&o.props));
+    let border = page.is_some_and(|o| o.props.flag("BorderOn"));
+    let mut all = match page {
+        Some(_) => vec![],
+        None => vec![SchObject::new(SchId(0), SchKind::Sheet)],
+    };
     all.extend(objects);
     Sheet {
         file_name: "LookZoo.SchDoc".into(),
-        width: mil(6000.0),
-        height: mil(4000.0),
+        width,
+        height,
         fonts: vec![SchFont {
             name: "Arial".into(),
             size: 10,
@@ -229,7 +264,7 @@ fn sheet(objects: Vec<SchObject>) -> Sheet {
         snap_grid: mil(100.0),
         visible_grid: mil(100.0),
         area_color: 0,
-        border: false,
+        border,
         objects: all,
         header: Props::default(),
         raw_header: None,
@@ -454,6 +489,41 @@ fn every_fixed_look_bug_keeps_its_fix() {
     assert!(failures.is_empty(), "look zoo:\n{}", failures.join("\n"));
 }
 
+/// Q-400: an Off Sheet Connector was drawn as a power symbol. Measured for the style Right: a stem of 70 mil and two
+/// chevrons with their apexes at 70 and 120 mil, the name 140 mil from the hot spot, level with the stem.
+#[test]
+fn an_off_sheet_connector_draws_its_chevrons() {
+    let mut o = at(1, SchKind::PowerPort, 1000.0, 1000.0);
+    o.text = "ZOO_OS".into();
+    o.style = 1;
+    o.props.set("IsCrossSheetConnector", "T");
+    let scene = painted(&sheet(vec![o]));
+    let ends: Vec<_> = scene
+        .paths
+        .iter()
+        .map(|p| {
+            let whole = |k: usize| (p.points[k].0.round(), p.points[k].1.round());
+            (whole(0), whole(1))
+        })
+        .collect();
+    let want = [
+        ((1000.0, 1000.0), (1070.0, 1000.0)),
+        ((1070.0, 1000.0), (1020.0, 1050.0)),
+        ((1070.0, 1000.0), (1020.0, 950.0)),
+        ((1120.0, 1000.0), (1070.0, 1050.0)),
+        ((1120.0, 1000.0), (1070.0, 950.0)),
+    ];
+    assert_eq!(ends, want);
+    let [(text, (x, y))] = &scene.texts[..] else {
+        panic!("one name: {:?}", scene.texts);
+    };
+    assert_eq!(text, "ZOO_OS");
+    assert!(
+        (x - 1140.0).abs() < 3.0 && (y - 1000.0).abs() < 3.0,
+        "{x}, {y}"
+    );
+}
+
 /// Q-428: a sheet whose record has `ReferenceZonesOn=T` was drawn with reference zones; the key switches them off. The
 /// object is the sheet record itself, so it is not a row of `cases()`.
 #[test]
@@ -484,6 +554,25 @@ fn a_centred_label_stands_on_the_line_of_a_left_aligned_one() {
     let (left, centred) = (&texts[0], &texts[1]);
     assert!((left.1 .1 - centred.1 .1).abs() <= 0.1, "{texts:?}");
     assert!((2900.0..2990.0).contains(&centred.1 .0), "{texts:?}");
+}
+
+/// Q-338: a net label `R\E\S\E\T\` was drawn with its backslashes; the reference shows RESET under one bar whose centre
+/// lies 97.9 mil above the hot spot (Arial 10). The bar is a line beside a text, so it is not a row of `cases()`.
+#[test]
+fn a_negated_net_label_has_a_bar_and_no_backslashes() {
+    let mut l = at(1, SchKind::NetLabel, 2000.0, 2000.0);
+    l.text = r"R\E\S\E\T\".into();
+    let scene = painted(&sheet(vec![l]));
+    assert_eq!(scene.texts.len(), 1);
+    assert_eq!(scene.texts[0].0, "RESET");
+    let [((x0, y0), (x1, y1))] = scene.pieces[..] else {
+        panic!("one bar: {:?}", scene.pieces);
+    };
+    assert!((x0 - 2000.0).abs() <= 3.0 && x1 > x0 + 200.0, "{x0} {x1}");
+    assert!(
+        (y0 - 2097.9).abs() <= 3.5 && (y1 - y0).abs() <= 0.1,
+        "{y0} {y1}"
+    );
 }
 
 /// The zoo is not blind: a case that expects the wrong string or position fails.
@@ -584,4 +673,168 @@ fn placeholder_checks_reject_geometry_and_label_regressions() {
             rejects("two placeholders counted", |s| s.placeholders = 2);
         }
     }
+}
+
+/// A fixed bug in the shape of a body: the closed outline the painter must draw, corners in sheet mils.
+struct ShapeCase {
+    refs: &'static str,
+    objects: Vec<SchObject>,
+    corners: Vec<(f64, f64)>,
+}
+
+fn shape_cases() -> Vec<ShapeCase> {
+    let port = |io: &str, height: f64| {
+        let mut p = at(1, SchKind::Port, 1000.0, 1000.0);
+        p.radius = mil(1000.0);
+        p.radius2 = mil(height);
+        p.props.set("IOType", io);
+        p
+    };
+    let wire = |id: u32, x0: f64, x1: f64| {
+        let mut w = at(id, SchKind::Wire, x0, 1000.0);
+        w.points = [x0, x1].map(|x| Point::new(mil(x), mil(1000.0))).to_vec();
+        w
+    };
+    let entry = |kind: &str| {
+        let mut symbol = at(1, SchKind::SheetSymbol, 1000.0, 3000.0);
+        symbol.corner = Some(Point::new(mil(3000.0), mil(2000.0)));
+        let mut e = at(2, SchKind::SheetEntry, 0.0, 0.0);
+        e.owner = Some(SchId(1));
+        e.radius = mil(500.0);
+        e.props.set("ArrowKind", kind);
+        vec![symbol, e]
+    };
+    vec![
+        ShapeCase {
+            refs: "Q-235: an output port wired on both ends had a tip; it is a plain rectangle",
+            objects: vec![port("1", 100.0), wire(2, 500.0, 1000.0), wire(3, 2000.0, 2500.0)],
+            corners: vec![(1000.0, 1050.0), (2000.0, 1050.0), (2000.0, 950.0), (1000.0, 950.0)],
+        },
+        ShapeCase {
+            refs: "Q-235: an input port wired on both ends had one tip; it has two",
+            objects: vec![port("2", 100.0), wire(2, 500.0, 1000.0), wire(3, 2000.0, 2500.0)],
+            corners: vec![
+                (1050.0, 1050.0),
+                (1950.0, 1050.0),
+                (2000.0, 1000.0),
+                (1950.0, 950.0),
+                (1050.0, 950.0),
+                (1000.0, 1000.0),
+            ],
+        },
+        ShapeCase {
+            refs: "Q-235: a port of Height 50 was drawn 50 mil high; it is drawn 100 mil high",
+            objects: vec![port("0", 50.0), wire(2, 500.0, 1000.0)],
+            corners: vec![(1000.0, 1050.0), (2000.0, 1050.0), (2000.0, 950.0), (1000.0, 950.0)],
+        },
+        ShapeCase {
+            refs: "Q-235: an unspecified Triangle entry was a 150 mil rectangle; it is an 80 mil square",
+            objects: entry("Triangle"),
+            corners: vec![(1000.0, 2540.0), (1080.0, 2540.0), (1080.0, 2460.0), (1000.0, 2460.0)],
+        },
+        ShapeCase {
+            refs: "Q-235: an unspecified Arrow entry was a 150 mil rectangle; it is a bar 120 x 20 mil",
+            objects: entry("Arrow"),
+            corners: vec![(1000.0, 2510.0), (1120.0, 2510.0), (1120.0, 2490.0), (1000.0, 2490.0)],
+        },
+        ShapeCase {
+            refs: "Q-235: an unspecified Arrow Tail entry was a rectangle; both ends are notched 40 mil",
+            objects: entry("Arrow Tail"),
+            corners: vec![
+                (1000.0, 2540.0),
+                (1150.0, 2540.0),
+                (1110.0, 2500.0),
+                (1150.0, 2460.0),
+                (1000.0, 2460.0),
+                (1040.0, 2500.0),
+            ],
+        },
+    ]
+}
+
+/// The closed outline is drawn corner by corner as listed (0.1 mil = the f32 screen conversion).
+#[test]
+fn every_fixed_body_shape_keeps_its_corners() {
+    for case in shape_cases() {
+        let scene = painted(&sheet(case.objects));
+        let hit = scene.paths.iter().any(|p| {
+            p.closed
+                && p.points.len() == case.corners.len()
+                && p.points
+                    .iter()
+                    .zip(&case.corners)
+                    .all(|(a, b)| (a.0 - b.0).abs() <= 0.1 && (a.1 - b.1).abs() <= 0.1)
+        });
+        assert!(hit, "{}: {:?}", case.refs, scene.paths);
+    }
+}
+
+/// Q-437: a 3D body was not drawn in the 2D board view; now its stored outline with the hatch (pixel values and draw
+/// order: `body_look.rs`).
+#[test]
+fn a_3d_body_is_drawn_in_the_2d_board_view() {
+    use tr_model::layer::{Layer, Side};
+    let square = tr_model::Contour::rect(WRect::new(Point::ORIGIN, Point::mm(10.0, 10.0)));
+    let mut b = tr_model::BoardBuilder::new(2, tr_model::units::mm(1.6));
+    let (layer, model) = (Layer::Mechanical(1), tr_model::BodyModel::Extruded);
+    let id = b.add_body(None, layer, Side::Top, model, Point::ORIGIN, [0.0; 3], 0);
+    b.body_mut(id).unwrap().outline = square;
+    let scene = tr_render::board::build_scene(&b.build());
+    let mut st = tr_render::PaintStats::default();
+    let mut full = Context::default().run_ui(Default::default(), |ui| {
+        let painter = ui.ctx().layer_painter(LayerId::background());
+        let v = View::new(Rect::from_min_max(Pos2::ZERO, Pos2::new(400.0, 400.0)));
+        st = tr_render::board::paint_board(&painter, &v, &scene, &|_| true, None);
+    });
+    full.textures_delta.clear();
+    assert_eq!((st.bodies, st.hatched_bodies, st.unsupported), (1, 1, 0));
+}
+
+/// Q-279: a track on any mechanical layer was drawn in one and the same pink. Expected: the measured default colours of
+/// layers 1 to 16 (they repeat in fours, 16 is black). On screen 16 is a dark grey, because black does not show on the
+/// dark canvas. A board object, so it is not a row of `cases()`.
+#[test]
+fn a_track_on_each_mechanical_layer_has_the_measured_colour() {
+    use tr_model::{BoardBuilder, Layer};
+    const MEASURED: [u32; 16] = [
+        0xff00ff, 0x800080, 0x008000, 0x808000, 0xff00ff, 0x800080, 0x008000, 0x808000, 0xff00ff,
+        0x800080, 0x008000, 0x808000, 0xff00ff, 0x800080, 0x008000, 0x000000,
+    ];
+    let rgb = |v: u32| Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8);
+    // colours of the meshes the board painter emits for one track on `layer`
+    let drawn = |layer: Layer| -> Vec<Color32> {
+        let mut b = BoardBuilder::new(2, mil(62.0));
+        let (from, to) = (Point::mil(100.0, 100.0), Point::mil(900.0, 100.0));
+        b.add_track(layer, from, to, mil(10.0), None);
+        let scene = tr_render::board::build_scene(&b.build());
+        let ctx = Context::default();
+        let mut full = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let painter = ui.ctx().layer_painter(LayerId::background());
+            let mut v = View::new(Rect::from_min_max(Pos2::ZERO, Pos2::new(1000.0, 1000.0)));
+            let world = WRect::new(Point::ORIGIN, Point::mil(1000.0, 1000.0));
+            v.fit(world, 0.0);
+            tr_render::board::paint_board(&painter, &v, &scene, &|_| true, None);
+        });
+        full.textures_delta.clear();
+        let colours = full.shapes.iter().filter_map(|s| match &s.shape {
+            Shape::Mesh(m) => Some(m.vertices[0].color),
+            _ => None,
+        });
+        colours.collect()
+    };
+    for (n, want) in (1..).zip(MEASURED) {
+        let layer = Layer::Mechanical(n);
+        let output = tr_render::palette::with_document_colours(|| drawn(layer));
+        assert_eq!(output, [rgb(want)], "Mechanical {n} in an output");
+        let screen = if n == 16 { 0x5a5e66 } else { want };
+        assert_eq!(drawn(layer), [rgb(screen)], "Mechanical {n} on screen");
+    }
+    // 32 is the second measured black one; numbers outside the measured range never panic
+    let output = |n| {
+        let layer = Layer::Mechanical(n);
+        tr_render::palette::with_document_colours(|| tr_render::board::layer_color(layer, 2))
+    };
+    assert_eq!(output(32), Color32::BLACK);
+    assert_eq!(output(0), rgb(MEASURED[0]));
+    assert_eq!(output(u16::MAX), rgb(MEASURED[2]));
 }

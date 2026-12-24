@@ -27,6 +27,20 @@ pub type Shapes = Vec<Vec<Vec<IP>>>;
 
 const LIM: i64 = (1 << 30) - 1;
 
+/// `bb` cut to the range the overlay can hold. Windows (tiles grown by a pour
+/// reach) may stick out of it; no copper does, so clipping with the cut
+/// window gives the same result (Q-432).
+pub fn in_range(bb: BBox) -> BBox {
+    let c = |p: Pt| {
+        let max = LIM * GRID;
+        Pt::new(p.x.clamp(-max, max), p.y.clamp(-max, max))
+    };
+    BBox {
+        min: c(bb.min),
+        max: c(bb.max),
+    }
+}
+
 /// Boolean grid size in model units (1 nm).
 pub const GRID: Coord = NM;
 
@@ -761,6 +775,7 @@ pub fn rings_near(shape: &[Vec<IP>], bb: &BBox) -> Option<Vec<Vec<IP>>> {
 /// the one along it rounded), so overlays with operands strictly inside the
 /// box see the same edges except the clipped edges' far ends.
 pub fn clip_shape_to_box(shape: &[Vec<IP>], bb: &BBox) -> Option<Vec<Vec<IP>>> {
+    let bb = in_range(*bb);
     let (lo, hi) = (ip(bb.min), ip(bb.max));
     let clip = |ring: &[IP]| -> Vec<IP> {
         let mut pts: Vec<IP> = ring.to_vec();

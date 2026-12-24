@@ -10,6 +10,7 @@
 
 #![forbid(unsafe_code)]
 
+mod ac;
 mod map;
 mod page;
 mod text;
@@ -17,6 +18,7 @@ mod text;
 use std::collections::BTreeMap;
 
 use tr_pdn::{DcProblem, DcResult, NetKey, Point};
+use tr_pdn_ac::{Design, DesignInput, Pdn, Sweep, TargetImpedance};
 
 /// Where the value of a limit comes from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,6 +72,25 @@ pub struct ReportInfo {
     pub temperature_assumed: bool,
 }
 
+/// The impedance of one rail seen from one load, for [`html_with_impedance`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RailImpedance<'a> {
+    pub net: &'a NetKey,
+    /// Where the impedance is seen from, e.g. the designator of the load.
+    pub seen_from: &'a str,
+    /// The rail the sweep was calculated for.
+    pub pdn: &'a Pdn,
+    /// Designators of [`Pdn::capacitors`], in the same order. A missing one is shown as a dash.
+    pub capacitor_names: &'a [String],
+    pub sweep: &'a Sweep,
+    /// What the impedance is compared with, and where that value comes from. `None` = not judged.
+    pub target: Option<(TargetImpedance, &'a LimitBasis)>,
+    /// A capacitor proposal and the input it was made from.
+    pub design: Option<(&'a DesignInput, &'a Design)>,
+    /// What had to be assumed to get this rail from the board, one sentence each. Net keys in it are shown as names.
+    pub assumptions: &'a [String],
+}
+
 /// File name of the report of a board: `Power Analysis - <board without extension>.html`.
 pub fn file_name(board_doc: &str) -> String {
     let base = board_doc.rsplit(['/', '\\']).next().unwrap_or(board_doc);
@@ -82,5 +103,16 @@ pub fn file_name(board_doc: &str) -> String {
 
 /// The report page.
 pub fn html(problem: &DcProblem, result: &DcResult, info: &ReportInfo) -> String {
-    page::Page::new(problem, result, info).build()
+    html_with_impedance(problem, result, info, &[])
+}
+
+/// The report page with a section on the impedance of `rails`, in the given order. Without a rail it is the page of
+/// [`html`].
+pub fn html_with_impedance(
+    problem: &DcProblem,
+    result: &DcResult,
+    info: &ReportInfo,
+    rails: &[RailImpedance<'_>],
+) -> String {
+    page::Page::new(problem, result, info, rails).build()
 }

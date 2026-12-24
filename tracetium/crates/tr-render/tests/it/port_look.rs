@@ -296,3 +296,32 @@ fn the_pdf_page_has_the_port_outline() {
     });
     assert!(hit, "{}", page.content);
 }
+
+/// A port of Height 50 is drawn 100 mil high (Q-235) and is picked by that body; an imported single-point port keeps
+/// its own plain box and its stored height.
+#[test]
+fn the_pick_box_has_the_drawn_height() {
+    let mut s = sheet();
+    for id in [1, 7] {
+        s.objects[id].radius2 = mil(50.0);
+    }
+    let (shapes, _, v) = painted(&s);
+    let drawn = bodies(&shapes, &v);
+    for (id, half) in [(1, 50.0), (7, 25.0)] {
+        let o = &s.objects[id];
+        let r = tr_render::pick::extent_box(&s, o).expect("a port has a box");
+        assert_eq!(
+            (r.min.y, r.max.y),
+            (o.location.y - mil(half), o.location.y + mil(half))
+        );
+        let top = (
+            (o.location.y + mil(half)) / mil(1.0),
+            o.location.x / mil(1.0),
+        );
+        let hit = drawn.iter().any(|b| {
+            b.iter().any(|p| (p.0 - top.1).abs() <= 51 && p.1 == top.0)
+                && b.iter().all(|p| p.1 <= top.0)
+        });
+        assert!(hit, "port {id}: {drawn:?}");
+    }
+}

@@ -69,7 +69,7 @@ pub enum SchKind {
     Rectangle,          // 14
     SheetSymbol,        // 15
     SheetEntry,         // 16
-    PowerPort,          // 17
+    PowerPort,          // 17 (also an Off Sheet Connector: `SchObject::is_off_sheet_connector`)
     Port,               // 18
     NoErc,              // 22
     NetLabel,           // 25
@@ -238,6 +238,13 @@ pub enum LineStyle {
     DashDot,
 }
 
+/// The part of a parameter that is read-only on its own (see [`SchObject::half_lock`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HalfLock {
+    Name,
+    Value,
+}
+
 /// One schematic object with the typed fields viewers need plus the raw record.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SchObject {
@@ -284,9 +291,14 @@ pub struct SchObject {
     pub show_designator: bool,
     /// Lock of a parameter row (Properties › Parameters, QUEUE Q-340): its name and value are read-only until
     /// unlocked; the row itself can still be removed. Record key `ReadOnlyState=3`, absent when off (measured, Q-355);
-    /// any other value of that key is not the lock.
+    /// see `half_lock` for its other values.
     #[serde(default)]
     pub locked: bool,
+    /// A parameter whose name alone or value alone is read-only while its lock is open (`ReadOnlyState=1` / `2`,
+    /// measured). Locking the parameter ends it, and unlocking then frees both; an unlocked Comment keeps its name
+    /// read-only (see [`SchObject::lock_closed`]).
+    #[serde(default)]
+    pub half_lock: Option<HalfLock>,
     /// "Show Parameter Name" of a parameter (record key `ShowName=T`, seen in original files): the sheet draws
     /// `<Name>: <Value>` instead of the value alone. Not the pin's `show_name`.
     #[serde(default)]
@@ -338,6 +350,7 @@ impl SchObject {
             show_name: true,
             show_designator: true,
             locked: false,
+            half_lock: None,
             param_name_shown: false,
             style: 0,
             props: Props::default(),
@@ -345,9 +358,35 @@ impl SchObject {
             deleted: false,
         }
     }
+    /// The name of this parameter is read-only.
+    pub fn name_locked(&self) -> bool {
+        self.locked || self.half_lock == Some(HalfLock::Name)
+    }
+    /// The value of this parameter is read-only.
+    pub fn value_locked(&self) -> bool {
+        self.locked || self.half_lock == Some(HalfLock::Value)
+    }
+    /// The Comment of a part: a parameter of that name with an owner.
+    pub fn is_comment(&self) -> bool {
+        self.kind == SchKind::Parameter
+            && self.owner.is_some()
+            && self.name.eq_ignore_ascii_case("Comment")
+    }
+    /// The lock box of this parameter is closed: both its name and value are locked, or it is a Comment with a
+    /// read-only value (measured: such a Comment shows a closed lock, any other parameter an open one).
+    /// UNVERIFIED: a parameter named Comment of a directive or a sheet symbol, taken like the one of a part.
+    pub fn lock_closed(&self) -> bool {
+        self.locked || (self.is_comment() && self.half_lock == Some(HalfLock::Value))
+    }
     /// Mark the object edited: the writer re-serialises it from `props` instead of copying the original record.
     pub fn touch(&mut self) {
         self.raw = None;
+    }
+    /// An Off Sheet Connector (QUEUE Q-400, measured): the file stores it as a power port record with
+    /// `IsCrossSheetConnector=T`, so it has the kind [`SchKind::PowerPort`] but none of a power port's rules – it
+    /// joins only connectors and ports of its name and says nothing about power.
+    pub fn is_off_sheet_connector(&self) -> bool {
+        self.kind == SchKind::PowerPort && self.props.flag("IsCrossSheetConnector")
     }
     /// Line style as stored: `LineStyleExt` when the record has it, else `LineStyle`, else solid. The reference
     /// writes Dashed (1) and Dotted (2) into both keys and Dash-dot ONLY as `LineStyleExt=3` (measured, QUEUE Q-228);
@@ -485,7 +524,51 @@ pub const STANDARD_SHEET_ZONES: [(&str, i64, i64, i64, i64, i64); 18] = [
     ("OrCAD E", 4280, 3280, 16, 4, 40),
 ];
 
+/// Largest page size and zone margin taken from a sheet record, in 10 mil units (25 m, far above any real sheet): a
+/// damaged number stays small enough for everything that is calculated from it (G12).
+pub const MAX_PAGE_UNITS: i64 = 100_000;
+
+/// Size of a standard sheet style (`SheetStyle`) in 10 mil units; an unknown style counts as A4.
+pub fn standard_sheet_size(style: i64) -> (i64, i64) {
+    let z = usize::try_from(style)
+        .ok()
+        .and_then(|i| STANDARD_SHEET_ZONES.get(i))
+        .unwrap_or(&STANDARD_SHEET_ZONES[0]);
+    (z.1, z.2)
+}
+
 impl Sheet {
+    /// Width and height a sheet record gives: `CustomX` / `CustomY` with `UseCustomSheet`, else its `SheetStyle`.
+    pub fn record_size(p: &Props) -> (Coord, Coord) {
+        let (w, h) = if p.flag("UseCustomSheet") {
+            let get = |k: &str| p.get_i64(k).unwrap_or(0);
+            (get("CustomX"), get("CustomY"))
+        } else {
+            standard_sheet_size(p.get_i64("SheetStyle").unwrap_or(0))
+        };
+        let mils = |v: i64| crate::units::mil(10.0) * v.clamp(-MAX_PAGE_UNITS, MAX_PAGE_UNITS);
+        (mils(w), mils(h))
+    }
+
+    /// Re-read the typed page fields (`width`, `height`, `border`) from the sheet record, after a Document Options edit
+    /// and its undo / redo. Only a sheet read from a sheet file stores them (see [`Sheet::snap`]); others keep theirs.
+    pub fn refresh_page(&mut self) {
+        if self.header.get("HEADER").is_none() {
+            return;
+        }
+        if let Some(o) = self.objects.first().filter(|o| o.kind == SchKind::Sheet) {
+            (self.width, self.height) = Sheet::record_size(&o.props);
+            self.border = o.props.flag("BorderOn");
+        }
+    }
+
+    /// The real power ports of the sheet: live objects of kind [`SchKind::PowerPort`] without the Off Sheet
+    /// Connectors, which share the record but not the rules.
+    pub fn power_ports(&self) -> impl Iterator<Item = &SchObject> {
+        self.of_kind(SchKind::PowerPort)
+            .filter(|o| !o.is_off_sheet_connector())
+    }
+
     /// Snap grid state of the sheet (QUEUE Q-348): whether the sheet record stores it (`stored`), snap on / off and the
     /// effective step. Only a sheet read from a sheet file (header record `HEADER` + sheet record first) stores the
     /// grid; other sheets (`.kicad_sch`, library symbols) report snap on with today's step. `step` falls back to
@@ -526,17 +609,19 @@ impl Sheet {
     }
 
     /// Reference zones of the sheet border (the reference tool's border with column numbers 1…n along top / bottom
-    /// and row letters A…n along left / right): `(columns, rows, margin)`, or `None` without a border or zones. A custom
-    /// sheet (`UseCustomSheet`) takes `CustomXZones` / `CustomYZones` / `CustomMarginWidth` (10 mil units) from the sheet
-    /// record; a standard style takes its zones and margin from [`STANDARD_SHEET_ZONES`] (measured in RefEDA for all 18
-    /// styles, QUEUE Q-030), matched by the sheet size. Any other size without `UseCustomSheet` (e.g. a portrait sheet)
-    /// keeps the old estimate: 4 rows, one column per ~280 units of width, 200 mil margin (UNVERIFIED).
+    /// and row letters A…n along left / right): `(columns, rows, margin)`, or `None` without zones. A custom sheet
+    /// (`UseCustomSheet`) takes `CustomXZones` / `CustomYZones` / `CustomMarginWidth` (10 mil units) from the sheet
+    /// record; a standard style takes its zones and margin from [`STANDARD_SHEET_ZONES`] (measured in RefEDA for all
+    /// 18 styles, QUEUE Q-030), matched by the sheet size. Any other size without `UseCustomSheet` (e.g. a portrait
+    /// sheet) keeps the old estimate: 4 rows, one column per ~280 units of width, 200 mil margin (UNVERIFIED).
     ///
-    /// `ReferenceZonesOn` of the sheet record means the opposite of its name (measured in RefEDA 26.10.1 on A4 sheets,
-    /// QUEUE Q-428): `T` switches the zones off – no inner frame, no labels, the title block moves into the sheet
-    /// corner; `F` or no key at all shows them.
+    /// `ReferenceZonesOn` of the sheet record means the opposite of its name (measured in RefEDA 26.10.1 on A4
+    /// sheets, QUEUE Q-428): `T` switches the zones off – no inner frame, no labels, the title block moves into the
+    /// sheet corner; `F` or no key at all shows them. Switching the border off takes away the frames only: ticks and
+    /// labels stay (measured on an A3 sheet, Q-306). A sheet without a sheet record of its own (`.kicad_sch`, library
+    /// symbol) shows zones only with its border.
     pub fn reference_zones(&self) -> Option<(u32, u32, Coord)> {
-        if !self.border {
+        if !self.border && self.header.get("HEADER").is_none() {
             return None;
         }
         let p = self.objects.first().map(|o| &o.props);
@@ -544,6 +629,13 @@ impl Sheet {
         if p.is_some_and(|p| p.flag("ReferenceZonesOn")) {
             return None;
         }
+        Some(self.zone_layout())
+    }
+
+    /// `(columns, rows, margin)` of the sheet as [`Sheet::reference_zones`] describes them, also while the border or
+    /// the zones are switched off.
+    pub fn zone_layout(&self) -> (u32, u32, Coord) {
+        let p = self.objects.first().map(|o| &o.props);
         let get = |k: &str, d: i64| p.and_then(|p| p.get_i64(k)).unwrap_or(d);
         let custom = p.map(|p| p.flag("UseCustomSheet")).unwrap_or(false);
         let (x, y, m) = if custom {
@@ -563,11 +655,11 @@ impl Sheet {
                 None => (((w10 as f64) / 280.0).round() as i64, 4, 20),
             }
         };
-        Some((
+        (
             x.clamp(1, 64) as u32,
             y.clamp(1, 26) as u32,
-            crate::units::mil(10.0) * m.max(0) as Coord,
-        ))
+            crate::units::mil(10.0) * m.clamp(0, MAX_PAGE_UNITS),
+        )
     }
 
     pub fn get(&self, id: SchId) -> Option<&SchObject> {
@@ -655,8 +747,8 @@ pub struct Project {
 }
 
 /// The alphabetic part suffix of part `n` (1-based) of a multi-part component: 1 → `A`, 26 → `Z`, 27 → `AA`
-/// (QUEUE Q-015). Beyond `Z` the letters continue like spreadsheet columns (UNVERIFIED against RefEDA – no corpus
-/// component has more than 26 parts).
+/// (QUEUE Q-015). Beyond `Z` the letters continue like spreadsheet columns (measured up to part 54 = `BB`, Q-305;
+/// beyond `ZZ` UNVERIFIED).
 pub fn part_suffix(n: i32) -> String {
     let mut n = n.max(1) as u32;
     let mut out = Vec::new();
@@ -699,12 +791,22 @@ impl PartSuffixStyle {
 }
 
 /// The suffix of part `n` (1-based) in `style`: Alpha = [`part_suffix`], Dot = `.n`, Colon = `:n` (0 or less → 1).
-/// Two-digit part numbers are UNVERIFIED against RefEDA (no measured symbol had 10 parts).
+/// Measured up to part 54, no padding (Q-305).
 pub fn part_suffix_in(n: i32, style: PartSuffixStyle) -> String {
+    let separator = match style {
+        PartSuffixStyle::Alpha => "",
+        PartSuffixStyle::Dot => ".",
+        PartSuffixStyle::Colon => ":",
+    };
+    format!("{separator}{}", part_name_in(n, style))
+}
+
+/// Part `n` (1-based) named on its own, without designator and separator (Properties › Part, measured Q-305):
+/// `AA` with Alpha, `27` with a numeric style.
+pub fn part_name_in(n: i32, style: PartSuffixStyle) -> String {
     match style {
         PartSuffixStyle::Alpha => part_suffix(n),
-        PartSuffixStyle::Dot => format!(".{}", n.max(1)),
-        PartSuffixStyle::Colon => format!(":{}", n.max(1)),
+        PartSuffixStyle::Dot | PartSuffixStyle::Colon => n.max(1).to_string(),
     }
 }
 
@@ -799,6 +901,33 @@ mod part_suffix_tests {
             sh.objects[2].text, "U1",
             "the stored designator keeps no suffix"
         );
+    }
+
+    /// The measured table of a 60-part symbol (Q-305).
+    #[test]
+    fn suffixes_of_many_parts_are_the_measured_ones() {
+        for (n, alpha) in [
+            (1, "A"),
+            (2, "B"),
+            (9, "I"),
+            (10, "J"),
+            (11, "K"),
+            (25, "Y"),
+            (26, "Z"),
+            (27, "AA"),
+            (28, "AB"),
+            (51, "AY"),
+            (52, "AZ"),
+            (53, "BA"),
+            (54, "BB"),
+        ] {
+            assert_eq!(part_suffix_in(n, S::Alpha), alpha);
+            assert_eq!(part_suffix_in(n, S::Dot), format!(".{n}"));
+            assert_eq!(part_suffix_in(n, S::Colon), format!(":{n}"));
+        }
+        assert_eq!(super::part_name_in(27, S::Alpha), "AA");
+        assert_eq!(super::part_name_in(27, S::Dot), "27");
+        assert_eq!(super::part_name_in(27, S::Colon), "27");
     }
 
     #[test]

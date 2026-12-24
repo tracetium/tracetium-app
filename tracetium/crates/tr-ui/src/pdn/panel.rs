@@ -33,8 +33,8 @@ pub enum Cmd {
     Run,
     /// Open a setup file.
     Open(PathBuf),
-    /// Right-click on copper: this net of this board.
-    AnalyseNet(String, tr_model::NetId),
+    /// Right-click on copper: this net of the board.
+    AnalyseNet(tr_model::NetId),
 }
 
 /// The search field of `Add Net…` or `Choose Return Net…`.
@@ -327,7 +327,7 @@ fn net_row(ui: &mut Ui, row: &NetRow, warn: egui::Color32, out: &mut Vec<Cmd>) {
         }));
     }
     let mut role = row.role;
-    egui::ComboBox::from_id_salt(("pdn_role", &row.net))
+    let list = egui::ComboBox::from_id_salt(("pdn_role", &row.net))
         .selected_text(role_name(role))
         .width(70.0)
         .show_ui(ui, |ui| {
@@ -335,6 +335,7 @@ fn net_row(ui: &mut Ui, row: &NetRow, warn: egui::Color32, out: &mut Vec<Cmd>) {
                 ui.selectable_value(&mut role, r, role_name(r));
             }
         });
+    field::name(ui, &list.response, &format!("Role of {}", row.net));
     if role != row.role {
         // a role is only chosen for a net of the analysis, so choosing one takes the net in
         out.push(Cmd::Change(Change::Take(vec![(row.net.clone(), role)])));
@@ -414,7 +415,11 @@ fn picker(ui: &mut Ui, panel: &mut Panel, v: &View, out: &mut Vec<Cmd>) {
                 )
             });
             if field.lost_focus() && enter {
-                chosen = hits(v, p).first().map(|n| n.to_string());
+                // without a text the first net of the list is nobody's choice
+                match p.text.trim().is_empty() {
+                    true => p.fresh = true,
+                    false => chosen = hits(v, p).first().map(|n| n.to_string()),
+                }
             }
             close = esc || ui.button("Close Search").clicked();
         });
@@ -548,7 +553,7 @@ fn rail_line(ui: &mut Ui, v: &View, net: OurId, depth: usize) {
         hover.push_str(&format!("\nNot known yet: {}", names.join(", ")));
     }
     if d.shared {
-        hover.push_str("\nAnother source carries a part of it");
+        hover.push_str("\nAnother source carries a part of it, or can");
     }
     let text = RichText::new(text);
     ui.label(if over { text.color(pal.err) } else { text })
@@ -621,20 +626,20 @@ fn device_line(
         }
     });
     let now = Part::of(&d.kind);
-    if let Some(choice) = kind_list(ui, Id::new(("pdn_kind", d.id)), Some(now)) {
+    if let Some(choice) = kind_list(ui, Id::new(("pdn_kind", d.id)), name, Some(now)) {
         out.push(Cmd::Change(match choice {
             Some(p) => Change::SetPart(d.id, p),
             None => Change::Ignore(d.component.clone()),
         }));
     }
     pins_cell(ui, v, &d.kind);
-    ui.horizontal(|ui| values(ui, d, current, out, notes));
+    ui.horizontal(|ui| values(ui, &v.board, d, current, out, notes));
 }
 
 /// The list of kinds. `Some(None)`: `Ignored` was chosen.
-fn kind_list(ui: &mut Ui, id: Id, now: Option<Part>) -> Option<Option<Part>> {
+fn kind_list(ui: &mut Ui, id: Id, device: &str, now: Option<Part>) -> Option<Option<Part>> {
     let mut chosen = None;
-    egui::ComboBox::from_id_salt(id)
+    let list = egui::ComboBox::from_id_salt(id)
         .selected_text(now.map_or(IGNORED, kind_name))
         .width(110.0)
         .show_ui(ui, |ui| {
@@ -647,6 +652,7 @@ fn kind_list(ui: &mut Ui, id: Id, now: Option<Part>) -> Option<Option<Part>> {
                 chosen = Some(None);
             }
         });
+    field::name(ui, &list.response, &format!("Kind of {device}"));
     chosen.filter(|c| *c != now)
 }
 
@@ -742,7 +748,7 @@ fn fields(kind: &DeviceKind) -> Vec<(Field, String, Unit, field::Range, &'static
                     Field::Drop,
                     "Fixed drop".to_string(),
                     Unit::Volt,
-                    ANY,
+                    NOT_NEGATIVE,
                     "missing",
                 ));
             }
@@ -753,6 +759,7 @@ fn fields(kind: &DeviceKind) -> Vec<(Field, String, Unit, field::Range, &'static
 
 fn values(
     ui: &mut Ui,
+    board: &str,
     d: &PowerDevice,
     to_current: bool,
     out: &mut Vec<Cmd>,
@@ -761,23 +768,27 @@ fn values(
     if let DeviceKind::Regulator { input, .. } = &d.kind {
         let was = matches!(input, RegulatorInput::Bias { .. });
         let mut linear = was;
-        egui::ComboBox::from_id_salt(("pdn_input", d.id))
+        let list = egui::ComboBox::from_id_salt(("pdn_input", d.id))
             .selected_text(if linear { "Linear" } else { "Switching" })
             .width(80.0)
             .show_ui(ui, |ui| {
                 ui.selectable_value(&mut linear, false, "Switching");
                 ui.selectable_value(&mut linear, true, "Linear");
             });
+        let name = format!("Losses of {}", d.component.designator);
+        field::name(ui, &list.response, &name);
         if linear != was {
             out.push(Cmd::Change(Change::Linear(d.id, linear)));
         }
     }
     let mut missing = false;
     for (i, (f, label, unit, range, empty)) in fields(&d.kind).into_iter().enumerate() {
-        let id = Id::new(("pdn_value", d.id, &f));
+        let id = Id::new(("pdn_value", board, d.id, &f));
         let stored = value(&d.kind, d.max_current_ua, &f).flatten();
+        let name = format!("{} {label}", d.component.designator);
         let spec = Spec {
             label: &label,
+            name: &name,
             unit,
             range,
             empty,
@@ -819,7 +830,7 @@ fn ignored(ui: &mut Ui, v: &View, out: &mut Vec<Cmd>) {
                     }
                 });
                 let id = Id::new(("pdn_ignored_kind", &c.designator, &c.source_key));
-                if let Some(Some(p)) = kind_list(ui, id, None) {
+                if let Some(Some(p)) = kind_list(ui, id, &c.designator, None) {
                     out.push(Cmd::Change(Change::TakeBack(c.clone(), p)));
                 }
                 ui.end_row();
@@ -888,9 +899,10 @@ fn limits(ui: &mut Ui, v: &View, out: &mut Vec<Cmd>) {
     let all = v.doc.limits.entries();
     egui::Grid::new("pdn_limits").num_columns(3).show(ui, |ui| {
         for (i, ((about, limit), (label, unit, range))) in all.into_iter().zip(LIMITS).enumerate() {
-            let id = Id::new(("pdn_limit", about.key));
+            let id = Id::new(("pdn_limit", &v.board, about.key));
             let spec = Spec {
                 label,
+                name: label,
                 unit,
                 range,
                 empty: "No limit",
@@ -935,9 +947,10 @@ fn limits(ui: &mut Ui, v: &View, out: &mut Vec<Cmd>) {
     });
     ui.separator();
     ui.horizontal(|ui| {
-        let id = Id::new("pdn_temperature");
+        let id = Id::new(("pdn_temperature", &v.board));
         let spec = Spec {
             label: "Copper temperature",
+            name: "Copper temperature",
             unit: Unit::Celsius,
             range: (-100_000, 300_000),
             empty: "",
@@ -951,13 +964,18 @@ fn limits(ui: &mut Ui, v: &View, out: &mut Vec<Cmd>) {
         if given.is_none() {
             ui.colored_label(pal.wrn, "assumed")
                 .on_hover_text("Hot copper has a higher resistance: about 0.4 % for each °C");
+            let r = ui.button("Confirm Temperature");
+            if r.on_hover_text("Take it as your own value").clicked() {
+                out.push(Cmd::Change(Change::Temperature(Some(shown))));
+            }
         }
         notes.extend(field::note(ui, id));
     });
     ui.horizontal(|ui| {
-        let id = Id::new("pdn_plating");
+        let id = Id::new(("pdn_plating", &v.board));
         let spec = Spec {
             label: "Via plating",
+            name: "Via plating",
             unit: Unit::Micrometre,
             range: (1, 1_000_000),
             empty: "missing",

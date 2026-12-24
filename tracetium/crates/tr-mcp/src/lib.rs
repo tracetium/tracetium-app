@@ -12,6 +12,7 @@
 
 pub mod assembly;
 pub mod client;
+mod client_harness;
 mod client_kicad;
 mod client_lib;
 mod client_pict;

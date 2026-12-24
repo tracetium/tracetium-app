@@ -116,12 +116,12 @@ struct Compiled {
 /// The setups of the open project.
 #[derive(Default)]
 pub struct Setups {
-    /// The project they belong to: with another one open they are gone.
-    project: Option<PathBuf>,
     /// By board document. `Err`: the file of the board cannot be read; it is never written over.
     by_board: BTreeMap<String, Result<Setup, String>>,
     /// Boards whose file was looked for.
     looked: BTreeSet<String>,
+    /// Files Messages has named because no board of the project can use them.
+    named: BTreeSet<PathBuf>,
     basis: BTreeMap<String, Arc<Basis>>,
     /// The compiled sheets with their revisions: a change of the board does not compile them again.
     compiled: Option<Compiled>,
@@ -145,12 +145,6 @@ impl Setups {
             .filter(|(_, s)| s.as_ref().is_ok_and(Setup::is_dirty))
             .map(|(b, _)| b.clone())
             .collect()
-    }
-
-    /// Forgets a setup and its unsaved changes.
-    pub(crate) fn forget(&mut self, board: &str) {
-        self.by_board.remove(board);
-        self.looked.remove(board);
     }
 }
 
@@ -185,6 +179,16 @@ fn read(path: &Path) -> Result<PowerNetwork, String> {
     PowerNetwork::from_bytes(&bytes).map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// Puts the text in the place of the file in one step. Only a file of our own is used on the way.
+fn write(path: &Path, text: &str) -> Result<(), String> {
+    let new = || {
+        let temp = tr_io_refeda::temp::Temp::beside(path, EXTENSION)?;
+        std::fs::write(temp.path(), text)?;
+        temp.replace(path)
+    };
+    new().map_err(|e: std::io::Error| format!("{} not saved: {e}", path.display()))
+}
+
 /// The board document of the project a setup names.
 pub fn board_of(p: &OpenProject, net: &PowerNetwork) -> Option<String> {
     let wanted = net.board.as_deref()?;
@@ -200,14 +204,13 @@ pub fn boards(p: &OpenProject) -> Vec<String> {
 }
 
 impl TracetiumApp {
-    /// Drops the setups of a project that is not open any more.
-    pub(crate) fn sync_power_setups(&mut self) {
-        let now = self.project.as_ref().map(|p| p.file.clone());
-        if self.pdn.setups.project != now {
-            self.pdn.setups = Setups {
-                project: now,
-                ..Setups::default()
-            };
+    /// Forgets every setup, with what is known about the design. Called where a project opens or closes: a setup is
+    /// never carried over, not even to the same project opened again.
+    pub(crate) fn drop_power_setups(&mut self) {
+        self.pdn.setups = Setups::default();
+        // a question about one of them has nothing left to save
+        if matches!(self.pdn.question, Some(super::app::Question::Save(_))) {
+            self.pdn.question = None;
         }
     }
 
@@ -223,7 +226,6 @@ impl TracetiumApp {
     }
 
     fn load_power_setup(&mut self, board: &str) {
-        self.sync_power_setups();
         let Some(p) = self.project.as_ref() else {
             return;
         };
@@ -233,6 +235,8 @@ impl TracetiumApp {
         }
         let own_name = p.dir.join(file_name(board));
         let mut found: Option<(PathBuf, PowerNetwork)> = None;
+        // files that are passed over are named once, so nobody takes the board for one without a setup
+        let mut said: Vec<(PathBuf, String)> = Vec::new();
         for path in setup_files(&p.dir) {
             match read(&path) {
                 Ok(net) if board_of(p, &net).as_deref() == Some(board) => {
@@ -245,7 +249,21 @@ impl TracetiumApp {
                     setups.by_board.insert(board.to_string(), Err(e));
                     return;
                 }
-                _ => {}
+                Err(e) => said.push((path, e)),
+                Ok(net) if board_of(p, &net).is_none() => {
+                    let what = match &net.board {
+                        Some(b) => format!("its board {b} is not in the project"),
+                        None => "it names no board".to_string(),
+                    };
+                    let text = format!("{}: not used, {what}", path.display());
+                    said.push((path, text));
+                }
+                Ok(_) => {} // the setup of another board
+            }
+        }
+        for (path, text) in said {
+            if setups.named.insert(path) {
+                self.messages.push(text);
             }
         }
         if let Some((path, net)) = found {
@@ -312,7 +330,6 @@ impl TracetiumApp {
 
     /// The compiled design and the proposed nets for a board. Made anew when a sheet or the board has changed.
     pub fn power_basis(&mut self, board: &str) -> Result<Arc<Basis>, String> {
-        self.sync_power_setups();
         let p = self.project.as_mut().ok_or("Open a project first")?;
         if let Err(e) = p.load_board(board) {
             return Err(e.clone());
@@ -340,10 +357,7 @@ impl TracetiumApp {
             .net
             .to_text()
             .map_err(|e| format!("{} not saved: {e}", path.display()))
-            .and_then(|text| {
-                std::fs::write(&path, text)
-                    .map_err(|e| crate::open_input::readable_io_error(&e, &path))
-            });
+            .and_then(|text| write(&path, &text));
         match written {
             Ok(()) => {
                 s.saved_rev = s.rev;
@@ -366,7 +380,6 @@ impl TracetiumApp {
         net: PowerNetwork,
         path: PathBuf,
     ) -> Result<(), String> {
-        self.sync_power_setups();
         let setups = &mut self.pdn.setups;
         if let Some(s) = setups.get(board) {
             if s.path.as_ref() == Some(&path) {
@@ -436,6 +449,26 @@ fn free_path(dir: &Path, board: &str) -> PathBuf {
         .unwrap_or_default()
 }
 
+/// A length of the board in nm. A damaged file can hold any number: what does not fit becomes the largest one.
+fn nanometres(length: i64) -> i64 {
+    let nm = i128::from(length) * 1_000_000 / i128::from(tr_model::units::UNITS_PER_MM);
+    i64::try_from(nm).unwrap_or(if nm < 0 { i64::MIN } else { i64::MAX })
+}
+
+/// Size and time of the project file: its options (net scope, names of channels) decide what the sheets compile to.
+fn file_stamp(p: &OpenProject) -> [(String, u64); 2] {
+    let about = std::fs::metadata(&p.file).ok();
+    let time = about.as_ref().and_then(|m| m.modified().ok());
+    let since = time.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
+    [
+        ("file size".into(), about.map_or(0, |m| m.len())),
+        (
+            "file time".into(),
+            since.map_or(0, |d| u64::try_from(d.as_nanos()).unwrap_or(u64::MAX)),
+        ),
+    ]
+}
+
 /// Revisions of everything a [`Basis`] is made from.
 fn stamp(p: &OpenProject, board: Option<&str>) -> Vec<(String, u64)> {
     let mut out: Vec<(String, u64)> = p
@@ -454,6 +487,7 @@ fn stamp(p: &OpenProject, board: Option<&str>) -> Vec<(String, u64)> {
     if let Some((board, Some(Ok(b)))) = board.map(|b| (b, p.boards.get(b))) {
         out.push((board.to_string(), b.ed.revision));
     }
+    out.extend(file_stamp(p));
     out
 }
 
@@ -517,10 +551,7 @@ fn make_basis(
     let layers = b.stackup().entries.iter().filter_map(|e| match e {
         tr_model::StackEntry::Copper {
             name, thickness, ..
-        } => Some((
-            name.clone(),
-            *thickness * 1_000_000 / tr_model::units::UNITS_PER_MM,
-        )),
+        } => Some((name.clone(), nanometres(*thickness))),
         _ => None,
     });
     Ok(Basis {
@@ -594,5 +625,17 @@ fn netlist_of_board(b: &tr_model::Board) -> Netlist {
         nets: nets.into_values().collect(),
         components,
         ..Default::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::nanometres;
+
+    #[test]
+    fn a_thickness_of_any_size_is_converted() {
+        assert_eq!(nanometres(tr_model::units::UNITS_PER_MM), 1_000_000);
+        assert_eq!(nanometres(i64::MAX / 500_000), i64::MAX / 50_000_000);
+        assert_eq!(nanometres(i64::MIN), i64::MIN / 100);
     }
 }
