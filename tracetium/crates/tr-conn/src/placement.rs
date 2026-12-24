@@ -8,6 +8,8 @@
 //! * One channel (`Repeat(CH,1,1)`) is no repetition: its parts keep their designators.
 //! * On a sheet that is itself repeated the numbers go on through the whole design: `Repeat(INN,1,2)` in the second of
 //!   two channels makes `INN3` and `INN4`, a plain symbol `INN` makes `INN1` and `INN2`, one in each.
+//! * A part of the board links to its channel by the place of the channel, from 1, before the unique id of the symbol
+//!   (`\2SYMBOLID\PARTID`), also when there is only one channel. A plain symbol has no number there.
 //! * `Repeat(CH,3,1)` places the sheet once. Upper and lower case and blanks make no difference.
 //! * In Flat and Global scope a sheet is compiled once, whether a `Repeat` or several symbols place it.
 //!
@@ -243,6 +245,10 @@ pub(crate) fn unfold(
         }
         let rank = ranks[parent.sheet].get(&(i, k)).copied().unwrap_or(0);
         let several = repeats && refs.get(&child).is_some_and(|n| *n > 1);
+        let place = match &symbol.repeat {
+            Some(_) if repeats => (k + 1).to_string(),
+            _ => String::new(),
+        };
         let mut turn = parent.turn.clone();
         turn.push(rank);
         let inst = Inst {
@@ -255,7 +261,7 @@ pub(crate) fn unfold(
                 .map(|r| r.first as usize + k),
             children: HashMap::new(),
             path: format!("{}/{}", parent.path, symbol.unique_id),
-            link: format!("{}\\{}", parent.link, symbol.unique_id),
+            link: format!("{}\\{place}{}", parent.link, symbol.unique_id),
             names: Vec::new(),
             parent: Some((at, i)),
             turn,

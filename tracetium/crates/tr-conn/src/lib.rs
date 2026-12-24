@@ -262,7 +262,8 @@ pub struct CompiledComponent {
     pub designator: String,
     /// Designator as drawn on the sheet.
     pub source_designator: String,
-    /// Link a board component carries for this component: `\<sheet symbol unique id>…\<part unique id>`. Of a
+    /// Link a board component carries for this component: `\<sheet symbol unique id>…\<part unique id>`, the id of a
+    /// `Repeat(…)` symbol with the place of the channel before it (`\2SYMBOLID\PARTID`, MEASURED). Of a
     /// multi-part component the LAST part in compile order (UNVERIFIED rule: on the corpus boards 3 of 3 two-part
     /// components carry their second part's id) – every part's path is in `uid_paths`.
     pub uid_path: String,
@@ -533,17 +534,11 @@ pub fn apply_board_designators(nl: &mut Netlist, map: &BTreeMap<String, String>)
     if map.is_empty() {
         return;
     }
-    // the channels of a `Repeat(…)` symbol have one uid path: it names none of them
-    let mut parts_of: HashMap<String, usize> = HashMap::new();
-    for u in nl.components.iter().flat_map(|c| &c.uid_paths) {
-        *parts_of.entry(u.clone()).or_default() += 1;
-    }
     let mut renames: Vec<(String, String)> = Vec::new();
     let taken: HashSet<String> = nl.components.iter().map(|c| c.designator.clone()).collect();
     for c in &mut nl.components {
         let Some(new) = std::iter::once(&c.uid_path)
             .chain(c.uid_paths.iter())
-            .filter(|u| parts_of.get(*u).is_none_or(|n| *n == 1))
             .find_map(|u| map.get(u))
         else {
             continue;

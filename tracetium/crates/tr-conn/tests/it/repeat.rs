@@ -1,6 +1,6 @@
 //! `Repeat(name, first, last)` sheet symbols (QUEUE Q-418). Tests named `measured_…` expect what the reference tool gave
 //! on projects of one-pin parts, not the output of the compiler.
-use tr_conn::{compile, erc, sync, Netlist, Options, Scope, SheetIn};
+use tr_conn::{compile, erc, Netlist, Options, Scope, SheetIn};
 use tr_model::sch::{Props, SchId, SchKind, SchObject, Sheet};
 use tr_model::units::{mil, Point};
 
@@ -500,30 +500,57 @@ fn measured_a_plain_symbol_on_a_repeated_sheet_is_numbered() {
     assert!(nl.duplicates.is_empty());
 }
 
-/// The channels of one symbol have the same unique id path: board components are told apart by their designators.
+/// The link of a board component: the place of the channel, from 1, before the id of a `Repeat(…)` symbol.
 #[test]
-fn board_components_with_the_link_of_all_channels_are_matched_by_designator() {
-    let (t, c) = (top("Repeat(CH,1,3)", "STK[1..3]", 0), channel());
-    let nl = built(&[("Top.SchDoc", &t), ("CH.SchDoc", &c)], Scope::Automatic);
-    let mut b = super::sync::board();
-    for (i, des) in ["R1_CH3", "R1_CH1", "R1_CH2"].into_iter().enumerate() {
-        let part = nl.components.iter().find(|c| c.designator == des).unwrap();
-        super::sync::bcomp(
-            &mut b,
-            des,
-            &part.uid_path,
-            "FP",
-            (5.0 * i as f64, 5.0),
-            &[],
+fn measured_the_board_links_to_a_channel_by_its_place() {
+    let c = channel();
+    let links = |sheets: &[(&str, &Sheet)]| -> Vec<String> {
+        let nl = built(sheets, Scope::Automatic);
+        let r1 = nl.components.iter().filter(|c| c.source_designator == "R1");
+        r1.map(|c| format!("{} {}", c.designator, c.uid_path))
+            .collect()
+    };
+    for symbol in ["Repeat(CH,1,3)", "Repeat(CH,2,4)"] {
+        let t = top(symbol, "STK[1..3]", 0);
+        assert_eq!(
+            links(&[("Top.SchDoc", &t), ("CH.SchDoc", &c)]),
+            [
+                "R1_CH1 \\1S7000\\UR1",
+                "R1_CH2 \\2S7000\\UR1",
+                "R1_CH3 \\3S7000\\UR1",
+            ]
         );
     }
-    let board = b.build();
-    let pairs = sync::component_pairs(&nl, &board);
-    assert_eq!(pairs.len(), 3);
-    for (id, i) in pairs {
-        assert_eq!(
-            board.component(id).unwrap().designator,
-            nl.components[i].designator
-        );
+    let t = top("Repeat(CH,1,1)", "STK[1..1]", 0);
+    assert_eq!(
+        links(&[("Top.SchDoc", &t), ("CH.SchDoc", &c)]),
+        ["R1 \\1S7000\\UR1"]
+    );
+    let mut t = Draw::default();
+    t.symbol("Repeat(OU,1,2)", "Mid.SchDoc", 7000.0, &["COM"]);
+    let t = t.sheet("Top.SchDoc");
+    for (inner, want) in [
+        (
+            "Repeat(INN,1,2)",
+            &[
+                "R1_INN1 \\1S7000\\1S4000\\UR1",
+                "R1_INN2 \\1S7000\\2S4000\\UR1",
+                "R1_INN3 \\2S7000\\1S4000\\UR1",
+                "R1_INN4 \\2S7000\\2S4000\\UR1",
+            ][..],
+        ),
+        (
+            "INN",
+            &[
+                "R1_INN1 \\1S7000\\S4000\\UR1",
+                "R1_INN2 \\2S7000\\S4000\\UR1",
+            ],
+        ),
+    ] {
+        let mut m = Draw::default();
+        m.symbol(inner, "CH.SchDoc", 4000.0, &["COM"]);
+        let m = m.sheet("Mid.SchDoc");
+        let got = links(&[("Top.SchDoc", &t), ("Mid.SchDoc", &m), ("CH.SchDoc", &c)]);
+        assert_eq!(got, want, "{inner}");
     }
 }
