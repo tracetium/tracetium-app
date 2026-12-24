@@ -275,6 +275,58 @@ fn every_board_region_is_read_and_a_damaged_one_is_reported() {
         let said = st.skipped.iter().any(|s| s.contains("board regions"));
         assert!(said, "{what}: {:?}", st.skipped);
     }
+    // a second record that is cut off, down to one byte of its head, and one that says it is longer than it is
+    let mut long = one.clone();
+    long[1] += 1;
+    let mut cut: Vec<Vec<u8>> = [1, 4, 5, 20, one.len() - 1]
+        .map(|n| [&one[..], &one[..n]].concat())
+        .to_vec();
+    cut.push([one.clone(), long].concat());
+    for data in cut {
+        let bytes = sample_with_regions("cut", &data);
+        let (b, st) = read_pcbdoc_bytes("Demo", &bytes).unwrap();
+        assert!(b.shape().regions.is_empty(), "{} bytes", data.len());
+        assert_eq!(
+            st.skipped,
+            ["board regions (malformed; the board outline is used)"],
+            "{} bytes",
+            data.len()
+        );
+    }
+    // two regions that together are wider than the rule check can join (over a metre)
+    let apart = region_record(&[(50_000.0, 0.0), (50_700.0, 0.0), (50_700.0, 1100.0)]);
+    let bytes = sample_with_regions("wide", &[one, apart].concat());
+    let (b, st) = read_pcbdoc_bytes("Demo", &bytes).unwrap();
+    assert!(b.shape().regions.is_empty());
+    assert!(st.skipped[0].contains("over 1 m wide"), "{:?}", st.skipped);
+}
+
+/// With more than one board region a changed outline cannot be saved – also one that was drawn back to what it was:
+/// the regions of the file are not the shape any more and would come back after opening.
+#[test]
+fn an_outline_drawn_back_is_refused_with_more_than_one_region() {
+    let part = |x: f64| region_record(&[(x, 0.0), (x + 700.0, 0.0), (x + 700.0, 1100.0)]);
+    for n in [2, 3] {
+        let data: Vec<u8> = (0..n).flat_map(|k| part(700.0 * f64::from(k))).collect();
+        let template = sample_with_regions("many", &data);
+        let (orig, _) = read_pcbdoc_bytes("Demo", &template).unwrap();
+        let name = format!("tr-board-many-{n}-{}.PcbDoc", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        std::fs::write(&path, &template).unwrap();
+        // nothing drawn: saved, the regions stay
+        write_pcbdoc(&orig, &template, &path).unwrap();
+        let kept = read_pcbdoc_bytes("Demo", &std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(kept.0.shape().regions, orig.shape().regions);
+        std::fs::write(&path, &template).unwrap();
+        let outline = orig.outline().clone();
+        let mut b = BoardBuilder::from_board(orig);
+        b.outline(outline.translated(p(10.0, 0.0)));
+        b.outline(outline);
+        let e = write_pcbdoc(&b.build(), &template, &path).unwrap_err();
+        assert!(e.to_string().contains(&format!("{n} board regions")), "{e}");
+        assert_eq!(std::fs::read(&path).unwrap(), template, "not replaced");
+        let _ = std::fs::remove_file(&path);
+    }
 }
 
 /// The outline is changed and drawn back to what it was: the region of the file, which was another shape, is written

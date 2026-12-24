@@ -251,6 +251,30 @@ fn a_round_board_edge_keeps_its_clearance_after_save_and_open() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Two regions far from the origin are joined like near it: the shared edge is no board edge and the outline, which
+/// is larger here, is not measured to. Coordinates up to the range of a file.
+#[test]
+fn regions_far_from_the_origin_are_joined() {
+    for far in [0, 600 * MM, 5000 * MM] {
+        for (ox, oy) in [(far, far), (-far, far)] {
+            let mut b = start();
+            b.outline(rect(ox, oy, ox + 60 * MM, oy + 30 * MM));
+            b.board_regions(vec![
+                rect(ox, oy, ox + 20 * MM, oy + 30 * MM),
+                rect(ox + 20 * MM, oy, ox + 40 * MM, oy + 30 * MM),
+            ]);
+            for (x, rows, what) in [
+                (20 * MM, 0, "on the shared edge"),
+                (40 * MM - KEPT, 0, "at the limit"),
+                (40 * MM - KEPT + UM, 1, "short"),
+                (50 * MM, 1, "beside the regions"),
+            ] {
+                assert_eq!(pad(&b, at(ox + x, oy + 15 * MM)), rows, "{what}, {ox}");
+            }
+        }
+    }
+}
+
 /// A region outside the range of the overlay comes only from a damaged file: the outline is the edge, no panic.
 #[test]
 fn regions_beyond_every_board_fall_back_to_the_outline() {
