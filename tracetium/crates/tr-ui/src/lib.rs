@@ -21741,6 +21741,7 @@ pub fn repour(
             .map(|p| p.id)
             .collect();
         pour_edit::drop_pour_tracks(&mut v, &again);
+        pour_edit::pour_after_the_others(&mut v, &again);
         v.build()
     };
     let mut g = tr_geom::model::from_model(&view);
