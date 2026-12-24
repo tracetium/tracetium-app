@@ -3658,6 +3658,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "tr-dim"
+version = "0.8.0"
+dependencies = [
+ "tr-io-refeda",
+ "tr-model",
+]
+
+[[package]]
 name = "tr-edit"
 version = "0.8.0"
 dependencies = [

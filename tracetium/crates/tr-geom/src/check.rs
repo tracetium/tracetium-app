@@ -274,6 +274,51 @@ pub fn check_all(
 /// Width rule slack: file unit rounding (RefEDA stores 0.1 µin steps).
 pub const WIDTH_SLACK: Coord = 3 * crate::shape::NM;
 
+/// Slack of copper clearance and of the clearance to keep-outs, MEASURED in RefEDA 26.10.1 (batch check, limits 10 mil
+/// and 0.175 mm, straight and oblique gaps): 19 file units (48 nm) short of the rule is passed, 20 (51 nm) reported.
+/// More than the rounding of places and sizes to file units can add up to.
+pub const GAP_SLACK: Coord = 50 * crate::shape::NM;
+
+/// Slack of the board-edge clearance, MEASURED as [`GAP_SLACK`]: 20 file units short is passed, 21 reported.
+pub const EDGE_SLACK: Coord = 20 * tr_model::units::FILE_UNIT_REFEDA;
+
+/// Slack of hole to hole, MEASURED as [`GAP_SLACK`]: half a file unit (an odd diameter) is passed, one unit and
+/// 0.75 unit in an oblique direction are reported. The annular ring has none: half a unit is reported.
+pub const HOLE_SLACK: Coord = tr_model::units::FILE_UNIT_REFEDA / 2;
+
+/// How much the outline of object `id` on copper layer `l` may be off because its arcs are flattened
+/// ([`crate::model::CONTOUR_TOL`]): 0 for tracks, plain pads, vias and shapes without arcs. Added to the slack, so
+/// that the flattening alone never makes a violation.
+pub fn chord_slack(b: &Board, id: ObjId, l: LayerId) -> Coord {
+    use tr_model::{KeepoutGeom, ObjKind, ObjectId, PadShape};
+    let curved = |s: &tr_model::Shape| s.outer.has_arcs() || s.holes.iter().any(|h| h.has_arcs());
+    let flattened = match b.kind_of(ObjectId(id)) {
+        Some(ObjKind::Text) => true,
+        Some(ObjKind::Region) => b
+            .region(tr_model::RegionId(id))
+            .is_some_and(|r| curved(&r.shape)),
+        Some(ObjKind::Pad) => b.pad(tr_model::PadId(id)).is_some_and(|p| {
+            matches!(p.shape_on(l, b.copper_count().max(1)), Some(PadShape::Custom { shape }) if curved(shape))
+        }),
+        Some(ObjKind::Keepout) => b
+            .keepouts()
+            .iter()
+            .any(|k| k.id.0 == id && matches!(&k.geom, KeepoutGeom::Area(a) if curved(a))),
+        _ => false,
+    };
+    if flattened {
+        crate::model::CONTOUR_TOL
+    } else {
+        0
+    }
+}
+
+/// Is `actual` short of `required` by more than `slack`? Touching or overlapping (`actual` ≤ 0) is never excused.
+pub fn short_of(actual: f64, required: Coord, slack: Coord) -> bool {
+    let req = required as f64;
+    actual < req - 1e-6 && (actual <= 0.0 || actual + (slack as f64) < req)
+}
+
 /// The `Width` finding of one track / arc (copper, not keep-out), if its
 /// width is outside the range of the first matching `Width` rule (query kind
 /// "Track" / "Arc"; no rule = unchecked).

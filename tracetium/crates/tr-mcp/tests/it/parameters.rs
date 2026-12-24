@@ -444,7 +444,7 @@ fn a_locked_parameter_keeps_its_value_but_can_be_removed() {
         );
         assert_eq!(tr_ui::place::set_parameter_locked(ed, pid, true), None);
         assert_eq!(ed.undo_depth(), depth + 1);
-        assert!(tr_ui::place::parameter_locked(&ed.sheet, pid));
+        assert!(tr_ui::place::parameter_value_locked(&ed.sheet, pid));
         assert_eq!(
             tr_ui::place::change_parameter(ed, pid, Some("2"), None),
             None
@@ -478,7 +478,7 @@ fn a_locked_parameter_keeps_its_value_but_can_be_removed() {
     let ed = c.app.project.as_mut().unwrap().editor(CHILD).unwrap();
     assert!(ed.sheet.get(pid).is_none());
     ed.undo();
-    assert!(tr_ui::place::parameter_locked(&ed.sheet, pid));
+    assert!(tr_ui::place::parameter_value_locked(&ed.sheet, pid));
     assert_eq!(ed.sheet.get(pid).unwrap().text, "1");
     assert_eq!(
         tr_ui::place::set_parameter_locked(ed, pid, false).as_deref(),

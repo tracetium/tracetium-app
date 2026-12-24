@@ -10,6 +10,7 @@ use egui_kittest::Harness;
 use tr_model::units::{mil, to_mil, Point};
 use tr_model::ObjectId;
 use tr_pdn_tree::settings::{DeviceKind, Limit, LoadCurrent, NetRole, PowerNetwork};
+use tr_ui::closecmd::CloseScope;
 use tr_ui::pdn::view::Step;
 use tr_ui::{AppRequest, Tab, TracetiumApp};
 
@@ -206,7 +207,7 @@ fn press(h: &mut H, x: f64, y: f64, button: PointerButton) {
 
 const NET_ENTRY: &str = "Analyse Power of This Net…";
 
-/// E3: the net of the clicked pad is ticked; copper without a net gives the reason.
+/// E3: the net of the clicked copper is ticked; copper without a net gives the reason.
 #[test]
 fn a_right_click_on_copper_analyses_its_net() {
     let mut h = with_board(&project("e3", 1));
@@ -231,6 +232,8 @@ fn a_right_click_on_copper_analyses_its_net() {
         (to_mil(at.x), to_mil(at.y))
     };
     press(&mut h, x, y, PointerButton::Primary);
+    // a track ends on the pad of R1: the click asks which of the two is meant
+    click(&mut h, "Track SIG (Top Layer)");
     press(&mut h, x, y, PointerButton::Secondary);
     click(&mut h, NET_ENTRY);
     assert_eq!(nets(&mut h, DOC), [("SIG".into(), NetRole::Supply)]);
@@ -558,6 +561,45 @@ fn a_cancelled_close_keeps_the_changes_of_the_setup() {
         assert_eq!(setup(&mut h, DOC), before);
         assert_eq!(h.state().unsaved_power_setups(), [DOC]);
     }
+}
+
+/// A window with unapplied changes and a setup with changes: Close Project asks once for each, and a Cancel in the
+/// second question keeps both.
+#[test]
+fn closing_the_project_asks_for_the_windows_and_for_the_setup() {
+    let prj = project("both", 1);
+    let mut h = with_board(&prj);
+    fill(&mut h);
+    let before = setup(&mut h, DOC);
+    let app = h.state_mut();
+    app.open_sheet_numbering();
+    let rows = &mut app.sheet_numbering.as_mut().unwrap().rows;
+    rows[0].sheet_number = "77".into();
+    assert!(app.asks_before_leaving());
+    for (answer, open) in [("Cancel", true), ("Don't Save", false)] {
+        h.state_mut().close_scope(CloseScope::Project);
+        h.run_steps(4);
+        assert!(h.state().unapplied_ask.is_some());
+        assert!(h.query_by_label("Save changes to Demo.TrPdn?").is_none());
+        click(&mut h, "Discard Changes");
+        assert!(h.state().unapplied_ask.is_none());
+        assert!(h.query_by_label("Save changes to Demo.TrPdn?").is_some());
+        // the window behind has a Cancel too: the one of the question stands beside Don't Save
+        let row = h.get_by_label("Don't Save").rect().center().y;
+        h.get_all_by_label(answer)
+            .find(|b| (b.rect().center().y - row).abs() < 2.0)
+            .expect("a button of the question")
+            .click();
+        h.run_steps(6);
+        assert!(h.state().unapplied_ask.is_none(), "asked once");
+        assert!(h.query_by_label("Save changes to Demo.TrPdn?").is_none());
+        assert_eq!(h.state().project.is_some(), open, "{answer}");
+        assert_eq!(h.state().sheet_numbering.is_some(), open, "{answer}");
+        if open {
+            assert_eq!(setup(&mut h, DOC), before);
+        }
+    }
+    assert!(!prj.with_file_name("Demo.TrPdn").exists());
 }
 
 /// As long as the program does not offer the power analysis, a typed path does not open it either.

@@ -208,6 +208,10 @@ impl TracetiumApp {
     /// never carried over, not even to the same project opened again.
     pub(crate) fn drop_power_setups(&mut self) {
         self.pdn.setups = Setups::default();
+        // a question about one of them has nothing left to save
+        if matches!(self.pdn.question, Some(super::app::Question::Save(_))) {
+            self.pdn.question = None;
+        }
     }
 
     /// The setup of a board: the one being edited, else the board's file beside the project. `Ok(None)`: the board

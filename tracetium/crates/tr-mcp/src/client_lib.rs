@@ -44,6 +44,9 @@ pub(crate) const WIZARD: [(&str, u64); 4] = [
     ("QFN16_EP", 17),
 ];
 const CHIP: &str = WIZARD[0].0;
+/// The comment `create_symbol` gives CAP; it comes with the placed parts C1 and C2; LED is made without one
+/// and shows its name when placed.
+const CAP_COMMENT: &str = "100n";
 /// The footprint file `import_library_items` reads (the hand-written fixture of tr-io-kicad, built into the binary and
 /// written outside the project folder at run time) and the symbol file that names it.
 const IMPORT_FP: &str = "C_0603_v7";
@@ -135,8 +138,14 @@ fn board_parts(peer: &mut Peer) -> Result<Vec<Placed>, String> {
 }
 
 /// A two-pin part for `create_symbol`: pin 1 on the left, pin 2 on the right, the Chip 0805 footprint.
-fn two_pin_symbol(name: &str, prefix: &str, description: &str, pins: [&str; 2]) -> Value {
-    json!({"name": name, "prefix": prefix, "description": description, "footprint": CHIP,
+fn two_pin_symbol(
+    name: &str,
+    prefix: &str,
+    comment: &str,
+    description: &str,
+    pins: [&str; 2],
+) -> Value {
+    json!({"name": name, "prefix": prefix, "comment": comment, "description": description, "footprint": CHIP,
         "pins": [{"number": "1", "name": pins[0], "type": "passive", "side": "left"},
             {"number": "2", "name": pins[1], "type": "passive", "side": "right"}]})
 }
@@ -268,7 +277,7 @@ fn lib_steps(
     // 4 the first part makes the library
     let cap = peer.tool(
         "create_symbol",
-        two_pin_symbol("CAP", "C", "Capacitor", ["1", "2"]),
+        two_pin_symbol("CAP", "C", CAP_COMMENT, "Capacitor", ["1", "2"]),
     )?;
     let in_project = std::fs::read_to_string(dir.join("Lib.PrjPcb")).unwrap_or_default();
     want(
@@ -277,6 +286,7 @@ fn lib_steps(
             && cap["part"] == "CAP"
             && cap["designator"] == "C?"
             && cap["footprint"] == CHIP
+            && cap["warnings"] == json!([])
             && cap["pins"].as_array().map(Vec::len) == Some(2)
             && dir.join(LIB).is_file()
             && in_project.contains("DocumentPath=Lib.SchLib"),
@@ -293,7 +303,7 @@ fn lib_steps(
     // 5 a second part into the same library: the placement tools see both at once
     let led = peer.tool(
         "create_symbol",
-        two_pin_symbol("LED", "D", "Light emitting diode", ["A", "K"]),
+        two_pin_symbol("LED", "D", "", "Light emitting diode", ["A", "K"]),
     )?;
     let listed = peer.tool("list_library_parts", json!({"library": LIB}))?;
     let part = |name: &str| {
@@ -373,7 +383,9 @@ fn lib_steps(
             "place_part",
             json!({"document": SCH, "name": name, "at": pt(1000.0 + 2000.0 * i as f64, 2000.0)}),
         )?;
-        want(r["undo"] == format!("Place Part {name}"), || {
+        let placed = r["object"]["comment"].as_str();
+        let comment = placed == Some(if name == "CAP" { CAP_COMMENT } else { name });
+        want(comment && r["undo"] == format!("Place Part {name}"), || {
             format!("place_part {name}: {r}")
         })?;
         pins.push(two_pins(&r)?);
