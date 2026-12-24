@@ -16,6 +16,7 @@
 //!   ([`dfm::run`]).
 //! * [`fab`] / [`fab_view_data`] – fabrication files read back: into a board for that check, and as a set of layers
 //!   to look at, query and measure.
+//! * [`library`] – the Component Rule Check of symbols and footprints in libraries ([`library::check_symbol`]).
 //! * [`report`] – the report page of a finished batch check ([`report::html`]).
 //!
 //! Clean room: written from the reference documentation, file observations and own design (no third-party source).
@@ -28,6 +29,7 @@ pub mod dfm_report;
 pub mod fab;
 pub mod fab_view_data;
 pub mod facts;
+pub mod library;
 pub mod more;
 pub mod online;
 pub mod padexit;
