@@ -45,6 +45,7 @@ pub mod entrysync;
 mod fill_place;
 pub mod find_similar;
 pub mod find_text;
+pub mod flip;
 pub mod fpwizard;
 mod free_documents;
 pub mod golden3d;
@@ -14093,7 +14094,7 @@ impl Viewer<'_> {
                     }
                     Some(BoardPropChange::Flip(id)) => {
                         if let Some(ed) = self.project.as_mut().and_then(|p| p.board_editor(&d)) {
-                            ed.flip_by(&[id], "Flip Component");
+                            flip::flip_component(ed, tr_model::ComponentId(id.0), "Flip Component");
                         }
                     }
                     Some(BoardPropChange::Locked(c, on)) => {
@@ -18814,12 +18815,12 @@ impl Viewer<'_> {
                 }
                 // L while dragging a part: flip it to the other board side (RefEDA); without a drag L stays
                 // View Configuration (below)
-                if let Some((ids, _)) = lb.ed.drag_state() {
-                    if ui.input(|i| !i.modifiers.any() && i.key_pressed(egui::Key::L)) {
-                        let ids = ids.to_vec();
-                        lb.ed.flip_by(&ids, "Flip");
-                        flipped_now = true;
-                    }
+                if lb.ed.dragging()
+                    && ui.input(|i| !i.modifiers.any() && i.key_pressed(egui::Key::L))
+                {
+                    let pos = resp.interact_pointer_pos().or(resp.hover_pos());
+                    flip::flip_dragged(&mut lb.ed, pos.map(|p| view.to_world(p)));
+                    flipped_now = true;
                 }
                 // Q-043 spec §4.2: while polygon pours are dragged L flips them to the other side, X / Y mirror them
                 if let Some((ids, _)) = lb.ed.drag_state() {
