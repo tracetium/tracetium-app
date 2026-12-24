@@ -287,12 +287,7 @@ fn voltage_at(a: &Analysis, l: &Location) -> Option<f64> {
 
 /// The voltage at the worst place of a rail, counted from the return its drop is counted from.
 fn worst_voltage(a: &Analysis, r: &RailResult) -> Option<f64> {
-    let u = voltage_at(a, &r.worst_at)?;
-    let from = r
-        .measured_from
-        .iter()
-        .max_by(|x, y| x.drop_at(u).total_cmp(&y.drop_at(u)))?;
-    Some(u - from.voltage)
+    r.voltage_at(voltage_at(a, &r.worst_at)?)
 }
 
 fn rails(a: &Analysis) -> Table {
@@ -473,12 +468,14 @@ fn vias(a: &Analysis) -> Table {
     }
 }
 
-/// The texts of a violation: what is broken, value, limit; and whether the limit is an estimate.
+/// A violation for the user: what is broken, its value and limit, and whether the limit is an estimate.
 pub struct Told {
     pub what: &'static str,
     pub value: String,
     pub limit: String,
     pub estimate: bool,
+    /// Value and limit in V, A/m² or A.
+    numbers: (f64, f64),
 }
 
 pub fn told(a: &Analysis, v: &Violation) -> Told {
@@ -499,19 +496,29 @@ pub fn told(a: &Analysis, v: &Violation) -> Told {
         ),
     };
     let estimate = limit.is_estimate();
+    // the solver gives a drop and its limit as shares of the voltage the rail is judged against
+    let whole = match v.kind {
+        ViolationKind::VoltageDrop => {
+            let rail = a.result.rails.iter().find(|r| r.net == v.at.net);
+            rail.map_or(f64::NAN, |r| r.limit_basis)
+        }
+        _ => 1.0,
+    };
+    let numbers = (v.value * whole, v.limit * whole);
     // the limit as the user wrote it; a share of the voltage with what it is here
-    let mut shown = limit.value().map_or(text(v.limit), |s| unit.text(s));
+    let mut shown = limit.value().map_or(text(numbers.1), |s| unit.text(s));
     if v.kind == ViolationKind::VoltageDrop {
-        shown = format!("{} = {shown}", text(v.limit));
+        shown = format!("{} = {shown}", text(numbers.1));
     }
     if estimate {
         shown.push_str(" (estimate)");
     }
     Told {
         what,
-        value: text(v.value),
+        value: text(numbers.0),
         limit: shown,
         estimate,
+        numbers,
     }
 }
 
@@ -540,8 +547,8 @@ fn violations(a: &Analysis) -> Table {
             cells: vec![
                 Cell::text(t.what),
                 Cell::text(&v.at.net.0),
-                Cell::number(t.value, v.value),
-                Cell::number(t.limit, v.limit),
+                Cell::number(t.value, t.numbers.0),
+                Cell::number(t.limit, t.numbers.1),
                 Cell::text(format!("{at} on {}", a.layer(v.at.layer))),
             ],
             place: Some(violation_place(a, v)),

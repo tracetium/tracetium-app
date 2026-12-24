@@ -271,6 +271,41 @@ fn a_broken_limit_is_named_with_its_place() {
     assert_eq!(h.state().pdn.panel.step, Step::Limits);
 }
 
+/// A drop over its limit is told in volts, the same number as in the table of the rails.
+#[test]
+fn a_drop_over_its_limit_has_the_same_number_everywhere() {
+    let mut h = ready("drop-limit");
+    // 0.1 % of 3.3 V
+    change(&mut h, Change::Limit(0, Limit::Set(1_000)));
+    h.run_steps(3);
+    run(&mut h, "Run Analysis");
+    let t = &done(&h).tables;
+    let text = messages(&h);
+    for net in ["P3V3", "GND"] {
+        let find = |kind: Kind, column: usize| {
+            let row = t
+                .get(kind)
+                .rows
+                .iter()
+                .find(|r| r.cells[column].text == net);
+            row.unwrap().cells.clone()
+        };
+        let (rail, broken) = (find(Kind::Rails, 0), find(Kind::Violations, 1));
+        assert_eq!(rail[3].text, "Over limit");
+        assert_eq!(broken[0].text, "Voltage drop");
+        assert_eq!(broken[2].text, rail[1].text);
+        assert_eq!(broken[3].text, "3.3 mV = 0.1 %");
+        let said = format!(
+            "{net}: Voltage drop {} is over 3.3 mV = 0.1 %",
+            rail[1].text
+        );
+        assert!(text.contains(&said), "{said}: {text}");
+    }
+    let supply = &t.get(Kind::Rails).rows[0].cells[1].text;
+    let mv: f64 = supply.trim_end_matches(" mV").parse().unwrap();
+    near(mv, 5.956_8, 0.01);
+}
+
 /// X3: broken copper is said with the pins, and `Show Gap` selects them.
 #[test]
 fn a_gap_is_named_and_shown() {

@@ -579,6 +579,14 @@ impl RailResult {
         let drops = self.measured_from.iter().map(|r| r.drop_at(u));
         drops.reduce(f64::max)
     }
+
+    /// Voltage of a place against the return its drop is measured from, volts, for a place with voltage `u` in the
+    /// result's zero. With several references it is the one with the largest drop. `None` when the result names none.
+    pub fn voltage_at(&self, u: f64) -> Option<f64> {
+        let worst = |a: &&RailReference, b: &&RailReference| a.drop_at(u).total_cmp(&b.drop_at(u));
+        let from = self.measured_from.iter().max_by(worst)?;
+        Some(u - from.voltage)
+    }
 }
 
 /// Role in which a rail is judged (see [`RailResult`]).

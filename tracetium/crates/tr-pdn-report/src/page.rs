@@ -301,7 +301,9 @@ impl<'a> Page<'a> {
                      <td class=\"n\">{}</td><td>{}</td><td class=\"n\">{}</td>{}<td>{}</td></tr>",
                     self.net(&r.net),
                     volts(r.nominal),
-                    voltage_at(self.result, &r.worst_at).map_or_else(|| NOT_AVAILABLE.into(), volts),
+                    voltage_at(self.result, &r.worst_at)
+                        .and_then(|u| r.voltage_at(u))
+                        .map_or_else(|| NOT_AVAILABLE.into(), volts),
                     quantity(r.worst_drop, 1e3, "mV"),
                     percent(fraction),
                     self.place(&r.worst_at),
@@ -317,8 +319,7 @@ impl<'a> Page<'a> {
                  delivers at its pins, in % of the nominal voltage. What the source loses inside (its output \
                  resistance) is not part of it. On a return net (nominal 0 V) it is the distance from the return pin \
                  of the source, in % of the voltage of that source; it adds to the drop of the supply. The worst \
-                 voltage counts from the return pin of the first source of the circuit, the drop from that of the rail's \
-                 own source.</p>"
+                 voltage and the drop count from the return pin of the rail's own source.</p>"
             );
         }
         let unchecked = self.nets_without_verdict();
