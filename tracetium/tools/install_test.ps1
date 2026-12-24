@@ -2393,6 +2393,13 @@ foreach ($q52n in @("SMDToCorner", "ComponentClearance", "SMDToPlane", "DiffPair
 $q052Ok = $drcmoreOk -and ($uq52.ok -eq $true) -and ($uq52.steps_done -eq $uq52.steps_total)
 $sheetsOk = $sheetsOk -and $q052Ok; Note-Sheets 'install_test.ps1:1648 $sheetsOk = $sheetsOk -and $q052Ok'
 Write-Host "Q-052 drcmore $($uq52.ok) $($uq52.steps_done) / $($uq52.steps_total) $drcmoreOk"
+# QUEUE Q-431: angleneck - Acute Angle and SMD Neck-Down rules made, checked by the batch check and saved
+$uq431 = Read-Json (Join-Path $Out "ui_script_angleneck.json")
+$q431Text = [System.Text.Encoding]::ASCII.GetString((Get-CfbStream (Join-Path (Join-Path $Out "sample_angleneck") "Demo.PcbDoc") "Rules6/Data"))
+$q431Counts = @("RULEKIND=AcuteAngle|", "|MINIMUM= 6.00000000000000E+0001|", "RULEKIND=SMDNeckDown|", "|PERCENT=5.000") | ForEach-Object { ([regex]::Matches($q431Text, [regex]::Escape($_))).Count }
+$q431Ok = (($q431Counts -join ",") -eq "1,1,1,1") -and ($uq431.ok -eq $true) -and ($uq431.steps_done -eq $uq431.steps_total)
+$sheetsOk = $sheetsOk -and $q431Ok; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $q431Ok'
+Write-Host "Q-431 angleneck $($uq431.ok) $($uq431.steps_done) / $($uq431.steps_total) $($q431Counts -join ',')"
 # QUEUE Q-135: q135cc - Component Clearance Vertical Clearance Mode Infinite + the two key-only boxes, saved board
 $uq135 = Read-Json (Join-Path $Out "ui_script_q135cc.json")
 $q135P = Join-Path (Join-Path (Join-Path $Out "sample_q135cc") "MoreViolations") "MoreViolations.PcbDoc"

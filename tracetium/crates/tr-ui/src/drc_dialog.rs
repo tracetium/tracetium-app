@@ -97,9 +97,8 @@ pub fn flag_acts(f: DrcFlag) -> bool {
     )
 }
 
-/// The row text of a type whose check is built but whose rules cannot be read from or written to a board file yet.
-pub const ENGINE_ONLY_NOTE: &str =
-    "not checked: no rule of this type can be stored in a board file yet";
+/// The row text of a type this version has no check for (its rules are kept and saved).
+pub const NOT_CHECKED_NOTE: &str = "not checked in this version";
 
 /// Whether the tick of `ty` in `list` can be changed in this version, else the reason shown in the row.
 pub fn tick_state(options: &DrcOptions, list: DrcList, ty: &RuleType) -> Result<(), &'static str> {
@@ -108,11 +107,7 @@ pub fn tick_state(options: &DrcOptions, list: DrcList, ty: &RuleType) -> Result<
     };
     match info.usage {
         RuleUse::Config => return Err("configuration rule – nothing to check"),
-        // the check exists, but the file keys of the type are not known: no board can hold such a rule
-        RuleUse::NotYet if tr_check::more::ENGINE_ONLY.contains(ty) => {
-            return Err(ENGINE_ONLY_NOTE)
-        }
-        RuleUse::NotYet => return Err("not checked in this version"),
+        RuleUse::NotYet => return Err(NOT_CHECKED_NOTE),
         RuleUse::Checked => {}
     }
     if !options.in_file() {
@@ -853,7 +848,7 @@ fn rules_page(ui: &mut egui::Ui, w: &mut DrcDialog) {
                                 r.on_disabled_hover_text(why);
                             }
                         }
-                        if w.used.contains(&info.ty) && note == "not checked in this version" {
+                        if w.used.contains(&info.ty) && note == NOT_CHECKED_NOTE {
                             ui.colored_label(
                                 ui.visuals().warn_fg_color,
                                 "has rules on this board – not checked in this version",
@@ -919,16 +914,21 @@ mod tests {
         );
         assert_eq!(
             tick_state(o, DrcList::Batch, &RuleType::Creepage),
-            Err("not checked in this version")
+            Err(NOT_CHECKED_NOTE)
         );
         assert_eq!(
             tick_state(o, DrcList::Batch, &RuleType::PolygonConnect),
             Err("configuration rule – nothing to check")
         );
-        // the two types with an engine and no file keys say why they stay unticked
-        for ty in [RuleType::AcuteAngle, RuleType::SmdNeckDown] {
+        // every type without a check says exactly that, whether its rules can be stored or not
+        for info in RULE_TYPES.iter().filter(|i| i.usage == RuleUse::NotYet) {
             for list in [DrcList::Batch, DrcList::Online] {
-                assert_eq!(tick_state(o, list, &ty), Err(ENGINE_ONLY_NOTE));
+                assert_eq!(
+                    tick_state(o, list, &info.ty),
+                    Err(NOT_CHECKED_NOTE),
+                    "{:?}",
+                    info.ty
+                );
             }
         }
         assert_eq!(

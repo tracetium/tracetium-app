@@ -20,7 +20,8 @@
 //! them, on the surface geometry the state keeps ([`crate::surface::Surface`]).
 //!
 //! Un-Routed Net is a batch-only check (as in the reference tool) and is never part of the online list; so are
-//! Minimum Solder Mask Sliver, SMD To Plane and the uncoupled length of differential pairs.
+//! Minimum Solder Mask Sliver, SMD To Plane, Acute Angle, SMD Neck-Down and the uncoupled length of differential
+//! pairs.
 
 use crate::batch::{clearance_violates, order_key, pour_tolerance, scan_row, Ctx};
 use crate::facts::BoardFacts;
@@ -40,8 +41,10 @@ use tr_model::{
 
 /// Checked types the online check does not have: a net in pieces, and the Q-052 checks that look at too much of
 /// the board for one edit (spec Q-052 §4.12) – mask slivers, the track from a pad to its plane via, the uncoupled
-/// length of a differential pair.
-const BATCH_ONLY: [RuleType; 4] = [
+/// length of a differential pair – and Acute Angle / SMD Neck-Down (no per-edit check of them yet).
+const BATCH_ONLY: [RuleType; 6] = [
+    RuleType::AcuteAngle,
+    RuleType::SmdNeckDown,
     RuleType::DiffPairsRouting,
     RuleType::MinimumSolderMaskSliver,
     RuleType::UnRoutedNet,
