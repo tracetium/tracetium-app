@@ -1151,8 +1151,11 @@ pub struct ModelClearance {
     net_ctx: Vec<NetCtx>,
     components: HashMap<u64, CompCtx>,
     unlisted_classes: Vec<String>,
+    /// the class lists as captured (their edits are not in the journal)
+    class_lists: (Vec<tr_model::ComponentClass>, Vec<tr_model::DiffPairClass>),
     /// name of every copper layer
     layer_names: Vec<String>,
+    vias_span_all: bool,
     /// (dense net, kind code, component) → index into `ctx_masks` (× layers)
     ctx_index: HashMap<(u32, u8, Option<u64>), u32>,
     ctx_masks: Vec<(Mask, Mask)>,
@@ -1241,12 +1244,12 @@ struct CompCtx {
 }
 
 impl CompCtx {
-    fn of(b: &Board, c: &tr_model::Component) -> CompCtx {
-        let names = b.component_class_names(&c.designator);
+    fn of(c: &tr_model::Component, classes: Option<&Vec<&str>>) -> CompCtx {
+        let names = classes.into_iter().flatten();
         CompCtx {
             designator: c.designator.clone(),
             footprint: c.footprint.clone(),
-            classes: names.into_iter().map(str::to_string).collect(),
+            classes: names.map(|s| s.to_string()).collect(),
         }
     }
 }
@@ -1288,9 +1291,11 @@ fn kind_code(o: &Obj) -> u8 {
 }
 
 /// Does the scope's value depend on the object (kind, component) rather than
-/// only on its net and layer?
+/// only on its net?
 fn object_scope(s: &Scope) -> bool {
     matches!(s, Scope::Component(_))
+        // a pad or via on all layers is not on the layer the pair is looked at on
+        || layer_scope(s)
         || scope_word(s, |w| {
             w.contains("component")
                 || w.contains("footprint")
@@ -1453,6 +1458,7 @@ impl ModelClearance {
             }
         }
         let max = rule_max.max(default).max(pad_max).max(plane_max);
+        let comp_classes = b.component_class_map();
         let mut mc = ModelClearance {
             tables,
             planes,
@@ -1468,16 +1474,22 @@ impl ModelClearance {
             components: b
                 .components()
                 .iter()
-                .map(|c| (c.id.0, CompCtx::of(b, c)))
+                .map(|c| {
+                    let classes = comp_classes.get(c.designator.as_str());
+                    (c.id.0, CompCtx::of(c, classes))
+                })
                 .collect(),
+            class_lists: (
+                b.component_classes().to_vec(),
+                b.diff_pair_classes().to_vec(),
+            ),
             unlisted_classes: b
                 .unlisted_class_names()
                 .into_iter()
                 .map(str::to_string)
                 .collect(),
-            layer_names: (0..n)
-                .map(|l| b.stackup().layer_name(Layer::Copper(l)))
-                .collect(),
+            layer_names: b.copper_names(),
+            vias_span_all: b.vias_span_all(),
             ctx_index: HashMap::new(),
             ctx_masks: Vec::new(),
         };
@@ -1548,7 +1560,9 @@ impl ModelClearance {
         let component_classes = component.map_or_else(Vec::new, |c| strs(&c.classes));
         let diff_pair_classes = strs(&nc.diff_pair_classes);
         let unlisted = strs(&self.unlisted_classes);
+        let names: Vec<&str> = self.layer_names.iter().map(String::as_str).collect();
         let known = Known {
+            all_layers: self.vias_span_all.then_some(&names[..]),
             copper_count: Some(self.n_layers),
             layer_name: self.layer_names.get(l as usize).map(String::as_str),
             footprint: component.map(|c| c.footprint.as_str()),
@@ -1585,6 +1599,13 @@ impl ModelClearance {
     /// components.
     /// Rule edits are not covered (see [`Applied::rules_changed`]).
     pub fn is_current(&self, b: &Board, ctx: &[(ObjectId, ObjKind)]) -> bool {
+        let lists = &self.class_lists;
+        if lists.0 != b.component_classes() || lists.1 != b.diff_pair_classes() {
+            return false;
+        }
+        if !self.obj_rules.is_empty() && self.vias_span_all != b.vias_span_all() {
+            return false;
+        }
         if ctx
             .iter()
             .any(|(_, k)| matches!(k, ObjKind::Net | ObjKind::NetClass | ObjKind::DiffPair))
@@ -1614,7 +1635,7 @@ impl ModelClearance {
                 if *k == ObjKind::Component {
                     let now = b
                         .component(tr_model::ComponentId(id.0))
-                        .map(|c| CompCtx::of(b, c));
+                        .map(|c| CompCtx::of(c, Some(&b.component_class_names(&c.designator))));
                     if now.as_ref() != self.components.get(&id.0) {
                         return false;
                     }

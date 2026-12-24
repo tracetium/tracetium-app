@@ -482,27 +482,44 @@ pub struct Known<'a> {
     pub diff_pair_classes: Option<&'a [&'a str]>,
     /// See [`crate::query::Facts::unlisted_classes`].
     pub unlisted_classes: &'a [&'a str],
+    /// Names of all copper layers when the pads and vias on several layers are on every one of them, `None` = some
+    /// vias are not.
+    pub all_layers: Option<&'a [&'a str]>,
 }
 
 /// Like [`scope_matches_kind`], with the facts of the board: without them a query such as
 /// `IsTrack And OnLayer('Bottom Layer')` is not evaluated.
+///
+/// A through-hole pad or a via lies on Multi-Layer, whatever copper layer the pair is looked at on: `OnLayer` of a
+/// copper layer does not select it, `ExistsOnLayer` does.
 pub fn scope_matches_known(
     scope: &Scope,
     o: &ObjCtx,
     kind: Option<&str>,
     known: &Known,
 ) -> Option<bool> {
+    let multi = matches!(kind, Some("Pad" | "Via"));
+    let mut o = *o;
+    if multi {
+        o.layer = Some(Layer::MultiLayer);
+    }
     let q = match scope {
         Scope::Query(q) => q.clone(),
         Scope::DiffPairClass(c) => {
             format!("InDifferentialPairClass('{}')", c.replace('\'', "''"))
         }
-        _ => return scope_matches(scope, o),
+        _ => return scope_matches(scope, &o),
     };
+    let multi_name = Layer::MultiLayer.default_name(known.copper_count.unwrap_or(0));
     let e = crate::query::parse(&q).ok()?;
     e.matches(&crate::query::Facts {
         copper_count: known.copper_count,
-        layer_name: known.layer_name,
+        layer_name: if multi {
+            Some(&multi_name)
+        } else {
+            known.layer_name
+        },
+        exists_on: known.all_layers.filter(|_| multi),
         footprint: known.footprint,
         component_classes: known.component_classes,
         diff_pair_classes: known.diff_pair_classes,
