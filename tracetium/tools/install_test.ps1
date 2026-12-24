@@ -1526,6 +1526,12 @@ $usc372 = Read-Json (Join-Path $Out "ui_script_selphys.json")
 $selphysOk = ($usc372.ok -eq $true) -and ($usc372.steps_done -eq $usc372.steps_total)
 $sheetsOk = $sheetsOk -and $selphysOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $selphysOk'
 Write-Host "Q-372 selphys $selphysOk $($usc372.steps_done) / $($usc372.steps_total)"
+# QUEUE Q-373, Q-385: boardselect - Edit > Select and Edit > Deselect on Demo.PcbDoc, the script waits for the number
+# of selected objects after every command
+$ubs373 = Read-Json (Join-Path $Out "ui_script_boardselect.json")
+$boardselectOk = ($ubs373.ok -eq $true) -and ($ubs373.steps_done -eq $ubs373.steps_total)
+$sheetsOk = $sheetsOk -and $boardselectOk; Note-Sheets 'install_test.ps1 Q-373 boardselectOk'
+Write-Host "Q-373 boardselect $boardselectOk $($ubs373.steps_done) / $($ubs373.steps_total)"
 # QUEUE Q-397: picklist - a click on two board objects on top of each other opens the pick list; Esc, a chosen row, one
 # object without a list, the preference off (every check is a step of the script)
 $upl397 = Read-Json (Join-Path $Out "ui_script_picklist.json")

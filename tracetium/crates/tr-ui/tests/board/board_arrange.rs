@@ -9,7 +9,7 @@ use tr_ui::TracetiumApp;
 
 const DOC: &str = "Demo.PcbDoc";
 
-fn harness(tag: &str) -> (Harness<'static, TracetiumApp>, std::path::PathBuf) {
+pub(super) fn harness(tag: &str) -> (Harness<'static, TracetiumApp>, std::path::PathBuf) {
     let dir = std::env::temp_dir().join(format!(
         "tr-ui-arrange-{tag}-{}-{:?}",
         std::process::id(),
@@ -27,20 +27,22 @@ fn harness(tag: &str) -> (Harness<'static, TracetiumApp>, std::path::PathBuf) {
     (h, dir)
 }
 
-fn lb<'a>(h: &'a mut Harness<'static, TracetiumApp>) -> &'a mut tr_ui::project::LoadedBoard {
+pub(super) fn lb<'a>(
+    h: &'a mut Harness<'static, TracetiumApp>,
+) -> &'a mut tr_ui::project::LoadedBoard {
     match h.state_mut().project.as_mut().unwrap().boards.get_mut(DOC) {
         Some(Ok(lb)) => lb,
         _ => panic!("board"),
     }
 }
 
-fn select(h: &mut Harness<'static, TracetiumApp>, ids: &[ObjectId]) {
+pub(super) fn select(h: &mut Harness<'static, TracetiumApp>, ids: &[ObjectId]) {
     let p = h.state_mut().project.as_mut().unwrap();
     p.board_selection.insert(DOC.into(), ids.to_vec());
     h.run();
 }
 
-fn click(h: &mut Harness<'static, TracetiumApp>, q: Point) {
+pub(super) fn click(h: &mut Harness<'static, TracetiumApp>, q: Point) {
     let view = *h.state().project.as_ref().unwrap().views.get(DOC).unwrap();
     let pos = view.to_screen(q);
     h.hover_at(pos);
@@ -131,7 +133,7 @@ fn assert_inside(outer: &Rect, r: &[Rect]) {
     }
 }
 
-fn pt(x: f64, y: f64) -> Point {
+pub(super) fn pt(x: f64, y: f64) -> Point {
     Point::new(mil(x), mil(y))
 }
 
