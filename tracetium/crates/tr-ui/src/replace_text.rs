@@ -675,6 +675,14 @@ impl crate::TracetiumApp {
         }
     }
 
+    /// Find Text takes over: the window closes and a waiting run ends as with Cancel.
+    pub(crate) fn replace_text_close(&mut self) {
+        if let Some(mut run) = self.replace_text.run.take() {
+            self.replace_text_reselect(&mut run);
+        }
+        self.replace_text.close();
+    }
+
     fn replace_text_answer(&mut self, a: Answer) {
         let Some(mut run) = self.replace_text.run.take() else {
             return;
