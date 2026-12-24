@@ -17,19 +17,20 @@ fn c(x: f32, y: f32, r: f32) -> String {
     )
 }
 
-/// Every glyph name of the design page.
+/// Every glyph name of the design page, and "bulb" (the quick guides), which the page does not have.
 pub const NAMES: &[&str] = &[
     "move", "select", "wire", "bus", "netlabel", "port", "power", "gnd", "part", "junction",
     "noerc", "text", "route", "via", "polygon", "measure", "undo", "redo", "search", "zoomfit",
     "grid", "check", "layers", "cube", "folder", "proj", "filesch", "filepcb", "filelib", "out",
     "chevr", "chevd", "close", "min", "max", "plus", "filter", "more", "err", "wrn", "inf", "sun",
-    "moon", "tune", "eye", "lock", "play", "pin",
+    "moon", "tune", "eye", "lock", "play", "pin", "bulb",
 ];
 
 /// (stroke path, fill path) of a glyph.
 pub fn glyph(name: &str) -> Option<(String, String)> {
     let s = |p: &str| Some((p.to_string(), String::new()));
     match name {
+        "bulb" => s("M6 11.5v-1.2a4.3 4.3 0 1 1 4 0v1.2zM6.2 13h3.6M7 14.5h2"),
         "move" => s("M8 1.5v13M1.5 8h13M8 1.5l-2 2M8 1.5l2 2M8 14.5l-2-2M8 14.5l2-2M1.5 8l2-2M1.5 8l2 2M14.5 8l-2-2M14.5 8l-2 2"),
         "select" => s("M4 2.5v10.5l2.8-2.7 1.9 4.2 1.9-.9-1.9-4.1H12.5z"),
         "wire" => Some(("M2.5 12.5H7V4h6.5".into(), c(2.5, 12.5, 1.3) + &c(13.5, 4.0, 1.3))),
