@@ -5,6 +5,8 @@ use egui::{epaint::TextShape, Align2, Color32, FontId, Painter, Pos2, Shape, Str
 use tr_model::sch::{SchId, SchKind, SchObject, Sheet};
 use tr_model::units::{mil, Coord, Point, Rect as WRect};
 
+mod system_texts;
+pub use system_texts::{with_system_texts, SystemText, SystemValues};
 mod title_block;
 pub use title_block::{
     set_document_paths, set_title_block_date, standard_block_origin, title_block, title_block_file,
@@ -534,6 +536,11 @@ pub fn special_string_source<'a>(
         // project parameter of that name, and is drawn itself when the project has none
         if let Some(v) = doc.as_ref().filter(|v| v.as_str() != DOC_PARAM_UNSET) {
             return Some(v.clone());
+        }
+        // Q-383: a value nobody stores (date, path, …); measured only against the document's `*`, that it also wins
+        // over a project parameter of that name is UNVERIFIED
+        if let Some(v) = system_texts::by_name(n) {
+            return Some(v);
         }
         // owner 2026-11-07 (title block showed =Customer / =Project): project parameters (PrjPcb [ParameterN])
         if let Some((_, v)) = prj.iter().find(|(k, _)| k.eq_ignore_ascii_case(n)) {

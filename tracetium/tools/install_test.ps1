@@ -1313,6 +1313,13 @@ $uft = Read-Json (Join-Path $Out "ui_script_findtext.json")
 $findtextOk = ($uft.ok -eq $true) -and ($uft.steps_done -eq $uft.steps_total)
 $sheetsOk = $sheetsOk -and $findtextOk; Note-Sheets 'install_test.ps1 Q-408 findtextOk'
 Write-Host "Q-408 findtext $($uft.steps_done)/$($uft.steps_total)"
+# QUEUE Q-383: systexts - special strings no file stores: found by their value, saved as typed
+$ust383 = Read-Json (Join-Path $Out "ui_script_systexts.json")
+$st383Sheet = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_systexts") "Top.SchDoc")))
+$st383Saved = $st383Sheet.Contains("|Text==ProjectName+' '+VariantName+' '+CurrentDate|")
+$systextsOk = $st383Saved -and ($ust383.ok -eq $true) -and ($ust383.steps_done -eq $ust383.steps_total)
+$sheetsOk = $sheetsOk -and $systextsOk; Note-Sheets 'install_test.ps1 Q-383 systextsOk'
+Write-Host "Q-383 systexts saved=$st383Saved $($ust383.steps_done)/$($ust383.steps_total)"
 # QUEUE Q-409: replacetext - Edit > Replace Text...: the saved sheets have the port and the net label SYNC (was SIG) and the
 # designator R7 (was R1)
 $urt = Read-Json (Join-Path $Out "ui_script_replacetext.json")

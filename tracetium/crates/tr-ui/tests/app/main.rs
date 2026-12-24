@@ -140,6 +140,7 @@ mod sheet_page;
 mod sheet_snap;
 mod statusbar;
 mod sync_options;
+mod system_texts;
 mod text_bench;
 mod text_frame_edit;
 mod text_frame_props;

@@ -897,6 +897,13 @@ findtext_ok = uft.get("ok") is True and uft.get("steps_done") == uft.get("steps_
 sheets_ok = sheets_ok and findtext_ok
 note_sheets("install_test.sh Q-408 findtext_ok")
 print("Q-408 findtext", f'{uft.get("steps_done")}/{uft.get("steps_total")}', file=sys.stderr)
+# QUEUE Q-383: systexts – special strings no file stores: found by their value, saved as typed
+ust383 = json.load(open(os.path.join(sys.argv[6], "ui_script_systexts.json")))
+systexts_saved = b"|Text==ProjectName+' '+VariantName+' '+CurrentDate|" in open(os.path.join(sys.argv[6], "sample_systexts", "Top.SchDoc"), "rb").read()
+systexts_ok = systexts_saved and ust383.get("ok") is True and ust383.get("steps_done") == ust383.get("steps_total")
+sheets_ok = sheets_ok and systexts_ok
+note_sheets("install_test.sh Q-383 systexts_ok")
+print("Q-383 systexts", systexts_saved, f'{ust383.get("steps_done")}/{ust383.get("steps_total")}', file=sys.stderr)
 # QUEUE Q-409: replacetext – Edit › Replace Text…: the saved sheets have the port and the net label SYNC (was SIG) and the
 # designator R7 (was R1)
 urt = json.load(open(os.path.join(sys.argv[6], "ui_script_replacetext.json")))
