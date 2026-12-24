@@ -37,20 +37,21 @@ fn record(keys: &str, arcs: bool, n: u32, vertices: &[u8]) -> Vec<u8> {
 fn square(keys: &str, x: i32, round: bool) -> [Vec<u8>; 2] {
     let (l, r, d, u) = (x, x + 400, 1300, 1700);
     let (cx, cy) = (r - 100, u - 100);
-    let mut plain = vec![(l, d), (l, u)];
-    let mut exact: Vec<(i32, i32, bool)> = vec![(l, d, false), (l, u, false)];
+    // counter-clockwise, as RefEDA stores them (measured)
+    let mut plain = vec![(l, d), (r, d)];
+    let mut exact: Vec<(i32, i32, bool)> = vec![(l, d, false), (r, d, false)];
     if round {
-        plain.push((cx, u));
-        plain.push((cx + 71, cy + 71));
         plain.push((r, cy));
-        exact.push((cx, u, true));
-        exact.push((r, cy, false));
+        plain.push((cx + 71, cy + 71));
+        plain.push((cx, u));
+        exact.push((r, cy, true));
+        exact.push((cx, u, false));
     } else {
         plain.push((r, u));
         exact.push((r, u, false));
     }
-    plain.push((r, d));
-    exact.push((r, d, false));
+    plain.push((l, u));
+    exact.push((l, u, false));
     let n = exact.len() as u32;
     exact.push(exact[0]);
     let unit = |v: i32| v * 10_000;
@@ -148,9 +149,9 @@ fn pt(x: f64, y: f64) -> Point {
 fn straight(x: f64) -> Contour {
     Contour::from_points([
         pt(x, 1300.0),
-        pt(x, 1700.0),
-        pt(x + 400.0, 1700.0),
         pt(x + 400.0, 1300.0),
+        pt(x + 400.0, 1700.0),
+        pt(x, 1700.0),
     ])
 }
 
@@ -182,13 +183,13 @@ fn every_measured_form_of_a_board_cutout_is_read() {
         // the corner is the true arc of the shape-based copy
         let mut round = straight(2100.0);
         round.vertices[2] = Vertex {
-            p: pt(2400.0, 1700.0),
+            p: pt(2500.0, 1600.0),
             arc: Some(ArcEdge {
                 center: pt(2400.0, 1600.0),
-                ccw: false,
+                ccw: true,
             }),
         };
-        round.vertices.insert(3, Vertex::line(pt(2500.0, 1600.0)));
+        round.vertices.insert(3, Vertex::line(pt(2400.0, 1700.0)));
         assert_eq!(r[0].shape.outer, round, "{keys}");
     }
 }
@@ -214,7 +215,8 @@ fn a_refeda_cutout_survives_editing_and_saving() {
     let edited = e.build();
     let saved = save(&edited, &bytes);
     let back = read(&saved);
-    let shapes = |b: &Board| -> Vec<Contour> { b.board_cutouts().map(|c| c.1.clone()).collect() };
+    // a record written anew runs clockwise
+    let shapes = |b: &Board| -> Vec<Contour> { b.board_cutouts().map(|c| c.1.cw()).collect() };
     assert_eq!(shapes(&back), shapes(&edited));
     for s in STREAMS {
         let recs = records(&stream(&saved, s));
@@ -228,6 +230,31 @@ fn a_refeda_cutout_survives_editing_and_saving() {
     let mut e = BoardBuilder::from_board(b);
     e.remove(ids[0]);
     assert_eq!(read(&save(&e.build(), &bytes)).board_cutouts().count(), 1);
+}
+
+/// Properties changes the lock and the kind without touching the outline, which stays counter-clockwise.
+#[test]
+fn the_lock_and_the_kind_of_a_refeda_cutout_are_saved() {
+    let bytes = file(&[square(REFEDA, 2100, true), square(REFEDA, 1300, false)]);
+    let b = read(&bytes);
+    for k in 0..2 {
+        let id = b.regions().iter().nth(k).unwrap().id;
+        let shape = b.region(id).unwrap().shape.outer.cw();
+        for (kind, layer, locked) in [
+            (RegionKind::BoardCutout, Layer::MultiLayer, true),
+            (RegionKind::Copper, Layer::Copper(0), false),
+            (RegionKind::PolygonCutout, Layer::Copper(1), false),
+        ] {
+            let mut e = BoardBuilder::from_board(b.clone());
+            let r = e.region_mut(id).unwrap();
+            (r.kind, r.layer, r.flags.locked) = (kind, layer, locked);
+            let back = read(&save(&e.build(), &bytes));
+            assert_eq!(back.regions().len(), 2);
+            let r = back.regions().iter().last().unwrap();
+            assert_eq!((r.kind, r.layer, r.flags.locked), (kind, layer, locked));
+            assert_eq!(r.shape.outer, shape);
+        }
+    }
 }
 
 /// A new copper region takes a free copper record of the file as its pattern; a cut-out with `KIND=0` is not one.

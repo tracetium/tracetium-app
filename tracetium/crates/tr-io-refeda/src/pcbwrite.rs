@@ -6729,18 +6729,17 @@ fn write_pcbdoc_on(
     // object id order like every appended record – read back after every region kept in place; a replaced region
     // that was not the last one moves there in the expected board too
     let reordered;
-    let expect: &Board = if structure
-        .add_free_regions
-        .iter()
-        .any(|id| orig.regions().get(*id).is_some())
-    {
+    let expect: &Board = if !structure.add_free_regions.is_empty() {
         let mut b = BoardBuilder::from_board(edited.clone());
         let mut appended = structure.add_free_regions.clone();
         appended.sort_unstable_by_key(|id| id.0);
         for id in &appended {
-            let Some(r) = edited.region(*id).cloned() else {
+            let Some(mut r) = edited.region(*id).cloned() else {
                 continue;
             };
+            // `region_rings` turns every ring; RefEDA's own cut-out records run counter-clockwise (Q-224)
+            r.shape.outer = r.shape.outer.cw();
+            (r.shape.holes.iter_mut()).for_each(|h| *h = h.ccw());
             b.remove(*id);
             let n = b.add_region(r.layer, r.shape.clone(), r.kind, r.net);
             if let Some(x) = b.region_mut(n) {
