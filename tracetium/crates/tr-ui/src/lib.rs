@@ -6578,7 +6578,8 @@ impl TracetiumApp {
             kind,
             OutputKind::Gerber | OutputKind::Odb | OutputKind::Ipc2581
         ) {
-            extra_msgs.extend(order::paste_note(board, &variant));
+            let name = cur_variant.as_ref().map_or("", |v| v.name.as_str());
+            extra_msgs.extend(order::paste_note(board, &variant, name));
         }
         let files: Vec<tr_out::OutFile> = match kind {
             OutputKind::Gerber => {
