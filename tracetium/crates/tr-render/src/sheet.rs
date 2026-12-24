@@ -1192,10 +1192,9 @@ impl Ctx<'_> {
         }
         let s = s.replace("~1", "\n");
         let doc_family = self.doc_family(font);
-        let fmt = text_format(font, px, col, self.bold_family, doc_family);
-        let galley = self
-            .p
-            .layout_job(egui::text::LayoutJob::simple_format(s, fmt));
+        let galley = crate::big_text::layout(self.p, s, px, |px| {
+            text_format(font, px, col, self.bold_family, doc_family.clone())
+        });
         let pos = self.v.to_screen(at);
         let just = match how {
             TextAnchor::Just(j) => j,
@@ -1318,9 +1317,9 @@ impl Ctx<'_> {
                 continue;
             }
             let lay_line = |px: f32| {
-                let fmt = text_format(font, px, col, self.bold_family, doc_family.clone());
-                self.p
-                    .layout_job(egui::text::LayoutJob::simple_format(text.to_string(), fmt))
+                crate::big_text::layout(self.p, text.to_string(), px, |px| {
+                    text_format(font, px, col, self.bold_family, doc_family.clone())
+                })
             };
             let mut galley = lay_line(em_px);
             let want = self.v.len(mil(line.width));

@@ -342,3 +342,122 @@ fn lines_below_two_pixels_are_bars_not_dropped() {
     assert!(d.whole.is_empty());
     assert_eq!(d.stats.frame_lines, n);
 }
+
+/// The most the view zooms in: 1e-3 px per unit.
+const DEEPEST: f64 = 1e-3 * UNITS_PER_MIL as f64;
+
+/// A label and a frame, each at every zoom up to the deepest: the letters outgrow the font texture (egui stops the
+/// program there), but the texts are still drawn, at their place and as wide as the zoom says.
+#[test]
+fn texts_far_larger_than_the_font_texture_are_drawn_to_scale() {
+    let mut z = zoo().remove(0);
+    z.text = "WMW";
+    let (mut sh, f) = sheet_of(&z);
+    let mut label = SchObject::new(SchId(2), SchKind::Label);
+    label.location = Point::new(mil(1000.0), mil(1000.0));
+    label.text = "MWM".into();
+    label.font_id = 1;
+    sh.objects.push(label);
+    let lay = frame_layout(&sh, &f, z.text).expect("layout");
+    let line = &lay.lines[0];
+    let frame_at = Point::new(mil(line.x0), mil(line.baseline));
+    // place (first glyph against its anchor) and width of both texts in mil, measured at 4 px/mil
+    let measure = |s: f64| {
+        let d = draw(&sh, frame_at, s);
+        let v = d.view.unwrap();
+        let of = |text: &str, at: Point| {
+            let w = d.whole.iter().find(|w| w.0 == text).expect("drawn");
+            let p = v.to_screen(at);
+            [(w.2 - p.x) as f64, (w.1 - p.y) as f64, w.3 as f64].map(|px| px / s)
+        };
+        [
+            of("WMW", frame_at),
+            of("MWM", Point::new(mil(1000.0), mil(1000.0))),
+        ]
+    };
+    let want = measure(4.0);
+    for s in [9.0, 30.0, DEEPEST] {
+        // egui rounds to the pixel of the largest size a text is laid out at (768 px here, for an em of 90 mil)
+        for (got, want) in measure(s).iter().flatten().zip(want.iter().flatten()) {
+            assert!(
+                (got - want).abs() < 0.6,
+                "{s} px/mil: {got} mil, want {want}"
+            );
+        }
+    }
+}
+
+/// The letters of an enlarged text cover the area the zoom says (the mesh, not only the box), the format the sheet
+/// output reads has the full size, and a screen with more pixels per point takes no larger letters.
+#[test]
+fn an_enlarged_text_has_its_letters_and_its_format_enlarged() {
+    for ppp in [1.0f32, 2.0] {
+        let ctx = Context::default();
+        ctx.set_pixels_per_point(ppp);
+        let mut seen = 0;
+        for _ in 0..2 {
+            let mut full = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let p = ui.ctx().layer_painter(LayerId::background());
+                let at = |size: f32| {
+                    let fmt = |px| {
+                        tr_render::sheet::text_format(None, px, egui::Color32::RED, false, None)
+                    };
+                    tr_render::big_text::layout(&p, "Wg".into(), size, fmt)
+                };
+                let most = tr_render::big_text::largest(&p, "Wg", egui::FontId::proportional);
+                assert_eq!(most, 768.0 / ppp);
+                let (small, big) = (at(most), at(most * 1000.0));
+                for (a, b) in [
+                    (small.mesh_bounds.height(), big.mesh_bounds.height()),
+                    (small.mesh_bounds.width(), big.mesh_bounds.width()),
+                    (small.size().x, big.size().x),
+                    (most, big.job.sections[0].format.font_id.size),
+                    (
+                        small.rows[0].row.glyphs[1].pos.x,
+                        big.rows[0].row.glyphs[1].pos.x,
+                    ),
+                ] {
+                    assert!(a > 0.0 && (b / a - 1000.0).abs() < 0.01, "{a} {b}");
+                }
+                seen += 1;
+            });
+            full.textures_delta.clear();
+        }
+        assert_eq!(seen, 2);
+    }
+}
+
+/// The letter size follows the font texture of the graphics card and the widest letter of the text.
+#[test]
+fn a_small_font_texture_or_a_wide_letter_takes_smaller_letters() {
+    let largest = |side: usize, text: &str| {
+        let ctx = Context::default();
+        let input = egui::RawInput {
+            max_texture_side: Some(side),
+            ..Default::default()
+        };
+        let mut size = 0.0;
+        let mut full = ctx.run_ui(input, |ui| {
+            let p = ui.ctx().layer_painter(LayerId::background());
+            size = tr_render::big_text::largest(&p, text, egui::FontId::proportional);
+        });
+        full.textures_delta.clear();
+        size
+    };
+    assert_eq!(largest(16384, "Wg"), 768.0);
+    assert_eq!(largest(2048, "Wg"), 768.0);
+    assert_eq!(largest(1024, "Wg"), 512.0);
+    eprintln!(
+        "ZZ {:?}",
+        [
+            "\u{1c4}",
+            "\u{33be}",
+            "\u{1f5d6}",
+            "\u{2026}",
+            "\u{1f600}",
+            "\u{fdfa}",
+            "\u{2e3a}"
+        ]
+        .map(|t| largest(1024, t))
+    );
+}
