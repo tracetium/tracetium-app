@@ -52,6 +52,15 @@ pub enum PdnError {
         /// The device.
         device: DeviceId,
     },
+    /// Paths of series parts with different `v_drop`s give a net more distinct reference voltages than the role
+    /// search keeps (each can decide a verdict, so none is dropped): the circuit is too complex to judge against the
+    /// given drop limit (without a limit the net is left unjudged and named instead).
+    TooManyReferences {
+        /// The net.
+        net: NetKey,
+        /// Distinct references when the search stopped.
+        count: usize,
+    },
     /// The iterative solver did not reach its tolerance.
     NotConverged {
         /// Iterations done.
@@ -98,6 +107,13 @@ impl fmt::Display for PdnError {
             Self::NoReturnPath { device } => {
                 write!(f, "device {} has no return path to a source", device.0)
             }
+            Self::TooManyReferences { net, count } => write!(
+                f,
+                "net {} is reached by paths of series parts with more than {} different voltage drops; the circuit is \
+                 too complex to judge its rails",
+                net.0,
+                count - 1
+            ),
             Self::NotConverged {
                 iterations,
                 residual,

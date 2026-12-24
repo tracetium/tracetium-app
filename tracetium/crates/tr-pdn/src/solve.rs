@@ -30,6 +30,15 @@ const BALANCE_TOL: f64 = 1e-6;
 /// Sources and regulator outputs below this |voltage| (net ties, current probes) fix a potential but feed no rail:
 /// they are treated like series parts, never as the voltage a drop is judged against.
 const NET_TIE_V: f64 = 1e-3;
+/// Ideal voltage below which a nominal reached through parts is taken as exactly 0 V (12 V less 12 V of drops).
+const ZERO_V: f64 = 1e-9;
+/// Judgements per net (output, return), and the nets left unjudged for too many references.
+type Judged = (Vec<[Option<Nominal>; 2]>, Vec<bool>);
+/// Most distinct references (equal paths of parts with different `v_drop`s) one net may take from the role search
+/// before the circuit is rejected with [`PdnError::TooManyReferences`] (with a drop limit; without one that net and
+/// those reached from it are left unjudged and named): every one can decide a verdict once later parts shift them,
+/// so none is dropped.
+const MAX_REFS: usize = 4096;
 /// Resistance taken for an ideal series part when the share of a supply's current along its paths is estimated.
 const IDEAL_PART_R: f64 = 1e-9;
 /// Share of a supply's current a net must carry to take its role across series parts (see `Model::judgements`).
@@ -65,6 +74,31 @@ pub(crate) fn solve_with(
     problem.validate()?;
     let model = Model::build(problem, stop)?;
     model.solve(problem, stop)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Whether this thread is judging roles (`Model::judgements`), for the cancel tests.
+    pub(crate) static JUDGING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Marks the role judgement on this thread while it lives.
+#[cfg(test)]
+struct Judging;
+
+#[cfg(test)]
+impl Judging {
+    fn start() -> Self {
+        JUDGING.with(|j| j.set(true));
+        Judging
+    }
+}
+
+#[cfg(test)]
+impl Drop for Judging {
+    fn drop(&mut self) {
+        JUDGING.with(|j| j.set(false));
+    }
 }
 
 /// [`PdnError::Cancelled`] when `stop` asks for it.
@@ -1083,7 +1117,14 @@ impl Model {
     /// them are kept as references, each with its own polarity, and the drop is the worst over them. Each reference
     /// carries the voltage its device actually delivers at its own pins, so a drop is the copper's and the series
     /// parts', not the sources' `r_out`.
-    fn judgements(&self, problem: &DcProblem, sol: &Solution) -> Vec<[Option<Nominal>; 2]> {
+    fn judgements(
+        &self,
+        problem: &DcProblem,
+        sol: &Solution,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<Judged, PdnError> {
+        #[cfg(test)]
+        let _judging = Judging::start();
         let mut nom: Vec<[Option<Nominal>; 2]> = vec![[None, None]; problem.nets.len()];
         let net = |t: &DeviceTerminal| net_index(problem, &t.net);
         // (a net, b net, v_drop) with b = a − v_drop: series parts and sources or regulator outputs below NET_TIE_V
@@ -1171,11 +1212,16 @@ impl Model {
         let search = |start: usize, seed: &Nominal, role: usize, enter: &dyn Fn(usize) -> bool| {
             let mut found: Vec<Vec<Ref>> = vec![Vec::new(); n_nets];
             let mut seen = vec![false; n_nets];
+            // nets with more different references than MAX_REFS, or reached from one: not judged (only without a
+            // drop limit; with one the solve is rejected)
+            let mut tainted = vec![false; n_nets];
             seen[start] = true;
             found[start] = seed.refs.clone();
             let mut front = vec![start];
             while !front.is_empty() {
+                check(stop)?;
                 let mut next: BTreeMap<usize, Vec<Ref>> = BTreeMap::new();
+                let mut taint_next: Vec<usize> = Vec::new();
                 for &at in &front {
                     for &(a, b, v) in &ties {
                         // b = a − v_drop
@@ -1184,8 +1230,13 @@ impl Model {
                                 continue;
                             }
                             let slot = next.entry(to).or_default();
+                            if tainted[at] {
+                                taint_next.push(to);
+                            }
                             for r in &found[at] {
+                                // a sum of drops that cancels the supply's voltage is 0, whatever the rounding
                                 let ideal = r.ideal + sign * v;
+                                let ideal = if ideal.abs() < ZERO_V { 0.0 } else { ideal };
                                 let moved = Ref {
                                     ideal,
                                     at: r.at + sign * v,
@@ -1195,6 +1246,16 @@ impl Model {
                                     ..*r
                                 };
                                 if !slot.iter().any(|x| x.same(&moved)) {
+                                    if slot.len() == MAX_REFS {
+                                        if problem.limits.max_drop_fraction.is_some() {
+                                            return Err(PdnError::TooManyReferences {
+                                                net: problem.nets[to].net.clone(),
+                                                count: MAX_REFS + 1,
+                                            });
+                                        }
+                                        taint_next.push(to);
+                                        continue;
+                                    }
                                     slot.push(moved);
                                 }
                             }
@@ -1204,10 +1265,13 @@ impl Model {
                 front = next.keys().copied().collect();
                 for (to, refs) in next {
                     seen[to] = true;
-                    found[to] = fewest_refs(refs);
+                    found[to] = refs;
+                }
+                for to in taint_next {
+                    tainted[to] = true;
                 }
             }
-            (found, seen)
+            Ok((found, tainted))
         };
         // nets joined by series parts and ties, and the fewest parts from `start` to each, not entering `blocked`
         let mut adjacent: Vec<Vec<usize>> = vec![Vec::new(); n_nets];
@@ -1243,6 +1307,7 @@ impl Model {
             }
             let mut on = vec![false; n_nets];
             for t in (0..n_nets).filter(|&t| targets[t] && parent[t] != usize::MAX) {
+                check(stop)?;
                 let mut way = vec![t];
                 let mut at = t;
                 while at != start {
@@ -1304,7 +1369,7 @@ impl Model {
                     }
                 }
             }
-            on
+            Ok(on)
         };
         // fewest parts from `start` to every net, not entering `blocked` (usize::MAX where none)
         let hops = |start: usize, blocked: &dyn Fn(usize) -> bool| {
@@ -1330,7 +1395,9 @@ impl Model {
         // or regulator input with one end reached from the supply's output and the other from its return through
         // parts, whatever roles the nets on the way have, turned so that it runs from the output side to the return
         // side: the end nearer the output in parts is its start.
+        let mut unjudged = vec![false; n_nets];
         for (hi, lo, out, ret) in &feeds {
+            check(stop)?;
             let d_out = hops(*hi, &|k| own_output[k]);
             let d_ret = hops(*lo, &|_| false);
             let far = |d: usize| if d == usize::MAX { usize::MAX / 4 } else { d };
@@ -1345,12 +1412,18 @@ impl Model {
                     ends_ret[y] = true;
                 }
             }
-            let way_out = on_paths(*hi, &ends_out, &|k| own_output[k]);
-            let way_ret = on_paths(*lo, &ends_ret, &|_| false);
-            let (out_reach, _) = search(*hi, out, 0, &|to| {
+            let way_out = on_paths(*hi, &ends_out, &|k| own_output[k])?;
+            let way_ret = on_paths(*lo, &ends_ret, &|_| false)?;
+            let (out_reach, out_tainted) = search(*hi, out, 0, &|to| {
                 !own_output[to] && (!own_role[to] || way_out[to])
-            });
-            let (ret_reach, _) = search(*lo, ret, 1, &|to| !own_role[to] || way_ret[to]);
+            })?;
+            let (ret_reach, ret_tainted) = search(*lo, ret, 1, &|to| !own_role[to] || way_ret[to])?;
+            for (u, (a, b)) in unjudged
+                .iter_mut()
+                .zip(out_tainted.iter().zip(&ret_tainted))
+            {
+                *u |= *a || *b;
+            }
             for (ni, refs) in out_reach.into_iter().enumerate() {
                 if !refs.is_empty() {
                     merge_judgement(
@@ -1376,7 +1449,12 @@ impl Model {
                 }
             }
         }
-        nom
+        for (n, u) in nom.iter_mut().zip(&unjudged) {
+            if *u {
+                *n = [None, None];
+            }
+        }
+        Ok((nom, unjudged))
     }
 
     fn results(
@@ -1652,7 +1730,7 @@ impl Model {
         let mut rails = Vec::new();
         let mut violations = Vec::new();
         check(stop)?;
-        let judged = self.judgements(problem, sol);
+        let (judged, unjudged) = self.judgements(problem, sol, stop)?;
         check(stop)?;
         for (ni, net) in problem.nets.iter().enumerate() {
             check(stop)?;
@@ -1661,7 +1739,16 @@ impl Model {
                     .devices
                     .iter()
                     .any(|d| d.kind.terminals().iter().any(|t| t.net == net.net));
-                if used {
+                if unjudged[ni] {
+                    assumptions.push(Assumption::new(
+                        Assumption::NET_NOT_A_RAIL,
+                        format!(
+                            "net {}: paths of series parts give it more than {MAX_REFS} different voltages to be judged \
+                             against; its drop is not checked",
+                            net.net.0
+                        ),
+                    ));
+                } else if used {
                     assumptions.push(Assumption::new(
                         Assumption::NET_NOT_A_RAIL,
                         format!(
@@ -1907,36 +1994,6 @@ fn dense_solve(mut a: Vec<Vec<f64>>, mut b: Vec<f64>) -> Vec<f64> {
         };
     }
     x
-}
-
-/// The references that can decide a verdict, of the many that equal paths of parts with different `v_drop`s carry
-/// (their number can grow with the number of paths): per device terminal the lowest and highest nominal and the one
-/// nearest 0. A return's worst deviation and an output's worst shortfall lie at the extremes, and the lowest
-/// |nominal| decides an output's basis, so the verdict is the same as with all of them.
-fn fewest_refs(mut refs: Vec<Ref>) -> Vec<Ref> {
-    if refs.len() <= 3 {
-        return refs;
-    }
-    refs.sort_by(|x, y| {
-        (x.dev, x.k)
-            .cmp(&(y.dev, y.k))
-            .then(x.ideal.total_cmp(&y.ideal))
-    });
-    let mut keep: Vec<Ref> = Vec::new();
-    for group in refs.chunk_by(|x, y| (x.dev, x.k) == (y.dev, y.k)) {
-        let low = group[0];
-        let high = group[group.len() - 1];
-        let near = *group
-            .iter()
-            .min_by(|x, y| x.ideal.abs().total_cmp(&y.ideal.abs()))
-            .expect("not empty");
-        for r in [low, near, high] {
-            if !keep.iter().any(|x| x.same(&r)) {
-                keep.push(r);
-            }
-        }
-    }
-    keep
 }
 
 /// Nets of each block (biconnected piece, a single part counted as one) of the graph `adjacent` reachable from
