@@ -218,6 +218,61 @@ fn lock_is_saved_and_a_locked_row_can_be_removed() {
     }
 }
 
+/// Measured: `ReadOnlyState=1` makes the name alone read-only and 2 the value alone, both with the lock box open;
+/// locking and unlocking frees both and removes the key.
+#[test]
+fn a_file_can_lock_the_name_or_the_value_alone() {
+    let (mut h, dir) = harness_with(Some(&[
+        "|RECORD=1|Location.X=300|Location.Y=300|CurrentPartId=1|PartCount=1|LibReference=RES|UniqueID=HALFRES1",
+        "|RECORD=34|OwnerIndex=1|Location.X=320|Location.Y=305|Text=R1|Name=Designator|Color=8388608",
+        "|RECORD=41|OwnerIndex=1|Location.X=320|Location.Y=290|Text=10k|Name=Power|Color=8388608|ReadOnlyState=1",
+        "|RECORD=41|OwnerIndex=1|Location.X=320|Location.Y=280|Text=50V|Name=Voltage|Color=8388608|ReadOnlyState=2",
+    ]));
+    let sheet = |h: &Harness<'static, TracetiumApp>| {
+        let p = h.state().project.as_ref().unwrap();
+        p.sheets[DOC].as_ref().unwrap().sheet.clone()
+    };
+    let fields = |h: &Harness<'static, TracetiumApp>| {
+        ["Power", "10k", "Voltage", "50V"].map(|v| {
+            h.query_all(by().role(Role::TextInput))
+                .any(|n| n.value().as_deref() == Some(v))
+        })
+    };
+    let offered = |h: &Harness<'static, TracetiumApp>| {
+        ["Values Power", "Values Voltage"].map(|l| h.query_by_label(l).is_some())
+    };
+    assert!(sheet(&h).of_kind(SchKind::Parameter).all(|o| !o.locked));
+    assert_eq!(fields(&h), [false, true, true, false]);
+    assert_eq!(offered(&h), [true, false]);
+    {
+        let p = h.state_mut().project.as_mut().unwrap();
+        let ed = p.sheets.get_mut(DOC).unwrap().as_mut().unwrap();
+        let id = |n: &str| {
+            let mut all = ed.sheet.of_kind(SchKind::Parameter);
+            all.find(|o| o.name == n).unwrap().id
+        };
+        let (power, voltage) = (id("Power"), id("Voltage"));
+        assert_eq!(tr_ui::place::rename_parameter(ed, power, "P"), None);
+        assert_eq!(tr_ui::place::edit_text(ed, voltage, "16V"), None);
+        let set = tr_ui::place::change_parameter(ed, voltage, Some("16V"), None);
+        assert_eq!(set, None);
+        assert!(tr_ui::place::change_parameter(ed, power, Some("1k"), None).is_some());
+        ed.undo();
+    }
+    for name in ["Power", "Voltage"] {
+        button(&mut h, &format!("Row menu {name}"));
+        button(&mut h, "Lock");
+        button(&mut h, &format!("Row menu {name}"));
+        button(&mut h, "Unlock");
+    }
+    assert_eq!(fields(&h), [true; 4]);
+    h.state_mut().project.as_mut().unwrap().save(DOC).unwrap();
+    let back = tr_io_refeda::schdoc::read_schdoc(&dir.join(DOC)).unwrap();
+    assert!(back
+        .of_kind(SchKind::Parameter)
+        .all(|o| o.props.get("ReadOnlyState").is_none()));
+}
+
 /// Q-355: a lock that comes from the file on a parameter without a grid row – the Comment of a part, a parameter of
 /// the sheet itself – is kept by Properties and can be unlocked there, one undo step; then the value is editable.
 #[test]
