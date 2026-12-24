@@ -6,6 +6,7 @@
 
 mod assembly;
 mod auto_junctions;
+mod auto_texts;
 mod board_clip;
 mod dimension_follow;
 mod drag_hotspot_snap;

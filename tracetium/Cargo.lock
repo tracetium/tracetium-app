@@ -3772,6 +3772,7 @@ dependencies = [
  "tr-io-gerber",
  "tr-io-refeda",
  "tr-model",
+ "tr-pdn-tree",
  "tr-render",
  "tr-ui",
 ]
@@ -3805,6 +3806,7 @@ version = "0.8.0"
 dependencies = [
  "serde",
  "serde_json",
+ "spade",
 ]
 
 [[package]]
@@ -3934,7 +3936,10 @@ dependencies = [
  "tr-libgen",
  "tr-model",
  "tr-out",
+ "tr-pdn",
+ "tr-pdn-cases",
  "tr-pdn-extract",
+ "tr-pdn-report",
  "tr-pdn-tree",
  "tr-render",
  "tr-route",

@@ -11,6 +11,7 @@ use tr_pdn_tree::settings_file::EXTENSION;
 
 use super::change::Change;
 use super::panel::{self, Cmd};
+use super::results::RunView;
 use super::setup::{self, Basis};
 use super::view::View;
 use crate::closecmd::CloseThen;
@@ -200,9 +201,13 @@ impl TracetiumApp {
             (Cmd::Select(component, pins), Some(b)) => self.select_pins(&b, component, &pins),
             (Cmd::LayerStack, Some(b)) => self.layer_stack = Some(b),
             (Cmd::AnalyseNet(net), Some(b)) => self.analyse_net(&b, net),
-            (Cmd::Run, _) => self
-                .messages
-                .push(format!("Power Analysis: {}", panel::NOT_YET)),
+            (Cmd::Run, Some(b)) => self.start_power_run(&b),
+            (Cmd::Cancel, _) => {
+                self.cancel_power_analysis();
+            }
+            (Cmd::WayOut(way), Some(b)) => self.power_way_out(&b, way),
+            (Cmd::Jump(place), Some(b)) => self.show_power_place(&b, place),
+            (Cmd::Report, Some(b)) => self.power_report_command(&b),
             (Cmd::Open(path), _) => {
                 if let Err(e) = self.open_input(&path.to_string_lossy()) {
                     self.messages.push(e);
@@ -234,7 +239,7 @@ impl TracetiumApp {
         self.activate_tab(&Tab::PowerAnalysis);
     }
 
-    fn change_power_setup(&mut self, board: &str, c: Change) -> bool {
+    pub(super) fn change_power_setup(&mut self, board: &str, c: Change) -> bool {
         let what = c.what();
         let done = self.edit_power_setup(board, what, |doc, basis, ids| c.apply(doc, basis, ids));
         match done {
@@ -592,9 +597,19 @@ impl TracetiumApp {
             self.show_power_analysis();
             ui.close();
         }
-        // a result comes with the calculation; until then there is never one to clear
-        ui.add_enabled(false, egui::Button::new("Clear Power Map"))
-            .on_disabled_hover_text("The board has no power analysis result");
+        let board = self.power_board();
+        let done = board.filter(|b| self.pdn.runs.done(b).is_some());
+        if ui
+            .add_enabled(done.is_some(), egui::Button::new("Clear Power Map"))
+            .on_hover_text("Forget the result of the power analysis; its setup stays")
+            .on_disabled_hover_text("The board has no power analysis result")
+            .clicked()
+        {
+            if let Some(b) = done {
+                self.clear_power_result(&b);
+            }
+            ui.close();
+        }
     }
 
     /// File › New.
@@ -778,7 +793,8 @@ pub(crate) fn tab(
     for e in &v.basis.errors {
         ui.colored_label(crate::theme::palette(ui.ctx()).err, e);
     }
-    let cmds = panel::show(ui, &mut pdn.panel, &v, selected);
+    let run = RunView::of(&pdn.runs, &v.board);
+    let cmds = panel::show(ui, &mut pdn.panel, &v, selected, run);
     (Some(v.board.clone()), cmds)
 }
 
