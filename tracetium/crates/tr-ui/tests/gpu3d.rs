@@ -14,7 +14,9 @@ mod board2d;
 use tr_model::{Contour, Layer, Side};
 use tr_ui::golden3d;
 use tr_ui::gpu3d::{read_rgba, Core};
-use tr_ui::view3d::{build_scene, Camera, Scene3d, Tri, BOARD, FLAT, TOP_ART, TOP_BODY};
+use tr_ui::view3d::{
+    build_scene, Camera, Scene3d, Tri, BOARD, BOTTOM_BODY, FLAT, TOP_ART, TOP_BODY,
+};
 
 /// One GPU test at a time, device release included (see the file comment). A test that panicked does not block the rest.
 fn serial() -> std::sync::MutexGuard<'static, ()> {
@@ -464,7 +466,7 @@ fn sample_board_with_bodies() -> Scene3d {
 /// per draw group. On a difference the pictures + the actual golden text are written to a temp folder (path in the
 /// message). A deliberate change of the 3D look: `TR_UPDATE_GOLDEN3D=1 cargo test -p tr-ui --test gpu3d sample_board`
 /// rewrites the golden (pictures go to `target/golden3d/` for a look) and the commit says why.
-/// The gate must not be blind: the same scene without its top component bodies fails it.
+/// The gate must not be blind: the same scene without the component bodies of one side fails it.
 #[test]
 fn sample_board_matches_its_golden_3d_views() {
     let _serial = serial();
@@ -494,12 +496,13 @@ fn sample_board_matches_its_golden_3d_views() {
         return;
     }
     let golden = golden3d::Golden::parse(&std::fs::read_to_string(&file).unwrap()).unwrap();
-    // every body is in the top-body group today, bottom ones too (tr-3d body placements carry side Top) – the
-    // golden pins that as it is
-    assert!(
-        golden.groups.iter().any(|x| x.group == TOP_BODY),
-        "the golden has top bodies"
-    );
+    // every body is in the group of its own side (Q-249)
+    for g in [TOP_BODY, BOTTOM_BODY] {
+        assert!(
+            golden.groups.iter().any(|x| x.group == g),
+            "the golden has bodies of group {g}"
+        );
+    }
     for (name, sig) in &golden.views {
         assert!(
             sig.blocks.iter().any(|b| b[3] > 0),
@@ -547,20 +550,36 @@ fn sample_board_matches_its_golden_3d_views() {
         actual.groups.len(),
         s.tris.len()
     );
-    // not blind: without its top component bodies the board fails the gate in the pictures, not only in the numbers
-    let mut bare = s.clone();
-    bare.tris.retain(|t| t.group != TOP_BODY);
-    let (without, _) = golden_views(&core, &dev, &q, &bare);
-    let d = golden3d::compare(&golden, &without, 0);
-    assert!(
-        d.iter().any(|l| l.starts_with("group top-body: missing")),
-        "{d:?}"
-    );
-    for v in ["top", "front", "iso-front-left", "iso-back-right"] {
+    // not blind: without the component bodies of one side the board fails the gate in the pictures that see that side,
+    // not only in the numbers
+    let sides: [(u8, &str, &[&str]); 2] = [
+        (
+            TOP_BODY,
+            "top-body",
+            &["top", "front", "iso-front-left", "iso-back-right"],
+        ),
+        (
+            BOTTOM_BODY,
+            "bottom-body",
+            &["bottom", "front", "iso-under"],
+        ),
+    ];
+    for (group, name, seen_in) in sides {
+        let mut bare = s.clone();
+        bare.tris.retain(|t| t.group != group);
+        let (without, _) = golden_views(&core, &dev, &q, &bare);
+        let d = golden3d::compare(&golden, &without, 0);
         assert!(
-            d.iter().any(|l| l.starts_with(&format!("view {v}: "))),
-            "view {v} sees the missing bodies: {d:?}"
+            d.iter()
+                .any(|l| l.starts_with(&format!("group {name}: missing"))),
+            "{d:?}"
         );
+        for v in seen_in {
+            assert!(
+                d.iter().any(|l| l.starts_with(&format!("view {v}: "))),
+                "view {v} sees the missing {name}: {d:?}"
+            );
+        }
+        eprintln!("golden gate sees missing {name}: {}", d.join(" | "));
     }
-    eprintln!("golden gate sees missing top bodies: {}", d.join(" | "));
 }
