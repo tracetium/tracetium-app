@@ -2389,12 +2389,14 @@ pub fn patch_with(
     let changed = cx.changed;
     let text = doc.write();
     check(&text, file, edited)?;
+    let mut notes = sch_fields::notes(locks, grids);
+    notes.extend(sch_fields::fields_left_on_other_units(base, edited));
     Ok(Patched {
         text,
         changed,
         added,
         deleted,
-        notes: sch_fields::notes(locks, grids),
+        notes,
     })
 }
 

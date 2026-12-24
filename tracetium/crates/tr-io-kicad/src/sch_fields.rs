@@ -13,7 +13,7 @@
 use crate::sch_read::{field_base, field_hidden, Link, Placement, SheetFile};
 use crate::sch_write::{INSTANCES_IN_SYMBOL, NEW_DIALECT};
 use crate::sexpr::Node;
-use tr_model::sch::{SchKind, SchObject, Sheet};
+use tr_model::sch::{SchId, SchKind, SchObject, Sheet};
 
 /// The property keys the editor keeps beside a typed member of the object (which [`differences`] compares).
 const TYPED_KEYS: [&str; 20] = [
@@ -417,4 +417,58 @@ pub(crate) fn notes(locks: usize, grids: bool) -> Vec<String> {
         v.push("a KiCad sheet stores no grids: the changed grids are not in the file".into());
     }
     v
+}
+
+/// One sentence for every field that was renamed or deleted on one unit of a part while other units of it on this
+/// sheet still have a field of the old name: the file then holds both, and a parts list may show either.
+pub(crate) fn fields_left_on_other_units(base: &Sheet, edited: &Sheet) -> Vec<String> {
+    let mut v: Vec<String> = Vec::new();
+    for (b, e) in base.objects.iter().zip(&edited.objects) {
+        let gone = e.deleted || !b.name.eq_ignore_ascii_case(&e.name);
+        if b.deleted || b.kind != SchKind::Parameter || !gone || !is_symbol_field(base, b) {
+            continue;
+        }
+        let Some(part) = e.owner.and_then(|o| reference(edited, o)) else {
+            continue;
+        };
+        let left = edited
+            .objects
+            .iter()
+            .filter(|o| {
+                !o.deleted
+                    && o.kind == SchKind::Parameter
+                    && o.owner != e.owner
+                    && o.name.eq_ignore_ascii_case(&b.name)
+                    && o.owner.and_then(|c| reference(edited, c)) == Some(part)
+            })
+            .count();
+        let note = match left {
+            0 => continue,
+            1 => format!("{part}: 1 other unit still has the field \"{}\"", b.name),
+            n => format!(
+                "{part}: {n} other units still have the field \"{}\"",
+                b.name
+            ),
+        };
+        if !v.contains(&note) {
+            v.push(note);
+        }
+    }
+    v
+}
+
+/// The reference of the symbol `symbol`; `None` when it is gone or not numbered yet, so that nothing says which
+/// units belong together.
+fn reference(sheet: &Sheet, symbol: SchId) -> Option<&str> {
+    let live = sheet.objects.get(symbol.0 as usize)?;
+    if live.deleted || live.kind != SchKind::Component {
+        return None;
+    }
+    let text = sheet
+        .objects
+        .iter()
+        .find(|d| !d.deleted && d.kind == SchKind::Designator && d.owner == Some(symbol))?
+        .text
+        .as_str();
+    (!text.is_empty() && !text.ends_with('?')).then_some(text)
 }

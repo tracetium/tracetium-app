@@ -424,3 +424,64 @@ fn a_property_that_only_mirrors_an_edited_member_is_no_change_of_its_own() {
     s.objects[l].props.set("Text", "VOUT2");
     assert!(refusal(&f, &s).contains("changed property Text"));
 }
+
+/// The sheet `folder` with R2 made the second unit of R1; both have the field "MPN".
+fn two_units(folder: &str) -> String {
+    let text = fixture(folder, "demo.kicad_sch").replace("\"R2\"", "\"R1\"");
+    let f = read(&text);
+    let mut s = f.sheet.clone();
+    for unit in units(&s) {
+        new_field(&mut s, unit, "MPN", "ABC", true);
+    }
+    patch(&f, &s).unwrap().text
+}
+
+fn units(s: &Sheet) -> Vec<SchId> {
+    s.of_kind(SchKind::Designator)
+        .filter(|d| d.text == "R1")
+        .filter_map(|d| d.owner)
+        .collect()
+}
+
+/// A field renamed or deleted on one unit stays on the other: the save says so instead of leaving two names unseen.
+#[test]
+fn a_field_that_stays_on_another_unit_is_named_in_the_save() {
+    for folder in ["demo7", "demo10"] {
+        let f = read(&two_units(folder));
+        let [first, second] = units(&f.sheet)[..] else {
+            panic!("two units expected in {folder}")
+        };
+        let mut s = f.sheet.clone();
+        let (a, b) = (
+            field(&s, first, "MPN").0 as usize,
+            field(&s, second, "MPN").0 as usize,
+        );
+        let said = ["R1: 1 other unit still has the field \"MPN\""];
+        s.objects[a].name = "Part".into();
+        assert_eq!(patch(&f, &s).unwrap().notes, said, "{folder} renamed");
+        // the same on both units leaves nothing behind
+        s.objects[b].name = "Part".into();
+        assert!(patch(&f, &s).unwrap().notes.is_empty(), "{folder} both");
+
+        let mut s = f.sheet.clone();
+        s.objects[a].deleted = true;
+        assert_eq!(patch(&f, &s).unwrap().notes, said, "{folder} deleted");
+        // a changed value or another part's field is no reason for a note
+        let mut s = f.sheet.clone();
+        s.objects[a].text = "DEF".into();
+        assert!(patch(&f, &s).unwrap().notes.is_empty(), "{folder} value");
+    }
+}
+
+#[test]
+fn units_without_a_number_are_not_taken_for_one_part() {
+    let f = read(&two_units("demo7").replace("\"R1\"", "\"R?\""));
+    let mut s = f.sheet.clone();
+    let id = s
+        .of_kind(SchKind::Parameter)
+        .find(|p| p.name == "MPN")
+        .unwrap()
+        .id;
+    s.objects[id.0 as usize].name = "Part".into();
+    assert!(patch(&f, &s).unwrap().notes.is_empty());
+}

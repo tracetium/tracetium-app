@@ -342,7 +342,11 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".tracetium-tmp");
     let tmp = PathBuf::from(tmp);
-    std::fs::write(&tmp, bytes).map_err(|e| format!("Not saved – {}: {e}", tmp.display()))?;
+    std::fs::write(&tmp, bytes).map_err(|e| {
+        // a full disk leaves a part of the file behind
+        let _ = std::fs::remove_file(&tmp);
+        format!("Not saved – {}: {e}", tmp.display())
+    })?;
     std::fs::rename(&tmp, path).map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
         format!("Not saved – {}: {e}", path.display())
