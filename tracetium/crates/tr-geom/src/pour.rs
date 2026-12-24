@@ -243,6 +243,7 @@ fn zone_obj(net: Option<NetId>, clearance: Option<Coord>) -> Obj {
         clearance,
         connect: None,
         connect_detail: Default::default(),
+        conductor_points: Vec::new(),
         layer_connects: Default::default(),
         comp: None,
         pin: None,

@@ -940,3 +940,46 @@ fn the_closed_gap_of_a_square_pad_has_square_corners() {
     assert!(!inside(&fill, corner(990 * UM)));
     assert!(inside(&fill, corner(1010 * UM)));
 }
+
+/// Q-438: conductors moved by hand stand where the land says, turned with it, instead of at the angle of the setting.
+#[test]
+fn moved_conductors_replace_the_ones_of_the_setting() {
+    let (mut b, poly, [_, smd, via, _]) = pour_board(None, PourSettings::default());
+    let relief = ConnectStyle::Relief {
+        conductor_width: 200 * UM,
+        entries: 4,
+        air_gap: 300 * UM,
+    };
+    let point = |edge, at| tr_model::ConductorPoint { edge, at };
+    let p = b.pad_mut(tr_model::PadId(smd.0)).unwrap();
+    p.connect = Some(relief);
+    p.rotation = 90.0;
+    // unturned: the right side a quarter from its lower end, and the middle of the top
+    p.conductor_points = vec![point(2, 0.25), point(3, 0.5)];
+    let v = b.via_mut(tr_model::ViaId(via.0)).unwrap();
+    v.connect = Some(relief);
+    // the middle of the quarter from 90 to 180 degrees
+    v.conductor_points = vec![point(1, 0.5)];
+    let g = from_model(b.board());
+    let rule = ModelClearance::new(b.board());
+    let mut cache = tr_geom::model::PourCache::new(200 * MM);
+    let tiled = cache.pour(&g, b.board(), poly, &rule).unwrap();
+    let whole = pour_polygon(&g, b.board(), poly, &rule).unwrap();
+    for fill in [&tiled, &whole] {
+        // 0.65 mm from the middle of the 1 mm pad at (12, 10): the middle of its gap
+        let at = |x: Coord, y: Coord| inside(fill, Point::new(12 * MM + x * UM, 10 * MM + y * UM));
+        assert!(at(250, 650) && at(-650, 0));
+        assert!(!at(0, 650) && !at(650, 0) && !at(0, -650) && !at(-250, 650));
+        // 0.45 mm from the middle of the 0.6 mm via at (19, 10)
+        for (turn, open) in [(135.0, true), (45.0, false), (225.0, false), (90.0, false)] {
+            let at = Point::new(19 * MM, 10 * MM);
+            assert_eq!(spoke_at(fill, at, 450 * UM, turn), open, "{turn}");
+        }
+    }
+    let of = |id: u64| {
+        let report = cache.thermal_report(&g, poly);
+        let check = report.into_iter().find(|c| c.id == id).unwrap();
+        (check.expected, check.connected)
+    };
+    assert_eq!((of(smd.0), of(via.0)), ((2, 2), (1, 1)));
+}

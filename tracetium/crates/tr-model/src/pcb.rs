@@ -319,6 +319,16 @@ pub struct ConnectDetail {
     pub closed_gap: Option<Coord>,
 }
 
+/// Where a thermal relief conductor moved by hand (RefEDA Edit Points) leaves the land's outline (Q-438). It stands
+/// square to the outline there and turns with the land.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ConductorPoint {
+    /// Side or corner of the outline, numbered as in RefEDA; the order depends on the shape (tr-geom `moved_spokes`).
+    pub edge: u8,
+    /// Place along it, 0 to 1.
+    pub at: f64,
+}
+
 /// A pour connection set on a pad itself for some of its layers.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct LayerConnect {
@@ -373,6 +383,10 @@ pub struct Pad {
     /// The rest of that override; the default without one.
     #[serde(default)]
     pub connect_detail: ConnectDetail,
+    /// The conductors of that override where they were moved by hand, all of them; empty = not moved. A copy and a
+    /// flipped pad have none.
+    #[serde(default)]
+    pub conductor_points: Vec<ConductorPoint>,
     /// Overrides per layer; they are read where `connect` is `None`.
     #[serde(default)]
     pub layer_connects: LayerConnects,
@@ -568,6 +582,9 @@ pub struct Via {
     /// The rest of that override; the default without one.
     #[serde(default)]
     pub connect_detail: ConnectDetail,
+    /// Like [`Pad::conductor_points`].
+    #[serde(default)]
+    pub conductor_points: Vec<ConductorPoint>,
 }
 
 impl Via {
@@ -1095,4 +1112,59 @@ pub struct EmbeddedModel {
     pub dz: Coord,
     /// Index of the data stream in the file (`None` = record without data).
     pub stream: Option<u32>,
+}
+
+/// Mirror a pad shape about its own local x = 0 (the pad-local half of a flip): offset x negated, chamfered corner bits
+/// swapped left ↔ right (bit 0 top-left ↔ bit 1 top-right, bit 2 bottom-left ↔ bit 3 bottom-right), custom contours
+/// mirrored (orientation kept by `mirrored_x`).
+pub fn mirror_pad_local(s: &mut PadShape) {
+    match s {
+        PadShape::Simple { kind, offset, .. } => {
+            offset.x = -offset.x;
+            if let PadShapeKind::Chamfered { corners, .. } = kind {
+                let c = *corners;
+                *corners = (c & !0x0f)
+                    | ((c & 0x01) << 1)
+                    | ((c & 0x02) >> 1)
+                    | ((c & 0x04) << 1)
+                    | ((c & 0x08) >> 1);
+            }
+        }
+        PadShape::Custom { shape } => {
+            *shape = Shape {
+                outer: shape.outer.mirrored_x(0),
+                holes: shape.holes.iter().map(|h| h.mirrored_x(0)).collect(),
+            };
+        }
+    }
+}
+
+/// Mirror a pad shape's local frame in Y ((x, y) → (x, −y)): offset, chamfered corners (top ↔ bottom), custom
+/// contour. Used by `flip_component` since 0.13.1 (pad rotation 180° − θ, RefEDA's form); [`mirror_pad_local`] is the
+/// X variant.
+pub fn mirror_pad_local_y(s: &mut PadShape) {
+    match s {
+        PadShape::Simple { kind, offset, .. } => {
+            offset.y = -offset.y;
+            if let PadShapeKind::Chamfered { corners, .. } = kind {
+                let c = *corners;
+                *corners = (c & !0x0f)
+                    | ((c & 0x01) << 2)
+                    | ((c & 0x04) >> 2)
+                    | ((c & 0x02) << 2)
+                    | ((c & 0x08) >> 2);
+            }
+        }
+        PadShape::Custom { shape } => {
+            // My = R(180°) · Mx
+            *shape = Shape {
+                outer: shape.outer.mirrored_x(0).rotated(Point::ORIGIN, 180.0),
+                holes: shape
+                    .holes
+                    .iter()
+                    .map(|h| h.mirrored_x(0).rotated(Point::ORIGIN, 180.0))
+                    .collect(),
+            };
+        }
+    }
 }

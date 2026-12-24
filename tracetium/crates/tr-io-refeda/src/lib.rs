@@ -8,6 +8,7 @@
 //! * [`schdoc`] – SchDoc (OLE compound file, stream `FileHeader`) → [`tr_model::sch::Sheet`].
 
 pub mod blank;
+mod moved_conductors;
 pub mod outjob;
 mod own_connect;
 pub mod pcbdoc;

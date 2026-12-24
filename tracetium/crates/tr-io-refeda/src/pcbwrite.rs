@@ -874,6 +874,7 @@ fn new_pad_record(
         a.id = p.id;
         a.position = p.position;
         a.name = p.name.clone();
+        a.conductor_points.clone_from(&p.conductor_points);
         &a == p
     };
     let similar = |q: &tr_model::Pad| {
@@ -1045,6 +1046,7 @@ pub(crate) fn fresh_pad_record_on(
     if p.rotation != 0.0
         || p.clearance.is_some()
         || p.connect.is_some()
+        || p.layer_connects != Default::default()
         || p.solder_mask != tr_model::Expansion::FromRules
     {
         return Err(err(
@@ -5358,6 +5360,7 @@ fn patch_record(
                 let (a, b) = (lf(r[5 + 29])?, lf(r[5 + 30])?);
                 (r[5 + 29], r[5 + 30]) = (b, a);
                 masks::flip_tenting(rec, r)?;
+                crate::own_connect::forget_moved_on_via(&mut r[5..]);
             }
         }
         Rec::Regions | Rec::Bodies => {
@@ -6342,13 +6345,7 @@ fn write_pcbdoc_on(
                         return Err(err("template record too short"));
                     }
                     r[g + 7..g + 9].copy_from_slice(&(c.index as u16).to_le_bytes());
-                    match rec {
-                        Rec::Pads => {
-                            crate::own_connect::forget_moved_on_pad(masks::pad_geometry(&mut r)?)
-                        }
-                        Rec::Vias => crate::own_connect::forget_moved_on_via(&mut r[g..]),
-                        _ => {}
-                    }
+                    crate::own_connect::forget_moved_in(rec, &mut r, g);
                     if let Some(n) = part_net(edited, rec, pid) {
                         r[g + 3..g + 5].copy_from_slice(&net_index(n, &map)?.to_le_bytes());
                     }
@@ -6635,8 +6632,9 @@ fn write_pcbdoc_on(
                 .sum::<usize>();
         }
         renumber_side_streams(&mut streams, &structure, &mut stats)?;
-        reliefs::renumber(&mut streams, &structure, &mut stats)?;
     }
+    let flipped = reliefs::forgotten(&orig, edited, &map);
+    reliefs::renumber(&mut streams, &structure, &flipped, &mut stats)?;
     // SmartUnions (type 9 parametric rectangles): RefEDA rebuilds the members from the union on load, so an edited member
     // must either move the union (pure translation of all members) or leave it (docs/smartunion.md)
     let fixes = crate::smartunion::plan_union_fixes(&orig, edited);

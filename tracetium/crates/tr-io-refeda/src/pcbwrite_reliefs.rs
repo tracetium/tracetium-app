@@ -1,17 +1,38 @@
 //! `CustomReliefs`: where the thermal relief conductors of pads and vias were moved to by hand. Its text records name
 //! their pad or via by the number of its record (`OBJECTID` + `PRIMITIVEINDEX`, measured in the reference tool 26.10.1,
-//! Q-438), so a deleted pad or via takes its records along and the later ones are renumbered.
+//! Q-438), so a deleted pad or via takes its records along and the later ones are renumbered. The record of a pad or
+//! via that lost its moved conductors on the board (its component was flipped) goes too.
 use super::{err, frames, refresh_len, set_key, Framing, PcbWriteStats, Structure};
+use crate::pcbdoc::{Rec, SourceMap};
+use std::collections::HashSet;
+use tr_model::{Board, ObjectId};
 
 const DATA: &str = "CustomReliefs/Data";
 const HEADER: &str = "CustomReliefs/Header";
 
+/// Records of the pads and vias that had moved conductors when the file was read and have none now.
+pub(super) fn forgotten(orig: &Board, edited: &Board, map: &SourceMap) -> HashSet<(Rec, usize)> {
+    let pads = orig.pads().iter().filter(|p| {
+        let now = edited.pad(p.id);
+        !p.conductor_points.is_empty() && now.is_some_and(|q| q.conductor_points.is_empty())
+    });
+    let vias = orig.vias().iter().filter(|v| {
+        let now = edited.via(v.id);
+        !v.conductor_points.is_empty() && now.is_some_and(|w| w.conductor_points.is_empty())
+    });
+    pads.map(|p| ObjectId::from(p.id))
+        .chain(vias.map(|v| ObjectId::from(v.id)))
+        .filter_map(|id| map.recs.get(&id.0).copied())
+        .collect()
+}
+
 pub(super) fn renumber(
     streams: &mut [(String, Vec<u8>)],
     st: &Structure,
+    forgotten: &HashSet<(Rec, usize)>,
     stats: &mut PcbWriteStats,
 ) -> crate::Result<()> {
-    if st.del_pads.is_empty() && st.del_vias.is_empty() {
+    if st.del_pads.is_empty() && st.del_vias.is_empty() && forgotten.is_empty() {
         return Ok(());
     }
     let find = |streams: &[(String, Vec<u8>)], key: &str| {
@@ -24,7 +45,7 @@ pub(super) fn renumber(
     };
     let data = &streams[at].1;
     let unreadable = || {
-        err("the moved thermal relief conductors of this file cannot be read – no pad or via can be deleted from it")
+        err("the moved thermal relief conductors of this file cannot be read – no pad or via can be deleted from it and no such component flipped")
     };
     let records = frames(data, Framing::Text);
     // `frames` ends a record that runs past the stream at its end
@@ -43,15 +64,15 @@ pub(super) fn renumber(
             let mut pairs = text.trim_end_matches('\0').split('|');
             pairs.find_map(|kv| kv.strip_prefix(key)?.strip_prefix('='))
         };
-        let deleted = match value("OBJECTID") {
-            Some("Pad") => &st.del_pads,
-            Some("Via") => &st.del_vias,
+        let (rec, deleted) = match value("OBJECTID") {
+            Some("Pad") => (Rec::Pads, &st.del_pads),
+            Some("Via") => (Rec::Vias, &st.del_vias),
             _ => return Err(unreadable()),
         };
         let index: usize = value("PRIMITIVEINDEX")
             .and_then(|v| v.parse().ok())
             .ok_or_else(unreadable)?;
-        if deleted.contains(&index) {
+        if deleted.contains(&index) || forgotten.contains(&(rec, index)) {
             continue;
         }
         let before = deleted.range(..index).count();

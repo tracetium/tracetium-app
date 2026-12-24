@@ -655,6 +655,7 @@ impl PlaneLayer {
             clearance: None,
             connect: None,
             connect_detail: Default::default(),
+            conductor_points: Vec::new(),
             layer_connects: Default::default(),
             comp: None,
             pin: None,
