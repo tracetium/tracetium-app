@@ -90,6 +90,22 @@ pub struct FabOptions {
     pub silk_clip: Option<silk_clip::ClipOptions>,
 }
 
+/// Count the coordinates of a Gerber or Excellon file of this crate from `origin` (nm) instead of the absolute origin;
+/// other files stay. A coordinate the move takes out of the coordinate format joins the file's report.
+pub fn count_from_origin(file: &mut OutFile, origin: (i64, i64)) {
+    let shift = match file.name.rsplit_once('.') {
+        Some((_, "gbr")) => gerber::relative_to_origin,
+        Some((_, "drl")) => excellon::relative_to_origin,
+        _ => return,
+    };
+    fmt::take_clamped(); // count this file's clamped coordinates only
+    file.bytes = shift(&file.bytes, origin);
+    let clamped = fmt::take_clamped();
+    if clamped > 0 {
+        file.skipped.push((fmt::CLAMPED_WHAT, clamped));
+    }
+}
+
 /// One layer image as the fabrication set writes it (silk clipped when `fab.silk_clip` asks for it).
 pub fn fab_layer_image(board: &Board, layer: OutLayer, fab: &FabOptions) -> gerber::LayerImage {
     let mut img = image::layer_image(board, layer);

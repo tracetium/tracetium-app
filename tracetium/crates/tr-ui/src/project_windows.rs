@@ -524,6 +524,7 @@ mod tests {
         "outjob_pnp",
         "outjob_naming",
         "outjob_gerber_x2",
+        "outjob_with_x2",
         "outjob_mech",
     ];
 
