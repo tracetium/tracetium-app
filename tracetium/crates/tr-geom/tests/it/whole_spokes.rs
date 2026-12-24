@@ -32,7 +32,7 @@ impl Default for Case {
             spoke: 10.0,
             neck: 5.0,
             round: false,
-            track: across(60.0),
+            track: across(false, 60.0),
             net: Some("SIG"),
             spokes: (4, 0.0),
             edge: 400.0,
@@ -44,6 +44,18 @@ impl Default for Case {
 
 const HALF: f64 = 20.0;
 const GAP: f64 = 10.0;
+/// Where the hole around the track of 6 mil ends, from its axis: 13 mil / cos(180°/16), as measured. All distances to
+/// a spoke count from there.
+const SIDE: f64 = 13.2547;
+
+/// The outer edge of the gap on the axis of a spoke; a round one has 24 corners, one on the axis.
+fn gap_end(round: bool) -> f64 {
+    if round {
+        30.2588
+    } else {
+        HALF + GAP
+    }
+}
 
 fn at(x: f64, y: f64) -> Point {
     Point::new(mil(500.0 + x), mil(500.0 + y))
@@ -87,8 +99,6 @@ fn board(case: &Case) -> (BoardBuilder, PolygonId, TrackId) {
     let settings = PourSettings {
         min_neck: mil(case.neck),
         pour_over_same_net: case.pour_over,
-        // the sides of a clearance lie up to this far outside: small against the measured steps
-        arc_tolerance: mil(0.04),
         ..PourSettings::default()
     };
     if let Some([x0, y0, x1, y1]) = case.cutout {
@@ -165,13 +175,13 @@ fn pour(case: &Case, what: &str) -> Vec<bool> {
 
 /// A track along the upper side of the right spoke, its isolation `into` mil inside the spoke.
 fn beside(spoke: f64, into: f64) -> ((f64, f64), (f64, f64), f64) {
-    let y = spoke / 2.0 - into + 10.0 + 3.0;
+    let y = spoke / 2.0 - into + SIDE;
     ((HALF + 5.0, y), (HALF + 100.0, y), 6.0)
 }
 
 /// A track across the right spoke that leaves a strip of copper of `strip` mil behind the gap.
-fn across(strip: f64) -> ((f64, f64), (f64, f64), f64) {
-    let x = HALF + GAP + strip + 10.0 + 3.0;
+fn across(round: bool, strip: f64) -> ((f64, f64), (f64, f64), f64) {
+    let x = gap_end(round) + strip + SIDE;
     ((x, -150.0), (x, 150.0), 6.0)
 }
 
@@ -228,7 +238,7 @@ fn a_spoke_goes_when_the_copper_behind_the_gap_is_a_removed_neck() {
                 spoke,
                 neck,
                 round,
-                track: across(strip),
+                track: across(round, strip),
                 ..Case::default()
             };
             let what = format!("round {round}, spoke {spoke}, neck {neck}, strip {strip}");
@@ -248,7 +258,7 @@ fn an_edit_that_takes_or_gives_a_spoke_repours_all_of_it() {
     cache.pour(&g, b.board(), id, &rule).unwrap();
     for strip in [5.1, 4.9, 60.0, 4.9, 5.1, 2.0, 60.0] {
         let old = g.get(t.0).unwrap().bbox();
-        let ((x0, y0), (x1, y1), _) = across(strip);
+        let ((x0, y0), (x1, y1), _) = across(false, strip);
         let tr = b.track_mut(t).unwrap();
         (tr.start, tr.end) = (at(x0, y0), at(x1, y1));
         g = from_model(b.board());
@@ -278,7 +288,7 @@ fn the_edge_of_the_polygon_counts_like_an_isolation() {
         ] {
             let case = Case {
                 round,
-                edge: HALF + GAP + behind,
+                edge: gap_end(round) + behind,
                 ..Case::default()
             };
             let what = format!("round {round}, {behind} mil behind the gap");
@@ -292,7 +302,7 @@ fn the_edge_of_the_polygon_counts_like_an_isolation() {
 fn other_spokes_follow_the_same_rule() {
     for (strip, first) in [(4.5, false), (5.5, true)] {
         // a track square to the first spoke
-        let d = (HALF + GAP + strip + 10.0 + 3.0) * std::f64::consts::FRAC_1_SQRT_2;
+        let d = (gap_end(true) + strip + SIDE) * std::f64::consts::FRAC_1_SQRT_2;
         let case = Case {
             round: true,
             track: ((d - 80.0, d + 80.0), (d + 80.0, d - 80.0), 6.0),
@@ -302,7 +312,7 @@ fn other_spokes_follow_the_same_rule() {
         let what = format!("45 degrees, strip {strip}");
         assert_eq!(pour(&case, &what), [first, true, true, true], "{what}");
         let case = Case {
-            track: across(strip),
+            track: across(false, strip),
             spokes: (2, 0.0),
             ..Case::default()
         };
@@ -315,7 +325,7 @@ fn other_spokes_follow_the_same_rule() {
 /// nothing, else they are cleared like another net and the spoke goes.
 #[test]
 fn a_track_of_the_same_net_takes_a_spoke_only_when_the_pour_avoids_it() {
-    for track in [((0.0, 0.0), (120.0, 0.0), 6.0), across(2.0)] {
+    for track in [((0.0, 0.0), (120.0, 0.0), 6.0), across(false, 2.0)] {
         for (pour_over, want) in [(true, ALL), (false, RIGHT_GONE)] {
             let case = Case {
                 track,
@@ -336,8 +346,8 @@ fn a_track_of_the_same_net_takes_a_spoke_only_when_the_pour_avoids_it() {
 /// The edge of a cut-out counts itself, without a clearance.
 #[test]
 fn a_cut_out_of_the_polygon_takes_whole_spokes() {
-    let end = HALF + GAP;
     for round in [false, true] {
+        let end = gap_end(round);
         for (what, cutout, want) in [
             (
                 "4.9 mil behind",

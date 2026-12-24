@@ -16,6 +16,7 @@ mod block_edit;
 mod boolean_props;
 mod bounded_dist;
 mod check_all;
+mod clearance_outline;
 mod custom_pad;
 mod degenerate;
 mod degenerate_model;

@@ -727,12 +727,14 @@ pub fn pour_reach_on(
     rule: &dyn ClearanceRule,
     opts: &PourOpts,
 ) -> Coord {
-    // a square text-box hole (probe T1) of a rotated text reaches up to
-    // cl·√2 beyond the text's bbox
+    // the square hole of a rotated text box (probe T1) or sharp pad reaches up
+    // to cl·√2 beyond the object's bbox
     let tb = if board
         .iter()
-        .any(|o| o.kind == Kind::Text && o.part_on(layer).is_some())
-    {
+        .filter_map(|o| Some((o, o.part_on(layer)?)))
+        .any(|(o, part)| {
+            o.kind == Kind::Text || sharp_pad(o, part).is_some_and(|r| r % 90.0 != 0.0)
+        }) {
         rule.max_rule() / 2
     } else {
         0
@@ -838,7 +840,7 @@ pub(crate) fn pour_core(
             };
             add_clip(
                 &mut ov,
-                kept_text(o, part, cl, net)
+                measured_hole(o, part, cl, net, opts.tol)
                     .unwrap_or_else(|| crate::stage!(13, obstacle(part, cl, opts.tol, qbb))),
             );
             n_obs += 1;
@@ -3554,17 +3556,70 @@ pub(crate) fn kept_clearance(
     zone_clearance(rule, o, zrep, layer, opts)
 }
 
-/// [`text_box_obstacle`] of a text box of another net.
-pub(crate) fn kept_text(
+/// The holes the pour cuts at clearance `cl` in a way of their own (measured
+/// in RefEDA, Q-449): with square corners around a text box of another net
+/// ([`text_box_obstacle`]) and a sharp rectangular pad, and with every side
+/// taken as a track without width around a free region. `None` = the hole of
+/// [`obstacle`].
+pub(crate) fn measured_hole(
     o: &Obj,
     part: &crate::board::Part,
     cl: Coord,
     net: Option<NetId>,
+    tol: Coord,
 ) -> Option<Shapes> {
-    if part.hole || same_net(o.net, net) {
+    if part.hole {
+        return None;
+    }
+    if o.kind == Kind::Region {
+        return region_hole(part, cl, tol);
+    }
+    if sharp_pad(o, part).is_some() {
+        let square = ReliefShape {
+            sharp_ring: true,
+            ..ReliefShape::default()
+        };
+        return (cl > 0).then(|| relief_ring(&part.shape, cl, UM, true, square));
+    }
+    if same_net(o.net, net) {
         return None;
     }
     text_box_obstacle(o, part, cl)
+}
+
+/// Most sides of a region whose hole is put together side by side; a larger
+/// one gets the plain offset.
+const REGION_SIDES: usize = 400;
+
+fn region_hole(part: &crate::board::Part, cl: Coord, tol: Coord) -> Option<Shapes> {
+    let crate::dist::CoreKind::Area(rings) = &part.core.kind else {
+        return None;
+    };
+    if cl <= 0 || rings.iter().map(Vec::len).sum::<usize>() > REGION_SIDES {
+        return None;
+    }
+    let mut parts = vec![boolean::to_polys(&part.shape, tol, true)];
+    for ring in rings {
+        for (i, a) in ring.iter().enumerate() {
+            let side = [*a, ring[(i + 1) % ring.len()]];
+            let r = (cl + boolean::OBSTACLE_SLACK) as f64;
+            let grown = boolean::convex_round(&side, r, tol, true);
+            parts.push(vec![vec![grown.into_iter().map(boolean::ip).collect()]]);
+        }
+    }
+    Some(boolean::union_all(parts.iter()))
+}
+
+/// Rotation of a pad with a sharp rectangle for a land.
+fn sharp_pad(o: &Obj, part: &crate::board::Part) -> Option<f64> {
+    match part.shape {
+        Shape::Rect {
+            rot_deg,
+            corner: Corner::Sharp,
+            ..
+        } if o.kind == Kind::Pad => Some(rot_deg),
+        _ => None,
+    }
 }
 
 /// Clearance for a same-net "no connect" object: the rule for the pair with
