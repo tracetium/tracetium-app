@@ -1143,12 +1143,12 @@ $upk = Read-Json $upkF
 $pk = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path $samplePk "Child.SchDoc")))
 $pkOk = $pk -match '\|RECORD=1\|(?=[^\x00]*Location\.X=150(\||\x00|$))(?=[^\x00]*Location\.Y=150(\||\x00|$))(?=[^\x00]*Orientation=1(\||\x00|$))[^\x00]*IsMirrored=T(\||\x00|$)'
 $sheetsOk = $sheetsOk -and ($upk.ok -eq $true) -and ($upk.steps_done -eq $upk.steps_total) -and $pkOk; Note-Sheets 'install_test.ps1:741 $sheetsOk = $sheetsOk -and ($upk.ok -eq $true) -and ($upk.steps_done -eq $upk.steps_total) -and $pkOk'
-# Q-364: a part turned 180° keeps its designator readable - saved part at 150,150 with Orientation=2, no designator at 180/270, its justification turned (8)
+# Q-364: a part turned 180° keeps its designator readable - saved part at 150,150 with Orientation=2, no designator at 180/270, the new one level at its automatic place, the top left corner of the body (Q-466)
 $upu = Read-Json (Join-Path $Out "ui_script_partupright.json")
 $pu = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_partupright") "Child.SchDoc")))
 $puPart = $pu -match '\|RECORD=1\|(?=[^\x00]*Location\.X=150(\||\x00|$))(?=[^\x00]*Location\.Y=150(\||\x00|$))[^\x00]*Orientation=2(\||\x00|$)'
 $puDesig = @([regex]::Matches($pu, '\|RECORD=34\|[^\x00]*') | ForEach-Object { $_.Value + '|' })
-$puOk = $puPart -and ($puDesig.Count -ge 2) -and -not (@($puDesig | Where-Object { $_.Contains('Orientation=2|') -or $_.Contains('Orientation=3|') }).Count) -and (@($puDesig | Where-Object { $_.Contains('Justification=8|') }).Count -ge 1)
+$puOk = $puPart -and ($puDesig.Count -ge 2) -and -not (@($puDesig | Where-Object { $_.Contains('Orientation=2|') -or $_.Contains('Orientation=3|') }).Count) -and (@($puDesig | Where-Object { $_.Contains('Location.X=140|') -and $_.Contains('Location.Y=154|') -and -not $_.Contains('Justification=') }).Count -ge 1)
 $sheetsOk = $sheetsOk -and ($upu.ok -eq $true) -and ($upu.steps_done -eq $upu.steps_total) -and $puOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and ($upu.ok -eq $true) -and ($upu.steps_done -eq $upu.steps_total) -and $puOk'
 # RUNBOOK §4g gap 17 slice 7: Tab pauses sheet Place › Drawing Tools › Rectangle / Line and Place › Bus Entry; saved
 # Large unfilled rectangle, Medium line, bus entry turned to 90

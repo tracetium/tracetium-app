@@ -729,14 +729,14 @@ partkeys_saved = [r.split(b"\x00")[0] + b"|" for r in _pk.split(b"|RECORD=1|")[1
 partkeys_ok = len(partkeys_saved) == 1 and b"Orientation=1|" in partkeys_saved[0] and b"IsMirrored=T|" in partkeys_saved[0]
 sheets_ok = sheets_ok and upk.get("ok") is True and upk.get("steps_done") == upk.get("steps_total") and partkeys_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and upk.get(\"ok\") is True and upk.get(\"steps_done\") == upk.get(\"steps_total\") and partke")
-# Q-364: a part turned 180° keeps its designator readable - saved part at 150,150 with Orientation=2, no designator at 180/270, its justification turned (8)
+# Q-364: a part turned 180° keeps its designator readable - saved part at 150,150 with Orientation=2, no designator at 180/270, the new one level at its automatic place, the top left corner of the body (Q-466)
 upu = json.load(open(os.path.join(sys.argv[6], "ui_script_partupright.json")))
 _pu = open(os.path.join(sys.argv[6], "sample_partupright", "Child.SchDoc"), "rb").read()
 _pu_parts = [r.split(b"\x00")[0] + b"|" for r in _pu.split(b"|RECORD=1|")[1:] if all(k in r.split(b"\x00")[0] + b"|" for k in (b"Location.X=150|", b"Location.Y=150|"))]
 _pu_desig = [r.split(b"\x00")[0] + b"|" for r in _pu.split(b"|RECORD=34|")[1:]]
 partupright_ok = (len(_pu_parts) == 1 and b"Orientation=2|" in _pu_parts[0] and len(_pu_desig) >= 2
                   and not any(b"Orientation=2|" in r or b"Orientation=3|" in r for r in _pu_desig)
-                  and any(b"Justification=8|" in r for r in _pu_desig))
+                  and any(b"Location.X=140|" in r and b"Location.Y=154|" in r and b"Justification=" not in r for r in _pu_desig))
 sheets_ok = sheets_ok and upu.get("ok") is True and upu.get("steps_done") == upu.get("steps_total") and partupright_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and upu.get(\"ok\") is True and upu.get(\"steps_done\") == upu.get(\"steps_total\") and partupright_ok")
 # gap 17 slice 7: the rectangle (1500,1200)-(1900,1500) mil placed after the Tab pause is Large (LineWidth=3) and not

@@ -2243,7 +2243,7 @@ fn place_part(app: &mut TracetiumApp, args: &Value) -> ToolResult {
         )));
     }
     prepare_clip(&mut clip, args)?;
-    tr_ui::libclip::settle_comment(&mut clip);
+    tr_ui::libclip::settle_texts(&mut clip);
     let doc = sheet_for_edit(app, args)?;
     let p = app.project.as_mut().ok_or_else(no_project)?;
     let ed = p.editor(&doc).ok_or_else(|| failed("sheet not loaded"))?;

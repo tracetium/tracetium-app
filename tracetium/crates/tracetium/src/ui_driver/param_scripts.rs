@@ -292,7 +292,7 @@ pub(super) fn param_state(arg: &str) -> Option<Vec<(String, Step)>> {
 /// by default). Child.SchDoc – Place › Part… › RES › OK, Space twice turns the part on the cursor 180°, a click
 /// places it at (1500,1500) mil, Esc; File › Save. The install tests read the saved part at 150,150 with
 /// Orientation=2 and require that no designator record is stored at 180° / 270° (before the fix it stood on its head)
-/// and that the new one carries Justification=8 (turned with it, so it stays in place after a reopen).
+/// and that the new one stands level at the top left corner of the body, 140,154 without Justification (Q-466).
 pub(super) fn part_upright(arg: &str) -> Option<Vec<(String, Step)>> {
     let k = |path: &str, s: Step| (c(path), s);
     let sch = c("Child.SchDoc");
