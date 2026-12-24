@@ -1146,6 +1146,11 @@ pub fn run_batch(
         )
     }));
 
+    // the board edge check is not ticked: poured copper past the outline is said anyway
+    if !outline {
+        res.warnings.extend(crate::past_outline::warning(board));
+    }
+
     stop_if_cancelled!("Connectivity, holes and widths");
     let geo = CheckOpts {
         keepouts: has(RuleType::Clearance),
