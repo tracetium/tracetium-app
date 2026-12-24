@@ -3794,6 +3794,7 @@ version = "0.8.0"
 dependencies = [
  "serde",
  "serde_json",
+ "spade",
 ]
 
 [[package]]

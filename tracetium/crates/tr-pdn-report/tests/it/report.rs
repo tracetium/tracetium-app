@@ -153,6 +153,8 @@ pub(crate) fn result() -> DcResult {
                 worst_drop: 0.013,
                 worst_at: at("net:12", 1, 20.0, 1.0),
                 copper_power: 0.026,
+                limit_basis: 3.3,
+                measured_from: Vec::new(),
             },
             RailResult {
                 net: key("net:1"),
@@ -160,6 +162,8 @@ pub(crate) fn result() -> DcResult {
                 worst_drop: 0.1,
                 worst_at: at("net:1", 1, 20.0, 1.0),
                 copper_power: 0.17,
+                limit_basis: 3.3,
+                measured_from: Vec::new(),
             },
         ],
         violations: vec![
