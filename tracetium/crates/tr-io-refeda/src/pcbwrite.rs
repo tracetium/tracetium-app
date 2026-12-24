@@ -847,6 +847,7 @@ fn with_pad_name(r: &[u8], name: &str) -> crate::Result<Vec<u8>> {
 ///    name (block 0) and the position (geometry block 13 / 17) replaced;
 /// 2. a copy of ANY pad record of the file (free or a component's) with the same stack, hole, rotation and masks –
 ///    head net / polygon / component replaced as for new tracks (free, unlocked) – Place › Pad adopting a net;
+///    in 1 and 2 a record with the same masks on both sides comes first (Q-284);
 /// 3. a fresh record for a pad with a simple Round / Rect / Octagon shape and a round hole (or an SMD pad) in the
 ///    layout this crate's synthetic sample board uses (6 blocks, 103-byte geometry, no per-layer block). Self-consistent
 ///    with the reader; that the reference tool opens it is UNVERIFIED (no oracle lane – same status as the fresh
@@ -875,17 +876,28 @@ fn new_pad_record(
             && !q.flags.keepout
     };
     let rec_of = |q: &tr_model::Pad| map.recs.get(&tr_model::ObjectId::from(q.id).0).map(|r| r.1);
-    let exact = orig
-        .pads()
-        .iter()
-        .filter(|q| q.component.is_none() && same(q))
-        .find_map(rec_of);
-    let (tpl_ix, patch_head) = match exact {
-        Some(ix) => (Some(ix), false),
-        None => (
-            orig.pads().iter().filter(|q| similar(q)).find_map(rec_of),
-            true,
-        ),
+    // the model has one mask setting for both sides of a pad: a record whose sides differ is a source only when no
+    // other fits, or the new pad would lose the paste or the opening of one side
+    let source = |uneven: bool| {
+        let fits = |ix: &usize| {
+            let r = recs.get(*ix).copied().unwrap_or_default();
+            masks::sides_differ(r) == uneven
+        };
+        let exact = orig
+            .pads()
+            .iter()
+            .filter(|q| q.component.is_none() && same(q))
+            .filter_map(rec_of)
+            .find(fits);
+        exact.map(|ix| (ix, false)).or_else(|| {
+            let mut like = orig.pads().iter().filter(|q| similar(q));
+            like.find_map(|q| rec_of(q).filter(fits))
+                .map(|ix| (ix, true))
+        })
+    };
+    let (tpl_ix, patch_head) = match source(false).or_else(|| source(true)) {
+        Some((ix, patch_head)) => (Some(ix), patch_head),
+        None => (None, true),
     };
     let fresh;
     let tpl: &[u8] = match tpl_ix {

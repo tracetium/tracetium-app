@@ -5,7 +5,7 @@ use crate::pad_via_mask_records::{
 };
 use tr_io_refeda::pcbdoc::read_pcbdoc_bytes;
 use tr_model::units::mil;
-use tr_model::{BoardBuilder, Expansion};
+use tr_model::{BoardBuilder, Expansion, Point};
 
 /// Length of the tool's own geometry block; the sample's have 103 bytes.
 const FULL: usize = 202;
@@ -174,4 +174,50 @@ fn a_surface_pad_gets_the_switch_the_tool_writes() {
         assert_eq!((n, mode, switch), (FULL, 2, Some(after.1)), "{before:?}");
         assert!((value - after.0).abs() <= 1, "{value}");
     }
+}
+
+/// `file` with a copy of pad `k`, saved: the copy is the last pad.
+fn with_copy(t: &Tmp, file: &[u8], k: usize) -> (Vec<u8>, usize) {
+    let mut b = BoardBuilder::from_board(read(file));
+    let like = b.board().pad(pad_id(b.board(), k)).unwrap().clone();
+    b.add_pad_like(&like, like.position + Point::mil(300.0, 0.0), "9");
+    let last = b.board().pads().iter().count() - 1;
+    (t.save(&b.build(), file).unwrap(), last)
+}
+
+/// Two pads the model holds as equal, the first with paste or solder opening on one side only: a copy of the second
+/// must not get the record of the first.
+#[test]
+fn a_copied_pad_does_not_lose_one_side_to_an_equal_pad_before_it() {
+    let t = Tmp::new("th_copy");
+    let (sample, twin) = with_copy(&t, &t.sample(), HOLE_PAD);
+    // (paste switch, tenting bits, own solder value for the bottom side) of the first pad
+    for first in [
+        (11, 0, 0),
+        (19, 0, 0),
+        (27, 0x20, 0),
+        (27, 0x40, 0),
+        (27, 0, 1),
+    ] {
+        let mut file = sample.clone();
+        for (k, (switch, tented, own)) in [(HOLE_PAD, first), (twin, (27, 0, 0))] {
+            file = with_paste(&file, k, (10_000, 2, switch));
+            file = with_stream(&file, PADS, |d| {
+                let g = pad_at(d, k);
+                d[g + 90..g + 94].copy_from_slice(&20_000i32.to_le_bytes());
+                d[g + 102] = 2;
+                d[g + 1] = (d[g + 1] & !0x60) | tented;
+                d[g + 120] = own;
+            });
+        }
+        let (out, last) = with_copy(&t, &file, twin);
+        assert_eq!(paste(&out, last), (FULL, 10_000, 2, Some(27)), "{first:?}");
+        let d = &streams(&out)[PADS];
+        let g = pad_at(d, last);
+        assert_eq!((d[g + 1] & 0x60, d[g + 120]), (0, 0), "{first:?}");
+    }
+    // when no other record fits, the one-sided one is still a source
+    let file = with_paste(&t.sample(), HOLE_PAD, (10_000, 2, 11));
+    let (out, last) = with_copy(&t, &file, HOLE_PAD);
+    assert_eq!(paste(&out, last), (FULL, 10_000, 2, Some(11)));
 }

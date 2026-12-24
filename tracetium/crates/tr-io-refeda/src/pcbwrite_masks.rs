@@ -332,6 +332,24 @@ fn pad_geometry(r: &mut [u8]) -> crate::Result<&mut [u8]> {
         .ok_or_else(|| err("pad geometry truncated"))
 }
 
+/// True for a framed record of a through-hole pad with a manual paste on one side only, or with a manual solder mask
+/// that is tented on one side only or has a value of its own for the bottom side: the model does not know the sides.
+pub(super) fn sides_differ(r: &[u8]) -> bool {
+    let g = pad_geometry_offset(r)
+        .and_then(|at| Ok((at, u32_at(r, at - 4)?)))
+        .ok()
+        .and_then(|(at, n)| r.get(at..at.checked_add(n)?))
+        .unwrap_or_default();
+    if g.len() < PAD_MASK_END || g[0] != THROUGH_HOLE {
+        return false;
+    }
+    let paste = g.get(PAD_PASTE_SWITCH).copied().unwrap_or(0);
+    let (top, bottom) = tenting(g);
+    let own_bottom = g.len() >= PAD_BOTTOM + 5 && g[PAD_BOTTOM] == 1;
+    (g[PAD_PASTE.1] == MODE_MANUAL && (paste & PASTE_TOP != 0) != (paste & PASTE_BOTTOM != 0))
+        || (g[PAD_SOLDER.1] == MODE_MANUAL && (top != bottom || own_bottom))
+}
+
 /// Tenting bits (top, bottom) of a record head; `g` starts at the head and is longer than it.
 fn tenting(g: &[u8]) -> (bool, bool) {
     let f = u16::from_le_bytes([g[1], g[2]]);
