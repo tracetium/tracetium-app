@@ -23,9 +23,6 @@ pub enum TitleBlock {
 /// The placeholder text of a title block on a sheet form without a measured look.
 pub const TITLE_BLOCK_PLACEHOLDER: &str = "unsupported: title block";
 
-/// Sheet styles (indexes in [`STANDARD_SHEET_ZONES`]) without a measured block: OrCAD B, C and D.
-const UNMEASURED_STYLES: [usize; 3] = [14, 15, 16];
-
 /// The sheet style whose name the size field shows; None for a number that names no style.
 fn sheet_style(sheet: &Sheet) -> Option<usize> {
     let p = &sheet.objects.first()?.props;
@@ -34,9 +31,9 @@ fn sheet_style(sheet: &Sheet) -> Option<usize> {
         .filter(|i| *i < STANDARD_SHEET_ZONES.len())
 }
 
-/// Which title block `sheet` shows. Never measured, so [`TitleBlock::Unmeasured`]: OrCAD B to D, an unknown style
-/// and a custom size that also stores a `SheetStyle`. OrCAD A was measured with the Standard and OrCAD E with the ANSI
-/// block; the other one of each is taken as the same, as on every size measured with both.
+/// Which title block `sheet` shows. Never measured, so [`TitleBlock::Unmeasured`]: an unknown style and a custom
+/// size that also stores a `SheetStyle`. All standard sizes were measured, OrCAD A with the Standard and OrCAD E with
+/// the ANSI block only; the other one of each is taken as the same, as on every size measured with both.
 pub fn title_block(sheet: &Sheet) -> TitleBlock {
     let Some(p) = sheet.objects.first().map(|o| &o.props) else {
         return TitleBlock::Off;
@@ -51,7 +48,7 @@ pub fn title_block(sheet: &Sheet) -> TitleBlock {
     };
     match sheet_style(sheet) {
         Some(0) => block,
-        Some(i) if !p.flag("UseCustomSheet") && !UNMEASURED_STYLES.contains(&i) => block,
+        Some(_) if !p.flag("UseCustomSheet") => block,
         _ => TitleBlock::Unmeasured,
     }
 }
@@ -105,8 +102,8 @@ pub fn title_block_file(sheet: &Sheet) -> String {
 }
 
 /// What a block draws: hairlines, captions and the size value in the sheet's font 1 (Times New Roman 10 on a new
-/// sheet), black. Offsets in mil from its bottom-left corner; texts by their first glyph origin on the baseline. The right and
-/// bottom edge belong to the frame and are missing without it.
+/// sheet), black. Offsets in mil from its bottom-left corner; texts by their first glyph origin on the baseline. The
+/// right and bottom edge belong to the frame and are missing without it.
 struct Look {
     width: f64,
     lines: &'static [[f64; 4]],

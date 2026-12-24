@@ -7,6 +7,9 @@ mod damaged;
 use damaged::{damage_record, run, stream, walk, with_stream};
 use tr_io_refeda::{sample, schdoc, schlib, storage};
 
+/// Cases per stream in an ordinary run.
+const CASES: usize = 150;
+
 /// The files of our own writers, in a folder of this process.
 fn files() -> Vec<(String, Vec<u8>)> {
     static SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -88,7 +91,13 @@ fn sheet_accounts_for(bytes: &[u8], data: &[u8]) -> Result<(), String> {
 #[test]
 fn a_damaged_sheet_record_is_kept_or_an_error() {
     for (_, file) in of_kind(".SchDoc") {
-        run(&file, "/FileHeader", damage_record, sheet_accounts_for);
+        run(
+            CASES,
+            &file,
+            "/FileHeader",
+            damage_record,
+            sheet_accounts_for,
+        );
     }
 }
 
@@ -121,7 +130,7 @@ fn library_accounts_for(bytes: &[u8], data: &[u8]) -> Result<(), String> {
 fn a_damaged_library_record_is_kept_reported_or_an_error() {
     for (_, file) in of_kind(".SchLib") {
         for s in stream_names(&file, |n| n.ends_with("/Data")) {
-            run(&file, &s, damage_record, library_accounts_for);
+            run(CASES, &file, &s, damage_record, library_accounts_for);
         }
     }
 }
@@ -129,7 +138,7 @@ fn a_damaged_library_record_is_kept_reported_or_an_error() {
 #[test]
 fn a_damaged_library_header_never_stops_the_editor() {
     for (_, file) in of_kind(".SchLib") {
-        run(&file, "/FileHeader", damage_record, |bytes, _| {
+        run(CASES, &file, "/FileHeader", damage_record, |bytes, _| {
             // the header is read when a component is added or removed
             let parts = schlib::read_schlib_bytes(bytes).map_err(|e| e.to_string())?;
             let out = std::env::temp_dir().join(format!(
@@ -158,7 +167,7 @@ fn a_damaged_image_is_read_or_reported() {
             continue;
         }
         with_images += 1;
-        run(&file, "/Storage", damage_record, move |bytes, _| {
+        run(CASES, &file, "/Storage", damage_record, move |bytes, _| {
             let (now, notes) = storage::read_images_reported(bytes);
             if now.len() < before.len() && notes.is_empty() {
                 return Err(format!("{} of {} images", now.len(), before.len()));

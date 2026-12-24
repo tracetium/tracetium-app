@@ -44,6 +44,10 @@ fn candidates(board: &Board, c: &Click<'_>, what: &Pickable<'_>) -> Vec<ObjectId
     if !hits.is_empty() || !what.polygons || dimension() {
         return hits;
     }
+    // a linear snap guide is taken before a pour's area (Q-110)
+    if what.others && grids::guide_at(board.guides(), c.world, c.scale, true).is_some() {
+        return hits;
+    }
     let pours: Vec<ObjectId> = board_pick::polygons_at(board, c.world, what.visible)
         .into_iter()
         .map(ObjectId::from)
