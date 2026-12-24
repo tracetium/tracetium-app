@@ -767,6 +767,13 @@ fn pad_expansion(value: i32, mode: u8) -> tr_model::Expansion {
     }
 }
 
+/// Byte of the pad geometry block that switches a manual paste of a through-hole pad (bits [`PASTE_TOP`],
+/// [`PASTE_BOTTOM`]) and says whether its value counts: bit 2 set or bit 1 clear, and bit 4 clear – else the value is
+/// 0. Measured in the reference tool 26.10.1 for all values 0–31. With the paste from the rules the byte has no say.
+pub(crate) const PAD_PASTE_SWITCH: usize = 185;
+pub(crate) const PASTE_TOP: u8 = 0x08;
+pub(crate) const PASTE_BOTTOM: u8 = 0x10;
+
 /// Head flag of a polygon pour's track that runs along the pour's border (N-051, measured: border 0x000E, hatch
 /// 0x000C).
 pub(crate) const POUR_OUTLINE_FLAG: u16 = 0x0002;

@@ -2934,6 +2934,8 @@ struct PropPatch {
     net: Option<u16>,
     /// Locked / unlocked (Properties › Locked, R3): the head flag bit [`crate::pcbdoc::PRIM_UNLOCKED`].
     locked: Option<bool>,
+    /// Changed solder / paste mask of a pad or via (Q-284).
+    masks: Option<masks::MaskPatch>,
 }
 
 impl Structure {
@@ -4194,18 +4196,13 @@ fn plan(
         };
     }
     // net of a pad (writer v6, QUEUE Q-044 Add / Remove Pin To / From Net of a component's pad; since Q-099 also a
-    // free pad's net from its Properties): the record's net index is patched in place – the pad itself does not move
+    // free pad's net from its Properties): the record's net index is patched in place, whatever else changes with it
     for x in e.pads().iter() {
         let Some(o) = orig.pads().get(x.id) else {
             continue;
         };
         if o.net == x.net {
             continue;
-        }
-        let mut o2 = o.clone();
-        o2.net = x.net;
-        if &o2 != x {
-            continue; // something else changed too – the move / rotate paths above or a refusal below handle it
         }
         let Some(&(rec, ix)) = map.recs.get(&tr_model::ObjectId::from(x.id).0) else {
             return Err(err("a pad whose net changed has no source record"));
@@ -4652,6 +4649,7 @@ fn plan(
         expect.copy_rules_from(e);
         expect.refresh_rule_tenting();
     }
+    masks::plan_masks(&mut expect, e, map, &mut st.props)?;
     if let Some(diff) = board_difference(&expect.build(), &e_old.build()) {
         return Err(err(format!(
             "PcbDoc writer saves component moves / rotations / flips, primitive moves, added / deleted tracks, arcs and vias, free track / arc width, layer, net and via size, net only – other change: {}",
@@ -5264,6 +5262,7 @@ fn patch_record(
                     r.swap(g + 21 + k, g + 37 + k);
                 }
                 r.swap(g + 49, g + 51);
+                masks::flip_tenting(rec, r)?;
                 // the pad's own frame is mirrored in Y (the model's flip): a slot turned against its pad turns the
                 // other way – per-layer block byte 262 = hole type (2 = slot), f64 at 267 = its angle (Q-148: a
                 // library pad with a slot at 90° was refused by the self-check after a flip, 90 in the file / 270
@@ -5356,22 +5355,7 @@ fn patch_record(
                 }
                 let (a, b) = (lf(r[5 + 29])?, lf(r[5 + 30])?);
                 (r[5 + 29], r[5 + 30]) = (b, a);
-                if r.get(5 + 66) == Some(&2) {
-                    let f = u16::from_le_bytes([r[6], r[7]]);
-                    let (top, bottom) = (
-                        f & crate::pcbdoc::VIA_TENTED_TOP != 0,
-                        f & crate::pcbdoc::VIA_TENTED_BOTTOM != 0,
-                    );
-                    let mut g =
-                        f & !(crate::pcbdoc::VIA_TENTED_TOP | crate::pcbdoc::VIA_TENTED_BOTTOM);
-                    if bottom {
-                        g |= crate::pcbdoc::VIA_TENTED_TOP;
-                    }
-                    if top {
-                        g |= crate::pcbdoc::VIA_TENTED_BOTTOM;
-                    }
-                    r[6..8].copy_from_slice(&g.to_le_bytes());
-                }
+                masks::flip_tenting(rec, r)?;
             }
         }
         Rec::Regions | Rec::Bodies => {
@@ -5384,6 +5368,8 @@ fn patch_record(
 
 #[path = "pcbwrite_bodies.rs"]
 mod bodies;
+#[path = "pcbwrite_masks.rs"]
+mod masks;
 use bodies::{finish_extruded_body, old_form_to_board};
 
 /// Write `edited` (read from `template` and then moved / rotated) to `path`.
@@ -6179,6 +6165,9 @@ fn write_pcbdoc_on(
                         f |= crate::pcbdoc::PRIM_UNLOCKED;
                     }
                     r[fo..fo + 2].copy_from_slice(&f.to_le_bytes());
+                }
+                if let Some(m) = &pp.masks {
+                    masks::patch_masks(rec, &mut r, m)?;
                 }
                 stats.patched += 1;
             }
