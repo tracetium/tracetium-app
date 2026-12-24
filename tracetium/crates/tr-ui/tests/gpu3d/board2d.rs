@@ -297,6 +297,54 @@ fn the_card_keeps_the_boards_in_use() {
     assert_eq!(gpu.uploaded(), 0);
 }
 
+/// All boards together stay within the limit: a board not drawn any more makes room, one that is drawn does not, and
+/// what has no room is drawn by the painter.
+#[test]
+fn the_card_is_not_filled_beyond_the_limit() {
+    let _serial = serial();
+    let Some((_, dev, q)) = device() else {
+        eprintln!("no wgpu adapter – skipped");
+        return;
+    };
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let mut screen = Screen::new(&dev, &q, 1.0, format);
+    let (a, b) = (build_scene(&board(60)), build_scene(&board(60)));
+    let large = |s: &BoardScene| -> Vec<u64> {
+        (s.layers.iter().chain([&s.holes]))
+            .filter(|l| l.idx.len() / 3 >= 4096)
+            .map(|l| l.pos.len() as u64 * 8 + l.idx.len() as u64 * 4)
+            .collect()
+    };
+    let (sizes, v) = (large(&a), view((50.0, 40.0), 5.0));
+    let all: u64 = sizes.iter().sum();
+    let gpu = Arc::new(BoardGpu::new(dev.clone(), q.clone(), format).with_limit(all));
+    set_mesh_sink(&screen.ctx, gpu.clone());
+    let mut frame = |paint: &dyn Fn(&Painter)| {
+        gpu.begin_frame();
+        screen.frame(paint).1
+    };
+    let (first, second) = (draw(&a, v), draw(&b, v));
+    frame(&first);
+    assert_eq!((frame(&first), gpu.uploaded()), (sizes.len(), sizes.len()));
+    // both in view: the second one has no room
+    let both = |p: &Painter| {
+        first(p);
+        second(p);
+    };
+    for _ in 0..3 {
+        assert_eq!((frame(&both), gpu.uploaded()), (sizes.len(), sizes.len()));
+    }
+    // the first one behind another tab: its room goes to the second one
+    let got: Vec<usize> = (0..4).map(|_| frame(&second)).collect();
+    assert_eq!(got[3], sizes.len(), "{got:?}");
+    assert_eq!(gpu.uploaded(), sizes.len());
+    assert_eq!(frame(&first), 0, "a new entry waits a frame");
+    // a limit below one mesh: everything by the painter
+    let none = Arc::new(BoardGpu::new(dev.clone(), q.clone(), format).with_limit(100));
+    assert_eq!(same(&mut screen, &none, "no room", &draw(&a, v)), 0);
+    assert_eq!(none.uploaded(), 0);
+}
+
 /// Not a check: prints the time the program needs for a frame's board (paint, tessellate, hand over to the card) and
 /// what it sends, by the painter alone and from the graphics memory. The time of the card itself is not in it.
 /// `cargo test --release -p tr-ui --test gpu3d measure_ -- --ignored --nocapture` (about 6 minutes without a graphics card)

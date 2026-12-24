@@ -1,6 +1,6 @@
 //! Large layer meshes of the 2D board view kept on the graphics card (QUEUE Q-445): the corners go there once, a frame
 //! sends only the view and the colour of every layer. The painter path of `tr_render::board` stays for small meshes,
-//! for a small part of a large one, for the first frame of a mesh and wherever no wgpu renderer is installed.
+//! for a small part of a large one, over the limit of the memory it may take, for the first frame of a mesh and wherever no wgpu renderer is installed.
 //!
 //! The picture is the painter's: same triangles in the same order, blended by the same rule in the same render pass
 //! (without egui's dither noise, which can change a translucent pixel by one step of 255).
@@ -22,6 +22,10 @@ const MAX_ERROR: f64 = 0.02;
 
 /// A mesh that was not drawn for this many frames leaves the graphics memory (a board in a tab behind).
 const KEEP_FRAMES: u64 = 600;
+
+/// All meshes together take at most this much of the graphics memory, in bytes: running out of it ends the program.
+/// Room for more than 20 million triangles.
+const MAX_BYTES: u64 = 512 << 20;
 
 const SHADER: &str = r#"
 struct U { scale: vec2f, shift: vec2f, color: vec4f };
@@ -46,6 +50,8 @@ struct GpuMesh {
     corners: wgpu::Buffer,
     indices: wgpu::Buffer,
     count: u32,
+    /// Its size in the graphics memory.
+    bytes: u64,
     /// The world point the corners are stored around.
     origin: [f64; 2],
 }
@@ -68,6 +74,8 @@ pub struct BoardGpu {
     layout: wgpu::BindGroupLayout,
     /// Frames of the program so far. Not egui's number: that one counts every program window for itself.
     frame: AtomicU64,
+    /// See [`MAX_BYTES`].
+    limit: u64,
     /// By the address of the mesh's token, which is not used again while the entry holds its [`Weak`].
     meshes: Mutex<HashMap<usize, Entry>>,
 }
@@ -167,8 +175,14 @@ impl BoardGpu {
             pipeline: Arc::new(pipeline),
             layout,
             frame: AtomicU64::new(0),
+            limit: MAX_BYTES,
             meshes: Mutex::default(),
         }
+    }
+
+    /// The same with another limit for all meshes together, in bytes (tests).
+    pub fn with_limit(self, limit: u64) -> BoardGpu {
+        BoardGpu { limit, ..self }
     }
 
     fn meshes(&self) -> MutexGuard<'_, HashMap<usize, Entry>> {
@@ -187,41 +201,45 @@ impl BoardGpu {
             .retain(|_, e| e.token.strong_count() > 0 && now - e.last <= KEEP_FRAMES);
     }
 
-    /// The mesh on the card, uploaded when it is drawn in a second frame.
+    /// The mesh on the card, uploaded when it is drawn in a second frame. `None` when there is no room for it.
     fn mesh(&self, lm: &LayerMesh) -> Option<Arc<GpuMesh>> {
         let frame = self.frame.load(Relaxed);
+        let key = Arc::as_ptr(lm.token()) as usize;
         let mut all = self.meshes();
-        let e = all
-            .entry(Arc::as_ptr(lm.token()) as usize)
-            .or_insert_with(|| Entry {
-                token: Arc::downgrade(lm.token()),
-                mesh: None,
-                first: frame,
-                last: frame,
-            });
+        let e = all.entry(key).or_insert_with(|| Entry {
+            token: Arc::downgrade(lm.token()),
+            mesh: None,
+            first: frame,
+            last: frame,
+        });
         e.last = frame;
-        if e.mesh.is_none() && frame > e.first {
-            e.mesh = self.upload(lm).map(Arc::new);
+        if e.mesh.is_some() || frame == e.first {
+            return e.mesh.clone();
         }
-        e.mesh.clone()
+        let (corners, indices) = (lm.pos.len() as u64 * 8, lm.idx.len() as u64 * 4);
+        if corners.max(indices) > self.device.limits().max_buffer_size
+            || !make_room(&mut all, self.limit, corners + indices, frame)
+        {
+            return None;
+        }
+        let mesh = Arc::new(self.upload(lm)?);
+        all.get_mut(&key)?.mesh = Some(mesh.clone());
+        Some(mesh)
     }
 
-    /// `None` when a buffer of the mesh would be larger than the card allows.
     fn upload(&self, lm: &LayerMesh) -> Option<GpuMesh> {
+        let count = u32::try_from(lm.idx.len()).ok()?;
         let origin = middle(lm);
         let corners: Vec<u8> = (lm.pos.iter())
             .flat_map(|p| [(p[0] - origin[0]) as f32, (p[1] - origin[1]) as f32])
             .flat_map(f32::to_le_bytes)
             .collect();
         let indices: Vec<u8> = lm.idx.iter().flat_map(|i| i.to_le_bytes()).collect();
-        let most = self.device.limits().max_buffer_size;
-        if corners.len().max(indices.len()) as u64 > most {
-            return None;
-        }
         Some(GpuMesh {
             corners: self.buffer(&corners, wgpu::BufferUsages::VERTEX),
             indices: self.buffer(&indices, wgpu::BufferUsages::INDEX),
-            count: u32::try_from(lm.idx.len()).ok()?,
+            count,
+            bytes: (corners.len() + indices.len()) as u64,
             origin,
         })
     }
@@ -236,6 +254,30 @@ impl BoardGpu {
         self.queue.write_buffer(&b, 0, bytes);
         b
     }
+}
+
+/// Is there room for `bytes` more within `limit`? Meshes that are not drawn now (`frame` or the one before) leave for
+/// it, the one drawn longest ago first; when that does not help, none does.
+fn make_room(all: &mut HashMap<usize, Entry>, limit: u64, bytes: u64, frame: u64) -> bool {
+    let size = |e: &Entry| e.mesh.as_ref().map_or(0, |m| m.bytes);
+    let mut used: u64 = all.values().map(size).sum();
+    let mut idle: Vec<(u64, usize, u64)> = (all.iter())
+        .filter(|(_, e)| e.mesh.is_some() && e.last + 1 < frame)
+        .map(|(k, e)| (e.last, *k, size(e)))
+        .collect();
+    let needed = used.saturating_add(bytes).saturating_sub(limit);
+    if idle.iter().map(|x| x.2).sum::<u64>() < needed {
+        return false;
+    }
+    idle.sort_unstable();
+    for (_, key, size) in idle {
+        if used.saturating_add(bytes) <= limit {
+            break;
+        }
+        all.remove(&key);
+        used -= size;
+    }
+    true
 }
 
 /// The middle of the box around `lm`.
