@@ -600,6 +600,15 @@ fn the_dfm_check_of_the_open_files_finds_what_the_check_of_the_folder_finds() {
     h.get_by_label("Clear DFM Marks").click();
     h.run_steps(2);
     assert!(ready(&h, &k).dfm.is_none());
+    // marks found with other layers do not stay either
+    h.state_mut().dfm_start_view(&k, id).unwrap();
+    assert!(h.state_mut().dfm_wait());
+    let i = file(&h, &k, "copper_l1.gbr");
+    let r = h.state_mut().fab.views.get_mut(&k).unwrap();
+    let r = r.ready_mut().unwrap();
+    assert!(r.dfm.is_some());
+    r.set_function(i, Some(FabFunction::Copper(1)));
+    assert!(r.dfm.is_none());
 }
 
 #[test]
