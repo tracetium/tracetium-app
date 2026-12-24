@@ -27,6 +27,7 @@ mod holes_of;
 mod index_regress;
 mod keepout_drc;
 mod keepout_prims;
+mod keepout_restrictions;
 mod licences;
 mod model_adapter;
 mod model_rules;
