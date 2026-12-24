@@ -27,6 +27,7 @@ pub mod prof;
 pub mod ratsnest;
 pub mod routed;
 pub mod shape;
+pub mod spokes;
 pub mod stored;
 pub mod synth;
 pub mod tiled;

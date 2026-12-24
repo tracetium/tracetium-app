@@ -249,6 +249,10 @@ pub fn fields(ty: &RuleType) -> &'static [Field] {
             f!("RELIEFENTRIES", "Conductors", Int),
             f!("AIRGAPWIDTH", "Air Gap Width", Length),
             f!("POLYGONRELIEFANGLE", "Rotation", Text),
+            // keys a rule holds once Conductors Auto was set in the reference (Q-438)
+            f!("CONDUCTORBYPADEDGE", "Conductors Auto", Bool),
+            f!("ENABLEMINDISTANCE", "Use Min Distance", Bool),
+            f!("MINDISTANCE", "Min Distance", Length),
         ],
         T::PlaneConnect => &[
             f!("PLANECONNECTSTYLE", "Connect Style", CONNECT),

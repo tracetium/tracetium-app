@@ -12,6 +12,7 @@ use crate::drc::ClearanceRule;
 use crate::index::{LayerId, LayerMask, ObjId, Placement};
 use crate::pour::{Hatch, PadConnect, PourOpts, ReliefAngles, Zone};
 use crate::shape::*;
+use crate::spokes::{spoke_angle, AutoSpokes};
 use std::collections::HashMap;
 use tr_model::rules::{scope_matches, scope_matches_kind, ObjCtx, Scope};
 use tr_model::{
@@ -64,11 +65,8 @@ pub const SPOKE_ORIGIN: crate::pour::SpokeOrigin = crate::pour::SpokeOrigin::Sha
 /// at a slit it ignored; RefEDA's DRC along the slit is not probed – P3d).
 pub const OUTLINE_SLITS: bool = false;
 
-/// Spoke angle of plane reliefs whose plane-connect rule stores no angle:
-/// 0° (spokes on the board axes) until probe L2 answers RefEDA's default
-/// (then this one constant flips, e.g. to 45.0;
-/// `tests/refeda_probes.rs::probe_l2_*` covers both).
-pub const PLANE_RELIEF_ANGLE: f64 = 0.0;
+/// `tests/refeda_probes.rs::probe_l2_*` covers this angle and 0°.
+pub use tr_model::rules::PLANE_RELIEF_ANGLE;
 
 /// A plane relief with zero conductor width: no spoke, the land is isolated
 /// and a starved relief (`Isolated`, behaviour up to run 50) until probe L3
@@ -145,7 +143,7 @@ pub fn connect_of(c: ConnectStyle, angle_deg: f64) -> PadConnect {
             gap: air_gap,
             spoke_hw: conductor_width / 2,
             spokes: entries,
-            angle_deg,
+            angle_deg: spoke_angle(entries, angle_deg),
         },
     }
 }
@@ -1718,7 +1716,7 @@ pub fn pour_opts(b: &Board, p: &tr_model::Polygon) -> PourOpts {
     // `IsVia` / `IsPoly` evaluate (run 15). A `PolygonConnectFull` rule wins
     // over a plain `PolygonConnect` (tr-io-refeda emits both for one rule).
     let poly_ctx = ctx;
-    let style_for = |land: &str| -> (PadConnect, f64) {
+    let style_for = |land: &str| -> (PadConnect, f64, Option<Coord>) {
         let full = resolve_pair(
             b,
             |k| matches!(k, RuleKind::PolygonConnectFull { .. }),
@@ -1734,17 +1732,20 @@ pub fn pour_opts(b: &Board, p: &tr_model::Polygon) -> PourOpts {
                     th_pad_angle,
                     smd_pad_angle,
                     via_angle,
+                    th_pad_auto,
+                    smd_pad_auto,
+                    via_auto,
                 },
             ..
         }) = full
         {
-            let (st, a) = match land {
-                "SMDPad" => (*smd_pad, *smd_pad_angle),
-                "Via" => (*via, *via_angle),
-                _ => (*th_pad, *th_pad_angle),
+            let (st, a, auto) = match land {
+                "SMDPad" => (*smd_pad, *smd_pad_angle, *smd_pad_auto),
+                "Via" => (*via, *via_angle, *via_auto),
+                _ => (*th_pad, *th_pad_angle, *th_pad_auto),
             };
             let a = if a.is_finite() { a } else { DEFAULT_ANGLE };
-            return (connect_of(st, a), a);
+            return (connect_of(st, a), a, auto);
         }
         match resolve_pair(
             b,
@@ -1755,11 +1756,11 @@ pub fn pour_opts(b: &Board, p: &tr_model::Polygon) -> PourOpts {
             Some(tr_model::Rule {
                 kind: RuleKind::PolygonConnect { style },
                 ..
-            }) => (connect_of(*style, DEFAULT_ANGLE), DEFAULT_ANGLE),
-            _ => (DEFAULT_RELIEF, DEFAULT_ANGLE),
+            }) => (connect_of(*style, DEFAULT_ANGLE), DEFAULT_ANGLE, None),
+            _ => (DEFAULT_RELIEF, DEFAULT_ANGLE, None),
         }
     };
-    let ((th, a_th), (smd, a_smd), (via, a_via)) =
+    let ((th, a_th, auto_th), (smd, a_smd, auto_smd), (via, a_via, auto_via)) =
         (style_for("Pad"), style_for("SMDPad"), style_for("Via"));
     let (th, smd, via) = match s.connect {
         Some(c) => (
@@ -1795,6 +1796,15 @@ pub fn pour_opts(b: &Board, p: &tr_model::Polygon) -> PourOpts {
             pad: a_th,
             smd: a_smd,
             via: a_via,
+        },
+        // the polygon's own connect style names its number of conductors
+        auto_spokes: match s.connect {
+            Some(_) => AutoSpokes::default(),
+            None => AutoSpokes {
+                pad: auto_th,
+                smd: auto_smd,
+                via: auto_via,
+            },
         },
         spoke_frame: SPOKE_FRAME,
         spoke_origin: SPOKE_ORIGIN,
