@@ -1,8 +1,9 @@
 //! PcbDoc writer: the second place of a board text (Q-137). A child module of `pcbwrite` (G23 split).
 //!
 //! The geometry block of a `Texts6` record holds a second point, i32 x at 232 and i32 y at 236. Measured in the
-//! reference tool 26.10.1 (2026-12-24): with `00 00 00 80 00 00 00 80` there the text stands at its position (bytes
-//! 13 / 17); with zeros it opens at (0, 0), whatever its position is. So "no second place" is i32::MIN twice.
+//! reference tool 26.10.1 (2026-12-24): on opening, this absolute point replaces the position (bytes 13 / 17), so
+//! zeros put the text at (0, 0) – free strings, designators and comments alike. `00 00 00 80 00 00 00 80` (i32::MIN
+//! twice) = "no second place"; all 7439 texts of the 264 boards saved by that tool that were looked at hold it.
 //! A text saved by that tool repeats its position at 244 / 248; alone it does not decide where the text opens.
 //! Older, shorter blocks have no such fields.
 
