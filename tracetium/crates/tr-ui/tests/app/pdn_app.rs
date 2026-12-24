@@ -11,6 +11,7 @@ use tr_model::units::{mil, to_mil, Point};
 use tr_model::ObjectId;
 use tr_pdn_tree::settings::{DeviceKind, Limit, LoadCurrent, NetRole, PowerNetwork};
 use tr_ui::closecmd::CloseScope;
+use tr_ui::pdn::change::Change;
 use tr_ui::pdn::view::Step;
 use tr_ui::{AppRequest, Tab, TracetiumApp};
 
@@ -600,6 +601,37 @@ fn closing_the_project_asks_for_the_windows_and_for_the_setup() {
         }
     }
     assert!(!prj.with_file_name("Demo.TrPdn").exists());
+}
+
+/// Two boards of one name in two folders: the setups have the same file name before the first save, and still each of
+/// them is asked about.
+#[test]
+fn setups_of_the_same_name_are_asked_about_one_by_one() {
+    let prj = project("same_name", 1);
+    let dir = prj.parent().unwrap();
+    std::fs::create_dir_all(dir.join("Sub")).unwrap();
+    std::fs::copy(dir.join(DOC), dir.join("Sub").join(DOC)).unwrap();
+    let text = std::fs::read_to_string(&prj).unwrap();
+    let more = "[Document8]\r\nDocumentPath=Sub\\Demo.PcbDoc\r\n[Parameter1]";
+    std::fs::write(&prj, text.replace("[Parameter1]", more)).unwrap();
+    let mut h = with_board(&prj);
+    let app = h.state_mut();
+    let boards = [DOC, "Sub\\Demo.PcbDoc"];
+    for b in boards {
+        app.open_document(b);
+        let limit = Change::Limit(0, Limit::Set(70_000));
+        app.edit_power_setup(b, "Test", |doc, basis, ids| limit.apply(doc, basis, ids))
+            .unwrap();
+        assert_eq!(app.power_setup_name(b), "Demo.TrPdn");
+    }
+    assert_eq!(app.unsaved_power_setups().len(), 2);
+    app.close_scope(CloseScope::Project);
+    h.run_steps(4);
+    for _ in boards {
+        assert!(h.state().project.is_some());
+        click(&mut h, "Don't Save");
+    }
+    assert!(h.state().project.is_none());
 }
 
 /// As long as the program does not offer the power analysis, a typed path does not open it either.
