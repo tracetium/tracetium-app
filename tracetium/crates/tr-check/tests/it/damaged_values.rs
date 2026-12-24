@@ -537,3 +537,17 @@ fn objects_of_over_two_metres_do_not_stop_a_check() {
         }
     }
 }
+
+/// The starved-thermal option pours again: a track with a negative width beyond the reach stopped it.
+#[test]
+fn a_far_track_of_negative_width_does_not_stop_the_starved_thermals() {
+    let mut b = BoardBuilder::from_board(zoo_board());
+    let n = b.net("X");
+    let (a, e) = (p(1_073_741, -1_073_741), p(100, 2_147_000));
+    b.add_track(TOP, a, e, -LIMIT, Some(n));
+    let r = batch(&b.build());
+    assert!(r
+        .warnings
+        .iter()
+        .any(|w| w.starts_with("Starved thermals: ")));
+}

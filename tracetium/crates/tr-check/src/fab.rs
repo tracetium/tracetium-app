@@ -1504,8 +1504,8 @@ fn move_image(img: &mut Image, d: Point) {
 }
 
 /// Copper balance (R5 phase 3): the share of the board area every copper layer covers, in percent, from the layer
-/// as the Gerber writer draws it (pours as stored, plane clearances cut). Empty without a board outline. An outline far from the origin is computed near it;
-/// what the polygon engine cannot reach then is left out and said in `notes`.
+/// as the Gerber writer draws it (pours as stored, plane clearances cut). Empty without a board outline. An outline far from the
+/// origin is computed near it; what the polygon engine cannot reach then is left out and said in `notes`.
 pub fn copper_coverage(board: &Board, notes: &mut Vec<String>) -> Vec<(u8, f64)> {
     let tol = units::mm(0.01);
     let outline = board.outline();

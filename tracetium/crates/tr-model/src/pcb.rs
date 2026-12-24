@@ -511,7 +511,11 @@ pub(crate) fn arc_bbox(c: Point, radius: Coord, (from, to): (Angle, Angle), widt
             r.include(at(quarter));
         }
     }
-    r.inflate(width / 2)
+    if radius < 0 {
+        // a damaged file: whatever is drawn lies within the circle
+        r = r.union(Rect::new(c, c).inflate(radius.saturating_abs()));
+    }
+    r.inflate((width / 2).max(0))
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

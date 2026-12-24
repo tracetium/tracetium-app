@@ -63,6 +63,11 @@ fn within_gap(v: Coord) -> bool {
     v.unsigned_abs() <= GAP.unsigned_abs()
 }
 
+/// The box of a line. A negative width of a damaged file does not hide where its ends lie.
+fn line_bbox(a: Point, b: Point, width: Coord) -> Rect {
+    Rect::new(a, b).inflate((width / 2).max(0))
+}
+
 fn grown(r: Rect, e: &Expansion) -> Rect {
     match e {
         Expansion::Manual(v) => r.inflate((*v).max(0)),
@@ -78,7 +83,7 @@ impl Extent for Pad {
 }
 impl Extent for Track {
     fn extent(&self) -> Option<Rect> {
-        Some(self.bbox())
+        Some(line_bbox(self.start, self.end, self.width))
     }
 }
 impl Extent for Arc {
@@ -88,9 +93,11 @@ impl Extent for Arc {
 }
 impl Extent for Via {
     fn extent(&self) -> Option<Rect> {
-        let r = self
-            .bbox()
-            .union(Rect::new(self.position, self.position).inflate(self.hole / 2));
+        let largest = self
+            .per_layer
+            .values()
+            .fold(self.diameter, |a, b| a.max(*b));
+        let r = line_bbox(self.position, self.position, largest.max(self.hole));
         Some(grown(r, &self.solder_mask))
     }
 }
@@ -167,7 +174,7 @@ impl Extent for Text {
 impl Extent for Keepout {
     fn extent(&self) -> Option<Rect> {
         Some(match &self.geom {
-            KeepoutGeom::Track { start, end, width } => Rect::new(*start, *end).inflate(width / 2),
+            KeepoutGeom::Track { start, end, width } => line_bbox(*start, *end, *width),
             KeepoutGeom::Arc {
                 center,
                 radius,

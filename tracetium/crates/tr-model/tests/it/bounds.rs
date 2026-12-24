@@ -152,3 +152,26 @@ fn a_damaged_pour_setting_is_held_and_the_pour_kept() {
         assert!(said[0].starts_with("Polygon GND: "), "{said:?}");
     }
 }
+
+/// A negative size of a damaged file must not shrink the box of an object until it seems to lie in the range.
+#[test]
+fn a_negative_size_does_not_hide_an_object_out_of_reach() {
+    let far = Point::new(REACH + MM, 0);
+    for size in [-MM, -REACH, -LIMIT] {
+        let mut b = board();
+        let track = b.add_track(TOP, far, Point::new(0, REACH + MM), size, None);
+        let arc = b.add_arc(TOP, far, 10 * MM, 0.0, 359.0, size, None);
+        let turned = b.add_arc(TOP, far, size, 0.0, 90.0, MM, None);
+        let via = b.add_via(far, size, size, None);
+        let shape = tr_model::PadShape::rect(size, size);
+        let pad = b.add_smd_pad(None, "1", far, TOP, shape, None);
+        let near = b.add_track(TOP, Point::ORIGIN, Point::new(MM, 0), size, None);
+        let b = b.build();
+        let (c, said) = b.within_reach();
+        assert!(c.track(track).is_none(), "{size}");
+        assert!(c.arc(arc).is_none() && c.arc(turned).is_none(), "{size}");
+        assert!(c.via(via).is_none() && c.pad(pad).is_none(), "{size}");
+        assert!(c.track(near).is_some(), "{size}");
+        assert_eq!(said.len(), 4, "{said:?}");
+    }
+}
