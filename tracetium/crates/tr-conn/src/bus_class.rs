@@ -21,6 +21,15 @@ fn range(label: &str) -> Option<(&str, i64, i64)> {
     Some((base, a.min(b), a.max(b)))
 }
 
+/// The class of `classes` that holds the nets of the section `label` under another name.
+pub(crate) fn merged_into<'a>(label: &str, classes: &'a [BusIn]) -> Option<&'a str> {
+    let (base, low, high) = range(label)?;
+    let mut names = classes.iter().map(|(name, _)| name.as_str());
+    names.find(|name| {
+        *name != label && range(name).is_some_and(|(b, x, y)| b == base && x <= low && high <= y)
+    })
+}
+
 /// The classes of the labelled buses `buses` (one per section, with all members its label names). A class none of whose
 /// members is in `exists` is left out (not measured).
 pub(crate) fn classes(
