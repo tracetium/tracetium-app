@@ -1,4 +1,4 @@
-//! The automatic positions of a schematic part's Designator and Comment (no `NotAutoPosition=T`), as measured: they
+//! The automatic positions of a schematic part's Designator and Comment (see [`by_hand`]), as measured: they
 //! follow the edges of the body and the sides that have pins. Used for a part on the cursor and for a part on a sheet
 //! that is turned. UNVERIFIED: after a mirror with X or Y, other fonts than 10 points, a hidden Designator, hidden pins,
 //! and an elliptical arc in a part turned by 180° (measured 50 mil lower than its section, not copied here).
@@ -10,21 +10,12 @@ pub fn is_comment(o: &SchObject) -> bool {
     o.kind == SchKind::Parameter && !o.deleted && o.name.eq_ignore_ascii_case("Comment")
 }
 
-/// `NotAutoPosition=T`: the text was placed by hand.
-fn by_hand(o: &SchObject) -> bool {
-    o.props
-        .get("NotAutoPosition")
-        .is_some_and(|v| v.eq_ignore_ascii_case("T"))
-}
-
-/// A Designator or Comment that was moved without its part is placed by hand from then on (the tool's help: moving a
-/// designator turns its automatic position off), or the next turn of the part would throw the place away. UNVERIFIED:
-/// the place of the key in the record.
-pub fn placed_by_hand(o: &mut SchObject) {
-    if (o.kind == SchKind::Designator || is_comment(o)) && !by_hand(o) {
-        o.props.set("NotAutoPosition", "T");
-        o.touch();
-    }
+/// The automatic position of a Designator or a parameter is switched off (measured): `NotAutoPosition=T`, in a
+/// Designator record `OverrideNotAutoPosition=T`. Dragging or turning the text alone writes neither key, so the next
+/// turn of the part puts such a text back to its automatic place.
+pub(crate) fn by_hand(o: &SchObject) -> bool {
+    o.props.flag("NotAutoPosition")
+        || (o.kind == SchKind::Designator && o.props.flag("OverrideNotAutoPosition"))
 }
 
 /// Put the Designator and the Comment of a part (`part[0]` = the component, then its children) where their automatic

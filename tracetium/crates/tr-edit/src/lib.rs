@@ -597,18 +597,12 @@ impl SheetEditor {
                 }
             }
         }
-        let schdoc = has_extension(&self.sheet.file_name, "SchDoc");
-        let moved: BTreeSet<SchId> = d.rigid.values().map(|o| o.id).collect();
         let mut changes = Vec::new();
         for (i, before) in d
             .rigid
             .into_iter()
             .chain(d.stretch.into_iter().map(|(i, (o, _))| (i, o)))
         {
-            let with_part = before.owner.is_none_or(|w| moved.contains(&w));
-            if schdoc && !with_part && self.sheet.objects[i].location != before.location {
-                autotext::placed_by_hand(&mut self.sheet.objects[i]);
-            }
             let after = self.sheet.objects[i].clone();
             if after.location != before.location
                 || after.points != before.points
@@ -1485,7 +1479,7 @@ pub fn rotate_object_quarters(o: &mut SchObject, center: Point, turns: u8) {
     }
 }
 
-/// A designator or parameter string with Autoposition on (no `NotAutoPosition=T`, the default) stays readable when its
+/// A designator or parameter string with Autoposition on (the default, see `autotext::by_hand`) stays readable when its
 /// part turns: 180° is drawn as 0° and 270° as 90°, the justification turned with it (j → 8 − j), so the string covers
 /// the same box upright instead of standing on its head (RefEDA notes schematic__parameters.md "Autoposition (default
 /// on): component parameter strings keep readable orientation when component rotated"; KB "why is my text upside
@@ -1493,10 +1487,7 @@ pub fn rotate_object_quarters(o: &mut SchObject, center: Point, turns: u8) {
 pub fn keep_readable(o: &mut SchObject) {
     if matches!(o.kind, SchKind::Designator | SchKind::Parameter)
         && o.orientation >= 2
-        && !o
-            .props
-            .get("NotAutoPosition")
-            .is_some_and(|v| v.eq_ignore_ascii_case("T"))
+        && !autotext::by_hand(o)
     {
         o.orientation -= 2;
         if o.justification <= 8 {

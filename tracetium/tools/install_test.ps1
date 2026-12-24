@@ -1138,9 +1138,9 @@ $pu = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::Rea
 $puPart = $pu -match '\|RECORD=1\|(?=[^\x00]*Location\.X=150(\||\x00|$))(?=[^\x00]*Location\.Y=150(\||\x00|$))[^\x00]*Orientation=2(\||\x00|$)'
 $puDesig = @([regex]::Matches($pu, '\|RECORD=34\|[^\x00]*') | ForEach-Object { $_.Value + '|' })
 # Q-446: designator and comment (X/Y in 10 mil) of the part at 150,150 and of the one at 250,150 turned after placing;
-# the designator of the one at 350,150 was dragged before that turn: placed by hand, it turns with its part
+# the designator of the one at 350,150 was dragged before that turn: a drag writes no key, the turn puts it back
 $puText = { param($kind, $text) (@([regex]::Matches($pu, "\|RECORD=$kind\|[^\x00]*") | ForEach-Object { $_.Value + '|' } | Where-Object { $_.Contains("|Text=$text|") -and -not $_.Contains('|IsHidden=') } | ForEach-Object { [regex]::Match($_, 'Location\.X=(-?\d+)\|').Groups[1].Value + '/' + [regex]::Match($_, 'Location\.Y=(-?\d+)\|').Groups[1].Value }) | Sort-Object) -join ',' }
-$puAuto = ((& $puText 34 'R?') -eq '140/154,254/150,316/140') -and ((& $puText 41 'RES') -eq '140/136,254/140,354/140') -and ((@($puDesig | Where-Object { $_.Contains('|NotAutoPosition=T|') } | ForEach-Object { $_.Contains('Location.X=316|') }) -join ',') -eq 'True')
+$puAuto = ((& $puText 34 'R?') -eq '140/154,254/150,354/150') -and ((& $puText 41 'RES') -eq '140/136,254/140,354/140') -and -not (@($puDesig | Where-Object { $_.Contains('NotAutoPosition=') }).Count)
 $puOk = $puPart -and $puAuto -and ($puDesig.Count -ge 2) -and -not (@($puDesig | Where-Object { $_.Contains('Orientation=2|') -or $_.Contains('Orientation=3|') }).Count) -and -not (@($puDesig | Where-Object { $_.Contains('|Justification=') }).Count)
 $sheetsOk = $sheetsOk -and ($upu.ok -eq $true) -and ($upu.steps_done -eq $upu.steps_total) -and $puOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and ($upu.ok -eq $true) -and ($upu.steps_done -eq $upu.steps_total) -and $puOk'
 # RUNBOOK §4g gap 17 slice 7: Tab pauses sheet Place › Drawing Tools › Rectangle / Line and Place › Bus Entry; saved

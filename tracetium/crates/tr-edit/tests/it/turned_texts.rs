@@ -107,35 +107,46 @@ fn a_moved_part_a_text_by_hand_and_another_format_are_left_alone() {
     assert_eq!(e.sheet.objects[6].location - at, Point::mil(300.0, 0.0));
 }
 
-/// A text moved without its part is placed by hand: the next turn keeps the place it has on the part.
+/// Measured: dragging a text without its part changes its location alone. Moving the part keeps the text where it is
+/// on the part, the next turn puts it to its automatic place.
 #[test]
-fn a_text_moved_by_hand_keeps_its_place_when_the_part_is_turned() {
+fn a_dragged_text_goes_back_to_its_automatic_place_when_the_part_is_turned() {
     let at = Point::mil(4000.0, 4000.0);
-    let key = |e: &SheetEditor, i: usize| {
-        let v = e.sheet.objects[i].props.get("NotAutoPosition");
-        v.map(str::to_string)
-    };
-    for (moved, other) in [(5, 6), (6, 5)] {
+    for moved in [5usize, 6] {
         let mut e = SheetEditor::new(sheet("Top.SchDoc"));
         let start = e.sheet.clone();
-        e.move_by(&[SchId(moved)], Point::mil(700.0, 50.0), "Move");
-        let i = moved as usize;
-        assert_eq!(key(&e, i).as_deref(), Some("T"));
-        assert_eq!(key(&e, other), None);
-        let place = e.sheet.objects[i].location - at;
+        let from = start.objects[moved].location;
+        e.move_by(&[SchId(moved as u32)], Point::mil(700.0, 50.0), "Move");
+        let mut want = start.objects[moved].clone();
+        want.location = from + Point::mil(700.0, 50.0);
+        want.touch();
+        assert_eq!(e.sheet.objects[moved], want, "the location alone");
+        e.move_by(&[PART], Point::mil(100.0, 0.0), "Move");
+        let place = e.sheet.objects[moved].location;
+        assert_eq!(place, from + Point::mil(800.0, 50.0));
+        e.undo();
         e.rotate90(&[PART], at, "Rotate");
-        let turned = e.sheet.objects[i].location - at;
-        assert_eq!(turned, Point::new(-place.y, place.x));
+        let want = [(200.0, 300.0), (200.0, 200.0)].map(|(x, y)| Point::mil(x, y));
+        assert_eq!(texts(&e), want);
         e.undo();
         e.undo();
-        assert_eq!(e.sheet, start, "the move and the key are one undo step");
+        assert_eq!(e.sheet, start);
     }
-    // with the part, by nothing, and on a sheet of another format the text stays as it is
-    let mut e = SheetEditor::new(sheet("Top.SchDoc"));
-    e.move_by(&[PART, SchId(5)], Point::mil(100.0, 0.0), "Move");
-    e.move_by(&[SchId(5)], Point::mil(0.0, 0.0), "Move");
-    assert_eq!(key(&e, 5), None);
-    let mut e = SheetEditor::new(sheet("top.kicad_sch"));
-    e.move_by(&[SchId(5)], Point::mil(100.0, 0.0), "Move");
-    assert_eq!(key(&e, 5), None);
+}
+
+/// Measured: a designator whose automatic position is switched off has `OverrideNotAutoPosition=T`; it turns with the
+/// part, (x, y) to (-y, x), and gets the next orientation each time.
+#[test]
+fn a_designator_with_its_automatic_position_off_turns_with_the_part() {
+    let at = Point::mil(4000.0, 4000.0);
+    let mut s = sheet("Top.SchDoc");
+    s.objects[5].props.set("OverrideNotAutoPosition", "T");
+    s.objects[5].location = at + Point::mil(50.0, 30.0);
+    let mut e = SheetEditor::new(s);
+    for (turns, x, y) in [(1, -30.0, 50.0), (2, -50.0, -30.0), (3, 30.0, -50.0)] {
+        e.rotate90(&[PART], at, "Rotate");
+        let d = &e.sheet.objects[5];
+        assert_eq!((d.orientation, d.justification), (turns, 0));
+        assert_eq!(d.location - at, Point::mil(x, y));
+    }
 }

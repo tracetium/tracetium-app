@@ -224,7 +224,7 @@ pub(super) fn param_grid(arg: &str) -> Option<Vec<(String, Step)>> {
 /// and no Justification (Q-446, measured: the automatic designator is level, its anchor at the lower left).
 /// A second part at (2500,1500) mil is selected and turned with Space after it was placed: its designator and comment
 /// (RES has none in the library, it gets its name) stand where placing it at 270° would put them. The designator of a
-/// third part at (3500,1500) mil is dragged first: it is placed by hand then and turns with its part.
+/// third part at (3500,1500) mil is dragged first; the turn puts it back to its automatic place (measured).
 pub(super) fn part_upright(arg: &str) -> Option<Vec<(String, Step)>> {
     let k = |path: &str, s: Step| (c(path), s);
     let sch = c("Child.SchDoc");
