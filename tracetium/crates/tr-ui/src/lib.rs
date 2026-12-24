@@ -28,6 +28,7 @@ pub mod convert;
 pub mod copytext;
 pub mod cross_map;
 pub mod cross_probe;
+pub mod cross_select;
 pub mod dfm;
 pub mod dialog;
 pub mod differences;
@@ -6126,6 +6127,7 @@ impl TracetiumApp {
         self.store_sel_filter();
         self.store_conn_prefs();
         self.store_view_cfgs();
+        self.cross_select_sync(ui.ctx());
     }
 
     /// Tool window of Tools › Interactive Length Tuning: target length (mm) and the live status line.
@@ -9108,6 +9110,7 @@ impl TracetiumApp {
             self.param_manager_menu(ui); // Q-410
             ui.separator();
             self.cross_probe_menu(ui); // Q-233
+            self.cross_select_menu(ui);
             ui.separator();
             // R5 library wizard: enabled while a PCB library tab is the active document
             let pcblib = self

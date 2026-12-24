@@ -1061,6 +1061,12 @@ xprobe_ok = uxp233.get("ok") is True and uxp233.get("steps_done") == uxp233.get(
 sheets_ok = sheets_ok and xprobe_ok
 note_sheets("install_test.sh Q-233 xprobe_ok")
 print("Q-233 xprobe", xprobe_ok, uxp233.get("steps_done"), "/", uxp233.get("steps_total"), file=sys.stderr)
+# QUEUE Q-233: xselect – Tools › Cross Select Mode, sheet to board and back (edits nothing, so the report is the proof)
+uxs233 = json.load(open(os.path.join(sys.argv[6], "ui_script_xselect.json")))
+xselect_ok = uxs233.get("ok") is True and uxs233.get("steps_done") == uxs233.get("steps_total")
+sheets_ok = sheets_ok and xselect_ok
+note_sheets("install_test.sh Q-233 xselect_ok")
+print("Q-233 xselect", xselect_ok, uxs233.get("steps_done"), "/", uxs233.get("steps_total"), file=sys.stderr)
 # QUEUE Q-285: pinshort – pads of R1 and R2 without a net dragged onto each other are a short; the report page (written
 # by the last check, after Redo) names both pads
 uq285 = json.load(open(os.path.join(sys.argv[6], "ui_script_pinshort.json")))

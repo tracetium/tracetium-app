@@ -40,6 +40,7 @@ mod context_menu_q178;
 mod create_lib_symbol;
 mod cross_map;
 mod cross_probe;
+mod cross_select;
 mod ctrl_drag;
 mod dfm;
 mod dialogs_close;
