@@ -5388,11 +5388,7 @@ pub fn write_pcbdoc(
     let mut streams = crate::pcbwrite_remove::read_streams(template)?;
     let dropped = crate::pcbwrite_remove::remove_from_streams(&mut streams, &removal)?;
     let (reduced, reduced_map) = removal.reduce(&orig, &map, &dropped);
-    let tmp = path.with_extension("PcbDoc.rm.tmp");
-    crate::records::write_compound_like(&tmp, Some(template), &streams)?;
-    let bytes = std::fs::read(&tmp);
-    let _ = std::fs::remove_file(&tmp);
-    let bytes = bytes?;
+    let bytes = crate::records::compound_like_bytes(Some(template), &streams)?;
     // the pass and the reduced board must agree: what the reader makes of the reduced file has exactly the records
     // of the reduced source map and is the reduced board, object for object
     let (rb, _, rmap) = read_pcbdoc_mapped(edited.name(), &bytes)?;
@@ -6708,10 +6704,10 @@ fn write_pcbdoc_on(
     patch_grids(&mut streams, &orig, edited, &mut stats)?;
     patch_outline(&mut streams, &orig, edited, &mut stats)?;
     stats.streams.sort();
-    let tmp = path.with_extension("PcbDoc.tmp");
-    crate::records::write_compound_like(&tmp, Some(template), &streams)?;
+    let tmp = crate::temp::Temp::beside(path, "PcbDoc")?;
+    crate::records::write_compound_like(tmp.path(), Some(template), &streams)?;
     // self-check: what was written must read back as the edited board
-    let back = std::fs::read(&tmp)?;
+    let back = std::fs::read(tmp.path())?;
     let (rb, _) = read_pcbdoc_bytes(edited.name(), &back)?;
     // Q-318: the free regions written at the end of both region streams – added and replaced (Q-053) ones, in
     // object id order like every appended record – read back after every region kept in place; a replaced region
@@ -6847,13 +6843,12 @@ fn write_pcbdoc_on(
         })
     });
     if let Some(diff) = diff {
-        let _ = std::fs::remove_file(&tmp);
         return Err(err(format!(
             "writer self-check failed, file not replaced: {}",
             diff.chars().take(4000).collect::<String>()
         )));
     }
-    std::fs::rename(&tmp, path)?;
+    tmp.replace(path)?;
     Ok(stats)
 }
 

@@ -44,4 +44,5 @@ mod schdoc;
 mod schlib;
 mod smartunion;
 mod source_link;
+mod temp_files;
 mod text_flags_write;

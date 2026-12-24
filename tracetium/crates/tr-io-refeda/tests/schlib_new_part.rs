@@ -236,6 +236,116 @@ fn corpus_parts_rebuilt_as_new_parts_read_back_alike() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// The text records of a `Data` stream as `KEY=value` lists, a pin as an empty list.
+fn raw_records(data: &[u8]) -> Vec<Vec<(String, String)>> {
+    records::split_raw(data)
+        .unwrap()
+        .iter()
+        .map(|(kind, r)| match kind {
+            0 => records::parse_props(&r[4..])
+                .0
+                .into_iter()
+                .map(|(k, v)| (k.to_ascii_uppercase(), v))
+                .collect(),
+            _ => Vec::new(),
+        })
+        .collect()
+}
+
+/// The Comment record of a part with nothing drawn is, key for key, the measured one: comment set, a
+/// text starting with `=`, and not set (`*`).
+#[test]
+fn the_comment_of_a_part_is_written_as_measured_right_after_the_designator() {
+    let d = dir("comment");
+    let p = sample(&d);
+    let before = std::fs::read(&p).unwrap();
+    for (name, comment, stored) in [
+        ("C1", "Q329 comment", "Q329 comment"),
+        ("C2", "=Value", "=Value"),
+        ("C3", "", "*"),
+        ("C4", " * ", "*"),
+    ] {
+        let objs = vec![
+            ldo_objects().remove(0),
+            ldo_objects().remove(2),
+            schlib::comment_object(comment),
+        ];
+        schlib::add_schlib_component_with_objects(Some(&p), &p, name, "", &objs).unwrap();
+        let bytes = std::fs::read(&p).unwrap();
+        let recs = raw_records(&stream(&bytes, &format!("/{name}/Data")));
+        assert_eq!(recs.len(), 3, "{name}");
+        assert_eq!(recs[1][0], ("RECORD".into(), "34".into()), "{name}");
+        let mut want = vec![
+            ("RECORD", "41"),
+            ("INDEXINSHEET", "-1"),
+            ("OWNERPARTID", "-1"),
+            ("LOCATION.X", "-5"),
+            ("LOCATION.Y", "-15"),
+            ("COLOR", "8388608"),
+            ("FONTID", "1"),
+        ];
+        want.extend([("TEXT", stored), ("NAME", "Comment")]);
+        let (uid, rest) = recs[2].split_last().unwrap();
+        let rest: Vec<(&str, &str)> = rest.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        assert_eq!(rest, want, "{name}");
+        assert_eq!(uid.0, "UNIQUEID");
+        assert!(uid.1.len() == 8 && uid.1.chars().all(|c| c.is_ascii_uppercase()));
+        // the part that was in the library keeps its bytes
+        assert!(stream(&bytes, "/RES/Data") == stream(&before, "/RES/Data"));
+        let lib = schlib::read_schlib_bytes(&bytes).unwrap();
+        let c = lib.iter().find(|c| c.name == name).unwrap();
+        let o = &c.objects[2];
+        assert_eq!(
+            (o.kind, o.name.as_str(), o.text.as_str(), o.hidden),
+            (SchKind::Parameter, "Comment", stored, false)
+        );
+        assert_eq!(o.owner.map(|w| w.0), Some(0));
+    }
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Editing another object of the part keeps the Comment record byte for byte, `IndexInSheet` included.
+#[test]
+fn an_unedited_comment_record_keeps_its_bytes_when_the_part_is_saved() {
+    let d = dir("comment_keep");
+    let p = d.join("Proj.SchLib");
+    let mut objs = ldo_objects();
+    objs.insert(3, schlib::comment_object("LDO 3.3V"));
+    objs[5].props.set("OwnerIndex", "4");
+    schlib::add_schlib_component_with_objects(None, &p, "LDO3", "", &objs).unwrap();
+    let before = std::fs::read(&p).unwrap();
+    let c = schlib::read_schlib_bytes(&before).unwrap().remove(0);
+    let edits: Vec<LibEdit> = c
+        .objects
+        .iter()
+        .enumerate()
+        .map(|(i, o)| {
+            let mut e = LibEdit {
+                props: o.props.clone(),
+                record: Some(i),
+                untouched: o.kind != SchKind::Designator,
+            };
+            if o.kind == SchKind::Designator {
+                e.props.set("Text", "IC?");
+            }
+            e
+        })
+        .collect();
+    schlib::write_schlib_component(&before, &c, &edits, &p).unwrap();
+    let after = std::fs::read(&p).unwrap();
+    let comment = |bytes: &[u8]| -> Vec<u8> {
+        let data = stream(bytes, "/LDO3/Data");
+        let recs = records::split_raw(&data).unwrap();
+        let r = recs
+            .iter()
+            .find(|(k, r)| *k == 0 && r[4..].starts_with(b"|RECORD=41|INDEXINSHEET=-1|"));
+        r.expect("the comment record").1.to_vec()
+    };
+    assert!(comment(&before) == comment(&after));
+    assert!(before != after);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 #[test]
 fn a_new_library_never_overwrites_an_existing_file() {
     let d = dir("exists");
