@@ -805,6 +805,66 @@ fn changed_parameters_of_a_component_are_written_into_its_group_and_read_back() 
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Q-224 T05: a number in a parameter is text all the way from the sheet file to the board file – no digit, zero, sign
+/// or decimal comma is lost, so a transferred value gives no row on the next compare. Another spelling of the same
+/// number is a change (text compare, measured in RefEDA, N-094), and it is written as the sheet spells it.
+#[test]
+fn numbers_in_parameters_keep_their_spelling_through_both_files_and_give_no_new_row() {
+    use tr_io_refeda::schdoc::{new, read_schdoc_bytes, write_schdoc};
+    let (dir, path) = sample("numbers");
+    let texts = [
+        "0.1",
+        "0.30",
+        "2.675",
+        "1,5",
+        "1.50",
+        "-0",
+        "+1.5",
+        ".5",
+        "0603",
+        "1e-9",
+        "0.254mm",
+        "10.0000mil",
+        "123456789012345678.9",
+        "0,10 %",
+    ];
+    // the sheet: saved with the program's writer and read back
+    let blank = tr_io_refeda::blank::blank_schdoc_bytes().unwrap();
+    let mut sheet = read_schdoc_bytes("Sheet1.SchDoc", &blank).unwrap();
+    let kept = sheet.objects.len();
+    for (i, t) in texts.iter().enumerate() {
+        let name = format!("P{i}");
+        sheet.objects.push(new::sheet_parameter(&name, t));
+    }
+    let sheet_path = dir.join("Sheet1.SchDoc");
+    write_schdoc(&sheet, Some(&blank), &sheet_path).unwrap();
+    let back = read_schdoc_bytes("Sheet1.SchDoc", &std::fs::read(&sheet_path).unwrap()).unwrap();
+    let read: Vec<(String, String)> = back.objects[kept..]
+        .iter()
+        .map(|o| (o.name.clone(), o.text.clone()))
+        .collect();
+    assert_eq!(read.iter().map(|(_, t)| t).collect::<Vec<_>>(), texts);
+    // the board: the same texts transferred, saved and compared again
+    let no_lib = |b: &tr_model::Board| Libs {
+        lib: Vec::new(),
+        board: b.clone(),
+        use_lib: false,
+    };
+    let mut design = sample_design(vec![]);
+    design.components[0].parameters = read.clone();
+    let (board, done, rows) = eco_round_trip(&path, &design, &no_lib, &|_| {});
+    assert_eq!((done, rows), (1, Vec::new()));
+    let r1 = board.component_by_designator("R1").unwrap();
+    assert_eq!(r1.user_parameters, Some(read.clone()));
+    // one value spelled in another way: one change, and the board follows the sheet
+    design.components[0].parameters[4].1 = "1.5".into();
+    let (board, done, rows) = eco_round_trip(&path, &design, &no_lib, &|_| {});
+    assert_eq!((done, rows), (1, Vec::new()));
+    let r1 = board.component_by_designator("R1").unwrap();
+    assert_eq!(r1.user_parameters.as_ref().unwrap()[4].1, "1.5");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn an_added_component_is_saved_with_the_parameters_of_its_sheet_component() {
     // from a library footprint (no group to copy) and as a copy of a board component (its group is copied, then

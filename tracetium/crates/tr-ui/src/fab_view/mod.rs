@@ -1083,7 +1083,7 @@ impl TracetiumApp {
         let Some(k) = self.focused_fab() else {
             return;
         };
-        if self.close_prompt.is_some() || self.own_close.is_some() {
+        if self.close_prompt.is_some() {
             return;
         }
         let (close, measure) = ui.input_mut(|i| {

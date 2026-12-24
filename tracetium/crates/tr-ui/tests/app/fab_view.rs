@@ -483,6 +483,14 @@ fn esc_ends_the_measuring_then_the_selection_then_closes_the_tab() {
     h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::F4);
     h.run_steps(3);
     assert!(!tab_open(&h, &k));
+    // Close All Documents closes it too
+    let k = h.state_mut().open_fabrication(Path::new(&k)).unwrap();
+    h.state_mut().fab_wait(&k);
+    h.run_steps(3);
+    let all = tr_ui::closecmd::CloseScope::AllDocuments;
+    h.state_mut().close_scope(all);
+    h.run_steps(3);
+    assert!(!tab_open(&h, &k) && h.state().fab.views.is_empty());
 }
 
 #[test]
