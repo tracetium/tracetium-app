@@ -9,6 +9,8 @@
 use crate::board::{GeomBoard, Kind, Obj, Part, Pin};
 use crate::boolean::{self, Shapes};
 use crate::check::{chord_slack, short_of, EDGE_SLACK};
+use crate::contours::rings_of;
+pub use crate::contours::{poly_of, ring_of};
 use crate::drc::ClearanceRule;
 use crate::index::{LayerId, LayerMask, ObjId, Placement};
 use crate::pour::{Hatch, PadConnect, PourOpts, ReliefAngles, Zone};
@@ -147,24 +149,6 @@ pub fn connect_of(c: ConnectStyle, angle_deg: f64) -> PadConnect {
             angle_deg: spoke_angle(entries, angle_deg),
         },
     }
-}
-
-/// Closed ring of a contour; arcs flattened with chord error ≤ `tol`.
-pub fn ring_of(c: &Contour, tol: Coord) -> Vec<Pt> {
-    c.flatten(tol)
-}
-
-/// tr-model area → geometry polygon (even-odd rings). A hole without a corner (a damaged file) is none.
-pub fn poly_of(s: &tr_model::Shape, tol: Coord) -> Poly {
-    Poly {
-        outer: ring_of(&s.outer, tol),
-        holes: rings_of(&s.holes, tol).collect(),
-    }
-}
-
-fn rings_of(holes: &[Contour], tol: Coord) -> impl Iterator<Item = Vec<Pt>> + '_ {
-    let real = holes.iter().filter(|h| !h.vertices.is_empty());
-    real.map(move |h| ring_of(h, tol))
 }
 
 /// Pad copper shape at `pos` rotated by `rot` (degrees). A custom shape without a corner is a point.

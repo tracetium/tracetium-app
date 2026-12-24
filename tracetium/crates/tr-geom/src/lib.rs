@@ -11,6 +11,7 @@ pub mod board;
 pub mod boolean;
 pub mod check;
 pub mod conn;
+mod contours;
 pub mod diag;
 pub mod dist;
 pub mod drc;
