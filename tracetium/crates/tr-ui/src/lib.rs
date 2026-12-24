@@ -33,6 +33,7 @@ pub mod dim_edit;
 pub mod drc_dialog;
 pub mod eco;
 pub mod editnet;
+pub mod editor_beta_banner;
 mod fill_place;
 pub mod find_similar;
 pub mod find_text;
@@ -63,6 +64,7 @@ pub mod online_drc;
 pub mod open_input;
 pub mod order;
 pub mod outline_edit;
+pub mod overlay;
 pub mod palette;
 mod params_grid;
 pub mod pin_place;
@@ -13510,7 +13512,7 @@ impl Viewer<'_> {
         }
         let capture = self.capture_canvas;
         if let Some(p) = self.project.as_deref_mut().filter(|_| !capture) {
-            paint_editor_beta_banner(ui, &painter, rect, doc, p);
+            editor_beta_banner::paint(ui, &painter, rect, doc, false, p);
         }
         self.paint.insert(doc.to_string(), stats);
     }
@@ -20080,69 +20082,10 @@ impl Viewer<'_> {
         }
         let capture = self.capture_canvas;
         if let Some(p) = self.project.as_deref_mut().filter(|_| !capture) {
-            paint_editor_beta_banner(ui, &painter, rect, doc, p);
+            editor_beta_banner::paint(ui, &painter, rect, doc, true, p);
         }
 
         self.paint.insert(doc.to_string(), stats);
-    }
-}
-
-/// Q-236 (D-129): non-modal dismissible yellow beta notice strip painted at the top-left of the schematic / PCB canvas
-/// `rect`. Consumes zero layout height above `allocate_painter` (so `rect` and `fit` never shift on show or `Dismiss`),
-/// and only the `Dismiss` button is interactive (`egui::Area` at `Order::Middle` over the 58×20 button box) so clicks
-/// and drags under the notice text still reach the canvas (S3-2).
-fn paint_editor_beta_banner(
-    ui: &mut egui::Ui,
-    painter: &egui::Painter,
-    rect: egui::Rect,
-    doc: &str,
-    p: &mut OpenProject,
-) {
-    if !p.editor_beta_warned || p.editor_beta_banner_dismissed {
-        return;
-    }
-    let pal = theme::palette(ui.ctx());
-    let font = egui::FontId::proportional(11.5);
-    let text_col = pal.wrn;
-    let bg = pal.bg2;
-    let border = pal.wrn;
-    let galley = painter.layout_no_wrap(EDITOR_BETA_WARNING.to_string(), font, text_col);
-    let pad = egui::vec2(8.0, 4.0);
-    let btn_size = egui::vec2(58.0, 20.0);
-    let h = galley.size().y.max(btn_size.y) + pad.y * 2.0;
-    let w = (galley.size().x + btn_size.x + pad.x * 3.0).min((rect.width() - 16.0).max(120.0));
-    let strip = egui::Rect::from_min_size(rect.min + egui::vec2(8.0, 6.0), egui::vec2(w, h));
-    painter.rect_filled(strip, 4.0, bg);
-    painter.rect_stroke(
-        strip,
-        4.0,
-        egui::Stroke::new(1.0, border),
-        egui::StrokeKind::Middle,
-    );
-    let btn_rect = egui::Rect::from_min_size(
-        egui::pos2(
-            strip.right() - pad.x - btn_size.x,
-            strip.center().y - btn_size.y * 0.5,
-        ),
-        btn_size,
-    );
-    let text_pos = egui::pos2(
-        strip.left() + pad.x,
-        strip.center().y - galley.size().y * 0.5,
-    );
-    painter.galley(text_pos, galley, text_col);
-    let dismissed = egui::Area::new(egui::Id::new(("editor_beta_dismiss", doc)))
-        .order(egui::Order::Middle)
-        .fixed_pos(btn_rect.min)
-        .show(ui.ctx(), |ui| {
-            ui.set_max_size(btn_size);
-            ui.add_sized(btn_size, egui::Button::new("Dismiss").small())
-                .on_hover_text(EDITOR_BETA_WARNING)
-                .clicked()
-        })
-        .inner;
-    if dismissed {
-        p.editor_beta_banner_dismissed = true;
     }
 }
 

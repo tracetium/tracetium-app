@@ -81,6 +81,7 @@ mod new_project_template;
 mod noerc_symbol;
 mod online_drc;
 mod order;
+mod overlay_layout;
 mod palette;
 mod params_grid;
 mod pin_placement;
