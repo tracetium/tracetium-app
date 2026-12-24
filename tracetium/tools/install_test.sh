@@ -1071,6 +1071,12 @@ picklist_ok = upl397.get("ok") is True and upl397.get("steps_done") == upl397.ge
 sheets_ok = sheets_ok and picklist_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and picklist_ok")
 print("Q-397 picklist", picklist_ok, upl397.get("steps_done"), "/", upl397.get("steps_total"), file=sys.stderr)
+# QUEUE Q-495: cursorinfo – Shift+H and the net under the pointer on Demo.PcbDoc (every check is a step of the script)
+uci495 = json.load(open(os.path.join(sys.argv[6], "ui_script_cursorinfo.json")))
+cursorinfo_ok = uci495.get("ok") is True and uci495.get("steps_done") == uci495.get("steps_total")
+sheets_ok = sheets_ok and cursorinfo_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and cursorinfo_ok")
+print("Q-495 cursorinfo", cursorinfo_ok, uci495.get("steps_done"), "/", uci495.get("steps_total"), file=sys.stderr)
 # QUEUE Q-398: arrangerect – Tools › Component Placement › Arrange Within Rectangle: the saved Demo.PcbDoc has R1 and MH1
 # at their places in the clicked rectangle (800 ... 1300 x 700 ... 1000 mil), side by side on the 0.1 mm snap grid
 uar398 = json.load(open(os.path.join(sys.argv[6], "ui_script_arrangerect.json")))

@@ -311,12 +311,12 @@ fn ring(c: &Contour) -> Vec<[f64; 2]> {
         .collect()
 }
 
-fn shape_pts(s: &WShape) -> (Vec<[f64; 2]>, Vec<Vec<[f64; 2]>>) {
+pub(crate) fn shape_pts(s: &WShape) -> (Vec<[f64; 2]>, Vec<Vec<[f64; 2]>>) {
     (ring(&s.outer), s.holes.iter().map(ring).collect())
 }
 
 /// Pad copper outline (world), rotated + placed.
-fn pad_outline(shape: &PadShape, at: Point, rot: f64) -> Vec<[f64; 2]> {
+pub(crate) fn pad_outline(shape: &PadShape, at: Point, rot: f64) -> Vec<[f64; 2]> {
     let local: Vec<(f64, f64)> = match shape {
         PadShape::Custom { shape } => ring(&shape.outer)
             .into_iter()
@@ -442,6 +442,13 @@ pub fn build_net_scene(
     nets: &std::collections::BTreeSet<tr_model::NetId>,
 ) -> BoardScene {
     scene_of(board, Some(Only::Nets(nets)), &[], None)
+}
+
+/// [`build_net_scene`] of one net without the copper of its pours.
+pub(crate) fn build_net_scene_unpoured(board: &Board, net: tr_model::NetId) -> BoardScene {
+    let pours = board.polygons().iter().filter(|g| g.net == Some(net));
+    let skip: Vec<_> = pours.map(|g| g.id).collect();
+    scene_of(board, Some(Only::Nets(&[net].into())), &skip, None)
 }
 
 /// Tessellate only the objects in `ids` (raw object ids) and the primitives of the components in `ids` – the bright
@@ -930,7 +937,7 @@ pub(crate) fn scene_of(
 pub const HOLE_COLOR: Color32 = Color32::from_rgb(30, 30, 30);
 
 /// Add the triangles of `lm` near the window of `painter` in `color`; a large mesh may be drawn by the sink instead.
-fn add_mesh(painter: &Painter, view: &View, lm: &LayerMesh, color: Color32) {
+pub(crate) fn add_mesh(painter: &Painter, view: &View, lm: &LayerMesh, color: Color32) {
     if crate::board_sink::offer(painter, view, lm, color) {
         return;
     }

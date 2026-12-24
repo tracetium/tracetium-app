@@ -14,6 +14,8 @@
 //!   every run starts without laid-out texts, which egui keeps from one frame to the next
 //! - whole view: the next frames of the same view
 //! - zoomed in: a frame of a window a tenth of the document wide, in its middle
+//! - pointer …: View › Cursor Information and Highlight Net Under Cursor with a pour over the bottom side: the work the
+//!   first move after an edit does once, a move, the first time over the net of the pour, and the frame with it bright
 //! - save: the whole file again after one object moved
 //! - rule check: Tools › Design Rule Check with its default options
 use egui::{Context, LayerId, Painter, Pos2};
@@ -241,6 +243,59 @@ fn context() -> Context {
     ctx
 }
 
+/// What the pointer adds to a frame, on `b` with a poured net that has a hole for every via.
+fn pointer_rows(table: &Table, n: usize, b: &Board, view: &View) {
+    use tr_render::{board::paint_board, board_hover};
+    let mut e = BoardBuilder::from_board(b.clone());
+    let net = e.net("GND");
+    let mut copper = tr_model::Shape::new(b.outline().clone());
+    copper.holes = (b.vias().iter())
+        .map(|v| Contour::circle(v.position, v.diameter / 2 + mil(8.0)))
+        .collect();
+    let pour = e.add_polygon(
+        "GND",
+        Layer::Copper(1),
+        b.outline().clone(),
+        Some(net),
+        Default::default(),
+    );
+    e.polygon_mut(pour).unwrap().fill = Some(vec![copper]);
+    let b = e.build();
+    let (t, index) = Times::of(|| board_hover::HoverIndex::new(&b));
+    table.row(n, "pointer, first move", &t);
+    let c = b.outline().bbox().center();
+    let at = Point::new(c.x / mil(200.0) * mil(200.0), c.y / mil(200.0) * mil(200.0));
+    let find = || {
+        let hit = index.copper_at(&b, at, mil(1.0), &|_| true, None);
+        (hit, index.component_at(at))
+    };
+    let (t, (hit, _)) = Times::of(find);
+    table.row(n, "pointer, a move", &t);
+    assert_eq!(hit.and_then(|h| h.net), Some(net));
+    let scene = tr_render::board::build_scene(&b);
+    let (t, bright) = Times::of(|| index.net_scene(&b, &scene, net));
+    table.row(n, "pointer, a new net", &t);
+    let ctx = context();
+    let mut triangles = [0; 2];
+    for (k, step) in ["whole view, poured", "the same, net bright"]
+        .into_iter()
+        .enumerate()
+    {
+        let (t, all) = Times::of(|| {
+            frame(&ctx, |p| {
+                paint_board(p, view, &scene, &|_| true, None);
+                if k == 1 {
+                    let tint = tr_render::palette::PCB_HOVER_NET;
+                    board_hover::paint_tint(p, view, &bright, &|_| true, tint);
+                }
+            })
+        });
+        table.row(n, step, &t);
+        triangles[k] = all;
+    }
+    assert!(triangles[1] > triangles[0]);
+}
+
 #[test]
 fn board_speed_table() {
     let sizes: &[usize] = if full() {
@@ -287,6 +342,8 @@ fn board_speed_table() {
         let (t, triangles) = Times::of(|| draw(&ctx, &near, &scene));
         table.row(n, "zoomed in", &t);
         assert!(triangles > 0);
+
+        pointer_rows(&table, n, &b, &all);
 
         let mut e = BoardBuilder::from_board(b.clone());
         let id = b.tracks().iter().find(|t| t.net.is_some()).unwrap().id;
