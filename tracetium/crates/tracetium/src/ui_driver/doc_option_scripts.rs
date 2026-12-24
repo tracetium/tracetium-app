@@ -2,8 +2,8 @@
 use super::*;
 
 /// Child.SchDoc of the sample (A4, border with 4 × 4 zones), nothing selected: Sheet Size A2 → 24 zone labels,
-/// Reference Zones off → none, on again; Sheet Size Custom, Width 13000mil, Margin 7000mil refused, X Zones 5; Show Title Block
-/// on; Undo and Redo of it from the Edit menu; File › Save (the install tests read the saved sheet record).
+/// Reference Zones off → none, on again; Sheet Size Custom, Width 13000mil, Margin 7000mil refused, X Zones 5; Show
+/// Title Block on; Undo and Redo of it from the Edit menu; File › Save (the install tests read the saved sheet record).
 pub(super) fn doc_options(arg: &str) -> Option<Vec<(String, Step)>> {
     let k = |path: &str, s: Step| (c(path), s);
     let doc = c("Child.SchDoc");

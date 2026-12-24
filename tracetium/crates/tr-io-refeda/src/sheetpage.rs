@@ -1,7 +1,7 @@
-//! Page options of a SchDoc sheet record (QUEUE Q-347, Q-306): size, border, reference zones and title block. The keys
-//! are the ones measured in RefEDA 26.10.1: `SheetStyle` (absent = A4), `UseCustomSheet=T` with `CustomX` / `CustomY`
-//! in 10 mil units and no `SheetStyle`, `BorderOn`, `TitleBlockOn` and `DocumentBorderStyle=1` (ANSI); a switched-off flag
-//! has no key. `ReferenceZonesOn` is the exception: `T` hides the zones (Q-428).
+//! Page options of a SchDoc sheet record (QUEUE Q-347, Q-306): size, border, reference zones and title block. The
+//! keys are the ones measured in RefEDA 26.10.1: `SheetStyle` (absent = A4), `UseCustomSheet=T` with `CustomX` /
+//! `CustomY` in 10 mil units and no `SheetStyle`, `BorderOn`, `TitleBlockOn` and `DocumentBorderStyle=1` (ANSI); a
+//! switched-off flag has no key. `ReferenceZonesOn` is the exception: `T` hides the zones (Q-428).
 use tr_model::sch::{Props, SchObject, Sheet, MAX_PAGE_UNITS, STANDARD_SHEET_ZONES};
 use tr_model::units::{mil, Coord};
 

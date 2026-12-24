@@ -596,17 +596,17 @@ impl Sheet {
     }
 
     /// Reference zones of the sheet border (the reference tool's border with column numbers 1…n along top / bottom
-    /// and row letters A…n along left / right): `(columns, rows, margin)`, or `None` without zones. A custom
-    /// sheet (`UseCustomSheet`) takes `CustomXZones` / `CustomYZones` / `CustomMarginWidth` (10 mil units) from the
-    /// sheet record; a standard style takes its zones and margin from [`STANDARD_SHEET_ZONES`] (measured in RefEDA for all 18
-    /// styles, QUEUE Q-030), matched by the sheet size. Any other size without `UseCustomSheet` (e.g. a portrait sheet)
-    /// keeps the old estimate: 4 rows, one column per ~280 units of width, 200 mil margin (UNVERIFIED).
+    /// and row letters A…n along left / right): `(columns, rows, margin)`, or `None` without zones. A custom sheet
+    /// (`UseCustomSheet`) takes `CustomXZones` / `CustomYZones` / `CustomMarginWidth` (10 mil units) from the sheet
+    /// record; a standard style takes its zones and margin from [`STANDARD_SHEET_ZONES`] (measured in RefEDA for all
+    /// 18 styles, QUEUE Q-030), matched by the sheet size. Any other size without `UseCustomSheet` (e.g. a portrait
+    /// sheet) keeps the old estimate: 4 rows, one column per ~280 units of width, 200 mil margin (UNVERIFIED).
     ///
-    /// `ReferenceZonesOn` of the sheet record means the opposite of its name (measured in RefEDA 26.10.1 on A4 sheets,
-    /// QUEUE Q-428): `T` switches the zones off – no inner frame, no labels, the title block moves into the sheet
-    /// corner; `F` or no key at all shows them. Switching the border off takes away the frames only: ticks and labels
-    /// stay (measured on an A3 sheet, Q-306). A sheet without a sheet record of its own (`.kicad_sch`, library symbol) shows
-    /// zones only with its border.
+    /// `ReferenceZonesOn` of the sheet record means the opposite of its name (measured in RefEDA 26.10.1 on A4
+    /// sheets, QUEUE Q-428): `T` switches the zones off – no inner frame, no labels, the title block moves into the
+    /// sheet corner; `F` or no key at all shows them. Switching the border off takes away the frames only: ticks and
+    /// labels stay (measured on an A3 sheet, Q-306). A sheet without a sheet record of its own (`.kicad_sch`, library
+    /// symbol) shows zones only with its border.
     pub fn reference_zones(&self) -> Option<(u32, u32, Coord)> {
         if !self.border && self.header.get("HEADER").is_none() {
             return None;
