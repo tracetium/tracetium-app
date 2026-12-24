@@ -299,6 +299,16 @@ impl PnpOptions {
             ..Default::default()
         }
     }
+
+    /// The placement file of an order package: beside its Gerber files, and each part at the point the Pick and
+    /// Place command reports – the centre of its pad centres. The reference point of a connector often is its first
+    /// pin. A part without pads stays at its reference point.
+    pub fn order_package() -> PnpOptions {
+        PnpOptions {
+            point: PlacePoint::PadCentres,
+            ..PnpOptions::beside_gerber()
+        }
+    }
 }
 
 /// Pick-and-place CSV: `Designator,Value,Footprint,Layer,X,Y,Rotation` (mm, degrees).

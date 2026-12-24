@@ -456,7 +456,7 @@ fn the_bill_of_materials_comes_from_the_board_or_from_the_compiled_schematic() {
         tr_out::assembly::pick_and_place_csv(
             &board,
             &Default::default(),
-            &tr_out::assembly::PnpOptions::beside_gerber()
+            &tr_out::assembly::PnpOptions::order_package()
         )
     );
     assert!(!String::from_utf8_lossy(&pnp.bytes).contains("R7"));
