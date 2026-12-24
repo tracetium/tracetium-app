@@ -25,8 +25,9 @@ fn comment_mut(clip: &mut [SchObject]) -> Option<&mut SchObject> {
 }
 
 /// Put the texts of the part on the cursor where their automatic position is; call it after every turn, mirror or
-/// change of the shown part (measured, also without a turn). A text placed by hand and a part without body graphics (not
-/// measured) stay as they are. The rows are those of a 10-point font: the font table of the library is not at hand here.
+/// change of the shown part (measured, also without a turn). A text placed by hand and a part without body graphics
+/// (not measured) stay as they are. The rows are those of a 10-point font: the font table of the library is not at
+/// hand here.
 pub fn settle_texts(clip: &mut [SchObject]) {
     let Some((part, rest)) = clip.split_first() else {
         return;

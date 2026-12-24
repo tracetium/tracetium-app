@@ -1,5 +1,6 @@
 //! Where the texts of a part with automatic position stand (Q-466, measured on 97 parts): the designator, the Comment
-//! and the visible parameters form rows beside the body, and the sides that have pins after a turn or mirror decide which side.
+//! and the visible parameters form rows beside the body, and the sides that have pins after a turn or mirror decide
+//! where the rows are.
 //!
 //! The sheet editor leaves the parts that were not measured as they turn (see [`measured`]).
 use tr_model::sch::{SchKind, SchObject};
