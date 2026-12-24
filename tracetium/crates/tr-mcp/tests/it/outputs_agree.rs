@@ -92,8 +92,7 @@ fn excellon(set: &BTreeMap<String, Vec<u8>>) -> Vec<Drilled> {
         let file = read_excellon(bytes);
         let plated = file.plated().unwrap();
         for h in &file.hits {
-            let diameter =
-                file.tools[&h.tool()].diameter.expect("a diameter") as f64 / mm(0.001) as f64;
+            let diameter = file.tools[&h.tool()].diameter.unwrap() as f64 / mm(0.001) as f64;
             let (a, b) = match h {
                 DrillHit::Drill { at, .. } => (*at, *at),
                 DrillHit::Slot { a, b, .. } => (*a, *b),
