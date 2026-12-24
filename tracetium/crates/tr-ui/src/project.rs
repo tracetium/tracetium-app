@@ -138,6 +138,8 @@ pub struct OpenProject {
     pub loads: u64,
     /// The sheet ↔ board mapping made last (Q-233, [`crate::cross_map`]). Session state.
     pub cross: crate::cross_map::CrossCache,
+    /// What Cross Select Mode has carried over ([`crate::cross_select`]). Session state.
+    pub(crate) cross_seen: Option<crate::cross_select::Seen>,
 }
 
 /// Board view layer state (RefEDA: layer tabs at the bottom, View Configuration panel, single-layer mode Shift+S).
@@ -369,6 +371,7 @@ impl OpenProject {
             conn_defaults: Default::default(),
             loads: 0,
             cross: Default::default(),
+            cross_seen: None,
             kicad,
         })
     }
