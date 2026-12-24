@@ -364,17 +364,20 @@ fn lock_into(r: &mut [u8], locked: bool) {
 
 /// A new record of a keep-out track, arc or fill (one that was deleted, saved and brought back by Undo): the head flag
 /// and the kinds it forbids at body byte `at` – `head_into` writes every new record as no keep-out.
-fn keepout_into(r: &mut [u8], f: &tr_model::PrimFlags, at: usize) -> crate::Result<()> {
+fn keepout_into(r: &mut [u8], f: &tr_model::PrimFlags, at: usize) {
     if !f.keepout {
-        return Ok(());
+        return;
     }
     r[7] |= 0x02;
-    match r.get_mut(5 + at) {
-        Some(b) => *b = f.keepout_restrictions(),
-        None if f.keepout_allows == 0 => {}
-        None => return Err(err("no room for the keep-out restrictions in a new record")),
+    if let Some(b) = r.get_mut(5 + at) {
+        *b = f.keepout_restrictions();
     }
-    Ok(())
+}
+
+/// Can a copy of the template record `r` hold the flags `f`? A short record of an old file has no byte for the
+/// restrictions; it always means that everything is forbidden.
+fn has_room(r: &[u8], f: &tr_model::PrimFlags, at: usize) -> bool {
+    !f.keepout || f.keepout_allows == 0 || r.len() > 5 + at
 }
 
 fn head_into(r: &mut [u8], layer: u8, net: u16) {
@@ -1136,7 +1139,9 @@ fn new_track_record(
         r.extend(body);
         r
     };
-    let tpl = template_record(recs, None).unwrap_or(&fresh);
+    let tpl = template_record(recs, None)
+        .filter(|r| has_room(r, &t.flags, crate::pcbdoc::TRACK_KEEPOUT_MASK))
+        .unwrap_or(&fresh);
     let mut r = tpl.to_vec();
     if r.len() < 5 + 33 {
         return Err(err("track template record too short"));
@@ -1146,7 +1151,7 @@ fn new_track_record(
     set_v7_new(&mut r, 5 + 41, layer); // RefEDA takes the layer from this code, not from the byte
     head_into(&mut r, layer, net_index(t.net, map)?);
     lock_into(&mut r, t.flags.locked);
-    keepout_into(&mut r, &t.flags, crate::pcbdoc::TRACK_KEEPOUT_MASK)?;
+    keepout_into(&mut r, &t.flags, crate::pcbdoc::TRACK_KEEPOUT_MASK);
     set_i32(&mut r, 5 + 13, to_refeda(t.start.x))?;
     set_i32(&mut r, 5 + 17, to_refeda(t.start.y))?;
     set_i32(&mut r, 5 + 21, to_refeda(t.end.x))?;
@@ -1179,7 +1184,9 @@ fn new_arc_record(
         r.extend(body);
         r
     };
-    let tpl = template_record(recs, None).unwrap_or(&fresh);
+    let tpl = template_record(recs, None)
+        .filter(|r| has_room(r, &a.flags, crate::pcbdoc::ARC_KEEPOUT_MASK))
+        .unwrap_or(&fresh);
     let mut r = tpl.to_vec();
     if r.len() < 5 + 33 {
         return Err(err("arc template record too short"));
@@ -1189,7 +1196,7 @@ fn new_arc_record(
     set_v7_new(&mut r, 5 + 52, layer); // RefEDA takes the layer from this code, not from the byte
     head_into(&mut r, layer, net_index(a.net, map)?);
     lock_into(&mut r, a.flags.locked);
-    keepout_into(&mut r, &a.flags, crate::pcbdoc::ARC_KEEPOUT_MASK)?;
+    keepout_into(&mut r, &a.flags, crate::pcbdoc::ARC_KEEPOUT_MASK);
     set_i32(&mut r, 5 + 13, to_refeda(a.center.x))?;
     set_i32(&mut r, 5 + 17, to_refeda(a.center.y))?;
     set_i32(&mut r, 5 + 21, to_refeda(a.radius))?;
@@ -1219,7 +1226,9 @@ fn new_fill_rect_record(
         r.extend(body);
         r
     };
-    let tpl = template_record(recs, Some(5 + 50)).unwrap_or(&fresh);
+    let tpl = template_record(recs, Some(5 + 50))
+        .filter(|r| has_room(r, &f.flags, crate::pcbdoc::FILL_KEEPOUT_MASK))
+        .unwrap_or(&fresh);
     let mut r = tpl.to_vec();
     if r.len() < 5 + 46 {
         return Err(err("fill template record too short"));
@@ -1231,7 +1240,7 @@ fn new_fill_rect_record(
     }
     head_into(&mut r, layer, net_index(f.net, map)?);
     lock_into(&mut r, f.flags.locked);
-    keepout_into(&mut r, &f.flags, crate::pcbdoc::FILL_KEEPOUT_MASK)?;
+    keepout_into(&mut r, &f.flags, crate::pcbdoc::FILL_KEEPOUT_MASK);
     set_i32(&mut r, 5 + 13, to_refeda(f.corner1.x))?;
     set_i32(&mut r, 5 + 17, to_refeda(f.corner1.y))?;
     set_i32(&mut r, 5 + 21, to_refeda(f.corner2.x))?;

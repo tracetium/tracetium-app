@@ -96,12 +96,7 @@ fn region(x: f64, key: &str) -> Vec<u8> {
 }
 
 fn file() -> Vec<u8> {
-    let dir = tmpdir();
-    let sample = dir.join("in.PcbDoc");
-    tr_io_refeda::sample::write_sample_pcbdoc(&sample).unwrap();
-    let bytes = std::fs::read(&sample).unwrap();
-    let mut s = streams(&bytes);
-    for (key, records) in [
+    file_of(vec![
         (
             "Tracks6",
             vec![
@@ -123,7 +118,17 @@ fn file() -> Vec<u8> {
                 region(500.0, "|KEEPOUTRESTRICTIONS=x"),
             ],
         ),
-    ] {
+    ])
+}
+
+/// The sample board with the records of the given streams replaced.
+fn file_of(streams_of: Vec<(&str, Vec<Vec<u8>>)>) -> Vec<u8> {
+    let dir = tmpdir();
+    let sample = dir.join("in.PcbDoc");
+    tr_io_refeda::sample::write_sample_pcbdoc(&sample).unwrap();
+    let bytes = std::fs::read(&sample).unwrap();
+    let mut s = streams(&bytes);
+    for (key, records) in streams_of {
         s.retain(|(n, _)| !n.trim_start_matches('/').starts_with(&format!("{key}/")));
         let count = (records.len() as u32).to_le_bytes().to_vec();
         s.push((format!("/{key}/Header"), count));
@@ -330,4 +335,22 @@ fn a_keepout_region_can_be_added_to_another_board_and_deleted() {
         after.regions().iter().filter(|r| r.flags.keepout).count(),
         0
     );
+}
+
+/// The only track of the file is a short record of an old file, without a byte for the restrictions.
+#[test]
+fn a_new_keepout_does_not_need_a_long_record_in_the_file() {
+    let original = file_of(vec![("Tracks6", vec![track(1, false, 100.0, 45, 0)])]);
+    let mut b = BoardBuilder::from_board(read(&original));
+    for (y, mask) in [(500.0, 27), (600.0, 31)] {
+        let (p, q) = (Point::mil(900.0, y), Point::mil(950.0, y));
+        let id = b.add_track(Layer::Copper(0), p, q, tr_model::mil(10.0), None);
+        let f = &mut b.track_mut(id).unwrap().flags;
+        f.keepout = true;
+        f.set_keepout_restrictions(mask);
+    }
+    let saved = read(&save(b.board(), &original));
+    let mut got = masks(&saved)[0].clone();
+    got.sort_unstable();
+    assert_eq!(got, [(false, 31), (true, 27), (true, 31)]);
 }
