@@ -6535,8 +6535,8 @@ impl TracetiumApp {
         };
         let gopts = tr_out::gerber::GerberOptions {
             software_version: format!("Tracetium {}", VERSION),
-            creation_date: None,
             project_id: Some(prj_name.clone()),
+            ..Default::default()
         };
         let stem = tab_name(doc)
             .trim_end_matches(".PcbDoc")

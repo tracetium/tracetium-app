@@ -61,6 +61,19 @@ pub fn gerber_layers(board: &Board) -> Vec<(OutLayer, String)> {
     v
 }
 
+/// File name of a mechanical layer's Gerber file.
+fn mechanical_file_name(n: u16) -> String {
+    format!("mech_{n}.gbr")
+}
+
+/// The mechanical layer whose file is called `name` ([`mechanical_file_name`]).
+fn mechanical_file_layer(name: &str) -> Option<u16> {
+    name.strip_prefix("mech_")?
+        .strip_suffix(".gbr")?
+        .parse()
+        .ok()
+}
+
 /// Gerber X2 files of the given mechanical layers (`mech_<n>.gbr`, FileFunction `Other,<layer name>`) – not part of
 /// [`fabrication_set`]; the OutJob Gerber X2 output adds the layers its layer selection plots.
 pub fn mechanical_layer_files(board: &Board, layers: &[u16], opts: &GerberOptions) -> Vec<OutFile> {
@@ -69,7 +82,7 @@ pub fn mechanical_layer_files(board: &Board, layers: &[u16], opts: &GerberOption
         .map(|&n| {
             let mut img = image::layer_image(board, OutLayer::Mechanical(n));
             OutFile {
-                name: format!("mech_{n}.gbr"),
+                name: mechanical_file_name(n),
                 bytes: gerber::write_gerber(&mut img, board, opts),
                 skipped: img.skipped.into_iter().collect(),
             }
@@ -243,7 +256,13 @@ pub fn output_package_with(
         assembly::pick_and_place_csv(board, variant, &assembly::PnpOptions::beside_gerber()),
     ));
     files.push(plain("bom.csv", assembly::bom_csv(board, variant)));
-    for side in [tr_model::Side::Top, tr_model::Side::Bottom] {
+    // a component layer is its attributes: without them its flashes would say nothing
+    let component_sides: &[Side] = if opts.attributes {
+        &[Side::Top, Side::Bottom]
+    } else {
+        &[]
+    };
+    for &side in component_sides {
         fmt::take_clamped();
         let bytes = component_layer::component_layer(board, variant, side, opts);
         let clamped = fmt::take_clamped();
@@ -293,6 +312,9 @@ pub fn output_package_with(
         for (what, n) in &f.skipped {
             rep.push_str(&format!("    not represented: {what} x{n}\n"));
         }
+    }
+    if !opts.attributes {
+        rep.push_str("Gerber component layers not written: they need the X2 attributes, which are switched off\n");
     }
     for e in &errors {
         rep.push_str(&format!("ERROR {e}\n"));
