@@ -21,10 +21,10 @@ pub enum TitleBlock {
 }
 
 /// The placeholder text of a title block on a sheet form without a measured look.
-pub const TITLE_BLOCK_PLACEHOLDER: &str = "unsupported: standard title block";
+pub const TITLE_BLOCK_PLACEHOLDER: &str = "unsupported: title block";
 
-/// Sheet styles (indexes in [`STANDARD_SHEET_ZONES`]) without a measured block: A1, A, OrCAD B, C and D.
-const UNMEASURED_STYLES: [usize; 5] = [3, 5, 14, 15, 16];
+/// Sheet styles (indexes in [`STANDARD_SHEET_ZONES`]) without a measured block: OrCAD B, C and D.
+const UNMEASURED_STYLES: [usize; 3] = [14, 15, 16];
 
 /// The sheet style whose name the size field shows; None for a number that names no style.
 fn sheet_style(sheet: &Sheet) -> Option<usize> {
@@ -34,9 +34,9 @@ fn sheet_style(sheet: &Sheet) -> Option<usize> {
         .filter(|i| *i < STANDARD_SHEET_ZONES.len())
 }
 
-/// Which title block `sheet` shows. Never measured, so [`TitleBlock::Unmeasured`]: A1, A, OrCAD B to D, an unknown
-/// style and a custom size that also stores a `SheetStyle`. Some sizes were measured with one of the two blocks only;
-/// the other one is taken as the same, as on every size measured with both.
+/// Which title block `sheet` shows. Never measured, so [`TitleBlock::Unmeasured`]: OrCAD B to D, an unknown style
+/// and a custom size that also stores a `SheetStyle`. OrCAD A was measured with the Standard and OrCAD E with the ANSI
+/// block; the other one of each is taken as the same, as on every size measured with both.
 pub fn title_block(sheet: &Sheet) -> TitleBlock {
     let Some(p) = sheet.objects.first().map(|o| &o.props) else {
         return TitleBlock::Off;
@@ -57,14 +57,10 @@ pub fn title_block(sheet: &Sheet) -> TitleBlock {
 }
 
 /// Lower right corner of the title block: the corner of the zone margin, or of the sheet when the zones are off
-/// (measured, Q-428). The border makes no difference (measured, Q-306).
+/// (measured, Q-428). The border makes no difference (measured, Q-306), except on a sheet without a sheet record of its
+/// own, which has zones only with its border ([`Sheet::reference_zones`]).
 fn block_corner(sheet: &Sheet) -> Point {
-    let hidden = |o: &tr_model::sch::SchObject| o.props.flag("ReferenceZonesOn");
-    let m = if sheet.objects.first().is_some_and(hidden) {
-        0
-    } else {
-        sheet.zone_layout().2
-    };
+    let m = sheet.reference_zones().map_or(0, |(_, _, margin)| margin);
     Point::new(sheet.width - m, m)
 }
 
@@ -108,8 +104,8 @@ pub fn title_block_file(sheet: &Sheet) -> String {
     format!("{}{sep}{}{sep}..{sep}{file}", parts[0], parts[1])
 }
 
-/// What a block draws: hairlines, captions and the size value in the sheet's font 1 (Times New Roman 10 on a new sheet),
-/// black. Offsets in mil from its bottom-left corner; texts by their first glyph origin on the baseline. The right and
+/// What a block draws: hairlines, captions and the size value in the sheet's font 1 (Times New Roman 10 on a new
+/// sheet), black. Offsets in mil from its bottom-left corner; texts by their first glyph origin on the baseline. The right and
 /// bottom edge belong to the frame and are missing without it.
 struct Look {
     width: f64,
@@ -191,8 +187,8 @@ pub fn title_block_placeholder_at(sheet: &Sheet) -> Point {
     block_corner(sheet) + Point::mil(-2000.0, 400.0)
 }
 
-/// The size value: the name of the sheet style, "Orcad A" for OrCAD A. A custom sheet shows "A4" (measured: it stores no
-/// `SheetStyle`).
+/// The size value: the name of the sheet style, "Orcad A" for OrCAD A. A custom sheet shows "A4" (measured: it stores
+/// no `SheetStyle`).
 fn size_name(sheet: &Sheet) -> String {
     sheet_style(sheet)
         .map(|i| STANDARD_SHEET_ZONES[i].0.replace("OrCAD", "Orcad"))

@@ -459,6 +459,7 @@ fn title_blocks_are_drawn_as_measured() {
     let block = |w10: i64, h10: i64, keys: &[(&str, &str)], corner: (f64, f64)| {
         let page = |keys: &[(&str, &str)]| {
             let mut sh = sheet(w10, h10, keys);
+            sh.header.set("HEADER", "Schematic");
             sh.border = keys.contains(&("BorderOn", "T"));
             draw(&sh)
         };
@@ -509,9 +510,9 @@ fn title_blocks_are_drawn_as_measured() {
         (1150, 760, "0", 200.0, true),
         (1550, 1110, "1", 200.0, true),
         (2230, 1570, "2", 300.0, true),
-        (3150, 2230, "3", 300.0, false),
+        (3150, 2230, "3", 300.0, true),
         (4460, 3150, "4", 400.0, true),
-        (950, 750, "5", 200.0, false),
+        (950, 750, "5", 200.0, true),
         (2000, 1500, "7", 300.0, true),
         (4200, 3200, "9", 400.0, true),
         (1100, 850, "10", 200.0, true),
@@ -539,6 +540,12 @@ fn title_blocks_are_drawn_as_measured() {
     assert_eq!(block(1550, 1110, &keys, (15500.0, 0.0)), standard);
     let off = [off[0], off[1], ("ReferenceZonesOn", "T")];
     assert_eq!(block(1550, 1110, &off, (15500.0, 0.0)), standard);
+    // a sheet that stores no page options has zones only with its border: without them the sheet corner
+    let mut plain = sheet(1550, 1110, &on);
+    let corner = |s: &Sheet| tr_render::sheet::standard_block_origin(s).unwrap();
+    assert_eq!(corner(&plain), Point::mil(11800.0, 200.0));
+    plain.border = false;
+    assert_eq!(corner(&plain), Point::mil(12000.0, 0.0));
 }
 
 /// Q-306: switching the border off takes both frames away; the zone ticks and labels stay where they were.
@@ -576,6 +583,8 @@ fn title_blocks_name_the_sheet_size() {
     };
     for (style, name) in [
         ("0", "A4"),
+        ("3", "A1"),
+        ("5", "A"),
         ("6", "B"),
         ("10", "Letter"),
         ("12", "Tabloid"),

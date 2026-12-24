@@ -109,7 +109,7 @@ pub struct PaintStats {
     /// Title blocks (Standard or ANSI) drawn as measured (QUEUE Q-240, Q-306).
     pub title_block: usize,
     /// Title blocks on a sheet form without a measured look, drawn as the placeholder
-    /// `unsupported: standard title block` (Q-240, D-112).
+    /// `unsupported: title block` (Q-240, D-112).
     pub title_block_placeholder: usize,
     /// Special strings whose value came (at least partly) from a project parameter (QUEUE Q-240).
     pub special_from_project: usize,
@@ -2312,8 +2312,8 @@ mod special_string_tests {
         );
     }
 
-    /// Q-240, Q-306: which block a sheet form shows; a form that was never measured gets the placeholder. The File field
-    /// abbreviates like RefEDA (`C:\Users\..\Sheet2.SchDoc`).
+    /// Q-240, Q-306: which block a sheet form shows; a form that was never measured gets the placeholder. The File
+    /// field abbreviates like RefEDA (`C:\Users\..\Sheet2.SchDoc`).
     #[test]
     fn title_block_form_and_file_field() {
         let mut head = SchObject::new(SchId(0), SchKind::Sheet);
@@ -2330,7 +2330,7 @@ mod special_string_tests {
         use TitleBlock::*;
         for style in -1..20 {
             let n = style.to_string();
-            let measured = [0, 1, 2, 4, 6, 7, 8, 9, 10, 11, 12, 13, 17].contains(&style);
+            let measured = (0..=13).contains(&style) || style == 17;
             for (key, block) in [("0", Standard), ("1", Ansi)] {
                 let got = form(true, &[("SheetStyle", &n), ("DocumentBorderStyle", key)]);
                 assert_eq!(got, if measured { block } else { Unmeasured }, "{n}");

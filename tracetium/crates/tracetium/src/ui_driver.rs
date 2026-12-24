@@ -203,7 +203,7 @@ pub enum Step {
     /// Wait until the board's last paint drew exactly .1 3D bodies, .2 of them hatched (QUEUE Q-437).
     WaitBodies(String, usize, usize),
     /// Wait until the sheet painter of this document drew exactly .1 Standard title blocks as measured, exactly .2 as
-    /// the placeholder `unsupported: standard title block`, and at least .3 special strings with a value from a
+    /// the placeholder `unsupported: title block`, and at least .3 special strings with a value from a
     /// project parameter (paint stats `title_block` / `title_block_placeholder` / `special_from_project`, QUEUE Q-240).
     WaitTitleBlock(String, usize, usize, usize),
     /// Wait until the sheet painter of this document drew exactly .1 lines in ClipToRect text frames and counted
@@ -24883,7 +24883,7 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                 ),
                 k(
                     "Messages: the title block placeholder is said",
-                    Step::WaitPrefix(c("[Warning] Child.SchDoc: the standard title block")),
+                    Step::WaitPrefix(c("[Warning] Child.SchDoc: the title block")),
                 ),
                 k(
                     "Projects › double-click Top.SchDoc (another tab in front)",
@@ -24893,7 +24893,7 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                 k("settle", Step::Frames(5)),
                 k(
                     "Messages › double-click the title block row",
-                    Step::DoubleClickPrefix(c("[Warning] Child.SchDoc: the standard title block")),
+                    Step::DoubleClickPrefix(c("[Warning] Child.SchDoc: the title block")),
                 ),
                 k(
                     "Child.SchDoc is centred on the placeholder",

@@ -231,7 +231,7 @@ fn cases() -> Vec<Case> {
                     near: Some(((13850.0, 250.0), 30.0)),
                 },
             ],
-            absent: vec!["A4", "unsupported: standard title block"],
+            absent: vec!["A4", "unsupported: title block"],
             placeholders: 0,
             placeholder: None,
             dashes: None,
