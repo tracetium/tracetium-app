@@ -583,6 +583,39 @@ pub struct LibEdit {
     pub untouched: bool,
 }
 
+/// The Comment parameter (record 41) of a new library part – keys, key order and values as measured (Q-329):
+/// `IndexInSheet=-1`, no `OwnerIndex`, standing after the designator record and before the models; a part whose
+/// comment is not set has the record too, with the text `*` (shown, as measured for a part made without a comment; the
+/// part shows its name instead once it is placed).
+/// The text is stored as given (`=Value` stays `=Value`). The location is the same for every part: placing the part
+/// computes the comment's place anew. A text outside ASCII is UNVERIFIED.
+pub fn comment_object(comment: &str) -> LibEdit {
+    let comment = comment.trim();
+    let set = !comment.is_empty() && comment != UNSET_COMMENT;
+    let mut props = Props(vec![
+        ("RECORD".into(), "41".into()),
+        ("IndexInSheet".into(), NO_SHEET_INDEX.into()),
+        ("OwnerPartId".into(), "-1".into()),
+        ("Location.X".into(), "-5".into()),
+        ("Location.Y".into(), "-15".into()),
+        ("Color".into(), "8388608".into()),
+        ("FontID".into(), "1".into()),
+    ]);
+    props.set("Text", if set { comment } else { UNSET_COMMENT });
+    props.set("Name", "Comment");
+    props.set("UniqueID", crate::schdoc::fresh_unique_id());
+    LibEdit {
+        props,
+        record: None,
+        untouched: false,
+    }
+}
+
+/// The text of a library part's Comment that is not set.
+const UNSET_COMMENT: &str = "*";
+/// `IndexInSheet` of a library part's Comment record.
+const NO_SHEET_INDEX: &str = "-1";
+
 /// SchLib writer v0 (R5): write `objects` (component first) as the `Data` stream of `comp`'s storage into a copy of
 /// `template` (the library file as on disk); every other stream is copied byte for byte. Unchanged objects keep their
 /// record bytes; a changed text record keeps its own keys / spelling / order and gets only the changed values (keys the
@@ -659,16 +692,12 @@ pub fn write_schlib_component(
             }
         }
     }
-    let tmp = path.with_extension("SchLib.tmp");
-    records::write_compound_like(&tmp, Some(template), &streams)?;
-    let checked = std::fs::read(&tmp)
+    let tmp = crate::temp::Temp::beside(path, "SchLib")?;
+    records::write_compound_like(tmp.path(), Some(template), &streams)?;
+    std::fs::read(tmp.path())
         .map_err(crate::Error::from)
-        .and_then(|f| check_written(&f, &comp.storage, &comp.name, objects, &owners));
-    if let Err(e) = checked {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(e);
-    }
-    std::fs::rename(&tmp, path)?;
+        .and_then(|f| check_written(&f, &comp.storage, &comp.name, objects, &owners))?;
+    tmp.replace(path)?;
     Ok(())
 }
 
@@ -833,13 +862,23 @@ fn check_written(
     let got: Vec<Props> = bc
         .objects
         .iter()
-        .map(|o| {
+        .zip(&bc.records)
+        .zip(&want)
+        .map(|((o, raw), w)| {
             let mut p = o.props.clone();
             p.remove("OwnerIndex");
+            // the reader drops `IndexInSheet`: the one value a new record may carry (the Comment of a part) is
+            // compared with the record itself
+            if w.get("IndexInSheet") == Some(NO_SHEET_INDEX)
+                && records::parse_props(raw.get(4..).unwrap_or(&[])).get("IndexInSheet")
+                    == Some(NO_SHEET_INDEX)
+            {
+                p.set("IndexInSheet", NO_SHEET_INDEX);
+            }
             p
         })
         .collect();
-    let same = want.len() == got.len()
+    let same = want.len() == bc.objects.len()
         && want.iter().zip(&got).all(|(a, b)| {
             a.0.len() == b.0.len() && a.0.iter().all(|(k, v)| b.get(k) == Some(v.as_str()))
         });
@@ -865,7 +904,7 @@ fn check_written(
             .zip(&got)
             .position(|(a, b)| a != b)
             .map(|k| format!("object {k}: {:?} vs {:?}", want[k], got[k]))
-            .unwrap_or_else(|| format!("{} vs {} objects", want.len(), got.len()))
+            .unwrap_or_else(|| format!("{} vs {} objects", want.len(), bc.objects.len()))
     };
     Err(crate::Error::Format(format!(
         "self-check failed for {name} – library not replaced ({})",
@@ -938,13 +977,10 @@ fn finish(
     streams: &[(String, Vec<u8>)],
     path: &std::path::Path,
 ) -> crate::Result<()> {
-    let tmp = path.with_extension("SchLib.tmp");
-    records::write_compound_like(&tmp, Some(template), streams)?;
-    if let Err(e) = read_schlib_bytes(&std::fs::read(&tmp)?) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(e);
-    }
-    std::fs::rename(&tmp, path)?;
+    let tmp = crate::temp::Temp::beside(path, "SchLib")?;
+    records::write_compound_like(tmp.path(), Some(template), streams)?;
+    read_schlib_bytes(&std::fs::read(tmp.path())?)?;
+    tmp.replace(path)?;
     Ok(())
 }
 
@@ -1046,9 +1082,9 @@ pub fn add_schlib_component_with_objects(
         None => None,
     };
     let bytes = component_with_objects_bytes(template.as_deref(), name, descr, objects)?;
-    let tmp = path.with_extension("SchLib.tmp");
-    std::fs::write(&tmp, &bytes)?;
-    std::fs::rename(&tmp, path)?;
+    let tmp = crate::temp::Temp::beside(path, "SchLib")?;
+    std::fs::write(tmp.path(), &bytes)?;
+    tmp.replace(path)?;
     Ok(())
 }
 

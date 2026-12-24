@@ -8,6 +8,7 @@ mod basic;
 mod classes;
 mod compare;
 mod components;
+mod cross;
 mod damaged_sizes;
 mod directive_rules;
 mod erc_matrix;

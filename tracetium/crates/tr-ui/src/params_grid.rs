@@ -134,15 +134,34 @@ fn value_menu(
 }
 
 /// Tooltip of the Lock box. A SchDoc stores the lock (Q-355); a KiCad sheet has no key for it, so there it lasts
-/// for the session only.
-fn lock_hint(locked: bool, kicad: bool) -> &'static str {
-    match (locked, kicad) {
-        (true, false) => "Locked: name and value are read-only – click to unlock",
-        (false, false) => "Lock the name and value of this parameter",
-        (true, true) => {
+/// for the session only. A file can make the name or the value alone read-only: the box is open then, as in the
+/// reference tool, and locking and unlocking frees it.
+fn lock_hint(c: &tr_model::sch::SchObject, kicad: bool) -> &'static str {
+    use tr_model::sch::HalfLock;
+    match (c.locked, c.half_lock, kicad) {
+        (true, _, false) => "Locked: name and value are read-only – click to unlock",
+        (false, Some(HalfLock::Name), _) => {
+            "The name is read-only – lock and unlock the parameter to rename it"
+        }
+        (false, Some(HalfLock::Value), _) => {
+            "The value is read-only – lock and unlock the parameter to edit it"
+        }
+        (false, None, false) => "Lock the name and value of this parameter",
+        (true, _, true) => {
             "Locked: name and value are read-only – click to unlock (not saved in a KiCad sheet)"
         }
-        (false, true) => "Lock the name and value of this parameter (not saved in a KiCad sheet)",
+        (false, None, true) => {
+            "Lock the name and value of this parameter (not saved in a KiCad sheet)"
+        }
+    }
+}
+
+/// Tooltip of a read-only name or value.
+fn read_only_hint(c: &tr_model::sch::SchObject) -> &'static str {
+    if c.locked {
+        "Locked – unlock to edit"
+    } else {
+        "Read-only – lock and unlock the parameter to edit"
     }
 }
 
@@ -154,16 +173,16 @@ fn lock_box(ui: &mut egui::Ui, ed: &mut tr_edit::SheetEditor, c: &tr_model::sch:
     let r = ui.checkbox(&mut locked, "🔒");
     let n = format!("Lock {}", c.name);
     r.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, locked, &n));
-    if r.on_hover_text(lock_hint(c.locked, kicad)).changed() {
+    if r.on_hover_text(lock_hint(c, kicad)).changed() {
         place::set_parameter_locked(ed, c.id, locked);
     }
 }
 
-/// The value of parameter `c`: a field, or a read-only text while it is locked.
+/// The value of parameter `c`: a field, or a read-only text while its value is locked.
 fn value_cell(ui: &mut egui::Ui, ed: &mut tr_edit::SheetEditor, c: &tr_model::sch::SchObject) {
-    if c.locked {
+    if c.value_locked() {
         ui.add_enabled(false, egui::Label::new(c.text.as_str()))
-            .on_disabled_hover_text("Locked – unlock to edit the value");
+            .on_disabled_hover_text(read_only_hint(c));
     } else if let Some(t) = prop_text(ui, ("ptxt", c.id.0), &c.text) {
         place::change_parameter(ed, c.id, Some(&t), None);
     }
@@ -207,7 +226,7 @@ enum RowAct {
 }
 
 /// Parameters table of a schematic component: visible / lock / name / value per parameter (except Comment, shown
-/// above), the row menu …, remove (×) and Add. A locked row shows its name and value read-only (Q-340).
+/// above), the row menu …, remove (×) and Add. A locked name or value is shown read-only (Q-340).
 /// `choices` = (document, ⏷ state) for parts (A2); None for owners without a library reference (directives).
 pub(crate) fn component_parameters(
     ui: &mut egui::Ui,
@@ -271,31 +290,30 @@ pub(crate) fn component_parameters(
                     egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, locked, &n)
                 });
                 r.context_menu(|ui| row_menu(ui, c, &mut act));
-                if r.on_hover_text(lock_hint(c.locked, kicad)).changed() {
+                if r.on_hover_text(lock_hint(c, kicad)).changed() {
                     act = Some(RowAct::Lock(c.id, locked));
                 }
-                if c.locked {
+                if c.name_locked() {
                     ui.add_enabled(false, egui::Label::new(c.name.as_str()))
-                        .on_disabled_hover_text("Locked – unlock to rename")
+                        .on_disabled_hover_text(read_only_hint(c))
                         .context_menu(|ui| row_menu(ui, c, &mut act));
+                } else if let Some(n) =
+                    prop_value(ui, ("ppn", c.id.0), &c.name, "Parameter Name", |t| {
+                        text_reason(t.trim(), TextLimits::NOT_EMPTY)
+                    })
+                {
+                    place::rename_parameter(ed, c.id, n.trim());
+                }
+                if c.value_locked() {
                     ui.add_enabled(false, egui::Label::new(c.text.as_str()))
-                        .on_disabled_hover_text("Locked – unlock to edit the value")
+                        .on_disabled_hover_text(read_only_hint(c))
                         .context_menu(|ui| row_menu(ui, c, &mut act));
-                } else {
-                    if let Some(n) =
-                        prop_value(ui, ("ppn", c.id.0), &c.name, "Parameter Name", |t| {
-                            text_reason(t.trim(), TextLimits::NOT_EMPTY)
-                        })
-                    {
-                        place::rename_parameter(ed, c.id, n.trim());
-                    }
-                    if let Some(v) = prop_text(ui, ("ppv", c.id.0), &c.text) {
-                        place::change_parameter(ed, c.id, Some(&v), None);
-                    }
+                } else if let Some(v) = prop_text(ui, ("ppv", c.id.0), &c.text) {
+                    place::change_parameter(ed, c.id, Some(&v), None);
                 }
                 // own column: a `horizontal` cell would take the whole width and make the grid grow every frame
                 match choices.as_mut() {
-                    Some((doc, ch)) if !c.locked => value_menu(ui, doc, ch, c, &mut act),
+                    Some((doc, ch)) if !c.value_locked() => value_menu(ui, doc, ch, c, &mut act),
                     _ => {
                         ui.label("");
                     }
