@@ -888,3 +888,55 @@ fn a_land_with_its_own_connection_does_not_follow_the_rule() {
         check(&b, [true; 3]);
     }
 }
+
+/// Q-438: a pad with its own shape per layer has its own connection per layer; a layer without one follows the rule.
+#[test]
+fn a_connection_for_one_layer_leaves_the_others_to_the_rule() {
+    let own = tr_model::LayerConnect {
+        style: ConnectStyle::NoConnect,
+        detail: tr_model::ConnectDetail {
+            closed_gap: Some(700 * UM),
+            ..Default::default()
+        },
+    };
+    for (on_top, open) in [(true, false), (false, true)] {
+        let (mut b, poly, [th, ..]) = pour_board(None, PourSettings::default());
+        let style = ConnectStyle::Direct;
+        b.add_rule(
+            "pc",
+            1,
+            Scope::All,
+            Scope::All,
+            RuleKind::PolygonConnect { style },
+        );
+        let layers = &mut b.pad_mut(tr_model::PadId(th.0)).unwrap().layer_connects;
+        *(if on_top {
+            &mut layers.top
+        } else {
+            &mut layers.bottom
+        }) = Some(own);
+        let g = from_model(b.board());
+        let rule = ModelClearance::new(b.board());
+        let fill = pour_polygon(&g, b.board(), poly, &rule).unwrap();
+        // the pour is on the top layer; the pad has a radius of 0.8 mm
+        let at = Point::new(5 * MM, 10 * MM);
+        assert_eq!(spoke_at(&fill, at, 1400 * UM, 0.0), open, "top: {on_top}");
+        assert!(spoke_at(&fill, at, 1600 * UM, 0.0));
+    }
+}
+
+/// The closed gap around a rectangular pad has square corners like a relief (measured on a poured board, Q-438).
+#[test]
+fn the_closed_gap_of_a_square_pad_has_square_corners() {
+    let (mut b, poly, [_, smd, ..]) = pour_board(None, PourSettings::default());
+    let p = b.pad_mut(tr_model::PadId(smd.0)).unwrap();
+    p.connect = Some(ConnectStyle::NoConnect);
+    p.connect_detail.closed_gap = Some(500 * UM);
+    let g = from_model(b.board());
+    let rule = ModelClearance::new(b.board());
+    let fill = pour_polygon(&g, b.board(), poly, &rule).unwrap();
+    // pad 1 x 1 mm at (12, 10), so the gap ends 1 mm from its middle on both axes
+    let corner = |d| Point::new(12 * MM + d, 10 * MM + d);
+    assert!(!inside(&fill, corner(990 * UM)));
+    assert!(inside(&fill, corner(1010 * UM)));
+}

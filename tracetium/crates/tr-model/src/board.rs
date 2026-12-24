@@ -1743,6 +1743,7 @@ impl BoardBuilder {
             clearance: None,
             connect: None,
             connect_detail: ConnectDetail::default(),
+            layer_connects: LayerConnects::default(),
             flags: PrimFlags::default(),
         });
         id
@@ -1778,6 +1779,7 @@ impl BoardBuilder {
             clearance: None,
             connect: None,
             connect_detail: ConnectDetail::default(),
+            layer_connects: LayerConnects::default(),
             flags: PrimFlags::default(),
         });
         id
@@ -2786,6 +2788,12 @@ impl BoardBuilder {
                         *rotation = norm_deg(-*rotation);
                     }
                 }
+                let own = &mut x.layer_connects;
+                std::mem::swap(&mut own.top, &mut own.bottom);
+                own.inner = std::mem::take(&mut own.inner)
+                    .into_iter()
+                    .map(|(k, v)| (n.saturating_sub(1).saturating_sub(k), v))
+                    .collect();
                 match &mut x.stack {
                     PadStack::Smd { layer, shape } => {
                         *layer = layer.flipped(n);

@@ -13,6 +13,7 @@
 //!   between the middles, less the conductor width; equal is enough.
 
 use crate::board::{Kind, Obj};
+use crate::index::LayerId;
 use crate::pour::{anchor_of, PadConnect, PourOpts, ReliefShape, SpokeOrigin};
 use crate::shape::*;
 use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, SQRT_2};
@@ -45,6 +46,7 @@ pub(crate) fn spoke_angle(spokes: u8, angle_deg: f64) -> f64 {
 /// (custom outlines) keeps the fixed number.
 pub(crate) fn land_spokes(
     o: &Obj,
+    layer: LayerId,
     shape: &Shape,
     mode: PadConnect,
     opts: &PourOpts,
@@ -58,8 +60,9 @@ pub(crate) fn land_spokes(
     else {
         return Vec::new();
     };
+    let (own, detail) = o.connect_on(layer);
     let auto = match o.kind {
-        _ if o.connect.is_some() => o.connect_detail.auto,
+        _ if own.is_some() => detail.auto,
         Kind::Via => opts.auto_spokes.via,
         Kind::Pad if o.smd => opts.auto_spokes.smd,
         Kind::Pad => opts.auto_spokes.pad,

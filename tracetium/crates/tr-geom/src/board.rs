@@ -106,6 +106,8 @@ pub struct Obj {
     pub connect: Option<PadConnect>,
     /// What that override says beyond its mode: spoke angle, Conductors Auto, width of a closed gap.
     pub connect_detail: tr_model::ConnectDetail,
+    /// Overrides for single layers; read where `connect` is `None` ([`Obj::connect_on`]).
+    pub layer_connects: std::collections::BTreeMap<LayerId, (PadConnect, tr_model::ConnectDetail)>,
     /// Owning component (raw `ComponentId`), for component-scoped rules.
     pub comp: Option<u64>,
     /// The pad this copper is part of (pads and custom pad shape regions);
@@ -128,6 +130,13 @@ pub struct Obj {
 }
 
 impl Obj {
+    /// The object's own pour connection on `layer` and what it says beyond the mode.
+    pub fn connect_on(&self, layer: LayerId) -> (Option<PadConnect>, tr_model::ConnectDetail) {
+        match self.layer_connects.get(&layer) {
+            Some((c, detail)) if self.connect.is_none() => (Some(*c), *detail),
+            _ => (self.connect, self.connect_detail),
+        }
+    }
     /// Object with one shape on `layers`.
     pub fn single(
         id: ObjId,
@@ -143,6 +152,7 @@ impl Obj {
             clearance: None,
             connect: None,
             connect_detail: Default::default(),
+            layer_connects: Default::default(),
             comp: None,
             pin: None,
             smd: false,
@@ -182,6 +192,7 @@ impl Obj {
             clearance: self.clearance,
             connect: None,
             connect_detail: Default::default(),
+            layer_connects: Default::default(),
             comp: self.comp,
             pin: self.pin,
             smd: self.smd,

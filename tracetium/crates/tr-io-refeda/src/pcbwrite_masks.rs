@@ -290,7 +290,7 @@ fn rule_value(v: Option<Coord>) -> crate::Result<i32> {
 }
 
 /// The geometry block of a framed pad record, cut to its stored length.
-fn pad_geometry(r: &mut [u8]) -> crate::Result<&mut [u8]> {
+pub(super) fn pad_geometry(r: &mut [u8]) -> crate::Result<&mut [u8]> {
     let at = pad_geometry_offset(r)?;
     let n = u32_at(r, at - 4)?;
     at.checked_add(n)

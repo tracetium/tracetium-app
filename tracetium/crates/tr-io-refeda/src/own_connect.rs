@@ -1,95 +1,105 @@
-//! Pour connection set on a pad or via itself (Q-438), read from its `Pads6` geometry block or `Vias6` record. Measured
-//! in the reference tool 26.10.1: the setting replaces the PolygonConnect rule for that land in polygons, an inner
-//! plane keeps following its rule. The 30 bytes that hold it are the same for both, only their place differs.
+//! Pour connection set on a pad or via itself (Q-438), in its `Pads6` geometry block or `Vias6` record. Measured in the
+//! reference tool 26.10.1: the setting replaces the PolygonConnect rule for that land in polygons, on inner signal
+//! layers too; an inner plane keeps following its rule.
+//!
+//! A record says how many items it has and how long one is; an item names its layer. Item layer 0 stands for every
+//! layer of a simple pad or a via and for the middle of a Top-Middle-Bottom pad; a Full Stack pad does not use it.
 //!
 //! Conductors moved by hand (Edit Points) are kept in the `CustomReliefs` stream; they are not read, the land gets
-//! the conductors of its other values and that is reported.
+//! the conductors of its other values and that is reported. A copy of such a land has no points of its own, so its
+//! record says that nothing was moved.
+use std::collections::HashMap;
 use tr_model::units::from_refeda;
-use tr_model::{ConnectDetail, ConnectStyle};
+use tr_model::{ConnectDetail, ConnectStyle, LayerConnect, LayerConnects};
 
-/// Bit of the second head byte that says, together with the flag byte, that the setting is used.
-const OWN: u8 = 1;
-/// Flag byte and first byte of the setting in the pad geometry block (202 bytes without the setting, 236 with it).
-const PAD_FLAG: usize = 176;
-const PAD_BLOCK: usize = 206;
-/// The same in the via record (321 bytes without the setting, 351 with it).
-const VIA_FLAG: usize = 300;
-const VIA_BLOCK: usize = 308;
-/// Length of the setting; a u32 in front of it says so.
-const LEN: usize = 30;
+/// Where a kind of record keeps the number of its items, and the length of one (u32) in front of the first.
+struct Place {
+    count: usize,
+    size: usize,
+}
+/// In the pad geometry block (202 bytes without an item, 236 with one).
+const PAD: Place = Place {
+    count: 176,
+    size: 202,
+};
+/// In the via record (321 bytes without an item, 351 with one).
+const VIA: Place = Place {
+    count: 300,
+    size: 304,
+};
+/// Records up to these lengths have no items.
+const PAD_PLAIN: usize = 202;
+const VIA_PLAIN: usize = 321;
+const ITEM: usize = 30;
 
-type Own = (Option<ConnectStyle>, ConnectDetail);
+// offsets in an item
+const STYLE: usize = 5;
+const GAP: usize = 6;
+const WIDTH: usize = 10;
+const RIGHT_ANGLE: usize = 14;
+const CONDUCTORS: usize = 15;
+/// Unknown; 200000 in items with moved conductors, else 0.
+const MOVED_VALUE: usize = 19;
+const AUTO: usize = 23;
+const MIN_DISTANCE: usize = 24;
+const MIN_DISTANCE_ON: usize = 28;
+const MOVED: usize = 29;
 
-pub(crate) fn of_pad(geometry: &[u8], skipped: &mut Vec<String>) -> Own {
-    own(geometry, PAD_FLAG, PAD_BLOCK, "pad", skipped)
+/// Pad geometry byte: 0 simple, 1 Top-Middle-Bottom, 2 Full Stack.
+const PAD_MODE: usize = 62;
+const TOP: u32 = 1;
+const BOTTOM: u32 = 32;
+
+/// Longest gap, width or Min Distance taken from a file (1/10000 mil): 10 000 mil, more than any board needs. The pour
+/// cannot compute with much more.
+const MAX_LEN: i32 = 100_000_000;
+
+/// An item: its layer number, the connection, and whether conductors were moved by hand.
+type Item = (u32, LayerConnect, bool);
+
+fn i32_at(b: &[u8], at: usize) -> Option<i32> {
+    Some(i32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?))
 }
 
-pub(crate) fn of_via(record: &[u8], skipped: &mut Vec<String>) -> Own {
-    own(record, VIA_FLAG, VIA_BLOCK, "via", skipped)
-}
-
-/// The framed `Vias6` records a new via `v` may be a copy of: those with its own connection, so it neither gets nor
-/// loses one. A connection that no via of the file has cannot be written.
-pub(crate) fn vias_like<'a>(v: &tr_model::Via, recs: &[&'a [u8]]) -> crate::Result<Vec<&'a [u8]>> {
-    let like: Vec<&[u8]> = recs
-        .iter()
-        .filter(|r| {
-            of_via(r.get(5..).unwrap_or(&[]), &mut Vec::new()) == (v.connect, v.connect_detail)
-        })
-        .copied()
-        .collect();
-    if like.is_empty() && v.connect.is_some() {
-        return Err(crate::Error::Format(
-            "a new via with its own polygon connection needs such a via in the file".into(),
-        ));
-    }
-    Ok(like)
-}
-
-fn own(r: &[u8], flag: usize, block: usize, what: &str, skipped: &mut Vec<String>) -> Own {
-    let used = r.get(1).is_some_and(|b| b & OWN != 0) && r.get(flag) == Some(&1);
-    if !used {
-        return Own::default();
-    }
-    let setting = r
-        .get(block..block + LEN)
-        .filter(|_| r[block - 4..block] == (LEN as u32).to_le_bytes())
-        .and_then(parse);
-    match setting {
-        Some((own, moved)) => {
-            if moved {
-                skipped.push(format!(
-                    "{what} with moved thermal relief conductors (drawn at their places before the move)"
-                ));
-            }
-            own
-        }
-        None => {
-            skipped.push(format!(
-                "polygon connection set on a {what}: its values cannot be read (the rule is used)"
-            ));
-            Own::default()
-        }
-    }
-}
-
-/// The setting and whether its conductors were moved by hand; `None` = a value the reference tool does not store.
-fn parse(b: &[u8]) -> Option<(Own, bool)> {
-    let len = |at: usize| {
-        let v = i32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?);
-        (v >= 0).then(|| from_refeda(i64::from(v)))
+/// The bytes of the record's items; `None` = the record does not hold what it announces.
+fn item_range(r: &[u8], place: &Place, plain: usize) -> Option<std::ops::Range<usize>> {
+    let count = match r.get(place.count) {
+        Some(n) if r.len() > plain => usize::from(*n),
+        _ => 0,
     };
-    let (air_gap, conductor_width) = (len(6)?, len(10)?);
+    let from = place.size + 4;
+    if count == 0 {
+        return Some(0..0);
+    }
+    let to = from + count * ITEM;
+    (i32_at(r, place.size)? == ITEM as i32 && to <= r.len()).then_some(from..to)
+}
+
+fn items(r: &[u8], place: &Place, plain: usize) -> Option<Vec<Item>> {
+    let bytes = r.get(item_range(r, place, plain)?)?;
+    bytes.chunks_exact(ITEM).map(item).collect()
+}
+
+/// `None` = a value the reference tool does not store.
+fn item(b: &[u8]) -> Option<Item> {
+    let len = |at: usize| {
+        let v = i32_at(b, at)?;
+        (0..=MAX_LEN)
+            .contains(&v)
+            .then(|| from_refeda(i64::from(v)))
+    };
+    let (air_gap, conductor_width) = (len(GAP)?, len(WIDTH)?);
     let mut detail = ConnectDetail::default();
-    let style = match b[5] {
+    let style = match b[STYLE] {
         0 => {
-            detail.angle = Some(if b[14] == 0 { 45.0 } else { 90.0 });
-            if b[23] != 0 {
-                detail.auto = Some(if b[28] != 0 { len(24)? } else { 0 });
+            detail.angle = Some(if b[RIGHT_ANGLE] == 0 { 45.0 } else { 90.0 });
+            if b[AUTO] != 0 {
+                let on = b[MIN_DISTANCE_ON] != 0;
+                detail.auto = Some(if on { len(MIN_DISTANCE)? } else { 0 });
             }
             ConnectStyle::Relief {
                 conductor_width,
-                entries: Some(b[15]).filter(|n| matches!(n, 2 | 4))?,
+                entries: Some(b[CONDUCTORS]).filter(|n| matches!(n, 2 | 4))?,
                 air_gap,
             }
         }
@@ -100,6 +110,137 @@ fn parse(b: &[u8]) -> Option<(Own, bool)> {
         }
         _ => return None,
     };
-    let moved = b[29] != 0 && matches!(style, ConnectStyle::Relief { .. });
-    Some(((Some(style), detail), moved))
+    let moved = b[MOVED] != 0 && matches!(style, ConnectStyle::Relief { .. });
+    let layer = i32_at(b, 0)?.cast_unsigned();
+    Some((layer, LayerConnect { style, detail }, moved))
+}
+
+fn report(what: &str, items: Option<&[Item]>, skipped: &mut Vec<String>) {
+    match items {
+        None => skipped.push(format!(
+            "polygon connection set on a {what}: its values cannot be read (the rule is used)"
+        )),
+        Some(items) if items.iter().any(|i| i.2) => skipped.push(format!(
+            "{what} with moved thermal relief conductors (drawn at their places before the move)"
+        )),
+        Some(_) => {}
+    }
+}
+
+pub(crate) fn read_pad(
+    p: &mut tr_model::Pad,
+    geometry: &[u8],
+    copper: &HashMap<u8, u8>,
+    skipped: &mut Vec<String>,
+) {
+    let found = items(geometry, &PAD, PAD_PLAIN);
+    let mode = geometry.get(PAD_MODE).copied().unwrap_or(0);
+    // what the pad's stack mode does not use stays out
+    let used = |layer: u32| match mode {
+        0 => layer == 0,
+        1 => matches!(layer, 0 | TOP | BOTTOM),
+        _ => (TOP..=BOTTOM).contains(&layer),
+    };
+    let found = found.map(|v| v.into_iter().filter(|i| used(i.0)).collect::<Vec<_>>());
+    report("pad", found.as_deref(), skipped);
+    let mut on = LayerConnects::default();
+    for (layer, connect, _) in found.unwrap_or_default() {
+        match layer {
+            0 if mode == 0 => (p.connect, p.connect_detail) = (Some(connect.style), connect.detail),
+            0 => on.mid = Some(connect),
+            TOP => on.top = Some(connect),
+            BOTTOM => on.bottom = Some(connect),
+            n => {
+                let index = u8::try_from(n).ok().and_then(|n| copper.get(&n));
+                if let Some(index) = index {
+                    on.inner.insert(*index, connect);
+                }
+            }
+        }
+    }
+    p.layer_connects = on;
+}
+
+/// The connection of a via record; `Err` = it cannot be read.
+fn via_connect(record: &[u8]) -> Result<Option<Item>, ()> {
+    let items = items(record, &VIA, VIA_PLAIN).ok_or(())?;
+    let every_layer = items.iter().find(|i| i.0 == 0).copied();
+    // items of single layers only are not measured for vias
+    if every_layer.is_none() && !items.is_empty() {
+        return Err(());
+    }
+    Ok(every_layer)
+}
+
+pub(crate) fn read_via(v: &mut tr_model::Via, record: &[u8], skipped: &mut Vec<String>) {
+    let found = via_connect(record);
+    let list = found.map(|i| i.into_iter().collect::<Vec<_>>());
+    report("via", list.as_deref().ok(), skipped);
+    if let Ok(Some((_, connect, _))) = found {
+        (v.connect, v.connect_detail) = (Some(connect.style), connect.detail);
+    }
+}
+
+/// The framed `Vias6` records a new via `v` may be a copy of: those with its own connection, so it neither gets nor
+/// loses one. A connection that no via of the file has cannot be written.
+pub(crate) fn vias_like<'a>(v: &tr_model::Via, recs: &[&'a [u8]]) -> crate::Result<Vec<&'a [u8]>> {
+    let detail = v.connect_detail;
+    let wanted = v.connect.map(|style| LayerConnect { style, detail });
+    let like = |r: &&&[u8]| {
+        let own = via_connect(r.get(5..).unwrap_or(&[]));
+        own.is_ok_and(|i| i.map(|i| i.1) == wanted)
+    };
+    let like: Vec<&[u8]> = recs.iter().filter(like).copied().collect();
+    if like.is_empty() && wanted.is_some() {
+        return Err(crate::Error::Format(
+            "a new via with its own polygon connection needs such a via in the file".into(),
+        ));
+    }
+    Ok(like)
+}
+
+/// Whether a new pad may be a copy of this framed `Pads6` record: not when its connection cannot be read, the new pad
+/// would silently get it.
+pub(crate) fn pad_can_be_copied(record: &[u8]) -> bool {
+    crate::pcbwrite::pad_geometry_offset(record)
+        .ok()
+        .and_then(|g| record.get(g..g + usize::try_from(i32_at(record, g - 4)?).ok()?))
+        .is_some_and(|geometry| items(geometry, &PAD, PAD_PLAIN).is_some())
+}
+
+pub(crate) fn forget_moved_on_pad(geometry: &mut [u8]) {
+    forget_moved(geometry, &PAD, PAD_PLAIN);
+}
+
+pub(crate) fn forget_moved_on_via(record: &mut [u8]) {
+    forget_moved(record, &VIA, VIA_PLAIN);
+}
+
+fn forget_moved(r: &mut [u8], place: &Place, plain: usize) {
+    let range = item_range(r, place, plain).unwrap_or(0..0);
+    for b in r[range].chunks_exact_mut(ITEM) {
+        if b[MOVED] != 0 {
+            b[MOVED] = 0;
+            b[MOVED_VALUE..MOVED_VALUE + 4].fill(0);
+        }
+    }
+}
+
+/// The items of a pad of a flipped component change their layers.
+pub(crate) fn flip_pad(
+    geometry: &mut [u8],
+    flipped: &dyn Fn(u8) -> crate::Result<u8>,
+) -> crate::Result<()> {
+    let range = item_range(geometry, &PAD, PAD_PLAIN).unwrap_or(0..0);
+    for b in geometry[range].chunks_exact_mut(ITEM) {
+        let layer = u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+        let new = match layer {
+            TOP => BOTTOM,
+            BOTTOM => TOP,
+            2..BOTTOM => u32::from(flipped(layer as u8)?),
+            other => other,
+        };
+        b[..4].copy_from_slice(&new.to_le_bytes());
+    }
+    Ok(())
 }

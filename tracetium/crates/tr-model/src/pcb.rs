@@ -319,6 +319,24 @@ pub struct ConnectDetail {
     pub closed_gap: Option<Coord>,
 }
 
+/// A pour connection set on a pad itself for some of its layers.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct LayerConnect {
+    pub style: ConnectStyle,
+    pub detail: ConnectDetail,
+}
+
+/// Pour connections a pad with its own shape per layer has per layer (Q-438). A layer without one follows the rules.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct LayerConnects {
+    pub top: Option<LayerConnect>,
+    /// Every inner layer that `inner` does not name.
+    pub mid: Option<LayerConnect>,
+    pub bottom: Option<LayerConnect>,
+    /// Copper index → connection.
+    pub inner: BTreeMap<u8, LayerConnect>,
+}
+
 /// Pad stack: which layers carry copper and with which shape.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum PadStack {
@@ -355,10 +373,26 @@ pub struct Pad {
     /// The rest of that override; the default without one.
     #[serde(default)]
     pub connect_detail: ConnectDetail,
+    /// Overrides per layer; they are read where `connect` is `None`.
+    #[serde(default)]
+    pub layer_connects: LayerConnects,
     pub flags: PrimFlags,
 }
 
 impl Pad {
+    /// The pad's own pour connection on copper layer `index` of a board with `copper_count` layers (`None` = rules).
+    pub fn connect_on(&self, index: u8, copper_count: u8) -> Option<LayerConnect> {
+        if let Some(style) = self.connect {
+            let detail = self.connect_detail;
+            return Some(LayerConnect { style, detail });
+        }
+        let own = &self.layer_connects;
+        match index {
+            0 => own.top,
+            i if i + 1 == copper_count => own.bottom,
+            i => own.inner.get(&i).copied().or(own.mid),
+        }
+    }
     pub fn is_smd(&self) -> bool {
         matches!(self.stack, PadStack::Smd { .. })
     }

@@ -243,6 +243,7 @@ fn zone_obj(net: Option<NetId>, clearance: Option<Coord>) -> Obj {
         clearance,
         connect: None,
         connect_detail: Default::default(),
+        layer_connects: Default::default(),
         comp: None,
         pin: None,
         smd: false,
@@ -281,11 +282,11 @@ impl Zone {
     }
 }
 
-/// Pour connection mode of a same-net object, the spoke angle in the board
+/// Pour connection mode of a same-net object on `layer`, the spoke angle in the board
 /// frame ([`PourOpts::spoke_frame`]); a zero-width relief as
 /// [`PourOpts::zero_width`] says.
-pub(crate) fn connect_mode(o: &Obj, opts: &PourOpts) -> PadConnect {
-    match connect_mode_raw(o, opts) {
+pub(crate) fn connect_mode(o: &Obj, layer: LayerId, opts: &PourOpts) -> PadConnect {
+    match connect_mode_raw(o, layer, opts) {
         PadConnect::Thermal {
             spoke_hw, spokes, ..
         } if spoke_hw <= 0 && spokes > 0 && opts.zero_width == ZeroWidthRelief::Direct => {
@@ -307,8 +308,9 @@ pub(crate) fn connect_mode(o: &Obj, opts: &PourOpts) -> PadConnect {
 }
 
 /// [`connect_mode`] with the angle as the rule / override states it.
-fn connect_mode_raw(o: &Obj, opts: &PourOpts) -> PadConnect {
-    match o.connect {
+fn connect_mode_raw(o: &Obj, layer: LayerId, opts: &PourOpts) -> PadConnect {
+    let (own, detail) = o.connect_on(layer);
+    match own {
         Some(PadConnect::Thermal {
             gap,
             spoke_hw,
@@ -320,7 +322,7 @@ fn connect_mode_raw(o: &Obj, opts: &PourOpts) -> PadConnect {
             spokes,
             angle_deg: spoke_angle(
                 spokes,
-                match (o.connect_detail.angle, o.kind) {
+                match (detail.angle, o.kind) {
                     (Some(own), _) if own.is_finite() => own,
                     (_, Kind::Via) => opts.relief_angles.via,
                     (_, Kind::Pad) if o.smd => opts.relief_angles.smd,
@@ -708,9 +710,9 @@ pub fn override_gap(board: &GeomBoard, layer: LayerId) -> Coord {
     board
         .iter()
         .filter(|o| o.part_on(layer).is_some())
-        .filter_map(|o| match o.connect {
-            Some(PadConnect::Thermal { gap, .. }) => Some(gap),
-            Some(PadConnect::None) => o.connect_detail.closed_gap,
+        .filter_map(|o| match o.connect_on(layer) {
+            (Some(PadConnect::Thermal { gap, .. }), _) => Some(gap),
+            (Some(PadConnect::None), own) => own.closed_gap,
             _ => None,
         })
         .max()
@@ -820,25 +822,33 @@ pub(crate) fn pour_core(
                 continue;
             }
             if same_net(o.net, net) {
-                let mode = connect_mode(o, opts);
+                let mode = connect_mode(o, layer, opts);
                 match mode {
                     PadConnect::Direct => {}
                     PadConnect::None => {
                         // RefEDA "no connect": keep the clearance of the pair rule
                         // as if the nets differed (rule for zone net vs itself)
-                        // (a land with its own closed gap has that instead)
-                        let cl = match (o.connect, o.connect_detail.closed_gap) {
-                            (Some(PadConnect::None), Some(gap)) => gap,
-                            _ => zone_self_gap(rule, o, &zrep, layer),
+                        // (a land with its own closed gap has that instead, in the form of
+                        // a relief: square around a sharp rectangle, measured)
+                        let own = match o.connect_on(layer) {
+                            (Some(PadConnect::None), own) => own.closed_gap,
+                            _ => None,
                         };
-                        add_clip(
-                            &mut ov,
-                            crate::stage!(13, obstacle(part, cl, opts.tol, qbb)),
-                        );
+                        let cut = match own {
+                            Some(gap) => {
+                                let gap = gap.clamp(0, crate::model::MAX_NECK_WIDTH);
+                                relief_ring(&part.shape, gap, opts.tol, true, opts.relief_shape)
+                            }
+                            None => {
+                                let cl = zone_self_gap(rule, o, &zrep, layer);
+                                obstacle(part, cl, opts.tol, qbb)
+                            }
+                        };
+                        add_clip(&mut ov, crate::stage!(13, cut));
                         n_obs += 1;
                     }
                     PadConnect::Thermal { gap, spoke_hw, .. } => {
-                        let lines = land_spokes(o, &part.shape, mode, opts);
+                        let lines = land_spokes(o, layer, &part.shape, mode, opts);
                         add_clip(
                             &mut ov,
                             crate::stage!(

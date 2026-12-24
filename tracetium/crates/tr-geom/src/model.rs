@@ -11,6 +11,8 @@ use crate::boolean::{self, Shapes};
 use crate::check::{chord_slack, short_of, EDGE_SLACK};
 use crate::drc::ClearanceRule;
 use crate::index::{LayerId, LayerMask, ObjId, Placement};
+pub use crate::land_connect::connect_of;
+use crate::land_connect::layer_connects;
 use crate::pour::{Hatch, PadConnect, PourOpts, ReliefAngles, Zone};
 use crate::shape::*;
 use crate::spokes::{spoke_angle, AutoSpokes};
@@ -127,27 +129,6 @@ pub const TEXT_COPPER: TextCopper = TextCopper::Box;
 pub enum TextCopper {
     Glyphs,
     Box,
-}
-
-/// tr-model connect style → pour connection mode, spokes at `angle_deg`
-/// (from `RuleKind::PolygonConnectFull`; a pad or via override has its own
-/// in [`Obj::connect_detail`] or takes the pour's, see
-/// [`crate::pour::connect_mode`]).
-pub fn connect_of(c: ConnectStyle, angle_deg: f64) -> PadConnect {
-    match c {
-        ConnectStyle::Direct => PadConnect::Direct,
-        ConnectStyle::NoConnect => PadConnect::None,
-        ConnectStyle::Relief {
-            conductor_width,
-            entries,
-            air_gap,
-        } => PadConnect::Thermal {
-            gap: air_gap,
-            spoke_hw: conductor_width / 2,
-            spokes: entries,
-            angle_deg: spoke_angle(entries, angle_deg),
-        },
-    }
 }
 
 /// Closed ring of a contour; arcs flattened with chord error ≤ `tol`.
@@ -380,6 +361,7 @@ pub fn pad_obj(p: &tr_model::Pad, n: u8, strip: u64) -> Option<Obj> {
         clearance: p.clearance,
         connect: p.connect.map(|c| connect_of(c, DEFAULT_ANGLE)),
         connect_detail: p.connect_detail,
+        layer_connects: layer_connects(p, n),
         comp: p.component.map(|c| c.0),
         pin: Some(Pin::of(p)),
         smd: p.is_smd(),
@@ -475,6 +457,7 @@ pub fn obj_of_planes(c: CopperRef<'_>, n: u8, planes: u64) -> Option<Obj> {
                 clearance: None,
                 connect: v.connect.map(|c| connect_of(c, DEFAULT_ANGLE)),
                 connect_detail: v.connect_detail,
+                layer_connects: Default::default(),
                 comp: None,
                 pin: None,
                 smd: false,
@@ -564,6 +547,7 @@ pub fn apply_pad_role(b: &Board, c: &CopperRef<'_>, o: &mut Obj) {
     if let CopperRef::Pad(p) = c {
         if anchor_covered(b, p, o) {
             o.connect = Some(PadConnect::Direct);
+            o.connect_detail = Default::default();
         }
         return;
     }
@@ -575,6 +559,7 @@ pub fn apply_pad_role(b: &Board, c: &CopperRef<'_>, o: &mut Obj) {
     o.smd = p.is_smd();
     o.connect = p.connect.map(|c| connect_of(c, DEFAULT_ANGLE));
     o.connect_detail = p.connect_detail;
+    o.layer_connects = layer_connects(p, b.copper_count());
     if o.net.is_none() {
         o.net = p.net;
     }
@@ -3431,6 +3416,7 @@ impl PourCache {
                     clearance: None,
                     connect: None,
                     connect_detail: Default::default(),
+                    layer_connects: Default::default(),
                     comp: None,
                     pin: None,
                     smd: false,

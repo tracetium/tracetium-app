@@ -52,7 +52,6 @@ fn on_pad(file: &[u8], k: usize, s: Setting) -> Vec<u8> {
         let g = pad_at(d, k);
         d.splice(g + 103..g + 103, [0; 236 - 103]);
         d[g - 4..g].copy_from_slice(&236u32.to_le_bytes());
-        d[g + 1] |= 1;
         d[g + 176] = 1;
         d[g + 202] = 30;
         d[g + 206..g + 236].copy_from_slice(&s.bytes());
@@ -67,7 +66,6 @@ fn on_via(file: &[u8], s: Setting) -> Vec<u8> {
         d.extend(s.bytes());
         d.extend([0; 351 - 338]);
         d[1..5].copy_from_slice(&351u32.to_le_bytes());
-        d[5 + 1] |= 1;
         d[5 + 300] = 1;
         d[5 + 304] = 30;
     })
@@ -155,17 +153,71 @@ fn pads_and_vias_read_their_own_connection() {
 }
 
 #[test]
-fn the_flags_switch_the_setting() {
-    let t = Tmp::new("own_connect_flags");
+fn the_number_of_items_switches_the_setting() {
+    let t = Tmp::new("own_connect_count");
     let file = on_pad(&t.sample(), HOLE_PAD, RELIEF);
-    for (at, off) in [(1, 0x0c), (176, 0)] {
-        let file = with_stream(&file, PADS, |d| {
+    let with = |at: usize, v: u8| {
+        with_stream(&file, PADS, |d| {
             let g = pad_at(d, HOLE_PAD);
-            d[g + at] = off;
-        });
-        assert_eq!(of_pad(&file, HOLE_PAD), Own::default(), "byte {at}");
-        assert_eq!(reports(&file), [""; 0]);
+            d[g + at] = v;
+        })
+    };
+    let none = with(176, 0);
+    assert_eq!(of_pad(&none, HOLE_PAD), Own::default());
+    assert_eq!(reports(&none), [""; 0]);
+    // bit 0 of the head flags has no say: the reference tool clears it on saving and the setting stays
+    for flags in [0x0c, 0x0d] {
+        assert_eq!(of_pad(&with(1, flags), HOLE_PAD).0, relief(4));
     }
+    // more items than the record holds, items of another length
+    for (at, v) in [(176, 2), (202, 29)] {
+        let file = with(at, v);
+        assert_eq!(of_pad(&file, HOLE_PAD), Own::default());
+        assert!(reports(&file)[0].contains("cannot be read"), "byte {at}");
+    }
+}
+
+/// The sample with items for single layers on pad `k` and its stack mode set.
+fn per_layer(file: &[u8], k: usize, mode: u8, items: &[(u32, Setting)]) -> Vec<u8> {
+    with_stream(file, PADS, |d| {
+        let g = pad_at(d, k);
+        let mut tail = vec![0; 202 - 103];
+        tail[176 - 103] = u8::try_from(items.len()).unwrap();
+        tail.extend(30u32.to_le_bytes());
+        for (layer, s) in items {
+            let mut b = s.bytes();
+            b[..4].copy_from_slice(&layer.to_le_bytes());
+            tail.extend(b);
+        }
+        let len = u32::try_from(103 + tail.len()).unwrap();
+        d.splice(g + 103..g + 103, tail);
+        d[g - 4..g].copy_from_slice(&len.to_le_bytes());
+        d[g + 62] = mode;
+    })
+}
+
+#[test]
+fn a_pad_can_have_a_connection_per_layer() {
+    let t = Tmp::new("own_connect_layers");
+    let sample = t.sample();
+    let two = Setting {
+        conductors: 2,
+        ..RELIEF
+    };
+    let direct = Setting { style: 1, ..RELIEF };
+    let list = [(32, direct), (0, two), (1, RELIEF), (39, two)];
+    let on = |mode| {
+        let file = per_layer(&sample, HOLE_PAD, mode, &list);
+        assert_eq!(reports(&file), [""; 0]);
+        let b = read(&file);
+        let p = b.pad(pad_id(&b, HOLE_PAD)).unwrap().clone();
+        // as on a board of four layers
+        [0, 1, 2, 3].map(|l| p.connect_on(l, 4).map(|c| c.style))
+    };
+    let (d, two) = (Some(ConnectStyle::Direct), relief(2));
+    assert_eq!(on(0), [two; 4], "simple: item 0 for every layer");
+    assert_eq!(on(1), [relief(4), two, two, d], "Top-Middle-Bottom");
+    assert_eq!(on(2), [relief(4), None, None, d], "Full Stack: no item 0");
 }
 
 #[test]
@@ -187,6 +239,16 @@ fn moved_conductors_and_unreadable_values_are_reported() {
     let bad = [
         Setting { style: 3, ..RELIEF },
         Setting { gap: -1, ..RELIEF },
+        // longer than the pour can compute with
+        Setting {
+            gap: 100_000_001,
+            ..RELIEF
+        },
+        Setting {
+            auto: true,
+            min_distance: Some(i32::MAX),
+            ..RELIEF
+        },
         Setting {
             width: i32::MIN,
             ..RELIEF
@@ -252,4 +314,78 @@ fn saving_keeps_the_records_and_copies_keep_the_connection() {
     assert!(t.save(b.board(), &file).is_err());
     let b = edit_pad(&file, HOLE_PAD, |p| p.connect = None);
     assert!(t.save(&b, &file).is_err());
+}
+
+/// The file with a free pad and a via copied without their connection or with it, or why it is not saved.
+fn with_copies(t: &Tmp, file: &[u8], keep: bool) -> Result<Vec<u8>, String> {
+    let mut b = BoardBuilder::from_board(read(file));
+    let at = |y: f64| Point::new(mil(300.0), mil(y));
+    let v = b.board().vias().iter().next().unwrap().clone();
+    let via = b.add_via_span(at(300.0), v.diameter, v.hole, v.from, v.to, None);
+    let like = b.board().pad(pad_id(b.board(), SMD_PAD)).unwrap().clone();
+    let pad = b.add_pad_like(&like, at(500.0), "99");
+    if keep {
+        let x = b.via_mut(via).unwrap();
+        (x.connect, x.connect_detail) = (v.connect, v.connect_detail);
+    } else {
+        let x = b.pad_mut(pad).unwrap();
+        (x.connect, x.connect_detail) = Own::default();
+    }
+    t.save(b.board(), file)
+}
+
+#[test]
+fn a_copy_takes_over_neither_unreadable_values_nor_moved_conductors() {
+    let t = Tmp::new("own_connect_copies");
+    let on_both = |s| on_via(&on_pad(&t.sample(), SMD_PAD, s), s);
+    let unreadable = on_both(Setting { style: 3, ..RELIEF });
+    assert_eq!(reports(&unreadable).len(), 2);
+    match with_copies(&t, &unreadable, false) {
+        Ok(out) => assert_eq!(reports(&out).len(), 2, "the originals only"),
+        Err(e) => panic!("{e}"),
+    }
+    // the copy keeps the setting; the points of the moved conductors belong to the original
+    let moved = on_both(Setting {
+        moved: true,
+        ..RELIEF
+    });
+    let out = with_copies(&t, &moved, true).unwrap();
+    assert_eq!(reports(&out).len(), 2, "the originals only");
+    let b = read(&out);
+    let with = |own: Own| own == (relief(4), detail(90.0, None));
+    assert_eq!(
+        b.vias()
+            .iter()
+            .filter(|v| with((v.connect, v.connect_detail)))
+            .count(),
+        2
+    );
+    assert_eq!(
+        b.pads()
+            .iter()
+            .filter(|p| with((p.connect, p.connect_detail)))
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn a_flipped_component_takes_its_layer_connections_along() {
+    let t = Tmp::new("own_connect_flip");
+    let direct = Setting { style: 1, ..RELIEF };
+    let file = per_layer(&t.sample(), 0, 1, &[(1, RELIEF), (0, RELIEF), (32, direct)]);
+    let mut b = BoardBuilder::from_board(read(&file));
+    let id = b
+        .board()
+        .pad(pad_id(b.board(), 0))
+        .unwrap()
+        .component
+        .unwrap();
+    let x = b.board().component(id).unwrap().position.x;
+    b.flip_component(id, x);
+    let saved = read(&t.save(b.board(), &file).unwrap());
+    let own = &saved.pad(pad_id(&saved, 0)).unwrap().layer_connects;
+    let style = |c: Option<tr_model::LayerConnect>| c.map(|c| c.style);
+    assert_eq!(style(own.top), Some(ConnectStyle::Direct));
+    assert_eq!((style(own.mid), style(own.bottom)), (relief(4), relief(4)));
 }

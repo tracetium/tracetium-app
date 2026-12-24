@@ -882,9 +882,14 @@ fn new_pad_record(
             && q.paste_mask == p.paste_mask
             && q.clearance == p.clearance
             && (q.connect, q.connect_detail) == (p.connect, p.connect_detail)
+            && q.layer_connects == p.layer_connects
             && !q.flags.keepout
     };
-    let rec_of = |q: &tr_model::Pad| map.recs.get(&tr_model::ObjectId::from(q.id).0).map(|r| r.1);
+    // a record whose own polygon connection cannot be read is no pattern: the new pad would get it
+    let rec_of = |q: &tr_model::Pad| {
+        let ix = map.recs.get(&tr_model::ObjectId::from(q.id).0)?.1;
+        crate::own_connect::pad_can_be_copied(recs.get(ix)?).then_some(ix)
+    };
     let exact = orig
         .pads()
         .iter()
@@ -949,6 +954,7 @@ fn new_pad_record(
         head_into(&mut tmp, layer, net_index(p.net, map)?);
         g[..14].copy_from_slice(&tmp[5..]);
     }
+    crate::own_connect::forget_moved_on_pad(&mut blocks[4]);
     set_i32(&mut blocks[4], 13, to_refeda(p.position.x))?;
     set_i32(&mut blocks[4], 17, to_refeda(p.position.y))?;
     let mut out = vec![tpl[0]];
@@ -1268,6 +1274,7 @@ fn new_via_record(
     if r.len() < 5 + 31 {
         return Err(err("via template record too short"));
     }
+    crate::own_connect::forget_moved_on_via(&mut r[5..]);
     let id = |i: u8| crate::pcbdoc::layer_id(tr_model::Layer::Copper(i), &map.copper);
     let (from, to) = (
         id(v.from).ok_or_else(|| err("via start layer cannot be written"))?,
@@ -5193,7 +5200,7 @@ fn flip_head_layer_v7(
 
 /// Offset of a Pads6 record's geometry block data: the record type byte, then 4 length-prefixed blocks (name and the
 /// three blocks after it), then the geometry block's own 4-byte length.
-fn pad_geometry_offset(r: &[u8]) -> crate::Result<usize> {
+pub(crate) fn pad_geometry_offset(r: &[u8]) -> crate::Result<usize> {
     let mut o = 1usize;
     for _ in 0..4 {
         o += 4 + u32_at(r, o)?;
@@ -5255,6 +5262,7 @@ fn patch_record(
                 }
                 r.swap(g + 49, g + 51);
                 masks::flip_tenting(rec, r)?;
+                crate::own_connect::flip_pad(masks::pad_geometry(r)?, lf)?;
                 // the pad's own frame is mirrored in Y (the model's flip): a slot turned against its pad turns the
                 // other way – per-layer block byte 262 = hole type (2 = slot), f64 at 267 = its angle (Q-148: a
                 // library pad with a slot at 90° was refused by the self-check after a flip, 90 in the file / 270
@@ -6332,6 +6340,13 @@ fn write_pcbdoc_on(
                         return Err(err("template record too short"));
                     }
                     r[g + 7..g + 9].copy_from_slice(&(c.index as u16).to_le_bytes());
+                    match rec {
+                        Rec::Pads => {
+                            crate::own_connect::forget_moved_on_pad(masks::pad_geometry(&mut r)?)
+                        }
+                        Rec::Vias => crate::own_connect::forget_moved_on_via(&mut r[g..]),
+                        _ => {}
+                    }
                     if let Some(n) = part_net(edited, rec, pid) {
                         r[g + 3..g + 5].copy_from_slice(&net_index(n, &map)?.to_le_bytes());
                     }
