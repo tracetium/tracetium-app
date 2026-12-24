@@ -3132,10 +3132,10 @@ fn rule_record(ordinal: u16, raw: &[(String, String)]) -> crate::Result<Vec<u8>>
     Ok(out)
 }
 
-/// Design rules (Q-041 phase 2): `Rules6/Data` is rebuilt only when a rule's record differs from the file. An
-/// untouched rule keeps its record bytes; an edited rule's record is rebuilt from `Rule::raw` (key order kept, only
-/// the touched values differ); a deleted rule's record is dropped; an added rule (a record cloned in the model) is
-/// written where [`crate::pcbwrite_rules::added_rules`] says, with a fresh `UNIQUEID` when it has none or one the file already uses.
+/// Design rules (Q-041 phase 2): `Rules6/Data` is rebuilt only when a rule's record differs from the file. An untouched
+/// rule keeps its record bytes; an edited rule's record is rebuilt from `Rule::raw` (key order kept, only the touched
+/// values differ); a deleted rule's record is dropped; an added rule (a record cloned in the model) is written where
+/// [`crate::pcbwrite_rules::added_rules`] says, with a fresh `UNIQUEID` when it has none or one the file already uses.
 /// `Rules6/Header` gets the count.
 fn patch_rules(
     streams: &mut Vec<(String, Vec<u8>)>,
