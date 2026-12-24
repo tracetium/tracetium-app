@@ -17,6 +17,8 @@
 //! Naming: power ports are global except in Strict Hierarchical scope; net labels are global in Global scope only and
 //! sheet-local in the others; ports are global in Flat / Global scope and connect to the matching sheet entry of the parent
 //! sheet symbol in the hierarchical scopes; Automatic picks one of the first three ([`Scope::in_use`]).
+//! A net is named by its power ports, else its labels, else its ports when the project allows it
+//! ([`Options::port_names`]), else after a pin. A sheet entry names a wire without a pin only ([`Options::entry_names`]).
 //! Auto names `Net<designator>_<pin>` are taken from the first pin in designator order.
 //! Multi-channel: a sheet placed by several sheet symbols is compiled once per symbol; its designators follow the
 //! project's channel designator format (`$Component`, `$RoomName` = symbol name, `$ChannelAlpha`, `$ChannelIndex`).
@@ -100,9 +102,23 @@ impl Scope {
 
 /// `HierarchyMode` of the project's `[Design]` section as stored; `None` = the key is not there (Automatic).
 pub fn stored_hierarchy_mode(prjpcb: &str) -> Option<&str> {
+    design_value(prjpcb, "HierarchyMode")
+}
+
+/// The project option "Allow Ports to Name Nets" (`AllowPortNetNames` of `[Design]`). Off without the key.
+pub fn ports_name_nets(prjpcb: &str) -> bool {
+    design_value(prjpcb, "AllowPortNetNames") == Some("1")
+}
+
+/// The project option "Allow Sheet Entries to Name Nets" (`AllowSheetEntryNetNames` of `[Design]`). Off without the key.
+pub fn sheet_entries_name_nets(prjpcb: &str) -> bool {
+    design_value(prjpcb, "AllowSheetEntryNetNames") == Some("1")
+}
+
+fn design_value<'a>(prjpcb: &'a str, key: &str) -> Option<&'a str> {
     options::section(prjpcb, "Design")
         .into_iter()
-        .find(|(k, _)| k.trim().eq_ignore_ascii_case("HierarchyMode"))
+        .find(|(k, _)| k.trim().eq_ignore_ascii_case(key))
         .map(|(_, v)| v.trim())
 }
 
@@ -402,6 +418,12 @@ pub struct Options {
     /// that reaches one pad only is not part of what a board is compared with ([`CompiledComponent::pins`]). The
     /// netlist itself ([`Netlist::nets`]) lists such nets either way.
     pub single_pin_nets: bool,
+    /// A port names a net that has no label or power port ([`ports_name_nets`]). Off = such a net is named after a
+    /// pin. The nets themselves are the same either way.
+    pub port_names: bool,
+    /// A sheet entry names a wire that reaches no pin, in Flat and Global scope ([`sheet_entries_name_nets`]). It
+    /// never names a net with a pin (MEASURED).
+    pub entry_names: bool,
     /// Net names as KiCad's own netlist gives them (measured against that program's netlist export, tr-io-kicad):
     /// labels with their sheet path, `Net-(R1-Pad1)` / `unconnected-(U1-NC-Pad5)` for the others. `Some(format
     /// version of the root sheet)` – one detail follows the release that wrote the file. `None` = the reference
@@ -430,6 +452,8 @@ impl Default for Options {
             bus_aliases: HashMap::new(),
             sheet_files_by_name: false,
             single_pin_nets: false,
+            port_names: false,
+            entry_names: false,
             kicad_names: None,
             footprint_field: false,
             class_gen: classes::ClassGen::default(),
@@ -459,6 +483,8 @@ impl Options {
             bus_aliases: HashMap::new(),
             sheet_files_by_name: false,
             single_pin_nets: get("NetlistSinglePinNets=").is_some_and(|v| v == "1"),
+            port_names: ports_name_nets(text),
+            entry_names: sheet_entries_name_nets(text),
             kicad_names: None,
             footprint_field: false,
             class_gen: classes::ClassGen::from_prjpcb(text),
@@ -1408,6 +1434,18 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
     let mut pins_in_root: HashMap<usize, usize> = HashMap::new();
     // a port / sheet entry name (as drawn) found on several different nets names none of them (hierarchical scope)
     let raw: HashMap<usize, String> = idents.iter().map(|(n, _, t)| (*n, t.clone())).collect();
+    // the project's options: ports name nets when allowed, sheet entries wires without a pin
+    let without_name: HashSet<usize> = idents
+        .iter()
+        .filter(|(n, kind, _)| match *kind {
+            "Port" => !opts.port_names,
+            "Sheet Entry" => {
+                !opts.entry_names || scope.is_hierarchical() || groups.contains_key(&d.find(*n))
+            }
+            _ => false,
+        })
+        .map(|(n, _, _)| *n)
+        .collect();
     let mut nets_of_name: HashMap<&str, std::collections::BTreeSet<usize>> = HashMap::new();
     if scope.is_hierarchical() {
         for (n, prio, _) in &names {
@@ -1439,7 +1477,7 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
     }
     let mut best: HashMap<usize, (u8, String)> = HashMap::new();
     for (n, prio, name) in names {
-        if name.is_empty() || shared.contains(&n) {
+        if name.is_empty() || shared.contains(&n) || without_name.contains(&n) {
             continue;
         }
         let r = d.find(n);
