@@ -235,7 +235,7 @@ impl Default for PourOpts {
 
 /// A rule stand-in for the pour itself (zone vs object). Same-net objects
 /// return None.
-pub(crate) fn zone_obj(net: Option<NetId>, clearance: Option<Coord>) -> Obj {
+fn zone_obj(net: Option<NetId>, clearance: Option<Coord>) -> Obj {
     Obj {
         id: ObjId::MAX,
         kind: Kind::Pour,
@@ -3548,12 +3548,7 @@ pub fn pour(
 
 /// Clearance for a same-net "no connect" object: the rule for the pair with
 /// the nets treated as different (the zone stand-in without a net).
-pub(crate) fn zone_self_gap(
-    rule: &dyn ClearanceRule,
-    o: &Obj,
-    zrep: &Obj,
-    layer: LayerId,
-) -> Coord {
+fn zone_self_gap(rule: &dyn ClearanceRule, o: &Obj, zrep: &Obj, layer: LayerId) -> Coord {
     let other = Obj {
         net: None,
         ..zrep.clone()

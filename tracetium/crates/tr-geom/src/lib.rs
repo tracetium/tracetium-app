@@ -25,7 +25,6 @@ pub mod outline_ops;
 pub mod plane;
 pub mod pour;
 mod pour_kinds;
-pub mod pour_over;
 pub mod prof;
 pub mod ratsnest;
 pub mod routed;

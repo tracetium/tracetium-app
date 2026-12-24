@@ -1,6 +1,7 @@
 //! "Pour Over Same Net" as measured on RefEDA (Q-438): what each of the three
 //! styles does with the copper of its own net, all nine pairs of overlapping
-//! pours, and the pour order. The expected values are the measured ones.
+//! pours after Repour All, and the pour order. The expected values are the
+//! measured ones.
 
 use tr_geom::dist::contains_point;
 use tr_geom::model::*;
@@ -158,13 +159,7 @@ fn pair(first: PourOver, second: PourOver, cached: bool) -> ([bool; 4], BoardBui
         has(q, 1750, 1500),
         has(q, 2800, 2300),
     ];
-    // left edge of the second pour at x = 15 mm, right edge of the first at 20 mm
-    if !seen[1] {
-        assert!(
-            !has(p, 1475, 1500) && has(p, 1473, 1500),
-            "gap of the first"
-        );
-    }
+    // right edge of the first pour at x = 20 mm
     if !seen[2] {
         assert!(
             !has(q, 2025, 1500) && has(q, 2027, 1500),
@@ -180,15 +175,9 @@ fn nine_pairs_of_overlapping_pours_of_one_net() {
     for cached in [false, true] {
         for first in STYLES {
             for second in STYLES {
-                let expected = match (first == Nothing, second == Nothing) {
-                    // the style without pouring over gives way whichever is first
-                    (true, false) => [true, false, true, true],
-                    (false, true) => [true, true, false, true],
-                    // both: pour order
-                    (true, true) => [true, true, false, true],
-                    // neither: both whole, the copper overlaps
-                    (false, false) => [true; 4],
-                };
+                // the first is always whole: it pours before the copper of
+                // the second exists; "Don't Pour Over" gives way as second
+                let expected = [true, true, second != Nothing, true];
                 let (seen, _) = pair(first, second, cached);
                 assert_eq!(seen, expected, "{first:?} then {second:?}, {cached}");
             }
@@ -196,21 +185,82 @@ fn nine_pairs_of_overlapping_pours_of_one_net() {
     }
 }
 
-/// The way given does not change the order against other nets: a pour between
-/// the two in the pour order still gives way to the first.
+const MIL: Coord = 25_400 * tr_geom::shape::NM;
+
+fn mils(x: Coord, y: Coord) -> Point {
+    Point::new((x + 100) * MIL, (y + 100) * MIL)
+}
+
+/// A pour given in mils, as on the measured board.
+fn mil_pour(b: &mut BoardBuilder, net: NetId, r: [Coord; 4], over: PourOver, n: u32) -> PolygonId {
+    let outline = Contour::rect(Rect::new(mils(r[0], r[1]), mils(r[2], r[3])));
+    let mut set = settings(over, n);
+    set.remove_dead_copper = true;
+    set.connect = Some(ConnectStyle::Direct);
+    b.add_polygon("P", TOP, outline, Some(net), set)
+}
+
+/// A pad in each of the two pours, so that neither is dead copper.
+fn pads(b: &mut BoardBuilder, net: NetId) {
+    for (x, y) in [(50, 50), (650, 150)] {
+        let shape = PadShape::rect(20 * MIL, 20 * MIL);
+        b.add_smd_pad(None, "1", mils(x, y), TOP, shape, Some(net));
+    }
+}
+
+/// Copper area in square mils.
+fn area(b: &Board, id: PolygonId) -> f64 {
+    let fill = b.polygon(id).unwrap().fill.as_deref().unwrap_or(&[]);
+    let ring = |c: &Contour| c.signed_area().abs();
+    let of = |s: &tr_model::Shape| ring(&s.outer) - s.holes.iter().map(ring).sum::<f64>();
+    fill.iter().map(of).sum::<f64>() / (MIL as f64).powi(2)
+}
+
+/// Repour All, copper areas in square mils: a 400 × 300 pour and a 400 × 100
+/// one of its net, overlapping by 100 × 100, on a board with and without old
+/// copper.
 #[test]
-fn a_foreign_pour_between_the_pair_keeps_its_place() {
+fn copper_areas_of_overlapping_pours_after_repour_all() {
+    use PourOver::{AllSameNetObjects, Nothing, SameNetPolygonsOnly};
+    for (styles, order, expected) in [
+        ([Nothing, AllSameNetObjects], [0, 1], [120000.0, 40000.0]),
+        ([Nothing, SameNetPolygonsOnly], [0, 1], [120000.0, 40000.0]),
+        ([Nothing, AllSameNetObjects], [1, 0], [106782.0, 40000.0]),
+        ([Nothing, SameNetPolygonsOnly], [1, 0], [106782.0, 40000.0]),
+        ([Nothing, Nothing], [0, 1], [120000.0, 28980.0]),
+    ] {
+        let (mut b, gnd, _) = board();
+        pads(&mut b, gnd);
+        let one = mil_pour(&mut b, gnd, [0, 0, 400, 300], styles[0], order[0]);
+        let two = mil_pour(&mut b, gnd, [300, 100, 700, 200], styles[1], order[1]);
+        for round in 0..2 {
+            pour(&mut b);
+            for (id, want) in [(one, expected[0]), (two, expected[1])] {
+                let got = area(b.board(), id);
+                assert!(
+                    (got - want).abs() < 60.0,
+                    "{styles:?} {order:?} round {round}: {got}, measured {want}"
+                );
+            }
+        }
+    }
+}
+
+/// A pour gives way to copper, not to an outline: a pour of another net cuts
+/// the earlier pour beside the overlap, the piece in the overlap is dead
+/// copper and goes, and the later pour stays whole.
+#[test]
+fn a_pour_gives_way_to_copper_not_to_an_outline() {
     let (mut b, gnd, vcc) = board();
-    let mut add = |name: &str, o, net, over, order| {
-        b.add_polygon(name, TOP, o, Some(net), settings(over, order))
-    };
-    let p = add("P", square(500, 500, 2000, 2000), gnd, PourOver::Nothing, 0);
-    let v = add("V", square(300, 300, 1000, 1000), vcc, STYLES[1], 1);
-    let q = add("Q", square(1500, 1000, 3000, 2500), gnd, STYLES[1], 2);
+    pads(&mut b, gnd);
+    let cut = mil_pour(&mut b, vcc, [415, 50, 465, 250], STYLES[1], 0);
+    b.polygon_mut(cut).unwrap().settings.remove_dead_copper = false;
+    let two = mil_pour(&mut b, gnd, [300, 100, 700, 200], STYLES[1], 1);
+    let one = mil_pour(&mut b, gnd, [0, 0, 400, 300], STYLES[0], 2);
     pour(&mut b);
-    let has = |id, x, y| copper(b.board(), id, at(x, y));
-    assert!(has(p, 700, 700) && !has(v, 700, 700) && has(v, 400, 400));
-    assert!(!has(p, 1750, 1500) && has(q, 1750, 1500));
+    let (one, two) = (area(b.board(), one), area(b.board(), two));
+    assert!((one - 120000.0).abs() < 60.0, "{one}");
+    assert!((two - 22480.0).abs() < 60.0, "{two}");
 }
 
 /// Repour All: ascending pour index; the old copper does not matter, and a
@@ -239,75 +289,5 @@ fn pour_order_of_a_small_pour_inside_a_large_one() {
         pour(&mut b);
         assert_eq!(copper(b.board(), small, at(1250, 1250)), !small_first);
         assert_eq!(copper(b.board(), large, at(1250, 1250)), small_first);
-    }
-}
-
-/// The incremental cache follows edits of the later pour: moved, removed,
-/// changed to the style that gives way itself.
-#[test]
-fn the_cache_follows_the_later_pour() {
-    let (_, mut b) = pair(PourOver::Nothing, PourOver::AllSameNetObjects, false);
-    let id = |b: &BoardBuilder, name: &str| {
-        let all = b.board().polygons();
-        let found = all.iter().find(|p| p.name == name).unwrap();
-        found.id
-    };
-    let (p, q) = (id(&b, "FIRST"), id(&b, "SECOND"));
-    let rule = ModelClearance::new(b.board());
-    let mut g = from_model(b.board());
-    let mut cache = PourCache::new(PourCache::RECOMMENDED_TILE);
-    cache.pour_all(&mut g, &mut b, &rule);
-    b.take_changes();
-    let has = |b: &BoardBuilder, x, y| copper(b.board(), p, at(x, y));
-    assert!(!has(&b, 1750, 1500));
-
-    b.polygon_mut(q).unwrap().outline = square(1800, 1000, 3000, 2500);
-    cache.apply(&mut g, &mut b, &rule);
-    assert!(has(&b, 1750, 1500) && !has(&b, 1900, 1500), "moved");
-
-    let nothing = settings(PourOver::Nothing, 7);
-    b.polygon_mut(q).unwrap().settings = nothing;
-    cache.apply(&mut g, &mut b, &rule);
-    assert!(has(&b, 1900, 1500), "both give way: pour order");
-
-    let over = settings(PourOver::SameNetPolygonsOnly, 7);
-    b.polygon_mut(q).unwrap().settings = over;
-    cache.apply(&mut g, &mut b, &rule);
-    assert!(!has(&b, 1900, 1500));
-
-    b.remove(q);
-    cache.apply(&mut g, &mut b, &rule);
-    assert!(has(&b, 1900, 1500), "removed");
-}
-
-/// A later pour that reaches to the edge of the coordinate range, and a
-/// clearance from a damaged file.
-#[test]
-fn a_huge_later_pour_does_not_panic() {
-    for (far, gap) in [
-        (MM * 1000, GAP),
-        (MM * 1000, MM * 20),
-        (MM, MM * 40),
-        (MM, MM * 5000),
-        (MM, Coord::MAX / 4),
-    ] {
-        let (mut b, gnd, _) = board();
-        let mut set = settings(PourOver::Nothing, 0);
-        set.clearance = Some(gap);
-        let one = square(500, 500, 2000, 2000);
-        let p = b.add_polygon("P", TOP, one, Some(gnd), set);
-        let huge = Rect::new(at(1500, 1000), Point::new(20 * MM + far, 20 * MM + far));
-        let set = settings(PourOver::AllSameNetObjects, 1);
-        b.add_polygon("Q", TOP, Contour::rect(huge), Some(gnd), set);
-        let p = b.board().polygon(p).unwrap();
-        let zone = zone_of(b.board(), p, UM);
-        let has = |x, y| {
-            let shapes = to_model_shapes(&zone.shapes);
-            shapes
-                .iter()
-                .any(|s| contains_point(&tr_geom::shape::Shape::Polygon(poly_of(s, UM)), at(x, y)))
-        };
-        assert!(!has(1750, 1500));
-        assert_eq!(has(700, 700), gap == GAP, "clearance {gap}");
     }
 }
