@@ -1,4 +1,4 @@
-//! The block view of a multi-board assembly (QUEUE Q-215 phase 4b): every board entry is a block, the connector
+//! The block view of a multi-board assembly: every board entry is a block, the connector
 //! references of the assembly are ports on the block's left or right edge, a connection is a line. Nothing here
 //! draws, reads a file or changes the assembly: [`layout`] turns an [`Assembly`] into rectangles, port places and
 //! line ends for the window to draw, and [`port_drop`] says what dropping one port on another does.
