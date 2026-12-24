@@ -78,11 +78,12 @@ impl Area {
 }
 
 /// One tessellated shape of a layer mesh: the end of its corners and of its indices (it starts where the one before
-/// it ends) and the box around it.
+/// it ends) and the box around it. `holes_end`: likewise the end of its entries in [`Pieces::holes`].
 #[derive(Debug, Clone)]
 struct Piece {
     pos_end: u32,
     idx_end: u32,
+    holes_end: u32,
     area: Area,
 }
 
@@ -90,6 +91,8 @@ struct Piece {
 #[derive(Debug, Clone)]
 pub(crate) struct Pieces {
     list: Vec<Piece>,
+    /// Where the holes of a shape start, counted from its first corner.
+    holes: Vec<u32>,
     area: Area,
     token: Arc<()>,
 }
@@ -98,6 +101,7 @@ impl Default for Pieces {
     fn default() -> Self {
         Pieces {
             list: Vec::new(),
+            holes: Vec::new(),
             area: Area::EMPTY,
             token: Arc::new(()),
         }
@@ -137,6 +141,12 @@ impl Pieces {
 
     /// Take the corners and indices added since the last call as one shape.
     pub(crate) fn close(&mut self, pos: &[[f64; 2]], idx: &[u32]) {
+        self.close_with_holes(pos, idx, &[]);
+    }
+
+    /// [`Pieces::close`] for a shape whose holes start at the corners `holes`, counted from its first one.
+    pub(crate) fn close_with_holes(&mut self, pos: &[[f64; 2]], idx: &[u32], holes: &[u32]) {
+        self.holes.extend_from_slice(holes);
         let start = self.list.last().map_or(0, |p| p.pos_end as usize);
         let area = Area::of(&pos[start..]);
         self.area.include(&area.min);
@@ -144,9 +154,33 @@ impl Pieces {
         self.list.push(Piece {
             pos_end: pos.len() as u32,
             idx_end: idx.len() as u32,
+            holes_end: self.holes.len() as u32,
             area,
         });
     }
+
+    /// The shapes one after the other.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = Part<'_>> {
+        let (mut p0, mut i0, mut h0) = (0, 0, 0);
+        self.list.iter().map(move |p| {
+            let (p1, i1, h1) = (p.pos_end as usize, p.idx_end as usize, p.holes_end as usize);
+            let part = Part {
+                corners: p0..p1,
+                idx: i0..i1,
+                holes: &self.holes[h0..h1],
+            };
+            (p0, i0, h0) = (p1, i1, h1);
+            part
+        })
+    }
+}
+
+/// Where one shape lies in its layer mesh.
+pub(crate) struct Part<'a> {
+    pub(crate) corners: Range<usize>,
+    pub(crate) idx: Range<usize>,
+    /// Where its holes start, counted from its first corner.
+    pub(crate) holes: &'a [u32],
 }
 
 /// The shapes of `lm` that `keep` names (one entry per shape, in their order) as a mesh of their own; `None` when there
@@ -156,16 +190,14 @@ pub(crate) fn part_of_mesh(lm: &LayerMesh, keep: &[bool]) -> Option<LayerMesh> {
         return None;
     }
     let mut out = LayerMesh::empty(lm.layer, lm.color, lm.kind);
-    let (mut p0, mut i0) = (0, 0);
-    for (piece, keep) in lm.pieces.list.iter().zip(keep) {
-        let (p1, i1) = (piece.pos_end as usize, piece.idx_end as usize);
+    for (part, keep) in lm.pieces.iter().zip(keep) {
         if *keep {
-            let (from, to) = (p0 as u32, out.pos.len() as u32);
-            out.pos.extend_from_slice(&lm.pos[p0..p1]);
-            out.idx.extend(lm.idx[i0..i1].iter().map(|i| i - from + to));
-            out.pieces.close(&out.pos, &out.idx);
+            let (from, to) = (part.corners.start as u32, out.pos.len() as u32);
+            out.pos.extend_from_slice(&lm.pos[part.corners]);
+            out.idx
+                .extend(lm.idx[part.idx].iter().map(|i| i - from + to));
+            out.pieces.close_with_holes(&out.pos, &out.idx, part.holes);
         }
-        (p0, i0) = (p1, i1);
     }
     (!out.idx.is_empty()).then_some(out)
 }
