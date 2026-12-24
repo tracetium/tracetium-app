@@ -44,6 +44,7 @@ fn board(mask: bool) -> tr_model::Board {
         mechanical: vec![(1, "Board".into())],
         plane_pullback: Default::default(),
         solder_mask: if mask { [coat(), coat()] } else { [None, None] },
+        finished_thickness: None,
         mechanical_pairs: vec![],
         mechanical_names: Default::default(),
         mechanical_kinds: Default::default(),

@@ -41,6 +41,28 @@ fn sheet() -> Sheet {
 }
 
 #[test]
+fn a_drag_alone_moves_children_but_no_wire_and_undoes_in_one_step() {
+    let mut e = SheetEditor::new(sheet());
+    let before = e.sheet.objects.clone();
+    e.drag_begin_alone(&[SchId(0)], "Move");
+    assert!(e.dragging_alone());
+    e.drag_to(Point::mil(0.0, 300.0));
+    e.drag_end();
+    assert!(!e.dragging_alone());
+    assert_eq!(e.sheet.objects[0].location, Point::mil(100.0, 400.0));
+    assert_eq!(e.sheet.objects[1].location, Point::mil(100.0, 400.0), "pin");
+    assert_eq!(e.sheet.objects[2..], before[2..], "wires, label untouched");
+    e.undo();
+    assert!(!e.can_undo());
+    assert_eq!(e.sheet.objects[..2], before[..2]);
+    // the next plain drag stretches again
+    e.drag_begin(&[SchId(0)], "Move");
+    e.drag_to(Point::mil(0.0, 300.0));
+    assert!(!e.dragging_alone());
+    assert_ne!(e.sheet.objects[2].points, before[2].points);
+}
+
+#[test]
 fn drag_moves_children_stretches_attached_wires_and_undoes_in_one_step() {
     let mut e = SheetEditor::new(sheet());
     assert!(!e.is_dirty());

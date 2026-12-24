@@ -495,10 +495,10 @@ fn a_refused_call_changes_nothing() {
 }
 
 /// Acceptance 6: what the board file holds survives save and reopen; what it cannot hold yet makes File › Save
-/// refuse with the reason, and the value set back saves again. Q-121 part 2: a hatched pour is saved now; a shelved
-/// pour with a net is still refused.
+/// refuse with the reason, and the value set back saves again. Q-121 part 2: a hatched pour is saved; Q-440: so
+/// is a shelved pour with a net.
 #[test]
-fn solid_and_hatched_settings_are_saved_and_a_shelved_net_pour_is_refused_by_save() {
+fn solid_hatched_and_shelved_pours_are_saved() {
     let mut c = Client::open("save");
     let prj = c.app.project.as_ref().unwrap().file.clone();
     let (id, _) = c.pour();
@@ -559,7 +559,7 @@ fn solid_and_hatched_settings_are_saved_and_a_shelved_net_pour_is_refused_by_sav
         })
         .clone();
     assert_eq!(back["settings"]["fill_mode"], json!("hatched"), "{back}");
-    // a shelved pour with a net: its file form is not measured – the tool's description says so, save names the reason
+    // Q-440: a shelved pour with a net is saved and reopens shelved, on the same net
     let id = c.ok("get_board", json!({"document": PCB, "part": "polygons"}))["items"]
         .as_array()
         .unwrap()
@@ -569,17 +569,25 @@ fn solid_and_hatched_settings_are_saved_and_a_shelved_net_pour_is_refused_by_sav
         .as_u64()
         .unwrap();
     c.ok("set_polygon_pour", json!({"ids": [id], "shelved": true}));
-    let r = c.tool("save", json!({"document": PCB}));
-    let text = r.to_string();
-    assert!(
-        text.contains("shelved") && text.contains("cannot be saved"),
-        "{r}"
-    );
-    assert!(
-        c.app.project.as_ref().unwrap().is_dirty(PCB),
-        "the board stays modified"
-    );
-    // set back: saved again
+    let saved = c.ok("save", json!({"document": PCB}));
+    assert_eq!(saved["still_modified"], json!([]), "{saved}");
+    let mut d = Client::reopen(&prj);
+    let back = d.ok("get_board", json!({"document": PCB, "part": "polygons"}))["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|g| g["name"] == want["name"])
+        .unwrap_or_else(|| {
+            panic!(
+                "the shelved pour {} is not in the saved board",
+                want["name"]
+            )
+        })
+        .clone();
+    assert_eq!(back["net"], want["net"], "{back}");
+    assert_eq!(back["shelved"], json!(true), "{back}");
+    let id = back["id"].as_u64().unwrap();
+    // restored: saved again
     c.ok("set_polygon_pour", json!({"ids": [id], "shelved": false}));
     let saved = c.ok("save", json!({"document": PCB}));
     assert_eq!(saved["still_modified"], json!([]), "{saved}");

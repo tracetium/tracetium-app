@@ -40,6 +40,7 @@ pub mod line;
 pub mod loops;
 pub mod model;
 pub mod pairarc;
+mod pairwave;
 pub mod prof;
 pub mod reround;
 pub mod router;

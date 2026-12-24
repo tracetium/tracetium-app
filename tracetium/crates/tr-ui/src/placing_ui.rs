@@ -101,6 +101,7 @@ pub fn placement_sheet_ui(
         Tool::NetLabel => ("Net Label", "Net Name"),
         Tool::Port => ("Port", "Name"),
         Tool::PowerPort(_) => ("Power Port", "Name"),
+        Tool::OffSheet(_) => (tr_conn::off_sheet::KIND, "Name"),
         Tool::Text => ("Text", "Text"),
         _ => return false,
     };
@@ -111,6 +112,7 @@ pub fn placement_sheet_ui(
         Tool::NetLabel => d.net_label.clone().unwrap_or(format!("NetLabel{n}")),
         Tool::Port => d.port.clone().unwrap_or(format!("Port{n}")),
         Tool::PowerPort(_) => d.power_port.clone(),
+        Tool::OffSheet(_) => d.off_sheet.clone().unwrap_or(format!("OffSheet{n}")),
         _ => d.text.clone(),
     };
     egui::Grid::new("place_sheet_props")
@@ -124,13 +126,20 @@ pub fn placement_sheet_ui(
                     Tool::NetLabel => d.net_label = Some(t),
                     Tool::Port => d.port = Some(t),
                     Tool::PowerPort(_) => d.power_port = t,
+                    Tool::OffSheet(_) => d.off_sheet = Some(t),
                     _ => d.text = t,
                 }
             }
             ui.end_row();
-            if let Tool::PowerPort(o) = tool {
+            let connector = matches!(tool, Tool::OffSheet(_));
+            if let Tool::PowerPort(o) | Tool::OffSheet(o) = tool {
                 ui.label("Style");
-                if let Some(st) = power_style_combo(ui, "pl_pp_style", d.power_style) {
+                if connector {
+                    let id = "pl_os_style";
+                    if let Some(st) = off_sheet_style_combo(ui, id, d.off_sheet_style) {
+                        d.off_sheet_style = st;
+                    }
+                } else if let Some(st) = power_style_combo(ui, "pl_pp_style", d.power_style) {
                     d.power_style = st;
                 }
                 ui.end_row();
@@ -457,14 +466,14 @@ pub fn placement_part_ui(
                 ui.end_row();
             }
             // Q-015: which part of a multi-part component is on the cursor (PartCount = parts + 1)
-            let parts = clip
-                .first()
-                .filter(|c| c.kind == SchKind::Component)
-                .map(|c| (c.part_count - 1, c.current_part.max(1)));
-            if let Some((n, cur)) = parts.filter(|(n, _)| *n > 1) {
+            if let Some((c, kids)) = clip
+                .split_first()
+                .filter(|(c, _)| c.kind == SchKind::Component && c.part_count > 2)
+            {
                 ui.label("Part");
-                let pick = crate::sheet_props::part_combo(ui, "pl_part_part", n, cur);
-                if pick != cur {
+                let cur = c.current_part.max(1);
+                let pick = crate::part_properties::part_combo(ui, "pl_part_part", c, kids.iter());
+                if let Some(pick) = pick.filter(|p| *p != cur) {
                     set_clip_part(clip, pick);
                 }
                 ui.end_row();

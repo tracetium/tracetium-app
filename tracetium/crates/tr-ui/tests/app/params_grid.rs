@@ -2,7 +2,7 @@
 //! the same library reference in every schematic of the project (also one not opened yet), picking one = one undo
 //! step; the row menu … locks / unlocks a row (name and value read-only while locked, × removes it all the
 //! same – Q-355) and turns Show Parameter Name on (one undo step each); ShowName=T and the lock are saved and read back.
-use egui::accesskit::Role;
+use egui::accesskit::{Role, Toggled};
 use egui_kittest::kittest::{by, NodeT, Queryable};
 use egui_kittest::Harness;
 use tr_model::sch::{SchKind, SchObject};
@@ -218,6 +218,61 @@ fn lock_is_saved_and_a_locked_row_can_be_removed() {
     }
 }
 
+/// Measured: `ReadOnlyState=1` makes the name alone read-only and 2 the value alone, both with the lock box open;
+/// locking and unlocking frees both and removes the key.
+#[test]
+fn a_file_can_lock_the_name_or_the_value_alone() {
+    let (mut h, dir) = harness_with(Some(&[
+        "|RECORD=1|Location.X=300|Location.Y=300|CurrentPartId=1|PartCount=1|LibReference=RES|UniqueID=HALFRES1",
+        "|RECORD=34|OwnerIndex=1|Location.X=320|Location.Y=305|Text=R1|Name=Designator|Color=8388608",
+        "|RECORD=41|OwnerIndex=1|Location.X=320|Location.Y=290|Text=10k|Name=Power|Color=8388608|ReadOnlyState=1",
+        "|RECORD=41|OwnerIndex=1|Location.X=320|Location.Y=280|Text=50V|Name=Voltage|Color=8388608|ReadOnlyState=2",
+    ]));
+    let sheet = |h: &Harness<'static, TracetiumApp>| {
+        let p = h.state().project.as_ref().unwrap();
+        p.sheets[DOC].as_ref().unwrap().sheet.clone()
+    };
+    let fields = |h: &Harness<'static, TracetiumApp>| {
+        ["Power", "10k", "Voltage", "50V"].map(|v| {
+            h.query_all(by().role(Role::TextInput))
+                .any(|n| n.value().as_deref() == Some(v))
+        })
+    };
+    let offered = |h: &Harness<'static, TracetiumApp>| {
+        ["Values Power", "Values Voltage"].map(|l| h.query_by_label(l).is_some())
+    };
+    assert!(sheet(&h).of_kind(SchKind::Parameter).all(|o| !o.locked));
+    assert_eq!(fields(&h), [false, true, true, false]);
+    assert_eq!(offered(&h), [true, false]);
+    {
+        let p = h.state_mut().project.as_mut().unwrap();
+        let ed = p.sheets.get_mut(DOC).unwrap().as_mut().unwrap();
+        let id = |n: &str| {
+            let mut all = ed.sheet.of_kind(SchKind::Parameter);
+            all.find(|o| o.name == n).unwrap().id
+        };
+        let (power, voltage) = (id("Power"), id("Voltage"));
+        assert_eq!(tr_ui::place::rename_parameter(ed, power, "P"), None);
+        assert_eq!(tr_ui::place::edit_text(ed, voltage, "16V"), None);
+        let set = tr_ui::place::change_parameter(ed, voltage, Some("16V"), None);
+        assert_eq!(set, None);
+        assert!(tr_ui::place::change_parameter(ed, power, Some("1k"), None).is_some());
+        ed.undo();
+    }
+    for name in ["Power", "Voltage"] {
+        button(&mut h, &format!("Row menu {name}"));
+        button(&mut h, "Lock");
+        button(&mut h, &format!("Row menu {name}"));
+        button(&mut h, "Unlock");
+    }
+    assert_eq!(fields(&h), [true; 4]);
+    h.state_mut().project.as_mut().unwrap().save(DOC).unwrap();
+    let back = tr_io_refeda::schdoc::read_schdoc(&dir.join(DOC)).unwrap();
+    assert!(back
+        .of_kind(SchKind::Parameter)
+        .all(|o| o.props.get("ReadOnlyState").is_none()));
+}
+
 /// Q-355: a lock that comes from the file on a parameter without a grid row – the Comment of a part, a parameter of
 /// the sheet itself – is kept by Properties and can be unlocked there, one undo step; then the value is editable.
 #[test]
@@ -267,4 +322,89 @@ fn a_lock_from_the_file_without_a_grid_row_can_be_unlocked() {
         p.sheets.get_mut(DOC).unwrap().as_mut().unwrap().undo();
         h.run_steps(4);
     }
+}
+
+/// Measured: a Comment with `ReadOnlyState=2` shows a closed lock. One click opens it; an unlocked Comment is saved
+/// with `ReadOnlyState=1`, a locked one with 3. One that is not touched keeps its record.
+#[test]
+fn the_comment_of_a_part_has_a_closed_lock_when_its_value_is_read_only() {
+    for (stored, closed) in [("1", false), ("2", true), ("3", true)] {
+        let comment = format!("|RECORD=41|OwnerIndex=1|Location.X=320|Location.Y=290|Text=10k|Name=Comment|Color=8388608|ReadOnlyState={stored}");
+        let (mut h, dir) = harness_with(Some(&[
+            "|RECORD=1|Location.X=300|Location.Y=300|CurrentPartId=1|PartCount=1|LibReference=RES|UniqueID=COMMRES1",
+            "|RECORD=34|OwnerIndex=1|Location.X=320|Location.Y=305|Text=R1|Name=Designator|Color=8388608",
+            &comment,
+        ]));
+        let comment = |h: &Harness<'static, TracetiumApp>| -> SchObject {
+            let p = h.state().project.as_ref().unwrap();
+            let sheet = &p.sheets[DOC].as_ref().unwrap().sheet;
+            let mut all = sheet.of_kind(SchKind::Parameter);
+            all.find(|o| o.name == "Comment").cloned().unwrap()
+        };
+        let shown = |h: &Harness<'static, TracetiumApp>| {
+            let lock = h.get_by(|n| {
+                n.role() == Role::CheckBox && n.label().as_deref() == Some("Lock Comment")
+            });
+            let field = h
+                .query_all(by().role(Role::TextInput))
+                .any(|n| n.value().as_deref() == Some("10k"));
+            (
+                lock.accesskit_node().toggled() == Some(Toggled::True),
+                field,
+            )
+        };
+        let saved = |h: &mut Harness<'static, TracetiumApp>| {
+            h.state_mut().project.as_mut().unwrap().save(DOC).unwrap();
+            let back = tr_io_refeda::schdoc::read_schdoc(&dir.join(DOC)).unwrap();
+            let mut all = back.of_kind(SchKind::Parameter);
+            let o = all.find(|o| o.name == "Comment").unwrap();
+            o.props.get("ReadOnlyState").map(str::to_string)
+        };
+        let click = |h: &mut Harness<'static, TracetiumApp>| {
+            h.get_by(|n| {
+                n.role() == Role::CheckBox && n.label().as_deref() == Some("Lock Comment")
+            })
+            .click();
+            h.run_steps(4);
+        };
+        assert_eq!(shown(&h), (closed, !closed), "{stored}");
+        assert_eq!(saved(&mut h).as_deref(), Some(stored));
+        let (before, d) = (comment(&h), depth(&h));
+        for turn in 0..2 {
+            let now_closed = closed == (turn == 1);
+            click(&mut h);
+            assert_eq!(depth(&h), d + turn + 1, "{stored}: one undo step");
+            assert_eq!(shown(&h), (now_closed, !now_closed), "{stored}");
+            let want = if now_closed { "3" } else { "1" };
+            assert_eq!(saved(&mut h).as_deref(), Some(want), "{stored}");
+        }
+        for _ in 0..2 {
+            let p = h.state_mut().project.as_mut().unwrap();
+            p.sheets.get_mut(DOC).unwrap().as_mut().unwrap().undo();
+        }
+        let back = comment(&h);
+        assert_eq!(
+            (back.locked, back.half_lock),
+            (before.locked, before.half_lock)
+        );
+        assert_eq!(saved(&mut h).as_deref(), Some(stored), "{stored}: undone");
+    }
+}
+
+/// A parameter named Comment of a directive is an ordinary one: locking and unlocking frees its name too.
+#[test]
+fn a_comment_of_a_directive_is_free_after_unlocking() {
+    let (mut h, _dir) = harness_with(Some(&[
+        "|RECORD=43|Location.X=300|Location.Y=300|Name=PCB Rule|UniqueID=DIRCOMM1",
+        "|RECORD=41|OwnerIndex=1|Location.X=320|Location.Y=290|Text=10k|Name=Comment|Color=8388608|ReadOnlyState=1",
+        "|RECORD=1|Location.X=500|Location.Y=300|CurrentPartId=1|PartCount=1|LibReference=RES|UniqueID=DIRRES01",
+    ]));
+    let p = h.state_mut().project.as_mut().unwrap();
+    let ed = p.sheets.get_mut(DOC).unwrap().as_mut().unwrap();
+    let id = ed.sheet.of_kind(SchKind::Parameter).next().unwrap().id;
+    for locked in [true, false] {
+        tr_ui::place::set_parameter_locked(ed, id, locked).unwrap();
+    }
+    assert!(!ed.sheet.get(id).unwrap().name_locked());
+    assert!(tr_ui::place::rename_parameter(ed, id, "Note").is_some());
 }

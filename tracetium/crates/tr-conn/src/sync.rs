@@ -599,6 +599,12 @@ fn free_copper(board: &Board, net: NetId) -> usize {
         + board.polygons().iter().filter(|o| o.net == n).count()
 }
 
+/// The board components that stand for components of the design, as Update PCB and the comparison match them: by link,
+/// by the part's own id, then by designator. Pairs of (board component, index in [`Netlist::components`]).
+pub fn component_pairs(design: &Netlist, board: &Board) -> Vec<(ComponentId, usize)> {
+    match_components(&design.components, board).0
+}
+
 /// Match board components with design components: (pairs, pairs that need a new link).
 fn match_components(
     design: &[CompiledComponent],
@@ -2353,6 +2359,22 @@ fn run(
             .then_with(|| key(x).cmp(&key(y)))
             .then(x.id.cmp(&y.id))
     });
+    // a board knows a net by its name only: pins of several sheet nets of one name would be joined there. No pin goes to
+    // such a net, and a pin that should go there keeps the net it has.
+    let several: HashMap<&str, String> = crate::same_name::nets_of_one_name(&design.nets)
+        .into_iter()
+        .map(|(name, nets)| (name, crate::same_name::text(name, &nets)))
+        .collect();
+    let kept: HashMap<(&Pin, Option<ComponentId>), &String> = list
+        .changes
+        .iter()
+        .filter_map(|c| match &c.kind {
+            ChangeKind::AddPinToNet { pin, net, board } => {
+                Some(((pin, *board), several.get(net.as_str())?))
+            }
+            _ => None,
+        })
+        .collect();
     // component classes list designators: they follow the renamed components, all at once (R1 <-> R2 may swap)
     let mut des_renames: Vec<(String, String)> = Vec::new();
     let mut renames_applied = false;
@@ -2375,6 +2397,14 @@ fn run(
         let r: Result<(), String> = (|| {
             lib.can_save(&c.kind)
                 .map_err(|e| format!("cannot be saved in this version: {e}"))?;
+            let pin = match &c.kind {
+                ChangeKind::AddPinToNet { pin, board, .. } => Some((pin, *board)),
+                ChangeKind::RemovePinFromNet { pin, board, .. } => Some((pin, Some(*board))),
+                _ => None,
+            };
+            if let Some(why) = pin.and_then(|p| kept.get(&p)) {
+                return Err((*why).clone());
+            }
             match &c.kind {
                 ChangeKind::AddComponent { component, .. } => {
                     let d = design

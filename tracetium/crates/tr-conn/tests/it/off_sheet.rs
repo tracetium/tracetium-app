@@ -6,7 +6,7 @@ use tr_model::units::{mil, Point};
 
 /// What sits on the pin of a part.
 #[derive(Clone, Copy)]
-enum On {
+pub(crate) enum On {
     Connector(&'static str),
     Port(&'static str),
     Label(&'static str),
@@ -15,19 +15,19 @@ enum On {
 use On::*;
 
 #[derive(Default)]
-struct Draw {
+pub(crate) struct Draw {
     objects: Vec<SchObject>,
 }
 
 impl Draw {
-    fn add(&mut self, mut o: SchObject) -> SchId {
+    pub(crate) fn add(&mut self, mut o: SchObject) -> SchId {
         let id = SchId(self.objects.len() as u32);
         o.id = id;
         self.objects.push(o);
         id
     }
 
-    fn at(kind: SchKind, x: f64, y: f64) -> SchObject {
+    pub(crate) fn at(kind: SchKind, x: f64, y: f64) -> SchObject {
         let mut o = SchObject::new(SchId(0), kind);
         o.location = Point::mil(x, y);
         o
@@ -52,7 +52,7 @@ impl Draw {
     }
 
     /// A one-pin part in its own row, `names` on a wire from its pin (without `wire`: right on the pin).
-    fn part(mut self, designator: &str, wire: bool, names: &[On]) -> Draw {
+    pub(crate) fn part(mut self, designator: &str, wire: bool, names: &[On]) -> Draw {
         let y = 1000.0 * self.objects.len() as f64;
         let c = self.add(Self::at(SchKind::Component, 0.0, y));
         let mut d = Self::at(SchKind::Designator, 0.0, y);
@@ -95,10 +95,10 @@ impl Draw {
     }
 }
 
-struct Project(Vec<(&'static str, Sheet)>);
+pub(crate) struct Project(pub(crate) Vec<(&'static str, Sheet)>);
 
 impl Project {
-    fn of(sheets: Vec<(&'static str, Draw)>) -> Project {
+    pub(crate) fn of(sheets: Vec<(&'static str, Draw)>) -> Project {
         Project(
             sheets
                 .into_iter()
@@ -123,23 +123,24 @@ impl Project {
         )
     }
 
-    fn one(d: Draw) -> Project {
+    pub(crate) fn one(d: Draw) -> Project {
         Project::of(vec![("A.SchDoc", d)])
     }
 
     fn compile(&self, scope: Scope) -> Netlist {
+        self.compile_with(&Options {
+            scope,
+            ..Options::default()
+        })
+    }
+
+    pub(crate) fn compile_with(&self, opts: &Options) -> Netlist {
         let sheets: Vec<SheetIn> = self
             .0
             .iter()
             .map(|(doc, sheet)| SheetIn { doc, sheet })
             .collect();
-        compile(
-            &sheets,
-            &Options {
-                scope,
-                ..Options::default()
-            },
-        )
+        compile(&sheets, opts)
     }
 
     fn check(&self, nl: &Netlist, kind: &str) -> Vec<erc::Violation> {
@@ -152,7 +153,7 @@ impl Project {
 }
 
 /// The nets as `NAME: parts`, sorted.
-fn nets(nl: &Netlist) -> Vec<String> {
+pub(crate) fn nets(nl: &Netlist) -> Vec<String> {
     let mut v: Vec<String> = nl
         .nets
         .iter()
@@ -248,7 +249,11 @@ fn upper_and_lower_case_is_one_connector_name() {
     let nl = two_sheets(Connector("os8"), Connector("OS8")).compile(Scope::Flat);
     assert_eq!(nets(&nl), ["OS8: A1 B1"]);
     // ports alone keep their own rule
-    let nl = two_sheets(Port("os8"), Port("OS8")).compile(Scope::Flat);
+    let nl = two_sheets(Port("os8"), Port("OS8")).compile_with(&Options {
+        scope: Scope::Flat,
+        port_names: true,
+        ..Options::default()
+    });
     assert_eq!(nets(&nl), ["OS8: B1", "os8: A1"]);
 }
 
@@ -345,4 +350,41 @@ fn a_power_port_without_the_key_keeps_its_rules() {
     }
     let nl = two_on_one_sheet(Power("VCC"), Label("VCC")).compile(Scope::Hierarchical);
     assert_eq!(nets(&nl), ["VCC: A1 A2"]);
+}
+
+#[test]
+fn a_repeated_sheet_names_no_net_after_its_connector_or_port() {
+    // not measured: a connector is treated like a port, so the nets of the two placements never share a name
+    let run = |on: On| {
+        let top = Draw::default()
+            .symbol("S0", "A.SchDoc")
+            .symbol("S1", "A.SchDoc");
+        let a = Draw::default()
+            .part("A1", true, &[on])
+            .part("A2", true, &[on]);
+        let p = Project::of(vec![("A.SchDoc", a), ("Top.SchDoc", top)]);
+        nets(&p.compile(Scope::Hierarchical))
+    };
+    let automatic = ["NetA1_S0_1: A1_S0 A2_S0", "NetA1_S1_1: A1_S1 A2_S1"];
+    assert_eq!(run(Connector("X")), automatic);
+    assert_eq!(run(Port("X")), automatic);
+    assert_eq!(run(Label("X")), ["X_S0: A1_S0 A2_S0", "X_S1: A1_S1 A2_S1"]);
+}
+
+#[test]
+fn a_connector_joins_the_ports_of_two_other_sheets_of_its_symbol() {
+    // follows from the measured pairs (connector + port joined); this case itself is not measured
+    let run = |a: On| {
+        let top = Draw::default().symbol("S0", "A.SchDoc;B.SchDoc;C.SchDoc");
+        let one = |des: &str, on: On| Draw::default().part(des, true, &[on]);
+        let p = Project::of(vec![
+            ("A.SchDoc", one("A1", a)),
+            ("B.SchDoc", one("B1", Port("X"))),
+            ("C.SchDoc", one("C1", Port("X"))),
+            ("Top.SchDoc", top),
+        ]);
+        nets(&p.compile(Scope::Hierarchical))
+    };
+    assert_eq!(run(Connector("X")), ["X: A1 B1 C1"]);
+    assert_eq!(run(Connector("Y")).len(), 3, "the ports alone stay apart");
 }
