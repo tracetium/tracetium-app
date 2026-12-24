@@ -38,6 +38,7 @@ pub mod our_json;
 pub mod outline;
 mod part_regions;
 pub mod pcb;
+mod pour_edge;
 pub mod query;
 pub mod rule_factory;
 pub mod rule_fields;

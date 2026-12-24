@@ -175,6 +175,9 @@ pub struct Board {
     /// back when the rules change.
     #[serde(default)]
     pub(crate) rule_tented_pads: std::collections::BTreeSet<PadId>,
+    /// See [`Board::pours_pass_edge`].
+    #[serde(default)]
+    pub(crate) pours_pass_edge: bool,
     /// Component classes in file order (since 0.26.0; see [`ComponentClass`]).
     #[serde(default)]
     pub(crate) component_classes: Vec<ComponentClass>,
@@ -1309,7 +1312,7 @@ pub enum Change {
 
 #[derive(Debug, Clone)]
 pub struct BoardBuilder {
-    b: Board,
+    pub(crate) b: Board,
     journal: Vec<Change>,
 }
 
@@ -1333,6 +1336,7 @@ impl BoardBuilder {
                 shape: BoardShape::default(),
                 origin: Point::ORIGIN,
                 defaults: Defaults::default(),
+                pours_pass_edge: false,
                 kinds: BTreeMap::new(),
                 nets: Store::default(),
                 classes: Store::default(),
