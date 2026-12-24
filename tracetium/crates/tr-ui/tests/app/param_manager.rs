@@ -534,3 +534,22 @@ fn a_value_waiting_for_a_parameter_locked_meanwhile_is_counted_as_lost() {
     let said = "The sheets were edited meanwhile: 1 change no longer possible";
     assert!(h.query_by_label_contains(said).is_some());
 }
+
+/// A Comment with a read-only value has a closed lock (measured), so its cell is read-only like a locked one; any
+/// other parameter with a read-only value can be written here (measured).
+#[test]
+fn a_comment_with_a_read_only_value_is_a_locked_cell() {
+    let mut h = harness(&project("half-locked"));
+    let p = h.state_mut().project.as_mut().unwrap();
+    let ed = p.editor(CHILD).unwrap();
+    for name in ["Comment", "Tolerance"] {
+        let id = ed.sheet.live().find(|o| o.name == name).unwrap().id;
+        let half = Some(tr_model::sch::HalfLock::Value);
+        ed.modify(id, "test", |o| o.half_lock = half);
+    }
+    h.run_steps(4);
+    let m = h.state().param_manager.as_ref().unwrap();
+    let row = m.rows().iter().position(|r| r.designator == "R1").unwrap();
+    let locked = |name: &str| m.cell(row, m.column(name).unwrap()).read_only.is_some();
+    assert_eq!(["Comment", "Tolerance"].map(locked), [true, false]);
+}

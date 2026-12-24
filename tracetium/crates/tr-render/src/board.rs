@@ -41,6 +41,17 @@ impl LayerMesh {
             pieces: Pieces::default(),
         }
     }
+
+    /// The identity of the mesh's triangles: the same for clones, and gone ([`std::sync::Weak`]) with the last one.
+    /// A mesh is not changed after it was built.
+    pub fn token(&self) -> &std::sync::Arc<()> {
+        self.pieces.token()
+    }
+
+    /// The smallest and the largest corner of the box around all triangles.
+    pub fn bounds(&self) -> [[f64; 2]; 2] {
+        self.pieces.bounds()
+    }
 }
 
 /// Pre-tessellated board.
@@ -918,8 +929,11 @@ pub(crate) fn scene_of(
 /// Default colour of pad and via holes (System Colours › Pad and Via Holes).
 pub const HOLE_COLOR: Color32 = Color32::from_rgb(30, 30, 30);
 
-/// Add the triangles of `lm` near the window of `painter` in `color`.
+/// Add the triangles of `lm` near the window of `painter` in `color`; a large mesh may be drawn by the sink instead.
 fn add_mesh(painter: &Painter, view: &View, lm: &LayerMesh, color: Color32) {
+    if crate::board_sink::offer(painter, view, lm, color) {
+        return;
+    }
     if let Some(m) = mesh_in(view, painter.clip_rect(), lm, color) {
         painter.add(Shape::mesh(m));
     }
