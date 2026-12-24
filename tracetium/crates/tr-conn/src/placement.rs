@@ -2,15 +2,17 @@
 //! once per channel (QUEUE Q-418).
 //!
 //! MEASURED in the reference tool:
-//! * `Repeat(K,1,3)` stands for the channels `K1`, `K2`, `K3` – the same as three sheet symbols of these names.
-//! * A `Repeat` inside a repeated sheet numbers its channels through the whole design: `Repeat(INN,1,2)` in the second
-//!   of two `OU` channels gives the parts of `INN3` and `INN4`.
-//! * In Flat and Global scope a `Repeat` symbol gives its sheet once, the designators as drawn. The same is done with a
-//!   sheet that several symbols name (UNVERIFIED).
+//! * `Repeat(CH,2,4)` places its sheet three times. The rooms are numbered from 1 in the order of the channels (`CH1`,
+//!   `CH2`, `CH3`), and so are `$ChannelAlpha` and `$ChannelIndex`; the nets of an entry `Repeat(port)` take the numbers
+//!   as written (2, 3, 4).
+//! * One channel (`Repeat(CH,1,1)`) is no repetition: its parts keep their designators.
+//! * On a sheet that is itself repeated the numbers go on through the whole design: `Repeat(INN,1,2)` in the second of
+//!   two channels makes `INN3` and `INN4`, a plain symbol `INN` makes `INN1` and `INN2`, one in each.
+//! * `Repeat(CH,3,1)` places the sheet once. Upper and lower case and blanks make no difference.
+//! * In Flat and Global scope a sheet is compiled once, whether a `Repeat` or several symbols place it.
 //!
-//! UNVERIFIED: a sheet that one plain symbol names on a repeated sheet (its parts are duplicates in every further
-//! channel); which of several symbols a part links to in Flat and Global scope; the numbers of an inner `Repeat` that
-//! does not start at 1; which net of the bus a channel takes when the numbers do not start at 1; upper and lower case and blanks in `Repeat(…)`.
+//! UNVERIFIED: channels from 0; which of several symbols a part links to in Flat and Global scope; plain symbols of one
+//! sheet on a sheet that is repeated by several plain symbols (taken like the measured case).
 
 use crate::{channel_order, Scope};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -65,6 +67,9 @@ impl Repeat {
             .saturating_add(1);
         if count > MAX_CHANNELS {
             return Err(format!("more than {MAX_CHANNELS} channels"));
+        }
+        if name.is_empty() {
+            return Err("the channels have no name".into());
         }
         Ok(Some(Repeat {
             name: name.to_string(),
@@ -189,10 +194,12 @@ fn ranks(symbols: &[Symbol]) -> HashMap<Placing, usize> {
 }
 
 /// Every sheet without a symbol is a root; from there each symbol places its sheet. The text says what was left out.
+/// `numbered`: the symbols on a repeated sheet are numbered through the design (not in a KiCad project).
 pub(crate) fn unfold(
     symbols: &[Vec<Symbol>],
     refs: &HashMap<usize, usize>,
     scope: Scope,
+    numbered: bool,
 ) -> (Vec<Inst>, Option<String>) {
     let repeats = scope.is_hierarchical();
     let ranks: Vec<HashMap<Placing, usize>> = symbols.iter().map(|s| ranks(s)).collect();
@@ -258,41 +265,53 @@ pub(crate) fn unfold(
         insts.push(inst);
         push(&mut todo, ci, child);
     }
-    number_through(&mut insts, symbols);
+    if numbered && repeats {
+        number_through(&mut insts, symbols);
+    }
+    name_levels(&mut insts, symbols);
     (insts, left_out)
 }
 
-/// The channels of a `Repeat(…)` symbol on a sheet that is itself placed several times are numbered through the design;
-/// then every placement gets the names of the symbols above it.
+/// Channel names and numbers of a design whose repeated sheets repeat the symbols on them.
 fn number_through(insts: &mut [Inst], symbols: &[Vec<Symbol>]) {
     // placements of one symbol, and of all symbols of one sheet that place the same sheet
     let mut of_symbol: BTreeMap<(usize, usize), Vec<usize>> = BTreeMap::new();
     let mut of_sheet: BTreeMap<(usize, usize), Vec<usize>> = BTreeMap::new();
+    let mut placements: HashMap<usize, usize> = HashMap::new();
     for (ci, inst) in insts.iter().enumerate() {
         if let Some((at, i)) = inst.parent {
             let on = insts[at].sheet;
             of_symbol.entry((on, i)).or_default().push(ci);
             of_sheet.entry((on, inst.sheet)).or_default().push(ci);
+            *placements.entry(inst.sheet).or_default() += 1;
         }
     }
-    for ((sheet, i), mut on) in of_symbol {
-        if let Some(repeat) = &symbols[sheet][i].repeat {
-            on.sort_by(|a, b| insts[*a].turn.cmp(&insts[*b].turn));
-            for (n, ci) in on.into_iter().enumerate() {
-                if let Some((room, _)) = &mut insts[ci].channel {
-                    *room = repeat.room(repeat.first as usize + n);
-                }
-            }
-        }
-    }
+    let mut index = vec![0; insts.len()];
     for mut on in of_sheet.into_values() {
         on.sort_by(|a, b| insts[*a].turn.cmp(&insts[*b].turn));
         for (n, ci) in on.into_iter().enumerate() {
-            if let (Some(_), Some((_, index))) = (insts[ci].repeat_number, &mut insts[ci].channel) {
-                *index = n;
-            }
+            index[ci] = n;
         }
     }
+    for ((sheet, i), mut on) in of_symbol {
+        let symbol = &symbols[sheet][i];
+        on.sort_by(|a, b| insts[*a].turn.cmp(&insts[*b].turn));
+        let several = on.len() > 1;
+        for (n, ci) in on.into_iter().enumerate() {
+            let room = match &symbol.repeat {
+                Some(r) => r.room(n + 1),
+                None if several => format!("{}{}", symbol.name, n + 1),
+                None => symbol.name.clone(),
+            };
+            let repeated = placements.get(&insts[ci].sheet).is_some_and(|n| *n > 1);
+            insts[ci].channel = repeated.then_some((room, index[ci]));
+        }
+    }
+}
+
+/// Every placement gets the names of the symbols on the way down to it.
+fn name_levels(insts: &mut [Inst], symbols: &[Vec<Symbol>]) {
+    // a placement comes after its parent
     for ci in 0..insts.len() {
         let Some((at, i)) = insts[ci].parent else {
             continue;
@@ -300,7 +319,7 @@ fn number_through(insts: &mut [Inst], symbols: &[Vec<Symbol>]) {
         let symbol = &symbols[insts[at].sheet][i];
         let name = match (&insts[ci].channel, insts[ci].repeat_number, &symbol.repeat) {
             (Some((room, _)), _, _) => room.clone(),
-            (None, Some(n), Some(r)) => r.room(n),
+            (None, Some(_), Some(r)) => r.room(1),
             _ => symbol.name.clone(),
         };
         let mut names = insts[at].names.clone();

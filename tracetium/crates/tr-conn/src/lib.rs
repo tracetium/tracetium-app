@@ -729,7 +729,7 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
         })
         .collect();
     let refs = placement::references(&syms);
-    let (insts, left_out) = placement::unfold(&syms, &refs, scope);
+    let (insts, left_out) = placement::unfold(&syms, &refs, scope, !opts.positional_buses);
     placing_notes.extend(left_out.map(|note| (2, note)));
     if !scope.is_hierarchical() {
         for (i, s) in sheets.iter().enumerate() {
@@ -1158,13 +1158,15 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
                 }
             }
         }
-        // Q-418: the wire of an entry `Repeat(port)` carries one net of the bus per channel
+        // Q-418, MEASURED: the label on the wire of an entry `Repeat(port)` with the number of the channel is the net of
+        // that channel (`STK` → `STK1`, `STK2` …), with or without a bus; without a label every channel is on its own
         for (n, drawn, port, placements) in repeat_entries {
             let entry_root = d.find(n);
             let labels: Vec<&str> = label_nodes
                 .iter()
-                .filter(|(l, _, _)| d.find(*l) == entry_root)
+                .filter(|(l, _, text)| d.find(*l) == entry_root && bus_elements(text).is_none())
                 .map(|(_, _, text)| text.as_str())
+                .filter(|text| !text.is_empty())
                 .collect();
             let on_wire: Vec<&SchObject> = wires
                 .iter()
@@ -1174,37 +1176,48 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
                 .collect();
             let members = cross::entry_members(sh, |p| on_wire.iter().any(|w| on_line(w, p)));
             let mut elements: Vec<String> = Vec::new();
-            let mut open: Vec<String> = Vec::new();
             for &ci in placements {
                 let number = insts[ci].repeat_number.unwrap_or_default();
-                let element = labels
-                    .iter()
-                    .map(|l| format!("{l}{number}"))
-                    .find(|e| members.contains(e));
-                let Some(element) = element else {
-                    open.push(number.to_string());
-                    continue;
-                };
-                let node = d.add();
-                ident(&mut join, &mut names, ii, node, 1, &local(&element));
-                idents.push((node, "Net Label", element.clone()));
-                labels_at
-                    .entry((ii, element.clone()))
-                    .or_default()
-                    .push(node);
-                entry_links.push((ci, port.clone(), node));
-                elements.push(element);
-            }
-            if !open.is_empty() {
-                let note = format!(
-                    "Sheet entry {drawn} on {} does not connect channel {}: its wire needs a net label without the \
-                     channel number and a bus entry to a bus that has the numbered nets",
-                    s.doc,
-                    open.join(", ")
-                );
-                if !placing_notes.iter().any(|(_, n)| *n == note) {
-                    placing_notes.push((2, note));
+                for label in &labels {
+                    let element = format!("{label}{number}");
+                    let node = d.add();
+                    ident(&mut join, &mut names, ii, node, 1, &local(&element));
+                    idents.push((node, "Net Label", element.clone()));
+                    labels_at
+                        .entry((ii, element.clone()))
+                        .or_default()
+                        .push(node);
+                    entry_links.push((ci, port.clone(), node));
+                    elements.push(element);
                 }
+            }
+            let off_bus: Vec<&str> = elements
+                .iter()
+                .filter(|e| !members.is_empty() && !members.contains(*e))
+                .map(String::as_str)
+                .collect();
+            let note = if elements.is_empty() {
+                Some((
+                    2,
+                    format!(
+                        "Sheet entry {drawn} on {} connects no channel: its wire needs a net label without a number",
+                        s.doc
+                    ),
+                ))
+            } else if off_bus.is_empty() {
+                None
+            } else {
+                Some((
+                    1,
+                    format!(
+                        "Sheet entry {drawn} on {}: the bus on its wire does not have the nets {}",
+                        s.doc,
+                        off_bus.join(", ")
+                    ),
+                ))
+            };
+            if let Some(note) = note.filter(|n| !placing_notes.contains(n)) {
+                placing_notes.push(note);
             }
             // the wire stands for these nets like a bus, not for a net of its label
             let carries_pins = pins[pins_from..]

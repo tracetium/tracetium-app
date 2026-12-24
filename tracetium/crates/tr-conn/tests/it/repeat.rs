@@ -283,7 +283,7 @@ fn measured_a_bus_on_the_entry_connects_no_channel() {
         panic!("{:?}", nl.classes.warnings);
     };
     assert!(
-        w.contains("Repeat(SIG) on Top.SchDoc does not connect channel 1, 2"),
+        w.contains("Repeat(SIG) on Top.SchDoc connects no channel"),
         "{w}"
     );
     let found = erc::check_project(&nl, &[("Top.SchDoc", &t), ("CH.SchDoc", &c)], "");
@@ -355,6 +355,149 @@ fn the_number_of_placements_is_bounded() {
         "{:?}",
         nl.classes.warnings
     );
+}
+
+/// The top sheet of [`top`] with `STK` on the wire of the entry replaced by `label` (`None`: no label), without the bus
+/// when `bus` is off.
+fn relabelled(symbol: &str, label: Option<&str>, bus: bool) -> Sheet {
+    let mut t = top(symbol, "STK[1..3]", 3);
+    for o in &mut t.objects {
+        if o.kind == SchKind::NetLabel && o.text == "STK" {
+            match label {
+                Some(l) => o.text = l.into(),
+                None => o.deleted = true,
+            }
+        }
+        if !bus && matches!(o.kind, SchKind::Bus | SchKind::BusEntry) {
+            o.deleted = true;
+        }
+    }
+    t
+}
+
+/// `net of R1` of every channel, in the order of the components.
+fn r1(nl: &Netlist) -> Vec<String> {
+    let parts = nl.components.iter().filter(|c| c.source_designator == "R1");
+    parts
+        .map(|c| {
+            let net = &nl.net_of(&c.designator, "1").unwrap().name;
+            format!("{} {net}", c.designator)
+        })
+        .collect()
+}
+
+#[test]
+fn measured_the_nets_take_the_numbers_as_written_and_the_rooms_count_from_one() {
+    let c = channel();
+    let stk = |numbers: [usize; 3]| {
+        let of = |(i, n): (usize, usize)| format!("R1_CH{} STK{n}", i + 1);
+        numbers.into_iter().enumerate().map(of).collect::<Vec<_>>()
+    };
+    // (symbol, bus, numbers of the nets, the nets that Validate names as not on the bus)
+    for (symbol, bus, numbers, missing) in [
+        ("Repeat(CH,2,4)", "STK[2..4]", [2, 3, 4], None),
+        ("Repeat(CH,2,4)", "STK[1..3]", [2, 3, 4], Some("STK4")),
+        ("Repeat(CH,1,3)", "STK[3..1]", [1, 2, 3], None),
+        ("Repeat(CH,1,3)", "STK[0..4]", [1, 2, 3], None),
+        ("Repeat(CH,1,3)", "STK[1..2]", [1, 2, 3], Some("STK3")),
+        ("repeat( CH , 1 , 3 )", "STK[1..3]", [1, 2, 3], None),
+    ] {
+        let t = top(symbol, bus, 4);
+        let nl = built(&[("Top.SchDoc", &t), ("CH.SchDoc", &c)], Scope::Automatic);
+        assert_eq!(r1(&nl), stk(numbers), "{symbol} {bus}");
+        let p = format!("P{}", numbers[2]);
+        assert_eq!(net_with(&nl, &p), [p.as_str(), "R1_CH3"], "{symbol} {bus}");
+        let said: Vec<_> = nl.placing_notes.iter().map(|(_, n)| n.as_str()).collect();
+        match missing {
+            Some(m) => assert!(said.len() == 1 && said[0].ends_with(m), "{said:?}"),
+            None => assert!(said.is_empty(), "{said:?}"),
+        }
+    }
+}
+
+#[test]
+fn measured_the_label_on_the_wire_connects_and_not_the_bus() {
+    let c = channel();
+    let run = |label, bus| {
+        let t = relabelled("Repeat(CH,1,3)", label, bus);
+        r1(&built(
+            &[("Top.SchDoc", &t), ("CH.SchDoc", &c)],
+            Scope::Automatic,
+        ))
+    };
+    let stk = ["R1_CH1 STK1", "R1_CH2 STK2", "R1_CH3 STK3"];
+    assert_eq!(run(Some("STK"), false), stk, "without a bus");
+    let foo = ["R1_CH1 FOO1", "R1_CH2 FOO2", "R1_CH3 FOO3"];
+    assert_eq!(run(Some("FOO"), true), foo);
+    let alone = [
+        "R1_CH1 NetR1_CH1_1",
+        "R1_CH2 NetR1_CH2_1",
+        "R1_CH3 NetR1_CH3_1",
+    ];
+    assert_eq!(run(None, true), alone);
+}
+
+#[test]
+fn measured_two_repeats_of_one_sheet() {
+    let mut d = Draw::default();
+    for (name, top) in [("Repeat(A,1,2)", 7000.0), ("Repeat(B,1,2)", 4000.0)] {
+        d.symbol(name, "CH.SchDoc", top, &["Repeat(SIG)"]);
+        d.line(SchKind::Wire, (4100.0, top - 100.0), (5000.0, top - 100.0));
+        d.text(SchKind::NetLabel, 4500.0, top - 100.0, "STK");
+    }
+    let (t, c) = (d.sheet("Top.SchDoc"), channel());
+    let nl = built(&[("Top.SchDoc", &t), ("CH.SchDoc", &c)], Scope::Automatic);
+    assert_eq!(net_with(&nl, "R1_A1"), ["R1_A1", "R1_B1"]);
+    assert_eq!(net_with(&nl, "R1_B2"), ["R1_A2", "R1_B2"]);
+}
+
+#[test]
+fn measured_channel_letters_and_indexes_count_from_one() {
+    let (t, c) = (top("Repeat(CH,2,3)", "STK[1..3]", 0), channel());
+    let sheets = [("Top.SchDoc", &t), ("CH.SchDoc", &c)].map(|(doc, sheet)| SheetIn { doc, sheet });
+    for (format, want) in [
+        ("$Component$ChannelAlpha", ["R1A STK2", "R1B STK3"]),
+        ("$Component_$ChannelIndex", ["R1_1 STK2", "R1_2 STK3"]),
+    ] {
+        let o = Options {
+            channel_format: format.into(),
+            ..Options::default()
+        };
+        assert_eq!(r1(&compile(&sheets, &o)), want);
+    }
+}
+
+#[test]
+fn measured_one_channel_or_a_reversed_range_keeps_the_designators() {
+    let c = channel();
+    let t = top("Repeat(CH,1,1)", "STK[1..1]", 1);
+    let nl = built(&[("Top.SchDoc", &t), ("CH.SchDoc", &c)], Scope::Automatic);
+    assert_eq!(r1(&nl), ["R1 STK1"]);
+    assert_eq!(nl.net_of("R3", "1").unwrap().name, "LOC");
+    let t = top("Repeat(CH,3,1)", "STK[1..3]", 3);
+    let nl = built(&[("Top.SchDoc", &t), ("CH.SchDoc", &c)], Scope::Automatic);
+    assert_eq!(net_with(&nl, "R1"), ["R1"]);
+    assert_eq!(net_with(&nl, "P90"), ["P90", "R2"], "COM connects");
+}
+
+/// A plain symbol INN on a sheet that is placed twice gives INN1 and INN2.
+#[test]
+fn measured_a_plain_symbol_on_a_repeated_sheet_is_numbered() {
+    let mut t = Draw::default();
+    t.symbol("Repeat(OU,1,2)", "Mid.SchDoc", 7000.0, &["COM"]);
+    let mut m = Draw::default();
+    m.symbol("INN", "CH.SchDoc", 7000.0, &["COM"]);
+    let (t, m, c) = (t.sheet("Top.SchDoc"), m.sheet("Mid.SchDoc"), channel());
+    let nl = built(
+        &[("Top.SchDoc", &t), ("Mid.SchDoc", &m), ("CH.SchDoc", &c)],
+        Scope::Automatic,
+    );
+    let names: Vec<String> = r1(&nl)
+        .iter()
+        .map(|r| r.split(' ').next().unwrap().to_string())
+        .collect();
+    assert_eq!(names, ["R1_INN1", "R1_INN2"]);
+    assert!(nl.duplicates.is_empty());
 }
 
 /// The channels of one symbol have the same unique id path: board components are told apart by their designators.
