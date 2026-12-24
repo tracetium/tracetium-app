@@ -416,3 +416,45 @@ fn q247_duplicate_error_reads_as_a_sentence() {
     };
     assert_eq!(e.to_string(), "Pin position 3 appears more than once");
 }
+
+#[test]
+fn a_smallest_value_above_the_largest_is_rejected() {
+    // Range::new sorts its two values; a struct made directly can hold them the wrong way round. The land maths then
+    // takes max - min as a negative tolerance
+    let reversed = |min: f64, max: f64| Range { min, max };
+    let ok = [Range::nom(6.0), Range::nom(0.5), Range::nom(0.3)];
+    for (axis, what, bad) in [
+        (0, "Terminal span L", reversed(6.2, 5.8)),
+        (1, "Terminal length T", reversed(0.6, 0.4)),
+        (2, "Terminal width W", reversed(0.4, 0.2)),
+    ] {
+        let mut r = ok;
+        r[axis] = bad;
+        let (min, max) = (bad.min, bad.max);
+        assert_eq!(
+            try_land(
+                r[0],
+                r[1],
+                r[2],
+                LandKind::GullWing,
+                FilletFamily::GullWing,
+                Density::Nominal,
+                Some(0.5),
+                Profile::Ipc,
+            ),
+            Err(DimError::Reversed { what, min, max })
+        );
+    }
+    let height = Package::Chip {
+        kind: ChipKind::Resistor,
+        l: Range::nom(6.0),
+        w: Range::nom(3.0),
+        t: Range::nom(0.5),
+        h: reversed(0.6, 0.0),
+    };
+    let e = validate_package(&height).unwrap_err();
+    assert_eq!(
+        e.to_string(),
+        "Height H: the smallest value 0.6 mm is above the largest 0 mm"
+    );
+}

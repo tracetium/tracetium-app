@@ -157,7 +157,7 @@ fn lock_hint(c: &tr_model::sch::SchObject, kicad: bool) -> &'static str {
 }
 
 /// Tooltip of a read-only name or value.
-fn read_only_hint(c: &tr_model::sch::SchObject) -> &'static str {
+pub(crate) fn read_only_hint(c: &tr_model::sch::SchObject) -> &'static str {
     if c.locked {
         "Locked – unlock to edit"
     } else {
@@ -178,11 +178,16 @@ fn lock_box(ui: &mut egui::Ui, ed: &mut tr_edit::SheetEditor, c: &tr_model::sch:
     }
 }
 
+/// The text `shown` in place of the value field of the locked parameter `c`.
+pub(crate) fn read_only_value(ui: &mut egui::Ui, shown: &str, c: &tr_model::sch::SchObject) {
+    ui.add_enabled(false, egui::Label::new(shown))
+        .on_disabled_hover_text(read_only_hint(c));
+}
+
 /// The value of parameter `c`: a field, or a read-only text while its value is locked.
 fn value_cell(ui: &mut egui::Ui, ed: &mut tr_edit::SheetEditor, c: &tr_model::sch::SchObject) {
     if c.value_locked() {
-        ui.add_enabled(false, egui::Label::new(c.text.as_str()))
-            .on_disabled_hover_text(read_only_hint(c));
+        read_only_value(ui, &c.text, c);
     } else if let Some(t) = prop_text(ui, ("ptxt", c.id.0), &c.text) {
         place::change_parameter(ed, c.id, Some(&t), None);
     }
