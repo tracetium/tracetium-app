@@ -451,9 +451,9 @@ fn each_scope_joins_the_sheets_of_a_hierarchy_as_measured() {
         if !want.0 {
             names.push("LBL: 2 separate nets have this name – A.SchDoc (R1-1), B.SchDoc (R2-1); on a board");
         }
+        // the entry of the top sheet is not connected with the ports of its name, and never names a net with a pin
         if want.2 {
-            // the entry of the top sheet is not connected with the ports of its name
-            names.push("PRT: 2 separate nets have this name – A.SchDoc + B.SchDoc (R1-2 and 1 more pin), Top.SchDoc (R0-2); on a board");
+            assert_eq!(nl.net_of("R0", "2").unwrap().name, "NetR0_2", "{scope:?}");
         }
         if !want.3 {
             names.push("VCC: 2 separate nets have this name – A.SchDoc (R3-1), B.SchDoc (R4-1); on a board");
@@ -614,8 +614,8 @@ fn duplicate_designator_keeps_the_first_part_only() {
     );
 }
 
-/// Hierarchical scope: a port name that ends up on several different nets (two child sheets each with a port "OUT",
-/// not joined on the parent) names none of them – they get auto names; a port name on one net names it.
+/// Hierarchical scope, ports may name nets: a port name on several separate nets (two child sheets each with a port
+/// "OUT", not joined on the parent) names each of them, as a port name on one net does.
 #[test]
 fn a_port_name_on_several_nets_names_each_of_them() {
     for two in [true, false] {

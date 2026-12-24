@@ -25,9 +25,8 @@
 //! project's channel designator format (`$Component`, `$RoomName` = symbol name, `$ChannelAlpha`, `$ChannelIndex`).
 //! Duplicate designators: of several different parts with one designator only the first in compile order is in the
 //! netlist ([`Netlist::duplicates`]).
-//! Hierarchical scope: a port / sheet entry name (as drawn) that ends up on several different nets names none of
-//! them – each falls back to its next name or its auto name (e.g. the input and output port
-//! of a multi-channel sheet: the reference tool auto-names those nets).
+//! Hierarchical scope: a port name (as drawn) on several separate nets names each of them when ports may name nets
+//! (MEASURED); the check for duplicate net names reports them.
 //! Not yet: buses / harnesses, `Repeat(…)` symbols, hidden power pins – reported in `Netlist::unsupported`.
 //!
 //! Licence: MIT OR Apache-2.0.
