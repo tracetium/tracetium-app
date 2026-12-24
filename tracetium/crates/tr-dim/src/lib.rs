@@ -7,7 +7,7 @@
 //!
 //! Lengths and positions are in internal units ([`tr_model::units`]), angles in degrees counter-clockwise. The text box
 //! depends on the font, so every kind with a text takes a function that measures the words ([`Measure`]);
-//! [`stroke_box`] is that measure for digits in the stroke font.
+//! [`stroke_box`] is that measure for the stroke font.
 //!
 //! Terms: the *text corner* is the lower left corner of the text box in the direction of the text. The *reading
 //! direction* of a line is its angle turned into (-90, 90], so no text stands on its head.

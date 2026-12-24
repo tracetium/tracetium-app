@@ -128,7 +128,7 @@ pub struct Leader {
     pub words: String,
     /// Used with [`TextPosition::Manual`].
     pub stored_text: Option<StoredText>,
-    /// The shape behind the end of the line (`SHAPE`), the text in its middle.
+    /// The shape behind the end of the line (`SHAPE`), around the text.
     pub shape: Option<LeaderShape>,
     /// Diameter of the shape, or the side of a square (`HEIGHT`).
     pub shape_size: Coord,
@@ -190,7 +190,9 @@ impl Leader {
                 }
             } else if self.shape.is_some() {
                 let f = Frame::new(last + half, reading(way.deg()));
-                label.place(&mut out, &f, -label.w / 2.0, -label.h / 2.0);
+                // measured: the text gap is left out of the middle in front of the text only
+                let u = -label.w / 2.0 - style.text_gap as f64;
+                label.place(&mut out, &f, u, -label.h / 2.0);
             } else {
                 label.place_behind(&mut out, last, way.deg(), style.text_gap as f64);
             }

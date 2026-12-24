@@ -33,8 +33,6 @@ const TRUE_TYPE_CHAR: f64 = 0.4935;
 const TRUE_TYPE_BOX: f64 = 0.559_857;
 /// Height of a digit of the stroke font in text heights.
 const STROKE_DIGIT: f64 = 0.99968;
-/// The box of a stroke text that ends with a degree sign: height, and the width the sign adds, in digits.
-const DEGREE_BOX: (f64, f64) = (7.0 / 6.0, 1.0 / 6.0);
 
 /// The dimension of a record of kind 2 to 7, 9 or 10, with what is missing in its picture. `named`: the objects
 /// of its references as far as they are known. The error says why nothing can be drawn.
@@ -380,23 +378,11 @@ impl<'a> Record<'a> {
 
     /// The measured box of a stroke text; `None` for a font or a character that was not measured.
     fn known_box(&self, words: &str) -> Option<TextBox> {
-        if self.true_type() {
+        let measured_font = matches!(self.word("FONT"), "" | "DEFAULT");
+        if self.true_type() || !measured_font {
             return None;
         }
-        let height = self.length("TEXTHEIGHT");
-        // the diameter sign is as wide and high as a digit, and never the last character
-        let digits = words.replace('ø', "0");
-        let Some(number) = digits.strip_suffix('°') else {
-            return tr_dim::stroke_box(&digits, height).filter(|_| !words.ends_with('ø'));
-        };
-        // a digit before the sign takes its full step: measure it as if another digit followed
-        let step = tr_dim::stroke_box("0", height)?.width;
-        let all = tr_dim::stroke_box(&format!("{number}0"), height)?;
-        let (h, w) = DEGREE_BOX;
-        Some(TextBox {
-            width: all.width - step + (step as f64 * w).round() as Coord,
-            height: (all.height as f64 * h).round() as Coord,
-        })
+        tr_dim::stroke_box(words, self.length("TEXTHEIGHT"))
     }
 
     fn text_box(&self, words: &str) -> TextBox {

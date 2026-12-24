@@ -228,7 +228,7 @@ fn a_unidirectional_leader_has_its_shape_level_beside_the_end() {
         l.shape = Some(LeaderShape::Square);
         l.shape_size = mil(40.0);
         let d = l.draw(&hundred_by_thirty).expect("a valid dimension");
-        assert_text(&d, (middle.0 - 55.0, middle.1 - 20.0), 0.0);
+        assert_text(&d, (middle.0 - 65.0, middle.1 - 20.0), 0.0);
         let (mut low, mut high) = (d.lines[2].start, d.lines[2].start);
         for line in &d.lines[2..] {
             low = Point::new(low.x.min(line.start.x), low.y.min(line.start.y));
@@ -250,8 +250,8 @@ fn a_leader_shape_starts_at_the_end_of_the_line_around_the_middle_of_the_text() 
     assert_point(d.arcs[0].center, (560.0, 400.0));
     assert_eq!((d.arcs[0].radius, d.arcs[0].sweep), (mil(60.0), 360.0));
     assert_eq!(d.lines, plain.lines);
-    // the box of the text is 110 by 40
-    assert_text(&d, (505.0, 380.0), 0.0);
+    // the box of the text is 110 by 40, the gap of 10 stands in front of the middle
+    assert_text(&d, (495.0, 380.0), 0.0);
     assert_eq!(d.findings, []);
 
     l.shape = Some(LeaderShape::Square);
@@ -283,11 +283,11 @@ fn a_leader_shape_is_turned_with_the_line_and_its_text_stays_readable() {
         l.shape_size = mil(40.0);
         let d = l.draw(&hundred_by_thirty).expect("a valid dimension");
         assert_point(d.arcs[0].center, middle);
-        // half of 110 back and half of 40 to the right of the reading direction
+        // half of 110 and the gap of 10 back and half of 40 to the right of the reading direction
         let (s, c) = f64::to_radians(angle).sin_cos();
         let corner = (
-            middle.0 - 55.0 * c + 20.0 * s,
-            middle.1 - 55.0 * s - 20.0 * c,
+            middle.0 - 65.0 * c + 20.0 * s,
+            middle.1 - 65.0 * s - 20.0 * c,
         );
         assert_text(&d, corner, angle);
         assert_eq!(d.findings, [], "{end:?}");
