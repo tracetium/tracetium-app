@@ -36,6 +36,7 @@ mod odbpp_origin;
 mod odbpp_surface_holes;
 mod odbpp_text_surfaces;
 mod origin_shift;
+mod pad_copper_shift;
 mod pdf;
 mod pdf_tables;
 mod place_point;

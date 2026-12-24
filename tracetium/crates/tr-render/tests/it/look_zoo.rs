@@ -838,3 +838,47 @@ fn a_track_on_each_mechanical_layer_has_the_measured_colour() {
     assert_eq!(output(0), rgb(MEASURED[0]));
     assert_eq!(output(u16::MAX), rgb(MEASURED[2]));
 }
+
+/// The copper of a pad was drawn around its hole although the file sets it beside the hole. Expected, measured in the
+/// reference tool: a shift of 15 / 7 mil on a pad turned by 30° puts the copper 9.49 / 13.56 mil from the hole.
+#[test]
+fn a_pad_with_its_hole_off_the_middle_is_drawn_so() {
+    use tr_model::{Hole, PadShape, PadShapeKind};
+    let mut b = tr_model::BoardBuilder::new(2, mil(62.0));
+    let shape = PadShape::Simple {
+        kind: PadShapeKind::Rect,
+        size_x: mil(100.0),
+        size_y: mil(60.0),
+        offset: Point::mil(15.0, 7.0),
+    };
+    let hole = Hole::round(mil(24.0), true);
+    let id = b.add_th_pad(None, "1", Point::mil(500.0, 500.0), shape, hole, None);
+    b.pad_mut(id).unwrap().rotation = 30.0;
+    let scene = tr_render::board::build_scene(&b.build());
+    let middle = |m: &tr_render::board::LayerMesh| {
+        [0, 1].map(|axis| {
+            let all = m.pos.iter().map(|p| p[axis]);
+            let (lo, hi) = (
+                all.clone().fold(f64::MAX, f64::min),
+                all.fold(f64::MIN, f64::max),
+            );
+            (lo + hi) / 2.0
+        })
+    };
+    let hole = middle(&scene.holes);
+    let lands = scene.layers.iter().filter(|m| m.pos.len() >= 4);
+    let mut seen = 0;
+    for land in lands {
+        let at = middle(land);
+        for (axis, want) in [9.49, 13.56].into_iter().enumerate() {
+            let got = (at[axis] - hole[axis]) / mil(1.0) as f64;
+            assert!(
+                (got - want).abs() < 0.02,
+                "{:?}: {got} mil, {want}",
+                land.layer
+            );
+        }
+        seen += 1;
+    }
+    assert!(seen > 0, "the pad is drawn");
+}

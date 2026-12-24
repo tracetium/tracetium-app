@@ -22,7 +22,8 @@ mod board_regions;
 mod pad_sides;
 
 use board_regions::{board_region_ring, wider_than};
-use pad_sides::{mask_sides, through_hole_paste};
+use pad_sides::{copper_shift, mask_sides, through_hole_paste};
+pub(crate) use pad_sides::{COPPER_SHIFT, SHIFT_ENTRIES};
 
 /// Statistics of one read (counts per kind, skipped records) – for oracle tests and the Messages panel.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -1307,6 +1308,7 @@ pub fn read_pcbdoc_mapped(
         let h = head(g);
         let per = blocks.get(5).copied().unwrap_or(&[]);
         let pos = Point::new(c(g, 13), c(g, 17));
+        let shift = copper_shift(per);
         let shape_of = |code: u8, sx: Coord, sy: Coord, layer_idx: usize| -> PadShape {
             // alternative shape per layer: 32-entry tables at 532 (shape code, 9 = rounded rectangle) and 564 (corner
             // radius %) of the per-layer block – same offsets in the 651-, 666- and 681-byte blocks of the corpus
@@ -1329,7 +1331,7 @@ pub fn read_pcbdoc_mapped(
                 kind,
                 size_x: sx,
                 size_y: sy,
-                offset: Point::ORIGIN,
+                offset: shift,
             }
         };
         let top = shape_of(g[49], c(g, 21), c(g, 25), 0);
