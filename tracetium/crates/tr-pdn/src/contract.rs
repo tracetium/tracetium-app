@@ -618,8 +618,9 @@ impl Assumption {
     /// A net's copper falls into separate pieces that each carry device terminals (for example a ground cut under a
     /// regulator); the pieces are joined only through the devices, as drawn.
     pub const NET_SPLIT: &'static str = "net-split";
-    /// Through-hole pads whose soldered layer is not given ([`Terminal::soldered`]): all their contacts are held at
-    /// one potential and the current in their plating is not compared with [`Limits::max_barrel_current`].
+    /// Through-hole pads whose soldered layer cannot be used ([`Terminal::soldered`]): it is not given, the pad has
+    /// no contact on it, or no plating or copper of the net joins every layer of the pad to it. All their contacts
+    /// are held at one potential and the current in their plating is not compared with [`Limits::max_barrel_current`].
     pub const PAD_PLATING_NOT_CHECKED: &'static str = "pad-plating-not-checked";
 
     /// Creates an assumption from one of the codes above (or a new one) and an explanation.

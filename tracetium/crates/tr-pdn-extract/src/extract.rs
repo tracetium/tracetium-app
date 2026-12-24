@@ -33,6 +33,20 @@ const PLATING_CLOSES_HOLE: &str = "plating-closes-hole";
 /// [`Assumption::code`]: the board does not say whether its hole sizes are before or after plating.
 const HOLE_SIZE_AS_DRILLED: &str = "hole-size-as-drilled";
 
+/// Whether `at` lies inside the closed ring `ring` (even-odd rule; on the edge counts either way).
+fn inside_ring(ring: &[Point], at: Point) -> bool {
+    let mut inside = false;
+    let mut j = ring.len().wrapping_sub(1);
+    for i in 0..ring.len() {
+        let (a, b) = (ring[i], ring[j]);
+        if (a.y > at.y) != (b.y > at.y) && at.x < (b.x - a.x) * (at.y - a.y) / (b.y - a.y) + a.x {
+            inside = !inside;
+        }
+        j = i;
+    }
+    inside
+}
+
 /// [`Assumption::code`]: the leads of through-hole pads are taken as soldered on the side away from the component.
 const LEAD_SOLDERED_OPPOSITE: &str = "lead-soldered-opposite";
 
@@ -196,23 +210,9 @@ impl<'b> Extractor<'b> {
         // a lead's soldered side matters only where a plated barrel joins the pad's layers: an unplated hole keeps
         // its contacts at one potential and is not counted
         for t in &mut terminals {
-            let plated = barrels.iter().any(|b| {
-                t.contacts.iter().any(|c| {
-                    let (xs, ys) = (
-                        c.poly.outer.iter().map(|q| q.x),
-                        c.poly.outer.iter().map(|q| q.y),
-                    );
-                    let (x0, x1) = (
-                        xs.clone().fold(f64::INFINITY, f64::min),
-                        xs.fold(f64::NEG_INFINITY, f64::max),
-                    );
-                    let (y0, y1) = (
-                        ys.clone().fold(f64::INFINITY, f64::min),
-                        ys.fold(f64::NEG_INFINITY, f64::max),
-                    );
-                    (x0..=x1).contains(&b.at.x) && (y0..=y1).contains(&b.at.y)
-                })
-            });
+            let plated = barrels
+                .iter()
+                .any(|b| t.contacts.iter().any(|c| inside_ring(&c.poly.outer, b.at)));
             if !plated {
                 t.soldered = None;
             }
@@ -223,7 +223,9 @@ impl<'b> Extractor<'b> {
                 LEAD_SOLDERED_OPPOSITE,
                 format!(
                     "{soldered} through-hole pad(s): the lead is taken as soldered on the copper layer farthest from \
-                     its component, so the current to the other layers flows through the pad plating."
+                     its component, so the current to the other layers flows through the pad plating (where the solve \
+                     finds no plating or copper that joins the pad's layers, it holds the pad at one potential and \
+                     names it as plating not checked)."
                 ),
             ));
         }

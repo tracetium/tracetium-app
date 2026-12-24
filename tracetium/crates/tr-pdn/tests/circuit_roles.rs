@@ -2652,7 +2652,7 @@ fn says_plating_not_checked(r: &DcResult) {
         .collect();
     assert_eq!(a.len(), 1, "{:?}", r.assumptions);
     assert!(
-        a[0].detail.contains("L.1") && a[0].detail.contains("does not join"),
+        a[0].detail.contains("L.1") && a[0].detail.contains("joins all their layers"),
         "{}",
         a[0].detail
     );

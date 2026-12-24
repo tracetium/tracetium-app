@@ -581,51 +581,59 @@ impl Model {
             }
         }
         // a pad with a soldered layer: each layer's contact is one patch and the layers meet only through the
-        // plating, if the barrels inside the pad join every layer of it to the soldered one; otherwise (overlapping
-        // holes whose barrel touches no copper, a blind via that ends short of a layer) the pad is held at one
-        // potential as without a soldered layer, and named
+        // plating, if the copper and barrels of its net join every layer's contact to the soldered one's (nodes,
+        // not layer numbers: a via may end on an island of its own, or two vias meet on separate pieces of an inner
+        // layer); otherwise the pad is held at one potential as without a soldered layer, and named, so a soldered
+        // layer never parts copper that is joined without it
+        let mut root: Vec<usize> = (0..n).collect();
+        fn find(root: &mut [usize], mut k: usize) -> usize {
+            while root[k] != k {
+                root[k] = root[root[k]];
+                k = root[k];
+            }
+            k
+        }
+        fn join(root: &mut [usize], a: usize, b: usize) {
+            let (ra, rb) = (find(root, a), find(root, b));
+            if ra != rb {
+                root[ra.max(rb)] = ra.min(rb);
+            }
+        }
+        for lm in &meshes {
+            for t in &lm.mesh.triangles {
+                join(&mut root, lm.first + t[0], lm.first + t[1]);
+                join(&mut root, lm.first + t[1], lm.first + t[2]);
+            }
+        }
+        for &(a, b) in &merges {
+            join(&mut root, a, b);
+        }
+        for l in &links {
+            join(&mut root, l.a, l.b);
+        }
         let mut plating_short: Vec<String> = Vec::new();
         for (ni, ti, by_layer, l, name) in split {
-            let net = &problem.nets[ni];
-            let t = &net.terminals[ti];
-            let mut joined: Vec<LayerIndex> = vec![l];
-            let mut grew = true;
-            while grew {
-                grew = false;
-                for (bi, b) in net.barrels.iter().enumerate() {
-                    let inside = t.contacts.iter().any(|c| {
-                        let outline = Poly {
-                            outer: c.poly.outer.clone(),
-                            holes: Vec::new(),
-                        };
-                        mesh::inside_or_on(&outline, b.at)
-                    });
-                    if !inside {
-                        continue;
-                    }
-                    let touched = &barrel_nodes[&(ni, bi)];
-                    if touched.len() < 2 || !touched.iter().any(|(tl, _)| joined.contains(tl)) {
-                        continue;
-                    }
-                    for (tl, _) in touched {
-                        if !joined.contains(tl) {
-                            joined.push(*tl);
-                            grew = true;
-                        }
-                    }
+            // each layer's contact as one patch
+            let mut patch: Vec<(usize, usize)> = Vec::new();
+            for v in by_layer.values() {
+                for w in v.windows(2) {
+                    patch.push((w[0], w[1]));
                 }
             }
-            if by_layer.keys().all(|k| joined.contains(k)) {
-                for v in by_layer.values() {
-                    for w in v.windows(2) {
-                        merges.push((w[0], w[1]));
-                    }
-                }
+            let mut trial = root.clone();
+            for &(a, b) in &patch {
+                join(&mut trial, a, b);
+            }
+            let lead = find(&mut trial, by_layer[&l][0]);
+            if by_layer.values().all(|v| find(&mut trial, v[0]) == lead) {
+                merges.extend(patch);
+                root = trial;
                 lead_node.insert((ni, ti), by_layer[&l][0]);
             } else {
                 let nodes: Vec<usize> = by_layer.values().flatten().copied().collect();
                 for w in nodes.windows(2) {
                     merges.push((w[0], w[1]));
+                    join(&mut root, w[0], w[1]);
                 }
                 lead_node.insert((ni, ti), nodes[0]);
                 plating_short.push(name);
@@ -635,7 +643,7 @@ impl Model {
             assumptions.push(Assumption::new(
                 Assumption::PAD_PLATING_NOT_CHECKED,
                 format!(
-                    "through-hole pads {}: the plating inside the pad does not join all its layers to the soldered one, \
+                    "through-hole pads {}: no plating or copper of the net joins all their layers to the soldered one, \
                      so all their layers are held at one potential and the current in their plating is not checked",
                     plating_short.join(", ")
                 ),

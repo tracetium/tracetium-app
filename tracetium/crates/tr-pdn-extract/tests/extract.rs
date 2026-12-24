@@ -268,6 +268,8 @@ fn a_lead_is_soldered_on_the_side_away_from_its_component_and_only_in_a_plated_h
         Hole::round(mm(1.0), false),
         Some(net),
     );
+    // a plated via beside the round pad, inside the square around it but outside its land: still unplated
+    b.add_via(p(20.85, 20.85), mm(0.3), mm(0.15), Some(net));
     let e = extract(&b.build(), net);
     assert!(e.copper.terminals.iter().all(|t| t.soldered.is_none()));
     assert!(
