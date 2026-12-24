@@ -11768,7 +11768,7 @@ impl Viewer<'_> {
                         }
                     }
                     if kicad::kicad_ext(doc).is_none() {
-                        libclip::settle_comment(clip);
+                        libclip::settle_texts(clip);
                     }
                     // paused by Tab (gap 17): Properties edits designator / comment, clicks place nothing
                     if click && !paused {
