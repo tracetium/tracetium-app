@@ -35,6 +35,7 @@ mod odbpp_origin;
 mod odbpp_surface_holes;
 mod odbpp_text_surfaces;
 mod pdf;
+mod pdf_outline;
 mod pdf_tables;
 mod place_point;
 mod pnp_separator_rotation;

@@ -11,13 +11,14 @@
 
 use std::fmt::Write as _;
 
-use tr_model::{Board, Side};
+use tr_model::{Board, Layer, Side};
 
 use crate::geom::{Nm, Pt};
 use crate::gerber::{ApShape, LayerImage, Prim};
 use crate::image::{layer_image, OutLayer};
+use crate::pdf_outline::Bookmark;
 
-const PT_PER_MM: f64 = 72.0 / 25.4;
+pub(crate) const PT_PER_MM: f64 = 72.0 / 25.4;
 /// Margin around the board (mm) and title height (mm).
 const MARGIN: f64 = 10.0;
 const TITLE: f64 = 4.0;
@@ -32,7 +33,7 @@ pub struct Page {
 }
 
 /// Number with ≤ 4 decimals, trailing zeros trimmed, followed by a space. Integer formatting (hot path).
-fn n(out: &mut String, v: f64) {
+pub(crate) fn n(out: &mut String, v: f64) {
     let q = (v * 10_000.0).round() as i64;
     if q < 0 {
         out.push('-');
@@ -393,7 +394,7 @@ fn push_pdf_string(out: &mut String, s: &str) {
 
 /// PDF text string for the document information dictionary: a literal `( … )` for ASCII, else UTF-16BE hex with
 /// byte-order mark (text strings are PDFDocEncoding / UTF-16, not the font's WinAnsi).
-fn info_string(s: &str) -> String {
+pub(crate) fn info_string(s: &str) -> String {
     if s.chars().all(|c| (' '..='~').contains(&c)) {
         let mut t = String::from("(");
         push_pdf_string(&mut t, s);
@@ -490,15 +491,46 @@ pub fn dimension_mech_layers(board: &Board) -> Vec<u16> {
     v
 }
 
-/// One page per output layer (same layers and order as the Gerber set), then one page per mechanical layer that
-/// holds dimension objects ([`dimension_mech_layers`]; drawn with the layer's other primitives).
-pub fn layer_pages(board: &Board) -> Vec<Page> {
+/// The layers of [`layer_pages`] with their Gerber file names, in page order.
+fn page_layers(board: &Board) -> Vec<(OutLayer, String)> {
     let mech = dimension_mech_layers(board)
         .into_iter()
         .map(|m| (OutLayer::Mechanical(m), format!("mech_{m}.gbr")));
     crate::gerber_layers(board)
         .into_iter()
         .chain(mech)
+        .collect()
+}
+
+/// One bookmark per page of a board: the pages of [`layer_pages`] by the layer names of the board, then the assembly
+/// drawings of the top and the bottom side. `first` is the page number of the first one.
+pub fn board_bookmarks(board: &Board, first: usize) -> Vec<Bookmark> {
+    page_layers(board)
+        .into_iter()
+        .map(|(l, _)| {
+            let layer = match l {
+                OutLayer::Copper(i) => Layer::Copper(i),
+                OutLayer::Mask(s) => Layer::SolderMask(s),
+                OutLayer::Paste(s) => Layer::Paste(s),
+                OutLayer::Silk(s) => Layer::Overlay(s),
+                OutLayer::Profile => return "Board Outline".to_string(),
+                OutLayer::DrillMap => Layer::DrillDrawing,
+                OutLayer::DrillGuide => Layer::DrillGuide,
+                OutLayer::Mechanical(m) => Layer::Mechanical(m),
+            };
+            board.stackup().layer_name(layer)
+        })
+        .chain(["Assembly Top".to_string(), "Assembly Bottom".to_string()])
+        .enumerate()
+        .map(|(i, name)| Bookmark::page(name, first + i))
+        .collect()
+}
+
+/// One page per output layer (same layers and order as the Gerber set), then one page per mechanical layer that
+/// holds dimension objects ([`dimension_mech_layers`]; drawn with the layer's other primitives).
+pub fn layer_pages(board: &Board) -> Vec<Page> {
+    page_layers(board)
+        .into_iter()
         .map(|(l, name)| {
             let img = layer_image(board, l);
             let title = format!("{} - {} ({name})", board.name(), img.file_function);
@@ -712,13 +744,36 @@ pub fn write_pdf_resources(
     fonts: &[PdfFont],
     images: &[PdfImage],
 ) -> Vec<u8> {
+    write_pdf_bookmarks(pages, title, fonts, images, &[])
+}
+
+/// [`write_pdf_resources`] plus bookmarks, which a viewer shows next to the pages. Without bookmarks the file is the
+/// same, byte for byte.
+pub fn write_pdf_bookmarks(
+    pages: &[Page],
+    title: &str,
+    fonts: &[PdfFont],
+    images: &[PdfImage],
+    bookmarks: &[Bookmark],
+) -> Vec<u8> {
     // Objects: 1 catalog, 2 pages, 3 font, 4 info, then (page, content) pairs, then fonts F2..F4, then per embedded
-    // font (Type0 font, CID font, descriptor, file, ToUnicode), then per image (image, soft mask).
+    // font (Type0 font, CID font, descriptor, file, ToUnicode), then per image (image, soft mask), then the bookmarks.
     let mut objs: Vec<Vec<u8>> = Vec::new();
     let kids: Vec<String> = (0..pages.len())
         .map(|i| format!("{} 0 R", 5 + 2 * i))
         .collect();
-    objs.push(b"<< /Type /Catalog /Pages 2 0 R >>".to_vec());
+    let outline_obj = 5 + 2 * pages.len() + 3 + FONT_OBJS * fonts.len() + 2 * images.len();
+    let outline = crate::pdf_outline::objects(bookmarks, outline_obj, |page| {
+        (page < pages.len()).then_some(5 + 2 * page)
+    });
+    objs.push(if outline.is_empty() {
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec()
+    } else {
+        format!(
+            "<< /Type /Catalog /Pages 2 0 R /Outlines {outline_obj} 0 R /PageMode /UseOutlines >>"
+        )
+        .into_bytes()
+    });
     objs.push(
         format!(
             "<< /Type /Pages /Count {} /Kids [{}] >>",
@@ -857,6 +912,8 @@ pub fn write_pdf_resources(
         o.extend_from_slice(b"\nendstream");
         objs.push(o);
     }
+    debug_assert!(objs.len() + 1 == outline_obj);
+    objs.extend(outline);
     let mut out: Vec<u8> = b"%PDF-1.7\n%\xE2\xE3\xCF\xD3\n".to_vec();
     let mut offs = Vec::with_capacity(objs.len());
     for (i, o) in objs.iter().enumerate() {
@@ -1206,7 +1263,7 @@ pub fn documentation_pdf(board: &Board) -> Vec<u8> {
     let mut pages = layer_pages(board);
     pages.push(assembly_page(board, Side::Top));
     pages.push(assembly_page(board, Side::Bottom));
-    write_pdf(&pages, board.name())
+    write_pdf_bookmarks(&pages, board.name(), &[], &[], &board_bookmarks(board, 0))
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1600,9 +1657,12 @@ pub fn documentation_pdf_variant(board: &Board, variant: &crate::assembly::Varia
     let mut pages = layer_pages(board);
     pages.push(assembly_page_variant(board, Side::Top, variant));
     pages.push(assembly_page_variant(board, Side::Bottom, variant));
+    let mut marks = board_bookmarks(board, 0);
+    marks.push(Bookmark::page("Fabrication", pages.len()));
     pages.extend(fabrication_pages(board));
+    marks.push(Bookmark::page("Bill of Materials", pages.len()));
     pages.extend(bom_pages(board, variant));
-    write_pdf(&pages, board.name())
+    write_pdf_bookmarks(&pages, board.name(), &[], &[], &marks)
 }
 
 #[cfg(test)]

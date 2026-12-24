@@ -94,6 +94,7 @@ pub mod sheet_align;
 mod sheet_props;
 pub mod sheetgrid;
 pub mod sheetnum;
+mod smart_pdf;
 pub mod syncopts;
 pub mod textbench;
 pub mod theme;
@@ -7062,9 +7063,11 @@ impl TracetiumApp {
         }
         self.smart_pdf_wait = 0;
         let mut sheets = 0;
+        let mut sheet_pages = std::collections::HashMap::new();
         for (d, _) in docs.iter().filter(|(_, k)| *k == DocKind::Schematic) {
             match p.load(d) {
                 Ok(sh) => {
+                    sheet_pages.insert(d.clone(), pages.len());
                     let pg = tr_render::sheet_pdf::sheet_page_with(
                         &painter,
                         sh,
@@ -7081,6 +7084,8 @@ impl TracetiumApp {
                 Err(e) => msgs.push(format!("[Error] {e}")),
             }
         }
+        let (top, children) = p.hierarchy();
+        let mut bookmarks = smart_pdf::sheet_bookmarks(&sheet_pages, &top, &children);
         let mut board_pages = 0;
         if let Some((b, _)) = docs.iter().find(|(_, k)| *k == DocKind::Pcb) {
             let params = p.parameters();
@@ -7091,6 +7096,8 @@ impl TracetiumApp {
                 bp.push(tr_out::pdf::assembly_page(board, tr_model::Side::Top));
                 bp.push(tr_out::pdf::assembly_page(board, tr_model::Side::Bottom));
                 board_pages = bp.len();
+                let marks = tr_out::pdf::board_bookmarks(board, pages.len());
+                bookmarks.push(smart_pdf::heading(b, marks));
                 pages.extend(bp);
             }
         }
@@ -7104,7 +7111,8 @@ impl TracetiumApp {
             .join(format!("Project Outputs for {prj_name}"))
             .join("PDF");
         let path = dir.join(format!("{prj_name}.pdf"));
-        let bytes = tr_out::pdf::write_pdf_resources(&pages, &prj_name, &fonts, &images.list);
+        let bytes =
+            tr_out::pdf::write_pdf_bookmarks(&pages, &prj_name, &fonts, &images.list, &bookmarks);
         match std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, &bytes)) {
             Ok(()) => msgs.insert(
                 0,
