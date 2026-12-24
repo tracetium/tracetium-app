@@ -2478,6 +2478,22 @@ $q431Counts = @("RULEKIND=AcuteAngle|", "|MINIMUM= 6.00000000000000E+0001|", "RU
 $q431Ok = (($q431Counts -join ",") -eq "1,1,1,1") -and ($uq431.ok -eq $true) -and ($uq431.steps_done -eq $uq431.steps_total)
 $sheetsOk = $sheetsOk -and $q431Ok; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $q431Ok'
 Write-Host "Q-431 angleneck $($uq431.ok) $($uq431.steps_done) / $($uq431.steps_total) $($q431Counts -join ',')"
+# QUEUE Q-137: every text of the board saved by placestring stands at its position in RefEDA too - geometry bytes 232..240
+# say "no second place" (zeros there open the text at 0, 0) and 244..252 repeat the position at 13..21
+[byte[]]$q137 = Get-CfbStream (Join-Path (Join-Path $Out "sample_placestring") "Demo.PcbDoc") "Texts6/Data"
+$q137I = 0; $q137N = 0; $q137Places = 0
+while ($q137I + 5 -le $q137.Length) {
+  $q137E = $q137I + 5 + [System.BitConverter]::ToInt32($q137, $q137I + 1)
+  $q137N++
+  if ($q137E - $q137I -ge 257) {
+    $q137Hex = [System.BitConverter]::ToString($q137, $q137I + 5, 252).Split("-")
+    if ((($q137Hex[232..239] -join "") -eq "0000008000000080") -and (($q137Hex[244..251] -join "") -eq ($q137Hex[13..20] -join ""))) { $q137Places++ }
+  }
+  $q137I = $q137E + 4 + [System.BitConverter]::ToInt32($q137, $q137E)
+}
+$q137Ok = ($q137N -ge 4) -and ($q137Places -eq $q137N)
+$sheetsOk = $sheetsOk -and $q137Ok; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $q137Ok'
+Write-Host "Q-137 text places $q137Places / $q137N"
 # QUEUE Q-135: q135cc - Component Clearance Vertical Clearance Mode Infinite + the two key-only boxes, saved board
 $uq135 = Read-Json (Join-Path $Out "ui_script_q135cc.json")
 $q135P = Join-Path (Join-Path (Join-Path $Out "sample_q135cc") "MoreViolations") "MoreViolations.PcbDoc"
