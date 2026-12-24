@@ -239,3 +239,22 @@ fn regions_beyond_every_board_fall_back_to_the_outline() {
     assert_eq!(pad(&b, at(20 * MM, 15 * MM)), 0);
     assert_eq!(pad(&b, at(40 * MM, 15 * MM)), 1);
 }
+
+/// Regions without area cannot be the board: the outline stays the edge, copper beside the board is still reported.
+#[test]
+fn regions_without_area_leave_the_outline_as_the_edge() {
+    let flat = Contour::from_points([at(0, 0), at(9 * MM, 0), at(4 * MM, 0)]);
+    let spike = Contour::from_points([at(0, 0), at(9 * MM, 9 * MM), at(0, 0)]);
+    let half = rect(0, 0, 20 * MM, 30 * MM);
+    for regions in [
+        vec![flat.clone()],
+        vec![spike.clone()],
+        vec![flat.clone(), spike],
+        vec![half, flat],
+    ] {
+        let mut b = start();
+        b.board_regions(regions.clone());
+        assert_eq!(pad(&b, at(50 * MM, 15 * MM)), 1, "beside it: {regions:?}");
+        assert_eq!(pad(&b, at(30 * MM, 15 * MM)), 0, "on it: {regions:?}");
+    }
+}

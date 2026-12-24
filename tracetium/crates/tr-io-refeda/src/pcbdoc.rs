@@ -705,7 +705,7 @@ pub(crate) fn outline_from(p: &Props) -> Contour {
 
 /// The outer ring of a `BoardRegions` record (the form of a region record: head, properties, `u32 n`, n points of two
 /// f64). Whatever follows it is not read: the cut-outs of a board are records of `Regions6`. `None` when the ring does
-/// not fit the record or has fewer than 3 corners.
+/// not fit the record, has fewer than 3 corners or encloses no area.
 fn board_region_ring(r: &[u8]) -> Option<Contour> {
     let count = |at: usize| -> Option<usize> {
         let b = r.get(at..at.checked_add(4)?)?;
@@ -723,7 +723,8 @@ fn board_region_ring(r: &[u8]) -> Option<Contour> {
             ))
         })
         .collect();
-    points.filter(|p| p.len() >= 3).map(Contour::from_points)
+    let ring = Contour::from_points(points?);
+    (ring.len() >= 3 && ring.signed_area2() != 0).then_some(ring)
 }
 
 struct Head {

@@ -72,17 +72,20 @@ pub(crate) fn outside(b: &Board) -> (Vec<Vec<Pt>>, Coord) {
         }
     };
     let slack = |c: &Contour| if c.has_arcs() { CONTOUR_TOL } else { 0 };
-    let only = |c: &Contour| (vec![ring(c)], slack(c));
-    match b.shape().regions.as_slice() {
-        [] => only(b.outline()),
-        [one] => only(one),
-        many => {
-            let rings: Vec<Vec<Pt>> = many.iter().map(ring).collect();
-            match joined(&rings) {
-                Some(rings) => (rings, many.iter().map(slack).max().unwrap_or(0)),
-                None => only(b.outline()),
-            }
-        }
+    let outline = || (vec![ring(b.outline())], slack(b.outline()));
+    let regions = &b.shape().regions;
+    let rings: Vec<Vec<Pt>> = regions.iter().map(ring).collect();
+    // regions that cannot be the board (one without area) leave the outline: an edge that is gone reports nothing
+    if rings.is_empty() || rings.iter().any(|r| boolean::ring_is_flat(r)) {
+        return outline();
+    }
+    let slack = regions.iter().map(slack).max().unwrap_or(0);
+    if rings.len() == 1 {
+        return (rings, slack);
+    }
+    match joined(&rings) {
+        Some(rings) if !rings.is_empty() => (rings, slack),
+        _ => outline(),
     }
 }
 

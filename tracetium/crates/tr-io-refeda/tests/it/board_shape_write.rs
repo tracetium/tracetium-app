@@ -236,6 +236,10 @@ fn every_board_region_is_read_and_a_damaged_one_is_reported() {
     };
     for (what, record) in [
         ("a count larger than the record", with(count_at, &[0xff; 4])),
+        (
+            "no area",
+            region_record(&[(0.0, 0.0), (700.0, 0.0), (300.0, 0.0)]),
+        ),
         ("too few corners", with(count_at, &2u32.to_le_bytes())),
         ("no number", with(count_at + 4, &f64::NAN.to_le_bytes())),
         (
@@ -255,4 +259,32 @@ fn every_board_region_is_read_and_a_damaged_one_is_reported() {
         let said = st.skipped.iter().any(|s| s.contains("board regions"));
         assert!(said, "{what}: {:?}", st.skipped);
     }
+}
+
+/// The outline is changed and drawn back to what it was: the region of the file, which was another shape, is written
+/// anew, so the check after opening measures to the same edge as before saving.
+#[test]
+fn an_outline_drawn_back_replaces_the_region_that_differed_from_it() {
+    let small = region_record(&[(0.0, 0.0), (700.0, 0.0), (700.0, 1100.0)]);
+    let template = sample_with_regions("back", &small);
+    let (orig, _) = read_pcbdoc_bytes("Demo", &template).unwrap();
+    let outline = orig.outline().clone();
+    let name = format!("tr-board-redrawn-{}.PcbDoc", std::process::id());
+    let path = std::env::temp_dir().join(name);
+    let saved = |b: &tr_model::Board| {
+        let stats = write_pcbdoc(b, &template, &path).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        (stats, read_pcbdoc_bytes("Demo", &bytes).unwrap().0)
+    };
+    // nothing drawn: the region stays
+    let (stats, back) = saved(&orig);
+    assert!(!stats.streams.iter().any(|s| s == "BoardRegions/Data"));
+    assert_eq!(back.shape().regions, orig.shape().regions);
+    let mut b = BoardBuilder::from_board(orig.clone());
+    b.outline(outline.translated(p(10.0, 0.0)));
+    b.outline(outline.clone());
+    let (_, back) = saved(&b.build());
+    let _ = std::fs::remove_file(&path);
+    assert_eq!(back.outline(), &outline);
+    assert_eq!(back.shape().regions, [outline]);
 }
