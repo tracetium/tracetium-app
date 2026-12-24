@@ -417,7 +417,7 @@ fn the_number_is_that_of_the_sheet_of_the_label_that_names_the_net() {
 }
 
 #[test]
-fn channels_and_bus_elements_get_no_sheet_number() {
+fn a_channel_has_no_sheet_number_and_flat_scope_no_channels() {
     let p = channels(false, &[Label("LOC")]);
     let p = numbered(p, &[("A.SchDoc", "20")]);
     assert_eq!(
@@ -432,27 +432,103 @@ fn channels_and_bus_elements_get_no_sheet_number() {
             assert!(n.starts_with("LOC_20: "), "{scope:?} {n}");
         }
     }
-    // the bus has its name from a net label, a port or a sheet entry
-    for kind in [SchKind::NetLabel, SchKind::Port, SchKind::SheetEntry] {
-        let mut d =
-            Draw::default()
-                .part("A1", true, &[Label("D0")])
-                .part("A2", true, &[Label("E0")]);
-        let mut bus = Draw::at(SchKind::Bus, 0.0, 0.0);
-        bus.points = vec![Point::mil(5000.0, 0.0), Point::mil(5000.0, 1000.0)];
-        d.add(bus);
-        let mut o = Draw::at(kind, 5000.0, 500.0);
-        o.text = "D[0..3]".into();
-        o.name = "D[0..3]".into();
-        if kind == SchKind::SheetEntry {
-            let mut s = Draw::at(SchKind::SheetSymbol, 5000.0, 1000.0);
-            s.corner = Some(Point::mil(6000.0, 0.0));
-            o.owner = Some(d.add(s));
-            o.radius = mil(500.0);
+}
+
+/// MEASURED: a net label on the bus line takes the number from its elements on the whole sheet; a port or sheet entry
+/// only from a net that a bus entry connects to the line, and never without a line.
+#[test]
+fn a_bus_element_has_no_sheet_number() {
+    use SchKind::{NetLabel, Port, SheetEntry};
+    // (what names the bus, a bus line, bus entries, the name of the net D0)
+    let cases = [
+        (Some(Port), false, false, "D0_20"),
+        (Some(Port), true, false, "D0_20"),
+        (Some(Port), true, true, "D0"),
+        (Some(SheetEntry), false, false, "D0_20"),
+        (Some(SheetEntry), true, false, "D0_20"),
+        (Some(SheetEntry), true, true, "D0"),
+        (Some(NetLabel), true, false, "D0"),
+        (Some(NetLabel), true, true, "D0"),
+        (None, true, false, "D0_20"),
+        (None, false, false, "D0_20"),
+    ]
+    .map(|(kind, line, tapped, want)| (kind, line, tapped, want, "D[0..1]"));
+    // the range of the port must hold the element, and only the first part of it counts
+    let other = ["DATA[0..1]", "E[1..2],D[0..1]"];
+    let other = other.map(|name| (Some(Port), true, true, "D0_20", name));
+    for (kind, line, tapped, want, name) in cases.into_iter().chain(other) {
+        let mut d = Draw::default().part("A1", true, &[On::Label("D0")]);
+        let y = 1000.0 * d.objects.len() as f64;
+        d = d.part("A2", true, &[On::Label("E0")]);
+        if line {
+            let mut bus = Draw::at(SchKind::Bus, 0.0, 0.0);
+            bus.points = vec![Point::mil(5000.0, 0.0), Point::mil(5000.0, 1000.0)];
+            d.add(bus);
         }
-        d.add(o);
+        if tapped {
+            // from the wires to the line, drawn either way round
+            for (from, to) in [
+                (Point::mil(300.0, 0.0), Point::mil(5000.0, 100.0)),
+                (Point::mil(5000.0, 200.0), Point::mil(500.0, y)),
+            ] {
+                let mut e = Draw::at(SchKind::BusEntry, 0.0, 0.0);
+                (e.location, e.corner) = (from, Some(to));
+                d.add(e);
+            }
+        }
+        if let Some(kind) = kind {
+            let mut o = Draw::at(kind, 5000.0, 500.0);
+            (o.text, o.name) = (name.into(), name.into());
+            if kind == SheetEntry {
+                let mut s = Draw::at(SchKind::SheetSymbol, 5000.0, 1000.0);
+                s.corner = Some(Point::mil(6000.0, 0.0));
+                o.owner = Some(d.add(s));
+                o.radius = mil(500.0);
+            }
+            d.add(o);
+        }
         let p = numbered(Project::one(d), &[("A.SchDoc", "20")]);
         let names = with_numbers(&p, Scope::Automatic, false);
-        assert_eq!(names, ["D0: A1", "E0_20: A2"], "{kind:?}");
+        let case = format!("{kind:?} {name} line {line} tapped {tapped}");
+        assert_eq!(names, [format!("{want}: A1"), "E0_20: A2".into()], "{case}");
     }
+}
+
+/// MEASURED: how the range of a bus is written, and where the label of a bus holds.
+#[test]
+fn which_bus_names_take_the_sheet_number_from_an_element() {
+    // sheet 20 with a label `bus` on a bus line, and the nets `a` and `b`; sheet 30 with the net D0
+    let names = |bus: &str, [a, b]: [&'static str; 2], scope| {
+        let mut one =
+            Draw::default()
+                .part("A1", true, &[On::Label(a)])
+                .part("A2", true, &[On::Label(b)]);
+        let mut line = Draw::at(SchKind::Bus, 0.0, 0.0);
+        line.points = vec![Point::mil(5000.0, 0.0), Point::mil(5000.0, 1000.0)];
+        one.add(line);
+        let mut l = Draw::at(SchKind::NetLabel, 5000.0, 500.0);
+        l.text = bus.into();
+        one.add(l);
+        let two = Draw::default().part("B1", true, &[On::Label("D0")]);
+        let p = Project::of(vec![("A.SchDoc", one), ("B.SchDoc", two)]);
+        let p = numbered(p, &[("A.SchDoc", "20"), ("B.SchDoc", "30")]);
+        with_numbers(&p, scope, false)
+    };
+    for (bus, want) in [
+        ("D[0..1]", ["D0: A1", "E0_20: A2"]),
+        ("D[1..0]", ["D0: A1", "E0_20: A2"]),
+        ("d[0..1]", ["D0: A1", "E0_20: A2"]),
+        ("D[0..1],E[0..1]", ["D0: A1", "E0_20: A2"]),
+        ("D[0..4..2]", ["D0_20: A1", "E0_20: A2"]),
+        ("D[0]", ["D0_20: A1", "E0_20: A2"]),
+        ("D", ["D0_20: A1", "E0_20: A2"]),
+        ("DATA[0..1]", ["D0_20: A1", "E0_20: A2"]),
+    ] {
+        let mut want = want.map(String::from).to_vec();
+        want.insert(1, "D0_30: B1".into());
+        assert_eq!(names(bus, ["D0", "E0"], Scope::Flat), want, "{bus}");
+    }
+    // in Global scope the label holds on every sheet
+    let global = names("D[0..1]", ["D1", "E0"], Scope::Global);
+    assert_eq!(global, ["D0: B1", "D1: A1", "E0_20: A2"]);
 }

@@ -710,8 +710,6 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
     let mut names: Vec<(usize, u8, String)> = Vec::new();
     // with `Options::higher_level_first`: (first node of a placed sheet, how many sheets are above it)
     let mut levels: Vec<(usize, usize)> = Vec::new();
-    // filled with `Options::sheet_numbers`
-    let mut numbers = sheet_number::Numbers::default();
     let power_rank = if opts.power_names_first { 0 } else { 2 };
     // the same for `Options::kicad_names`: (node, priority, name with its sheet path)
     let mut knames: Vec<(usize, (u8, usize), String)> = Vec::new();
@@ -724,6 +722,8 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
     let mut join: HashMap<String, Vec<usize>> = HashMap::new();
     let mut idents: Vec<(usize, &'static str, String)> = Vec::new();
     let scope = opts.scope.in_use(sheets);
+    // filled with `Options::sheet_numbers`
+    let mut numbers = sheet_number::Numbers::new(scope);
     let by_file: HashMap<String, usize> = sheets
         .iter()
         .enumerate()
@@ -1294,6 +1294,16 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
                     if bus_elements(&e.name).is_some() {
                         bus_links.push((ii, ci, e.name.clone()));
                     }
+                }
+            }
+        }
+        if opts.sheet_numbers {
+            for (p, elements) in sheet_number::taps(sh) {
+                // looked up, not attached: wires that cross there stay apart
+                let wire = wires.iter().position(|w| on_line(w, p));
+                let pin = || at.get(&(p.x, p.y)).and_then(|v| v.first().copied());
+                if let Some(n) = wire.map(|w| wnode[w]).or_else(pin) {
+                    numbers.tap(n, ii, elements);
                 }
             }
         }
