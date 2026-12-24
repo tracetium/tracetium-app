@@ -1229,32 +1229,75 @@ impl Model {
             }
             (found, seen)
         };
-        // a role crosses into a net with a role of its own only where a consumer carries this supply's current across
-        // to it: a return where a consumer fed from the supply's output nets returns into it (an analog ground behind
-        // a ferrite), an output where a consumer on it returns into the supply's return nets (48 V behind a fuse that
-        // another supply stands on); an output never into another output (two supplies joined by a diode)
-        for (hi, lo, out, ret) in &feeds {
-            let mut fed_out = vec![false; n_nets];
-            let mut fed_ret = vec![false; n_nets];
-            let (out_reach, ret_reach) = loop {
-                let (o, out_region) = search(*hi, out, 0, &|to| {
-                    !own_output[to] && (!own_role[to] || fed_out[to])
-                });
-                let (r, ret_region) = search(*lo, ret, 1, &|to| !own_role[to] || fed_ret[to]);
-                let mut grew = false;
-                for &(x, y) in &consumers {
-                    if out_region[x] && !ret_region[y] && !fed_ret[y] {
-                        fed_ret[y] = true;
-                        grew = true;
-                    }
-                    if ret_region[x] && !out_region[y] && !fed_out[y] {
-                        fed_out[y] = true;
-                        grew = true;
+        // nets joined by series parts and ties, and the fewest parts from `start` to each, not entering `blocked`
+        let mut adjacent: Vec<Vec<usize>> = vec![Vec::new(); n_nets];
+        for &(a, b, _) in &ties {
+            if a != b {
+                adjacent[a].push(b);
+                adjacent[b].push(a);
+            }
+        }
+        let hops = |start: usize, blocked: &dyn Fn(usize) -> bool| {
+            let mut d = vec![usize::MAX; n_nets];
+            d[start] = 0;
+            let mut queue = std::collections::VecDeque::from([start]);
+            while let Some(at) = queue.pop_front() {
+                for &to in &adjacent[at] {
+                    if d[to] == usize::MAX && !blocked(to) {
+                        d[to] = d[at] + 1;
+                        queue.push_back(to);
                     }
                 }
-                if !grew {
+            }
+            d
+        };
+        // every net on a path of fewest parts from `start` to one of `targets`
+        let on_paths = |start: usize, targets: &[bool], blocked: &dyn Fn(usize) -> bool| {
+            let from = hops(start, blocked);
+            let mut on = vec![false; n_nets];
+            for t in (0..n_nets).filter(|&t| targets[t] && from[t] != usize::MAX) {
+                let back = hops(t, &|k| k == start || blocked(k));
+                for k in 0..n_nets {
+                    if from[k] != usize::MAX
+                        && back[k] != usize::MAX
+                        && from[k] + back[k] == from[t]
+                    {
+                        on[k] = true;
+                    }
+                }
+            }
+            on
+        };
+        // a role crosses into a net with a role of its own only on the way of this supply's current: a return on the
+        // paths of fewest parts from its return net to a net where a consumer fed from its output nets ends (an
+        // analog ground behind a ferrite, a power ground behind that), an output on those from its output net to a
+        // net where a consumer returning into its return nets starts (48 V behind a fuse that another supply stands
+        // on); an output never into or through another output (two supplies joined by a diode)
+        for (hi, lo, out, ret) in &feeds {
+            let mut out_region = vec![false; n_nets];
+            let mut ret_region = vec![false; n_nets];
+            let (out_reach, ret_reach) = loop {
+                let mut ends_out = vec![false; n_nets];
+                let mut ends_ret = vec![false; n_nets];
+                for &(x, y) in &consumers {
+                    if out_region[x] && !out_region[y] {
+                        ends_ret[y] = true;
+                    }
+                    if ret_region[x] && !ret_region[y] {
+                        ends_out[y] = true;
+                    }
+                }
+                let way_out = on_paths(*hi, &ends_out, &|k| own_output[k]);
+                let way_ret = on_paths(*lo, &ends_ret, &|_| false);
+                let (o, o_region) = search(*hi, out, 0, &|to| {
+                    !own_output[to] && (!own_role[to] || way_out[to])
+                });
+                let (r, r_region) = search(*lo, ret, 1, &|to| !own_role[to] || way_ret[to]);
+                if o_region == out_region && r_region == ret_region {
                     break (o, r);
                 }
+                out_region = o_region;
+                ret_region = r_region;
             };
             for (ni, refs) in out_reach.into_iter().enumerate() {
                 if !refs.is_empty() {
