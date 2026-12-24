@@ -572,16 +572,15 @@ impl OnlineState {
                     &self.desc(b, x.b),
                     Layer::Copper(x.layer),
                 );
-                clearance_violates(&x, is_region(x.a) || is_region(x.b), need, self.arc_tol).then(
-                    || {
+                clearance_violates(b, &x, is_region(x.a) || is_region(x.b), need, self.arc_tol)
+                    .then(|| {
                         ctx.pair(
                             RuleType::Clearance,
                             ViolationKind::Clearance,
                             "Clearance",
                             &x,
                         )
-                    },
-                )
+                    })
             }
             FindingKind::BoardEdge => Some(ctx.pair(
                 RuleType::BoardOutlineClearance,

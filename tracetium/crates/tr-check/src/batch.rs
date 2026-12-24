@@ -9,7 +9,9 @@ use crate::ruleset::RuleSet;
 use crate::violation::{f64_against_limit, mm_pair, mm_text, Severity, Violation, ViolationKind};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
-use tr_geom::check::{check_all, CheckOpts, Finding, FindingKind, WIDTH_SLACK};
+use tr_geom::check::{
+    check_all, chord_slack, CheckOpts, Finding, FindingKind, GAP_SLACK, WIDTH_SLACK,
+};
 use tr_model::{
     Board, Coord, Layer, ObjKind, ObjectId, Point, PolygonId, Rect, RuleKind, RuleType, RuleUse,
     RULE_TYPES,
@@ -270,7 +272,7 @@ pub fn starved_thermal_findings(board: &Board, percent: u32, parallel: bool) -> 
 
 /// Copper clearance and board-edge clearance as Tools › Design Rule Check has reported them since R3 (also used by
 /// the RefEDA DRC series generator, tr-ui example drc_ladder): the board with every stored pour fill as copper
-/// regions, the copper-clearance violations (per-pair rule with evaluated queries, 1 µm tolerance, pour arc
+/// regions, the copper-clearance violations (per-pair rule with evaluated queries, 50 nm tolerance, pour arc
 /// resolution for poured copper) and the board-edge violations.
 pub fn drc_violations(
     board: &Board,
@@ -296,7 +298,7 @@ fn clearance_and_edge(
     let mut v = Vec::new();
     if clearance {
         let rule = tr_geom::model::ModelClearance::new(b);
-        // tolerance: pour-arc resolution for poured copper, 1 µm for other pairs
+        // tolerance: pour-arc resolution for poured copper, `pair_slack` for other pairs
         let arc_tol = pour_tolerance(board);
         let is_pour = |id: u64| matches!(b.kind_of(ObjectId(id)), Some(ObjKind::Region));
         let all = if parallel {
@@ -310,7 +312,7 @@ fn clearance_and_edge(
                 // the rule the reference tool applies to THIS pair (queries such as InComponent / IsPad evaluated)
                 let need =
                     b.clearance_between(ObjectId(x.a), ObjectId(x.b), Layer::Copper(x.layer));
-                clearance_violates(x, is_pour(x.a) || is_pour(x.b), need, arc_tol)
+                clearance_violates(b, x, is_pour(x.a) || is_pour(x.b), need, arc_tol)
             })
             .collect();
     }
@@ -323,10 +325,11 @@ fn clearance_and_edge(
 }
 
 /// Is a copper-clearance finding of the geometry a violation to report? The gap must be short of the rule by more
-/// than the tolerance: the pour-arc resolution when a region is involved (`pour`), 1 µm for other pairs. `need` =
-/// `Board::clearance_between` of the pair. One function for the batch and the online check, so both list the
+/// than the tolerance: the pour-arc resolution when a region is involved (`pour`), [`GAP_SLACK`] for other pairs (plus
+/// what flattened arcs of `b`'s objects may be off). `need` = `Board::clearance_between` of the pair. One function for the batch and the online check, so both list the
 /// same rows for the same board.
 pub(crate) fn clearance_violates(
+    b: &Board,
     x: &tr_geom::drc::Violation,
     pour: bool,
     need: Coord,
@@ -335,9 +338,14 @@ pub(crate) fn clearance_violates(
     let tol = if pour {
         arc_tol
     } else {
-        tr_model::units::um(1.0)
+        pair_slack(b, x.a, x.b, x.layer)
     };
     x.actual + (tol as f64) < need.min(x.required) as f64
+}
+
+/// [`GAP_SLACK`] plus [`chord_slack`] of both objects.
+fn pair_slack(b: &Board, x: u64, y: u64, layer: u8) -> Coord {
+    GAP_SLACK + chord_slack(b, x, layer) + chord_slack(b, y, layer)
 }
 
 /// What turns findings into [`Violation`]s (texts, rule names, jump boxes) – shared by the batch and the online
@@ -550,7 +558,7 @@ impl Ctx<'_> {
                     )
                 };
                 if f.kind == FindingKind::Keepout {
-                    // same tolerance as copper clearance: pour-arc resolution when a pour is involved, else 1 µm
+                    // same tolerance as copper clearance: pour-arc resolution when a pour is involved, else 50 nm
                     let pour = f
                         .objs
                         .iter()
@@ -558,7 +566,8 @@ impl Ctx<'_> {
                     let tol = if pour {
                         self.arc_tol
                     } else {
-                        tr_model::units::um(1.0)
+                        let other = f.objs.get(1).unwrap_or(&f.objs[0]);
+                        pair_slack(self.board, f.objs[0], *other, f.layer.unwrap_or(0))
                     };
                     if f.actual + tol as f64 >= f.required as f64 {
                         return None;
