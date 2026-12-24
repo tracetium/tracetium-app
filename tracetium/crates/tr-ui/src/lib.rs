@@ -18899,8 +18899,9 @@ impl Viewer<'_> {
             };
             ui.memory_mut(|m| m.data.insert_temp(hint_id, hint));
         }
-        board_origin::paint(ui, &painter, view, doc, lb.board()); // Q-395
-                                                                  // violation markers of the board's last design rule check (violations.rs)
+        // Q-395: the marker of the relative origin
+        board_origin::paint(ui, &painter, view, doc, lb.board());
+        // violation markers of the board's last design rule check (violations.rs)
         violations::paint(
             ui,
             &painter,

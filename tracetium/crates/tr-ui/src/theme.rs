@@ -578,7 +578,7 @@ mod tests {
     fn chrome_and_status_colours_use_semantic_tokens() {
         const WHOLE_FILE_EXEMPT: &[(&str, usize)] = &[
             ("tr-ui/src/theme.rs", 32),
-            ("tr-render/src/palette.rs", 38),
+            ("tr-render/src/palette.rs", 39),
             ("tr-render/src/board.rs", 19),
             ("tr-render/src/sheet.rs", 17),
             ("tr-render/src/viewcfg.rs", 2),
@@ -601,8 +601,9 @@ mod tests {
             ("tr-ui/src/view3d.rs", "part_order", "user-color", 1),
             ("tr-ui/src/viewcfg.rs", "system_default", "user-color", 1),
             ("tr-ui/src/viewcfg.rs", "sections", "user-color", 1),
-            // canvas-overlay (18 entries, 60 hits)
+            // canvas-overlay (19 entries, 61 hits)
             ("tr-ui/src/assembly_3d.rs", "draw", "canvas-overlay", 1),
+            ("tr-ui/src/board_origin.rs", "paint", "canvas-overlay", 1),
             ("tr-ui/src/connections.rs", "paint", "canvas-overlay", 1),
             ("tr-ui/src/dfm.rs", "paint", "canvas-overlay", 1),
             ("tr-ui/src/dim_edit.rs", "paint", "canvas-overlay", 3),

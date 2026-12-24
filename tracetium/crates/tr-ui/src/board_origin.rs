@@ -132,3 +132,13 @@ impl TracetiumApp {
         });
     }
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn only_a_board_of_the_native_format_has_a_marker() {
+        assert!(super::has_marker("Demo.PcbDoc"));
+        assert!(!super::has_marker("Sample.PcbLib|R0603"));
+        assert!(!super::has_marker("demo.kicad_pcb"));
+    }
+}
