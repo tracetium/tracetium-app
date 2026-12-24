@@ -39,6 +39,10 @@ pub struct PaintStats {
     /// tips on them (0, 1 or 2 per port).
     pub ports: usize,
     pub port_tips: usize,
+    /// 3D bodies of a board on shown layers (also outside the window), and those drawn with their hatch (QUEUE Q-437,
+    /// [`crate::board_body`]).
+    pub bodies: usize,
+    pub hatched_bodies: usize,
     /// Embedded images drawn from a registered texture (tester issue #4).
     pub images: usize,
     /// Text-frame lines cut by the frame rectangle (ClipToRect, tester issue #3): lines partly outside are cut
@@ -103,6 +107,8 @@ pub struct PaintStats {
     pub special_from_project: usize,
     /// Parameters drawn as `<Name>: <Value>` (Show Parameter Name, QUEUE Q-340).
     pub param_names: usize,
+    /// Bars drawn over negated characters of net labels, one per run (QUEUE Q-338).
+    pub negation_bars: usize,
 }
 
 /// Ink of the placeholder of an unsupported object: a colour no sheet object uses by default, readable on the light
@@ -1803,14 +1809,17 @@ fn shapes_of(
                     );
                 }
             }
-            SchKind::NetLabel => cx.text(
-                o.location,
-                &o.text,
-                o.font_id,
-                o.orientation,
-                0,
-                ink(o, false),
-            ),
+            SchKind::NetLabel => {
+                // backslashes negate: bars instead of the marks (QUEUE Q-338, crate::net_label)
+                let shown = crate::net_label::NetLabelText::of(&o.text);
+                let (n, c) = (cx.shapes.len(), ink(o, false));
+                cx.text(o.location, &shown.text, o.font_id, o.orientation, 0, c);
+                if let Some(t) = cx.shapes.get(n) {
+                    let bars = crate::net_label::bars(sheet, o.font_id, &shown, t, view, c);
+                    cx.stats.negation_bars += bars.len();
+                    cx.shapes.extend(bars);
+                }
+            }
             SchKind::Label | SchKind::SheetName | SchKind::SheetFileName => {
                 if !o.hidden {
                     let (shown, state, from_project) = special_string_source(sheet, &o.text);

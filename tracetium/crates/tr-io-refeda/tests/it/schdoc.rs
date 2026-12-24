@@ -218,3 +218,140 @@ fn other_read_only_states_are_kept_and_are_not_the_lock() {
     expected.extend(&d[at + want[1].len()..]);
     assert_eq!(schdoc::write_file_header(&u), expected);
 }
+
+#[test]
+fn an_off_sheet_connector_is_told_from_a_power_port_and_kept_byte_for_byte() {
+    // the first record as the reference tool saved it (another UniqueID); the others: a rotated style that is drawn as
+    // Left, the key switched off, a plain power port, a place outside any sheet
+    let connector = "|RECORD=17|IndexInSheet=33|OwnerPartId=-1|Style=1|ShowNetName=T|Location.X=350|Location.Y=500|Orientation=2|Color=255|FontID=1|Text=OS12|IsCrossSheetConnector=T|UniqueID=ABCDEFGH";
+    let records = [
+        connector,
+        "|RECORD=17|Style=7|Location.X=10|Location.Y=20|Text=OS1|IsCrossSheetConnector=T",
+        "|RECORD=17|Style=2|Location.X=10|Location.Y=30|Text=VCC|IsCrossSheetConnector=F",
+        "|RECORD=17|Style=2|Location.X=10|Location.Y=40|Text=VCC",
+        "|RECORD=17|Location.X=363000000000|Location.Y=-363000000000|Text=OS1|IsCrossSheetConnector=T",
+    ];
+    let mut data =
+        rec("|HEADER=Protel for Windows - Schematic Capture Binary File Version 5.0|Weight=6");
+    data.extend(rec("|RECORD=31|FontIdCount=1|Size1=10|FontName1=Arial"));
+    for r in records {
+        data.extend(rec(r));
+    }
+    let mut s = schdoc::parse_file_header("t.SchDoc", &data).unwrap();
+    let read: Vec<bool> = s.objects[1..]
+        .iter()
+        .map(|o| o.is_off_sheet_connector())
+        .collect();
+    assert_eq!(read, [true, true, false, false, true]);
+    assert_eq!(s.objects[1].text, "OS12");
+    assert_eq!(s.objects[1].location, Point::mil(3500.0, 5000.0));
+    let ports: Vec<SchId> = s.power_ports().map(|o| o.id).collect();
+    assert_eq!(ports, [SchId(3), SchId(4)]);
+    assert_eq!(schdoc::write_file_header(&s), data);
+    let nl = tr_conn::compile(
+        &[tr_conn::SheetIn {
+            doc: "t.SchDoc",
+            sheet: &s,
+        }],
+        &tr_conn::Options::default(),
+    );
+    assert!(nl.nets.is_empty(), "nothing has a pin, nothing panics");
+
+    // another name: still a connector, its neighbours untouched
+    s.objects[1].text = "OS2".into();
+    schdoc::sync_props(&mut s.objects[1]);
+    s.objects[1].touch();
+    let again = schdoc::write_file_header(&s);
+    let back = schdoc::parse_file_header("t.SchDoc", &again).unwrap();
+    assert!(back.objects[1].is_off_sheet_connector());
+    assert_eq!(back.objects[1].text, "OS2");
+    let tail: usize = records[1..].iter().map(|r| rec(r).len()).sum();
+    assert_eq!(again[again.len() - tail..], data[data.len() - tail..]);
+}
+
+/// The place of a sheet entry (Q-274, measured): set in mil -> `DistanceFromTop`, `DistanceFromTop_Frac1`.
+const ENTRY_PLACES: [(f64, Option<&str>, Option<&str>); 9] = [
+    (100.0, Some("1"), None),
+    (50.0, None, Some("500000")),
+    (550.0, Some("5"), Some("500000")),
+    (825.0, Some("8"), Some("250000")),
+    (1010.0, Some("10"), Some("100000")),
+    (1201.0, Some("12"), Some("10000")),
+    (1412.5, Some("14"), Some("125000")),
+    (1633.3333, Some("16"), Some("333333")),
+    (1899.9999, Some("18"), Some("999999")),
+];
+
+#[test]
+fn sheet_entry_place_has_the_measured_keys() {
+    let keys = |o: &tr_model::sch::SchObject| {
+        let get = |k: &str| o.props.get(k).map(str::to_string);
+        (get("DistanceFromTop"), get("DistanceFromTop_Frac1"))
+    };
+    let order = |o: &tr_model::sch::SchObject| -> Vec<String> {
+        let k = o.props.0.iter().map(|(k, _)| k.clone());
+        k.skip_while(|k| k != "Side")
+            .take_while(|k| k != "AreaColor")
+            .collect()
+    };
+    for (at, whole, frac) in ENTRY_PLACES {
+        let distance = mil(at);
+        let want = (whole.map(str::to_string), frac.map(str::to_string));
+        let mut want_order = vec!["Side"];
+        want_order.extend(whole.map(|_| "DistanceFromTop"));
+        want_order.extend(frac.map(|_| "DistanceFromTop_Frac1"));
+        want_order.push("Color");
+        // a new entry
+        let new = schdoc::new::sheet_entry(SchId(1), 1, distance, "A", 0);
+        assert_eq!(
+            (keys(&new), order(&new)),
+            (
+                want.clone(),
+                want_order.iter().map(|s| s.to_string()).collect()
+            ),
+            "{at} mil, new"
+        );
+        assert_eq!(new.radius, distance, "{at} mil read back");
+        // an entry moved there from every other place: the same keys in the same order
+        for (from, ..) in ENTRY_PLACES {
+            let mut o = schdoc::new::sheet_entry(SchId(1), 1, mil(from), "A", 0);
+            o.radius = distance;
+            schdoc::sync_props(&mut o);
+            assert_eq!(
+                (keys(&o), order(&o)),
+                (want.clone(), order(&new)),
+                "{from} -> {at} mil"
+            );
+        }
+    }
+}
+
+/// Q-274: the first 100 mil hold no `DistanceFromTop=0`; a stored 0 of an entry that is not moved stays as read.
+#[test]
+fn a_zero_distance_of_a_sheet_entry_is_not_written_but_kept() {
+    let new = schdoc::new::sheet_entry(SchId(1), 0, 0, "A", 0);
+    assert_eq!(new.props.get("DistanceFromTop"), None);
+    assert_eq!(new.radius, 0);
+    let mut p = new.props.clone();
+    p.set("DistanceFromTop", "0");
+    let mut o = schdoc::object_from_props(1, p.clone());
+    o.name = "B".into();
+    schdoc::sync_props(&mut o);
+    assert_eq!(o.props.get("DistanceFromTop"), Some("0"));
+}
+
+/// A damaged distance is bounded: no overflow while reading or when it is added to a place on the sheet.
+#[test]
+fn a_damaged_sheet_entry_distance_is_bounded() {
+    for v in [i64::MAX, i64::MIN] {
+        let mut p = schdoc::new::sheet_entry(SchId(1), 0, 0, "A", 0).props;
+        p.set("DistanceFromTop", v.to_string());
+        p.set("DistanceFromTop_Frac1", v.to_string());
+        let o = schdoc::object_from_props(1, p.clone());
+        assert_eq!(o.radius.signum(), v.signum());
+        assert!(o.radius.checked_mul(4).is_some());
+        let mut same = o.clone();
+        schdoc::sync_props(&mut same);
+        assert_eq!(same.props, p, "the stored values stay");
+    }
+}

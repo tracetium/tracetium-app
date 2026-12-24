@@ -13,6 +13,8 @@ pub enum PaletteCmd {
     Validate,
     JumpComponent,
     FindText,
+    Align,
+    MoveBy,
     FitDocument,
     Home,
     ThemeDark,
@@ -29,7 +31,7 @@ pub enum PaletteCmd {
 }
 
 impl PaletteCmd {
-    pub const ALL: [PaletteCmd; 20] = [
+    pub const ALL: [PaletteCmd; 22] = [
         PaletteCmd::OpenProject,
         PaletteCmd::OpenByPath,
         PaletteCmd::Save,
@@ -37,6 +39,8 @@ impl PaletteCmd {
         PaletteCmd::Validate,
         PaletteCmd::JumpComponent,
         PaletteCmd::FindText,
+        PaletteCmd::Align,
+        PaletteCmd::MoveBy,
         PaletteCmd::FitDocument,
         PaletteCmd::Home,
         PaletteCmd::ThemeDark,
@@ -61,6 +65,8 @@ impl PaletteCmd {
             PaletteCmd::Validate => "Project › Validate PCB Project",
             PaletteCmd::JumpComponent => "Edit › Jump Component…",
             PaletteCmd::FindText => "Edit › Find Text…",
+            PaletteCmd::Align => "Edit › Align › Align…",
+            PaletteCmd::MoveBy => "Edit › Move › Move Selection by X, Y…",
             PaletteCmd::FitDocument => "View › Fit Document",
             PaletteCmd::Home => "View › Home",
             PaletteCmd::ThemeDark => "View › Theme › Dark",

@@ -2,8 +2,8 @@
 //! size ceiling, G22 module split).
 use super::*;
 
-/// `ecobodies` (QUEUE Q-096 phase 5), `ecoturn` (QUEUE Q-319) and `ecoarcs` (QUEUE Q-321) on a fresh sample folder
-/// given as `arg`.
+/// `ecobodies` (QUEUE Q-096 phase 5), `ecoturn` (QUEUE Q-319), `ecoarcs` (QUEUE Q-321) and `bodies2d` (QUEUE Q-437)
+/// on a fresh sample folder given as `arg`.
 pub(super) fn bodies(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
     let k = |path: &str, s: Step| (c(path), s);
     // QUEUE Q-096 phase 5: a footprint placed from a library comes with its vias and 3D bodies. The
@@ -144,13 +144,17 @@ pub(super) fn bodies(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
         ]);
         v
     };
-    // the 3D view of the board draws `n` bodies; back to 2D
-    let bodies_3d = |n: usize, what: &str| {
+    // the 3D view of the board draws `n` bodies, `bottom` of them on the bottom side (Q-249); back to 2D
+    let bodies_3d = |n: usize, bottom: usize, what: &str| {
         vec![
             k("layer bar › 3D", Step::Click(c("3D"))),
             k(
                 what,
                 Step::WaitContains(c(&format!("triangles · {n} bodies"))),
+            ),
+            k(
+                "3D view: bodies on the bottom side",
+                Step::WaitContains(format!(" · {bottom} bottom bodies")),
             ),
             k("settle", Step::Frames(10)),
             k("layer bar › 2D", Step::Click(c("2D"))),
@@ -193,6 +197,11 @@ pub(super) fn bodies(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
             Step::WaitPrefix(c("Added SampleBody.PcbLib to project")),
         ),
     ]);
+    if name == "bodies2d" {
+        v.extend(change("R0603", "R0603B"));
+        v.extend(body_scripts::look(&pcb));
+        return Some(v);
+    }
     if name == "ecoturn" || name == "ecoarcs" {
         // QUEUE Q-321 (`ecoarcs`): the same with R0603A – ONE older-form body whose corners are 10 mil arcs
         // (install_test checks the saved board: R1 on the bottom, the body record with ISSHAPEBASED=TRUE,
@@ -232,6 +241,7 @@ pub(super) fn bodies(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
         ]);
         v.extend(bodies_3d(
             n,
+            n,
             &format!("3D view: {what} of the turned and flipped R1 drawn"),
         ));
         v.extend(save_all());
@@ -255,6 +265,7 @@ pub(super) fn bodies(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
         ]);
         v.extend(bodies_3d(
             n,
+            n,
             &format!("3D view of the reopened board: {what} of R1 drawn"),
         ));
         return Some(v);
@@ -263,6 +274,7 @@ pub(super) fn bodies(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
     v.extend(change("R0603", "C0603M"));
     v.extend(bodies_3d(
         1,
+        0,
         "3D view before the save: the STEP body of R1 is drawn (model from the library records)",
     ));
     v.extend(save_all());
@@ -276,11 +288,16 @@ pub(super) fn bodies(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
     ]);
     v.extend(bodies_3d(
         1,
+        0,
         "3D view after the save: the STEP body is drawn (model embedded in the board file)",
     ));
     // --- a via, an extruded body and a cylinder ---
     v.extend(change("C0603M", "R0603B"));
-    v.extend(bodies_3d(2, "3D view: the two bodies of R0603B are drawn"));
+    v.extend(bodies_3d(
+        2,
+        0,
+        "3D view: the two bodies of R0603B are drawn",
+    ));
     v.extend(save_all());
     v.extend([
         k("Project menu", Step::Click(c("Project"))),
