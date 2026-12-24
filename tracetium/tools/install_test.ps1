@@ -4523,15 +4523,15 @@ $q442Saved = (Test-Path $q442Prj) -and ([System.IO.File]::ReadAllText($q442Prj).
 $q442Ok = ($uq442.ok -eq $true) -and ($uq442.steps_done -eq $uq442.steps_total) -and $q442Saved
 Write-Host "Q-442 prjend $q442Ok $($uq442.steps_done) / $($uq442.steps_total) saved $q442Saved"
 $sheetsOk = $sheetsOk -and $q442Ok; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $q442Ok'
-# QUEUE Q-390: netscope - the chosen Net Identifier Scope, Power Port Names and Higher Level Names Take Priority are one line each in
+# QUEUE Q-390: netscope - the chosen Net Identifier Scope, Power Port Names and Higher Level Names Take Priority and Append Sheet Numbers are one line each in
 # [Design], Allow Ports to Name Nets is off there; every other line of the project file is as in the fresh sample
 $uq390 = Read-Json (Join-Path $Out "ui_script_netscope.json")
 $q390Text = { param($dir) $f = Join-Path (Join-Path $Out $dir) "Demo.PrjPcb"; if (Test-Path $f) { [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes($f)) } else { "" } }
 $q390Now = & $q390Text "sample_netscope"; $q390Was = & $q390Text "sample_fresh"
 $q390Design = (($q390Now -split [regex]::Escape("[Design]`r`n"), 2)[-1] -split [regex]::Escape("`r`n["))[0]
 $q390Saved = @(
-  (@(@('HierarchyMode=1', 'AllowPortNetNames=0', 'PowerPortNamesTakePriority=1', 'NameNetsHierarchically=1') | Where-Object { @($q390Design -split "`r`n") -cnotcontains $_ }).Count -eq 0),
-  (($q390Was.Length -gt 0) -and ($q390Now.Replace("HierarchyMode=1`r`n", "").Replace("PowerPortNamesTakePriority=1`r`n", "").Replace("NameNetsHierarchically=1`r`n", "").Replace("AllowPortNetNames=0", "AllowPortNetNames=1") -ceq $q390Was))
+  (@(@('HierarchyMode=1', 'AllowPortNetNames=0', 'PowerPortNamesTakePriority=1', 'NameNetsHierarchically=1', 'AppendSheetNumberToLocalNets=1') | Where-Object { @($q390Design -split "`r`n") -cnotcontains $_ }).Count -eq 0),
+  (($q390Was.Length -gt 0) -and ($q390Now.Replace("HierarchyMode=1`r`n", "").Replace("PowerPortNamesTakePriority=1`r`n", "").Replace("NameNetsHierarchically=1`r`n", "").Replace("AppendSheetNumberToLocalNets=1`r`n", "").Replace("AllowPortNetNames=0", "AllowPortNetNames=1") -ceq $q390Was))
 )
 $q390Ok = (@($q390Saved | Where-Object { $_ -ne $true }).Count -eq 0) -and ($q390Saved.Count -eq 2) -and ($uq390.ok -eq $true) -and ($uq390.steps_done -eq $uq390.steps_total)
 Write-Host "Q-390 netscope $q390Ok $($uq390.steps_done) / $($uq390.steps_total) saved $($q390Saved -join ',')"

@@ -3357,13 +3357,14 @@ print("Q-442 prjend", q442_ok, uq442.get("steps_done"), "/", uq442.get("steps_to
 sheets_ok = sheets_ok and q442_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and q442_ok")
 # QUEUE Q-390: netscope – the chosen Net Identifier Scope, Power Port Names and Higher Level Names Take
-# Priority are one line each in [Design], Allow Ports to Name Nets is off there; every other line of the project file is as in the fresh sample
+# Priority and Append Sheet Numbers are one line each in [Design], Allow Ports to Name Nets is off there; every other line of the project file is as in the fresh sample
 uq390 = json.load(open(os.path.join(sys.argv[6], "ui_script_netscope.json")))
 _q390 = open(os.path.join(sys.argv[6], "sample_netscope", "Demo.PrjPcb"), "rb").read()
 _q390_was = open(os.path.join(sys.argv[6], "sample_fresh", "Demo.PrjPcb"), "rb").read()
 _q390_design = _q390.split(b"[Design]\r\n", 1)[-1].split(b"\r\n[")[0].split(b"\r\n")
-_q390_saved = [all(x in _q390_design for x in (b"HierarchyMode=1", b"AllowPortNetNames=0", b"PowerPortNamesTakePriority=1", b"NameNetsHierarchically=1")),
+_q390_saved = [all(x in _q390_design for x in (b"HierarchyMode=1", b"AllowPortNetNames=0", b"PowerPortNamesTakePriority=1", b"NameNetsHierarchically=1", b"AppendSheetNumberToLocalNets=1")),
                _q390.replace(b"HierarchyMode=1\r\n", b"", 1).replace(b"PowerPortNamesTakePriority=1\r\n", b"", 1).replace(b"NameNetsHierarchically=1\r\n", b"", 1)
+               .replace(b"AppendSheetNumberToLocalNets=1\r\n", b"", 1)
                .replace(b"AllowPortNetNames=0", b"AllowPortNetNames=1", 1) == _q390_was]
 q390_ok = uq390.get("ok") is True and uq390.get("steps_done") == uq390.get("steps_total") and _q390_saved == [True] * 2
 print("Q-390 netscope", q390_ok, uq390.get("steps_done"), "/", uq390.get("steps_total"), "saved", _q390_saved, file=sys.stderr)
