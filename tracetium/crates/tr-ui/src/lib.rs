@@ -69,6 +69,7 @@ pub mod open_input;
 pub mod order;
 pub mod outline_edit;
 pub mod palette;
+pub mod param_manager;
 mod params_grid;
 pub mod pin_place;
 pub mod place;
@@ -1782,6 +1783,8 @@ pub struct TracetiumApp {
     pub annotate_settings: tr_edit::annotate::Settings,
     /// Tools › Annotation reset / force command waiting for its confirmation.
     pub annotate_confirm: Option<annotate::AnnotateConfirm>,
+    /// Tools › Parameter Manager…: the open window (Q-410).
+    pub param_manager: Option<param_manager::ParamManager>,
     /// D-080 (Q-163): the warning window of a project linked to a Workspace (on open; before the first save).
     pub ws_ask: Option<wslink::WsAsk>,
     /// Q-442: the open project file ends with a sheet – Repair Project File in the Messages panel.
@@ -1974,6 +1977,7 @@ impl TracetiumApp {
             annotate: None,
             annotate_settings: Default::default(),
             annotate_confirm: None,
+            param_manager: None,
             ws_ask: None,
             prj_end: None,
             sheet_numbering: None,
@@ -2207,6 +2211,7 @@ impl TracetiumApp {
         }
         // Q-308 step 3: a value the Properties panel just refused is told in the opened project too
         self.messages = propfield::take_shown(self.egui_ctx.as_ref());
+        self.drop_param_manager();
         // copies of the previous project stay only when the user answered nothing for them
         self.autosave_clear();
         p.conn_defaults = self.conn_prefs;
@@ -4102,6 +4107,7 @@ impl TracetiumApp {
                 }
                 C::FindText => self.find_text_open(),
                 C::ReplaceText => self.replace_text_open(),
+                C::ParameterManager => self.open_param_manager(),
                 C::Align => self.align_palette(sheet_align::Cmd::Window),
                 C::MoveBy => self.align_palette(sheet_align::Cmd::MoveBy),
                 C::FitDocument => {
@@ -5051,6 +5057,7 @@ impl TracetiumApp {
         self.physical_choose = None;
         self.physical_panel = None;
         self.complinks = None;
+        self.drop_param_manager();
         self.messages
             .push(format!("Closed project {}", p.file_label()));
     }
@@ -6047,6 +6054,7 @@ impl TracetiumApp {
         self.locked_ask_window(ui);
         self.annotate_window(ui);
         self.annotate_confirm_window(ui);
+        self.param_manager_window(ui);
         self.ws_window(ui);
         self.convert_window(ui);
         self.prims_window(ui);
@@ -9095,6 +9103,7 @@ impl TracetiumApp {
             ui.separator();
             // Q-070: Annotate Schematics…, the reset commands, Annotate Quietly, Force Annotate
             self.annotation_menu(ui);
+            self.param_manager_menu(ui); // Q-410
             ui.separator();
             self.cross_probe_menu(ui); // Q-233
             ui.separator();

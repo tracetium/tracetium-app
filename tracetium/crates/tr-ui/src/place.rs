@@ -176,9 +176,21 @@ pub fn add_parameter(
     if o.kind != SchKind::Component || o.deleted {
         return None;
     }
-    let mut p = new::parameter(owner, o.location, name, value);
-    p.hidden = !visible;
+    let p = new_parameter(o, name, value, visible);
     Some(ed.add(p, "Add Parameter"))
+}
+
+/// A new parameter `name` = `value` of `part`, at the part's own location.
+pub(crate) fn new_parameter(part: &SchObject, name: &str, value: &str, visible: bool) -> SchObject {
+    let mut p = new::parameter(part.id, part.location, name, value);
+    p.hidden = !visible;
+    p
+}
+
+/// Give a parameter another name.
+pub(crate) fn set_parameter_name(o: &mut SchObject, name: &str) {
+    o.name = name.to_string();
+    o.props.set("Name", name);
 }
 
 /// Properties › Parameters of a part, one row: a new value ("Change <name>") and / or the Visible box
@@ -288,11 +300,7 @@ pub fn rename_parameter(ed: &mut SheetEditor, id: SchId, name: &str) -> Option<&
     if c.kind != SchKind::Parameter || c.name_locked() || c.name == name {
         return None;
     }
-    let name = name.to_string();
-    ed.modify(id, "Rename Parameter", |x| {
-        x.name = name.clone();
-        x.props.set("Name", name.clone());
-    });
+    ed.modify(id, "Rename Parameter", |x| set_parameter_name(x, name));
     Some("Rename Parameter")
 }
 

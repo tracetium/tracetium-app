@@ -2321,6 +2321,18 @@ q325_ok = refused_saved == [True] * 3 and uq325.get("ok") is True and uq325.get(
 sheets_ok = sheets_ok and q325_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and q325_ok")
 print("Q-325 refusedvalue", refused_saved, f'{uq325.get("steps_done")}/{uq325.get("steps_total")}', file=sys.stderr)
+# QUEUE Q-410: parammgr – Tools › Parameter Manager… wrote ONE new parameter (Accuracy = 5%, hidden, no lock) into the
+# sheet that had no tab; the removed column left nothing, the Comment is as it was
+uq410 = json.load(open(os.path.join(sys.argv[6], "ui_script_parammgr.json")))
+_pm = [m.group().decode("latin-1") + "|" for m in _re.finditer(rb"\|RECORD=41\|[^\x00]*", open(os.path.join(sys.argv[6], "sample_parammgr", "Child.SchDoc"), "rb").read())]
+_pma = [x for x in _pm if "|Name=Accuracy|" in x]
+parammgr_saved = [len(_pma) == 1, all("|Text=5%|" in x and "|IsHidden=T|" in x and "|ReadOnlyState=" not in x for x in _pma),
+                  not any("|Name=Tolerance|" in x or "|Name=Draft|" in x for x in _pm),
+                  sum("|Name=Comment|" in x and "|Text=10k|" in x for x in _pm) == 1]
+q410_ok = parammgr_saved == [True] * 4 and uq410.get("ok") is True and uq410.get("steps_done") == uq410.get("steps_total")
+sheets_ok = sheets_ok and q410_ok
+note_sheets("install_test.sh Q-410 q410_ok")
+print("Q-410 parammgr", parammgr_saved, f'{uq410.get("steps_done")}/{uq410.get("steps_total")}', file=sys.stderr)
 # QUEUE Q-340 step 2: paramgrid – Parameters grid Add / Duplicate / Value ▾ / Lock / Visible / Show Parameter Name; the
 # saved Child.SchDoc holds Parameter1=5% on R1 and on its copy, and ShowName=T and the lock (ReadOnlyState=3, Q-355) on exactly one; one of the two Comments is locked too
 uq340 = json.load(open(os.path.join(sys.argv[6], "ui_script_paramgrid.json")))

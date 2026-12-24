@@ -4630,6 +4630,7 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
         "ctrldrag" => drag_scripts::ctrl_drag(arg), // Q-293 (G23)
         "paramgrid" => param_scripts::param_grid(arg), // Q-340 step 2 (G23)
         "paramstate" => param_scripts::param_state(arg), // Q-355 (G23)
+        "parammgr" => param_table_scripts::param_table(arg), // Q-410 (G22)
         "partupright" => param_scripts::part_upright(arg), // Q-364 (G23)
         // QUEUE Q-041 phase 4 (spec §4.6, acceptance 5): a Design Rule Check row takes the user to its violation –
         // Demo.PcbDoc, Tools › Design Rule Check… › Run (the sample board has three nets in pieces), a double-click
@@ -26097,6 +26098,7 @@ mod kicad_scripts;
 mod lib_scripts;
 mod net_label_scripts;
 mod param_scripts;
+mod param_table_scripts;
 mod placetab_scripts;
 mod project_scripts;
 mod route_scripts;

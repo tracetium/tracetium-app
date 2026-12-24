@@ -3223,6 +3223,18 @@ $rvOther300 = $rvoText -match '\|RECORD=1\|([^\x00]*\|)?Location\.X=300\|'
 $q325Ok = $rvX -and $rvNo300 -and $rvOther300 -and ($uq325.ok -eq $true) -and ($uq325.steps_done -eq $uq325.steps_total)
 $sheetsOk = $sheetsOk -and $q325Ok; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $q325Ok'
 Write-Host "Q-325 refusedvalue x250=$rvX no300=$rvNo300 other300=$rvOther300 $($uq325.steps_done)/$($uq325.steps_total)"
+# QUEUE Q-410: parammgr - Tools > Parameter Manager... wrote ONE new parameter (Accuracy = 5%, hidden, no lock) into the
+# sheet that had no tab; the removed column left nothing, the Comment is as it was
+$uq410 = Read-Json (Join-Path $Out "ui_script_parammgr.json")
+$pmText = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_parammgr") "Child.SchDoc")))
+$pmAll = @([regex]::Matches($pmText, "\|RECORD=41\|[^\x00]*") | ForEach-Object { $_.Value + "|" })
+$pmNew = @($pmAll | Where-Object { $_.Contains("|Name=Accuracy|") })
+$pmGood = @($pmNew | Where-Object { $_.Contains("|Text=5%|") -and $_.Contains("|IsHidden=T|") -and -not $_.Contains("|ReadOnlyState=") }).Count
+$pmLeft = @($pmAll | Where-Object { $_.Contains("|Name=Tolerance|") -or $_.Contains("|Name=Draft|") }).Count
+$pmComment = @($pmAll | Where-Object { $_.Contains("|Name=Comment|") -and $_.Contains("|Text=10k|") }).Count
+$q410Ok = ($pmNew.Count -eq 1) -and ($pmGood -eq 1) -and ($pmLeft -eq 0) -and ($pmComment -eq 1) -and ($uq410.ok -eq $true) -and ($uq410.steps_done -eq $uq410.steps_total)
+$sheetsOk = $sheetsOk -and $q410Ok; Note-Sheets 'install_test.ps1 Q-410 q410Ok'
+Write-Host "Q-410 parammgr new=$($pmNew.Count) good=$pmGood left=$pmLeft comment=$pmComment $($uq410.steps_done)/$($uq410.steps_total)"
 # QUEUE Q-340 step 2: paramgrid - Parameters grid Add / Duplicate / Value dropdown / Lock / Visible / Show Parameter Name; the
 # saved Child.SchDoc holds Parameter1=5% on R1 and on its copy, and ShowName=T and the lock (ReadOnlyState=3, Q-355) on exactly one; one of the two Comments is locked too
 $uq340 = Read-Json (Join-Path $Out "ui_script_paramgrid.json")
