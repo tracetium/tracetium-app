@@ -48,7 +48,7 @@ struct BoardDrag {
 }
 
 /// A free region the board editors may copy / delete: no component, no custom pad shape – a solid copper region
-/// (Place › Solid Region), a polygon pour cutout or a board cutout (QUEUE Q-053).
+/// (Place › Solid Region), a polygon pour cutout or a board cutout.
 fn free_region(r: &tr_model::Region) -> bool {
     r.component.is_none() && r.pad.is_none()
 }
@@ -64,7 +64,7 @@ pub struct ClipComponent {
     pub arc_nets: Vec<Option<String>>,
     pub fill_nets: Vec<Option<String>>,
     pub region_nets: Vec<Option<String>>,
-    /// User component classes the original was a member of when copied (Q-059, Paste Special › Add to component
+    /// User component classes the original was a member of when copied (Paste Special › Add to component
     /// class).
     pub classes: Vec<String>,
 }
@@ -84,7 +84,7 @@ pub fn next_free_designator(d: &str, taken: &std::collections::HashSet<String>) 
     }
 }
 
-/// Edit › Paste Special options on a board (QUEUE Q-022, P-pcb-0514). [`Default`] is the plain Edit › Paste.
+/// Edit › Paste Special options on a board (P-pcb-0514). [`Default`] is the plain Edit › Paste.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PasteOptions {
     /// Paste on current layer: free single-layer primitives (tracks, arcs, fills, strings, regions) land on this layer
@@ -95,10 +95,10 @@ pub struct PasteOptions {
     pub keep_nets: bool,
     /// Duplicate designator: pasted components keep the copied designator (no next free number).
     pub duplicate_designator: bool,
-    /// With `keep_nets`: a net the board lacks is created (Paste Special › Keep net name, Q-059 / KB-0078); off =
+    /// With `keep_nets`: a net the board lacks is created (Paste Special › Keep net name, KB-0078); off =
     /// such a copy has no net (the plain Edit › Paste).
     pub create_nets: bool,
-    /// Add to component class (Q-059): each pasted component joins the user component classes its original was a
+    /// Add to component class: each pasted component joins the user component classes its original was a
     /// member of (by class name; a class this board lacks is created).
     pub add_to_class: bool,
 }
@@ -134,7 +134,7 @@ pub struct BoardClip {
     pub dimensions: Vec<(tr_model::Dimension, Vec<(String, String)>)>,
     /// Components with everything they own (UX baseline gap 7b): a paste adds a copy with the next free designator.
     pub components: Vec<ClipComponent>,
-    /// Polygon pours (QUEUE Q-023) with outline, settings and copper; a paste adds a copy with a free name, last in
+    /// Polygon pours with outline, settings and copper; a paste adds a copy with a free name, last in
     /// the pour order of its layer, moved with its copper (the editor pours it again at the new place).
     pub polygons: Vec<(tr_model::Polygon, Option<String>)>,
     /// Paste reference point (first copied object's reference point).
@@ -155,7 +155,7 @@ impl BoardClip {
             && self.polygons.is_empty()
     }
     /// Net names the clipboard's copper carries that `board` does not have (a paste with
-    /// [`PasteOptions::create_nets`] creates them – Q-059 – else those copies have no net), sorted, without repeats.
+    /// [`PasteOptions::create_nets`] creates them, else those copies have no net), sorted, without repeats.
     pub fn missing_nets(&self, board: &Board) -> Vec<String> {
         let mut names: Vec<&Option<String>> = Vec::new();
         names.extend(self.tracks.iter().map(|t| &t.4));
@@ -231,7 +231,7 @@ impl BoardEditor {
         }
     }
 
-    /// The board continues under another file name (File › Save As, Q-362): the name changes in the model and in every
+    /// The board continues under another file name (File › Save As): the name changes in the model and in every
     /// whole-board snapshot of the undo / redo history (an undo does not bring the old name back). Not an undo step;
     /// the saved state is unchanged.
     pub fn set_name(&mut self, name: &str) {
@@ -669,7 +669,7 @@ impl BoardEditor {
         true
     }
 
-    /// New designator or comment of a component typed in the Properties panel (owner click-test #4 item 2) as one
+    /// New designator or comment of a component typed in the Properties panel as one
     /// undo step: the component's flagged designator / comment text (not a special string such as ".Designator")
     /// gets the new string and the component its new designator / comment. A board designator that differs from the
     /// schematic one keeps the schematic designator as parameter `SourceDesignator` (the PcbDoc reader's rule:
@@ -728,7 +728,7 @@ impl BoardEditor {
                     cm.comment = text.clone();
                 }
             }
-            // component classes list designators: the classes of the component follow its new name (Q-054)
+            // component classes list designators: the classes of the component follow its new name
             if let Some(old) = renamed {
                 b.rename_component_class_member(&old, &text);
             }
@@ -831,7 +831,7 @@ impl BoardEditor {
         )
     }
 
-    /// [`BoardEditor::add_polygon`] with any outline – straight and arc edges (Q-043: the outline editor's corner
+    /// [`BoardEditor::add_polygon`] with any outline – straight and arc edges (the outline editor's corner
     /// modes).
     pub fn add_polygon_outline(
         &mut self,
@@ -916,7 +916,7 @@ impl BoardEditor {
             .copied()
             .filter(|id| match self.board.kind_of(*id) {
                 Some(ObjKind::Polygon) => true,
-                // a via of a footprint goes only with its component (Q-096 phase 5)
+                // a via of a footprint goes only with its component
                 Some(ObjKind::Via) => self
                     .board
                     .via(ViaId(id.0))
@@ -956,7 +956,7 @@ impl BoardEditor {
     }
 
     /// Objects among `ids` that Edit › Cut removes: the deletable ones the board clipboard can take
-    /// ([`BoardEditor::copy`]; polygon pours too since QUEUE Q-023).
+    /// ([`BoardEditor::copy`]; polygon pours too).
     pub fn cuttable(&self, ids: &[ObjectId]) -> Vec<ObjectId> {
         self.deletable(ids)
     }
@@ -1162,7 +1162,7 @@ impl BoardEditor {
         self.paste_special(clip, offset, label, PasteOptions::default(), shift_record)
     }
 
-    /// Edit › Paste Special (QUEUE Q-022, P-pcb-0514): [`BoardEditor::paste_with_dimensions`] with `opts` – paste on
+    /// Edit › Paste Special (P-pcb-0514): [`BoardEditor::paste_with_dimensions`] with `opts` – paste on
     /// the current layer, keep net names or not, keep the copied designators. ONE undo step.
     pub fn paste_special(
         &mut self,
@@ -1176,7 +1176,7 @@ impl BoardEditor {
     }
 
     /// [`BoardEditor::paste_special`] with `then` run on the builder after the copies are added, inside the SAME undo
-    /// step (QUEUE Q-023: the editor pours pasted polygon pours again at their new place). `then` gets the new objects.
+    /// step (the editor pours pasted polygon pours again at their new place). `then` gets the new objects.
     pub fn paste_special_then(
         &mut self,
         clip: &BoardClip,
@@ -1191,7 +1191,7 @@ impl BoardEditor {
         }
         let keep = opts.keep_nets;
         let create = opts.create_nets;
-        // Keep net name: the net of that name; a missing one is created with `create_nets` (Q-059, KB-0078), else
+        // Keep net name: the net of that name; a missing one is created with `create_nets` (KB-0078), else
         // the copy has no net; off = no net
         let net = move |b: &mut BoardBuilder, n: &Option<String>| -> Option<NetId> {
             let n = n.as_deref().filter(|n| keep && !n.is_empty())?;
@@ -1370,7 +1370,7 @@ impl BoardEditor {
                 b.translate_dimension(k, offset);
                 added.push(k);
             }
-            // polygon pours (QUEUE Q-023): outline, settings, flags and copper of the source; net by name (paste on
+            // polygon pours: outline, settings, flags and copper of the source; net by name (paste on
             // the current layer: a pour that leaves copper has no net); an auto-named copy is named by the scheme,
             // another name gets the first free `_<n>` suffix (ASSUMPTION: the reference's naming of a pasted pour is
             // UNVERIFIED); the copy is the last of its layer's pour order
@@ -1475,7 +1475,7 @@ mod tests {
     use super::*;
     use tr_model::{mil, Layer};
 
-    /// QUEUE Q-053: a follow-up change folded into the last step – a move step and a snapshot step alike undo and
+    /// A follow-up change folded into the last step – a move step and a snapshot step alike undo and
     /// redo both changes as one, the label stays, undo / redo do not count as edits, cutouts are deletable.
     #[test]
     fn amend_last_folds_a_follow_up_into_the_last_step() {
@@ -1682,7 +1682,7 @@ mod tests {
         assert_eq!(e.board.track(ts[1]).unwrap().start, Point::mil(50.0, 0.0));
     }
 
-    /// The change journal per revision (online design rule check, Q-041 phase 7).
+    /// The change journal per revision (online design rule check).
     #[test]
     fn changes_since_names_the_touched_objects() {
         use tr_model::{Change, ObjKind};

@@ -1,4 +1,4 @@
-//! The assembly check and the system nets (QUEUE Q-215 phase 4 step (a), spec §5.6, §5.7, §7d): one synthetic
+//! The assembly check and the system nets: one synthetic
 //! case per finding kind, the system nets, the order of the result and the rule for generated net names.
 
 use std::collections::BTreeMap;
@@ -615,7 +615,7 @@ fn a_pin_number_on_pads_of_two_nets_joins_both_with_its_mate() {
     );
 }
 
-// ---- Q-215 phase 4b step (c): what a system net reaches, and the marks of a report in the block view ----
+// ---- what a system net reaches, and the marks of a report in the block view ----
 
 #[test]
 fn a_system_net_reaches_the_connectors_and_connections_whose_pins_are_on_it() {
