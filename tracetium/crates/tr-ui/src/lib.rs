@@ -19,6 +19,7 @@ pub mod assembly_props;
 pub mod autosave;
 pub mod backannot;
 mod board_inplace;
+mod board_pick_list;
 mod board_props;
 pub mod boardops;
 pub mod closecmd;
@@ -827,6 +828,9 @@ pub struct BoardPlaceDefaults {
     /// keeps its old copper until Tools › Polygon Pours › Repour … (it is listed as modified). Default = repour at
     /// once, in the same undo step as the edit.
     pub no_auto_repour: bool,
+    /// Tools › PCB Preferences › Pick List For Overlapping Objects switched OFF (Q-397): a click takes the topmost
+    /// object. Default = a click on several objects opens the list.
+    pub no_pick_list: bool,
     /// Place › Work Guides (Q-110): colour of the next guides (`None` = the default guide colour) and whether they
     /// are placed switched off – edited in Properties while the placement is paused by Tab.
     pub guide_color: Option<i64>,
@@ -9253,6 +9257,12 @@ impl TracetiumApp {
                 {
                     self.board_defaults.no_auto_repour = !auto_repour;
                 }
+                let mut pick_list = !self.board_defaults.no_pick_list;
+                ui.checkbox(&mut pick_list, "Pick List For Overlapping Objects")
+                    .on_hover_text(
+                        "A click where several objects lie on top of each other opens a list to choose from. Off: the click takes the topmost one.",
+                    );
+                self.board_defaults.no_pick_list = !pick_list;
                 // Interactive Routing (Q-051 spec §2): the conflict modes Shift+R visits while routing
                 ui.menu_button("Interactive Routing", |ui| {
                     ui.label("Conflict modes of Shift+R");
@@ -16993,9 +17003,19 @@ impl Viewer<'_> {
                 *self.pick_cmd = None;
                 *self.pick_choice = None;
             }
+            // Q-397: without a waiting command the open list belongs to a plain click
+            let mine = self.pick_choice.as_ref().is_some_and(|c| c.doc == doc);
+            if mine && !picking {
+                let busy = board_tool || stamp_on;
+                board_pick_list::dismiss(ui, &resp, lb.board(), busy, self.pick_choice);
+            }
             if let Some(pc) = self.pick_choice.clone().filter(|c| c.doc == doc) {
                 if let Some(id) = pick_choice_ui(ui.ctx(), &pc) {
                     *self.pick_choice = None;
+                    if !picking {
+                        let id = tr_model::ObjectId(id);
+                        board_pick_list::chosen(ui.ctx(), doc, id, sel, dims_map);
+                    }
                     if let Some(cmd) = *self.pick_cmd {
                         *self.pick_cmd = board_pick_apply(
                             cmd,
@@ -17081,6 +17101,35 @@ impl Viewer<'_> {
                         }
                     }
                 }
+            } else if resp.clicked()
+                && !board_tool
+                && !stamp_on
+                && !conn_took
+                && !outline_took
+                && !bdef.no_pick_list
+                && resp.interact_pointer_pos().is_some_and(|at| {
+                    let c = board_pick_list::Click {
+                        doc,
+                        at,
+                        world: view.to_world(at),
+                        tol,
+                        scale: view.scale,
+                        toggle: mods.shift || mods.ctrl || mods.command,
+                        double: resp.double_clicked(),
+                        selected: sel.as_slice(),
+                    };
+                    let what = board_pick_list::Pickable {
+                        visible: &vis,
+                        allow: &|id| {
+                            sf.allows_board(lb.board(), id) && rf_allows_board(lb.board(), id)
+                        },
+                        polygons: sf.allows_polygons(),
+                        others: sf.allows_dimensions(),
+                    };
+                    board_pick_list::click(ui.ctx(), lb.board(), self.pick_choice, &c, &what)
+                })
+            {
+                // Q-397: several objects under the click – the pick list is open (or was closed by this click)
             } else if resp.clicked() && !board_tool && !stamp_on && !conn_took && !outline_took {
                 if let Some(pos) = resp.interact_pointer_pos() {
                     let hit = tr_render::board_pick::pick_board_where(
@@ -19286,6 +19335,7 @@ impl Viewer<'_> {
                     .data_mut(|d| d.insert_temp(egui::Id::new(("track_break_handle", doc)), h));
             }
         }
+        board_pick_list::paint_hovered(&painter, view, lb.board(), doc, self.pick_choice);
         tr_render::board_pick::paint_dimension_selection(
             &painter,
             view,
@@ -20776,24 +20826,45 @@ pub fn sheet_obj_label(sheet: &tr_model::sch::Sheet, id: tr_model::sch::SchId) -
     t
 }
 
+/// The area the overlap chooser of `doc` is drawn in.
+fn pick_choice_id(doc: &str) -> egui::Id {
+    egui::Id::new(("pick_choice", doc))
+}
+
+/// The object of the overlap chooser's row under the pointer, if any (Q-397).
+fn pick_choice_hovered(ctx: &egui::Context, doc: &str) -> Option<u64> {
+    ctx.data(|d| d.get_temp(pick_choice_id(doc).with("hovered")))
+        .flatten()
+}
+
 /// The overlap chooser (Q-097) at `pc.at`: one button per candidate; returns the chosen id (Esc and a click beside it
 /// are handled by the callers).
 pub fn pick_choice_ui(ctx: &egui::Context, pc: &PickChoice) -> Option<u64> {
     let mut out = None;
-    egui::Area::new(egui::Id::new(("pick_choice", pc.doc.as_str())))
+    let mut hovered: Option<u64> = None;
+    let area = pick_choice_id(&pc.doc);
+    egui::Area::new(area)
         .order(egui::Order::Foreground)
         .fixed_pos(pc.at + egui::vec2(8.0, 8.0))
         .show(ctx, |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 ui.strong("Choose an object");
                 ui.separator();
-                for (id, text) in &pc.items {
-                    if ui.button(text.as_str()).clicked() {
-                        out = Some(*id);
+                let rows = egui::ScrollArea::vertical().max_height(400.0);
+                rows.show(ui, |ui| {
+                    for (id, text) in &pc.items {
+                        let row = ui.button(text.as_str());
+                        if row.hovered() {
+                            hovered = Some(*id);
+                        }
+                        if row.clicked() {
+                            out = Some(*id);
+                        }
                     }
-                }
+                });
             });
         });
+    ctx.data_mut(|d| d.insert_temp(area.with("hovered"), hovered));
     out
 }
 
