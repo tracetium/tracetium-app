@@ -332,7 +332,7 @@ fn gerbonara_raster_check() {
 }
 
 #[test]
-fn budget_clip_20k() {
+fn timing_budget_clip_20k() {
     let b = synth_board(42, 6, 20_000);
     let o = GerberOptions::default();
     let mut best = u128::MAX;

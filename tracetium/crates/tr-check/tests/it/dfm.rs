@@ -1791,7 +1791,7 @@ fn user_profiles_join_the_bundled_ones_and_a_broken_file_is_named() {
 /// build (a debug build only reports its time). The corpus boards are not in the repository: their time is
 /// measured on a local PC, not here.
 #[test]
-fn budget_the_largest_synthetic_board_is_checked_in_under_five_seconds() {
+fn timing_budget_the_largest_synthetic_board_is_checked_in_under_five_seconds() {
     let s = tr_geom::synth::generate(&tr_geom::synth::GenSpec::budget());
     let profile = bundled_profiles()
         .into_iter()

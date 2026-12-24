@@ -400,7 +400,7 @@ fn add_dense_field(h: &mut Harness<'static, TracetiumApp>, n: usize) -> Vec<Obje
 /// 2000 components among 2000 that stay: a place is found, nothing overlaps, and the window does not hang (the time
 /// limit is wide: the first version needed minutes).
 #[test]
-fn thousands_of_components_go_around_thousands_in_a_short_time() {
+fn timing_thousands_of_components_go_around_thousands_in_a_short_time() {
     let (mut h, _dir) = harness("dense");
     let field = add_dense_field(&mut h, 2000);
     let sizes: Vec<(f64, f64)> = (0..2000)
