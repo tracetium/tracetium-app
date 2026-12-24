@@ -122,6 +122,34 @@ fn sheets() -> Vec<String> {
     v
 }
 
+/// The readers take a number in quotes as a number, so it has the same range.
+#[test]
+fn a_number_in_quotes_beyond_the_range_refuses_the_file_too() {
+    for (from, to, said) in [
+        (
+            "(via (at 5 5)",
+            "(via (at \"92233720368\" 5)",
+            "at of via holds 92233720368 mm",
+        ),
+        (
+            "(size 0.8)",
+            "(size \"1e300\")",
+            "size of via holds 1e300 mm",
+        ),
+    ] {
+        assert_eq!(SHAPES.matches(from).count(), 1, "{from}");
+        let text = SHAPES.replace(from, to);
+        let why = pcb_read::read_pcb_bytes("b", text.into_bytes()).unwrap_err();
+        assert!(why.to_string().contains(said), "{why}");
+        let inside = SHAPES.replace(
+            from,
+            &to.replace("92233720368", "5").replace("1e300", "0.8"),
+        );
+        let f = pcb_read::read_pcb_bytes("b", inside.into_bytes()).unwrap();
+        assert_eq!(f.board.vias().iter().count(), 1);
+    }
+}
+
 #[test]
 fn boards_with_the_largest_and_smallest_numbers_are_read() {
     for text in [SHAPES.to_string(), fixture("board7/board.kicad_pcb")] {

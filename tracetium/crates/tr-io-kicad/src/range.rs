@@ -54,9 +54,13 @@ fn walk(n: &Node, src: &str, object: Option<&Node>) -> Result<(), String> {
         // the third number of a position is an angle
         let count = if head == "at" { 2 } else { usize::MAX };
         for a in n.args().iter().take(count) {
-            let Kind::Atom(t) = &a.kind else { continue };
-            if too_large(t.get(src)) {
-                return Err(sentence(t, src, head, object.unwrap_or(n)));
+            // the readers take a number in quotes too
+            let (Kind::Atom(t) | Kind::Str(t)) = &a.kind else {
+                continue;
+            };
+            let Some(value) = a.value(src) else { continue };
+            if too_large(&value) {
+                return Err(sentence(t, &value, src, head, object.unwrap_or(n)));
             }
         }
     }
@@ -87,7 +91,7 @@ fn too_large(text: &str) -> bool {
         && text.parse::<f64>().is_ok_and(|v| v.abs() > MAX_MM as f64)
 }
 
-fn sentence(number: &Text, src: &str, list: &str, object: &Node) -> String {
+fn sentence(number: &Text, value: &str, src: &str, list: &str, object: &Node) -> String {
     let line = match number {
         Text::Src(at, _) => {
             let before = src.as_bytes().iter().take(*at as usize);
@@ -104,7 +108,7 @@ fn sentence(number: &Text, src: &str, list: &str, object: &Node) -> String {
     } else {
         format!(" of {what}")
     };
-    let shown: String = number.get(src).chars().take(40).collect();
+    let shown: String = value.chars().take(40).collect();
     format!("{line}{list}{of} holds {shown} mm, beyond the {MAX_MM} mm a position or size is read up to")
 }
 
