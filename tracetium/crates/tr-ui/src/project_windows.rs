@@ -95,6 +95,8 @@ impl TracetiumApp {
             matched,
             autotune,
             pour_manager,
+            board_info,
+            net_lengths,
             edit_net,
             drc_run,
             dfm_dialog,
@@ -184,6 +186,8 @@ impl TracetiumApp {
         close_of(matched, gone, |w| &w.doc);
         close_of(autotune, gone, |w| &w.doc);
         close_of(pour_manager, gone, |w| &w.doc);
+        close_of(board_info, gone, |w| &w.doc);
+        close_of(net_lengths, gone, |w| &w.doc);
         close_of(edit_net, gone, |w| &w.doc);
         close_of(dfm_dialog, gone, |w| &w.doc);
         close_of(paste_special, gone, |w| w);

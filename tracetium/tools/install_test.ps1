@@ -564,6 +564,39 @@ $samplePr = Join-Path $Out "sample_pair"
 $upF = Join-Path $Out "ui_script_pair.json"
 $up = Read-Json $upF
 $sheetsOk = $sheetsOk -and ($up.ok -eq $true) -and ($up.steps_done -eq $up.steps_total); Note-Sheets 'install_test.ps1:222 $sheetsOk = $sheetsOk -and ($up.ok -eq $true) -and ($up.steps_done -eq $up.steps_total)'
+# Q-503: Reports > Board Information... and Net Lengths...: the CSV files of the sample board (40 x 30 mm, one via, one
+# through pad, SIG = one straight track of 9.398 mm)
+$ubrF = Join-Path $Out "ui_script_boardreports.json"
+$ubr = Read-Json $ubrF
+function Get-ReportLines([string]$name) {
+  $f = Join-Path (Join-Path (Join-Path $Out "sample_boardreports") "Project Outputs for Demo") "$name.csv"
+  if (-not (Test-Path $f)) { return @() }
+  # a CSV for a spreadsheet starts with the UTF-8 mark; without it the rows count as missing
+  $raw = [System.IO.File]::ReadAllBytes($f)
+  if ($raw.Length -lt 3 -or $raw[0] -ne 0xEF -or $raw[1] -ne 0xBB -or $raw[2] -ne 0xBF) { return @() }
+  return @(Get-Content $f -Encoding UTF8)
+}
+$brGeneral = @(Get-ReportLines "Board Information - Demo - General")
+$brHoles = @(Get-ReportLines "Board Information - Demo - Holes" | Select-Object -Skip 1 | ForEach-Object { $_.Split(",")[0] })
+$brSig = @(Get-ReportLines "Net Lengths - Demo - Nets" | Where-Object { $_.StartsWith("SIG,") } | ForEach-Object { $_.Split(",")[2] })
+$boardreportsOk = ($brGeneral -contains "Board width,40.000,mm") -and ($brGeneral -contains "Board height,30.000,mm") -and (($brHoles -join " ") -eq "0.305 1.016") -and (($brSig -join " ") -eq "9.398")
+# Export Excel: one sheet per table, the length of SIG is a number in it, not a text
+function Get-ReportSheets([string]$name) {
+  $f = Join-Path (Join-Path (Join-Path $Out "sample_boardreports") "Project Outputs for Demo") "$name.xlsx"
+  if (-not (Test-Path $f)) { return @() }
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  $z = [System.IO.Compression.ZipFile]::OpenRead($f)
+  try {
+    return @($z.Entries | Where-Object { $_.FullName.StartsWith("xl/worksheets/sheet") } | Sort-Object FullName | ForEach-Object {
+      $r = New-Object System.IO.StreamReader($_.Open())
+      try { $r.ReadToEnd() } finally { $r.Dispose() }
+    })
+  } finally { $z.Dispose() }
+}
+$brInfoX = @(Get-ReportSheets "Board Information - Demo")
+$brNetX = @(Get-ReportSheets "Net Lengths - Demo")
+$boardreportsOk = $boardreportsOk -and ($brInfoX.Count -eq 6) -and ($brNetX.Count -eq 3) -and $brNetX[0].Contains("<v>9.398</v>")
+$sheetsOk = $sheetsOk -and ($ubr.ok -eq $true) -and ($ubr.steps_done -eq $ubr.steps_total) -and $boardreportsOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and ($ubr.ok -eq $true) -and ($ubr.steps_done -eq $ubr.steps_total) -and $boardreportsOk'
 $sampleLb = Join-Path $Out "sample_lib"
 $ulF = Join-Path $Out "ui_script_library.json"
 $ul = Read-Json $ulF
@@ -2446,6 +2479,15 @@ $m1OutBom = $false
 foreach ($m1BomL in ((Read-M1Out "BOM\PCB1 BOM.csv") -split "\r?\n")) {
   if ($m1BomL.StartsWith("1,20,") -and $m1BomL.Contains(",R0603,") -and $m1BomL.Contains("R1, R2, ") -and $m1BomL.Contains("R20")) { $m1OutBom = $true }
 }
+# the BOM of the Reports menu is for a spreadsheet: it starts with the UTF-8 mark, the pick and place file does not
+function Test-M1Mark([string]$rel) {
+  $f = Join-Path $m1Out $rel
+  if (-not (Test-Path -LiteralPath $f)) { return $false }
+  $b = [System.IO.File]::ReadAllBytes($f)
+  return ($b.Length -ge 3) -and ($b[0] -eq 0xEF) -and ($b[1] -eq 0xBB) -and ($b[2] -eq 0xBF)
+}
+$m1OutBom = $m1OutBom -and (Test-M1Mark "BOM\PCB1 BOM.csv")
+$m1OutPp = $m1OutPp -and (-not (Test-M1Mark "Pick Place\Pick Place for PCB1.csv"))
 $m1OutPdf = $false
 $m1PdfF = Join-Path $m1Out "PDF\M1.pdf"
 if (Test-Path -LiteralPath $m1PdfF) {
