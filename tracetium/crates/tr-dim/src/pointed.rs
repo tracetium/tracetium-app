@@ -80,7 +80,6 @@ impl Radial {
             }
         }
         out.line(knee, end, w);
-        style.note_line_width(&mut out);
 
         let value = if diameter { 2.0 * r } else { r };
         let label = Label::of_style(style.format.length(value), style, measure);
@@ -152,7 +151,6 @@ impl Leader {
         for pair in path.windows(2) {
             out.line(pair[0], pair[1], style.arrow_line_width);
         }
-        style.note_line_width(&mut out);
         if self.shape {
             out.note(Finding::LeaderShape);
         }
@@ -215,9 +213,6 @@ impl Datum {
                 out.note(Finding::DatumPointOnRow);
                 continue;
             }
-            if u - base <= -1.0 {
-                out.note(Finding::DatumSide);
-            }
             let turn = if v < 0.0 { 90.0 } else { -90.0 };
             let dir = V::unit(self.angle + turn);
             let end = row.at(u, 0.0);
@@ -225,6 +220,7 @@ impl Datum {
             out.line(start, end, style.extension_line_width);
             out.handles.extend([start.point(), end.point()]);
 
+            // a distance has no sign, whichever side of the first point it is on
             let label = Label::of_style(style.format.length(u - base), style, measure);
             match style.text_position {
                 TextPosition::Manual => {

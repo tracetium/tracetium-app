@@ -186,6 +186,17 @@ impl OutJobOutput {
             .map(|id| (id & 0xFFFF) as u16)
             .collect()
     }
+    /// Does this output ask for the absolute origin (`OriginPosition=Absolute` in one of its records)? Without the key,
+    /// and in a new output, coordinates count from the board origin (measured with RefEDA 26.10: NC Drill, Gerber,
+    /// test points). A Gerber X2 output ignores the key there.
+    pub fn absolute_origin(&self) -> bool {
+        self.kind != "Gerber X2"
+            && self.config.iter().any(|(_, item)| {
+                parse_record(item).iter().any(|(k, v)| {
+                    k == "OriginPosition" && v.trim().eq_ignore_ascii_case("absolute")
+                })
+            })
+    }
     /// Pick-and-place settings of a "Pick Place" output (`None` when the output has no PickPlaceView record).
     pub fn pnp_settings(&self) -> Option<PnpSettings> {
         self.record("PickPlaceView")

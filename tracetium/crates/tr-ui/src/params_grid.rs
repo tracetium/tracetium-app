@@ -169,7 +169,11 @@ pub(crate) fn read_only_hint(c: &tr_model::sch::SchObject) -> &'static str {
 
 /// The Lock box of a parameter outside the grid (its Comment, a selected parameter text): every lock a file can
 /// carry has a place to unlock it (Q-355). One undo step.
-fn lock_box(ui: &mut egui::Ui, ed: &mut tr_edit::SheetEditor, c: &tr_model::sch::SchObject) {
+pub(crate) fn lock_box(
+    ui: &mut egui::Ui,
+    ed: &mut tr_edit::SheetEditor,
+    c: &tr_model::sch::SchObject,
+) {
     let kicad = crate::kicad::is_kicad_document(&ed.sheet.file_name);
     let mut locked = c.lock_closed();
     let r = ui.checkbox(&mut locked, "🔒");
@@ -195,15 +199,14 @@ fn value_cell(ui: &mut egui::Ui, ed: &mut tr_edit::SheetEditor, c: &tr_model::sc
     }
 }
 
-/// Properties › Comment of a part (the grid below leaves it out): Lock, value, Visible.
+/// Properties › Comment of a part (the grid below leaves it out): value and Visible; its Lock box stands beside the
+/// label, where the default panel width does not cut it off.
 pub(crate) fn comment_cell(
     ui: &mut egui::Ui,
     ed: &mut tr_edit::SheetEditor,
     c: &tr_model::sch::SchObject,
 ) {
     ui.horizontal(|ui| {
-        // first: at the default panel width the right end of the row is cut off
-        lock_box(ui, ed, c);
         value_cell(ui, ed, c);
         let mut vis = !c.hidden;
         if ui.checkbox(&mut vis, "Visible").changed() {

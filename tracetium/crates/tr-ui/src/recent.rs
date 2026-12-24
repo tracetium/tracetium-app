@@ -206,6 +206,7 @@ pub fn kind_label(p: &Path) -> String {
         "intlib" => "Integrated library",
         "outjob" => "Output job",
         "trhlib" => "Harness library",
+        "trpdn" => "Power analysis setup",
         "kicad_pro" => ".kicad_pro project",
         "kicad_sch" => ".kicad_sch schematic",
         "kicad_pcb" => ".kicad_pcb PCB",
@@ -441,6 +442,7 @@ mod tests {
         assert_eq!(k("/a/L.IntLib"), "Integrated library");
         assert_eq!(k("/a/J.OutJob"), "Output job");
         assert_eq!(k("/a/H.TrHlib"), "Harness library");
+        assert_eq!(k("/a/B.TrPdn"), "Power analysis setup");
         assert_eq!(k("/a/p.kicad_pro"), ".kicad_pro project");
         assert_eq!(k("/a/s.kicad_sch"), ".kicad_sch schematic");
         assert_eq!(k("/a/b.kicad_pcb"), ".kicad_pcb PCB");

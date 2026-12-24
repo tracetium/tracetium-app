@@ -1,8 +1,9 @@
 //! The power tree of a settings document: every source, what it feeds, and so on down to the loads.
 //!
 //! A series part without a fixed voltage drop conducts both ways, so it is followed from whichever side is fed; one
-//! with a drop (a diode) only from `a` to `b`. A series part between a rail and the return ends the branch as a load
-//! does: the return feeds nothing, so nothing is followed through it.
+//! with a drop (a diode) only from `a` to `b`, or from `b` to `a` in a negative rail. A series part
+//! between a rail and the return ends the branch as a load does: the return feeds nothing, so nothing is followed
+//! through it.
 //!
 //! The tree follows the document only. Whether the document fits the schematic is [`crate::check`]'s question.
 
@@ -11,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use tr_conn::natural;
 use tr_model::our_id::OurId;
 
+use crate::rail::voltages;
 use crate::settings::{DeviceKind, NetRole, Pins, PowerDevice, PowerNetwork};
 
 /// A device in the tree.
@@ -114,9 +116,13 @@ pub fn build(doc: &PowerNetwork) -> PowerTree {
         loops: BTreeSet::new(),
         feeds: BTreeMap::new(),
     };
+    let volts = voltages(doc);
     let mut sources = Vec::new();
     for d in &devices {
-        let (draws, gives) = flow(doc, d);
+        let (mut draws, mut gives) = flow(doc, d);
+        if volts.backwards.contains(&d.id) {
+            std::mem::swap(&mut draws, &mut gives);
+        }
         if let (Some(a), Some(b_side), true) = (draws, gives, both_ways(d)) {
             b.from.entry(b_side).or_default().push((d, Some(a)));
         }

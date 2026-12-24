@@ -541,6 +541,10 @@ $sheetsOk = $sheetsOk -and ($us.ok -eq $true) -and ($us.steps_done -eq $us.steps
 $uagF = Join-Path $Out "ui_script_assistant_guide.json"
 $uag = Read-Json $uagF
 $sheetsOk = $sheetsOk -and ($uag.ok -eq $true) -and ($uag.steps_done -eq $uag.steps_total); Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and ($uag.ok -eq $true) -and ($uag.steps_done -eq $uag.steps_total)'
+# the welcome tour of a first start, the quick guides and the light bulb
+$utrF = Join-Path $Out "ui_script_tour.json"
+$utr = Read-Json $utrF
+$sheetsOk = $sheetsOk -and ($utr.ok -eq $true) -and ($utr.steps_done -eq $utr.steps_total); Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and ($utr.ok -eq $true) -and ($utr.steps_done -eq $utr.steps_total)'
 $sheetsOk = $sheetsOk -and ($ui.ok -eq $true) -and ($ui.steps_done -eq $ui.steps_total) -and ($ui.steps_total -ge 30); Note-Sheets 'install_test.ps1:204 $sheetsOk = $sheetsOk -and ($ui.ok -eq $true) -and ($ui.steps_done -eq $ui.steps_total) -and ($ui.steps_total '
 # R2–R5 editing paths through real pointer input (drag + Save, Ctrl+double-click, Gerber, library tab)
 $sampleEd = Join-Path $Out "sample_edit"; $sampleFr = Join-Path $Out "sample_fresh"
@@ -667,7 +671,7 @@ $sampleTb = Join-Path $Out "sample_tblock"
 $utbF = Join-Path $Out "ui_script_titleblock.json"
 $utb = Read-Json $utbF
 $sheetsOk = $sheetsOk -and ($utb.ok -eq $true) -and ($utb.steps_done -eq $utb.steps_total); Note-Sheets 'install_test.ps1:329 $sheetsOk = $sheetsOk -and ($utb.ok -eq $true) -and ($utb.steps_done -eq $utb.steps_total)'
-# QUEUE Q-240: Standard title block (A4 drawn as measured, OrCAD B placeholder + Messages line) and parameter precedence
+# QUEUE Q-240: Standard title block (A4 drawn as measured, unknown sheet style placeholder + Messages line) and parameter precedence
 # (document value * -> project parameter); every byte patch of the sample hit exactly once
 $utbp = Read-Json (Join-Path $Out "ui_script_tbprec.json")
 $tbpHitsF = Join-Path $Out "patch_tbprec.txt"
@@ -769,7 +773,7 @@ $rbRows = @($rb.rows)
 foreach ($r in $rbRows) { Write-Host ("Q-042 budget {0,-14} {1,4} updates  p50 {2:F3} ms  p95 {3:F3} ms  max {4:F3} ms  {5}" -f $r.kind, $r.updates, $r.p50_ms, $r.p95_ms, $r.max_ms, $(if ($r.ok) { "ok" } else { "OVER" })) }
 $routeBudgetOk = ($rb.ok -eq $true) -and ($rbRows.Count -eq 7) -and (@($rbRows | Where-Object { ($_.updates -ne 600) -or ($_.p95_ms -ge 16.0) }).Count -eq 0)
 Write-Host "Q-042 route budget $routeBudgetOk (board items $($rb.board.items), import $($rb.board.import_ms) ms)"
-$q42Files = [ordered]@{ dragshove = "ui_script_dragshove.json"; lookahead = "ui_script_lookahead.json"; pairarc = "ui_script_pairarc.json"; tunepair = "ui_script_tunepair.json"; tuneskew = "ui_script_tuneskew.json"; matched = "ui_script_matched.json"; tuneclip = "ui_script_tuneclip.json"; routemodes = "ui_script_routemodes.json"; routekeys = "ui_script_routekeys.json"; gloss = "ui_script_gloss.json"; loopremoval = "ui_script_loopremoval.json"; follow = "ui_script_follow.json"; autotune = "ui_script_autotune.json" }
+$q42Files = [ordered]@{ dragshove = "ui_script_dragshove.json"; lookahead = "ui_script_lookahead.json"; pairarc = "ui_script_pairarc.json"; tunepair = "ui_script_tunepair.json"; tuneskew = "ui_script_tuneskew.json"; matched = "ui_script_matched.json"; tuneclip = "ui_script_tuneclip.json"; tunepairarc = "ui_script_tunepairarc.json"; routemodes = "ui_script_routemodes.json"; routekeys = "ui_script_routekeys.json"; gloss = "ui_script_gloss.json"; loopremoval = "ui_script_loopremoval.json"; follow = "ui_script_follow.json"; autotune = "ui_script_autotune.json" }
 # records (x1, y1, x2, y2, width in 1e-4 mil): the SIG track the script placed and never moved; the first piece of the
 # dragged GND track (its start stays); the first head piece from the GND pad; the P member's piece from pad P1
 function Get-Q42Pattern([int[]]$head, [int]$anyInts) { [regex]::Escape((Get-I32Pattern $head)) + "[\s\S]{$(4 * $anyInts)}" + [regex]::Escape((Get-I32Pattern @(100000))) }
@@ -781,6 +785,8 @@ $q42Want = @{
   tuneskew = @{ min = 10; max = 100000; pats = @((Get-Q42Pattern @(2519685, 3228346, 2519685) 1)) }
   # tuneclip: five full bumps of eight pieces and the ends, the first piece from the SIG pad to the pattern
   tuneclip = @{ min = 41; max = 41; pats = @(([regex]::Escape((Get-I32Pattern @(6300000, 6000000))) + "[\s\S]{4}" + [regex]::Escape((Get-I32Pattern @(6000000, 100000))))) }
+  # tunepairarc: the straight pieces and the arcs of both members, the first piece from pad P1
+  tunepairarc = @{ min = 19; max = 19; pats = @((Get-Q42Pattern @(2519685, 3228346, 2519685) 1)) }
   # Q-051 routemodes: the crossing track where Place > Line put it, the first piece from the GND pad, the Stop At
   # First Obstacle piece (its end x is checked below)
   routemodes = @{ min = 8; max = 8; pats = @([regex]::Escape((Get-I32Pattern @(7480315, 7007874, 7480315, 10000000, 100000))), (Get-Q42Pattern @(5700000, 6000000, 5700000) 1), ([regex]::Escape((Get-I32Pattern @(5708661, 8503937))) + "[\s\S]{4}" + [regex]::Escape((Get-I32Pattern @(8503937, 100000))))) }
@@ -814,8 +820,8 @@ foreach ($q42N in $q42Files.Keys) {
     foreach ($q42S in @($q42U.steps | Where-Object { "$($_.path)".StartsWith("Messages: Saved") })) { $q42M = [regex]::Match("$($q42S.detail)", "(\d+) added"); if ($q42M.Success) { $q42Added = [int]$q42M.Groups[1].Value } }
     $q42Saved = ($q42Added -ge $q42W.min) -and ($q42Added -le $q42W.max)
     foreach ($q42P in $q42W.pats) { if (-not [regex]::IsMatch($q42Text, $q42P)) { $q42Saved = $false } }
-    # the two member arcs went into a new Arcs6 storage (the fresh sample has none)
-    if ($q42N -eq "pairarc") { $q42Saved = $q42Saved -and [System.Text.Encoding]::Unicode.GetString($q42Bytes).Contains("Arcs6") -and (-not $q42Fresh.Contains("Arcs6")) }
+    # the arcs of the two members went into a new Arcs6 storage (the fresh sample has none)
+    if ($q42N -in @("pairarc", "tunepairarc")) { $q42Saved = $q42Saved -and [System.Text.Encoding]::Unicode.GetString($q42Bytes).Contains("Arcs6") -and (-not $q42Fresh.Contains("Arcs6")) }
   }
   # every script that runs a router session reports its preview times (matched only opens a window)
   $q42Timed = ($q42N -eq "matched")
@@ -1137,12 +1143,12 @@ $upk = Read-Json $upkF
 $pk = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path $samplePk "Child.SchDoc")))
 $pkOk = $pk -match '\|RECORD=1\|(?=[^\x00]*Location\.X=150(\||\x00|$))(?=[^\x00]*Location\.Y=150(\||\x00|$))(?=[^\x00]*Orientation=1(\||\x00|$))[^\x00]*IsMirrored=T(\||\x00|$)'
 $sheetsOk = $sheetsOk -and ($upk.ok -eq $true) -and ($upk.steps_done -eq $upk.steps_total) -and $pkOk; Note-Sheets 'install_test.ps1:741 $sheetsOk = $sheetsOk -and ($upk.ok -eq $true) -and ($upk.steps_done -eq $upk.steps_total) -and $pkOk'
-# Q-364: a part turned 180° keeps its designator readable - saved part at 150,150 with Orientation=2, no designator at 180/270, its justification turned (8)
+# Q-364: a part turned 180° keeps its designator readable - saved part at 150,150 with Orientation=2, no designator at 180/270, the new one level at its automatic place, the top left corner of the body (Q-466)
 $upu = Read-Json (Join-Path $Out "ui_script_partupright.json")
 $pu = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_partupright") "Child.SchDoc")))
 $puPart = $pu -match '\|RECORD=1\|(?=[^\x00]*Location\.X=150(\||\x00|$))(?=[^\x00]*Location\.Y=150(\||\x00|$))[^\x00]*Orientation=2(\||\x00|$)'
 $puDesig = @([regex]::Matches($pu, '\|RECORD=34\|[^\x00]*') | ForEach-Object { $_.Value + '|' })
-$puOk = $puPart -and ($puDesig.Count -ge 2) -and -not (@($puDesig | Where-Object { $_.Contains('Orientation=2|') -or $_.Contains('Orientation=3|') }).Count) -and (@($puDesig | Where-Object { $_.Contains('Justification=8|') }).Count -ge 1)
+$puOk = $puPart -and ($puDesig.Count -ge 2) -and -not (@($puDesig | Where-Object { $_.Contains('Orientation=2|') -or $_.Contains('Orientation=3|') }).Count) -and (@($puDesig | Where-Object { $_.Contains('Location.X=140|') -and $_.Contains('Location.Y=154|') -and -not $_.Contains('Justification=') }).Count -ge 1)
 $sheetsOk = $sheetsOk -and ($upu.ok -eq $true) -and ($upu.steps_done -eq $upu.steps_total) -and $puOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and ($upu.ok -eq $true) -and ($upu.steps_done -eq $upu.steps_total) -and $puOk'
 # RUNBOOK §4g gap 17 slice 7: Tab pauses sheet Place › Drawing Tools › Rectangle / Line and Place › Bus Entry; saved
 # Large unfilled rectangle, Medium line, bus entry turned to 90
@@ -1296,6 +1302,12 @@ $op8 = @($opRecs | Where-Object { $_.Contains("|Text=LINK8|") }).Count
 $offplaceOk = ($op7 -eq 1) -and ($op8 -eq 1) -and ($uop.ok -eq $true) -and ($uop.steps_done -eq $uop.steps_total)
 $sheetsOk = $sheetsOk -and $offplaceOk; Note-Sheets 'install_test.ps1 Q-400 offplaceOk'
 Write-Host "Q-400 offplace link7=$op7 link8=$op8 $($uop.steps_done)/$($uop.steps_total)"
+# QUEUE Q-418: repeatsheet - a sheet symbol Repeat(CH,1,3) places its sheet three times (every check is a step of the
+# script; nothing is saved)
+$urs = Read-Json (Join-Path $Out "ui_script_repeatsheet.json")
+$repeatsheetOk = ($urs.ok -eq $true) -and ($urs.steps_done -eq $urs.steps_total)
+$sheetsOk = $sheetsOk -and $repeatsheetOk; Note-Sheets 'install_test.ps1 Q-418 repeatsheetOk'
+Write-Host "Q-418 repeatsheet $($urs.steps_done)/$($urs.steps_total)"
 # QUEUE Q-408: findtext - Edit > Find Text... (every check is a step of the script; nothing is saved)
 $uft = Read-Json (Join-Path $Out "ui_script_findtext.json")
 $findtextOk = ($uft.ok -eq $true) -and ($uft.steps_done -eq $uft.steps_total)
@@ -1568,6 +1580,11 @@ $uxs233 = Read-Json (Join-Path $Out "ui_script_xselect.json")
 $xselectOk = ($uxs233.ok -eq $true) -and ($uxs233.steps_done -eq $uxs233.steps_total)
 $sheetsOk = $sheetsOk -and $xselectOk; Note-Sheets 'install_test.ps1 Q-233 xselectOk'
 Write-Host "Q-233 xselect $xselectOk $($uxs233.steps_done) / $($uxs233.steps_total)"
+# QUEUE Q-233: xwindows - the sheet in a window of its own, the board in the main window (edits nothing)
+$uxw233 = Read-Json (Join-Path $Out "ui_script_xwindows.json")
+$xwindowsOk = ($uxw233.ok -eq $true) -and ($uxw233.steps_done -eq $uxw233.steps_total)
+$sheetsOk = $sheetsOk -and $xwindowsOk; Note-Sheets 'install_test.ps1 Q-233 xwindowsOk'
+Write-Host "Q-233 xwindows $xwindowsOk $($uxw233.steps_done) / $($uxw233.steps_total)"
 # QUEUE Q-285: pinshort - pads of R1 and R2 without a net dragged onto each other are a short; the report page (written
 # by the last check, after Redo) names both pads
 $uq285 = Read-Json (Join-Path $Out "ui_script_pinshort.json")
@@ -3316,6 +3333,24 @@ $pgLock = (@($pgRecs | Where-Object { $_.Contains('|ReadOnlyState=3|') }).Count 
 $q340Ok = $pgTwo -and $pgFive -and $pgShow -and $pgLock -and $pgComment -and ($uq340.ok -eq $true) -and ($uq340.steps_done -eq $uq340.steps_total)
 $sheetsOk = $sheetsOk -and $q340Ok; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $q340Ok'
 Write-Host "Q-340 paramgrid two=$pgTwo five=$pgFive show=$pgShow lock=$pgLock comment=$pgComment $($uq340.steps_done)/$($uq340.steps_total)"
+# QUEUE Q-349: partprops - the placed DUAL is saved as part 2 with the lock of its designator; the lock of the sub-part was
+# taken off after the reopen
+$uq349 = Read-Json (Join-Path $Out "ui_script_partprops.json")
+$ppText = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_partprops") "Child.SchDoc")))
+$ppRecs = @([regex]::Matches($ppText, '\|RECORD=1\|[^\x00]*') | ForEach-Object { $_.Value + '|' })
+$ppDual = @($ppRecs | Where-Object { $_ -match '\|LibReference=DUAL\|' })
+$ppPart = ($ppDual.Count -eq 1) -and ($ppDual[0] -match '\|CurrentPartId=2\|')
+$ppDes = ($ppDual.Count -eq 1) -and $ppDual[0].Contains('|DesignatorLocked=T|') -and (@($ppRecs | Where-Object { $_.Contains('|DesignatorLocked=') }).Count -eq 1)
+$ppNoPart = ($ppDual.Count -eq 1) -and $ppDual[0].Contains('|PartIDLocked=F|') -and (@($ppRecs | Where-Object { $_.Contains('|PartIDLocked=') }).Count -eq 1)
+$q349Ok = $ppPart -and $ppDes -and $ppNoPart -and ($uq349.ok -eq $true) -and ($uq349.steps_done -eq $uq349.steps_total)
+$sheetsOk = $sheetsOk -and $q349Ok; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $q349Ok'
+Write-Host "Q-349 partprops part=$ppPart designator=$ppDes unlocked=$ppNoPart $($uq349.steps_done)/$($uq349.steps_total)"
+# Q-250: damagedlibs - two damaged libraries open and Messages names what could not be read (both patches hit once)
+$uq250 = Read-Json (Join-Path $Out "ui_script_damagedlibs.json")
+$q250Patch = ((Get-Content -Raw -LiteralPath (Join-Path $Out "patch_damagedlibs.txt")).Trim() -eq "1 1")
+$q250Ok = $q250Patch -and ($uq250.ok -eq $true) -and ($uq250.steps_done -eq $uq250.steps_total)
+$sheetsOk = $sheetsOk -and $q250Ok; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $q250Ok'
+Write-Host "Q-250 damagedlibs patch=$q250Patch $($uq250.steps_done)/$($uq250.steps_total)"
 # Q-355: paramstate - the Comment with a value locked alone (ReadOnlyState=2) has a closed lock, unlocked it is saved with 1; a name locked alone (1) stays so while the value changes
 $uq355 = Read-Json (Join-Path $Out "ui_script_paramstate.json")
 $psText = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_paramstate") "Child.SchDoc")))
@@ -4488,6 +4523,19 @@ $q442Saved = (Test-Path $q442Prj) -and ([System.IO.File]::ReadAllText($q442Prj).
 $q442Ok = ($uq442.ok -eq $true) -and ($uq442.steps_done -eq $uq442.steps_total) -and $q442Saved
 Write-Host "Q-442 prjend $q442Ok $($uq442.steps_done) / $($uq442.steps_total) saved $q442Saved"
 $sheetsOk = $sheetsOk -and $q442Ok; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $q442Ok'
+# QUEUE Q-390: netscope - the chosen Net Identifier Scope, Power Port Names and Higher Level Names Take Priority are one line each in
+# [Design], Allow Ports to Name Nets is off there; every other line of the project file is as in the fresh sample
+$uq390 = Read-Json (Join-Path $Out "ui_script_netscope.json")
+$q390Text = { param($dir) $f = Join-Path (Join-Path $Out $dir) "Demo.PrjPcb"; if (Test-Path $f) { [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes($f)) } else { "" } }
+$q390Now = & $q390Text "sample_netscope"; $q390Was = & $q390Text "sample_fresh"
+$q390Design = (($q390Now -split [regex]::Escape("[Design]`r`n"), 2)[-1] -split [regex]::Escape("`r`n["))[0]
+$q390Saved = @(
+  (@(@('HierarchyMode=1', 'AllowPortNetNames=0', 'PowerPortNamesTakePriority=1', 'NameNetsHierarchically=1') | Where-Object { @($q390Design -split "`r`n") -cnotcontains $_ }).Count -eq 0),
+  (($q390Was.Length -gt 0) -and ($q390Now.Replace("HierarchyMode=1`r`n", "").Replace("PowerPortNamesTakePriority=1`r`n", "").Replace("NameNetsHierarchically=1`r`n", "").Replace("AllowPortNetNames=0", "AllowPortNetNames=1") -ceq $q390Was))
+)
+$q390Ok = (@($q390Saved | Where-Object { $_ -ne $true }).Count -eq 0) -and ($q390Saved.Count -eq 2) -and ($uq390.ok -eq $true) -and ($uq390.steps_done -eq $uq390.steps_total)
+Write-Host "Q-390 netscope $q390Ok $($uq390.steps_done) / $($uq390.steps_total) saved $($q390Saved -join ',')"
+$sheetsOk = $sheetsOk -and $q390Ok; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $q390Ok'
 # QUEUE Q-163 (D-080): wslink - a project linked to a Workspace warns on open and before the first save (Cancel saves
 # nothing, Save Anyway saves); checked here: the sheet on disk differs from the fresh sample (it was saved) and the
 # project file is unchanged (nothing rewrote the mark)
