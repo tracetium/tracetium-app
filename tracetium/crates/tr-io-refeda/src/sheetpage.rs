@@ -1,8 +1,8 @@
-//! Page options of a SchDoc sheet record (QUEUE Q-347, Q-306): size, border, reference zones and title block. The keys are
-//! the ones measured in RefEDA 26.10.1: `SheetStyle` (absent = A4), `UseCustomSheet=T` with `CustomX` / `CustomY` in 10 mil
-//! units and no `SheetStyle`, `BorderOn`, `TitleBlockOn` and `DocumentBorderStyle=1` (ANSI); a switched-off flag has no
-//! key. `ReferenceZonesOn` is the exception: `T` hides the zones (Q-428).
-use tr_model::sch::{Props, SchObject, Sheet, STANDARD_SHEET_ZONES};
+//! Page options of a SchDoc sheet record (QUEUE Q-347, Q-306): size, border, reference zones and title block. The keys
+//! are the ones measured in RefEDA 26.10.1: `SheetStyle` (absent = A4), `UseCustomSheet=T` with `CustomX` / `CustomY`
+//! in 10 mil units and no `SheetStyle`, `BorderOn`, `TitleBlockOn` and `DocumentBorderStyle=1` (ANSI); a switched-off flag
+//! has no key. `ReferenceZonesOn` is the exception: `T` hides the zones (Q-428).
+use tr_model::sch::{Props, SchObject, Sheet, MAX_PAGE_UNITS, STANDARD_SHEET_ZONES};
 use tr_model::units::{mil, Coord};
 
 /// Most columns and rows of reference zones a sheet can have (the same limits as [`Sheet::zone_layout`]).
@@ -28,9 +28,20 @@ impl CustomPage {
             ..self
         };
         if p.width <= 0 || p.height <= 0 {
-            return Err("must be at least 10mil".into());
+            // a damaged file can hold both as 0, and one field cannot mend the other: name the way out
+            return Err(
+                "width and height must be at least 10mil; Sheet Size A4, then Custom, resets both"
+                    .into(),
+            );
         }
-        if p.margin < 0 {
+        if units(p.width.max(p.height)) > MAX_PAGE_UNITS {
+            return Err(format!(
+                "width and height must be at most {}mil",
+                MAX_PAGE_UNITS * 10
+            ));
+        }
+        // before rounding: a few mil below 0 must not pass as 0
+        if self.margin < 0 {
             return Err("must not be below 0".into());
         }
         if p.margin >= p.width.min(p.height) / 2 {
@@ -68,7 +79,7 @@ pub struct SheetPage {
     /// Size, zones and margin in use, whichever kind the sheet is.
     pub page: CustomPage,
     pub border: bool,
-    /// Reference zones switched on. They show only together with the border.
+    /// Reference zones switched on; they show with and without the border.
     pub zones: bool,
     pub title_block: bool,
     pub block_style: BlockStyle,
@@ -150,6 +161,7 @@ pub fn set_custom_size(sheet_record: &mut SchObject, page: CustomPage) -> Result
     Ok(())
 }
 
+/// Draw the sheet border or not. The zones have their own switch ([`set_zones`]).
 pub fn set_border(sheet_record: &mut SchObject, on: bool) {
     set_flag(&mut sheet_record.props, "BorderOn", on);
 }
@@ -159,10 +171,12 @@ pub fn set_zones(sheet_record: &mut SchObject, on: bool) {
     set_flag(&mut sheet_record.props, "ReferenceZonesOn", !on);
 }
 
+/// Show the title block or not; its style stays.
 pub fn set_title_block(sheet_record: &mut SchObject, on: bool) {
     set_flag(&mut sheet_record.props, "TitleBlockOn", on);
 }
 
+/// Choose the look of the title block, also while it is hidden.
 pub fn set_block_style(sheet_record: &mut SchObject, style: BlockStyle) {
     let p = &mut sheet_record.props;
     match style {

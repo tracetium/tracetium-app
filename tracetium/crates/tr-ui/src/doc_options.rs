@@ -162,12 +162,7 @@ fn page_options(ui: &mut egui::Ui, ed: &mut tr_edit::SheetEditor, now: &SheetPag
             ui.end_row();
             ui.label("");
             let mut on = now.zones;
-            let zones = egui::Checkbox::new(&mut on, "Reference Zones");
-            if ui
-                .add_enabled(now.border, zones)
-                .on_disabled_hover_text("Reference zones are part of the sheet border")
-                .changed()
-            {
+            if ui.checkbox(&mut on, "Reference Zones").changed() {
                 edit("Toggle Reference Zones", &|o| sheetpage::set_zones(o, on));
             }
             ui.end_row();
