@@ -1042,7 +1042,7 @@ const PAD_GEOMETRY: &str = concat!(
     "00000000000000000000"
 );
 
-fn hex(s: &str) -> Vec<u8> {
+pub(crate) fn hex(s: &str) -> Vec<u8> {
     (0..s.len() / 2)
         .map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap_or(0))
         .collect()
