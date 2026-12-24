@@ -1620,10 +1620,18 @@ impl BoardBuilder {
         i
     }
     pub fn outline(&mut self, c: Contour) -> &mut Self {
+        if self.b.shape.outline != c {
+            self.b.shape.regions.clear();
+        }
         self.b.shape.outline = c;
         // since 0.7.0 (LGEO 15): outline edits are journaled under the fixed marker id
         self.journal
             .push(Change::Modified(Board::OUTLINE_ID, ObjKind::Outline));
+        self
+    }
+    /// The areas the file keeps as the shape of the board ([`BoardShape::regions`]); given after the outline.
+    pub fn board_regions(&mut self, regions: Vec<Contour>) -> &mut Self {
+        self.b.shape.regions = regions;
         self
     }
     pub fn outline_rect(&mut self, r: Rect) -> &mut Self {
