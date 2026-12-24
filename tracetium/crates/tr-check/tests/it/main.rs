@@ -8,6 +8,7 @@
 mod common;
 
 mod batch;
+mod clearance_matrix;
 mod copper_options;
 mod dfm_sliver_raster;
 mod drc_correctness;

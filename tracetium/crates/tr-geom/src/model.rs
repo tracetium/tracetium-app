@@ -1161,10 +1161,14 @@ pub struct ModelClearance {
     /// (`RuleKind::ClearanceObjects`, tr-model 0.12) as [kind a × kind b]
     /// over [`KIND_NAMES`] codes + [`HOLE`]; `None` = the rule gap for all
     tables: Vec<Option<Box<[Coord; NK * NK]>>>,
+    /// region ids from here on are pieces of poured copper ([`ModelClearance::pour_pieces_from`])
+    pub(crate) pour_from: u64,
 }
 
 /// Object-kind code of a drill hole in the per-kind tables (RefEDA "Hole").
 const HOLE: u8 = 10;
+/// Object-kind code of poured copper (RefEDA "Poly").
+pub(crate) const POUR: u8 = 8;
 /// Kind codes in the per-kind tables (0 = unknown kind: the rule gap).
 const NK: usize = 11;
 
@@ -1178,7 +1182,7 @@ fn table_code(name: &str) -> Option<u8> {
         "Arc" => 5,
         "Fill" => 6,
         "Region" => 7,
-        "Poly" => 8,
+        "Poly" => POUR,
         "Text" => 9,
         "Hole" => HOLE,
         _ => return None,
@@ -1231,7 +1235,7 @@ const KIND_NAMES: [Option<&str>; 10] = [
     Some("Text"),
 ];
 
-fn kind_code(o: &Obj) -> u8 {
+pub(crate) fn kind_code(o: &Obj) -> u8 {
     match o.kind {
         Kind::Pad if o.smd => 2,
         Kind::Pad => 1,
@@ -1240,7 +1244,7 @@ fn kind_code(o: &Obj) -> u8 {
         Kind::Arc => 5,
         Kind::Fill => 6,
         Kind::Region => 7,
-        Kind::Pour => 8,
+        Kind::Pour => POUR,
         Kind::Text => 9,
     }
 }
@@ -1393,6 +1397,7 @@ impl ModelClearance {
         let max = rule_max.max(default).max(pad_max).max(plane_max);
         let mut mc = ModelClearance {
             tables,
+            pour_from: u64::MAX,
             planes,
             plane_gap,
             n_layers: n,
@@ -1592,14 +1597,18 @@ impl ModelClearance {
     /// object-kind table of the winning rule (tr-model 0.12).
     #[inline]
     pub fn between_objs(&self, a: &Obj, b: &Obj, layer: LayerId) -> Coord {
-        self.pick_kinds(self.mask_objs(a, b, layer), kind_code(a), kind_code(b))
+        self.pick_kinds(
+            self.mask_objs(a, b, layer),
+            self.table_kind(a),
+            self.table_kind(b),
+        )
     }
 
     /// Like [`Self::between_objs`] with `a` seen as a drill hole (table kind
     /// "Hole"; scopes still see `a`'s own kind, e.g. `IsPad`).
     #[inline]
     pub fn between_hole(&self, a: &Obj, b: &Obj, layer: LayerId) -> Coord {
-        self.pick_kinds(self.mask_objs(a, b, layer), HOLE, kind_code(b))
+        self.pick_kinds(self.mask_objs(a, b, layer), HOLE, self.table_kind(b))
     }
 
     /// Bits of the clearance rules that match the pair (either order).

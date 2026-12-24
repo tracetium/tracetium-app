@@ -553,9 +553,9 @@ fn write_cells(raw: &mut Vec<(String, String)>, cells: &[(String, String, Coord)
 }
 
 /// Set the clearance of one pair of object kinds. A stored pair keeps its place and spelling; a value equal to the
-/// generic clearance removes the pair (no file of the corpus stores a pair that equals it); a new pair is appended
-/// with the kind that comes first in [`CLEARANCE_KINDS`] first (the form of every stored pair of the corpus – the
-/// order of pairs the corpus has no sample of is UNVERIFIED). Returns whether the record changed; a record without
+/// generic clearance removes the pair (no file of the corpus stores a pair that equals it). A new pair has the kind
+/// that comes first in [`CLEARANCE_KINDS`] first and goes where the files list it (Q-439, measured): row by row
+/// through the upper triangle, Arc-Arc, Arc-Track … Arc-Hole, Track-Track …. Returns whether the record changed; a record without
 /// the `OBJECTCLEARANCES` key is never changed.
 pub fn set_clearance_cell(raw: &mut Vec<(String, String)>, a: &str, b: &str, gap: Coord) -> bool {
     if get(raw, "OBJECTCLEARANCES").is_none() {
@@ -581,7 +581,13 @@ pub fn set_clearance_cell(raw: &mut Vec<(String, String)>, a: &str, b: &str, gap
                     .unwrap_or(usize::MAX)
             };
             let (x, y) = if ix(a) <= ix(b) { (a, b) } else { (b, a) };
-            cells.push((x.to_string(), y.to_string(), gap));
+            let place = |x: &str, y: &str| (ix(x).min(ix(y)), ix(x).max(ix(y)));
+            let new = place(x, y);
+            let at = cells
+                .iter()
+                .position(|(p, q, _)| place(p, q) > new)
+                .unwrap_or(cells.len());
+            cells.insert(at, (x.to_string(), y.to_string(), gap));
         }
     }
     write_cells(raw, &cells)
@@ -726,11 +732,11 @@ mod tests {
         assert_eq!(clearance_cell(&r, "Track", "Via"), mil(6.0));
         // an existing pair keeps its place
         assert!(set_clearance_cell(&mut r, "Hole", "Arc", mil(12.0)));
-        // a new pair is appended, earlier kind first
+        // a new pair goes to its place in the matrix (Q-439), earlier kind first
         assert!(set_clearance_cell(&mut r, "Via", "Track", mil(8.0)));
         assert_eq!(
             get(&r, "OBJECTCLEARANCES").unwrap(),
-            "ClearanceObj_Arc-ClearanceObj_Hole:120000;ClearanceObj_Track-ClearanceObj_Hole:100000;ClearanceObj_Track-ClearanceObj_Via:80000"
+            "ClearanceObj_Arc-ClearanceObj_Hole:120000;ClearanceObj_Track-ClearanceObj_Via:80000;ClearanceObj_Track-ClearanceObj_Hole:100000"
         );
         // back to the generic value: the pair is gone; the same again changes nothing
         assert!(set_clearance_cell(&mut r, "Track", "Via", mil(6.0)));
@@ -749,6 +755,63 @@ mod tests {
         assert!(!set_clearance_cell(&mut b, "Track", "Via", mil(8.0)));
         assert!(set_clearance_generic(&mut b, mil(7.0)));
         assert_eq!(b.len(), 2);
+    }
+
+    /// Q-439 (measured): the pairs are listed row by row through the upper triangle of the matrix, whatever the order
+    /// they were typed in; a file that lists its pairs in another order keeps it.
+    #[test]
+    fn new_clearance_pairs_are_listed_row_by_row() {
+        const EMPTY: &str =
+            "RULEKIND=Clearance|GAP=10mil|GENERICCLEARANCE=10mil|OBJECTCLEARANCES= ";
+        let names = |r: &[(String, String)]| {
+            clearance_cells(r)
+                .iter()
+                .map(|(a, b, _)| format!("{a}-{b}"))
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let mut r = rec(EMPTY);
+        for (a, b) in [
+            ("Poly", "THPad"),
+            ("Via", "SMDPad"),
+            ("Track", "Track"),
+            ("Hole", "Arc"),
+            ("Via", "Track"),
+            ("Track", "Arc"),
+            ("Arc", "Arc"),
+        ] {
+            assert!(set_clearance_cell(&mut r, a, b, mil(11.0)));
+        }
+        assert_eq!(
+            names(&r),
+            "Arc-Arc Arc-Track Arc-Hole Track-Track Track-Via SMDPad-Via THPad-Poly"
+        );
+        assert!(get(&r, "OBJECTCLEARANCES").unwrap().starts_with(
+            "ClearanceObj_Arc-ClearanceObj_Arc:110000;ClearanceObj_Arc-ClearanceObj_Track:110000;"
+        ));
+        // all 55 pairs, typed column by column from the end
+        let mut all = rec(EMPTY);
+        let mut want = Vec::new();
+        for (i, a) in CLEARANCE_KINDS.iter().enumerate() {
+            for b in &CLEARANCE_KINDS[i..] {
+                want.push(format!("{a}-{b}"));
+            }
+        }
+        for b in (0..10).rev() {
+            for a in &CLEARANCE_KINDS[..=b] {
+                assert!(set_clearance_cell(
+                    &mut all,
+                    a,
+                    CLEARANCE_KINDS[b],
+                    mil(12.0)
+                ));
+            }
+        }
+        assert_eq!(names(&all), want.join(" "));
+        // pairs of the file stay where they are when a value changes
+        let mut odd = rec("RULEKIND=Clearance|GAP=10mil|GENERICCLEARANCE=10mil|OBJECTCLEARANCES=ClearanceObj_Via-ClearanceObj_Hole:80000;ClearanceObj_Track-ClearanceObj_Arc:80000");
+        assert!(set_clearance_cell(&mut odd, "Arc", "Track", mil(9.0)));
+        assert_eq!(names(&odd), "Via-Hole Track-Arc");
     }
 
     #[test]
