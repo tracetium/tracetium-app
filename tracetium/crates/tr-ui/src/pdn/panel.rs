@@ -553,7 +553,7 @@ fn rail_line(ui: &mut Ui, v: &View, net: OurId, depth: usize) {
         hover.push_str(&format!("\nNot known yet: {}", names.join(", ")));
     }
     if d.shared {
-        hover.push_str("\nAnother source carries a part of it");
+        hover.push_str("\nAnother source carries a part of it, or can");
     }
     let text = RichText::new(text);
     ui.label(if over { text.color(pal.err) } else { text })
@@ -748,7 +748,7 @@ fn fields(kind: &DeviceKind) -> Vec<(Field, String, Unit, field::Range, &'static
                     Field::Drop,
                     "Fixed drop".to_string(),
                     Unit::Volt,
-                    ANY,
+                    NOT_NEGATIVE,
                     "missing",
                 ));
             }
