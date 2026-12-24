@@ -5,6 +5,7 @@
 //! and plane pull-back (`Stackup::plane_pullback`). Only the plane clearance (anti-pad gap) has no model resolver
 //! and is resolved here with `tr_model::rules::resolve`.
 
+use std::borrow::Cow;
 use tr_model::rules::{resolve, ObjCtx};
 use tr_model::{Board, Coord, Layer, NetId, RuleKind, Side};
 
@@ -25,6 +26,20 @@ pub fn pad_expansion(board: &Board, p: &tr_model::Pad, which: Mask, side: Side) 
     match which {
         Mask::Solder => board.mask_expansion_on(p, side),
         Mask::Paste => board.paste_expansion_on(p, side),
+    }
+}
+
+/// The opening of a pad on `side`: the pad whose land is opened (its own, or its hole for a solder mask that counts from
+/// the hole edge) and the growth of that land.
+pub fn pad_opening<'a>(
+    board: &Board,
+    p: &'a tr_model::Pad,
+    which: Mask,
+    side: Side,
+) -> Option<(Cow<'a, tr_model::Pad>, Coord)> {
+    match which {
+        Mask::Solder => board.pad_mask_opening(p, side),
+        Mask::Paste => Some((Cow::Borrowed(p), board.paste_expansion_on(p, side)?)),
     }
 }
 

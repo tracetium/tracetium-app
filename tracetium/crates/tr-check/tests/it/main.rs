@@ -12,6 +12,7 @@ mod copper_options;
 mod dfm_sliver_raster;
 mod drc_correctness;
 mod fab_robust;
+mod mask_from_hole;
 mod more;
 mod online;
 mod pad_options;

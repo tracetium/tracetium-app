@@ -1415,7 +1415,7 @@ fn mask_openings(c: &Ctx, l: &Limits) -> Vec<DfmFinding> {
             PadStack::Through { .. } => &[Side::Top, Side::Bottom],
         };
         for side in sides {
-            let Some(e) = b.mask_expansion_on(p, *side) else {
+            let Some(e) = b.least_mask_growth(p, *side) else {
                 continue;
             };
             if let Some((sev, need)) = too_small(e, &lim) {

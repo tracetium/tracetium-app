@@ -767,6 +767,54 @@ fn pad_expansion(value: i32, mode: u8) -> tr_model::Expansion {
     }
 }
 
+/// Byte "From Hole Edge" (1 = on) of the pad geometry block and of the via body: the manual solder-mask value counts
+/// from the edge of the hole (Q-284, measured in the reference tool 26.10.1). An object that follows the rules has 0
+/// there – its rule says it.
+pub(crate) const PAD_FROM_HOLE: usize = 125;
+pub(crate) const VIA_FROM_HOLE: usize = 258;
+
+/// A manual value with the switch "From Hole Edge" on.
+fn from_hole(e: tr_model::Expansion) -> tr_model::Expansion {
+    match e {
+        tr_model::Expansion::Manual(v) => tr_model::Expansion::FromHole(v),
+        e => e,
+    }
+}
+
+/// Say which pads have a mask opening "From Hole Edge" that was not measured (Q-284).
+fn unmeasured_hole_masks(b: &Board, skipped: &mut Vec<String>) {
+    let by_rule = (b.rules().iter()).any(tr_model::Rule::mask_from_hole);
+    for p in b.pads().iter() {
+        if !by_rule && !matches!(p.solder_mask, tr_model::Expansion::FromHole(_)) {
+            continue;
+        }
+        let sides: &[Side] = match p.stack {
+            PadStack::Smd {
+                layer: Layer::Copper(0),
+                ..
+            } => &[Side::Top],
+            PadStack::Smd { .. } => &[Side::Bottom],
+            PadStack::Through { .. } => &[Side::Top, Side::Bottom],
+        };
+        if !sides.iter().any(|s| b.pad_mask_from_hole(p, *s)) {
+            continue;
+        }
+        let why = match (&p.stack, &p.hole) {
+            (PadStack::Through { .. }, Some(h)) if h.offset != Point::ORIGIN => {
+                "solder mask from the edge of an offset hole (opening around the hole, not measured)"
+            }
+            (PadStack::Through { .. }, Some(h))
+                if h.kind == HoleKind::Square && p.rotation % 90.0 != 0.0 =>
+            {
+                "solder mask from the edge of a turned square hole (opening turned with the pad, not measured)"
+            }
+            (PadStack::Through { .. }, Some(h)) if h.diameter > 0 => continue,
+            _ => "solder mask from the hole edge on a pad without a hole (counted from the pad edge, not measured)",
+        };
+        skipped.push(why.into());
+    }
+}
+
 /// Byte of the pad geometry block that switches a manual paste of a through-hole pad (bits [`PASTE_TOP`],
 /// [`PASTE_BOTTOM`]) and says whether its value counts: bit 2 set or bit 1 clear, and bit 4 clear – else the value is
 /// 0. Measured in the reference tool 26.10.1 for all values 0–31. With the paste from the rules the byte has no say.
@@ -809,6 +857,10 @@ fn mask_sides(g: &[u8], p: &tr_model::Pad, tented: (bool, bool)) -> tr_model::Ma
     let manual = g.get(102) == Some(&2);
     let own = (manual && !tented.1 && g.len() >= PAD_BOTTOM + 5 && g[PAD_BOTTOM] == 1)
         .then(|| pad_expansion(i32_at(g, PAD_BOTTOM + 1), 2))
+        .map(|below| match g.get(PAD_FROM_HOLE) {
+            Some(1) => from_hole(below),
+            _ => below,
+        })
         .filter(|below| *below != p.solder_mask);
     tr_model::MaskSides {
         no_paste: one(switch & PASTE_TOP == 0, switch & PASTE_BOTTOM == 0)
@@ -1244,6 +1296,9 @@ pub fn read_pcbdoc_mapped(
                 } else {
                     tr_model::Expansion::Manual(from_refeda(v as i64))
                 };
+                if r.get(VIA_FROM_HOLE) == Some(&1) {
+                    x.solder_mask = from_hole(x.solder_mask);
+                }
                 x.tented_top = h.flags & VIA_TENTED_TOP != 0;
                 x.tented_bottom = h.flags & VIA_TENTED_BOTTOM != 0;
             }
@@ -1395,6 +1450,9 @@ pub fn read_pcbdoc_mapped(
                     pad_expansion(i32_at(g, 86), g[101])
                 };
                 p.solder_mask = pad_expansion(i32_at(g, 90), g[102]);
+                if g.get(PAD_FROM_HOLE) == Some(&1) {
+                    p.solder_mask = from_hole(p.solder_mask);
+                }
             } else if g.len() >= 94 {
                 if i32_at(g, 86) <= PAD_NO_OPENING {
                     p.paste_mask = tr_model::Expansion::None;
@@ -1844,6 +1902,7 @@ pub fn read_pcbdoc_mapped(
             b.mark_rule_tented_pad(id);
         }
     }
+    unmeasured_hole_masks(b.board(), &mut st.skipped);
     for (pi, shapes) in poly_fill {
         if let Some(pid) = polys.get(pi as usize) {
             if let Some(p) = b.polygon_mut(*pid) {
