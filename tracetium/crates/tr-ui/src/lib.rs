@@ -20987,23 +20987,43 @@ pub fn rule_value(k: &tr_model::RuleKind) -> String {
             th_pad_angle,
             smd_pad_angle,
             via_angle,
+            th_pad_auto,
+            smd_pad_auto,
+            via_auto,
         } => {
             // the angle once when all kinds share it, else with each kind
             let angles = [*th_pad_angle, *smd_pad_angle, *via_angle];
-            let shared = angles.iter().all(|a| *a == angles[0]);
-            let kind = |name: &str, style, a: f64| {
-                let at = match style {
-                    &tr_model::ConnectStyle::Relief { .. } if !shared => {
-                        format!(", conductors at {}°", num(a))
-                    }
-                    _ => String::new(),
-                };
-                format!("{name}: {}{at}", connect(style))
+            let auto = [*th_pad_auto, *smd_pad_auto, *via_auto];
+            let shared = auto == [None; 3] && angles.iter().all(|a| *a == angles[0]);
+            let kind = |name: &str, style: &tr_model::ConnectStyle, i: usize| match (style, auto[i]) {
+                (
+                    tr_model::ConnectStyle::Relief {
+                        conductor_width,
+                        air_gap,
+                        ..
+                    },
+                    Some(min),
+                ) => {
+                    let apart = if min > 0 {
+                        format!(", at least {} mm apart", mm(min))
+                    } else {
+                        String::new()
+                    };
+                    format!(
+                        "{name}: relief connect, a conductor on every pad edge {} mm wide{apart}, air gap {} mm",
+                        mm(*conductor_width),
+                        mm(*air_gap)
+                    )
+                }
+                (tr_model::ConnectStyle::Relief { .. }, None) if !shared => {
+                    format!("{name}: {}, conductors at {}°", connect(style), num(angles[i]))
+                }
+                _ => format!("{name}: {}", connect(style)),
             };
             let mut t = [
-                kind("through-hole pad", th_pad, angles[0]),
-                kind("SMD pad", smd_pad, angles[1]),
-                kind("via", via, angles[2]),
+                kind("through-hole pad", th_pad, 0),
+                kind("SMD pad", smd_pad, 1),
+                kind("via", via, 2),
             ]
             .join("; ");
             if shared {

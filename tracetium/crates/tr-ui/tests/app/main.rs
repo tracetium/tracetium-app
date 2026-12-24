@@ -113,6 +113,7 @@ mod recent_docs;
 mod refused_value;
 mod refused_value_board;
 mod replace_text;
+mod rule_value_connect;
 mod rules_editor;
 mod save_after_delete;
 mod save_all;
