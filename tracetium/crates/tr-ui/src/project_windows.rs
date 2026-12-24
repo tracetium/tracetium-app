@@ -116,6 +116,7 @@ impl TracetiumApp {
             release_error,
             add_existing,
             pick_cmd,
+            pick_add,
             last_match_docs,
             last_matches,
             find_text,
@@ -224,6 +225,7 @@ impl TracetiumApp {
         *release_error = None;
         *add_existing = None;
         *pick_cmd = None;
+        *pick_add = false;
         *last_match_docs = 0;
         last_matches.clear();
         find_text.forget_results();

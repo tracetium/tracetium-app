@@ -1060,7 +1060,8 @@ pub fn all() -> Vec<ToolDef> {
             title: "Move objects",
             description: "Move objects of a sheet (dx, dy in mil) or of a board (dx, dy in mm) by an offset, like \
                 dragging the selection: x right, y up. A part moves with its pins and texts; wires do not follow – \
-                move or redraw them too. Locked board objects are refused. A moved polygon pour is poured again, and \
+                move or redraw them too. Locked board objects are refused. A pad of a component moves only with the \
+                component; without it the pad is listed in not_moved. A moved polygon pour is poured again, and \
                 so are the pours around its old and new place (`repoured`; with automatic repour switched off the \
                 moved pours wait in `modified_pours` for repour). One undo step (\"Move\").",
             input: obj(json!({"document": {"type": "string", "description": DOC},
@@ -1068,6 +1069,7 @@ pub fn all() -> Vec<ToolDef> {
                 "dx": {"type": "number", "minimum": -1000000, "maximum": 1000000},
                 "dy": {"type": "number", "minimum": -1000000, "maximum": 1000000}}), &["document", "ids", "dx", "dy"]),
             output: out(json!({"document": {"type": "string"}, "moved": {"type": "array", "items": {"type": "integer"}},
+                "not_moved": {"type": "array", "items": {"type": "integer"}},
                 "units": {"type": "string"}, "undo": {"type": "string"},
                 "repoured": {"type": "array", "items": {"type": "object"}},
                 "modified_pours": {"type": "array", "items": {"type": "integer"}}})),

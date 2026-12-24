@@ -84,6 +84,7 @@ pub mod param_manager;
 mod params_grid;
 mod part_properties;
 pub mod pdn;
+mod pick_prompt;
 pub mod pin_place;
 pub mod place;
 pub mod placedefs;
@@ -1764,6 +1765,8 @@ pub struct TracetiumApp {
     view_cfgs_stored: Option<viewcfg::ViewConfigs>,
     /// Q-025: Edit › Find Similar Objects / Bring To Front / Send To Back wait for a click on an object.
     pub pick_cmd: Option<PickCmd>,
+    /// Q-394: the status bar switched the waiting copper selection command to adding to the selection (pick_prompt.rs).
+    pub pick_add: bool,
     /// Q-097: the overlap chooser of the waiting command (several objects under its click).
     pub pick_choice: Option<PickChoice>,
     /// Q-097: the Filter panel (expression, options, veil levels).
@@ -2177,6 +2180,7 @@ impl TracetiumApp {
             persist_view_cfgs: false,
             view_cfgs_stored: None,
             pick_cmd: None,
+            pick_add: false,
             pick_choice: None,
             filter_panel: find_similar::FilterPanel::default(),
             locked_ask: None,
@@ -3514,6 +3518,7 @@ impl TracetiumApp {
             return false;
         }
         self.pick_cmd = Some(cmd);
+        self.pick_add = false;
         self.pick_choice = None;
         self.messages.push(format!(
             "{}: {}{} (Esc or right-click cancels)",
@@ -3607,6 +3612,7 @@ impl TracetiumApp {
                 self.pick_cmd = None;
             }
         }
+        self.pick_ignore_space(&ctx);
         let (now, letters) = ctx.input(|i| {
             let letters: String = i
                 .events
@@ -5674,7 +5680,11 @@ impl TracetiumApp {
                             ui.separator();
                         }
                     }
-                    let mut hint = mode_hint(self.tool.as_ref(), board);
+                    // Q-394: a command waiting for a click says so here for as long as it waits
+                    let mut hint = match self.pick_cmd {
+                        Some(c) if self.tool.is_none() && (board || sheet) => c.status_hint(board),
+                        _ => mode_hint(self.tool.as_ref(), board),
+                    };
                     if let Some(said) = cross_probe::status(&ctx, self.tool.as_ref()) {
                         hint = said;
                     }
@@ -5721,8 +5731,11 @@ impl TracetiumApp {
                     } else {
                         None
                     };
+                    let mut add_click = false;
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let mono = |t: String| egui::RichText::new(t).monospace();
+                        // Q-394: the add-to-the-selection switch of a waiting copper selection command
+                        add_click = board && self.pick_add_button(ui);
                         if let Some(z) = zoom {
                             ui.label(mono(format!("Zoom {z:.0}%")));
                             ui.separator();
@@ -5747,6 +5760,9 @@ impl TracetiumApp {
                             ui.label(mono(format!("Grid {g}")));
                         }
                     });
+                    if add_click {
+                        self.toggle_pick_add();
+                    }
                     if snap_click {
                         if let (Some(d), Some(p)) = (self.active_doc.clone(), self.project.as_mut())
                         {
@@ -5831,6 +5847,7 @@ impl TracetiumApp {
             placement_paused: &mut self.placement_paused,
             area_mode: &mut self.area_mode,
             pick_cmd: &mut self.pick_cmd,
+            pick_add: self.pick_add,
             pick_choice: &mut self.pick_choice,
             hierarchy_choice: &mut self.hierarchy_choice,
             filter_panel: &mut self.filter_panel,
@@ -10181,6 +10198,7 @@ struct Viewer<'a> {
     placement_paused: &'a mut bool,
     area_mode: &'a mut Option<AreaMode>,
     pick_cmd: &'a mut Option<PickCmd>,
+    pick_add: bool,
     pick_choice: &'a mut Option<PickChoice>,
     hierarchy_choice: &'a mut Option<sheet_hierarchy::Choice>,
     filter_panel: &'a mut find_similar::FilterPanel,
@@ -17276,10 +17294,21 @@ impl Viewer<'_> {
                     let w = view.to_world(pos);
                     let (ids, msg) =
                         bc.select_click(cmd, lb.board(), w, tol, st.current, &vis, &allow);
+                    // Q-394: Shift+click, or the switch in the status bar, adds to the selection
+                    let add = mods.shift || self.pick_add;
+                    let (ids, msg) = match ids {
+                        Some(ids) if add => {
+                            let (all, msg) = pick_prompt::accumulate(sel, ids, msg);
+                            (Some(all), msg)
+                        }
+                        ids => (ids, msg),
+                    };
                     self.actions.push(Action::Message(msg));
                     if let Some(ids) = ids {
                         *sel = ids;
-                        dims_map.remove(doc);
+                        if !add {
+                            dims_map.remove(doc);
+                        }
                     }
                 } else if let (Some(pos), Some(cmd)) = (resp.interact_pointer_pos(), *self.pick_cmd)
                 {
@@ -17658,6 +17687,8 @@ impl Viewer<'_> {
                                 lb.board(),
                                 &project::dims_valid(dims_map, doc, lb.board().dimensions().len()),
                             );
+                            let stay = connections::pads_stay_message(&lb.ed, sel);
+                            self.actions.extend(stay.map(Action::Message));
                             lb.ed.drag_begin_with_dimensions(sel, &mdims, "Move");
                             ui.memory_mut(|m| {
                                 m.data.insert_temp(egui::Id::new(("bdrag0", doc)), start);
@@ -17685,6 +17716,8 @@ impl Viewer<'_> {
                             )));
                         }
                         if !(mdims.is_empty() && sel.is_empty()) {
+                            let stay = connections::pads_stay_message(&lb.ed, sel);
+                            self.actions.extend(stay.map(Action::Message));
                             let depth = lb.ed.undo_depth();
                             lb.ed.drag_begin_with_dimensions(sel, &mdims, "Move");
                             ui.memory_mut(|m| {
@@ -17710,6 +17743,8 @@ impl Viewer<'_> {
                             lb.board(),
                             &project::dims_valid(dims_map, doc, lb.board().dimensions().len()),
                         );
+                        let stay = connections::pads_stay_message(&lb.ed, sel);
+                        self.actions.extend(stay.map(Action::Message));
                         let depth = lb.ed.undo_depth();
                         lb.ed.drag_begin_with_dimensions(sel, &mdims, "Move");
                         ui.memory_mut(|m| {
@@ -18023,6 +18058,8 @@ impl Viewer<'_> {
                 if let Some(yes) = answer {
                     ui.memory_mut(|m| m.data.remove::<LockPend>(pend_id));
                     if yes {
+                        let stay = connections::pads_stay_message(&lb.ed, &ids);
+                        self.actions.extend(stay.map(Action::Message));
                         lb.ed.drag_begin(&ids, "Move");
                         ui.memory_mut(|m| {
                             m.data.insert_temp(egui::Id::new(("bdrag0", doc)), start);
@@ -18923,6 +18960,8 @@ impl Viewer<'_> {
                             &pours,
                             pours.len() == free.len() && mdims.is_empty(),
                         );
+                        let stay = connections::pads_stay_message(&lb.ed, sel);
+                        self.actions.extend(stay.map(Action::Message));
                         if !locked.is_empty() {
                             let names = lb.ed.locked_objects(&locked).join(", ");
                             self.actions.push(Action::Message(format!(

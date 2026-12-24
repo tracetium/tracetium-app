@@ -471,14 +471,17 @@ impl BoardEditor {
     }
 
     /// Move objects by `d` as one undo step.
+    ///
+    /// Pads of components are left out ([`BoardEditor::movable`]).
     pub fn move_by(&mut self, ids: &[ObjectId], d: Point, label: &str) {
+        let ids = self.movable(ids);
         if d == Point::ORIGIN || ids.is_empty() {
             return;
         }
-        self.translate(ids, d);
+        self.translate(&ids, d);
         self.push(BoardTxn {
             label: label.into(),
-            objects: ids.to_vec(),
+            objects: ids,
             op: BoardOp::Move(d),
             snap: None,
         });
@@ -499,7 +502,7 @@ impl BoardEditor {
         if d == Point::ORIGIN {
             return;
         }
-        let ids = ids.to_vec();
+        let ids = self.movable(ids);
         let dims = dims.to_vec();
         self.structural(label, |b| {
             for id in &ids {
@@ -510,6 +513,33 @@ impl BoardEditor {
             }
         });
     }
+    /// The objects among `ids` a move takes: all but the pads of components. Such a pad can be selected on its own
+    /// (Select Connected Copper, Find Similar), but it stays in its footprint and moves only with the component.
+    pub fn movable(&self, ids: &[ObjectId]) -> Vec<ObjectId> {
+        ids.iter()
+            .copied()
+            .filter(|id| {
+                self.board.kind_of(*id) != Some(ObjKind::Pad)
+                    || self
+                        .board
+                        .pad(tr_model::PadId(id.0))
+                        .is_none_or(|p| p.component.is_none())
+            })
+            .collect()
+    }
+
+    /// The objects among `ids` a move leaves where they are: pads whose component is not among `ids`.
+    pub fn left_behind(&self, ids: &[ObjectId]) -> Vec<ObjectId> {
+        let stays = |id: &ObjectId| {
+            let pad = (self.board.kind_of(*id) == Some(ObjKind::Pad))
+                .then(|| self.board.pad(tr_model::PadId(id.0)))
+                .flatten();
+            pad.and_then(|p| p.component)
+                .is_some_and(|c| !ids.contains(&c.into()))
+        };
+        ids.iter().copied().filter(stays).collect()
+    }
+
     /// Number of undo steps (a cancelled gesture rolls back to the depth it started at).
     pub fn undo_depth(&self) -> usize {
         self.undo.len()
@@ -1423,7 +1453,7 @@ impl BoardEditor {
 
     pub fn drag_begin(&mut self, ids: &[ObjectId], label: &str) {
         self.drag = Some(BoardDrag {
-            objects: ids.to_vec(),
+            objects: self.movable(ids),
             dims: Vec::new(),
             delta: Point::ORIGIN,
             label: label.into(),
@@ -1433,7 +1463,7 @@ impl BoardEditor {
     /// ONE undo step for objects and dimensions (UX baseline gap 8e slice 2).
     pub fn drag_begin_with_dimensions(&mut self, ids: &[ObjectId], dims: &[usize], label: &str) {
         self.drag = Some(BoardDrag {
-            objects: ids.to_vec(),
+            objects: self.movable(ids),
             dims: dims.to_vec(),
             delta: Point::ORIGIN,
             label: label.into(),
@@ -1474,6 +1504,39 @@ impl BoardEditor {
 mod tests {
     use super::*;
     use tr_model::{mil, Layer};
+
+    /// QUEUE Q-394: a pad of a component selected on its own is not moved out of its footprint, and one selected
+    /// together with its component moves once; undo brings everything back.
+    #[test]
+    fn a_pad_of_a_component_moves_only_with_the_component() {
+        let mut b = BoardBuilder::new(2, 0);
+        let comp = b.add_component("R1", "R0603", Point::ORIGIN, 0.0, tr_model::Side::Top);
+        let shape = tr_model::PadShape::rect(mil(20.0), mil(20.0));
+        let at0 = Point::mil(30.0, 0.0);
+        let pad = b.add_smd_pad(Some(comp), "1", at0, Layer::Copper(0), shape, None);
+        let track = b.add_track(
+            Layer::Copper(0),
+            Point::mil(30.0, 0.0),
+            Point::mil(90.0, 0.0),
+            mil(10.0),
+            None,
+        );
+        let mut e = BoardEditor::new(b.build());
+        let at = |e: &BoardEditor| e.board.pad(pad).unwrap().position;
+        let d = Point::mil(5.0, 0.0);
+        e.move_by(&[pad.into()], d, "Move");
+        assert_eq!(e.undo_depth(), 0, "nothing to move, no undo step");
+        e.move_by(&[pad.into(), track.into()], d, "Move");
+        assert_eq!(at(&e), Point::mil(30.0, 0.0));
+        assert_eq!(e.board.track(track).unwrap().start, Point::mil(35.0, 0.0));
+        e.drag_begin(&[pad.into(), comp.into()], "Move");
+        e.drag_to(d);
+        e.drag_end();
+        assert_eq!(at(&e), Point::mil(35.0, 0.0), "once, with its component");
+        assert!(e.undo() && e.undo());
+        assert_eq!(at(&e), Point::mil(30.0, 0.0));
+        assert_eq!(e.board.track(track).unwrap().start, Point::mil(30.0, 0.0));
+    }
 
     /// QUEUE Q-053: a follow-up change folded into the last step – a move step and a snapshot step alike undo and
     /// redo both changes as one, the label stays, undo / redo do not count as edits, cutouts are deletable.

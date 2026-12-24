@@ -8,6 +8,7 @@ use tr_model::units::{to_mil, to_mm, Point};
 use tr_ui::project::OpenProject;
 use tr_ui::TracetiumApp;
 
+mod move_objects;
 mod off_sheet;
 mod params;
 use params::set_parameter;
@@ -326,7 +327,7 @@ fn call_tool(app: &mut TracetiumApp, name: &str, args: &Value) -> ToolResult {
         "place_directive" => place_directive(app, args),
         "place_compile_mask" => place_compile_mask(app, args),
         "set_compile_mask" => set_compile_mask(app, args),
-        "move_objects" => move_objects(app, args),
+        "move_objects" => move_objects::move_objects(app, args),
         "delete_objects" => delete_objects(app, args),
         "set_text" => set_text(app, args),
         "set_parameter" => set_parameter(app, args),
@@ -2896,65 +2897,6 @@ fn board_ids(board: &tr_model::Board, ids: &[u64]) -> Result<Vec<tr_model::Objec
         out.push(id);
     }
     Ok(out)
-}
-
-fn move_objects(app: &mut TracetiumApp, args: &Value) -> ToolResult {
-    let (doc, kind) = doc_for_edit(app, args)?;
-    let ids = id_list(args);
-    let (dx, dy) = (
-        args["dx"].as_f64().unwrap_or_default(),
-        args["dy"].as_f64().unwrap_or_default(),
-    );
-    let auto = !app.board_defaults.no_auto_repour;
-    let mut followed = pour_follow::Followed::default();
-    let p = app.project.as_mut().ok_or_else(no_project)?;
-    let (unit, undo) = if kind == DocKind::Schematic {
-        let ed = p.editor(&doc).ok_or_else(|| failed("sheet not loaded"))?;
-        let sids = sheet_ids(&ed.sheet, &ids)?;
-        let delta = Point::mil(dx, dy);
-        if delta == Point::ORIGIN {
-            return Err(ToolError::new(
-                "invalid",
-                "dx and dy are both 0 – nothing to move",
-            ));
-        }
-        ed.move_by(&sids, delta, "Move");
-        ("mil", ed.undo_label().unwrap_or_default().to_string())
-    } else {
-        let Some(Ok(lb)) = p.boards.get_mut(&doc) else {
-            return Err(failed("board not loaded"));
-        };
-        let bids = board_ids(lb.board(), &ids)?;
-        let locked = lb.ed.locked_objects(&bids);
-        if !locked.is_empty() {
-            return Err(ToolError::new(
-                "invalid",
-                format!(
-                    "Locked – the window would ask the user before moving: {}",
-                    locked.join(", ")
-                ),
-            )
-            .hint("ask the user to unlock it (Properties › Locked) or leave it where it is"));
-        }
-        let delta = board_xy(dx, dy);
-        if delta == Point::ORIGIN {
-            return Err(ToolError::new(
-                "invalid",
-                "dx and dy are both 0 – nothing to move",
-            ));
-        }
-        followed = pour_follow::move_on_board(lb, auto, &bids, delta);
-        ("mm", lb.ed.undo_label().unwrap_or_default().to_string())
-    };
-    let mut r = ok(
-        format!(
-            "{doc}: moved {} object(s) by ({dx}, {dy}) {unit} (undo: {undo})",
-            ids.len()
-        ),
-        json!({"document": doc, "moved": ids, "by": [dx, dy], "units": unit, "undo": undo, "modified": [doc]}),
-    )?;
-    followed.add_to(&mut r);
-    Ok(r)
 }
 
 fn delete_objects(app: &mut TracetiumApp, args: &Value) -> ToolResult {
