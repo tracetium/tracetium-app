@@ -1593,9 +1593,9 @@ pub struct TracetiumApp {
     /// While OutJob › Generate Content runs a "Gerber X2" output: the set also carries the Gerber X2 drill files
     /// (PTH / NPTH) like the reference's Gerber X2 output.
     outjob_gerber_x2: bool,
-    /// While OutJob › Generate Content runs a Gerber, drill or Drill Drawing output: it is a Gerber X2 output or writes into the folder of
-    /// one (drill files of the same names), so its coordinates count from the board origin.
-    outjob_with_x2: bool,
+    /// While OutJob › Generate Content runs an output that asks for the absolute origin: its coordinates count from
+    /// there, not from the board origin.
+    outjob_absolute: bool,
     /// Mechanical layers the OutJob Gerber X2 output plots (its layer selection).
     outjob_mech: Vec<u16>,
     dock: DockState<Tab>,
@@ -2079,7 +2079,7 @@ impl TracetiumApp {
             outjob_pnp: None,
             outjob_naming: None,
             outjob_gerber_x2: false,
-            outjob_with_x2: false,
+            outjob_absolute: false,
             outjob_mech: Vec::new(),
             dock: Self::default_layout(),
             windows: windows::WindowSet::default(),
@@ -6662,6 +6662,14 @@ impl TracetiumApp {
             .trim_end_matches(".PcbDoc")
             .trim_end_matches(".pcbdoc")
             .to_string();
+        // Fabrication and test files count from the board origin like the pick-and-place file, unless an OutJob output
+        // asks for the absolute one (Q-395, measured)
+        let from = if self.outjob_absolute {
+            (0, 0)
+        } else {
+            let o = board.origin();
+            (tr_out::geom::nm(o.x), tr_out::geom::nm(o.y))
+        };
         // lines for Messages from the generators below (appended after the summary line)
         let mut extra_msgs: Vec<String> = Vec::new();
         if matches!(
@@ -6794,7 +6802,7 @@ impl TracetiumApp {
                 vec![tr_out::odbpp::odbpp_tgz(board, &odb)]
             }
             OutputKind::TestPoint => {
-                let r = tr_out::netlist::ipc356(board);
+                let r = tr_out::netlist::ipc356_from(board, from);
                 // fields the 356A format had to truncate / clamp are reported like unrepresentable objects
                 let skipped: Vec<(&'static str, usize)> =
                     r.clamped.iter().map(|(k, n)| (*k, *n)).collect();
@@ -6898,16 +6906,13 @@ impl TracetiumApp {
         // OutJob file naming: every file gets the evaluated name + its own extension when the extensions are distinct
         // (single-file outputs, BOM csv + xlsx); multi-file outputs (Gerber layers) keep the engine's names
         let mut files = files;
-        // Gerber X2 in a named OutJob folder: `<file name>_<label>.gbr` with the reference's label of the file's X2
-        // .FileFunction (Copper_Signal_Top, Soldermask_Bot, PTH_Drill, …); files without a label keep their names
-        if self.outjob_with_x2 {
-            let o = board.origin();
-            let o = (tr_out::geom::nm(o.x), tr_out::geom::nm(o.y));
+        if matches!(kind, OutputKind::Gerber | OutputKind::DrillDrawing) {
             for f in &mut files {
-                // copper and holes: they must stay on each other
-                tr_out::count_from_origin(f, o);
+                tr_out::count_from_origin(f, from);
             }
         }
+        // Gerber X2 in a named OutJob folder: `<file name>_<label>.gbr` with the reference's label of the file's X2
+        // .FileFunction (Copper_Signal_Top, Soldermask_Bot, PTH_Drill, …); files without a label keep their names
         if kind == OutputKind::Gerber {
             if let Some(fs) = naming.as_ref().and_then(|n| n.file_stem.clone()) {
                 let mut taken = std::collections::BTreeSet::new();
@@ -6987,6 +6992,15 @@ impl TracetiumApp {
         written
     }
 
+    /// Has board `doc` an origin of its own, away from the absolute one?
+    fn has_origin(&mut self, doc: &str) -> bool {
+        let board = self
+            .project
+            .as_mut()
+            .and_then(|p| p.load_board(doc).as_ref().ok());
+        board.is_some_and(|b| b.board().origin() != tr_model::Point::ORIGIN)
+    }
+
     /// OutJob › Generate Content (R4): every enabled output the engine supports, into the usual
     /// `Project Outputs for <project>/…` folders (schematic / PCB prints and assembly drawings → one Smart PDF);
     /// a summary line plus one line per output not generated yet. Returns the written files.
@@ -7016,8 +7030,10 @@ impl TracetiumApp {
         let mut notes = Vec::new();
         let (mut done, mut skipped, mut disabled) = (0, 0, 0);
         let mut pdf_done = false;
-        // the folders of the Gerber X2 outputs, whose coordinates count from the board origin (`G04 Board_Origin=…`,
-        // R20261106T2109); Windows: no matter the case
+        // the outputs with coordinates, by the origin they count from
+        let (mut absolute, mut relative) = (Vec::new(), Vec::new());
+        // the folders of the Gerber X2 outputs, whose coordinates always count from the board origin
+        // (`G04 Board_Origin=…`, R20261106T2109); Windows: no matter the case
         let folder = |k: OutputKind, n: &Option<OutJobNaming>| {
             let default = || std::path::PathBuf::from(k.folder());
             let dir = n.as_ref().map_or_else(default, |n| n.rel_dir.clone());
@@ -7050,14 +7066,29 @@ impl TracetiumApp {
                         }
                         self.outjob_naming = outjob_naming(&job, o, &prj_name, &params);
                         self.outjob_gerber_x2 = o.kind == "Gerber X2";
-                        self.outjob_with_x2 =
-                            matches!(k, OutputKind::Gerber | OutputKind::DrillDrawing)
-                                && x2_folders.contains(&folder(k, &self.outjob_naming));
-                        if self.outjob_with_x2 && !self.outjob_gerber_x2 {
+                        let gerber = matches!(k, OutputKind::Gerber | OutputKind::DrillDrawing);
+                        self.outjob_absolute =
+                            (gerber || k == OutputKind::TestPoint) && o.absolute_origin();
+                        // the files of one folder replace each other: copper and holes must stay on each other
+                        if self.outjob_absolute
+                            && gerber
+                            && x2_folders.contains(&folder(k, &self.outjob_naming))
+                        {
+                            self.outjob_absolute = false;
                             notes.push(format!(
-                                "[Info] {}: same folder as a Gerber X2 output, so its coordinates count from the board origin too",
+                                "[Warning] {}: set to the absolute origin, but it writes into the folder of a Gerber X2 output, so its coordinates count from the board origin too",
                                 o.name
                             ));
+                        }
+                        if self.outjob_absolute {
+                            absolute.push(o.name.clone());
+                        } else if gerber
+                            || matches!(
+                                k,
+                                OutputKind::TestPoint | OutputKind::PickPlace | OutputKind::Odb
+                            )
+                        {
+                            relative.push(o.name.clone());
                         }
                         self.outjob_mech = o.gerber_plot_mechanical();
                         // the output's own settings (R4): Pick Place units / columns / format
@@ -7071,7 +7102,7 @@ impl TracetiumApp {
                         self.outjob_pnp = None;
                         self.outjob_naming = None;
                         self.outjob_gerber_x2 = false;
-                        self.outjob_with_x2 = false;
+                        self.outjob_absolute = false;
                         self.outjob_mech.clear();
                         self.variant = keep;
                         done += 1;
@@ -7103,6 +7134,14 @@ impl TracetiumApp {
             written.len()
         )];
         msgs.extend(notes);
+        let moved = board.as_deref().is_some_and(|b| self.has_origin(b));
+        if moved && !absolute.is_empty() && !relative.is_empty() {
+            msgs.push(format!(
+                "[Warning] {}: coordinates count from the absolute origin, those of {} from the board origin. The files do not lie on each other.",
+                absolute.join(", "),
+                relative.join(", ")
+            ));
+        }
         msgs.extend(output_origin::warnings(&written));
         self.messages = msgs;
         written
