@@ -507,19 +507,29 @@ pub fn read_schlib_reported(bytes: &[u8]) -> crate::Result<(Vec<LibComponent>, V
             .to_ascii_lowercase()
             .cmp(&b.name.to_ascii_lowercase())
     });
-    if let Ok(mut header) = comp.open_stream("/FileHeader") {
-        let mut data = Vec::new();
-        header.read_to_end(&mut data)?;
-        let h = records::parse_props(data.get(4..).unwrap_or(&[]));
-        for (_, name) in h.0.iter().filter(|(k, _)| is_list_key(k)) {
-            if !out
+    // the list is only compared: a library whose list cannot be read still opens
+    let mut data = Vec::new();
+    match comp.open_stream("/FileHeader") {
+        Ok(mut header) => {
+            if let Err(e) = header.read_to_end(&mut data) {
+                notes.push(format!("/FileHeader: the library's list: {e}"));
+                data.clear();
+            }
+        }
+        Err(e) => notes.push(format!("/FileHeader: the library's list: {e}")),
+    }
+    let h = records::parse_props(data.get(4..).unwrap_or(&[]));
+    for (_, name) in h.0.iter().filter(|(k, _)| is_list_key(k)) {
+        // the list may spell a character outside ASCII in another way than the component (`?` or a code page)
+        let comparable = name.is_ascii() && !name.contains('?');
+        if comparable
+            && !out
                 .iter()
                 .any(|c: &LibComponent| c.name.eq_ignore_ascii_case(name))
-            {
-                notes.push(format!(
-                    "{name}: in the library's list, but the file has no such component"
-                ));
-            }
+        {
+            notes.push(format!(
+                "{name}: in the library's list, but the file has no such component"
+            ));
         }
     }
     Ok((out, notes))

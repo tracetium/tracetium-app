@@ -321,6 +321,42 @@ fn a_listed_component_that_is_not_in_the_file_is_named() {
 }
 
 #[test]
+fn a_library_whose_list_cannot_be_read_still_opens() {
+    let sound = sample_library();
+    let whole = |file: &[u8], name: &str| {
+        let mut c = cfb::CompoundFile::open(std::io::Cursor::new(file)).ok()?;
+        let mut v = Vec::new();
+        std::io::Read::read_to_end(&mut c.open_stream(name).ok()?, &mut v).ok()?;
+        Some(v)
+    };
+    // ends the sector chains of the file one after the other; some of them are the ones of `FileHeader` alone
+    let mut cases = 0;
+    for at in (512..sound.len() - 4).step_by(4) {
+        let mut file = sound.clone();
+        file[at..at + 4].copy_from_slice(&0xFFFF_FFFE_u32.to_le_bytes());
+        if whole(&file, "/FileHeader").is_some()
+            || whole(&file, "/RES/Data") != whole(&sound, "/RES/Data")
+        {
+            continue;
+        }
+        cases += 1;
+        let (parts, notes) = schlib::read_schlib_reported(&file).unwrap();
+        assert_eq!(parts.len(), 1, "byte {at}");
+        assert!(
+            notes[0].starts_with("/FileHeader: the library's list: "),
+            "{notes:?}"
+        );
+    }
+    assert!(cases > 0);
+}
+
+#[test]
+fn a_listed_name_outside_ascii_gives_no_false_message() {
+    let file = library_with("CompCount", "3|LibRef1=R?|LibRef2=R\u{b5}");
+    assert!(schlib::read_schlib_reported(&file).unwrap().1.is_empty());
+}
+
+#[test]
 fn bytes_after_the_harness_objects_do_not_cost_them() {
     let (_, file) = of_kind(".SchDoc")
         .into_iter()
