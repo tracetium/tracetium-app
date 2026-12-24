@@ -771,32 +771,40 @@ pub fn eps_eff(board: &Board, layer: LayerId, width: Coord) -> f64 {
     use tr_model::StackEntry;
     let st = board.stackup();
     let n = board.copper_count();
-    // dielectrics directly above / below copper `layer` in stack order
-    let mut seen = 0u8;
-    // (εr, thickness) of the dielectric above / below the layer
+    // Dielectric above / below the layer up to the next copper: (εr, thickness). Several plies between two copper
+    // layers act in series: Σd / Σ(d/ε), with one ply exactly its own εr. Readers store εr 1 when the file has none.
     type Diel = Option<(f64, Coord)>;
-    let (mut above, mut below): (Diel, Diel) = (None, None);
-    let mut last_diel: Diel = None;
+    let ply = |gap: Diel, dk: f64, d: Coord| {
+        let dk = if dk > 1.0 { dk } else { 4.5 };
+        match gap {
+            Some((e, h)) if h > 0 && d > 0 => {
+                let sum = h as f64 + d as f64;
+                Some((sum / (h as f64 / e + d as f64 / dk), h.saturating_add(d)))
+            }
+            Some((_, h)) if h > 0 => gap,
+            _ => Some((dk, d)),
+        }
+    };
+    let mut seen = 0u8;
+    let (mut above, mut gap): (Diel, Diel) = (None, None);
     let mut after = false;
     for e in &st.entries {
         match e {
-            StackEntry::Dielectric { dk, thickness, .. } => {
-                if after && below.is_none() {
-                    below = Some((*dk, *thickness));
-                }
-                last_diel = Some((*dk, *thickness));
-            }
+            StackEntry::Dielectric { dk, thickness, .. } => gap = ply(gap, *dk, *thickness),
             StackEntry::Copper { .. } => {
-                if seen == layer {
-                    above = last_diel;
-                    after = true;
-                } else if after {
+                if after {
                     break;
                 }
+                if seen == layer {
+                    above = gap;
+                    after = true;
+                }
+                gap = None;
                 seen += 1;
             }
         }
     }
+    let below = if after { gap } else { None };
     let outer = layer == 0 || layer + 1 == n;
     let er = |x: Diel| x.map(|v| v.0);
     if !outer {

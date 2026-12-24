@@ -282,6 +282,17 @@ fn a_click_on_the_selected_pour_offers_the_pours_under_it() {
     );
     choose(&mut h, &r[1].1);
     assert_eq!(sel(&h), [big]);
+    // a snap guide across the selected pour is taken before the pours, as without the list
+    let guide = tr_model::SnapGuide::new(tr_model::GuideKind::Vertical, at(0.0, 0.0));
+    let p = h.state_mut().project.as_mut().unwrap();
+    p.board_editor(PCB).unwrap().edit_with("test", |b| {
+        b.set_guides(vec![guide]);
+    });
+    h.run();
+    click(&mut h, at(0.0, 0.0));
+    assert!(rows(&h).is_empty());
+    assert_eq!(sel(&h), []);
+    assert_eq!(tr_ui::grids::guide_selection(&h.ctx, PCB), [0]);
 }
 
 /// Found by the installed-app script q142gloss: zoomed out, a track 2 px beside the clicked one is within the pick

@@ -559,6 +559,15 @@ fn values_units_clearance_matrix_and_invalid_ranges() {
             .1,
         "30mil"
     );
+    // longer than a file can hold (about 5.4 m): it would read back as 0, so it is not taken either
+    type_into(&mut h, "Max Width field", "6000mm");
+    let max = ed(&h)
+        .rule(k)
+        .unwrap()
+        .raw
+        .iter()
+        .find(|(x, _)| x == "MAXLIMIT");
+    assert_eq!(max.unwrap().1, "30mil");
     // Ctrl+Q: the window's units
     assert!(!ed(&h).mil);
     h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Q);

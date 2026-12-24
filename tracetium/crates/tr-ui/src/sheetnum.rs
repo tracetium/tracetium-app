@@ -100,6 +100,8 @@ pub struct SheetNumRow {
     pub locks: [Option<String>; 3],
     /// Parameters unlocked in the window: OK writes them without their lock.
     pub unlocked: [bool; 3],
+    /// Parameters a button gave their value: it stays when the sheets are read again, also when it was the sheet's.
+    pub numbered: [bool; 3],
 }
 
 impl SheetNumRow {
@@ -115,6 +117,13 @@ impl SheetNumRow {
             _ => &self.sheet_total,
         }
     }
+    fn original(&self, k: usize) -> &str {
+        match k {
+            SHEET_NUMBER => &self.original.0,
+            DOCUMENT_NUMBER => &self.original.1,
+            _ => &self.original.2,
+        }
+    }
     /// Give parameter `k` the value `v`. False when its value is locked and would have changed: it stays.
     fn put(&mut self, k: usize, v: String) -> bool {
         if self.locks[k].is_some() {
@@ -125,6 +134,7 @@ impl SheetNumRow {
             DOCUMENT_NUMBER => self.document_number = v,
             _ => self.sheet_total = v,
         }
+        self.numbered[k] = true;
         true
     }
     fn unlock(&mut self, k: usize) {
@@ -144,7 +154,13 @@ pub struct SheetNumDialog {
     pub auto_original: bool,
     /// Locked values (row, index in `PARAMETERS`) that the last numbering would have changed.
     pub kept: BTreeSet<(usize, usize)>,
+    /// The state of the sheets the rows were read from.
+    read: SheetsRead,
 }
+
+/// What tells that a sheet of the project was edited, read again, added or removed: the reads of the project
+/// (`OpenProject::loads`) and every sheet with its revision (None = it could not be read).
+type SheetsRead = (u64, Vec<(String, Option<u64>)>);
 
 impl SheetNumDialog {
     fn docs(&self) -> Vec<String> {
@@ -210,6 +226,19 @@ impl SheetNumDialog {
 }
 
 impl crate::TracetiumApp {
+    fn sheets_read(&mut self) -> SheetsRead {
+        let docs = self.schematic_docs();
+        let Some(p) = self.project.as_mut() else {
+            return SheetsRead::default();
+        };
+        let revisions = docs.into_iter().map(|d| {
+            let revision = p.editor(&d).map(|e| e.revision);
+            (d, revision)
+        });
+        let revisions = revisions.collect();
+        (p.loads, revisions)
+    }
+
     /// Tools › Annotation › Number Schematic Sheets….
     pub fn open_sheet_numbering(&mut self) {
         let docs = self.schematic_docs();
@@ -252,8 +281,10 @@ impl crate::TracetiumApp {
                 original: (a, b, c),
                 locks,
                 unlocked: [false; 3],
+                numbered: [false; 3],
             });
         }
+        let read = self.sheets_read();
         self.sheet_numbering = Some(SheetNumDialog {
             rows,
             top,
@@ -261,11 +292,12 @@ impl crate::TracetiumApp {
             auto,
             auto_original: auto,
             kept: BTreeSet::new(),
+            read,
         });
     }
 
-    /// `w` over the sheets as they are now: what the user changed in the window stays, everything else is read again. An
-    /// undo or Don't Save behind the open window must not come back with OK (Q-460).
+    /// `w` over the sheets as they are now: what the user changed in the window stays (a value locked meanwhile is
+    /// named instead), everything else is read again. An undo or Don't Save behind the open window must not come back with OK (Q-460).
     pub(crate) fn sheet_numbering_reread(&mut self, w: SheetNumDialog) -> SheetNumDialog {
         self.sheet_numbering = None;
         self.open_sheet_numbering();
@@ -283,23 +315,14 @@ impl crate::TracetiumApp {
             for k in 0..PARAMETERS.len() {
                 if was.unlocked[k] {
                     r.unlock(k);
-                } else if r.locks[k].is_some() && w.kept.contains(&(at, k)) {
+                }
+                let own = was.numbered[k] || was.value(k) != was.original(k);
+                let refused = own && !r.put(k, was.value(k).to_string());
+                if refused || (r.locks[k].is_some() && w.kept.contains(&(at, k))) {
                     now.kept.insert((i, k));
                 }
             }
-            for (cell, typed, original) in [
-                (&mut r.sheet_number, &was.sheet_number, &was.original.0),
-                (
-                    &mut r.document_number,
-                    &was.document_number,
-                    &was.original.1,
-                ),
-                (&mut r.sheet_total, &was.sheet_total, &was.original.2),
-            ] {
-                if typed != original {
-                    cell.clone_from(typed);
-                }
-            }
+            r.numbered = was.numbered;
         }
         now
     }
@@ -394,6 +417,10 @@ impl crate::TracetiumApp {
         };
         if self.project.is_none() {
             return;
+        }
+        // Undo, Redo or another edit behind the open window: it shows the sheets as they are now
+        if self.sheets_read() != w.read {
+            w = self.sheet_numbering_reread(w);
         }
         let mut open = true;
         let mut ok = false;
@@ -592,6 +619,7 @@ mod tests {
             original: (String::new(), "X".into(), String::new()),
             locks: Default::default(),
             unlocked: [false; 3],
+            numbered: [false; 3],
         };
         let mut ch = HashMap::new();
         ch.insert("Top".to_string(), s(&["A", "B"]));
@@ -602,6 +630,7 @@ mod tests {
             auto: false,
             auto_original: false,
             kept: BTreeSet::new(),
+            read: SheetsRead::default(),
         };
         assert_eq!(w.pending(), 0);
         w.auto_sheet_number(NumScheme::DepthFirst);
