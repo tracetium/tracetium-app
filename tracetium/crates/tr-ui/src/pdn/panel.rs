@@ -1,4 +1,5 @@
-//! The Power Analysis panel: steps 1 to 3 (nets, sources and loads, limits) of docs/pdn-ui.md, sections 3.2 to 3.4.
+//! The Power Analysis panel: steps 1 to 3 (nets, sources and loads, limits) of docs/pdn-ui.md, sections 3.2 to 3.4,
+//! and the way to step 4 ([`results`]).
 //! It draws a [`View`] and answers with commands; nothing is changed here.
 
 use std::path::PathBuf;
@@ -14,14 +15,16 @@ use tr_pdn_tree::settings::{
 
 use super::change::{estimate, value, Change, Field};
 use super::field::{self, Spec, ANY, NOT_NEGATIVE};
+use super::map::MapChoice;
+use super::results::{self, RunView, TableChoice, NO_RESULT};
+use super::run::WayOut;
+use super::tables::Place;
 use super::value::Unit;
 use super::view::{Line, NetRow, Step, View};
 use crate::theme::palette;
 
 /// Says what the results leave out; shown beside the button that will give them.
 pub const DC_ONLY: &str = "DC only - no ripple, no noise, no heating by the current itself";
-/// The answer of `Run Analysis` in this version.
-pub const NOT_YET: &str = "The setup is complete. The calculation is not part of this version yet.";
 
 /// What the user asked for in the panel.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,6 +34,13 @@ pub enum Cmd {
     Select(ComponentRef, Vec<String>),
     LayerStack,
     Run,
+    /// Stop the run under way.
+    Cancel,
+    /// The way out of the error of the last run.
+    WayOut(WayOut),
+    /// Show a place of the result on the board.
+    Jump(Place),
+    Report,
     /// Open a setup file.
     Open(PathBuf),
     /// Right-click on copper: this net of the board.
@@ -53,6 +63,8 @@ pub struct Panel {
     picker: Option<Picker>,
     /// `Set Current…`: this load's field takes the keyboard.
     to_current: Option<OurId>,
+    pub map: MapChoice,
+    pub table: TableChoice,
 }
 
 /// Longest list of the net search.
@@ -128,32 +140,60 @@ fn role_name(role: NetRole) -> &'static str {
     }
 }
 
-/// Draws the panel. `selected`: the board on screen, when it is the board of the setup.
-pub fn show(ui: &mut Ui, panel: &mut Panel, v: &View, selected: Option<Selected<'_>>) -> Vec<Cmd> {
+/// Draws the panel. `selected`: the board on screen, when it is the board of the setup. `run`: what its runs left.
+pub fn show(
+    ui: &mut Ui,
+    panel: &mut Panel,
+    v: &View,
+    selected: Option<Selected<'_>>,
+    run: RunView<'_>,
+) -> Vec<Cmd> {
+    if panel.step == Step::Results && run.done.is_none() {
+        panel.step = Step::Limits;
+    }
     let mut out = Vec::new();
     ui.horizontal_wrapped(|ui| {
         ui.label("Board:");
         ui.strong(crate::tab_name(&v.board));
     });
-    step_strip(ui, panel, v);
+    step_strip(ui, panel, v, run);
     ui.separator();
-    let foot = 92.0;
+    // the lines the footer needs: the buttons may take two, the results have fewer of them
+    let told = run.stage.is_some() || run.error.is_some();
+    let lines = [
+        true,
+        panel.step != Step::Results,
+        told,
+        !v.blockers.is_empty(),
+    ];
+    let foot = 44.0 + 26.0 * lines.iter().filter(|l| **l).count() as f32;
     let height = (ui.available_height() - foot).max(80.0);
-    egui::ScrollArea::both()
-        .id_salt("pdn_step")
-        .auto_shrink([false, false])
-        .max_height(height)
-        .show(ui, |ui| match panel.step {
-            Step::Rails => rails(ui, panel, v, &mut out),
-            Step::Devices => devices(ui, panel, v, selected.as_ref(), &mut out),
-            Step::Limits => limits(ui, v, &mut out),
+    if panel.step == Step::Results {
+        // the tables scroll on their own, so that their heads stay in view
+        let size = egui::vec2(ui.available_width(), height);
+        ui.allocate_ui(size, |ui| {
+            ui.set_min_height(height);
+            results::show(ui, panel, &v.board, run, &mut out);
         });
+    } else {
+        egui::ScrollArea::both()
+            .id_salt("pdn_step")
+            .auto_shrink([false, false])
+            .max_height(height)
+            .show(ui, |ui| match panel.step {
+                Step::Rails => rails(ui, panel, v, &mut out),
+                Step::Devices => devices(ui, panel, v, selected.as_ref(), &mut out),
+                Step::Limits => limits(ui, v, &mut out),
+                Step::Results => {}
+            });
+    }
     ui.separator();
-    footer(ui, panel, v, &mut out);
+    results::status(ui, run, &mut out);
+    footer(ui, panel, v, run, &mut out);
     out
 }
 
-fn step_strip(ui: &mut Ui, panel: &mut Panel, v: &View) {
+fn step_strip(ui: &mut Ui, panel: &mut Panel, v: &View, run: RunView<'_>) {
     let pal = palette(ui.ctx());
     ui.horizontal_wrapped(|ui| {
         for (step, name) in [
@@ -181,12 +221,21 @@ fn step_strip(ui: &mut Ui, panel: &mut Panel, v: &View) {
             }
             ui.weak("–");
         }
-        ui.add_enabled(false, egui::Button::selectable(false, "4 Results"))
-            .on_disabled_hover_text("The calculation is not part of this version yet");
+        let on = panel.step == Step::Results;
+        let text = match run.done.is_some_and(|d| d.outdated) {
+            true => RichText::new("4 Results !").color(pal.wrn),
+            false => RichText::new("4 Results"),
+        };
+        let r = ui.add_enabled(run.done.is_some(), egui::Button::selectable(on, text));
+        field::name(ui, &r, "4 Results");
+        if r.on_disabled_hover_text(NO_RESULT).clicked() {
+            panel.step = Step::Results;
+            panel.picker = None;
+        }
     });
 }
 
-fn footer(ui: &mut Ui, panel: &mut Panel, v: &View, out: &mut Vec<Cmd>) {
+fn footer(ui: &mut Ui, panel: &mut Panel, v: &View, run: RunView<'_>, out: &mut Vec<Cmd>) {
     let ready = v.blockers.is_empty();
     let pal = palette(ui.ctx());
     let strong = |text: &str| egui::Button::new(RichText::new(text).color(pal.ac_tx)).fill(pal.ac);
@@ -194,7 +243,7 @@ fn footer(ui: &mut Ui, panel: &mut Panel, v: &View, out: &mut Vec<Cmd>) {
         let next = match panel.step {
             Step::Rails => Some((Step::Devices, "Next: Sources and Loads")),
             Step::Devices => Some((Step::Limits, "Next: Limits")),
-            Step::Limits => None,
+            Step::Limits | Step::Results => None,
         };
         if let Some((step, text)) = next {
             // the way on is lit once this step has all it needs
@@ -209,18 +258,36 @@ fn footer(ui: &mut Ui, panel: &mut Panel, v: &View, out: &mut Vec<Cmd>) {
                 panel.picker = None;
             }
         }
-        let run = if ready {
-            strong("Run Analysis")
-        } else {
-            egui::Button::new("Run Analysis")
+        // a result that still fits needs no second run
+        let current = run.done.is_some_and(|d| !d.outdated);
+        let text = match run.done.is_some_and(|d| d.outdated) {
+            true => "Run Again",
+            false => "Run Analysis",
+        };
+        let free = ready && run.stage.is_none();
+        let button = match free && !current {
+            true => strong(text),
+            false => egui::Button::new(text),
         };
         let list: Vec<&str> = v.blockers.iter().map(|b| b.text.as_str()).collect();
-        if ui
-            .add_enabled(ready, run)
-            .on_disabled_hover_text(list.join("\n"))
+        let why = match ready {
+            true => "A run is under way".to_string(),
+            false => list.join("\n"),
+        };
+        let r = ui.add_enabled(free, button);
+        if r.on_disabled_hover_text(why).clicked() {
+            out.push(Cmd::Run);
+        }
+        let report = egui::Button::new("Write Report…");
+        let r = ui.add_enabled(run.done.is_some(), report);
+        if r.on_hover_text("One page with the result, for the output folder of the project")
+            .on_disabled_hover_text(NO_RESULT)
             .clicked()
         {
-            out.push(Cmd::Run);
+            out.push(Cmd::Report);
+        }
+        if let Some(d) = run.done {
+            ui.weak(results::assumptions_text(&d.analysis));
         }
     });
     if let Some(first) = v.blockers.first() {

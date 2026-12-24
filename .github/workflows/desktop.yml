@@ -289,6 +289,10 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          sparse-checkout: .github
+          persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: installer-*
@@ -304,6 +308,9 @@ jobs:
           short=${GITHUB_SHA::7}; ls -l installers
           title="Nightly $VERSION · $short ($(date -u +%Y-%m-%d)) – Tracetium"
           notes="Tracetium $VERSION (main @ $short) – tester build. In bug reports write the version from Help › About, e.g. $VERSION ($short). Unsigned prototype – Windows: *-setup.exe; Linux: *_amd64.deb (sudo apt install ./file.deb) or *.AppImage. CI run: $GITHUB_SERVER_URL/$R/actions/runs/$GITHUB_RUN_ID"
+          # known errors of this build, if any: the change that fixes the last one deletes the file
+          known=.github/nightly-known-errors.md
+          if [ -s "$known" ]; then notes="$notes"$'\n\n'"$(cat "$known")"; fi
           if gh release view nightly -R "$R" > /dev/null 2>&1; then
             gh api -X PATCH "repos/$R/git/refs/tags/nightly" -f sha="$GITHUB_SHA" -F force=true --jq '"nightly tag -> " + .object.sha'
           else gh release create nightly --prerelease --target "$GITHUB_SHA" --title "$title" --notes "$notes" -R "$R"; fi
