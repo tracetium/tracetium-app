@@ -212,7 +212,7 @@ impl Circuit {
             rails.push((hot, v));
         }
         while c.nets.len() < budget {
-            match c.rng.below(16) {
+            match c.rng.below(17) {
                 0 if grounds.len() < 2 => {
                     let ag = c.net();
                     let r = c.rng.pick(&[0.0, 0.005]);
@@ -294,6 +294,10 @@ impl Circuit {
                         c.series(gnd, pg, 1.0, 0.0, 0.5);
                     }
                     c.regulator_on(&mut rails, Some(ag));
+                    // the regulator's load returns into the power ground: round a ring of grounds, its current
+                    // hardly passes the common ground
+                    let (out, vo) = *rails.last().expect("pushed");
+                    c.load(out, pg, vo, 0.05);
                     let comp = c.circuits();
                     let own: Vec<_> = rails
                         .iter()
@@ -337,6 +341,24 @@ impl Circuit {
                     c.load(vf, mid, 3.3, 0.05);
                     c.load(up, mid, v, 0.02);
                     c.load(mid, g, v, 0.02);
+                }
+                16 if c.nets.len() + 4 <= budget => {
+                    // a load between two nets behind parts from a supply and from its ground, a floating supply
+                    // standing on each of them
+                    let strong: Vec<_> =
+                        rails.iter().copied().filter(|q| q.1.abs() >= 4.0).collect();
+                    let (up, v) = c.rng.pick(&strong);
+                    let g = c.ground_of(up, &grounds);
+                    let (mp, mg, fp, fg) = (c.net(), c.net(), c.net(), c.net());
+                    let r = c.rng.pick(&[0.02, 0.1]);
+                    c.series(up, mp, v.signum(), 0.0, r);
+                    c.series(mg, g, v.signum(), 0.0, r);
+                    for (f, on) in [(fp, mp), (fg, mg)] {
+                        let flip = c.rng.chance(0.4);
+                        c.source(f, on, 1.2, flip);
+                        c.load(f, on, 1.2, 0.02);
+                    }
+                    c.load(mp, mg, v, 1.0);
                 }
                 _ => c.regulator(&mut rails, &mut grounds, budget),
             }
@@ -896,10 +918,48 @@ fn shortest_paths(
         .collect()
 }
 
+/// The fewest parts on a simple path from `start` to each net through nets that `enter` allows, by brute force.
+fn fewest_parts(
+    edges: &[(usize, usize, f64)],
+    n: usize,
+    start: usize,
+    enter: &dyn Fn(usize) -> bool,
+) -> Vec<Option<usize>> {
+    fn walk(
+        at: usize,
+        len: usize,
+        on: &mut Vec<bool>,
+        edges: &[(usize, usize, f64)],
+        enter: &dyn Fn(usize) -> bool,
+        best: &mut Vec<Option<usize>>,
+    ) {
+        if best[at].is_some_and(|b| b <= len) && len > 0 {
+            return;
+        }
+        best[at] = Some(best[at].map_or(len, |b| b.min(len)));
+        for &(a, b, _) in edges {
+            for (from, to) in [(a, b), (b, a)] {
+                if from == at && !on[to] && enter(to) {
+                    on[to] = true;
+                    walk(to, len + 1, on, edges, enter, best);
+                    on[to] = false;
+                }
+            }
+        }
+    }
+    let mut best = vec![None; n];
+    let mut on = vec![false; n];
+    on[start] = true;
+    walk(start, 0, &mut on, edges, enter, &mut best);
+    best
+}
+
 /// Every net on any simple path from `start` to a net of `targets`, by brute force over all simple paths through nets
-/// that `enter` allows.
+/// that `enter` allows, that carries at least 1 % of 1 A sent from the target to `start` through those nets' parts
+/// alone (each net one node, an ideal part 1 nΩ).
 fn on_simple_paths(
     edges: &[(usize, usize, f64)],
+    edge_r: &[f64],
     n: usize,
     start: usize,
     targets: &[bool],
@@ -926,9 +986,61 @@ fn on_simple_paths(
     let mut paths = Vec::new();
     walk(&mut vec![start], edges, enter, &mut paths);
     let mut on = vec![false; n];
-    for p in paths.iter().filter(|p| targets[*p.last().expect("start")]) {
-        for &k in p {
-            on[k] = true;
+    for t in (0..n).filter(|&t| targets[t]) {
+        let mut way = vec![false; n];
+        for p in paths.iter().filter(|p| p.last() == Some(&t)) {
+            for &k in p {
+                way[k] = true;
+            }
+        }
+        if !way[t] {
+            continue;
+        }
+        // nodal analysis of the parts among those nets, `start` at 0 V, 1 A into `t`
+        let idx: Vec<usize> = (0..n).filter(|&k| way[k]).collect();
+        let at = |k: usize| idx.iter().position(|&x| x == k);
+        let m = idx.len();
+        let mut a = vec![vec![0.0; m]; m];
+        let part = |e: usize| -> Option<(usize, usize, f64)> {
+            let (x, y, _) = edges[e];
+            let (i, j) = (at(x)?, at(y)?);
+            (i != j).then(|| (i, j, 1.0 / edge_r[e].max(1e-9)))
+        };
+        for e in 0..edges.len() {
+            if let Some((i, j, g)) = part(e) {
+                a[i][i] += g;
+                a[j][j] += g;
+                a[i][j] -= g;
+                a[j][i] -= g;
+            }
+        }
+        let s0 = at(start).expect("start");
+        for (i, row) in a.iter_mut().enumerate() {
+            if i == s0 {
+                row.iter_mut().for_each(|x| *x = 0.0);
+                row[s0] = 1.0;
+            } else {
+                row[s0] = 0.0;
+            }
+        }
+        let mut b = vec![0.0; m];
+        let ti = at(t).expect("target");
+        if ti != s0 {
+            b[ti] = 1.0;
+        }
+        let u = gauss(a, b);
+        let mut through = vec![0.0; m];
+        for e in 0..edges.len() {
+            if let Some((i, j, g)) = part(e) {
+                let f = (g * (u[i] - u[j])).abs() / 2.0;
+                through[i] += f;
+                through[j] += f;
+            }
+        }
+        for (i, &k) in idx.iter().enumerate() {
+            if i == s0 || i == ti || through[i] >= 0.01 {
+                on[k] = true;
+            }
         }
     }
     on
@@ -937,12 +1049,15 @@ fn on_simple_paths(
 /// Roles of every net by the contract, in one rule: each source or regulator output gives its output role along the
 /// paths of fewest series parts to every net with no source or regulator on it, and to a net with one only on the way
 /// of this supply's current: a return on any simple path of parts from its return net to a net where a load,
-/// resistor or regulator input fed from its output nets ends, an output on any from its output net (never into or
-/// through another output) to a net where a consumer returning into its return nets starts. Those ends only grow. Per net an output keeps the lowest |nominal|, a return every reference,
+/// resistor or regulator input of it ends, an output on any from its output net (never into or
+/// through another output) to a net where a consumer of it starts. A consumer of a supply has one end reached from its
+/// output and the other from its return through parts (whatever the roles on the way), turned from the output side. Per net an output keeps the lowest |nominal|, a return every reference,
 /// each against its own device's voltage.
 fn roles(c: &Circuit, t: &Truth) -> Vec<Vec<Role>> {
     let n = c.nets.len();
     let mut edges: Vec<(usize, usize, f64)> = Vec::new();
+    // resistance of each edge (0 for a net tie)
+    let mut edge_r: Vec<f64> = Vec::new();
     // (output net, return net, voltage, voltage delivered at the output pin above the return pin, return pin's voltage)
     let mut feeds: Vec<(usize, usize, f64, f64, f64)> = Vec::new();
     let mut consumers: Vec<(usize, usize)> = Vec::new();
@@ -951,12 +1066,16 @@ fn roles(c: &Circuit, t: &Truth) -> Vec<Vec<Role>> {
             Kind::Source { v, p, n, .. } | Kind::Reg { v, p, n, .. } => {
                 if v.abs() < 1e-3 {
                     edges.push((p.0, n.0, *v));
+                    edge_r.push(0.0);
                 } else {
                     let zero = t.u[n.0][n.1[0]];
                     feeds.push((p.0, n.0, *v, t.u[p.0][p.1[0]] - zero, zero));
                 }
             }
-            Kind::Series { v, p, n, .. } => edges.push((p.0, n.0, *v)),
+            Kind::Series { v, r, p, n } => {
+                edges.push((p.0, n.0, *v));
+                edge_r.push(*r);
+            }
             Kind::Sink { .. } | Kind::Resistor { .. } => {}
         }
         match d {
@@ -981,41 +1100,27 @@ fn roles(c: &Circuit, t: &Truth) -> Vec<Vec<Role>> {
     let mut outs: Found = vec![Vec::new(); n];
     let mut rets: Found = vec![Vec::new(); n];
     for &(hi, lo, v, delivered, zero) in &feeds {
-        // the way of this supply's current, until nothing grows: the nets on the paths of fewest parts to where its
-        // consumers end (return) or start (output)
-        let (mut oi, mut ri) = (vec![false; n], vec![false; n]);
-        // the ends only grow
+        // its consumers: one end reached from the output, the other from the return, whatever the roles on the way,
+        // turned from the output side (fewer parts from the output) to the return side
+        let d_out = fewest_parts(&edges, n, hi, &|k| !own_output[k]);
+        let d_ret = fewest_parts(&edges, n, lo, &|_| true);
+        let far = |d: Option<usize>| d.unwrap_or(usize::MAX / 4);
         let (mut ends_out, mut ends_ret) = (vec![false; n], vec![false; n]);
-        let (out_reach, ret_reach) = loop {
-            for &(x, y) in &consumers {
-                if oi[x] && !oi[y] {
-                    ends_ret[y] = true;
-                }
-                if ri[x] && !ri[y] {
-                    ends_out[y] = true;
-                }
+        for &(x, y) in &consumers {
+            if d_out[x].is_some()
+                && d_ret[y].is_some()
+                && far(d_out[x]) + far(d_ret[y]) < far(d_out[y]) + far(d_ret[x])
+            {
+                ends_out[x] = true;
+                ends_ret[y] = true;
             }
-            let way_out = on_simple_paths(&edges, n, hi, &ends_out, &|k| !own_output[k]);
-            let way_ret = on_simple_paths(&edges, n, lo, &ends_ret, &|_| true);
-            let o = shortest_paths(&edges, n, hi, &|k| {
-                !own_output[k] && (!own_role[k] || way_out[k])
-            });
-            let r = shortest_paths(&edges, n, lo, &|k| !own_role[k] || way_ret[k]);
-            let (o2, r2): (Vec<bool>, Vec<bool>) = (
-                o.iter()
-                    .zip(&oi)
-                    .map(|(p, b)| !p.is_empty() || *b)
-                    .collect(),
-                r.iter()
-                    .zip(&ri)
-                    .map(|(p, b)| !p.is_empty() || *b)
-                    .collect(),
-            );
-            if o2 == oi && r2 == ri {
-                break (o, r);
-            }
-            (oi, ri) = (o2, r2);
-        };
+        }
+        let way_out = on_simple_paths(&edges, &edge_r, n, hi, &ends_out, &|k| !own_output[k]);
+        let way_ret = on_simple_paths(&edges, &edge_r, n, lo, &ends_ret, &|_| true);
+        let out_reach = shortest_paths(&edges, n, hi, &|k| {
+            !own_output[k] && (!own_role[k] || way_out[k])
+        });
+        let ret_reach = shortest_paths(&edges, n, lo, &|k| !own_role[k] || way_ret[k]);
         for (net, rises) in out_reach.iter().enumerate() {
             for rise in rises {
                 let nominal = v + rise;
