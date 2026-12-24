@@ -1,0 +1,226 @@
+//! A save that adds or deletes objects reads the board again, and every object gets the id the file gives it. What the
+//! window keeps by id has to follow: the pours that wait for Repour Modified, a masked filter result, the objects of
+//! the last rule check. Reported: a pour without copper was not offered by Repour Modified after the save.
+use egui_kittest::Harness;
+use tr_model::units::{mil, Point};
+use tr_model::{Contour, Layer, ObjectId, PolygonId, RegionKind, Shape};
+use tr_ui::find_similar::{Filtering, ResultFilter};
+use tr_ui::TracetiumApp;
+
+const DOC: &str = "Demo.PcbDoc";
+type App = Harness<'static, TracetiumApp>;
+
+fn harness(tag: &str) -> App {
+    let dir = std::env::temp_dir().join(format!("tr-ui-new-ids-{tag}-{}", std::process::id()));
+    let prj = tr_io_refeda::sample::write_sample_project(&dir).unwrap();
+    let mut app = TracetiumApp::new();
+    app.open_project(&prj).unwrap();
+    app.open_document(DOC);
+    app.board_defaults.no_auto_repour = true;
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .build_ui_state(|ui, app: &mut TracetiumApp| app.ui(ui), app);
+    h.run_steps(3);
+    h
+}
+
+fn board(h: &App) -> &tr_model::Board {
+    let p = h.state().project.as_ref().unwrap();
+    p.boards[DOC].as_ref().unwrap().board()
+}
+
+fn edit<R>(h: &mut App, f: impl FnOnce(&mut tr_model::BoardBuilder) -> R) -> R {
+    let p = h.state_mut().project.as_mut().unwrap();
+    let r = p.board_editor(DOC).unwrap().edit_with("Edit", f);
+    h.run_steps(3);
+    r
+}
+
+fn save(h: &mut App) {
+    let p = h.state_mut().project.as_mut().unwrap();
+    p.save_board(DOC).unwrap();
+    h.run_steps(3);
+}
+
+fn square(x: f64, y: f64, side: f64) -> Contour {
+    let at = |dx: f64, dy: f64| Point::new(mil(x + dx), mil(y + dy));
+    Contour::from_points([at(0., 0.), at(side, 0.), at(side, side), at(0., side)])
+}
+
+fn add_pour(h: &mut App, name: &str, x: f64) -> PolygonId {
+    edit(h, |b| {
+        let net = b.net("GND");
+        let settings = tr_model::PourSettings {
+            remove_dead_copper: false,
+            ..Default::default()
+        };
+        let outline = square(x, 900.0, 200.0);
+        b.add_polygon(name, Layer::Copper(0), outline, Some(net), settings)
+    })
+}
+
+/// Takes out the first free track: everything behind it in the file moves up by one.
+fn delete_a_track(h: &mut App) {
+    let free = |t: &&tr_model::Track| t.component.is_none() && t.pour.is_none();
+    let id = board(h).tracks().iter().find(free).unwrap().id;
+    edit(h, |b| b.remove(id)).unwrap();
+}
+
+fn waiting(h: &App) -> Vec<String> {
+    let ids = h.state().modified_polygons(DOC);
+    let name = |id: &PolygonId| board(h).polygon(*id).unwrap().name.clone();
+    ids.iter().map(name).collect()
+}
+
+#[test]
+fn repour_modified_offers_the_same_pours_after_the_save() {
+    let mut h = harness("pours");
+    add_pour(&mut h, "Other", 900.0);
+    let id = add_pour(&mut h, "Waits", 1200.0);
+    let p = h.state_mut().project.as_mut().unwrap();
+    let lb = p.boards.get_mut(DOC).unwrap().as_mut().unwrap();
+    lb.modified_pours.insert(id);
+    delete_a_track(&mut h);
+    save(&mut h);
+    let now = |h: &App| {
+        let pours = board(h).polygons();
+        pours.iter().find(|p| p.name == "Waits").unwrap().clone()
+    };
+    assert_ne!(now(&h).id, id, "the save moved the id");
+    assert_eq!(waiting(&h), ["Waits"]);
+    assert!(now(&h).fill.is_none());
+    h.state_mut().repour_modified(DOC);
+    assert!(now(&h).fill.is_some_and(|f| !f.is_empty()));
+    assert!(waiting(&h).is_empty());
+}
+
+#[test]
+fn an_untouched_cutout_does_not_mark_its_pour_after_the_save() {
+    let mut h = harness("cutout");
+    add_pour(&mut h, "Cut", 900.0);
+    h.state_mut().repour_all(DOC);
+    h.run_steps(3);
+    edit(&mut h, |b| {
+        let hole = Shape::new(square(950.0, 950.0, 50.0));
+        b.add_region(Layer::Copper(0), hole, RegionKind::PolygonCutout, None)
+    });
+    assert_eq!(waiting(&h), ["Cut"]);
+    h.state_mut().repour_modified(DOC);
+    delete_a_track(&mut h);
+    save(&mut h);
+    assert!(waiting(&h).is_empty(), "{:?}", waiting(&h));
+    // an edit elsewhere is not a change of the cutout either
+    let at = |x: f64| Point::new(mil(x), mil(60.0));
+    edit(&mut h, |b| {
+        b.add_track(Layer::Copper(1), at(20.0), at(60.0), mil(10.0), None)
+    });
+    assert!(waiting(&h).is_empty(), "{:?}", waiting(&h));
+}
+
+#[test]
+fn a_masked_result_and_the_rule_check_name_the_same_objects_after_the_save() {
+    let mut h = harness("filter");
+    // two crossing tracks of different nets: a short the rule check lists
+    let at = |x: f64, y: f64| Point::new(mil(x), mil(y));
+    let pair = edit(&mut h, |b| {
+        let (n1, n2) = (b.net("X1"), b.net("X2"));
+        let top = Layer::Copper(0);
+        [
+            b.add_track(top, at(900., 60.), at(1000., 60.), mil(10.0), Some(n1)),
+            b.add_track(top, at(950., 20.), at(950., 100.), mil(10.0), Some(n2)),
+        ]
+    });
+    save(&mut h);
+    let ends = |h: &App, id: ObjectId| {
+        let t = board(h).track(tr_model::TrackId(id.0));
+        t.map(|t| (t.start, t.end))
+    };
+    let of_pair = |h: &App| -> Vec<ObjectId> {
+        let t = board(h).tracks().iter();
+        let ours = |t: &&tr_model::Track| t.start.x >= mil(900.0) && t.end.y <= mil(100.0);
+        t.filter(ours).map(|t| t.id.into()).collect()
+    };
+    let before = of_pair(&h);
+    assert_eq!(before.len(), pair.len());
+    assert!(h.state_mut().drc_start(DOC) && h.state_mut().drc_wait());
+    let shorts = |h: &App| -> Vec<Vec<ObjectId>> {
+        let p = h.state().project.as_ref().unwrap();
+        let v = p.drc[DOC].result.violations.iter();
+        let named = |o: &Vec<ObjectId>| o.iter().any(|id| of_pair(h).contains(id));
+        v.map(|v| v.objects.clone()).filter(named).collect()
+    };
+    let listed = shorts(&h);
+    assert!(listed
+        .iter()
+        .any(|o| before.iter().all(|id| o.contains(id))));
+    let gone = {
+        let free = |t: &&tr_model::Track| t.component.is_none() && t.pour.is_none();
+        board(&h).tracks().iter().find(free).unwrap().id
+    };
+    let ids = before.iter().map(|id| id.0).chain([gone.0]).collect();
+    let mode = Filtering::Mask;
+    let p = h.state_mut().project.as_mut().unwrap();
+    p.result_filter
+        .insert(DOC.into(), ResultFilter { mode, ids });
+    let places: Vec<_> = before.iter().map(|id| ends(&h, *id)).collect();
+    delete_a_track(&mut h);
+    save(&mut h);
+    let after = of_pair(&h);
+    assert_ne!(before, after, "the save moved the ids");
+    let p = h.state().project.as_ref().unwrap();
+    let kept: Vec<ObjectId> = p.result_filter[DOC]
+        .ids
+        .iter()
+        .map(|i| ObjectId(*i))
+        .collect();
+    assert_eq!(kept, after, "the deleted track is no longer in the result");
+    let now: Vec<_> = after.iter().map(|id| ends(&h, *id)).collect();
+    assert_eq!(now, places);
+    assert_eq!(shorts(&h).len(), listed.len());
+}
+
+/// The same for a KiCad board: a deleted track moves every id behind it.
+#[test]
+fn a_kicad_board_keeps_its_waiting_zone_and_its_filter_after_the_save() {
+    const KDOC: &str = "demo.kicad_pcb";
+    let dir = std::env::temp_dir().join(format!("tr-ui-new-ids-kicad-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let src =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tr-io-kicad/tests/fixtures");
+    let copy = |from: &str, to: &str| std::fs::copy(src.join(from), dir.join(to)).unwrap();
+    copy("demo7/demo.kicad_sch", "demo.kicad_sch");
+    copy("demo7/load.kicad_sch", "load.kicad_sch");
+    copy("board7/board.kicad_pcb", KDOC);
+    let prj = dir.join("demo.kicad_pro");
+    let text = r#"{"meta": {"filename": "demo.kicad_pro", "version": 1}}"#;
+    std::fs::write(&prj, text).unwrap();
+    let mut app = TracetiumApp::new();
+    app.open_project(&prj).unwrap();
+    app.open_document(KDOC);
+    let p = app.project.as_mut().unwrap();
+    let lb = p.boards.get_mut(KDOC).unwrap().as_mut().unwrap();
+    let zone = lb.board().polygons().iter().next().unwrap().clone();
+    let free = |t: &&tr_model::Track| t.component.is_none() && t.pour.is_none();
+    let tracks: Vec<_> = (lb.board().tracks().iter().filter(free).cloned()).collect();
+    let (first, last) = (&tracks[0], tracks.last().unwrap());
+    lb.modified_pours.insert(zone.id);
+    let filter = ResultFilter {
+        mode: Filtering::Mask,
+        ids: [first.id.0, last.id.0, zone.id.0].into(),
+    };
+    p.result_filter.insert(KDOC.into(), filter);
+    let ed = p.board_editor(KDOC).unwrap();
+    ed.edit_with("Delete", |b| b.remove(first.id)).unwrap();
+    p.save_board(KDOC).unwrap();
+    let lb = p.boards[KDOC].as_ref().unwrap();
+    let b = lb.board();
+    let zone_now = b.polygons().iter().next().unwrap();
+    assert_ne!(zone_now.id, zone.id, "the save moved the id");
+    assert_eq!(zone_now.outline, zone.outline);
+    assert!(lb.modified_pours.iter().eq([&zone_now.id]));
+    let same = |t: &&tr_model::Track| (t.start, t.end) == (last.start, last.end);
+    let track_now = b.tracks().iter().find(same).unwrap();
+    let ids = &p.result_filter[KDOC].ids;
+    assert_eq!(*ids, [track_now.id.0, zone_now.id.0].into());
+    let _ = std::fs::remove_dir_all(dir);
+}

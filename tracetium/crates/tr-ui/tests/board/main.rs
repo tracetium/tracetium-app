@@ -27,6 +27,7 @@ mod board_flip;
 mod board_free_select_move;
 mod board_grids;
 mod board_guides;
+mod board_ids_after_save;
 mod board_locked;
 mod board_locked_prims;
 mod board_measure;

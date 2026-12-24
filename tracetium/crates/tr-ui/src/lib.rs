@@ -67,6 +67,7 @@ pub mod measure;
 pub mod messages;
 pub mod migrate;
 pub mod moveshape;
+mod new_ids;
 pub mod newproject;
 mod newproject_app;
 pub mod newproject_template;

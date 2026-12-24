@@ -933,17 +933,13 @@ impl OpenProject {
         // shows such a value is read again from the project file. Either way the undo history starts again
         let structural = patched.structural() || project_text.is_some();
         let version = fresh.version;
+        let mut new_ids = None;
         if structural {
-            let rev = lb.ed.revision + 1;
             // R-Q-123 (review S2-1): the session's net colours / Remove Loops (and hidden lines the local settings
             // file did not take) stay, as the save message says; the stored file view keeps the file's values
             let mut session = fresh.board.clone();
             carry_session_switches(&lb.ed.board, &mut session, hide_kept);
-            lb.ed = tr_edit::BoardEditor::new(session);
-            lb.ed.revision = rev;
-            if let Some(sel) = self.board_selection.get_mut(doc) {
-                sel.clear();
-            }
+            new_ids = Some(crate::new_ids::read_again(lb, session));
         } else {
             // the stored file view = the session's board with the file's own net switches (R-Q-123: a later save
             // still sees the session-only colours as not in the file and says so)
@@ -952,6 +948,9 @@ impl OpenProject {
             lb.ed.mark_saved();
         }
         k.boards.insert(doc.to_string(), fresh);
+        if let Some(ids) = new_ids {
+            self.follow_new_ids(doc, &ids);
+        }
         let rules_note = if project_text.is_some() {
             format!(
                 "; project file {}: {} value{} changed ({})",
