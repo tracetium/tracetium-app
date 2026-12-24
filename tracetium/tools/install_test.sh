@@ -871,6 +871,15 @@ findtext_ok = uft.get("ok") is True and uft.get("steps_done") == uft.get("steps_
 sheets_ok = sheets_ok and findtext_ok
 note_sheets("install_test.sh Q-408 findtext_ok")
 print("Q-408 findtext", f'{uft.get("steps_done")}/{uft.get("steps_total")}', file=sys.stderr)
+# QUEUE Q-409: replacetext – Edit › Replace Text…: the saved sheets have the port and the net label SYNC (was SIG) and the
+# designator R7 (was R1)
+urt = json.load(open(os.path.join(sys.argv[6], "ui_script_replacetext.json")))
+_rt = {f: open(os.path.join(sys.argv[6], "sample_replacetext", f), "rb").read().split(b"|RECORD=") for f in ("Child.SchDoc", "Top.SchDoc")}
+replacetext_saved = [sum(r.startswith(n + b"|") and t in r for r in _rt[f]) for f, n, t in (("Child.SchDoc", b"18", b"|Name=SYNC|"), ("Top.SchDoc", b"25", b"|Text=SYNC|"), ("Child.SchDoc", b"34", b"|Text=R7|"))]
+replacetext_ok = replacetext_saved == [1, 1, 1] and urt.get("ok") is True and urt.get("steps_done") == urt.get("steps_total")
+sheets_ok = sheets_ok and replacetext_ok
+note_sheets("install_test.sh Q-409 replacetext_ok")
+print("Q-409 replacetext", replacetext_saved, f'{urt.get("steps_done")}/{urt.get("steps_total")}', file=sys.stderr)
 # QUEUE Q-406 / Q-407: alignsheet – Edit › Align and Move Selection by X, Y…: the saved Child.SchDoc has R1 at 3300, 2900
 # mil and the note at 6300, 2900 mil (file units of 10 mil)
 ual = json.load(open(os.path.join(sys.argv[6], "ui_script_alignsheet.json")))

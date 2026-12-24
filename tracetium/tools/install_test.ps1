@@ -1286,6 +1286,20 @@ $uft = Read-Json (Join-Path $Out "ui_script_findtext.json")
 $findtextOk = ($uft.ok -eq $true) -and ($uft.steps_done -eq $uft.steps_total)
 $sheetsOk = $sheetsOk -and $findtextOk; Note-Sheets 'install_test.ps1 Q-408 findtextOk'
 Write-Host "Q-408 findtext $($uft.steps_done)/$($uft.steps_total)"
+# QUEUE Q-409: replacetext - Edit > Replace Text...: the saved sheets have the port and the net label SYNC (was SIG) and the
+# designator R7 (was R1)
+$urt = Read-Json (Join-Path $Out "ui_script_replacetext.json")
+$rtRecs = @{}
+foreach ($rtDoc in "Child.SchDoc", "Top.SchDoc") {
+    $rtText = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_replacetext") $rtDoc)))
+    $rtRecs[$rtDoc] = $rtText -split [regex]::Escape("|RECORD=")
+}
+$rtPort = @($rtRecs["Child.SchDoc"] | Where-Object { $_.StartsWith("18|") -and $_.Contains("|Name=SYNC|") }).Count
+$rtLabel = @($rtRecs["Top.SchDoc"] | Where-Object { $_.StartsWith("25|") -and $_.Contains("|Text=SYNC|") }).Count
+$rtPart = @($rtRecs["Child.SchDoc"] | Where-Object { $_.StartsWith("34|") -and $_.Contains("|Text=R7|") }).Count
+$replacetextOk = ($rtPort -eq 1) -and ($rtLabel -eq 1) -and ($rtPart -eq 1) -and ($urt.ok -eq $true) -and ($urt.steps_done -eq $urt.steps_total)
+$sheetsOk = $sheetsOk -and $replacetextOk; Note-Sheets 'install_test.ps1 Q-409 replacetextOk'
+Write-Host "Q-409 replacetext port=$rtPort label=$rtLabel part=$rtPart $($urt.steps_done)/$($urt.steps_total)"
 # QUEUE Q-406 / Q-407: alignsheet - Edit > Align and Move Selection by X, Y...: the saved Child.SchDoc has R1 at 3300, 2900
 # mil and the note at 6300, 2900 mil (file units of 10 mil)
 $ual = Read-Json (Join-Path $Out "ui_script_alignsheet.json")

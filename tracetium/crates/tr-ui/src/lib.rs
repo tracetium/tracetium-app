@@ -83,6 +83,7 @@ pub(crate) use propfield::{prop_text, prop_value, text_reason, TextLimits};
 pub mod recent;
 mod recent_dialog;
 pub mod release;
+pub mod replace_text;
 pub mod route;
 pub mod rules_editor;
 pub mod saveas;
@@ -1699,6 +1700,7 @@ pub struct TracetiumApp {
     pub last_matches: Vec<(String, Vec<u64>)>,
     /// Q-408: the Find Text window and its last search.
     pub find_text: find_text::FindText,
+    pub replace_text: replace_text::ReplaceText,
     pub sheet_align: sheet_align::SheetAlign,
     /// Q-025: the open Find Similar Objects window.
     pub find_similar: Option<find_similar::FindSimilar>,
@@ -2082,6 +2084,7 @@ impl TracetiumApp {
             last_match_docs: 0,
             last_matches: Vec::new(),
             find_text: Default::default(),
+            replace_text: Default::default(),
             sheet_align: Default::default(),
             find_similar: None,
             post_filter: None,
@@ -2172,6 +2175,7 @@ impl TracetiumApp {
     /// Open a project file (PrjPcb). Replaces the open project; documents open on demand.
     pub fn open_project(&mut self, file: &Path) -> Result<(), String> {
         let mut p = OpenProject::open(file)?;
+        self.replace_text.project_changed();
         self.sheet_images.clear();
         tr_render::sheet::set_mentions(Default::default());
         // title-block special strings (=Customer, =Project …) fall back to the project parameters
@@ -3427,6 +3431,8 @@ impl TracetiumApp {
         }
         // Q-408: Ctrl+F, also from a text field
         self.find_text_keys(&ctx);
+        // Q-409: Ctrl+H, the same way
+        self.replace_text_keys(&ctx);
         // a focused text field keeps its keys (any other focused widget – a tab, a button – does not)
         let typing = ctx
             .memory(|m| m.focused())
@@ -4087,6 +4093,7 @@ impl TracetiumApp {
                     self.jump_text.clear();
                 }
                 C::FindText => self.find_text_open(),
+                C::ReplaceText => self.replace_text_open(),
                 C::Align => self.align_palette(sheet_align::Cmd::Window),
                 C::MoveBy => self.align_palette(sheet_align::Cmd::MoveBy),
                 C::FitDocument => {
@@ -5014,6 +5021,7 @@ impl TracetiumApp {
         let Some(p) = self.project.take() else {
             return;
         };
+        self.replace_text.project_changed();
         self.sheet_images.clear();
         tr_render::sheet::set_mentions(Default::default());
         tr_render::sheet::set_project_parameters(Vec::new());
@@ -6053,6 +6061,7 @@ impl TracetiumApp {
         self.kicad_part_dialog(ui);
         self.jump_window(ui);
         self.find_text_window(ui);
+        self.replace_text_window(ui);
         self.align_windows(ui);
         self.find_similar_window(&ui.ctx().clone());
         self.connections_windows(ui);
@@ -7948,6 +7957,7 @@ impl TracetiumApp {
                 ui.close();
             }
             self.find_text_menu(ui); // Q-408
+            self.replace_text_menu(ui); // Q-409
             // Edit › Select (owner click-test #4 item 1): the area modes act on the next left-drag on a canvas
             ui.add_enabled_ui(self.project.is_some(), |ui| {
                 ui.menu_button("Select", |ui| {
@@ -13951,10 +13961,7 @@ impl Viewer<'_> {
                     ui.horizontal(|ui| {
                         ui.label("Name");
                         if let Some(t) = prop_text(ui, ("pname", o.id.0), &o.name) {
-                            ed.modify(o.id, "Edit Name", |x| {
-                                x.name = t.clone();
-                                x.props.set("Name", t.clone());
-                            });
+                            place::edit_text(ed, o.id, &t);
                         }
                     });
                 }

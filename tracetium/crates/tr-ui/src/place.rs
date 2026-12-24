@@ -472,20 +472,34 @@ pub fn edit_text(ed: &mut SheetEditor, id: SchId, stored: &str) -> Option<&'stat
     if parameter_value_locked(&ed.sheet, id) {
         return None;
     }
-    let kind = ed.sheet.get(id)?.kind;
-    let stored = stored.to_string();
-    if kind == SchKind::Port {
-        ed.modify(id, "Edit Name", |x| {
-            x.name = stored.clone();
-            x.props.set("Name", stored.clone());
-        });
-        Some("Edit Name")
-    } else {
-        ed.modify(id, "Edit Text", |x| {
-            x.text = stored.clone();
-            x.props.set("Text", stored.clone());
-        });
-        Some("Edit Text")
+    let is_name = ed.sheet.get(id)?.kind == SchKind::Port;
+    let label = if is_name { "Edit Name" } else { "Edit Text" };
+    ed.modify(id, label, |x| write_text(x, is_name, stored));
+    Some(label)
+}
+
+/// Put `stored` in the name (`is_name`) or the text of `x`. A KiCad port, label or sheet pin holds its one string in
+/// both; its writer compares the text, so both follow.
+pub fn write_text(x: &mut SchObject, is_name: bool, stored: &str) {
+    let both = x.name == x.text
+        && matches!(
+            x.kind,
+            SchKind::NetLabel
+                | SchKind::Label
+                | SchKind::PowerPort
+                | SchKind::Port
+                | SchKind::SheetEntry
+        );
+    if both || !is_name {
+        x.text = stored.to_string();
+    }
+    if both || is_name {
+        x.name = stored.to_string();
+    }
+    if x.kind != SchKind::Pin {
+        // (the writer puts the fields of a pin where they belong)
+        x.props
+            .set(if is_name { "Name" } else { "Text" }, stored.to_string());
     }
 }
 

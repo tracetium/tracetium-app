@@ -44,7 +44,7 @@ pub struct Query {
 }
 
 /// One text of a sheet that matches.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct Hit {
     /// Kind of the text with its owner, e.g. `Designator`, `Pin 1 of U1`.
     pub what: String,
@@ -95,66 +95,123 @@ fn is_word(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
+/// One item of a search pattern.
+#[derive(PartialEq)]
+enum Item {
+    Char(char),
+    /// `?`
+    One,
+    /// `*`
+    Any,
+}
+
+fn fold(q: &Query, c: char) -> char {
+    if q.match_case {
+        c
+    } else {
+        c.to_lowercase().next().unwrap_or(c)
+    }
+}
+
+fn pattern(q: &Query) -> Vec<Item> {
+    q.text
+        .chars()
+        .map(|c| match c {
+            '*' if q.wildcards => Item::Any,
+            '?' if q.wildcards => Item::One,
+            c => Item::Char(fold(q, c)),
+        })
+        .collect()
+}
+
+/// May a match start or end before character `i`: always, or with Whole Words at the limit of a word (or outside of
+/// any word)?
+fn limit(q: &Query, text: &[char], i: usize) -> bool {
+    !q.whole_words || i == 0 || i == text.len() || !(is_word(text[i - 1]) && is_word(text[i]))
+}
+
+/// `on[k]` = the first `k` items of `pat` match a run that ends here: `*` also matches nothing.
+fn open_stars(pat: &[Item], on: &mut [bool]) {
+    for k in 0..pat.len() {
+        if on[k] && pat[k] == Item::Any {
+            on[k + 1] = true;
+        }
+    }
+}
+
+/// `on` after the next character `c` of the text (folded).
+fn advance(pat: &[Item], on: &mut [bool], c: char) {
+    for k in (0..pat.len()).rev() {
+        on[k + 1] = match pat[k] {
+            Item::Char(p) => on[k] && p == c,
+            Item::One => on[k],
+            Item::Any => on[k + 1],
+        };
+    }
+}
+
 /// Index after the first match of `q` in `text` (characters), None = no match. A pattern with wildcards matches
 /// anywhere in the text, like plain text does; Whole Words wants a word limit at both ends of the match.
 pub fn find(q: &Query, text: &[char]) -> Option<usize> {
-    #[derive(PartialEq)]
-    enum P {
-        Char(char),
-        One,
-        Any,
-    }
-    let fold = |c: char| {
-        if q.match_case {
-            c
-        } else {
-            c.to_lowercase().next().unwrap_or(c)
-        }
-    };
-    let pat: Vec<P> = q
-        .text
-        .chars()
-        .map(|c| match c {
-            '*' if q.wildcards => P::Any,
-            '?' if q.wildcards => P::One,
-            c => P::Char(fold(c)),
-        })
-        .collect();
+    let pat = pattern(q);
     if pat.is_empty() {
         return None;
     }
-    // is the gap before character `i` the limit of a word (or outside of any word)?
-    let limit = |i: usize| {
-        !q.whole_words || i == 0 || i == text.len() || !(is_word(text[i - 1]) && is_word(text[i]))
-    };
-    // on[k] = the first k items of the pattern match a run that ends here; one pass over the text
+    // one pass over the text
     let mut on = vec![false; pat.len() + 1];
     for i in 0..=text.len() {
-        on[0] = limit(i);
-        for k in 0..pat.len() {
-            if on[k] && pat[k] == P::Any {
-                on[k + 1] = true;
-            }
-        }
-        if on[pat.len()] && limit(i) {
+        on[0] = limit(q, text, i);
+        open_stars(&pat, &mut on);
+        if on[pat.len()] && limit(q, text, i) {
             return Some(i);
         }
-        let Some(c) = text.get(i).map(|c| fold(*c)) else {
+        let Some(c) = text.get(i) else {
             break;
         };
-        for k in (0..pat.len()).rev() {
-            on[k + 1] = match pat[k] {
-                P::Char(p) => on[k] && p == c,
-                P::One => on[k],
-                P::Any => on[k + 1],
-            };
-        }
+        advance(&pat, &mut on, fold(q, *c));
     }
     None
 }
 
+/// Every match of `q` in `text` that holds a character, from left to right without overlaps: each starts as early
+/// and ends as late as it can (`*` takes all it can get). What Replace Text replaces.
+pub fn spans(q: &Query, text: &[char]) -> Vec<std::ops::Range<usize>> {
+    let pat = pattern(q);
+    let mut found = Vec::new();
+    if find(q, text).is_none() {
+        return found;
+    }
+    let mut from = 0;
+    while from < text.len() {
+        let mut end = from;
+        if limit(q, text, from) {
+            let mut on = vec![false; pat.len() + 1];
+            on[0] = true;
+            for i in from..=text.len() {
+                open_stars(&pat, &mut on);
+                if on[pat.len()] && limit(q, text, i) {
+                    end = i;
+                }
+                let Some(c) = text.get(i) else {
+                    break;
+                };
+                advance(&pat, &mut on, fold(q, *c));
+                on[0] = false;
+                if !on.contains(&true) {
+                    break;
+                }
+            }
+        }
+        if end > from {
+            found.push(from..end);
+        }
+        from = end.max(from + 1);
+    }
+    found
+}
+
 /// The matching text in one line, cut to [`EXCERPT`] characters that hold the end of the match; None = no match.
-fn matched(q: &Query, text: &str) -> Option<String> {
+pub(crate) fn matched(q: &Query, text: &str) -> Option<String> {
     let line = text.replace("~1", " ").replace(['\r', '\n'], " ");
     let mut chars: Vec<char> = line.chars().collect();
     let end = find(q, &chars).or_else(|| {
@@ -181,7 +238,7 @@ fn matched(q: &Query, text: &str) -> Option<String> {
 }
 
 /// The texts of one object as (kind, text, hidden).
-fn texts(sheet: &Sheet, o: &SchObject) -> Vec<(String, String, bool)> {
+pub(crate) fn texts(sheet: &Sheet, o: &SchObject) -> Vec<(String, String, bool)> {
     use tr_render::harness::{CONNECTOR_TYPE, ENTRY};
     let kind = crate::sheet_props::object_kind_name(o);
     let one = |what: String, text: &str, hidden: bool| vec![(what, text.to_string(), hidden)];
@@ -271,6 +328,19 @@ fn place(sheet: &Sheet, o: &SchObject, hidden: bool) -> Option<(Vec<SchId>, Rect
     Some((ids, r))
 }
 
+/// The match of a text `what` of `o`.
+pub(crate) fn hit(sheet: &Sheet, o: &SchObject, what: String, text: String, hidden: bool) -> Hit {
+    Hit {
+        what: format!("{what}{}", of_part(sheet, o)),
+        text,
+        hidden,
+        at: pick::sheet_entry_point(sheet, o)
+            .filter(|_| o.kind == SchKind::SheetEntry)
+            .unwrap_or(o.location),
+        place: place(sheet, o, hidden),
+    }
+}
+
 /// Every matching text of `sheet`, from the top of the sheet down and from left to right; hidden texts included
 /// (marked), whatever [`Query::hidden`] says.
 pub fn find_in_sheet(sheet: &Sheet, q: &Query) -> Vec<Hit> {
@@ -283,15 +353,7 @@ pub fn find_in_sheet(sheet: &Sheet, q: &Query) -> Vec<Hit> {
             let Some(text) = matched(q, &text) else {
                 continue;
             };
-            hits.push(Hit {
-                what: format!("{what}{}", of_part(sheet, o)),
-                text,
-                hidden,
-                at: pick::sheet_entry_point(sheet, o)
-                    .filter(|_| o.kind == SchKind::SheetEntry)
-                    .unwrap_or(o.location),
-                place: place(sheet, o, hidden),
-            });
+            hits.push(hit(sheet, o, what, text, hidden));
         }
     }
     // the second record list (harness connectors): drawn, but not selectable
@@ -325,13 +387,13 @@ fn has_mentions(sheet: &Sheet) -> bool {
     sheet.live().any(|o| o.text.contains("@{\"Id\""))
 }
 
-fn plural(n: usize, one: &str, many: &str) -> String {
+pub(crate) fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
 /// `r` grown about its centre to at least [`SHOWN_MIL`] a side: the jump fills a third of the view with it, and a short
 /// text alone would leave nothing around it to tell where on the sheet it is.
-fn with_surroundings(r: Rect) -> Rect {
+pub(crate) fn with_surroundings(r: Rect) -> Rect {
     let side = mil(SHOWN_MIL);
     let (c, w, h) = (r.center(), r.width().max(side), r.height().max(side));
     Rect::new(
@@ -342,9 +404,15 @@ fn with_surroundings(r: Rect) -> Rect {
 
 /// The Messages row of a match.
 fn row(doc: &str, h: Hit) -> Message {
+    let quoted = format!("\"{}\"", h.text);
+    row_of(doc, &quoted, h)
+}
+
+/// [`row`] that starts with `what` in place of the quoted text.
+pub(crate) fn row_of(doc: &str, what: &str, h: Hit) -> Message {
     let hidden = if h.hidden { " (hidden)" } else { "" };
     // the text first: a narrow panel shows only the start of the row
-    let head = format!("[Info] \"{}\" – {}{hidden} in {doc}", h.text, h.what);
+    let head = format!("[Info] {what} – {}{hidden} in {doc}", h.what);
     match h.place {
         Some((objects, bbox)) => Message::at(
             format!("{head} at ({:.3}, {:.3}) mm", to_mm(h.at.x), to_mm(h.at.y)),
@@ -363,14 +431,14 @@ pub const NO_SHEET: &str = "Open a project with a schematic sheet first.";
 
 impl crate::TracetiumApp {
     /// The document in front when Find Text can search it (a sheet, a library symbol).
-    fn find_text_front(&self) -> Option<String> {
+    pub(crate) fn find_text_front(&self) -> Option<String> {
         let d = self.active_doc.clone()?;
         let p = self.project.as_ref()?;
         matches!(p.sheets.get(&d), Some(Ok(_))).then_some(d)
     }
 
     /// The documents a search in `scope` looks at.
-    fn find_text_docs(&self, scope: Scope) -> Vec<String> {
+    pub(crate) fn find_text_docs(&self, scope: Scope) -> Vec<String> {
         match (scope, &self.project) {
             (Scope::Document, _) => self.find_text_front().into_iter().collect(),
             (Scope::Project, Some(p)) => p
@@ -395,6 +463,7 @@ impl crate::TracetiumApp {
             self.messages.push(format!("Find Text: {NO_SHEET}"));
             return;
         }
+        self.replace_text.close(); // one window with a text to find at a time
         self.find_text.open = true;
         self.find_text.focus = true;
     }
@@ -413,6 +482,29 @@ impl crate::TracetiumApp {
             .collect()
     }
 
+    /// Object mentions show names of the compiled project; opening a sheet that has some sets them, a sheet of `docs`
+    /// that was not opened yet needs them here (and an edit since then may have renamed what they name).
+    pub(crate) fn find_text_mentions(&mut self, docs: &[String]) {
+        let Some(p) = self.project.as_mut() else {
+            return;
+        };
+        let mut mentions = false;
+        for d in docs {
+            mentions |= p.load(d).is_ok_and(has_mentions);
+        }
+        if mentions {
+            tr_render::sheet::set_mentions(p.mention_names());
+        }
+    }
+
+    /// Is (the document in front, any sheet of the project) there to search?
+    pub(crate) fn find_text_scopes(&self) -> (bool, bool) {
+        (
+            self.find_text_front().is_some(),
+            !self.find_text_docs(Scope::Project).is_empty(),
+        )
+    }
+
     /// Search: the matches become rows at the end of Messages (the rows of the last search go) and the view goes to
     /// the first one. Returns the number of matches.
     pub fn find_text_run(&mut self) -> usize {
@@ -422,18 +514,10 @@ impl crate::TracetiumApp {
         }
         let front = self.active_doc.clone();
         let docs = self.find_text_docs(q.scope);
+        self.find_text_mentions(&docs);
         let Some(p) = self.project.as_mut() else {
             return 0;
         };
-        // object mentions show names of the compiled project; opening a sheet that has some sets them, a sheet that
-        // was not opened yet needs them here (and an edit since then may have renamed what they name)
-        let mut mentions = false;
-        for d in &docs {
-            mentions |= p.load(d).is_ok_and(has_mentions);
-        }
-        if mentions {
-            tr_render::sheet::set_mentions(p.mention_names());
-        }
         let mut rows = Vec::new();
         let (mut found, mut unseen, mut sheets) = (0, 0, 0);
         let mut first = None;
@@ -519,7 +603,7 @@ impl crate::TracetiumApp {
 
     /// Bring the Messages list to the front with the rows of the search in it: a severity chip or a text filter that
     /// hides them is reset, the header is selected.
-    fn show_find_rows(&mut self, line: usize) {
+    pub(crate) fn show_find_rows(&mut self, line: usize) {
         self.show_panel(crate::Tab::Messages);
         let Some(ctx) = &self.egui_ctx else {
             return;
@@ -659,16 +743,9 @@ impl crate::TracetiumApp {
             self.find_text.open = false; // the project was closed
             return;
         }
-        let front = self.find_text_front().is_some();
-        let sheets = !self.find_text_docs(Scope::Project).is_empty();
-        // the scope that is possible now
-        let q = &mut self.find_text.query;
-        match q.scope {
-            Scope::Document if !front => q.scope = Scope::Project,
-            Scope::Project if !sheets => q.scope = Scope::Document,
-            _ => {}
-        }
-        let mut q = q.clone();
+        let (front, sheets) = self.find_text_scopes();
+        possible_scope(&mut self.find_text.query, front, sheets);
+        let mut q = self.find_text.query.clone();
         let status = self.find_text_status();
         let focus = std::mem::take(&mut self.find_text.focus);
         let mut open = true;
@@ -680,47 +757,12 @@ impl crate::TracetiumApp {
             .resizable(false)
             .show(ui.ctx(), |ui| {
                 ui.horizontal(|ui| {
-                    let label = ui.label("Text to find");
-                    let r = egui::TextEdit::singleline(&mut q.text)
-                        .id(field_id())
-                        .desired_width(240.0)
-                        .show(ui);
-                    let field = r.response.response.labelled_by(label.id);
-                    if focus {
-                        field.request_focus();
-                        let mut state = r.state;
-                        let all = egui::text::CCursorRange::two(
-                            egui::text::CCursor::new(0),
-                            egui::text::CCursor::new(q.text.chars().count()),
-                        );
-                        state.cursor.set_char_range(Some(all));
-                        state.store(ui.ctx(), field_id());
-                    }
-                    if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    if text_field(ui, "Text to find", field_id(), &mut q.text, focus) {
                         go = Some(true);
                     }
                 });
-                ui.horizontal(|ui| {
-                    ui.label("Scope");
-                    ui.add_enabled_ui(front, |ui| {
-                        ui.radio_value(&mut q.scope, Scope::Document, "Current Document")
-                            .on_disabled_hover_text("The document in front is not a sheet.");
-                    });
-                    ui.add_enabled_ui(sheets, |ui| {
-                        ui.radio_value(&mut q.scope, Scope::Project, "Project Documents")
-                            .on_disabled_hover_text("The project has no schematic sheet.");
-                    });
-                });
-                ui.horizontal(|ui| {
-                    ui.checkbox(&mut q.match_case, "Match Case")
-                        .on_hover_text("Tell capital and small letters apart.");
-                    ui.checkbox(&mut q.whole_words, "Whole Words")
-                        .on_hover_text("SIG finds SIG and SIG-1, but not SIG_IN or SIGNAL.");
-                    ui.checkbox(&mut q.wildcards, "Wildcards * ?")
-                        .on_hover_text("* stands for any characters, ? for one character.");
-                    ui.checkbox(&mut q.hidden, "Hidden Text")
-                        .on_hover_text("Also find hidden parameters, pin names and pin numbers.");
-                });
+                scope_row(ui, &mut q, front, sheets);
+                option_row(ui, &mut q);
                 ui.horizontal(|ui| {
                     ui.add_enabled_ui(!q.text.is_empty(), |ui| {
                         let why = "Type the text to find first.";
@@ -764,6 +806,71 @@ impl crate::TracetiumApp {
             self.find_text_next(forward);
         }
     }
+}
+
+/// Keep the scope of `q` to what there is to search.
+pub(crate) fn possible_scope(q: &mut Query, front: bool, sheets: bool) {
+    match q.scope {
+        Scope::Document if !front => q.scope = Scope::Project,
+        Scope::Project if !sheets => q.scope = Scope::Document,
+        _ => {}
+    }
+}
+
+/// A labelled one-line text; `focus` = give it the keyboard with its text selected. True = Enter in it.
+pub(crate) fn text_field(
+    ui: &mut egui::Ui,
+    label: &str,
+    id: egui::Id,
+    text: &mut String,
+    focus: bool,
+) -> bool {
+    let label = ui.label(label);
+    let r = egui::TextEdit::singleline(text)
+        .id(id)
+        .desired_width(240.0)
+        .show(ui);
+    let field = r.response.response.labelled_by(label.id);
+    if focus {
+        field.request_focus();
+        let mut state = r.state;
+        let all = egui::text::CCursorRange::two(
+            egui::text::CCursor::new(0),
+            egui::text::CCursor::new(text.chars().count()),
+        );
+        state.cursor.set_char_range(Some(all));
+        state.store(ui.ctx(), id);
+    }
+    field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
+}
+
+/// Which sheets are searched.
+pub(crate) fn scope_row(ui: &mut egui::Ui, q: &mut Query, front: bool, sheets: bool) {
+    ui.horizontal(|ui| {
+        ui.label("Scope");
+        ui.add_enabled_ui(front, |ui| {
+            ui.radio_value(&mut q.scope, Scope::Document, "Current Document")
+                .on_disabled_hover_text("The document in front is not a sheet.");
+        });
+        ui.add_enabled_ui(sheets, |ui| {
+            ui.radio_value(&mut q.scope, Scope::Project, "Project Documents")
+                .on_disabled_hover_text("The project has no schematic sheet.");
+        });
+    });
+}
+
+/// The options of the comparison.
+pub(crate) fn option_row(ui: &mut egui::Ui, q: &mut Query) {
+    ui.horizontal(|ui| {
+        ui.checkbox(&mut q.match_case, "Match Case")
+            .on_hover_text("Tell capital and small letters apart.");
+        ui.checkbox(&mut q.whole_words, "Whole Words")
+            .on_hover_text("SIG finds SIG and SIG-1, but not SIG_IN or SIGNAL.");
+        ui.checkbox(&mut q.wildcards, "Wildcards * ?")
+            .on_hover_text("* stands for any characters, ? for one character.");
+        ui.checkbox(&mut q.hidden, "Hidden Text")
+            .on_hover_text("Also find hidden parameters, pin names and pin numbers.");
+    });
 }
 
 fn field_id() -> egui::Id {
@@ -824,6 +931,24 @@ mod tests {
         assert!(hit("R1*", "*w", "R123"));
         assert!(!hit("r1*", "*c", "R123"));
         assert!(hit("*", "*", "x"));
+    }
+
+    #[test]
+    fn spans_exist_exactly_where_find_matches() {
+        for text in ["", "a", "SIG SIG_A aSIG", "aaab ab", "x*y? +3V3A"] {
+            let chars: Vec<char> = text.chars().collect();
+            for pat in ["", "a", "sig", "aab", "a?", "*b", "s*g", "+3V3", "*"] {
+                for opts in ["", "w", "*", "*w", "c"] {
+                    let q = q(pat, opts);
+                    let s = spans(&q, &chars);
+                    let some = find(&q, &chars).is_some_and(|_| !text.is_empty());
+                    assert_eq!(!s.is_empty(), some, "{pat:?} {opts:?} in {text:?}");
+                    assert!(s.windows(2).all(|w| w[0].end <= w[1].start));
+                    // each one is a match on its own
+                    assert!(s.iter().all(|r| find(&q, &chars[r.clone()]).is_some()));
+                }
+            }
+        }
     }
 
     #[test]
