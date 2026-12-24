@@ -10,6 +10,7 @@ mod guide_scripts;
 mod hierarchy_scripts;
 mod lib_update_scripts;
 mod net_colour_scripts;
+mod report_scripts;
 mod reposition_scripts;
 mod save_scripts;
 mod select_scripts;
@@ -30,6 +31,7 @@ pub(super) const MODULES: &[Lookup] = &[
     lib_update_scripts::script,
     placetab_scripts::script,
     reposition_scripts::script,
+    report_scripts::script,
     save_scripts::script,
     sheet_from_scripts::script,
     select_scripts::script,
