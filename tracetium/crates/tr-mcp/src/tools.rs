@@ -1368,7 +1368,7 @@ pub fn all() -> Vec<ToolDef> {
                 "designator": {"type": "string", "maxLength": 255},
                 "to": point("New position of the reference point, mm"),
                 "rotate_by": {"type": "number", "minimum": -360, "maximum": 360},
-                "flip": {"type": "boolean"}}), &["designator"]),
+                "flip": {"type": "boolean", "description": "To the other board side: mirrored about the middle of its outline, with `to` about its reference point"}}), &["designator"]),
             output: out(json!({"document": {"type": "string"}, "designator": {"type": "string"}, "id": {"type": "integer"},
                 "rotation": {"type": "number"}, "side": {"type": "string"},
                 "undo": {"type": "array", "items": {"type": "string"}}})),

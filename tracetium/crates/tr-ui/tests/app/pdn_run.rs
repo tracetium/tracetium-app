@@ -10,13 +10,13 @@ use egui_kittest::Harness;
 use tr_edit::BoardEditor;
 use tr_model::units::{mm, Point};
 use tr_model::{Board, Layer, ObjectId};
-use tr_pdn::NetKey;
+use tr_pdn::{CancelToken, NetKey};
 use tr_pdn_tree::edit::{candidates, Part};
-use tr_pdn_tree::settings::{Limit, NetRole, PowerNetwork};
+use tr_pdn_tree::settings::{Detail, Limit, NetRole, PowerNetwork};
 use tr_render::power_map::MapKind;
 use tr_ui::pdn::change::{Change, Field};
 use tr_ui::pdn::results::NO_RESULT;
-use tr_ui::pdn::run::{Analysis, WayOut};
+use tr_ui::pdn::run::{analyse, Analysis, Stage, WayOut};
 use tr_ui::pdn::tables::{Kind, Tables};
 use tr_ui::pdn::view::Step;
 use tr_ui::TracetiumApp;
@@ -395,6 +395,41 @@ fn a_cancelled_run_leaves_the_result() {
     h.step();
     assert!(h.state().pdn.runs.running.is_none());
     assert!(messages(&h).contains("cancelled"));
+}
+
+/// X2: a cancel reaches the solver at work, which ends early instead of calculating to its end for nobody.
+#[test]
+fn timing_a_cancel_ends_the_solver_early() {
+    use std::time::{Duration, Instant};
+    let mut h = ready("cancel-solver");
+    run(&mut h, "Run Analysis");
+    let a = done(&h);
+    let (board, mut inputs) = (a.board.clone(), a.inputs.clone());
+    inputs.detail = Detail::Fine;
+    // the time from the start of the solver to the answer
+    let solve = |cancel_after: Option<Duration>| {
+        let token = CancelToken::new();
+        let start = std::cell::Cell::new(None);
+        let answer = analyse(board.clone(), inputs.clone(), &token, &|stage| {
+            if stage != Stage::Solve {
+                return;
+            }
+            start.set(Some(Instant::now()));
+            if let Some(wait) = cancel_after {
+                let token = token.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(wait);
+                    token.cancel();
+                });
+            }
+        });
+        (answer.is_some(), start.get().unwrap().elapsed())
+    };
+    let (answered, whole) = solve(None);
+    assert!(answered);
+    let (answered, cut) = solve(Some(whole / 20));
+    assert!(!answered);
+    assert!(cut < whole / 2, "whole {whole:?}, cancelled {cut:?}");
 }
 
 /// X4: a change of the board or of an input marks the result, Undo to what was calculated takes the mark away.
