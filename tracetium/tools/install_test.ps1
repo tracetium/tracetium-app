@@ -1205,8 +1205,9 @@ $ptlA2 = [string][char]0x14 + [char]0 + [char]0 + [char]0 + [char]0xC4 + [char]0
 $ptlRecs = @([regex]::Matches($ptlText, '\|RECORD=1[34]\|[^\x00]*') | ForEach-Object { $_.Value + '|' })
 $ptlLine = @($ptlRecs | Where-Object { $_.StartsWith('|RECORD=13|') -and $_.Contains('|LineWidth=2|') })
 $ptlRect = @($ptlRecs | Where-Object { $_.StartsWith('|RECORD=14|') -and $_.Contains('|Location.X=30|') -and -not $_.ToUpper().Contains('ISSOLID') })
+$ptlBody = @($ptlRecs | Where-Object { $_.ToUpper().Contains('|ISNOTACCESIBLE=T|') }) # Q-452: both drawn graphics are the body of the symbol
 $ptlPad = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path $samplePtl "Sample.PcbLib")))
-$placetablOk = $ptlText.Contains($ptlA1) -and $ptlText.Contains($ptlA2) -and -not $ptlText.Contains([string][char]2 + 'A3') -and ($ptlLine.Count -eq 1) -and ($ptlRect.Count -eq 1) -and $ptlPad.Contains([string][char]2 + 'P5' + [char]1)
+$placetablOk = $ptlText.Contains($ptlA1) -and $ptlText.Contains($ptlA2) -and -not $ptlText.Contains([string][char]2 + 'A3') -and ($ptlLine.Count -eq 1) -and ($ptlRect.Count -eq 1) -and ($ptlBody.Count -eq 2) -and $ptlPad.Contains([string][char]2 + 'P5' + [char]1)
 $sheetsOk = $sheetsOk -and ($uptl.ok -eq $true) -and ($uptl.steps_done -eq $uptl.steps_total) -and $placetablOk; Note-Sheets 'install_test.ps1:808 $sheetsOk = $sheetsOk -and ($uptl.ok -eq $true) -and ($uptl.steps_done -eq $uptl.steps_total) -and $placetablO'
 # QUEUE Q-010: placement defaults survive a restart – placement.json after the first run holds SIG7, the second run
 # showed it, placed net label SIG7 (saved) and stored the counted-up SIG8
