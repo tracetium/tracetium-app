@@ -144,21 +144,17 @@ pub fn place_click(
 
 /// Does a click at `p` end the wire (`bus`: the bus) being placed? Measured in RefEDA (Q-477): a wire ends on every
 /// electrical point of another object – anywhere on a wire or bus, the end of a shown pin, a port end, sheet entry,
-/// power port, net label, No ERC marker, bus entry and harness entry; a bus ends on another bus, a bus label and a port
-/// with a bus name, not on a wire. The command itself goes on. UNVERIFIED: a sheet entry with a bus name as the end of
-/// a bus.
+/// power port, net label, No ERC marker, bus entry and harness entry; a bus ends on another bus, a net label, a port end
+/// and a sheet entry, whatever their name, not on a wire. The command itself goes on. UNVERIFIED for a bus: a pin, a
+/// power port, a No ERC marker, a bus entry and a harness entry (they do not end it here).
 pub fn ends_line(sheet: &Sheet, p: Point, bus: bool) -> bool {
     let at = |o: &SchObject| connection_points(sheet, o).contains(&p);
     let on = |o: &SchObject| o.points.windows(2).any(|w| on_segment(p, w[0], w[1]));
-    let many = |name: &str| !bus || tr_conn::bus_elements(name).is_some();
     sheet.live().any(|o| match o.kind {
         SchKind::Bus => on(o),
         SchKind::Wire => !bus && on(o),
-        SchKind::NetLabel => at(o) && many(&o.text),
-        SchKind::Port => at(o) && many(&o.name),
-        SchKind::Pin | SchKind::SheetEntry | SchKind::PowerPort | SchKind::BusEntry => {
-            !bus && at(o)
-        }
+        SchKind::NetLabel | SchKind::Port | SchKind::SheetEntry => at(o),
+        SchKind::Pin | SchKind::PowerPort | SchKind::BusEntry => !bus && at(o),
         SchKind::NoErc => !bus && o.location == p,
         _ => false,
     }) || (!bus && tr_conn::harness_entry_points(sheet).contains(&p))
