@@ -1,4 +1,4 @@
-# Temporary, on this branch only: the same ui-script with every graphics choice in turn, on one machine.
+# Temporary, on this branch only: the failed steps of the installed-app test of run 51466762300, and the screen modes.
 name: frame-time
 on:
   push:
@@ -7,45 +7,31 @@ permissions:
   contents: read
   actions: read
 jobs:
-  measure:
-    runs-on: windows-latest
-    timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        machine: [1, 2, 3, 4]
+  reports:
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: installer-Windows
-          path: ${{ runner.temp }}/installer
-          run-id: 51458763389
+          pattern: install-test-Windows-shard-*
+          run-id: 51466762300
           github-token: ${{ github.token }}
-      - name: measure
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - run: |
+          python3 - <<'P'
+          import json,glob
+          for f in sorted(glob.glob('install-test-Windows-shard-*/ui_script*.json')):
+              try: u=json.load(open(f,encoding='utf-8-sig'))
+              except Exception as e: print('BADJSON',f,e); continue
+              if u.get('ok') and u.get('steps_done')==u.get('steps_total'): continue
+              b=[s for s in u.get('steps',[]) if s.get('ok') is False][:2]
+              print('FAIL',f.split('/')[-1],u.get('steps_done'),'/',u.get('steps_total'))
+              for s in b: print('    ',s.get('path'),'|',str(s.get('step'))[:200],'|',str(s.get('detail'))[:500])
+          P
+  screen:
+    runs-on: windows-latest
+    steps:
+      - shell: powershell
         run: |
-          $inst = Get-ChildItem "$env:RUNNER_TEMP/installer" -Filter "*.exe" | Select-Object -First 1
-          Start-Process $inst.FullName -ArgumentList "/S" -Wait
-          $exe = Get-ChildItem "$env:LOCALAPPDATA","$env:ProgramFiles" -Recurse -Filter tracetium.exe -ErrorAction SilentlyContinue | Select-Object -First 1
-          "INFO cpu $((Get-CimInstance Win32_Processor | Select-Object -First 1).Name)"
-          "INFO warp $((Get-Item C:\Windows\System32\d3d10warp.dll).VersionInfo.FileVersion)"
-          $rel = gh api repos/pal1000/mesa-dist-win/releases/tags/26.3.2 | ConvertFrom-Json
-          $a = $rel.assets | Where-Object { $_.name -like "mesa3d-*-release-msvc.7z" } | Select-Object -First 1
-          Invoke-WebRequest $a.browser_download_url -OutFile mesa.7z; 7z x mesa.7z -omesa | Out-Null
-          Copy-Item $exe.DirectoryName mesaapp -Recurse; Copy-Item mesa/x64/*.dll mesaapp -Force
-          $k = 0
-          foreach ($v in @("default","dx12","mesa-gl","dx12","default","mesa-gl")) {
-            $k++; $e = $exe.FullName; $env:WGPU_BACKEND = $null; $env:GALLIUM_DRIVER = $null
-            if ($v -eq "dx12") { $env:WGPU_BACKEND = "dx12" }
-            if ($v -eq "mesa-gl") { $env:WGPU_BACKEND = "gl"; $env:GALLIUM_DRIVER = "llvmpipe"; $e = (Get-Item mesaapp\tracetium.exe).FullName }
-            & $e --write-sample "$PWD\s$k" | Out-Null; Start-Sleep 2
-            $w = [Diagnostics.Stopwatch]::StartNew()
-            $p = Start-Process $e -ArgumentList "--ui-script","pair","$PWD\r$k.json","$PWD\s$k\Demo.PrjPcb" -PassThru -RedirectStandardError "r$k.err" -RedirectStandardOutput "r$k.out"
-            $null = $p.Handle
-            $done = $p.WaitForExit(170000); $c = [int]$p.TotalProcessorTime.TotalSeconds; if (-not $done) { $p.Kill() }
-            $fr = 0; if (Test-Path "r$k.json") { $fr = (Get-Content "r$k.json" -Raw | ConvertFrom-Json).frames }
-            "RESULT $k $v finished=$done exit=$($p.ExitCode) wall=$([math]::Round($w.Elapsed.TotalSeconds,1))s cpu=${c}s frames=$fr"
-            Get-Content "r$k.err" -TotalCount 5
-          }
+          Get-Command Set-DisplayResolution -ErrorAction SilentlyContinue | Out-String
+          Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Screen]::AllScreens | Out-String
+          try { Set-DisplayResolution -Width 1920 -Height 1080 -Force; Start-Sleep 3 } catch { "ERR $_" }
+          powershell -c "Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Screen]::AllScreens | Out-String"
