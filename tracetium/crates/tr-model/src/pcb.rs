@@ -172,6 +172,10 @@ impl ComponentKind {
     }
 }
 
+/// Corner cut of an octagonal pad as a fraction of its shorter side: 80 × 80 mil is cut by 20 mil, 100 × 60 by 15,
+/// 200 × 40 by 10. A mask or paste opening takes it from its own, grown or shrunk size.
+pub const OCTAGON_CUT: f64 = 0.25;
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum PadShapeKind {
     /// Circle when x == y, obround (stadium) otherwise.
@@ -181,9 +185,8 @@ pub enum PadShapeKind {
     RoundedRect {
         radius_pct: u8,
     },
-    /// Octagon convention (0.4.0, UNVERIFIED vs the reference's Gerber – R4 checks it): every corner is cut by
-    /// (1 − 1/√2) × the shorter side, i.e. a regular octagon for square pads; non-square pads keep straight long
-    /// edges.
+    /// Every corner is cut by [`OCTAGON_CUT`] × the shorter side, the same along both axes (45°). Not a regular
+    /// octagon, not even on a square pad. Measured in RefEDA's Gerber output (Q-438).
     Octagon,
     /// Corner chamfer as percent of the shorter side / 2; which corners: bit 0 = top-left, 1 = top-right,
     /// 2 = bottom-left, 3 = bottom-right.
@@ -191,6 +194,48 @@ pub enum PadShapeKind {
         chamfer_pct: u8,
         corners: u8,
     },
+}
+
+impl PadShapeKind {
+    /// The 45° corner cut of a pad with this shorter side: its leg and the cut corners (bits as in
+    /// [`PadShapeKind::Chamfered`]). `None` = a shape without cut corners.
+    pub fn corner_cut(self, shorter_side: f64) -> Option<(f64, u8)> {
+        let (cut, corners) = match self {
+            PadShapeKind::Octagon => (OCTAGON_CUT * shorter_side, 0b1111),
+            PadShapeKind::Chamfered {
+                chamfer_pct,
+                corners,
+            } => (
+                shorter_side / 2.0 * f64::from(chamfer_pct.min(100)) / 100.0,
+                corners & 0b1111,
+            ),
+            PadShapeKind::Round | PadShapeKind::Rect | PadShapeKind::RoundedRect { .. } => {
+                return None
+            }
+        };
+        (cut > 0.0 && corners != 0).then_some((cut, corners))
+    }
+
+    /// Outline of an `x` × `y` rectangle around the origin with the corners of this shape cut, counter-clockwise from
+    /// the bottom-left corner. A shape without cut corners gives the plain rectangle.
+    pub fn cut_rect(self, x: f64, y: f64) -> Vec<(f64, f64)> {
+        let (hx, hy) = (x / 2.0, y / 2.0);
+        let (c, corners) = self.corner_cut(x.min(y)).unwrap_or((0.0, 0));
+        let mut v = Vec::with_capacity(8);
+        for (bit, corner, cut) in [
+            (2, (-hx, -hy), [(-hx, -hy + c), (-hx + c, -hy)]),
+            (3, (hx, -hy), [(hx - c, -hy), (hx, -hy + c)]),
+            (1, (hx, hy), [(hx, hy - c), (hx - c, hy)]),
+            (0, (-hx, hy), [(-hx + c, hy), (-hx, hy - c)]),
+        ] {
+            if corners & (1 << bit) != 0 {
+                v.extend(cut);
+            } else {
+                v.push(corner);
+            }
+        }
+        v
+    }
 }
 
 /// Copper shape of a pad on one layer, relative to the pad centre before the pad rotation.

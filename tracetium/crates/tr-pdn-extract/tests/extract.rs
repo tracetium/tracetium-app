@@ -119,7 +119,7 @@ fn every_pad_shape_has_its_area_and_a_terminal() {
         size_y: mm(y),
         offset: Point::ORIGIN,
     };
-    let leg = 0.5 * (2.0 - 2f64.sqrt()); // regular octagon of width 1
+    let leg = 0.25; // octagon of width 1
     let cases = [
         (simple(PadShapeKind::Round, 0.4, 0.4), PI * 0.04),
         (simple(PadShapeKind::Round, 2.0, 1.0), 1.0 + PI * 0.25),
