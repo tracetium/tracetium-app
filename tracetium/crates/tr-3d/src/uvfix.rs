@@ -817,10 +817,11 @@ pub mod budget {
         NominalClock(fresh)
     }
 
-    /// Elapsed time of a phase on this thread's budget clock: the nominal clock when it runs, else `None`
-    /// (the caller then uses its own clock).
-    pub fn nominal_elapsed_since(start: Instant) -> Option<Duration> {
-        is_nominal().then(|| now().saturating_duration_since(start))
+    /// Time on this thread's nominal clock since it was started ([`nominal_clock`]); `None` when it does not run
+    /// (the caller then uses its own clock). A start taken from the real clock would be ahead of the nominal one.
+    pub fn nominal_elapsed() -> Option<Duration> {
+        let (start, _, _) = NOMINAL.with(|c| c.get())?;
+        Some(now().saturating_duration_since(start))
     }
 
     /// Budget checks on this thread that found the wall-clock cap of the nominal clock passed (and reset it);
