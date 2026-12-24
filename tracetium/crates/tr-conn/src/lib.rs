@@ -128,6 +128,12 @@ pub fn higher_level_first(prjpcb: &str) -> bool {
     design_value(prjpcb, "NameNetsHierarchically") == Some("1")
 }
 
+/// The project option "Append Sheet Numbers to Local Nets" (`AppendSheetNumberToLocalNets` of `[Design]`). Off without
+/// the key.
+pub fn sheet_numbers(prjpcb: &str) -> bool {
+    design_value(prjpcb, "AppendSheetNumberToLocalNets") == Some("1")
+}
+
 fn design_value<'a>(prjpcb: &'a str, key: &str) -> Option<&'a str> {
     options::section(prjpcb, "Design")
         .into_iter()
@@ -491,6 +497,9 @@ pub struct Options {
     /// Among names of one kind the one of the highest sheet names the net, and an auto name comes from a part of the
     /// highest sheet ([`higher_level_first`], MEASURED on two levels); not in Flat and Global scope (MEASURED). Off = the first in the alphabet on any sheet.
     pub higher_level_first: bool,
+    /// A net named by a net label gets the number of its sheet ([`sheet_numbers`]; what gets none:
+    /// `sheet_number.rs`).
+    pub sheet_numbers: bool,
     /// Net names as KiCad's own netlist gives them (measured against that program's netlist export, tr-io-kicad):
     /// labels with their sheet path, `Net-(R1-Pad1)` / `unconnected-(U1-NC-Pad5)` for the others. `Some(format
     /// version of the root sheet)` – one detail follows the release that wrote the file. `None` = the reference
@@ -523,6 +532,7 @@ impl Default for Options {
             entry_names: true,
             power_names_first: false,
             higher_level_first: false,
+            sheet_numbers: false,
             kicad_names: None,
             footprint_field: false,
             class_gen: classes::ClassGen::default(),
@@ -556,6 +566,7 @@ impl Options {
             entry_names: sheet_entries_name_nets(text),
             power_names_first: power_ports_first(text),
             higher_level_first: higher_level_first(text),
+            sheet_numbers: sheet_numbers(text),
             kicad_names: None,
             footprint_field: false,
             class_gen: classes::ClassGen::from_prjpcb(text),
@@ -690,6 +701,8 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
     let mut names: Vec<(usize, u8, String)> = Vec::new();
     // with `Options::higher_level_first`: (first node of a placed sheet, how many sheets are above it)
     let mut levels: Vec<(usize, usize)> = Vec::new();
+    // filled with `Options::sheet_numbers`
+    let mut numbers = sheet_number::Numbers::default();
     let power_rank = if opts.power_names_first { 0 } else { 2 };
     // the same for `Options::kicad_names`: (node, priority, name with its sheet path)
     let mut knames: Vec<(usize, (u8, usize), String)> = Vec::new();
@@ -1205,10 +1218,12 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
             net_objects.push((n, si, o.id));
             off_sheet_links.connector(connector_group[ii], &o.text, n);
         }
+        let mut own_labels: Vec<(usize, &str)> = Vec::new();
         for o in sh.of_kind(SchKind::NetLabel) {
             let n = d.add();
             attach(&mut d, n, o.location, true);
             label_nodes.push((n, o.id, o.text.clone()));
+            own_labels.push((n, o.text.as_str()));
             ident(&mut join, &mut names, ii, n, 1, &local(&o.text));
             knames.push((n, (2, kdepth), format!("{kpath}{}", kicad_escape(&o.text))));
             idents.push((n, "Net Label", o.text.clone()));
@@ -1218,8 +1233,14 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
                 join.entry(format!("lbl:{}", o.text)).or_default().push(n);
             }
         }
+        if opts.sheet_numbers && chan.is_none() {
+            numbers.sheet(ii, sh, own_labels.into_iter());
+        }
         for o in sh.of_kind(SchKind::Port) {
             let n = d.add();
+            if opts.sheet_numbers {
+                numbers.port(n, ii);
+            }
             if port_far_end(o).is_none() {
                 out_of_range.push(format!("{}: the far end of port {}", s.doc, o.name));
             }
@@ -1575,8 +1596,8 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
         let r = d.find(n);
         id_of.entry(r).or_default().push((k, t));
     }
-    // (rank, level, name)
-    let mut found: HashMap<usize, (u8, usize, String)> = HashMap::new();
+    // (rank, level, name, its node)
+    let mut found: HashMap<usize, (u8, usize, String, usize)> = HashMap::new();
     for (n, prio, name) in names {
         if name.is_empty() || shared.contains(&n) || without_name.contains(&n) {
             continue;
@@ -1585,14 +1606,25 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
         let at = (prio, level(n));
         let better = found
             .get(&r)
-            .is_none_or(|(p, l, m)| at < (*p, *l) || (at == (*p, *l) && first_name(&name, m)));
+            .is_none_or(|(p, l, m, _)| at < (*p, *l) || (at == (*p, *l) && first_name(&name, m)));
         if better {
-            found.insert(r, (at.0, at.1, name));
+            found.insert(r, (at.0, at.1, name, n));
         }
     }
     let mut best: HashMap<usize, (u8, String)> = found
         .into_iter()
-        .map(|(r, (prio, _, name))| (r, (prio, name)))
+        .map(|(r, (prio, _, name, n))| {
+            let power = || {
+                id_of
+                    .get(&r)
+                    .is_some_and(|v| v.iter().any(|(kind, _)| *kind == "Power Port"))
+            };
+            let name = match numbers.of(n, &mut d) {
+                Some(number) if !power() => format!("{name}_{number}"),
+                _ => name,
+            };
+            (r, (prio, name))
+        })
         .collect();
     if opts.kicad_names.is_some() {
         best.clear();
@@ -2158,6 +2190,7 @@ pub mod params;
 pub mod physical;
 pub mod protel;
 mod rule_compare;
+mod sheet_number;
 pub mod sync;
 
 /// Elements of a bus name (`D[0..7]` → D0 … D7, `A[3..1]` → A3, A2, A1); `None` for a plain net name.

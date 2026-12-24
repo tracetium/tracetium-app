@@ -2,7 +2,7 @@
 //! Names Take Priority. The expected names are the measured ones; where a case was not measured the test says so.
 use super::off_sheet::{nets, Draw, On, On::*, Project};
 use tr_conn::{Netlist, Options, Scope};
-use tr_model::sch::SchKind;
+use tr_model::sch::{SchId, SchKind};
 use tr_model::units::{mil, Point};
 
 fn options(scope: Scope, ports: bool, entries: bool, power: bool) -> Options {
@@ -324,4 +324,115 @@ fn an_auto_name_comes_from_a_part_of_the_higher_sheet_with_the_option() {
         assert_eq!(o.higher_level_first, higher);
         assert_eq!(nets(&p.compile_with(&o)), [format!("{want}: B72 D72")]);
     }
+}
+
+/// Gives the sheets `doc` their number (the sheet parameter SheetNumber).
+fn numbered(mut p: Project, numbers: &[(&str, &str)]) -> Project {
+    for (doc, sheet) in &mut p.0 {
+        if let Some((_, number)) = numbers.iter().find(|(d, _)| d == doc) {
+            let mut o = Draw::at(SchKind::Parameter, 0.0, 0.0);
+            o.id = SchId(sheet.objects.len() as u32);
+            o.name = "SheetNumber".into();
+            o.text = (*number).into();
+            sheet.objects.push(o);
+        }
+    }
+    p
+}
+
+fn with_numbers(p: &Project, scope: Scope, higher: bool) -> Vec<String> {
+    let nl = p.compile_with(&Options {
+        sheet_numbers: true,
+        higher_level_first: higher,
+        ..options(scope, false, true, false)
+    });
+    nets(&nl)
+}
+
+#[test]
+fn a_local_label_gets_the_number_of_its_sheet() {
+    let sheets = |a: &[On], b: &[On], n: [&'static str; 2]| {
+        let p = Project::of(vec![
+            ("A.SchDoc", Draw::default().part("A1", true, a)),
+            ("B.SchDoc", Draw::default().part("B1", true, b)),
+        ]);
+        numbered(p, &[("A.SchDoc", n[0]), ("B.SchDoc", n[1])])
+    };
+    let loc = &[Label("LOC")];
+    let flat = |n| with_numbers(&sheets(loc, loc, n), Scope::Flat, false);
+    assert_eq!(flat(["30", "20"]), ["LOC_20: B1", "LOC_30: A1"]);
+    assert_eq!(flat(["2A", "*"]), ["LOC: B1", "LOC_2A: A1"]);
+    assert_eq!(flat(["", "7"]), ["LOC: A1", "LOC_7: B1"]);
+    assert_eq!(flat(["30", "30"]), ["LOC_30: A1", "LOC_30: B1"]);
+    // Global: one net with one number (which one was not found out: the first sheet's)
+    let global = with_numbers(&sheets(loc, loc, ["30", "20"]), Scope::Global, false);
+    assert_eq!(global, ["LOC_30: A1 B1"]);
+    // no number: a power port or a port of the sheet on the net, an automatic name
+    for (a, want) in [
+        (&[Label("L"), Power("VCC")][..], "L: A1"),
+        (&[Label("L"), Port("P")], "L: A1"),
+        (&[Power("VCC")], "VCC: A1"),
+        (&[], "NetA1_1: A1"),
+    ] {
+        let p = sheets(a, &[], ["1", "2"]);
+        let got = with_numbers(&p, Scope::Flat, false);
+        assert!(got.iter().any(|n| n == want), "{want}: {got:?}");
+    }
+    // without the option no name has a number
+    let off =
+        sheets(loc, loc, ["30", "20"]).compile_with(&options(Scope::Flat, false, true, false));
+    assert_eq!(nets(&off), ["LOC: A1", "LOC: B1"]);
+}
+
+#[test]
+fn the_number_is_that_of_the_sheet_of_the_label_that_names_the_net() {
+    let of = |top: &[On], sub: &[On], higher| {
+        let p = two_levels(top, sub, ["R1", "R2"]);
+        let p = numbered(p, &[("Top.SchDoc", "10"), ("Sub.SchDoc", "20")]);
+        with_numbers(&p, Scope::Automatic, higher)
+    };
+    // the port is on the lower sheet: the label above gets its number, the one below does not
+    assert_eq!(
+        of(&[Label("AH1")], &[Label("BH1")], false),
+        ["AH1_10: R1 R2"]
+    );
+    assert_eq!(of(&[Label("BH2")], &[Label("AH2")], false), ["AH2: R1 R2"]);
+    assert_eq!(
+        of(&[Label("BH2")], &[Label("AH2")], true),
+        ["BH2_10: R1 R2"]
+    );
+    // label and port above
+    assert_eq!(of(&[Label("ZT1"), Port("P")], &[], false), ["ZT1: R1 R2"]);
+}
+
+#[test]
+fn channels_and_bus_elements_get_no_sheet_number() {
+    let mut p = channels(false);
+    for (doc, sheet) in &mut p.0 {
+        if *doc == "A.SchDoc" {
+            let mut l = Draw::at(SchKind::NetLabel, 500.0, 0.0);
+            l.id = SchId(sheet.objects.len() as u32);
+            l.text = "LOC".into();
+            sheet.objects.push(l);
+        }
+    }
+    let p = numbered(p, &[("A.SchDoc", "20")]);
+    assert_eq!(
+        with_numbers(&p, Scope::Automatic, false),
+        ["LOC_CH1: J1_CH1", "LOC_CH2: J1_CH2", "LOC_CH3: J1_CH3"]
+    );
+    let mut d = Draw::default()
+        .part("A1", true, &[Label("D0")])
+        .part("A2", true, &[Label("E0")]);
+    let mut bus = Draw::at(SchKind::Bus, 0.0, 0.0);
+    bus.points = vec![Point::mil(5000.0, 0.0), Point::mil(5000.0, 1000.0)];
+    d.add(bus);
+    let mut l = Draw::at(SchKind::NetLabel, 5000.0, 500.0);
+    l.text = "D[0..3]".into();
+    d.add(l);
+    let p = numbered(Project::one(d), &[("A.SchDoc", "20")]);
+    assert_eq!(
+        with_numbers(&p, Scope::Automatic, false),
+        ["D0: A1", "E0_20: A2"]
+    );
 }

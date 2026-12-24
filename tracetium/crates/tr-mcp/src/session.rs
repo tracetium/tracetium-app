@@ -6556,6 +6556,7 @@ fn project_options_json(s: &tr_ui::projopts::Settings) -> Value {
         "sheet_entries_name_nets": s.entry_names,
         "power_port_names_take_priority": s.power_names_first,
         "higher_level_names_take_priority": s.higher_level_first,
+        "append_sheet_numbers_to_local_nets": s.sheet_numbers,
         "differential_pair_suffixes": suffixes,
         "built_in_differential_pair_suffixes": {"positive": "_P", "negative": "_N"},
         "connection_matrix": matrix_json(s),
@@ -6812,6 +6813,10 @@ fn set_project_options(app: &mut TracetiumApp, args: &Value) -> ToolResult {
         (
             "higher_level_names_take_priority",
             &mut w.now.higher_level_first,
+        ),
+        (
+            "append_sheet_numbers_to_local_nets",
+            &mut w.now.sheet_numbers,
         ),
     ] {
         if let Some(on) = args.get(key).and_then(Value::as_bool) {
