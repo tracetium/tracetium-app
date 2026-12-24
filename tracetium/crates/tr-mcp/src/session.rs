@@ -8,6 +8,7 @@ use tr_model::units::{to_mil, to_mm, Point};
 use tr_ui::project::OpenProject;
 use tr_ui::TracetiumApp;
 
+mod off_sheet;
 mod params;
 use params::set_parameter;
 mod text_frame;
@@ -303,6 +304,7 @@ fn call_tool(app: &mut TracetiumApp, name: &str, args: &Value) -> ToolResult {
         "place_wire" => place_wire(app, args),
         "place_net_label" => place_net_label(app, args),
         "place_power_port" => place_power_port(app, args),
+        "place_off_sheet_connector" => off_sheet::place_off_sheet_connector(app, args),
         "place_bus" => place_bus(app, args),
         "place_bus_entry" => place_bus_entry(app, args),
         "place_text" => place_text(app, args),
@@ -650,6 +652,12 @@ fn sch_object(sheet: &Sheet, o: &SchObject) -> Value {
         SchKind::Component | SchKind::PowerPort | SchKind::NetLabel | SchKind::Port
     ) {
         m.insert("rotation".into(), json!(u32::from(o.orientation & 3) * 90));
+    }
+    if o.is_off_sheet_connector() {
+        // the same record as a power port, but it joins only connectors and ports of its name
+        m.insert("off_sheet_connector".into(), json!(true));
+        let (_, style) = tr_render::off_sheet::drawn_style(o.style);
+        m.insert("style".into(), json!(style));
     }
     if o.kind == SchKind::Port {
         let io = o.props.get_i64("IOType").unwrap_or(0).clamp(0, 3) as usize;

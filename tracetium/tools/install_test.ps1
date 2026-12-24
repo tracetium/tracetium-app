@@ -1284,6 +1284,15 @@ if (Test-Path $osHitsF) { $osHits = (Get-Content $osHitsF -Raw).Trim() }
 $offsheetOk = ($osHits -eq "1 1") -and ($osRecs.Count -eq 1) -and ($osGood -eq 1) -and ($uos.ok -eq $true) -and ($uos.steps_done -eq $uos.steps_total)
 $sheetsOk = $sheetsOk -and $offsheetOk; Note-Sheets 'install_test.ps1 Q-400 offsheetOk'
 Write-Host "Q-400 offsheet patch=$osHits recs=$($osRecs.Count) good=$osGood $($uos.steps_done)/$($uos.steps_total)"
+# QUEUE Q-400 step 3: offplace - Place > Off Sheet Connector: the saved sheet has LINK7 and LINK8, both Right and turned up
+$uop = Read-Json (Join-Path $Out "ui_script_offplace.json")
+$opText = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_offplace") "Child.SchDoc")))
+$opRecs = @([regex]::Matches($opText, "\|RECORD=17\|[^\x00]*") | ForEach-Object { $_.Value } | Where-Object { $_.Contains("|Style=1|") -and $_.Contains("|Orientation=1|") -and $_.Contains("|IsCrossSheetConnector=T|") })
+$op7 = @($opRecs | Where-Object { $_.Contains("|Text=LINK7|") }).Count
+$op8 = @($opRecs | Where-Object { $_.Contains("|Text=LINK8|") }).Count
+$offplaceOk = ($op7 -eq 1) -and ($op8 -eq 1) -and ($uop.ok -eq $true) -and ($uop.steps_done -eq $uop.steps_total)
+$sheetsOk = $sheetsOk -and $offplaceOk; Note-Sheets 'install_test.ps1 Q-400 offplaceOk'
+Write-Host "Q-400 offplace link7=$op7 link8=$op8 $($uop.steps_done)/$($uop.steps_total)"
 # QUEUE Q-408: findtext - Edit > Find Text... (every check is a step of the script; nothing is saved)
 $uft = Read-Json (Join-Path $Out "ui_script_findtext.json")
 $findtextOk = ($uft.ok -eq $true) -and ($uft.steps_done -eq $uft.steps_total)

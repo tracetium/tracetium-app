@@ -101,6 +101,7 @@ pub fn placement_sheet_ui(
         Tool::NetLabel => ("Net Label", "Net Name"),
         Tool::Port => ("Port", "Name"),
         Tool::PowerPort(_) => ("Power Port", "Name"),
+        Tool::OffSheet(_) => (tr_conn::off_sheet::KIND, "Name"),
         Tool::Text => ("Text", "Text"),
         _ => return false,
     };
@@ -111,6 +112,7 @@ pub fn placement_sheet_ui(
         Tool::NetLabel => d.net_label.clone().unwrap_or(format!("NetLabel{n}")),
         Tool::Port => d.port.clone().unwrap_or(format!("Port{n}")),
         Tool::PowerPort(_) => d.power_port.clone(),
+        Tool::OffSheet(_) => d.off_sheet.clone().unwrap_or(format!("OffSheet{n}")),
         _ => d.text.clone(),
     };
     egui::Grid::new("place_sheet_props")
@@ -124,13 +126,20 @@ pub fn placement_sheet_ui(
                     Tool::NetLabel => d.net_label = Some(t),
                     Tool::Port => d.port = Some(t),
                     Tool::PowerPort(_) => d.power_port = t,
+                    Tool::OffSheet(_) => d.off_sheet = Some(t),
                     _ => d.text = t,
                 }
             }
             ui.end_row();
-            if let Tool::PowerPort(o) = tool {
+            let connector = matches!(tool, Tool::OffSheet(_));
+            if let Tool::PowerPort(o) | Tool::OffSheet(o) = tool {
                 ui.label("Style");
-                if let Some(st) = power_style_combo(ui, "pl_pp_style", d.power_style) {
+                if connector {
+                    let id = "pl_os_style";
+                    if let Some(st) = off_sheet_style_combo(ui, id, d.off_sheet_style) {
+                        d.off_sheet_style = st;
+                    }
+                } else if let Some(st) = power_style_combo(ui, "pl_pp_style", d.power_style) {
                     d.power_style = st;
                 }
                 ui.end_row();

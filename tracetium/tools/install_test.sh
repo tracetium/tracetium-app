@@ -867,6 +867,15 @@ offsheet_ok = offsheet_saved == [True] * 3 and uos.get("ok") is True and uos.get
 sheets_ok = sheets_ok and offsheet_ok
 note_sheets("install_test.sh Q-400 offsheet_ok")
 print("Q-400 offsheet", offsheet_saved, f'{uos.get("steps_done")}/{uos.get("steps_total")}', file=sys.stderr)
+# QUEUE Q-400 step 3: offplace – Place › Off Sheet Connector: the saved sheet has LINK7 and LINK8, both Right and turned up
+uop = json.load(open(os.path.join(sys.argv[6], "ui_script_offplace.json")))
+_opr = _re.findall(rb"\|RECORD=17\|[^\x00]*", open(os.path.join(sys.argv[6], "sample_offplace", "Child.SchDoc"), "rb").read())
+_opk = (b"|Style=1|", b"|Orientation=1|", b"|IsCrossSheetConnector=T|")
+offplace_saved = [sum(t in r and all(x in r for x in _opk) for r in _opr) for t in (b"|Text=LINK7|", b"|Text=LINK8|")]
+offplace_ok = offplace_saved == [1, 1] and uop.get("ok") is True and uop.get("steps_done") == uop.get("steps_total")
+sheets_ok = sheets_ok and offplace_ok
+note_sheets("install_test.sh Q-400 offplace_ok")
+print("Q-400 offplace", offplace_saved, f'{uop.get("steps_done")}/{uop.get("steps_total")}', file=sys.stderr)
 # QUEUE Q-408: findtext – Edit › Find Text… (every check is a step of the script; nothing is saved)
 uft = json.load(open(os.path.join(sys.argv[6], "ui_script_findtext.json")))
 findtext_ok = uft.get("ok") is True and uft.get("steps_done") == uft.get("steps_total")

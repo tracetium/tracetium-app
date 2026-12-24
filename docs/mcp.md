@@ -95,6 +95,7 @@ are in mm. `document` is the document's path as the project lists it, or simply 
 | `place_wire` | one wire through the given vertices | Place › Wire |
 | `place_net_label` | a net label on a wire | Place › Net Label |
 | `place_power_port` | a power port (name, style, direction) | Place › Power Port |
+| `place_off_sheet_connector` | an Off Sheet Connector (name, style Left / Right, direction): joins connectors and ports of its name on other sheets, never net labels or power ports | Place › Off Sheet Connector |
 | `place_port` | a port (connects sheets by name) | Place › Port |
 | `place_bus` | one bus line through the given vertices | Place › Bus |
 | `place_bus_entry` | the short 45° line that joins a wire to a bus (four directions) | Place › Bus Entry |
@@ -191,8 +192,8 @@ Not every edit can be written to those files yet. The rule the assistant can rel
   the steps) named in the reason and the document can be saved again.
 - Saved today: moving, turning and editing what is on a sheet (values, references, labels), new wires, labels,
   junctions and no-connect marks, new parts (see below); on a board moved parts, tracks and vias, new tracks and
-  vias, new copper pours. Not saved yet, among others: new power ports and sheet ports placed by `place_power_port` /
-  `place_port`.
+  vias, new copper pours. Not saved yet, among others: new power ports, Off Sheet Connectors and sheet ports placed by
+  `place_power_port` / `place_off_sheet_connector` / `place_port`.
 - `add_document` adds a blank sheet `Sheet<n>.kicad_sch` with its sheet symbol on the root sheet, or the board
   `<project>.kicad_pcb` when the project has none. The name is fixed, so `save` takes it without `file_name`; a new
   sheet and its root sheet are written together. Until then nothing is on disk.
