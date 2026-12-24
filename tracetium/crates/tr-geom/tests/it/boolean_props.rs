@@ -994,7 +994,8 @@ fn questions_about_a_shape_far_from_the_origin() {
     assert_eq!(outline_ops::area(&c, 1000), 2_500.0 * (MM * MM) as f64);
 }
 
-/// Corners at the ends of the range of a board file and rings without a corner: an answer, no overflow (Q-434).
+/// Corners at the ends of the range of a board file or of `i64` and rings without a corner: an answer, no overflow
+/// (Q-434).
 #[test]
 fn questions_about_one_shape_do_not_overflow() {
     use tr_geom::outline_ops;
@@ -1019,7 +1020,52 @@ fn questions_about_one_shape_do_not_overflow() {
         let square = Contour::from_points([p(a, a), p(b, a), p(b, b), p(a, b)]);
         assert!(outline_ops::area(&square, 1000) > 0.0);
     }
+    // no place at all: the numbers of a damaged file
+    let (lo, hi) = (i64::MIN, i64::MAX);
+    for (a, b) in [
+        (lo, hi),
+        (hi - 1000, hi),
+        (lo, lo + 1000),
+        (-hi / 2, hi),
+        (0, hi),
+        (lo, 0),
+    ] {
+        let ring = [Pt::new(a, a), Pt::new(b, a), Pt::new(b, b), Pt::new(a, b)];
+        assert!(boolean::ring_is_flat(&[ring[0], ring[2], ring[0]]));
+        boolean::ring_is_flat(&ring);
+        boolean::ring_is_flat(&[ring[0], ring[2], ring[1], ring[3]]);
+        let c = Contour::from_points(ring);
+        assert_eq!(outline_ops::area(&c, 1000), 0.0);
+        let mut arc = c.clone();
+        arc.vertices[0].arc = Some(tr_model::ArcEdge {
+            center: ring[2],
+            ccw: true,
+        });
+        assert_eq!(outline_ops::area(&arc, 1000), 0.0);
+        assert!(tr_geom::neck::too_large(&[Shape::new(c)]), "{a} {b}");
+        let poly = tr_geom::shape::Shape::Polygon(tr_geom::shape::Poly {
+            outer: ring.to_vec(),
+            holes: vec![],
+        });
+        assert!(!tr_geom::dist::contains(&poly, &poly));
+    }
     assert_eq!(outline_ops::area(&Contour { vertices: vec![] }, 1000), 0.0);
+    // an area without a corner touches nothing, at the origin neither
+    let area = |outer: Vec<Pt>, holes| {
+        tr_geom::shape::Shape::Polygon(tr_geom::shape::Poly { outer, holes })
+    };
+    let dot = tr_geom::shape::Shape::Circle {
+        c: Pt::ORIGIN,
+        r: 1000,
+    };
+    let ring = [(-9000, -9000), (9000, -9000), (9000, 9000), (-9000, 9000)];
+    let ring = ring.map(|(x, y)| Pt::new(x, y)).to_vec();
+    for none in [area(vec![], vec![]), area(vec![], vec![vec![]])] {
+        assert!(!tr_geom::dist::intersects(&none, &dot));
+        assert!(!tr_geom::dist::intersects(&dot, &none));
+        assert!(boolean::to_polys(&none, 1000, true).is_empty());
+    }
+    assert!(tr_geom::dist::intersects(&area(ring, vec![vec![]]), &dot));
     let empty = Shape::new(Contour { vertices: vec![] });
     assert!(!tr_geom::neck::too_large(std::slice::from_ref(&empty)));
     let _ = tr_geom::neck::sites_of_model_fill(&[empty], 1000, 1000);

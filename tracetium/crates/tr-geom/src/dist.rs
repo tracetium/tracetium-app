@@ -572,7 +572,8 @@ impl Core {
                 .filter(|r| !r.is_empty())
                 .map(|r| BBox::of_points(r))
                 .reduce(|a, b| a.union(b))
-                .expect("empty area"),
+                // an area without a corner (a damaged file) has no edge and no inside: any box will do
+                .unwrap_or(BBox::of_points(&[Pt::ORIGIN])),
         };
         Core {
             kind,
@@ -804,14 +805,19 @@ impl Core {
         }
     }
 
-    fn any_point(&self) -> Pt {
-        match &self.kind {
+    /// `None`: an area without a corner.
+    fn any_point(&self) -> Option<Pt> {
+        Some(match &self.kind {
             CoreKind::Point(p) => *p,
             CoreKind::Seg(a, _) => *a,
             CoreKind::Polyline(v) => v[0],
             CoreKind::Arc(a) => a.poly[0],
-            CoreKind::Area(r) => r[0][0],
-        }
+            CoreKind::Area(r) => return r.iter().flatten().next().copied(),
+        })
+    }
+
+    fn contains_point_of(&self, o: &Core) -> bool {
+        o.any_point().is_some_and(|p| self.area_contains(p))
     }
 }
 
@@ -1008,7 +1014,7 @@ fn crossing_right(p: Pt, a: Pt, b: Pt) -> bool {
 /// Even-odd point-in-rings (boundary counts as inside only via the edge test elsewhere).
 pub fn point_in_rings(p: Pt, rings: &[Vec<Pt>]) -> bool {
     let mut inside = false;
-    for ring in rings {
+    for ring in rings.iter().filter(|r| !r.is_empty()) {
         let n = ring.len();
         let mut j = n - 1;
         for i in 0..n {
@@ -1074,7 +1080,7 @@ pub fn annular_ring(land: &Core, hole: &Core) -> f64 {
 }
 
 pub fn core_dist(a: &Core, b: &Core) -> f64 {
-    if a.area_contains(b.any_point()) || b.area_contains(a.any_point()) {
+    if a.contains_point_of(b) || b.contains_point_of(a) {
         return 0.0;
     }
     if let CoreKind::Arc(x) = &a.kind {
@@ -1145,7 +1151,7 @@ pub fn core_dist_below(a: &Core, b: &Core, limit: f64) -> Option<f64> {
         && !matches!(a.kind, CoreKind::Arc(_))
         && !matches!(b.kind, CoreKind::Arc(_))
     {
-        if a.area_contains(b.any_point()) || b.area_contains(a.any_point()) {
+        if a.contains_point_of(b) || b.contains_point_of(a) {
             return Some(0.0);
         }
         // a slightly generous start bound: the true minimum (if below the
@@ -1166,7 +1172,7 @@ pub fn core_dist_below(a: &Core, b: &Core, limit: f64) -> Option<f64> {
 /// against `y`'s edges near them.
 fn indexed_dist2(a: &Core, b: &Core) -> f64 {
     let (x, y) = indexed_order(a, b);
-    let best = x.point_dist2_ub(y.any_point());
+    let best = y.any_point().map_or(f64::INFINITY, |p| x.point_dist2_ub(p));
     if best == 0.0 {
         return 0.0;
     }

@@ -175,3 +175,27 @@ fn a_negative_size_does_not_hide_an_object_out_of_reach() {
         assert_eq!(said.len(), 4, "{said:?}");
     }
 }
+
+/// The box of an arc with any numbers: no overflow.
+#[test]
+fn the_box_of_an_arc_of_a_damaged_file_does_not_overflow() {
+    let ends = [i64::MIN, -LIMIT, 0, LIMIT, i64::MAX];
+    for c in ends {
+        for r in ends {
+            for w in ends {
+                for sweep in [
+                    (0.0, 360.0),
+                    (30.0, 10.0),
+                    (f64::NAN, 90.0),
+                    (0.0, f64::INFINITY),
+                ] {
+                    let mut b = board();
+                    let id = b.add_arc(TOP, Point::new(c, c), r, sweep.0, sweep.1, w, None);
+                    let b = b.build();
+                    let a = b.arc(id).unwrap();
+                    assert!(!a.drawn_bbox().is_empty());
+                }
+            }
+        }
+    }
+}

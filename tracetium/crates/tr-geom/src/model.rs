@@ -154,15 +154,20 @@ pub fn ring_of(c: &Contour, tol: Coord) -> Vec<Pt> {
     c.flatten(tol)
 }
 
-/// tr-model area → geometry polygon (even-odd rings).
+/// tr-model area → geometry polygon (even-odd rings). A hole without a corner (a damaged file) is none.
 pub fn poly_of(s: &tr_model::Shape, tol: Coord) -> Poly {
     Poly {
         outer: ring_of(&s.outer, tol),
-        holes: s.holes.iter().map(|h| ring_of(h, tol)).collect(),
+        holes: rings_of(&s.holes, tol).collect(),
     }
 }
 
-/// Pad copper shape at `pos` rotated by `rot` (degrees).
+fn rings_of(holes: &[Contour], tol: Coord) -> impl Iterator<Item = Vec<Pt>> + '_ {
+    let real = holes.iter().filter(|h| !h.vertices.is_empty());
+    real.map(move |h| ring_of(h, tol))
+}
+
+/// Pad copper shape at `pos` rotated by `rot` (degrees). A custom shape without a corner is a point.
 pub fn pad_shape(ps: &PadShape, pos: Pt, rot: f64) -> Shape {
     match ps {
         PadShape::Simple {
@@ -255,6 +260,9 @@ pub fn pad_shape(ps: &PadShape, pos: Pt, rot: f64) -> Shape {
                 }
             }
         }
+        PadShape::Custom { shape } if shape.outer.vertices.is_empty() => {
+            Shape::Circle { c: pos, r: 0 }
+        }
         PadShape::Custom { shape } => {
             let moved = tr_model::Shape {
                 outer: shape.outer.rotated(Pt::new(0, 0), rot).translated(pos),
@@ -298,9 +306,12 @@ fn group_parts_h(items: Vec<(LayerId, Shape, PartTag)>) -> Vec<Part> {
         .collect()
 }
 
-/// A pad land that is no copper at all (zero size).
+/// A pad land that is no copper at all (zero size, or a custom shape without a corner).
 fn degenerate_land(s: &PadShape) -> bool {
-    matches!(s, PadShape::Simple { size_x, size_y, .. } if *size_x <= 0 || *size_y <= 0)
+    match s {
+        PadShape::Simple { size_x, size_y, .. } => *size_x <= 0 || *size_y <= 0,
+        PadShape::Custom { shape } => shape.outer.vertices.is_empty(),
+    }
 }
 
 /// Per-layer shapes of a pad incl. its drill (DESIGN.md §6b): the land where
@@ -509,7 +520,7 @@ pub fn obj_of_planes(c: CopperRef<'_>, n: u8, planes: u64) -> Option<Obj> {
             // a piece without a corner (a damaged file) is no copper
             for s in fill.iter().filter(|s| !s.outer.vertices.is_empty()) {
                 rings.push(ring_of(&s.outer, CONTOUR_TOL));
-                rings.extend(s.holes.iter().map(|h| ring_of(h, CONTOUR_TOL)));
+                rings.extend(rings_of(&s.holes, CONTOUR_TOL));
             }
             if rings.is_empty() {
                 return None;

@@ -47,18 +47,29 @@ pub(crate) enum Place {
     InRange,
     /// Beyond the range, but in it once moved by this much (whole grid steps).
     Move(Pt),
-    /// Larger than the range.
+    /// Larger than the range, or beyond [`NO_PLACE`].
     TooLarge,
 }
 
 /// Room left at the edge of the range: circumscribed polygons, slack and chord errors lie outside the box of a shape.
 const RANGE_MARGIN: Coord = 100 * crate::shape::UM;
 
+/// Farther from the origin (22 km) lies nothing: the number of a damaged file. Sums and products of places up to here
+/// stay in range.
+const NO_PLACE: Coord = 1 << 51;
+
 /// For questions whose answer does not depend on the place.
 pub(crate) fn place_of(boxes: impl IntoIterator<Item = BBox>) -> Place {
     let Some(bb) = boxes.into_iter().reduce(|a, b| a.union(b)) else {
         return Place::InRange;
     };
+    let is_place = |v: Coord| (-NO_PLACE..=NO_PLACE).contains(&v);
+    if ![bb.min.x, bb.min.y, bb.max.x, bb.max.y]
+        .into_iter()
+        .all(is_place)
+    {
+        return Place::TooLarge;
+    }
     let fits = |b: BBox| {
         let b = b.inflate(RANGE_MARGIN);
         in_range(b) == b
@@ -508,7 +519,9 @@ pub fn drop_ring_spikes(ring: &[Pt]) -> Vec<Pt> {
 /// (run 45): such a region or board cut-out contributes nothing to a pour.
 /// Cost: one exact shoelace sum; the overlay only runs when that is 0.
 pub fn ring_is_flat(ring: &[Pt]) -> bool {
-    let r = dedupe(ring);
+    let held = |v: Coord| v.clamp(-NO_PLACE, NO_PLACE);
+    let ring: Vec<Pt> = ring.iter().map(|p| Pt::new(held(p.x), held(p.y))).collect();
+    let r = dedupe(&ring);
     if r.len() < 3 {
         return true;
     }

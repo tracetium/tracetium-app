@@ -619,11 +619,42 @@ fn parts_far_outside_their_object_do_not_stop_a_check() {
     for (name, s) in shapes {
         let t = s.clone();
         cases.push((
-            format!("region, {name}"),
+            format!("custom pad, {name}"),
             Box::new(move |b| {
-                b.add_region(TOP, t.clone(), RegionKind::Copper, None);
+                let at = Point::new(5 * MM, 5 * MM);
+                let shape = PadShape::Custom { shape: t.clone() };
+                b.add_smd_pad(None, "1", at, TOP, shape, None);
+                // poured again by the starved-thermal option
+                let set = PourSettings::default();
+                b.add_polygon("Q", TOP, square(5 * MM, 4 * MM), None, set);
             }),
         ));
+        let t = s.clone();
+        cases.push((
+            format!("keepout, {name}"),
+            Box::new(move |b| {
+                let geom = tr_model::KeepoutGeom::Area(t.clone());
+                b.add_keepout(tr_model::LayerSet::AllCopper, geom, Default::default());
+                let set = PourSettings::default();
+                b.add_polygon("Q", TOP, square(5 * MM, 4 * MM), None, set);
+            }),
+        ));
+        for kind in [
+            RegionKind::Copper,
+            RegionKind::PolygonCutout,
+            RegionKind::BoardCutout,
+            RegionKind::Cavity,
+        ] {
+            let t = s.clone();
+            cases.push((
+                format!("{kind:?} region, {name}"),
+                Box::new(move |b| {
+                    b.add_region(TOP, t.clone(), kind, None);
+                    let set = PourSettings::default();
+                    b.add_polygon("Q", TOP, square(5 * MM, 4 * MM), None, set);
+                }),
+            ));
+        }
         cases.push((
             format!("pour, {name}"),
             Box::new(move |b| {
@@ -682,4 +713,26 @@ fn parts_far_outside_their_object_do_not_stop_a_check() {
         }
     }
     assert!(stopped.is_empty(), "{stopped:#?}");
+}
+
+/// The copper share asked for on its own takes a damaged board too.
+#[test]
+fn the_copper_share_of_a_damaged_board_is_said_not_computed() {
+    for v in BEYOND {
+        let mut b = BoardBuilder::from_board(clean_board());
+        let ring = [(0, 0), (v, 0), (v, v), (0, v)].map(|(x, y)| Point::new(x, y));
+        b.outline(Contour::from_points(ring));
+        let mut notes = Vec::new();
+        assert!(tr_check::fab::copper_coverage(&b.build(), &mut notes).is_empty());
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(notes[0].starts_with("Board outline left out"), "{notes:?}");
+        // a far object on a sound board is left out, the share of the rest stays
+        let mut b = BoardBuilder::from_board(clean_board());
+        KINDS[2].1(&mut b, Point::new(v, v), v);
+        let (mut notes, mut none) = (Vec::new(), Vec::new());
+        let share = tr_check::fab::copper_coverage(&b.build(), &mut notes);
+        let sound = tr_check::fab::copper_coverage(&clean_board(), &mut none);
+        assert_eq!(share, sound);
+        assert_eq!((notes.len(), none.len()), (1, 0), "{notes:?}");
+    }
 }

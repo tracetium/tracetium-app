@@ -233,7 +233,7 @@ impl PadShape {
                 ..
             } => (size_x / 2, size_y / 2, *offset),
             PadShape::Custom { shape } => {
-                let b = shape.bbox();
+                let b = shape.bbox_with_holes();
                 if b.is_empty() {
                     (0, 0, Point::ORIGIN)
                 } else {
@@ -502,7 +502,7 @@ pub(crate) fn arc_bbox(c: Point, radius: Coord, (from, to): (Angle, Angle), widt
     let at = |deg: Angle| {
         let (s, co) = deg.to_radians().sin_cos();
         let q = |v: f64| (radius as f64 * v).round() as Coord;
-        Point::new(c.x + q(co), c.y + q(s))
+        Point::new(c.x.saturating_add(q(co)), c.y.saturating_add(q(s)))
     };
     let mut r = Rect::new(at(from), at(to));
     let sweep = crate::units::norm_deg(to - from);

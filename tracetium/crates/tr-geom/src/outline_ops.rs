@@ -259,8 +259,12 @@ fn encloses(c: &Contour) -> bool {
 }
 
 /// Area of a contour as the operations see it (arcs flattened within `tol`), model units². A contour larger than
-/// the range of the overlay is summed from the corners: the same when it does not cross itself.
+/// the range of the overlay is summed from the corners: the same when it does not cross itself. 0 for one with a place no
+/// board file can store ([`tr_model::bounds::fits`]).
 pub fn area(c: &Contour, tol: Coord) -> f64 {
+    if !tr_model::bounds::fits(c) {
+        return 0.0;
+    }
     let ring = c.flatten(tol.clamp(1, ARC_FLAT));
     let place = if ring.len() > 2 {
         boolean::place_of([BBox::of_points(&ring)])
