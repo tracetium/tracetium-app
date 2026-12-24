@@ -1,4 +1,5 @@
-//! Page options of a sheet record (Q-347, Q-306): every option written, saved and read back, with the keys RefEDA writes.
+//! Page options of a sheet record (Q-347, Q-306): every option written, saved and read back, with the keys RefEDA
+//! writes.
 use tr_io_refeda::schdoc::{read_schdoc, write_schdoc};
 use tr_io_refeda::sheetpage::*;
 use tr_model::sch::{Sheet, STANDARD_SHEET_ZONES};
@@ -117,6 +118,14 @@ fn an_impossible_custom_page_is_refused_and_changes_nothing() {
             ..ok
         },
         CustomPage {
+            width: mil(1_000_010.0),
+            ..ok
+        },
+        CustomPage {
+            margin: -mil(1.0),
+            ..ok
+        },
+        CustomPage {
             margin: -mil(10.0),
             ..ok
         },
@@ -198,8 +207,17 @@ fn damaged_page_values_do_not_panic() {
         p.set("UseCustomSheet", "T");
         p.set("CustomX", i64::MAX.to_string());
         p.set("CustomY", "-5");
+        p.set("CustomMarginWidth", i64::MAX.to_string());
     });
     assert_eq!(s.width, mil(1_000_000.0), "bounded");
+    assert_eq!(s.zone_layout().2, mil(1_000_000.0), "bounded");
+    assert_eq!(sheet_page(&s).unwrap().page.margin, mil(1_000_000.0));
+    let (s, _) = saved("damaged-margin", |s| {
+        let p = &mut s.objects[0].props;
+        p.set("UseCustomSheet", "T");
+        p.set("CustomMarginWidth", i64::MIN.to_string());
+    });
+    assert_eq!(s.zone_layout().2, 0);
     let (s, _) = saved("style", |s| s.objects[0].props.set("SheetStyle", "99"));
     assert_eq!(sheet_page(&s).unwrap().style, Some(0));
     assert_eq!(s.width, mil(11500.0));

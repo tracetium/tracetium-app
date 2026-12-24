@@ -127,6 +127,25 @@ pub enum ThinPieces {
     Drop,
 }
 
+/// Spoke angle of each land kind (degrees); a connect rule stores one per
+/// kind (Q-438).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ReliefAngles {
+    pub pad: f64,
+    pub smd: f64,
+    pub via: f64,
+}
+
+impl ReliefAngles {
+    pub const fn all(deg: f64) -> Self {
+        Self {
+            pad: deg,
+            smd: deg,
+            via: deg,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct PourOpts {
     /// Through-hole pad connection.
@@ -136,7 +155,7 @@ pub struct PourOpts {
     /// Via connection (vias usually Direct).
     pub via_connect: PadConnect,
     /// Spoke angle for per-pad thermal overrides (they carry none).
-    pub relief_angle: f64,
+    pub relief_angles: ReliefAngles,
     /// Whether spoke angles are board-absolute or turn with the pad.
     pub spoke_frame: SpokeFrame,
     /// Spoke origin of custom pad shapes (bbox centre or the pad anchor).
@@ -188,7 +207,7 @@ impl Default for PourOpts {
                 angle_deg: 45.0,
             },
             via_connect: PadConnect::Direct,
-            relief_angle: 45.0,
+            relief_angles: ReliefAngles::all(45.0),
             spoke_frame: SpokeFrame::Board,
             spoke_origin: SpokeOrigin::ShapeCentre,
             zero_width: ZeroWidthRelief::Isolated,
@@ -292,7 +311,11 @@ fn connect_mode_raw(o: &Obj, opts: &PourOpts) -> PadConnect {
             gap,
             spoke_hw,
             spokes,
-            angle_deg: opts.relief_angle,
+            angle_deg: match o.kind {
+                Kind::Via => opts.relief_angles.via,
+                Kind::Pad if o.smd => opts.relief_angles.smd,
+                _ => opts.relief_angles.pad,
+            },
         },
         Some(c) => c,
         None => match o.kind {

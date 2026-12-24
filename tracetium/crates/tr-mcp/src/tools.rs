@@ -475,9 +475,9 @@ pub fn all() -> Vec<ToolDef> {
                 .SchLib document of the project (as create_symbol; none → the first, else a new <project>.SchLib). \
                 Per symbol unit 1 / body style 1: pins (number, name, type, position, length) with their ends on the \
                 10-mil grid (a moved pin is named), body rectangles, polylines, polygons, circles and arcs, the \
-                designator prefix from Reference, the description, the footprint model when a project PcbLib holds \
-                the Footprint name. Other units, the alternate style, texts, pin shapes and Value as comment are \
-                warnings; a part name the library has is skipped (skipped), never overwritten.",
+                designator prefix from Reference, Value as the comment, the description, the footprint \
+                model when a project PcbLib holds the Footprint name. Other units, the alternate style, texts and \
+                pin shapes are warnings; a part name the library has is skipped (skipped), never overwritten.",
             input: obj(json!({"path": {"type": "string", "minLength": 1, "maxLength": 4096, "description": "The .kicad_mod file"},
                 "library": {"type": "string", "maxLength": 1024, "description": "A .PcbLib document of the project"},
                 "name": {"type": "string", "maxLength": 31, "description": "Footprint name; empty = the file's footprint name"},
@@ -524,8 +524,8 @@ pub fn all() -> Vec<ToolDef> {
                 (list_footprints), else the answer warns and the part has no footprint. library: a project SchLib \
                 or a new .SchLib name inside the project folder; without it the project's first SchLib, else a new \
                 <project>.SchLib that joins the project. An existing file that is no project document is never \
-                overwritten. The comment is not stored yet (the answer warns). Returns the pin points relative to \
-                the part's reference point; list_library_parts and place_part see the part at once. Undo does not \
+                overwritten. comment = the part's Comment, stored as typed; a part without one shows its name when placed. \
+                Returns the pin points relative to the part's reference point; list_library_parts and place_part see the part at once. Undo does not \
                 take it back.",
             input: obj(json!({"name": {"type": "string", "maxLength": 31, "description": "Part name (no / \\ : ! |)"},
                 "prefix": {"type": "string", "maxLength": 9, "description": "Designator prefix, 1-8 letters (default U)"},
@@ -984,7 +984,7 @@ pub fn all() -> Vec<ToolDef> {
                 case. A parameter ClassName puts the part into the component class of that name (several classes: \
                 names separated by commas) – the class reaches the board with update_pcb, and the answer lists the \
                 component classes the design now gives the part. get_sheet lists a part's parameters. A \
-                locked parameter refuses a new value (only the user can unlock it, in Properties) but can be \
+                parameter whose value is locked refuses a new one (only the user can unlock it, in Properties) but can be \
                 removed. The designator is changed with set_text. One undo step.",
             input: obj(json!({"document": {"type": "string", "description": DOC},
                 "id": {"type": "integer", "minimum": 0, "description": "The part (kind Component)"},

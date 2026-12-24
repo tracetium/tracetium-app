@@ -489,6 +489,41 @@ fn every_fixed_look_bug_keeps_its_fix() {
     assert!(failures.is_empty(), "look zoo:\n{}", failures.join("\n"));
 }
 
+/// Q-400: an Off Sheet Connector was drawn as a power symbol. Measured for the style Right: a stem of 70 mil and two
+/// chevrons with their apexes at 70 and 120 mil, the name 140 mil from the hot spot, level with the stem.
+#[test]
+fn an_off_sheet_connector_draws_its_chevrons() {
+    let mut o = at(1, SchKind::PowerPort, 1000.0, 1000.0);
+    o.text = "ZOO_OS".into();
+    o.style = 1;
+    o.props.set("IsCrossSheetConnector", "T");
+    let scene = painted(&sheet(vec![o]));
+    let ends: Vec<_> = scene
+        .paths
+        .iter()
+        .map(|p| {
+            let whole = |k: usize| (p.points[k].0.round(), p.points[k].1.round());
+            (whole(0), whole(1))
+        })
+        .collect();
+    let want = [
+        ((1000.0, 1000.0), (1070.0, 1000.0)),
+        ((1070.0, 1000.0), (1020.0, 1050.0)),
+        ((1070.0, 1000.0), (1020.0, 950.0)),
+        ((1120.0, 1000.0), (1070.0, 1050.0)),
+        ((1120.0, 1000.0), (1070.0, 950.0)),
+    ];
+    assert_eq!(ends, want);
+    let [(text, (x, y))] = &scene.texts[..] else {
+        panic!("one name: {:?}", scene.texts);
+    };
+    assert_eq!(text, "ZOO_OS");
+    assert!(
+        (x - 1140.0).abs() < 3.0 && (y - 1000.0).abs() < 3.0,
+        "{x}, {y}"
+    );
+}
+
 /// Q-428: a sheet whose record has `ReferenceZonesOn=T` was drawn with reference zones; the key switches them off. The
 /// object is the sheet record itself, so it is not a row of `cases()`.
 #[test]

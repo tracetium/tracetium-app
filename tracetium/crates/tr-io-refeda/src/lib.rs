@@ -25,6 +25,7 @@ pub mod schlib;
 pub mod sheetpage;
 pub mod smartunion;
 pub mod storage;
+pub mod temp;
 
 /// Reader error.
 #[derive(Debug)]

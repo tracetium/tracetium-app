@@ -238,6 +238,13 @@ pub enum LineStyle {
     DashDot,
 }
 
+/// The part of a parameter that is read-only on its own (see [`SchObject::half_lock`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HalfLock {
+    Name,
+    Value,
+}
+
 /// One schematic object with the typed fields viewers need plus the raw record.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SchObject {
@@ -284,9 +291,13 @@ pub struct SchObject {
     pub show_designator: bool,
     /// Lock of a parameter row (Properties › Parameters, QUEUE Q-340): its name and value are read-only until
     /// unlocked; the row itself can still be removed. Record key `ReadOnlyState=3`, absent when off (measured, Q-355);
-    /// any other value of that key is not the lock.
+    /// see `half_lock` for its other values.
     #[serde(default)]
     pub locked: bool,
+    /// A parameter whose name alone or value alone is read-only while its lock is open (`ReadOnlyState=1` / `2`,
+    /// measured). Locking the parameter ends it, and unlocking then frees both.
+    #[serde(default)]
+    pub half_lock: Option<HalfLock>,
     /// "Show Parameter Name" of a parameter (record key `ShowName=T`, seen in original files): the sheet draws
     /// `<Name>: <Value>` instead of the value alone. Not the pin's `show_name`.
     #[serde(default)]
@@ -338,12 +349,21 @@ impl SchObject {
             show_name: true,
             show_designator: true,
             locked: false,
+            half_lock: None,
             param_name_shown: false,
             style: 0,
             props: Props::default(),
             raw: None,
             deleted: false,
         }
+    }
+    /// The name of this parameter is read-only.
+    pub fn name_locked(&self) -> bool {
+        self.locked || self.half_lock == Some(HalfLock::Name)
+    }
+    /// The value of this parameter is read-only.
+    pub fn value_locked(&self) -> bool {
+        self.locked || self.half_lock == Some(HalfLock::Value)
     }
     /// Mark the object edited: the writer re-serialises it from `props` instead of copying the original record.
     pub fn touch(&mut self) {
@@ -493,7 +513,7 @@ pub const STANDARD_SHEET_ZONES: [(&str, i64, i64, i64, i64, i64); 18] = [
 
 /// Largest page size and zone margin taken from a sheet record, in 10 mil units (25 m, far above any real sheet): a
 /// damaged number stays small enough for everything that is calculated from it (G12).
-const MAX_PAGE_UNITS: i64 = 100_000;
+pub const MAX_PAGE_UNITS: i64 = 100_000;
 
 /// Size of a standard sheet style (`SheetStyle`) in 10 mil units; an unknown style counts as A4.
 pub fn standard_sheet_size(style: i64) -> (i64, i64) {
@@ -576,17 +596,17 @@ impl Sheet {
     }
 
     /// Reference zones of the sheet border (the reference tool's border with column numbers 1…n along top / bottom
-    /// and row letters A…n along left / right): `(columns, rows, margin)`, or `None` without zones. A custom
-    /// sheet (`UseCustomSheet`) takes `CustomXZones` / `CustomYZones` / `CustomMarginWidth` (10 mil units) from the sheet
-    /// record; a standard style takes its zones and margin from [`STANDARD_SHEET_ZONES`] (measured in RefEDA for all 18
-    /// styles, QUEUE Q-030), matched by the sheet size. Any other size without `UseCustomSheet` (e.g. a portrait sheet)
-    /// keeps the old estimate: 4 rows, one column per ~280 units of width, 200 mil margin (UNVERIFIED).
+    /// and row letters A…n along left / right): `(columns, rows, margin)`, or `None` without zones. A custom sheet
+    /// (`UseCustomSheet`) takes `CustomXZones` / `CustomYZones` / `CustomMarginWidth` (10 mil units) from the sheet
+    /// record; a standard style takes its zones and margin from [`STANDARD_SHEET_ZONES`] (measured in RefEDA for all
+    /// 18 styles, QUEUE Q-030), matched by the sheet size. Any other size without `UseCustomSheet` (e.g. a portrait
+    /// sheet) keeps the old estimate: 4 rows, one column per ~280 units of width, 200 mil margin (UNVERIFIED).
     ///
-    /// `ReferenceZonesOn` of the sheet record means the opposite of its name (measured in RefEDA 26.10.1 on A4 sheets,
-    /// QUEUE Q-428): `T` switches the zones off – no inner frame, no labels, the title block moves into the sheet
-    /// corner; `F` or no key at all shows them. Switching the border off takes away the frames only: ticks and labels stay
-    /// (measured on an A3 sheet, Q-306). A sheet without a sheet record of its own (`.kicad_sch`, library symbol) shows
-    /// zones only with its border.
+    /// `ReferenceZonesOn` of the sheet record means the opposite of its name (measured in RefEDA 26.10.1 on A4
+    /// sheets, QUEUE Q-428): `T` switches the zones off – no inner frame, no labels, the title block moves into the
+    /// sheet corner; `F` or no key at all shows them. Switching the border off takes away the frames only: ticks and
+    /// labels stay (measured on an A3 sheet, Q-306). A sheet without a sheet record of its own (`.kicad_sch`, library
+    /// symbol) shows zones only with its border.
     pub fn reference_zones(&self) -> Option<(u32, u32, Coord)> {
         if !self.border && self.header.get("HEADER").is_none() {
             return None;
