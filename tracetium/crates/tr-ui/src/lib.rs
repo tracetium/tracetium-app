@@ -20,7 +20,7 @@ pub mod autosave;
 pub mod backannot;
 pub mod board_gpu;
 mod board_inplace;
-mod board_origin;
+pub mod board_origin;
 mod board_pick_list;
 mod board_props;
 pub mod boardops;
@@ -50,6 +50,7 @@ mod free_documents;
 pub mod golden3d;
 pub mod gpu3d;
 pub mod grids;
+pub mod guides;
 pub mod harness_doc;
 pub mod harness_use;
 pub mod icons;
@@ -112,6 +113,7 @@ pub mod syncopts;
 pub mod textbench;
 pub mod theme;
 pub mod toast;
+pub mod tour;
 pub mod view3d;
 pub mod view3d_presets;
 pub mod viewcfg;
@@ -518,6 +520,10 @@ enum Action {
     OpenByPath,
     /// Start page › Set Up an AI Assistant… (the Help › Connect an AI Assistant (MCP)… window).
     McpGuide,
+    /// Start page › Show Me Where Things Are… (the Help › Quick Guides… window).
+    QuickGuides,
+    /// Start page › Take the Tour.
+    StartTour,
     /// OutJob › Generate Content for this OutJob document.
     GenerateOutJob(String),
     /// Close this document's tab (a deleted library component).
@@ -1587,9 +1593,9 @@ pub struct TracetiumApp {
     /// While OutJob › Generate Content runs a "Gerber X2" output: the set also carries the Gerber X2 drill files
     /// (PTH / NPTH) like the reference's Gerber X2 output.
     outjob_gerber_x2: bool,
-    /// While OutJob › Generate Content runs a Gerber, drill or Drill Drawing output: it is a Gerber X2 output or writes into the folder of
-    /// one (drill files of the same names), so its coordinates count from the board origin.
-    outjob_with_x2: bool,
+    /// While OutJob › Generate Content runs an output that asks for the absolute origin: its coordinates count from
+    /// there, not from the board origin.
+    outjob_absolute: bool,
     /// Mechanical layers the OutJob Gerber X2 output plots (its layer selection).
     outjob_mech: Vec<u16>,
     dock: DockState<Tab>,
@@ -1630,6 +1636,10 @@ pub struct TracetiumApp {
     show_about: bool,
     /// Help › Connect an AI Assistant (MCP)… window (mcp_guide.rs).
     show_mcp_guide: bool,
+    /// The light bulb's window, Help › Quick Guides… (guides.rs).
+    pub guides: guides::Guides,
+    /// The welcome tour (tour.rs); the binary starts it at the first start.
+    pub tour: tour::Tour,
     show_open: bool,
     /// File › New › Project…: the open Create Project window (QUEUE Q-011).
     pub new_project: Option<newproject::NewProject>,
@@ -2069,7 +2079,7 @@ impl TracetiumApp {
             outjob_pnp: None,
             outjob_naming: None,
             outjob_gerber_x2: false,
-            outjob_with_x2: false,
+            outjob_absolute: false,
             outjob_mech: Vec::new(),
             dock: Self::default_layout(),
             windows: windows::WindowSet::default(),
@@ -2093,6 +2103,8 @@ impl TracetiumApp {
             order_bom_source: Default::default(),
             show_about: false,
             show_mcp_guide: false,
+            guides: guides::Guides::default(),
+            tour: tour::Tour::default(),
             show_open: false,
             new_project: None,
             add_existing: None,
@@ -5951,6 +5963,8 @@ impl TracetiumApp {
                 }
                 Action::OpenByPath => self.show_open = true,
                 Action::McpGuide => self.show_mcp_guide = true,
+                Action::QuickGuides => self.guides.open = true,
+                Action::StartTour => self.tour.start(),
                 Action::NewAssembly => self.open_new_assembly(),
                 Action::OpenAssembly => self.start_open_assembly(),
                 Action::SetSelection(d, board, ids) => {
@@ -6196,11 +6210,39 @@ impl TracetiumApp {
             self.show_about = open;
         }
         mcp_guide::window(ui, &mut self.show_mcp_guide);
+        self.help_windows(ui.ctx());
         self.store_place_defaults();
         self.store_sel_filter();
         self.store_conn_prefs();
         self.store_view_cfgs();
         self.cross_select_sync(ui.ctx());
+    }
+
+    /// The quick guides and the welcome tour, with what their buttons ask for.
+    fn help_windows(&mut self, ctx: &egui::Context) {
+        match guides::window(ctx, &mut self.guides) {
+            Some(guides::GuideAction::OpenProject) => {
+                if self.file_picker.is_some() {
+                    self.pick_pending = true;
+                } else {
+                    self.show_open = true;
+                }
+            }
+            Some(guides::GuideAction::NewProject) => self.open_new_project(),
+            Some(guides::GuideAction::NewAssembly) => self.open_new_assembly(),
+            Some(guides::GuideAction::AssistantGuide) => self.show_mcp_guide = true,
+            None => {}
+        }
+        if tour::window(ctx, &mut self.tour) == tour::Outcome::OpenGuides {
+            self.guides.open = true;
+        }
+    }
+
+    /// The first start of the program: show the welcome tour once per user (the binary calls this).
+    pub fn first_start_tour(&mut self) {
+        if let Err(e) = self.tour.start_once(self.config_dir.as_deref()) {
+            self.messages.push(e);
+        }
     }
 
     /// Tool window of Tools › Interactive Length Tuning: target length (mm) and the live status line.
@@ -6622,6 +6664,14 @@ impl TracetiumApp {
             .trim_end_matches(".PcbDoc")
             .trim_end_matches(".pcbdoc")
             .to_string();
+        // Fabrication and test files count from the board origin like the pick-and-place file, unless an OutJob output
+        // asks for the absolute one (Q-395, measured)
+        let from = if self.outjob_absolute {
+            (0, 0)
+        } else {
+            let o = board.origin();
+            (tr_out::geom::nm(o.x), tr_out::geom::nm(o.y))
+        };
         // lines for Messages from the generators below (appended after the summary line)
         let mut extra_msgs: Vec<String> = Vec::new();
         if matches!(
@@ -6754,7 +6804,7 @@ impl TracetiumApp {
                 vec![tr_out::odbpp::odbpp_tgz(board, &odb)]
             }
             OutputKind::TestPoint => {
-                let r = tr_out::netlist::ipc356(board);
+                let r = tr_out::netlist::ipc356_from(board, from);
                 // fields the 356A format had to truncate / clamp are reported like unrepresentable objects
                 let skipped: Vec<(&'static str, usize)> =
                     r.clamped.iter().map(|(k, n)| (*k, *n)).collect();
@@ -6858,16 +6908,13 @@ impl TracetiumApp {
         // OutJob file naming: every file gets the evaluated name + its own extension when the extensions are distinct
         // (single-file outputs, BOM csv + xlsx); multi-file outputs (Gerber layers) keep the engine's names
         let mut files = files;
-        // Gerber X2 in a named OutJob folder: `<file name>_<label>.gbr` with the reference's label of the file's X2
-        // .FileFunction (Copper_Signal_Top, Soldermask_Bot, PTH_Drill, …); files without a label keep their names
-        if self.outjob_with_x2 {
-            let o = board.origin();
-            let o = (tr_out::geom::nm(o.x), tr_out::geom::nm(o.y));
+        if matches!(kind, OutputKind::Gerber | OutputKind::DrillDrawing) {
             for f in &mut files {
-                // copper and holes: they must stay on each other
-                tr_out::count_from_origin(f, o);
+                tr_out::count_from_origin(f, from);
             }
         }
+        // Gerber X2 in a named OutJob folder: `<file name>_<label>.gbr` with the reference's label of the file's X2
+        // .FileFunction (Copper_Signal_Top, Soldermask_Bot, PTH_Drill, …); files without a label keep their names
         if kind == OutputKind::Gerber {
             if let Some(fs) = naming.as_ref().and_then(|n| n.file_stem.clone()) {
                 let mut taken = std::collections::BTreeSet::new();
@@ -6947,6 +6994,15 @@ impl TracetiumApp {
         written
     }
 
+    /// Has board `doc` an origin of its own, away from the absolute one?
+    fn has_origin(&mut self, doc: &str) -> bool {
+        let board = self
+            .project
+            .as_mut()
+            .and_then(|p| p.load_board(doc).as_ref().ok());
+        board.is_some_and(|b| b.board().origin() != tr_model::Point::ORIGIN)
+    }
+
     /// OutJob › Generate Content (R4): every enabled output the engine supports, into the usual
     /// `Project Outputs for <project>/…` folders (schematic / PCB prints and assembly drawings → one Smart PDF);
     /// a summary line plus one line per output not generated yet. Returns the written files.
@@ -6976,8 +7032,10 @@ impl TracetiumApp {
         let mut notes = Vec::new();
         let (mut done, mut skipped, mut disabled) = (0, 0, 0);
         let mut pdf_done = false;
-        // the folders of the Gerber X2 outputs, whose coordinates count from the board origin (`G04 Board_Origin=…`,
-        // R20261106T2109); Windows: no matter the case
+        // the outputs with coordinates, by the origin they count from
+        let (mut absolute, mut relative) = (Vec::new(), Vec::new());
+        // the folders of the Gerber X2 outputs, whose coordinates always count from the board origin
+        // (`G04 Board_Origin=…`, R20261106T2109); Windows: no matter the case
         let folder = |k: OutputKind, n: &Option<OutJobNaming>| {
             let default = || std::path::PathBuf::from(k.folder());
             let dir = n.as_ref().map_or_else(default, |n| n.rel_dir.clone());
@@ -7010,14 +7068,29 @@ impl TracetiumApp {
                         }
                         self.outjob_naming = outjob_naming(&job, o, &prj_name, &params);
                         self.outjob_gerber_x2 = o.kind == "Gerber X2";
-                        self.outjob_with_x2 =
-                            matches!(k, OutputKind::Gerber | OutputKind::DrillDrawing)
-                                && x2_folders.contains(&folder(k, &self.outjob_naming));
-                        if self.outjob_with_x2 && !self.outjob_gerber_x2 {
+                        let gerber = matches!(k, OutputKind::Gerber | OutputKind::DrillDrawing);
+                        self.outjob_absolute =
+                            (gerber || k == OutputKind::TestPoint) && o.absolute_origin();
+                        // the files of one folder replace each other: copper and holes must stay on each other
+                        if self.outjob_absolute
+                            && gerber
+                            && x2_folders.contains(&folder(k, &self.outjob_naming))
+                        {
+                            self.outjob_absolute = false;
                             notes.push(format!(
-                                "[Info] {}: same folder as a Gerber X2 output, so its coordinates count from the board origin too",
+                                "[Warning] {}: set to the absolute origin, but it writes into the folder of a Gerber X2 output, so its coordinates count from the board origin too",
                                 o.name
                             ));
+                        }
+                        if self.outjob_absolute {
+                            absolute.push(o.name.clone());
+                        } else if gerber
+                            || matches!(
+                                k,
+                                OutputKind::TestPoint | OutputKind::PickPlace | OutputKind::Odb
+                            )
+                        {
+                            relative.push(o.name.clone());
                         }
                         self.outjob_mech = o.gerber_plot_mechanical();
                         // the output's own settings (R4): Pick Place units / columns / format
@@ -7031,7 +7104,7 @@ impl TracetiumApp {
                         self.outjob_pnp = None;
                         self.outjob_naming = None;
                         self.outjob_gerber_x2 = false;
-                        self.outjob_with_x2 = false;
+                        self.outjob_absolute = false;
                         self.outjob_mech.clear();
                         self.variant = keep;
                         done += 1;
@@ -7063,6 +7136,14 @@ impl TracetiumApp {
             written.len()
         )];
         msgs.extend(notes);
+        let moved = board.as_deref().is_some_and(|b| self.has_origin(b));
+        if moved && !absolute.is_empty() && !relative.is_empty() {
+            msgs.push(format!(
+                "[Warning] {}: coordinates count from the absolute origin, those of {} from the board origin. The files do not lie on each other.",
+                absolute.join(", "),
+                relative.join(", ")
+            ));
+        }
         msgs.extend(output_origin::warnings(&written));
         self.messages = msgs;
         written
@@ -7830,7 +7911,7 @@ impl TracetiumApp {
     }
 
     fn menu_bar(&mut self, ui: &mut egui::Ui) {
-        ui.menu_button("File", |ui| {
+        let file = ui.menu_button("File", |ui| {
             ui.menu_button("New", |ui| {
                 if ui.button("Project…").clicked() {
                     self.open_new_project();
@@ -8077,6 +8158,7 @@ impl TracetiumApp {
                 ui.close();
             }
         });
+        tour::mark(ui.ctx(), tour::Target::FileMenu, file.response.rect);
         ui.menu_button("Edit", |ui| {
             // rubber band mode while dragging schematic objects (owner click-test #2 item 2)
             ui.checkbox(&mut self.drag_any_angle, "Rubber Band: Any Angle");
@@ -9941,6 +10023,14 @@ impl TracetiumApp {
             }
         });
         ui.menu_button("Help", |ui| {
+            if ui.button(guides::MENU_LABEL).clicked() {
+                self.guides.open = true;
+                ui.close();
+            }
+            if ui.button(tour::MENU_LABEL).clicked() {
+                self.tour.start();
+                ui.close();
+            }
             if ui.button(mcp_guide::MENU_LABEL).clicked() {
                 self.show_mcp_guide = true;
                 ui.close();
@@ -9957,6 +10047,11 @@ impl TracetiumApp {
             .map(|p| p.project.name.clone())
             .unwrap_or_else(|| "Tracetium".into());
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let r = guides::bulb(ui);
+            tour::mark(ui.ctx(), tour::Target::Bulb, r.rect);
+            if r.clicked() {
+                self.guides.open = !self.guides.open;
+            }
             let text = egui::RichText::new(format!(
                 "{name} — search commands, parts, nets   Ctrl+Shift+P"
             ))
@@ -9967,6 +10062,7 @@ impl TracetiumApp {
             r.widget_info(|| {
                 egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Command palette")
             });
+            tour::mark(ui.ctx(), tour::Target::Search, r.rect);
             if r.clicked() {
                 self.open_palette();
             }
@@ -10263,6 +10359,15 @@ impl TabViewer for Viewer<'_> {
         tab_label(tab, self.project.as_deref()).into()
     }
     fn ui(&mut self, ui: &mut egui::Ui, tab: &mut Tab) {
+        let target = match tab {
+            Tab::Projects => Some(tour::Target::Projects),
+            Tab::Properties => Some(tour::Target::Properties),
+            Tab::Messages => Some(tour::Target::Messages),
+            _ => None,
+        };
+        if let Some(target) = target {
+            tour::mark(ui.ctx(), target, ui.max_rect());
+        }
         match tab {
             Tab::Start => {
                 ui.heading("Tracetium");
@@ -10280,6 +10385,23 @@ impl TabViewer for Viewer<'_> {
                         .clicked()
                     {
                         self.actions.push(Action::McpGuide);
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.label("First time here?");
+                    if ui
+                        .button(guides::START_LABEL)
+                        .on_hover_text("Quick guides: where the commands are, step by step")
+                        .clicked()
+                    {
+                        self.actions.push(Action::QuickGuides);
+                    }
+                    if ui
+                        .button(tour::START_LABEL)
+                        .on_hover_text("A short walk through the parts of the window")
+                        .clicked()
+                    {
+                        self.actions.push(Action::StartTour);
                     }
                 });
                 // Q-294 (G27 D3): every own document type is listed on the Start page (labels unlike the File menu's
@@ -11788,7 +11910,7 @@ impl Viewer<'_> {
                         }
                     }
                     if kicad::kicad_ext(doc).is_none() {
-                        libclip::settle_comment(clip);
+                        libclip::settle_texts(clip);
                     }
                     // paused by Tab (gap 17): Properties edits designator / comment, clicks place nothing
                     if click && !paused {
@@ -19131,6 +19253,8 @@ impl Viewer<'_> {
             };
             ui.memory_mut(|m| m.data.insert_temp(hint_id, hint));
         }
+        // Q-395: the marker of the relative origin
+        board_origin::paint(ui, &painter, view, doc, lb.board());
         // violation markers of the board's last design rule check (violations.rs)
         violations::paint(
             ui,

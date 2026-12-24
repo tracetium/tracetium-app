@@ -865,8 +865,8 @@ fn the_sheets_are_numbered_like_the_sheet_numbering_window_numbers_them() {
     );
 }
 
-/// Q-364: a part placed turned by 180° keeps its designator readable (RefEDA Autoposition, on by default): stored at
-/// 0° / 90° with the justification turned along, and the Smart PDF draws it upright (text matrix cos > 0).
+/// Q-364, Q-466: a part placed turned by 180° keeps its designator readable (RefEDA Autoposition, on by default): stored
+/// level at its automatic place above the body, and the Smart PDF draws it upright (text matrix cos > 0).
 #[test]
 fn a_part_placed_at_180_keeps_its_designator_upright_also_in_the_pdf() {
     let mut c = Client::open("upright");
@@ -889,14 +889,12 @@ fn a_part_placed_at_180_keeps_its_designator_upright_also_in_the_pdf() {
         .find(|o| o.kind == SchKind::Designator && o.owner == Some(id) && !o.deleted)
         .expect("the placed part's designator");
     assert_eq!(d.text, "R180");
-    assert!(
-        d.orientation < 2,
-        "designator upside down: orientation {}",
-        d.orientation
+    // body 200 x 80 mil around the part's origin, pins left and right: the top left corner of the body (measured rule)
+    assert_eq!(
+        (d.location, d.orientation, d.justification),
+        (tr_model::units::Point::mil(900.0, 1040.0), 0, 0)
     );
-    // turned with the string: the library's bottom-left (0) becomes top-right (8), so it covers the same box
-    assert_eq!(d.justification, 8);
-    // File › Save keeps it: the record has no Orientation 2 / 3 and carries Justification=8 (read back after reopen)
+    // File › Save keeps it: the record has neither Orientation nor Justification, as measured (read back after reopen)
     c.ok("save", json!({"document": SCH}));
     let file = c.app.project.as_ref().unwrap().dir.join(SCH);
     let bytes = std::fs::read(&file).unwrap();
@@ -907,9 +905,9 @@ fn a_part_placed_at_180_keeps_its_designator_upright_also_in_the_pdf() {
         .expect("the saved designator R180")
         .to_string()
         + "|";
-    assert!(rec.contains("|Justification=8|"), "{rec}");
+    assert!(rec.contains("|Location.X=90|Location.Y=104|"), "{rec}");
     assert!(
-        !rec.contains("|Orientation=2|") && !rec.contains("|Orientation=3|"),
+        !rec.contains("|Orientation=") && !rec.contains("|Justification="),
         "{rec}"
     );
 
