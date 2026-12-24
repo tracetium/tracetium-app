@@ -39,9 +39,34 @@ const OUTER_NOISE: f64 = 1e-7;
 
 /// Solves the DC problem: voltage drop, current density, pin and barrel currents, rail summaries, limit violations.
 pub fn solve_dc(problem: &DcProblem) -> Result<DcResult, PdnError> {
+    solve_with(problem, &|| false)
+}
+
+/// [`solve_dc`] that stops when `cancel` is cancelled, with [`PdnError::Cancelled`]. It looks at the token before
+/// and after every copper layer it meshes, every few iterations of the linear solve and in each round of the
+/// regulator iteration, so it ends within about one of those steps; meshing one layer is not interrupted. A result
+/// it returns is the same as [`solve_dc`]'s.
+pub fn solve_dc_cancellable(
+    problem: &DcProblem,
+    cancel: &crate::CancelToken,
+) -> Result<DcResult, PdnError> {
+    solve_with(problem, &|| cancel.is_cancelled())
+}
+
+fn solve_with(problem: &DcProblem, stop: &dyn Fn() -> bool) -> Result<DcResult, PdnError> {
+    check(stop)?;
     problem.validate()?;
-    let model = Model::build(problem)?;
-    model.solve(problem)
+    let model = Model::build(problem, stop)?;
+    model.solve(problem, stop)
+}
+
+/// [`PdnError::Cancelled`] when `stop` asks for it.
+fn check(stop: &dyn Fn() -> bool) -> Result<(), PdnError> {
+    if stop() {
+        Err(PdnError::Cancelled)
+    } else {
+        Ok(())
+    }
 }
 
 /// Union-find over nodes with potential offsets: `u[i] = u[root] + off[i]`.
@@ -308,7 +333,7 @@ fn start_potentials(
 }
 
 impl Model {
-    fn build(problem: &DcProblem) -> Result<Self, PdnError> {
+    fn build(problem: &DcProblem, stop: &dyn Fn() -> bool) -> Result<Self, PdnError> {
         let sigma = problem.material.sigma();
         let mut meshes = Vec::new();
         let mut n = 0usize;
@@ -328,6 +353,7 @@ impl Model {
                         lines.extend(c.poly.holes.iter().map(Vec::as_slice));
                     }
                 }
+                check(stop)?;
                 let m = mesh::mesh_layer(
                     &area.polys,
                     &extra,
@@ -335,6 +361,7 @@ impl Model {
                     problem.mesh.max_edge_m,
                     problem.mesh.min_edge_m,
                 )?;
+                check(stop)?;
                 let thickness = problem.layers[area.layer.0 as usize].thickness_m;
                 let count = m.nodes.len();
                 meshes.push(LayerMesh {
@@ -484,7 +511,7 @@ impl Model {
         })
     }
 
-    fn solve(&self, problem: &DcProblem) -> Result<DcResult, PdnError> {
+    fn solve(&self, problem: &DcProblem, stop: &dyn Fn() -> bool) -> Result<DcResult, PdnError> {
         // Equipotential clusters (for currents through ideal devices) and offset sets (for the reduced unknowns).
         let mut clusters = Sets((0..self.n).collect());
         let mut sets = OffsetSets::new(self.n);
@@ -522,13 +549,16 @@ impl Model {
         let roots: Vec<(usize, f64)> = (0..self.n).map(|i| sets.find(i)).collect();
 
         // Regulator inputs by fixed-point iteration.
+        check(stop)?;
         let prep = self.prepare(problem, &roots);
+        check(stop)?;
         let mut reg_in = vec![0.0; problem.devices.len()];
         let mut x_prev: Option<Vec<f64>> = None;
         let mut outer = 0;
         let mut last_change = f64::INFINITY;
         loop {
-            let sol = self.solve_prepared(problem, &roots, &prep, &reg_in, x_prev.as_deref())?;
+            let sol =
+                self.solve_prepared(problem, &roots, &prep, &reg_in, x_prev.as_deref(), stop)?;
             let currents = self.device_currents(problem, &sol, &mut clusters, &ideal, &reg_in);
             let mut change: f64 = 0.0;
             // the change is measured against the circuit's currents too: an unloaded regulator's own current is
@@ -573,10 +603,11 @@ impl Model {
             x_prev = Some(sol.x.clone());
             if done {
                 let sol = if outer > 1 {
-                    self.solve_prepared(problem, &roots, &prep, &reg_in, Some(&sol.x))?
+                    self.solve_prepared(problem, &roots, &prep, &reg_in, Some(&sol.x), stop)?
                 } else {
                     sol
                 };
+                check(stop)?;
                 return Ok(self.results(problem, &sol));
             }
             if outer >= MAX_OUTER {
@@ -765,6 +796,7 @@ impl Model {
         prep: &Prepared,
         reg_in: &[f64],
         x0: Option<&[f64]>,
+        stop: &dyn Fn() -> bool,
     ) -> Result<Solution, PdnError> {
         // regulator inputs are injections: they change rb and r0 alike (u0 does not depend on them)
         let mut rb = prep.rb.clone();
@@ -810,7 +842,10 @@ impl Model {
         // sources, which cancel in the deviation system and would hide an error larger than the load
         let norm = |v: &[f64]| v.iter().map(|x| x * x).sum::<f64>().sqrt();
         let scale = norm(&rhs).max(norm(&load));
-        let out = prep.system.solve(&rhs, x0, scale, TOL, MAX_ITER);
+        let out = prep.system.solve(&rhs, x0, scale, TOL, MAX_ITER, stop);
+        if out.cancelled {
+            return Err(PdnError::Cancelled);
+        }
         if !out.converged {
             return Err(PdnError::NotConverged {
                 iterations: out.iterations,

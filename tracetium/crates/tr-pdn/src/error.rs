@@ -59,6 +59,8 @@ pub enum PdnError {
         /// Relative residual reached.
         residual: f64,
     },
+    /// The caller cancelled the computation ([`crate::CancelToken::cancel`]) before it finished.
+    Cancelled,
 }
 
 impl fmt::Display for PdnError {
@@ -103,6 +105,7 @@ impl fmt::Display for PdnError {
                 f,
                 "solver did not converge after {iterations} iterations (residual {residual:e})"
             ),
+            Self::Cancelled => write!(f, "the computation was cancelled"),
         }
     }
 }
