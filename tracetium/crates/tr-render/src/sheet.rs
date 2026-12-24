@@ -1429,6 +1429,12 @@ fn cull_box(sheet: &Sheet, o: &SchObject) -> WRect {
     if o.kind == SchKind::Port {
         r.include(o.location + Point::new(o.radius, o.radius));
     }
+    if o.kind == SchKind::ParameterSet {
+        // the label starts beside the circle, so its extent is added to this box below
+        let reach = mil(crate::directive::REACH_MIL);
+        r.include(o.location + Point::new(reach, reach));
+        r.include(o.location - Point::new(reach, reach));
+    }
     if kind_class(o.kind) == KindClass::Unsupported {
         // the placeholder text (font 1) starts beside the anchor
         r.include(unsupported_anchor(o));
