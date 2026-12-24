@@ -139,7 +139,11 @@ const SCOPES: &[(&str, Predicate)] = &[
         matches!(i.what, What::Pad | What::SmdPad) && i.layer() != Some(0)
     }),
     ("OnMultiLayer", |i| i.layer().is_none()),
-    // the last ones only on boards without blind vias
+    ("IsPad And ExistsOnLayer('Core')", |i| i.what == What::Pad),
+    ("Not IsVia And ExistsOnLayer('Bottom Layer')", |i| {
+        i.what != What::Via && i.layers.1 == LAYERS - 1
+    }),
+    // the last ones only on boards without blind vias: there the layers of a via are not known
     ("ExistsOnLayer('Core')", |i| {
         i.layers.0 <= 1 && 1 <= i.layers.1
     }),
@@ -642,6 +646,35 @@ fn a_rule_for_one_layer_does_not_take_a_pad_on_all_layers() {
         b.add_rule("Rest", 2, Scope::All, Scope::All, gap(100));
         let (rows, _) = clearance_rows(&b.build());
         assert_eq!(rows.len(), usize::from(applies), "{text}: {rows:?}");
+    }
+}
+
+/// A blind via elsewhere on the board does not change which layers a through-hole pad is on.
+#[test]
+fn a_blind_via_does_not_switch_off_the_layer_rules_of_through_hole_pads() {
+    for text in [
+        "ExistsOnLayer('Top Layer')",
+        "IsPad And ExistsOnLayer('Top Layer')",
+    ] {
+        let mut b = Board::builder(LAYERS, 1600 * UM);
+        b.outline_rect(Rect::new(p(0, 0), p(50_000, 50_000)));
+        let (x, y) = (b.net("A"), b.net("B"));
+        let hole = Hole::round(400 * UM, true);
+        let shape = PadShape::round(800 * UM);
+        let pad = b.add_th_pad(None, "1", p(10_000, 10_000), shape, hole, Some(x));
+        let (from, to) = (p(10_700, 5_000), p(10_700, 15_000));
+        let track = b.add_track(Layer::Copper(1), from, to, 200 * UM, Some(y));
+        let far = p(30_000, 30_000);
+        b.add_via_span(far, 500 * UM, 200 * UM, 0, 1, Some(x));
+        let gap = |um: i64| RuleKind::Clearance { gap: um * UM };
+        b.add_rule("One", 1, Scope::Query(text.into()), Scope::All, gap(500));
+        b.add_rule("Rest", 2, Scope::All, Scope::All, gap(100));
+        let board = b.build();
+        assert!(!board.vias_span_all());
+        let asked = board.clearance_between(pad.into(), track.into(), Layer::Copper(1));
+        assert_eq!(asked, 500 * UM, "{text}");
+        let (rows, _) = clearance_rows(&board);
+        assert_eq!(rows.len(), 1, "{text}: {rows:?}");
     }
 }
 

@@ -477,9 +477,11 @@ pub struct Known<'a> {
     pub layer_name: Option<&'a str>,
     /// Footprint of the component of the context.
     pub footprint: Option<&'a str>,
-    /// Names of all copper layers when the pads and vias on several layers are on every one of them, `None` = some
-    /// vias are not.
+    /// Names of all copper layers: a through-hole pad is on every one of them.
     pub all_layers: Option<&'a [&'a str]>,
+    /// Every via is on all copper layers too; `false` = the board has blind or buried ones, so the layers of a via are
+    /// not known.
+    pub vias_on_all: bool,
 }
 
 /// Like [`scope_matches_kind`], with the facts of the board: without them a query such as
@@ -510,7 +512,9 @@ pub fn scope_matches_known(
         } else {
             known.layer_name
         },
-        exists_on: known.all_layers.filter(|_| multi),
+        exists_on: known
+            .all_layers
+            .filter(|_| kind == Some("Pad") || (multi && known.vias_on_all)),
         footprint: known.footprint,
         ..o.facts(kind)
     })
