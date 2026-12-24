@@ -11,6 +11,7 @@ use tr_ui::TracetiumApp;
 mod off_sheet;
 mod params;
 use params::set_parameter;
+mod pour_follow;
 mod text_frame;
 mod title_block;
 
@@ -209,7 +210,7 @@ fn follow_cutouts(app: &mut TracetiumApp, r: &mut ToolOk) {
                 " – {} polygon pour(s) poured again around the changed cutout, in the same undo step",
                 repoured.len()
             ));
-            m.insert("repoured".into(), Value::Array(repoured));
+            pour_follow::merge_repoured(m, repoured);
         }
         if lb.modified_pours.len() > waiting {
             r.text.push_str(
@@ -2904,8 +2905,10 @@ fn move_objects(app: &mut TracetiumApp, args: &Value) -> ToolResult {
         args["dx"].as_f64().unwrap_or_default(),
         args["dy"].as_f64().unwrap_or_default(),
     );
+    let auto = !app.board_defaults.no_auto_repour;
+    let mut followed = pour_follow::Followed::default();
     let p = app.project.as_mut().ok_or_else(no_project)?;
-    let (delta, unit, undo) = if kind == DocKind::Schematic {
+    let (unit, undo) = if kind == DocKind::Schematic {
         let ed = p.editor(&doc).ok_or_else(|| failed("sheet not loaded"))?;
         let sids = sheet_ids(&ed.sheet, &ids)?;
         let delta = Point::mil(dx, dy);
@@ -2916,17 +2919,13 @@ fn move_objects(app: &mut TracetiumApp, args: &Value) -> ToolResult {
             ));
         }
         ed.move_by(&sids, delta, "Move");
-        (
-            delta,
-            "mil",
-            ed.undo_label().unwrap_or_default().to_string(),
-        )
+        ("mil", ed.undo_label().unwrap_or_default().to_string())
     } else {
-        let ed = p
-            .board_editor(&doc)
-            .ok_or_else(|| failed("board not loaded"))?;
-        let bids = board_ids(&ed.board, &ids)?;
-        let locked = ed.locked_objects(&bids);
+        let Some(Ok(lb)) = p.boards.get_mut(&doc) else {
+            return Err(failed("board not loaded"));
+        };
+        let bids = board_ids(lb.board(), &ids)?;
+        let locked = lb.ed.locked_objects(&bids);
         if !locked.is_empty() {
             return Err(ToolError::new(
                 "invalid",
@@ -2944,17 +2943,18 @@ fn move_objects(app: &mut TracetiumApp, args: &Value) -> ToolResult {
                 "dx and dy are both 0 – nothing to move",
             ));
         }
-        ed.move_by(&bids, delta, "Move");
-        (delta, "mm", ed.undo_label().unwrap_or_default().to_string())
+        followed = pour_follow::move_on_board(lb, auto, &bids, delta);
+        ("mm", lb.ed.undo_label().unwrap_or_default().to_string())
     };
-    let _ = delta;
-    ok(
+    let mut r = ok(
         format!(
             "{doc}: moved {} object(s) by ({dx}, {dy}) {unit} (undo: {undo})",
             ids.len()
         ),
         json!({"document": doc, "moved": ids, "by": [dx, dy], "units": unit, "undo": undo, "modified": [doc]}),
-    )
+    )?;
+    followed.add_to(&mut r);
+    Ok(r)
 }
 
 fn delete_objects(app: &mut TracetiumApp, args: &Value) -> ToolResult {
