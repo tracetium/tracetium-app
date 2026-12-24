@@ -212,7 +212,8 @@ pub fn add_part(
 }
 
 /// Makes a device something else. It keeps its ID and its supply net. Values that the new kind has too stay: the
-/// resistance of a series part, and voltage, resistance and largest current of what delivers. Other devices of the same component on the pins the new kind takes are removed.
+/// resistance of a series part, and voltage, resistance and largest current of what delivers. Other devices of the
+/// same component on the pins the new kind takes are removed.
 pub fn change_part(
     doc: &mut PowerNetwork,
     netlist: &Netlist,

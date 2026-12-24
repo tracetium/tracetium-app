@@ -50,10 +50,8 @@ pub fn voltages(doc: &PowerNetwork) -> Voltages {
             } => given.push((out_neg.net, out_pos.net, *v)),
             DeviceKind::Series {
                 v_drop_uv, a, b, ..
-            } => {
-                if ground(a.net) == ground(b.net) {
-                    series.push((a.net, b.net, v_drop_uv.unwrap_or(0).saturating_neg()));
-                }
+            } if ground(a.net) == ground(b.net) => {
+                series.push((a.net, b.net, v_drop_uv.unwrap_or(0).saturating_neg()));
             }
             _ => {}
         }
