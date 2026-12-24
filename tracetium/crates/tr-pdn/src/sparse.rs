@@ -435,7 +435,10 @@ pub(crate) fn pcg(a: &Csr, b: &[f64], tol: f64, max_iter: usize) -> PcgOutcome {
 ///
 /// `m` is the preconditioner of `a` (built once by the caller); `x0` an optional start vector. `stop` is asked every
 /// [`STOP_EVERY`] iterations; when it answers true the iteration ends with `cancelled`.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the matrix, its preconditioner, the right side, the start vector, the current scale, the tolerance, the iteration limit and the cancel test are separate inputs of one solve"
+)]
 pub(crate) fn pcg_scaled(
     a: &Csr,
     m: &Precond,

@@ -57,7 +57,10 @@ pub fn solve_dc_cancellable(
     solve_with(problem, &|| cancel.is_cancelled())
 }
 
-fn solve_with(problem: &DcProblem, stop: &dyn Fn() -> bool) -> Result<DcResult, PdnError> {
+pub(crate) fn solve_with(
+    problem: &DcProblem,
+    stop: &dyn Fn() -> bool,
+) -> Result<DcResult, PdnError> {
     check(stop)?;
     problem.validate()?;
     let model = Model::build(problem, stop)?;
@@ -612,7 +615,10 @@ impl Model {
                     sol
                 };
                 check(stop)?;
-                return Ok(self.results(problem, &sol));
+                let result = self.results(problem, &sol, stop)?;
+                // a cancel that came while the result was put together still ends in Cancelled
+                check(stop)?;
+                return Ok(result);
             }
             if outer >= MAX_OUTER {
                 return Err(PdnError::NotConverged {
@@ -1373,13 +1379,19 @@ impl Model {
         nom
     }
 
-    fn results(&self, problem: &DcProblem, sol: &Solution) -> DcResult {
+    fn results(
+        &self,
+        problem: &DcProblem,
+        sol: &Solution,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<DcResult, PdnError> {
         let u = &sol.u;
         let mut assumptions = self.assumptions.clone();
         let mut fields = Vec::new();
         let mut rail_power: BTreeMap<usize, f64> = BTreeMap::new();
         let mut density_worst: Vec<(f64, Location)> = Vec::new();
         for lm in &self.meshes {
+            check(stop)?;
             let net = &problem.nets[lm.net].net;
             let t_m = problem.layers[lm.layer.0 as usize].thickness_m;
             let mut map = vec![u32::MAX; lm.mesh.nodes.len()];
@@ -1639,8 +1651,11 @@ impl Model {
         // rails
         let mut rails = Vec::new();
         let mut violations = Vec::new();
+        check(stop)?;
         let judged = self.judgements(problem, sol);
+        check(stop)?;
         for (ni, net) in problem.nets.iter().enumerate() {
+            check(stop)?;
             if judged[ni].iter().all(Option::is_none) {
                 let used = problem
                     .devices
@@ -1796,7 +1811,8 @@ impl Model {
                 }
             }
         }
-        DcResult {
+        check(stop)?;
+        Ok(DcResult {
             fields,
             pins,
             barrels,
@@ -1804,7 +1820,7 @@ impl Model {
             violations,
             assumptions,
             residual: sol.residual,
-        }
+        })
     }
 }
 
