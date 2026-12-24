@@ -100,6 +100,7 @@ pub mod recent;
 mod recent_dialog;
 pub mod release;
 pub mod replace_text;
+pub mod reposition;
 pub mod route;
 pub mod rules_editor;
 pub mod saveas;
@@ -1075,6 +1076,8 @@ pub enum Tool {
     /// second click arranges the selected components in the rectangle (one undo step) and leaves the tool; Esc /
     /// right-click drops the corner, then leaves.
     BoardArrange(Option<tr_model::units::Point>),
+    /// Board: Tools › Component Placement › Reposition Selected Components (Q-482).
+    BoardReposition(reposition::Session),
     /// Sheet and board: Tools › Cross Probe (Q-233) – a click shows the counterpart in the other editor; Esc /
     /// right-click ends.
     CrossProbe,
@@ -1142,6 +1145,7 @@ impl Tool {
             Tool::ExplodeDimension => "Explode Dimension",
             Tool::BoardMeasure(_) => "Measure Distance",
             Tool::BoardArrange(_) => arrange::NAME,
+            Tool::BoardReposition(_) => reposition::NAME,
             Tool::CrossProbe => cross_probe::NAME,
         }
     }
@@ -1186,6 +1190,7 @@ impl Tool {
                 | Tool::ExplodeDimension
                 | Tool::BoardMeasure(_)
                 | Tool::BoardArrange(_)
+                | Tool::BoardReposition(_)
         )
     }
 }
@@ -15615,8 +15620,10 @@ impl Viewer<'_> {
                     *self.tool = None;
                 }
             } else if board_tool {
-                // Q-398: Arrange Within Rectangle works on the selection
-                if !matches!(self.tool, Some(Tool::BoardArrange(_))) {
+                // Q-398, Q-482: these tools work on the selection
+                let keeps =
+                    |t: &Tool| matches!(t, Tool::BoardArrange(_) | Tool::BoardReposition(_));
+                if !self.tool.as_ref().is_some_and(keeps) {
                     sel.clear();
                 }
                 let layer = match st.current {
@@ -16346,6 +16353,18 @@ impl Viewer<'_> {
                         }
                         exit = done;
                     }
+                    Some(Tool::BoardReposition(s)) => {
+                        let input = reposition::Input {
+                            pointer: resp.hover_pos().map(|p| view.to_world(p)),
+                            put: click || outline_enter,
+                            end: resp.secondary_clicked(),
+                            file_grid: kicad::kicad_ext(doc).is_none(),
+                        };
+                        if let Some(said) = reposition::frame(ui, s, lb, view, &input) {
+                            self.actions.push(Action::Message(said));
+                            exit = true;
+                        }
+                    }
                     Some(Tool::BoardMoveBoard) => {
                         // Q-109: click / Enter puts the board down, right-click / Esc cancels
                         let enter =
@@ -16893,6 +16912,20 @@ impl Viewer<'_> {
                                 .clicked()
                             {
                                 *self.tool = Some(Tool::BoardArrange(None)); // Q-398
+                                ui.close();
+                            }
+                            let started = reposition::start(board, &sel_ids);
+                            let why = started.as_ref().err().cloned();
+                            if ui
+                                .add_enabled(why.is_none(), egui::Button::new(reposition::NAME))
+                                .on_hover_text(reposition::HINT)
+                                .on_disabled_hover_text(why.unwrap_or_default())
+                                .clicked()
+                            {
+                                if let Ok((session, said)) = started {
+                                    *self.tool = Some(Tool::BoardReposition(session));
+                                    self.actions.extend(said.map(Action::Message));
+                                }
                                 ui.close();
                             }
                         });
@@ -18683,6 +18716,7 @@ impl Viewer<'_> {
                                 | Tool::BoardMoveShape(_)
                                 | Tool::BoardMoveBoard
                                 | Tool::BoardArrange(_)
+                                | Tool::BoardReposition(_)
                                 | Tool::BoardModifyShape(_)
                                 | Tool::WorkGuide(_)
                                 | Tool::BoardPairRoute
@@ -19118,20 +19152,22 @@ impl Viewer<'_> {
                 .connections
                 .entry(doc.to_string())
                 .or_insert_with(|| connections::BoardConnections::new(&lb.ed));
-            connections::paint(
-                ui,
-                &painter,
-                view,
-                &resp,
-                doc,
-                &mut p.conn_ui,
-                bc,
-                &lb.ed,
-                &|l| state.is_visible(l),
-                state.current,
-                self.tool.is_some(),
-                state.line_look(),
-            );
+            reposition::while_lifted(self.tool.as_ref(), &mut lb.ed, |ed| {
+                connections::paint(
+                    ui,
+                    &painter,
+                    view,
+                    &resp,
+                    doc,
+                    &mut p.conn_ui,
+                    bc,
+                    ed,
+                    &|l| state.is_visible(l),
+                    state.current,
+                    self.tool.is_some(),
+                    state.line_look(),
+                )
+            });
         }
         // Q-097: a masked / dimmed result – a veil over the board, the matched objects again on top of it
         if let Some(r) = rf
@@ -20023,6 +20059,9 @@ impl Viewer<'_> {
                 let mut ts = egui::epaint::TextShape::new(pos, galley, col);
                 ts.angle = a;
                 pt.add(ts);
+            }
+            if let Tool::BoardReposition(s) = t {
+                reposition::paint(pt, view, lb.board(), s);
             }
             if let Tool::BoardFill(Some(a)) | Tool::BoardArrange(Some(a)) = t {
                 let r = egui::Rect::from_two_pos(view.to_screen(*a), view.to_screen(c));
@@ -21189,6 +21228,7 @@ pub fn mode_hint(tool: Option<&Tool>, board: bool) -> String {
         Tool::BoardArrange(_) => {
             "Arrange Within Rectangle · click two opposite corners · right-click / Esc back".into()
         }
+        Tool::BoardReposition(s) => s.status(),
         Tool::BoardFill(_) => "Fill · two corner clicks · Tab properties · Esc finish".into(),
         Tool::BoardArc(..) => {
             "Arc · centre, radius + start, end · Tab properties · Esc finish".into()
