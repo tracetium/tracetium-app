@@ -80,7 +80,7 @@ pub struct Settings {
     pub net_bus: bool,
     /// `NetClassAutoCompEnabled` (QUEUE Q-117).
     pub net_component: bool,
-    /// `NetClassSeparateForBusSections`, `NetClassAutoNamedHarnessEnabled` – kept only.
+    /// `NetClassSeparateForBusSections`, `NetClassAutoNamedHarnessEnabled`.
     pub net_bus_sections: bool,
     pub net_harness: bool,
     /// `CompClassManualEnabled`.
@@ -566,6 +566,16 @@ impl Settings {
                 original.net_component,
             ),
             (
+                "NetClassSeparateForBusSections",
+                self.net_bus_sections,
+                original.net_bus_sections,
+            ),
+            (
+                "NetClassAutoNamedHarnessEnabled",
+                self.net_harness,
+                original.net_harness,
+            ),
+            (
                 "NetClassManualEnabled",
                 self.net_manual,
                 original.net_manual,
@@ -787,6 +797,8 @@ impl Settings {
             Tab::ClassGeneration => {
                 self.net_bus = d.net_bus;
                 self.net_component = d.net_component;
+                self.net_bus_sections = d.net_bus_sections;
+                self.net_harness = d.net_harness;
                 self.comp_manual = d.comp_manual;
                 self.net_manual = d.net_manual;
                 for (r, def) in self.sheets.iter_mut().zip(&d.sheets) {
@@ -849,6 +861,16 @@ impl Settings {
                 "Generate Net Classes for Components",
                 self.net_component,
                 original.net_component,
+            ),
+            (
+                "Generate Separate Net Classes for Bus Sections",
+                self.net_bus_sections,
+                original.net_bus_sections,
+            ),
+            (
+                "Generate Net Classes for Named Signal Harnesses",
+                self.net_harness,
+                original.net_harness,
             ),
             (
                 "Generate Component Classes",
@@ -1331,18 +1353,22 @@ fn class_generation_tab(ui: &mut egui::Ui, w: &mut ProjectOptionsDialog) {
         .on_hover_text("One net class per named bus; its members are the nets of the bus");
     ui.checkbox(&mut w.now.net_component, "Generate Net Classes for Components")
         .on_hover_text("One net class per component, named <Designator>_Nets; its members are the nets on its pins");
-    kept(
-        ui,
-        w.now.net_bus_sections,
-        "Generate Separate Net Classes for Bus Sections",
-        WHY_KEPT,
-    );
-    kept(
-        ui,
-        w.now.net_harness,
+    ui.add_enabled(
+        w.now.net_bus,
+        egui::Checkbox::new(
+            &mut w.now.net_bus_sections,
+            "Generate Separate Net Classes for Bus Sections",
+        ),
+    )
+    .on_hover_text(
+        "Also one net class per bus label that names a part of the bus, like A[0..1] of A[0..3]",
+    )
+    .on_disabled_hover_text("Switch on Generate Net Classes for Buses first");
+    ui.checkbox(
+        &mut w.now.net_harness,
         "Generate Net Classes for Named Signal Harnesses",
-        WHY_KEPT,
-    );
+    )
+    .on_hover_text("One net class per signal harness with a net label, named like the label; its members are the nets at the harness entries. Only in a design of one sheet");
     ui.add_space(6.0);
     ui.strong("Schematic Sheets");
     egui::ScrollArea::vertical()

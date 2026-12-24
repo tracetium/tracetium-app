@@ -6559,11 +6559,11 @@ fn project_options_json(s: &tr_ui::projopts::Settings) -> Value {
     json!({
         "class_generation": {"net_classes_for_buses": s.net_bus,
             "net_classes_for_components": s.net_component,
+            "separate_net_classes_for_bus_sections": s.net_bus_sections,
+            "net_classes_for_named_signal_harnesses": s.net_harness,
             "user_defined_component_classes": s.comp_manual, "user_defined_net_classes": s.net_manual,
             "sheets": sheets},
-        "kept_only": {"separate_net_classes_for_bus_sections": s.net_bus_sections,
-            "net_classes_for_named_signal_harnesses": s.net_harness,
-            "rooms_for_component_classes": s.comp_manual_rooms, "sheets": kept_sheets},
+        "kept_only": {"rooms_for_component_classes": s.comp_manual_rooms, "sheets": kept_sheets},
         "net_identifier_scope": tr_conn::Scope::of_stored(&s.identifier_scope).map(net_scope_word),
         "stored_hierarchy_mode": s.identifier_scope,
         "ports_name_nets": s.port_names,
@@ -6922,6 +6922,14 @@ fn set_project_options(app: &mut TracetiumApp, args: &Value) -> ToolResult {
     for (key, flag) in [
         ("net_classes_for_buses", &mut w.now.net_bus),
         ("net_classes_for_components", &mut w.now.net_component),
+        (
+            "separate_net_classes_for_bus_sections",
+            &mut w.now.net_bus_sections,
+        ),
+        (
+            "net_classes_for_named_signal_harnesses",
+            &mut w.now.net_harness,
+        ),
         ("user_defined_component_classes", &mut w.now.comp_manual),
         ("user_defined_net_classes", &mut w.now.net_manual),
     ] {

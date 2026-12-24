@@ -59,7 +59,7 @@ impl B {
         self.add(o);
     }
     /// Parameter Set directive touching (x, y).
-    fn directive(&mut self, x: f64, y: f64, params: &[(&str, &str)]) -> SchId {
+    pub(super) fn directive(&mut self, x: f64, y: f64, params: &[(&str, &str)]) -> SchId {
         let d = self.add(Self::obj(SchKind::ParameterSet, x, y));
         for (n, v) in params {
             self.param(d, n, v);
@@ -365,7 +365,7 @@ fn half_a_pair_makes_no_pair_and_says_so_kb_0312() {
 }
 
 #[test]
-fn a_named_bus_is_a_net_class_of_its_nets_that_exist() {
+fn a_named_bus_is_a_net_class_of_the_nets_its_label_names() {
     let mut b = B::default();
     b.part("R1", (0.0, 0.0));
     b.part("R2", (0.0, 1000.0));
@@ -380,7 +380,7 @@ fn a_named_bus_is_a_net_class_of_its_nets_that_exist() {
         b.line(SchKind::Wire, &[(x, y), (x - 300.0, y)]);
         b.label(x - 300.0, y, name);
     }
-    // the bus: two touching lines, labelled on the first; D2 and D3 are no nets
+    // the bus: two touching lines, labelled on the first; D2 and D3 are no nets, but members of the class (Q-487)
     b.line(SchKind::Bus, &[(-1000.0, 0.0), (-1000.0, 2000.0)]);
     b.line(SchKind::Bus, &[(-1000.0, 2000.0), (2000.0, 2000.0)]);
     b.label(-1000.0, 500.0, "D[0..3]");
@@ -388,9 +388,9 @@ fn a_named_bus_is_a_net_class_of_its_nets_that_exist() {
     let sh = b.sheet("Main.SchDoc");
     let nl = run(&[("Main.SchDoc", &sh)], PRJ);
     let nc = &nl.classes.net_classes;
-    assert_eq!(class(nc, "D[0..3]").members, ["D0", "D1"]);
+    assert_eq!(class(nc, "D[0..3]").members, ["D0", "D1", "D2", "D3"]);
     assert_eq!(class(nc, "D[0..3]").origin, ClassOrigin::Bus);
-    // a directive on the bus stands for every net of the bus
+    // a directive on the bus stands for every net of the bus that exists
     assert_eq!(class(nc, "Data").members, ["D0", "D1"]);
     let nl = run(
         &[("Main.SchDoc", &sh)],
