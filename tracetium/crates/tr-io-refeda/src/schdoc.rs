@@ -253,7 +253,7 @@ pub fn parse_file_header(file_name: &str, data: &[u8]) -> crate::Result<Sheet> {
 /// counts in this list and is OMITTED when it is 0 (`OwnerIndexAdditionalList=T` marks every child). Binary records
 /// are kept as `RECORD=-<kind>` like in `FileHeader`. A stream without its header record yields nothing.
 pub fn parse_additional(data: &[u8]) -> crate::Result<Vec<SchObject>> {
-    let raw = records::split_raw(data)?;
+    let raw = records::split_raw_lenient(data)?;
     let mut it = raw.into_iter();
     match it.next() {
         Some((0, bytes)) if records::parse_props(&bytes[4..]).get("HEADER").is_some() => {}
