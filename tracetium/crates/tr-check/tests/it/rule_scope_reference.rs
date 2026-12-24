@@ -99,7 +99,7 @@ struct Item {
 type Predicate = fn(&Item, u8) -> bool;
 
 /// Scope texts and what they mean: nets 0 and 1 are the pair D1, nets 2 and 3 the class C1, component 0 is U1 with the
-/// footprint QFN. A layer is asked of tracks only – what it means for a pad on all layers is not this test's subject.
+/// footprint QFN, component 1 is U2 of the class Power. A layer is asked of tracks only – what it means for a pad on all layers is not this test's subject.
 const SCOPES: &[(&str, Predicate)] = &[
     ("All", |_, _| true),
     ("InNet('N2')", |i, _| i.net == Some(2)),
@@ -111,6 +111,14 @@ const SCOPES: &[(&str, Predicate)] = &[
     ("InComponent('U1')", |i, _| i.comp == Some(0)),
     ("InAnyComponent", |i, _| i.comp.is_some()),
     ("HasFootprint('QFN')", |i, _| i.comp == Some(0)),
+    ("InComponentClass('Power')", |i, _| i.comp == Some(1)),
+    ("InComponentClass('All Components')", |i, _| {
+        i.comp.is_some()
+    }),
+    ("InDifferentialPairClass('Fast')", |i, _| {
+        matches!(i.net, Some(0 | 1))
+    }),
+    ("InDifferentialPairClass('Slow')", |_, _| false),
     ("InAnyComponent And IsVia", |i, _| {
         i.comp.is_some() && i.what == What::Via
     }),
@@ -224,6 +232,10 @@ fn case(seed: u64) -> Case {
         b.add_component("U1", "QFN", p(0, 0), 0.0, Side::Top),
         b.add_component("U2", "SOT", p(0, 0), 0.0, Side::Top),
     ];
+    b.add_component_class("All Components", vec![], true);
+    b.add_component_class("Power", vec!["U2".into()], false);
+    b.add_diff_pair_class("Fast", vec!["D1".into()], false);
+    b.add_diff_pair_class("Slow", vec![], false);
     let mut items = Vec::new();
     for _ in 0..24 {
         let net = (r.below(8) != 0).then(|| r.below(6) as usize);
@@ -596,6 +608,25 @@ fn a_same_net_clearance_rule_does_not_hide_the_rule_for_different_nets() {
         warnings
             .iter()
             .any(|w| w.contains("\"Same net\" is for objects of the same net")),
+        "{warnings:?}"
+    );
+}
+
+#[test]
+fn a_class_without_a_list_of_members_is_reported_instead_of_guessed() {
+    let mut b = two_pairs();
+    let c = b.add_component("U1", "QFN", p(0, 0), 0.0, Side::Top);
+    let track = b.board().tracks().iter().next().expect("track").id;
+    b.track_mut(track).expect("track").component = Some(c);
+    b.add_component_class("Inside Board Components", vec![], true);
+    let scope = Scope::Query("InComponentClass('Inside Board Components')".into());
+    let kind = RuleKind::Clearance { gap: 500 * UM };
+    b.add_rule("Inside", 1, scope, Scope::All, kind);
+    let (_, warnings) = clearance_rows(&b.build());
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains("\"Inside\", scope 1: not evaluated for 2 of")),
         "{warnings:?}"
     );
 }

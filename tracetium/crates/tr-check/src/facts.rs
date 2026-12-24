@@ -340,14 +340,16 @@ impl<'b> BoardFacts<'b> {
             ObjKind::Component => comp.map(|c| c.designator.as_str()),
             _ => None,
         };
+        let component_classes =
+            comp.map_or_else(Vec::new, |c| b.component_class_names(&c.designator));
+        let pair = r.net.and_then(|n| b.diff_pair_of(n));
+        let diff_pair_classes = pair.map_or_else(Vec::new, |d| b.diff_pair_class_names(&d.name));
+        let unlisted = b.unlisted_class_names();
         let facts = Facts {
             net: net_name,
             net_classes: classes,
             component: comp.map(|c| c.designator.as_str()),
-            diff_pair: r
-                .net
-                .and_then(|n| b.diff_pair_of(n))
-                .map(|d| d.name.as_str()),
+            diff_pair: pair.map(|d| d.name.as_str()),
             kind: Some(r.kind),
             layer: r.layer,
             copper_count: Some(b.copper_count()),
@@ -357,16 +359,17 @@ impl<'b> BoardFacts<'b> {
                 .map(String::as_str),
             exists_on: Some(&exists),
             footprint: comp.map(|c| c.footprint.as_str()),
-            // component classes, pad classes and differential-pair classes are not in the model yet: unknown
-            component_classes: None,
+            component_classes: Some(&component_classes),
+            unlisted_classes: &unlisted,
             pad_name: r.pad_name.as_deref(),
+            // pad classes are not in the model yet: unknown
             pad_classes: None,
             polygon: match (r.obj_kind, r.in_fill) {
                 (ObjKind::Polygon, _) => Some(r.polygon.as_deref()),
                 (_, true) => None,
                 _ => Some(None),
             },
-            diff_pair_classes: None,
+            diff_pair_classes: Some(&diff_pair_classes),
             keepout: Some(r.keepout),
             locked: Some(r.locked),
             name,

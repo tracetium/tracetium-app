@@ -477,6 +477,11 @@ pub struct Known<'a> {
     pub layer_name: Option<&'a str>,
     /// Footprint of the component of the context.
     pub footprint: Option<&'a str>,
+    /// Classes of that component and of the differential pair of the context.
+    pub component_classes: Option<&'a [&'a str]>,
+    pub diff_pair_classes: Option<&'a [&'a str]>,
+    /// See [`crate::query::Facts::unlisted_classes`].
+    pub unlisted_classes: &'a [&'a str],
 }
 
 /// Like [`scope_matches_kind`], with the facts of the board: without them a query such as
@@ -487,14 +492,21 @@ pub fn scope_matches_known(
     kind: Option<&str>,
     known: &Known,
 ) -> Option<bool> {
-    let Scope::Query(q) = scope else {
-        return scope_matches(scope, o);
+    let q = match scope {
+        Scope::Query(q) => q.clone(),
+        Scope::DiffPairClass(c) => {
+            format!("InDifferentialPairClass('{}')", c.replace('\'', "''"))
+        }
+        _ => return scope_matches(scope, o),
     };
-    let e = crate::query::parse(q).ok()?;
+    let e = crate::query::parse(&q).ok()?;
     e.matches(&crate::query::Facts {
         copper_count: known.copper_count,
         layer_name: known.layer_name,
         footprint: known.footprint,
+        component_classes: known.component_classes,
+        diff_pair_classes: known.diff_pair_classes,
+        unlisted_classes: known.unlisted_classes,
         ..o.facts(kind)
     })
 }

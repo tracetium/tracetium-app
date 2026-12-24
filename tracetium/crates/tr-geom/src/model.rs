@@ -1149,8 +1149,8 @@ pub struct ModelClearance {
     obj_rules: Vec<(u32, Scope, Scope)>,
     /// per dense net: name, classes, diff pair
     net_ctx: Vec<NetCtx>,
-    /// designator and footprint per component
-    components: HashMap<u64, (String, String)>,
+    components: HashMap<u64, CompCtx>,
+    unlisted_classes: Vec<String>,
     /// name of every copper layer
     layer_names: Vec<String>,
     /// (dense net, kind code, component) → index into `ctx_masks` (× layers)
@@ -1219,11 +1219,44 @@ fn kind_table(b: &Board, r: &tr_model::Rule, gap: Coord) -> Option<Box<[Coord; N
     any.then_some(t)
 }
 
+fn strs(v: &[String]) -> Vec<&str> {
+    v.iter().map(String::as_str).collect()
+}
+
+fn diff_pair_classes(b: &Board, net: Option<NetId>) -> Vec<String> {
+    net.and_then(|x| b.diff_pair_of(x))
+        .map(|d| b.diff_pair_class_names(&d.name))
+        .unwrap_or_default()
+        .into_iter()
+        .map(str::to_string)
+        .collect()
+}
+
+/// What rule scopes ask about a component.
+#[derive(Clone, Debug, PartialEq)]
+struct CompCtx {
+    designator: String,
+    footprint: String,
+    classes: Vec<String>,
+}
+
+impl CompCtx {
+    fn of(b: &Board, c: &tr_model::Component) -> CompCtx {
+        let names = b.component_class_names(&c.designator);
+        CompCtx {
+            designator: c.designator.clone(),
+            footprint: c.footprint.clone(),
+            classes: names.into_iter().map(str::to_string).collect(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 struct NetCtx {
     name: Option<String>,
     classes: Vec<String>,
     diff_pair: Option<String>,
+    diff_pair_classes: Vec<String>,
 }
 
 /// Rule-query kind names (`IsPad` …) per object; code 0 = no object (net-level look-ups).
@@ -1347,6 +1380,7 @@ impl ModelClearance {
                     .map(|x| b.classes_of(x).map(|c| c.name.clone()).collect())
                     .unwrap_or_default(),
                 diff_pair: net.and_then(|x| b.diff_pair_of(x)).map(|d| d.name.clone()),
+                diff_pair_classes: diff_pair_classes(b, *net),
             })
             .collect();
         let mut masks = Vec::with_capacity(nets.len() * n as usize);
@@ -1434,7 +1468,12 @@ impl ModelClearance {
             components: b
                 .components()
                 .iter()
-                .map(|c| (c.id.0, (c.designator.clone(), c.footprint.clone())))
+                .map(|c| (c.id.0, CompCtx::of(b, c)))
+                .collect(),
+            unlisted_classes: b
+                .unlisted_class_names()
+                .into_iter()
+                .map(str::to_string)
                 .collect(),
             layer_names: (0..n)
                 .map(|l| b.stackup().layer_name(Layer::Copper(l)))
@@ -1503,13 +1542,19 @@ impl ModelClearance {
             net: nc.name.as_deref(),
             classes: &classes,
             layer: Some(Layer::Copper(l)),
-            component: component.map(|c| c.0.as_str()),
+            component: component.map(|c| c.designator.as_str()),
             diff_pair: nc.diff_pair.as_deref(),
         };
+        let component_classes = component.map_or_else(Vec::new, |c| strs(&c.classes));
+        let diff_pair_classes = strs(&nc.diff_pair_classes);
+        let unlisted = strs(&self.unlisted_classes);
         let known = Known {
             copper_count: Some(self.n_layers),
             layer_name: self.layer_names.get(l as usize).map(String::as_str),
-            footprint: component.map(|c| c.1.as_str()),
+            footprint: component.map(|c| c.footprint.as_str()),
+            component_classes: Some(&component_classes),
+            diff_pair_classes: Some(&diff_pair_classes),
+            unlisted_classes: &unlisted,
         };
         let kind = KIND_NAMES[kind as usize];
         let (mut m1, mut m2): (Mask, Mask) = (0, 0);
@@ -1555,6 +1600,7 @@ impl ModelClearance {
                 let nc = &self.net_ctx[d];
                 let same = nc.name.as_deref() == Some(net.name.as_str())
                     && nc.diff_pair.as_deref() == b.diff_pair_of(net.id).map(|x| x.name.as_str())
+                    && nc.diff_pair_classes == diff_pair_classes(b, Some(net.id))
                     && b.classes_of(net.id)
                         .map(|c| c.name.as_str())
                         .eq(nc.classes.iter().map(String::as_str));
@@ -1568,9 +1614,8 @@ impl ModelClearance {
                 if *k == ObjKind::Component {
                     let now = b
                         .component(tr_model::ComponentId(id.0))
-                        .map(|c| (c.designator.as_str(), c.footprint.as_str()));
-                    let seen = self.components.get(&id.0);
-                    if now != seen.map(|(d, f)| (d.as_str(), f.as_str())) {
+                        .map(|c| CompCtx::of(b, c));
+                    if now.as_ref() != self.components.get(&id.0) {
                         return false;
                     }
                 }

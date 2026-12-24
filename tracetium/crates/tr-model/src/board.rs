@@ -13,6 +13,10 @@ use crate::units::{mil, Angle, Coord, Point, Rect};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+/// The reference tool's own classes that have every component / every differential pair of the board.
+const ALL_COMPONENTS: &str = "All Components";
+const ALL_DIFF_PAIRS: &str = "All Differential Pairs";
+
 /// Values used when no rule matches (RefEDA's out-of-the-box defaults).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Defaults {
@@ -672,6 +676,43 @@ impl Board {
             .map(|c| c.name.as_str())
     }
 
+    /// Names of every component class `designator` is in, the reference tool's own ones included: "All Components" has
+    /// every component, the others the members the file lists.
+    pub fn component_class_names(&self, designator: &str) -> Vec<&str> {
+        let own = |c: &ComponentClass| c.auto && c.name == ALL_COMPONENTS;
+        self.component_classes
+            .iter()
+            .filter(|c| own(c) || c.members.iter().any(|m| m == designator))
+            .map(|c| c.name.as_str())
+            .collect()
+    }
+
+    /// Names of every differential pair class the pair `name` is in ("All Differential Pairs" has every pair).
+    pub fn diff_pair_class_names(&self, name: &str) -> Vec<&str> {
+        let own = |c: &DiffPairClass| c.auto && c.name == ALL_DIFF_PAIRS;
+        self.diff_pair_classes
+            .iter()
+            .filter(|c| own(c) || c.members.iter().any(|m| m == name))
+            .map(|c| c.name.as_str())
+            .collect()
+    }
+
+    /// The reference tool's own classes the file has without members: who is in them is not known.
+    pub fn unlisted_class_names(&self) -> Vec<&str> {
+        let comps = self
+            .component_classes
+            .iter()
+            .filter(|c| c.auto && c.members.is_empty() && c.name != ALL_COMPONENTS);
+        let pairs = self
+            .diff_pair_classes
+            .iter()
+            .filter(|c| c.auto && c.members.is_empty() && c.name != ALL_DIFF_PAIRS);
+        comps
+            .map(|c| c.name.as_str())
+            .chain(pairs.map(|c| c.name.as_str()))
+            .collect()
+    }
+
     /// The rules of one type in priority order (1 = highest first; ties by id), extra view rules left out
     /// (since 0.23.0) – what the rules editor lists under a type.
     pub fn rules_of_type(&self, ty: &crate::rule_types::RuleType) -> Vec<&Rule> {
@@ -707,17 +748,27 @@ impl Board {
     /// the context: its own layer names, the number of copper layers and the footprint of the component. Without them
     /// a query such as `IsTrack And OnLayer('Bottom Layer')` is not evaluated and its rule is passed over.
     pub fn scope_holds(&self, scope: &Scope, o: &ObjCtx, kind: Option<&str>) -> Option<bool> {
-        if !matches!(scope, Scope::Query(_)) {
+        if !matches!(scope, Scope::Query(_) | Scope::DiffPairClass(_)) {
             return crate::rules::scope_matches(scope, o);
         }
         let layer_name = o.layer.map(|l| self.stackup.layer_name(l));
         let component = o
             .component
             .and_then(|d| self.components.iter().find(|c| c.designator == d));
+        let component_classes = o
+            .component
+            .map_or_else(Vec::new, |d| self.component_class_names(d));
+        let diff_pair_classes = o
+            .diff_pair
+            .map_or_else(Vec::new, |d| self.diff_pair_class_names(d));
+        let unlisted = self.unlisted_class_names();
         let known = Known {
             copper_count: Some(self.copper_count()),
             layer_name: layer_name.as_deref(),
             footprint: component.map(|c| c.footprint.as_str()),
+            component_classes: Some(&component_classes),
+            diff_pair_classes: Some(&diff_pair_classes),
+            unlisted_classes: &unlisted,
         };
         crate::rules::scope_matches_known(scope, o, kind, &known)
     }
@@ -865,14 +916,11 @@ impl Board {
             component: None,
             diff_pair: bd,
         };
-        match resolve(
-            self.rules.iter(),
+        match self.rule_for_kind(
             |k| matches!(k, RuleKind::Clearance { .. }),
-            &ca,
-            Some(&cb),
-        )
-        .0
-        {
+            (&ca, None),
+            Some((&cb, None)),
+        ) {
             Some(Rule {
                 kind: RuleKind::Clearance { gap },
                 ..
@@ -891,14 +939,7 @@ impl Board {
             component: None,
             diff_pair: d,
         };
-        match resolve(
-            self.rules.iter(),
-            |k| matches!(k, RuleKind::Width { .. }),
-            &o,
-            None,
-        )
-        .0
-        {
+        match self.rule_for_kind(|k| matches!(k, RuleKind::Width { .. }), (&o, None), None) {
             Some(Rule {
                 kind: RuleKind::Width { width },
                 ..
@@ -917,14 +958,7 @@ impl Board {
             component: None,
             diff_pair: d,
         };
-        match resolve(
-            self.rules.iter(),
-            |k| matches!(k, RuleKind::ViaStyle { .. }),
-            &o,
-            None,
-        )
-        .0
-        {
+        match self.rule_for_kind(|k| matches!(k, RuleKind::ViaStyle { .. }), (&o, None), None) {
             Some(Rule {
                 kind: RuleKind::ViaStyle { diameter, hole },
                 ..
