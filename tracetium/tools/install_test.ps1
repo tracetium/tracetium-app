@@ -541,6 +541,10 @@ $sheetsOk = $sheetsOk -and ($us.ok -eq $true) -and ($us.steps_done -eq $us.steps
 $uagF = Join-Path $Out "ui_script_assistant_guide.json"
 $uag = Read-Json $uagF
 $sheetsOk = $sheetsOk -and ($uag.ok -eq $true) -and ($uag.steps_done -eq $uag.steps_total); Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and ($uag.ok -eq $true) -and ($uag.steps_done -eq $uag.steps_total)'
+# the welcome tour of a first start, the quick guides and the light bulb
+$utrF = Join-Path $Out "ui_script_tour.json"
+$utr = Read-Json $utrF
+$sheetsOk = $sheetsOk -and ($utr.ok -eq $true) -and ($utr.steps_done -eq $utr.steps_total); Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and ($utr.ok -eq $true) -and ($utr.steps_done -eq $utr.steps_total)'
 $sheetsOk = $sheetsOk -and ($ui.ok -eq $true) -and ($ui.steps_done -eq $ui.steps_total) -and ($ui.steps_total -ge 30); Note-Sheets 'install_test.ps1:204 $sheetsOk = $sheetsOk -and ($ui.ok -eq $true) -and ($ui.steps_done -eq $ui.steps_total) -and ($ui.steps_total '
 # R2–R5 editing paths through real pointer input (drag + Save, Ctrl+double-click, Gerber, library tab)
 $sampleEd = Join-Path $Out "sample_edit"; $sampleFr = Join-Path $Out "sample_fresh"

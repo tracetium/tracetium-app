@@ -301,6 +301,10 @@ note_sheets("install_test.sh sheets_ok = sheets_ok and us.get(\"ok\") is True an
 uag = json.load(open(os.path.join(sys.argv[6], "ui_script_assistant_guide.json")))
 sheets_ok = sheets_ok and uag.get("ok") is True and uag.get("steps_done") == uag.get("steps_total")
 note_sheets("install_test.sh sheets_ok = sheets_ok and uag.get(\"ok\") is True and uag.get(\"steps_done\") == uag.get(\"steps_total\")")
+# the welcome tour of a first start, the quick guides and the light bulb
+utr = json.load(open(os.path.join(sys.argv[6], "ui_script_tour.json")))
+sheets_ok = sheets_ok and utr.get("ok") is True and utr.get("steps_done") == utr.get("steps_total")
+note_sheets("install_test.sh sheets_ok = sheets_ok and utr.get(\"ok\") is True and utr.get(\"steps_done\") == utr.get(\"steps_total\")")
 up = json.load(open(os.path.join(sys.argv[6], "ui_script_pair.json")))
 sheets_ok = sheets_ok and up.get("ok") is True and up.get("steps_done") == up.get("steps_total")
 note_sheets("install_test.sh sheets_ok = sheets_ok and up.get(\"ok\") is True and up.get(\"steps_done\") == up.get(\"steps_total\")")

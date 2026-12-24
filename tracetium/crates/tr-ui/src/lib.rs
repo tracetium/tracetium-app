@@ -50,6 +50,7 @@ mod free_documents;
 pub mod golden3d;
 pub mod gpu3d;
 pub mod grids;
+pub mod guides;
 pub mod harness_doc;
 pub mod harness_use;
 pub mod icons;
@@ -112,6 +113,7 @@ pub mod syncopts;
 pub mod textbench;
 pub mod theme;
 pub mod toast;
+pub mod tour;
 pub mod view3d;
 pub mod view3d_presets;
 pub mod viewcfg;
@@ -518,6 +520,10 @@ enum Action {
     OpenByPath,
     /// Start page › Set Up an AI Assistant… (the Help › Connect an AI Assistant (MCP)… window).
     McpGuide,
+    /// Start page › Show Me Where Things Are… (the Help › Quick Guides… window).
+    QuickGuides,
+    /// Start page › Take the Tour.
+    StartTour,
     /// OutJob › Generate Content for this OutJob document.
     GenerateOutJob(String),
     /// Close this document's tab (a deleted library component).
@@ -1630,6 +1636,10 @@ pub struct TracetiumApp {
     show_about: bool,
     /// Help › Connect an AI Assistant (MCP)… window (mcp_guide.rs).
     show_mcp_guide: bool,
+    /// The light bulb's window, Help › Quick Guides… (guides.rs).
+    pub guides: guides::Guides,
+    /// The welcome tour (tour.rs); the binary starts it at the first start.
+    pub tour: tour::Tour,
     show_open: bool,
     /// File › New › Project…: the open Create Project window (QUEUE Q-011).
     pub new_project: Option<newproject::NewProject>,
@@ -2093,6 +2103,8 @@ impl TracetiumApp {
             order_bom_source: Default::default(),
             show_about: false,
             show_mcp_guide: false,
+            guides: guides::Guides::default(),
+            tour: tour::Tour::default(),
             show_open: false,
             new_project: None,
             add_existing: None,
@@ -5931,6 +5943,8 @@ impl TracetiumApp {
                 }
                 Action::OpenByPath => self.show_open = true,
                 Action::McpGuide => self.show_mcp_guide = true,
+                Action::QuickGuides => self.guides.open = true,
+                Action::StartTour => self.tour.start(),
                 Action::NewAssembly => self.open_new_assembly(),
                 Action::OpenAssembly => self.start_open_assembly(),
                 Action::SetSelection(d, board, ids) => {
@@ -6176,11 +6190,39 @@ impl TracetiumApp {
             self.show_about = open;
         }
         mcp_guide::window(ui, &mut self.show_mcp_guide);
+        self.help_windows(ui.ctx());
         self.store_place_defaults();
         self.store_sel_filter();
         self.store_conn_prefs();
         self.store_view_cfgs();
         self.cross_select_sync(ui.ctx());
+    }
+
+    /// The quick guides and the welcome tour, with what their buttons ask for.
+    fn help_windows(&mut self, ctx: &egui::Context) {
+        match guides::window(ctx, &mut self.guides) {
+            Some(guides::GuideAction::OpenProject) => {
+                if self.file_picker.is_some() {
+                    self.pick_pending = true;
+                } else {
+                    self.show_open = true;
+                }
+            }
+            Some(guides::GuideAction::NewProject) => self.open_new_project(),
+            Some(guides::GuideAction::NewAssembly) => self.open_new_assembly(),
+            Some(guides::GuideAction::AssistantGuide) => self.show_mcp_guide = true,
+            None => {}
+        }
+        if tour::window(ctx, &mut self.tour) == tour::Outcome::OpenGuides {
+            self.guides.open = true;
+        }
+    }
+
+    /// The first start of the program: show the welcome tour once per user (the binary calls this).
+    pub fn first_start_tour(&mut self) {
+        if let Err(e) = self.tour.start_once(self.config_dir.as_deref()) {
+            self.messages.push(e);
+        }
     }
 
     /// Tool window of Tools › Interactive Length Tuning: target length (mm) and the live status line.
@@ -7810,7 +7852,7 @@ impl TracetiumApp {
     }
 
     fn menu_bar(&mut self, ui: &mut egui::Ui) {
-        ui.menu_button("File", |ui| {
+        let file = ui.menu_button("File", |ui| {
             ui.menu_button("New", |ui| {
                 if ui.button("Project…").clicked() {
                     self.open_new_project();
@@ -8057,6 +8099,7 @@ impl TracetiumApp {
                 ui.close();
             }
         });
+        tour::mark(ui.ctx(), tour::Target::FileMenu, file.response.rect);
         ui.menu_button("Edit", |ui| {
             // rubber band mode while dragging schematic objects (owner click-test #2 item 2)
             ui.checkbox(&mut self.drag_any_angle, "Rubber Band: Any Angle");
@@ -9921,6 +9964,14 @@ impl TracetiumApp {
             }
         });
         ui.menu_button("Help", |ui| {
+            if ui.button(guides::MENU_LABEL).clicked() {
+                self.guides.open = true;
+                ui.close();
+            }
+            if ui.button(tour::MENU_LABEL).clicked() {
+                self.tour.start();
+                ui.close();
+            }
             if ui.button(mcp_guide::MENU_LABEL).clicked() {
                 self.show_mcp_guide = true;
                 ui.close();
@@ -9937,6 +9988,11 @@ impl TracetiumApp {
             .map(|p| p.project.name.clone())
             .unwrap_or_else(|| "Tracetium".into());
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let r = guides::bulb(ui);
+            tour::mark(ui.ctx(), tour::Target::Bulb, r.rect);
+            if r.clicked() {
+                self.guides.open = !self.guides.open;
+            }
             let text = egui::RichText::new(format!(
                 "{name} — search commands, parts, nets   Ctrl+Shift+P"
             ))
@@ -9947,6 +10003,7 @@ impl TracetiumApp {
             r.widget_info(|| {
                 egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Command palette")
             });
+            tour::mark(ui.ctx(), tour::Target::Search, r.rect);
             if r.clicked() {
                 self.open_palette();
             }
@@ -10243,6 +10300,15 @@ impl TabViewer for Viewer<'_> {
         tab_label(tab, self.project.as_deref()).into()
     }
     fn ui(&mut self, ui: &mut egui::Ui, tab: &mut Tab) {
+        let target = match tab {
+            Tab::Projects => Some(tour::Target::Projects),
+            Tab::Properties => Some(tour::Target::Properties),
+            Tab::Messages => Some(tour::Target::Messages),
+            _ => None,
+        };
+        if let Some(target) = target {
+            tour::mark(ui.ctx(), target, ui.max_rect());
+        }
         match tab {
             Tab::Start => {
                 ui.heading("Tracetium");
@@ -10260,6 +10326,23 @@ impl TabViewer for Viewer<'_> {
                         .clicked()
                     {
                         self.actions.push(Action::McpGuide);
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.label("First time here?");
+                    if ui
+                        .button(guides::START_LABEL)
+                        .on_hover_text("Quick guides: where the commands are, step by step")
+                        .clicked()
+                    {
+                        self.actions.push(Action::QuickGuides);
+                    }
+                    if ui
+                        .button(tour::START_LABEL)
+                        .on_hover_text("A short walk through the parts of the window")
+                        .clicked()
+                    {
+                        self.actions.push(Action::StartTour);
                     }
                 });
                 // Q-294 (G27 D3): every own document type is listed on the Start page (labels unlike the File menu's
