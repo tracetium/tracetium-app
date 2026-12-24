@@ -482,7 +482,9 @@ pub struct BarrelResult {
 /// on the way (a load whose two ends both carry a floating supply of their own still keeps its supply's limit on
 /// both), and it starts at the end with fewer parts to the output. Paths of equal length with different `v_drop`s
 /// each keep their own reference (later parts shift them all, so any of them can end up deciding); equal ones are one,
-/// and a net with more than 4096 different ones is rejected with [`crate::PdnError::TooManyReferences`]. An output behind parts is a rail of its own nominal, however small, and each
+/// and a net with more than 4096 different ones is rejected with [`crate::PdnError::TooManyReferences`] when a drop
+/// limit is given; without one, that net and the nets reached from it are left unjudged and named in a
+/// [`Assumption::NET_NOT_A_RAIL`] entry. A nominal within 1 nV of 0 is 0 (12 V less 12 V of drops, in any order). An output behind parts is a rail of its own nominal, however small, and each
 /// supply keeps its own signed nominal to the end: of several, those of the lowest |nominal| decide (+5 V and −5 V
 /// on one net behind a 0.3 V part are 4.7 V and −5.3 V, and the 4.7 V side decides). A return behind parts stays a
 /// return, judged against the voltage of its own supply (not the diode's). Where references tie (devices of equal

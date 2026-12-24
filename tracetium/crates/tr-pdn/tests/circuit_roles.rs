@@ -2144,6 +2144,10 @@ fn a_load_with_both_ends_behind_nets_of_other_supplies_keeps_its_supply_s_limit(
 /// 5 V; its 0.1 A load returns into g16, reached from gnd through 16 stages of two parts side by side, one with no
 /// drop and one with 0.1 V / 2^stage (`distinct`, 65 536 paths of equal length with as many sums of drops) or 0 V.
 fn sixteen_stages(distinct: bool) -> Result<DcResult, PdnError> {
+    staged(distinct, true)
+}
+
+fn staged(distinct: bool, limited: bool) -> Result<DcResult, PdnError> {
     // 5 V; its 0.1 A load returns into g16, reached from gnd through 16 stages of two parts side by side, one with
     // no drop and one with 0.1 V / 2^stage: 65 536 paths of equal length, each with its own sum of drops
     let mut nets = vec![
@@ -2201,7 +2205,91 @@ fn sixteen_stages(distinct: bool) -> Result<DcResult, PdnError> {
         }
     }
     d.push(snk("l", 0.1, dt("p5", "L", "1"), dt("g16", "L", "2")));
-    solve_dc(&lim(problem(two_layers(), nets, d)))
+    let pr = problem(two_layers(), nets, d);
+    solve_dc(&if limited { lim(pr) } else { pr })
+}
+
+#[test]
+fn without_a_drop_limit_a_net_with_too_many_references_is_left_unjudged_and_named() {
+    let r = staged(true, false).expect("solves without a limit");
+    assert!(r.rails.iter().all(|g| g.net != key("g16")));
+    assert!(
+        r.assumptions
+            .iter()
+            .any(|a| a.code == Assumption::NET_NOT_A_RAIL
+                && a.detail.contains("g16")
+                && a.detail.contains("4096")),
+        "{:?}",
+        r.assumptions
+    );
+    // the nets before the stages where the references grow past the bound are judged
+    assert_eq!(rail_of(&r, "g1").limit_basis, 5.0);
+}
+
+#[test]
+fn a_nominal_that_drops_to_zero_is_zero_in_whatever_order_the_drops_come() {
+    // 0.3 V less 0.1 V and 0.2 V: −2.7e-17 or −2.0e-17 V in floating point, in either order 0 V
+    for drops in [[0.1, 0.2], [0.2, 0.1]] {
+        let sr = |id: &str, v_drop: f64, a, b| {
+            dev(
+                id,
+                DeviceKind::Series {
+                    r: 0.01,
+                    v_drop,
+                    a,
+                    b,
+                },
+            )
+        };
+        let nets = vec![
+            st("p", 0, 0.0, 20.0, 4.0, &[("J", "1", 0.0), ("A", "1", 19.0)]),
+            st(
+                "m",
+                0,
+                10.0,
+                20.0,
+                4.0,
+                &[("A", "2", 0.0), ("B", "1", 19.0)],
+            ),
+            st(
+                "e",
+                0,
+                20.0,
+                20.0,
+                4.0,
+                &[("B", "2", 0.0), ("L", "1", 19.0)],
+            ),
+            st(
+                "gnd",
+                1,
+                0.0,
+                20.0,
+                4.0,
+                &[("J", "2", 0.0), ("L", "2", 19.0)],
+            ),
+        ];
+        let d = vec![
+            src("s", 0.3, 0.0, dt("p", "J", "1"), dt("gnd", "J", "2")),
+            sr("a", drops[0], dt("p", "A", "1"), dt("m", "A", "2")),
+            sr("b", drops[1], dt("m", "B", "1"), dt("e", "B", "2")),
+            snk("l", 1e-6, dt("e", "L", "1"), dt("gnd", "L", "2")),
+        ];
+        let r = solve_dc(&lim(problem(two_layers(), nets, d))).expect("solves");
+        let e = rail_of(&r, "e");
+        assert_eq!(e.nominal, 0.0, "{drops:?}");
+        assert!(
+            r.violations.iter().all(|v| v.at.net != key("e")),
+            "{drops:?}: {:?}",
+            r.violations
+        );
+        assert!(
+            r.assumptions
+                .iter()
+                .any(|a| a.code == Assumption::NET_NOT_A_RAIL && a.detail.contains("net e:")),
+            "{drops:?}: {:?}",
+            r.assumptions
+        );
+    }
 }
 
 #[test]
