@@ -385,6 +385,8 @@ impl Board {
                     .map(|r| (ObjectId(r.id.0), &r.shape.outer)),
             )
     }
+    /// The relative origin: the point coordinates are shown and exported from. The objects are stored in absolute
+    /// coordinates, so moving the origin moves nothing.
     pub fn origin(&self) -> Point {
         self.origin
     }
@@ -1474,7 +1476,8 @@ impl BoardBuilder {
             .pads
             .iter()
             .filter(|p| {
-                p.solder_mask == Expansion::FromRules || self.b.rule_tented_pads.contains(&p.id)
+                p.solder_mask == Expansion::FromRules
+                    || p.solder_mask == Expansion::None && self.b.rule_tented_pads.contains(&p.id)
             })
             .map(|p| (p.id, self.b.pad_tented_by_rule(p)))
             .collect();
@@ -2495,7 +2498,6 @@ impl BoardBuilder {
 
     mut_access!(
         component_mut, components, ComponentId, Component;
-        pad_mut, pads, PadId, Pad;
         track_mut, tracks, TrackId, Track;
         arc_mut, arcs, ArcId, Arc;
         via_mut, vias, ViaId, Via;
@@ -2509,6 +2511,17 @@ impl BoardBuilder {
         net_class_mut, classes, NetClassId, NetClass;
         diff_pair_mut, diff_pairs, DiffPairId, DiffPair;
     );
+
+    /// Edit a pad in place. A pad found with a mask setting of its own is no longer tented by the rule
+    /// ([`Board::rule_tented_pads`]): `Expansion::None` given to it now is its own setting.
+    pub fn pad_mut(&mut self, id: PadId) -> Option<&mut Pad> {
+        let p = self.b.pads.get_mut(id)?;
+        if p.solder_mask != Expansion::None {
+            self.b.rule_tented_pads.remove(&id);
+        }
+        self.journal.push(Change::Modified(id.into(), ObjKind::Pad));
+        Some(p)
+    }
 
     /// Move an object by `d` (since 0.5.0, R3 board move). A component moves with everything it owns (pads, tracks,
     /// arcs, fills, regions, texts, 3D bodies); a free primitive moves alone. A polygon pour moves with its copper

@@ -301,6 +301,27 @@ fn every_board_region_is_read_and_a_damaged_one_is_reported() {
     assert!(st.skipped[0].contains("over 1 m wide"), "{:?}", st.skipped);
 }
 
+/// A changed outline is not saved into a file whose only board region record is cut off, and the message says why.
+#[test]
+fn a_damaged_board_region_refuses_a_changed_outline_by_name() {
+    let one = region_record(&[(0.0, 0.0), (700.0, 0.0), (700.0, 1100.0)]);
+    for n in [1, 4, 20, one.len() - 1] {
+        let template = sample_with_regions("damaged", &one[..n]);
+        let (orig, _) = read_pcbdoc_bytes("Demo", &template).unwrap();
+        let outline = orig.outline().translated(p(10.0, 0.0));
+        let mut b = BoardBuilder::from_board(orig);
+        b.outline(outline);
+        let name = format!("tr-board-damaged-{n}-{}.PcbDoc", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        let e = write_pcbdoc(&b.build(), &template, &path).unwrap_err();
+        let said = e
+            .to_string()
+            .contains("board region record of the file is damaged");
+        assert!(said, "{n} bytes: {e}");
+        assert!(!path.exists());
+    }
+}
+
 /// With more than one board region a changed outline cannot be saved – also one that was drawn back to what it was:
 /// the regions of the file are not the shape any more and would come back after opening.
 #[test]

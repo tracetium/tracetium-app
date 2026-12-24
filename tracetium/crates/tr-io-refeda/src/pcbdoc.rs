@@ -88,8 +88,7 @@ fn pour_settings(p: &Props) -> PourSettings {
         connect: None,
         clearance: None,
         outline_width: length(p.get("TRACKWIDTH").unwrap_or("8mil")),
-        // corpus: POUROVER=TRUE ↔ POUROVERSTYLE=1, FALSE ↔ 2; 0 was never seen – ASSUMPTION (UNVERIFIED, Q-099):
-        // it is the third state "Don't Pour Over Same Net Objects"
+        // measured: POUROVERSTYLE 0 / 1 / 2 with POUROVER FALSE / TRUE / FALSE; 0 = "Don't Pour Over Same Net Objects"
         clear_same_net_pours: !p.flag("POUROVER") && p.get("POUROVERSTYLE") == Some("0"),
         // corpus: the key is `TRUE` or absent (Q-099 spec §2)
         neck_from_rule: p.flag("NECKWIDTHFROMRULE"),
@@ -162,7 +161,7 @@ fn bin_records(data: &[u8]) -> Vec<(u8, &[u8])> {
 
 /// Do the records of [`bin_records`] fill the stream? A last one that is cut off, also within its first 5 bytes, does
 /// not.
-fn records_whole(data: &[u8]) -> bool {
+pub(crate) fn records_whole(data: &[u8]) -> bool {
     let mut at = 0usize;
     while let Some(n) = data.get(at..).and_then(|d| d.get(1..5)) {
         let n = u32::from_le_bytes([n[0], n[1], n[2], n[3]]) as usize;
@@ -811,6 +810,13 @@ fn pad_expansion(value: i32, mode: u8) -> tr_model::Expansion {
         tr_model::Expansion::FromRules
     }
 }
+
+/// Byte of the pad geometry block that switches a manual paste of a through-hole pad (bits [`PASTE_TOP`],
+/// [`PASTE_BOTTOM`]) and says whether its value counts: bit 2 set or bit 1 clear, and bit 4 clear – else the value is
+/// 0. Measured in the reference tool 26.10.1 for all values 0–31. With the paste from the rules the byte has no say.
+pub(crate) const PAD_PASTE_SWITCH: usize = 185;
+pub(crate) const PASTE_TOP: u8 = 0x08;
+pub(crate) const PASTE_BOTTOM: u8 = 0x10;
 
 /// Head flag of a polygon pour's track that runs along the pour's border (N-051, measured: border 0x000E, hatch
 /// 0x000C).
@@ -1634,11 +1640,18 @@ pub fn read_pcbdoc_mapped(
         }
         // Q-143: KIND 4 = Cavity with its depth in CAVITYHEIGHT (RefEDA 26 measured, refeda-session Item 6h:
         // eRegionKind_Cavity 4, `CAVITYHEIGHT=20mil` / `12.5mil`, the key written on every region, `0mil` default)
+        // Q-224 (RefEDA 26 measured): RefEDA stores a board cut-out as `KIND=0` with `ISBOARDCUTOUT=TRUE`, layer byte
+        // Keep-Out and `V7_LAYER=MULTILAYER`; it takes `KIND=3` alone as one too. Its layer here is Multi-Layer.
         let kind = match props.get_i64("KIND").unwrap_or(0) {
+            _ if props.flag("ISBOARDCUTOUT") => RegionKind::BoardCutout,
             1 => RegionKind::PolygonCutout,
             3 => RegionKind::BoardCutout,
             4 => RegionKind::Cavity,
             _ => RegionKind::Copper,
+        };
+        let layer = match kind {
+            RegionKind::BoardCutout if layer == Layer::KeepOut => Layer::MultiLayer,
+            _ => layer,
         };
         let id = b.add_region(layer, shape, kind, net(h.net));
         if let Some(x) = b.region_mut(id) {
@@ -1778,6 +1791,8 @@ pub fn read_pcbdoc_mapped(
             let p = parse_props(&d[i + 6..end]);
             i = end;
             let before = b.board().rules().len();
+            let ignored = tr_model::rule_record::ignored_connect_options(&p.0);
+            st.skipped.extend(ignored.into_iter().map(String::from));
             let id = b.add_rule_record(Some(ordinal), p.0);
             map.rules.push(id);
             // via / pad tenting of a SolderMaskExpansion rule (applied below)
@@ -3028,12 +3043,12 @@ mod tests {
     use crate::records::parse_props;
 
     /// QUEUE Q-099: the keys of a `Polygons6` record behind the three Pour Over states, Obey Rules and the hatch
-    /// modes. POUROVERSTYLE=0 and the spellings Horizontal / Vertical are UNVERIFIED (never seen, never written).
+    /// modes. POUROVERSTYLE 0 / 1 / 2 is measured; the spellings Horizontal / Vertical are UNVERIFIED (never seen).
     #[test]
     fn pour_settings_pour_over_obey_rules_hatch_modes() {
         use tr_model::{HatchMode, PourOver};
         let st = |t: &str| pour_settings(&parse_props(t.as_bytes()));
-        // the two pairs of the corpus
+        // the three measured pairs (0 below)
         assert_eq!(
             st("|POUROVER=TRUE|POUROVERSTYLE=1").pour_over(),
             PourOver::AllSameNetObjects

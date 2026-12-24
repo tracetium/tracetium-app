@@ -4,7 +4,7 @@
 //! default model path equals the constant's choice.
 //!
 //! * L2 – spoke angle of a plane relief whose rule stores none
-//!   (`model::PLANE_RELIEF_ANGLE`, 0° today).
+//!   (`model::PLANE_RELIEF_ANGLE`, 45° since it was measured, Q-438).
 //! * L3 – a plane relief with conductor width 0
 //!   (`model::PLANE_ZERO_WIDTH_RELIEF`, isolated today).
 //! * L3b – the same for a pour's polygon-connect relief

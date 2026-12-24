@@ -45,43 +45,95 @@ fn u32_at(b: &[u8], o: usize) -> Option<u32> {
     Some(u32::from_le_bytes(b.get(o..o + 4)?.try_into().ok()?))
 }
 
-/// Parse the `Storage` stream bytes. Records that do not decode are skipped (never an error: a sheet still opens).
+/// All pictures of one sheet together may take this much memory once they are decompressed: a damaged or crafted
+/// stream must not fill the memory (deflate packs about 1000 : 1).
+const MAX_IMAGE_BYTES: usize = 512 << 20;
+
+/// Parse the `Storage` stream bytes. Records that do not decode are skipped (never an error: a sheet still opens);
+/// [`parse_storage_reported`] names them.
 pub fn parse_storage(st: &[u8]) -> Vec<EmbeddedImage> {
+    parse_storage_reported(st).0
+}
+
+/// [`parse_storage`] with one message for every image that could not be read.
+pub fn parse_storage_reported(st: &[u8]) -> (Vec<EmbeddedImage>, Vec<String>) {
+    parse_limited(st, MAX_IMAGE_BYTES)
+}
+
+fn parse_limited(st: &[u8], mut left: usize) -> (Vec<EmbeddedImage>, Vec<String>) {
     let mut out = Vec::new();
+    let mut notes = Vec::new();
     let Some(hlen) = u32_at(st, 0) else {
-        return out;
+        if !st.is_empty() {
+            notes.push("the image stream has no header".into());
+        }
+        return (out, notes);
     };
     let mut off = 4 + (hlen & 0x00FF_FFFF) as usize;
-    while off + 4 <= st.len() {
-        let Some(len) = u32_at(st, off) else { break };
-        let n = (len & 0x00FF_FFFF) as usize;
-        let rec = match st.get(off + 4..off + 4 + n) {
-            Some(r) => r,
-            None => break,
-        };
-        off += 4 + n;
-        if rec.first() != Some(&0xD0) {
-            continue;
-        }
-        let Some(&sl) = rec.get(1) else { continue };
-        let name_end = 2 + sl as usize;
-        let Some(name) = rec.get(2..name_end) else {
-            continue;
-        };
-        let Some(size) = u32_at(rec, name_end) else {
-            continue;
-        };
-        let Some(z) = rec.get(name_end + 4..name_end + 4 + size as usize) else {
-            continue;
-        };
-        if let Ok(bytes) = miniz_oxide::inflate::decompress_to_vec_zlib(z) {
-            out.push(EmbeddedImage {
-                file_name: name.iter().map(|&c| c as char).collect(),
-                bytes,
-            });
+    if off > st.len() {
+        notes.push("the header of the image stream runs past its end".into());
+        return (out, notes);
+    }
+    if let Some(end) = st[4..off].iter().position(|b| *b == 0) {
+        if starts_image(&st[4 + end + 1..off]) {
+            notes.push(
+                "the header of the image stream is too long, it holds the image(s) after it".into(),
+            );
         }
     }
-    out
+    let mut ix = 0;
+    while off < st.len() {
+        ix += 1;
+        let Some(len) = u32_at(st, off) else {
+            // up to three bytes: zeros carry nothing
+            if st[off..].iter().any(|b| *b != 0) {
+                notes.push(format!("image {ix}: the record has no complete header"));
+            }
+            break;
+        };
+        let n = (len & 0x00FF_FFFF) as usize;
+        let Some(rec) = st.get(off + 4..off + 4 + n) else {
+            notes.push(format!("image {ix}: the record runs past the end"));
+            break;
+        };
+        off += 4 + n;
+        match image(rec, left) {
+            Ok(im) => {
+                left -= im.bytes.len().min(left);
+                out.push(im);
+            }
+            Err(e) => notes.push(format!("image {ix}: {e}")),
+        }
+    }
+    (out, notes)
+}
+
+/// Whether `b`, found behind the data of a record, is the start of an image record: the record's length is damaged.
+fn starts_image(b: &[u8]) -> bool {
+    b.get(3..5) == Some(&[1, 0xD0])
+}
+
+/// One image record: 0xD0, Pascal file name, u32 size, zlib data of at most `limit` bytes when decompressed.
+fn image(rec: &[u8], limit: usize) -> Result<EmbeddedImage, String> {
+    if rec.first() != Some(&0xD0) {
+        return Err("not an image record".into());
+    }
+    let cut = || "the record is too short".to_string();
+    let name_end = 2 + usize::from(*rec.get(1).ok_or_else(cut)?);
+    let name = rec.get(2..name_end).ok_or_else(cut)?;
+    let size = u32_at(rec, name_end).ok_or_else(cut)? as usize;
+    let (z, behind) = rec
+        .get(name_end + 4..)
+        .and_then(|b| b.split_at_checked(size))
+        .ok_or_else(cut)?;
+    if starts_image(behind) {
+        return Err("the record is too long, it holds the image(s) after it".into());
+    }
+    let file_name: String = name.iter().map(|&c| c as char).collect();
+    match miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(z, limit) {
+        Ok(bytes) => Ok(EmbeddedImage { file_name, bytes }),
+        Err(e) => Err(format!("{file_name}: {e}")),
+    }
 }
 
 /// Write a `Storage` stream holding `images` (the sample project's logo; the reader above reads it back).
@@ -105,17 +157,26 @@ pub fn write_storage(images: &[EmbeddedImage]) -> Vec<u8> {
 
 /// The embedded images of a SchDoc file's bytes (empty when there is no `Storage` stream).
 pub fn read_images(bytes: &[u8]) -> Vec<EmbeddedImage> {
+    read_images_reported(bytes).0
+}
+
+/// [`read_images`] with one message for every image that could not be read.
+pub fn read_images_reported(bytes: &[u8]) -> (Vec<EmbeddedImage>, Vec<String>) {
     let Ok(mut comp) = cfb::CompoundFile::open(std::io::Cursor::new(bytes)) else {
-        return Vec::new();
+        return Default::default();
     };
-    let Ok(mut s) = comp.open_stream("/Storage") else {
-        return Vec::new();
+    if !comp.exists("/Storage") {
+        return Default::default();
+    }
+    let mut s = match comp.open_stream("/Storage") {
+        Ok(s) => s,
+        Err(e) => return (Vec::new(), vec![format!("the image stream: {e}")]),
     };
     let mut data = Vec::new();
-    if s.read_to_end(&mut data).is_err() {
-        return Vec::new();
+    if let Err(e) = s.read_to_end(&mut data) {
+        return (Vec::new(), vec![format!("the image stream: {e}")]);
     }
-    parse_storage(&data)
+    parse_storage_reported(&data)
 }
 
 #[cfg(test)]
@@ -142,6 +203,37 @@ mod tests {
             "truncated stream gives nothing, no panic"
         );
         assert!(parse_storage(b"").is_empty());
+    }
+
+    #[test]
+    fn a_record_that_takes_in_an_image_is_reported() {
+        let ims = ["a.bmp", "b.bmp"].map(|n| EmbeddedImage {
+            file_name: n.into(),
+            bytes: vec![7; 40],
+        });
+        let sound = write_storage(&ims);
+        let end = |at: usize| at + 4 + (u32_at(&sound, at).unwrap() & 0xFF_FFFF) as usize;
+        let (first, second) = (end(0), end(end(0)));
+        for (at, to, read) in [(0, second, 1), (first, end(second), 0)] {
+            let mut st = sound.clone();
+            st[at..at + 3].copy_from_slice(&((to - at - 4) as u32).to_le_bytes()[..3]);
+            let (images, notes) = parse_storage_reported(&st);
+            assert_eq!((images.len(), notes.len()), (read, 1), "{notes:?}");
+            assert!(notes[0].contains("too long"), "{notes:?}");
+        }
+    }
+
+    #[test]
+    fn pictures_above_the_memory_limit_are_reported() {
+        let ims = [("a.bmp", 600), ("b.bmp", 600), ("c.bmp", 300)].map(|(n, len)| EmbeddedImage {
+            file_name: n.into(),
+            bytes: vec![7; len],
+        });
+        let (read, notes) = parse_limited(&write_storage(&ims), 1000);
+        // the limit counts all pictures: b.bmp no longer fits, c.bmp does
+        assert_eq!(read, [ims[0].clone(), ims[2].clone()]);
+        assert_eq!(notes.len(), 1);
+        assert!(notes[0].starts_with("image 2: b.bmp: "), "{}", notes[0]);
     }
 
     /// Layout measured in RefEDA (Kind 9): bitmap with `bfSize` = its own length, then u8 11 + "TdxPNGImage" + PNG.

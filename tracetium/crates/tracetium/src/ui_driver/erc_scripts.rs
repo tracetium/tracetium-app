@@ -186,9 +186,10 @@ const ALL: usize = 5;
 
 /// QUEUE Q-400 step 1: an Off Sheet Connector joins only connectors and ports of its name. install_steps.json makes the
 /// power port on pin 1 of R1 a connector SIG and the port on pin 2 a net label SIG (test input only): Project ›
-/// Validate counts two nets and reports the shared name. The connector renamed to OS1 in Properties: nothing is
-/// reported; File › Save All, Project › Close Project, opened again from disk: the same (the install tests read the
-/// saved record, which must still be a connector).
+/// Validate counts two nets and reports the shared name. The connector is picked on its own symbol (step 2: the outer
+/// chevron), set from Right to Left and renamed to OS1 in Properties: nothing is reported; File › Save All, Project ›
+/// Close Project, opened again from disk: the same (the install tests read the saved record, which must still be a
+/// connector).
 pub(super) fn off_sheet_connector(arg: &str) -> Option<Vec<(String, Step)>> {
     let k = |path: &str, s: Step| (c(path), s);
     let key = |name: &str, kk: egui::Key| k(name, Step::Key(kk, egui::Modifiers::NONE));
@@ -223,10 +224,17 @@ pub(super) fn off_sheet_connector(arg: &str) -> Option<Vec<(String, Step)>> {
             Step::WaitPrefix(c(clash)),
         ),
         k(
-            "sheet: click the connector (3000,4000) mil",
-            Step::ClickWorld(sch.clone(), 3000.0, 4000.0),
+            "sheet: click the connector on its outer chevron (3110,4000) mil",
+            Step::ClickWorld(sch.clone(), 3110.0, 4000.0),
         ),
         k("settle (Properties)", Step::Frames(5)),
+        k(
+            "Properties: Off Sheet Connector",
+            Step::WaitLabel(c("Off Sheet Connector"), 1),
+        ),
+        k("Properties › Style shows Right", Step::Click(c("Right"))),
+        k("Style › Left", Step::Click(c("Left"))),
+        k("settle (Style)", Step::Frames(5)),
         k("Properties › Text field (SIG)", Step::ClickField(c("SIG"))),
         k("settle (field focused)", Step::Frames(5)),
         k(
@@ -258,5 +266,84 @@ pub(super) fn off_sheet_connector(arg: &str) -> Option<Vec<(String, Step)>> {
     v.extend(open_project(arg));
     v.extend(validate(0));
     v.push(k("settle", Step::Frames(5)));
+    Some(v)
+}
+
+/// QUEUE Q-400 step 3: Place › Off Sheet Connector on Child.SchDoc of the sample. Tab pauses: name LINK7, style Right;
+/// Space turns it up; two clicks place LINK7 and LINK8 (the name counts up); a click on the chevron of the first shows
+/// it in Properties; File › Save (the install tests read both records).
+pub(super) fn place_off_sheet_connector(arg: &str) -> Option<Vec<(String, Step)>> {
+    let k = |path: &str, s: Step| (c(path), s);
+    let key = |name: &str, kk: egui::Key| k(name, Step::Key(kk, egui::Modifiers::NONE));
+    let sch = c("Child.SchDoc");
+    let paused = c("PLACEMENT · PAUSED (Tab resumes)");
+    let mut v = open_project(arg);
+    v.extend([
+        k(
+            "Projects › double-click Child.SchDoc",
+            Step::DoubleClick(sch.clone(), false),
+        ),
+        k("Child.SchDoc tab open", Step::WaitTab(sch.clone())),
+        k("settle (view fitted)", Step::Frames(10)),
+        k("Place", Step::Click(c("Place"))),
+        k(
+            "Place › Off Sheet Connector",
+            Step::Click(c("Off Sheet Connector")),
+        ),
+        k(
+            "pointer at (5000,1000)",
+            Step::HoverWorld(sch.clone(), 5000.0, 1000.0),
+        ),
+        k("settle (menu closed)", Step::Frames(3)),
+        key("Space turns it up", egui::Key::Space),
+        key("Tab pauses the connector", egui::Key::Tab),
+        k("paused", Step::WaitLabel(paused.clone(), 1)),
+        k(
+            "Properties: Off Sheet Connector",
+            Step::WaitLabel(c("Off Sheet Connector"), 1),
+        ),
+        k(
+            "Properties › Name (OffSheet1)",
+            Step::ClickField(c("OffSheet1")),
+        ),
+        k("settle (field focused)", Step::Frames(5)),
+        k(
+            "select the automatic name",
+            Step::Key(egui::Key::A, egui::Modifiers::COMMAND),
+        ),
+        k("type LINK7", Step::Type(c("LINK7"))),
+        key("Enter applies the field", egui::Key::Enter),
+        k("Properties › Style shows Left", Step::Click(c("Left"))),
+        k("Style › Right", Step::Click(c("Right"))),
+        k("settle", Step::Frames(3)),
+        k("Resume placement", Step::Click(c("Resume placement"))),
+        k("resumed", Step::WaitGone(paused)),
+        k(
+            "click places LINK7 (5000,1000)",
+            Step::ClickWorld(sch.clone(), 5000.0, 1000.0),
+        ),
+        k("settle", Step::Frames(3)),
+        k(
+            "click places LINK8 (5600,1000)",
+            Step::ClickWorld(sch.clone(), 5600.0, 1000.0),
+        ),
+        k("settle", Step::Frames(3)),
+        key("Esc ends the placement", egui::Key::Escape),
+        k("settle", Step::Frames(3)),
+        k(
+            "click the outer chevron of LINK7 (5000,1110)",
+            Step::ClickWorld(sch, 5000.0, 1110.0),
+        ),
+        k("Properties › Text LINK7", Step::WaitLabel(c("LINK7"), 1)),
+        k("File", Step::Click(c("File"))),
+        k("File › Save", Step::Click(c("Save  Ctrl+S"))),
+        k("File", Step::Click(c("File"))),
+        k(
+            "File › Save is disabled after saving",
+            Step::WaitEnabled(c("Save  Ctrl+S"), false),
+        ),
+        key("close the menu (Escape)", egui::Key::Escape),
+        k("settle", Step::Frames(5)),
+    ]);
     Some(v)
 }
