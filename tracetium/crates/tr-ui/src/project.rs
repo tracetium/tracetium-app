@@ -29,6 +29,10 @@ impl LoadedBoard {
     pub fn board(&self) -> &tr_model::Board {
         &self.ed.board
     }
+    /// `scene` when it shows the board as it is, with every pour in it.
+    pub fn whole_scene(&self) -> Option<&tr_render::board::BoardScene> {
+        (self.scene_rev == self.ed.revision && self.ghost.is_empty()).then_some(&self.scene)
+    }
     /// Rebuild the tessellated scene after a model change.
     pub fn refresh(&mut self) {
         if self.scene_rev != self.ed.revision {

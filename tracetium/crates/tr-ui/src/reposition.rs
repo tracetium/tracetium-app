@@ -338,22 +338,22 @@ pub(crate) fn frame(
 pub(crate) fn while_lifted(
     tool: Option<&crate::Tool>,
     doc: &str,
-    ed: &mut tr_edit::BoardEditor,
-    paint: impl FnOnce(&tr_edit::BoardEditor),
+    lb: &mut crate::project::LoadedBoard,
+    paint: impl FnOnce(&crate::project::LoadedBoard),
 ) {
     let target = match tool {
-        Some(crate::Tool::BoardReposition(s)) if s.doc == doc && !ed.dragging() => {
-            s.target(&ed.board)
+        Some(crate::Tool::BoardReposition(s)) if s.doc == doc && !lb.ed.dragging() => {
+            s.target(&lb.ed.board)
         }
         _ => None,
     };
     let Some(t) = target else {
-        return paint(ed);
+        return paint(lb);
     };
-    ed.drag_begin(&[t.id.into()], NAME);
-    ed.drag_to(t.delta);
-    paint(ed);
-    ed.drag_cancel();
+    lb.ed.drag_begin(&[t.id.into()], NAME);
+    lb.ed.drag_to(t.delta);
+    paint(lb);
+    lb.ed.drag_cancel();
 }
 
 /// The component on the cursor: its box, turned as it will be put down, and its designator.

@@ -304,7 +304,7 @@ impl Tess {
     }
 }
 
-fn ring(c: &Contour) -> Vec<[f64; 2]> {
+pub(crate) fn ring(c: &Contour) -> Vec<[f64; 2]> {
     c.flatten(tr_model::units::um(5.0))
         .into_iter()
         .map(|p| [p.x as f64, p.y as f64])
@@ -442,13 +442,6 @@ pub fn build_net_scene(
     nets: &std::collections::BTreeSet<tr_model::NetId>,
 ) -> BoardScene {
     scene_of(board, Some(Only::Nets(nets)), &[], None)
-}
-
-/// [`build_net_scene`] of one net without the copper of its pours.
-pub(crate) fn build_net_scene_unpoured(board: &Board, net: tr_model::NetId) -> BoardScene {
-    let pours = board.polygons().iter().filter(|g| g.net == Some(net));
-    let skip: Vec<_> = pours.map(|g| g.id).collect();
-    scene_of(board, Some(Only::Nets(&[net].into())), &skip, None)
 }
 
 /// Tessellate only the objects in `ids` (raw object ids) and the primitives of the components in `ids` – the bright

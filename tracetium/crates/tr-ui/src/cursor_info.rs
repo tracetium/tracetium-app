@@ -12,6 +12,7 @@ use crate::{activebar, board_origin, overlay, BoardPlaceDefaults};
 use tr_model::grid::format_length;
 use tr_model::{Board, Coord, Layer, NetId, ObjKind, ObjectId, Point};
 use tr_render::board_hover::{paint_tint, Copper, HoverIndex};
+use tr_render::board_part;
 
 /// Distance of the panel from the corner of the canvas, in points.
 const MARGIN: f32 = 8.0;
@@ -81,8 +82,8 @@ pub(crate) struct Canvas<'a> {
     pub routing: bool,
     /// The pick list is open.
     pub choosing: bool,
-    /// Nets are highlighted by Ctrl + click.
-    pub highlighted: bool,
+    /// Nets are highlighted by Ctrl + click, or the canvas is drawn for a picture of the board: no soft highlight.
+    pub plain: bool,
 }
 
 /// Shift+H, the objects under the pointer and the soft highlight of their net; call it over the copper and below the
@@ -126,32 +127,24 @@ pub(crate) fn update(
             crate::board_units_mil(ctx),
         );
     }
-    let (board, whole) = (&lb.ed.board, &lb.scene);
     let net = info
         .net
-        .filter(|n| on.hover_net && !c.highlighted && board.net(*n).is_some());
-    match net {
-        None => info.scene = None,
-        Some(n) => {
-            let fresh = matches!(&info.scene, Some((r, of, _)) if *r == rev && *of == n);
-            if !fresh && lb.scene_rev == rev && lb.ghost.is_empty() {
-                let index = match info.index.take() {
-                    Some((r, index)) if r == rev => index,
-                    _ => HoverIndex::new(board),
-                };
-                info.scene = Some((rev, n, index.net_scene(board, whole, n)));
-                info.index = Some((rev, index));
-            }
-            if let Some((_, _, scene)) = &info.scene {
-                paint_tint(
-                    painter,
-                    c.view,
-                    scene,
-                    c.visible,
-                    tr_render::palette::PCB_HOVER_NET,
-                );
-            }
-        }
+        .filter(|n| on.hover_net && !c.plain && lb.ed.board.net(*n).is_some())
+        // a pour that is being moved or reshaped is drawn faded: its net is not bright meanwhile
+        .filter(|n| {
+            let mut ghosts = lb.ghost.iter().filter_map(|g| lb.ed.board.polygon(*g));
+            !ghosts.any(|g| g.net == Some(*n))
+        });
+    let fresh = matches!((&info.scene, net), (Some((r, of, _)), Some(n)) if *r == rev && *of == n);
+    if !fresh {
+        lb.cursor_info.scene = net.map(|n| {
+            let scene = board_part::net_scene(lb.board(), lb.whole_scene(), &[n].into());
+            (rev, n, scene)
+        });
+    }
+    if let Some((_, _, scene)) = &lb.cursor_info.scene {
+        let colour = tr_render::palette::PCB_HOVER_NET;
+        paint_tint(painter, c.view, scene, c.visible, colour);
     }
     note(ctx, c.doc, |s| s.net = net);
 }

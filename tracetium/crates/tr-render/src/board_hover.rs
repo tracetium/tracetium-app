@@ -249,24 +249,6 @@ impl HoverIndex {
         best.0.map(|(_, c)| c)
     }
 
-    /// The copper of `net` to be drawn over the board. A large pour takes seconds to cut into triangles, so its copper
-    /// comes from `whole`, the scene of the same board ([`crate::board::build_scene`]) that is on the screen already.
-    pub fn net_scene(&self, board: &Board, whole: &BoardScene, net: NetId) -> BoardScene {
-        let mut out = crate::board::build_net_scene_unpoured(board, net);
-        let pours = |lm: &&crate::board::LayerMesh| lm.kind == Some(ObjClass::Polygons);
-        for lm in whole.layers.iter().filter(pours) {
-            // the shapes of the mesh, in the order it was made: a ring without an area has none
-            let keep: Vec<bool> = (self.pieces.iter())
-                .filter(|s| s.class == ObjClass::Polygons && s.layer == lm.layer)
-                .filter(|s| s.outer.len() >= 3)
-                .map(|s| s.copper.net == Some(net))
-                .collect();
-            out.layers
-                .extend(crate::board_cull::part_of_mesh(lm, &keep));
-        }
-        out
-    }
-
     /// The component whose box `p` is in, the smallest first (as a click takes it).
     pub fn component_at(&self, p: Point) -> Option<ComponentId> {
         self.components
