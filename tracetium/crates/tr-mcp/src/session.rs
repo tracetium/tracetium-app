@@ -179,26 +179,16 @@ fn follow_cutouts(app: &mut TracetiumApp, r: &mut ToolOk) {
         let Some(Ok(lb)) = p.boards.get_mut(&doc) else {
             continue;
         };
-        let state = |b: &tr_model::Board| -> Vec<(u64, usize, f64)> {
-            b.polygons()
-                .iter()
-                .map(|g| {
-                    (
-                        g.id.0,
-                        g.fill.as_ref().map_or(0, Vec::len),
-                        tr_ui::pour_edit::fill_area_mm2(g),
-                    )
-                })
-                .collect()
-        };
-        let before = state(lb.board());
+        // the copper itself: a cutout that moves in open copper leaves the area as it was
+        let before: Vec<_> = (lb.board().polygons().iter())
+            .map(|g| (g.id, g.fill.clone()))
+            .collect();
         let waiting = lb.modified_pours.len();
         tr_ui::pour_edit::watch_cutouts(lb, auto, false);
         let b = lb.board();
-        let repoured: Vec<Value> = state(b)
-            .iter()
-            .filter(|s| !before.contains(s))
-            .filter_map(|s| b.polygon(tr_model::PolygonId(s.0)))
+        let same = |g: &tr_model::Polygon| before.iter().any(|(id, f)| *id == g.id && *f == g.fill);
+        let repoured: Vec<Value> = (b.polygons().iter())
+            .filter(|g| !same(g))
             .map(|g| polygon_json(b, g))
             .collect();
         let Some(m) = r.data.as_object_mut() else {
