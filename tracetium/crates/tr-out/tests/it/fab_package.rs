@@ -467,3 +467,27 @@ fn a_part_is_placed_at_the_centre_of_its_pads_like_in_the_pick_and_place_output(
     assert!(csv.contains("J9,,HDR3,Top,24.0000,9.0000,"), "{csv}");
     assert!(csv.contains("M9,,MARK,Top,7.0000,8.0000,"), "{csv}");
 }
+
+#[test]
+fn the_centre_of_a_part_turns_with_it() {
+    // a SOT-23 with its reference in the middle: the box of its pads in the axes of the board is off at 30° and 45°
+    for side in [Side::Top, Side::Bottom] {
+        for turn in [0.0, 30.0, 45.0, 90.0, 180.0, 270.0, 317.5] {
+            let mut b = board();
+            let q = b.add_component("Q9", "SOT23", Point::mm(20.0, 9.0), turn, side);
+            let (sin, cos) = f64::to_radians(turn).sin_cos();
+            let layer = Layer::Copper(if side == Side::Top { 0 } else { 1 });
+            for (pin, x, y) in [("1", -0.95, -1.0), ("2", 0.95, -1.0), ("3", 0.0, 1.0)] {
+                let at = Point::mm(20.0 + x * cos - y * sin, 9.0 + x * sin + y * cos);
+                let land = PadShape::rect(mm(0.6), mm(0.9));
+                b.add_smd_pad(Some(q), pin, at, layer, land, None);
+            }
+            let pkg = build(&b.build(), &all(), &Default::default(), &Default::default());
+            let mut files = pkg.files.iter();
+            let file = files.find(|f| f.name == "assembly/pick_place.csv");
+            let csv = String::from_utf8(file.unwrap().bytes.clone()).unwrap();
+            let line = csv.lines().find(|l| l.starts_with("Q9,")).unwrap();
+            assert!(line.contains(",20.0000,9.0000,"), "{side:?} {turn}: {line}");
+        }
+    }
+}
