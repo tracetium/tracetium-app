@@ -1,0 +1,237 @@
+//! The light bulb, Help › Quick Guides… and the welcome tour: every way in opens them, every menu path a guide names is
+//! a real, enabled menu item, and the tour points at the parts of the window.
+use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::Harness;
+use tr_ui::guides::{self, Needs};
+use tr_ui::{tour, TracetiumApp};
+
+type H = Harness<'static, TracetiumApp>;
+
+fn show(app: TracetiumApp) -> H {
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .with_step_dt(0.005)
+        .build_ui_state(|ui, app: &mut TracetiumApp| app.ui(ui), app);
+    h.run();
+    h
+}
+
+fn with_document(doc: &str) -> H {
+    let dir = std::env::temp_dir().join(format!(
+        "tr-ui-guides-{}-{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    let prj = tr_io_refeda::sample::write_sample_project(&dir).unwrap();
+    let mut app = TracetiumApp::new();
+    app.open_project(&prj).unwrap();
+    app.open_document(doc);
+    show(app)
+}
+
+fn shown(h: &H, text: &str) -> bool {
+    h.query_by_label(text).is_some()
+}
+
+fn click(h: &mut H, label: &str) {
+    h.get_by_label(label).click();
+    h.run();
+    h.run();
+}
+
+/// Find and click the menu item that is called `item` (or begins with it); the error names what is wrong with it.
+fn click_menu_item(h: &mut H, item: &str) -> Result<(), String> {
+    {
+        let exact: Vec<_> = h.query_all_by_label(item).collect();
+        let nodes: Vec<_> = if exact.is_empty() {
+            h.query_all_by_label_contains(item)
+                .filter(|n| {
+                    let label = n.accesskit_node().label().unwrap_or_default();
+                    label.starts_with(item)
+                })
+                .collect()
+        } else {
+            exact
+        };
+        // a panel title or a tree row may have the same text: the menu is drawn last
+        let node = nodes.last().ok_or_else(|| format!("no item {item:?}"))?;
+        if node.accesskit_node().is_disabled() {
+            return Err(format!("{item:?} is disabled"));
+        }
+        node.click();
+    }
+    // the last item runs its command, which may keep the window repainting (a check on a worker thread)
+    h.run_steps(4);
+    Ok(())
+}
+
+/// Walk the menu paths of every guide that needs `needs`; a fresh window each time, as the last item runs its command.
+fn walk_paths(needs: Needs) {
+    let mut wrong = Vec::new();
+    let mut checked = 0;
+    let all = guides::GROUPS.iter().flat_map(|g| g.guides);
+    for guide in all.filter(|g| g.needs == needs) {
+        for step in guide.steps.iter().filter(|s| !s.menu.is_empty()) {
+            let mut h = match needs {
+                Needs::Nothing => show(TracetiumApp::new()),
+                Needs::Project | Needs::Sheet => with_document("Top.SchDoc"),
+                Needs::Board => with_document("Demo.PcbDoc"),
+            };
+            for item in step.menu {
+                if let Err(e) = click_menu_item(&mut h, item) {
+                    wrong.push(format!("{}: {} – {e}", guide.title, step.menu.join(" › ")));
+                    break;
+                }
+            }
+            checked += 1;
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    assert!(checked > 0);
+}
+
+#[test]
+fn menu_paths_that_need_nothing_exist_and_are_enabled() {
+    walk_paths(Needs::Nothing);
+}
+
+#[test]
+fn menu_paths_that_need_a_project_exist_and_are_enabled() {
+    walk_paths(Needs::Project);
+}
+
+#[test]
+fn menu_paths_that_need_a_sheet_exist_and_are_enabled() {
+    walk_paths(Needs::Sheet);
+}
+
+#[test]
+fn menu_paths_that_need_a_board_exist_and_are_enabled() {
+    walk_paths(Needs::Board);
+}
+
+#[test]
+fn the_bulb_the_help_menu_and_the_start_page_open_the_guides() {
+    let mut h = show(TracetiumApp::new());
+    assert!(!h.state().guides.open);
+    click(&mut h, guides::BULB_LABEL);
+    assert!(shown(&h, guides::TITLE) && shown(&h, "Make the production files"));
+    h.key_press(egui::Key::Escape);
+    h.run();
+    h.run();
+    assert!(!shown(&h, guides::TITLE), "Esc closes the guides");
+    click(&mut h, "Help");
+    click(&mut h, guides::MENU_LABEL);
+    assert!(shown(&h, guides::TITLE));
+    click(&mut h, guides::BULB_LABEL);
+    assert!(!shown(&h, guides::TITLE), "the bulb closes them again");
+    click(&mut h, guides::START_LABEL);
+    assert!(shown(&h, guides::TITLE));
+}
+
+#[test]
+fn a_guide_unfolds_and_its_button_starts_the_command() {
+    let mut h = show(TracetiumApp::new());
+    click(&mut h, guides::BULB_LABEL);
+    let label = guides::GuideAction::NewProject.label();
+    assert!(!shown(&h, label), "folded at first");
+    click(&mut h, "Create a project");
+    h.run_steps(60);
+    assert!(shown(&h, "File › New › Project…"));
+    click(&mut h, label);
+    assert!(
+        shown(&h, "Create Project"),
+        "the button opens the new project window"
+    );
+}
+
+#[test]
+fn the_search_shows_the_matching_guide_unfolded() {
+    let mut h = show(TracetiumApp::new());
+    click(&mut h, guides::BULB_LABEL);
+    h.get_by_label("Search the guides").focus();
+    h.run();
+    h.get_by_label("Search the guides").type_text("gerber");
+    h.run_steps(60);
+    assert!(shown(&h, "Make the production files"));
+    assert!(shown(
+        &h,
+        "File › Fabrication Outputs › Gerber Files + NC Drill"
+    ));
+    assert!(!shown(&h, "Create a project"));
+    h.get_by_label("Search the guides").type_text("xyz");
+    h.run();
+    h.run();
+    assert!(shown(&h, "No guide has these words."));
+    click(&mut h, "Show All Guides");
+    assert!(shown(&h, "Create a project"));
+}
+
+#[test]
+fn the_tour_walks_through_the_window_and_ends_at_the_guides() {
+    let mut h = show(TracetiumApp::new());
+    assert!(!h.state().tour.is_open(), "only the program starts it");
+    click(&mut h, "Help");
+    click(&mut h, tour::MENU_LABEL);
+    let n = tour::CARDS.len();
+    for (i, card) in tour::CARDS.iter().enumerate() {
+        assert!(shown(&h, card.text), "card {}: {}", i + 1, card.title);
+        assert!(shown(&h, &format!("{} of {n}", i + 1)));
+        if i == 1 {
+            click(&mut h, "Back");
+            assert!(shown(&h, tour::CARDS[0].text));
+            click(&mut h, "Next");
+        }
+        if i + 1 < n {
+            click(&mut h, "Next");
+        }
+    }
+    click(&mut h, "Show the Guides");
+    assert!(!h.state().tour.is_open());
+    assert!(shown(&h, guides::TITLE));
+}
+
+#[test]
+fn the_tour_can_be_skipped_by_button_and_by_esc() {
+    let mut h = show(TracetiumApp::new());
+    click(&mut h, tour::START_LABEL);
+    click(&mut h, "Skip Tour");
+    assert!(!h.state().tour.is_open());
+    click(&mut h, tour::START_LABEL);
+    assert!(h.state().tour.is_open());
+    h.key_press(egui::Key::Escape);
+    h.run();
+    h.run();
+    assert!(!h.state().tour.is_open());
+}
+
+/// Every card is on the screen and beside what it points at, never over it.
+#[test]
+fn each_tour_card_stands_beside_its_part_of_the_window() {
+    let mut h = show(TracetiumApp::new());
+    let near = [
+        None,
+        Some("File"),
+        Some("No project in the workspace"),
+        Some("Nothing selected"),
+        Some("No messages"),
+        Some("Command palette"),
+        Some(guides::BULB_LABEL),
+    ];
+    assert_eq!(near.len(), tour::CARDS.len());
+    click(&mut h, tour::START_LABEL);
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0));
+    for (i, (card, label)) in tour::CARDS.iter().zip(near).enumerate() {
+        let text = h.get_by_label(card.text).rect();
+        assert!(screen.contains_rect(text), "card {}: {text:?}", i + 1);
+        if let Some(label) = label {
+            let part = h.get_by_label(label).rect();
+            let gap = part.distance_to_pos(text.clamp(part.center()));
+            assert!(gap > 0.0, "card {} covers {label}", i + 1);
+            assert!(gap < 260.0, "card {} is {gap} away from {label}", i + 1);
+        }
+        if i + 1 < tour::CARDS.len() {
+            click(&mut h, "Next");
+        }
+    }
+}

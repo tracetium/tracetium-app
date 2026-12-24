@@ -1,0 +1,1 @@
+**Known error, please keep a copy of your files:** on a `.PcbDoc` board that held no text when Tracetium added its first one (above all boards created in Tracetium), the original editor of this format shows all those texts at (0, 0) instead of at their place. Saving the board there loses the positions for good. A fix is on its way. KiCad boards are not affected.

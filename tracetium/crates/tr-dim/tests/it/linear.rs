@@ -173,7 +173,64 @@ fn a_unidirectional_text_is_centred_exactly_and_stays_level() {
         ((100.0, 0.0), (100.0, 215.0)),
         ((100.0, 275.0), (100.0, 500.0)),
     );
-    assert_eq!(d.findings, [Finding::HorizontalTextOnTiltedLine]);
+    assert_eq!(d.findings, []);
+}
+
+/// Digits 60 high with a stroke of 6: the box reaches 36 up and down from the line's middle, then the free space.
+#[test]
+fn a_level_text_on_a_steep_line_leaves_the_same_height_free_at_every_slope() {
+    let digits = |_: &str| TextBox {
+        width: mil(300.0),
+        height: mil(60.0),
+    };
+    // below 36 + gap + 6, above 36 + gap - 6
+    for (slope, gap, low, high) in [
+        (90.0f64, 10.0, -52.0, 40.0),
+        (90.0, 30.0, -72.0, 60.0),
+        (60.0, 10.0, -52.0, 40.0),
+        (45.0, 10.0, -52.0, 40.0),
+        (30.0, 10.0, -52.0, 40.0),
+        (-45.0, 10.0, -52.0, 40.0),
+    ] {
+        let (y, x) = slope.to_radians().sin_cos();
+        let mut s = style(P::UniDirectional);
+        s.text_stroke = mil(6.0);
+        s.text_gap = mil(gap);
+        let d = Linear {
+            references: [free(-500.0 * x, -500.0 * y), free(500.0 * x, 500.0 * y)],
+            at: Point::ORIGIN,
+            angle: slope,
+            stored_text: None,
+            style: s,
+        };
+        let g = d.draw(&digits).expect("a valid dimension");
+        let mut ends = [g.lines[2].end.y, g.lines[3].start.y].map(tr_model::units::to_mil);
+        ends.sort_by(f64::total_cmp);
+        assert!((ends[0] - low).abs() < 0.002, "{slope}: {ends:?}");
+        assert!((ends[1] - high).abs() < 0.002, "{slope}: {ends:?}");
+        assert_eq!(g.findings, [], "{slope}");
+    }
+}
+
+#[test]
+fn a_level_text_on_a_slope_that_was_not_measured_is_named() {
+    // a flat slope, and a box so narrow that the line leaves it sideways
+    for (slope, width) in [(20.0f64, 300.0), (30.0, 20.0)] {
+        let (y, x) = slope.to_radians().sin_cos();
+        let d = Linear {
+            references: [free(0.0, 0.0), free(500.0 * x, 500.0 * y)],
+            at: Point::ORIGIN,
+            angle: slope,
+            stored_text: None,
+            style: style(P::UniDirectional),
+        };
+        let narrow = |_: &str| TextBox {
+            width: mil(width),
+            height: mil(30.0),
+        };
+        let g = d.draw(&narrow).expect("a valid dimension");
+        assert_eq!(g.findings, [Finding::HorizontalTextOnTiltedLine]);
+    }
 }
 
 #[test]
@@ -261,11 +318,20 @@ fn cases_the_measured_rules_missed_are_named() {
     assert_eq!(d.findings, [Finding::TextWiderThanSpace]);
     let mut truetype = style(P::Center);
     truetype.text_stroke = 0;
-    let d = draw(&flat(150.0, truetype.clone()));
+    let d = draw(&flat(150.0, truetype));
     assert_eq!(d.findings, [Finding::ShortLineWithTrueType]);
-    truetype.arrow_line_width = mil(7.0);
-    let d = draw(&flat(500.0, truetype));
-    assert_eq!(d.findings, [Finding::DimensionLineWidth]);
+}
+
+#[test]
+fn arrow_and_extension_lines_have_their_own_widths() {
+    let mut s = style(P::Center);
+    s.arrow_line_width = mil(14.0);
+    s.extension_line_width = mil(16.0);
+    let d = draw(&flat(500.0, s));
+    let widths: Vec<_> = d.lines.iter().map(|l| l.width).collect();
+    assert_eq!(widths, [16.0, 16.0, 14.0, 14.0].map(mil));
+    assert!(d.heads.iter().all(|h| h.width == mil(14.0)));
+    assert_eq!(d.findings, []);
 }
 
 #[test]

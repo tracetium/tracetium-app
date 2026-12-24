@@ -893,6 +893,12 @@ fn main() -> eframe::Result {
     {
         app.autosave.suspended = true;
     }
+    // the welcome tour shows itself at the first start of a person's own window: not over a project or link given on the
+    // command line, not in the window of an assistant or a test (the ui-script `tour` checks exactly this)
+    let own_window = !mcp && !test_window && project_arg.is_none() && link_arg.is_none();
+    if own_window || driver.as_ref().is_some_and(|d| d.name.starts_with("tour")) {
+        app.first_start_tour();
+    }
     app.file_picker = Some(native_open_dialog);
     let folder_picker: tr_ui::FilePicker = if driver.is_some() {
         no_folder_dialog_in_scripts
