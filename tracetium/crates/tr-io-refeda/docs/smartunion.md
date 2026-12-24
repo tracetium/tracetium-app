@@ -19,7 +19,7 @@ Common primitive keys first (`SELECTION`, `LAYER`, `LOCKED`, `POLYGONOUTLINE`, `
 Keys may REPEAT inside one record – a type-9 record carries `X1` / `Y1` twice – so the reader keeps the raw pair list in
 file order (`SmartUnion::params`), not a map.
 
-Union types seen: `2` (several per board on a large board; not interpreted) and `9`.
+Union types seen: `2` (several per board on a large board; not interpreted), `4` and `8` (length tuning) and `9`.
 
 ### Type 9 – parametric rectangle (name "Rectangles")
 
@@ -36,6 +36,29 @@ Members on the file seen: 4 tracks + 4 arcs (one layer), the outer edge of the d
 straight track centrelines at `X1 + w/2`, `X2 - w/2`, `Y1 + w/2`, `Y2 - w/2` (w = `LINEWIDTH`), ending `r` before the
 corners (r = `CHAMFERFILLETSIZE`), arcs of radius r centred `w/2 + r` inside each corner. RefEDA regenerates the
 members within 1–2 internal units of the stored values.
+
+### Types 4 and 8 – length tuning of one net / of a differential pair
+
+Measured on patterns drawn for the purpose. Read on demand by `SmartUnion::tuning` (`tr_model::tuning`); the record stays
+the raw pair list and is written back unchanged.
+
+| key | meaning |
+|---|---|
+| `TUNEDOBJECT` (4), `TUNEDOBJECTDIFFPAIR` + `OTHERNETNAME` (8) | name of the net; name of the pair and of its second net |
+| `MODE` | 0 accordion, 1 trombone, 2 sawtooth |
+| `STYLE` | 0 mitered lines, 2 rounded |
+| `TARGETLENGTHMODE` | 0 = `TARGETLENGTH` holds the length in 1e-4 mil, 2 = from the rules (`TARGETLENGTH` is then no target) |
+| `CLIPTOTARGETLENGTH` | stop at the target instead of filling the box |
+| `AMPLITUDE`, `GAP`, `GAPINCREMENT` | axis to peak; space between the legs, edge to edge; its step |
+| `SX SY EX EY`, `VX<n> VY<n>` | axis; box |
+| `LINE<n>.*`, `LINEOTHER<n>.*` (8) | the replaced tracks, of the other net |
+| `ACCLIST<n>*`, `ACCLISTOTHER<n>*` (8) | the copper, of the other net: `X1 Y1 X2 Y2` or `X Y R A1 A2`, and `WIDTH` |
+
+`ACCLIST` keys have a dot before the field in type 8 and none in type 4; the reader takes both. Any other value of `MODE`,
+`STYLE` or `TARGETLENGTHMODE` is reported in the Messages of the board. UNVERIFIED: `STYLE` 1 and `TARGETLENGTHMODE` 1
+(not measured), trombone and sawtooth on a pair, a pair pattern over a corner.
+
+The writer does not touch these records: after an edit of a member track the record still lists the old copper.
 
 ## Member index in primitive records
 
