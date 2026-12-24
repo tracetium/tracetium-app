@@ -54,8 +54,8 @@ missing object, an extra block. Every case has to be reported in its class with 
 The nightly runs the sheet and board inventory of a local corpus (two static test binaries built from test sources
 that stay on the machine with the corpus) and compares the counts with a stored baseline; nothing else leaves the run
 than counts. RED when a row has a silent object the baseline does not list as known (pattern + reason), a known silent
-row grows, a row has more placeholders or fewer drawn objects, a row with drawn objects disappears, or more files are
-unreadable. Rows that got better are listed; a new baseline is stored on purpose, never by the nightly itself.
+row grows, a row has more placeholders or fewer drawn objects, a row with any object disappears, more files are unreadable,
+or an inventory output stops before its end (every total row and the `test result:` line; a failed test has both). Rows that got better are listed; a new baseline is stored on purpose, never by the nightly itself.
 
 ```
 TR_GATE_CORPUS=<corpus> TR_GATE_CORPUS_VAR=<variable the binaries read> TR_GATE_SHEET_BIN=<bin> TR_GATE_BOARD_BIN=<bin> TR_GATE_BASELINE=BASELINE.json \

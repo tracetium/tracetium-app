@@ -49,6 +49,28 @@ struct Inputs {
     bom_parts: Vec<tr_conn::protel::SchPart>,
 }
 
+/// How the Messages line about left-out paste begins.
+const PASTE_NOTE: &str = "[Info] No paste for ";
+
+/// The Messages line of an output whose paste layers leave out the parts `variant` does not fit; `None` when it fits
+/// every part of the board.
+pub(crate) fn paste_note(
+    board: &tr_model::Board,
+    variant: &tr_out::assembly::Variant,
+) -> Option<String> {
+    let n = variant.not_fitted_ids(board).len();
+    let parts = if n == 1 { "part" } else { "parts" };
+    (n > 0).then(|| format!("{PASTE_NOTE}{n} {parts} the current variant does not fit"))
+}
+
+/// The lines of [`paste_note`] among the messages of an OutJob output, with the name of the output.
+pub(crate) fn paste_notes_of(messages: &[String], output: &str) -> Vec<String> {
+    let notes = messages.iter().filter(|m| m.starts_with(PASTE_NOTE));
+    notes
+        .map(|m| format!("[Info] {output}: {}", &m["[Info] ".len()..]))
+        .collect()
+}
+
 /// Build the package and its manifest from `inp` (runs on the worker thread): the texts and the parts as the
 /// single output commands write them – project parameters in special strings, the variant's alternate values in
 /// the BOM and the pick-and-place file, and with [`BomSource::Schematic`] the bill of materials of Reports › Bill
@@ -65,8 +87,8 @@ fn build_package(inp: &Inputs) -> (FabPackage, String, usize) {
     };
     let gopts = tr_out::gerber::GerberOptions {
         software_version: format!("Tracetium {}", VERSION),
-        creation_date: None,
         project_id: Some(inp.project.clone()),
+        ..Default::default()
     };
     let mut pkg = fab_package::build(board, &variant, &gopts, &Default::default());
     let bom_aug = match inp.bom_source {
@@ -93,7 +115,7 @@ fn build_package(inp: &Inputs) -> (FabPackage, String, usize) {
                 f.bytes = tr_out::assembly::pick_and_place_csv(
                     &with(board),
                     &variant,
-                    &Default::default(),
+                    &tr_out::assembly::PnpOptions::beside_gerber(),
                 );
             }
         }

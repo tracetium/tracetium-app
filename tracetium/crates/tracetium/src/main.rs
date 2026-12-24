@@ -130,6 +130,10 @@ impl eframe::App for Host {
                 .map(|t| t.title().to_string())
                 .collect();
             st.layout_ok = tr_ui::layout_ok(self.app.dock());
+            // canvas overlays (tool bar, beta notice) of this frame and their layout problems (Step::WaitOverlaysClear)
+            let overlays = tr_ui::overlay::last(ui.ctx());
+            st.overlay_problems = tr_ui::overlay::problems(&overlays, 0.5);
+            st.overlays = overlays.iter().map(|o| o.name.to_string()).collect();
             // Q-232 ph2: the extra native windows and their tabs (Step::InWindow / WaitWindows / WaitTabInWindow)
             st.windows = self
                 .app
@@ -1002,6 +1006,8 @@ fn main() -> eframe::Result {
             // board 3D views render on the GPU through eframe's own wgpu device
             if let Some(rs) = &cc.wgpu_render_state {
                 tr_ui::gpu3d::install(rs);
+                // large boards in the 2D view stay in the graphics memory (Q-445)
+                tr_ui::board_gpu::install(&cc.egui_ctx, rs);
             }
             if let Some(d) = &driver {
                 cc.egui_ctx
