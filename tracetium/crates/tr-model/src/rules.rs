@@ -482,9 +482,11 @@ pub struct Known<'a> {
     pub diff_pair_classes: Option<&'a [&'a str]>,
     /// See [`crate::query::Facts::unlisted_classes`].
     pub unlisted_classes: &'a [&'a str],
-    /// Names of all copper layers when the pads and vias on several layers are on every one of them, `None` = some
-    /// vias are not.
+    /// Names of all copper layers: a through-hole pad is on every one of them.
     pub all_layers: Option<&'a [&'a str]>,
+    /// Every via is on all copper layers too; `false` = the board has blind or buried ones, so the layers of a via are
+    /// not known.
+    pub vias_on_all: bool,
 }
 
 /// Like [`scope_matches_kind`], with the facts of the board: without them a query such as
@@ -519,7 +521,9 @@ pub fn scope_matches_known(
         } else {
             known.layer_name
         },
-        exists_on: known.all_layers.filter(|_| multi),
+        exists_on: known
+            .all_layers
+            .filter(|_| kind == Some("Pad") || (multi && known.vias_on_all)),
         footprint: known.footprint,
         component_classes: known.component_classes,
         diff_pair_classes: known.diff_pair_classes,

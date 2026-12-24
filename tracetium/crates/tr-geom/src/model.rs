@@ -13,7 +13,7 @@ use crate::index::{LayerId, LayerMask, ObjId, Placement};
 use crate::pour::{Hatch, PadConnect, PourOpts, ReliefAngles, Zone};
 use crate::shape::*;
 use std::collections::HashMap;
-use tr_model::rules::{scope_matches_known, Known, NetScope, ObjCtx, Scope};
+use tr_model::rules::{NetScope, ObjCtx, Scope};
 use tr_model::{
     Board, ConnectStyle, Contour, CopperRef, Layer, NetId, ObjKind, ObjectId, PadShape,
     PadShapeKind, PolygonId, PourFill, RegionKind, RuleKind,
@@ -1175,6 +1175,9 @@ type Mask = u128;
 /// Clearance rules beyond this number (the lowest priorities) are not looked at.
 pub const MAX_CLEARANCE_RULES: usize = Mask::BITS as usize;
 
+mod scopes;
+use scopes::{diff_pair_classes, layer_scope, object_scope, CompCtx};
+
 /// Object-kind code of a drill hole in the per-kind tables (RefEDA "Hole").
 const HOLE: u8 = 10;
 /// Kind codes in the per-kind tables (0 = unknown kind: the rule gap).
@@ -1222,38 +1225,6 @@ fn kind_table(b: &Board, r: &tr_model::Rule, gap: Coord) -> Option<Box<[Coord; N
     any.then_some(t)
 }
 
-fn strs(v: &[String]) -> Vec<&str> {
-    v.iter().map(String::as_str).collect()
-}
-
-fn diff_pair_classes(b: &Board, net: Option<NetId>) -> Vec<String> {
-    net.and_then(|x| b.diff_pair_of(x))
-        .map(|d| b.diff_pair_class_names(&d.name))
-        .unwrap_or_default()
-        .into_iter()
-        .map(str::to_string)
-        .collect()
-}
-
-/// What rule scopes ask about a component.
-#[derive(Clone, Debug, PartialEq)]
-struct CompCtx {
-    designator: String,
-    footprint: String,
-    classes: Vec<String>,
-}
-
-impl CompCtx {
-    fn of(c: &tr_model::Component, classes: Option<&Vec<&str>>) -> CompCtx {
-        let names = classes.into_iter().flatten();
-        CompCtx {
-            designator: c.designator.clone(),
-            footprint: c.footprint.clone(),
-            classes: names.map(|s| s.to_string()).collect(),
-        }
-    }
-}
-
 #[derive(Clone, Debug, Default)]
 struct NetCtx {
     name: Option<String>,
@@ -1287,49 +1258,6 @@ fn kind_code(o: &Obj) -> u8 {
         Kind::Region => 7,
         Kind::Pour => 8,
         Kind::Text => 9,
-    }
-}
-
-/// Does the scope's value depend on the object (kind, component) rather than
-/// only on its net?
-fn object_scope(s: &Scope) -> bool {
-    matches!(s, Scope::Component(_))
-        // a pad or via on all layers is not on the layer the pair is looked at on
-        || layer_scope(s)
-        || scope_word(s, |w| {
-            w.contains("component")
-                || w.contains("footprint")
-                || (w.len() > 2 && w.starts_with("is"))
-        })
-}
-
-/// Can the scope's value differ between the copper layers?
-fn layer_scope(s: &Scope) -> bool {
-    matches!(s, Scope::Layer(_))
-        || scope_word(s, |w| {
-            w.contains("layer") || w == "l" || w.starts_with("on")
-        })
-}
-
-/// Is one of the words of a query (in lower case, quoted names left out) such as `f` asks for?
-fn scope_word(s: &Scope, f: impl Fn(&str) -> bool) -> bool {
-    match s {
-        Scope::Query(q) => {
-            // drop quoted literals (net names like 'ISO_5V'), then look at words
-            let mut plain = String::with_capacity(q.len());
-            let mut quoted = false;
-            for ch in q.chars() {
-                if ch == '\'' {
-                    quoted = !quoted;
-                } else if !quoted {
-                    plain.push(ch.to_ascii_lowercase());
-                }
-            }
-            plain
-                .split(|c: char| !(c.is_alphanumeric() || c == '_'))
-                .any(f)
-        }
-        _ => false,
     }
 }
 
@@ -1543,44 +1471,6 @@ impl ModelClearance {
             }
         }
         mc
-    }
-
-    /// Object-level rule bits of a context on a layer.
-    fn eval_obj(&self, (dense, kind, comp): (u32, u8, Option<u64>), l: LayerId) -> (Mask, Mask) {
-        let nc = &self.net_ctx[dense as usize];
-        let classes: Vec<&str> = nc.classes.iter().map(String::as_str).collect();
-        let component = comp.and_then(|c| self.components.get(&c));
-        let ctx = ObjCtx {
-            net: nc.name.as_deref(),
-            classes: &classes,
-            layer: Some(Layer::Copper(l)),
-            component: component.map(|c| c.designator.as_str()),
-            diff_pair: nc.diff_pair.as_deref(),
-        };
-        let component_classes = component.map_or_else(Vec::new, |c| strs(&c.classes));
-        let diff_pair_classes = strs(&nc.diff_pair_classes);
-        let unlisted = strs(&self.unlisted_classes);
-        let names: Vec<&str> = self.layer_names.iter().map(String::as_str).collect();
-        let known = Known {
-            all_layers: self.vias_span_all.then_some(&names[..]),
-            copper_count: Some(self.n_layers),
-            layer_name: self.layer_names.get(l as usize).map(String::as_str),
-            footprint: component.map(|c| c.footprint.as_str()),
-            component_classes: Some(&component_classes),
-            diff_pair_classes: Some(&diff_pair_classes),
-            unlisted_classes: &unlisted,
-        };
-        let kind = KIND_NAMES[kind as usize];
-        let (mut m1, mut m2): (Mask, Mask) = (0, 0);
-        for (bit, s1, s2) in &self.obj_rules {
-            if scope_matches_known(s1, &ctx, kind, &known) == Some(true) {
-                m1 |= 1 << bit;
-            }
-            if scope_matches_known(s2, &ctx, kind, &known) == Some(true) {
-                m2 |= 1 << bit;
-            }
-        }
-        (m1, m2)
     }
 
     #[inline]
