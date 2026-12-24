@@ -532,6 +532,29 @@ fn a_new_document_is_saved_only_inside_the_project_folder() {
         .any(|d| d["document"] == "Power.SchDoc" && d["saved_once"] == true));
 }
 
+/// Both tools close the project, so both are refused before anything is done while a window holds changes nobody applied.
+/// create_project made the project first and then failed to open it.
+#[test]
+fn a_window_with_unapplied_changes_refuses_another_project_before_it_is_made() {
+    let (mut c, prj) = Client::with_sample("unapplied");
+    let folder = prj.parent().unwrap().to_path_buf();
+    c.app.mcp_project_roots = vec![folder.clone()];
+    c.app.open_sheet_numbering();
+    c.app.sheet_numbering.as_mut().unwrap().rows[0].sheet_number = "77".into();
+    let place = folder.display().to_string();
+    for (tool, args) in [
+        ("open_project", json!({"path": prj.display().to_string()})),
+        ("create_project", json!({"location": place, "name": "New"})),
+    ] {
+        let e = c.err(tool, args);
+        assert_eq!(e["code"], "busy", "{tool}");
+        let text = e["message"].as_str().unwrap();
+        assert!(text.contains("Sheet Numbering For Project"), "{text}");
+    }
+    assert!(!folder.join("New").exists());
+    assert!(c.app.unapplied_ask.is_none(), "the user is not asked");
+}
+
 #[test]
 fn tools_that_change_documents_wait_for_the_user() {
     let (mut c, _) = Client::with_sample("busy");

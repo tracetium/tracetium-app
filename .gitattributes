@@ -4,3 +4,5 @@
 * text=auto eol=lf
 # stored with CR LF and kept byte for byte (a licence text as its authors ship it)
 tracetium/assets/fonts/OFL.txt -text
+# two lists of ui-script modules: a merge keeps the lines both sides added
+tracetium/crates/tracetium/src/ui_driver/scripts.rs merge=union

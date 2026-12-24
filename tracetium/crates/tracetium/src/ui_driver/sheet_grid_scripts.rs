@@ -2,22 +2,30 @@
 //! ceiling of ui_driver.rs, G22 module split.
 use super::*;
 
+#[path = "board_origin_scripts.rs"]
+mod board_origin_scripts;
 #[path = "board_select_scripts.rs"]
 mod board_select_scripts;
-#[path = "drc_scripts.rs"]
-mod drc_scripts;
+#[path = "entrysync_scripts.rs"]
+mod entrysync_scripts;
+#[path = "pour_shelve_scripts.rs"]
+mod pour_shelve_scripts;
 #[path = "view3d_scripts.rs"]
 mod view3d_scripts;
 
 /// The scripts ui_driver.rs reaches through this module – its G23 ceiling leaves no line for a new match arm or
-/// `mod` line: `sheetsnap` (Q-348, below), `selcopper` (Q-371, board_select_scripts.rs) and `pinshort` (Q-285,
-/// drc_scripts.rs).
+/// `mod` line: `sheetsnap` (Q-348, below), `selcopper` (Q-371, board_select_scripts.rs), `pinshort` (Q-285,
+/// drc_scripts.rs), `view3dpresets` (Q-396, view3d_scripts.rs) and `entrysync` (Q-399, entrysync_scripts.rs).
 pub(super) fn by_name(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
     match name {
+        "picklist" => board_select_scripts::pick_list(arg), // Q-397
         "selcopper" => board_select_scripts::select_connected_copper(arg),
         "arrangerect" => board_select_scripts::arrange_within_rectangle(arg), // Q-398
         "selphys" => board_select_scripts::select_physical_connection(arg),   // Q-372
+        "boardorigin" => board_origin_scripts::board_origin(arg),             // Q-395
+        "pourshelve" => pour_shelve_scripts::pour_shelve(arg),                // Q-440
         "pinshort" => drc_scripts::pin_short(arg),                            // Q-285
+        "entrysync" => entrysync_scripts::synchronize(arg),                   // Q-399
         "view3dpresets" => view3d_scripts::presets(arg),                      // Q-396
         _ => sheet_snap(arg),
     }

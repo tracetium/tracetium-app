@@ -15,7 +15,7 @@
 
 use std::collections::BTreeSet;
 use tr_edit::annotate::{
-    self as an, AnnotPart, Change, LocationOf, MatchParam, Order, Packages, Scope,
+    self as an, AnnotPart, Change, LocationOf, MatchParam, Order, Packages, PartLock, Scope,
 };
 use tr_model::sch::part_suffix;
 
@@ -1452,10 +1452,7 @@ impl crate::TracetiumApp {
                     Some((
                         d.text.clone(),
                         c.current_part.max(1),
-                        (
-                            c.props.flag("DesignatorLocked"),
-                            c.props.flag("PartIDLocked"),
-                        ),
+                        (PartLock::Designator.is_on(c), PartLock::Part.is_on(c)),
                     ))
                 });
             r.check = Some(match now {
@@ -1634,7 +1631,7 @@ impl crate::TracetiumApp {
     }
 
     /// The lock flags of the dialog's parts as they are in the sheets.
-    fn annotate_original_locks(&self, w: &AnnotateDialog) -> Vec<(bool, bool)> {
+    pub(crate) fn annotate_original_locks(&self, w: &AnnotateDialog) -> Vec<(bool, bool)> {
         let p = self.project.as_ref();
         w.parts
             .iter()
@@ -1642,12 +1639,7 @@ impl crate::TracetiumApp {
                 p.and_then(|p| p.sheets.get(&w.docs[pt.sheet]))
                     .and_then(|r| r.as_ref().ok())
                     .and_then(|ed| ed.sheet.get(pt.component))
-                    .map(|c| {
-                        (
-                            c.props.flag("DesignatorLocked"),
-                            c.props.flag("PartIDLocked"),
-                        )
-                    })
+                    .map(|c| (PartLock::Designator.is_on(c), PartLock::Part.is_on(c)))
                     .unwrap_or((false, false))
             })
             .collect()

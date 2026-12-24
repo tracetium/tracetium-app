@@ -524,6 +524,86 @@ fn board_cutout_is_a_hole_for_pours_checks_and_outputs() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// Q-224: a board opened with the cut-out as RefEDA stores it (`ISBOARDCUTOUT=TRUE|KIND=0`; the reader knew `KIND=3`
+/// only and took it for a solid keep-out region). The hole is there for the pours, the rule check, the fabrication
+/// outline and the 3D board, and it stays after the board is saved.
+#[test]
+fn a_cutout_stored_by_refeda_is_a_hole_everywhere() {
+    let dir = std::env::temp_dir().join(format!("tr-ui-cutouts-refeda-{}", std::process::id()));
+    let prj = tr_io_refeda::sample::write_sample_project(&dir).unwrap();
+    let path = dir.join(DOC);
+    let raw = std::fs::read(&path).unwrap();
+    let mut e = tr_model::BoardBuilder::from_board(
+        tr_io_refeda::pcbdoc::read_pcbdoc_bytes(DOC, &raw)
+            .unwrap()
+            .0,
+    );
+    e.add_region(
+        Layer::MultiLayer,
+        tr_model::Shape::new(tr_model::Contour::from_points(CUT.map(|(x, y)| p(x, y))).cw()),
+        RegionKind::BoardCutout,
+        None,
+    );
+    tr_io_refeda::pcbwrite::write_pcbdoc(&e.build(), &raw, &path).unwrap();
+    // our record says KIND=3 as well; without it the record is RefEDA's
+    let mut raw = std::fs::read(&path).unwrap();
+    let at: Vec<usize> = (0..raw.len() - 8)
+        .filter(|&i| raw[i..].starts_with(b"|KIND=3|"))
+        .collect();
+    assert_eq!(at.len(), 2, "one record in each region stream");
+    for i in at {
+        raw[i + 6] = b'0';
+    }
+    std::fs::write(&path, &raw).unwrap();
+
+    let mut app = TracetiumApp::new();
+    app.open_project(&prj).unwrap();
+    app.open_document(DOC);
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .with_step_dt(0.005)
+        .build_ui_state(|ui, app: &mut TracetiumApp| app.ui(ui), app);
+    h.run();
+    let view = *h.state().project.as_ref().unwrap().views.get(DOC).unwrap();
+    let pour = place_pour(&mut h, &view);
+    let fill = fill_of(&board(&h), pour);
+    assert!(copper_at(&fill, p(300.0, 400.0)));
+    assert!(!copper_at(&fill, p(475.0, 525.0)), "no copper in the hole");
+    editor(&mut h).edit_with("Add Rule", |b| {
+        b.add_rule(
+            "BoardOutlineClearance",
+            1,
+            tr_model::Scope::All,
+            tr_model::Scope::All,
+            tr_model::RuleKind::BoardOutlineClearance { gap: mm(0.5) },
+        );
+    });
+    h.run();
+    let edge = edge_violations(&mut h);
+    editor(&mut h).edit_with("Track", |b| {
+        b.add_track(
+            Layer::Copper(1),
+            p(420.0, 440.0),
+            p(530.0, 440.0),
+            mil(10.0),
+            None,
+        );
+    });
+    h.run();
+    let b = board(&h);
+    assert_eq!(tr_out::regions::board_profile(&b).cutouts.len(), 1);
+    let (spec, _) = tr_3d::from_model::board_spec(&b, &Default::default());
+    assert_eq!(spec.cutouts.len(), 1, "a hole in the 3D board");
+    assert!(
+        edge_violations(&mut h) > edge,
+        "a track 5 mil from the hole"
+    );
+    save(&mut h);
+    let (back, _) = tr_io_refeda::pcbdoc::read_pcbdoc(&path).unwrap();
+    assert_eq!(back.board_cutouts().count(), 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A cutout is moved by a drag, reshaped by its handles and re-kinded – each one undo step that holds the repour;
 /// the saved file reads back equal after each.
 #[test]

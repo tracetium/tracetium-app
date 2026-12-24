@@ -385,6 +385,8 @@ impl Board {
                     .map(|r| (ObjectId(r.id.0), &r.shape.outer)),
             )
     }
+    /// The relative origin: the point coordinates are shown and exported from. The objects are stored in absolute
+    /// coordinates, so moving the origin moves nothing.
     pub fn origin(&self) -> Point {
         self.origin
     }
@@ -1474,7 +1476,8 @@ impl BoardBuilder {
             .pads
             .iter()
             .filter(|p| {
-                p.solder_mask == Expansion::FromRules || self.b.rule_tented_pads.contains(&p.id)
+                p.solder_mask == Expansion::FromRules
+                    || p.solder_mask == Expansion::None && self.b.rule_tented_pads.contains(&p.id)
             })
             .map(|p| (p.id, self.b.pad_tented_by_rule(p)))
             .collect();
@@ -1620,10 +1623,18 @@ impl BoardBuilder {
         i
     }
     pub fn outline(&mut self, c: Contour) -> &mut Self {
+        if self.b.shape.outline != c {
+            self.b.shape.regions.clear();
+        }
         self.b.shape.outline = c;
         // since 0.7.0 (LGEO 15): outline edits are journaled under the fixed marker id
         self.journal
             .push(Change::Modified(Board::OUTLINE_ID, ObjKind::Outline));
+        self
+    }
+    /// The areas the file keeps as the shape of the board ([`BoardShape::regions`]); given after the outline.
+    pub fn board_regions(&mut self, regions: Vec<Contour>) -> &mut Self {
+        self.b.shape.regions = regions;
         self
     }
     pub fn outline_rect(&mut self, r: Rect) -> &mut Self {
@@ -1740,6 +1751,7 @@ impl BoardBuilder {
             clearance: None,
             connect: None,
             flags: PrimFlags::default(),
+            read_sides: Default::default(),
         });
         id
     }
@@ -1774,6 +1786,7 @@ impl BoardBuilder {
             clearance: None,
             connect: None,
             flags: PrimFlags::default(),
+            read_sides: Default::default(),
         });
         id
     }
@@ -2487,7 +2500,6 @@ impl BoardBuilder {
 
     mut_access!(
         component_mut, components, ComponentId, Component;
-        pad_mut, pads, PadId, Pad;
         track_mut, tracks, TrackId, Track;
         arc_mut, arcs, ArcId, Arc;
         via_mut, vias, ViaId, Via;
@@ -2501,6 +2513,17 @@ impl BoardBuilder {
         net_class_mut, classes, NetClassId, NetClass;
         diff_pair_mut, diff_pairs, DiffPairId, DiffPair;
     );
+
+    /// Edit a pad in place. A pad found with a mask setting of its own is no longer tented by the rule
+    /// ([`Board::rule_tented_pads`]): `Expansion::None` given to it now is its own setting.
+    pub fn pad_mut(&mut self, id: PadId) -> Option<&mut Pad> {
+        let p = self.b.pads.get_mut(id)?;
+        if p.solder_mask != Expansion::None {
+            self.b.rule_tented_pads.remove(&id);
+        }
+        self.journal.push(Change::Modified(id.into(), ObjKind::Pad));
+        Some(p)
+    }
 
     /// Move an object by `d` (since 0.5.0, R3 board move). A component moves with everything it owns (pads, tracks,
     /// arcs, fills, regions, texts, 3D bodies); a free primitive moves alone. A polygon pour moves with its copper
@@ -2763,6 +2786,7 @@ impl BoardBuilder {
                 // so the pad-local frame is mirrored in Y (offset lands, chamfered corners, custom shapes, hole offset /
                 // slot angle – LGEO #21; 0.13.1, was R(−θ) · Mx – the same world geometry).
                 x.rotation = norm_deg(180.0 - x.rotation);
+                x.read_sides = x.read_sides.flipped();
                 if let Some(h) = x.hole.as_mut() {
                     h.offset.y = -h.offset.y;
                     if let HoleKind::Slot { rotation, .. } = &mut h.kind {

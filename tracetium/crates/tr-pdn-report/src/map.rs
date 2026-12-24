@@ -2,7 +2,7 @@
 //!
 //! The raster uses only basic arithmetic and square roots, so the same result gives the same bytes everywhere.
 
-use tr_pdn::{LayerField, Point};
+use tr_pdn::{LayerField, Point, RailResult};
 
 /// Largest size of the drawn copper in pixels.
 const MAX_WIDTH: f64 = 960.0;
@@ -51,36 +51,11 @@ pub(crate) fn magnitude(j: [f64; 2]) -> f64 {
     (j[0] * j[0] + j[1] * j[1]).sqrt()
 }
 
-/// What the drop of a rail is counted from, in the absolute voltages of the result.
-#[derive(Clone, Copy)]
-pub(crate) enum Zero {
-    /// Voltage the source delivers to a supply net; `sign` is that of the rail's nominal voltage.
-    Supply { volts: f64, sign: f64 },
-    /// Voltage of the source's return pin on a return net.
-    Return { volts: f64 },
-}
-
-impl Zero {
-    /// The voltage without a drop.
-    pub(crate) fn volts(self) -> f64 {
-        match self {
-            Self::Supply { volts, .. } | Self::Return { volts } => volts,
-        }
-    }
-
-    /// Drop at a place with this voltage, as [`tr_pdn::RailResult::worst_drop`] defines it.
-    pub(crate) fn drop_at(self, voltage: f64) -> f64 {
-        let d = match self {
-            Self::Supply { volts, sign } => (volts - voltage) * sign,
-            Self::Return { volts } => (voltage - volts).abs(),
-        };
-        // the solver's rounding at the source itself
-        if d.abs() < 1e-9 {
-            0.0
-        } else {
-            d
-        }
-    }
+/// Drop at a place of `rail` with this voltage; `None` when the result does not tell what it is measured from.
+pub(crate) fn drop_at(rail: &RailResult, voltage: f64) -> Option<f64> {
+    // the solver's rounding at the source itself
+    let clean = |d: f64| if d.abs() < 1e-9 { 0.0 } else { d };
+    rail.drop_at(voltage).map(clean)
 }
 
 /// Value that the `share` of the copper area does not exceed. Weighted by area as on the board, not by the number of
@@ -113,26 +88,26 @@ pub(crate) fn density_at_share(fields: &[&LayerField], share: f64) -> Option<f64
 
 /// How the pixels of a triangle get their value.
 #[derive(Clone, Copy)]
-pub(crate) enum Value {
+pub(crate) enum Value<'a> {
     /// Node voltage, linear inside a triangle.
     Voltage,
     /// Drop of the node voltage, linear inside a triangle.
-    Drop(Zero),
+    Drop(&'a RailResult),
     /// Magnitude of the current density, constant in a triangle.
     Density,
 }
 
-impl Value {
+impl Value<'_> {
     /// Values at the corners of triangle `t`; `None` when the field's lists do not hold it or a value is not finite.
     pub(crate) fn corners(self, f: &LayerField, t: usize) -> Option<[f64; 3]> {
         let tri = f.triangles.get(t)?;
         let volt = |k: usize| f.voltage.get(usize::try_from(tri[k]).ok()?).copied();
         let v = match self {
             Self::Voltage => [volt(0)?, volt(1)?, volt(2)?],
-            Self::Drop(zero) => [
-                zero.drop_at(volt(0)?),
-                zero.drop_at(volt(1)?),
-                zero.drop_at(volt(2)?),
+            Self::Drop(rail) => [
+                drop_at(rail, volt(0)?)?,
+                drop_at(rail, volt(1)?)?,
+                drop_at(rail, volt(2)?)?,
             ],
             Self::Density => [magnitude(*f.current_density.get(t)?); 3],
         };

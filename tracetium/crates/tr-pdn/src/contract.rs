@@ -1,5 +1,7 @@
 //! Contract types shared by the extractor, the power tree, the DC solver and the reference cases.
 
+use std::collections::BTreeSet;
+
 use serde::{Deserialize, Serialize};
 
 /// A point in board coordinates, in metres (Y axis up).
@@ -207,6 +209,37 @@ pub struct NetCopper {
     pub barrels: Vec<Barrel>,
     /// Pads where devices connect.
     pub terminals: Vec<Terminal>,
+}
+
+impl NetCopper {
+    /// Identifiers of the plated holes inside a pad that touches several layers and is held at one potential: its
+    /// soldered layer is not given, or `result` names the pad under [`Assumption::PAD_PLATING_NOT_CHECKED`]. The
+    /// component's pin joins these layers in the model, so the current in the wall of such a hole is not known: the
+    /// result has 0 A there. A pad whose soldered layer the solve used has its plating solved like a via.
+    pub fn pin_holes(&self, result: &DcResult) -> BTreeSet<&str> {
+        let within = |b: &Barrel, ring: &[Point]| {
+            let between = |v: f64, of: fn(&Point) -> f64| {
+                ring.iter().any(|q| of(q) <= v) && ring.iter().any(|q| of(q) >= v)
+            };
+            between(b.at.x, |q| q.x) && between(b.at.y, |q| q.y)
+        };
+        let held = |t: &Terminal| {
+            let tag = format!("({})", t.pad_id);
+            t.soldered.is_none()
+                || result.assumptions.iter().any(|a| {
+                    a.code == Assumption::PAD_PLATING_NOT_CHECKED && a.detail.contains(&tag)
+                })
+        };
+        let pads = || {
+            self.terminals
+                .iter()
+                .filter(move |t| t.contacts.len() > 1 && held(t))
+        };
+        let filled =
+            |b: &&Barrel| pads().any(|t| t.contacts.iter().any(|c| within(b, &c.poly.outer)));
+        let holes = self.barrels.iter().filter(filled);
+        holes.map(|b| b.id.as_str()).collect()
+    }
 }
 
 /// Connection of a device to a net: one or more pins. All pads of these pins are at one potential (see
@@ -554,6 +587,39 @@ pub struct RailReference {
     /// Which role of the rail this reference judges (see [`RailResult`]).
     #[serde(default)]
     pub role: RailRole,
+}
+
+impl RailReference {
+    /// Voltage a place without any drop has, in the result's zero, volts.
+    pub fn no_drop(&self) -> f64 {
+        self.voltage + self.target
+    }
+
+    /// Drop at a place with voltage `u`, volts; positive = voltage lost (for a return net the deviation either way).
+    pub fn drop_at(&self, u: f64) -> f64 {
+        let lost = self.no_drop() - u;
+        match self.role {
+            RailRole::Output => lost * self.target.signum(),
+            RailRole::Return => lost.abs(),
+        }
+    }
+}
+
+impl RailResult {
+    /// Drop at a place of the rail with voltage `u`, volts, counted as [`RailResult::worst_drop`] is: the largest over
+    /// [`RailResult::measured_from`]. `None` when the result names no reference.
+    pub fn drop_at(&self, u: f64) -> Option<f64> {
+        let drops = self.measured_from.iter().map(|r| r.drop_at(u));
+        drops.reduce(f64::max)
+    }
+
+    /// Voltage of a place against the return its drop is measured from, volts, for a place with voltage `u` in the
+    /// result's zero. With several references it is the one with the largest drop. `None` when the result names none.
+    pub fn voltage_at(&self, u: f64) -> Option<f64> {
+        let worst = |a: &&RailReference, b: &&RailReference| a.drop_at(u).total_cmp(&b.drop_at(u));
+        let from = self.measured_from.iter().max_by(worst)?;
+        Some(u - from.voltage)
+    }
 }
 
 /// Role in which a rail is judged (see [`RailResult`]).

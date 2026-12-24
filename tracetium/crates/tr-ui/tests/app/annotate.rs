@@ -696,3 +696,133 @@ fn back_annotate_from_a_was_file_proposes_the_changes() {
     assert_eq!(designators(&h, A), ["R?", "R?", "R9", "U4A", "U4A", "R?"]);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// QUEUE Q-355: Number Schematic Sheets leaves a locked value alone and names it – also a parameter locked while the
+/// window is open, and with Automatic Sheet Numbering on; the lock beside the cell unlocks it, OK writes number and
+/// lock in one undo step.
+#[test]
+fn number_schematic_sheets_keeps_a_locked_value_until_it_is_unlocked() {
+    let (mut h, dir) = harness("sheetnumlock");
+    let add = |h: &mut Harness<'static, TracetiumApp>, doc: &str, name: &str, v: &str| {
+        let ed = h.state_mut().project.as_mut().unwrap().editor(doc).unwrap();
+        ed.change_and_add(
+            vec![],
+            vec![tr_io_refeda::schdoc::new::sheet_parameter(name, v)],
+            "Add",
+        );
+        tr_io_refeda::schdoc::sheet_parameter(&ed.sheet, name)
+            .unwrap()
+            .0
+    };
+    let lock = |h: &mut Harness<'static, TracetiumApp>, doc: &str, id| {
+        let ed = h.state_mut().project.as_mut().unwrap().editor(doc).unwrap();
+        tr_ui::place::set_parameter_locked(ed, id, true).unwrap();
+    };
+    let value = |h: &mut Harness<'static, TracetiumApp>, doc: &str, name: &str| {
+        let ed = h.state_mut().project.as_mut().unwrap().editor(doc).unwrap();
+        let (id, v) = tr_io_refeda::schdoc::sheet_parameter(&ed.sheet, name).unwrap();
+        (v, ed.sheet.get(id).unwrap().value_locked())
+    };
+    let number = add(&mut h, A, "SheetNumber", "SH-07");
+    let total = add(&mut h, B, "SheetTotal", "9");
+    lock(&mut h, A, number);
+    menu(&mut h, "Number Schematic Sheets…");
+    let w = h.state_mut().sheet_numbering.as_mut().unwrap();
+    w.auto_sheet_number(tr_ui::sheetnum::NumScheme::DepthFirst);
+    w.update_sheet_count();
+    // locked behind the open window
+    lock(&mut h, B, total);
+    h.run();
+    h.get_by_label("Locked, not changed: SheetNumber of A.SchDoc, SheetTotal of B.SchDoc");
+    h.get_by_label("OK").click();
+    h.run();
+    assert_eq!(
+        h.state().messages.last().unwrap(),
+        "Number Schematic Sheets: 2 sheets changed (A.SchDoc, B.SchDoc); locked, not changed: SheetNumber of \
+         A.SchDoc, SheetTotal of B.SchDoc"
+    );
+    assert_eq!(value(&mut h, A, "SheetNumber"), ("SH-07".into(), true));
+    assert_eq!(value(&mut h, B, "SheetNumber"), ("2".into(), false));
+    assert_eq!(value(&mut h, B, "SheetTotal"), ("9".into(), true));
+    // the project option passes them by as well
+    menu(&mut h, "Number Schematic Sheets…");
+    h.get_by_label("Automatic Sheet Numbering (Project Option)")
+        .click();
+    h.run();
+    h.get_by_label("OK").click();
+    h.run();
+    assert_eq!(value(&mut h, A, "SheetNumber"), ("SH-07".into(), true));
+    assert_eq!(
+        h.state().messages.last().unwrap(),
+        "Number Schematic Sheets: nothing to change; locked, not changed: SheetNumber of A.SchDoc, SheetTotal of \
+         B.SchDoc"
+    );
+    // unlocked in the window
+    menu(&mut h, "Number Schematic Sheets…");
+    h.get_by_label("Unlock SheetNumber of A.SchDoc").click();
+    h.run();
+    h.get_by_label("1 sheets will change");
+    h.get_by_label("OK").click();
+    h.run();
+    assert_eq!(value(&mut h, A, "SheetNumber"), ("1".into(), false));
+    let ed = h.state_mut().project.as_mut().unwrap().editor(A).unwrap();
+    assert!(ed.undo());
+    assert_eq!(value(&mut h, A, "SheetNumber"), ("SH-07".into(), true));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Q-460: Undo behind the open Sheet Numbering window: the window shows the number the sheet has now. A number given by
+/// Auto Sheet Number or typed stays, also one that was the sheet's before the undo.
+#[test]
+fn the_sheet_numbering_window_follows_an_undo_and_keeps_its_own_numbers() {
+    let (mut h, dir) = harness("sheetnumundo");
+    let edit = |h: &mut Harness<'static, TracetiumApp>, doc: &str, n: &str, d: &str| {
+        let ed = h.state_mut().project.as_mut().unwrap().editor(doc).unwrap();
+        let add = [("SheetNumber", n), ("DocumentNumber", d)]
+            .map(|(name, v)| tr_io_refeda::schdoc::new::sheet_parameter(name, v));
+        ed.change_and_add(vec![], add.to_vec(), "Add");
+    };
+    let undo = |h: &mut Harness<'static, TracetiumApp>, doc: &str| {
+        assert!(h
+            .state_mut()
+            .project
+            .as_mut()
+            .unwrap()
+            .editor(doc)
+            .unwrap()
+            .undo());
+        h.run();
+    };
+    let shown = |h: &Harness<'static, TracetiumApp>| -> Vec<(String, String)> {
+        let w = h.state().sheet_numbering.as_ref().unwrap();
+        let row =
+            |r: &tr_ui::sheetnum::SheetNumRow| (r.sheet_number.clone(), r.document_number.clone());
+        w.rows.iter().map(row).collect()
+    };
+    let is = |n: &str, d: &str| (n.to_string(), d.to_string());
+    edit(&mut h, A, "1", "OLD-A");
+    edit(&mut h, B, "7", "OLD-B");
+    menu(&mut h, "Number Schematic Sheets…");
+    assert_eq!(shown(&h), [is("1", "OLD-A"), is("7", "OLD-B")]);
+    // only read: gone with the undo
+    undo(&mut h, B);
+    assert_eq!(shown(&h), [is("1", "OLD-A"), is("", "")]);
+    h.get_by_label("0 sheets will change");
+    // the same number as the sheet's, and one typed
+    let w = h.state_mut().sheet_numbering.as_mut().unwrap();
+    w.auto_sheet_number(tr_ui::sheetnum::NumScheme::DepthFirst);
+    w.rows[1].document_number = "NEW-B".into();
+    h.run();
+    h.get_by_label("1 sheets will change");
+    undo(&mut h, A);
+    assert_eq!(shown(&h), [is("1", ""), is("2", "NEW-B")]);
+    h.get_by_label("2 sheets will change");
+    h.get_by_label("OK").click();
+    h.run();
+    for (doc, n) in [(A, "1"), (B, "2")] {
+        let ed = h.state_mut().project.as_mut().unwrap().editor(doc).unwrap();
+        let v = tr_io_refeda::schdoc::sheet_parameter(&ed.sheet, "SheetNumber");
+        assert_eq!(v.unwrap().1, n, "{doc}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

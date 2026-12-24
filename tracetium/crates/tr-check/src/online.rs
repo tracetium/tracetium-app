@@ -20,9 +20,10 @@
 //! them, on the surface geometry the state keeps ([`crate::surface::Surface`]).
 //!
 //! Un-Routed Net is a batch-only check (as in the reference tool) and is never part of the online list; so are
-//! Minimum Solder Mask Sliver, SMD To Plane and the uncoupled length of differential pairs.
+//! Minimum Solder Mask Sliver, SMD To Plane, Acute Angle, SMD Neck-Down and the uncoupled length of differential
+//! pairs.
 
-use crate::batch::{clearance_violates, order_key, pour_tolerance, scan_row, Ctx};
+use crate::batch::{clearance_violates, kind_table_need, order_key, pour_tolerance, scan_row, Ctx};
 use crate::facts::BoardFacts;
 use crate::more::Routed;
 use crate::ruleset::RuleSet;
@@ -40,8 +41,10 @@ use tr_model::{
 
 /// Checked types the online check does not have: a net in pieces, and the Q-052 checks that look at too much of
 /// the board for one edit (spec Q-052 §4.12) – mask slivers, the track from a pad to its plane via, the uncoupled
-/// length of a differential pair.
-const BATCH_ONLY: [RuleType; 4] = [
+/// length of a differential pair – and Acute Angle / SMD Neck-Down (no per-edit check of them yet).
+const BATCH_ONLY: [RuleType; 6] = [
+    RuleType::AcuteAngle,
+    RuleType::SmdNeckDown,
     RuleType::DiffPairsRouting,
     RuleType::MinimumSolderMaskSliver,
     RuleType::UnRoutedNet,
@@ -427,8 +430,9 @@ impl OnlineState {
     fn build(board: &Board, types: &BTreeSet<RuleType>) -> OnlineState {
         let types: BTreeSet<RuleType> = online_types().filter(|t| types.contains(t)).collect();
         let has = |t: RuleType| types.contains(&t);
-        let rule = ModelClearance::new(board);
+        let mut rule = ModelClearance::new(board);
         let (g1, planes1, pieces, piece_base) = poured_view(board);
+        rule.pour_pieces_from(piece_base);
         let opts1 = CheckOpts {
             clearance: has(RuleType::Clearance),
             board_edge: has(RuleType::BoardOutlineClearance),
@@ -569,16 +573,16 @@ impl OnlineState {
                     &self.desc(b, x.b),
                     Layer::Copper(x.layer),
                 );
-                clearance_violates(&x, is_region(x.a) || is_region(x.b), need, self.arc_tol).then(
-                    || {
+                let need = kind_table_need(&self.rule, &x, need);
+                clearance_violates(b, &x, is_region(x.a) || is_region(x.b), need, self.arc_tol)
+                    .then(|| {
                         ctx.pair(
                             RuleType::Clearance,
                             ViolationKind::Clearance,
                             "Clearance",
                             &x,
                         )
-                    },
-                )
+                    })
             }
             FindingKind::BoardEdge => Some(ctx.pair(
                 RuleType::BoardOutlineClearance,

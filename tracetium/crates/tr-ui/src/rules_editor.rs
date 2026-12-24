@@ -1187,6 +1187,11 @@ fn commit_field(
     None
 }
 
+/// A length typed for a rule: not negative and not longer than a file can hold (a longer one would read back as 0).
+fn rule_length(text: &str, unit: Coord) -> Option<Coord> {
+    crate::parse_length(text, unit).filter(|v| (0..=tr_model::units::MAX_REFEDA).contains(v))
+}
+
 /// A length in the window's units; `Some` = a new value was entered.
 fn length_field(
     ui: &mut egui::Ui,
@@ -1200,7 +1205,7 @@ fn length_field(
     } else {
         tr_model::units::UNITS_PER_MM
     };
-    let parse = move |s: &str| crate::parse_length(s, unit).filter(|v| *v >= 0);
+    let parse = move |s: &str| rule_length(s, unit);
     commit_field(ui, (salt, mil), &fmt_len(value, mil), 110.0, label, |s| {
         parse(s).is_some()
     })
@@ -1747,7 +1752,7 @@ impl RulesEditor {
             );
             labeled(&r, egui::WidgetType::TextEdit, "Clearance for the selected cells");
             let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            let value = crate::parse_length(&self.cell_text, unit).filter(|v| *v >= 0);
+            let value = rule_length(&self.cell_text, unit);
             let set = ui
                 .add_enabled(count > 0 && value.is_some(), egui::Button::new("Set"))
                 .on_hover_text("Enter in the field does the same; a value equal to the minimum clearance removes the pair's own value")
@@ -1771,10 +1776,7 @@ impl RulesEditor {
                 }
             }
         });
-        ui.weak(
-            "Bold = the pair has its own value in the file. The order in which the reference tool stores pairs \
-             other than the ones seen in files is not verified.",
-        );
+        ui.weak("Bold = the pair has its own value in the file.");
         if self.reveal_matrix {
             // Advanced was just chosen: bring the matrix and its value field into view
             ui.scroll_to_cursor(Some(egui::Align::BOTTOM));
