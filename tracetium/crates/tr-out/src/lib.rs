@@ -224,7 +224,7 @@ pub fn output_package_with(
     files.push(plain("netlist.net", netlist::protel_netlist(board)));
     files.push(plain(
         "pick_place.csv",
-        assembly::pick_and_place_csv(board, variant, &Default::default()),
+        assembly::pick_and_place_csv(board, variant, &assembly::PnpOptions::beside_gerber()),
     ));
     files.push(plain("bom.csv", assembly::bom_csv(board, variant)));
     for side in [tr_model::Side::Top, tr_model::Side::Bottom] {

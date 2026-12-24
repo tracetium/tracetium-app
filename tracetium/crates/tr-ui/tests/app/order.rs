@@ -453,7 +453,11 @@ fn the_bill_of_materials_comes_from_the_board_or_from_the_compiled_schematic() {
         .unwrap();
     assert_eq!(
         pnp.bytes,
-        tr_out::assembly::pick_and_place_csv(&board, &Default::default(), &Default::default())
+        tr_out::assembly::pick_and_place_csv(
+            &board,
+            &Default::default(),
+            &tr_out::assembly::PnpOptions::order_package()
+        )
     );
     assert!(!String::from_utf8_lossy(&pnp.bytes).contains("R7"));
     // saved: the manifest in the zip says so
@@ -482,4 +486,55 @@ fn the_bill_of_materials_comes_from_the_board_or_from_the_compiled_schematic() {
     assert_eq!(m["bom_source"], "board");
     assert_eq!(again, from_board);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The board file has an origin of its own: the package is the one of the same board without it, so the parts still
+/// stand on their pads – also when a variant's own values write the placement file again.
+#[test]
+fn the_placement_of_the_package_counts_from_the_origin_of_its_gerber_files() {
+    let package = |tag: &str, prepare: &dyn Fn(&std::path::Path), variant: Option<&str>| {
+        let (mut h, dir) = harness_with(tag, BOARD, prepare);
+        h.state_mut().variant = variant.map(Into::into);
+        h.state_mut().open_order_pcb(BOARD);
+        built(&mut h);
+        let (pkg, _) = h.state().order_pcb.as_ref().unwrap().built.clone().unwrap();
+        let (board, _) = tr_io_refeda::pcbdoc::read_pcbdoc(&dir.join(BOARD)).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        let text = |name: &str| {
+            let f = pkg.files.iter().find(|f| f.name == name).unwrap();
+            String::from_utf8(f.bytes.clone()).unwrap()
+        };
+        let files = ["assembly/pick_place.csv", "gerber/copper_l1.gbr"].map(text);
+        (files, board.origin())
+    };
+    let own_origin = |dir: &std::path::Path| {
+        let file = dir.join(BOARD);
+        let mut bytes = std::fs::read(&file).unwrap();
+        let (old, new) = (
+            b"|ORIGINX=0mil|ORIGINY=0mil|",
+            b"|ORIGINX=9mil|ORIGINY=8mil|",
+        );
+        let at: Vec<usize> = (0..bytes.len())
+            .filter(|i| bytes[*i..].starts_with(old))
+            .collect();
+        assert_eq!(at.len(), 1);
+        bytes[at[0]..][..new.len()].copy_from_slice(new);
+        std::fs::write(&file, bytes).unwrap();
+    };
+    for (variant, value) in [(None, "10k"), (Some("R1 22k"), "22k")] {
+        let ([placed, copper], origin) = package("origin0", &|_| {}, variant);
+        assert_eq!(origin, tr_model::Point::ORIGIN);
+        // R1 stands between its two pads
+        assert!(
+            placed.contains(&format!("R1,{value},R0603,Top,15.2400,15.2400,")),
+            "{placed}"
+        );
+        for pad in ["X14478000Y15240000D03*", "X16002000Y15240000D03*"] {
+            assert!(copper.contains(pad), "{pad}");
+        }
+        let (files, origin) = package("origin9", &own_origin, variant);
+        let mil = tr_model::mil;
+        assert_eq!(origin, tr_model::Point::new(mil(9.0), mil(8.0)));
+        assert_eq!(files, [placed, copper]);
+    }
 }
