@@ -1,6 +1,6 @@
 //! A script-driven MCP client for the installed-app proof (`tracetium --ui-script mcp_m1 <report> <sample project>`;
 //! `mcp_kicad` = the same on a native KiCad project in the sample's folder, in client_kicad.rs; `mcp_lib` =
-//! footprint_wizard + create_symbol, in client_lib.rs):
+//! footprint_wizard + create_symbol, in client_lib.rs; `mcp_harness` = the harness library tools, in client_harness.rs):
 //! it starts a SECOND process of the same executable with `--mcp` and pipes, performs the handshake and drives the
 //! reachable steps of the "small board from nothing" scenario through tool calls only – what a chat client does,
 //! with the real window. The report has the shape of the ui-script reports (`ok`, `steps_done`, `steps_total`,
@@ -258,12 +258,14 @@ pub fn run(name: &str, exe: &Path, report: &Path, sample: &Path) -> bool {
         "mcp_m1" => &M1_STEPS,
         "mcp_kicad" => &crate::client_kicad::KICAD_STEPS,
         "mcp_lib" => &crate::client_lib::LIB_STEPS,
+        "mcp_harness" => &crate::client_harness::HARNESS_STEPS,
         _ => &[],
     };
     let r = match name {
         "mcp_m1" => m1(exe, report, sample, &mut log, &mut extra),
         "mcp_kicad" => crate::client_kicad::kicad(exe, report, sample, &mut log, &mut extra),
         "mcp_lib" => crate::client_lib::lib(exe, report, sample, &mut log, &mut extra),
+        "mcp_harness" => crate::client_harness::harness(exe, report, sample, &mut log, &mut extra),
         _ => {
             log.push((name.to_string(), false, "unknown MCP client script".into()));
             Ok(())

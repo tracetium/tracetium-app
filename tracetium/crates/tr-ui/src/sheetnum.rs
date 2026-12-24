@@ -5,7 +5,9 @@
 //! or breadth first; Update Sheet Count writes the number of schematic sheets into every SheetTotal. The project option
 //! Automatic Sheet Numbering (`AutoSheetNumbering` of the PrjPcb `[Design]` section) numbers the sheets in project
 //! order instead (then the two buttons are off). OK writes the changed values: ONE undo step per sheet ("Number
-//! Schematic Sheets"); nothing is saved by itself.
+//! Schematic Sheets"); nothing is saved by itself. A parameter whose value is locked keeps it: its cell is read-only,
+//! the buttons and the automatic numbering pass it by and OK names it; the 🔒 beside the cell unlocks it (OK writes the
+//! unlocked parameter in the same undo step – a sheet parameter is mostly hidden, so no other place reaches its lock).
 //!
 //! UNVERIFIED (no oracle lane): the order of the children of a sheet (here: the sheet symbols in file order), and what
 //! RefEDA's automatic numbering writes beyond SheetNumber / SheetTotal in project order.
@@ -79,6 +81,12 @@ pub fn hierarchy_order(
     out
 }
 
+/// The three parameters of a row, in the order of `SheetNumRow::locks` and of the window's columns.
+pub const PARAMETERS: [&str; 3] = ["SheetNumber", "DocumentNumber", "SheetTotal"];
+const SHEET_NUMBER: usize = 0;
+const DOCUMENT_NUMBER: usize = 1;
+const SHEET_TOTAL: usize = 2;
+
 /// One row of the window.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SheetNumRow {
@@ -88,12 +96,39 @@ pub struct SheetNumRow {
     pub sheet_total: String,
     /// The values as they are in the sheet: (SheetNumber, DocumentNumber, SheetTotal).
     pub original: (String, String, String),
+    /// Why the value of a parameter is read-only (`place::locked_reason`); None when it can be edited.
+    pub locks: [Option<String>; 3],
+    /// Parameters unlocked in the window: OK writes them without their lock.
+    pub unlocked: [bool; 3],
 }
 
 impl SheetNumRow {
     pub fn changed(&self) -> bool {
         (&self.sheet_number, &self.document_number, &self.sheet_total)
             != (&self.original.0, &self.original.1, &self.original.2)
+            || self.unlocked.contains(&true)
+    }
+    fn value(&self, k: usize) -> &str {
+        match k {
+            SHEET_NUMBER => &self.sheet_number,
+            DOCUMENT_NUMBER => &self.document_number,
+            _ => &self.sheet_total,
+        }
+    }
+    /// Give parameter `k` the value `v`. False when its value is locked and would have changed: it stays.
+    fn put(&mut self, k: usize, v: String) -> bool {
+        if self.locks[k].is_some() {
+            return self.value(k) == v;
+        }
+        match k {
+            SHEET_NUMBER => self.sheet_number = v,
+            DOCUMENT_NUMBER => self.document_number = v,
+            _ => self.sheet_total = v,
+        }
+        true
+    }
+    fn unlock(&mut self, k: usize) {
+        self.unlocked[k] |= self.locks[k].take().is_some();
     }
 }
 
@@ -107,44 +142,66 @@ pub struct SheetNumDialog {
     /// Automatic Sheet Numbering (project option) and its value in the project file.
     pub auto: bool,
     pub auto_original: bool,
+    /// Locked values (row, index in `PARAMETERS`) that the last numbering would have changed.
+    pub kept: BTreeSet<(usize, usize)>,
 }
 
 impl SheetNumDialog {
     fn docs(&self) -> Vec<String> {
         self.rows.iter().map(|r| r.doc.clone()).collect()
     }
-    /// Auto Sheet Number: SheetNumber 1, 2, … in hierarchy order.
-    pub fn auto_sheet_number(&mut self, scheme: NumScheme) {
+    /// Parameter `k` of row `i` = `v`, or noted in `kept` when it is locked with another value.
+    fn put(&mut self, i: usize, k: usize, v: String) {
+        if self.rows[i].put(k, v) {
+            self.kept.remove(&(i, k));
+        } else {
+            self.kept.insert((i, k));
+        }
+    }
+    fn number(&mut self, k: usize, scheme: NumScheme) {
         let order = hierarchy_order(&self.docs(), &self.top, &self.children, scheme);
-        for r in self.rows.iter_mut() {
-            if let Some(k) = order.iter().position(|d| *d == r.doc) {
-                r.sheet_number = (k + 1).to_string();
+        for i in 0..self.rows.len() {
+            if let Some(at) = order.iter().position(|d| *d == self.rows[i].doc) {
+                self.put(i, k, (at + 1).to_string());
             }
         }
     }
+    /// Auto Sheet Number: SheetNumber 1, 2, … in hierarchy order.
+    pub fn auto_sheet_number(&mut self, scheme: NumScheme) {
+        self.number(SHEET_NUMBER, scheme);
+    }
     /// Auto Document Number: DocumentNumber 1, 2, … in hierarchy order.
     pub fn auto_document_number(&mut self, scheme: NumScheme) {
-        let order = hierarchy_order(&self.docs(), &self.top, &self.children, scheme);
-        for r in self.rows.iter_mut() {
-            if let Some(k) = order.iter().position(|d| *d == r.doc) {
-                r.document_number = (k + 1).to_string();
-            }
-        }
+        self.number(DOCUMENT_NUMBER, scheme);
     }
     /// Update Sheet Count: every SheetTotal = the number of schematic sheets of the project.
     pub fn update_sheet_count(&mut self) {
         let n = self.rows.len().to_string();
-        for r in self.rows.iter_mut() {
-            r.sheet_total = n.clone();
+        for i in 0..self.rows.len() {
+            self.put(i, SHEET_TOTAL, n.clone());
         }
     }
     /// Automatic Sheet Numbering: SheetNumber in project order and SheetTotal (what OK writes while it is on).
     pub fn apply_automatic(&mut self) {
-        let n = self.rows.len().to_string();
-        for (k, r) in self.rows.iter_mut().enumerate() {
-            r.sheet_number = (k + 1).to_string();
-            r.sheet_total = n.clone();
+        for i in 0..self.rows.len() {
+            self.put(i, SHEET_NUMBER, (i + 1).to_string());
         }
+        self.update_sheet_count();
+    }
+    /// The locked values left as they were, for Messages: "SheetNumber of A.SchDoc, …"; None when there are none.
+    pub fn kept_text(&self) -> Option<String> {
+        let names: Vec<String> = self
+            .kept
+            .iter()
+            .map(|&(i, k)| {
+                format!(
+                    "{} of {}",
+                    PARAMETERS[k],
+                    crate::tab_name(&self.rows[i].doc)
+                )
+            })
+            .collect();
+        (!names.is_empty()).then(|| names.join(", "))
     }
     /// Rows whose values differ from the sheets.
     pub fn pending(&self) -> usize {
@@ -173,25 +230,28 @@ impl crate::TracetiumApp {
         let (top, children) = p.hierarchy();
         let mut rows = Vec::new();
         for d in &docs {
-            let get = |sheet: &tr_model::sch::Sheet, n: &str| {
-                tr_io_refeda::schdoc::sheet_parameter(sheet, n)
-                    .map(|(_, v)| v)
-                    .unwrap_or_default()
-            };
-            let (a, b, c) = match p.load(d) {
-                Ok(sh) => (
-                    get(sh, "SheetNumber"),
-                    get(sh, "DocumentNumber"),
-                    get(sh, "SheetTotal"),
-                ),
-                Err(_) => Default::default(),
-            };
+            let mut vals: [String; 3] = Default::default();
+            let mut locks: [Option<String>; 3] = Default::default();
+            if let Ok(sh) = p.load(d) {
+                for (k, name) in PARAMETERS.iter().enumerate() {
+                    if let Some((id, v)) = tr_io_refeda::schdoc::sheet_parameter(sh, name) {
+                        vals[k] = v;
+                        locks[k] = sh
+                            .get(id)
+                            .filter(|o| o.value_locked())
+                            .map(crate::place::locked_reason);
+                    }
+                }
+            }
+            let [a, b, c] = vals;
             rows.push(SheetNumRow {
                 doc: d.clone(),
                 sheet_number: a.clone(),
                 document_number: b.clone(),
                 sheet_total: c.clone(),
                 original: (a, b, c),
+                locks,
+                unlocked: [false; 3],
             });
         }
         self.sheet_numbering = Some(SheetNumDialog {
@@ -200,6 +260,7 @@ impl crate::TracetiumApp {
             children,
             auto,
             auto_original: auto,
+            kept: BTreeSet::new(),
         });
     }
 
@@ -211,23 +272,29 @@ impl crate::TracetiumApp {
         }
         let mut changed = Vec::new();
         if let Some(p) = self.project.as_mut() {
-            for r in w.rows.iter().filter(|r| r.changed()) {
+            for (i, r) in w.rows.iter().enumerate().filter(|(_, r)| r.changed()) {
                 let Some(ed) = p.editor(&r.doc) else {
                     continue;
                 };
                 let mut edit = Vec::new();
                 let mut add = Vec::new();
-                for (name, v) in [
-                    ("SheetNumber", &r.sheet_number),
-                    ("DocumentNumber", &r.document_number),
-                    ("SheetTotal", &r.sheet_total),
-                ] {
+                for (k, name) in PARAMETERS.into_iter().enumerate() {
+                    let v = r.value(k);
                     match tr_io_refeda::schdoc::sheet_parameter(&ed.sheet, name) {
-                        Some((id, old)) if old != *v => {
+                        Some((id, old)) if old != v || r.unlocked[k] => {
                             if let Some(o) = ed.sheet.get(id) {
                                 let mut n = o.clone();
-                                n.text = v.clone();
-                                n.props.set("Text", v.clone());
+                                if n.value_locked() {
+                                    // locked while the window was open: the value stays
+                                    if !r.unlocked[k] {
+                                        w.kept.insert((i, k));
+                                        continue;
+                                    }
+                                    n.locked = false;
+                                    n.half_lock = None;
+                                }
+                                n.text = v.to_string();
+                                n.props.set("Text", v);
                                 edit.push(n);
                             }
                         }
@@ -263,7 +330,7 @@ impl crate::TracetiumApp {
                 }
             }
         }
-        self.messages.push(if changed.is_empty() {
+        let mut line = if changed.is_empty() {
             "Number Schematic Sheets: nothing to change".to_string()
         } else {
             format!(
@@ -271,7 +338,11 @@ impl crate::TracetiumApp {
                 changed.len(),
                 changed.join(", ")
             )
-        });
+        };
+        if let Some(kept) = w.kept_text() {
+            line.push_str(&format!("; locked, not changed: {kept}"));
+        }
+        self.messages.push(line);
         changed.len()
     }
 
@@ -325,25 +396,48 @@ impl crate::TracetiumApp {
                                             ));
                                         }
                                     };
-                                    let a = ui.add_enabled(
-                                        !auto,
-                                        egui::TextEdit::singleline(&mut r.sheet_number)
-                                            .id(egui::Id::new(("sheetnum_num", i)))
-                                            .desired_width(90.0),
-                                    );
-                                    mark(ui, &a, r.sheet_number != r.original.0);
-                                    let b = ui.add(
-                                        egui::TextEdit::singleline(&mut r.document_number)
-                                            .id(egui::Id::new(("sheetnum_doc", i)))
-                                            .desired_width(110.0),
-                                    );
-                                    mark(ui, &b, r.document_number != r.original.1);
-                                    let c = ui.label(if r.sheet_total.is_empty() {
-                                        "–".to_string()
-                                    } else {
-                                        r.sheet_total.clone()
+                                    // the parameters unlocked by a click in this row
+                                    let mut free = [false; 3];
+                                    for (k, id, width) in [
+                                        (SHEET_NUMBER, "sheetnum_num", 90.0),
+                                        (DOCUMENT_NUMBER, "sheetnum_doc", 110.0),
+                                    ] {
+                                        ui.horizontal(|ui| {
+                                            let lock = r.locks[k].clone();
+                                            let on = lock.is_none() && !(auto && k == SHEET_NUMBER);
+                                            let (v, was) = if k == SHEET_NUMBER {
+                                                (&mut r.sheet_number, &r.original.0)
+                                            } else {
+                                                (&mut r.document_number, &r.original.1)
+                                            };
+                                            let resp = ui.add_enabled(
+                                                on,
+                                                egui::TextEdit::singleline(v)
+                                                    .id(egui::Id::new((id, i)))
+                                                    .desired_width(width),
+                                            );
+                                            mark(ui, &resp, v != was);
+                                            if let Some(why) = lock {
+                                                resp.on_disabled_hover_text(why);
+                                                free[k] = unlock_button(ui, k, &r.doc);
+                                            }
+                                        });
+                                    }
+                                    ui.horizontal(|ui| {
+                                        let c = ui.label(if r.sheet_total.is_empty() {
+                                            "–"
+                                        } else {
+                                            r.sheet_total.as_str()
+                                        });
+                                        mark(ui, &c, r.sheet_total != r.original.2);
+                                        if r.locks[SHEET_TOTAL].is_some() {
+                                            free[SHEET_TOTAL] = unlock_button(ui, SHEET_TOTAL, &r.doc);
+                                        }
                                     });
-                                    mark(ui, &c, r.sheet_total != r.original.2);
+                                    for k in (0..3).filter(|&k| free[k]) {
+                                        r.unlock(k);
+                                        w.kept.remove(&(i, k));
+                                    }
                                     ui.end_row();
                                 }
                             });
@@ -376,6 +470,9 @@ impl crate::TracetiumApp {
                     }
                 });
                 ui.label(format!("{} sheets will change", w.pending()));
+                if let Some(kept) = w.kept_text() {
+                    ui.label(format!("Locked, not changed: {kept}"));
+                }
                 ui.horizontal(|ui| {
                     if ui.button("OK").clicked() {
                         ok = true;
@@ -399,6 +496,16 @@ impl crate::TracetiumApp {
             self.sheet_numbering = Some(w);
         }
     }
+}
+
+/// The 🔒 beside a cell whose value is locked: a click unlocks the parameter for this window.
+fn unlock_button(ui: &mut egui::Ui, k: usize, doc: &str) -> bool {
+    let r = ui
+        .small_button("🔒")
+        .on_hover_text("The value is locked – click to unlock it (written by OK)");
+    let name = format!("Unlock {} of {}", PARAMETERS[k], crate::tab_name(doc));
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &name));
+    r.clicked()
 }
 
 #[cfg(test)]
@@ -442,6 +549,8 @@ mod tests {
             document_number: "X".into(),
             sheet_total: String::new(),
             original: (String::new(), "X".into(), String::new()),
+            locks: Default::default(),
+            unlocked: [false; 3],
         };
         let mut ch = HashMap::new();
         ch.insert("Top".to_string(), s(&["A", "B"]));
@@ -451,6 +560,7 @@ mod tests {
             children: ch,
             auto: false,
             auto_original: false,
+            kept: BTreeSet::new(),
         };
         assert_eq!(w.pending(), 0);
         w.auto_sheet_number(NumScheme::DepthFirst);
@@ -465,5 +575,18 @@ mod tests {
         w.apply_automatic();
         let nums: Vec<&str> = w.rows.iter().map(|r| r.sheet_number.as_str()).collect();
         assert_eq!(nums, ["1", "2", "3"], "project order");
+        assert_eq!(w.kept_text(), None);
+        // a locked value stays and is named until it is unlocked; one that is right already is not named
+        w.rows[0].locks[SHEET_NUMBER] = Some("locked".into());
+        w.rows[1].locks[SHEET_TOTAL] = Some("locked".into());
+        w.auto_sheet_number(NumScheme::DepthFirst);
+        w.update_sheet_count();
+        let nums: Vec<&str> = w.rows.iter().map(|r| r.sheet_number.as_str()).collect();
+        assert_eq!(nums, ["1", "1", "2"]);
+        assert_eq!(w.kept_text().as_deref(), Some("SheetNumber of B"));
+        w.rows[0].unlock(SHEET_NUMBER);
+        w.auto_sheet_number(NumScheme::DepthFirst);
+        assert_eq!(w.rows[0].sheet_number, "3");
+        assert_eq!(w.kept_text(), None);
     }
 }
