@@ -130,3 +130,35 @@ fn the_hole_and_its_opening_on_a_plane_stay_at_the_pad() {
         );
     }
 }
+
+/// The stored outline of a pad (a chamfered rectangle, a drawn shape) already holds the shift, measured on a pad turned
+/// by 30°: copper is made from the outline as it is, the shift of the pad is not added again.
+#[test]
+fn a_stored_outline_is_not_shifted_again() {
+    let mut b = tr_model::BoardBuilder::from_board(board(true));
+    let outline = Rect::new(Point::mil(480.0, 490.0), Point::mil(560.0, 540.0));
+    let first = b.board().pads().iter().next().unwrap().id;
+    let shape = tr_model::Shape::new(tr_model::Contour::rect(outline));
+    let copper = tr_model::RegionKind::Copper;
+    let r = b.add_region(Layer::Copper(0), shape, copper, None);
+    b.region_mut(r).unwrap().pad = Some(first);
+    let b = b.build();
+    let mut want = [
+        (outline.min.x, outline.min.y),
+        (outline.min.x, outline.max.y),
+        (outline.max.x, outline.min.y),
+        (outline.max.x, outline.max.y),
+    ]
+    .map(|(x, y)| tr_out::geom::pt(Point::new(x, y)));
+    want.sort_unstable_by_key(|p| (p.x, p.y));
+    let image = layer_image(&b, OutLayer::Copper(0));
+    assert_eq!(image.apertures.outlines.len(), 1, "one drawn pad");
+    let foot = tr_out::geom::pt(at(0));
+    let mut copper: Vec<Pt> = image.apertures.outlines[0][0]
+        .iter()
+        .map(|p| *p + foot)
+        .collect();
+    copper.sort_unstable_by_key(|p| (p.x, p.y));
+    assert_eq!(copper, want);
+    assert_eq!(flashes(&b, OutLayer::Copper(0))[0], foot);
+}
