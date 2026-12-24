@@ -1,0 +1,29 @@
+# Temporary, on this branch only: how far the two pictures of the 2D board test are apart on Windows.
+name: board-pixels
+on:
+  push:
+    branches: [claude/windows-board-pixels-1]
+permissions:
+  contents: read
+defaults:
+  run:
+    working-directory: tracetium
+    shell: bash
+env:
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_INCREMENTAL: "0"
+jobs:
+  pixels:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: tracetium
+          save-if: false
+      - run: |
+          cargo test -p tr-ui --test gpu3d --no-run
+          echo "== with dither"; cargo test -p tr-ui --test gpu3d -- --nocapture a_board_from_the_card 2>&1 | grep -E 'DIAG|adapter|test |panicked'
+          echo "== without dither"; TR_DIAG_PLAIN=1 cargo test -p tr-ui --test gpu3d -- --nocapture a_board_from_the_card 2>&1 | grep -E 'DIAG|test |panicked'

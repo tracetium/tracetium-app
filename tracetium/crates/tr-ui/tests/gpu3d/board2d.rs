@@ -96,7 +96,10 @@ impl Screen {
             renderer: egui_wgpu::Renderer::new(
                 device,
                 format,
-                egui_wgpu::RendererOptions::default(),
+                egui_wgpu::RendererOptions {
+                    dithering: std::env::var_os("TR_DIAG_PLAIN").is_none(),
+                    ..Default::default()
+                },
             ),
             device: device.clone(),
             queue: queue.clone(),
@@ -187,7 +190,13 @@ fn same(screen: &mut Screen, gpu: &Arc<BoardGpu>, at: &str, paint: &dyn Fn(&Pain
     // an edge through the middle of a pixel may fall on either side of it; egui's dither noise is one step
     let edge = differ(1);
     eprintln!("{at}: {from_card} from the card, {edge} of {pixels} pixels differ");
-    assert!(edge * 2000 <= pixels, "{at}: {edge} of {pixels} pixels");
+    let mut hist = [0usize; 256];
+    for (a, b) in want.chunks_exact(4).zip(got.chunks_exact(4)) {
+        let d = a.iter().zip(b).map(|(x, y)| x.abs_diff(*y)).max();
+        hist[d.unwrap_or(0) as usize] += 1;
+    }
+    let hist: Vec<_> = hist.iter().enumerate().filter(|x| *x.1 > 0).collect();
+    eprintln!("DIAG {at}: {hist:?}");
     from_card
 }
 
