@@ -66,6 +66,15 @@ fn missed_pins(tag: &str, first: f64) -> (usize, usize, String) {
     }
     let back = save_and_open(tag, objects.clone());
     assert_eq!(back.len(), objects.len());
+    for (b, o) in back.iter().zip(&objects).step_by(2) {
+        let off = (b.pin_length - o.pin_length).abs();
+        assert!(
+            off <= 254,
+            "pin length {} back as {}",
+            o.pin_length,
+            b.pin_length
+        );
+    }
     let misses: Vec<String> = back
         .chunks_exact(2)
         .filter(|t| t[0].pin_end() != t[1].points[0])
