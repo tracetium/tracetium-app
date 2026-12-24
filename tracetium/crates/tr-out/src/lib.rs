@@ -98,10 +98,13 @@ pub struct FabOptions {
 /// Count the coordinates of a Gerber or Excellon file of this crate from `origin` (nm) instead of the absolute origin;
 /// other files stay. A coordinate the move takes out of the coordinate format joins the file's report.
 pub fn count_from_origin(file: &mut OutFile, origin: (i64, i64)) {
-    let shift = match file.name.rsplit_once('.') {
-        Some((_, "gbr")) => gerber::relative_to_origin,
-        Some((_, "drl")) => excellon::relative_to_origin,
-        _ => return,
+    // a Gerber file by its format statement: with the usual extensions its name ends with `.GTL`, `.GKO`, …
+    let shift = if file.name.ends_with(".drl") {
+        excellon::relative_to_origin
+    } else if gerber::is_gerber(&file.bytes) {
+        gerber::relative_to_origin
+    } else {
+        return;
     };
     fmt::take_clamped(); // count this file's clamped coordinates only
     file.bytes = shift(&file.bytes, origin);

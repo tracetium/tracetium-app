@@ -230,6 +230,9 @@ pub fn is_fabrication_file(path: &Path) -> bool {
     if EXTENSIONS.contains(&ext.as_str()) {
         return true;
     }
+    if let Some(n) = ext.strip_prefix("gm").and_then(|n| n.parse::<u16>().ok()) {
+        return (1..=1024).contains(&n); // a mechanical layer
+    }
     if let Some(n) = ext.strip_prefix('g').and_then(|n| n.parse::<u8>().ok()) {
         return (1..64).contains(&n);
     }
@@ -1319,10 +1322,18 @@ mod tests {
 
     #[test]
     fn fabrication_files_are_known_by_their_extension() {
-        for yes in ["a.gbr", "A.GTL", "x.g2", "job.gbrjob", "p.drl"] {
+        for yes in ["a.gbr", "A.GTL", "x.g2", "x.GM13", "job.gbrjob", "p.drl"] {
             assert!(is_fabrication_file(Path::new(yes)), "{yes}");
         }
-        for no in ["a.PcbDoc", "a", "a.gz", "a.g0", "a.g64", "missing.txt"] {
+        for no in [
+            "a.PcbDoc",
+            "a",
+            "a.gz",
+            "a.g0",
+            "a.g64",
+            "a.gm0",
+            "missing.txt",
+        ] {
             assert!(!is_fabrication_file(Path::new(no)), "{no}");
         }
     }
