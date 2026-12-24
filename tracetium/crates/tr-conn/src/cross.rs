@@ -157,6 +157,24 @@ impl CrossMap {
     }
 }
 
+/// The members of the buses that the bus entries at `touches` lead to.
+pub(crate) fn entry_members(sh: &Sheet, touches: impl Fn(Point) -> bool) -> HashSet<String> {
+    let at = |e: &SchObject| touches(e.location) || e.corner.is_some_and(&touches);
+    let here: HashSet<SchId> = sh
+        .of_kind(SchKind::BusEntry)
+        .filter(|e| at(e))
+        .map(|e| e.id)
+        .collect();
+    if here.is_empty() {
+        return HashSet::new();
+    }
+    buses(sh)
+        .into_iter()
+        .filter(|(id, _)| here.contains(id))
+        .flat_map(|(_, members)| members.to_vec())
+        .collect()
+}
+
 /// The bus lines and bus entries of a sheet with the member names that the net labels, ports and sheet entries on the
 /// bus give it, as drawn (the lines of one bus share the list). A bus without a name has no members.
 pub(crate) fn buses(sh: &Sheet) -> Vec<(SchId, Rc<Vec<String>>)> {

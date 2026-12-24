@@ -430,13 +430,9 @@ fn a_channel_has_no_sheet_number_and_flat_scope_no_channels() {
         with_numbers(&p, Scope::Automatic, false),
         ["LOC_CH1: J1_CH1", "LOC_CH2: J1_CH2", "LOC_CH3: J1_CH3"]
     );
-    // no channels in Flat and Global scope: the sheet has its number like every other
+    // no channels in Flat and Global scope: the sheet is there once and has its number like every other
     for scope in [Scope::Flat, Scope::Global] {
-        let names = with_numbers(&p, scope, false);
-        assert!(!names.is_empty(), "{scope:?}");
-        for n in names {
-            assert!(n.starts_with("LOC_20: "), "{scope:?} {n}");
-        }
+        assert_eq!(with_numbers(&p, scope, false), ["LOC_20: J1"], "{scope:?}");
     }
 }
 
