@@ -859,6 +859,7 @@ fn with_pad_name(r: &[u8], name: &str) -> crate::Result<Vec<u8>> {
 ///    head net / polygon / component replaced as for new tracks (free, unlocked) – Place › Pad adopting a net;
 ///    in 1 and 2 only a record whose masks have the same sides ([`tr_model::Pad::mask_sides`], Q-284); a pad whose
 ///    sides differ is refused without one;
+///    both also for a pad that was turned or flipped on the way ([`turned_pads::source`]);
 /// 3. a fresh record for a pad with a simple Round / Rect / Octagon shape and a round hole (or an SMD pad) in the
 ///    layout this crate's synthetic sample board uses (6 blocks, 103-byte geometry, no per-layer block). Self-consistent
 ///    with the reader; that the reference tool opens it is UNVERIFIED (no oracle lane – same status as the fresh
@@ -868,17 +869,25 @@ fn new_pad_record(
     recs: &[&[u8]],
     orig: &Board,
     map: &crate::pcbdoc::SourceMap,
+    lf: &dyn Fn(u8) -> crate::Result<u8>,
 ) -> crate::Result<Vec<u8>> {
-    let (tpl_ix, patch_head) = match masks::pad_source(p, orig, map)? {
-        Some((ix, patch_head)) => (Some(ix), patch_head),
-        None => (None, true),
+    let (tpl_ix, patch_head, turn) = match masks::pad_source(p, orig, map)? {
+        Some((ix, patch_head, turn)) => (Some(ix), patch_head, turn),
+        None => (None, true, None),
     };
     let fresh;
     let tpl: &[u8] = match tpl_ix {
-        Some(ix) => recs
-            .get(ix)
-            .copied()
-            .ok_or_else(|| err("pad template record missing"))?,
+        Some(ix) => {
+            let r = recs.get(ix).copied();
+            let mut r = r
+                .ok_or_else(|| err("pad template record missing"))?
+                .to_vec();
+            if let Some(xf) = turn {
+                patch_record(Rec::Pads, false, &mut r, &xf, lf)?;
+            }
+            fresh = r;
+            &fresh
+        }
         None => {
             fresh = fresh_pad_record(p, map)?;
             &fresh
@@ -1010,8 +1019,7 @@ pub(crate) fn fresh_pad_record_on(
             ))
         }
     };
-    if p.rotation != 0.0
-        || p.clearance.is_some()
+    if p.clearance.is_some()
         || p.connect.is_some()
         || p.solder_mask != tr_model::Expansion::FromRules
     {
@@ -1037,7 +1045,7 @@ pub(crate) fn fresh_pad_record_on(
         g.extend((v as i32).to_le_bytes());
     }
     g.extend([top.0, mid.0, bot.0]);
-    g.extend(0.0f64.to_le_bytes());
+    g.extend(p.rotation.to_le_bytes());
     g.extend([u8::from(plated), 0, 0]); // plated, ?, simple stack
     g.extend([0u8; 40]);
     // geometry @86 = paste-mask expansion (no opening for a through-hole pad), @90 = solder-mask expansion
@@ -5364,6 +5372,8 @@ use text_flags::TextFlags;
 mod bodies;
 #[path = "pcbwrite_masks.rs"]
 mod masks;
+#[path = "pcbwrite_turned_pads.rs"]
+mod turned_pads;
 use bodies::{finish_extruded_body, old_form_to_board};
 
 /// Write `edited` (read from `template` and then moved / rotated) to `path`.
@@ -6241,7 +6251,10 @@ fn write_pcbdoc_on(
                 Rec::Pads => {
                     for id in &structure.add_pads {
                         let pd = edited.pads().get(*id).expect("added pad");
-                        tail.push((pd.id.0, new_pad_record(pd, &recs, &orig, &map)?));
+                        tail.push((
+                            pd.id.0,
+                            new_pad_record(pd, &recs, &orig, &map, &flip_layer)?,
+                        ));
                     }
                 }
                 // pour fill records are written in place (above); added free regions go at the end

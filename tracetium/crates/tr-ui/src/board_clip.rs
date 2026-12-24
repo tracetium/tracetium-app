@@ -533,4 +533,27 @@ mod tests {
             .unwrap_err()
             .contains("dimensions"));
     }
+
+    /// The clipboard goes from one board to another: a copy from the bottom of a four-layer board flips on a
+    /// two-layer one to its top side and back to its bottom.
+    #[test]
+    fn a_copy_from_a_board_with_more_layers_flips() {
+        let mut b = BoardBuilder::new(4, mil(62.0));
+        let (p, bottom) = (Point::mil, Layer::Copper(3));
+        let ids: Vec<ObjectId> = vec![
+            b.add_track(bottom, p(0.0, 0.0), p(100.0, 0.0), mil(10.0), None)
+                .into(),
+            b.add_fill(bottom, p(0.0, 0.0), p(80.0, 40.0), 0.0, None)
+                .into(),
+            b.add_via_span(p(50.0, 0.0), mil(24.0), mil(12.0), 2, 3, None)
+                .into(),
+        ];
+        let clip = BoardEditor::new(b.build()).copy(&ids);
+        let two = BoardBuilder::new(2, mil(62.0)).build();
+        let once = all(&clip, &two, &[Turn::Flip]);
+        let layers = |c: &BoardClip| (c.tracks[0].0, c.fills[0].0.layer);
+        assert_eq!(layers(&once), (Layer::Copper(0), Layer::Copper(0)));
+        let twice = all(&clip, &two, &[Turn::Flip, Turn::Flip]);
+        assert_eq!(layers(&twice), (Layer::Copper(1), Layer::Copper(1)));
+    }
 }

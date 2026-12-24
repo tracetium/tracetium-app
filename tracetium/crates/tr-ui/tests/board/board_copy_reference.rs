@@ -364,3 +364,57 @@ fn paste_special_uses_the_new_point() {
     let new = free_tracks(&board(&h)).pop().unwrap();
     assert_eq!(new.end - t0.end, cursor - picked);
 }
+
+/// Free pads turned and taken to the other side while they float are saved with the board.
+#[test]
+fn turned_and_flipped_pads_are_saved() {
+    let (mut h, dir) = harness("pads");
+    let free = |b: &tr_model::Board| -> Vec<tr_model::Pad> {
+        let own = b.pads().iter().filter(|p| p.component.is_none());
+        own.cloned().collect()
+    };
+    let b0 = board(&h);
+    let old = free(&b0);
+    assert!(!old.is_empty());
+    select(&mut h, old.iter().map(|p| p.id.into()).collect());
+    edit(&mut h, "Copy With Reference");
+    let at = old[0].position;
+    left(&mut h, at);
+    let turns: [&[egui::Key]; 3] = [
+        &[egui::Key::Space],
+        &[egui::Key::L],
+        &[egui::Key::Space, egui::Key::L],
+    ];
+    for (k, keys) in turns.into_iter().enumerate() {
+        let to = at + Point::mil(200.0 * (k + 1) as f64, 200.0);
+        hover(&mut h, to);
+        paste_key(&mut h);
+        for key in keys {
+            h.key_press(*key);
+            h.run();
+        }
+        left(&mut h, to);
+        save(&mut h);
+        let (back, _) = tr_io_refeda::pcbdoc::read_pcbdoc(&dir.join(DOC)).unwrap();
+        let place = |b: &tr_model::Board| -> Vec<_> {
+            let mut v: Vec<_> = free(b)
+                .into_iter()
+                .map(|p| {
+                    (
+                        p.position,
+                        format!("{} {:?} {:?}", p.rotation, p.stack, p.hole),
+                    )
+                })
+                .collect();
+            v.sort();
+            v
+        };
+        assert_eq!(
+            free(&back).len(),
+            old.len() * (k + 2),
+            "{keys:?} {:?}",
+            h.state().messages
+        );
+        assert_eq!(place(&back), place(&board(&h)), "{keys:?}");
+    }
+}
