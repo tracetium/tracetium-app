@@ -10,7 +10,9 @@ pub mod app;
 pub mod change;
 pub mod field;
 pub mod panel;
+pub mod run;
 pub mod setup;
+pub mod tables;
 pub mod value;
 pub mod view;
 
