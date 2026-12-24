@@ -19,6 +19,7 @@ mod pcbwrite_params;
 mod pcbwrite_remove;
 mod pcbwrite_rules;
 pub mod project;
+pub mod project_variants;
 pub mod records;
 pub mod sample;
 pub mod schdoc;

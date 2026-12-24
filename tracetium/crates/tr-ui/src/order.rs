@@ -176,6 +176,15 @@ pub struct OrderWindow {
     pub error: Option<String>,
 }
 
+impl OrderWindow {
+    /// The variants of the project changed: the package on show is not theirs any more.
+    pub(crate) fn forget_package(&mut self) {
+        self.from = None;
+        self.job = None;
+        self.built = None;
+    }
+}
+
 /// A size as a person reads it.
 pub fn size_text(bytes: usize) -> String {
     if bytes < 1024 {
@@ -412,6 +421,9 @@ impl TracetiumApp {
             let variant = variant_name
                 .as_ref()
                 .and_then(|v| p.variants().into_iter().find(|x| &x.name == v));
+            if let (None, Some(name)) = (&variant, &variant_name) {
+                return Err(format!("The project has no variant \"{name}\"."));
+            }
             let params = p.parameters();
             let lb = p.load_board(&w.doc).as_ref().map_err(|e| e.clone())?;
             let inp = Inputs {

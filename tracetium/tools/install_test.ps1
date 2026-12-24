@@ -3797,6 +3797,23 @@ $ordervariantSaved = @(
 $q288Ok = (@($ordervariantSaved | Where-Object { $_ -ne $true }).Count -eq 0) -and ($ordervariantSaved.Count -eq 4) -and ($uq288.ok -eq $true) -and ($uq288.steps_done -eq $uq288.steps_total)
 $sheetsOk = $sheetsOk -and $q288Ok; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $q288Ok'
 Write-Host "Q-288 ordervariant $ordervariantSaved"
+# QUEUE Q-494: variants - Manage Variants took Without R1 out of the project file and wrote Lite copy (R1 with the Comment
+# 47k) in front of Lite (without R1); the lines before the variants and the variant with an alternate part stayed
+$uq494 = Read-Json (Join-Path $Out "ui_script_variants.json")
+$v494 = [System.IO.File]::ReadAllText((Join-Path (Join-Path $Out "sample_variants") "Demo.PrjPcb"))
+$v494o = [System.IO.File]::ReadAllText((Join-Path (Join-Path $Out "sample_ordervariant") "Demo.PrjPcb"))
+function Get-Q494Head([string]$t) { $t.Substring(0, [Math]::Max(0, $t.IndexOf("[ProjectVariant1]"))) }
+function Get-Q494Tail([string]$t, [string]$from) { $i = $t.IndexOf($from); if ($i -lt 0) { "" } else { $t.Substring($i + $from.Length) } }
+function Get-Q494Section([string]$name, [string]$kind) { "UniqueId=ID`r`nDescription=$name`r`nAllowFabrication=0`r`nParameterCount=0`r`nVariationCount=1`r`nVariation1=Designator=R1|UniqueId=\CHILDSHT\ABCDEFGH|Kind=$kind`r`n" }
+$v494t = [regex]::Replace((Get-Q494Tail $v494 "[ProjectVariant1]"), "UniqueId=[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\r", "UniqueId=ID`r")
+$v494w = (Get-Q494Tail $v494o "[ProjectVariant2]") + "[ProjectVariant2]`r`n" + (Get-Q494Section "Lite copy" "0|AlternatePart=47k") + "ParamVariation1=ParameterName=Comment|VariantValue=47k`r`nParamDesignator1=R1`r`nParamVariationCount=1`r`n" + "[ProjectVariant3]`r`n" + (Get-Q494Section "Lite" "1|AlternatePart=") + "ParamVariationCount=0`r`n"
+$variantsSaved = @(
+  (((Get-Q494Head $v494).Length -gt 0) -and ((Get-Q494Head $v494) -ceq (Get-Q494Head $v494o))),
+  ($v494t -ceq $v494w)
+)
+$q494Ok = (@($variantsSaved | Where-Object { $_ -ne $true }).Count -eq 0) -and ($variantsSaved.Count -eq 2) -and ($uq494.ok -eq $true) -and ($uq494.steps_done -eq $uq494.steps_total)
+$sheetsOk = $sheetsOk -and $q494Ok; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $q494Ok'
+Write-Host "Q-494 variants $variantsSaved"
 # QUEUE Q-050: PCB -> schematic. backsync - Design > Update Schematics took the board's designator (R7), comment (4k7)
 # and footprint (R0603; the sheet had been changed to R0805) into Child.SchDoc: the saved sheet has all three and the
 # saved board its comment. showdiff - decisions in opposite directions from ONE change order: the saved sheet has the

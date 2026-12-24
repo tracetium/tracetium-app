@@ -149,6 +149,7 @@ mod toast;
 mod ui;
 mod undo_links_q178;
 mod unsupported_kinds;
+mod variants;
 mod vertex_edit;
 mod view3d;
 mod viewcfg_q146;
