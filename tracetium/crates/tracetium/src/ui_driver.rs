@@ -4650,6 +4650,7 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
         "angleneck" => drc_scripts::angle_neck(arg), // Q-431 (G22)
         "xprobe" => cross_scripts::cross_probe(arg), // Q-233 (G22)
         "xselect" => cross_scripts::cross_select(arg),
+        "xwindows" => cross_scripts::cross_windows(arg),
         "recentdocs" => env_scripts::recent_docs(arg), // Q-343 (G23)
         // G23
         "arrangerect" | "sheetsnap" | "selcopper" | "selphys" | "pinshort" | "view3dpresets" | "entrysync" | "boardorigin" | "pourshelve" => sheet_grid_scripts::by_name(name, arg),
