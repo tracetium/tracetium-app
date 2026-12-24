@@ -302,8 +302,8 @@ pub fn collect(
             lib_ref: c.props.get("LibReference").unwrap_or_default().to_string(),
             comment,
             params,
-            designator_locked: c.props.flag("DesignatorLocked"),
-            part_locked: c.props.flag("PartIDLocked"),
+            designator_locked: PartLock::Designator.is_on(c),
+            part_locked: PartLock::Part.is_on(c),
             selected: selected.contains(&c.id),
         });
     }
@@ -607,8 +607,8 @@ pub fn apply(ed: &mut SheetEditor, edits: &[PartEdit], label: &str) -> usize {
         };
         let differs = d.text != e.designator
             || c.current_part != e.part
-            || c.props.flag("DesignatorLocked") != e.designator_locked
-            || c.props.flag("PartIDLocked") != e.part_locked;
+            || PartLock::Designator.is_on(c) != e.designator_locked
+            || PartLock::Part.is_on(c) != e.part_locked;
         if differs {
             changed += 1;
             ids.push(e.component);
@@ -629,8 +629,8 @@ pub fn apply(ed: &mut SheetEditor, edits: &[PartEdit], label: &str) -> usize {
         }
         if let Some(e) = by_comp.get(&o.id) {
             o.current_part = e.part;
-            set_lock(&mut o.props, "DesignatorLocked", e.designator_locked);
-            set_lock(&mut o.props, "PartIDLocked", e.part_locked);
+            set_lock(&mut o.props, PartLock::Designator, e.designator_locked);
+            set_lock(&mut o.props, PartLock::Part, e.part_locked);
         }
     });
     changed
@@ -653,9 +653,17 @@ impl PartLock {
         }
     }
 
-    /// Is this lock of component `c` on?
+    /// Is this lock of component `c` on? A record with a locked designator and no key for the sub-part has both
+    /// locked (measured, Q-349).
     pub fn is_on(self, c: &tr_model::sch::SchObject) -> bool {
-        c.props.flag(self.key())
+        self.is_set(&c.props)
+    }
+
+    fn is_set(self, p: &tr_model::sch::Props) -> bool {
+        match self {
+            PartLock::Part if p.get(self.key()).is_none() => PartLock::Designator.is_set(p),
+            _ => p.flag(self.key()),
+        }
     }
 }
 
@@ -669,36 +677,45 @@ pub fn set_part_lock(ed: &mut SheetEditor, ids: &[SchId], lock: PartLock, on: bo
     };
     ed.modify_many(ids, label, |o| {
         if o.kind == SchKind::Component {
-            set_lock(&mut o.props, lock.key(), on);
+            set_lock(&mut o.props, lock, on);
         }
     });
 }
 
-/// Set / clear a lock flag of a component record: `T` after `Color`, before `DesignItemId`. Off is `F` for the
-/// sub-part and no key for the designator, as original files have it; a missing key reads as off. A key the record
-/// already has (`PartIDLocked=F`) is changed in place. The designator's own record is left alone: only the key of the
-/// component decides (all measured, Q-349).
-fn set_lock(p: &mut tr_model::sch::Props, key: &str, on: bool) {
-    if p.flag(key) == on {
+/// Set / clear a lock of a component record: `DesignatorLocked`, `PartIDLocked`, after `Color`, before `DesignItemId`.
+/// Off is `F` for the sub-part and no key for the designator, as original files have it. The designator's lock always
+/// comes and goes with an explicit key for the sub-part, else it would lock the sub-part too ([`PartLock::is_on`]). The
+/// designator's own record is left alone: only the keys of the component decide (all measured, Q-349). A second key of
+/// the same name, which Annotate once added behind a `PartIDLocked=F`, goes when that lock changes.
+fn set_lock(p: &mut tr_model::sch::Props, lock: PartLock, on: bool) {
+    if lock.is_set(p) == on {
         return;
     }
-    if !on && key.eq_ignore_ascii_case("DesignatorLocked") {
-        p.remove(key);
-        return;
-    }
-    if !on || p.get(key).is_some() {
-        p.set(key, if on { "T" } else { "F" });
-        return;
-    }
-    let pos =
+    let (designator, part) = (PartLock::Designator.key(), PartLock::Part.key());
+    let pos = |p: &tr_model::sch::Props, k: &str| {
         p.0.iter()
-            .position(|(k, _)| {
-                k.eq_ignore_ascii_case("DesignItemId")
-                    || (key.eq_ignore_ascii_case("DesignatorLocked")
-                        && k.eq_ignore_ascii_case("PartIDLocked"))
-            })
+            .position(|(have, _)| have.eq_ignore_ascii_case(k))
+    };
+    let part_on = match lock {
+        PartLock::Part => on,
+        PartLock::Designator => PartLock::Part.is_set(p),
+    };
+    if lock == PartLock::Part || pos(p, part).is_none() {
+        let at = pos(p, part)
+            .or_else(|| pos(p, designator).map(|i| i + 1))
+            .or_else(|| pos(p, "DesignItemId"))
             .unwrap_or(p.0.len());
-    p.0.insert(pos, (key.to_string(), "T".to_string()));
+        p.remove(part);
+        let value = if part_on { "T" } else { "F" };
+        p.0.insert(at, (part.to_string(), value.to_string()));
+    }
+    if lock == PartLock::Designator {
+        p.remove(designator);
+        if on {
+            let at = pos(p, part).unwrap_or(p.0.len());
+            p.0.insert(at, (designator.to_string(), "T".to_string()));
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1134,6 +1151,61 @@ mod tests {
         set_part_lock(&mut ed, &[u], PartLock::Part, false);
         set_part_lock(&mut ed, &[u], PartLock::Designator, false);
         assert_eq!(keys(&ed), off);
+        // a file with the second key Annotate once added: the next change of the lock leaves one
+        ed.modify(u, "Test", |c| {
+            c.props.0.push(("PartIDLocked".into(), "T".into()));
+        });
+        set_part_lock(&mut ed, &[u], PartLock::Part, true);
+        assert_eq!(keys(&ed), ["PartIDLocked=T", "DesignItemId=DUAL"]);
+        set_part_lock(&mut ed, &[u], PartLock::Part, false);
+        assert_eq!(keys(&ed), off);
+    }
+
+    /// Measured: a locked designator without a key for the sub-part locks the sub-part as well. So the lock of the
+    /// designator alone writes `PartIDLocked=F`, and a file without that key reads as both locked.
+    #[test]
+    fn the_lock_of_the_designator_alone_leaves_the_sub_part_open() {
+        let mut a = sheet();
+        let u = comp(&mut a, 100.0, 500.0, "U1", "DUAL", 2, 1);
+        let v = comp(&mut a, 900.0, 500.0, "U2", "DUAL", 2, 1);
+        let w = comp(&mut a, 1700.0, 500.0, "U3", "DUAL", 2, 1);
+        for id in [v, w] {
+            a.objects[id.0 as usize].props.set("DesignatorLocked", "T");
+        }
+        for id in [u, v, w] {
+            a.objects[id.0 as usize].props.set("DesignItemId", "DUAL");
+        }
+        let mut ed = SheetEditor::new(a);
+        let keys = |ed: &SheetEditor, id: SchId| -> Vec<String> {
+            let c = ed.sheet.get(id).unwrap();
+            c.props.0[1..]
+                .iter()
+                .map(|(k, v)| format!("{k}={v}"))
+                .collect()
+        };
+        let on = |ed: &SheetEditor, id: SchId| {
+            let c = ed.sheet.get(id).unwrap();
+            (PartLock::Designator.is_on(c), PartLock::Part.is_on(c))
+        };
+        assert_eq!((on(&ed, u), on(&ed, v)), ((false, false), (true, true)));
+        let parts = collect(&ed.sheet, 0, LocationOf::Designator, &[]);
+        assert!(parts[1].part_locked, "Annotate reads the same");
+        set_part_lock(&mut ed, &[u], PartLock::Designator, true);
+        assert_eq!(on(&ed, u), (true, false));
+        assert_eq!(
+            keys(&ed, u),
+            ["DesignatorLocked=T", "PartIDLocked=F", "DesignItemId=DUAL"]
+        );
+        // unlocking the designator keeps the sub-part as it was, unlocking the sub-part keeps the designator
+        set_part_lock(&mut ed, &[v], PartLock::Designator, false);
+        assert_eq!(on(&ed, v), (false, true));
+        assert_eq!(keys(&ed, v), ["PartIDLocked=T", "DesignItemId=DUAL"]);
+        set_part_lock(&mut ed, &[w], PartLock::Part, false);
+        assert_eq!(on(&ed, w), (true, false));
+        assert_eq!(
+            keys(&ed, w),
+            ["DesignatorLocked=T", "PartIDLocked=F", "DesignItemId=DUAL"]
+        );
     }
 
     #[test]
