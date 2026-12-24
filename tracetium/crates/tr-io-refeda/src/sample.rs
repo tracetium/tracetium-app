@@ -409,6 +409,7 @@ pub fn write_sample_pcbdoc(path: &Path) -> std::io::Result<()> {
         g.push(comment as u8); // 40: comment text
         g.push(!comment as u8); // 41: designator text
         g.resize(252, 0);
+        crate::pcbwrite::text_place::stands_at_position(&mut g);
         let mut out = vec![5u8];
         out.extend((g.len() as u32).to_le_bytes());
         out.extend(g);
@@ -1771,6 +1772,7 @@ fn more_violations_pcbdoc(path: &Path, fixed: bool, courtyard: bool) -> std::io:
     g.push(0);
     g.extend(mil4(5.0));
     g.resize(252, 0);
+    crate::pcbwrite::text_place::stands_at_position(&mut g);
     let mut text = vec![5u8];
     text.extend((g.len() as u32).to_le_bytes());
     text.extend(g);

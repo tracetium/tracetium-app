@@ -253,6 +253,7 @@ impl OpenProject {
             return Err(e);
         }
         let template = self.template_bytes(doc)?;
+        let mut notes = String::new();
         let written = if self.is_new(doc) && library_extension(doc).is_some() {
             // a never-saved library is exactly its bytes (D1 d)
             create_new(target, &template)?;
@@ -269,7 +270,7 @@ impl OpenProject {
                 &template,
                 target,
             )
-            .map(|_| ())
+            .map(|st| notes = st.notes_text())
             .map_err(|e| e.to_string())
         } else {
             let Some(Ok(ed)) = self.sheets.get(doc) else {
@@ -284,7 +285,7 @@ impl OpenProject {
             return Err(format!("Not saved – {}: {e}", target.display()));
         }
         Ok(format!(
-            "Saved a copy of {doc} as {} (the project still uses {doc})",
+            "Saved a copy of {doc} as {} (the project still uses {doc}){notes}",
             target.display()
         ))
     }
