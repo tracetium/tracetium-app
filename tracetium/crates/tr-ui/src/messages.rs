@@ -311,10 +311,11 @@ const DOC_EXT: [&str; 11] = [
 ];
 
 /// Summary-line prefixes → source column (longest first where one prefix starts another).
-const SOURCES: [(&str, &str); 19] = [
+const SOURCES: [(&str, &str); 20] = [
     ("Design Rule Check ", "DRC"),
     ("Check Assembly ", "Assembly"),
     ("DFM Check ", "DFM"),
+    ("Power Analysis ", "Power"),
     ("Validate ", "ERC"),
     ("Netlist ", "Netlist"),
     ("Repour Selected ", "Pour"),

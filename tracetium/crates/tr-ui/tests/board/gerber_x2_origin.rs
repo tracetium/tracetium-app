@@ -85,27 +85,35 @@ fn with_nc_drill(job: &str, same: bool, drill_first: bool) -> String {
     )
 }
 
-/// Q-395: an NC Drill output writes drill files of the same names as the Gerber X2 output. In one folder the later
-/// output replaces them, so both count from the board origin, in either order; in a folder of its own it stays
-/// absolute.
+/// `job` ([`with_nc_drill`], the NC Drill as output `n`) with the NC Drill set to the absolute origin.
+fn absolute_drill(job: &str, n: u8) -> String {
+    let name = format!("OutputEnabled{n}=1\r\n");
+    assert!(job.contains(&name));
+    let item = "Record=DrillView|OriginPosition=Absolute";
+    let config = format!(
+        "Configuration{n}_Name1=OutputConfigurationParameter1\r\nConfiguration{n}_Item1={item}\r\n"
+    );
+    job.replace(&name, &format!("{name}{config}"))
+}
+
+/// Q-395, measured with RefEDA 26.10: an NC Drill output counts from the board origin like the Gerber X2 output, in its
+/// own folder and in a shared one, in either order. Set to the absolute origin it does so in its own folder, with a
+/// warning; in the folder of the Gerber X2 output, where its files replace that output's, it keeps the board origin.
 #[test]
-fn an_nc_drill_output_in_the_folder_of_a_gerber_x2_output_keeps_the_holes_on_the_copper() {
+fn the_holes_of_an_nc_drill_output_lie_on_the_copper_of_a_gerber_x2_output() {
     let mm = |s: &str| (s.parse::<f64>().unwrap() * 1e6).round() as i64;
-    for (same, drill_first) in [(true, false), (true, true), (false, false)] {
-        let tag = format!("tr-ui-x2-nc-{same}-{drill_first}-{}", std::process::id());
-        let dir = std::env::temp_dir().join(tag);
+    for case in 0..8 {
+        let (same, drill_first, absolute) = (case & 1 != 0, case & 2 != 0, case & 4 != 0);
+        let what = format!("same folder {same}, drill first {drill_first}, absolute {absolute}");
+        let dir = std::env::temp_dir().join(format!("tr-ui-x2-nc-{case}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let prj = tr_io_refeda::sample::write_sample_project(&dir).unwrap();
+        tr_io_refeda::sample::write_sample_project(&dir).unwrap();
         let job = std::fs::read_to_string(dir.join("Demo.OutJob")).unwrap();
-        let job = with_nc_drill(&job, same, drill_first);
-        std::fs::write(dir.join("Both.OutJob"), job).unwrap();
-        let mut app = TracetiumApp::new();
-        app.open_project(&prj).unwrap();
-        app.open_document(DOC);
-        let project = app.project.as_mut().unwrap();
-        project.board_editor(DOC).unwrap().edit_with("Test", |b| {
-            b.origin(Point::mm(25.4, -12.7));
-        });
+        let mut job = with_nc_drill(&job, same, drill_first);
+        if absolute {
+            job = absolute_drill(&job, if drill_first { 1 } else { 4 });
+        }
+        let mut app = moved_board(&dir, &[("Both", job)]);
         let files = app.generate_outjob("Both.OutJob");
         let mut drills: Vec<_> = files
             .iter()
@@ -123,25 +131,89 @@ fn an_nc_drill_output_in_the_folder_of_a_gerber_x2_output_keeps_the_holes_on_the
         assert!(!copper.is_empty());
         for d in drills {
             let mut found = holes(&read(d), mm);
-            if d.parent() != gerber.parent() {
-                // its own folder: absolute coordinates
+            if absolute && d.parent() != gerber.parent() {
                 found = found
                     .iter()
                     .map(|(x, y)| (x - 25_400_000, y + 12_700_000))
                     .collect();
             }
-            assert_eq!(
-                found, copper,
-                "{d:?}, same folder {same}, drill first {drill_first}"
-            );
+            assert_eq!(found, copper, "{d:?}, {what}");
         }
-        let told = app
-            .messages
-            .iter()
-            .any(|m| m.contains("same folder as a Gerber X2 output"));
-        assert_eq!(told, same, "{:?}", app.messages);
+        let told = |t: &str| {
+            app.messages
+                .iter()
+                .any(|m| m.starts_with("[Warning]") && m.contains(t))
+        };
+        assert_eq!(
+            told("do not lie on each other"),
+            absolute && !same,
+            "{what}: {:?}",
+            app.messages
+        );
+        assert_eq!(
+            told("set to the absolute origin"),
+            absolute && same,
+            "{what}: {:?}",
+            app.messages
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
+}
+
+/// An ODB++ output counts from the board origin: next to an output set to the absolute origin that is said.
+#[test]
+fn an_odb_output_beside_an_absolute_one_is_said() {
+    for absolute in [false, true] {
+        let dir = std::env::temp_dir().join(format!("tr-ui-odb-{absolute}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        tr_io_refeda::sample::write_sample_project(&dir).unwrap();
+        let job = std::fs::read_to_string(dir.join("Demo.OutJob")).unwrap();
+        let mut job = with_nc_drill(&job, false, false);
+        if absolute {
+            job = absolute_drill(&job, 4);
+        }
+        let job = job.replace("OutputType1=Gerber X2", "OutputType1=ODB");
+        let job = job.replace("OutputName1=Gerber X2 Files", "OutputName1=ODB++ Files");
+        let mut app = moved_board(&dir, &[("Both", job)]);
+        app.generate_outjob("Both.OutJob");
+        let said = app.messages.iter().any(|m| {
+            m.starts_with("[Warning]")
+                && m.contains("do not lie on each other")
+                && m.contains("ODB")
+        });
+        assert_eq!(said, absolute, "{:?}", app.messages);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+/// The outputs of the menus lie on each other on a board with its own origin: a hole of the Excellon file, of the test
+/// point report and of the drill drawing, all minus the origin.
+#[test]
+fn the_outputs_of_the_menus_count_from_the_origin() {
+    let dir = std::env::temp_dir().join(format!("tr-ui-origin-menu-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    tr_io_refeda::sample::write_sample_project(&dir).unwrap();
+    let mut app = moved_board(&dir, &[]);
+    let project = app.project.as_mut().unwrap();
+    project.board_editor(DOC).unwrap().edit_with("Test", |b| {
+        b.add_via(
+            Point::mm(20.0, 9.0),
+            tr_model::mm(0.6),
+            tr_model::mm(0.3),
+            None,
+        );
+    });
+    let mut text = |kind, end: &str| {
+        let files = app.generate_outputs(DOC, kind);
+        let f = files.iter().find(|f| f.to_string_lossy().ends_with(end));
+        std::fs::read_to_string(f.unwrap_or_else(|| panic!("{end} in {files:?}"))).unwrap()
+    };
+    // (20; 9) − (25.4; −12.7) mm
+    assert!(text(tr_ui::OutputKind::Gerber, "drill_pth.drl").contains("X-5.400000Y21.700000\n"));
+    assert!(text(tr_ui::OutputKind::TestPoint, ".ipc").contains("X-005400Y+021700"));
+    let drawing = text(tr_ui::OutputKind::DrillDrawing, "Drill Guide.gbr");
+    assert!(drawing.contains("G04 Board_Origin=10000000|-5000000*"));
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 /// A Gerber X2 output without a Folder Structure medium (the engine's own folder and names) counts from the board
@@ -245,8 +317,8 @@ fn a_drill_drawing_in_the_folder_of_a_gerber_x2_output_counts_from_the_origin() 
     }
 }
 
-/// Files an earlier run left in the folder with another origin are named in Messages: the NC Drill output alone after a
-/// run with the Gerber X2 output, and the menu's Gerber set after a Gerber X2 output without a folder medium.
+/// Files an earlier run left in the folder with another origin are named in Messages: after the NC Drill output alone,
+/// now set to the absolute origin, and after the origin was moved.
 #[test]
 fn old_files_with_another_origin_in_the_folder_are_named() {
     let dir = std::env::temp_dir().join(format!("tr-ui-x2-old-files-{}", std::process::id()));
@@ -255,42 +327,38 @@ fn old_files_with_another_origin_in_the_folder_are_named() {
     let job = std::fs::read_to_string(dir.join("Demo.OutJob")).unwrap();
     let both = with_nc_drill(&job, true, false);
     let alone = both.replace("OutputEnabled1=1", "OutputEnabled1=0");
-    let bare = job.replace(
-        "OutputEnabled1_OutputMedium1=1",
-        "OutputEnabled1_OutputMedium1=0",
-    );
-    let mut app = moved_board(&dir, &[("Both", both), ("Alone", alone), ("Bare", bare)]);
-    let warned = |app: &TracetiumApp| -> Vec<String> {
+    let absolute = absolute_drill(&alone, 4);
+    let jobs = [("Both", both), ("Alone", alone), ("Absolute", absolute)];
+    let mut app = moved_board(&dir, &jobs);
+    let run = |app: &mut TracetiumApp, job: &str| -> Vec<String> {
+        app.generate_outjob(job);
         let all = app.messages.iter().filter(|m| m.contains("another origin"));
         all.cloned().collect()
     };
-    app.generate_outjob("Both.OutJob");
-    assert!(warned(&app).is_empty(), "{:?}", app.messages);
-    app.generate_outjob("Alone.OutJob");
-    let said = warned(&app);
-    assert_eq!(said.len(), 1, "{:?}", app.messages);
+    let none: Vec<String> = Vec::new();
+    assert_eq!(run(&mut app, "Both.OutJob"), none);
+    assert_eq!(run(&mut app, "Alone.OutJob"), none);
+    let said = run(&mut app, "Absolute.OutJob");
+    assert_eq!(said.len(), 1, "{said:?}");
     assert!(
         said[0].starts_with("[Warning]") && said[0].contains("_PTH_Drill.gbr"),
         "{said:?}"
     );
     // both again: the folder agrees again
-    app.generate_outjob("Both.OutJob");
-    assert!(warned(&app).is_empty(), "{:?}", app.messages);
-
-    app.generate_outputs(DOC, tr_ui::OutputKind::Gerber);
-    assert!(warned(&app).is_empty(), "{:?}", app.messages);
-    app.generate_outjob("Bare.OutJob");
-    assert!(warned(&app).is_empty(), "{:?}", app.messages);
-    app.generate_outputs(DOC, tr_ui::OutputKind::Gerber);
-    let said = warned(&app);
-    assert_eq!(said.len(), 1, "{:?}", app.messages);
-    assert!(said[0].contains("drill_pth.gbr"), "{said:?}");
+    assert_eq!(run(&mut app, "Both.OutJob"), none);
+    let project = app.project.as_mut().unwrap();
+    project.board_editor(DOC).unwrap().edit_with("Test", |b| {
+        b.origin(Point::mm(1.0, 1.0));
+    });
+    let said = run(&mut app, "Alone.OutJob");
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].contains("_PTH_Drill.gbr"), "{said:?}");
     let _ = std::fs::remove_dir_all(dir);
 }
 
 /// The menu's choices "Usual Gerber Extensions" and no "Gerber X2 Attributes" stay with the menu: an output job, also one
 /// without a folder medium, writes its own names and attributes, all of it from the board origin. The menu's `.GTL`
-/// files of another origin in its folder are named in Messages.
+/// files from before the origin moved are named in Messages.
 #[test]
 fn the_name_and_attribute_choices_of_the_menu_do_not_reach_an_output_job() {
     let dir = std::env::temp_dir().join(format!("tr-ui-x2-usual-{}", std::process::id()));
@@ -304,7 +372,15 @@ fn the_name_and_attribute_choices_of_the_menu_do_not_reach_an_output_job() {
     let mut app = moved_board(&dir, &[("Bare", bare)]);
     app.fab.gerber_extensions = true;
     app.fab.gerber_plain = true;
+    let origin = |app: &mut TracetiumApp, at: Point| {
+        let project = app.project.as_mut().unwrap();
+        project.board_editor(DOC).unwrap().edit_with("Test", |b| {
+            b.origin(at);
+        });
+    };
+    origin(&mut app, Point::mm(1.0, 2.0));
     let menu = app.generate_outputs(DOC, tr_ui::OutputKind::Gerber);
+    origin(&mut app, Point::mm(25.4, -12.7));
     assert!(menu.iter().any(|f| f.ends_with("Demo.GTL")), "{menu:?}");
     let files = app.generate_outjob("Bare.OutJob");
     assert!(app.fab.gerber_extensions && app.fab.gerber_plain);
@@ -319,4 +395,71 @@ fn the_name_and_attribute_choices_of_the_menu_do_not_reach_an_output_job() {
         assert!(said[0].contains(old), "{old}: {said:?}");
     }
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// DFM Check over the folder of the menu's Gerber files marks the same places of the board whatever its origin is, also
+/// when the origin moved after the files were written; the rows of Messages count from the origin of the files. Files
+/// with different origins are said.
+#[test]
+fn the_findings_in_the_files_lie_on_the_board() {
+    let mut seen = Vec::new();
+    for origin in [Point::ORIGIN, Point::mm(25.4, -12.7)] {
+        let dir = std::env::temp_dir().join(format!("tr-ui-origin-dfm-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        tr_io_refeda::sample::write_sample_project(&dir).unwrap();
+        let mut app = moved_board(&dir, &[]);
+        let set = |app: &mut TracetiumApp, p: Point| {
+            let project = app.project.as_mut().unwrap();
+            project.board_editor(DOC).unwrap().edit_with("Test", |b| {
+                b.origin(p);
+            });
+        };
+        let project = app.project.as_mut().unwrap();
+        project.board_editor(DOC).unwrap().edit_with("Test", |b| {
+            b.add_via(
+                Point::mm(20.0, 9.0),
+                tr_model::mm(0.12),
+                tr_model::mm(0.1),
+                None,
+            );
+        });
+        set(&mut app, origin);
+        app.generate_outputs(DOC, tr_ui::OutputKind::Gerber);
+        set(&mut app, Point::mm(1.0, 2.0));
+        let folder = app.dfm_default_folder().unwrap();
+        let id = app.dfm_profiles().0[0].id.clone();
+        app.dfm_start_files(DOC, &folder, &id).unwrap();
+        assert!(app.dfm_wait());
+        let result = &app.project.as_ref().unwrap().dfm[DOC].result;
+        let places: Vec<_> = result
+            .findings
+            .iter()
+            .map(|f| (f.violation.at, f.violation.bbox))
+            .collect();
+        assert!(places
+            .iter()
+            .any(|(at, _)| (*at - Point::mm(20.0, 9.0)).x.abs() < 1000));
+        let x = 20.0 - tr_model::units::to_mm(origin.x);
+        let row = format!(" at ({x:.3}, ");
+        assert!(
+            app.messages.iter().any(|m| m.contains(&row)),
+            "{row}: {:?}",
+            app.messages
+        );
+        assert!(!app.messages.iter().any(|m| m.contains("different origins")));
+        seen.push(places);
+
+        let old =
+            "%TF.GenerationSoftware,Tracetium,x*%\n%FSLAX46Y46*%\nG04 Board_Origin=5|5*\nM02*\n";
+        std::fs::write(std::path::Path::new(&folder).join("old.gbr"), old).unwrap();
+        app.dfm_start_files(DOC, &folder, &id).unwrap();
+        assert!(app.dfm_wait());
+        assert!(
+            app.messages.iter().any(|m| m.contains("different origins")),
+            "{:?}",
+            app.messages
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    assert_eq!(seen[0], seen[1]);
 }

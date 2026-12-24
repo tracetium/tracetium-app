@@ -694,3 +694,41 @@ fn gerber_files_get_the_usual_extensions_and_a_misleading_board_name_is_said() {
     h.state_mut().generate_outputs(doc, OutputKind::Gerber);
     assert!(warned(&h).iter().any(old));
 }
+
+/// The board has its origin at 120 / 80 mil, so its files count from there. The check of the folder marks the places on
+/// the board, the viewer marks them where its files draw them.
+#[test]
+fn the_viewer_marks_the_places_where_its_files_lie() {
+    let dir = std::env::temp_dir().join(format!("tr-ui-fab-{}-origin", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    tr_io_refeda::sample::write_sample_project(&dir).unwrap();
+    let doc = "Violations.PcbDoc";
+    let mut h = harness(TracetiumApp::new());
+    let prj = dir.join("Violations").join("Violations.PrjPcb");
+    h.state_mut().open_project(&prj).unwrap();
+    h.state_mut().open_document(doc);
+    h.run_steps(3);
+    let origin = tr_model::Point::mil(120.0, 80.0);
+    let project = h.state_mut().project.as_mut().unwrap();
+    project.board_editor(doc).unwrap().edit_with("Test", |b| {
+        b.origin(origin);
+    });
+    let files = h.state_mut().generate_outputs(doc, OutputKind::Gerber);
+    let folder = files[0].parent().unwrap().to_path_buf();
+    let id = "jlcpcb-2l";
+    let text = folder.display().to_string();
+    h.state_mut().dfm_start_files(doc, &text, id).unwrap();
+    assert!(h.state_mut().dfm_wait());
+    let k = h.state_mut().open_fabrication(&folder).unwrap();
+    assert!(h.state_mut().fab_wait(&k));
+    h.state_mut().dfm_start_view(&k, id).unwrap();
+    assert!(h.state_mut().dfm_wait());
+    let places = |l: &tr_ui::dfm::LastDfm| -> Vec<tr_model::Point> {
+        l.result.findings.iter().map(|f| f.violation.at).collect()
+    };
+    let on_board = places(&h.state().project.as_ref().unwrap().dfm[doc]);
+    let in_files = places(ready(&h, &k).dfm.as_ref().unwrap());
+    assert!(!in_files.is_empty());
+    let moved: Vec<_> = in_files.iter().map(|p| *p + origin).collect();
+    assert_eq!(on_board, moved);
+}

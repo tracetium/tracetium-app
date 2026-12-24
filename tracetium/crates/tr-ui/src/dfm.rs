@@ -8,11 +8,12 @@
 //!
 //! Q-151: the window can check the FABRICATION FILES of a folder instead (Gerber, drill and job files as File ›
 //! Fabrication Outputs writes them – what the maker receives): tr-check reads them back into a board on the worker
-//! and runs the same check; the markers land on the open board (same coordinates), a jump goes to the place only
+//! and runs the same check; the markers land on the open board (files that count from its origin are
+//! moved back by the point their headers name), a jump goes to the place only
 //! (the objects of the files are not the board's). A report file (`Project Outputs for <project>/DFM Check -
 //! <board>.html`) is written after a run when the window's Report file option is on.
 
-use crate::{dialog_window, esc_closes, tab_name, TracetiumApp};
+use crate::{dialog_window, esc_closes, output_origin, tab_name, TracetiumApp};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use tr_check::dfm::{CheckState, DfmCheck, DfmResult, Profile};
@@ -491,13 +492,27 @@ impl TracetiumApp {
                     }
                 };
                 let done: Done = fab.map(|fab| {
-                    let res = tr_check::fab::run_fab(&fab, &pf, &c, &mut prog);
+                    let mut res = tr_check::fab::run_fab(&fab, &pf, &c, &mut prog);
+                    let mut read = tr_model::BoardBuilder::from_board(fab.board);
+                    // the viewer draws the files where they lie; the open board needs the origin they count from
+                    if view.is_none() {
+                        let dir = std::path::Path::new(&folder);
+                        let origin = output_origin::of_folder(dir).unwrap_or_else(|why| {
+                            res.notes.push(format!(
+                                "{why}: the markers may lie beside their places on the board"
+                            ));
+                            Point::ORIGIN
+                        });
+                        output_origin::onto_board(&mut res, origin);
+                        // the places are told from the origin the files count from
+                        read.origin(origin);
+                    }
                     let src = FabSource {
                         folder,
-                        files: fab.files.clone(),
+                        files: fab.files,
                         view,
                     };
-                    (res, Some((Arc::new(fab.board), src)))
+                    (res, Some((Arc::new(read.build()), src)))
                 });
                 let _ = tx.send(done);
                 if let Some(ctx) = &ctx {
