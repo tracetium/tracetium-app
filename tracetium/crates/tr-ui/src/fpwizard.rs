@@ -97,6 +97,11 @@ impl FpWizard {
 
     /// Switch family: example data of a common package of that family (0603 chip, MiniMELF, SOIC-8, SOT-23-3,
     /// QFN-16 3 × 3, TQFP-48 7 × 7).
+    /// Something was typed or chosen since the wizard opened.
+    pub fn typed(&self) -> bool {
+        format!("{self:?}") != format!("{:?}", FpWizard::new(&self.doc))
+    }
+
     pub fn set_family(&mut self, f: Family) {
         self.family = f;
         self.name.clear();

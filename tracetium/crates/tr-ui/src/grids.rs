@@ -24,6 +24,8 @@ pub struct GridEditor {
     pub doc: String,
     pub index: Option<usize>,
     pub grid: BoardGrid,
+    /// The grid as the editor opened it (Q-460): OK changes only this one, also after an undo behind the window.
+    pub base: BoardGrid,
     /// Step Y follows Step X.
     pub link: bool,
     pub error: Option<String>,
@@ -175,6 +177,8 @@ pub fn shade(c: i64, up: bool) -> i64 {
 pub struct GuideDelete {
     pub doc: String,
     pub indices: Vec<usize>,
+    /// The guides at `indices` when the question was asked (Q-460): only these are deleted.
+    pub guides: Vec<SnapGuide>,
 }
 
 /// What the Guide Manager asked for.
@@ -203,6 +207,10 @@ pub struct SnapGridDialog {
     /// `doc` is a schematic sheet (View › Grids › Set Snap Grid…, QUEUE Q-348): the step is the sheet's snap grid.
     pub sheet: bool,
 }
+
+/// Why OK of the grid editor changes nothing: the board's grid is another one now.
+const GRID_CHANGED: &str =
+    "This grid was changed or removed on the board meanwhile (an undo?) – Cancel and open it again";
 
 /// Pending "delete grid" confirmation.
 #[derive(Debug, Clone)]
@@ -721,6 +729,7 @@ impl TracetiumApp {
                     self.guide_delete = Some(GuideDelete {
                         doc: doc.to_string(),
                         indices: vec![i],
+                        guides: vec![guides[i].clone()],
                     });
                 }
             }
@@ -731,6 +740,7 @@ impl TracetiumApp {
                 if !v.is_empty() {
                     self.guide_delete = Some(GuideDelete {
                         doc: doc.to_string(),
+                        guides: v.iter().map(|i| guides[*i].clone()).collect(),
                         indices: v,
                     });
                 }
@@ -789,6 +799,7 @@ impl TracetiumApp {
                 self.grid_editor = Some(GridEditor {
                     doc: doc.to_string(),
                     index: None,
+                    base: g.clone(),
                     grid: g,
                     link: true,
                     error: None,
@@ -803,6 +814,7 @@ impl TracetiumApp {
                 self.grid_editor = Some(GridEditor {
                     doc: doc.to_string(),
                     index: None,
+                    base: g.clone(),
                     grid: g,
                     link: true,
                     error: None,
@@ -824,6 +836,7 @@ impl TracetiumApp {
                         doc: doc.to_string(),
                         index: Some(i),
                         link: g.step_x == g.step_y,
+                        base: g.clone(),
                         grid: g.clone(),
                         error: None,
                         pick: None,
@@ -937,8 +950,8 @@ impl TracetiumApp {
             if let Some(mut g) = self.board_guides(&d.doc) {
                 let n0 = g.len();
                 // from the highest index down so the lower ones keep their place
-                for i in d.indices.iter().rev() {
-                    if *i < g.len() {
+                for (i, asked) in d.indices.iter().zip(&d.guides).rev() {
+                    if g.get(*i) == Some(asked) {
                         g.remove(*i);
                     }
                 }
@@ -1476,8 +1489,13 @@ impl TracetiumApp {
                 None => (with_new_grid(grids, e.grid.clone()), "Add Grid"),
                 Some(i) => {
                     let mut g = grids;
-                    if let Some(x) = g.get_mut(i) {
-                        *x = e.grid.clone();
+                    match g.get_mut(i) {
+                        Some(x) if *x == e.base => *x = e.grid.clone(),
+                        _ => {
+                            e.error = Some(GRID_CHANGED.into());
+                            self.grid_editor = Some(e);
+                            return;
+                        }
                     }
                     (g, "Change Grid")
                 }
@@ -1541,7 +1559,7 @@ impl TracetiumApp {
         }
         if run == Some(true) {
             if let Some(mut g) = self.board_grids(&d.doc) {
-                if d.index > 0 && d.index < g.len() {
+                if d.index > 0 && g.get(d.index).is_some_and(|x| x.name == d.name) {
                     g.remove(d.index);
                     self.set_board_grids(&d.doc, g, "Delete Grid");
                 }

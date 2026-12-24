@@ -66,7 +66,7 @@ pub struct DrcDialog {
 pub struct DrcRun {
     pub doc: String,
     rx: mpsc::Receiver<BatchResult>,
-    cancel: Arc<AtomicBool>,
+    pub(crate) cancel: Arc<AtomicBool>,
     progress: Arc<Mutex<(usize, usize, String)>>,
     started: std::time::Instant,
     options: BatchOptions,

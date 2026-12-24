@@ -582,6 +582,17 @@ fn open_project(app: &mut TracetiumApp, args: &Value) -> ToolResult {
         )
         .hint("save them with the tool save, or ask the user"));
     }
+    let windows = app.unapplied_windows(tr_ui::project_windows::Gone::Project);
+    if !windows.is_empty() {
+        return Err(ToolError::new(
+            "busy",
+            format!(
+                "Changes not applied yet in the open window {} – opening another project would drop them",
+                windows.join(", ")
+            ),
+        )
+        .hint("ask the user to apply them or to close the window"));
+    }
     app.open_input(path).map_err(failed)?;
     let Some(p) = app.project.as_ref() else {
         return Err(failed("The project did not open"));
