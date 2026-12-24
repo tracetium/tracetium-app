@@ -1121,7 +1121,7 @@ fn graphic(k: SchKind) -> bool {
 
 /// Attributes of a schematic object (name, value) – the rows of the window, Object Kind first.
 pub fn sheet_attrs(sheet: &Sheet, o: &SchObject) -> Vec<(String, String)> {
-    let mut v = vec![(KIND.to_string(), crate::kind_name(o.kind))];
+    let mut v = vec![(KIND.to_string(), crate::sheet_props::object_kind_name(o))];
     let mut push = |n: &str, s: String| v.push((n.to_string(), s));
     match o.kind {
         SchKind::Component => {

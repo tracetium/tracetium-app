@@ -14,15 +14,19 @@ pub mod pcbgrid;
 pub mod pcblib;
 pub mod pcbwrite;
 mod pcbwrite_nets;
+mod pcbwrite_origin;
 mod pcbwrite_params;
 mod pcbwrite_remove;
+mod pcbwrite_rules;
 pub mod project;
 pub mod records;
 pub mod sample;
 pub mod schdoc;
 pub mod schlib;
+pub mod sheetpage;
 pub mod smartunion;
 pub mod storage;
+pub mod temp;
 
 /// Reader error.
 #[derive(Debug)]

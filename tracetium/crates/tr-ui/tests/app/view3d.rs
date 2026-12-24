@@ -232,3 +232,105 @@ fn orbit_drag_moves_the_surface_under_the_cursor_with_the_pointer() {
     let l3 = label_with(&h, "3D view · ").unwrap();
     assert_eq!(orientation(&l3), (0.0, 0.0), "{l3}");
 }
+
+fn preset_shown(h: &Harness<'static, TracetiumApp>) -> (f32, f32) {
+    orientation(&label_with(h, "3D view · ").unwrap())
+}
+
+/// View › 3D View Control › `entry`.
+fn view_control(h: &mut Harness<'static, TracetiumApp>, entry: &str) {
+    h.get_by_label("View").click();
+    h.run();
+    h.get_by_label_contains("3D View Control").click();
+    h.run();
+    h.get_by_label(entry).click();
+    h.run_steps(3);
+}
+
+/// Every preset of View › 3D View Control turns the 3D view; the first one is chosen on the 2D board and shows it in 3D.
+#[test]
+fn the_view_menu_turns_the_board_to_every_preset_view() {
+    let mut h = harness();
+    view_control(&mut h, "Front  7");
+    let l = wait_scene(&mut h);
+    assert_eq!(orientation(&l), (0.0, 90.0), "{l}");
+    for (entry, want) in [
+        ("Back  Ctrl+7", (180.0, 90.0)),
+        ("Left", (-90.0, 90.0)),
+        ("Right  Ctrl+3", (90.0, 90.0)),
+        ("Bottom  Ctrl+1", (180.0, 180.0)),
+        ("Isometric  8", (45.0, 55.0)),
+        ("Isometric from Below  Ctrl+8", (45.0, 125.0)),
+        ("Top, Turned 90°  9", (90.0, 0.0)),
+        ("Top  0", (0.0, 0.0)),
+    ] {
+        view_control(&mut h, entry);
+        assert_eq!(preset_shown(&h), want, "{entry}");
+    }
+}
+
+/// The keys of the preset views, and the keys that keep their meaning: 3 stays 3D Layout Mode, 2 goes back to 2D.
+#[test]
+fn keys_over_the_3d_view_turn_it_to_the_preset_views() {
+    use egui::{Key, Modifiers};
+    let mut h = harness();
+    h.get_by_label("3D").click();
+    wait_scene(&mut h);
+    h.hover_at(egui::pos2(640.0, 420.0));
+    h.run_steps(2);
+    let (none, ctrl) = (Modifiers::NONE, Modifiers::COMMAND);
+    for (m, key, want) in [
+        (none, Key::Num7, (0.0, 90.0)),
+        (none, Key::Num3, (0.0, 90.0)),
+        (ctrl, Key::Num7, (180.0, 90.0)),
+        (none, Key::Num1, (0.0, 0.0)),
+        (ctrl, Key::Num3, (90.0, 90.0)),
+        (none, Key::Num9, (90.0, 0.0)),
+        (ctrl, Key::Num1, (180.0, 180.0)),
+        (none, Key::Num8, (45.0, 55.0)),
+        (ctrl, Key::Num8, (45.0, 125.0)),
+        (none, Key::Num0, (0.0, 0.0)),
+    ] {
+        h.key_press_modifiers(m, key);
+        h.run_steps(3);
+        assert_eq!(preset_shown(&h), want, "{m:?} {key:?}");
+    }
+    h.key_press(Key::Num2);
+    h.run_steps(3);
+    assert!(label_with(&h, "3D view · ").is_none());
+}
+
+#[test]
+fn the_right_click_menu_of_the_3d_view_has_the_preset_views() {
+    let mut h = harness();
+    h.get_by_label("3D").click();
+    wait_scene(&mut h);
+    let at = egui::pos2(640.0, 420.0);
+    h.hover_at(at);
+    h.run_steps(2);
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+    }
+    h.run_steps(3);
+    h.get_by_label("Isometric  8").click();
+    h.run_steps(3);
+    assert_eq!(preset_shown(&h), (45.0, 55.0));
+}
+
+/// Without a board the menu stays listed, disabled.
+#[test]
+fn the_3d_view_control_menu_is_disabled_without_a_board() {
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .build_ui_state(|ui, app: &mut TracetiumApp| app.ui(ui), TracetiumApp::new());
+    h.run();
+    h.get_by_label("View").click();
+    h.run();
+    let menu = h.get_by_label_contains("3D View Control");
+    assert!(menu.accesskit_node().is_disabled());
+}

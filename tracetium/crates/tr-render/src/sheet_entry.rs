@@ -1,30 +1,32 @@
 //! The look of a sheet entry (record 16 on a sheet symbol; QUEUE Q-228 phase 3, owner click-through 2026-11-21:
 //! "sheet entries do not look like the reference").
 //!
-//! Measured in the reference (scratch sheet of five sheet symbols: I/O type 0â€¦3 on all four sides, Style 0â€¦3, the
+//! Measured in the reference (scratch sheet of five sheet symbols: I/O type 0…3 on all four sides, Style 0…3, the
 //! four arrow kinds on Input / Bidirectional entries, colours, a harness type; vector export + captures agree,
-//! Â±0.3 mil):
+//! ±0.3 mil):
 //! - The body is drawn INSIDE the symbol from its edge: 150 mil long, 80 mil across, centred on the line through
 //!   the hot spot. An arrow tip is 40 mil long. Fill first, then the hairline outline.
 //! - Block & Triangle (the default, written on every entry): Unspecified = rectangle; Output = a tip on the OUTER
 //!   end (on the edge, pointing out of the symbol); Input = a tip on the INNER end; Bidirectional = both (hexagon).
-//!   Same rule on all four sides. `Style` 0â€¦3 does not change the drawing.
+//!   Same rule on all four sides. `Style` 0…3 does not change the drawing.
 //! - Triangle: Input = only the triangle (base 80 on the edge, tip 40 inward); Bidirectional = a diamond 80 long
 //!   touching the edge.
 //! - Arrow: 120 long, shaft 20 thick, head 80 wide with small rounded barbs, tip inward (Input); a double arrow
 //!   (Bidirectional).
 //! - Arrow Tail: Input = a chevron (40 mil notch at the outer end, point at the inner end, 150 long); Bidirectional =
 //!   the hexagon of Block & Triangle.
-//! - `HarnessType` set: the hexagon whatever the I/O type, light blue with a grey shadow copy offset (+5, âˆ’10) mil
-//!   drawn first â€“ the entry's own colours are ignored.
-//! - Name: TextColor, the text font; on the body's centre line, 50 mil after the body's inner end â€“ 200 mil from the
+//! - `HarnessType` set: the hexagon whatever the I/O type, light blue with a grey shadow copy offset (+5, −10) mil
+//!   drawn first – the entry's own colours are ignored.
+//! - Name: TextColor, the text font; on the body's centre line, 50 mil after the body's inner end – 200 mil from the
 //!   edge for Block & Triangle / Arrow Tail, 170 for Arrow, 130 for Triangle (its body counted as 80); right side
-//!   right-aligned the same way; top / bottom: turned to read bottom â†’ top.
+//!   right-aligned the same way; top / bottom: turned to read bottom → top.
+//! - Unspecified: the rectangle of Block & Triangle; Triangle = a square 80 long; Arrow = the bare shaft, 120 long and
+//!   20 thick; Arrow Tail = 150 long with a 40 mil notch in both ends. The name position follows the kind.
+//! - Output is the Input shape turned round so that its tip lies on the edge, for every kind. All kinds and the
+//!   harness look are the same on the four sides; the harness shadow keeps its offset on the sheet.
 //!
-//! UNVERIFIED (not measured; the nearest measured rule is applied): Output with Triangle / Arrow / Arrow Tail (the
-//! Input shape turned round so the tip lies on the edge), Unspecified with those kinds (the rectangle of Block &
-//! Triangle, name at 200 mil), the harness look on the right / top / bottom (same shadow offset), the name position
-//! of a harness entry (200 mil).
+//! The second measurement (±3 mil) has the name of a Triangle entry 126 mil from the edge and right-side names ending
+//! 187 to 193 mil from it; the positions above come from the finer first one and are kept.
 use tr_model::sch::SchObject;
 use tr_model::units::{mil, Point};
 
@@ -155,9 +157,20 @@ fn local_shape(kind: ArrowKind, io: i64, harness: bool) -> (Local, Vec<Local>, (
         let (o, p) = one(hexagon);
         return (o, p, (true, true));
     }
-    let rect = vec![(0.0, w), (l, w), (l, -w), (0.0, -w)];
-    if io == 0 || !(1..=3).contains(&io) {
-        let (o, p) = one(rect);
+    if !(1..=3).contains(&io) {
+        let bar =
+            |len: f64, half: f64| one(vec![(0.0, half), (len, half), (len, -half), (0.0, -half)]);
+        let (o, p) = match kind {
+            ArrowKind::BlockTriangle => bar(l, w),
+            ArrowKind::Triangle => bar(2.0 * t, w),
+            ArrowKind::Arrow => bar(ARROW_LEN, SHAFT_HALF),
+            ArrowKind::ArrowTail => {
+                let upper = vec![(0.0, w), (l, w), (l - t, 0.0), (t, 0.0)];
+                let lower = rev(mir_a(&upper));
+                let outline = vec![(0.0, w), (l, w), (l - t, 0.0), (l, -w), (0.0, -w), (t, 0.0)];
+                (outline, vec![upper, lower])
+            }
+        };
         return (o, p, (false, false));
     }
     let output = io == 1;
@@ -248,15 +261,13 @@ fn arrow(io: i64) -> (Local, Vec<Local>) {
     }
 }
 
-/// Distance of the name's start from the edge (mil): 50 mil after the body.
-fn text_offset_mil(kind: ArrowKind, io: i64, harness: bool) -> f64 {
-    if harness || !(1..=3).contains(&io) {
-        return 200.0;
-    }
-    match (kind, io) {
-        (ArrowKind::Arrow, _) => 170.0,
-        (ArrowKind::Triangle, _) => 130.0,
-        _ => 200.0,
+/// Distance of the name's start from the edge (mil): 50 mil after the body, whatever the I/O type.
+fn text_offset_mil(kind: ArrowKind, harness: bool) -> f64 {
+    match kind {
+        _ if harness => 200.0,
+        ArrowKind::Arrow => 170.0,
+        ArrowKind::Triangle => 130.0,
+        ArrowKind::BlockTriangle | ArrowKind::ArrowTail => 200.0,
     }
 }
 
@@ -296,7 +307,7 @@ pub fn look(o: &SchObject, at: Point) -> EntryLook {
                 .collect(),
         }
     });
-    let text_at = map((text_offset_mil(kind, io, harness), 0.0));
+    let text_at = map((text_offset_mil(kind, harness), 0.0));
     EntryLook {
         kind,
         body,
@@ -326,6 +337,9 @@ mod tests {
         o
     }
 
+    /// Corners in whole mils.
+    type Corners = &'static [(i64, i64)];
+
     fn mils(pts: &[Point]) -> Vec<(i64, i64)> {
         pts.iter()
             .map(|p| (p.x / mil(1.0), p.y / mil(1.0)))
@@ -340,7 +354,7 @@ mod tests {
         g == w
     }
 
-    /// Symbol SA (left edge x = 1000): L0 rectangle, L1 output tip on the edge, L2 input tip inside, L3 hexagon â€“
+    /// Symbol SA (left edge x = 1000): L0 rectangle, L1 output tip on the edge, L2 input tip inside, L3 hexagon –
     /// the corners of the reference export (rounded to the mil).
     #[test]
     fn block_and_triangle_on_the_left_side() {
@@ -492,7 +506,66 @@ mod tests {
         ));
     }
 
-    /// Symbol SD: HARN (Input, HarnessType set) is the hexagon with a shadow offset (+5, âˆ’10) mil.
+    /// Unspecified entries of the four kinds on all four sides, in mils (inward from the edge, across): rectangle
+    /// 0..150, square 0..80, bar 0..120 ±10, both ends notched 40. Names 198 / 126 / 169 / 199 from the edge ±4.
+    #[test]
+    fn unspecified_entries_follow_the_arrow_kind() {
+        let cases: [(&str, Corners, i64); 4] = [
+            (
+                "Block & Triangle",
+                &[(0, 40), (150, 40), (150, -40), (0, -40)],
+                198,
+            ),
+            ("Triangle", &[(0, 40), (80, 40), (80, -40), (0, -40)], 126),
+            ("Arrow", &[(0, 10), (120, 10), (120, -10), (0, -10)], 169),
+            (
+                "Arrow Tail",
+                &[(0, 40), (150, 40), (110, 0), (150, -40), (0, -40), (40, 0)],
+                199,
+            ),
+        ];
+        let at = Point::new(mil(1000.0), mil(1000.0));
+        for (kind, want, name) in cases {
+            for side in 0..4 {
+                let l = look(&entry(side, 0, Some(kind)), at);
+                let place = |(d, a): (i64, i64)| match side {
+                    0 => (1000 + d, 1000 + a),
+                    1 => (1000 - d, 1000 + a),
+                    2 => (1000 + a, 1000 - d),
+                    _ => (1000 + a, 1000 + d),
+                };
+                let want: Vec<(i64, i64)> = want.iter().map(|p| place(*p)).collect();
+                assert_eq!(mils(&l.body.outline), want, "{kind} side {side}");
+                assert_eq!(l.tips, (false, false), "{kind}");
+                let d = l.text_at - at;
+                let gap = (d.x.abs() + d.y.abs()) / mil(1.0);
+                assert!((gap - name).abs() <= 4, "{kind}: name {gap} from the edge");
+            }
+        }
+    }
+
+    /// Output of every kind = Input turned round: the tip on the edge, the tail inside.
+    #[test]
+    fn output_is_input_turned_round() {
+        let at = Point::ORIGIN;
+        for (kind, len) in [
+            ("Block & Triangle", 150),
+            ("Triangle", 40),
+            ("Arrow", 120),
+            ("Arrow Tail", 150),
+        ] {
+            let input = look(&entry(0, 2, Some(kind)), at);
+            let turned: Vec<(i64, i64)> = mils(&input.body.outline)
+                .iter()
+                .map(|(x, y)| (len - x, *y))
+                .collect();
+            let output = look(&entry(0, 1, Some(kind)), at);
+            assert!(same_set(&output.body.outline, &turned), "{kind}");
+            assert!(mils(&output.body.outline).contains(&(0, 0)), "{kind}");
+        }
+    }
+
+    /// Symbol SD: HARN (Input, HarnessType set) is the hexagon with a shadow offset (+5, −10) mil.
     #[test]
     fn a_harness_entry_is_a_hexagon_with_a_shadow() {
         let mut o = entry(0, 2, None);
@@ -515,7 +588,7 @@ mod tests {
         assert_eq!(l.tips, (true, true));
     }
 
-    /// Every piece of every look is convex and lies inside the 150 Ã— 80 body box.
+    /// Every piece of every look is convex and lies inside the 150 × 80 body box.
     #[test]
     fn pieces_are_convex_and_inside_the_body() {
         let at = Point::new(mil(1000.0), mil(1000.0));

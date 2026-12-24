@@ -87,8 +87,7 @@ fn board_as_primitives() -> Board {
 fn opts() -> GerberOptions {
     GerberOptions {
         software_version: "test".into(),
-        creation_date: None,
-        project_id: None,
+        ..Default::default()
     }
 }
 
