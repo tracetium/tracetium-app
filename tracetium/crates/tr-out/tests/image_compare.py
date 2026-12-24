@@ -1,0 +1,248 @@
+"""Compare one layer of a document (IPC-2581, ODB++) with the Gerber file of the same layer (test-only).
+
+The writers may put the same image into different objects, because each follows its own reference: the Gerber file
+flashes a copper fill as a rectangle, writes a full circle as one arc and a pour as a dark outline with clear holes;
+IPC-2581 keeps the fill and the pour as contours and the circle as two arcs; ODB++ writes a text as one surface.
+Counts of objects therefore say nothing about such objects. `compare` works in two steps:
+1. every object that has the same form on both sides must be there with the same numbers (nm), width and polarity;
+2. what is left must be of a kind that has two forms, and must cover the same area.
+The area is compared on horizontal lines 25 um apart: the painted stretches are calculated from the geometry (no
+pixels), dark and clear objects in drawing order. A stretch may differ by TOL, the chords of rounded text strokes.
+
+Objects, in drawing order (numbers in nm):
+  ("F", x, y, dark)                                 flash (the size is checked by the caller)
+  ("L", x1, y1, x2, y2, width, dark)                line with round ends
+  ("A", x1, y1, x2, y2, cx, cy, cw, width, dark)    arc, a full circle has start = end
+  ("R", [[(x, y), ...], ...], dark)                 region: contours, even-odd
+"""
+import math
+from collections import Counter
+
+STEP = 25_000
+TOL = 2_000
+
+
+def flat_arc(p, q, c, cw, err=200):
+    """Points after `p` up to `q` on the arc around `c`."""
+    r = math.hypot(p[0] - c[0], p[1] - c[1])
+    a0, a1 = math.atan2(p[1] - c[1], p[0] - c[0]), math.atan2(q[1] - c[1], q[0] - c[0])
+    sweep = (a1 - a0) % (2 * math.pi) or 2 * math.pi
+    if cw: sweep = sweep - 2 * math.pi or -2 * math.pi
+    step = 2 * math.acos(max(-1.0, 1 - err / r)) if r > err else math.pi / 2
+    n = max(1, math.ceil(abs(sweep) / step))
+    return [(c[0] + r * math.cos(a0 + sweep * k / n), c[1] + r * math.sin(a0 + sweep * k / n)) for k in range(1, n)] + [q]
+
+
+def gerber_objects(path, is_fill, dx=0, dy=0, kept=lambda o: True):
+    """The objects gerbonara reads from a Gerber file, moved by (-dx, -dy); flashes for which `is_fill` holds become the
+    rectangle they paint, objects for which `kept` does not hold are left out."""
+    from gerbonara import GerberFile
+    from gerbonara.utils import MM
+
+    nm = lambda v: int(round(float(v) * 1_000_000))
+    out = []
+    for o in filter(kept, GerberFile.open(path).objects):
+        t, dark = type(o).__name__, bool(o.polarity_dark)
+        at = lambda x, y: (nm(x) - dx, nm(y) - dy)
+        if t == "Flash" and is_fill(o):
+            (x0, y0), (x1, y1) = o.bounding_box(MM)
+            (x0, y0), (x1, y1) = at(x0, y0), at(x1, y1)
+            out.append(("R", [[(x0, y0), (x1, y0), (x1, y1), (x0, y1)]], dark))
+        elif t == "Flash": out.append(("F", *at(o.x, o.y), dark))
+        elif t == "Line": out.append(("L", *at(o.x1, o.y1), *at(o.x2, o.y2), nm(o.aperture.equivalent_width(MM)), dark))
+        elif t == "Arc":
+            p = at(o.x1, o.y1)
+            out.append(("A", *p, *at(o.x2, o.y2), p[0] + nm(o.cx), p[1] + nm(o.cy), bool(o.clockwise), nm(o.aperture.equivalent_width(MM)), dark))
+        elif t == "Region":
+            pts = [at(*o.outline[0])]
+            for (x, y), arc in zip(o.outline[1:], o.arc_centers or [None] * len(o.outline)):
+                q = at(x, y)
+                if arc and arc[1]: pts += flat_arc(pts[-1], q, at(*arc[1]), bool(arc[0]))
+                else: pts.append(q)
+            out.append(("R", [pts[:-1] if pts[0] == pts[-1] else pts], dark))
+        else: raise ValueError(f"unexpected Gerber object {t}")
+    return out
+
+
+def merge_circles(objs):
+    """Two half circles that follow each other become one full circle, as the Gerber file writes it."""
+    out = []
+    for o in objs:
+        p = out[-1] if out else None
+        if (o[0] == "A" and p and p[0] == "A" and p[5:] == o[5:] and p[1:3] != p[3:5] and p[3:5] == o[1:3]
+                and o[3:5] == p[1:3] and p[1] + p[3] == 2 * p[5] and p[2] + p[4] == 2 * p[6]):
+            out[-1] = p[:3] + p[1:3] + p[5:]
+        else:
+            out.append(o)
+    return out
+
+
+def key(o):
+    """The same object in either direction and from either end has the same key."""
+    if o[0] == "L": return ("L", *sorted((o[1:3], o[3:5])), *o[5:])
+    if o[0] == "A" and o[1:3] != o[3:5] and (o[3:5], o[1:3]) < (o[1:3], o[3:5]):
+        return ("A", *o[3:5], *o[1:3], *o[5:7], not o[7], *o[8:])
+    if o[0] == "A" and o[1:3] == o[3:5]:
+        return ("O", o[5], o[6], round(math.hypot(o[1] - o[5], o[2] - o[6])), *o[8:])
+    if o[0] == "R":
+        rings = []
+        for c in o[1]:
+            c = [p for i, p in enumerate(c) if p != c[i - 1]]
+            k = min(range(len(c)), key=lambda i: c[i]) if c else 0
+            f = c[k:] + c[:k]; b = [f[0]] + f[:0:-1] if f else f
+            rings.append(tuple(min(f, b)))
+        return ("R", tuple(sorted(rings)), o[2])
+    return o
+
+
+def spans(o, y):
+    """Stretches of the object on the horizontal line `y`."""
+    if o[0] == "R":
+        xs = []
+        for c in o[1]:
+            for (x1, y1), (x2, y2) in zip(c, c[1:] + c[:1]):
+                if (y1 > y) != (y2 > y): xs.append(x1 + (y - y1) * (x2 - x1) / (y2 - y1))
+        xs.sort()
+        return list(zip(xs[::2], xs[1::2]))
+    x1, y1, x2, y2, w = o[1:6]
+    r = w / 2; xs = []
+    for cx, cy in ((x1, y1), (x2, y2)):
+        if abs(y - cy) < r: h = math.sqrt(r * r - (y - cy) ** 2); xs += [cx - h, cx + h]
+    n = math.hypot(x2 - x1, y2 - y1)
+    if n:
+        ux, uy = -(y2 - y1) / n * r, (x2 - x1) / n * r
+        q = [(x1 + ux, y1 + uy), (x2 + ux, y2 + uy), (x2 - ux, y2 - uy), (x1 - ux, y1 - uy)]
+        for (ax, ay), (bx, by) in zip(q, q[1:] + q[:1]):
+            if (ay > y) != (by > y): xs.append(ax + (y - ay) * (bx - ax) / (by - ay))
+    return [(min(xs), max(xs))] if xs else []
+
+
+def y_range(o):
+    if o[0] == "R":
+        ys = [p[1] for c in o[1] for p in c]
+        return min(ys), max(ys)
+    return min(o[2], o[4]) - o[5] / 2, max(o[2], o[4]) + o[5] / 2
+
+
+def union(s):
+    out = []
+    for a, b in sorted(s):
+        if out and a <= out[-1][1]: out[-1] = (out[-1][0], max(b, out[-1][1]))
+        else: out.append((a, b))
+    return out
+
+
+def minus(s, t):
+    out = []
+    t = union(t)
+    for a, b in union(s):
+        for c, d in t:
+            if d <= a: continue
+            if c >= b: break
+            if c > a: out.append((a, c))
+            a = max(a, d)
+            if a >= b: break
+        if a < b: out.append((a, b))
+    return out
+
+
+class Image:
+    def __init__(self, objs):
+        self.objs = objs
+        self.rows = {}
+        for i, o in enumerate(objs):
+            lo, hi = y_range(o)
+            for k in range(int((lo - 2 * TOL) // STEP), int((hi + 2 * TOL) // STEP) + 1): self.rows.setdefault(k, []).append(i)
+
+    def painted(self, k, y):
+        s = []
+        for i in self.rows.get(k, []):
+            o = self.objs[i]
+            t = spans(o, y)
+            if t: s = union(s + t) if o[-1] else minus(s, t)
+        return s
+
+
+def turned(o):
+    """The object with x and y exchanged."""
+    if o[0] == "R": return ("R", [[(y, x) for x, y in c] for c in o[1]], o[2])
+    return ("L", o[2], o[1], o[4], o[3], *o[5:])
+
+
+def one_way(a, b, axis):
+    ia, ib = Image(a), Image(b)
+    rows = sorted(set(ia.rows) | set(ib.rows))
+    for k in rows:
+        y = k * STEP + STEP * 0.37
+        pa, pb = ia.painted(k, y), ib.painted(k, y)
+        for what, s, t, other in (("document", pa, pb, ib), ("Gerber", pb, pa, ia)):
+            rest = [v for v in minus(s, t) if v[1] - v[0] > 1]
+            if rest:
+                near = [(p - TOL, q + TOL) for dy in (-TOL, 0, TOL) for p, q in other.painted(k, y + dy)]
+                rest = [v for v in minus(rest, near) if v[1] - v[0] > 1]
+            if rest:
+                p, q = rest[0]
+                return f"painted in the {what} only: {axis[0]} {p / 1e6:.4f} to {q / 1e6:.4f}, {axis[1]} {y / 1e6:.4f} mm", len(rows)
+    return None, len(rows)
+
+
+def area_difference(a, b):
+    """First place painted on one side only (`None` = same area) and the number of lines compared. Lines along x do not
+    see an edge along x that lies between two of them, so the area is compared on lines along y too."""
+    why, n = one_way(a, b, "xy")
+    if why: return why, n
+    why, m = one_way([turned(o) for o in a], [turned(o) for o in b], "yx")
+    return why, n + m
+
+
+def left_over(a, b):
+    """The objects of `a` and `b` that have no equal partner on the other side."""
+    ca, cb = Counter(map(key, a)), Counter(map(key, b))
+    out = []
+    for objs, rest in ((a, ca - cb), (b, cb - ca)):
+        mine = []
+        for o in objs:
+            k = key(o)
+            if rest[k] > 0: rest[k] -= 1; mine.append(o)
+        out.append(mine)
+    return out
+
+
+def runs(objs):
+    """The objects split where the polarity changes. The order inside a run has no effect on the image."""
+    out = []
+    for o in objs:
+        if not out or out[-1][0][-1] != o[-1]: out.append([])
+        out[-1].append(o)
+    return out
+
+
+def compare_run(a, b, kinds):
+    """As `compare`, for two lists of objects without a change of polarity, or where no clear object cuts anything but
+    objects of `kinds`."""
+    ra, rb = left_over(a, b)
+    if not ra and not rb: return None, 0
+    for what, rest in (("document", ra), ("Gerber", rb)):
+        # a document has no lines in place of something else, only surfaces
+        bad = [o for o in rest if o[0] not in (kinds if what == "Gerber" else kinds.replace("L", ""))]
+        if bad: return f"{len(bad)} objects in the {what} only, first {str(bad[0])[:160]}", 0
+    ra, rb = [o for o in a if o[0] in kinds], [o for o in b if o[0] in kinds]
+    if not any(o[-1] for o in ra + rb): ra, rb = [o[:-1] + (True,) for o in ra], [o[:-1] + (True,) for o in rb]
+    return area_difference(ra, rb)
+
+
+def compare(doc, gerber, kinds):
+    """Error text or `None`, and the number of lines of the area comparison (0 = every object had an equal partner).
+    `kinds` = the kinds of objects ("L", "R") that may have another form on the other side."""
+    a, b = merge_circles(doc), merge_circles(gerber)
+    na, nb = runs(a), runs(b)
+    if [r[0][-1] for r in na] == [r[0][-1] for r in nb]:
+        got = [compare_run(x, y, kinds) for x, y in zip(na, nb)]
+        why = next((w for w, _ in got if w), None)
+        if not why: return None, sum(n for _, n in got)
+    else: why = None
+    # the polarity changes at other places: the whole image, provided a clear object cuts nothing left out of the area
+    for what, objs in (("document", a), ("Gerber", b)):
+        last = max((i for i, o in enumerate(objs) if not o[-1]), default=0)
+        if any(o[0] not in kinds for o in objs[:last]): return why or f"clear objects of the {what} cut other objects", 0
+    return compare_run(a, b, kinds)
