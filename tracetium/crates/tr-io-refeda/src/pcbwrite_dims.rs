@@ -13,10 +13,24 @@ fn err(why: &str) -> crate::Error {
     crate::Error::Format(why.into())
 }
 
-/// Record indices that leave the file, for the object kinds a dimension can be attached to, and the records that the
-/// objects of the file had before.
+/// Stream and record index of the object of every reference, by the record index of the dimension.
+pub(crate) type Numbers = HashMap<usize, Vec<Option<(Rec, usize)>>>;
+
+/// The [`Numbers`] of the dimensions of a board as it was read. A number in the file can name another object than the
+/// one that the point of the reference is on.
+pub(crate) fn numbers(orig: &Board, recs: &HashMap<u64, (Rec, usize)>) -> Numbers {
+    let record = |(k, d): (usize, &tr_model::Dimension)| {
+        let of = |id: &Option<ObjectId>| recs.get(&(*id)?.0).copied();
+        let source = orig.dimension_source(k)?;
+        Some((source as usize, d.measured.iter().map(of).collect()))
+    };
+    let dimensions = orig.dimensions().iter().enumerate();
+    dimensions.filter_map(record).collect()
+}
+
+/// Record indices that leave the file, for the object kinds a dimension can be attached to.
 pub(crate) struct Gone<'a> {
-    pub recs: &'a HashMap<u64, (Rec, usize)>,
+    pub numbers: &'a Numbers,
     pub arcs: &'a BTreeSet<usize>,
     pub pads: &'a BTreeSet<usize>,
     pub tracks: &'a BTreeSet<usize>,
@@ -28,6 +42,16 @@ impl Gone<'_> {
         [self.arcs, self.pads, self.tracks, self.vias]
             .iter()
             .all(|s| s.is_empty())
+    }
+
+    fn of_stream(&self, rec: Rec) -> Option<&BTreeSet<usize>> {
+        Some(match rec {
+            Rec::Arcs => self.arcs,
+            Rec::Pads => self.pads,
+            Rec::Tracks => self.tracks,
+            Rec::Vias => self.vias,
+            _ => return None,
+        })
     }
 
     fn of_object(&self, id: &str) -> Option<&BTreeSet<usize>> {
@@ -48,18 +72,15 @@ const REFERENCE_KEYS: [&str; 4] = ["OBJECTSTRING", "OBJECTID", "PRIM", "ANCHOR"]
 pub(crate) fn number_references(
     keys: &mut [(String, String)],
     measured: &[Option<ObjectId>],
+    recs: &HashMap<u64, (Rec, usize)>,
     gone: &Gone,
 ) {
     for (n, id) in measured.iter().enumerate() {
-        let Some((rec, index)) = id.and_then(|id| gone.recs.get(&id.0)) else {
+        let Some((rec, index)) = id.and_then(|id| recs.get(&id.0)) else {
             continue;
         };
-        let removed = match rec {
-            Rec::Arcs => gone.arcs,
-            Rec::Pads => gone.pads,
-            Rec::Tracks => gone.tracks,
-            Rec::Vias => gone.vias,
-            _ => continue,
+        let Some(removed) = gone.of_stream(*rec) else {
+            continue;
         };
         let key = format!("REFERENCE{n}PRIM");
         let kept = !removed.contains(index);
@@ -84,33 +105,39 @@ fn value<'a>(keys: &'a [(String, String)], key: &str) -> Option<&'a str> {
     found.map(|(_, v)| v.trim())
 }
 
-/// `keys` after the records `gone` left the file: a reference to a later record gets its new index, one to a removed
-/// record becomes a free point.
-fn renumbered(keys: &[(String, String)], gone: &Gone) -> Vec<(String, String)> {
+/// `keys` of the record `record` after the records `gone` left the file: a reference gets the index its object has now,
+/// one to a removed object becomes a free point. The object is the one the reader found, for one it did not find the
+/// index in the file counts.
+fn renumbered(keys: &[(String, String)], record: usize, gone: &Gone) -> Vec<(String, String)> {
     let mut out = keys.to_vec();
+    let measured = gone.numbers.get(&record).map_or(&[][..], Vec::as_slice);
     for (n, index) in reference_indices(keys) {
-        let id = value(keys, &format!("REFERENCE{n}OBJECTID"));
-        let (Some(set), Ok(index)) = (id.and_then(|i| gone.of_object(i)), index.parse::<usize>())
-        else {
+        let named = || {
+            let set = gone.of_object(value(keys, &format!("REFERENCE{n}OBJECTID"))?)?;
+            Some((set, index.parse::<usize>().ok()?))
+        };
+        let known = measured.get(n).copied().flatten();
+        let known = known.and_then(|(rec, index)| Some((gone.of_stream(rec)?, index)));
+        let Some((set, was)) = known.or_else(named) else {
             continue;
         };
-        if set.contains(&index) {
+        if set.contains(&was) {
             detach_reference(&mut out, n);
-        } else {
-            let new = index - set.range(..index).count();
-            let key = format!("REFERENCE{n}PRIM");
-            if let Some(e) = out.iter_mut().find(|(k, _)| *k == key) {
-                e.1 = new.to_string();
-            }
+            continue;
+        }
+        let new = (was - set.range(..was).count()).to_string();
+        let key = format!("REFERENCE{n}PRIM");
+        if let Some(e) = out.iter_mut().find(|(k, _)| *k == key && new != index) {
+            e.1 = new;
         }
     }
     out
 }
 
 /// A record body with the references of [`renumbered`], its other bytes unchanged; `None` when no reference changes.
-pub(crate) fn renumbered_body(body: &[u8], gone: &Gone) -> Option<Vec<u8>> {
+pub(crate) fn renumbered_body(body: &[u8], record: usize, gone: &Gone) -> Option<Vec<u8>> {
     let keys = parse_props(body).0;
-    let new = renumbered(&keys, gone);
+    let new = renumbered(&keys, record, gone);
     let mut changed = keys.iter().zip(&new).filter(|(a, b)| a != b).peekable();
     changed.peek()?;
     let changed: HashMap<&[u8], &str> = changed
@@ -322,6 +349,7 @@ pub(crate) fn drop_dimension_records(
     gone: &Gone,
     orig: &Board,
     edited: &Board,
+    recs: &HashMap<u64, (Rec, usize)>,
 ) -> crate::Result<(Vec<u8>, KeptRecords)> {
     let (del, moves, edits) = (&plan.del_dims, &plan.move_dims, &plan.edit_dims);
     let mut out = Vec::with_capacity(data.len());
@@ -335,12 +363,12 @@ pub(crate) fn drop_dimension_records(
         }
         if let Some((d, rec)) = edits.get(&k).filter(|_| !del.contains(&k)) {
             // an edited record (QUEUE Q-024): written from its key / value pairs, the frame tag kept
-            let now = renumbered(&parse_props(&data[i + 6..end]).0, gone);
+            let now = renumbered(&parse_props(&data[i + 6..end]).0, k, gone);
             let old = (0..orig.dimensions().len())
                 .find(|j| orig.dimension_source(*j) == Some(k as u32))
                 .and_then(|j| orig.dimension_file_record(j));
             let mut rec = with_references(rec, old.unwrap_or(&[]), &now);
-            number_references(&mut rec, &edited.dimensions()[*d].measured, gone);
+            number_references(&mut rec, &edited.dimensions()[*d].measured, recs, gone);
             let mut f = new_dimension_record(&rec, kept)?;
             records.insert(k as u32, rec);
             f[..2].copy_from_slice(&data[i..i + 2]);
@@ -352,7 +380,7 @@ pub(crate) fn drop_dimension_records(
                 .get(&k)
                 .map(|d| shift_dimension_body(&data[i + 6..end], *d));
             let body: &[u8] = shifted.as_deref().unwrap_or(&data[i + 6..end]);
-            let numbered = renumbered_body(body, gone);
+            let numbered = renumbered_body(body, k, gone);
             let shifted = numbered.or_else(|| shifted.clone());
             let body: &[u8] = shifted.as_deref().unwrap_or(body);
             records.insert(k as u32, parse_props(body).0);

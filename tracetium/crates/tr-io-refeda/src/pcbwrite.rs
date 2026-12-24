@@ -6362,8 +6362,9 @@ fn write_pcbdoc_on(
         }
         // deleted file dimensions: their records dropped; a kept record's VINDEXFORSAVE that held its old index
         // follows the new one (UX baseline gap 8e)
+        let numbers = crate::pcbwrite_dims::numbers(&orig, &map.recs);
         let gone = Gone {
-            recs: &map.recs,
+            numbers: &numbers,
             arcs: &structure.del_arcs,
             pads: &structure.del_pads,
             tracks: &structure.del_tracks,
@@ -6378,7 +6379,8 @@ fn write_pcbdoc_on(
                 .iter_mut()
                 .find(|(n, _)| n.trim_start_matches('/') == "Dimensions6/Data")
             {
-                (*d, kept_dims) = drop_dimension_records(d, &structure, &gone, &orig, edited)?;
+                (*d, kept_dims) =
+                    drop_dimension_records(d, &structure, &gone, &orig, edited, &map.recs)?;
                 stats.streams.push("Dimensions6/Data".into());
                 stats.patched += structure.move_dims.len() + structure.edit_dims.len();
             }
@@ -6398,7 +6400,12 @@ fn write_pcbdoc_on(
                 if let Some(d) = structure.add_dims_shift.get(k) {
                     shift_dimension_kv(&mut rec, *d);
                 }
-                number_references(&mut rec, &edited.dimensions()[*k].measured, &gone);
+                number_references(
+                    &mut rec,
+                    &edited.dimensions()[*k].measured,
+                    &map.recs,
+                    &gone,
+                );
                 add.extend_from_slice(&new_dimension_record(&rec, have + j)?);
             }
             match streams

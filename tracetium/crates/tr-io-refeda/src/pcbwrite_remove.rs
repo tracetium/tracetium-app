@@ -30,7 +30,7 @@
 //! Licence: MIT OR Apache-2.0.
 
 use crate::pcbdoc::{Rec, SourceMap};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 use tr_model::{Board, BoardBuilder};
 
 fn err(m: impl Into<String>) -> crate::Error {
@@ -241,6 +241,8 @@ pub(crate) struct Removal {
     pub nets: BTreeSet<usize>,
     comp_ids: Vec<tr_model::ComponentId>,
     net_ids: Vec<tr_model::NetId>,
+    /// The objects that the dimensions of the file measure.
+    numbers: crate::pcbwrite_dims::Numbers,
 }
 
 /// Record indices the pass dropped, per stream (the twin streams share their set).
@@ -293,7 +295,10 @@ fn shift(set: &BTreeSet<usize>, ix: usize) -> Option<usize> {
 impl Removal {
     /// The components and nets of the file (`orig`, `map`) that the edited board no longer has.
     pub fn find(orig: &Board, e: &Board, map: &SourceMap) -> crate::Result<Removal> {
-        let mut r = Removal::default();
+        let mut r = Removal {
+            numbers: crate::pcbwrite_dims::numbers(orig, &map.recs),
+            ..Default::default()
+        };
         for c in orig.components().iter() {
             if e.components().get(c.id).is_some() {
                 continue;
@@ -1019,14 +1024,14 @@ fn pass(streams: &mut [(String, Vec<u8>)], rm: &Removal) -> crate::Result<Droppe
     // 10. Dimensions6: references to objects by record index; one to a removed object becomes a free point
     if let Some(data) = find(streams, "Dimensions6/Data").cloned() {
         let gone = crate::pcbwrite_dims::Gone {
-            recs: &HashMap::new(),
+            numbers: &rm.numbers,
             arcs: &d.arcs,
             pads: &d.pads,
             tracks: &d.tracks,
             vias: &d.vias,
         };
         let mut out = Vec::with_capacity(data.len());
-        let mut i = 0usize;
+        let (mut i, mut record) = (0usize, 0usize);
         while i + 6 <= data.len() {
             let n = u32_le(&data, i + 2).unwrap_or(0);
             let e = i + 6 + n;
@@ -1047,7 +1052,7 @@ fn pass(streams: &mut [(String, Vec<u8>)], rm: &Removal) -> crate::Result<Droppe
                     )));
                 }
             }
-            match crate::pcbwrite_dims::renumbered_body(body, &gone) {
+            match crate::pcbwrite_dims::renumbered_body(body, record, &gone) {
                 None => out.extend_from_slice(&data[i..e]),
                 Some(t) => {
                     out.extend_from_slice(&data[i..i + 2]);
@@ -1056,6 +1061,7 @@ fn pass(streams: &mut [(String, Vec<u8>)], rm: &Removal) -> crate::Result<Droppe
                 }
             }
             i = e;
+            record += 1;
         }
         if i != data.len() {
             return Err(err("Dimensions6: a record ends early"));

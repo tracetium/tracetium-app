@@ -428,3 +428,65 @@ fn a_reference_stays_exactly_on_its_pad_after_several_edits_off_the_file_grid() 
         }
     }
 }
+
+/// The numbers of a file can be stale: every one is shifted, then each object is deleted in turn. The file keeps the
+/// references that the editor keeps.
+#[test]
+fn a_stale_number_never_takes_a_reference_off_its_object() {
+    for (src, by) in [
+        (with_component("stale"), 1),
+        (with_component("stale"), -1),
+        (with_component("stale"), 2),
+        (linear_sample("stale"), 1),
+        (linear_sample("stale"), -1),
+    ] {
+        let bytes = with_records(&src, &|keys| {
+            let number = |k: &str| k.starts_with("REFERENCE") && k.ends_with("PRIM");
+            for (_, v) in keys.iter_mut().filter(|(k, _)| number(k)) {
+                if let Some(index) = v.parse::<i64>().ok().filter(|i| *i >= 0) {
+                    *v = (index + by).to_string();
+                }
+            }
+        });
+        let (board, _) = read(&bytes);
+        let mut ids: Vec<ObjectId> = board.pads().iter().map(|p| p.id.into()).collect();
+        ids.extend(board.tracks().iter().map(|t| ObjectId::from(t.id)));
+        ids.extend(board.arcs().iter().map(|a| ObjectId::from(a.id)));
+        // an object of a component goes only with the component
+        let owned: Vec<_> = (board.components().iter())
+            .flat_map(|c| parts(&board, c.id))
+            .collect();
+        ids.retain(|id| !owned.contains(id));
+        ids.extend(board.components().iter().map(|c| ObjectId::from(c.id)));
+        for id in ids {
+            let mut b = BoardBuilder::from_board(board.clone());
+            if board.kind_of(id) == Some(tr_model::ObjKind::Component) {
+                remove_component(&mut b, ComponentId(id.0));
+            } else {
+                b.remove(id);
+            }
+            follow_edit(&board, &mut b);
+            let after = b.build();
+            let what = format!("by {by}, without {:?} {}", board.kind_of(id), id.0);
+            let (again, _) = read(&save("stale", &after, &bytes).expect(&what));
+            for k in 0..after.dimensions().len() {
+                let source = after.dimension_source(k);
+                let Some(j) =
+                    (0..again.dimensions().len()).find(|j| again.dimension_source(*j) == source)
+                else {
+                    // a radius or a diameter that lost its arc
+                    let mut measured = after.dimensions()[k].measured.iter();
+                    assert!(measured.all(Option::is_none), "{what}");
+                    continue;
+                };
+                let words = |b: &Board, k: usize| -> Vec<String> {
+                    let record = b.dimension_file_record(k).unwrap().iter();
+                    let of = record.filter(|(k, _)| k.ends_with("OBJECTSTRING"));
+                    of.map(|(_, v)| v.clone()).collect()
+                };
+                assert_eq!(words(&again, j), words(&after, k), "{what}, dimension {k}");
+                assert_eq!(shown(&again)[j], shown(&after)[k], "{what}");
+            }
+        }
+    }
+}
