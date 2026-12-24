@@ -6,7 +6,7 @@
 //! and the row order (board component order) are equal; `Center-X/Y` = the centre of the box around the pads' centre
 //! points ([`PlacePoint::PadCentres`], as in the Pick and Place command) snapped to the reference's internal unit (1/10000 mil, half away from zero), parts without pads at the placement origin.
 //! UNPROVEN (no reference file): imperial units (written as mil with 4 decimals), `ShowUnits=False`, the text format
-//! (not written – the caller reports it), `YFlip`, the columns Footprint Description and Variation.
+//! (not written – the caller reports it), the columns Footprint Description and Variation.
 use crate::assembly::{pad_center, PlacePoint, Variant};
 use tr_model::units::{Coord, UNITS_PER_MIL};
 use tr_model::{Board, Component, Point, Side};
@@ -45,6 +45,9 @@ pub struct PnpReportFormat {
     /// Decimal separator of length values ("." or ",").
     pub separator: String,
     pub include_no_bom: bool,
+    /// "Y-Flip Bottom Side Components": Ref-Y and Pad-Y of a part on the bottom change their sign, Center-Y does not
+    /// (measured).
+    pub y_flip: bool,
     /// Visible columns in output order.
     pub columns: Vec<PnpReportColumn>,
     /// Placement origin (`None` = the board's user origin).
@@ -63,6 +66,7 @@ impl Default for PnpReportFormat {
             show_units: true,
             separator: ".".into(),
             include_no_bom: false,
+            y_flip: false,
             columns: vec![
                 c("Designator", false),
                 c("Center-X", true),
@@ -206,6 +210,8 @@ pub fn pick_and_place_report_csv(
         let (rx, ry) = rel(c.position);
         // a part without pads: 0 / 0, like its centre
         let (px, py) = rel(reported_pad(board, c).unwrap_or(origin));
+        let flipped = f.y_flip && c.side == Side::Bottom;
+        let (ry, py) = if flipped { (-ry, -py) } else { (ry, py) };
         for (i, col) in f.columns.iter().enumerate() {
             if i > 0 {
                 s.push(',');
@@ -220,7 +226,8 @@ pub fn pick_and_place_report_csv(
                         Side::Bottom => "BottomLayer".into(),
                         _ => "TopLayer".into(),
                     },
-                    "Footprint" => c.footprint.clone(),
+                    // measured: only this name gets underscores for its spaces
+                    "Footprint" => c.footprint.replace(' ', "_"),
                     "Footprint Description" => c
                         .parameters
                         .get("FootprintDescription")

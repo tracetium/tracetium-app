@@ -6709,6 +6709,7 @@ impl TracetiumApp {
                     show_units: st.show_units,
                     separator: st.separator.clone(),
                     include_no_bom: st.include_standard_no_bom,
+                    y_flip: st.y_flip,
                     columns: st
                         .visible_columns()
                         .iter()
@@ -6738,10 +6739,9 @@ impl TracetiumApp {
                             .into(),
                     );
                 }
-                if st.y_flip || st.filter_active {
-                    extra_msgs.push(
-                        "[Warning] Pick Place: Y flip / filter of the OutJob setup are not applied yet".into(),
-                    );
+                if st.filter_active {
+                    let what = "the filter of the OutJob setup is not applied yet";
+                    extra_msgs.push(format!("[Warning] Pick Place: {what}"));
                 }
                 if !st.csv {
                     Vec::new()
