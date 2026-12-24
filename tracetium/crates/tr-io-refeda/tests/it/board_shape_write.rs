@@ -228,6 +228,22 @@ fn every_board_region_is_read_and_a_damaged_one_is_reported() {
     assert_eq!(b.shape().regions[1].vertices[1].p, p(1500.0, 0.0));
     assert!(st.skipped.is_empty(), "{:?}", st.skipped);
 
+    // a hole of a region is not read and named; the region itself is used
+    let mut holed = one.clone();
+    holed[5 + 14] = 1;
+    let hole = [(100.0f64, 50.0f64), (200.0, 100.0), (200.0, 50.0)];
+    holed.extend((hole.len() as u32).to_le_bytes());
+    for (x, y) in hole {
+        holed.extend((x * 1e4).to_le_bytes());
+        holed.extend((y * 1e4).to_le_bytes());
+    }
+    let n = (holed.len() - 5) as u32;
+    holed[1..5].copy_from_slice(&n.to_le_bytes());
+    let (b, st) = read_pcbdoc_bytes("Demo", &sample_with_regions("hole", &holed)).unwrap();
+    assert_eq!(b.shape().regions.len(), 1);
+    assert_eq!(b.shape().regions[0].len(), 3);
+    assert_eq!(st.skipped, ["hole in a board region (not read)"]);
+
     let count_at = one.len() - 3 * 16 - 4;
     let with = |at: usize, bytes: &[u8]| {
         let mut r = one.clone();

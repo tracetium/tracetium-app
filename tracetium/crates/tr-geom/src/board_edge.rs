@@ -10,8 +10,9 @@ use crate::shape::{Coord, Pt};
 use tr_model::{Board, Contour};
 
 /// Adjacent board regions of one board share their edge, each with its own rounded corners: gaps and overlaps up to
-/// twice this (10 nm) between two regions are closed, so the shared edge is no board edge.
-const SEAM: Coord = 10 * GRID;
+/// twice this (60 nm) between two regions are closed, so the shared edge is no board edge. RefEDA reports nothing at
+/// a gap of 0.002 mil (50.8 nm) and takes one of 1 mil as a board edge (measured in 26.10.1).
+const SEAM: Coord = 30 * GRID;
 
 /// One edge of the board: its whole outside (one closed line, more with holes or separate parts) or one cut-out.
 pub(crate) struct BoardEdge {
