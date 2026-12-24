@@ -30,9 +30,14 @@ const BALANCE_TOL: f64 = 1e-6;
 /// Sources and regulator outputs below this |voltage| (net ties, current probes) fix a potential but feed no rail:
 /// they are treated like series parts, never as the voltage a drop is judged against.
 const NET_TIE_V: f64 = 1e-3;
+/// Ideal voltage below which a nominal reached through parts is taken as exactly 0 V (12 V less 12 V of drops).
+const ZERO_V: f64 = 1e-9;
+/// Judgements per net (output, return), and the nets left unjudged for too many references.
+type Judged = (Vec<[Option<Nominal>; 2]>, Vec<bool>);
 /// Most distinct references (equal paths of parts with different `v_drop`s) one net may take from the role search
-/// before the circuit is rejected with [`PdnError::TooManyReferences`]: every one can decide a verdict once later
-/// parts shift them, so none is dropped.
+/// before the circuit is rejected with [`PdnError::TooManyReferences`] (with a drop limit; without one that net and
+/// those reached from it are left unjudged and named): every one can decide a verdict once later parts shift them,
+/// so none is dropped.
 const MAX_REFS: usize = 4096;
 /// Resistance taken for an ideal series part when the share of a supply's current along its paths is estimated.
 const IDEAL_PART_R: f64 = 1e-9;
@@ -47,9 +52,62 @@ const OUTER_NOISE: f64 = 1e-7;
 
 /// Solves the DC problem: voltage drop, current density, pin and barrel currents, rail summaries, limit violations.
 pub fn solve_dc(problem: &DcProblem) -> Result<DcResult, PdnError> {
+    solve_with(problem, &|| false)
+}
+
+/// [`solve_dc`] that stops when `cancel` is cancelled, with [`PdnError::Cancelled`]. It looks at the token before
+/// and after every copper layer it meshes, every few iterations of the linear solve and in each round of the
+/// regulator iteration, so it ends within about one of those steps; meshing one layer is not interrupted. A result
+/// it returns is the same as [`solve_dc`]'s.
+pub fn solve_dc_cancellable(
+    problem: &DcProblem,
+    cancel: &crate::CancelToken,
+) -> Result<DcResult, PdnError> {
+    solve_with(problem, &|| cancel.is_cancelled())
+}
+
+pub(crate) fn solve_with(
+    problem: &DcProblem,
+    stop: &dyn Fn() -> bool,
+) -> Result<DcResult, PdnError> {
+    check(stop)?;
     problem.validate()?;
-    let model = Model::build(problem)?;
-    model.solve(problem)
+    let model = Model::build(problem, stop)?;
+    model.solve(problem, stop)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Whether this thread is judging roles (`Model::judgements`), for the cancel tests.
+    pub(crate) static JUDGING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Marks the role judgement on this thread while it lives.
+#[cfg(test)]
+struct Judging;
+
+#[cfg(test)]
+impl Judging {
+    fn start() -> Self {
+        JUDGING.with(|j| j.set(true));
+        Judging
+    }
+}
+
+#[cfg(test)]
+impl Drop for Judging {
+    fn drop(&mut self) {
+        JUDGING.with(|j| j.set(false));
+    }
+}
+
+/// [`PdnError::Cancelled`] when `stop` asks for it.
+fn check(stop: &dyn Fn() -> bool) -> Result<(), PdnError> {
+    if stop() {
+        Err(PdnError::Cancelled)
+    } else {
+        Ok(())
+    }
 }
 
 /// Union-find over nodes with potential offsets: `u[i] = u[root] + off[i]`.
@@ -318,7 +376,7 @@ fn start_potentials(
 }
 
 impl Model {
-    fn build(problem: &DcProblem) -> Result<Self, PdnError> {
+    fn build(problem: &DcProblem, stop: &dyn Fn() -> bool) -> Result<Self, PdnError> {
         let sigma = problem.material.sigma();
         let mut meshes = Vec::new();
         let mut n = 0usize;
@@ -338,6 +396,7 @@ impl Model {
                         lines.extend(c.poly.holes.iter().map(Vec::as_slice));
                     }
                 }
+                check(stop)?;
                 let m = mesh::mesh_layer(
                     &area.polys,
                     &extra,
@@ -345,6 +404,7 @@ impl Model {
                     problem.mesh.max_edge_m,
                     problem.mesh.min_edge_m,
                 )?;
+                check(stop)?;
                 let thickness = problem.layers[area.layer.0 as usize].thickness_m;
                 let count = m.nodes.len();
                 meshes.push(LayerMesh {
@@ -625,7 +685,7 @@ impl Model {
         })
     }
 
-    fn solve(&self, problem: &DcProblem) -> Result<DcResult, PdnError> {
+    fn solve(&self, problem: &DcProblem, stop: &dyn Fn() -> bool) -> Result<DcResult, PdnError> {
         // Equipotential clusters (for currents through ideal devices) and offset sets (for the reduced unknowns).
         let mut clusters = Sets((0..self.n).collect());
         let mut sets = OffsetSets::new(self.n);
@@ -663,13 +723,16 @@ impl Model {
         let roots: Vec<(usize, f64)> = (0..self.n).map(|i| sets.find(i)).collect();
 
         // Regulator inputs by fixed-point iteration.
+        check(stop)?;
         let prep = self.prepare(problem, &roots);
+        check(stop)?;
         let mut reg_in = vec![0.0; problem.devices.len()];
         let mut x_prev: Option<Vec<f64>> = None;
         let mut outer = 0;
         let mut last_change = f64::INFINITY;
         loop {
-            let sol = self.solve_prepared(problem, &roots, &prep, &reg_in, x_prev.as_deref())?;
+            let sol =
+                self.solve_prepared(problem, &roots, &prep, &reg_in, x_prev.as_deref(), stop)?;
             let currents = self.device_currents(problem, &sol, &mut clusters, &ideal, &reg_in);
             let mut change: f64 = 0.0;
             // the change is measured against the circuit's currents too: an unloaded regulator's own current is
@@ -714,11 +777,15 @@ impl Model {
             x_prev = Some(sol.x.clone());
             if done {
                 let sol = if outer > 1 {
-                    self.solve_prepared(problem, &roots, &prep, &reg_in, Some(&sol.x))?
+                    self.solve_prepared(problem, &roots, &prep, &reg_in, Some(&sol.x), stop)?
                 } else {
                     sol
                 };
-                return self.results(problem, &sol);
+                check(stop)?;
+                let result = self.results(problem, &sol, stop)?;
+                // a cancel that came while the result was put together still ends in Cancelled
+                check(stop)?;
+                return Ok(result);
             }
             if outer >= MAX_OUTER {
                 return Err(PdnError::NotConverged {
@@ -906,6 +973,7 @@ impl Model {
         prep: &Prepared,
         reg_in: &[f64],
         x0: Option<&[f64]>,
+        stop: &dyn Fn() -> bool,
     ) -> Result<Solution, PdnError> {
         // regulator inputs are injections: they change rb and r0 alike (u0 does not depend on them)
         let mut rb = prep.rb.clone();
@@ -951,7 +1019,10 @@ impl Model {
         // sources, which cancel in the deviation system and would hide an error larger than the load
         let norm = |v: &[f64]| v.iter().map(|x| x * x).sum::<f64>().sqrt();
         let scale = norm(&rhs).max(norm(&load));
-        let out = prep.system.solve(&rhs, x0, scale, TOL, MAX_ITER);
+        let out = prep.system.solve(&rhs, x0, scale, TOL, MAX_ITER, stop);
+        if out.cancelled {
+            return Err(PdnError::Cancelled);
+        }
         if !out.converged {
             return Err(PdnError::NotConverged {
                 iterations: out.iterations,
@@ -1183,7 +1254,10 @@ impl Model {
         &self,
         problem: &DcProblem,
         sol: &Solution,
-    ) -> Result<Vec<[Option<Nominal>; 2]>, PdnError> {
+        stop: &dyn Fn() -> bool,
+    ) -> Result<Judged, PdnError> {
+        #[cfg(test)]
+        let _judging = Judging::start();
         let mut nom: Vec<[Option<Nominal>; 2]> = vec![[None, None]; problem.nets.len()];
         let net = |t: &DeviceTerminal| net_index(problem, &t.net);
         // (a net, b net, v_drop) with b = a − v_drop: series parts and sources or regulator outputs below NET_TIE_V
@@ -1271,11 +1345,16 @@ impl Model {
         let search = |start: usize, seed: &Nominal, role: usize, enter: &dyn Fn(usize) -> bool| {
             let mut found: Vec<Vec<Ref>> = vec![Vec::new(); n_nets];
             let mut seen = vec![false; n_nets];
+            // nets with more different references than MAX_REFS, or reached from one: not judged (only without a
+            // drop limit; with one the solve is rejected)
+            let mut tainted = vec![false; n_nets];
             seen[start] = true;
             found[start] = seed.refs.clone();
             let mut front = vec![start];
             while !front.is_empty() {
+                check(stop)?;
                 let mut next: BTreeMap<usize, Vec<Ref>> = BTreeMap::new();
+                let mut taint_next: Vec<usize> = Vec::new();
                 for &at in &front {
                     for &(a, b, v) in &ties {
                         // b = a − v_drop
@@ -1284,8 +1363,13 @@ impl Model {
                                 continue;
                             }
                             let slot = next.entry(to).or_default();
+                            if tainted[at] {
+                                taint_next.push(to);
+                            }
                             for r in &found[at] {
+                                // a sum of drops that cancels the supply's voltage is 0, whatever the rounding
                                 let ideal = r.ideal + sign * v;
+                                let ideal = if ideal.abs() < ZERO_V { 0.0 } else { ideal };
                                 let moved = Ref {
                                     ideal,
                                     at: r.at + sign * v,
@@ -1295,13 +1379,17 @@ impl Model {
                                     ..*r
                                 };
                                 if !slot.iter().any(|x| x.same(&moved)) {
-                                    slot.push(moved);
-                                    if slot.len() > MAX_REFS {
-                                        return Err(PdnError::TooManyReferences {
-                                            net: problem.nets[to].net.clone(),
-                                            count: slot.len(),
-                                        });
+                                    if slot.len() == MAX_REFS {
+                                        if problem.limits.max_drop_fraction.is_some() {
+                                            return Err(PdnError::TooManyReferences {
+                                                net: problem.nets[to].net.clone(),
+                                                count: MAX_REFS + 1,
+                                            });
+                                        }
+                                        taint_next.push(to);
+                                        continue;
                                     }
+                                    slot.push(moved);
                                 }
                             }
                         }
@@ -1312,8 +1400,11 @@ impl Model {
                     seen[to] = true;
                     found[to] = refs;
                 }
+                for to in taint_next {
+                    tainted[to] = true;
+                }
             }
-            Ok((found, seen))
+            Ok((found, tainted))
         };
         // nets joined by series parts and ties, and the fewest parts from `start` to each, not entering `blocked`
         let mut adjacent: Vec<Vec<usize>> = vec![Vec::new(); n_nets];
@@ -1349,6 +1440,7 @@ impl Model {
             }
             let mut on = vec![false; n_nets];
             for t in (0..n_nets).filter(|&t| targets[t] && parent[t] != usize::MAX) {
+                check(stop)?;
                 let mut way = vec![t];
                 let mut at = t;
                 while at != start {
@@ -1410,7 +1502,7 @@ impl Model {
                     }
                 }
             }
-            on
+            Ok(on)
         };
         // fewest parts from `start` to every net, not entering `blocked` (usize::MAX where none)
         let hops = |start: usize, blocked: &dyn Fn(usize) -> bool| {
@@ -1436,7 +1528,9 @@ impl Model {
         // or regulator input with one end reached from the supply's output and the other from its return through
         // parts, whatever roles the nets on the way have, turned so that it runs from the output side to the return
         // side: the end nearer the output in parts is its start.
+        let mut unjudged = vec![false; n_nets];
         for (hi, lo, out, ret) in &feeds {
+            check(stop)?;
             let d_out = hops(*hi, &|k| own_output[k]);
             let d_ret = hops(*lo, &|_| false);
             let far = |d: usize| if d == usize::MAX { usize::MAX / 4 } else { d };
@@ -1451,12 +1545,18 @@ impl Model {
                     ends_ret[y] = true;
                 }
             }
-            let way_out = on_paths(*hi, &ends_out, &|k| own_output[k]);
-            let way_ret = on_paths(*lo, &ends_ret, &|_| false);
-            let (out_reach, _) = search(*hi, out, 0, &|to| {
+            let way_out = on_paths(*hi, &ends_out, &|k| own_output[k])?;
+            let way_ret = on_paths(*lo, &ends_ret, &|_| false)?;
+            let (out_reach, out_tainted) = search(*hi, out, 0, &|to| {
                 !own_output[to] && (!own_role[to] || way_out[to])
             })?;
-            let (ret_reach, _) = search(*lo, ret, 1, &|to| !own_role[to] || way_ret[to])?;
+            let (ret_reach, ret_tainted) = search(*lo, ret, 1, &|to| !own_role[to] || way_ret[to])?;
+            for (u, (a, b)) in unjudged
+                .iter_mut()
+                .zip(out_tainted.iter().zip(&ret_tainted))
+            {
+                *u |= *a || *b;
+            }
             for (ni, refs) in out_reach.into_iter().enumerate() {
                 if !refs.is_empty() {
                     merge_judgement(
@@ -1482,16 +1582,27 @@ impl Model {
                 }
             }
         }
-        Ok(nom)
+        for (n, u) in nom.iter_mut().zip(&unjudged) {
+            if *u {
+                *n = [None, None];
+            }
+        }
+        Ok((nom, unjudged))
     }
 
-    fn results(&self, problem: &DcProblem, sol: &Solution) -> Result<DcResult, PdnError> {
+    fn results(
+        &self,
+        problem: &DcProblem,
+        sol: &Solution,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<DcResult, PdnError> {
         let u = &sol.u;
         let mut assumptions = self.assumptions.clone();
         let mut fields = Vec::new();
         let mut rail_power: BTreeMap<usize, f64> = BTreeMap::new();
         let mut density_worst: Vec<(f64, Location)> = Vec::new();
         for lm in &self.meshes {
+            check(stop)?;
             let net = &problem.nets[lm.net].net;
             let t_m = problem.layers[lm.layer.0 as usize].thickness_m;
             let mut map = vec![u32::MAX; lm.mesh.nodes.len()];
@@ -1753,14 +1864,26 @@ impl Model {
         // rails
         let mut rails = Vec::new();
         let mut violations = Vec::new();
-        let judged = self.judgements(problem, sol)?;
+        check(stop)?;
+        let (judged, unjudged) = self.judgements(problem, sol, stop)?;
+        check(stop)?;
         for (ni, net) in problem.nets.iter().enumerate() {
+            check(stop)?;
             if judged[ni].iter().all(Option::is_none) {
                 let used = problem
                     .devices
                     .iter()
                     .any(|d| d.kind.terminals().iter().any(|t| t.net == net.net));
-                if used {
+                if unjudged[ni] {
+                    assumptions.push(Assumption::new(
+                        Assumption::NET_NOT_A_RAIL,
+                        format!(
+                            "net {}: paths of series parts give it more than {MAX_REFS} different voltages to be judged \
+                             against; its drop is not checked",
+                            net.net.0
+                        ),
+                    ));
+                } else if used {
                     assumptions.push(Assumption::new(
                         Assumption::NET_NOT_A_RAIL,
                         format!(
@@ -1910,6 +2033,7 @@ impl Model {
                 }
             }
         }
+        check(stop)?;
         Ok(DcResult {
             fields,
             pins,
