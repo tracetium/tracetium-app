@@ -696,3 +696,77 @@ fn back_annotate_from_a_was_file_proposes_the_changes() {
     assert_eq!(designators(&h, A), ["R?", "R?", "R9", "U4A", "U4A", "R?"]);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// QUEUE Q-355: Number Schematic Sheets leaves a locked value alone and names it – also a parameter locked while the
+/// window is open, and with Automatic Sheet Numbering on; the lock beside the cell unlocks it, OK writes number and
+/// lock in one undo step.
+#[test]
+fn number_schematic_sheets_keeps_a_locked_value_until_it_is_unlocked() {
+    let (mut h, dir) = harness("sheetnumlock");
+    let add = |h: &mut Harness<'static, TracetiumApp>, doc: &str, name: &str, v: &str| {
+        let ed = h.state_mut().project.as_mut().unwrap().editor(doc).unwrap();
+        ed.change_and_add(
+            vec![],
+            vec![tr_io_refeda::schdoc::new::sheet_parameter(name, v)],
+            "Add",
+        );
+        tr_io_refeda::schdoc::sheet_parameter(&ed.sheet, name)
+            .unwrap()
+            .0
+    };
+    let lock = |h: &mut Harness<'static, TracetiumApp>, doc: &str, id| {
+        let ed = h.state_mut().project.as_mut().unwrap().editor(doc).unwrap();
+        tr_ui::place::set_parameter_locked(ed, id, true).unwrap();
+    };
+    let value = |h: &mut Harness<'static, TracetiumApp>, doc: &str, name: &str| {
+        let ed = h.state_mut().project.as_mut().unwrap().editor(doc).unwrap();
+        let (id, v) = tr_io_refeda::schdoc::sheet_parameter(&ed.sheet, name).unwrap();
+        (v, ed.sheet.get(id).unwrap().value_locked())
+    };
+    let number = add(&mut h, A, "SheetNumber", "SH-07");
+    let total = add(&mut h, B, "SheetTotal", "9");
+    lock(&mut h, A, number);
+    menu(&mut h, "Number Schematic Sheets…");
+    let w = h.state_mut().sheet_numbering.as_mut().unwrap();
+    w.auto_sheet_number(tr_ui::sheetnum::NumScheme::DepthFirst);
+    w.update_sheet_count();
+    // locked behind the open window
+    lock(&mut h, B, total);
+    h.run();
+    h.get_by_label("Locked, not changed: SheetNumber of A.SchDoc");
+    h.get_by_label("OK").click();
+    h.run();
+    assert_eq!(
+        h.state().messages.last().unwrap(),
+        "Number Schematic Sheets: 2 sheets changed (A.SchDoc, B.SchDoc); locked, not changed: SheetNumber of \
+         A.SchDoc, SheetTotal of B.SchDoc"
+    );
+    assert_eq!(value(&mut h, A, "SheetNumber"), ("SH-07".into(), true));
+    assert_eq!(value(&mut h, B, "SheetNumber"), ("2".into(), false));
+    assert_eq!(value(&mut h, B, "SheetTotal"), ("9".into(), true));
+    // the project option passes them by as well
+    menu(&mut h, "Number Schematic Sheets…");
+    h.get_by_label("Automatic Sheet Numbering (Project Option)")
+        .click();
+    h.run();
+    h.get_by_label("OK").click();
+    h.run();
+    assert_eq!(value(&mut h, A, "SheetNumber"), ("SH-07".into(), true));
+    assert_eq!(
+        h.state().messages.last().unwrap(),
+        "Number Schematic Sheets: nothing to change; locked, not changed: SheetNumber of A.SchDoc, SheetTotal of \
+         B.SchDoc"
+    );
+    // unlocked in the window
+    menu(&mut h, "Number Schematic Sheets…");
+    h.get_by_label("Unlock SheetNumber of A.SchDoc").click();
+    h.run();
+    h.get_by_label("1 sheets will change");
+    h.get_by_label("OK").click();
+    h.run();
+    assert_eq!(value(&mut h, A, "SheetNumber"), ("1".into(), false));
+    let ed = h.state_mut().project.as_mut().unwrap().editor(A).unwrap();
+    assert!(ed.undo());
+    assert_eq!(value(&mut h, A, "SheetNumber"), ("SH-07".into(), true));
+    let _ = std::fs::remove_dir_all(&dir);
+}
