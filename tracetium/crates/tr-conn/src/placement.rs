@@ -5,10 +5,12 @@
 //! * `Repeat(K,1,3)` stands for the channels `K1`, `K2`, `K3` – the same as three sheet symbols of these names.
 //! * A `Repeat` inside a repeated sheet numbers its channels through the whole design: `Repeat(INN,1,2)` in the second
 //!   of two `OU` channels gives the parts of `INN3` and `INN4`.
-//! * In Flat and Global scope no sheet is repeated: it is compiled once, whatever number of symbols name it.
+//! * In Flat and Global scope a `Repeat` symbol gives its sheet once, the designators as drawn. The same is done with a
+//!   sheet that several symbols name (UNVERIFIED).
 //!
-//! UNVERIFIED: which of several symbols a part links to in Flat and Global scope; the numbers of an inner `Repeat` that
-//! does not start at 1; upper and lower case and blanks in `Repeat(…)`.
+//! UNVERIFIED: a sheet that one plain symbol names on a repeated sheet (its parts are duplicates in every further
+//! channel); which of several symbols a part links to in Flat and Global scope; the numbers of an inner `Repeat` that
+//! does not start at 1; which net of the bus a channel takes when the numbers do not start at 1; upper and lower case and blanks in `Repeat(…)`.
 
 use crate::{channel_order, Scope};
 use std::collections::{BTreeMap, HashMap, HashSet};
