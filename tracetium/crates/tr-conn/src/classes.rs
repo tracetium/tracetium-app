@@ -10,10 +10,14 @@
 //!   and the pairs the project file lists (`[DiffPairSuffix<n>]`).
 //! * every sheet with components gives a component class named after its sheet symbol.
 //! * Generate Net Classes for Components (QUEUE Q-117): one net class per component, named `<Designator>_Nets`,
-//!   members = the nets on its pins.
+//!   members = the nets on its pins, those of single and of unconnected pins (`NetR1_1`) included (measured, Q-487).
+//! * buses: [`crate::bus_class`]; a signal harness with a net label gives a class named like the label with the nets at
+//!   its entries, one is enough (measured, Q-487). A bus or harness without a label gives none.
 //!
 //! UNVERIFIED (no file of the reference tool shows it): the class name of a top sheet (its file name without
-//! extension is used) and of a bus (the bus label as drawn is used).
+//! extension is used); bus and harness classes of a design with several sheets (buses stay as they were, harnesses
+//! give none); one class name from two sources (one class with the members of both); a harness in a harness. Measured,
+//! but not made: `N000-1_[0..1]` of a bus that only a port names and `<sheet>_Nets` of a sheet with the scope All Nets.
 //!
 //! Licence: MIT OR Apache-2.0.
 
@@ -42,9 +46,10 @@ pub struct ClassGen {
     pub net_bus: bool,
     /// Net class per component (`NetClassAutoCompEnabled`, QUEUE Q-117): `<Designator>_Nets` = the nets on its pins.
     pub net_component: bool,
-    /// `NetClassSeparateForBusSections` – read and kept only; `NetClassAutoNamedHarnessEnabled` – no net class is
-    /// made, a rule on a harness is left out while it is on (its board form is UNVERIFIED, QUEUE Q-303).
+    /// `NetClassSeparateForBusSections`: with [`ClassGen::net_bus`] also a class per section (QUEUE Q-487).
     pub net_bus_sections: bool,
+    /// `NetClassAutoNamedHarnessEnabled`: a class per signal harness with a net label (QUEUE Q-487). A rule on a
+    /// harness is left out while it is on (its board form is UNVERIFIED, QUEUE Q-303).
     pub net_harness: bool,
     /// Differential pairs from directives.
     pub diff_pairs: bool,
@@ -145,6 +150,7 @@ impl ClassGen {
             || self.net_manual
             || self.net_bus
             || self.net_component
+            || self.net_harness
             || self.diff_pairs
     }
 
@@ -185,6 +191,8 @@ pub enum ClassOrigin {
     Directive,
     /// Named bus.
     Bus,
+    /// Signal harness with a net label (QUEUE Q-487).
+    Harness,
     /// The nets on the pins of one component (`<Designator>_Nets`, QUEUE Q-117).
     ComponentNets,
 }
@@ -218,6 +226,9 @@ pub struct Directive {
     pub net: Option<String>,
     /// Label of the bus it touches (`None`: not on a bus) and that bus's member nets.
     pub bus: Option<(String, Vec<String>)>,
+    /// The nets at the entries of the signal harness it touches, in a design of one sheet (QUEUE Q-487) – for its net
+    /// class; a pair is not taken from a harness.
+    pub harness: Vec<String>,
     /// (name, value) of its parameters, in file order.
     pub params: Vec<(String, String)>,
 }
@@ -238,6 +249,14 @@ impl Directive {
             (None, Some((_, m))) => m.iter().map(String::as_str).collect(),
             _ => Vec::new(),
         }
+    }
+    /// The nets of its net class: [`Directive::nets`], or those of its harness.
+    fn class_nets(&self) -> Vec<&str> {
+        let mut v = self.nets();
+        if v.is_empty() {
+            v = self.harness.iter().map(String::as_str).collect();
+        }
+        v
     }
 }
 
@@ -364,11 +383,11 @@ pub(crate) struct CompIn<'a> {
     /// Sheet symbol names from the top sheet down.
     pub hierarchy: &'a [String],
     pub parameters: &'a [(String, String)],
-    /// The nets on its pins (unconnected pins left out).
+    /// The nets on its pins (unconnected pins left out), those that reach no other pad included (measured, Q-487).
     pub nets: Vec<&'a str>,
 }
 
-/// A labelled bus: (label as drawn, member nets that exist).
+/// A labelled bus or harness, or the class made of it: (label, member nets).
 pub(crate) type BusIn = (String, Vec<String>);
 
 /// Where a class is defined: (document, object).
@@ -426,6 +445,7 @@ pub(crate) fn build(
     comps: &[CompIn<'_>],
     directives: &[Directive],
     buses: &[BusIn],
+    harnesses: &[BusIn],
     net_names: &BTreeSet<String>,
 ) -> DesignClasses {
     let mut out = DesignClasses::default();
@@ -476,12 +496,20 @@ pub(crate) fn build(
             }
         }
     }
+    // Q-487: a harness with a net label, named like the label
+    if gen.net_harness {
+        for (label, nets) in harnesses.iter().filter(|(l, _)| !bad_name(l)) {
+            for n in nets {
+                push_member(&mut nc, label, Some(n), ClassOrigin::Harness, None);
+            }
+        }
+    }
     // Q-117: one class per component, named `<Designator>_Nets` (documented name form), members = the nets on its
     // pins; a component with no net on any pin gives none
     if gen.net_component {
         for c in comps {
             let name = format!("{}_Nets", c.designator);
-            for n in c.nets.iter().filter(|n| net_names.contains(**n)) {
+            for n in &c.nets {
                 push_member(&mut nc, &name, Some(n), ClassOrigin::ComponentNets, None);
             }
         }
@@ -494,20 +522,19 @@ pub(crate) fn build(
             .param("DifferentialPair")
             .is_some_and(|v| v.eq_ignore_ascii_case("true"));
         let pair_class = d.param("DifferentialPairClassName");
-        if d.nets().is_empty() {
-            if class.is_some() || pair || pair_class.is_some() {
-                out.warnings.push(format!(
-                    "{} touches no net – its class / differential pair is not transferred",
-                    where_()
-                ));
-            }
-            continue;
+        let nets = d.class_nets();
+        let no_pair = d.nets().is_empty() && (pair || pair_class.is_some());
+        if no_pair || (nets.is_empty() && class.is_some()) {
+            out.warnings.push(format!(
+                "{} touches no net – its class / differential pair is not transferred",
+                where_()
+            ));
         }
         if let (true, Some(class)) = (gen.net_manual, class) {
             if bad_name(class) {
                 continue;
             }
-            for n in d.nets() {
+            for n in nets {
                 if net_names.contains(n) {
                     push_member(
                         &mut nc,
@@ -652,7 +679,7 @@ mod tests {
             .iter()
             .map(|s| s.to_string())
             .collect();
-        let out = build(&gen, &comps, &[], &[], &nets);
+        let out = build(&gen, &comps, &[], &[], &[], &nets);
         assert_eq!(out.net_classes.len(), 1, "{:?}", out.net_classes);
         let c = &out.net_classes[0];
         assert_eq!(c.name, "R1_Nets");
@@ -662,7 +689,9 @@ mod tests {
         // off (the key missing from a project file is off too): no class
         let off = ClassGen::from_prjpcb("[PrjClassGen]\nNetClassAutoBusEnabled=1\n");
         assert!(!off.net_component);
-        assert!(build(&off, &comps, &[], &[], &nets).net_classes.is_empty());
+        assert!(build(&off, &comps, &[], &[], &[], &nets)
+            .net_classes
+            .is_empty());
         let on = ClassGen::from_prjpcb("[PrjClassGen]\nNetClassAutoCompEnabled=1\n");
         assert!(on.net_component);
     }

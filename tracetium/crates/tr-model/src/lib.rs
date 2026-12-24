@@ -19,12 +19,14 @@
 #[cfg(doctest)]
 pub struct ReadmeDoctests;
 
+mod absent_members;
 pub mod assembly;
 pub mod assembly_check;
 pub mod assembly_file;
 pub mod assembly_link;
 pub mod assembly_view;
 pub mod board;
+mod class_rules;
 pub mod contour_edit;
 pub mod drc_options;
 pub mod grid;

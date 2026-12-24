@@ -295,8 +295,76 @@ fn with_members(kv: &[(String, String)], members: &[String]) -> Vec<(String, Str
     out
 }
 
-/// A class as the class writer sees it: (name, members as the record lists them, kept by the reference tool).
-pub(crate) type ClassRow = (String, Vec<String>, bool);
+/// A class as the class writer sees it.
+#[derive(Clone, Debug)]
+pub(crate) struct ClassRow {
+    /// Which class of the board it is, whatever its name (net classes: the object id); `None` = its place in the list
+    /// says it, so the class can be neither renamed nor removed.
+    pub key: Option<u64>,
+    pub name: String,
+    /// Members as the record lists them.
+    pub members: Vec<String>,
+    /// Kept by the reference tool.
+    pub auto: bool,
+}
+
+/// What a record holds: a board read again numbers its classes anew, so the key does not count.
+impl PartialEq for ClassRow {
+    fn eq(&self, o: &ClassRow) -> bool {
+        (&self.name, &self.members, self.auto) == (&o.name, &o.members, o.auto)
+    }
+}
+
+/// Where the classes of the file (`orig`) are in `edited`: per class of the file its index there (`None` = removed),
+/// and the first index of the new ones. Refused: a renamed or removed class of a kind without keys or one the
+/// reference tool keeps, classes in another order than in the file.
+fn class_places(
+    what: &str,
+    orig: &[ClassRow],
+    edited: &[ClassRow],
+) -> crate::Result<(Vec<Option<usize>>, usize)> {
+    let mut next = 0;
+    let mut places = Vec::new();
+    for (i, o) in orig.iter().enumerate() {
+        let at = match o.key {
+            None => Some(i),
+            Some(_) => edited.iter().position(|e| e.key == o.key),
+        };
+        let now = at.and_then(|at| edited.get(at));
+        let same_name = now.is_some_and(|e| e.name == o.name && e.auto == o.auto);
+        if o.key.is_none() && !same_name {
+            return Err(err(format!(
+                "removing or renaming {what} classes is not saved yet (only members and new classes)"
+            )));
+        }
+        if o.auto && !same_name {
+            return Err(err(format!(
+                "the {what} class {} is kept by the reference tool and cannot be renamed or removed",
+                o.name
+            )));
+        }
+        if let Some(at) = at {
+            if at != next {
+                return Err(err(format!(
+                    "the {what} classes are in another order than in the file"
+                )));
+            }
+            next += 1;
+        }
+        places.push(at);
+    }
+    Ok((places, next))
+}
+
+/// A class the board knows by its name only.
+fn named_row(name: &str, members: &[String], auto: bool) -> ClassRow {
+    ClassRow {
+        key: None,
+        name: name.to_string(),
+        members: members.to_vec(),
+        auto,
+    }
+}
 
 /// Rewrite the component class records of `Classes6` – see [`write_classes`].
 pub(crate) fn write_component_classes(
@@ -307,7 +375,7 @@ pub(crate) fn write_component_classes(
 ) -> crate::Result<bool> {
     let rows = |v: &[ComponentClass]| -> Vec<ClassRow> {
         v.iter()
-            .map(|c| (c.name.clone(), c.members.clone(), c.auto))
+            .map(|c| named_row(&c.name, &c.members, c.auto))
             .collect()
     };
     write_classes(streams, "1", "component", &rows(orig), &rows(edited), uids).map(|n| n.is_some())
@@ -315,8 +383,9 @@ pub(crate) fn write_component_classes(
 
 /// Rewrite the `Classes6` records of one `KIND` (`0` net, `1` component, `6` differential pair, `7` polygon –
 /// QUEUE Q-059 / Q-054 / Q-101) so that the file holds `edited` (`orig` = what was read from it, same order). A class may change its
-/// members or be appended; removing or renaming a class is refused. `None`: nothing changed; else the number of
-/// records appended.
+/// members or be appended; a net class may also be renamed (its record keeps every other key) or removed with its
+/// record (Q-384), for the other kinds that is refused. `None`: nothing changed; else the number of records appended
+/// and removed.
 pub(crate) fn write_classes(
     streams: &mut Vec<(String, Vec<u8>)>,
     kind: &str,
@@ -328,16 +397,7 @@ pub(crate) fn write_classes(
     if orig == edited {
         return Ok(None);
     }
-    if edited.len() < orig.len()
-        || orig
-            .iter()
-            .zip(edited)
-            .any(|(a, b)| a.0 != b.0 || a.2 != b.2)
-    {
-        return Err(err(format!(
-            "removing or renaming {what} classes is not saved yet (only members and new classes)"
-        )));
-    }
+    let (places, first_new) = class_places(what, orig, edited)?;
     let data = stream_mut(streams, "Classes6/Data");
     let recs: Vec<Vec<(String, String)>> = records(data).iter().map(|r| parse_kv(r)).collect();
     let comp_ix: Vec<usize> = recs
@@ -352,9 +412,17 @@ pub(crate) fn write_classes(
         )));
     }
     let mut out_recs = recs.clone();
-    for (k, ix) in comp_ix.iter().enumerate() {
-        if orig[k].1 != edited[k].1 {
-            out_recs[*ix] = with_members(&recs[*ix], &edited[k].1);
+    let mut dropped = std::collections::BTreeSet::new();
+    for ((ix, o), at) in comp_ix.iter().zip(orig).zip(&places) {
+        let Some(e) = at.map(|at| &edited[at]) else {
+            dropped.insert(*ix);
+            continue;
+        };
+        if o.members != e.members {
+            out_recs[*ix] = with_members(&recs[*ix], &e.members);
+        }
+        if o.name != e.name {
+            set(&mut out_recs[*ix], "NAME", &e.name);
         }
     }
     let template: Vec<(String, String)> = comp_ix
@@ -370,21 +438,21 @@ pub(crate) fn write_classes(
         .into_iter()
         .filter(|(k, _)| !k.to_ascii_uppercase().starts_with("AUTOGENERATEDCLASS"))
         .collect();
-    for (j, c) in edited.iter().enumerate().skip(orig.len()) {
-        if c.2 {
+    for (j, c) in edited.iter().enumerate().skip(first_new) {
+        if c.auto {
             return Err(err(format!(
                 "a new {what} class cannot be one the reference tool maintains"
             )));
         }
         let mut kv = template.clone();
-        set(&mut kv, "NAME", &c.0);
+        set(&mut kv, "NAME", &c.name);
         set(&mut kv, "KIND", kind);
         set(&mut kv, "SUPERCLASS", "FALSE");
         if get(&kv, "UNIQUEID").is_some() {
             let uid = crate::pcbwrite::fresh_uid(0x434c_4100 ^ (recs.len() + j) as u64, uids);
             set(&mut kv, "UNIQUEID", &uid);
         }
-        out_recs.push(with_members(&kv, &c.1));
+        out_recs.push(with_members(&kv, &c.members));
     }
     // unchanged records keep their bytes (a rebuild of an untouched record is not guaranteed byte-identical)
     let old: Vec<Vec<u8>> = records(data)
@@ -399,6 +467,9 @@ pub(crate) fn write_classes(
     let mut rebuilt = out_recs.iter();
     for (i, o) in old.into_iter().enumerate() {
         let kv = rebuilt.next().expect("same count");
+        if dropped.contains(&i) {
+            continue;
+        }
         if *kv == recs[i] {
             merged.extend(o);
         } else {
@@ -409,24 +480,32 @@ pub(crate) fn write_classes(
         merged.extend(build_record(kv)?);
     }
     *data = merged;
-    let n = out_recs.len();
+    let n = out_recs.len() - dropped.len();
     set_header(streams, "Classes6/Header", n);
-    Ok(Some(edited.len() - orig.len()))
+    Ok(Some(edited.len() - first_new + dropped.len()))
 }
 
-/// Net classes of a board as class rows: members by net NAME (a renamed net renames the member).
+/// Net classes of a board as class rows: members by net NAME (a renamed net renames the member), those
+/// without a net on the board behind them.
 pub(crate) fn net_class_rows(b: &tr_model::Board) -> Vec<ClassRow> {
     b.net_classes()
         .iter()
         .map(|c| {
-            (
-                c.name.clone(),
-                c.nets
-                    .iter()
-                    .filter_map(|n| b.net(*n).map(|x| x.name.clone()))
-                    .collect(),
-                false,
-            )
+            let of = |n: &tr_model::NetId| b.net(*n).map(|x| x.name.clone());
+            let mut names: Vec<String> = c.nets.iter().filter_map(of).collect();
+            // in the order the reader gives back: the nets of the board, then the names without one
+            let (found, absent): (Vec<&String>, Vec<&String>) = c
+                .absent
+                .iter()
+                .filter(|a| !c.nets.iter().any(|n| of(n).as_ref() == Some(a)))
+                .partition(|a| b.net_by_name(a).is_some());
+            names.extend(found.into_iter().chain(absent).cloned());
+            ClassRow {
+                key: Some(c.id.0),
+                name: c.name.clone(),
+                members: names,
+                auto: c.auto,
+            }
         })
         .collect()
 }
@@ -435,7 +514,7 @@ pub(crate) fn net_class_rows(b: &tr_model::Board) -> Vec<ClassRow> {
 pub(crate) fn pair_class_rows(b: &tr_model::Board) -> Vec<ClassRow> {
     b.diff_pair_classes()
         .iter()
-        .map(|c| (c.name.clone(), c.members.clone(), c.auto))
+        .map(|c| named_row(&c.name, &c.members, c.auto))
         .collect()
 }
 
@@ -443,7 +522,7 @@ pub(crate) fn pair_class_rows(b: &tr_model::Board) -> Vec<ClassRow> {
 pub(crate) fn polygon_class_rows(b: &tr_model::Board) -> Vec<ClassRow> {
     b.polygon_classes()
         .iter()
-        .map(|c| (c.name.clone(), c.members.clone(), c.auto))
+        .map(|c| named_row(&c.name, &c.members, c.auto))
         .collect()
 }
 
