@@ -429,6 +429,71 @@ fn title_block_moves_into_the_sheet_corner_when_the_zones_are_off() {
     );
 }
 
+/// Q-306: switching the border off takes both frames away; the zone ticks and labels stay where they were.
+#[test]
+fn the_zones_stay_when_the_border_is_off() {
+    let mut on = sheet(1550, 1110, &[("SheetStyle", "1"), ("BorderOn", "T")]);
+    on.header.set("HEADER", "Schematic");
+    let mut off = on.clone();
+    off.objects[0].props.remove("BorderOn");
+    off.border = false;
+    let (a, b) = (draw(&on), draw(&off));
+    assert_eq!((a.frames.len(), b.frames.len()), (2, 0));
+    assert_eq!(b.zone_labels, 24);
+    assert_eq!(a.segments, b.segments);
+    assert_eq!(a.texts, b.texts);
+    // a sheet that stores no page options (a library symbol) stays plain
+    off.header.remove("HEADER");
+    let c = draw(&off);
+    assert_eq!((c.zone_labels, c.segments.len()), (0, 0));
+}
+
+/// G12: a damaged custom page with absurd numbers is drawn without an overflow, whatever is switched on; the size and
+/// the margin stay within bounds, a sane page keeps its numbers.
+#[test]
+fn a_custom_page_with_absurd_numbers_is_drawn_without_an_overflow() {
+    let limit = mil(1_000_000.0);
+    let (max, min) = (i64::MAX.to_string(), i64::MIN.to_string());
+    let absurd = [max.as_str(), min.as_str(), "99999999999999", "0"];
+    let page = |size: &str, margin: &str, more: [(&str, &str); 3]| {
+        let mut keys = vec![
+            ("UseCustomSheet", "T"),
+            ("TitleBlockOn", "T"),
+            ("CustomX", size),
+            ("CustomY", size),
+            ("CustomMarginWidth", margin),
+        ];
+        keys.extend(more);
+        let mut sh = sheet(0, 0, &keys);
+        sh.header.set("HEADER", "Schematic");
+        sh.refresh_page();
+        sh
+    };
+    for border in ["T", "F"] {
+        for zones in ["T", "F"] {
+            for style in ["0", "1"] {
+                let more = [
+                    ("BorderOn", border),
+                    ("ReferenceZonesOn", zones),
+                    ("DocumentBorderStyle", style),
+                ];
+                for v in absurd {
+                    for sh in [page(v, "20", more), page("1000", v, more), page(v, v, more)] {
+                        assert!(sh.width.abs() <= limit && sh.height.abs() <= limit, "{v}");
+                        assert!((0..=limit).contains(&sh.zone_layout().2), "{v}");
+                        draw(&sh);
+                    }
+                }
+                let sane = page("1300", "25", more);
+                assert_eq!(
+                    (sane.width, sane.zone_layout().2),
+                    (mil(13000.0), mil(250.0))
+                );
+            }
+        }
+    }
+}
+
 /// Q-428: the form of real sheets: a custom size, no `SheetStyle`, no title block and no `ReferenceZonesOn` – inner
 /// frame, ticks and labels stay where they were (custom zone counts and margin, zones shown).
 #[test]

@@ -4634,6 +4634,7 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
         "recentdocs" => env_scripts::recent_docs(arg), // Q-343 (G23)
         // G23
         "arrangerect" | "sheetsnap" | "selcopper" | "selphys" | "pinshort" | "view3dpresets" | "entrysync" => sheet_grid_scripts::by_name(name, arg),
+        "docoptions" => doc_option_scripts::doc_options(arg), // Q-347
         "altdrag" => drag_scripts::alt_drag(arg), // Q-344 (G23)
         "ctrldrag" => drag_scripts::ctrl_drag(arg), // Q-293 (G23)
         "paramgrid" => param_scripts::param_grid(arg), // Q-340 step 2 (G23)
@@ -26068,6 +26069,7 @@ mod clip_scripts;
 mod close_scripts;
 mod cross_scripts;
 mod design_sync_scripts;
+mod doc_option_scripts;
 mod draft_scripts;
 mod drag_scripts;
 mod drc_scripts;

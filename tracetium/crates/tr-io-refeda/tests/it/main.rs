@@ -43,6 +43,7 @@ mod rules_write;
 mod sample_files;
 mod schdoc;
 mod schlib;
+mod sheet_page;
 mod smartunion;
 mod source_link;
 mod temp_files;

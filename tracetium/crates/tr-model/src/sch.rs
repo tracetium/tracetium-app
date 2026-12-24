@@ -511,7 +511,44 @@ pub const STANDARD_SHEET_ZONES: [(&str, i64, i64, i64, i64, i64); 18] = [
     ("OrCAD E", 4280, 3280, 16, 4, 40),
 ];
 
+/// Largest page size and zone margin taken from a sheet record, in 10 mil units (25 m, far above any real sheet): a
+/// damaged number stays small enough for everything that is calculated from it (G12).
+pub const MAX_PAGE_UNITS: i64 = 100_000;
+
+/// Size of a standard sheet style (`SheetStyle`) in 10 mil units; an unknown style counts as A4.
+pub fn standard_sheet_size(style: i64) -> (i64, i64) {
+    let z = usize::try_from(style)
+        .ok()
+        .and_then(|i| STANDARD_SHEET_ZONES.get(i))
+        .unwrap_or(&STANDARD_SHEET_ZONES[0]);
+    (z.1, z.2)
+}
+
 impl Sheet {
+    /// Width and height a sheet record gives: `CustomX` / `CustomY` with `UseCustomSheet`, else its `SheetStyle`.
+    pub fn record_size(p: &Props) -> (Coord, Coord) {
+        let (w, h) = if p.flag("UseCustomSheet") {
+            let get = |k: &str| p.get_i64(k).unwrap_or(0);
+            (get("CustomX"), get("CustomY"))
+        } else {
+            standard_sheet_size(p.get_i64("SheetStyle").unwrap_or(0))
+        };
+        let mils = |v: i64| crate::units::mil(10.0) * v.clamp(-MAX_PAGE_UNITS, MAX_PAGE_UNITS);
+        (mils(w), mils(h))
+    }
+
+    /// Re-read the typed page fields (`width`, `height`, `border`) from the sheet record, after a Document Options edit
+    /// and its undo / redo. Only a sheet read from a sheet file stores them (see [`Sheet::snap`]); others keep theirs.
+    pub fn refresh_page(&mut self) {
+        if self.header.get("HEADER").is_none() {
+            return;
+        }
+        if let Some(o) = self.objects.first().filter(|o| o.kind == SchKind::Sheet) {
+            (self.width, self.height) = Sheet::record_size(&o.props);
+            self.border = o.props.flag("BorderOn");
+        }
+    }
+
     /// The real power ports of the sheet: live objects of kind [`SchKind::PowerPort`] without the Off Sheet
     /// Connectors, which share the record but not the rules.
     pub fn power_ports(&self) -> impl Iterator<Item = &SchObject> {
@@ -559,17 +596,19 @@ impl Sheet {
     }
 
     /// Reference zones of the sheet border (the reference tool's border with column numbers 1…n along top / bottom
-    /// and row letters A…n along left / right): `(columns, rows, margin)`, or `None` without a border or zones. A custom
-    /// sheet (`UseCustomSheet`) takes `CustomXZones` / `CustomYZones` / `CustomMarginWidth` (10 mil units) from the sheet
-    /// record; a standard style takes its zones and margin from [`STANDARD_SHEET_ZONES`] (measured in RefEDA for all 18
-    /// styles, QUEUE Q-030), matched by the sheet size. Any other size without `UseCustomSheet` (e.g. a portrait sheet)
-    /// keeps the old estimate: 4 rows, one column per ~280 units of width, 200 mil margin (UNVERIFIED).
+    /// and row letters A…n along left / right): `(columns, rows, margin)`, or `None` without zones. A custom sheet
+    /// (`UseCustomSheet`) takes `CustomXZones` / `CustomYZones` / `CustomMarginWidth` (10 mil units) from the sheet
+    /// record; a standard style takes its zones and margin from [`STANDARD_SHEET_ZONES`] (measured in RefEDA for all
+    /// 18 styles, QUEUE Q-030), matched by the sheet size. Any other size without `UseCustomSheet` (e.g. a portrait
+    /// sheet) keeps the old estimate: 4 rows, one column per ~280 units of width, 200 mil margin (UNVERIFIED).
     ///
-    /// `ReferenceZonesOn` of the sheet record means the opposite of its name (measured in RefEDA 26.10.1 on A4 sheets,
-    /// QUEUE Q-428): `T` switches the zones off – no inner frame, no labels, the title block moves into the sheet
-    /// corner; `F` or no key at all shows them.
+    /// `ReferenceZonesOn` of the sheet record means the opposite of its name (measured in RefEDA 26.10.1 on A4
+    /// sheets, QUEUE Q-428): `T` switches the zones off – no inner frame, no labels, the title block moves into the
+    /// sheet corner; `F` or no key at all shows them. Switching the border off takes away the frames only: ticks and
+    /// labels stay (measured on an A3 sheet, Q-306). A sheet without a sheet record of its own (`.kicad_sch`, library
+    /// symbol) shows zones only with its border.
     pub fn reference_zones(&self) -> Option<(u32, u32, Coord)> {
-        if !self.border {
+        if !self.border && self.header.get("HEADER").is_none() {
             return None;
         }
         let p = self.objects.first().map(|o| &o.props);
@@ -577,6 +616,13 @@ impl Sheet {
         if p.is_some_and(|p| p.flag("ReferenceZonesOn")) {
             return None;
         }
+        Some(self.zone_layout())
+    }
+
+    /// `(columns, rows, margin)` of the sheet as [`Sheet::reference_zones`] describes them, also while the border or
+    /// the zones are switched off.
+    pub fn zone_layout(&self) -> (u32, u32, Coord) {
+        let p = self.objects.first().map(|o| &o.props);
         let get = |k: &str, d: i64| p.and_then(|p| p.get_i64(k)).unwrap_or(d);
         let custom = p.map(|p| p.flag("UseCustomSheet")).unwrap_or(false);
         let (x, y, m) = if custom {
@@ -596,11 +642,11 @@ impl Sheet {
                 None => (((w10 as f64) / 280.0).round() as i64, 4, 20),
             }
         };
-        Some((
+        (
             x.clamp(1, 64) as u32,
             y.clamp(1, 26) as u32,
-            crate::units::mil(10.0) * m.max(0) as Coord,
-        ))
+            crate::units::mil(10.0) * m.clamp(0, MAX_PAGE_UNITS),
+        )
     }
 
     pub fn get(&self, id: SchId) -> Option<&SchObject> {
