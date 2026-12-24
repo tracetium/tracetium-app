@@ -123,6 +123,9 @@ pub fn text_box(sheet: &Sheet, at: Point, s: &str, font_id: u16, orient: u8, jus
 /// power-port symbol + name, label text …), not just its anchor point. `None` for objects without such extents.
 pub fn extent_box(sheet: &Sheet, o: &SchObject) -> Option<Rect> {
     match o.kind {
+        SchKind::PowerPort if o.is_off_sheet_connector() => {
+            Some(crate::off_sheet::extent(sheet, o))
+        }
         SchKind::PowerPort => {
             // the drawn symbol of the port's Style (QUEUE Q-056)
             let g = crate::power::glyph(o.style);
