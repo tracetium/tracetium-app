@@ -192,7 +192,31 @@ impl<'b> Extractor<'b> {
             .filter(|d| d.plated && d.net == Some(net))
             .collect();
         let barrels = self.barrels(net, &drills, opts, &mut findings, &mut assumptions)?;
-        let (terminals, lands) = self.terminals(net, &copper, &mut findings);
+        let (mut terminals, lands) = self.terminals(net, &copper, &mut findings);
+        // a lead's soldered side matters only where a plated barrel joins the pad's layers: an unplated hole keeps
+        // its contacts at one potential and is not counted
+        for t in &mut terminals {
+            let plated = barrels.iter().any(|b| {
+                t.contacts.iter().any(|c| {
+                    let (xs, ys) = (
+                        c.poly.outer.iter().map(|q| q.x),
+                        c.poly.outer.iter().map(|q| q.y),
+                    );
+                    let (x0, x1) = (
+                        xs.clone().fold(f64::INFINITY, f64::min),
+                        xs.fold(f64::NEG_INFINITY, f64::max),
+                    );
+                    let (y0, y1) = (
+                        ys.clone().fold(f64::INFINITY, f64::min),
+                        ys.fold(f64::NEG_INFINITY, f64::max),
+                    );
+                    (x0..=x1).contains(&b.at.x) && (y0..=y1).contains(&b.at.y)
+                })
+            });
+            if !plated {
+                t.soldered = None;
+            }
+        }
         let soldered = terminals.iter().filter(|t| t.soldered.is_some()).count();
         if soldered > 0 {
             assumptions.push(Assumption::new(

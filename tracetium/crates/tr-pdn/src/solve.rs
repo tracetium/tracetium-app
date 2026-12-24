@@ -363,6 +363,16 @@ impl Model {
         let mut lead_node: BTreeMap<(usize, usize), usize> = BTreeMap::new();
         let mut plating_unknown: Vec<String> = Vec::new();
         let mut plating_bad: Vec<String> = Vec::new();
+        // through-hole pads with a soldered layer, joined once the barrels are known: (net, terminal, nodes per
+        // layer, soldered layer, name)
+        type Split = (
+            usize,
+            usize,
+            BTreeMap<LayerIndex, Vec<usize>>,
+            LayerIndex,
+            String,
+        );
+        let mut split: Vec<Split> = Vec::new();
         for (ni, net) in problem.nets.iter().enumerate() {
             for (ti, t) in net.terminals.iter().enumerate() {
                 // nodes per layer of the pad
@@ -415,15 +425,8 @@ impl Model {
                     (false, _) => None,
                 };
                 match soldered {
-                    // each layer's contact is one patch; the layers meet only through the plating
-                    Some(l) => {
-                        for v in by_layer.values() {
-                            for w in v.windows(2) {
-                                merges.push((w[0], w[1]));
-                            }
-                        }
-                        lead_node.insert((ni, ti), by_layer[&l][0]);
-                    }
+                    // decided below, once it is known which layers the plating inside the pad joins
+                    Some(l) => split.push((ni, ti, by_layer.clone(), l, name())),
                     None => {
                         for w in nodes.windows(2) {
                             merges.push((w[0], w[1]));
@@ -515,6 +518,67 @@ impl Model {
                 }
                 barrel_nodes.insert((ni, bi), touched);
             }
+        }
+        // a pad with a soldered layer: each layer's contact is one patch and the layers meet only through the
+        // plating, if the barrels inside the pad join every layer of it to the soldered one; otherwise (overlapping
+        // holes whose barrel touches no copper, a blind via that ends short of a layer) the pad is held at one
+        // potential as without a soldered layer, and named
+        let mut plating_short: Vec<String> = Vec::new();
+        for (ni, ti, by_layer, l, name) in split {
+            let net = &problem.nets[ni];
+            let t = &net.terminals[ti];
+            let mut joined: Vec<LayerIndex> = vec![l];
+            let mut grew = true;
+            while grew {
+                grew = false;
+                for (bi, b) in net.barrels.iter().enumerate() {
+                    let inside = t.contacts.iter().any(|c| {
+                        let outline = Poly {
+                            outer: c.poly.outer.clone(),
+                            holes: Vec::new(),
+                        };
+                        mesh::inside_or_on(&outline, b.at)
+                    });
+                    if !inside {
+                        continue;
+                    }
+                    let touched = &barrel_nodes[&(ni, bi)];
+                    if touched.len() < 2 || !touched.iter().any(|(tl, _)| joined.contains(tl)) {
+                        continue;
+                    }
+                    for (tl, _) in touched {
+                        if !joined.contains(tl) {
+                            joined.push(*tl);
+                            grew = true;
+                        }
+                    }
+                }
+            }
+            if by_layer.keys().all(|k| joined.contains(k)) {
+                for v in by_layer.values() {
+                    for w in v.windows(2) {
+                        merges.push((w[0], w[1]));
+                    }
+                }
+                lead_node.insert((ni, ti), by_layer[&l][0]);
+            } else {
+                let nodes: Vec<usize> = by_layer.values().flatten().copied().collect();
+                for w in nodes.windows(2) {
+                    merges.push((w[0], w[1]));
+                }
+                lead_node.insert((ni, ti), nodes[0]);
+                plating_short.push(name);
+            }
+        }
+        if !plating_short.is_empty() {
+            assumptions.push(Assumption::new(
+                Assumption::PAD_PLATING_NOT_CHECKED,
+                format!(
+                    "through-hole pads {}: the plating inside the pad does not join all its layers to the soldered one, \
+                     so all their layers are held at one potential and the current in their plating is not checked",
+                    plating_short.join(", ")
+                ),
+            ));
         }
         let mut dev_nodes = Vec::new();
         for dev in &problem.devices {

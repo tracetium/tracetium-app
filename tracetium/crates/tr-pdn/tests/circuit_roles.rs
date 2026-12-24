@@ -2448,3 +2448,117 @@ fn a_later_drop_after_a_dropped_reference_gives_no_false_violation() {
         r.violations
     );
 }
+
+/// A 3 × 3 mm pad of p on every layer of `layers` at (19, 2), with `hole` drilled in it and the given barrels of p
+/// inside it, its lead soldered on the bottom layer; 2 A from a 5 V source on the top layer to gnd on the bottom.
+fn pad_with_barrels(layers: Vec<CopperLayer>, hole: Vec<Point>, barrels: Vec<Barrel>) -> DcResult {
+    let bottom = layers.len() as u32 - 1;
+    let holed = |x0: f64, x1: f64| {
+        let mut q = rect(x0, 0.5, x1, 3.5);
+        q.holes.push(hole.clone());
+        q
+    };
+    let mut lead = pad("L", "1", 0, holed(17.5, 20.5));
+    for l in 1..=bottom {
+        lead.contacts.push(LayerContact {
+            layer: LayerIndex(l),
+            poly: holed(17.5, 20.5),
+        });
+    }
+    lead.soldered = Some(LayerIndex(bottom));
+    let mut hot = net(
+        "p",
+        0,
+        vec![holed(0.0, 20.5)],
+        vec![pad("J", "1", 0, rect(0.0, 0.5, 1.0, 3.5)), lead],
+    );
+    for l in 1..=bottom {
+        hot.areas.push(LayerCopper {
+            layer: LayerIndex(l),
+            polys: vec![holed(17.5, 20.5)],
+        });
+    }
+    hot.barrels = barrels;
+    let gnd = net(
+        "gnd",
+        bottom,
+        vec![rect(0.0, 10.0, 20.0, 14.0)],
+        vec![
+            pad("J", "2", bottom, rect(0.0, 10.0, 1.0, 14.0)),
+            pad("L", "2", bottom, rect(19.0, 10.0, 20.0, 14.0)),
+        ],
+    );
+    solve_dc(&problem(
+        layers,
+        vec![hot, gnd],
+        vec![
+            src("s", 5.0, 0.0, dt("p", "J", "1"), dt("gnd", "J", "2")),
+            snk("l", 2.0, dt("p", "L", "1"), dt("gnd", "L", "2")),
+        ],
+    ))
+    .expect("solves as with the pad at one potential")
+}
+
+fn barrel(id: &str, x: f64, drill_mm: f64, from: u32, to: u32) -> Barrel {
+    Barrel {
+        id: id.into(),
+        at: p(x, 2.0),
+        drill_m: drill_mm * MM,
+        plating_m: 25e-6,
+        from: LayerIndex(from),
+        to: LayerIndex(to),
+    }
+}
+
+fn says_plating_not_checked(r: &DcResult) {
+    let a: Vec<_> = r
+        .assumptions
+        .iter()
+        .filter(|a| a.code == Assumption::PAD_PLATING_NOT_CHECKED)
+        .collect();
+    assert_eq!(a.len(), 1, "{:?}", r.assumptions);
+    assert!(
+        a[0].detail.contains("L.1") && a[0].detail.contains("does not join"),
+        "{}",
+        a[0].detail
+    );
+}
+
+#[test]
+fn a_pad_whose_overlapping_holes_join_no_barrel_is_held_at_one_potential_and_says_so() {
+    // the pad's 1.0 mm hole and a 0.5 mm via 0.6 mm beside it run into one hole that matches neither drill, so
+    // neither barrel joins the copper: the soldered bottom layer has no plating to the top
+    let hole = circ(19.3, 2.0, 0.85);
+    let r = pad_with_barrels(
+        two_layers(),
+        hole,
+        vec![
+            barrel("pad:L.1", 19.0, 1.0, 0, 1),
+            barrel("via", 19.6, 0.5, 0, 1),
+        ],
+    );
+    says_plating_not_checked(&r);
+}
+
+#[test]
+fn a_pad_with_only_a_blind_via_short_of_its_soldered_layer_is_held_at_one_potential_and_says_so() {
+    // four layers, an unplated 1.0 mm hole, a blind via from layer 0 to 1 a millimetre beside it: nothing joins
+    // the soldered bottom layer to the others
+    let z = [1.6, 1.1, 0.5, 0.0];
+    let layers: Vec<CopperLayer> = z
+        .iter()
+        .enumerate()
+        .map(|(i, &z)| CopperLayer {
+            index: LayerIndex(i as u32),
+            thickness_m: 35e-6,
+            z_m: z * MM,
+        })
+        .collect();
+    let mut hole = circ(19.0, 2.0, 0.5);
+    let r = pad_with_barrels(
+        layers,
+        std::mem::take(&mut hole),
+        vec![barrel("via", 20.0, 0.3, 0, 1)],
+    );
+    says_plating_not_checked(&r);
+}

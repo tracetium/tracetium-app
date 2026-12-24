@@ -185,7 +185,9 @@ pub struct Terminal {
     /// [`Barrel`] of its net). With it, the device connects on that layer's contact only and the current reaches the
     /// other layers through the pad's plating, which is checked like a via barrel. Without it, all contacts are held
     /// at one potential, the plating carries no current, and the solver names such pads in a
-    /// [`Assumption::PAD_PLATING_NOT_CHECKED`] entry.
+    /// [`Assumption::PAD_PLATING_NOT_CHECKED`] entry. The same holds where the barrels inside the pad do not join
+    /// every layer of it to the soldered one (overlapping holes that match no drill, a blind via that ends short of
+    /// the soldered layer).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub soldered: Option<LayerIndex>,
 }
