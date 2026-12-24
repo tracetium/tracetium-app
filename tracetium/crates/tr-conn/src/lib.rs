@@ -1384,6 +1384,9 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
                     } else if h.nested {
                         "of a harness that holds another harness"
                     } else {
+                        if h.out_of_range > 0 {
+                            out_of_range.push(harness::left_out(s.doc, h.out_of_range));
+                        }
                         let nodes = h.entries.iter().filter_map(|e| node_at(e.1)).collect();
                         harness_raw.push((l.text.trim().to_string(), nodes));
                         continue;
@@ -1402,7 +1405,7 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
                     .iter()
                     .position(|b| on_obj(b, p))
                     .and_then(|bi| bus_of_group.get(&grp[bi]).copied());
-                let params = sh
+                let params: Vec<(String, String)> = sh
                     .children(o.id)
                     .filter(|c| c.kind == SchKind::Parameter)
                     .map(|c| (c.name.clone(), c.text.clone()))
@@ -1425,10 +1428,11 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
                     None
                 } else {
                     harness::at(sh, p, &on_obj).map(|h| {
-                        if h.out_of_range > 0 && !rules.is_empty() {
-                            let n = h.out_of_range;
-                            out_of_range
-                                .push(format!("{}: {n} harness connector(s) or entries", s.doc));
+                        let class = one_sheet
+                            && opts.class_gen.net_manual
+                            && classes::class_name(&params).is_some();
+                        if h.out_of_range > 0 && (class || !rules.is_empty()) {
+                            out_of_range.push(harness::left_out(s.doc, h.out_of_range));
                         }
                         let nodes = h.entries.iter().filter_map(|e| node_at(e.1)).collect();
                         (nodes, h.nested, h.open_end)
@@ -2034,19 +2038,28 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
             type Target = (String, Option<String>, bool);
             let gen = &opts.class_gen;
             let mut open_end = false;
-            let targets: Result<Vec<Target>, &str> = match (&dir.net, &dir.bus, on_harness) {
+            let targets: Result<Vec<Target>, String> = match (&dir.net, &dir.bus, on_harness) {
                 (Some(net), _, _) => Ok(vec![(net.clone(), None, false)]),
                 (None, Some((label, members)), _) => {
                     let made = bus_classes.iter().any(|(name, _)| name == label);
                     if gen.net_bus && made && !classes::bad_name(label) && !members.is_empty() {
                         Ok(vec![(String::new(), Some(label.clone()), false)])
+                    } else if let Some(class) =
+                        bus_class::merged_into(label, &bus_classes).filter(|_| gen.net_bus)
+                    {
+                        // which class such a rule is for was not measured
+                        Err(format!(
+                            "is on the bus section {label}, whose nets are in the net class {class}"
+                        ))
                     } else {
-                        Err("is on a bus that has no net class")
+                        Err("is on a bus that has no net class".into())
                     }
                 }
-                (None, None, Some((_, true, _))) => Err("is on a harness that holds another harness"),
+                (None, None, Some((_, true, _))) => {
+                    Err("is on a harness that holds another harness".into())
+                },
                 (None, None, Some(_)) if gen.net_harness => {
-                    Err("is on a harness while net classes for named harnesses are on")
+                    Err("is on a harness while net classes for named harnesses are on".into())
                 }
                 (None, None, Some((nodes, _, open))) => {
                     open_end = open;
@@ -2056,12 +2069,12 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
                         nodes.into_iter().filter_map(&mut net_of).collect();
                     nets.retain(|n| seen.insert(n.clone()));
                     if nets.is_empty() {
-                        Err("is on a harness whose entries on this sheet have no net")
+                        Err("is on a harness whose entries on this sheet have no net".into())
                     } else {
                         Ok(nets.into_iter().map(|n| (n, None, true)).collect())
                     }
                 }
-                (None, None, None) => Err("touches no net"),
+                (None, None, None) => Err("touches no net".into()),
             };
             for (param, unique_id, text) in rules {
                 let Some(keys) = classes::rule_text_keys(&text) else {
@@ -2154,6 +2167,7 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
             format!("{w}: a connection point outside the coordinate range – the file is damaged, nothing connects there")
         })
         .collect();
+    nl.classes.lists_absent = one_sheet;
     nl.classes.warnings.extend(nl.damaged.iter().cloned());
     nl.rules_read = opts.class_gen.any();
     nl.rooms = classes::sheet_rooms(&opts.class_gen, &comps_in);

@@ -515,7 +515,7 @@ fn generate_rooms_of_a_sheet_asks_for_a_room_named_like_its_class() {
 const WIDTH: &str = "UNIONINDEX=0\u{a6}RULEKIND=Width\u{a6}NAME=W\u{a6}MAXLIMIT=25mil";
 
 /// A directive at (x, y) with one Width rule, rule parameter UniqueID `uid`.
-fn rule_directive(b: &mut B, (x, y): (f64, f64), uid: &str) {
+pub(super) fn rule_directive(b: &mut B, (x, y): (f64, f64), uid: &str) {
     let d = b.directive(x, y, &[]);
     let mut p = B::obj(SchKind::Parameter, x, y);
     p.owner = Some(d);

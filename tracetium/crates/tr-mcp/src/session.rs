@@ -1033,13 +1033,18 @@ fn layer_order_json(b: &tr_model::Board, l: tr_model::Layer) -> Value {
 /// The classes of a board as the PCB panel's class lists show them: net classes first, then component classes, then
 /// differential pair classes – each group in the board's own order. `auto` = a class the file format keeps itself
 /// ("All Components", "All Differential Pairs", a generated one): its member list in the file is not what it holds.
+/// `members_without_net` = what a net class lists although the board has no such net (a bus member nothing is on).
 fn board_classes_json(b: &tr_model::Board) -> Vec<Value> {
     let mut out: Vec<Value> = b
         .net_classes()
         .iter()
         .map(|c| {
             let members: Vec<Value> = c.nets.iter().map(|n| json!(b.net_name(Some(*n)))).collect();
-            json!({"kind": "net", "id": c.id.0, "name": c.name, "members": members})
+            let mut j = json!({"kind": "net", "id": c.id.0, "name": c.name, "members": members});
+            if !c.absent.is_empty() {
+                j["members_without_net"] = json!(c.absent);
+            }
+            j
         })
         .collect();
     out.extend(b.component_classes().iter().map(
