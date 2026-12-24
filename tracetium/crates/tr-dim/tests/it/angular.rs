@@ -8,13 +8,13 @@ use TextPosition as P;
 fn right_angle(radius: f64, style: Style) -> Angular {
     Angular {
         references: [
-            Point::mil(100.0, 0.0),
-            Point::mil(400.0, 0.0),
-            Point::mil(0.0, 100.0),
-            Point::mil(0.0, 400.0),
+            free(400.0, 0.0),
+            free(100.0, 0.0),
+            free(0.0, 400.0),
+            free(0.0, 100.0),
         ],
         radius: mil(radius),
-        sector: 1,
+        sector: 3,
         stored_text: None,
         style,
     }
@@ -45,7 +45,7 @@ fn an_angle_text_on_the_arc_runs_along_the_tangent_and_breaks_the_arc() {
         assert_eq!(d.arcs.len(), 2);
         assert_arc(&d.arcs[0], 0.0, 45.0 - 5.739_170);
         assert_arc(&d.arcs[1], 45.0 + 9.206_896, 45.0 - 9.206_896);
-        assert_eq!(d.findings, [Finding::AngularExtensionLines]);
+        assert_eq!(d.findings, []);
     }
 }
 
@@ -59,7 +59,9 @@ fn an_angle_text_above_the_arc_is_away_from_the_vertex() {
     assert_text(&d, (251.022_908, 342.946_789), -45.0);
     // below the vertex the same words change sides on the page
     let mut under = right_angle(500.0, style(P::Top));
-    under.references = under.references.map(|p| Point::new(p.x, -p.y));
+    under.references = under
+        .references
+        .map(|r| Reference::free(Point::new(r.point.x, -r.point.y)));
     let d = draw(&under);
     // middle (353.553391, -353.553391), tangent at 45 degrees, 80 across: (15, -145) / sqrt(2)
     assert_text(
@@ -143,31 +145,130 @@ fn a_text_as_long_as_the_arc_leaves_one_degree_at_the_end() {
     assert!(d.findings.contains(&Finding::SmallRadius));
 }
 
-#[test]
-fn the_sector_picks_one_of_four_angles() {
-    let mut a = right_angle(500.0, style(P::Center));
-    // the second line at 60 degrees
-    a.references[2] = Point::mil(0.0, 0.0);
-    a.references[3] = Point::mil(100.0, 100.0 * 3f64.sqrt());
-    for (sector, start, words) in [(1, 0.0, "60"), (2, 60.0, "120"), (3, 180.0, "60")] {
-        a.sector = sector;
-        // on the axes and at 60 degrees the value may be cut just below: see the test on cut values
-        let d = draw(&a);
-        assert!((d.arcs[0].start - start).abs() < 1e-4, "{:?}", d.arcs);
-        let shown: i32 = d.texts[0].words.parse().expect("a number");
-        let full: i32 = words.parse().expect("a number");
-        assert!(shown == full || shown == full - 1);
-        assert_eq!(d.findings.contains(&Finding::SectorNumbering), sector != 1);
+/// The first line at 0 degrees, the second at 40, both points 240 from the vertex.
+fn forty(sector: u8, radius: f64) -> Angular {
+    let on = |deg: f64, r: f64| {
+        let (y, x) = deg.to_radians().sin_cos();
+        free(r * x, r * y)
+    };
+    let mut style = style(P::Center);
+    style.extension_offset = mil(20.0);
+    Angular {
+        references: [
+            on(0.0, 900.0),
+            on(0.0, 240.0),
+            on(40.0, 900.0),
+            on(40.0, 240.0),
+        ],
+        radius: mil(radius),
+        sector,
+        stored_text: None,
+        style,
     }
+}
+
+/// From the start of the first piece to the end of the last.
+#[track_caller]
+fn assert_span(d: &Drawing, start: f64, end: f64) {
+    let last = d.arcs.last().expect("an arc");
+    let stop = (last.start + last.sweep).rem_euclid(360.0);
+    let stop = if stop < start { stop + 360.0 } else { stop };
+    assert!((d.arcs[0].start - start).abs() < 1e-4, "{:?}", d.arcs);
+    assert!((stop - end).abs() < 1e-4, "{:?}", d.arcs);
+}
+
+#[test]
+fn the_sector_picks_the_measured_one_of_four_angles() {
+    for (sector, start, end) in [
+        (1, 180.0, 220.0),
+        (2, 220.0, 360.0),
+        (3, 0.0, 40.0),
+        (4, 40.0, 180.0),
+    ] {
+        let mut a = forty(sector, 500.0);
+        let d = draw(&a);
+        assert_span(&d, start, end);
+        assert_eq!(d.findings, []);
+        // the order of the two lines does not matter
+        a.references.rotate_left(2);
+        assert_span(&draw(&a), start, end);
+    }
+    // the points of the first line changed over: it now runs towards 180 degrees, 140 from the second
+    let mut a = forty(3, 500.0);
+    a.references.swap(0, 1);
+    assert_span(&draw(&a), 40.0, 180.0);
     a.sector = 0;
     assert_eq!(a.draw(&hundred_by_thirty), Err(DimError::UnknownSector));
+}
+
+#[test]
+fn angle_extension_lines_run_from_the_measured_point_to_beyond_the_arc() {
+    // outwards to a larger radius, inwards to a smaller one
+    for (radius, end) in [(500.0, 520.0), (100.0, 80.0)] {
+        let mut a = forty(3, radius);
+        a.style.extension_line_width = mil(16.0);
+        a.style.arrow_line_width = mil(14.0);
+        let d = draw(&a);
+        assert_eq!(d.lines.len(), 2);
+        assert_line(&d.lines[0], (240.0, 0.0), (end, 0.0));
+        // cos 40 = 0.7660444, sin 40 = 0.6427876
+        assert_line(
+            &d.lines[1],
+            (183.850_666, 154.269_026),
+            (0.766_044_44 * end, 0.642_787_61 * end),
+        );
+        assert!(d.lines.iter().all(|l| l.width == mil(16.0)));
+        assert!(d.arcs.iter().all(|x| x.width == mil(14.0)));
+        assert!(d.heads.iter().all(|h| h.width == mil(14.0)));
+    }
+}
+
+#[test]
+fn an_angle_has_no_extension_line_beyond_the_vertex() {
+    // sector 1 is opposite both points, sector 4 has the second line on its own side
+    assert!(draw(&forty(1, 500.0)).lines.is_empty());
+    let d = draw(&forty(4, 500.0));
+    assert_eq!(d.lines.len(), 1);
+    assert_point(d.lines[0].start, (183.850_666, 154.269_026));
+    // from the vertex itself both are drawn, on whichever side the arc is
+    let mut a = forty(1, 500.0);
+    a.references[1] = free(0.0, 0.0);
+    a.references[3] = free(0.0, 0.0);
+    let d = draw(&a);
+    assert_eq!(d.lines.len(), 2);
+    assert_line(&d.lines[0], (0.0, 0.0), (-520.0, 0.0));
+}
+
+#[test]
+fn an_angle_extension_line_starts_a_gap_off_an_attached_track() {
+    // a track 50 wide and a pick gap of 8, towards the arc on either side
+    for (radius, start) in [(500.0, 273.0), (100.0, 207.0)] {
+        let mut a = forty(3, radius);
+        a.references[1].edge = Some(mil(25.0));
+        let d = draw(&a);
+        assert_point(d.lines[0].start, (start, 0.0));
+        assert_point(d.lines[1].start, (183.850_666, 154.269_026));
+    }
+}
+
+#[test]
+fn an_arc_through_the_measured_points_is_named() {
+    for radius in [230.0, 240.0, 250.0] {
+        assert!(draw(&forty(3, radius))
+            .findings
+            .contains(&Finding::ArcNearPoint));
+    }
+    // the gap reaches past the arc and its offset: no line is made up
+    let mut a = forty(3, 250.0);
+    a.references[1].edge = Some(mil(100.0));
+    assert_eq!(draw(&a).lines.len(), 1);
 }
 
 #[test]
 fn an_angle_is_cut_not_rounded() {
     let mut a = right_angle(500.0, style(P::Center));
     // 89.99 degrees
-    a.references[3] = Point::mil(300.0 * (0.01f64).to_radians().tan(), 400.0);
+    a.references[2] = free(300.0 * (0.01f64).to_radians().tan(), 400.0);
     assert_eq!(draw(&a).texts[0].words, "89");
     a.style.format.precision = 1;
     assert_eq!(draw(&a).texts[0].words, "89.9");
@@ -176,7 +277,7 @@ fn an_angle_is_cut_not_rounded() {
 #[test]
 fn parallel_lines_have_no_angle() {
     let mut a = right_angle(500.0, style(P::Center));
-    a.references[2] = Point::mil(100.0, 50.0);
-    a.references[3] = Point::mil(400.0, 50.0);
+    a.references[2] = free(400.0, 50.0);
+    a.references[3] = free(100.0, 50.0);
     assert_eq!(a.draw(&hundred_by_thirty), Err(DimError::NoDirection));
 }
