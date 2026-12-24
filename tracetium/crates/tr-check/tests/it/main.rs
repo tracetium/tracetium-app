@@ -19,6 +19,7 @@ mod online;
 mod pad_options;
 mod padexit;
 mod report;
+mod rule_limit_rounding;
 mod ruleset;
 mod surface;
 mod violation_message_precision;
