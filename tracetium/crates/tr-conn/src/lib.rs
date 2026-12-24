@@ -1826,9 +1826,9 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
             .extend(several_top_sheets(sheets, &refs, &shared_symbols));
     }
     nl.classes.warnings.extend(
-        off_sheet::clashes(&nl.nets)
+        same_name::nets_of_one_name(&nl.nets)
             .iter()
-            .map(|(name, nets)| off_sheet::clash_text(name, nets.len())),
+            .map(|(name, nets)| same_name::text(name, nets)),
     );
     // once for a sheet that is placed more than once
     let mut said = std::collections::HashSet::new();
@@ -1935,6 +1935,7 @@ pub mod params;
 pub mod physical;
 pub mod protel;
 mod rule_compare;
+pub mod same_name;
 pub mod sync;
 
 /// Elements of a bus name (`D[0..7]` → D0 … D7, `A[3..1]` → A3, A2, A1); `None` for a plain net name.

@@ -416,11 +416,41 @@ fn each_scope_joins_the_sheets_of_a_hierarchy_as_measured() {
             on("R3", "1", "R4"),
         );
         assert_eq!(got, want, "{scope:?}");
-        assert!(
-            nl.classes.warnings.is_empty(),
-            "one top sheet: {:?}",
-            nl.classes.warnings
-        );
+        // one top sheet, nothing to say about it; each name that stays on its sheet is two nets
+        let mut names = Vec::new();
+        if !want.0 {
+            names.push("LBL: 2 separate nets have this name – A.SchDoc (R1-1), B.SchDoc (R2-1); on a board");
+        }
+        if want.2 {
+            // the entry of the top sheet is not connected with the ports of its name
+            names.push("PRT: 2 separate nets have this name – A.SchDoc + B.SchDoc (R1-2 and 1 more pin), Top.SchDoc (R0-2); on a board");
+        }
+        if !want.3 {
+            names.push("VCC: 2 separate nets have this name – A.SchDoc (R3-1), B.SchDoc (R4-1); on a board");
+        }
+        let said = &nl.classes.warnings;
+        assert_eq!(said.len(), names.len(), "{scope:?} {said:?}");
+        for (s, n) in said.iter().zip(&names) {
+            assert!(s.starts_with(n), "{scope:?} {s}");
+        }
+        let sheets = [("Top.SchDoc", &t), ("A.SchDoc", &a), ("B.SchDoc", &b)];
+        let found: Vec<(String, Vec<String>)> = tr_conn::erc::check_project(&nl, &sheets, "")
+            .into_iter()
+            .filter(|v| v.kind == "Duplicate nets")
+            .map(|v| {
+                let mut docs: Vec<String> = v.places.into_iter().map(|p| p.doc).collect();
+                docs.sort();
+                (v.text, docs)
+            })
+            .collect();
+        assert_eq!(found.len(), names.len(), "{scope:?} {found:?}");
+        for ((text, docs), n) in found.iter().zip(&names) {
+            assert!(text.starts_with(n), "{scope:?} {text}");
+            assert!(
+                docs.starts_with(&["A.SchDoc".into(), "B.SchDoc".into()]),
+                "{docs:?}"
+            );
+        }
     }
 }
 

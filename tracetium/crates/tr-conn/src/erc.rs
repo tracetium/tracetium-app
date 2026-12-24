@@ -5,7 +5,7 @@
 //! * "Nets with no driving source" – input pins but no output / IO / open collector / open emitter / power / Hi-Z pin
 //!   and no power port on the net;
 //!
-//! * "Duplicate nets" (Q-400) – separate nets of one name, checked only where an Off Sheet Connector is on one of them.
+//! * "Duplicate nets" (Q-400, Q-390) – separate nets of one name ([`crate::same_name`]).
 //!   The number of this type in the project file is not known, so it is always an error (level UNVERIFIED).
 //! * "Off-grid object" (R20261103T0108) – a part, net label or directive (parameter set) whose location is off its
 //!   sheet's snap grid (text frames are not checked); matches the reference's 139 findings on a corpus project exactly.
@@ -326,7 +326,7 @@ pub fn check_with(nl: &Netlist, sheets: &[(&str, &Sheet)], levels: &Levels) -> V
             });
         }
     }
-    for (name, nets) in crate::off_sheet::clashes(&nl.nets) {
+    for (name, nets) in crate::same_name::nets_of_one_name(&nl.nets) {
         let mut places = Vec::new();
         for n in &nets {
             let names: Vec<&str> = n.identifiers.iter().map(|(_, t)| t.as_str()).collect();
@@ -335,7 +335,7 @@ pub fn check_with(nl: &Netlist, sheets: &[(&str, &Sheet)], levels: &Levels) -> V
         v.push(Violation {
             kind: "Duplicate nets",
             level: 2,
-            text: crate::off_sheet::clash_text(name, nets.len()),
+            text: crate::same_name::text(name, &nets),
             places,
         });
     }
