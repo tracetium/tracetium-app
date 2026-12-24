@@ -1,4 +1,14 @@
 {
+  "GeneralSpecs": {
+    "Size": {
+      "X": 20.1,
+      "Y": 20.1
+    },
+    "LayerNumber": 4,
+    "BoardThickness": 1.6,
+    "Finish": "None",
+    "ImpedanceControlled": true
+  },
   "MaterialStackup": [
     {
       "Type": "Legend",

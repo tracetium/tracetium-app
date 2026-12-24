@@ -70,7 +70,7 @@ pub fn board_parameters(board: &Board, variant: &Variant) -> BoardParameters {
             p.size = Some((r.width(), r.height()));
         }
     }
-    let t = board.stackup().thickness();
+    let t = board.stackup().board_thickness();
     p.thickness = (t > 0).then_some(t);
     let min_of = |slot: &mut Option<Coord>, v: Coord| {
         if v > 0 {

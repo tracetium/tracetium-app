@@ -14,7 +14,8 @@
 
 use crate::num::{decimal, mm_to_coord};
 use crate::sexpr::Node;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use tr_model::layer::{UNSET_DF, UNSET_DK};
 use tr_model::units::{um, Coord, UNITS_PER_MM};
 use tr_model::{CopperKind, DielectricKind, MaskCoat, StackEntry, Stackup};
 
@@ -22,10 +23,6 @@ use tr_model::{CopperKind, DielectricKind, MaskCoat, StackEntry, Stackup};
 const NEXT_PLY: &str = "addsublayer";
 /// Copper of a layer without a thickness: 35 µm, as in [`Stackup::simple`] (the tool saves the same value).
 const DEFAULT_COPPER_UM: f64 = 35.0;
-/// "Not in the file" of a single dielectric, as every reader stores it: no solid has εr 1 or no loss. What uses the
-/// values can tell them from real ones, which a made-up 4.5 would hide. The tool's job file shows the same pair.
-const UNSET_DK: f64 = 1.0;
-const UNSET_DF: f64 = 0.0;
 /// Limits of a believable value. A layer thicker than 100 mm is a damaged number, and the limit keeps every sum of
 /// thicknesses far from the end of the number range.
 const MAX_THICKNESS: Coord = 100 * UNITS_PER_MM;
@@ -42,6 +39,7 @@ pub(crate) fn read_stackup(
     total: Option<Coord>,
     stack: &mut Stackup,
 ) -> Vec<String> {
+    stack.finished_thickness = total.filter(|t| *t > 0);
     let Some(list) = root
         .child(src, "setup")
         .and_then(|s| s.child(src, "stackup"))
@@ -53,6 +51,8 @@ pub(crate) fn read_stackup(
     let mut r = StackReader {
         src,
         entries: Vec::new(),
+        names: HashSet::new(),
+        next_number: HashMap::new(),
         masks: [None, None],
         notes: BTreeSet::new(),
     };
@@ -75,6 +75,10 @@ pub(crate) fn read_stackup(
 struct StackReader<'a> {
     src: &'a str,
     entries: Vec<StackEntry>,
+    /// Dielectric names in use, in lower case, and the number to try next behind a repeated one: a damaged file may
+    /// repeat one name thousands of times.
+    names: HashSet<String>,
+    next_number: HashMap<String, usize>,
     masks: [Option<MaskCoat>; 2],
     notes: BTreeSet<String>,
 }
@@ -137,19 +141,22 @@ impl StackReader<'_> {
 
     /// The name of a dielectric, with a number behind it when an earlier one has the same: the manufacturing outputs
     /// find a dielectric by its name.
-    fn unique(&self, name: &str) -> String {
-        let taken = |n: &str| {
-            self.entries.iter().any(|e| {
-                matches!(e, StackEntry::Dielectric { name, .. }
-                    if name.eq_ignore_ascii_case(n) || name.starts_with(&format!("{n} (")))
-            })
-        };
+    fn unique(&mut self, name: &str) -> String {
         let mut out = name.to_string();
-        let mut k = 2;
-        while taken(&out) {
+        let k = self
+            .next_number
+            .entry(name.to_ascii_lowercase())
+            .or_insert(2);
+        while self.names.contains(&out.to_ascii_lowercase()) {
             out = format!("{name} #{k}");
-            k += 1;
+            *k += 1;
         }
+        // the plies of `X` are called `X (1/2)` …, so a layer called that way takes `X` too
+        let used = out.to_ascii_lowercase();
+        if let Some(at) = used.rfind(" (") {
+            self.names.insert(used[..at].to_string());
+        }
+        self.names.insert(used);
         out
     }
 
@@ -182,6 +189,7 @@ impl StackReader<'_> {
                     ));
                 }
             }
+            self.names.insert(name.to_ascii_lowercase());
             self.entries.push(StackEntry::Dielectric {
                 name,
                 kind,
@@ -223,7 +231,8 @@ impl StackReader<'_> {
         decimal(&find(items, self.src, name)?.arg(self.src, 0)?).filter(|v| range.contains(v))
     }
 
-    /// The file states the board thickness twice (stack-up and general settings); the stack-up counts. The masks are
+    /// The file states the board thickness twice (stack-up and general settings): the stack-up gives the geometry, the
+    /// general value goes into the manufacturing data, as the tool writes it (MEASURED, version 7). The masks are
     /// part of the general value (MEASURED: real files add up exactly with them). A difference above 10 %, the usual
     /// tolerance of a finished board, is worth a note.
     fn compare_total(&mut self, total: Option<Coord>) {
@@ -243,7 +252,7 @@ impl StackReader<'_> {
         if (sum - i128::from(total)).abs() * 10 > i128::from(total) {
             let mm = |v: i128| v as f64 / UNITS_PER_MM as f64;
             self.notes.insert(format!(
-                "the stack-up adds up to {:.3} mm but the board thickness is set to {:.3} mm, stack-up used",
+                "the stack-up adds up to {:.3} mm but the board thickness is set to {:.3} mm; manufacturing data state the latter",
                 mm(sum),
                 mm(i128::from(total))
             ));

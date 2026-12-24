@@ -606,7 +606,7 @@ impl OpenProject {
                     let ed = tr_edit::BoardEditor::new(file.board.clone());
                     // a stack-up that is not in the file, or not usable, is said in Messages with the board
                     let stats = tr_io_refeda::pcbdoc::PcbReadStats {
-                        skipped: file.stack_notes.clone(),
+                        notes: file.stack_notes.clone(),
                         ..Default::default()
                     };
                     if let Some(k) = self.kicad.as_mut() {

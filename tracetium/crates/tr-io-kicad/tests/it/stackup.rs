@@ -199,6 +199,31 @@ fn an_unusable_stackup_is_not_taken_over_in_part() {
 }
 
 #[test]
+fn the_general_board_thickness_is_kept_beside_the_layers() {
+    let finished = |f: &BoardFile| f.board.stackup().finished_thickness;
+    let f = read(BOARD);
+    assert_eq!(finished(&f), Some(mm(1.6)));
+    assert_eq!(f.board.stackup().board_thickness(), mm(1.6));
+    let f = changed("(general (thickness 1.6))", "(general)");
+    assert_eq!(finished(&f), None);
+    assert_eq!(f.board.stackup().board_thickness(), mm(1.5518));
+}
+
+/// A file of about 1 MB with one dielectric name in every line; the search for a free name must not grow with the
+/// square of the list. The old search needed minutes for a tenth of it.
+#[test]
+fn thousands_of_dielectrics_with_one_name_are_read_and_stay_apart() {
+    let line = "(layer \"dielectric 2\" (type \"core\") (thickness 0.001) (epsilon_r 4) (loss_tangent 0.02))";
+    let n = 10_000;
+    let start = "(layer \"In2.Cu\" (type \"copper\")";
+    let f = changed(start, &format!("{}{start}", format!("{line}\n").repeat(n)));
+    let names: std::collections::HashSet<_> =
+        plies(f.board.stackup()).into_iter().map(|p| p.0).collect();
+    assert_eq!(names.len(), n + 5);
+    assert!(names.contains("dielectric 2 #10001"));
+}
+
+#[test]
 fn an_empty_stackup_keeps_the_default() {
     let start = BOARD.find("(layer \"F.SilkS\" (type").unwrap();
     let end = BOARD.find("(copper_finish").unwrap();
