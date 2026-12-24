@@ -1072,6 +1072,15 @@ pub(crate) fn power_style_combo(
     style_combo(ui, id, cur, None, &tr_render::power::STYLES)
 }
 
+/// Style drop-down of an Off Sheet Connector (QUEUE Q-400).
+pub(crate) fn off_sheet_style_combo(
+    ui: &mut egui::Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    cur: i32,
+) -> Option<i32> {
+    style_combo(ui, id, cur, None, &tr_render::off_sheet::STYLES)
+}
+
 /// [`power_style_combo`] over any list of styles, with the shown text overridden (`Some("*")` for a multi-selection
 /// with mixed styles).
 fn style_combo(

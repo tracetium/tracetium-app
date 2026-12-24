@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use crate::fmt::push_mm;
+use crate::fmt::push_mm_fixed;
 use crate::gerber::{push_attr_field, GerberOptions};
 use tr_model::{Board, HoleKind};
 
@@ -201,13 +201,15 @@ fn func_text(span: Span, f: DrillFunc) -> String {
     format!("{p},{},{f}", span.kind_text())
 }
 
-/// Excellon numbers always carry a decimal point (`1.0`, not `1`), so zero-suppression rules never apply.
+/// The number format comment, right after `M48`. A CAM editor that reads the digits of a coordinate and not its
+/// decimal point (measured with RefEDA's) takes the places from this line; without it, or with a number that has fewer
+/// decimals than it says, the holes land elsewhere. To every other reader it is a comment.
+const FILE_FORMAT: &str = ";FILE_FORMAT=4:6";
+
+/// Excellon numbers always carry a decimal point, so zero-suppression rules never apply, and always the six decimals
+/// of [`FILE_FORMAT`]: whole nanometres, nothing is rounded.
 fn push_dec(out: &mut Vec<u8>, nm: Nm) {
-    let start = out.len();
-    push_mm(out, nm);
-    if !out[start..].contains(&b'.') {
-        out.extend_from_slice(b".0");
-    }
+    push_mm_fixed(out, nm, 6);
 }
 
 /// Coordinates are clamped to ±9999.999999 mm like the Gerber files' (the decimal format itself has no limit, but
@@ -240,7 +242,9 @@ pub fn excellon_file(set: &DrillSet, copper_layers: u8, opts: &GerberOptions) ->
 pub fn write_excellon(set: &DrillSet, copper_layers: u8, opts: &GerberOptions) -> Vec<u8> {
     let (la, lb) = set.span.layers(copper_layers);
     let mut out = Vec::with_capacity(256 + set.hit_count() * 24);
-    out.extend_from_slice(b"M48\n; #@! TF.GenerationSoftware,Tracetium,tr-out,");
+    out.extend_from_slice(
+        format!("M48\n{FILE_FORMAT}\n; #@! TF.GenerationSoftware,Tracetium,tr-out,").as_bytes(),
+    );
     push_attr_field(&mut out, &opts.software_version);
     out.push(b'\n');
     if let Some(d) = &opts.creation_date {
@@ -324,7 +328,8 @@ pub fn relative_to_origin(bytes: &[u8], origin: (Nm, Nm)) -> Vec<u8> {
         match hit {
             Some((code, p)) => {
                 out.extend_from_slice(code.as_bytes());
-                push_xy(&mut out, Pt::new(p.x - origin.0, p.y - origin.1));
+                let (x, y) = (p.x.saturating_sub(origin.0), p.y.saturating_sub(origin.1));
+                push_xy(&mut out, Pt::new(x, y));
                 out.push(b'\n');
             }
             None => out.extend_from_slice(line.as_bytes()),
@@ -361,6 +366,33 @@ mod t {
         }
     }
 
+    /// An origin far off the board: the move ends at the limit of the format, is reported by the moved file and leaves
+    /// no count behind for the next one.
+    #[test]
+    fn a_far_origin_is_clamped_and_reported() {
+        let file = |name: &str, bytes: &[u8]| crate::OutFile {
+            name: name.into(),
+            bytes: bytes.to_vec(),
+            skipped: Vec::new(),
+        };
+        for far in [-20_000_000_000, i64::MIN] {
+            let mut drill = file("drill_pth.drl", b"T1\nX1.0Y2.0\nM30\n");
+            crate::count_from_origin(&mut drill, (far, 0));
+            let text = String::from_utf8(drill.bytes).unwrap();
+            assert_eq!(text, "T1\nX9999.999999Y2.000000\nM30\n");
+            assert_eq!(drill.skipped, vec![(crate::fmt::CLAMPED_WHAT, 1)]);
+            let mut copper = file("top.gbr", b"%FSLAX46Y46*%\nX1000000Y2000000D03*\n");
+            crate::count_from_origin(&mut copper, (far, 0));
+            let text = String::from_utf8(copper.bytes).unwrap();
+            assert!(text.ends_with("X9999999999Y2000000D03*\n"), "{text}");
+            assert_eq!(copper.skipped, vec![(crate::fmt::CLAMPED_WHAT, 1)]);
+            assert_eq!(crate::fmt::take_clamped(), 0);
+        }
+        let mut other = file("job.gbrjob", b"X1Y1");
+        crate::count_from_origin(&mut other, (5, 5));
+        assert_eq!(other.bytes, b"X1Y1");
+    }
+
     #[test]
     fn small_drill_exact() {
         use tr_model::{mm, Hole, PadShape, Point};
@@ -395,13 +427,57 @@ mod t {
             ..Default::default()
         };
         let s = String::from_utf8(write_excellon(&sets[0], 4, &opts)).unwrap();
-        let expect = "M48\n; #@! TF.GenerationSoftware,Tracetium,tr-out,0\n; #@! TF.FileFunction,Plated,1,4,PTH\n\
-; #@! TF.FilePolarity,Positive\nFMAT,2\nMETRIC\nG90\n; #@! TA.AperFunction,Plated,PTH,ViaDrill\nT1C0.3\n\
-; #@! TA.AperFunction,Plated,PTH,ComponentDrill\nT2C0.8\n%\nG05\nT1\nX1.0Y2.5\nT2\nG00X0.0Y0.0\nM15\nG01X2.0Y0.0\nM16\nG05\nM30\n";
+        let expect = "M48\n;FILE_FORMAT=4:6\n; #@! TF.GenerationSoftware,Tracetium,tr-out,0\n; #@! TF.FileFunction,Plated,1,4,PTH\n\
+; #@! TF.FilePolarity,Positive\nFMAT,2\nMETRIC\nG90\n; #@! TA.AperFunction,Plated,PTH,ViaDrill\nT1C0.300000\n\
+; #@! TA.AperFunction,Plated,PTH,ComponentDrill\nT2C0.800000\n%\nG05\nT1\nX1.000000Y2.500000\nT2\nG00X0.000000Y0.000000\nM15\nG01X2.000000Y0.000000\nM16\nG05\nM30\n";
         assert_eq!(s, expect);
         let s = String::from_utf8(write_excellon(&sets[3], 4, &opts)).unwrap();
         assert!(s.contains("; #@! TF.FileFunction,Plated,2,3,Buried\n"));
-        assert!(s.contains("; #@! TA.AperFunction,Plated,Buried,ViaDrill\nT1C0.2\n"));
+        assert!(s.contains("; #@! TA.AperFunction,Plated,Buried,ViaDrill\nT1C0.200000\n"));
+    }
+
+    /// Reading only the digits, with the places of the format line, gives the same positions as reading the numbers:
+    /// both kinds of reader see every hole where it is, to the nanometre.
+    #[test]
+    fn digits_alone_give_the_same_positions() {
+        let at = [
+            (0, 0),
+            (94_680_000, 8_500_000),
+            (-1, 12_700),
+            (-25_412_345, 1),
+            (9_999_999_999, -9_999_999_999),
+        ];
+        let set = DrillSet {
+            span: Span::Pth,
+            tools: vec![(
+                (300_000, DrillFunc::ViaDrill),
+                at.iter()
+                    .map(|(x, y)| Hit::Drill(Pt::new(*x, *y)))
+                    .collect(),
+            )],
+            skipped: Default::default(),
+        };
+        let text = String::from_utf8(write_excellon(&set, 2, &Default::default())).unwrap();
+        let format = text.lines().nth(1).unwrap();
+        let (int, dec) = format
+            .strip_prefix(";FILE_FORMAT=")
+            .and_then(|f| f.split_once(':'))
+            .unwrap();
+        let (int, dec): (usize, usize) = (int.parse().unwrap(), dec.parse().unwrap());
+        assert_eq!(dec, 6, "one digit = 1 nm");
+        let digits = |n: &str| {
+            let (whole, frac) = n.trim_start_matches('-').split_once('.').unwrap();
+            assert!(whole.len() <= int && frac.len() == dec, "{n}");
+            n.replace('.', "").parse::<Nm>().unwrap()
+        };
+        let got: Vec<(Nm, Nm)> = text
+            .lines()
+            .filter_map(|l| l.strip_prefix('X')?.split_once('Y'))
+            .map(|(x, y)| (digits(x), digits(y)))
+            .collect();
+        assert_eq!(got, at);
+        let tool = text.lines().find_map(|l| l.strip_prefix("T1C")).unwrap();
+        assert_eq!(digits(tool), 300_000);
     }
 
     #[test]
