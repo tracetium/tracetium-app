@@ -6,6 +6,7 @@
 
 mod gerber_file_names;
 mod independent_reader;
+mod not_fitted_paste;
 mod pad_shapes_read_back;
 mod robust_readers;
 mod roundtrip;

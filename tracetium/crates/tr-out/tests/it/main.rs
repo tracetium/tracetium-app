@@ -26,6 +26,7 @@ mod mask_offset;
 mod mask_paste_fills;
 mod mirrored_print;
 mod net_exports;
+mod not_fitted_paste_image;
 mod odbpp;
 mod odbpp_comp_layers;
 mod odbpp_custom_pad_openings;

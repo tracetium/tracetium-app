@@ -22,6 +22,22 @@ impl Variant {
     pub fn fitted(&self, c: &Component) -> bool {
         !self.not_fitted.contains(&c.designator)
     }
+
+    /// Ids of the board's components this variant does not fit (designators without a component are ignored).
+    pub fn not_fitted_ids(
+        &self,
+        board: &Board,
+    ) -> std::collections::HashSet<tr_model::ComponentId> {
+        if self.not_fitted.is_empty() {
+            return Default::default();
+        }
+        board
+            .components()
+            .iter()
+            .filter(|c| !self.fitted(c))
+            .map(|c| c.id)
+            .collect()
+    }
 }
 
 /// RFC 4180 field.
