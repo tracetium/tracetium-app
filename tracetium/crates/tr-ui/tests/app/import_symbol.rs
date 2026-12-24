@@ -139,6 +139,23 @@ fn the_symbols_of_a_file_become_parts_with_their_pins_and_bodies() {
     );
     assert_eq!(r.parts[1].designator, "D?");
     assert!(r.parts[1].graphics >= 2, "{:?}", r.parts[1]);
+    // every graphic is a body of its part, also once the part is placed and its sheet is saved (Q-452)
+    let body = |o: &&tr_model::sch::SchObject| o.props.get("IsNotAccesible") == Some("T");
+    assert_eq!(
+        dual.objects.iter().filter(body).count(),
+        r.parts[0].graphics
+    );
+    assert_eq!(led.objects.iter().filter(body).count(), r.parts[1].graphics);
+    let blank = tr_io_refeda::blank::blank_schdoc_bytes().unwrap();
+    let sheet = tr_io_refeda::schdoc::read_schdoc_bytes("A.SchDoc", &blank).unwrap();
+    let mut ed = tr_edit::SheetEditor::new(sheet);
+    ed.paste(&led.objects, Point::mil(3000.0, 3000.0), "Place Part");
+    let out = dir.join("A.SchDoc");
+    tr_io_refeda::schdoc::write_schdoc(&ed.sheet, Some(&blank), &out).unwrap();
+    let back = tr_io_refeda::schdoc::read_schdoc(&out).unwrap();
+    let marked: Vec<SchKind> = back.live().filter(body).map(|o| o.kind).collect();
+    assert_eq!(marked.len(), r.parts[1].graphics);
+    assert!(!marked.contains(&SchKind::Pin) && !marked.contains(&SchKind::Designator));
     // the library's other parts still read; a second import of the same names writes nothing
     let before = std::fs::read(&lib).unwrap();
     let e = p

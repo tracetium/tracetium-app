@@ -1111,12 +1111,25 @@ pub mod new {
         p.set("Designator", designator);
         object(0, p)
     }
+    /// Marks a graphic as the body of a symbol: `IsNotAccesible=T` (the spelling of the format), right after the owner.
+    /// With it a click on the body selects the whole part in the reference tool, without it only the graphic
+    /// (measured on a rectangle of a placed part, Q-452).
+    pub fn symbol_body(p: &mut Props) {
+        const KEY: &str = "IsNotAccesible";
+        p.remove(KEY);
+        let after = |k: &str| p.0.iter().position(|(a, _)| a.eq_ignore_ascii_case(k));
+        let at = after("OwnerIndex")
+            .or_else(|| after("RECORD"))
+            .map_or(0, |i| i + 1);
+        p.0.insert(at, (KEY.into(), "T".into()));
+    }
     /// Library graphics (R5 library editor): a line (record 13) from `a` to `b`, keys as in the corpus library lines.
     pub fn lib_line(a: Point, b: Point) -> SchObject {
         let mut p = Props(vec![
             ("RECORD".into(), "13".into()),
             ("OwnerPartId".into(), "1".into()),
         ]);
+        symbol_body(&mut p);
         at(&mut p, a);
         coord_props(&mut p, "Corner.X", b.x);
         coord_props(&mut p, "Corner.Y", b.y);
@@ -1135,6 +1148,7 @@ pub mod new {
             ("RECORD".into(), "14".into()),
             ("OwnerPartId".into(), "1".into()),
         ]);
+        symbol_body(&mut p);
         at(&mut p, lo);
         coord_props(&mut p, "Corner.X", hi.x);
         coord_props(&mut p, "Corner.Y", hi.y);

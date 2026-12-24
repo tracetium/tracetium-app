@@ -331,3 +331,30 @@ fn a_failed_self_check_leaves_the_library_as_it_was() {
     assert!(!d.join("Sample.SchLib.tmp").exists());
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// Every body graphic of a new part says that it is one (Q-452), else a click on it selects the graphic, not the part.
+#[test]
+fn the_body_graphics_of_a_new_part_are_marked_as_its_body() {
+    let d = dir("body");
+    let path = d.join("Body.SchLib");
+    let mut objects = ldo_objects();
+    let mut line =
+        tr_io_refeda::schdoc::new::lib_line(Point::mil(0.0, 0.0), Point::mil(100.0, 0.0));
+    tr_io_refeda::schdoc::sync_props(&mut line);
+    objects.insert(2, edit(line.props));
+    // the implementation list moved by one record
+    objects[5].props.set("OwnerIndex", "4");
+    schlib::add_schlib_component_with_objects(None, &path, "LDO3", "", &objects).unwrap();
+    let bytes = std::fs::read(&path).unwrap();
+    let data = stream(&bytes, "/LDO3/Data");
+    let raw = String::from_utf8_lossy(&data).into_owned();
+    for start in ["|RECORD=14|", "|RECORD=13|"] {
+        assert!(
+            raw.contains(&format!("{start}ISNOTACCESIBLE=T|OWNERPARTID=1|")),
+            "{raw}"
+        );
+    }
+
+    // a pin, the designator and the models are no body
+    assert_eq!(raw.matches("ISNOTACCESIBLE").count(), 2);
+}

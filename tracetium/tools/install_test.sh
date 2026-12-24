@@ -790,8 +790,10 @@ placetabl_saved = [_ptl.count(b"\x14\x00\x00\x00\xe2\xff\x00\x00\x00\x00\x02A1\x
                    _ptl.count(b"\x14\x00\x00\x00\xc4\xff\x00\x00\x00\x00\x02A2\x02A2"), _ptl.count(b"\x02A3"),
                    sum(1 for r in _ptlr if r.startswith(b"|RECORD=13|") and b"|LineWidth=2|" in r),
                    sum(1 for r in _ptlr if r.startswith(b"|RECORD=14|") and b"|Location.X=30|" in r and b"ISSOLID" not in r.upper()),
-                   open(os.path.join(sys.argv[6], "sample_placetabl", "Sample.PcbLib"), "rb").read().count(b"\x02P5\x01")]
-placetabl_ok = placetabl_saved == [1, 1, 0, 1, 1, 1]
+                   open(os.path.join(sys.argv[6], "sample_placetabl", "Sample.PcbLib"), "rb").read().count(b"\x02P5\x01"),
+                   # Q-452: both drawn graphics are the body of the symbol
+                   sum(1 for r in _ptlr if b"|ISNOTACCESIBLE=T|" in r.upper())]
+placetabl_ok = placetabl_saved == [1, 1, 0, 1, 1, 1, 2]
 sheets_ok = sheets_ok and uptl.get("ok") is True and uptl.get("steps_done") == uptl.get("steps_total") and placetabl_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and uptl.get(\"ok\") is True and uptl.get(\"steps_done\") == uptl.get(\"steps_total\") and pla")
 # QUEUE Q-010: placement defaults survive a restart – placement.json after the first run holds SIG7, the second run
