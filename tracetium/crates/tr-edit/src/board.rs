@@ -67,6 +67,8 @@ pub struct ClipComponent {
     /// User component classes the original was a member of when copied (Q-059, Paste Special › Add to component
     /// class).
     pub classes: Vec<String>,
+    /// What the file writer needs to store the copy on another board (`Board::footprint_records`), if known.
+    pub records: Option<Arc<tr_model::FootprintRecords>>,
 }
 
 /// The next designator after `d` that is not in `taken` (RefEDA paste without "Duplicate designator"): the trailing
@@ -1094,6 +1096,7 @@ impl BoardEditor {
                     .component_classes_of(&comp.designator)
                     .map(str::to_string)
                     .collect(),
+                records: b.footprint_records(cid).cloned(),
                 parts,
             });
         }
@@ -1362,6 +1365,9 @@ impl BoardEditor {
                 let mut comp = cc.comp.clone();
                 comp.designator = des;
                 let id = b.add_component_copy(&comp, &parts);
+                if let Some(r) = &cc.records {
+                    b.set_footprint_records(id, r.clone());
+                }
                 b.translate(id, offset);
                 out.push(id.into());
             }
