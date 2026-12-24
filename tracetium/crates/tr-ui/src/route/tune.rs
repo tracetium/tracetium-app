@@ -93,7 +93,7 @@ impl TargetMode {
 #[serde(default)]
 pub struct TunePrefs {
     pub pattern: TunePattern,
-    /// Corners of the bumps: 45° miters (off) or arcs (on). One net and skew tuning; a pair keeps miters.
+    /// Corners of the bumps: 45° miters (off) or arcs (on). A pair takes one round pattern for both members.
     pub arcs: bool,
     /// Largest bump height; `None` = four times the space (skew tuning: one and a half).
     pub max_amplitude: Option<tr_model::Coord>,
@@ -150,7 +150,7 @@ impl TunePrefs {
         ms.min_amplitude = min;
         ms.max_amplitude = self.max_amplitude.unwrap_or(max).max(min);
         ms.chamfer = ms.spacing * tr_model::Coord::from(self.miter_pct.min(Self::MAX_MITER)) / 100;
-        ms.arcs = self.arcs && kind != TuneKind::Pair;
+        ms.arcs = self.arcs;
         ms
     }
 
@@ -496,16 +496,11 @@ pub(crate) fn frame(
 
     // the pattern keys (rows of `keys.rs`): they step from the values in use
     if f.next_corner {
-        if kind == TuneKind::Pair {
-            out.messages
-                .push(format!("{name}: a pair keeps mitered corners"));
-        } else {
-            prefs.arcs = !prefs.arcs;
-            out.messages.push(format!(
-                "{name}: corners {}",
-                if prefs.arcs { "arcs" } else { "mitered" }
-            ));
-        }
+        prefs.arcs = !prefs.arcs;
+        out.messages.push(format!(
+            "{name}: corners {}",
+            if prefs.arcs { "arcs" } else { "mitered" }
+        ));
     }
     if f.toggle_gauge {
         prefs.gauge = !prefs.gauge;
@@ -1036,9 +1031,7 @@ pub(crate) fn form(
             ui.radio_value(&mut prefs.pattern, p, p.label());
         }
     });
-    if kind != TuneKind::Pair {
-        ui.checkbox(&mut prefs.arcs, "Arc corners (Space)");
-    }
+    ui.checkbox(&mut prefs.arcs, "Arc corners (Space)");
     egui::Grid::new("place_tune_pattern")
         .num_columns(2)
         .show(ui, |ui| {
@@ -1234,10 +1227,7 @@ mod tests {
         assert_eq!(ms.max_amplitude, tr_model::units::mm(3.0));
         assert_eq!(ms.chamfer, tr_model::units::mm(0.5));
         assert!(ms.arcs);
-        assert!(
-            !p.settings(base, TuneKind::Pair).arcs,
-            "a pair keeps miters"
-        );
+        assert!(p.settings(base, TuneKind::Pair).arcs);
         assert!(p.settings(base, TuneKind::Skew).arcs);
         // skew bumps are small unless the user asks for more
         let d = TunePrefs::default().settings(base, TuneKind::Skew);

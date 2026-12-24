@@ -3830,6 +3830,7 @@ _q42 = {"dragshove": json.load(open(os.path.join(sys.argv[6], "ui_script_dragsho
         "tuneskew": json.load(open(os.path.join(sys.argv[6], "ui_script_tuneskew.json"))),
         "matched": json.load(open(os.path.join(sys.argv[6], "ui_script_matched.json"))),
         "tuneclip": json.load(open(os.path.join(sys.argv[6], "ui_script_tuneclip.json"))),
+        "tunepairarc": json.load(open(os.path.join(sys.argv[6], "ui_script_tunepairarc.json"))),
         # Q-051 (router quality) scripts ride the same check: ran to the end, preview times, saved records
         "routemodes": json.load(open(os.path.join(sys.argv[6], "ui_script_routemodes.json"))),
         # Q-095: the router leftovers (accelerators, rule picks, boundaries, blocking rule, lock mark, break)
@@ -3850,6 +3851,8 @@ _q42_want = {"dragshove": (lambda a: a == 4, [_q42_i(10511811, 11299213, 1500000
              "tuneskew": (lambda a: a >= 10, [_q42_i(2519685, 3228346, 2519685) + _q42_any(1) + _q42_w]),
              # tuneclip: five full bumps of eight pieces and the ends, the first piece from the SIG pad to the pattern
              "tuneclip": (lambda a: a == 41, [_q42_i(6300000, 6000000) + _q42_any(1) + _q42_i(6000000, 100000)]),
+             # tunepairarc: the straight pieces and the arcs of both members, the first piece from pad P1
+             "tunepairarc": (lambda a: a == 19, [_q42_i(2519685, 3228346, 2519685) + _q42_any(1) + _q42_w]),
              # routemodes: the crossing track where Place › Line put it (19.0 mm, 17.8 … 25.4 mm), the first piece
              # from the GND pad, the Stop At First Obstacle piece (its end x is checked below)
              "routemodes": (lambda a: a == 8, [_q42_i(7480315, 7007874, 7480315, 10000000, 100000), _q42_i(5700000, 6000000, 5700000) + _q42_any(1) + _q42_w, _q42_i(5708661, 8503937) + _q42_any(1) + _q42_i(8503937, 100000)]),
@@ -3880,8 +3883,8 @@ for _n, _u in _q42.items():
         _m = [_re.search(r"(\d+) added", x.get("detail", "")) for x in _u.get("steps", []) if x["path"].startswith("Messages: Saved")]
         _added = int(_m[-1].group(1)) if _m and _m[-1] else -1
         _saved = _q42_want[_n][0](_added) and all(_re.search(_p, _b, _re.S) for _p in _q42_want[_n][1])
-        if _n == "pairarc":
-            # the two member arcs went into a new Arcs6 storage (the fresh sample has none)
+        if _n in ("pairarc", "tunepairarc"):
+            # the arcs of the two members went into a new Arcs6 storage (the fresh sample has none)
             _saved = _saved and (_arcs6 in _b) and (_arcs6 not in _ta0)
     _pv = (_u.get("extra") or {}).get("preview_ms") or {}
     for _k, _v in sorted(_pv.items()):

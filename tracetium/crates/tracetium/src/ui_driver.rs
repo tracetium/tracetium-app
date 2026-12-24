@@ -4180,6 +4180,7 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
         }
         "tune" => route_scripts::tune(arg),
         "tuneclip" => tune_scripts::tuneclip(arg),
+        "tunepairarc" => tune_scripts::tunepairarc(arg),
         "pair" => route_scripts::pair(arg),
         "layout" => route_scripts::layout(arg),
         "routepanel" => route_scripts::routepanel(arg),
