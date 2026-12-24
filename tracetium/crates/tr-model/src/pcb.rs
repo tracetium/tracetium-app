@@ -359,6 +359,17 @@ pub struct MaskSides {
     pub own_bottom: Option<(Expansion, Expansion)>,
 }
 
+impl MaskSides {
+    /// For the pad on the other side of the board: a bottom value of its own stays where it is, as in the file.
+    pub(crate) fn flipped(self) -> MaskSides {
+        MaskSides {
+            no_paste: self.no_paste.map(Side::flip),
+            tented: self.tented.map(Side::flip),
+            own_bottom: self.own_bottom,
+        }
+    }
+}
+
 impl Pad {
     /// The difference between the sides that still counts with the pad's masks as they are now.
     pub fn mask_sides(&self) -> MaskSides {

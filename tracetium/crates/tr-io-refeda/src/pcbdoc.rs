@@ -16,6 +16,14 @@ use tr_model::shape::{ArcEdge, Contour, Shape, Vertex};
 use tr_model::units::{from_refeda, mil, to_refeda, Coord, Point};
 use tr_model::{Board, BoardBuilder, ComponentId, NetId};
 
+#[path = "pcbdoc_board_regions.rs"]
+mod board_regions;
+#[path = "pcbdoc_pad_sides.rs"]
+mod pad_sides;
+
+use board_regions::{board_region_ring, wider_than};
+use pad_sides::{mask_sides, through_hole_paste};
+
 /// Statistics of one read (counts per kind, skipped records) – for oracle tests and the Messages panel.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PcbReadStats {
@@ -716,40 +724,6 @@ pub(crate) fn outline_from(p: &Props) -> Contour {
     Contour { vertices: v }
 }
 
-/// The outer ring of a `BoardRegions` record (the form of a region record: head, properties, `u32 n`, n points of two
-/// f64). Holes behind it are not read (reported by the caller): RefEDA stores a cut-out in `Regions6`. `None` when the
-/// ring does not fit the record, has fewer than 3 corners or encloses no area.
-fn board_region_ring(r: &[u8]) -> Option<Contour> {
-    let count = |at: usize| -> Option<usize> {
-        let b = r.get(at..at.checked_add(4)?)?;
-        usize::try_from(u32::from_le_bytes(b.try_into().ok()?)).ok()
-    };
-    let at = count(18)?.checked_add(22)?;
-    let size = count(at)?.checked_mul(16)?;
-    let ring = r.get(at + 4..(at + 4).checked_add(size)?)?;
-    let points: Option<Vec<Point>> = ring
-        .chunks_exact(16)
-        .map(|p| {
-            Some(Point::new(
-                refeda_f64(f64_at(p, 0))?,
-                refeda_f64(f64_at(p, 8))?,
-            ))
-        })
-        .collect();
-    let ring = Contour::from_points(points?);
-    (ring.len() >= 3 && ring.signed_area2() != 0).then_some(ring)
-}
-
-/// Does the box around all the outlines measure more than `limit` in x or y?
-fn wider_than(outlines: &[Contour], limit: Coord) -> bool {
-    let points = || outlines.iter().flat_map(|c| &c.vertices).map(|v| v.p);
-    let span = |of: fn(Point) -> Coord| {
-        let (lo, hi) = (points().map(of).min(), points().map(of).max());
-        hi.unwrap_or(0) - lo.unwrap_or(0)
-    };
-    span(|p| p.x).max(span(|p| p.y)) > limit
-}
-
 struct Head {
     layer: u8,
     flags: u16,
@@ -820,50 +794,6 @@ fn pad_expansion(value: i32, mode: u8) -> tr_model::Expansion {
 pub(crate) const PAD_PASTE_SWITCH: usize = 185;
 pub(crate) const PASTE_TOP: u8 = 0x08;
 pub(crate) const PASTE_BOTTOM: u8 = 0x10;
-
-/// Paste setting of a through-hole pad, `g` = its geometry block of at least 103 bytes. A block too short for the
-/// switch has a manual paste switched off (measured on a block of 103 bytes). The model has one paste setting for both
-/// sides: a pad with paste on one side only is counted as skipped.
-fn through_hole_paste(g: &[u8], skipped: &mut Vec<String>) -> tr_model::Expansion {
-    let raw = i32_at(g, 86);
-    if g[101] != 2 {
-        return pad_expansion(raw, g[101]);
-    }
-    let switch = g.get(PAD_PASTE_SWITCH).copied().unwrap_or(0);
-    let (top, bottom) = (switch & PASTE_TOP != 0, switch & PASTE_BOTTOM != 0);
-    if !top && !bottom {
-        return tr_model::Expansion::None;
-    }
-    if top != bottom {
-        skipped.push(
-            "through-hole pad with manual paste on one side only (read as paste on both sides)"
-                .into(),
-        );
-    }
-    let counts = switch & 4 == 0 && (switch & 2 != 0 || switch & 1 == 0);
-    pad_expansion(if counts { raw } else { 0 }, 2)
-}
-
-/// How the manual masks of a through-hole pad differ between its sides; `g` = its geometry block, `p` = the pad with the
-/// masks of that block, `tented` = its tenting bits (top, bottom).
-fn mask_sides(g: &[u8], p: &tr_model::Pad, tented: (bool, bool)) -> tr_model::MaskSides {
-    let one = |top: bool, bottom: bool| match (top, bottom) {
-        (true, false) => Some(Side::Top),
-        (false, true) => Some(Side::Bottom),
-        _ => None,
-    };
-    let switch = g.get(PAD_PASTE_SWITCH).copied().unwrap_or(0);
-    let manual = g.get(102) == Some(&2);
-    let own = (manual && !tented.1 && g.len() >= PAD_BOTTOM + 5 && g[PAD_BOTTOM] == 1)
-        .then(|| pad_expansion(i32_at(g, PAD_BOTTOM + 1), 2))
-        .filter(|below| *below != p.solder_mask);
-    tr_model::MaskSides {
-        no_paste: one(switch & PASTE_TOP == 0, switch & PASTE_BOTTOM == 0)
-            .filter(|_| g.get(101) == Some(&2)),
-        tented: one(tented.0, tented.1).filter(|_| manual),
-        own_bottom: own.map(|below| (below, p.solder_mask)),
-    }
-}
 
 /// Flag byte "the bottom side has its own solder value" of a through-hole pad's geometry block; the value follows it.
 /// Shorter records have neither.
