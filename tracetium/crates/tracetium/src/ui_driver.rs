@@ -7362,6 +7362,20 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                 Step::ZoomWorld(c("Top.SchDoc"), 1100.0, 4200.0, 3.0),
             ),
             k("settle", Step::Frames(5)),
+            // the letters are now larger than the font texture of any graphics card
+            k(
+                "zoom in as far as it goes on the name of the right entry",
+                Step::ZoomWorld(c("Top.SchDoc"), 2850.0, 4800.0, 5000.0),
+            ),
+            k("settle", Step::Frames(5)),
+            k(
+                "the view is at its deepest",
+                Step::WaitView(c("Top.SchDoc"), 2850.0, 4800.0, 1.0, 1e6, 1e7),
+            ),
+            k(
+                "the name is still drawn",
+                Step::WaitPainted(c("Top.SchDoc"), 1, 1),
+            ),
         ]),
         // QUEUE Q-147 (P-env-0136 + P-shortcuts-0034): the zoom commands on Top.SchDoc of the sample – View › Area
         // by a drag, View › Zoom Last (back and forth), View › Around Point by two clicks, the Z menu at the pointer

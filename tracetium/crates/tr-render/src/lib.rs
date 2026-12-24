@@ -4,6 +4,7 @@
 //! world → screen transform; culling by bounding box keeps big sheets cheap. A dedicated instanced wgpu pipeline
 //! replaces the shape path when the frame budget (p95 < 16 ms on the largest sheet) needs it.
 
+pub mod big_text;
 pub mod board;
 pub mod board_body;
 mod board_cull;
