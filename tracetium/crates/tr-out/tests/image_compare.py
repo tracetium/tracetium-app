@@ -163,8 +163,13 @@ class Image:
         return s
 
 
-def area_difference(a, b):
-    """First place painted on one side only (`None` = same area) and the number of lines compared."""
+def turned(o):
+    """The object with x and y exchanged."""
+    if o[0] == "R": return ("R", [[(y, x) for x, y in c] for c in o[1]], o[2])
+    return ("L", o[2], o[1], o[4], o[3], *o[5:])
+
+
+def one_way(a, b, axis):
     ia, ib = Image(a), Image(b)
     rows = sorted(set(ia.rows) | set(ib.rows))
     for k in rows:
@@ -177,8 +182,17 @@ def area_difference(a, b):
                 rest = [v for v in minus(rest, near) if v[1] - v[0] > 1]
             if rest:
                 p, q = rest[0]
-                return f"painted in the {what} only: x {p / 1e6:.4f} to {q / 1e6:.4f}, y {y / 1e6:.4f} mm", len(rows)
+                return f"painted in the {what} only: {axis[0]} {p / 1e6:.4f} to {q / 1e6:.4f}, {axis[1]} {y / 1e6:.4f} mm", len(rows)
     return None, len(rows)
+
+
+def area_difference(a, b):
+    """First place painted on one side only (`None` = same area) and the number of lines compared. Lines along x do not
+    see an edge along x that lies between two of them, so the area is compared on lines along y too."""
+    why, n = one_way(a, b, "xy")
+    if why: return why, n
+    why, m = one_way([turned(o) for o in a], [turned(o) for o in b], "yx")
+    return why, n + m
 
 
 def left_over(a, b):
@@ -209,7 +223,8 @@ def compare_run(a, b, kinds):
     ra, rb = left_over(a, b)
     if not ra and not rb: return None, 0
     for what, rest in (("document", ra), ("Gerber", rb)):
-        bad = [o for o in rest if o[0] not in kinds]
+        # a document has no lines in place of something else, only surfaces
+        bad = [o for o in rest if o[0] not in (kinds if what == "Gerber" else kinds.replace("L", ""))]
         if bad: return f"{len(bad)} objects in the {what} only, first {str(bad[0])[:160]}", 0
     ra, rb = [o for o in a if o[0] in kinds], [o for o in b if o[0] in kinds]
     if not any(o[-1] for o in ra + rb): ra, rb = [o[:-1] + (True,) for o in ra], [o[:-1] + (True,) for o in rb]
