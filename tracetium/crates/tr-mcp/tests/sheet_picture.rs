@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use tr_io_refeda::sample::{write_sample_project, write_schdoc_records_with_images};
 use tr_io_refeda::storage::EmbeddedImage;
+use tr_mcp::session::{image_finish, ImageJob};
 use tr_mcp::tiles::TileRenderer;
 use tr_model::units::Point;
 use tr_ui::TracetiumApp;
@@ -44,16 +45,20 @@ fn png() -> Vec<u8> {
 
 /// An image of one colour under the name of the top sheet's image, on the child sheet.
 fn child_with_grey_image(prj: &Path) {
-    let child = prj.with_file_name("Child.SchDoc");
-    std::fs::remove_file(&child).unwrap();
-    let image = format!("|RECORD=30|Location.X=300|Location.Y=400|Corner.X=500|Corner.Y=600|EmbedImage=T|FileName={LOGO}");
     let mut grey = Vec::new();
     image::codecs::png::PngEncoder::new(&mut grey)
         .write_image(&GREY, 1, 1, image::ExtendedColorType::Rgb8)
         .unwrap();
+    child_with_image(prj, grey);
+}
+
+fn child_with_image(prj: &Path, bytes: Vec<u8>) {
+    let child = prj.with_file_name("Child.SchDoc");
+    std::fs::remove_file(&child).unwrap();
+    let image = format!("|RECORD=30|Location.X=300|Location.Y=400|Corner.X=500|Corner.Y=600|EmbedImage=T|FileName={LOGO}");
     let logo = EmbeddedImage {
         file_name: LOGO.into(),
-        bytes: grey,
+        bytes,
     };
     write_schdoc_records_with_images(&child, &[image.as_str()], &[logo]).unwrap();
 }
@@ -100,10 +105,16 @@ fn window(prj: &Path) -> Window {
 
 /// The picture `get_image` makes of the window's view when it is asked for more pixels than the window has.
 fn enlarged(h: &Window) -> (RgbImage, tr_render::View) {
+    enlarged_of(h, TOP)
+}
+
+fn enlarged_of(h: &Window, doc: &str) -> (RgbImage, tr_render::View) {
     let p = h.state().project.as_ref().unwrap();
-    let sheet = &p.sheets[TOP].as_ref().unwrap().sheet;
-    let (png, _, view) = TileRenderer::new()
-        .sheet_picture(sheet, &p.views[TOP], 2000)
+    let sheet = &p.sheets[doc].as_ref().unwrap().sheet;
+    let mut renderer = TileRenderer::new();
+    let (png, _, view) = h
+        .state()
+        .with_images_of(doc, || renderer.sheet_picture(sheet, &p.views[doc], 2000))
         .unwrap();
     (image::load_from_memory(&png).unwrap().to_rgb8(), view)
 }
@@ -231,4 +242,108 @@ fn a_panic_while_painting_leaves_the_window_s_images_and_names() {
     let after = (image_texture(LOGO), mention_text(MENTIONED).to_string());
     assert_eq!(after, before);
     drop(h);
+}
+
+/// Width in pixels of the image the window has just drawn (the only one with a texture of a sheet).
+fn drawn_width(h: &Window) -> Vec<usize> {
+    fn walk(s: &egui::Shape, out: &mut Vec<egui::TextureId>) {
+        match s {
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+            egui::Shape::Mesh(m) => out.push(m.texture_id),
+            egui::Shape::Rect(r) => out.extend(r.brush.as_ref().map(|b| b.fill_texture_id)),
+            _ => {}
+        }
+    }
+    let mut ids = Vec::new();
+    for s in &h.output().shapes {
+        walk(&s.shape, &mut ids);
+    }
+    let textures = h.ctx.tex_manager();
+    let textures = textures.read();
+    let metas = ids.iter().filter_map(|id| textures.meta(*id));
+    let sheet_images = metas.filter(|m| m.name.starts_with("sheet-image:"));
+    sheet_images.map(|m| m.size[0]).collect()
+}
+
+/// The window and the enlarged picture of a sheet show the sheet's own image, whichever sheet was opened last.
+#[test]
+fn the_window_and_its_enlarged_picture_show_the_image_of_their_own_sheet() {
+    let _serial = serial();
+    let prj = project("window-one-name", TYPED);
+    child_with_grey_image(&prj);
+    let mut h = window(&prj);
+    for (doc, width, colours) in [
+        ("Child.SchDoc", 1, [GREY; 4]),
+        (TOP, 2, COLOURS),
+        ("Child.SchDoc", 1, [GREY; 4]),
+    ] {
+        h.state_mut().open_document(doc);
+        h.run();
+        assert_eq!(drawn_width(&h), [width], "{doc} in the window");
+        let (picture, view) = enlarged_of(&h, doc);
+        for ((x, y), colour) in QUARTERS.into_iter().zip(colours) {
+            let at = view.to_screen(Point::mil(x, y));
+            let shown = picture.get_pixel(at.x as u32, at.y as u32).0;
+            assert_eq!(shown, colour, "{doc} enlarged");
+        }
+        // the tool get_image asks for the same picture
+        let job = ImageJob {
+            doc: doc.into(),
+            board: false,
+            region: None,
+            width: 2000,
+            frames: 0,
+        };
+        let (_, png) = image_finish(h.state(), &job, &egui::ColorImage::default(), 1.0).unwrap();
+        let answered = image::load_from_memory(&png).unwrap().to_rgb8();
+        assert_eq!(differing(&answered, &picture), 0, "{doc} by get_image");
+    }
+}
+
+/// Smart PDF puts both images into the file, in the order of the sheets.
+#[test]
+fn smart_pdf_shows_the_image_of_each_sheet() {
+    let _serial = serial();
+    let prj = project("pdf-one-name", TYPED);
+    child_with_grey_image(&prj);
+    let mut h = window(&prj);
+    let pdf = h.state_mut().smart_pdf_now().expect("written");
+    let bytes = std::fs::read(pdf).unwrap();
+    let text = String::from_utf8_lossy(&bytes);
+    let widths: Vec<&str> = text
+        .split("/Subtype /Image /Width ")
+        .skip(1)
+        .filter(|s| s.lines().next().is_some_and(|l| l.contains("/DeviceRGB")))
+        .map(|s| s.split(' ').next().unwrap())
+        .collect();
+    assert_eq!(widths, ["2", "1"]);
+}
+
+/// An image the program cannot decode is a frame, not the image of that name from another sheet. The sheet read again
+/// from a changed file shows the new image.
+#[test]
+fn an_unreadable_image_stays_a_frame_and_a_sheet_read_again_shows_its_new_image() {
+    let _serial = serial();
+    let child = "Child.SchDoc";
+    let prj = project("window-unreadable", TYPED);
+    child_with_image(&prj, b"no picture".to_vec());
+    let mut h = window(&prj);
+    assert_eq!(drawn_width(&h), [2], "the top sheet has its image");
+    h.state_mut().open_document(child);
+    h.run();
+    assert!(drawn_width(&h).is_empty(), "a frame in the window");
+    h.state().with_images_of(child, || {
+        let texture = tr_render::sheet::with_image_pixels(|| tr_render::sheet::image_texture(LOGO));
+        assert_eq!(texture, None, "a frame in outputs");
+    });
+
+    h.state_mut().open_document(TOP);
+    let p = h.state_mut().project.as_mut().unwrap();
+    p.sheets.remove(child);
+    child_with_grey_image(&prj);
+    h.run();
+    h.state_mut().open_document(child);
+    h.run();
+    h.run();
+    assert_eq!(drawn_width(&h), [1], "the image of the changed file");
 }
