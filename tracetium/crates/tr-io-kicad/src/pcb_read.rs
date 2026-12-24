@@ -15,6 +15,7 @@
 //! are read in a simplified form are counted in [`BoardFile::approximated`].
 
 use crate::num::{decimal, mm_to_coord};
+use crate::pcb_stack::{read_stackup, BoardThickness};
 use crate::range::{reach, MAX_REACH};
 use crate::sexpr::{Doc, Node, ParseError};
 use std::collections::{BTreeMap, HashMap};
@@ -60,6 +61,9 @@ pub struct BoardFile {
     pub kept: Vec<(String, usize)>,
     /// What was read in a simplified form (what → count), for the open report and the tests.
     pub approximated: Vec<(String, usize)>,
+    /// What of the layer stack-up is not in the file or could not be used, and what the model has instead: one
+    /// sentence each, for the user. Empty when the whole stack-up came from the file.
+    pub stack_notes: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -1175,10 +1179,8 @@ pub fn read_pcb_bytes(name: &str, bytes: Vec<u8>) -> Result<BoardFile, ReadError
     }
     crate::range::check(root, src).map_err(ReadError::OutOfRange)?;
     let layers = Layers::read(root, src);
-    let thickness = root
-        .child(src, "general")
-        .and_then(|g| mm_child(g, src, "thickness"))
-        .unwrap_or(16 * UNITS_PER_MM / 10);
+    let total = BoardThickness::read(root, src, layers.copper);
+    let thickness = total.divided;
     let mut b = BoardBuilder::new(layers.copper, thickness);
     b.name(name);
     // the stack: copper layers under the file's own names; the other layers the model shows as mechanical
@@ -1198,6 +1200,16 @@ pub fn read_pcb_bytes(name: &str, bytes: Vec<u8>) -> Result<BoardFile, ReadError
             }
         }
     }
+    let stack_notes = read_stackup(
+        root,
+        src,
+        |name| match layers.get(name) {
+            Some(Layer::Copper(i)) => Some(i),
+            _ => None,
+        },
+        &total,
+        &mut stack,
+    );
     stack.mechanical = layers
         .rows
         .iter()
@@ -1342,6 +1354,7 @@ pub fn read_pcb_bytes(name: &str, bytes: Vec<u8>) -> Result<BoardFile, ReadError
         layers: layers.rows,
         kept,
         approximated: approx.into_iter().collect(),
+        stack_notes,
         doc,
     })
 }

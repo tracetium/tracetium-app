@@ -8,7 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Nets named in one message; the rest are counted.
 const SHOWN: usize = 6;
 
-/// Every name that several nets have: (name, the nets). A board knows a net by its name only, so there they are one.
+/// Every name that several nets have: (name, the nets). A board knows a net by its name only, so there they
+/// would be one: Update PCB puts no pin on such a net ([`crate::sync`]).
 pub fn nets_of_one_name(nets: &[Net]) -> Vec<(&str, Vec<&Net>)> {
     let mut by_name: BTreeMap<&str, Vec<&Net>> = BTreeMap::new();
     for n in nets {
@@ -32,7 +33,7 @@ pub(crate) fn text(name: &str, nets: &[&Net]) -> String {
     let why = if connector {
         "an off sheet connector joins only connectors and ports, not net labels or power ports"
     } else {
-        "on a board they are one net: connect them on the sheets or rename one"
+        "on a board they would be one net, so Update PCB leaves their pins alone: connect them on the sheets or rename one"
     };
     format!(
         "{name}: {} separate nets have this name – {}; {why}",
