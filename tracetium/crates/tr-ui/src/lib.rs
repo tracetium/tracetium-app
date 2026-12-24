@@ -19,7 +19,7 @@ pub mod assembly_props;
 pub mod autosave;
 pub mod backannot;
 mod board_inplace;
-mod board_origin;
+pub mod board_origin;
 mod board_props;
 pub mod boardops;
 pub mod closecmd;
@@ -7086,11 +7086,12 @@ impl TracetiumApp {
             if naming.as_ref().is_some_and(|n| n.relative_to_board_origin) {
                 let o = board.origin();
                 for f in &mut files {
+                    let o = (tr_out::geom::nm(o.x), tr_out::geom::nm(o.y));
                     if f.name.ends_with(".gbr") {
-                        f.bytes = tr_out::gerber::relative_to_origin(
-                            &f.bytes,
-                            (tr_out::geom::nm(o.x), tr_out::geom::nm(o.y)),
-                        );
+                        f.bytes = tr_out::gerber::relative_to_origin(&f.bytes, o);
+                    } else if f.name.ends_with(".drl") {
+                        // the holes must land on the copper of the same set
+                        f.bytes = tr_out::excellon::relative_to_origin(&f.bytes, o);
                     }
                 }
             }
@@ -19123,7 +19124,8 @@ impl Viewer<'_> {
             };
             ui.memory_mut(|m| m.data.insert_temp(hint_id, hint));
         }
-        // violation markers of the board's last design rule check (violations.rs)
+        board_origin::paint(ui, &painter, view, doc, lb.board()); // Q-395
+                                                                  // violation markers of the board's last design rule check (violations.rs)
         violations::paint(
             ui,
             &painter,
