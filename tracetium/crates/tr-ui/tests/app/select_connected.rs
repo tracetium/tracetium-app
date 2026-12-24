@@ -1,9 +1,10 @@
 //! QUEUE Q-371 (parity P-pcb-0003): Edit › Select › Connected Copper (Ctrl+H) on the synthetic sample board. The
 //! command waits for clicks: a click on a copper object selects the board objects of its copper piece (everything
 //! reached through touching copper – checked here against a fresh `tr_geom::conn::Connectivity` of the board), the
-//! next click starts again (not cumulative), a click beside copper changes nothing, Esc ends the command and keeps
-//! the selection. Copper a component owns connects the piece but is not selected. On a sheet the command is
-//! disabled in the menu and Ctrl+H does nothing.
+//! next click starts again, Shift+click adds, a click beside copper or on the copper of a pour clears the selection
+//! and the command goes on, Esc ends it and keeps the selection. A pad of a component is selected on its own, never
+//! the component (all measured in the reference, Q-394). On a sheet the command is disabled in the menu and Ctrl+H
+//! does nothing.
 use egui_kittest::kittest::Queryable;
 use egui_kittest::Harness;
 use std::collections::BTreeSet;
@@ -41,19 +42,25 @@ fn board<'a>(h: &'a Harness<'static, TracetiumApp>) -> &'a tr_model::Board {
 }
 
 fn click(h: &mut Harness<'static, TracetiumApp>, w: Point) {
+    click_with(h, w, egui::Modifiers::NONE);
+}
+
+fn click_with(h: &mut Harness<'static, TracetiumApp>, w: Point, modifiers: egui::Modifiers) {
     let view = *h.state().project.as_ref().unwrap().views.get(DOC).unwrap();
     let pos = view.to_screen(w);
     h.hover_at(pos);
     h.run();
     h.run_steps(150);
+    h.event(egui::Event::ModifiersChanged(modifiers));
     for pressed in [true, false] {
         h.event(egui::Event::PointerButton {
             pos,
             button: egui::PointerButton::Primary,
             pressed,
-            modifiers: egui::Modifiers::NONE,
+            modifiers,
         });
     }
+    h.event(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
     h.run();
 }
 
@@ -68,8 +75,8 @@ fn selection(h: &Harness<'static, TracetiumApp>) -> Vec<ObjectId> {
         .unwrap_or_default()
 }
 
-/// Ids of the copper primitives no component owns (pours included).
-fn free_copper(b: &tr_model::Board) -> BTreeSet<u64> {
+/// Ids of the copper the command lists: primitives no component owns (pours included) and every pad.
+fn listed_copper(b: &tr_model::Board) -> BTreeSet<u64> {
     let mut s = BTreeSet::new();
     s.extend(
         b.tracks()
@@ -89,12 +96,7 @@ fn free_copper(b: &tr_model::Board) -> BTreeSet<u64> {
             .filter(|x| x.component.is_none())
             .map(|x| x.id.0),
     );
-    s.extend(
-        b.pads()
-            .iter()
-            .filter(|x| x.component.is_none())
-            .map(|x| x.id.0),
-    );
+    s.extend(b.pads().iter().map(|x| x.id.0));
     s.extend(
         b.fills()
             .iter()
@@ -111,10 +113,10 @@ fn free_copper(b: &tr_model::Board) -> BTreeSet<u64> {
     s
 }
 
-/// The copper pieces of the board from a fresh build: (all members, the free board objects among them).
+/// The copper pieces of the board from a fresh build: (all members, the ones the command lists).
 fn pieces(b: &tr_model::Board) -> Vec<(Vec<u64>, Vec<ObjectId>)> {
     let (g, _) = tr_geom::model::from_model_planes(b, tr_geom::plane::PlaneOpts::default());
-    let free = free_copper(b);
+    let listed = listed_copper(b);
     tr_geom::conn::Connectivity::build(&g)
         .components
         .iter()
@@ -123,7 +125,7 @@ fn pieces(b: &tr_model::Board) -> Vec<(Vec<u64>, Vec<ObjectId>)> {
                 c.objs.clone(),
                 c.objs
                     .iter()
-                    .filter(|o| free.contains(o))
+                    .filter(|o| listed.contains(o))
                     .map(|o| ObjectId(*o))
                     .collect(),
             )
@@ -181,7 +183,7 @@ fn clicks_select_the_copper_piece_under_them_until_esc() {
         h.state()
             .messages
             .iter()
-            .any(|m| m.starts_with("Select Connected Copper: click a track, pad, via or pour")),
+            .any(|m| m.starts_with("Select Connected Copper: choose an object on signal layers")),
         "the prompt is in Messages: {:?}",
         h.state().messages
     );
@@ -211,6 +213,25 @@ fn clicks_select_the_copper_piece_under_them_until_esc() {
         "{line}: {:?}",
         h.state().messages
     );
+    // Shift+click adds the second piece, on free space it changes nothing; Space changes nothing
+    click_with(&mut h, p2, egui::Modifiers::SHIFT);
+    let both = [all[k1].1.clone(), all[k2].1.clone()].concat();
+    assert_eq!(selection(&h), both, "both pieces");
+    click_with(
+        &mut h,
+        Point::new(mil(40.0), mil(40.0)),
+        egui::Modifiers::SHIFT,
+    );
+    assert_eq!(selection(&h), both, "nothing to add");
+    // a click beside all copper clears the selection, the command goes on
+    click(&mut h, Point::new(mil(40.0), mil(40.0)));
+    assert!(selection(&h).is_empty(), "{:?}", selection(&h));
+    assert_eq!(h.state().pick_cmd, Some(PickCmd::SelectConnectedCopper));
+    click(&mut h, p1);
+    h.key_press(egui::Key::Space);
+    h.run();
+    assert_eq!(selection(&h), all[k1].1, "Space leaves the selection");
+    assert_eq!(h.state().pick_cmd, Some(PickCmd::SelectConnectedCopper));
     // the next click starts again: only the second piece
     click(&mut h, p2);
     assert_eq!(selection(&h), all[k2].1, "piece of the second track");
@@ -244,18 +265,17 @@ fn clicks_select_the_copper_piece_under_them_until_esc() {
 }
 
 #[test]
-fn ctrl_h_starts_it_and_a_pad_of_a_part_carries_the_connection_without_being_selected() {
+fn ctrl_h_starts_it_and_a_pad_of_a_part_is_selected_without_the_part() {
     let mut h = harness("pad", DOC);
     let all = pieces(board(&h));
     // a pad of a component whose piece also holds free copper
-    let free = free_copper(board(&h));
-    let (at, k) = board(&h)
+    let (pad, at, k) = board(&h)
         .pads()
         .iter()
         .filter(|p| p.component.is_some())
         .find_map(|p| {
             let k = all.iter().position(|(m, _)| m.contains(&p.id.0))?;
-            (!all[k].1.is_empty()).then_some((p.position, k))
+            (all[k].1.len() > 1).then_some((ObjectId::from(p.id), p.position, k))
         })
         .expect("a component pad connected to free copper");
     let view = *h.state().project.as_ref().unwrap().views.get(DOC).unwrap();
@@ -268,18 +288,9 @@ fn ctrl_h_starts_it_and_a_pad_of_a_part_carries_the_connection_without_being_sel
     click(&mut h, at);
     let sel = selection(&h);
     assert_eq!(sel, all[k].1);
-    assert!(
-        sel.iter().all(|id| free.contains(&id.0)),
-        "no pad of a part, no component: {sel:?}"
-    );
-    assert!(
-        h.state()
-            .messages
-            .iter()
-            .any(|m| m.contains("of components connect them and are not selected")),
-        "{:?}",
-        h.state().messages
-    );
+    assert!(sel.contains(&pad), "the clicked pad: {sel:?}");
+    let component = |id: &ObjectId| board(&h).kind_of(*id) == Some(tr_model::ObjKind::Component);
+    assert!(!sel.iter().any(component), "no component: {sel:?}");
     // right-click ends the command too
     let pos = view.to_screen(Point::new(mil(40.0), mil(40.0)));
     h.hover_at(pos);
@@ -323,9 +334,9 @@ fn on_a_sheet_the_command_is_disabled_and_says_why() {
 
 const IDLE: &str = "Select · drag moves · Space rotates · L flips while dragging";
 const WAIT: &str =
-    "Select Connected Copper · click a track, pad, via or pour · Esc / right-click ends";
-const ADD_OFF: &str = "Add to the selection: off  (Space)";
-const ADD_ON: &str = "Add to the selection: on  (Space)";
+    "Select Connected Copper · choose an object on signal layers · Esc / right-click ends";
+const ADD_OFF: &str = "Add to the selection: off  (Shift+click)";
+const ADD_ON: &str = "Add to the selection: on  (Shift+click)";
 
 fn sorted(mut v: Vec<ObjectId>) -> Vec<ObjectId> {
     v.sort();
@@ -333,12 +344,12 @@ fn sorted(mut v: Vec<ObjectId>) -> Vec<ObjectId> {
 }
 
 /// QUEUE Q-394: while the command waits the status bar says so (name, what to click, how it ends) instead of the
-/// idle hint, with the switch "Add to the selection: off  (Space)" next to it; Space or a click on the switch
-/// makes the clicks add to the selection (shown on the switch and in Messages), again makes each click start a
-/// new selection; a new start of the command is not adding. The click points are
-/// the ones of the ui-script selcopper: the free track at (815, 600) mil and the free pad P1.
+/// idle hint, with the switch "Add to the selection: off" next to it; a click on the switch makes the clicks add to
+/// the selection (shown on the switch and in Messages), again makes each click start a new selection; a new start
+/// of the command is not adding. Space changes nothing. The click points are the ones of the ui-script selcopper:
+/// the free track at (815, 600) mil and the free pad P1.
 #[test]
-fn the_status_bar_says_what_the_command_waits_for_and_space_makes_the_clicks_add() {
+fn the_status_bar_says_what_the_command_waits_for_and_its_switch_makes_the_clicks_add() {
     let mut h = harness("q394", DOC);
     let all = pieces(board(&h));
     let p1 = Point::new(mil(815.0), mil(600.0));
@@ -360,7 +371,7 @@ fn the_status_bar_says_what_the_command_waits_for_and_space_makes_the_clicks_add
     let (k1, k2) = (piece_at(&h, p1, true), piece_at(&h, p2, false));
     assert_ne!(k1, k2, "two copper pieces");
     let both: Vec<ObjectId> = sorted(all[k1].1.iter().chain(&all[k2].1).copied().collect());
-    assert_eq!(both.len(), 3, "the ui-script waits for 2 + 1 object(s)");
+    assert_eq!(both.len(), 4, "the ui-script waits for 3 + 1 object(s)");
 
     assert!(h.query_by_label(IDLE).is_some(), "idle hint");
     start_from_menu(&mut h);
@@ -378,30 +389,27 @@ fn the_status_bar_says_what_the_command_waits_for_and_space_makes_the_clicks_add
     h.key_press(egui::Key::Space);
     h.run();
     h.run();
-    assert!(h.state().pick_add, "Space: the clicks add");
-    assert_eq!(h.state().last_shortcut.as_deref(), Some("Space"));
-    assert_eq!(
-        selection(&h),
-        all[k1].1,
-        "Space itself changes nothing on the board"
-    );
-    assert!(
-        h.query_by_label(ADD_ON).is_some(),
-        "the status bar shows the switch"
-    );
+    assert!(!h.state().pick_add, "Space changes nothing");
+    assert_eq!(selection(&h), all[k1].1);
+    h.get_by_label(ADD_OFF).click();
+    h.run();
+    h.run();
+    assert!(h.state().pick_add, "the switch: the clicks add");
+    assert_eq!(selection(&h), all[k1].1, "itself it selects nothing");
+    assert!(h.query_by_label(ADD_ON).is_some(), "shown on the switch");
     assert!(h.query_by_label(WAIT).is_some());
     assert!(h
         .state()
         .messages
         .iter()
-        .any(|m| m == "Select Connected Copper: the next clicks add to the selection (Space again: each click starts a new selection)"));
+        .any(|m| m == "Select Connected Copper: every click adds to the selection now"));
     click(&mut h, p2);
     assert_eq!(
         sorted(selection(&h)),
         both,
         "the second piece joined the first"
     );
-    let line = "; added – 3 object(s) in the selection now (click again, Esc ends)";
+    let line = "; added – 4 object(s) in the selection now (click again, Esc ends)";
     assert!(
         h.state().messages.iter().any(|m| m.ends_with(line)),
         "{:?}",
@@ -413,7 +421,7 @@ fn the_status_bar_says_what_the_command_waits_for_and_space_makes_the_clicks_add
     click(&mut h, Point::new(mil(40.0), mil(40.0)));
     assert_eq!(sorted(selection(&h)), both);
 
-    h.key_press(egui::Key::Space);
+    h.get_by_label(ADD_ON).click();
     h.run();
     h.run();
     assert!(!h.state().pick_add);
@@ -424,22 +432,9 @@ fn the_status_bar_says_what_the_command_waits_for_and_space_makes_the_clicks_add
         all[k2].1,
         "each click starts a new selection again"
     );
-    // the switch in the status bar does the same as Space (never a key alone)
-    h.get_by_label(ADD_OFF).click();
-    h.run();
-    h.run();
-    assert!(h.state().pick_add, "a click on the switch");
-    assert_eq!(h.state().pick_cmd, Some(PickCmd::SelectConnectedCopper));
-    assert_eq!(selection(&h), all[k2].1);
-    click(&mut h, p1);
-    assert_eq!(sorted(selection(&h)), both);
-    h.get_by_label(ADD_ON).click();
-    h.run();
-    h.run();
-    assert!(!h.state().pick_add);
 
     // a new start of the command never adds
-    h.key_press(egui::Key::Space);
+    h.get_by_label(ADD_OFF).click();
     h.run();
     assert!(h.state().pick_add);
     h.key_press(egui::Key::Escape);
@@ -452,14 +447,6 @@ fn the_status_bar_says_what_the_command_waits_for_and_space_makes_the_clicks_add
     h.run();
     assert!(!h.state().pick_add);
     assert!(h.query_by_label(ADD_OFF).is_some());
-    // Space without a waiting copper selection command is not taken
-    h.key_press(egui::Key::Escape);
-    h.run();
-    h.state_mut().last_shortcut = None; // the Space presses above are still noted there
-    h.key_press(egui::Key::Space);
-    h.run();
-    assert!(!h.state().pick_add);
-    assert_ne!(h.state().last_shortcut.as_deref(), Some("Space"));
 }
 
 /// QUEUE Q-394: the other commands that wait for a click say it in the status bar too – Find Similar Objects on a
@@ -476,10 +463,7 @@ fn every_command_that_waits_for_a_click_says_so_in_the_status_bar() {
     assert_eq!(h.state().pick_cmd, Some(PickCmd::FindSimilar));
     let find = "Find Similar Objects · click the reference object · Esc / right-click cancels";
     assert!(h.query_by_label(find).is_some(), "Find Similar on a board");
-    // Space is not taken by a command that selects nothing by itself, and it has no switch
-    h.key_press(egui::Key::Space);
-    h.run();
-    assert!(!h.state().pick_add);
+    // a command that selects nothing by itself has no switch
     assert!(h.query_by_label(ADD_OFF).is_none());
     for (cmd, text) in [
         (
@@ -522,4 +506,82 @@ fn every_command_that_waits_for_a_click_says_so_in_the_status_bar() {
     assert!(h
         .query_by_label("Select · drag moves · Space rotates · X / Y mirror")
         .is_some());
+}
+
+/// Q-394: the copper of a pour is no start – the click clears the selection. The pour belongs to the piece of a track
+/// in it, though.
+#[test]
+fn a_click_on_a_pour_selects_nothing_and_clears_the_selection() {
+    let mut h = harness("pour", DOC);
+    let at = |x: f64, y: f64| Point::new(mil(x), mil(y));
+    // a poured square with a track in it, off the board where nothing else is
+    let (track, pour) = {
+        let p = h.state_mut().project.as_mut().unwrap();
+        let Some(Ok(lb)) = p.boards.get_mut(DOC) else {
+            panic!("the board is open");
+        };
+        lb.ed.edit_with("Test pour", |b| {
+            let layer = tr_model::Layer::Copper(0);
+            let ring = [
+                at(200.0, -900.0),
+                at(900.0, -900.0),
+                at(900.0, -200.0),
+                at(200.0, -200.0),
+            ];
+            let ring = tr_model::Contour::from_points(ring);
+            let pour = b.add_polygon("", layer, ring.clone(), None, Default::default());
+            b.polygon_mut(pour).unwrap().fill = Some(vec![tr_model::Shape::new(ring)]);
+            let track = b.add_track(layer, at(300.0, -300.0), at(500.0, -300.0), mil(10.0), None);
+            (ObjectId::from(track), ObjectId::from(pour))
+        })
+    };
+    {
+        let v = h.state_mut().project.as_mut().unwrap();
+        v.views.get_mut(DOC).unwrap().center = (mil(600.0) as f64, mil(-500.0) as f64);
+    }
+    h.run();
+    assert!(h.state_mut().start_select_connected_copper());
+    click(&mut h, at(400.0, -300.0));
+    assert_eq!(selection(&h), {
+        let mut v = vec![track, pour];
+        v.sort();
+        v
+    });
+    click(&mut h, at(700.0, -700.0));
+    assert!(selection(&h).is_empty(), "{:?}", selection(&h));
+    assert_eq!(h.state().pick_cmd, Some(PickCmd::SelectConnectedCopper));
+    let told = |m: &String| m.contains("only a polygon pour under the click");
+    assert!(h.state().messages.iter().any(told));
+}
+
+/// Q-394: a pad selected without its component stays in the footprint when the selection is moved.
+#[test]
+fn moving_the_selected_copper_leaves_the_pads_of_components_in_place() {
+    let mut h = harness("move", DOC);
+    let all = pieces(board(&h));
+    let b = board(&h);
+    let owned = |id: &&ObjectId| {
+        let pad = b.pad(tr_model::PadId(id.0));
+        pad.is_some_and(|p| p.component.is_some())
+    };
+    let track = |id: &&ObjectId| b.track(tr_model::TrackId(id.0)).is_some();
+    let (pad, trk) = all
+        .iter()
+        .find_map(|(_, l)| Some((*l.iter().find(owned)?, *l.iter().find(track)?)))
+        .expect("a track on a pad of a component");
+    let (pad, trk) = (tr_model::PadId(pad.0), tr_model::TrackId(trk.0));
+    let (pad0, t0) = (b.pad(pad).unwrap().position, b.track(trk).unwrap().clone());
+    h.hover_at(egui::pos2(640.0, 400.0));
+    h.run();
+    assert!(h.state_mut().start_select_connected_copper());
+    click(&mut h, mid(t0.start, t0.end));
+    assert!(selection(&h).contains(&pad.into()));
+    h.key_press(egui::Key::Escape);
+    h.run();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::ArrowRight);
+    h.run();
+    assert_ne!(board(&h).track(trk).unwrap().start, t0.start, "moved");
+    assert_eq!(board(&h).pad(pad).unwrap().position, pad0, "stays");
+    let told = |m: &String| m.contains("a pad moves with its component");
+    assert!(h.state().messages.iter().any(told));
 }

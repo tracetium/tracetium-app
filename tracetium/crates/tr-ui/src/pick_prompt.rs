@@ -1,10 +1,10 @@
 //! QUEUE Q-394 (desktop-ux-review of Q-371, findings 4 and 7): a command that waits for a click on an object
 //! (`PickCmd` – Find Similar Objects, the drawing-order commands of Edit › Move, the copper selection commands of
-//! Edit › Select) says so in the status bar for as long as it waits, not only in one Messages line; and Space
-//! makes the clicks of a copper selection command add to the selection (parity notes: repeated-click selection
-//! commands are not cumulative, Space accumulates). The switch is also a button on the right of the status bar
-//! (desktop-ux-review D1: never a key alone). UNVERIFIED against the reference tool: whether Space is a
-//! switch (built here, with its state in the status bar) or holds for the next click only.
+//! Edit › Select) says so in the status bar for as long as it waits, not only in one Messages line. Each
+//! click of a copper selection command starts a new selection; Shift+click adds, and so does every click while the
+//! switch on the right of the status bar is on (desktop-ux-review D1: never a key alone; the switch is ours).
+//! Measured in the reference tool for Select Connected Copper: Shift+click adds, Space changes nothing. UNVERIFIED:
+//! the same for the physical connection commands.
 use crate::{PickCmd, TracetiumApp};
 use tr_model::ObjectId;
 
@@ -20,7 +20,7 @@ impl PickCmd {
                 single_layer: false,
             } => "click a track, arc or via",
             PickCmd::SelectPhysicalConnection { single_layer: true } => "click a track or arc",
-            _ => "click a track, pad, via or pour",
+            _ => "choose an object on signal layers",
         }
     }
 
@@ -50,20 +50,24 @@ impl PickCmd {
 /// Text of the status-bar switch of a waiting copper selection command (`add`: the clicks add to the selection).
 pub fn add_label(add: bool) -> &'static str {
     if add {
-        "Add to the selection: on  (Space)"
+        "Add to the selection: on  (Shift+click)"
     } else {
-        "Add to the selection: off  (Space)"
+        "Add to the selection: off  (Shift+click)"
     }
 }
 
-/// One click of a copper selection command while Space switched it to adding: the selection `sel` plus what the
-/// click `found` (order kept, nothing twice), and the click's Messages line `msg` with the new total.
+/// One click of a copper selection command that adds: the selection `sel` plus what the
+/// click `found` (order kept, nothing twice), and the click's Messages line `msg` with the new total (as it is when
+/// the click found nothing).
 pub(crate) fn accumulate(
     sel: &[ObjectId],
     found: Vec<ObjectId>,
     msg: String,
 ) -> (Vec<ObjectId>, String) {
     let mut all = sel.to_vec();
+    if found.is_empty() {
+        return (all, msg);
+    }
     for id in found {
         if !all.contains(&id) {
             all.push(id);
@@ -78,18 +82,12 @@ pub(crate) fn accumulate(
 }
 
 impl TracetiumApp {
-    /// Space while a copper selection command waits: the next clicks add to the selection / start a new one again.
-    /// The key is taken here so that it does nothing else on the board meanwhile.
-    pub(crate) fn pick_space_toggle(&mut self, ctx: &egui::Context) {
-        let Some(cmd) = self.pick_cmd.filter(|c| c.copper_select()) else {
-            return;
-        };
-        if self.tool.is_some() || ctx.egui_wants_keyboard_input() {
-            return;
-        }
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Space)) {
-            self.last_shortcut = Some("Space".into());
-            self.set_pick_add(cmd, !self.pick_add);
+    /// Space while a copper selection command waits changes nothing (measured for Select Connected Copper). The key is
+    /// taken here so that it does not turn the selected objects either.
+    pub(crate) fn pick_ignore_space(&mut self, ctx: &egui::Context) {
+        let waits = self.pick_cmd.is_some_and(|c| c.copper_select());
+        if waits && self.tool.is_none() && !ctx.egui_wants_keyboard_input() {
+            ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Space));
         }
     }
 
@@ -99,21 +97,21 @@ impl TracetiumApp {
             "{}: {}",
             cmd.label(),
             if add {
-                "the next clicks add to the selection (Space again: each click starts a new selection)"
+                "every click adds to the selection now"
             } else {
-                "each click starts a new selection again (Space: add to the selection)"
+                "each click starts a new selection again (Shift+click adds)"
             }
         ));
     }
 
     /// Status bar, first on its right-hand side (always in view, next to Snap – the long prompt on the left never
-    /// pushes it out): the add-to-the-selection switch of a waiting copper selection command as a button (what
-    /// Space does). Returns true when it was clicked – the caller then calls `toggle_pick_add`.
+    /// pushes it out): the add-to-the-selection switch of a waiting copper selection command as a button.
+    /// Returns true when it was clicked – the caller then calls `toggle_pick_add`.
     pub(crate) fn pick_add_button(&self, ui: &mut egui::Ui) -> bool {
         if self.tool.is_some() || !self.pick_cmd.is_some_and(|c| c.copper_select()) {
             return false;
         }
-        let tip = "On: every click adds the copper it finds to the selection. Off: every click starts a new selection. Space switches it while the command waits.";
+        let tip = "On: every click adds the copper it finds to the selection. Off: every click starts a new selection. Shift+click adds with the switch off too.";
         let clicked = ui
             .selectable_label(self.pick_add, add_label(self.pick_add))
             .on_hover_text(tip)
@@ -150,7 +148,7 @@ mod tests {
         );
         assert_eq!(
             PickCmd::SelectConnectedCopper.status_hint(true),
-            "Select Connected Copper · click a track, pad, via or pour · Esc / right-click ends"
+            "Select Connected Copper · choose an object on signal layers · Esc / right-click ends"
         );
         assert_eq!(
             PickCmd::SelectPhysicalConnection { single_layer: true }.status_hint(true),

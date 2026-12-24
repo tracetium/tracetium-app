@@ -4,24 +4,25 @@
 use super::super::*;
 
 /// QUEUE Q-371: File › Open Project by Path… the sample, Demo.PcbDoc; Edit › Select › Connected Copper – the prompt
-/// is in Messages; a click on the free track at (815, 600) mil selects the 2 free object(s) of its copper piece
+/// is in Messages; a click on the free track at (815, 600) mil selects the 3 object(s) of its copper piece
 /// (Messages names the count); Esc ends the command – the same click then selects the one track as always and
-/// right-click › Select Connected Copper grows that selection to the piece (2), a click selects 1 again; Ctrl+H on
-/// the hovered board starts it again, a click on the pad of a part at (630, 600) mil selects the 2 free object(s)
-/// its copper reaches and Messages says that the copper of components connects them without being selected.
+/// right-click › Select Connected Copper grows that selection to the piece (3), a click selects 1 again; Ctrl+H on
+/// the hovered board starts it again, a click on the pad of a part at (630, 600) mil selects the pad with the copper
+/// it reaches (3), not the part; a click on free board clears the selection, the same click selects it again;
+/// Shift+click on the free pad P1 adds its copper (4).
 /// QUEUE Q-394: while the command waits the status bar says so (name · what to click · how it ends) and has the
-/// switch "Add to the selection: off  (Space)"; a click on the switch turns it on, a click on the free pad P1 adds
-/// its copper (3 selected, Messages names the total); Space turns it off – the same click selects the pad alone
-/// (1); Esc – the idle hint is back in the status bar; Shift+F – the status bar says that Find Similar Objects waits for a click; Esc.
+/// switch "Add to the selection: off  (Shift+click)"; a click on the switch turns it on, a click on the free pad P1
+/// adds its copper (4 selected, Messages names the total); a click on it turns it off – the same click selects the
+/// pad alone (1); Esc – the idle hint is back in the status bar; Shift+F – the status bar says that Find Similar
+/// Objects waits for a click; Esc.
 pub(super) fn select_connected_copper(arg: &str) -> Option<Vec<(String, Step)>> {
     let k = |path: &str, s: Step| (c(path), s);
     let pcb = c("Demo.PcbDoc");
     let esc = |name: &str| k(name, Step::Key(egui::Key::Escape, egui::Modifiers::NONE));
-    let space = |name: &str| k(name, Step::Key(egui::Key::Space, egui::Modifiers::NONE));
     let (t1, p2, p3) = ((815.0, 600.0), (630.0, 600.0), (251.9685, 322.8346));
     let wait =
-        c("Select Connected Copper · click a track, pad, via or pour · Esc / right-click ends");
-    let add = |state: &str| format!("Add to the selection: {state}  (Space)");
+        c("Select Connected Copper · choose an object on signal layers · Esc / right-click ends");
+    let add = |state: &str| format!("Add to the selection: {state}  (Shift+click)");
     Some(vec![
         k("File", Step::Click(c("File"))),
         k(
@@ -52,7 +53,7 @@ pub(super) fn select_connected_copper(arg: &str) -> Option<Vec<(String, Step)>> 
         k(
             "Messages: the command waits for a click on copper",
             Step::WaitPrefix(c(
-                "Select Connected Copper: click a track, pad, via or pour",
+                "Select Connected Copper: choose an object on signal layers",
             )),
         ),
         k(
@@ -69,11 +70,11 @@ pub(super) fn select_connected_copper(arg: &str) -> Option<Vec<(String, Step)>> 
         ),
         k(
             "Messages: the copper piece of the track is selected",
-            Step::WaitPrefix(c("Select Connected Copper: 2 object(s) selected")),
+            Step::WaitPrefix(c("Select Connected Copper: 3 object(s) selected")),
         ),
         k(
-            "board: 2 object(s) selected",
-            Step::WaitSelected(pcb.clone(), 2),
+            "board: 3 object(s) selected",
+            Step::WaitSelected(pcb.clone(), 3),
         ),
         esc("Esc ends the command"),
         k("settle", Step::Frames(3)),
@@ -94,8 +95,8 @@ pub(super) fn select_connected_copper(arg: &str) -> Option<Vec<(String, Step)>> 
             Step::Click(c("Select Connected Copper")),
         ),
         k(
-            "board: its copper piece joined the selection (2)",
-            Step::WaitSelected(pcb.clone(), 2),
+            "board: its copper piece joined the selection (3)",
+            Step::WaitSelected(pcb.clone(), 3),
         ),
         k(
             "board: a plain click selects the track alone again",
@@ -119,12 +120,40 @@ pub(super) fn select_connected_copper(arg: &str) -> Option<Vec<(String, Step)>> 
             Step::ClickWorld(pcb.clone(), p2.0, p2.1),
         ),
         k(
-            "Messages: the part's copper connects, it is not selected",
-            Step::WaitContains(c("of components connect them and are not selected")),
+            "board: 3 object(s) selected",
+            Step::WaitSelected(pcb.clone(), 3),
         ),
         k(
-            "board: 2 object(s) selected",
-            Step::WaitSelected(pcb.clone(), 2),
+            "board: a click on the free board",
+            Step::ClickWorld(pcb.clone(), 40.0, 40.0),
+        ),
+        k(
+            "board: nothing selected, the command goes on (Q-394)",
+            Step::WaitSelected(pcb.clone(), 0),
+        ),
+        k(
+            "board: click the pad of the part again",
+            Step::ClickWorld(pcb.clone(), p2.0, p2.1),
+        ),
+        k(
+            "board: 3 object(s) selected",
+            Step::WaitSelected(pcb.clone(), 3),
+        ),
+        k(
+            "board: Shift+click the free pad P1",
+            Step::ClickWorldMods(pcb.clone(), p3.0, p3.1, egui::Modifiers::SHIFT),
+        ),
+        k(
+            "board: its copper joined the selection (4)",
+            Step::WaitSelected(pcb.clone(), 4),
+        ),
+        k(
+            "board: click the pad of the part once more",
+            Step::ClickWorld(pcb.clone(), p2.0, p2.1),
+        ),
+        k(
+            "board: the click starts a new selection (3)",
+            Step::WaitSelected(pcb.clone(), 3),
         ),
         k(
             "status bar › Add to the selection (Q-394)",
@@ -139,14 +168,17 @@ pub(super) fn select_connected_copper(arg: &str) -> Option<Vec<(String, Step)>> 
             Step::ClickWorld(pcb.clone(), p3.0, p3.1),
         ),
         k(
-            "Messages: its copper was added, 3 in the selection",
-            Step::WaitContains(c("added – 3 object(s) in the selection now")),
+            "Messages: its copper was added, 4 in the selection",
+            Step::WaitContains(c("added – 4 object(s) in the selection now")),
         ),
         k(
-            "board: 3 object(s) selected",
-            Step::WaitSelected(pcb.clone(), 3),
+            "board: 4 object(s) selected",
+            Step::WaitSelected(pcb.clone(), 4),
         ),
-        space("Space: each click starts a new selection again"),
+        k(
+            "status bar › Add to the selection again: each click starts a new selection",
+            Step::Click(add("on")),
+        ),
         k(
             "status bar: Add to the selection is off",
             Step::WaitLabel(add("off"), 1),

@@ -1731,7 +1731,7 @@ pub struct TracetiumApp {
     view_cfgs_stored: Option<viewcfg::ViewConfigs>,
     /// Q-025: Edit › Find Similar Objects / Bring To Front / Send To Back wait for a click on an object.
     pub pick_cmd: Option<PickCmd>,
-    /// Q-394: Space switched the waiting copper selection command to adding to the selection (pick_prompt.rs).
+    /// Q-394: the status bar switched the waiting copper selection command to adding to the selection (pick_prompt.rs).
     pub pick_add: bool,
     /// Q-097: the overlap chooser of the waiting command (several objects under its click).
     pub pick_choice: Option<PickChoice>,
@@ -3569,7 +3569,7 @@ impl TracetiumApp {
                 self.pick_cmd = None;
             }
         }
-        self.pick_space_toggle(&ctx);
+        self.pick_ignore_space(&ctx);
         let (now, letters) = ctx.input(|i| {
             let letters: String = i
                 .events
@@ -17052,9 +17052,10 @@ impl Viewer<'_> {
                     let w = view.to_world(pos);
                     let (ids, msg) =
                         bc.select_click(cmd, lb.board(), w, tol, st.current, &vis, &allow);
-                    // Q-394: after Space the click adds to the selection
+                    // Q-394: Shift+click, or the switch in the status bar, adds to the selection
+                    let add = mods.shift || self.pick_add;
                     let (ids, msg) = match ids {
-                        Some(ids) if self.pick_add => {
+                        Some(ids) if add => {
                             let (all, msg) = pick_prompt::accumulate(sel, ids, msg);
                             (Some(all), msg)
                         }
@@ -17063,7 +17064,9 @@ impl Viewer<'_> {
                     self.actions.push(Action::Message(msg));
                     if let Some(ids) = ids {
                         *sel = ids;
-                        dims_map.remove(doc);
+                        if !add {
+                            dims_map.remove(doc);
+                        }
                     }
                 } else if let (Some(pos), Some(cmd)) = (resp.interact_pointer_pos(), *self.pick_cmd)
                 {
@@ -17442,6 +17445,8 @@ impl Viewer<'_> {
                                 lb.board(),
                                 &project::dims_valid(dims_map, doc, lb.board().dimensions().len()),
                             );
+                            let stay = connections::pads_stay_message(lb.board(), sel);
+                            self.actions.extend(stay.map(Action::Message));
                             lb.ed.drag_begin_with_dimensions(sel, &mdims, "Move");
                             ui.memory_mut(|m| {
                                 m.data.insert_temp(egui::Id::new(("bdrag0", doc)), start);
@@ -18706,6 +18711,8 @@ impl Viewer<'_> {
                             &pours,
                             pours.len() == free.len() && mdims.is_empty(),
                         );
+                        let stay = connections::pads_stay_message(lb.board(), sel);
+                        self.actions.extend(stay.map(Action::Message));
                         if !locked.is_empty() {
                             let names = lb.ed.locked_objects(&locked).join(", ");
                             self.actions.push(Action::Message(format!(
