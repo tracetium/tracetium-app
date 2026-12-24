@@ -225,7 +225,7 @@ fn the_start_page_and_dropped_files_open_the_tab_too() {
     let k = h.state().fab.views.keys().next().unwrap().clone();
     assert!(h.state_mut().fab_wait(&k));
     assert_eq!(ready(&h, &k).set.files.len(), 2);
-    let said = |m: &String| m == "[Info] not opened, no fabrication files: README.md";
+    let said = |m: &String| m == "[Info] not opened with the fabrication files: README.md";
     assert!(h.state().messages.iter().any(said));
 }
 
@@ -277,6 +277,24 @@ fn files_written_anew_are_read_when_the_folder_is_opened_again() {
     assert!(h.state_mut().fab_wait(&k));
     h.run_steps(3);
     assert_eq!(names(&h).len(), before);
+    // closing the tab ends both as well: the files opened there later are others
+    let row = h.state().messages.len();
+    let place = Target::Fabrication {
+        key: k.clone(),
+        at: mm(2.0, 2.0),
+        bbox: Rect::new(mm(1.0, 1.0), mm(3.0, 3.0)),
+    };
+    let text = "[Error] a finding".to_string();
+    let app = h.state_mut();
+    app.messages.push(text.clone());
+    app.message_targets.insert(row, text, place);
+    app.close_fab(&k);
+    app.open_fabrication(&dir).unwrap();
+    assert!(app.fab_wait(&k) && !app.message_jump(row));
+    run(&mut h);
+    h.state_mut().close_fab(&k);
+    h.state_mut().open_fabrication(&dir).unwrap();
+    assert!(!h.state_mut().dfm_wait(), "the check of the closed tab");
 }
 
 #[test]
