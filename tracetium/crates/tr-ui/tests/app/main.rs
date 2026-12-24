@@ -66,6 +66,7 @@ mod gestures;
 mod guides;
 mod harness_lib_doc;
 mod harness_mate;
+mod ibom;
 mod import_footprint;
 mod import_symbol;
 mod inplace_labels;

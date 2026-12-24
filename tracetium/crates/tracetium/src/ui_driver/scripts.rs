@@ -6,6 +6,7 @@
 use super::*;
 
 mod guide_scripts;
+mod ibom_scripts;
 mod save_scripts;
 
 type Lookup = fn(&str, &str) -> Option<Vec<(String, Step)>>;
@@ -16,6 +17,7 @@ pub(super) const MODULES: &[Lookup] = &[
     design_sync_scripts::script,
     eco_scripts::script,
     guide_scripts::script,
+    ibom_scripts::script,
     kicad_scripts::script,
     placetab_scripts::script,
     save_scripts::script,
