@@ -1207,6 +1207,7 @@ pub fn board_attrs(board: &Board, id: ObjectId) -> Vec<(String, String)> {
         ObjKind::Polygon => "Polygon",
         ObjKind::Fill => "Fill",
         ObjKind::Text => "Text",
+        ObjKind::Body => "3D Body",
         _ => "Other",
     };
     push(KIND, kind.to_string());
@@ -1309,6 +1310,11 @@ pub fn board_attrs(board: &Board, id: ObjectId) -> Vec<(String, String)> {
                 push("Layer", layer(t.layer));
                 push("Text", t.text.clone());
                 push("Text Height", mm(t.height));
+            }
+        }
+        ObjKind::Body => {
+            if let Some(b) = board.bodies().get(tr_model::BodyId(id.0)) {
+                push("Layer", layer(b.layer));
             }
         }
         _ => {}
