@@ -49,6 +49,19 @@ fn at(x: f64, y: f64) -> Point {
     Point::new(mil(500.0 + x), mil(500.0 + y))
 }
 
+/// Relief connect: spoke width, their number, the angle and the air gap (mil).
+fn relief_rule(spoke: f64, n: u8, angle: u8, gap: f64) -> Vec<(String, String)> {
+    let rule = format!(
+        "RULEKIND=PolygonConnect|NAME=pc|PRIORITY=1|CONNECTSTYLE=Relief|RELIEFCONDUCTORWIDTH={spoke}mil|\
+         RELIEFENTRIES={n}|POLYGONRELIEFANGLE={angle} Angle|AIRGAPWIDTH={gap}mil",
+    );
+    let pairs = rule.split('|').map(|e| {
+        let (k, v) = e.split_once('=').unwrap();
+        (k.to_string(), v.to_string())
+    });
+    pairs.collect()
+}
+
 fn board(case: &Case) -> (BoardBuilder, PolygonId, TrackId) {
     let mut b = Board::builder(2, mm(1.6));
     b.outline_rect(Rect::new(
@@ -56,18 +69,8 @@ fn board(case: &Case) -> (BoardBuilder, PolygonId, TrackId) {
         Point::new(mil(1000.0), mil(1000.0)),
     ));
     let gnd = b.net("GND");
-    let rule = format!(
-        "RULEKIND=PolygonConnect|NAME=pc|PRIORITY=1|CONNECTSTYLE=Relief|RELIEFCONDUCTORWIDTH={}mil|RELIEFENTRIES={}|\
-         POLYGONRELIEFANGLE={} Angle|AIRGAPWIDTH={GAP}mil",
-        case.spoke,
-        case.spokes.0,
-        if case.spokes.1 == 45.0 { 45 } else { 90 },
-    );
-    let pairs = rule.split('|').map(|e| {
-        let (k, v) = e.split_once('=').unwrap();
-        (k.to_string(), v.to_string())
-    });
-    b.add_rule_record(None, pairs.collect());
+    let angle = if case.spokes.1 == 45.0 { 45 } else { 90 };
+    b.add_rule_record(None, relief_rule(case.spoke, case.spokes.0, angle, GAP));
     let gap = RuleKind::Clearance { gap: mil(10.0) };
     b.add_rule("Clearance", 1, Scope::All, Scope::All, gap);
     let size = mil(2.0 * HALF);
@@ -121,10 +124,14 @@ fn spokes(fill: &[Shape], case: &Case, what: &str) -> Vec<bool> {
             .to_radians()
             .sin_cos();
         let half = case.spoke / 2.0 - 0.3;
-        // the round gap starts nearer to the land beside the axis: the points still lie in it
+        // a round gap ends nearer to the land beside the axis
+        let bow = |s: f64| match case.round {
+            true => HALF + GAP - ((HALF + GAP).powi(2) - s * s).sqrt(),
+            false => 0.0,
+        };
         let points = [0.5, GAP / 2.0, GAP - 0.5].map(|d| {
             [-half, 0.0, half].map(|s| {
-                let along = HALF + d;
+                let along = HALF + d - bow(s);
                 copper(fill, along * ux - s * uy, along * uy + s * ux)
             })
         });
@@ -209,6 +216,13 @@ fn a_spoke_goes_when_the_copper_behind_the_gap_is_a_removed_neck() {
             (6.0, 5.0, 4.9, RIGHT_GONE),
             (6.0, 5.0, 5.1, ALL),
             (10.0, 0.0, 4.9, ALL),
+            // wide spokes: copper need not go on for half the width, but it has to start on every line along them
+            (14.0, 5.0, 4.5, RIGHT_GONE),
+            (14.0, 5.0, 4.9, RIGHT_GONE),
+            (14.0, 5.0, 5.1, ALL),
+            (14.0, 5.0, 5.5, ALL),
+            (14.0, 5.0, 10.0, ALL),
+            (14.0, 0.0, 4.5, ALL),
         ] {
             let case = Case {
                 spoke,
@@ -258,6 +272,9 @@ fn the_edge_of_the_polygon_counts_like_an_isolation() {
             (4.9, RIGHT_GONE),
             (5.1, ALL),
             (30.0, ALL),
+            // the edge deep in the gap, farther from its end than the neck limit
+            (-9.0, RIGHT_GONE),
+            (-9.9, RIGHT_GONE),
         ] {
             let case = Case {
                 round,
@@ -349,4 +366,152 @@ fn a_cut_out_of_the_polygon_takes_whole_spokes() {
             assert_eq!(pour(&case, &what), want, "{what}");
         }
     }
+}
+
+/// The hole of a track beside a spoke of a round land leaves a sharp corner at the gap. The neck removal cuts it, and
+/// the spoke stands as its side still meets copper within half its width behind the gap. (With a neck limit of 8 mil
+/// RefEDA cuts so far that the spoke goes below 1.1 mil; our cut is shorter there.)
+#[test]
+fn a_cut_corner_beside_a_spoke_leaves_it_whole() {
+    for (neck, free) in [
+        (5.0, 0.05),
+        (5.0, 0.21),
+        (5.0, 1.0),
+        (5.0, 2.0),
+        (5.0, 3.9),
+        (8.0, 2.0),
+        (8.0, 2.6),
+        (8.0, 3.8),
+    ] {
+        let case = Case {
+            neck,
+            round: true,
+            track: beside(10.0, -free),
+            ..Case::default()
+        };
+        let what = format!("neck {neck}, {free} mil beside");
+        assert_eq!(pour(&case, &what), ALL, "{what}");
+    }
+}
+
+/// Random lands, tracks and polygon edges: a spoke is never narrowed or cut short, the tiles agree, the report counts
+/// what is there, and a pour kept up to date is the fresh one.
+#[test]
+fn random_boards_have_whole_spokes_only() {
+    let mut s = 12345u64;
+    let mut r = move |n: u64| {
+        s ^= s << 13;
+        s ^= s >> 7;
+        s ^= s << 17;
+        (s % n) as f64
+    };
+    let (mut gone, mut there) = (0, 0);
+    for seed in 0..100 {
+        let mut b = Board::builder(2, mm(1.6));
+        b.outline_rect(Rect::new(
+            Point::ORIGIN,
+            Point::new(mil(1000.0), mil(1000.0)),
+        ));
+        let (gnd, sig) = (b.net("GND"), b.net("SIG"));
+        let clear = RuleKind::Clearance {
+            gap: mil(6.0 + r(8)),
+        };
+        b.add_rule("Clearance", 1, Scope::All, Scope::All, clear);
+        let (w, gap) = (6.0 + r(8), 6.0 + r(8));
+        b.add_rule_record(None, relief_rule(w, 4, 90, gap));
+        let mut pads = Vec::new();
+        let places = [
+            (-150.0, -150.0),
+            (150.0, -150.0),
+            (0.0, 0.0),
+            (-150.0, 150.0),
+            (150.0, 150.0),
+        ];
+        for (x, y) in places {
+            let (hx, hy) = (15.0 + r(15), 15.0 + r(15));
+            let round = r(2) == 0.0;
+            let hy = if round { hx } else { hy };
+            let land = if round {
+                PadShape::round(mil(2.0 * hx))
+            } else {
+                PadShape::rect(mil(2.0 * hx), mil(2.0 * hy))
+            };
+            b.add_smd_pad(None, "1", at(x, y), Layer::Copper(0), land, Some(gnd));
+            pads.push((x, y, hx, hy));
+        }
+        let mut tracks = Vec::new();
+        for _ in 0..8 {
+            let (x, y) = (r(500) - 250.0, r(500) - 250.0);
+            let (dx, dy) =
+                [(1.0, 0.0), (0.0, 1.0), (1.0, 1.0), (1.0, -1.0), (0.3, 1.0)][r(5) as usize];
+            let l = 20.0 + r(120);
+            let to = at(x + dx * l, y + dy * l);
+            tracks.push(b.add_track(Layer::Copper(0), at(x, y), to, mil(6.0), Some(sig)));
+        }
+        let edge = 260.0 - r(110);
+        let area = Contour::rect(Rect::new(at(-300.0, -300.0), at(edge, 300.0)));
+        let settings = PourSettings {
+            min_neck: mil(5.0),
+            ..PourSettings::default()
+        };
+        let id = b.add_polygon("P", Layer::Copper(0), area, Some(gnd), settings);
+        let rule = ModelClearance::new(b.board());
+        let mut g = from_model(b.board());
+        // points of copper per spoke, of nine
+        let look = |fill: &[Shape]| -> Vec<usize> {
+            let mut out = Vec::new();
+            for (x, y, hx, hy) in &pads {
+                for (ux, uy, h) in [
+                    (1.0, 0.0, hx),
+                    (0.0, 1.0, hy),
+                    (-1.0, 0.0, hx),
+                    (0.0, -1.0, hy),
+                ] {
+                    let q = w / 2.0 - 0.8;
+                    let points = [0.8, gap / 2.0, gap - 0.8].into_iter();
+                    let points = points.flat_map(|d| [-q, 0.0, q].map(|s| (h + d, s)));
+                    out.push(
+                        points
+                            .filter(|(d, s)| copper(fill, x + d * ux - s * uy, y + d * uy + s * ux))
+                            .count(),
+                    );
+                }
+            }
+            out
+        };
+        let mut first: Option<Vec<usize>> = None;
+        for tile in [3000.0, 130.0, 47.0] {
+            let what = format!("board {seed} tile {tile}");
+            let mut c = PourCache::new(mil(tile));
+            let found = look(&c.pour(&g, b.board(), id, &rule).unwrap());
+            assert!(
+                found.iter().all(|n| [0, 9].contains(n)),
+                "{what}: {found:?}"
+            );
+            let report = c.thermal_report(&g, id);
+            let connected: usize = report.iter().map(|t| usize::from(t.connected)).sum();
+            let whole = found.iter().filter(|n| **n == 9).count();
+            assert_eq!(connected, whole, "{what}: {found:?}");
+            assert_eq!(first.get_or_insert(found.clone()), &found, "{what}");
+            there += whole;
+            gone += found.len() - whole;
+        }
+        let mut c = PourCache::new(mil(47.0));
+        let f = c.pour(&g, b.board(), id, &rule);
+        b.polygon_mut(id).unwrap().fill = f;
+        for step in 0..4 {
+            let t = tracks[r(8) as usize];
+            let old = g.get(t.0).unwrap().bbox();
+            let d = Point::new(mil(r(81) - 40.0), mil(r(81) - 40.0));
+            let tr = b.track_mut(t).unwrap();
+            (tr.start, tr.end) = (tr.start + d, tr.end + d);
+            g = from_model(b.board());
+            let new = g.get(t.0).unwrap().bbox();
+            c.update(&mut g, &mut b, &rule, &[old, new]);
+            let live = b.board().polygon(id).unwrap().fill.clone().unwrap();
+            let fresh = PourCache::new(mil(47.0)).pour(&g, b.board(), id, &rule);
+            assert!(live == fresh.unwrap(), "board {seed} step {step}");
+        }
+    }
+    assert!(gone > 300 && there > 3000, "{gone} gone, {there} there");
 }

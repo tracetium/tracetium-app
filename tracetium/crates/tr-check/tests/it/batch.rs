@@ -521,3 +521,64 @@ fn a_pad_cut_off_from_its_pour_is_an_un_routed_net() {
         }
     }
 }
+
+/// Four tracks of another net take all four spokes of a pad: no clearance is broken, and the pad is reported as not
+/// connected. With the tracks a little farther off the spokes stay.
+#[test]
+fn a_pad_without_a_spoke_is_an_un_routed_net() {
+    use tr_geom::model::{from_model, pour_all, ModelClearance};
+    use tr_model::units::mil;
+    use tr_model::{Board, Contour, PadShape, Point, PourSettings, Rect};
+    for (off, th, want) in [
+        (17.0, false, 1),
+        (17.0, true, 1),
+        (19.0, false, 0),
+        (19.0, true, 0),
+    ] {
+        let mut b = Board::builder(2, 1600 * UM);
+        b.outline_rect(Rect::new(p(0, 0), p(60_000, 40_000)));
+        let gap = RuleKind::Clearance { gap: mil(10.0) };
+        b.add_rule("c", 1, Scope::All, Scope::All, gap);
+        zoo_rules(&mut b);
+        let rec = "RULEKIND=PolygonConnect|NAME=pc|PRIORITY=1|CONNECTSTYLE=Relief|RELIEFCONDUCTORWIDTH=10mil|\
+                   RELIEFENTRIES=4|POLYGONRELIEFANGLE=90 Angle|AIRGAPWIDTH=10mil";
+        let pairs = rec.split('|').map(|e| {
+            let (k, v) = e.split_once('=').unwrap();
+            (k.to_string(), v.to_string())
+        });
+        b.add_rule_record(None, pairs.collect());
+        let (gnd, sig) = (b.net("GND"), b.net("SIG"));
+        let c = p(30_000, 20_000);
+        for (n, at) in [("1", c), ("2", p(10_000, 10_000))] {
+            let s = PadShape::rect(mil(40.0), mil(40.0));
+            if th {
+                let hole = tr_model::Hole::round(mil(20.0), true);
+                b.add_th_pad(None, n, at, s, hole, Some(gnd));
+            } else {
+                b.add_smd_pad(None, n, at, Layer::Copper(0), s, Some(gnd));
+            }
+        }
+        let m = |x: f64, y: f64| Point::new(c.x + mil(x), c.y + mil(y));
+        for (ux, uy) in [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)] {
+            let at = |along: f64| m(along * ux - off * uy, along * uy + off * ux);
+            b.add_track(Layer::Copper(0), at(34.0), at(60.0), mil(6.0), Some(sig));
+        }
+        let zone = Contour::rect(Rect::new(p(1_000, 1_000), p(50_000, 39_000)));
+        let settings = PourSettings {
+            min_neck: mil(5.0),
+            ..PourSettings::default()
+        };
+        b.add_polygon("G", Layer::Copper(0), zone, Some(gnd), settings);
+        let mut g = from_model(b.board());
+        let rule = ModelClearance::new(b.board());
+        pour_all(&mut g, &mut b, &rule);
+        let r = run(b.board(), &BatchOptions::default());
+        let of = |k: ViolationKind, net: &str| {
+            let hits = r.violations.iter().filter(|v| v.detail == k);
+            hits.filter(|v| v.nets.iter().any(|n| n == net)).count()
+        };
+        let what = format!("tracks at {off} mil, through hole {th}");
+        assert_eq!(of(ViolationKind::UnroutedNet, "GND"), want, "{what}");
+        assert_eq!(of(ViolationKind::Clearance, "GND"), 0, "{what}");
+    }
+}

@@ -1,9 +1,9 @@
-//! Which spokes of a thermal relief stand. A spoke is whole or it is not there (Q-449, measured in RefEDA on 96 lands):
-//! the pour never narrows one. It stands when
+//! Which spokes of a thermal relief stand. A spoke is whole or it is not there (Q-449, measured in RefEDA on 940
+//! spokes): the pour never narrows one. With the necks taken out of the copper, still without spokes, a spoke of width
+//! `w` stands when
 //!
-//! * nothing the pour keeps clear of reaches into it, from the land to the outer edge of the gap, and
-//! * the copper it joins behind the gap is still there after the neck removal. The edge of the zone counts like a
-//!   clearance there.
+//! * nothing the pour keeps clear of, and no edge of the zone, reaches into it between the land and the end of the gap,
+//! * on every line along it, both sides included, copper starts at most `w / 2` behind the gap. It may end again.
 //!
 //! The answer is worked out in a small box around the spoke, from the whole zone, so every tile and every re-pour gives
 //! the same one. The relief gaps of other lands and the holes of a hatched zone do not count (not measured).
@@ -20,16 +20,13 @@ use std::borrow::Cow;
 
 /// How far a clearance may reach into a spoke before the spoke goes. Measured: 0.01 mil (254 nm) is enough.
 const TOUCH: Coord = 100 * NM;
-/// Depth of the strip behind the gap that has to be copper.
-const LANDING: Coord = 2 * UM;
-/// Part of that strip that may be missing. A removed neck takes all of it; the neck removal also cuts the tip where a
-/// clearance meets a round gap at a sharp angle, which is no reason to drop the spoke.
-const LANDING_LOSS: f64 = 0.5;
+/// Where behind the gap, on the axis, a removed neck shows.
+const BEHIND: f64 = UM as f64;
 
-/// Longest spoke, corner to corner in its gap, that is judged: a spoke through a corner of the relief is shorter. A
+/// Longest spoke, corner to corner from the land to the end of its sides, that is judged: a spoke through a corner of the relief is shorter. A
 /// longer one (it runs along the edge of a custom land) is left as it is, which bounds how far an edit is felt.
 fn longest_spoke(gap: Coord, spoke_hw: Coord) -> Coord {
-    gap.saturating_mul(3) / 2 + spoke_hw.saturating_mul(3) + LANDING
+    gap.saturating_mul(3) / 2 + spoke_hw.saturating_mul(3)
 }
 
 /// What the pour reach has to grow by for the spokes of reliefs `mode`: an object at the far end of a spoke changes the
@@ -97,7 +94,7 @@ impl SpokeBlock<'_> {
         let o = self.opts;
         // what the neck removal looks at around the strip behind the gap
         let around = neck_reach(o.min_width) + 2 * o.tol + 10 * UM;
-        let relief = pad.bbox().inflate(gap + gap / 2 + LANDING + 2 * o.tol);
+        let relief = pad.bbox().inflate(gap + gap / 2 + spoke_hw + 2 * o.tol);
         let near = self.kept_near(relief.inflate(around));
         let edges: Vec<(Pt, Pt)> = self
             .edges
@@ -109,26 +106,22 @@ impl SpokeBlock<'_> {
             return lines;
         }
         let closed = relief_ring(pad, gap, o.tol, true, o.relief_shape);
-        let ring = boolean::difference(&closed, &boolean::to_polys(pad, o.tol, false));
-        let landing = relief_ring(pad, gap + LANDING, o.tol, true, o.relief_shape);
-        let landing = boolean::difference(&landing, &closed);
+        let land = boolean::to_polys(pad, o.tol, false);
         let longest = longest_spoke(gap, spoke_hw) as f64;
         lines
             .into_iter()
             .filter(|line| {
-                let channel = spoke_channel(pad, gap, spoke_hw - TOUCH, *line, o.relief_shape);
-                let channel = vec![vec![channel]];
-                let spoke = boolean::intersection(&ring, &channel);
-                let strip = boolean::intersection(&landing, &channel);
-                let Some(bb) = bbox_of(spoke.iter().chain(&strip)) else {
+                let Some(sp) = Spoke::new(*line, spoke_hw - TOUCH, &closed) else {
                     return true;
                 };
-                let size = ((bb.max.x - bb.min.x) as f64).hypot((bb.max.y - bb.min.y) as f64);
-                if strip.is_empty() || size > longest {
+                let body = vec![vec![sp.rect(0.0, sp.end + sp.hw)]];
+                let body = boolean::intersection(&boolean::difference(&body, &land), &closed);
+                let start = sp.start_of(&body);
+                if body.is_empty() || (sp.end + sp.hw - start).hypot(2.0 * sp.hw) > longest {
                     return true;
                 }
-                !self.reached(&spoke, &near, &edges)
-                    && self.lands(&closed, &strip, &near, &edges, around)
+                !self.reached(&body, &near, &edges)
+                    && self.lands(&sp, &closed, &near, &edges, around)
             })
             .collect()
     }
@@ -157,38 +150,37 @@ impl SpokeBlock<'_> {
         }
     }
 
-    /// Is `strip` copper once the necks are gone?
+    /// Does `sp` meet the copper behind the gap once the necks are gone?
     fn lands(
         &self,
+        sp: &Spoke,
         closed: &Shapes,
-        strip: &Shapes,
         near: &[Kept],
         edges: &[(Pt, Pt)],
         around: Coord,
     ) -> bool {
         let o = self.opts;
-        let core = core_of_shapes(strip);
-        // free of everything by the neck limit: the strip is wide enough
-        let free = (o.min_width + 2 * o.tol) as f64;
-        let near_edge = edges
-            .iter()
-            .any(|e| core_dist_below(&core, &edge_core(e), free).is_some());
-        if !near_edge
-            && !near
-                .iter()
-                .any(|k| core_dist_below(&core, &k.core, k.cl as f64 + k.core.r + free).is_some())
-        {
+        // where copper has to start: the gap moved on by half the width
+        let strip = vec![vec![sp.rect(0.0, sp.end + 2.0 * sp.hw)]];
+        let strip = boolean::intersection(&strip, &sp.moved(closed));
+        let strip = boolean::difference(&strip, closed);
+        if strip.is_empty() {
             return true;
         }
-        let Some(bb) = bbox_of(strip.iter()) else {
-            return true;
-        };
-        let bb = bb.inflate(around);
-        let mut copper = vec![vec![box_ring(bb)]];
-        if edges
+        let behind = core_of_shapes(&strip);
+        let bb = behind.bbox().inflate(around);
+        let at_edge = edges
             .iter()
-            .any(|(p, q)| BBox::of_points(&[*p, *q]).intersects(&bb))
-        {
+            .any(|(p, q)| BBox::of_points(&[*p, *q]).intersects(&bb));
+        // nothing within the neck limit: solid copper
+        let free = (o.min_width + 2 * o.tol) as f64;
+        let free_of =
+            |k: &Kept| core_dist_below(&behind, &k.core, k.cl as f64 + k.core.r + free).is_none();
+        if !at_edge && near.iter().all(free_of) {
+            return true;
+        }
+        let mut copper = vec![vec![box_ring(bb)]];
+        if at_edge {
             copper = boolean::intersection(self.zone, &copper);
         }
         let mut clips = closed.clone();
@@ -198,6 +190,9 @@ impl SpokeBlock<'_> {
             }
         }
         copper = boolean::difference(&copper, &clips);
+        if copper.is_empty() {
+            return false;
+        }
         if o.min_width > 0 {
             copper = remove_necks_cuts(
                 &copper,
@@ -209,7 +204,13 @@ impl SpokeBlock<'_> {
             )
             .0;
         }
-        boolean::area(&boolean::difference(strip, &copper)) <= LANDING_LOSS * boolean::area(strip)
+        if copper.is_empty() {
+            return false;
+        }
+        // the neck removal gives back all but the rim of a strip a hair too narrow behind a round gap: the rim tells
+        let rim = sp.at(sp.end + BEHIND, 0.0);
+        let left = core_of_shapes(&copper).area_contains(rim);
+        left && sp.covered(&boolean::intersection(&copper, &strip))
     }
 
     /// Everything the pour keeps clear of whose clearance reaches `bb`.
@@ -244,12 +245,103 @@ impl SpokeBlock<'_> {
     }
 }
 
-fn bbox_of<'a>(shapes: impl Iterator<Item = &'a Vec<Vec<boolean::IP>>>) -> Option<BBox> {
-    shapes
-        .flatten()
-        .flatten()
-        .map(|p| BBox::of_points(&[boolean::pt(*p)]))
-        .reduce(BBox::union)
+/// One spoke: its axis from a point of the land on, half its width, and how far along the axis the gap ends.
+struct Spoke {
+    from: Pt,
+    dir: (f64, f64),
+    hw: f64,
+    end: f64,
+}
+
+impl Spoke {
+    /// `None` when the axis does not leave the relief `closed`.
+    fn new((from, angle): SpokeLine, hw: Coord, closed: &Shapes) -> Option<Self> {
+        let mut sp = Spoke {
+            from,
+            dir: (angle.cos(), angle.sin()),
+            hw: hw as f64,
+            end: f64::INFINITY,
+        };
+        for ring in closed.iter().flatten() {
+            let mut last = sp.along(boolean::pt(*ring.last()?));
+            for q in ring {
+                let next = sp.along(boolean::pt(*q));
+                if (last.1 > 0.0) != (next.1 > 0.0) {
+                    let t = last.0 + (next.0 - last.0) * last.1 / (last.1 - next.1);
+                    if t > 0.0 {
+                        sp.end = sp.end.min(t);
+                    }
+                }
+                last = next;
+            }
+        }
+        sp.end.is_finite().then_some(sp)
+    }
+
+    /// `p` along the axis and beside it.
+    fn along(&self, p: Pt) -> (f64, f64) {
+        let (x, y) = ((p.x - self.from.x) as f64, (p.y - self.from.y) as f64);
+        let (c, s) = self.dir;
+        (x * c + y * s, y * c - x * s)
+    }
+
+    /// The point `along` the axis, `side` beside it.
+    fn at(&self, along: f64, side: f64) -> Pt {
+        let (c, s) = self.dir;
+        Pt::new(
+            self.from.x + (along * c - side * s).round() as Coord,
+            self.from.y + (along * s + side * c).round() as Coord,
+        )
+    }
+
+    /// The spoke between two places of its axis.
+    fn rect(&self, a: f64, b: f64) -> Vec<boolean::IP> {
+        let w = self.hw;
+        [(a, -w), (b, -w), (b, w), (a, w)]
+            .map(|(t, side)| boolean::ip(self.at(t, side)))
+            .to_vec()
+    }
+
+    /// Where on the axis `body` starts.
+    fn start_of(&self, body: &Shapes) -> f64 {
+        let points = body.iter().flatten().flatten();
+        points
+            .map(|p| self.along(boolean::pt(*p)).0)
+            .fold(self.end, f64::min)
+    }
+
+    /// `shapes` moved along the axis by half the width.
+    fn moved(&self, shapes: &Shapes) -> Shapes {
+        let by = self.at(self.hw, 0.0) - self.from;
+        let mut out = shapes.clone();
+        for p in out.iter_mut().flatten().flatten() {
+            *p = boolean::ip(boolean::pt(*p) + by);
+        }
+        out
+    }
+
+    /// Does every line along the spoke cross `copper`?
+    fn covered(&self, copper: &Shapes) -> bool {
+        let mut spans: Vec<(f64, f64)> = Vec::new();
+        for piece in copper {
+            let sides = piece
+                .iter()
+                .flatten()
+                .map(|p| self.along(boolean::pt(*p)).1);
+            spans.push(sides.fold((f64::INFINITY, f64::NEG_INFINITY), |s, v| {
+                (s.0.min(v), s.1.max(v))
+            }));
+        }
+        spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut to = -self.hw;
+        for (lo, hi) in spans {
+            if lo > to + TOUCH as f64 {
+                return false;
+            }
+            to = to.max(hi);
+        }
+        to >= self.hw - TOUCH as f64
+    }
 }
 
 fn edge_core(&(a, b): &(Pt, Pt)) -> Core {
