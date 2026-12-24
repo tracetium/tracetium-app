@@ -18,6 +18,7 @@ mod pad_options;
 mod padexit;
 mod report;
 mod rule_limit_rounding;
+mod rule_scope_reference;
 mod ruleset;
 mod surface;
 mod violation_message_precision;

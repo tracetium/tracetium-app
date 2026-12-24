@@ -3,7 +3,10 @@
 use crate::ids::*;
 use crate::layer::{Layer, LayerSet, Side, Stackup};
 use crate::pcb::*;
-use crate::rules::{resolve, resolve_kind, ObjCtx, PlaneConnection, Range3, Rule, RuleKind, Scope};
+use crate::rules::{
+    resolve, resolve_scopes, Known, NetScope, ObjCtx, PlaneConnection, Range3, Rule, RuleKind,
+    Scope,
+};
 use crate::shape::{Contour, Shape};
 use crate::store::Store;
 use crate::units::{mil, Angle, Coord, Point, Rect};
@@ -694,7 +697,29 @@ impl Board {
     where
         F: Fn(&RuleKind) -> bool,
     {
-        resolve_kind(self.rules.iter(), kind_ok, a, b).0
+        resolve_scopes(self.rules.iter(), kind_ok, a, b, |s, (o, kind)| {
+            self.scope_holds(s, o, kind)
+        })
+        .0
+    }
+
+    /// Does `scope` select the object? Like [`crate::rules::scope_matches_kind`], with what the board knows on top of
+    /// the context: its own layer names, the number of copper layers and the footprint of the component. Without them
+    /// a query such as `IsTrack And OnLayer('Bottom Layer')` is not evaluated and its rule is passed over.
+    pub fn scope_holds(&self, scope: &Scope, o: &ObjCtx, kind: Option<&str>) -> Option<bool> {
+        if !matches!(scope, Scope::Query(_)) {
+            return crate::rules::scope_matches(scope, o);
+        }
+        let layer_name = o.layer.map(|l| self.stackup.layer_name(l));
+        let component = o
+            .component
+            .and_then(|d| self.components.iter().find(|c| c.designator == d));
+        let known = Known {
+            copper_count: Some(self.copper_count()),
+            layer_name: layer_name.as_deref(),
+            footprint: component.map(|c| c.footprint.as_str()),
+        };
+        crate::rules::scope_matches_known(scope, o, kind, &known)
     }
 
     /// All copper primitives present on copper layer `index` (vias spanning it, pads with copper there, everything
@@ -921,7 +946,8 @@ impl Board {
 
     /// Clearance between two objects on a layer (since 0.4.0): the first enabled clearance rule (by priority) whose
     /// scopes match the pair, queries evaluated with the objects' kind and component (`IsPad`, `InComponent(…)` …),
-    /// raised to a pad's own clearance override; rules whose query cannot be evaluated are skipped.
+    /// raised to a pad's own clearance override; rules whose query cannot be evaluated are skipped, and so are the
+    /// rules for objects of the same net (`NetScope::SameNet`) when the nets differ.
     /// Since 0.6.0 = `clearance_for(&ObjDesc::of(self, a), &ObjDesc::of(self, b), layer)`.
     pub fn clearance_between(&self, a: ObjectId, b: ObjectId, layer: Layer) -> Coord {
         self.clearance_for(&ObjDesc::of(self, a), &ObjDesc::of(self, b), layer)
@@ -953,15 +979,15 @@ impl Board {
             diff_pair: bd,
         };
         let (ka, kb) = (a.query_kind(), b.query_kind());
+        let same_net = a.net.is_some() && a.net == b.net;
         let mut rules: Vec<&Rule> = self
             .rules
             .iter()
             .filter(|r| r.enabled && matches!(r.kind, RuleKind::Clearance { .. }))
+            .filter(|r| same_net || r.net_scope != NetScope::SameNet)
             .collect();
         rules.sort_by_key(|r| (r.priority, r.id));
-        let m = |s: &crate::rules::Scope, c: &ObjCtx, k: &str| {
-            crate::rules::scope_matches_kind(s, c, Some(k))
-        };
+        let m = |s: &Scope, c: &ObjCtx, k: &str| self.scope_holds(s, c, Some(k));
         let mut gap = self.defaults.clearance;
         for r in rules {
             let ab = m(&r.scope1, &ca, ka)
@@ -3083,7 +3109,12 @@ impl ObjDesc {
                     d.component = t.component;
                 }
             }
-            ObjKind::Via => d.net = board.via(ViaId(id.0)).and_then(|v| v.net),
+            ObjKind::Via => {
+                if let Some(v) = board.via(ViaId(id.0)) {
+                    d.net = v.net;
+                    d.component = v.component;
+                }
+            }
             ObjKind::Fill => {
                 if let Some(f) = board.fill(FillId(id.0)) {
                     d.net = f.net;

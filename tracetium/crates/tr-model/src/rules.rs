@@ -469,6 +469,36 @@ pub fn scope_matches_kind(scope: &Scope, o: &ObjCtx, kind: Option<&str>) -> Opti
     }
 }
 
+/// What a board knows about an object on top of its [`ObjCtx`] (see [`scope_matches_known`]).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Known<'a> {
+    pub copper_count: Option<u8>,
+    /// Name the board gives the layer of the context.
+    pub layer_name: Option<&'a str>,
+    /// Footprint of the component of the context.
+    pub footprint: Option<&'a str>,
+}
+
+/// Like [`scope_matches_kind`], with the facts of the board: without them a query such as
+/// `IsTrack And OnLayer('Bottom Layer')` is not evaluated.
+pub fn scope_matches_known(
+    scope: &Scope,
+    o: &ObjCtx,
+    kind: Option<&str>,
+    known: &Known,
+) -> Option<bool> {
+    let Scope::Query(q) = scope else {
+        return scope_matches(scope, o);
+    };
+    let e = crate::query::parse(q).ok()?;
+    e.matches(&crate::query::Facts {
+        copper_count: known.copper_count,
+        layer_name: known.layer_name,
+        footprint: known.footprint,
+        ..o.facts(kind)
+    })
+}
+
 /// Evaluate a reference-tool query for an object (since 0.4.0; since 0.22.0 a thin wrapper over [`crate::query`]:
 /// full operator grammar, wildcards and variadic name lists). `kind` = "Pad" (through-hole), "SMDPad", "Via", "Track",
 /// "Arc", "Fill", "Region", "Polygon", "Text" or `None` when the caller does not know it. `None` = not evaluated
@@ -521,18 +551,34 @@ pub fn resolve_kind<'r, F>(
 where
     F: Fn(&RuleKind) -> bool,
 {
+    let holds = |s: &Scope, o: (&ObjCtx, Option<&str>)| scope_matches_kind(s, o.0, o.1);
+    resolve_scopes(rules, kind_ok, a, b, holds)
+}
+
+/// The search of [`resolve_kind`] with the scopes evaluated by `holds` – a caller that knows more about its objects
+/// than [`ObjCtx`] carries (the board: layer names, component classes) gives its own.
+pub(crate) fn resolve_scopes<'r, F, O: Copy>(
+    rules: impl Iterator<Item = &'r Rule>,
+    kind_ok: F,
+    a: O,
+    b: Option<O>,
+    holds: impl Fn(&Scope, O) -> Option<bool>,
+) -> (Option<&'r Rule>, usize)
+where
+    F: Fn(&RuleKind) -> bool,
+{
     let mut v: Vec<&Rule> = rules.filter(|r| r.enabled && kind_ok(&r.kind)).collect();
     v.sort_by_key(|r| (r.priority, r.id));
     let mut skipped = 0;
     for r in v {
         let m = match b {
-            None => scope_matches_kind(&r.scope1, a.0, a.1),
+            None => holds(&r.scope1, a),
             Some(b) => {
-                let ab = scope_matches_kind(&r.scope1, a.0, a.1)
-                    .zip(scope_matches_kind(&r.scope2, b.0, b.1))
+                let ab = holds(&r.scope1, a)
+                    .zip(holds(&r.scope2, b))
                     .map(|(x, y)| x && y);
-                let ba = scope_matches_kind(&r.scope1, b.0, b.1)
-                    .zip(scope_matches_kind(&r.scope2, a.0, a.1))
+                let ba = holds(&r.scope1, b)
+                    .zip(holds(&r.scope2, a))
                     .map(|(x, y)| x && y);
                 match (ab, ba) {
                     (Some(x), Some(y)) => Some(x || y),

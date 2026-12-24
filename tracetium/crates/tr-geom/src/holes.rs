@@ -19,7 +19,7 @@ use crate::drc::Violation;
 use crate::index::{LayerMask, ObjId, Placement, SpatialIndex};
 use crate::shape::*;
 use tr_model::rules::ObjCtx;
-use tr_model::{Board, HoleKind, NetId, RuleKind};
+use tr_model::{Board, ComponentId, HoleKind, NetId, RuleKind};
 
 /// One drilled hole.
 #[derive(Clone, Debug)]
@@ -31,8 +31,12 @@ pub struct Drill {
     pub from: u8,
     pub to: u8,
     pub plated: bool,
-    /// A via's drill (else a pad's): rule queries see kind "Via" / "Pad".
+    /// A via's drill (else a pad's).
     pub via: bool,
+    /// The pad is a surface-mount pad.
+    pub smd: bool,
+    /// Component the pad or via belongs to.
+    pub comp: Option<ComponentId>,
     pub shape: Shape,
     pub core: Core,
 }
@@ -47,9 +51,17 @@ impl Drill {
             to,
             plated,
             via: false,
+            smd: false,
+            comp: None,
             shape,
             core,
         }
+    }
+
+    /// What the rule look-ups see of this drill.
+    pub fn key(&self) -> DrillKey {
+        let kind = if self.via { "Via" } else { pad_kind(self.smd) };
+        (self.net, kind, self.comp)
     }
 
     /// Spans share a dielectric (see module docs).
@@ -92,19 +104,24 @@ pub fn drills_of(b: &Board) -> Vec<Drill> {
             continue;
         }
         let c = (p.position + h.offset).rotated(p.position, p.rotation);
-        v.push(Drill::new(
-            p.id.0,
-            p.net,
-            0,
-            n - 1,
-            h.plated,
-            hole_shape(&h.kind, c, h.diameter, p.rotation),
-        ));
+        v.push(Drill {
+            smd: p.is_smd(),
+            comp: p.component,
+            ..Drill::new(
+                p.id.0,
+                p.net,
+                0,
+                n - 1,
+                h.plated,
+                hole_shape(&h.kind, c, h.diameter, p.rotation),
+            )
+        });
     }
     for via in b.vias().iter() {
         if via.hole > 0 {
             v.push(Drill {
                 via: true,
+                comp: via.component,
                 ..Drill::new(
                     via.id.0,
                     via.net,
@@ -123,8 +140,22 @@ pub fn drills_of(b: &Board) -> Vec<Drill> {
     v
 }
 
-/// (net, is via) of a drill for rule look-ups.
-pub type DrillKey = (Option<NetId>, bool);
+/// What the rule queries see of a drill: its net, the kind word of its pad or via, its component.
+pub type DrillKey = (Option<NetId>, &'static str, Option<ComponentId>);
+
+/// Query kind word of a pad (`IsSMDPad` tells the two apart).
+fn pad_kind(smd: bool) -> &'static str {
+    if smd {
+        "SMDPad"
+    } else {
+        "Pad"
+    }
+}
+
+fn designator(b: &Board, c: Option<ComponentId>) -> Option<&str> {
+    c.and_then(|c| b.component(c))
+        .map(|c| c.designator.as_str())
+}
 
 /// The board's hole-to-hole rules, cached per net pair. `None` = no rule
 /// applies (no check).
@@ -163,11 +194,11 @@ impl<'b> HoleRule<'b> {
 
     /// Rule for two pad drills of nets `a`, `b` (see [`HoleRule::gap_kinds`]).
     pub fn gap(&mut self, a: Option<NetId>, b: Option<NetId>) -> Option<Coord> {
-        self.gap_kinds((a, false), (b, false))
+        self.gap_kinds((a, "Pad", None), (b, "Pad", None))
     }
 
-    /// Rule for two drills given as (net, is via): rule queries see the kinds
-    /// "Via" / "Pad" (`IsVia`, `IsPad` scopes evaluate – run 15).
+    /// Rule for two drills: rule queries see their nets, kinds and components
+    /// (`IsVia`, `IsPad`, `InComponent` scopes evaluate).
     pub fn gap_kinds(&mut self, a: DrillKey, b: DrillKey) -> Option<Coord> {
         let key = if a <= b { (a, b) } else { (b, a) };
         if let Some(g) = self.cache.get(&key) {
@@ -188,22 +219,21 @@ impl<'b> HoleRule<'b> {
             net: an,
             classes: &ac,
             layer: None,
-            component: None,
+            component: designator(bd, a.2),
             diff_pair: ad,
         };
         let cb = ObjCtx {
             net: bn,
             classes: &bc,
             layer: None,
-            component: None,
+            component: designator(bd, b.2),
             diff_pair: bdp,
         };
-        let kind = |via: bool| Some(if via { "Via" } else { "Pad" });
         let g = match crate::model::resolve_pair(
             bd,
             |k| matches!(k, RuleKind::HoleToHoleClearance { .. }),
-            (&ca, kind(a.1)),
-            (&cb, kind(b.1)),
+            (&ca, Some(a.1)),
+            (&cb, Some(b.1)),
         ) {
             Some(r) => match r.kind {
                 RuleKind::HoleToHoleClearance { gap } => Some(gap),
@@ -277,7 +307,7 @@ fn h2h_pair(rule: &mut HoleRule, x: &Drill, y: &Drill) -> Option<Violation> {
     if !x.overlaps_in_z(y) {
         return None;
     }
-    let req = rule.gap_kinds((x.net, x.via), (y.net, y.via))?;
+    let req = rule.gap_kinds(x.key(), y.key())?;
     let raw = core_dist(&x.core, &y.core) - x.core.r - y.core.r;
     if raw < req as f64 - 1e-6 {
         let (a, bb) = if x.id < y.id { (x, y) } else { (y, x) };
@@ -317,10 +347,10 @@ fn check_annular_ring_in(b: &Board, drills: &[Drill], only: Option<&[ObjId]>) ->
     if !any {
         return Vec::new();
     }
-    let mut cache: std::collections::HashMap<(Option<NetId>, u8, bool), Option<Coord>> =
-        Default::default();
-    let mut rule = |net: Option<NetId>, l: u8, via: bool| -> Option<Coord> {
-        *cache.entry((net, l, via)).or_insert_with(|| {
+    type Key = (Option<NetId>, u8, &'static str, Option<ComponentId>);
+    let mut cache: std::collections::HashMap<Key, Option<Coord>> = Default::default();
+    let mut rule = |net, l: u8, kind: &'static str, comp: Option<ComponentId>| -> Option<Coord> {
+        *cache.entry((net, l, kind, comp)).or_insert_with(|| {
             let name = b.net_name(net);
             let classes: Vec<&str> = net
                 .map(|x| b.classes_of(x).map(|c| c.name.as_str()).collect())
@@ -329,14 +359,14 @@ fn check_annular_ring_in(b: &Board, drills: &[Drill], only: Option<&[ObjId]>) ->
                 net: name,
                 classes: &classes,
                 layer: Some(Layer::Copper(l)),
-                component: None,
-                diff_pair: None,
+                component: designator(b, comp),
+                diff_pair: net.and_then(|x| b.diff_pair_of(x)).map(|d| d.name.as_str()),
             };
             match crate::model::resolve_unary(
                 b,
                 |k| matches!(k, RuleKind::MinAnnularRing { .. }),
                 &ctx,
-                Some(if via { "Via" } else { "Pad" }),
+                Some(kind),
             ) {
                 Some(tr_model::Rule {
                     kind: RuleKind::MinAnnularRing { ring },
@@ -374,7 +404,7 @@ fn check_annular_ring_in(b: &Board, drills: &[Drill], only: Option<&[ObjId]>) ->
                 {
                     continue; // no land on this layer
                 }
-                let Some(req) = rule(p.net, l, false) else {
+                let Some(req) = rule(p.net, l, pad_kind(p.is_smd()), p.component) else {
                     continue;
                 };
                 let land = core_of(
@@ -388,7 +418,7 @@ fn check_annular_ring_in(b: &Board, drills: &[Drill], only: Option<&[ObjId]>) ->
                 let Some(dia) = v.diameter_on(l) else {
                     continue;
                 };
-                let Some(req) = rule(v.net, l, true) else {
+                let Some(req) = rule(v.net, l, "Via", v.component) else {
                     continue;
                 };
                 let land = core_of(
