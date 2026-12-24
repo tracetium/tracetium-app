@@ -3,15 +3,16 @@
 //! `tr_io_kicad::symbols` (read-only, size capped, newer format versions refused). Per symbol: unit 1 / body style 1
 //! (what every unit shares included) → pins (number, name, electrical type, position, length) and body graphics
 //! (rectangles, polylines, filled polygons, circles, arcs) in mil with Y up as the file; the designator prefix from
-//! `Reference`, the description, the footprint model when a project footprint library holds the `Footprint` name.
+//! `Reference`, the `Value` as the part's comment, the description, the footprint model when a project footprint
+//! library holds the `Footprint` name.
 //! Pin connection points snap to the 10-mil file grid (1.27 mm / 50-mil pins stay exact); a shifted pin is named.
-//! Everything not taken (other units, the alternate body style, texts, hidden pins shown, pin shapes, the `Value` as
-//! comment – record 41 not measured, D-106) is a warning, never dropped silently. Each part is written at once (temp
-//! file + read-back check + rename); records a RefEDA opening is UNVERIFIED for (no oracle lane), as `create_symbol`'s.
+//! Everything not taken (other units, the alternate body style, texts, hidden pins shown, pin shapes) is a
+//! warning, never dropped silently. Each part is written at once (temp file + read-back check + rename);
+//! records a RefEDA opening is UNVERIFIED for (no oracle lane), as `create_symbol`'s.
 use crate::project::{plain_text, push_model, OpenProject, SymbolError};
 use std::path::Path;
 use tr_io_kicad::symbols::{Graphic, LibPin, LibSymbol};
-use tr_io_refeda::schlib::LibEdit;
+use tr_io_refeda::schlib::{comment_object, LibEdit};
 use tr_model::units::{mil, to_mil, Coord, Point};
 
 /// At most this many symbols per request.
@@ -127,7 +128,11 @@ fn arc_through(s: Point, m: Point, e: Point) -> Option<(Point, Coord, f64, f64)>
 
 /// The objects of one part (component record first) and its pin count / graphics count / designator; sentences of
 /// what was adapted go to `warnings`.
-fn part_objects(s: &LibSymbol, warnings: &mut Vec<String>) -> (Vec<LibEdit>, usize, usize, String) {
+fn part_objects(
+    s: &LibSymbol,
+    comment: &str,
+    warnings: &mut Vec<String>,
+) -> (Vec<LibEdit>, usize, usize, String) {
     let text = |t: String| tr_io_refeda::records::parse_props(t.as_bytes());
     let name = &s.name;
     let mut objects = vec![edit(text(
@@ -237,6 +242,7 @@ fn part_objects(s: &LibSymbol, warnings: &mut Vec<String>) -> (Vec<LibEdit>, usi
         "|RECORD=34|OwnerPartId=-1|Location.X=0|Location.Y={}|Color=8388608|FontID=1|Text={designator}|Name=Designator",
         y / 10
     ))));
+    all.push(comment_object(comment));
     (all, pins, graphics, designator)
 }
 
@@ -393,18 +399,20 @@ impl OpenProject {
                     continue;
                 }
             }
-            let (mut objects, pins, graphics, designator) = part_objects(s, &mut warnings);
+            // `~` is an empty text in this format
+            let mut comment = Some(s.value().trim()).filter(|v| *v != "~").unwrap_or("");
+            if plain_text("comment", comment).is_err() {
+                warnings.push(format!(
+                    "symbol \"{name}\": Value holds a '|' or a control character – not stored as comment"
+                ));
+                comment = "";
+            }
+            let (mut objects, pins, graphics, designator) = part_objects(s, comment, &mut warnings);
             if pins == 0 {
                 skipped.push(format!(
                     "symbol \"{name}\": no pin in unit 1 – not imported"
                 ));
                 continue;
-            }
-            let value = s.value().trim();
-            if !value.is_empty() && value != name {
-                warnings.push(format!(
-                    "symbol \"{name}\": Value {value:?} not stored as comment (record 41 not measured, D-106)"
-                ));
             }
             let mut descr = s.description().trim().to_string();
             if plain_text("description", &descr).is_err() {
