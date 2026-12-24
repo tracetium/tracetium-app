@@ -209,6 +209,9 @@ pub struct Netlist {
     /// Connection points a damaged file puts outside the coordinate range, one sentence each: nothing connects there,
     /// so nets and `links` are not complete. The same sentences are in `classes.warnings`.
     pub damaged: Vec<String>,
+    /// Where the hierarchy of the sheets is not compiled as the reference tool does – (ERC level, sentence): several top
+    /// sheets (QUEUE Q-390). The same sentences are in `classes.warnings`.
+    pub placing_notes: Vec<(u8, String)>,
 }
 
 /// A footprint model (`ModelType=PCBLIB` implementation) of a schematic part.
@@ -441,6 +444,9 @@ pub struct SheetIn<'a> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Options {
     pub scope: Scope,
+    /// The project stores a number that names no scope: `scope` is [`Scope::UNKNOWN`], and unlike in the scopes the
+    /// user can choose the parts of every top sheet are in the reference tool's netlist (measured for 5).
+    pub scope_unknown: bool,
     /// PrjPcb `ChannelDesignatorFormatString`, e.g. `$Component_$RoomName` or `$Component$ChannelAlpha`.
     pub channel_format: String,
     /// Geometry of sheets read from KiCad files (measured with that program's own netlist export on a probe sheet,
@@ -501,6 +507,7 @@ impl Default for Options {
     fn default() -> Self {
         Options {
             scope: Scope::Automatic,
+            scope_unknown: false,
             channel_format: "$Component_$RoomName".into(),
             end_points_only: false,
             units_by_designator: false,
@@ -528,8 +535,10 @@ impl Options {
             text.lines()
                 .find_map(|l| l.trim().strip_prefix(k).map(|v| v.trim().to_string()))
         };
+        let stored = stored_hierarchy_mode(text);
         Options {
-            scope: stored_hierarchy_mode(text).map_or(Scope::Automatic, |v| {
+            scope_unknown: stored.is_some_and(|v| Scope::of_stored(v).is_none()),
+            scope: stored.map_or(Scope::Automatic, |v| {
                 Scope::of_stored(v).unwrap_or(Scope::UNKNOWN)
             }),
             channel_format: get("ChannelDesignatorFormatString=")
@@ -1978,15 +1987,15 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
     );
     nl.classes.warnings.extend(rule_warnings);
     // chosen, not found by Automatic: there the reference tool was not measured
-    if opts.scope.is_hierarchical() {
-        nl.classes
-            .warnings
-            .extend(several_top_sheets(sheets, &refs, &shared_symbols));
+    if opts.scope.is_hierarchical() && !opts.scope_unknown && opts.kicad_names.is_none() {
+        let note = several_top_sheets(sheets, &refs, &shared_symbols);
+        nl.classes.warnings.extend(note.clone());
+        nl.placing_notes.extend(note.map(|n| (1, n)));
     }
     nl.classes.warnings.extend(
-        off_sheet::clashes(&nl.nets)
+        same_name::nets_of_one_name(&nl.nets)
             .iter()
-            .map(|(name, nets)| off_sheet::clash_text(name, nets.len())),
+            .map(|(name, nets)| same_name::text(name, nets)),
     );
     // once for a sheet that is placed more than once
     let mut said = std::collections::HashSet::new();
@@ -2111,6 +2120,7 @@ pub mod params;
 pub mod physical;
 pub mod protel;
 mod rule_compare;
+pub mod same_name;
 pub mod sync;
 
 /// Elements of a bus name (`D[0..7]` → D0 … D7, `A[3..1]` → A3, A2, A1); `None` for a plain net name.

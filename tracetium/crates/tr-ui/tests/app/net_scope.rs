@@ -4,7 +4,7 @@
 use egui_kittest::kittest::Queryable;
 use egui_kittest::Harness;
 use std::path::PathBuf;
-use tr_io_refeda::sample::write_schdoc_records;
+use tr_io_refeda::sample::{write_sample_pcbdoc, write_schdoc_records};
 use tr_ui::projopts::{net_scope_text, Settings, Tab, ENTRY_NAMES, PORT_NAMES, POWER_FIRST};
 use tr_ui::TracetiumApp;
 
@@ -99,6 +99,11 @@ fn the_chosen_scope_is_written_and_changes_the_nets() {
             name(scope)
         )));
         assert_eq!(joined(&mut h), want, "{scope:?}");
+        // Validate names the sheets of a net label that is a net of its own on each of them
+        h.state_mut().validate();
+        let same = "[Error] Duplicate nets: LBL: 2 separate nets have this name – A.SchDoc (R1-1), B.SchDoc (R2-1)";
+        let said = h.state().messages.iter().any(|m| m.starts_with(same));
+        assert_eq!(said, want.0 == 1, "{scope:?} {:?}", h.state().messages);
         shown = name(scope);
     }
     // Cancel writes nothing
@@ -186,4 +191,30 @@ fn what_names_a_net_is_chosen_and_written() {
     let boxes = (d.port_names, d.entry_names, d.power_names_first);
     assert_eq!(boxes, (false, true, false), "as in a new project");
     let _ = std::fs::remove_dir_all(prj.parent().unwrap());
+}
+
+/// Two sheets without a sheet symbol: in a hierarchical scope Validate, the netlist export and Update PCB say that the
+/// reference tool leaves the parts of one out.
+#[test]
+fn several_top_sheets_are_said_wherever_the_netlist_is_used() {
+    for (mode, times) in [(1, 0), (2, 1)] {
+        let head = format!(
+            "[Design]\r\nVersion=1.0\r\nHierarchyMode={mode}\r\n[Document3]\r\nDocumentPath=Board.PcbDoc\r\n"
+        );
+        let (mut h, prj) = open(&format!("tops{mode}"), &head);
+        let said = |app: &TracetiumApp| {
+            let what = "2 sheets have no sheet symbol (A.SchDoc, B.SchDoc)";
+            let warning = |m: &&String| m.starts_with("[Warning]") && m.contains(what);
+            app.messages.iter().filter(warning).count()
+        };
+        h.state_mut().validate();
+        assert_eq!(said(h.state()), times, "Validate {:?}", h.state().messages);
+        assert!(h.state_mut().export_netlist().is_some());
+        assert_eq!(said(h.state()), times, "netlist {:?}", h.state().messages);
+        h.state_mut().messages.clear();
+        write_sample_pcbdoc(&prj.with_file_name("Board.PcbDoc")).unwrap();
+        assert!(h.state_mut().open_eco("Board.PcbDoc").is_some());
+        assert_eq!(said(h.state()), times, "board {:?}", h.state().messages);
+        let _ = std::fs::remove_dir_all(prj.parent().unwrap());
+    }
 }

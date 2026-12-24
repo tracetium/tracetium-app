@@ -193,7 +193,7 @@ pub(super) fn off_sheet_connector(arg: &str) -> Option<Vec<(String, Step)>> {
     let k = |path: &str, s: Step| (c(path), s);
     let key = |name: &str, kk: egui::Key| k(name, Step::Key(kk, egui::Modifiers::NONE));
     let sch = c("Child.SchDoc");
-    let clash = "[Error] Duplicate nets: SIG: 2 separate nets have this name";
+    let clash = "[Error] Duplicate nets: SIG: 2 separate nets have this name – Child.SchDoc (R1-1), Child.SchDoc (R1-2); an off sheet connector joins";
     let validate = |violations: usize| {
         vec![
             k("Project", Step::Click(c("Project"))),
