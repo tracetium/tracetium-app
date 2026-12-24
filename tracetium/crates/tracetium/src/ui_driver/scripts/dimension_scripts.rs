@@ -12,8 +12,8 @@ pub(super) fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
 /// Q-137: DimensionKinds/DimensionKinds.PrjPcb of the sample folder has one dimension of each kind that a file holds as
 /// a record only. A click on the arc of the angular one and on the line of the radial one selects them (Properties
 /// names the kind), the leader is exploded into free primitives, another arc gets a radius
-/// in Properties that its diameter follows, the arc of the radial one is deleted, saved. The
-/// install tests look for the six records that stay and for the leader's words among the texts.
+/// in Properties that its diameter follows, the arc of the radial one is deleted and the radius
+/// stays as a free one, saved. The install tests look for the seven records that stay and for the leader's words among the texts.
 fn dimension_kinds(arg: &str) -> Vec<(String, Step)> {
     let k = |name: &str, s: Step| (c(name), s);
     let pcb = c("DimensionKinds.PcbDoc");
@@ -94,11 +94,11 @@ fn dimension_kinds(arg: &str) -> Vec<(String, Step)> {
         k("settle (window sized)", Step::Frames(3)),
         k("the question about the radius › No", Step::Click(c("No"))),
         k(
-            "Messages: the radius went with its arc",
-            Step::WaitPrefix(c(
-                "Delete: 1 object(s), with 1 dimension(s) that measured an arc",
-            )),
+            "Messages: the radius stays",
+            Step::WaitPrefix(c("Delete: 1 object(s); 1 dimension(s) kept")),
         ),
+        click("click the line of the radius again", 1850.0, 800.0),
+        shows("Radial"),
         k("File", Step::Click(c("File"))),
         k("File › Save", Step::Click(c("Save  Ctrl+S"))),
         k("File", Step::Click(c("File"))),

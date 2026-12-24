@@ -1,7 +1,7 @@
 //! Kinds whose line leads to a text: radial, radial diameter, leader and datum.
 
 use crate::linear::{level_half, start_gap};
-use crate::math::{check_angles, check_points, check_sizes, check_stored, snap, Frame, V};
+use crate::math::{check_angles, check_points, check_sizes, check_stored, reading, snap, Frame, V};
 use crate::text::Label;
 use crate::{
     ArrowPosition, DimError, Drawing, Finding, Measure, Reference, StoredText, Style, TextPosition,
@@ -109,6 +109,15 @@ impl RadialDiameter {
     }
 }
 
+/// What stands behind the end of a leader.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LeaderShape {
+    /// `ROUND`
+    Circle,
+    /// `RECTANGLE`
+    Square,
+}
+
 /// A free text with a line that points at something (kind 4).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Leader {
@@ -117,17 +126,24 @@ pub struct Leader {
     /// The first point is attached to an object: the head stays `EXTENSIONPICKGAP` away from it.
     pub attached: bool,
     pub words: String,
-    /// The record asks for a shape around the text.
-    pub shape: bool,
-    /// The record asks for a dot instead of the head.
-    pub dot: bool,
+    /// Used with [`TextPosition::Manual`].
+    pub stored_text: Option<StoredText>,
+    /// The shape behind the end of the line (`SHAPE`), the text in its middle.
+    pub shape: Option<LeaderShape>,
+    /// Diameter of the shape, or the side of a square (`HEIGHT`).
+    pub shape_size: Coord,
+    /// Diameter of the dot drawn instead of the head (`DOT`, `DOTSIZE`).
+    pub dot: Option<Coord>,
     pub style: Style,
 }
 
 impl Leader {
-    /// Lines, head, text and handles. The text position of the style has no effect on this kind.
+    /// Lines, head, text and handles. The shape and the text run along the last line,
+    /// with `UniDirectional` they stand level beside its end.
     pub fn draw(&self, measure: Measure) -> Result<Drawing, DimError> {
         check_points(&self.points)?;
+        check_stored(self.stored_text)?;
+        check_sizes(&[self.shape_size, self.dot.unwrap_or(0)])?;
         self.style.check()?;
         let mut path: Vec<V> = self.points.iter().map(|p| V::of(*p)).collect();
         path.dedup();
@@ -147,24 +163,64 @@ impl Leader {
         };
         path[0] = tip;
         let mut out = Drawing::default();
-        out.style_head(tip, dir, style);
+        match self.dot {
+            // a circle half as wide as its own diameter is a full disc
+            Some(size) => out.circle(tip, size / 4, size / 2),
+            None => out.style_head(tip, dir, style),
+        }
         for pair in path.windows(2) {
             out.line(pair[0], pair[1], style.arrow_line_width);
         }
-        if self.shape {
-            out.note(Finding::LeaderShape);
-        }
-        if self.dot {
-            out.note(Finding::LeaderDot);
-        }
         if let [.., before, last] = path[..] {
             let label = Label::of_style(self.words.clone(), style, measure);
-            label.place_beside(&mut out, last, last.x > before.x, style.text_gap as f64);
+            // the way on from the end of the line, for the shape and the text
+            let way = match style.text_position {
+                TextPosition::UniDirectional if last.x > before.x => V { x: 1.0, y: 0.0 },
+                TextPosition::UniDirectional => V { x: -1.0, y: 0.0 },
+                _ => (last - before) * (1.0 / (last - before).len()),
+            };
+            let half = way * (self.shape_size as f64 / 2.0);
+            if let Some(shape) = self.shape {
+                self.draw_shape(&mut out, shape, last + half, half);
+            }
+            if style.text_position == TextPosition::Manual {
+                label.place_stored(&mut out, self.stored_text);
+                if self.shape.is_some() {
+                    out.note(Finding::ManualText);
+                }
+            } else if self.shape.is_some() {
+                let f = Frame::new(last + half, reading(way.deg()));
+                label.place(&mut out, &f, -label.w / 2.0, -label.h / 2.0);
+            } else {
+                label.place_behind(&mut out, last, way.deg(), style.text_gap as f64);
+            }
         }
         // the dragged points are the stored ones, a point that repeats included
         out.handles = self.points.clone();
         out.handles[0] = tip.point();
         Ok(out)
+    }
+}
+
+impl Leader {
+    /// `half` leads from the end of the line to the middle.
+    fn draw_shape(&self, out: &mut Drawing, shape: LeaderShape, middle: V, half: V) {
+        let w = self.style.arrow_line_width;
+        match shape {
+            LeaderShape::Circle => out.circle(middle, self.shape_size / 2, w),
+            LeaderShape::Square => {
+                let side = half.left();
+                let corners = [
+                    middle - half - side,
+                    middle + half - side,
+                    middle + half + side,
+                    middle - half + side,
+                ];
+                for k in 0..4 {
+                    out.line(corners[k], corners[(k + 1) % 4], w);
+                }
+            }
+        }
     }
 }
 

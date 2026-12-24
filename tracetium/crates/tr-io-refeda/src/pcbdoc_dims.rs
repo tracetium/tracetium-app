@@ -11,8 +11,8 @@ use crate::pcbdoc::length;
 use std::collections::HashMap;
 use tr_dim::{
     ArrowPosition, Baseline, BaselineLine, Center, Datum, DatumItem, Drawing, Finding, Leader,
-    LinearDiameter, Radial, RadialDiameter, Reference, StoredText, Style, TextBox, TextPosition,
-    Unit, ValueFormat, MAX_COORD,
+    LeaderShape, LinearDiameter, Radial, RadialDiameter, Reference, StoredText, Style, TextBox,
+    TextPosition, Unit, ValueFormat, MAX_COORD,
 };
 use tr_model::sch::Props;
 use tr_model::{
@@ -58,11 +58,12 @@ pub(crate) fn dimension_of_record(
         .filter(|id| board.kind_of(*id) == Some(ObjKind::Arc))
         .and_then(|id| board.arcs().get(ArcId(id.0)))
         .filter(|a| (0..=MAX_COORD).contains(&a.radius) && in_range(a.center));
-    let attached_arc = || arc.ok_or("the arc it measures is not in the file");
+    // without its arc RefEDA shows a radius or a diameter as 0 in the point of the reference
+    let radius = arc.map_or(0, |a| a.radius);
     let radial = || -> Result<Radial, String> {
         Ok(Radial {
             center: rec.point("REFERENCE0POINT")?,
-            radius: attached_arc()?.radius,
+            radius,
             knee: rec.point("REFERENCE1POINT")?,
             text_at: rec.point("TEXT")?,
             angle_step: rec.angle_step(),
@@ -95,8 +96,14 @@ pub(crate) fn dimension_of_record(
                 .collect(),
             attached: rec.attached(0),
             words,
-            shape: !matches!(rec.word("SHAPE"), "" | "NONE"),
-            dot: rec.word("DOT") == "TRUE",
+            stored_text: rec.stored_text(1),
+            shape: match rec.word("SHAPE") {
+                "ROUND" => Some(LeaderShape::Circle),
+                "RECTANGLE" => Some(LeaderShape::Square),
+                _ => None,
+            },
+            shape_size: rec.length("HEIGHT"),
+            dot: (rec.word("DOT") == "TRUE").then(|| rec.length("DOTSIZE")),
             style,
         }
         .draw(&measure),
@@ -144,11 +151,15 @@ pub(crate) fn dimension_of_record(
         }
         .draw(),
         9 => {
-            let arc = attached_arc()?;
+            let center = match arc {
+                Some(a) => rec.relative(a.center),
+                None => rec.point("REFERENCE0POINT")?,
+            };
             LinearDiameter {
-                center: rec.relative(arc.center),
-                radius: arc.radius,
-                edge: Some(arc.width / 2),
+                center,
+                radius,
+                // the pick gap stays without the arc too
+                edge: Some(arc.map_or(0, |a| a.width / 2)),
                 at: rec.point("TEXT")?,
                 angle: rec.number("ANGLE"),
                 stored_text: rec.stored_text(1),
@@ -160,7 +171,13 @@ pub(crate) fn dimension_of_record(
         _ => return Err("unknown dimension kind".into()),
     }
     .map_err(|e| e.to_string())?;
-    let missing = drawn.findings.iter().filter_map(|f| missing(*f)).collect();
+    let mut missing: Vec<_> = drawn.findings.iter().filter_map(|f| missing(*f)).collect();
+    if matches!(kind, 3 | 9 | 10) && arc.is_none() && rec.word("REFERENCE0OBJECTSTRING") == "Arc" {
+        missing.push("the arc it measures is not in the file, it shows 0");
+    }
+    if kind == 4 && !matches!(rec.word("SHAPE"), "" | "NONE" | "ROUND" | "RECTANGLE") {
+        missing.push("the shape around the text is unknown and not drawn");
+    }
     let mut dimension = rec.dimension(layer, kind, &drawn);
     dimension.measured = rec.measured;
     Ok((dimension, missing))
@@ -170,8 +187,6 @@ pub(crate) fn dimension_of_record(
 fn missing(f: Finding) -> Option<&'static str> {
     Some(match f {
         Finding::ManualTextMissing => "the record has no place for its text, the text is left out",
-        Finding::LeaderShape => "the shape around the text is not drawn",
-        Finding::LeaderDot => "an arrow head is drawn instead of the dot",
         Finding::DatumPointOnRow => {
             "a measured point lies on the text row, its line and text are left out"
         }

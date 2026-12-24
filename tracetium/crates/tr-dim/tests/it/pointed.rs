@@ -2,7 +2,8 @@
 
 use crate::*;
 use tr_dim::{
-    Datum, DatumItem, DimError, Finding, Leader, Radial, RadialDiameter, Reference, StoredText,
+    Datum, DatumItem, DimError, Finding, Leader, LeaderShape, Radial, RadialDiameter, Reference,
+    StoredText,
 };
 use TextPosition as P;
 
@@ -136,8 +137,10 @@ fn leader(points: &[(f64, f64)]) -> Leader {
         points: points.iter().map(|(x, y)| Point::mil(*x, *y)).collect(),
         attached: false,
         words: "String".into(),
-        shape: false,
-        dot: false,
+        stored_text: None,
+        shape: None,
+        shape_size: mil(120.0),
+        dot: None,
         style: style(P::UniDirectional),
     }
 }
@@ -156,23 +159,171 @@ fn a_leader_text_stands_level_behind_the_last_point() {
     assert_eq!(d.texts[0].words, "String");
     assert_eq!(d.handles.len(), 3);
     assert_eq!(d.findings, []);
-    // the text position has no effect; to the left: 100 - 10 - 110
-    for position in [P::Auto, P::Top, P::Manual] {
-        let mut l = leader(&[(0.0, 0.0), (300.0, 400.0), (100.0, 400.0)]);
-        l.style.text_position = position;
-        let d = l.draw(&hundred_by_thirty).expect("a valid dimension");
-        assert_text(&d, (-20.0, 380.0), 0.0);
-        assert_point(d.heads[0].tip, (0.0, 0.0));
+    // to the left: 100 - 10 - 110
+    let l = leader(&[(0.0, 0.0), (300.0, 400.0), (100.0, 400.0)]);
+    let d = l.draw(&hundred_by_thirty).expect("a valid dimension");
+    assert_text(&d, (-20.0, 380.0), 0.0);
+    assert_point(d.heads[0].tip, (0.0, 0.0));
+}
+
+#[test]
+fn a_leader_text_runs_along_the_last_line_unless_it_is_unidirectional() {
+    // measured: "Fiducial" with a height of 50 and a stroke of 5 has a box of 359.887 by 59.984, the gap is 12;
+    // end of the line, level corner, turned corner and angle
+    let words = |_: &str| TextBox {
+        width: mil(349.887),
+        height: mil(49.984),
+    };
+    for (end, level, turned, angle) in [
+        (
+            (400.0, 1800.0),
+            (412.0, 1770.008),
+            (429.693, 1787.278),
+            45.0,
+        ),
+        (
+            (200.0, 1800.0),
+            (-171.887, 1770.008),
+            (-84.171, 2041.756),
+            -45.0,
+        ),
+        (
+            (300.0, 1550.0),
+            (-71.887, 1520.008),
+            (329.992, 1178.113),
+            90.0,
+        ),
+    ] {
+        let mut l = leader(&[(300.0, 1400.0), (300.0, 1700.0), end]);
+        l.style.text_gap = mil(12.0);
+        l.style.text_stroke = mil(5.0);
+        assert_text(&l.draw(&words).expect("a valid dimension"), level, 0.0);
+        for position in [P::Auto, P::Center, P::Top, P::Left, P::InsideRight] {
+            l.style.text_position = position;
+            assert_text(&l.draw(&words).expect("a valid dimension"), turned, angle);
+        }
+        l.style.text_position = P::Manual;
+        l.stored_text = Some(StoredText {
+            corner: Point::mil(7.0, 8.0),
+            angle: 30.0,
+        });
+        let d = l.draw(&words).expect("a valid dimension");
+        assert_text(&d, (7.0, 8.0), 30.0);
+        assert_eq!(d.findings, []);
+        l.stored_text = None;
+        let d = l.draw(&words).expect("a valid dimension");
+        assert_eq!(d.findings, [Finding::ManualTextMissing]);
     }
 }
 
 #[test]
-fn leader_shape_and_dot_are_named() {
-    let mut l = leader(&[(0.0, 0.0), (300.0, 400.0)]);
-    l.shape = true;
-    l.dot = true;
+fn a_unidirectional_leader_has_its_shape_level_beside_the_end() {
+    // measured with a square of 40
+    for (end, middle) in [
+        ((400.0, 1800.0), (420.0, 1800.0)),
+        ((200.0, 1800.0), (180.0, 1800.0)),
+        ((300.0, 1550.0), (280.0, 1550.0)),
+    ] {
+        let mut l = leader(&[(300.0, 1400.0), (300.0, 1700.0), end]);
+        l.shape = Some(LeaderShape::Square);
+        l.shape_size = mil(40.0);
+        let d = l.draw(&hundred_by_thirty).expect("a valid dimension");
+        assert_text(&d, (middle.0 - 55.0, middle.1 - 20.0), 0.0);
+        let (mut low, mut high) = (d.lines[2].start, d.lines[2].start);
+        for line in &d.lines[2..] {
+            low = Point::new(low.x.min(line.start.x), low.y.min(line.start.y));
+            high = Point::new(high.x.max(line.start.x), high.y.max(line.start.y));
+        }
+        assert_point(low, (middle.0 - 20.0, middle.1 - 20.0));
+        assert_point(high, (middle.0 + 20.0, middle.1 + 20.0));
+    }
+}
+
+#[test]
+fn a_leader_shape_starts_at_the_end_of_the_line_around_the_middle_of_the_text() {
+    let mut l = leader(&[(0.0, 0.0), (300.0, 400.0), (500.0, 400.0)]);
+    let plain = l.draw(&hundred_by_thirty).expect("a valid dimension");
+    l.shape = Some(LeaderShape::Circle);
     let d = l.draw(&hundred_by_thirty).expect("a valid dimension");
-    assert_eq!(d.findings, [Finding::LeaderShape, Finding::LeaderDot]);
+    // 120 wide from (500, 400) on
+    assert_eq!(d.arcs.len(), 1);
+    assert_point(d.arcs[0].center, (560.0, 400.0));
+    assert_eq!((d.arcs[0].radius, d.arcs[0].sweep), (mil(60.0), 360.0));
+    assert_eq!(d.lines, plain.lines);
+    // the box of the text is 110 by 40
+    assert_text(&d, (505.0, 380.0), 0.0);
+    assert_eq!(d.findings, []);
+
+    l.shape = Some(LeaderShape::Square);
+    let d = l.draw(&hundred_by_thirty).expect("a valid dimension");
+    assert_eq!(d.lines.len(), plain.lines.len() + 4);
+    assert_line(&d.lines[2], (500.0, 340.0), (620.0, 340.0));
+    assert_line(&d.lines[3], (620.0, 340.0), (620.0, 460.0));
+    assert_line(&d.lines[4], (620.0, 460.0), (500.0, 460.0));
+    assert_line(&d.lines[5], (500.0, 460.0), (500.0, 340.0));
+    assert_eq!(d.texts.len(), 1);
+}
+
+#[test]
+fn a_leader_shape_is_turned_with_the_line_and_its_text_stays_readable() {
+    // measured with a size of 40: end of the line, middle of the shape, angle of the text
+    let from = (300.0, 1700.0);
+    for (end, middle, angle) in [
+        ((400.0, 1700.0), (420.0, 1700.0), 0.0),
+        ((300.0, 1850.0), (300.0, 1870.0), 90.0),
+        ((200.0, 1700.0), (180.0, 1700.0), 0.0),
+        ((400.0, 1800.0), (414.142, 1814.142), 45.0),
+        ((200.0, 1600.0), (185.857, 1585.857), 45.0),
+        ((200.0, 1800.0), (185.857, 1814.142), -45.0),
+        ((300.0, 1550.0), (300.0, 1530.0), 90.0),
+    ] {
+        let mut l = leader(&[(300.0, 1400.0), from, end]);
+        l.style.text_position = P::Auto;
+        l.shape = Some(LeaderShape::Circle);
+        l.shape_size = mil(40.0);
+        let d = l.draw(&hundred_by_thirty).expect("a valid dimension");
+        assert_point(d.arcs[0].center, middle);
+        // half of 110 back and half of 40 to the right of the reading direction
+        let (s, c) = f64::to_radians(angle).sin_cos();
+        let corner = (
+            middle.0 - 55.0 * c + 20.0 * s,
+            middle.1 - 55.0 * s - 20.0 * c,
+        );
+        assert_text(&d, corner, angle);
+        assert_eq!(d.findings, [], "{end:?}");
+    }
+    let mut l = leader(&[(300.0, 1400.0), from, (400.0, 1800.0)]);
+    l.style.text_position = P::Auto;
+    l.shape = Some(LeaderShape::Square);
+    l.shape_size = mil(40.0);
+    let d = l.draw(&hundred_by_thirty).expect("a valid dimension");
+    let corners = [
+        (414.142, 1785.857),
+        (442.426, 1814.142),
+        (414.142, 1842.426),
+        (385.857, 1814.142),
+    ];
+    for k in 0..4 {
+        assert_line(&d.lines[2 + k], corners[k], corners[(k + 1) % 4]);
+    }
+}
+
+#[test]
+fn a_leader_dot_is_a_full_disc_on_the_tip() {
+    let mut l = leader(&[(0.0, 0.0), (300.0, 0.0)]);
+    l.dot = Some(mil(40.0));
+    let d = l.draw(&hundred_by_thirty).expect("a valid dimension");
+    assert!(d.heads.is_empty());
+    assert_eq!(d.arcs.len(), 1);
+    let dot = &d.arcs[0];
+    assert_point(dot.center, (0.0, 0.0));
+    // from the middle out to half of 40
+    assert_eq!(dot.radius - dot.width / 2, 0);
+    assert_eq!(dot.radius + dot.width / 2, mil(20.0));
+}
+
+#[test]
+fn a_leader_without_a_direction_is_an_error() {
     let same = leader(&[(1.0, 1.0), (1.0, 1.0)]);
     assert_eq!(same.draw(&hundred_by_thirty), Err(DimError::NoDirection));
     let one = leader(&[(1.0, 1.0)]);

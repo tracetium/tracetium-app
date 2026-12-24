@@ -181,30 +181,82 @@ fn a_leader_and_a_centre_mark_are_drawn() {
 }
 
 #[test]
-fn a_record_without_its_arc_is_named_and_the_others_are_drawn() {
+fn a_radius_or_a_diameter_without_its_arc_shows_zero() {
     let (board, stats) = read(&sample("noarc", &unattached));
-    assert_eq!(board.dimensions().len(), 5);
-    assert_eq!(stats.skipped.len(), 3);
+    assert_eq!(board.dimensions().len(), 8);
+    // free on purpose: nothing to report
+    assert_eq!(stats.skipped, [""; 0]);
+    assert_eq!(words(of_kind(&board, "Radial")), ["0.0"]);
+    assert_eq!(words(of_kind(&board, "Radial Diameter")), ["ø 0.0"]);
+    let linear = of_kind(&board, "Linear Diameter");
+    assert_eq!(words(linear), ["ø 0.0"]);
+    // both extension lines from the point of the reference with the pick gap, a tail of 90 to each side
+    let up = |l: &&tr_model::DimLine| near(l.start, 2600.0, 811.0) && near(l.end, 2600.0, 1015.0);
+    assert_eq!(linear.lines.iter().filter(up).count(), 2);
+    assert_line(linear, (2510.0, 1000.0), (2600.0, 1000.0));
+    assert_line(linear, (2600.0, 1000.0), (2690.0, 1000.0));
+
+    // the record names an arc that is not there
+    let (board, stats) = read(&sample("lostarc", &|keys| {
+        let arc = |(k, v): &(String, String)| k == "REFERENCE0OBJECTSTRING" && v == "Arc";
+        if keys.iter().any(arc) {
+            for (k, v) in keys.iter_mut() {
+                match k.as_str() {
+                    "REFERENCE0PRIM" => *v = "7".into(),
+                    "REFERENCE0POINTX" => *v = "3000mil".into(),
+                    _ => {}
+                }
+            }
+        }
+    }));
+    assert_eq!(board.dimensions().len(), 8);
     assert_eq!(
         stats.skipped[0],
-        "Dimensions6: record 1 not drawn: the arc it measures is not in the file"
+        "Dimensions6: record 1: the arc it measures is not in the file, it shows 0"
     );
+    assert_eq!(stats.skipped.len(), 3);
 }
 
 #[test]
-fn a_leader_shape_and_dot_that_are_not_drawn_are_named() {
-    let bytes = sample("shape", &|keys| {
-        for (k, v) in keys {
-            match k.as_str() {
-                "SHAPE" => *v = "ROUND".into(),
-                "DOT" => *v = "TRUE".into(),
-                _ => {}
+fn a_leader_has_the_shape_and_the_dot_of_its_record() {
+    let leader = |shape: &str| {
+        let bytes = sample("shape", &|keys| {
+            if !keys.iter().any(|(k, _)| k == "SHAPE") {
+                return;
             }
-        }
-    });
-    let (board, stats) = read(&bytes);
-    assert_eq!(board.dimensions().len(), 8);
-    assert_eq!(stats.skipped.len(), 2, "{:?}", stats.skipped);
+            keys.push(("DOTSIZE".into(), "60mil".into()));
+            for (k, v) in keys {
+                match k.as_str() {
+                    "SHAPE" => *v = shape.into(),
+                    "DOT" => *v = "TRUE".into(),
+                    "HEIGHT" => *v = "120mil".into(),
+                    _ => {}
+                }
+            }
+        });
+        let (board, stats) = read(&bytes);
+        (of_kind(&board, "Leader").clone(), stats.skipped)
+    };
+    let (round, skipped) = leader("ROUND");
+    assert_eq!(skipped, [""; 0]);
+    let [dot, circle] = &round.arcs[..] else {
+        panic!("{:?}", round.arcs);
+    };
+    // the tip stands the pick gap off the middle of the pad; the dot is 60 wide and full
+    assert!(near(dot.center, 300.0, 1411.0));
+    assert_eq!((dot.radius, dot.width), (mil(15.0), mil(30.0)));
+    assert!(near(circle.center, 460.0, 1700.0));
+    assert_eq!((circle.radius, circle.width), (mil(60.0), mil(7.0)));
+    // no head
+    assert_eq!(round.lines.len(), 2);
+
+    let (square, skipped) = leader("RECTANGLE");
+    assert_eq!((square.lines.len(), skipped.len()), (6, 0));
+    assert_line(&square, (400.0, 1640.0), (520.0, 1640.0));
+    assert_line(&square, (520.0, 1760.0), (400.0, 1760.0));
+
+    let (other, skipped) = leader("TRIANGLE");
+    assert_eq!((other.lines.len(), skipped.len()), (2, 1), "{skipped:?}");
 }
 
 #[test]
@@ -437,8 +489,9 @@ fn a_deleted_object_leaves_the_other_references_on_their_objects() {
         b.remove(track);
     });
     let (again, stats) = read(&written("renumber", &after, &bytes));
-    // the radius measured the deleted arc: its record stays, but has nothing to show
-    assert_eq!(stats.skipped.len(), 1, "{:?}", stats.skipped);
+    // the radius measured the deleted arc
+    assert_eq!(stats.skipped, [""; 0]);
+    assert_eq!(words(of_kind(&again, "Radial")), ["0.0"]);
     let index = |name| {
         let mut of = again.dimensions().iter();
         of.position(|d| d.kind_name() == Some(name)).unwrap()
@@ -473,7 +526,7 @@ fn the_number_in_front_of_a_record_is_its_kind() {
     let bytes = sample("tag", &unattached);
     let (board, _) = read(&bytes);
     let mut b = BoardBuilder::from_board(board.clone());
-    let datum = 2;
+    let datum = 3;
     let keys = board.dimension_file_record(datum).unwrap().to_vec();
     b.add_dimension(board.dimensions()[datum].clone(), keys);
     b.translate_dimension(0, Point::mil(10.0, 0.0));
@@ -538,5 +591,6 @@ fn deleting_an_object_names_the_dimensions_that_measure_it() {
     assert!(!attached);
     // free points: the lines start on them, no gap for a pad
     assert_line(&d, (900.0, 1400.0), (900.0, 1200.0));
-    assert!(detach_dimension_refs(&board, 6, &[0]).is_none());
+    let (d, _, _) = detach_dimension_refs(&board, 6, &[0]).unwrap();
+    assert_eq!(words(&d), ["ø 0.0"]);
 }

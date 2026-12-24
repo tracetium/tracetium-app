@@ -119,7 +119,8 @@ fn a_component_goes_and_the_dimensions_of_its_objects_stay_as_free_ones() {
         follow_edit(&before, &mut b);
         let after = b.build();
         let (again, stats) = read(&save("owned", &after, &bytes).unwrap());
-        assert_eq!(stats.skipped.len(), 1, "the radius: {:?}", stats.skipped);
+        assert_eq!(stats.skipped, [""; 0]);
+        assert_eq!(words(of_kind(&again, "Radial")), ["0.0"]);
         for (kind, r) in [("Angular", 0), ("Leader", 0), ("Datum", 0), ("Baseline", 0)] {
             let k = index(&again, kind);
             let object = key(&again, k, &format!("REFERENCE{r}OBJECTSTRING"));
@@ -132,8 +133,7 @@ fn a_component_goes_and_the_dimensions_of_its_objects_stay_as_free_ones() {
         assert_eq!(key(&again, linear, "REFERENCE0POINTX"), "2630mil");
         assert_eq!(words(of_kind(&again, "Datum")), ["0.0", "600.0", "1300.0"]);
         if follows {
-            let shown_here: Vec<_> = shown(&after).into_iter().filter(|d| d.kind != 3).collect();
-            assert_eq!(shown(&again), shown_here);
+            assert_eq!(shown(&again), shown(&after));
         }
     }
 
@@ -169,13 +169,18 @@ fn a_turned_or_moved_component_takes_its_dimensions_along() {
         let pad = after.pads().iter().next().unwrap().position;
         let centre = after.arcs().iter().next().unwrap().center;
         let (again, stats) = read(&save("turned", &after, &bytes).unwrap());
-        // turned by 90 degrees the two lines of the angle are parallel: the record stays, there is nothing to draw
-        let parallel = name == "rotated";
-        let mut expected = shown(&after);
-        expected.retain(|d| d.kind != 2 || !parallel);
-        assert_eq!(shown(&again), expected, "{name}");
-        assert_eq!(stats.skipped.len(), usize::from(parallel), "{name}");
-        let track = after.tracks().iter().next().unwrap().end;
+        assert_eq!(shown(&again), shown(&after), "{name}");
+        assert_eq!(stats.skipped, [""; 0], "{name}");
+        // turned by 90 degrees the two lines of the angle are parallel
+        let angle = if name == "rotated" { "0°" } else { "90°" };
+        assert_eq!(words(of_kind(&again, "Angular")), [angle], "{name}");
+        // the flipped track runs to the left: the reference names its other end
+        let track = after.tracks().iter().next().unwrap();
+        let track = if name == "flipped" {
+            track.start
+        } else {
+            track.end
+        };
         let angle = after.dimension_file_record(0).unwrap();
         let x = angle.iter().find(|(k, _)| k == "REFERENCE0POINTX").unwrap();
         let steps = x.1.trim_end_matches("mil").parse::<f64>().unwrap() * 1e4;
@@ -471,14 +476,9 @@ fn a_stale_number_never_takes_a_reference_off_its_object() {
             let (again, _) = read(&save("stale", &after, &bytes).expect(&what));
             for k in 0..after.dimensions().len() {
                 let source = after.dimension_source(k);
-                let Some(j) =
-                    (0..again.dimensions().len()).find(|j| again.dimension_source(*j) == source)
-                else {
-                    // a radius or a diameter that lost its arc
-                    let mut measured = after.dimensions()[k].measured.iter();
-                    assert!(measured.all(Option::is_none), "{what}");
-                    continue;
-                };
+                let mut read = 0..again.dimensions().len();
+                let j = read.find(|j| again.dimension_source(*j) == source);
+                let j = j.expect(&what);
                 let words = |b: &Board, k: usize| -> Vec<String> {
                     let record = b.dimension_file_record(k).unwrap().iter();
                     let of = record.filter(|(k, _)| k.ends_with("OBJECTSTRING"));
@@ -487,6 +487,50 @@ fn a_stale_number_never_takes_a_reference_off_its_object() {
                 assert_eq!(words(&again, j), words(&after, k), "{what}, dimension {k}");
                 assert_eq!(shown(&again)[j], shown(&after)[k], "{what}");
             }
+        }
+    }
+}
+
+/// Measured: the angle stays on its side of the board when a line turns around, in a component or free.
+#[test]
+fn an_angle_stays_on_its_side_of_the_board_when_a_line_turns_around() {
+    let bytes = with_component("around");
+    let (board, _) = read(&bytes);
+    let c = first_component(&board);
+    let free = board.tracks().iter().nth(1).unwrap().id;
+    let turns: [(&str, Edit, f64); 3] = [
+        (
+            "component",
+            &|b| assert!(b.rotate_component(c, Point::mil(600.0, 600.0), 180.0)),
+            800.0,
+        ),
+        (
+            "component flipped",
+            &|b| assert!(b.flip_component(c, mil(650.0))),
+            400.0,
+        ),
+        (
+            "free line",
+            &|b| b.track_mut(free).unwrap().end = Point::mil(400.0, -100.0),
+            400.0,
+        ),
+    ];
+    for (name, turn, y) in turns {
+        let mut b = BoardBuilder::from_board(board.clone());
+        turn(&mut b);
+        follow_edit(&board, &mut b);
+        let after = b.build();
+        let angle = of_kind(&after, "Angular");
+        assert_eq!(words(angle), ["90°"], "{name}");
+        for arc in &angle.arcs {
+            assert_eq!(arc.center, Point::mil(400.0, y), "{name}");
+            let end = arc.start_angle + arc.sweep;
+            assert!(end <= 90.001, "{name}: {arc:?}");
+        }
+        // a free track of the file is not saved with a new length
+        if name != "free line" {
+            let (again, _) = read(&save("around", &after, &bytes).unwrap());
+            assert_eq!(shown(&again), shown(&after), "{name}");
         }
     }
 }
