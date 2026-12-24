@@ -466,30 +466,6 @@ pub fn write_sample_pcbdoc(path: &Path) -> std::io::Result<()> {
         }
         bin_rec(11, &b)
     };
-    // the board outline a second time, flattened (Q-043 spec §11a: every board file has ONE such record – a region
-    // record whose ring is the board shape; the writer rewrites it together with the board record's vertex series)
-    let board_region = {
-        let mut b = vec![74u8];
-        b.extend(0x000cu16.to_le_bytes());
-        b.extend([
-            0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0, 0,
-        ]);
-        let props = b"V7_LAYER=MULTILAYER|NAME=Board Region|KIND=0|SUBPOLYINDEX=-1|UNIONINDEX=0|ARCRESOLUTION=0.5mil|ISSHAPEBASED=FALSE|CAVITYHEIGHT=0mil|LAYER=KEEPOUT|KEEPOUT=TRUE|ISBOARDCUTOUT=TRUE|OBJECTKIND=BoardRegion|BENDINGLINECOUNT=0\0";
-        b.extend((props.len() as u32).to_le_bytes());
-        b.extend(props);
-        let ring = [
-            (0.0, 0.0),
-            (1574.8031, 0.0),
-            (1574.8031, 1181.1024),
-            (0.0, 1181.1024),
-        ];
-        b.extend((ring.len() as u32).to_le_bytes());
-        for (x, y) in ring {
-            b.extend((x * 10000.0f64).round().to_le_bytes());
-            b.extend((y * 10000.0f64).round().to_le_bytes());
-        }
-        bin_rec(11, &b)
-    };
     let mut c = cfb::create(path)?;
     for (name, data) in pcbdoc_file_headers() {
         c.create_stream(name)?.write_all(&data)?;
@@ -497,7 +473,10 @@ pub fn write_sample_pcbdoc(path: &Path) -> std::io::Result<()> {
     // every section also has a Header stream = u32 record count (RefEDA reads it)
     for (name, data) in [
         ("/Board6/Data", text_rec(&board)),
-        ("/BoardRegions/Data", board_region),
+        // no record: RefEDA makes the board region itself when it opens the board. One without the layer stack it
+        // belongs to (`LAYERSTACKID`; this board record has no stack ids) gave false clearance violations, no board
+        // body in 3D and no check of the outer edge (measured, Q-224)
+        ("/BoardRegions/Data", Vec::new()),
         ("/Polygons6/Data", poly),
         ("/Regions6/Data", fill_rec(false)),
         ("/ShapeBasedRegions6/Data", fill_rec(true)),
@@ -526,6 +505,7 @@ pub fn write_sample_pcbdoc(path: &Path) -> std::io::Result<()> {
             c.create_storage(dir)?;
         }
         let count: u32 = match dir {
+            "/BoardRegions" => 0,
             "/Nets6" => 4,
             "/Classes6" => 3,
             "/Components6" => 2,
