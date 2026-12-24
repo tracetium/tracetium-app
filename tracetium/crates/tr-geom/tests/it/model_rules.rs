@@ -314,6 +314,9 @@ fn polygon_connect_full_styles_and_angle() {
         th_pad_angle: 90.0,
         smd_pad_angle: 90.0,
         via_angle: 90.0,
+        th_pad_auto: None,
+        smd_pad_auto: None,
+        via_auto: None,
     };
     let (b, poly, [_, _, _, _]) = pour_board(Some(full), PourSettings::default());
     let p = b.board().polygon(poly).unwrap();

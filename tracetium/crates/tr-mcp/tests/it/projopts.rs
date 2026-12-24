@@ -736,3 +736,37 @@ fn net_identifier_scope_through_the_tools() {
     assert_eq!(r["stored_hierarchy_mode"], "5", "{r}");
     assert!(c.file().contains("HierarchyMode=5\r\n"));
 }
+
+#[test]
+fn what_names_a_net_through_the_tools() {
+    let mut c = Client::open("netnames");
+    let boxes = |o: &Value| {
+        [
+            "ports_name_nets",
+            "sheet_entries_name_nets",
+            "power_port_names_take_priority",
+            "higher_level_names_take_priority",
+        ]
+        .map(|k| o[k].as_bool().unwrap())
+    };
+    // the sample's project file lets ports name nets and has no key of the others
+    let o = c.ok("get_project_options", json!({}));
+    assert_eq!(boxes(&o), [true, true, false, false], "{o}");
+    let r = c.ok(
+        "set_project_options",
+        json!({"ports_name_nets": false, "sheet_entries_name_nets": false, "power_port_names_take_priority": true,
+            "higher_level_names_take_priority": true}),
+    );
+    assert_eq!(r["changed"].as_array().unwrap().len(), 4, "{r}");
+    assert_eq!(boxes(&r), [false, false, true, true], "{r}");
+    assert_eq!(boxes(&r["before"]), [true, true, false, false], "{r}");
+    let f = c.file();
+    for line in [
+        "AllowPortNetNames=0",
+        "AllowSheetEntryNetNames=0",
+        "PowerPortNamesTakePriority=1",
+        "NameNetsHierarchically=1",
+    ] {
+        assert_eq!(f.matches(line).count(), 1, "{line} {f}");
+    }
+}

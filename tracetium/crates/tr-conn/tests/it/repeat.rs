@@ -169,8 +169,10 @@ fn net_with(nl: &Netlist, part: &str) -> Vec<String> {
 fn measured_each_channel_takes_its_net_of_the_bus() {
     let (t, c) = (top("Repeat(CH,1,3)", "STK[1..3]", 3), channel());
     let nl = built(&[("Top.SchDoc", &t), ("CH.SchDoc", &c)], Scope::Automatic);
+    let mut named = nets(&nl);
+    named.retain(|n| !n.contains("P90")); // the common net, below
     assert_eq!(
-        nets(&nl)[1..],
+        named,
         [
             "LOC_CH1: R3_CH1 R4_CH1",
             "LOC_CH2: R3_CH2 R4_CH2",

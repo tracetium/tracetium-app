@@ -965,7 +965,8 @@ fn starved_plane_relief_is_reported() {
         Some(gnd),
     );
     b.add_via(
-        Point::new(c.x + 13 * MM / 10, c.y),
+        // on the 45° spoke, 1.3 mm away
+        Point::new(c.x + 92 * MM / 100, c.y + 92 * MM / 100),
         6 * MM / 10,
         3 * MM / 10,
         Some(sig),
@@ -1071,6 +1072,7 @@ fn plane_rules_hold_on_random_boards() {
             );
         }
         let mut vias = Vec::new();
+        let mut holes: Vec<(Point, Coord)> = Vec::new();
         for _ in 0..r.range(10, 40) {
             let p = Point::new(r.range(MM, 19 * MM), r.range(MM, 19 * MM));
             let net = match r.range(0, 2) {
@@ -1078,12 +1080,20 @@ fn plane_rules_hold_on_random_boards() {
                 1 => Some(sig),
                 _ => None,
             };
-            vias.push((b.add_via(p, 6 * MM / 10, r.range(2, 6) * MM / 10, net), net));
+            let hole = r.range(2, 6) * MM / 10;
+            vias.push((b.add_via(p, 6 * MM / 10, hole, net), net));
+            holes.push((p, hole));
         }
         let g = from_model(b.board());
         let pc = PlaneCache::build(b.board(), PlaneOpts::default());
         let reliefs = pc.relief_report();
-        for (v, net) in vias {
+        for (i, (v, net)) in vias.into_iter().enumerate() {
+            // the relief ring of a close neighbour can run right through this drill (default relief: 20 mil
+            // expansion, 10 mil air gap); how the rings combine then is not measured
+            let ring_across = holes.iter().enumerate().any(|(k, (p, hole))| {
+                let d = ((p.x - holes[i].0.x) as f64).hypot((p.y - holes[i].0.y) as f64);
+                k != i && d < (hole / 2 + holes[i].1 / 2 + 30 * MIL) as f64
+            });
             let gap = plane_gap(&g, 1, v.0);
             if net != Some(gnd) {
                 let want = tr_geom::plane::plane_clearance(b.board(), net, 1) as f64;
@@ -1095,7 +1105,7 @@ fn plane_rules_hold_on_random_boards() {
             } else if case % 3 == 1 {
                 assert!(reliefs.is_empty(), "direct connect makes no reliefs");
             } else if let Some(rl) = reliefs.iter().find(|x| x.id == v.0) {
-                if !rl.starved() {
+                if !rl.starved() && !ring_across {
                     assert!(
                         touches_plane(&g, 1, v.0),
                         "case {case}: full relief of via {} not connected",

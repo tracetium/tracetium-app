@@ -1,6 +1,8 @@
 //! The sheet ↔ board mapping of the open project (QUEUE Q-233), kept between uses: compiling every sheet for each
 //! probe or selection change would be too slow on a large project.
 //!
+//! The compiled sheets are kept on their own: an edit of the board alone does not compile them again.
+//!
 //! A kept mapping is used only while everything it was made from is unchanged – the edit revisions of every sheet
 //! and of the board, the documents themselves (one read again from disk starts at the revision it had before) and the
 //! project's connectivity options, the board-level designators included.
@@ -8,11 +10,9 @@ use std::sync::Arc;
 use tr_conn::cross::CrossMap;
 use tr_model::sch::DocKind;
 
-/// What a kept mapping was made from.
+/// What the kept compiled sheets were made from.
 #[derive(Debug, Clone, PartialEq)]
 struct Key {
-    board: String,
-    board_revision: u64,
     /// Schematic documents in project order with their edit revisions.
     sheets: Vec<(String, u64)>,
     /// [`crate::project::OpenProject::loads`].
@@ -20,9 +20,13 @@ struct Key {
     options: tr_conn::Options,
 }
 
-/// The mapping made last (one board at a time).
+/// The compiled sheets and the mapping made last (one board at a time).
 #[derive(Debug, Default)]
-pub struct CrossCache(Option<(Key, Arc<CrossMap>)>);
+pub struct CrossCache {
+    design: Option<(Key, tr_conn::Netlist)>,
+    /// The mapping with its board document and the edit revision of that. Goes with the design.
+    map: Option<(String, u64, Arc<CrossMap>)>,
+}
 
 impl crate::project::OpenProject {
     /// The counterparts between the project's sheets and its PCB document `board`, as both are in the editors
@@ -57,8 +61,6 @@ impl crate::project::OpenProject {
             .filter_map(|d| Some((d.as_str(), self.sheets.get(d)?.as_ref().ok()?)))
             .collect();
         let key = Key {
-            board: board.to_string(),
-            board_revision: lb.ed.revision,
             sheets: sheets
                 .iter()
                 .map(|(d, ed)| (d.to_string(), ed.revision))
@@ -66,21 +68,29 @@ impl crate::project::OpenProject {
             loads: self.loads,
             options,
         };
-        if let Some((k, map)) = &self.cross.0 {
-            if *k == key {
+        let kept = &mut self.cross;
+        if kept.design.as_ref().is_none_or(|(k, _)| *k != key) {
+            kept.map = None;
+            let ins: Vec<tr_conn::SheetIn> = sheets
+                .iter()
+                .map(|(doc, ed)| tr_conn::SheetIn {
+                    doc,
+                    sheet: &ed.sheet,
+                })
+                .collect();
+            let design = tr_conn::compile(&ins, &key.options);
+            kept.design = Some((key, design));
+        }
+        if let Some((b, revision, map)) = &kept.map {
+            if b == board && *revision == lb.ed.revision {
                 return Ok(map.clone());
             }
         }
-        let ins: Vec<tr_conn::SheetIn> = sheets
-            .iter()
-            .map(|(doc, ed)| tr_conn::SheetIn {
-                doc,
-                sheet: &ed.sheet,
-            })
-            .collect();
-        let design = tr_conn::compile(&ins, &key.options);
-        let map = Arc::new(CrossMap::build(&design, lb.board()));
-        self.cross.0 = Some((key, map.clone()));
+        let Some((_, design)) = &kept.design else {
+            return Err("the sheets are not compiled".into());
+        };
+        let map = Arc::new(CrossMap::build(design, lb.board()));
+        kept.map = Some((board.to_string(), lb.ed.revision, map.clone()));
         Ok(map)
     }
 }

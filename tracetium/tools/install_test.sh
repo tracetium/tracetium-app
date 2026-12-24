@@ -584,6 +584,10 @@ note_sheets("install_test.sh sheets_ok = sheets_ok and uprg.get(\"ok\") is True 
 uebeta = json.load(open(os.path.join(sys.argv[6], "ui_script_editorbeta.json")))
 sheets_ok = sheets_ok and uebeta.get("ok") is True and uebeta.get("steps_done") == uebeta.get("steps_total")
 note_sheets("install_test.sh sheets_ok = sheets_ok and uebeta.get(\"ok\") is True and uebeta.get(\"steps_done\") == uebeta.get(\"steps_total\")")
+# Q-310 step 3: the beta notice in a narrow window, ui-script only
+ubnar = json.load(open(os.path.join(sys.argv[6], "ui_script_betanarrow.json")))
+sheets_ok = sheets_ok and ubnar.get("ok") is True and ubnar.get("steps_done") == ubnar.get("steps_total")
+note_sheets("install_test.sh Q-310 betanarrow")
 # Q-143 Properties › Kind Cavity + Cavity Height 0.254mm: the region saved as KIND=4 with CAVITYHEIGHT=10mil in both
 # region streams (Regions6 + ShapeBasedRegions6), RefEDA 26 measured (refeda-session Item 6h)
 ucav = json.load(open(os.path.join(sys.argv[6], "ui_script_cavity.json")))
@@ -608,7 +612,7 @@ note_sheets("install_test.sh sheets_ok = sheets_ok and uppl.get(\"ok\") is True 
 # Over Same Net Objects, the value measured in RefEDA, N-051), REMOVEISLANDSBYAREA
 # + AREATHRESHOLD (0.5 mm²), ARCRESOLUTION (0.02 mm), the first corner's X = 5 mm, the net of index 2 (DP_P, given
 # back by Assign Net… + a click on the pad), TRACKWIDTH 10 mil (typed while the pour was hatched), HATCHSTYLE Solid and
-# SHELVED FALSE (hatched / outline only taken back; shelved with a net refused by Save), IGNOREVIOLATIONS, LOCKED (the
+# SHELVED FALSE (hatched / outline only and Shelve taken back), IGNOREVIOLATIONS, LOCKED (the
 # key sits before POLYGONTYPE: counted in the file), no AUTONAME (Auto Naming switched off).
 def _q43_pour(folder):
     data = open(os.path.join(sys.argv[6], folder, "Demo.PcbDoc"), "rb").read()
@@ -790,8 +794,10 @@ placetabl_saved = [_ptl.count(b"\x14\x00\x00\x00\xe2\xff\x00\x00\x00\x00\x02A1\x
                    _ptl.count(b"\x14\x00\x00\x00\xc4\xff\x00\x00\x00\x00\x02A2\x02A2"), _ptl.count(b"\x02A3"),
                    sum(1 for r in _ptlr if r.startswith(b"|RECORD=13|") and b"|LineWidth=2|" in r),
                    sum(1 for r in _ptlr if r.startswith(b"|RECORD=14|") and b"|Location.X=30|" in r and b"ISSOLID" not in r.upper()),
-                   open(os.path.join(sys.argv[6], "sample_placetabl", "Sample.PcbLib"), "rb").read().count(b"\x02P5\x01")]
-placetabl_ok = placetabl_saved == [1, 1, 0, 1, 1, 1]
+                   open(os.path.join(sys.argv[6], "sample_placetabl", "Sample.PcbLib"), "rb").read().count(b"\x02P5\x01"),
+                   # Q-452: both drawn graphics are the body of the symbol
+                   sum(1 for r in _ptlr if b"|ISNOTACCESIBLE=T|" in r.upper())]
+placetabl_ok = placetabl_saved == [1, 1, 0, 1, 1, 1, 2]
 sheets_ok = sheets_ok and uptl.get("ok") is True and uptl.get("steps_done") == uptl.get("steps_total") and placetabl_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and uptl.get(\"ok\") is True and uptl.get(\"steps_done\") == uptl.get(\"steps_total\") and pla")
 # QUEUE Q-010: placement defaults survive a restart – placement.json after the first run holds SIG7, the second run
@@ -865,6 +871,15 @@ offsheet_ok = offsheet_saved == [True] * 3 and uos.get("ok") is True and uos.get
 sheets_ok = sheets_ok and offsheet_ok
 note_sheets("install_test.sh Q-400 offsheet_ok")
 print("Q-400 offsheet", offsheet_saved, f'{uos.get("steps_done")}/{uos.get("steps_total")}', file=sys.stderr)
+# QUEUE Q-400 step 3: offplace – Place › Off Sheet Connector: the saved sheet has LINK7 and LINK8, both Right and turned up
+uop = json.load(open(os.path.join(sys.argv[6], "ui_script_offplace.json")))
+_opr = _re.findall(rb"\|RECORD=17\|[^\x00]*", open(os.path.join(sys.argv[6], "sample_offplace", "Child.SchDoc"), "rb").read())
+_opk = (b"|Style=1|", b"|Orientation=1|", b"|IsCrossSheetConnector=T|")
+offplace_saved = [sum(t in r and all(x in r for x in _opk) for r in _opr) for t in (b"|Text=LINK7|", b"|Text=LINK8|")]
+offplace_ok = offplace_saved == [1, 1] and uop.get("ok") is True and uop.get("steps_done") == uop.get("steps_total")
+sheets_ok = sheets_ok and offplace_ok
+note_sheets("install_test.sh Q-400 offplace_ok")
+print("Q-400 offplace", offplace_saved, f'{uop.get("steps_done")}/{uop.get("steps_total")}', file=sys.stderr)
 # QUEUE Q-418: repeatsheet – a sheet symbol Repeat(CH,1,3) places its sheet three times (every check is a step of the
 # script; nothing is saved)
 urs = json.load(open(os.path.join(sys.argv[6], "ui_script_repeatsheet.json")))
@@ -1021,6 +1036,16 @@ sheetsnap_ok = sheetsnap_saved == [True] * 3 and usn348.get("ok") is True and us
 sheets_ok = sheets_ok and sheetsnap_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and sheetsnap_ok")
 print("Q-348 sheetsnap", sheetsnap_saved, file=sys.stderr)
+# QUEUE Q-347 / Q-306: docoptions – Properties › Page Options of Child.SchDoc, saved: a custom page with a title block
+udo347 = json.load(open(os.path.join(sys.argv[6], "ui_script_docoptions.json")))
+_do347 = open(os.path.join(sys.argv[6], "sample_docoptions", "Child.SchDoc"), "rb").read()
+_do347_recs = [r.split(b"\x00")[0] + b"|" for r in _do347.split(b"|RECORD=")[1:]]
+_do347_sheet = next((r for r in _do347_recs if r.startswith(b"31|")), b"")
+docoptions_saved = [(b"|" + kv + b"|") in _do347_sheet for kv in (b"UseCustomSheet=T", b"CustomX=1300", b"CustomY=1570", b"CustomXZones=5", b"CustomYZones=4", b"CustomMarginWidth=30", b"TitleBlockOn=T", b"BorderOn=T")] + [key not in _do347_sheet for key in (b"|SheetStyle=", b"|ReferenceZonesOn=")]
+docoptions_ok = docoptions_saved == [True] * 10 and udo347.get("ok") is True and udo347.get("steps_done") == udo347.get("steps_total")
+sheets_ok = sheets_ok and docoptions_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and docoptions_ok")
+print("Q-347 docoptions", docoptions_saved, file=sys.stderr)
 # QUEUE Q-371: selcopper – Edit › Select › Connected Copper / Ctrl+H on Demo.PcbDoc: the copper piece under each click is
 # the selection, Esc ends the command (every check is a step of the script)
 usc371 = json.load(open(os.path.join(sys.argv[6], "ui_script_selcopper.json")))
@@ -1035,6 +1060,13 @@ selphys_ok = usc372.get("ok") is True and usc372.get("steps_done") == usc372.get
 sheets_ok = sheets_ok and selphys_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and selphys_ok")
 print("Q-372 selphys", selphys_ok, usc372.get("steps_done"), "/", usc372.get("steps_total"), file=sys.stderr)
+# QUEUE Q-397: picklist – a click on two board objects on top of each other opens the pick list; Esc, a chosen row, one
+# object without a list, the preference off (every check is a step of the script)
+upl397 = json.load(open(os.path.join(sys.argv[6], "ui_script_picklist.json")))
+picklist_ok = upl397.get("ok") is True and upl397.get("steps_done") == upl397.get("steps_total")
+sheets_ok = sheets_ok and picklist_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and picklist_ok")
+print("Q-397 picklist", picklist_ok, upl397.get("steps_done"), "/", upl397.get("steps_total"), file=sys.stderr)
 # QUEUE Q-398: arrangerect – Tools › Component Placement › Arrange Within Rectangle: the saved Demo.PcbDoc has R1 and MH1
 # at their places in the clicked rectangle (800 ... 1300 x 700 ... 1000 mil), side by side on the 0.1 mm snap grid
 uar398 = json.load(open(os.path.join(sys.argv[6], "ui_script_arrangerect.json")))
@@ -1044,6 +1076,22 @@ arrangerect_ok = arrangerect_saved == [True] * 2 and uar398.get("ok") is True an
 sheets_ok = sheets_ok and arrangerect_ok
 note_sheets("install_test.sh Q-398 arrangerect_ok")
 print("Q-398 arrangerect", arrangerect_saved, uar398.get("steps_done"), "/", uar398.get("steps_total"), file=sys.stderr)
+# QUEUE Q-395: boardorigin – Edit › Origin › Set: the board record of the saved Demo.PcbDoc has the clicked origin
+uo395 = json.load(open(os.path.join(sys.argv[6], "ui_script_boardorigin.json")))
+_o395 = open(os.path.join(sys.argv[6], "sample_boardorigin", "Demo.PcbDoc"), "rb").read()
+boardorigin_saved = b"|ORIGINX=1000mil|ORIGINY=500mil|" in _o395
+boardorigin_ok = boardorigin_saved and uo395.get("ok") is True and uo395.get("steps_done") == uo395.get("steps_total")
+sheets_ok = sheets_ok and boardorigin_ok
+note_sheets("install_test.sh Q-395 boardorigin_ok")
+print("Q-395 boardorigin", boardorigin_saved, uo395.get("steps_done"), "/", uo395.get("steps_total"), file=sys.stderr)
+# QUEUE Q-440: pourshelve – the GND pour shelved and saved: its record keeps the layer and the name of its net
+uo440 = json.load(open(os.path.join(sys.argv[6], "ui_script_pourshelve.json")))
+_o440 = open(os.path.join(sys.argv[6], "sample_pourshelve", "Demo.PcbDoc"), "rb").read()
+pourshelve_saved = bool(_re.search(rb"\|SHELVED=TRUE\|[^\x00]*RESTORELAYER=BOTTOM[^\x00]*\|RESTORENET=GND[|\x00]", _o440))
+pourshelve_ok = pourshelve_saved and uo440.get("ok") is True and uo440.get("steps_done") == uo440.get("steps_total")
+sheets_ok = sheets_ok and pourshelve_ok
+note_sheets("install_test.sh Q-440 pourshelve_ok")
+print("Q-440 pourshelve", pourshelve_saved, uo440.get("steps_done"), "/", uo440.get("steps_total"), file=sys.stderr)
 # QUEUE Q-344: altdrag – Alt held during a board drag keeps one axis: the saved Demo.PcbDoc has R1 still at Y 600 mil and
 # the free pad 1 (70 mil) still at X 300 mil, both moved along the other axis on the 0.1 mm snap grid
 uad344 = json.load(open(os.path.join(sys.argv[6], "ui_script_altdrag.json")))
@@ -1068,6 +1116,12 @@ xprobe_ok = uxp233.get("ok") is True and uxp233.get("steps_done") == uxp233.get(
 sheets_ok = sheets_ok and xprobe_ok
 note_sheets("install_test.sh Q-233 xprobe_ok")
 print("Q-233 xprobe", xprobe_ok, uxp233.get("steps_done"), "/", uxp233.get("steps_total"), file=sys.stderr)
+# QUEUE Q-233: xselect – Tools › Cross Select Mode, sheet to board and back (edits nothing, so the report is the proof)
+uxs233 = json.load(open(os.path.join(sys.argv[6], "ui_script_xselect.json")))
+xselect_ok = uxs233.get("ok") is True and uxs233.get("steps_done") == uxs233.get("steps_total")
+sheets_ok = sheets_ok and xselect_ok
+note_sheets("install_test.sh Q-233 xselect_ok")
+print("Q-233 xselect", xselect_ok, uxs233.get("steps_done"), "/", uxs233.get("steps_total"), file=sys.stderr)
 # QUEUE Q-285: pinshort – pads of R1 and R2 without a net dragged onto each other are a short; the report page (written
 # by the last check, after Redo) names both pads
 uq285 = json.load(open(os.path.join(sys.argv[6], "ui_script_pinshort.json")))
@@ -1122,6 +1176,12 @@ sheetnum_ok = sheetnum_saved == [True] * 6 and usn73.get("ok") is True and usn73
 sheets_ok = sheets_ok and sheetnum_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and sheetnum_ok")
 print("Q-073 sheetnum", sheetnum_saved, file=sys.stderr)
+# QUEUE Q-460: winproject – a window with unapplied changes goes with its project, after a question (steps check all)
+uwp = json.load(open(os.path.join(sys.argv[6], "ui_script_winproject.json")))
+winproject_ok = uwp.get("ok") is True and uwp.get("steps_done") == uwp.get("steps_total")
+sheets_ok = sheets_ok and winproject_ok
+note_sheets("install_test.sh Q-460 winproject_ok")
+print("Q-460 winproject", f'{uwp.get("steps_done")}/{uwp.get("steps_total")}', file=sys.stderr)
 # QUEUE Q-399: entrysync – Synchronize Sheet Entries and Ports: the ports of the child sheet and the entry of the symbol
 ues399 = json.load(open(os.path.join(sys.argv[6], "ui_script_entrysync.json")))
 def _es399(doc, rec):
@@ -1642,7 +1702,7 @@ _m1o_drl = _m1o_rd("Gerber", "drill_pth.drl")
 _m1o_pdf = open(os.path.join(_m1o, "PDF", "M1.pdf"), "rb").read() if os.path.isfile(os.path.join(_m1o, "PDF", "M1.pdf")) else b""
 m1_outputs = ["%TF.FileFunction,Copper,L1,Top" in _m1o_rd("Gerber", "copper_l1.gbr") and "%TO.N,VCC*%" in _m1o_rd("Gerber", "copper_l1.gbr"),
               "%TF.FileFunction,Copper,L2,Bot" in _m1o_rd("Gerber", "copper_l2.gbr") and "%TO.N,GND*%" in _m1o_rd("Gerber", "copper_l2.gbr") and "%TO.N,VCC*%" not in _m1o_rd("Gerber", "copper_l2.gbr"),
-              "T1C0.7112" in _m1o_drl and "X51.0Y51.0" in _m1o_drl and "X63.5Y51.0" in _m1o_drl and len(_re.findall(r"(?m)^X[0-9.]+Y[0-9.]+$", _m1o_drl)) == 3,
+              "T1C0.711200" in _m1o_drl and "X51.000000Y51.000000" in _m1o_drl and "X63.500000Y51.000000" in _m1o_drl and len(_re.findall(r"(?m)^X[0-9.]+Y[0-9.]+$", _m1o_drl)) == 3,
               _m1o_pp[:1] == ["Designator"] and sorted(_m1o_pp[1:]) == sorted(f"R{i}" for i in range(1, 21)),
               any(l.startswith("1,20,") and ",R0603," in l and "R1, R2, " in l and "R20" in l for l in _m1o_rd("BOM", "PCB1 BOM.csv").splitlines()),
               _m1o_pdf[:5] == b"%PDF-" and len(_re.findall(rb"/Type\s*/Page\b", _m1o_pdf)) >= 2]
@@ -1669,6 +1729,14 @@ q052_ok = drcmore_report == [True] * 11 and uq52.get("ok") is True and uq52.get(
 sheets_ok = sheets_ok and q052_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and q052_ok")
 print("Q-052 drcmore", uq52.get("ok"), uq52.get("steps_done"), "/", uq52.get("steps_total"), drcmore_report, file=sys.stderr)
+# QUEUE Q-431: angleneck – Acute Angle and SMD Neck-Down rules made, checked by the batch check and saved
+uq431 = json.load(open(os.path.join(sys.argv[6], "ui_script_angleneck.json")))
+_q431 = _cfb_stream(os.path.join(sys.argv[6], "sample_angleneck", "Demo.PcbDoc"), "Rules6/Data").decode("latin1")
+q431_saved = [_q431.count("RULEKIND=AcuteAngle|") == 1, "|MINIMUM= 6.00000000000000E+0001|" in _q431, _q431.count("RULEKIND=SMDNeckDown|") == 1, "|PERCENT=5.000" in _q431]
+q431_ok = q431_saved == [True] * 4 and uq431.get("ok") is True and uq431.get("steps_done") == uq431.get("steps_total")
+sheets_ok = sheets_ok and q431_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and q431_ok")
+print("Q-431 angleneck", uq431.get("ok"), uq431.get("steps_done"), "/", uq431.get("steps_total"), q431_saved, file=sys.stderr)
 # QUEUE Q-135: q135cc – Component Clearance Vertical Clearance Mode Infinite + the two key-only boxes, saved board
 uq135 = json.load(open(os.path.join(sys.argv[6], "ui_script_q135cc.json")))
 _q135p = os.path.join(sys.argv[6], "sample_q135cc", "MoreViolations", "MoreViolations.PcbDoc")
@@ -1929,6 +1997,19 @@ mlib_ok = mlib_saved == [True] * 11 and umlib.get("ok") is True and umlib.get("s
 sheets_ok = sheets_ok and mlib_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and mlib_ok")
 print("Q-302/Q-330 mcp_lib", umlib.get("ok"), f'{umlib.get("steps_done")}/{umlib.get("steps_total")}', "saved", mlib_saved, file=sys.stderr)
+# QUEUE Q-430: ui-script mcp_harness is an MCP client that calls harness_library_summary, connector_family, mating_parts
+# and contact_options of the installed app on the synthetic board and harness library of hlmate, without and with the
+# library in Preferences. The tools only read: the board and the library keep the bytes this script wrote (LF line ends;
+# install_test.ps1 writes CRLF and checks that text's hashes).
+import hashlib as _mhl_hash
+umhl = json.load(open(os.path.join(sys.argv[6], "ui_script_mcp_harness.json")))
+_mhl_sha = lambda n: _mhl_hash.sha256(open(os.path.join(sys.argv[6], "sample_mcp_harness", n), "rb").read()).hexdigest() if os.path.isfile(os.path.join(sys.argv[6], "sample_mcp_harness", n)) else ""
+mhl_same = [_mhl_sha("demo.kicad_pcb") == "836f26096336650affc725629d02f3171c33f5690d3d29d938d460f774c8123d",
+            _mhl_sha("Syn.TrHlib") == "c3bbb32795b05bf621a80607d31774fa9385d513c874dd8756177122e58c7f78"]
+mhl_ok = mhl_same == [True] * 2 and umhl.get("ok") is True and umhl.get("steps_done") == umhl.get("steps_total") == 7
+sheets_ok = sheets_ok and mhl_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and mhl_ok")
+print("Q-430 mcp_harness", umhl.get("ok"), f'{umhl.get("steps_done")}/{umhl.get("steps_total")}', "unchanged", mhl_same, file=sys.stderr)
 # QUEUE Q-094 phases 2, 3, 5, 6: a native KiCad project opened by path, its sheets (kicad_sch) and its board (kicad_pcb).
 # kicad_sch drags R4 on the child sheet and saves: load.kicad_sch must be the patched KiCad file (same format line,
 # the symbol and its value field 7.62 mm further left, the two wires re-shaped into four). kicad_pcb drags the via
@@ -2315,6 +2396,18 @@ q325_ok = refused_saved == [True] * 3 and uq325.get("ok") is True and uq325.get(
 sheets_ok = sheets_ok and q325_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and q325_ok")
 print("Q-325 refusedvalue", refused_saved, f'{uq325.get("steps_done")}/{uq325.get("steps_total")}', file=sys.stderr)
+# QUEUE Q-410: parammgr – Tools › Parameter Manager… wrote ONE new parameter (Accuracy = 5%, hidden, no lock) into the
+# sheet that had no tab; the removed column left nothing, the Comment is as it was
+uq410 = json.load(open(os.path.join(sys.argv[6], "ui_script_parammgr.json")))
+_pm = [m.group().decode("latin-1") + "|" for m in _re.finditer(rb"\|RECORD=41\|[^\x00]*", open(os.path.join(sys.argv[6], "sample_parammgr", "Child.SchDoc"), "rb").read())]
+_pma = [x for x in _pm if "|Name=Accuracy|" in x]
+parammgr_saved = [len(_pma) == 1, all("|Text=5%|" in x and "|IsHidden=T|" in x and "|ReadOnlyState=" not in x for x in _pma),
+                  not any("|Name=Tolerance|" in x or "|Name=Draft|" in x for x in _pm),
+                  sum("|Name=Comment|" in x and "|Text=10k|" in x for x in _pm) == 1]
+q410_ok = parammgr_saved == [True] * 4 and uq410.get("ok") is True and uq410.get("steps_done") == uq410.get("steps_total")
+sheets_ok = sheets_ok and q410_ok
+note_sheets("install_test.sh Q-410 q410_ok")
+print("Q-410 parammgr", parammgr_saved, f'{uq410.get("steps_done")}/{uq410.get("steps_total")}', file=sys.stderr)
 # QUEUE Q-340 step 2: paramgrid – Parameters grid Add / Duplicate / Value ▾ / Lock / Visible / Show Parameter Name; the
 # saved Child.SchDoc holds Parameter1=5% on R1 and on its copy, and ShowName=T and the lock (ReadOnlyState=3, Q-355) on exactly one; one of the two Comments is locked too
 uq340 = json.load(open(os.path.join(sys.argv[6], "ui_script_paramgrid.json")))
@@ -2328,16 +2421,47 @@ q340_ok = paramgrid_saved == [True] * 6 and uq340.get("ok") is True and uq340.ge
 sheets_ok = sheets_ok and q340_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and q340_ok")
 print("Q-340 paramgrid", paramgrid_saved, f'{uq340.get("steps_done")}/{uq340.get("steps_total")}', file=sys.stderr)
-# Q-355: paramstate - a value locked alone (ReadOnlyState=2) is free after Lock and unlock, the key is gone; a name locked alone (1) stays so while the value changes
+# QUEUE Q-349: partprops – the placed DUAL is saved as part 2 with the lock of its designator; the lock of the sub-part was
+# taken off after the reopen
+uq349 = json.load(open(os.path.join(sys.argv[6], "ui_script_partprops.json")))
+_pp = [m.group().decode("latin-1") + "|" for m in _re.finditer(rb"\|RECORD=1\|[^\x00]*", open(os.path.join(sys.argv[6], "sample_partprops", "Child.SchDoc"), "rb").read())]
+_ppd = [x for x in _pp if "|libreference=dual|" in x.lower()]
+partprops_saved = [len(_ppd) == 1, all("|currentpartid=2|" in x.lower() for x in _ppd), all("|DesignatorLocked=T|" in x for x in _ppd),
+                   sum("|PartIDLocked=F|" in x for x in _ppd) == 1 and sum("|PartIDLocked=" in x for x in _pp) == 1, sum("|DesignatorLocked=" in x for x in _pp) == 1]
+q349_ok = partprops_saved == [True] * 5 and uq349.get("ok") is True and uq349.get("steps_done") == uq349.get("steps_total")
+sheets_ok = sheets_ok and q349_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and q349_ok")
+print("Q-349 partprops", partprops_saved, f'{uq349.get("steps_done")}/{uq349.get("steps_total")}', file=sys.stderr)
+# Q-250: damagedlibs - two damaged libraries open and Messages names what could not be read (both patches hit once)
+uq250 = json.load(open(os.path.join(sys.argv[6], "ui_script_damagedlibs.json")))
+q250_ok = open(os.path.join(sys.argv[6], "patch_damagedlibs.txt")).read().split() == ["1", "1"] and uq250.get("ok") is True and uq250.get("steps_done") == uq250.get("steps_total")
+sheets_ok = sheets_ok and q250_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and q250_ok")
+print("Q-250 damagedlibs", q250_ok, f'{uq250.get("steps_done")}/{uq250.get("steps_total")}', file=sys.stderr)
+# Q-355: paramstate - the Comment with a value locked alone (ReadOnlyState=2) has a closed lock, unlocked it is saved with 1; a name locked alone (1) stays so while the value changes
 uq355 = json.load(open(os.path.join(sys.argv[6], "ui_script_paramstate.json")))
 _ps355 = [m.group().decode("latin-1") + "|" for m in _re.finditer(rb"\|RECORD=41\|[^\x00]*", open(os.path.join(sys.argv[6], "sample_paramstate", "Child.SchDoc"), "rb").read())]
 paramstate_saved = [open(os.path.join(sys.argv[6], "patch_paramstate.txt")).read().split() == ["1", "1"],
-                    [("|Text=22k|" in x, "|ReadOnlyState=" in x) for x in _ps355 if "|Name=Comment|" in x] == [(True, False)],
+                    [("|Text=22k|" in x, "|ReadOnlyState=1|" in x) for x in _ps355 if "|Name=Comment|" in x] == [(True, True)],
                     [("|Text=Width2|" in x, "|ReadOnlyState=1|" in x) for x in _ps355 if "|Name=Rule|" in x] == [(True, True)]]
 q355_ok = paramstate_saved == [True] * 3 and uq355.get("ok") is True and uq355.get("steps_done") == uq355.get("steps_total")
 sheets_ok = sheets_ok and q355_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and q355_ok")
 print("Q-355 paramstate", paramstate_saved, f'{uq355.get("steps_done")}/{uq355.get("steps_total")}', file=sys.stderr)
+# Q-355: paramlockfields - the locked net class of a directive and the locked sheet number took their new values after they were unlocked, no lock is left
+uq355f = json.load(open(os.path.join(sys.argv[6], "ui_script_paramlockfields.json")))
+def _pl355(doc, name):
+    d = open(os.path.join(sys.argv[6], "sample_paramlockfields", doc), "rb").read()
+    recs = [m.group().decode("latin-1") + "|" for m in _re.finditer(rb"\|RECORD=41\|[^\x00]*", d)]
+    return [x for x in recs if "|Name=" + name + "|" in x]
+paramlock_saved = [open(os.path.join(sys.argv[6], "patch_paramlockfields.txt")).read().split() == ["1", "1"],
+                   [("|Text=Clocks|" in x, "|ReadOnlyState=" in x) for x in _pl355("Child.SchDoc", "ClassName")] == [(True, False)],
+                   [("|Text=1|" in x, "|ReadOnlyState=" in x) for x in _pl355("Top.SchDoc", "SheetNumber")] == [(True, False)],
+                   ["|Text=2|" in x for x in _pl355("Child.SchDoc", "SheetNumber")] == [True]]
+q355f_ok = paramlock_saved == [True] * 4 and uq355f.get("ok") is True and uq355f.get("steps_done") == uq355f.get("steps_total")
+sheets_ok = sheets_ok and q355f_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and q355f_ok")
+print("Q-355 paramlockfields", paramlock_saved, f'{uq355f.get("steps_done")}/{uq355f.get("steps_total")}', file=sys.stderr)
 # Q-212: --text-bench measured 60 frames of the most text-heavy sample sheet, the report names no file
 try:
     tb = json.load(open(os.path.join(sys.argv[6], "text_bench.json")))
@@ -2665,6 +2789,28 @@ q116_ok = orderpcb_saved == [True] * 7 and uq116.get("ok") is True and uq116.get
 sheets_ok = sheets_ok and q116_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and q116_ok")
 print("Q-116 orderpcb", orderpcb_saved, file=sys.stderr)
+# QUEUE Q-288: ordervariant – the variant Without R1 in the order package and in the Gerber files of the File menu: the
+# paste file has the other pads of the board and not the two of R1, copper and mask have them, no R1 in pick-and-place
+uq288 = json.load(open(os.path.join(sys.argv[6], "ui_script_ordervariant.json")))
+_v288d = os.path.join(sys.argv[6], "sample_ordervariant", "Project Outputs for Demo")
+_v288p = os.path.join(_v288d, "Order", "Demo_Demo.zip")
+_v288z = {}
+if os.path.isfile(_v288p):
+    with _zf116.ZipFile(_v288p) as _z:
+        _v288z = {n: _z.read(n).decode("utf-8") for n in _z.namelist()}
+def _v288n(text):
+    return [text.count(xy) for xy in ("X14478000Y15240000D03*", "X16002000Y15240000D03*", "X6400000Y6600000D03*")]
+def _v288f(name):
+    p = os.path.join(_v288d, "Gerber", name)
+    return open(p, encoding="utf-8").read() if os.path.isfile(p) else ""
+ordervariant_saved = [_v288n(_v288z.get("gerber/paste_top.gbr", "")) == [0, 0, 1],
+                      all(_v288n(_v288z.get(f"gerber/{n}.gbr", "")) == [1, 1, 1] for n in ("copper_l1", "mask_top")),
+                      "Designator" in _v288z.get("assembly/pick_place.csv", "") and "R1" not in _v288z.get("assembly/pick_place.csv", "R1"),
+                      _v288n(_v288f("paste_top.gbr")) == [0, 0, 1] and _v288n(_v288f("copper_l1.gbr")) == [1, 1, 1]]
+q288_ok = ordervariant_saved == [True] * 4 and uq288.get("ok") is True and uq288.get("steps_done") == uq288.get("steps_total")
+sheets_ok = sheets_ok and q288_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and q288_ok")
+print("Q-288 ordervariant", ordervariant_saved, file=sys.stderr)
 # QUEUE Q-050: PCB → schematic. backsync – Design › Update Schematics took the board's designator (R7), comment (4k7)
 # and footprint (R0603; the sheet had been changed to R0805) into Child.SchDoc: the saved sheet has all three and the
 # saved board its comment. showdiff – decisions in opposite directions from ONE change order: the saved sheet has the
@@ -3200,13 +3346,15 @@ q442_ok = uq442.get("ok") is True and uq442.get("steps_done") == uq442.get("step
 print("Q-442 prjend", q442_ok, uq442.get("steps_done"), "/", uq442.get("steps_total"), "saved", _q442_saved, file=sys.stderr)
 sheets_ok = sheets_ok and q442_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and q442_ok")
-# QUEUE Q-390: netscope – the chosen Net Identifier Scope is one line in [Design]; every other line of the project file
-# is as in the fresh sample
+# QUEUE Q-390: netscope – the chosen Net Identifier Scope, Power Port Names and Higher Level Names Take
+# Priority are one line each in [Design], Allow Ports to Name Nets is off there; every other line of the project file is as in the fresh sample
 uq390 = json.load(open(os.path.join(sys.argv[6], "ui_script_netscope.json")))
 _q390 = open(os.path.join(sys.argv[6], "sample_netscope", "Demo.PrjPcb"), "rb").read()
 _q390_was = open(os.path.join(sys.argv[6], "sample_fresh", "Demo.PrjPcb"), "rb").read()
-_q390_saved = [b"HierarchyMode=1" in _q390.split(b"[Design]\r\n", 1)[-1].split(b"\r\n[")[0].split(b"\r\n"),
-               _q390.replace(b"HierarchyMode=1\r\n", b"", 1) == _q390_was]
+_q390_design = _q390.split(b"[Design]\r\n", 1)[-1].split(b"\r\n[")[0].split(b"\r\n")
+_q390_saved = [all(x in _q390_design for x in (b"HierarchyMode=1", b"AllowPortNetNames=0", b"PowerPortNamesTakePriority=1", b"NameNetsHierarchically=1")),
+               _q390.replace(b"HierarchyMode=1\r\n", b"", 1).replace(b"PowerPortNamesTakePriority=1\r\n", b"", 1).replace(b"NameNetsHierarchically=1\r\n", b"", 1)
+               .replace(b"AllowPortNetNames=0", b"AllowPortNetNames=1", 1) == _q390_was]
 q390_ok = uq390.get("ok") is True and uq390.get("steps_done") == uq390.get("steps_total") and _q390_saved == [True] * 2
 print("Q-390 netscope", q390_ok, uq390.get("steps_done"), "/", uq390.get("steps_total"), "saved", _q390_saved, file=sys.stderr)
 sheets_ok = sheets_ok and q390_ok
@@ -3696,7 +3844,7 @@ note_sheets("install_test.sh sheets_ok = sheets_ok and uth.get(\"ok\") is True a
 utb = json.load(open(os.path.join(sys.argv[6], "ui_script_titleblock.json")))
 sheets_ok = sheets_ok and utb.get("ok") is True and utb.get("steps_done") == utb.get("steps_total")
 note_sheets("install_test.sh sheets_ok = sheets_ok and utb.get(\"ok\") is True and utb.get(\"steps_done\") == utb.get(\"steps_total\")")
-# QUEUE Q-240: Standard title block (A4 drawn as measured, A3 placeholder + Messages line) and parameter precedence
+# QUEUE Q-240: Standard title block (A4 drawn as measured, unknown sheet style placeholder + Messages line) and parameter precedence
 # (document value * -> project parameter); every byte patch of the sample hit exactly once
 utbp = json.load(open(os.path.join(sys.argv[6], "ui_script_tbprec.json")))
 _tbp_f = os.path.join(sys.argv[6], "patch_tbprec.txt")
@@ -3800,6 +3948,8 @@ _q42 = {"dragshove": json.load(open(os.path.join(sys.argv[6], "ui_script_dragsho
         "tunepair": json.load(open(os.path.join(sys.argv[6], "ui_script_tunepair.json"))),
         "tuneskew": json.load(open(os.path.join(sys.argv[6], "ui_script_tuneskew.json"))),
         "matched": json.load(open(os.path.join(sys.argv[6], "ui_script_matched.json"))),
+        "tuneclip": json.load(open(os.path.join(sys.argv[6], "ui_script_tuneclip.json"))),
+        "tunepairarc": json.load(open(os.path.join(sys.argv[6], "ui_script_tunepairarc.json"))),
         # Q-051 (router quality) scripts ride the same check: ran to the end, preview times, saved records
         "routemodes": json.load(open(os.path.join(sys.argv[6], "ui_script_routemodes.json"))),
         # Q-095: the router leftovers (accelerators, rule picks, boundaries, blocking rule, lock mark, break)
@@ -3818,6 +3968,10 @@ _q42_want = {"dragshove": (lambda a: a == 4, [_q42_i(10511811, 11299213, 1500000
              "pairarc": (lambda a: a == 8, [_q42_i(2519685, 3228346, 2519685) + _q42_any(1) + _q42_w]),
              "tunepair": (lambda a: a >= 14, [_q42_i(2519685, 3228346, 2519685) + _q42_any(1) + _q42_w]),
              "tuneskew": (lambda a: a >= 10, [_q42_i(2519685, 3228346, 2519685) + _q42_any(1) + _q42_w]),
+             # tuneclip: five full bumps of eight pieces and the ends, the first piece from the SIG pad to the pattern
+             "tuneclip": (lambda a: a == 41, [_q42_i(6300000, 6000000) + _q42_any(1) + _q42_i(6000000, 100000)]),
+             # tunepairarc: the straight pieces and the arcs of both members, the first piece from pad P1
+             "tunepairarc": (lambda a: a == 19, [_q42_i(2519685, 3228346, 2519685) + _q42_any(1) + _q42_w]),
              # routemodes: the crossing track where Place › Line put it (19.0 mm, 17.8 … 25.4 mm), the first piece
              # from the GND pad, the Stop At First Obstacle piece (its end x is checked below)
              "routemodes": (lambda a: a == 8, [_q42_i(7480315, 7007874, 7480315, 10000000, 100000), _q42_i(5700000, 6000000, 5700000) + _q42_any(1) + _q42_w, _q42_i(5708661, 8503937) + _q42_any(1) + _q42_i(8503937, 100000)]),
@@ -3848,8 +4002,8 @@ for _n, _u in _q42.items():
         _m = [_re.search(r"(\d+) added", x.get("detail", "")) for x in _u.get("steps", []) if x["path"].startswith("Messages: Saved")]
         _added = int(_m[-1].group(1)) if _m and _m[-1] else -1
         _saved = _q42_want[_n][0](_added) and all(_re.search(_p, _b, _re.S) for _p in _q42_want[_n][1])
-        if _n == "pairarc":
-            # the two member arcs went into a new Arcs6 storage (the fresh sample has none)
+        if _n in ("pairarc", "tunepairarc"):
+            # the arcs of the two members went into a new Arcs6 storage (the fresh sample has none)
             _saved = _saved and (_arcs6 in _b) and (_arcs6 not in _ta0)
     _pv = (_u.get("extra") or {}).get("preview_ms") or {}
     for _k, _v in sorted(_pv.items()):

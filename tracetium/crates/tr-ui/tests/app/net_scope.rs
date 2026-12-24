@@ -4,8 +4,10 @@
 use egui_kittest::kittest::Queryable;
 use egui_kittest::Harness;
 use std::path::PathBuf;
-use tr_io_refeda::sample::write_schdoc_records;
-use tr_ui::projopts::{net_scope_text, Settings, Tab};
+use tr_io_refeda::sample::{write_sample_pcbdoc, write_schdoc_records};
+use tr_ui::projopts::{
+    net_scope_text, Settings, Tab, ENTRY_NAMES, HIGHER_FIRST, PORT_NAMES, POWER_FIRST,
+};
 use tr_ui::TracetiumApp;
 
 const TAIL: &str = "[Document1]\r\nDocumentPath=A.SchDoc\r\n[Document2]\r\nDocumentPath=B.SchDoc\r\n[Configuration1]\r\nName=\r\n";
@@ -152,4 +154,75 @@ fn a_project_without_the_key_is_automatic() {
         now.write(&was, &t),
         format!("[Design]\r\nVersion=1.0\r\nHierarchyMode=3\r\n{TAIL}")
     );
+}
+
+/// The boxes below the scope: each is written as its own key, and ports then name the net.
+#[test]
+fn what_names_a_net_is_chosen_and_written() {
+    let head = "[Design]\r\nVersion=1.0\r\n";
+    let (mut h, prj) = open("names", head);
+    let name = |h: &mut Harness<'static, TracetiumApp>| {
+        let (nl, _) = h.state_mut().project.as_mut().unwrap().compiled_netlist();
+        nl.net_of("R1", "2").unwrap().name.clone()
+    };
+    assert_eq!(name(&mut h), "NetR1_2");
+    let mut want = head.to_string();
+    // (the box, the line it writes, what Messages say); sheet entries name nets without the key
+    for (label, line, now) in [
+        (PORT_NAMES, "AllowPortNetNames=1", "on"),
+        (ENTRY_NAMES, "AllowSheetEntryNetNames=0", "off"),
+        (POWER_FIRST, "PowerPortNamesTakePriority=1", "on"),
+        (HIGHER_FIRST, "NameNetsHierarchically=1", "on"),
+    ] {
+        h.state_mut().open_project_options();
+        h.state_mut().project_options.as_mut().unwrap().tab = Tab::Options;
+        h.run_steps(3);
+        h.get_by_label(label).click();
+        h.run_steps(3);
+        h.get_by_label("1 option changed – OK writes the project file");
+        h.get_by_label("OK").click();
+        h.run_steps(3);
+        want += &format!("{line}\r\n");
+        assert_eq!(text(&prj), format!("{want}{TAIL}"));
+        let last = h.state().messages.last().unwrap();
+        let said = format!("stored in Scope.PrjPcb – {label} {now}");
+        assert!(last.ends_with(&said), "{last}");
+        assert_eq!(name(&mut h), "PRT", "{label}");
+    }
+    let mut d = Settings::from_text(&want, &[]);
+    d.set_tab_defaults(Tab::Options);
+    let boxes = [
+        d.port_names,
+        d.entry_names,
+        d.power_names_first,
+        d.higher_level_first,
+    ];
+    assert_eq!(boxes, [false, true, false, false], "as in a new project");
+    let _ = std::fs::remove_dir_all(prj.parent().unwrap());
+}
+
+/// Two sheets without a sheet symbol: in a hierarchical scope Validate, the netlist export and Update PCB say that the
+/// reference tool leaves the parts of one out.
+#[test]
+fn several_top_sheets_are_said_wherever_the_netlist_is_used() {
+    for (mode, times) in [(1, 0), (2, 1)] {
+        let head = format!(
+            "[Design]\r\nVersion=1.0\r\nHierarchyMode={mode}\r\n[Document3]\r\nDocumentPath=Board.PcbDoc\r\n"
+        );
+        let (mut h, prj) = open(&format!("tops{mode}"), &head);
+        let said = |app: &TracetiumApp| {
+            let what = "2 sheets have no sheet symbol (A.SchDoc, B.SchDoc)";
+            let warning = |m: &&String| m.starts_with("[Warning]") && m.contains(what);
+            app.messages.iter().filter(warning).count()
+        };
+        h.state_mut().validate();
+        assert_eq!(said(h.state()), times, "Validate {:?}", h.state().messages);
+        assert!(h.state_mut().export_netlist().is_some());
+        assert_eq!(said(h.state()), times, "netlist {:?}", h.state().messages);
+        h.state_mut().messages.clear();
+        write_sample_pcbdoc(&prj.with_file_name("Board.PcbDoc")).unwrap();
+        assert!(h.state_mut().open_eco("Board.PcbDoc").is_some());
+        assert_eq!(said(h.state()), times, "board {:?}", h.state().messages);
+        let _ = std::fs::remove_dir_all(prj.parent().unwrap());
+    }
 }

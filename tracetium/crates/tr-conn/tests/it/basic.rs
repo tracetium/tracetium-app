@@ -451,9 +451,9 @@ fn each_scope_joins_the_sheets_of_a_hierarchy_as_measured() {
         if !want.0 {
             names.push("LBL: 2 separate nets have this name – A.SchDoc (R1-1), B.SchDoc (R2-1); on a board");
         }
+        // the entry of the top sheet is not connected with the ports of its name, and never names a net with a pin
         if want.2 {
-            // the entry of the top sheet is not connected with the ports of its name
-            names.push("PRT: 2 separate nets have this name – A.SchDoc + B.SchDoc (R1-2 and 1 more pin), Top.SchDoc (R0-2); on a board");
+            assert_eq!(nl.net_of("R0", "2").unwrap().name, "NetR0_2", "{scope:?}");
         }
         if !want.3 {
             names.push("VCC: 2 separate nets have this name – A.SchDoc (R3-1), B.SchDoc (R4-1); on a board");
@@ -614,10 +614,10 @@ fn duplicate_designator_keeps_the_first_part_only() {
     );
 }
 
-/// Hierarchical scope: a port name that ends up on several different nets (two child sheets each with a port "OUT",
-/// not joined on the parent) names none of them – they get auto names; a port name on one net names it.
+/// Hierarchical scope, ports may name nets: a port name on several separate nets (two child sheets each with a port
+/// "OUT", not joined on the parent) names each of them, as a port name on one net does.
 #[test]
-fn port_name_on_several_nets_names_none() {
+fn a_port_name_on_several_nets_names_each_of_them() {
     for two in [true, false] {
         let mut top = B::new();
         let files: &[&str] = if two {
@@ -667,10 +667,17 @@ fn port_name_on_several_nets_names_none() {
                 sheet: &c,
             });
         }
-        let nl = compile(&sheets, &opts(Scope::Hierarchical));
+        let nl = compile(
+            &sheets,
+            &Options {
+                port_names: true,
+                ..opts(Scope::Hierarchical)
+            },
+        );
         if two {
-            assert_eq!(nl.net_of("R1", "1").unwrap().name, "NetR1_1");
-            assert_eq!(nl.net_of("R2", "1").unwrap().name, "NetR2_1");
+            assert_eq!(nl.net_of("R1", "1").unwrap().name, "OUT");
+            assert_eq!(nl.net_of("R2", "1").unwrap().name, "OUT");
+            assert_eq!(nl.nets.iter().filter(|n| n.name == "OUT").count(), 2);
         } else {
             assert_eq!(nl.net_of("R1", "1").unwrap().name, "OUT");
         }
@@ -798,4 +805,64 @@ fn sole_labels_name_the_pins_local_nets() {
         got(pin(2000.0, 2000.0, "2")),
         Some((label("E"), "E".to_string()))
     );
+}
+
+/// Q-390: several top sheets are said by the ERC, too, in the scopes the project names (measured there only).
+#[test]
+fn several_top_sheets_are_a_violation_of_the_erc() {
+    let mk = |des: &str, doc: &str| {
+        let mut b = B::new();
+        b.part(des, 0.0, 0.0);
+        b.sheet(doc)
+    };
+    let (a, b) = (mk("R1", "a.SchDoc"), mk("R2", "b.SchDoc"));
+    let sheets = [("a.SchDoc", &a), ("b.SchDoc", &b)];
+    let ins = sheets.map(|(doc, sheet)| SheetIn { doc, sheet });
+    for (scope, times) in [
+        (Scope::Hierarchical, 1),
+        (Scope::StrictHierarchical, 1),
+        (Scope::Automatic, 0),
+        (Scope::Flat, 0),
+        (Scope::Global, 0),
+    ] {
+        let nl = compile(&ins, &opts(scope));
+        let said: Vec<_> = tr_conn::erc::check(&nl, &sheets)
+            .into_iter()
+            .filter(|v| v.kind == "Sheet symbols" && v.level == 1)
+            .collect();
+        assert_eq!(said.len(), times, "{scope:?} {said:?}");
+        for v in said {
+            assert!(v.text.contains("(a.SchDoc, b.SchDoc)"));
+            assert!(nl.classes.warnings.contains(&v.text));
+        }
+    }
+}
+
+/// Q-390: two sheets, each with one pin on the power port VCC. The matrix reports every pair, and only the scopes with
+/// project-wide power ports connect the two pins.
+#[test]
+fn power_ports_of_strict_hierarchical_scope_stay_on_their_sheet_in_the_erc() {
+    let mk = |des: &str, doc: &str| {
+        let mut b = B::new();
+        b.part(des, 0.0, 0.0);
+        b.named(SchKind::PowerPort, 0.0, 0.0, "VCC");
+        b.sheet(doc)
+    };
+    let (a, b) = (mk("R1", "a.SchDoc"), mk("R2", "b.SchDoc"));
+    let sheets = [("a.SchDoc", &a), ("b.SchDoc", &b)];
+    let ins = sheets.map(|(doc, sheet)| SheetIn { doc, sheet });
+    let matrix: String = (1..=17)
+        .map(|k| format!("L{k}={}\n", "W".repeat(17)))
+        .collect();
+    for (mode, joined) in [(1, true), (2, true), (3, true), (4, false)] {
+        let text = format!("[Design]\nHierarchyMode={mode}\n[ERC Connection Matrix]\n{matrix}");
+        let nl = compile(&ins, &Options::from_prjpcb(&text));
+        assert_eq!(nl.net_of("R1", "1") == nl.net_of("R2", "1"), joined);
+        let v: Vec<String> = tr_conn::erc::connection_problems(&nl, &sheets, &text)
+            .into_iter()
+            .map(|v| v.text)
+            .collect();
+        let want: &[&str] = if joined { &["Pin R1-1, Pin R2-1"] } else { &[] };
+        assert_eq!(v, want, "HierarchyMode={mode}");
+    }
 }

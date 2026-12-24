@@ -1,6 +1,7 @@
 //! Properties panel of the objects on a schematic sheet: lines, directives, texts, pins and components.
 //! A module of its own (G22 / G23 split of lib.rs).
 use super::*;
+use tr_edit::annotate::PartLock;
 
 /// Width + Colour of wires / buses / lines (one or many, one undo step per change; mixed values show "*").
 pub(crate) fn line_properties(
@@ -749,12 +750,21 @@ pub(crate) fn component_properties(
         ("Comment", child(SchKindAlias::Parameter, Some("Comment"))),
     ];
     for (label, found) in texts {
-        ui.label(label);
+        ui.horizontal(|ui| {
+            ui.label(label);
+            match &found {
+                Some(c) if c.kind == SchKindAlias::Parameter => params_grid::lock_box(ui, ed, c),
+                Some(_) => part_properties::lock_box(ui, ed, o, PartLock::Designator),
+                None => {}
+            }
+        });
         match found {
             Some(c) if c.kind == SchKindAlias::Parameter => params_grid::comment_cell(ui, ed, &c),
             Some(c) => {
                 ui.horizontal(|ui| {
-                    if let Some(t) = prop_text(ui, ("ptxt", c.id.0), &c.text) {
+                    if PartLock::Designator.is_on(o) {
+                        part_properties::locked_text(ui, &c.text);
+                    } else if let Some(t) = prop_text(ui, ("ptxt", c.id.0), &c.text) {
                         ed.modify(c.id, &format!("Change {label}"), |x| x.text = t.clone());
                     }
                     let mut vis = !c.hidden;
@@ -808,49 +818,14 @@ pub(crate) fn component_properties(
         }
     }
     ui.end_row();
-    if o.part_count > 2 {
-        // PartCount is stored as parts + 1; Q-015: the drop-down picks the part this symbol shows (one undo step)
-        let (n, cur) = (o.part_count - 1, o.current_part.max(1));
-        ui.label("Part");
-        let pick = part_combo(ui, ("ppart", o.id.0), n, cur);
-        if pick != cur {
-            ed.modify(o.id, "Change Part", |x| x.current_part = pick);
-        }
-        ui.end_row();
-    }
-}
-
-/// Properties › Part: `Part AA` (`Part 27` with a numeric suffix style), then `of Parts 60` (measured, Q-305; the
-/// texts of the open list are UNVERIFIED). Returns the picked part, `cur` when nothing was picked.
-pub(crate) fn part_combo(
-    ui: &mut egui::Ui,
-    id: impl std::hash::Hash + std::fmt::Debug,
-    n: i32,
-    cur: i32,
-) -> i32 {
-    let text = |k| {
-        let style = tr_model::sch::part_suffix_style();
-        format!("Part {}", tr_model::sch::part_name_in(k, style))
-    };
-    let mut pick = cur;
-    ui.horizontal(|ui| {
-        egui::ComboBox::from_id_salt(id)
-            .width(64.0)
-            .selected_text(text(cur))
-            .show_ui(ui, |ui| {
-                for k in 1..=n {
-                    ui.selectable_value(&mut pick, k, text(k));
-                }
-            });
-        ui.label(format!("of Parts {n}"));
-    });
-    pick
+    part_properties::part_row(ui, ed, o);
 }
 
 /// Properties of a Parameter Set directive (QUEUE Q-054): its Label and what it gives the net it touches – Net
 /// Class Name, Differential Pair, Diff. Pair Class Name. Each is a parameter of the directive (`ClassName`,
 /// `DifferentialPair`, `DifferentialPairClassName`): typing a name adds / changes the parameter, an empty field
-/// removes it; the table below lists every parameter. One undo step per change.
+/// removes it; the table below lists every parameter. One undo step per change. A field is read-only while the value
+/// of its parameter is locked in one of the directives (the table unlocks it).
 pub(crate) fn directive_properties(
     ui: &mut egui::Ui,
     ed: &mut tr_edit::SheetEditor,
@@ -881,6 +856,9 @@ pub(crate) fn directive_properties(
             "*".to_string()
         }
     };
+    let locked = |have: &[Option<tr_model::sch::SchObject>]| {
+        have.iter().flatten().find(|c| c.value_locked()).cloned()
+    };
     ui.separator();
     inspector_section(ui, "DIRECTIVE");
     egui::Grid::new(("sch_directive", salt))
@@ -908,7 +886,9 @@ pub(crate) fn directive_properties(
                     .map(|c| c.as_ref().map(|c| c.text.clone()).unwrap_or_default())
                     .collect();
                 let cur = shown(&vals);
-                if let Some(Some(t)) = prop_value(ui, (s, salt), &cur, label, |t| propfield::text_of_many(t.trim(), objs.len() > 1, TextLimits::CLASS_NAME)) {
+                if let Some(c) = locked(&have) {
+                    crate::params_grid::read_only_value(ui, &cur, &c);
+                } else if let Some(Some(t)) = prop_value(ui, (s, salt), &cur, label, |t| propfield::text_of_many(t.trim(), objs.len() > 1, TextLimits::CLASS_NAME)) {
                         let mut changed = Vec::new();
                         let mut added = Vec::new();
                         for (o, c) in objs.iter().zip(&have) {
@@ -952,8 +932,13 @@ pub(crate) fn directive_properties(
             let mixed = !all_on && pairs.iter().any(is_on);
             let mut on = all_on;
             ui.label("Differential Pair");
-            if ui
-                .add(egui::Checkbox::new(&mut on, "Half of a differential pair").indeterminate(mixed))
+            let lock = locked(&pairs);
+            let half = egui::Checkbox::new(&mut on, "Half of a differential pair").indeterminate(mixed);
+            let mut half = ui.add_enabled(lock.is_none(), half);
+            if let Some(c) = &lock {
+                half = half.on_disabled_hover_text(crate::params_grid::read_only_hint(c));
+            }
+            if half
                 .on_hover_text(
                     "Two nets named alike with the suffixes _P / _N (or the project's own) that both carry this \
                      become a differential pair on the board at Design › Update PCB Document.",
@@ -1059,6 +1044,15 @@ pub(crate) fn power_style_combo(
     cur: i32,
 ) -> Option<i32> {
     style_combo(ui, id, cur, None, &tr_render::power::STYLES)
+}
+
+/// Style drop-down of an Off Sheet Connector (QUEUE Q-400).
+pub(crate) fn off_sheet_style_combo(
+    ui: &mut egui::Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    cur: i32,
+) -> Option<i32> {
+    style_combo(ui, id, cur, None, &tr_render::off_sheet::STYLES)
 }
 
 /// [`power_style_combo`] over any list of styles, with the shown text overridden (`Some("*")` for a multi-selection
