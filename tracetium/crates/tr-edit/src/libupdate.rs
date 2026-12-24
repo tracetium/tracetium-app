@@ -3,12 +3,12 @@
 //!
 //! The library component comes in clipboard form (`objects[0]` = the component, owners = indices). It is turned and
 //! mirrored like the placed part first, so that a turned part without a real difference has none. The placed part keeps
-//! its record: designator, place, turn, mirroring, shown part and unique ID stay; a pin both sides have keeps its record
-//! too. Parameters are only added or given the library's value – a parameter the library does not have stays.
+//! its record: designator, place, turn, mirroring, shown part and unique ID stay; a pin both sides have keeps its
+//! record too. Parameters are only added or given the library's value – a parameter the library does not have stays.
 //!
 //! UNVERIFIED (own choices, not measured in RefEDA): which attributes count as a difference (see [`Shape`],
-//! [`pin_changes`], [`Model`]); a Comment of the library that is not set (`*` or empty) is none; fonts are not compared,
-//! because the font numbers of a library and of a sheet belong to different tables; places and visibility of
+//! [`pin_changes`], [`Model`]); a Comment of the library that is not set (`*` or empty) is none; fonts are not
+//! compared, because the font numbers of a library and of a sheet belong to different tables; places and visibility of
 //! parameters are the sheet's.
 //!
 //! Licence: MIT OR Apache-2.0.
@@ -138,8 +138,8 @@ fn mirror(o: &mut SchObject) {
 }
 
 /// The library component as it would lie at the placed part's place. A mirrored part is stored flipped after its turn;
-/// one mirrored first and turned then in this program has the same two values but lies the other way round when the turn
-/// is 90° or 270°, so there the way that more pins and graphics agree with is taken.
+/// one mirrored first and turned then in this program has the same two values but lies the other way round when the
+/// turn is 90° or 270°, so there the way that more pins and graphics agree with is taken.
 fn laid(sheet: &Sheet, part: &SchObject, lib: &[SchObject]) -> Vec<SchObject> {
     let origin = lib.first().map_or(Point::ORIGIN, |c| c.location);
     let lay = |flip_first: bool| -> Vec<SchObject> {
