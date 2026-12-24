@@ -80,6 +80,7 @@ pub mod overlay;
 pub mod palette;
 pub mod param_manager;
 mod params_grid;
+mod part_properties;
 pub mod pdn;
 pub mod pin_place;
 pub mod place;
@@ -94,6 +95,7 @@ pub mod project_windows;
 pub mod projopts;
 pub mod propfield;
 pub(crate) use propfield::{prop_text, prop_value, text_reason, TextLimits};
+pub mod reader_notes;
 pub mod recent;
 mod recent_dialog;
 pub mod release;
@@ -183,6 +185,9 @@ pub enum Tab {
     /// Configuration…, key L on a board, the layer-tab menu or View › Panels open it beside Properties. Its content
     /// follows the board document drawn last ([`TracetiumApp::active_board`]).
     ViewConfiguration,
+    /// Tools › Power Analysis… ([`pdn`]): a panel beside Properties, not in the default layout. It shows the setup of
+    /// the board drawn last.
+    PowerAnalysis,
     /// Q-216 ph2: a harness library (`.TrHlib`, our format) by its file path – a document of its own, outside any
     /// project ([`harness_doc`]).
     HarnessLib(String),
@@ -203,6 +208,7 @@ impl Tab {
             Tab::Differences => "Differences",
             Tab::Filter => "Filter",
             Tab::ViewConfiguration => "View Configuration",
+            Tab::PowerAnalysis => "Power Analysis",
             Tab::Document(p) | Tab::HarnessLib(p) | Tab::Assembly(p) | Tab::FabView(p) => {
                 p.rsplit(['\\', '/']).next().unwrap_or(p)
             }
@@ -414,6 +420,9 @@ const DOC_STRIP: &str = "tr_doc_strip";
 /// UI actions collected during a frame and applied after drawing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Action {
+    /// The Power Analysis panel, its files in the Projects panel, a right-click on copper.
+    /// With the board it was asked for: another one can be active when it is done.
+    Power(Option<String>, pdn::panel::Cmd),
     /// Q-216 ph2 / Q-215 ph2: a line of a document of our own format (harness library, assembly) for Messages.
     OwnDocMessage(String),
     /// Q-215 ph4 (b): the Check Assembly button of the assembly tab `key`.
@@ -3176,10 +3185,15 @@ impl TracetiumApp {
         // still has the keyboard. Route through `close_documents` then too: the field commits first, and the
         // command asks two frames later. The check needs `egui_ctx` (only set inside `ui`); the command line and
         // the MCP session stay direct (no field is focused there).
-        let resolved = matches!(
-            open_input::resolve(input),
-            Ok(open_input::Resolved::Project { .. })
-        );
+        let setup = self.setup_input(input);
+        let resolved = match &setup {
+            // a power analysis setup of the open project replaces nothing
+            Some(p) => self.project_for_setup(Path::new(p)).is_some(),
+            None => matches!(
+                open_input::resolve(input),
+                Ok(open_input::Resolved::Project { .. })
+            ),
+        };
         let field_focused = self
             .egui_ctx
             .as_ref()
@@ -3195,6 +3209,12 @@ impl TracetiumApp {
     /// [`Self::open_input`] without the save question.
     fn open_input_now(&mut self, input: &str) -> Result<(), String> {
         if let Some(r) = self.open_fab_input(input) {
+            return r;
+        }
+        if let Some(p) = self.setup_input(input) {
+            let r = self.open_power_setup(Path::new(&p));
+            self.open_error = r.as_ref().err().cloned();
+            self.show_open &= r.is_err();
             return r;
         }
         // Q-216 ph2: a harness library opens as its own document (no project involved)
@@ -3352,6 +3372,7 @@ impl TracetiumApp {
                 // Q-227 phase 5c: objects shown as placeholders, objects the 2D view does not draw and records the
                 // reader left out – said once, in ONE line, when the board is loaded
                 let mut undrawn = None;
+                let mut notes = None;
                 match p.load_board(doc) {
                     Err(e) => self.messages.push(e.clone()),
                     Ok(lb) => {
@@ -3363,12 +3384,14 @@ impl TracetiumApp {
                                 &lb.scene.placeholders,
                                 &lb.stats.skipped,
                             );
+                            notes = inventory::reader_notes(doc, &lb.stats.notes);
                         }
                     }
                 }
                 if let Some(m) = undrawn {
                     self.push_message_at(m);
                 }
+                self.messages.extend(notes);
             }
             _ => {}
         }
@@ -4958,6 +4981,9 @@ impl TracetiumApp {
     /// library stays modified), then every modified document of the project ([`Self::save_all`]). Returns the harness
     /// libraries written (their keys).
     pub fn save_all_documents(&mut self) -> Vec<String> {
+        for b in self.unsaved_power_setups() {
+            self.save_power_setup(&b);
+        }
         let dirty: Vec<String> = self
             .harness_docs
             .iter()
@@ -5415,8 +5441,9 @@ impl TracetiumApp {
         }
         // Differences shares the leaf of Messages (a second tab there), else of Properties; View Configuration
         // (Q-232 ph1) the leaf of Properties, else of Messages
-        if tab == Tab::Differences || tab == Tab::Filter || tab == Tab::ViewConfiguration {
-            let order = if tab == Tab::ViewConfiguration {
+        let beside_properties = matches!(tab, Tab::ViewConfiguration | Tab::PowerAnalysis);
+        if tab == Tab::Differences || tab == Tab::Filter || beside_properties {
+            let order = if beside_properties {
                 [Tab::Properties, Tab::Messages]
             } else {
                 [Tab::Messages, Tab::Properties]
@@ -5479,6 +5506,7 @@ impl TracetiumApp {
             let keys = std::mem::take(&mut self.forwarded_keys);
             ui.ctx().input_mut(|i| i.events.extend(keys));
         }
+        self.power_frame(ui);
         self.harness_keys(ui);
         self.assembly_keys(ui);
         self.fab_keys(ui);
@@ -5506,6 +5534,7 @@ impl TracetiumApp {
             self.smart_pdf();
         }
         self.load_sheet_images(ui.ctx());
+        self.say_reader_notes();
         let chrome = theme::chrome_frame(ui.ctx());
         egui::Panel::top("menu_bar").frame(chrome).show(ui, |ui| {
             egui::MenuBar::new().ui(ui, |ui| self.menu_bar(ui));
@@ -5774,6 +5803,8 @@ impl TracetiumApp {
             physical_panel: &mut self.physical_panel,
             grid_editor: &mut self.grid_editor,
             view_cfgs: &mut self.view_cfgs,
+            power: &mut self.pdn,
+            recent_docs: &self.recent_docs,
             harness_docs: &mut self.harness_docs,
             fab: &mut self.fab,
             fab_keys,
@@ -5851,6 +5882,7 @@ impl TracetiumApp {
         }
         for a in actions {
             match a {
+                Action::Power(board, c) => self.power_command(board, c),
                 Action::OwnDocMessage(m) => self.messages.push(m),
                 Action::AssemblyCheck(k) => {
                     self.assembly_check(&k);
@@ -6161,6 +6193,7 @@ impl TracetiumApp {
         self.close_prompt_window(ui);
         self.unapplied_window(ui);
         self.harness_windows(ui);
+        self.power_windows(&ui.ctx().clone());
         if self.show_about {
             let mut open = true;
             let dlg = dialog_window(ui.ctx(), "About Tracetium")
@@ -6274,16 +6307,12 @@ impl TracetiumApp {
 
     pub fn load_library(&mut self) {
         let path = std::path::Path::new(self.library_path.trim());
-        let r = if self
-            .library_path
-            .trim()
-            .to_ascii_lowercase()
-            .ends_with(".intlib")
-        {
-            tr_io_refeda::schlib::read_intlib_components(path)
-        } else {
-            tr_io_refeda::schlib::read_schlib(path)
+        let notes = match &self.project {
+            Some(p) => p.reader_notes.clone(),
+            None => Default::default(),
         };
+        let r = notes.components(path);
+        self.messages.extend(notes.take());
         match r {
             Ok(l) => {
                 self.library = l;
@@ -6618,7 +6647,8 @@ impl TracetiumApp {
             kind,
             OutputKind::Gerber | OutputKind::Odb | OutputKind::Ipc2581
         ) {
-            extra_msgs.extend(order::paste_note(board, &variant));
+            let name = cur_variant.as_ref().map_or("", |v| v.name.as_str());
+            extra_msgs.extend(order::paste_note(board, &variant, name));
         }
         let files: Vec<tr_out::OutFile> = match kind {
             OutputKind::Gerber => {
@@ -7119,6 +7149,7 @@ impl TracetiumApp {
         let ctx = self.egui_ctx.clone()?;
         // embedded sheet images go into the PDF (Q-228): make sure they are decoded even before a frame drew
         self.load_sheet_images(&ctx);
+        self.say_reader_notes();
         let painter = egui::Painter::new(
             ctx.clone(),
             egui::LayerId::background(),
@@ -7583,6 +7614,9 @@ impl TracetiumApp {
             ),
             Err(e) => msgs.insert(0, format!("[Error] {}: {e}", path.display())),
         }
+        for (_, note) in &nl.placing_notes {
+            msgs.push(format!("[Warning] {note}"));
+        }
         for (k, n) in &nl.unsupported {
             msgs.push(format!("[Info] not in the netlist yet: {k} ({n})"));
         }
@@ -7786,8 +7820,12 @@ impl TracetiumApp {
                                 ui.label(format!("{kind:?}"));
                                 ui.label(material.as_str());
                                 ui.label(mm(*thickness));
-                                ui.label(format!("{dk:.2}"));
-                                ui.label(format!("{df:.4}"));
+                                ui.label(
+ tr_model::layer::known_dk(*dk).map_or("–".into(), |v| format!("{v:.2}")),
+);
+                                ui.label(
+ tr_model::layer::known_df(*df).map_or("–".into(), |v| format!("{v:.4}")),
+);
                                 ui.label("");
                             }
                         }
@@ -7799,6 +7837,16 @@ impl TracetiumApp {
                     ui.label("");
                     ui.strong(mm(total));
                     ui.end_row();
+                    if let Some(finished) = st.finished_thickness {
+                        ui.label("");
+                        ui.strong("Finished board");
+                        ui.label("");
+                        ui.label("");
+                        ui.strong(mm(finished)).on_hover_text(
+                            "The board thickness set in the file, solder mask included. Manufacturing data state it.",
+                        );
+                        ui.end_row();
+                    }
                 });
         });
         esc_closes(ui.ctx(), &dlg, &mut open);
@@ -7849,6 +7897,7 @@ impl TracetiumApp {
                     self.open_new_assembly();
                     ui.close();
                 }
+                self.power_new_menu(ui);
             });
             if ui.button("Open Project…").clicked() {
                 if self.file_picker.is_some() {
@@ -7882,6 +7931,7 @@ impl TracetiumApp {
                 self.open_fab_dialog();
                 ui.close();
             }
+            self.power_open_menu(ui);
             self.recent_menus(ui);
             // QUEUE Q-014: File › Close (Ctrl+F4) – the active document, asking first when it is modified
             let any_doc = !self.closable_tabs().is_empty();
@@ -7897,7 +7947,12 @@ impl TracetiumApp {
             let hlib = self.focused_harness();
             // Q-215 ph2: so is a focused assembly tab (ph5: or the one whose board Properties is editing)
             let asm = self.edit_assembly();
+            let power = self.focused_power_board();
             let dirty = match (&hlib, &asm) {
+                _ if power.is_some() => {
+                    let unsaved = self.unsaved_power_setups();
+                    power.as_ref().is_some_and(|b| unsaved.contains(b))
+                }
                 (Some(k), _) => self.harness_docs.get(k).is_some_and(|d| d.is_dirty()),
                 (None, Some(k)) => self.assembly_docs.get(k).is_some_and(|d| d.is_dirty()),
                 (None, None) => doc
@@ -7908,7 +7963,9 @@ impl TracetiumApp {
                 .add_enabled(dirty, egui::Button::new("Save  Ctrl+S"))
                 .clicked()
             {
-                if let Some(k) = &hlib {
+                if let Some(b) = &power {
+                    self.save_power_setup(b);
+                } else if let Some(k) = &hlib {
                     self.save_harness(k);
                 } else if let Some(k) = &asm {
                     self.save_assembly(k);
@@ -7919,7 +7976,9 @@ impl TracetiumApp {
             }
             // M1 step 15 (QUEUE Q-069): File › Save All – every modified document of the project, and (Q-257) every
             // modified harness library
-            let any_dirty = !self.dirty_documents().is_empty() || self.any_harness_dirty();
+            let any_dirty = !self.dirty_documents().is_empty()
+                || self.any_harness_dirty()
+                || !self.unsaved_power_setups().is_empty();
             if ui
                 .add_enabled(any_dirty, egui::Button::new("Save All"))
                 .on_disabled_hover_text("No open document has unsaved changes")
@@ -8160,6 +8219,9 @@ impl TracetiumApp {
             self.align_menu(ui);
             self.origin_menu(ui); // Q-395
             ui.separator();
+            if self.power_edit_menu(ui) {
+                return;
+            }
             // QUEUE Q-257: a focused harness library tab – Undo / Redo name its step (as Ctrl+Z / Ctrl+Y do); a cell
             // being edited is committed first (a refused value keeps its editor and nothing is undone). The project's
             // clipboard commands below do not act on a library, so the menu ends here.
@@ -8553,7 +8615,11 @@ impl TracetiumApp {
                 Tab::Differences,
                 Tab::Filter,
                 Tab::ViewConfiguration,
+                Tab::PowerAnalysis,
             ] {
+                if tab == Tab::PowerAnalysis && !self.pdn.in_menus {
+                    continue;
+                }
                 let open = self.tab_window(&tab).is_some();
                 if ui
                     .selectable_label(open, format!("Panels › {}", tab.title()))
@@ -9281,6 +9347,7 @@ impl TracetiumApp {
                 }
                 ui.close();
             }
+            self.power_tools_menu(ui);
             let board_on = board.is_some() && self.active_doc == board;
             self.component_placement_menu(ui); // Q-398
             // Q-051 spec §5: improve the selected routes in place
@@ -10028,6 +10095,8 @@ struct Viewer<'a> {
     physical_panel: &'a mut Option<syncopts::PhysicalData>,
     grid_editor: &'a mut Option<grids::GridEditor>,
     view_cfgs: &'a mut viewcfg::ViewConfigs,
+    power: &'a mut pdn::Pdn,
+    recent_docs: &'a [recent::DocEntry],
     /// Q-216 ph2: open harness libraries and the one whose tab has the keyboard.
     harness_docs: &'a mut std::collections::BTreeMap<String, harness_doc::HarnessDoc>,
     harness_keys: Option<String>,
@@ -10235,6 +10304,9 @@ impl TabViewer for Viewer<'_> {
                 return format!("{} *", tab.title()).into();
             }
         }
+        if *tab == Tab::PowerAnalysis {
+            return pdn::app::title(self.power).into();
+        }
         tab_label(tab, self.project.as_deref()).into()
     }
     fn ui(&mut self, ui: &mut egui::Ui, tab: &mut Tab) {
@@ -10292,6 +10364,17 @@ impl TabViewer for Viewer<'_> {
                     for p in self.recent {
                         if recent::start_row(ui, p) {
                             self.actions.push(Action::OpenRecent(p.clone()));
+                        }
+                    }
+                }
+                let is_setup = |p: &Path| pdn::setup::is_setup_path(&p.to_string_lossy());
+                let setups = self.recent_docs.iter().filter(|e| is_setup(&e.doc));
+                if self.power.in_menus && setups.clone().next().is_some() {
+                    ui.add_space(8.0);
+                    ui.strong("Recent power analysis setups");
+                    for e in setups {
+                        if recent::start_row(ui, &e.doc) {
+                            self.actions.push(Action::OpenRecent(e.doc.clone()));
                         }
                     }
                 }
@@ -10380,6 +10463,10 @@ impl TabViewer for Viewer<'_> {
                         if let Some(k) = self.project.as_deref().and_then(|p| p.kicad.as_ref()) {
                             kicad::projects_groups(ui, k);
                         }
+                        if let Some(p) = self.project.as_deref().filter(|_| self.power.in_menus) {
+                            let cmd = pdn::app::projects_rows(ui, &p.dir);
+                            self.actions.extend(cmd.map(|c| Action::Power(None, c)));
+                        }
                     }
                 }
                 self.free_documents(ui);
@@ -10435,6 +10522,11 @@ impl TabViewer for Viewer<'_> {
             },
             Tab::Properties => self.properties(ui),
             Tab::ViewConfiguration => self.view_configuration(ui),
+            Tab::PowerAnalysis => {
+                let (board, cmds) = pdn::app::tab(ui, self.power, self.project.as_deref());
+                let act = |c| Action::Power(board.clone(), c);
+                self.actions.extend(cmds.into_iter().map(act));
+            }
             Tab::Filter => {
                 let doc = self.active_doc.clone();
                 let board = match (doc.as_deref(), self.project.as_deref()) {
@@ -13081,18 +13173,19 @@ impl Viewer<'_> {
             {
                 start = Some(sel[0]);
             }
-            if let Some(o) = start
-                .and_then(|id| ed.sheet.get(id))
-                .filter(|o| o.value_locked())
-            {
-                // a locked parameter keeps its text; the refusal is told in Messages (Q-340)
+            let locked = start.and_then(|id| {
+                let reason = place::text_locked_reason(&ed.sheet, id)?;
+                Some((ed.sheet.get(id)?, reason))
+            });
+            if let Some((o, reason)) = locked {
+                // a locked parameter or designator keeps its text; the refusal is told in Messages (Q-340)
                 let _ = propfield::refuse_on_canvas(
                     ui.ctx(),
                     doc,
                     ("Value", &o.name),
                     &o.text,
                     &o.text,
-                    &place::locked_reason(o),
+                    &reason,
                 );
                 start = None;
             }
@@ -16626,7 +16719,9 @@ impl Viewer<'_> {
                 .any(|id| lb.board().kind_of(*id) == Some(tr_model::ObjKind::Component));
             // Q-097: right-click › Clear Filter while a Find Similar / Filter result is masked or dimmed (with pours,
             // nets or parts selected the entry heads the menu below)
-            let selection_menu = pours_selected || !sel_nets.is_empty() || comps_selected;
+            let power_menu = self.power.in_menus && pdn::app::copper_selected(lb.board(), &sel_ids);
+            let selection_menu =
+                pours_selected || !sel_nets.is_empty() || comps_selected || power_menu;
             if rf.is_some()
                 && !selection_menu
                 && !board_tool
@@ -16640,7 +16735,7 @@ impl Viewer<'_> {
                     }
                 });
             }
-            if (pours_selected || !sel_nets.is_empty() || comps_selected)
+            if (pours_selected || !sel_nets.is_empty() || comps_selected || power_menu)
                 && !board_tool
                 && !stamp_on
                 && !handle_held
@@ -16708,6 +16803,12 @@ impl Viewer<'_> {
                                 ui.close();
                             }
                         });
+                    }
+                    if power_menu {
+                        let nets: Vec<tr_model::NetId> = sel_nets.iter().copied().collect();
+                        let cmd = pdn::app::net_menu(ui, &nets);
+                        let act = |c| Action::Power(Some(doc.to_string()), c);
+                        self.actions.extend(cmd.map(act));
                     }
                     if comps_selected {
                         ui.menu_button("Component Actions", |ui| {

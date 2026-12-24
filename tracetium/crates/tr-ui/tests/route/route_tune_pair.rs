@@ -340,3 +340,93 @@ fn pair_tuning_says_which_member_is_missing() {
         ts.status
     );
 }
+
+/// Space gives a pair round bends: both members run through one serpentine, their arcs share the centres, and the gap
+/// stays what it was. The placed arcs have the length of the preview.
+#[test]
+fn space_gives_a_pair_one_round_pattern() {
+    let mut h = harness();
+    let dp = route_pair(&mut h, (25.4, 7.3));
+    let view = *h.state().project.as_ref().unwrap().views.get(DOC).unwrap();
+    let b1 = board(&h);
+    menu(
+        &mut h,
+        "Tools",
+        "Interactive Differential Pair Length Tuning",
+    );
+    let (grab, end) = on_longest(&b1, dp.positive, 9.0);
+    click(&mut h, view.to_screen(grab));
+    let target_mm = h.state().tune.as_ref().unwrap().target_mm;
+    h.key_press(egui::Key::Space);
+    h.run();
+    assert!(h.state().board_defaults.tune.arcs);
+    let said = "Interactive Differential Pair Length Tuning: corners arcs";
+    assert!(h.state().messages.iter().any(|m| m.contains(said)));
+    hover(&mut h, view.to_screen(end));
+    h.run_steps(20);
+    let ts = h.state().tune.as_ref().unwrap();
+    assert!(ts.status.contains("target reached"), "{}", ts.status);
+    press(&mut h, view.to_screen(end));
+    let b2 = board(&h);
+    let arcs = |net| -> Vec<tr_model::Arc> {
+        let all = b2.arcs().iter().filter(|a| a.net == Some(net));
+        all.cloned().collect()
+    };
+    let (p, n) = (arcs(dp.positive), arcs(dp.negative));
+    assert!(
+        p.len() >= 4 && p.len() == n.len(),
+        "{} {}",
+        p.len(),
+        n.len()
+    );
+    let grid = mm(0.001) as f64;
+    for a in &p {
+        let partner = n.iter().find(|b| len(a.center, b.center) <= grid);
+        let b = partner.expect("an arc of the other member around the same centre");
+        let pitch = (a.radius - b.radius).abs() as f64;
+        assert!((pitch - mm(0.508) as f64).abs() <= 2.0 * grid, "{pitch}");
+    }
+    let (lp, ln) = (routed(&b2, dp.positive), routed(&b2, dp.negative));
+    let tol = mm(0.01) as f64;
+    assert!(
+        ((lp + ln) / 2.0 - mm(target_mm) as f64).abs() <= tol,
+        "{lp} {ln}"
+    );
+    assert!((lp - ln).abs() <= tol, "{lp} {ln}");
+}
+
+/// Where the round pattern does not fit (its bends are higher than the allowed amplitude), separate arcs would leave the
+/// members 0.13 mm apart: the pair gets mitered corners, which add the same length to both, and the status says so.
+#[test]
+fn a_pair_without_room_for_arcs_gets_equal_members() {
+    let mut h = harness();
+    let dp = route_pair(&mut h, (25.4, 7.3));
+    let view = *h.state().project.as_ref().unwrap().views.get(DOC).unwrap();
+    let b1 = board(&h);
+    let name = "Interactive Differential Pair Length Tuning";
+    menu(&mut h, "Tools", name);
+    let (grab, end) = on_longest(&b1, dp.positive, 9.0);
+    click(&mut h, view.to_screen(grab));
+    h.state_mut().board_defaults.tune.arcs = true;
+    h.state_mut().board_defaults.tune.max_amplitude = Some(mm(1.05));
+    {
+        let ts = h.state_mut().tune.as_mut().unwrap();
+        ts.target_mm = 23.5;
+        ts.manual_set = true;
+    }
+    hover(&mut h, view.to_screen(end));
+    h.run_steps(20);
+    let ts = h.state().tune.as_ref().unwrap();
+    let said = "target reached – corners mitered, no room for arcs";
+    assert!(ts.status.ends_with(said), "{}", ts.status);
+    let (tp, tn) = ts.numbers.clone().unwrap().members.unwrap();
+    press(&mut h, view.to_screen(end));
+    let b2 = board(&h);
+    let (lp, ln) = (routed(&b2, dp.positive), routed(&b2, dp.negative));
+    let tol = mm(0.01) as f64;
+    for l in [tp, tn, lp, ln] {
+        assert!((l - mm(23.5) as f64).abs() <= tol, "{tp} {tn} {lp} {ln}");
+    }
+    let messages = &h.state().messages;
+    assert!(messages.iter().any(|m| m.ends_with(said)), "{messages:?}");
+}

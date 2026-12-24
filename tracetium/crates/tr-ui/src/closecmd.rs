@@ -117,7 +117,8 @@ pub struct ClosePrompt {
     pub rest: Vec<Tab>,
     /// What follows when every document is answered (exit, close the project, open another project).
     pub then: CloseThen,
-    /// Titles of the windows whose unapplied changes the user already gave up for this command (Q-460).
+    /// Titles of the windows (Q-460) and boards of the power analysis setups whose changes the user already gave up
+    /// for this command.
     pub given_up: Vec<String>,
 }
 
@@ -203,8 +204,8 @@ impl TracetiumApp {
     }
 
     /// Asks what is still open, then closes. Runs again after every answer: the questions do not block the windows
-    /// behind them, so a document or a window can change meanwhile. `given_up`: the windows whose changes the user
-    /// dropped by an earlier answer for this command.
+    /// behind them, so a document or a window can change meanwhile. `given_up`: the windows and power
+    /// analysis setups whose changes the user dropped by an earlier answer for this command.
     pub(crate) fn close_when_answered(
         &mut self,
         mut tabs: Vec<Tab>,
@@ -222,6 +223,13 @@ impl TracetiumApp {
                     then,
                     given_up,
                 });
+                return;
+            }
+        }
+        // the setups of the power analysis are no project documents and have a question of their own
+        if then != CloseThen::Nothing {
+            if let Some(board) = self.power_setup_to_ask(&given_up) {
+                self.ask_power_setup(board, tabs, then, given_up);
                 return;
             }
         }

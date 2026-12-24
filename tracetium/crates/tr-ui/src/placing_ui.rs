@@ -466,14 +466,14 @@ pub fn placement_part_ui(
                 ui.end_row();
             }
             // Q-015: which part of a multi-part component is on the cursor (PartCount = parts + 1)
-            let parts = clip
-                .first()
-                .filter(|c| c.kind == SchKind::Component)
-                .map(|c| (c.part_count - 1, c.current_part.max(1)));
-            if let Some((n, cur)) = parts.filter(|(n, _)| *n > 1) {
+            if let Some((c, kids)) = clip
+                .split_first()
+                .filter(|(c, _)| c.kind == SchKind::Component && c.part_count > 2)
+            {
                 ui.label("Part");
-                let pick = crate::sheet_props::part_combo(ui, "pl_part_part", n, cur);
-                if pick != cur {
+                let cur = c.current_part.max(1);
+                let pick = crate::part_properties::part_combo(ui, "pl_part_part", c, kids.iter());
+                if let Some(pick) = pick.filter(|p| *p != cur) {
                     set_clip_part(clip, pick);
                 }
                 ui.end_row();

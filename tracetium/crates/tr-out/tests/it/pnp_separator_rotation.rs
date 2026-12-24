@@ -2,7 +2,7 @@
 //! printed as 0 – 360°, 720°, −360° and a rotation that rounds up to 360° – and other rotations land in [0, 360).
 
 use tr_model::{mm, Board, Layer, PadShape, Point, Rect, Side};
-use tr_out::assembly::{pick_and_place_csv, PnpOptions, Variant};
+use tr_out::assembly::{pick_and_place_csv, PlacePoint, PnpOptions, Variant};
 use tr_out::pnp_report::{pick_and_place_report_csv, PnpHeader, PnpReportFormat};
 
 /// (designator, rotation in degrees, expected report rotation, expected plain-CSV rotation)
@@ -109,4 +109,40 @@ fn whole_turn_rotations_are_printed_as_zero() {
         let (_, _, _, want) = PARTS.iter().find(|p| p.0 == r[0]).unwrap();
         assert_eq!(r[6], *want, "{}: pick-and-place rotation", r[0]);
     }
+}
+
+#[test]
+fn the_report_names_the_centre_of_the_pad_centres_like_the_command() {
+    // a small land at x = 10 mm and a wide one at x = 14 mm: the middle of the centres is 12 mm, that of the
+    // outlines 12.5 mm
+    let mut b = Board::builder(2, mm(1.6));
+    b.outline_rect(Rect::new(Point::ORIGIN, Point::mm(60.0, 20.0)));
+    let j = b.add_component("J1", "CONN", Point::mm(10.0, 5.0), 0.0, Side::Top);
+    for (pin, x, width) in [("1", 10.0, 1.0), ("2", 14.0, 3.0)] {
+        let land = PadShape::rect(mm(width), mm(1.0));
+        b.add_smd_pad(
+            Some(j),
+            pin,
+            Point::mm(x, 5.0),
+            Layer::Copper(0),
+            land,
+            None,
+        );
+    }
+    let board = b.build();
+    let format = PnpReportFormat {
+        show_units: false,
+        ..Default::default()
+    };
+    let header = PnpHeader::default();
+    let report = pick_and_place_report_csv(&board, &Variant::default(), &format, &header);
+    let report = String::from_utf8(report).unwrap();
+    assert!(report.contains("\"J1\",\"12.0000\",\"5.0000\""), "{report}");
+    let command = PnpOptions {
+        point: PlacePoint::PadCentres,
+        ..Default::default()
+    };
+    let command = pick_and_place_csv(&board, &Variant::default(), &command);
+    let command = String::from_utf8(command).unwrap();
+    assert!(command.contains(",12.0000,5.0000,"), "{command}");
 }

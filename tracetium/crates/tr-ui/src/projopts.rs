@@ -6,7 +6,10 @@
 //!   QUEUE Q-117); per schematic sheet "Component Classes" (one class per sheet, named after its sheet symbol); the user-defined classes: Generate Component Classes (`ClassName`
 //!   parameter of a part) and Generate Net Classes (Parameter Set directive with a net class name).
 //! * **Options** – Diff Pairs: the project's own positive / negative net name suffixes beside the built-in
-//!   `_P` / `_N`.
+//!   `_P` / `_N`; Net Identifier Scope (QUEUE Q-390, `HierarchyMode` of `[Design]`): which names connect the sheets. A
+//!   stored number this version does not know is named as such and stays in the file until a scope is chosen. Allow
+//!   Ports / Sheet Entries to Name Nets (`AllowPortNetNames`, `AllowSheetEntryNetNames`), Power Port Names Take Priority
+//!   (`PowerPortNamesTakePriority`), Higher Level Names Take Priority (`NameNetsHierarchically`).
 //! * **Connection Matrix** (QUEUE Q-171, P-schematic-0339) – the `[ERC Connection Matrix]` report level of every pair
 //!   of pin / port / sheet entry types that Compile uses for "Nets with possible connection problems"; a click
 //!   cycles No Report → Warning → Error → Fatal Error, the mirrored cell changes with it (the stored matrices are
@@ -105,6 +108,48 @@ pub struct Settings {
     pub channel_format: String,
     pub channel_style: Option<String>,
     pub channel_separator: Option<String>,
+    /// Net Identifier Scope as stored in `HierarchyMode` (`0` when the key is not there), QUEUE Q-390.
+    pub identifier_scope: String,
+    /// `AllowPortNetNames`, `AllowSheetEntryNetNames`: what else may name a net ([`tr_conn::Options::port_names`]).
+    pub port_names: bool,
+    pub entry_names: bool,
+    /// `PowerPortNamesTakePriority`.
+    pub power_names_first: bool,
+    /// `NameNetsHierarchically`.
+    pub higher_level_first: bool,
+}
+
+/// The boxes of the Options tab below the scope.
+pub const PORT_NAMES: &str = "Allow Ports to Name Nets";
+pub const ENTRY_NAMES: &str = "Allow Sheet Entries to Name Nets";
+pub const POWER_FIRST: &str = "Power Port Names Take Priority";
+pub const HIGHER_FIRST: &str = "Higher Level Names Take Priority";
+
+/// Name and description of a net identifier scope in the Options tab (QUEUE Q-390).
+pub fn net_scope_text(s: tr_conn::Scope) -> (&'static str, &'static str) {
+    use tr_conn::Scope;
+    match s {
+        Scope::Automatic => (
+            "Automatic (based on the sheets)",
+            "Hierarchical when a sheet has sheet entries, else Flat when there are ports, else Global",
+        ),
+        Scope::Flat => (
+            "Flat (only ports global)",
+            "Ports of one name connect on all sheets; net labels stay on their sheet",
+        ),
+        Scope::Hierarchical => (
+            "Hierarchical (sheet entry – port)",
+            "A sheet entry connects to the port of that name on its sheet; net labels stay on their sheet",
+        ),
+        Scope::Global => (
+            "Global (net labels and ports global)",
+            "Net labels of one name connect on all sheets, and so do ports",
+        ),
+        Scope::StrictHierarchical => (
+            "Strict Hierarchical (power ports local)",
+            "A sheet entry connects to the port of that name on its sheet; net labels and power ports stay on their sheet",
+        ),
+    }
 }
 
 /// Designator Format presets of the Multi-Channel tab, in the reference's order.
@@ -363,6 +408,13 @@ impl Settings {
             channel_format: tr_conn::Options::from_prjpcb(text).channel_format,
             channel_style: design_key(text, "ChannelRoomNamingStyle"),
             channel_separator: design_key(text, "ChannelRoomLevelSeperator"),
+            identifier_scope: tr_conn::stored_hierarchy_mode(text)
+                .unwrap_or("0")
+                .to_string(),
+            port_names: tr_conn::ports_name_nets(text),
+            entry_names: tr_conn::sheet_entries_name_nets(text),
+            power_names_first: tr_conn::power_ports_first(text),
+            higher_level_first: tr_conn::higher_level_first(text),
         }
     }
 
@@ -671,6 +723,31 @@ impl Settings {
                 self.channel_format.clone(),
             ));
         }
+        if self.identifier_scope != original.identifier_scope {
+            design.push(("HierarchyMode".to_string(), self.identifier_scope.clone()));
+        }
+        for (now, was, key) in [
+            (self.port_names, original.port_names, "AllowPortNetNames"),
+            (
+                self.entry_names,
+                original.entry_names,
+                "AllowSheetEntryNetNames",
+            ),
+            (
+                self.power_names_first,
+                original.power_names_first,
+                "PowerPortNamesTakePriority",
+            ),
+            (
+                self.higher_level_first,
+                original.higher_level_first,
+                "NameNetsHierarchically",
+            ),
+        ] {
+            if now != was {
+                design.push((key.to_string(), u8::from(now).to_string()));
+            }
+        }
         if !design.is_empty() {
             t = prj::edit_section(&t, "Design", &|_| false, &design);
         }
@@ -739,6 +816,11 @@ impl Settings {
                 self.sync.pin_swap_by_label = d.sync.pin_swap_by_label;
                 self.sync.pin_swap_by_pin = d.sync.pin_swap_by_pin;
                 self.suffixes.clear();
+                self.identifier_scope = d.identifier_scope;
+                self.port_names = d.port_names;
+                self.entry_names = d.entry_names;
+                self.power_names_first = d.power_names_first;
+                self.higher_level_first = d.higher_level_first;
             }
             // the reference's installation matrix is not documented: the button is off on this tab
             Tab::ConnectionMatrix => {}
@@ -862,6 +944,33 @@ impl Settings {
         }
         if self.channel_format != original.channel_format {
             out.push(format!("Designator Format {}", self.channel_format));
+        }
+        if self.identifier_scope != original.identifier_scope {
+            out.push(match tr_conn::Scope::of_stored(&self.identifier_scope) {
+                Some(s) => format!("Net Identifier Scope {}", net_scope_text(s).0),
+                None => format!(
+                    "Net Identifier Scope: stored value {}",
+                    self.identifier_scope
+                ),
+            });
+        }
+        for (now, was, name) in [
+            (self.port_names, original.port_names, PORT_NAMES),
+            (self.entry_names, original.entry_names, ENTRY_NAMES),
+            (
+                self.power_names_first,
+                original.power_names_first,
+                POWER_FIRST,
+            ),
+            (
+                self.higher_level_first,
+                original.higher_level_first,
+                HIGHER_FIRST,
+            ),
+        ] {
+            if now != was {
+                out.push(format!("{name} {}", if now { "on" } else { "off" }));
+            }
         }
         // Q-171: project parameters
         for (n, v) in &self.parameters {
@@ -1451,7 +1560,51 @@ fn eco_tab(ui: &mut egui::Ui, w: &mut ProjectOptionsDialog) {
     .on_hover_text("Update Schematics stores the designator of a component of a repeated sheet in the project's annotation file (<project>.tr-annotation – our own file; the reference tool's .Annotation format is unknown)");
 }
 
+fn net_scope_row(ui: &mut egui::Ui, s: &mut Settings) {
+    let now = tr_conn::Scope::of_stored(&s.identifier_scope);
+    ui.horizontal(|ui| {
+        ui.strong("Net Identifier Scope");
+        let shown = match now {
+            Some(n) => net_scope_text(n).0.to_string(),
+            None => format!("Not known (stored value {})", s.identifier_scope),
+        };
+        egui::ComboBox::from_id_salt("projopts_net_scope")
+            .selected_text(shown)
+            .width(260.0)
+            .show_ui(ui, |ui| {
+                for n in tr_conn::Scope::ALL {
+                    let (name, what) = net_scope_text(n);
+                    if ui
+                        .selectable_label(now == Some(n), name)
+                        .on_hover_text(what)
+                        .clicked()
+                        && now != Some(n)
+                    {
+                        s.identifier_scope = n.stored().to_string();
+                    }
+                }
+            });
+    });
+    ui.label(match now {
+        Some(tr_conn::Scope::StrictHierarchical) => {
+            format!("{}.", net_scope_text(tr_conn::Scope::StrictHierarchical).1)
+        }
+        Some(n) => format!("{}. Power ports connect on all sheets.", net_scope_text(n).1),
+        None => "The stored value names no scope; the project compiles as Hierarchical. The value stays in the file until you choose a scope.".to_string(),
+    });
+}
+
 fn options_tab(ui: &mut egui::Ui, w: &mut ProjectOptionsDialog, typing: bool) {
+    net_scope_row(ui, &mut w.now);
+    ui.checkbox(&mut w.now.port_names, PORT_NAMES)
+        .on_hover_text("A net without a net label or power port is named after its port. Off: after one of its pins, like NetR1_1. The connections stay the same");
+    ui.checkbox(&mut w.now.entry_names, ENTRY_NAMES)
+        .on_hover_text("In Flat and Global scope a wire between sheet entries that reaches no pin is named after an entry. A net with a pin never is");
+    ui.checkbox(&mut w.now.power_names_first, POWER_FIRST)
+        .on_hover_text("A net with a power port and a net label is named after the power port. Off: after the net label");
+    ui.checkbox(&mut w.now.higher_level_first, HIGHER_FIRST)
+        .on_hover_text("Of several names of one kind the one of the highest sheet names the net. Off: the first in the alphabet, as always in Flat and Global scope");
+    ui.add_space(6.0);
     ui.strong("Allow Pin-Swapping Using These Methods");
     ui.checkbox(
         &mut w.now.sync.pin_swap_by_label,

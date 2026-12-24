@@ -275,6 +275,20 @@ pub fn locked_reason(c: &SchObject) -> String {
     }
 }
 
+/// Why the text of `id` cannot be edited: a parameter with a read-only value, or the designator of a part with the lock of its
+/// designator (measured: no edit in Properties and none on the sheet). None when it can.
+pub fn text_locked_reason(sheet: &tr_model::sch::Sheet, id: SchId) -> Option<String> {
+    let o = sheet.get(id)?;
+    if parameter_value_locked(sheet, id) {
+        return Some(locked_reason(o));
+    }
+    let part = o.owner.filter(|_| o.kind == SchKind::Designator)?;
+    let part = sheet.get(part).filter(|c| c.kind == SchKind::Component)?;
+    tr_edit::annotate::PartLock::Designator
+        .is_on(part)
+        .then(|| format!("designator {} is locked – unlock it to edit", o.text))
+}
+
 /// Lock / Unlock of a parameter row as ONE undo step ("Lock <name>" / "Unlock <name>"). None when `id` is not a
 /// parameter or nothing would change. A parameter with only its name or value read-only (`half_lock`) counts as
 /// unlocked; after locking and unlocking it both are free (measured). A Comment differs (measured): a read-only value
@@ -497,9 +511,9 @@ pub fn text_editable(k: SchKind) -> bool {
 
 /// Accepting an in-place text edit: `stored` (line breaks of a text frame already written as `~1`) becomes the
 /// object's text – a port's name – as ONE undo step ("Edit Text" / "Edit Name"). Returns the undo label; None when
-/// the object does not exist or is a parameter with a read-only value (Q-340).
+/// the object does not exist or its text is locked ([`text_locked_reason`]).
 pub fn edit_text(ed: &mut SheetEditor, id: SchId, stored: &str) -> Option<&'static str> {
-    if parameter_value_locked(&ed.sheet, id) {
+    if text_locked_reason(&ed.sheet, id).is_some() {
         return None;
     }
     let is_name = ed.sheet.get(id)?.kind == SchKind::Port;

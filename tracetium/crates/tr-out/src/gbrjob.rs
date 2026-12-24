@@ -7,6 +7,7 @@
 
 use std::collections::HashMap;
 
+use tr_model::layer::{known_df, known_dk};
 use tr_model::{Board, DielectricKind, StackEntry};
 
 use crate::fmt::push_mm;
@@ -158,7 +159,7 @@ pub fn gerber_job(board: &Board, files: &[OutFile], opts: &GerberOptions) -> Out
         mm(x1 - x0),
         mm(y1 - y0),
         board.copper_count(),
-        mm(nm(board.stackup().thickness()))
+        mm(nm(board.stackup().board_thickness()))
     ));
     j.push_str("  \"FilesAttributes\": [");
     let mut first = true;
@@ -232,12 +233,16 @@ pub fn gerber_job(board: &Board, files: &[OutFile], opts: &GerberOptions) -> Out
                     mm(nm(*thickness))
                 ));
                 json_str(&mut s, name);
-                if t == "Dielectric" && dk.is_finite() && df.is_finite() {
+                if t == "Dielectric" {
                     s.push_str(",\n      \"Material\": ");
                     json_str(&mut s, material);
-                    s.push_str(&format!(
-                        ",\n      \"DielectricConstant\": {dk},\n      \"LossTangent\": {df}"
-                    ));
+                    // a value the board does not have is left out, not written as a number
+                    if let Some(dk) = known_dk(*dk) {
+                        s.push_str(&format!(",\n      \"DielectricConstant\": {dk}"));
+                    }
+                    if let Some(df) = known_df(*df) {
+                        s.push_str(&format!(",\n      \"LossTangent\": {df}"));
+                    }
                 }
             }
         }

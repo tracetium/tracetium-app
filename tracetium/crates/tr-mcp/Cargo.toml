@@ -29,3 +29,6 @@ cfb = "0.15.0"
 # the application driven frame by frame with the tool pump inside it (tests/mcp_drive.rs)
 egui_kittest = "0.36"
 tr-io-refeda = { path = "../tr-io-refeda" }
+# the written fabrication files read back, the ODB++ job among them a .tgz (tests/it/outputs_agree.rs)
+tr-io-gerber = { path = "../tr-io-gerber" }
+flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
