@@ -246,6 +246,9 @@ pub struct GerberOptions {
     /// ISO 8601; `None` omits `.CreationDate` (deterministic tests).
     pub creation_date: Option<String>,
     pub project_id: Option<String>,
+    /// X2 attributes (`%TF`, `%TA`, `%TO`, `%TD`: file function, net, pin and component of every object). `false` =
+    /// plain RS-274X for readers that stop at attributes: the same objects and apertures, only without those lines.
+    pub attributes: bool,
 }
 
 impl Default for GerberOptions {
@@ -254,8 +257,20 @@ impl Default for GerberOptions {
             software_version: env!("CARGO_PKG_VERSION").into(),
             creation_date: None,
             project_id: None,
+            attributes: true,
         }
     }
+}
+
+/// `gerber` (written by this module: every attribute command is a line of its own) without its attribute commands.
+fn without_attributes(gerber: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(gerber.len());
+    for line in gerber.split_inclusive(|b| *b == b'\n') {
+        if !line.starts_with(b"%T") {
+            out.extend_from_slice(line);
+        }
+    }
+    out
 }
 
 /// Escape an attribute field value (spec 5.1: `%`, `*`, `,`, `\` are not allowed literally).
@@ -370,9 +385,12 @@ pub fn write_gerber(img: &mut LayerImage, board: &Board, opts: &GerberOptions) -
         }
     }
     let mut out = Vec::with_capacity(64 + img.prims.len() * 40);
-    out.extend_from_slice(
-        b"G04 Tracetium tr-out Gerber X2*\n%TF.GenerationSoftware,Tracetium,tr-out,",
-    );
+    out.extend_from_slice(if opts.attributes {
+        b"G04 Tracetium tr-out Gerber X2*\n" as &[u8]
+    } else {
+        b"G04 Tracetium tr-out Gerber*\n"
+    });
+    out.extend_from_slice(b"%TF.GenerationSoftware,Tracetium,tr-out,");
     push_attr_field(&mut out, &opts.software_version);
     out.extend_from_slice(b"*%\n");
     if let Some(d) = &opts.creation_date {
@@ -620,7 +638,11 @@ pub fn write_gerber(img: &mut LayerImage, board: &Board, opts: &GerberOptions) -
     if clamped > 0 {
         *img.skipped.entry(crate::fmt::CLAMPED_WHAT).or_default() += clamped;
     }
-    out
+    if opts.attributes {
+        out
+    } else {
+        without_attributes(&out)
+    }
 }
 
 fn pad_ident(board: &Board, id: PadId) -> (&str, &str) {
@@ -706,7 +728,8 @@ pub fn relative_to_origin(bytes: &[u8], origin: (i64, i64)) -> Vec<u8> {
             if let Ok(v) = text[j + 1..k].parse::<i64>() {
                 let o = if c == 'X' { origin.0 } else { origin.1 };
                 out.push(c);
-                out.push_str(&(v - o).to_string());
+                let v = crate::fmt::clamp_coord(v.saturating_sub(o));
+                out.push_str(&v.to_string());
                 j = k;
                 continue;
             }

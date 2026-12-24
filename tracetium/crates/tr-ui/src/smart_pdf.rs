@@ -16,22 +16,34 @@ pub(crate) fn heading(path: &str, children: Vec<Bookmark>) -> Bookmark {
 
 /// One bookmark per sheet of `pages` (document → page number): the top sheets, below each sheet the sheets of its
 /// sheet symbols. A sheet that several sheets place is listed once, below the first; one that only sheets below itself
-/// place comes last.
+/// place comes last. Sheets of one file name in different folders are listed with their folder.
 pub(crate) fn sheet_bookmarks(
     pages: &HashMap<String, usize>,
     top: &[String],
     children: &HashMap<String, Vec<String>>,
 ) -> Vec<Bookmark> {
+    let mut same_name: HashMap<String, usize> = HashMap::new();
+    for doc in pages.keys() {
+        *same_name.entry(file_name(doc).to_lowercase()).or_default() += 1;
+    }
+    let title = |doc: &str| {
+        let name = file_name(doc);
+        if same_name.get(&name.to_lowercase()).is_some_and(|n| *n > 1) {
+            doc.to_string()
+        } else {
+            name
+        }
+    };
     let mut left = pages.clone();
     let mut out: Vec<Bookmark> = top
         .iter()
-        .filter_map(|doc| sheet(doc, &mut left, children))
+        .filter_map(|doc| sheet(doc, &mut left, children, &title))
         .collect();
     let mut rest: Vec<(usize, String)> = left.iter().map(|(d, p)| (*p, d.clone())).collect();
     rest.sort();
     out.extend(
         rest.iter()
-            .filter_map(|(_, doc)| sheet(doc, &mut left, children)),
+            .filter_map(|(_, doc)| sheet(doc, &mut left, children, &title)),
     );
     out
 }
@@ -41,16 +53,17 @@ fn sheet(
     doc: &str,
     left: &mut HashMap<String, usize>,
     children: &HashMap<String, Vec<String>>,
+    title: &dyn Fn(&str) -> String,
 ) -> Option<Bookmark> {
     let page = left.remove(doc)?;
     let below = children.get(doc).map_or(&[][..], Vec::as_slice);
     Some(Bookmark {
-        title: file_name(doc),
+        title: title(doc),
         page: Some(page),
         at: None,
         children: below
             .iter()
-            .filter_map(|c| sheet(c, left, children))
+            .filter_map(|c| sheet(c, left, children, title))
             .collect(),
         open: true,
     })
@@ -97,6 +110,18 @@ mod tests {
                 ],
             ),
             "top.SchDoc 2 [b.SchDoc 1 [c.SchDoc 3 []], a.SchDoc 0 []]"
+        );
+    }
+
+    #[test]
+    fn sheets_of_one_file_name_show_their_folder() {
+        assert_eq!(
+            run(
+                &["a\\In.SchDoc", "b\\in.SchDoc", "c\\x"],
+                &["a\\In.SchDoc", "b\\in.SchDoc", "c\\x"],
+                &[]
+            ),
+            "a\\In.SchDoc 0 [], b\\in.SchDoc 1 [], x 2 []"
         );
     }
 
