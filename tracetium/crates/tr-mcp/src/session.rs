@@ -7003,12 +7003,17 @@ fn number_sheets(app: &mut TracetiumApp, args: &Value) -> ToolResult {
         let Some(r) = w.rows.iter_mut().find(|r| &r.doc == doc) else {
             continue;
         };
-        for (key, cell) in [
-            ("sheet_number", &mut r.sheet_number),
-            ("document_number", &mut r.document_number),
-            ("sheet_total", &mut r.sheet_total),
+        for (key, cell, lock) in [
+            ("sheet_number", &mut r.sheet_number, &r.locks[0]),
+            ("document_number", &mut r.document_number, &r.locks[1]),
+            ("sheet_total", &mut r.sheet_total, &r.locks[2]),
         ] {
             if let Some(t) = c.get(key).and_then(Value::as_str) {
+                if let Some(why) = lock.as_ref().filter(|_| t.trim() != cell.as_str()) {
+                    return Err(ToolError::new("invalid", format!("{doc}: {why}")).hint(
+                        "only the user can unlock it, in the Sheet Numbering For Project window",
+                    ));
+                }
                 *cell = t.trim().to_string();
             }
         }
@@ -7028,8 +7033,11 @@ fn number_sheets(app: &mut TracetiumApp, args: &Value) -> ToolResult {
         let sheets = rows(&w, &[]);
         return ok(
             format!(
-                "{} schematic sheets; nothing changed{}",
+                "{} schematic sheets; nothing changed{}{}",
                 sheets.len(),
+                w.kept_text()
+                    .map(|k| format!(" (locked: {k})"))
+                    .unwrap_or_default(),
                 if automatic {
                     " (the project option Automatic Sheet Numbering is on)"
                 } else {

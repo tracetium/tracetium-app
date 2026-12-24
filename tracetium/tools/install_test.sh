@@ -2248,6 +2248,20 @@ q355_ok = paramstate_saved == [True] * 3 and uq355.get("ok") is True and uq355.g
 sheets_ok = sheets_ok and q355_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and q355_ok")
 print("Q-355 paramstate", paramstate_saved, f'{uq355.get("steps_done")}/{uq355.get("steps_total")}', file=sys.stderr)
+# Q-355: paramlockfields - the locked net class of a directive and the locked sheet number took their new values after they were unlocked, no lock is left
+uq355f = json.load(open(os.path.join(sys.argv[6], "ui_script_paramlockfields.json")))
+def _pl355(doc, name):
+    d = open(os.path.join(sys.argv[6], "sample_paramlockfields", doc), "rb").read()
+    recs = [m.group().decode("latin-1") + "|" for m in _re.finditer(rb"\|RECORD=41\|[^\x00]*", d)]
+    return [x for x in recs if "|Name=" + name + "|" in x]
+paramlock_saved = [open(os.path.join(sys.argv[6], "patch_paramlockfields.txt")).read().split() == ["1", "1"],
+                   [("|Text=Clocks|" in x, "|ReadOnlyState=" in x) for x in _pl355("Child.SchDoc", "ClassName")] == [(True, False)],
+                   [("|Text=1|" in x, "|ReadOnlyState=" in x) for x in _pl355("Top.SchDoc", "SheetNumber")] == [(True, False)],
+                   ["|Text=2|" in x for x in _pl355("Child.SchDoc", "SheetNumber")] == [True]]
+q355f_ok = paramlock_saved == [True] * 4 and uq355f.get("ok") is True and uq355f.get("steps_done") == uq355f.get("steps_total")
+sheets_ok = sheets_ok and q355f_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and q355f_ok")
+print("Q-355 paramlockfields", paramlock_saved, f'{uq355f.get("steps_done")}/{uq355f.get("steps_total")}', file=sys.stderr)
 # Q-212: --text-bench measured 60 frames of the most text-heavy sample sheet, the report names no file
 try:
     tb = json.load(open(os.path.join(sys.argv[6], "text_bench.json")))

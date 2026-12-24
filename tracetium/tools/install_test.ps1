@@ -3116,6 +3116,21 @@ $psName = ($psRule.Count -eq 1) -and $psRule[0].Contains('|Text=Width2|') -and $
 $q355Ok = $psPatch -and $psValue -and $psName -and ($uq355.ok -eq $true) -and ($uq355.steps_done -eq $uq355.steps_total)
 $sheetsOk = $sheetsOk -and $q355Ok; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $q355Ok'
 Write-Host "Q-355 paramstate patch=$psPatch value=$psValue name=$psName $($uq355.steps_done)/$($uq355.steps_total)"
+# Q-355: paramlockfields - the locked net class of a directive and the locked sheet number took their new values after they were unlocked, no lock is left
+$uq355f = Read-Json (Join-Path $Out "ui_script_paramlockfields.json")
+function Get-Pl355([string]$doc, [string]$name) {
+    $t = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_paramlockfields") $doc)))
+    return @([regex]::Matches($t, '\|RECORD=41\|[^\x00]*') | ForEach-Object { $_.Value + '|' } | Where-Object { $_.Contains("|Name=$name|") })
+}
+$plClass = @(Get-Pl355 "Child.SchDoc" "ClassName")
+$plTop = @(Get-Pl355 "Top.SchDoc" "SheetNumber")
+$plChild = @(Get-Pl355 "Child.SchDoc" "SheetNumber")
+$plPatch = ((Get-Content -Raw -LiteralPath (Join-Path $Out "patch_paramlockfields.txt")).Trim() -eq "1 1")
+$plNet = ($plClass.Count -eq 1) -and $plClass[0].Contains('|Text=Clocks|') -and -not $plClass[0].Contains('|ReadOnlyState=')
+$plNum = ($plTop.Count -eq 1) -and $plTop[0].Contains('|Text=1|') -and -not $plTop[0].Contains('|ReadOnlyState=') -and ($plChild.Count -eq 1) -and $plChild[0].Contains('|Text=2|')
+$q355fOk = $plPatch -and $plNet -and $plNum -and ($uq355f.ok -eq $true) -and ($uq355f.steps_done -eq $uq355f.steps_total)
+$sheetsOk = $sheetsOk -and $q355fOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $q355fOk'
+Write-Host "Q-355 paramlockfields patch=$plPatch net=$plNet number=$plNum $($uq355f.steps_done)/$($uq355f.steps_total)"
 # Q-212: --text-bench measured 60 frames of the most text-heavy sample sheet, the report names no file
 $tb = Read-Json $tbF
 $textBenchOk = ($tb.ok -eq $true) -and ($tb.frames -eq 60) -and ($tb.ms_p95 -gt 0) -and ($tb.texts -gt 0) -and ("$($tb.sheet)".StartsWith("sheet 1 of ")) -and (-not ((Get-Content -Raw -LiteralPath $tbF).Contains(".SchDoc")))
