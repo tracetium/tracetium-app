@@ -21,6 +21,13 @@ impl TextGeometry for Dash {
     }
 }
 
+const KINDS: [Of; 4] = [
+    Of::Track,
+    Of::FlaggedFill,
+    Of::FlaggedRegion,
+    Of::LayerRegion,
+];
+
 const TOP: Layer = Layer::Copper(0);
 
 fn p(x: f64, y: f64) -> Point {
@@ -36,7 +43,7 @@ enum Of {
     FlaggedFill,
     /// A region on the top layer with the keep-out flag.
     FlaggedRegion,
-    /// A region on the Keep-Out layer: its restrictions were not measured.
+    /// A region on the Keep-Out layer.
     LayerRegion,
 }
 
@@ -88,8 +95,7 @@ fn blank() -> BoardBuilder {
 fn reported(of: Of, mask: u8, on_net: bool) -> Vec<&'static str> {
     let mut b = blank();
     let net = b.net("A");
-    let ko_net = on_net.then(|| b.net("K"));
-    keepout(&mut b, of, mask, ko_net);
+    keepout(&mut b, of, mask, on_net.then_some(net));
     let n = Some(net);
     let square = Contour::rect(Rect::new(p(20.0, 16.0), p(21.0, 17.0)));
     let mut names: Vec<(ObjectId, &'static str)> = vec![
@@ -140,7 +146,7 @@ const ALL: [&str; 8] = [
 
 #[test]
 fn the_check_reports_only_the_restricted_kinds() {
-    for of in [Of::Track, Of::FlaggedFill, Of::FlaggedRegion] {
+    for of in KINDS {
         for (mask, want) in [
             (0, &[][..]),
             (1, &["via"][..]),
@@ -156,18 +162,51 @@ fn the_check_reports_only_the_restricted_kinds() {
     }
 }
 
+/// The keep-out on the net of the copper: no exception.
 #[test]
-fn restrictions_that_were_not_measured_forbid_everything_as_before() {
-    assert_eq!(reported(Of::LayerRegion, 1, false), ALL);
-    assert_eq!(reported(Of::FlaggedFill, 1, true), ALL);
+fn the_net_of_a_keepout_changes_nothing() {
+    for of in [Of::Track, Of::FlaggedFill] {
+        assert_eq!(reported(of, 1, true), ["via"]);
+        assert_eq!(reported(of, 31, true), ALL);
+    }
+}
+
+/// A keep-out on an inner layer restricts what passes through that layer.
+#[test]
+fn an_inner_keepout_restricts_vias_and_through_pads() {
+    let found = |mask: u8| {
+        let mut b = Board::builder(4, mm(1.6));
+        let n = Some(b.net("A"));
+        let id = b.add_fill(Layer::Copper(1), p(10.0, 10.0), p(30.0, 20.0), 0.0, None);
+        let f = &mut b.fill_mut(id).unwrap().flags;
+        f.keepout = true;
+        f.set_keepout_restrictions(mask);
+        let round = PadShape::round(mm(1.0));
+        let hole = Hole::round(mm(0.5), true);
+        let via = b.add_via(p(13.0, 13.0), mm(0.6), mm(0.3), n);
+        let th = b.add_th_pad(None, "1", p(17.0, 13.0), round.clone(), hole, n);
+        b.add_smd_pad(None, "2", p(21.0, 13.0), TOP, round, n);
+        let g = from_model(b.board());
+        let hits = check_keepouts(&g, b.board());
+        assert!(hits.iter().all(|v| v.a == via.0 || v.a == th.0));
+        [via.0, th.0].map(|id| hits.iter().any(|v| v.a == id))
+    };
+    for (mask, want) in [
+        (31, [true, true]),
+        (1, [true, false]),
+        (30, [false, true]),
+        (16, [false, true]),
+        (8, [false, false]),
+    ] {
+        assert_eq!(found(mask), want, "mask {mask}");
+    }
 }
 
 /// Is a pour on the top layer cut by the keep-out?
 fn cuts(of: Of, mask: u8, on_net: bool, fill: PourFill) -> bool {
     let mut b = blank();
     let gnd = b.net("GND");
-    let ko_net = on_net.then(|| b.net("K"));
-    keepout(&mut b, of, mask, ko_net);
+    keepout(&mut b, of, mask, on_net.then_some(gnd));
     b.add_via(p(5.0, 25.0), mm(0.6), mm(0.3), Some(gnd));
     let zone = Contour::rect(Rect::new(p(1.0, 1.0), p(39.0, 29.0)));
     let settings = PourSettings {
@@ -201,7 +240,7 @@ fn cuts(of: Of, mask: u8, on_net: bool, fill: PourFill) -> bool {
 
 #[test]
 fn a_pour_keeps_off_a_keepout_only_when_it_restricts_copper() {
-    for of in [Of::Track, Of::FlaggedFill, Of::FlaggedRegion] {
+    for of in KINDS {
         for (mask, cut) in [(0, false), (4, true), (27, false), (31, true)] {
             assert_eq!(
                 cuts(of, mask, false, PourFill::Solid),
@@ -210,14 +249,28 @@ fn a_pour_keeps_off_a_keepout_only_when_it_restricts_copper() {
             );
         }
     }
-    // not measured: cut as before
-    assert!(cuts(Of::LayerRegion, 27, false, PourFill::Solid));
-    assert!(cuts(Of::FlaggedFill, 27, true, PourFill::Solid));
+    // the pour is on the net of the keep-out
+    assert!(!cuts(Of::FlaggedFill, 27, true, PourFill::Solid));
+    assert!(cuts(Of::FlaggedFill, 4, true, PourFill::Solid));
     let hatched = PourFill::Hatched {
         track_width: mm(0.3),
         grid: mm(0.8),
         hatch_45: false,
         lines: HatchLines::Both,
     };
-    assert!(cuts(Of::FlaggedFill, 27, false, hatched));
+    for (mask, cut) in [
+        (0, false),
+        (2, false),
+        (25, false),
+        (27, false),
+        (4, true),
+        (6, true),
+        (31, true),
+    ] {
+        assert_eq!(
+            cuts(Of::FlaggedFill, mask, false, hatched),
+            cut,
+            "hatched, mask {mask}"
+        );
+    }
 }
