@@ -11855,10 +11855,14 @@ impl Viewer<'_> {
                             tr_edit::wiring::undo_segment(pts, &mut marks);
                         }
                     }
+                    // the click that connects a line ends it, the command goes on; a double-click ends only a bus (Q-477)
+                    let mut connected = false;
                     // paused by Tab (gap 17 slice 6): Properties edits the width, clicks add no vertex
                     if click && !paused {
                         if let Some(c) = cursor {
                             match pts.last().copied() {
+                                // the first click of this double-click ended a line here: no new one from it
+                                None if resp.double_clicked() => {}
                                 None => pts.push(c),
                                 Some(l) => {
                                     let d = &*self.sheet_defaults;
@@ -11873,18 +11877,22 @@ impl Viewer<'_> {
                                     if !add.is_empty() {
                                         marks.push(pts.len());
                                         pts.extend(add);
+                                        connected = tr_edit::wiring::ends_line(&ed.sheet, c, bus);
                                     }
                                 }
                             }
                         }
                     }
                     ui.data_mut(|d| d.insert_temp(marks_id, marks));
-                    if esc || (resp.double_clicked() && !paused) {
+                    if esc || connected || (bus && resp.double_clicked() && !paused) {
                         if pts.len() >= 2 {
                             let d = &*self.sheet_defaults;
                             // the commit step shared with callers that have no pointer (place.rs)
                             let width = if bus { d.bus_width } else { d.wire_width };
                             place::wire(ed, pts, width, bus);
+                            pts.clear();
+                        } else if esc && !pts.is_empty() {
+                            // only the start point is fixed: this line is given up, the next Esc ends the command
                             pts.clear();
                         } else if esc {
                             exit = true;

@@ -10045,12 +10045,11 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                             Step::ClickWorld(sheet.clone(), a, y),
                         ),
                         k("settle", Step::Frames(3)),
+                        // the pin ends the wire, the tool goes on (Q-477)
                         k(
                             &format!("click ends it on the next pin end ({b},{y}) mil"),
                             Step::ClickWorld(sheet.clone(), b, y),
                         ),
-                        k("settle", Step::Frames(3)),
-                        key("Esc finishes the wire", egui::Key::Escape),
                         k("settle", Step::Frames(3)),
                     ]);
                 }
