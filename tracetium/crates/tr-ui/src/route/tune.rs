@@ -9,6 +9,7 @@
 //! ([`TargetMode`]: typed, from a net, from the rules) are kept with the placement defaults.
 use super::{Frame, Outcome};
 use crate::project::LoadedBoard;
+use tr_route::diffpair::PairTune;
 use tr_route::tune::{MeanderSettings, MeanderStyle, TuneStatus};
 
 /// Which of the three commands a session runs.
@@ -310,6 +311,8 @@ pub struct TuneState {
     pub settled: bool,
     cache: tr_route::tune::TuneCache,
     pair_cache: tr_route::diffpair::PairTuneCache,
+    /// The same for the pattern with mitered corners, tried beside arcs that make the members differ.
+    pair_mitered_cache: tr_route::diffpair::PairTuneCache,
 }
 
 impl TuneState {
@@ -332,6 +335,7 @@ impl TuneState {
             settled: true,
             cache: Default::default(),
             pair_cache: Default::default(),
+            pair_mitered_cache: Default::default(),
         }
     }
 
@@ -371,6 +375,37 @@ fn net_status_text(r: &tr_route::tune::TuneResult, ms: &MeanderSettings, clip: b
         ),
         _ => status_text(&r.status),
     }
+}
+
+/// How much the length difference of the two members grows from `base` to `lengths`.
+fn added_skew(base: (f64, f64), lengths: (f64, f64)) -> f64 {
+    ((lengths.0 - lengths.1).abs() - (base.0 - base.1).abs()).max(0.0)
+}
+
+/// Is the pattern with mitered corners the better one: it makes the members differ less and is as near the target?
+fn mitered_wins(base: (f64, f64), arcs: &PairTune, mitered: &PairTune, tolerance: f64) -> bool {
+    let miss = |t: &PairTune| match t.status {
+        TuneStatus::Reached => 0.0,
+        TuneStatus::Short { missing } => missing,
+        TuneStatus::Long { excess } => excess,
+    };
+    mitered.bumps > 0
+        && miss(mitered) <= miss(arcs) + tolerance
+        && added_skew(base, mitered.lengths) + tolerance < added_skew(base, arcs.lengths)
+}
+
+/// [`status_text`] of a pair, with what the length alone does not tell: corners other than the ones asked for, and a
+/// length difference the pattern adds.
+fn pair_status_text(t: &PairTune, base: (f64, f64), ms: &MeanderSettings) -> String {
+    let mut text = status_text(&t.status);
+    if ms.arcs && t.bumps > 0 && t.arcs.is_empty() {
+        text += " – corners mitered, no room for arcs";
+    }
+    let skew = added_skew(base, t.lengths);
+    if skew > ms.tolerance {
+        text += &format!(" – the pattern adds {} of skew", mm3(skew));
+    }
+    text
 }
 
 fn track_segs(items: &[tr_route::item::Item]) -> Vec<super::Seg> {
@@ -822,19 +857,52 @@ fn preview(
                     return;
                 }
             };
-            let mut sess =
-                tr_route::diffpair::PairTuneSession::new(&ts.world, &rules, style, settings, 0.0)
-                    .with_cache(std::mem::take(&mut ts.pair_cache), ts.rev);
-            if sess.start(item, grab).is_err() {
+            let (world, rev) = (&ts.world, ts.rev);
+            let open = |ms: MeanderSettings, cache| {
+                let mut s = tr_route::diffpair::PairTuneSession::new(world, &rules, style, ms, 0.0)
+                    .with_cache(cache, rev);
+                s.start(item, grab).ok().map(|()| s)
+            };
+            let Some(mut sess) = open(settings, std::mem::take(&mut ts.pair_cache)) else {
                 return;
-            }
+            };
             // (clicked member, partner) of the tuned chains; the target is the mean ROUTED length of the members
             let (base_a, base_b) = sess.base_lengths().unwrap_or((0.0, 0.0));
             let clicked_p = net == Some(dp.positive);
             let (rp, rn) = (routed(dp.positive), routed(dp.negative));
             let (now, base) = ((rp + rn) / 2.0, (base_a + base_b) / 2.0);
             sess.target = aim.target - (now - base);
-            if let Ok(r) = sess.update(c) {
+            // the pattern for this cursor; a click places what the finished update says
+            let tune = |s: &mut tr_route::diffpair::PairTuneSession| {
+                let r = s.update(c).cloned();
+                if click { s.settle().cloned() } else { r }.ok()
+            };
+            let base_ab = (base_a, base_b);
+            let mut result = tune(&mut sess);
+            let mut settled = sess.is_settled();
+            // where the round pattern does not fit, separate arcs on both members can make their lengths differ;
+            // mitered corners do not
+            let mut mitered = None;
+            if let Some(arcs) = result
+                .as_ref()
+                .filter(|r| settings.arcs && added_skew(base_ab, r.lengths) > settings.tolerance)
+            {
+                let ms = MeanderSettings {
+                    arcs: false,
+                    ..settings
+                };
+                if let Some(mut s) = open(ms, std::mem::take(&mut ts.pair_mitered_cache)) {
+                    s.target = sess.target;
+                    let other = tune(&mut s);
+                    settled &= s.is_settled();
+                    let better =
+                        other.filter(|m| mitered_wins(base_ab, arcs, m, settings.tolerance));
+                    let wins = better.is_some();
+                    result = better.or(result);
+                    mitered = Some((s, wins));
+                }
+            }
+            if let Some(r) = &result {
                 ts.preview = track_segs(&r.added);
                 let (ta, tb) = r.lengths;
                 let (tp, tn) = if clicked_p {
@@ -850,7 +918,7 @@ fn preview(
                     tr_model::units::to_mm(tuned as i64),
                     tr_model::units::to_mm(aim.target as i64),
                     r.bumps,
-                    status_text(&r.status)
+                    pair_status_text(r, base_ab, &settings)
                 );
                 ts.numbers = Some(TuneNumbers {
                     now,
@@ -864,12 +932,19 @@ fn preview(
                         / 2.0,
                 });
             }
-            ts.settled = sess.is_settled();
+            ts.settled = settled;
             if click {
-                tx = sess.commit();
+                tx = match &mut mitered {
+                    Some((s, true)) => s.commit(),
+                    _ => sess.commit(),
+                };
                 refused = tx.is_none();
             }
+            let mitered_cache = mitered.map(|(mut s, _)| s.take_cache());
             ts.pair_cache = sess.take_cache();
+            if let Some(cache) = mitered_cache {
+                ts.pair_mitered_cache = cache;
+            }
         }
         TuneKind::Skew => {
             let Some((dp, _)) = net.and_then(|n| pair_of(board, n)) else {
@@ -1241,6 +1316,39 @@ mod tests {
         let ms = p.settings(base, TuneKind::Net);
         assert_eq!(ms.spacing, base.spacing);
         assert_eq!(ms.max_amplitude, base.spacing);
+    }
+
+    #[test]
+    fn a_pair_says_what_its_length_does_not_tell() {
+        let mm = |v: f64| tr_model::units::mm(v) as f64;
+        let ms = MeanderSettings {
+            arcs: true,
+            tolerance: mm(0.005),
+            ..MeanderSettings::for_track(tr_model::units::mm(0.254), tr_model::units::mm(0.254))
+        };
+        let tune = |lengths, status| PairTune {
+            p: Vec::new(),
+            n: Vec::new(),
+            lengths,
+            status,
+            bumps: 3,
+            removed: Vec::new(),
+            added: Vec::new(),
+            arcs: Vec::new(),
+            shoved_chains: 0,
+            shove: Default::default(),
+            shove_attempts: 0,
+        };
+        let base = (mm(20.0), mm(20.1));
+        let uneven = tune((mm(23.0), mm(23.3)), TuneStatus::Reached);
+        let even = tune((mm(23.1), mm(23.2)), TuneStatus::Reached);
+        assert!(pair_status_text(&uneven, base, &ms).ends_with("the pattern adds 0.200 mm of skew"));
+        assert!(!pair_status_text(&even, base, &ms).contains("skew"));
+        assert!(mitered_wins(base, &uneven, &even, ms.tolerance));
+        assert!(!mitered_wins(base, &even, &uneven, ms.tolerance));
+        // the target comes first: an even pair that stays short does not replace one that reaches it
+        let short = tune(even.lengths, TuneStatus::Short { missing: mm(0.5) });
+        assert!(!mitered_wins(base, &uneven, &short, ms.tolerance));
     }
 
     #[test]
