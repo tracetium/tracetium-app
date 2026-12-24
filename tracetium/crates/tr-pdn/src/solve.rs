@@ -30,6 +30,10 @@ const BALANCE_TOL: f64 = 1e-6;
 /// Sources and regulator outputs below this |voltage| (net ties, current probes) fix a potential but feed no rail:
 /// they are treated like series parts, never as the voltage a drop is judged against.
 const NET_TIE_V: f64 = 1e-3;
+/// Most distinct references (equal paths of parts with different `v_drop`s) one net may take from the role search
+/// before the circuit is rejected with [`PdnError::TooManyReferences`]: every one can decide a verdict once later
+/// parts shift them, so none is dropped.
+const MAX_REFS: usize = 4096;
 /// Resistance taken for an ideal series part when the share of a supply's current along its paths is estimated.
 const IDEAL_PART_R: f64 = 1e-9;
 /// Share of a supply's current a net must carry to take its role across series parts (see `Model::judgements`).
@@ -68,6 +72,31 @@ pub(crate) fn solve_with(
 }
 
 /// [`PdnError::Cancelled`] when `stop` asks for it.
+#[cfg(test)]
+thread_local! {
+    /// Whether this thread is judging roles (`Model::judgements`), for the cancel tests.
+    pub(crate) static JUDGING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Marks the role judgement on this thread while it lives.
+#[cfg(test)]
+struct Judging;
+
+#[cfg(test)]
+impl Judging {
+    fn start() -> Self {
+        JUDGING.with(|j| j.set(true));
+        Judging
+    }
+}
+
+#[cfg(test)]
+impl Drop for Judging {
+    fn drop(&mut self) {
+        JUDGING.with(|j| j.set(false));
+    }
+}
+
 fn check(stop: &dyn Fn() -> bool) -> Result<(), PdnError> {
     if stop() {
         Err(PdnError::Cancelled)
@@ -1083,7 +1112,14 @@ impl Model {
     /// them are kept as references, each with its own polarity, and the drop is the worst over them. Each reference
     /// carries the voltage its device actually delivers at its own pins, so a drop is the copper's and the series
     /// parts', not the sources' `r_out`.
-    fn judgements(&self, problem: &DcProblem, sol: &Solution) -> Vec<[Option<Nominal>; 2]> {
+    fn judgements(
+        &self,
+        problem: &DcProblem,
+        sol: &Solution,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<Vec<[Option<Nominal>; 2]>, PdnError> {
+        #[cfg(test)]
+        let _judging = Judging::start();
         let mut nom: Vec<[Option<Nominal>; 2]> = vec![[None, None]; problem.nets.len()];
         let net = |t: &DeviceTerminal| net_index(problem, &t.net);
         // (a net, b net, v_drop) with b = a − v_drop: series parts and sources or regulator outputs below NET_TIE_V
@@ -1175,6 +1211,7 @@ impl Model {
             found[start] = seed.refs.clone();
             let mut front = vec![start];
             while !front.is_empty() {
+                check(stop)?;
                 let mut next: BTreeMap<usize, Vec<Ref>> = BTreeMap::new();
                 for &at in &front {
                     for &(a, b, v) in &ties {
@@ -1196,6 +1233,12 @@ impl Model {
                                 };
                                 if !slot.iter().any(|x| x.same(&moved)) {
                                     slot.push(moved);
+                                    if slot.len() > MAX_REFS {
+                                        return Err(PdnError::TooManyReferences {
+                                            net: problem.nets[to].net.clone(),
+                                            count: slot.len(),
+                                        });
+                                    }
                                 }
                             }
                         }
@@ -1204,10 +1247,10 @@ impl Model {
                 front = next.keys().copied().collect();
                 for (to, refs) in next {
                     seen[to] = true;
-                    found[to] = fewest_refs(refs);
+                    found[to] = refs;
                 }
             }
-            (found, seen)
+            Ok((found, seen))
         };
         // nets joined by series parts and ties, and the fewest parts from `start` to each, not entering `blocked`
         let mut adjacent: Vec<Vec<usize>> = vec![Vec::new(); n_nets];
@@ -1243,6 +1286,7 @@ impl Model {
             }
             let mut on = vec![false; n_nets];
             for t in (0..n_nets).filter(|&t| targets[t] && parent[t] != usize::MAX) {
+                check(stop)?;
                 let mut way = vec![t];
                 let mut at = t;
                 while at != start {
@@ -1304,7 +1348,7 @@ impl Model {
                     }
                 }
             }
-            on
+            Ok(on)
         };
         // fewest parts from `start` to every net, not entering `blocked` (usize::MAX where none)
         let hops = |start: usize, blocked: &dyn Fn(usize) -> bool| {
@@ -1331,6 +1375,7 @@ impl Model {
         // parts, whatever roles the nets on the way have, turned so that it runs from the output side to the return
         // side: the end nearer the output in parts is its start.
         for (hi, lo, out, ret) in &feeds {
+            check(stop)?;
             let d_out = hops(*hi, &|k| own_output[k]);
             let d_ret = hops(*lo, &|_| false);
             let far = |d: usize| if d == usize::MAX { usize::MAX / 4 } else { d };
@@ -1345,12 +1390,12 @@ impl Model {
                     ends_ret[y] = true;
                 }
             }
-            let way_out = on_paths(*hi, &ends_out, &|k| own_output[k]);
-            let way_ret = on_paths(*lo, &ends_ret, &|_| false);
+            let way_out = on_paths(*hi, &ends_out, &|k| own_output[k])?;
+            let way_ret = on_paths(*lo, &ends_ret, &|_| false)?;
             let (out_reach, _) = search(*hi, out, 0, &|to| {
                 !own_output[to] && (!own_role[to] || way_out[to])
-            });
-            let (ret_reach, _) = search(*lo, ret, 1, &|to| !own_role[to] || way_ret[to]);
+            })?;
+            let (ret_reach, _) = search(*lo, ret, 1, &|to| !own_role[to] || way_ret[to])?;
             for (ni, refs) in out_reach.into_iter().enumerate() {
                 if !refs.is_empty() {
                     merge_judgement(
@@ -1376,7 +1421,7 @@ impl Model {
                 }
             }
         }
-        nom
+        Ok(nom)
     }
 
     fn results(
@@ -1652,7 +1697,7 @@ impl Model {
         let mut rails = Vec::new();
         let mut violations = Vec::new();
         check(stop)?;
-        let judged = self.judgements(problem, sol);
+        let judged = self.judgements(problem, sol, stop)?;
         check(stop)?;
         for (ni, net) in problem.nets.iter().enumerate() {
             check(stop)?;
@@ -1907,36 +1952,6 @@ fn dense_solve(mut a: Vec<Vec<f64>>, mut b: Vec<f64>) -> Vec<f64> {
         };
     }
     x
-}
-
-/// The references that can decide a verdict, of the many that equal paths of parts with different `v_drop`s carry
-/// (their number can grow with the number of paths): per device terminal the lowest and highest nominal and the one
-/// nearest 0. A return's worst deviation and an output's worst shortfall lie at the extremes, and the lowest
-/// |nominal| decides an output's basis, so the verdict is the same as with all of them.
-fn fewest_refs(mut refs: Vec<Ref>) -> Vec<Ref> {
-    if refs.len() <= 3 {
-        return refs;
-    }
-    refs.sort_by(|x, y| {
-        (x.dev, x.k)
-            .cmp(&(y.dev, y.k))
-            .then(x.ideal.total_cmp(&y.ideal))
-    });
-    let mut keep: Vec<Ref> = Vec::new();
-    for group in refs.chunk_by(|x, y| (x.dev, x.k) == (y.dev, y.k)) {
-        let low = group[0];
-        let high = group[group.len() - 1];
-        let near = *group
-            .iter()
-            .min_by(|x, y| x.ideal.abs().total_cmp(&y.ideal.abs()))
-            .expect("not empty");
-        for r in [low, near, high] {
-            if !keep.iter().any(|x| x.same(&r)) {
-                keep.push(r);
-            }
-        }
-    }
-    keep
 }
 
 /// Nets of each block (biconnected piece, a single part counted as one) of the graph `adjacent` reachable from
