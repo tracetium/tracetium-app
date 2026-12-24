@@ -23,6 +23,7 @@ pub enum Step {
     Rails,
     Devices,
     Limits,
+    Results,
 }
 
 /// Something that has to be done before a calculation, and where.

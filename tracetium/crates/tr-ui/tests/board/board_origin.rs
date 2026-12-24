@@ -143,3 +143,48 @@ fn a_guide_is_shown_and_typed_from_the_origin() {
     retype(&mut h, "Guide X", "2.54mm", "5.08");
     assert_eq!(guide_x(&h), mm(25.4 + 5.08));
 }
+
+fn set_origin(h: &mut Harness<'static, TracetiumApp>, at: Point) {
+    let project = h.state_mut().project.as_mut().unwrap();
+    let ed = project.board_editor(DOC).unwrap();
+    ed.edit_with("Test", |b| {
+        b.origin(at);
+    });
+    h.run();
+}
+
+#[test]
+fn the_marker_lies_on_the_origin_and_leaves_with_it() {
+    let mut h = harness("marker");
+    let painted = |h: &Harness<'static, TracetiumApp>| tr_ui::board_origin::painted(&h.ctx, DOC);
+    assert_eq!(painted(&h), Some(Point::ORIGIN));
+    let at = Point::mil(1000.0, 500.0);
+    set_origin(&mut h, at);
+    assert_eq!(painted(&h), Some(at));
+    // far outside the view nothing is drawn
+    set_origin(&mut h, Point::mm(5000.0, 0.0));
+    assert_eq!(painted(&h), None);
+}
+
+#[test]
+fn properties_of_a_part_count_from_the_origin_and_take_it_back() {
+    let mut h = harness("props");
+    let project = h.state_mut().project.as_mut().unwrap();
+    let ed = project.board_editor(DOC).unwrap();
+    let part = ed.board.components().iter().next().unwrap().clone();
+    let id = tr_model::ObjectId(part.id.0);
+    set_origin(&mut h, part.position - Point::mm(12.5, 3.25));
+    let app = h.state_mut();
+    let project = app.project.as_mut().unwrap();
+    project.board_selection.insert(DOC.into(), vec![id]);
+    h.run();
+    h.run();
+    retype(&mut h, "X", "12.5mm", "15");
+    let project = h.state().project.as_ref().unwrap();
+    let board = project.boards[DOC].as_ref().unwrap().board();
+    let now = board.component(part.id).unwrap().position;
+    let moved = now - part.position;
+    // on the 2.54 nm grid of the file
+    assert!((moved.x - mm(2.5)).abs() <= 254, "{moved:?}");
+    assert_eq!(moved.y, 0);
+}
