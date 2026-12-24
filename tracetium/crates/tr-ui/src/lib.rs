@@ -67,6 +67,7 @@ pub mod measure;
 pub mod messages;
 pub mod migrate;
 pub mod moveshape;
+pub mod net_colours;
 pub mod newproject;
 mod newproject_app;
 pub mod newproject_template;
@@ -486,6 +487,8 @@ enum Action {
     ModifyShape(String, Vec<tr_model::Vertex>, tr_model::Coord),
     /// Define Board Shape from 3D Body clicked: (board, point) – Q-109.
     ShapeFrom3d(String, tr_model::units::Point),
+    /// Q-483: a click of View › Set Net Colors on a sheet – the object under it and the colour (`None` = none).
+    NetColour(String, Option<tr_model::sch::SchId>, Option<egui::Color32>),
     /// Q-233: a click of Cross Probe on an object of this document (true: go to its counterpart).
     CrossProbe(String, cross_probe::Picked, bool),
     /// A grid command over this board (G menu, Ctrl+G, Ctrl+Shift+G – Q-071), with the cursor position.
@@ -888,6 +891,8 @@ pub struct BoardPlaceDefaults {
 /// Placement tool active on the focused sheet (Place menu / P + key, RefEDA style).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Tool {
+    /// Q-483, View › Set Net Colors: every click on a sheet gives the net this colour (`None`: takes it away).
+    NetColour(Option<egui::Color32>),
     /// Wire: vertices placed so far (orthogonal: each click adds the corner and the point).
     Wire(Vec<tr_model::units::Point>),
     /// Bus (R2, P, B): like a wire – orthogonal vertices, double-click / right-click ends one bus, Esc leaves.
@@ -1144,6 +1149,7 @@ impl Tool {
             Tool::BoardMeasure(_) => "Measure Distance",
             Tool::BoardArrange(_) => arrange::NAME,
             Tool::CrossProbe => cross_probe::NAME,
+            Tool::NetColour(_) => net_colours::NAME,
         }
     }
     /// The tuning command of a tuning tool.
@@ -3527,6 +3533,7 @@ impl TracetiumApp {
             return;
         }
         self.align_keys(&ctx);
+        self.net_colours_key(&ctx);
         // Q-025: Shift+F = Find Similar Objects (click the reference); Esc cancels a command waiting for a click
         if self.tool.is_none()
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::SHIFT, egui::Key::F))
@@ -5932,6 +5939,9 @@ impl TracetiumApp {
                 Action::CrossProbe(d, from, jump) => {
                     self.cross_probe(&d, from, jump);
                 }
+                Action::NetColour(d, at, colour) => {
+                    self.set_net_colour(&d, at, colour);
+                }
                 Action::Grid(d, cmd, at) => self.grid_menu_cmd(&d, cmd, at),
                 Action::GridManager(d, cmd) => self.grid_cmd(&d, cmd),
                 Action::GuideManager(d, cmd) => self.guide_cmd(&d, cmd),
@@ -6217,6 +6227,7 @@ impl TracetiumApp {
         self.store_conn_prefs();
         self.store_view_cfgs();
         self.cross_select_sync(ui.ctx());
+        self.net_colours_sync(ui.ctx());
     }
 
     /// The quick guides and the welcome tour, with what their buttons ask for.
@@ -8854,6 +8865,7 @@ impl TracetiumApp {
             });
             // View › Connections (Q-045): show / hide connection lines – all, one net, the nets of a component
             self.connections_menu(ui);
+            self.net_colours_menu(ui); // Q-483
             ui.separator();
             let board = self.active_board.clone();
             let on3d = match (&board, self.project.as_ref()) {
@@ -11785,7 +11797,14 @@ impl Viewer<'_> {
         }
         let probing = matches!(self.tool, Some(Tool::CrossProbe));
         let mut tool_active = probing;
-        if probing {
+        if let Some(Tool::NetColour(c)) = *self.tool {
+            tool_active = true;
+            let allow = |o: &tr_model::sch::SchObject| rf_allows_sheet(&ed.sheet, o);
+            let on = (doc, &ed.sheet);
+            if net_colours::tool_frame(ui, &resp, on, view, c, self.actions, &allow) {
+                *self.tool = None;
+            }
+        } else if probing {
             let ends = cross_probe::tool_frame(ui, &resp, doc, self.actions, |pos| {
                 let allow = |o: &tr_model::sch::SchObject| {
                     sf.allows_sheet(&ed.sheet, o) && rf_allows_sheet(&ed.sheet, o)
@@ -13155,7 +13174,11 @@ impl Viewer<'_> {
         }
         let painter = painter.with_clip_rect(rect);
         painter.rect_filled(rect, 0.0, tr_render::palette::SCH_BG);
-        let mut stats = tr_render::paint_sheet(&painter, view, &ed.sheet);
+        let mut stats = tr_render::net_colours::with_sheet(
+            p.net_colours.sheet(doc),
+            tr_render::sheet::paper_colour(&ed.sheet),
+            || tr_render::paint_sheet(&painter, view, &ed.sheet),
+        );
         // Q-097: a masked / dimmed result – a veil over the sheet, the matched objects again on top of it
         if let Some(r) = rf
             .as_ref()
@@ -19094,17 +19117,27 @@ impl Viewer<'_> {
                 g.at = gd.at;
             }
         }
-        let mut stats = tr_render::board::paint_board_over(
-            &painter,
-            view,
-            &lb.scene,
-            &|l| state.is_visible(l),
-            state.current,
-            &|pt| {
-                *yielded.borrow_mut() =
-                    grids::paint_grids_with(pt, view, gboard, &live_guides, &guide_sel, guide_hover)
-            },
-        );
+        // Q-483: the copper of coloured nets
+        let net_copper = p.net_colours.board(doc, &lb.ed, p.loads);
+        let mut stats = tr_render::net_colours::with_board(net_copper, || {
+            tr_render::board::paint_board_over(
+                &painter,
+                view,
+                &lb.scene,
+                &|l| state.is_visible(l),
+                state.current,
+                &|pt| {
+                    *yielded.borrow_mut() = grids::paint_grids_with(
+                        pt,
+                        view,
+                        gboard,
+                        &live_guides,
+                        &guide_sel,
+                        guide_hover,
+                    )
+                },
+            )
+        });
         grids::set_grid_paint(
             ui.ctx(),
             doc,
@@ -19127,6 +19160,7 @@ impl Viewer<'_> {
                 .connections
                 .entry(doc.to_string())
                 .or_insert_with(|| connections::BoardConnections::new(&lb.ed));
+            bc.net_colours = p.net_colours.of_board(doc);
             connections::paint(
                 ui,
                 &painter,
@@ -21195,6 +21229,7 @@ pub fn mode_hint(tool: Option<&Tool>, board: bool) -> String {
         }
         Tool::Part(..) => "Part · click places · Space / Shift+Space rotate · X / Y mirror · Tab properties · Esc finish".into(),
         Tool::CrossProbe => cross_probe::HINT.into(),
+        Tool::NetColour(c) => net_colours::hint(*c),
         Tool::BoardArrange(_) => {
             "Arrange Within Rectangle · click two opposite corners · right-click / Esc back".into()
         }

@@ -164,6 +164,10 @@ pub fn text_format(
 /// canvas palette (BRAND.md §2, default) – the colour of its role (wire, net label, power port, pin, text, part body).
 pub fn ink(o: &SchObject, fill: bool) -> Color32 {
     use crate::palette::*;
+    // Q-483: an object of a coloured net
+    if let Some(c) = crate::net_colours::ink(o).filter(|_| !fill) {
+        return c;
+    }
     if !brand() {
         return color(if fill { o.area_color } else { o.color });
     }
@@ -579,6 +583,17 @@ pub fn color(c: u32) -> Color32 {
         ((c >> 8) & 0xff) as u8,
         ((c >> 16) & 0xff) as u8,
     )
+}
+
+/// Colour of the sheet's paper.
+pub fn paper_colour(sheet: &Sheet) -> Color32 {
+    if crate::palette::brand() {
+        crate::palette::SCH_SHEET
+    } else if sheet.area_color == 0 {
+        Color32::from_rgb(255, 252, 248)
+    } else {
+        color(sheet.area_color)
+    }
 }
 
 fn line_width(class: u8) -> Coord {
@@ -1468,6 +1483,21 @@ pub fn draw_order(sheet: &Sheet) -> Vec<usize> {
     order
 }
 
+/// Q-483: the pale bands under the lines of coloured nets, below every object.
+fn net_bands(cx: &mut Ctx) {
+    for o in cx.sheet.objects.iter().filter(|o| !o.deleted) {
+        let Some(c) = crate::net_colours::band(o) else {
+            continue;
+        };
+        let wide = if o.kind == SchKind::Bus { 90.0 } else { 50.0 };
+        let s = Stroke::new(cx.v.len(mil(wide)).max(5.0), c);
+        match o.corner.filter(|_| o.kind == SchKind::BusEntry) {
+            Some(to) => cx.poly(&[o.location, to], false, s, None),
+            None => cx.poly(&o.points, false, s, None),
+        }
+    }
+}
+
 fn shapes_of(
     painter: &Painter,
     view: &View,
@@ -1498,13 +1528,7 @@ fn shapes_of(
     // sheet background + border
     let brand = crate::palette::brand();
     if paper {
-        let bg = if brand {
-            crate::palette::SCH_SHEET
-        } else if sheet.area_color == 0 {
-            Color32::from_rgb(255, 252, 248)
-        } else {
-            color(sheet.area_color)
-        };
+        let bg = paper_colour(sheet);
         // around the paper: the brand canvas grey (owner 2026-11-07 – the only brand colour on a document canvas); in
         // outputs the page is the paper itself
         if !crate::palette::in_output() {
@@ -1539,6 +1563,7 @@ fn shapes_of(
     } else {
         Color32::from_rgb(0, 0, 128)
     };
+    net_bands(&mut cx);
     // the object being painted and the shape count before it (for the inventory's trace; an arm may `continue`)
     let mut painting: Option<(SchId, usize)> = None;
     for o in draw_order(sheet).into_iter().map(|i| &sheet.objects[i]) {

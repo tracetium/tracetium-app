@@ -1120,6 +1120,15 @@ xprobe_ok = uxp233.get("ok") is True and uxp233.get("steps_done") == uxp233.get(
 sheets_ok = sheets_ok and xprobe_ok
 note_sheets("install_test.sh Q-233 xprobe_ok")
 print("Q-233 xprobe", xprobe_ok, uxp233.get("steps_done"), "/", uxp233.get("steps_total"), file=sys.stderr)
+# QUEUE Q-483: netcolors – View › Set Net Colors on two sheets, F5 on the board, clearing; the sheets and the project file
+# are the same bytes as those of the xprobe sample, which never had a net color
+unc483 = json.load(open(os.path.join(sys.argv[6], "ui_script_netcolors.json")))
+_nc483 = lambda d, n: open(os.path.join(sys.argv[6], d, n), "rb").read()
+netcolors_same = [_nc483("sample_netcolors", n) == _nc483("sample_xprobe", n) for n in ("Top.SchDoc", "Child.SchDoc", "Demo.PrjPcb")]
+netcolors_ok = netcolors_same == [True] * 3 and unc483.get("ok") is True and unc483.get("steps_done") == unc483.get("steps_total")
+sheets_ok = sheets_ok and netcolors_ok
+note_sheets("install_test.sh Q-483 netcolors_ok")
+print("Q-483 netcolors", netcolors_same, unc483.get("steps_done"), "/", unc483.get("steps_total"), file=sys.stderr)
 # QUEUE Q-233: xselect – Tools › Cross Select Mode, sheet to board and back (edits nothing, so the report is the proof)
 uxs233 = json.load(open(os.path.join(sys.argv[6], "ui_script_xselect.json")))
 xselect_ok = uxs233.get("ok") is True and uxs233.get("steps_done") == uxs233.get("steps_total")

@@ -16,6 +16,7 @@ mod image_look;
 mod inventory;
 mod line_styles;
 mod look_zoo;
+mod net_colours;
 mod net_label_look;
 mod noerc_look;
 mod off_sheet_look;

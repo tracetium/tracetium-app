@@ -14,6 +14,7 @@ pub mod board_sink;
 pub mod directive;
 pub mod harness;
 pub mod linestyle;
+pub mod net_colours;
 pub mod net_label;
 pub mod noerc;
 pub mod off_sheet;
