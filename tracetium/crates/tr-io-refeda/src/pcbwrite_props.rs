@@ -22,12 +22,12 @@ pub(super) struct PropPatch {
 
 impl PropPatch {
     /// The settings a framed record keeps in several places: lock flag, masks, moved conductors.
-    pub fn patch_settings(&self, rec: Rec, r: &mut [u8]) -> crate::Result<()> {
+    pub fn patch_settings(&self, rec: Rec, ix: usize, r: &mut Vec<u8>) -> crate::Result<()> {
         if let Some(l) = self.locked {
             set_locked(rec, r, l)?;
         }
         if let Some(m) = &self.masks {
-            masks::patch_masks(rec, r, m)?;
+            masks::patch_masks(rec, ix, r, m)?;
         }
         if self.forget_moved {
             let head = match rec {
