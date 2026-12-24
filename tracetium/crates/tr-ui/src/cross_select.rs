@@ -6,9 +6,10 @@
 //! over, and what was written counts as seen, so it never comes back as a change of the other side.
 //!
 //! Parts stand for components, pins for pads, and everything on a net for the copper of the net; the areas of a net
-//! only when it has nothing else. The order of the selection stays. The selections of all sheets count together; the
+//! only when it has nothing else. Of several boards the one used last takes part; changing to another one carries
+//! nothing until something is selected. The order of the selection stays. The selections of all sheets count together; the
 //! ones the board has given end when the user selects something on a sheet. A document that is not open gets the selection when
-//! it is opened: nothing is loaded in the background for a click.
+//! it is opened. (All sheets of the project are read for the first selection: their connections need them.)
 use crate::cross_probe::{copper_of, net_of};
 use crate::project::OpenProject;
 use crate::TracetiumApp;

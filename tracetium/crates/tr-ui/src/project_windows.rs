@@ -450,6 +450,8 @@ mod tests {
         "recent_all",
         "show_about",
         "show_mcp_guide",
+        "guides",
+        "tour",
         // ---- the clipboards and the library browser: made to carry objects from one project to another
         "clipboard",
         "board_clipboard",
@@ -528,7 +530,7 @@ mod tests {
         "outjob_pnp",
         "outjob_naming",
         "outjob_gerber_x2",
-        "outjob_with_x2",
+        "outjob_absolute",
         "outjob_mech",
     ];
 
