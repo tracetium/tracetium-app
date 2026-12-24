@@ -1361,6 +1361,7 @@ pub(crate) fn ipc2581_cached(
                 &crate::FabOptions {
                     silk_clip: opts.silk_clip,
                 },
+                &Default::default(),
                 cache,
             );
             // RefEDA's IPC-2581 lists the pad of every unplated hole on each copper layer it spans, also when the hole

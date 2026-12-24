@@ -1575,6 +1575,7 @@ pub(crate) fn odbpp_cached(
                     &crate::FabOptions {
                         silk_clip: opts.silk_clip,
                     },
+                    &Default::default(),
                     cache,
                 );
                 if let OutLayer::Paste(sd) = ol {
