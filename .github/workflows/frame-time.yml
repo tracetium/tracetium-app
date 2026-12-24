@@ -7,31 +7,27 @@ permissions:
   contents: read
   actions: read
 jobs:
-  reports:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          pattern: install-test-Windows-shard-*
-          run-id: 51466762300
-          github-token: ${{ github.token }}
-      - run: |
-          python3 - <<'P'
-          import json,glob
-          for f in sorted(glob.glob('install-test-Windows-shard-*/ui_script*.json')):
-              try: u=json.load(open(f,encoding='utf-8-sig'))
-              except Exception as e: print('BADJSON',f,e); continue
-              if u.get('ok') and u.get('steps_done')==u.get('steps_total'): continue
-              b=[s for s in u.get('steps',[]) if s.get('ok') is False][:2]
-              print('FAIL',f.split('/')[-1],u.get('steps_done'),'/',u.get('steps_total'))
-              for s in b: print('    ',s.get('path'),'|',str(s.get('step'))[:200],'|',str(s.get('detail'))[:500])
-          P
   screen:
     runs-on: windows-latest
     steps:
       - shell: powershell
         run: |
-          Get-Command Set-DisplayResolution -ErrorAction SilentlyContinue | Out-String
-          Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Screen]::AllScreens | Out-String
-          try { Set-DisplayResolution -Width 1920 -Height 1080 -Force; Start-Sleep 3 } catch { "ERR $_" }
-          powershell -c "Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Screen]::AllScreens | Out-String"
+          Add-Type @"
+          using System; using System.Collections.Generic; using System.Runtime.InteropServices;
+          public static class TrScreen {
+            [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] public struct DM {
+              [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dev; public ushort spec, drv, size, extra; public uint fields;
+              public int x, y; public uint orient, fixedOut; public short color, duplex, yres, tt, collate;
+              [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string form; public ushort logpix; public uint bpp, w, h, flags, freq;
+              public uint icm, icmi, media, dither, r1, r2, pw, ph; }
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool EnumDisplaySettingsW(string d, int n, ref DM m);
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int ChangeDisplaySettingsW(ref DM m, uint f);
+            static DM New() { var m = new DM(); m.size = (ushort)Marshal.SizeOf(typeof(DM)); return m; }
+            public static string[] Modes() { var l = new List<string>(); var m = New(); for (int i = 0; EnumDisplaySettingsW(null, i, ref m); i++) l.Add(m.w + "x" + m.h + "x" + m.bpp + "@" + m.freq); return l.ToArray(); }
+            public static int Set(uint w, uint h) { var m = New(); EnumDisplaySettingsW(null, -1, ref m); m.w = w; m.h = h; m.fields = 0x180000; return ChangeDisplaySettingsW(ref m, 1); }
+          }
+          "@
+          Write-Host "MODES $([TrScreen]::Modes() -join ' ')"
+          Write-Host "SET 1920x1080 -> $([TrScreen]::Set(1920, 1080))"
+          Start-Sleep 3
+          powershell -c "Add-Type -AssemblyName System.Windows.Forms; 'NOW ' + [System.Windows.Forms.Screen]::PrimaryScreen.Bounds"
