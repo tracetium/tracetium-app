@@ -469,7 +469,9 @@ pub struct BarrelResult {
 /// Behind series parts (ferrite, shunt, diode) each source or regulator output hands on both its roles, less the
 /// parts' `v_drop`, along the paths of fewest parts (a loop of parts adds nothing, so unrelated nets cannot change
 /// a verdict). A role crosses into every net with no source or regulator on it. Into a net that has one it crosses
-/// only on the way of this supply's current: a return on any path of parts from the supply's return net to a net
+/// only on the way of this supply's current, where it carries at least 1 % of it (estimated through the series parts
+/// alone, each net one node, with 1 A sent between the supply's net and that net; a ground beside a ring that the
+/// current hardly takes keeps out): a return on any path of parts from the supply's return net to a net
 /// where a load, resistor or regulator input fed from its output nets ends (an analog ground behind a ferrite, and a
 /// power ground behind that, keep the limit of the supply whose load current passes them, even with a regulator on
 /// them and a shorter direct path beside them, while the main ground takes nothing from that regulator); an output

@@ -294,6 +294,10 @@ impl Circuit {
                         c.series(gnd, pg, 1.0, 0.0, 0.5);
                     }
                     c.regulator_on(&mut rails, Some(ag));
+                    // the regulator's load returns into the power ground: round a ring of grounds, its current
+                    // hardly passes the common ground
+                    let (out, vo) = *rails.last().expect("pushed");
+                    c.load(out, pg, vo, 0.05);
                     let comp = c.circuits();
                     let own: Vec<_> = rails
                         .iter()
@@ -897,9 +901,11 @@ fn shortest_paths(
 }
 
 /// Every net on any simple path from `start` to a net of `targets`, by brute force over all simple paths through nets
-/// that `enter` allows.
+/// that `enter` allows, that carries at least 1 % of 1 A sent from the target to `start` through those nets' parts
+/// alone (each net one node, an ideal part 1 nΩ).
 fn on_simple_paths(
     edges: &[(usize, usize, f64)],
+    edge_r: &[f64],
     n: usize,
     start: usize,
     targets: &[bool],
@@ -926,9 +932,61 @@ fn on_simple_paths(
     let mut paths = Vec::new();
     walk(&mut vec![start], edges, enter, &mut paths);
     let mut on = vec![false; n];
-    for p in paths.iter().filter(|p| targets[*p.last().expect("start")]) {
-        for &k in p {
-            on[k] = true;
+    for t in (0..n).filter(|&t| targets[t]) {
+        let mut way = vec![false; n];
+        for p in paths.iter().filter(|p| p.last() == Some(&t)) {
+            for &k in p {
+                way[k] = true;
+            }
+        }
+        if !way[t] {
+            continue;
+        }
+        // nodal analysis of the parts among those nets, `start` at 0 V, 1 A into `t`
+        let idx: Vec<usize> = (0..n).filter(|&k| way[k]).collect();
+        let at = |k: usize| idx.iter().position(|&x| x == k);
+        let m = idx.len();
+        let mut a = vec![vec![0.0; m]; m];
+        let part = |e: usize| -> Option<(usize, usize, f64)> {
+            let (x, y, _) = edges[e];
+            let (i, j) = (at(x)?, at(y)?);
+            (i != j).then(|| (i, j, 1.0 / edge_r[e].max(1e-9)))
+        };
+        for e in 0..edges.len() {
+            if let Some((i, j, g)) = part(e) {
+                a[i][i] += g;
+                a[j][j] += g;
+                a[i][j] -= g;
+                a[j][i] -= g;
+            }
+        }
+        let s0 = at(start).expect("start");
+        for (i, row) in a.iter_mut().enumerate() {
+            if i == s0 {
+                row.iter_mut().for_each(|x| *x = 0.0);
+                row[s0] = 1.0;
+            } else {
+                row[s0] = 0.0;
+            }
+        }
+        let mut b = vec![0.0; m];
+        let ti = at(t).expect("target");
+        if ti != s0 {
+            b[ti] = 1.0;
+        }
+        let u = gauss(a, b);
+        let mut through = vec![0.0; m];
+        for e in 0..edges.len() {
+            if let Some((i, j, g)) = part(e) {
+                let f = (g * (u[i] - u[j])).abs() / 2.0;
+                through[i] += f;
+                through[j] += f;
+            }
+        }
+        for (i, &k) in idx.iter().enumerate() {
+            if i == s0 || i == ti || through[i] >= 0.01 {
+                on[k] = true;
+            }
         }
     }
     on
@@ -943,6 +1001,8 @@ fn on_simple_paths(
 fn roles(c: &Circuit, t: &Truth) -> Vec<Vec<Role>> {
     let n = c.nets.len();
     let mut edges: Vec<(usize, usize, f64)> = Vec::new();
+    // resistance of each edge (0 for a net tie)
+    let mut edge_r: Vec<f64> = Vec::new();
     // (output net, return net, voltage, voltage delivered at the output pin above the return pin, return pin's voltage)
     let mut feeds: Vec<(usize, usize, f64, f64, f64)> = Vec::new();
     let mut consumers: Vec<(usize, usize)> = Vec::new();
@@ -951,12 +1011,16 @@ fn roles(c: &Circuit, t: &Truth) -> Vec<Vec<Role>> {
             Kind::Source { v, p, n, .. } | Kind::Reg { v, p, n, .. } => {
                 if v.abs() < 1e-3 {
                     edges.push((p.0, n.0, *v));
+                    edge_r.push(0.0);
                 } else {
                     let zero = t.u[n.0][n.1[0]];
                     feeds.push((p.0, n.0, *v, t.u[p.0][p.1[0]] - zero, zero));
                 }
             }
-            Kind::Series { v, p, n, .. } => edges.push((p.0, n.0, *v)),
+            Kind::Series { v, r, p, n } => {
+                edges.push((p.0, n.0, *v));
+                edge_r.push(*r);
+            }
             Kind::Sink { .. } | Kind::Resistor { .. } => {}
         }
         match d {
@@ -995,8 +1059,8 @@ fn roles(c: &Circuit, t: &Truth) -> Vec<Vec<Role>> {
                     ends_out[y] = true;
                 }
             }
-            let way_out = on_simple_paths(&edges, n, hi, &ends_out, &|k| !own_output[k]);
-            let way_ret = on_simple_paths(&edges, n, lo, &ends_ret, &|_| true);
+            let way_out = on_simple_paths(&edges, &edge_r, n, hi, &ends_out, &|k| !own_output[k]);
+            let way_ret = on_simple_paths(&edges, &edge_r, n, lo, &ends_ret, &|_| true);
             let o = shortest_paths(&edges, n, hi, &|k| {
                 !own_output[k] && (!own_role[k] || way_out[k])
             });

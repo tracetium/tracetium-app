@@ -1870,3 +1870,122 @@ fn a_virtual_ground_between_two_parts_settles_and_keeps_each_end_in_its_own_role
     let on: Vec<_> = r.violations.iter().map(|v| v.at.net.0.clone()).collect();
     assert_eq!(on, ["mid"]);
 }
+
+#[test]
+fn a_ring_of_grounds_gives_a_regulator_s_limit_only_to_the_grounds_its_current_takes() {
+    // GND–0.05 Ω–AGND–1 mΩ–PGND and GND–0.5 Ω–PGND closing a ring; a 3.3 V regulator on AGND with its 10 mA load
+    // returning into PGND, so its current goes AGND–PGND and hardly through GND (0.2 %); 4 A from 5 V into PGND
+    let sr = |id: &str, r: f64, a, b| {
+        dev(
+            id,
+            DeviceKind::Series {
+                r,
+                v_drop: 0.0,
+                a,
+                b,
+            },
+        )
+    };
+    let nets = vec![
+        st(
+            "p12",
+            0,
+            0.0,
+            60.0,
+            10.0,
+            &[("V", "1", 0.0), ("L", "9", 5.0), ("U", "I", 50.0)],
+        ),
+        st(
+            "p5",
+            0,
+            0.0,
+            20.0,
+            10.0,
+            &[("J", "1", 0.0), ("L", "1", 19.0)],
+        ),
+        st(
+            "gnd",
+            1,
+            0.0,
+            20.0,
+            10.0,
+            &[
+                ("V", "2", 0.0),
+                ("J", "2", 1.0),
+                ("L", "8", 5.0),
+                ("G", "2", 12.0),
+                ("F", "2", 19.0),
+            ],
+        ),
+        st(
+            "agnd",
+            1,
+            20.0,
+            20.0,
+            10.0,
+            &[("F", "1", 0.0), ("T", "2", 10.0), ("U", "G", 12.0)],
+        ),
+        st(
+            "pgnd",
+            1,
+            40.0,
+            20.0,
+            10.0,
+            &[
+                ("T", "1", 0.0),
+                ("G", "1", 10.0),
+                ("K", "2", 12.0),
+                ("L", "2", 19.0),
+            ],
+        ),
+        st(
+            "p33",
+            0,
+            20.0,
+            20.0,
+            10.0,
+            &[("U", "O", 0.0), ("K", "1", 19.0)],
+        ),
+    ];
+    let d = vec![
+        src("v", 12.0, 0.0, dt("p12", "V", "1"), dt("gnd", "V", "2")),
+        src("s", 5.0, 0.0, dt("p5", "J", "1"), dt("gnd", "J", "2")),
+        snk("l", 4.0, dt("p5", "L", "1"), dt("pgnd", "L", "2")),
+        snk("m", 0.01, dt("p12", "L", "9"), dt("gnd", "L", "8")),
+        sr("f", 0.05, dt("agnd", "F", "1"), dt("gnd", "F", "2")),
+        sr("t", 0.001, dt("pgnd", "T", "1"), dt("agnd", "T", "2")),
+        sr("g", 0.5, dt("pgnd", "G", "1"), dt("gnd", "G", "2")),
+        reg(
+            "u",
+            3.3,
+            RegulatorInput::Bias(0.0),
+            0.0,
+            dt("p12", "U", "I"),
+            dt("agnd", "U", "G"),
+            dt("p33", "U", "O"),
+            dt("agnd", "U", "G"),
+        ),
+        snk("k", 0.01, dt("p33", "K", "1"), dt("pgnd", "K", "2")),
+    ];
+    let mut pr = lim(problem(two_layers(), nets, d));
+    // between 0.06 % (GND against 5 V) and 0.09 % (GND against 3.3 V)
+    pr.limits.max_drop_fraction = Some(0.00075);
+    let r = solve_dc(&pr).expect("solves");
+    let g = rail_of(&r, "gnd");
+    assert_eq!(g.limit_basis, 5.0);
+    assert!(
+        g.measured_from
+            .iter()
+            .all(|m| m.device != DeviceId("u".into())),
+        "{:?}",
+        g.measured_from
+    );
+    assert!(
+        r.violations.iter().all(|v| v.at.net != key("gnd")),
+        "{:?}",
+        r.violations
+    );
+    // the regulator's own grounds keep its limit where it is stricter
+    let p = rail_of(&r, "pgnd");
+    assert_eq!(p.limit_basis, 5.0);
+}
