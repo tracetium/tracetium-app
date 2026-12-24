@@ -495,7 +495,7 @@ fn operations(gerber: &[u8]) -> usize {
 /// those of an OutJob; copper and mask stay, and Messages says it. Without a variant every part has its paste.
 #[test]
 fn the_paste_of_every_gerber_output_follows_the_variant() {
-    let note = "[Info] No paste for 1 part the current variant does not fit";
+    let note = "[Info] No paste for 1 part the variant \"Without R1\" does not fit";
     let mut pads = Vec::new();
     for variant in [None, Some("Without R1".to_string())] {
         let tag = format!("paste-{}", variant.is_some());
@@ -528,7 +528,8 @@ fn the_paste_of_every_gerber_output_follows_the_variant() {
         let paste = operations(&std::fs::read(paste.expect("a paste file")).unwrap());
         assert_eq!(paste, gerber[0]);
         let said = h.state().messages.iter().filter(|m| m.contains("No paste"));
-        let want = "[Info] Gerber X2 Files: No paste for 1 part the current variant does not fit";
+        let want =
+            "[Info] Gerber X2 Files: No paste for 1 part the variant \"Without R1\" does not fit";
         let want: Vec<&str> = variant.iter().map(|_| want).collect();
         assert_eq!(said.collect::<Vec<_>>(), want);
         pads.push(gerber);
