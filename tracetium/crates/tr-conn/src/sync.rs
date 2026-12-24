@@ -605,6 +605,37 @@ pub fn component_pairs(design: &Netlist, board: &Board) -> Vec<(ComponentId, usi
     match_components(&design.components, board).0
 }
 
+/// The parts of a design by the link a board component carries.
+pub(crate) struct ByLink<'a>(HashMap<&'a str, Vec<(usize, &'a str)>>);
+
+impl<'a> ByLink<'a> {
+    pub(crate) fn of(design: &'a [CompiledComponent]) -> Self {
+        let mut of: HashMap<&str, Vec<(usize, &str)>> = HashMap::new();
+        for (i, c) in design.iter().enumerate() {
+            for u in c.uid_paths.iter().filter(|u| !last_segment(u).is_empty()) {
+                let parts = of.entry(u.as_str()).or_default();
+                if parts.last().is_none_or(|(last, _)| *last != i) {
+                    parts.push((i, c.designator.as_str()));
+                }
+            }
+        }
+        ByLink(of)
+    }
+
+    /// The part that the link of `c` names. The channels of a `Repeat(…)` symbol share one link: of these it is the
+    /// one with the designator of `c`.
+    pub(crate) fn part_of(&self, c: &tr_model::Component) -> Option<usize> {
+        let parts = self.0.get(c.source.as_ref()?.unique_id.as_str())?;
+        match parts[..] {
+            [(i, _)] => Some(i),
+            _ => {
+                let same = parts.iter().find(|(_, des)| *des == c.designator);
+                same.map(|(i, _)| *i)
+            }
+        }
+    }
+}
+
 /// Match board components with design components: (pairs, pairs that need a new link).
 fn match_components(
     design: &[CompiledComponent],
@@ -616,24 +647,9 @@ fn match_components(
     let mut b_used: HashSet<ComponentId> = HashSet::new();
     // 1. by link. A path whose last segment is empty – a schematic part without a unique id of its own (placed by
     // a tool that gives none) – identifies nothing: such parts are matched by designator (step 3)
-    let mut by_uid: HashMap<&str, usize> = HashMap::new();
-    for (i, c) in design.iter().enumerate() {
-        for u in &c.uid_paths {
-            if !last_segment(u).is_empty() {
-                by_uid.entry(u.as_str()).or_insert(i);
-            }
-        }
-    }
+    let by_uid = ByLink::of(design);
     for c in board.components().iter() {
-        let Some(uid) = c
-            .source
-            .as_ref()
-            .map(|s| s.unique_id.as_str())
-            .filter(|u| !last_segment(u).is_empty())
-        else {
-            continue;
-        };
-        if let Some(&i) = by_uid.get(uid) {
+        if let Some(i) = by_uid.part_of(c) {
             if !d_used[i] {
                 d_used[i] = true;
                 b_used.insert(c.id);

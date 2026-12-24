@@ -18,14 +18,15 @@
 //! sheet-local in the others; ports are global in Flat / Global scope and connect to the matching sheet entry of the parent
 //! sheet symbol in the hierarchical scopes; Automatic picks one of the first three ([`Scope::in_use`]).
 //! Auto names `Net<designator>_<pin>` are taken from the first pin in designator order.
-//! Multi-channel: a sheet placed by several sheet symbols is compiled once per symbol; its designators follow the
+//! Multi-channel (hierarchical scopes): a sheet placed by several sheet symbols is compiled once per symbol; its designators follow the
 //! project's channel designator format (`$Component`, `$RoomName` = symbol name, `$ChannelAlpha`, `$ChannelIndex`).
 //! Duplicate designators: of several different parts with one designator only the first in compile order is in the
 //! netlist ([`Netlist::duplicates`]).
 //! Hierarchical scope: a port / sheet entry name (as drawn) that ends up on several different nets names none of
 //! them – each falls back to its next name or its auto name (e.g. the input and output port
 //! of a multi-channel sheet: the reference tool auto-names those nets).
-//! Not yet: buses / harnesses, `Repeat(…)` symbols, hidden power pins – reported in `Netlist::unsupported`.
+//! `Repeat(name, first, last)` symbols place their sheet once per channel ([`placement`]).
+//! Not yet: buses / harnesses, hidden power pins – reported in `Netlist::unsupported`.
 //!
 //! Licence: MIT OR Apache-2.0.
 
@@ -528,11 +529,17 @@ pub fn apply_board_designators(nl: &mut Netlist, map: &BTreeMap<String, String>)
     if map.is_empty() {
         return;
     }
+    // the channels of a `Repeat(…)` symbol have one uid path: it names none of them
+    let mut parts_of: HashMap<String, usize> = HashMap::new();
+    for u in nl.components.iter().flat_map(|c| &c.uid_paths) {
+        *parts_of.entry(u.clone()).or_default() += 1;
+    }
     let mut renames: Vec<(String, String)> = Vec::new();
     let taken: HashSet<String> = nl.components.iter().map(|c| c.designator.clone()).collect();
     for c in &mut nl.components {
         let Some(new) = std::iter::once(&c.uid_path)
             .chain(c.uid_paths.iter())
+            .filter(|u| parts_of.get(*u).is_none_or(|n| *n == 1))
             .find_map(|u| map.get(u))
         else {
             continue;
@@ -580,24 +587,6 @@ pub fn board_designators_text(map: &BTreeMap<String, String>) -> String {
         s.push_str(&format!("{u}={d}\r\n"));
     }
     s
-}
-
-/// (room name, channel index) of a sheet placed by several sheet symbols.
-type Channel = Option<(String, usize)>;
-
-/// One placement of a sheet in the design hierarchy.
-struct Inst {
-    sheet: usize,
-    /// (room name, channel index 0-based, channel count) when the sheet is placed by several sheet symbols.
-    channel: Option<(String, usize)>,
-    /// symbol object in the parent instance → child instance
-    children: HashMap<SchId, usize>,
-    /// Chain of sheet-symbol `UniqueID`s from the root (`/a/b`, empty for a root sheet).
-    path: String,
-    /// Unique ids of the sheet symbols on the way down as a board component links to them (`\A\B`, empty for a
-    /// top sheet) and their names (Q-044).
-    link: String,
-    names: Vec<String>,
 }
 
 /// A component's designator in channel `idx` (0-based) of room `room` by the project's designator format
@@ -681,9 +670,9 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
             })
             .copied()
     };
-    // sheet symbols per sheet: (symbol id, child sheet index, symbol name)
     let mut shared_symbols: Vec<Vec<usize>> = Vec::new();
-    let syms: Vec<Vec<(SchId, Option<usize>, String)>> = sheets
+    let mut placing_notes: Vec<String> = Vec::new();
+    let syms: Vec<Vec<placement::Symbol>> = sheets
         .iter()
         .map(|s| {
             s.sheet
@@ -712,108 +701,37 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
                             );
                         }
                     }
-                    (sym.id, child, name)
+                    let unique_id = sym.props.get("UniqueID").unwrap_or_default().to_string();
+                    let (symbol, problem) = placement::Symbol::new(
+                        sym.id,
+                        child,
+                        name,
+                        unique_id,
+                        !opts.positional_buses,
+                    );
+                    if let Some(why) = problem.filter(|_| scope.is_hierarchical()) {
+                        placing_notes.push(format!(
+                            "Sheet symbol {} on {} is compiled as one sheet: {why}",
+                            symbol.name, s.doc
+                        ));
+                    }
+                    symbol
                 })
                 .collect()
         })
         .collect();
-    let mut refs: HashMap<usize, usize> = HashMap::new();
-    for v in &syms {
-        for (_, c, _) in v {
-            if let Some(c) = c {
-                *refs.entry(*c).or_default() += 1;
-            }
-        }
-    }
-    // instances: every unreferenced sheet is a root; each sheet symbol instantiates its child once
-    let mut insts: Vec<Inst> = Vec::new();
-    let mut stack: Vec<(usize, Channel, usize)> = Vec::new(); // (sheet, channel, depth)
-    for i in 0..sheets.len() {
-        if !refs.contains_key(&i) {
-            stack.push((i, None, 0));
-        }
-    }
-    let mut todo: Vec<(usize, usize, SchId, usize, Channel)> = Vec::new(); // (parent inst, depth, sym, child sheet, channel)
-    for (sheet, ch, _) in stack.drain(..) {
-        insts.push(Inst {
-            sheet,
-            channel: ch,
-            children: HashMap::new(),
-            path: String::new(),
-            link: String::new(),
-            names: Vec::new(),
-        });
-        let pi = insts.len() - 1;
-        for (sym, c, _) in &syms[sheet] {
-            if let Some(c) = c {
-                todo.push((pi, 1, *sym, *c, None));
-            }
-        }
-    }
-    // channel numbering: per (parent instance, child sheet) in designator order
-    while let Some((pi, depth, sym, child, _)) = todo.pop() {
-        if depth > 16 {
-            continue;
-        }
-        let parent_sheet = insts[pi].sheet;
-        // RefEDA letters the channels by the sheet-symbol designator (SheetName): not file order / IndexInSheet /
-        // UniqueID / position. Synthetic probes (RefEDA lane): CH1 R20261106T1809 equal prefixes → alphabetical; CH2
-        // R20261106T2009 AB3, K2-Z, K1, K4, K10 → letters A..E in that order; a private file with S2-X, S1, S3,
-        // S4, S5. Rule fitting all three: leading non-digit prefix alphabetical, inside one prefix a suffixed
-        // designator (rest not all digits) first, then natural order of the rest (UNVERIFIED beyond these – probe
-        // R20261106T2308_CH3 separates suffix order and mixed prefixes)
-        let mut same: Vec<&(SchId, Option<usize>, String)> = syms[parent_sheet]
-            .iter()
-            .filter(|(_, c, _)| *c == Some(child))
-            .collect();
-        same.sort_by(|a, b| channel_order(&a.2, &b.2));
-        let ch = (refs.get(&child).copied().unwrap_or(0) > 1).then(|| {
-            let idx = same.iter().position(|(s, _, _)| *s == sym).unwrap_or(0);
-            let name = same
-                .iter()
-                .find(|(s, _, _)| *s == sym)
-                .map(|x| x.2.clone())
-                .unwrap_or_default();
-            (name, idx)
-        });
-        let path = format!(
-            "{}/{}",
-            insts[pi].path,
-            sheets[parent_sheet]
-                .sheet
-                .get(sym)
-                .and_then(|o| o.props.get("UniqueID"))
-                .unwrap_or_default()
-        );
-        let sym_obj = sheets[parent_sheet].sheet.get(sym);
-        let link = format!(
-            "{}\\{}",
-            insts[pi].link,
-            sym_obj
-                .and_then(|o| o.props.get("UniqueID"))
-                .unwrap_or_default()
-        );
-        let mut names = insts[pi].names.clone();
-        names.push(
-            syms[parent_sheet]
-                .iter()
-                .find(|(s, _, _)| *s == sym)
-                .map(|x| x.2.clone())
-                .unwrap_or_default(),
-        );
-        insts.push(Inst {
-            sheet: child,
-            channel: ch.clone(),
-            children: HashMap::new(),
-            path,
-            link,
-            names,
-        });
-        let ci = insts.len() - 1;
-        insts[pi].children.insert(sym, ci);
-        for (s2, c2, _) in &syms[child] {
-            if let Some(c2) = c2 {
-                todo.push((ci, depth + 1, *s2, *c2, None));
+    let refs = placement::references(&syms);
+    let (insts, left_out) = placement::unfold(&syms, &refs, scope);
+    placing_notes.extend(left_out);
+    if !scope.is_hierarchical() {
+        for (i, s) in sheets.iter().enumerate() {
+            let times = refs.get(&i).copied().unwrap_or(0);
+            if times > 1 {
+                placing_notes.push(format!(
+                    "{} is placed {times} times by sheet symbols but compiled once: like RefEDA, only the hierarchical net \
+                     identifier scopes repeat a sheet",
+                    s.doc
+                ));
             }
         }
     }
@@ -1191,8 +1109,14 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
                 flat_buses.entry(o.name.clone()).or_default().insert(ii);
             }
         }
+        // (node, name as drawn, port, placements) of the entries `Repeat(port)`
+        let mut repeat_entries: Vec<(usize, String, String, &[usize])> = Vec::new();
         for sym in sh.of_kind(SchKind::SheetSymbol) {
-            let child = insts[ii].children.get(&sym.id).copied();
+            let placements = insts[ii]
+                .children
+                .get(&sym.id)
+                .map(Vec::as_slice)
+                .unwrap_or_default();
             for e in sh
                 .children(sym.id)
                 .filter(|o| o.kind == SchKind::SheetEntry)
@@ -1208,12 +1132,85 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
                 names.push((n, 3, e.name.clone()));
                 knames.push((n, (4, kdepth), format!("{kpath}{}", kicad_escape(&e.name))));
                 idents.push((n, "Sheet Entry", e.name.clone()));
-                if let (true, Some(ci)) = (scope.is_hierarchical(), child) {
+                if !scope.is_hierarchical() {
+                    continue;
+                }
+                let numbered = |ci: &usize| insts[*ci].repeat_number.is_some();
+                let repeated = placement::repeated_entry(&e.name)
+                    .filter(|_| !placements.is_empty() && placements.iter().all(numbered));
+                if let Some(port) = repeated {
+                    repeat_entries.push((n, e.name.clone(), port.to_string(), placements));
+                    continue;
+                }
+                for &ci in placements {
                     entry_links.push((ci, e.name.clone(), n));
                     if bus_elements(&e.name).is_some() {
                         bus_links.push((ii, ci, e.name.clone()));
                     }
                 }
+            }
+        }
+        // Q-418: the wire of an entry `Repeat(port)` carries one net of the bus per channel
+        for (n, drawn, port, placements) in repeat_entries {
+            let entry_root = d.find(n);
+            let labels: Vec<&str> = label_nodes
+                .iter()
+                .filter(|(l, _, _)| d.find(*l) == entry_root)
+                .map(|(_, _, text)| text.as_str())
+                .collect();
+            let on_wire: Vec<&SchObject> = wires
+                .iter()
+                .zip(&wnode)
+                .filter(|(_, w)| d.find(**w) == entry_root)
+                .map(|(w, _)| *w)
+                .collect();
+            let members = cross::entry_members(sh, |p| on_wire.iter().any(|w| on_line(w, p)));
+            let mut elements: Vec<String> = Vec::new();
+            let mut open: Vec<String> = Vec::new();
+            for &ci in placements {
+                let number = insts[ci].repeat_number.unwrap_or_default();
+                let element = labels
+                    .iter()
+                    .map(|l| format!("{l}{number}"))
+                    .find(|e| members.contains(e));
+                let Some(element) = element else {
+                    open.push(number.to_string());
+                    continue;
+                };
+                let node = d.add();
+                ident(&mut join, &mut names, ii, node, 1, &local(&element));
+                idents.push((node, "Net Label", element.clone()));
+                labels_at
+                    .entry((ii, element.clone()))
+                    .or_default()
+                    .push(node);
+                entry_links.push((ci, port.clone(), node));
+                elements.push(element);
+            }
+            if !open.is_empty() {
+                let note = format!(
+                    "Sheet entry {drawn} on {} does not connect channel {}: its wire needs a net label without the \
+                     channel number and a bus entry to a bus that has the numbered nets",
+                    s.doc,
+                    open.join(", ")
+                );
+                if !placing_notes.contains(&note) {
+                    placing_notes.push(note);
+                }
+            }
+            // the wire stands for these nets like a bus, not for a net of its label
+            let carries_pins = pins[pins_from..]
+                .iter()
+                .any(|(p, _)| d.find(*p) == entry_root);
+            if !elements.is_empty() && !carries_pins {
+                let elements = std::rc::Rc::new(elements);
+                net_objects.retain(|(o, sheet, id)| {
+                    let on_entry = *sheet == si && d.find(*o) == entry_root;
+                    if on_entry {
+                        bus_objects.push((ii, *id, elements.clone()));
+                    }
+                    !on_entry
+                });
             }
         }
         // Q-134: the pins whose local net (drawn on this sheet, before names join anything) holds no other pin, one
@@ -1924,6 +1921,7 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
         &net_names,
     );
     nl.classes.warnings.extend(rule_warnings);
+    nl.classes.warnings.extend(placing_notes);
     // chosen, not found by Automatic: there the reference tool was not measured
     if opts.scope.is_hierarchical() && !opts.scope_unknown && opts.kicad_names.is_none() {
         nl.classes
@@ -2043,6 +2041,9 @@ pub mod off_sheet;
 pub mod options;
 pub mod params;
 pub mod physical;
+mod placement;
+pub use placement::repeated_entry;
+use placement::{Channel, Inst};
 pub mod protel;
 mod rule_compare;
 pub mod same_name;
@@ -2276,7 +2277,7 @@ fn kicad_bus_runs(sh: &Sheet, ii: usize, inst: &Inst, opts: &Options) -> Vec<Vec
         }
     }
     for sym in sh.of_kind(SchKind::SheetSymbol) {
-        let Some(&ci) = inst.children.get(&sym.id) else {
+        let Some(&ci) = inst.children.get(&sym.id).and_then(|c| c.first()) else {
             continue;
         };
         for e in sh

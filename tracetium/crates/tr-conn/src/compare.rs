@@ -1783,22 +1783,11 @@ fn linked(d: &CompiledComponent, c: &tr_model::Component) -> bool {
 /// component (no pairing by designator – that is what the window is for).
 pub fn link_state(design: &Netlist, board: &Board) -> LinkState {
     let dc = &design.components;
-    let mut by_uid: HashMap<&str, usize> = HashMap::new();
-    for (i, c) in dc.iter().enumerate() {
-        for u in &c.uid_paths {
-            if !last_segment(u).is_empty() {
-                by_uid.entry(u.as_str()).or_insert(i);
-            }
-        }
-    }
+    let by_uid = crate::sync::ByLink::of(dc);
     let mut st = LinkState::default();
     let mut used: HashSet<usize> = HashSet::new();
     for c in board.components().iter() {
-        let hit = c
-            .source
-            .as_ref()
-            .and_then(|s| by_uid.get(s.unique_id.as_str()).copied())
-            .filter(|i| !used.contains(i));
+        let hit = by_uid.part_of(c).filter(|i| !used.contains(i));
         match hit {
             Some(i) => {
                 used.insert(i);
