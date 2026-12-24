@@ -21,6 +21,8 @@ struct Case {
     edge: f64,
     /// Pour over tracks of the same net (the choice of a polygon drawn by hand).
     pour_over: bool,
+    /// A rectangle cut out of the polygon: x0, y0, x1, y1 in mil.
+    cutout: Option<[f64; 4]>,
 }
 
 impl Default for Case {
@@ -35,6 +37,7 @@ impl Default for Case {
             spokes: (4, 0.0),
             edge: 400.0,
             pour_over: false,
+            cutout: None,
         }
     }
 }
@@ -85,6 +88,14 @@ fn board(case: &Case) -> (BoardBuilder, PolygonId, TrackId) {
         arc_tolerance: mil(0.04),
         ..PourSettings::default()
     };
+    if let Some([x0, y0, x1, y1]) = case.cutout {
+        let hole = Contour::rect(Rect::new(at(x0, y0), at(x1, y1)));
+        let hole = Shape {
+            outer: hole,
+            holes: Vec::new(),
+        };
+        b.add_region(Layer::Copper(0), hole, RegionKind::PolygonCutout, None);
+    }
     let id = b.add_polygon("P", Layer::Copper(0), area, Some(gnd), settings);
     (b, id, t)
 }
@@ -301,6 +312,41 @@ fn a_track_of_the_same_net_takes_a_spoke_only_when_the_pour_avoids_it() {
             let fill = PourCache::new(mil(130.0)).pour(&g, b.board(), id, &rule);
             let what = format!("pour over {pour_over}, {track:?}");
             assert_eq!(spokes(&fill.unwrap(), &case, &what), want, "{what}");
+        }
+    }
+}
+
+/// The edge of a cut-out counts itself, without a clearance.
+#[test]
+fn a_cut_out_of_the_polygon_takes_whole_spokes() {
+    let end = HALF + GAP;
+    for round in [false, true] {
+        for (what, cutout, want) in [
+            (
+                "4.9 mil behind",
+                [end + 4.9, -40.0, end + 60.0, 40.0],
+                RIGHT_GONE,
+            ),
+            ("5.1 mil behind", [end + 5.1, -40.0, end + 60.0, 40.0], ALL),
+            ("0.21 mil beside", [HALF + 1.0, 5.21, end + 1.0, 14.0], ALL),
+            (
+                "0.01 mil inside",
+                [HALF + 3.0, 4.99, end - 3.0, 14.0],
+                RIGHT_GONE,
+            ),
+            (
+                "a slot in the middle",
+                [HALF + 4.0, -1.0, HALF + 6.0, 1.0],
+                RIGHT_GONE,
+            ),
+        ] {
+            let case = Case {
+                round,
+                cutout: Some(cutout),
+                ..Case::default()
+            };
+            let what = format!("round {round}, {what}");
+            assert_eq!(pour(&case, &what), want, "{what}");
         }
     }
 }

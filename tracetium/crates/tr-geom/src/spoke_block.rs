@@ -10,7 +10,7 @@
 
 use crate::board::{GeomBoard, NetId, Obj, Part};
 use crate::boolean::{self, Shapes};
-use crate::dist::{core_dist_below, core_of, Core, CoreKind};
+use crate::dist::{core_dist_below, Core, CoreKind};
 use crate::drc::ClearanceRule;
 use crate::index::LayerId;
 use crate::pour::*;
@@ -127,14 +127,34 @@ impl SpokeBlock<'_> {
                 if strip.is_empty() || size > longest {
                     return true;
                 }
-                let core = core_of_shapes(&spoke);
-                let hit = |k: &Kept| {
-                    let within = (k.cl - TOUCH / 2) as f64 + k.core.r;
-                    core_dist_below(&core, &k.core, within.max(1.0)).is_some()
-                };
-                !near.iter().any(hit) && self.lands(&closed, &strip, &near, &edges, around)
+                !self.reached(&spoke, &near, &edges)
+                    && self.lands(&closed, &strip, &near, &edges, around)
             })
             .collect()
+    }
+
+    /// Does the hole the pour cuts around something, or the edge of the zone or of a cut-out, reach into `spoke`? The
+    /// hole counts as it is cut, with the corners of its rounded parts.
+    fn reached(&self, spoke: &Shapes, near: &[Kept], edges: &[(Pt, Pt)]) -> bool {
+        let core = core_of_shapes(spoke);
+        let bb = core.bbox();
+        let o = self.opts;
+        edges
+            .iter()
+            .any(|e| core_dist_below(&core, &edge_core(e), 1.0).is_some())
+            || near.iter().any(|k| {
+                let within = (k.cl + 2 * o.tol + UM) as f64 + k.core.r;
+                core_dist_below(&core, &k.core, within).is_some()
+                    && !boolean::intersection(spoke, &self.clip(k, bb)).is_empty()
+            })
+    }
+
+    /// The hole the pour cuts around `k`, exact inside `bb`.
+    fn clip(&self, k: &Kept, bb: BBox) -> Shapes {
+        match &k.text {
+            Some(t) => t.clone(),
+            None => obstacle(k.part, k.cl, self.opts.tol, bb.inflate(k.cl + 10 * UM)),
+        }
     }
 
     /// Is `strip` copper once the necks are gone?
@@ -150,19 +170,9 @@ impl SpokeBlock<'_> {
         let core = core_of_shapes(strip);
         // free of everything by the neck limit: the strip is wide enough
         let free = (o.min_width + 2 * o.tol) as f64;
-        let edge = |(p, q): &(Pt, Pt)| {
-            core_of(
-                &Shape::Capsule {
-                    a: *p,
-                    b: *q,
-                    hw: 0,
-                },
-                o.tol,
-            )
-        };
         let near_edge = edges
             .iter()
-            .any(|e| core_dist_below(&core, &edge(e), free).is_some());
+            .any(|e| core_dist_below(&core, &edge_core(e), free).is_some());
         if !near_edge
             && !near
                 .iter()
@@ -184,10 +194,7 @@ impl SpokeBlock<'_> {
         let mut clips = closed.clone();
         for k in near {
             if k.core.bbox().inflate(k.cl).intersects(&bb) {
-                clips.extend(match &k.text {
-                    Some(t) => t.clone(),
-                    None => obstacle(k.part, k.cl, o.tol, bb.inflate(k.cl + 10 * UM)),
-                });
+                clips.extend(self.clip(k, bb));
             }
         }
         copper = boolean::difference(&copper, &clips);
@@ -243,6 +250,10 @@ fn bbox_of<'a>(shapes: impl Iterator<Item = &'a Vec<Vec<boolean::IP>>>) -> Optio
         .flatten()
         .map(|p| BBox::of_points(&[boolean::pt(*p)]))
         .reduce(BBox::union)
+}
+
+fn edge_core(&(a, b): &(Pt, Pt)) -> Core {
+    Core::new(CoreKind::Seg(a, b), 0.0)
 }
 
 /// The filled area of `s`.
