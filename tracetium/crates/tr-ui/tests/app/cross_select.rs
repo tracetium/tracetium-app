@@ -10,6 +10,7 @@ use tr_model::{ObjKind, ObjectId};
 use tr_ui::cross_probe::Picked;
 use tr_ui::messages;
 use tr_ui::windows::WinRef;
+use tr_ui::Tab;
 
 const MODE: &str = "Cross Select Mode";
 
@@ -276,4 +277,29 @@ fn ok_in_preferences_keeps_the_mode_as_the_menu_has_it() {
     assert!(h.state().prefs_edit.is_none());
     let prefs = &h.state().autosave.prefs;
     assert!(prefs.cross_select && prefs.reset_designators_on_paste);
+}
+
+/// The board is not open: Ctrl + click opens it in the main window and goes there.
+#[test]
+fn a_probe_from_a_window_goes_to_a_document_it_has_to_open() {
+    let mut h = harness(&[CHILD]);
+    own_window(&mut h, CHILD);
+    h.state_mut().start_cross_probe();
+    click(&mut h, CHILD, r1_body(), true, Primary);
+    h.run_steps(5);
+    assert_eq!(h.state().tab_window(&tab(BOARD)), Some(WinRef::Main));
+    assert_eq!(h.state().active_doc.as_deref(), Some(BOARD));
+    assert_eq!(board_sel(&h), [ObjectId::from(comp(&h))]);
+}
+
+/// A panel of the main window that is brought up does not take the user out of the window they work in.
+#[test]
+fn a_panel_brought_up_leaves_the_focus_in_the_extra_window() {
+    let mut h = harness(&[BOARD, CHILD]);
+    own_window(&mut h, CHILD);
+    click(&mut h, CHILD, NOWHERE, false, Primary);
+    assert_eq!(h.state().active_doc.as_deref(), Some(CHILD));
+    assert!(h.state_mut().activate_tab(&Tab::Messages));
+    h.run_steps(5);
+    assert_eq!(h.state().active_doc.as_deref(), Some(CHILD));
 }
