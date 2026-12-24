@@ -46,7 +46,7 @@
 use crate::pcbdoc::{read_pcbdoc_bytes, read_pcbdoc_mapped, Rec};
 use std::collections::HashMap;
 use std::io::Read;
-use tr_model::units::{from_refeda, norm_deg, to_refeda};
+use tr_model::units::{from_refeda, mirrored_arc, norm_deg, to_refeda, turned_arc};
 use tr_model::{Angle, Board, BoardBuilder, Coord, Point};
 
 /// What the writer did.
@@ -2664,10 +2664,14 @@ impl Xf {
     }
     /// An arc's (start, end) angles: mirrored arcs run the other way, so start and end swap.
     fn arc(&self, s: Angle, e: Angle) -> (Angle, Angle) {
-        if self.mirror.is_some() {
-            (self.a(180.0 + e), self.a(180.0 + s))
+        let (s, e) = match self.mirror {
+            Some(_) => mirrored_arc(s, e),
+            None => (s, e),
+        };
+        if self.theta == 0.0 {
+            (s, e)
         } else {
-            (self.a(s), self.a(e))
+            turned_arc(s, e, self.theta)
         }
     }
     /// The same transform on RefEDA i32 units.
