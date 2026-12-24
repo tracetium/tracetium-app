@@ -8,6 +8,7 @@
 mod common;
 
 mod batch;
+mod board_edge_regions;
 mod copper_options;
 mod dfm_sliver_raster;
 mod drc_correctness;

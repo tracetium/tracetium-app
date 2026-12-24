@@ -703,6 +703,29 @@ pub(crate) fn outline_from(p: &Props) -> Contour {
     Contour { vertices: v }
 }
 
+/// The outer ring of a `BoardRegions` record (the form of a region record: head, properties, `u32 n`, n points of two
+/// f64). Whatever follows it is not read: the cut-outs of a board are records of `Regions6`. `None` when the ring does
+/// not fit the record or has fewer than 3 corners.
+fn board_region_ring(r: &[u8]) -> Option<Contour> {
+    let count = |at: usize| -> Option<usize> {
+        let b = r.get(at..at.checked_add(4)?)?;
+        usize::try_from(u32::from_le_bytes(b.try_into().ok()?)).ok()
+    };
+    let at = count(18)?.checked_add(22)?;
+    let size = count(at)?.checked_mul(16)?;
+    let ring = r.get(at + 4..(at + 4).checked_add(size)?)?;
+    let points: Option<Vec<Point>> = ring
+        .chunks_exact(16)
+        .map(|p| {
+            Some(Point::new(
+                refeda_f64(f64_at(p, 0))?,
+                refeda_f64(f64_at(p, 8))?,
+            ))
+        })
+        .collect();
+    points.filter(|p| p.len() >= 3).map(Contour::from_points)
+}
+
 struct Head {
     layer: u8,
     flags: u16,
@@ -850,12 +873,20 @@ pub fn read_pcbdoc_mapped(
         &board_p,
         stream(&mut comp, "/DrillManager/Data").as_deref(),
     ));
+    let region_data = stream(&mut comp, "/BoardRegions/Data").unwrap_or_default();
+    let region_recs = bin_records(&region_data);
     let mut st = PcbReadStats {
-        board_regions: stream(&mut comp, "/BoardRegions/Data")
-            .map(|d| bin_records(&d).len())
-            .unwrap_or(0),
+        board_regions: region_recs.len(),
         ..Default::default()
     };
+    // all or none: a missing region would make the copper on it lie outside the board
+    let regions = region_recs.iter().map(|(_, r)| board_region_ring(r));
+    match regions.collect::<Option<Vec<Contour>>>() {
+        Some(regions) => {
+            b.board_regions(regions);
+        }
+        None => (st.skipped).push("board regions (malformed; the board outline is used)".into()),
+    }
     let mut map = SourceMap {
         copper: copper.clone(),
         ..Default::default()

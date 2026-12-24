@@ -1,0 +1,105 @@
+//! The board edge the clearance check measures to. RefEDA measures to the board regions of the file, not to the
+//! outline of the board record: after a change of the outline alone its check still reported against the old region
+//! (measured in 26.10.1). A board without regions – not from such a file, or its outline was edited since – has its
+//! outline as the edge.
+use crate::boolean::{self, Shapes, GRID};
+use crate::dist::{core_dist, point_in_rings, Core, CoreKind};
+use crate::index::ObjId;
+use crate::model::{ring_of, CONTOUR_TOL, OUTLINE_SLITS};
+use crate::shape::{Coord, Pt};
+use tr_model::{Board, Contour};
+
+/// Adjacent board regions of one board share their edge, each with its own rounded corners: gaps and overlaps up to
+/// twice this (10 nm) between two regions are closed, so the shared edge is no board edge.
+const SEAM: Coord = 10 * GRID;
+
+/// One edge of the board: its whole outside (one closed line, more with holes or separate parts) or one cut-out.
+pub(crate) struct BoardEdge {
+    /// [`crate::model::OUTLINE_ID`] or the id of the cut-out.
+    pub(crate) id: ObjId,
+    pub(crate) rings: Vec<Vec<Pt>>,
+    /// The closed line of every ring.
+    lines: Vec<Core>,
+    /// How far flattened arcs may be off.
+    pub(crate) slack: Coord,
+}
+
+impl BoardEdge {
+    /// `None` when no ring is left that encloses anything.
+    pub(crate) fn new(id: ObjId, rings: Vec<Vec<Pt>>, slack: Coord) -> Option<BoardEdge> {
+        let rings: Vec<Vec<Pt>> = rings.into_iter().filter(|r| r.len() >= 3).collect();
+        let closed = |r: &Vec<Pt>| {
+            let line = r.iter().chain(r.first()).copied().collect();
+            Core::new(CoreKind::Polyline(line), 0.0)
+        };
+        let lines: Vec<Core> = rings.iter().map(closed).collect();
+        (!rings.is_empty()).then_some(BoardEdge {
+            id,
+            rings,
+            lines,
+            slack,
+        })
+    }
+
+    pub(crate) fn contains(&self, p: Pt) -> bool {
+        point_in_rings(p, &self.rings)
+    }
+
+    /// The closed line nearest to `c` and its distance.
+    pub(crate) fn nearest(&self, c: &Core) -> (f64, &Core) {
+        let first = (core_dist(c, &self.lines[0]), &self.lines[0]);
+        self.lines[1..].iter().fold(first, |best, line| {
+            let d = core_dist(c, line);
+            if d < best.0 {
+                (d, line)
+            } else {
+                best
+            }
+        })
+    }
+}
+
+/// The outside of the board as rings (even-odd) and how far their flattened arcs may be off.
+pub(crate) fn outside(b: &Board) -> (Vec<Vec<Pt>>, Coord) {
+    let ring = |c: &Contour| {
+        let ring = ring_of(c, CONTOUR_TOL);
+        // the outline's zero-width slits are no board edge when pours ignore them (RefEDA probe P3 outline half,
+        // run 59)
+        if OUTLINE_SLITS {
+            ring
+        } else {
+            boolean::drop_ring_spikes(&ring)
+        }
+    };
+    let slack = |c: &Contour| if c.has_arcs() { CONTOUR_TOL } else { 0 };
+    let only = |c: &Contour| (vec![ring(c)], slack(c));
+    match b.shape().regions.as_slice() {
+        [] => only(b.outline()),
+        [one] => only(one),
+        many => {
+            let rings: Vec<Vec<Pt>> = many.iter().map(ring).collect();
+            match joined(&rings) {
+                Some(rings) => (rings, many.iter().map(slack).max().unwrap_or(0)),
+                None => only(b.outline()),
+            }
+        }
+    }
+}
+
+/// The union of the board regions; `None` when one lies beyond what the overlay can hold (a damaged file).
+fn joined(rings: &[Vec<Pt>]) -> Option<Vec<Vec<Pt>>> {
+    let limit = (1i64 << 29) * GRID;
+    let fits = |p: &Pt| p.x.abs() < limit && p.y.abs() < limit;
+    if !rings.iter().flatten().all(fits) {
+        return None;
+    }
+    let area = |r: &Vec<Pt>| -> Shapes {
+        boolean::normalize(vec![vec![r.iter().map(|p| boolean::ip(*p)).collect()]])
+    };
+    let areas: Vec<Shapes> = rings.iter().map(area).collect();
+    let all = boolean::union_all(areas.iter());
+    let miter = || boolean::Join::Miter(0.5);
+    let closed = boolean::offset(&boolean::offset(&all, SEAM, miter()), -SEAM, miter());
+    let back = |ring: &Vec<boolean::IP>| ring.iter().map(|p| boolean::pt(*p)).collect();
+    Some(closed.iter().flatten().map(back).collect())
+}

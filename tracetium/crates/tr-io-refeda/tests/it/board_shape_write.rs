@@ -124,18 +124,42 @@ fn sample_board_shape_with_an_arc_is_saved_twice() {
     );
     assert_eq!(region_ring(&r0).len(), 4);
     let ring = region_ring(&r1);
-    let flat = shape.flatten(mil(0.5));
-    assert_eq!(ring.len(), flat.len());
-    assert!(ring.len() > 5, "the arc became chords: {}", ring.len());
-    for ((x, y), q) in ring.iter().zip(&flat) {
-        assert_eq!(
-            (*x as i64, *y as i64),
-            (
-                tr_model::units::to_refeda(q.x),
-                tr_model::units::to_refeda(q.y)
-            )
-        );
+    // the straight corners are kept, the arc (r = 100 mil around 1900, 1400) became a line around it: no point and no
+    // edge inside the arc, no point farther out than the resolution (1 file unit for the rounding)
+    let units = |x: f64, y: f64| (x * 1e4, y * 1e4);
+    let (n, radius) = (ring.len(), 1e6);
+    assert_eq!(
+        ring[..3],
+        [(0.0, 0.0), (2000.0, 0.0), (2000.0, 1400.0)].map(|(x, y)| units(x, y))
+    );
+    assert_eq!(
+        ring[n - 2..],
+        [(1900.0, 1500.0), (0.0, 1500.0)].map(|(x, y)| units(x, y))
+    );
+    assert!(n > 7, "the arc became a line: {n}");
+    let from_centre: Vec<(f64, f64)> = ring[2..n - 1]
+        .iter()
+        .map(|(x, y)| (x - 1.9e7, y - 1.4e7))
+        .collect();
+    for (x, y) in &from_centre {
+        let d = x.hypot(*y);
+        assert!((radius - 1.0..=radius + 5001.0).contains(&d), "{d}");
     }
+    for e in from_centre.windows(2) {
+        let ((x0, y0), (x1, y1)) = (e[0], e[1]);
+        let d = (x0 * y1 - x1 * y0).abs() / (x1 - x0).hypot(y1 - y0);
+        assert!(d >= radius - 1.0, "an edge inside the arc: {d}");
+    }
+    let points = ring.iter().map(|(x, y)| (*x as i64, *y as i64));
+    let regions = &back.shape().regions;
+    assert_eq!(regions.len(), 1, "the reader hands out the region");
+    let read = (regions[0].vertices.iter()).map(|v| {
+        (
+            tr_model::units::to_refeda(v.p.x),
+            tr_model::units::to_refeda(v.p.y),
+        )
+    });
+    assert!(points.eq(read));
     let props_end = |d: &[u8]| 5 + 22 + u32::from_le_bytes([d[23], d[24], d[25], d[26]]) as usize;
     assert_eq!(
         r0[5..props_end(&r0)],
@@ -153,4 +177,82 @@ fn sample_board_shape_with_an_arc_is_saved_twice() {
         .streams
         .iter()
         .any(|s| s == "Board6/Data" || s == "BoardRegions/Data"));
+}
+
+/// The sample board with its `BoardRegions` stream replaced.
+fn sample_with_regions(tag: &str, regions: &[u8]) -> Vec<u8> {
+    let name = format!("tr-board-regions-{tag}-{}.PcbDoc", std::process::id());
+    let path = std::env::temp_dir().join(name);
+    tr_io_refeda::sample::write_sample_pcbdoc(&path).unwrap();
+    let mut c = cfb::open_rw(&path).unwrap();
+    let mut s = c.create_stream("/BoardRegions/Data").unwrap();
+    std::io::Write::write_all(&mut s, regions).unwrap();
+    drop(s);
+    c.flush().unwrap();
+    drop(c);
+    let bytes = std::fs::read(&path).unwrap();
+    let _ = std::fs::remove_file(&path);
+    bytes
+}
+
+fn region_record(ring: &[(f64, f64)]) -> Vec<u8> {
+    let props = b"V7_LAYER=MULTILAYER|OBJECTKIND=BoardRegion|ARCRESOLUTION=0.5mil\0";
+    let mut body = vec![0u8; 18];
+    body.extend((props.len() as u32).to_le_bytes());
+    body.extend(props);
+    body.extend((ring.len() as u32).to_le_bytes());
+    for (x, y) in ring {
+        body.extend((x * 1e4).to_le_bytes());
+        body.extend((y * 1e4).to_le_bytes());
+    }
+    let mut r = vec![11u8];
+    r.extend((body.len() as u32).to_le_bytes());
+    r.extend(body);
+    r
+}
+
+#[test]
+fn every_board_region_is_read_and_a_damaged_one_is_reported() {
+    let one = region_record(&[(0.0, 0.0), (700.0, 0.0), (700.0, 1100.0)]);
+    let two = region_record(&[
+        (700.0, 0.0),
+        (1500.0, 0.0),
+        (1500.0, 1100.0),
+        (700.0, 1100.0),
+    ]);
+    let bytes = sample_with_regions("two", &[one.clone(), two].concat());
+    let (b, st) = read_pcbdoc_bytes("Demo", &bytes).unwrap();
+    assert_eq!(st.board_regions, 2);
+    let corners: Vec<usize> = b.shape().regions.iter().map(Contour::len).collect();
+    assert_eq!(corners, [3, 4]);
+    assert_eq!(b.shape().regions[1].vertices[1].p, p(1500.0, 0.0));
+    assert!(st.skipped.is_empty(), "{:?}", st.skipped);
+
+    let count_at = one.len() - 3 * 16 - 4;
+    let with = |at: usize, bytes: &[u8]| {
+        let mut r = one.clone();
+        r[at..at + bytes.len()].copy_from_slice(bytes);
+        r
+    };
+    for (what, record) in [
+        ("a count larger than the record", with(count_at, &[0xff; 4])),
+        ("too few corners", with(count_at, &2u32.to_le_bytes())),
+        ("no number", with(count_at + 4, &f64::NAN.to_le_bytes())),
+        (
+            "beyond the range",
+            with(count_at + 4, &1e300f64.to_le_bytes()),
+        ),
+        (
+            "a length of the properties beyond the record",
+            with(5 + 18, &[0xff; 4]),
+        ),
+        ("cut off", one[..one.len() - 9].to_vec()),
+    ] {
+        let bytes = sample_with_regions("bad", &[one.clone(), record].concat());
+        let (b, st) = read_pcbdoc_bytes("Demo", &bytes).unwrap();
+        assert!(b.shape().regions.is_empty(), "{what}: none is used");
+        assert_eq!(b.outline().len(), 4, "{what}");
+        let said = st.skipped.iter().any(|s| s.contains("board regions"));
+        assert!(said, "{what}: {:?}", st.skipped);
+    }
 }

@@ -7,6 +7,7 @@
 //! degrees CCW, primitives in absolute coordinates, `Copper(0)` = top.
 
 use crate::board::{GeomBoard, Kind, Obj, Part, Pin};
+use crate::board_edge::{self, BoardEdge};
 use crate::boolean::{self, Shapes};
 use crate::check::{chord_slack, short_of, EDGE_SLACK};
 use crate::drc::ClearanceRule;
@@ -2692,9 +2693,8 @@ type EdgeSeg = rstar::primitives::GeomWithData<rstar::primitives::Rectangle<[f64
 /// ([`check_board_edge`] is a loop over [`EdgeChecker::check_obj`]); valid
 /// until the outline, a cut-out or a `BoardOutlineClearance` rule changes.
 pub struct EdgeChecker {
-    /// (id, ring, closed polyline core)
-    /// Id, ring, edge line and how far its flattened arcs may be off.
-    contours: Vec<(ObjId, Vec<Pt>, crate::dist::Core, Coord)>,
+    /// The outside of the board, then its cut-outs.
+    edges: Vec<BoardEdge>,
     tree: rstar::RTree<EdgeSeg>,
     outline_k: Option<usize>,
     gaps: std::collections::HashMap<(Option<NetId>, u8, u8), Coord>,
@@ -2710,36 +2710,24 @@ impl EdgeChecker {
     /// [`EdgeChecker::new`] with the probe-L1 choice given: `plane_rule =
     /// false` skips plane pieces (see [`PLANE_EDGE_RULE`]).
     pub fn with_plane_edge_rule(b: &Board, plane_rule: bool) -> Self {
-        use crate::dist::{Core, CoreKind};
         use rstar::primitives::{GeomWithData, Rectangle};
-        let mut contours: Vec<(ObjId, Vec<Pt>, Core, Coord)> = Vec::new();
-        let mut add = |id: ObjId, c: &Contour, cutout: bool| {
+        let (rings, slack) = board_edge::outside(b);
+        let outline = BoardEdge::new(OUTLINE_ID, rings, slack);
+        let cutout = |(id, c): (ObjectId, &Contour)| {
             let ring = ring_of(c, CONTOUR_TOL);
-            // the outline's zero-width slits are no board edge when pours
-            // ignore them (RefEDA probe P3 outline half, run 59)
-            let ring = if !cutout && !OUTLINE_SLITS {
-                boolean::drop_ring_spikes(&ring)
-            } else {
-                ring
-            };
             // a zero-area cut-out is no board edge (RefEDA probe P3, run 45)
-            if ring.len() < 3 || (cutout && boolean::ring_is_flat(&ring)) {
-                return;
+            if ring.len() < 3 || boolean::ring_is_flat(&ring) {
+                return None;
             }
-            let mut closed = ring.clone();
-            closed.push(ring[0]);
-            let edge_slack = if c.has_arcs() { CONTOUR_TOL } else { 0 };
-            let core = Core::new(CoreKind::Polyline(closed), 0.0);
-            contours.push((id, ring, core, edge_slack));
+            let slack = if c.has_arcs() { CONTOUR_TOL } else { 0 };
+            BoardEdge::new(id.0, vec![ring], slack)
         };
-        if !b.outline().is_empty() {
-            add(OUTLINE_ID, b.outline(), false);
-        }
-        for (id, c) in b.board_cutouts() {
-            add(id.0, c, true);
-        }
+        let cutouts = b.board_cutouts().filter_map(cutout);
+        let edges: Vec<BoardEdge> = outline.into_iter().chain(cutouts).collect();
         let mut segs: Vec<EdgeSeg> = Vec::new();
-        for (k, (_, ring, _, _)) in contours.iter().enumerate() {
+        for (k, ring) in
+            (edges.iter().enumerate()).flat_map(|(k, e)| e.rings.iter().map(move |r| (k, r)))
+        {
             for i in 0..ring.len() {
                 let (p, q) = (ring[i], ring[(i + 1) % ring.len()]);
                 let r = Rectangle::from_corners(
@@ -2749,9 +2737,9 @@ impl EdgeChecker {
                 segs.push(GeomWithData::new(r, k as u32));
             }
         }
-        let outline_k = contours.iter().position(|c| c.0 == OUTLINE_ID);
+        let outline_k = edges.iter().position(|e| e.id == OUTLINE_ID);
         EdgeChecker {
-            contours,
+            edges,
             tree: rstar::RTree::bulk_load(segs),
             outline_k,
             gaps: Default::default(),
@@ -2768,7 +2756,7 @@ impl EdgeChecker {
         o: &crate::board::Obj,
         out: &mut Vec<crate::drc::Violation>,
     ) {
-        use crate::dist::{core_dist, core_witness, point_in_rings};
+        use crate::dist::core_witness;
         use rstar::AABB;
         if !self.plane_rule && crate::plane::is_plane_id(o.id) {
             return;
@@ -2795,16 +2783,15 @@ impl EdgeChecker {
                 );
                 near.sort_unstable();
                 near.dedup();
-                for (k, (eid, ring, e, edge_slack)) in self.contours.iter().enumerate() {
+                for (k, edge) in self.edges.iter().enumerate() {
                     let is_outline = Some(k) == self.outline_k;
                     if near.binary_search(&k).is_err() {
                         // no edge within reach: entirely inside or outside this contour
-                        let inside = point_in_rings(rep, std::slice::from_ref(ring));
-                        if inside != is_outline {
+                        if edge.contains(rep) != is_outline {
                             out.push(crate::drc::Violation {
                                 layer: l,
                                 a: o.id,
-                                b: *eid,
+                                b: edge.id,
                                 actual: 0.0,
                                 required: gap,
                                 at: rep,
@@ -2812,23 +2799,23 @@ impl EdgeChecker {
                         }
                         continue;
                     }
-                    let raw = core_dist(c, e) - c.r;
+                    let (distance, line) = edge.nearest(c);
+                    let raw = distance - c.r;
                     // copper crossing the outline / sitting in a cut-out counts as 0
-                    let wrong_side =
-                        raw <= 0.0 || point_in_rings(rep, std::slice::from_ref(ring)) != is_outline;
+                    let wrong_side = raw <= 0.0 || edge.contains(rep) != is_outline;
                     let actual = if wrong_side { 0.0 } else { raw };
                     let short = || {
-                        let slack = EDGE_SLACK + edge_slack + chord_slack(b, o.id, l);
+                        let slack = EDGE_SLACK + edge.slack + chord_slack(b, o.id, l);
                         short_of(raw, gap, slack)
                     };
                     if wrong_side || short() {
                         out.push(crate::drc::Violation {
                             layer: l,
                             a: o.id,
-                            b: *eid,
+                            b: edge.id,
                             actual,
                             required: gap,
-                            at: core_witness(c, e),
+                            at: core_witness(c, line),
                         });
                     }
                 }
