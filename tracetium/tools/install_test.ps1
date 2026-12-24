@@ -1716,6 +1716,28 @@ foreach ($wm17W in $wm17Wires) {
 $wiremodeOk = $wm17Diag -and $wm17Any -and $wm17Auto -and ($uwm17.ok -eq $true) -and ($uwm17.steps_done -eq $uwm17.steps_total)
 $sheetsOk = $sheetsOk -and $wiremodeOk; Note-Sheets 'install_test.ps1:1046 $sheetsOk = $sheetsOk -and $wiremodeOk'
 Write-Host "Q-017 wiremode $wm17Diag $wm17Any $wm17Auto"
+# QUEUE Q-477: wireend on Child.SchDoc (file units of 10 mil) - the wires ended by a pin end, by another wire and by Esc
+$uwe477 = Read-Json (Join-Path $Out "ui_script_wireend.json")
+$we477Text = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_wireend") "Child.SchDoc")))
+$we477Ends = @()
+foreach ($we477R in ($we477Text -split "\|RECORD=" | Select-Object -Skip 1)) {
+    $we477Rec = (($we477R -split [char]0)[0]) + "|"
+    if (-not $we477Rec.StartsWith("27|")) { continue }
+    $we477N = 0
+    if ($we477Rec -match "(?i)\|LocationCount=(\d+)\|") { $we477N = [int]$Matches[1] }
+    $we477P = @()
+    foreach ($we477I in 1, $we477N) {
+        $we477X = 0; $we477Y = 0
+        if ($we477Rec -match "(?i)\|X$we477I=(\d+)\|") { $we477X = [int]$Matches[1] }
+        if ($we477Rec -match "(?i)\|Y$we477I=(\d+)\|") { $we477Y = [int]$Matches[1] }
+        $we477P += "$we477X,$we477Y"
+    }
+    $we477Ends += ($we477P -join ";")
+}
+$we477Saved = ($we477Ends -contains "400,300;300,340") -and ($we477Ends -contains "400,150;400,200") -and ($we477Ends -contains "600,100;650,100") -and ($we477Ends.Count -eq 5)
+$wireendOk = $we477Saved -and ($uwe477.ok -eq $true) -and ($uwe477.steps_done -eq $uwe477.steps_total)
+$sheetsOk = $sheetsOk -and $wireendOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $wireendOk'
+Write-Host "Q-477 wireend $we477Saved $($we477Ends -join ' | ')"
 # QUEUE Q-018: auto-junctions with Break Wires At Autojunctions on Top.SchDoc (file units of 10 mil) - stub B's junction
 # (no Locked key) cut the SIG wire, stub A was deleted with its junction and the halves joined again
 $uaj18F = Join-Path $Out "ui_script_autojunc.json"
