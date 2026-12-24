@@ -1,6 +1,6 @@
 //! Vectors and local frames in `f64` internal units, and the range checks that keep them exact.
 
-use crate::{DimError, Drawing, Head, Line, Style, MAX_COORD};
+use crate::{DimError, Drawing, Head, Line, StoredText, Style, MAX_COORD};
 use tr_model::units::{Angle, Coord, Point};
 
 /// Cosines below this count as zero: a direction of 90 degrees has no part along x.
@@ -151,6 +151,14 @@ pub(crate) fn check_angles(angles: &[Angle]) -> Result<(), DimError> {
     } else {
         Err(DimError::OutOfRange)
     }
+}
+
+/// A stored text place is used as it stands, so it has to be a place.
+pub(crate) fn check_stored(stored: Option<StoredText>) -> Result<(), DimError> {
+    stored.map_or(Ok(()), |s| {
+        check_points(&[s.corner])?;
+        check_angles(&[s.angle])
+    })
 }
 
 impl Drawing {

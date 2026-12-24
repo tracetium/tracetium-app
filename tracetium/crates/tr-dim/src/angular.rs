@@ -1,6 +1,6 @@
 //! The angle between two lines (kind 2).
 
-use crate::math::{check_points, check_sizes, reading, Frame, V};
+use crate::math::{check_points, check_sizes, check_stored, reading, Frame, V};
 use crate::text::Label;
 use crate::{
     mils, Arc, ArrowPosition, DimError, Drawing, Finding, Measure, StoredText, Style, TextPosition,
@@ -93,6 +93,7 @@ impl Angular {
     pub fn draw(&self, measure: Measure) -> Result<Drawing, DimError> {
         check_points(&self.references)?;
         check_sizes(&[self.radius])?;
+        check_stored(self.stored_text)?;
         self.style.check()?;
         let arc = self.sweep()?;
         let style = &self.style;

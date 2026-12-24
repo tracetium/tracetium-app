@@ -1,7 +1,7 @@
 //! Kinds whose line leads to a text: radial, radial diameter, leader and datum.
 
 use crate::linear::{level_half, start_gap};
-use crate::math::{check_angles, check_points, check_sizes, snap, Frame, V};
+use crate::math::{check_angles, check_points, check_sizes, check_stored, snap, Frame, V};
 use crate::text::Label;
 use crate::{
     ArrowPosition, DimError, Drawing, Finding, Measure, Reference, StoredText, Style, TextPosition,
@@ -37,6 +37,7 @@ impl Radial {
         check_points(&[self.center, self.knee, self.text_at])?;
         check_sizes(&[self.radius])?;
         check_angles(&[self.angle_step])?;
+        check_stored(self.stored_text)?;
         self.style.check()?;
         let style = &self.style;
         let c = V::of(self.center);
@@ -196,6 +197,7 @@ impl Datum {
         for i in &self.items {
             check_points(&[i.reference.point])?;
             check_sizes(&[i.reference.edge.unwrap_or(0)])?;
+            check_stored(i.stored_text)?;
         }
         check_points(&[self.row])?;
         check_angles(&[self.angle])?;

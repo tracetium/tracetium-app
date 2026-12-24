@@ -1,6 +1,6 @@
 //! Dimensions with a straight dimension line between two extension lines: linear, baseline and linear diameter.
 
-use crate::math::{check_angles, check_points, check_sizes, reading, Frame, V};
+use crate::math::{check_angles, check_points, check_sizes, check_stored, reading, Frame, V};
 use crate::text::Label;
 use crate::{
     mils, ArrowPosition, DimError, Drawing, Finding, Measure, Reference, StoredText, Style,
@@ -34,6 +34,7 @@ impl Linear {
         check_points(&[a.point, b.point, self.at])?;
         check_edges(&self.references)?;
         check_angles(&[self.angle])?;
+        check_stored(self.stored_text)?;
         self.style.check()?;
         let mut out = Drawing::default();
         let spans = span(
@@ -91,6 +92,7 @@ impl Baseline {
         let mut ends = Vec::new();
         for (r, l) in measured.iter().zip(&self.lines) {
             check_points(&[l.at])?;
+            check_stored(l.stored_text)?;
             let s = span(
                 &mut out,
                 &Span {
