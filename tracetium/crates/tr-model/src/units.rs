@@ -43,6 +43,13 @@ pub fn inch(v: f64) -> Coord {
 pub const fn from_refeda(v: i64) -> Coord {
     v * 254
 }
+/// The largest length a reference file can hold: 32 bits of 1/10000 mil (about 5.4 m).
+pub const MAX_REFEDA: Coord = from_refeda(i32::MAX as i64);
+/// A length read from text in 1/10000 mil: `None` when it is not a number or outside [`MAX_REFEDA`] (a damaged file).
+pub fn read_refeda(v: f64) -> Option<Coord> {
+    let r = v.round();
+    (r.abs() <= i32::MAX as f64).then(|| from_refeda(r as i64))
+}
 pub fn to_mm(c: Coord) -> f64 {
     c as f64 / UNITS_PER_MM as f64
 }

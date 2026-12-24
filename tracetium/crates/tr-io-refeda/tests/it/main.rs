@@ -52,4 +52,5 @@ mod smartunion;
 mod source_link;
 mod temp_files;
 mod text_flags_write;
+mod through_hole_paste;
 mod tuning_pattern;
