@@ -82,8 +82,9 @@ fn the_edge_is_the_board_region_not_the_outline() {
 
 #[test]
 fn a_shared_edge_of_two_regions_is_no_board_edge() {
-    // split along a slanted line; the corners of the second region are rounded away from it or over it
-    for gap in [-from_refeda(1), 0, from_refeda(1)] {
+    // split along a slanted line; the corners of the second region are rounded away from it or over it, or lie
+    // 0.002 mil away (measured: RefEDA reports nothing there)
+    for gap in [-from_refeda(1), 0, from_refeda(1), from_refeda(20)] {
         let left = [
             at(0, 0),
             at(17 * MM, 0),
@@ -116,6 +117,26 @@ fn a_shared_edge_of_two_regions_is_no_board_edge() {
             across.add_track(Layer::Copper(0), from, to, 200 * UM, None);
             assert_eq!(found(&across.build()), 0, "a track over the line, {gap}");
         }
+    }
+}
+
+/// A gap of 1 mil is a board edge for RefEDA (measured), on both sides of it.
+#[test]
+fn a_gap_of_one_mil_between_two_regions_is_a_board_edge() {
+    let (left, right) = (20 * MM, 20 * MM + mil(1.0));
+    let mut b = start();
+    b.board_regions(vec![
+        rect(0, 0, left, 30 * MM),
+        rect(right, 0, 40 * MM, 30 * MM),
+    ]);
+    for (x, rows) in [
+        (left - KEPT, 0),
+        (left - KEPT + UM, 1),
+        (left, 1),
+        (right + KEPT - UM, 1),
+        (right + KEPT, 0),
+    ] {
+        assert_eq!(pad(&b, at(x, 15 * MM)), rows, "{x}");
     }
 }
 
