@@ -73,8 +73,8 @@ pub fn file_unit() -> Coord {
 }
 
 /// A length (or one coordinate) on the length grid of the file being edited ([`set_file_unit`]) – the ONE function
-/// for "onto the file grid": 1e-4 mil for a PcbDoc, whose writer refuses a value it cannot store exactly; 1 nm for a
-/// KiCad board, where 105.1 mm stays 105.1 mm instead of the nearest 1e-4 mil (105.100001 in the file).
+/// for "onto the file grid": 1e-4 mil for a PcbDoc, whose writer refuses a value it cannot store exactly (except for
+/// free tracks and new clearance rules, which it rounds the same way, Q-281); 1 nm for a KiCad board, where 105.1 mm stays 105.1 mm instead of the nearest 1e-4 mil (105.100001 in the file).
 pub fn file_len(v: Coord) -> Coord {
     let unit = file_unit();
     if unit == FILE_UNIT_REFEDA {

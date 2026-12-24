@@ -17,6 +17,7 @@ mod pcbwrite_nets;
 mod pcbwrite_params;
 mod pcbwrite_remove;
 mod pcbwrite_rules;
+mod pcbwrite_snap;
 pub mod project;
 pub mod records;
 pub mod sample;
