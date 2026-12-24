@@ -2623,6 +2623,17 @@ netclassopts_ok = _q487p.count(b"[PrjClassGen]\r\nNetClassSeparateForBusSections
 sheets_ok = sheets_ok and netclassopts_ok
 note_sheets("install_test.sh Q-487 netclassopts_ok")
 print("Q-487 netclassopts", netclassopts_ok, uq487.get("steps_done"), "/", uq487.get("steps_total"), file=sys.stderr)
+# QUEUE Q-384: netclasses – after two saves the board file has one net class: made as Signals, renamed to Mains, with
+# both nets; the class Scrap of the first save is gone
+uq384 = json.load(open(os.path.join(sys.argv[6], "ui_script_netclasses.json")))
+_q384c = _cfb_stream(os.path.join(sys.argv[6], "sample_netclasses", "Demo.PcbDoc"), "Classes6/Data")
+netclasses_saved = [_q384c.count(b"|NAME=Mains|KIND=0|SUPERCLASS=FALSE|M0=SIG|M1=GND|") == 1,
+                    _q384c.count(b"|KIND=0|") == 1,
+                    b"Signals" not in _q384c and b"Scrap" not in _q384c]
+netclasses_ok = netclasses_saved == [True] * 3 and uq384.get("ok") is True and uq384.get("steps_done") == uq384.get("steps_total")
+sheets_ok = sheets_ok and netclasses_ok
+note_sheets("install_test.sh Q-384 netclasses_ok")
+print("Q-384 netclasses", netclasses_saved, uq384.get("steps_done"), "/", uq384.get("steps_total"), file=sys.stderr)
 # QUEUE Q-171: q171dir – the directive placed from the Active Bar was mirrored / turned on the cursor and saved
 # (Child.SchDoc: the sample's directive plus one named Parameter Set with Orientation=1); the project file holds
 # Generate Net Classes for Buses back on after Set To Installation Defaults (one key, value 1)

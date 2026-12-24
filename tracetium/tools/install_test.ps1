@@ -3549,6 +3549,18 @@ $q487p = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::
 $netclassoptsOk = ((& $e54n $q487p "[PrjClassGen]`r`nNetClassSeparateForBusSections=1`r`nNetClassAutoNamedHarnessEnabled=1`r`n") -eq 1) -and ($uq487.ok -eq $true) -and ($uq487.steps_done -eq $uq487.steps_total)
 $sheetsOk = $sheetsOk -and $netclassoptsOk; Note-Sheets 'install_test.ps1 Q-487 netclassoptsOk'
 Write-Host "Q-487 netclassopts $netclassoptsOk $($uq487.steps_done) / $($uq487.steps_total)"
+# QUEUE Q-384: netclasses - after two saves the board file has one net class: made as Signals, renamed to Mains, with
+# both nets; the class Scrap of the first save is gone
+$uq384 = Read-Json (Join-Path $Out "ui_script_netclasses.json")
+$q384c = [System.Text.Encoding]::GetEncoding(28591).GetString((Get-CfbStream (Join-Path (Join-Path $Out "sample_netclasses") "Demo.PcbDoc") "Classes6/Data"))
+$netclassesSaved = @(
+  ((& $e54n $q384c "|NAME=Mains|KIND=0|SUPERCLASS=FALSE|M0=SIG|M1=GND|") -eq 1),
+  ((& $e54n $q384c "|KIND=0|") -eq 1),
+  ((-not $q384c.Contains("Signals")) -and (-not $q384c.Contains("Scrap")))
+)
+$netclassesOk = (@($netclassesSaved | Where-Object { $_ -ne $true }).Count -eq 0) -and ($netclassesSaved.Count -eq 3) -and ($uq384.ok -eq $true) -and ($uq384.steps_done -eq $uq384.steps_total)
+$sheetsOk = $sheetsOk -and $netclassesOk; Note-Sheets 'install_test.ps1 Q-384 netclassesOk'
+Write-Host "Q-384 netclasses $netclassesSaved $($uq384.steps_done) / $($uq384.steps_total)"
 # QUEUE Q-171: q171dir - the directive placed from the Active Bar was mirrored / turned on the cursor and saved
 # (Child.SchDoc: the sample's directive plus one named Parameter Set with Orientation=1); the project file holds
 # Generate Net Classes for Buses back on after Set To Installation Defaults (one key, value 1)

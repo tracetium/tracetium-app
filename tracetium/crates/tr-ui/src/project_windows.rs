@@ -96,6 +96,7 @@ impl TracetiumApp {
             autotune,
             pour_manager,
             edit_net,
+            net_classes,
             drc_run,
             dfm_dialog,
             dfm_run,
@@ -185,6 +186,7 @@ impl TracetiumApp {
         close_of(autotune, gone, |w| &w.doc);
         close_of(pour_manager, gone, |w| &w.doc);
         close_of(edit_net, gone, |w| &w.doc);
+        close_of(net_classes, gone, |w| &w.doc);
         close_of(dfm_dialog, gone, |w| &w.doc);
         close_of(paste_special, gone, |w| w);
         close_of(kicad_part, gone, |w| &w.doc);
@@ -293,6 +295,9 @@ impl TracetiumApp {
             .filter(|w| board(&w.doc).is_some_and(|b| w.changes(b)))
         {
             v.push(("Edit Net", &w.doc));
+        }
+        if let Some(w) = self.net_classes.as_ref().filter(|w| w.pending()) {
+            v.push((crate::net_classes::TITLE, &w.doc));
         }
         if let Some(w) = self.grid_editor.as_ref().filter(|w| w.grid != w.base) {
             v.push(("Grid Editor", &w.doc));

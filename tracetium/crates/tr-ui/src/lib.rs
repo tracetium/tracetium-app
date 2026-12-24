@@ -66,6 +66,7 @@ pub mod measure;
 pub mod messages;
 pub mod migrate;
 pub mod moveshape;
+pub mod net_classes;
 pub mod newproject;
 mod newproject_app;
 pub mod newproject_template;
@@ -1888,6 +1889,8 @@ pub struct TracetiumApp {
     pub pour_manager: Option<pour_manager::PourManager>,
     /// Q-102: the Edit Net window (right-click › Net Actions › Edit Net…).
     pub edit_net: Option<editnet::EditNet>,
+    /// Q-384: the Net Classes window (Design › Classes…).
+    pub net_classes: Option<net_classes::NetClasses>,
     /// Wall times of the router sessions' preview updates of this run, per session kind (Q-042 spec §7).
     pub preview_times: route::PreviewTimes,
     /// The batch check running on its worker thread (status bar: step, Esc / Cancel).
@@ -2063,6 +2066,7 @@ impl TracetiumApp {
             autotune: None,
             pour_manager: None,
             edit_net: None,
+            net_classes: None,
             preview_times: route::PreviewTimes::default(),
             drc_run: None,
             dfm_dialog: None,
@@ -6137,6 +6141,7 @@ impl TracetiumApp {
         self.auto_tune_window(ui);
         self.pour_manager_window(ui);
         self.edit_net_window(ui);
+        self.net_classes_window(ui);
         self.locked_ask_window(ui);
         self.annotate_window(ui);
         self.annotate_confirm_window(ui);
@@ -9854,6 +9859,7 @@ impl TracetiumApp {
                 }
                 ui.close();
             }
+            self.net_class_menu(ui); // Q-384
             ui.separator();
             // Q-044: one Update PCB Document entry per board of the project; on a board also Import Changes
             let boards = self.pcb_docs();

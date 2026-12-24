@@ -1671,12 +1671,7 @@ impl BoardBuilder {
     }
     pub fn add_net_class(&mut self, name: &str, nets: Vec<NetId>) -> NetClassId {
         let id = NetClassId(self.alloc(ObjKind::NetClass));
-        self.b.classes.insert(NetClass {
-            id,
-            name: name.into(),
-            nets,
-            absent: Vec::new(),
-        });
+        self.b.classes.insert(NetClass::new(id, name, nets));
         id
     }
     pub fn add_diff_pair(&mut self, name: &str, positive: NetId, negative: NetId) -> DiffPairId {
