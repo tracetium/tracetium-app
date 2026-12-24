@@ -821,6 +821,54 @@ pub(crate) const PAD_PASTE_SWITCH: usize = 185;
 pub(crate) const PASTE_TOP: u8 = 0x08;
 pub(crate) const PASTE_BOTTOM: u8 = 0x10;
 
+/// Paste setting of a through-hole pad, `g` = its geometry block of at least 103 bytes. A block too short for the
+/// switch has a manual paste switched off (measured on a block of 103 bytes). The model has one paste setting for both
+/// sides: a pad with paste on one side only is counted as skipped.
+fn through_hole_paste(g: &[u8], skipped: &mut Vec<String>) -> tr_model::Expansion {
+    let raw = i32_at(g, 86);
+    if g[101] != 2 {
+        return pad_expansion(raw, g[101]);
+    }
+    let switch = g.get(PAD_PASTE_SWITCH).copied().unwrap_or(0);
+    let (top, bottom) = (switch & PASTE_TOP != 0, switch & PASTE_BOTTOM != 0);
+    if !top && !bottom {
+        return tr_model::Expansion::None;
+    }
+    if top != bottom {
+        skipped.push(
+            "through-hole pad with manual paste on one side only (read as paste on both sides)"
+                .into(),
+        );
+    }
+    let counts = switch & 4 == 0 && (switch & 2 != 0 || switch & 1 == 0);
+    pad_expansion(if counts { raw } else { 0 }, 2)
+}
+
+/// How the manual masks of a through-hole pad differ between its sides; `g` = its geometry block, `p` = the pad with the
+/// masks of that block, `tented` = its tenting bits (top, bottom).
+fn mask_sides(g: &[u8], p: &tr_model::Pad, tented: (bool, bool)) -> tr_model::MaskSides {
+    let one = |top: bool, bottom: bool| match (top, bottom) {
+        (true, false) => Some(Side::Top),
+        (false, true) => Some(Side::Bottom),
+        _ => None,
+    };
+    let switch = g.get(PAD_PASTE_SWITCH).copied().unwrap_or(0);
+    let manual = g.get(102) == Some(&2);
+    let own = (manual && !tented.1 && g.len() >= PAD_BOTTOM + 5 && g[PAD_BOTTOM] == 1)
+        .then(|| pad_expansion(i32_at(g, PAD_BOTTOM + 1), 2))
+        .filter(|below| *below != p.solder_mask);
+    tr_model::MaskSides {
+        no_paste: one(switch & PASTE_TOP == 0, switch & PASTE_BOTTOM == 0)
+            .filter(|_| g.get(101) == Some(&2)),
+        tented: one(tented.0, tented.1).filter(|_| manual),
+        own_bottom: own.map(|below| (below, p.solder_mask)),
+    }
+}
+
+/// Flag byte "the bottom side has its own solder value" of a through-hole pad's geometry block; the value follows it.
+/// Shorter records have neither.
+pub(crate) const PAD_BOTTOM: usize = 120;
+
 /// Head flag of a polygon pour's track that runs along the pour's border (N-051, measured: border 0x000E, hatch
 /// 0x000C).
 pub(crate) const POUR_OUTLINE_FLAG: u16 = 0x0002;
@@ -1407,7 +1455,11 @@ pub fn read_pcbdoc_mapped(
             // <= PAD_NO_OPENING means RefEDA writes no paste (41 pads) / no mask opening (18 pads) for that pad,
             // whatever the rule; other values keep the rule-driven expansion (unchanged)
             if g.len() >= 103 {
-                p.paste_mask = pad_expansion(i32_at(g, 86), g[101]);
+                p.paste_mask = if h.layer == 74 {
+                    through_hole_paste(g, &mut st.skipped)
+                } else {
+                    pad_expansion(i32_at(g, 86), g[101])
+                };
                 p.solder_mask = pad_expansion(i32_at(g, 90), g[102]);
             } else if g.len() >= 94 {
                 if i32_at(g, 86) <= PAD_NO_OPENING {
@@ -1428,6 +1480,9 @@ pub fn read_pcbdoc_mapped(
                 h.flags & VIA_TENTED_TOP != 0,
                 h.flags & VIA_TENTED_BOTTOM != 0,
             );
+            if h.layer == 74 {
+                p.read_sides = mask_sides(g, p, (tt, tb));
+            }
             if g.get(102) == Some(&2) {
                 apply_pad_tenting(p, h.layer, tt, tb, &mut st.skipped);
             } else if p.solder_mask == tr_model::Expansion::FromRules {

@@ -1751,6 +1751,7 @@ impl BoardBuilder {
             clearance: None,
             connect: None,
             flags: PrimFlags::default(),
+            read_sides: Default::default(),
         });
         id
     }
@@ -1785,6 +1786,7 @@ impl BoardBuilder {
             clearance: None,
             connect: None,
             flags: PrimFlags::default(),
+            read_sides: Default::default(),
         });
         id
     }
@@ -2784,6 +2786,10 @@ impl BoardBuilder {
                 // so the pad-local frame is mirrored in Y (offset lands, chamfered corners, custom shapes, hole offset /
                 // slot angle – LGEO #21; 0.13.1, was R(−θ) · Mx – the same world geometry).
                 x.rotation = norm_deg(180.0 - x.rotation);
+                // a bottom value of its own stays where it is, as in the file
+                let sides = &mut x.read_sides;
+                sides.no_paste = sides.no_paste.map(Side::flip);
+                sides.tented = sides.tented.map(Side::flip);
                 if let Some(h) = x.hole.as_mut() {
                     h.offset.y = -h.offset.y;
                     if let HoleKind::Slot { rotation, .. } = &mut h.kind {

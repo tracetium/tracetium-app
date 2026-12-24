@@ -340,9 +340,37 @@ pub struct Pad {
     /// Per-pad pour connection override.
     pub connect: Option<ConnectStyle>,
     pub flags: PrimFlags,
+    /// What the masks above cannot say: the difference between top and bottom. Read it with [`Pad::mask_sides`].
+    #[serde(default)]
+    pub read_sides: MaskSides,
+}
+
+/// How the manual masks of a through-hole pad differ between top and bottom in its file (Q-284); the default = no
+/// difference. Read from the file, never edited: it goes with the pad, so that a copy of it is saved from a record with
+/// the same sides or not at all.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub struct MaskSides {
+    /// The side a manual paste is missing on.
+    pub no_paste: Option<Side>,
+    /// The side whose manual solder mask is closed.
+    pub tented: Option<Side>,
+    /// A solder value of its own for the bottom (`Expansion::None` = closed), and the pad's `solder_mask` it was read
+    /// next to: a new solder mask replaces both.
+    pub own_bottom: Option<(Expansion, Expansion)>,
 }
 
 impl Pad {
+    /// The difference between the sides that still counts with the pad's masks as they are now.
+    pub fn mask_sides(&self) -> MaskSides {
+        let manual =
+            |e: Expansion, s: Option<Side>| s.filter(|_| matches!(e, Expansion::Manual(_)));
+        let s = self.read_sides;
+        MaskSides {
+            no_paste: manual(self.paste_mask, s.no_paste),
+            tented: manual(self.solder_mask, s.tented),
+            own_bottom: s.own_bottom.filter(|(_, with)| *with == self.solder_mask),
+        }
+    }
     pub fn is_smd(&self) -> bool {
         matches!(self.stack, PadStack::Smd { .. })
     }
