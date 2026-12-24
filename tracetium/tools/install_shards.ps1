@@ -28,6 +28,7 @@ function Get-InstallStepResources($step) {
   if ($step.copy_after) { [void]$r.Add((Get-ShardTop $step.copy_after[1])); [void]$r.Add((Get-ShardTop $step.copy_after[0])) }
   foreach ($k in @("project", "config_dir", "legacy_config_dir", "documents_dir")) { if ($step.$k) { [void]$r.Add([string]$step.$k) } }
   foreach ($p in @($step.patch)) { if ($p) { [void]$r.Add((Get-ShardTop $p.path)) } }
+  foreach ($u in @($step.uses)) { if ($u) { [void]$r.Add([string]$u) } }
   [void]$r.Add([string]$step.report)
   [void]$r.Add("run_" + ([string]$step.report -replace '\.[^./\\]*$', '') + ".log")
   if ($script:shardHookResources.ContainsKey([string]$step.script)) { foreach ($h in $script:shardHookResources[[string]$step.script]) { [void]$r.Add($h) } }

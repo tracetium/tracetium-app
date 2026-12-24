@@ -495,16 +495,16 @@ pub fn write_pcblib_footprint(
     let key = format!("{}/Data", fp.storage);
     let data = stream(&mut c, &key).ok_or_else(|| err(format!("{key} not in the library")))?;
     let (name, mem, _) = footprint_pcbdoc(&lib, &data, &LibModels::default())?;
-    let tmp_doc = path.with_extension("fp.PcbDoc.tmp");
+    let tmp_doc = crate::temp::Temp::beside(path, "fp.PcbDoc")?;
     let mut named = edited.clone();
     if named.name() != name {
         let mut b = tr_model::BoardBuilder::from_board(named);
         b.name(&name);
         named = b.build();
     }
-    let _st = crate::pcbwrite::write_pcbdoc(&named, &mem, &tmp_doc)?;
-    let written = std::fs::read(&tmp_doc)?;
-    let _ = std::fs::remove_file(&tmp_doc);
+    let _st = crate::pcbwrite::write_pcbdoc(&named, &mem, tmp_doc.path())?;
+    let written = std::fs::read(tmp_doc.path())?;
+    drop(tmp_doc);
     // records the edit dropped: (kind, ordinal within the kind) of every original object missing in `named`
     let (orig, _, map) = crate::pcbdoc::read_pcbdoc_mapped(&name, &mem)?;
     let mut dropped: std::collections::BTreeSet<(u8, usize)> = Default::default();
@@ -593,20 +593,19 @@ pub fn write_pcblib_footprint(
         };
         streams.push((n, d));
     }
-    let tmp = path.with_extension("PcbLib.tmp");
-    crate::records::write_compound_like(&tmp, Some(template), &streams)?;
-    let back = read_pcblib_bytes(&std::fs::read(&tmp)?)?;
+    let tmp = crate::temp::Temp::beside(path, "PcbLib")?;
+    crate::records::write_compound_like(tmp.path(), Some(template), &streams)?;
+    let back = read_pcblib_bytes(&std::fs::read(tmp.path())?)?;
     let ok = back
         .iter()
         .find(|f| f.storage == fp.storage)
         .is_some_and(|f| crate::pcbwrite::board_difference_by_value(&f.board, &named).is_none());
     if !ok {
-        let _ = std::fs::remove_file(&tmp);
         return Err(err(
             "PcbLib writer self-check failed – library not replaced",
         ));
     }
-    std::fs::rename(&tmp, path)?;
+    tmp.replace(path)?;
     Ok(())
 }
 
@@ -769,13 +768,10 @@ fn finish_lib(
     streams: &[(String, Vec<u8>)],
     path: &std::path::Path,
 ) -> crate::Result<()> {
-    let tmp = path.with_extension("PcbLib.tmp");
-    crate::records::write_compound_like(&tmp, Some(template), streams)?;
-    if let Err(e) = read_pcblib_bytes(&std::fs::read(&tmp)?) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(e);
-    }
-    std::fs::rename(&tmp, path)?;
+    let tmp = crate::temp::Temp::beside(path, "PcbLib")?;
+    crate::records::write_compound_like(tmp.path(), Some(template), streams)?;
+    read_pcblib_bytes(&std::fs::read(tmp.path())?)?;
+    tmp.replace(path)?;
     Ok(())
 }
 
@@ -1621,9 +1617,9 @@ pub fn add_pcblib_footprint_with_bodies(
     ]));
     streams.push((format!("/{name}/Parameters"), params));
     streams.push((format!("/{name}/WideStrings"), vec![1, 0, 0, 0, 0]));
-    let tmp = path.with_extension("PcbLib.new.tmp");
-    crate::records::write_compound_like(&tmp, Some(template), &streams)?;
-    let back = read_pcblib_bytes(&std::fs::read(&tmp)?);
+    let tmp = crate::temp::Temp::beside(path, "PcbLib.new")?;
+    crate::records::write_compound_like(tmp.path(), Some(template), &streams)?;
+    let back = read_pcblib_bytes(&std::fs::read(tmp.path())?);
     let ok = back.as_ref().is_ok_and(|fps| {
         fps.iter().any(|f| {
             f.name == name
@@ -1643,12 +1639,11 @@ pub fn add_pcblib_footprint_with_bodies(
         })
     });
     if !ok {
-        let _ = std::fs::remove_file(&tmp);
         return Err(err(format!(
             "new footprint did not read back equal – library not changed ({})",
             back.err().map(|e| e.to_string()).unwrap_or_default()
         )));
     }
-    std::fs::rename(&tmp, path)?;
+    tmp.replace(path)?;
     Ok(())
 }

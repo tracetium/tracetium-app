@@ -90,6 +90,14 @@ fn cases() -> Vec<Case> {
         p.param_name_shown = named;
         p
     };
+    let mut a3 = at(0, SchKind::Sheet, 0.0, 0.0);
+    for (k, v) in [
+        ("SheetStyle", "1"),
+        ("BorderOn", "T"),
+        ("TitleBlockOn", "T"),
+    ] {
+        a3.props.set(k, v);
+    }
     vec![
         Case {
             refs: "Q-355: Show Parameter Name draws name, colon, one space, value (measured); without it the value only",
@@ -208,16 +216,43 @@ fn cases() -> Vec<Case> {
             placeholder: None,
             dashes: None,
         },
+        Case {
+            refs: "Q-306: the title block of an A3 sheet was a placeholder; now the measured Standard block at the frame corner (15300, 200)",
+            // the baselines are measured, the checked point is half a text height above
+            objects: vec![a3],
+            additional: vec![],
+            texts: vec![
+                Text {
+                    string: "A3",
+                    near: Some(((11900.0, 500.0), 30.0)),
+                },
+                Text {
+                    string: "Drawn By:",
+                    near: Some(((13850.0, 250.0), 30.0)),
+                },
+            ],
+            absent: vec!["A4", "unsupported: title block"],
+            placeholders: 0,
+            placeholder: None,
+            dashes: None,
+        },
     ]
 }
 
+/// A 6000 × 4000 mil sheet without a border, or the page its first object describes when that is a sheet record.
 fn sheet(objects: Vec<SchObject>) -> Sheet {
-    let mut all = vec![SchObject::new(SchId(0), SchKind::Sheet)];
+    let page = objects.first().filter(|o| o.kind == SchKind::Sheet);
+    let (width, height) = page.map_or((mil(6000.0), mil(4000.0)), |o| Sheet::record_size(&o.props));
+    let border = page.is_some_and(|o| o.props.flag("BorderOn"));
+    let mut all = match page {
+        Some(_) => vec![],
+        None => vec![SchObject::new(SchId(0), SchKind::Sheet)],
+    };
     all.extend(objects);
     Sheet {
         file_name: "LookZoo.SchDoc".into(),
-        width: mil(6000.0),
-        height: mil(4000.0),
+        width,
+        height,
         fonts: vec![SchFont {
             name: "Arial".into(),
             size: 10,
@@ -229,7 +264,7 @@ fn sheet(objects: Vec<SchObject>) -> Sheet {
         snap_grid: mil(100.0),
         visible_grid: mil(100.0),
         area_color: 0,
-        border: false,
+        border,
         objects: all,
         header: Props::default(),
         raw_header: None,
@@ -452,6 +487,41 @@ fn every_fixed_look_bug_keeps_its_fix() {
         }
     }
     assert!(failures.is_empty(), "look zoo:\n{}", failures.join("\n"));
+}
+
+/// Q-400: an Off Sheet Connector was drawn as a power symbol. Measured for the style Right: a stem of 70 mil and two
+/// chevrons with their apexes at 70 and 120 mil, the name 140 mil from the hot spot, level with the stem.
+#[test]
+fn an_off_sheet_connector_draws_its_chevrons() {
+    let mut o = at(1, SchKind::PowerPort, 1000.0, 1000.0);
+    o.text = "ZOO_OS".into();
+    o.style = 1;
+    o.props.set("IsCrossSheetConnector", "T");
+    let scene = painted(&sheet(vec![o]));
+    let ends: Vec<_> = scene
+        .paths
+        .iter()
+        .map(|p| {
+            let whole = |k: usize| (p.points[k].0.round(), p.points[k].1.round());
+            (whole(0), whole(1))
+        })
+        .collect();
+    let want = [
+        ((1000.0, 1000.0), (1070.0, 1000.0)),
+        ((1070.0, 1000.0), (1020.0, 1050.0)),
+        ((1070.0, 1000.0), (1020.0, 950.0)),
+        ((1120.0, 1000.0), (1070.0, 1050.0)),
+        ((1120.0, 1000.0), (1070.0, 950.0)),
+    ];
+    assert_eq!(ends, want);
+    let [(text, (x, y))] = &scene.texts[..] else {
+        panic!("one name: {:?}", scene.texts);
+    };
+    assert_eq!(text, "ZOO_OS");
+    assert!(
+        (x - 1140.0).abs() < 3.0 && (y - 1000.0).abs() < 3.0,
+        "{x}, {y}"
+    );
 }
 
 /// Q-428: a sheet whose record has `ReferenceZonesOn=T` was drawn with reference zones; the key switches them off. The

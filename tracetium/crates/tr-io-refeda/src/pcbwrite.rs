@@ -338,7 +338,7 @@ fn template_record<'a>(recs: &[&'a [u8]], prefer_len: Option<usize>) -> Option<&
 mod polygons;
 use polygons::{
     hatch_fill_as_tracks, hatch_keys, patch_polygon_records, pour_over_style, pour_track_head,
-    pour_track_leaves, pour_track_ok, SHELVED_NET_REFUSAL,
+    pour_track_leaves, pour_track_ok, write_restore_nets,
 };
 
 fn net_index(net: Option<tr_model::NetId>, map: &crate::pcbdoc::SourceMap) -> crate::Result<u16> {
@@ -650,9 +650,6 @@ fn new_polygon_record(
             "Remove Necks with Obey Rules needs a neck width above 0 to be saved",
         ));
     }
-    if p.shelved && p.net.is_some() {
-        return Err(err(SHELVED_NET_REFUSAL));
-    }
     // Q-121: HATCHSTYLE, TRACKWIDTH and GRIDSIZE of the fill mode (N-051, measured)
     let hatch = hatch_keys(s);
     let mut t = format!(
@@ -671,7 +668,8 @@ fn new_polygon_record(
         "|SHELVED={}|RESTORELAYER={}|RESTORENET=|REMOVEISLANDSBYAREA={}|REMOVENECKS={}|AREATHRESHOLD={area}|\
          ARCRESOLUTION={}|NECKWIDTHTHRESHOLD={}{}|POUROVERSTYLE={}|NAME={}|POURINDEX={}|IGNOREVIOLATIONS={}|\
          OPTIMALVOIDROTATION=TRUE|OBEYPOLYGONCUTOUT=TRUE",
-        // shelved (N-051, measured): SHELVED=TRUE + RESTORELAYER = the layer it had, LAYER unchanged
+        // shelved (N-051, measured): SHELVED=TRUE + RESTORELAYER = the layer it had, LAYER unchanged; RESTORENET is
+        // filled by `write_restore_nets`
         tf(p.shelved),
         if p.shelved { lname.as_str() } else { "UNKNOWN" },
         tf(islands),
@@ -713,7 +711,8 @@ fn new_polygon_record(
 /// UNIONINDEX=0|ARCRESOLUTION=0.5mil|ISSHAPEBASED=FALSE|CAVITYHEIGHT=0mil` + NUL – identical in both streams on
 /// every corpus board); layer byte + `V7_LAYER`, net, hole count, `KIND` and `SUBPOLYINDEX=-1` set from the region.
 /// `KIND` = 0 solid copper, 1 polygon pour cutout, 3 board cutout (QUEUE Q-053; the corpus records of kind 1 and 3
-/// have the key set and the head of a free copper region – a board cutout on layer byte 74, `V7_LAYER=MULTILAYER`).
+/// have the key set and the head of a free copper region). A board cutout also gets RefEDA's own keys and layer byte
+/// (Q-224, measured: byte 56, `V7_LAYER=MULTILAYER|LAYER=KEEPOUT|KEEPOUT=TRUE|ISBOARDCUTOUT=TRUE`; `KIND` 0 or 3).
 /// The locked flag is the region's.
 fn new_free_region_record(
     rg: &tr_model::Region,
@@ -731,6 +730,7 @@ fn new_free_region_record(
                     p.split('|').any(|kv| kv == "KIND=0")
                         && !p.contains("PADINDEX")
                         && !p.contains("KEEPOUTRESTRICTIONS")
+                        && !p.contains("ISBOARDCUTOUT=TRUE")
                 })
         }
     };
@@ -759,9 +759,14 @@ fn new_free_region_record(
             )
         }
     };
+    let cutout = rg.kind == tr_model::RegionKind::BoardCutout;
     let mut r5 = vec![0u8; 5];
     r5.extend_from_slice(&head);
-    head_into(&mut r5, layer, net_index(rg.net, map)?);
+    head_into(
+        &mut r5,
+        if cutout { 56 } else { layer },
+        net_index(rg.net, map)?,
+    );
     if rg.flags.locked {
         let fl = u16::from_le_bytes([r5[6], r5[7]]) & !crate::pcbdoc::PRIM_UNLOCKED;
         r5[6..8].copy_from_slice(&fl.to_le_bytes());
@@ -790,6 +795,11 @@ fn new_free_region_record(
         // Q-143 (RefEDA 26 measured, refeda-session Item 6h): Cavity = KIND=4 with its depth in CAVITYHEIGHT
         tr_model::RegionKind::Cavity => "4",
     };
+    if cutout {
+        set_or_add_key(&mut props, "LAYER", "KEEPOUT");
+        set_or_add_key(&mut props, "KEEPOUT", "TRUE");
+        set_or_add_key(&mut props, "ISBOARDCUTOUT", "TRUE");
+    }
     set_or_add_key(&mut props, "KIND", kind);
     if rg.kind == tr_model::RegionKind::Cavity {
         set_or_add_key(&mut props, "CAVITYHEIGHT", &mil_text(rg.cavity_height));
@@ -3146,10 +3156,10 @@ fn rule_record(ordinal: u16, raw: &[(String, String)]) -> crate::Result<Vec<u8>>
     Ok(out)
 }
 
-/// Design rules (Q-041 phase 2): `Rules6/Data` is rebuilt only when a rule's record differs from the file. An
-/// untouched rule keeps its record bytes; an edited rule's record is rebuilt from `Rule::raw` (key order kept, only
-/// the touched values differ); a deleted rule's record is dropped; an added rule (a record cloned in the model) is
-/// written where [`crate::pcbwrite_rules::added_rules`] says, with a fresh `UNIQUEID` when it has none or one the file already uses.
+/// Design rules (Q-041 phase 2): `Rules6/Data` is rebuilt only when a rule's record differs from the file. An untouched
+/// rule keeps its record bytes; an edited rule's record is rebuilt from `Rule::raw` (key order kept, only the touched
+/// values differ); a deleted rule's record is dropped; an added rule (a record cloned in the model) is written where
+/// [`crate::pcbwrite_rules::added_rules`] says, with a fresh `UNIQUEID` when it has none or one the file already uses.
 /// `Rules6/Header` gets the count.
 fn patch_rules(
     streams: &mut Vec<(String, Vec<u8>)>,
@@ -4106,21 +4116,13 @@ fn plan(
     }
     // show designator / show comment: the byte-flagged designator / comment text of a component turned hidden or
     // visible → the component record's NAMEON / COMMENTON (the reader derives `hidden` from them)
+    let (flags_before, flags_after) = (TextFlags::new(orig), TextFlags::new(e));
     for c in e.components().iter() {
         for (role, key) in [
             (tr_model::TextRole::Designator, "NAMEON"),
             (tr_model::TextRole::Comment, "COMMENTON"),
         ] {
-            let flagged = |b: &Board| -> Vec<(tr_model::TextId, bool)> {
-                b.texts()
-                    .iter()
-                    .filter(|t| {
-                        t.component == Some(c.id) && t.role == role && !t.text.starts_with('.')
-                    })
-                    .map(|t| (t.id, t.hidden))
-                    .collect()
-            };
-            let (o, n) = (flagged(orig), flagged(e));
+            let (o, n) = (flags_before.of(c.id, role), flags_after.of(c.id, role));
             if o.len() != n.len() || o == n {
                 continue;
             }
@@ -4130,8 +4132,8 @@ fn plan(
             };
             st.comp_flags.entry(ix).or_default().push((key, show));
             for (tid, h) in n {
-                if let Some(t) = expect.text_mut(tid) {
-                    t.hidden = h;
+                if let Some(t) = expect.text_mut(*tid) {
+                    t.hidden = *h;
                 }
             }
         }
@@ -4915,7 +4917,7 @@ fn set_region_pad_index(r: &mut Vec<u8>, index: usize) -> crate::Result<()> {
 }
 
 /// Set `|key=value` in a text record body, appending it before the closing NUL when the key is missing.
-fn set_or_add_key(text: &mut Vec<u8>, key: &str, value: &str) {
+pub(crate) fn set_or_add_key(text: &mut Vec<u8>, key: &str, value: &str) {
     if set_key(text, key, |_| value.to_string()).is_ok() {
         return;
     }
@@ -5378,6 +5380,10 @@ fn patch_record(
     Ok(())
 }
 
+#[path = "pcbwrite_text_flags.rs"]
+mod text_flags;
+use text_flags::TextFlags;
+
 #[path = "pcbwrite_bodies.rs"]
 mod bodies;
 #[path = "pcbwrite_masks.rs"]
@@ -5402,11 +5408,7 @@ pub fn write_pcbdoc(
     let mut streams = crate::pcbwrite_remove::read_streams(template)?;
     let dropped = crate::pcbwrite_remove::remove_from_streams(&mut streams, &removal)?;
     let (reduced, reduced_map) = removal.reduce(&orig, &map, &dropped);
-    let tmp = path.with_extension("PcbDoc.rm.tmp");
-    crate::records::write_compound_like(&tmp, Some(template), &streams)?;
-    let bytes = std::fs::read(&tmp);
-    let _ = std::fs::remove_file(&tmp);
-    let bytes = bytes?;
+    let bytes = crate::records::compound_like_bytes(Some(template), &streams)?;
     // the pass and the reduced board must agree: what the reader makes of the reduced file has exactly the records
     // of the reduced source map and is the reduced board, object for object
     let (rb, _, rmap) = read_pcbdoc_mapped(edited.name(), &bytes)?;
@@ -6724,28 +6726,39 @@ fn write_pcbdoc_on(
     patch_drc_options(&mut streams, &orig, edited, &mut stats)?;
     patch_grids(&mut streams, &orig, edited, &mut stats)?;
     patch_outline(&mut streams, &orig, edited, &mut stats)?;
+    let polys = streams
+        .iter_mut()
+        .find(|(n, _)| n.trim_start_matches('/') == "Polygons6/Data");
+    if let Some((_, d)) = polys {
+        if write_restore_nets(d, &structure.add_polys, &orig, edited)? > 0 {
+            stats.streams.push("Polygons6/Data".into());
+        }
+    }
+    if crate::pcbwrite_origin::patch_origin(&mut streams, &orig, edited)? {
+        stats.patched += 1;
+        stats.streams.push("Board6/Data".into());
+    }
     stats.streams.sort();
-    let tmp = path.with_extension("PcbDoc.tmp");
-    crate::records::write_compound_like(&tmp, Some(template), &streams)?;
+    let tmp = crate::temp::Temp::beside(path, "PcbDoc")?;
+    crate::records::write_compound_like(tmp.path(), Some(template), &streams)?;
     // self-check: what was written must read back as the edited board
-    let back = std::fs::read(&tmp)?;
+    let back = std::fs::read(tmp.path())?;
     let (rb, _) = read_pcbdoc_bytes(edited.name(), &back)?;
     // Q-318: the free regions written at the end of both region streams – added and replaced (Q-053) ones, in
     // object id order like every appended record – read back after every region kept in place; a replaced region
     // that was not the last one moves there in the expected board too
     let reordered;
-    let expect: &Board = if structure
-        .add_free_regions
-        .iter()
-        .any(|id| orig.regions().get(*id).is_some())
-    {
+    let expect: &Board = if !structure.add_free_regions.is_empty() {
         let mut b = BoardBuilder::from_board(edited.clone());
         let mut appended = structure.add_free_regions.clone();
         appended.sort_unstable_by_key(|id| id.0);
         for id in &appended {
-            let Some(r) = edited.region(*id).cloned() else {
+            let Some(mut r) = edited.region(*id).cloned() else {
                 continue;
             };
+            // `region_rings` turns every ring; RefEDA's own cut-out records run counter-clockwise (Q-224)
+            r.shape.outer = r.shape.outer.cw();
+            (r.shape.holes.iter_mut()).for_each(|h| *h = h.ccw());
             b.remove(*id);
             let n = b.add_region(r.layer, r.shape.clone(), r.kind, r.net);
             if let Some(x) = b.region_mut(n) {
@@ -6835,6 +6848,7 @@ fn write_pcbdoc_on(
         })
     })
     .or_else(|| rules_difference(&rb, edited, &map))
+    .or_else(|| crate::pcbwrite_origin::origin_difference(&rb, edited))
     .or_else(|| {
         (rb.drc_options() != edited.drc_options())
             .then(|| "Design Rule Checker options differ after the write".to_string())
@@ -6865,13 +6879,12 @@ fn write_pcbdoc_on(
         })
     });
     if let Some(diff) = diff {
-        let _ = std::fs::remove_file(&tmp);
         return Err(err(format!(
             "writer self-check failed, file not replaced: {}",
             diff.chars().take(4000).collect::<String>()
         )));
     }
-    std::fs::rename(&tmp, path)?;
+    tmp.replace(path)?;
     Ok(stats)
 }
 
