@@ -93,6 +93,8 @@ pub struct CompiledRule {
     pub name: String,
     pub priority: u32,
     pub enabled: bool,
+    /// For objects of the same net only (`NetScope::SameNet`).
+    pub same_net: bool,
     pub scope1: CompiledScope,
     /// `Some` for binary rule types.
     pub scope2: Option<CompiledScope>,
@@ -133,6 +135,8 @@ pub struct RuleSet {
     by_type: BTreeMap<RuleType, (usize, usize)>,
     issues: Vec<ScopeIssue>,
     objects: usize,
+    /// Net of every object row.
+    nets: Vec<Option<tr_model::NetId>>,
 }
 
 fn quote(s: &str) -> String {
@@ -245,6 +249,7 @@ impl RuleSet {
                 name: r.name.clone(),
                 priority: r.priority,
                 enabled: r.enabled,
+                same_net: r.net_scope == tr_model::NetScope::SameNet,
                 scope1: s1,
                 scope2: s2,
             });
@@ -298,6 +303,7 @@ impl RuleSet {
             by_type,
             issues,
             objects: n,
+            nets: facts.rows().iter().map(|r| r.net).collect(),
         }
     }
 
@@ -347,10 +353,13 @@ impl RuleSet {
     }
 
     /// The rule of type `ty` that applies to the pair (binary rule types): first enabled rule in priority order
-    /// with scope 1 selecting one object and scope 2 the other, in either order.
+    /// with scope 1 selecting one object and scope 2 the other, in either order. A rule for objects of the same net
+    /// only is left out when the nets differ.
     pub fn rule_for_pair(&self, ty: &RuleType, a: usize, b: usize) -> Lookup<'_> {
         let mut skipped = 0;
-        for r in self.of_type(ty).iter().filter(|r| r.enabled) {
+        let same_net = self.nets[a].is_some() && self.nets[a] == self.nets[b];
+        let usable = |r: &&CompiledRule| r.enabled && (same_net || !r.same_net);
+        for r in self.of_type(ty).iter().filter(usable) {
             let Some(s2) = &r.scope2 else {
                 // a unary rule asked as a pair: either object
                 match (r.scope1.bits.get(a), r.scope1.bits.get(b)) {

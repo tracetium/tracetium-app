@@ -1153,6 +1153,7 @@ pub struct ModelClearance {
     components: HashMap<u64, (String, String)>,
     /// name of every copper layer
     layer_names: Vec<String>,
+    vias_span_all: bool,
     /// (dense net, kind code, component) → index into `ctx_masks` (× layers)
     ctx_index: HashMap<(u32, u8, Option<u64>), u32>,
     ctx_masks: Vec<(Mask, Mask)>,
@@ -1255,9 +1256,11 @@ fn kind_code(o: &Obj) -> u8 {
 }
 
 /// Does the scope's value depend on the object (kind, component) rather than
-/// only on its net and layer?
+/// only on its net?
 fn object_scope(s: &Scope) -> bool {
     matches!(s, Scope::Component(_))
+        // a pad or via on all layers is not on the layer the pair is looked at on
+        || layer_scope(s)
         || scope_word(s, |w| {
             w.contains("component")
                 || w.contains("footprint")
@@ -1436,9 +1439,8 @@ impl ModelClearance {
                 .iter()
                 .map(|c| (c.id.0, (c.designator.clone(), c.footprint.clone())))
                 .collect(),
-            layer_names: (0..n)
-                .map(|l| b.stackup().layer_name(Layer::Copper(l)))
-                .collect(),
+            layer_names: b.copper_names(),
+            vias_span_all: b.vias_span_all(),
             ctx_index: HashMap::new(),
             ctx_masks: Vec::new(),
         };
@@ -1506,7 +1508,9 @@ impl ModelClearance {
             component: component.map(|c| c.0.as_str()),
             diff_pair: nc.diff_pair.as_deref(),
         };
+        let names: Vec<&str> = self.layer_names.iter().map(String::as_str).collect();
         let known = Known {
+            all_layers: self.vias_span_all.then_some(&names[..]),
             copper_count: Some(self.n_layers),
             layer_name: self.layer_names.get(l as usize).map(String::as_str),
             footprint: component.map(|c| c.1.as_str()),
@@ -1540,6 +1544,9 @@ impl ModelClearance {
     /// components.
     /// Rule edits are not covered (see [`Applied::rules_changed`]).
     pub fn is_current(&self, b: &Board, ctx: &[(ObjectId, ObjKind)]) -> bool {
+        if !self.obj_rules.is_empty() && self.vias_span_all != b.vias_span_all() {
+            return false;
+        }
         if ctx
             .iter()
             .any(|(_, k)| matches!(k, ObjKind::Net | ObjKind::NetClass | ObjKind::DiffPair))

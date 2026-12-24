@@ -96,40 +96,55 @@ struct Item {
     width: i64,
 }
 
-type Predicate = fn(&Item, u8) -> bool;
+impl Item {
+    /// The one layer a track or surface-mount pad is on; `None` = Multi-Layer (through-hole pads and vias).
+    fn layer(&self) -> Option<u8> {
+        matches!(self.what, What::Track | What::SmdPad).then_some(self.layers.0)
+    }
+}
+
+type Predicate = fn(&Item) -> bool;
 
 /// Scope texts and what they mean: nets 0 and 1 are the pair D1, nets 2 and 3 the class C1, component 0 is U1 with the
-/// footprint QFN. A layer is asked of tracks only – what it means for a pad on all layers is not this test's subject.
+/// footprint QFN. A pad or via on several layers is on Multi-Layer, not on any of them.
 const SCOPES: &[(&str, Predicate)] = &[
-    ("All", |_, _| true),
-    ("InNet('N2')", |i, _| i.net == Some(2)),
-    ("InNetClass('C1')", |i, _| matches!(i.net, Some(2 | 3))),
-    ("InDifferentialPair('D1')", |i, _| {
-        matches!(i.net, Some(0 | 1))
-    }),
-    ("InAnyDifferentialPair", |i, _| matches!(i.net, Some(0 | 1))),
-    ("InComponent('U1')", |i, _| i.comp == Some(0)),
-    ("InAnyComponent", |i, _| i.comp.is_some()),
-    ("HasFootprint('QFN')", |i, _| i.comp == Some(0)),
-    ("InAnyComponent And IsVia", |i, _| {
+    ("All", |_| true),
+    ("InNet('N2')", |i| i.net == Some(2)),
+    ("InNetClass('C1')", |i| matches!(i.net, Some(2 | 3))),
+    ("InDifferentialPair('D1')", |i| matches!(i.net, Some(0 | 1))),
+    ("InAnyDifferentialPair", |i| matches!(i.net, Some(0 | 1))),
+    ("InComponent('U1')", |i| i.comp == Some(0)),
+    ("InAnyComponent", |i| i.comp.is_some()),
+    ("HasFootprint('QFN')", |i| i.comp == Some(0)),
+    ("InAnyComponent And IsVia", |i| {
         i.comp.is_some() && i.what == What::Via
     }),
-    ("IsVia", |i, _| i.what == What::Via),
-    ("IsPad", |i, _| matches!(i.what, What::Pad | What::SmdPad)),
-    ("IsSMDPad Or IsTrack", |i, _| {
+    ("IsVia", |i| i.what == What::Via),
+    ("IsPad", |i| matches!(i.what, What::Pad | What::SmdPad)),
+    ("IsSMDPad Or IsTrack", |i| {
         matches!(i.what, What::SmdPad | What::Track)
     }),
-    ("IsTrack And OnTopLayer", |i, l| {
-        i.what == What::Track && l == 0
+    ("OnTopLayer", |i| i.layer() == Some(0)),
+    ("OnLayer('Bottom Layer')", |i| i.layer() == Some(LAYERS - 1)),
+    ("IsTrack And OnTopLayer", |i| {
+        i.what == What::Track && i.layer() == Some(0)
     }),
-    ("IsTrack And OnBottomLayer", |i, l| {
-        i.what == What::Track && l == LAYERS - 1
+    ("InNetClass('C1') And OnBottomLayer", |i| {
+        matches!(i.net, Some(2 | 3)) && i.layer() == Some(LAYERS - 1)
     }),
-    ("IsTrack And OnLayer('Core')", |i, l| {
-        i.what == What::Track && l == 1
+    ("IsTrack And OnLayer('Core')", |i| {
+        i.what == What::Track && i.layer() == Some(1)
     }),
-    ("InNet('N0') And IsTrack And Not OnLayer('Core')", |i, l| {
-        i.net == Some(0) && i.what == What::Track && l != 1
+    ("IsPad And Not OnTopLayer", |i| {
+        matches!(i.what, What::Pad | What::SmdPad) && i.layer() != Some(0)
+    }),
+    ("OnMultiLayer", |i| i.layer().is_none()),
+    // the last ones only on boards without blind vias
+    ("ExistsOnLayer('Core')", |i| {
+        i.layers.0 <= 1 && 1 <= i.layers.1
+    }),
+    ("InAnyNet And ExistsOnLayer('Bottom Layer')", |i| {
+        i.net.is_some() && i.layers.1 == LAYERS - 1
     }),
 ];
 
@@ -161,9 +176,10 @@ fn limits(
 ) -> Vec<Limit> {
     let stack = b.board().stackup().clone();
     let count = r.below(4) + 1;
+    let usable = SCOPES.len() - if b.board().vias_span_all() { 0 } else { 2 };
     (0..count)
         .map(|k| {
-            let one = |r: &mut Rng| SCOPES[r.below(SCOPES.len() as u64) as usize];
+            let one = |r: &mut Rng| SCOPES[r.below(usable as u64) as usize];
             let first = one(r);
             let second = if pairs && r.below(3) == 0 {
                 one(r)
@@ -252,7 +268,7 @@ fn case(seed: u64) -> Case {
             2 => {
                 let hole = r.um(100, 500);
                 let land = hole + r.um(20, 500);
-                let (from, to) = [(0, LAYERS - 1), (0, 1)][r.below(2) as usize];
+                let (from, to) = [(0, LAYERS - 1), (0, 1)][r.below(1 + seed % 2) as usize];
                 let id = b.add_via_span(at, land, hole, from, to, n);
                 b.via_mut(id).expect("via").component = c;
                 Item {
@@ -356,8 +372,8 @@ fn case(seed: u64) -> Case {
 /// (layer or 255, objects) → (rule name, limit); `None` = too close to the limit to say.
 type Rows = BTreeMap<(u8, Vec<u64>), Option<(String, i64)>>;
 
-fn first<'a>(rules: &'a [Limit], i: &Item, l: u8) -> Option<&'a Limit> {
-    rules.iter().find(|r| (r.a)(i, l))
+fn first<'a>(rules: &'a [Limit], i: &Item) -> Option<&'a Limit> {
+    rules.iter().find(|r| (r.a)(i))
 }
 
 fn put(rows: &mut Rows, key: (u8, Vec<u64>), actual: f64, rule: &Limit, limit: i64, over: bool) {
@@ -399,7 +415,7 @@ fn expected(c: &Case) -> [Rows; 4] {
                         i.land
                     }
                 };
-                let hit = |r: &&Limit| (r.a)(x, l) && (r.b)(y, l) || (r.a)(y, l) && (r.b)(x, l);
+                let hit = |r: &&Limit| (r.a)(x) && (r.b)(y) || (r.a)(y) && (r.b)(x);
                 let Some(rule) = c.clearance.iter().find(hit) else {
                     // no rule: the board's own default applies, which these boards do not test
                     clearance.insert((l, vec![x.id.0, y.id.0]), None);
@@ -411,7 +427,7 @@ fn expected(c: &Case) -> [Rows; 4] {
             }
         }
         if x.what == What::Track {
-            if let Some(rule) = first(&c.width, x, x.layers.0) {
+            if let Some(rule) = first(&c.width, x) {
                 let key = (x.layers.0, vec![x.id.0]);
                 let over = x.width > rule.max;
                 let limit = if over { rule.max } else { rule.min };
@@ -419,7 +435,7 @@ fn expected(c: &Case) -> [Rows; 4] {
             }
         }
         if let Some(h) = &x.hole {
-            if let Some(rule) = first(&c.hole, x, 255) {
+            if let Some(rule) = first(&c.hole, x) {
                 let over = x.width > rule.max;
                 let limit = if over { rule.max } else { rule.min };
                 let key = (255, vec![x.id.0]);
@@ -428,7 +444,7 @@ fn expected(c: &Case) -> [Rows; 4] {
             // the point of the hole farthest from the axis of the land is at one of its ends
             let reach = point_to_rod(h.a, &x.land).max(point_to_rod(h.b, &x.land)) + h.r;
             for l in x.layers.0..=x.layers.1 {
-                if let Some(rule) = first(&c.ring, x, l) {
+                if let Some(rule) = first(&c.ring, x) {
                     let key = (l, vec![x.id.0]);
                     put(&mut ring, key, x.land.r - reach, rule, rule.min, false);
                 }
@@ -520,19 +536,21 @@ fn two_pairs() -> tr_model::BoardBuilder {
     b
 }
 
-fn both_layers(gap_um: i64) -> Vec<(Option<Layer>, i64)> {
-    let row = |l| (Some(Layer::Copper(l)), gap_um * UM);
+type Row = (Option<Layer>, i64, String);
+
+fn both_layers(gap_um: i64, rule: &str) -> Vec<Row> {
+    let row = |l| (Some(Layer::Copper(l)), gap_um * UM, rule.to_string());
     vec![row(0), row(1)]
 }
 
-/// Layer and required gap of every clearance violation, and the warnings of the check.
-fn clearance_rows(b: &Board) -> (Vec<(Option<Layer>, i64)>, Vec<String>) {
+/// Layer, required gap and rule name of every clearance violation, and the warnings of the check.
+fn clearance_rows(b: &Board) -> (Vec<Row>, Vec<String>) {
     let options = BatchOptions {
         types: [RuleType::Clearance].into_iter().collect(),
         ..BatchOptions::default()
     };
     let r = run_batch(b, &options, &AtomicBool::new(false), &mut |_| {});
-    let row = |v: &Violation| (v.layer, v.required.unwrap_or(0));
+    let row = |v: &Violation| (v.layer, v.required.unwrap_or(0), v.rule_name.clone());
     (r.violations.iter().map(row).collect(), r.warnings)
 }
 
@@ -548,7 +566,11 @@ fn a_clearance_rule_for_the_tracks_of_one_layer_is_checked_on_that_layer() {
         b.add_rule("One", 1, Scope::Query(text.into()), Scope::All, gap(500));
         b.add_rule("Rest", 2, Scope::All, Scope::All, gap(100));
         let (rows, _) = clearance_rows(&b.build());
-        assert_eq!(rows, [(Some(Layer::Copper(layer)), 500 * UM)], "{text}");
+        assert_eq!(
+            rows,
+            [(Some(Layer::Copper(layer)), 500 * UM, "One".into())],
+            "{text}"
+        );
     }
 }
 
@@ -563,7 +585,7 @@ fn the_general_clearance_rule_is_checked_after_a_hundred_special_ones() {
     let kind = RuleKind::Clearance { gap: 500 * UM };
     b.add_rule("General", 101, Scope::All, Scope::All, kind);
     let (rows, warnings) = clearance_rows(&b.build());
-    assert_eq!(rows, both_layers(500));
+    assert_eq!(rows, both_layers(500, "General"));
     assert!(warnings.is_empty(), "{warnings:?}");
 }
 
@@ -591,11 +613,54 @@ fn a_same_net_clearance_rule_does_not_hide_the_rule_for_different_nets() {
     b.rule_mut(same).expect("rule").net_scope = NetScope::SameNet;
     b.add_rule("General", 2, Scope::All, Scope::All, gap(500));
     let (rows, warnings) = clearance_rows(&b.build());
-    assert_eq!(rows, both_layers(500));
+    assert_eq!(rows, both_layers(500, "General"));
     assert!(
         warnings
             .iter()
             .any(|w| w.contains("\"Same net\" is for objects of the same net")),
         "{warnings:?}"
     );
+}
+
+/// A through-hole pad of net A 0.2 mm from a track of net B.
+#[test]
+fn a_rule_for_one_layer_does_not_take_a_pad_on_all_layers() {
+    for (text, applies) in [
+        ("InNet('A') And OnLayer('Top Layer')", false),
+        ("OnLayer('Top Layer') And IsPad", false),
+        ("InNet('A') And ExistsOnLayer('Top Layer')", true),
+    ] {
+        let mut b = empty_board();
+        let (x, y) = (b.net("A"), b.net("B"));
+        let hole = Hole::round(400 * UM, true);
+        let shape = PadShape::round(800 * UM);
+        b.add_th_pad(None, "1", p(10_000, 10_000), shape, hole, Some(x));
+        let (from, to) = (p(10_700, 5_000), p(10_700, 15_000));
+        b.add_track(Layer::Copper(1), from, to, 200 * UM, Some(y));
+        let gap = |um: i64| RuleKind::Clearance { gap: um * UM };
+        b.add_rule("One", 1, Scope::Query(text.into()), Scope::All, gap(500));
+        b.add_rule("Rest", 2, Scope::All, Scope::All, gap(100));
+        let (rows, _) = clearance_rows(&b.build());
+        assert_eq!(rows.len(), usize::from(applies), "{text}: {rows:?}");
+    }
+}
+
+#[test]
+fn the_online_check_follows_a_changed_footprint() {
+    let mut b = two_pairs();
+    let c = b.add_component("U1", "SOT", p(0, 0), 0.0, Side::Top);
+    let track = b.board().tracks().iter().next().expect("track").id;
+    b.track_mut(track).expect("track").component = Some(c);
+    let gap = |um: i64| RuleKind::Clearance { gap: um * UM };
+    let scope = Scope::Query("HasFootprint('QFN')".into());
+    b.add_rule("QFN", 1, scope, Scope::All, gap(500));
+    b.add_rule("Rest", 2, Scope::All, Scope::All, gap(100));
+    b.take_changes();
+    let types = [RuleType::Clearance].into_iter().collect();
+    let mut online = OnlineState::new(b.board(), &types);
+    assert_eq!(online.len(), 0);
+    b.component_mut(c).expect("component").footprint = "QFN".into();
+    let changes = b.take_changes();
+    online.update(b.board(), Some(&changes), &types);
+    assert_eq!(online.len(), 1);
 }
