@@ -9,7 +9,7 @@
 //!   `_P` / `_N`; Net Identifier Scope (QUEUE Q-390, `HierarchyMode` of `[Design]`): which names connect the sheets. A
 //!   stored number this version does not know is named as such and stays in the file until a scope is chosen. Allow
 //!   Ports / Sheet Entries to Name Nets (`AllowPortNetNames`, `AllowSheetEntryNetNames`), Power Port Names Take Priority
-//!   (`PowerPortNamesTakePriority`).
+//!   (`PowerPortNamesTakePriority`), Higher Level Names Take Priority (`NameNetsHierarchically`).
 //! * **Connection Matrix** (QUEUE Q-171, P-schematic-0339) – the `[ERC Connection Matrix]` report level of every pair
 //!   of pin / port / sheet entry types that Compile uses for "Nets with possible connection problems"; a click
 //!   cycles No Report → Warning → Error → Fatal Error, the mirrored cell changes with it (the stored matrices are
@@ -115,12 +115,15 @@ pub struct Settings {
     pub entry_names: bool,
     /// `PowerPortNamesTakePriority`.
     pub power_names_first: bool,
+    /// `NameNetsHierarchically`.
+    pub higher_level_first: bool,
 }
 
 /// The boxes of the Options tab below the scope.
 pub const PORT_NAMES: &str = "Allow Ports to Name Nets";
 pub const ENTRY_NAMES: &str = "Allow Sheet Entries to Name Nets";
 pub const POWER_FIRST: &str = "Power Port Names Take Priority";
+pub const HIGHER_FIRST: &str = "Higher Level Names Take Priority";
 
 /// Name and description of a net identifier scope in the Options tab (QUEUE Q-390).
 pub fn net_scope_text(s: tr_conn::Scope) -> (&'static str, &'static str) {
@@ -411,6 +414,7 @@ impl Settings {
             port_names: tr_conn::ports_name_nets(text),
             entry_names: tr_conn::sheet_entries_name_nets(text),
             power_names_first: tr_conn::power_ports_first(text),
+            higher_level_first: tr_conn::higher_level_first(text),
         }
     }
 
@@ -734,6 +738,11 @@ impl Settings {
                 original.power_names_first,
                 "PowerPortNamesTakePriority",
             ),
+            (
+                self.higher_level_first,
+                original.higher_level_first,
+                "NameNetsHierarchically",
+            ),
         ] {
             if now != was {
                 design.push((key.to_string(), u8::from(now).to_string()));
@@ -811,6 +820,7 @@ impl Settings {
                 self.port_names = d.port_names;
                 self.entry_names = d.entry_names;
                 self.power_names_first = d.power_names_first;
+                self.higher_level_first = d.higher_level_first;
             }
             // the reference's installation matrix is not documented: the button is off on this tab
             Tab::ConnectionMatrix => {}
@@ -951,6 +961,11 @@ impl Settings {
                 self.power_names_first,
                 original.power_names_first,
                 POWER_FIRST,
+            ),
+            (
+                self.higher_level_first,
+                original.higher_level_first,
+                HIGHER_FIRST,
             ),
         ] {
             if now != was {
@@ -1587,6 +1602,8 @@ fn options_tab(ui: &mut egui::Ui, w: &mut ProjectOptionsDialog, typing: bool) {
         .on_hover_text("In Flat and Global scope a wire between sheet entries that reaches no pin is named after an entry. A net with a pin never is");
     ui.checkbox(&mut w.now.power_names_first, POWER_FIRST)
         .on_hover_text("A net with a power port and a net label is named after the power port. Off: after the net label");
+    ui.checkbox(&mut w.now.higher_level_first, HIGHER_FIRST)
+        .on_hover_text("Of several names of one kind the one of the highest sheet names the net. Off: the first in the alphabet, as always in Flat and Global scope");
     ui.add_space(6.0);
     ui.strong("Allow Pin-Swapping Using These Methods");
     ui.checkbox(

@@ -5,7 +5,9 @@ use egui_kittest::kittest::Queryable;
 use egui_kittest::Harness;
 use std::path::PathBuf;
 use tr_io_refeda::sample::{write_sample_pcbdoc, write_schdoc_records};
-use tr_ui::projopts::{net_scope_text, Settings, Tab, ENTRY_NAMES, PORT_NAMES, POWER_FIRST};
+use tr_ui::projopts::{
+    net_scope_text, Settings, Tab, ENTRY_NAMES, HIGHER_FIRST, PORT_NAMES, POWER_FIRST,
+};
 use tr_ui::TracetiumApp;
 
 const TAIL: &str = "[Document1]\r\nDocumentPath=A.SchDoc\r\n[Document2]\r\nDocumentPath=B.SchDoc\r\n[Configuration1]\r\nName=\r\n";
@@ -154,7 +156,7 @@ fn a_project_without_the_key_is_automatic() {
     );
 }
 
-/// The three boxes below the scope: each is written as its own key, and ports then name the net.
+/// The boxes below the scope: each is written as its own key, and ports then name the net.
 #[test]
 fn what_names_a_net_is_chosen_and_written() {
     let head = "[Design]\r\nVersion=1.0\r\n";
@@ -170,6 +172,7 @@ fn what_names_a_net_is_chosen_and_written() {
         (PORT_NAMES, "AllowPortNetNames=1", "on"),
         (ENTRY_NAMES, "AllowSheetEntryNetNames=0", "off"),
         (POWER_FIRST, "PowerPortNamesTakePriority=1", "on"),
+        (HIGHER_FIRST, "NameNetsHierarchically=1", "on"),
     ] {
         h.state_mut().open_project_options();
         h.state_mut().project_options.as_mut().unwrap().tab = Tab::Options;
@@ -188,8 +191,13 @@ fn what_names_a_net_is_chosen_and_written() {
     }
     let mut d = Settings::from_text(&want, &[]);
     d.set_tab_defaults(Tab::Options);
-    let boxes = (d.port_names, d.entry_names, d.power_names_first);
-    assert_eq!(boxes, (false, true, false), "as in a new project");
+    let boxes = [
+        d.port_names,
+        d.entry_names,
+        d.power_names_first,
+        d.higher_level_first,
+    ];
+    assert_eq!(boxes, [false, true, false, false], "as in a new project");
     let _ = std::fs::remove_dir_all(prj.parent().unwrap());
 }
 
