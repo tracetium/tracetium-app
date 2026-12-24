@@ -7,6 +7,29 @@ fn header(n: usize) -> String {
     format!("Validate Demo: 2 sheets, 2 nets, {n} violations")
 }
 
+/// File › Open Project by Path… with the project file `path`.
+fn open_project(path: &str) -> Vec<(String, Step)> {
+    let k = |path: &str, s: Step| (c(path), s);
+    vec![
+        k("File", Step::Click(c("File"))),
+        k(
+            "File › Open Project by Path…",
+            Step::Click(c("Open Project by Path…")),
+        ),
+        k("Open Project › path field", Step::ClickTextInput),
+        k(
+            "Open Project › select all",
+            Step::Key(egui::Key::A, egui::Modifiers::COMMAND),
+        ),
+        k("Open Project › type the path", Step::Type(path.to_string())),
+        k("Open Project › Open", Step::Click(c("Open"))),
+        k(
+            "Projects panel shows Demo.PrjPcb",
+            Step::WaitLabel(c("Demo.PrjPcb"), 1),
+        ),
+    ]
+}
+
 /// QUEUE Q-402 step 2: an active Generic No ERC marker is honoured by Project › Validate. install_steps.json turns
 /// both pins of R1 on Child.SchDoc into Input pins (test input only), so Validate reports the pin checks on both
 /// nets: GND (pin 1 + the power port: floating input pin, unconnected objects) and SIG (pin 2 + the port: these two
@@ -19,26 +42,7 @@ pub(super) fn noerc_validate(arg: &str) -> Option<Vec<(String, Step)>> {
     let k = |path: &str, s: Step| (c(path), s);
     let sch = c("Child.SchDoc");
     let key = |name: &str, kk: egui::Key| k(name, Step::Key(kk, egui::Modifiers::NONE));
-    let open = || {
-        vec![
-            k("File", Step::Click(c("File"))),
-            k(
-                "File › Open Project by Path…",
-                Step::Click(c("Open Project by Path…")),
-            ),
-            k("Open Project › path field", Step::ClickTextInput),
-            k(
-                "Open Project › select all",
-                Step::Key(egui::Key::A, egui::Modifiers::COMMAND),
-            ),
-            k("Open Project › type the path", Step::Type(arg.to_string())),
-            k("Open Project › Open", Step::Click(c("Open"))),
-            k(
-                "Projects panel shows Demo.PrjPcb",
-                Step::WaitLabel(c("Demo.PrjPcb"), 1),
-            ),
-        ]
-    };
+    let open = || open_project(arg);
     // Project › Validate PCB Project and the header with the number of violations it must report
     let validate = |n: usize| {
         vec![
@@ -179,3 +183,167 @@ pub(super) fn noerc_validate(arg: &str) -> Option<Vec<(String, Step)>> {
 /// Violations Project › Validate reports on the sample project with both pins of R1 turned into Input pins: none in
 /// the untouched sample, 2 for GND, 3 for SIG.
 const ALL: usize = 5;
+
+/// QUEUE Q-400 step 1: an Off Sheet Connector joins only connectors and ports of its name. install_steps.json makes the
+/// power port on pin 1 of R1 a connector SIG and the port on pin 2 a net label SIG (test input only): Project ›
+/// Validate counts two nets and reports the shared name. The connector is picked on its own symbol (step 2: the outer
+/// chevron), set from Right to Left and renamed to OS1 in Properties: nothing is reported; File › Save All, Project ›
+/// Close Project, opened again from disk: the same (the install tests read the saved record, which must still be a
+/// connector).
+pub(super) fn off_sheet_connector(arg: &str) -> Option<Vec<(String, Step)>> {
+    let k = |path: &str, s: Step| (c(path), s);
+    let key = |name: &str, kk: egui::Key| k(name, Step::Key(kk, egui::Modifiers::NONE));
+    let sch = c("Child.SchDoc");
+    let clash = "[Error] Duplicate nets: SIG: 2 separate nets have this name";
+    let validate = |violations: usize| {
+        vec![
+            k("Project", Step::Click(c("Project"))),
+            k(
+                "Project › Validate PCB Project",
+                Step::Click(c("Validate PCB Project")),
+            ),
+            k(
+                &format!("Messages: 2 nets, {violations} violations"),
+                Step::WaitLabel(header(violations), 1),
+            ),
+        ]
+    };
+    let mut v = open_project(arg);
+    v.extend([
+        k(
+            "Projects › double-click Child.SchDoc",
+            Step::DoubleClick(c("Child.SchDoc"), false),
+        ),
+        k("Child.SchDoc tab open", Step::WaitTab(sch.clone())),
+        k("settle (view fitted)", Step::Frames(10)),
+    ]);
+    v.extend(validate(1));
+    v.extend([
+        k(
+            "Messages: connector and net label SIG are two nets",
+            Step::WaitPrefix(c(clash)),
+        ),
+        k(
+            "sheet: click the connector on its outer chevron (3110,4000) mil",
+            Step::ClickWorld(sch.clone(), 3110.0, 4000.0),
+        ),
+        k("settle (Properties)", Step::Frames(5)),
+        k(
+            "Properties: Off Sheet Connector",
+            Step::WaitLabel(c("Off Sheet Connector"), 1),
+        ),
+        k("Properties › Style shows Right", Step::Click(c("Right"))),
+        k("Style › Left", Step::Click(c("Left"))),
+        k("settle (Style)", Step::Frames(5)),
+        k("Properties › Text field (SIG)", Step::ClickField(c("SIG"))),
+        k("settle (field focused)", Step::Frames(5)),
+        k(
+            "select the old name",
+            Step::Key(egui::Key::A, egui::Modifiers::COMMAND),
+        ),
+        k("type OS1", Step::Type(c("OS1"))),
+        key("Enter applies the field", egui::Key::Enter),
+        k("settle", Step::Frames(5)),
+    ]);
+    v.extend(validate(0));
+    v.extend([
+        k(
+            "Messages: no shared net name",
+            Step::WaitNoPrefix(c("[Error] Duplicate nets:")),
+        ),
+        k("File", Step::Click(c("File"))),
+        k("File › Save All", Step::Click(c("Save All"))),
+        k("File", Step::Click(c("File"))),
+        k(
+            "File › Save All is disabled after saving",
+            Step::WaitEnabled(c("Save All"), false),
+        ),
+        key("close the menu (Escape)", egui::Key::Escape),
+        k("Project", Step::Click(c("Project"))),
+        k("Project › Close Project", Step::Click(c("Close Project"))),
+        k("project closed", Step::WaitTabGone(sch)),
+    ]);
+    v.extend(open_project(arg));
+    v.extend(validate(0));
+    v.push(k("settle", Step::Frames(5)));
+    Some(v)
+}
+
+/// QUEUE Q-400 step 3: Place › Off Sheet Connector on Child.SchDoc of the sample. Tab pauses: name LINK7, style Right;
+/// Space turns it up; two clicks place LINK7 and LINK8 (the name counts up); a click on the chevron of the first shows
+/// it in Properties; File › Save (the install tests read both records).
+pub(super) fn place_off_sheet_connector(arg: &str) -> Option<Vec<(String, Step)>> {
+    let k = |path: &str, s: Step| (c(path), s);
+    let key = |name: &str, kk: egui::Key| k(name, Step::Key(kk, egui::Modifiers::NONE));
+    let sch = c("Child.SchDoc");
+    let paused = c("PLACEMENT · PAUSED (Tab resumes)");
+    let mut v = open_project(arg);
+    v.extend([
+        k(
+            "Projects › double-click Child.SchDoc",
+            Step::DoubleClick(sch.clone(), false),
+        ),
+        k("Child.SchDoc tab open", Step::WaitTab(sch.clone())),
+        k("settle (view fitted)", Step::Frames(10)),
+        k("Place", Step::Click(c("Place"))),
+        k(
+            "Place › Off Sheet Connector",
+            Step::Click(c("Off Sheet Connector")),
+        ),
+        k(
+            "pointer at (5000,1000)",
+            Step::HoverWorld(sch.clone(), 5000.0, 1000.0),
+        ),
+        k("settle (menu closed)", Step::Frames(3)),
+        key("Space turns it up", egui::Key::Space),
+        key("Tab pauses the connector", egui::Key::Tab),
+        k("paused", Step::WaitLabel(paused.clone(), 1)),
+        k(
+            "Properties: Off Sheet Connector",
+            Step::WaitLabel(c("Off Sheet Connector"), 1),
+        ),
+        k(
+            "Properties › Name (OffSheet1)",
+            Step::ClickField(c("OffSheet1")),
+        ),
+        k("settle (field focused)", Step::Frames(5)),
+        k(
+            "select the automatic name",
+            Step::Key(egui::Key::A, egui::Modifiers::COMMAND),
+        ),
+        k("type LINK7", Step::Type(c("LINK7"))),
+        key("Enter applies the field", egui::Key::Enter),
+        k("Properties › Style shows Left", Step::Click(c("Left"))),
+        k("Style › Right", Step::Click(c("Right"))),
+        k("settle", Step::Frames(3)),
+        k("Resume placement", Step::Click(c("Resume placement"))),
+        k("resumed", Step::WaitGone(paused)),
+        k(
+            "click places LINK7 (5000,1000)",
+            Step::ClickWorld(sch.clone(), 5000.0, 1000.0),
+        ),
+        k("settle", Step::Frames(3)),
+        k(
+            "click places LINK8 (5600,1000)",
+            Step::ClickWorld(sch.clone(), 5600.0, 1000.0),
+        ),
+        k("settle", Step::Frames(3)),
+        key("Esc ends the placement", egui::Key::Escape),
+        k("settle", Step::Frames(3)),
+        k(
+            "click the outer chevron of LINK7 (5000,1110)",
+            Step::ClickWorld(sch, 5000.0, 1110.0),
+        ),
+        k("Properties › Text LINK7", Step::WaitLabel(c("LINK7"), 1)),
+        k("File", Step::Click(c("File"))),
+        k("File › Save", Step::Click(c("Save  Ctrl+S"))),
+        k("File", Step::Click(c("File"))),
+        k(
+            "File › Save is disabled after saving",
+            Step::WaitEnabled(c("Save  Ctrl+S"), false),
+        ),
+        key("close the menu (Escape)", egui::Key::Escape),
+        k("settle", Step::Frames(5)),
+    ]);
+    Some(v)
+}

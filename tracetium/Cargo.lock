@@ -3658,6 +3658,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "tr-dim"
+version = "0.8.0"
+dependencies = [
+ "tr-io-refeda",
+ "tr-model",
+]
+
+[[package]]
 name = "tr-edit"
 version = "0.8.0"
 dependencies = [
@@ -3804,12 +3812,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "tr-pdn-ac-extract"
+version = "0.8.0"
+dependencies = [
+ "tr-geom",
+ "tr-model",
+ "tr-pdn",
+ "tr-pdn-ac",
+ "tr-pdn-extract",
+]
+
+[[package]]
 name = "tr-pdn-cases"
 version = "0.8.0"
 dependencies = [
  "serde",
  "serde_json",
+ "tr-model",
  "tr-pdn",
+ "tr-pdn-extract",
 ]
 
 [[package]]
@@ -3827,6 +3848,7 @@ version = "0.8.0"
 dependencies = [
  "miniz_oxide 0.8.9",
  "tr-pdn",
+ "tr-pdn-ac",
 ]
 
 [[package]]
@@ -3909,6 +3931,8 @@ dependencies = [
  "tr-libgen",
  "tr-model",
  "tr-out",
+ "tr-pdn-extract",
+ "tr-pdn-tree",
  "tr-render",
  "tr-route",
  "windows-sys 0.59.0",

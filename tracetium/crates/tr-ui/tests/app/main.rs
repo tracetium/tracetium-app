@@ -3,9 +3,10 @@
 //! One test binary per group instead of one per file (Q-090): every binary links the whole tr-ui crate, and ~100 of
 //! them made the Windows test step exceed its time limit. Add a new test file to the group that fits and list it here.
 //! Own binaries on purpose: tests/gpu3d.rs (headless GPU, own CI step), tests/route_budget.rs (timing budget,
-//! asserted in release builds – other tests in the same process would load the CPU while it measures) and
+//! asserted in release builds – other tests in the same process would load the CPU while it measures),
 //! tests/mentions.rs + tests/mention_open.rs (they set tr_render's process-wide mention names, which every project
-//! opened by another test resets).
+//! opened by another test resets) and tests/speed_tables.rs (a table of times that is run by hand: other tests in the
+//! same process would load the CPU while it measures).
 //! tests/activebar.rs also owns its process: unrelated sheet-font requests must not
 //! consume the toolbar harness's immediate-repaint settling budget.
 //! Tests in one binary run in parallel threads of ONE process: a test that changes process-wide state (tr_render's
@@ -37,6 +38,10 @@ mod connections_q093;
 mod connections_q123;
 mod context_menu_q178;
 mod create_lib_symbol;
+mod cross_map;
+mod cross_probe;
+mod cross_select;
+mod ctrl_drag;
 mod dfm;
 mod dialogs_close;
 mod directives;
@@ -49,11 +54,13 @@ mod drc_options;
 mod eco;
 mod eco_kicad;
 mod editor_beta;
+mod entry_sync;
 mod filter_query_q124;
 mod find_similar;
 mod find_text;
 mod footprint_new_pad_designator;
 mod fpwizard;
+mod free_documents;
 mod gestures;
 mod harness_lib_doc;
 mod harness_mate;
@@ -65,6 +72,7 @@ mod keymap;
 mod kicad_stackup;
 mod layer_sets;
 mod layout;
+mod library_comment;
 mod location_links;
 mod mcp_guide;
 mod messages_jump;
@@ -81,8 +89,12 @@ mod new_project_template;
 mod noerc_symbol;
 mod online_drc;
 mod order;
+mod overlay_layout;
 mod palette;
+mod param_manager;
 mod params_grid;
+mod pdn_setup;
+mod pick_list;
 mod pin_placement;
 mod pin_properties;
 mod place_sheet_entry;
@@ -97,11 +109,15 @@ mod placement_tab_sheet;
 mod placement_tab_wire;
 mod pnp_variants_reference;
 mod power_port_styles;
+mod prjend;
+mod project_windows;
 mod properties;
 mod recent_all;
 mod recent_docs;
 mod refused_value;
 mod refused_value_board;
+mod replace_text;
+mod rule_value_connect;
 mod rules_editor;
 mod save_after_delete;
 mod save_all;
@@ -111,7 +127,9 @@ mod sch_clipboard;
 mod select_connected;
 mod select_physical;
 mod selection_filter;
+mod sheet_align;
 mod sheet_duplicate;
+mod sheet_page;
 mod sheet_snap;
 mod statusbar;
 mod sync_options;

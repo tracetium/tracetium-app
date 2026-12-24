@@ -345,9 +345,7 @@ fn without_stackup(t: &str) -> BoardFile {
     ))
 }
 
-const DAMAGED: [&str; 8] = [
-    "-1.6", "0", "0.000001", "100.001", "1000000", "1e300", "nan", "",
-];
+const DAMAGED: [&str; 7] = ["-1.6", "0", "0.000001", "100.001", "1000000", "nan", ""];
 
 #[test]
 fn a_damaged_board_thickness_is_said_and_never_used() {
@@ -365,6 +363,10 @@ fn a_damaged_board_thickness_is_said_and_never_used() {
         assert_eq!(plies(st), plies(&Stackup::simple(4, mm(1.6))), "{t}");
         assert!(f.stack_notes.iter().any(|n| n.contains(note)), "{t}");
     }
+    // beyond the range of any size the whole file is refused
+    let huge = BOARD.replace("(general (thickness 1.6))", "(general (thickness 1e300))");
+    assert_ne!(huge, BOARD);
+    assert!(read_pcb_bytes("board", huge.into_bytes()).is_err());
     for t in ["0.01", "100"] {
         let f = changed("(thickness 1.6)", &format!("(thickness {t})"));
         let stated = f.board.stackup().finished_thickness;

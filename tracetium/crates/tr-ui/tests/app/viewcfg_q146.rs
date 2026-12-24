@@ -140,6 +140,7 @@ fn object_visibility_hides_and_fades_object_kinds_and_a_hidden_kind_is_not_click
     h.state_mut().view_cfgs.current.set_look(
         ObjClass::Polygons,
         ObjLook {
+            draft: false,
             hidden: false,
             transparency: 70,
         },
@@ -153,6 +154,7 @@ fn object_visibility_hides_and_fades_object_kinds_and_a_hidden_kind_is_not_click
     h.state_mut().view_cfgs.current.set_look(
         ObjClass::Tracks,
         ObjLook {
+            draft: false,
             hidden: true,
             transparency: 0,
         },
@@ -276,6 +278,7 @@ fn configurations_are_chosen_created_saved_deleted_and_kept_across_sessions() {
     h.state_mut().view_cfgs.current.set_look(
         ObjClass::Vias,
         ObjLook {
+            draft: false,
             hidden: true,
             transparency: 0,
         },
@@ -340,13 +343,11 @@ fn layers_are_grouped_and_a_pair_shares_one_row() {
         let p = h.state_mut().project.as_mut().unwrap();
         let lb = p.boards.get_mut(DOC).unwrap().as_mut().unwrap();
         for side in [tr_model::layer::Side::Top, tr_model::layer::Side::Bottom] {
-            lb.scene.layers.push(tr_render::board::LayerMesh {
-                layer: tr_model::layer::Layer::Overlay(side),
-                color: egui::Color32::WHITE,
-                kind: Some(ObjClass::Tracks),
-                pos: Vec::new(),
-                idx: Vec::new(),
-            });
+            lb.scene.layers.push(tr_render::board::LayerMesh::empty(
+                tr_model::layer::Layer::Overlay(side),
+                egui::Color32::WHITE,
+                Some(ObjClass::Tracks),
+            ));
         }
     }
     h.run();
@@ -476,4 +477,49 @@ fn a_layer_colour_is_picked_with_its_swatch() {
         0,
         "the swatch again closes the picker"
     );
+}
+
+/// QUEUE Q-437: 3D bodies in the 2D view follow Object Visibility › 3D Bodies (off = not drawn) and its Draft box
+/// (outline without the hatch).
+#[test]
+fn object_visibility_hides_3d_bodies_and_drafts_them() {
+    use tr_model::{BodyModel, Contour, Layer, Rect};
+    let prj = tr_io_refeda::sample::write_sample_project(&dir("bodies")).unwrap();
+    let mut h = harness_with(&prj, TracetiumApp::new());
+    assert_eq!(stats(&h).bodies, 0, "the sample has no body");
+    {
+        let p = h.state_mut().project.as_mut().unwrap();
+        let lb = p.boards.get_mut(DOC).unwrap().as_mut().unwrap();
+        let mut b = tr_model::BoardBuilder::from_board(lb.board().clone());
+        let id = b.add_body(
+            None,
+            Layer::Mechanical(1),
+            tr_model::layer::Side::Top,
+            BodyModel::Extruded,
+            Point::ORIGIN,
+            [0.0; 3],
+            0,
+        );
+        let (lo, hi) = (Point::mm(10.0, 10.0), Point::mm(20.0, 15.0));
+        b.body_mut(id).unwrap().outline = Contour::rect(Rect::new(lo, hi));
+        lb.scene = tr_render::board::build_scene(&b.build());
+    }
+    h.run();
+    let drawn = |h: &Harness<'static, TracetiumApp>| (stats(h).bodies, stats(h).hatched_bodies);
+    assert_eq!(drawn(&h), (1, 1));
+    open_window(&mut h);
+    h.get_by_label("Object Visibility").click();
+    h.run();
+    for (what, want) in [
+        ("3D Bodies", (0, 0)),
+        ("3D Bodies", (1, 1)),
+        ("3D Bodies: Draft", (1, 0)),
+        ("3D Bodies: Draft", (1, 1)),
+    ] {
+        reveal(&mut h, what);
+        h.get_by_label(what).click();
+        h.run();
+        h.run();
+        assert_eq!(drawn(&h), want, "after a click on {what}");
+    }
 }

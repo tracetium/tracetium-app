@@ -5,6 +5,7 @@ install_test.sh runs every step in a row today. To run them in N workers later, 
 the out dir must stay together and keep their install_steps.json order. A group is a connected component of steps that
 touch the same declared resource (first path component under the out dir):
   project, fresh folders, config_dir, legacy_config_dir, copy_after from / to, fixture paths, patch paths, report,
+  uses (reports of earlier steps whose effect on the shared settings the step needs, e.g. Recent Projects),
   and the fixed helper files of the Linux hooks (hook_<script> in install_test.sh).
 A project that a step opens but does not write fresh is therefore in the group of the step that writes it.
 The group id is the index (0-based, install_steps.json order) of the group's first step - it depends only on the file.
@@ -15,6 +16,7 @@ Output: one line per step, in install_steps.json order: `<step index>|<script>|<
   lower group id), each to the shard with the fewest steps so far (ties: lower shard). install_shards.ps1 ports this.
 --check (exit 1 on a problem, summary on stderr):
   - a step opens a project that no step writes (fresh, fixture, copy_after target) at or before it,
+  - a step uses a report that no earlier step writes,
   - a step uses the pre-loop folders of install_test.sh (sample, export_design),
   - a resource ends up in two groups, or two groupings of the same file differ (not deterministic),
   - the 2-shard split of the Windows steps is not a partition of whole groups (a step in no shard or in two, a group
@@ -55,6 +57,7 @@ def resources(step):
     if step.get("copy_after"):
         r.add(top(step["copy_after"][0]))
     r |= {top(p["path"]) for p in step.get("patch") or []}
+    r |= set(step.get("uses") or [])
     r.add(step["report"])
     r.add("run_" + os.path.splitext(step["report"])[0] + ".log")
     r |= HOOK_RESOURCES.get(step["script"], set())
@@ -118,7 +121,12 @@ def shard_problems(steps, ids, sh, n):
 def check(steps, ids):
     problems = []
     seen = set()
+    reports = set()
     for i, s in enumerate(steps):
+        for u in s.get("uses") or []:
+            if u not in reports:
+                problems.append(f"step {i} '{s['script']}' uses '{u}', which no earlier step writes")
+        reports.add(s["report"])
         seen |= written(s)
         p = s.get("project")
         if p and p not in seen:

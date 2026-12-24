@@ -71,7 +71,7 @@ pub struct DfmDialog {
 pub struct DfmRun {
     pub doc: String,
     rx: mpsc::Receiver<Done>,
-    cancel: Arc<AtomicBool>,
+    pub(crate) cancel: Arc<AtomicBool>,
     progress: Arc<Mutex<(usize, usize, String)>>,
     started: std::time::Instant,
     profile: Profile,
