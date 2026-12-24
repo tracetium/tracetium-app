@@ -97,6 +97,13 @@ fn parse_limited(st: &[u8], mut left: usize) -> (Vec<EmbeddedImage>, Vec<String>
             break;
         };
         off += 4 + n;
+        // the picture is read all the same
+        if len >> 24 != 1 {
+            notes.push(format!(
+                "image {ix}: the record has the type {} instead of 1",
+                len >> 24
+            ));
+        }
         match image(rec, left) {
             Ok(im) => {
                 left -= im.bytes.len().min(left);
@@ -175,6 +182,21 @@ pub fn read_images_reported(bytes: &[u8]) -> (Vec<EmbeddedImage>, Vec<String>) {
     let mut data = Vec::new();
     if let Err(e) = s.read_to_end(&mut data) {
         return (Vec::new(), vec![format!("the image stream: {e}")]);
+    }
+    if data.is_empty() {
+        // nothing is lost when the sheet has no embedded image
+        let mut sheet = Vec::new();
+        let read = comp
+            .open_stream("/FileHeader")
+            .and_then(|mut s| s.read_to_end(&mut sheet));
+        let key = b"|EMBEDIMAGE=T";
+        let wanted = read.is_ok()
+            && sheet
+                .windows(key.len())
+                .any(|w| w.eq_ignore_ascii_case(key));
+        let note =
+            wanted.then(|| "the image stream is empty, the sheet has embedded images".into());
+        return (Vec::new(), note.into_iter().collect());
     }
     parse_storage_reported(&data)
 }
