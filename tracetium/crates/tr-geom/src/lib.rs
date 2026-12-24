@@ -29,6 +29,7 @@ pub mod prof;
 pub mod ratsnest;
 pub mod routed;
 pub mod shape;
+mod spoke_block;
 pub mod spokes;
 pub mod stored;
 pub mod synth;

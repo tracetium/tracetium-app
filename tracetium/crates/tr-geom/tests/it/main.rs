@@ -53,4 +53,5 @@ mod text_box;
 mod thermal_rotated;
 mod thin_piece_exempt;
 mod unnetted_pin_shorts;
+mod whole_spokes;
 mod window_local;
