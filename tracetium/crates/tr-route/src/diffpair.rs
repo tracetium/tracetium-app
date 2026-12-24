@@ -4293,7 +4293,9 @@ impl<'w> PairTuneSession<'w> {
                 ..ms
             };
             let t = compute(None, false, &msc, self.target)?;
-            let cap = skew_or_inf0(&walk).max(self.skew_tolerance);
+            // the members' vertices are rounded: the same skew comes out different by a few units
+            let rounding = (10 * tr_model::units::UNITS_PER_NM) as f64;
+            let cap = skew_or_inf0(&walk).max(self.skew_tolerance) + rounding;
             if t.as_ref().is_some_and(|x| x.bumps > 0)
                 && short(&t) < short(&walk) - ms.tolerance
                 && skew_or_inf0(&t) <= cap

@@ -23,3 +23,4 @@ mod modes;
 mod pair_wave;
 mod snap_margin;
 mod trim_stacked;
+mod tune_clip;
