@@ -8,7 +8,7 @@ use common::*;
 use std::collections::BTreeSet;
 use std::sync::atomic::AtomicBool;
 use tr_check::{run_batch, BatchOptions, OnlineState, Violation};
-use tr_model::rule_record::parse_length;
+use tr_model::rule_record::{length_text, parse_length};
 use tr_model::units::{from_refeda, to_refeda};
 use tr_model::{
     Board, BoardBuilder, Contour, Coord, Hole, Layer, PadShape, Point, Rect, RegionKind, RuleKind,
@@ -252,12 +252,48 @@ fn a_value_below_the_limit_is_reported_alike_for_the_drawn_and_the_stored_board(
     }
 }
 
-/// Arcs are flattened with an error of up to 100 nm, more than the 50 nm the check allows: round copper and a round
-/// board edge exactly at the limit must still pass, 2 µm short must not.
+/// A limit typed in mm is written into the rule record in mil with four decimals. Where that makes it larger, the value
+/// drawn at the typed limit is short of it by less than half a unit: no violation for the rules with a slack.
+#[test]
+fn a_limit_read_back_from_its_stored_text_is_kept_by_the_value_it_was_typed_for() {
+    let mut larger = 0;
+    for text in LIMITS {
+        let limit = parse_length(text);
+        let stored = parse_length(&length_text(limit));
+        assert!((stored - limit).abs() <= 127, "{text}: {limit} / {stored}");
+        larger += usize::from(stored > limit);
+        for case in CASES.into_iter().filter(|c| *c != Case::Ring) {
+            let found = messages(&board(case, stored, limit, 0, as_drawn), case);
+            assert!(found.is_empty(), "{case:?} {text}: {found:?}");
+        }
+    }
+    assert_eq!(larger, 2, "limits the text makes larger");
+}
+
+/// Measured in RefEDA: an odd hole diameter makes the gap of two holes half a file unit short, which is passed.
+#[test]
+fn a_hole_gap_half_a_file_unit_short_is_no_violation() {
+    let limit = parse_length("10mil");
+    let size = parse_length("20mil");
+    for (odd, rows) in [(0, 0), (1, 0), (2, 1)] {
+        let mut b = empty_board();
+        let (_, kind) = rule(Case::HoleToHole, limit);
+        b.add_rule("Limit", 1, Scope::All, Scope::All, kind);
+        let net = b.net("A");
+        for (x, hole) in [(0, size), (size + limit, size + from_refeda(odd))] {
+            b.add_via(Point::new(10 * MM + x, 10 * MM), 2 * size, hole, Some(net));
+        }
+        let found = messages(&b.build(), Case::HoleToHole);
+        assert_eq!(found.len(), rows, "{odd}: {found:?}");
+    }
+}
+
+/// Arcs are flattened with an error of up to 100 nm, more than the 50 nm the check allows: a round opening in copper
+/// and a round board edge exactly at the limit must still pass, 2 µm short must not.
 #[test]
 fn flattened_arcs_at_the_limit_are_no_violation() {
     let limit = parse_length("0.2mm");
-    let r = 1_234 * UM;
+    let r = 9_876 * UM;
     // every 5 degrees: the neighbour stands at a vertex of the flattened circle or between two of them
     for deg in (0..360).step_by(5) {
         let dir = |c: Point, d: Coord| {
@@ -267,15 +303,17 @@ fn flattened_arcs_at_the_limit_are_no_violation() {
         };
         for (short, rows) in [(0, 0), (2 * UM, 1)] {
             let centre = Point::new(20 * MM, 20 * MM);
-            // a via beside a pad with a free round shape
+            // a via in the round opening of a pad with a free shape: the chords of the opening lie nearer to the via
+            // than its arc (those of a round outside lie farther away, which never makes a violation)
             let mut b = empty_board();
             let (_, kind) = rule(Case::Clearance, limit);
             b.add_rule("Limit", 1, Scope::All, Scope::All, kind);
             let (a, other) = (b.net("A"), b.net("B"));
-            let shape = Shape::new(Contour::circle(Point::ORIGIN, r));
+            let mut shape = Shape::new(Contour::circle(Point::ORIGIN, r + MM));
+            shape.holes.push(Contour::circle(Point::ORIGIN, r));
             let pad = PadShape::Custom { shape };
             b.add_smd_pad(None, "1", centre, Layer::Copper(0), pad, Some(a));
-            let at = dir(centre, r + limit + 300 * UM - short);
+            let at = dir(centre, r - limit - 300 * UM + short);
             b.add_via(at, 600 * UM, 300 * UM, Some(other));
             let found = messages(&b.build(), Case::Clearance);
             assert_eq!(found.len(), rows, "pad, {deg} degrees, {short}: {found:?}");

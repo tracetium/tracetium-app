@@ -268,7 +268,7 @@ pub fn starved_thermal_findings(board: &Board, percent: u32, parallel: bool) -> 
 
 /// Copper clearance and board-edge clearance as Tools › Design Rule Check has reported them since R3 (also used by
 /// the RefEDA DRC series generator, tr-ui example drc_ladder): the board with every stored pour fill as copper
-/// regions, the copper-clearance violations (per-pair rule with evaluated queries, 1 µm tolerance, pour arc
+/// regions, the copper-clearance violations (per-pair rule with evaluated queries, 50 nm tolerance, pour arc
 /// resolution for poured copper) and the board-edge violations.
 pub fn drc_violations(
     board: &Board,
@@ -294,7 +294,7 @@ fn clearance_and_edge(
     let mut v = Vec::new();
     if clearance {
         let rule = tr_geom::model::ModelClearance::new(b);
-        // tolerance: pour-arc resolution for poured copper, 1 µm for other pairs
+        // tolerance: pour-arc resolution for poured copper, `pair_slack` for other pairs
         let arc_tol = pour_tolerance(board);
         let is_pour = |id: u64| matches!(b.kind_of(ObjectId(id)), Some(ObjKind::Region));
         let all = if parallel {
