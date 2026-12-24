@@ -282,19 +282,21 @@ pub fn drc_violations(
     Vec<tr_geom::drc::Violation>,
 ) {
     let (poured, _) = poured_board(board);
-    let (v, edge) = clearance_and_edge(board, &poured, true, true, false);
+    let g = tr_geom::model::from_model(&poured);
+    let (v, edge) = clearance_and_edge(board, &poured, &g, true, true, false);
     (poured, v, edge)
 }
 
+/// `g` = the geometry of `poured`.
 fn clearance_and_edge(
     board: &Board,
     poured: &Board,
+    g: &tr_geom::board::GeomBoard,
     clearance: bool,
     edge: bool,
     parallel: bool,
 ) -> (Vec<tr_geom::drc::Violation>, Vec<tr_geom::drc::Violation>) {
     let b = poured;
-    let g = tr_geom::model::from_model(b);
     let mut v = Vec::new();
     if clearance {
         let rule = tr_geom::model::ModelClearance::new(b);
@@ -302,9 +304,9 @@ fn clearance_and_edge(
         let arc_tol = pour_tolerance(board);
         let is_pour = |id: u64| matches!(b.kind_of(ObjectId(id)), Some(ObjKind::Region));
         let all = if parallel {
-            tr_geom::drc::check_board_par(&g, &rule)
+            tr_geom::drc::check_board_par(g, &rule)
         } else {
-            tr_geom::drc::check_board(&g, &rule)
+            tr_geom::drc::check_board(g, &rule)
         };
         v = all
             .into_iter()
@@ -317,7 +319,7 @@ fn clearance_and_edge(
             .collect();
     }
     let e = if edge {
-        tr_geom::model::check_board_edge(&g, b)
+        tr_geom::model::check_board_edge(g, b)
     } else {
         Vec::new()
     };
@@ -1096,13 +1098,15 @@ pub fn run_batch(
     let mut all: Vec<Violation> = Vec::new();
 
     stop_if_cancelled!("Clearance");
-    let (clr, edge) = clearance_and_edge(
-        board,
-        &poured,
+    let (clearance, outline) = (
         has(RuleType::Clearance),
         has(RuleType::BoardOutlineClearance),
-        opts.parallel,
     );
+    // the geometry of the poured board; the next step makes the one of `board` out of it
+    let geometry = (clearance || outline).then(|| tr_geom::model::from_model(&poured));
+    let (clr, edge) = geometry.as_ref().map_or_else(Default::default, |g| {
+        clearance_and_edge(board, &poured, g, clearance, outline, opts.parallel)
+    });
     all.extend(clr.iter().map(|v| {
         ctx.pair(
             RuleType::Clearance,
@@ -1140,7 +1144,14 @@ pub fn run_batch(
         || geo.widths
         || geo.necks;
     if any_geo {
-        let g = tr_geom::model::from_model(board);
+        let g = match geometry {
+            Some(g) => {
+                let regions = owner.keys().map(|id| ObjectId(*id));
+                let pours = board.polygons().iter().filter(|p| p.fill.is_some());
+                tr_geom::model::with_other_objects(g, board, regions, pours.map(|p| p.id.into()))
+            }
+            None => tr_geom::model::from_model(board),
+        };
         let found = check_all(&g, board, None, &geo);
         all.extend(found.iter().filter_map(|f| ctx.finding(f)));
     }

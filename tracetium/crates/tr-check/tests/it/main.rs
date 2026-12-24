@@ -21,5 +21,6 @@ mod padexit;
 mod report;
 mod rule_limit_rounding;
 mod ruleset;
+mod shared_geometry;
 mod surface;
 mod violation_message_precision;
