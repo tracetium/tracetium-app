@@ -217,6 +217,48 @@ fn the_net_under_the_pointer_follows_it_and_leaves_the_highlight_alone() {
 }
 
 #[test]
+fn a_faded_pour_and_a_picture_of_the_board_have_no_bright_net() {
+    let (mut h, _, _) = harness("faded");
+    h.state_mut().board_defaults.hover_net = true;
+    let (on, pour) = {
+        let p = h.state().project.as_ref().unwrap();
+        let b = p.boards[PCB].as_ref().unwrap().board();
+        let g = b.polygons().iter().next().unwrap();
+        (Point::new(mil(400.0), mil(400.0)), (g.id, g.net))
+    };
+    hover(&mut h, on);
+    assert_eq!(now(&h).net, pour.1);
+    h.state_mut().capture_canvas = true;
+    h.run();
+    assert_eq!(now(&h).net, None);
+    h.state_mut().capture_canvas = false;
+    h.run();
+    assert_eq!(now(&h).net, pour.1);
+    // the pour is dragged by its body
+    click(&mut h, on, egui::Modifiers::NONE);
+    assert_eq!(sel(&h), [pour.0.into()]);
+    h.run_steps(150);
+    button(&mut h, on, true, egui::Modifiers::NONE);
+    for d in [10.0, 20.0, 40.0] {
+        hover(&mut h, Point::new(on.x + mil(d), on.y));
+    }
+    let ghost = |h: &Ui| {
+        let p = h.state().project.as_ref().unwrap();
+        p.boards[PCB].as_ref().unwrap().ghost.clone()
+    };
+    assert_eq!(ghost(&h), [pour.0]);
+    assert_eq!(now(&h).net, None);
+    button(
+        &mut h,
+        Point::new(on.x + mil(40.0), on.y),
+        false,
+        egui::Modifiers::NONE,
+    );
+    h.run();
+    assert_eq!(ghost(&h), []);
+}
+
+#[test]
 fn nothing_changes_during_a_drag_or_behind_a_window() {
     let (mut h, [top, _], [first, second]) = harness("held");
     h.state_mut().board_defaults.hover_net = true;

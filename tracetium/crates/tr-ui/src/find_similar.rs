@@ -658,12 +658,11 @@ pub fn masked_sheet(
 pub fn masked_scene(
     ctx: &egui::Context,
     doc: &str,
-    revision: u64,
-    board: &Board,
+    lb: &crate::project::LoadedBoard,
     r: &ResultFilter,
 ) -> std::sync::Arc<tr_render::board::BoardScene> {
     let key = (
-        revision,
+        lb.ed.revision,
         r.ids.len(),
         r.ids
             .iter()
@@ -679,7 +678,11 @@ pub fn masked_scene(
             return sc;
         }
     }
-    let sc = std::sync::Arc::new(tr_render::board::build_id_scene(board, &r.ids));
+    let sc = std::sync::Arc::new(tr_render::board_part::id_scene(
+        lb.board(),
+        lb.whole_scene(),
+        &r.ids,
+    ));
     ctx.memory_mut(|m| m.data.insert_temp(id, (key, sc.clone())));
     sc
 }

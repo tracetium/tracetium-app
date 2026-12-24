@@ -15,7 +15,9 @@
 //! - whole view: the next frames of the same view
 //! - zoomed in: a frame of a window a tenth of the document wide, in its middle
 //! - pointer …: View › Cursor Information and Highlight Net Under Cursor with a pour over the bottom side: the work the
-//!   first move after an edit does once, a move, the first time over the net of the pour, and the frame with it bright
+//!   first move after an edit does once, a move, and the frame with the net of the pour bright
+//! - highlight, masked result: the bright copy of the poured net (Ctrl + click, or the pointer) and of the pour (Find
+//!   Similar Objects), made once
 //! - save: the whole file again after one object moved
 //! - rule check: Tools › Design Rule Check with its default options
 use egui::{Context, LayerId, Painter, Pos2};
@@ -245,7 +247,7 @@ fn context() -> Context {
 
 /// What the pointer adds to a frame, on `b` with a poured net that has a hole for every via.
 fn pointer_rows(table: &Table, n: usize, b: &Board, view: &View) {
-    use tr_render::{board::paint_board, board_hover};
+    use tr_render::{board::paint_board, board_hover, board_part};
     let mut e = BoardBuilder::from_board(b.clone());
     let net = e.net("GND");
     let mut copper = tr_model::Shape::new(b.outline().clone());
@@ -273,8 +275,12 @@ fn pointer_rows(table: &Table, n: usize, b: &Board, view: &View) {
     table.row(n, "pointer, a move", &t);
     assert_eq!(hit.and_then(|h| h.net), Some(net));
     let scene = tr_render::board::build_scene(&b);
-    let (t, bright) = Times::of(|| index.net_scene(&b, &scene, net));
-    table.row(n, "pointer, a new net", &t);
+    let nets = [net].into();
+    let (t, bright) = Times::of(|| board_part::net_scene(&b, Some(&scene), &nets));
+    table.row(n, "highlight, a new net", &t);
+    let ids = b.polygons().iter().map(|g| g.id.0).collect();
+    let (t, _) = Times::of(|| board_part::id_scene(&b, Some(&scene), &ids));
+    table.row(n, "masked result, new", &t);
     let ctx = context();
     let mut triangles = [0; 2];
     for (k, step) in ["whole view, poured", "the same, net bright"]

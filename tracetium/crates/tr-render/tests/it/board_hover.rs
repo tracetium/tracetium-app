@@ -1,9 +1,13 @@
-//! QUEUE Q-495: what lies under the pointer – only drawn copper counts, the active layer first – and the copper of one
-//! net taken out of the scene that is on the screen.
+//! QUEUE Q-495: what lies under the pointer – only drawn copper counts, the active layer first – and the bright
+//! copy of some objects made from the scene that is on the screen.
+use std::collections::BTreeSet;
 use tr_model::units::{mil, Point, Rect};
-use tr_model::{Board, BoardBuilder, Contour, Layer, NetId, ObjectId, Shape};
-use tr_render::board::{build_net_scene, build_scene, BoardScene};
+use tr_model::{Board, BoardBuilder, Contour, Layer, NetId, ObjectId, PadShape, Shape};
+use tr_render::board::{
+    build_id_scene, build_net_scene, build_scene, build_scene_ghosted, BoardScene,
+};
 use tr_render::board_hover::HoverIndex;
+use tr_render::board_part::{id_scene, net_scene};
 
 const TOP: Layer = Layer::Copper(0);
 const BOTTOM: Layer = Layer::Copper(1);
@@ -23,7 +27,7 @@ struct Made {
     via: ObjectId,
 }
 
-/// Net 0: a pour on both sides of the board with a hole of 40 × 40 mil in its middle and a second area; net 1: a track
+/// Net 0: a pad, a via and a pour on both sides of the board with a hole of 40 × 40 mil in its middle and a second area; net 1: a track
 /// on the top through that hole and a pour of its own; net 2: a via inside the first pour, a track on the bottom.
 fn board() -> Made {
     let mut b = BoardBuilder::new(2, mil(62.0));
@@ -40,6 +44,18 @@ fn board() -> Made {
         let g = b.add_polygon("S", layer, own.clone(), Some(nets[1]), Default::default());
         b.polygon_mut(g).unwrap().fill = Some(vec![Shape::new(own)]);
     }
+    let pad = PadShape::rect(mil(30.0), mil(30.0));
+    for layer in [TOP, BOTTOM] {
+        b.add_smd_pad(
+            None,
+            "1",
+            at(50.0, 450.0),
+            layer,
+            pad.clone(),
+            Some(nets[0]),
+        );
+    }
+    b.add_via(at(100.0, 450.0), mil(24.0), mil(12.0), Some(nets[0]));
     let track = b.add_track(
         TOP,
         at(190.0, 200.0),
@@ -96,25 +112,44 @@ fn only_drawn_copper_counts_and_the_active_layer_comes_first() {
     assert_eq!(net(at(900.0, 50.0), None), Some(sig));
 }
 
-/// Layer, corners and triangles of every mesh, sorted: the order of the layers is no part of it.
+/// Layer, kind, corners and triangles of every mesh in the drawing order.
 fn meshes(s: &BoardScene) -> Vec<String> {
-    let mut v: Vec<String> = (s.layers.iter())
+    (s.layers.iter())
         .map(|m| format!("{:?} {:?} {:?} {:?}", m.layer, m.kind, m.pos, m.idx))
-        .collect();
-    v.sort();
-    v
+        .chain([format!("{:?} {:?}", s.holes.pos, s.holes.idx)])
+        .chain([format!("{:?} {}", s.texts, s.bodies.len())])
+        .collect()
 }
 
 #[test]
-fn the_copper_of_a_net_comes_out_of_the_shown_scene() {
+fn a_part_with_the_pours_of_the_shown_scene_is_the_same_picture() {
     let m = board();
-    let index = HoverIndex::new(&m.board);
     let whole = build_scene(&m.board);
-    for net in m.nets {
-        let part = index.net_scene(&m.board, &whole, net);
-        let fresh = build_net_scene(&m.board, &[net].into());
-        assert!(!part.layers.is_empty());
-        assert_eq!(meshes(&part), meshes(&fresh));
-        assert_eq!(part.holes.idx, fresh.holes.idx);
+    let [gnd, sig, clk] = m.nets;
+    let sets: [&[NetId]; 6] = [&[], &[gnd], &[sig], &[clk], &[gnd, clk], &[gnd, sig, clk]];
+    for nets in sets {
+        let nets = nets.iter().copied().collect();
+        let fresh = meshes(&build_net_scene(&m.board, &nets));
+        assert_eq!(meshes(&net_scene(&m.board, Some(&whole), &nets)), fresh);
+        assert_eq!(meshes(&net_scene(&m.board, None, &nets)), fresh);
     }
+    // every pour alone and with the via, then all of them
+    let pours: Vec<u64> = m.board.polygons().iter().map(|g| g.id.0).collect();
+    let mut sets: Vec<BTreeSet<u64>> = pours.iter().map(|g| [*g, m.via.0].into()).collect();
+    sets.extend(pours.iter().map(|g| [*g].into()));
+    sets.push(pours.iter().copied().collect());
+    for ids in sets {
+        let fresh = meshes(&build_id_scene(&m.board, &ids));
+        assert_eq!(meshes(&id_scene(&m.board, Some(&whole), &ids)), fresh);
+    }
+}
+
+#[test]
+fn a_scene_without_all_pours_is_not_used() {
+    let m = board();
+    let first = m.board.polygons().iter().next().unwrap().id;
+    let (without, _) = build_scene_ghosted(&m.board, &[first]);
+    let nets = [m.nets[0]].into();
+    let fresh = meshes(&build_net_scene(&m.board, &nets));
+    assert_eq!(meshes(&net_scene(&m.board, Some(&without), &nets)), fresh);
 }

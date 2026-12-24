@@ -1214,12 +1214,13 @@ pub fn paint(
     doc: &str,
     cu: &mut ConnUi,
     bc: &mut BoardConnections,
-    ed: &tr_edit::BoardEditor,
+    lb: &crate::project::LoadedBoard,
     visible: &dyn Fn(tr_model::Layer) -> bool,
     current: Option<tr_model::Layer>,
     tool_active: bool,
     look: LineLook,
 ) {
+    let ed = &lb.ed;
     if bc.poll(ed) {
         // the status bar (drawn before the documents) shows the new count in the next frame
         ui.ctx().request_repaint();
@@ -1260,7 +1261,8 @@ pub fn paint(
             .as_ref()
             .is_some_and(|(r, nets, _)| *r == ed.revision && *nets == bc.highlight);
         if !fresh {
-            let scene = tr_render::board::build_net_scene(&ed.board, &bc.highlight);
+            let scene =
+                tr_render::board_part::net_scene(&ed.board, lb.whole_scene(), &bc.highlight);
             bc.hl_scene = Some((ed.revision, bc.highlight.clone(), scene));
         }
         if let Some((_, _, scene)) = &bc.hl_scene {

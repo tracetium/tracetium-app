@@ -19146,10 +19146,8 @@ impl Viewer<'_> {
                     t.tune_kind().is_some() || matches!(t, Tool::BoardRoute | Tool::BoardPairRoute)
                 }),
             choosing: self.pick_choice.is_some(),
-            highlighted: p
-                .connections
-                .get(doc)
-                .is_some_and(|c| !c.highlight().is_empty()),
+            plain: self.capture_canvas
+                || (p.connections.get(doc)).is_some_and(|c| !c.highlight().is_empty()),
         };
         cursor_info::update(ui, &painter, &resp, lb, self.board_defaults, &canvas);
         // connection lines + net highlight (Q-045), over the copper and below the selection
@@ -19166,7 +19164,7 @@ impl Viewer<'_> {
                 doc,
                 &mut p.conn_ui,
                 bc,
-                &lb.ed,
+                lb,
                 &|l| state.is_visible(l),
                 state.current,
                 self.tool.is_some(),
@@ -19200,7 +19198,7 @@ impl Viewer<'_> {
                     egui::Color32::from_black_alpha((a * 230.0) as u8),
                 );
             }
-            let scene = find_similar::masked_scene(ui.ctx(), doc, lb.ed.revision, lb.board(), r);
+            let scene = find_similar::masked_scene(ui.ctx(), doc, lb, r);
             tr_render::board::paint_partial(
                 &painter,
                 view,
