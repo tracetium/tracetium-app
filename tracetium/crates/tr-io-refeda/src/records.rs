@@ -12,38 +12,81 @@ pub enum Record {
     Binary { kind: u8, data: Vec<u8> },
 }
 
-/// Split a stream into records. A truncated tail is reported as an error.
+/// Split a stream into records. Damage is an error as in [`split_raw`].
 pub fn split(data: &[u8]) -> crate::Result<Vec<Record>> {
-    let mut out = Vec::new();
-    let mut i = 0usize;
-    while i + 4 <= data.len() {
-        let h = u32::from_le_bytes([data[i], data[i + 1], data[i + 2], data[i + 3]]);
-        let len = (h & 0x00FF_FFFF) as usize;
-        let kind = (h >> 24) as u8;
-        let start = i + 4;
-        let end = start + len;
-        if end > data.len() {
-            return Err(crate::Error::Format(format!(
-                "record at byte {i} runs past the end ({end} > {})",
-                data.len()
-            )));
-        }
-        let body = &data[start..end];
-        out.push(if kind == 0 {
+    let records = split_raw(data)?.into_iter().map(|(kind, record)| {
+        let body = &record[4..];
+        if kind == 0 {
             Record::Text(parse_props(body))
         } else {
             Record::Binary {
                 kind,
                 data: body.to_vec(),
             }
-        });
-        i = end;
+        }
+    });
+    Ok(records.collect())
+}
+
+/// What follows the last record: at most three bytes, too few for a header. Zeros carry nothing; anything else is the
+/// rest of a record whose length is damaged.
+fn check_tail(data: &[u8], end: usize) -> crate::Result<()> {
+    if data[end..].iter().any(|b| *b != 0) {
+        return Err(crate::Error::Format(format!(
+            "{} byte(s) after the last record at byte {end}",
+            data.len() - end
+        )));
+    }
+    Ok(())
+}
+
+/// Whether `body` (of a record of `kind`) holds whole records behind its own data: its length is damaged and swallowed
+/// them. A text ends at its NUL; what follows a pin's names is not known, so the records may start anywhere there.
+fn swallowed(kind: u8, body: &[u8]) -> bool {
+    match kind {
+        0 => body
+            .iter()
+            .position(|b| *b == 0)
+            .is_some_and(|end| only_records(&body[end + 1..])),
+        1 => (1..body.len()).any(|at| only_records(&body[at..])),
+        _ => false,
+    }
+}
+
+/// Whether `b` is one or more whole records (a text starts with `|`, a pin with its record number 2) and nothing else.
+fn only_records(mut b: &[u8]) -> bool {
+    let any = !b.is_empty();
+    while let Some((head, rest)) = b.split_first_chunk::<4>() {
+        let len = u32::from_le_bytes([head[0], head[1], head[2], 0]) as usize;
+        let start: &[u8] = match head[3] {
+            0 => b"|",
+            1 => &[2, 0, 0, 0],
+            _ => return false,
+        };
+        match rest.split_at_checked(len) {
+            Some((body, next)) if body.starts_with(start) => b = next,
+            _ => return false,
+        }
+    }
+    any && b.is_empty()
+}
+
+/// Split a stream into raw records: (type, full record bytes incl. the 4-byte header, payload range start). A record
+/// that runs past the end, bytes left over at the end and a record that holds the ones after it are errors.
+pub fn split_raw(data: &[u8]) -> crate::Result<Vec<(u8, &[u8])>> {
+    let out = split_raw_lenient(data)?;
+    check_tail(data, out.iter().map(|(_, r)| r.len()).sum())?;
+    if let Some(i) = out.iter().position(|(kind, r)| swallowed(*kind, &r[4..])) {
+        return Err(crate::Error::Format(format!(
+            "record {i} is too long, it holds the record(s) after it"
+        )));
     }
     Ok(out)
 }
 
-/// Split a stream into raw records: (type, full record bytes incl. the 4-byte header, payload range start).
-pub fn split_raw(data: &[u8]) -> crate::Result<Vec<(u8, &[u8])>> {
+/// [`split_raw`] for a stream whose reader cannot report anything yet and would drop every record on an error: only a
+/// record that runs past the end is one.
+pub(crate) fn split_raw_lenient(data: &[u8]) -> crate::Result<Vec<(u8, &[u8])>> {
     let mut out = Vec::new();
     let mut i = 0usize;
     while i + 4 <= data.len() {

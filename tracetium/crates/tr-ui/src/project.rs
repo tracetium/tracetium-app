@@ -76,6 +76,8 @@ pub struct OpenProject {
     /// Sheets whose Messages line about objects shown as placeholders was already written (Q-227: once per sheet
     /// and project open, whoever loaded the sheet first).
     pub unsupported_said: std::collections::HashSet<String>,
+    /// What the readers could not use of the libraries and sheet images (Q-250).
+    pub reader_notes: crate::reader_notes::ReaderNotes,
     /// Selected top-level objects per sheet document.
     pub selection: HashMap<String, Vec<tr_model::sch::SchId>>,
     /// Loaded boards (model + tessellated scene + read statistics) by document path.
@@ -138,6 +140,8 @@ pub struct OpenProject {
     pub loads: u64,
     /// The sheet ↔ board mapping made last (Q-233, [`crate::cross_map`]). Session state.
     pub cross: crate::cross_map::CrossCache,
+    /// What Cross Select Mode has carried over ([`crate::cross_select`]). Session state.
+    pub(crate) cross_seen: Option<crate::cross_select::Seen>,
 }
 
 /// Board view layer state (RefEDA: layer tabs at the bottom, View Configuration panel, single-layer mode Shift+S).
@@ -342,6 +346,7 @@ impl OpenProject {
             description: String::new(),
             sheets: HashMap::new(),
             unsupported_said: Default::default(),
+            reader_notes: Default::default(),
             boards: HashMap::new(),
             views: HashMap::new(),
             layers: HashMap::new(),
@@ -369,6 +374,7 @@ impl OpenProject {
             conn_defaults: Default::default(),
             loads: 0,
             cross: Default::default(),
+            cross_seen: None,
             kicad,
         })
     }
@@ -613,6 +619,11 @@ impl OpenProject {
                     }
                     let scene = tr_render::board::build_scene(&file.board);
                     let ed = tr_edit::BoardEditor::new(file.board.clone());
+                    // a stack-up that is not in the file, or not usable, is said in Messages with the board
+                    let stats = tr_io_refeda::pcbdoc::PcbReadStats {
+                        notes: file.stack_notes.clone(),
+                        ..Default::default()
+                    };
                     if let Some(k) = self.kicad.as_mut() {
                         k.boards.insert(doc.to_string(), file);
                     }
@@ -620,7 +631,7 @@ impl OpenProject {
                         ed,
                         scene,
                         scene_rev: 0,
-                        stats: Default::default(),
+                        stats,
                         modified_pours: Default::default(),
                         cutout_watch: Default::default(),
                         ghost: Vec::new(),
@@ -749,12 +760,10 @@ impl OpenProject {
         }
         if !self.libs.contains_key(doc) {
             let path = self.resolve(doc);
-            let r = if doc.to_ascii_lowercase().ends_with(".intlib") {
-                tr_io_refeda::schlib::read_intlib_components(&path)
-            } else {
-                tr_io_refeda::schlib::read_schlib(&path)
-            }
-            .map_err(|e| format!("{}: {e}", path.display()));
+            let r = self
+                .reader_notes
+                .components(&path)
+                .map_err(|e| format!("{}: {e}", path.display()));
             self.libs.insert(doc.to_string(), r);
         }
         &self.libs[doc]
@@ -775,12 +784,10 @@ impl OpenProject {
         }
         if !self.fplibs.contains_key(doc) {
             let path = self.resolve(doc);
-            let r = if doc.to_ascii_lowercase().ends_with(".intlib") {
-                tr_io_refeda::pcblib::read_intlib_footprints(&path)
-            } else {
-                tr_io_refeda::pcblib::read_pcblib(&path)
-            }
-            .map_err(|e| format!("{}: {e}", path.display()));
+            let r = self
+                .reader_notes
+                .footprints(&path)
+                .map_err(|e| format!("{}: {e}", path.display()));
             self.fplibs.insert(doc.to_string(), r);
         }
         &self.fplibs[doc]

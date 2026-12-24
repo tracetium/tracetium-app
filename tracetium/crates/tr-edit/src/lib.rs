@@ -13,6 +13,7 @@
 
 pub mod annotate;
 pub mod assembly;
+pub mod autotext;
 pub mod board;
 mod contacts;
 pub mod junctions;
@@ -127,6 +128,7 @@ impl SheetEditor {
                 // the sheet record carries the font table: keep the decoded table in step (Properties › Font)
                 if idx == 0 && self.sheet.objects[0].kind == SchKind::Sheet {
                     self.sheet.fonts = SchFont::table_from(&self.sheet.objects[0].props);
+                    self.sheet.refresh_page();
                 }
             }
             None => {
@@ -765,6 +767,9 @@ impl SheetEditor {
         }
         after.touch();
         self.sheet.objects[i] = after.clone();
+        if i == 0 {
+            self.sheet.refresh_page(); // Document Options edit the sheet record (Q-347)
+        }
         self.push(Txn {
             label: label.to_string(),
             changes: vec![(i, Some(before), Some(after))],
@@ -882,17 +887,37 @@ impl SheetEditor {
             self.sheet.objects[i] = o.clone();
             changes.push((i, Some(before), Some(o)));
         }
+        if !turns.is_multiple_of(4) {
+            self.settle_texts(&mut changes);
+        }
         self.push(Txn {
             label: label.to_string(),
             changes,
         });
     }
 
+    /// After a turn or mirror of whole parts: put their texts with automatic position where the sides with pins leave
+    /// room (Q-466). `changes` holds the turned objects with all their children.
+    fn settle_texts(&mut self, changes: &mut [(usize, Option<SchObject>, Option<SchObject>)]) {
+        let turned: Vec<&SchObject> = changes
+            .iter()
+            .filter_map(|c| self.sheet.objects.get(c.0))
+            .collect();
+        for (k, at) in autotext::after_turn(&self.sheet, &turned) {
+            let Some((i, _, after)) = changes.get_mut(k) else {
+                continue;
+            };
+            autotext::put(&mut self.sheet.objects[*i], at);
+            *after = Some(self.sheet.objects[*i].clone());
+        }
+    }
+
     /// Mirror objects (with descendants) about the vertical line through `center` (`horizontal = true`, RefEDA key X)
     /// or the horizontal line (`false`, key Y) as one step. Derived from the corpus (16 mirrored parts compared with
     /// unmirrored twins of the same library part and orientation): `IsMirrored` toggles, the part's primitives are
     /// stored flipped in WORLD x, pin orientation 0 ↔ 2. A Y mirror = X mirror + 180° (orientation + 2), pins 1 ↔ 3.
-    /// Text children (designator, parameters) move with the flip and keep orientation / justification (UNVERIFIED).
+    /// Text children (designator, parameters) move with the flip and keep orientation / justification (UNVERIFIED);
+    /// those with automatic position are placed anew ([`autotext`], measured).
     /// Sheet symbols and entries are left out (as by `rotate90`).
     pub fn mirror(&mut self, ids: &[SchId], center: Point, horizontal: bool, label: &str) {
         let idx = self.with_descendants(ids);
@@ -911,6 +936,7 @@ impl SheetEditor {
         if changes.is_empty() {
             return;
         }
+        self.settle_texts(&mut changes);
         self.push(Txn {
             label: label.to_string(),
             changes,
@@ -1458,18 +1484,15 @@ pub fn rotate_object_quarters(o: &mut SchObject, center: Point, turns: u8) {
     }
 }
 
-/// A designator or parameter string with Autoposition on (no `NotAutoPosition=T`, the default) stays readable when its
-/// part turns: 180° is drawn as 0° and 270° as 90°, the justification turned with it (j → 8 − j), so the string covers
+/// A designator or parameter string with Autoposition on (the default, see [`autotext::placed_by_hand`]) stays readable
+/// when its part turns: 180° is drawn as 0° and 270° as 90°, the justification turned with it (j → 8 − j), so the string covers
 /// the same box upright instead of standing on its head (RefEDA notes schematic__parameters.md "Autoposition (default
 /// on): component parameter strings keep readable orientation when component rotated"; KB "why is my text upside
 /// down": upright at the same anchor; QUEUE Q-364). A string with Autoposition off keeps the turned orientation.
 pub fn keep_readable(o: &mut SchObject) {
     if matches!(o.kind, SchKind::Designator | SchKind::Parameter)
         && o.orientation >= 2
-        && !o
-            .props
-            .get("NotAutoPosition")
-            .is_some_and(|v| v.eq_ignore_ascii_case("T"))
+        && !autotext::placed_by_hand(o)
     {
         o.orientation -= 2;
         if o.justification <= 8 {

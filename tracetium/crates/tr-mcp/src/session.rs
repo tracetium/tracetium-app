@@ -8,6 +8,7 @@ use tr_model::units::{to_mil, to_mm, Point};
 use tr_ui::project::OpenProject;
 use tr_ui::TracetiumApp;
 
+mod off_sheet;
 mod params;
 use params::set_parameter;
 mod text_frame;
@@ -303,6 +304,7 @@ fn call_tool(app: &mut TracetiumApp, name: &str, args: &Value) -> ToolResult {
         "place_wire" => place_wire(app, args),
         "place_net_label" => place_net_label(app, args),
         "place_power_port" => place_power_port(app, args),
+        "place_off_sheet_connector" => off_sheet::place_off_sheet_connector(app, args),
         "place_bus" => place_bus(app, args),
         "place_bus_entry" => place_bus_entry(app, args),
         "place_text" => place_text(app, args),
@@ -372,9 +374,12 @@ fn call_tool(app: &mut TracetiumApp, name: &str, args: &Value) -> ToolResult {
         "get_drc_options" => get_drc_options(app, args),
         "set_drc_options" => set_drc_options(app, args),
         "generate_outputs" => generate_outputs(app, args),
-        "save" => save(app, args),
-        "undo" => undo_redo(app, args, true),
-        "redo" => undo_redo(app, args, false),
+        n if crate::power::handles(n) => crate::power::call(app, n, args),
+        "save" => crate::power::save(app, args).unwrap_or_else(|| save(app, args)),
+        "undo" | "redo" => {
+            let back = name == "undo";
+            crate::power::undo_redo(app, args, back).unwrap_or_else(|| undo_redo(app, args, back))
+        }
         n if crate::library::handles(n) => crate::library::call(app, n, args),
         _ => Err(ToolError::new(
             "unknown_tool",
@@ -571,17 +576,7 @@ fn get_status(app: &mut TracetiumApp) -> ToolResult {
 
 fn open_project(app: &mut TracetiumApp, args: &Value) -> ToolResult {
     let path = args["path"].as_str().unwrap_or_default();
-    let dirty = app.dirty_documents();
-    if !dirty.is_empty() {
-        return Err(ToolError::new(
-            "busy",
-            format!(
-                "Unsaved changes in {} – opening another project would ask the user what to do with them",
-                dirty.join(", ")
-            ),
-        )
-        .hint("save them with the tool save, or ask the user"));
-    }
+    unsaved_first(app, "opening another project")?;
     app.open_input(path).map_err(failed)?;
     let Some(p) = app.project.as_ref() else {
         return Err(failed("The project did not open"));
@@ -660,6 +655,12 @@ fn sch_object(sheet: &Sheet, o: &SchObject) -> Value {
         SchKind::Component | SchKind::PowerPort | SchKind::NetLabel | SchKind::Port
     ) {
         m.insert("rotation".into(), json!(u32::from(o.orientation & 3) * 90));
+    }
+    if o.is_off_sheet_connector() {
+        // the same record as a power port, but it joins only connectors and ports of its name
+        m.insert("off_sheet_connector".into(), json!(true));
+        let (_, style) = tr_render::off_sheet::drawn_style(o.style);
+        m.insert("style".into(), json!(style));
     }
     if o.kind == SchKind::Port {
         let io = o.props.get_i64("IOType").unwrap_or(0).clamp(0, 3) as usize;
@@ -1471,13 +1472,15 @@ fn save(app: &mut TracetiumApp, args: &Value) -> ToolResult {
         }
         let before = app.messages.len();
         saved = app.save_all();
+        saved.extend(crate::power::save_all(app)?);
         let still = app.dirty_documents();
         if !still.is_empty() {
             let why = app.messages[before.min(app.messages.len())..].join(" | ");
             return Err(failed(format!("Not saved: {} – {why}", still.join(", "))));
         }
     }
-    let still = app.dirty_documents();
+    let mut still = app.dirty_documents();
+    still.extend(crate::power::unsaved(app));
     let mut data = json!({"saved": saved, "still_modified": still});
     if let Some(w) = &warning {
         data["warning"] = json!(w);
@@ -1540,19 +1543,33 @@ fn undo_redo(app: &mut TracetiumApp, args: &Value, undo: bool) -> ToolResult {
 
 // ------------------------------------------------------------------------------------- project and documents
 
-fn unsaved_first(app: &TracetiumApp, what: &str) -> Result<(), ToolError> {
-    let dirty = app.dirty_documents();
-    if dirty.is_empty() {
-        return Ok(());
+/// Refuse `what` (it closes the project) while the application would ask about unsaved documents or about windows with
+/// changes nobody applied.
+fn unsaved_first(app: &mut TracetiumApp, what: &str) -> Result<(), ToolError> {
+    let mut dirty = app.dirty_documents();
+    dirty.extend(crate::power::unsaved(app));
+    if !dirty.is_empty() {
+        return Err(ToolError::new(
+            "busy",
+            format!(
+                "Unsaved changes in {} – {what} would ask the user what to do with them",
+                dirty.join(", ")
+            ),
+        )
+        .hint("save them with the tool save, or ask the user"));
     }
-    Err(ToolError::new(
-        "busy",
-        format!(
-            "Unsaved changes in {} – {what} would ask the user what to do with them",
-            dirty.join(", ")
-        ),
-    )
-    .hint("save them with the tool save, or ask the user"))
+    let windows = app.unapplied_windows(tr_ui::project_windows::Gone::Project);
+    if !windows.is_empty() {
+        return Err(ToolError::new(
+            "busy",
+            format!(
+                "Changes not applied yet in the open window {} – {what} would drop them",
+                windows.join(", ")
+            ),
+        )
+        .hint("ask the user to apply them or to close the window"));
+    }
+    Ok(())
 }
 
 /// D-079 (Q-162): the folders `create_project` may create projects in – the application's projects folder
@@ -2226,7 +2243,7 @@ fn place_part(app: &mut TracetiumApp, args: &Value) -> ToolResult {
         )));
     }
     prepare_clip(&mut clip, args)?;
-    tr_ui::libclip::settle_comment(&mut clip);
+    tr_ui::libclip::settle_texts(&mut clip);
     let doc = sheet_for_edit(app, args)?;
     let p = app.project.as_mut().ok_or_else(no_project)?;
     let ed = p.editor(&doc).ok_or_else(|| failed("sheet not loaded"))?;
@@ -3082,8 +3099,8 @@ fn set_text(app: &mut TracetiumApp, args: &Value) -> ToolResult {
             format!("The text already is {stored:?} – nothing changed"),
         ));
     }
-    if tr_ui::place::parameter_value_locked(&ed.sheet, id) {
-        return Err(ToolError::new("invalid", tr_ui::place::locked_reason(o)));
+    if let Some(reason) = tr_ui::place::text_locked_reason(&ed.sheet, id) {
+        return Err(ToolError::new("invalid", reason));
     }
     let label =
         tr_ui::place::edit_text(ed, id, &stored).ok_or_else(|| failed("object vanished"))?;
@@ -3918,8 +3935,16 @@ fn move_component(app: &mut TracetiumApp, args: &Value) -> ToolResult {
             steps.push("Rotate");
         }
     }
-    if flip && ed.flip_by(&[id], "Flip Component") {
-        steps.push("Flip Component");
+    if flip {
+        // `to` names the place of the reference point, so it stays there; without it the part stays where it is
+        let flipped = if to.is_some() {
+            ed.flip_by(&[id], "Flip Component")
+        } else {
+            tr_ui::flip::flip_component(ed, cid, "Flip Component")
+        };
+        if flipped {
+            steps.push("Flip Component");
+        }
     }
     if steps.is_empty() {
         return Err(ToolError::new(
@@ -6511,9 +6536,17 @@ fn annotate_update(
     Ok((changed, extra))
 }
 
-/// Tools › Annotation › Number Schematic Sheets: the Sheet Numbering For Project window's model, its buttons and
-/// its OK – never drawn, never left open. Without an argument that changes something the answer is the window's
-/// rows as they are.
+/// The word of a net identifier scope in the tools (QUEUE Q-390).
+fn net_scope_word(s: tr_conn::Scope) -> &'static str {
+    match s {
+        tr_conn::Scope::Automatic => "automatic",
+        tr_conn::Scope::Flat => "flat",
+        tr_conn::Scope::Hierarchical => "hierarchical",
+        tr_conn::Scope::Global => "global",
+        tr_conn::Scope::StrictHierarchical => "strict_hierarchical",
+    }
+}
+
 /// The settings of Project › Project Options… as the tools show them.
 fn project_options_json(s: &tr_ui::projopts::Settings) -> Value {
     let sheets: Vec<Value> = s
@@ -6539,6 +6572,12 @@ fn project_options_json(s: &tr_ui::projopts::Settings) -> Value {
         "kept_only": {"separate_net_classes_for_bus_sections": s.net_bus_sections,
             "net_classes_for_named_signal_harnesses": s.net_harness,
             "rooms_for_component_classes": s.comp_manual_rooms, "sheets": kept_sheets},
+        "net_identifier_scope": tr_conn::Scope::of_stored(&s.identifier_scope).map(net_scope_word),
+        "stored_hierarchy_mode": s.identifier_scope,
+        "ports_name_nets": s.port_names,
+        "sheet_entries_name_nets": s.entry_names,
+        "power_port_names_take_priority": s.power_names_first,
+        "higher_level_names_take_priority": s.higher_level_first,
         "differential_pair_suffixes": suffixes,
         "built_in_differential_pair_suffixes": {"positive": "_P", "negative": "_N"},
         "connection_matrix": matrix_json(s),
@@ -6767,6 +6806,40 @@ fn set_project_options(app: &mut TracetiumApp, args: &Value) -> ToolResult {
     for tab in tabs {
         w.now.set_tab_defaults(tab);
     }
+    // Options › Net Identifier Scope (QUEUE Q-390); the words are checked by the input schema
+    if let Some(word) = args.get("net_identifier_scope").and_then(Value::as_str) {
+        let Some(scope) = tr_conn::Scope::ALL
+            .into_iter()
+            .find(|s| net_scope_word(*s) == word)
+        else {
+            return Err(ToolError::new(
+                "invalid",
+                format!(
+                    "net_identifier_scope {word:?} is not automatic, flat, hierarchical, global or strict_hierarchical"
+                ),
+            )
+            .hint("nothing was written"));
+        };
+        if tr_conn::Scope::of_stored(&w.now.identifier_scope) != Some(scope) {
+            w.now.identifier_scope = scope.stored().to_string();
+        }
+    }
+    for (key, slot) in [
+        ("ports_name_nets", &mut w.now.port_names),
+        ("sheet_entries_name_nets", &mut w.now.entry_names),
+        (
+            "power_port_names_take_priority",
+            &mut w.now.power_names_first,
+        ),
+        (
+            "higher_level_names_take_priority",
+            &mut w.now.higher_level_first,
+        ),
+    ] {
+        if let Some(on) = args.get(key).and_then(Value::as_bool) {
+            *slot = on;
+        }
+    }
     // Multi-Channel (QUEUE Q-171): the designator format, refused with the window's reason
     if let Some(f) = args
         .get("channel_designator_format")
@@ -6969,6 +7042,9 @@ fn set_project_options(app: &mut TracetiumApp, args: &Value) -> ToolResult {
     )
 }
 
+/// Tools › Annotation › Number Schematic Sheets: the Sheet Numbering For Project window's model, its buttons and
+/// its OK – never drawn, never left open. Without an argument that changes something the answer is the window's
+/// rows as they are.
 fn number_sheets(app: &mut TracetiumApp, args: &Value) -> ToolResult {
     use tr_ui::sheetnum::NumScheme;
     let p = app.project.as_ref().ok_or_else(no_project)?;
@@ -7004,12 +7080,17 @@ fn number_sheets(app: &mut TracetiumApp, args: &Value) -> ToolResult {
         let Some(r) = w.rows.iter_mut().find(|r| &r.doc == doc) else {
             continue;
         };
-        for (key, cell) in [
-            ("sheet_number", &mut r.sheet_number),
-            ("document_number", &mut r.document_number),
-            ("sheet_total", &mut r.sheet_total),
+        for (key, cell, lock) in [
+            ("sheet_number", &mut r.sheet_number, &r.locks[0]),
+            ("document_number", &mut r.document_number, &r.locks[1]),
+            ("sheet_total", &mut r.sheet_total, &r.locks[2]),
         ] {
             if let Some(t) = c.get(key).and_then(Value::as_str) {
+                if let Some(why) = lock.as_ref().filter(|_| t.trim() != cell.as_str()) {
+                    return Err(ToolError::new("invalid", format!("{doc}: {why}")).hint(
+                        "only the user can unlock it, in the Sheet Numbering For Project window",
+                    ));
+                }
                 *cell = t.trim().to_string();
             }
         }
@@ -7029,8 +7110,11 @@ fn number_sheets(app: &mut TracetiumApp, args: &Value) -> ToolResult {
         let sheets = rows(&w, &[]);
         return ok(
             format!(
-                "{} schematic sheets; nothing changed{}",
+                "{} schematic sheets; nothing changed{}{}",
                 sheets.len(),
+                w.kept_text()
+                    .map(|k| format!(" (locked: {k})"))
+                    .unwrap_or_default(),
                 if automatic {
                     " (the project option Automatic Sheet Numbering is on)"
                 } else {
@@ -7739,8 +7823,11 @@ pub fn image_finish(
         .filter(|_| !job.board);
     let pic = match sheet {
         Some(ed) if (view.screen.width() * ppp).round() < job.width as f32 => {
-            let (png, height, _) = crate::tiles::TileRenderer::new()
-                .sheet_picture(&ed.sheet, view, job.width)
+            let mut renderer = crate::tiles::TileRenderer::new();
+            let (png, height, _) = app
+                .with_images_of(&job.doc, || {
+                    renderer.sheet_picture(&ed.sheet, view, job.width)
+                })
                 .map_err(|e| ToolError::new("not_available", e))?;
             crate::image::Picture {
                 png,

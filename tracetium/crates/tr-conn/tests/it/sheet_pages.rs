@@ -219,15 +219,14 @@ fn names_on_the_pages_follow_the_two_options() {
         ];
         assert_eq!(texts(&nets.pages[n], &chan), want);
     }
-    // measured: NetJ6_1 in place of PIN_B, in a project that does not let ports name nets; the compiler does not read
-    // that option yet, and the page follows the compiler
-    assert_eq!(texts(&nets.pages[4], &single), ["I2C_SCL", "PIN_B"]);
+    // the project does not let ports name nets (measured)
+    assert_eq!(texts(&nets.pages[4], &single), ["I2C_SCL", "NetJ6_1"]);
     let sheets: Vec<SheetIn> = p
         .iter()
         .map(|(doc, sheet)| SheetIn { doc, sheet })
         .collect();
     let nl = tr_conn::compile(&sheets, &Options::default());
-    assert_eq!(nl.net_of("J6", "1").unwrap().name, "PIN_B");
+    assert_eq!(nl.net_of("J6", "1").unwrap().name, "NetJ6_1");
     // the label of the bus itself stays
     assert_eq!(shown(&p, &nets.pages[0], "STACK[1..3]"), "STACK[1..3]");
     assert_eq!(nets.notes, Vec::<String>::new());
@@ -283,9 +282,9 @@ fn a_page_names_the_page_above_it() {
 }
 
 /// Not measured for this shape: two channels, each with two channels of its own. Every placement is a page below its own
-/// parent; the compiler gives the inner designators twice, which is said.
+/// parent, with the names the compiler counts through the design.
 #[test]
-fn channels_inside_channels_are_pages_and_the_repeated_names_are_reported() {
+fn channels_inside_channels_are_pages() {
     let mut top = Draw::default();
     top.symbol("OU1", "OU.SchDoc", 7000.0, &["P"]);
     top.symbol("OU2", "OU.SchDoc", 5000.0, &["P"]);
@@ -312,23 +311,23 @@ fn channels_inside_channels_are_pages_and_the_repeated_names_are_reported() {
             ("T.SchDoc(T)", None, true),
             ("OU.SchDoc(OU1)", Some(0), false),
             ("OU.SchDoc(OU2)", Some(0), true),
-            ("INN.SchDoc(INN1)", Some(1), false),
-            ("INN.SchDoc(INN2)", Some(1), false),
-            ("INN.SchDoc(INN1)", Some(2), false),
-            ("INN.SchDoc(INN2)", Some(2), true),
+            ("INN.SchDoc(INN11)", Some(1), false),
+            ("INN.SchDoc(INN21)", Some(1), false),
+            ("INN.SchDoc(INN12)", Some(2), false),
+            ("INN.SchDoc(INN22)", Some(2), true),
         ]
     );
     let q1: Vec<&str> = on.pages[3..].iter().map(|x| shown(&p, x, "Q1")).collect();
-    assert_eq!(q1, ["Q1_INN1", "Q1_INN2", "Q1_INN1", "Q1_INN2"]);
-    assert_eq!(on.notes.len(), 1, "{:?}", on.notes);
-    assert!(on.notes[0].starts_with("INN.SchDoc: "), "{:?}", on.notes);
+    assert_eq!(q1, ["Q1_INN11", "Q1_INN21", "Q1_INN12", "Q1_INN22"]);
+    assert_eq!(on.notes, Vec::<String>::new());
 }
 
-/// What the pages cannot show yet is said and no sheet is lost.
+/// `Repeat(IN,1,3)` is a page per channel. What the pages cannot show is said and no sheet is lost.
 #[test]
 fn every_sheet_has_a_page_and_what_is_missing_is_reported() {
     let mut top = Draw::default();
-    top.symbol("Repeat(IN,1,3)", "C.SchDoc", 7000.0, &["Repeat(P)"]);
+    top.symbol("Repeat(IN,1,3)", "C.SchDoc", 7000.0, &["P"]);
+    top.symbol("Repeat(X,3)", "D.SchDoc", 3000.0, &["P"]);
     top.symbol("BOTH", "A.SchDoc;B.SchDoc", 5000.0, &["P"]);
     let part = |port: &str, designator: &str| {
         let mut d = Draw::default();
@@ -343,13 +342,16 @@ fn every_sheet_has_a_page_and_what_is_missing_is_reported() {
         part("P", "R2").sheet("A.SchDoc"),
         part("P", "R3").sheet("B.SchDoc"),
         own.sheet("LOOP.SchDoc"),
+        part("P", "R5").sheet("D.SchDoc"),
     ];
     let on = run(&p, CHANNELS);
     let of: Vec<usize> = on.pages.iter().map(|p| p.sheet).collect();
-    assert_eq!(of, [0, 1, 2, 3, 4]);
-    assert_eq!(shown(&p, &on.pages[4], "R4"), "R4");
+    assert_eq!(of, [0, 1, 1, 1, 2, 3, 4, 5]);
+    let r1: Vec<&str> = on.pages[1..4].iter().map(|x| shown(&p, x, "R1")).collect();
+    assert_eq!(r1, ["R1_IN1", "R1_IN2", "R1_IN3"]);
+    assert_eq!(shown(&p, &on.pages[6], "R4"), "R4");
     let said = |text: &str| on.notes.iter().any(|n| n.contains(text));
-    assert!(said("Repeat(IN,1,3)"), "{:?}", on.notes);
+    assert!(said("Repeat(X,3)"), "{:?}", on.notes);
     assert!(said("several files"), "{:?}", on.notes);
     assert!(said("LOOP.SchDoc"), "{:?}", on.notes);
     assert_eq!(on.notes.len(), 3, "{:?}", on.notes);

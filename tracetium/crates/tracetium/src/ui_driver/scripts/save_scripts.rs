@@ -2,6 +2,15 @@
 //! ui_driver.rs, G22 module split.
 use super::*;
 
+/// The scripts of this module by name.
+pub(super) fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
+    match name {
+        "savedel" => save_delete(arg),
+        "saveasname" => save_as_name(arg),
+        _ => None,
+    }
+}
+
 /// QUEUE Q-375 (S1 data loss, owner MCP session 2026-12-18): after a delete and File › Save, the next change and save
 /// wrote the raw bytes of each object's neighbour (objects lost, deleted ones back, others doubled). Delete the port
 /// SIG of Child.SchDoc (index 10 – the junction, note, No-ERC marker, directive and models come after it), save, drag

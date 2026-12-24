@@ -7,11 +7,14 @@
 //! degrees CCW, primitives in absolute coordinates, `Copper(0)` = top.
 
 use crate::board::{GeomBoard, Kind, Obj, Part, Pin};
+use crate::board_edge::{self, BoardEdge};
 use crate::boolean::{self, Shapes};
+use crate::check::{chord_slack, short_of, EDGE_SLACK};
 use crate::drc::ClearanceRule;
 use crate::index::{LayerId, LayerMask, ObjId, Placement};
 use crate::pour::{Hatch, PadConnect, PourOpts, ReliefAngles, Zone};
 use crate::shape::*;
+use crate::spokes::{spoke_angle, AutoSpokes};
 use std::collections::HashMap;
 use tr_model::rules::{scope_matches, scope_matches_kind, ObjCtx, Scope};
 use tr_model::{
@@ -64,11 +67,8 @@ pub const SPOKE_ORIGIN: crate::pour::SpokeOrigin = crate::pour::SpokeOrigin::Sha
 /// at a slit it ignored; RefEDA's DRC along the slit is not probed – P3d).
 pub const OUTLINE_SLITS: bool = false;
 
-/// Spoke angle of plane reliefs whose plane-connect rule stores no angle:
-/// 0° (spokes on the board axes) until probe L2 answers RefEDA's default
-/// (then this one constant flips, e.g. to 45.0;
-/// `tests/refeda_probes.rs::probe_l2_*` covers both).
-pub const PLANE_RELIEF_ANGLE: f64 = 0.0;
+/// `tests/refeda_probes.rs::probe_l2_*` covers this angle and 0°.
+pub use tr_model::rules::PLANE_RELIEF_ANGLE;
 
 /// A plane relief with zero conductor width: no spoke, the land is isolated
 /// and a starved relief (`Isolated`, behaviour up to run 50) until probe L3
@@ -145,7 +145,7 @@ pub fn connect_of(c: ConnectStyle, angle_deg: f64) -> PadConnect {
             gap: air_gap,
             spoke_hw: conductor_width / 2,
             spokes: entries,
-            angle_deg,
+            angle_deg: spoke_angle(entries, angle_deg),
         },
     }
 }
@@ -607,7 +607,7 @@ fn anchor_covered(b: &Board, p: &tr_model::Pad, o: &Obj) -> bool {
 }
 
 /// [`obj_of_planes`] + [`apply_pad_role`].
-fn model_obj(b: &Board, c: CopperRef<'_>, n: u8, planes: u64) -> Option<Obj> {
+pub(crate) fn model_obj(b: &Board, c: CopperRef<'_>, n: u8, planes: u64) -> Option<Obj> {
     let mut o = obj_of_planes(c, n, planes)?;
     apply_pad_role(b, &c, &mut o);
     Some(o)
@@ -910,7 +910,7 @@ pub fn text_obj(
     Some(o)
 }
 
-fn is_copper_obj(c: &CopperRef<'_>) -> bool {
+pub(crate) fn is_copper_obj(c: &CopperRef<'_>) -> bool {
     match c {
         CopperRef::Track(t) => !t.flags.keepout,
         CopperRef::Arc(t) => !t.flags.keepout,
@@ -928,6 +928,8 @@ fn is_copper_obj(c: &CopperRef<'_>) -> bool {
 pub fn from_model(b: &Board) -> GeomBoard {
     from_model_planes(b, crate::plane::PlaneOpts::default()).0
 }
+
+pub use crate::other_objects::with_other_objects;
 
 /// [`from_model`] plus the plane cache it used (empty without plane layers).
 pub fn from_model_planes(
@@ -1160,10 +1162,14 @@ pub struct ModelClearance {
     /// (`RuleKind::ClearanceObjects`, tr-model 0.12) as [kind a × kind b]
     /// over [`KIND_NAMES`] codes + [`HOLE`]; `None` = the rule gap for all
     tables: Vec<Option<Box<[Coord; NK * NK]>>>,
+    /// region ids from here on are pieces of poured copper ([`ModelClearance::pour_pieces_from`])
+    pub(crate) pour_from: u64,
 }
 
 /// Object-kind code of a drill hole in the per-kind tables (RefEDA "Hole").
 const HOLE: u8 = 10;
+/// Object-kind code of poured copper (RefEDA "Poly").
+pub(crate) const POUR: u8 = 8;
 /// Kind codes in the per-kind tables (0 = unknown kind: the rule gap).
 const NK: usize = 11;
 
@@ -1177,7 +1183,7 @@ fn table_code(name: &str) -> Option<u8> {
         "Arc" => 5,
         "Fill" => 6,
         "Region" => 7,
-        "Poly" => 8,
+        "Poly" => POUR,
         "Text" => 9,
         "Hole" => HOLE,
         _ => return None,
@@ -1230,7 +1236,7 @@ const KIND_NAMES: [Option<&str>; 10] = [
     Some("Text"),
 ];
 
-fn kind_code(o: &Obj) -> u8 {
+pub(crate) fn kind_code(o: &Obj) -> u8 {
     match o.kind {
         Kind::Pad if o.smd => 2,
         Kind::Pad => 1,
@@ -1239,7 +1245,7 @@ fn kind_code(o: &Obj) -> u8 {
         Kind::Arc => 5,
         Kind::Fill => 6,
         Kind::Region => 7,
-        Kind::Pour => 8,
+        Kind::Pour => POUR,
         Kind::Text => 9,
     }
 }
@@ -1392,6 +1398,7 @@ impl ModelClearance {
         let max = rule_max.max(default).max(pad_max).max(plane_max);
         let mut mc = ModelClearance {
             tables,
+            pour_from: u64::MAX,
             planes,
             plane_gap,
             n_layers: n,
@@ -1591,14 +1598,18 @@ impl ModelClearance {
     /// object-kind table of the winning rule (tr-model 0.12).
     #[inline]
     pub fn between_objs(&self, a: &Obj, b: &Obj, layer: LayerId) -> Coord {
-        self.pick_kinds(self.mask_objs(a, b, layer), kind_code(a), kind_code(b))
+        self.pick_kinds(
+            self.mask_objs(a, b, layer),
+            self.table_kind(a),
+            self.table_kind(b),
+        )
     }
 
     /// Like [`Self::between_objs`] with `a` seen as a drill hole (table kind
     /// "Hole"; scopes still see `a`'s own kind, e.g. `IsPad`).
     #[inline]
     pub fn between_hole(&self, a: &Obj, b: &Obj, layer: LayerId) -> Coord {
-        self.pick_kinds(self.mask_objs(a, b, layer), HOLE, kind_code(b))
+        self.pick_kinds(self.mask_objs(a, b, layer), HOLE, self.table_kind(b))
     }
 
     /// Bits of the clearance rules that match the pair (either order).
@@ -1718,7 +1729,7 @@ pub fn pour_opts(b: &Board, p: &tr_model::Polygon) -> PourOpts {
     // `IsVia` / `IsPoly` evaluate (run 15). A `PolygonConnectFull` rule wins
     // over a plain `PolygonConnect` (tr-io-refeda emits both for one rule).
     let poly_ctx = ctx;
-    let style_for = |land: &str| -> (PadConnect, f64) {
+    let style_for = |land: &str| -> (PadConnect, f64, Option<Coord>) {
         let full = resolve_pair(
             b,
             |k| matches!(k, RuleKind::PolygonConnectFull { .. }),
@@ -1734,17 +1745,20 @@ pub fn pour_opts(b: &Board, p: &tr_model::Polygon) -> PourOpts {
                     th_pad_angle,
                     smd_pad_angle,
                     via_angle,
+                    th_pad_auto,
+                    smd_pad_auto,
+                    via_auto,
                 },
             ..
         }) = full
         {
-            let (st, a) = match land {
-                "SMDPad" => (*smd_pad, *smd_pad_angle),
-                "Via" => (*via, *via_angle),
-                _ => (*th_pad, *th_pad_angle),
+            let (st, a, auto) = match land {
+                "SMDPad" => (*smd_pad, *smd_pad_angle, *smd_pad_auto),
+                "Via" => (*via, *via_angle, *via_auto),
+                _ => (*th_pad, *th_pad_angle, *th_pad_auto),
             };
             let a = if a.is_finite() { a } else { DEFAULT_ANGLE };
-            return (connect_of(st, a), a);
+            return (connect_of(st, a), a, auto);
         }
         match resolve_pair(
             b,
@@ -1755,11 +1769,11 @@ pub fn pour_opts(b: &Board, p: &tr_model::Polygon) -> PourOpts {
             Some(tr_model::Rule {
                 kind: RuleKind::PolygonConnect { style },
                 ..
-            }) => (connect_of(*style, DEFAULT_ANGLE), DEFAULT_ANGLE),
-            _ => (DEFAULT_RELIEF, DEFAULT_ANGLE),
+            }) => (connect_of(*style, DEFAULT_ANGLE), DEFAULT_ANGLE, None),
+            _ => (DEFAULT_RELIEF, DEFAULT_ANGLE, None),
         }
     };
-    let ((th, a_th), (smd, a_smd), (via, a_via)) =
+    let ((th, a_th, auto_th), (smd, a_smd, auto_smd), (via, a_via, auto_via)) =
         (style_for("Pad"), style_for("SMDPad"), style_for("Via"));
     let (th, smd, via) = match s.connect {
         Some(c) => (
@@ -1795,6 +1809,15 @@ pub fn pour_opts(b: &Board, p: &tr_model::Polygon) -> PourOpts {
             pad: a_th,
             smd: a_smd,
             via: a_via,
+        },
+        // the polygon's own connect style names its number of conductors
+        auto_spokes: match s.connect {
+            Some(_) => AutoSpokes::default(),
+            None => AutoSpokes {
+                pad: auto_th,
+                smd: auto_smd,
+                via: auto_via,
+            },
         },
         spoke_frame: SPOKE_FRAME,
         spoke_origin: SPOKE_ORIGIN,
@@ -2693,8 +2716,8 @@ type EdgeSeg = rstar::primitives::GeomWithData<rstar::primitives::Rectangle<[f64
 /// ([`check_board_edge`] is a loop over [`EdgeChecker::check_obj`]); valid
 /// until the outline, a cut-out or a `BoardOutlineClearance` rule changes.
 pub struct EdgeChecker {
-    /// (id, ring, closed polyline core)
-    contours: Vec<(ObjId, Vec<Pt>, crate::dist::Core)>,
+    /// The outside of the board, then its cut-outs.
+    edges: Vec<BoardEdge>,
     tree: rstar::RTree<EdgeSeg>,
     outline_k: Option<usize>,
     gaps: std::collections::HashMap<(Option<NetId>, u8, u8), Coord>,
@@ -2710,34 +2733,24 @@ impl EdgeChecker {
     /// [`EdgeChecker::new`] with the probe-L1 choice given: `plane_rule =
     /// false` skips plane pieces (see [`PLANE_EDGE_RULE`]).
     pub fn with_plane_edge_rule(b: &Board, plane_rule: bool) -> Self {
-        use crate::dist::{Core, CoreKind};
         use rstar::primitives::{GeomWithData, Rectangle};
-        let mut contours: Vec<(ObjId, Vec<Pt>, Core)> = Vec::new();
-        let mut add = |id: ObjId, c: &Contour, cutout: bool| {
+        let (rings, slack) = board_edge::outside(b);
+        let outline = BoardEdge::new(OUTLINE_ID, rings, slack);
+        let cutout = |(id, c): (ObjectId, &Contour)| {
             let ring = ring_of(c, CONTOUR_TOL);
-            // the outline's zero-width slits are no board edge when pours
-            // ignore them (RefEDA probe P3 outline half, run 59)
-            let ring = if !cutout && !OUTLINE_SLITS {
-                boolean::drop_ring_spikes(&ring)
-            } else {
-                ring
-            };
             // a zero-area cut-out is no board edge (RefEDA probe P3, run 45)
-            if ring.len() < 3 || (cutout && boolean::ring_is_flat(&ring)) {
-                return;
+            if ring.len() < 3 || boolean::ring_is_flat(&ring) {
+                return None;
             }
-            let mut closed = ring.clone();
-            closed.push(ring[0]);
-            contours.push((id, ring, Core::new(CoreKind::Polyline(closed), 0.0)));
+            let slack = if c.has_arcs() { CONTOUR_TOL } else { 0 };
+            BoardEdge::new(id.0, vec![ring], slack)
         };
-        if !b.outline().is_empty() {
-            add(OUTLINE_ID, b.outline(), false);
-        }
-        for (id, c) in b.board_cutouts() {
-            add(id.0, c, true);
-        }
+        let cutouts = b.board_cutouts().filter_map(cutout);
+        let edges: Vec<BoardEdge> = outline.into_iter().chain(cutouts).collect();
         let mut segs: Vec<EdgeSeg> = Vec::new();
-        for (k, (_, ring, _)) in contours.iter().enumerate() {
+        for (k, ring) in
+            (edges.iter().enumerate()).flat_map(|(k, e)| e.rings.iter().map(move |r| (k, r)))
+        {
             for i in 0..ring.len() {
                 let (p, q) = (ring[i], ring[(i + 1) % ring.len()]);
                 let r = Rectangle::from_corners(
@@ -2747,9 +2760,9 @@ impl EdgeChecker {
                 segs.push(GeomWithData::new(r, k as u32));
             }
         }
-        let outline_k = contours.iter().position(|c| c.0 == OUTLINE_ID);
+        let outline_k = edges.iter().position(|e| e.id == OUTLINE_ID);
         EdgeChecker {
-            contours,
+            edges,
             tree: rstar::RTree::bulk_load(segs),
             outline_k,
             gaps: Default::default(),
@@ -2766,7 +2779,7 @@ impl EdgeChecker {
         o: &crate::board::Obj,
         out: &mut Vec<crate::drc::Violation>,
     ) {
-        use crate::dist::{core_dist, core_witness, point_in_rings};
+        use crate::dist::core_witness;
         use rstar::AABB;
         if !self.plane_rule && crate::plane::is_plane_id(o.id) {
             return;
@@ -2793,16 +2806,15 @@ impl EdgeChecker {
                 );
                 near.sort_unstable();
                 near.dedup();
-                for (k, (eid, ring, e)) in self.contours.iter().enumerate() {
+                for (k, edge) in self.edges.iter().enumerate() {
                     let is_outline = Some(k) == self.outline_k;
                     if near.binary_search(&k).is_err() {
                         // no edge within reach: entirely inside or outside this contour
-                        let inside = point_in_rings(rep, std::slice::from_ref(ring));
-                        if inside != is_outline {
+                        if edge.contains(rep) != is_outline {
                             out.push(crate::drc::Violation {
                                 layer: l,
                                 a: o.id,
-                                b: *eid,
+                                b: edge.id,
                                 actual: 0.0,
                                 required: gap,
                                 at: rep,
@@ -2810,19 +2822,23 @@ impl EdgeChecker {
                         }
                         continue;
                     }
-                    let raw = core_dist(c, e) - c.r;
+                    let (distance, line) = edge.nearest(c);
+                    let raw = distance - c.r;
                     // copper crossing the outline / sitting in a cut-out counts as 0
-                    let wrong_side =
-                        raw <= 0.0 || point_in_rings(rep, std::slice::from_ref(ring)) != is_outline;
+                    let wrong_side = raw <= 0.0 || edge.contains(rep) != is_outline;
                     let actual = if wrong_side { 0.0 } else { raw };
-                    if wrong_side || raw < gap as f64 - 1e-6 {
+                    let short = || {
+                        let slack = EDGE_SLACK + edge.slack + chord_slack(b, o.id, l);
+                        short_of(raw, gap, slack)
+                    };
+                    if wrong_side || short() {
                         out.push(crate::drc::Violation {
                             layer: l,
                             a: o.id,
-                            b: *eid,
+                            b: edge.id,
                             actual,
                             required: gap,
-                            at: core_witness(c, e),
+                            at: core_witness(c, line),
                         });
                     }
                 }

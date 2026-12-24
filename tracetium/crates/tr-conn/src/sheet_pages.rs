@@ -183,29 +183,15 @@ fn physical(
     for page in &mut out.pages {
         page.parent = page.parent.and_then(|i| page_of.get(&i).copied());
     }
-    for s in sheets {
-        for name in s.sheet.of_kind(SchKind::SheetName) {
-            if is_repeat(&name.text) {
-                out.notes.push(format!(
-                    "{}: the channels of {} are one page, they are not compiled yet",
-                    file_name(s.doc),
-                    name.text
-                ));
-            }
-        }
-    }
+    // a `Repeat(…)` that cannot be used, a sheet that this net identifier scope compiles once
+    let placing = netlist.placing_notes.iter().map(|(_, note)| note.clone());
+    out.notes.extend(placing);
     if let Some(n) = netlist.unsupported.get(crate::SHARED_SYMBOLS) {
         out.notes.push(format!(
             "{n} sheet symbol(s) with several files: their sheets are shown as top sheets"
         ));
     }
     out
-}
-
-/// `Repeat(name,first,last)`: one sheet symbol for several channels.
-fn is_repeat(name: &str) -> bool {
-    let head = name.trim_start().get(..7);
-    head.is_some_and(|h| h.eq_ignore_ascii_case("Repeat("))
 }
 
 /// Every designator, net label and port with its text on the sheet.

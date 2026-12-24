@@ -90,6 +90,14 @@ fn cases() -> Vec<Case> {
         p.param_name_shown = named;
         p
     };
+    let mut a3 = at(0, SchKind::Sheet, 0.0, 0.0);
+    for (k, v) in [
+        ("SheetStyle", "1"),
+        ("BorderOn", "T"),
+        ("TitleBlockOn", "T"),
+    ] {
+        a3.props.set(k, v);
+    }
     vec![
         Case {
             refs: "Q-355: Show Parameter Name draws name, colon, one space, value (measured); without it the value only",
@@ -208,16 +216,43 @@ fn cases() -> Vec<Case> {
             placeholder: None,
             dashes: None,
         },
+        Case {
+            refs: "Q-306: the title block of an A3 sheet was a placeholder; now the measured Standard block at the frame corner (15300, 200)",
+            // the baselines are measured, the checked point is half a text height above
+            objects: vec![a3],
+            additional: vec![],
+            texts: vec![
+                Text {
+                    string: "A3",
+                    near: Some(((11900.0, 500.0), 30.0)),
+                },
+                Text {
+                    string: "Drawn By:",
+                    near: Some(((13850.0, 250.0), 30.0)),
+                },
+            ],
+            absent: vec!["A4", "unsupported: title block"],
+            placeholders: 0,
+            placeholder: None,
+            dashes: None,
+        },
     ]
 }
 
+/// A 6000 × 4000 mil sheet without a border, or the page its first object describes when that is a sheet record.
 fn sheet(objects: Vec<SchObject>) -> Sheet {
-    let mut all = vec![SchObject::new(SchId(0), SchKind::Sheet)];
+    let page = objects.first().filter(|o| o.kind == SchKind::Sheet);
+    let (width, height) = page.map_or((mil(6000.0), mil(4000.0)), |o| Sheet::record_size(&o.props));
+    let border = page.is_some_and(|o| o.props.flag("BorderOn"));
+    let mut all = match page {
+        Some(_) => vec![],
+        None => vec![SchObject::new(SchId(0), SchKind::Sheet)],
+    };
     all.extend(objects);
     Sheet {
         file_name: "LookZoo.SchDoc".into(),
-        width: mil(6000.0),
-        height: mil(4000.0),
+        width,
+        height,
         fonts: vec![SchFont {
             name: "Arial".into(),
             size: 10,
@@ -229,7 +264,7 @@ fn sheet(objects: Vec<SchObject>) -> Sheet {
         snap_grid: mil(100.0),
         visible_grid: mil(100.0),
         area_color: 0,
-        border: false,
+        border,
         objects: all,
         header: Props::default(),
         raw_header: None,

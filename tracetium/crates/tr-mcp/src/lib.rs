@@ -12,14 +12,17 @@
 
 pub mod assembly;
 pub mod client;
+mod client_harness;
 mod client_kicad;
 mod client_lib;
 mod client_pict;
+mod client_power;
 pub mod export;
 pub mod harness;
 pub mod image;
 pub mod library;
 pub mod library_symbol;
+mod power;
 pub mod proto;
 pub mod pump;
 pub mod safety;

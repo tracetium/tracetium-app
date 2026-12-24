@@ -5,6 +5,7 @@
 //!
 //! Q-351: assemblies and harness libraries (documents without a project) close through the same commands. A document
 //! is named by its [`Tab`], so files of the same name in two folders stay two documents.
+use crate::project_windows::{Gone, UnappliedAsk};
 use crate::{assembly_props, TracetiumApp};
 use crate::{focused_text_field, free_documents, prompt_window, AppRequest, DraftCmd, Tab};
 
@@ -116,6 +117,9 @@ pub struct ClosePrompt {
     pub rest: Vec<Tab>,
     /// What follows when every document is answered (exit, close the project, open another project).
     pub then: CloseThen,
+    /// Titles of the windows (Q-460) and boards of the power analysis setups whose changes the user already gave up
+    /// for this command.
+    pub given_up: Vec<String>,
 }
 
 impl TracetiumApp {
@@ -140,9 +144,9 @@ impl TracetiumApp {
     }
 
     /// Something would be lost if the program ended now (project documents, assemblies, harness libraries, a cell or
-    /// designator still being edited).
+    /// designator still being edited, a window with changes nobody applied yet).
     pub(crate) fn any_unsaved(&self) -> bool {
-        !self.dirty_documents().is_empty()
+        self.asks_before_leaving()
             || self
                 .harness_docs
                 .values()
@@ -195,7 +199,40 @@ impl TracetiumApp {
 
     /// [`Self::close_tabs`] once the focused field gave up the keyboard. It never waits a second time: a refused
     /// value takes the keyboard back, the question then says that the document is not saved.
-    pub(crate) fn close_tabs_now(&mut self, mut tabs: Vec<Tab>, then: CloseThen) {
+    pub(crate) fn close_tabs_now(&mut self, tabs: Vec<Tab>, then: CloseThen) {
+        self.close_when_answered(tabs, then, Vec::new());
+    }
+
+    /// Asks what is still open, then closes. Runs again after every answer: the questions do not block the windows
+    /// behind them, so a document or a window can change meanwhile. `given_up`: the windows and power
+    /// analysis setups whose changes the user dropped by an earlier answer for this command.
+    pub(crate) fn close_when_answered(
+        &mut self,
+        mut tabs: Vec<Tab>,
+        then: CloseThen,
+        given_up: Vec<String>,
+    ) {
+        // Q-460: windows with changes nobody applied yet go with the project
+        if then != CloseThen::Nothing {
+            let mut windows = self.unapplied_windows(Gone::Project);
+            windows.retain(|w| !given_up.contains(w));
+            if !windows.is_empty() {
+                self.unapplied_ask = Some(UnappliedAsk {
+                    windows,
+                    tabs,
+                    then,
+                    given_up,
+                });
+                return;
+            }
+        }
+        // the setups of the power analysis are no project documents and have a question of their own
+        if then != CloseThen::Nothing {
+            if let Some(board) = self.power_setup_to_ask(&given_up) {
+                self.ask_power_setup(board, tabs, then, given_up);
+                return;
+            }
+        }
         let mut also: Vec<Tab> = Vec::new();
         if then == CloseThen::Exit {
             // harness libraries, then assemblies, then the project
@@ -211,16 +248,21 @@ impl TracetiumApp {
                 tabs.push(t);
             }
         }
-        self.ask_or_finish(tabs, then);
+        self.ask_or_finish(tabs, then, given_up);
     }
 
     /// Asks about the first modified one of `tabs`; closes them all when none is modified (any more).
-    fn ask_or_finish(&mut self, tabs: Vec<Tab>, then: CloseThen) {
+    fn ask_or_finish(&mut self, tabs: Vec<Tab>, then: CloseThen, given_up: Vec<String>) {
         let (docs, rest): (Vec<Tab>, Vec<Tab>) = tabs.into_iter().partition(|t| self.take_typed(t));
         if docs.is_empty() {
             self.finish_close(rest, then);
         } else {
-            self.close_prompt = Some(ClosePrompt { docs, rest, then });
+            self.close_prompt = Some(ClosePrompt {
+                docs,
+                rest,
+                then,
+                given_up,
+            });
         }
     }
 
@@ -336,11 +378,16 @@ impl TracetiumApp {
                 p.sheets.remove(d);
                 p.boards.remove(d);
             }
+            // the document is read from its file again: what the windows hold belongs to the dropped edits
+            self.close_windows(Gone::Document(d));
+            if let Some(w) = self.sheet_numbering.take() {
+                self.sheet_numbering = Some(self.sheet_numbering_reread(w));
+            }
         }
         self.drop_document(&t);
         cp.docs.append(&mut cp.rest);
         // the question does not block the windows behind it: what was modified meanwhile is asked about too
-        self.close_tabs_now(cp.docs, cp.then);
+        self.close_when_answered(cp.docs, cp.then, cp.given_up);
     }
 
     /// Save of the close question. False = not written, the document has to stay.
@@ -418,6 +465,11 @@ impl TracetiumApp {
             return;
         };
         self.close_key_field = focused_text_field(ui.ctx()).is_some();
+        // leaving the project asked about the windows already
+        let unapplied = match (t, &cp.then) {
+            (Tab::Document(d), CloseThen::Nothing) => self.unapplied_windows(Gone::Document(d)),
+            _ => Vec::new(),
+        };
         let mut answer: Option<Option<bool>> = None;
         let mut open = true;
         prompt_window(ui.ctx(), "Save Changes")
@@ -433,6 +485,12 @@ impl TracetiumApp {
                     ui.label(format!(
                         "{} more modified documents follow.",
                         cp.docs.len() - 1
+                    ));
+                }
+                if !unapplied.is_empty() {
+                    ui.label(format!(
+                        "Don't Save also drops the changes not applied yet in: {}",
+                        unapplied.join(", ")
                     ));
                 }
                 ui.horizontal(|ui| {
