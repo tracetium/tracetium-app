@@ -1536,6 +1536,11 @@ $sn73Saved = ($sn73Top["SheetNumber"] -eq "1") -and ($sn73Child["SheetNumber"] -
 $sheetnumOk = $sn73Saved -and ($usn73.ok -eq $true) -and ($usn73.steps_done -eq $usn73.steps_total)
 $sheetsOk = $sheetsOk -and $sheetnumOk; Note-Sheets 'install_test.ps1:1007 $sheetsOk = $sheetsOk -and $sheetnumOk'
 Write-Host "Q-073 sheetnum $sn73Saved"
+# QUEUE Q-460: winproject - a window with unapplied changes goes with its project, after a question (steps check all)
+$uwp = Read-Json (Join-Path $Out "ui_script_winproject.json")
+$winprojectOk = ($uwp.ok -eq $true) -and ($uwp.steps_done -eq $uwp.steps_total)
+$sheetsOk = $sheetsOk -and $winprojectOk; Note-Sheets 'install_test.ps1 Q-460 winprojectOk'
+Write-Host "Q-460 winproject $($uwp.steps_done)/$($uwp.steps_total)"
 # QUEUE Q-017: wire modes on Top.SchDoc (file units of 10 mil) - 45 Degree End wire with the last segment undone, an
 # Any Angle wire and an Auto Wire routed orthogonally round the sheet symbol (100..300 x 400..500)
 $uwm17F = Join-Path $Out "ui_script_wiremode.json"

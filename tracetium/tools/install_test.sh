@@ -1079,6 +1079,12 @@ sheetnum_ok = sheetnum_saved == [True] * 6 and usn73.get("ok") is True and usn73
 sheets_ok = sheets_ok and sheetnum_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and sheetnum_ok")
 print("Q-073 sheetnum", sheetnum_saved, file=sys.stderr)
+# QUEUE Q-460: winproject – a window with unapplied changes goes with its project, after a question (steps check all)
+uwp = json.load(open(os.path.join(sys.argv[6], "ui_script_winproject.json")))
+winproject_ok = uwp.get("ok") is True and uwp.get("steps_done") == uwp.get("steps_total")
+sheets_ok = sheets_ok and winproject_ok
+note_sheets("install_test.sh Q-460 winproject_ok")
+print("Q-460 winproject", f'{uwp.get("steps_done")}/{uwp.get("steps_total")}', file=sys.stderr)
 # QUEUE Q-017: wire modes on Top.SchDoc (file units of 10 mil) – 45 Degree End wire with the last segment undone, an
 # Any Angle wire and an Auto Wire routed orthogonally round the sheet symbol (100..300 x 400..500)
 uwm17 = json.load(open(os.path.join(sys.argv[6], "ui_script_wiremode.json")))
