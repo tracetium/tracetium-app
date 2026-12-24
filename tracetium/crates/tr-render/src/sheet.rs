@@ -474,8 +474,9 @@ fn frame_ink(brand: bool) -> Color32 {
 /// ticks at the zone boundaries in the margin bands, column numbers 1…n along top and bottom (left → right), row
 /// letters A…n along left and right (top → bottom), centred in their bands – positions as in the reference tool's
 /// own schematic print (zones divide the whole sheet width / height). Border colour: black (document colours) or
-/// the brand frame colour. Nothing is drawn when the file switches the zones off ([`Sheet::reference_zones`]).
-fn border_zones(cx: &mut Ctx<'_>, outer: egui::Rect, brand: bool) {
+/// the brand frame colour. Nothing is drawn when the file switches the zones off ([`Sheet::reference_zones`]); with the
+/// border off only the inner frame is missing (measured, Q-306).
+fn border_zones(cx: &mut Ctx<'_>, brand: bool) {
     let Some((nx, ny, m)) = cx.sheet.reference_zones() else {
         return;
     };
@@ -489,9 +490,10 @@ fn border_zones(cx: &mut Ctx<'_>, outer: egui::Rect, brand: bool) {
         cx.v.to_screen(Point::new(m, m)),
         cx.v.to_screen(Point::new(w - m, h - m)),
     );
-    cx.shapes
-        .push(Shape::rect_stroke(inner, 0.0, st, egui::StrokeKind::Inside));
-    let _ = outer;
+    if cx.sheet.border {
+        cx.shapes
+            .push(Shape::rect_stroke(inner, 0.0, st, egui::StrokeKind::Inside));
+    }
     let seg = |cx: &mut Ctx<'_>, a: Point, b: Point| {
         cx.shapes.push(Shape::line_segment(
             [cx.v.to_screen(a), cx.v.to_screen(b)],
@@ -1370,8 +1372,8 @@ fn shapes_of(
                 ),
                 egui::StrokeKind::Inside,
             ));
-            border_zones(&mut cx, r, brand);
         }
+        border_zones(&mut cx, brand);
         title_block::draw(&mut cx, brand);
     }
     let comp_color = if brand {
@@ -2296,15 +2298,13 @@ mod special_string_tests {
             title_block(&t)
         };
         use TitleBlock::*;
-        let standard = [0, 1, 2, 3, 4, 5, 10, 11, 12];
-        let ansi = [0, 1, 3, 5, 6, 7, 8, 9, 10];
         for style in -1..20 {
             let n = style.to_string();
-            let want = |on: bool, b: TitleBlock| if on { b } else { Unmeasured };
-            let got = form(true, &[("SheetStyle", &n)]);
-            assert_eq!(got, want(standard.contains(&style), Standard), "{n}");
-            let got = form(true, &[("SheetStyle", &n), ("DocumentBorderStyle", "1")]);
-            assert_eq!(got, want(ansi.contains(&style), Ansi), "{n}");
+            let measured = (0..=13).contains(&style) || style == 17;
+            for (key, block) in [("0", Standard), ("1", Ansi)] {
+                let got = form(true, &[("SheetStyle", &n), ("DocumentBorderStyle", key)]);
+                assert_eq!(got, if measured { block } else { Unmeasured }, "{n}");
+            }
         }
         let custom = ("UseCustomSheet", "T");
         assert_eq!(form(true, &[custom]), Standard);
@@ -2313,7 +2313,7 @@ mod special_string_tests {
         assert_eq!(form(true, &[("DocumentBorderStyle", "2")]), Unmeasured);
         assert_eq!(form(false, &[]), Standard);
         assert_eq!(form(true, &[("ReferenceZonesOn", "T")]), Standard);
-        assert_eq!(form(false, &[("ReferenceZonesOn", "T")]), Unmeasured);
+        assert_eq!(form(false, &[("ReferenceZonesOn", "T")]), Standard);
         assert_eq!(form(true, &[("TitleBlockOn", "F")]), Off);
         s.file_name = "Sheet2.SchDoc".into();
         assert_eq!(title_block_file(&s), "Sheet2.SchDoc");
@@ -2324,7 +2324,7 @@ mod special_string_tests {
         // painted: a measured form once, another one as the placeholder
         let (_, st) = inventory_headless(&s, None);
         assert_eq!((st.title_block, st.title_block_placeholder), (1, 0));
-        s.objects[0].props.set("SheetStyle", "13");
+        s.objects[0].props.set("SheetStyle", "14");
         let (_, st) = inventory_headless(&s, None);
         assert_eq!((st.title_block, st.title_block_placeholder), (0, 1));
     }

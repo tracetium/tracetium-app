@@ -72,7 +72,7 @@ pub struct SheetPage {
     /// Size, zones and margin in use, whichever kind the sheet is.
     pub page: CustomPage,
     pub border: bool,
-    /// Reference zones switched on. They show only together with the border.
+    /// Reference zones switched on; they show with and without the border.
     pub zones: bool,
     pub title_block: bool,
     pub block_style: BlockStyle,

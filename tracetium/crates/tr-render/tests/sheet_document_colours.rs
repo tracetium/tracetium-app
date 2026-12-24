@@ -504,27 +504,27 @@ fn title_blocks_are_drawn_as_measured() {
         ("CustomYZones", "3"),
         ("CustomMarginWidth", "25"),
     ];
-    let sizes: [(i64, i64, &str, f64, bool, bool); 7] = [
-        (1150, 760, "0", 200.0, true, true),
-        (1550, 1110, "1", 200.0, true, true),
-        (2230, 1570, "2", 300.0, true, false),
-        (4460, 3150, "4", 400.0, true, false),
-        (1100, 850, "10", 200.0, true, true),
-        (1700, 1100, "12", 200.0, true, false),
-        (2000, 1500, "7", 300.0, false, true),
+    // width, height (10 mil), SheetStyle, zone margin (mil), measured
+    let sizes: [(i64, i64, &str, f64, bool); 11] = [
+        (1150, 760, "0", 200.0, true),
+        (1550, 1110, "1", 200.0, true),
+        (2230, 1570, "2", 300.0, true),
+        (4460, 3150, "4", 400.0, true),
+        (2000, 1500, "7", 300.0, true),
+        (4200, 3200, "9", 400.0, true),
+        (1100, 850, "10", 200.0, true),
+        (1700, 1100, "12", 200.0, true),
+        (990, 790, "13", 200.0, true),
+        (1540, 990, "14", 200.0, false),
+        (4280, 3280, "17", 400.0, true),
     ];
-    for (w, h, style, m, has_standard, has_ansi) in sizes {
+    for (w, h, style, m, measured) in sizes {
         let corner = (w as f64 * 10.0 - m, m);
-        let none: &[[i64; 4]] = &[];
-        let want = if has_standard { &standard[..] } else { none };
-        assert_eq!(
-            block(w, h, &with(&[("SheetStyle", style)]), corner),
-            want,
-            "{style}"
-        );
-        let want = if has_ansi { &ansi[..] } else { none };
+        let want = |lines: &[[i64; 4]]| if measured { lines.to_vec() } else { vec![] };
+        let keys = with(&[("SheetStyle", style)]);
+        assert_eq!(block(w, h, &keys, corner), want(&standard), "{style}");
         let keys = with(&[("SheetStyle", style), ANSI]);
-        assert_eq!(block(w, h, &keys, corner), want, "ANSI {style}");
+        assert_eq!(block(w, h, &keys, corner), want(&ansi), "ANSI {style}");
     }
     let c = (12750.0, 250.0);
     assert_eq!(block(1300, 900, &with(&custom), c), standard);
@@ -535,6 +535,27 @@ fn title_blocks_are_drawn_as_measured() {
     assert_eq!(block(1550, 1110, &off, (15300.0, 200.0)), standard);
     let keys = with(&[("SheetStyle", "1"), ("ReferenceZonesOn", "T")]);
     assert_eq!(block(1550, 1110, &keys, (15500.0, 0.0)), standard);
+    let off = [off[0], off[1], ("ReferenceZonesOn", "T")];
+    assert_eq!(block(1550, 1110, &off, (15500.0, 0.0)), standard);
+}
+
+/// Q-306: switching the border off takes both frames away; the zone ticks and labels stay where they were.
+#[test]
+fn the_zones_stay_when_the_border_is_off() {
+    let mut on = sheet(1550, 1110, &[("SheetStyle", "1"), ("BorderOn", "T")]);
+    on.header.set("HEADER", "Schematic");
+    let mut off = on.clone();
+    off.objects[0].props.remove("BorderOn");
+    off.border = false;
+    let (a, b) = (draw(&on), draw(&off));
+    assert_eq!((a.frames.len(), b.frames.len()), (2, 0));
+    assert_eq!(b.zone_labels, 24);
+    assert_eq!(a.segments, b.segments);
+    assert_eq!(a.texts, b.texts);
+    // a sheet that stores no page options (a library symbol) stays plain
+    off.header.remove("HEADER");
+    let c = draw(&off);
+    assert_eq!((c.zone_labels, c.segments.len()), (0, 0));
 }
 
 /// Q-306: the size field shows the name of the sheet style, "A4" on a custom sheet; the ANSI block has its own captions
@@ -551,7 +572,13 @@ fn title_blocks_name_the_sheet_size() {
         let d = draw(&sheet(1700, 1100, &all));
         d.texts.into_iter().map(|t| t.0).collect()
     };
-    for (style, name) in [("0", "A4"), ("5", "A"), ("10", "Letter"), ("12", "Tabloid")] {
+    for (style, name) in [
+        ("0", "A4"),
+        ("5", "A"),
+        ("10", "Letter"),
+        ("12", "Tabloid"),
+        ("17", "Orcad E"),
+    ] {
         let t = texts(&[("SheetStyle", style)]);
         assert!(t.iter().any(|s| s == name), "{name}: {t:?}");
         assert!(t.iter().any(|s| s == "Z.SchDoc"), "{t:?}");

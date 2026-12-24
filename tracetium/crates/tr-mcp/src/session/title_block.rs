@@ -124,8 +124,8 @@ pub(super) fn fill_title_block(app: &mut TracetiumApp, args: &Value) -> ToolResu
         let why = if title_block(&ed.sheet) == TitleBlock::Off {
             "shows no Standard title block – there is nothing to fill"
         } else {
-            "has a title block whose field positions are not known: only the Standard block of a measured sheet size is \
-             supported (A4 to A0, A, Letter, Legal, Tabloid, custom)"
+            "has a title block whose field positions are not known: only the Standard block is supported, and not on \
+             OrCAD B, C or D"
         };
         return Err(ToolError::new("invalid", format!("{doc} {why}"))
             .hint("place_text puts a text such as =Title at a point you choose"));

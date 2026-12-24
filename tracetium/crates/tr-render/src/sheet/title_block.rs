@@ -1,6 +1,6 @@
 //! The title block of a sheet (sheet record key `TitleBlockOn`; QUEUE Q-240, Q-306): the Standard and the ANSI block as
 //! measured in RefEDA 26.10.1 (geometry of its PDF output, ±5 mil). A block has one size on every sheet and stands in
-//! the lower right corner of the frame.
+//! the lower right corner of the zone margin.
 use super::{frame_ink, Ctx, UNSUPPORTED_INK};
 use egui::{Shape, Stroke};
 use tr_model::sch::{Sheet, STANDARD_SHEET_ZONES};
@@ -23,14 +23,20 @@ pub enum TitleBlock {
 /// The placeholder text of a title block on a sheet form without a measured look.
 pub const TITLE_BLOCK_PLACEHOLDER: &str = "unsupported: standard title block";
 
-/// Sheet styles (indexes in [`STANDARD_SHEET_ZONES`]) the Standard block was measured on: A4, A3, A2, A1, A0, A, Letter,
-/// Legal, Tabloid.
-const STANDARD_ON: [i64; 9] = [0, 1, 2, 3, 4, 5, 10, 11, 12];
-/// Sheet styles the ANSI block was measured on: A4, A3, A1, A, B, C, D, E, Letter.
-const ANSI_ON: [i64; 9] = [0, 1, 3, 5, 6, 7, 8, 9, 10];
+/// Sheet styles (indexes in [`STANDARD_SHEET_ZONES`]) without a measured block: OrCAD B, C and D.
+const UNMEASURED_STYLES: std::ops::RangeInclusive<usize> = 14..=16;
 
-/// Which title block `sheet` shows. Never measured, so [`TitleBlock::Unmeasured`]: the sheet styles missing in the two
-/// lists above, a custom size that also stores a `SheetStyle`, and border and zones both switched off.
+/// The sheet style whose name the size field shows; None for a number that names no style.
+fn sheet_style(sheet: &Sheet) -> Option<usize> {
+    let p = &sheet.objects.first()?.props;
+    usize::try_from(p.get_i64("SheetStyle").unwrap_or(0))
+        .ok()
+        .filter(|i| *i < STANDARD_SHEET_ZONES.len())
+}
+
+/// Which title block `sheet` shows. Never measured, so [`TitleBlock::Unmeasured`]: OrCAD B to D, an unknown style and a
+/// custom size that also stores a `SheetStyle`. OrCAD A was measured with the Standard and OrCAD E with the ANSI block;
+/// the other pair of each is taken as the same, as on every size measured with both.
 pub fn title_block(sheet: &Sheet) -> TitleBlock {
     let Some(p) = sheet.objects.first().map(|o| &o.props) else {
         return TitleBlock::Off;
@@ -38,28 +44,23 @@ pub fn title_block(sheet: &Sheet) -> TitleBlock {
     if !p.flag("TitleBlockOn") {
         return TitleBlock::Off;
     }
-    let (block, styles) = match p.get_i64("DocumentBorderStyle").unwrap_or(0) {
-        0 => (TitleBlock::Standard, STANDARD_ON),
-        1 => (TitleBlock::Ansi, ANSI_ON),
+    let block = match p.get_i64("DocumentBorderStyle").unwrap_or(0) {
+        0 => TitleBlock::Standard,
+        1 => TitleBlock::Ansi,
         _ => return TitleBlock::Unmeasured,
     };
-    let style = p.get_i64("SheetStyle").unwrap_or(0);
-    let size_measured = if p.flag("UseCustomSheet") {
-        style == 0
-    } else {
-        styles.contains(&style)
-    };
-    if size_measured && (sheet.border || !p.flag("ReferenceZonesOn")) {
-        block
-    } else {
-        TitleBlock::Unmeasured
+    match sheet_style(sheet) {
+        Some(0) => block,
+        Some(i) if !p.flag("UseCustomSheet") && !UNMEASURED_STYLES.contains(&i) => block,
+        _ => TitleBlock::Unmeasured,
     }
 }
 
-/// Lower right corner of the title block: the corner of the frame. With the border on and the zones off there is no
-/// inner frame and the block sits in the sheet corner (Q-428); with the border off it stays where it was (Q-306).
+/// Lower right corner of the title block: the corner of the zone margin, or of the sheet when the zones are off
+/// (measured, Q-428). The border makes no difference (measured, Q-306).
 fn block_corner(sheet: &Sheet) -> Point {
-    let m = if sheet.border && sheet.reference_zones().is_none() {
+    let hidden = |o: &tr_model::sch::SchObject| o.props.flag("ReferenceZonesOn");
+    let m = if sheet.objects.first().is_some_and(hidden) {
         0
     } else {
         sheet.zone_layout().2
@@ -109,7 +110,7 @@ pub fn title_block_file(sheet: &Sheet) -> String {
 
 /// What a block draws: hairlines, captions and the size value in the sheet's font 1 (Times New Roman 10 on a new sheet),
 /// black. Offsets in mil from its bottom-left corner; texts by their first glyph origin on the baseline. The right and
-/// bottom edge are the frame, not lines of the block.
+/// bottom edge belong to the frame and are missing without it.
 struct Look {
     width: f64,
     lines: &'static [[f64; 4]],
@@ -190,16 +191,12 @@ pub fn title_block_placeholder_at(sheet: &Sheet) -> Point {
     block_corner(sheet) + Point::mil(-2000.0, 400.0)
 }
 
-/// The size value: the name of the sheet style. A custom sheet shows "A4" (measured: it stores no `SheetStyle`).
-fn size_name(sheet: &Sheet) -> &'static str {
-    let style = sheet
-        .objects
-        .first()
-        .and_then(|o| o.props.get_i64("SheetStyle"));
-    usize::try_from(style.unwrap_or(0))
-        .ok()
-        .and_then(|i| STANDARD_SHEET_ZONES.get(i))
-        .map_or("", |z| z.0)
+/// The size value: the name of the sheet style, "Orcad A" for OrCAD A. A custom sheet shows "A4" (measured: it stores no
+/// `SheetStyle`).
+fn size_name(sheet: &Sheet) -> String {
+    sheet_style(sheet)
+        .map(|i| STANDARD_SHEET_ZONES[i].0.replace("OrCAD", "Orcad"))
+        .unwrap_or_default()
 }
 
 /// Draw the sheet's title block, or the placeholder on a sheet form without a measured look.
@@ -228,7 +225,7 @@ pub(super) fn draw(cx: &mut Ctx<'_>, brand: bool) {
     for &(s, x, y) in look.captions {
         text(s, (x, y));
     }
-    text(size_name(sheet), look.size_at);
+    text(&size_name(sheet), look.size_at);
     if block == TitleBlock::Standard {
         let date = TITLE_BLOCK_DATE
             .lock()

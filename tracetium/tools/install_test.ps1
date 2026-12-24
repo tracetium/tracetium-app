@@ -667,7 +667,7 @@ $sampleTb = Join-Path $Out "sample_tblock"
 $utbF = Join-Path $Out "ui_script_titleblock.json"
 $utb = Read-Json $utbF
 $sheetsOk = $sheetsOk -and ($utb.ok -eq $true) -and ($utb.steps_done -eq $utb.steps_total); Note-Sheets 'install_test.ps1:329 $sheetsOk = $sheetsOk -and ($utb.ok -eq $true) -and ($utb.steps_done -eq $utb.steps_total)'
-# QUEUE Q-240: Standard title block (A4 drawn as measured, OrCAD A placeholder + Messages line) and parameter precedence
+# QUEUE Q-240: Standard title block (A4 drawn as measured, OrCAD B placeholder + Messages line) and parameter precedence
 # (document value * -> project parameter); every byte patch of the sample hit exactly once
 $utbp = Read-Json (Join-Path $Out "ui_script_tbprec.json")
 $tbpHitsF = Join-Path $Out "patch_tbprec.txt"
