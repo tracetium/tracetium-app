@@ -333,10 +333,7 @@ pub(super) fn window_goes_with_project(arg: &str) -> Option<Vec<(String, Step)>>
     v.extend(close_project());
     v.extend([
         esc("Esc = Cancel"),
-        k(
-            "the question is gone",
-            Step::WaitGone(c("Discard Changes")),
-        ),
+        k("the question is gone", Step::WaitGone(c("Discard Changes"))),
         k(
             "the window kept its changes",
             Step::WaitLabel(c("2 sheets will change"), 1),

@@ -359,3 +359,24 @@ fn ok_of_the_grid_editor_after_an_undo_never_changes_another_grid() {
         .expect("the editor stays open");
     assert!(w.error.as_ref().unwrap().contains("changed or removed"));
 }
+
+/// The decisions of the Differences window are asked about; a comparison without a decision is not.
+#[test]
+fn decisions_of_the_differences_window_are_asked_about() {
+    let (mut app, _, _) = two_projects("diff");
+    app.open_differences(BOARD);
+    assert!(app.unapplied_windows(Gone::Project).is_empty());
+    let p = app.project.as_mut().unwrap();
+    let ed = p.sheets.get_mut(SHEET).unwrap().as_mut().unwrap();
+    let mut parts = ed.sheet.of_kind(tr_model::sch::SchKind::Component);
+    let part = parts.next().unwrap().id;
+    drop(parts);
+    ed.delete(&[part], "Delete");
+    app.open_differences(BOARD);
+    assert!(app.unapplied_windows(Gone::Project).is_empty());
+    let w = app.differences.as_mut().unwrap();
+    let ids: Vec<u32> = w.diffs.items.iter().map(|d| d.id).collect();
+    assert!(!ids.is_empty());
+    w.decide(&ids, tr_conn::compare::Decision::UpdateBoard);
+    assert_eq!(app.unapplied_windows(Gone::Project), ["Differences"]);
+}
