@@ -999,7 +999,7 @@ impl Board {
     }
     fn expansion(&self, pad: &Pad, e: Expansion, mask: bool) -> Option<Coord> {
         match e {
-            Expansion::Manual(v) => return Some(v),
+            Expansion::Manual(v) | Expansion::FromHole(v) => return Some(v),
             Expansion::None => return None,
             Expansion::FromRules => {}
         }
@@ -1040,7 +1040,8 @@ impl Board {
     /// [`Board::mask_expansion`], but rules scoped to a layer (`OnLayer(..)`, `Scope::Layer`) are evaluated with that
     /// side – a rule matches when its layer is the side's solder-mask layer OR the side's outer copper layer (the
     /// reference tool accepts both spellings; which one its own rules use is UNVERIFIED). The caller decides whether
-    /// the pad has an opening on that side at all (an SMD pad on top has none on the bottom).
+    /// the pad has an opening on that side at all (an SMD pad on top has none on the bottom). What grows by the value is
+    /// the pad or its hole: draw and measure with [`Board::pad_mask_opening`].
     pub fn mask_expansion_on(&self, pad: &Pad, side: Side) -> Option<Coord> {
         let comp = pad
             .component
@@ -1090,7 +1091,7 @@ impl Board {
         kind: &str,
     ) -> Option<Coord> {
         match e {
-            Expansion::Manual(v) => return Some(v),
+            Expansion::Manual(v) | Expansion::FromHole(v) => return Some(v),
             Expansion::None => return None,
             Expansion::FromRules => {}
         }
