@@ -102,6 +102,11 @@ fn on_a_narrow_canvas_the_notice_wraps_below_the_tool_bar() {
             assert_eq!(overlay::problems(&here, 0.5), [""; 0], "{w} {doc}");
             let find = |name| here.iter().find(|o| o.name == name).unwrap().rect;
             let (bar, notice) = (find("tool bar"), find("beta notice"));
+            // the shorter bars of the library editors leave room for the shortest text beside it at 750
+            if w == 750.0 && doc.contains("Lib|") {
+                assert!(notice.right() <= bar.left(), "{w} {doc}: {notice:?}");
+                continue;
+            }
             assert!(notice.top() >= bar.bottom(), "{w} {doc}");
             assert!(notice.height() > 50.0, "{w} {doc}: {notice:?}");
         }

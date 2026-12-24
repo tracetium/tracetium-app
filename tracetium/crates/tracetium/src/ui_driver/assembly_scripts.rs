@@ -413,7 +413,7 @@ fn ctrl_a() -> (String, Step) {
 
 /// File › New › Multi-board Assembly… `name` in the folder `dir`: the tab `<name>.TrMbd` is open and shows tables
 /// and block view.
-fn new_assembly(dir: &std::path::Path, name: &str) -> Vec<(String, Step)> {
+pub(super) fn new_assembly(dir: &std::path::Path, name: &str) -> Vec<(String, Step)> {
     let win = || c("New Multi-board Assembly");
     vec![
         sk("settle", Step::Frames(10)),
