@@ -3093,8 +3093,8 @@ fn set_text(app: &mut TracetiumApp, args: &Value) -> ToolResult {
             format!("The text already is {stored:?} – nothing changed"),
         ));
     }
-    if tr_ui::place::parameter_value_locked(&ed.sheet, id) {
-        return Err(ToolError::new("invalid", tr_ui::place::locked_reason(o)));
+    if let Some(reason) = tr_ui::place::text_locked_reason(&ed.sheet, id) {
+        return Err(ToolError::new("invalid", reason));
     }
     let label =
         tr_ui::place::edit_text(ed, id, &stored).ok_or_else(|| failed("object vanished"))?;
@@ -6522,9 +6522,17 @@ fn annotate_update(
     Ok((changed, extra))
 }
 
-/// Tools › Annotation › Number Schematic Sheets: the Sheet Numbering For Project window's model, its buttons and
-/// its OK – never drawn, never left open. Without an argument that changes something the answer is the window's
-/// rows as they are.
+/// The word of a net identifier scope in the tools (QUEUE Q-390).
+fn net_scope_word(s: tr_conn::Scope) -> &'static str {
+    match s {
+        tr_conn::Scope::Automatic => "automatic",
+        tr_conn::Scope::Flat => "flat",
+        tr_conn::Scope::Hierarchical => "hierarchical",
+        tr_conn::Scope::Global => "global",
+        tr_conn::Scope::StrictHierarchical => "strict_hierarchical",
+    }
+}
+
 /// The settings of Project › Project Options… as the tools show them.
 fn project_options_json(s: &tr_ui::projopts::Settings) -> Value {
     let sheets: Vec<Value> = s
@@ -6550,6 +6558,12 @@ fn project_options_json(s: &tr_ui::projopts::Settings) -> Value {
         "kept_only": {"separate_net_classes_for_bus_sections": s.net_bus_sections,
             "net_classes_for_named_signal_harnesses": s.net_harness,
             "rooms_for_component_classes": s.comp_manual_rooms, "sheets": kept_sheets},
+        "net_identifier_scope": tr_conn::Scope::of_stored(&s.identifier_scope).map(net_scope_word),
+        "stored_hierarchy_mode": s.identifier_scope,
+        "ports_name_nets": s.port_names,
+        "sheet_entries_name_nets": s.entry_names,
+        "power_port_names_take_priority": s.power_names_first,
+        "higher_level_names_take_priority": s.higher_level_first,
         "differential_pair_suffixes": suffixes,
         "built_in_differential_pair_suffixes": {"positive": "_P", "negative": "_N"},
         "connection_matrix": matrix_json(s),
@@ -6778,6 +6792,40 @@ fn set_project_options(app: &mut TracetiumApp, args: &Value) -> ToolResult {
     for tab in tabs {
         w.now.set_tab_defaults(tab);
     }
+    // Options › Net Identifier Scope (QUEUE Q-390); the words are checked by the input schema
+    if let Some(word) = args.get("net_identifier_scope").and_then(Value::as_str) {
+        let Some(scope) = tr_conn::Scope::ALL
+            .into_iter()
+            .find(|s| net_scope_word(*s) == word)
+        else {
+            return Err(ToolError::new(
+                "invalid",
+                format!(
+                    "net_identifier_scope {word:?} is not automatic, flat, hierarchical, global or strict_hierarchical"
+                ),
+            )
+            .hint("nothing was written"));
+        };
+        if tr_conn::Scope::of_stored(&w.now.identifier_scope) != Some(scope) {
+            w.now.identifier_scope = scope.stored().to_string();
+        }
+    }
+    for (key, slot) in [
+        ("ports_name_nets", &mut w.now.port_names),
+        ("sheet_entries_name_nets", &mut w.now.entry_names),
+        (
+            "power_port_names_take_priority",
+            &mut w.now.power_names_first,
+        ),
+        (
+            "higher_level_names_take_priority",
+            &mut w.now.higher_level_first,
+        ),
+    ] {
+        if let Some(on) = args.get(key).and_then(Value::as_bool) {
+            *slot = on;
+        }
+    }
     // Multi-Channel (QUEUE Q-171): the designator format, refused with the window's reason
     if let Some(f) = args
         .get("channel_designator_format")
@@ -6980,6 +7028,9 @@ fn set_project_options(app: &mut TracetiumApp, args: &Value) -> ToolResult {
     )
 }
 
+/// Tools › Annotation › Number Schematic Sheets: the Sheet Numbering For Project window's model, its buttons and
+/// its OK – never drawn, never left open. Without an argument that changes something the answer is the window's
+/// rows as they are.
 fn number_sheets(app: &mut TracetiumApp, args: &Value) -> ToolResult {
     use tr_ui::sheetnum::NumScheme;
     let p = app.project.as_ref().ok_or_else(no_project)?;

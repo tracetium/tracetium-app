@@ -52,15 +52,25 @@ struct Inputs {
 /// How the Messages line about left-out paste begins.
 const PASTE_NOTE: &str = "[Info] No paste for ";
 
-/// The Messages line of an output whose paste layers leave out the parts `variant` does not fit; `None` when it fits
-/// every part of the board.
+/// The Messages line of an output whose paste layers leave out the parts `variant`, called `name`, does not fit;
+/// `None` when none of them has a surface-mount pad (a through-hole part has no paste to lose).
 pub(crate) fn paste_note(
     board: &tr_model::Board,
     variant: &tr_out::assembly::Variant,
+    name: &str,
 ) -> Option<String> {
-    let n = variant.not_fitted_ids(board).len();
+    let mut parts = variant.not_fitted_ids(board);
+    let smd = |p: &&tr_model::Pad| matches!(p.stack, tr_model::PadStack::Smd { .. });
+    let with_paste: std::collections::HashSet<_> = board
+        .pads()
+        .iter()
+        .filter(smd)
+        .filter_map(|p| p.component)
+        .collect();
+    parts.retain(|c| with_paste.contains(c));
+    let n = parts.len();
     let parts = if n == 1 { "part" } else { "parts" };
-    (n > 0).then(|| format!("{PASTE_NOTE}{n} {parts} the current variant does not fit"))
+    (n > 0).then(|| format!("{PASTE_NOTE}{n} {parts} the variant \"{name}\" does not fit"))
 }
 
 /// The lines of [`paste_note`] among the messages of an OutJob output, with the name of the output.
@@ -115,7 +125,7 @@ fn build_package(inp: &Inputs) -> (FabPackage, String, usize) {
                 f.bytes = tr_out::assembly::pick_and_place_csv(
                     &with(board),
                     &variant,
-                    &tr_out::assembly::PnpOptions::beside_gerber(),
+                    &tr_out::assembly::PnpOptions::order_package(),
                 );
             }
         }
@@ -754,5 +764,32 @@ impl TracetiumApp {
                 self.order_quantity = w.quantity;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod t {
+    use super::*;
+    use tr_model::{mm, Board, Hole, Layer, PadShape, Point, Side};
+
+    /// Only a part with surface-mount pads loses paste: the line does not count a through-hole part, and names the
+    /// variant.
+    #[test]
+    fn the_paste_line_counts_the_parts_that_lose_paste() {
+        let mut b = Board::builder(2, mm(1.6));
+        let (at, land) = (Point::mm(1.0, 1.0), PadShape::round(mm(2.0)));
+        let r1 = b.add_component("R1", "R0603", at, 0.0, Side::Top);
+        b.add_smd_pad(Some(r1), "1", at, Layer::Copper(0), land.clone(), None);
+        let j1 = b.add_component("J1", "HDR1", at, 0.0, Side::Top);
+        b.add_th_pad(Some(j1), "1", at, land, Hole::round(mm(1.0), true), None);
+        let board = b.build();
+        let note = |parts: &[&str]| {
+            let not_fitted = parts.iter().map(|p| p.to_string()).collect();
+            paste_note(&board, &tr_out::assembly::Variant { not_fitted }, "Lite")
+        };
+        let one = "[Info] No paste for 1 part the variant \"Lite\" does not fit";
+        assert_eq!(note(&["R1", "J1"]).as_deref(), Some(one));
+        assert_eq!(note(&["J1"]), None);
+        assert_eq!(note(&[]), None);
     }
 }

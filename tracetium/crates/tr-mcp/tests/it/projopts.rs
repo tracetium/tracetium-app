@@ -705,3 +705,68 @@ fn multi_channel_format_through_the_tools() {
         "{r}"
     );
 }
+
+/// QUEUE Q-390: the Net Identifier Scope through the tools – read, set, an unknown stored number kept and named.
+#[test]
+fn net_identifier_scope_through_the_tools() {
+    let mut c = Client::open("scope");
+    let o = c.ok("get_project_options", json!({}));
+    assert_eq!(o["net_identifier_scope"], "automatic", "{o}");
+    for (word, stored) in [
+        ("flat", "1"),
+        ("hierarchical", "2"),
+        ("global", "3"),
+        ("strict_hierarchical", "4"),
+        ("automatic", "0"),
+    ] {
+        let r = c.ok("set_project_options", json!({"net_identifier_scope": word}));
+        assert_eq!(r["net_identifier_scope"], word, "{r}");
+        assert_eq!(r["changed"].as_array().unwrap().len(), 1, "{r}");
+        let f = c.file();
+        assert_eq!(f.matches("HierarchyMode=").count(), 1, "{f}");
+        assert!(f.contains(&format!("HierarchyMode={stored}\r\n")), "{f}");
+    }
+    let f = c.file().replace("HierarchyMode=0", "HierarchyMode=5");
+    std::fs::write(&c.prj, &f).unwrap();
+    let r = c.ok(
+        "set_project_options",
+        json!({"set_parameters": [{"name": "Revision", "value": "C"}]}),
+    );
+    assert_eq!(r["net_identifier_scope"], Value::Null, "{r}");
+    assert_eq!(r["stored_hierarchy_mode"], "5", "{r}");
+    assert!(c.file().contains("HierarchyMode=5\r\n"));
+}
+
+#[test]
+fn what_names_a_net_through_the_tools() {
+    let mut c = Client::open("netnames");
+    let boxes = |o: &Value| {
+        [
+            "ports_name_nets",
+            "sheet_entries_name_nets",
+            "power_port_names_take_priority",
+            "higher_level_names_take_priority",
+        ]
+        .map(|k| o[k].as_bool().unwrap())
+    };
+    // the sample's project file lets ports name nets and has no key of the others
+    let o = c.ok("get_project_options", json!({}));
+    assert_eq!(boxes(&o), [true, true, false, false], "{o}");
+    let r = c.ok(
+        "set_project_options",
+        json!({"ports_name_nets": false, "sheet_entries_name_nets": false, "power_port_names_take_priority": true,
+            "higher_level_names_take_priority": true}),
+    );
+    assert_eq!(r["changed"].as_array().unwrap().len(), 4, "{r}");
+    assert_eq!(boxes(&r), [false, false, true, true], "{r}");
+    assert_eq!(boxes(&r["before"]), [true, true, false, false], "{r}");
+    let f = c.file();
+    for line in [
+        "AllowPortNetNames=0",
+        "AllowSheetEntryNetNames=0",
+        "PowerPortNamesTakePriority=1",
+        "NameNetsHierarchically=1",
+    ] {
+        assert_eq!(f.matches(line).count(), 1, "{line} {f}");
+    }
+}

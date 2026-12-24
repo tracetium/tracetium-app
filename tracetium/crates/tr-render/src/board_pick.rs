@@ -821,31 +821,65 @@ mod tests {
     use tr_model::units::mil;
     use tr_model::BoardBuilder;
 
-    /// Q-096 phase 7 (found by M1 step 11): two SMD pads 60 mil apart and a pick tolerance wider than the gap between
-    /// them (a zoomed-out view) – the pad under the cursor is taken, and its net, not the first pad of the list.
-    /// The boxes of one pass over the board are the boxes component by component (Q-397).
+    /// The boxes of one pass over the board are the boxes component by component (Q-397): every kind of object alone,
+    /// far from its component, then all of them, and a component without any.
     #[test]
     fn component_boxes_are_the_box_of_every_component() {
+        const KINDS: usize = 5;
         let mut b = BoardBuilder::new(2, tr_model::units::mm(1.6));
-        for k in 0..4i64 {
-            let at = Point::new(mil(100.0) * k, mil(50.0));
+        for k in 0..KINDS + 2 {
+            let at = Point::new(mil(1000.0) * k as i64, mil(50.0));
             let c = b.add_component(&format!("U{k}"), "FP", at, 0.0, tr_model::Side::Top);
-            // the last one has no copper: its box is a small one round its place
-            for d in 0..(3 - k) {
-                let to = Point::new(at.x + mil(20.0) * d, at.y + mil(30.0));
-                let t = b.add_track(Layer::Copper(0), at, to, mil(8.0), None);
+            let to = |kind: i64| Point::new(at.x + mil(100.0) * kind, at.y + mil(300.0));
+            let has = |kind: usize| k == kind || k == KINDS;
+            if has(0) {
+                let shape = tr_model::PadShape::Simple {
+                    kind: tr_model::PadShapeKind::Rect,
+                    size_x: mil(35.0),
+                    size_y: mil(30.0),
+                    offset: Point::new(0, 0),
+                };
+                b.add_smd_pad(Some(c), "1", to(0), Layer::Copper(0), shape, None);
+            }
+            if has(1) {
+                let t = b.add_track(Layer::Copper(0), to(1), to(2), mil(8.0), None);
                 b.track_mut(t).unwrap().component = Some(c);
+            }
+            if has(2) {
+                let a = b.add_arc(
+                    Layer::Copper(0),
+                    to(3),
+                    mil(20.0),
+                    0.0,
+                    90.0,
+                    mil(8.0),
+                    None,
+                );
+                b.arc_mut(a).unwrap().component = Some(c);
+            }
+            if has(3) {
+                let v = b.add_via(to(4), mil(24.0), mil(12.0), None);
+                b.via_mut(v).unwrap().component = Some(c);
+            }
+            if has(4) {
+                let (top, model) = (tr_model::Side::Top, tr_model::BodyModel::Extruded);
+                let id = b.add_body(Some(c), Layer::Overlay(top), top, model, to(5), [0.0; 3], 0);
+                let ring = [to(5), to(6), Point::new(to(6).x, to(6).y + mil(40.0))];
+                b.body_mut(id).unwrap().outline = tr_model::shape::Contour::from_points(ring);
             }
         }
         let b = b.build();
         let all = component_boxes(&b);
-        assert_eq!(all.len(), 4);
-        for (id, r) in all {
-            assert!(!r.is_empty());
-            assert_eq!(r, component_box(&b, id));
+        assert_eq!(all.len(), KINDS + 2);
+        for (k, (id, r)) in all.into_iter().enumerate() {
+            assert_eq!(r, component_box(&b, id), "U{k}");
+            let place = b.component(id).unwrap().position;
+            assert_eq!(r.contains(place), k == KINDS + 1, "U{k}: {r:?}");
         }
     }
 
+    /// Q-096 phase 7 (found by M1 step 11): two SMD pads 60 mil apart and a pick tolerance wider than the gap between
+    /// them (a zoomed-out view) – the pad under the cursor is taken, and its net, not the first pad of the list.
     #[test]
     fn of_two_pads_within_the_tolerance_the_one_under_the_cursor_is_picked() {
         let mut b = BoardBuilder::new(2, 0);

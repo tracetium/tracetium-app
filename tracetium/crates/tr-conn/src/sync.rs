@@ -36,6 +36,9 @@ use crate::{natural, CompiledComponent, Netlist};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use tr_model::{Board, ComponentId, ComponentKind, Coord, DiffPairId, NetId, Point};
 
+mod cursor;
+use cursor::Cursor;
+
 /// Options of the comparison.
 #[derive(Debug, Clone)]
 pub struct SyncOptions {
@@ -1992,70 +1995,6 @@ impl Default for Placement {
     }
 }
 
-struct Cursor {
-    x0: Coord,
-    x: Coord,
-    y: Coord,
-    row_h: Coord,
-    max_w: Coord,
-    sheet: Option<String>,
-}
-
-impl Cursor {
-    fn new(board: &Board, pl: &Placement) -> Cursor {
-        let bb = if tr_model::bounds::fits(board.outline()) {
-            board.outline().bbox()
-        } else {
-            // a damaged outline: the parts go where they go on a board without one
-            tr_model::Rect::EMPTY
-        };
-        let (x0, y, w) = if bb.is_empty() {
-            (0, 0, tr_model::mm(100.0))
-        } else {
-            (
-                bb.max.x + pl.gap,
-                bb.max.y,
-                (bb.max.x - bb.min.x).max(tr_model::mm(60.0)),
-            )
-        };
-        Cursor {
-            x0,
-            x: x0,
-            y,
-            row_h: 0,
-            max_w: w,
-            sheet: None,
-        }
-    }
-    /// Reference point for a footprint with box `bb` (relative to its reference point) of sheet `sheet`.
-    fn next(&mut self, bb: tr_model::Rect, sheet: &str, pl: &Placement) -> Point {
-        let (w, h) = (bb.max.x - bb.min.x, bb.max.y - bb.min.y);
-        let new_sheet = self.sheet.as_deref().is_some_and(|s| s != sheet);
-        if new_sheet || (self.x > self.x0 && self.x + w > self.x0 + self.max_w) {
-            self.y -= self.row_h + if new_sheet { pl.gap } else { pl.spacing };
-            self.x = self.x0;
-            self.row_h = 0;
-        }
-        self.sheet = Some(sheet.to_string());
-        let snap = |v: Coord| {
-            if pl.grid > 0 {
-                (v as f64 / pl.grid as f64).round() as Coord * pl.grid
-            } else {
-                v
-            }
-        };
-        // the box's top left corner goes to (x, y); a board file stores whole units of 1e-4 mil, so the grid point
-        // is rounded to them (0.1 mm is not a whole number of those units)
-        let p = Point::new(
-            file_unit(snap(self.x - bb.min.x)),
-            file_unit(snap(self.y - bb.max.y)),
-        );
-        self.x += w + pl.spacing;
-        self.row_h = self.row_h.max(h);
-        p
-    }
-}
-
 /// The board component a row means now (a footprint change replaces the component object).
 fn now(remap: &HashMap<ComponentId, ComponentId>, c: ComponentId) -> ComponentId {
     remap.get(&c).copied().unwrap_or(c)
@@ -2377,6 +2316,22 @@ fn run(
             .then_with(|| key(x).cmp(&key(y)))
             .then(x.id.cmp(&y.id))
     });
+    // a board knows a net by its name only: pins of several sheet nets of one name would be joined there. No pin goes to
+    // such a net, and a pin that should go there keeps the net it has.
+    let several: HashMap<&str, String> = crate::same_name::nets_of_one_name(&design.nets)
+        .into_iter()
+        .map(|(name, nets)| (name, crate::same_name::text(name, &nets)))
+        .collect();
+    let kept: HashMap<(&Pin, Option<ComponentId>), &String> = list
+        .changes
+        .iter()
+        .filter_map(|c| match &c.kind {
+            ChangeKind::AddPinToNet { pin, net, board } => {
+                Some(((pin, *board), several.get(net.as_str())?))
+            }
+            _ => None,
+        })
+        .collect();
     // component classes list designators: they follow the renamed components, all at once (R1 <-> R2 may swap)
     let mut des_renames: Vec<(String, String)> = Vec::new();
     let mut renames_applied = false;
@@ -2399,6 +2354,14 @@ fn run(
         let r: Result<(), String> = (|| {
             lib.can_save(&c.kind)
                 .map_err(|e| format!("cannot be saved in this version: {e}"))?;
+            let pin = match &c.kind {
+                ChangeKind::AddPinToNet { pin, board, .. } => Some((pin, *board)),
+                ChangeKind::RemovePinFromNet { pin, board, .. } => Some((pin, Some(*board))),
+                _ => None,
+            };
+            if let Some(why) = pin.and_then(|p| kept.get(&p)) {
+                return Err((*why).clone());
+            }
             match &c.kind {
                 ChangeKind::AddComponent { component, .. } => {
                     let d = design
