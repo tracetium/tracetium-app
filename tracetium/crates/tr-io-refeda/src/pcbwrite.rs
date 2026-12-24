@@ -4092,21 +4092,13 @@ fn plan(
     }
     // show designator / show comment: the byte-flagged designator / comment text of a component turned hidden or
     // visible → the component record's NAMEON / COMMENTON (the reader derives `hidden` from them)
+    let (flags_before, flags_after) = (TextFlags::new(orig), TextFlags::new(e));
     for c in e.components().iter() {
         for (role, key) in [
             (tr_model::TextRole::Designator, "NAMEON"),
             (tr_model::TextRole::Comment, "COMMENTON"),
         ] {
-            let flagged = |b: &Board| -> Vec<(tr_model::TextId, bool)> {
-                b.texts()
-                    .iter()
-                    .filter(|t| {
-                        t.component == Some(c.id) && t.role == role && !t.text.starts_with('.')
-                    })
-                    .map(|t| (t.id, t.hidden))
-                    .collect()
-            };
-            let (o, n) = (flagged(orig), flagged(e));
+            let (o, n) = (flags_before.of(c.id, role), flags_after.of(c.id, role));
             if o.len() != n.len() || o == n {
                 continue;
             }
@@ -4116,8 +4108,8 @@ fn plan(
             };
             st.comp_flags.entry(ix).or_default().push((key, show));
             for (tid, h) in n {
-                if let Some(t) = expect.text_mut(tid) {
-                    t.hidden = h;
+                if let Some(t) = expect.text_mut(*tid) {
+                    t.hidden = *h;
                 }
             }
         }
@@ -5363,6 +5355,10 @@ fn patch_record(
     }
     Ok(())
 }
+
+#[path = "pcbwrite_text_flags.rs"]
+mod text_flags;
+use text_flags::TextFlags;
 
 #[path = "pcbwrite_bodies.rs"]
 mod bodies;
