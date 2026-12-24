@@ -137,7 +137,7 @@ fn replace_all_changes_the_stored_texts_of_every_sheet_and_counts_the_rest() {
     );
     assert_eq!(
         m[1],
-        "[Warning] \"VDD\" was in use before the replace – check that both should be the same"
+        "[Warning] \"VDD\" was \"VCC\", \"VDD\" before the replace – check that they should be the same"
     );
     assert_eq!(m.len(), 8, "{m:#?}");
     assert!(m[2].starts_with("[Info] \"VCC\" → \"VDD\" – Net Label in Top.SchDoc at ("));
@@ -145,7 +145,7 @@ fn replace_all_changes_the_stored_texts_of_every_sheet_and_counts_the_rest() {
     assert!(rows.iter().all(|r| r.source == "Find"), "{rows:#?}");
     assert_eq!(rows[7].document, CHILD);
     assert!(
-        h.query_by_label_contains("; a name was in use before, see Messages")
+        h.query_by_label_contains("; different names are now the same, see Messages")
             .is_some(),
         "the window sums up too"
     );
@@ -413,4 +413,149 @@ fn a_port_of_a_kicad_sheet_is_renamed_in_its_file() {
     p.save("load.kicad_sch").unwrap();
     let new = std::fs::read_to_string(d.join("load.kicad_sch")).unwrap();
     assert!(new.contains("(hierarchical_label \"FEED\""));
+}
+
+/// The questions select the match they show; at the end the user's own selection is back, which the next run goes by.
+/// What the user selects during the questions stays.
+#[test]
+fn the_selection_before_the_questions_is_back_at_their_end() {
+    let mut h = project("selection");
+    let first = {
+        let s = &ed(&mut h, TOP).sheet;
+        s.of_kind(SchKind::NetLabel).next().unwrap().id
+    };
+    let part = ed(&mut h, TOP).sheet.of_kind(SchKind::Component).next();
+    let part = part.unwrap().id;
+    fn sel(h: &mut H) -> &mut Vec<SchId> {
+        let p = h.state_mut().project.as_mut().unwrap();
+        p.selection.entry(TOP.into()).or_default()
+    }
+    *sel(&mut h) = vec![first];
+    ask(&mut h, "VCC", "V");
+    click(&mut h, "Not Selected");
+    for end in ["Cancel", "Finish", "Skip"] {
+        click(&mut h, "Replace");
+        assert_ne!(*sel(&mut h), [first], "the match is shown");
+        while h.query_by_label("Finish").is_some() {
+            click(&mut h, "Skip");
+            if h.query_by_label(end).is_some() {
+                click(&mut h, end);
+            }
+        }
+        assert_eq!(*sel(&mut h), [first], "{end}");
+    }
+    click(&mut h, "Replace");
+    *sel(&mut h) = vec![part];
+    click(&mut h, "Cancel");
+    assert_eq!(*sel(&mut h), [part], "chosen meanwhile");
+    *sel(&mut h) = vec![first];
+    click(&mut h, "Prompt On Replace");
+    click(&mut h, "Replace All");
+    assert_eq!(stored(&mut h, TOP, SchKind::NetLabel), ["VCC", "V_IN"]);
+}
+
+/// A question ends with its project: nothing of the next one, with sheets of the same names, is changed.
+#[test]
+fn another_project_ends_the_question() {
+    let mut h = project("first");
+    let prj = dir("second");
+    let prj = tr_io_refeda::sample::write_sample_project(&prj).unwrap();
+    for (doc, records) in [(TOP, &TOP_RECORDS[..]), (CHILD, &CHILD_RECORDS[..])] {
+        tr_io_refeda::sample::write_schdoc_records(&dir("second").join(doc), records).unwrap();
+    }
+    ask(&mut h, "VCC", "VDD");
+    for close_first in [false, true] {
+        click(&mut h, "Replace");
+        assert!(h.query_by_label("Replace Rest").is_some());
+        if close_first {
+            h.state_mut().close_project_now();
+        }
+        h.state_mut().open_project(&prj).unwrap();
+        h.state_mut().open_document(TOP);
+        h.run();
+        h.run();
+        assert!(h.query_by_label("Replace Rest").is_none(), "{close_first}");
+        assert!(!ed(&mut h, TOP).can_undo() && !ed(&mut h, CHILD).can_undo());
+    }
+}
+
+/// A sheet name that shows a parameter is drawn from elsewhere, like a text string that does.
+#[test]
+fn a_sheet_name_that_shows_a_parameter_stays() {
+    let mut h = project("sheetname");
+    let e = ed(&mut h, TOP);
+    let title = e.sheet.of_kind(SchKind::Label).next().unwrap().id;
+    let mut name = e.sheet.get(title).unwrap().clone();
+    name.kind = SchKind::SheetName;
+    e.sheet.objects.iter_mut().for_each(|o| {
+        if o.id == title {
+            *o = name.clone();
+        }
+    });
+    ask(&mut h, "board", "=x");
+    click(&mut h, "Prompt On Replace");
+    click(&mut h, "Replace All");
+    assert_eq!(stored(&mut h, TOP, SchKind::SheetName), ["=Title"]);
+    let m = &h.state().messages[0];
+    assert!(m.contains("drawn from a value stored elsewhere (1)"), "{m}");
+    let with_title = |h: &mut H| {
+        let e = ed(h, TOP);
+        let p = e.sheet.of_kind(SchKind::Parameter).last().unwrap().id;
+        e.modify(p, "Title", |x| x.text = "The Title Here".into());
+    };
+    with_title(&mut h);
+    h.state_mut().replace_text.job.query.text = "Title".into();
+    h.state_mut().replace_text.job.with = "Name".into();
+    h.state_mut().replace_text_run();
+    assert_eq!(stored(&mut h, TOP, SchKind::SheetName), ["=Title"]);
+}
+
+/// Every pair of names that became one is told: both changed by the run, one of them skipped, parts without a number.
+#[test]
+fn names_that_become_one_are_told_after_the_answers() {
+    let mut h = project("merge");
+    let warned = |h: &mut H| -> Vec<String> {
+        let m = std::mem::take(&mut h.state_mut().messages);
+        let w = m.into_iter().map(|m| m.to_string());
+        w.filter(|m| m.starts_with("[Warning]")).collect()
+    };
+    let warning = |new: &str, were: &str| {
+        format!("[Warning] \"{new}\" was {were} before the replace – check that they should be the same")
+    };
+    ask(&mut h, "V*", "SAME");
+    h.state_mut().replace_text.prompt = false;
+    h.state_mut().replace_text.job.query.wildcards = true;
+    h.state_mut().replace_text.job.which = Which::Nets;
+    h.state_mut().replace_text_run();
+    let all = warning("SAME", "\"VCC\", \"VCC_IN\", \"VDD\"");
+    assert_eq!(warned(&mut h), [all]);
+    // the same name everywhere, under a new name: nothing to tell
+    h.state_mut().replace_text.job.query.text = "SAME".into();
+    h.state_mut().replace_text.job.with = "OTHER".into();
+    h.state_mut().replace_text_run();
+    assert_eq!(warned(&mut h), [""; 0]);
+    let parts = |h: &mut H, find: &str, with: &str| {
+        let r = &mut h.state_mut().replace_text;
+        r.job.which = Which::Designators;
+        r.job.query.text = find.into();
+        r.job.with = with.into();
+        h.state_mut().replace_text_run();
+    };
+    parts(&mut h, "R?", "R9");
+    assert_eq!(warned(&mut h), [warning("R9", "\"R1\", \"R2\"")]);
+    // "R?" is no name: two parts that were both R? are two parts
+    h.state_mut().replace_text.job.query.wildcards = false;
+    parts(&mut h, "R9", "R?");
+    warned(&mut h);
+    parts(&mut h, "R?", "R7");
+    assert_eq!(warned(&mut h), [warning("R7", "\"R?\", \"R?\"")]);
+    // a match skipped in the questions keeps its name
+    h.state_mut().replace_text.prompt = true;
+    h.state_mut().replace_text.job.query.wildcards = true;
+    parts(&mut h, "R*", "R3");
+    h.run();
+    h.run();
+    click(&mut h, "Replace This");
+    click(&mut h, "Skip");
+    assert_eq!(warned(&mut h), [warning("R3", "\"R3\", \"R7\"")]);
 }

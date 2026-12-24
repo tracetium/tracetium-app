@@ -2169,6 +2169,7 @@ impl TracetiumApp {
     /// Open a project file (PrjPcb). Replaces the open project; documents open on demand.
     pub fn open_project(&mut self, file: &Path) -> Result<(), String> {
         let mut p = OpenProject::open(file)?;
+        self.replace_text.project_changed();
         self.sheet_images.clear();
         tr_render::sheet::set_mentions(Default::default());
         // title-block special strings (=Customer, =Project …) fall back to the project parameters
@@ -3424,8 +3425,9 @@ impl TracetiumApp {
         }
         // Q-408: Ctrl+F, also from a text field
         self.find_text_keys(&ctx);
-        self.replace_text_keys(&ctx); // Q-409
-                                      // a focused text field keeps its keys (any other focused widget – a tab, a button – does not)
+        // Q-409: Ctrl+H, the same way
+        self.replace_text_keys(&ctx);
+        // a focused text field keeps its keys (any other focused widget – a tab, a button – does not)
         let typing = ctx
             .memory(|m| m.focused())
             .is_some_and(|id| egui::TextEdit::load_state(&ctx, id).is_some());
@@ -5219,6 +5221,7 @@ impl TracetiumApp {
         let Some(p) = self.project.take() else {
             return;
         };
+        self.replace_text.project_changed();
         self.sheet_images.clear();
         tr_render::sheet::set_mentions(Default::default());
         tr_render::sheet::set_project_parameters(Vec::new());

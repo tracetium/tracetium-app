@@ -284,7 +284,9 @@ fn new_text(sheet: &Sheet, o: &SchObject, old: &str, job: &Job) -> Result<String
     {
         return Err(Why::Locked);
     }
-    let special = o.kind == SchKind::Label && tr_render::sheet::special_string(sheet, old) != old;
+    // (the two kinds whose stored text can be a special string; a file name is refused above)
+    let special = matches!(o.kind, SchKind::Label | SchKind::SheetName)
+        && tr_render::sheet::special_string(sheet, old) != old;
     if special || old.contains("@{\"Id\"") {
         return Err(Why::NotStored);
     }
@@ -405,6 +407,32 @@ pub fn apply(ed: &mut SheetEditor, edits: &[&Edit]) -> Vec<bool> {
     done
 }
 
+/// The names two or more nets or parts share only since `done` was written, each with what they were called before.
+fn merged<'a>(plan: &'a Plan, done: &[&'a Edit]) -> Vec<(&'a str, Vec<&'a str>)> {
+    // for each name now in use: the names before; parts without a number ("R?") are different parts under one name
+    let mut were: BTreeMap<(Group, &str), BTreeSet<(&str, Option<(&str, SchId)>)>> =
+        BTreeMap::new();
+    for e in done {
+        let Some(g) = e.group else { continue };
+        let part = (g == Group::Designator && e.old.contains('?')).then_some((&*e.doc, e.id));
+        let names = were.entry((g, &e.new)).or_default();
+        names.insert((&e.old, part));
+    }
+    let written: BTreeSet<(&str, SchId)> = done.iter().map(|e| (&*e.doc, e.id)).collect();
+    let left = plan.edits.iter();
+    let left = left.filter(|e| !written.contains(&(&*e.doc, e.id)));
+    let left = left.filter_map(|e| Some((e.group?, e.old.as_str())));
+    for (g, name) in left.chain(plan.used.iter().map(|(g, name)| (*g, name.as_str()))) {
+        if let Some(names) = were.get_mut(&(g, name)) {
+            names.insert((name, None));
+        }
+    }
+    were.into_iter()
+        .filter(|(_, names)| names.len() > 1)
+        .map(|((_, new), names)| (new, names.into_iter().map(|n| n.0).collect()))
+        .collect()
+}
+
 /// What a running replace asks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Ask {
@@ -426,6 +454,8 @@ struct Run {
     yes: Vec<bool>,
     /// Give the first button the keyboard (once per question).
     focus: bool,
+    /// The sheets a match was shown on: what was selected there before, and the match selected now.
+    shown: BTreeMap<String, (Vec<SchId>, Vec<SchId>)>,
 }
 
 /// An answer in the window.
@@ -471,6 +501,11 @@ impl ReplaceText {
     /// Close the window; a run that waits for an answer ends without a change.
     pub(crate) fn close(&mut self) {
         self.open = false;
+        self.project_changed();
+    }
+
+    /// Another project or none: a waiting run belongs to the sheets of the one before.
+    pub(crate) fn project_changed(&mut self) {
         self.run = None;
     }
 }
@@ -580,6 +615,7 @@ impl crate::TracetiumApp {
             ask: ask.unwrap_or(Ask::Each),
             yes,
             focus: true,
+            shown: BTreeMap::new(),
         };
         if ask.is_none() {
             self.replace_text_finish(run);
@@ -602,11 +638,38 @@ impl crate::TracetiumApp {
             edit.and_then(|e| e.hit.place.clone().map(|place| (e, place)))
         {
             let doc = e.doc.clone();
+            let before = self.selected_on(&doc);
             self.show_target(Target::Sheet {
-                doc,
+                doc: doc.clone(),
                 objects,
                 bbox: find::with_surroundings(r),
             });
+            let now = self.selected_on(&doc);
+            if let Some(run) = &mut self.replace_text.run {
+                match run.shown.get_mut(&doc) {
+                    // (what the user selected during the questions counts, not the match before)
+                    Some((_, last)) if *last == before => *last = now,
+                    _ => {
+                        run.shown.insert(doc, (before, now));
+                    }
+                }
+            }
+        }
+    }
+
+    fn selected_on(&self, doc: &str) -> Vec<SchId> {
+        let sel = self.project.as_ref().and_then(|p| p.selection.get(doc));
+        sel.cloned().unwrap_or_default()
+    }
+
+    /// The end of the questions: the user's own selection again, which "Selected" and "Not Selected" go by.
+    fn replace_text_reselect(&mut self, run: &mut Run) {
+        for (doc, (before, now)) in std::mem::take(&mut run.shown) {
+            if self.selected_on(&doc) == now {
+                if let Some(p) = self.project.as_mut() {
+                    p.selection.insert(doc, before);
+                }
+            }
         }
     }
 
@@ -617,6 +680,7 @@ impl crate::TracetiumApp {
         let n = run.plan.edits.len();
         match a {
             Answer::Cancel => {
+                self.replace_text_reselect(&mut run);
                 self.replace_text.status = "Canceled, nothing changed".into();
                 self.replace_text.focus = true;
                 return;
@@ -631,6 +695,7 @@ impl crate::TracetiumApp {
             }
         }
         if run.yes.len() >= n {
+            self.replace_text_reselect(&mut run);
             self.replace_text_finish(run);
             return;
         }
@@ -708,23 +773,17 @@ impl crate::TracetiumApp {
             let n = find::plural(run.errors.len(), "sheet", "sheets");
             status += &format!(", {n} not searched");
         }
-        // two nets or parts that now share a name
-        let taken: BTreeSet<&str> = done
-            .iter()
-            .filter(|e| {
-                e.group
-                    .is_some_and(|g| run.plan.used.contains(&(g, e.new.clone())))
-            })
-            .map(|e| e.new.as_str())
-            .collect();
+        let merged = merged(&run.plan, &done);
         let line = self.messages.len();
         self.push_message_at(Message::plain(format!(
             "{NAME} {}: \"{}\" → \"{}\" – {status}",
             run.scope, run.job.query.text, run.job.with
         )));
-        for name in &taken {
+        for (name, were) in &merged {
+            let were: Vec<String> = were.iter().map(|w| format!("\"{w}\"")).collect();
             self.push_message_at(Message::plain(format!(
-                "[Warning] \"{name}\" was in use before the replace – check that both should be the same"
+                "[Warning] \"{name}\" was {} before the replace – check that they should be the same",
+                were.join(", ")
             )));
         }
         for e in done.iter().take(find::MAX_ROWS) {
@@ -741,8 +800,8 @@ impl crate::TracetiumApp {
             self.push_message_at(Message::plain(format!("[Warning] not searched: {e}")));
         }
         self.show_find_rows(line);
-        if !taken.is_empty() {
-            status += "; a name was in use before, see Messages";
+        if !merged.is_empty() {
+            status += "; different names are now the same, see Messages";
         }
         self.replace_text.status = status;
         self.replace_text.focus = true;
