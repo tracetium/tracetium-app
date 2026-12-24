@@ -1055,6 +1055,26 @@ pub mod new {
         p.set("UniqueID", unique_id(fresh_seed()));
         object(0, p)
     }
+    /// An Off Sheet Connector: the power port record with `IsCrossSheetConnector=T`. `style` 0 = Left, 1 = Right;
+    /// keys, order and values (colour 255) are those of the measured record, where a style and an orientation of 0
+    /// have no key (QUEUE Q-400).
+    pub fn off_sheet_connector(a: Point, text: &str, style: i32, orientation: u8) -> SchObject {
+        let mut p = base(17);
+        if style != 0 {
+            p.set("Style", style.to_string());
+        }
+        p.set("ShowNetName", "T");
+        at(&mut p, a);
+        if orientation != 0 {
+            p.set("Orientation", orientation.to_string());
+        }
+        p.set("Color", "255");
+        p.set("FontID", "1");
+        p.set("Text", text);
+        p.set("IsCrossSheetConnector", "T");
+        p.set("UniqueID", unique_id(fresh_seed()));
+        object(0, p)
+    }
     pub fn port(a: Point, name: &str) -> SchObject {
         port_typed(a, name, 0, None)
     }

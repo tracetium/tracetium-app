@@ -81,6 +81,12 @@ pub fn groups(kind: BarKind) -> Vec<Vec<BarTool>> {
                     Tool::NetLabel
                 ),
                 tool!("Port  P, R", "port", Tool::Port, Tool::Port),
+                tool!(
+                    "Off Sheet Connector",
+                    "port",
+                    Tool::OffSheet(_),
+                    Tool::OffSheet(0)
+                ),
             ],
             vec![
                 tool!(

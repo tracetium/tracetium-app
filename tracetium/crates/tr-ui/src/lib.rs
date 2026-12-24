@@ -109,8 +109,8 @@ pub use placing_ui::{
 use project::OpenProject;
 use sheet_props::{
     compile_mask_properties, component_properties, directive_properties, line_properties,
-    no_erc_properties, pin_properties, power_port_properties, power_style_combo,
-    text_frame_properties, text_string_properties,
+    no_erc_properties, off_sheet_style_combo, pin_properties, power_port_properties,
+    power_style_combo, text_frame_properties, text_string_properties,
 };
 use std::path::{Path, PathBuf};
 use tr_model::sch::DocKind;
@@ -566,6 +566,10 @@ pub struct SheetPlaceDefaults {
     /// Place › Power Port: Style of the next power port (stored ordinal, tr_render::power – QUEUE Q-056); the GND /
     /// VCC presets set Power Ground / Bar.
     pub power_style: i32,
+    /// Place › Off Sheet Connector (Q-400): name of the next connector (`None` = the automatic OffSheet<n>; a typed name
+    /// ending in a number counts up after each placement) and its stored style ([`tr_render::off_sheet::STYLES`]).
+    pub off_sheet: Option<String>,
+    pub off_sheet_style: i32,
     /// Place › Directives › Compile Mask (Q-119), edited in Properties while the placement is paused by Tab:
     /// Collapsed state, border colour (`Color`) and fill colour (`AreaColor`) of the next mask – factory: active,
     /// 128 dark red / 16448250 (the corpus mask's colours).
@@ -581,6 +585,8 @@ impl Default for SheetPlaceDefaults {
             port: None,
             power_port: "VCC".into(),
             power_style: tr_render::power::STYLE_BAR,
+            off_sheet: None,
+            off_sheet_style: tr_render::off_sheet::STYLES[0].0,
             text: "Text".into(),
             wire_width: 1,
             bus_width: 2,
@@ -850,6 +856,8 @@ pub enum Tool {
     /// Power port with its orientation (Space rotates).
     PowerPort(u8),
     Port,
+    /// Off Sheet Connector with its orientation (Space rotates; Q-400).
+    OffSheet(u8),
     Junction,
     /// Place › Text String (P, T): click places a free text "Text".
     Text,
@@ -1040,6 +1048,7 @@ impl Tool {
             Tool::NetLabel => "Net Label",
             Tool::PowerPort(_) => "Power Port",
             Tool::Port => "Port",
+            Tool::OffSheet(_) => tr_conn::off_sheet::KIND,
             Tool::Junction => "Junction",
             Tool::Directive(false, _) => "Parameter Set",
             Tool::Directive(true, _) => "Differential Pair",
@@ -3554,6 +3563,7 @@ impl TracetiumApp {
                     | Tool::NetLabel
                     | Tool::Port
                     | Tool::PowerPort(_)
+                    | Tool::OffSheet(_)
                     | Tool::Text
                     | Tool::Wire(_)
                     | Tool::Bus(_)
@@ -9194,6 +9204,7 @@ impl TracetiumApp {
             }
             for (label, tool) in [
                 ("Port  P, R", Tool::Port),
+                (tr_conn::off_sheet::KIND, Tool::OffSheet(0)),
                 ("Junction  P, J", Tool::Junction),
                 ("Text String  P, T", Tool::Text),
                 ("Text Frame  P, F", Tool::TextFrame(None)),
@@ -12215,7 +12226,9 @@ impl Viewer<'_> {
                         pin_place::mirror_key(o, kx, ky);
                     }
                     if ui.input(|i| i.key_pressed(egui::Key::Space)) {
-                        if let Tool::PowerPort(o) | Tool::Directive(_, o) = other {
+                        if let Tool::PowerPort(o) | Tool::OffSheet(o) | Tool::Directive(_, o) =
+                            other
+                        {
                             *o =
                                 (*o + if ui.input(|i| i.modifiers.shift) {
                                     3
@@ -12264,6 +12277,12 @@ impl Viewer<'_> {
                                     Tool::Port => place::port_object(
                                         c,
                                         &take(&mut d.port, format!("Port{n}")),
+                                    ),
+                                    Tool::OffSheet(or) => place::off_sheet_object(
+                                        c,
+                                        &take(&mut d.off_sheet, format!("OffSheet{n}")),
+                                        d.off_sheet_style,
+                                        *or,
                                     ),
                                     Tool::Text => place::text_string_object(c, &d.text),
                                     Tool::NoErc => place::no_erc_object_styled(
@@ -12978,6 +12997,7 @@ impl Viewer<'_> {
                         ("Net Label  P, N", Tool::NetLabel),
                         ("Power Port  P, O", Tool::PowerPort(1)),
                         ("Port  P, R", Tool::Port),
+                        (tr_conn::off_sheet::KIND, Tool::OffSheet(0)),
                         ("Text String  P, T", Tool::Text),
                         ("Text Frame  P, F", Tool::TextFrame(None)),
                         ("Sheet Symbol  P, S", Tool::SheetSymbol(None)),
@@ -21762,6 +21782,7 @@ pub fn electrical_moving_spots(t: &Tool) -> Option<Vec<tr_model::units::Point>> 
         | Tool::NetLabel
         | Tool::PowerPort(_)
         | Tool::Port
+        | Tool::OffSheet(_)
         | Tool::Junction
         | Tool::NoErc
         | Tool::Directive(..) => Some(vec![o]),

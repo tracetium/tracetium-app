@@ -110,7 +110,8 @@ pub fn all() -> Vec<ToolDef> {
                 size and snap grid, then the top-level objects with id, kind, position (mil), text / name, vertices; a \
                 part (kind Component) lists its designator, comment, library reference, parameters (name → value, \
                 visible, id; set_parameter changes them) and pins with the connection point of each pin. Filter by kind (Component, Wire, NetLabel, PowerPort, Port, Junction, Bus, \
-                SheetSymbol, ParameterSet, …) and page with offset / limit. A directive (kind ParameterSet) lists its \
+                SheetSymbol, ParameterSet, …) and page with offset / limit. An Off Sheet Connector has the kind PowerPort \
+                with off_sheet_connector true and its style. A directive (kind ParameterSet) lists its \
                 parameters (ClassName = net class, DifferentialPair, DifferentialPairClassName). A compile mask (kind \
                 CompileMask) has at, corner and collapsed; an object an active mask hides from the compiler carries \
                 masked true. Drawings (kinds Polyline, Polygon, Rectangle, Ellipse, Arc – the draw_* tools) list \
@@ -796,6 +797,25 @@ pub fn all() -> Vec<ToolDef> {
             input: obj(json!({"document": {"type": "string", "description": DOC}, "at": point("Connection point, mil"),
                 "name": {"type": "string", "maxLength": 255},
                 "style": {"type": "string", "maxLength": 40},
+                "orientation": {"type": "integer", "enum": [0, 90, 180, 270]}}), &["document", "at", "name"]),
+            output: out(json!({"document": {"type": "string"}, "id": {"type": "integer"}, "object": {"type": "object"},
+                "undo": {"type": "string"}})),
+            read_only: false,
+            edits: true,
+        },
+        ToolDef {
+            name: "place_off_sheet_connector",
+            title: "Place an Off Sheet Connector",
+            description: "Place › Off Sheet Connector: joins the net `name` to other sheets, with its connection point \
+                at `at` (mil) – put it on a wire end or a pin. It joins only Off Sheet Connectors and ports of the \
+                same name (letter case ignored), never a net label or a power port. Across sheets it joins in the \
+                automatic (project without sheet entries), flat and global net scope; in a hierarchical project only \
+                between the files that ONE sheet symbol names. style: Left (default) = its chevrons point back to \
+                the connection point, Right = away from it; orientation 0 / 90 / 180 / 270 = the direction the symbol extends to from its connection \
+                point (0 right, 90 up, 180 left, 270 down). One undo step.",
+            input: obj(json!({"document": {"type": "string", "description": DOC}, "at": point("Connection point, mil"),
+                "name": {"type": "string", "maxLength": 255},
+                "style": {"type": "string", "enum": ["Left", "Right"]},
                 "orientation": {"type": "integer", "enum": [0, 90, 180, 270]}}), &["document", "at", "name"]),
             output: out(json!({"document": {"type": "string"}, "id": {"type": "integer"}, "object": {"type": "object"},
                 "undo": {"type": "string"}})),

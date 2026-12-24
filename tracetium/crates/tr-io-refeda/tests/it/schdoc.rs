@@ -355,3 +355,32 @@ fn a_damaged_sheet_entry_distance_is_bounded() {
         assert_eq!(same.props, p, "the stored values stay");
     }
 }
+
+/// Q-400 step 3: a placed Off Sheet Connector is written with the keys, order and values of the measured record (which
+/// also has `IndexInSheet`, left out for every new object); a style and an orientation of 0 have no key.
+#[test]
+fn a_new_off_sheet_connector_has_the_measured_record() {
+    let text = |o: &tr_model::sch::SchObject| -> String {
+        let keys = o.props.0.iter().filter(|(k, _)| k != "UniqueID");
+        keys.map(|(k, v)| format!("|{k}={v}")).collect()
+    };
+    let at = Point::mil(3500.0, 5000.0);
+    let turned = schdoc::new::off_sheet_connector(at, "OS12", 1, 2);
+    assert_eq!(
+        text(&turned),
+        "|RECORD=17|OwnerPartId=-1|Style=1|ShowNetName=T|Location.X=350|Location.Y=500|Orientation=2|Color=255|FontID=1|Text=OS12|IsCrossSheetConnector=T"
+    );
+    assert_eq!(turned.props.0.last().unwrap().0, "UniqueID");
+    assert!(turned.is_off_sheet_connector());
+    let plain = schdoc::new::off_sheet_connector(at, "OS1", 0, 0);
+    assert_eq!(
+        text(&plain),
+        "|RECORD=17|OwnerPartId=-1|ShowNetName=T|Location.X=350|Location.Y=500|Color=255|FontID=1|Text=OS1|IsCrossSheetConnector=T"
+    );
+    // read back as what was placed
+    let back = schdoc::object_from_props(5, turned.props.clone());
+    assert!(back.is_off_sheet_connector());
+    let seen = (back.text.as_str(), back.style, back.orientation, back.color);
+    assert_eq!(seen, ("OS12", 1, 2, 255));
+    assert_eq!(back.location, at);
+}

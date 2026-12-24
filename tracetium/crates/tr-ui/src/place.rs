@@ -43,6 +43,20 @@ pub fn power_port_object(
     )
 }
 
+/// The Off Sheet Connector a click of Place › Off Sheet Connector makes (style = 0 Left, 1 Right, orientation in 90°
+/// steps), with its undo label.
+pub fn off_sheet_object(
+    at: Point,
+    name: &str,
+    style: i32,
+    orientation: u8,
+) -> (SchObject, &'static str) {
+    (
+        new::off_sheet_connector(at, name, style, orientation),
+        "Place Off Sheet Connector",
+    )
+}
+
 /// The port a click of Place › Port makes, with its undo label.
 pub fn port_object(at: Point, name: &str) -> (SchObject, &'static str) {
     (new::port(at, name), "Place Port")
@@ -741,6 +755,18 @@ pub fn power_port(
     orientation: u8,
 ) -> SchId {
     let (o, label) = power_port_object(at, name, style, orientation);
+    ed.add(o, label)
+}
+
+/// Click of Place › Off Sheet Connector.
+pub fn off_sheet_connector(
+    ed: &mut SheetEditor,
+    at: Point,
+    name: &str,
+    style: i32,
+    orientation: u8,
+) -> SchId {
+    let (o, label) = off_sheet_object(at, name, style, orientation);
     ed.add(o, label)
 }
 
