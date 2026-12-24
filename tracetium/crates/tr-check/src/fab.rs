@@ -1006,11 +1006,16 @@ fn convex_hull(mut p: Vec<(i64, i64)>) -> Vec<(i64, i64)> {
 struct Areas {
     pending: Vec<(Option<NetId>, Shapes)>,
     done: BTreeMap<Option<NetId>, Shapes>,
+    /// Clear objects since the last dark one: cut together, one boolean pass over the layer.
+    cuts: Vec<Shapes>,
 }
 
 impl Areas {
     fn add(&mut self, net: Option<NetId>, s: Shapes) {
         if !s.is_empty() {
+            if !self.cuts.is_empty() {
+                self.flush();
+            }
             self.pending.push((net, s));
         }
     }
@@ -1027,15 +1032,18 @@ impl Areas {
             self.done
                 .insert(n, boolean::union_all(std::iter::once(&all)));
         }
+        if !self.cuts.is_empty() {
+            let cut = boolean::union_all(self.cuts.drain(..).collect::<Vec<_>>().iter());
+            for v in self.done.values_mut() {
+                *v = boolean::difference(v, &cut);
+            }
+        }
     }
     fn cut(&mut self, s: &Shapes) {
         if s.is_empty() || (self.pending.is_empty() && self.done.is_empty()) {
             return;
         }
-        self.flush();
-        for v in self.done.values_mut() {
-            *v = boolean::difference(v, s);
-        }
+        self.cuts.push(s.clone());
     }
     fn finish(mut self) -> Vec<(Option<NetId>, Shape)> {
         self.flush();

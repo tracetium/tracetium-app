@@ -356,6 +356,47 @@ fn old_files_with_another_origin_in_the_folder_are_named() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// The menu's choices "Usual Gerber Extensions" and no "Gerber X2 Attributes" stay with the menu: an output job, also one
+/// without a folder medium, writes its own names and attributes, all of it from the board origin. The menu's `.GTL`
+/// files from before the origin moved are named in Messages.
+#[test]
+fn the_name_and_attribute_choices_of_the_menu_do_not_reach_an_output_job() {
+    let dir = std::env::temp_dir().join(format!("tr-ui-x2-usual-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    tr_io_refeda::sample::write_sample_project(&dir).unwrap();
+    let job = std::fs::read_to_string(dir.join("Demo.OutJob")).unwrap();
+    let bare = job.replace(
+        "OutputEnabled1_OutputMedium1=1",
+        "OutputEnabled1_OutputMedium1=0",
+    );
+    let mut app = moved_board(&dir, &[("Bare", bare)]);
+    app.fab.gerber_extensions = true;
+    app.fab.gerber_plain = true;
+    let origin = |app: &mut TracetiumApp, at: Point| {
+        let project = app.project.as_mut().unwrap();
+        project.board_editor(DOC).unwrap().edit_with("Test", |b| {
+            b.origin(at);
+        });
+    };
+    origin(&mut app, Point::mm(1.0, 2.0));
+    let menu = app.generate_outputs(DOC, tr_ui::OutputKind::Gerber);
+    origin(&mut app, Point::mm(25.4, -12.7));
+    assert!(menu.iter().any(|f| f.ends_with("Demo.GTL")), "{menu:?}");
+    let files = app.generate_outjob("Bare.OutJob");
+    assert!(app.fab.gerber_extensions && app.fab.gerber_plain);
+    let copper = files.iter().find(|f| f.ends_with("copper_l1.gbr"));
+    let copper = std::fs::read_to_string(copper.unwrap_or_else(|| panic!("{files:?}"))).unwrap();
+    assert!(copper.contains("%TF.FileFunction,Copper,L1,Top"));
+    assert!(copper.contains("G04 Board_Origin=10000000|-5000000*"));
+    let told = |m: &&String| m.contains("another origin");
+    let said: Vec<_> = app.messages.iter().filter(told).collect();
+    assert_eq!(said.len(), 1, "{:?}", app.messages);
+    for old in ["Demo.GTL", "Demo.GBL", "Demo.GKO", "Demo.GD1"] {
+        assert!(said[0].contains(old), "{old}: {said:?}");
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// DFM Check over the folder of the menu's Gerber files marks the same places of the board whatever its origin is, also
 /// when the origin moved after the files were written; the rows of Messages count from the origin of the files. Files
 /// with different origins are said.

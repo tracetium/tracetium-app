@@ -3079,6 +3079,30 @@ q151_ok = dfmfiles_saved == [True] * 4 and uq151.get("ok") is True and uq151.get
 print("Q-151 dfmfiles", q151_ok, uq151.get("steps_done"), "/", uq151.get("steps_total"), dfmfiles_saved, file=sys.stderr)
 sheets_ok = sheets_ok and q151_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and q151_ok")
+# QUEUE Q-357: fabview – File › Open Fabrication Files… on the files the board's Gerber output wrote (layer list, click,
+# measuring, DFM check, Esc) is checked by the ui-script itself; here: the screenshot is a picture and the viewer put
+# nothing beside the project (no DFM report page)
+uq357 = json.load(open(os.path.join(sys.argv[6], "ui_script_fabview.json")))
+_q357dir = os.path.join(sys.argv[6], "sample_fabview")
+_q357png = os.path.join(_q357dir, "fabview.png")
+_q357shot = os.path.isfile(_q357png) and open(_q357png, "rb").read(8) == b"\x89PNG\r\n\x1a\n"
+_q357out = os.path.join(_q357dir, "Violations", "Project Outputs for Violations")
+_q357only = os.path.isdir(_q357out) and os.listdir(_q357out) == ["Gerber"]
+q357_ok = _q357shot and _q357only and uq357.get("ok") is True and uq357.get("steps_done") == uq357.get("steps_total")
+print("Q-357 fabview", q357_ok, uq357.get("steps_done"), "/", uq357.get("steps_total"), "screenshot", _q357shot, "only the Gerber folder", _q357only, file=sys.stderr)
+sheets_ok = sheets_ok and q357_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and q357_ok")
+# QUEUE Q-435: gerbext – the Gerber files with the usual extensions: the window and the read-back are checked by the
+# ui-script; here: the folder holds exactly those names, and the job file lists them
+uq435 = json.load(open(os.path.join(sys.argv[6], "ui_script_gerbext.json")))
+_q435dir = os.path.join(sys.argv[6], "sample_gerbext", "Violations", "Project Outputs for Violations", "Gerber")
+_q435want = sorted(["Violations." + e for e in "GTL GBL GTS GBS GTP GBP GTO GBO GKO GD1 GG1".split()] + ["drill_npth.drl", "drill_pth.drl", "fabrication.gbrjob"])
+_q435names = os.path.isdir(_q435dir) and sorted(os.listdir(_q435dir)) == _q435want
+_q435job = _q435names and sorted(f["Path"] for f in json.load(open(os.path.join(_q435dir, "fabrication.gbrjob"), encoding="utf-8"))["FilesAttributes"]) == [n for n in _q435want if n != "fabrication.gbrjob"]
+q435_ok = _q435names and _q435job and uq435.get("ok") is True and uq435.get("steps_done") == uq435.get("steps_total")
+print("Q-435 gerbext", q435_ok, uq435.get("steps_done"), "/", uq435.get("steps_total"), "names", _q435names, "job file", _q435job, file=sys.stderr)
+sheets_ok = sheets_ok and q435_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and q435_ok")
 # QUEUE Q-183: regionbad – the sample board with a damaged pour fill region (ring count larger than its record, patched
 # once) opens and Repour All works; the ui-script checks the window, here: the patch hit exactly once
 uq183 = json.load(open(os.path.join(sys.argv[6], "ui_script_regionbad.json")))
