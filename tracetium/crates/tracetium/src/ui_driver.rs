@@ -265,6 +265,9 @@ pub enum Step {
     /// Wait until the last paint of board `doc` drew exactly `n` violation markers inside the view
     /// (`tr_ui::violations::painted`) – QUEUE Q-041.
     WaitMarkers(String, usize),
+    /// Wait until the last paint of board `doc` drew the origin marker at (x, y) mil
+    /// (`tr_ui::board_origin::painted`) – QUEUE Q-395.
+    WaitOriginMarker(String, f64, f64),
     /// Wait until the last paint of board `doc` drew exactly this many DFM markers inside the view: (errors,
     /// warnings) of `tr_ui::dfm::painted` – QUEUE Q-118.
     WaitDfmMarkers(String, usize, usize),
@@ -1302,6 +1305,17 @@ impl DriverState {
                     .map(|c| tr_ui::violations::painted(c, &doc));
                 let d = format!("markers {got:?}, want {n}");
                 if got == Some(n) {
+                    self.finish_step(true, d);
+                } else if timeout {
+                    self.finish_step(false, d);
+                }
+            }
+            Step::WaitOriginMarker(doc, x, y) => {
+                let ctx = self.ctx.as_ref();
+                let got = ctx.and_then(|c| tr_ui::board_origin::painted(c, &doc));
+                let want = tr_model::Point::mil(x, y);
+                let d = format!("origin marker {got:?}, want {want:?}");
+                if got == Some(want) {
                     self.finish_step(true, d);
                 } else if timeout {
                     self.finish_step(false, d);
@@ -4643,6 +4657,7 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
         "noercval" => erc_scripts::noerc_validate(arg), // Q-402 step 2 (G23)
         "offsheet" => erc_scripts::off_sheet_connector(arg), // Q-400 step 1 (G23)
         "offplace" => erc_scripts::place_off_sheet_connector(arg), // Q-400 step 3
+        "repeatsheet" => erc_scripts::repeated_sheet(arg), // Q-418 (G23)
         "findtext" => find_scripts::find_text(arg), // Q-408 (G22)
         "netnegate" | "netnegate2" => net_label_scripts::by_name(name, arg), // Q-338 (G22)
         "replacetext" => find_scripts::replace_text(arg), // Q-409 (G22)
@@ -7977,6 +7992,28 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                 k(
                     "File › Save is disabled after saving",
                     Step::WaitEnabled(c("Save  Ctrl+S"), false),
+                ),
+                k(
+                    "close the menu (Escape)",
+                    Step::Key(egui::Key::Escape, egui::Modifiers::NONE),
+                ),
+                // mirrored about the cursor (14.5 mm on the grid, the part was at 15.24) and dropped 5.1 higher
+                k("Properties › X", Step::WaitLabel(c("13.76mm"), 1)),
+                k("Properties › Y", Step::WaitLabel(c("20.34mm"), 1)),
+                k(
+                    "Properties › Layer combo (the layer tab below the board is node 0)",
+                    Step::ClickNth(c("Bottom Layer"), 1),
+                ),
+                k("Layer › Top Layer", Step::ClickNth(c("Top Layer"), 1)),
+                k("settle (flipped)", Step::Frames(5)),
+                k(
+                    "Properties › X: a symmetric part stays in its place",
+                    Step::WaitLabel(c("13.76mm"), 1),
+                ),
+                k("Edit", Step::Click(c("Edit"))),
+                k(
+                    "Edit shows Undo Flip Component",
+                    Step::WaitLabel(c("Undo Flip Component  Ctrl+Z"), 1),
                 ),
                 k(
                     "close the menu (Escape)",

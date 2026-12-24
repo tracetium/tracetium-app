@@ -32,6 +32,7 @@ mod place;
 mod polyops;
 mod pourprops;
 mod pours;
+mod power;
 mod projopts;
 mod route_rules;
 mod rules;

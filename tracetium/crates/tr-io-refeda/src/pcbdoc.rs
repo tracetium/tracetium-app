@@ -16,6 +16,14 @@ use tr_model::shape::{ArcEdge, Contour, Shape, Vertex};
 use tr_model::units::{from_refeda, mil, to_refeda, Coord, Point};
 use tr_model::{Board, BoardBuilder, ComponentId, NetId};
 
+#[path = "pcbdoc_board_regions.rs"]
+mod board_regions;
+#[path = "pcbdoc_pad_sides.rs"]
+mod pad_sides;
+
+use board_regions::{board_region_ring, wider_than};
+use pad_sides::{mask_sides, through_hole_paste};
+
 /// Statistics of one read (counts per kind, skipped records) – for oracle tests and the Messages panel.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PcbReadStats {
@@ -172,6 +180,17 @@ fn bin_records(data: &[u8]) -> Vec<(u8, &[u8])> {
         i = end;
     }
     out
+}
+
+/// Do the records of [`bin_records`] fill the stream? A last one that is cut off, also within its first 5 bytes, does
+/// not.
+pub(crate) fn records_whole(data: &[u8]) -> bool {
+    let mut at = 0usize;
+    while let Some(n) = data.get(at..).and_then(|d| d.get(1..5)) {
+        let n = u32::from_le_bytes([n[0], n[1], n[2], n[3]]) as usize;
+        at = at.saturating_add(5).saturating_add(n);
+    }
+    at == data.len()
 }
 
 fn u16_at(b: &[u8], o: usize) -> u16 {
@@ -789,6 +808,10 @@ pub(crate) const PAD_PASTE_SWITCH: usize = 185;
 pub(crate) const PASTE_TOP: u8 = 0x08;
 pub(crate) const PASTE_BOTTOM: u8 = 0x10;
 
+/// Flag byte "the bottom side has its own solder value" of a through-hole pad's geometry block; the value follows it.
+/// Shorter records have neither.
+pub(crate) const PAD_BOTTOM: usize = 120;
+
 /// Head flag of a polygon pour's track that runs along the pour's border (N-051, measured: border 0x000E, hatch
 /// 0x000C).
 pub(crate) const POUR_OUTLINE_FLAG: u16 = 0x0002;
@@ -872,12 +895,31 @@ pub fn read_pcbdoc_mapped(
         &board_p,
         stream(&mut comp, "/DrillManager/Data").as_deref(),
     ));
+    let region_data = stream(&mut comp, "/BoardRegions/Data").unwrap_or_default();
+    let region_recs = bin_records(&region_data);
     let mut st = PcbReadStats {
-        board_regions: stream(&mut comp, "/BoardRegions/Data")
-            .map(|d| bin_records(&d).len())
-            .unwrap_or(0),
+        board_regions: region_recs.len(),
         ..Default::default()
     };
+    // all or none: a missing region would make the copper on it lie outside the board
+    let regions = region_recs.iter().map(|(_, r)| board_region_ring(r));
+    match regions.collect::<Option<Vec<Contour>>>() {
+        // several regions are joined to one shape; the overlay of the rule check holds about a metre
+        Some(regions) if regions.len() > 1 && wider_than(&regions, tr_model::units::mm(1000.0)) => {
+            (st.skipped).push("board regions (over 1 m wide; the board outline is used)".into());
+        }
+        Some(regions) if records_whole(&region_data) => {
+            b.board_regions(regions);
+        }
+        _ => (st.skipped).push("board regions (malformed; the board outline is used)".into()),
+    }
+    // the u16 at 14..16 of a region's head counts its holes; RefEDA itself stores none here but respects one (Q-224)
+    if region_recs
+        .iter()
+        .any(|(_, r)| r.len() > 15 && u16_at(r, 14) != 0)
+    {
+        (st.skipped).push("hole in a board region (not read)".into());
+    }
     let mut map = SourceMap {
         copper: copper.clone(),
         ..Default::default()
@@ -1352,7 +1394,11 @@ pub fn read_pcbdoc_mapped(
             // <= PAD_NO_OPENING means RefEDA writes no paste (41 pads) / no mask opening (18 pads) for that pad,
             // whatever the rule; other values keep the rule-driven expansion (unchanged)
             if g.len() >= 103 {
-                p.paste_mask = pad_expansion(i32_at(g, 86), g[101]);
+                p.paste_mask = if h.layer == 74 {
+                    through_hole_paste(g, &mut st.skipped)
+                } else {
+                    pad_expansion(i32_at(g, 86), g[101])
+                };
                 p.solder_mask = pad_expansion(i32_at(g, 90), g[102]);
             } else if g.len() >= 94 {
                 if i32_at(g, 86) <= PAD_NO_OPENING {
@@ -1373,6 +1419,9 @@ pub fn read_pcbdoc_mapped(
                 h.flags & VIA_TENTED_TOP != 0,
                 h.flags & VIA_TENTED_BOTTOM != 0,
             );
+            if h.layer == 74 {
+                p.read_sides = mask_sides(g, p, (tt, tb));
+            }
             if g.get(102) == Some(&2) {
                 apply_pad_tenting(p, h.layer, tt, tb, &mut st.skipped);
             } else if p.solder_mask == tr_model::Expansion::FromRules {

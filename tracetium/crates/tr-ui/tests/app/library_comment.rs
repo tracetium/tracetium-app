@@ -1,10 +1,10 @@
 //! The Comment of a library part when it is placed (Q-329, measured): not set → the part's name, a text stays, and the
-//! automatic position follows the body and the sides that have pins, after turning and mirroring.
+//! automatic position follows the body and the sides that have pins, after turning and mirroring (all texts: Q-466).
 use egui_kittest::kittest::Queryable;
 use tr_io_refeda::schlib::LibComponent;
 use tr_model::sch::{SchId, SchKind, SchObject};
 use tr_model::units::{mil, Point};
-use tr_ui::libclip::{library_clip, settle_comment};
+use tr_ui::libclip::{library_clip, settle_texts};
 
 /// Body (0, 0) – (400, 300) mil, 200-mil pins with the given orientations (0 right, 1 up, 2 left, 3 down), a Comment
 /// where every library part has it.
@@ -90,14 +90,14 @@ fn the_comment_of_a_turned_or_mirrored_part_is_placed_anew_and_reads_level() {
     // a quarter turn: body (-300, 0) – (0, 400), the pin that pointed left points down
     let mut clip = library_clip(&part("10k", &[2]));
     tr_ui::turn_clip(&mut clip, 1);
-    settle_comment(&mut clip);
+    settle_texts(&mut clip);
     let c = comment(&clip);
     assert_eq!(c.location, Point::mil(-300.0, -320.0));
     assert_eq!((c.orientation, c.justification), (0, 0));
     // mirrored about the vertical: body (-400, 0) – (0, 300)
     let mut clip = library_clip(&part("10k", &[2]));
     tr_ui::mirror_clip(&mut clip, true);
-    settle_comment(&mut clip);
+    settle_texts(&mut clip);
     assert_eq!(comment(&clip).location, Point::mil(-400.0, -100.0));
     // a comment placed by hand turns with the part
     let mut lib = part("10k", &[2]);
@@ -105,7 +105,7 @@ fn the_comment_of_a_turned_or_mirrored_part_is_placed_anew_and_reads_level() {
     let mut clip = library_clip(&lib);
     assert_eq!(comment(&clip).location, Point::mil(-50.0, -150.0));
     tr_ui::turn_clip(&mut clip, 1);
-    settle_comment(&mut clip);
+    settle_texts(&mut clip);
     assert_eq!(comment(&clip).location, Point::mil(150.0, -50.0));
 }
 
@@ -123,7 +123,7 @@ fn the_shown_part_and_a_round_body_decide_the_edges() {
     let mut clip = library_clip(&lib);
     assert_eq!(comment(&clip).location, Point::mil(0.0, -100.0));
     tr_ui::set_clip_part(&mut clip, 2);
-    settle_comment(&mut clip);
+    settle_texts(&mut clip);
     assert_eq!(comment(&clip).location, Point::mil(-150.0, -350.0));
 }
 
@@ -139,12 +139,93 @@ fn a_line_outside_the_body_moves_the_comment_by_ten_mil_more() {
         let mut lib = part("10k", &[2]);
         let mut line = SchObject::new(SchId(4), SchKind::Line);
         line.owner = Some(SchId(0));
+        line.line_width = 1;
         line.location = Point::mil(from.0, from.1);
         line.corner = Some(Point::mil(to.0, to.1));
         lib.objects.push(line);
         let clip = library_clip(&lib);
         assert_eq!(comment(&clip).location, Point::mil(x, y), "{from:?} {to:?}");
     }
+}
+
+/// Measured: lines, polylines and polygons widen the box by their width class, a rectangle does not.
+#[test]
+fn the_width_of_a_line_widens_the_box() {
+    for (width, by) in [(0, 0.0), (1, 10.0), (2, 30.0), (3, 50.0)] {
+        for kind in [SchKind::Line, SchKind::Polyline, SchKind::Polygon] {
+            let mut lib = part("10k", &[2]);
+            lib.objects[1].line_width = width;
+            let mut o = SchObject::new(SchId(4), kind);
+            o.owner = Some(SchId(0));
+            o.line_width = width;
+            let ends = [Point::mil(-100.0, 200.0), Point::mil(100.0, -100.0)];
+            o.location = ends[0];
+            o.corner = Some(ends[1]);
+            o.points = ends.to_vec();
+            lib.objects.push(o);
+            let clip = library_clip(&lib);
+            let want = Point::mil(-100.0 - by, -200.0 - by);
+            assert_eq!(comment(&clip).location, want, "{kind:?} {width}");
+        }
+    }
+}
+
+/// Q-466, measured: the designator and the parameters leave the places of the library too, the `Value` of a part with
+/// two pins comes before the Comment, and a text placed by hand keeps its place and turns with the part.
+#[test]
+fn all_texts_of_a_placed_part_stand_at_their_automatic_places() {
+    let mut lib = part("10k", &[0, 2]);
+    for (kind, name) in [
+        (SchKind::Designator, "Designator"),
+        (SchKind::Parameter, "Tolerance"),
+        (SchKind::Parameter, "Value"),
+        (SchKind::Parameter, "Fixed"),
+    ] {
+        let mut o = SchObject::new(SchId(lib.objects.len() as u32), kind);
+        o.owner = Some(SchId(0));
+        o.name = name.into();
+        o.location = Point::mil(700.0, 70.0);
+        if name == "Fixed" {
+            o.props.set("NotAutoPosition", "T");
+        }
+        lib.objects.push(o);
+    }
+    let places = |clip: &[SchObject]| -> Vec<(String, Point)> {
+        ["Designator", "Value", "Tolerance", "Comment", "Fixed"]
+            .iter()
+            .map(|n| {
+                let o = clip.iter().find(|o| o.name == *n).unwrap();
+                (n.to_string(), o.location)
+            })
+            .collect()
+    };
+    let want = |rows: [(f64, f64); 5]| -> Vec<(String, Point)> {
+        ["Designator", "Value", "Tolerance", "Comment", "Fixed"]
+            .iter()
+            .zip(rows)
+            .map(|(n, (x, y))| (n.to_string(), Point::mil(x, y)))
+            .collect()
+    };
+    let mut clip = library_clip(&lib);
+    let level = [
+        (0.0, 300.0),
+        (0.0, -100.0),
+        (0.0, -200.0),
+        (0.0, -300.0),
+        (700.0, 70.0),
+    ];
+    assert_eq!(places(&clip), want(level));
+    // a quarter turn: body (-300, 0) – (0, 400), pins up and down
+    tr_ui::turn_clip(&mut clip, 1);
+    settle_texts(&mut clip);
+    let upright = [
+        (0.0, 300.0),
+        (0.0, 200.0),
+        (0.0, 100.0),
+        (0.0, 0.0),
+        (-70.0, 700.0),
+    ];
+    assert_eq!(places(&clip), want(upright));
 }
 
 /// Place › Part in the window, a turn with Space included: the sheet gets the name, not the `*` of the library.
