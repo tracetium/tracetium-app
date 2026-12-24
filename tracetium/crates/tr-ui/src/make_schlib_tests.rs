@@ -29,8 +29,8 @@ fn props(record: &str) -> Props {
     Props(pairs.map(|(k, v)| (k.to_string(), v.to_string())).collect())
 }
 
-/// A part that looks different in all eight positions: a body, a slanted line, a circle, an arc and two pins.
-const PART: [&str; 9] = [
+/// A part that looks different in all eight positions: a body, a slanted line, a circle, an arc, two pins and a polyline.
+const PART: [&str; 10] = [
     "|RECORD=1|Location.X=300|Location.Y=300|CurrentPartId=1|PartCount=2|LibReference=ODD|OwnerPartId=-1",
     "|RECORD=14|OwnerIndex=1|OwnerPartId=1|Location.X=290|Location.Y=280|Corner.X=320|Corner.Y=310|IsSolid=T",
     "|RECORD=13|OwnerIndex=1|OwnerPartId=1|Location.X=290|Location.Y=280|Corner.X=310|Corner.Y=290",
@@ -40,6 +40,7 @@ const PART: [&str; 9] = [
     "|RECORD=2|OwnerIndex=1|OwnerPartId=1|Location.X=300|Location.Y=310|PinLength=30|PinConglomerate=57|Designator=2|Name=B|FormalType=1",
     "|RECORD=34|OwnerIndex=1|Location.X=290|Location.Y=310|Text=X12|Name=Designator|FontID=2",
     "|RECORD=41|OwnerIndex=1|Location.X=290|Location.Y=270|Text=odd|Name=Comment|FontID=1",
+    "|RECORD=6|OwnerIndex=1|OwnerPartId=1|LocationCount=3|X1=290|Y1=280|X2=300|Y2=290|X3=320|Y3=280",
 ];
 
 #[test]
@@ -48,7 +49,8 @@ fn a_part_in_any_position_is_the_same_component() {
     let at = Point::ORIGIN;
     for turns in 0..4 {
         for mirror_last in [None, Some(true), Some(false)] {
-            let straight = sheet(&PART);
+            let mut straight = sheet(&PART);
+            straight.move_by(&ids, Point::mil(700.0, 100.0), "Move");
             let mut other = sheet(&PART);
             if mirror_last == Some(false) {
                 other.mirror(&ids, at, true, "X");
@@ -81,6 +83,11 @@ fn a_turned_part_alone_is_stored_straight() {
     assert_eq!(
         ends,
         (Point::mil(-100.0, -200.0), Point::mil(100.0, -100.0))
+    );
+    let corners = [(-100.0, -200.0), (0.0, -100.0), (200.0, -200.0)].map(|(x, y)| Point::mil(x, y));
+    assert_eq!(
+        (clip[9].location, clip[9].points.as_slice()),
+        (Point::ORIGIN, &corners[..])
     );
     assert_eq!((clip[3].start_angle, clip[3].end_angle), (0.0, 360.0));
     assert_eq!((clip[4].start_angle, clip[4].end_angle), (10.0, 80.0));

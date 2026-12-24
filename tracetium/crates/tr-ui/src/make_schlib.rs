@@ -82,6 +82,10 @@ fn upright(clip: &[SchObject], turned_first: bool) -> Vec<SchObject> {
             (o.start_angle, o.end_angle) = (0.0, 360.0);
         }
         tr_edit::translate(o, Point::ORIGIN - at);
+        if !o.points.is_empty() {
+            // drawn by its corners: a location of its own means nothing and would only tell equal parts apart
+            o.location = Point::ORIGIN;
+        }
     }
     if let Some(c) = out.first_mut() {
         c.orientation = 0;
