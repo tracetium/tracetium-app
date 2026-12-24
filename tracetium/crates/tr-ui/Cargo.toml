@@ -23,6 +23,7 @@ tr-check = { path = "../tr-check" }
 tr-pdn = { path = "../tr-pdn" }
 tr-pdn-extract = { path = "../tr-pdn-extract" }
 tr-pdn-report = { path = "../tr-pdn-report" }
+tr-ibom = { path = "../tr-ibom" }
 tr-pdn-tree = { path = "../tr-pdn-tree" }
 # LRT lane router (path dependency, like tr-out / tr-geom)
 tr-route = { path = "../tr-route" }

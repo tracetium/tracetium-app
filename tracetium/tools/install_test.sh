@@ -305,6 +305,18 @@ note_sheets("install_test.sh sheets_ok = sheets_ok and uag.get(\"ok\") is True a
 utr = json.load(open(os.path.join(sys.argv[6], "ui_script_tour.json")))
 sheets_ok = sheets_ok and utr.get("ok") is True and utr.get("steps_done") == utr.get("steps_total")
 note_sheets("install_test.sh sheets_ok = sheets_ok and utr.get(\"ok\") is True and utr.get(\"steps_done\") == utr.get(\"steps_total\")")
+# Q-502: Reports > Interactive BOM (HTML): one page with the three variants, the current one first, R1 not fitted in it
+uib = json.load(open(os.path.join(sys.argv[6], "ui_script_ibom.json")))
+try:
+    _ib = open(os.path.join(sys.argv[6], "sample_ibom", "Project Outputs for Demo", "BOM", "Demo Interactive BOM.html"), encoding="utf-8").read()
+    _ibd = json.loads(_ib.split('id="data">', 1)[1].split("</script>", 1)[0])
+    _ibr = [[l["value"], l["fitted"]] for v in _ibd["variants"] for l in v["lines"] if l["parts"][0][0] == "R1"]
+    ibom_ok = _ibr == [["10k", True], ["10k", False], ["22k", True]] and _ibd["first"] == 1 and "default-src 'none'" in _ib
+except Exception as e:
+    print("Q-502 ibom", e, file=sys.stderr)
+    ibom_ok = False
+sheets_ok = sheets_ok and uib.get("ok") is True and uib.get("steps_done") == uib.get("steps_total") and ibom_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and uib.get(\"ok\") is True and uib.get(\"steps_done\") == uib.get(\"steps_total\") and ibom_ok")
 up = json.load(open(os.path.join(sys.argv[6], "ui_script_pair.json")))
 sheets_ok = sheets_ok and up.get("ok") is True and up.get("steps_done") == up.get("steps_total")
 note_sheets("install_test.sh sheets_ok = sheets_ok and up.get(\"ok\") is True and up.get(\"steps_done\") == up.get(\"steps_total\")")
