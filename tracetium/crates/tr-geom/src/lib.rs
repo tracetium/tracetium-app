@@ -21,6 +21,7 @@ pub mod holes;
 pub mod index;
 pub mod model;
 pub mod neck;
+mod neck_tip;
 mod other_objects;
 pub mod outline_ops;
 pub mod plane;

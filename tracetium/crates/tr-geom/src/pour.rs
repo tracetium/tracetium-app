@@ -1180,6 +1180,7 @@ fn remove_necks_once(
                 cusp_caps(copper, &src, &opened, &patches, &tips, h, window)
             );
             tips.extend(caps);
+            tips.extend(crate::neck_tip::chain_cuts(copper, h, window));
         }
         // ((opened ∪ patches) \ tips) ∩ copper, one overlay (run 46; was
         // three). The final ∩ copper clips the re-grown boundary, which may
@@ -3133,7 +3134,7 @@ const CUSP_COLLINEAR: f64 = 10.0;
 /// `ring` without the vertices that lie within `tol` grid units of the
 /// segment between their neighbours (repeated until none is left; a ring
 /// that would fall below 3 vertices is returned as it was).
-fn drop_collinear(ring: &[IP], tol: f64) -> Vec<IP> {
+pub(crate) fn drop_collinear(ring: &[IP], tol: f64) -> Vec<IP> {
     let mut r: Vec<IP> = ring.to_vec();
     loop {
         let n = r.len();
@@ -3288,7 +3289,7 @@ const ACUTE_DISK_FIT: f64 = 1.42;
 /// Whether segment `a`–`b` meets the convex CCW polygon `poly` shrunk by
 /// `eps` (each side moved inward by `eps`): Cyrus–Beck clipping of the
 /// segment by the inner half-planes.
-fn segment_meets_convex(a: [f64; 2], b: [f64; 2], poly: &[[f64; 2]], eps: f64) -> bool {
+pub(crate) fn segment_meets_convex(a: [f64; 2], b: [f64; 2], poly: &[[f64; 2]], eps: f64) -> bool {
     let (mut t0, mut t1) = (0.0f64, 1.0f64);
     let d = [b[0] - a[0], b[1] - a[1]];
     let n = poly.len();

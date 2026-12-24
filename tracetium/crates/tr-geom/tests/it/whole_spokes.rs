@@ -379,8 +379,7 @@ fn a_cut_out_of_the_polygon_takes_whole_spokes() {
 }
 
 /// The hole of a track beside a spoke of a round land leaves a sharp corner at the gap. The neck removal cuts it, and
-/// the spoke stands as its side still meets copper within half its width behind the gap. (With a neck limit of 8 mil
-/// RefEDA cuts so far that the spoke goes below 1.1 mil; our cut is shorter there.)
+/// the spoke stands as its side still meets copper within half its width behind the gap.
 #[test]
 fn a_cut_corner_beside_a_spoke_leaves_it_whole() {
     for (neck, free) in [
@@ -406,6 +405,35 @@ fn a_cut_corner_beside_a_spoke_leaves_it_whole() {
 
 /// Random lands, tracks and polygon edges: a spoke is never narrowed or cut short, the tiles agree, the report counts
 /// what is there, and a pour kept up to date is the fresh one.
+/// Measured along the edge of an isolation that lies 0 to 3.9 mil above a spoke of 10 mil behind a round gap: a corner
+/// between two short edges is cut farther out than the neck limit, so the spoke stands in two separate ranges.
+#[test]
+fn the_cut_of_a_sharp_corner_behind_a_round_gap_decides_as_measured() {
+    let mut wrong = Vec::new();
+    for (neck, stands) in [
+        (8.0, [(1.05, 2.85), (3.05, 4.0)]),
+        (10.0, [(2.55, 2.85), (9.0, 9.0)]),
+    ] {
+        for step in 0..40 {
+            let above = f64::from(step) / 10.0;
+            let y = 5.0 + above + SIDE;
+            let case = Case {
+                neck,
+                round: true,
+                track: ((-100.0, y), (100.0, y), 6.0),
+                ..Case::default()
+            };
+            let want = stands.iter().any(|&(a, b)| above > a && above < b);
+            let got = pour(&case, &format!("neck {neck}, {above} above the spoke"));
+            // right, up, left, down
+            if got != [want, false, want, true] {
+                wrong.push((neck, above, got));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
 #[test]
 fn random_boards_have_whole_spokes_only() {
     let mut s = 12345u64;
