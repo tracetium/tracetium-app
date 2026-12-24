@@ -382,14 +382,21 @@ mod tests {
             b"\xff",
         ];
         let mut seed = 0x2545_f491_u32;
+        let mut next = |n: usize| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 16) as usize % n
+        };
+        let mut seen = std::collections::HashSet::new();
         for _ in 0..5_000 {
             let mut body = Vec::new();
-            for _ in 0..(seed % 24) {
-                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-                body.extend_from_slice(pieces[(seed >> 16) as usize % pieces.len()]);
+            for _ in 0..next(24) {
+                body.extend_from_slice(pieces[next(pieces.len())]);
             }
             assert_eq!(parse_props(&body), parse_props_before(&body), "{body:?}");
+            seen.insert(body);
         }
+        // the bodies differ: a generator that stands still would compare the same one again and again
+        assert!(seen.len() > 4_000, "{}", seen.len());
     }
 
     #[test]
