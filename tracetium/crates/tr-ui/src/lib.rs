@@ -6776,13 +6776,23 @@ impl TracetiumApp {
         }
         if kind == OutputKind::Gerber {
             if let Some(fs) = naming.as_ref().and_then(|n| n.file_stem.clone()) {
+                let mut taken = std::collections::BTreeSet::new();
                 for f in &mut files {
                     if f.name.ends_with(".gbr") {
                         if let Some(l) = gerber_x2_label(&f.bytes) {
-                            f.name = format!("{fs}_{l}.gbr");
+                            // a layer name can hold characters a file name cannot, and two layers can have one
+                            // name: the second file keeps the engine's name, it must not replace the first
+                            let name = file_name_text(&format!("{fs}_{l}.gbr"));
+                            if taken.insert(name.to_lowercase()) {
+                                f.name = name;
+                            }
                         }
                     }
                 }
+                // the job file lists the files of the set: under the names they are written with
+                files.retain(|f| !f.name.ends_with(".gbrjob"));
+                let job = tr_out::gbrjob::gerber_job(board, &files, &gopts);
+                files.push(job);
             }
         }
         if let Some(fs) = naming
@@ -21281,6 +21291,15 @@ pub struct OutJobNaming {
     pub file_stem: Option<String>,
 }
 
+/// `s` as a part of a file name: the characters Windows does not allow become `_`.
+fn file_name_text(s: &str) -> String {
+    s.chars()
+        .map(|c| if "\\/:*?\"<>|".contains(c) { '_' } else { c })
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
 /// Evaluate the Folder Structure naming of OutJob output `o` (`None` when the output has no such medium naming).
 /// Names: ProjectName, OutputType ([`tr_io_refeda::outjob::output_type_label`]), OutputName, project parameters.
 pub fn outjob_naming(
@@ -21302,13 +21321,7 @@ pub fn outjob_naming(
                 .map(|(_, v)| v.clone()),
         }
     };
-    let clean = |s: String| -> String {
-        s.chars()
-            .map(|c| if "\\/:*?\"<>|".contains(c) { '_' } else { c })
-            .collect::<String>()
-            .trim()
-            .to_string()
-    };
+    let clean = |s: String| file_name_text(&s);
     let mut rel = std::path::PathBuf::new();
     let media = clean(eval_name(&pb.path_media, &look));
     if !media.is_empty() {
