@@ -491,6 +491,10 @@ pub const STANDARD_SHEET_ZONES: [(&str, i64, i64, i64, i64, i64); 18] = [
     ("OrCAD E", 4280, 3280, 16, 4, 40),
 ];
 
+/// Largest page size and zone margin taken from a sheet record, in 10 mil units (25 m, far above any real sheet): a
+/// damaged number stays small enough for everything that is calculated from it (G12).
+const MAX_PAGE_UNITS: i64 = 100_000;
+
 /// Size of a standard sheet style (`SheetStyle`) in 10 mil units; an unknown style counts as A4.
 pub fn standard_sheet_size(style: i64) -> (i64, i64) {
     let z = usize::try_from(style)
@@ -509,8 +513,8 @@ impl Sheet {
         } else {
             standard_sheet_size(p.get_i64("SheetStyle").unwrap_or(0))
         };
-        let unit = crate::units::mil(10.0);
-        (w.saturating_mul(unit), h.saturating_mul(unit))
+        let mils = |v: i64| crate::units::mil(10.0) * v.clamp(-MAX_PAGE_UNITS, MAX_PAGE_UNITS);
+        (mils(w), mils(h))
     }
 
     /// Re-read the typed page fields (`width`, `height`, `border`) from the sheet record, after a Document Options edit
@@ -621,7 +625,7 @@ impl Sheet {
         (
             x.clamp(1, 64) as u32,
             y.clamp(1, 26) as u32,
-            crate::units::mil(10.0) * m.max(0) as Coord,
+            crate::units::mil(10.0) * m.clamp(0, MAX_PAGE_UNITS),
         )
     }
 

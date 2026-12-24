@@ -23,8 +23,8 @@ pub enum TitleBlock {
 /// The placeholder text of a title block on a sheet form without a measured look.
 pub const TITLE_BLOCK_PLACEHOLDER: &str = "unsupported: standard title block";
 
-/// Sheet styles (indexes in [`STANDARD_SHEET_ZONES`]) without a measured block: OrCAD B, C and D.
-const UNMEASURED_STYLES: std::ops::RangeInclusive<usize> = 14..=16;
+/// Sheet styles (indexes in [`STANDARD_SHEET_ZONES`]) without a measured block: A1, A, OrCAD B, C and D.
+const UNMEASURED_STYLES: [usize; 5] = [3, 5, 14, 15, 16];
 
 /// The sheet style whose name the size field shows; None for a number that names no style.
 fn sheet_style(sheet: &Sheet) -> Option<usize> {
@@ -34,9 +34,9 @@ fn sheet_style(sheet: &Sheet) -> Option<usize> {
         .filter(|i| *i < STANDARD_SHEET_ZONES.len())
 }
 
-/// Which title block `sheet` shows. Never measured, so [`TitleBlock::Unmeasured`]: OrCAD B to D, an unknown style and a
-/// custom size that also stores a `SheetStyle`. OrCAD A was measured with the Standard and OrCAD E with the ANSI block;
-/// the other pair of each is taken as the same, as on every size measured with both.
+/// Which title block `sheet` shows. Never measured, so [`TitleBlock::Unmeasured`]: A1, A, OrCAD B to D, an unknown
+/// style and a custom size that also stores a `SheetStyle`. Some sizes were measured with one of the two blocks only;
+/// the other one is taken as the same, as on every size measured with both.
 pub fn title_block(sheet: &Sheet) -> TitleBlock {
     let Some(p) = sheet.objects.first().map(|o| &o.props) else {
         return TitleBlock::Off;

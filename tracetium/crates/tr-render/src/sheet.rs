@@ -2300,7 +2300,7 @@ mod special_string_tests {
         use TitleBlock::*;
         for style in -1..20 {
             let n = style.to_string();
-            let measured = (0..=13).contains(&style) || style == 17;
+            let measured = [0, 1, 2, 4, 6, 7, 8, 9, 10, 11, 12, 13, 17].contains(&style);
             for (key, block) in [("0", Standard), ("1", Ansi)] {
                 let got = form(true, &[("SheetStyle", &n), ("DocumentBorderStyle", key)]);
                 assert_eq!(got, if measured { block } else { Unmeasured }, "{n}");

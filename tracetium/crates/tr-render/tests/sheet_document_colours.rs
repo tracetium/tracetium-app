@@ -505,11 +505,13 @@ fn title_blocks_are_drawn_as_measured() {
         ("CustomMarginWidth", "25"),
     ];
     // width, height (10 mil), SheetStyle, zone margin (mil), measured
-    let sizes: [(i64, i64, &str, f64, bool); 11] = [
+    let sizes: [(i64, i64, &str, f64, bool); 13] = [
         (1150, 760, "0", 200.0, true),
         (1550, 1110, "1", 200.0, true),
         (2230, 1570, "2", 300.0, true),
+        (3150, 2230, "3", 300.0, false),
         (4460, 3150, "4", 400.0, true),
+        (950, 750, "5", 200.0, false),
         (2000, 1500, "7", 300.0, true),
         (4200, 3200, "9", 400.0, true),
         (1100, 850, "10", 200.0, true),
@@ -574,7 +576,7 @@ fn title_blocks_name_the_sheet_size() {
     };
     for (style, name) in [
         ("0", "A4"),
-        ("5", "A"),
+        ("6", "B"),
         ("10", "Letter"),
         ("12", "Tabloid"),
         ("17", "Orcad E"),
@@ -587,6 +589,52 @@ fn title_blocks_name_the_sheet_size() {
     t.sort();
     let want = ["A4", "DWG No.", "FCSM No.", "Rev", "Scale", "Sheet", "Size"];
     assert_eq!(t, want);
+}
+
+/// G12: a damaged custom page with absurd numbers is drawn without an overflow, whatever is switched on; the size and
+/// the margin stay within bounds, a sane page keeps its numbers.
+#[test]
+fn a_custom_page_with_absurd_numbers_is_drawn_without_an_overflow() {
+    let limit = mil(1_000_000.0);
+    let (max, min) = (i64::MAX.to_string(), i64::MIN.to_string());
+    let absurd = [max.as_str(), min.as_str(), "99999999999999", "0"];
+    let page = |size: &str, margin: &str, more: [(&str, &str); 3]| {
+        let mut keys = vec![
+            ("UseCustomSheet", "T"),
+            ("TitleBlockOn", "T"),
+            ("CustomX", size),
+            ("CustomY", size),
+            ("CustomMarginWidth", margin),
+        ];
+        keys.extend(more);
+        let mut sh = sheet(0, 0, &keys);
+        sh.header.set("HEADER", "Schematic");
+        sh.refresh_page();
+        sh
+    };
+    for border in ["T", "F"] {
+        for zones in ["T", "F"] {
+            for style in ["0", "1"] {
+                let more = [
+                    ("BorderOn", border),
+                    ("ReferenceZonesOn", zones),
+                    ("DocumentBorderStyle", style),
+                ];
+                for v in absurd {
+                    for sh in [page(v, "20", more), page("1000", v, more), page(v, v, more)] {
+                        assert!(sh.width.abs() <= limit && sh.height.abs() <= limit, "{v}");
+                        assert!((0..=limit).contains(&sh.zone_layout().2), "{v}");
+                        draw(&sh);
+                    }
+                }
+                let sane = page("1300", "25", more);
+                assert_eq!(
+                    (sane.width, sane.zone_layout().2),
+                    (mil(13000.0), mil(250.0))
+                );
+            }
+        }
+    }
 }
 
 /// Q-428: the form of real sheets: a custom size, no `SheetStyle`, no title block and no `ReferenceZonesOn` – inner

@@ -199,7 +199,7 @@ fn damaged_page_values_do_not_panic() {
         p.set("CustomX", i64::MAX.to_string());
         p.set("CustomY", "-5");
     });
-    assert_eq!(s.width, i64::MAX);
+    assert_eq!(s.width, mil(1_000_000.0), "bounded");
     let (s, _) = saved("style", |s| s.objects[0].props.set("SheetStyle", "99"));
     assert_eq!(sheet_page(&s).unwrap().style, Some(0));
     assert_eq!(s.width, mil(11500.0));
