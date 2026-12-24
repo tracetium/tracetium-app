@@ -118,8 +118,8 @@ impl Default for PasteOptions {
 /// Board clipboard ([`BoardEditor::copy`] / [`BoardEditor::paste`]): free primitives with their nets by name.
 #[derive(Debug, Clone, Default)]
 pub struct BoardClip {
-    /// (layer, start, end, width, net name)
-    pub tracks: Vec<(Layer, Point, Point, Coord, Option<String>)>,
+    /// Free tracks with their net names.
+    pub tracks: Vec<(tr_model::Track, Option<String>)>,
     pub arcs: Vec<(tr_model::Arc, Option<String>)>,
     pub vias: Vec<(tr_model::Via, Option<String>)>,
     pub pads: Vec<(tr_model::Pad, Option<String>)>,
@@ -158,7 +158,7 @@ impl BoardClip {
     /// [`PasteOptions::create_nets`] creates them – Q-059 – else those copies have no net), sorted, without repeats.
     pub fn missing_nets(&self, board: &Board) -> Vec<String> {
         let mut names: Vec<&Option<String>> = Vec::new();
-        names.extend(self.tracks.iter().map(|t| &t.4));
+        names.extend(self.tracks.iter().map(|x| &x.1));
         names.extend(self.arcs.iter().map(|x| &x.1));
         names.extend(self.vias.iter().map(|x| &x.1));
         names.extend(self.pads.iter().map(|x| &x.1));
@@ -192,6 +192,15 @@ impl BoardClip {
             + self.regions.len()
             + self.components.len()
             + self.polygons.len()
+    }
+}
+
+/// A pasted copy of a keep-out is a keep-out with the same restrictions, not copper. Pasted onto a layer that is
+/// neither copper nor the Keep-Out layer it is plain artwork.
+fn keep_out(copy: &mut tr_model::PrimFlags, layer: Layer, from: &tr_model::PrimFlags) {
+    if from.keepout && (layer.is_copper() || layer == Layer::KeepOut) {
+        copy.keepout = true;
+        copy.keepout_allows = from.keepout_allows;
     }
 }
 
@@ -1006,8 +1015,7 @@ impl BoardEditor {
                 Some(ObjKind::Track) => {
                     if let Some(t) = b.track(TrackId(id.0)) {
                         c.anchor.get_or_insert(t.start);
-                        c.tracks
-                            .push((t.layer, t.start, t.end, t.width, name(t.net)));
+                        c.tracks.push((t.clone(), name(t.net)));
                     }
                 }
                 Some(ObjKind::Arc) => {
@@ -1216,7 +1224,7 @@ impl BoardEditor {
             let nets: (Vec<_>, Vec<_>, Vec<_>, Vec<_>, Vec<_>, Vec<_>) = (
                 clip.tracks
                     .iter()
-                    .map(|t| net(b, if cu(t.0) { &t.4 } else { &none }))
+                    .map(|t| net(b, if cu(t.0.layer) { &t.1 } else { &none }))
                     .collect(),
                 clip.arcs
                     .iter()
@@ -1235,25 +1243,28 @@ impl BoardEditor {
             );
             let mut out: Vec<ObjectId> = Vec::new();
             let mut added: Vec<usize> = Vec::new();
-            for (t, n) in clip.tracks.iter().zip(&nets.0) {
-                out.push(
-                    b.add_track(lay(t.0), mv(t.1), mv(t.2), t.3, lnet(t.0, *n))
-                        .into(),
-                );
+            for ((t, _), n) in clip.tracks.iter().zip(&nets.0) {
+                let (start, end) = (mv(t.start), mv(t.end));
+                let id = b.add_track(lay(t.layer), start, end, t.width, lnet(t.layer, *n));
+                if let Some(x) = b.track_mut(id) {
+                    keep_out(&mut x.flags, x.layer, &t.flags);
+                }
+                out.push(id.into());
             }
             for ((a, _), n) in clip.arcs.iter().zip(&nets.1) {
-                out.push(
-                    b.add_arc(
-                        lay(a.layer),
-                        mv(a.center),
-                        a.radius,
-                        a.start_angle,
-                        a.end_angle,
-                        a.width,
-                        lnet(a.layer, *n),
-                    )
-                    .into(),
+                let id = b.add_arc(
+                    lay(a.layer),
+                    mv(a.center),
+                    a.radius,
+                    a.start_angle,
+                    a.end_angle,
+                    a.width,
+                    lnet(a.layer, *n),
                 );
+                if let Some(x) = b.arc_mut(id) {
+                    keep_out(&mut x.flags, x.layer, &a.flags);
+                }
+                out.push(id.into());
             }
             for ((v, _), n) in clip.vias.iter().zip(&nets.2) {
                 out.push(
@@ -1278,16 +1289,17 @@ impl BoardEditor {
                 out.push(id.into());
             }
             for ((f, _), n) in clip.fills.iter().zip(&nets.4) {
-                out.push(
-                    b.add_fill(
-                        lay(f.layer),
-                        mv(f.corner1),
-                        mv(f.corner2),
-                        f.rotation,
-                        lnet(f.layer, *n),
-                    )
-                    .into(),
+                let id = b.add_fill(
+                    lay(f.layer),
+                    mv(f.corner1),
+                    mv(f.corner2),
+                    f.rotation,
+                    lnet(f.layer, *n),
                 );
+                if let Some(x) = b.fill_mut(id) {
+                    keep_out(&mut x.flags, x.layer, &f.flags);
+                }
+                out.push(id.into());
             }
             for ((r, _), n) in clip.regions.iter().zip(&nets.5) {
                 let mut sh = r.shape.clone();
@@ -1299,10 +1311,11 @@ impl BoardEditor {
                         }
                     }
                 }
-                out.push(
-                    b.add_region(lay(r.layer), sh, r.kind, lnet(r.layer, *n))
-                        .into(),
-                );
+                let id = b.add_region(lay(r.layer), sh, r.kind, lnet(r.layer, *n));
+                if let Some(x) = b.region_mut(id) {
+                    keep_out(&mut x.flags, x.layer, &r.flags);
+                }
+                out.push(id.into());
             }
             // components (UX baseline gap 7b): a copy with every part, nets by name, the next free designator
             let mut taken: std::collections::HashSet<String> = b

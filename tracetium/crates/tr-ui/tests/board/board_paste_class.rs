@@ -102,13 +102,7 @@ fn paste_special_adds_to_component_class_and_creates_nets() {
     // a clipboard track on a net the board lacks: plain Ctrl+V → no net (Messages says how to keep it)
     let t = b0.tracks().iter().next().unwrap().clone();
     let foreign = tr_edit::BoardClip {
-        tracks: vec![(
-            t.layer,
-            t.start,
-            t.end,
-            t.width,
-            Some("FOREIGN".to_string()),
-        )],
+        tracks: vec![(t.clone(), Some("FOREIGN".to_string()))],
         anchor: Some(t.start),
         ..Default::default()
     };

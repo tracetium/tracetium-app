@@ -1,7 +1,7 @@
 //! Board clipboard (RUNBOOK §4g gap 7): copy / paste of free tracks, arcs, vias and pads – geometry, span and nets
 //! (by name) kept, one undo step.
-use tr_edit::BoardEditor;
-use tr_model::{mm, BoardBuilder, Layer, ObjectId, Point};
+use tr_edit::{BoardEditor, PasteOptions};
+use tr_model::{mil, mm, BoardBuilder, Layer, ObjectId, Point};
 
 #[test]
 fn copy_paste_free_primitives_keeps_geometry_span_and_nets_by_name() {
@@ -367,4 +367,70 @@ fn paste_special_creates_nets_and_joins_component_classes() {
         vec!["R7".to_string()]
     );
     assert_eq!(ed.board.nets().len(), 2, "existing nets are reused");
+}
+
+/// Copy and paste of a keep-out track, arc, fill and region on a copper layer made plain copper of the copies.
+#[test]
+fn a_pasted_keepout_is_a_keepout_with_the_same_restrictions() {
+    let top = Layer::Copper(0);
+    let p = |x: f64, y: f64| Point::mil(x, y);
+    let mut b = BoardBuilder::new(2, mil(62.0));
+    let track = b.add_track(top, p(0.0, 0.0), p(100.0, 0.0), mil(10.0), None);
+    let arc = b.add_arc(top, p(300.0, 0.0), mil(50.0), 0.0, 90.0, mil(10.0), None);
+    let fill = b.add_fill(top, p(400.0, 0.0), p(500.0, 100.0), 0.0, None);
+    let ring = tr_model::Contour::rect(tr_model::Rect::new(p(600.0, 0.0), p(700.0, 100.0)));
+    let shape = tr_model::Shape::new(ring);
+    let region = b.add_region(top, shape, tr_model::RegionKind::Copper, None);
+    let plain = b.add_track(top, p(0.0, 50.0), p(100.0, 50.0), mil(10.0), None);
+    let mut flags = tr_model::PrimFlags {
+        keepout: true,
+        ..Default::default()
+    };
+    flags.set_keepout_restrictions(5);
+    b.track_mut(track).unwrap().flags = flags;
+    b.arc_mut(arc).unwrap().flags = flags;
+    b.fill_mut(fill).unwrap().flags = flags;
+    b.region_mut(region).unwrap().flags = flags;
+    let mut e = BoardEditor::new(b.build());
+    let ids: Vec<ObjectId> = vec![
+        track.into(),
+        arc.into(),
+        fill.into(),
+        region.into(),
+        plain.into(),
+    ];
+    let clip = e.copy(&ids);
+    // (keep-out, restrictions) of the last track but one (the keep-out's copy), arc, fill, region; the plain track
+    let last = |b: &tr_model::Board| {
+        let of = |f: &tr_model::PrimFlags| (f.keepout, f.keepout_restrictions());
+        let n = b.tracks().len();
+        let tracks: Vec<_> = b
+            .tracks()
+            .iter()
+            .skip(n - 2)
+            .map(|t| of(&t.flags))
+            .collect();
+        [
+            tracks[0],
+            of(&b.arcs().iter().last().unwrap().flags),
+            of(&b.fills().iter().last().unwrap().flags),
+            of(&b.regions().iter().last().unwrap().flags),
+            tracks[1],
+        ]
+    };
+    let kept = [(true, 5), (true, 5), (true, 5), (true, 5), (false, 31)];
+    e.paste(&clip, p(0.0, 500.0), "Paste");
+    assert_eq!((e.board.tracks().len(), last(&e.board)), (4, kept));
+    for (layer, want) in [
+        (Layer::Copper(1), kept),
+        (Layer::KeepOut, kept),
+        (Layer::Mechanical(1), [(false, 31); 5]),
+    ] {
+        let opts = PasteOptions {
+            current_layer: Some(layer),
+            ..Default::default()
+        };
+        e.paste_special(&clip, p(0.0, 500.0), "Paste", opts, |_, _| {});
+        assert_eq!(last(&e.board), want, "{layer:?}");
+    }
 }

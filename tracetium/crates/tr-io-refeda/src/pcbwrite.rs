@@ -728,7 +728,8 @@ fn new_polygon_record(
 /// `KIND` = 0 solid copper, 1 polygon pour cutout, 3 board cutout (QUEUE Q-053; the corpus records of kind 1 and 3
 /// have the key set and the head of a free copper region). A board cutout also gets RefEDA's own keys and layer byte
 /// (Q-224, measured: byte 56, `V7_LAYER=MULTILAYER|LAYER=KEEPOUT|KEEPOUT=TRUE|ISBOARDCUTOUT=TRUE`; `KIND` 0 or 3).
-/// The locked flag is the region's.
+/// The locked flag is the region's. A keep-out region (pasted, or brought back by Undo after a save) is a copy of a
+/// keep-out region's record when the file has one; its head flag and `KEEPOUTRESTRICTIONS` are set from the region.
 fn new_free_region_record(
     rg: &tr_model::Region,
     recs: &[&[u8]],
@@ -753,7 +754,23 @@ fn new_free_region_record(
         .ok_or_else(|| err(format!("layer {:?} cannot be written", rg.layer)))?;
     let lname =
         v7_layer_name(layer).ok_or_else(|| err(format!("layer {:?} has no V7 name", rg.layer)))?;
-    let (ty, mut head, mut props) = match recs.iter().find(free_copper) {
+    let free_keepout = |r: &&&[u8]| {
+        r.len() >= 5 + 22 && {
+            let b = &r[5..];
+            let pl = u32::from_le_bytes([b[18], b[19], b[20], b[21]]) as usize;
+            b[2] & 0x02 != 0
+                && b[5..9] == [0xff; 4]
+                && b.get(22..22 + pl).is_some_and(|p| {
+                    let p = String::from_utf8_lossy(p);
+                    p.split('|').any(|kv| kv == "KIND=0")
+                        && !p.contains("PADINDEX")
+                        && !p.contains("ISBOARDCUTOUT=TRUE")
+                })
+        }
+    };
+    let solid_keepout = rg.flags.keepout && rg.kind == tr_model::RegionKind::Copper;
+    let own = recs.iter().find(|r| solid_keepout && free_keepout(r));
+    let (ty, mut head, mut props) = match own.or_else(|| recs.iter().find(free_copper)) {
         Some(t) => {
             let b = &t[5..];
             let pl = u32_at(b, 18)?;
@@ -786,6 +803,9 @@ fn new_free_region_record(
         let fl = u16::from_le_bytes([r5[6], r5[7]]) & !crate::pcbdoc::PRIM_UNLOCKED;
         r5[6..8].copy_from_slice(&fl.to_le_bytes());
     }
+    if rg.flags.keepout {
+        r5[7] |= 0x02;
+    }
     head.copy_from_slice(&r5[5..23]);
     let holes =
         u16::try_from(rg.shape.holes.len()).map_err(|_| err("too many holes in one region"))?;
@@ -814,6 +834,14 @@ fn new_free_region_record(
         set_or_add_key(&mut props, "LAYER", "KEEPOUT");
         set_or_add_key(&mut props, "KEEPOUT", "TRUE");
         set_or_add_key(&mut props, "ISBOARDCUTOUT", "TRUE");
+    }
+    if solid_keepout {
+        // absent in a record copied from plain copper: left out
+        let _ = set_key(&mut props, "LAYER", |_| lname.clone());
+    }
+    if solid_keepout || (rg.flags.keepout && rg.flags.keepout_allows != 0) {
+        let mask = rg.flags.keepout_restrictions().to_string();
+        set_or_add_key(&mut props, "KEEPOUTRESTRICTIONS", &mask);
     }
     set_or_add_key(&mut props, "KIND", kind);
     if rg.kind == tr_model::RegionKind::Cavity {
@@ -3881,10 +3909,8 @@ fn plan(
             expect_del.push(t.id.into());
         }
     }
-    // free regions: solid copper, polygon pour cutouts and board cutouts (Q-053) – a keep-out region is not ours to
-    // write anew (its restrictions live in keys this writer does not build)
-    let free_region =
-        |r: &tr_model::Region| r.component.is_none() && r.pad.is_none() && !r.flags.keepout;
+    // free regions: solid copper, polygon pour cutouts, board cutouts (Q-053) and keep-out regions
+    let free_region = |r: &tr_model::Region| r.component.is_none() && r.pad.is_none();
     for r in e.regions().iter() {
         if orig.regions().get(r.id).is_none() {
             if of_added(r.component) {
@@ -3892,7 +3918,7 @@ fn plan(
             }
             if !free_region(r) {
                 return Err(err(
-                    "an added region must be a free region (no component, no pad shape, no keep-out)",
+                    "an added region must be a free region (no component, no pad shape)",
                 ));
             }
             if let Some(why) = region_save_refusal(&r.shape) {
@@ -3905,7 +3931,7 @@ fn plan(
         if e.regions().get(r.id).is_none() {
             if !free_region(r) {
                 return Err(err(
-                    "deleting a component's region, a pad shape or a keep-out region is not supported yet",
+                    "deleting a component's region or a pad shape is not supported yet",
                 ));
             }
             let Some(&(_, ix)) = map.recs.get(&tr_model::ObjectId::from(r.id).0) else {
