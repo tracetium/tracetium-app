@@ -396,6 +396,35 @@ fn the_bottom_view_is_mirrored_and_a_click_still_finds_the_same_pad() {
     assert_eq!(hit.pin, Some(("U1".into(), "2".into())));
 }
 
+/// A hole whose tool has no diameter in the file is found, but nobody knows where its edge is.
+#[test]
+fn the_gap_to_a_hole_without_a_diameter_is_not_known() {
+    let dir = folder("nodiameter");
+    let path = dir.join("drill_pth.drl");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let line = text.lines().find(|l| l.starts_with("T1C")).unwrap();
+    std::fs::write(&path, text.replace(line, "T1")).unwrap();
+    let mut h = harness(TracetiumApp::new());
+    let k = h.state_mut().open_fabrication(&dir).unwrap();
+    assert!(h.state_mut().fab_wait(&k));
+    h.run_steps(4);
+    h.get_by_label("drill_pth.drl").click();
+    h.run_steps(2);
+    h.get_by_label("Measure Clearance").click();
+    h.run_steps(2);
+    for _ in 0..2 {
+        click(&mut h, &k, mm(10.0, 22.0));
+    }
+    let hole = "Hole of drill_pth.drl";
+    assert_eq!(
+        ready(&h, &k).result.clone().unwrap(),
+        format!(
+            "Measure Clearance: the file does not say the diameter of the hole ({hole} – {hole})"
+        )
+    );
+    assert!(ready(&h, &k).measures.is_empty());
+}
+
 #[test]
 fn distances_and_gaps_are_measured_and_said() {
     let (mut h, k) = opened("measure");

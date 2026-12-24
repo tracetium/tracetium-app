@@ -76,7 +76,8 @@ fn coordinate(s: &str, int: u32, dec: u32, trailing_omitted: bool, unit: Coord) 
         v = v.checked_mul(10i128.checked_pow(u32::try_from(missing).ok()?)?)?;
     }
     let den = 10i128.checked_pow(dec)?;
-    let r = Coord::try_from((v.checked_mul(i128::from(unit))? + den / 2) / den).ok()?;
+    let v = v.checked_mul(i128::from(unit))?.checked_add(den / 2)?;
+    let r = Coord::try_from(v / den).ok()?;
     (r <= MAX_COORD).then_some(if neg { -r } else { r })
 }
 
@@ -176,6 +177,15 @@ mod t {
         let long = "9".repeat(38);
         assert_eq!(coordinate(&long, 3, 6, false, mm), None);
         assert_eq!(coordinate(&"9".repeat(500), 3, 6, true, mm), None);
+        // the last number whose product with the unit fits: rounding must not carry it over the end
+        for unit in [mm, units::inch(1.0)] {
+            let last = i128::MAX / i128::from(unit);
+            for (n, dec) in [(last, 6), (last, 9), (last, 38), (last + 1, 9)] {
+                let r = coordinate(&n.to_string(), 3, dec, false, unit);
+                assert!(r.is_none_or(|r| r <= MAX_COORD), "{n} / {dec}");
+                assert!(dec == 38 || r.is_none(), "{n} / {dec}");
+            }
+        }
         assert_eq!(length(f64::NAN, mm), None);
         assert_eq!(length(f64::INFINITY, mm), None);
     }
