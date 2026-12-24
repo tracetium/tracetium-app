@@ -26,6 +26,8 @@ const GUIDE_RANGE: f64 = 8.0;
 /// The command while it runs.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Session {
+    /// The board it works on; on any other one the command does nothing.
+    doc: String,
     /// The components with their designators, in the order they come.
     queue: Vec<(ComponentId, String)>,
     /// The one on the cursor.
@@ -69,8 +71,12 @@ pub fn refused(board: &Board, ids: &[ObjectId]) -> Option<String> {
     }
 }
 
-/// Takes up the first component. With it the Messages line about locked components, which stay out.
-pub fn start(board: &Board, ids: &[ObjectId]) -> Result<(Session, Option<String>), String> {
+/// Takes up the first component of the board `doc`. With it the Messages line about locked components, which stay out.
+pub fn start(
+    doc: &str,
+    board: &Board,
+    ids: &[ObjectId],
+) -> Result<(Session, Option<String>), String> {
     if let Some(why) = refused(board, ids) {
         return Err(why);
     }
@@ -82,6 +88,7 @@ pub fn start(board: &Board, ids: &[ObjectId]) -> Result<(Session, Option<String>
         )
     });
     let session = Session {
+        doc: doc.to_string(),
         queue,
         at: 0,
         turns: 0,
@@ -211,7 +218,9 @@ impl Session {
 }
 
 /// What happened over the board in this frame.
-pub(crate) struct Input {
+pub(crate) struct Input<'a> {
+    /// The board under the pointer.
+    pub doc: &'a str,
     /// The pointer on the board, not snapped.
     pub pointer: Option<Point>,
     /// Click or Enter.
@@ -228,8 +237,11 @@ pub(crate) fn frame(
     s: &mut Session,
     lb: &mut LoadedBoard,
     view: &View,
-    input: &Input,
+    input: &Input<'_>,
 ) -> Option<String> {
+    if s.doc != input.doc {
+        return None;
+    }
     let range = ((GUIDE_RANGE / view.scale) as Coord).max(1);
     let board = lb.board();
     s.to = input.pointer.map(|p| {
@@ -259,11 +271,14 @@ pub(crate) fn frame(
 /// dragged, the board itself does not change. A turn shows in the lines only when the component is put down.
 pub(crate) fn while_lifted(
     tool: Option<&crate::Tool>,
+    doc: &str,
     ed: &mut tr_edit::BoardEditor,
     paint: impl FnOnce(&tr_edit::BoardEditor),
 ) {
     let target = match tool {
-        Some(crate::Tool::BoardReposition(s)) if !ed.dragging() => s.target(&ed.board),
+        Some(crate::Tool::BoardReposition(s)) if s.doc == doc && !ed.dragging() => {
+            s.target(&ed.board)
+        }
         _ => None,
     };
     let Some(t) = target else {
@@ -276,7 +291,10 @@ pub(crate) fn while_lifted(
 }
 
 /// The component on the cursor: its box, turned as it will be put down, and its designator.
-pub(crate) fn paint(painter: &egui::Painter, view: &View, board: &Board, s: &Session) {
+pub(crate) fn paint(painter: &egui::Painter, view: &View, doc: &str, board: &Board, s: &Session) {
+    if s.doc != doc {
+        return;
+    }
     let Some(t) = s.target(board) else {
         return;
     };
@@ -313,13 +331,25 @@ pub(crate) fn paint(painter: &egui::Painter, view: &View, board: &Board, s: &Ses
 }
 
 impl crate::TracetiumApp {
+    /// Another document in front ends the command: a click there must not move a component of that board.
+    pub(crate) fn end_reposition_elsewhere(&mut self) {
+        let said = match &self.tool {
+            Some(crate::Tool::BoardReposition(s)) if self.active_doc.as_ref() != Some(&s.doc) => {
+                format!("{} – another document is in front", s.text())
+            }
+            _ => return,
+        };
+        self.tool = None;
+        self.messages.push(said);
+    }
+
     /// Starts the command on the selection of the active board.
     pub(crate) fn reposition_selected(&mut self) {
         let started = self.active_board.as_deref().and_then(|doc| {
             let p = self.project.as_ref()?;
             let lb = p.boards.get(doc)?.as_ref().ok()?;
             let ids = p.board_selection.get(doc).map(Vec::as_slice);
-            Some(start(lb.board(), ids.unwrap_or_default()))
+            Some(start(doc, lb.board(), ids.unwrap_or_default()))
         });
         match started {
             Some(Ok((session, said))) => {

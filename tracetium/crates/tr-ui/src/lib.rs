@@ -5735,6 +5735,7 @@ impl TracetiumApp {
         let area = ui.available_rect_before_wrap();
         ui.ctx()
             .data_mut(|d| d.insert_temp(egui::Id::new(DIALOG_AREA), area));
+        self.end_reposition_elsewhere(); // Q-482
         self.keyboard_shortcuts(ui);
         // the accelerator typed so far, for the board's N menu (Q-093: it stays open while the chord starts with N)
         let chord_now = self.chord.clone();
@@ -16355,6 +16356,7 @@ impl Viewer<'_> {
                     }
                     Some(Tool::BoardReposition(s)) => {
                         let input = reposition::Input {
+                            doc,
                             pointer: resp.hover_pos().map(|p| view.to_world(p)),
                             put: click || outline_enter,
                             end: resp.secondary_clicked(),
@@ -16914,7 +16916,7 @@ impl Viewer<'_> {
                                 *self.tool = Some(Tool::BoardArrange(None)); // Q-398
                                 ui.close();
                             }
-                            let started = reposition::start(board, &sel_ids);
+                            let started = reposition::start(doc, board, &sel_ids);
                             let why = started.as_ref().err().cloned();
                             if ui
                                 .add_enabled(why.is_none(), egui::Button::new(reposition::NAME))
@@ -19152,7 +19154,7 @@ impl Viewer<'_> {
                 .connections
                 .entry(doc.to_string())
                 .or_insert_with(|| connections::BoardConnections::new(&lb.ed));
-            reposition::while_lifted(self.tool.as_ref(), &mut lb.ed, |ed| {
+            reposition::while_lifted(self.tool.as_ref(), doc, &mut lb.ed, |ed| {
                 connections::paint(
                     ui,
                     &painter,
@@ -20061,7 +20063,7 @@ impl Viewer<'_> {
                 pt.add(ts);
             }
             if let Tool::BoardReposition(s) = t {
-                reposition::paint(pt, view, lb.board(), s);
+                reposition::paint(pt, view, doc, lb.board(), s);
             }
             if let Tool::BoardFill(Some(a)) | Tool::BoardArrange(Some(a)) = t {
                 let r = egui::Rect::from_two_pos(view.to_screen(*a), view.to_screen(c));

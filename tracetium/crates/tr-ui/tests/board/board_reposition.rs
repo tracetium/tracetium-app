@@ -252,3 +252,63 @@ fn on_a_polar_grid_the_component_faces_the_origin() {
     assert!((after[0].1 - facing).abs() < 0.001, "{after:?}");
     assert!((after[1].1 - facing - 90.0).abs() < 0.001, "{after:?}");
 }
+
+/// The command belongs to the board it was started on: another board in front ends it, and a click there moves nothing,
+/// although that board has components with the same ids.
+#[test]
+fn another_board_in_front_ends_the_command() {
+    const TWO: &str = "Two.PcbDoc";
+    let (h, dir) = harness("reposition-two");
+    drop(h);
+    std::fs::copy(dir.join("Demo.PcbDoc"), dir.join(TWO)).unwrap();
+    let prj = dir.join("Demo.PrjPcb");
+    let text = std::fs::read_to_string(&prj).unwrap();
+    let doc = format!("\r\n[Document99]\r\nDocumentPath={TWO}\r\n");
+    std::fs::write(&prj, text + &doc).unwrap();
+    let mut app = TracetiumApp::new();
+    app.open_project(&prj).unwrap();
+    app.open_document("Demo.PcbDoc");
+    let mut h: H = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .with_step_dt(0.005)
+        .build_ui_state(|ui, app: &mut TracetiumApp| app.ui(ui), app);
+    h.run();
+    let ids: Vec<ObjectId> = (lb(&mut h).board().components().iter())
+        .map(|c| c.id.into())
+        .collect();
+    select(&mut h, &ids);
+    start(&mut h);
+    click(&mut h, pt(500.0, 300.0));
+    let first = places(&mut h, &ids);
+
+    let two = |h: &H| {
+        let boards = &h.state().project.as_ref().unwrap().boards;
+        let ed = &boards[TWO].as_ref().unwrap().ed;
+        let at = |i: &ObjectId| ed.board.component(ComponentId(i.0)).unwrap().position;
+        (ids.iter().map(at).collect::<Vec<_>>(), ed.undo_depth())
+    };
+    h.state_mut().open_document(TWO);
+    h.run();
+    assert!(!running(&h));
+    assert_eq!(
+        last_message(&h),
+        format!("{NAME}: 1 put down, ended before the other 1 – another document is in front")
+    );
+    let before = two(&h);
+    let view = h.state().project.as_ref().unwrap().views[TWO];
+    let pos = view.to_screen(pt(500.0, 300.0));
+    h.hover_at(pos);
+    h.run();
+    h.run_steps(150);
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+    }
+    h.run();
+    assert_eq!(two(&h), before);
+    assert_eq!(places(&mut h, &ids), first, "what was put down stays");
+}
