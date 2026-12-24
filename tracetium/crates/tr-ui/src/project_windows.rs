@@ -38,7 +38,7 @@ pub struct UnappliedAsk {
     /// The close command that waits for the answer.
     pub tabs: Vec<Tab>,
     pub then: CloseThen,
-    /// Titles of the windows whose changes were given up by an earlier answer for the same command.
+    /// What was given up by earlier answers for the same command, as in `ClosePrompt`.
     pub given_up: Vec<String>,
 }
 
@@ -351,10 +351,12 @@ impl TracetiumApp {
         out
     }
 
-    /// Something would be lost without a question when the project closed now: a modified document or a window with
-    /// unapplied changes.
+    /// Something would be lost without a question when the project closed now: a modified document or power
+    /// analysis setup, or a window with unapplied changes.
     pub fn asks_before_leaving(&self) -> bool {
-        !self.dirty_documents().is_empty() || !self.unapplied_windows(Gone::Project).is_empty()
+        !self.dirty_documents().is_empty()
+            || !self.unsaved_power_setups().is_empty()
+            || !self.unapplied_windows(Gone::Project).is_empty()
     }
 
     /// Answer the question about unapplied changes: `true` = Discard (the close command goes on), `false` = Cancel

@@ -667,7 +667,7 @@ pub fn all() -> Vec<ToolDef> {
                 value; `unset` lists those without a value (number_sheets sets SheetNumber, SheetTotal and \
                 DocumentNumber, set_project_options the project parameters). A field that already shows its \
                 parameter (status present) or holds another text (occupied) is left alone, so calling it again \
-                changes nothing. Only for the Standard block (not ANSI) of a sheet, any size but OrCAD B to D. One undo step.",
+                changes nothing. Only for the Standard block (not ANSI) of a sheet. One undo step.",
             input: obj(json!({"document": {"type": "string", "description": DOC}}), &["document"]),
             output: out(json!({"document": {"type": "string"}, "placed": {"type": "integer"},
                 "fields": {"type": "array", "items": {"type": "object"}},
@@ -1793,7 +1793,12 @@ pub fn all() -> Vec<ToolDef> {
                 Report switches it off; for Nets with possible connection problems the matrix gives each finding's \
                 level); parameters – the project parameters (name, value) that =Name on sheets and .Name on \
                 boards show; multi_channel – the designator format of the components of a sheet placed by several \
-                sheet symbols (with a preview, the presets this version fills, the room options it keeps only). \
+                sheet symbols (with a preview, the presets this version fills, the room options it keeps only); \
+                net_identifier_scope – which names connect the sheets: automatic, flat (ports), hierarchical \
+                (sheet entry to port), global (net labels and ports) or strict_hierarchical (power ports stay on their \
+                sheet, too), null when stored_hierarchy_mode names no scope (compiled as hierarchical); \
+                ports_name_nets, sheet_entries_name_nets, power_port_names_take_priority, \
+                higher_level_names_take_priority – what names a net. \
                 Not for KiCad projects.",
             input: obj(json!({}), &[]),
             output: out(json!({"project": {"type": "string"}, "class_generation": {"type": "object"},
@@ -1801,6 +1806,10 @@ pub fn all() -> Vec<ToolDef> {
                 "built_in_differential_pair_suffixes": {"type": "object"}, "connection_matrix": {"type": "object"},
                 "error_reporting": {"type": "array", "items": {"type": "object"}},
                 "parameters": {"type": "array", "items": {"type": "object"}},
+                "net_identifier_scope": {"type": ["string", "null"]}, "stored_hierarchy_mode": {"type": "string"},
+                "ports_name_nets": {"type": "boolean"}, "sheet_entries_name_nets": {"type": "boolean"},
+                "power_port_names_take_priority": {"type": "boolean"},
+                "higher_level_names_take_priority": {"type": "boolean"},
                 "multi_channel": {"type": "object"}})),
             read_only: true,
             edits: false,
@@ -1817,7 +1826,16 @@ pub fn all() -> Vec<ToolDef> {
                 matrix gets a full one with every other cell No Report), set Error Reporting report modes \
                 (error_reporting_all first, then error_reporting per violation type), remove_parameters by name \
                 and set_parameters (a new name is added, a known one gets the value; case ignored), \
-                channel_designator_format (keywords $Component, $RoomName, $ChannelAlpha, $ChannelIndex), then OK. set_to_installation_defaults presses Set To Installation Defaults on the named tabs \
+                channel_designator_format (keywords $Component, $RoomName, $ChannelAlpha, $ChannelIndex), \
+                net_identifier_scope (flat: only ports connect the sheets by name; hierarchical: sheet entry to \
+                port; strict_hierarchical: and power ports stay on their sheet; global: net labels and ports; automatic: hierarchical with sheet entries, else flat with \
+                ports, else global – this changes the nets), \
+                ports_name_nets (a net without a net label or power port is named after its port; off: after a pin, \
+                like NetR1_1), sheet_entries_name_nets (a wire between sheet entries that reaches no pin, in flat and \
+                global scope), power_port_names_take_priority (a net with a power port and a net label is named after the \
+                power port; off: after the net label), \
+                higher_level_names_take_priority (of several names of one kind the one of the highest sheet; off: the \
+                first in the alphabet) – these four change names, not connections – then OK. set_to_installation_defaults presses Set To Installation Defaults on the named tabs \
                 first (the values a new project starts with); the boxes named in the same call then win. Only what you name changes. \
                 OK writes the changed options into the PROJECT FILE at once – this is not an undo step and \
                 needs no save; the answer's before holds the old values to set them back. The schematics then \
@@ -1829,6 +1847,11 @@ pub fn all() -> Vec<ToolDef> {
                 "user_defined_component_classes": {"type": "boolean"},
                 "user_defined_net_classes": {"type": "boolean"},
                 "channel_designator_format": {"type": "string", "minLength": 1, "maxLength": 255},
+                "net_identifier_scope": {"type": "string", "enum": ["automatic", "flat", "hierarchical", "global", "strict_hierarchical"]},
+                "ports_name_nets": {"type": "boolean"},
+                "sheet_entries_name_nets": {"type": "boolean"},
+                "power_port_names_take_priority": {"type": "boolean"},
+                "higher_level_names_take_priority": {"type": "boolean"},
                 "remove_parameters": {"type": "array", "maxItems": 1000, "items": {"type": "string"}},
                 "set_parameters": {"type": "array", "maxItems": 1000, "items": {"type": "object",
                     "required": ["name", "value"], "additionalProperties": false,
@@ -1859,6 +1882,10 @@ pub fn all() -> Vec<ToolDef> {
                 "built_in_differential_pair_suffixes": {"type": "object"}, "connection_matrix": {"type": "object"},
                 "error_reporting": {"type": "array", "items": {"type": "object"}},
                 "parameters": {"type": "array", "items": {"type": "object"}},
+                "net_identifier_scope": {"type": ["string", "null"]}, "stored_hierarchy_mode": {"type": "string"},
+                "ports_name_nets": {"type": "boolean"}, "sheet_entries_name_nets": {"type": "boolean"},
+                "power_port_names_take_priority": {"type": "boolean"},
+                "higher_level_names_take_priority": {"type": "boolean"},
                 "multi_channel": {"type": "object"},
                 "changed": {"type": "array", "items": {"type": "string"}},
                 "before": {"type": "object"}})),

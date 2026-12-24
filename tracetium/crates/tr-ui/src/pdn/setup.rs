@@ -208,6 +208,10 @@ impl TracetiumApp {
     /// never carried over, not even to the same project opened again.
     pub(crate) fn drop_power_setups(&mut self) {
         self.pdn.setups = Setups::default();
+        // a question about one of them has nothing left to save
+        if matches!(self.pdn.question, Some(super::app::Question::Save(_))) {
+            self.pdn.question = None;
+        }
     }
 
     /// The setup of a board: the one being edited, else the board's file beside the project. `Ok(None)`: the board
@@ -369,6 +373,40 @@ impl TracetiumApp {
         }
     }
 
+    /// Takes a read file as the setup of `board`; a setup with unsaved changes stays.
+    pub(crate) fn adopt_power_setup(
+        &mut self,
+        board: &str,
+        net: PowerNetwork,
+        path: PathBuf,
+    ) -> Result<(), String> {
+        let setups = &mut self.pdn.setups;
+        if let Some(s) = setups.get(board) {
+            if s.path.as_ref() == Some(&path) {
+                return Ok(());
+            }
+            if s.is_dirty() {
+                return Err(format!(
+                    "The power analysis setup of {board} has unsaved changes: save it first"
+                ));
+            }
+        }
+        setups.looked.insert(board.to_string());
+        let mut setup = Setup::new(net, Some(path));
+        if !setup
+            .net
+            .board
+            .as_deref()
+            .is_some_and(|b| same_doc(b, board))
+        {
+            let mut moved = setup.net.clone();
+            moved.board = Some(board.to_string());
+            setup.put("Choose Board", moved);
+        }
+        setups.by_board.insert(board.to_string(), Ok(setup));
+        Ok(())
+    }
+
     /// The file name of a board's setup, also before the first save.
     pub fn power_setup_name(&mut self, board: &str) -> String {
         self.load_power_setup(board);
@@ -384,6 +422,11 @@ impl TracetiumApp {
     /// [`TracetiumApp::dirty_documents`] does not list them.
     pub fn unsaved_power_setups(&self) -> Vec<String> {
         self.pdn.setups.dirty()
+    }
+
+    /// Reads a setup file.
+    pub(crate) fn read_power_setup(path: &Path) -> Result<PowerNetwork, String> {
+        read(path)
     }
 }
 

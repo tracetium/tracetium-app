@@ -5,19 +5,24 @@
 use crate::layer::{Layer, Side, Stackup};
 use crate::pcb::ConnectStyle;
 use crate::rules::{NetScope, Range3, RuleKind, Scope};
-use crate::units::{from_refeda, mil, mm, to_refeda, Coord};
+use crate::units::{mil, mm, read_refeda, to_refeda, Coord, MAX_REFEDA};
 
-/// Length text of a record: `12.5mil`, `0.2mm`, or a bare number in 1/10000 mil. Unreadable text = 0.
+/// Length text of a record: `12.5mil`, `0.2mm`, or a bare number in 1/10000 mil. Unreadable text and a
+/// length no file can hold ([`MAX_REFEDA`]) = 0.
 pub fn parse_length(s: &str) -> Coord {
     let t = s.trim();
-    if let Some(v) = t.strip_suffix("mil") {
+    let c = if let Some(v) = t.strip_suffix("mil") {
         mil(v.trim().parse().unwrap_or(0.0))
     } else if let Some(v) = t.strip_suffix("mm") {
         mm(v.trim().parse().unwrap_or(0.0))
     } else {
-        t.parse::<f64>()
-            .map(|v| from_refeda(v.round() as i64))
-            .unwrap_or(0)
+        t.parse().ok().and_then(read_refeda).unwrap_or(0)
+    };
+    // `unsigned_abs`: a number far too large ends at the limits of 64 bits
+    if c.unsigned_abs() > MAX_REFEDA as u64 {
+        0
+    } else {
+        c
     }
 }
 
@@ -183,19 +188,10 @@ fn connect(p: Rec, prefix: &str, style_key: &str, gap_key: &str) -> ConnectStyle
     }
 }
 
-/// `OBJECTCLEARANCES=ClearanceObj_<A>-ClearanceObj_<B>:<gap 1/10000 mil>;…` → pairs.
+/// `OBJECTCLEARANCES=ClearanceObj_<A>-ClearanceObj_<B>:<gap 1/10000 mil>;…` → pairs. A gap that no file can hold (a
+/// damaged value) gives no pair, so the general clearance of the rule holds for it.
 fn clearance_objects(p: Rec) -> Option<RuleKind> {
-    let v = p.get("OBJECTCLEARANCES")?;
-    let pairs: Vec<(String, String, Coord)> = v
-        .split(';')
-        .filter_map(|e| {
-            let (kinds, gap) = e.trim().rsplit_once(':')?;
-            let (a, b) = kinds.split_once('-')?;
-            let k = |s: &str| s.trim().strip_prefix("ClearanceObj_").map(str::to_string);
-            let g: f64 = gap.trim().parse().ok()?;
-            Some((k(a)?, k(b)?, mil(g / 10000.0)))
-        })
-        .collect();
+    let pairs = crate::rule_fields::clearance_cells(p.0);
     (!pairs.is_empty()).then_some(RuleKind::ClearanceObjects { pairs })
 }
 

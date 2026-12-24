@@ -480,7 +480,7 @@ impl TracetiumApp {
                     Source::Folder(b, f) => {
                         reading();
                         // the open board's thickness when no job file states one
-                        let thick = b.stackup().thickness().max(tr_model::units::mm(0.1));
+                        let thick = b.stackup().board_thickness().max(tr_model::units::mm(0.1));
                         let fab = tr_check::fab::read_fab_dir(std::path::Path::new(&f), thick);
                         (fab, f, None)
                     }
