@@ -728,7 +728,8 @@ pub fn relative_to_origin(bytes: &[u8], origin: (i64, i64)) -> Vec<u8> {
             if let Ok(v) = text[j + 1..k].parse::<i64>() {
                 let o = if c == 'X' { origin.0 } else { origin.1 };
                 out.push(c);
-                out.push_str(&(v - o).to_string());
+                let v = crate::fmt::clamp_coord(v.saturating_sub(o));
+                out.push_str(&v.to_string());
                 j = k;
                 continue;
             }

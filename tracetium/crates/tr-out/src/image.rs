@@ -1,7 +1,10 @@
 //! tr-model board → per-file layer images (the primitive lists the Gerber writer serialises).
 
+use std::collections::HashSet;
+
 use tr_model::{
-    Board, Contour, Coord, Hole, HoleKind, Layer, NetId, Pad, PadShape, RegionKind, Shape, Side,
+    Board, ComponentId, Contour, Coord, Hole, HoleKind, Layer, NetId, Pad, PadShape, RegionKind,
+    Shape, Side,
 };
 
 use crate::cutin::cut_in;
@@ -680,6 +683,20 @@ pub(crate) fn layer_file_attrs(board: &Board, layer: OutLayer) -> (String, bool)
 }
 
 pub fn layer_image(board: &Board, layer: OutLayer) -> LayerImage {
+    layer_image_fitted(board, layer, &Default::default())
+}
+
+/// [`layer_image`] for an assembly variant: on a paste layer the pads and the free paste primitives (tracks, arcs,
+/// fills, regions, texts) of the components in `omit` (not fitted) are left out. Every other layer ignores `omit`
+/// (the bare board is the same for every variant); an empty `omit` is [`layer_image`] byte for byte.
+pub(crate) fn layer_image_fitted(
+    board: &Board,
+    layer: OutLayer,
+    omit: &HashSet<ComponentId>,
+) -> LayerImage {
+    let omitted = |c: Option<ComponentId>| {
+        matches!(layer, OutLayer::Paste(_)) && c.is_some_and(|c| omit.contains(&c))
+    };
     if layer == OutLayer::DrillMap {
         return crate::drillmap::drill_map_image(board);
     }
@@ -834,7 +851,7 @@ pub fn layer_image(board: &Board, layer: OutLayer) -> LayerImage {
                 let Some(shape) = p.shape_on(li, n) else {
                     continue;
                 };
-                if paste && p.hole.is_some() {
+                if paste && (p.hole.is_some() || omitted(p.component)) {
                     continue;
                 }
                 let Some(grow) = pad_expansion(board, p, which, s) else {
@@ -976,7 +993,7 @@ pub fn layer_image(board: &Board, layer: OutLayer) -> LayerImage {
         for t in board
             .tracks()
             .iter()
-            .filter(|t| t.layer == ml && !t.flags.keepout)
+            .filter(|t| t.layer == ml && !t.flags.keepout && !omitted(t.component))
         {
             let ap = img.apertures.get(ApShape::Circle(nm(t.width)), f);
             img.prims.push(Prim::Line {
@@ -989,7 +1006,7 @@ pub fn layer_image(board: &Board, layer: OutLayer) -> LayerImage {
         for a in board
             .arcs()
             .iter()
-            .filter(|a| a.layer == ml && !a.flags.keepout)
+            .filter(|a| a.layer == ml && !a.flags.keepout && !omitted(a.component))
         {
             if a.radius <= 0 {
                 skip(&mut img, "zero-radius arc");
@@ -1004,7 +1021,7 @@ pub fn layer_image(board: &Board, layer: OutLayer) -> LayerImage {
         for fl in board
             .fills()
             .iter()
-            .filter(|f| f.layer == ml && !f.flags.keepout)
+            .filter(|f| f.layer == ml && !f.flags.keepout && !omitted(f.component))
         {
             push_valid_region(&mut img, &Shape::new(fl.contour()), fl.net);
         }
@@ -1012,7 +1029,7 @@ pub fn layer_image(board: &Board, layer: OutLayer) -> LayerImage {
             .regions()
             .iter()
             .filter(|r| r.layer == ml && r.kind == RegionKind::Copper && !r.flags.keepout)
-            .filter(|r| !custom_flashed.contains(&r.id))
+            .filter(|r| !custom_flashed.contains(&r.id) && !omitted(r.component))
         {
             push_valid_region(&mut img, &r.shape, r.net);
         }
@@ -1026,7 +1043,7 @@ pub fn layer_image(board: &Board, layer: OutLayer) -> LayerImage {
         for t in board
             .texts()
             .iter()
-            .filter(|t| t.layer == ml && !t.flags.keepout)
+            .filter(|t| t.layer == ml && !t.flags.keepout && !omitted(t.component))
         {
             // tr-model 0.8.0 `Text::hidden`: a designator / comment the component does not show (NAMEON /
             // COMMENTON false) is not drawn on any output (MODEL_REQUESTS #21c). Intended, so not counted as skipped.

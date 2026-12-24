@@ -116,9 +116,9 @@ impl Section {
 /// How far the end of a track may lie off the exact 0° / 45° / 90° line and still count as
 /// octilinear (10 nm): boards on the editor's file grid (2.54 nm) hold diagonals whose ends
 /// were snapped, a few nanometres off.
-const OCT_TOL: Coord = 10 * tr_model::units::UNITS_PER_NM;
+pub(crate) const OCT_TOL: Coord = 10 * tr_model::units::UNITS_PER_NM;
 
-fn octilinear(a: Pt, b: Pt) -> bool {
+pub(crate) fn octilinear(a: Pt, b: Pt) -> bool {
     let (dx, dy) = ((b.x - a.x).abs(), (b.y - a.y).abs());
     dx <= OCT_TOL || dy <= OCT_TOL || (dx - dy).abs() <= OCT_TOL
 }
@@ -167,6 +167,48 @@ fn attached_at(
     })
 }
 
+type Eligible = BTreeMap<ItemId, (Pt, Pt, Coord, LayerId, NetId)>;
+type Link = (i64, i64, LayerId, NetId);
+
+/// Do the given tracks `id` and `oid` follow each other over a corner piece (one or more given tracks) about as
+/// long as their width or shorter? Their copper then overlaps beside the piece – a 45° miter is 0.83 × width long – although nothing is
+/// attached to the inside of either. An end of one ON the centre line of the other is an attachment all the same.
+fn joined_by_corner(
+    id: ItemId,
+    oid: ItemId,
+    ok: &Eligible,
+    links: &BTreeMap<Link, Vec<ItemId>>,
+) -> bool {
+    let (Some(t), Some(o)) = (ok.get(&id), ok.get(&oid)) else {
+        return false;
+    };
+    let on_line = |p: Pt, t: &(Pt, Pt, Coord, LayerId, NetId)| {
+        crate::geom::dist_point_seg(p, t.0, t.1) <= OCT_TOL as f64
+    };
+    if on_line(o.0, t) || on_line(o.1, t) || on_line(t.0, o) || on_line(t.1, o) {
+        return false;
+    }
+    // their copper touches while the ends are at most one width apart; pieces that turn by 90° in all between two such
+    // ends are at most √2 of that long
+    let limit = std::f64::consts::SQRT_2 * (t.2.min(o.2) + OCT_TOL) as f64;
+    // (point reached, length so far); every step adds a track's length, so the walk ends at `limit`
+    let mut todo = vec![(t.0, 0.0, id), (t.1, 0.0, id)];
+    let mut seen: BTreeSet<ItemId> = BTreeSet::from([id]);
+    while let Some((p, l, from)) = todo.pop() {
+        for &next in links.get(&(p.x, p.y, t.3, t.4)).into_iter().flatten() {
+            if next == oid && from != id {
+                return true;
+            }
+            let v = &ok[&next];
+            let sum = l + v.0.dist(v.1);
+            if sum < limit && seen.insert(next) {
+                todo.push((if v.0 == p { v.1 } else { v.0 }, sum, next));
+            }
+        }
+    }
+    false
+}
+
 /// Split the given items into sections and skipped items. `octilinear_only`: tracks at other
 /// angles are skipped (gloss). `is_pair(net)`: the net belongs to a differential pair.
 pub fn sections(
@@ -189,7 +231,7 @@ pub fn sections_ex(
 ) -> (Vec<Section>, Vec<(ItemId, Skip)>) {
     let mut skipped: Vec<(ItemId, Skip)> = Vec::new();
     // eligible tracks: id → (a, b, width, layer, net)
-    let mut ok: BTreeMap<ItemId, (Pt, Pt, Coord, LayerId, NetId)> = BTreeMap::new();
+    let mut ok: Eligible = BTreeMap::new();
     let mut given: BTreeSet<ItemId> = given.iter().copied().collect();
     // jogs join the run: a free track shorter than 1 µm between two given tracks of its net,
     // layer and width is taken along (editors that snap corners to a file grid leave such
@@ -254,6 +296,12 @@ pub fn sections_ex(
             }
         }
     }
+    let mut links: BTreeMap<Link, Vec<ItemId>> = BTreeMap::new();
+    for (&id, v) in &ok {
+        for q in [v.0, v.1] {
+            links.entry((q.x, q.y, v.3, v.4)).or_default().push(id);
+        }
+    }
     // a track with other copper of its net attached to its inside stays (and ends sections)
     let pinned: Vec<ItemId> = ok
         .iter()
@@ -273,6 +321,7 @@ pub fn sections_ex(
                     && it.gap_to(o) <= 0.0
                     && o.core_dist_point(a) > (o.half_width() + 1) as f64
                     && o.core_dist_point(b) > (o.half_width() + 1) as f64
+                    && !joined_by_corner(id, oid, &ok, &links)
             })
         })
         .map(|(&id, _)| id)
@@ -293,15 +342,21 @@ pub fn sections_ex(
     // net touches the point
     // (tracks of the run that end within 1 µm of the point – beyond a jog – are not "something
     // else": a third track ending exactly there makes three at the node, a track passing over
-    // the point is pinned above)
+    // the point is pinned above; the same for the next track of the run beyond a corner piece
+    // shorter than the width)
     let open: BTreeSet<Node> = at
         .iter()
         .filter(|(n, ids)| {
             let p = Pt::new(n.0, n.1);
             let near: Vec<ItemId> = ok
                 .iter()
-                .filter(|(_, v)| {
-                    v.3 == n.2 && v.4 == n.3 && (v.0.dist(p) < short || v.1.dist(p) < short)
+                .filter(|(&id, v)| {
+                    v.3 == n.2
+                        && v.4 == n.3
+                        && (v.0.dist(p) < short
+                            || v.1.dist(p) < short
+                            || (crate::geom::dist_point_seg(p, v.0, v.1) <= v.2 as f64
+                                && ids.iter().any(|&i| joined_by_corner(id, i, &ok, &links))))
                 })
                 .map(|(id, _)| *id)
                 .collect();
@@ -618,13 +673,14 @@ pub fn gloss_with(
     let cp: &dyn ClearanceProvider = &margin;
     let mut ov = Overlay::new(world);
     let mut res = GlossResult {
-        skipped,
+        skipped: skipped.clone(),
         ..Default::default()
     };
     let corner = CornerMode::Mitred45 {
         diagonal_first: false,
     };
     let partners = pair_partners(&secs, pair_of);
+    let broken = broken_pairs(world, given, &skipped, pair_of);
     let mut done_pairs: BTreeSet<usize> = BTreeSet::new();
     for (si, s) in secs.iter().enumerate() {
         if done_pairs.contains(&si) {
@@ -743,6 +799,10 @@ pub fn gloss_with(
             }
         }
         let (start, end) = (work[0], *work.last().unwrap());
+        if broken.contains(&(s.net, s.layer)) {
+            res.sections.push(done);
+            continue;
+        }
         let hide = hidden_for(world, s);
         let (best, rounded) = {
             let view = Hidden {
@@ -897,6 +957,40 @@ pub fn gloss_with(
     }
     res.tx.removed.sort_unstable();
     res
+}
+
+/// The members (net, layer) of pairs given as a whole of which one track cannot move because other copper is attached
+/// to it, e.g. a pad of its net beside it: that member falls into pieces and is no partner any more. Glossing the rest
+/// one by one would take the pair apart, so it stays.
+fn broken_pairs(
+    world: &World,
+    given: &[ItemId],
+    skipped: &[(ItemId, Skip)],
+    pair_of: &dyn Fn(NetId, LayerId) -> Option<crate::diffpair::PairStyle>,
+) -> BTreeSet<(NetId, LayerId)> {
+    let mut out = BTreeSet::new();
+    for (id, _) in skipped.iter().filter(|(_, why)| *why == Skip::Branch) {
+        let Some(t) = world.get(*id) else { continue };
+        let Shape::Track { layer, .. } = t.shape else {
+            continue;
+        };
+        let Some(st) = pair_of(t.net, layer) else {
+            continue;
+        };
+        let partner = if t.net == st.net_p {
+            st.net_n
+        } else {
+            st.net_p
+        };
+        // side by side: at most one track width more than the pair's gap between them
+        let beside = given.iter().filter_map(|o| world.get(*o)).any(|o| {
+            o.net == partner && o.on_layer(layer) && t.gap_to(o) <= (st.gap + st.width) as f64
+        });
+        if beside {
+            out.extend([(st.net_p, layer), (st.net_n, layer)]);
+        }
+    }
+    out
 }
 
 /// Given sections of the two members of one pair that face each other: section index → (partner index, the pair's

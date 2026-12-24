@@ -2,6 +2,15 @@
 //! size ceiling, G22 module split).
 use super::*;
 
+/// The scripts of this module by name.
+pub(super) fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
+    match name {
+        "ecobodies" | "ecoturn" | "ecoarcs" | "bodies2d" => bodies(name, arg),
+        "diffrules" => rule_differences(arg),
+        _ => None,
+    }
+}
+
 /// `ecobodies` (QUEUE Q-096 phase 5), `ecoturn` (QUEUE Q-319), `ecoarcs` (QUEUE Q-321) and `bodies2d` (QUEUE Q-437)
 /// on a fresh sample folder given as `arg`.
 pub(super) fn bodies(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {

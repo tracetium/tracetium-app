@@ -109,6 +109,36 @@ impl SpatialIndex {
         }
     }
 
+    /// Drop / set a placement without its trees; [`SpatialIndex::rebuild_layers`] of its layers has to follow.
+    pub(crate) fn forget(&mut self, id: ObjId) {
+        self.placed.remove(&id);
+    }
+    pub(crate) fn note(&mut self, id: ObjId, p: Placement) {
+        self.placed.insert(id, p);
+    }
+
+    /// Build the trees of `layers` again as [`SpatialIndex::bulk`] does for the same `parts` of placements in the same
+    /// order.
+    pub(crate) fn rebuild_layers(
+        &mut self,
+        layers: LayerMask,
+        parts: impl Iterator<Item = (ObjId, LayerMask, BBox)>,
+    ) {
+        if layers.0 == 0 {
+            return;
+        }
+        let n = self.n_layers();
+        let mut per: Vec<Vec<Entry>> = (0..n).map(|_| Vec::new()).collect();
+        for (id, m, b) in parts {
+            for l in LayerMask(m.0 & layers.0).iter().filter(|l| *l < n) {
+                per[l as usize].push(entry(b, id));
+            }
+        }
+        for (l, items) in (0..n).zip(per).filter(|(l, _)| layers.has(*l)) {
+            self.layers[l as usize] = RTree::bulk_load(items);
+        }
+    }
+
     pub fn len(&self) -> usize {
         self.placed.len()
     }
