@@ -157,9 +157,9 @@ fn parameter_lock_is_read_only_state_3() {
     assert_eq!(l.props, p.props, "unlocked = the record without the key");
 }
 
-/// Q-355: only 3 is the lock. Every other `ReadOnlyState` reads as unlocked and survives an edit of its record; the
-/// key of another record kind (a designator carries `ReadOnlyState=1`) is never the lock; records that were not
-/// edited stay byte for byte.
+/// Q-355: only 3 is the closed lock; 1 locks the name alone and 2 the value alone, with the lock open (measured), and
+/// any other value nothing. Every state survives an edit of its record; the key of another record kind (a designator
+/// carries `ReadOnlyState=1`) is never a lock; records that were not edited stay byte for byte.
 #[test]
 fn other_read_only_states_are_kept_and_are_not_the_lock() {
     let records = [
@@ -170,9 +170,10 @@ fn other_read_only_states_are_kept_and_are_not_the_lock() {
         "|RECORD=41|OwnerIndex=1|Text=b|Name=Two|ReadOnlyState=2|UniqueID=CCCCCCCC",
         "|RECORD=41|OwnerIndex=1|Text=c|Name=Free|UniqueID=DDDDDDDD",
         "|RECORD=34|OwnerIndex=1|Text=R1|Name=Designator|ReadOnlyState=3|UniqueID=EEEEEEEE",
+        "|RECORD=41|OwnerIndex=1|Text=d|Name=Odd|ReadOnlyState=4|UniqueID=FFFFFFFF",
     ];
     let mut d =
-        rec("|HEADER=Protel for Windows - Schematic Capture Binary File Version 5.0|Weight=7");
+        rec("|HEADER=Protel for Windows - Schematic Capture Binary File Version 5.0|Weight=8");
     for r in records {
         d.extend(rec(r));
     }
@@ -184,6 +185,20 @@ fn other_read_only_states_are_kept_and_are_not_the_lock() {
         .map(|o| o.name.as_str())
         .collect();
     assert_eq!(locked, ["Locked"]);
+    let read_only: Vec<(bool, bool)> = s.objects[2..]
+        .iter()
+        .map(|o| (o.name_locked(), o.value_locked()))
+        .collect();
+    let (yes, no) = (true, false);
+    let want = [
+        (yes, yes),
+        (yes, no),
+        (no, yes),
+        (no, no),
+        (no, no),
+        (no, no),
+    ];
+    assert_eq!(read_only, want, "name, value");
     assert_eq!(schdoc::write_file_header(&s), d, "untouched: byte for byte");
 
     // new values: every state stays as read
@@ -197,8 +212,20 @@ fn other_read_only_states_are_kept_and_are_not_the_lock() {
         .iter()
         .map(|o| o.props.get("ReadOnlyState"))
         .collect();
-    assert_eq!(states, [Some("3"), Some("1"), Some("2"), None, Some("3")]);
+    let want = [Some("3"), Some("1"), Some("2"), None, Some("3"), Some("4")];
+    assert_eq!(states, want);
     assert_eq!(back.objects[3].text, "1x");
+
+    // locking 1 or 2 makes it 3; after unlocking the key is gone and the state before does not return (measured)
+    for i in [3, 4] {
+        let mut o = s.objects[i].clone();
+        (o.locked, o.half_lock) = (true, None);
+        schdoc::sync_props(&mut o);
+        assert_eq!(o.props.get("ReadOnlyState"), Some("3"));
+        o.locked = false;
+        schdoc::sync_props(&mut o);
+        assert_eq!(o.props.get("ReadOnlyState"), None);
+    }
 
     // unlocking one changes that record only
     let mut u = s.clone();
