@@ -573,15 +573,14 @@ placestring_ok = placestring_saved == 2
 sheets_ok = sheets_ok and upst.get("ok") is True and upst.get("steps_done") == upst.get("steps_total") and placestring_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and upst.get(\"ok\") is True and upst.get(\"steps_done\") == upst.get(\"steps_total\") and pla")
 # gap 8 Place › Solid Region: two free copper regions in BOTH region streams (props "KIND=0|SUBPOLYINDEX=-1" 4 times –
-# the sample's pour fill record has SUBPOLYINDEX=0 – and once more in the sample's board region record, Q-043: 5 in
-# the file), the first square's corner (250,1100) mil stored as an i32 pair
+# the sample's pour fill record has SUBPOLYINDEX=0, and it has no board region record, Q-224), the first square's corner (250,1100) mil stored as an i32 pair
 # (shape-based vertex, within 0.1 mm), the pasted-then-deleted copy (~644,1100) not stored
 uprg = json.load(open(os.path.join(sys.argv[6], "ui_script_placeregion.json")))
 _prg = open(os.path.join(sys.argv[6], "sample_placeregion", "Demo.PcbDoc"), "rb").read()
 _prg_q = [_st.unpack_from("<2i", _prg, i) for i in range(len(_prg) - 7)]
 _prg_near = lambda w: sum(1 for q in _prg_q if all(abs(a - b * 10000) <= 39370 for a, b in zip(q, w)))
 placeregion_saved = [_prg.count(b"KIND=0|SUBPOLYINDEX=-1"), _prg_near((250, 1100)), _prg_near((644, 1100))]
-placeregion_ok = placeregion_saved[0] == 5 and placeregion_saved[1] >= 1 and placeregion_saved[2] == 0
+placeregion_ok = placeregion_saved[0] == 4 and placeregion_saved[1] >= 1 and placeregion_saved[2] == 0
 sheets_ok = sheets_ok and uprg.get("ok") is True and uprg.get("steps_done") == uprg.get("steps_total") and placeregion_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and uprg.get(\"ok\") is True and uprg.get(\"steps_done\") == uprg.get(\"steps_total\") and pla")
 # Q-236 step 2 (D-129): the editor beta notice once per project session (Messages row + canvas Dismiss), ui-script only
