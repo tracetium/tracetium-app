@@ -263,6 +263,14 @@ pub fn with_images<R>(images: Vec<DecodedImage>, f: impl FnOnce() -> R) -> R {
 pub struct SheetImages {
     textures: Vec<(String, egui::TextureId)>,
     pixels: Vec<NamedPixels>,
+    /// Lower-case names of embedded images nobody can decode: drawn as a frame, never as another sheet's image.
+    unreadable: Vec<String>,
+}
+
+/// The painted sheet embeds an image under this lower-case name, but it cannot be decoded.
+fn unreadable(key: &str) -> bool {
+    let of = |s: &SheetImages| s.unreadable.iter().any(|k| k == key);
+    OF_SHEET.with(|m| m.borrow().as_deref().is_some_and(of))
 }
 
 /// Run `f`, which paints a sheet of the open project, with the sheet's own `images` first: in the window their
@@ -280,8 +288,15 @@ pub fn with_sheet_images<R>(
 }
 
 /// Register the decoded images of one sheet with their window textures and return them for [`with_sheet_images`].
-pub fn register_sheet_images(images: Vec<(DecodedImage, egui::TextureId)>) -> SheetImages {
-    let mut own = SheetImages::default();
+/// `unreadable`: the names of its images that cannot be decoded.
+pub fn register_sheet_images(
+    images: Vec<(DecodedImage, egui::TextureId)>,
+    unreadable: &[String],
+) -> SheetImages {
+    let mut own = SheetImages {
+        unreadable: unreadable.iter().map(|n| n.to_ascii_lowercase()).collect(),
+        ..Default::default()
+    };
     for (image, texture) in images {
         put_texture(&mut own.textures, &image.0, texture);
         put_pixels(&mut own.pixels, image);
@@ -363,7 +378,7 @@ pub fn image_texture(file_name: &str) -> Option<egui::TextureId> {
     }
     let key = file_name.to_ascii_lowercase();
     if crate::palette::in_output() || OWN_PIXELS.with(|p| p.get()) {
-        return pixels(|(k, _)| *k == key)
+        return pixels(|(k, _)| *k == key, unreadable(&key))
             .map(|px| egui::TextureId::User(OUTPUT_IMAGE_BASE + px.id));
     }
     let find = |list: &[(String, egui::TextureId)]| {
@@ -371,6 +386,9 @@ pub fn image_texture(file_name: &str) -> Option<egui::TextureId> {
         named.next().map(|(_, t)| *t)
     };
     let own = OF_SHEET.with(|m| m.borrow().as_ref().and_then(|s| find(&s.textures)));
+    if own.is_none() && unreadable(&key) {
+        return None;
+    }
     own.or_else(|| find(&IMAGES.lock().unwrap_or_else(|e| e.into_inner())))
 }
 
@@ -417,13 +435,20 @@ fn put_pixels(list: &mut Vec<NamedPixels>, (file_name, w, h, rgba): DecodedImage
 }
 
 /// The first image for which `is` holds, among the ones this thread paints with.
-fn pixels(is: impl Fn(&NamedPixels) -> bool) -> Option<std::sync::Arc<ImagePixels>> {
+/// `own_only`: not among those of other sheets.
+fn pixels(
+    is: impl Fn(&NamedPixels) -> bool,
+    own_only: bool,
+) -> Option<std::sync::Arc<ImagePixels>> {
     let find = |list: &[NamedPixels]| list.iter().find(|e| is(e)).map(|(_, px)| px.clone());
     match OWN_IMAGES.with(|m| m.borrow().clone()) {
         Some(own) => find(&own),
         None => OF_SHEET
             .with(|m| m.borrow().as_ref().and_then(|s| find(&s.pixels)))
-            .or_else(|| find(&IMAGE_PIXELS.lock().unwrap_or_else(|e| e.into_inner()))),
+            .or_else(|| {
+                let all = IMAGE_PIXELS.lock().unwrap_or_else(|e| e.into_inner());
+                find(&all).filter(|_| !own_only)
+            }),
     }
 }
 
@@ -433,7 +458,7 @@ pub fn output_image(tex: egui::TextureId) -> Option<std::sync::Arc<ImagePixels>>
         return None;
     };
     let id = u.checked_sub(OUTPUT_IMAGE_BASE)?;
-    pixels(|(_, px)| px.id == id)
+    pixels(|(_, px)| px.id == id, false)
 }
 
 /// How a sheet text's special string was shown (QUEUE Q-231).

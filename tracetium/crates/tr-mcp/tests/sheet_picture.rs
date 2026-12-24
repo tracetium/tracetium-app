@@ -45,16 +45,20 @@ fn png() -> Vec<u8> {
 
 /// An image of one colour under the name of the top sheet's image, on the child sheet.
 fn child_with_grey_image(prj: &Path) {
-    let child = prj.with_file_name("Child.SchDoc");
-    std::fs::remove_file(&child).unwrap();
-    let image = format!("|RECORD=30|Location.X=300|Location.Y=400|Corner.X=500|Corner.Y=600|EmbedImage=T|FileName={LOGO}");
     let mut grey = Vec::new();
     image::codecs::png::PngEncoder::new(&mut grey)
         .write_image(&GREY, 1, 1, image::ExtendedColorType::Rgb8)
         .unwrap();
+    child_with_image(prj, grey);
+}
+
+fn child_with_image(prj: &Path, bytes: Vec<u8>) {
+    let child = prj.with_file_name("Child.SchDoc");
+    std::fs::remove_file(&child).unwrap();
+    let image = format!("|RECORD=30|Location.X=300|Location.Y=400|Corner.X=500|Corner.Y=600|EmbedImage=T|FileName={LOGO}");
     let logo = EmbeddedImage {
         file_name: LOGO.into(),
-        bytes: grey,
+        bytes,
     };
     write_schdoc_records_with_images(&child, &[image.as_str()], &[logo]).unwrap();
 }
@@ -313,4 +317,33 @@ fn smart_pdf_shows_the_image_of_each_sheet() {
         .map(|s| s.split(' ').next().unwrap())
         .collect();
     assert_eq!(widths, ["2", "1"]);
+}
+
+/// An image the program cannot decode is a frame, not the image of that name from another sheet. The sheet read again
+/// from a changed file shows the new image.
+#[test]
+fn an_unreadable_image_stays_a_frame_and_a_sheet_read_again_shows_its_new_image() {
+    let _serial = serial();
+    let child = "Child.SchDoc";
+    let prj = project("window-unreadable", TYPED);
+    child_with_image(&prj, b"no picture".to_vec());
+    let mut h = window(&prj);
+    assert_eq!(drawn_width(&h), [2], "the top sheet has its image");
+    h.state_mut().open_document(child);
+    h.run();
+    assert!(drawn_width(&h).is_empty(), "a frame in the window");
+    h.state().with_images_of(child, || {
+        let texture = tr_render::sheet::with_image_pixels(|| tr_render::sheet::image_texture(LOGO));
+        assert_eq!(texture, None, "a frame in outputs");
+    });
+
+    h.state_mut().open_document(TOP);
+    let p = h.state_mut().project.as_mut().unwrap();
+    p.sheets.remove(child);
+    child_with_grey_image(&prj);
+    h.run();
+    h.state_mut().open_document(child);
+    h.run();
+    h.run();
+    assert_eq!(drawn_width(&h), [1], "the image of the changed file");
 }

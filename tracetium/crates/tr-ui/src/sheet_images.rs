@@ -10,6 +10,8 @@ use tr_render::sheet::{DecodedImage, SheetImages};
 pub(crate) struct Loaded {
     _textures: Vec<egui::TextureHandle>,
     images: Arc<SheetImages>,
+    /// The sheet was dropped since: when it is there again, its file is read again.
+    stale: bool,
 }
 
 /// Loaded sheet document → its images.
@@ -22,14 +24,17 @@ pub(crate) fn with_images_of<R>(loaded: &LoadedImages, doc: &str, f: impl FnOnce
 }
 
 /// The embedded images (`Storage` stream) of a sheet file. Q-228 (RefEDA "Kind 9"): the alpha-keeping PNG after the
-/// stored bitmap when there is one.
-fn decoded(path: &Path) -> impl Iterator<Item = DecodedImage> {
+/// stored bitmap when there is one. Second: the names of the images that cannot be decoded.
+fn decoded(path: &Path) -> (Vec<DecodedImage>, Vec<String>) {
     let bytes = std::fs::read(path).unwrap_or_default();
-    let images = tr_io_refeda::storage::read_images(&bytes).into_iter();
-    images.filter_map(|im| {
-        let (w, h, rgba) = decode_rgba(im.picture())?;
-        Some((im.file_name, w, h, rgba))
-    })
+    let (mut images, mut unreadable) = (Vec::new(), Vec::new());
+    for im in tr_io_refeda::storage::read_images(&bytes) {
+        match decode_rgba(im.picture()) {
+            Some((w, h, rgba)) => images.push((im.file_name, w, h, rgba)),
+            None => unreadable.push(im.file_name),
+        }
+    }
+    (images, unreadable)
 }
 
 impl TracetiumApp {
@@ -38,15 +43,20 @@ impl TracetiumApp {
         let Some(p) = &self.project else {
             return;
         };
+        // the textures of a dropped sheet stay until it is read again: an image pasted from it may still be shown
+        for (d, l) in &mut self.sheet_images {
+            l.stale |= !p.sheets.contains_key(d);
+        }
         let todo: Vec<String> = p
             .sheets
             .iter()
-            .filter(|(d, s)| s.is_ok() && !self.sheet_images.contains_key(*d))
+            .filter(|(d, s)| s.is_ok() && self.sheet_images.get(*d).is_none_or(|l| l.stale))
             .map(|(d, _)| d.clone())
             .collect();
         for d in todo {
             let (mut handles, mut images) = (Vec::new(), Vec::new());
-            for image in decoded(&p.resolve(&d)) {
+            let (readable, unreadable) = decoded(&p.resolve(&d));
+            for image in readable {
                 let (name, w, h, rgba) = &image;
                 // the screen shows the pixels unsmoothed (stair steps when zoomed in); outputs get the same pixels
                 let ci = egui::ColorImage::from_rgba_unmultiplied([*w as usize, *h as usize], rgba);
@@ -58,10 +68,11 @@ impl TracetiumApp {
                 images.push((image, h_tex.id()));
                 handles.push(h_tex);
             }
-            let images = Arc::new(tr_render::sheet::register_sheet_images(images));
+            let images = Arc::new(tr_render::sheet::register_sheet_images(images, &unreadable));
             let loaded = Loaded {
                 _textures: handles,
                 images,
+                stale: false,
             };
             self.sheet_images.insert(d, loaded);
         }
@@ -76,6 +87,6 @@ impl TracetiumApp {
 impl OpenProject {
     /// The images embedded in the sheet `doc`, for a picture without a window (`--export-design`).
     pub fn sheet_images(&self, doc: &str) -> Vec<DecodedImage> {
-        decoded(&self.resolve(doc)).collect()
+        decoded(&self.resolve(doc)).0
     }
 }
