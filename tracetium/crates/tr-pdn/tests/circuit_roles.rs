@@ -1797,3 +1797,522 @@ fn a_rail_the_load_current_passes_on_its_way_keeps_that_supply_s_limit() {
         assert_eq!(on, ["load", "mid"], "floating {floating}");
     }
 }
+
+#[test]
+fn a_ground_on_a_longer_path_the_current_also_takes_keeps_that_supply_s_limit() {
+    // GND–0.5 Ω–PGND directly and GND–0.05 Ω–AGND–1 mΩ–PGND; 6 A from 5 V into PGND, most of it through AGND
+    for ldo in [false, true] {
+        let sr = |id: &str, r: f64, a, b| {
+            dev(
+                id,
+                DeviceKind::Series {
+                    r,
+                    v_drop: 0.0,
+                    a,
+                    b,
+                },
+            )
+        };
+        let nets = vec![
+            st(
+                "p12",
+                0,
+                0.0,
+                60.0,
+                10.0,
+                &[("V", "1", 0.0), ("L", "9", 5.0), ("U", "I", 50.0)],
+            ),
+            st(
+                "p5",
+                0,
+                0.0,
+                20.0,
+                10.0,
+                &[("J", "1", 0.0), ("L", "1", 19.0)],
+            ),
+            st(
+                "gnd",
+                1,
+                0.0,
+                20.0,
+                10.0,
+                &[
+                    ("V", "2", 0.0),
+                    ("J", "2", 1.0),
+                    ("L", "8", 5.0),
+                    ("G", "2", 12.0),
+                    ("F", "2", 19.0),
+                ],
+            ),
+            st(
+                "agnd",
+                1,
+                20.0,
+                20.0,
+                10.0,
+                &[
+                    ("F", "1", 0.0),
+                    ("T", "2", 10.0),
+                    ("U", "G", 12.0),
+                    ("K", "2", 19.0),
+                ],
+            ),
+            st(
+                "pgnd",
+                1,
+                40.0,
+                20.0,
+                10.0,
+                &[("T", "1", 0.0), ("G", "1", 10.0), ("L", "2", 19.0)],
+            ),
+            st(
+                "p33",
+                0,
+                20.0,
+                20.0,
+                10.0,
+                &[("U", "O", 0.0), ("K", "1", 19.0)],
+            ),
+        ];
+        let mut d = vec![
+            src("v", 12.0, 0.0, dt("p12", "V", "1"), dt("gnd", "V", "2")),
+            src("s", 5.0, 0.0, dt("p5", "J", "1"), dt("gnd", "J", "2")),
+            snk("l", 6.0, dt("p5", "L", "1"), dt("pgnd", "L", "2")),
+            snk("m", 0.01, dt("p12", "L", "9"), dt("gnd", "L", "8")),
+            sr("f", 0.05, dt("agnd", "F", "1"), dt("gnd", "F", "2")),
+            sr("t", 0.001, dt("pgnd", "T", "1"), dt("agnd", "T", "2")),
+            sr("g", 0.5, dt("pgnd", "G", "1"), dt("gnd", "G", "2")),
+        ];
+        if ldo {
+            d.push(reg(
+                "u",
+                3.3,
+                RegulatorInput::Bias(0.0),
+                0.0,
+                dt("p12", "U", "I"),
+                dt("agnd", "U", "G"),
+                dt("p33", "U", "O"),
+                dt("agnd", "U", "G"),
+            ));
+            d.push(snk("k", 0.01, dt("p33", "K", "1"), dt("agnd", "K", "2")));
+        }
+        let r = solve_dc(&lim(problem(two_layers(), nets, d))).expect("solves");
+        let a = rail_of(&r, "agnd");
+        assert_eq!(a.limit_basis, 5.0, "ldo {ldo}");
+        assert!(
+            rel(a.worst_drop, 0.2785) < 0.01,
+            "ldo {ldo}: {}",
+            a.worst_drop
+        );
+        let mut on: Vec<_> = r.violations.iter().map(|v| v.at.net.0.clone()).collect();
+        on.sort();
+        assert_eq!(on, ["agnd", "pgnd"], "ldo {ldo}");
+    }
+}
+
+#[test]
+fn a_virtual_ground_between_two_parts_settles_and_keeps_each_end_in_its_own_role() {
+    // 10 V, 10 Ω p10–mid and 10 Ω mid–gnd, a floating 3.3 V on mid, 20 mA across each part
+    let sr = |id: &str, r: f64, a, b| {
+        dev(
+            id,
+            DeviceKind::Series {
+                r,
+                v_drop: 0.0,
+                a,
+                b,
+            },
+        )
+    };
+    let nets = vec![
+        st(
+            "p10",
+            0,
+            0.0,
+            20.0,
+            10.0,
+            &[("J", "1", 0.0), ("A", "1", 10.0), ("L", "1", 19.0)],
+        ),
+        st(
+            "mid",
+            0,
+            20.0,
+            20.0,
+            10.0,
+            &[
+                ("A", "2", 0.0),
+                ("B", "1", 5.0),
+                ("L", "2", 10.0),
+                ("M", "1", 12.0),
+                ("Q", "2", 15.0),
+                ("N", "2", 19.0),
+            ],
+        ),
+        st(
+            "gnd",
+            1,
+            0.0,
+            20.0,
+            10.0,
+            &[("J", "2", 0.0), ("B", "2", 10.0), ("M", "2", 19.0)],
+        ),
+        st(
+            "vf",
+            0,
+            60.0,
+            20.0,
+            10.0,
+            &[("Q", "1", 0.0), ("N", "1", 19.0)],
+        ),
+    ];
+    let d = vec![
+        src("s", 10.0, 0.0, dt("p10", "J", "1"), dt("gnd", "J", "2")),
+        src("q", 3.3, 0.0, dt("vf", "Q", "1"), dt("mid", "Q", "2")),
+        snk("n", 0.01, dt("vf", "N", "1"), dt("mid", "N", "2")),
+        sr("a", 10.0, dt("p10", "A", "1"), dt("mid", "A", "2")),
+        sr("b", 10.0, dt("mid", "B", "1"), dt("gnd", "B", "2")),
+        snk("l", 0.02, dt("p10", "L", "1"), dt("mid", "L", "2")),
+        snk("m", 0.02, dt("mid", "M", "1"), dt("gnd", "M", "2")),
+    ];
+    let r = solve_dc(&lim(problem(two_layers(), nets, d))).expect("solves");
+    let (p, g) = (rail_of(&r, "p10"), rail_of(&r, "gnd"));
+    assert_eq!((p.nominal, p.limit_basis), (10.0, 10.0));
+    assert!(p.measured_from.iter().all(|m| m.role == RailRole::Output));
+    assert_eq!((g.nominal, g.limit_basis), (0.0, 10.0));
+    assert!(g.measured_from.iter().all(|m| m.role == RailRole::Return));
+    // only the virtual ground itself, half-way down the 10 V supply, is out of its limit
+    let on: Vec<_> = r.violations.iter().map(|v| v.at.net.0.clone()).collect();
+    assert_eq!(on, ["mid"]);
+}
+
+#[test]
+fn a_ring_of_grounds_gives_a_regulator_s_limit_only_to_the_grounds_its_current_takes() {
+    // GND–0.05 Ω–AGND–1 mΩ–PGND and GND–0.5 Ω–PGND closing a ring; a 3.3 V regulator on AGND with its 10 mA load
+    // returning into PGND, so its current goes AGND–PGND and hardly through GND (0.2 %); 4 A from 5 V into PGND
+    let sr = |id: &str, r: f64, a, b| {
+        dev(
+            id,
+            DeviceKind::Series {
+                r,
+                v_drop: 0.0,
+                a,
+                b,
+            },
+        )
+    };
+    let nets = vec![
+        st(
+            "p12",
+            0,
+            0.0,
+            60.0,
+            10.0,
+            &[("V", "1", 0.0), ("L", "9", 5.0), ("U", "I", 50.0)],
+        ),
+        st(
+            "p5",
+            0,
+            0.0,
+            20.0,
+            10.0,
+            &[("J", "1", 0.0), ("L", "1", 19.0)],
+        ),
+        st(
+            "gnd",
+            1,
+            0.0,
+            20.0,
+            10.0,
+            &[
+                ("V", "2", 0.0),
+                ("J", "2", 1.0),
+                ("L", "8", 5.0),
+                ("G", "2", 12.0),
+                ("F", "2", 19.0),
+            ],
+        ),
+        st(
+            "agnd",
+            1,
+            20.0,
+            20.0,
+            10.0,
+            &[("F", "1", 0.0), ("T", "2", 10.0), ("U", "G", 12.0)],
+        ),
+        st(
+            "pgnd",
+            1,
+            40.0,
+            20.0,
+            10.0,
+            &[
+                ("T", "1", 0.0),
+                ("G", "1", 10.0),
+                ("K", "2", 12.0),
+                ("L", "2", 19.0),
+            ],
+        ),
+        st(
+            "p33",
+            0,
+            20.0,
+            20.0,
+            10.0,
+            &[("U", "O", 0.0), ("K", "1", 19.0)],
+        ),
+    ];
+    let d = vec![
+        src("v", 12.0, 0.0, dt("p12", "V", "1"), dt("gnd", "V", "2")),
+        src("s", 5.0, 0.0, dt("p5", "J", "1"), dt("gnd", "J", "2")),
+        snk("l", 4.0, dt("p5", "L", "1"), dt("pgnd", "L", "2")),
+        snk("m", 0.01, dt("p12", "L", "9"), dt("gnd", "L", "8")),
+        sr("f", 0.05, dt("agnd", "F", "1"), dt("gnd", "F", "2")),
+        sr("t", 0.001, dt("pgnd", "T", "1"), dt("agnd", "T", "2")),
+        sr("g", 0.5, dt("pgnd", "G", "1"), dt("gnd", "G", "2")),
+        reg(
+            "u",
+            3.3,
+            RegulatorInput::Bias(0.0),
+            0.0,
+            dt("p12", "U", "I"),
+            dt("agnd", "U", "G"),
+            dt("p33", "U", "O"),
+            dt("agnd", "U", "G"),
+        ),
+        snk("k", 0.01, dt("p33", "K", "1"), dt("pgnd", "K", "2")),
+    ];
+    let mut pr = lim(problem(two_layers(), nets, d));
+    // between 0.06 % (GND against 5 V) and 0.09 % (GND against 3.3 V)
+    pr.limits.max_drop_fraction = Some(0.00075);
+    let r = solve_dc(&pr).expect("solves");
+    let g = rail_of(&r, "gnd");
+    assert_eq!(g.limit_basis, 5.0);
+    assert!(
+        g.measured_from
+            .iter()
+            .all(|m| m.device != DeviceId("u".into())),
+        "{:?}",
+        g.measured_from
+    );
+    assert!(
+        r.violations.iter().all(|v| v.at.net != key("gnd")),
+        "{:?}",
+        r.violations
+    );
+    // the regulator's own grounds keep its limit where it is stricter
+    let p = rail_of(&r, "pgnd");
+    assert_eq!(p.limit_basis, 5.0);
+}
+
+#[test]
+fn a_load_with_both_ends_behind_nets_of_other_supplies_keeps_its_supply_s_limit() {
+    // 5 V – 0.1 Ω – mp – 1 A – mg – 0.1 Ω – gnd; a floating 1.2 V supply stands on mp and another on mg, each with
+    // its own 10 mA load: mp at 4.9 V and mg at 0.1 V, 2 % of 5 V each against a 1 % limit
+    let sr = |id: &str, a, b| {
+        dev(
+            id,
+            DeviceKind::Series {
+                r: 0.1,
+                v_drop: 0.0,
+                a,
+                b,
+            },
+        )
+    };
+    let nets = vec![
+        st(
+            "p5",
+            0,
+            0.0,
+            20.0,
+            10.0,
+            &[("J", "1", 0.0), ("A", "1", 19.0)],
+        ),
+        st(
+            "mp",
+            0,
+            20.0,
+            20.0,
+            10.0,
+            &[
+                ("A", "2", 0.0),
+                ("L", "1", 19.0),
+                ("P", "2", 6.0),
+                ("K", "2", 12.0),
+            ],
+        ),
+        st(
+            "mg",
+            1,
+            20.0,
+            20.0,
+            10.0,
+            &[
+                ("L", "2", 0.0),
+                ("B", "1", 19.0),
+                ("Q", "2", 6.0),
+                ("M", "2", 12.0),
+            ],
+        ),
+        st(
+            "gnd",
+            1,
+            0.0,
+            20.0,
+            10.0,
+            &[("J", "2", 0.0), ("B", "2", 19.0)],
+        ),
+        st(
+            "fp",
+            0,
+            40.0,
+            20.0,
+            10.0,
+            &[("P", "1", 0.0), ("K", "1", 19.0)],
+        ),
+        st(
+            "fg",
+            1,
+            40.0,
+            20.0,
+            10.0,
+            &[("Q", "1", 0.0), ("M", "1", 19.0)],
+        ),
+    ];
+    let mut with = vec![
+        src("s", 5.0, 0.0, dt("p5", "J", "1"), dt("gnd", "J", "2")),
+        sr("a", dt("p5", "A", "1"), dt("mp", "A", "2")),
+        snk("l", 1.0, dt("mp", "L", "1"), dt("mg", "L", "2")),
+        sr("b", dt("mg", "B", "1"), dt("gnd", "B", "2")),
+    ];
+    let without = with.clone();
+    with.extend([
+        src("p", 1.2, 0.0, dt("fp", "P", "1"), dt("mp", "P", "2")),
+        snk("k", 0.01, dt("fp", "K", "1"), dt("mp", "K", "2")),
+        src("q", 1.2, 0.0, dt("fg", "Q", "1"), dt("mg", "Q", "2")),
+        snk("m", 0.01, dt("fg", "M", "1"), dt("mg", "M", "2")),
+    ]);
+    for (floating, d) in [(false, without), (true, with)] {
+        let nets = if floating {
+            nets.clone()
+        } else {
+            vec![
+                st(
+                    "p5",
+                    0,
+                    0.0,
+                    20.0,
+                    10.0,
+                    &[("J", "1", 0.0), ("A", "1", 19.0)],
+                ),
+                st(
+                    "mp",
+                    0,
+                    20.0,
+                    20.0,
+                    10.0,
+                    &[("A", "2", 0.0), ("L", "1", 19.0)],
+                ),
+                st(
+                    "mg",
+                    1,
+                    20.0,
+                    20.0,
+                    10.0,
+                    &[("L", "2", 0.0), ("B", "1", 19.0)],
+                ),
+                st(
+                    "gnd",
+                    1,
+                    0.0,
+                    20.0,
+                    10.0,
+                    &[("J", "2", 0.0), ("B", "2", 19.0)],
+                ),
+            ]
+        };
+        let mut pr = problem(two_layers(), nets, d);
+        pr.limits.max_drop_fraction = Some(0.01);
+        let r = solve_dc(&pr).expect("solves");
+        for (n, nominal) in [("mp", 5.0), ("mg", 0.0)] {
+            let g = rail_of(&r, n);
+            assert_eq!(
+                (g.nominal, g.limit_basis),
+                (nominal, 5.0),
+                "floating {floating}, {n}"
+            );
+            // 0.1 V across the part and a little in the copper
+            assert!(
+                (g.worst_drop - 0.1).abs() < 0.01,
+                "floating {floating}, {n}: {}",
+                g.worst_drop
+            );
+        }
+        let mut on: Vec<_> = r.violations.iter().map(|v| v.at.net.0.clone()).collect();
+        on.sort();
+        on.dedup();
+        assert_eq!(on, ["mg", "mp"], "floating {floating}");
+    }
+}
+
+#[test]
+fn many_paths_of_parts_with_different_drops_are_judged_quickly() {
+    // 5 V; its 0.1 A load returns into g16, reached from gnd through 16 stages of two parts side by side, one with
+    // no drop and one with 0.1 V / 2^stage: 65 536 paths of equal length, each with its own sum of drops
+    let mut nets = vec![
+        st(
+            "p5",
+            0,
+            0.0,
+            20.0,
+            4.0,
+            &[("J", "1", 0.0), ("L", "1", 19.0)],
+        ),
+        st(
+            "g0",
+            1,
+            0.0,
+            20.0,
+            4.0,
+            &[("J", "2", 0.0), ("A0", "2", 18.0), ("B0", "2", 19.0)],
+        ),
+    ];
+    let mut d = vec![src("s", 5.0, 0.0, dt("p5", "J", "1"), dt("g0", "J", "2"))];
+    for i in 1..=16 {
+        let name = format!("g{i}");
+        let (a, b) = (format!("A{}", i - 1), format!("B{}", i - 1));
+        let mut pads = vec![(a.as_str(), "1", 0.0), (b.as_str(), "1", 1.0)];
+        let (na, nb) = (format!("A{i}"), format!("B{i}"));
+        if i < 16 {
+            pads.push((na.as_str(), "2", 18.0));
+            pads.push((nb.as_str(), "2", 19.0));
+        } else {
+            pads.push(("L", "2", 19.0));
+        }
+        nets.push(st(&name, 1, 6.0 * i as f64, 20.0, 4.0, &pads));
+        let prev = format!("g{}", i - 1);
+        for (id, drop) in [(&a, 0.0), (&b, 0.1 / f64::powi(2.0, i))] {
+            d.push(dev(
+                &id.to_lowercase(),
+                DeviceKind::Series {
+                    r: 0.01,
+                    v_drop: drop,
+                    a: dt(&name, id, "1"),
+                    b: dt(&prev, id, "2"),
+                },
+            ));
+        }
+    }
+    d.push(snk("l", 0.1, dt("p5", "L", "1"), dt("g16", "L", "2")));
+    let start = std::time::Instant::now();
+    let r = solve_dc(&lim(problem(two_layers(), nets, d))).expect("solves");
+    assert!(
+        start.elapsed() < std::time::Duration::from_secs(20),
+        "{:?}",
+        start.elapsed()
+    );
+    // the far ground is judged against 5 V from the source's return, at most a few references per terminal
+    let g = rail_of(&r, "g16");
+    assert_eq!(g.limit_basis, 5.0);
+    assert!(g.measured_from.len() <= 3, "{}", g.measured_from.len());
+}
