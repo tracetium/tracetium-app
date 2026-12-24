@@ -447,17 +447,9 @@ fn a_small_font_texture_or_a_wide_letter_takes_smaller_letters() {
     assert_eq!(largest(16384, "Wg"), 768.0);
     assert_eq!(largest(2048, "Wg"), 768.0);
     assert_eq!(largest(1024, "Wg"), 512.0);
-    eprintln!(
-        "ZZ {:?}",
-        [
-            "\u{1c4}",
-            "\u{33be}",
-            "\u{1f5d6}",
-            "\u{2026}",
-            "\u{1f600}",
-            "\u{fdfa}",
-            "\u{2e3a}"
-        ]
-        .map(|t| largest(1024, t))
-    );
+    // letters wider than an em (1.26 and 1.27 em) count for the whole text
+    for text in ["W\u{1c4}g", "\u{1f600}"] {
+        let wide = largest(1024, text);
+        assert!((380.0..430.0).contains(&wide), "{text}: {wide}");
+    }
 }

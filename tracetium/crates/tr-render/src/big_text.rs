@@ -7,8 +7,8 @@ use std::sync::Arc;
 /// Largest letter size (em) put into the font texture, in physical pixels: the text of a usual size is sharp up to
 /// 4 px/mil on a screen with two pixels per point, and a hundred different letters still fit into 8192 x 8192 pixels.
 const LARGEST_PX: f32 = 768.0;
-/// Up to this part of the texture's width no letter has to be measured: none is as wide as 8 em.
-const SURE: f32 = 1.0 / 8.0;
+/// Up to this part of the texture's width no letter has to be measured: none is as wide as 16 em.
+const SURE: f32 = 1.0 / 16.0;
 
 /// The largest size (points) `text` is laid out at in the context of `painter`; `font` gives a font size its face.
 pub fn largest(painter: &Painter, text: &str, font: impl Fn(f32) -> FontId) -> f32 {
