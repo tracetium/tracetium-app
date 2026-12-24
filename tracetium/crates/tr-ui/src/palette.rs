@@ -14,6 +14,7 @@ pub enum PaletteCmd {
     JumpComponent,
     FindText,
     ReplaceText,
+    ParameterManager,
     Align,
     MoveBy,
     FitDocument,
@@ -32,7 +33,7 @@ pub enum PaletteCmd {
 }
 
 impl PaletteCmd {
-    pub const ALL: [PaletteCmd; 23] = [
+    pub const ALL: [PaletteCmd; 24] = [
         PaletteCmd::OpenProject,
         PaletteCmd::OpenByPath,
         PaletteCmd::Save,
@@ -41,6 +42,7 @@ impl PaletteCmd {
         PaletteCmd::JumpComponent,
         PaletteCmd::FindText,
         PaletteCmd::ReplaceText,
+        PaletteCmd::ParameterManager,
         PaletteCmd::Align,
         PaletteCmd::MoveBy,
         PaletteCmd::FitDocument,
@@ -68,6 +70,7 @@ impl PaletteCmd {
             PaletteCmd::JumpComponent => "Edit › Jump Component…",
             PaletteCmd::FindText => "Edit › Find Text…",
             PaletteCmd::ReplaceText => "Edit › Replace Text…",
+            PaletteCmd::ParameterManager => "Tools › Parameter Manager…",
             PaletteCmd::Align => "Edit › Align › Align…",
             PaletteCmd::MoveBy => "Edit › Move › Move Selection by X, Y…",
             PaletteCmd::FitDocument => "View › Fit Document",
