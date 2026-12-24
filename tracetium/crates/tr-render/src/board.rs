@@ -864,7 +864,7 @@ pub(crate) fn scene_of(
         }
         outline.push(pts);
     }
-    // Q-227 phase 5c: a keepout object has no look in the 2D view (no reader makes one today; its look in the
+    // Q-227 phase 5c: a keepout object has no look in the 2D view (a rule area of a KiCad board; its look in the
     // reference tool is not measured) – the placeholder on its first layer
     for k in board.keepouts().iter() {
         use tr_model::layer::LayerSet;

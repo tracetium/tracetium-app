@@ -18,6 +18,7 @@ mod placements;
 mod project_rule_values_round_trip;
 mod range;
 mod roundtrip;
+mod rule_areas;
 mod rules;
 mod rules_kinds;
 mod rules_write;
