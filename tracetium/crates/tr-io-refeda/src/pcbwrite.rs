@@ -713,7 +713,8 @@ fn new_polygon_record(
 /// UNIONINDEX=0|ARCRESOLUTION=0.5mil|ISSHAPEBASED=FALSE|CAVITYHEIGHT=0mil` + NUL – identical in both streams on
 /// every corpus board); layer byte + `V7_LAYER`, net, hole count, `KIND` and `SUBPOLYINDEX=-1` set from the region.
 /// `KIND` = 0 solid copper, 1 polygon pour cutout, 3 board cutout (QUEUE Q-053; the corpus records of kind 1 and 3
-/// have the key set and the head of a free copper region – a board cutout on layer byte 74, `V7_LAYER=MULTILAYER`).
+/// have the key set and the head of a free copper region). A board cutout also gets RefEDA's own keys and layer byte
+/// (Q-224, measured: byte 56, `V7_LAYER=MULTILAYER|LAYER=KEEPOUT|KEEPOUT=TRUE|ISBOARDCUTOUT=TRUE`; `KIND` 0 or 3).
 /// The locked flag is the region's.
 fn new_free_region_record(
     rg: &tr_model::Region,
@@ -731,6 +732,7 @@ fn new_free_region_record(
                     p.split('|').any(|kv| kv == "KIND=0")
                         && !p.contains("PADINDEX")
                         && !p.contains("KEEPOUTRESTRICTIONS")
+                        && !p.contains("ISBOARDCUTOUT=TRUE")
                 })
         }
     };
@@ -759,9 +761,14 @@ fn new_free_region_record(
             )
         }
     };
+    let cutout = rg.kind == tr_model::RegionKind::BoardCutout;
     let mut r5 = vec![0u8; 5];
     r5.extend_from_slice(&head);
-    head_into(&mut r5, layer, net_index(rg.net, map)?);
+    head_into(
+        &mut r5,
+        if cutout { 56 } else { layer },
+        net_index(rg.net, map)?,
+    );
     if rg.flags.locked {
         let fl = u16::from_le_bytes([r5[6], r5[7]]) & !crate::pcbdoc::PRIM_UNLOCKED;
         r5[6..8].copy_from_slice(&fl.to_le_bytes());
@@ -790,6 +797,11 @@ fn new_free_region_record(
         // Q-143 (RefEDA 26 measured, refeda-session Item 6h): Cavity = KIND=4 with its depth in CAVITYHEIGHT
         tr_model::RegionKind::Cavity => "4",
     };
+    if cutout {
+        set_or_add_key(&mut props, "LAYER", "KEEPOUT");
+        set_or_add_key(&mut props, "KEEPOUT", "TRUE");
+        set_or_add_key(&mut props, "ISBOARDCUTOUT", "TRUE");
+    }
     set_or_add_key(&mut props, "KIND", kind);
     if rg.kind == tr_model::RegionKind::Cavity {
         set_or_add_key(&mut props, "CAVITYHEIGHT", &mil_text(rg.cavity_height));
@@ -6717,18 +6729,17 @@ fn write_pcbdoc_on(
     // object id order like every appended record – read back after every region kept in place; a replaced region
     // that was not the last one moves there in the expected board too
     let reordered;
-    let expect: &Board = if structure
-        .add_free_regions
-        .iter()
-        .any(|id| orig.regions().get(*id).is_some())
-    {
+    let expect: &Board = if !structure.add_free_regions.is_empty() {
         let mut b = BoardBuilder::from_board(edited.clone());
         let mut appended = structure.add_free_regions.clone();
         appended.sort_unstable_by_key(|id| id.0);
         for id in &appended {
-            let Some(r) = edited.region(*id).cloned() else {
+            let Some(mut r) = edited.region(*id).cloned() else {
                 continue;
             };
+            // `region_rings` turns every ring; RefEDA's own cut-out records run counter-clockwise (Q-224)
+            r.shape.outer = r.shape.outer.cw();
+            (r.shape.holes.iter_mut()).for_each(|h| *h = h.ccw());
             b.remove(*id);
             let n = b.add_region(r.layer, r.shape.clone(), r.kind, r.net);
             if let Some(x) = b.region_mut(n) {
