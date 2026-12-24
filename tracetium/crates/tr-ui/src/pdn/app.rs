@@ -74,7 +74,6 @@ impl TracetiumApp {
 
     /// Start of a frame: keys of the focused panel, and what the panel shows.
     pub(crate) fn power_frame(&mut self, ui: &mut Ui) {
-        self.sync_power_setups();
         self.power_keys(ui);
         if self.tab_window(&Tab::PowerAnalysis).is_none() {
             return;

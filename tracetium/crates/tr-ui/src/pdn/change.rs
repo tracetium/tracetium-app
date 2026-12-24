@@ -101,13 +101,13 @@ impl Change {
             Change::Swap(id) => {
                 edit::swap_sides(doc, id);
             }
-            Change::Ignore(c) => edit::ignore(doc, &c),
+            Change::Ignore(c) => edit::ignore(doc, netlist, &c),
             Change::Unignore(c) => {
-                edit::unignore(doc, &c);
+                edit::unignore(doc, netlist, &c);
                 edit::add_loads(doc, netlist, ids);
             }
             Change::TakeBack(c, part) => {
-                edit::unignore(doc, &c);
+                edit::unignore(doc, netlist, &c);
                 let all = edit::candidates(doc, netlist);
                 let place = all.iter().find(|x| x.component == c).map(|x| x.net);
                 let net = place

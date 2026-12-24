@@ -2198,6 +2198,7 @@ impl TracetiumApp {
         self.autosave_clear();
         p.conn_defaults = self.conn_prefs;
         self.project = Some(p);
+        self.drop_power_setups();
         // D-080 (Q-163): a project linked to a Workspace – the warning window (Continue) and a Messages line
         self.ws_ask = None;
         if self.workspace_linked() {
@@ -5230,6 +5231,7 @@ impl TracetiumApp {
         }
         self.autosave_clear();
         self.autosave.dir = None;
+        self.drop_power_setups();
         let Some(p) = self.project.take() else {
             return;
         };

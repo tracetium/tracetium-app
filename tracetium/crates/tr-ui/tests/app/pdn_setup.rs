@@ -169,3 +169,83 @@ fn an_unreadable_file_is_reported_and_kept() {
     assert!(!app.save_power_setup(DOC));
     assert_eq!(std::fs::read_to_string(&own).unwrap(), "{ not a setup");
 }
+
+/// A setup lives as long as its project is open: it is not saved into another project with a board of the same name,
+/// and changes that were not saved are gone when the project is opened again.
+#[test]
+fn a_setup_does_not_outlive_its_project() {
+    let (a, b) = (project("life_a"), project("life_b"));
+    let mut app = open(&a);
+    fill(&mut app);
+    app.close_project_now();
+    assert!(app.unsaved_power_setups().is_empty());
+    assert!(app.pdn.setups.get(DOC).is_none());
+    app.open_project(&b).unwrap();
+    assert!(!app.undo_power_setup(DOC, true));
+    assert!(!app.save_power_setup(DOC));
+    assert!(!b.with_file_name("Demo.TrPdn").exists());
+    // straight from one project into the other, without closing the first
+    fill(&mut app);
+    app.open_project(&a).unwrap();
+    assert!(!app.save_power_setup(DOC));
+    assert!(!a.with_file_name("Demo.TrPdn").exists());
+    // the same project again: what its file holds, here nothing
+    fill(&mut app);
+    app.open_project(&a).unwrap();
+    assert_eq!(setup(&mut app), None);
+}
+
+/// What is known about the design is read again with the project, and after a change of its options.
+#[test]
+fn the_design_is_read_again_with_the_project_and_its_options() {
+    let prj = project("basis");
+    let mut app = open(&prj);
+    assert_eq!(app.power_basis(DOC).unwrap().netlist.components.len(), 1);
+    app.close_project_now();
+    let sheet = prj.with_file_name("Child.SchDoc");
+    std::fs::copy(prj.with_file_name("Top.SchDoc"), &sheet).unwrap();
+    app.open_project(&prj).unwrap();
+    // something else loads the sheets first
+    app.project.as_mut().unwrap().compiled_netlist();
+    let basis = app.power_basis(DOC).unwrap();
+    assert_eq!(basis.netlist.components.len(), 0);
+
+    let same = app.power_basis(DOC).unwrap();
+    assert!(std::sync::Arc::ptr_eq(&basis, &same), "nothing changed");
+    let mut text = std::fs::read_to_string(&prj).unwrap();
+    text.push_str("[Notes]\r\nText=longer\r\n");
+    std::fs::write(&prj, text).unwrap();
+    let new = app.power_basis(DOC).unwrap();
+    assert!(!std::sync::Arc::ptr_eq(&basis, &new));
+}
+
+/// Files that no board can use are named once and stay as they are.
+#[test]
+fn passed_over_files_are_named() {
+    let prj = project("passed");
+    let mut app = open(&prj);
+    fill(&mut app);
+    assert!(app.save_power_setup(DOC));
+    let own = prj.with_file_name("Demo.TrPdn");
+    let text = std::fs::read_to_string(&own).unwrap();
+    let cut = prj.with_file_name("Demo (2).TrPdn");
+    std::fs::write(&cut, &text[..text.len() / 2]).unwrap();
+    std::fs::write(&own, text.replace(DOC, "Gone.PcbDoc")).unwrap();
+    let mut app = open(&prj);
+    app.messages.clear();
+    assert_eq!(setup(&mut app), None);
+    let said = |app: &TracetiumApp, text: &str| {
+        let all = app.messages.iter();
+        all.filter(|m| m.contains(text)).count()
+    };
+    assert_eq!(said(&app, "Demo (2).TrPdn"), 1, "{:?}", app.messages);
+    assert_eq!(said(&app, "Gone.PcbDoc is not in the project"), 1);
+    let before = files(&prj);
+    fill(&mut app);
+    assert!(app.save_power_setup(DOC));
+    let mut after = files(&prj);
+    assert!(after
+        .remove(&prj.with_file_name("Demo (3).TrPdn"))
+        .is_some());
+    assert_eq!(after, before);
+}

@@ -6,8 +6,8 @@ use tr_pdn_tree::edit::{self, component_ref, Part};
 use tr_pdn_tree::problem;
 use tr_pdn_tree::rail::{draws, voltages, Draw};
 use tr_pdn_tree::settings::{
-    ComponentRef, Copper, Detail, DeviceKind, LoadCurrent, NetRole, PowerDevice, PowerNetwork,
-    RegulatorInput,
+    ComponentRef, Copper, Detail, DeviceKind, LoadCurrent, NetRole, Pins, PowerDevice,
+    PowerNetwork, RegulatorInput,
 };
 use tr_pdn_tree::tree;
 
@@ -247,7 +247,7 @@ fn an_ignored_component_is_not_asked_for_again() {
     t.take("RET", NetRole::Ground);
     t.take("CORE", NetRole::Supply);
     let u3 = t.part("U3");
-    edit::ignore(&mut t.doc, &u3);
+    edit::ignore(&mut t.doc, &t.s.netlist, &u3);
     assert_eq!(edit::add_loads(&mut t.doc, &t.s.netlist, &mut t.ids), 0);
     let listed = |t: &Setup| {
         let all = edit::candidates(&t.doc, t.netlist());
@@ -258,7 +258,7 @@ fn an_ignored_component_is_not_asked_for_again() {
     };
     assert!(!listed(&t));
     t.doc.validate().unwrap();
-    edit::unignore(&mut t.doc, &u3);
+    edit::unignore(&mut t.doc, &t.s.netlist, &u3);
     assert!(listed(&t));
 }
 
@@ -412,4 +412,143 @@ fn the_physical_data_reach_the_problem_and_an_assumption_is_named() {
     assert!(
         edge(Detail::Coarse) > edge(Detail::Normal) && edge(Detail::Normal) > edge(Detail::Fine)
     );
+}
+
+/// Resistors between a rail and the return (bleeders, loads drawn as resistors) are loads of their rail; nothing is
+/// followed through the return. The order of the designators makes no difference.
+#[test]
+fn resistors_to_the_return_are_loads_of_their_rail() {
+    for names in [("R1", "R2"), ("R2", "R1"), ("A1", "Z1"), ("Z1", "A1")] {
+        for turned in [false, true] {
+            let (mut t, ..) = Setup::complete();
+            let ret = t.id("RET");
+            for (name, net, r) in [(names.0, "VIN", 24_000_000), (names.1, "CORE", 3_300_000)] {
+                let pins = |net, pin: &str| Pins {
+                    net,
+                    pins: vec![pin.to_string()],
+                };
+                let (mut a, mut b) = (pins(t.id(net), "1"), pins(ret, "2"));
+                if turned {
+                    std::mem::swap(&mut a, &mut b);
+                }
+                let kind = DeviceKind::Series {
+                    r_uohm: Some(r),
+                    v_drop_uv: Some(0),
+                    a,
+                    b,
+                };
+                let component = ComponentRef {
+                    designator: name.to_string(),
+                    source_key: None,
+                };
+                t.doc.add_device(component, kind, &mut t.ids);
+            }
+            // CORE: 1 A + 3.3 V / 3.3 Ω. MAIN: that and 1.5 µA, rounded up. VIN: 12 V / 24 Ω and
+            // 5 V · 2.000002 A / (80 % · 12 V) = 1.041667 A
+            for (net, ua) in [
+                ("CORE", 2_000_000),
+                ("MAIN", 2_000_002),
+                ("VIN", 1_541_667),
+                ("VIN_RAW", 1_541_667),
+            ] {
+                let d = t.draw(net);
+                assert!((d.ua - ua).abs() <= 1, "{names:?} {net}: {} µA", d.ua);
+                assert!(d.unknown.is_empty() && !d.shared, "{names:?} {net}");
+            }
+            let tree = tree::build(&t.doc);
+            assert_eq!(tree.unfed, []);
+            assert_eq!((tree.loops, tree.several_feeds), (vec![], vec![]));
+        }
+    }
+}
+
+/// A diode from the return to the rail (a clamp, a freewheeling diode) carries nothing at the nominal voltage.
+#[test]
+fn a_diode_against_its_direction_draws_nothing() {
+    let (mut t, ..) = Setup::complete();
+    for (forward, ua) in [(false, 1_000_000), (true, 3_600_000)] {
+        let pins = |net| Pins {
+            net,
+            pins: vec!["1".into()],
+        };
+        let (mut a, mut b) = (pins(t.id("RET")), pins(t.id("CORE")));
+        if forward {
+            std::mem::swap(&mut a, &mut b);
+        }
+        let kind = DeviceKind::Series {
+            r_uohm: Some(1_000_000),
+            v_drop_uv: Some(700_000),
+            a,
+            b,
+        };
+        let component = ComponentRef {
+            designator: "D1".into(),
+            source_key: None,
+        };
+        let id = t.doc.add_device(component, kind, &mut t.ids);
+        // forward: 1 A + (3.3 V - 0.7 V) / 1 Ω
+        assert_eq!(t.draw("CORE").ua, ua);
+        t.doc.devices.retain(|d| d.id != id);
+    }
+}
+
+/// A stored reference keeps its link when the design is numbered anew.
+#[test]
+fn a_renumbered_component_is_still_the_same_part() {
+    let mut t = Setup::new();
+    t.take("RET", NetRole::Ground);
+    t.take("CORE", NetRole::Supply);
+    let mut all = t.s.netlist.components.iter_mut();
+    let c = all.find(|c| c.designator == "U3").unwrap();
+    c.designator = "U30".into();
+    let now = component_ref(c);
+    edit::ignore(&mut t.doc, &t.s.netlist, &now);
+    assert!(t.devices().iter().all(|(d, _)| d != "U3"));
+    // the other way round: stored with the new name, asked for with the old one
+    let old = ComponentRef {
+        designator: "U3".into(),
+        ..now
+    };
+    edit::ignore(&mut t.doc, &t.s.netlist, &old);
+    assert_eq!(t.doc.ignored.len(), 1);
+    edit::unignore(&mut t.doc, &t.s.netlist, &old);
+    assert_eq!(t.doc.ignored, []);
+}
+
+/// What a source delivers stays when it becomes a regulator, and the other way.
+#[test]
+fn a_changed_kind_keeps_the_values_of_its_output() {
+    let (mut t, u1, _) = Setup::complete();
+    t.device(u1).max_current_ua = Some(3_000_000);
+    if let DeviceKind::Regulator { r_out_uohm, .. } = &mut t.device(u1).kind {
+        *r_out_uohm = Some(2_000);
+    }
+    let change = |t: &mut Setup, part| {
+        edit::change_part(&mut t.doc, &t.s.netlist, u1, part, &mut t.ids).unwrap();
+    };
+    change(&mut t, Part::Source);
+    let DeviceKind::Source {
+        v_uv, r_out_uohm, ..
+    } = &t.device(u1).kind
+    else {
+        panic!("a source")
+    };
+    assert_eq!((*v_uv, *r_out_uohm), (Some(5_000_000), Some(2_000)));
+    change(&mut t, Part::Regulator);
+    let DeviceKind::Regulator {
+        v_out_uv,
+        r_out_uohm,
+        input,
+        ..
+    } = &t.device(u1).kind
+    else {
+        panic!("a regulator")
+    };
+    assert_eq!((*v_out_uv, *r_out_uohm), (Some(5_000_000), Some(2_000)));
+    assert_eq!(
+        *input,
+        RegulatorInput::Efficiency { ppm: None },
+        "open again"
+    );
+    assert_eq!(t.device(u1).max_current_ua, Some(3_000_000));
 }
