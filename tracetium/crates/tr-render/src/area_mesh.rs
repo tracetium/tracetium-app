@@ -87,7 +87,7 @@ impl AreaMesh {
     }
 
     fn close(&mut self, tess: &mut Tess) {
-        let (pos, idx) = tess.take();
+        let (pos, idx, _) = tess.take();
         if idx.is_empty() {
             return;
         }

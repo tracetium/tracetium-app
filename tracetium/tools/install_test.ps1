@@ -1269,11 +1269,12 @@ $noercvalOk = ($nvHits -eq "1 1") -and ($nvRecs.Count -eq 3) -and ($nvSuppress -
 $sheetsOk = $sheetsOk -and $noercvalOk; Note-Sheets 'install_test.ps1 Q-402 noercvalOk'
 Write-Host "Q-402 noercval patch=$nvHits recs=$($nvRecs.Count) suppress=$nvSuppress messages=$($unv.extra.messages) pin=$nvPin $($unv.steps_done)/$($unv.steps_total)"
 # QUEUE Q-400 step 1: offsheet - an Off Sheet Connector and a net label of one name stay two nets (both patches of
-# Child.SchDoc hit once; the findings are steps of the script); the saved connector is renamed and still a connector
+# Child.SchDoc hit once; the findings are steps of the script); the saved connector is renamed and still a connector;
+# step 2: picked on its own symbol, Style changed from Right to Left (stored without the key)
 $uos = Read-Json (Join-Path $Out "ui_script_offsheet.json")
 $osText = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_offsheet") "Child.SchDoc")))
 $osRecs = @([regex]::Matches($osText, "\|RECORD=17\|[^\x00]*") | ForEach-Object { $_.Value })
-$osGood = @($osRecs | Where-Object { $_.Contains("|Text=OS1") -and $_.Contains("|IsCrossSheetConnector=T") }).Count
+$osGood = @($osRecs | Where-Object { $_.Contains("|Text=OS1") -and $_.Contains("|IsCrossSheetConnector=T") -and -not $_.Contains("|Style=") }).Count
 $osHitsF = Join-Path $Out "patch_offsheet.txt"
 $osHits = ""
 if (Test-Path $osHitsF) { $osHits = (Get-Content $osHitsF -Raw).Trim() }
@@ -1285,6 +1286,20 @@ $uft = Read-Json (Join-Path $Out "ui_script_findtext.json")
 $findtextOk = ($uft.ok -eq $true) -and ($uft.steps_done -eq $uft.steps_total)
 $sheetsOk = $sheetsOk -and $findtextOk; Note-Sheets 'install_test.ps1 Q-408 findtextOk'
 Write-Host "Q-408 findtext $($uft.steps_done)/$($uft.steps_total)"
+# QUEUE Q-409: replacetext - Edit > Replace Text...: the saved sheets have the port and the net label SYNC (was SIG) and the
+# designator R7 (was R1)
+$urt = Read-Json (Join-Path $Out "ui_script_replacetext.json")
+$rtRecs = @{}
+foreach ($rtDoc in "Child.SchDoc", "Top.SchDoc") {
+    $rtText = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_replacetext") $rtDoc)))
+    $rtRecs[$rtDoc] = $rtText -split [regex]::Escape("|RECORD=")
+}
+$rtPort = @($rtRecs["Child.SchDoc"] | Where-Object { $_.StartsWith("18|") -and $_.Contains("|Name=SYNC|") }).Count
+$rtLabel = @($rtRecs["Top.SchDoc"] | Where-Object { $_.StartsWith("25|") -and $_.Contains("|Text=SYNC|") }).Count
+$rtPart = @($rtRecs["Child.SchDoc"] | Where-Object { $_.StartsWith("34|") -and $_.Contains("|Text=R7|") }).Count
+$replacetextOk = ($rtPort -eq 1) -and ($rtLabel -eq 1) -and ($rtPart -eq 1) -and ($urt.ok -eq $true) -and ($urt.steps_done -eq $urt.steps_total)
+$sheetsOk = $sheetsOk -and $replacetextOk; Note-Sheets 'install_test.ps1 Q-409 replacetextOk'
+Write-Host "Q-409 replacetext port=$rtPort label=$rtLabel part=$rtPart $($urt.steps_done)/$($urt.steps_total)"
 # QUEUE Q-406 / Q-407: alignsheet - Edit > Align and Move Selection by X, Y...: the saved Child.SchDoc has R1 at 3300, 2900
 # mil and the note at 6300, 2900 mil (file units of 10 mil)
 $ual = Read-Json (Join-Path $Out "ui_script_alignsheet.json")
@@ -1366,6 +1381,7 @@ $upm15 = Read-Json $upm15F
 $pm15Text = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_partmulti") "Child.SchDoc")))
 $pm15Comp = @()
 $pm15Des = @()
+$pm15Cmt = @()
 foreach ($pm15R in ($pm15Text -split "\|RECORD=" | Select-Object -Skip 1)) {
     $pm15Rec = (($pm15R -split [char]0)[0]) + "|"
     if ($pm15Rec.StartsWith("1|") -and ($pm15Rec -match "(?i)\|LibReference=DUAL\|")) {
@@ -1374,12 +1390,20 @@ foreach ($pm15R in ($pm15Text -split "\|RECORD=" | Select-Object -Skip 1)) {
         $pm15Comp += "$pm15X/$pm15P"
     }
     if ($pm15Rec.StartsWith("34|") -and ($pm15Rec -match "(?i)\|Text=(U[^|]*)\|")) { $pm15Des += $Matches[1] }
+    # Q-329: DUAL has no comment in the library ("*") - each placed part shows its name, 10 (100 mil) under its body
+    if ($pm15Rec.StartsWith("41|") -and ($pm15Rec -match "(?i)\|Name=Comment\|") -and ($pm15Rec -notmatch "(?i)\|IsHidden=") -and ($pm15Rec -match "(?i)\|Text=(DUAL|\*)\|")) {
+        $pm15T = $Matches[1]
+        $pm15CX = if ($pm15Rec -match "(?i)\|Location\.X=([^|]*)\|") { $Matches[1] } else { "0" }
+        $pm15CY = if ($pm15Rec -match "(?i)\|Location\.Y=([^|]*)\|") { $Matches[1] } else { "0" }
+        $pm15Cmt += "$pm15CX/$pm15CY/$pm15T"
+    }
 }
+$pm15CmtOk = (($pm15Cmt | Sort-Object) -join ",") -eq "140/134/DUAL,240/134/DUAL,340/134/DUAL"
 $pm15CompOk = (($pm15Comp | Sort-Object) -join ",") -eq "150/1,250/2,350/2"
 $pm15DesOk = (($pm15Des | Sort-Object) -join ",") -eq "U1,U1,U2"
-$partmultiOk = $pm15CompOk -and $pm15DesOk -and ($upm15.ok -eq $true) -and ($upm15.steps_done -eq $upm15.steps_total)
+$partmultiOk = $pm15CompOk -and $pm15DesOk -and $pm15CmtOk -and ($upm15.ok -eq $true) -and ($upm15.steps_done -eq $upm15.steps_total)
 $sheetsOk = $sheetsOk -and $partmultiOk; Note-Sheets 'install_test.ps1:938 $sheetsOk = $sheetsOk -and $partmultiOk'
-Write-Host "Q-015 partmulti $pm15CompOk $pm15DesOk"
+Write-Host "Q-015 partmulti $pm15CompOk $pm15DesOk $pm15CmtOk"
 # QUEUE Q-032: Alpha Numeric Suffix is a user preference - preferences.json of the step's config folder holds Colon, the
 # saved sheet keeps the two DUAL parts as CurrentPartId 1 / 2 and designators without any suffix; both runs drew the form
 $ps32U1 = Read-Json (Join-Path $Out "ui_script_partsuffix.json")
@@ -1467,6 +1491,27 @@ $ar398Saved = $ar398Text.Contains("|X=850.3937mil|Y=980.315mil|PATTERN=R0603|") 
 $arrangerectOk = $ar398Saved -and ($uar398.ok -eq $true) -and ($uar398.steps_done -eq $uar398.steps_total)
 $sheetsOk = $sheetsOk -and $arrangerectOk; Note-Sheets 'install_test.ps1 Q-398 arrangerectOk'
 Write-Host "Q-398 arrangerect saved=$ar398Saved $($uar398.steps_done) / $($uar398.steps_total)"
+# QUEUE Q-344: altdrag - Alt held during a board drag keeps one axis: the saved Demo.PcbDoc has R1 still at Y 600 mil and
+# the free pad 1 (70 mil) still at X 300 mil, both moved along the other axis on the 0.1 mm snap grid
+$uad344 = Read-Json (Join-Path $Out "ui_script_altdrag.json")
+$ad344Text = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_altdrag") "Demo.PcbDoc")))
+$ad344Saved = $ad344Text.Contains("|X=450.3937mil|Y=600mil|PATTERN=R0603|") -and $ad344Text.Contains((Get-I32Pattern @(3000000, 9905512, 700000)))
+$altdragOk = $ad344Saved -and ($uad344.ok -eq $true) -and ($uad344.steps_done -eq $uad344.steps_total)
+$sheetsOk = $sheetsOk -and $altdragOk; Note-Sheets 'install_test.ps1 Q-344 altdragOk'
+Write-Host "Q-344 altdrag saved=$ad344Saved $($uad344.steps_done) / $($uad344.steps_total)"
+# QUEUE Q-293: ctrldrag - a part dragged with Ctrl held moves alone: the saved Child.SchDoc has R1 at its new place and
+# both of its wires where they were
+$ucd293 = Read-Json (Join-Path $Out "ui_script_ctrldrag.json")
+$cd293Text = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_ctrldrag") "Child.SchDoc")))
+$cd293Saved = $cd293Text.Contains("|RECORD=1|Location.X=350|Location.Y=320|") -and $cd293Text.Contains("|X1=300|Y1=340|X2=300|Y2=400|") -and $cd293Text.Contains("|X1=300|Y1=260|X2=300|Y2=200|X3=500|Y3=200|")
+$ctrldragOk = $cd293Saved -and ($ucd293.ok -eq $true) -and ($ucd293.steps_done -eq $ucd293.steps_total)
+$sheetsOk = $sheetsOk -and $ctrldragOk; Note-Sheets 'install_test.ps1 Q-293 ctrldragOk'
+Write-Host "Q-293 ctrldrag saved=$cd293Saved $($ucd293.steps_done) / $($ucd293.steps_total)"
+# QUEUE Q-233: xprobe - Tools > Cross Probe between the sheet and the board (edits nothing, so the report is the proof)
+$uxp233 = Read-Json (Join-Path $Out "ui_script_xprobe.json")
+$xprobeOk = ($uxp233.ok -eq $true) -and ($uxp233.steps_done -eq $uxp233.steps_total)
+$sheetsOk = $sheetsOk -and $xprobeOk; Note-Sheets 'install_test.ps1 Q-233 xprobeOk'
+Write-Host "Q-233 xprobe $xprobeOk $($uxp233.steps_done) / $($uxp233.steps_total)"
 # QUEUE Q-285: pinshort - pads of R1 and R2 without a net dragged onto each other are a short; the report page (written
 # by the last check, after Redo) names both pads
 $uq285 = Read-Json (Join-Path $Out "ui_script_pinshort.json")
@@ -1536,6 +1581,24 @@ $sn73Saved = ($sn73Top["SheetNumber"] -eq "1") -and ($sn73Child["SheetNumber"] -
 $sheetnumOk = $sn73Saved -and ($usn73.ok -eq $true) -and ($usn73.steps_done -eq $usn73.steps_total)
 $sheetsOk = $sheetsOk -and $sheetnumOk; Note-Sheets 'install_test.ps1:1007 $sheetsOk = $sheetsOk -and $sheetnumOk'
 Write-Host "Q-073 sheetnum $sn73Saved"
+# QUEUE Q-399: entrysync - Synchronize Sheet Entries and Ports: the ports of the child sheet and the entry of the symbol
+$ues399 = Read-Json (Join-Path $Out "ui_script_entrysync.json")
+function Get-Es399([string]$doc, [string]$rec) {
+    $t = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_entrysync") $doc)))
+    $l = @()
+    foreach ($r in ($t -split "\|RECORD=" | Select-Object -Skip 1)) {
+        $x = (($r -split [char]0)[0]) + "|"
+        if ($x.StartsWith($rec) -and ($x -match "\|Name=([^|]*)\|")) {
+            $n = $Matches[1]
+            if ($x -match "\|IOType=([^|]*)\|") { $l += "$n $($Matches[1])" } else { $l += "$n 0" }
+        }
+    }
+    return (($l | Sort-Object) -join ",")
+}
+$es399Saved = ((Get-Es399 "Child.SchDoc" "18|") -eq "IN_POS 1,LIN_TX 2,SIG 3") -and ((Get-Es399 "Top.SchDoc" "16|") -eq "IN_POS 1,LIN_TX 2,SIG 3")
+$entrysyncOk = $es399Saved -and ($ues399.ok -eq $true) -and ($ues399.steps_done -eq $ues399.steps_total)
+$sheetsOk = $sheetsOk -and $entrysyncOk; Note-Sheets 'install_test.ps1 Q-399 entrysyncOk'
+Write-Host "Q-399 entrysync saved=$es399Saved $($ues399.steps_done) / $($ues399.steps_total)"
 # QUEUE Q-017: wire modes on Top.SchDoc (file units of 10 mil) - 45 Degree End wire with the last segment undone, an
 # Any Angle wire and an Auto Wire routed orthogonally round the sheet symbol (100..300 x 400..500)
 $uwm17F = Join-Path $Out "ui_script_wiremode.json"
@@ -2631,6 +2694,16 @@ if (Test-Path -LiteralPath $mlibLib) {
         if (-not (Test-Q377BodyFirst ([byte[]](Get-CfbStream $mlibLib "$mlibPart/Data")))) { $mlibBodyFirst = $false }
     }
 }
+# Q-329: the part's comment is its record 41 right after the designator (34); a part without one keeps "*".
+$mlibComments = $false
+if (Test-Path -LiteralPath $mlibLib) {
+    $mlibComments = $true
+    foreach ($mlibPart in @(@("CAP", "TEXT=100n"), @("LED", "TEXT=*"), @("TWO_PIN", "TEXT=TWO_PIN"))) {
+        $mlibData = [System.Text.Encoding]::GetEncoding(28591).GetString((Get-CfbStream $mlibLib "$($mlibPart[0])/Data"))
+        $mlibWant = "\|RECORD=34\|[^\x00]*\x00[\s\S]{4}\|RECORD=41\|INDEXINSHEET=-1\|OWNERPARTID=-1\|[^\x00]*\|COLOR=8388608\|FONTID=1\|" + [regex]::Escape($mlibPart[1]) + "\|NAME=Comment\|UNIQUEID="
+        if (-not ($mlibData -cmatch $mlibWant)) { $mlibComments = $false }
+    }
+}
 $mlibSaved = @(
     $mlibPrjText.Contains("DocumentPath=Lib.SchLib"),
     $mlibPrjText.Contains("DocumentPath=Lib.PcbLib"),
@@ -2641,11 +2714,26 @@ $mlibSaved = @(
     ((([regex]::Matches($mlibComp, "\|PATTERN=CAPC2013X60N\|")).Count -eq 3) -and (([regex]::Matches($mlibComp, "\|SOURCEFOOTPRINTLIBRARY=Lib\.PcbLib\|")).Count -eq 3)),
     $mlibImpFp,
     $mlibImpSym,
-    $mlibBodyFirst
+    $mlibBodyFirst,
+    $mlibComments
 )
-$mlibOk = (@($mlibSaved | Where-Object { $_ -ne $true }).Count -eq 0) -and ($mlibSaved.Count -eq 10) -and ($umlib.ok -eq $true) -and ($umlib.steps_done -eq $umlib.steps_total)
+$mlibOk = (@($mlibSaved | Where-Object { $_ -ne $true }).Count -eq 0) -and ($mlibSaved.Count -eq 11) -and ($umlib.ok -eq $true) -and ($umlib.steps_done -eq $umlib.steps_total)
 $sheetsOk = $sheetsOk -and $mlibOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $mlibOk'
 Write-Host "Q-302/Q-330 mcp_lib $($umlib.ok) $($umlib.steps_done)/$($umlib.steps_total) saved $($mlibSaved -join ',')"
+# QUEUE Q-430: ui-script mcp_harness is an MCP client that calls harness_library_summary, connector_family, mating_parts
+# and contact_options of the installed app on the synthetic board and harness library of hlmate, without and with the
+# library in Preferences. The tools only read: the board and the library keep the bytes this script wrote (Set-Content
+# ends every line with CRLF, so the hashes differ from install_test.sh's LF text).
+$umhl = Read-Json (Join-Path $Out "ui_script_mcp_harness.json")
+$mhlSha = [System.Security.Cryptography.SHA256]::Create()
+function Mhl-Sha([string]$Name) { $mhlP = Join-Path (Join-Path $Out "sample_mcp_harness") $Name; if (Test-Path -LiteralPath $mhlP) { return (($mhlSha.ComputeHash([System.IO.File]::ReadAllBytes($mhlP)) | ForEach-Object { $_.ToString('x2') }) -join '') } else { return "" } }
+$mhlSame = @(
+  ((Mhl-Sha "demo.kicad_pcb") -eq 'acf6bb83182bfcf6bba13066c22151c0f6643a645964f3321efbaca4596a78fe'),
+  ((Mhl-Sha "Syn.TrHlib") -eq '8ee719797248dfb4ace71e1a4c01ba3c3f83469dd560f894f6fd706ea4218ff7')
+)
+$mhlOk = (@($mhlSame | Where-Object { $_ -ne $true }).Count -eq 0) -and ($mhlSame.Count -eq 2) -and ($umhl.ok -eq $true) -and ($umhl.steps_done -eq $umhl.steps_total) -and ($umhl.steps_total -eq 7)
+$sheetsOk = $sheetsOk -and $mhlOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $mhlOk'
+Write-Host "Q-430 mcp_harness $($umhl.ok) $($umhl.steps_done)/$($umhl.steps_total) unchanged $($mhlSame -join ',')"
 # QUEUE Q-094 phases 2, 3, 5, 6: a native KiCad project opened by path, its sheets (kicad_sch) and its board (kicad_pcb).
 # kicad_sch drags R4 on the child sheet and saves: load.kicad_sch must be the patched KiCad file (same format line,
 # the symbol and its value field 7.62 mm further left, the two wires re-shaped into four). kicad_pcb drags the via
@@ -3135,6 +3223,18 @@ $rvOther300 = $rvoText -match '\|RECORD=1\|([^\x00]*\|)?Location\.X=300\|'
 $q325Ok = $rvX -and $rvNo300 -and $rvOther300 -and ($uq325.ok -eq $true) -and ($uq325.steps_done -eq $uq325.steps_total)
 $sheetsOk = $sheetsOk -and $q325Ok; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $q325Ok'
 Write-Host "Q-325 refusedvalue x250=$rvX no300=$rvNo300 other300=$rvOther300 $($uq325.steps_done)/$($uq325.steps_total)"
+# QUEUE Q-410: parammgr - Tools > Parameter Manager... wrote ONE new parameter (Accuracy = 5%, hidden, no lock) into the
+# sheet that had no tab; the removed column left nothing, the Comment is as it was
+$uq410 = Read-Json (Join-Path $Out "ui_script_parammgr.json")
+$pmText = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_parammgr") "Child.SchDoc")))
+$pmAll = @([regex]::Matches($pmText, "\|RECORD=41\|[^\x00]*") | ForEach-Object { $_.Value + "|" })
+$pmNew = @($pmAll | Where-Object { $_.Contains("|Name=Accuracy|") })
+$pmGood = @($pmNew | Where-Object { $_.Contains("|Text=5%|") -and $_.Contains("|IsHidden=T|") -and -not $_.Contains("|ReadOnlyState=") }).Count
+$pmLeft = @($pmAll | Where-Object { $_.Contains("|Name=Tolerance|") -or $_.Contains("|Name=Draft|") }).Count
+$pmComment = @($pmAll | Where-Object { $_.Contains("|Name=Comment|") -and $_.Contains("|Text=10k|") }).Count
+$q410Ok = ($pmNew.Count -eq 1) -and ($pmGood -eq 1) -and ($pmLeft -eq 0) -and ($pmComment -eq 1) -and ($uq410.ok -eq $true) -and ($uq410.steps_done -eq $uq410.steps_total)
+$sheetsOk = $sheetsOk -and $q410Ok; Note-Sheets 'install_test.ps1 Q-410 q410Ok'
+Write-Host "Q-410 parammgr new=$($pmNew.Count) good=$pmGood left=$pmLeft comment=$pmComment $($uq410.steps_done)/$($uq410.steps_total)"
 # QUEUE Q-340 step 2: paramgrid - Parameters grid Add / Duplicate / Value dropdown / Lock / Visible / Show Parameter Name; the
 # saved Child.SchDoc holds Parameter1=5% on R1 and on its copy, and ShowName=T and the lock (ReadOnlyState=3, Q-355) on exactly one; one of the two Comments is locked too
 $uq340 = Read-Json (Join-Path $Out "ui_script_paramgrid.json")
@@ -3148,6 +3248,33 @@ $pgLock = (@($pgRecs | Where-Object { $_.Contains('|ReadOnlyState=3|') }).Count 
 $q340Ok = $pgTwo -and $pgFive -and $pgShow -and $pgLock -and $pgComment -and ($uq340.ok -eq $true) -and ($uq340.steps_done -eq $uq340.steps_total)
 $sheetsOk = $sheetsOk -and $q340Ok; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $q340Ok'
 Write-Host "Q-340 paramgrid two=$pgTwo five=$pgFive show=$pgShow lock=$pgLock comment=$pgComment $($uq340.steps_done)/$($uq340.steps_total)"
+# Q-355: paramstate - a value locked alone (ReadOnlyState=2) is free after Lock and unlock, the key is gone; a name locked alone (1) stays so while the value changes
+$uq355 = Read-Json (Join-Path $Out "ui_script_paramstate.json")
+$psText = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_paramstate") "Child.SchDoc")))
+$psRecs = @([regex]::Matches($psText, '\|RECORD=41\|[^\x00]*') | ForEach-Object { $_.Value + '|' })
+$psComment = @($psRecs | Where-Object { $_.Contains('|Name=Comment|') })
+$psRule = @($psRecs | Where-Object { $_.Contains('|Name=Rule|') })
+$psPatch = ((Get-Content -Raw -LiteralPath (Join-Path $Out "patch_paramstate.txt")).Trim() -eq "1 1")
+$psValue = ($psComment.Count -eq 1) -and $psComment[0].Contains('|Text=22k|') -and -not $psComment[0].Contains('|ReadOnlyState=')
+$psName = ($psRule.Count -eq 1) -and $psRule[0].Contains('|Text=Width2|') -and $psRule[0].Contains('|ReadOnlyState=1|')
+$q355Ok = $psPatch -and $psValue -and $psName -and ($uq355.ok -eq $true) -and ($uq355.steps_done -eq $uq355.steps_total)
+$sheetsOk = $sheetsOk -and $q355Ok; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $q355Ok'
+Write-Host "Q-355 paramstate patch=$psPatch value=$psValue name=$psName $($uq355.steps_done)/$($uq355.steps_total)"
+# Q-355: paramlockfields - the locked net class of a directive and the locked sheet number took their new values after they were unlocked, no lock is left
+$uq355f = Read-Json (Join-Path $Out "ui_script_paramlockfields.json")
+function Get-Pl355([string]$doc, [string]$name) {
+    $t = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_paramlockfields") $doc)))
+    return @([regex]::Matches($t, '\|RECORD=41\|[^\x00]*') | ForEach-Object { $_.Value + '|' } | Where-Object { $_.Contains("|Name=$name|") })
+}
+$plClass = @(Get-Pl355 "Child.SchDoc" "ClassName")
+$plTop = @(Get-Pl355 "Top.SchDoc" "SheetNumber")
+$plChild = @(Get-Pl355 "Child.SchDoc" "SheetNumber")
+$plPatch = ((Get-Content -Raw -LiteralPath (Join-Path $Out "patch_paramlockfields.txt")).Trim() -eq "1 1")
+$plNet = ($plClass.Count -eq 1) -and $plClass[0].Contains('|Text=Clocks|') -and -not $plClass[0].Contains('|ReadOnlyState=')
+$plNum = ($plTop.Count -eq 1) -and $plTop[0].Contains('|Text=1|') -and -not $plTop[0].Contains('|ReadOnlyState=') -and ($plChild.Count -eq 1) -and $plChild[0].Contains('|Text=2|')
+$q355fOk = $plPatch -and $plNet -and $plNum -and ($uq355f.ok -eq $true) -and ($uq355f.steps_done -eq $uq355f.steps_total)
+$sheetsOk = $sheetsOk -and $q355fOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $q355fOk'
+Write-Host "Q-355 paramlockfields patch=$plPatch net=$plNet number=$plNum $($uq355f.steps_done)/$($uq355f.steps_total)"
 # Q-212: --text-bench measured 60 frames of the most text-heavy sample sheet, the report names no file
 $tb = Read-Json $tbF
 $textBenchOk = ($tb.ok -eq $true) -and ($tb.frames -eq 60) -and ($tb.ms_p95 -gt 0) -and ($tb.texts -gt 0) -and ("$($tb.sheet)".StartsWith("sheet 1 of ")) -and (-not ((Get-Content -Raw -LiteralPath $tbF).Contains(".SchDoc")))
@@ -4291,6 +4418,13 @@ $uq147 = Read-Json (Join-Path $Out "ui_script_q147.json")
 $q147Ok = ($uq147.ok -eq $true) -and ($uq147.steps_done -eq $uq147.steps_total)
 Write-Host "Q-147 q147 $q147Ok $($uq147.steps_done) / $($uq147.steps_total)"
 $sheetsOk = $sheetsOk -and $q147Ok; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $q147Ok'
+# QUEUE Q-442: prjend - Repair Project File appended one empty section to Old.PrjPcb (it ended with its sheet)
+$uq442 = Read-Json (Join-Path $Out "ui_script_prjend.json")
+$q442Prj = Join-Path (Join-Path $Out "sample_prjend") "Old.PrjPcb"
+$q442Saved = (Test-Path $q442Prj) -and ([System.IO.File]::ReadAllText($q442Prj).Replace("`r`n", "`n").EndsWith("[Document2]`nDocumentPath=Top.SchDoc`n[Configuration1]`nName=`n"))
+$q442Ok = ($uq442.ok -eq $true) -and ($uq442.steps_done -eq $uq442.steps_total) -and $q442Saved
+Write-Host "Q-442 prjend $q442Ok $($uq442.steps_done) / $($uq442.steps_total) saved $q442Saved"
+$sheetsOk = $sheetsOk -and $q442Ok; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $q442Ok'
 # QUEUE Q-163 (D-080): wslink - a project linked to a Workspace warns on open and before the first save (Cancel saves
 # nothing, Save Anyway saves); checked here: the sheet on disk differs from the fresh sample (it was saved) and the
 # project file is unchanged (nothing rewrote the mark)
@@ -4504,6 +4638,26 @@ if (Test-Path $hmnPath) { try { $hmnFams = ((([System.Text.Encoding]::UTF8.GetSt
 $hlmenuOk = ($hmnFams -eq "SYN-M1,SYN-M2") -and ($uhmn.ok -eq $true) -and ($uhmn.steps_done -eq $uhmn.steps_total)
 Write-Host "Q-257 hlmenu $hlmenuOk $($uhmn.steps_done) / $($uhmn.steps_total) families $hmnFams"
 $sheetsOk = $sheetsOk -and $hlmenuOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $hlmenuOk'
+# QUEUE Q-351: freeclose - an assembly and a harness library close from Projects > Free Documents and by Window > Close
+# All (saved: one board, the family SYN-F1; the sheet answered with Don't Save keeps its note); folderclose - Close All
+# of the panel's folders (the library answered with Don't Save has no family)
+$ufrc = Read-Json (Join-Path $Out "ui_script_freeclose.json")
+$ufoc = Read-Json (Join-Path $Out "ui_script_folderclose.json")
+$fcDir = Join-Path $Out "sample_freeclose"
+$fcAsm = Join-Path (Join-Path $fcDir "Sys") "Sys.TrMbd"
+$fcLib = Join-Path $fcDir "Loose.TrHlib"
+$foLib = Join-Path (Join-Path $Out "sample_folderclose") "Loose.TrHlib"
+$fcBoards = -1; $fcFams = "?"; $foFams = -1
+if (Test-Path $fcAsm) { try { $fcBoards = @((([System.Text.Encoding]::UTF8.GetString([System.IO.File]::ReadAllBytes($fcAsm))) | ConvertFrom-Json).boards | Where-Object { $_ }).Count } catch { $fcBoards = -1 } }
+if (Test-Path $fcLib) { try { $fcFams = ((([System.Text.Encoding]::UTF8.GetString([System.IO.File]::ReadAllBytes($fcLib))) | ConvertFrom-Json).families | ForEach-Object { $_.name }) -join "," } catch { $fcFams = "?" } }
+if (Test-Path $foLib) { try { $foFams = @((([System.Text.Encoding]::UTF8.GetString([System.IO.File]::ReadAllBytes($foLib))) | ConvertFrom-Json).families | Where-Object { $_ }).Count } catch { $foFams = -1 } }
+$fcText = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path $fcDir "Child.SchDoc")))
+$fcRec = ($fcText -split "\|RECORD=28\|")[1]
+if ($fcRec) { $fcRec = ($fcRec -split [char]0)[0] }
+$freecloseOk = ($fcBoards -eq 1) -and ($fcFams -eq "SYN-F1") -and ($fcRec -match "Location\.X=600") -and ($ufrc.ok -eq $true) -and ($ufrc.steps_done -eq $ufrc.steps_total)
+$foldercloseOk = ($foFams -eq 0) -and ($ufoc.ok -eq $true) -and ($ufoc.steps_done -eq $ufoc.steps_total)
+Write-Host "Q-351 freeclose $freecloseOk $($ufrc.steps_done) / $($ufrc.steps_total) boards $fcBoards families $fcFams folderclose $foldercloseOk $($ufoc.steps_done) / $($ufoc.steps_total)"
+$sheetsOk = $sheetsOk -and $freecloseOk -and $foldercloseOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $freecloseOk -and $foldercloseOk'
 # QUEUE Q-216 ph3: hlmate - Tools > Preferences... > Harness Libraries gets the sample Syn.TrHlib (path field, Add Library,
 # OK); on the synthetic KiCad board J1 (MPN SYN-B2) shows its family and the verified / suggested housings in Properties,
 # J2 (MPN in no table) "unknown family"; the board file is only read (sha256 of the fixture text as THIS script writes

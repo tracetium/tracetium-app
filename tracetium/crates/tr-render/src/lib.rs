@@ -7,6 +7,7 @@
 pub mod area_mesh;
 pub mod board;
 pub mod board_body;
+mod board_cull;
 pub mod board_inventory;
 pub mod board_pick;
 pub mod directive;
@@ -14,6 +15,7 @@ pub mod harness;
 pub mod linestyle;
 pub mod net_label;
 pub mod noerc;
+pub mod off_sheet;
 pub mod palette;
 pub mod pick;
 pub mod pinsym;

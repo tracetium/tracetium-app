@@ -181,6 +181,7 @@ impl OpenProject {
                 );
             }
         }
+        self.loads += 1;
         self.project.documents.push(ProjectDoc {
             path: name.clone(),
             kind: kind.doc_kind(),
@@ -309,6 +310,7 @@ impl OpenProject {
         }
         let rel = relative_doc_path(&self.dir, file);
         tr_io_refeda::project::add_document_file(&self.file, &rel)?;
+        self.loads += 1;
         self.project.documents.push(ProjectDoc {
             kind: tr_io_refeda::project::kind_of(&rel),
             path: rel.clone(),
