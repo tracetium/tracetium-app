@@ -50,6 +50,7 @@ pub mod icons;
 pub mod inventory;
 pub mod kicad;
 pub mod layout;
+pub mod libclip;
 pub mod libimport;
 pub mod libimport_sym;
 pub mod links;
@@ -6310,7 +6311,7 @@ impl TracetiumApp {
         }
         if let Some(i) = place {
             let c = &self.library[i];
-            self.tool = Some(Tool::Part(c.name.clone(), c.objects.clone()));
+            self.tool = Some(Tool::Part(c.name.clone(), libclip::library_clip(c)));
             open = false;
         }
         self.show_place_part = open;
@@ -11601,6 +11602,9 @@ impl Viewer<'_> {
                         if kx || ky {
                             mirror_clip(clip, kx);
                         }
+                    }
+                    if kicad::kicad_ext(doc).is_none() {
+                        libclip::settle_comment(clip);
                     }
                     // paused by Tab (gap 17): Properties edits designator / comment, clicks place nothing
                     if click && !paused {

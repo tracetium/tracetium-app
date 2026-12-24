@@ -902,7 +902,7 @@ pub struct SymbolSpec {
     pub name: String,
     /// Designator prefix (1–8 letters; a trailing `?` is accepted); empty = `U`.
     pub prefix: String,
-    /// Not stored: the library Comment parameter (record 41) is not measured yet (D-106) – a warning says so.
+    /// The part's Comment ([`tr_io_refeda::schlib::comment_object`]); empty = not set (stored as `*`).
     pub comment: String,
     /// The component description (`ComponentDescription`, header `CompDescr<n>`).
     pub description: String,
@@ -1030,7 +1030,7 @@ impl OpenProject {
     /// library of the project folder: `library` = a project SchLib (path or file name) or a new `.SchLib` path inside
     /// the project folder; None = the project's first SchLib, else a new `<project>.SchLib`. A new library file is
     /// created together with the part and added to the project file; an existing file that is not a project document
-    /// is never overwritten or adopted. The comment is not stored (record 41 is not measured, D-106).
+    /// is never overwritten or adopted. The comment is stored as typed.
     pub fn create_lib_symbol(
         &mut self,
         library: Option<&str>,
@@ -1054,6 +1054,7 @@ impl OpenProject {
         plain_text("part name", name)?;
         let descr = spec.description.trim();
         plain_text("description", descr)?;
+        plain_text("comment", spec.comment.trim())?;
         let prefix = spec.prefix.trim().trim_end_matches('?');
         let prefix = if prefix.is_empty() { "U" } else { prefix };
         if prefix.len() > 8 || !prefix.chars().all(|c| c.is_ascii_alphabetic()) {
@@ -1113,11 +1114,8 @@ impl OpenProject {
             }
             None => None,
         };
-        if !spec.comment.trim().is_empty() {
-            warnings.push("comment not stored (record 41 not measured, D-106)".to_string());
-        }
-        // objects: component, body, pins, designator, implementation list + its model. The body comes BEFORE the
-        // pins (Q-377): a sheet is painted in record order (tr_render::sheet::draw_order), so a solid body written
+        // objects: component, body, pins, designator, comment, implementation list + its model. The body comes BEFORE
+        // the pins (Q-377): a sheet is painted in record order (tr_render::sheet::draw_order), so a solid body written
         // after the pins covered every pin name; most corpus library parts keep their body graphics before the pins.
         let text = |s: String| tr_io_refeda::records::parse_props(s.as_bytes());
         let edit = |props| tr_io_refeda::schlib::LibEdit {
@@ -1168,6 +1166,7 @@ impl OpenProject {
             "|RECORD=34|OwnerPartId=-1|Location.X=0|Location.Y={}|Color=8388608|FontID=1|Text={designator}|Name=Designator",
             top / 10
         ))));
+        objects.push(tr_io_refeda::schlib::comment_object(&spec.comment));
         let footprint = model.as_ref().map(|(_, n, _)| n.clone());
         if let Some(m) = &model {
             push_model(&mut objects, m);

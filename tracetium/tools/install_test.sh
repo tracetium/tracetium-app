@@ -960,11 +960,13 @@ def _pm15_get(r, k):
     return m.group(1) if m else None
 _pm15_comp = sorted((int(_pm15_get(r, rb"Location\.X") or 0), int(_pm15_get(r, b"CurrentPartId") or 1)) for r in _pm15_recs if r.startswith(b"1|") and _pm15_get(r, b"LibReference") == b"DUAL")
 _pm15_des = sorted(_pm15_get(r, b"Text").decode() for r in _pm15_recs if r.startswith(b"34|") and (_pm15_get(r, b"Text") or b"")[:1] == b"U")
-partmulti_saved = [_pm15_comp == [(150, 1), (250, 2), (350, 2)], _pm15_des == ["U1", "U1", "U2"]]
-partmulti_ok = partmulti_saved == [True] * 2 and upm15.get("ok") is True and upm15.get("steps_done") == upm15.get("steps_total")
+# Q-329: DUAL has no comment in the library ("*") - each placed part shows its name, 10 (100 mil) under its body
+_pm15_cmt = sorted((int(_pm15_get(r, rb"Location\.X") or 0), _pm15_get(r, rb"Location\.Y"), _pm15_get(r, b"Text")) for r in _pm15_recs if r.startswith(b"41|") and _pm15_get(r, b"Name") == b"Comment" and _pm15_get(r, b"Text") in (b"DUAL", b"*") and not _pm15_get(r, b"IsHidden"))
+partmulti_saved = [_pm15_comp == [(150, 1), (250, 2), (350, 2)], _pm15_des == ["U1", "U1", "U2"], _pm15_cmt == [(x, b"134", b"DUAL") for x in (140, 240, 340)]]
+partmulti_ok = partmulti_saved == [True] * 3 and upm15.get("ok") is True and upm15.get("steps_done") == upm15.get("steps_total")
 sheets_ok = sheets_ok and partmulti_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and partmulti_ok")
-print("Q-015 partmulti", partmulti_saved, _pm15_comp, _pm15_des, file=sys.stderr)
+print("Q-015 partmulti", partmulti_saved, _pm15_comp, _pm15_des, _pm15_cmt, file=sys.stderr)
 # QUEUE Q-032: Alpha Numeric Suffix is a user preference – preferences.json of the step's config folder holds Colon, the
 # saved sheet keeps the two DUAL parts as CurrentPartId 1 / 2 and designators without any suffix; both runs drew the form
 ups32 = [json.load(open(os.path.join(sys.argv[6], f))) for f in ("ui_script_partsuffix.json", "ui_script_partsuffix2.json")]
@@ -1894,6 +1896,10 @@ def _q377_body_first(d):
         o += 4 + n
         i += 1
     return body is not None and pin is not None and body < pin
+# Q-329: the part's comment is its record 41 right after the designator (34); a part without one keeps "*".
+def _q329_comment(d, text):
+    r = d.split(b"|RECORD=34|")[-1].partition(b"\x00")[2][4:].split(b"\x00")[0]
+    return r.startswith(b"|RECORD=41|INDEXINSHEET=-1|OWNERPARTID=-1|") and b"|COLOR=8388608|FONTID=1|" + text + b"|NAME=Comment|UNIQUEID=" in r
 umlib = json.load(open(os.path.join(sys.argv[6], "ui_script_mcp_lib.json")))
 _mlibd = os.path.join(sys.argv[6], "sample_mcp_lib", "McpWork", "Lib")
 _mlibf = lambda n: os.path.join(_mlibd, n)
@@ -1910,8 +1916,9 @@ mlib_saved = ["DocumentPath=Lib.SchLib" in _mlibp, "DocumentPath=Lib.PcbLib" in 
               _mlibc.count(b"|PATTERN=CAPC2013X60N|") == 3 and _mlibc.count(b"|SOURCEFOOTPRINTLIBRARY=Lib.PcbLib|") == 3,
               os.path.isfile(_mlibf("Lib.PcbLib")) and len(_cfb_stream(_mlibf("Lib.PcbLib"), "C_0603_v7/Data")) > 0,
               os.path.isfile(_mlibl) and b"|modelname=c_0603_v7" in _cfb_stream(_mlibl, "TWO_PIN/Data").lower(),
-              os.path.isfile(_mlibl) and all(_q377_body_first(_cfb_stream(_mlibl, n + "/Data")) for n in ("CAP", "LED"))]
-mlib_ok = mlib_saved == [True] * 10 and umlib.get("ok") is True and umlib.get("steps_done") == umlib.get("steps_total")
+              os.path.isfile(_mlibl) and all(_q377_body_first(_cfb_stream(_mlibl, n + "/Data")) for n in ("CAP", "LED")),
+              os.path.isfile(_mlibl) and all(_q329_comment(_cfb_stream(_mlibl, n + "/Data"), t) for n, t in (("CAP", b"TEXT=100n"), ("LED", b"TEXT=*"), ("TWO_PIN", b"TEXT=TWO_PIN")))]
+mlib_ok = mlib_saved == [True] * 11 and umlib.get("ok") is True and umlib.get("steps_done") == umlib.get("steps_total")
 sheets_ok = sheets_ok and mlib_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and mlib_ok")
 print("Q-302/Q-330 mcp_lib", umlib.get("ok"), f'{umlib.get("steps_done")}/{umlib.get("steps_total")}', "saved", mlib_saved, file=sys.stderr)

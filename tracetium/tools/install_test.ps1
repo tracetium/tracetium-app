@@ -1381,6 +1381,7 @@ $upm15 = Read-Json $upm15F
 $pm15Text = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_partmulti") "Child.SchDoc")))
 $pm15Comp = @()
 $pm15Des = @()
+$pm15Cmt = @()
 foreach ($pm15R in ($pm15Text -split "\|RECORD=" | Select-Object -Skip 1)) {
     $pm15Rec = (($pm15R -split [char]0)[0]) + "|"
     if ($pm15Rec.StartsWith("1|") -and ($pm15Rec -match "(?i)\|LibReference=DUAL\|")) {
@@ -1389,12 +1390,20 @@ foreach ($pm15R in ($pm15Text -split "\|RECORD=" | Select-Object -Skip 1)) {
         $pm15Comp += "$pm15X/$pm15P"
     }
     if ($pm15Rec.StartsWith("34|") -and ($pm15Rec -match "(?i)\|Text=(U[^|]*)\|")) { $pm15Des += $Matches[1] }
+    # Q-329: DUAL has no comment in the library ("*") - each placed part shows its name, 10 (100 mil) under its body
+    if ($pm15Rec.StartsWith("41|") -and ($pm15Rec -match "(?i)\|Name=Comment\|") -and ($pm15Rec -notmatch "(?i)\|IsHidden=") -and ($pm15Rec -match "(?i)\|Text=(DUAL|\*)\|")) {
+        $pm15T = $Matches[1]
+        $pm15CX = if ($pm15Rec -match "(?i)\|Location\.X=([^|]*)\|") { $Matches[1] } else { "0" }
+        $pm15CY = if ($pm15Rec -match "(?i)\|Location\.Y=([^|]*)\|") { $Matches[1] } else { "0" }
+        $pm15Cmt += "$pm15CX/$pm15CY/$pm15T"
+    }
 }
+$pm15CmtOk = (($pm15Cmt | Sort-Object) -join ",") -eq "140/134/DUAL,240/134/DUAL,340/134/DUAL"
 $pm15CompOk = (($pm15Comp | Sort-Object) -join ",") -eq "150/1,250/2,350/2"
 $pm15DesOk = (($pm15Des | Sort-Object) -join ",") -eq "U1,U1,U2"
-$partmultiOk = $pm15CompOk -and $pm15DesOk -and ($upm15.ok -eq $true) -and ($upm15.steps_done -eq $upm15.steps_total)
+$partmultiOk = $pm15CompOk -and $pm15DesOk -and $pm15CmtOk -and ($upm15.ok -eq $true) -and ($upm15.steps_done -eq $upm15.steps_total)
 $sheetsOk = $sheetsOk -and $partmultiOk; Note-Sheets 'install_test.ps1:938 $sheetsOk = $sheetsOk -and $partmultiOk'
-Write-Host "Q-015 partmulti $pm15CompOk $pm15DesOk"
+Write-Host "Q-015 partmulti $pm15CompOk $pm15DesOk $pm15CmtOk"
 # QUEUE Q-032: Alpha Numeric Suffix is a user preference - preferences.json of the step's config folder holds Colon, the
 # saved sheet keeps the two DUAL parts as CurrentPartId 1 / 2 and designators without any suffix; both runs drew the form
 $ps32U1 = Read-Json (Join-Path $Out "ui_script_partsuffix.json")
@@ -2685,6 +2694,16 @@ if (Test-Path -LiteralPath $mlibLib) {
         if (-not (Test-Q377BodyFirst ([byte[]](Get-CfbStream $mlibLib "$mlibPart/Data")))) { $mlibBodyFirst = $false }
     }
 }
+# Q-329: the part's comment is its record 41 right after the designator (34); a part without one keeps "*".
+$mlibComments = $false
+if (Test-Path -LiteralPath $mlibLib) {
+    $mlibComments = $true
+    foreach ($mlibPart in @(@("CAP", "TEXT=100n"), @("LED", "TEXT=*"), @("TWO_PIN", "TEXT=TWO_PIN"))) {
+        $mlibData = [System.Text.Encoding]::GetEncoding(28591).GetString((Get-CfbStream $mlibLib "$($mlibPart[0])/Data"))
+        $mlibWant = "\|RECORD=34\|[^\x00]*\x00[\s\S]{4}\|RECORD=41\|INDEXINSHEET=-1\|OWNERPARTID=-1\|[^\x00]*\|COLOR=8388608\|FONTID=1\|" + [regex]::Escape($mlibPart[1]) + "\|NAME=Comment\|UNIQUEID="
+        if (-not ($mlibData -cmatch $mlibWant)) { $mlibComments = $false }
+    }
+}
 $mlibSaved = @(
     $mlibPrjText.Contains("DocumentPath=Lib.SchLib"),
     $mlibPrjText.Contains("DocumentPath=Lib.PcbLib"),
@@ -2695,9 +2714,10 @@ $mlibSaved = @(
     ((([regex]::Matches($mlibComp, "\|PATTERN=CAPC2013X60N\|")).Count -eq 3) -and (([regex]::Matches($mlibComp, "\|SOURCEFOOTPRINTLIBRARY=Lib\.PcbLib\|")).Count -eq 3)),
     $mlibImpFp,
     $mlibImpSym,
-    $mlibBodyFirst
+    $mlibBodyFirst,
+    $mlibComments
 )
-$mlibOk = (@($mlibSaved | Where-Object { $_ -ne $true }).Count -eq 0) -and ($mlibSaved.Count -eq 10) -and ($umlib.ok -eq $true) -and ($umlib.steps_done -eq $umlib.steps_total)
+$mlibOk = (@($mlibSaved | Where-Object { $_ -ne $true }).Count -eq 0) -and ($mlibSaved.Count -eq 11) -and ($umlib.ok -eq $true) -and ($umlib.steps_done -eq $umlib.steps_total)
 $sheetsOk = $sheetsOk -and $mlibOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $mlibOk'
 Write-Host "Q-302/Q-330 mcp_lib $($umlib.ok) $($umlib.steps_done)/$($umlib.steps_total) saved $($mlibSaved -join ',')"
 # QUEUE Q-094 phases 2, 3, 5, 6: a native KiCad project opened by path, its sheets (kicad_sch) and its board (kicad_pcb).

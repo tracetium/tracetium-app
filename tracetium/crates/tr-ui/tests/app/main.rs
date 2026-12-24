@@ -69,6 +69,7 @@ mod inspector;
 mod keymap;
 mod layer_sets;
 mod layout;
+mod library_comment;
 mod location_links;
 mod mcp_guide;
 mod messages_jump;
