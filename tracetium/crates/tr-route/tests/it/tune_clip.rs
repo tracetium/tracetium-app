@@ -3,7 +3,7 @@
 use tr_model::units::{mil, to_mil};
 use tr_route::geom::Pt;
 use tr_route::item::{ConstClearance, Item, NetId, Shape};
-use tr_route::tune::{ChainTune, MeanderSettings, TuneSession, TuneStatus};
+use tr_route::tune::{ChainTune, MeanderSettings, MeanderStyle, TuneSession, TuneStatus};
 use tr_route::world::World;
 
 const NET: NetId = NetId(7);
@@ -199,4 +199,62 @@ fn a_rest_smaller_than_a_bump_stays_missing_when_no_bump_can_grow() {
     assert!((mils(&t) - filled).abs() < 0.01, "{} of {filled}", mils(&t));
     assert!(t.result.bumps > 0 && missing < s.smallest_step());
     b.assert_clear(&t);
+}
+
+/// A slanted pair with a corner: the smaller chamfer reaches the target. Both results have the skew of the corner, but the
+/// rounded vertices make it differ by a few units; that must not throw the longer result away.
+#[test]
+fn a_pair_that_can_reach_its_target_does() {
+    use tr_route::diffpair::{pair_meander_settings, PairStyle, PairTuneSession};
+    let (net_p, net_n) = (NetId(1), NetId(2));
+    let st = PairStyle {
+        net_p,
+        net_n,
+        width: mil(7.0),
+        gap: mil(7.0),
+        layer: 0,
+        max_uncoupled: 0,
+    };
+    let (sin, cos) = 17.3_f64.to_radians().sin_cos();
+    let at = |x: f64, y: f64| Pt::new(mil(x * cos - y * sin), mil(x * sin + y * cos));
+    let (len, second) = (1113.959, 584.787 * std::f64::consts::FRAC_1_SQRT_2);
+    let mut w = World::new(tr_route::gen::MM);
+    let mut grabbed = Default::default();
+    for (net, y) in [(net_n, -7.0), (net_p, 7.0)] {
+        let corner = len - y * (std::f64::consts::PI / 8.0).tan();
+        let points = [(0.0, y), (corner, y), (corner + second, y + second)];
+        for leg in [[points[1], points[2]], [points[0], points[1]]] {
+            grabbed = w.insert(Item {
+                id: 0,
+                net,
+                shape: Shape::Track {
+                    a: at(leg[0].0, leg[0].1),
+                    b: at(leg[1].0, leg[1].1),
+                    width: st.width,
+                    layer: 0,
+                },
+                locked: false,
+            });
+        }
+    }
+    let cp = ConstClearance(mil(6.0845));
+    let ms = MeanderSettings {
+        spacing: mil(47.4),
+        min_amplitude: mil(20.0),
+        max_amplitude: mil(35.248),
+        left_first: false,
+        ..pair_meander_settings(&st, MeanderStyle::Trombone)
+    };
+    for extra in [664.99, 680.0, 692.5, 695.0] {
+        let mut ts = PairTuneSession::new(&w, &cp, st, ms, 0.0);
+        ts.start(grabbed, at(951.7, 7.0)).unwrap();
+        ts.target = mil(len + 584.787 + extra) as f64;
+        let result = (0..300)
+            .find_map(|_| {
+                let r = ts.update(at(31.68, 7.0)).unwrap().clone();
+                ts.is_settled().then_some(r)
+            })
+            .expect("settles");
+        assert_eq!(result.status, TuneStatus::Reached, "{extra} mil longer");
+    }
 }
