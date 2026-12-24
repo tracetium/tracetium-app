@@ -120,18 +120,99 @@ fn space_turns_the_component_on_the_cursor_alone() {
     assert!(r.height() > r.width(), "the pad turned with it");
 }
 
+/// Measured: one Esc ends the whole command, the component on the cursor stays where it was.
 #[test]
-fn escape_leaves_a_component_and_takes_the_next_one() {
-    let (mut h, ids) = started("skip");
+fn escape_ends_and_keeps_what_was_put_down() {
+    let (mut h, ids) = started("escape");
     let before = places(&mut h, &ids);
     click(&mut h, pt(500.0, 300.0));
     key(&mut h, egui::Key::Escape);
-    assert!(running(&h));
-    click(&mut h, pt(900.0, 300.0));
+    assert!(!running(&h));
     let after = places(&mut h, &ids);
-    assert_eq!(after[1], before[1]);
-    assert!(near(after[0].0, 500.0, 300.0) && near(after[2].0, 900.0, 300.0));
-    assert_eq!(last_message(&h), format!("{NAME}: 2 put down, 1 skipped"));
+    assert!(near(after[0].0, 500.0, 300.0));
+    assert_eq!(after[1..], before[1..]);
+    let said = format!("{NAME}: 1 put down, ended before the other 2");
+    assert_eq!(last_message(&h), said);
+    let sel = &h.state().project.as_ref().unwrap().board_selection["Demo.PcbDoc"];
+    assert_eq!(*sel, ids, "the components stay selected");
+}
+
+/// L brings the component on the cursor to the other side about the vertical line through the cursor; a turn it had
+/// shows mirrored. The pad of the component lies 1 mm to its right to tell the sides.
+#[test]
+fn l_brings_the_component_on_the_cursor_to_the_other_side() {
+    let (mut h, ids) = started("flip");
+    let mm = tr_model::units::mm;
+    lb(&mut h).ed.edit_with("Pads", |b| {
+        for i in &ids {
+            let pad = b.board().component_parts(ComponentId(i.0)).pads[0].id;
+            b.pad_mut(pad).unwrap().position.x += mm(1.0);
+        }
+    });
+    h.run();
+    let hover = |h: &mut H, x, y| {
+        let view = h.state().project.as_ref().unwrap().views["Demo.PcbDoc"];
+        h.hover_at(view.to_screen(pt(x, y)));
+        h.run();
+    };
+    hover(&mut h, 500.0, 300.0);
+    key(&mut h, egui::Key::L);
+    click(&mut h, pt(500.0, 300.0));
+    // turned first: the pad above the reference point stays above it when mirrored
+    key(&mut h, egui::Key::Space);
+    key(&mut h, egui::Key::L);
+    click(&mut h, pt(700.0, 300.0));
+    // twice L is none
+    key(&mut h, egui::Key::L);
+    key(&mut h, egui::Key::L);
+    click(&mut h, pt(900.0, 300.0));
+    let b = lb(&mut h).board();
+    let got: Vec<_> = ids
+        .iter()
+        .map(|i| {
+            let c = b.component(ComponentId(i.0)).unwrap();
+            let pad = b.component_parts(c.id).pads[0].position - c.position;
+            (c.side, pad)
+        })
+        .collect();
+    let want = [
+        (Side::Bottom, Point::new(-mm(1.0), 0)),
+        (Side::Bottom, Point::new(0, mm(1.0))),
+        (Side::Top, Point::new(mm(1.0), 0)),
+    ];
+    assert_eq!(got, want);
+    assert!(
+        h.query_by_label("View Configuration").is_none(),
+        "L did not open that panel"
+    );
+}
+
+/// Measured: after a frame the components come from left to right, at the same X in their order on the board.
+#[test]
+fn a_frame_gives_the_components_from_left_to_right() {
+    let (mut h, _) = harness("reposition-frame");
+    let ids = add_parts(&mut h, "Z", &[(60.0, 30.0); 4], Side::Top);
+    let mm = tr_model::units::mm;
+    let xs = [30.0, 10.0, 20.0, 10.0];
+    lb(&mut h).ed.edit_with("Places", |b| {
+        for (i, x) in ids.iter().zip(xs) {
+            let id = ComponentId(i.0);
+            let now = b.board().component(id).unwrap().position;
+            b.translate(id, Point::new(mm(x), mm(5.0)) - now);
+        }
+    });
+    let b = lb(&mut h).board();
+    let all = tr_model::units::Rect::new(
+        Point::new(-mm(500.0), -mm(500.0)),
+        Point::new(mm(500.0), mm(500.0)),
+    );
+    for touching in [false, true] {
+        let got: Vec<ObjectId> = tr_render::board_pick::in_area(b, all, touching, &|_| true)
+            .into_iter()
+            .filter(|i| ids.contains(i))
+            .collect();
+        assert_eq!(got, [ids[1], ids[3], ids[2], ids[0]]);
+    }
 }
 
 #[test]
@@ -158,39 +239,65 @@ fn a_right_click_ends_and_keeps_what_was_put_down() {
     assert_eq!(lb(&mut h).ed.undo_depth(), depth + 1);
 }
 
+/// Measured: the question about locked components comes before the first one; Yes takes all, No the others only. A moved
+/// one stays locked.
 #[test]
-fn a_locked_component_is_left_out_and_named() {
+fn locked_components_are_asked_about_first() {
     let (mut h, _) = harness("reposition-locked");
     let ids = add_parts(&mut h, "Z", &[(60.0, 30.0); 2], Side::Top);
-    let lock = |h: &mut H, i: ObjectId| {
-        lb(h).ed.set_component_locked(ComponentId(i.0), true);
-        h.run();
-    };
-    lock(&mut h, ids[0]);
+    lb(&mut h)
+        .ed
+        .set_component_locked(ComponentId(ids[0].0), true);
+    h.run();
     let before = places(&mut h, &ids);
+    let depth = lb(&mut h).ed.undo_depth();
+    let ask = "Some of the selected components are locked: Z1";
+
+    // Esc at the question: nothing happens
     select(&mut h, &ids);
     start(&mut h);
-    assert_eq!(last_message(&h), format!("{NAME}: locked, left out: Z1"));
-    assert!(h
-        .query_by_label_contains("Reposition Z2 (1 of 1)")
-        .is_some());
+    assert!(h.query_by_label(ask).is_some());
+    key(&mut h, egui::Key::Escape);
+    assert!(!running(&h));
+    assert_eq!(lb(&mut h).ed.undo_depth(), depth);
+
+    start(&mut h);
+    h.get_by_label("No").click();
+    h.run();
+    let first = |h: &H, t: &str| h.query_by_label_contains(t).is_some();
+    assert!(first(&h, "Reposition Z2 (1 of 1)"));
     click(&mut h, pt(500.0, 300.0));
     assert!(!running(&h));
     let after = places(&mut h, &ids);
     assert_eq!(after[0], before[0]);
     assert!(near(after[1].0, 500.0, 300.0));
 
-    // every one locked, then nothing selected: off, with the reason
-    lock(&mut h, ids[1]);
-    for (selection, why) in [(&ids[..], "is locked"), (&[], "select the components")] {
-        select(&mut h, selection);
-        open_menu(&mut h);
-        assert!(h.get_by_label(NAME).accesskit_node().is_disabled());
-        let refused = tr_ui::reposition::refused(lb(&mut h).board(), selection);
-        assert!(refused.unwrap().contains(why));
-        key(&mut h, egui::Key::Escape);
-        key(&mut h, egui::Key::Escape);
-    }
+    start(&mut h);
+    h.get_by_label("Yes").click();
+    h.run();
+    assert!(first(&h, "Reposition Z1 (1 of 2)"));
+    click(&mut h, pt(700.0, 300.0));
+    key(&mut h, egui::Key::Escape);
+    assert!(near(places(&mut h, &ids)[0].0, 700.0, 300.0));
+    let c = lb(&mut h).board().component(ComponentId(ids[0].0)).unwrap();
+    assert!(c.locked);
+
+    // only locked ones and No: over
+    select(&mut h, &ids[..1]);
+    start(&mut h);
+    h.get_by_label("No").click();
+    h.run();
+    assert!(!running(&h));
+}
+
+#[test]
+fn off_without_a_component() {
+    let (mut h, _) = harness("reposition-none");
+    select(&mut h, &[]);
+    open_menu(&mut h);
+    assert!(h.get_by_label(NAME).accesskit_node().is_disabled());
+    let refused = tr_ui::reposition::refused(lb(&mut h).board(), &[]);
+    assert!(refused.unwrap().contains("select the components"));
 }
 
 /// Undo while the command runs takes back what was put down so far; the next components make a new step.

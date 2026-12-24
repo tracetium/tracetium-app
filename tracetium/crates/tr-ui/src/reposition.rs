@@ -4,21 +4,26 @@
 //! The whole command is ONE undo step: the first component put down makes the step, the following ones join it. The
 //! step is complete after every click, so nothing is left to finish when another tool, tab or window takes over.
 //!
-//! OUR choices, not measured on the reference tool: the cursor holds the reference point; Esc leaves a component where
-//! it is; a right-click ends the command and keeps what was put down; a component is always taken up unturned; locked
-//! components are left out; on a polar grid a component faces its origin, as after a drag. Routed tracks do not follow.
+//! Measured on the reference tool: the cursor holds the reference point; Esc and a right-click both end the command and
+//! keep what was put down; Space turns the component on the cursor by 90 degrees, L brings it to the other side,
+//! mirrored about the vertical line through the cursor; locked components are asked about before the first one.
+//!
+//! OUR choices, not measured: Esc at that question ends the command; Shift+Space turns clockwise; a component is always
+//! taken up unturned; on a polar grid it faces the grid's origin, as after a drag. The reference tool asks about locked
+//! components only while its preference to protect them is on; here is no such preference, and a lock always counts.
+//! Routed tracks do not follow.
 
 use crate::project::LoadedBoard;
-use tr_model::grid::snap_point_guided;
+use tr_model::grid::{polar_rotation_at, snap_point_guided};
 use tr_model::units::{norm_deg, Coord, Point};
-use tr_model::{Board, ComponentId, ObjKind, ObjectId};
+use tr_model::{Board, Component, ComponentId, ObjKind, ObjectId};
 use tr_render::View;
 
 /// The command's name: menu item, tool, undo step and the head of its Messages lines.
 pub const NAME: &str = "Reposition Selected Components";
 
 /// Hover text of the command in the menus.
-pub const HINT: &str = "The selected components come to the cursor one after another, in the order they were selected. Click or Enter puts one down, Space turns it, Esc skips it, a right-click ends. One undo step. Locked components stay; routed tracks do not follow.";
+pub const HINT: &str = "The selected components come to the cursor one after another, in the order they were selected. Click or Enter puts one down, Space turns it, L brings it to the other side, Esc or a right-click ends. One undo step. Routed tracks do not follow.";
 
 /// Range in which a snap guide catches the reference point, in screen points (as for the other tools).
 const GUIDE_RANGE: f64 = 8.0;
@@ -32,72 +37,65 @@ pub struct Session {
     queue: Vec<(ComponentId, String)>,
     /// The one on the cursor.
     at: usize,
+    /// It goes to the other side, before it is turned.
+    flipped: bool,
     /// Its quarter turns counter-clockwise.
     turns: u8,
     /// Where its reference point would go (`None`: the pointer is not over the board).
     to: Option<Point>,
     placed: usize,
+    /// Components that were gone or locked by the time their turn came.
     skipped: usize,
+    /// Selected components that were locked at the start and may be moved.
+    locked: Vec<ComponentId>,
+    /// The question about them is open.
+    asking: bool,
     /// The editor's (edit count, undo depth) right after our undo step: while both are the same, the last step is ours.
     step: Option<(u64, usize)>,
 }
 
-/// The components among `ids` in their order: free ones, and the designators of the locked ones.
-fn chosen(board: &Board, ids: &[ObjectId]) -> (Vec<(ComponentId, String)>, Vec<String>) {
-    let (mut free, mut locked) = (Vec::new(), Vec::new());
+/// The components among `ids` with their designators, in their order.
+fn chosen(board: &Board, ids: &[ObjectId]) -> Vec<(ComponentId, String)> {
+    let mut out: Vec<(ComponentId, String)> = Vec::new();
     let comps = ids
         .iter()
         .filter(|i| board.kind_of(**i) == Some(ObjKind::Component))
         .filter_map(|i| board.component(ComponentId(i.0)));
     for c in comps {
-        if c.locked {
-            locked.push(c.designator.clone());
-        } else if !free.iter().any(|(id, _)| *id == c.id) {
-            free.push((c.id, c.designator.clone()));
+        if !out.iter().any(|(id, _)| *id == c.id) {
+            out.push((c.id, c.designator.clone()));
         }
     }
-    (free, locked)
+    out
 }
 
 /// Why the command cannot run on this selection (`None` = it can).
 pub fn refused(board: &Board, ids: &[ObjectId]) -> Option<String> {
-    let (free, locked) = chosen(board, ids);
-    match (free.is_empty(), locked.is_empty()) {
-        (false, _) => None,
-        (true, true) => Some("select the components to reposition first".into()),
-        (true, false) => {
-            Some("every selected component is locked – unlock it in Properties first".into())
-        }
-    }
+    let none = chosen(board, ids).is_empty();
+    none.then(|| "select the components to reposition first".into())
 }
 
-/// Takes up the first component of the board `doc`. With it the Messages line about locked components, which stay out.
-pub fn start(
-    doc: &str,
-    board: &Board,
-    ids: &[ObjectId],
-) -> Result<(Session, Option<String>), String> {
+/// Takes up the first component of the board `doc`, or says why the command cannot run on this selection.
+pub fn start(doc: &str, board: &Board, ids: &[ObjectId]) -> Result<Session, String> {
     if let Some(why) = refused(board, ids) {
         return Err(why);
     }
-    let (queue, locked) = chosen(board, ids);
-    let said = (!locked.is_empty()).then(|| {
-        format!(
-            "{NAME}: locked, left out: {}",
-            crate::arrange::names(&locked)
-        )
-    });
-    let session = Session {
+    let queue = chosen(board, ids);
+    let is_locked = |id: &ComponentId| board.component(*id).is_some_and(|c| c.locked);
+    let locked: Vec<ComponentId> = queue.iter().map(|q| q.0).filter(is_locked).collect();
+    Ok(Session {
         doc: doc.to_string(),
         queue,
         at: 0,
+        flipped: false,
         turns: 0,
         to: None,
         placed: 0,
         skipped: 0,
+        asking: !locked.is_empty(),
+        locked,
         step: None,
-    };
-    Ok((session, said))
+    })
 }
 
 /// The move of the component on the cursor.
@@ -105,7 +103,9 @@ struct Target {
     id: ComponentId,
     to: Point,
     delta: Point,
-    /// Turn about `to` in degrees counter-clockwise.
+    /// Mirrored about the vertical line through `to`, onto the other side.
+    flipped: bool,
+    /// Then the turn about `to` in degrees counter-clockwise.
     turn: f64,
     /// The rotation it ends with, where a polar grid gave it.
     rotation: Option<f64>,
@@ -115,7 +115,8 @@ impl Session {
     /// The component on the cursor. One that is gone or was locked meanwhile is passed over.
     fn current(&mut self, board: &Board) -> Option<ComponentId> {
         while let Some((id, _)) = self.queue.get(self.at) {
-            if board.component(*id).is_some_and(|c| !c.locked) {
+            let free = |c: &Component| !c.locked || self.locked.contains(id);
+            if board.component(*id).is_some_and(free) {
                 return Some(*id);
             }
             self.skipped += 1;
@@ -126,21 +127,32 @@ impl Session {
 
     fn next(&mut self) {
         self.at += 1;
-        self.turns = 0;
+        (self.flipped, self.turns) = (false, 0);
     }
 
     fn target(&self, board: &Board) -> Option<Target> {
+        if self.asking {
+            return None;
+        }
         let (id, _) = self.queue.get(self.at)?;
         let to = self.to?;
-        let delta = to - board.component(*id)?.position;
+        let c = board.component(*id)?;
         let own = f64::from(self.turns) * 90.0;
-        let polar = crate::polar_turns(board, &[*id], delta).pop();
+        // the rotation it has before its turn
+        let base = if self.flipped {
+            norm_deg(180.0 - c.rotation)
+        } else {
+            c.rotation
+        };
+        let facing = polar_rotation_at(&board.grids_or_default(), to);
+        let rotation = facing.map(|a| norm_deg((a * 1000.0).round() / 1000.0 + own));
         Some(Target {
             id: *id,
             to,
-            delta,
-            turn: norm_deg(own + polar.map_or(0.0, |p| p.2)),
-            rotation: polar.map(|p| norm_deg(p.3 + own)),
+            delta: to - c.position,
+            flipped: self.flipped,
+            turn: rotation.map_or(own, |a| norm_deg(a - base)),
+            rotation,
         })
     }
 
@@ -156,12 +168,15 @@ impl Session {
         };
         self.placed += 1;
         self.next();
-        if t.delta == Point::ORIGIN && t.turn == 0.0 {
+        if t.delta == Point::ORIGIN && t.turn == 0.0 && !t.flipped {
             return;
         }
         let before = crate::assoc_before(lb.board());
         let edit = |b: &mut tr_model::BoardBuilder| {
             b.translate(t.id, t.delta);
+            if t.flipped {
+                b.flip_component(t.id, t.to.x);
+            }
             if t.turn != 0.0 {
                 b.rotate_component(t.id, t.to, t.turn);
             }
@@ -183,15 +198,24 @@ impl Session {
         crate::follow_associative_dims(&mut lb.ed, before.as_ref(), depth - 1);
     }
 
-    /// Leaves the component on the cursor where it is and takes up the next one.
-    pub fn skip(&mut self) {
-        self.skipped += 1;
-        self.next();
-    }
-
     /// Turns the component on the cursor by 90°.
     pub fn turn(&mut self, clockwise: bool) {
         self.turns = (self.turns + if clockwise { 3 } else { 1 }) % 4;
+    }
+
+    /// Brings the component on the cursor to the other side as it lies there: a turn it has shows mirrored.
+    pub fn flip(&mut self) {
+        self.flipped = !self.flipped;
+        self.turns = (4 - self.turns) % 4;
+    }
+
+    /// The answer to the question about the locked components: they come along, or they stay out.
+    pub fn answer(&mut self, move_locked: bool) {
+        self.asking = false;
+        if !move_locked {
+            let locked = std::mem::take(&mut self.locked);
+            self.queue.retain(|(id, _)| !locked.contains(id));
+        }
     }
 
     /// The Messages line at the end.
@@ -208,9 +232,12 @@ impl Session {
 
     /// The status bar: which component is on the cursor and the keys.
     pub fn status(&self) -> String {
+        if self.asking {
+            return "Reposition: some of the components are locked – answer the question".into();
+        }
         let name = self.queue.get(self.at).map_or("", |q| q.1.as_str());
         format!(
-            "Reposition {name} ({} of {}) · click / Enter puts it down · Space / Shift+Space turn · Esc skips · right-click ends",
+            "Reposition {name} ({} of {}) · click / Enter puts it down · Space / Shift+Space turn · L other side · Esc / right-click ends",
             self.at + 1,
             self.queue.len()
         )
@@ -231,6 +258,39 @@ pub(crate) struct Input<'a> {
     pub file_grid: bool,
 }
 
+/// The question about the locked components; `false` = the command ends.
+fn ask(ctx: &egui::Context, s: &mut Session) -> bool {
+    let name = |id: &ComponentId| s.queue.iter().find(|q| q.0 == *id).map(|q| q.1.clone());
+    let locked: Vec<String> = s.locked.iter().filter_map(name).collect();
+    let mut open = true;
+    let mut answer = None;
+    let dlg = crate::prompt_window(ctx, NAME)
+        .id(egui::Id::new("reposition_locked"))
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(false)
+        .show(ctx, |ui| {
+            let names = crate::arrange::names(&locked);
+            ui.label(format!(
+                "Some of the selected components are locked: {names}"
+            ));
+            ui.label("Reposition them too? They stay locked.");
+            ui.horizontal(|ui| {
+                if ui.button("Yes").clicked() {
+                    answer = Some(true);
+                }
+                if ui.button("No").on_hover_text("Only the others").clicked() {
+                    answer = Some(false);
+                }
+            });
+        });
+    crate::esc_closes(ctx, &dlg, &mut open);
+    if let Some(a) = answer {
+        s.answer(a);
+    }
+    open
+}
+
 /// One frame of the tool. Gives the Messages line when the command is over.
 pub(crate) fn frame(
     ui: &egui::Ui,
@@ -242,13 +302,18 @@ pub(crate) fn frame(
     if s.doc != input.doc {
         return None;
     }
+    if s.asking {
+        let goes_on = ask(ui.ctx(), s) && (s.asking || !s.queue.is_empty());
+        return (!goes_on).then(|| s.text());
+    }
     let range = ((GUIDE_RANGE / view.scale) as Coord).max(1);
     let board = lb.board();
     s.to = input.pointer.map(|p| {
         let grids = board.grids_or_default();
         snap_point_guided(&grids, board.guides(), p, true, range)
     });
-    if s.current(board).is_none() || input.end {
+    let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
+    if s.current(board).is_none() || input.end || escape {
         return Some(s.text());
     }
     let key = |k, m| ui.input(|i| i.modifiers == m && i.key_pressed(k));
@@ -259,10 +324,11 @@ pub(crate) fn frame(
     if !typing && key(egui::Key::Space, egui::Modifiers::SHIFT) {
         s.turn(true);
     }
-    match s.to {
-        Some(to) if input.put => s.place(lb, to, input.file_grid),
-        _ if ui.input(|i| i.key_pressed(egui::Key::Escape)) => s.skip(),
-        _ => {}
+    if !typing && key(egui::Key::L, egui::Modifiers::NONE) {
+        s.flip();
+    }
+    if let (Some(to), true) = (s.to, input.put) {
+        s.place(lb, to, input.file_grid);
     }
     s.current(lb.board()).is_none().then(|| s.text())
 }
@@ -313,7 +379,11 @@ pub(crate) fn paint(painter: &egui::Painter, view: &View, doc: &str, board: &Boa
     );
     let mut low = at.y;
     if !r.is_empty() {
-        let corner = |x, y| view.to_screen((Point::new(x, y) + t.delta).rotated(t.to, t.turn));
+        let corner = |x, y| {
+            let p = Point::new(x, y) + t.delta;
+            let p = if t.flipped { p.mirrored_x(t.to.x) } else { p };
+            view.to_screen(p.rotated(t.to, t.turn))
+        };
         let corners = vec![
             corner(r.min.x, r.min.y),
             corner(r.max.x, r.min.y),
@@ -352,10 +422,7 @@ impl crate::TracetiumApp {
             Some(start(doc, lb.board(), ids.unwrap_or_default()))
         });
         match started {
-            Some(Ok((session, said))) => {
-                self.messages.extend(said);
-                self.tool = Some(crate::Tool::BoardReposition(session));
-            }
+            Some(Ok(session)) => self.tool = Some(crate::Tool::BoardReposition(session)),
             Some(Err(why)) => self.messages.push(format!("{NAME}: {why}")),
             None => {}
         }

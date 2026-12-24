@@ -36,7 +36,7 @@ fn edit(item: &str) -> [(String, Step); 3] {
 }
 
 /// Both components of the board are put down, R1 turned by 90°; Undo and Redo take the command as one step; from the
-/// context menu Esc skips R1. The install tests read the places and the rotation from the saved board.
+/// context menu Esc ends it before R1. The install tests read the places and the rotation from the saved board.
 fn two_components(arg: &str) -> Vec<(String, Step)> {
     let mut v = vec![
         k("File", Step::Click(c("File"))),
@@ -86,6 +86,8 @@ fn two_components(arg: &str) -> Vec<(String, Step)> {
             "board: pointer to (900, 700) mil",
             Step::HoverWorld(c(BOARD), 900.0, 700.0),
         ),
+        k("L brings R1 to the other side", key(egui::Key::L)),
+        k("L again: back on its side", key(egui::Key::L)),
         k("Space turns R1", key(egui::Key::Space)),
         k(
             "board: click puts R1 down",
@@ -129,10 +131,10 @@ fn two_components(arg: &str) -> Vec<(String, Step)> {
             "status bar: R1 is on the cursor",
             Step::WaitContains(c("Reposition R1 (1 of 1)")),
         ),
-        k("Escape skips R1", key(egui::Key::Escape)),
+        k("Escape ends the command", key(egui::Key::Escape)),
         k(
-            "Messages: skipped",
-            Step::WaitPrefix(format!("{NAME}: 0 put down, 1 skipped")),
+            "Messages: ended",
+            Step::WaitPrefix(format!("{NAME}: 0 put down, ended before the other 1")),
         ),
         k("File", Step::Click(c("File"))),
         k("File › Save", Step::Click(c("Save  Ctrl+S"))),

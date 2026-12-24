@@ -17025,9 +17025,8 @@ impl Viewer<'_> {
                                 .on_disabled_hover_text(why.unwrap_or_default())
                                 .clicked()
                             {
-                                if let Ok((session, said)) = started {
+                                if let Ok(session) = started {
                                     *self.tool = Some(Tool::BoardReposition(session));
-                                    self.actions.extend(said.map(Action::Message));
                                 }
                                 ui.close();
                             }

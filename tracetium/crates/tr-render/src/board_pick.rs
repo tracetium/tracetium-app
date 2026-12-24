@@ -685,11 +685,13 @@ pub fn in_area(
             out.push(r.id.into());
         }
     }
-    for c in board.components().iter() {
-        if take(&component_box(board, c.id)) {
-            out.push(c.id.into());
-        }
-    }
+    // the components from left to right, at the same X in their order on the board (measured: commands that take the
+    // selection one by one follow it)
+    let mut comps: Vec<_> = (board.components().iter())
+        .filter(|c| take(&component_box(board, c.id)))
+        .collect();
+    comps.sort_by_key(|c| c.position.x);
+    out.extend(comps.iter().map(|c| ObjectId::from(c.id)));
     out
 }
 
