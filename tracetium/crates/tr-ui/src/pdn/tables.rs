@@ -145,10 +145,7 @@ impl Tables {
             pins: pins(a),
             vias: vias(a),
             violations: violations(a),
-            assumptions: Table {
-                heads: vec!["Assumption"],
-                rows: a.result.assumptions.iter().map(assumption).collect(),
-            },
+            assumptions: assumptions(a),
         }
     }
 
@@ -549,11 +546,49 @@ fn violations(a: &Analysis) -> Table {
     }
 }
 
-fn assumption(a: &tr_pdn::Assumption) -> Row {
-    Row {
-        cells: vec![Cell::text(&a.detail)],
+fn assumptions(a: &Analysis) -> Table {
+    let mut all: Vec<(String, String)> = Vec::new();
+    if a.inputs.temperature_assumed() {
+        all.push((
+            format!("Copper at {} °C", a.problem.material.temp_c),
+            "No temperature was given. On a board that runs warmer the drop is larger, about 0.4 % for each °C.".into(),
+        ));
+    }
+    let names = [
+        ("Voltage drop", Unit::Percent),
+        ("Current density", Unit::Density),
+        ("Current per via", Unit::Ampere),
+    ];
+    for ((about, limit), (name, unit)) in a.inputs.limits().entries().into_iter().zip(names) {
+        let (true, Some(v)) = (limit.is_estimate(), limit.value()) else {
+            continue;
+        };
+        let mut why = String::from("The limit is an estimate, not a value of your design.");
+        // the reason belongs to today's number; an older setup may hold another one
+        if v == about.value {
+            why.push_str(&format!(" {}", about.reason));
+        }
+        all.push((format!("{name} up to {}", unit.text(v)), why));
+    }
+    let holes = a.result.barrels.iter().filter(|b| is_pin(&b.id)).count();
+    if holes > 0 {
+        all.push((
+            "Holes of component pins not checked".into(),
+            format!("{holes} plated holes hold a pin, which carries a part of the current that is not known."),
+        ));
+    }
+    for one in &a.result.assumptions {
+        let what = tr_pdn_report::assumption_name(&one.code);
+        all.push((what.to_string(), one.detail.clone()));
+    }
+    let row = |(what, why): (String, String)| Row {
+        cells: vec![Cell::text(what), Cell::text(why)],
         place: None,
         over: false,
+    };
+    Table {
+        heads: vec!["What", "Why"],
+        rows: all.into_iter().map(row).collect(),
     }
 }
 

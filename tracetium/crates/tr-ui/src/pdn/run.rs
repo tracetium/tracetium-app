@@ -152,7 +152,7 @@ pub struct Analysis {
     pub board: Arc<Board>,
     pub inputs: Inputs,
     pub problem: DcProblem,
-    /// The solver's result, with the assumptions of the extraction and of the setup added.
+    /// The solver's result, with what the extraction assumed and noticed added.
     pub result: DcResult,
     /// Names of the copper layers, by index.
     pub layers: Vec<String>,
@@ -211,8 +211,6 @@ pub fn analyse(
     };
     stage(Stage::Tables);
     result.assumptions.extend(notes);
-    let limits = problem::limit_assumptions(&inputs.limits);
-    result.assumptions.extend(limits);
     let mut done = Analysis {
         layers: layer_names(&board),
         board,
@@ -270,9 +268,6 @@ fn copper(
     };
     Some(Ok((problem, notes)))
 }
-
-/// Code of what the extraction noticed about the copper of a net.
-pub const COPPER_NOTE: &str = "copper-note";
 
 pub fn pad_name(b: &Board, pad: PadId) -> String {
     let Some(p) = b.pad(pad) else {
@@ -340,7 +335,7 @@ fn note(b: &Board, net: &NetKey, f: &Finding) -> Assumption {
     };
     let code = match f {
         Finding::Island { .. } => Assumption::ISLAND_WITHOUT_TERMINAL,
-        _ => COPPER_NOTE,
+        _ => tr_pdn_report::COPPER_NOTE,
     };
     Assumption::new(code, format!("{}: {text}", net.0))
 }

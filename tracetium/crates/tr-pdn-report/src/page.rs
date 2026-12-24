@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use tr_pdn::{
-    Assumption, BarrelResult, DcProblem, DcResult, DeviceKind, DeviceTerminal, LayerField,
-    LayerIndex, Location, NetKey, PinRef, Point, RailResult, RegulatorInput, Terminal, Violation,
+    BarrelResult, DcProblem, DcResult, DeviceKind, DeviceTerminal, LayerField, LayerIndex,
+    Location, NetKey, PinRef, Point, RailResult, RegulatorInput, Terminal, Violation,
     ViolationKind,
 };
 
@@ -20,7 +20,7 @@ const MARKS_PER_PICTURE: usize = 50;
 /// The colour scale of a density map ends at the value this share of the copper area stays below (as on the board).
 const DENSITY_SHARE: f64 = 0.995;
 /// Code of the assumptions the settings add for limits nobody confirmed (`LIMIT_ESTIMATE` of `tr-pdn-tree`).
-const LIMIT_ESTIMATE: &str = "limit-estimate";
+pub(crate) const LIMIT_ESTIMATE: &str = "limit-estimate";
 pub(crate) const DASH: &str = "–";
 
 const STYLE: &str = "\
@@ -1028,16 +1028,7 @@ impl<'a> Page<'a> {
             if repeated && a.code == LIMIT_ESTIMATE {
                 continue;
             }
-            let what = match a.code.as_str() {
-                Assumption::SLOT_AS_ROUND_BARREL => "Slot calculated as a round hole",
-                Assumption::PLATING_DEFAULT => "Hole plating assumed",
-                Assumption::ISLAND_WITHOUT_TERMINAL => "Copper without a connected pin",
-                Assumption::PIN_CURRENT_SHARED => "Current split over several pins",
-                Assumption::BARREL_NOT_CONNECTED => "Via that joins no layers",
-                Assumption::NET_NOT_A_RAIL => "Drop not checked",
-                LIMIT_ESTIMATE => "Limit is an estimate",
-                other => other,
-            };
+            let what = crate::assumption_name(&a.code);
             rows.push((esc(what), esc(&self.with_net_names(&a.detail))));
         }
         line!(self, "<h2>Assumptions ({})</h2>", rows.len());
