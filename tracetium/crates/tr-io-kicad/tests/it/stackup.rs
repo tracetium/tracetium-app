@@ -193,6 +193,37 @@ fn an_unusable_stackup_is_not_taken_over_in_part() {
             "",
             "no dielectric above In2.Cu",
         ),
+        // copper the layer list does not have, and other layers among the copper
+        (
+            "(layer \"dielectric 2\" (type \"core\")",
+            "(layer \"In7.Cu\" (type \"copper\")",
+            "the board has no copper layer In7.Cu",
+        ),
+        (
+            "(layer \"dielectric 2\" (type \"core\")",
+            "(layer \"In7.Cu\"",
+            "the board has no copper layer In7.Cu",
+        ),
+        (
+            "(layer \"dielectric 2\" (type \"core\")",
+            "(layer \"F.Mask\" (type \"Top Solder Mask\")",
+            "F.Mask between the copper layers is no dielectric",
+        ),
+        (
+            "(layer \"dielectric 2\" (type \"core\")",
+            "(layer \"Inner\" (type \"other\")",
+            "Inner between the copper layers is no dielectric",
+        ),
+        (
+            "(layer \"F.Cu\" (type \"copper\")",
+            "(layer \"In7.Cu\" (type \"copper\")) (layer \"F.Cu\" (type \"copper\")",
+            "the board has no copper layer In7.Cu",
+        ),
+        (
+            "(layer \"In2.Cu\" (type \"copper\")",
+            "(layer \"In2.Cu\" (type \"core\")",
+            "In2.Cu is listed as core",
+        ),
     ] {
         assert_default(&changed(from, to), note);
     }
@@ -301,4 +332,99 @@ fn dielectrics_with_the_same_name_stay_apart() {
 #[test]
 fn the_file_is_written_back_unchanged() {
     assert_eq!(read(BOARD).doc.write(), BOARD);
+}
+
+/// `BOARD` without its stack-up, with the general thickness `t`.
+fn without_stackup(t: &str) -> BoardFile {
+    let start = BOARD.find("    (stackup").unwrap();
+    let end = BOARD.find("    (pad_to_mask_clearance").unwrap();
+    let text = format!("{}{}", &BOARD[..start], &BOARD[end..]);
+    read(&text.replace(
+        "(general (thickness 1.6))",
+        &format!("(general (thickness {t}))"),
+    ))
+}
+
+const DAMAGED: [&str; 8] = [
+    "-1.6", "0", "0.000001", "100.001", "1000000", "1e300", "nan", "",
+];
+
+#[test]
+fn a_damaged_board_thickness_is_said_and_never_used() {
+    let note = "the board thickness of the file cannot be used";
+    for t in DAMAGED {
+        let f = changed("(thickness 1.6)", &format!("(thickness {t})"));
+        let st = f.board.stackup();
+        assert_eq!(st.finished_thickness, None, "{t}");
+        assert_eq!(st.board_thickness(), mm(1.5518), "{t}");
+        assert!(f.stack_notes.iter().any(|n| n.contains(note)), "{t}");
+
+        let f = without_stackup(t);
+        let st = f.board.stackup();
+        assert_eq!(st.finished_thickness, None, "{t}");
+        assert_eq!(plies(st), plies(&Stackup::simple(4, mm(1.6))), "{t}");
+        assert!(f.stack_notes.iter().any(|n| n.contains(note)), "{t}");
+    }
+    for t in ["0.01", "100"] {
+        let f = changed("(thickness 1.6)", &format!("(thickness {t})"));
+        let stated = f.board.stackup().finished_thickness;
+        assert_eq!(stated, Some(mm(t.parse().unwrap())));
+        assert!(!f.stack_notes.iter().any(|n| n.contains(note)), "{t}");
+    }
+}
+
+/// Four layers of 35 µm do not fit into 0.1 mm: no dielectric of the default stack gets a negative thickness.
+#[test]
+fn a_board_thinner_than_the_default_copper_keeps_positive_dielectrics() {
+    for (t, fits) in [("0.1", false), ("0.14", false), ("0.15", true)] {
+        let f = without_stackup(t);
+        let st = f.board.stackup();
+        assert_eq!(st.finished_thickness, Some(mm(t.parse().unwrap())));
+        assert!(plies(st).iter().all(|p| p.2 > 0), "{t}");
+        let said = f.stack_notes.iter().any(|n| n.contains("too small"));
+        assert_eq!(said, !fits, "{t}: {:?}", f.stack_notes);
+    }
+}
+
+#[test]
+fn a_solder_mask_on_the_wrong_side_or_listed_twice_is_said() {
+    let coat = |f: &BoardFile, s| f.board.stackup().solder_mask_coat(s).map(|c| c.thickness);
+    let said = |f: &BoardFile, note: &str| f.stack_notes.iter().any(|n| n.contains(note));
+    // the first one of a side stays
+    let copper = "(layer \"F.Cu\" (type \"copper\")";
+    let second = "(layer \"F.Mask\" (type \"Top Solder Mask\") (thickness 0.05))";
+    let f = changed(copper, &format!("{second} {copper}"));
+    assert_eq!(coat(&f, Side::Top), Some(mm(0.012)));
+    assert_eq!(coat(&f, Side::Bottom), Some(mm(0.01)));
+    assert!(
+        said(&f, "a second solder mask on the top side"),
+        "{:?}",
+        f.stack_notes
+    );
+    // a top mask below the copper
+    let f = changed(
+        "(type \"Bottom Solder Mask\")",
+        "(type \"Top Solder Mask\")",
+    );
+    assert_eq!(coat(&f, Side::Top), Some(mm(0.012)));
+    assert_eq!(coat(&f, Side::Bottom), None);
+    assert!(
+        said(&f, "on the other side of the copper"),
+        "{:?}",
+        f.stack_notes
+    );
+}
+
+/// A damaged file with more copper layers than fit into 1.6 mm.
+#[test]
+fn a_board_of_a_hundred_copper_layers_keeps_positive_dielectrics() {
+    let inner: String = (1..99)
+        .map(|i| format!("({i} \"In{i}.Cu\" signal) "))
+        .collect();
+    let f = read(&format!(
+        "(kicad_pcb (version 20221018) (layers (0 \"F.Cu\" signal) {inner}(31 \"B.Cu\" signal)))"
+    ));
+    let st = f.board.stackup();
+    assert_eq!(copper(st).len(), 100);
+    assert!(plies(st).iter().all(|p| p.2 > 0));
 }
