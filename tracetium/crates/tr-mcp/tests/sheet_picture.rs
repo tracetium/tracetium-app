@@ -1,0 +1,175 @@
+//! Pictures of a sheet that are painted outside the window – the enlarged picture of `get_image` and the tiles of
+//! `--export-design` – show what the window shows: the names of mentioned objects and the embedded images. The
+//! painter's names and images are process-wide, so the tests have their own binary and run one after the other.
+
+use egui_kittest::Harness;
+use image::{ImageEncoder, RgbImage};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
+use tr_io_refeda::sample::{write_sample_project, write_schdoc_records_with_images};
+use tr_io_refeda::storage::EmbeddedImage;
+use tr_mcp::tiles::TileRenderer;
+use tr_model::units::Point;
+use tr_ui::TracetiumApp;
+
+const TOP: &str = "Top.SchDoc";
+const LOGO: &str = "four-colours.png";
+/// The image's colours: top left, top right, bottom left, bottom right.
+const COLOURS: [[u8; 3]; 4] = [[200, 0, 0], [0, 150, 0], [0, 0, 220], [220, 180, 0]];
+/// Centres of the image's quarters on the sheet in mil, in the order of [`COLOURS`].
+const QUARTERS: [(f64, f64); 4] = [
+    (3500.0, 5500.0),
+    (4500.0, 5500.0),
+    (3500.0, 4500.0),
+    (4500.0, 4500.0),
+];
+
+/// The wire SIG and the part R1 of the child sheet, mentioned as the file stores it; `TYPED` is the same as plain text.
+const MENTIONED: &str = "@{\"Id\":\"TOPSHEET\\WIRESIGA\",\"ObjectType\":1} via @{\"Id\":\"CHILDSHT\\ABCDEFGH\",\"ObjectType\":2} end";
+const TYPED: &str = "SIG via R1 end";
+
+fn serial() -> MutexGuard<'static, ()> {
+    static LOCK: Mutex<()> = Mutex::new(());
+    LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn png() -> Vec<u8> {
+    let mut out = Vec::new();
+    image::codecs::png::PngEncoder::new(&mut out)
+        .write_image(&COLOURS.concat(), 2, 2, image::ExtendedColorType::Rgb8)
+        .unwrap();
+    out
+}
+
+/// The sample project with a top sheet of a sheet symbol, the wire SIG, a note with `text` and the image.
+fn project(tag: &str, text: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("tr-mcp-picture-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let prj = write_sample_project(&dir).unwrap();
+    let top = dir.join(TOP);
+    std::fs::remove_file(&top).unwrap();
+    let note = format!("|RECORD=28|Location.X=600|Location.Y=200|Corner.X=900|Corner.Y=300|Text={text}|ShowBorder=T|IsSolid=T|AreaColor=16777215|TextColor=0|FontID=1|WordWrap=T|Color=128");
+    let image = format!("|RECORD=30|Location.X=300|Location.Y=400|Corner.X=500|Corner.Y=600|EmbedImage=T|FileName={LOGO}");
+    let records = [
+        "|RECORD=15|Location.X=50|Location.Y=700|XSize=200|YSize=100|Color=128|AreaColor=8454016|IsSolid=T|UniqueID=CHILDSHT",
+        "|RECORD=32|OwnerIndex=1|Location.X=50|Location.Y=710|Text=Child",
+        "|RECORD=33|OwnerIndex=1|Location.X=50|Location.Y=590|Text=Child.SchDoc",
+        "|RECORD=27|LocationCount=2|X1=600|Y1=650|X2=800|Y2=650|Color=8388608|UniqueID=WIRESIGA",
+        "|RECORD=25|Location.X=700|Location.Y=650|Text=SIG|Color=8388608",
+        note.as_str(),
+        image.as_str(),
+    ];
+    let logo = EmbeddedImage {
+        file_name: LOGO.into(),
+        bytes: png(),
+    };
+    write_schdoc_records_with_images(&top, &records, &[logo]).unwrap();
+    prj
+}
+
+type Window = Harness<'static, TracetiumApp>;
+
+fn window(prj: &Path) -> Window {
+    let mut app = TracetiumApp::new();
+    app.open_project(prj).unwrap();
+    app.open_document(TOP);
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .with_step_dt(0.005)
+        .build_ui_state(|ui, app: &mut TracetiumApp| app.ui(ui), app);
+    h.run();
+    h
+}
+
+/// The picture `get_image` makes of the window's view when it is asked for more pixels than the window has.
+fn enlarged(h: &Window) -> (RgbImage, tr_render::View) {
+    let p = h.state().project.as_ref().unwrap();
+    let sheet = &p.sheets[TOP].as_ref().unwrap().sheet;
+    let (png, _, view) = TileRenderer::new()
+        .sheet_picture(sheet, &p.views[TOP], 2000)
+        .unwrap();
+    (image::load_from_memory(&png).unwrap().to_rgb8(), view)
+}
+
+fn differing(a: &RgbImage, b: &RgbImage) -> usize {
+    assert_eq!(a.dimensions(), b.dimensions());
+    a.pixels().zip(b.pixels()).filter(|(x, y)| x != y).count()
+}
+
+#[test]
+fn an_enlarged_picture_shows_mentioned_names_and_images_and_changes_nothing() {
+    let _serial = serial();
+    let typed = enlarged(&window(&project("typed", TYPED))).0;
+    let empty = enlarged(&window(&project("empty", " via  end"))).0;
+    let mut h = window(&project("mentioned", MENTIONED));
+    let shown = tr_render::sheet::image_texture(LOGO);
+    let (first, view) = enlarged(&h);
+    assert_eq!(differing(&first, &typed), 0, "as the typed text");
+    assert!(differing(&typed, &empty) > 100, "the names are visible");
+    for ((x, y), colour) in QUARTERS.into_iter().zip(COLOURS) {
+        let at = view.to_screen(Point::mil(x, y));
+        assert_eq!(first.get_pixel(at.x as u32, at.y as u32).0, colour);
+    }
+    // the window goes on with its own texture, and the next picture is the same
+    assert!(shown.is_some());
+    assert_eq!(tr_render::sheet::image_texture(LOGO), shown);
+    h.run();
+    assert_eq!(differing(&enlarged(&h).0, &first), 0);
+}
+
+/// The tile of the top sheet that shows (`x`, `y`) mil, and the pixel there.
+fn tile_pixel(out: &Path, x: f64, y: f64) -> [u8; 3] {
+    let text = std::fs::read_to_string(out.join("design.json")).unwrap();
+    let d: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let mut sheets = d["sheets"].as_array().unwrap().iter();
+    let sheet = sheets.find(|s| s["document"] == TOP).unwrap();
+    let mil = |t: &serde_json::Value, k: &str| t[k].as_f64().unwrap();
+    let mut tiles = sheet["tiles"].as_array().unwrap().iter();
+    let t = tiles
+        .find(|t| {
+            (mil(t, "left_mil")..mil(t, "right_mil")).contains(&x)
+                && (mil(t, "bottom_mil")..mil(t, "top_mil")).contains(&y)
+        })
+        .unwrap();
+    let img = image::open(out.join(t["file"].as_str().unwrap())).unwrap();
+    let px = |v: f64| (v * tr_mcp::tiles::TILE_DPI / 1000.0) as u32;
+    let (px_x, px_y) = (px(x - mil(t, "left_mil")), px(mil(t, "top_mil") - y));
+    img.to_rgb8().get_pixel(px_x, px_y).0
+}
+
+/// Every sheet tile of an export with its bytes, in name order.
+fn tiles(out: &Path) -> Vec<(String, Vec<u8>)> {
+    let mut all: Vec<_> = std::fs::read_dir(out.join("sheets"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .map(|p| {
+            let name = p.file_name().unwrap().to_string_lossy().to_string();
+            (name, std::fs::read(&p).unwrap())
+        })
+        .collect();
+    all.sort();
+    all
+}
+
+#[test]
+fn exported_tiles_show_mentioned_names_and_images_without_a_window() {
+    let _serial = serial();
+    let export = |tag: &str, text: &str| {
+        // as in a new process: no window has decoded the image
+        tr_render::sheet::register_image_pixels(LOGO, 1, 1, vec![9, 9, 9, 255]);
+        let prj = project(tag, text);
+        let out = prj.with_file_name("export");
+        tr_mcp::export::export_design(prj.to_str().unwrap(), &out).unwrap();
+        out
+    };
+    let mentioned = export("tiles-mentioned", MENTIONED);
+    let shown = tiles(&mentioned);
+    assert!(shown == tiles(&export("tiles-typed", TYPED)), "as typed");
+    assert!(shown != tiles(&export("tiles-empty", " via  end")));
+    for ((x, y), colour) in QUARTERS.into_iter().zip(COLOURS) {
+        assert_eq!(tile_pixel(&mentioned, x, y), colour, "at {x}, {y} mil");
+    }
+    // the export's names were its own: the painter resolves the mention to nothing again
+    let text = tr_render::sheet::mention_text(MENTIONED);
+    assert_eq!(text.trim(), "via  end");
+}

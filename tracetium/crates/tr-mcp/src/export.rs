@@ -803,10 +803,13 @@ Document parameters: {}
 
 /// Render the PNG tiles of every exported sheet into `folder/sheets/` and list them in each sheet of `d`
 /// (`tile_dpi`, `tiles`: file relative to `folder`, row, col, pixel size, sheet area in mil). Returns the tile count.
-fn write_tiles(app: &TracetiumApp, d: &mut Value, folder: &Path) -> Result<usize, String> {
-    let Some(p) = app.project.as_ref() else {
+fn write_tiles(app: &mut TracetiumApp, d: &mut Value, folder: &Path) -> Result<usize, String> {
+    // what the window hands the painter when it shows a sheet: the images and the names of mentioned objects
+    app.register_sheet_image_pixels();
+    let Some(p) = app.project.as_mut() else {
         return Ok(0);
     };
+    let names = p.mention_names();
     let dir = folder.join(TILES_FOLDER);
     let mut renderer = crate::tiles::TileRenderer::new();
     let mut count = 0;
@@ -819,7 +822,9 @@ fn write_tiles(app: &TracetiumApp, d: &mut Value, folder: &Path) -> Result<usize
             continue;
         };
         let stem = crate::tiles::stem(i, &doc);
-        let tiles = renderer.sheet_tiles(&e.sheet, &dir, &stem)?;
+        let tiles = tr_render::sheet::with_mentions(names.clone(), || {
+            renderer.sheet_tiles(&e.sheet, &dir, &stem)
+        })?;
         count += tiles.len();
         let list: Vec<Value> = tiles
             .iter()
@@ -849,7 +854,7 @@ pub fn export_design(project: &str, folder: &Path) -> Result<Summary, String> {
     }
     let mut d = design_json(&mut app)?;
     std::fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
-    let tiles = write_tiles(&app, &mut d, folder)?;
+    let tiles = write_tiles(&mut app, &mut d, folder)?;
     let mut text = serde_json::to_string_pretty(&d).map_err(|e| e.to_string())?;
     text.push('\n');
     for (name, body) in [("design.json", text), ("design.md", design_md(&d))] {

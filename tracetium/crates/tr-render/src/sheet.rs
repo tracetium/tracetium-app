@@ -189,9 +189,11 @@ pub fn text_ink(o: &SchObject) -> Color32 {
 
 static IMAGES: std::sync::Mutex<Vec<(String, egui::TextureId)>> = std::sync::Mutex::new(Vec::new());
 
+/// UniqueID of an object → the text its mentions show.
+type Names = std::collections::HashMap<String, String>;
+
 /// Display text of mentioned objects by their UniqueID (see [`mention_text`]); set by the UI per open project.
-static MENTIONS: std::sync::Mutex<Option<std::collections::HashMap<String, String>>> =
-    std::sync::Mutex::new(None);
+static MENTIONS: std::sync::Mutex<Option<Names>> = std::sync::Mutex::new(None);
 
 /// Set the names object mentions show (UniqueID → wire net name / component designator) – the UI computes them from
 /// the compiled project; an empty map clears them.
@@ -204,6 +206,33 @@ thread_local! {
     /// project is open. The headless report then never depends on the names another open document set in
     /// [`MENTIONS`] (QUEUE Q-241: parallel tests in one process shared the map and the counts differed run to run).
     static HEADLESS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The names of [`with_mentions`] on this thread; `None` = the ones of the window ([`MENTIONS`]).
+    static OWN_MENTIONS: std::cell::RefCell<Option<std::rc::Rc<Names>>> =
+        const { std::cell::RefCell::new(None) };
+    /// Set by [`with_image_pixels`]: sheet images are the registered pixels, not the window's textures.
+    static OWN_PIXELS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Run `f` with `names` for the object mentions painted on this thread. The names the window uses ([`set_mentions`])
+/// stay as they are.
+pub fn with_mentions<R>(
+    names: std::collections::HashMap<String, String>,
+    f: impl FnOnce() -> R,
+) -> R {
+    let old = OWN_MENTIONS.with(|m| m.replace(Some(names.into())));
+    let r = f();
+    OWN_MENTIONS.with(|m| m.replace(old));
+    r
+}
+
+/// Run `f` for a picture painted outside the window: embedded images get the stand-in ids of their registered pixels
+/// ([`output_image`]) as in an output, because a texture of the window is unknown to another egui context. The colours
+/// stay the ones of the window.
+pub fn with_image_pixels<R>(f: impl FnOnce() -> R) -> R {
+    let old = OWN_PIXELS.with(|p| p.replace(true));
+    let r = f();
+    OWN_PIXELS.with(|p| p.set(old));
+    r
 }
 
 /// Tester issue #3: a text frame / text can hold OBJECT MENTIONS `@{"Id":"<sheet id>\<object id>","ObjectType":n}`
@@ -222,7 +251,9 @@ pub fn mention_text_counted(text: &str) -> (std::borrow::Cow<'_, str>, usize) {
     }
     let mut resolved = 0;
     let headless = HEADLESS.with(|h| h.get());
+    let own = OWN_MENTIONS.with(|m| m.borrow().clone());
     let g = MENTIONS.lock().unwrap_or_else(|e| e.into_inner());
+    let names = own.as_deref().or(g.as_ref()).filter(|_| !headless);
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(i) = rest.find("@{\"Id\":\"") {
@@ -236,7 +267,7 @@ pub fn mention_text_counted(text: &str) -> (std::borrow::Cow<'_, str>, usize) {
         let token = &after[..=end];
         let id = token["@{\"Id\":\"".len()..].split('"').next().unwrap_or("");
         let obj = id.rsplit('\\').next().unwrap_or(id);
-        if let Some(name) = g.as_ref().filter(|_| !headless).and_then(|m| m.get(obj)) {
+        if let Some(name) = names.and_then(|m| m.get(obj)) {
             out.push_str(name);
             resolved += 1;
         }
@@ -255,14 +286,15 @@ pub fn register_image(file_name: &str, tex: egui::TextureId) {
     g.push((key, tex));
 }
 
-/// The registered texture of an embedded image, if any. While an output is drawn (Smart PDF) it is the stand-in id
-/// of the image's registered pixels ([`register_image_pixels`], [`output_image`]) – the PDF writer embeds them.
+/// The registered texture of an embedded image, if any. While an output (Smart PDF) or a picture outside the window
+/// ([`with_image_pixels`]) is drawn it is the stand-in id of the image's registered pixels
+/// ([`register_image_pixels`], [`output_image`]) – the PDF writer embeds them.
 pub fn image_texture(file_name: &str) -> Option<egui::TextureId> {
     if file_name.is_empty() {
         return None;
     }
     let key = file_name.to_ascii_lowercase();
-    if crate::palette::in_output() {
+    if crate::palette::in_output() || OWN_PIXELS.with(|p| p.get()) {
         let g = IMAGE_PIXELS.lock().unwrap_or_else(|e| e.into_inner());
         return g
             .iter()
