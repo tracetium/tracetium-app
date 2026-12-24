@@ -1434,8 +1434,9 @@ fn dir_at(q: &Prim, p: Pt, from_a: bool) -> (f64, f64) {
     }
 }
 
-/// The checks of this module for the ticked `types`.
-pub(crate) fn connectivity_family(c: &Ctx, types: &BTreeSet<RuleType>) -> Vec<Violation> {
+/// The checks of this module for the ticked types.
+pub(crate) fn connectivity_family(c: &Ctx, opts: &crate::BatchOptions) -> Vec<Violation> {
+    let types = &opts.types;
     let want = [
         RuleType::NetAntennae,
         RuleType::SmdToCorner,
@@ -1468,7 +1469,7 @@ pub(crate) fn connectivity_family(c: &Ctx, types: &BTreeSet<RuleType>) -> Vec<Vi
         out.extend(uncoupled_length(c, &r));
     }
     if has(&RuleType::AcuteAngle) {
-        out.extend(notch::acute_angle(c, &r));
+        out.extend(notch::acute_angle(c, &r, opts.angle_tolerance));
     }
     if has(&RuleType::SmdNeckDown) {
         out.extend(notch::smd_neck_down(c, &r));

@@ -287,10 +287,13 @@ fn covered(r: &Routed, net: NetId, layer: u8, x: Pt, skip: [u64; 2], tracks_only
 /// of a circle leaves it at more than 90° on both sides. Two tracks give a message per notch, so a crossing gives two; a track and a pad
 /// or via give one, the sharpest.
 ///
+/// `tolerance`: degrees below the limit that still pass (0 for the rule, see `BatchOptions::angle_tolerance`).
+///
 /// Not the same as the reference: it handles circles and arcs in steps and shows a few degrees more on tracks of up
 /// to 5 mil; no formula was found for either, so the exact edges are used here.
-pub(crate) fn acute_angle(c: &Ctx, r: &Routed) -> Vec<Violation> {
+pub(crate) fn acute_angle(c: &Ctx, r: &Routed, tolerance: f64) -> Vec<Violation> {
     let mut out = Vec::new();
+    let slack = tolerance.max(ROUNDING);
     let limit_of = |id: u64| -> Option<(&tr_model::Rule, f64, bool)> {
         let rule = model_rule(c, &RuleType::AcuteAngle, id)?;
         match rule.kind {
@@ -308,7 +311,7 @@ pub(crate) fn acute_angle(c: &Ctx, r: &Routed) -> Vec<Violation> {
                       layer: u8,
                       ids: [u64; 2],
                       what: String| {
-        let (ang_s, min_s) = f64_pair(angle, min, 1, 6);
+        let (ang_s, min_s) = f64_pair(angle, min, 1, 9);
         let message = format!(
             "Acute Angle: {} {what} at {ang_s}° < {min_s}°{}",
             c.text(ids[0]),
@@ -358,7 +361,7 @@ pub(crate) fn acute_angle(c: &Ctx, r: &Routed) -> Vec<Violation> {
             let joint = if arcs { smooth_joint(q, o) } else { None };
             for (angle, x) in notches(&edges, &edges_of(o)) {
                 let x = whole(x);
-                if angle >= min - ROUNDING
+                if angle >= min - slack
                     || joint.is_some_and(|p| dist(p, x) <= 2.0 * q.hw.max(o.hw) as f64)
                     || covered(r, q.net, q.layer, x, [q.id, o.id], tracks_only)
                 {
@@ -383,7 +386,7 @@ pub(crate) fn acute_angle(c: &Ctx, r: &Routed) -> Vec<Violation> {
                 .into_iter()
                 .map(|(angle, x)| (angle, whole(x)))
                 .filter(|(angle, x)| {
-                    *angle < min - ROUNDING && !covered(r, net, layer, *x, [q.id, id], false)
+                    *angle < min - slack && !covered(r, net, layer, *x, [q.id, id], false)
                 })
                 .min_by(|a, b| a.0.total_cmp(&b.0));
             if let Some(at) = sharpest {

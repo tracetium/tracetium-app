@@ -900,6 +900,44 @@ fn acid_traps_are_sharp_corners_and_only_warn() {
     assert_eq!(r.summary[8].limit.0, "90° at least");
 }
 
+/// Right angles turned in steps of 1°, their ends rounded to the file grid: no acid trap (Q-431).
+#[test]
+fn turned_right_angles_on_the_file_grid_are_no_acid_traps() {
+    let l = || Limits {
+        acute_angle_deg: Some(Number {
+            value: 90.0,
+            unverified: false,
+        }),
+        ..Default::default()
+    };
+    let f = tr_model::units::file_len;
+    for shape in ["corner", "tee", "pad"] {
+        for deg in 0..360 {
+            let (s, c) = f64::from(deg).to_radians().sin_cos();
+            // `u` along the first track, `v` across it, in µm
+            let at = |u: f64, v: f64| {
+                let (x, y) = (20_000.0 + u * c - v * s, 20_000.0 + u * s + v * c);
+                let um = |v: f64| f((v * UM as f64).round() as i64);
+                tr_model::Point::new(um(x), um(y))
+            };
+            let mut b = empty_board();
+            let a = b.net("A");
+            let from = if shape == "tee" { -3_000.0 } else { 0.0 };
+            b.add_track(TOP, at(from, 0.0), at(3_000.0, 0.0), 200 * UM, Some(a));
+            if shape == "pad" {
+                let side = tr_model::PadShape::rect(1_500 * UM, 600 * UM);
+                let id = b.add_smd_pad(None, "1", at(0.0, 0.0), TOP, side, Some(a));
+                b.pad_mut(id).unwrap().rotation = deg.into();
+            } else {
+                b.add_track(TOP, at(0.0, 0.0), at(0.0, 3_000.0), 200 * UM, Some(a));
+            }
+            let r = check(&b.build(), l());
+            let v = of(&r, DfmCheck::AcidTrap);
+            assert!(v.is_empty(), "{shape} at {deg}°: {}", v[0].message);
+        }
+    }
+}
+
 fn pads(gap_um: i64, expansion: Expansion) -> Board {
     let mut b = empty_board();
     b.add_rule(
