@@ -6,6 +6,7 @@
 
 mod blank;
 mod board;
+mod field_edits;
 mod fields;
 mod generated_io;
 mod import_arcs_vias_pads;

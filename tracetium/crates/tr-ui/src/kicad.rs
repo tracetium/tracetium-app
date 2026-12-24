@@ -824,8 +824,9 @@ impl OpenProject {
             ds.file = Ok(fresh);
             ed.mark_saved();
         }
+        let notes: String = patched.notes.iter().map(|n| format!("; {n}")).collect();
         Ok(format!(
-            "Saved {} (KiCad format {version} kept: {} changed, {} added, {} removed{})",
+            "Saved {} (KiCad format {version} kept: {} changed, {} added, {} removed{}{notes})",
             path.display(),
             patched.changed,
             patched.added,

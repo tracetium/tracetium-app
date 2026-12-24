@@ -9,7 +9,7 @@
 //! Every model object remembers the list it came from ([`Link`]) so a later save can patch exactly that list.
 
 use crate::num::{decimal, mm_to_coord};
-use crate::sexpr::{Doc, Node, ParseError};
+use crate::sexpr::{Doc, Kind, Node, ParseError};
 use crate::symbols::{flag, read_symbols, Graphic, LibSymbol};
 use tr_model::sch::{Props, SchFont, SchId, SchKind, SchObject, Sheet};
 use tr_model::units::{Coord, Point, UNITS_PER_MM};
@@ -297,9 +297,7 @@ impl<'a> Builder<'a> {
             .unwrap_or_default()
     }
     fn hidden(&self, n: &Node) -> bool {
-        flag(n, self.src, "hide")
-            || n.child(self.src, "effects")
-                .is_some_and(|e| flag(e, self.src, "hide"))
+        field_hidden(n, self.src)
     }
     fn uuid(&self, n: &Node) -> String {
         n.prop(self.src, "uuid")
@@ -465,7 +463,8 @@ impl<'a> Builder<'a> {
             if !p.is(src, "property") {
                 continue;
             }
-            let (Some(name), Some(text)) = (p.arg(src, 0), p.arg(src, 1)) else {
+            let first = field_base(p, src);
+            let (Some(name), Some(text)) = (p.arg(src, first), p.arg(src, first + 1)) else {
                 continue;
             };
             let at = self.at(p, "at").unwrap_or(origin);
@@ -775,6 +774,29 @@ pub fn field_view(place: Placement, angle: i32, side: u8, height: u8) -> (u8, u8
         2 - height.min(2)
     };
     (orientation, height * 3 + side)
+}
+
+/// The argument of a `(property …)` list its name is: the first – the second behind the bare word `private`
+/// (`(property private "name" "value" …)`). The value follows the name.
+pub(crate) fn field_base(n: &Node, src: &str) -> usize {
+    match n.args() {
+        [Node {
+            kind: Kind::Atom(word),
+            ..
+        }, name, ..]
+            if word.get(src) == "private" && !name.is_list() =>
+        {
+            1
+        }
+        _ => 0,
+    }
+}
+
+/// Is a `(property …)` list hidden? The word or list `hide` stands in the list itself or in its `(effects …)`.
+pub(crate) fn field_hidden(n: &Node, src: &str) -> bool {
+    flag(n, src, "hide")
+        || n.child(src, "effects")
+            .is_some_and(|e| flag(e, src, "hide"))
 }
 
 /// `(effects … (justify left|right top|bottom))` of a text list → (side, height): side 0 left, 1 centre, 2 right;
