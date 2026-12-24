@@ -333,6 +333,8 @@ fn template_record<'a>(recs: &[&'a [u8]], prefer_len: Option<usize>) -> Option<&
         .copied()
 }
 
+#[path = "pcbwrite_reliefs.rs"]
+mod reliefs;
 // Q-121: the Polygons6 record patching (Pour Over, shelved, pour settings) lives in its own file (G23 ceiling)
 #[path = "pcbwrite_polygons.rs"]
 mod polygons;
@@ -6616,6 +6618,7 @@ fn write_pcbdoc_on(
                 .sum::<usize>();
         }
         renumber_side_streams(&mut streams, &structure, &mut stats)?;
+        reliefs::renumber(&mut streams, &structure, &mut stats)?;
     }
     // SmartUnions (type 9 parametric rectangles): RefEDA rebuilds the members from the union on load, so an edited member
     // must either move the union (pure translation of all members) or leave it (docs/smartunion.md)
