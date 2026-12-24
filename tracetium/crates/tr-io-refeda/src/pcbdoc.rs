@@ -6,7 +6,7 @@
 //! lengths with unit suffix ("12.5mil"). Binary streams: u8 record type + u32 length + body; the common primitive head is
 //! `layer u8 | flags u16 | net u16 | polygon u16 | component u16 | 4 bytes`, coordinates i32 in 1/10000 mil.
 
-use crate::records::parse_props;
+use crate::records::{parse_props, PropsView};
 use std::collections::HashMap;
 use std::io::Read;
 use tr_model::layer::{CopperKind, DielectricKind, Layer, Side, StackEntry, Stackup};
@@ -112,6 +112,19 @@ fn text_records(data: &[u8]) -> Vec<Props> {
         let n = u32::from_le_bytes([data[i], data[i + 1], data[i + 2], data[i + 3]]) as usize;
         let end = (i + 4 + n).min(data.len());
         out.push(parse_props(&data[i + 4..end]));
+        i = end;
+    }
+    out
+}
+
+/// [`text_records`] borrowed from `data`, for streams whose records are only looked up.
+fn text_views(data: &[u8]) -> Vec<PropsView<'_>> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i + 4 <= data.len() {
+        let n = u32::from_le_bytes([data[i], data[i + 1], data[i + 2], data[i + 3]]) as usize;
+        let end = (i + 4).saturating_add(n).min(data.len());
+        out.push(PropsView::parse(&data[i + 4..end]));
         i = end;
     }
     out
@@ -914,10 +927,8 @@ pub fn read_pcbdoc_mapped(
 
     // nets (index = position in the stream)
     let mut nets: Vec<NetId> = Vec::new();
-    for p in stream(&mut comp, "/Nets6/Data")
-        .map(|d| text_records(&d))
-        .unwrap_or_default()
-    {
+    let data = stream(&mut comp, "/Nets6/Data").unwrap_or_default();
+    for p in text_views(&data) {
         let id = b.net(p.get("NAME").unwrap_or(""));
         // Q-093: the colour of the net's connection lines and its "Hide Connections" switch
         let color = p.get("COLOR").and_then(|v| v.trim().parse::<u32>().ok());
@@ -999,10 +1010,8 @@ pub fn read_pcbdoc_mapped(
     // components
     let mut comps: Vec<ComponentId> = Vec::new();
     let mut comp_show: HashMap<ComponentId, (bool, bool)> = HashMap::new();
-    for p in stream(&mut comp, "/Components6/Data")
-        .map(|d| text_records(&d))
-        .unwrap_or_default()
-    {
+    let data = stream(&mut comp, "/Components6/Data").unwrap_or_default();
+    for p in text_views(&data) {
         let side = if p
             .get("LAYER")
             .is_some_and(|l| l.eq_ignore_ascii_case("BOTTOM"))
