@@ -1826,21 +1826,25 @@ $sd21Text = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File
 $sd21Notes = @()
 $sd21Parts = 0
 $sd21CopyOk = $false
+# Q-466: the texts of the turned copy at their automatic places, level
+$sd21Texts = 0
 foreach ($sd21R in ($sd21Text -split "\|RECORD=" | Select-Object -Skip 1)) {
     $sd21Rec = (($sd21R -split [char]0)[0]) + "|"
     $sd21X = 0; $sd21Y = 0
     if ($sd21Rec -match "(?i)\|Location\.X=(-?\d+)\|") { $sd21X = [int]$Matches[1] }
     if ($sd21Rec -match "(?i)\|Location\.Y=(-?\d+)\|") { $sd21Y = [int]$Matches[1] }
     if ($sd21Rec.StartsWith("28|")) { $sd21Notes += "$sd21X,$sd21Y" }
+    if ($sd21Rec.StartsWith("34|") -and $sd21X -eq 430 -and $sd21Y -eq 160 -and $sd21Rec.Contains("|Text=R1|") -and -not $sd21Rec.Contains("|Orientation=")) { $sd21Texts++ }
+    if ($sd21Rec.StartsWith("41|") -and $sd21X -eq 430 -and $sd21Y -eq 130 -and $sd21Rec.Contains("|Text=10k|") -and -not $sd21Rec.Contains("|Orientation=")) { $sd21Texts++ }
     if ($sd21Rec.StartsWith("1|")) {
         $sd21Parts++
         if ($sd21X -eq 450 -and $sd21Y -eq 150 -and $sd21Rec.Contains("|Orientation=1|") -and ($sd21Rec -match "\|UniqueID=([^|]+)\|") -and $Matches[1] -ne "ABCDEFGH") { $sd21CopyOk = $true }
     }
 }
 $sd21NotesOk = (($sd21Notes | Sort-Object) -join " ") -eq "50,150 50,50 600,300"
-$sheetdupOk = $sd21NotesOk -and ($sd21Parts -eq 2) -and $sd21CopyOk -and ($usd21.ok -eq $true) -and ($usd21.steps_done -eq $usd21.steps_total)
+$sheetdupOk = $sd21NotesOk -and ($sd21Parts -eq 2) -and $sd21CopyOk -and ($sd21Texts -eq 2) -and ($usd21.ok -eq $true) -and ($usd21.steps_done -eq $usd21.steps_total)
 $sheetsOk = $sheetsOk -and $sheetdupOk; Note-Sheets 'install_test.ps1:1137 $sheetsOk = $sheetsOk -and $sheetdupOk'
-Write-Host "Q-021 sheetdup $sd21NotesOk $sd21Parts $sd21CopyOk"
+Write-Host "Q-021 sheetdup $sd21NotesOk $sd21Parts $sd21CopyOk $sd21Texts"
 # QUEUE Q-056: Place > Power Port GND / VCC presets + Properties > Style on Child.SchDoc (file units of 10 mil) - GND at
 # 500,150 pointing down (Orientation=3) changed to Earth (Style=6), VCC at 580,150 Bar (Style=2) pointing up (Orientation=1)
 $upw56F = Join-Path $Out "ui_script_pwrstyle.json"

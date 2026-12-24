@@ -35,12 +35,20 @@ pub fn settle_texts(clip: &mut [SchObject]) {
     if part.kind != SchKind::Component {
         return;
     }
-    let children: Vec<&SchObject> = rest.iter().collect();
+    // a component of several parts was not measured: only its Comment moves, as if it were the only text
+    let several = part.part_count > 2;
+    let stays = |o: &SchObject| match o.kind {
+        SchKind::Designator => several,
+        SchKind::Parameter => several && !o.name.eq_ignore_ascii_case("Comment"),
+        _ => false,
+    };
+    let (at, children): (Vec<usize>, Vec<&SchObject>) =
+        (1..).zip(rest).filter(|(_, o)| !stays(o)).unzip();
     let places = tr_edit::autotext::places(part, &children, &|_| mil(100.0)).unwrap_or_default();
-    for (k, at) in places {
+    for (k, place) in places {
         // a hidden text keeps the place it has in the library (measured without a turn)
-        if let Some(o) = clip.get_mut(k + 1).filter(|o| !o.hidden) {
-            tr_edit::autotext::put(o, at);
+        if let Some(o) = clip.get_mut(at[k]).filter(|o| !o.hidden) {
+            tr_edit::autotext::put(o, place);
         }
     }
 }

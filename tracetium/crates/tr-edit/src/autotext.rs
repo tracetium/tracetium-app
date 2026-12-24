@@ -3,7 +3,8 @@
 //! where the rows are.
 //!
 //! The sheet editor leaves the parts that were not measured as they turn (see [`measured`]).
-use tr_model::sch::{SchKind, SchObject};
+use std::collections::BTreeMap;
+use tr_model::sch::{SchId, SchKind, SchObject, Sheet};
 use tr_model::units::{mil, Coord, Point, Rect};
 
 /// Free room between the end of a pin and a text.
@@ -196,6 +197,38 @@ pub fn put(o: &mut SchObject, place: Point) -> bool {
     o.justification = 0;
     o.touch();
     true
+}
+
+/// The places the texts of whole parts take after a turn or mirror: `(index in objects, bottom left corner)`. `objects`
+/// are the turned objects with all their children, on `sheet` or a clip that is to be placed there (an `owner` is the
+/// `id` of another one of them). Only for sheets of the reference format, which carry a file header record: KiCad
+/// sheets have their own rule, library symbols none. Parts that were not measured give no places ([`measured`]).
+pub fn after_turn(sheet: &Sheet, objects: &[&SchObject]) -> Vec<(usize, Point)> {
+    if sheet.header.get("HEADER").is_none() {
+        return Vec::new();
+    }
+    let mut children: BTreeMap<SchId, Vec<usize>> = BTreeMap::new();
+    for (k, o) in objects.iter().enumerate() {
+        if let Some(owner) = o.owner {
+            children.entry(owner).or_default().push(k);
+        }
+    }
+    let height = |o: &SchObject| {
+        let size = sheet.font(o.font_id).map_or(10, |f| f.size);
+        mil(f64::from(size) * 10.0)
+    };
+    let mut out = Vec::new();
+    for part in objects.iter().filter(|o| o.kind == SchKind::Component) {
+        let Some(at) = children.get(&part.id) else {
+            continue;
+        };
+        let kids: Vec<&SchObject> = at.iter().map(|&k| objects[k]).collect();
+        if measured(part, &kids) {
+            let places = places(part, &kids, &height).unwrap_or_default();
+            out.extend(places.into_iter().map(|(k, place)| (at[k], place)));
+        }
+    }
+    out
 }
 
 /// Was the automatic position of a part like this one measured on a sheet? A component of several parts was not, nor
