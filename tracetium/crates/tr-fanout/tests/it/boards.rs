@@ -1,7 +1,7 @@
 //! Synthetic parts and boards.
 use tr_model::{
-    Board, BoardBuilder, ComponentId, Coord, Layer, PadShape, Point, Range3, Rect, RuleKind, Scope,
-    Side,
+    Board, BoardBuilder, ComponentId, Coord, Layer, PadShape, PadStack, Point, Range3, Rect,
+    RuleKind, Scope, Side,
 };
 
 pub fn um(v: f64) -> Coord {
@@ -28,8 +28,7 @@ pub const FINE: Rules = Rules {
 
 /// An empty board of 40 × 40 mm with four copper layers and one rule of every type new copper can break.
 pub fn board(r: &Rules) -> BoardBuilder {
-    let mut b = BoardBuilder::new();
-    b.stackup(tr_model::Stackup::standard(4));
+    let mut b = BoardBuilder::new(4, um(1600.0));
     b.outline_rect(Rect::new(at(0.0, 0.0), at(40.0, 40.0)));
     let range = |(min, preferred): (f64, f64)| Range3 {
         min: um(min),
@@ -60,11 +59,8 @@ pub fn board(r: &Rules) -> BoardBuilder {
             "Outline",
             RuleKind::BoardOutlineClearance { gap: um(300.0) },
         ),
-        ("Annular", RuleKind::MinimumAnnularRing { min: um(75.0) }),
-        (
-            "Sliver",
-            RuleKind::MinimumSolderMaskSliver { gap: um(50.0) },
-        ),
+        ("Annular", RuleKind::MinAnnularRing { ring: um(75.0) }),
+        ("Sliver", RuleKind::MinSolderMaskSliver { width: um(50.0) }),
         ("Antennae", RuleKind::NetAntennae { tolerance: 0 }),
     ];
     for (name, k) in kinds {
@@ -94,7 +90,7 @@ impl Placer {
         y: f64,
         size: (f64, f64),
         net: Option<&str>,
-    ) {
+    ) -> tr_model::PadId {
         let net = net.map(|n| b.net(n));
         let p = (self.pos + at(x, y)).rotated(self.pos, self.deg);
         let layer = match self.side {
@@ -104,6 +100,7 @@ impl Placer {
         let shape = PadShape::rect(um(size.0 * 1000.0), um(size.1 * 1000.0));
         let id = b.add_smd_pad(Some(self.id), name, p, layer, shape, net);
         b.pad_mut(id).unwrap().rotation = self.deg;
+        id
     }
 }
 
@@ -141,7 +138,13 @@ pub fn bga(b: &mut BoardBuilder, name: &str, pos: Point, deg: f64, n: usize) -> 
         for k in 0..n {
             let net = format!("{name}_{r}_{k}");
             let (x, y) = ((k as f64 - mid) * 0.8, (r as f64 - mid) * 0.8);
-            c.pad(b, &format!("{r}_{k}"), x, y, (0.35, 0.35), Some(&net));
+            let id = c.pad(b, &format!("{r}_{k}"), x, y, (0.35, 0.35), Some(&net));
+            if let Some(p) = b.pad_mut(id) {
+                p.stack = PadStack::Smd {
+                    layer: Layer::Copper(0),
+                    shape: PadShape::round(um(350.0)),
+                };
+            }
         }
     }
     c.id

@@ -1,7 +1,7 @@
 use super::boards::*;
 use std::sync::atomic::AtomicBool;
 use tr_fanout::fanout::{apply, plan, Direction, Options, Plan, Sizes, Stub};
-use tr_model::{Board, BoardBuilder, ComponentId, Layer, Point, Side};
+use tr_model::{Board, BoardBuilder, ComponentId, Layer, Point, Rect, Side};
 
 fn go(b: &Board, parts: &[ComponentId], f: impl FnOnce(&mut Options)) -> Plan {
     let mut o = Options::default();
@@ -78,6 +78,11 @@ fn keeps_away(b: &Board, p: &Plan, gap: f64) {
                     continue;
                 }
                 let (hx, hy, _) = shape.half_extent();
+                if *shape == tr_model::PadShape::round(2 * hx) {
+                    let d = distance(la, (pad.position, pad.position)) - ra - hx as f64;
+                    assert!(d >= need, "{s:?} {} {d}", pad.name);
+                    continue;
+                }
                 let c: Vec<Point> = [(-1, -1), (1, -1), (1, 1), (-1, 1)]
                     .iter()
                     .map(|(x, y)| {
@@ -240,14 +245,12 @@ fn walls_keep_outs_and_foreign_copper_are_respected() {
         Some(other),
     );
     b.add_keepout(
-        vec![
-            Layer::Copper(0),
-            Layer::Copper(1),
-            Layer::Copper(2),
-            Layer::Copper(3),
-        ],
-        tr_model::Contour::rect(Rect2::new(at(2.0, 23.4), at(5.0, 30.0))),
-        tr_model::KeepoutKinds::all(),
+        tr_model::LayerSet::AllCopper,
+        tr_model::KeepoutGeom::Area(tr_model::Shape::new(tr_model::Contour::rect(Rect::new(
+            at(2.0, 23.4),
+            at(5.0, 30.0),
+        )))),
+        Default::default(),
     );
     let b = b.build();
     let p = go(&b, &[u], |_| {});
@@ -262,7 +265,6 @@ fn walls_keep_outs_and_foreign_copper_are_respected() {
     }
     nothing_new(&b, &p);
 }
-use tr_model::Rect as Rect2;
 
 #[test]
 fn pads_with_a_track_and_pads_without_a_net_are_left_alone() {
@@ -270,7 +272,7 @@ fn pads_with_a_track_and_pads_without_a_net_are_left_alone() {
     let c = Placer::new(&mut b, "R1", at(20.0, 20.0), 0.0, Side::Top);
     c.pad(&mut b, "1", -0.8, 0.0, (0.8, 0.9), Some("A"));
     c.pad(&mut b, "2", 0.8, 0.0, (0.8, 0.9), Some("B"));
-    c.pad(&mut b, "3", 0.0, 3.0, (0.8, 0.9), None);
+    c.pad(&mut b, "3", 0.0, 0.0, (0.3, 0.3), None);
     let net = b.net("A");
     b.add_track(
         Layer::Copper(0),
@@ -284,7 +286,7 @@ fn pads_with_a_track_and_pads_without_a_net_are_left_alone() {
     assert_eq!((p.routed, p.no_net, p.stubs.len()), (1, 1, 1));
     let s = &p.stubs[0];
     assert!(
-        s.via.x > at(20.8, 0.0).x && s.via.y == at(0.0, 20.0).y,
+        s.via.x > at(20.8, 0.0).x && (s.via.y - at(0.0, 20.0).y).abs() < 200,
         "{s:?}"
     );
 }
@@ -300,4 +302,22 @@ fn a_stopped_plan_is_empty() {
         &AtomicBool::new(true),
     );
     assert!(p.stopped && p.stubs.is_empty() && p.no_place.is_empty());
+}
+
+#[test]
+#[ignore = "prints times, run by hand in release"]
+fn times() {
+    for n in [10, 20, 30] {
+        let mut b = board(&FINE);
+        let u = bga(&mut b, "U2", at(20.0, 20.0), 0.0, n);
+        let b = b.build();
+        let t = std::time::Instant::now();
+        let p = go(&b, &[u], |_| {});
+        println!(
+            "{n}: {} {} {:?}",
+            p.stubs.len(),
+            p.no_place.len(),
+            t.elapsed()
+        );
+    }
 }

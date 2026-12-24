@@ -3940,6 +3940,7 @@ dependencies = [
  "tr-conn",
  "tr-edit",
  "tr-export",
+ "tr-fanout",
  "tr-geom",
  "tr-io-kicad",
  "tr-io-refeda",

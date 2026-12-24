@@ -176,10 +176,10 @@ fn add(a: V, b: V, k: f64) -> V {
 fn turn(v: V, deg: f64) -> V {
     // exact for right angles, so that a part at 90° gets the same stubs as at 0°
     let (s, c) = match deg.rem_euclid(360.0) {
-        a if a == 0.0 => (0.0, 1.0),
-        a if a == 90.0 => (1.0, 0.0),
-        a if a == 180.0 => (0.0, -1.0),
-        a if a == 270.0 => (-1.0, 0.0),
+        0.0 => (0.0, 1.0),
+        90.0 => (1.0, 0.0),
+        180.0 => (0.0, -1.0),
+        270.0 => (-1.0, 0.0),
         a => a.to_radians().sin_cos(),
     };
     (v.0 * c - v.1 * s, v.0 * s + v.1 * c)

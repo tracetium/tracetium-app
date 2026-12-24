@@ -38,6 +38,7 @@ fn sample() -> Net {
     ids.insert("v1", v1.into());
     ids.insert("v2", v2.into());
     b.add_polygon(
+        "GND",
         Layer::Copper(1),
         tr_model::Contour::rect(tr_model::Rect::new(at(1.0, 1.0), at(39.0, 39.0))),
         Some(gnd),

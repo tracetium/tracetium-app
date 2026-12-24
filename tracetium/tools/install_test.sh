@@ -1641,6 +1641,12 @@ pourhatch_saved = [len(_php), all(k in (_php[1] if len(_php) > 1 else "") for k 
 pourhatch_ok = pourhatch_saved == [2, True, True, True, 0]
 sheets_ok = sheets_ok and uphh.get("ok") is True and uphh.get("steps_done") == uphh.get("steps_total") and pourhatch_ok
 note_sheets("install_test.sh Q-121 pourhatch_ok")
+# QUEUE Q-507 fanout: the connection of R1 (a track and a via) is gone, two stubs with a via each are saved
+ufo = json.load(open(os.path.join(sys.argv[6], "ui_script_fanout.json")))
+_fof = os.path.join(sys.argv[6], "sample_fanout", "Demo.PcbDoc")
+fanout_saved = [int.from_bytes(_cfb_stream(_fof, s)[:4], "little") for s in ("Tracks6/Header", "Vias6/Header")] if os.path.isfile(_fof) else []
+sheets_ok = sheets_ok and ufo.get("ok") is True and ufo.get("steps_done") == ufo.get("steps_total") and fanout_saved == [2, 2]
+note_sheets(f"install_test.sh Q-507 fanout: saved tracks and vias {fanout_saved}")
 # Q-374 fillextras: exactly three saved fills (Fills6 bodies: layer u8 0 – 1 top / 32 bottom, net u16 3 – index in Nets6,
 # 0xffff none, corners 4 x i32 13..29 in 1e-4 mil, within 0.1 mm): the one over R1 pad 1 took its net GND, the one after L
 # is on the bottom layer, the Alt one keeps the second corner at y 850 (the click was at 860); the last two have no net
