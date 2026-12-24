@@ -131,7 +131,7 @@ rule_types! {
     MaximumViaCount = 18, Some("MaximumViaCount"), "Maximum Via Count", HighSpeed, false, NotYet;
     MinimumAnnularRing = 19, Some("MinimumAnnularRing"), "Minimum Annular Ring", Manufacturing, false, Checked;
     PolygonConnect = 20, Some("PolygonConnect"), "Polygon Connect Style", Plane, true, Config;
-    AcuteAngle = 21, Some("AcuteAngle"), "Acute Angle", Manufacturing, false, NotYet;
+    AcuteAngle = 21, Some("AcuteAngle"), "Acute Angle", Manufacturing, false, Checked;
     RoomDefinition = 22, None, "Room Definition", Placement, false, NotYet;
     SmdToCorner = 23, Some("SMDToCorner"), "SMD To Corner", Smt, false, Checked;
     ComponentClearance = 24, Some("ComponentClearance"), "Component Clearance", Placement, true, Checked;
@@ -157,7 +157,7 @@ rule_types! {
     FabricationTestPointUsage = 44, Some("FabricationTestPointUsage"), "Fabrication Testpoint Usage", Testpoint, false, Config;
     UnConnectedPin = 45, Some("UnConnectedPin"), "Un-Connected Pin", Electrical, false, Checked;
     SmdToPlane = 46, Some("SMDToPlane"), "SMD To Plane", Smt, false, Checked;
-    SmdNeckDown = 47, Some("SMDNeckDown"), "SMD Neck-Down", Smt, false, NotYet;
+    SmdNeckDown = 47, Some("SMDNeckDown"), "SMD Neck-Down", Smt, false, Checked;
     LayerPairs = 48, Some("LayerPairs"), "Layer Pairs", Manufacturing, false, NotYet;
     FanoutControl = 49, Some("FanoutControl"), "Fanout Control", Routing, false, Config;
     Height = 50, Some("Height"), "Height", Placement, false, Checked;

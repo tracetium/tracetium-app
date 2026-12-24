@@ -8,6 +8,7 @@
 #![forbid(unsafe_code)]
 
 pub mod board;
+pub(crate) mod board_edge;
 pub mod boolean;
 pub mod check;
 pub mod conn;
@@ -20,13 +21,16 @@ pub mod holes;
 pub mod index;
 pub mod model;
 pub mod neck;
+mod other_objects;
 pub mod outline_ops;
 pub mod plane;
 pub mod pour;
+mod pour_kinds;
 pub mod prof;
 pub mod ratsnest;
 pub mod routed;
 pub mod shape;
+pub mod spokes;
 pub mod stored;
 pub mod synth;
 pub mod tiled;

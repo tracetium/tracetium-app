@@ -462,6 +462,29 @@ fn an_auto_junction_follows_the_wires_and_sheet_entries_stay_on_their_symbol() {
     assert_eq!(dots(&mut h), [Point::mil(5000., 1000.)]);
 }
 
+/// A part and the wire on its pin moved by a length in mm so that the pin lies across the sheet corner (x = 0): the wire
+/// is still on the pin after save and open (QUEUE Q-282: the two came back 2.54 nm apart, an open connection).
+#[test]
+fn a_part_moved_in_mm_across_the_sheet_corner_keeps_its_wire_after_save_and_open() {
+    let mut h = sheet("corner");
+    select(&mut h, &["A", "wire"]);
+    move_by(&mut h, "-30.01mm", "");
+    let ends = |s: &tr_model::sch::Sheet| {
+        let pin = s.of_kind(SchKind::Pin).next().unwrap();
+        let wire = s.of_kind(SchKind::Wire).next().unwrap();
+        assert!(pin.location.x < 0 && pin.pin_end().x > 0, "{pin:?}");
+        (pin.pin_end(), wire.points[0])
+    };
+    let (pin, wire) = ends(&ed(&mut h).sheet);
+    assert_eq!(pin, wire, "before saving");
+    let path = std::env::temp_dir()
+        .join(format!("tr-ui-align-corner-{}", std::process::id()))
+        .join(DOC);
+    h.state_mut().project.as_mut().unwrap().save(DOC).unwrap();
+    let (pin, wire) = ends(&tr_io_refeda::schdoc::read_schdoc(&path).unwrap());
+    assert_eq!(pin, wire, "after saving");
+}
+
 #[test]
 fn aligned_parts_are_saved_at_their_new_place() {
     let mut h = sheet("saved");

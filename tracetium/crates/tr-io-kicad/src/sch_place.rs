@@ -199,6 +199,7 @@ impl Library {
         let Some(root) = doc.root().filter(|r| r.is(src, "kicad_symbol_lib")) else {
             return Err("not a symbol library file (no kicad_symbol_lib list)".into());
         };
+        crate::range::check(root, src).map_err(|e| format!("the file is damaged ({e})"))?;
         let version = root
             .prop(src, "version")
             .and_then(|v| v.parse().ok())

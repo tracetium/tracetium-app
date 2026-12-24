@@ -3,9 +3,26 @@
 
 use std::collections::BTreeSet;
 use std::path::Path;
-use tr_io_kicad::project::{instance_designators, read_design};
+use tr_io_kicad::project::{instance_designators, read_design, DesignSheet};
+use tr_model::sch::SchKind;
 
 fn nets(rel: &str) -> BTreeSet<String> {
+    let (_, nl) = compiled(rel);
+    nl.nets
+        .iter()
+        .map(|n| {
+            n.pins
+                .iter()
+                .map(|p| format!("{}.{}", p.designator, p.pin))
+                .filter(|p| !p.starts_with('#'))
+                .collect::<BTreeSet<_>>()
+        })
+        .filter(|n| n.len() > 1)
+        .map(|n| n.into_iter().collect::<Vec<_>>().join(" "))
+        .collect()
+}
+
+fn compiled(rel: &str) -> (Vec<DesignSheet>, tr_conn::Netlist) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures")
         .join(rel);
@@ -31,18 +48,7 @@ fn nets(rel: &str) -> BTreeSet<String> {
             ..Default::default()
         },
     );
-    nl.nets
-        .iter()
-        .map(|n| {
-            n.pins
-                .iter()
-                .map(|p| format!("{}.{}", p.designator, p.pin))
-                .filter(|p| !p.starts_with('#'))
-                .collect::<BTreeSet<_>>()
-        })
-        .filter(|n| n.len() > 1)
-        .map(|n| n.into_iter().collect::<Vec<_>>().join(" "))
-        .collect()
+    (design, nl)
 }
 
 fn set(v: &[&str]) -> BTreeSet<String> {
@@ -153,4 +159,44 @@ fn design_structure() {
             ("sheet_instances".to_string(), 1)
         ]
     );
+}
+
+/// Cross Probe of a bus (Q-233): its lines and entries stand for the nets of its members, and for nothing else.
+#[test]
+fn a_bus_stands_for_the_nets_of_its_members() {
+    let (design, nl) = compiled("busprobe/busprobe.kicad_sch");
+    // the parts on the nets of every bus line and entry of the root sheet, one text per object
+    let sheet = &design[0].file.as_ref().unwrap().sheet;
+    let parts_of = |kind| -> BTreeSet<String> {
+        sheet
+            .of_kind(kind)
+            .map(|o| {
+                let link = nl
+                    .links
+                    .iter()
+                    .find(|l| l.doc == design[0].doc && l.object == o.id);
+                let nets = link.map(|l| l.nets.as_slice()).unwrap_or_default();
+                let of_net = |n: &String| {
+                    let net = nl.nets.iter().find(|x| x.name == *n).unwrap();
+                    let mut parts: Vec<&str> =
+                        net.pins.iter().map(|p| p.designator.as_str()).collect();
+                    parts.sort_unstable();
+                    parts.join("+")
+                };
+                nets.iter().map(of_net).collect::<Vec<_>>().join(" ")
+            })
+            .collect()
+    };
+    // C[0..3] is on the pin C[2..3]: C0 is the child's C2 (RS2), C1 its C3; the C2 of the root sheet stays alone
+    let labelled = [
+        "RG0+RH0 RG1+RH1",
+        "RK0+RL0 RK1+RL1",
+        "RP0+RQ0 RP1+RQ1",
+        "RS2+RT0 RS3 RT2",
+    ];
+    assert_eq!(parts_of(SchKind::BusEntry), set(&labelled));
+    // the bus without a label or an entry, between two sheet pins
+    let mut lines = set(&labelled);
+    lines.insert("RD0+RE0 RD1+RE1".into());
+    assert_eq!(parts_of(SchKind::Bus), lines);
 }

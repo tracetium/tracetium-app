@@ -22,7 +22,7 @@ type Contacts = BTreeMap<(usize, usize), (i64, i64)>;
 
 /// The points `o` connects at: its hot spots, both ends of a port as the netlist has them, both ends of a bus entry.
 /// (A drag stretches wires at the hot spots alone, so they are not extended there.)
-fn ends(sheet: &Sheet, o: &SchObject) -> Vec<Point> {
+pub fn connection_points(sheet: &Sheet, o: &SchObject) -> Vec<Point> {
     match o.kind {
         SchKind::Junction => Vec::new(), // joins others, see `contacts`
         SchKind::Pin if !sheet.child_visible(o) => Vec::new(),
@@ -32,7 +32,7 @@ fn ends(sheet: &Sheet, o: &SchObject) -> Vec<Point> {
     }
 }
 
-/// The pairs of objects that connect by touching, with (one of) their points: an end ([`ends`]: shown pin end, wire
+/// The pairs of objects that connect by touching, with (one of) their points: an end ([`connection_points`]: shown pin end, wire
 /// vertex, net label, power port, port, sheet entry, bus entry) on an end or on a wire / bus segment of the other
 /// object, and two lines that cross at a junction. Only pairs with an object of `moved`; a wire and a bus do not
 /// connect. The junction itself is no partner: moved off a T it leaves the two wires connected.
@@ -41,7 +41,7 @@ fn contacts(sheet: &Sheet, moved: &BTreeSet<usize>) -> Contacts {
     let mut spots: Vec<(Point, usize)> = Vec::new();
     for (i, o) in sheet.objects.iter().enumerate() {
         if !o.deleted {
-            spots.extend(ends(sheet, o).into_iter().map(|p| (p, i)));
+            spots.extend(connection_points(sheet, o).into_iter().map(|p| (p, i)));
         }
     }
     // moving a junction can part two lines that stay

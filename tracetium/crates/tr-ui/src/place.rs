@@ -5,7 +5,7 @@
 
 use tr_edit::{BoardEditor, SheetEditor};
 use tr_io_refeda::schdoc::new;
-use tr_model::sch::{SchId, SchKind, SchObject};
+use tr_model::sch::{HalfLock, SchId, SchKind, SchObject};
 use tr_model::units::Point;
 use tr_model::{Coord, Layer, NetId, PadId, TrackId, ViaId};
 
@@ -40,6 +40,20 @@ pub fn power_port_object(
     (
         new::power_port(at, name, style, orientation),
         "Place Power Port",
+    )
+}
+
+/// The Off Sheet Connector a click of Place › Off Sheet Connector makes (style = 0 Left, 1 Right, orientation in 90°
+/// steps), with its undo label.
+pub fn off_sheet_object(
+    at: Point,
+    name: &str,
+    style: i32,
+    orientation: u8,
+) -> (SchObject, &'static str) {
+    (
+        new::off_sheet_connector(at, name, style, orientation),
+        "Place Off Sheet Connector",
     )
 }
 
@@ -176,9 +190,21 @@ pub fn add_parameter(
     if o.kind != SchKind::Component || o.deleted {
         return None;
     }
-    let mut p = new::parameter(owner, o.location, name, value);
-    p.hidden = !visible;
+    let p = new_parameter(o, name, value, visible);
     Some(ed.add(p, "Add Parameter"))
+}
+
+/// A new parameter `name` = `value` of `part`, at the part's own location.
+pub(crate) fn new_parameter(part: &SchObject, name: &str, value: &str, visible: bool) -> SchObject {
+    let mut p = new::parameter(part.id, part.location, name, value);
+    p.hidden = !visible;
+    p
+}
+
+/// Give a parameter another name.
+pub(crate) fn set_parameter_name(o: &mut SchObject, name: &str) {
+    o.name = name.to_string();
+    o.props.set("Name", name);
 }
 
 /// Properties › Parameters of a part, one row: a new value ("Change <name>") and / or the Visible box
@@ -194,9 +220,9 @@ pub fn change_parameter(
     if c.kind != SchKind::Parameter {
         return None;
     }
-    // a locked row keeps its value; its Visible box still works (Q-340)
+    // a read-only value stays; the Visible box still works (Q-340)
     let value = value
-        .filter(|v| *v != c.text && !c.locked)
+        .filter(|v| *v != c.text && !c.value_locked())
         .map(str::to_string);
     let hidden = visible.map(|v| !v).filter(|h| *h != c.hidden);
     let label = match (&value, hidden) {
@@ -230,27 +256,60 @@ pub fn remove_parameter(ed: &mut SheetEditor, id: SchId) -> bool {
     true
 }
 
-/// Is `id` a locked parameter (Q-340)? Its name and value are read-only.
-pub fn parameter_locked(sheet: &tr_model::sch::Sheet, id: SchId) -> bool {
+/// Is `id` a parameter whose value is read-only: locked (Q-340), or only its value is?
+pub fn parameter_value_locked(sheet: &tr_model::sch::Sheet, id: SchId) -> bool {
     sheet
         .get(id)
-        .is_some_and(|c| c.kind == SchKind::Parameter && c.locked)
+        .is_some_and(|c| c.kind == SchKind::Parameter && c.value_locked())
 }
 
-/// The Messages line of an edit refused on a locked parameter `name` (Q-340).
-pub fn locked_reason(name: &str) -> String {
-    format!("parameter {name} is locked – unlock it to edit")
+/// The Messages line of a new value refused by the parameter `c` (Q-340).
+pub fn locked_reason(c: &SchObject) -> String {
+    let name = &c.name;
+    if c.lock_closed() {
+        format!("parameter {name} is locked – unlock it to edit")
+    } else {
+        format!(
+            "the value of parameter {name} is locked – lock and unlock the parameter to edit it"
+        )
+    }
+}
+
+/// Why the text of `id` cannot be edited: a parameter with a read-only value, or the designator of a part with the lock of its
+/// designator (measured: no edit in Properties and none on the sheet). None when it can.
+pub fn text_locked_reason(sheet: &tr_model::sch::Sheet, id: SchId) -> Option<String> {
+    let o = sheet.get(id)?;
+    if parameter_value_locked(sheet, id) {
+        return Some(locked_reason(o));
+    }
+    let part = o.owner.filter(|_| o.kind == SchKind::Designator)?;
+    let part = sheet.get(part).filter(|c| c.kind == SchKind::Component)?;
+    tr_edit::annotate::PartLock::Designator
+        .is_on(part)
+        .then(|| format!("designator {} is locked – unlock it to edit", o.text))
 }
 
 /// Lock / Unlock of a parameter row as ONE undo step ("Lock <name>" / "Unlock <name>"). None when `id` is not a
-/// parameter or nothing would change.
+/// parameter or nothing would change. A parameter with only its name or value read-only (`half_lock`) counts as
+/// unlocked; after locking and unlocking it both are free (measured). A Comment differs (measured): a read-only value
+/// is its closed lock, and unlocked it keeps `ReadOnlyState=1`. UNVERIFIED: the 1 when it is unlocked from 2.
 pub fn set_parameter_locked(ed: &mut SheetEditor, id: SchId, locked: bool) -> Option<String> {
     let c = ed.sheet.get(id)?;
-    if c.kind != SchKind::Parameter || c.locked == locked {
+    if c.kind != SchKind::Parameter || c.lock_closed() == locked {
         return None;
     }
+    let kicad = crate::kicad::is_kicad_document(&ed.sheet.file_name);
+    // only of a part: a directive's own parameter of that name can be renamed, so its unlocked name must be free
+    let of_part = c.is_comment()
+        && c.owner
+            .and_then(|w| ed.sheet.get(w))
+            .is_some_and(|w| w.kind == SchKind::Component);
+    let left = (!locked && of_part && !kicad).then_some(HalfLock::Name);
     let label = format!("{} {}", if locked { "Lock" } else { "Unlock" }, c.name);
-    ed.modify(id, &label, |x| x.locked = locked);
+    ed.modify(id, &label, |x| {
+        x.locked = locked;
+        x.half_lock = left;
+    });
     Some(label)
 }
 
@@ -271,17 +330,13 @@ pub fn set_parameter_show_name(ed: &mut SheetEditor, id: SchId, shown: bool) -> 
 }
 
 /// Properties › Parameters, the Name cell: the parameter is renamed to `name` as ONE undo step ("Rename
-/// Parameter"). None when `id` is not a parameter, is locked (Q-340) or keeps its name.
+/// Parameter"). None when `id` is not a parameter, its name is read-only (Q-340) or stays the same.
 pub fn rename_parameter(ed: &mut SheetEditor, id: SchId, name: &str) -> Option<&'static str> {
     let c = ed.sheet.get(id)?;
-    if c.kind != SchKind::Parameter || c.locked || c.name == name {
+    if c.kind != SchKind::Parameter || c.name_locked() || c.name == name {
         return None;
     }
-    let name = name.to_string();
-    ed.modify(id, "Rename Parameter", |x| {
-        x.name = name.clone();
-        x.props.set("Name", name.clone());
-    });
+    ed.modify(id, "Rename Parameter", |x| set_parameter_name(x, name));
     Some("Rename Parameter")
 }
 
@@ -456,25 +511,39 @@ pub fn text_editable(k: SchKind) -> bool {
 
 /// Accepting an in-place text edit: `stored` (line breaks of a text frame already written as `~1`) becomes the
 /// object's text – a port's name – as ONE undo step ("Edit Text" / "Edit Name"). Returns the undo label; None when
-/// the object does not exist or is a locked parameter (Q-340).
+/// the object does not exist or its text is locked ([`text_locked_reason`]).
 pub fn edit_text(ed: &mut SheetEditor, id: SchId, stored: &str) -> Option<&'static str> {
-    if parameter_locked(&ed.sheet, id) {
+    if text_locked_reason(&ed.sheet, id).is_some() {
         return None;
     }
-    let kind = ed.sheet.get(id)?.kind;
-    let stored = stored.to_string();
-    if kind == SchKind::Port {
-        ed.modify(id, "Edit Name", |x| {
-            x.name = stored.clone();
-            x.props.set("Name", stored.clone());
-        });
-        Some("Edit Name")
-    } else {
-        ed.modify(id, "Edit Text", |x| {
-            x.text = stored.clone();
-            x.props.set("Text", stored.clone());
-        });
-        Some("Edit Text")
+    let is_name = ed.sheet.get(id)?.kind == SchKind::Port;
+    let label = if is_name { "Edit Name" } else { "Edit Text" };
+    ed.modify(id, label, |x| write_text(x, is_name, stored));
+    Some(label)
+}
+
+/// Put `stored` in the name (`is_name`) or the text of `x`. A KiCad port, label or sheet pin holds its one string in
+/// both; its writer compares the text, so both follow.
+pub fn write_text(x: &mut SchObject, is_name: bool, stored: &str) {
+    let both = x.name == x.text
+        && matches!(
+            x.kind,
+            SchKind::NetLabel
+                | SchKind::Label
+                | SchKind::PowerPort
+                | SchKind::Port
+                | SchKind::SheetEntry
+        );
+    if both || !is_name {
+        x.text = stored.to_string();
+    }
+    if both || is_name {
+        x.name = stored.to_string();
+    }
+    if x.kind != SchKind::Pin {
+        // (the writer puts the fields of a pin where they belong)
+        x.props
+            .set(if is_name { "Name" } else { "Text" }, stored.to_string());
     }
 }
 
@@ -744,6 +813,18 @@ pub fn power_port(
     ed.add(o, label)
 }
 
+/// Click of Place › Off Sheet Connector.
+pub fn off_sheet_connector(
+    ed: &mut SheetEditor,
+    at: Point,
+    name: &str,
+    style: i32,
+    orientation: u8,
+) -> SchId {
+    let (o, label) = off_sheet_object(at, name, style, orientation);
+    ed.add(o, label)
+}
+
 /// Click of Place › Part: the part on the cursor (`clip`, clipboard form: objects[0] = the component, owners =
 /// indices into the clip) lands with its component anchor on `at`, every object with a fresh unique id. Returns the
 /// top-level ids (the component first). An empty clip places nothing.
@@ -776,8 +857,8 @@ pub fn set_clip_designator(clip: &mut [SchObject], text: &str) -> bool {
     true
 }
 
-/// Properties › Comment of the part on the cursor. A library part without a Comment parameter (a part made by
-/// create_symbol stores none, Q-329) gets one owned by the component, as Properties › Parameters › Add makes it
+/// Properties › Comment of the part on the cursor. A library part without a Comment parameter (a library
+/// may hold such parts) gets one owned by the component, as Properties › Parameters › Add makes it
 /// (hidden, record 41 – Q-361). False when the text is not acceptable or the clip has no component.
 pub fn set_clip_comment(clip: &mut Vec<SchObject>, text: &str) -> bool {
     let Some(t) = clip_text(text) else {

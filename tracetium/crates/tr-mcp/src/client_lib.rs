@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// The steps of `mcp_lib`, in order (the report's `steps_total`).
-pub const LIB_STEPS: [&str; 11] = [
+pub const LIB_STEPS: [&str; 12] = [
     "initialize, tools/list: footprint_wizard, create_symbol and import_library_items are listed",
     "create_project Lib (no schematic or footprint library) in an --mcp-root folder, add_document schematic + pcb saved, list_footprints: none",
     "footprint_wizard Chip 0805: a new Lib.PcbLib, created and added to the project; SOIC-8, SOT-23, QFN-16 into it; list_footprints shows the four with their pads",
@@ -28,6 +28,7 @@ pub const LIB_STEPS: [&str; 11] = [
     "update_pcb: the three parts arrive on the board with the Chip 0805 footprint",
     "board: set_board_shape 30 x 20 mm, move_component, route_track VIN / VOUT on the top layer and GND over the bottom layer with two vias, run_drc 0 violations",
     "save; open_project again: the five footprints in Lib.PcbLib, the three parts in Lib.SchLib, the board as saved, update_pcb finds no differences",
+    "power_get_setup: proposals and no rails; power_set_setup: an unknown net refused, then a source, a series part and a load in one undo step, saved as Main.TrPdn, there again after open_project, the board file unchanged",
     "stdout carried protocol lines only; the window stays when stdin closes",
 ];
 
@@ -44,6 +45,9 @@ pub(crate) const WIZARD: [(&str, u64); 4] = [
     ("QFN16_EP", 17),
 ];
 const CHIP: &str = WIZARD[0].0;
+/// The comment `create_symbol` gives CAP; it comes with the placed parts C1 and C2; LED is made without one
+/// and shows its name when placed.
+const CAP_COMMENT: &str = "100n";
 /// The footprint file `import_library_items` reads (the hand-written fixture of tr-io-kicad, built into the binary and
 /// written outside the project folder at run time) and the symbol file that names it.
 const IMPORT_FP: &str = "C_0603_v7";
@@ -135,8 +139,14 @@ fn board_parts(peer: &mut Peer) -> Result<Vec<Placed>, String> {
 }
 
 /// A two-pin part for `create_symbol`: pin 1 on the left, pin 2 on the right, the Chip 0805 footprint.
-fn two_pin_symbol(name: &str, prefix: &str, description: &str, pins: [&str; 2]) -> Value {
-    json!({"name": name, "prefix": prefix, "description": description, "footprint": CHIP,
+fn two_pin_symbol(
+    name: &str,
+    prefix: &str,
+    comment: &str,
+    description: &str,
+    pins: [&str; 2],
+) -> Value {
+    json!({"name": name, "prefix": prefix, "comment": comment, "description": description, "footprint": CHIP,
         "pins": [{"number": "1", "name": pins[0], "type": "passive", "side": "left"},
             {"number": "2", "name": pins[1], "type": "passive", "side": "right"}]})
 }
@@ -268,7 +278,7 @@ fn lib_steps(
     // 4 the first part makes the library
     let cap = peer.tool(
         "create_symbol",
-        two_pin_symbol("CAP", "C", "Capacitor", ["1", "2"]),
+        two_pin_symbol("CAP", "C", CAP_COMMENT, "Capacitor", ["1", "2"]),
     )?;
     let in_project = std::fs::read_to_string(dir.join("Lib.PrjPcb")).unwrap_or_default();
     want(
@@ -277,6 +287,7 @@ fn lib_steps(
             && cap["part"] == "CAP"
             && cap["designator"] == "C?"
             && cap["footprint"] == CHIP
+            && cap["warnings"] == json!([])
             && cap["pins"].as_array().map(Vec::len) == Some(2)
             && dir.join(LIB).is_file()
             && in_project.contains("DocumentPath=Lib.SchLib"),
@@ -293,7 +304,7 @@ fn lib_steps(
     // 5 a second part into the same library: the placement tools see both at once
     let led = peer.tool(
         "create_symbol",
-        two_pin_symbol("LED", "D", "Light emitting diode", ["A", "K"]),
+        two_pin_symbol("LED", "D", "", "Light emitting diode", ["A", "K"]),
     )?;
     let listed = peer.tool("list_library_parts", json!({"library": LIB}))?;
     let part = |name: &str| {
@@ -373,7 +384,9 @@ fn lib_steps(
             "place_part",
             json!({"document": SCH, "name": name, "at": pt(1000.0 + 2000.0 * i as f64, 2000.0)}),
         )?;
-        want(r["undo"] == format!("Place Part {name}"), || {
+        let placed = r["object"]["comment"].as_str();
+        let comment = placed == Some(if name == "CAP" { CAP_COMMENT } else { name });
+        want(comment && r["undo"] == format!("Place Part {name}"), || {
             format!("place_part {name}: {r}")
         })?;
         pins.push(two_pins(&r)?);
@@ -604,7 +617,11 @@ fn lib_steps(
         format!("board {again}; update_pcb 0 differences; {FPLIB} {fp_names:?}; {LIB} {names:?}"),
     );
 
-    // 11 the protocol checks of every script
+    // 11 the setup of the power analysis of this board
+    let detail = crate::client_power::setup_step(peer, &dir, PCB)?;
+    pass(log, detail);
+
+    // 12 the protocol checks of every script
     want(peer.dirty.is_empty(), || {
         format!(
             "{} of {} stdout lines are not protocol: {:?}",

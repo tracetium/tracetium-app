@@ -24,6 +24,8 @@ pub struct GridEditor {
     pub doc: String,
     pub index: Option<usize>,
     pub grid: BoardGrid,
+    /// The grid as the editor opened it (Q-460): OK changes only this one, also after an undo behind the window.
+    pub base: BoardGrid,
     /// Step Y follows Step X.
     pub link: bool,
     pub error: Option<String>,
@@ -175,6 +177,8 @@ pub fn shade(c: i64, up: bool) -> i64 {
 pub struct GuideDelete {
     pub doc: String,
     pub indices: Vec<usize>,
+    /// The guides at `indices` when the question was asked (Q-460): only these are deleted.
+    pub guides: Vec<SnapGuide>,
 }
 
 /// What the Guide Manager asked for.
@@ -204,12 +208,17 @@ pub struct SnapGridDialog {
     pub sheet: bool,
 }
 
+/// Why OK of the grid editor changes nothing: the board's grid is another one now.
+const GRID_CHANGED: &str =
+    "This grid was changed or removed on the board meanwhile (an undo?) – Cancel and open it again";
+
 /// Pending "delete grid" confirmation.
 #[derive(Debug, Clone)]
 pub struct GridDelete {
     pub doc: String,
     pub index: usize,
-    pub name: String,
+    /// The grid as it was when the question came up; another one in its place is not deleted.
+    pub grid: BoardGrid,
 }
 
 /// What the Grid Manager asked for.
@@ -476,6 +485,7 @@ pub(crate) fn guide_manager_ui(
     let mut cmd = None;
     crate::inspector_section(ui, "GUIDE MANAGER");
     let guides = board.guides();
+    let org = board.origin();
     if guides.is_empty() {
         ui.add(egui::Label::new("No snap guides yet.").wrap());
     } else {
@@ -519,7 +529,7 @@ pub(crate) fn guide_manager_ui(
                 }
             });
             ui.horizontal(|ui| {
-                for (axis, v) in [("x", g.at.x), ("y", g.at.y)] {
+                for (axis, v, o) in [("x", g.at.x, org.x), ("y", g.at.y, org.y)] {
                     // a horizontal guide has no X, a vertical one no Y
                     let used = !((axis == "x" && g.kind == GuideKind::Horizontal)
                         || (axis == "y" && g.kind == GuideKind::Vertical));
@@ -527,8 +537,10 @@ pub(crate) fn guide_manager_ui(
                         continue;
                     }
                     ui.label(if axis == "x" { "X" } else { "Y" });
-                    if let Some(n) = narrow_field(ui, ("guide", i, axis), &format_length(v, metric))
+                    let shown = format_length(v - o, metric);
+                    if let Some(n) = narrow_field(ui, ("guide", i, axis), &shown)
                         .and_then(|t| parse_length(&t, unit_of(metric)))
+                        .and_then(|n| n.checked_add(o))
                         .map(file_res)
                     {
                         let mut ng = g.clone();
@@ -721,6 +733,7 @@ impl TracetiumApp {
                     self.guide_delete = Some(GuideDelete {
                         doc: doc.to_string(),
                         indices: vec![i],
+                        guides: vec![guides[i].clone()],
                     });
                 }
             }
@@ -731,6 +744,7 @@ impl TracetiumApp {
                 if !v.is_empty() {
                     self.guide_delete = Some(GuideDelete {
                         doc: doc.to_string(),
+                        guides: v.iter().map(|i| guides[*i].clone()).collect(),
                         indices: v,
                     });
                 }
@@ -789,6 +803,7 @@ impl TracetiumApp {
                 self.grid_editor = Some(GridEditor {
                     doc: doc.to_string(),
                     index: None,
+                    base: g.clone(),
                     grid: g,
                     link: true,
                     error: None,
@@ -803,6 +818,7 @@ impl TracetiumApp {
                 self.grid_editor = Some(GridEditor {
                     doc: doc.to_string(),
                     index: None,
+                    base: g.clone(),
                     grid: g,
                     link: true,
                     error: None,
@@ -824,6 +840,7 @@ impl TracetiumApp {
                         doc: doc.to_string(),
                         index: Some(i),
                         link: g.step_x == g.step_y,
+                        base: g.clone(),
                         grid: g.clone(),
                         error: None,
                         pick: None,
@@ -837,7 +854,7 @@ impl TracetiumApp {
                         self.grid_delete = Some(GridDelete {
                             doc: doc.to_string(),
                             index: i,
-                            name: g.name.clone(),
+                            grid: g.clone(),
                         });
                     }
                 }
@@ -937,8 +954,8 @@ impl TracetiumApp {
             if let Some(mut g) = self.board_guides(&d.doc) {
                 let n0 = g.len();
                 // from the highest index down so the lower ones keep their place
-                for i in d.indices.iter().rev() {
-                    if *i < g.len() {
+                for (i, asked) in d.indices.iter().zip(&d.guides).rev() {
+                    if g.get(*i) == Some(asked) {
                         g.remove(*i);
                     }
                 }
@@ -1073,6 +1090,7 @@ impl TracetiumApp {
         let mut cancel = false;
         let mut pick: Option<GridPick> = None;
         let metric = e.grid.metric;
+        let org = self.board_origin(&e.doc);
         let len_text = |c: Coord| format_length(c, metric);
         let title = if polar {
             "Polar Grid Editor"
@@ -1236,19 +1254,19 @@ impl TracetiumApp {
                     egui::Grid::new("grid_editor_origin")
                         .num_columns(2)
                         .show(ui, |ui| {
-                            for (label, key, v) in [
-                                ("Origin X", "grid_ox", &mut g.origin.x),
-                                ("Origin Y", "grid_oy", &mut g.origin.y),
+                            for (label, key, v, o) in [
+                                ("Origin X", "grid_ox", &mut g.origin.x, org.x),
+                                ("Origin Y", "grid_oy", &mut g.origin.y, org.y),
                             ] {
                                 ui.label(label);
                                 if let Some(n) = crate::propfield::prop_value_of(
                                     ui,
                                     key,
-                                    &len_text(*v),
+                                    &len_text(*v - o),
                                     (label, Some("the grid")),
                                     |t| {
                                         crate::propfield::length_reason(t, unit_of(metric))
-                                            .map(file_res)
+                                            .map(|n| file_res(n.saturating_add(o)))
                                     },
                                 ) {
                                     *v = n;
@@ -1476,8 +1494,13 @@ impl TracetiumApp {
                 None => (with_new_grid(grids, e.grid.clone()), "Add Grid"),
                 Some(i) => {
                     let mut g = grids;
-                    if let Some(x) = g.get_mut(i) {
-                        *x = e.grid.clone();
+                    match g.get_mut(i) {
+                        Some(x) if *x == e.base => *x = e.grid.clone(),
+                        _ => {
+                            e.error = Some(GRID_CHANGED.into());
+                            self.grid_editor = Some(e);
+                            return;
+                        }
                     }
                     (g, "Change Grid")
                 }
@@ -1520,7 +1543,7 @@ impl TracetiumApp {
             .resizable(false)
             .default_pos(egui::pos2(360.0, 220.0))
             .show(ui.ctx(), |ui| {
-                ui.label(format!("Delete the grid \"{}\"?", d.name));
+                ui.label(format!("Delete the grid \"{}\"?", d.grid.name));
                 ui.horizontal(|ui| {
                     if ui.button("Yes").clicked() {
                         run = Some(true);
@@ -1541,9 +1564,14 @@ impl TracetiumApp {
         }
         if run == Some(true) {
             if let Some(mut g) = self.board_grids(&d.doc) {
-                if d.index > 0 && d.index < g.len() {
+                if d.index > 0 && g.get(d.index) == Some(&d.grid) {
                     g.remove(d.index);
                     self.set_board_grids(&d.doc, g, "Delete Grid");
+                } else {
+                    self.messages.push(format!(
+                        "Delete Grid: nothing deleted, \"{}\" was changed or removed on the board meanwhile",
+                        d.grid.name
+                    ));
                 }
             }
         }
@@ -2098,6 +2126,7 @@ pub(crate) fn guide_properties_ui(
     metric: bool,
 ) -> Option<GuideCmd> {
     let guides = board.guides();
+    let org = board.origin();
     let picked: Vec<(usize, &SnapGuide)> = sel
         .iter()
         .filter_map(|i| Some((*i, guides.get(*i)?)))
@@ -2157,8 +2186,9 @@ pub(crate) fn guide_properties_ui(
                     continue;
                 };
                 let val = |g: &SnapGuide| if axis == "x" { g.at.x } else { g.at.y };
+                let o = if axis == "x" { org.x } else { org.y };
                 let text = if users.iter().all(|g| val(g) == val(u0)) {
-                    format_length(val(u0), metric)
+                    format_length(val(u0) - o, metric)
                 } else {
                     "*".to_string()
                 };
@@ -2170,6 +2200,7 @@ pub(crate) fn guide_properties_ui(
                 if let Some(n) = narrow_field(ui, ("guide_props", axis, sel.to_vec()), &text)
                     .filter(|t| t.trim() != "*")
                     .and_then(|t| parse_length(&t, unit_of(metric)))
+                    .and_then(|n| n.checked_add(o))
                     .map(file_res)
                 {
                     cmd = apply(&|g| {

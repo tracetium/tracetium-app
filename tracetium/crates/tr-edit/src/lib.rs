@@ -13,6 +13,7 @@
 
 pub mod annotate;
 pub mod assembly;
+pub mod autotext;
 pub mod board;
 mod contacts;
 pub mod junctions;
@@ -20,7 +21,7 @@ pub mod was;
 pub mod wiring;
 pub use assembly::{AssemblyCommand, AssemblyEditor, AssemblyTxn};
 pub use board::{next_free_designator, BoardClip, BoardEditor, ClipComponent, PasteOptions};
-pub use contacts::ContactChange;
+pub use contacts::{connection_points, ContactChange};
 
 use std::collections::{BTreeMap, BTreeSet};
 use tr_model::sch::{SchFont, SchId, SchKind, SchObject, Sheet};
@@ -53,6 +54,8 @@ struct Drag {
     hot_moving: Vec<Point>,
     /// Hot spots of everything that stays put (see [`SheetEditor::drag_hotspot_snap`]).
     hot_fixed: Vec<Point>,
+    /// The wires on the moved objects stay where they are ([`SheetEditor::drag_begin_alone`]).
+    alone: bool,
 }
 
 /// A sheet with an undo history.
@@ -125,6 +128,7 @@ impl SheetEditor {
                 // the sheet record carries the font table: keep the decoded table in step (Properties › Font)
                 if idx == 0 && self.sheet.objects[0].kind == SchKind::Sheet {
                     self.sheet.fonts = SchFont::table_from(&self.sheet.objects[0].props);
+                    self.sheet.refresh_page();
                 }
             }
             None => {
@@ -251,6 +255,16 @@ impl SheetEditor {
     /// Start dragging `ids` (selection). Their descendants move along; wires that are not selected but touch a moved
     /// hot spot stretch.
     pub fn drag_begin(&mut self, ids: &[SchId], label: &str) {
+        self.begin_drag(ids, label, false);
+    }
+
+    /// Like [`SheetEditor::drag_begin`], but no wire follows: `ids` (with their descendants) move, everything that is
+    /// attached to them stays where it is (QUEUE Q-293, Ctrl held when the drag starts).
+    pub fn drag_begin_alone(&mut self, ids: &[SchId], label: &str) {
+        self.begin_drag(ids, label, true);
+    }
+
+    fn begin_drag(&mut self, ids: &[SchId], label: &str, alone: bool) {
         let rigid_idx = self.with_descendants(ids);
         let mut hot: BTreeSet<(i64, i64)> = BTreeSet::new();
         for &i in &rigid_idx {
@@ -260,7 +274,8 @@ impl SheetEditor {
         }
         let mut stretch = BTreeMap::new();
         for (i, o) in self.sheet.objects.iter().enumerate() {
-            if o.deleted
+            if alone
+                || o.deleted
                 || rigid_idx.contains(&i)
                 || !matches!(o.kind, SchKind::Wire | SchKind::Bus)
             {
@@ -334,6 +349,7 @@ impl SheetEditor {
             resize: None,
             hot_moving,
             hot_fixed,
+            alone,
         });
     }
 
@@ -493,6 +509,7 @@ impl SheetEditor {
             resize: None,
             hot_moving,
             hot_fixed,
+            alone: false,
         });
     }
 
@@ -721,6 +738,10 @@ impl SheetEditor {
     pub fn dragging(&self) -> bool {
         self.drag.is_some()
     }
+    /// The drag in progress leaves the wires where they are ([`SheetEditor::drag_begin_alone`]).
+    pub fn dragging_alone(&self) -> bool {
+        self.drag.as_ref().is_some_and(|d| d.alone)
+    }
     /// A handle resize ([`SheetEditor::resize_begin`]) is in progress.
     pub fn resizing(&self) -> bool {
         self.drag.as_ref().is_some_and(|d| d.resize.is_some())
@@ -746,6 +767,9 @@ impl SheetEditor {
         }
         after.touch();
         self.sheet.objects[i] = after.clone();
+        if i == 0 {
+            self.sheet.refresh_page(); // Document Options edit the sheet record (Q-347)
+        }
         self.push(Txn {
             label: label.to_string(),
             changes: vec![(i, Some(before), Some(after))],
@@ -863,17 +887,63 @@ impl SheetEditor {
             self.sheet.objects[i] = o.clone();
             changes.push((i, Some(before), Some(o)));
         }
+        if !turns.is_multiple_of(4) {
+            self.settle_texts(&mut changes);
+        }
         self.push(Txn {
             label: label.to_string(),
             changes,
         });
     }
 
+    /// After a turn or mirror of whole parts: put their texts with automatic position where the sides with pins leave room
+    /// (Q-466). `changes` holds the turned objects with all their children. Only on sheets of the reference format,
+    /// which carry a file header record: KiCad sheets have their own rule, library symbols none.
+    fn settle_texts(&mut self, changes: &mut [(usize, Option<SchObject>, Option<SchObject>)]) {
+        if self.sheet.header.get("HEADER").is_none() {
+            return;
+        }
+        let mut moved = Vec::new();
+        {
+            let sheet = &self.sheet;
+            let mut children: BTreeMap<SchId, Vec<&SchObject>> = BTreeMap::new();
+            let turned = || changes.iter().filter_map(|c| sheet.objects.get(c.0));
+            for o in turned() {
+                if let Some(owner) = o.owner {
+                    children.entry(owner).or_default().push(o);
+                }
+            }
+            let height = |o: &SchObject| {
+                let size = sheet.font(o.font_id).map_or(10, |f| f.size);
+                tr_model::units::mil(f64::from(size) * 10.0)
+            };
+            for part in turned().filter(|o| o.kind == SchKind::Component) {
+                let Some(kids) = children.get(&part.id) else {
+                    continue;
+                };
+                if !autotext::measured(part, kids) {
+                    continue;
+                }
+                let places = autotext::places(part, kids, &height).unwrap_or_default();
+                moved.extend(places.into_iter().map(|(k, at)| (kids[k].id, at)));
+            }
+        }
+        let moved: BTreeMap<SchId, Point> = moved.into_iter().collect();
+        for (i, _, after) in changes {
+            let Some(at) = moved.get(&self.sheet.objects[*i].id) else {
+                continue;
+            };
+            autotext::put(&mut self.sheet.objects[*i], *at);
+            *after = Some(self.sheet.objects[*i].clone());
+        }
+    }
+
     /// Mirror objects (with descendants) about the vertical line through `center` (`horizontal = true`, RefEDA key X)
     /// or the horizontal line (`false`, key Y) as one step. Derived from the corpus (16 mirrored parts compared with
     /// unmirrored twins of the same library part and orientation): `IsMirrored` toggles, the part's primitives are
     /// stored flipped in WORLD x, pin orientation 0 ↔ 2. A Y mirror = X mirror + 180° (orientation + 2), pins 1 ↔ 3.
-    /// Text children (designator, parameters) move with the flip and keep orientation / justification (UNVERIFIED).
+    /// Text children (designator, parameters) move with the flip and keep orientation / justification (UNVERIFIED);
+    /// those with automatic position are placed anew ([`autotext`], measured).
     /// Sheet symbols and entries are left out (as by `rotate90`).
     pub fn mirror(&mut self, ids: &[SchId], center: Point, horizontal: bool, label: &str) {
         let idx = self.with_descendants(ids);
@@ -892,6 +962,7 @@ impl SheetEditor {
         if changes.is_empty() {
             return;
         }
+        self.settle_texts(&mut changes);
         self.push(Txn {
             label: label.to_string(),
             changes,
@@ -1439,7 +1510,7 @@ pub fn rotate_object_quarters(o: &mut SchObject, center: Point, turns: u8) {
     }
 }
 
-/// A designator or parameter string with Autoposition on (no `NotAutoPosition=T`, the default) stays readable when its
+/// A designator or parameter string with Autoposition on (the default, see [`autotext::placed_by_hand`]) stays readable when its
 /// part turns: 180° is drawn as 0° and 270° as 90°, the justification turned with it (j → 8 − j), so the string covers
 /// the same box upright instead of standing on its head (RefEDA notes schematic__parameters.md "Autoposition (default
 /// on): component parameter strings keep readable orientation when component rotated"; KB "why is my text upside
@@ -1447,10 +1518,7 @@ pub fn rotate_object_quarters(o: &mut SchObject, center: Point, turns: u8) {
 pub fn keep_readable(o: &mut SchObject) {
     if matches!(o.kind, SchKind::Designator | SchKind::Parameter)
         && o.orientation >= 2
-        && !o
-            .props
-            .get("NotAutoPosition")
-            .is_some_and(|v| v.eq_ignore_ascii_case("T"))
+        && !autotext::placed_by_hand(o)
     {
         o.orientation -= 2;
         if o.justification <= 8 {

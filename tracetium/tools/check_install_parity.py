@@ -22,7 +22,7 @@ import os
 import re
 import sys
 
-STEP_KEYS = {"script", "report", "project", "fresh", "fixtures", "config_dir", "copy_after", "platform", "note", "timeout_s", "legacy_config_dir", "patch", "documents_dir"}
+STEP_KEYS = {"script", "report", "project", "fresh", "fixtures", "config_dir", "copy_after", "platform", "note", "timeout_s", "legacy_config_dir", "patch", "documents_dir", "uses"}
 
 
 def code_lines(text):

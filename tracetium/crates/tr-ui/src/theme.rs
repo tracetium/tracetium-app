@@ -360,82 +360,466 @@ mod tests {
         out
     }
 
-    fn production_source(text: &str) -> String {
-        let code = rust_structure(text);
-        let mut out = text.as_bytes().to_vec();
+    #[derive(Clone, Copy)]
+    struct SyntaxToken<'a> {
+        start: usize,
+        text: &'a [u8],
+    }
+
+    fn syntax_tokens(code: &[u8]) -> Vec<SyntaxToken<'_>> {
+        let mut tokens = Vec::new();
         let mut i = 0;
         while i < code.len() {
-            if !code[i..].starts_with(b"#[") {
+            if code[i].is_ascii_whitespace() {
                 i += 1;
                 continue;
             }
             let start = i;
+            if code[i].is_ascii_alphanumeric() || code[i] == b'_' || code[i] >= 128 {
+                while i < code.len()
+                    && (code[i].is_ascii_alphanumeric() || code[i] == b'_' || code[i] >= 128)
+                {
+                    i += 1;
+                }
+            } else if code.get(i..i + 2).is_some_and(|pair| {
+                matches!(
+                    pair,
+                    b"::" | b"=>" | b"->" | b"<=" | b">=" | b"==" | b"!=" | b"&&" | b"||"
+                )
+            }) {
+                i += 2;
+            } else {
+                i += 1;
+            }
+            tokens.push(SyntaxToken {
+                start,
+                text: &code[start..i],
+            });
+        }
+        tokens
+    }
+
+    // Return the token after a balanced token-tree group (including nested groups).
+    fn after_group(tokens: &[SyntaxToken<'_>], start: usize) -> usize {
+        let mut depth = 0;
+        for (i, token) in tokens.iter().enumerate().skip(start) {
+            match token.text {
+                b"(" | b"[" | b"{" => depth += 1,
+                b")" | b"]" | b"}" => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return i + 1;
+                    }
+                }
+                _ => {}
+            }
+        }
+        tokens.len()
+    }
+
+    #[derive(Clone, Copy, PartialEq)]
+    enum CfgTarget {
+        BodyItem,
+        SemicolonItem,
+        Element,
+    }
+
+    fn cfg_target(tokens: &[SyntaxToken<'_>], mut i: usize, container: Option<u8>) -> CfgTarget {
+        // Parameters, tuple fields, array elements and generic parameters are never items,
+        // even when their first token is `fn` (a type) or `const` (a generic parameter).
+        if matches!(container, Some(b'(' | b'[' | b'<')) {
+            return CfgTarget::Element;
+        }
+        // A macro path can introduce either an item or a match pattern. Only an arm
+        // has a top-level arrow after the invocation (possibly after a guard).
+        let mut path_end = i;
+        while tokens.get(path_end).is_some_and(|t| {
+            let first = t.text[0];
+            first.is_ascii_alphabetic()
+                || first == b'_'
+                || first >= 128
+                || matches!(t.text, b"::" | b"#")
+        }) {
+            path_end += 1;
+        }
+        if tokens.get(path_end).is_some_and(|t| t.text == b"!")
+            && tokens
+                .get(path_end + 1)
+                .is_some_and(|t| matches!(t.text, b"(" | b"[" | b"{"))
+        {
+            let mut tail = after_group(tokens, path_end + 1);
+            while let Some(token) = tokens.get(tail) {
+                match token.text {
+                    b"=>" => return CfgTarget::Element,
+                    b";" | b")" | b"]" | b"}" => break,
+                    b"(" | b"[" | b"{" => {
+                        tail = after_group(tokens, tail);
+                        continue;
+                    }
+                    _ => {}
+                }
+                tail += 1;
+            }
+            return CfgTarget::BodyItem;
+        }
+        while let Some(token) = tokens.get(i) {
+            match token.text {
+                b"pub" => {
+                    i += 1;
+                    if tokens.get(i).is_some_and(|t| t.text == b"(") {
+                        i = after_group(tokens, i);
+                    }
+                }
+                b"unsafe" | b"async" | b"default" | b"auto" => i += 1,
+                b"extern" => {
+                    i += 1;
+                    if tokens.get(i).is_some_and(|t| t.text == b"{") {
+                        return CfgTarget::BodyItem;
+                    }
+                }
+                b"const"
+                    if tokens.get(i + 1).is_some_and(|t| {
+                        matches!(t.text, b"fn" | b"unsafe" | b"async" | b"extern")
+                    }) =>
+                {
+                    i += 1
+                }
+                b"const" if tokens.get(i + 1).is_some_and(|t| t.text == b"{") => {
+                    return CfgTarget::Element
+                }
+                b"macro_rules" if !tokens.get(i + 1).is_some_and(|t| t.text == b"!") => {
+                    return CfgTarget::Element
+                }
+                // `union` is also a valid field/variant/pattern name. An item needs a name after it.
+                b"union"
+                    if !tokens.get(i + 1).is_some_and(|t| {
+                        let first = t.text[0];
+                        (first.is_ascii_alphabetic() || first == b'_' || first >= 128)
+                            && t.text != b"if"
+                    }) =>
+                {
+                    return CfgTarget::Element
+                }
+                b"const" | b"static" | b"use" | b"type" => return CfgTarget::SemicolonItem,
+                b"fn" | b"impl" | b"trait" | b"struct" | b"enum" | b"union" | b"mod"
+                | b"macro_rules" => return CfgTarget::BodyItem,
+                _ => return CfgTarget::Element,
+            }
+        }
+        CfgTarget::Element
+    }
+
+    // Return the next token and whether the target consumed its terminating delimiter.
+    fn after_cfg_target(
+        tokens: &[SyntaxToken<'_>],
+        start: usize,
+        target: CfgTarget,
+        in_type_list: bool,
+        in_literal: bool,
+        container: Option<u8>,
+    ) -> (usize, bool) {
+        // `x: value` of a struct literal: the colon introduces an expression, and only a comma or the end of the
+        // literal ends it. In a declaration the colon introduces a type.
+        let field_value = in_literal
+            && target == CfgTarget::Element
+            && tokens.get(start + 1).is_some_and(|t| t.text == b":");
+        // A label prefixes a block/loop expression; its colon does not introduce a type.
+        let start = if target == CfgTarget::Element
+            && tokens[start].text == b"'"
+            && tokens.get(start + 2).is_some_and(|t| t.text == b":")
+            && tokens
+                .get(start + 3)
+                .is_some_and(|t| matches!(t.text, b"{" | b"loop" | b"while" | b"for"))
+        {
+            start + 3
+        } else {
+            start
+        };
+        let mut i = start;
+        let mut angles = 0;
+        let mut type_position = target != CfgTarget::Element || in_type_list;
+        let mut value_start = true;
+        let mut cast = false;
+        let mut closure_parameters = false;
+        let mut arm = false;
+        let mut block_expression = false;
+        // A block expression used as a statement can end without a semicolon. Tokens
+        // such as `*` and `-`, or another block, may then start a production statement.
+        let block_statement = target == CfgTarget::Element
+            && container == Some(b'{')
+            && (matches!(
+                tokens[start].text,
+                b"if" | b"match" | b"loop" | b"while" | b"for" | b"{"
+            ) || (matches!(tokens[start].text, b"unsafe" | b"const" | b"async")
+                && tokens.get(start + 1).is_some_and(|t| t.text == b"{"))
+                || (tokens[start].text == b"async"
+                    && tokens.get(start + 1).is_some_and(|t| t.text == b"move")
+                    && tokens.get(start + 2).is_some_and(|t| t.text == b"{")));
+        while let Some(token) = tokens.get(i) {
+            // The type of a cast ends at the next operator: in `x as u8 + a < b` the last `<` compares.
+            // `*` and `&` also begin a pointer or reference type.
+            if cast && angles == 0 {
+                let type_prefix = matches!(
+                    tokens[i - 1].text,
+                    b"as" | b"&" | b"*" | b"&&" | b"mut" | b"const"
+                );
+                let ends = matches!(
+                    token.text,
+                    b"+" | b"-"
+                        | b"/"
+                        | b"%"
+                        | b"^"
+                        | b"|"
+                        | b"||"
+                        | b"=="
+                        | b"!="
+                        | b"<="
+                        | b">="
+                        | b">"
+                        | b"."
+                        | b"?"
+                ) || matches!(token.text, b"*" | b"&" | b"&&") && !type_prefix;
+                if ends {
+                    cast = false;
+                    type_position = false;
+                }
+            }
+            match token.text {
+                b")" | b"]" | b"}" => return (i, false), // Keep the enclosing list's close.
+                b">" if angles == 0 && container == Some(b'<') => return (i, false),
+                b"," if angles == 0 && !closure_parameters && target == CfgTarget::Element => {
+                    return (i + 1, true)
+                }
+                b";" if angles == 0 && !closure_parameters => return (i + 1, true),
+                b"(" | b"[" | b"{" => {
+                    let end = after_group(tokens, i);
+                    if token.text == b"{" && angles == 0 && !closure_parameters {
+                        let body_ends = target == CfgTarget::BodyItem
+                            || (target == CfgTarget::Element
+                                && !field_value
+                                && (arm || value_start || block_expression || block_statement));
+                        // `else` continues an if-expression; postfixes/operators continue a value.
+                        let continues = target == CfgTarget::Element
+                            && tokens.get(end).is_some_and(|t| {
+                                matches!(t.text, b"else" | b"." | b"?")
+                                    || ((!block_statement || arm)
+                                        && matches!(
+                                            t.text,
+                                            b"+" | b"-" | b"*" | b"/" | b"&&" | b"||"
+                                        ))
+                            });
+                        // A leading block in a condition is its operand, not its body.
+                        let condition_group = block_statement
+                            && i > start
+                            && matches!(
+                                tokens[i - 1].text,
+                                b"if" | b"match" | b"while" | b"in" | b"="
+                            );
+                        let condition_continues = target == CfgTarget::Element
+                            && block_expression
+                            && (condition_group
+                                || tokens.get(end).is_some_and(|t| {
+                                    t.text == b"=" || t.text == b"{" && !block_statement
+                                }));
+                        // A const block can also be the pattern of a match arm.
+                        let pattern_continues = tokens[start].text == b"const"
+                            && !arm
+                            && tokens.get(end).is_some_and(|t| t.text == b"=>");
+                        if body_ends && !continues && !condition_continues && !pattern_continues {
+                            return (
+                                end + usize::from(
+                                    target == CfgTarget::Element
+                                        && tokens.get(end).is_some_and(|t| t.text == b","),
+                                ),
+                                true,
+                            );
+                        }
+                    }
+                    i = end;
+                    value_start = false;
+                    continue;
+                }
+                b"<" if angles > 0
+                    || type_position
+                    || value_start
+                    || i > start && tokens[i - 1].text == b"::" =>
+                {
+                    angles += 1
+                }
+                b">" if angles > 0 => angles -= 1,
+                b"|" if closure_parameters || value_start => {
+                    closure_parameters = !closure_parameters;
+                    block_expression = true;
+                    type_position = false;
+                }
+                b":" if field_value && i == start + 1 => {
+                    value_start = true;
+                    i += 1;
+                    continue;
+                }
+                b":" | b"->" => type_position = true,
+                b"as" if !type_position => {
+                    type_position = true;
+                    cast = true;
+                }
+                b"=" | b"=>" => {
+                    if token.text == b"=>" {
+                        arm = true;
+                        closure_parameters = false; // A leading `|` in a pattern is not a closure.
+                    }
+                    type_position = container == Some(b'<') && tokens[start].text != b"const";
+                    cast = false;
+                    value_start = true;
+                    i += 1;
+                    continue;
+                }
+                b"move" | b"async" if value_start => {
+                    i += 1;
+                    continue;
+                }
+                b"if" | b"match" | b"loop" | b"while" | b"for" | b"unsafe" if value_start => {
+                    block_expression = true
+                }
+                _ => {}
+            }
+            // Commas in closure parameters and type arguments belong to this element.
+            if !closure_parameters && angles == 0 {
+                value_start = false;
+            }
+            i += 1;
+        }
+        (i, false)
+    }
+
+    /// What the braces of an item declare. The variants of an enum declare fields in braces of their own.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Declares {
+        Nothing,
+        Fields,
+        Variants,
+    }
+
+    fn production_source(text: &str) -> String {
+        let code = rust_structure(text);
+        let tokens = syntax_tokens(&code);
+        let mut out = text.as_bytes().to_vec();
+        let mut containers = Vec::new();
+        // Inside the header of an item (up to its body, `;` or `=`) `<` opens generics. A group in the header gives
+        // the state back at its end; one in an expression, such as the parameters of a `fn` type, never sets it.
+        let mut item_header = false;
+        let mut outer_headers = Vec::new();
+        // What the next `{` declares, and what every open group does.
+        let mut declares = Declares::Nothing;
+        let mut declared = Vec::new();
+        let mut i = 0;
+        while i < tokens.len() {
+            if tokens[i].text != b"#" || !tokens.get(i + 1).is_some_and(|t| t.text == b"[") {
+                let in_braces = matches!(containers.last(), None | Some(b'{'));
+                match tokens[i].text {
+                    b"struct" => declares = Declares::Fields,
+                    b"enum" => declares = Declares::Variants,
+                    // also a valid name; an item has its own name after it
+                    b"union"
+                        if tokens.get(i + 1).is_some_and(|t| {
+                            t.text[0].is_ascii_alphabetic() || t.text[0] == b'_'
+                        }) =>
+                    {
+                        declares = Declares::Fields
+                    }
+                    b"{" if in_braces && declared.last() == Some(&Declares::Variants) => {
+                        declares = Declares::Fields
+                    }
+                    b";" if in_braces => declares = Declares::Nothing,
+                    _ => {}
+                }
+                match tokens[i].text {
+                    // `fn(u8)` is a type, an item has a name
+                    b"fn" => {
+                        item_header |= !tokens.get(i + 1).is_some_and(|t| t.text == b"(");
+                    }
+                    b"impl" | b"trait" | b"struct" | b"enum" => item_header = true,
+                    b"<" if item_header
+                        || containers.last() == Some(&b'<')
+                        || i > 0 && tokens[i - 1].text == b"::" =>
+                    {
+                        containers.push(b'<')
+                    }
+                    b">" if containers.last() == Some(&b'<') => {
+                        containers.pop();
+                    }
+                    b"(" | b"[" | b"{" => {
+                        containers.push(tokens[i].text[0]);
+                        outer_headers.push(item_header);
+                        // not the braces of a default or a length (`[u8; { N }]`)
+                        declared.push(if tokens[i].text == b"{" && in_braces {
+                            std::mem::replace(&mut declares, Declares::Nothing)
+                        } else {
+                            Declares::Nothing
+                        });
+                        if tokens[i].text == b"{" {
+                            item_header = false;
+                        }
+                    }
+                    b")" | b"]" | b"}" => {
+                        let closed = containers.pop();
+                        let outer = outer_headers.pop().unwrap_or(false);
+                        declared.pop();
+                        // a body ends its item unless it stands inside another group (`[u8; { N }]`)
+                        item_header = outer
+                            && (closed != Some(b'{')
+                                || !matches!(containers.last(), None | Some(b'{')));
+                    }
+                    // not the `;` of an array type or the `=` of a default
+                    b";" | b"=" if matches!(containers.last(), None | Some(b'{')) => {
+                        item_header = false
+                    }
+                    _ => {}
+                }
+                i += 1;
+                continue;
+            }
+            let start = tokens[i].start;
             let mut test_only = false;
             // Read the entire attribute stack, including attributes after cfg(test).
-            while code[i..].starts_with(b"#[") {
-                let attr_start = i;
-                i += 2;
-                let mut depth = 1;
-                while i < code.len() && depth > 0 {
-                    match code[i] {
-                        b'[' => depth += 1,
-                        b']' => depth -= 1,
-                        _ => {}
-                    }
-                    i += 1;
-                }
-                let attr: Vec<_> = code[attr_start..i]
+            while tokens.get(i).is_some_and(|t| t.text == b"#")
+                && tokens.get(i + 1).is_some_and(|t| t.text == b"[")
+            {
+                let end = after_group(&tokens, i + 1);
+                let attr: Vec<_> = tokens[i..end]
                     .iter()
-                    .copied()
-                    .filter(|c| !c.is_ascii_whitespace())
+                    .flat_map(|t| t.text.iter().copied())
                     .collect();
                 test_only |= attr == b"#[cfg(test)]";
-                while i < code.len() && code[i].is_ascii_whitespace() {
-                    i += 1;
-                }
+                i = end;
             }
             if !test_only {
                 continue;
             }
-            let item_start = i;
-            let mut groups = Vec::new();
-            let mut semicolon_item = false;
-            let mut saw_body = false;
-            while i < code.len() {
-                let c = code[i];
-                if c == b'{' && groups.is_empty() && !saw_body {
-                    let header = String::from_utf8_lossy(&code[item_start..i]);
-                    let words: Vec<_> = header
-                        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-                        .collect();
-                    semicolon_item = words
-                        .iter()
-                        .any(|w| matches!(*w, "const" | "static" | "use" | "type"))
-                        && !words.contains(&"fn");
-                    saw_body = true;
-                }
-                i += 1;
-                match c {
-                    b'(' | b'[' | b'{' => groups.push(c),
-                    b')' | b']' | b'}' => {
-                        groups.pop();
-                        if c == b'}' && groups.is_empty() {
-                            // Constants and imports can contain brace expressions/groups
-                            // followed by more tokens; they end only at the semicolon.
-                            if !semicolon_item {
-                                break;
-                            }
-                        }
-                    }
-                    b';' if groups.is_empty() => break,
-                    _ => {}
-                }
-            }
-            for c in &mut out[start..i] {
+            let target = cfg_target(&tokens, i, containers.last().copied());
+            let in_type_list = item_header && matches!(containers.last(), Some(b'(' | b'<'));
+            let in_literal =
+                containers.last() == Some(&b'{') && declared.last() == Some(&Declares::Nothing);
+            let (end, consumed_end) = after_cfg_target(
+                &tokens,
+                i,
+                target,
+                in_type_list,
+                in_literal,
+                containers.last().copied(),
+            );
+            let byte_end = if consumed_end {
+                tokens[end - 1].start + tokens[end - 1].text.len()
+            } else {
+                // Literal contents are blank in `code`; include a final literal right up
+                // to the enclosing close (or EOF), even when it emitted no syntax token.
+                tokens.get(end).map_or(text.len(), |t| t.start)
+            };
+            for c in &mut out[start..byte_end] {
                 if *c != b'\n' && *c != b'\r' {
                     *c = b' ';
                 }
             }
+            i = end;
         }
         String::from_utf8(out).unwrap()
     }
@@ -468,6 +852,541 @@ mod tests {
             "#[cfg(test)] fn helper<'a>() { let _ = r#\"}\"#; } fn after() { Color32::RED; }",
         ] {
             assert!(production_source(source).contains("fn after() { Color32::RED; }"));
+        }
+    }
+
+    #[test]
+    fn colour_guard_keeps_statements_after_test_only_blocks() {
+        for statement in [
+            "if enabled { blue(); }",
+            "if enabled { blue(); } else if other { green(); } else { blue(); }",
+            "if { enabled } { blue(); }",
+            "if { enabled } && other { blue(); }",
+            "if let S { x } = value { blue(); }",
+            "match x { _ => { blue(); } }",
+            "match { x } { _ => { blue(); } }",
+            "loop { break; }",
+            "'outer: loop { break 'outer; }",
+            "'outer: while enabled { break 'outer; }",
+            "'outer: while { enabled } { blue(); }",
+            "'outer: while let S { x } = value { blue(); }",
+            "'outer: for x in values { blue(); }",
+            "'outer: for x in { values } { blue(); }",
+            "'block: { break 'block; }",
+            "'block: { 'inner: loop { break 'block; } }",
+            "while enabled { blue(); }",
+            "while { enabled } { blue(); }",
+            "while { enabled }.ready() { blue(); }",
+            "for x in values { blue(); }",
+            "for x in { values } { blue(); }",
+            "{ blue(); }",
+            "unsafe { blue(); }",
+            "async move { blue(); }",
+            "const { blue(); }",
+        ] {
+            for next in [
+                "let c = Color32::RED;",
+                "*slot = Color32::RED;",
+                "-Color32::RED;",
+                "&Color32::RED;",
+                "&&Color32::RED;",
+                "|| Color32::RED;",
+                "{ let c = Color32::RED; }",
+            ] {
+                let test = format!("#[cfg(test)]\n{statement}");
+                let blank: String = test
+                    .chars()
+                    .map(|c| if c == '\n' { c } else { ' ' })
+                    .collect();
+                let source = format!("fn f() {{\n{test}\n{next}\n}}");
+                assert_eq!(
+                    production_source(&source),
+                    format!("fn f() {{\n{blank}\n{next}\n}}"),
+                    "{source}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn colour_guard_keeps_production_siblings_of_test_elements() {
+        // Exact output checks both ends of the exclusion, every byte and every newline.
+        for (prefix, test, suffix) in [
+            // the value of a field in a struct literal is an expression, a declared field has a type
+            (
+                "fn f() { let v = S {",
+                "#[cfg(test)] x: a < b,",
+                "y: Color32::RED }; }",
+            ),
+            (
+                "fn f() { let v = S {",
+                "#[cfg(test)] x: a << b,",
+                "y: Color32::RED }; }",
+            ),
+            (
+                "fn f() { let v = S {",
+                "#[cfg(test)] x: a.b() < c,",
+                "y: Color32::RED }; }",
+            ),
+            (
+                "fn f() { let v = S {",
+                "#[cfg(test)] x: |a, b| a < b,",
+                "y: Color32::RED }; }",
+            ),
+            (
+                "fn f() { let v = S {",
+                "#[cfg(test)] x: |a: Map<A, B>, b| (a, b),",
+                "y: Color32::RED }; }",
+            ),
+            (
+                "fn f() { let v = S {",
+                "#[cfg(test)] x: a as Map<A, B>,",
+                "y: Color32::RED }; }",
+            ),
+            (
+                "fn f() { let v = S {",
+                "#[cfg(test)] x: make::<A, B>(),",
+                "y: Color32::RED }; }",
+            ),
+            (
+                "fn f() { let v = S {",
+                "#[cfg(test)] x: <Map<A, B> as T<C, D>>::V,",
+                "y: Color32::RED }; }",
+            ),
+            (
+                "fn f() { let v = S {",
+                "#[cfg(test)] x: if a < b { c } else { d } as u8,",
+                "y: Color32::RED }; }",
+            ),
+            (
+                "fn f() { let v = S {",
+                "#[cfg(test)] x: { a } == b,",
+                "y: Color32::RED }; }",
+            ),
+            (
+                "fn f() { let v = S {",
+                "#[cfg(test)] x: match a { _ => b } < c,",
+                "y: Color32::RED }; }",
+            ),
+            (
+                "struct S {",
+                "#[cfg(test)] x: Map<A, B>,",
+                "y: [u8; { Color32::RED }] }",
+            ),
+            (
+                "union U {",
+                "#[cfg(test)] x: Map<A, B>,",
+                "y: [u8; { Color32::RED }] }",
+            ),
+            (
+                "enum E { A {",
+                "#[cfg(test)] x: Map<A, B>,",
+                "y: [u8; { Color32::RED }] } }",
+            ),
+            (
+                "enum E { A = { 1 }, B {",
+                "#[cfg(test)] x: Map<A, B>,",
+                "y: [u8; { Color32::RED }] } }",
+            ),
+            (
+                "struct S<const N: usize = { 1 }> where T: Fn(A) {",
+                "#[cfg(test)] x: Map<A, B>,",
+                "y: [u8; { Color32::RED }] }",
+            ),
+            (
+                "struct S; struct T {",
+                "#[cfg(test)] x: Map<A, B>,",
+                "y: [u8; { Color32::RED }] }",
+            ),
+            // a comparison after a function type is no generic list
+            (
+                "fn outer() { call(x as fn(u8), a < b);",
+                "#[cfg(test)] fn t() {}",
+                "Color32::RED; }",
+            ),
+            (
+                "fn outer() { let f: fn(u8) = g; if a < b {}",
+                "#[cfg(test)] fn t() {}",
+                "Color32::RED; }",
+            ),
+            (
+                "fn outer() { let f: fn(u8) -> bool = |x| x < b;",
+                "#[cfg(test)] fn t() {}",
+                "Color32::RED; }",
+            ),
+            // generic arguments of a cast, and a comparison after one
+            (
+                "let v = (",
+                "#[cfg(test)] y as Vec<A, B>,",
+                "Color32::RED);",
+            ),
+            (
+                "let v = (",
+                "#[cfg(test)] y as *const Map<A, B>,",
+                "Color32::RED);",
+            ),
+            (
+                "let v = (",
+                "#[cfg(test)] y as &mut Map<A, B>,",
+                "Color32::RED);",
+            ),
+            (
+                "let v = (",
+                "#[cfg(test)] y as u8 + a < b,",
+                "Color32::RED);",
+            ),
+            (
+                "let v = (",
+                "#[cfg(test)] y as u8 * a < b,",
+                "Color32::RED);",
+            ),
+            (
+                "let v = (",
+                "#[cfg(test)] y as u8 & a < b,",
+                "Color32::RED);",
+            ),
+            (
+                "let v = (",
+                "#[cfg(test)] y as u8 == a || c < b,",
+                "Color32::RED);",
+            ),
+            // an array type does not end the list of fields
+            (
+                "struct S([u8; 4],",
+                "#[cfg(test)] Map<A, B>,",
+                "Color32::RED);",
+            ),
+            (
+                "struct S([u8; { 2 + 2 }],",
+                "#[cfg(test)] Map<A, B>,",
+                "Color32::RED);",
+            ),
+            (
+                "fn f<const N: usize>(a: [u8; N],",
+                "#[cfg(test)] b: Map<A, B>,",
+                "c: Color32::RED) {}",
+            ),
+            (
+                "fn f<T = [u8; 4],",
+                "#[cfg(test)] U: Trait<Map<A, B>>,",
+                "V>() { Color32::RED; }",
+            ),
+            (
+                "struct S([u8; 4]); fn g() { if a < b {}",
+                "#[cfg(test)] fn t() {}",
+                "Color32::RED; }",
+            ),
+            (
+                "let x = [",
+                "#[cfg(test)] 'outer: loop { break 'outer blue(); } * factor,",
+                "Color32::RED];",
+            ),
+            (
+                "let x = (",
+                "#[cfg(test)] 'block: { blue() } - offset,",
+                "Color32::RED);",
+            ),
+            (
+                "fn f() {",
+                "#[cfg(test)] 'block: { blue() }.method()?;",
+                "Color32::RED; }",
+            ),
+            (
+                "fn f() {",
+                "#[cfg(test)] async move || { blue() } * factor;",
+                "Color32::RED; }",
+            ),
+            (
+                "let x = [",
+                "#[cfg(test)] if enabled { blue() } else { green() } * factor,",
+                "Color32::RED];",
+            ),
+            (
+                "let x = (",
+                "#[cfg(test)] { blue() } - offset,",
+                "Color32::RED);",
+            ),
+            (
+                "match x {",
+                "#[cfg(test)] A => { blue() } + offset,",
+                "B => Color32::RED, }",
+            ),
+            (
+                "fn f() {",
+                "#[cfg(test)] let x = if enabled { blue() } else { green() } * factor;",
+                "Color32::RED; }",
+            ),
+            (
+                "fn f() {",
+                "#[cfg(test)] if enabled { blue() } else { green() }.method()?;",
+                "Color32::RED; }",
+            ),
+            (
+                "struct S {\n",
+                "#[cfg(test)] field: Map<A, B>,",
+                "\nnext: Color32::RED }",
+            ),
+            ("struct S {", "#[cfg(test)] field: Color32::BLUE", "}"),
+            (
+                "mod outer {",
+                "#[cfg(test)] outer::declare! { Color32::BLUE }",
+                "fn g() { Color32::RED; }}",
+            ),
+            (
+                "mod outer {",
+                "#[cfg(test)] union! { Color32::BLUE }",
+                "fn g() { Color32::RED; }}",
+            ),
+            (
+                "match x {",
+                "#[cfg(test)] pat! { A } => Color32::BLUE,",
+                "B => Color32::RED, }",
+            ),
+            (
+                "match x {",
+                "#[cfg(test)] outer::pat!() if a < b => Color32::BLUE,",
+                "B => Color32::RED, }",
+            ),
+            (
+                "fn outer() {",
+                "#[cfg(test)] declare! { Color32::BLUE }",
+                "if enabled { Color32::RED; }}",
+            ),
+            (
+                "struct S {",
+                "#[cfg(test)] union: Map<A, B>,",
+                "next: Color32::RED }",
+            ),
+            (
+                "match x {",
+                "#[cfg(test)] union if enabled => Color32::BLUE,",
+                "B => Color32::RED, }",
+            ),
+            (
+                "",
+                "#[cfg(test)] union U<T> where T: Copy { x: T }",
+                "fn g() { Color32::RED; }",
+            ),
+            (
+                "match x {",
+                "#[cfg(test)] const { TEST } => Color32::BLUE,",
+                "B => Color32::RED, }",
+            ),
+            (
+                "match x {",
+                "#[cfg(test)] union => Color32::BLUE,",
+                "B => Color32::RED, }",
+            ),
+            (
+                "match x {",
+                "#[cfg(test)] macro_rules => Color32::BLUE,",
+                "B => Color32::RED, }",
+            ),
+            (
+                "match x {",
+                "#[cfg(test)] | A => Color32::BLUE,",
+                "B => Color32::RED, }",
+            ),
+            (
+                "fn outer() {",
+                "#[cfg(test)] unsafe fn f() {}",
+                "{ Color32::RED; }}",
+            ),
+            ("fn outer() {", "#[cfg(test)] fn f() {}", "*Color32::RED; }"),
+            (
+                "match x {",
+                "#[cfg(test)] A => |x, y| -> Map<A, B> { make(x, y) },",
+                "B => Color32::RED, }",
+            ),
+            (
+                "match x {",
+                "#[cfg(test)] A => if { a < b } { blue() } else { green() }",
+                " B => Color32::RED, }",
+            ),
+            (
+                "match x {",
+                "#[cfg(test)] A => if let S { x } = value { blue() } else { green() }",
+                " B => Color32::RED, }",
+            ),
+            (
+                "struct S<T = Map<A, B>,",
+                "#[cfg(test)] U = Map<C, D>,",
+                "V>(Color32::RED);",
+            ),
+            (
+                "struct S<const N: usize = { 1 + 2 }>(",
+                "#[cfg(test)] pub Map<A, B>,",
+                "Color32::RED);",
+            ),
+            (
+                "fn f<",
+                "#[cfg(test)] const N: usize",
+                ">() { Color32::RED; }",
+            ),
+            (
+                "fn f<",
+                "#[cfg(test)] T: Trait<Map<A, B>>",
+                ">() { Color32::RED; }",
+            ),
+            (
+                "mod outer {",
+                "#[cfg(test)] declare! { Color32::BLUE }",
+                "fn g() { Color32::RED; }}",
+            ),
+            (
+                "let x = [",
+                "#[cfg(test)] \"? Color32::BLUE\"",
+                "]; Color32::RED;",
+            ),
+            (
+                "let x = [",
+                "#[cfg(test)] r###\"], Color32::BLUE\"###",
+                "]; Color32::RED;",
+            ),
+            (
+                "let x = [",
+                "#[cfg(test)] |a, b| { (a, b) },",
+                "Color32::RED];",
+            ),
+            (
+                "",
+                "#[cfg(test)] const X: &str = \"Color32::BLUE\";",
+                "fn g() { Color32::RED; }",
+            ),
+            (
+                "",
+                "#[cfg(test)] static C: Map<A, B> = make::<Map<A, B>, C>();",
+                "fn g() { Color32::RED; }",
+            ),
+            ("struct S(", "#[cfg(test)] pub Map<A, B>,", "Color32::RED);"),
+            (
+                "enum E {",
+                "#[cfg(test)] A { x: Map<A, B> },",
+                "B = Color32::RED }",
+            ),
+            ("enum E {", "#[cfg(test)] A(u8)", "}"),
+            ("fn f(", "#[cfg(test)] x: Map<A, B>,", "y: Color32::RED) {}"),
+            (
+                "fn f(",
+                "#[cfg(test)] x: fn(A, B) -> C",
+                ") { Color32::RED; }",
+            ),
+            (
+                "fn f<const N: usize, ",
+                "#[cfg(test)] const M: usize,",
+                "T>() { Color32::RED; }",
+            ),
+            (
+                "match x {",
+                "#[cfg(test)] A => Color32::BLUE,",
+                "B => Color32::RED, }",
+            ),
+            (
+                "match x {",
+                "#[cfg(test)] A => { Color32::BLUE }",
+                " B => Color32::RED, }",
+            ),
+            ("match x {", "#[cfg(test)] A => { Color32::BLUE }", "}"),
+            (
+                "match x {",
+                "#[cfg(test)] A | B => |x, y| (x, y, Color32::BLUE),",
+                "C => Color32::RED, }",
+            ),
+            (
+                "match x {",
+                "#[cfg(test)] A => move |x: Map<A, B>, y| (x, y),",
+                "B => Color32::RED, }",
+            ),
+            (
+                "match x {",
+                "#[cfg(test)] A => make::<A, B>(),",
+                "B => Color32::RED, }",
+            ),
+            (
+                "match x {",
+                "#[cfg(test)] A => a < b,",
+                "B => Color32::RED, }",
+            ),
+            (
+                "match x {",
+                "#[cfg(test)] A => a > b,",
+                "B => Color32::RED, }",
+            ),
+            (
+                "match x {",
+                "#[cfg(test)] A => if a < b { blue() } else { green() }",
+                " B => Color32::RED, }",
+            ),
+            (
+                "let x = (",
+                "#[cfg(test)] make::<Map<A, B>, C>(),",
+                "Color32::RED);",
+            ),
+            ("let x = [", "#[cfg(test)] |a, b| (a, b),", "Color32::RED];"),
+            (
+                "let x = [",
+                "#[cfg(test)] <Map<A, B> as Trait<C, D>>::VALUE,",
+                "Color32::RED];",
+            ),
+            (
+                "let x = [",
+                "#[cfg(test)] { Color32::BLUE }",
+                "]; Color32::RED;",
+            ),
+            (
+                "fn f() {",
+                "#[cfg(test)] let x = make::<A, B>();",
+                "Color32::RED; }",
+            ),
+            (
+                "fn f() {",
+                "#[cfg(test)] call((1, 2), [3, 4]);",
+                "Color32::RED; }",
+            ),
+            (
+                "mod outer {\r\n",
+                "#[allow(dead_code)]\r\n#[cfg(test)]\r\nfn f() {}",
+                "\r\nfn g() { Color32::RED; }}",
+            ),
+            (
+                "mod outer {",
+                "#[cfg(test)] pub(crate) unsafe extern \"C\" fn f<'a, T>() where T: X, T: Y {}",
+                "fn g() { Color32::RED; }}",
+            ),
+            (
+                "",
+                "#[cfg(test)] impl<A, B> Trait<A, B> for Pair<A, B> where A: X, B: Y {}",
+                "fn g() { Color32::RED; }",
+            ),
+            (
+                "",
+                "#[cfg(test)] static C: Map<A, B> = make::<A, B>();",
+                "fn g() { Color32::RED; }",
+            ),
+            (
+                "",
+                "#[cfg(test)] fn f<'a, T, const N: usize>() where T: X<A, B>, T: Y {}",
+                "fn g() { Color32::RED; }",
+            ),
+            (
+                "",
+                "#[cfg(test)] fn f<const N: usize = { 1 + 2 }>() {}",
+                "fn g() { Color32::RED; }",
+            ),
+        ] {
+            let source = format!("{prefix}{test}{suffix}");
+            let blank = String::from_utf8(
+                test.as_bytes()
+                    .iter()
+                    .map(|&c| if matches!(c, b'\r' | b'\n') { c } else { b' ' })
+                    .collect(),
+            )
+            .unwrap();
+            assert_eq!(
+                production_source(&source),
+                format!("{prefix}{blank}{suffix}"),
+                "{source}"
+            );
         }
     }
 
@@ -578,7 +1497,7 @@ mod tests {
     fn chrome_and_status_colours_use_semantic_tokens() {
         const WHOLE_FILE_EXEMPT: &[(&str, usize)] = &[
             ("tr-ui/src/theme.rs", 32),
-            ("tr-render/src/palette.rs", 38),
+            ("tr-render/src/palette.rs", 40),
             ("tr-render/src/board.rs", 19),
             ("tr-render/src/sheet.rs", 17),
             ("tr-render/src/viewcfg.rs", 2),

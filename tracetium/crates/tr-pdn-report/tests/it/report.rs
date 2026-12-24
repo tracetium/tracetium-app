@@ -119,6 +119,17 @@ fn field(net: &str, layer: u32, v0: f64, v1: f64, j: [f64; 2]) -> LayerField {
     }
 }
 
+/// The return pin of J1 at 0 V; `target`: what J1 delivers against it.
+fn from_j1(target: f64, role: RailRole) -> RailReference {
+    RailReference {
+        device: DeviceId("PS1".into()),
+        terminal: ends("net:12", &[("J1", "2")]),
+        voltage: 0.0,
+        target,
+        role,
+    }
+}
+
 pub(crate) fn result() -> DcResult {
     let pin = |net: &str, c: &str, p: &str, voltage, current| PinResult {
         pin: PinRef::new(c, p),
@@ -154,7 +165,7 @@ pub(crate) fn result() -> DcResult {
                 worst_at: at("net:12", 1, 20.0, 1.0),
                 copper_power: 0.026,
                 limit_basis: 3.3,
-                measured_from: Vec::new(),
+                measured_from: vec![from_j1(0.0, RailRole::Return)],
             },
             RailResult {
                 net: key("net:1"),
@@ -163,7 +174,7 @@ pub(crate) fn result() -> DcResult {
                 worst_at: at("net:1", 1, 20.0, 1.0),
                 copper_power: 0.17,
                 limit_basis: 3.3,
-                measured_from: Vec::new(),
+                measured_from: vec![from_j1(3.3, RailRole::Output)],
             },
         ],
         violations: vec![
@@ -537,13 +548,13 @@ fn nets_with_the_same_name_can_be_told_apart() {
 
 #[test]
 fn a_return_net_is_judged_by_the_voltage_of_its_source() {
-    let (mut p, r) = (problem(), result());
-    let state = |p: &DcProblem| {
-        let page = html(p, &r, &confirmed());
+    let (mut p, mut r) = (problem(), result());
+    let state = |p: &DcProblem, r: &DcResult| {
+        let page = html(p, r, &confirmed());
         row(section(&page, "Result"), "<td>GND").to_string()
     };
     // 13 mV of 3.3 V, not of the nominal 0 V
-    let gnd = state(&p);
+    let gnd = state(&p, &r);
     assert!(
         gnd.contains("0.0130 V")
             && gnd.contains("13.00 mV")
@@ -551,9 +562,10 @@ fn a_return_net_is_judged_by_the_voltage_of_its_source() {
             && gnd.contains("<td>OK</td>")
     );
     p.limits.max_drop_fraction = Some(0.003);
-    assert!(state(&p).contains(">Over limit</td>"));
-    p.devices.remove(0);
-    assert!(state(&p).contains(">not available</td>"));
+    assert!(state(&p, &r).contains(">Over limit</td>"));
+    // a result that does not say what the limit is a share of
+    r.rails[0].limit_basis = 0.0;
+    assert!(state(&p, &r).contains(">not available</td>"));
 }
 
 #[test]
@@ -561,6 +573,7 @@ fn the_drop_is_a_share_of_the_nominal_voltage_of_the_rail_itself() {
     let (p, mut r) = (problem(), result());
     // a rail of 4.7 V behind a part with a fixed drop of 0.3 V on a 5 V source
     r.rails[1].nominal = 4.7;
+    r.rails[1].limit_basis = 4.7;
     r.rails[1].worst_drop = 0.115;
     r.violations.clear();
     let page = html(&p, &r, &confirmed());
@@ -582,6 +595,7 @@ fn the_drop_is_measured_from_the_voltage_the_source_delivers() {
     for v in r.pins.iter_mut().filter(|x| x.net == key("net:1")) {
         v.voltage -= 0.05;
     }
+    r.rails[1].measured_from[0].target = 3.25;
     let page = html(&p, &r, &info());
     let rail = row(section(&page, "Result"), "<td>P3V3");
     assert!(
@@ -595,33 +609,29 @@ fn the_drop_is_measured_from_the_voltage_the_source_delivers() {
 }
 
 #[test]
-fn a_return_net_is_measured_from_the_source_its_drop_belongs_to() {
-    let (mut p, mut r) = (problem(), result());
-    // a second source of 12 V returns at 4 mV on the same ground; the drop of 9 mV counts from there
-    p.devices.push(Device {
-        id: DeviceId("PS2".into()),
-        kind: DeviceKind::VoltageSource {
-            v: 12.0,
-            r_out: 0.0,
-            pos: ends("net:9", &[("J2", "1")]),
-            neg: ends("net:12", &[("J2", "2")]),
-        },
-    });
-    r.pins.push(PinResult {
-        pin: PinRef::new("J2", "2"),
-        net: key("net:12"),
-        voltage: 0.004,
-        current: 1.0,
-    });
+fn a_return_net_is_measured_from_the_source_its_result_names() {
+    let (p, mut r) = (problem(), result());
+    // a source of 12 V that returns at 4 mV on the same ground decides; the drop of 9 mV counts from there
+    r.rails[0].limit_basis = 12.0;
+    r.rails[0].measured_from[0].device = DeviceId("PS2".into());
+    r.rails[0].measured_from[0].voltage = 0.004;
     r.rails[0].worst_drop = 0.009;
     let page = html(&p, &r, &info());
     assert!(row(section(&page, "Result"), "<td>GND").contains("0.07500 %"));
     assert!(page.contains("<h4>GND, measured from 0.0040 V</h4>"));
 
-    // a drop that fits no source is not guessed
-    r.rails[0].worst_drop = 0.05;
+    assert!(row(section(&page, "Tables"), "<td>U1.2<").contains(">9.000 mV<"));
+
+    // two sources of that voltage tie: the drop at a place is the larger one
+    let mut other = r.rails[0].measured_from[0].clone();
+    other.voltage = 0.02;
+    r.rails[0].measured_from.push(other);
     let page = html(&p, &r, &info());
-    assert!(row(section(&page, "Result"), "<td>GND").contains(">not available</td>"));
+    assert!(row(section(&page, "Tables"), "<td>J1.2<").contains(">20.00 mV<"));
+
+    // a source the result does not name is not guessed
+    r.rails[0].measured_from.clear();
+    let page = html(&p, &r, &info());
     assert!(page.contains("<h4>GND</h4>\n<p>Not drawn: the result does not tell"));
 }
 
@@ -708,6 +718,7 @@ fn a_load_on_a_negative_net_without_a_rail_is_named_as_not_checked() {
 fn a_negative_rail_drops_towards_zero() {
     let (p, mut r) = (problem(), result());
     r.rails[1].nominal = -3.3;
+    r.rails[1].measured_from[0].target = -3.3;
     for v in r.pins.iter_mut().filter(|x| x.net == key("net:1")) {
         v.voltage = -v.voltage;
     }

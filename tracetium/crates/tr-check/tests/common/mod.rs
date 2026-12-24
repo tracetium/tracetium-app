@@ -131,6 +131,23 @@ pub fn zoo_rules(b: &mut BoardBuilder) {
     );
     // the Q-052 checks
     b.add_rule(
+        "AcuteAngle",
+        1,
+        all(),
+        all(),
+        RuleKind::AcuteAngle {
+            min_angle_deg: 60.0,
+            tracks_only: false,
+        },
+    );
+    b.add_rule(
+        "SMDNeckDown",
+        1,
+        all(),
+        all(),
+        RuleKind::SmdNeckDown { percent: 50.0 },
+    );
+    b.add_rule(
         "NetAntennae",
         1,
         all(),

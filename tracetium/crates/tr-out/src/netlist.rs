@@ -47,11 +47,8 @@ struct Rec {
 
 /// Length in µm (CUST 1), rounded half away from zero.
 fn um(v: Nm) -> i64 {
-    if v >= 0 {
-        (v + 500) / 1000
-    } else {
-        -((-v + 500) / 1000)
-    }
+    // without a sum that could overflow at the ends of the range
+    v / 1000 + v % 1000 / 500
 }
 
 fn field(
@@ -131,6 +128,11 @@ fn pad_mask_open(board: &Board, p: &Pad, side: Side) -> bool {
 
 /// IPC-D-356A netlist of all pads and vias.
 pub fn ipc356(board: &Board) -> Ipc356 {
+    ipc356_from(board, (0, 0))
+}
+
+/// [`ipc356`] with its coordinates counted from `origin` (nm).
+pub fn ipc356_from(board: &Board, origin: (Nm, Nm)) -> Ipc356 {
     let n = board.copper_count();
     let mut clamped: BTreeMap<&'static str, usize> = BTreeMap::new();
     // Net names / aliases.
@@ -295,7 +297,8 @@ pub fn ipc356(board: &Board) -> Ipc356 {
         }
         s.push('A');
         num(&mut s, r.access as i64, 2, &mut clamped, "access");
-        for (k, v) in [('X', r.x), ('Y', r.y)] {
+        for (k, v, o) in [('X', r.x, origin.0), ('Y', r.y, origin.1)] {
+            let v = v.saturating_sub(o);
             s.push(k);
             s.push(if v < 0 { '-' } else { '+' });
             num(&mut s, um(v), 6, &mut clamped, "coordinate");
@@ -535,5 +538,22 @@ mod t {
             s,
             "Net,Designator,Pin\r\n,R2,2\r\nN1,R2,1\r\nN1,R10,1\r\nN1,R10,2\r\n"
         );
+    }
+
+    #[test]
+    fn an_origin_at_the_ends_of_the_range_clamps_the_coordinates() {
+        assert_eq!(um(i64::MAX), i64::MAX / 1000 + 1);
+        assert_eq!(um(i64::MIN), i64::MIN / 1000 - 1);
+        for (nm, want) in [(499, 0), (500, 1), (1499, 1), (1500, 2)] {
+            assert_eq!((um(nm), um(-nm)), (want, -want), "{nm}");
+        }
+        let mut b = Board::builder(2, mm(1.6));
+        let land = PadShape::round(mm(1.0));
+        b.add_smd_pad(None, "1", Point::mm(1.0, 2.0), Layer::Copper(0), land, None);
+        let board = b.build();
+        for o in [i64::MIN, i64::MAX] {
+            let r = ipc356_from(&board, (o, o));
+            assert_eq!((r.records, r.clamped["coordinate"]), (1, 2));
+        }
     }
 }
