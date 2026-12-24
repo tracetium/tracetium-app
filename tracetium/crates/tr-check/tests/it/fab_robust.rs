@@ -116,6 +116,9 @@ fn fab_reader_handles_impossible_numbers() {
         "9".repeat(18),
         "9".repeat(19),
         "9".repeat(39),
+        // the last numbers whose product with the unit (mm, inch) fits the widest integer
+        (i128::MAX / i128::from(mm(1.0))).to_string(),
+        (i128::MAX / i128::from(mm(25.4))).to_string(),
         "9999999999".to_string(),
         "1073000000".to_string(),
         "-9999999999".to_string(),

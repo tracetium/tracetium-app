@@ -569,7 +569,18 @@ impl Ready {
                             crate::measure::both(g.distance)
                         )
                     }
-                    None => format!("Measure Clearance: nothing is drawn there ({names})"),
+                    None => {
+                        let hole = |h: &FabHit| matches!(h.kind, FabKind::Hole | FabKind::Slot);
+                        let unknown = [&*a, &hit]
+                            .iter()
+                            .any(|h| hole(h) && h.diameter.is_none_or(|d| d <= 0));
+                        let why = if unknown {
+                            "the file does not say the diameter of the hole"
+                        } else {
+                            "nothing is drawn there"
+                        };
+                        format!("Measure Clearance: {why} ({names})")
+                    }
                 });
             }
         }

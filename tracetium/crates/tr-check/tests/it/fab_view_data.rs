@@ -273,6 +273,19 @@ fn a_drill_file_without_header_keeps_every_hole_and_no_diameter_is_invented() {
         (hit.kind, hit.code, hit.diameter),
         (FabKind::Hole, Some(1), None)
     );
+    // where the edge of such a hole is, no file says: no distance, not that of a hole of size zero
+    let hole = |set: &FabSet, index| {
+        let o = FabObject { file: i, index };
+        set.edge_clearance(o, FabObject { file: i, index: 1 })
+    };
+    assert!(hole(&sf, 0).is_some_and(|g| g.distance > 0));
+    assert_eq!((hole(&sc, 0), hole(&sc, 1)), (None, None));
+    let copper = FabObject {
+        file: index(&sc, "copper_l1.gbr"),
+        index: 0,
+    };
+    assert_eq!(sc.edge_clearance(copper, hit.object), None);
+    assert_eq!(sc.edge_clearance(hit.object, copper), None);
     // the check gets no hole and says so once
     let fab = read_fab(&cut, MM).unwrap();
     assert_eq!(fab.board.vias().len(), 0);
@@ -419,6 +432,53 @@ fn gaps_are_exact_to_a_micrometre_and_see_what_is_cut_away() {
     assert_eq!(snap(8_200, 10_100), Some(p(8_000, 10_000)));
     assert_eq!(snap(10_100, 2_050), Some(p(10_000, 2_000)));
     assert_eq!(snap(18_000, 10_000), None);
+}
+
+/// Copper that a later clear object (`%LPC*%`) erased is not found within the reach of a click and not snapped to; what
+/// is left of an object is.
+#[test]
+fn erased_copper_is_neither_found_nor_snapped_to() {
+    let gerber = "%TF.FileFunction,Copper,L1,Top*%\n%FSLAX46Y46*%\n%MOMM*%\n\
+        %ADD10C,1.0*%\n%ADD11C,1.2*%\n%ADD12C,0.4*%\n%LPD*%\nG01*\n\
+        D10*\nX0Y0D03*\nX5000000Y0D03*\nX10000000Y0D03*\n\
+        D12*\nX20000000Y0D02*\nX24000000Y0D01*\n\
+        %LPC*%\nD11*\nX0Y0D03*\nX20000000Y0D03*\nD12*\nX10000000Y0D03*\n\
+        G36*\nX5000000Y-1000000D02*\nX6000000Y-1000000D01*\nX6000000Y1000000D01*\nX5000000Y1000000D01*\n\
+        X5000000Y-1000000D01*\nG37*\n%LPD*%\nD12*\nX0Y3000000D03*\nM02*\n";
+    let set = read_fab_set(&[("a.gtl".into(), gerber.as_bytes().to_vec())]);
+    assert_eq!(set.files[0].notes, Vec::<String>::new());
+    let find = |x, y, reach: i64| -> Vec<tr_model::Point> {
+        let hits = set.query_at(p(x, y), reach * UM, &all);
+        hits.iter().map(|h| h.at).collect()
+    };
+    // erased completely: nothing at any reach, beside the eraser or in it
+    for (x, reach) in [
+        (0, 0),
+        (0, 700),
+        (610, 0),
+        (610, 50),
+        (610, 300),
+        (450, 500),
+    ] {
+        assert!(find(x, 0, reach).is_empty(), "{x} / {reach}");
+    }
+    // the right half erased: the left half is within reach from 100 µm, not from 50
+    assert_eq!(find(4_800, 0, 0), [p(5_000, 0)]);
+    assert!(find(5_100, 0, 50).is_empty());
+    assert_eq!(find(5_100, 0, 150), [p(5_000, 0)]);
+    // a ring is left
+    assert!(find(10_000, 0, 150).is_empty());
+    assert_eq!(find(10_000, 0, 250), [p(10_000, 0)]);
+    // the track begins where the eraser ends, 600 µm from its first point
+    assert!(find(20_300, 0, 250).is_empty());
+    assert_eq!(find(20_300, 0, 350), [p(22_000, 0)]);
+    let snap = |x, y| set.snap_centre(p(x, y), 300 * UM, &all);
+    assert_eq!((snap(100, 0), snap(20_100, 0)), (None, None));
+    // the centre of a pad that is still there, the other end of the track, copper drawn after the eraser
+    assert_eq!(snap(5_100, 0), Some(p(5_000, 0)));
+    assert_eq!(snap(10_100, 0), Some(p(10_000, 0)));
+    assert_eq!(snap(24_100, 0), Some(p(24_000, 0)));
+    assert_eq!(snap(100, 3_000), Some(p(0, 3_000)));
 }
 
 /// A plane layer is written as dark copper with clear openings: the read-back shows copper where the plane is and none
