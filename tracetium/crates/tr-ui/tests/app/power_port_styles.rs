@@ -227,3 +227,66 @@ fn multi_selection_style_shows_mixed_and_changes_all_in_one_step() {
     back.sort();
     assert_eq!(back, vec![2, 4]);
 }
+
+/// The record of the sample's power port on Child.SchDoc as an Off Sheet Connector with the stored `style`.
+fn as_connector(h: &mut Harness<'static, TracetiumApp>, style: i32) -> SchObject {
+    let id = ports(h)[0].id;
+    let p = h.state_mut().project.as_mut().unwrap();
+    let ed = p.sheets.get_mut(DOC).unwrap().as_mut().unwrap();
+    ed.modify(id, "test", |o| {
+        o.style = style;
+        o.orientation = 0;
+        o.props.remove("Orientation");
+        o.props.set("Style", style.to_string());
+        o.props.set("IsCrossSheetConnector", "T");
+    });
+    h.run();
+    ports(h).into_iter().find(|o| o.id == id).unwrap()
+}
+
+/// QUEUE Q-400 step 2: Properties names an Off Sheet Connector and offers its two styles, not the power symbols.
+#[test]
+fn an_off_sheet_connector_has_its_own_name_and_styles() {
+    let (mut h, _dir) = harness();
+    let o = as_connector(&mut h, 7); // drawn as Left
+    let view = h.state().project.as_ref().unwrap().views[DOC];
+    let chevron = view.to_screen(o.location + Point::new(mil(110.0), 0));
+    click(&mut h, chevron);
+    assert_eq!(
+        h.state().project.as_ref().unwrap().selection[DOC],
+        vec![o.id]
+    );
+    assert!(h.query_by_label("Off Sheet Connector").is_some());
+    let now = |h: &Harness<'static, TracetiumApp>| {
+        let c = ports(h).into_iter().find(|p| p.id == o.id).unwrap();
+        (c.style, c.props.get("Style").map(str::to_string))
+    };
+    // the style it draws as is no change: the stored value stays
+    pick(&mut h, "Left", "Left");
+    assert_eq!(now(&h), (7, Some("7".into())));
+    pick(&mut h, "Left", "Right");
+    assert_eq!(now(&h), (1, Some("1".into())));
+    pick(&mut h, "Right", "Left");
+    assert_eq!(now(&h), (0, None));
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+    h.run();
+    assert_eq!(now(&h), (1, Some("1".into())));
+}
+
+/// A connector and a power port share no style: their selection offers none.
+#[test]
+fn a_connector_and_a_power_port_have_no_common_style() {
+    let (mut h, _dir) = harness();
+    let connector = as_connector(&mut h, 1).id;
+    menu(&mut h, "Power Port GND");
+    let view = h.state().project.as_ref().unwrap().views[DOC];
+    click(&mut h, view.to_screen(Point::new(mil(2000.0), mil(1500.0))));
+    h.key_press(egui::Key::Escape);
+    h.run();
+    let gnd = ports(&h).into_iter().find(|o| o.id != connector).unwrap();
+    let p = h.state_mut().project.as_mut().unwrap();
+    p.selection.insert(DOC.into(), vec![connector, gnd.id]);
+    h.run();
+    assert!(h.query_by_label("2 objects selected").is_some());
+    assert!(h.query_by_label("Style").is_none());
+}

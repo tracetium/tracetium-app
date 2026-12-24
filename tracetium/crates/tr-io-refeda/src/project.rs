@@ -361,9 +361,9 @@ fn rewrite_project(
     } else {
         new.into_bytes()
     };
-    let tmp = prj.with_extension("PrjPcb.tmp");
-    std::fs::write(&tmp, out).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, prj).map_err(|e| format!("{}: {e}", prj.display()))
+    let tmp = crate::temp::Temp::beside(prj, "PrjPcb").map_err(|e| e.to_string())?;
+    std::fs::write(tmp.path(), &out).map_err(|e| format!("{}: {e}", tmp.path().display()))?;
+    tmp.replace(prj).map_err(|e| e.to_string())
 }
 
 /// `(key, value)` lines of section `[name]` (first section of that name, case-insensitive), in file order.
@@ -665,6 +665,27 @@ pub fn retarget_prjpcb(bytes: &[u8], old_stem: &str, new_stem: &str) -> Result<V
         .collect()
 }
 
+/// The sheet a project file on disk ends with: the `DocumentPath` of its last section when that is a `[DocumentN]`
+/// one naming a schematic – the sheet the reference tool leaves out (see [`closing_section`]). `None` for every other
+/// file; an error (path and reason) when the file cannot be read.
+pub fn last_sheet_file(prj: &std::path::Path) -> Result<Option<String>, String> {
+    let bytes = std::fs::read(prj).map_err(|e| format!("{}: {e}", prj.display()))?;
+    let text = String::from_utf8(bytes)
+        .unwrap_or_else(|e| e.as_bytes().iter().map(|&b| b as char).collect());
+    let mut last = None;
+    let mut in_doc = false;
+    for raw in text.lines() {
+        let line = raw.trim().trim_start_matches('\u{feff}');
+        if line.starts_with('[') {
+            in_doc = numbered(line.trim_matches(|c| c == '[' || c == ']'), "Document");
+            last = None;
+        } else if let Some(p) = line.strip_prefix("DocumentPath=").filter(|_| in_doc) {
+            last = Some(p.to_string());
+        }
+    }
+    Ok(last.filter(|p| kind_of(p) == DocKind::Schematic))
+}
+
 /// [`end_after_documents`] for the bytes of a project file in either encoding (what is appended is ASCII).
 pub fn end_after_documents_bytes(mut bytes: Vec<u8>) -> Vec<u8> {
     if let Some(add) = closing_section(&String::from_utf8_lossy(&bytes)) {
@@ -772,6 +793,49 @@ mod parameter_tests {
         let t = "[Document4294967295]\nDocumentPath=A.SchDoc\n[Configuration4294967295]\nName=\n";
         assert!(add_document_text(t, "B.SchDoc").is_err());
         assert_eq!(end_after_documents(t.to_string()), t);
+    }
+
+    /// Q-442 review: files that already have the names of the temporary file keep their content, whatever changes the
+    /// project; nothing of ours is left behind, and a failed write names the path.
+    #[test]
+    fn a_file_with_the_name_of_the_temporary_file_is_kept() {
+        let dir = std::env::temp_dir().join(format!("tr_prj_tmp_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let prj = dir.join("P.PrjPcb");
+        std::fs::write(&prj, "[Design]\r\nVersion=1.0\r\n").unwrap();
+        let mine = ["P.PrjPcb.tmp", "P.PrjPcb.2.tmp"];
+        for f in mine {
+            std::fs::write(dir.join(f), f).unwrap();
+        }
+        add_document_file(&prj, "A.SchDoc").unwrap();
+        replace_document_file(&prj, "A.SchDoc", "B.SchDoc").unwrap();
+        rewrite_project_file(&prj, |t| Ok(t.replace("1.0", "2.0"))).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&prj).unwrap(),
+            "[Design]\r\nVersion=2.0\r\n[Document1]\r\nDocumentPath=B.SchDoc\r\n[Configuration1]\r\nName=\r\n"
+        );
+        let names = || {
+            let mut v: Vec<String> = std::fs::read_dir(&dir)
+                .unwrap()
+                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                .collect();
+            v.sort();
+            v
+        };
+        assert_eq!(names(), ["P.PrjPcb", "P.PrjPcb.2.tmp", "P.PrjPcb.tmp"]);
+        for f in mine {
+            assert_eq!(std::fs::read_to_string(dir.join(f)).unwrap(), f);
+        }
+        // every name taken: refused, the project stays
+        for n in 3..=100 {
+            std::fs::write(dir.join(format!("P.PrjPcb.{n}.tmp")), "x").unwrap();
+        }
+        let before = std::fs::read(&prj).unwrap();
+        let e = add_document_file(&prj, "C.SchDoc").unwrap_err();
+        assert!(e.contains("P.PrjPcb.100.tmp"), "{e}");
+        assert_eq!(std::fs::read(&prj).unwrap(), before);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

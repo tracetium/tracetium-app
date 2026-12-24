@@ -24,9 +24,9 @@ fn read_connect(conductor: f64, angle: u16) -> (ConnectStyle, ConnectStyle, f64)
             RuleKind::PolygonConnectFull {
                 th_pad,
                 smd_pad,
-                relief_angle,
+                smd_pad_angle,
                 ..
-            } => Some((*th_pad, *smd_pad, *relief_angle)),
+            } => Some((*th_pad, *smd_pad, *smd_pad_angle)),
             _ => None,
         })
         .expect("PolygonConnectFull read");
@@ -58,4 +58,27 @@ fn zero_width_relief_and_45_degrees() {
         }
     );
     assert_eq!(angle, 45.0);
+}
+
+/// Q-438: Conductors Auto and Min Distance are kept in the record but not followed by the pour – the reader says so.
+#[test]
+fn unfollowed_connect_options_are_listed_by_the_reader() {
+    let dir = std::env::temp_dir().join(format!("tr_probe_rules_ignored_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let f = dir.join("auto.PcbDoc");
+    let skipped = |extra: &str| {
+        let rule = polygon_connect_rule("Relief", 10.0, 4, 90, 10.0) + extra;
+        write_probe_p1_rules(&f, false, true, &[(0x14, rule)]).unwrap();
+        let (b, st) = read_pcbdoc(&f).unwrap();
+        let kept = b.rules().iter().any(|r| {
+            let has = |(k, v): &(String, String)| k == "CONDUCTORBYPADEDGE" && v == "TRUE";
+            r.raw.iter().any(has)
+        });
+        (st.skipped, kept)
+    };
+    let (plain, _) = skipped("");
+    let (auto, kept) = skipped("|CONDUCTORBYPADEDGE=TRUE|ENABLEMINDISTANCE=TRUE|MINDISTANCE=16mil");
+    assert_eq!(auto.len(), plain.len() + 2, "{auto:?}");
+    assert!(kept, "the record stays as the file has it");
+    std::fs::remove_dir_all(&dir).ok();
 }
