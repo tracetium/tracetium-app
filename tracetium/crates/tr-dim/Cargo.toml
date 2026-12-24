@@ -1,0 +1,19 @@
+[package]
+name = "tr-dim"
+description = "Tracetium dimension geometry: lines, arrow heads, text and handles of the ten board dimension kinds"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+tr-model = { workspace = true }
+
+[dev-dependencies]
+# the present linear dimension of the reader, compared in tests/it/present_linear.rs
+tr-io-refeda = { path = "../tr-io-refeda" }
