@@ -5,7 +5,7 @@ use crate::{Drawing, Finding, StoredText, Style, Text, MAX_COORD};
 use tr_model::units::{Angle, Coord, UNITS_PER_INCH, UNITS_PER_MIL, UNITS_PER_MM};
 
 /// Size of the drawn words without the stroke width around them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct TextBox {
     pub width: Coord,
     pub height: Coord,
@@ -34,6 +34,8 @@ pub struct ValueFormat {
     pub unit: Unit,
     /// Decimals, at most five.
     pub precision: u32,
+    /// Only prefix and suffix are shown, without the value.
+    pub no_value: bool,
 }
 
 /// Decimals of the finest step a value is rounded to first, so that a half in the last shown place rounds up although
@@ -66,6 +68,9 @@ impl ValueFormat {
     }
 
     fn dress(&self, value: i128, prec: u32) -> String {
+        if self.no_value {
+            return format!("{}{}", self.prefix, self.suffix);
+        }
         let scale = 10i128.pow(prec);
         let number = if prec == 0 {
             value.to_string()
@@ -146,7 +151,11 @@ pub(crate) struct Label {
 
 impl Label {
     pub fn new(words: String, height: Coord, stroke_width: Coord, measure: Measure) -> Self {
-        let b = measure(&words);
+        // measured: no words leave a gap as if their box had no size and no stroke
+        let (b, stroke_width) = match words.is_empty() {
+            true => (TextBox::default(), 0),
+            false => (measure(&words), stroke_width),
+        };
         let side = |v: Coord| (v.clamp(0, MAX_COORD) + 2 * stroke_width) as f64;
         Self {
             w: side(b.width),

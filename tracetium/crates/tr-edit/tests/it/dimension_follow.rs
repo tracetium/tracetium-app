@@ -84,6 +84,13 @@ fn a_turned_and_a_flipped_component_take_their_dimensions_along() {
     assert!(ed.rotate_by(&[c.into()], 180.0, "Rotate"));
     assert_eq!(words(&ed.board, "Datum"), ["0.0", "800.0", "1300.0"]);
     undo_and_redo(&mut ed, &before);
+    // Properties turns by a free angle: 100 * cos 30 = 86.6 left of the reference point
+    let mut ed = BoardEditor::new(before.clone());
+    ed.edit_with("Rotate", |b| {
+        b.rotate_component(c, at, 30.0);
+    });
+    assert_eq!(words(&ed.board, "Datum"), ["0.0", "613.4", "1300.0"]);
+    undo_and_redo(&mut ed, &before);
     let mut ed = BoardEditor::new(before.clone());
     assert!(ed.flip_by(&[c.into()], "Flip"));
     assert_eq!(words(&ed.board, "Datum"), ["0.0", "800.0", "1300.0"]);

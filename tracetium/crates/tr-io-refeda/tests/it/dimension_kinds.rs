@@ -572,6 +572,72 @@ fn a_radius_without_a_prefix_key_gets_the_letter() {
     assert_eq!(words(of_kind(&board, "Radial")), ["R 200.0"]);
 }
 
+/// The words of every dimension of the kind `name` after `TEXTFORMAT` became `form` in all records.
+fn words_with_form(name: &str, form: &str) -> Vec<String> {
+    let bytes = sample("form", &|keys| {
+        keys.retain(|(k, _)| k != "UNICODE__TEXTFORMAT");
+        for (_, v) in keys.iter_mut().filter(|(k, _)| k == "TEXTFORMAT") {
+            *v = form.to_string();
+        }
+    });
+    let (board, _) = read(&bytes);
+    let d = of_kind(&board, name);
+    assert!(!d.lines.is_empty(), "{name} keeps its lines");
+    (d.text.iter().chain(&d.more_texts))
+        .map(|t| t.text.clone())
+        .collect()
+}
+
+#[test]
+fn the_form_in_the_record_decides_about_the_unit_and_the_value() {
+    for name in ["Radial", "Datum", "Baseline", "Linear Diameter", "Angular"] {
+        let empty: &[&str] = match name {
+            "Linear Diameter" => &["ø "],
+            _ => &[],
+        };
+        assert_eq!(words_with_form(name, ""), empty, "{name}");
+        let plain = words_with_form(name, "10");
+        let with_unit = words_with_form(name, "10 (mil)");
+        assert!(!plain.is_empty());
+        for (a, b) in plain.iter().zip(&with_unit) {
+            let end = if name == "Angular" { "°" } else { " (mil)" };
+            assert_eq!(&format!("{a}{end}"), b, "{name}");
+        }
+    }
+}
+
+/// `bytes` with `extra` at the start of its board record.
+fn with_board_keys(bytes: &[u8], extra: &str) -> Vec<u8> {
+    let mut file = cfb::CompoundFile::open(std::io::Cursor::new(bytes.to_vec())).unwrap();
+    let mut old = Vec::new();
+    let mut stream = file.open_stream("/Board6/Data").unwrap();
+    stream.read_to_end(&mut old).unwrap();
+    drop(stream);
+    let (len, body) = old.split_at(4);
+    let len = u32::from_le_bytes(len.try_into().unwrap()) + extra.len() as u32;
+    let new = [&len.to_le_bytes(), extra.as_bytes(), body].concat();
+    let mut stream = file.create_stream("/Board6/Data").unwrap();
+    stream.write_all(&new).unwrap();
+    drop(stream);
+    file.flush().unwrap();
+    file.into_inner().into_inner()
+}
+
+#[test]
+fn an_automatic_unit_is_the_unit_of_the_board() {
+    let bytes = sample("auto", &|keys| {
+        for (_, v) in keys.iter_mut().filter(|(k, _)| k == "TEXTDIMENSIONUNIT") {
+            *v = "AutomaticUnit".into();
+        }
+    });
+    let radius = |extra| {
+        let (board, _) = read(&with_board_keys(&bytes, extra));
+        words(of_kind(&board, "Radial"))[0].to_string()
+    };
+    assert_eq!(radius("|DISPLAYUNIT=1"), "200.0");
+    assert_eq!(radius("|DISPLAYUNIT=0"), "5.1");
+}
+
 #[test]
 fn deleting_an_object_names_the_dimensions_that_measure_it() {
     let (board, _) = read(&sample("refs", &|_| {}));

@@ -24,6 +24,8 @@ mod board_regions;
 #[path = "pcbdoc_pad_sides.rs"]
 mod pad_sides;
 
+pub use crate::dimension_words::dimension_affix;
+use crate::dimension_words::value_format;
 use board_regions::{board_region_ring, wider_than};
 use pad_sides::{mask_sides, through_hole_paste};
 
@@ -885,6 +887,7 @@ pub fn read_pcbdoc_mapped(
         length(board_p.get("ORIGINX").unwrap_or("0")),
         length(board_p.get("ORIGINY").unwrap_or("0")),
     ));
+    b.shows_mil(board_p.get("DISPLAYUNIT").map(str::trim) == Some("1"));
     b.set_grids(crate::pcbgrid::grids_from(&board_p));
     b.set_guides(crate::pcbgrid::guides_from(&board_p));
     b.drill_symbols(drill_symbols(
@@ -2044,7 +2047,7 @@ pub(crate) fn dimension_lines(
         line(at(c0 - arrow_len), lo, lw);
         line(hi, at(c1 + arrow_len), lw);
     }
-    let text = dimension_text(p, c1 - c0, manual, inside);
+    let text = dimension_text(p, c1 - c0, board.shows_mil(), manual, inside);
     Some(tr_model::Dimension {
         measured,
         layer,
@@ -2206,10 +2209,12 @@ pub(crate) fn linear_dimension_record(
         .map(|(_, v)| length(v) as f64)
         .filter(|v| *v > 0.0)
         .unwrap_or(mil(NEW_DIM_TEXT_HEIGHT_MIL) as f64);
-    let text = format!(
-        "{}mm",
-        dim_value_string(len / tr_model::units::UNITS_PER_MM as f64, 2)
-    );
+    let text = tr_dim::ValueFormat {
+        suffix: "mm".into(),
+        precision: 2,
+        ..Default::default()
+    }
+    .length(len);
     // the text runs along w; its up direction is w turned 90° (+y unrotated, -x at 90°); the stored location sits
     // half a box below the line
     let text_rot = (wy.atan2(wx).to_degrees() * 1000.0).round() / 1000.0;
@@ -2845,7 +2850,7 @@ pub fn dimension_unit_changes(rec: &[(String, String)], unit: &str) -> Vec<(Stri
             .map(|(_, s)| *s)
     };
     if let (Some(os), Some(ns)) = (suffix_of(old), suffix_of(unit)) {
-        if get("TEXTSUFFIX") == Some(os) && os != ns {
+        if dimension_affix(rec, "TEXTSUFFIX") == os && os != ns {
             out.extend(dimension_affix_changes("TEXTSUFFIX", ns).unwrap_or_default());
         }
     }
@@ -2862,53 +2867,25 @@ pub fn dimension_unit_changes(rec: &[(String, String)], unit: &str) -> Vec<(Stri
 /// across-line offset is kept. Stroke-font dimension texts have no corpus instance: the same rule is applied, unproven.
 const DIM_TEXT_BOX_DELTA: f64 = 0.134_965_4;
 
-/// Decimal string of a dimension value with `prec` decimals and `.` as separator (RefEDA follows the OS locale there).
-/// The value is first rounded to 5 decimals, then half-up to `prec` (RefEDA rounds a span just below a half step up – a single binary
-/// rounding would round it down; one corpus instance).
-fn dim_value_string(v: f64, prec: usize) -> String {
-    let fine = (v.abs() * 1e5).round() as i128;
-    let prec = prec.min(5) as u32;
-    let step = 10i128.pow(5 - prec);
-    let q = (fine + step / 2) / step;
-    let neg = v < 0.0 && q != 0;
-    let scale = 10i128.pow(prec);
-    let (int, frac) = (q / scale, q % scale);
-    let sign = if neg { "-" } else { "" };
-    if prec == 0 {
-        format!("{sign}{int}")
-    } else {
-        format!("{sign}{int}.{frac:0w$}", w = prec as usize)
-    }
-}
-
 /// The text RefEDA generates for a linear dimension of length `len` (model units):
-/// - string = TEXTPREFIX + length in TEXTDIMENSIONUNIT with TEXTPRECISION decimals + TEXTSUFFIX (the suffix holds the
-///   unit when RefEDA shows one; TEXTFORMAT 10 is the only corpus value);
+/// - the string as [`value_format`] says (`mils`: the board's unit is mil), `None` when nothing is left of it;
 /// - Manual: the location is TEXT1X / TEXT1Y as stored;
 /// - Auto: along the line the location is TEXT1's (RefEDA keeps the stored value there – recomputing it would need the
 ///   TrueType ink widths); across the line it moves by [`DIM_TEXT_BOX_DELTA`] × TEXTHEIGHT: half of it towards the
 ///   text's top when the text sits between the arrows, all of it towards the bottom otherwise;
 /// - rotation TEXT1ANGLE, height TEXTHEIGHT, font FONTNAME when USETTFONTS, else the stroke font (TEXTLINEWIDTH).
-fn dimension_text(p: &Props, len: f64, manual: bool, inside: bool) -> Option<tr_model::DimText> {
+fn dimension_text(
+    p: &Props,
+    len: f64,
+    mils: bool,
+    manual: bool,
+    inside: bool,
+) -> Option<tr_model::DimText> {
     let num = |k: &str| p.get(k).map(length);
-    let per_unit = match p.get("TEXTDIMENSIONUNIT").map(str::trim) {
-        Some("Mils") => tr_model::units::UNITS_PER_MIL as f64,
-        Some("Inches") => tr_model::units::UNITS_PER_INCH as f64,
-        Some("Centimeters") => 10.0 * tr_model::units::UNITS_PER_MM as f64,
-        Some("Meters") => 1000.0 * tr_model::units::UNITS_PER_MM as f64,
-        _ => tr_model::units::UNITS_PER_MM as f64,
-    };
-    let prec = p
-        .get("TEXTPRECISION")
-        .and_then(|v| v.trim().parse::<usize>().ok())
-        .unwrap_or(2)
-        .min(12);
-    let text = format!(
-        "{}{}{}",
-        p.get("TEXTPREFIX").unwrap_or(""),
-        dim_value_string(len / per_unit, prec),
-        p.get("TEXTSUFFIX").unwrap_or("")
-    );
+    let text = value_format(&|k| p.get(k), 1, mils).length(len);
+    if text.is_empty() {
+        return None;
+    }
     let height = num("TEXTHEIGHT")?;
     let rotation = float(p.get("TEXT1ANGLE"));
     let t1 = (num("TEXT1X")? as f64, num("TEXT1Y")? as f64);
@@ -3206,6 +3183,18 @@ mod dimension_text_tests {
     }
 
     #[test]
+    fn a_linear_dimension_reads_its_words_from_the_codes_and_the_form() {
+        const AT: &str = "|REFERENCE1POINTX=1000mil|REFERENCE1POINTY=0mil|TEXT1X=0mil|TEXT1Y=0mil";
+        let codes = "|TEXTPREFIXUNIV=76,32|TEXTSUFFIXUNIV=";
+        let t = text(&format!("{AT}{MM}{codes}|TEXTFORMAT=10 (mil)"));
+        assert_eq!(t.text, "L 25.40 (mm)");
+        let board = BoardBuilder::new(2, mil(62.0)).build();
+        let none = record(&format!("{AT}{MM}|TEXTSUFFIXUNIV=|TEXTFORMAT="));
+        let d = dimension_lines(&none, &HashMap::new(), &board, &[]).unwrap();
+        assert!(d.text.is_none() && !d.lines.is_empty());
+    }
+
+    #[test]
     fn auto_text_outside_moves_a_full_box_delta_down() {
         // 40 mil span: the text box does not fit between the arrows
         let t = text(&format!("|TEXTPOSITION=Auto|REFERENCE1POINTX=40mil|REFERENCE1POINTY=0mil|TEXT1X=-100mil|TEXT1Y=230mil{MM}"));
@@ -3222,15 +3211,6 @@ mod dimension_text_tests {
         assert_eq!(t.position, Point::new(mil(123.0), mil(456.0)));
         assert_eq!(t.font, Font::Stroke);
         assert_eq!(t.stroke_width, mil(6.0));
-    }
-
-    #[test]
-    fn value_rounds_in_two_decimal_steps() {
-        assert_eq!(dim_value_string(2.004_999_6, 2), "2.01");
-        assert_eq!(dim_value_string(3.25, 4), "3.2500");
-        assert_eq!(dim_value_string(0.125, 3), "0.125");
-        assert_eq!(dim_value_string(12.0, 0), "12");
-        assert_eq!(dim_value_string(-0.001, 2), "0.00");
     }
 }
 
