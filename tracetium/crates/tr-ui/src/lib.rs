@@ -55,6 +55,7 @@ pub mod guides;
 pub mod harness_doc;
 pub mod harness_use;
 pub mod icons;
+pub mod import_dxf;
 pub mod inventory;
 pub mod kicad;
 pub mod layout;
@@ -1757,6 +1758,8 @@ pub struct TracetiumApp {
     pub find_text: find_text::FindText,
     pub replace_text: replace_text::ReplaceText,
     pub sheet_align: sheet_align::SheetAlign,
+    /// File › Import › DXF….
+    pub import_dxf: import_dxf::ImportDxf,
     /// Q-025: the open Find Similar Objects window.
     pub find_similar: Option<find_similar::FindSimilar>,
     /// Q-025: post-selection filter of the Properties panel – the selection it narrowed (document, full selection).
@@ -2155,6 +2158,7 @@ impl TracetiumApp {
             last_matches: Vec::new(),
             find_text: Default::default(),
             replace_text: Default::default(),
+            import_dxf: Default::default(),
             sheet_align: Default::default(),
             find_similar: None,
             post_filter: None,
@@ -6169,6 +6173,7 @@ impl TracetiumApp {
         self.find_text_window(ui);
         self.replace_text_window(ui);
         self.align_windows(ui);
+        self.import_dxf_window(ui);
         self.find_similar_window(&ui.ctx().clone());
         self.connections_windows(ui);
         self.palette_window(ui);
@@ -8087,6 +8092,7 @@ impl TracetiumApp {
                 }
                 ui.close();
             }
+            self.import_menu(ui);
             ui.menu_button("Export", |ui| {
                 if ui
                     .add_enabled(board.is_some(), egui::Button::new(OutputKind::Step.label()))

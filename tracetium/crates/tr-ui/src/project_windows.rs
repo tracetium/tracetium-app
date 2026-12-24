@@ -71,6 +71,7 @@ impl TracetiumApp {
             pick_choice,
             locked_ask,
             sheet_align,
+            import_dxf,
             find_similar,
             post_filter,
             pour_net_pick,
@@ -160,6 +161,7 @@ impl TracetiumApp {
         close_of(locked_ask, gone, |w| &w.0);
         close_of(&mut sheet_align.align, gone, |w| &w.0);
         close_of(&mut sheet_align.move_by, gone, |w| &w.doc);
+        close_of(&mut import_dxf.window, gone, |w| &w.doc);
         close_of(find_similar, gone, |w| &w.doc);
         close_of(post_filter, gone, |w| &w.doc);
         close_of(pour_net_pick, gone, |w| &w.0);
