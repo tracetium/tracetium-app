@@ -659,8 +659,26 @@ fn a_length_outside_the_file_range_is_unreadable() {
         "ClearanceObj_Arc-ClearanceObj_Via:1e300;ClearanceObj_Arc-ClearanceObj_Arc:100000"
             .to_string(),
     )];
-    assert_eq!(
-        tr_model::rule_fields::clearance_cells(&raw),
-        [("Arc".to_string(), "Arc".to_string(), mil(10.0))]
-    );
+    let sound = vec![("Arc".to_string(), "Arc".to_string(), mil(10.0))];
+    assert_eq!(tr_model::rule_fields::clearance_cells(&raw), sound);
+    // the typed rule, which the checks and the router use, holds the same pairs
+    let of = |gaps: &str| {
+        let raw = [
+            ("RULEKIND".to_string(), "Clearance".to_string()),
+            ("OBJECTCLEARANCES".to_string(), gaps.to_string()),
+        ];
+        let mut extras = tr_model::rule_record::extras_of(&raw).into_iter();
+        extras.find_map(|k| match k {
+            tr_model::RuleKind::ClearanceObjects { pairs } => Some(pairs),
+            _ => None,
+        })
+    };
+    assert_eq!(of(&raw[0].1), Some(sound));
+    for bad in ["1e300", "-1e300", "NaN", "inf", "2147483648"] {
+        assert_eq!(
+            of(&format!("ClearanceObj_Arc-ClearanceObj_Via:{bad}")),
+            None,
+            "{bad}"
+        );
+    }
 }
