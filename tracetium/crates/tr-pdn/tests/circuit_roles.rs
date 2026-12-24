@@ -1460,3 +1460,116 @@ fn a_rail_behind_a_fuse_that_another_supply_stands_on_keeps_its_own_limit() {
         r.violations
     );
 }
+
+/// Net `p`: a 20 × 4 mm strip on top from the source pin at x 0–1 to a through-hole pad of the load at x 18–20,
+/// which also has a land on the bottom; a 1 mm barrel with 25 µm plating at (19, 2). The load's lead is soldered on
+/// `soldered`; 2 A.
+fn through_hole_load(soldered: Option<u32>) -> DcResult {
+    let holed = |x0: f64, x1: f64| {
+        let mut q = rect(x0, 0.0, x1, 4.0);
+        q.holes.push(circ(19.0, 2.0, 0.5));
+        q
+    };
+    let mut lead = pad("L", "1", 0, holed(18.0, 20.0));
+    lead.contacts.push(LayerContact {
+        layer: LayerIndex(1),
+        poly: holed(18.0, 20.0),
+    });
+    lead.soldered = soldered.map(LayerIndex);
+    let mut hot = net(
+        "p",
+        0,
+        vec![holed(0.0, 20.0)],
+        vec![pad("J", "1", 0, rect(0.0, 0.0, 1.0, 4.0)), lead],
+    );
+    hot.areas.push(LayerCopper {
+        layer: LayerIndex(1),
+        polys: vec![holed(18.0, 20.0)],
+    });
+    hot.barrels.push(Barrel {
+        id: "pad:L.1".into(),
+        at: p(19.0, 2.0),
+        drill_m: 1.0 * MM,
+        plating_m: 25e-6,
+        from: LayerIndex(0),
+        to: LayerIndex(1),
+    });
+    let gnd = st(
+        "gnd",
+        1,
+        10.0,
+        20.0,
+        4.0,
+        &[("J", "2", 0.0), ("L", "2", 19.0)],
+    );
+    solve_dc(&problem(
+        two_layers(),
+        vec![hot, gnd],
+        vec![
+            src("s", 5.0, 0.0, dt("p", "J", "1"), dt("gnd", "J", "2")),
+            snk("l", 2.0, dt("p", "L", "1"), dt("gnd", "L", "2")),
+        ],
+    ))
+    .expect("solves")
+}
+
+#[test]
+fn a_lead_soldered_on_the_far_side_takes_its_current_through_the_pad_plating() {
+    // wall 1.6 mm long, π (0.5² − 0.475²) mm² in cross-section: R = 1.6e-3 / (5.8e7 · 7.658e-8) = 0.3602 mΩ
+    let area = std::f64::consts::PI * (0.5f64.powi(2) - 0.475f64.powi(2)) * MM * MM;
+    let r_wall = 1.6 * MM / (5.8e7 * area);
+    let r = through_hole_load(Some(1));
+    let b = r
+        .barrels
+        .iter()
+        .find(|b| b.id == "pad:L.1")
+        .expect("barrel");
+    // the whole 2 A goes down the plating, from top (from) to bottom (to): positive
+    assert!(rel(b.current, 2.0) < 1e-6, "{}", b.current);
+    assert!(
+        rel(b.voltage_drop, 2.0 * r_wall) < 1e-6,
+        "{} vs {}",
+        b.voltage_drop,
+        2.0 * r_wall
+    );
+    assert!(r
+        .assumptions
+        .iter()
+        .all(|a| a.code != Assumption::PAD_PLATING_NOT_CHECKED));
+    // the load sees the plating's 0.72 mV more than with its lead on top
+    let top = through_hole_load(Some(0));
+    let extra = pin(&top, "L", "1").voltage - pin(&r, "L", "1").voltage;
+    assert!(
+        rel(extra, 2.0 * r_wall) < 1e-3,
+        "{extra} vs {}",
+        2.0 * r_wall
+    );
+    // soldered on top, the bottom land carries nothing
+    let b = top
+        .barrels
+        .iter()
+        .find(|b| b.id == "pad:L.1")
+        .expect("barrel");
+    assert!(b.current < 1e-9, "{}", b.current);
+}
+
+#[test]
+fn a_through_hole_pad_without_its_soldered_layer_is_held_at_one_potential_and_says_so() {
+    for soldered in [None, Some(3)] {
+        let r = through_hole_load(soldered);
+        let a: Vec<_> = r
+            .assumptions
+            .iter()
+            .filter(|a| a.code == Assumption::PAD_PLATING_NOT_CHECKED)
+            .collect();
+        assert_eq!(a.len(), 1, "{soldered:?}: {:?}", r.assumptions);
+        assert!(a[0].detail.contains("L.1"), "{}", a[0].detail);
+        // both lands are one node: the plating carries nothing
+        let b = r
+            .barrels
+            .iter()
+            .find(|b| b.id == "pad:L.1")
+            .expect("barrel");
+        assert!(b.current < 1e-9, "{soldered:?}: {}", b.current);
+    }
+}
