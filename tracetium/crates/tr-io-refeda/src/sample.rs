@@ -131,6 +131,7 @@ pub fn write_sample_project(dir: &Path) -> std::io::Result<PathBuf> {
     write_courtyard_project(dir)?;
     // a fourth one (Q-076): associative dimensions that measure two pads and a track
     write_dimensions_project(dir)?;
+    crate::sample_channels::write_channels_project(dir)?;
     // a fifth one (Q-230): a sheet whose harness objects live in the second record list (stream `Additional`)
     write_harness_project(dir)?;
     let prj = dir.join("Demo.PrjPcb");

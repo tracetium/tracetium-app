@@ -21,6 +21,7 @@ mod pcbwrite_rules;
 pub mod project;
 pub mod records;
 pub mod sample;
+pub mod sample_channels;
 pub mod schdoc;
 pub mod schlib;
 pub mod sheetpage;

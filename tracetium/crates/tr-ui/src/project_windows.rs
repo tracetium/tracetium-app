@@ -67,6 +67,7 @@ impl TracetiumApp {
             pair,
             drag_route,
             order_pcb,
+            copy_room,
             save_as,
             pick_choice,
             locked_ask,
@@ -155,6 +156,7 @@ impl TracetiumApp {
         close_of(pair, gone, |w| &w.doc);
         close_of(drag_route, gone, |w| &w.doc);
         close_of(order_pcb, gone, |w| &w.doc);
+        close_of(copy_room, gone, |w| &w.doc);
         close_of(save_as, gone, |w| &w.doc);
         close_of(pick_choice, gone, |w| &w.doc);
         close_of(locked_ask, gone, |w| &w.0);
