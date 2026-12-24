@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use tr_edit::SheetEditor;
 use tr_io_refeda::schlib::LibEdit;
-use tr_io_refeda::schlib_build::{schlib_of_parts, storable_name, NewPart};
+use tr_io_refeda::schlib_build::{same_name, schlib_of_parts, storable_name, NewPart};
 use tr_model::sch::{Props, SchFont, SchId, SchKind, SchObject};
 use tr_model::units::Point;
 
@@ -128,8 +128,12 @@ fn look(clip: &[SchObject]) -> Vec<String> {
             let place = (o.owner_part.max(0), o.owner_display_mode, ends, &o.points);
             let style = (o.color, o.area_color, o.solid, o.line_width, o.line_style());
             let size = (o.radius, o.radius2, angles);
+            let text = pin
+                .is_none()
+                .then_some((o.orientation, o.justification, o.font_id));
+            let rest = other_settings(o);
             format!(
-                "{:?} {place:?} {style:?} {size:?} {:?} {} {pin:?}",
+                "{:?} {place:?} {style:?} {size:?} {:?} {} {pin:?} {text:?} {rest:?}",
                 o.kind, o.text, o.hidden
             )
         })
@@ -137,6 +141,66 @@ fn look(clip: &[SchObject]) -> Vec<String> {
     v.sort();
     v
 }
+
+/// The settings of a body object that [`look`] does not read by name, known or not: one that differs makes another
+/// component rather than getting lost. Of a pin only what the library stores.
+fn other_settings(o: &SchObject) -> BTreeSet<(String, &str)> {
+    let corner = |k: &str| {
+        let n = k.strip_suffix("_FRAC").unwrap_or(k);
+        let n = n.strip_prefix(['X', 'Y']).unwrap_or_default();
+        !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())
+    };
+    o.props
+        .0
+        .iter()
+        .filter(|(_, v)| !matches!(v.trim(), "" | "0" | "F"))
+        .map(|(k, v)| (k.to_ascii_uppercase(), v.trim()))
+        .filter(|(k, _)| !READ_SETTINGS.contains(&k.trim_end_matches("_FRAC")) && !corner(k))
+        .filter(|(k, _)| {
+            o.kind != SchKind::Pin || PIN_KEYS.iter().any(|p| p.eq_ignore_ascii_case(k))
+        })
+        .collect()
+}
+
+/// The settings [`look`] compares by their meaning (the file's numbers change with the place and the turn), and those
+/// that say whose an object is.
+const READ_SETTINGS: [&str; 35] = [
+    "RECORD",
+    "OWNERINDEX",
+    "OWNERPARTID",
+    "OWNERPARTDISPLAYMODE",
+    "INDEXINSHEET",
+    "UNIQUEID",
+    "LOCATION.X",
+    "LOCATION.Y",
+    "CORNER.X",
+    "CORNER.Y",
+    "LOCATIONCOUNT",
+    "RADIUS",
+    "SECONDARYRADIUS",
+    "STARTANGLE",
+    "ENDANGLE",
+    "COLOR",
+    "AREACOLOR",
+    "ISSOLID",
+    "LINEWIDTH",
+    "LINESTYLE",
+    "LINESTYLEEXT",
+    "ORIENTATION",
+    "JUSTIFICATION",
+    "FONTID",
+    "TEXT",
+    "%UTF8%TEXT",
+    "ISHIDDEN",
+    "ISMIRRORED",
+    "PINCONGLOMERATE",
+    "PINLENGTH",
+    "ELECTRICAL",
+    "SYMBOL_INNEREDGE",
+    "SYMBOL_OUTEREDGE",
+    "NAME",
+    "DESIGNATOR",
+];
 
 fn is_drawing(o: &SchObject) -> bool {
     has_place(o) && !matches!(o.kind, SchKind::Designator | SchKind::Parameter)
@@ -203,7 +267,7 @@ impl Collected {
         let find = |groups: &[Group], look: &[String]| {
             groups
                 .iter()
-                .position(|g| g.name.to_lowercase() == part.name.to_lowercase() && g.look == look)
+                .position(|g| same_name(&g.name, &part.name) && g.look == look)
         };
         let look1 = look(&part.clip);
         let mut hit = find(&self.groups, &look1);
@@ -399,11 +463,7 @@ fn build(c: &Collected) -> Result<Made, String> {
     // a name that can stay as it is keeps it, whatever is made of the others
     let plain: Vec<String> = c.groups.iter().map(|g| g.name.clone()).collect();
     for (i, g) in c.groups.iter().enumerate() {
-        let second = c
-            .groups
-            .iter()
-            .take(i)
-            .any(|b| b.name.to_lowercase() == g.name.to_lowercase());
+        let second = c.groups.iter().take(i).any(|b| same_name(&b.name, &g.name));
         let stays = !second && storable_name(&g.name, &[]) == g.name;
         let name = if stays {
             g.name.clone()

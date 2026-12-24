@@ -200,3 +200,44 @@ fn the_fonts_of_two_sheets_share_one_table() {
         [(2, Some("2".to_string())), (1, Some("1".to_string()))]
     );
 }
+
+/// One setting that differs makes another component, whatever kind of object it belongs to.
+#[test]
+fn a_small_difference_in_the_look_is_another_component() {
+    let place = "OwnerIndex=1|OwnerPartId=1|Location.X=290|Location.Y=280";
+    let boxed = format!("{place}|Corner.X=320|Corner.Y=310");
+    let line = "OwnerIndex=1|OwnerPartId=1|LocationCount=2|X1=1|Y1=2|X2=3|Y2=4";
+    let cases = [
+        (4, format!("{place}|Text=A|FontID=1"), "Orientation=1"),
+        (4, format!("{place}|Text=A|FontID=1"), "Justification=4"),
+        (4, format!("{place}|Text=A"), "FontID=2"),
+        (3, format!("{place}|Symbol=1"), "ScaleFactor=2"),
+        (6, line.to_string(), "EndLineShape=1"),
+        (10, format!("{boxed}|CornerXRadius=2"), "CornerYRadius=3"),
+        (14, boxed.clone(), "Transparent=T"),
+        (28, format!("{boxed}|Text=A"), "Alignment=2"),
+        (30, boxed, "FileName=logo.png"),
+        (
+            14,
+            format!("{place}|Corner.X=1|Corner.Y=2"),
+            "NobodyKnowsThis=5",
+        ),
+    ];
+    for (kind, record, more) in cases {
+        let plain = format!("|RECORD={kind}|{record}");
+        let other = format!("{plain}|{more}");
+        // the same difference in the file's housekeeping is none
+        let same = format!("{plain}|IndexInSheet=7|UniqueID=ABCDEFGH|IsNotAccesible=F");
+        let with = |r: &str| {
+            let mut v = PART.to_vec();
+            v.push(r);
+            sheet(&v)
+        };
+        let sheets = [with(&plain), with(&other), with(&same)];
+        let c = collect(sheets.iter());
+        assert_eq!((c.groups.len(), c.parts), (2, 3), "{kind} {more}");
+        let made = build(&c).unwrap();
+        let note = "same name with another look, stored as: ODD_2";
+        assert_eq!(made.notes.first().map(String::as_str), Some(note), "{more}");
+    }
+}

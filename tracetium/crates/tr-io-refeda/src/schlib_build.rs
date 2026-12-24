@@ -26,35 +26,61 @@ const MAX_NAME: usize = 31;
 /// Streams of the library itself: no component's storage can have their name.
 const OWN_STREAMS: [&str; 2] = ["FileHeader", "Storage"];
 
-/// `name` as a component can be stored under it: 1 to 31 characters, `_` for the ones a storage name cannot hold,
-/// and different from every name in `taken` (compared without case), `_2`, `_3` … added when needed.
+/// Are two component names the same to a library? The file compares storage names in capitals, character by character
+/// (so `µ`, the micro sign, and `μ`, the Greek letter, are one).
+pub fn same_name(a: &str, b: &str) -> bool {
+    let capital = |c: char| {
+        let mut u = c.to_uppercase();
+        match (u.next(), u.next()) {
+            (Some(one), None) => one,
+            _ => c,
+        }
+    };
+    a.chars().map(capital).eq(b.chars().map(capital))
+}
+
+/// The start of `s` that takes at most `units` UTF-16 units, as a storage name counts them.
+fn start_of(s: &str, units: usize) -> String {
+    let mut left = units;
+    s.chars()
+        .take_while(|c| match left.checked_sub(c.len_utf16()) {
+            Some(rest) => {
+                left = rest;
+                true
+            }
+            None => false,
+        })
+        .collect()
+}
+
+/// `name` as a component can be stored under it: 1 to 31 UTF-16 units, `_` for the characters a storage name cannot
+/// hold, and different from every name in `taken` ([`same_name`]), `_2`, `_3` … added when needed.
 pub fn storable_name(name: &str, taken: &[String]) -> String {
+    let only_dots = name.trim().chars().all(|c| c == '.');
     let clean: String = name
         .trim()
         .chars()
         .map(|c| match c {
             '/' | '\\' | ':' | '!' | '|' => '_',
+            '.' if only_dots => '_',
             c if c.is_control() => '_',
             c => c,
         })
-        .take(MAX_NAME)
         .collect();
-    let clean = if clean.is_empty() {
-        "Component".to_string()
-    } else {
-        clean
+    let mut clean = start_of(&clean, MAX_NAME);
+    if clean.is_empty() {
+        clean = "Component".to_string();
+    }
+    let is_free = |n: &str| {
+        !taken.iter().any(|t| same_name(t, n)) && !OWN_STREAMS.iter().any(|t| same_name(t, n))
     };
-    let same = |a: &str, b: &str| a.to_lowercase() == b.to_lowercase();
-    let is_free =
-        |n: &str| !taken.iter().any(|t| same(t, n)) && !OWN_STREAMS.iter().any(|t| same(t, n));
     if is_free(&clean) {
         return clean;
     }
     let mut n = 2usize;
     loop {
         let suffix = format!("_{n}");
-        let kept = MAX_NAME.saturating_sub(suffix.len());
-        let name: String = clean.chars().take(kept).chain(suffix.chars()).collect();
+        let name = start_of(&clean, MAX_NAME.saturating_sub(suffix.len())) + &suffix;
         if is_free(&name) {
             return name;
         }

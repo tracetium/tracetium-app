@@ -571,14 +571,13 @@ const PIN_EDGE_SYMBOLS: [&str; 2] = ["SymBol_InnerEdge", "SymBol_OuterEdge"];
 fn put_pascal(out: &mut Vec<u8>, s: &str) -> crate::Result<()> {
     let b: Vec<u8> = s
         .chars()
-        .map(|c| {
-            if (c as u32) < 256 {
-                c as u32 as u8
-            } else {
-                b'?'
-            }
-        })
-        .collect();
+        .map(|c| u8::try_from(u32::from(c)))
+        .collect::<Result<_, _>>()
+        .map_err(|_| {
+            crate::Error::Format(format!(
+                "pin text {s:?} has a character that the library's pin record cannot hold"
+            ))
+        })?;
     if b.len() > 255 {
         return Err(crate::Error::Format(format!("pin text too long: {s}")));
     }
@@ -1083,7 +1082,7 @@ fn finish(
 /// A storage name for a new component: the reference names each component's storage by its library reference (all 42
 /// corpus components); compound-file names are at most 31 characters and cannot hold `/ \ : !`.
 fn storage_name(name: &str) -> crate::Result<String> {
-    if name.is_empty() || name.chars().count() > 31 || name.contains(['/', '\\', ':', '!']) {
+    if name.is_empty() || name.encode_utf16().count() > 31 || name.contains(['/', '\\', ':', '!']) {
         return Err(crate::Error::Format(format!(
             "component name {name:?}: 1–31 characters without / \\ : !"
         )));

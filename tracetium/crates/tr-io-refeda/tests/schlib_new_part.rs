@@ -540,6 +540,7 @@ fn a_library_of_many_parts_in_one_write() {
         ("a/b:c", "a_b_c"),
         ("storage", "storage_2"),
         ("  ", "Component"),
+        ("..", "__"),
     ] {
         assert_eq!(storable_name(name, &taken), stored);
     }
@@ -548,6 +549,33 @@ fn a_library_of_many_parts_in_one_write() {
     let second = storable_name(&long, std::slice::from_ref(&first));
     assert_eq!((first.len(), second.len()), (31, 31));
     assert!(second.ends_with("x_2"));
+    // a storage name counts UTF-16 units: 31 of them are 15 of these characters
+    assert_eq!(
+        storable_name(&"\u{1F600}".repeat(18), &[]).chars().count(),
+        15
+    );
+    // the file compares in capitals, where the micro sign and the Greek letter are one
+    let micro = storable_name("C10\u{b5}F", &[]);
+    assert_eq!(
+        storable_name("C10\u{3bc}F", std::slice::from_ref(&micro)),
+        "C10\u{3bc}F_2"
+    );
+    let both = [
+        part(&micro, ldo_objects()),
+        part("C10\u{3bc}F_2", ldo_objects()),
+    ];
+    assert!(schlib_of_parts(&both, &[]).unwrap().left_out.is_empty());
+    // a pin text that the binary record cannot hold is a short reason
+    let mut omega = ldo_objects();
+    for o in &mut omega {
+        if o.props.get("RECORD") == Some("2") {
+            o.props.set("Name", "\u{3a9}");
+        }
+    }
+    let e = schlib_of_parts(&[part("OHM", omega)], &[])
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("cannot hold") && e.len() < 200, "{e}");
 
     // an existing file is changed as a whole
     let path = dir("many").join("Old.SchLib");
