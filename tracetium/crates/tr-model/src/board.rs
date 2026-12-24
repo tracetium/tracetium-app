@@ -1623,10 +1623,18 @@ impl BoardBuilder {
         i
     }
     pub fn outline(&mut self, c: Contour) -> &mut Self {
+        if self.b.shape.outline != c {
+            self.b.shape.regions.clear();
+        }
         self.b.shape.outline = c;
         // since 0.7.0 (LGEO 15): outline edits are journaled under the fixed marker id
         self.journal
             .push(Change::Modified(Board::OUTLINE_ID, ObjKind::Outline));
+        self
+    }
+    /// The areas the file keeps as the shape of the board ([`BoardShape::regions`]); given after the outline.
+    pub fn board_regions(&mut self, regions: Vec<Contour>) -> &mut Self {
+        self.b.shape.regions = regions;
         self
     }
     pub fn outline_rect(&mut self, r: Rect) -> &mut Self {
@@ -1745,6 +1753,7 @@ impl BoardBuilder {
             connect_detail: ConnectDetail::default(),
             layer_connects: LayerConnects::default(),
             flags: PrimFlags::default(),
+            read_sides: Default::default(),
         });
         id
     }
@@ -1781,6 +1790,7 @@ impl BoardBuilder {
             connect_detail: ConnectDetail::default(),
             layer_connects: LayerConnects::default(),
             flags: PrimFlags::default(),
+            read_sides: Default::default(),
         });
         id
     }
@@ -2782,6 +2792,7 @@ impl BoardBuilder {
                 // so the pad-local frame is mirrored in Y (offset lands, chamfered corners, custom shapes, hole offset /
                 // slot angle – LGEO #21; 0.13.1, was R(−θ) · Mx – the same world geometry).
                 x.rotation = norm_deg(180.0 - x.rotation);
+                x.read_sides = x.read_sides.flipped();
                 if let Some(h) = x.hole.as_mut() {
                     h.offset.y = -h.offset.y;
                     if let HoleKind::Slot { rotation, .. } = &mut h.kind {
@@ -3139,61 +3150,6 @@ impl ObjDesc {
             ObjKind::Polygon => "Polygon",
             ObjKind::Text => "Text",
             _ => "Object",
-        }
-    }
-}
-
-/// Mirror a pad shape about its own local x = 0 (the pad-local half of a flip): offset x negated, chamfered corner bits
-/// swapped left ↔ right (bit 0 top-left ↔ bit 1 top-right, bit 2 bottom-left ↔ bit 3 bottom-right), custom contours
-/// mirrored (orientation kept by `mirrored_x`).
-pub fn mirror_pad_local(s: &mut PadShape) {
-    match s {
-        PadShape::Simple { kind, offset, .. } => {
-            offset.x = -offset.x;
-            if let PadShapeKind::Chamfered { corners, .. } = kind {
-                let c = *corners;
-                *corners = (c & !0x0f)
-                    | ((c & 0x01) << 1)
-                    | ((c & 0x02) >> 1)
-                    | ((c & 0x04) << 1)
-                    | ((c & 0x08) >> 1);
-            }
-        }
-        PadShape::Custom { shape } => {
-            *shape = Shape {
-                outer: shape.outer.mirrored_x(0),
-                holes: shape.holes.iter().map(|h| h.mirrored_x(0)).collect(),
-            };
-        }
-    }
-}
-
-/// Mirror a pad shape's local frame in Y ((x, y) → (x, −y)): offset, chamfered corners (top ↔ bottom), custom
-/// contour. Used by `flip_component` since 0.13.1 (pad rotation 180° − θ, RefEDA's form); [`mirror_pad_local`] is the
-/// X variant.
-pub fn mirror_pad_local_y(s: &mut PadShape) {
-    match s {
-        PadShape::Simple { kind, offset, .. } => {
-            offset.y = -offset.y;
-            if let PadShapeKind::Chamfered { corners, .. } = kind {
-                let c = *corners;
-                *corners = (c & !0x0f)
-                    | ((c & 0x01) << 2)
-                    | ((c & 0x04) >> 2)
-                    | ((c & 0x02) << 2)
-                    | ((c & 0x08) >> 2);
-            }
-        }
-        PadShape::Custom { shape } => {
-            // My = R(180°) · Mx
-            *shape = Shape {
-                outer: shape.outer.mirrored_x(0).rotated(Point::ORIGIN, 180.0),
-                holes: shape
-                    .holes
-                    .iter()
-                    .map(|h| h.mirrored_x(0).rotated(Point::ORIGIN, 180.0))
-                    .collect(),
-            };
         }
     }
 }

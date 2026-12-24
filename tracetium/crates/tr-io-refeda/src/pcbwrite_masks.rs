@@ -10,12 +10,13 @@
 //!
 //! Measured in the reference tool 26.10.1 (Q-284, 2026-12-23): manual, tented, separate sides and back to the rules.
 //! Files written here open there with the masks they were given; "no opening" shows as a manual value and has none.
-//! A changed paste also sets its switch (geometry byte 185, see `pcbdoc::PAD_PASTE_SWITCH`).
-//! Known limit: a paste value of a through-hole pad whose geometry block has only 103 bytes is switched off there.
+//! The paste of a through-hole pad also needs its switch (geometry byte 185, see `pcbdoc::PAD_PASTE_SWITCH`): a block
+//! of 103 bytes ends before it and is lengthened to the tool's own 202 bytes when the pad gets a manual paste.
 
 use super::*;
 use crate::pcbdoc::{
-    PAD_NO_OPENING, PAD_PASTE_SWITCH, PASTE_BOTTOM, PASTE_TOP, VIA_TENTED_BOTTOM, VIA_TENTED_TOP,
+    PAD_BOTTOM, PAD_NO_OPENING, PAD_PASTE_SWITCH, PASTE_BOTTOM, PASTE_TOP, VIA_TENTED_BOTTOM,
+    VIA_TENTED_TOP,
 };
 use tr_model::{Expansion, Side};
 
@@ -33,9 +34,14 @@ const PASTE_VALUE: u8 = 3;
 const PASTE_NO_VALUE: u8 = 1;
 /// Layer byte of a through-hole pad.
 const THROUGH_HOLE: u8 = 74;
-/// Flag byte "the bottom side has its own solder value" of a through-hole pad and of a via; the value follows it.
-/// Shorter records have neither.
-const PAD_BOTTOM: usize = 120;
+/// The geometry block of a through-hole pad from byte 103 on, as the tool writes it with the paste from the rules
+/// (measured); empty here: the GUID @126 and the paste switch.
+const TH_TAIL: &str = concat!(
+    "01000000000000000000000f000301000000000000000000000000000000000000",
+    "000000000000af9de7f96ff8dc4fb73478283d36dca300000000ffffff7fffffff",
+    "7f00011a0000000000000000000000010000000000000000000000000000000000",
+);
+/// Flag byte "the bottom side has its own solder value" of a via, as `pcbdoc::PAD_BOTTOM` of a pad.
 const VIA_BOTTOM: usize = 241;
 /// (value, mode byte) offsets in the body of a via.
 const VIA_SOLDER: (usize, usize) = (54, 66);
@@ -162,11 +168,22 @@ pub(super) fn plan_masks(
     Ok(())
 }
 
-/// Write the changed masks into a framed `Pads6` / `Vias6` record. The record keeps its length: one too short to hold
-/// the settings is refused.
-pub(super) fn patch_masks(rec: Rec, r: &mut [u8], m: &MaskPatch) -> crate::Result<()> {
+/// Write the changed masks into a framed `Pads6` / `Vias6` record. The record keeps its length – one too short to hold
+/// the settings is refused – unless a through-hole pad gets a manual paste (see [`lengthen`]).
+/// `ix` = index of the record in its stream.
+pub(super) fn patch_masks(
+    rec: Rec,
+    ix: usize,
+    r: &mut Vec<u8>,
+    m: &MaskPatch,
+) -> crate::Result<()> {
     match rec {
-        Rec::Pads => patch_pad(pad_geometry(r)?, m),
+        Rec::Pads => {
+            if matches!(m.paste, Some(p) if matches!(p.own, Expansion::Manual(_))) {
+                lengthen(r, ix)?;
+            }
+            patch_pad(pad_geometry(r)?, m)
+        }
         Rec::Vias => patch_via(r.get_mut(5..).unwrap_or_default(), m),
         _ => Err(err("a mask setting of an object that is no pad or via")),
     }
@@ -264,6 +281,36 @@ fn put_paste_switch(g: &mut [u8], p: &Setting, was_manual: bool) {
     *b = (*b & 0xe0) | keep | new;
 }
 
+/// Give a through-hole pad whose geometry block ends before the paste switch the rest of the block. Its GUID comes
+/// from the record and its index, so that the same edit of the same file always gives the same bytes.
+fn lengthen(r: &mut Vec<u8>, ix: usize) -> crate::Result<()> {
+    let at = pad_geometry_offset(r)?;
+    let g = pad_geometry(r)?;
+    let n = g.len();
+    if g.first() != Some(&THROUGH_HOLE) || !(PAD_MASK_END..=PAD_PASTE_SWITCH).contains(&n) {
+        return Ok(());
+    }
+    let mut guid = [0u8; 16];
+    for (half, seed) in guid.chunks_mut(8).zip([1, 2]) {
+        let h = crate::pcblib::fnv64(&(ix as u64).to_le_bytes(), seed);
+        half.copy_from_slice(&crate::pcblib::fnv64(g, h).to_le_bytes());
+    }
+    guid[7] = (guid[7] & 0x0f) | 0x40; // the form of the tool's own ids, as `fresh_guid`
+    guid[8] = (guid[8] & 0x3f) | 0x80;
+    let solder: [u8; 4] = [g[90], g[91], g[92], g[93]];
+    let mut tail = crate::pcblib::hex(TH_TAIL);
+    let mut put = |o: usize, v: &[u8]| {
+        tail[o - PAD_MASK_END..o - PAD_MASK_END + v.len()].copy_from_slice(v);
+    };
+    put(PAD_BOTTOM + 1, &solder);
+    put(126, &guid);
+    let tail = &tail[n - PAD_MASK_END..];
+    let len = u32::try_from(n + tail.len()).map_err(|_| err("pad geometry too long"))?;
+    r.splice(at + n..at + n, tail.iter().copied());
+    r[at - 4..at].copy_from_slice(&len.to_le_bytes());
+    Ok(())
+}
+
 /// One value for both sides: the flag of a separate bottom value off, and the value there as the tool writes it.
 fn put_bottom(g: &mut [u8], flag: usize, value: i32) -> crate::Result<()> {
     if g.len() >= flag + 5 {
@@ -317,7 +364,7 @@ fn set_tenting(g: &mut [u8], top: bool, bottom: bool) {
 }
 
 /// A pad or via of a flipped component: the tenting of a manual solder mask changes sides. Bits without a manual mode
-/// have no meaning and stay.
+/// have no meaning and stay. The manual paste of a through-hole pad changes sides the same way.
 pub(super) fn flip_tenting(rec: Rec, r: &mut [u8]) -> crate::Result<()> {
     let (g, mode) = match rec {
         Rec::Pads => (pad_geometry(r)?, PAD_SOLDER.1),
@@ -327,5 +374,87 @@ pub(super) fn flip_tenting(rec: Rec, r: &mut [u8]) -> crate::Result<()> {
         let (top, bottom) = tenting(g);
         set_tenting(g, bottom, top);
     }
+    if rec == Rec::Pads
+        && g.first() == Some(&THROUGH_HOLE)
+        && g.get(PAD_PASTE.1) == Some(&MODE_MANUAL)
+    {
+        if let Some(b) = g.get_mut(PAD_PASTE_SWITCH) {
+            let (top, bottom) = (*b & PASTE_TOP != 0, *b & PASTE_BOTTOM != 0);
+            if top != bottom {
+                *b ^= PASTE_TOP | PASTE_BOTTOM;
+            }
+        }
+    }
     Ok(())
+}
+
+/// First pad added to `orig` whose masks have other sides in the written board `a` than in the edited one, `b`. A pad of
+/// the file is not compared: what an edit does to its sides is up to the record.
+pub(super) fn added_sides_difference(a: &Board, b: &Board, orig: &Board) -> Option<String> {
+    (a.pads().iter().zip(b.pads().iter()))
+        .find(|(p, q)| orig.pad(q.id).is_none() && p.mask_sides() != q.mask_sides())
+        .map(|(p, q)| {
+            let sides = (p.mask_sides(), q.mask_sides());
+            format!("sides of the masks of pad {}: {sides:?}", q.name)
+        })
+}
+
+/// The `Pads6` record a new pad is copied from, and whether its head must be patched (sources 1 and 2 of
+/// [`new_pad_record`]); `None` = the file has no such pad.
+pub(super) fn pad_source(
+    p: &tr_model::Pad,
+    recs: &[&[u8]],
+    orig: &Board,
+    map: &crate::pcbdoc::SourceMap,
+) -> crate::Result<Option<(usize, bool)>> {
+    let same = |q: &tr_model::Pad| {
+        let mut a = q.clone();
+        a.id = p.id;
+        a.position = p.position;
+        a.name = p.name.clone();
+        a.read_sides = p.read_sides; // compared below
+        &a == p
+    };
+    let similar = |q: &tr_model::Pad| {
+        q.stack == p.stack
+            && q.hole == p.hole
+            && q.rotation == p.rotation
+            && q.solder_mask == p.solder_mask
+            && q.paste_mask == p.paste_mask
+            && q.clearance == p.clearance
+            && (q.connect, q.connect_detail) == (p.connect, p.connect_detail)
+            && q.layer_connects == p.layer_connects
+            && !q.flags.keepout
+    };
+    // a record whose own polygon connection cannot be read is no pattern: the new pad would get it
+    let rec_of = |q: &tr_model::Pad| {
+        let ix = map.recs.get(&tr_model::ObjectId::from(q.id).0)?.1;
+        crate::own_connect::pad_can_be_copied(recs.get(ix)?).then_some(ix)
+    };
+    // the sides of the masks go with a copied pad: a record whose sides differ in another way is no source for it, or
+    // the new pad would get or lose the paste or the opening of one side
+    let sides = p.mask_sides();
+    let sided = || (orig.pads().iter()).filter(|q| q.mask_sides() == sides);
+    let exact = (sided().filter(|q| q.component.is_none() && same(q))).find_map(rec_of);
+    let source = exact.map(|ix| (ix, false)).or_else(|| {
+        let mut like = sided().filter(|q| similar(q));
+        like.find_map(rec_of).map(|ix| (ix, true))
+    });
+    if source.is_none() && sides != Default::default() {
+        return Err(no_source(p));
+    }
+    Ok(source)
+}
+
+/// The refusal of a copied pad whose sides no pad of the file has.
+fn no_source(p: &tr_model::Pad) -> crate::Error {
+    let mil = |v: tr_model::Coord| to_refeda(v) as f64 / 10_000.0;
+    err(format!(
+        "the copied pad {} at {:.1}, {:.1} mil has different masks on top and bottom, and this file has no \
+         pad with the same ones to take them from: delete the copy, or copy the pad with its masks as they \
+         are in the file",
+        p.name,
+        mil(p.position.x),
+        mil(p.position.y)
+    ))
 }
