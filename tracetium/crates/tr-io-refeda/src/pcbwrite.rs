@@ -2933,22 +2933,6 @@ struct AddComp {
     own_texts: Option<Vec<tr_model::TextId>>,
 }
 
-/// New field values of one binary record: i32 values at body offsets (RefEDA units), optional layer byte and net index.
-#[derive(Debug, Clone, Default)]
-struct PropPatch {
-    i32s: Vec<(usize, i64)>,
-    /// f64 fields (body offset, value) – fill rotation (UX baseline gap 8b).
-    f64s: Vec<(usize, f64)>,
-    /// byte fields (body offset, value) – string mirror (UX baseline gap 8c).
-    u8s: Vec<(usize, u8)>,
-    layer: Option<u8>,
-    net: Option<u16>,
-    /// Locked / unlocked (Properties › Locked, R3): the head flag bit [`crate::pcbdoc::PRIM_UNLOCKED`].
-    locked: Option<bool>,
-    /// Changed solder / paste mask of a pad or via (Q-284).
-    masks: Option<masks::MaskPatch>,
-}
-
 impl Structure {
     /// No record is added or dropped (flag patches do not count).
     fn is_empty(&self) -> bool {
@@ -4653,6 +4637,7 @@ fn plan(
         expect.refresh_rule_tenting();
     }
     masks::plan_masks(&mut expect, e, map, &mut st.props)?;
+    reliefs::plan_forgotten(&mut expect, e, map, &mut st.props)?;
     if let Some(diff) = board_difference(&expect.build(), &e_old.build()) {
         return Err(err(format!(
             "PcbDoc writer saves component moves / rotations / flips, primitive moves, added / deleted tracks, arcs and vias, free track / arc width, layer, net and via size, net only – other change: {}",
@@ -5379,7 +5364,10 @@ use text_flags::TextFlags;
 mod bodies;
 #[path = "pcbwrite_masks.rs"]
 mod masks;
+#[path = "pcbwrite_props.rs"]
+mod props;
 use bodies::{finish_extruded_body, old_form_to_board};
+use props::PropPatch;
 
 /// Write `edited` (read from `template` and then moved / rotated) to `path`.
 pub fn write_pcbdoc(
@@ -6157,27 +6145,7 @@ fn write_pcbdoc_on(
                     }
                     r[o..o + 2].copy_from_slice(&n.to_le_bytes());
                 }
-                if let Some(l) = pp.locked {
-                    // head flags: body offset 1 – for a pad the body is its geometry block (after the 4 string blocks)
-                    let fo = if rec == Rec::Pads {
-                        pad_geometry_offset(&r)? + 1
-                    } else {
-                        6
-                    };
-                    if r.len() < fo + 2 {
-                        return Err(err("record too short for the lock flag"));
-                    }
-                    let mut f = u16::from_le_bytes([r[fo], r[fo + 1]]);
-                    if l {
-                        f &= !crate::pcbdoc::PRIM_UNLOCKED;
-                    } else {
-                        f |= crate::pcbdoc::PRIM_UNLOCKED;
-                    }
-                    r[fo..fo + 2].copy_from_slice(&f.to_le_bytes());
-                }
-                if let Some(m) = &pp.masks {
-                    masks::patch_masks(rec, &mut r, m)?;
-                }
+                pp.patch_settings(rec, &mut r)?;
                 stats.patched += 1;
             }
             if rec == Rec::Texts {

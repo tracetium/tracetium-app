@@ -267,6 +267,54 @@ fn a_copy_and_a_flipped_component_have_unmoved_conductors() {
     assert!(b.pad(pad_id(&b, 0)).unwrap().connect.is_some());
 }
 
+#[test]
+fn a_component_flipped_there_and_back_is_saved_with_unmoved_conductors() {
+    let t = Tmp::new("moved_flip_back");
+    let two = [(1, 0.25), (3, 0.5)];
+    let own = on_pad(&on_pad(&t.sample(), 0, MOVED), SMD_PAD, MOVED);
+    let own = on_via(&own, MOVED);
+    let list = [
+        at("Pad", 0, "TOP", &two),
+        at("Via", 0, "TOP", &two),
+        at("Pad", SMD_PAD, "TOP", &two),
+    ];
+    let file = with_reliefs(&own, 3, &stream_of(&list));
+    let mut b = BoardBuilder::from_board(read(&file));
+    let c = b
+        .board()
+        .pad(pad_id(b.board(), 0))
+        .unwrap()
+        .component
+        .unwrap();
+    let x = b.board().component(c).unwrap().position.x;
+    b.flip_component(c, x);
+    b.flip_component(c, x);
+    let before = read(&file);
+    let out = t.save(b.board(), &file).unwrap();
+    // the others keep theirs
+    assert_eq!(streams(&out)[DATA], stream_of(&list[1..]));
+    assert_eq!(
+        (of_pad(&out, 0), of_pad(&out, SMD_PAD)),
+        (vec![], points(&two))
+    );
+    assert_eq!(reports(&out), [""; 0]);
+    let after = read(&out);
+    let (was, is) = (before.pad(pad_id(&before, 0)), after.pad(pad_id(&after, 0)));
+    assert_eq!(was.unwrap().connect, is.unwrap().connect);
+
+    // a via that only lost its places
+    let mut b = BoardBuilder::from_board(read(&file));
+    let id = via(b.board(), 0);
+    b.via_mut(id).unwrap().conductor_points.clear();
+    let out = t.save(b.board(), &file).unwrap();
+    assert_eq!(of_via(&out), []);
+    assert_eq!(
+        streams(&out)[DATA],
+        stream_of(&[list[0].clone(), list[2].clone()])
+    );
+    assert_eq!(reports(&out), [""; 0]);
+}
+
 /// No command changes the places; were there one, the file would have to follow.
 #[test]
 fn changed_places_are_not_dropped_silently() {
