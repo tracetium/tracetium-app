@@ -213,6 +213,21 @@ fn datum_lines_end_on_one_row_with_the_distance_from_the_first_point() {
 }
 
 #[test]
+fn a_datum_distance_has_no_sign_on_either_side() {
+    let mut t = datum(
+        &[(0.0, 0.0), (-400.0, 0.0), (400.0, 0.0)],
+        P::UniDirectional,
+    );
+    t.style.format.precision = 2;
+    t.style.extension_line_width = mil(16.0);
+    let d = t.draw(&hundred_by_thirty).expect("a valid dimension");
+    let words: Vec<&str> = d.texts.iter().map(|t| t.words.as_str()).collect();
+    assert_eq!(words, ["0.00", "400.00", "400.00"]);
+    assert!(d.lines.iter().all(|l| l.width == mil(16.0)));
+    assert_eq!(d.findings, []);
+}
+
+#[test]
 fn a_datum_text_with_another_word_runs_along_its_line() {
     for position in [
         P::Auto,
@@ -249,7 +264,6 @@ fn datum_cases_without_a_measured_rule_are_named() {
         .draw(&hundred_by_thirty)
         .expect("a valid dimension");
     for f in [
-        Finding::DatumSide,
         Finding::DatumPointOnRow,
         Finding::ManualText,
         Finding::ManualTextMissing,

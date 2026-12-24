@@ -1685,3 +1685,132 @@ fn a_via_of_a_footprint_on_a_pad_follows_the_net_of_that_pad() {
     run(&part("GND"), &mut b);
     assert_eq!(nets(&b), (Some("SIG".into()), None));
 }
+
+/// Two sheet nets of one name (a net label the scope keeps on its sheet): on the board they would be one, so no pin is
+/// moved. The rest of the list is done.
+#[test]
+fn pins_of_two_nets_of_one_name_are_not_joined_on_the_board() {
+    let net = |name: &str, des: &str, sheet: &str| tr_conn::Net {
+        name: name.into(),
+        named: true,
+        pins: vec![tr_conn::PinRef {
+            designator: des.into(),
+            pin: "1".into(),
+            name: String::new(),
+            sheet: sheet.into(),
+            electrical: None,
+            object: None,
+        }],
+        identifiers: Vec::new(),
+        no_erc: false,
+    };
+    let mut d = design(vec![
+        dcomp("R1", "\\A", "RES", &[("1", Some("LBL")), ("2", Some("X"))]),
+        dcomp("R2", "\\B", "RES", &[("1", Some("LBL")), ("2", Some("X"))]),
+    ]);
+    d.nets = vec![net("LBL", "R1", "A.SchDoc"), net("LBL", "R2", "B.SchDoc")];
+    // R1-1 and R2-1 are two nets on the board; the second pins have none yet
+    let mut b = Board::builder(2, mm(1.6));
+    let r1 = bcomp(
+        &mut b,
+        "R1",
+        "\\A",
+        "RES",
+        (0.0, 0.0),
+        &[("1", Some("OLD1")), ("2", None)],
+    );
+    let r2 = bcomp(
+        &mut b,
+        "R2",
+        "\\B",
+        "RES",
+        (5.0, 0.0),
+        &[("1", Some("OLD2")), ("2", None)],
+    );
+    let before = b.build();
+    let mut list = diff(&d, &before, &SyncOptions::default());
+    let mut b = BoardBuilder::from_board(before);
+    let done = execute(&mut list, &d, &mut b, &Lib(vec![]), &Placement::default());
+    assert!(done > 0);
+    let after = b.build();
+    let of = |c: ComponentId, pin: &str| after.pads_of(c).find(|p| p.name == pin).unwrap().net;
+    assert!(
+        of(r1, "1").is_some() && of(r2, "1").is_some(),
+        "no pin loses its net"
+    );
+    assert_ne!(of(r1, "1"), of(r2, "1"), "{list:?}");
+    assert!(of(r1, "2").is_some() && of(r1, "2") == of(r2, "2"));
+    let refused: Vec<&String> = list
+        .changes
+        .iter()
+        .filter_map(|c| c.check.as_ref()?.as_ref().err())
+        .collect();
+    let said = "LBL: 2 separate nets have this name – A.SchDoc (R1-1), B.SchDoc (R2-1);";
+    assert!(refused.iter().any(|why| why.starts_with(said)));
+    // the old nets keep their pins, so their removal waits
+    for why in refused {
+        assert!(
+            why.starts_with(said) || why.starts_with("needs change #"),
+            "{why}"
+        );
+    }
+}
+
+/// The same with a part that is removed while another takes its designator: only the pin of the part that stays keeps its
+/// net.
+#[test]
+fn a_removed_part_gives_up_its_net_when_its_designator_goes_to_a_net_name_of_two_nets() {
+    let net = |des: &str, sheet: &str| tr_conn::Net {
+        name: "LBL".into(),
+        named: true,
+        pins: vec![tr_conn::PinRef {
+            designator: des.into(),
+            pin: "1".into(),
+            name: String::new(),
+            sheet: sheet.into(),
+            electrical: None,
+            object: None,
+        }],
+        identifiers: Vec::new(),
+        no_erc: false,
+    };
+    let mut d = design(vec![
+        dcomp("R1", "\\B", "RES", &[("1", Some("LBL"))]),
+        dcomp("R2", "\\C", "RES", &[("1", Some("LBL"))]),
+    ]);
+    d.nets = vec![net("R1", "A.SchDoc"), net("R2", "B.SchDoc")];
+    let mut b = Board::builder(2, mm(1.6));
+    bcomp(
+        &mut b,
+        "R1",
+        "\\A",
+        "RES",
+        (0.0, 0.0),
+        &[("1", Some("GONE"))],
+    );
+    let r5 = bcomp(
+        &mut b,
+        "R5",
+        "\\B",
+        "RES",
+        (5.0, 0.0),
+        &[("1", Some("STAYS"))],
+    );
+    bcomp(
+        &mut b,
+        "R2",
+        "\\C",
+        "RES",
+        (9.0, 0.0),
+        &[("1", Some("LBL"))],
+    );
+    let before = b.build();
+    let mut list = diff(&d, &before, &SyncOptions::default());
+    let mut b = BoardBuilder::from_board(before);
+    execute(&mut list, &d, &mut b, &Lib(vec![]), &Placement::default());
+    let after = b.build();
+    assert_eq!(after.component(r5).unwrap().designator, "R1");
+    assert!(after.net_by_name("GONE").is_none(), "{list:?}");
+    let stays = after.net_by_name("STAYS").unwrap().id;
+    assert_eq!(after.pads_of(r5).next().unwrap().net, Some(stays));
+}

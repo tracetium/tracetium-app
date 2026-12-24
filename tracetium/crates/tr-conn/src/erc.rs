@@ -5,7 +5,9 @@
 //! * "Nets with no driving source" – input pins but no output / IO / open collector / open emitter / power / Hi-Z pin
 //!   and no power port on the net;
 //!
-//! * "Duplicate nets" (Q-400) – separate nets of one name, checked only where an Off Sheet Connector is on one of them.
+//! * "Sheet symbols" (Q-390, Q-418) – several top sheets, symbols and entries `Repeat(…)` that do not give what is
+//!   drawn ([`Netlist::placing_notes`]).
+//! * "Duplicate nets" (Q-400, Q-390) – separate nets of one name ([`crate::same_name`]).
 //!   The number of this type in the project file is not known, so it is always an error (level UNVERIFIED).
 //! * "Off-grid object" (R20261103T0108) – a part, net label or directive (parameter set) whose location is off its
 //!   sheet's snap grid (text frames are not checked); matches the reference's 139 findings on a corpus project exactly.
@@ -326,7 +328,7 @@ pub fn check_with(nl: &Netlist, sheets: &[(&str, &Sheet)], levels: &Levels) -> V
             });
         }
     }
-    for (name, nets) in crate::off_sheet::clashes(&nl.nets) {
+    for (name, nets) in crate::same_name::nets_of_one_name(&nl.nets) {
         let mut places = Vec::new();
         for n in &nets {
             let names: Vec<&str> = n.identifiers.iter().map(|(_, t)| t.as_str()).collect();
@@ -335,10 +337,16 @@ pub fn check_with(nl: &Netlist, sheets: &[(&str, &Sheet)], levels: &Levels) -> V
         v.push(Violation {
             kind: "Duplicate nets",
             level: 2,
-            text: crate::off_sheet::clash_text(name, nets.len()),
+            text: crate::same_name::text(name, &nets),
             places,
         });
     }
+    v.extend(nl.placing_notes.iter().map(|(level, note)| Violation {
+        kind: "Sheet symbols",
+        level: *level as _,
+        text: note.clone(),
+        places: Vec::new(),
+    }));
     v.extend(off_grid(sheets, levels.of(0, default_level(0))));
     // project levels for the net checks (reference kinds 13 / 10 / 9); a level of 0 drops the type
     v.retain_mut(|x| {
@@ -429,7 +437,7 @@ fn io_col(io: &str, entry: bool) -> usize {
 /// ERC on two corpus projects (spec = the legacy prototype W14 slice 2, our own code):
 /// * pairs are evaluated inside a SHEET-LOCAL net: wire islands, joined on that sheet by net labels of the same text,
 ///   by ports when the project allows port net names (`AllowPortNetNames=1`: a port joins the net label of its name),
-///   and project-wide by power ports of the same text;
+///   and project-wide by power ports of the same text (in Strict Hierarchical scope only on their sheet, Q-390);
 /// * one violation per such net, listing every object that takes part in a reported pair;
 /// * plus pin–pin pairs of one compiled net that sit in different sheet-local nets (joined through ports / entries) –
 ///   one violation per compiled net.
@@ -455,8 +463,11 @@ pub fn connection_problems(
         Wire(usize, usize),
         Point(usize, i64, i64),
         Label(usize, String),
-        Power(String),
+        /// The sheet of a local power port; `None` = the port joins every sheet.
+        Power(Option<usize>, String),
     }
+    let local_power = crate::stored_hierarchy_mode(prj_text).and_then(crate::Scope::of_stored)
+        == Some(crate::Scope::StrictHierarchical);
     let mut par: HashMap<Key, Key> = HashMap::new();
     fn find(par: &mut HashMap<Key, Key>, k: &Key) -> Key {
         let mut k = k.clone();
@@ -523,7 +534,11 @@ pub fn connection_problems(
         }
         for o in sh.power_ports() {
             let k = raw(&mut isl, o.location);
-            union(&mut par, &k, &Key::Power(o.text.clone()));
+            union(
+                &mut par,
+                &k,
+                &Key::Power(local_power.then_some(si), o.text.clone()),
+            );
         }
         for c in sh.of_kind(SchKind::Component) {
             let des = sh

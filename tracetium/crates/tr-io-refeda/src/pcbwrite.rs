@@ -857,6 +857,8 @@ fn with_pad_name(r: &[u8], name: &str) -> crate::Result<Vec<u8>> {
 ///    name (block 0) and the position (geometry block 13 / 17) replaced;
 /// 2. a copy of ANY pad record of the file (free or a component's) with the same stack, hole, rotation and masks –
 ///    head net / polygon / component replaced as for new tracks (free, unlocked) – Place › Pad adopting a net;
+///    in 1 and 2 only a record whose masks have the same sides ([`tr_model::Pad::mask_sides`], Q-284); a pad whose
+///    sides differ is refused without one;
 /// 3. a fresh record for a pad with a simple Round / Rect / Octagon shape and a round hole (or an SMD pad) in the
 ///    layout this crate's synthetic sample board uses (6 blocks, 103-byte geometry, no per-layer block). Self-consistent
 ///    with the reader; that the reference tool opens it is UNVERIFIED (no oracle lane – same status as the fresh
@@ -867,35 +869,9 @@ fn new_pad_record(
     orig: &Board,
     map: &crate::pcbdoc::SourceMap,
 ) -> crate::Result<Vec<u8>> {
-    let same = |q: &tr_model::Pad| {
-        let mut a = q.clone();
-        a.id = p.id;
-        a.position = p.position;
-        a.name = p.name.clone();
-        &a == p
-    };
-    let similar = |q: &tr_model::Pad| {
-        q.stack == p.stack
-            && q.hole == p.hole
-            && q.rotation == p.rotation
-            && q.solder_mask == p.solder_mask
-            && q.paste_mask == p.paste_mask
-            && q.clearance == p.clearance
-            && q.connect == p.connect
-            && !q.flags.keepout
-    };
-    let rec_of = |q: &tr_model::Pad| map.recs.get(&tr_model::ObjectId::from(q.id).0).map(|r| r.1);
-    let exact = orig
-        .pads()
-        .iter()
-        .filter(|q| q.component.is_none() && same(q))
-        .find_map(rec_of);
-    let (tpl_ix, patch_head) = match exact {
-        Some(ix) => (Some(ix), false),
-        None => (
-            orig.pads().iter().filter(|q| similar(q)).find_map(rec_of),
-            true,
-        ),
+    let (tpl_ix, patch_head) = match masks::pad_source(p, orig, map)? {
+        Some((ix, patch_head)) => (Some(ix), patch_head),
+        None => (None, true),
     };
     let fresh;
     let tpl: &[u8] = match tpl_ix {
@@ -2710,6 +2686,7 @@ fn parts_key(p: &tr_model::ComponentParts) -> tr_model::ComponentParts {
         p.pads.iter().enumerate().map(|(k, x)| (x.id, k)).collect();
     for x in &mut p.pads {
         (x.id, x.component, x.net) = (tr_model::PadId(0), None, None);
+        x.read_sides = x.mask_sides();
     }
     for x in &mut p.tracks {
         (x.id, x.component, x.net, x.union_index) = (tr_model::TrackId(0), None, None, 0);
@@ -2986,6 +2963,7 @@ pub fn board_difference_by_value(a: &Board, b: &Board) -> Option<String> {
         };
         let any = o as &mut dyn std::any::Any;
         if let Some(x) = any.downcast_mut::<tr_model::Pad>() {
+            x.read_sides = Default::default(); // see `masks::added_sides_difference`
             ord(&mut x.component);
         } else if let Some(x) = any.downcast_mut::<tr_model::Track>() {
             ord(&mut x.component);
@@ -3095,7 +3073,22 @@ pub fn board_difference(a: &Board, b: &Board) -> Option<String> {
             }
         )*};
     }
-    cmp!(components, pads, tracks, arcs, vias, fills, regions, polygons, texts, bodies);
+    cmp!(components);
+    if a.pads().iter().count() != b.pads().iter().count() {
+        return Some("pads: another number of objects".into());
+    }
+    for (p, q) in a.pads().iter().zip(b.pads().iter()) {
+        // the sides of the masks: see `masks::added_sides_difference`
+        let same = p == q || {
+            let mut p = p.clone();
+            p.read_sides = q.read_sides;
+            &p == q
+        };
+        if !same {
+            return Some(format!("pads: {p:?} vs {q:?}"));
+        }
+    }
+    cmp!(tracks, arcs, vias, fills, regions, polygons, texts, bodies);
     dimension_difference(a, b)
 }
 
@@ -6169,7 +6162,7 @@ fn write_pcbdoc_on(
                     r[fo..fo + 2].copy_from_slice(&f.to_le_bytes());
                 }
                 if let Some(m) = &pp.masks {
-                    masks::patch_masks(rec, &mut r, m)?;
+                    masks::patch_masks(rec, ix, &mut r, m)?;
                 }
                 stats.patched += 1;
             }
@@ -6764,6 +6757,7 @@ fn write_pcbdoc_on(
     } else {
         board_difference_by_value(&rb, expect)
     }
+    .or_else(|| masks::added_sides_difference(&rb, expect, &orig))
     .or_else(|| {
         let names = |b: &Board| b.nets().iter().map(|n| n.name.clone()).collect::<Vec<_>>();
         (names(&rb) != names(edited)).then(|| "nets differ after the write".to_string())

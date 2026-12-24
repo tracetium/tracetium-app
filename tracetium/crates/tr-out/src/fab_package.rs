@@ -70,7 +70,7 @@ pub fn board_parameters(board: &Board, variant: &Variant) -> BoardParameters {
             p.size = Some((r.width(), r.height()));
         }
     }
-    let t = board.stackup().thickness();
+    let t = board.stackup().board_thickness();
     p.thickness = (t > 0).then_some(t);
     let min_of = |slot: &mut Option<Coord>, v: Coord| {
         if v > 0 {
@@ -221,7 +221,7 @@ pub fn build(
         crate::assembly::pick_and_place_csv(
             board,
             variant,
-            &crate::assembly::PnpOptions::beside_gerber(),
+            &crate::assembly::PnpOptions::order_package(),
         ),
     ));
     files.sort_by(|a, b| a.name.cmp(&b.name));

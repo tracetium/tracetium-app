@@ -1,6 +1,7 @@
 //! The images embedded in the open project's sheets, handed to the sheet painter: textures for the window, pixels for
 //! outputs and for pictures drawn without the window.
 use crate::project::OpenProject;
+use crate::reader_notes::Part;
 use crate::{decode_rgba, TracetiumApp};
 use std::path::Path;
 use std::sync::Arc;
@@ -24,17 +25,19 @@ pub(crate) fn with_images_of<R>(loaded: &LoadedImages, doc: &str, f: impl FnOnce
 }
 
 /// The embedded images (`Storage` stream) of a sheet file. Q-228 (RefEDA "Kind 9"): the alpha-keeping PNG after the
-/// stored bitmap when there is one. Second: the names of the images that cannot be decoded.
-fn decoded(path: &Path) -> (Vec<DecodedImage>, Vec<String>) {
+/// stored bitmap when there is one. Second: the names of the images that cannot be decoded. Third: what
+/// the reader could not use of the stream.
+fn decoded(path: &Path) -> (Vec<DecodedImage>, Vec<String>, Vec<String>) {
     let bytes = std::fs::read(path).unwrap_or_default();
     let (mut images, mut unreadable) = (Vec::new(), Vec::new());
-    for im in tr_io_refeda::storage::read_images(&bytes) {
+    let (read, notes) = tr_io_refeda::storage::read_images_reported(&bytes);
+    for im in read {
         match decode_rgba(im.picture()) {
             Some((w, h, rgba)) => images.push((im.file_name, w, h, rgba)),
             None => unreadable.push(im.file_name),
         }
     }
-    (images, unreadable)
+    (images, unreadable, notes)
 }
 
 impl TracetiumApp {
@@ -55,7 +58,9 @@ impl TracetiumApp {
             .collect();
         for d in todo {
             let (mut handles, mut images) = (Vec::new(), Vec::new());
-            let (readable, unreadable) = decoded(&p.resolve(&d));
+            let path = p.resolve(&d);
+            let (readable, unreadable, notes) = decoded(&path);
+            p.reader_notes.add(&path, Part::Images, notes);
             for image in readable {
                 let (name, w, h, rgba) = &image;
                 // the screen shows the pixels unsmoothed (stair steps when zoomed in); outputs get the same pixels

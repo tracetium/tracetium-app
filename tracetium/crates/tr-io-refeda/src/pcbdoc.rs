@@ -16,6 +16,14 @@ use tr_model::shape::{ArcEdge, Contour, Shape, Vertex};
 use tr_model::units::{from_refeda, mil, to_refeda, Coord, Point};
 use tr_model::{Board, BoardBuilder, ComponentId, NetId};
 
+#[path = "pcbdoc_board_regions.rs"]
+mod board_regions;
+#[path = "pcbdoc_pad_sides.rs"]
+mod pad_sides;
+
+use board_regions::{board_region_ring, wider_than};
+use pad_sides::{mask_sides, through_hole_paste};
+
 /// Statistics of one read (counts per kind, skipped records) – for oracle tests and the Messages panel.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PcbReadStats {
@@ -35,6 +43,8 @@ pub struct PcbReadStats {
     /// Design rules read (tr-model 0.4.0).
     pub rules: usize,
     pub skipped: Vec<String>,
+    /// Values the file does not state or that could not be used, one sentence each; no object is lost by them.
+    pub notes: Vec<String>,
     /// Records of the `BoardRegions` stream (Q-043 spec §11a): 1 on an ordinary board (the board shape, flattened), more
     /// on a rigid-flex board – there the board shape commands are disabled; 0 = the file has no such stream.
     pub board_regions: usize,
@@ -552,6 +562,7 @@ fn stack_from_board(p: &Props) -> (Stackup, HashMap<u8, u8>) {
             mechanical_names,
             mechanical_kinds,
             solder_mask,
+            finished_thickness: None,
         },
         map,
     )
@@ -713,40 +724,6 @@ pub(crate) fn outline_from(p: &Props) -> Contour {
     Contour { vertices: v }
 }
 
-/// The outer ring of a `BoardRegions` record (the form of a region record: head, properties, `u32 n`, n points of two
-/// f64). Holes behind it are not read (reported by the caller): RefEDA stores a cut-out in `Regions6`. `None` when the
-/// ring does not fit the record, has fewer than 3 corners or encloses no area.
-fn board_region_ring(r: &[u8]) -> Option<Contour> {
-    let count = |at: usize| -> Option<usize> {
-        let b = r.get(at..at.checked_add(4)?)?;
-        usize::try_from(u32::from_le_bytes(b.try_into().ok()?)).ok()
-    };
-    let at = count(18)?.checked_add(22)?;
-    let size = count(at)?.checked_mul(16)?;
-    let ring = r.get(at + 4..(at + 4).checked_add(size)?)?;
-    let points: Option<Vec<Point>> = ring
-        .chunks_exact(16)
-        .map(|p| {
-            Some(Point::new(
-                refeda_f64(f64_at(p, 0))?,
-                refeda_f64(f64_at(p, 8))?,
-            ))
-        })
-        .collect();
-    let ring = Contour::from_points(points?);
-    (ring.len() >= 3 && ring.signed_area2() != 0).then_some(ring)
-}
-
-/// Does the box around all the outlines measure more than `limit` in x or y?
-fn wider_than(outlines: &[Contour], limit: Coord) -> bool {
-    let points = || outlines.iter().flat_map(|c| &c.vertices).map(|v| v.p);
-    let span = |of: fn(Point) -> Coord| {
-        let (lo, hi) = (points().map(of).min(), points().map(of).max());
-        hi.unwrap_or(0) - lo.unwrap_or(0)
-    };
-    span(|p| p.x).max(span(|p| p.y)) > limit
-}
-
 struct Head {
     layer: u8,
     flags: u16,
@@ -817,6 +794,10 @@ fn pad_expansion(value: i32, mode: u8) -> tr_model::Expansion {
 pub(crate) const PAD_PASTE_SWITCH: usize = 185;
 pub(crate) const PASTE_TOP: u8 = 0x08;
 pub(crate) const PASTE_BOTTOM: u8 = 0x10;
+
+/// Flag byte "the bottom side has its own solder value" of a through-hole pad's geometry block; the value follows it.
+/// Shorter records have neither.
+pub(crate) const PAD_BOTTOM: usize = 120;
 
 /// Head flag of a polygon pour's track that runs along the pour's border (N-051, measured: border 0x000E, hatch
 /// 0x000C).
@@ -1404,7 +1385,11 @@ pub fn read_pcbdoc_mapped(
             // <= PAD_NO_OPENING means RefEDA writes no paste (41 pads) / no mask opening (18 pads) for that pad,
             // whatever the rule; other values keep the rule-driven expansion (unchanged)
             if g.len() >= 103 {
-                p.paste_mask = pad_expansion(i32_at(g, 86), g[101]);
+                p.paste_mask = if h.layer == 74 {
+                    through_hole_paste(g, &mut st.skipped)
+                } else {
+                    pad_expansion(i32_at(g, 86), g[101])
+                };
                 p.solder_mask = pad_expansion(i32_at(g, 90), g[102]);
             } else if g.len() >= 94 {
                 if i32_at(g, 86) <= PAD_NO_OPENING {
@@ -1425,6 +1410,9 @@ pub fn read_pcbdoc_mapped(
                 h.flags & VIA_TENTED_TOP != 0,
                 h.flags & VIA_TENTED_BOTTOM != 0,
             );
+            if h.layer == 74 {
+                p.read_sides = mask_sides(g, p, (tt, tb));
+            }
             if g.get(102) == Some(&2) {
                 apply_pad_tenting(p, h.layer, tt, tb, &mut st.skipped);
             } else if p.solder_mask == tr_model::Expansion::FromRules {

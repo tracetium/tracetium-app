@@ -25,5 +25,6 @@ mod save;
 mod save_board;
 mod save_board_gfx;
 mod sheet_pins;
+mod stackup;
 mod sym_file;
 mod turn;
