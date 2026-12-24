@@ -15106,12 +15106,13 @@ impl Viewer<'_> {
             ),
         };
         let label = format!(
-            "3D view · {} triangles · {} bodies · {how} · {} · {} smooth-shaded · {} solder-mask",
+            "3D view · {} triangles · {} bodies · {how} · {} · {} smooth-shaded · {} solder-mask · {} bottom bodies",
             scene.tris.len(),
             scene.bodies,
             cam.orientation_label(),
             scene.smooth,
-            scene.mask
+            scene.mask,
+            scene.bottom_bodies
         );
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Other, true, &label));
         painter.text(
