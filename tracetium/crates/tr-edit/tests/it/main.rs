@@ -13,6 +13,7 @@ mod drag_kinds;
 mod drag_loop_wire;
 mod draw_order;
 mod edit;
+mod ellipse_turn;
 mod flip_custom_pads;
 mod hotspot_snap;
 mod junctions_move_undo;
