@@ -1,11 +1,13 @@
 //! The angle between two lines (kind 2).
 
+use crate::linear::{check_edges, start_gap};
 use crate::math::{check_points, check_sizes, check_stored, reading, Frame, V};
 use crate::text::Label;
 use crate::{
-    mils, Arc, ArrowPosition, DimError, Drawing, Finding, Measure, StoredText, Style, TextPosition,
+    mils, Arc, ArrowPosition, DimError, Drawing, Finding, Measure, Reference, StoredText, Style,
+    TextPosition,
 };
-use tr_model::units::{norm_deg, Angle, Coord, Point};
+use tr_model::units::{norm_deg, Angle, Coord};
 
 /// Shortest piece of the arc that stays beside the text, in degrees.
 const MIN_PIECE: Angle = 1.0;
@@ -15,11 +17,14 @@ const SMALL_RADIUS: f64 = mils(300.0);
 /// Angle between two lines (kind 2).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Angular {
-    /// Two points of the first line, then two of the second, each from the vertex outwards.
-    pub references: [Point; 4],
+    /// `REFERENCE0POINT` to `REFERENCE3POINT`. The first line runs from the second point to the first, the second line
+    /// from the fourth to the third; the extension lines start at the second and the fourth, so only their
+    /// [`Reference::edge`] counts (measured for tracks: half the track width).
+    pub references: [Reference; 4],
     /// Radius of the dimension arc (`RADIUS`).
     pub radius: Coord,
-    /// Which of the four angles between the lines (`SECTOR`): 1 between the lines as given, then counter-clockwise.
+    /// Which of the four angles between the lines (`SECTOR`): 3 is the one between their directions, 4, 1 and 2 follow
+    /// counter-clockwise.
     pub sector: u8,
     pub stored_text: Option<StoredText>,
     pub style: Style,
@@ -31,6 +36,8 @@ struct Sweep {
     radius: f64,
     start: Angle,
     sweep: Angle,
+    /// Direction from the centre to the end of the arc on the first and on the second line.
+    line_ends: [V; 2],
 }
 
 impl Sweep {
@@ -91,22 +98,20 @@ impl Sweep {
 impl Angular {
     /// Arc, heads, text and handles of the dimension.
     pub fn draw(&self, measure: Measure) -> Result<Drawing, DimError> {
-        check_points(&self.references)?;
+        let points = self.references.map(|r| r.point);
+        check_points(&points)?;
+        check_edges(&self.references)?;
         check_sizes(&[self.radius])?;
         check_stored(self.stored_text)?;
         self.style.check()?;
         let arc = self.sweep()?;
         let style = &self.style;
         let mut out = Drawing::default();
-        out.note(Finding::AngularExtensionLines);
-        if self.sector != 1 {
-            out.note(Finding::SectorNumbering);
-        }
         if arc.radius < SMALL_RADIUS {
             out.note(Finding::SmallRadius);
         }
-        style.note_line_width(&mut out);
         style.format.note(&mut out);
+        self.extension_lines(&mut out, &arc);
 
         // an Auto text always stands on the arc, with the heads inside
         let outside = style.arrow_position == ArrowPosition::Outside
@@ -146,14 +151,37 @@ impl Angular {
                 out.arcs.push(arc.piece(0.0, arc.sweep, w));
             }
         }
-        out.handles = self.references.to_vec();
+        out.handles = points.to_vec();
         out.handles.extend(ends.map(V::point));
         Ok(out)
     }
 
+    /// The lines from the second point of each line to beyond the arc.
+    fn extension_lines(&self, out: &mut Drawing, arc: &Sweep) {
+        let [_, first, _, second] = &self.references;
+        let beyond = self.style.extension_offset as f64;
+        for (r, ray) in [first, second].into_iter().zip(arc.line_ends) {
+            let at = (V::of(r.point) - arc.center).dot(ray);
+            // half a unit is only rounding: a point on the vertex has its line
+            if at < -0.5 {
+                continue;
+            }
+            let side = if arc.radius >= at { 1.0 } else { -1.0 };
+            let gap = start_gap(r, &self.style);
+            if (arc.radius - at).abs() <= beyond + gap {
+                out.note(Finding::ArcNearPoint);
+            }
+            let (from, to) = (at + side * gap, arc.radius + side * beyond);
+            if (to - from) * side > 0.0 {
+                let on = |along: f64| arc.center + ray * along;
+                out.line(on(from), on(to), self.style.extension_line_width);
+            }
+        }
+    }
+
     /// Vertex, radius and the measured angle.
     fn sweep(&self) -> Result<Sweep, DimError> {
-        let [a, b, c, d] = self.references.map(V::of);
+        let [b, a, d, c] = self.references.map(|r| V::of(r.point));
         let (p, q) = (b - a, d - c);
         if self.radius == 0 || p.len() < 1.0 || q.len() < 1.0 {
             return Err(DimError::NoDirection);
@@ -165,19 +193,28 @@ impl Angular {
         }
         let center = a + p * ((c - a).cross(q) / cross);
         check_points(&[center.point()])?;
-        // the four rays counter-clockwise: the angle between the lines as given, then its neighbours
-        let (first, second) = if cross > 0.0 { (p, q) } else { (q, p) };
-        let rays = [first, second, first * -1.0, second * -1.0];
+        // the four rays counter-clockwise; between `low` and `high` lies the angle of the two directions, sector 3
+        let (low, high) = if cross > 0.0 { (p, q) } else { (q, p) };
+        let rays = [low * -1.0, high * -1.0, low, high];
         let k = match self.sector {
             1..=4 => usize::from(self.sector - 1),
             _ => return Err(DimError::UnknownSector),
         };
         let (from, to) = (rays[k], rays[(k + 1) % 4]);
+        let unit = |v: V| v * (1.0 / v.len());
+        // the arc starts on the line of `low` in the odd sectors
+        let starts_on_first = (k % 2 == 0) == (cross > 0.0);
+        let line_ends = if starts_on_first {
+            [unit(from), unit(to)]
+        } else {
+            [unit(to), unit(from)]
+        };
         Ok(Sweep {
             center,
             radius: self.radius as f64,
             start: from.deg(),
             sweep: from.cross(to).atan2(from.dot(to)).to_degrees(),
+            line_ends,
         })
     }
 

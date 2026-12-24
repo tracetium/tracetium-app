@@ -382,6 +382,8 @@ fn absolute_voltages_and_the_worst_drop_of_a_rail_are_judged() {
             at: Point::new(1.5e-3, 6.5e-3),
         },
         copper_power: 0.0,
+        limit_basis: 3.3,
+        measured_from: Vec::new(),
     });
     let bad = compare_dc(&c, &r);
     assert!(bad.iter().any(|d| d.what.contains("RailWorstDrop")));
