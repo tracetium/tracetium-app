@@ -1,0 +1,28 @@
+All | PTH pad 1 [W1] of W
+All | Track [W0] on In2.Cu, length 2.0000 mm
+Ap | NPTH pad of N2
+Ap | PTH pad 1 [Q2] of H2
+Ap | Pad 1 [P2] of S2 on F.Cu
+At | Track (arc) [R0] on F.Cu, length 3.2175 mm
+At | Track [T0] on F.Cu, length 4.0000 mm
+Atvpcf | NPTH pad of N5
+Atvpcf | PTH pad 1 [Q5] of H5
+Atvpcf | Pad 1 [P5] of S5 on F.Cu
+Atvpcf | Track (arc) [R5] on F.Cu, length 3.2175 mm
+Atvpcf | Track [T5] on F.Cu, length 4.0000 mm
+Atvpcf | Via [V5] on F.Cu - B.Cu
+Av | Via [V1] on F.Cu - B.Cu
+Bot | Track [L1] on B.Cu, length 2.0000 mm
+Bot | Via [L2] on F.Cu - B.Cu
+D2 | Track [D] on F.Cu, length 8.0000 mm
+Etrack | Track [E6] on F.Cu, length 2.9010 mm
+Hole | Track [O1] on F.Cu, length 5.0000 mm
+Inner | Blind/Buried Via [M3] on F.Cu - In1.Cu
+Inner | Track [M0] on In1.Cu, length 2.0000 mm
+Inner | Via [M2] on F.Cu - B.Cu
+PB | PTH pad 1 [X2] of X2
+fpG1 | Pad 1 [G1] of G1 on F.Cu
+fpG1 | Track [G1] on F.Cu, length 2.9000 mm
+fpG2 | Pad 1 [G3] of G2 on F.Cu
+fpG2 | Track [G3] on F.Cu, length 3.9000 mm
+fpG2 | Track [G6] on F.Cu, length 2.5000 mm

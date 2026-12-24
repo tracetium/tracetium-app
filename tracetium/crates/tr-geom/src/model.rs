@@ -2343,8 +2343,9 @@ pub fn keepout_prims_all(b: &Board) -> Vec<KeepoutPrim> {
 /// same-component exemption); drill holes (npth, landless barrels) are not
 /// checked (probe K2: RefEDA agrees). Model `Keepout` objects (the editor's keep-outs) are
 /// checked too, for the kinds they restrict (tracks → tracks / arcs, vias,
-/// pads; pours are cut by them anyway), overlap only: `required` 0, touching
-/// the edge allowed. Violations: `a` = copper object, `b` = keep-out id.
+/// pads incl. their unplated holes, pours: a stored fill may be older than the
+/// keep-out), overlap only: `required` 0, touching the edge allowed, one
+/// violation per object and keep-out (its first layer). Violations: `a` = copper object, `b` = keep-out id.
 pub fn check_keepouts(g: &GeomBoard, b: &Board) -> Vec<crate::drc::Violation> {
     let mut kc = KeepoutChecker::new(b);
     let mut out = Vec::new();
@@ -2374,9 +2375,30 @@ struct KoItem {
 }
 /// (copper net, copper kind code, copper component, layer, keep-out table code, keep-out component)
 type KoGapKey = (Option<NetId>, u8, Option<u64>, LayerId, u8, Option<u64>);
-/// Overlap a copper object must exceed to violate a model `Keepout` (chord
-/// tolerance of the flattened shapes; touching the edge is allowed).
-const KO_OVERLAP_TOL: Coord = 10 * NM;
+/// Overlap a copper object must exceed to violate a model `Keepout`; touching
+/// the edge is allowed. The KiCad 7.0.11 rule check passes a track, via or pad
+/// 490 nm inside a rule area and reports it from 510 nm.
+const KO_OVERLAP_TOL: Coord = 500 * NM;
+/// The same for a pour: its stored fill and a round keep-out are polygons, each
+/// off the true arc by its own chord tolerance.
+const KO_POUR_TOL: Coord = 10 * UM;
+/// Does `part` lie inside the model keep-out `it` by more than the tolerance?
+/// `raw` = distance of the two cores.
+fn overlaps_keepout(part: &crate::board::Part, it: &KoItem, pour: bool, raw: f64) -> bool {
+    let tol = if pour { KO_POUR_TOL } else { KO_OVERLAP_TOL };
+    let r = part.core.r + it.core.r;
+    if r - raw <= 0.0 && raw > 0.0 {
+        return false;
+    }
+    if r > 0.0 {
+        return r - raw > tol as f64;
+    }
+    // two polygons: the part against the keep-out shrunk by the tolerance
+    let ko = boolean::to_polys(&it.shape, CONTOUR_TOL, false);
+    let inner = boolean::offset(&ko, -tol, boolean::Join::Miter(0.5));
+    let own = boolean::to_polys(&part.shape, CONTOUR_TOL, false);
+    boolean::area(&boolean::intersection(&own, &inner)) > 0.0
+}
 type KoBox = rstar::primitives::GeomWithData<rstar::primitives::Rectangle<[f64; 2]>, u32>;
 
 /// The keep-out primitives prepared for per-object checks ([`check_keepouts`]
@@ -2423,7 +2445,8 @@ impl KeepoutChecker {
             let r = &k.restrict;
             let kinds = if r.tracks { 1 << 4 | 1 << 5 } else { 0 }
                 | if r.vias { 1 << 3 } else { 0 }
-                | if r.pads { 1 << 1 | 1 << 2 } else { 0 };
+                | if r.pads { 1 << 1 | 1 << 2 } else { 0 }
+                | if r.pours { 1 << POUR } else { 0 };
             let mut layers = LayerMask(0);
             for l in 0..n {
                 if k.layers.contains(Layer::Copper(l), n) {
@@ -2530,7 +2553,14 @@ impl KeepoutChecker {
             return;
         }
         let kc = kind_code(o);
-        for part in o.parts.iter().filter(|p| !p.npth && !p.hole) {
+        // model keep-outs this object is already reported for
+        let mut done: Vec<usize> = Vec::new();
+        let pad = o.kind == Kind::Pad;
+        for part in o.parts.iter() {
+            let hole = part.npth || part.hole;
+            if hole && !(pad && part.npth) {
+                continue;
+            }
             let bb = part.core.bbox().inflate(self.reach);
             let env = AABB::from_corners(
                 [bb.min.x as f64, bb.min.y as f64],
@@ -2544,7 +2574,7 @@ impl KeepoutChecker {
             near.sort_unstable();
             for k in near {
                 let it = &self.items[k];
-                if it.kinds & (1 << kc) == 0 {
+                if it.kinds & (1 << kc) == 0 || (hole && !it.exact) {
                     continue;
                 }
                 for l in part
@@ -2555,29 +2585,15 @@ impl KeepoutChecker {
                     let raw = core_dist(&part.core, &it.core);
                     let d = (raw - part.core.r - it.core.r).max(0.0);
                     if it.exact {
-                        // overlap only: penetration beyond the chord tolerance
-                        // (round cores), or a shared area (two polygon cores)
-                        let hit = if part.core.r + it.core.r > 0.0 {
-                            part.core.r + it.core.r - raw > KO_OVERLAP_TOL as f64
-                        } else {
-                            raw == 0.0 && {
-                                let pa = boolean::to_polys(&part.shape, CONTOUR_TOL, false);
-                                let x = boolean::intersection(
-                                    &pa,
-                                    &boolean::to_polys(&it.shape, CONTOUR_TOL, false),
-                                );
-                                boolean::area(&x) > (KO_OVERLAP_TOL as f64).powi(2)
-                            }
-                        };
-                        if hit {
-                            let at = core_witness_at(&part.core, &it.core, raw);
+                        if !done.contains(&k) && overlaps_keepout(part, it, kc == POUR, raw) {
+                            done.push(k);
                             out.push(crate::drc::Violation {
                                 layer: l,
                                 a: o.id,
                                 b: it.id,
                                 actual: 0.0,
                                 required: 0,
-                                at,
+                                at: core_witness_at(&part.core, &it.core, raw),
                             });
                         }
                         continue;
