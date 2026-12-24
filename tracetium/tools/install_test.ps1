@@ -1614,6 +1614,7 @@ foreach ($pdnRail in @(@("P3V3", 5.957), @("GND", 4.926))) {
     $pdnDrops += $pdnDrop
     $pdnOk = $pdnOk -and ([math]::Abs($pdnDrop - $pdnRail[1]) -le 0.01 * $pdnRail[1])
 }
+$pdnOk = $pdnOk -and $pdnText.Contains("not yet against a measured board")
 $pdnFile = Join-Path $pdnDir "Power.TrPdn"
 $pdnOk = $pdnOk -and (Test-Path $pdnFile) -and [System.IO.File]::ReadAllText($pdnFile).Contains('"current_ua": 2000000')
 $pdnerrOk = (Test-PdnStep "ui_script_pdnerr.json" "sample_pdnerr") -and -not (Test-Path (Join-Path (Join-Path (Join-Path $Out "sample_pdnerr") "Power") "Power.TrPdn"))

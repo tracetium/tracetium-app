@@ -12,6 +12,9 @@ pub(super) fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
 }
 
 const BOARD: &str = "Power.PcbDoc";
+/// `tr_pdn_report::NOT_MEASURED`, as the user reads it.
+const NOT_MEASURED: &str =
+    "Beta: checked against hand calculations, not yet against a measured board.";
 
 fn k(what: &str, s: Step) -> (String, Step) {
     (c(what), s)
@@ -131,6 +134,10 @@ fn first_run(arg: &str) -> Vec<(String, Step)> {
 fn whole_pass(arg: &str) -> Vec<(String, Step)> {
     let mut v = first_run(arg);
     v.extend([
+        k(
+            "the result says that no measured board has confirmed it",
+            Step::WaitLabel(c(NOT_MEASURED), 1),
+        ),
         k("Rails: P3V3 row", Step::WaitPrefix(c("P3V3 | 5.9"))),
         k("Rails: GND row", Step::WaitPrefix(c("GND | 4.9"))),
         k("Map: Current Density", Step::Click(c("Current Density"))),

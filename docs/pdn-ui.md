@@ -171,6 +171,8 @@ and it says when the verdict rests on an estimate.
 ## 5. Texts that protect the user
 
 - Beside every result: `DC only - no ripple, no noise, no heating by the current itself`.
+- With every result, in the panel and in the report, until a measured board has confirmed the calculation:
+  `Beta: checked against hand calculations, not yet against a measured board.`
 - Every assumption of the extractor and the solver (default plating, slots as round holes, islands without a pin, current
   split over several pins) is a row of T5 in plain words; the panel shows their number beside the result.
 - Accuracy: no percentage is promised in the window until the reference cases (`tr-pdn-cases`) pass on the shipped solver.

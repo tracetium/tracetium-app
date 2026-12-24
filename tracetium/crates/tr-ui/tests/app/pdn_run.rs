@@ -155,6 +155,7 @@ fn a_run_gives_the_known_drops() {
     near(drop("P3V3"), 5.956_8e-3, 0.01);
     near(drop("GND"), 4.926_1e-3, 0.01);
     assert_eq!(h.state().pdn.panel.step, Step::Results);
+    assert!(h.query_by_label(tr_pdn_report::NOT_MEASURED).is_some());
     assert!(
         messages(&h).starts_with("Power Analysis Sample.PcbDoc: 2 rails, 0 places over a limit")
     );
@@ -468,6 +469,7 @@ fn the_report_is_written() {
         "J1.1",
         "U1",
         "Estimate - change it to the value of your design",
+        tr_pdn_report::NOT_MEASURED,
     ] {
         assert!(page.contains(text), "{text}");
     }

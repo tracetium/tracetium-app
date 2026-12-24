@@ -1156,6 +1156,7 @@ _pdn_html = open(_pdn_page, encoding="utf-8").read() if os.path.exists(_pdn_page
 pdn_drops = [_re.search(r"<td>" + n + r"</td>.*?>([0-9.]+) mV<", _pdn_html) for n in ("P3V3", "GND")]
 pdn_drops = [float(m.group(1)) if m else 0.0 for m in pdn_drops]
 pdn_ok = pdn_ok and all(abs(d - w) <= 0.01 * w for d, w in zip(pdn_drops, (5.957, 4.926)))
+pdn_ok = pdn_ok and "not yet against a measured board" in _pdn_html
 _pdn_file = os.path.join(_pdn_d, "Power.TrPdn")
 pdn_ok = pdn_ok and os.path.exists(_pdn_file) and '"current_ua": 2000000' in open(_pdn_file, encoding="utf-8").read()
 pdnerr_ok, _pdn_e = _pdn("ui_script_pdnerr.json", "sample_pdnerr")

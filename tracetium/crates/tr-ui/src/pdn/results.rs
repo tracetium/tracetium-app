@@ -93,9 +93,11 @@ pub fn show(ui: &mut Ui, panel: &mut Panel, board: &str, run: RunView<'_>, out: 
         ui.label("There is no result yet.");
         return;
     };
+    let pal = palette(ui.ctx());
+    let beta = RichText::new(tr_pdn_report::NOT_MEASURED).color(pal.wrn);
+    ui.add(egui::Label::new(beta).wrap());
     map_switch(ui, &mut panel.map, board, done);
     if done.outdated {
-        let pal = palette(ui.ctx());
         ui.horizontal_wrapped(|ui| {
             ui.colored_label(pal.wrn, "Outdated");
             ui.label("The board or the setup has changed since this result.");

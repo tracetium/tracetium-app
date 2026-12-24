@@ -1,5 +1,6 @@
 //! The Power Analysis panel in the application (docs/pdn-ui.md, sections 3.1 and 3.3): its menu entries,
-//! opening a setup from every place, the selection both ways, the keys of the focused panel and the question before a setup with changes is lost.
+//! opening a setup from every place, the selection both ways, the keys of the focused panel and the question before a
+//! setup with changes is lost.
 use std::path::{Path, PathBuf};
 
 use egui::accesskit::Role;
