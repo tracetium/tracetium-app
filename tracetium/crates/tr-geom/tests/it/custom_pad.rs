@@ -70,7 +70,9 @@ fn board(linked: bool) -> Fixture {
             th_pad: relief,
             smd_pad: relief,
             via: ConnectStyle::Direct,
-            relief_angle: 90.0,
+            th_pad_angle: 90.0,
+            smd_pad_angle: 90.0,
+            via_angle: 90.0,
         },
     );
     let anchor = b.add_smd_pad(

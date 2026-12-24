@@ -10,7 +10,7 @@ use crate::board::{GeomBoard, Kind, Obj, Part, Pin};
 use crate::boolean::{self, Shapes};
 use crate::drc::ClearanceRule;
 use crate::index::{LayerId, LayerMask, ObjId, Placement};
-use crate::pour::{Hatch, PadConnect, PourOpts, Zone};
+use crate::pour::{Hatch, PadConnect, PourOpts, ReliefAngles, Zone};
 use crate::shape::*;
 use std::collections::HashMap;
 use tr_model::rules::{scope_matches, scope_matches_kind, ObjCtx, Scope};
@@ -131,7 +131,7 @@ pub enum TextCopper {
 }
 
 /// tr-model connect style → pour connection mode, spokes at `angle_deg`
-/// (from `RuleKind::PolygonConnectFull::relief_angle`; pad overrides carry
+/// (from `RuleKind::PolygonConnectFull`; pad overrides carry
 /// none and take the pour's angle, see [`crate::pour::connect_mode`]).
 pub fn connect_of(c: ConnectStyle, angle_deg: f64) -> PadConnect {
     match c {
@@ -1694,7 +1694,7 @@ impl ClearanceRule for ModelClearance {
 ///
 /// Connection styles: the polygon's own `connect` (all pads and vias), else
 /// the first matching `PolygonConnectFull` rule (separate through-hole pad /
-/// SMD pad / via styles and the spoke angle, tr-model 0.4), else the plain
+/// SMD pad / via styles and spoke angles, tr-model 0.4), else the plain
 /// `PolygonConnect { style }` rule for pads and vias alike, else
 /// [`DEFAULT_RELIEF`]. Chord tolerance: `arc_tolerance` (clamped to
 /// [`MIN_POUR_TOL`]); `pour_over_same_net = false` keeps same-net tracks, arcs,
@@ -1718,7 +1718,7 @@ pub fn pour_opts(b: &Board, p: &tr_model::Polygon) -> PourOpts {
     // `IsVia` / `IsPoly` evaluate (run 15). A `PolygonConnectFull` rule wins
     // over a plain `PolygonConnect` (tr-io-refeda emits both for one rule).
     let poly_ctx = ctx;
-    let style_for = |land: &str| -> (PadConnect, Option<f64>) {
+    let style_for = |land: &str| -> (PadConnect, f64) {
         let full = resolve_pair(
             b,
             |k| matches!(k, RuleKind::PolygonConnectFull { .. }),
@@ -1731,22 +1731,20 @@ pub fn pour_opts(b: &Board, p: &tr_model::Polygon) -> PourOpts {
                     th_pad,
                     smd_pad,
                     via,
-                    relief_angle,
+                    th_pad_angle,
+                    smd_pad_angle,
+                    via_angle,
                 },
             ..
         }) = full
         {
-            let a = if relief_angle.is_finite() {
-                *relief_angle
-            } else {
-                DEFAULT_ANGLE
+            let (st, a) = match land {
+                "SMDPad" => (*smd_pad, *smd_pad_angle),
+                "Via" => (*via, *via_angle),
+                _ => (*th_pad, *th_pad_angle),
             };
-            let st = match land {
-                "SMDPad" => *smd_pad,
-                "Via" => *via,
-                _ => *th_pad,
-            };
-            return (connect_of(st, a), Some(a));
+            let a = if a.is_finite() { a } else { DEFAULT_ANGLE };
+            return (connect_of(st, a), a);
         }
         match resolve_pair(
             b,
@@ -1757,18 +1755,18 @@ pub fn pour_opts(b: &Board, p: &tr_model::Polygon) -> PourOpts {
             Some(tr_model::Rule {
                 kind: RuleKind::PolygonConnect { style },
                 ..
-            }) => (connect_of(*style, DEFAULT_ANGLE), None),
-            _ => (DEFAULT_RELIEF, None),
+            }) => (connect_of(*style, DEFAULT_ANGLE), DEFAULT_ANGLE),
+            _ => (DEFAULT_RELIEF, DEFAULT_ANGLE),
         }
     };
     let ((th, a_th), (smd, a_smd), (via, a_via)) =
         (style_for("Pad"), style_for("SMDPad"), style_for("Via"));
-    let angle = a_th.or(a_smd).or(a_via).unwrap_or(DEFAULT_ANGLE);
     let (th, smd, via) = match s.connect {
-        Some(c) => {
-            let c = connect_of(c, angle);
-            (c, c, c)
-        }
+        Some(c) => (
+            connect_of(c, a_th),
+            connect_of(c, a_smd),
+            connect_of(c, a_via),
+        ),
         None => (th, smd, via),
     };
     let hatch = match s.fill {
@@ -1793,7 +1791,11 @@ pub fn pour_opts(b: &Board, p: &tr_model::Polygon) -> PourOpts {
         connect: th,
         smd_connect: smd,
         via_connect: via,
-        relief_angle: angle,
+        relief_angles: ReliefAngles {
+            pad: a_th,
+            smd: a_smd,
+            via: a_via,
+        },
         spoke_frame: SPOKE_FRAME,
         spoke_origin: SPOKE_ORIGIN,
         zero_width: POUR_ZERO_WIDTH_RELIEF,

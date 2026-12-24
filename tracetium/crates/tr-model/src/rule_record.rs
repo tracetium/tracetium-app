@@ -154,11 +154,16 @@ pub struct RuleView {
     pub extras: Vec<RuleKind>,
 }
 
-/// Connect style of one object kind. `<prefix>.<key>` (the per-kind form of the corpus rules) wins; a rule written
-/// in the reference's simple form carries the keys WITHOUT a prefix (its own default PolygonConnect rule on a fresh
-/// board) – then every kind uses those.
+/// The value of a connect rule for one object kind. `<prefix>.<key>` (the per-kind form of the corpus rules) wins; a
+/// rule written in the reference's simple form carries the keys WITHOUT a prefix (its own default PolygonConnect rule
+/// on a fresh board) – then every kind uses those.
+fn per_kind<'a>(p: Rec<'a>, prefix: &str, key: &str) -> Option<&'a str> {
+    p.get(&format!("{prefix}.{key}")).or_else(|| p.get(key))
+}
+
+/// Connect style of one object kind (see [`per_kind`]).
 fn connect(p: Rec, prefix: &str, style_key: &str, gap_key: &str) -> ConnectStyle {
-    let get = |k: &str| p.get(&format!("{prefix}.{k}")).or_else(|| p.get(k));
+    let get = |k: &str| per_kind(p, prefix, k);
     let len = |k: &str| parse_length(get(k).unwrap_or("0"));
     match get(style_key)
         .unwrap_or("Relief")
@@ -442,32 +447,68 @@ pub fn kind_of(raw: &[(String, String)], layer_keys: &[(String, u8)]) -> RuleKin
     }
 }
 
+/// Options of a polygon connect rule the pour does not follow yet, as texts for the Messages line of the file: the pour
+/// keeps the stored number of conductors.
+pub fn ignored_connect_options(raw: &[(String, String)]) -> Vec<&'static str> {
+    let p = Rec(raw);
+    let on = |key: &str| {
+        ["THPAD", "SMDPAD", "VIA"]
+            .iter()
+            .any(|k| per_kind(p, k, key).is_some_and(|v| v.trim().eq_ignore_ascii_case("TRUE")))
+    };
+    if p.get("RULEKIND") != Some("PolygonConnect")
+        || p.get("ENABLED")
+            .is_some_and(|v| v.trim().eq_ignore_ascii_case("FALSE"))
+    {
+        return Vec::new();
+    }
+    [
+        (
+            "CONDUCTORBYPADEDGE",
+            "polygon connect rule: Conductors Auto is not followed, the stored number is used",
+        ),
+        (
+            "ENABLEMINDISTANCE",
+            "polygon connect rule: Min Distance between conductors is not followed",
+        ),
+    ]
+    .into_iter()
+    .filter(|(key, _)| on(key))
+    .map(|(_, text)| text)
+    .collect()
+}
+
 /// The extra view kinds of a record (see [`crate::Rule::derived_from`]).
 pub fn extras_of(raw: &[(String, String)]) -> Vec<RuleKind> {
     let p = Rec(raw);
     let mut out = Vec::new();
     match p.get("RULEKIND").unwrap_or("") {
         "PolygonConnect" => {
-            let angle = p
-                .get("THPAD.POLYGONRELIEFANGLE")
-                .or_else(|| p.get("POLYGONRELIEFANGLE"))
-                .and_then(|v| v.split_whitespace().next()?.parse().ok())
-                .unwrap_or(90.0);
+            let angle = |prefix: &str| {
+                per_kind(p, prefix, "POLYGONRELIEFANGLE")
+                    .and_then(|v| v.split_whitespace().next()?.parse().ok())
+                    .filter(|a: &f64| a.is_finite())
+                    .unwrap_or(90.0)
+            };
             out.push(RuleKind::PolygonConnectFull {
                 th_pad: connect(p, "THPAD", "CONNECTSTYLE", "AIRGAPWIDTH"),
                 smd_pad: connect(p, "SMDPAD", "CONNECTSTYLE", "AIRGAPWIDTH"),
                 via: connect(p, "VIA", "CONNECTSTYLE", "AIRGAPWIDTH"),
-                relief_angle: angle,
+                th_pad_angle: angle("THPAD"),
+                smd_pad_angle: angle("SMDPAD"),
+                via_angle: angle("VIA"),
             });
         }
         "PlaneConnect" => {
             // no angle key exists in the corpus files → `None` unless a `PAD.RELIEFANGLE` key appears (UNVERIFIED)
-            let exp = |k: &str| p.get(k).map(parse_length).unwrap_or(mil(20.0));
+            let exp = |prefix: &str| {
+                per_kind(p, prefix, "RELIEFEXPANSION").map_or(mil(20.0), parse_length)
+            };
             out.push(RuleKind::PlaneConnectFull {
                 pad: connect(p, "PAD", "PLANECONNECTSTYLE", "RELIEFAIRGAP"),
                 via: connect(p, "VIA", "PLANECONNECTSTYLE", "RELIEFAIRGAP"),
-                pad_expansion: exp("PAD.RELIEFEXPANSION"),
-                via_expansion: exp("VIA.RELIEFEXPANSION"),
+                pad_expansion: exp("PAD"),
+                via_expansion: exp("VIA"),
                 relief_angle: p
                     .get("PAD.RELIEFANGLE")
                     .and_then(|v| v.split_whitespace().next()?.parse().ok()),

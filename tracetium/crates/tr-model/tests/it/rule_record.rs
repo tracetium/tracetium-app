@@ -353,9 +353,13 @@ fn view_reads_the_rule_head_and_extras() {
     match &view(&p, b.stackup(), &[]).extras[..] {
         [RuleKind::PolygonConnectFull {
             th_pad: ConnectStyle::Direct,
-            relief_angle,
+            th_pad_angle,
+            smd_pad_angle,
+            via_angle,
             ..
-        }] => assert_eq!(*relief_angle, 45.0),
+        }] => {
+            assert_eq!([*th_pad_angle, *smd_pad_angle, *via_angle], [45.0; 3])
+        }
         o => panic!("{o:?}"),
     }
 }
@@ -687,4 +691,36 @@ fn acute_angle_and_smd_neck_down_read_their_measured_keys() {
             "{own}"
         );
     }
+}
+
+/// Q-438: options of a polygon connect rule the pour does not follow are named, once each and only when on.
+#[test]
+fn polygon_connect_options_the_pour_ignores_are_reported() {
+    let texts = |ty: &str, body: &str| {
+        tr_model::rule_record::ignored_connect_options(&rec(ty, "P", 1, body)).join("; ")
+    };
+    let both = "SMDPAD.CONDUCTORBYPADEDGE=TRUE|VIA.CONDUCTORBYPADEDGE=TRUE|THPAD.ENABLEMINDISTANCE=TRUE|MINDISTANCE=16mil";
+    let t = texts("PolygonConnect", both);
+    assert_eq!(t.matches("Conductors Auto").count(), 1, "{t}");
+    assert_eq!(t.matches("Min Distance").count(), 1, "{t}");
+    assert!(texts("PolygonConnect", "CONDUCTORBYPADEDGE=TRUE").contains("Conductors Auto"));
+    let off = "CONDUCTORBYPADEDGE=FALSE|ENABLEMINDISTANCE=FALSE|MINDISTANCE=16mil";
+    assert_eq!(texts("PolygonConnect", off), "");
+    assert_eq!(texts("PlaneConnect", "CONDUCTORBYPADEDGE=TRUE"), "");
+}
+
+/// Q-438: a polygon connect rule in JSON written before every kind had its own angle still loads.
+#[test]
+fn a_connect_rule_with_one_angle_still_loads() {
+    let old = r#"{"PolygonConnectFull":{"th_pad":"Direct","smd_pad":"Direct","via":"Direct","relief_angle":45.0}}"#;
+    let RuleKind::PolygonConnectFull {
+        th_pad_angle,
+        smd_pad_angle,
+        via_angle,
+        ..
+    } = serde_json::from_str(old).unwrap()
+    else {
+        panic!("another kind");
+    };
+    assert_eq!([th_pad_angle, smd_pad_angle, via_angle], [45.0, 90.0, 90.0]);
 }

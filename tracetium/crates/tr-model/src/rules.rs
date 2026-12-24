@@ -39,6 +39,11 @@ impl Range3 {
     }
 }
 
+/// Spoke angle of a connect rule from JSON written before each kind had its own.
+fn right_angle() -> Angle {
+    90.0
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum RuleKind {
     /// Copper-to-copper clearance between scope 1 and scope 2 objects.
@@ -98,8 +103,13 @@ pub enum RuleKind {
         th_pad: ConnectStyle,
         smd_pad: ConnectStyle,
         via: ConnectStyle,
-        /// Spoke angle in degrees (RefEDA offers 45 or 90).
-        relief_angle: Angle,
+        /// Spoke angles in degrees, one per object kind (RefEDA offers 45, 90 and 135 and stores one for each).
+        #[serde(alias = "relief_angle")]
+        th_pad_angle: Angle,
+        #[serde(default = "right_angle")]
+        smd_pad_angle: Angle,
+        #[serde(default = "right_angle")]
+        via_angle: Angle,
     },
     /// Plane connect per object kind (since 0.5.0, LOUT request 16). Readers emit it NEXT TO `PlaneConnect { style }`
     /// (= the pad style) from the same rule. `*_expansion` = RefEDA "relief expansion": distance from the hole /

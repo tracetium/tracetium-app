@@ -97,10 +97,7 @@ fn a_created_part_is_listed_placed_and_still_there_after_reopening() {
         (Some("LDO3"), Some("U?"))
     );
     assert_eq!(r["footprint"], "R0603");
-    assert_eq!(
-        r["warnings"],
-        json!(["comment not stored (record 41 not measured, D-106)"])
-    );
+    assert_eq!(r["warnings"], json!([]));
     let pins: Vec<(String, (f64, f64))> = r["pins"]
         .as_array()
         .unwrap()
@@ -155,6 +152,8 @@ fn a_created_part_is_listed_placed_and_still_there_after_reopening() {
             )
         })
         .collect();
+    // the comment given to create_symbol comes with the part
+    assert_eq!(placed["object"]["comment"], "LDO 3.3V", "{placed}");
     for (n, (x, y)) in &pins {
         assert!(
             placed_pins.contains(&(n.clone(), (1500.0 + x, 700.0 + y))),
@@ -293,8 +292,8 @@ fn the_picture_of_a_placed_created_part_shows_its_pin_names() {
     assert_eq!(names, 3, "the three pin names are painted");
 }
 
-/// Q-361 (owner MCP test 2026-12-16): a part made by create_symbol stores no Comment, so place_part comment=...
-/// was refused; it now adds the Comment the way set_parameter does, in the same single undo step of the placement.
+/// Q-361 (owner MCP test 2026-12-16): place_part comment=... was refused for a part made without a comment; the text
+/// now becomes the placed part's Comment in the same single undo step of the placement.
 #[test]
 fn a_comment_given_at_placement_reaches_the_board_and_the_bom() {
     let (mut c, _) = Client::sample("comment");
@@ -337,6 +336,48 @@ fn a_comment_given_at_placement_reaches_the_board_and_the_bom() {
         .find(|l| l.contains("R9"))
         .unwrap_or_else(|| panic!("{bom}"));
     assert!(row.contains("330R"), "{row}");
+}
+
+/// A part made and placed without a comment carries its own name on the sheet, on the board and in the BOM (measured);
+/// the library keeps the `*`.
+#[test]
+fn a_part_placed_without_a_comment_carries_its_name_to_the_board_and_the_bom() {
+    let (mut c, _) = Client::sample("no-comment");
+    c.ok(
+        "create_symbol",
+        json!({"name": "TWO", "prefix": "R", "footprint": "R0603",
+            "pins": [{"number": 1, "name": "A", "side": "left"}, {"number": 2, "name": "B", "side": "right"}]}),
+    );
+    let placed = c.ok(
+        "place_part",
+        json!({"document": "Top.SchDoc", "name": "TWO", "at": {"x": 1500, "y": 700}, "designator": "R9"}),
+    );
+    assert_eq!(placed["object"]["comment"], "TWO", "{placed}");
+    c.ok("update_pcb", json!({}));
+    let board = c.ok(
+        "get_board",
+        json!({"document": "Demo.PcbDoc", "part": "components"}),
+    );
+    let r9 = board["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|k| k["designator"] == "R9")
+        .unwrap();
+    assert_eq!(r9["comment"], "TWO", "{r9}");
+    let out = c.ok("generate_outputs", json!({"kind": "bom"}));
+    let dir = c.app.project.as_ref().unwrap().dir.clone();
+    let bom: String = out["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| std::fs::read_to_string(dir.join(f["path"].as_str().unwrap())).unwrap_or_default())
+        .collect();
+    let row = bom
+        .lines()
+        .find(|l| l.contains("R9"))
+        .expect("R9 in the BOM");
+    assert!(row.contains("TWO") && !row.contains('*'), "{row}");
 }
 
 #[test]
