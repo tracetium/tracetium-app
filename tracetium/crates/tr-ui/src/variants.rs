@@ -96,7 +96,7 @@ pub struct VariantsWindow {
     /// Sheets that could not be read: a part may be missing because of them.
     errors: Vec<String>,
     /// Edit state of the sheets the parts were compiled from.
-    sheets: Vec<(String, u64)>,
+    sheets: SheetState,
     pub filter: String,
     pub only_differences: bool,
     /// The selected cell: designator and variant.
@@ -109,15 +109,17 @@ pub struct VariantsWindow {
     ask_discard: bool,
 }
 
-/// The sheets of the project with their edit state.
-fn sheet_state(p: &OpenProject) -> Vec<(String, u64)> {
+/// The sheets of the project with their edit state, and the file with the designators of the board.
+type SheetState = (Vec<(String, u64)>, Stamp);
+
+fn sheet_state(p: &OpenProject) -> SheetState {
     let mut v: Vec<(String, u64)> = p
         .sheets
         .iter()
         .filter_map(|(d, s)| Some((d.clone(), s.as_ref().ok()?.revision)))
         .collect();
     v.sort();
-    v
+    (v, stamp(&crate::syncopts::annotation_file_of(&p.file)))
 }
 
 impl VariantsWindow {
@@ -164,7 +166,7 @@ impl VariantsWindow {
     /// The parts of the compiled schematic, a part of several gates and a part of a repeated sheet as the board has
     /// them: one row per designator.
     fn compile(&mut self, p: &mut OpenProject) {
-        let (nl, errors) = p.compiled_netlist();
+        let (nl, errors) = p.compiled_as_on_board();
         self.errors = errors;
         self.sheets = sheet_state(p);
         let mut seen = HashSet::new();

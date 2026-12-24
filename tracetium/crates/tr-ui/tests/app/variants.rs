@@ -20,10 +20,15 @@ fn sample(tag: &str) -> PathBuf {
 
 /// The sample project whose top sheet has R1, R2, R3 and U1 of two gates (the measured example), the other sheet empty.
 fn four_parts(tag: &str) -> PathBuf {
+    four_parts_with(tag, "R1")
+}
+
+/// [`four_parts`] with the designator `first` in the place of R1.
+fn four_parts_with(tag: &str, first: &str) -> PathBuf {
     let prj = sample(tag);
     let mut top = Vec::new();
     let parts = [
-        ("R1", "RES", "1", 2, "RONEAAAA", "10k"),
+        (first, "RES", "1", 2, "RONEAAAA", "10k"),
         ("R2", "RES", "1", 2, "RTWOBBBB", "RES2"),
         ("R3", "RES", "1", 2, "RTHREECC", "1k"),
         ("U1", "DUAL", "2", 3, "UPARTTWO", "LM358"),
@@ -289,6 +294,40 @@ fn the_outputs_follow_the_applied_variants() {
     assert!(!written(&mut a, OutputKind::PickPlace, ".csv").contains("R1"));
     let without = paste(&mut a);
     assert!(without < with, "paste flashes {without} < {with}");
+}
+
+/// A part that has another designator on the board (the project's annotation file, as Update PCB reads it): the window,
+/// the project file and the outputs name it as the board does. R9 of the sheet is R1 of the board.
+#[test]
+fn a_part_with_a_board_designator_is_named_as_on_the_board() {
+    let prj = four_parts_with("annotated", "R9");
+    let names = prj.with_extension("tr-annotation");
+    std::fs::write(&names, "\\RONEAAAA=R1\r\n").unwrap();
+    let mut a = app(&prj);
+    a.open_variants();
+    let w = window(&mut a);
+    assert!(w.add("Lite") && !w.set_fitted(0, "R9", false) && w.set_fitted(0, "R1", false));
+    assert!(a.apply_variants());
+    let v = parse_variants(&text(&prj));
+    assert!(v[0].not_fitted.contains("R1"), "{v:?}");
+    let place = |a: &mut TracetiumApp| written(a, OutputKind::PickPlace, ".csv");
+    assert!(place(&mut a).contains("R1"));
+    a.variant = Some("Lite".into());
+    assert!(!place(&mut a).contains("R1"));
+    // the bill of materials lists the part once, as the board names it
+    let bom = written(&mut a, OutputKind::Bom, ".csv");
+    let is_r1 = |l: &&str| l.split(',').any(|f| f == "R1");
+    let lines: Vec<&str> = bom.lines().filter(is_r1).collect();
+    assert!(lines.len() == 1 && lines[0].ends_with(",No"), "{bom}");
+    assert!(!bom.contains("R9"), "{bom}");
+    // the file changes while the window is open: the part has the name of its sheet again
+    std::fs::write(&names, "").unwrap();
+    let mut h = Harness::builder()
+        .with_step_dt(0.005)
+        .build_ui_state(|ui, app: &mut TracetiumApp| app.ui(ui), a);
+    h.run_steps(5);
+    let named = |p: &tr_ui::variants::Part| p.designator == "R9";
+    assert!(window(h.state_mut()).parts().iter().any(named));
 }
 
 /// The current variant keeps its place under a new name; a removed one is current no more. A variant the project does

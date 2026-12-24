@@ -258,10 +258,8 @@ impl crate::TracetiumApp {
 
     /// The board-level designators of the annotation file (empty without one).
     pub fn board_designators(&self) -> BTreeMap<String, String> {
-        self.annotation_file()
-            .and_then(|f| std::fs::read(f).ok())
-            .map(|b| tr_conn::parse_board_designators(&String::from_utf8_lossy(&b)))
-            .unwrap_or_default()
+        let p = self.project.as_ref();
+        p.map(|p| p.board_designators()).unwrap_or_default()
     }
 
     /// Store board-level designators (uid path → designator) in the annotation file. Returns the number stored.
