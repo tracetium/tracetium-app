@@ -740,7 +740,7 @@ pub struct PourSettings {
     // `arc_tolerance` = chord tolerance: the largest distance between an arc and the straight segments that replace it
     // (RefEDA "ArcResolution"); `pour_over_same_net` false = same-net tracks / arcs / fills keep their clearance like
     // other nets (pads and vias still connect by the connect style) – RefEDA "Don't pour over same net objects"
-    // (UNVERIFIED against the reference's pour output, R3).
+    // (measured, Q-438: `tr-geom/tests/it/same_net_pours.rs` holds the table).
     /// Pour order: lower = poured first (RefEDA "pour index").
     pub priority: u32,
     pub pour_over_same_net: bool,

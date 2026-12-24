@@ -109,9 +109,25 @@ pub fn outline_box(c: &Contour) -> Rect {
 
 /// The pours to pour again after the pours `changed` changed inside `area` (old and new outline boxes): the changed
 /// ones and, on the same layer, every pour that is poured LATER (pour order) and reaches into the area – it pours
-/// around the changed copper – and then the pours after those, and so on. In pour order.
+/// around the changed copper – and then the pours after those, and so on. In pour order. An earlier pour that gives
+/// way to a changed one ("Don't Pour Over Same Net Objects", `tr_geom::pour_over`) counts as changed too.
 pub fn repour_set(board: &Board, changed: &[PolygonId], area: Rect) -> Vec<PolygonId> {
     let order = tr_geom::model::pour_order(board);
+    let gives_way = |p: &tr_model::Polygon| {
+        let near = |q: &tr_model::Polygon| {
+            let reach = area.union(outline_box(&q.outline));
+            tr_geom::pour_over::yields_to_later(p, q) && reach.intersects(&outline_box(&p.outline))
+        };
+        let mut later = changed.iter().filter_map(|id| board.polygon(*id));
+        later.any(near)
+    };
+    let earlier: Vec<PolygonId> = board
+        .polygons()
+        .iter()
+        .filter(|p| !changed.contains(&p.id) && gives_way(p))
+        .map(|p| p.id)
+        .collect();
+    let changed = &[changed, &earlier].concat()[..];
     let mut out: Vec<PolygonId> = Vec::new();
     // per layer: the area whose copper may have changed so far
     let mut dirty: Vec<(tr_model::Layer, Rect)> = Vec::new();
@@ -2261,6 +2277,11 @@ mod tests {
         ])
     }
 
+    fn fill_box(p: &tr_model::Polygon) -> Rect {
+        let fill = p.fill.iter().flatten();
+        fill.fold(Rect::EMPTY, |a, s| a.union(outline_box(&s.outer)))
+    }
+
     /// Pours are poured again only where the changed copper can reach them: later in the pour order, same layer,
     /// overlapping (also through a pour in between).
     #[test]
@@ -2295,6 +2316,41 @@ mod tests {
             repour_set(&board, &[first], Rect::EMPTY),
             vec![first, a, chained]
         );
+    }
+
+    /// Q-438: "Don't Pour Over Same Net Objects" gives way to a later pour of the net with another style, so an edit
+    /// of that later pour pours the earlier one again too; a pour of the net that is never cut stays.
+    #[test]
+    fn an_edited_later_pour_takes_the_pour_that_gives_way_along() {
+        let mut b = BoardBuilder::new(2, tr_model::units::mm(1.6));
+        let net = Some(b.net("GND"));
+        let set = |over, priority| {
+            let mut s = PourSettings {
+                priority,
+                remove_dead_copper: false,
+                ..Default::default()
+            };
+            s.set_pour_over(over);
+            s
+        };
+        let (never, over) = (
+            tr_model::PourOver::Nothing,
+            tr_model::PourOver::SameNetPolygonsOnly,
+        );
+        let top = Layer::Copper(0);
+        let gives = b.add_polygon("gives", top, sq(0.0, 0.0, 10.0), net, set(never, 0));
+        b.add_polygon("whole", top, sq(0.0, 0.0, 9.0), net, set(over, 1));
+        b.add_polygon("far", top, sq(100.0, 0.0, 9.0), net, set(never, 2));
+        let later = b.add_polygon("later", top, sq(20.0, 0.0, 10.0), net, set(over, 3));
+        // moved from the free place onto the others
+        b.polygon_mut(later).unwrap().outline = sq(9.5, 0.0, 10.0);
+        let ids = repour_set(b.board(), &[later], Rect::EMPTY);
+        assert_eq!(ids.first(), Some(&gives));
+        assert!(ids.contains(&later) && ids.len() == 3, "{ids:?}");
+        repour_in(&mut b, &ids);
+        let copper = |id| fill_box(b.board().polygon(id).unwrap());
+        let gap = tr_model::units::mm(0.1);
+        assert!(copper(gives).max.x < copper(later).min.x - gap);
     }
 
     /// A pour turned while it is moved: about the centre of its outline box; L goes to the other side mirrored.

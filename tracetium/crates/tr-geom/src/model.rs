@@ -360,7 +360,7 @@ fn pad_items(p: &tr_model::Pad, n: u8, strip: u64) -> Vec<(LayerId, Shape, PartT
     out
 }
 
-fn copper_index(l: Layer, n: u8) -> Option<LayerId> {
+pub(crate) fn copper_index(l: Layer, n: u8) -> Option<LayerId> {
     match l {
         Layer::Copper(i) if i < n => Some(i),
         _ => None,
@@ -1832,7 +1832,7 @@ pub fn pour_opts(b: &Board, p: &tr_model::Polygon) -> PourOpts {
         tol: pour_tol(s.arc_tolerance),
         clearance: s.clearance,
         min_island_area: s.min_island_area.max(0.0),
-        skip: skip_list(b, p),
+        skip: crate::pour_over::skip_list(b, p),
     }
 }
 
@@ -1904,28 +1904,10 @@ pub fn pour_tol(arc_tolerance: Coord) -> Coord {
     }
 }
 
-/// Pour order on a layer: (priority, id) ascending = poured first.
-fn order_key(p: &tr_model::Polygon) -> (u32, u64) {
-    (p.settings.priority, p.id.0)
-}
-
-/// Fills a pour must ignore: its own and those of pours on its layer that
-/// pour after it (RefEDA pour order: earlier pours do not see later ones).
-fn skip_list(b: &Board, p: &tr_model::Polygon) -> Vec<ObjId> {
-    let mut v: Vec<ObjId> = b
-        .polygons()
-        .iter()
-        .filter(|q| q.layer == p.layer && order_key(q) >= order_key(p))
-        .map(|q| q.id.0)
-        .collect();
-    v.sort_unstable();
-    v
-}
-
 /// All polygons in pour order (per layer by priority, then id).
 pub fn pour_order(b: &Board) -> Vec<PolygonId> {
     let mut v: Vec<&tr_model::Polygon> = b.polygons().iter().collect();
-    v.sort_by_key(|p| (p.layer, order_key(p)));
+    v.sort_by_key(|p| (p.layer, crate::pour_over::order_key(p)));
     v.into_iter().map(|p| p.id).collect()
 }
 
@@ -2073,7 +2055,8 @@ pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) 
     if !cut.is_empty() {
         z = boolean::difference(&z, &boolean::union_all(cut.iter()));
     }
-    Zone::from_shapes(z)
+    // − the later pours of its net it gives way to
+    crate::pour_over::cut_later(b, p, tol, Zone::from_shapes(z))
 }
 
 /// Does a primitive on `layer` with `flags` act as a keep-out for copper
@@ -3615,6 +3598,20 @@ impl PourCache {
         if work.zones_dirty {
             work.rezone.extend(self.pours.keys().copied());
         }
+        // a pour that gives way to later pours of its net has them in its zone
+        if changed_ids(&changes)
+            .iter()
+            .any(|(_, k)| *k == ObjKind::Polygon)
+        {
+            let gives_way = |p: &&tr_model::Polygon| crate::pour_over::clears_same_net_pours(p);
+            let ids = b
+                .board()
+                .polygons()
+                .iter()
+                .filter(gives_way)
+                .map(|p| p.id.0);
+            work.rezone.extend(ids);
+        }
         // plane layers: rules, net names (plane net), board cut-outs → rebuild; else per object
         let planes_stale = work.rules_changed
             || ctx_changes
@@ -3702,7 +3699,7 @@ impl PourCache {
                     continue;
                 };
                 let p = b.board().polygon(id).expect("polygon");
-                let new_skip = skip_list(b.board(), p);
+                let new_skip = crate::pour_over::skip_list(b.board(), p);
                 if new_skip != tp.opts.skip {
                     let flipped = tp
                         .opts
