@@ -1692,6 +1692,27 @@ $es399Saved = ((Get-Es399 "Child.SchDoc" "18|") -eq "IN_POS 1,LIN_TX 2,SIG 3") -
 $entrysyncOk = $es399Saved -and ($ues399.ok -eq $true) -and ($ues399.steps_done -eq $ues399.steps_total)
 $sheetsOk = $sheetsOk -and $entrysyncOk; Note-Sheets 'install_test.ps1 Q-399 entrysyncOk'
 Write-Host "Q-399 entrysync saved=$es399Saved $($ues399.steps_done) / $($ues399.steps_total)"
+# QUEUE Q-382: sheetfrom - a sheet symbol made from Child.SchDoc and the sheet Power.SchDoc made from a sheet symbol
+$usf382 = Read-Json (Join-Path $Out "ui_script_sheetfrom.json")
+function Get-Sf382([string]$doc, [string]$rec) {
+    $f = Join-Path (Join-Path $Out "sample_sheetfrom") $doc
+    if (-not (Test-Path $f)) { return "" }
+    $t = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes($f))
+    $l = @()
+    foreach ($r in ($t -split "\|RECORD=" | Select-Object -Skip 1)) {
+        $x = (($r -split [char]0)[0]) + "|"
+        if ($x.StartsWith($rec) -and ($x -match "\|Name=([^|]*)\|")) {
+            $n = $Matches[1]
+            if ($x -match "\|IOType=([^|]*)\|") { $l += "$n $($Matches[1])" } else { $l += "$n 0" }
+        }
+    }
+    return (($l | Sort-Object) -join ",")
+}
+$sf382Prj = [System.IO.File]::ReadAllText((Join-Path (Join-Path $Out "sample_sheetfrom") "Demo.PrjPcb"))
+$sf382Saved = ((Get-Sf382 "Power.SchDoc" "18|") -eq "IN_POS 1,LIN_TX 2") -and ((Get-Sf382 "Top.SchDoc" "16|") -eq "IN_POS 1,LIN_TX 2,SIG 3") -and $sf382Prj.Contains("DocumentPath=Power.SchDoc")
+$sheetfromOk = $sf382Saved -and ($usf382.ok -eq $true) -and ($usf382.steps_done -eq $usf382.steps_total)
+$sheetsOk = $sheetsOk -and $sheetfromOk; Note-Sheets 'install_test.ps1 Q-382 sheetfromOk'
+Write-Host "Q-382 sheetfrom saved=$sf382Saved $($usf382.steps_done) / $($usf382.steps_total)"
 # QUEUE Q-017: wire modes on Top.SchDoc (file units of 10 mil) - 45 Degree End wire with the last segment undone, an
 # Any Angle wire and an Auto Wire routed orthogonally round the sheet symbol (100..300 x 400..500)
 $uwm17F = Join-Path $Out "ui_script_wiremode.json"

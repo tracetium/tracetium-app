@@ -95,6 +95,7 @@ pub mod project;
 pub mod project_windows;
 pub mod projopts;
 pub mod propfield;
+pub mod sheet_from;
 pub(crate) use propfield::{prop_text, prop_value, text_reason, TextLimits};
 pub mod reader_notes;
 pub mod recent;
@@ -451,6 +452,8 @@ enum Action {
     HierarchyUp(usize),
     /// Q-399: Synchronize Sheet Entries and Ports for this sheet symbol of this sheet.
     SyncEntries(String, tr_model::sch::SchId),
+    /// Create Sheet From Sheet Symbol (Q-382) for a sheet symbol of a document.
+    SheetFromSymbol(String, tr_model::sch::SchId),
     /// Show the View Configuration panel (Q-232 ph1: a dock tab; its content follows the board drawn last).
     ViewConfig(String),
     /// Q-123: View Configuration changed the connection-line options – they apply to every board.
@@ -910,6 +913,9 @@ pub enum Tool {
     /// Place › Sheet Symbol (P, S): first click = one corner, second click = the opposite corner (name Sheet<n>,
     /// file Sheet<n>.SchDoc); Esc steps back / leaves.
     SheetSymbol(Option<tr_model::units::Point>),
+    /// Design › Create Sheet Symbol From Sheet (Q-382): the finished symbol on the pointer; a click places it and ends
+    /// the tool.
+    SymbolFromSheet(Box<sheet_from::SymbolTemplate>),
     /// Place › Sheet Entry (P, A – Q-120): the entry floats with the cursor and jumps onto the nearest edge of the
     /// sheet symbol under it; a click / Enter anchors it there (nothing away from a sheet symbol). The tool repeats,
     /// Esc / right-click leaves.
@@ -1108,7 +1114,7 @@ impl Tool {
             Tool::Directive(false, _) => "Parameter Set",
             Tool::Directive(true, _) => "Differential Pair",
             Tool::Text => "Text String",
-            Tool::SheetSymbol(_) => "Sheet Symbol",
+            Tool::SheetSymbol(_) | Tool::SymbolFromSheet(_) => "Sheet Symbol",
             Tool::SheetEntry => "Sheet Entry",
             Tool::TextFrame(_) => "Text Frame",
             Tool::CompileMask(_) => "Compile Mask",
@@ -1856,6 +1862,8 @@ pub struct TracetiumApp {
     pub entry_sync: Option<entrysync::EntrySync>,
     /// Q-481: the list of the sheets above a port.
     pub hierarchy_choice: Option<sheet_hierarchy::Choice>,
+    /// Design › Create Sheet Symbol From Sheet: the window that asks for the sheet (Q-382).
+    pub sheet_choice: Option<sheet_from::SheetChoice>,
     /// The open Project › Project Options window (QUEUE Q-054 phase 7).
     pub project_options: Option<projopts::ProjectOptionsDialog>,
     /// Accept Changes of the Annotate window: the annotation's Engineering Change Order (Q-073).
@@ -2052,6 +2060,7 @@ impl TracetiumApp {
             sheet_numbering: None,
             entry_sync: None,
             hierarchy_choice: None,
+            sheet_choice: None,
             project_options: None,
             annotate_eco: None,
             back_annotate: None,
@@ -6025,6 +6034,9 @@ impl TracetiumApp {
                 Action::Save(d) => self.save_interactive(&d),
                 Action::OpenDocument(d) => self.open_document(&d),
                 Action::SyncEntries(doc, symbol) => self.open_entry_sync(Some((doc, symbol))),
+                Action::SheetFromSymbol(doc, symbol) => {
+                    self.sheet_from_symbol_command(&doc, symbol)
+                }
                 Action::Hierarchy(d, id, at) => {
                     self.hierarchy_go(&d, id, at);
                 }
@@ -6162,6 +6174,7 @@ impl TracetiumApp {
         self.shape_cutouts_window(ui);
         self.sheet_numbering_window(ui);
         self.entry_sync_window(ui);
+        self.sheet_choice_window(ui);
         self.project_options_window(ui);
         self.annotate_eco_window(ui);
         self.back_annotate_window(ui);
@@ -9925,6 +9938,7 @@ impl TracetiumApp {
                 }
             }
             ui.separator();
+            self.sheet_from_menu_items(ui); // Q-382
             self.entry_sync_menu_item(ui); // Q-399
             let has_project = self.project.is_some();
             ui.menu_button("Netlist For Project", |ui| {
@@ -11946,6 +11960,14 @@ impl Viewer<'_> {
                     }
                     exit = esc;
                 }
+                Tool::SymbolFromSheet(t) => {
+                    if let (true, Some(c)) = (click, cursor) {
+                        let (Ok(m) | Err(m)) = t.place(doc, ed, c);
+                        self.actions.push(Action::Message(m));
+                        exit = true;
+                    }
+                    exit |= esc;
+                }
                 Tool::SheetSymbol(start) => {
                     // paused by Tab (gap 17 slice 6): Properties edits Designator / File Name, clicks fix no corner
                     if click && !paused {
@@ -13033,7 +13055,9 @@ impl Viewer<'_> {
                 }
                 self.actions
                     .extend(entrysync::symbol_menu_item(ui, doc, &ed.sheet, sel)); // Q-399
-                                                                                   // Q-097: end a masked Find Similar / Filter result
+                self.actions
+                    .extend(sheet_from::symbol_menu_item(ui, doc, &ed.sheet, sel)); // Q-382
+                                                                                    // Q-097: end a masked Find Similar / Filter result
                 if rf.is_some() && ui.button("Clear Filter  Shift+C").clicked() {
                     chosen = Some("Clear Filter  Shift+C");
                     ui.close();
@@ -13571,6 +13595,12 @@ impl Viewer<'_> {
                         ));
                     }
                 }
+            }
+            if let Tool::SymbolFromSheet(t) = t {
+                let fl = floating_part_sheet(&ed.sheet, &t.objects(c), c);
+                let (shapes, st) = tr_render::sheet::object_shapes(&painter, view, &fl);
+                painter.extend(shapes);
+                stats.floating = st.objects;
             }
             if let Tool::Part(_, clip) = t {
                 // the part floats on the cursor as it will be placed (Q-015, P-schematic-0182)
@@ -14847,6 +14877,8 @@ pub enum PickCmd {
     /// Edit › Select › Physical Connection / … Single Layer (board; Q-372, P-pcb-0004): every click selects the
     /// tracks, arcs and vias that route the clicked connection from pad to pad (on its layer only: up to a via).
     SelectPhysicalConnection { single_layer: bool },
+    /// Design › Create Sheet From Sheet Symbol (Q-382): the clicked sheet symbol gets its child sheet.
+    SheetFromSymbol,
 }
 
 impl PickCmd {
@@ -14857,6 +14889,7 @@ impl PickCmd {
             PickCmd::SendToBack => "Send To Back",
             PickCmd::BringToFrontOf { .. } => "Bring To Front Of",
             PickCmd::SendToBackOf { .. } => "Send To Back Of",
+            PickCmd::SheetFromSymbol => sheet_from::SHEET_FROM_SYMBOL,
             c => c.copper_label(),
         }
     }
@@ -14878,6 +14911,7 @@ impl PickCmd {
             PickCmd::SendToBackOf { first: Some(_) } => {
                 "click the object to draw it directly below".into()
             }
+            PickCmd::SheetFromSymbol => "click the sheet symbol".into(),
             _ => "click the object".into(),
         }
     }
@@ -20783,6 +20817,17 @@ fn sheet_pick_apply(
     match cmd {
         // a board command (Q-371, Q-372): a click on a sheet ends it
         PickCmd::SelectConnectedCopper | PickCmd::SelectPhysicalConnection { .. } => None,
+        PickCmd::SheetFromSymbol => {
+            let hit = sheet_from::symbol_of(&ed.sheet, &[id]);
+            match hit {
+                Some(symbol) => actions.push(Action::SheetFromSymbol(doc.to_string(), symbol)),
+                None => actions.push(Action::Message(format!(
+                    "{}: that is no sheet symbol – click one (Esc cancels)",
+                    cmd.label()
+                ))),
+            }
+            hit.is_none().then_some(cmd)
+        }
         PickCmd::FindSimilar => {
             *find_similar = sheet_find_similar(doc, &ed.sheet, id);
             None
@@ -20904,7 +20949,8 @@ fn board_pick_apply(
                 }
             }
         }
-        PickCmd::FindSimilar => None,
+        // a sheet command never gets here with a pour (Q-382)
+        PickCmd::FindSimilar | PickCmd::SheetFromSymbol => None,
         PickCmd::SelectConnectedCopper | PickCmd::SelectPhysicalConnection { .. } => None,
     }
 }
@@ -21216,6 +21262,7 @@ pub fn mode_hint(tool: Option<&Tool>, board: bool) -> String {
         Tool::CompileMask(_) => {
             "Compile Mask · click / Enter = corner · Tab properties · Esc finish".into()
         }
+        Tool::SymbolFromSheet(_) => "Sheet Symbol · click places its upper left corner · Esc cancel".into(),
         Tool::SheetSymbol(_) => "Sheet Symbol · two corner clicks · Tab properties · Esc finish".into(),
         Tool::SheetEntry => {
             "Sheet Entry · click / Enter on a sheet symbol's edge · Tab properties · Esc finish".into()

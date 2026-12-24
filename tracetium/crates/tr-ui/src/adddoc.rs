@@ -145,7 +145,15 @@ impl OpenProject {
                 _ => self.add_new_kicad_board(),
             };
         }
-        let name = self.next_new_name(kind);
+        self.add_new_named(kind, self.next_new_name(kind))
+    }
+
+    /// The blank document of [`Self::add_new`] under a name the caller found free (not for a KiCad project).
+    pub(crate) fn add_new_named(
+        &mut self,
+        kind: NewDocKind,
+        name: String,
+    ) -> Result<String, String> {
         let bytes = match kind {
             NewDocKind::Schematic => tr_io_refeda::blank::blank_schdoc_bytes().map_err(Into::into),
             NewDocKind::Pcb => tr_io_refeda::blank::blank_pcbdoc_bytes().map_err(Into::into),

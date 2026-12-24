@@ -146,6 +146,7 @@ impl TracetiumApp {
             replace_text,
             prj_end,
             entry_sync,
+            sheet_choice,
             param_manager,
             // what stays: `STAYS` in the test below
             ..
@@ -255,6 +256,7 @@ impl TracetiumApp {
         replace_text.project_changed();
         *prj_end = None;
         *entry_sync = None;
+        *sheet_choice = None;
         *param_manager = None;
     }
 

@@ -1218,6 +1218,17 @@ entrysync_ok = entrysync_saved == [True] * 2 and ues399.get("ok") is True and ue
 sheets_ok = sheets_ok and entrysync_ok
 note_sheets("install_test.sh Q-399 entrysync_ok")
 print("Q-399 entrysync", entrysync_saved, ues399.get("steps_done"), "/", ues399.get("steps_total"), file=sys.stderr)
+# QUEUE Q-382: sheetfrom – a sheet symbol made from Child.SchDoc and the sheet Power.SchDoc made from a sheet symbol
+usf382 = json.load(open(os.path.join(sys.argv[6], "ui_script_sheetfrom.json")))
+def _sf382(doc, rec):
+    d = open(os.path.join(sys.argv[6], "sample_sheetfrom", doc), "rb").read()
+    recs = [r.split(b"\x00")[0] + b"|" for r in d.split(b"|RECORD=")[1:]]
+    return sorted((_pm15_get(r, b"Name"), _pm15_get(r, b"IOType")) for r in recs if r.startswith(rec))
+sheetfrom_saved = [_sf382("Power.SchDoc", b"18|") == [(b"IN_POS", b"1"), (b"LIN_TX", b"2")], _sf382("Top.SchDoc", b"16|") == [(b"IN_POS", b"1"), (b"LIN_TX", b"2"), (b"SIG", b"3")], b"DocumentPath=Power.SchDoc" in open(os.path.join(sys.argv[6], "sample_sheetfrom", "Demo.PrjPcb"), "rb").read()]
+sheetfrom_ok = sheetfrom_saved == [True] * 3 and usf382.get("ok") is True and usf382.get("steps_done") == usf382.get("steps_total")
+sheets_ok = sheets_ok and sheetfrom_ok
+note_sheets("install_test.sh Q-382 sheetfrom_ok")
+print("Q-382 sheetfrom", sheetfrom_saved, usf382.get("steps_done"), "/", usf382.get("steps_total"), file=sys.stderr)
 # QUEUE Q-017: wire modes on Top.SchDoc (file units of 10 mil) – 45 Degree End wire with the last segment undone, an
 # Any Angle wire and an Auto Wire routed orthogonally round the sheet symbol (100..300 x 400..500)
 uwm17 = json.load(open(os.path.join(sys.argv[6], "ui_script_wiremode.json")))
