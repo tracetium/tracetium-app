@@ -884,6 +884,13 @@ offplace_ok = offplace_saved == [1, 1] and uop.get("ok") is True and uop.get("st
 sheets_ok = sheets_ok and offplace_ok
 note_sheets("install_test.sh Q-400 offplace_ok")
 print("Q-400 offplace", offplace_saved, f'{uop.get("steps_done")}/{uop.get("steps_total")}', file=sys.stderr)
+# QUEUE Q-418: repeatsheet – a sheet symbol Repeat(CH,1,3) places its sheet three times (every check is a step of the
+# script; nothing is saved)
+urs = json.load(open(os.path.join(sys.argv[6], "ui_script_repeatsheet.json")))
+repeatsheet_ok = urs.get("ok") is True and urs.get("steps_done") == urs.get("steps_total")
+sheets_ok = sheets_ok and repeatsheet_ok
+note_sheets("install_test.sh Q-418 repeatsheet_ok")
+print("Q-418 repeatsheet", f'{urs.get("steps_done")}/{urs.get("steps_total")}', file=sys.stderr)
 # QUEUE Q-408: findtext – Edit › Find Text… (every check is a step of the script; nothing is saved)
 uft = json.load(open(os.path.join(sys.argv[6], "ui_script_findtext.json")))
 findtext_ok = uft.get("ok") is True and uft.get("steps_done") == uft.get("steps_total")
