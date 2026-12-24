@@ -12578,7 +12578,13 @@ impl Viewer<'_> {
                     }
                     let depth = ed.undo_depth();
                     ed.orthogonal_drag = !self.drag_any_angle;
-                    ed.drag_begin(sel, "Move");
+                    // Q-293: Ctrl held when the drag starts – only the selection moves, its wires stay (Ctrl + click
+                    // without a move is a click: it adds to the selection, above)
+                    if mods.ctrl || mods.command {
+                        ed.drag_begin_alone(sel, "Move");
+                    } else {
+                        ed.drag_begin(sel, "Move");
+                    }
                     ui.memory_mut(|m| {
                         m.data.insert_temp(egui::Id::new(("drag0", doc)), start);
                         m.data
@@ -12728,6 +12734,7 @@ impl Viewer<'_> {
                 if (ksp || kx || ky || kcw) && !ed.resizing() {
                     let ids: Vec<tr_model::sch::SchId> = sel.clone();
                     if !ids.is_empty() {
+                        let alone = ed.dragging_alone();
                         ed.drag_end();
                         // about the grab point (the point of the objects under the cursor), as the reference tool does
                         let c = tr_model::units::Point::new(snap(start.x), snap(start.y)) + d;
@@ -12738,7 +12745,11 @@ impl Viewer<'_> {
                         } else {
                             ed.mirror(&ids, c, kx, if kx { "Mirror X" } else { "Mirror Y" });
                         }
-                        ed.drag_begin(&ids, "Move");
+                        if alone {
+                            ed.drag_begin_alone(&ids, "Move");
+                        } else {
+                            ed.drag_begin(&ids, "Move");
+                        }
                         let s2 = start + d;
                         ui.memory_mut(|m| m.data.insert_temp(egui::Id::new(("drag0", doc)), s2));
                     }

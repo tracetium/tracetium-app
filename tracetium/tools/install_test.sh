@@ -1034,6 +1034,15 @@ altdrag_ok = altdrag_saved == [True] * 2 and uad344.get("ok") is True and uad344
 sheets_ok = sheets_ok and altdrag_ok
 note_sheets("install_test.sh Q-344 altdrag_ok")
 print("Q-344 altdrag", altdrag_saved, uad344.get("steps_done"), "/", uad344.get("steps_total"), file=sys.stderr)
+# QUEUE Q-293: ctrldrag – a part dragged with Ctrl held moves alone: the saved Child.SchDoc has R1 at its new place and
+# both of its wires where they were
+ucd293 = json.load(open(os.path.join(sys.argv[6], "ui_script_ctrldrag.json")))
+_cd293 = open(os.path.join(sys.argv[6], "sample_ctrldrag", "Child.SchDoc"), "rb").read()
+ctrldrag_saved = [x in _cd293 for x in (b"|RECORD=1|Location.X=350|Location.Y=320|", b"|X1=300|Y1=340|X2=300|Y2=400|", b"|X1=300|Y1=260|X2=300|Y2=200|X3=500|Y3=200|")]
+ctrldrag_ok = ctrldrag_saved == [True] * 3 and ucd293.get("ok") is True and ucd293.get("steps_done") == ucd293.get("steps_total")
+sheets_ok = sheets_ok and ctrldrag_ok
+note_sheets("install_test.sh Q-293 ctrldrag_ok")
+print("Q-293 ctrldrag", ctrldrag_saved, ucd293.get("steps_done"), "/", ucd293.get("steps_total"), file=sys.stderr)
 # QUEUE Q-285: pinshort – pads of R1 and R2 without a net dragged onto each other are a short; the report page (written
 # by the last check, after Redo) names both pads
 uq285 = json.load(open(os.path.join(sys.argv[6], "ui_script_pinshort.json")))
