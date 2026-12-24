@@ -367,3 +367,36 @@ pub(super) fn window_goes_with_project(arg: &str) -> Option<Vec<(String, Step)>>
     ));
     Some(v)
 }
+
+/// Q-442: Old.PrjPcb of the sample folder (a fixture of the install test) ends with its sheet – opening it says so
+/// (toast, Messages) and the Messages panel offers Repair Project File; one click closes the file and the offer goes.
+pub(super) fn prj_end(arg: &str) -> Option<Vec<(String, Step)>> {
+    let repair = c(tr_ui::prjend::REPAIR);
+    let project = std::path::Path::new(arg)
+        .with_file_name("Old.PrjPcb")
+        .to_string_lossy()
+        .to_string();
+    Some(vec![
+        k("File", Step::Click(c("File"))),
+        k(
+            "File › Open Project by Path…",
+            Step::Click(c("Open Project by Path…")),
+        ),
+        k("Open Project › path field", Step::ClickTextInput),
+        k("Open Project › type the path", Step::Type(project)),
+        k("Open Project › Open", Step::Click(c("Open"))),
+        k(
+            "Projects panel shows Old.PrjPcb",
+            Step::WaitLabel(c("Old.PrjPcb"), 1),
+        ),
+        k("toast › Show", Step::Click(c("Toast › Show"))),
+        k(
+            "Messages: the warning names the sheet",
+            Step::WaitPrefix(c("[Warning] Old.PrjPcb ends with the sheet Top.SchDoc")),
+        ),
+        k("Repair Project File", Step::Click(repair.clone())),
+        k("Messages: Repaired", Step::WaitPrefix(c("Repaired "))),
+        k("the offer is gone", Step::WaitGone(repair)),
+        k("settle", Step::Frames(5)),
+    ])
+}

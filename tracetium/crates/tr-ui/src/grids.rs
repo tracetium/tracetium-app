@@ -217,7 +217,8 @@ const GRID_CHANGED: &str =
 pub struct GridDelete {
     pub doc: String,
     pub index: usize,
-    pub name: String,
+    /// The grid as it was when the question came up; another one in its place is not deleted.
+    pub grid: BoardGrid,
 }
 
 /// What the Grid Manager asked for.
@@ -850,7 +851,7 @@ impl TracetiumApp {
                         self.grid_delete = Some(GridDelete {
                             doc: doc.to_string(),
                             index: i,
-                            name: g.name.clone(),
+                            grid: g.clone(),
                         });
                     }
                 }
@@ -1538,7 +1539,7 @@ impl TracetiumApp {
             .resizable(false)
             .default_pos(egui::pos2(360.0, 220.0))
             .show(ui.ctx(), |ui| {
-                ui.label(format!("Delete the grid \"{}\"?", d.name));
+                ui.label(format!("Delete the grid \"{}\"?", d.grid.name));
                 ui.horizontal(|ui| {
                     if ui.button("Yes").clicked() {
                         run = Some(true);
@@ -1559,9 +1560,14 @@ impl TracetiumApp {
         }
         if run == Some(true) {
             if let Some(mut g) = self.board_grids(&d.doc) {
-                if d.index > 0 && g.get(d.index).is_some_and(|x| x.name == d.name) {
+                if d.index > 0 && g.get(d.index) == Some(&d.grid) {
                     g.remove(d.index);
                     self.set_board_grids(&d.doc, g, "Delete Grid");
+                } else {
+                    self.messages.push(format!(
+                        "Delete Grid: nothing deleted, \"{}\" was changed or removed on the board meanwhile",
+                        d.grid.name
+                    ));
                 }
             }
         }

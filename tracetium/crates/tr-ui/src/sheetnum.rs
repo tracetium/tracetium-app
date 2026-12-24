@@ -203,9 +203,42 @@ impl crate::TracetiumApp {
         });
     }
 
+    /// `w` over the sheets as they are now: what the user changed in the window stays, everything else is read again. An
+    /// undo or Don't Save behind the open window must not come back with OK (Q-460).
+    pub(crate) fn sheet_numbering_reread(&mut self, w: SheetNumDialog) -> SheetNumDialog {
+        self.sheet_numbering = None;
+        self.open_sheet_numbering();
+        let Some(mut now) = self.sheet_numbering.take() else {
+            return w;
+        };
+        if w.auto != w.auto_original {
+            now.auto = w.auto;
+        }
+        for r in now.rows.iter_mut() {
+            let Some(was) = w.rows.iter().find(|x| x.doc == r.doc) else {
+                continue;
+            };
+            for (cell, typed, original) in [
+                (&mut r.sheet_number, &was.sheet_number, &was.original.0),
+                (
+                    &mut r.document_number,
+                    &was.document_number,
+                    &was.original.1,
+                ),
+                (&mut r.sheet_total, &was.sheet_total, &was.original.2),
+            ] {
+                if typed != original {
+                    cell.clone_from(typed);
+                }
+            }
+        }
+        now
+    }
+
     /// OK of the window: the changed values go into the sheets (one undo step per sheet), the project option into the
     /// project file. Returns the number of sheets changed.
     pub fn sheet_numbering_apply(&mut self, mut w: SheetNumDialog) -> usize {
+        w = self.sheet_numbering_reread(w);
         if w.auto {
             w.apply_automatic();
         }

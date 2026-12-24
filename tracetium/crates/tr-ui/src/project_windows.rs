@@ -2,13 +2,13 @@
 //! while another project was opened, and then wrote its waiting changes into the document of the same name there.
 //!
 //! * [`TracetiumApp::close_windows`] is the ONE place that decides, called when the project is replaced or closed and
-//!   when a document's edits are dropped. It takes the application apart without `..`: a new field does not compile
-//!   until it is listed there, closed with the project or named in the list of what stays.
+//!   when a document's edits are dropped. A test reads the fields of the application: a new one is closed there or named
+//!   in the test's list of what stays.
 //! * [`TracetiumApp::unapplied_windows`] names the open windows with changes nobody applied yet; leaving the project
 //!   asks about them once, like the question about unsaved documents.
 
 use crate::closecmd::CloseThen;
-use crate::TracetiumApp;
+use crate::{Tab, TracetiumApp};
 use std::sync::atomic::Ordering;
 
 /// What goes away under the windows.
@@ -36,8 +36,10 @@ pub struct UnappliedAsk {
     /// Titles of the windows.
     pub windows: Vec<String>,
     /// The close command that waits for the answer.
-    pub docs: Vec<String>,
+    pub tabs: Vec<Tab>,
     pub then: CloseThen,
+    /// Titles of the windows whose changes were given up by an earlier answer for the same command.
+    pub given_up: Vec<String>,
 }
 
 /// Close the window when `gone` takes the document it works on.
@@ -56,7 +58,6 @@ impl TracetiumApp {
             self.annotate_close(false);
             self.clear_guide_selections();
         }
-        // no `..` here: a new field needs its decision
         let TracetiumApp {
             // ---- work on one document
             route,
@@ -139,120 +140,11 @@ impl TracetiumApp {
             place_prefix,
             close_prompt,
             unapplied_ask,
-            // ---- the caller's: the project itself, its tabs, Messages and auto-saved copies
-            project: _,
-            dock: _,
-            windows: _,
-            messages: _,
-            autosave: _,
-            // ---- the open that is under way
-            show_open: _,
-            open_path: _,
-            open_error: _,
-            open_choices: _,
-            pick_pending: _,
-            pending_description: _,
-            recent_pending: _,
-            pending_links: _,
-            draft_cmd: _,
-            exit_confirmed: _,
-            requests: _,
-            // ---- documents and windows of their own, no part of the board project: harness libraries, assemblies,
-            //      a project that is being created, the Preferences, the recent files, Help
-            harness_docs: _,
-            harness_file: _,
-            harness_libs: _,
-            own_close: _,
-            assembly_docs: _,
-            props_assembly: _,
-            assembly_add: _,
-            assembly_open: _,
-            assembly_import: _,
-            assembly_pick_pending: _,
-            new_project: _,
-            prefs_edit: _,
-            recent_all: _,
-            show_about: _,
-            show_mcp_guide: _,
-            // ---- the clipboards and the library browser: made to carry objects from one project to another
-            clipboard: _,
-            board_clipboard: _,
-            guide_clipboard: _,
-            show_place_part: _,
-            library_path: _,
-            library: _,
-            library_filter: _,
-            library_pick: _,
-            // ---- settings and the last values of the session
-            sel_filter: _,
-            persist_sel_filter: _,
-            sel_filter_stored: _,
-            conn_prefs: _,
-            persist_conn: _,
-            conn_stored: _,
-            view_cfgs: _,
-            persist_view_cfgs: _,
-            view_cfgs_stored: _,
-            filter_panel: _,
-            string_defaults: _,
-            board_defaults: _,
-            sheet_defaults: _,
-            persist_place: _,
-            place_stored: _,
-            place_count: _,
-            paste_special_opts: _,
-            drag_any_angle: _,
-            order_quantity: _,
-            order_bom_source: _,
-            release_rev: _,
-            dfm_profile: _,
-            dfm_files_folder: _,
-            dfm_report: _,
-            drc_necks: _,
-            preview_times: _,
-            jump_text: _,
-            palette_text: _,
-            palette_sel: _,
-            recent: _,
-            recent_docs: _,
-            // ---- the host and the frame
-            egui_ctx: _,
-            forwarded_keys: _,
-            window_hook: _,
-            native_tool_windows: _,
-            chord: _,
-            chord_at: _,
-            last_shortcut: _,
-            file_picker: _,
-            folder_picker: _,
-            board_picker: _,
-            board_picker_unavailable: _,
-            assembly_picker: _,
-            was_picker: _,
-            was_picker_unavailable: _,
-            assembly_picker_unavailable: _,
-            folder_picker_unavailable: _,
-            save_picker: _,
-            save_picker_unavailable: _,
-            folder_opener: _,
-            picker_unavailable: _,
-            config_dir: _,
-            projects_dir: _,
-            templates_dir: _,
-            mcp_project_roots: _,
-            link_inbox: _,
-            link_beat: _,
-            link_poll: _,
-            tab_guard: _,
-            focus_prev: _,
-            drag_tab: _,
-            assistant_line: _,
-            capture_canvas: _,
-            // set only while OutJob › Generate Content runs
-            outjob_pnp: _,
-            outjob_naming: _,
-            outjob_gerber_x2: _,
-            outjob_mech: _,
+            replace_text,
+            prj_end,
+            entry_sync,
+            // what stays: `STAYS` in the test below
+            ..
         } = self;
 
         close_of(route, gone, |w| &w.doc);
@@ -354,6 +246,10 @@ impl TracetiumApp {
         *place_prefix = false;
         *close_prompt = None;
         *unapplied_ask = None;
+        // the window and what was typed into it stay
+        replace_text.project_changed();
+        *prj_end = None;
+        *entry_sync = None;
     }
 
     /// Snap guides are selected by document name and row: the next project's board must not inherit the rows.
@@ -458,11 +354,12 @@ impl TracetiumApp {
     /// Answer the question about unapplied changes: `true` = Discard (the close command goes on), `false` = Cancel
     /// (nothing closes, the windows keep their changes).
     pub fn answer_unapplied(&mut self, discard: bool) {
-        let Some(ask) = self.unapplied_ask.take() else {
+        let Some(mut ask) = self.unapplied_ask.take() else {
             return;
         };
         if discard {
-            self.close_documents_now(ask.docs, ask.then);
+            ask.given_up.append(&mut ask.windows);
+            self.close_when_answered(ask.tabs, ask.then, ask.given_up);
         } else {
             self.pending_description = None;
         }
@@ -499,6 +396,175 @@ impl TracetiumApp {
         }
         if let Some(a) = answer {
             self.answer_unapplied(a);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// The fields of `TracetiumApp` that no change of the project clears.
+    const STAYS: &[&str] = &[
+        // ---- the caller's: the project itself, its tabs, Messages and auto-saved copies
+        "project",
+        "dock",
+        "windows",
+        "messages",
+        "autosave",
+        // ---- the open that is under way
+        "show_open",
+        "open_path",
+        "open_error",
+        "open_choices",
+        "pick_pending",
+        "pending_description",
+        "recent_pending",
+        "pending_links",
+        "draft_cmd",
+        "exit_confirmed",
+        "requests",
+        // ---- documents and windows of their own, no part of the board project: harness libraries, assemblies,
+        //      a project that is being created, the Preferences, the recent files, Help
+        "harness_docs",
+        "harness_file",
+        "harness_libs",
+        "close_key",
+        "close_key_field",
+        "assembly_docs",
+        "props_assembly",
+        "assembly_add",
+        "assembly_open",
+        "assembly_import",
+        "assembly_pick_pending",
+        "new_project",
+        "prefs_edit",
+        "recent_all",
+        "show_about",
+        "show_mcp_guide",
+        // ---- the clipboards and the library browser: made to carry objects from one project to another
+        "clipboard",
+        "board_clipboard",
+        "guide_clipboard",
+        "show_place_part",
+        "library_path",
+        "library",
+        "library_filter",
+        "library_pick",
+        // ---- settings and the last values of the session
+        "sel_filter",
+        "persist_sel_filter",
+        "sel_filter_stored",
+        "conn_prefs",
+        "persist_conn",
+        "conn_stored",
+        "view_cfgs",
+        "persist_view_cfgs",
+        "view_cfgs_stored",
+        "filter_panel",
+        "string_defaults",
+        "board_defaults",
+        "sheet_defaults",
+        "persist_place",
+        "place_stored",
+        "place_count",
+        "paste_special_opts",
+        "drag_any_angle",
+        "order_quantity",
+        "order_bom_source",
+        "release_rev",
+        "dfm_profile",
+        "dfm_files_folder",
+        "dfm_report",
+        "drc_necks",
+        "preview_times",
+        "jump_text",
+        "palette_text",
+        "palette_sel",
+        "recent",
+        "recent_docs",
+        // ---- the host and the frame
+        "egui_ctx",
+        "forwarded_keys",
+        "window_hook",
+        "chord",
+        "native_tool_windows",
+        "chord_at",
+        "last_shortcut",
+        "file_picker",
+        "folder_picker",
+        "board_picker",
+        "board_picker_unavailable",
+        "assembly_picker",
+        "was_picker",
+        "was_picker_unavailable",
+        "assembly_picker_unavailable",
+        "folder_picker_unavailable",
+        "save_picker",
+        "save_picker_unavailable",
+        "folder_opener",
+        "picker_unavailable",
+        "config_dir",
+        "projects_dir",
+        "templates_dir",
+        "mcp_project_roots",
+        "link_inbox",
+        "link_beat",
+        "link_poll",
+        "tab_guard",
+        "focus_prev",
+        "drag_tab",
+        "assistant_line",
+        "capture_canvas",
+        // set only while OutJob › Generate Content runs
+        "outjob_pnp",
+        "outjob_naming",
+        "outjob_gerber_x2",
+        "outjob_mech",
+    ];
+
+    /// The names at the start of the lines of `body`: `name:` or `name,`.
+    fn names(body: &str) -> Vec<&str> {
+        body.lines()
+            .filter_map(|l| {
+                let l = l.trim_start();
+                let l = l.strip_prefix("pub(crate) ").unwrap_or(l);
+                let l = l.strip_prefix("pub ").unwrap_or(l);
+                let end = l.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))?;
+                (end > 0 && l[end..].starts_with([':', ','])).then_some(&l[..end])
+            })
+            .collect()
+    }
+
+    fn between<'a>(source: &'a str, start: &str, end: &str) -> &'a str {
+        let (_, rest) = source.split_once(start).expect(start);
+        rest.split_once(end).expect(end).0
+    }
+
+    #[test]
+    fn every_field_of_the_application_is_closed_with_the_project_or_named_as_staying() {
+        let app = between(include_str!("lib.rs"), "pub struct TracetiumApp {", "\n}");
+        let closed = between(
+            include_str!("project_windows.rs"),
+            "let TracetiumApp {",
+            "} = self;",
+        );
+        let (fields, closed) = (names(app), names(closed));
+        assert!(
+            fields.len() > 100 && closed.len() > 50,
+            "the source was read"
+        );
+        for f in &fields {
+            assert!(
+                closed.contains(f) != STAYS.contains(f),
+                "TracetiumApp::{f}: what happens to it when another project is opened? In project_windows.rs either \
+                 close it in close_windows (a window, a selection or a result of the open project) or name it in \
+                 STAYS (a setting, a clipboard, a document of its own) - in exactly one of the two."
+            );
+        }
+        for f in STAYS {
+            assert!(
+                fields.contains(f),
+                "STAYS names {f}, which is gone: remove it"
+            );
         }
     }
 }

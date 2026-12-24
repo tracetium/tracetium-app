@@ -571,28 +571,7 @@ fn get_status(app: &mut TracetiumApp) -> ToolResult {
 
 fn open_project(app: &mut TracetiumApp, args: &Value) -> ToolResult {
     let path = args["path"].as_str().unwrap_or_default();
-    let dirty = app.dirty_documents();
-    if !dirty.is_empty() {
-        return Err(ToolError::new(
-            "busy",
-            format!(
-                "Unsaved changes in {} – opening another project would ask the user what to do with them",
-                dirty.join(", ")
-            ),
-        )
-        .hint("save them with the tool save, or ask the user"));
-    }
-    let windows = app.unapplied_windows(tr_ui::project_windows::Gone::Project);
-    if !windows.is_empty() {
-        return Err(ToolError::new(
-            "busy",
-            format!(
-                "Changes not applied yet in the open window {} – opening another project would drop them",
-                windows.join(", ")
-            ),
-        )
-        .hint("ask the user to apply them or to close the window"));
-    }
+    unsaved_first(app, "opening another project")?;
     app.open_input(path).map_err(failed)?;
     let Some(p) = app.project.as_ref() else {
         return Err(failed("The project did not open"));
@@ -1551,19 +1530,32 @@ fn undo_redo(app: &mut TracetiumApp, args: &Value, undo: bool) -> ToolResult {
 
 // ------------------------------------------------------------------------------------- project and documents
 
+/// Refuse `what` (it closes the project) while the application would ask about unsaved documents or about windows with
+/// changes nobody applied.
 fn unsaved_first(app: &TracetiumApp, what: &str) -> Result<(), ToolError> {
     let dirty = app.dirty_documents();
-    if dirty.is_empty() {
-        return Ok(());
+    if !dirty.is_empty() {
+        return Err(ToolError::new(
+            "busy",
+            format!(
+                "Unsaved changes in {} – {what} would ask the user what to do with them",
+                dirty.join(", ")
+            ),
+        )
+        .hint("save them with the tool save, or ask the user"));
     }
-    Err(ToolError::new(
-        "busy",
-        format!(
-            "Unsaved changes in {} – {what} would ask the user what to do with them",
-            dirty.join(", ")
-        ),
-    )
-    .hint("save them with the tool save, or ask the user"))
+    let windows = app.unapplied_windows(tr_ui::project_windows::Gone::Project);
+    if !windows.is_empty() {
+        return Err(ToolError::new(
+            "busy",
+            format!(
+                "Changes not applied yet in the open window {} – {what} would drop them",
+                windows.join(", ")
+            ),
+        )
+        .hint("ask the user to apply them or to close the window"));
+    }
+    Ok(())
 }
 
 /// D-079 (Q-162): the folders `create_project` may create projects in – the application's projects folder
@@ -2230,13 +2222,14 @@ fn place_part(app: &mut TracetiumApp, args: &Value) -> ToolResult {
         )
         .hint(format!("components: {}", names.join(", "))));
     };
-    let (lib_name, mut clip) = (comp.name.clone(), comp.objects.clone());
+    let (lib_name, mut clip) = (comp.name.clone(), tr_ui::libclip::library_clip(comp));
     if clip.first().map(|o| o.kind) != Some(SchKind::Component) {
         return Err(failed(format!(
             "{lib_name} cannot be placed – its library record has no component"
         )));
     }
     prepare_clip(&mut clip, args)?;
+    tr_ui::libclip::settle_comment(&mut clip);
     let doc = sheet_for_edit(app, args)?;
     let p = app.project.as_mut().ok_or_else(no_project)?;
     let ed = p.editor(&doc).ok_or_else(|| failed("sheet not loaded"))?;
@@ -3092,11 +3085,8 @@ fn set_text(app: &mut TracetiumApp, args: &Value) -> ToolResult {
             format!("The text already is {stored:?} – nothing changed"),
         ));
     }
-    if tr_ui::place::parameter_locked(&ed.sheet, id) {
-        return Err(ToolError::new(
-            "invalid",
-            tr_ui::place::locked_reason(&o.name),
-        ));
+    if tr_ui::place::parameter_value_locked(&ed.sheet, id) {
+        return Err(ToolError::new("invalid", tr_ui::place::locked_reason(o)));
     }
     let label =
         tr_ui::place::edit_text(ed, id, &stored).ok_or_else(|| failed("object vanished"))?;

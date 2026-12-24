@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use tr_model::{DrcFlag, Point};
 use tr_ui::project_windows::Gone;
-use tr_ui::{closecmd::CloseScope, grids::GridMenuCmd, AppRequest, TracetiumApp};
+use tr_ui::{closecmd::CloseScope, grids::GridMenuCmd, AppRequest, Tab, TracetiumApp};
 
 const BOARD: &str = "Demo.PcbDoc";
 const SHEET: &str = "Child.SchDoc";
@@ -379,4 +379,153 @@ fn decisions_of_the_differences_window_are_asked_about() {
     assert!(!ids.is_empty());
     w.decide(&ids, tr_conn::compare::Decision::UpdateBoard);
     assert_eq!(app.unapplied_windows(Gone::Project), ["Differences"]);
+}
+
+fn colour_a_net(app: &mut TracetiumApp, color: u32) {
+    let ed = app.project.as_mut().unwrap().board_editor(BOARD).unwrap();
+    let net = ed.board.nets().iter().next().unwrap().id;
+    ed.edit_with("Test", |b| b.net_mut(net).unwrap().color = Some(color));
+}
+
+/// Type `number` as the SheetNumber of `SHEET` into the open Sheet Numbering window.
+fn type_number(app: &mut TracetiumApp, number: &str) {
+    let w = app.sheet_numbering.as_mut().unwrap();
+    let row = w.rows.iter_mut().find(|r| r.doc == SHEET).unwrap();
+    row.sheet_number = number.into();
+}
+
+fn sheet_value(app: &mut TracetiumApp, name: &str) -> String {
+    let sheet = app.project.as_mut().unwrap().load(SHEET).unwrap();
+    let value = tr_io_refeda::schdoc::sheet_parameter(sheet, name);
+    value.map(|v| v.1).unwrap_or_default()
+}
+
+fn number_the_sheet(app: &mut TracetiumApp, number: &str) {
+    app.open_sheet_numbering();
+    type_number(app, number);
+    let w = app.sheet_numbering.take().unwrap();
+    assert_eq!(app.sheet_numbering_apply(w), 1);
+}
+
+/// The save questions do not block the application: a document saved for the first question and changed again before
+/// the last answer is asked about once more instead of closing with the change.
+#[test]
+fn a_document_changed_again_between_two_save_questions_is_asked_about_again() {
+    let (mut app, first, second) = two_projects("again");
+    colour_a_net(&mut app, 1);
+    number_the_sheet(&mut app, "55");
+    app.open_input(second.to_str().unwrap()).unwrap();
+    let asked = app.close_prompt.as_ref().unwrap().docs.clone();
+    assert_eq!(asked.len(), 2);
+    app.answer_close_prompt(Some(true));
+    if asked[0] == Tab::Document(BOARD.into()) {
+        colour_a_net(&mut app, 2);
+    } else {
+        number_the_sheet(&mut app, "56");
+    }
+    app.answer_close_prompt(Some(true));
+    assert_eq!(open_file(&app), first, "the new change is not dropped");
+    assert_eq!(app.close_prompt.as_ref().unwrap().docs, asked[..1]);
+    app.answer_close_prompt(Some(true));
+    assert_eq!(open_file(&app), second);
+}
+
+/// A window changed after Discard Changes was not in the question: it is asked about on its own. The one given up is not
+/// asked about twice.
+#[test]
+fn a_window_changed_after_the_question_is_asked_about_too() {
+    let (mut app, first, second) = two_projects("later");
+    colour_a_net(&mut app, 1);
+    app.open_sheet_numbering();
+    type_number(&mut app, "77");
+    app.open_input(second.to_str().unwrap()).unwrap();
+    app.answer_unapplied(true);
+    let board = Tab::Document(BOARD.into());
+    assert_eq!(app.close_prompt.as_ref().unwrap().docs, [board]);
+    app.open_project_options();
+    let w = app.project_options.as_mut().unwrap();
+    w.now.suffixes.push(("_A".into(), "_B".into()));
+    app.answer_close_prompt(Some(true));
+    assert_eq!(open_file(&app), first);
+    let ask = app.unapplied_ask.as_ref().unwrap();
+    assert_eq!(ask.windows, ["Project Options"]);
+    app.answer_unapplied(true);
+    assert_eq!(open_file(&app), second);
+}
+
+/// Sheet Numbering shows every sheet of the project, so it stays open after Don't Save of one: with the values of the
+/// file, and with what was typed into the window.
+#[test]
+fn sheet_numbering_does_not_bring_back_values_dropped_with_dont_save() {
+    let (mut app, _, _) = two_projects("numbers");
+    let before = sheet_value(&mut app, "SheetNumber");
+    assert_ne!(before, "55");
+    number_the_sheet(&mut app, "55");
+    app.open_sheet_numbering();
+    let w = app.sheet_numbering.as_mut().unwrap();
+    let row = w.rows.iter_mut().find(|r| r.doc == SHEET).unwrap();
+    assert_eq!(row.sheet_number, "55");
+    row.document_number = "D-9".into();
+    app.close_documents(vec![SHEET.into()], tr_ui::closecmd::CloseThen::Nothing);
+    app.answer_close_prompt(Some(false));
+    let w = app.sheet_numbering.clone().unwrap();
+    let row = w.rows.iter().find(|r| r.doc == SHEET).unwrap();
+    assert_eq!(
+        (&row.sheet_number, row.document_number.as_str()),
+        (&before, "D-9")
+    );
+    app.sheet_numbering_apply(w);
+    assert_eq!(sheet_value(&mut app, "SheetNumber"), before);
+    assert_eq!(sheet_value(&mut app, "DocumentNumber"), "D-9");
+}
+
+/// The same for an undo behind the open window.
+#[test]
+fn sheet_numbering_does_not_bring_back_a_value_undone_behind_it() {
+    let (mut app, _, _) = two_projects("undone");
+    let before = sheet_value(&mut app, "SheetNumber");
+    number_the_sheet(&mut app, "55");
+    app.open_sheet_numbering();
+    let w = app.sheet_numbering.as_mut().unwrap();
+    w.rows
+        .iter_mut()
+        .for_each(|r| r.document_number = "D-9".into());
+    app.project.as_mut().unwrap().editor(SHEET).unwrap().undo();
+    let w = app.sheet_numbering.take().unwrap();
+    app.sheet_numbering_apply(w);
+    assert_eq!(sheet_value(&mut app, "SheetNumber"), before);
+    assert_eq!(sheet_value(&mut app, "DocumentNumber"), "D-9");
+}
+
+/// Yes of Delete Grid after an undo: the grid now in that place is another one and stays.
+#[test]
+fn delete_grid_leaves_a_grid_that_changed_behind_the_question() {
+    let (mut app, _, _) = two_projects("delgrid");
+    let mut grids = board(&app).grids_or_default();
+    let mut local = grids[0].clone();
+    local.name = "Local".into();
+    grids.push(local);
+    let ed = app.project.as_mut().unwrap().board_editor(BOARD).unwrap();
+    ed.edit_with("Test", |b| {
+        b.set_grids(grids);
+    });
+    let grids = board(&app).grids_or_default();
+    let grid = grids[1].clone();
+    let ask = |grid: &tr_model::grid::BoardGrid| tr_ui::grids::GridDelete {
+        doc: BOARD.into(),
+        index: 1,
+        grid: grid.clone(),
+    };
+    let mut other = grid.clone();
+    other.step_x += 1000;
+    app.grid_delete = Some(ask(&other));
+    let mut h = harness(app);
+    h.get_by_label("Yes").click();
+    h.run_steps(4);
+    assert_eq!(board(h.state()).grids_or_default(), grids);
+    h.state_mut().grid_delete = Some(ask(&grid));
+    h.run_steps(4);
+    h.get_by_label("Yes").click();
+    h.run_steps(4);
+    assert_eq!(board(h.state()).grids_or_default().len(), 1);
 }
