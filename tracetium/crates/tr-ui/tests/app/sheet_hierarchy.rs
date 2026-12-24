@@ -48,7 +48,7 @@ fn harness(first: &str) -> H {
     ];
     write(MAIN, main.concat());
     let mut mid = symbol(1, 100, 600, "Below", LEAF, "Repeat(DATA)").to_vec();
-    mid.extend([port(500, 550, "IN"), port(500, 400, "ALONE")]);
+    mid.extend([port(500, 550, "In"), port(500, 400, "ALONE")]);
     write(MID, mid);
     write(LEAF, vec![port(500, 550, "DATA")]);
     let prj = dir.join("Levels.PrjPcb");
@@ -109,20 +109,38 @@ fn fit(h: &mut H, doc: &str) {
     h.run();
 }
 
-/// `doc` is in front, the one selected object is a `kind` called `name` and it is in the middle of the view.
-fn arrived(h: &H, doc: &str, kind: SchKind, name: &str) {
+/// `doc` is in front with nothing selected; the target is the `kind` called `name`: in the middle of the view, the rest
+/// dimmed. Returns it.
+fn arrived(h: &H, doc: &str, kind: SchKind, name: &str) -> SchObject {
     assert_eq!(focused(h), doc);
-    let sel = sheet_sel(h, doc);
-    assert_eq!(sel.len(), 1, "one object selected in {doc}");
+    assert!(sheet_sel(h, doc).is_empty(), "nothing selected in {doc}");
+    let focus = tr_ui::messages::focus(&h.ctx).expect("the rest is dimmed");
+    assert_eq!(focus.doc, doc);
     let p = h.state().project.as_ref().unwrap();
     let sheet = &p.sheets[doc].as_ref().ok().unwrap().sheet;
-    let o = sheet.get(sel[0]).unwrap();
-    assert_eq!((o.kind, o.name.as_str()), (kind, name));
-    let drawn = tr_render::pick::object_box(sheet, o.id);
-    let drawn = tr_render::pick::extent_box(sheet, o).unwrap_or(drawn);
+    let target = |o: &&SchObject| {
+        let drawn = || tr_render::pick::object_box(sheet, o.id);
+        tr_render::pick::extent_box(sheet, o).unwrap_or_else(drawn) == focus.bbox
+    };
+    let o = sheet.of_kind(kind).find(target).expect("the target");
+    assert_eq!(o.name, name);
     let view = &p.views[doc];
-    let off = view.to_screen(drawn.center()) - view.screen.center();
+    let off = view.to_screen(focus.bbox.center()) - view.screen.center();
     assert!(off.length() < 3.0, "{name} is {off:?} from the middle");
+    o.clone()
+}
+
+/// `doc` is in front, the whole sheet is in the view and nothing is dimmed.
+fn opened_whole(h: &H, doc: &str) {
+    assert_eq!(focused(h), doc);
+    assert_eq!(tr_ui::messages::focus(&h.ctx), None);
+    let p = h.state().project.as_ref().unwrap();
+    let sheet = &p.sheets[doc].as_ref().ok().unwrap().sheet;
+    let view = &p.views[doc];
+    for corner in [Point::ORIGIN, Point::new(sheet.width, sheet.height)] {
+        let at = view.to_screen(corner);
+        assert!(view.screen.expand(1.0).contains(at), "{corner:?} at {at:?}");
+    }
 }
 
 fn said(h: &H) -> &str {
@@ -143,9 +161,9 @@ fn the_tool_walks_down_two_levels_and_back() {
     let mut h = harness(MAIN);
     start(&mut h);
     tap(&mut h, MAIN, at(230, 520));
-    assert_eq!(focused(&h), MID);
+    opened_whole(&h, MID);
     tap(&mut h, MID, at(230, 520));
-    assert_eq!(focused(&h), LEAF);
+    opened_whole(&h, LEAF);
     assert_eq!(h.state().tool, Some(Tool::Hierarchy), "the tool runs on");
     tap(&mut h, LEAF, at(550, 550));
     arrived(&h, MID, SchKind::SheetEntry, "Repeat(DATA)");
@@ -157,12 +175,16 @@ fn the_tool_walks_down_two_levels_and_back() {
     h.get_by_label("Main.SchDoc – Second").click();
     h.run();
     h.run();
-    arrived(&h, MAIN, SchKind::SheetEntry, "IN");
+    let entry = arrived(&h, MAIN, SchKind::SheetEntry, "IN");
     let p = h.state().project.as_ref().unwrap();
     let sheet = &p.sheets[MAIN].as_ref().ok().unwrap().sheet;
-    let symbol = sheet.get(sheet_sel(&h, MAIN)[0]).unwrap().owner.unwrap();
+    let symbol = entry.owner.unwrap();
     let named = |o: &SchObject| o.kind == SchKind::SheetName && o.text == "Second";
     assert_eq!(sheet.children(symbol).filter(|o| named(o)).count(), 1);
+    // the sheet that was left zoomed on an entry is shown whole when its symbol opens it
+    fit(&mut h, MAIN);
+    tap(&mut h, MAIN, at(230, 520));
+    opened_whole(&h, MID);
     h.key_press(egui::Key::Escape);
     h.run();
     assert_eq!(h.state().tool, None);
@@ -172,12 +194,13 @@ fn the_tool_walks_down_two_levels_and_back() {
         .all(|e| !e.as_ref().ok().unwrap().is_dirty()));
 }
 
-/// Ctrl + double-click on a sheet entry goes to its port, on the port back to the entry.
+/// Ctrl + double-click on a sheet entry goes to its port, on the port back to the entry; the entry is called IN and the
+/// port In.
 #[test]
 fn ctrl_double_click_goes_from_an_entry_to_its_port_and_back() {
     let mut h = harness(MAIN);
     dive(&mut h, MAIN, at(104, 550));
-    arrived(&h, MID, SchKind::Port, "IN");
+    arrived(&h, MID, SchKind::Port, "In");
     fit(&mut h, MID);
     dive(&mut h, MID, at(104, 550));
     arrived(&h, LEAF, SchKind::Port, "DATA");
@@ -227,35 +250,27 @@ fn the_list_of_the_sheets_above_can_be_closed() {
     assert_eq!(h.state().hierarchy_choice, None);
 }
 
-/// What is missing is said in Messages; the other sheet opens where there is one.
+/// Without a partner the sheet stays, the clicked object is shown and Messages says what is missing.
 #[test]
 fn a_missing_file_port_or_entry_is_said() {
     let mut h = harness(MAIN);
     dive(&mut h, MAIN, at(630, 520));
-    assert_eq!(
-        said(&h),
-        "Up/Down Hierarchy: sheet Gone.SchDoc is not part of the project"
-    );
-    assert_eq!(focused(&h), MAIN);
+    let why = "Up/Down Hierarchy: sheet Gone.SchDoc is not part of the project";
+    assert_eq!(said(&h), why);
+    let symbol = arrived(&h, MAIN, SchKind::SheetSymbol, "");
+    fit(&mut h, MAIN);
     dive(&mut h, MAIN, at(504, 350));
-    assert_eq!(
-        said(&h),
-        "Up/Down Hierarchy: Leaf.SchDoc has no port NOWHERE"
-    );
-    assert_eq!(focused(&h), LEAF);
+    let why = "Up/Down Hierarchy: Leaf.SchDoc has no port NOWHERE";
+    assert_eq!(said(&h), why);
+    let entry = arrived(&h, MAIN, SchKind::SheetEntry, "NOWHERE");
+    assert_ne!(entry.owner, Some(symbol.id));
 
-    // no symbol has the entry: all of them are offered, the symbol is selected
     let mut h = harness(MID);
     dive(&mut h, MID, at(550, 400));
-    h.get_by_label("Main.SchDoc – Second");
-    h.get_by_label("Main.SchDoc – First").click();
-    h.run();
-    h.run();
-    arrived(&h, MAIN, SchKind::SheetSymbol, "");
-    assert_eq!(
-        said(&h),
-        "Up/Down Hierarchy: the sheet symbol Main.SchDoc – First has no sheet entry ALONE"
-    );
+    let why = "Up/Down Hierarchy: no sheet symbol of Mid.SchDoc has a sheet entry ALONE";
+    assert_eq!(said(&h), why);
+    arrived(&h, MID, SchKind::Port, "ALONE");
+    assert_eq!(h.state().hierarchy_choice, None);
 }
 
 /// A sheet without anything to follow and no sheet at all: the entry of the menu is off and says why.
@@ -287,5 +302,5 @@ fn the_right_click_menu_goes_the_same_way() {
     h.get_by_label("Go to Port on Child Sheet").click();
     h.run();
     h.run();
-    arrived(&h, MID, SchKind::Port, "IN");
+    arrived(&h, MID, SchKind::Port, "In");
 }

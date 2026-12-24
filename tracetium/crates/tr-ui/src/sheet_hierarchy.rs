@@ -1,10 +1,11 @@
 //! Tools › Up/Down Hierarchy and Ctrl + double-click on a sheet (QUEUE Q-481): from a sheet symbol to its child sheet,
 //! from a sheet entry to the port of that name on the child sheet, and from a port back to the sheet entry above.
 //!
-//! Our own choices, the reference tool was not measured: the tool stays on until Esc or a right-click, so a click on
-//! each level walks through several of them; a target without its partner still opens the other sheet and Messages says
-//! what is missing; names must be the same letter for letter, as where the nets of the two sheets are joined. Nothing
-//! here edits a document.
+//! As measured in the reference tool (Q-481): the tool stays on until Esc or a right-click, so a click on each level
+//! walks through several of them; the target comes to the middle, everything else is dimmed and nothing is selected; a
+//! sheet opened by the body of its symbol is shown whole; the case of a name and the I/O type do not matter; without a
+//! partner the sheet stays and the clicked object is shown. Our own choices: Messages says what is missing (the
+//! reference tool says nothing), and the list of the sheets above goes there at once. Nothing here edits a document.
 use crate::{toast, Action, Tab, Tool, TracetiumApp};
 use tr_model::sch::{SchId, SchKind, SchObject, Sheet};
 use tr_model::units::{mil, Coord, Point, Rect};
@@ -25,8 +26,6 @@ pub struct Choice {
     pub doc: String,
     /// Screen position of the click (where the list opens).
     pub at: egui::Pos2,
-    /// The name of the port.
-    port: String,
     rows: Vec<Above>,
 }
 
@@ -34,7 +33,6 @@ pub struct Choice {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Above {
     doc: String,
-    symbol: SchId,
     /// The sheet entries with the name of the port.
     entries: Vec<SchId>,
     /// `Top.SchDoc – Amplifier`.
@@ -55,6 +53,11 @@ pub fn child_file(sheet: &Sheet, symbol: SchId) -> &str {
 /// The name of a sheet entry or a port; the port that an entry `Repeat(NAME)` repeats.
 fn net_name(o: &SchObject) -> &str {
     tr_conn::repeated_entry(&o.name).unwrap_or(&o.name)
+}
+
+/// Do a port and a sheet entry of these names belong together? Case does not matter.
+fn same_name(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
 }
 
 /// The sheet entry, port or sheet symbol at `p`, an entry before its symbol.
@@ -226,6 +229,7 @@ impl TracetiumApp {
         self.hierarchy_choice = None;
         let gone = self.hierarchy_from(doc, id, at);
         if let Err(why) = &gone {
+            self.hierarchy_show(doc.to_string(), &[id]);
             self.hierarchy_said(why);
         }
         gone.is_ok()
@@ -237,7 +241,8 @@ impl TracetiumApp {
             return;
         };
         if row < c.rows.len() {
-            self.hierarchy_show_above(c.rows.swap_remove(row), &c.port);
+            let above = c.rows.swap_remove(row);
+            self.hierarchy_show(above.doc, &above.entries);
         }
     }
 
@@ -290,15 +295,13 @@ impl TracetiumApp {
         let sheet = p.load(&child)?;
         let ports: Vec<SchId> = sheet
             .of_kind(SchKind::Port)
-            .filter(|o| Some(o.name.as_str()) == port)
+            .filter(|o| port.is_some_and(|n| same_name(&o.name, n)))
             .map(|o| o.id)
             .collect();
-        let missing = port.filter(|_| ports.is_empty());
-        let missing = missing.map(|n| format!("{} has no port {n}", file_name(&child)));
-        self.hierarchy_show(child, ports);
-        if let Some(why) = missing {
-            self.hierarchy_said(&why);
+        if let Some(n) = port.filter(|_| ports.is_empty()) {
+            return Err(format!("{} has no port {n}", file_name(&child)));
         }
+        self.hierarchy_show(child, &ports);
         Ok(())
     }
 
@@ -316,11 +319,10 @@ impl TracetiumApp {
             for symbol in sheet.of_kind(SchKind::SheetSymbol) {
                 let entries = sheet
                     .children(symbol.id)
-                    .filter(|o| o.kind == SchKind::SheetEntry && net_name(o) == port);
+                    .filter(|o| o.kind == SchKind::SheetEntry && same_name(net_name(o), port));
                 let name = text_of(sheet, symbol.id, SchKind::SheetName);
                 let row = Above {
                     doc: d.clone(),
-                    symbol: symbol.id,
                     entries: entries.map(|o| o.id).collect(),
                     text: format!("{} – {name}", file_name(&d)),
                 };
@@ -342,49 +344,35 @@ impl TracetiumApp {
 
     fn hierarchy_above(&mut self, doc: &str, port: String, at: egui::Pos2) -> Result<(), String> {
         let mut rows = self.hierarchy_symbols(doc, &port);
-        // where some of the symbols have the entry, the others are no answer
-        if rows.iter().any(|r| !r.entries.is_empty()) {
-            rows.retain(|r| !r.entries.is_empty());
+        let file = file_name(doc);
+        if rows.is_empty() {
+            return Err(format!(
+                "no sheet symbol of the project uses {file}, there is no sheet above it"
+            ));
         }
+        // only a symbol that has the entry is an answer
+        rows.retain(|r| !r.entries.is_empty());
         if rows.len() > 1 {
             let doc = doc.to_string();
-            self.hierarchy_choice = Some(Choice {
-                doc,
-                at,
-                port,
-                rows,
-            });
+            self.hierarchy_choice = Some(Choice { doc, at, rows });
             return Ok(());
         }
-        let row = rows.pop().ok_or_else(|| {
-            format!(
-                "no sheet symbol of the project uses {}, there is no sheet above it",
-                file_name(doc)
-            )
-        })?;
-        self.hierarchy_show_above(row, &port);
+        let above = rows
+            .pop()
+            .ok_or_else(|| format!("no sheet symbol of {file} has a sheet entry {port}"))?;
+        self.hierarchy_show(above.doc, &above.entries);
         Ok(())
     }
 
-    /// Go to the entries of a sheet symbol, to the symbol itself when it has none for the port.
-    fn hierarchy_show_above(&mut self, a: Above, port: &str) {
-        if a.entries.is_empty() {
-            let why = format!("the sheet symbol {} has no sheet entry {port}", a.text);
-            self.hierarchy_show(a.doc, vec![a.symbol]);
-            self.hierarchy_said(&why);
-        } else {
-            self.hierarchy_show(a.doc, a.entries);
-        }
-    }
-
-    /// Open `doc`, select `ids` and bring them to the middle of the view.
-    fn hierarchy_show(&mut self, doc: String, ids: Vec<SchId>) {
+    /// Open `doc` with nothing selected: `ids` in the middle of the view and the rest dimmed, the whole sheet when
+    /// there are none.
+    fn hierarchy_show(&mut self, doc: String, ids: &[SchId]) {
         self.open_document(&doc);
         let mut bbox = Rect::EMPTY;
         let mut page = Rect::EMPTY;
-        if let Some(p) = self.project.as_mut().filter(|_| !ids.is_empty()) {
+        if let Some(p) = self.project.as_mut() {
             if let Some(Ok(ed)) = p.sheets.get(&doc) {
-                for id in &ids {
+                for id in ids {
                     let o = ed.sheet.get(*id);
                     let drawn = o.and_then(|o| tr_render::pick::extent_box(&ed.sheet, o));
                     let whole = || tr_render::pick::object_box(&ed.sheet, *id);
@@ -392,15 +380,25 @@ impl TracetiumApp {
                 }
                 page = Rect::new(Point::ORIGIN, Point::new(ed.sheet.width, ed.sheet.height));
             }
-            p.selection.insert(doc.clone(), ids);
+            p.selection.remove(&doc);
         }
-        if let Some(ctx) = self.egui_ctx.as_ref().filter(|_| !bbox.is_empty()) {
-            let z = crate::cross_probe::zoom_on(bbox, page, mil(200.0));
-            let to = [z.min.x, z.min.y, z.max.x, z.max.y];
-            let id = egui::Id::new(("zoom_request", doc.as_str()));
-            ctx.data_mut(|d| d.insert_temp(id, to));
-            // an older jump would leave the target dimmed
-            crate::messages::set_focus(ctx, None);
+        if let Some(ctx) = &self.egui_ctx {
+            let focus = if bbox.is_empty() {
+                ctx.data_mut(|d| d.insert_temp(egui::Id::new(("fit_request", doc.as_str())), true));
+                None
+            } else {
+                let z = crate::cross_probe::zoom_on(bbox, page, mil(200.0));
+                let to = [z.min.x, z.min.y, z.max.x, z.max.y];
+                let id = egui::Id::new(("zoom_request", doc.as_str()));
+                ctx.data_mut(|d| d.insert_temp(id, to));
+                Some(crate::messages::Focus {
+                    doc: doc.clone(),
+                    bbox,
+                    at: bbox.center(),
+                    line: usize::MAX,
+                })
+            };
+            crate::messages::set_focus(ctx, focus);
         }
         self.active_doc = Some(doc);
     }
