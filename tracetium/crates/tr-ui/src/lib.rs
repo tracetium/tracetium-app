@@ -42,6 +42,7 @@ pub mod eco;
 pub mod editnet;
 pub mod editor_beta_banner;
 pub mod entrysync;
+pub mod fab_view;
 mod fill_place;
 pub mod find_similar;
 pub mod find_text;
@@ -196,6 +197,8 @@ pub enum Tab {
     /// Q-215 ph2: a multi-board assembly (`.TrMbd`, our format) by its file path – a document of its own beside the
     /// open board project ([`assembly_doc`]).
     Assembly(String),
+    /// Q-357: fabrication files ([`fab_view`]) by their folder; read-only, for this session.
+    FabView(String),
 }
 
 impl Tab {
@@ -209,7 +212,7 @@ impl Tab {
             Tab::Filter => "Filter",
             Tab::ViewConfiguration => "View Configuration",
             Tab::PowerAnalysis => "Power Analysis",
-            Tab::Document(p) | Tab::HarnessLib(p) | Tab::Assembly(p) => {
+            Tab::Document(p) | Tab::HarnessLib(p) | Tab::Assembly(p) | Tab::FabView(p) => {
                 p.rsplit(['\\', '/']).next().unwrap_or(p)
             }
         }
@@ -219,7 +222,7 @@ impl Tab {
     pub fn is_document_area(&self) -> bool {
         matches!(
             self,
-            Tab::Start | Tab::Document(_) | Tab::HarnessLib(_) | Tab::Assembly(_)
+            Tab::Start | Tab::Document(_) | Tab::HarnessLib(_) | Tab::Assembly(_) | Tab::FabView(_)
         )
     }
 }
@@ -516,6 +519,8 @@ enum Action {
     /// Q-294: Start page › New Multi-board Assembly… / Open Multi-board Assembly….
     NewAssembly,
     OpenAssembly,
+    OpenFabrication,
+    FabReply(String, fab_view::Reply),
     /// PCB Library › Footprint Wizard… / Tools › IPC Compliant Footprint Wizard… for this library (R5).
     FootprintWizard(String),
     OpenByPath,
@@ -1949,6 +1954,7 @@ pub struct TracetiumApp {
     pub unapplied_ask: Option<project_windows::UnappliedAsk>,
     /// Q-216 ph2: open harness libraries by file path (key of their [`Tab::HarnessLib`]).
     pub harness_docs: std::collections::BTreeMap<String, harness_doc::HarnessDoc>,
+    pub fab: fab_view::FabState,
     /// Tools › Power Analysis…: the setups of the open project and the panel's own state.
     pub pdn: pdn::Pdn,
     /// Q-216 ph2: File › New › Harness Library… / File › Open Harness Library… shown.
@@ -2017,6 +2023,7 @@ impl TracetiumApp {
             close_prompt: None,
             unapplied_ask: None,
             harness_docs: std::collections::BTreeMap::new(),
+            fab: Default::default(),
             pdn: pdn::Pdn::default(),
             harness_file: None,
             harness_libs: harness_use::LibsInUse::default(),
@@ -3214,6 +3221,9 @@ impl TracetiumApp {
 
     /// [`Self::open_input`] without the save question.
     fn open_input_now(&mut self, input: &str) -> Result<(), String> {
+        if let Some(r) = self.open_fab_input(input) {
+            return r;
+        }
         if let Some(p) = self.setup_input(input) {
             let r = self.open_power_setup(Path::new(&p));
             self.open_error = r.as_ref().err().cloned();
@@ -3523,6 +3533,11 @@ impl TracetiumApp {
             .memory(|m| m.focused())
             .is_some_and(|id| egui::TextEdit::load_state(&ctx, id).is_some());
         if typing {
+            self.chord.clear();
+            return;
+        }
+        // Q-357: the keys below are commands of the project document behind a fabrication tab
+        if self.focused_fab().is_some() {
             self.chord.clear();
             return;
         }
@@ -5087,6 +5102,7 @@ impl TracetiumApp {
         }
         self.assembly_windows(&ctx);
         self.assembly_open_window(&ctx);
+        self.fab_window(&ctx);
     }
 
     /// Document tabs currently open (dock order).
@@ -5149,7 +5165,7 @@ impl TracetiumApp {
                 .find(|(p, _)| *p == path)
                 .map(|(_, t)| t.clone());
             // Q-215 ph2: a tab of our own format closes through its own path (its document is dropped too)
-            if let Some(t @ (Tab::HarnessLib(_) | Tab::Assembly(_))) = tab {
+            if let Some(t @ (Tab::HarnessLib(_) | Tab::Assembly(_) | Tab::FabView(_))) = tab {
                 self.close_tabs(vec![t], closecmd::CloseThen::Nothing);
                 return;
             }
@@ -5171,6 +5187,10 @@ impl TracetiumApp {
     /// the Properties panel – undo / redo in the active document (RUNBOOK §4g: every edit is one undo step reachable by
     /// Ctrl+Z; before, the keys only worked with the pointer over the canvas). Not while a text field takes the keys.
     fn undo_keys_outside_canvas(&mut self, ui: &mut egui::Ui) {
+        // a fabrication tab in front has nothing to undo (Q-357)
+        if self.focused_fab().is_some() {
+            return;
+        }
         // a focused TEXT field keeps its own Ctrl+Z (a clicked check box / button also holds the focus – not a reason)
         let focused = ui.ctx().memory(|m| m.focused());
         if focused.is_some_and(|f| egui::TextEdit::load_state(ui.ctx(), f).is_some()) {
@@ -5520,6 +5540,7 @@ impl TracetiumApp {
         self.power_frame(ui);
         self.harness_keys(ui);
         self.assembly_keys(ui);
+        self.fab_keys(ui);
         self.all_recent_keys(ui);
         self.messages.extend(propfield::take_messages(ui.ctx()));
         self.take_close_key(ui.ctx());
@@ -5592,8 +5613,10 @@ impl TracetiumApp {
                     );
                     // cursor position of the active document (board: mm or mil – Q toggles; sheet: mil)
                     let ctx = ui.ctx().clone();
-                    let board = self.active_doc.is_some() && self.active_doc == self.active_board;
-                    let sheet = self.active_doc.is_some() && self.active_doc == self.active_sheet;
+                    // a fabrication tab in front shows its own line (Q-357)
+                    let doc = self.active_doc.is_some() && self.focused_fab().is_none();
+                    let board = doc && self.active_doc == self.active_board;
+                    let sheet = doc && self.active_doc == self.active_sheet;
                     let key = if board {
                         "cursor_board"
                     } else {
@@ -5653,7 +5676,9 @@ impl TracetiumApp {
                         let d = &self.sheet_defaults;
                         hint = format!("{} · {hint}", d.wire_mode.label(d.wire_corner_end));
                     }
-                    ui.label(hint);
+                    if self.focused_fab().is_none() {
+                        ui.label(hint);
+                    }
                     // `tracetium --mcp`: the last tool call of the chat assistant, so the user sees every call
                     if let Some(line) = &self.assistant_line {
                         ui.separator();
@@ -5662,6 +5687,7 @@ impl TracetiumApp {
                     let zoom = self
                         .active_doc
                         .as_ref()
+                        .filter(|_| doc)
                         .and_then(|d| self.project.as_ref()?.views.get(d))
                         .map(|v| zoom_percent(v.scale));
                     // Q-348: snap state of the active sheet (status-bar Grid text + Snap On / Off button)
@@ -5757,6 +5783,7 @@ impl TracetiumApp {
         let asked = self.close_prompt.is_some();
         let hl_keys = self.focused_harness().filter(|_| !asked);
         let asm_keys = self.focused_assembly().filter(|_| !asked);
+        let fab_keys = self.focused_fab().filter(|_| !asked);
         let closable = self.closable_tabs();
         self.track_props_assembly();
         let now = ui.input(|i| i.time);
@@ -5812,6 +5839,8 @@ impl TracetiumApp {
             power: &mut self.pdn,
             recent_docs: &self.recent_docs,
             harness_docs: &mut self.harness_docs,
+            fab: &mut self.fab,
+            fab_keys,
             harness_keys: hl_keys,
             assembly_docs: &mut self.assembly_docs,
             assembly_keys: asm_keys,
@@ -5968,6 +5997,8 @@ impl TracetiumApp {
                 Action::StartTour => self.tour.start(),
                 Action::NewAssembly => self.open_new_assembly(),
                 Action::OpenAssembly => self.start_open_assembly(),
+                Action::OpenFabrication => self.open_fab_dialog(),
+                Action::FabReply(k, r) => self.fab_reply(&k, r),
                 Action::SetSelection(d, board, ids) => {
                     if let Some(p) = self.project.as_mut() {
                         if board {
@@ -6035,7 +6066,9 @@ impl TracetiumApp {
                 .filter(|p| !p.as_os_str().is_empty())
                 .collect()
         });
-        if let Some(p) = dropped.first() {
+        if let Some(r) = self.open_if_fabrication(&dropped) {
+            self.messages.extend(r.err());
+        } else if let Some(p) = dropped.first() {
             if let Err(e) = self.open_input(&p.to_string_lossy()) {
                 if self.open_choices.is_empty() {
                     self.messages.push(e);
@@ -6659,6 +6692,7 @@ impl TracetiumApp {
         let gopts = tr_out::gerber::GerberOptions {
             software_version: format!("Tracetium {}", VERSION),
             project_id: Some(prj_name.clone()),
+            attributes: !self.fab.gerber_plain || self.outjob_naming.is_some(),
             ..Default::default()
         };
         let stem = tab_name(doc)
@@ -7983,6 +8017,10 @@ impl TracetiumApp {
                 self.start_open_assembly();
                 ui.close();
             }
+            if fab_view::open_button(ui, "Open Fabrication Files…") {
+                self.open_fab_dialog();
+                ui.close();
+            }
             self.power_open_menu(ui);
             self.recent_menus(ui);
             // QUEUE Q-014: File › Close (Ctrl+F4) – the active document, asking first when it is modified
@@ -8127,6 +8165,7 @@ impl TracetiumApp {
                         ui.close();
                     }
                 }
+                fab_view::attributes_item(ui, &mut self.fab.gerber_plain);
                 ui.separator();
                 if ui
                     .add_enabled(board.is_some(), egui::Button::new("Order PCB…"))
@@ -8712,12 +8751,15 @@ impl TracetiumApp {
                     .as_ref()
                     .is_some_and(|p| p.views.contains_key(d))
             });
-            let has_sel = zdoc.as_ref().is_some_and(|d| {
-                self.project.as_ref().is_some_and(|p| {
-                    p.selection.get(d).is_some_and(|v| !v.is_empty())
-                        || p.board_selection.get(d).is_some_and(|v| !v.is_empty())
-                })
-            });
+            let fab = self.fab_ready(); // Q-357: a fabrication tab in front is meant
+            let zdoc = fab.as_deref().map(fab_view::zoom_key).or(zdoc);
+            let has_sel = self.fab_has_selection()
+                || zdoc.as_ref().is_some_and(|d| {
+                    self.project.as_ref().is_some_and(|p| {
+                        p.selection.get(d).is_some_and(|v| !v.is_empty())
+                            || p.board_selection.get(d).is_some_and(|v| !v.is_empty())
+                    })
+                });
             for cmd in zoom::ZoomCmd::ALL {
                 let on = zdoc.is_some() && (cmd != zoom::ZoomCmd::Selected || has_sel);
                 let b = ui
@@ -9367,12 +9409,17 @@ impl TracetiumApp {
             }
             // Q-118: the board against a maker's process
             if ui
-                .add_enabled(board.is_some(), egui::Button::new("DFM Check…"))
-                .on_hover_text("Check the board against what a PCB maker's process can build – offline, nothing is uploaded")
-                .on_disabled_hover_text("Open a board first")
+                .add_enabled(
+                    board.is_some() || self.fab_ready().is_some(),
+                    egui::Button::new("DFM Check…"),
+                )
+                .on_hover_text("Check the board (or the open fabrication files) against what a PCB maker's process can build – offline, nothing is uploaded")
+                .on_disabled_hover_text("Open a board or fabrication files first")
                 .clicked()
             {
-                if let Some(b) = board.clone() {
+                if let Some(k) = self.fab_ready() {
+                    self.open_dfm_dialog_for_files(&k);
+                } else if let Some(b) = board.clone() {
                     self.open_dfm_dialog(&b);
                 }
                 ui.close();
@@ -9968,12 +10015,15 @@ impl TracetiumApp {
                     .as_ref()
                     .is_some_and(|p| p.views.contains_key(d))
             });
-            let has_sel = zdoc.as_ref().is_some_and(|d| {
-                self.project.as_ref().is_some_and(|p| {
-                    p.selection.get(d).is_some_and(|v| !v.is_empty())
-                        || p.board_selection.get(d).is_some_and(|v| !v.is_empty())
-                })
-            });
+            let fab = self.fab_ready(); // Q-357: a fabrication tab in front is meant
+            let zdoc = fab.as_deref().map(fab_view::zoom_key).or(zdoc);
+            let has_sel = self.fab_has_selection()
+                || zdoc.as_ref().is_some_and(|d| {
+                    self.project.as_ref().is_some_and(|p| {
+                        p.selection.get(d).is_some_and(|v| !v.is_empty())
+                            || p.board_selection.get(d).is_some_and(|v| !v.is_empty())
+                    })
+                });
             for cmd in zoom::ZoomCmd::ALL {
                 let on = zdoc.is_some() && (cmd != zoom::ZoomCmd::Selected || has_sel);
                 let b = ui
@@ -10155,6 +10205,8 @@ struct Viewer<'a> {
     /// Q-216 ph2: open harness libraries and the one whose tab has the keyboard.
     harness_docs: &'a mut std::collections::BTreeMap<String, harness_doc::HarnessDoc>,
     harness_keys: Option<String>,
+    fab: &'a mut fab_view::FabState,
+    fab_keys: Option<String>,
     /// Q-215 ph2: open assemblies and the one whose tab has the keyboard.
     assembly_docs: &'a mut std::collections::BTreeMap<String, assembly_doc::AssemblyDoc>,
     assembly_keys: Option<String>,
@@ -10341,7 +10393,10 @@ fn draw_extra_windows(
 impl TabViewer for Viewer<'_> {
     type Tab = Tab;
     fn id(&mut self, tab: &mut Tab) -> egui::Id {
-        egui::Id::new(tab.title())
+        match tab {
+            Tab::FabView(k) => egui::Id::new(("fab_tab", k)), // the same folder name may be open twice
+            _ => egui::Id::new(tab.title()),
+        }
     }
     fn title(&mut self, tab: &mut Tab) -> egui::WidgetText {
         if let Tab::HarnessLib(k) = &*tab {
@@ -10424,6 +10479,12 @@ impl TabViewer for Viewer<'_> {
                         .clicked()
                     {
                         self.actions.push(Action::OpenAssembly);
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Fabrication files (Gerber, drill):");
+                    if fab_view::open_button(ui, "View Fabrication Files…") {
+                        self.actions.push(Action::OpenFabrication);
                     }
                 });
                 ui.add_space(8.0);
@@ -10547,6 +10608,12 @@ impl TabViewer for Viewer<'_> {
                 route::set_file_unit_for(Some(doc));
                 sheet_images::with_images_of(self.sheet_images, doc, || self.document(ui, doc));
                 route::set_file_unit_for(self.active_doc.as_deref());
+            }
+            Tab::FabView(k) => {
+                let keys = self.fab_keys.as_deref() == Some(k.as_str());
+                for r in fab_view::ui(ui, k, self.fab, keys) {
+                    self.actions.push(Action::FabReply(k.clone(), r));
+                }
             }
             Tab::HarnessLib(k) => match self.harness_docs.get_mut(k.as_str()) {
                 Some(d) => {
@@ -10729,7 +10796,10 @@ impl TabViewer for Viewer<'_> {
         }
         // Q-351: a document of our own format always closes through the close command – it takes a value still being
         // typed, asks when needed and drops the document with its windows
-        if matches!(&*tab, Tab::HarnessLib(_) | Tab::Assembly(_)) {
+        if matches!(
+            &*tab,
+            Tab::HarnessLib(_) | Tab::Assembly(_) | Tab::FabView(_)
+        ) {
             self.actions
                 .push(Action::Close(closecmd::CloseScope::Tabs(vec![tab.clone()])));
             return egui_dock::tab_viewer::OnCloseResponse::Ignore;
@@ -14998,6 +15068,7 @@ fn tab_name(path: &str) -> &str {
 pub fn tab_label(tab: &Tab, project: Option<&OpenProject>) -> String {
     match (tab, project) {
         (Tab::Document(d), Some(p)) if p.is_dirty(d) => format!("{} *", tab_name(d)),
+        (Tab::FabView(k), _) => fab_view::title(k),
         (t, _) => t.title().to_string(),
     }
 }
@@ -19275,7 +19346,8 @@ impl Viewer<'_> {
             &|l| state.is_visible(l),
         );
         // Q-118: markers of the board's last DFM check (dfm.rs)
-        dfm::paint(ui, &painter, view, doc, p.dfm.get(doc), &|l| {
+        let to = |p| view.to_screen(p);
+        dfm::paint(ui, &painter, view.screen, &to, doc, p.dfm.get(doc), &|l| {
             state.is_visible(l)
         });
         // Q-074: a marker under the pointer tells what it marks
@@ -19290,7 +19362,7 @@ impl Viewer<'_> {
             lines.extend(dfm::hover_lines(
                 p.dfm.get(doc),
                 &|l| state.is_visible(l),
-                view,
+                &to,
                 pos,
             ));
             if !lines.is_empty() {

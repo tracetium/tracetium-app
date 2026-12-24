@@ -10,6 +10,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
+use std::sync::OnceLock;
 
 use crate::fab::{obj_polys, pad_shape, polys_to_shapes, shapes_to_model, stroke};
 use tr_geom::boolean;
@@ -215,6 +216,8 @@ pub struct FabFile {
     identified: (FabFunction, FunctionSource),
     /// Constructs not read, unknown attributes, assumed units: one line per kind.
     pub notes: Vec<String>,
+    /// [`FabSet::snap_centre`]'s points by x, made at the first question: it is asked in every frame of a measurement.
+    centres: OnceLock<Vec<(Point, usize)>>,
 }
 
 impl FabFile {
@@ -407,6 +410,7 @@ fn fab_file(
         source: identified.1,
         identified,
         notes,
+        centres: OnceLock::new(),
     }
 }
 
@@ -444,6 +448,19 @@ fn read_job(name: &str, bytes: &[u8], set: &mut FabSet, jobs: &mut JobInfo) -> F
     fab_file(name, FabContent::Job, nothing, notes)
 }
 
+fn starts_like_gerber(bytes: &[u8]) -> bool {
+    let start = String::from_utf8_lossy(&bytes[..bytes.len().min(2048)]);
+    ["%FS", "%MO", "G04", "%TF"]
+        .iter()
+        .any(|k| start.contains(k))
+}
+
+/// Does `head`, the first 4 KB of a file, start like a Gerber or drill file? A drill file without its header is only
+/// known by its whole text, so `false` is no proof.
+pub fn starts_like_fabrication(head: &[u8]) -> bool {
+    tr_io_gerber::looks_like_excellon(head) || starts_like_gerber(head)
+}
+
 fn read_file(name: &str, bytes: &[u8], jobs: &JobInfo) -> FabFile {
     let nothing = (FabFunction::Unknown, FunctionSource::Name);
     let job = jobs.files.get(&name.to_lowercase());
@@ -477,11 +494,7 @@ fn read_file(name: &str, bytes: &[u8], jobs: &JobInfo) -> FabFile {
         let function = FabFunction::Drill { plated, span };
         return fab_file(name, FabContent::Drill(d), (function, source), notes);
     }
-    let start = String::from_utf8_lossy(&bytes[..bytes.len().min(2048)]);
-    if !["%FS", "%MO", "G04", "%TF"]
-        .iter()
-        .any(|k| start.contains(k))
-    {
+    if !starts_like_gerber(bytes) {
         let content = FabContent::NotRead("not a Gerber or drill file");
         return fab_file(name, content, nothing, Vec::new());
     }
@@ -715,6 +728,37 @@ fn hit_shape(h: &DrillHit, diameter: Coord) -> Geo {
             hw: r,
         },
     }
+}
+
+/// The area of a hole or slot; `None` = its tool has no diameter.
+fn hit_area(d: &DrillFile, h: &DrillHit, tol: Coord) -> Option<Shape> {
+    let r = tool_diameter(&d.tools, h)? as f64 / 2.0;
+    let (a, b) = match h {
+        DrillHit::Drill { at, .. } => (*at, *at),
+        DrillHit::Slot { a, b, .. } => (*a, *b),
+    };
+    // steps of a half circle that keep the chord within `tol`
+    let step = (1.0 - (tol as f64 / r).min(0.3)).acos() * 2.0;
+    let n = ((std::f64::consts::PI / step).ceil() as usize).clamp(4, 64);
+    let along = ((b.y - a.y) as f64).atan2((b.x - a.x) as f64);
+    let half = |c: Point, from: f64| {
+        (0..=n).map(move |k| {
+            let t = from + std::f64::consts::PI * k as f64 / n as f64;
+            Point::new(
+                c.x + (r * t.cos()).round() as Coord,
+                c.y + (r * t.sin()).round() as Coord,
+            )
+        })
+    };
+    let quarter = std::f64::consts::FRAC_PI_2;
+    let mut ring: Vec<Point> = half(b, along - quarter)
+        .chain(half(a, along + quarter))
+        .collect();
+    ring.dedup();
+    if ring.len() > 1 && ring.first() == ring.last() {
+        ring.pop();
+    }
+    Some(Shape::new(Contour::from_points(ring)))
 }
 
 /// What `cuts` leave of an object, only inside `window` when there is one. Pieces thinner than the chord tolerance are
@@ -985,6 +1029,91 @@ impl FabSet {
         out
     }
 
+    /// What file `i` draws, as areas with holes: dark objects merged and clear objects cut in file order, or the
+    /// holes and slots of a drill file whose diameter is known. `tol` = chord tolerance of the round shapes.
+    pub fn picture(&self, i: usize, tol: Coord) -> Vec<Shape> {
+        match self.files.get(i).map(|f| &f.content) {
+            Some(FabContent::Gerber(img)) => crate::fab::image_shapes(img, tol),
+            Some(FabContent::Drill(d)) => {
+                d.hits.iter().filter_map(|h| hit_area(d, h, tol)).collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// Centres of the holes and slots of file `i` whose tool has no diameter: a viewer marks them, it cannot draw
+    /// them in their size.
+    pub fn holes_of_unknown_size(&self, i: usize) -> Vec<Point> {
+        let Some(d) = self.files.get(i).and_then(FabFile::drill) else {
+            return Vec::new();
+        };
+        d.hits
+            .iter()
+            .filter(|h| tool_diameter(&d.tools, h).is_none())
+            .map(|h| match h {
+                DrillHit::Drill { at, .. } => *at,
+                DrillHit::Slot { a, b, .. } => middle(*a, *b),
+            })
+            .collect()
+    }
+
+    /// The areas of `objects` as their files leave them (what later clear objects cut away is not there), in no
+    /// particular order. `stop` ends the work early.
+    pub fn object_areas(
+        &self,
+        objects: &[FabObject],
+        tol: Coord,
+        stop: &dyn Fn() -> bool,
+    ) -> Vec<Shape> {
+        let mut by_file: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        for o in objects {
+            by_file.entry(o.file).or_default().push(o.index);
+        }
+        let mut out = Vec::new();
+        for (file, indices) in by_file {
+            match self.files.get(file).map(|f| &f.content) {
+                Some(FabContent::Drill(d)) => out.extend(
+                    indices
+                        .iter()
+                        .filter_map(|i| hit_area(d, d.hits.get(*i)?, tol)),
+                ),
+                Some(FabContent::Gerber(img)) => {
+                    let extents = aperture_extents(img);
+                    let clear: Vec<(usize, Rect)> = img
+                        .objects
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, o)| !o.dark)
+                        .filter_map(|(i, o)| Some((i, object_box(o, &extents)?)))
+                        .collect();
+                    for i in indices {
+                        if stop() {
+                            return out;
+                        }
+                        let Some(o) = img.objects.get(i).filter(|o| o.dark) else {
+                            continue;
+                        };
+                        let Some(bb) = object_box(o, &extents) else {
+                            continue;
+                        };
+                        let cuts: Vec<boolean::Shapes> = clear
+                            .iter()
+                            .filter(|(k, b)| *k > i && b.intersects(&bb))
+                            .map(|(k, _)| obj_polys(img, &img.objects[*k], tol))
+                            .collect();
+                        let mut area = obj_polys(img, o, tol);
+                        if !cuts.is_empty() {
+                            area = boolean::difference(&area, &boolean::union_all(cuts.iter()));
+                        }
+                        out.extend(shapes_to_model(&area));
+                    }
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+
     /// The outline of an object as the file leaves it: without what later clear objects cut away. Empty for one that
     /// is cut away completely, `None` for a clear object and for a hole whose diameter the file does not say.
     fn visible_shapes(&self, o: FabObject) -> Option<Vec<Geo>> {
@@ -1046,7 +1175,12 @@ impl FabSet {
         let reach = reach.max(0);
         let mut near: Vec<(f64, Point, FabObject)> = Vec::new();
         for (file, f) in self.files.iter().enumerate().filter(|(i, _)| shown(*i)) {
-            for (c, index) in centres(&f.content) {
+            let all = f.centres.get_or_init(|| centres(&f.content));
+            let from = all.partition_point(|c| c.0.x < p.x.saturating_sub(reach));
+            for &(c, index) in &all[from..] {
+                if c.x > p.x.saturating_add(reach) {
+                    break;
+                }
                 let d = (c - p).len();
                 if d <= reach as f64 {
                     near.push((d, c, FabObject { file, index }));
@@ -1097,7 +1231,7 @@ impl FabSet {
     }
 }
 
-/// The points of a file a measurement snaps to, each with the index of its object.
+/// The points of a file a measurement snaps to, each with the index of its object, ascending in x.
 fn centres(content: &FabContent) -> Vec<(Point, usize)> {
     let mut v = Vec::new();
     match content {
@@ -1123,6 +1257,7 @@ fn centres(content: &FabContent) -> Vec<(Point, usize)> {
         }
         FabContent::Job | FabContent::NotRead(_) => {}
     }
+    v.sort_unstable_by_key(|(c, i)| (c.x, c.y, *i));
     v
 }
 

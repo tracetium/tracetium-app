@@ -4655,6 +4655,7 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
         "schclip" => clip_scripts::sch_clip(arg),
         "pinplace" => lib_scripts::pin_place(arg), // Q-342 step 2 (G23)
         "noercval" => erc_scripts::noerc_validate(arg), // Q-402 step 2 (G23)
+        "fabview" => fab_scripts::fab_view(arg), // Q-357
         "offsheet" => erc_scripts::off_sheet_connector(arg), // Q-400 step 1 (G23)
         "offplace" => erc_scripts::place_off_sheet_connector(arg), // Q-400 step 3
         "repeatsheet" => erc_scripts::repeated_sheet(arg), // Q-418 (G23)
@@ -26126,6 +26127,7 @@ mod drc_scripts;
 mod eco_scripts;
 mod env_scripts;
 mod erc_scripts;
+mod fab_scripts;
 mod fill_scripts;
 mod find_scripts;
 mod kicad_scripts;
