@@ -571,17 +571,7 @@ fn get_status(app: &mut TracetiumApp) -> ToolResult {
 
 fn open_project(app: &mut TracetiumApp, args: &Value) -> ToolResult {
     let path = args["path"].as_str().unwrap_or_default();
-    let dirty = app.dirty_documents();
-    if !dirty.is_empty() {
-        return Err(ToolError::new(
-            "busy",
-            format!(
-                "Unsaved changes in {} – opening another project would ask the user what to do with them",
-                dirty.join(", ")
-            ),
-        )
-        .hint("save them with the tool save, or ask the user"));
-    }
+    unsaved_first(app, "opening another project")?;
     app.open_input(path).map_err(failed)?;
     let Some(p) = app.project.as_ref() else {
         return Err(failed("The project did not open"));
@@ -1540,19 +1530,32 @@ fn undo_redo(app: &mut TracetiumApp, args: &Value, undo: bool) -> ToolResult {
 
 // ------------------------------------------------------------------------------------- project and documents
 
+/// Refuse `what` (it closes the project) while the application would ask about unsaved documents or about windows with
+/// changes nobody applied.
 fn unsaved_first(app: &TracetiumApp, what: &str) -> Result<(), ToolError> {
     let dirty = app.dirty_documents();
-    if dirty.is_empty() {
-        return Ok(());
+    if !dirty.is_empty() {
+        return Err(ToolError::new(
+            "busy",
+            format!(
+                "Unsaved changes in {} – {what} would ask the user what to do with them",
+                dirty.join(", ")
+            ),
+        )
+        .hint("save them with the tool save, or ask the user"));
     }
-    Err(ToolError::new(
-        "busy",
-        format!(
-            "Unsaved changes in {} – {what} would ask the user what to do with them",
-            dirty.join(", ")
-        ),
-    )
-    .hint("save them with the tool save, or ask the user"))
+    let windows = app.unapplied_windows(tr_ui::project_windows::Gone::Project);
+    if !windows.is_empty() {
+        return Err(ToolError::new(
+            "busy",
+            format!(
+                "Changes not applied yet in the open window {} – {what} would drop them",
+                windows.join(", ")
+            ),
+        )
+        .hint("ask the user to apply them or to close the window"));
+    }
+    Ok(())
 }
 
 /// D-079 (Q-162): the folders `create_project` may create projects in – the application's projects folder

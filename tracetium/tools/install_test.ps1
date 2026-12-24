@@ -1588,6 +1588,11 @@ $sn73Saved = ($sn73Top["SheetNumber"] -eq "1") -and ($sn73Child["SheetNumber"] -
 $sheetnumOk = $sn73Saved -and ($usn73.ok -eq $true) -and ($usn73.steps_done -eq $usn73.steps_total)
 $sheetsOk = $sheetsOk -and $sheetnumOk; Note-Sheets 'install_test.ps1:1007 $sheetsOk = $sheetsOk -and $sheetnumOk'
 Write-Host "Q-073 sheetnum $sn73Saved"
+# QUEUE Q-460: winproject - a window with unapplied changes goes with its project, after a question (steps check all)
+$uwp = Read-Json (Join-Path $Out "ui_script_winproject.json")
+$winprojectOk = ($uwp.ok -eq $true) -and ($uwp.steps_done -eq $uwp.steps_total)
+$sheetsOk = $sheetsOk -and $winprojectOk; Note-Sheets 'install_test.ps1 Q-460 winprojectOk'
+Write-Host "Q-460 winproject $($uwp.steps_done)/$($uwp.steps_total)"
 # QUEUE Q-399: entrysync - Synchronize Sheet Entries and Ports: the ports of the child sheet and the entry of the symbol
 $ues399 = Read-Json (Join-Path $Out "ui_script_entrysync.json")
 function Get-Es399([string]$doc, [string]$rec) {

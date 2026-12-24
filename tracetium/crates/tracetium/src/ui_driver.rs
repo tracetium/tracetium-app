@@ -10555,6 +10555,7 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
         }
         "newproj" => project_scripts::new_proj(arg), // Q-011, moved for G23 (Q-353)
         "newtmpl" => project_scripts::new_tmpl(arg), // Q-353
+        "winproject" => project_scripts::window_goes_with_project(arg), // Q-460
         "prjend" => project_scripts::prj_end(arg), // Q-442
         "addnewlib" => addnew_scripts::add_new_lib(arg), // Q-354
         "kicadaddnew" => addnew_scripts::kicad_add_new(arg), // Q-354

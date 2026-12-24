@@ -66,6 +66,13 @@ pub struct FindText {
     last: Option<Last>,
 }
 
+impl FindText {
+    /// The project of the last search is gone: its matches are too, the query stays.
+    pub(crate) fn forget_results(&mut self) {
+        self.last = None;
+    }
+}
+
 /// The last search: what was asked, of which state of the documents, and its block of Messages lines.
 #[derive(Clone, Debug)]
 struct Last {

@@ -81,6 +81,7 @@ pub mod pour_edit;
 pub mod pour_manager;
 pub mod prjend;
 pub mod project;
+pub mod project_windows;
 pub mod projopts;
 pub mod propfield;
 pub(crate) use propfield::{prop_text, prop_value, text_reason, TextLimits};
@@ -1897,6 +1898,8 @@ pub struct TracetiumApp {
     /// RUNBOOK §4g (data loss): closing a modified document / exiting asks Save / Don't Save / Cancel – the documents
     /// still to answer for and whether the app exits afterwards.
     pub close_prompt: Option<closecmd::ClosePrompt>,
+    /// Q-460: leaving the project asks about windows with unapplied changes first.
+    pub unapplied_ask: Option<project_windows::UnappliedAsk>,
     /// Q-216 ph2: open harness libraries by file path (key of their [`Tab::HarnessLib`]).
     pub harness_docs: std::collections::BTreeMap<String, harness_doc::HarnessDoc>,
     /// Q-216 ph2: File › New › Harness Library… / File › Open Harness Library… shown.
@@ -1963,6 +1966,7 @@ impl TracetiumApp {
         TracetiumApp {
             sheet_images: std::collections::HashMap::new(),
             close_prompt: None,
+            unapplied_ask: None,
             harness_docs: std::collections::BTreeMap::new(),
             harness_file: None,
             harness_libs: harness_use::LibsInUse::default(),
@@ -2188,8 +2192,6 @@ impl TracetiumApp {
     /// Open a project file (PrjPcb). Replaces the open project; documents open on demand.
     pub fn open_project(&mut self, file: &Path) -> Result<(), String> {
         let mut p = OpenProject::open(file)?;
-        self.replace_text.project_changed();
-        self.sheet_images.clear();
         tr_render::sheet::set_mentions(Default::default());
         // title-block special strings (=Customer, =Project …) fall back to the project parameters
         tr_render::sheet::set_project_parameters(p.parameters());
@@ -2213,13 +2215,12 @@ impl TracetiumApp {
         }
         // Q-308 step 3: a value the Properties panel just refused is told in the opened project too
         self.messages = propfield::take_shown(self.egui_ctx.as_ref());
-        self.drop_param_manager();
+        self.close_windows(project_windows::Gone::Project);
         // copies of the previous project stay only when the user answered nothing for them
         self.autosave_clear();
         p.conn_defaults = self.conn_prefs;
         self.project = Some(p);
         // D-080 (Q-163): a project linked to a Workspace – the warning window (Continue) and a Messages line
-        self.ws_ask = None;
         if self.workspace_linked() {
             self.messages.push(format!("[Warning] {}", wslink::WARNING));
             self.ws_ask = Some(wslink::WsAsk::Open);
@@ -3144,7 +3145,7 @@ impl TracetiumApp {
             .egui_ctx
             .as_ref()
             .is_some_and(|ctx| focused_text_field(ctx).is_some());
-        if resolved && (!self.dirty_documents().is_empty() || field_focused) {
+        if resolved && (self.asks_before_leaving() || field_focused) {
             self.show_open = false;
             self.close_documents(Vec::new(), closecmd::CloseThen::Open(input.to_string()));
             return Ok(());
@@ -5034,32 +5035,13 @@ impl TracetiumApp {
         }
         self.autosave_clear();
         self.autosave.dir = None;
+        self.close_windows(project_windows::Gone::Project);
         let Some(p) = self.project.take() else {
             return;
         };
-        self.replace_text.project_changed();
-        self.sheet_images.clear();
         tr_render::sheet::set_mentions(Default::default());
         tr_render::sheet::set_project_parameters(Vec::new());
         tr_render::sheet::set_document_paths(Vec::new());
-        self.active_doc = None;
-        self.active_sheet = None;
-        self.active_board = None;
-        self.tool = None;
-        self.route = None;
-        self.tune = None;
-        self.pair = None;
-        self.save_as = None;
-        self.add_existing = None;
-        self.eco = None;
-        self.differences = None;
-        self.differences_choose = None;
-        self.differences_panel = None;
-        self.net_match = None;
-        self.physical_choose = None;
-        self.physical_panel = None;
-        self.complinks = None;
-        self.drop_param_manager();
         self.messages
             .push(format!("Closed project {}", p.file_label()));
     }
@@ -6108,6 +6090,7 @@ impl TracetiumApp {
             self.request_exit();
         }
         self.close_prompt_window(ui);
+        self.unapplied_window(ui);
         self.harness_windows(ui);
         if self.show_about {
             let mut open = true;
@@ -8338,6 +8321,7 @@ impl TracetiumApp {
                         gs.dedup();
                         self.guide_delete = Some(grids::GuideDelete {
                             doc: d.clone(),
+                            guides: gs.iter().map(|i| ed.board.guides()[*i].clone()).collect(),
                             indices: gs,
                         });
                         ui.close();

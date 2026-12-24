@@ -106,6 +106,7 @@ mod placement_tab_wire;
 mod pnp_variants_reference;
 mod power_port_styles;
 mod prjend;
+mod project_windows;
 mod properties;
 mod recent_all;
 mod recent_docs;
