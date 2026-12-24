@@ -141,8 +141,8 @@ pub fn connect_of(c: ConnectStyle, angle_deg: f64) -> PadConnect {
             entries,
             air_gap,
         } => PadConnect::Thermal {
-            gap: air_gap,
-            spoke_hw: conductor_width / 2,
+            gap: bounded_gap(air_gap),
+            spoke_hw: bounded_gap(conductor_width) / 2,
             spokes: entries,
             angle_deg: spoke_angle(entries, angle_deg),
         },
@@ -1892,6 +1892,13 @@ pub const MAX_POUR_TOL: Coord = 1000 * UM;
 /// built from it (a few neck widths) do not overflow (Q-432). Windows grown by it
 /// may leave the coordinate range; [`crate::boolean::in_range`] cuts them.
 pub const MAX_NECK_WIDTH: Coord = 250_000 * UM;
+
+/// A clearance, air gap or conductor width as pours and planes use it: at most
+/// 250 mm either way. No board has more, and with a damaged rule the
+/// grown outline would leave the coordinate range (Q-438).
+pub(crate) fn bounded_gap(v: Coord) -> Coord {
+    v.clamp(-MAX_NECK_WIDTH, MAX_NECK_WIDTH)
+}
 
 /// Pour chord tolerance from `PourSettings::arc_tolerance` (tr-model 0.4:
 /// max deviation arc ↔ segments); 0 / negative = 5 µm, at most

@@ -29,7 +29,7 @@
 use crate::board::{GeomBoard, Kind, Obj, Part};
 use crate::boolean::{self, Shapes};
 use crate::index::{LayerId, LayerMask, ObjId, Placement, SpatialIndex};
-use crate::model::{poly_of, ring_of};
+use crate::model::{bounded_gap, poly_of, ring_of};
 use crate::shape::*;
 use std::collections::HashMap;
 use tr_model::rules::{resolve, ObjCtx};
@@ -242,6 +242,21 @@ impl PlaneRelief {
     }
 }
 
+/// `c` with its lengths as [`bounded_gap`] allows them.
+fn bounded(mut c: tr_model::PlaneConnection) -> tr_model::PlaneConnection {
+    c.expansion = bounded_gap(c.expansion);
+    if let ConnectStyle::Relief {
+        conductor_width,
+        air_gap,
+        ..
+    } = &mut c.style
+    {
+        *conductor_width = bounded_gap(*conductor_width);
+        *air_gap = bounded_gap(*air_gap);
+    }
+    c
+}
+
 /// [`cut_of`] plus the relief it makes (same-net `Relief` drills).
 pub fn cut_info(
     b: &Board,
@@ -277,6 +292,7 @@ pub fn cut_info(
                     (v.net, b.plane_connection_via(v))
                 }
             };
+            let conn = bounded(conn);
             let connected = plated && onet.is_some() && onet == net;
             match (connected, conn.style) {
                 (true, ConnectStyle::Direct) => return None,
@@ -323,7 +339,12 @@ pub fn cut_info(
                 }
                 _ => {
                     return Some((
-                        boolean::inflated(&hole, plane_clearance(b, onet, layer), tol, true),
+                        boolean::inflated(
+                            &hole,
+                            bounded_gap(plane_clearance(b, onet, layer)),
+                            tol,
+                            true,
+                        ),
                         None,
                     ))
                 }

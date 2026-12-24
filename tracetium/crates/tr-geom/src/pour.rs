@@ -587,6 +587,7 @@ pub fn rect_shapes(b: BBox) -> Shapes {
 /// within `cl` of the subject lies in `qbb` and the result is exact there –
 /// a tile no longer offsets a whole board-sized fill.
 pub(crate) fn obstacle(part: &crate::board::Part, cl: Coord, tol: Coord, qbb: BBox) -> Shapes {
+    let cl = crate::model::bounded_gap(cl);
     let cb = part.core.core_bbox();
     let inside = cb.min.x >= qbb.min.x
         && cb.min.y >= qbb.min.y
@@ -608,6 +609,7 @@ pub(crate) fn obstacle(part: &crate::board::Part, cl: Coord, tol: Coord, qbb: BB
 /// text frame (square corners), not a rounded offset. `None` for every other
 /// part. Corners rounded outward (+1 nm) so the hole contains the true one.
 pub fn text_box_obstacle(o: &Obj, part: &crate::board::Part, cl: Coord) -> Option<Shapes> {
+    let cl = crate::model::bounded_gap(cl);
     let r = text_box_ring(o, part)?;
     let d = cl.max(0) as f64 + 1.0;
     let n = r.len();
