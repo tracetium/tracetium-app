@@ -847,8 +847,8 @@ fn with_pad_name(r: &[u8], name: &str) -> crate::Result<Vec<u8>> {
 ///    name (block 0) and the position (geometry block 13 / 17) replaced;
 /// 2. a copy of ANY pad record of the file (free or a component's) with the same stack, hole, rotation and masks –
 ///    head net / polygon / component replaced as for new tracks (free, unlocked) – Place › Pad adopting a net;
-///    in 1 and 2 a record with the same masks on both sides comes first; when there are only records whose sides
-///    differ, and not all in the same way, the pad is refused (Q-284);
+///    in 1 and 2 only a record whose masks have the same sides ([`tr_model::Pad::mask_sides`], Q-284); a pad whose
+///    sides differ is refused without one;
 /// 3. a fresh record for a pad with a simple Round / Rect / Octagon shape and a round hole (or an SMD pad) in the
 ///    layout this crate's synthetic sample board uses (6 blocks, 103-byte geometry, no per-layer block). Self-consistent
 ///    with the reader; that the reference tool opens it is UNVERIFIED (no oracle lane – same status as the fresh
@@ -864,6 +864,7 @@ fn new_pad_record(
         a.id = p.id;
         a.position = p.position;
         a.name = p.name.clone();
+        a.read_sides = p.read_sides; // compared below
         &a == p
     };
     let similar = |q: &tr_model::Pad| {
@@ -877,28 +878,28 @@ fn new_pad_record(
             && !q.flags.keepout
     };
     let rec_of = |q: &tr_model::Pad| map.recs.get(&tr_model::ObjectId::from(q.id).0).map(|r| r.1);
-    // (record, its head needs patching), a free pad equal to the new one first
-    let pads = || orig.pads().iter();
-    let mut sources: Vec<(usize, bool)> = (pads().filter(|q| q.component.is_none() && same(q)))
-        .filter_map(|q| Some((rec_of(q)?, false)))
-        .collect();
-    sources.extend((pads().filter(|q| similar(q))).filter_map(|q| Some((rec_of(q)?, true))));
-    // the model has one mask setting for both sides of a pad, the record one for each: a record with equal sides is
-    // what the model says. Without one the sides of the new pad are known only if all the records agree on them.
-    let sides = |ix: usize| masks::Sides::of(recs.get(ix).copied().unwrap_or_default());
-    let even = sources.iter().find(|s| sides(s.0).even());
-    let source = even.or(sources.first()).copied();
-    if let (None, Some((first, _))) = (even, source) {
-        if sources.iter().any(|s| sides(s.0) != sides(first)) {
-            return Err(err(format!(
-                "new pad {}: the pads like it in the file have different masks on top and bottom, and not all the \
-                 same ones, so its own are not known",
-                p.name
-            )));
-        }
-    }
+    // the sides of the masks go with a copied pad: a record whose sides differ in another way is no source for it, or
+    // the new pad would get or lose the paste or the opening of one side
+    let sides = p.mask_sides();
+    let sided = || (orig.pads().iter()).filter(|q| q.mask_sides() == sides);
+    let exact = (sided().filter(|q| q.component.is_none() && same(q))).find_map(rec_of);
+    let source = exact.map(|ix| (ix, false)).or_else(|| {
+        let mut like = sided().filter(|q| similar(q));
+        like.find_map(rec_of).map(|ix| (ix, true))
+    });
     let (tpl_ix, patch_head) = match source {
         Some((ix, patch_head)) => (Some(ix), patch_head),
+        None if sides != Default::default() => {
+            let mil = |v: tr_model::Coord| to_refeda(v) as f64 / 10_000.0;
+            return Err(err(format!(
+                "the copied pad {} at {:.1}, {:.1} mil has different masks on top and bottom, and this file has no \
+                 pad with the same ones to take them from: delete the copy, or copy the pad with its masks as they \
+                 are in the file",
+                p.name,
+                mil(p.position.x),
+                mil(p.position.y)
+            )));
+        }
         None => (None, true),
     };
     let fresh;
@@ -2714,6 +2715,7 @@ fn parts_key(p: &tr_model::ComponentParts) -> tr_model::ComponentParts {
         p.pads.iter().enumerate().map(|(k, x)| (x.id, k)).collect();
     for x in &mut p.pads {
         (x.id, x.component, x.net) = (tr_model::PadId(0), None, None);
+        x.read_sides = x.mask_sides();
     }
     for x in &mut p.tracks {
         (x.id, x.component, x.net, x.union_index) = (tr_model::TrackId(0), None, None, 0);
@@ -2990,6 +2992,7 @@ pub fn board_difference_by_value(a: &Board, b: &Board) -> Option<String> {
         };
         let any = o as &mut dyn std::any::Any;
         if let Some(x) = any.downcast_mut::<tr_model::Pad>() {
+            x.read_sides = Default::default(); // see `added_sides_difference`
             ord(&mut x.component);
         } else if let Some(x) = any.downcast_mut::<tr_model::Track>() {
             ord(&mut x.component);
@@ -3099,8 +3102,34 @@ pub fn board_difference(a: &Board, b: &Board) -> Option<String> {
             }
         )*};
     }
-    cmp!(components, pads, tracks, arcs, vias, fills, regions, polygons, texts, bodies);
+    cmp!(components);
+    if a.pads().iter().count() != b.pads().iter().count() {
+        return Some("pads: another number of objects".into());
+    }
+    for (p, q) in a.pads().iter().zip(b.pads().iter()) {
+        // the sides of the masks: see `added_sides_difference`
+        let same = p == q || {
+            let mut p = p.clone();
+            p.read_sides = q.read_sides;
+            &p == q
+        };
+        if !same {
+            return Some(format!("pads: {p:?} vs {q:?}"));
+        }
+    }
+    cmp!(tracks, arcs, vias, fills, regions, polygons, texts, bodies);
     dimension_difference(a, b)
+}
+
+/// First pad added to `orig` whose masks have other sides in the written board `a` than in the edited one, `b`. A pad of
+/// the file is not compared: what an edit does to its sides is up to the record (see `pcbwrite_masks`).
+fn added_sides_difference(a: &Board, b: &Board, orig: &Board) -> Option<String> {
+    (a.pads().iter().zip(b.pads().iter()))
+        .find(|(p, q)| orig.pad(q.id).is_none() && p.mask_sides() != q.mask_sides())
+        .map(|(p, q)| {
+            let sides = (p.mask_sides(), q.mask_sides());
+            format!("sides of the masks of pad {}: {sides:?}", q.name)
+        })
 }
 
 /// Body of a `Rules6` record from its key / value pairs: `|K=V|K=V…` + NUL (every corpus record has exactly this
@@ -6757,6 +6786,7 @@ fn write_pcbdoc_on(
     } else {
         board_difference_by_value(&rb, expect)
     }
+    .or_else(|| added_sides_difference(&rb, expect, &orig))
     .or_else(|| {
         let names = |b: &Board| b.nets().iter().map(|n| n.name.clone()).collect::<Vec<_>>();
         (names(&rb) != names(edited)).then(|| "nets differ after the write".to_string())

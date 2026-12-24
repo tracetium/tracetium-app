@@ -15,7 +15,8 @@
 
 use super::*;
 use crate::pcbdoc::{
-    PAD_NO_OPENING, PAD_PASTE_SWITCH, PASTE_BOTTOM, PASTE_TOP, VIA_TENTED_BOTTOM, VIA_TENTED_TOP,
+    PAD_BOTTOM, PAD_NO_OPENING, PAD_PASTE_SWITCH, PASTE_BOTTOM, PASTE_TOP, VIA_TENTED_BOTTOM,
+    VIA_TENTED_TOP,
 };
 use tr_model::{Expansion, Side};
 
@@ -40,9 +41,7 @@ const TH_TAIL: &str = concat!(
     "000000000000af9de7f96ff8dc4fb73478283d36dca300000000ffffff7fffffff",
     "7f00011a0000000000000000000000010000000000000000000000000000000000",
 );
-/// Flag byte "the bottom side has its own solder value" of a through-hole pad and of a via; the value follows it.
-/// Shorter records have neither.
-const PAD_BOTTOM: usize = 120;
+/// Flag byte "the bottom side has its own solder value" of a via, as `pcbdoc::PAD_BOTTOM` of a pad.
 const VIA_BOTTOM: usize = 241;
 /// (value, mode byte) offsets in the body of a via.
 const VIA_SOLDER: (usize, usize) = (54, 66);
@@ -344,49 +343,6 @@ fn pad_geometry(r: &mut [u8]) -> crate::Result<&mut [u8]> {
     at.checked_add(n)
         .and_then(|end| r.get_mut(at..end))
         .ok_or_else(|| err("pad geometry truncated"))
-}
-
-/// What the manual masks of a pad record open on each side: `[top, bottom]` stored values, `None` = closed. A mask that
-/// follows the rules, a surface pad and a record too short for masks have nothing to compare (the default).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(super) struct Sides {
-    paste: [Option<i32>; 2],
-    solder: [Option<i32>; 2],
-}
-
-impl Sides {
-    /// Of a framed `Pads6` record.
-    pub(super) fn of(r: &[u8]) -> Sides {
-        let g = pad_geometry_offset(r)
-            .and_then(|at| Ok((at, u32_at(r, at - 4)?)))
-            .ok()
-            .and_then(|(at, n)| r.get(at..at.checked_add(n)?))
-            .unwrap_or_default();
-        let mut sides = Sides::default();
-        if g.len() < PAD_MASK_END || g[0] != THROUGH_HOLE {
-            return sides;
-        }
-        let value = |o: usize| i32::from_le_bytes([g[o], g[o + 1], g[o + 2], g[o + 3]]);
-        let open = |on: bool, v: i32| (on && v > PAD_NO_OPENING).then_some(v);
-        if g[PAD_PASTE.1] == MODE_MANUAL {
-            let switch = g.get(PAD_PASTE_SWITCH).copied().unwrap_or(0);
-            let v = value(PAD_PASTE.0);
-            sides.paste = [PASTE_TOP, PASTE_BOTTOM].map(|bit| open(switch & bit != 0, v));
-        }
-        if g[PAD_SOLDER.1] == MODE_MANUAL {
-            let (top, bottom) = tenting(g);
-            let v = value(PAD_SOLDER.0);
-            let own = g.len() >= PAD_BOTTOM + 5 && g[PAD_BOTTOM] == 1;
-            let below = if own { value(PAD_BOTTOM + 1) } else { v };
-            sides.solder = [open(!top, v), open(!bottom, below)];
-        }
-        sides
-    }
-
-    /// Both sides have the same openings, as the model says of every pad.
-    pub(super) fn even(&self) -> bool {
-        self.paste[0] == self.paste[1] && self.solder[0] == self.solder[1]
-    }
 }
 
 /// Tenting bits (top, bottom) of a record head; `g` starts at the head and is longer than it.

@@ -116,22 +116,25 @@ fn paste_on_one_side_goes_to_the_other_side_with_a_flipped_part() {
 
 /// `file` with a copy of pad `k`, saved: the copy is the last pad.
 fn with_copy(t: &Tmp, file: &[u8], k: usize) -> (Vec<u8>, usize) {
-    try_copy(t, file, k).unwrap()
-}
-
-fn try_copy(t: &Tmp, file: &[u8], k: usize) -> Result<(Vec<u8>, usize), String> {
     let mut b = BoardBuilder::from_board(read(file));
     let like = b.board().pad(pad_id(b.board(), k)).unwrap().clone();
     b.add_pad_like(&like, like.position + Point::mil(300.0, 0.0), "9");
     let last = b.board().pads().iter().count() - 1;
-    Ok((t.save(&b.build(), file)?, last))
+    (t.save(&b.build(), file).unwrap(), last)
 }
 
 /// Pad `k` with a manual paste of 1 mil and solder mask of 2 mil: (paste switch, tenting bits, bottom solder value of
 /// its own).
 fn with_sides(file: &[u8], k: usize, (switch, tented, own): (u8, u8, Option<i32>)) -> Vec<u8> {
-    with_stream(&with_paste(file, k, (10_000, 2, switch)), PADS, |d| {
+    let full = paste(file, k).0 == FULL;
+    let file = if full {
+        file.to_vec()
+    } else {
+        with_paste(file, k, (10_000, 2, switch))
+    };
+    with_stream(&file, PADS, |d| {
         let g = pad_at(d, k);
+        d[g + 185] = switch;
         d[g + 90..g + 94].copy_from_slice(&20_000i32.to_le_bytes());
         d[g + 102] = 2;
         d[g + 1] = (d[g + 1] & !0x60) | tented;
@@ -167,45 +170,155 @@ fn a_copied_pad_does_not_lose_one_side_to_an_equal_pad_before_it() {
     assert_eq!(paste(&out, last), (FULL, 10_000, 2, Some(11)));
 }
 
-/// A bottom value of its own that equals the top one is no difference: such a pad is the source, not the one with paste
-/// on top only that stands before it.
-#[test]
-fn an_equal_bottom_value_of_its_own_keeps_both_sides_of_a_copy() {
-    let t = Tmp::new("th_copy_equal");
-    let (sample, twin) = with_copy(&t, &t.sample(), HOLE_PAD);
-    let file = with_sides(&sample, HOLE_PAD, (11, 0, None));
-    let file = with_sides(&file, twin, (27, 0, Some(20_000)));
-    let (out, last) = with_copy(&t, &file, twin);
-    assert_eq!(paste(&out, last), (FULL, 10_000, 2, Some(27)));
+/// What a saved pad has on each side: paste switch, tenting bits, bottom value of its own.
+fn sides_of(file: &[u8], k: usize) -> (u8, u8, Option<i32>) {
+    let d = &streams(file)[PADS];
+    let g = pad_at(d, k);
+    let own = (d[g + 120] == 1).then(|| i32_at(d, g + 121));
+    (d[g + 185], d[g + 1] & 0x60, own)
 }
 
-/// Only pads whose sides differ, each in its own way: which one was copied is not known, so nothing is saved
-/// (`Tmp::save` checks that the file stays). Pads that differ alike are a source.
+/// Two pads that differ in the sides of their masks only: a copy of each has what the pad it was made from has,
+/// whichever stands first and also when the copy is copied again.
 #[test]
-fn a_copy_whose_sides_are_not_known_is_refused() {
-    let t = Tmp::new("th_copy_refused");
+fn a_copy_has_the_sides_of_the_pad_it_was_made_from() {
+    let t = Tmp::new("th_copy_sides");
     let (sample, twin) = with_copy(&t, &t.sample(), HOLE_PAD);
-    let with = |a, b| with_sides(&with_sides(&sample, HOLE_PAD, a), twin, b);
     for (a, b) in [
+        ((11, 0, None), (27, 0, None)),
+        ((19, 0, None), (27, 0, None)),
         ((11, 0, None), (19, 0, None)),
-        ((11, 0, None), (27, 0, Some(0))),
+        ((11, 0, None), (27, 0, Some(20_000))),
+        ((27, 0, Some(5_000)), (27, 0, None)),
         ((27, 0, Some(5_000)), (27, 0, Some(0))),
+        ((27, 0, Some(NO_VALUE)), (27, 0, None)),
+        ((27, 0x20, None), (27, 0x40, None)),
         ((11, 0, None), (11, 0x40, None)),
     ] {
-        for k in [HOLE_PAD, twin] {
-            let e = try_copy(&t, &with(a, b), k).unwrap_err();
-            assert!(
-                e.contains("new pad 9") && e.contains("top and bottom"),
-                "{e}"
-            );
+        for (a, b) in [(a, b), (b, a)] {
+            let file = with_sides(&with_sides(&sample, HOLE_PAD, a), twin, b);
+            for (k, want) in [(HOLE_PAD, a), (twin, b)] {
+                let (out, last) = with_copy(&t, &file, k);
+                assert_eq!(sides_of(&out, last), want, "{a:?} {b:?}");
+                let (out, last) = with_copy(&t, &out, last);
+                assert_eq!(sides_of(&out, last), want, "again {a:?} {b:?}");
+            }
         }
     }
-    let alike = with((11, 0, None), (11, 0, None));
-    let (out, last) = with_copy(&t, &alike, twin);
-    assert_eq!(paste(&out, last), (FULL, 10_000, 2, Some(11)));
+    // paste on, but its value does not count (switch 9: 0 on top only, read as such): not the same as closed
+    let file = with_sides(
+        &with_sides(&sample, HOLE_PAD, (9, 0, None)),
+        twin,
+        (27, 0, None),
+    );
+    let file = with_stream(&file, PADS, |d| {
+        for (k, v) in [(HOLE_PAD, NO_VALUE), (twin, 0)] {
+            let g = pad_at(d, k);
+            d[g + 86..g + 90].copy_from_slice(&v.to_le_bytes());
+        }
+    });
+    for (k, want) in [(HOLE_PAD, 9), (twin, 27)] {
+        let (out, last) = with_copy(&t, &file, k);
+        assert_eq!(sides_of(&out, last).0, want);
+    }
 }
 
-/// Lengthened records get an id: the same edit always gives the same file, two pads never the same id.
+/// The original is gone or was changed, or the copy comes from another file: with no pad of the same sides in this one
+/// nothing is saved (`Tmp::save` checks that the file stays).
+#[test]
+fn a_copy_whose_sides_the_file_does_not_have_is_refused() {
+    let t = Tmp::new("th_copy_refused");
+    let from = with_sides(&t.sample(), HOLE_PAD, (11, 0, None));
+    let like = read(&from);
+    let like = like.pad(pad_id(&like, HOLE_PAD)).unwrap();
+    let file = with_sides(&t.sample(), HOLE_PAD, (27, 0, None));
+    let mut b = BoardBuilder::from_board(read(&file));
+    b.add_pad_like(like, Point::mil(300.0, 100.0), "9");
+    let e = t.save(&b.build(), &file).unwrap_err();
+    assert!(
+        e.contains("pad 9 at 300.0, 100.0 mil") && e.contains("delete the copy"),
+        "{e}"
+    );
+    // cut and pasted in the file it is from: its record is still there
+    let mut b = BoardBuilder::from_board(read(&from));
+    b.add_pad_like(like, Point::mil(300.0, 100.0), "9");
+    b.remove(like.id);
+    let out = t.save(&b.build(), &from).unwrap();
+    let last = read(&out).pads().iter().count() - 1;
+    assert_eq!(sides_of(&out, last), (11, 0, None));
+}
+
+/// A new pad that is no copy has equal sides: a pad with paste on one side only is no source for it.
+#[test]
+fn a_placed_pad_does_not_take_one_sided_masks() {
+    let t = Tmp::new("th_placed");
+    let file = with_sides(&t.sample(), HOLE_PAD, (11, 0, None));
+    let mut b = BoardBuilder::from_board(read(&file));
+    let mut like = b.board().pad(pad_id(b.board(), HOLE_PAD)).unwrap().clone();
+    like.read_sides = Default::default();
+    b.add_pad_like(&like, Point::mil(300.0, 100.0), "9");
+    let e = t.save(&b.build(), &file).unwrap_err();
+    assert!(e.contains("in the file"), "{e}");
+}
+
+/// The sides of a flipped part's pad change with it, so a copy made after the flip is not saved with the old ones.
+#[test]
+fn a_flip_turns_the_sides_a_copy_gets() {
+    let t = Tmp::new("th_flip_copy");
+    let file = with_sides(&t.sample(), HOLE_PAD, (11, 0x40, None));
+    let file = with_stream(&file, PADS, |d| {
+        let (from, to) = (pad_at(d, 0) + 7, pad_at(d, HOLE_PAD) + 7);
+        d.copy_within(from..from + 2, to);
+    });
+    let mut b = BoardBuilder::from_board(read(&file));
+    let part = b.board().components().iter().next().unwrap().clone();
+    assert!(b.flip_component(part.id, part.position.x));
+    let flipped = b.board().pad(pad_id(b.board(), HOLE_PAD)).unwrap().clone();
+    let out = t.save(&b.build(), &file).unwrap();
+    let again = read(&out);
+    let read_back = again.pad(pad_id(&again, HOLE_PAD)).unwrap();
+    assert_eq!(read_back.mask_sides(), flipped.mask_sides());
+    let (out, last) = with_copy(&t, &out, HOLE_PAD);
+    assert_eq!(sides_of(&out, last), (19, 0x20, None));
+}
+
+/// The same for a copied part: of two alike parts the one with the same sides is the source.
+#[test]
+fn a_copied_part_keeps_the_sides_of_its_pads() {
+    let t = Tmp::new("th_copy_part");
+    let file = with_sides(&t.sample(), HOLE_PAD, (27, 0, None));
+    let file = with_stream(&file, PADS, |d| {
+        let (from, to) = (pad_at(d, 0) + 7, pad_at(d, HOLE_PAD) + 7);
+        d.copy_within(from..from + 2, to);
+    });
+    // `file` with a copy of the part that owns pad `k`, and the index of that pad's copy
+    let copy = |file: &[u8], k: usize, name: &str| {
+        let mut b = BoardBuilder::from_board(read(file));
+        let pad = b.board().pad(pad_id(b.board(), k)).unwrap().clone();
+        let part = b.board().component(pad.component.unwrap()).unwrap().clone();
+        let mut parts = b.board().component_parts(part.id);
+        for x in &mut parts.texts {
+            if x.role == tr_model::TextRole::Designator {
+                x.text = name.into();
+            }
+        }
+        let new = b.add_component_copy(&part, &parts);
+        b.component_mut(new).unwrap().designator = name.into();
+        b.translate(new, Point::mil(0.0, 700.0));
+        let at = |p: &tr_model::Pad| p.component == Some(new) && p.hole.is_some();
+        let k = b.board().pads().iter().position(at).unwrap();
+        (t.save(&b.build(), file).unwrap(), k)
+    };
+    let (two, second) = copy(&file, HOLE_PAD, "X8");
+    assert_eq!(sides_of(&two, second), (27, 0, None));
+    let two = with_sides(&two, HOLE_PAD, (11, 0, Some(5_000)));
+    for (k, want) in [(HOLE_PAD, (11, 0, Some(5_000))), (second, (27, 0, None))] {
+        let (out, last) = copy(&two, k, "X9");
+        assert_eq!(sides_of(&out, last), want);
+    }
+}
+
+/// Lengthened records get an id: the same edit always gives the same content, two lengthened pads different ids.
 #[test]
 fn the_same_edit_gives_the_same_bytes() {
     let t = Tmp::new("th_same_bytes");

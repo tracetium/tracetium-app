@@ -797,6 +797,31 @@ fn through_hole_paste(g: &[u8], skipped: &mut Vec<String>) -> tr_model::Expansio
     pad_expansion(if counts { raw } else { 0 }, 2)
 }
 
+/// How the manual masks of a through-hole pad differ between its sides; `g` = its geometry block, `p` = the pad with the
+/// masks of that block, `tented` = its tenting bits (top, bottom).
+fn mask_sides(g: &[u8], p: &tr_model::Pad, tented: (bool, bool)) -> tr_model::MaskSides {
+    let one = |top: bool, bottom: bool| match (top, bottom) {
+        (true, false) => Some(Side::Top),
+        (false, true) => Some(Side::Bottom),
+        _ => None,
+    };
+    let switch = g.get(PAD_PASTE_SWITCH).copied().unwrap_or(0);
+    let manual = g.get(102) == Some(&2);
+    let own = (manual && !tented.1 && g.len() >= PAD_BOTTOM + 5 && g[PAD_BOTTOM] == 1)
+        .then(|| pad_expansion(i32_at(g, PAD_BOTTOM + 1), 2))
+        .filter(|below| *below != p.solder_mask);
+    tr_model::MaskSides {
+        no_paste: one(switch & PASTE_TOP == 0, switch & PASTE_BOTTOM == 0)
+            .filter(|_| g.get(101) == Some(&2)),
+        tented: one(tented.0, tented.1).filter(|_| manual),
+        own_bottom: own.map(|below| (below, p.solder_mask)),
+    }
+}
+
+/// Flag byte "the bottom side has its own solder value" of a through-hole pad's geometry block; the value follows it.
+/// Shorter records have neither.
+pub(crate) const PAD_BOTTOM: usize = 120;
+
 /// Head flag of a polygon pour's track that runs along the pour's border (N-051, measured: border 0x000E, hatch
 /// 0x000C).
 pub(crate) const POUR_OUTLINE_FLAG: u16 = 0x0002;
@@ -1389,6 +1414,9 @@ pub fn read_pcbdoc_mapped(
                 h.flags & VIA_TENTED_TOP != 0,
                 h.flags & VIA_TENTED_BOTTOM != 0,
             );
+            if h.layer == 74 {
+                p.read_sides = mask_sides(g, p, (tt, tb));
+            }
             if g.get(102) == Some(&2) {
                 apply_pad_tenting(p, h.layer, tt, tb, &mut st.skipped);
             } else if p.solder_mask == tr_model::Expansion::FromRules {
