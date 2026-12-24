@@ -178,19 +178,10 @@ fn connect(p: Rec, prefix: &str, style_key: &str, gap_key: &str) -> ConnectStyle
     }
 }
 
-/// `OBJECTCLEARANCES=ClearanceObj_<A>-ClearanceObj_<B>:<gap 1/10000 mil>;…` → pairs.
+/// `OBJECTCLEARANCES=ClearanceObj_<A>-ClearanceObj_<B>:<gap 1/10000 mil>;…` → pairs. A gap that no file can hold (a
+/// damaged value) gives no pair, so the general clearance of the rule holds for it.
 fn clearance_objects(p: Rec) -> Option<RuleKind> {
-    let v = p.get("OBJECTCLEARANCES")?;
-    let pairs: Vec<(String, String, Coord)> = v
-        .split(';')
-        .filter_map(|e| {
-            let (kinds, gap) = e.trim().rsplit_once(':')?;
-            let (a, b) = kinds.split_once('-')?;
-            let k = |s: &str| s.trim().strip_prefix("ClearanceObj_").map(str::to_string);
-            let g: f64 = gap.trim().parse().ok()?;
-            Some((k(a)?, k(b)?, mil(g / 10000.0)))
-        })
-        .collect();
+    let pairs = crate::rule_fields::clearance_cells(p.0);
     (!pairs.is_empty()).then_some(RuleKind::ClearanceObjects { pairs })
 }
 
