@@ -18,6 +18,7 @@ pub mod gbrjob;
 pub mod geom;
 pub mod gerber;
 pub mod gerber_drill;
+pub mod gerber_names;
 pub mod image;
 pub mod ipc2581;
 pub mod netlist;
@@ -33,6 +34,7 @@ pub mod ttfont;
 pub mod unused;
 
 use gerber::GerberOptions;
+use gerber_names::GerberNames;
 use image::OutLayer;
 use tr_model::{Board, Side};
 
@@ -45,36 +47,24 @@ pub struct OutFile {
     pub skipped: Vec<(&'static str, usize)>,
 }
 
-/// Every layer that gets a Gerber file, with its file name.
+/// Every layer that gets a Gerber file, with its default file name.
 pub fn gerber_layers(board: &Board) -> Vec<(OutLayer, String)> {
-    let mut v: Vec<(OutLayer, String)> = (0..board.copper_count())
-        .map(|i| (OutLayer::Copper(i), format!("copper_l{}.gbr", i + 1)))
-        .collect();
-    for (s, n) in [(Side::Top, "top"), (Side::Bottom, "bot")] {
-        v.push((OutLayer::Mask(s), format!("mask_{n}.gbr")));
-        v.push((OutLayer::Paste(s), format!("paste_{n}.gbr")));
-        v.push((OutLayer::Silk(s), format!("silk_{n}.gbr")));
-    }
-    v.push((OutLayer::Profile, "profile.gbr".into()));
-    v.push((OutLayer::DrillMap, "drillmap.gbr".into()));
-    v.push((OutLayer::DrillGuide, "drillguide.gbr".into()));
-    v
+    gerber_layers_named(board, &GerberNames::default())
 }
 
-/// File name of a mechanical layer's Gerber file.
-fn mechanical_file_name(n: u16) -> String {
-    format!("mech_{n}.gbr")
+/// [`gerber_layers`] with the file names of `names`.
+pub fn gerber_layers_named(board: &Board, names: &GerberNames) -> Vec<(OutLayer, String)> {
+    let copper = board.copper_count();
+    let sides = [Side::Top, Side::Bottom].into_iter();
+    (0..copper)
+        .map(OutLayer::Copper)
+        .chain(sides.flat_map(|s| [OutLayer::Mask(s), OutLayer::Paste(s), OutLayer::Silk(s)]))
+        .chain([OutLayer::Profile, OutLayer::DrillMap, OutLayer::DrillGuide])
+        .map(|l| (l, names.file_name(l, copper)))
+        .collect()
 }
 
-/// The mechanical layer whose file is called `name` ([`mechanical_file_name`]).
-fn mechanical_file_layer(name: &str) -> Option<u16> {
-    name.strip_prefix("mech_")?
-        .strip_suffix(".gbr")?
-        .parse()
-        .ok()
-}
-
-/// Gerber X2 files of the given mechanical layers (`mech_<n>.gbr`, FileFunction `Other,<layer name>`) – not part of
+/// Gerber X2 files of the given mechanical layers (`mech_<n>.gbr` by default, FileFunction `Other,<layer name>`) – not part of
 /// [`fabrication_set`]; the OutJob Gerber X2 output adds the layers its layer selection plots.
 pub fn mechanical_layer_files(board: &Board, layers: &[u16], opts: &GerberOptions) -> Vec<OutFile> {
     layers
@@ -82,7 +72,9 @@ pub fn mechanical_layer_files(board: &Board, layers: &[u16], opts: &GerberOption
         .map(|&n| {
             let mut img = image::layer_image(board, OutLayer::Mechanical(n));
             OutFile {
-                name: mechanical_file_name(n),
+                name: opts
+                    .names
+                    .file_name(OutLayer::Mechanical(n), board.copper_count()),
                 bytes: gerber::write_gerber(&mut img, board, opts),
                 skipped: img.skipped.into_iter().collect(),
             }
@@ -106,10 +98,13 @@ pub struct FabOptions {
 /// Count the coordinates of a Gerber or Excellon file of this crate from `origin` (nm) instead of the absolute origin;
 /// other files stay. A coordinate the move takes out of the coordinate format joins the file's report.
 pub fn count_from_origin(file: &mut OutFile, origin: (i64, i64)) {
-    let shift = match file.name.rsplit_once('.') {
-        Some((_, "gbr")) => gerber::relative_to_origin,
-        Some((_, "drl")) => excellon::relative_to_origin,
-        _ => return,
+    // a Gerber file by its format statement: with the usual extensions its name ends with `.GTL`, `.GKO`, …
+    let shift = if file.name.ends_with(".drl") {
+        excellon::relative_to_origin
+    } else if gerber::is_gerber(&file.bytes) {
+        gerber::relative_to_origin
+    } else {
+        return;
     };
     fmt::take_clamped(); // count this file's clamped coordinates only
     file.bytes = shift(&file.bytes, origin);
@@ -206,7 +201,7 @@ fn fabrication_set_cached(
     fab: &FabOptions,
     cache: Option<&ImageCache>,
 ) -> Vec<OutFile> {
-    let layers = gerber_layers(board);
+    let layers = gerber_layers_named(board, &opts.names);
     let omit = variant.not_fitted_ids(board);
     let omit = &omit;
     let mut files: Vec<OutFile> = std::thread::scope(|s| {

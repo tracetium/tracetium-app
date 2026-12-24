@@ -4,11 +4,11 @@
 use crate::common::{p, MM, UM};
 use tr_check::fab::{build_fab_board, image_area, image_shapes, read_fab};
 use tr_check::fab_view_data::{
-    read_fab_set, FabFunction, FabKind, FabObject, FabSet, FunctionSource,
+    read_fab_set, FabContent, FabFunction, FabKind, FabObject, FabSet, FunctionSource,
 };
 use tr_model::{
-    Board, BoardBuilder, Contour, CopperKind, Hole, HoleKind, Layer, PadShape, PourSettings, Rect,
-    Shape, Side, StackEntry, Stackup,
+    Board, BoardBuilder, Contour, CopperKind, Hole, HoleKind, Layer, PadShape, Point, PourSettings,
+    Rect, Shape, Side, StackEntry, Stackup,
 };
 use tr_out::gerber::GerberOptions;
 
@@ -58,12 +58,18 @@ fn board() -> Board {
 }
 
 fn files_of(b: &Board, attributes: bool) -> Files {
-    let opts = GerberOptions {
-        attributes,
-        ..Default::default()
-    };
-    let mut files = tr_out::fabrication_set(b, &opts);
-    files.push(tr_out::gbrjob::gerber_job(b, &files, &opts));
+    files_with(
+        b,
+        &GerberOptions {
+            attributes,
+            ..Default::default()
+        },
+    )
+}
+
+fn files_with(b: &Board, opts: &GerberOptions) -> Files {
+    let mut files = tr_out::fabrication_set(b, opts);
+    files.push(tr_out::gbrjob::gerber_job(b, &files, opts));
     files.into_iter().map(|f| (f.name, f.bytes)).collect()
 }
 
@@ -103,6 +109,50 @@ const WHAT: [&str; 14] = [
     "silk_top.gbr: legend top",
     "fabrication.gbrjob: Gerber job",
 ];
+
+/// Q-435: the files with the usual extensions are the same layers, by the attributes, by the job file and by the name
+/// alone.
+#[test]
+fn files_with_the_usual_extensions_are_read_as_the_same_layers() {
+    let b = board();
+    let names = [
+        ("copper_l1.gbr", "GTL"),
+        ("copper_l2.gbr", "GBL"),
+        ("drillguide.gbr", "GG1"),
+        ("drillmap.gbr", "GD1"),
+        ("mask_bot.gbr", "GBS"),
+        ("mask_top.gbr", "GTS"),
+        ("paste_bot.gbr", "GBP"),
+        ("paste_top.gbr", "GTP"),
+        ("profile.gbr", "GKO"),
+        ("silk_bot.gbr", "GBO"),
+        ("silk_top.gbr", "GTO"),
+    ];
+    let mut want: Vec<String> = WHAT.iter().map(|w| w.to_string()).collect();
+    for (old, ext) in names {
+        let w = want.iter_mut().find(|w| w.starts_with(old)).unwrap();
+        *w = w.replace(old, &format!("Main.{ext}"));
+    }
+    want.sort();
+    for attributes in [true, false] {
+        let files = files_with(
+            &b,
+            &GerberOptions {
+                attributes,
+                names: tr_out::gerber_names::GerberNames::with_extensions("Main"),
+                ..Default::default()
+            },
+        );
+        let mut got = whats(&read_fab_set(&files));
+        got.sort();
+        assert_eq!(got, want);
+        let mut got = whats(&read_fab_set(&without_job(&files)));
+        got.sort();
+        let job = "fabrication.gbrjob: Gerber job";
+        let want: Vec<&String> = want.iter().filter(|w| *w != job).collect();
+        assert_eq!(got.iter().collect::<Vec<_>>(), want);
+    }
+}
 
 #[test]
 fn every_file_says_what_it_is_from_attributes_job_file_or_name() {
@@ -547,4 +597,99 @@ fn a_drill_header_says_plated_when_no_attribute_does() {
     assert_eq!(read("npth.txt", ";"), (false, Name));
     let attribute = "; #@! TF.FileFunction,Plated,1,2,PTH\n;TYPE=NON_PLATED";
     assert_eq!(read("npth.txt", attribute), (true, Attribute));
+}
+
+/// Is a point inside the areas (odd number of contours around it)?
+fn covered(areas: &[Shape], at: Point) -> bool {
+    let inside = |c: &Contour| {
+        let v: Vec<Point> = c.vertices.iter().map(|v| v.p).collect();
+        let mut odd = false;
+        for i in 0..v.len() {
+            let (a, b) = (v[i], v[(i + 1) % v.len()]);
+            if (a.y > at.y) != (b.y > at.y) {
+                let t = (at.y - a.y) as f64 / (b.y - a.y) as f64;
+                odd ^= (at.x as f64) < a.x as f64 + t * (b.x - a.x) as f64;
+            }
+        }
+        odd
+    };
+    areas
+        .iter()
+        .any(|s| inside(&s.outer) && !s.holes.iter().any(inside))
+}
+
+#[test]
+fn the_picture_of_a_file_is_what_it_leaves_on_the_board() {
+    let mut files = files_of(&board(), true);
+    let set = read_fab_set(&files);
+    let copper = set.picture(index(&set, "copper_l1.gbr"), 2 * UM);
+    // pad, pour and the gap the pour keeps around the via of another net
+    for (x, y, want) in [
+        (8_000, 10_000, true),
+        (4_500, 16_000, true),
+        (6_500, 19_500, false),
+        (7_000, 20_000, true),
+        (1_000, 1_000, false),
+    ] {
+        assert_eq!(covered(&copper, p(x, y)), want, "{x} {y}");
+    }
+    let drill = (0..set.files.len())
+        .find(|i| set.drill_table(*i).iter().any(|t| t.slots > 0))
+        .unwrap();
+    let holes = set.picture(drill, 2 * UM);
+    assert!(covered(&holes, p(25_900, 20_000)), "the slot in its length");
+    assert!(!covered(&holes, p(25_900, 20_450)));
+    assert!(set.holes_of_unknown_size(drill).is_empty());
+
+    headerless(&mut files);
+    let set = read_fab_set(&files);
+    assert!(set.picture(drill, 2 * UM).is_empty(), "no size is invented");
+    assert!(!set.holes_of_unknown_size(drill).is_empty());
+}
+
+#[test]
+fn the_areas_of_a_net_are_its_copper_and_holes_only() {
+    let set = read_fab_set(&files_of(&board(), true));
+    let gnd = set.object_areas(&set.net_objects("GND"), 2 * UM, &|| false);
+    assert!(covered(&gnd, p(4_500, 16_000)) && covered(&gnd, p(25_900, 20_000)));
+    // via of net A, the gap around it, pad of net A
+    for (x, y) in [(7_000, 20_000), (6_500, 19_500), (8_000, 10_000)] {
+        assert!(!covered(&gnd, p(x, y)), "{x} {y}");
+    }
+    let stopped = set.object_areas(&set.net_objects("GND"), 2 * UM, &|| true);
+    assert!(stopped.len() < gnd.len());
+}
+
+/// A plane with thousands of openings: they are cut together, not one by one over the whole layer (4 000 took 19 s in an
+/// optimised build). What is drawn after them stays, also inside an opening.
+#[test]
+fn a_plane_with_thousands_of_openings_is_ready_at_once() {
+    use std::fmt::Write;
+    const SIDE: usize = 64;
+    let mut text =
+        String::from("%FSLAX46Y46*%\n%MOMM*%\n%ADD10C,0.5*%\n%ADD11C,0.2*%\nG01*\nG36*\n");
+    text += "X0Y0D02*\nX64000000Y0D01*\nX64000000Y64000000D01*\nX0Y64000000D01*\nX0Y0D01*\nG37*\n";
+    let flash = |text: &mut String, i: usize| {
+        let at = |k: usize| k * 1_000_000 + 500_000;
+        writeln!(text, "X{}Y{}D03*", at(i % SIDE), at(i / SIDE)).unwrap();
+    };
+    text += "%LPC*%\nD10*\n";
+    (0..SIDE * SIDE).for_each(|i| flash(&mut text, i));
+    text += "%LPD*%\nD11*\n";
+    flash(&mut text, 0);
+    text += "%LPC*%\nD10*\n";
+    flash(&mut text, 1);
+    text += "M02*\n";
+    let set = read_fab_set(&[("copper_l1.gbr".into(), text.into_bytes())]);
+    let FabContent::Gerber(image) = &set.files[0].content else {
+        panic!("a Gerber file")
+    };
+    let start = std::time::Instant::now();
+    let shapes = image_shapes(image, UM);
+    let took = start.elapsed();
+    // the plane and the island in its first opening
+    assert_eq!(shapes.len(), 2);
+    let holes: usize = shapes.iter().map(|s| s.holes.len()).sum();
+    assert_eq!(holes, SIDE * SIDE);
+    assert!(took.as_secs() < 10, "{took:?}");
 }
