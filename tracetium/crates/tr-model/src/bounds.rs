@@ -108,7 +108,7 @@ impl Extent for Fill {
 }
 impl Extent for Region {
     fn extent(&self) -> Option<Rect> {
-        Some(self.shape.bbox())
+        Some(self.shape.bbox_with_holes())
     }
 }
 impl Extent for Polygon {
@@ -119,7 +119,7 @@ impl Extent for Polygon {
     fn extent(&self) -> Option<Rect> {
         let mut r = self.outline.bbox();
         for f in self.fill.iter().flatten() {
-            r = r.union(f.bbox());
+            r = r.union(f.bbox_with_holes());
         }
         Some(r)
     }
@@ -182,7 +182,7 @@ impl Extent for Keepout {
                 end_angle,
                 width,
             } => crate::pcb::arc_bbox(*center, *radius, (*start_angle, *end_angle), *width),
-            KeepoutGeom::Area(s) => s.bbox(),
+            KeepoutGeom::Area(s) => s.bbox_with_holes(),
         })
     }
 }
@@ -198,7 +198,8 @@ pub fn clamp(v: Coord) -> Coord {
 }
 
 impl Board {
-    /// How far an object may reach: the copper of plane layers is computed with the polygon engine, whatever is checked.
+    /// How far an object may reach: the copper of plane layers is computed with the polygon engine, whatever is
+    /// checked.
     fn range(&self) -> Coord {
         let plane = |e: &StackEntry| {
             matches!(

@@ -549,6 +549,9 @@ impl FillCells {
             .collect();
         let conv: Vec<Option<Shapes>> = crate::tiled::par_map(fill.len(), |i| {
             (!old.contains_key(&hashes[i])).then(|| {
+                if fill[i].outer.vertices.is_empty() {
+                    return Vec::new();
+                }
                 boolean::to_polys(
                     &crate::shape::Shape::Polygon(crate::model::poly_of(&fill[i], tol)),
                     tol,
@@ -1039,7 +1042,8 @@ pub fn sites_of_model_fill(
 }
 
 pub(crate) fn place(fill: &[tr_model::Shape]) -> Place {
-    boolean::place_of(fill.iter().map(|s| BBox::from(s.bbox())))
+    let boxes = fill.iter().map(tr_model::Shape::bbox_with_holes);
+    boolean::place_of(boxes.filter(|r| !r.is_empty()).map(BBox::from))
 }
 
 /// Is the fill larger than the overlay can hold (over 2 m), so that its narrow places are not looked for?

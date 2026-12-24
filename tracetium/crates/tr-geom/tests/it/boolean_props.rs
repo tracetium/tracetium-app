@@ -971,6 +971,8 @@ fn questions_about_a_shape_far_from_the_origin() {
         assert!(boolean::ring_is_flat(&[a, b, a]), "{far}");
         let area = outline_ops::area(&tr_model::Contour::from_points(big), 1000);
         assert_eq!(area, (100 * MM * MM) as f64, "{far}");
+        let crossed = outline_ops::area(&tr_model::Contour::from_points([a, c, b, d]), 1000);
+        assert_eq!(crossed, (50 * MM * MM) as f64, "{far}");
     }
     // a circle at the very edge of the range: its circumscribed polygon is larger than its box
     let edge = ((1i64 << 30) - 1) * boolean::GRID;
@@ -990,4 +992,35 @@ fn questions_about_a_shape_far_from_the_origin() {
     assert!(boolean::ring_is_flat(&[r[0], r[1], r[0]]));
     let c = tr_model::Contour::from_points(r);
     assert_eq!(outline_ops::area(&c, 1000), 2_500.0 * (MM * MM) as f64);
+}
+
+/// Corners at the ends of the range of a board file and rings without a corner: an answer, no overflow (Q-434).
+#[test]
+fn questions_about_one_shape_do_not_overflow() {
+    use tr_geom::outline_ops;
+    use tr_model::{Contour, Point as Pt, Shape};
+    let hi = tr_model::bounds::LIMIT;
+    let lo = -hi;
+    for (a, b) in [(lo, hi), (hi - 1000, hi), (lo, lo + 1000), (-hi / 2, hi)] {
+        let p = |x, y| Pt::new(x, y);
+        assert!(boolean::ring_is_flat(&[p(a, a), p(b, b), p(a, a)]));
+        assert!(!boolean::ring_is_flat(&[
+            p(a, a),
+            p(b, a),
+            p(b, b),
+            p(a, b)
+        ]));
+        assert!(!boolean::ring_is_flat(&[
+            p(a, a),
+            p(b, b),
+            p(b, a),
+            p(a, b)
+        ]));
+        let square = Contour::from_points([p(a, a), p(b, a), p(b, b), p(a, b)]);
+        assert!(outline_ops::area(&square, 1000) > 0.0);
+    }
+    assert_eq!(outline_ops::area(&Contour { vertices: vec![] }, 1000), 0.0);
+    let empty = Shape::new(Contour { vertices: vec![] });
+    assert!(!tr_geom::neck::too_large(std::slice::from_ref(&empty)));
+    let _ = tr_geom::neck::sites_of_model_fill(&[empty], 1000, 1000);
 }

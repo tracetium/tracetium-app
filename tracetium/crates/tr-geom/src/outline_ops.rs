@@ -258,11 +258,22 @@ fn encloses(c: &Contour) -> bool {
     c.len() >= 3 || (c.len() == 2 && c.has_arcs())
 }
 
-/// Area of a contour as the operations see it (arcs flattened within `tol`), model units². Beyond the range of the
-/// overlay it is summed from the corners: the same for an outline that does not cross itself.
+/// Area of a contour as the operations see it (arcs flattened within `tol`), model units². A contour larger than
+/// the range of the overlay is summed from the corners: the same when it does not cross itself.
 pub fn area(c: &Contour, tol: Coord) -> f64 {
     let ring = c.flatten(tol.clamp(1, ARC_FLAT));
-    if ring.len() > 2 && boolean::place_of([BBox::of_points(&ring)]) != boolean::Place::InRange {
+    let place = if ring.len() > 2 {
+        boolean::place_of([BBox::of_points(&ring)])
+    } else {
+        boolean::Place::InRange
+    };
+    if let boolean::Place::Move(d) = place {
+        // the first corner on the grid: the area does not depend on the place
+        let on_grid = |v: Coord, d: Coord| d - (v + d).rem_euclid(boolean::GRID);
+        let d = Pt::new(on_grid(ring[0].x, d.x), on_grid(ring[0].y, d.y));
+        return boolean::area(&Back::default().shapes(&c.translated(d), tol));
+    }
+    if place == boolean::Place::TooLarge {
         let from = ring[0];
         let next = ring.iter().cycle().skip(1);
         let twice: i128 = ring

@@ -506,9 +506,13 @@ pub fn obj_of_planes(c: CopperRef<'_>, n: u8, planes: u64) -> Option<Obj> {
             // the computed fill (if poured) is copper; all pieces as one even-odd area
             let fill = p.fill.as_ref().filter(|f| !f.is_empty())?;
             let mut rings: Vec<Vec<Pt>> = Vec::new();
-            for s in fill {
+            // a piece without a corner (a damaged file) is no copper
+            for s in fill.iter().filter(|s| !s.outer.vertices.is_empty()) {
                 rings.push(ring_of(&s.outer, CONTOUR_TOL));
                 rings.extend(s.holes.iter().map(|h| ring_of(h, CONTOUR_TOL)));
+            }
+            if rings.is_empty() {
+                return None;
             }
             let outer = rings.remove(0);
             one(

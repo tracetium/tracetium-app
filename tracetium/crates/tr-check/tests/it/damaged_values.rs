@@ -591,3 +591,95 @@ fn a_far_track_of_negative_width_does_not_stop_the_starved_thermals() {
         .iter()
         .any(|w| w.starts_with("Starved thermals: ")));
 }
+
+/// A hole, a drill or a corner the box of an object does not show; the object is left out or checked, never a stop.
+#[test]
+fn parts_far_outside_their_object_do_not_stop_a_check() {
+    let types: std::collections::BTreeSet<RuleType> = tr_check::online::online_types().collect();
+    let profile = &tr_check::dfm::bundled_profiles()[0];
+    let square = |c: i64, h: i64| {
+        let at = |x: i64, y: i64| Point::new(c + x * h, c + y * h);
+        Contour::from_points([at(-1, -1), at(1, -1), at(1, 1), at(-1, 1)])
+    };
+    let holed = |hole: Contour| Shape {
+        outer: square(5 * MM, MM),
+        holes: vec![hole],
+    };
+    let none = || Contour { vertices: vec![] };
+    type Case<'a> = (String, Box<dyn Fn(&mut BoardBuilder) + 'a>);
+    let mut cases: Vec<Case> = Vec::new();
+    let far = [1_500 * MM, 3_000 * MM, LIMIT - 2 * MM];
+    let shapes = far
+        .iter()
+        .map(|f| (format!("hole at {f}"), holed(square(*f, MM))))
+        .chain([
+            ("empty hole".into(), holed(none())),
+            ("empty".into(), Shape::new(none())),
+        ]);
+    for (name, s) in shapes {
+        let t = s.clone();
+        cases.push((
+            format!("region, {name}"),
+            Box::new(move |b| {
+                b.add_region(TOP, t.clone(), RegionKind::Copper, None);
+            }),
+        ));
+        cases.push((
+            format!("pour, {name}"),
+            Box::new(move |b| {
+                let set = PourSettings {
+                    min_neck: MM / 5,
+                    ..PourSettings::default()
+                };
+                let id = b.add_polygon("P", TOP, square(5 * MM, 2 * MM), None, set);
+                b.polygon_mut(id).unwrap().fill = Some(vec![s.clone()]);
+            }),
+        ));
+    }
+    for f in far {
+        for d in [MM, -2 * f] {
+            cases.push((
+                format!("drill {d} moved by {f}"),
+                Box::new(move |b| {
+                    let mut hole = Hole::round(d, true);
+                    hole.offset = Point::new(f, 0);
+                    let at = Point::new(5 * MM, 5 * MM);
+                    b.add_th_pad(None, "1", at, PadShape::round(2 * MM), hole, None);
+                }),
+            ));
+        }
+    }
+    let mut stopped = Vec::new();
+    for planes in [false, true] {
+        for (name, add) in &cases {
+            let mut b = BoardBuilder::from_board(clean_board());
+            if planes {
+                let mut st = b.board().stackup().clone();
+                for e in &mut st.entries {
+                    if let tr_model::StackEntry::Copper { kind, .. } = e {
+                        *kind = tr_model::CopperKind::Plane;
+                        break;
+                    }
+                }
+                b.stackup(st);
+            }
+            add(&mut b);
+            let b = b.build();
+            let run = |what: &str, f: &dyn Fn()| {
+                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+                r.err().map(|_| format!("{what}: {name}, planes {planes}"))
+            };
+            stopped.extend(run("batch", &|| drop(batch(&b))));
+            stopped.extend(run("online", &|| drop(OnlineState::new(&b, &types))));
+            stopped.extend(run("DFM", &|| {
+                drop(tr_check::dfm::run(
+                    &b,
+                    profile,
+                    &AtomicBool::new(false),
+                    &mut |_| {},
+                ))
+            }));
+        }
+    }
+    assert!(stopped.is_empty(), "{stopped:#?}");
+}
