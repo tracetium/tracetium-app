@@ -25,9 +25,9 @@ fn comment_mut(clip: &mut [SchObject]) -> Option<&mut SchObject> {
 }
 
 /// Put the texts of the part on the cursor where their automatic position is; call it after every turn, mirror or
-/// change of the shown part (measured, also without a turn). A text placed by hand and a part without body graphics
-/// (not measured) stay as they are. The rows are those of a 10-point font: the font table of the library is not at
-/// hand here.
+/// change of the shown part (measured, also without a turn; a component of several parts was measured on the sheet
+/// only). A text placed by hand and a part without body graphics (not measured) stay as they are. The rows are those of
+/// a 10-point font: the font table of the library is not at hand here.
 pub fn settle_texts(clip: &mut [SchObject]) {
     let Some((part, rest)) = clip.split_first() else {
         return;
@@ -37,10 +37,10 @@ pub fn settle_texts(clip: &mut [SchObject]) {
     }
     let children: Vec<&SchObject> = rest.iter().collect();
     let places = tr_edit::autotext::places(part, &children, &|_| mil(100.0)).unwrap_or_default();
-    for (k, at) in places {
+    for (k, place) in places {
         // a hidden text keeps the place it has in the library (measured without a turn)
         if let Some(o) = clip.get_mut(k + 1).filter(|o| !o.hidden) {
-            tr_edit::autotext::put(o, at);
+            tr_edit::autotext::put(o, place);
         }
     }
 }
