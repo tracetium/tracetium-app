@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use tr_conn::classes::ClassOrigin;
 use tr_conn::{mask, natural, CompiledComponent, Netlist, SheetIn};
-use tr_model::sch::{PinElectrical, SchKind, SchObject};
+use tr_model::sch::{PinElectrical, SchObject};
 use tr_model::ComponentKind;
 
 /// What [`propose`] looks at.
@@ -294,11 +294,7 @@ impl PortSymbols {
         for s in sheets {
             // what a compile mask hides is not in the netlist either
             let visible = mask::masked(s.sheet);
-            for o in visible
-                .as_ref()
-                .unwrap_or(s.sheet)
-                .of_kind(SchKind::PowerPort)
-            {
+            for o in visible.as_ref().unwrap_or(s.sheet).power_ports() {
                 let Some(role) = port_symbol(o) else { continue };
                 let drawn = by_text.entry(o.text.clone()).or_default();
                 drawn.count += 1;

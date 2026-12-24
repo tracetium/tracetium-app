@@ -853,12 +853,32 @@ noercval_ok = noercval_saved == [True] * 5 and unv.get("ok") is True and unv.get
 sheets_ok = sheets_ok and noercval_ok
 note_sheets("install_test.sh Q-402 noercval_ok")
 print("Q-402 noercval", noercval_saved, f'{unv.get("steps_done")}/{unv.get("steps_total")}', file=sys.stderr)
+# QUEUE Q-400 step 1: offsheet – an Off Sheet Connector and a net label of one name stay two nets (both patches of
+# Child.SchDoc hit once; the findings are steps of the script); the saved connector is renamed and still a connector
+uos = json.load(open(os.path.join(sys.argv[6], "ui_script_offsheet.json")))
+_osr = _re.findall(rb"\|RECORD=17\|[^\x00]*", open(os.path.join(sys.argv[6], "sample_offsheet", "Child.SchDoc"), "rb").read())
+_osp = os.path.join(sys.argv[6], "patch_offsheet.txt")
+offsheet_saved = [os.path.isfile(_osp) and open(_osp).read().strip() == "1 1", len(_osr) == 1,
+                  all(b"|Text=OS1" in r and b"|IsCrossSheetConnector=T" in r for r in _osr)]
+offsheet_ok = offsheet_saved == [True] * 3 and uos.get("ok") is True and uos.get("steps_done") == uos.get("steps_total")
+sheets_ok = sheets_ok and offsheet_ok
+note_sheets("install_test.sh Q-400 offsheet_ok")
+print("Q-400 offsheet", offsheet_saved, f'{uos.get("steps_done")}/{uos.get("steps_total")}', file=sys.stderr)
 # QUEUE Q-408: findtext – Edit › Find Text… (every check is a step of the script; nothing is saved)
 uft = json.load(open(os.path.join(sys.argv[6], "ui_script_findtext.json")))
 findtext_ok = uft.get("ok") is True and uft.get("steps_done") == uft.get("steps_total")
 sheets_ok = sheets_ok and findtext_ok
 note_sheets("install_test.sh Q-408 findtext_ok")
 print("Q-408 findtext", f'{uft.get("steps_done")}/{uft.get("steps_total")}', file=sys.stderr)
+# QUEUE Q-406 / Q-407: alignsheet – Edit › Align and Move Selection by X, Y…: the saved Child.SchDoc has R1 at 3300, 2900
+# mil and the note at 6300, 2900 mil (file units of 10 mil)
+ual = json.load(open(os.path.join(sys.argv[6], "ui_script_alignsheet.json")))
+_al = open(os.path.join(sys.argv[6], "sample_alignsheet", "Child.SchDoc"), "rb").read()
+alignsheet_saved = [any(r.startswith(n + b"|") and b"|Location.X=" + x + b"|Location.Y=290|" in r for r in _al.split(b"|RECORD=")) for n, x in ((b"1", b"330"), (b"28", b"630"))]
+alignsheet_ok = alignsheet_saved == [True] * 2 and ual.get("ok") is True and ual.get("steps_done") == ual.get("steps_total")
+sheets_ok = sheets_ok and alignsheet_ok
+note_sheets("install_test.sh Q-406 alignsheet_ok")
+print("Q-406 alignsheet", alignsheet_saved, f'{ual.get("steps_done")}/{ual.get("steps_total")}', file=sys.stderr)
 # QUEUE Q-012: Add New to Project wrote sample_adddoc/Sheet1.SchDoc (with the placed wire) and PCB1.PcbDoc, both listed in
 # Demo.PrjPcb; Sheet2.SchDoc (Don't Save) is neither on disk nor in the project; Add Existing put
 # ..\sample_adddoc_ext\Top.SchDoc into the project exactly once
@@ -960,6 +980,17 @@ elecgrid_ok = elecgrid_saved == [True] * 4 and ueg16.get("ok") is True and ueg16
 sheets_ok = sheets_ok and elecgrid_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and elecgrid_ok")
 print("Q-016 elecgrid", elecgrid_saved, _eg16_wires, file=sys.stderr)
+# QUEUE Q-338: netnegate / netnegate2 – the placed and the edited net name keep their backslashes in the saved sheet, the
+# reopened sheet shows both bars
+_nn338 = open(os.path.join(sys.argv[6], "sample_netnegate", "Child.SchDoc"), "rb").read()
+netnegate_saved = [_nn338.count(b"|Text=" + x + b"|") + _nn338.count(b"|Text=" + x + b"\x00") for x in (b"N\\R\\S\\T\\", b"D\\9", b"D\\8")]
+netnegate_ok = netnegate_saved == [1, 1, 0]
+for _nn338_f in ("ui_script_netnegate.json", "ui_script_netnegate2.json"):
+    _nn338_u = json.load(open(os.path.join(sys.argv[6], _nn338_f)))
+    netnegate_ok = netnegate_ok and _nn338_u.get("ok") is True and _nn338_u.get("steps_done") == _nn338_u.get("steps_total")
+sheets_ok = sheets_ok and netnegate_ok
+note_sheets("install_test.sh Q-338 netnegate_ok")
+print("Q-338 netnegate", netnegate_saved, file=sys.stderr)
 # QUEUE Q-348: G / Shift+G / Snap On-Off / View › Grids › Toggle Snap Grid on Child.SchDoc, saved snap grid 10 mil (file
 # units of 10 mil) with snap on
 usn348 = json.load(open(os.path.join(sys.argv[6], "ui_script_sheetsnap.json")))
@@ -2543,6 +2574,12 @@ ecoarcs_saved = [len(_a321c) == 1 and b"|LAYER=BOTTOM|" in _a321c[0], len(_a321p
 q321_ok = ecoarcs_saved == [True] * 3 and uq321.get("ok") is True and uq321.get("steps_done") == uq321.get("steps_total")
 sheets_ok = sheets_ok and q321_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and q321_ok")
+# QUEUE Q-437: bodies2d – the 2D board view draws the 3D bodies; Object Visibility hides them, Draft drops the hatch
+uq437 = json.load(open(os.path.join(sys.argv[6], "ui_script_bodies2d.json")))
+q437_ok = uq437.get("ok") is True and uq437.get("steps_done") == uq437.get("steps_total")
+sheets_ok = sheets_ok and q437_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and q437_ok")
+print("Q-437 bodies2d", q437_ok, f'{uq437.get("steps_done")}/{uq437.get("steps_total")}', file=sys.stderr)
 print("Q-321 ecoarcs", ecoarcs_saved, file=sys.stderr)
 # QUEUE Q-116: orderpcb – File › Fabrication Outputs › Order PCB… › Save Package. The saved zip holds manifest.json
 # and every file the manifest lists (same size), among them both copper layers, the outline, a drill file, the BOM
@@ -3614,6 +3651,16 @@ of_ok = uof.get("skipped") is not None or (uof.get("ok") is True and uof.get("st
 sheets_ok = sheets_ok and of_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and of_ok")
 uv3 = json.load(open(os.path.join(sys.argv[6], "ui_script_view3d.json")))
+# QUEUE Q-396: view3dpresets – every preset of View › 3D View Control by menu, right-click menu and key (asserted by the
+# script from the label of the 3D view); here: the screenshot of the isometric view is a PNG file
+uvp396 = json.load(open(os.path.join(sys.argv[6], "ui_script_view3dpresets.json")))
+_vp396_path = os.path.join(sys.argv[6], "sample_view3dpresets", "view3dpresets.png")
+_vp396_png = open(_vp396_path, "rb").read() if os.path.exists(_vp396_path) else b""
+_vp396_shot = _vp396_png[:8] == b"\x89PNG\r\n\x1a\n" and len(_vp396_png) > 5000
+view3dpresets_ok = _vp396_shot and uvp396.get("ok") is True and uvp396.get("steps_done") == uvp396.get("steps_total")
+sheets_ok = sheets_ok and view3dpresets_ok
+note_sheets("install_test.sh Q-396 view3dpresets_ok")
+print("Q-396 view3dpresets", view3dpresets_ok, uvp396.get("steps_done"), "/", uvp396.get("steps_total"), "screenshot", _vp396_shot, len(_vp396_png), file=sys.stderr)
 ufw = json.load(open(os.path.join(sys.argv[6], "ui_script_fpwizard.json")))
 _fl = open(os.path.join(sys.argv[6], "sample_fpwizard", "Sample.PcbLib"), "rb").read()
 fpw_saved = [_fl.count(b"|PATTERN=RESC1608X55L|"), _fl.count(b"|PATTERN=SOIC127P600X175-14N|")]

@@ -812,26 +812,39 @@ pub(crate) fn component_properties(
         // PartCount is stored as parts + 1; Q-015: the drop-down picks the part this symbol shows (one undo step)
         let (n, cur) = (o.part_count - 1, o.current_part.max(1));
         ui.label("Part");
-        let mut pick = cur;
-        egui::ComboBox::from_id_salt(("ppart", o.id.0))
-            .selected_text(format!(
-                "{} ({cur} of {n})",
-                tr_model::sch::part_suffix(cur)
-            ))
-            .show_ui(ui, |ui| {
-                for k in 1..=n {
-                    ui.selectable_value(
-                        &mut pick,
-                        k,
-                        format!("{} ({k} of {n})", tr_model::sch::part_suffix(k)),
-                    );
-                }
-            });
+        let pick = part_combo(ui, ("ppart", o.id.0), n, cur);
         if pick != cur {
             ed.modify(o.id, "Change Part", |x| x.current_part = pick);
         }
         ui.end_row();
     }
+}
+
+/// Properties › Part: `Part AA` (`Part 27` with a numeric suffix style), then `of Parts 60` (measured, Q-305; the
+/// texts of the open list are UNVERIFIED). Returns the picked part, `cur` when nothing was picked.
+pub(crate) fn part_combo(
+    ui: &mut egui::Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    n: i32,
+    cur: i32,
+) -> i32 {
+    let text = |k| {
+        let style = tr_model::sch::part_suffix_style();
+        format!("Part {}", tr_model::sch::part_name_in(k, style))
+    };
+    let mut pick = cur;
+    ui.horizontal(|ui| {
+        egui::ComboBox::from_id_salt(id)
+            .width(64.0)
+            .selected_text(text(cur))
+            .show_ui(ui, |ui| {
+                for k in 1..=n {
+                    ui.selectable_value(&mut pick, k, text(k));
+                }
+            });
+        ui.label(format!("of Parts {n}"));
+    });
+    pick
 }
 
 /// Properties of a Parameter Set directive (QUEUE Q-054): its Label and what it gives the net it touches – Net
