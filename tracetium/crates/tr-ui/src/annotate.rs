@@ -1634,7 +1634,7 @@ impl crate::TracetiumApp {
     }
 
     /// The lock flags of the dialog's parts as they are in the sheets.
-    fn annotate_original_locks(&self, w: &AnnotateDialog) -> Vec<(bool, bool)> {
+    pub(crate) fn annotate_original_locks(&self, w: &AnnotateDialog) -> Vec<(bool, bool)> {
         let p = self.project.as_ref();
         w.parts
             .iter()

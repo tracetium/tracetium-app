@@ -64,6 +64,7 @@ pub fn sanitize(s: &mut Stored) {
     for slot in [
         &mut d.net_label,
         &mut d.port,
+        &mut d.off_sheet,
         &mut d.sheet_name,
         &mut d.sheet_file,
         &mut d.pin_designator,
@@ -84,6 +85,7 @@ pub fn sanitize(s: &mut Stored) {
     if tr_render::power::style_name(d.power_style).is_none() {
         d.power_style = f.power_style;
     }
+    d.off_sheet_style = tr_render::off_sheet::drawn_style(d.off_sheet_style).0;
     if !name_ok(&d.text) {
         d.text = f.text.clone();
     }

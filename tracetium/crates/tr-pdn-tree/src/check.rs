@@ -77,6 +77,88 @@ impl Finding {
             _ => Severity::Error,
         }
     }
+
+    /// The finding as one sentence with the names of the document, for panels, reports and messages.
+    pub fn describe(&self, doc: &PowerNetwork) -> String {
+        let net = |id: &OurId| doc.net(*id).map_or("?", |n| n.net.as_str());
+        let part = |id: &OurId| {
+            let d = doc.devices.iter().find(|d| d.id == *id);
+            d.map_or("?", |d| d.component.designator.as_str())
+        };
+        match self {
+            Finding::NetMissing { net: n, now } if now.is_empty() => {
+                format!("The design has no net {}", net(n))
+            }
+            Finding::NetMissing { net: n, now } => format!(
+                "The design has no net {}; its pins are on {} now",
+                net(n),
+                now.join(", ")
+            ),
+            Finding::ComponentMissing { device } => {
+                format!("The design has no component {}", part(device))
+            }
+            Finding::LinkLost { device } => format!(
+                "{} was found by its designator only, it may be another part",
+                part(device)
+            ),
+            Finding::Renumbered { device, designator } => {
+                format!("{} is named {designator} now", part(device))
+            }
+            Finding::PinElsewhere {
+                device,
+                pin,
+                net: n,
+                now,
+            } => {
+                let now = now.as_deref().unwrap_or("no net");
+                format!("Pin {}.{pin} is on {now}, not on {}", part(device), net(n))
+            }
+            Finding::PinsLeftOut {
+                device,
+                net: n,
+                pins,
+            } => format!(
+                "{} has more pins on {} than listed: {}",
+                part(device),
+                net(n),
+                pins.join(", ")
+            ),
+            Finding::OneNet { device, net: n } => {
+                format!("Both sides of {} are on {}", part(device), net(n))
+            }
+            Finding::ValueMissing { device, key } => {
+                let what = match *key {
+                    "v_uv" => "Voltage missing",
+                    "v_out_uv" => "Output voltage missing",
+                    "r_out_uohm" => "Output resistance missing",
+                    "input.efficiency_ppm" => "Efficiency missing",
+                    "input.bias_na" => "Own consumption missing",
+                    "current_ua" | "pin_currents_ua" => "Current missing",
+                    "r_uohm" => "Resistance missing",
+                    "v_drop_uv" => "Voltage drop missing",
+                    other => other,
+                };
+                format!("{}: {what}", part(device))
+            }
+            Finding::NetUnused { net: n } => format!("No source or load is on {}", net(n)),
+            Finding::NotDescribed { net: n, designator } => {
+                format!(
+                    "{designator} has a power pin on {} and is not listed",
+                    net(n)
+                )
+            }
+            Finding::Unfed { device } => format!("No source feeds {}", part(device)),
+            Finding::NoReturn { device } => {
+                format!("{} has no way back to its source", part(device))
+            }
+            Finding::SeveralFeeds { net: n, devices } => {
+                let by: Vec<&str> = devices.iter().map(part).collect();
+                format!("{} is fed by {}", net(n), by.join(" and "))
+            }
+            Finding::Loop { device } => format!("{} feeds the net it is fed from", part(device)),
+            Finding::NoSource => "There is no source yet".to_string(),
+        }
+    }
 }
 
 /// Everything found, in document order: nets, devices, then the tree. Runs only when called.
@@ -99,6 +181,13 @@ pub fn check(doc: &PowerNetwork, netlist: &Netlist) -> Vec<Finding> {
             pins.extend(t.pins.iter().map(String::as_str));
         }
     }
+
+    let ignored: BTreeSet<&str> = doc
+        .ignored
+        .iter()
+        .filter_map(|c| link::component(netlist, c))
+        .map(|(c, _)| c.designator.as_str())
+        .collect();
 
     for n in &doc.nets {
         if n.role == NetRole::NotPower {
@@ -142,7 +231,7 @@ pub fn check(doc: &PowerNetwork, netlist: &Netlist) -> Vec<Finding> {
             .map(|p| p.designator.as_str())
             .collect();
         for designator in consumers {
-            if !listed.contains_key(&(designator, n.id)) {
+            if !listed.contains_key(&(designator, n.id)) && !ignored.contains(designator) {
                 out.push(Finding::NotDescribed {
                     net: n.id,
                     designator: designator.to_string(),

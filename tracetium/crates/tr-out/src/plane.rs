@@ -16,7 +16,7 @@
 use tr_model::rules::PlaneConnection;
 use tr_model::{Board, ConnectStyle, Coord, Hole, Layer, NetId, RegionKind};
 
-use crate::expansion::{plane_clearance, DEFAULT_RELIEF_ANGLE};
+use crate::expansion::plane_clearance;
 use crate::geom::{nm, pt, Nm, Pt};
 use crate::gerber::{ApFunc, ApShape, LayerImage, Prim};
 use crate::image::{contour_rverts, hole_geometry, push_contour_strokes};
@@ -139,7 +139,9 @@ pub fn plane_image(board: &Board, i: u8, img: &mut LayerImage) {
                     r_out,
                     width: nm(conductor_width),
                     entries,
-                    angle: conn.relief_angle.unwrap_or(DEFAULT_RELIEF_ANGLE),
+                    angle: conn
+                        .relief_angle
+                        .unwrap_or(tr_model::rules::PLANE_RELIEF_ANGLE),
                 });
             }
             (ConnectStyle::NoConnect, _) => {
@@ -389,12 +391,12 @@ mod t {
                     spokes += 1;
                     // spokes run from the inner to the outer edge of the air gap
                     let r_in = 150_000 + nm(mil(20.0));
-                    let d = (
-                        (a.x - 5_000_000).abs() + (a.y - 5_000_000).abs(),
-                        (b.x - 5_000_000).abs() + (b.y - 5_000_000).abs(),
-                    );
-                    assert_eq!(d.0, r_in);
-                    assert_eq!(d.1, r_in + nm(mil(10.0)));
+                    for (p, r) in [(a, r_in), (b, r_in + nm(mil(10.0)))] {
+                        let (dx, dy) = ((p.x - 5_000_000) as f64, (p.y - 5_000_000) as f64);
+                        assert!((dx.hypot(dy) - r as f64).abs() < 2.0, "{dx} {dy} {r}");
+                        // on a diagonal: 45 / 135 / 225 / 315°
+                        assert!((dx.abs() - dy.abs()).abs() < 2.0, "{dx} {dy}");
+                    }
                 }
                 _ => {}
             }
