@@ -190,3 +190,100 @@ fn a_gerber_x2_output_without_a_folder_medium_counts_from_the_origin() {
         .all(|g| g.contains("G04 Board_Origin=10000000|-5000000*")));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// The sample project with a job `<name>.OutJob` per text and the board origin at (25.4; −12.7) mm.
+fn moved_board(dir: &std::path::Path, jobs: &[(&str, String)]) -> TracetiumApp {
+    for (name, text) in jobs {
+        std::fs::write(dir.join(format!("{name}.OutJob")), text).unwrap();
+    }
+    let mut app = TracetiumApp::new();
+    app.open_project(&dir.join("Demo.PrjPcb")).unwrap();
+    app.open_document(DOC);
+    let project = app.project.as_mut().unwrap();
+    project.board_editor(DOC).unwrap().edit_with("Test", |b| {
+        b.origin(Point::mm(25.4, -12.7));
+    });
+    app
+}
+
+/// A Drill Drawing output in the folder of a Gerber X2 output counts from the board origin too, every Gerber file of
+/// the folder says so, and nothing is left to warn about.
+#[test]
+fn a_drill_drawing_in_the_folder_of_a_gerber_x2_output_counts_from_the_origin() {
+    for drill_first in [false, true] {
+        let tag = format!("tr-ui-x2-drawing-{drill_first}-{}", std::process::id());
+        let dir = std::env::temp_dir().join(tag);
+        let _ = std::fs::remove_dir_all(&dir);
+        tr_io_refeda::sample::write_sample_project(&dir).unwrap();
+        let job = std::fs::read_to_string(dir.join("Demo.OutJob")).unwrap();
+        let job = with_nc_drill(&job, true, drill_first).replace("=NC Drill", "=Drill Drawing");
+        let mut app = moved_board(&dir, &[("Drawing", job)]);
+        let files = app.generate_outjob("Drawing.OutJob");
+        let gerbers: Vec<_> = files
+            .iter()
+            .filter(|f| f.extension().is_some_and(|e| e == "gbr"))
+            .collect();
+        assert!(
+            gerbers
+                .iter()
+                .any(|f| f.to_string_lossy().contains("Drill Drawing")),
+            "{files:?}"
+        );
+        for f in gerbers {
+            let text = std::fs::read_to_string(f).unwrap();
+            assert!(
+                text.contains("G04 Board_Origin=10000000|-5000000*"),
+                "{f:?}"
+            );
+        }
+        assert!(
+            !app.messages.iter().any(|m| m.contains("another origin")),
+            "{:?}",
+            app.messages
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+/// Files an earlier run left in the folder with another origin are named in Messages: the NC Drill output alone after a
+/// run with the Gerber X2 output, and the menu's Gerber set after a Gerber X2 output without a folder medium.
+#[test]
+fn old_files_with_another_origin_in_the_folder_are_named() {
+    let dir = std::env::temp_dir().join(format!("tr-ui-x2-old-files-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    tr_io_refeda::sample::write_sample_project(&dir).unwrap();
+    let job = std::fs::read_to_string(dir.join("Demo.OutJob")).unwrap();
+    let both = with_nc_drill(&job, true, false);
+    let alone = both.replace("OutputEnabled1=1", "OutputEnabled1=0");
+    let bare = job.replace(
+        "OutputEnabled1_OutputMedium1=1",
+        "OutputEnabled1_OutputMedium1=0",
+    );
+    let mut app = moved_board(&dir, &[("Both", both), ("Alone", alone), ("Bare", bare)]);
+    let warned = |app: &TracetiumApp| -> Vec<String> {
+        let all = app.messages.iter().filter(|m| m.contains("another origin"));
+        all.cloned().collect()
+    };
+    app.generate_outjob("Both.OutJob");
+    assert!(warned(&app).is_empty(), "{:?}", app.messages);
+    app.generate_outjob("Alone.OutJob");
+    let said = warned(&app);
+    assert_eq!(said.len(), 1, "{:?}", app.messages);
+    assert!(
+        said[0].starts_with("[Warning]") && said[0].contains("_PTH_Drill.gbr"),
+        "{said:?}"
+    );
+    // both again: the folder agrees again
+    app.generate_outjob("Both.OutJob");
+    assert!(warned(&app).is_empty(), "{:?}", app.messages);
+
+    app.generate_outputs(DOC, tr_ui::OutputKind::Gerber);
+    assert!(warned(&app).is_empty(), "{:?}", app.messages);
+    app.generate_outjob("Bare.OutJob");
+    assert!(warned(&app).is_empty(), "{:?}", app.messages);
+    app.generate_outputs(DOC, tr_ui::OutputKind::Gerber);
+    let said = warned(&app);
+    assert_eq!(said.len(), 1, "{:?}", app.messages);
+    assert!(said[0].contains("drill_pth.gbr"), "{said:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}

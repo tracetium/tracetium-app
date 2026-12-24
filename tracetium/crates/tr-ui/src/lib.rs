@@ -68,6 +68,7 @@ pub mod online_drc;
 pub mod open_input;
 pub mod order;
 pub mod outline_edit;
+mod output_origin;
 pub mod palette;
 mod params_grid;
 pub mod pin_place;
@@ -1550,7 +1551,7 @@ pub struct TracetiumApp {
     /// While OutJob › Generate Content runs a "Gerber X2" output: the set also carries the Gerber X2 drill files
     /// (PTH / NPTH) like the reference's Gerber X2 output.
     outjob_gerber_x2: bool,
-    /// While OutJob › Generate Content runs a Gerber or drill output: it is a Gerber X2 output or writes into the folder of
+    /// While OutJob › Generate Content runs a Gerber, drill or Drill Drawing output: it is a Gerber X2 output or writes into the folder of
     /// one (drill files of the same names), so its coordinates count from the board origin.
     outjob_with_x2: bool,
     /// Mechanical layers the OutJob Gerber X2 output plots (its layer selection).
@@ -6804,15 +6805,15 @@ impl TracetiumApp {
         let mut files = files;
         // Gerber X2 in a named OutJob folder: `<file name>_<label>.gbr` with the reference's label of the file's X2
         // .FileFunction (Copper_Signal_Top, Soldermask_Bot, PTH_Drill, …); files without a label keep their names
-        if kind == OutputKind::Gerber {
-            if self.outjob_with_x2 {
-                let o = board.origin();
-                let o = (tr_out::geom::nm(o.x), tr_out::geom::nm(o.y));
-                for f in &mut files {
-                    // copper and holes: they must stay on each other
-                    tr_out::count_from_origin(f, o);
-                }
+        if self.outjob_with_x2 {
+            let o = board.origin();
+            let o = (tr_out::geom::nm(o.x), tr_out::geom::nm(o.y));
+            for f in &mut files {
+                // copper and holes: they must stay on each other
+                tr_out::count_from_origin(f, o);
             }
+        }
+        if kind == OutputKind::Gerber {
             if let Some(fs) = naming.as_ref().and_then(|n| n.file_stem.clone()) {
                 for f in &mut files {
                     if f.name.ends_with(".gbr") {
@@ -6876,6 +6877,7 @@ impl TracetiumApp {
             ),
         );
         msgs.extend(extra_msgs);
+        msgs.extend(output_origin::warnings(&written));
         self.messages = msgs;
         written
     }
@@ -6911,16 +6913,21 @@ impl TracetiumApp {
         let mut pdf_done = false;
         // the folders of the Gerber X2 outputs, whose coordinates count from the board origin (`G04 Board_Origin=…`,
         // R20261106T2109); Windows: no matter the case
-        let folder = |n: &Option<OutJobNaming>| {
-            let default = std::path::PathBuf::from(OutputKind::Gerber.folder());
-            let dir = n.as_ref().map_or(default, |n| n.rel_dir.clone());
+        let folder = |k: OutputKind, n: &Option<OutJobNaming>| {
+            let default = || std::path::PathBuf::from(k.folder());
+            let dir = n.as_ref().map_or_else(default, |n| n.rel_dir.clone());
             dir.to_string_lossy().to_lowercase()
         };
         let x2_folders: Vec<String> = job
             .outputs
             .iter()
             .filter(|o| o.enabled && o.kind == "Gerber X2")
-            .map(|o| folder(&outjob_naming(&job, o, &prj_name, &params)))
+            .map(|o| {
+                folder(
+                    OutputKind::Gerber,
+                    &outjob_naming(&job, o, &prj_name, &params),
+                )
+            })
             .collect();
         for o in &job.outputs {
             if !o.enabled {
@@ -6938,8 +6945,9 @@ impl TracetiumApp {
                         }
                         self.outjob_naming = outjob_naming(&job, o, &prj_name, &params);
                         self.outjob_gerber_x2 = o.kind == "Gerber X2";
-                        self.outjob_with_x2 = k == OutputKind::Gerber
-                            && x2_folders.contains(&folder(&self.outjob_naming));
+                        self.outjob_with_x2 =
+                            matches!(k, OutputKind::Gerber | OutputKind::DrillDrawing)
+                                && x2_folders.contains(&folder(k, &self.outjob_naming));
                         if self.outjob_with_x2 && !self.outjob_gerber_x2 {
                             notes.push(format!(
                                 "[Info] {}: same folder as a Gerber X2 output, so its coordinates count from the board origin too",
@@ -6989,6 +6997,7 @@ impl TracetiumApp {
             written.len()
         )];
         msgs.extend(notes);
+        msgs.extend(output_origin::warnings(&written));
         self.messages = msgs;
         written
     }
