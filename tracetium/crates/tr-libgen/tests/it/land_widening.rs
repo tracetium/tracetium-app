@@ -45,7 +45,12 @@ impl Rng {
     }
 }
 
-/// A valid baseline (L > 2·T max, all positive) with its own tolerances.
+/// How much T max can grow while two terminals still fit into the span (L min > 2·T max).
+fn room(l: Range, t: f64) -> f64 {
+    l.min / 2.0 - t
+}
+
+/// A valid baseline (L min > 2·T max, all positive) with its own tolerances.
 fn baseline(r: &mut Rng, kind: LandKind) -> (Range, Range, Range) {
     let (l_lo, l_hi, w_lo, w_hi) = match kind {
         LandKind::GullWing | LandKind::GullWingSmallSot => (1.6, 20.0, 0.15, 0.6),
@@ -56,7 +61,7 @@ fn baseline(r: &mut Rng, kind: LandKind) -> (Range, Range, Range) {
     let l_min = r.mm(l_lo, l_hi);
     let l = Range::new(l_min, l_min + r.mm(0.0, 0.4));
     let t_min = r.mm(0.05, l.min / 3.0);
-    let t = Range::new(t_min, t_min + r.mm(0.0, 0.2));
+    let t = Range::new(t_min, t_min + r.mm(0.0, room(l, t_min).min(0.4) / 2.0));
     let w_min = r.mm(w_lo, w_hi);
     let w = Range::new(w_min, w_min + r.mm(0.0, 0.2));
     (l, t, w)
@@ -81,8 +86,10 @@ fn fixed_lower_bound_widening_never_shrinks_z_or_x() {
             };
             let t_wide = Range {
                 min: t.min,
-                max: t.max + grow.min(t.min),
+                max: t.max + grow.min(room(l, t.max) / 2.0),
             };
+            assert!(t_wide.max > t.max, "T grows: {t:?}");
+            assert!(l.min > 2.0 * t_wide.max, "terminals fit: {l:?} {t_wide:?}");
             for d in Density::ALL {
                 for pitch in PITCHES {
                     for profile in PROFILES {

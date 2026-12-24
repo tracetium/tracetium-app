@@ -217,6 +217,77 @@ pub(super) fn param_grid(arg: &str) -> Option<Vec<(String, Step)>> {
     Some(v)
 }
 
+/// Q-355, a parameter whose name alone or value alone is read-only. Child.SchDoc is patched before the start: the
+/// Comment of R1 is `5` with `ReadOnlyState=2`, the Rule of the directive at (6500,2200) mil is `Wid` with
+/// `ReadOnlyState=1`. R1 › Comment shows a closed lock (measured); unlocked, the value takes 22k. The Rule selected on the sheet: its value
+/// takes Width2 with the lock untouched. File › Save (the install tests read both the Comment and `Width2` with 1).
+pub(super) fn param_state(arg: &str) -> Option<Vec<(String, Step)>> {
+    let k = |path: &str, s: Step| (c(path), s);
+    let doc = c("Child.SchDoc");
+    let key = |name: &str, kk: egui::Key| k(name, Step::Key(kk, egui::Modifiers::NONE));
+    let retype = |old: &str, new: &str| {
+        vec![
+            k(
+                &format!("Properties › field {old}"),
+                Step::ClickField(c(old)),
+            ),
+            k("settle (field focused)", Step::Frames(5)),
+            k(
+                "Ctrl+A selects the value",
+                Step::Key(egui::Key::A, egui::Modifiers::COMMAND),
+            ),
+            k(&format!("type {new}"), Step::Type(c(new))),
+            key("Enter", egui::Key::Enter),
+            k(&format!("the value is {new}"), Step::WaitLabel(c(new), 1)),
+        ]
+    };
+    let mut v = vec![
+        k("File", Step::Click(c("File"))),
+        k(
+            "File › Open Project by Path…",
+            Step::Click(c("Open Project by Path…")),
+        ),
+        k("Open Project › path field", Step::ClickTextInput),
+        k("Open Project › type the path", Step::Type(arg.to_string())),
+        k("Open Project › Open", Step::Click(c("Open"))),
+        k(
+            "Projects › double-click Child.SchDoc",
+            Step::DoubleClick(c("Child.SchDoc"), false),
+        ),
+        k("Child.SchDoc tab open", Step::WaitTab(doc.clone())),
+        k("settle (view fitted)", Step::Frames(10)),
+        k(
+            "sheet: click the part R1 (3000,3000) mil",
+            Step::ClickWorld(doc.clone(), 3000.0, 3000.0),
+        ),
+        k("the Comment shows 5", Step::WaitLabel(c("5"), 1)),
+        k("Comment › unlock", Step::Click(c("Lock Comment"))),
+        k("settle", Step::Frames(3)),
+    ];
+    v.extend(retype("5", "22k"));
+    v.extend([
+        k(
+            "sheet: click the text of the Rule (6630,2230) mil",
+            Step::ClickWorld(doc.clone(), 6630.0, 2230.0),
+        ),
+        k("Properties shows it", Step::WaitLabel(c("Lock Rule"), 1)),
+        k("settle", Step::Frames(3)),
+    ]);
+    v.extend(retype("Wid", "Width2"));
+    v.extend([
+        k("File", Step::Click(c("File"))),
+        k("File › Save", Step::Click(c("Save  Ctrl+S"))),
+        k("File", Step::Click(c("File"))),
+        k(
+            "File › Save is disabled after saving",
+            Step::WaitEnabled(c("Save  Ctrl+S"), false),
+        ),
+        key("close the menu (Escape)", egui::Key::Escape),
+        k("settle", Step::Frames(5)),
+    ]);
+    Some(v)
+}
+
 /// QUEUE Q-364 (owner MCP test 0.8.139): a part turned by 180° keeps its designator readable (RefEDA Autoposition, on
 /// by default). Child.SchDoc – Place › Part… › RES › OK, Space twice turns the part on the cursor 180°, a click
 /// places it at (1500,1500) mil, Esc; File › Save. The install tests read the saved part at 150,150 with

@@ -2,6 +2,22 @@
 //! module split).
 use super::*;
 
+/// The scripts of this module by name.
+pub(super) fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
+    match name {
+        "placetabp" => placetabp(arg),
+        "placetabd" => placetabd(arg),
+        "placetabj" => placetabj(arg),
+        "placetabl" => placetabl(arg),
+        "placetabw" => placetabw(arg),
+        "placetabb" => placetabb(arg),
+        "placetabs" => placetabs(arg),
+        "placetab" => placetab(arg),
+        "placetabsch" => placetabsch(arg),
+        _ => None,
+    }
+}
+
 pub(super) fn placetabp(arg: &str) -> Option<Vec<(String, Step)>> {
     let k = |path: &str, s: Step| (c(path), s);
     // RUNBOOK §4g gap 17 [UX-BASE placement Tab] slice 4: Child.SchDoc – Place › Part… › RES › OK, Tab pauses
