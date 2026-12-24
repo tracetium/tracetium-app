@@ -160,6 +160,17 @@ fn bin_records(data: &[u8]) -> Vec<(u8, &[u8])> {
     out
 }
 
+/// Do the records of [`bin_records`] fill the stream? A last one that is cut off, also within its first 5 bytes, does
+/// not.
+fn records_whole(data: &[u8]) -> bool {
+    let mut at = 0usize;
+    while let Some(n) = data.get(at..).and_then(|d| d.get(1..5)) {
+        let n = u32::from_le_bytes([n[0], n[1], n[2], n[3]]) as usize;
+        at = at.saturating_add(5).saturating_add(n);
+    }
+    at == data.len()
+}
+
 fn u16_at(b: &[u8], o: usize) -> u16 {
     b.get(o..o + 2)
         .map(|x| u16::from_le_bytes([x[0], x[1]]))
@@ -727,6 +738,16 @@ fn board_region_ring(r: &[u8]) -> Option<Contour> {
     (ring.len() >= 3 && ring.signed_area2() != 0).then_some(ring)
 }
 
+/// Does the box around all the outlines measure more than `limit` in x or y?
+fn wider_than(outlines: &[Contour], limit: Coord) -> bool {
+    let points = || outlines.iter().flat_map(|c| &c.vertices).map(|v| v.p);
+    let span = |of: fn(Point) -> Coord| {
+        let (lo, hi) = (points().map(of).min(), points().map(of).max());
+        hi.unwrap_or(0) - lo.unwrap_or(0)
+    };
+    span(|p| p.x).max(span(|p| p.y)) > limit
+}
+
 struct Head {
     layer: u8,
     flags: u16,
@@ -883,10 +904,14 @@ pub fn read_pcbdoc_mapped(
     // all or none: a missing region would make the copper on it lie outside the board
     let regions = region_recs.iter().map(|(_, r)| board_region_ring(r));
     match regions.collect::<Option<Vec<Contour>>>() {
-        Some(regions) => {
+        // several regions are joined to one shape; the overlay of the rule check holds about a metre
+        Some(regions) if regions.len() > 1 && wider_than(&regions, tr_model::units::mm(1000.0)) => {
+            (st.skipped).push("board regions (over 1 m wide; the board outline is used)".into());
+        }
+        Some(regions) if records_whole(&region_data) => {
             b.board_regions(regions);
         }
-        None => (st.skipped).push("board regions (malformed; the board outline is used)".into()),
+        _ => (st.skipped).push("board regions (malformed; the board outline is used)".into()),
     }
     let mut map = SourceMap {
         copper: copper.clone(),

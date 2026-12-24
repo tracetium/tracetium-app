@@ -89,20 +89,34 @@ pub(crate) fn outside(b: &Board) -> (Vec<Vec<Pt>>, Coord) {
     }
 }
 
-/// The union of the board regions; `None` when one lies beyond what the overlay can hold (a damaged file).
+/// The union of the board regions, computed about their middle: a board may lie anywhere on the sheet. `None` when
+/// they span more than the overlay can hold (over a metre; the reader of a file reports that).
 fn joined(rings: &[Vec<Pt>]) -> Option<Vec<Vec<Pt>>> {
     let limit = (1i64 << 29) * GRID;
-    let fits = |p: &Pt| p.x.abs() < limit && p.y.abs() < limit;
-    if !rings.iter().flatten().all(fits) {
+    let middle = |of: fn(&Pt) -> Coord| -> Option<Coord> {
+        let (lo, hi) = (
+            rings.iter().flatten().map(of).min()?,
+            rings.iter().flatten().map(of).max()?,
+        );
+        // on the grid, so the shift moves no corner
+        Some((lo + (hi - lo) / 2) / GRID * GRID)
+    };
+    let (mx, my) = (middle(|p| p.x)?, middle(|p| p.y)?);
+    let near = |p: &Pt| Pt::new(p.x - mx, p.y - my);
+    let fits = |p: Pt| p.x.abs() < limit && p.y.abs() < limit;
+    if !rings.iter().flatten().map(near).all(fits) {
         return None;
     }
     let area = |r: &Vec<Pt>| -> Shapes {
-        boolean::normalize(vec![vec![r.iter().map(|p| boolean::ip(*p)).collect()]])
+        boolean::normalize(vec![vec![r.iter().map(|p| boolean::ip(near(p))).collect()]])
     };
     let areas: Vec<Shapes> = rings.iter().map(area).collect();
     let all = boolean::union_all(areas.iter());
     let miter = || boolean::Join::Miter(0.5);
     let closed = boolean::offset(&boolean::offset(&all, SEAM, miter()), -SEAM, miter());
-    let back = |ring: &Vec<boolean::IP>| ring.iter().map(|p| boolean::pt(*p)).collect();
+    let back = |ring: &Vec<boolean::IP>| {
+        let far = |p: Pt| Pt::new(p.x + mx, p.y + my);
+        ring.iter().map(|p| far(boolean::pt(*p))).collect()
+    };
     Some(closed.iter().flatten().map(back).collect())
 }

@@ -3342,8 +3342,8 @@ fn patch_outline(
 ) -> crate::Result<()> {
     const NAME: &str = "Board6/Data";
     const REGIONS: &str = "BoardRegions/Data";
-    // an outline that was changed and drawn back again: the region it had is no longer the shape
-    let redrawn = orig.shape().regions.len() == 1 && edited.shape().regions.is_empty();
+    // an outline that was changed and drawn back again: the regions it had are no longer the shape
+    let redrawn = orig.shape().regions != edited.shape().regions;
     if orig.outline() == edited.outline() && !redrawn {
         return Ok(());
     }
