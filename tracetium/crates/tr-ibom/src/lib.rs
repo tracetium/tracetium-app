@@ -8,14 +8,15 @@
 
 mod svg;
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use tr_model::{Board, ComponentId, HoleKind, Side};
+use tr_model::{Board, Component, ComponentId, HoleKind, Layer, PadId, RegionKind, Side};
 use tr_out::assembly::{bom_lines_with, BomColumn, BomOptions, Variant};
-use tr_out::gerber::{LayerImage, Prim};
-use tr_out::image::{contour_rverts, hole_geometry, layer_image, OutLayer};
+use tr_out::gerber::LayerImage;
+use tr_out::image::{contour_rverts, hole_geometry, layer_image, npth_without_copper, OutLayer};
+use tr_out::pads::{pad_geom, PadAp};
 use tr_out::OutFile;
 
 const SCRIPT: &str = include_str!("page.js");
@@ -59,18 +60,13 @@ pub fn interactive_bom(
     info: &PageInfo,
     file_name: String,
 ) -> OutFile {
-    let copper = [
-        layer_image(board, OutLayer::Copper(0)),
-        layer_image(
-            board,
-            OutLayer::Copper(board.copper_count().saturating_sub(1)),
-        ),
-    ];
+    let mut skipped: BTreeMap<&'static str, usize> = BTreeMap::new();
+    let pads = pads(board, &mut skipped);
     let silk = [
         layer_image(board, OutLayer::Silk(Side::Top)),
         layer_image(board, OutLayer::Silk(Side::Bottom)),
     ];
-    let (outline, extent) = profile(board);
+    let (outline, extent) = profile(board, &mut skipped);
     let data = json!({
         "project": info.project,
         "board": info.board,
@@ -78,73 +74,100 @@ pub fn interactive_bom(
         "first": first.min(variants.len().saturating_sub(1)),
         "outline": outline,
         "extent": extent,
-        "free": copper.each_ref().map(|img| free_pads(board, img)),
+        "free": &pads.free,
         "holes": holes(board),
         "silk": silk.each_ref().map(silk_runs),
-        "parts": parts(board, &copper),
+        "parts": parts(board, pads.of_parts),
         "variants": variants.iter().map(|v| variant(v, board.components().len())).collect::<Vec<_>>(),
     });
-    let mut skipped: HashMap<&'static str, usize> = HashMap::new();
     for img in &silk {
         for (what, n) in &img.skipped {
             *skipped.entry(*what).or_default() += n;
         }
     }
-    let mut skipped: Vec<_> = skipped.into_iter().collect();
-    skipped.sort_unstable();
     OutFile {
         name: file_name,
         bytes: html(&data, info).into_bytes(),
-        skipped,
+        skipped: skipped.into_iter().collect(),
     }
 }
 
 /// Board outline with its cut-outs, and the box around it (`None`: the board has no outline).
-fn profile(board: &Board) -> (String, Option<[f64; 4]>) {
+fn profile(
+    board: &Board,
+    skipped: &mut BTreeMap<&'static str, usize>,
+) -> (String, Option<[f64; 4]>) {
     let p = tr_out::regions::board_profile(board);
-    let mut d = String::new();
-    let mut extent: Option<[f64; 4]> = None;
-    for v in &p.outer {
-        // the whole circle of an arc: never too small, and a rounded corner has it inside the board
-        let (c, r) = v.arc.map_or((v.p, 0.0), |(c, _)| {
-            let r = ((v.p.x - c.x) as f64).hypot((v.p.y - c.y) as f64) / 1e6;
-            (c, r)
-        });
-        let (x, y) = (mm(c.x), mm(c.y));
-        let e = extent.get_or_insert([x - r, y - r, x + r, y + r]);
-        *e = [
-            e[0].min(x - r),
-            e[1].min(y - r),
-            e[2].max(x + r),
-            e[3].max(y + r),
-        ];
-        let (x, y) = (mm(v.p.x), mm(v.p.y));
-        *e = [e[0].min(x), e[1].min(y), e[2].max(x), e[3].max(y)];
+    for what in p.report {
+        *skipped.entry(what).or_default() += 1;
     }
+    let mut d = String::new();
     svg::contour(&mut d, &p.outer, true);
     for c in &p.cutouts {
         svg::contour(&mut d, c, false);
     }
-    (d, extent)
+    (d, svg::extent(&p.outer))
 }
 
-/// The pads that belong to no component (fiducials, test points, mounting holes).
-fn free_pads(board: &Board, img: &LayerImage) -> String {
-    let mut d = String::new();
-    for prim in &img.prims {
-        if let Prim::Flash {
-            ap,
-            at,
-            pad: Some(pad),
-            ..
-        } = prim
-        {
-            if board.pad(*pad).is_some_and(|p| p.component.is_none()) {
-                svg::flash(&mut d, img, *ap, *at);
+/// The copper of the pads on the top and on the bottom side.
+#[derive(Default)]
+struct Pads {
+    of_parts: [HashMap<ComponentId, String>; 2],
+    /// Pads that belong to no component (fiducials, test points, mounting holes).
+    free: [String; 2],
+}
+
+fn pads(board: &Board, skipped: &mut BTreeMap<&'static str, usize>) -> Pads {
+    let n = board.copper_count();
+    let outer = [0, n.saturating_sub(1)];
+    // the copper areas that make up a pad of a shape of its own
+    let mut areas: HashMap<(PadId, usize), Vec<&tr_model::Region>> = HashMap::new();
+    for r in board.regions().iter() {
+        let drawn = r.kind == RegionKind::Copper && !r.flags.keepout;
+        if let (Some(pad), true) = (r.pad, drawn) {
+            for (side, layer) in outer.into_iter().enumerate() {
+                if r.layer == Layer::Copper(layer) {
+                    areas.entry((pad, side)).or_default().push(r);
+                }
             }
         }
     }
-    d
+    let mut all = Pads::default();
+    for p in board.pads().iter() {
+        for (side, layer) in outer.into_iter().enumerate() {
+            let Some(shape) = p.shape_on(layer, n) else {
+                continue;
+            };
+            if npth_without_copper(p, shape) {
+                continue;
+            }
+            let d = match p.component {
+                Some(c) => all.of_parts[side].entry(c).or_default(),
+                None => &mut all.free[side],
+            };
+            let before = d.len();
+            let g = pad_geom(shape, p.rotation, 0);
+            let at = tr_out::geom::pt(p.position) + g.offset;
+            if !g.ap.is_empty() {
+                match &g.ap {
+                    PadAp::Std(shape) => svg::standard(d, *shape, at),
+                    PadAp::Outline(contours) => svg::outline(d, contours, at),
+                }
+            }
+            for r in areas.get(&(p.id, side)).into_iter().flatten() {
+                svg::contour(d, &contour_rverts(&r.shape.outer), true);
+                for hole in &r.shape.holes {
+                    svg::contour(d, &contour_rverts(hole), false);
+                }
+            }
+            if d.len() == before {
+                *skipped
+                    .entry("pad with an empty or zero-size shape")
+                    .or_default() += 1;
+            }
+        }
+    }
+    all
 }
 
 /// The holes of all pads.
@@ -182,24 +205,7 @@ fn silk_runs(img: &LayerImage) -> Vec<Value> {
 }
 
 /// The components of the board in their order: name, side, place, outline and pads on both sides.
-fn parts(board: &Board, copper: &[LayerImage; 2]) -> Vec<Value> {
-    let mut pads: [HashMap<ComponentId, String>; 2] = Default::default();
-    for (img, pads) in copper.iter().zip(&mut pads) {
-        for prim in &img.prims {
-            let Prim::Flash {
-                ap,
-                at,
-                pad: Some(pad),
-                ..
-            } = prim
-            else {
-                continue;
-            };
-            if let Some(c) = board.pad(*pad).and_then(|p| p.component) {
-                svg::flash(pads.entry(c).or_default(), img, *ap, *at);
-            }
-        }
-    }
+fn parts(board: &Board, mut pads: [HashMap<ComponentId, String>; 2]) -> Vec<Value> {
     let mut boxes: HashMap<ComponentId, tr_model::Rect> = HashMap::new();
     let mut grow = |c: ComponentId, r: tr_model::Rect| {
         boxes.entry(c).and_modify(|b| *b = b.union(r)).or_insert(r);
@@ -249,7 +255,7 @@ fn parts(board: &Board, copper: &[LayerImage; 2]) -> Vec<Value> {
 /// schematic); two components with one name are told apart by their order.
 fn variant(v: &BomVariant, on_board: usize) -> Value {
     type Key<'a> = (&'a str, &'a str, &'a str, bool);
-    let mut index: HashMap<Key, VecDeque<usize>> = HashMap::new();
+    let mut index: HashMap<Key, VecDeque<(usize, &Component)>> = HashMap::new();
     for (i, c) in v.board.components().iter().enumerate() {
         if c.kind.in_bom() {
             let key = (
@@ -258,22 +264,27 @@ fn variant(v: &BomVariant, on_board: usize) -> Value {
                 c.footprint.as_str(),
                 v.fitted.fitted(c),
             );
-            index.entry(key).or_default().push_back(i);
+            index.entry(key).or_default().push_back((i, c));
         }
     }
     let lines: Vec<Value> = bom_lines_with(v.board, &v.fitted, &grouping())
         .iter()
         .map(|l| {
-            let parts: Vec<Value> = l
-                .designators
+            let mut parts = Vec::new();
+            let mut components = Vec::new();
+            for d in &l.designators {
+                let key = (d.as_str(), l.value.as_str(), l.footprint.as_str(), l.fitted);
+                let found = index.get_mut(&key).and_then(VecDeque::pop_front);
+                components.extend(found.map(|(_, c)| c));
+                let i = found.map(|(i, _)| i).filter(|i| *i < on_board);
+                parts.push(json!([d, i]));
+            }
+            let params: Vec<Value> = l
+                .params
                 .iter()
-                .map(|d| {
-                    let key = (d.as_str(), l.value.as_str(), l.footprint.as_str(), l.fitted);
-                    let i = index.get_mut(&key).and_then(VecDeque::pop_front);
-                    json!([d, i.filter(|i| *i < on_board)])
-                })
+                .filter(|(_, v)| !v.is_empty())
+                .map(|(name, _)| json!([name, values(name, &components)]))
                 .collect();
-            let params: Vec<_> = l.params.iter().filter(|(_, v)| !v.is_empty()).collect();
             json!({
                 "value": l.value,
                 "footprint": l.footprint,
@@ -284,6 +295,27 @@ fn variant(v: &BomVariant, on_board: usize) -> Value {
         })
         .collect();
     json!({ "name": v.name, "lines": lines })
+}
+
+/// The values of a parameter among the parts of a line, each with the names of its parts – without them when all parts
+/// have the same.
+fn values(name: &str, parts: &[&Component]) -> Vec<Value> {
+    let mut by_value: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for c in parts {
+        let value = c.parameters.get(name).map_or("", String::as_str);
+        by_value.entry(value).or_default().push(&c.designator);
+    }
+    let one = by_value.len() == 1;
+    by_value
+        .into_iter()
+        .map(|(value, names)| {
+            if one {
+                json!([value])
+            } else {
+                json!([value, names])
+            }
+        })
+        .collect()
 }
 
 /// Text for HTML content.

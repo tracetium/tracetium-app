@@ -324,6 +324,89 @@ fn shapes_that_overlap_add_up_and_the_cutout_stays_open() {
 }
 
 #[test]
+fn a_curved_edge_does_not_make_the_board_large() {
+    let mut b = BoardBuilder::new(2, mm(1.6));
+    // 100 × 50 mm, the upper edge an arc of radius 1000 mm that bulges out by 1.25 mm
+    let mut c = tr_model::Contour::rect(Rect::new(Point::ORIGIN, Point::mm(100.0, 50.0)));
+    let top = c
+        .vertices
+        .iter()
+        .position(|v| v.p == Point::mm(100.0, 50.0));
+    let below = 50.0 - (1000.0_f64 * 1000.0 - 50.0 * 50.0).sqrt();
+    c.vertices[top.unwrap()].arc = Some(tr_model::ArcEdge {
+        center: Point::mm(50.0, below),
+        ccw: true,
+    });
+    b.outline(c);
+    let d = data(&page(&b.build(), &[]));
+    let extent: Vec<f64> = serde_json::from_value(d["extent"].clone()).unwrap();
+    for (got, want) in extent.into_iter().zip([0.0, 0.0, 100.0, 51.2508]) {
+        assert!((got - want).abs() < 0.001, "{got} {want}");
+    }
+}
+
+#[test]
+fn pads_without_a_part_are_drawn_and_vias_are_not() {
+    let mut b = BoardBuilder::new(2, mm(1.6));
+    let round = |b: &mut BoardBuilder, x: f64, layer: u8, d: f64| {
+        let shape = PadShape::round(mm(d));
+        b.add_smd_pad(
+            None,
+            "F",
+            Point::mm(x, 5.0),
+            Layer::Copper(layer),
+            shape,
+            None,
+        )
+    };
+    round(&mut b, 9.0, 0, 1.0);
+    round(&mut b, 20.0, 1, 2.0);
+    let two_areas = round(&mut b, 30.0, 0, 0.1);
+    b.add_via(Point::mm(50.0, 5.0), mm(0.6), mm(0.3), None);
+    // a pad of two copper areas: 28 to 29 mm and 31 to 32 mm
+    for x in [28.0, 31.0] {
+        let area = Rect::new(Point::mm(x, 4.0), Point::mm(x + 1.0, 6.0));
+        let shape = tr_model::Shape {
+            outer: tr_model::Contour::rect(area),
+            holes: vec![],
+        };
+        let r = b.add_region(Layer::Copper(0), shape, tr_model::RegionKind::Copper, None);
+        b.region_mut(r).unwrap().pad = Some(two_areas);
+    }
+    // no size at all: reported, not silently missing
+    round(&mut b, 40.0, 0, 0.0);
+    let board = b.build();
+    let f = interactive_bom(&board, &[], 0, &INFO, "x.html".into());
+    assert_eq!(f.skipped, [("pad with an empty or zero-size shape", 1)]);
+    let d = data(&String::from_utf8(f.bytes).unwrap());
+    let top = outline_points(d["free"][0].as_str().unwrap());
+    assert_eq!(top.len(), 4);
+    assert_eq!(extent(&top), [8.5, 4.0, 32.0, 6.0]);
+    let bottom = extent(&outline_points(d["free"][1].as_str().unwrap()));
+    for (got, want) in bottom.into_iter().zip([19.0, 4.0, 21.0, 6.0]) {
+        assert!((got - want).abs() < 0.001, "{bottom:?}");
+    }
+}
+
+#[test]
+fn a_parameter_says_which_part_has_which_value() {
+    let mut b = BoardBuilder::new(2, mm(1.6));
+    for (name, maker) in [("R1", "A"), ("R2", "B"), ("R3", "A")] {
+        let c = b.add_component(name, "R0603", Point::ORIGIN, 0.0, Side::Top);
+        let parameters = &mut b.component_mut(c).unwrap().parameters;
+        parameters.insert("Maker".into(), maker.into());
+        parameters.insert("Power".into(), "0.1 W".into());
+    }
+    let board = b.build();
+    let d = data(&page(&board, &as_designed(&board)));
+    let want = serde_json::json!([
+        ["Maker", [["A", ["R1", "R3"]], ["B", ["R2"]]]],
+        ["Power", [["0.1 W"]]]
+    ]);
+    assert_eq!(d["variants"][0]["lines"][0]["params"], want);
+}
+
+#[test]
 fn a_board_without_outline_and_parts_still_gives_a_page() {
     let board = BoardBuilder::new(2, mm(1.6)).build();
     let d = data(&page(&board, &as_designed(&board)));

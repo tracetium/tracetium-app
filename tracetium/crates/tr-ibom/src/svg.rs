@@ -126,10 +126,52 @@ pub(crate) fn bar(out: &mut String, a: P, b: P, width: f64) {
 }
 
 /// The aperture `ap` of `img` flashed at `at`.
-pub(crate) fn flash(out: &mut String, img: &LayerImage, ap: u32, at: Pt) {
-    let Some((shape, _)) = img.apertures.list.get(ap as usize) else {
-        return;
+fn flash(out: &mut String, img: &LayerImage, ap: u32, at: Pt) {
+    match img.apertures.list.get(ap as usize) {
+        Some((ApShape::Outline(k), _)) => outline(out, &img.apertures.outlines[*k as usize], at),
+        Some((shape, _)) => standard(out, *shape, at),
+        None => {}
+    }
+}
+
+/// An outline with its holes, given around `at`.
+pub(crate) fn outline(out: &mut String, contours: &[Vec<Pt>], at: Pt) {
+    for (i, c) in contours.iter().enumerate() {
+        let pts: Vec<P> = c.iter().map(|q| xy(at + *q)).collect();
+        polygon(out, &pts, i == 0);
+    }
+}
+
+/// Smallest and largest X and Y of a closed contour with arcs, in millimetres; `None` without points.
+pub(crate) fn extent(v: &[RVert]) -> Option<[f64; 4]> {
+    let mut e: Option<[f64; 4]> = None;
+    let mut add = |(x, y): P| {
+        let e = e.get_or_insert([x, y, x, y]);
+        *e = [e[0].min(x), e[1].min(y), e[2].max(x), e[3].max(y)];
     };
+    for (i, a) in v.iter().enumerate() {
+        add(xy(a.p));
+        let Some((c, ccw)) = a.arc else { continue };
+        let (a, b, c) = (xy(a.p), xy(v[(i + 1) % v.len()].p), xy(c));
+        let (from, to) = if ccw { (a, b) } else { (b, a) };
+        let angle = |p: P| (p.1 - c.1).atan2(p.0 - c.0);
+        let after = |t: f64| (t - angle(from)).rem_euclid(std::f64::consts::TAU);
+        let r = (a.0 - c.0).hypot(a.1 - c.1);
+        // the rightmost, highest, leftmost and lowest point of the circle, where the arc passes them
+        for (k, d) in [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)]
+            .into_iter()
+            .enumerate()
+        {
+            if a == b || after(k as f64 * std::f64::consts::FRAC_PI_2) <= after(angle(to)) {
+                add((c.0 + r * d.0, c.1 + r * d.1));
+            }
+        }
+    }
+    e
+}
+
+/// A standard shape at `at` ([`ApShape::Outline`] has its points elsewhere: [`outline`]).
+pub(crate) fn standard(out: &mut String, shape: ApShape, at: Pt) {
     let o = xy(at);
     let turned = |x: f64, y: f64, mdeg: i32| {
         let (s, c) = (f64::from(mdeg) / 1000.0).to_radians().sin_cos();
@@ -146,7 +188,7 @@ pub(crate) fn flash(out: &mut String, img: &LayerImage, ap: u32, at: Pt) {
         let (a, b) = (turned(-x, -y, rot), turned(x, y, rot));
         bar(out, a, b, mm(w.min(h)));
     };
-    match *shape {
+    match shape {
         ApShape::Circle(d) => circle(out, o, mm(d) / 2.0, true),
         ApShape::Donut { outer, inner } => {
             circle(out, o, mm(outer) / 2.0, true);
@@ -178,12 +220,7 @@ pub(crate) fn flash(out: &mut String, img: &LayerImage, ap: u32, at: Pt) {
             }
             out.push('Z');
         }
-        ApShape::Outline(k) => {
-            for (i, c) in img.apertures.outlines[k as usize].iter().enumerate() {
-                let pts: Vec<P> = c.iter().map(|q| (o.0 + mm(q.x), o.1 + mm(q.y))).collect();
-                polygon(out, &pts, i == 0);
-            }
-        }
+        ApShape::Outline(_) => {}
     }
 }
 
@@ -285,6 +322,26 @@ mod tests {
             d((1.0, 0.0), (1.0, 0.0), true),
             "A1 1 0 0 1 -1 0A1 1 0 0 1 1 0"
         );
+    }
+
+    #[test]
+    fn an_arc_reaches_as_far_as_it_goes_and_no_further() {
+        let v = |x: i64, y: i64, arc| RVert {
+            p: Pt {
+                x: x * 1_000_000,
+                y: y * 1_000_000,
+            },
+            arc,
+        };
+        let c = Pt { x: 0, y: 0 };
+        // a quarter of a circle of radius 5 through the far points of neither axis but its ends
+        let quarter = [v(5, 0, Some((c, true))), v(0, 5, None)];
+        assert_eq!(extent(&quarter), Some([0.0, 0.0, 5.0, 5.0]));
+        let rest = [v(5, 0, Some((c, false))), v(0, 5, None)];
+        assert_eq!(extent(&rest), Some([-5.0, -5.0, 5.0, 5.0]));
+        let circle = [v(5, 0, Some((c, true)))];
+        assert_eq!(extent(&circle), Some([-5.0, -5.0, 5.0, 5.0]));
+        assert_eq!(extent(&[]), None);
     }
 
     #[test]

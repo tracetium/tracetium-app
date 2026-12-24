@@ -33,7 +33,7 @@
         if (index !== null) v.parts[index] = item;
         return item;
       });
-      l.text = [l.value, l.footprint, ...l.parts.map((p) => p[0]), ...l.params.flat()].join('\n').toLowerCase();
+      l.text = [l.value, l.footprint, ...l.parts.map((p) => p[0]), ...l.params.flatMap(([k, v]) => [k, ...v.map((x) => x[0])])].join('\n').toLowerCase();
     });
   }
   const itemOf = (index) => (data.variants[variant] ? data.variants[variant].parts[index] : undefined);
@@ -187,9 +187,11 @@
       chips.append(el('label', {}, tick, ' ', name, el('span', { className: 'weak', textContent: where })));
     }
     detail.replaceChildren(
-      el('h2', { textContent: [plural(l.items.length, 'part'), l.value, l.footprint].filter(Boolean).join(' · ') }),
+      el('h2', { textContent: [plural(l.items.length, 'part'), l.value, l.footprint].filter((t) => t.trim()).join(' · ') }),
       ...(l.fitted ? [] : [el('p', { textContent: 'Not fitted in this variant.' })]), chips,
-      ...l.params.map(([k, v]) => el('p', {}, el('span', { className: 'weak', textContent: k + ': ' }), v)));
+      ...l.params.map(([k, values]) => el('p', {}, el('span', { className: 'weak', textContent: k + ': ' }),
+        // parts of one value and footprint may still differ here: which part has which
+        values.map(([v, names]) => (names ? (v || '–') + ' (' + names.join(', ') + ')' : v)).join(', '))));
   }
 
   function select(newLine, newPart) {
