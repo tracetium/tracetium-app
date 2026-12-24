@@ -11,8 +11,9 @@ pub(super) fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
 
 /// QUEUE Q-477: Child.SchDoc – Place › Wire: a click on the end of R1 pin 1 ends the wire from (4000,3000), the next
 /// click starts another one, which a click on the wire of R1 pin 2 at (4000,2000) ends; the third one (6000,1000) →
-/// (6500,1000) goes on after a double-click and is ended by Esc; Esc with only a start point gives that up, the next
-/// one ends the command. The install tests check the three saved wires.
+/// (6500,1000) goes on after a double-click and is ended by Esc; a click at (6500,2000) fixes only the first segment of the
+/// fourth one from (6000,1500), and the fifth one, which goes on from its end, becomes part of it; Esc with only a start
+/// point gives that up, the next one ends the command. The install tests check the four saved wires.
 fn wire_end(arg: &str) -> Option<Vec<(String, Step)>> {
     let k = |path: &str, s: Step| (c(path), s);
     let key = |name: &str, kk: egui::Key| (c(name), Step::Key(kk, egui::Modifiers::NONE));
@@ -68,6 +69,15 @@ fn wire_end(arg: &str) -> Option<Vec<(String, Step)>> {
         k("settle", Step::Frames(3)),
         wire_on(),
     ]);
+    v.extend(at("wire 4 starts at (6000,1500) mil", 6000.0, 1500.0));
+    v.extend(at("a click fixes the first segment only", 6500.0, 2000.0));
+    v.push(key("Esc drops the second segment", egui::Key::Escape));
+    v.push(k("settle", Step::Frames(3)));
+    v.extend(at("wire 5 starts at the end of wire 4", 6500.0, 1500.0));
+    v.extend(at("wire 5 to (7000,1500) mil", 7000.0, 1500.0));
+    v.push(key("Esc ends it, both are one wire", egui::Key::Escape));
+    v.push(k("settle", Step::Frames(3)));
+    v.push(wire_on());
     v.extend(at("a start point at (7000,1000) mil", 7000.0, 1000.0));
     v.extend([
         key("Esc gives the start point up", egui::Key::Escape),

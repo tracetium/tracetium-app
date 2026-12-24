@@ -17,6 +17,7 @@ pub mod autotext;
 pub mod board;
 mod contacts;
 pub mod junctions;
+mod place_line;
 pub mod was;
 pub mod wiring;
 pub use assembly::{AssemblyCommand, AssemblyEditor, AssemblyTxn};

@@ -204,6 +204,7 @@ fn auto_wire_to_a_pin_end_reaches_it_from_outside() {
 }
 
 /// Q-477: the objects whose electrical point ends the wire, and those that end the bus (measured in RefEDA).
+/// UNVERIFIED for the bus: a sheet entry, a plain label and a plain port.
 #[test]
 fn a_wire_and_a_bus_end_on_the_measured_objects() {
     use tr_io_refeda::schdoc::new;

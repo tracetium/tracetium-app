@@ -123,10 +123,30 @@ pub fn click_points(
     v
 }
 
+/// One click of Place › Wire (`bus`: Place › Bus) at `to`: the vertices it adds after `from` and whether it ends the
+/// line ([`ends_line`]). A click that ends nothing fixes only the first of the two shown segments, the second one
+/// follows the cursor on (measured in RefEDA in the 90° mode, Q-477; UNVERIFIED for 45°).
+pub fn place_click(
+    (mode, corner_end): (WireMode, bool),
+    from: Point,
+    to: Point,
+    sheet: &Sheet,
+    bus: bool,
+    timeout: Duration,
+) -> (Vec<Point>, bool) {
+    let mut add = click_points(mode, corner_end, from, to, sheet, timeout);
+    let ends = !add.is_empty() && ends_line(sheet, to, bus);
+    if !ends && mode.has_sub_mode() {
+        add.truncate(1);
+    }
+    (add, ends)
+}
+
 /// Does a click at `p` end the wire (`bus`: the bus) being placed? Measured in RefEDA (Q-477): a wire ends on every
 /// electrical point of another object – anywhere on a wire or bus, the end of a shown pin, a port end, sheet entry,
 /// power port, net label, No ERC marker, bus entry and harness entry; a bus ends on another bus, a bus label and a port
-/// with a bus name, not on a wire. The command itself goes on.
+/// with a bus name, not on a wire. The command itself goes on. UNVERIFIED: a sheet entry with a bus name as the end of
+/// a bus.
 pub fn ends_line(sheet: &Sheet, p: Point, bus: bool) -> bool {
     let at = |o: &SchObject| connection_points(sheet, o).contains(&p);
     let on = |o: &SchObject| o.points.windows(2).any(|w| on_segment(p, w[0], w[1]));

@@ -1716,7 +1716,8 @@ foreach ($wm17W in $wm17Wires) {
 $wiremodeOk = $wm17Diag -and $wm17Any -and $wm17Auto -and ($uwm17.ok -eq $true) -and ($uwm17.steps_done -eq $uwm17.steps_total)
 $sheetsOk = $sheetsOk -and $wiremodeOk; Note-Sheets 'install_test.ps1:1046 $sheetsOk = $sheetsOk -and $wiremodeOk'
 Write-Host "Q-017 wiremode $wm17Diag $wm17Any $wm17Auto"
-# QUEUE Q-477: wireend on Child.SchDoc (file units of 10 mil) - the wires ended by a pin end, by another wire and by Esc
+# QUEUE Q-477: wireend on Child.SchDoc (file units of 10 mil) - the wires ended by a pin end, by another wire and by Esc,
+# two wires joined at their ends
 $uwe477 = Read-Json (Join-Path $Out "ui_script_wireend.json")
 $we477Text = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_wireend") "Child.SchDoc")))
 $we477Ends = @()
@@ -1734,7 +1735,7 @@ foreach ($we477R in ($we477Text -split "\|RECORD=" | Select-Object -Skip 1)) {
     }
     $we477Ends += ($we477P -join ";")
 }
-$we477Saved = ($we477Ends -contains "400,300;300,340") -and ($we477Ends -contains "400,150;400,200") -and ($we477Ends -contains "600,100;650,100") -and ($we477Ends.Count -eq 5)
+$we477Saved = ($we477Ends -contains "400,300;300,340") -and ($we477Ends -contains "400,150;400,200") -and ($we477Ends -contains "600,100;650,100") -and ($we477Ends -contains "600,150;700,150") -and ($we477Ends.Count -eq 6)
 $wireendOk = $we477Saved -and ($uwe477.ok -eq $true) -and ($uwe477.steps_done -eq $uwe477.steps_total)
 $sheetsOk = $sheetsOk -and $wireendOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $wireendOk'
 Write-Host "Q-477 wireend $we477Saved $($we477Ends -join ' | ')"

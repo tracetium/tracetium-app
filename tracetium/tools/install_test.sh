@@ -1220,13 +1220,14 @@ wiremode_ok = wiremode_saved == [True] * 3 and uwm17.get("ok") is True and uwm17
 sheets_ok = sheets_ok and wiremode_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and wiremode_ok")
 print("Q-017 wiremode", wiremode_saved, _wm17_auto, file=sys.stderr)
-# QUEUE Q-477: wireend on Child.SchDoc (file units of 10 mil) – the wires ended by a pin end, by another wire and by Esc
+# QUEUE Q-477: wireend on Child.SchDoc (file units of 10 mil) – the wires ended by a pin end, by another wire and by Esc,
+# two wires joined at their ends
 uwe477 = json.load(open(os.path.join(sys.argv[6], "ui_script_wireend.json")))
 _we477 = open(os.path.join(sys.argv[6], "sample_wireend", "Child.SchDoc"), "rb").read()
 _we477_wires = [_wm17_pts(r.split(b"\x00")[0] + b"|") for r in _we477.split(b"|RECORD=")[1:] if r.startswith(b"27|")]
 _we477_ends = [(w[0], w[-1]) for w in _we477_wires if w]
-wireend_saved = [e in _we477_ends for e in [((400, 300), (300, 340)), ((400, 150), (400, 200)), ((600, 100), (650, 100))]] + [len(_we477_wires) == 5]
-wireend_ok = wireend_saved == [True] * 4 and uwe477.get("ok") is True and uwe477.get("steps_done") == uwe477.get("steps_total")
+wireend_saved = [e in _we477_ends for e in [((400, 300), (300, 340)), ((400, 150), (400, 200)), ((600, 100), (650, 100)), ((600, 150), (700, 150))]] + [len(_we477_wires) == 6]
+wireend_ok = wireend_saved == [True] * 5 and uwe477.get("ok") is True and uwe477.get("steps_done") == uwe477.get("steps_total")
 sheets_ok = sheets_ok and wireend_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and wireend_ok")
 print("Q-477 wireend", wireend_saved, _we477_ends, file=sys.stderr)
