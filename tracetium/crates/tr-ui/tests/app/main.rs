@@ -65,6 +65,7 @@ mod footprint_new_pad_designator;
 mod fpwizard;
 mod free_documents;
 mod gestures;
+mod glyphs;
 mod guides;
 mod harness_lib_doc;
 mod harness_mate;
