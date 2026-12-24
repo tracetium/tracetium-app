@@ -483,3 +483,57 @@ fn the_bill_of_materials_comes_from_the_board_or_from_the_compiled_schematic() {
     assert_eq!(again, from_board);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The operations of a Gerber file: flashes, draws and regions.
+fn operations(gerber: &[u8]) -> usize {
+    let text = String::from_utf8_lossy(gerber);
+    let of = |what: &str| text.lines().filter(|l| l.ends_with(what)).count();
+    of("D03*") + of("D01*") + of("G36*")
+}
+
+/// QUEUE Q-288: a part the current variant does not fit gets no paste in the order package, in the Gerber files and in
+/// those of an OutJob; copper and mask stay, and Messages says it. Without a variant every part has its paste.
+#[test]
+fn the_paste_of_every_gerber_output_follows_the_variant() {
+    let note = "[Info] No paste for 1 part the current variant does not fit";
+    let mut pads = Vec::new();
+    for variant in [None, Some("Without R1".to_string())] {
+        let tag = format!("paste-{}", variant.is_some());
+        let (mut h, dir) = harness(&tag, BOARD);
+        h.state_mut().variant = variant.clone();
+        // the order package
+        h.state_mut().open_order_pcb(BOARD);
+        built(&mut h);
+        let (pkg, _) = h.state().order_pcb.as_ref().unwrap().built.clone().unwrap();
+        let of = |n: &str| operations(&pkg.files.iter().find(|f| f.name == n).unwrap().bytes);
+        let order = ["paste_top", "mask_top", "copper_l1"].map(|n| of(&format!("gerber/{n}.gbr")));
+        // File › Fabrication Outputs › Gerber Files + NC Drill
+        let files = h
+            .state_mut()
+            .generate_outputs(BOARD, tr_ui::OutputKind::Gerber);
+        let file = |ends: &str| {
+            let path = files.iter().find(|p| p.ends_with(ends)).unwrap();
+            operations(&std::fs::read(path).unwrap())
+        };
+        let gerber = ["paste_top.gbr", "mask_top.gbr", "copper_l1.gbr"].map(file);
+        assert_eq!(gerber, order);
+        let said = h.state().messages.iter().any(|m| m == note);
+        assert_eq!(said, variant.is_some(), "{:?}", h.state().messages);
+        // the Gerber X2 output of the OutJob
+        let files = h.state_mut().generate_outjob("Demo.OutJob");
+        let paste = files.iter().find(|p| {
+            let name = p.file_name().unwrap().to_string_lossy();
+            name.contains("Paste") && name.contains("Top")
+        });
+        let paste = operations(&std::fs::read(paste.expect("a paste file")).unwrap());
+        assert_eq!(paste, gerber[0]);
+        let said = h.state().messages.iter().filter(|m| m.contains("No paste"));
+        let want = "[Info] Gerber X2 Files: No paste for 1 part the current variant does not fit";
+        let want: Vec<&str> = variant.iter().map(|_| want).collect();
+        assert_eq!(said.collect::<Vec<_>>(), want);
+        pads.push(gerber);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    assert!(pads[0][0] > pads[1][0], "{pads:?}");
+    assert_eq!(pads[0][1..], pads[1][1..]);
+}

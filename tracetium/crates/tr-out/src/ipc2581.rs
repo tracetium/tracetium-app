@@ -1352,7 +1352,8 @@ pub(crate) fn ipc2581_cached(
             }
         }
     }
-    // Layer features
+    // Layer features; the paste layers leave out the parts the variant does not fit, as in the Gerber files
+    let omit = variant.not_fitted_ids(board);
     for l in &layers {
         if let LayerSource::Image(ol) = l.source {
             let mut img = crate::fab_layer_image_cached(
@@ -1361,7 +1362,7 @@ pub(crate) fn ipc2581_cached(
                 &crate::FabOptions {
                     silk_clip: opts.silk_clip,
                 },
-                &Default::default(),
+                &omit,
                 cache,
             );
             // RefEDA's IPC-2581 lists the pad of every unplated hole on each copper layer it spans, also when the hole

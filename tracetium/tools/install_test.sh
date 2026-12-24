@@ -2596,6 +2596,28 @@ q116_ok = orderpcb_saved == [True] * 7 and uq116.get("ok") is True and uq116.get
 sheets_ok = sheets_ok and q116_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and q116_ok")
 print("Q-116 orderpcb", orderpcb_saved, file=sys.stderr)
+# QUEUE Q-288: ordervariant – the variant Without R1 in the order package and in the Gerber files of the File menu: the
+# paste file has the other pads of the board and not the two of R1, copper and mask have them, no R1 in pick-and-place
+uq288 = json.load(open(os.path.join(sys.argv[6], "ui_script_ordervariant.json")))
+_v288d = os.path.join(sys.argv[6], "sample_ordervariant", "Project Outputs for Demo")
+_v288p = os.path.join(_v288d, "Order", "Demo_Demo.zip")
+_v288z = {}
+if os.path.isfile(_v288p):
+    with _zf116.ZipFile(_v288p) as _z:
+        _v288z = {n: _z.read(n).decode("utf-8") for n in _z.namelist()}
+def _v288n(text):
+    return [text.count(xy) for xy in ("X14478000Y15240000D03*", "X16002000Y15240000D03*", "X6400000Y6600000D03*")]
+def _v288f(name):
+    p = os.path.join(_v288d, "Gerber", name)
+    return open(p, encoding="utf-8").read() if os.path.isfile(p) else ""
+ordervariant_saved = [_v288n(_v288z.get("gerber/paste_top.gbr", "")) == [0, 0, 1],
+                      all(_v288n(_v288z.get(f"gerber/{n}.gbr", "")) == [1, 1, 1] for n in ("copper_l1", "mask_top")),
+                      "Designator" in _v288z.get("assembly/pick_place.csv", "") and "R1" not in _v288z.get("assembly/pick_place.csv", "R1"),
+                      _v288n(_v288f("paste_top.gbr")) == [0, 0, 1] and _v288n(_v288f("copper_l1.gbr")) == [1, 1, 1]]
+q288_ok = ordervariant_saved == [True] * 4 and uq288.get("ok") is True and uq288.get("steps_done") == uq288.get("steps_total")
+sheets_ok = sheets_ok and q288_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and q288_ok")
+print("Q-288 ordervariant", ordervariant_saved, file=sys.stderr)
 # QUEUE Q-050: PCB → schematic. backsync – Design › Update Schematics took the board's designator (R7), comment (4k7)
 # and footprint (R0603; the sheet had been changed to R0805) into Child.SchDoc: the saved sheet has all three and the
 # saved board its comment. showdiff – decisions in opposite directions from ONE change order: the saved sheet has the

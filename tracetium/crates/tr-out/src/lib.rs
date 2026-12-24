@@ -237,7 +237,8 @@ pub fn output_package(
 }
 
 /// [`output_package`] with [`FabOptions`]: the silk clip applies to the Gerber set, IPC-2581 and ODB++ alike (the
-/// documentation PDF keeps the silk as drawn).
+/// documentation PDF keeps the silk as drawn), and so does the variant: their paste layers leave out the parts it does
+/// not fit.
 pub fn output_package_with(
     board: &Board,
     variant: &assembly::Variant,
@@ -311,6 +312,7 @@ pub fn output_package_with(
         board,
         &odbpp::OdbOptions {
             silk_clip: fab.silk_clip,
+            variant: variant.clone(),
             ..Default::default()
         },
         cache,
