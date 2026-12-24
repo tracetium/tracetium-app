@@ -176,7 +176,8 @@ fn layer_names(b: &Board) -> Vec<String> {
     copper.collect()
 }
 
-/// Calculates. `None`: cancelled. The solver looks at `cancel` too, so a cancel ends each stage early.
+/// Calculates. `None`: cancelled. The solver looks at `cancel` too; reading the board and making the tables, each short
+/// beside the solver, run to their end.
 pub fn analyse(
     board: Arc<Board>,
     inputs: Inputs,

@@ -354,7 +354,7 @@ fn a_cancelled_run_leaves_the_result() {
 
 /// X2: a cancel reaches the solver at work, which ends early instead of calculating to its end for nobody.
 #[test]
-fn a_cancel_ends_the_solver_early() {
+fn timing_a_cancel_ends_the_solver_early() {
     use std::time::{Duration, Instant};
     let mut h = ready("cancel-solver");
     run(&mut h, "Run Analysis");
