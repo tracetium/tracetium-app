@@ -26,6 +26,7 @@ mod board_props;
 pub mod boardops;
 pub mod closecmd;
 pub mod complinks;
+pub mod component_rule_check;
 pub mod connections;
 pub mod convert;
 pub mod copytext;
@@ -1486,6 +1487,8 @@ fn esc_closes<R>(ctx: &egui::Context, resp: &Option<egui::InnerResponse<R>>, ope
         let top = m.areas().top_layer_id(egui::Order::Middle);
         (top, top.is_some_and(|t| m.areas().is_visible(&t)))
     });
+    // the button of the beta notice is no dialog, a board opened behind a dialog puts it on top
+    let top_shown = top_shown && !top.is_some_and(|t| editor_beta_banner::is_notice(ctx, t));
     if top == Some(layer) || !top_shown {
         ctx.data_mut(|d| d.insert_temp(egui::Id::new(DIALOG_FRONT), layer));
     }
@@ -1756,6 +1759,8 @@ pub struct TracetiumApp {
     /// Q-408: the Find Text window and its last search.
     pub find_text: find_text::FindText,
     pub replace_text: replace_text::ReplaceText,
+    /// Q-508: Component Rule Check of the library in front.
+    pub component_rule_check: component_rule_check::ComponentRuleCheck,
     pub sheet_align: sheet_align::SheetAlign,
     /// Q-025: the open Find Similar Objects window.
     pub find_similar: Option<find_similar::FindSimilar>,
@@ -2155,6 +2160,7 @@ impl TracetiumApp {
             last_matches: Vec::new(),
             find_text: Default::default(),
             replace_text: Default::default(),
+            component_rule_check: Default::default(),
             sheet_align: Default::default(),
             find_similar: None,
             post_filter: None,
@@ -6168,6 +6174,7 @@ impl TracetiumApp {
         self.jump_window(ui);
         self.find_text_window(ui);
         self.replace_text_window(ui);
+        self.component_rule_check_window(ui);
         self.align_windows(ui);
         self.find_similar_window(&ui.ctx().clone());
         self.connections_windows(ui);
@@ -9938,6 +9945,7 @@ impl TracetiumApp {
                 self.tool = Some(Tool::BoardMeasure(None));
                 ui.close();
             }
+            self.component_rule_check_menu_item(ui); // Q-508
             ui.separator();
             if ui
                 .add_enabled(board.is_some(), egui::Button::new("Bill of Materials"))

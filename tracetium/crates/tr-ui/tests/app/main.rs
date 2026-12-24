@@ -33,6 +33,7 @@ mod board_undrawn_q227;
 mod close_commands;
 mod close_prompt;
 mod compile_mask_q119;
+mod component_rule_check;
 mod connections;
 mod connections_q093;
 mod connections_q123;

@@ -143,6 +143,7 @@ impl TracetiumApp {
             close_prompt,
             unapplied_ask,
             replace_text,
+            component_rule_check,
             prj_end,
             entry_sync,
             param_manager,
@@ -251,6 +252,7 @@ impl TracetiumApp {
         *unapplied_ask = None;
         // the window and what was typed into it stay
         replace_text.project_changed();
+        component_rule_check.project_changed();
         *prj_end = None;
         *entry_sync = None;
         *param_manager = None;
