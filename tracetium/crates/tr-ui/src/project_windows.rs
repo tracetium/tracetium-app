@@ -96,6 +96,7 @@ impl TracetiumApp {
             autotune,
             pour_manager,
             edit_net,
+            place_image,
             drc_run,
             dfm_dialog,
             dfm_run,
@@ -185,6 +186,7 @@ impl TracetiumApp {
         close_of(autotune, gone, |w| &w.doc);
         close_of(pour_manager, gone, |w| &w.doc);
         close_of(edit_net, gone, |w| &w.doc);
+        close_of(place_image, gone, |w| &w.doc);
         close_of(dfm_dialog, gone, |w| &w.doc);
         close_of(paste_special, gone, |w| w);
         close_of(kicad_part, gone, |w| &w.doc);
@@ -508,6 +510,8 @@ mod tests {
         "assembly_picker",
         "was_picker",
         "was_picker_unavailable",
+        "image_picker",
+        "image_picker_unavailable",
         "assembly_picker_unavailable",
         "folder_picker_unavailable",
         "save_picker",

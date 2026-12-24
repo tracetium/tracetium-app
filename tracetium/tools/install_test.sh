@@ -1080,6 +1080,15 @@ arrangerect_ok = arrangerect_saved == [True] * 2 and uar398.get("ok") is True an
 sheets_ok = sheets_ok and arrangerect_ok
 note_sheets("install_test.sh Q-398 arrangerect_ok")
 print("Q-398 arrangerect", arrangerect_saved, uar398.get("steps_done"), "/", uar398.get("steps_total"), file=sys.stderr)
+# QUEUE Q-504: placeimage – Place › Image…: the saved Demo.PcbDoc has two regions on Bottom Overlay, in both region streams,
+# one of them with one hole (the u16 eight bytes before the text of the record)
+upi504 = json.load(open(os.path.join(sys.argv[6], "ui_script_placeimage.json")))
+_pi504 = open(os.path.join(sys.argv[6], "sample_placeimage", "Demo.PcbDoc"), "rb").read()
+placeimage_holes = sorted(x[-8] for x in _pi504.split(b"V7_LAYER=BOTTOMOVERLAY|")[:-1])
+placeimage_ok = placeimage_holes == [0, 0, 1, 1] and upi504.get("ok") is True and upi504.get("steps_done") == upi504.get("steps_total")
+sheets_ok = sheets_ok and placeimage_ok
+note_sheets("install_test.sh Q-504 placeimage_ok")
+print("Q-504 placeimage", placeimage_holes, upi504.get("steps_done"), "/", upi504.get("steps_total"), file=sys.stderr)
 # QUEUE Q-395: boardorigin – Edit › Origin › Set: the board record of the saved Demo.PcbDoc has the clicked origin
 uo395 = json.load(open(os.path.join(sys.argv[6], "ui_script_boardorigin.json")))
 _o395 = open(os.path.join(sys.argv[6], "sample_boardorigin", "Demo.PcbDoc"), "rb").read()

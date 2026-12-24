@@ -37,6 +37,7 @@ mod board_paste_class;
 mod board_paste_special;
 mod board_place_dimension;
 mod board_place_fill;
+mod board_place_image;
 mod board_place_polygon;
 mod board_place_region;
 mod board_place_string;
