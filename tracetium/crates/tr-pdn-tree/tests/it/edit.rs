@@ -492,6 +492,48 @@ fn a_diode_against_its_direction_draws_nothing() {
     }
 }
 
+/// A resistor or a diode to the return does not make a rail 0 V: without a given voltage the rail has none, and the
+/// current of the part is not known.
+#[test]
+fn a_part_to_the_return_gives_a_rail_no_voltage() {
+    for drop in [0, 700_000] {
+        for turned in [false, true] {
+            let (mut t, u1, u2) = Setup::complete();
+            for id in [u1, u2] {
+                if let DeviceKind::Regulator { v_out_uv, .. } = &mut t.device(id).kind {
+                    *v_out_uv = None;
+                }
+            }
+            let pins = |net| Pins {
+                net,
+                pins: vec!["1".into()],
+            };
+            let (mut a, mut b) = (pins(t.id("CORE")), pins(t.id("RET")));
+            if turned {
+                std::mem::swap(&mut a, &mut b);
+            }
+            let kind = DeviceKind::Series {
+                r_uohm: Some(3_300_000),
+                v_drop_uv: Some(drop),
+                a,
+                b,
+            };
+            let component = ComponentRef {
+                designator: "R1".into(),
+                source_key: None,
+            };
+            let r1 = t.doc.add_device(component, kind, &mut t.ids);
+            let volts = voltages(&t.doc);
+            for net in ["CORE", "MAIN"] {
+                assert_eq!(volts.nets.get(&t.id(net)), None, "{net}");
+            }
+            let core = t.draw("CORE");
+            assert_eq!((core.ua, &core.unknown[..]), (1_000_000, &[r1][..]));
+            assert!(t.draw("VIN_RAW").unknown.contains(&r1));
+        }
+    }
+}
+
 /// A stored reference keeps its link when the design is numbered anew.
 #[test]
 fn a_renumbered_component_is_still_the_same_part() {

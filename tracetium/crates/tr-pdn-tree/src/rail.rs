@@ -22,13 +22,15 @@ pub struct Voltages {
 /// The nominal voltage of every net against the return nets, which are all at 0 V.
 ///
 /// Voltages come from sources and regulator outputs; a series part passes them on, less its fixed drop. The voltage
-/// lost in resistance is not counted: it depends on the current. A negative rail is one whose source holds it below
+/// lost in resistance is not counted: it depends on the current. A series part between a rail and the return is a load
+/// of the rail and gives it no voltage: the rail does not become 0 V, it stays unknown until a source says more. A negative rail is one whose source holds it below
 /// the return; without a return net nothing has a voltage.
 pub fn voltages(doc: &PowerNetwork) -> Voltages {
     let mut out = Voltages::default();
     for n in doc.nets.iter().filter(|n| n.role == NetRole::Ground) {
         out.nets.insert(n.id, 0);
     }
+    let ground = |net: OurId| doc.net(net).map(|n| n.role) == Some(NetRole::Ground);
     // (from, to, volts from `from` to `to`)
     let mut given: Vec<(OurId, OurId, i64)> = Vec::new();
     let mut series: Vec<(OurId, OurId, i64)> = Vec::new();
@@ -48,7 +50,9 @@ pub fn voltages(doc: &PowerNetwork) -> Voltages {
             } => given.push((out_neg.net, out_pos.net, *v)),
             DeviceKind::Series {
                 v_drop_uv, a, b, ..
-            } => series.push((a.net, b.net, v_drop_uv.unwrap_or(0).saturating_neg())),
+            } if ground(a.net) == ground(b.net) => {
+                series.push((a.net, b.net, v_drop_uv.unwrap_or(0).saturating_neg()));
+            }
             _ => {}
         }
     }
