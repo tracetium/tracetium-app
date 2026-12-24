@@ -285,10 +285,12 @@ is not one a tool generates for an unnamed net (`Net<designator>_<pin>`, `Net-(�
   Project… is the application's own window: a path field and below it the sub-folders and board project files
   (`.PrjPcb`, `.kicad_pro`) of the folder the path points into – a click takes the row, Up goes one folder up. A
   project that lists several board documents shows them to pick one; one that lists none is refused with the reason.
-- The Projects panel lists every open assembly as a node of its own, `<name>.TrMbd` (`*` while modified), with its
+- The Projects panel lists every open assembly in its folder Free Documents (with the open harness libraries), as a
+  node of its own, `<name>.TrMbd` (`*` while modified; its folder beside it when two have the same name), with its
   board entries below as `MB1  Main.PrjPcb › Main.PcbDoc` (red when the project or the board document is missing).
   A click brings the assembly tab to the front and selects that row. The rows are read-only; a board is not opened
-  from there.
+  from there. Right-click on the assembly › Close closes it, Close All on the folder every document in it. Window ›
+  Close Documents and Close All include them, the project's own close commands do not.
 - The designator is edited in its cell (Enter commits, Esc cancels; an empty or used name is refused there). Delete
   removes the selected entry with its connectors and connections. Every edit is one Undo step named in Edit › Undo /
   Redo; IDs survive undo and redo; undoing back to the saved state makes the document unmodified again.

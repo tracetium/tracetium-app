@@ -3900,9 +3900,22 @@ fn rule_values_are_sentences_for_every_kind() {
                 th_pad: relief,
                 smd_pad: ConnectStyle::Direct,
                 via: ConnectStyle::NoConnect,
-                relief_angle: 90.0,
+                th_pad_angle: 90.0,
+                smd_pad_angle: 90.0,
+                via_angle: 90.0,
             },
             "through-hole pad: relief connect, 4 conductors 0.2500 mm wide, air gap 0.3000 mm; SMD pad: direct connect; via: no connect; conductors at 90°",
+        ),
+        (
+            K::PolygonConnectFull {
+                th_pad: relief,
+                smd_pad: relief,
+                via: ConnectStyle::NoConnect,
+                th_pad_angle: 135.0,
+                smd_pad_angle: 90.0,
+                via_angle: 90.0,
+            },
+            "through-hole pad: relief connect, 4 conductors 0.2500 mm wide, air gap 0.3000 mm, conductors at 135°; SMD pad: relief connect, 4 conductors 0.2500 mm wide, air gap 0.3000 mm, conductors at 90°; via: no connect",
         ),
         (
             K::PlaneConnectFull {

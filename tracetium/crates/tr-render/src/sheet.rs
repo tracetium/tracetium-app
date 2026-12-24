@@ -80,6 +80,8 @@ pub struct PaintStats {
     pub style_marks: usize,
     /// Power ports drawn per stored Style ordinal 0…10 (QUEUE Q-056; an unknown ordinal counts as Bar).
     pub power_styles: [usize; 11],
+    /// Off Sheet Connectors drawn (QUEUE Q-400).
+    pub off_sheet_connectors: usize,
     /// Texts drawn with the document's own font face (QUEUE Q-055, `sheet_fonts`) and texts still drawn with the UI
     /// font because their face is bound only from the next frame on.
     pub doc_font: usize,
@@ -889,8 +891,8 @@ enum TextAnchor {
     Just(u8),
     /// Horizontally centred, vertically on the baseline box like justification 0 (QUEUE Q-428).
     CentreOnBaseline,
-    /// A pin text on its measured baseline point.
-    Baseline { right_aligned: bool },
+    /// A text on its measured baseline point: starting at, centred on or ending at its x.
+    Baseline(egui::Align),
 }
 
 /// Row letter of zone `j` (0 = A … 25 = Z).
@@ -1194,7 +1196,11 @@ impl Ctx<'_> {
             s,
             font_id,
             orient,
-            TextAnchor::Baseline { right_aligned },
+            TextAnchor::Baseline(if right_aligned {
+                egui::Align::Max
+            } else {
+                egui::Align::Min
+            }),
             col,
         );
     }
@@ -1226,13 +1232,13 @@ impl Ctx<'_> {
         let just = match how {
             TextAnchor::Just(j) => j,
             TextAnchor::CentreOnBaseline => 1,
-            TextAnchor::Baseline { .. } => 6,
+            TextAnchor::Baseline(_) => 6,
         };
         let a = anchor(just);
         let size = galley.size();
         // offset of the anchor inside the unrotated text box
         let mut off = egui::vec2(a.x().to_factor() * size.x, a.y().to_factor() * size.y);
-        if let TextAnchor::Baseline { right_aligned } = how {
+        if let TextAnchor::Baseline(align) = how {
             let first = galley.rows.first().and_then(|r| {
                 r.row
                     .glyphs
@@ -1240,7 +1246,12 @@ impl Ctx<'_> {
                     .map(|g| (r.pos.x + g.pos.x, r.pos.y + g.pos.y))
             });
             if let Some((gx, gy)) = first {
-                off = egui::vec2(if right_aligned { size.x } else { gx }, gy);
+                let x = match align {
+                    egui::Align::Min => gx,
+                    egui::Align::Center => size.x / 2.0,
+                    egui::Align::Max => size.x,
+                };
+                off = egui::vec2(x, gy);
             }
         } else if just == 0 || matches!(how, TextAnchor::CentreOnBaseline) {
             let (name, bold) = font
@@ -1450,6 +1461,12 @@ fn cull_box(sheet: &Sheet, o: &SchObject) -> WRect {
     }
     if o.kind == SchKind::Port {
         r.include(o.location + Point::new(o.radius, o.radius));
+    }
+    if o.kind == SchKind::ParameterSet {
+        // the label starts beside the circle, so its extent is added to this box below
+        let reach = mil(crate::directive::REACH_MIL);
+        r.include(o.location + Point::new(reach, reach));
+        r.include(o.location - Point::new(reach, reach));
     }
     if kind_class(o.kind) == KindClass::Unsupported {
         // the placeholder text (font 1) starts beside the anchor
@@ -1881,6 +1898,25 @@ fn shapes_of(
                     }
                     cx.record_text(o.location, &shown, o, ink(o, false))
                 }
+            }
+            // stored as a power port, with a look of its own (QUEUE Q-400, crate::off_sheet)
+            SchKind::PowerPort if o.is_off_sheet_connector() => {
+                let c = ink(o, false);
+                let pen = view.len(mil(crate::off_sheet::PEN_MIL)).max(1.0);
+                for l in crate::off_sheet::segments(o) {
+                    cx.poly(&l, false, Stroke::new(pen, c), None);
+                }
+                if let Some(n) = crate::off_sheet::name_place(sheet, o) {
+                    let how = TextAnchor::Baseline(n.align);
+                    let k = cx.shapes.len();
+                    cx.text_anchored(n.at, &n.shown.text, n.font_id, 0, how, c);
+                    if let Some(t) = cx.shapes.get(k) {
+                        let bars = crate::net_label::bars(sheet, n.font_id, &n.shown, t, view, c);
+                        cx.stats.negation_bars += bars.len();
+                        cx.shapes.extend(bars);
+                    }
+                }
+                cx.stats.off_sheet_connectors += 1;
             }
             SchKind::PowerPort => {
                 // the symbol of the port's Style (QUEUE Q-056: 11 styles, crate::power)
