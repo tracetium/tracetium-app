@@ -95,6 +95,7 @@ impl TracetiumApp {
             matched,
             autotune,
             pour_manager,
+            stitching,
             edit_net,
             drc_run,
             dfm_dialog,
@@ -185,6 +186,11 @@ impl TracetiumApp {
         close_of(autotune, gone, |w| &w.doc);
         close_of(pour_manager, gone, |w| &w.doc);
         close_of(edit_net, gone, |w| &w.doc);
+        close_of(&mut stitching.window, gone, |w| &w.doc);
+        stitching.forget(match gone {
+            Gone::Project => None,
+            Gone::Document(d) => Some(d),
+        });
         close_of(dfm_dialog, gone, |w| &w.doc);
         close_of(paste_special, gone, |w| w);
         close_of(kicad_part, gone, |w| &w.doc);

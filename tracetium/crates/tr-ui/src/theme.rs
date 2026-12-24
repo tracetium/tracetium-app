@@ -1520,7 +1520,7 @@ mod tests {
             ("tr-ui/src/view3d.rs", "part_order", "user-color", 1),
             ("tr-ui/src/viewcfg.rs", "system_default", "user-color", 1),
             ("tr-ui/src/viewcfg.rs", "sections", "user-color", 1),
-            // canvas-overlay (18 entries, 60 hits)
+            // canvas-overlay (19 entries, 61 hits)
             ("tr-ui/src/assembly_3d.rs", "draw", "canvas-overlay", 1),
             ("tr-ui/src/connections.rs", "paint", "canvas-overlay", 1),
             ("tr-ui/src/dfm.rs", "paint", "canvas-overlay", 1),
@@ -1552,6 +1552,7 @@ mod tests {
             ),
             ("tr-ui/src/route/mod.rs", "lock_glyph", "canvas-overlay", 2),
             ("tr-ui/src/toast.rs", "show", "canvas-overlay", 1),
+            ("tr-ui/src/via_stitching.rs", "paint", "canvas-overlay", 1),
             ("tr-ui/src/violations.rs", "paint", "canvas-overlay", 2),
             ("tr-ui/src/zoom.rs", "run", "canvas-overlay", 2),
         ];

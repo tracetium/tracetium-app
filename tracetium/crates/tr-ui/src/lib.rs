@@ -115,6 +115,7 @@ pub mod textbench;
 pub mod theme;
 pub mod toast;
 pub mod tour;
+pub mod via_stitching;
 pub mod view3d;
 pub mod view3d_presets;
 pub mod viewcfg;
@@ -1757,6 +1758,8 @@ pub struct TracetiumApp {
     pub find_text: find_text::FindText,
     pub replace_text: replace_text::ReplaceText,
     pub sheet_align: sheet_align::SheetAlign,
+    /// Q-490: Tools › Via Stitching, its window and the groups placed since the boards were opened.
+    pub stitching: via_stitching::Stitching,
     /// Q-025: the open Find Similar Objects window.
     pub find_similar: Option<find_similar::FindSimilar>,
     /// Q-025: post-selection filter of the Properties panel – the selection it narrowed (document, full selection).
@@ -2156,6 +2159,7 @@ impl TracetiumApp {
             find_text: Default::default(),
             replace_text: Default::default(),
             sheet_align: Default::default(),
+            stitching: Default::default(),
             find_similar: None,
             post_filter: None,
             string_defaults: Default::default(),
@@ -4183,6 +4187,7 @@ impl TracetiumApp {
                 C::ParameterManager => self.open_param_manager(),
                 C::Align => self.align_palette(sheet_align::Cmd::Window),
                 C::MoveBy => self.align_palette(sheet_align::Cmd::MoveBy),
+                C::AddStitchingVias => self.open_stitching(),
                 C::FitDocument => {
                     if let Some(d) = &self.active_doc {
                         ctx.memory_mut(|m| {
@@ -6137,6 +6142,7 @@ impl TracetiumApp {
         self.matched_lengths_window(ui);
         self.auto_tune_window(ui);
         self.pour_manager_window(ui);
+        self.stitching_window(ui);
         self.edit_net_window(ui);
         self.locked_ask_window(ui);
         self.annotate_window(ui);
@@ -9630,6 +9636,7 @@ impl TracetiumApp {
                     ui.close();
                 }
             });
+            self.stitching_menu(ui);
             ui.menu_button("Polygon Pours", |ui| {
                 // Q-023: every pour of the board in one grid (P-pcb-0761)
                 if ui
@@ -19264,6 +19271,7 @@ impl Viewer<'_> {
         }
         // Q-395: the marker of the relative origin
         board_origin::paint(ui, &painter, view, doc, lb.board());
+        via_stitching::paint(ui, &painter, view, doc);
         // violation markers of the board's last design rule check (violations.rs)
         violations::paint(
             ui,

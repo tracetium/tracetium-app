@@ -1657,6 +1657,14 @@ fillextras_saved = [len(_fx) == 3, _fx_nets[:1] == [b"GND"]] + [sum(l == wl and 
 fillextras_ok = fillextras_saved == [True] * 5
 sheets_ok = sheets_ok and ufx.get("ok") is True and ufx.get("steps_done") == ufx.get("steps_total") and fillextras_ok
 note_sheets(f"install_test.sh Q-374 fillextras_ok {fillextras_saved} {_fx}")
+# QUEUE Q-490 stitch: the via of the sample board and the 8 stitching vias are saved
+ust = json.load(open(os.path.join(sys.argv[6], "ui_script_stitch.json")))
+_stf = os.path.join(sys.argv[6], "sample_stitch", "Demo.PcbDoc")
+stitch_saved = int.from_bytes(_cfb_stream(_stf, "Vias6/Header")[:4], "little") if os.path.isfile(_stf) else 0
+stitch_ok = ust.get("ok") is True and ust.get("steps_done") == ust.get("steps_total") and stitch_saved == 9
+print("Q-490 stitch", ust.get("ok"), f'{ust.get("steps_done")}/{ust.get("steps_total")}', "saved vias", stitch_saved, file=sys.stderr)
+sheets_ok = sheets_ok and stitch_ok
+note_sheets("stitch: the ui-script or the number of saved vias")
 _q41d = _cfb_stream(os.path.join(sys.argv[6], "sample_drcdialog", "Demo.PcbDoc"), "Design Rule Checker Options6/Data")
 _q41p = os.path.join(sys.argv[6], "sample_drcdialog", "Project Outputs for Demo", "Design Rule Check - Demo.html")
 _q41h = open(_q41p, encoding="utf-8").read() if os.path.exists(_q41p) else ""
