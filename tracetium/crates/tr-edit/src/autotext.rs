@@ -1,6 +1,6 @@
-//! Where the texts of a part with automatic position stand (Q-466, measured on 97 parts): the designator, the Comment
-//! and the visible parameters form rows beside the body, and the sides that have pins after a turn or mirror decide
-//! where the rows are.
+//! Where the texts of a part with automatic position stand (Q-466, measured on 97 parts; of a component of several
+//! parts the shown one decides): the designator, the Comment and the visible parameters form rows beside the body, and
+//! the sides that have pins after a turn or mirror decide where the rows are.
 //!
 //! The sheet editor leaves the parts that were not measured as they turn (see [`measured`]).
 use std::collections::BTreeMap;
@@ -133,13 +133,14 @@ pub fn places(
 ) -> Option<Vec<(usize, Point)>> {
     let outline = Outline::of(part, children)?;
     let auto = |o: &SchObject| is_text(o) && !placed_by_hand(o);
+    // measured: a pin that all parts of a component share does not count (two pins of the part and a shared one: not
+    // measured); in a component of one part every pin is its own
+    let several = part.part_count > 2;
+    let own =
+        |o: &SchObject| o.owner_part == part.current_part.max(1) || (o.owner_part <= 0 && !several);
     let pins = children
         .iter()
-        .filter(|o| {
-            o.kind == SchKind::Pin
-                && (o.owner_part <= 0 || o.owner_part == part.current_part.max(1))
-                && o.owner_display_mode == part.display_mode
-        })
+        .filter(|o| o.kind == SchKind::Pin && own(o) && o.owner_display_mode == part.display_mode)
         .count();
     let mut rows: Vec<usize> = (0..children.len())
         .filter(|&k| auto(children[k]) && !children[k].hidden)
@@ -231,18 +232,17 @@ pub fn after_turn(sheet: &Sheet, objects: &[&SchObject]) -> Vec<(usize, Point)> 
     out
 }
 
-/// Was the automatic position of a part like this one measured on a sheet? A component of several parts was not, nor
-/// one whose designator is hidden or placed by hand, nor one with a label that starts outside the body (the label makes
+/// Was the automatic position of a part like this one measured on a sheet? One whose
+/// designator is hidden or placed by hand was not, nor one with a label that starts outside the body (the label makes
 /// the body box larger by its drawn size).
 pub fn measured(part: &SchObject, children: &[&SchObject]) -> bool {
     let Some(outline) = Outline::of(part, children) else {
         return false;
     };
     let (lo, hi) = (outline.body.min, outline.body.max);
-    part.part_count <= 2
-        && children
-            .iter()
-            .any(|o| o.kind == SchKind::Designator && !o.hidden && !placed_by_hand(o))
+    children
+        .iter()
+        .any(|o| o.kind == SchKind::Designator && !o.hidden && !placed_by_hand(o))
         && !children.iter().any(|o| {
             let p = o.location;
             o.kind == SchKind::Label

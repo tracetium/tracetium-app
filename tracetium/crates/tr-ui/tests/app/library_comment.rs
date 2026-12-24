@@ -228,28 +228,6 @@ fn all_texts_of_a_placed_part_stand_at_their_automatic_places() {
     assert_eq!(places(&clip), want(upright));
 }
 
-/// A component of several parts was not measured: only its Comment is placed, as if it were the only text.
-#[test]
-fn of_a_component_of_several_parts_only_the_comment_moves() {
-    let mut lib = part("10k", &[0, 2]);
-    lib.objects[0].part_count = 3;
-    let place = Point::mil(700.0, 70.0);
-    for (kind, name) in [
-        (SchKind::Designator, "Designator"),
-        (SchKind::Parameter, "Value"),
-    ] {
-        let mut o = SchObject::new(SchId(lib.objects.len() as u32), kind);
-        o.owner = Some(SchId(0));
-        o.name = name.into();
-        o.location = place;
-        lib.objects.push(o);
-    }
-    let clip = library_clip(&lib);
-    let at = |name: &str| clip.iter().find(|o| o.name == name).unwrap().location;
-    assert_eq!(at("Comment"), Point::mil(0.0, -100.0));
-    assert_eq!((at("Designator"), at("Value")), (place, place));
-}
-
 /// Place › Part in the window, a turn with Space included: the sheet gets the name, not the `*` of the library.
 #[test]
 fn a_part_placed_in_the_window_shows_its_name_as_comment() {
