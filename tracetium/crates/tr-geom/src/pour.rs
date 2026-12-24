@@ -840,7 +840,7 @@ pub(crate) fn pour_core(
             };
             add_clip(
                 &mut ov,
-                measured_hole(o, part, cl, net, opts.tol)
+                measured_hole(o, part, cl, net, opts.tol, qbb)
                     .unwrap_or_else(|| crate::stage!(13, obstacle(part, cl, opts.tol, qbb))),
             );
             n_obs += 1;
@@ -3560,20 +3560,21 @@ pub(crate) fn kept_clearance(
 /// The holes the pour cuts at clearance `cl` in a way of their own (measured
 /// in RefEDA, Q-449): with square corners around a text box of another net
 /// ([`text_box_obstacle`]) and a sharp rectangular pad, and with every side
-/// taken as a track without width around a free region. `None` = the hole of
-/// [`obstacle`].
+/// taken as a track without width around a free region, as needed inside `qbb`
+/// (see [`obstacle`], which cuts the hole when this is `None`).
 pub(crate) fn measured_hole(
     o: &Obj,
     part: &crate::board::Part,
     cl: Coord,
     net: Option<NetId>,
     tol: Coord,
+    qbb: BBox,
 ) -> Option<Shapes> {
     if part.hole {
         return None;
     }
     if o.kind == Kind::Region {
-        return region_hole(part, cl, tol);
+        return region_hole(part, cl, tol, qbb);
     }
     if sharp_pad(o, part).is_some() {
         let square = ReliefShape {
@@ -3592,7 +3593,8 @@ pub(crate) fn measured_hole(
 /// one gets the plain offset.
 const REGION_SIDES: usize = 400;
 
-fn region_hole(part: &crate::board::Part, cl: Coord, tol: Coord) -> Option<Shapes> {
+/// The sides near `qbb` only: the others change nothing within `cl` of the poured part.
+fn region_hole(part: &crate::board::Part, cl: Coord, tol: Coord, qbb: BBox) -> Option<Shapes> {
     let crate::dist::CoreKind::Area(rings) = &part.core.kind else {
         return None;
     };
@@ -3603,6 +3605,9 @@ fn region_hole(part: &crate::board::Part, cl: Coord, tol: Coord) -> Option<Shape
     for ring in rings {
         for (i, a) in ring.iter().enumerate() {
             let side = [*a, ring[(i + 1) % ring.len()]];
+            if !BBox::of_points(&side).intersects(&qbb) {
+                continue;
+            }
             let r = (cl + boolean::OBSTACLE_SLACK) as f64;
             let grown = boolean::convex_round(&side, r, tol, true);
             parts.push(vec![vec![grown.into_iter().map(boolean::ip).collect()]]);

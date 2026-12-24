@@ -334,3 +334,54 @@ fn other_copper_follows_the_same_polygon() {
         assert!(h.copper((9.7, 10.3)), "inner corner");
     }
 }
+
+/// Only the sides near a tile are looked at: the tiles together still cut the hole of the whole region.
+#[test]
+fn a_region_over_many_tiles_gets_the_same_hole_in_each() {
+    let mut b = Board::builder(2, mm(1.6));
+    let at = |x: f64, y: f64| Point::new(mil(x), mil(y));
+    b.outline_rect(Rect::new(at(-900.0, -900.0), at(900.0, 900.0)));
+    let (gnd, sig) = (b.net("GND"), b.net("SIG"));
+    let gap = mil(10.0);
+    b.add_rule("c", 1, Scope::All, Scope::All, RuleKind::Clearance { gap });
+    // a star of 120 sides with a round hole
+    let ring = |n: u32, near: f64, far: f64| {
+        let corner = |k: u32| {
+            let (s, c) = (f64::from(k) / f64::from(n) * std::f64::consts::TAU).sin_cos();
+            let r = if k % 2 == 0 { far } else { near };
+            at(r * c, r * s)
+        };
+        Contour::from_points((0..n).map(corner).collect::<Vec<_>>())
+    };
+    let star = Shape {
+        outer: ring(120, 600.0, 700.0),
+        holes: vec![ring(24, 200.0, 200.0)],
+    };
+    b.add_region(Layer::Copper(0), star, RegionKind::Copper, Some(sig));
+    let area = Contour::rect(Rect::new(at(-800.0, -800.0), at(800.0, 800.0)));
+    let settings = PourSettings {
+        remove_dead_copper: false,
+        ..PourSettings::default()
+    };
+    let id = b.add_polygon("P", Layer::Copper(0), area, Some(gnd), settings);
+    let g = from_model(b.board());
+    let rule = ModelClearance::new(b.board());
+    let copper = |tile: f64| -> f64 {
+        let fill = PourCache::new(mil(tile))
+            .pour(&g, b.board(), id, &rule)
+            .unwrap();
+        let area = |s: &Shape| {
+            let s = Geo::Polygon(tr_geom::model::poly_of(s, 100));
+            tr_geom::boolean::area(&tr_geom::boolean::to_polys(&s, tr_geom::shape::UM, false))
+        };
+        fill.iter().map(area).sum()
+    };
+    let whole = copper(4000.0);
+    for tile in [47.0, 130.0, 500.0] {
+        let tiled = copper(tile);
+        assert!(
+            (tiled - whole).abs() < 1e-6 * whole,
+            "{tile}: {tiled}, whole {whole}"
+        );
+    }
+}
