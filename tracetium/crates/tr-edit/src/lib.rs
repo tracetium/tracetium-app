@@ -53,6 +53,8 @@ struct Drag {
     hot_moving: Vec<Point>,
     /// Hot spots of everything that stays put (see [`SheetEditor::drag_hotspot_snap`]).
     hot_fixed: Vec<Point>,
+    /// The wires on the moved objects stay where they are ([`SheetEditor::drag_begin_alone`]).
+    alone: bool,
 }
 
 /// A sheet with an undo history.
@@ -252,6 +254,16 @@ impl SheetEditor {
     /// Start dragging `ids` (selection). Their descendants move along; wires that are not selected but touch a moved
     /// hot spot stretch.
     pub fn drag_begin(&mut self, ids: &[SchId], label: &str) {
+        self.begin_drag(ids, label, false);
+    }
+
+    /// Like [`SheetEditor::drag_begin`], but no wire follows: `ids` (with their descendants) move, everything that is
+    /// attached to them stays where it is (QUEUE Q-293, Ctrl held when the drag starts).
+    pub fn drag_begin_alone(&mut self, ids: &[SchId], label: &str) {
+        self.begin_drag(ids, label, true);
+    }
+
+    fn begin_drag(&mut self, ids: &[SchId], label: &str, alone: bool) {
         let rigid_idx = self.with_descendants(ids);
         let mut hot: BTreeSet<(i64, i64)> = BTreeSet::new();
         for &i in &rigid_idx {
@@ -261,7 +273,8 @@ impl SheetEditor {
         }
         let mut stretch = BTreeMap::new();
         for (i, o) in self.sheet.objects.iter().enumerate() {
-            if o.deleted
+            if alone
+                || o.deleted
                 || rigid_idx.contains(&i)
                 || !matches!(o.kind, SchKind::Wire | SchKind::Bus)
             {
@@ -335,6 +348,7 @@ impl SheetEditor {
             resize: None,
             hot_moving,
             hot_fixed,
+            alone,
         });
     }
 
@@ -494,6 +508,7 @@ impl SheetEditor {
             resize: None,
             hot_moving,
             hot_fixed,
+            alone: false,
         });
     }
 
@@ -721,6 +736,10 @@ impl SheetEditor {
     }
     pub fn dragging(&self) -> bool {
         self.drag.is_some()
+    }
+    /// The drag in progress leaves the wires where they are ([`SheetEditor::drag_begin_alone`]).
+    pub fn dragging_alone(&self) -> bool {
+        self.drag.as_ref().is_some_and(|d| d.alone)
     }
     /// A handle resize ([`SheetEditor::resize_begin`]) is in progress.
     pub fn resizing(&self) -> bool {
