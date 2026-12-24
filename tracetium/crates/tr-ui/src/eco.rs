@@ -20,6 +20,7 @@
 //! order may hold both kinds of rows (made from the decisions of the Differences window): board rows first, then
 //! sheet rows. Sheet rows are executed as ONE undo step ("Update Schematics") per sheet.
 
+use crate::reader_notes::Part;
 use std::collections::{BTreeMap, BTreeSet};
 use tr_conn::compare::{self, SchRow, SheetProp};
 use tr_conn::sync::{
@@ -42,6 +43,8 @@ pub struct EcoFootprints {
     /// Footprints placed whose 3D bodies in the older record form were left out (footprint name → count; vias and
     /// the other bodies are placed since Q-096 phase 5).
     pub left_out: std::cell::RefCell<BTreeMap<String, usize>>,
+    /// The project's: takes what could not be read of the libraries found outside its documents.
+    pub reader_notes: crate::reader_notes::ReaderNotes,
     /// The board is a native KiCad board.
     pub kicad_board: bool,
     /// A KiCad board: its file as read, and the text of a footprint of the project's footprint libraries
@@ -78,6 +81,7 @@ impl EcoFootprints {
             dirs,
             extra: Default::default(),
             left_out: Default::default(),
+            reader_notes: Default::default(),
             kicad_board: false,
             kicad: None,
             removal_refusal: None,
@@ -115,11 +119,9 @@ impl EcoFootprints {
             .map(|d| d.join(name))
             .find(|p| p.is_file())
             .and_then(|path| {
-                if lower.ends_with(".intlib") {
-                    tr_io_refeda::pcblib::read_intlib_footprints(&path).ok()
-                } else {
-                    tr_io_refeda::pcblib::read_pcblib(&path).ok()
-                }
+                let r = self.reader_notes.footprints(&path);
+                r.map_err(|e| self.reader_notes.add(&path, Part::Footprints, vec![e]))
+                    .ok()
             })
             .map(std::sync::Arc::new);
         self.extra.borrow_mut().insert(lower, r.clone());
@@ -899,12 +901,14 @@ impl crate::TracetiumApp {
                     .iter()
                     .any(|(d, _)| file_name(d).eq_ignore_ascii_case(&name))
             {
-                if let Ok(fps) = tr_io_refeda::pcblib::read_intlib_footprints(&part_lib) {
-                    libs.push((name, std::sync::Arc::new(fps)));
+                match p.reader_notes.footprints(&part_lib) {
+                    Ok(fps) => libs.push((name, std::sync::Arc::new(fps))),
+                    Err(e) => p.reader_notes.add(&part_lib, Part::Footprints, vec![e]),
                 }
             }
         }
         let mut fp = EcoFootprints::new(libs, b, dirs);
+        fp.reader_notes = p.reader_notes.clone();
         fp.kicad_board = p.is_kicad() && crate::kicad::kicad_ext(board) == Some("kicad_pcb");
         if fp.kicad_board {
             if let Some(k) = &p.kicad {

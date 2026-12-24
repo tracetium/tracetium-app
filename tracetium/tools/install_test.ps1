@@ -3330,6 +3330,12 @@ $ppNoPart = ($ppDual.Count -eq 1) -and $ppDual[0].Contains('|PartIDLocked=F|') -
 $q349Ok = $ppPart -and $ppDes -and $ppNoPart -and ($uq349.ok -eq $true) -and ($uq349.steps_done -eq $uq349.steps_total)
 $sheetsOk = $sheetsOk -and $q349Ok; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $q349Ok'
 Write-Host "Q-349 partprops part=$ppPart designator=$ppDes unlocked=$ppNoPart $($uq349.steps_done)/$($uq349.steps_total)"
+# Q-250: damagedlibs - two damaged libraries open and Messages names what could not be read (both patches hit once)
+$uq250 = Read-Json (Join-Path $Out "ui_script_damagedlibs.json")
+$q250Patch = ((Get-Content -Raw -LiteralPath (Join-Path $Out "patch_damagedlibs.txt")).Trim() -eq "1 1")
+$q250Ok = $q250Patch -and ($uq250.ok -eq $true) -and ($uq250.steps_done -eq $uq250.steps_total)
+$sheetsOk = $sheetsOk -and $q250Ok; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $q250Ok'
+Write-Host "Q-250 damagedlibs patch=$q250Patch $($uq250.steps_done)/$($uq250.steps_total)"
 # Q-355: paramstate - the Comment with a value locked alone (ReadOnlyState=2) has a closed lock, unlocked it is saved with 1; a name locked alone (1) stays so while the value changes
 $uq355 = Read-Json (Join-Path $Out "ui_script_paramstate.json")
 $psText = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_paramstate") "Child.SchDoc")))

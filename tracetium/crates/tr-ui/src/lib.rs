@@ -94,6 +94,7 @@ pub mod project_windows;
 pub mod projopts;
 pub mod propfield;
 pub(crate) use propfield::{prop_text, prop_value, text_reason, TextLimits};
+pub mod reader_notes;
 pub mod recent;
 mod recent_dialog;
 pub mod release;
@@ -5486,6 +5487,7 @@ impl TracetiumApp {
             self.smart_pdf();
         }
         self.load_sheet_images(ui.ctx());
+        self.say_reader_notes();
         let chrome = theme::chrome_frame(ui.ctx());
         egui::Panel::top("menu_bar").frame(chrome).show(ui, |ui| {
             egui::MenuBar::new().ui(ui, |ui| self.menu_bar(ui));
@@ -6242,16 +6244,12 @@ impl TracetiumApp {
 
     pub fn load_library(&mut self) {
         let path = std::path::Path::new(self.library_path.trim());
-        let r = if self
-            .library_path
-            .trim()
-            .to_ascii_lowercase()
-            .ends_with(".intlib")
-        {
-            tr_io_refeda::schlib::read_intlib_components(path)
-        } else {
-            tr_io_refeda::schlib::read_schlib(path)
+        let notes = match &self.project {
+            Some(p) => p.reader_notes.clone(),
+            None => Default::default(),
         };
+        let r = notes.components(path);
+        self.messages.extend(notes.take());
         match r {
             Ok(l) => {
                 self.library = l;
@@ -7074,6 +7072,7 @@ impl TracetiumApp {
         let ctx = self.egui_ctx.clone()?;
         // embedded sheet images go into the PDF (Q-228): make sure they are decoded even before a frame drew
         self.load_sheet_images(&ctx);
+        self.say_reader_notes();
         let painter = egui::Painter::new(
             ctx.clone(),
             egui::LayerId::background(),

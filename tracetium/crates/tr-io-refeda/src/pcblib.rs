@@ -669,24 +669,54 @@ pub fn write_pcblib_footprint(
     Ok(())
 }
 
-/// One message for every kind of record in a footprint `Data` stream of which some gave no object of the board.
+/// The end of a note about sound records that the footprint view has no layer for.
+const NOT_SHOWN: &str = "on inner copper layers not shown (kept when the library is saved)";
+
+/// `note` names a limit of the reader, not damage of the file.
+pub fn is_limit(note: &str) -> bool {
+    note.ends_with(NOT_SHOWN)
+}
+
+/// Is `id` a signal layer between the outer ones, or an internal plane?
+fn inner_copper(id: u8) -> bool {
+    matches!(id, 2..=31 | 39..=54)
+}
+
+/// Is `note` of the board reader ("track … on layer id 5") about an object on an inner copper layer?
+fn on_inner_copper(note: &str) -> bool {
+    let id = note.rsplit_once(" on layer id ").map(|(_, id)| id.parse());
+    matches!(id, Some(Ok(id)) if inner_copper(id))
+}
+
+/// One message for every kind of record in a footprint `Data` stream of which some gave no object of the board, and one
+/// for the records on inner copper layers, which a footprint has no place for ([`is_limit`]).
 fn unused_records(
     data: &[u8],
     map: &crate::pcbdoc::SourceMap,
 ) -> crate::Result<impl Iterator<Item = String>> {
     let mut in_file: BTreeMap<u8, usize> = BTreeMap::new();
-    for (_, _, kind) in record_spans(data)?.1 {
-        *in_file.entry(kind).or_insert(0) += 1;
+    let mut inner = 0;
+    for (start, _, kind) in record_spans(data)?.1 {
+        // arcs, tracks, texts, fills and regions start with their layer, after the kind and the length
+        let layer = matches!(kind, 1 | 4 | 5 | 6 | 11)
+            .then(|| data.get(start + 5).copied())
+            .flatten();
+        if layer.is_some_and(|l| inner_copper(l) && !map.copper.contains_key(&l)) {
+            inner += 1;
+        } else {
+            *in_file.entry(kind).or_insert(0) += 1;
+        }
     }
     let mut used: BTreeMap<u8, usize> = BTreeMap::new();
     for (rec, _) in map.recs.values() {
         *used.entry(kind_of(*rec)).or_insert(0) += 1;
     }
-    Ok(in_file.into_iter().filter_map(move |(kind, n)| {
+    let lost = in_file.into_iter().filter_map(move |(kind, n)| {
         let missing = n.saturating_sub(used.get(&kind).copied().unwrap_or(0));
         (missing > 0)
             .then(|| format!("{missing} of {n} record(s) of kind {kind} could not be used"))
-    }))
+    });
+    Ok(lost.chain((inner > 0).then(|| format!("{inner} record(s) {NOT_SHOWN}"))))
 }
 
 /// Read every footprint of a PcbLib (compound-file bytes).
@@ -730,8 +760,12 @@ pub fn read_pcblib_reported(bytes: &[u8]) -> crate::Result<(Vec<LibFootprint>, V
             .map(|p| parse_props(p.get(4..).unwrap_or(&[])))
             .unwrap_or_default();
         let (board, stats, map) = crate::pcbdoc::read_pcbdoc_mapped(&name, &bytes)?;
-        // a pad tented on one side only is a limit of the model that a sound library meets too, not a lost record
-        let lost = |m: &&String| !m.starts_with("through-hole pad tented on one side only");
+        // limits of the model that a sound library meets too, not lost records
+        let limits = [
+            "through-hole pad tented on one side only",
+            "through-hole pad with manual paste on one side only",
+        ];
+        let lost = |m: &&String| !limits.iter().any(|l| m.starts_with(l)) && !on_inner_copper(m);
         notes.extend(
             stats
                 .skipped
@@ -799,11 +833,20 @@ pub fn intlib_streams(path: &std::path::Path, prefix: &str) -> crate::Result<Vec
 
 /// Footprints of every PcbLib packed in an IntLib (`PCBLib/*` streams: marker byte 2 + zlib).
 pub fn read_intlib_footprints(path: &std::path::Path) -> crate::Result<Vec<LibFootprint>> {
-    let mut out = Vec::new();
+    read_intlib_footprints_reported(path).map(|(footprints, _)| footprints)
+}
+
+/// [`read_intlib_footprints`] with the messages of [`read_pcblib_reported`] for every library in the file.
+pub fn read_intlib_footprints_reported(
+    path: &std::path::Path,
+) -> crate::Result<(Vec<LibFootprint>, Vec<String>)> {
+    let (mut out, mut notes) = (Vec::new(), Vec::new());
     for raw in intlib_streams(path, "/pcblib/")? {
-        out.extend(read_pcblib_bytes(&raw)?);
+        let (footprints, more) = read_pcblib_reported(&raw)?;
+        out.extend(footprints);
+        notes.extend(more);
     }
-    Ok(out)
+    Ok((out, notes))
 }
 
 /// A footprint library without footprints (Q-300): the layout of the synthetic sample library (`sample`, confirmed

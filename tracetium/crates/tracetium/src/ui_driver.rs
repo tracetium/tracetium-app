@@ -4658,6 +4658,7 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
         "altdrag" => drag_scripts::alt_drag(arg), // Q-344 (G23)
         "ctrldrag" => drag_scripts::ctrl_drag(arg), // Q-293 (G23)
         "paramgrid" => param_scripts::param_grid(arg), // Q-340 step 2 (G23)
+        "damagedlibs" => damaged_scripts::damaged_libraries(arg), // Q-250 (G22)
         "ordervariant" => variant_scripts::order_variant(arg), // Q-288 (G22)
         "partprops" => part_properties_scripts::part_props(arg), // Q-349
         "paramstate" => param_scripts::param_state(arg), // Q-355 (G23)
@@ -26078,6 +26079,7 @@ mod body_scripts;
 mod clip_scripts;
 mod close_scripts;
 mod cross_scripts;
+mod damaged_scripts;
 mod design_sync_scripts;
 mod doc_option_scripts;
 mod draft_scripts;

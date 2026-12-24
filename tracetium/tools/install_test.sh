@@ -2425,6 +2425,12 @@ q349_ok = partprops_saved == [True] * 5 and uq349.get("ok") is True and uq349.ge
 sheets_ok = sheets_ok and q349_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and q349_ok")
 print("Q-349 partprops", partprops_saved, f'{uq349.get("steps_done")}/{uq349.get("steps_total")}', file=sys.stderr)
+# Q-250: damagedlibs - two damaged libraries open and Messages names what could not be read (both patches hit once)
+uq250 = json.load(open(os.path.join(sys.argv[6], "ui_script_damagedlibs.json")))
+q250_ok = open(os.path.join(sys.argv[6], "patch_damagedlibs.txt")).read().split() == ["1", "1"] and uq250.get("ok") is True and uq250.get("steps_done") == uq250.get("steps_total")
+sheets_ok = sheets_ok and q250_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and q250_ok")
+print("Q-250 damagedlibs", q250_ok, f'{uq250.get("steps_done")}/{uq250.get("steps_total")}', file=sys.stderr)
 # Q-355: paramstate - the Comment with a value locked alone (ReadOnlyState=2) has a closed lock, unlocked it is saved with 1; a name locked alone (1) stays so while the value changes
 uq355 = json.load(open(os.path.join(sys.argv[6], "ui_script_paramstate.json")))
 _ps355 = [m.group().decode("latin-1") + "|" for m in _re.finditer(rb"\|RECORD=41\|[^\x00]*", open(os.path.join(sys.argv[6], "sample_paramstate", "Child.SchDoc"), "rb").read())]
