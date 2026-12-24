@@ -97,8 +97,6 @@ const TUNES: &[SessionKind] = &[
     SessionKind::PairTune,
     SessionKind::SkewTune,
 ];
-/// The tuning commands whose bumps can have arc corners (a pair keeps miters).
-const TUNES_ARCS: &[SessionKind] = &[SessionKind::Tune, SessionKind::SkewTune];
 
 fn plain(i: &egui::InputState, key: egui::Key) -> bool {
     !i.modifiers.any() && i.key_pressed(key)
@@ -179,7 +177,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
         command: Command::NextCorner,
         keys: "Space",
         what: "Corners of the bumps: mitered ↔ arcs",
-        kinds: TUNES_ARCS,
+        kinds: TUNES,
         test: Some(|i| plain(i, egui::Key::Space)),
     },
     Shortcut {
@@ -501,7 +499,7 @@ mod tests {
         }
         assert!(has(SessionKind::PairRoute, Command::NextLayer));
         assert!(!has(SessionKind::Tune, Command::NextLayer));
-        // the tuning commands: pattern keys on all three, arc corners not on a pair, no routing keys
+        // the tuning commands: pattern and corner keys on all three, no routing keys
         for kind in [
             SessionKind::Tune,
             SessionKind::PairTune,
@@ -523,7 +521,7 @@ mod tests {
         }
         assert!(has(SessionKind::Tune, Command::NextCorner));
         assert!(has(SessionKind::SkewTune, Command::NextCorner));
-        assert!(!has(SessionKind::PairTune, Command::NextCorner));
+        assert!(has(SessionKind::PairTune, Command::NextCorner));
         assert!(!has(SessionKind::Route, Command::AmplitudeUp));
         assert!(!has(SessionKind::PairRoute, Command::Gauge));
         for kind in [SessionKind::Route, SessionKind::PairRoute] {

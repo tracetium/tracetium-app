@@ -115,7 +115,7 @@ fn build_package(inp: &Inputs) -> (FabPackage, String, usize) {
                 f.bytes = tr_out::assembly::pick_and_place_csv(
                     &with(board),
                     &variant,
-                    &tr_out::assembly::PnpOptions::beside_gerber(),
+                    &tr_out::assembly::PnpOptions::order_package(),
                 );
             }
         }

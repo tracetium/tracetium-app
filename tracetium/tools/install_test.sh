@@ -2414,6 +2414,23 @@ q340_ok = paramgrid_saved == [True] * 6 and uq340.get("ok") is True and uq340.ge
 sheets_ok = sheets_ok and q340_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and q340_ok")
 print("Q-340 paramgrid", paramgrid_saved, f'{uq340.get("steps_done")}/{uq340.get("steps_total")}', file=sys.stderr)
+# QUEUE Q-349: partprops – the placed DUAL is saved as part 2 with the lock of its designator; the lock of the sub-part was
+# taken off after the reopen
+uq349 = json.load(open(os.path.join(sys.argv[6], "ui_script_partprops.json")))
+_pp = [m.group().decode("latin-1") + "|" for m in _re.finditer(rb"\|RECORD=1\|[^\x00]*", open(os.path.join(sys.argv[6], "sample_partprops", "Child.SchDoc"), "rb").read())]
+_ppd = [x for x in _pp if "|libreference=dual|" in x.lower()]
+partprops_saved = [len(_ppd) == 1, all("|currentpartid=2|" in x.lower() for x in _ppd), all("|DesignatorLocked=T|" in x for x in _ppd),
+                   sum("|PartIDLocked=F|" in x for x in _ppd) == 1 and sum("|PartIDLocked=" in x for x in _pp) == 1, sum("|DesignatorLocked=" in x for x in _pp) == 1]
+q349_ok = partprops_saved == [True] * 5 and uq349.get("ok") is True and uq349.get("steps_done") == uq349.get("steps_total")
+sheets_ok = sheets_ok and q349_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and q349_ok")
+print("Q-349 partprops", partprops_saved, f'{uq349.get("steps_done")}/{uq349.get("steps_total")}', file=sys.stderr)
+# Q-250: damagedlibs - two damaged libraries open and Messages names what could not be read (both patches hit once)
+uq250 = json.load(open(os.path.join(sys.argv[6], "ui_script_damagedlibs.json")))
+q250_ok = open(os.path.join(sys.argv[6], "patch_damagedlibs.txt")).read().split() == ["1", "1"] and uq250.get("ok") is True and uq250.get("steps_done") == uq250.get("steps_total")
+sheets_ok = sheets_ok and q250_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and q250_ok")
+print("Q-250 damagedlibs", q250_ok, f'{uq250.get("steps_done")}/{uq250.get("steps_total")}', file=sys.stderr)
 # Q-355: paramstate - the Comment with a value locked alone (ReadOnlyState=2) has a closed lock, unlocked it is saved with 1; a name locked alone (1) stays so while the value changes
 uq355 = json.load(open(os.path.join(sys.argv[6], "ui_script_paramstate.json")))
 _ps355 = [m.group().decode("latin-1") + "|" for m in _re.finditer(rb"\|RECORD=41\|[^\x00]*", open(os.path.join(sys.argv[6], "sample_paramstate", "Child.SchDoc"), "rb").read())]
@@ -3322,6 +3339,17 @@ q442_ok = uq442.get("ok") is True and uq442.get("steps_done") == uq442.get("step
 print("Q-442 prjend", q442_ok, uq442.get("steps_done"), "/", uq442.get("steps_total"), "saved", _q442_saved, file=sys.stderr)
 sheets_ok = sheets_ok and q442_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and q442_ok")
+# QUEUE Q-390: netscope – the chosen Net Identifier Scope is one line in [Design]; every other line of the project file
+# is as in the fresh sample
+uq390 = json.load(open(os.path.join(sys.argv[6], "ui_script_netscope.json")))
+_q390 = open(os.path.join(sys.argv[6], "sample_netscope", "Demo.PrjPcb"), "rb").read()
+_q390_was = open(os.path.join(sys.argv[6], "sample_fresh", "Demo.PrjPcb"), "rb").read()
+_q390_saved = [b"HierarchyMode=1" in _q390.split(b"[Design]\r\n", 1)[-1].split(b"\r\n[")[0].split(b"\r\n"),
+               _q390.replace(b"HierarchyMode=1\r\n", b"", 1) == _q390_was]
+q390_ok = uq390.get("ok") is True and uq390.get("steps_done") == uq390.get("steps_total") and _q390_saved == [True] * 2
+print("Q-390 netscope", q390_ok, uq390.get("steps_done"), "/", uq390.get("steps_total"), "saved", _q390_saved, file=sys.stderr)
+sheets_ok = sheets_ok and q390_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and q390_ok")
 # QUEUE Q-163 (D-080): wslink – a project linked to a Workspace warns on open and before the first save (Cancel saves
 # nothing, Save Anyway saves); checked here: the sheet on disk differs from the fresh sample (it was saved) and the
 # project file is unchanged (nothing rewrote the mark)
@@ -3807,7 +3835,7 @@ note_sheets("install_test.sh sheets_ok = sheets_ok and uth.get(\"ok\") is True a
 utb = json.load(open(os.path.join(sys.argv[6], "ui_script_titleblock.json")))
 sheets_ok = sheets_ok and utb.get("ok") is True and utb.get("steps_done") == utb.get("steps_total")
 note_sheets("install_test.sh sheets_ok = sheets_ok and utb.get(\"ok\") is True and utb.get(\"steps_done\") == utb.get(\"steps_total\")")
-# QUEUE Q-240: Standard title block (A4 drawn as measured, OrCAD B placeholder + Messages line) and parameter precedence
+# QUEUE Q-240: Standard title block (A4 drawn as measured, unknown sheet style placeholder + Messages line) and parameter precedence
 # (document value * -> project parameter); every byte patch of the sample hit exactly once
 utbp = json.load(open(os.path.join(sys.argv[6], "ui_script_tbprec.json")))
 _tbp_f = os.path.join(sys.argv[6], "patch_tbprec.txt")
@@ -3912,6 +3940,7 @@ _q42 = {"dragshove": json.load(open(os.path.join(sys.argv[6], "ui_script_dragsho
         "tuneskew": json.load(open(os.path.join(sys.argv[6], "ui_script_tuneskew.json"))),
         "matched": json.load(open(os.path.join(sys.argv[6], "ui_script_matched.json"))),
         "tuneclip": json.load(open(os.path.join(sys.argv[6], "ui_script_tuneclip.json"))),
+        "tunepairarc": json.load(open(os.path.join(sys.argv[6], "ui_script_tunepairarc.json"))),
         # Q-051 (router quality) scripts ride the same check: ran to the end, preview times, saved records
         "routemodes": json.load(open(os.path.join(sys.argv[6], "ui_script_routemodes.json"))),
         # Q-095: the router leftovers (accelerators, rule picks, boundaries, blocking rule, lock mark, break)
@@ -3932,6 +3961,8 @@ _q42_want = {"dragshove": (lambda a: a == 4, [_q42_i(10511811, 11299213, 1500000
              "tuneskew": (lambda a: a >= 10, [_q42_i(2519685, 3228346, 2519685) + _q42_any(1) + _q42_w]),
              # tuneclip: five full bumps of eight pieces and the ends, the first piece from the SIG pad to the pattern
              "tuneclip": (lambda a: a == 41, [_q42_i(6300000, 6000000) + _q42_any(1) + _q42_i(6000000, 100000)]),
+             # tunepairarc: the straight pieces and the arcs of both members, the first piece from pad P1
+             "tunepairarc": (lambda a: a == 19, [_q42_i(2519685, 3228346, 2519685) + _q42_any(1) + _q42_w]),
              # routemodes: the crossing track where Place › Line put it (19.0 mm, 17.8 … 25.4 mm), the first piece
              # from the GND pad, the Stop At First Obstacle piece (its end x is checked below)
              "routemodes": (lambda a: a == 8, [_q42_i(7480315, 7007874, 7480315, 10000000, 100000), _q42_i(5700000, 6000000, 5700000) + _q42_any(1) + _q42_w, _q42_i(5708661, 8503937) + _q42_any(1) + _q42_i(8503937, 100000)]),
@@ -3962,8 +3993,8 @@ for _n, _u in _q42.items():
         _m = [_re.search(r"(\d+) added", x.get("detail", "")) for x in _u.get("steps", []) if x["path"].startswith("Messages: Saved")]
         _added = int(_m[-1].group(1)) if _m and _m[-1] else -1
         _saved = _q42_want[_n][0](_added) and all(_re.search(_p, _b, _re.S) for _p in _q42_want[_n][1])
-        if _n == "pairarc":
-            # the two member arcs went into a new Arcs6 storage (the fresh sample has none)
+        if _n in ("pairarc", "tunepairarc"):
+            # the arcs of the two members went into a new Arcs6 storage (the fresh sample has none)
             _saved = _saved and (_arcs6 in _b) and (_arcs6 not in _ta0)
     _pv = (_u.get("extra") or {}).get("preview_ms") or {}
     for _k, _v in sorted(_pv.items()):
