@@ -142,6 +142,8 @@ pub enum Step {
     ReleaseWorld(String, f64, f64),
     /// Like `DragWorld`, with a key pressed halfway while the button is held (e.g. L flips a part while dragging).
     DragWorldKey(String, (f64, f64), (f64, f64), egui::Key),
+    /// A drag through world points (mil) with modifiers held from the press to the release (QUEUE Q-344).
+    DragWorldMods(String, Vec<(f64, f64)>, egui::Modifiers),
     /// Like `DragWorldKey` with modifiers, the key pressed `n` times halfway (QUEUE Q-043: Shift+Space cycles the
     /// mode of a held outline handle).
     DragWorldKeys(
@@ -1570,6 +1572,7 @@ impl DriverState {
                     );
                 }
             }
+            Step::DragWorldMods(..) => drag_scripts::drag_world_mods(self, &step, timeout),
             Step::PathWorldMods(..) => lib_scripts::path_world_mods(self, &step, timeout),
             Step::ClickWorldMods(doc, x, y, mods) => match self.world(&doc, x, y) {
                 Some(p) => {
@@ -2597,6 +2600,7 @@ impl DriverState {
             | Step::DragWorldHold(d, a, b)
             | Step::DragWorldKey(d, a, b, _)
             | Step::DragWorldKeys(d, a, b, _, _, _) => (d, vec![*a, *b]),
+            Step::DragWorldMods(d, p, _) => (d, p.clone()),
             Step::PathWorldMods(d, p, _, _) => (d, p.clone()),
             _ => return None,
         };
@@ -4616,11 +4620,18 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
         "offsheet" => erc_scripts::off_sheet_connector(arg), // Q-400 step 1 (G23)
         "findtext" => find_scripts::find_text(arg), // Q-408 (G22)
         "netnegate" | "netnegate2" => net_label_scripts::by_name(name, arg), // Q-338 (G22)
+        "replacetext" => find_scripts::replace_text(arg), // Q-409 (G22)
         "alignsheet" => align_scripts::align_sheet(arg), // Q-406, Q-407 (G22)
+        "xprobe" => cross_scripts::cross_probe(arg), // Q-233 (G22)
         "recentdocs" => env_scripts::recent_docs(arg), // Q-343 (G23)
         // G23
-        "arrangerect" | "sheetsnap" | "selcopper" | "selphys" | "pinshort" | "view3dpresets" => sheet_grid_scripts::by_name(name, arg),
+        "arrangerect" | "sheetsnap" | "selcopper" | "selphys" | "pinshort" | "view3dpresets" | "entrysync" => sheet_grid_scripts::by_name(name, arg),
+        "altdrag" => drag_scripts::alt_drag(arg), // Q-344 (G23)
+        "ctrldrag" => drag_scripts::ctrl_drag(arg), // Q-293 (G23)
         "paramgrid" => param_scripts::param_grid(arg), // Q-340 step 2 (G23)
+        "paramstate" => param_scripts::param_state(arg), // Q-355 (G23)
+        "parammgr" => param_table_scripts::param_table(arg), // Q-410 (G22)
+        "paramlockfields" => param_lock_scripts::param_lock_fields(arg), // Q-355 (G22)
         "partupright" => param_scripts::part_upright(arg), // Q-364 (G23)
         // QUEUE Q-041 phase 4 (spec §4.6, acceptance 5): a Design Rule Check row takes the user to its violation –
         // Demo.PcbDoc, Tools › Design Rule Check… › Run (the sample board has three nets in pieces), a double-click
@@ -7133,6 +7144,9 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
             ),
             k("settle", Step::Frames(5)),
         ]),
+        // QUEUE Q-351: ui_driver/close_scripts.rs (G23)
+        "freeclose" => close_scripts::freeclose(arg),
+        "folderclose" => close_scripts::folderclose(arg),
         "kicad_sch" => kicad_scripts::kicad_sch(arg),
         "kicad_inst" => kicad_scripts::kicad_inst(arg),
         "kicad_turn" => kicad_scripts::kicad_turn(arg),
@@ -10554,6 +10568,7 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
         }
         "newproj" => project_scripts::new_proj(arg), // Q-011, moved for G23 (Q-353)
         "newtmpl" => project_scripts::new_tmpl(arg), // Q-353
+        "prjend" => project_scripts::prj_end(arg), // Q-442
         "addnewlib" => addnew_scripts::add_new_lib(arg), // Q-354
         "kicadaddnew" => addnew_scripts::kicad_add_new(arg), // Q-354
         "newbrowse" => {
@@ -26070,8 +26085,11 @@ mod align_scripts;
 mod assembly_scripts;
 mod body_scripts;
 mod clip_scripts;
+mod close_scripts;
+mod cross_scripts;
 mod design_sync_scripts;
 mod draft_scripts;
+mod drag_scripts;
 mod eco_scripts;
 mod env_scripts;
 mod erc_scripts;
@@ -26080,7 +26098,9 @@ mod find_scripts;
 mod kicad_scripts;
 mod lib_scripts;
 mod net_label_scripts;
+mod param_lock_scripts;
 mod param_scripts;
+mod param_table_scripts;
 mod placetab_scripts;
 mod project_scripts;
 mod route_scripts;

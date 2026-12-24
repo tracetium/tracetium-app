@@ -26,6 +26,8 @@ pub mod complinks;
 pub mod connections;
 pub mod convert;
 pub mod copytext;
+pub mod cross_map;
+pub mod cross_probe;
 pub mod dfm;
 pub mod dialog;
 pub mod differences;
@@ -33,10 +35,12 @@ pub mod dim_edit;
 pub mod drc_dialog;
 pub mod eco;
 pub mod editnet;
+pub mod entrysync;
 mod fill_place;
 pub mod find_similar;
 pub mod find_text;
 pub mod fpwizard;
+mod free_documents;
 pub mod golden3d;
 pub mod gpu3d;
 pub mod grids;
@@ -46,6 +50,7 @@ pub mod icons;
 pub mod inventory;
 pub mod kicad;
 pub mod layout;
+pub mod libclip;
 pub mod libimport;
 pub mod libimport_sym;
 pub mod links;
@@ -64,6 +69,7 @@ pub mod open_input;
 pub mod order;
 pub mod outline_edit;
 pub mod palette;
+pub mod param_manager;
 mod params_grid;
 pub mod pin_place;
 pub mod place;
@@ -72,6 +78,7 @@ mod placing_ui;
 pub mod polyops;
 pub mod pour_edit;
 pub mod pour_manager;
+pub mod prjend;
 pub mod project;
 pub mod projopts;
 pub mod propfield;
@@ -79,6 +86,7 @@ pub(crate) use propfield::{prop_text, prop_value, text_reason, TextLimits};
 pub mod recent;
 mod recent_dialog;
 pub mod release;
+pub mod replace_text;
 pub mod route;
 pub mod rules_editor;
 pub mod saveas;
@@ -399,10 +407,8 @@ enum Action {
     AssemblyMenu(String, assembly_doc::MenuCmd),
     /// Q-215 ph2 (c): a click on an assembly node / board row of the Projects panel.
     AssemblyProjects(assembly_doc::ProjectsClick),
-    /// Q-216 ph2 / Q-215 ph2: × on a modified tab of our own format – Save / Don't Save / Cancel first.
-    OwnAskClose(Tab),
-    /// Q-216 ph2 / Q-215 ph2: a tab of our own format was closed (its document is dropped).
-    OwnClosed(Tab),
+    /// Q-351: a click on a harness library row of the Projects panel.
+    ShowHarness(String),
     /// Q-232 ph2: tab menu › Move to New Window / Move to Main Window / Move to Window ▸ <title>.
     MoveTab(Tab, windows::MoveTo),
     /// Q-104: a click on a row of the physical comparison in the Differences panel.
@@ -416,6 +422,8 @@ enum Action {
     OpenDocument(String),
     /// Open the project document with this file name (sheet symbol target).
     OpenSheetFile(String),
+    /// Q-399: Synchronize Sheet Entries and Ports for this sheet symbol of this sheet.
+    SyncEntries(String, tr_model::sch::SchId),
     /// Show the View Configuration panel (Q-232 ph1: a dock tab; its content follows the board drawn last).
     ViewConfig(String),
     /// Q-123: View Configuration changed the connection-line options – they apply to every board.
@@ -455,6 +463,8 @@ enum Action {
     ModifyShape(String, Vec<tr_model::Vertex>, tr_model::Coord),
     /// Define Board Shape from 3D Body clicked: (board, point) – Q-109.
     ShapeFrom3d(String, tr_model::units::Point),
+    /// Q-233: a click of Cross Probe on an object of this document (true: go to its counterpart).
+    CrossProbe(String, cross_probe::Picked, bool),
     /// A grid command over this board (G menu, Ctrl+G, Ctrl+Shift+G – Q-071), with the cursor position.
     Grid(String, grids::GridMenuCmd, Option<tr_model::Point>),
     /// A Grid Manager button / row of Properties (Q-071).
@@ -471,6 +481,8 @@ enum Action {
     Message(String),
     /// Messages panel: go to the place of this line (double-click / Enter / Cross Probe).
     MessageJump(usize),
+    /// Messages panel › Repair Project File (Q-442).
+    RepairProjectFile,
     /// A click in the Differences panel (Q-050).
     Differences(differences::PanelAct),
     /// Messages panel › Run again: repeat the design rule check of this board (worker thread).
@@ -1024,6 +1036,9 @@ pub enum Tool {
     /// second click arranges the selected components in the rectangle (one undo step) and leaves the tool; Esc /
     /// right-click drops the corner, then leaves.
     BoardArrange(Option<tr_model::units::Point>),
+    /// Sheet and board: Tools › Cross Probe (Q-233) – a click shows the counterpart in the other editor; Esc /
+    /// right-click ends.
+    CrossProbe,
 }
 
 pub use route::{
@@ -1086,6 +1101,7 @@ impl Tool {
             Tool::ExplodeDimension => "Explode Dimension",
             Tool::BoardMeasure(_) => "Measure Distance",
             Tool::BoardArrange(_) => arrange::NAME,
+            Tool::CrossProbe => cross_probe::NAME,
         }
     }
     /// The tuning command of a tuning tool.
@@ -1186,6 +1202,7 @@ fn begin_guide_drag(
 }
 
 fn end_board_drag(ui: &egui::Ui, doc: &str, lb: &mut project::LoadedBoard, auto_repour: bool) {
+    pin_place::end_drag_axis(ui, doc);
     let comps: Vec<tr_model::ComponentId> = lb
         .ed
         .drag_state()
@@ -1688,6 +1705,7 @@ pub struct TracetiumApp {
     pub last_matches: Vec<(String, Vec<u64>)>,
     /// Q-408: the Find Text window and its last search.
     pub find_text: find_text::FindText,
+    pub replace_text: replace_text::ReplaceText,
     pub sheet_align: sheet_align::SheetAlign,
     /// Q-025: the open Find Similar Objects window.
     pub find_similar: Option<find_similar::FindSimilar>,
@@ -1765,10 +1783,16 @@ pub struct TracetiumApp {
     pub annotate_settings: tr_edit::annotate::Settings,
     /// Tools › Annotation reset / force command waiting for its confirmation.
     pub annotate_confirm: Option<annotate::AnnotateConfirm>,
+    /// Tools › Parameter Manager…: the open window (Q-410).
+    pub param_manager: Option<param_manager::ParamManager>,
     /// D-080 (Q-163): the warning window of a project linked to a Workspace (on open; before the first save).
     pub ws_ask: Option<wslink::WsAsk>,
+    /// Q-442: the open project file ends with a sheet – Repair Project File in the Messages panel.
+    pub(crate) prj_end: Option<prjend::Offer>,
     /// Tools › Annotation › Number Schematic Sheets…: the open Sheet Numbering For Project window (Q-073).
     pub sheet_numbering: Option<sheetnum::SheetNumDialog>,
+    /// Q-399: Synchronize Sheet Entries and Ports, while open.
+    pub entry_sync: Option<entrysync::EntrySync>,
     /// The open Project › Project Options window (QUEUE Q-054 phase 7).
     pub project_options: Option<projopts::ProjectOptionsDialog>,
     /// Accept Changes of the Annotate window: the annotation's Engineering Change Order (Q-073).
@@ -1870,16 +1894,13 @@ pub struct TracetiumApp {
     library_pick: Option<usize>,
     /// RUNBOOK §4g (data loss): closing a modified document / exiting asks Save / Don't Save / Cancel – the documents
     /// still to answer for and whether the app exits afterwards.
-    pub close_prompt: Option<ClosePrompt>,
+    pub close_prompt: Option<closecmd::ClosePrompt>,
     /// Q-216 ph2: open harness libraries by file path (key of their [`Tab::HarnessLib`]).
     pub harness_docs: std::collections::BTreeMap<String, harness_doc::HarnessDoc>,
     /// Q-216 ph2: File › New › Harness Library… / File › Open Harness Library… shown.
     pub harness_file: Option<harness_doc::FileDialog>,
     /// Q-216 ph3: the harness libraries of Preferences › Harness Libraries, read (Properties of a board connector).
     pub harness_libs: harness_use::LibsInUse,
-    /// Q-216 ph2, generalised by Q-215 ph2 (spec §7b.9): "Save changes to <file>?" for a document of our own format
-    /// – (its tab, exit afterwards).
-    pub own_close: Option<(Tab, bool)>,
     /// Q-215 ph2: open multi-board assemblies by file path (key of their [`Tab::Assembly`]).
     pub assembly_docs: std::collections::BTreeMap<String, assembly_doc::AssemblyDoc>,
     /// Q-215 ph5 (b): the assembly the Properties panel looks at ([`assembly_props`]).
@@ -1892,6 +1913,11 @@ pub struct TracetiumApp {
     pub assembly_import: Option<assembly_doc::ImportDialog>,
     /// The user answered the exit prompt: the next window close request goes through.
     exit_confirmed: bool,
+    /// The answer an Enter or Esc of this frame gives to the save question (`closecmd`).
+    close_key: Option<Option<bool>>,
+    /// A text field had the keyboard when the save question was last drawn (egui drops the focus on Esc before the
+    /// next frame starts).
+    close_key_field: bool,
     /// Q-212 (data loss): Save / close tab / exit asked while a text field still holds a typed, unconfirmed value –
     /// the field was made to give up the keyboard (it commits on that, like Enter) and the command runs two frames
     /// later, after the commit: (frame of the request, command).
@@ -1907,25 +1933,14 @@ enum DraftCmd {
     CloseTab,
     /// The window's close button: exit (asks for modified documents).
     Exit,
-    /// A close command (File › Exit, Close, Close All, Close Project, the tab menu …): `close_documents` again.
-    Close(Vec<String>, closecmd::CloseThen),
+    /// A close command (File › Exit, Close, Close All, Close Project, the tab menu …): its documents, each by its tab.
+    Close(Vec<Tab>, closecmd::CloseThen),
 }
 
 /// The text field that holds the keyboard, if any (a clicked check box / button also holds the focus – not a field).
 fn focused_text_field(ctx: &egui::Context) -> Option<egui::Id> {
     ctx.memory(|m| m.focused())
         .filter(|f| egui::TextEdit::load_state(ctx, *f).is_some())
-}
-
-/// Pending "save changes?" question (RUNBOOK §4g).
-#[derive(Debug, Clone, PartialEq)]
-pub struct ClosePrompt {
-    /// Modified documents (first = the one asked about now).
-    pub docs: Vec<String>,
-    /// Unmodified documents of the same close command – closed once every question is answered (QUEUE Q-014).
-    pub rest: Vec<String>,
-    /// What follows when every document is answered (exit, close the project, open another project).
-    pub then: closecmd::CloseThen,
 }
 
 impl Default for TracetiumApp {
@@ -1949,20 +1964,24 @@ impl TracetiumApp {
             harness_docs: std::collections::BTreeMap::new(),
             harness_file: None,
             harness_libs: harness_use::LibsInUse::default(),
-            own_close: None,
             assembly_docs: std::collections::BTreeMap::new(),
             props_assembly: None,
             assembly_add: None,
             assembly_open: None,
             assembly_import: None,
             exit_confirmed: false,
+            close_key: None,
+            close_key_field: false,
             draft_cmd: None,
             egui_ctx: None,
             annotate: None,
             annotate_settings: Default::default(),
             annotate_confirm: None,
+            param_manager: None,
             ws_ask: None,
+            prj_end: None,
             sheet_numbering: None,
+            entry_sync: None,
             project_options: None,
             annotate_eco: None,
             back_annotate: None,
@@ -2076,6 +2095,7 @@ impl TracetiumApp {
             last_match_docs: 0,
             last_matches: Vec::new(),
             find_text: Default::default(),
+            replace_text: Default::default(),
             sheet_align: Default::default(),
             find_similar: None,
             post_filter: None,
@@ -2166,6 +2186,7 @@ impl TracetiumApp {
     /// Open a project file (PrjPcb). Replaces the open project; documents open on demand.
     pub fn open_project(&mut self, file: &Path) -> Result<(), String> {
         let mut p = OpenProject::open(file)?;
+        self.replace_text.project_changed();
         self.sheet_images.clear();
         tr_render::sheet::set_mentions(Default::default());
         // title-block special strings (=Customer, =Project …) fall back to the project parameters
@@ -2190,6 +2211,7 @@ impl TracetiumApp {
         }
         // Q-308 step 3: a value the Properties panel just refused is told in the opened project too
         self.messages = propfield::take_shown(self.egui_ctx.as_ref());
+        self.drop_param_manager();
         // copies of the previous project stay only when the user answered nothing for them
         self.autosave_clear();
         p.conn_defaults = self.conn_prefs;
@@ -2200,6 +2222,7 @@ impl TracetiumApp {
             self.messages.push(format!("[Warning] {}", wslink::WARNING));
             self.ws_ask = Some(wslink::WsAsk::Open);
         }
+        self.prj_end_opened();
         self.autosave_project_opened();
         recent::push(&mut self.recent, file);
         if let Err(e) = recent::save(self.config_dir.as_deref(), &self.recent) {
@@ -3421,6 +3444,8 @@ impl TracetiumApp {
         }
         // Q-408: Ctrl+F, also from a text field
         self.find_text_keys(&ctx);
+        // Q-409: Ctrl+H, the same way
+        self.replace_text_keys(&ctx);
         // a focused text field keeps its keys (any other focused widget – a tab, a button – does not)
         let typing = ctx
             .memory(|m| m.focused())
@@ -3736,6 +3761,10 @@ impl TracetiumApp {
                 }
                 "CC" => {
                     self.validate();
+                    true
+                }
+                "TC" => {
+                    self.start_cross_probe();
                     true
                 }
                 "TD" => {
@@ -4077,6 +4106,8 @@ impl TracetiumApp {
                     self.jump_text.clear();
                 }
                 C::FindText => self.find_text_open(),
+                C::ReplaceText => self.replace_text_open(),
+                C::ParameterManager => self.open_param_manager(),
                 C::Align => self.align_palette(sheet_align::Cmd::Window),
                 C::MoveBy => self.align_palette(sheet_align::Cmd::MoveBy),
                 C::FitDocument => {
@@ -4355,7 +4386,7 @@ impl TracetiumApp {
                 }
                 DraftCmd::CloseTab => self.close_active_document_tab(),
                 DraftCmd::Exit => self.request_exit(),
-                DraftCmd::Close(docs, then) => self.close_documents(docs, then),
+                DraftCmd::Close(tabs, then) => self.close_tabs_now(tabs, then),
             }
         }
         let Some(field) = focused_text_field(&ctx) else {
@@ -4738,27 +4769,6 @@ impl TracetiumApp {
         }
     }
 
-    /// Q-215 ph2: closes an assembly tab – a modified one asks Save / Don't Save / Cancel first.
-    pub fn close_assembly(&mut self, key: &str) {
-        if self.assembly_docs.get(key).is_some_and(|d| d.is_dirty()) {
-            self.own_close = Some((Tab::Assembly(key.to_string()), false));
-        } else {
-            self.drop_assembly(key);
-        }
-    }
-
-    fn drop_assembly(&mut self, key: &str) {
-        self.windows
-            .take(&mut self.dock, &Tab::Assembly(key.to_string()));
-        self.assembly_docs.remove(key);
-        if self.assembly_add.as_ref().is_some_and(|d| d.key == key) {
-            self.assembly_add = None;
-        }
-        if self.assembly_import.as_ref().is_some_and(|d| d.key == key) {
-            self.assembly_import = None;
-        }
-    }
-
     /// Q-215 ph2: the keys of a focused assembly tab – Ctrl+S (save; a designator being edited is committed first),
     /// Ctrl+F4 (close), Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z (undo / redo; inside the designator editor they stay with its
     /// text). Taken before the project's own handlers, which would act on the active project document.
@@ -4779,7 +4789,7 @@ impl TracetiumApp {
         let Some(k) = self.edit_assembly() else {
             return;
         };
-        if self.own_close.is_some() || self.close_prompt.is_some() {
+        if self.close_prompt.is_some() {
             return;
         }
         // from the Properties panel: Ctrl+F4 is not the tab's, Ctrl+Z / Ctrl+Y stay with a text field being typed in
@@ -4818,9 +4828,6 @@ impl TracetiumApp {
             self.save_assembly(&k);
         }
         if close {
-            if let Some(d) = self.assembly_docs.get_mut(&k) {
-                let _ = d.commit_rename();
-            }
             self.close_assembly(&k);
         }
         if let Some(d) = self.assembly_docs.get_mut(&k) {
@@ -4921,21 +4928,6 @@ impl TracetiumApp {
         written
     }
 
-    /// Q-216 ph2: closes a library tab – a modified one asks Save / Don't Save / Cancel first.
-    pub fn close_harness(&mut self, key: &str) {
-        if self.harness_docs.get(key).is_some_and(|d| d.is_dirty()) {
-            self.own_close = Some((Tab::HarnessLib(key.to_string()), false));
-        } else {
-            self.drop_harness(key);
-        }
-    }
-
-    fn drop_harness(&mut self, key: &str) {
-        self.windows
-            .take(&mut self.dock, &Tab::HarnessLib(key.to_string()));
-        self.harness_docs.remove(key);
-    }
-
     /// Q-216 ph2: the keys of a focused harness library tab – Ctrl+S (save; a cell being edited is committed first),
     /// Ctrl+F4 (close), Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z (undo / redo; inside a cell editor they stay with its text).
     /// Taken before the project's own handlers, which would act on the active project document.
@@ -4957,7 +4949,7 @@ impl TracetiumApp {
         let Some(k) = self.focused_harness() else {
             return;
         };
-        if self.own_close.is_some() || self.close_prompt.is_some() {
+        if self.close_prompt.is_some() {
             return;
         }
         let editing = self.harness_docs.get(&k).is_some_and(|d| d.edit.is_some());
@@ -4984,9 +4976,6 @@ impl TracetiumApp {
             self.save_harness(&k);
         }
         if close {
-            if let Some(d) = self.harness_docs.get_mut(&k) {
-                let _ = d.commit_edit(None);
-            }
             self.close_harness(&k);
         }
         if let Some(d) = self.harness_docs.get_mut(&k) {
@@ -4998,7 +4987,7 @@ impl TracetiumApp {
         }
     }
 
-    /// Q-216 ph2: the New / Open Harness Library dialog and the "Save changes to <library>?" question.
+    /// Q-216 ph2: the New / Open Harness Library dialog.
     fn harness_windows(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         if let Some(mut d) = self.harness_file.take() {
@@ -5022,66 +5011,6 @@ impl TracetiumApp {
         }
         self.assembly_windows(&ctx);
         self.assembly_open_window(&ctx);
-        // Q-215 ph2 (spec §7b.9): one prompt for every document of our own format, keyed by its tab
-        let Some((tab, exit)) = self.own_close.clone() else {
-            return;
-        };
-        let open_now = match &tab {
-            Tab::HarnessLib(k) => self.harness_docs.contains_key(k),
-            Tab::Assembly(k) => self.assembly_docs.contains_key(k),
-            _ => false,
-        };
-        if !open_now {
-            self.own_close = None;
-            return;
-        }
-        let mut answer: Option<Option<bool>> = None;
-        let mut open = true;
-        prompt_window(&ctx, "Save Changes")
-            .id(egui::Id::new("hlib_save_changes"))
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .show(&ctx, |ui| {
-                ui.label(format!("Save changes to {}?", tab.title()));
-                ui.horizontal(|ui| {
-                    if ui.button("Save").clicked() {
-                        answer = Some(Some(true));
-                    }
-                    if ui.button("Don't Save").clicked() {
-                        answer = Some(Some(false));
-                    }
-                    if ui.button("Cancel").clicked() {
-                        answer = Some(None);
-                    }
-                });
-            });
-        if !open || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-            answer = Some(None);
-        }
-        match answer {
-            None => {}
-            Some(None) => self.own_close = None,
-            Some(Some(save)) => {
-                self.own_close = None;
-                let written = match &tab {
-                    Tab::HarnessLib(k) => !save || self.save_harness(k),
-                    Tab::Assembly(k) => !save || self.save_assembly(k),
-                    _ => true,
-                };
-                if !written {
-                    return; // not written: the document stays open
-                }
-                match &tab {
-                    Tab::HarnessLib(k) => self.drop_harness(k),
-                    Tab::Assembly(k) => self.drop_assembly(k),
-                    _ => {}
-                }
-                if exit {
-                    self.request_exit();
-                }
-            }
-        }
     }
 
     /// Document tabs currently open (dock order).
@@ -5095,114 +5024,6 @@ impl TracetiumApp {
             .collect()
     }
 
-    /// QUEUE Q-014: run a close command (tab menu, File / Project / Window menus, the project's right-click menu).
-    pub fn close_scope(&mut self, scope: closecmd::CloseScope) {
-        let (docs, then) = scope.plan(&self.open_document_tabs());
-        self.close_documents(docs, then);
-    }
-
-    /// Close `docs` and then do `then`; every modified document is asked about first (Save / Don't Save / Cancel –
-    /// Cancel stops the whole command). Exiting, closing the project or opening another one asks for EVERY modified
-    /// document of the project, open as a tab or not.
-    pub fn close_documents(&mut self, docs: Vec<String>, then: closecmd::CloseThen) {
-        // Q-212: a value still being typed into a field (a menu reached by keyboard, an accessibility click, or a
-        // project dropped onto the window – none of these moves the pointer) is committed first – the command runs
-        // two frames later and asks for it. Open is included too (Q-245): the drop / keyboard open routes never
-        // move egui focus, so an unconfirmed Properties value would otherwise be lost without a prompt.
-        if let Some(ctx) = self.egui_ctx.clone() {
-            if let Some(f) = focused_text_field(&ctx) {
-                ctx.memory_mut(|m| m.surrender_focus(f));
-                self.draft_cmd = Some((ctx.cumulative_frame_nr(), DraftCmd::Close(docs, then)));
-                ctx.request_repaint();
-                return;
-            }
-        }
-        // Q-216 ph2: a modified harness library is asked about before the app exits
-        if then == closecmd::CloseThen::Exit {
-            if let Some(k) = self
-                .harness_docs
-                .iter()
-                .find(|(_, d)| d.is_dirty())
-                .map(|(k, _)| k.clone())
-            {
-                self.own_close = Some((Tab::HarnessLib(k), true));
-                return;
-            }
-            // Q-215 ph2: and a modified assembly
-            if let Some(k) = self
-                .assembly_docs
-                .iter()
-                .find(|(_, d)| d.is_dirty())
-                .map(|(k, _)| k.clone())
-            {
-                self.own_close = Some((Tab::Assembly(k), true));
-                return;
-            }
-        }
-        let dirty = |d: &String| self.project.as_ref().is_some_and(|p| p.is_dirty(d));
-        let mut ask: Vec<String> = docs.iter().filter(|d| dirty(d)).cloned().collect();
-        if then != closecmd::CloseThen::Nothing {
-            for d in self.dirty_documents() {
-                if !ask.contains(&d) {
-                    ask.push(d);
-                }
-            }
-        }
-        let rest: Vec<String> = docs.into_iter().filter(|d| !ask.contains(d)).collect();
-        if ask.is_empty() {
-            self.finish_close(rest, then);
-        } else {
-            self.close_prompt = Some(ClosePrompt {
-                docs: ask,
-                rest,
-                then,
-            });
-        }
-    }
-
-    /// Every question answered: close the unmodified documents, then exit / close the project / open the other one.
-    fn finish_close(&mut self, rest: Vec<String>, then: closecmd::CloseThen) {
-        for d in rest {
-            self.remove_document_tab(&d);
-        }
-        match then {
-            closecmd::CloseThen::Nothing => {}
-            closecmd::CloseThen::Exit => {
-                self.exit_confirmed = true;
-                self.requests.push(AppRequest::Exit);
-            }
-            closecmd::CloseThen::CloseProject => self.close_project_now(),
-            closecmd::CloseThen::Open(input) => {
-                let pending = self.pending_description.take();
-                if let Err(e) = self.open_input_now(&input) {
-                    if self.open_choices.is_empty() {
-                        self.messages.push(e);
-                    }
-                }
-                // Q-353 (D3 b): the Description of a new project whose open waited for the save question
-                if let (Some((f, d)), Some(p)) = (pending, self.project.as_mut()) {
-                    if p.file == f {
-                        p.description = d;
-                    }
-                }
-            }
-        }
-    }
-
-    fn remove_document_tab(&mut self, d: &str) {
-        self.windows
-            .take(&mut self.dock, &Tab::Document(d.to_string()));
-        for a in [
-            &mut self.active_doc,
-            &mut self.active_sheet,
-            &mut self.active_board,
-        ] {
-            if a.as_deref() == Some(d) {
-                *a = None;
-            }
-        }
-    }
-
     /// Close the project without asking (the caller asked already): its document tabs, the project, every window
     /// that works on one of its documents. Unsaved new documents are dropped with it.
     pub fn close_project_now(&mut self) {
@@ -5214,6 +5035,7 @@ impl TracetiumApp {
         let Some(p) = self.project.take() else {
             return;
         };
+        self.replace_text.project_changed();
         self.sheet_images.clear();
         tr_render::sheet::set_mentions(Default::default());
         tr_render::sheet::set_project_parameters(Vec::new());
@@ -5235,103 +5057,9 @@ impl TracetiumApp {
         self.physical_choose = None;
         self.physical_panel = None;
         self.complinks = None;
+        self.drop_param_manager();
         self.messages
             .push(format!("Closed project {}", p.file_label()));
-    }
-
-    /// Answer the pending save question: `Some(true)` = Save, `Some(false)` = Don't Save (the edits are dropped – the
-    /// document reloads from disk when opened again), `None` = Cancel (nothing closes, no exit).
-    pub fn answer_close_prompt(&mut self, save: Option<bool>) {
-        let Some(mut cp) = self.close_prompt.take() else {
-            return;
-        };
-        let Some(save) = save else {
-            self.pending_description = None;
-            return;
-        };
-        if cp.docs.is_empty() {
-            return;
-        }
-        let d = cp.docs.remove(0);
-        if save {
-            // D-080: the close question already asked – the Workspace warning goes to Messages once
-            self.ws_save_warning_once();
-        }
-        if let Some(p) = self.project.as_mut() {
-            if save {
-                match p.save(&d) {
-                    Ok(m) => self.messages.push(m),
-                    Err(e) => {
-                        // a failed save keeps the document open and stops an exit
-                        self.messages.push(e);
-                        return;
-                    }
-                }
-            } else if !p.discard_new(&d) {
-                p.sheets.remove(&d);
-                p.boards.remove(&d);
-            }
-        }
-        self.windows.take(&mut self.dock, &Tab::Document(d.clone()));
-        if self.active_doc.as_deref() == Some(d.as_str()) {
-            self.active_doc = None;
-        }
-        if self.active_sheet.as_deref() == Some(d.as_str()) {
-            self.active_sheet = None;
-        }
-        if self.active_board.as_deref() == Some(d.as_str()) {
-            self.active_board = None;
-        }
-        if !cp.docs.is_empty() {
-            self.close_prompt = Some(cp);
-        } else {
-            self.finish_close(cp.rest, cp.then);
-        }
-    }
-
-    /// The save question (RefEDA "Confirm": Save / Don't Save / Cancel; Enter = Save, Esc = Cancel).
-    fn close_prompt_window(&mut self, ui: &mut egui::Ui) {
-        let Some(cp) = self.close_prompt.clone() else {
-            return;
-        };
-        let Some(d) = cp.docs.first().cloned() else {
-            self.close_prompt = None;
-            return;
-        };
-        let mut answer: Option<Option<bool>> = None;
-        let mut open = true;
-        prompt_window(ui.ctx(), "Save Changes")
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .show(ui.ctx(), |ui| {
-                ui.label(format!("Save changes to {}?", tab_name(&d)));
-                if cp.docs.len() > 1 {
-                    ui.label(format!(
-                        "{} more modified documents follow.",
-                        cp.docs.len() - 1
-                    ));
-                }
-                ui.horizontal(|ui| {
-                    if ui.button("Save").clicked() {
-                        answer = Some(Some(true));
-                    }
-                    if ui.button("Don't Save").clicked() {
-                        answer = Some(Some(false));
-                    }
-                    if ui.button("Cancel").clicked() {
-                        answer = Some(None);
-                    }
-                });
-            });
-        if !open || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-            answer = Some(None);
-        } else if answer.is_none() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-            answer = Some(Some(true));
-        }
-        if let Some(a) = answer {
-            self.answer_close_prompt(a);
-        }
     }
 
     pub fn close_active_document_tab(&mut self) {
@@ -5363,16 +5091,9 @@ impl TracetiumApp {
                 .find(|(p, _)| *p == path)
                 .map(|(_, t)| t.clone());
             // Q-215 ph2: a tab of our own format closes through its own path (its document is dropped too)
-            match &tab {
-                Some(Tab::HarnessLib(k)) => {
-                    self.close_harness(&k.clone());
-                    return;
-                }
-                Some(Tab::Assembly(k)) => {
-                    self.close_assembly(&k.clone());
-                    return;
-                }
-                _ => {}
+            if let Some(t @ (Tab::HarnessLib(_) | Tab::Assembly(_))) = tab {
+                self.close_tabs(vec![t], closecmd::CloseThen::Nothing);
+                return;
             }
             if let Some(Tab::Document(d)) = tab {
                 if self.project.as_ref().is_some_and(|p| p.is_dirty(&d)) {
@@ -5724,6 +5445,7 @@ impl TracetiumApp {
         self.assembly_keys(ui);
         self.all_recent_keys(ui);
         self.messages.extend(propfield::take_messages(ui.ctx()));
+        self.take_close_key(ui.ctx());
         self.draft_commands(ui);
         self.finish_recent_pending();
         // menu commands, keys and the panels of this frame work on the active document: its file's length grid
@@ -5842,6 +5564,9 @@ impl TracetiumApp {
                         }
                     }
                     let mut hint = mode_hint(self.tool.as_ref(), board);
+                    if let Some(said) = cross_probe::status(&ctx, self.tool.as_ref()) {
+                        hint = said;
+                    }
                     if matches!(self.tool, Some(Tool::Wire(_)) | Some(Tool::Bus(_))) {
                         // the wire placement mode (Q-017: Shift+Space cycles, Space Start / End)
                         let d = &self.sheet_defaults;
@@ -5947,8 +5672,11 @@ impl TracetiumApp {
             }
         }
         let mut actions = Vec::new();
-        let hl_keys = self.focused_harness();
-        let asm_keys = self.focused_assembly();
+        // while a save question is open its Enter and Esc are not the document's behind it
+        let asked = self.close_prompt.is_some();
+        let hl_keys = self.focused_harness().filter(|_| !asked);
+        let asm_keys = self.focused_assembly().filter(|_| !asked);
+        let closable = self.closable_tabs();
         self.track_props_assembly();
         let now = ui.input(|i| i.time);
         self.harness_libs.refresh(
@@ -5956,10 +5684,12 @@ impl TracetiumApp {
             now,
             &mut self.messages,
         );
+        self.prj_end_refresh(now);
         let mut viewer = Viewer {
             capture_canvas: self.capture_canvas,
             messages: &self.messages,
             message_targets: &self.message_targets,
+            prj_end: self.prj_end.as_ref(),
             project: self.project.as_mut(),
             actions: &mut actions,
             paint: &mut self.last_paint,
@@ -6006,6 +5736,7 @@ impl TracetiumApp {
             mpn_params: &self.autosave.prefs.connector_mpn_params,
             here: None,
             win_list: self.windows.list(),
+            closable,
         };
         let before = self.dock.clone();
         // tester issue #1: a panel dropped anywhere on another panel docks there by the region under the pointer
@@ -6077,14 +5808,7 @@ impl TracetiumApp {
                 }
                 Action::AssemblyProjects(c) => self.assembly_projects_click(c),
                 Action::AssemblyMenu(k, c) => self.assembly_canvas_command(&k, c),
-                Action::OwnAskClose(t) => self.own_close = Some((t, false)),
-                Action::OwnClosed(Tab::HarnessLib(k)) => {
-                    self.harness_docs.remove(&k);
-                }
-                Action::OwnClosed(Tab::Assembly(k)) => {
-                    self.assembly_docs.remove(&k);
-                }
-                Action::OwnClosed(_) => {}
+                Action::ShowHarness(k) => self.show_harness(&k),
                 Action::ViewConfig(d) => {
                     // L over a board / its layer-tab menu: that board's configuration in the panel
                     self.active_board = Some(d);
@@ -6120,6 +5844,9 @@ impl TracetiumApp {
                 Action::Arrange(d, a, b) => self.arrange_here(&d, a, b),
                 Action::ModifyShape(d, pts, reach) => self.modify_board_shape_here(&d, &pts, reach),
                 Action::ShapeFrom3d(d, at) => self.shape_from_body_here(&d, at),
+                Action::CrossProbe(d, from, jump) => {
+                    self.cross_probe(&d, from, jump);
+                }
                 Action::Grid(d, cmd, at) => self.grid_menu_cmd(&d, cmd, at),
                 Action::GridManager(d, cmd) => self.grid_cmd(&d, cmd),
                 Action::GuideManager(d, cmd) => self.guide_cmd(&d, cmd),
@@ -6135,6 +5862,7 @@ impl TracetiumApp {
                 Action::MessageJump(line) => {
                     self.message_jump(line);
                 }
+                Action::RepairProjectFile => self.repair_project_file(),
                 Action::DrcRunAgain(doc) => {
                     self.drc_start(&doc);
                 }
@@ -6193,6 +5921,7 @@ impl TracetiumApp {
                 }
                 Action::Save(d) => self.save_interactive(&d),
                 Action::OpenDocument(d) => self.open_document(&d),
+                Action::SyncEntries(doc, symbol) => self.open_entry_sync(Some((doc, symbol))),
                 Action::OpenSheetFile(f) => {
                     match self.project.as_ref().and_then(|p| p.find_by_file_name(&f)) {
                         Some(d) => self.open_document(&d),
@@ -6325,12 +6054,14 @@ impl TracetiumApp {
         self.locked_ask_window(ui);
         self.annotate_window(ui);
         self.annotate_confirm_window(ui);
+        self.param_manager_window(ui);
         self.ws_window(ui);
         self.convert_window(ui);
         self.prims_window(ui);
         self.slice_window(ui);
         self.shape_cutouts_window(ui);
         self.sheet_numbering_window(ui);
+        self.entry_sync_window(ui);
         self.project_options_window(ui);
         self.annotate_eco_window(ui);
         self.back_annotate_window(ui);
@@ -6349,6 +6080,7 @@ impl TracetiumApp {
         self.kicad_part_dialog(ui);
         self.jump_window(ui);
         self.find_text_window(ui);
+        self.replace_text_window(ui);
         self.align_windows(ui);
         self.find_similar_window(&ui.ctx().clone());
         self.connections_windows(ui);
@@ -6360,14 +6092,14 @@ impl TracetiumApp {
         // the program ends normally: the auto-saved copies are not needed (Q-072)
         if ui.input(|i| i.viewport().close_requested())
             && self.draft_cmd.is_none()
-            && (self.exit_confirmed || self.dirty_documents().is_empty())
+            && (self.exit_confirmed || !self.any_unsaved())
         {
             self.autosave_clear();
         }
         if ui.input(|i| i.viewport().close_requested())
             && self.draft_cmd.is_none()
             && !self.exit_confirmed
-            && !self.dirty_documents().is_empty()
+            && self.any_unsaved()
         {
             ui.ctx()
                 .send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -6597,7 +6329,7 @@ impl TracetiumApp {
         }
         if let Some(i) = place {
             let c = &self.library[i];
-            self.tool = Some(Tool::Part(c.name.clone(), c.objects.clone()));
+            self.tool = Some(Tool::Part(c.name.clone(), libclip::library_clip(c)));
             open = false;
         }
         self.show_place_part = open;
@@ -8065,7 +7797,7 @@ impl TracetiumApp {
             }
             self.recent_menus(ui);
             // QUEUE Q-014: File › Close (Ctrl+F4) – the active document, asking first when it is modified
-            let any_doc = !self.open_document_tabs().is_empty();
+            let any_doc = !self.closable_tabs().is_empty();
             if ui
                 .add_enabled(any_doc, egui::Button::new("Close  Ctrl+F4"))
                 .clicked()
@@ -8244,6 +7976,7 @@ impl TracetiumApp {
                 ui.close();
             }
             self.find_text_menu(ui); // Q-408
+            self.replace_text_menu(ui); // Q-409
             // Edit › Select (owner click-test #4 item 1): the area modes act on the next left-drag on a canvas
             ui.add_enabled_ui(self.project.is_some(), |ui| {
                 ui.menu_button("Select", |ui| {
@@ -9370,6 +9103,9 @@ impl TracetiumApp {
             ui.separator();
             // Q-070: Annotate Schematics…, the reset commands, Annotate Quietly, Force Annotate
             self.annotation_menu(ui);
+            self.param_manager_menu(ui); // Q-410
+            ui.separator();
+            self.cross_probe_menu(ui); // Q-233
             ui.separator();
             // R5 library wizard: enabled while a PCB library tab is the active document
             let pcblib = self
@@ -9958,6 +9694,7 @@ impl TracetiumApp {
                 }
             }
             ui.separator();
+            self.entry_sync_menu_item(ui); // Q-399
             let has_project = self.project.is_some();
             ui.menu_button("Netlist For Project", |ui| {
                 if ui
@@ -10046,7 +9783,7 @@ impl TracetiumApp {
                 ui.close();
             }
             // QUEUE Q-014: Window › Close Documents (every document) / Close All (documents and the project)
-            let any_doc = !self.open_document_tabs().is_empty();
+            let any_doc = !self.closable_tabs().is_empty();
             if ui
                 .add_enabled(any_doc, egui::Button::new("Close Documents"))
                 .clicked()
@@ -10142,6 +9879,7 @@ struct Viewer<'a> {
     capture_canvas: bool,
     messages: &'a [String],
     message_targets: &'a messages::Targets,
+    prj_end: Option<&'a prjend::Offer>,
     project: Option<&'a mut OpenProject>,
     actions: &'a mut Vec<Action>,
     paint: &'a mut std::collections::HashMap<String, tr_render::PaintStats>,
@@ -10192,6 +9930,8 @@ struct Viewer<'a> {
     /// Q-232 ph2: the window being drawn (`None` = main) and the extra windows (tab menu "Move to Window ▸").
     here: Option<u64>,
     win_list: Vec<(u64, String)>,
+    /// Q-351: what the close commands can close now ([`TracetiumApp::closable_tabs`]).
+    closable: Vec<Tab>,
 }
 
 /// What drawing the extra windows of one frame left for the app (Q-232 ph2).
@@ -10438,7 +10178,7 @@ impl TabViewer for Viewer<'_> {
                 // Q-215 ph2 (c) (spec §7b.8): the open assemblies are nodes of their own below the board project
                 match self.project.as_deref_mut() {
                     None => {
-                        if self.assembly_docs.is_empty() {
+                        if self.assembly_docs.is_empty() && self.harness_docs.is_empty() {
                             ui.label("No project in the workspace");
                         }
                     }
@@ -10484,7 +10224,7 @@ impl TabViewer for Viewer<'_> {
                             });
                         let (top, children) = p.hierarchy();
                         let docs = p.project.documents.clone();
-                        egui::CollapsingHeader::new("Source Documents")
+                        let source = egui::CollapsingHeader::new("Source Documents")
                             .default_open(true)
                             .show(ui, |ui| {
                                 for t in &top {
@@ -10494,18 +10234,23 @@ impl TabViewer for Viewer<'_> {
                                     self.doc_label(ui, &d.path);
                                 }
                             });
-                        let others: Vec<_> = docs
+                        let (sources, others): (Vec<_>, Vec<_>) = docs
                             .iter()
-                            .filter(|d| !matches!(d.kind, DocKind::Schematic | DocKind::Pcb))
-                            .collect();
+                            .partition(|d| matches!(d.kind, DocKind::Schematic | DocKind::Pcb));
+                        self.folder_menu(&source.header_response, "Source Documents", |t| {
+                            free_documents::is_member(t, &sources)
+                        });
                         if !others.is_empty() {
-                            egui::CollapsingHeader::new("Other Documents")
+                            let other = egui::CollapsingHeader::new("Other Documents")
                                 .default_open(false)
                                 .show(ui, |ui| {
-                                    for d in others {
+                                    for d in &others {
                                         self.doc_label(ui, &d.path);
                                     }
                                 });
+                            self.folder_menu(&other.header_response, "Other Documents", |t| {
+                                free_documents::is_member(t, &others)
+                            });
                         }
                         // a KiCad project (Q-094 phase 4): the rows of its own library tables and its side files.
                         // Read only – a row says in its hover text where it points; a library that is not there is
@@ -10515,14 +10260,7 @@ impl TabViewer for Viewer<'_> {
                         }
                     }
                 }
-                if !self.assembly_docs.is_empty() {
-                    if self.project.is_some() {
-                        ui.separator();
-                    }
-                    if let Some(c) = assembly_doc::projects_nodes(ui, self.assembly_docs) {
-                        self.actions.push(Action::AssemblyProjects(c));
-                    }
-                }
+                self.free_documents(ui);
             }
             Tab::Document(doc) => {
                 // the document drawn decides the file grid of what its editor places (Q-115); afterwards the
@@ -10621,6 +10359,9 @@ impl TabViewer for Viewer<'_> {
                         self.actions.push(Action::DrcRunAgain(d));
                     }
                 }
+                if self.prj_end.is_some_and(|o| prjend::strip(ui, o)) {
+                    self.actions.push(Action::RepairProjectFile);
+                }
                 // Workspace v2 Messages panel: tabs, severity chips, filter, columns (messages.rs)
                 if let Some(messages::PanelAction::Jump(line)) =
                     messages::panel(ui, self.messages, self.message_targets)
@@ -10665,17 +10406,18 @@ impl TabViewer for Viewer<'_> {
             ui.close();
         }
         ui.separator();
-        let Tab::Document(d) = &*tab else {
+        if !free_documents::is_closable(tab) {
             return;
-        };
-        let name = tab.title().to_string();
-        let mut pick = None;
-        if ui.button(format!("Close {name}")).clicked() {
-            pick = Some(closecmd::CloseScope::Doc(d.clone()));
         }
-        let g = closecmd::DocGroup::of(d);
-        if ui.button(g.close_all_caption()).clicked() {
-            pick = Some(closecmd::CloseScope::SameKind(d.clone()));
+        let mut pick = None;
+        if ui.button(format!("Close {}", tab.title())).clicked() {
+            pick = Some(closecmd::CloseScope::Tabs(vec![tab.clone()]));
+        }
+        if let Tab::Document(d) = &*tab {
+            let g = closecmd::DocGroup::of(d);
+            if ui.button(g.close_all_caption()).clicked() {
+                pick = Some(closecmd::CloseScope::SameKind(d.clone()));
+            }
         }
         if ui.button("Close All Documents").clicked() {
             pick = Some(closecmd::CloseScope::AllDocuments);
@@ -10701,18 +10443,12 @@ impl TabViewer for Viewer<'_> {
                 return egui_dock::tab_viewer::OnCloseResponse::Ignore;
             }
         }
-        let dirty = match &*tab {
-            Tab::HarnessLib(k) => Some(self.harness_docs.get(k).is_some_and(|d| d.is_dirty())),
-            Tab::Assembly(k) => Some(self.assembly_docs.get(k).is_some_and(|d| d.is_dirty())),
-            _ => None,
-        };
-        match dirty {
-            Some(true) => {
-                self.actions.push(Action::OwnAskClose(tab.clone()));
-                return egui_dock::tab_viewer::OnCloseResponse::Ignore;
-            }
-            Some(false) => self.actions.push(Action::OwnClosed(tab.clone())),
-            None => {}
+        // Q-351: a document of our own format always closes through the close command – it takes a value still being
+        // typed, asks when needed and drops the document with its windows
+        if matches!(&*tab, Tab::HarnessLib(_) | Tab::Assembly(_)) {
+            self.actions
+                .push(Action::Close(closecmd::CloseScope::Tabs(vec![tab.clone()])));
+            return egui_dock::tab_viewer::OnCloseResponse::Ignore;
         }
         egui_dock::tab_viewer::OnCloseResponse::Close
     }
@@ -11763,8 +11499,21 @@ impl Viewer<'_> {
                 *self.place_prefix = false;
             }
         }
-        let mut tool_active = false;
-        if let Some(tool) = self.tool.as_mut().filter(|t| !t.is_board()) {
+        let probing = matches!(self.tool, Some(Tool::CrossProbe));
+        let mut tool_active = probing;
+        if probing {
+            let ends = cross_probe::tool_frame(ui, &resp, doc, self.actions, |pos| {
+                let allow = |o: &tr_model::sch::SchObject| {
+                    sf.allows_sheet(&ed.sheet, o) && rf_allows_sheet(&ed.sheet, o)
+                };
+                let tol = tr_render::pick::tolerance(view);
+                cross_probe::pick_sheet(&ed.sheet, view.to_world(pos), tol, &allow)
+                    .map(cross_probe::Picked::Sheet)
+            });
+            if ends {
+                *self.tool = None;
+            }
+        } else if let Some(tool) = self.tool.as_mut().filter(|t| !t.is_board()) {
             tool_active = true;
             sel.clear();
             let esc = ui.input(|i| i.key_pressed(egui::Key::Escape)) || resp.secondary_clicked();
@@ -11876,6 +11625,9 @@ impl Viewer<'_> {
                         if kx || ky {
                             mirror_clip(clip, kx);
                         }
+                    }
+                    if kicad::kicad_ext(doc).is_none() {
+                        libclip::settle_comment(clip);
                     }
                     // paused by Tab (gap 17): Properties edits designator / comment, clicks place nothing
                     if click && !paused {
@@ -12577,7 +12329,13 @@ impl Viewer<'_> {
                     }
                     let depth = ed.undo_depth();
                     ed.orthogonal_drag = !self.drag_any_angle;
-                    ed.drag_begin(sel, "Move");
+                    // Q-293: Ctrl held when the drag starts – only the selection moves, its wires stay (Ctrl + click
+                    // without a move is a click: it adds to the selection, above)
+                    if mods.ctrl || mods.command {
+                        ed.drag_begin_alone(sel, "Move");
+                    } else {
+                        ed.drag_begin(sel, "Move");
+                    }
                     ui.memory_mut(|m| {
                         m.data.insert_temp(egui::Id::new(("drag0", doc)), start);
                         m.data
@@ -12727,6 +12485,7 @@ impl Viewer<'_> {
                 if (ksp || kx || ky || kcw) && !ed.resizing() {
                     let ids: Vec<tr_model::sch::SchId> = sel.clone();
                     if !ids.is_empty() {
+                        let alone = ed.dragging_alone();
                         ed.drag_end();
                         // about the grab point (the point of the objects under the cursor), as the reference tool does
                         let c = tr_model::units::Point::new(snap(start.x), snap(start.y)) + d;
@@ -12737,7 +12496,11 @@ impl Viewer<'_> {
                         } else {
                             ed.mirror(&ids, c, kx, if kx { "Mirror X" } else { "Mirror Y" });
                         }
-                        ed.drag_begin(&ids, "Move");
+                        if alone {
+                            ed.drag_begin_alone(&ids, "Move");
+                        } else {
+                            ed.drag_begin(&ids, "Move");
+                        }
                         let s2 = start + d;
                         ui.memory_mut(|m| m.data.insert_temp(egui::Id::new(("drag0", doc)), s2));
                     }
@@ -12899,6 +12662,7 @@ impl Viewer<'_> {
         }
         // idle right-click (no tool, no drag; a right-drag still pans): context menu at the object under the pointer
         if self.tool.is_none()
+            && !probing
             && self.pick_cmd.is_none()
             && !ed.dragging()
             && !was_dragging
@@ -12930,6 +12694,7 @@ impl Viewer<'_> {
             let can_paste = !self.clipboard.is_empty();
             let mut chosen: Option<&'static str> = None;
             let mut place: Option<Tool> = None;
+            let probe_refused = cross_probe::refusal(&p.project, Some(doc));
             resp.context_menu(|ui| {
                 for (label, en) in [
                     ("Copy  Ctrl+C", has),
@@ -12945,10 +12710,19 @@ impl Viewer<'_> {
                         ui.close();
                     }
                 }
-                // Q-097: end a masked Find Similar / Filter result
+                self.actions
+                    .extend(entrysync::symbol_menu_item(ui, doc, &ed.sheet, sel)); // Q-399
+                                                                                   // Q-097: end a masked Find Similar / Filter result
                 if rf.is_some() && ui.button("Clear Filter  Shift+C").clicked() {
                     chosen = Some("Clear Filter  Shift+C");
                     ui.close();
+                }
+                if cross_probe::menu_entry(ui, probe_refused, sel.len()) {
+                    self.actions.push(Action::CrossProbe(
+                        doc.to_string(),
+                        cross_probe::Picked::Sheet(sel[0]),
+                        true,
+                    ));
                 }
                 // Q-025: the object under the pointer is the reference / the object to restack
                 ui.separator();
@@ -13167,7 +12941,10 @@ impl Viewer<'_> {
             {
                 start = Some(sel[0]);
             }
-            if let Some(o) = start.and_then(|id| ed.sheet.get(id)).filter(|o| o.locked) {
+            if let Some(o) = start
+                .and_then(|id| ed.sheet.get(id))
+                .filter(|o| o.value_locked())
+            {
                 // a locked parameter keeps its text; the refusal is told in Messages (Q-340)
                 let _ = propfield::refuse_on_canvas(
                     ui.ctx(),
@@ -13175,7 +12952,7 @@ impl Viewer<'_> {
                     ("Value", &o.name),
                     &o.text,
                     &o.text,
-                    &place::locked_reason(&o.name),
+                    &place::locked_reason(o),
                 );
                 start = None;
             }
@@ -13354,7 +13131,10 @@ impl Viewer<'_> {
             stats.hotspots = 1;
         }
         // placement preview (rubber wire / cross-hair at the snapped cursor)
-        if let (Some(t), Some(c)) = (self.tool.as_ref().filter(|t| !t.is_board()), cursor) {
+        if let (Some(t), Some(c)) = (
+            self.tool.as_ref().filter(|t| !t.is_board() && !probing),
+            cursor,
+        ) {
             let col = egui::Color32::from_rgb(0, 160, 255);
             let cs = view.to_screen(c);
             painter.line_segment(
@@ -14103,7 +13883,7 @@ impl Viewer<'_> {
                 let Some(o) = ed.sheet.get(*id).cloned() else {
                     return;
                 };
-                ui.strong(kind_name(o.kind));
+                ui.strong(sheet_props::object_kind_name(&o));
                 inspector_section(ui, "GENERAL · PLACEMENT");
                 // owner click-test #4 item 2: editable fields – typing is kept while a field has focus, Enter or
                 // leaving the field applies it as one undo step; lengths accept units ("100mil", "2.54mm", "0.1in")
@@ -14208,10 +13988,7 @@ impl Viewer<'_> {
                     ui.horizontal(|ui| {
                         ui.label("Name");
                         if let Some(t) = prop_text(ui, ("pname", o.id.0), &o.name) {
-                            ed.modify(o.id, "Edit Name", |x| {
-                                x.name = t.clone();
-                                x.props.set("Name", t.clone());
-                            });
+                            place::edit_text(ed, o.id, &t);
                         }
                     });
                 }
@@ -15106,12 +14883,13 @@ impl Viewer<'_> {
             ),
         };
         let label = format!(
-            "3D view · {} triangles · {} bodies · {how} · {} · {} smooth-shaded · {} solder-mask",
+            "3D view · {} triangles · {} bodies · {how} · {} · {} smooth-shaded · {} solder-mask · {} bottom bodies",
             scene.tris.len(),
             scene.bodies,
             cam.orientation_label(),
             scene.smooth,
-            scene.mask
+            scene.mask,
+            scene.bottom_bodies
         );
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Other, true, &label));
         painter.text(
@@ -15515,7 +15293,8 @@ impl Viewer<'_> {
                     *self.place_prefix = false;
                 }
             }
-            let board_tool = self.tool.as_ref().is_some_and(|t| t.is_board());
+            let probing = matches!(self.tool, Some(Tool::CrossProbe));
+            let board_tool = probing || self.tool.as_ref().is_some_and(|t| t.is_board());
             // gap 15: Edit › Duplicate / Ctrl+R (rubber stamp) floating – clicks place copies, no selection / drag
             let stamp_id = egui::Id::new(("bstamp", doc));
             // QUEUE Q-022: the click that placed a floating paste (press) must not select on its release either
@@ -15532,7 +15311,17 @@ impl Viewer<'_> {
                             .get_temp::<BoardRefPick>(egui::Id::new(("bref_pick", doc)))
                             .is_some()
                 });
-            if board_tool {
+            if probing {
+                let ends = cross_probe::tool_frame(ui, &resp, doc, self.actions, |pos| {
+                    let b = lb.board();
+                    let allow = |id| sf.allows_board(b, id) && rf_allows_board(b, id);
+                    cross_probe::pick_board(b, view.to_world(pos), tol, &vis, &allow)
+                        .map(cross_probe::Picked::Board)
+                });
+                if ends {
+                    *self.tool = None;
+                }
+            } else if board_tool {
                 // Q-398: Arrange Within Rectangle works on the selection
                 if !matches!(self.tool, Some(Tool::BoardArrange(_))) {
                     sel.clear();
@@ -16723,10 +16512,18 @@ impl Viewer<'_> {
                 let mut edit_net: Option<tr_model::NetId> = None;
                 let filtered = rf.is_some();
                 let mut sel_conn: Option<PickCmd> = None;
+                let probe_refused = cross_probe::refusal(&p.project, Some(doc));
                 resp.context_menu(|ui| {
                     if filtered && ui.button("Clear Filter  Shift+C").clicked() {
                         self.actions.push(Action::ClearFilter(doc.to_string()));
                         ui.close();
+                    }
+                    if cross_probe::menu_entry(ui, probe_refused, sel_ids.len()) {
+                        self.actions.push(Action::CrossProbe(
+                            doc.to_string(),
+                            cross_probe::Picked::Board(sel_ids[0]),
+                            true,
+                        ));
                     }
                     // Q-371 / Q-372 (desktop-ux-review D5): the selected copper grows to its piece / connection
                     if !sel_nets.is_empty() {
@@ -18249,7 +18046,9 @@ impl Viewer<'_> {
                         let d = match ui.input(|i| i.pointer.interact_pos()) {
                             Some(p) => {
                                 let w = view.to_world(p);
-                                snap_d(w, tr_model::Point::new(w.x - st.at.x, w.y - st.at.y))
+                                let d = tr_model::Point::new(w.x - st.at.x, w.y - st.at.y);
+                                let from = lb.ed.drag_state().map(|x| x.1);
+                                pin_place::drag_axis(ui, doc, from, snap_d(w, d))
                             }
                             None => lb.ed.drag_state().map_or(tr_model::Point::ORIGIN, |x| x.1),
                         };
@@ -18438,7 +18237,8 @@ impl Viewer<'_> {
                         tr_model::Point::new(w.x - start.x, w.y - start.y),
                         comp,
                     );
-                    lb.ed.drag_to(d);
+                    let from = lb.ed.drag_state().map(|x| x.1);
+                    lb.ed.drag_to(pin_place::drag_axis(ui, doc, from, d));
                 }
                 let follow_id = egui::Id::new(("bfollow", doc));
                 if ui.memory(|m| m.data.get_temp::<bool>(follow_id).unwrap_or(false)) {
@@ -18454,6 +18254,8 @@ impl Viewer<'_> {
                 } else if resp.drag_stopped() || !ui.input(|i| i.pointer.primary_down()) {
                     end_board_drag(ui, doc, lb, !self.board_defaults.no_auto_repour);
                 }
+            } else {
+                pin_place::end_drag_axis(ui, doc);
             }
             if resp.hovered() {
                 let (undo, redo, save) = ui.input(|i| {
@@ -20513,8 +20315,8 @@ pub fn sheet_find_similar(
         .iter()
         .find(|(n, _)| n == "Designator" || n == "Text" || n == "Name")
     {
-        Some((_, v)) => format!("{} {v}", kind_name(o.kind)),
-        None => kind_name(o.kind),
+        Some((_, v)) => format!("{} {v}", sheet_props::object_kind_name(o)),
+        None => sheet_props::object_kind_name(o),
     };
     Some(find_similar::FindSimilar::new(
         doc,
@@ -20559,7 +20361,7 @@ pub fn sheet_draw_order(
     let name = ed
         .sheet
         .get(top)
-        .map(|o| kind_name(o.kind))
+        .map(sheet_props::object_kind_name)
         .unwrap_or_default();
     let moved = if front {
         ed.move_to_front(&[top], "Bring To Front")
@@ -20767,7 +20569,7 @@ pub fn sheet_obj_label(sheet: &tr_model::sch::Sheet, id: tr_model::sch::SchId) -
     let Some(o) = sheet.get(id) else {
         return String::new();
     };
-    let mut t = kind_name(o.kind);
+    let mut t = sheet_props::object_kind_name(o);
     let text = if o.kind == tr_model::sch::SchKind::Component {
         sheet
             .children(o.id)
@@ -20837,7 +20639,7 @@ pub fn sheet_draw_order_of(
     let name = |t: tr_model::sch::SchId| {
         ed.sheet
             .get(t)
-            .map(|o| kind_name(o.kind))
+            .map(sheet_props::object_kind_name)
             .unwrap_or_default()
     };
     let (na, nb) = (name(a), name(b));
@@ -21055,6 +20857,7 @@ pub fn mode_hint(tool: Option<&Tool>, board: bool) -> String {
             "Measure Distance · click the end point · Q units · Shift+C clears · Esc finish".into()
         }
         Tool::Part(..) => "Part · click places · Space / Shift+Space rotate · X / Y mirror · Tab properties · Esc finish".into(),
+        Tool::CrossProbe => cross_probe::HINT.into(),
         Tool::BoardArrange(_) => {
             "Arrange Within Rectangle · click two opposite corners · right-click / Esc back".into()
         }
