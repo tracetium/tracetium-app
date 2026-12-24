@@ -2219,13 +2219,14 @@ fn place_part(app: &mut TracetiumApp, args: &Value) -> ToolResult {
         )
         .hint(format!("components: {}", names.join(", "))));
     };
-    let (lib_name, mut clip) = (comp.name.clone(), comp.objects.clone());
+    let (lib_name, mut clip) = (comp.name.clone(), tr_ui::libclip::library_clip(comp));
     if clip.first().map(|o| o.kind) != Some(SchKind::Component) {
         return Err(failed(format!(
             "{lib_name} cannot be placed – its library record has no component"
         )));
     }
     prepare_clip(&mut clip, args)?;
+    tr_ui::libclip::settle_comment(&mut clip);
     let doc = sheet_for_edit(app, args)?;
     let p = app.project.as_mut().ok_or_else(no_project)?;
     let ed = p.editor(&doc).ok_or_else(|| failed("sheet not loaded"))?;
@@ -3081,11 +3082,8 @@ fn set_text(app: &mut TracetiumApp, args: &Value) -> ToolResult {
             format!("The text already is {stored:?} – nothing changed"),
         ));
     }
-    if tr_ui::place::parameter_locked(&ed.sheet, id) {
-        return Err(ToolError::new(
-            "invalid",
-            tr_ui::place::locked_reason(&o.name),
-        ));
+    if tr_ui::place::parameter_value_locked(&ed.sheet, id) {
+        return Err(ToolError::new("invalid", tr_ui::place::locked_reason(o)));
     }
     let label =
         tr_ui::place::edit_text(ed, id, &stored).ok_or_else(|| failed("object vanished"))?;
@@ -7006,12 +7004,17 @@ fn number_sheets(app: &mut TracetiumApp, args: &Value) -> ToolResult {
         let Some(r) = w.rows.iter_mut().find(|r| &r.doc == doc) else {
             continue;
         };
-        for (key, cell) in [
-            ("sheet_number", &mut r.sheet_number),
-            ("document_number", &mut r.document_number),
-            ("sheet_total", &mut r.sheet_total),
+        for (key, cell, lock) in [
+            ("sheet_number", &mut r.sheet_number, &r.locks[0]),
+            ("document_number", &mut r.document_number, &r.locks[1]),
+            ("sheet_total", &mut r.sheet_total, &r.locks[2]),
         ] {
             if let Some(t) = c.get(key).and_then(Value::as_str) {
+                if let Some(why) = lock.as_ref().filter(|_| t.trim() != cell.as_str()) {
+                    return Err(ToolError::new("invalid", format!("{doc}: {why}")).hint(
+                        "only the user can unlock it, in the Sheet Numbering For Project window",
+                    ));
+                }
                 *cell = t.trim().to_string();
             }
         }
@@ -7031,8 +7034,11 @@ fn number_sheets(app: &mut TracetiumApp, args: &Value) -> ToolResult {
         let sheets = rows(&w, &[]);
         return ok(
             format!(
-                "{} schematic sheets; nothing changed{}",
+                "{} schematic sheets; nothing changed{}{}",
                 sheets.len(),
+                w.kept_text()
+                    .map(|k| format!(" (locked: {k})"))
+                    .unwrap_or_default(),
                 if automatic {
                     " (the project option Automatic Sheet Numbering is on)"
                 } else {
