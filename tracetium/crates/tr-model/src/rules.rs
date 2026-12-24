@@ -39,10 +39,59 @@ impl Range3 {
     }
 }
 
-/// Spoke angle of a connect rule from JSON written before each kind had its own.
-fn right_angle() -> Angle {
-    90.0
+/// [`RuleKind::PolygonConnectFull`] from JSON. A document written before every kind had its own spoke angle has one
+/// `relief_angle`, which was the angle of all kinds.
+mod connect_json {
+    use super::*;
+    use serde::Deserializer;
+
+    #[derive(Deserialize)]
+    struct Stored {
+        th_pad: ConnectStyle,
+        smd_pad: ConnectStyle,
+        via: ConnectStyle,
+        #[serde(alias = "relief_angle")]
+        th_pad_angle: Angle,
+        smd_pad_angle: Option<Angle>,
+        via_angle: Option<Angle>,
+        th_pad_auto: Option<Coord>,
+        smd_pad_auto: Option<Coord>,
+        via_auto: Option<Coord>,
+    }
+
+    type Fields = (
+        ConnectStyle,
+        ConnectStyle,
+        ConnectStyle,
+        Angle,
+        Angle,
+        Angle,
+        Option<Coord>,
+        Option<Coord>,
+        Option<Coord>,
+    );
+
+    /// The fields in the order of the variant.
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Fields, D::Error> {
+        let s = Stored::deserialize(d)?;
+        Ok((
+            s.th_pad,
+            s.smd_pad,
+            s.via,
+            s.th_pad_angle,
+            s.smd_pad_angle.unwrap_or(s.th_pad_angle),
+            s.via_angle.unwrap_or(s.th_pad_angle),
+            s.th_pad_auto,
+            s.smd_pad_auto,
+            s.via_auto,
+        ))
+    }
 }
+
+/// Spoke angle of plane reliefs whose rule stores none, for the plane geometry and the plane Gerber alike: spokes at
+/// 45 / 135 / 225 / 315°, two at 45 / 225°, on the board axes whatever the pad's rotation (measured on 44 reliefs in
+/// RefEDA's Gerber output, Q-438; 0° before).
+pub const PLANE_RELIEF_ANGLE: Angle = 45.0;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum RuleKind {
@@ -99,22 +148,25 @@ pub enum RuleKind {
     },
     /// Polygon connect per object kind (since 0.4.0). Readers emit it NEXT TO `PolygonConnect { style }` (= the
     /// through-hole pad style) from the same rule, so code that only knows `PolygonConnect` keeps working.
+    #[serde(deserialize_with = "connect_json::deserialize")]
     PolygonConnectFull {
         th_pad: ConnectStyle,
         smd_pad: ConnectStyle,
         via: ConnectStyle,
         /// Spoke angles in degrees, one per object kind (RefEDA offers 45, 90 and 135 and stores one for each).
-        #[serde(alias = "relief_angle")]
         th_pad_angle: Angle,
-        #[serde(default = "right_angle")]
         smd_pad_angle: Angle,
-        #[serde(default = "right_angle")]
         via_angle: Angle,
+        /// Conductors Auto per object kind: one conductor in the middle of every edge of the land instead of the
+        /// style's `entries` at the angle. The value is the Min Distance between conductors, 0 = none.
+        th_pad_auto: Option<Coord>,
+        smd_pad_auto: Option<Coord>,
+        via_auto: Option<Coord>,
     },
     /// Plane connect per object kind (since 0.5.0, LOUT request 16). Readers emit it NEXT TO `PlaneConnect { style }`
     /// (= the pad style) from the same rule. `*_expansion` = RefEDA "relief expansion": distance from the hole /
-    /// land edge to the INNER edge of the air gap. `relief_angle`: `None` = the file stores no spoke angle (the
-    /// reference plane relief orientation is not recorded yet – UNVERIFIED; consumers keep their own default).
+    /// land edge to the INNER edge of the air gap. `relief_angle`: `None` = the file stores no spoke angle;
+    /// consumers then use [`PLANE_RELIEF_ANGLE`].
     PlaneConnectFull {
         pad: ConnectStyle,
         via: ConnectStyle,
@@ -179,16 +231,16 @@ pub enum RuleKind {
         corner: bool,
         side: bool,
     },
-    /// Code-only kind (since Q-052 phase 4): the file keys of the Acute Angle rule are UNVERIFIED (no corpus
-    /// sample), so no reader makes it and no writer stores it – a file rule of the type stays [`RuleKind::Other`].
+    /// Acute Angle (`MINIMUM`, `CHECKTRACKSONLY`; read from files since Q-431). A record without a readable limit stays
+    /// [`RuleKind::Other`].
     /// `min_angle_deg`: the smallest angle allowed between two pieces of copper that meet; `tracks_only`: only
     /// track-to-track corners are looked at.
     AcuteAngle {
         min_angle_deg: f64,
         tracks_only: bool,
     },
-    /// Code-only kind (since Q-052 phase 4; keys UNVERIFIED like [`RuleKind::AcuteAngle`]): the largest allowed
-    /// track width on an SMD pad in percent of the pad's width.
+    /// SMD Neck-Down (`PERCENT`; read from files since Q-431, like [`RuleKind::AcuteAngle`]): the largest allowed
+    /// track width on an SMD pad in percent of the pad's shorter side.
     SmdNeckDown {
         percent: f64,
     },
@@ -318,7 +370,6 @@ impl RuleKind {
             RuleKind::SmdToCorner { .. } => "SMDToCorner",
             RuleKind::SmdToPlane { .. } => "SMDToPlane",
             RuleKind::SmdEntry { .. } => "SMDEntry",
-            // code-only kinds: these names are never written to a file
             RuleKind::AcuteAngle { .. } => "AcuteAngle",
             RuleKind::SmdNeckDown { .. } => "SMDNeckDown",
             RuleKind::RoutingCorners { .. } => "RoutingCorners",
@@ -408,12 +459,6 @@ impl NetScope {
 impl Rule {
     /// The rule's type in the catalogue: from the record's `RULEKIND` when it has one, else from the typed kind.
     pub fn rule_type(&self) -> crate::rule_types::RuleType {
-        // the code-only kinds have no file spelling to look up
-        match self.kind {
-            RuleKind::AcuteAngle { .. } => return crate::rule_types::RuleType::AcuteAngle,
-            RuleKind::SmdNeckDown { .. } => return crate::rule_types::RuleType::SmdNeckDown,
-            _ => {}
-        }
         crate::rule_types::RuleType::from_kind(self.param("RULEKIND").unwrap_or(self.kind.name()))
     }
     /// Value of a record key (ASCII case-insensitive, like the file readers).

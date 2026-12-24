@@ -22,6 +22,22 @@ impl Variant {
     pub fn fitted(&self, c: &Component) -> bool {
         !self.not_fitted.contains(&c.designator)
     }
+
+    /// Ids of the board's components this variant does not fit (designators without a component are ignored).
+    pub fn not_fitted_ids(
+        &self,
+        board: &Board,
+    ) -> std::collections::HashSet<tr_model::ComponentId> {
+        if self.not_fitted.is_empty() {
+            return Default::default();
+        }
+        board
+            .components()
+            .iter()
+            .filter(|c| !self.fitted(c))
+            .map(|c| c.id)
+            .collect()
+    }
 }
 
 /// RFC 4180 field.
@@ -287,6 +303,18 @@ pub struct PnpOptions {
     /// RefEDA's P&P setting "Include Standard (No BOM) Items", off in the corpus OutJobs; its per-variant P&P leaves
     /// those parts out (main R20261102T2207, tr-ui tests/pnp_variants_reference.rs).
     pub include_no_bom: bool,
+}
+
+impl PnpOptions {
+    /// The file that goes into ONE set with the Gerber and drill files of [`crate::fabrication_set`]: those count
+    /// from the absolute origin, so the positions do too – else the parts of a board with an origin of its own land
+    /// beside their pads.
+    pub fn beside_gerber() -> PnpOptions {
+        PnpOptions {
+            origin: Some(Point::ORIGIN),
+            ..Default::default()
+        }
+    }
 }
 
 /// Pick-and-place CSV: `Designator,Value,Footprint,Layer,X,Y,Rotation` (mm, degrees).
