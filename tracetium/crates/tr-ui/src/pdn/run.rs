@@ -387,8 +387,8 @@ pub fn in_words(e: &PdnError, devices: &[Device]) -> RunError {
             RunError::plain(format!("{}: no way back to the source", device.0))
         }
         PdnError::TooManyReferences { net, .. } => RunError::plain(format!(
-            "{}: reached through series elements with too many different voltage drops to judge its rail; give parallel \
-             elements the same Fixed drop or take some of them out",
+            "{}: reached through series elements with too many different voltage drops to judge its rail; give \
+             parallel elements the same Fixed drop or take some of them out",
             net.0
         )),
         PdnError::NotConverged { .. } => RunError {
