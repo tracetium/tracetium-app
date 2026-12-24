@@ -2638,7 +2638,7 @@ impl BoardBuilder {
     /// [`Point::rotated`] (exact for multiples of 90°). A fill keeps its size and turns about its own centre.
     /// Returns false for anything that is not a component.
     pub fn rotate_component(&mut self, id: ComponentId, center: Point, deg: Angle) -> bool {
-        use crate::units::norm_deg;
+        use crate::units::{norm_deg, turned_arc};
         if self.b.kind_of(id) != Some(ObjKind::Component) {
             return false;
         }
@@ -2673,8 +2673,7 @@ impl BoardBuilder {
         for i in owned!(arcs) {
             if let Some(x) = self.arc_mut(i) {
                 x.center = r(x.center);
-                x.start_angle = norm_deg(x.start_angle + deg);
-                x.end_angle = norm_deg(x.end_angle + deg);
+                (x.start_angle, x.end_angle) = turned_arc(x.start_angle, x.end_angle, deg);
             }
         }
         for i in owned!(fills) {
@@ -2735,7 +2734,7 @@ impl BoardBuilder {
     /// mirrors its outline and keeps `rotation` ([`ComponentBody::extruded_origin`], Q-319).
     /// Flipping twice restores every value; pad-only custom shapes go along (Q-289). Since 0.11.0 (additive).
     pub fn flip_component(&mut self, id: ComponentId, axis_x: Coord) -> bool {
-        use crate::units::norm_deg;
+        use crate::units::{mirrored_arc, norm_deg};
         if self.b.kind_of(id) != Some(ObjKind::Component) {
             return false;
         }
@@ -2832,9 +2831,7 @@ impl BoardBuilder {
         for i in owned!(arcs) {
             if let Some(x) = self.arc_mut(i) {
                 x.center = m(x.center);
-                let (s, e) = (x.start_angle, x.end_angle);
-                x.start_angle = norm_deg(180.0 - e);
-                x.end_angle = norm_deg(180.0 - s);
+                (x.start_angle, x.end_angle) = mirrored_arc(x.start_angle, x.end_angle);
                 x.layer = fl(x.layer);
             }
         }
