@@ -557,7 +557,7 @@ fn duplicate_designator_keeps_the_first_part_only() {
 /// Hierarchical scope: a port name that ends up on several different nets (two child sheets each with a port "OUT",
 /// not joined on the parent) names none of them – they get auto names; a port name on one net names it.
 #[test]
-fn port_name_on_several_nets_names_none() {
+fn a_port_name_on_several_nets_names_each_of_them() {
     for two in [true, false] {
         let mut top = B::new();
         let files: &[&str] = if two {
@@ -607,10 +607,17 @@ fn port_name_on_several_nets_names_none() {
                 sheet: &c,
             });
         }
-        let nl = compile(&sheets, &opts(Scope::Hierarchical));
+        let nl = compile(
+            &sheets,
+            &Options {
+                port_names: true,
+                ..opts(Scope::Hierarchical)
+            },
+        );
         if two {
-            assert_eq!(nl.net_of("R1", "1").unwrap().name, "NetR1_1");
-            assert_eq!(nl.net_of("R2", "1").unwrap().name, "NetR2_1");
+            assert_eq!(nl.net_of("R1", "1").unwrap().name, "OUT");
+            assert_eq!(nl.net_of("R2", "1").unwrap().name, "OUT");
+            assert_eq!(nl.nets.iter().filter(|n| n.name == "OUT").count(), 2);
         } else {
             assert_eq!(nl.net_of("R1", "1").unwrap().name, "OUT");
         }

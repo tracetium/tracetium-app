@@ -342,8 +342,16 @@ pub(super) fn net_scope(arg: &str) -> Option<Vec<(String, Step)>> {
         k("the scope is Automatic: open the list", Step::Click(auto)),
         k("choose Flat", Step::Click(flat.clone())),
         k(
-            "1 option changed",
-            Step::WaitLabel(c("1 option changed – OK writes the project file"), 1),
+            "Allow Ports to Name Nets off",
+            Step::Click(c("Allow Ports to Name Nets")),
+        ),
+        k(
+            "Power Port Names Take Priority on",
+            Step::Click(c("Power Port Names Take Priority")),
+        ),
+        k(
+            "3 options changed",
+            Step::WaitLabel(c("3 options changed – OK writes the project file"), 1),
         ),
         k("OK", Step::Click(c("OK"))),
         k("the window is closed", Step::WaitGone(title.clone())),
