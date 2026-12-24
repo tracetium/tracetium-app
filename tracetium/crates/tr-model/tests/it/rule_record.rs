@@ -638,3 +638,29 @@ fn length_and_matched_lengths_read_the_keys_measured_in_refeda() {
     );
     assert!(RuleType::MatchedLengths.verified() && RuleType::Length.verified());
 }
+
+/// A damaged record: a length no file can hold (32 bits of 1/10000 mil) is unreadable = 0, it never overflows.
+#[test]
+fn a_length_outside_the_file_range_is_unreadable() {
+    use tr_model::rule_record::parse_length;
+    use tr_model::units::{mil, MAX_REFEDA};
+    assert_eq!(parse_length("2147483647"), MAX_REFEDA);
+    assert_eq!(parse_length("-2147483647"), -MAX_REFEDA);
+    assert_eq!(parse_length("214748mil"), mil(214_748.0));
+    let nines = "9".repeat(300);
+    for v in ["2147483648", "1e308", "NaN", "inf", nines.as_str()] {
+        assert_eq!(parse_length(v), 0, "{v}");
+        assert_eq!(parse_length(&format!("{v}mil")), 0, "{v}mil");
+        assert_eq!(parse_length(&format!("-{v}mm")), 0, "-{v}mm");
+    }
+    // the pair with the damaged gap is left out, the others stay
+    let raw = [(
+        "OBJECTCLEARANCES".to_string(),
+        "ClearanceObj_Arc-ClearanceObj_Via:1e300;ClearanceObj_Arc-ClearanceObj_Arc:100000"
+            .to_string(),
+    )];
+    assert_eq!(
+        tr_model::rule_fields::clearance_cells(&raw),
+        [("Arc".to_string(), "Arc".to_string(), mil(10.0))]
+    );
+}

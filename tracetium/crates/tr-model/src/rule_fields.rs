@@ -513,8 +513,8 @@ pub fn clearance_cells(raw: &[(String, String)]) -> Vec<(String, String, Coord)>
             let (kinds, gap) = e.trim().rsplit_once(':')?;
             let (a, b) = kinds.split_once('-')?;
             let k = |s: &str| s.trim().strip_prefix("ClearanceObj_").map(str::to_string);
-            let g: f64 = gap.trim().parse().ok()?;
-            Some((k(a)?, k(b)?, crate::units::from_refeda(g.round() as i64)))
+            let g = crate::units::read_refeda(gap.trim().parse().ok()?)?;
+            Some((k(a)?, k(b)?, g))
         })
         .collect()
 }

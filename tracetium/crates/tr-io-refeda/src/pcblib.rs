@@ -338,6 +338,22 @@ fn kind_stream(kind: u8) -> &'static str {
     }
 }
 
+/// The kind byte of the records in a stream of the in-memory PcbDoc (0: not a record of a footprint).
+fn kind_of(rec: crate::pcbdoc::Rec) -> u8 {
+    use crate::pcbdoc::Rec;
+    match rec {
+        Rec::Arcs => 1,
+        Rec::Pads => 2,
+        Rec::Vias => 3,
+        Rec::Tracks => 4,
+        Rec::Texts => 5,
+        Rec::Fills => 6,
+        Rec::Regions => 11,
+        Rec::Bodies => 12,
+        Rec::Components => 0,
+    }
+}
+
 /// A footprint's `Data` stream as an in-memory PcbDoc (records regrouped per kind, the library stack as `Board6`):
 /// (footprint name, compound-file bytes, skipped kinds).
 fn footprint_pcbdoc(
@@ -407,12 +423,20 @@ struct LibModel {
 struct LibModels(Vec<LibModel>);
 
 impl LibModels {
-    fn read(c: &mut cfb::CompoundFile<std::io::Cursor<&[u8]>>) -> LibModels {
+    /// `notes`: a message when the list ends inside a record.
+    fn read(
+        c: &mut cfb::CompoundFile<std::io::Cursor<&[u8]>>,
+        notes: &mut Vec<String>,
+    ) -> LibModels {
         let d = stream(c, "/Library/Models/Data").unwrap_or_default();
         let mut out = Vec::new();
         let mut i = 0usize;
         while let Some(n) = u32_at(&d, i) {
             let Some(r) = d.get(i + 4..i + 4 + n) else {
+                notes.push(format!(
+                    "/Library/Models: record {} runs past the end, the 3D models from there on are missing",
+                    out.len()
+                ));
                 break;
             };
             let k = out.len();
@@ -610,12 +634,39 @@ pub fn write_pcblib_footprint(
     Ok(())
 }
 
+/// One message for every kind of record in a footprint `Data` stream of which some gave no object of the board.
+fn unused_records(
+    data: &[u8],
+    map: &crate::pcbdoc::SourceMap,
+) -> crate::Result<impl Iterator<Item = String>> {
+    let mut in_file: BTreeMap<u8, usize> = BTreeMap::new();
+    for (_, _, kind) in record_spans(data)?.1 {
+        *in_file.entry(kind).or_insert(0) += 1;
+    }
+    let mut used: BTreeMap<u8, usize> = BTreeMap::new();
+    for (rec, _) in map.recs.values() {
+        *used.entry(kind_of(*rec)).or_insert(0) += 1;
+    }
+    Ok(in_file.into_iter().filter_map(move |(kind, n)| {
+        let missing = n.saturating_sub(used.get(&kind).copied().unwrap_or(0));
+        (missing > 0)
+            .then(|| format!("{missing} of {n} record(s) of kind {kind} could not be used"))
+    }))
+}
+
 /// Read every footprint of a PcbLib (compound-file bytes).
 pub fn read_pcblib_bytes(bytes: &[u8]) -> crate::Result<Vec<LibFootprint>> {
+    read_pcblib_reported(bytes).map(|(footprints, _)| footprints)
+}
+
+/// [`read_pcblib_bytes`] with one message for everything the footprints do not hold although the file has a record of
+/// it. Each message names the storage.
+pub fn read_pcblib_reported(bytes: &[u8]) -> crate::Result<(Vec<LibFootprint>, Vec<String>)> {
     let mut c = cfb::CompoundFile::open(std::io::Cursor::new(bytes))
         .map_err(|e| err(format!("not a compound file: {e}")))?;
     let lib = stream(&mut c, "/Library/Data").unwrap_or_default();
-    let models = LibModels::read(&mut c);
+    let mut notes = Vec::new();
+    let models = LibModels::read(&mut c, &mut notes);
     let storages: Vec<String> = c
         .read_root_storage()
         .filter(|e| e.is_storage())
@@ -629,13 +680,16 @@ pub fn read_pcblib_bytes(bytes: &[u8]) -> crate::Result<Vec<LibFootprint>> {
             continue;
         }
         let Some(data) = stream(&mut c, &format!("/{s}/Data")) else {
+            notes.push(format!("/{s}: left out, it has no data"));
             continue;
         };
         let (name, bytes, skipped) = footprint_pcbdoc(&lib, &data, &models)?;
         let params = stream(&mut c, &format!("/{s}/Parameters"))
             .map(|p| parse_props(p.get(4..).unwrap_or(&[])))
             .unwrap_or_default();
-        let (board, _, map) = crate::pcbdoc::read_pcbdoc_mapped(&name, &bytes)?;
+        let (board, stats, map) = crate::pcbdoc::read_pcbdoc_mapped(&name, &bytes)?;
+        notes.extend(stats.skipped.iter().map(|m| format!("/{s}: {m}")));
+        notes.extend(unused_records(&data, &map)?.map(|m| format!("/{s}: {m}")));
         let unplaceable = unplaceable_bodies(&bytes, &board, &map)?;
         out.push(LibFootprint {
             description: params.get("DESCRIPTION").unwrap_or("").to_string(),
@@ -650,11 +704,23 @@ pub fn read_pcblib_bytes(bytes: &[u8]) -> crate::Result<Vec<LibFootprint>> {
         });
     }
     out.sort_by(|a, b| a.name.cmp(&b.name));
-    Ok(out)
+    Ok((out, notes))
 }
 
 pub fn read_pcblib(path: &std::path::Path) -> crate::Result<Vec<LibFootprint>> {
     read_pcblib_bytes(&std::fs::read(path)?)
+}
+
+/// All libraries of one IntLib together may take this much memory once they are decompressed (deflate packs about
+/// 1000 : 1, so a damaged or crafted file must not decide it).
+const MAX_INTLIB_BYTES: usize = 1 << 30;
+
+/// The zlib data `z` of stream `name`, at most `left` bytes, which are taken off `left`.
+fn unpack(name: &str, z: &[u8], left: &mut usize) -> crate::Result<Vec<u8>> {
+    let raw = miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(z, *left)
+        .map_err(|e| err(format!("{name}: {e}")))?;
+    *left -= raw.len();
+    Ok(raw)
 }
 
 /// Decompressed streams of an IntLib whose path starts with `prefix` (lower case, e.g. "/pcblib/" or "/schlib/"):
@@ -670,15 +736,13 @@ pub fn intlib_streams(path: &std::path::Path, prefix: &str) -> crate::Result<Vec
         .filter(|p| p.to_ascii_lowercase().starts_with(prefix))
         .collect();
     let mut out = Vec::new();
+    let mut left = MAX_INTLIB_BYTES;
     for n in names {
         let d = stream(&mut c, &n).unwrap_or_default();
-        if d.len() < 3 {
+        if d.is_empty() {
             continue;
         }
-        out.push(
-            miniz_oxide::inflate::decompress_to_vec_zlib(&d[1..])
-                .map_err(|e| err(format!("{n}: zlib: {e:?}")))?,
-        );
+        out.push(unpack(&n, &d[1..], &mut left)?);
     }
     Ok(out)
 }
@@ -1651,4 +1715,17 @@ pub fn add_pcblib_footprint_with_bodies(
     }
     std::fs::rename(&tmp, path)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod unpack_tests {
+    #[test]
+    fn libraries_above_the_memory_limit_are_an_error() {
+        let z = miniz_oxide::deflate::compress_to_vec_zlib(&[7; 600], 6);
+        let mut left = 1000;
+        assert_eq!(super::unpack("a", &z, &mut left).unwrap(), [7; 600]);
+        assert_eq!(left, 400);
+        let e = super::unpack("/PCBLib/1.pcblib", &z, &mut left).unwrap_err();
+        assert!(e.to_string().contains("/PCBLib/1.pcblib: "), "{e}");
+    }
 }

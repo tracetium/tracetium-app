@@ -5,19 +5,24 @@
 use crate::layer::{Layer, Side, Stackup};
 use crate::pcb::ConnectStyle;
 use crate::rules::{NetScope, Range3, RuleKind, Scope};
-use crate::units::{from_refeda, mil, mm, to_refeda, Coord};
+use crate::units::{mil, mm, read_refeda, to_refeda, Coord, MAX_REFEDA};
 
-/// Length text of a record: `12.5mil`, `0.2mm`, or a bare number in 1/10000 mil. Unreadable text = 0.
+/// Length text of a record: `12.5mil`, `0.2mm`, or a bare number in 1/10000 mil. Unreadable text and a
+/// length no file can hold ([`MAX_REFEDA`]) = 0.
 pub fn parse_length(s: &str) -> Coord {
     let t = s.trim();
-    if let Some(v) = t.strip_suffix("mil") {
+    let c = if let Some(v) = t.strip_suffix("mil") {
         mil(v.trim().parse().unwrap_or(0.0))
     } else if let Some(v) = t.strip_suffix("mm") {
         mm(v.trim().parse().unwrap_or(0.0))
     } else {
-        t.parse::<f64>()
-            .map(|v| from_refeda(v.round() as i64))
-            .unwrap_or(0)
+        t.parse().ok().and_then(read_refeda).unwrap_or(0)
+    };
+    // `unsigned_abs`: a number far too large ends at the limits of 64 bits
+    if c.unsigned_abs() > MAX_REFEDA as u64 {
+        0
+    } else {
+        c
     }
 }
 
