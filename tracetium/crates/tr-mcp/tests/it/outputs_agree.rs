@@ -587,7 +587,9 @@ fn every_output_of_a_board_shows_the_same_holes_lands_and_parts() {
             round(3000.0, 3000.0, 2200.0, false),
             round(33123.4, 11876.5, 300.0, true),
         ];
-        check_set(&format!("{tag}, menu"), &menu, &want, (0.0, 0.0));
+        // the menu's files count from the origin of the board; `back` = from there to the absolute origin
+        let back = (-origin.0, -origin.1);
+        check_set(&format!("{tag}, menu"), &menu, &from(&want, origin), origin);
 
         // the parts of the Gerber files, by the pad names in them
         let mut pads: BTreeMap<String, Vec<Um>> = BTreeMap::new();
@@ -603,21 +605,18 @@ fn every_output_of_a_board_shows_the_same_holes_lands_and_parts() {
         check_parts(
             &format!("{tag}, menu"),
             single.values().next().unwrap(),
-            origin,
+            (0.0, 0.0),
             &pads,
         );
 
         // the documents of one file
         let xml = files(&out.join("IPC-2581"));
         let xml = String::from_utf8_lossy(xml.values().next().unwrap());
-        same_holes(&format!("{tag}: IPC-2581"), &ipc2581(&xml), &holes);
+        let absolute = from(&holes, back);
+        same_holes(&format!("{tag}: IPC-2581"), &ipc2581(&xml), &absolute);
         let job = files(&out.join("ODB"));
         let job = odb(job.values().next().unwrap());
-        same_holes(
-            &format!("{tag}: ODB++"),
-            &odb_holes(&job),
-            &from(&holes, origin),
-        );
+        same_holes(&format!("{tag}: ODB++"), &odb_holes(&job), &holes);
         // copper, mask and paste in them are those of the Gerber files
         for (side, copper) in [("Top", "L1,Top"), ("Bottom", "L2,Bot")] {
             let end = &copper[3..];
@@ -629,9 +628,9 @@ fn every_output_of_a_board_shows_the_same_holes_lands_and_parts() {
                 let gerber = flashes(&image(&menu, &function));
                 let what = format!("{tag}: {side} {ipc_name}");
                 let own = ipc2581_pads(&xml, &format!("{side} {ipc_name}"));
-                same_places(&format!("{what} in IPC-2581"), &own, &gerber, (0.0, 0.0));
+                same_places(&format!("{what} in IPC-2581"), &own, &gerber, back);
                 let own = odb_pads(&job, &format!("{}_{odb_name}", side.to_lowercase()));
-                same_places(&format!("{what} in ODB++"), &own, &gerber, origin);
+                same_places(&format!("{what} in ODB++"), &own, &gerber, (0.0, 0.0));
             }
         }
         let report = files(&out.join("Test Points"));
@@ -717,7 +716,7 @@ fn every_output_of_a_board_shows_the_same_holes_lands_and_parts() {
         check_parts(
             &format!("{tag}, order package"),
             &of("assembly/")["pick_place.csv"],
-            (0.0, 0.0),
+            back,
             &pads,
         );
         app.order_pcb = None;
@@ -745,7 +744,7 @@ fn every_output_of_a_board_shows_the_same_holes_lands_and_parts() {
         };
         let report = written.iter().find(table).expect("a Pick Place output");
         let report = std::fs::read(report).unwrap();
-        check_parts(&format!("{tag}, output job"), &report, origin, &pads);
+        check_parts(&format!("{tag}, output job"), &report, (0.0, 0.0), &pads);
         let _ = std::fs::remove_dir_all(dir);
     }
 }
