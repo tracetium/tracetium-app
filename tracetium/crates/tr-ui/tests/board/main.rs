@@ -58,3 +58,4 @@ mod board_string_inplace;
 mod board_string_props;
 mod gerber_x2_origin;
 mod outjob_job_file;
+mod pour_past_outline;
