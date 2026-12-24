@@ -667,7 +667,7 @@ pub fn all() -> Vec<ToolDef> {
                 value; `unset` lists those without a value (number_sheets sets SheetNumber, SheetTotal and \
                 DocumentNumber, set_project_options the project parameters). A field that already shows its \
                 parameter (status present) or holds another text (occupied) is left alone, so calling it again \
-                changes nothing. Only for the Standard block (not ANSI) of a sheet, any size but OrCAD B to D. One undo step.",
+                changes nothing. Only for the Standard block (not ANSI) of a sheet. One undo step.",
             input: obj(json!({"document": {"type": "string", "description": DOC}}), &["document"]),
             output: out(json!({"document": {"type": "string"}, "placed": {"type": "integer"},
                 "fields": {"type": "array", "items": {"type": "object"}},
