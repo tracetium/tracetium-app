@@ -183,7 +183,7 @@ fn the_outputs_of_the_menus_count_from_the_origin() {
         std::fs::read_to_string(f.unwrap_or_else(|| panic!("{end} in {files:?}"))).unwrap()
     };
     // (20; 9) − (25.4; −12.7) mm
-    assert!(text(tr_ui::OutputKind::Gerber, "drill_pth.drl").contains("X-5.4Y21.7\n"));
+    assert!(text(tr_ui::OutputKind::Gerber, "drill_pth.drl").contains("X-5.400000Y21.700000\n"));
     assert!(text(tr_ui::OutputKind::TestPoint, ".ipc").contains("X-005400Y+021700"));
     let drawing = text(tr_ui::OutputKind::DrillDrawing, "Drill Guide.gbr");
     assert!(drawing.contains("G04 Board_Origin=10000000|-5000000*"));

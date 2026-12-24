@@ -10,9 +10,9 @@ use crate::{
 /// The row menu (… button and right-click on the name) of parameter `c`: Lock / Unlock, Show Parameter Name,
 /// Remove (a locked row too, Q-355).
 fn row_menu(ui: &mut egui::Ui, c: &tr_model::sch::SchObject, act: &mut Option<RowAct>) {
-    let lock = if c.locked { "Unlock" } else { "Lock" };
+    let lock = if c.lock_closed() { "Unlock" } else { "Lock" };
     if ui.button(lock).clicked() {
-        *act = Some(RowAct::Lock(c.id, !c.locked));
+        *act = Some(RowAct::Lock(c.id, !c.lock_closed()));
         ui.close();
     }
     let mut shown = c.param_name_shown;
@@ -138,7 +138,9 @@ fn value_menu(
 /// reference tool, and locking and unlocking frees it.
 fn lock_hint(c: &tr_model::sch::SchObject, kicad: bool) -> &'static str {
     use tr_model::sch::HalfLock;
-    match (c.locked, c.half_lock, kicad) {
+    // the name of a Comment is never edited, so its open lock is a plain one
+    let half = c.half_lock.filter(|_| !c.is_comment());
+    match (c.lock_closed(), half, kicad) {
         (true, _, false) => "Locked: name and value are read-only – click to unlock",
         (false, Some(HalfLock::Name), _) => {
             "The name is read-only – lock and unlock the parameter to rename it"
@@ -158,7 +160,7 @@ fn lock_hint(c: &tr_model::sch::SchObject, kicad: bool) -> &'static str {
 
 /// Tooltip of a read-only name or value.
 pub(crate) fn read_only_hint(c: &tr_model::sch::SchObject) -> &'static str {
-    if c.locked {
+    if c.lock_closed() {
         "Locked – unlock to edit"
     } else {
         "Read-only – lock and unlock the parameter to edit"
@@ -169,7 +171,7 @@ pub(crate) fn read_only_hint(c: &tr_model::sch::SchObject) -> &'static str {
 /// carry has a place to unlock it (Q-355). One undo step.
 fn lock_box(ui: &mut egui::Ui, ed: &mut tr_edit::SheetEditor, c: &tr_model::sch::SchObject) {
     let kicad = crate::kicad::is_kicad_document(&ed.sheet.file_name);
-    let mut locked = c.locked;
+    let mut locked = c.lock_closed();
     let r = ui.checkbox(&mut locked, "🔒");
     let n = format!("Lock {}", c.name);
     r.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, locked, &n));
@@ -288,7 +290,7 @@ pub(crate) fn component_parameters(
                 if r.changed() {
                     place::change_parameter(ed, c.id, None, Some(vis));
                 }
-                let mut locked = c.locked;
+                let mut locked = c.lock_closed();
                 let r = ui.checkbox(&mut locked, "");
                 let n = format!("Lock {}", c.name);
                 r.widget_info(|| {

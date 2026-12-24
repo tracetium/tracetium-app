@@ -19,6 +19,9 @@ use crate::drc::ClearanceRule;
 use crate::edgegrid::{EdgeGrid, Nearest};
 use crate::index::{LayerId, ObjId};
 use crate::shape::*;
+use crate::spokes::{
+    land_spokes, spoke_angle, spoke_centre, spoke_lines, spoke_reach, AutoSpokes, SpokeLine,
+};
 use i_overlay::core::fill_rule::FillRule;
 use i_overlay::core::overlay::{Overlay, ShapeType};
 use i_overlay::core::overlay_rule::OverlayRule;
@@ -156,6 +159,8 @@ pub struct PourOpts {
     pub via_connect: PadConnect,
     /// Spoke angle for per-pad thermal overrides (they carry none).
     pub relief_angles: ReliefAngles,
+    /// Land kinds whose rule places the spokes by the land's edges.
+    pub auto_spokes: AutoSpokes,
     /// Whether spoke angles are board-absolute or turn with the pad.
     pub spoke_frame: SpokeFrame,
     /// Spoke origin of custom pad shapes (bbox centre or the pad anchor).
@@ -208,6 +213,7 @@ impl Default for PourOpts {
             },
             via_connect: PadConnect::Direct,
             relief_angles: ReliefAngles::all(45.0),
+            auto_spokes: AutoSpokes::default(),
             spoke_frame: SpokeFrame::Board,
             spoke_origin: SpokeOrigin::ShapeCentre,
             zero_width: ZeroWidthRelief::Isolated,
@@ -311,11 +317,14 @@ fn connect_mode_raw(o: &Obj, opts: &PourOpts) -> PadConnect {
             gap,
             spoke_hw,
             spokes,
-            angle_deg: match o.kind {
-                Kind::Via => opts.relief_angles.via,
-                Kind::Pad if o.smd => opts.relief_angles.smd,
-                _ => opts.relief_angles.pad,
-            },
+            angle_deg: spoke_angle(
+                spokes,
+                match o.kind {
+                    Kind::Via => opts.relief_angles.via,
+                    Kind::Pad if o.smd => opts.relief_angles.smd,
+                    _ => opts.relief_angles.pad,
+                },
+            ),
         },
         Some(c) => c,
         None => match o.kind {
@@ -821,16 +830,17 @@ pub(crate) fn pour_core(
                         );
                         n_obs += 1;
                     }
-                    PadConnect::Thermal { .. } => {
-                        let c = spoke_origin(o, &part.shape, opts);
+                    PadConnect::Thermal { gap, spoke_hw, .. } => {
+                        let lines = land_spokes(o, &part.shape, mode, opts);
                         add_clip(
                             &mut ov,
                             crate::stage!(
                                 13,
-                                thermal_obstacle_shaped(
+                                relief_obstacle(
                                     &part.shape,
-                                    c,
-                                    mode,
+                                    gap,
+                                    spoke_hw,
+                                    &lines,
                                     opts.tol,
                                     opts.relief_shape
                                 )
@@ -3576,11 +3586,24 @@ pub fn thermal_obstacle_shaped(
     else {
         return Vec::new();
     };
+    let lines = spoke_lines(pad, c, angle_deg, spokes, spoke_hw, rs);
+    relief_obstacle(pad, gap, spoke_hw, &lines, tol, rs)
+}
+
+/// The relief ring of `pad` with a channel cut out along each of `lines`.
+fn relief_obstacle(
+    pad: &Shape,
+    gap: Coord,
+    spoke_hw: Coord,
+    lines: &[SpokeLine],
+    tol: Coord,
+    rs: ReliefShape,
+) -> Shapes {
     let ring = relief_ring(pad, gap, tol, true, rs);
     let mut ov = Overlay::new(64);
     ov.add_source(&ring, ShapeType::Subject);
     ov.add_source(&boolean::to_polys(pad, tol, false), ShapeType::Clip);
-    for (s, a) in spoke_lines(pad, c, angle_deg, spokes, spoke_hw, rs) {
+    for &(s, a) in lines {
         let reach = spoke_reach(
             &pad.bbox(),
             s,
@@ -3641,137 +3664,6 @@ pub(crate) fn relief_ring(
             )
         }
         _ => boolean::inflated(pad, gap, tol, circumscribe),
-    }
-}
-
-/// Start point and direction (radians) of each relief spoke of land `pad`
-/// whose spokes leave from `c` at `angle_deg + k·360°/n`: the ray from `c`,
-/// or under [`ReliefShape::corner_spokes`] for a diagonal spoke of a
-/// non-square rectangle the line through the rectangle's corner in that
-/// direction, started `2 spoke_hw` (+ the corner size) inside the corner so
-/// the channel's back edge lies in the land. Shared by the pour and the
-/// starved-thermal check.
-pub(crate) fn spoke_lines(
-    pad: &Shape,
-    c: Pt,
-    angle_deg: f64,
-    spokes: u8,
-    spoke_hw: Coord,
-    rs: ReliefShape,
-) -> Vec<(Pt, f64)> {
-    (0..spokes)
-        .map(|k| {
-            let a_deg = angle_deg + 360.0 * k as f64 / spokes as f64;
-            let a = a_deg.to_radians();
-            if rs.corner_spokes {
-                if let Some(s) = corner_spoke_start(pad, a_deg, spoke_hw) {
-                    return (s, a);
-                }
-            }
-            (c, a)
-        })
-        .collect()
-}
-
-fn corner_spoke_start(pad: &Shape, a_deg: f64, spoke_hw: Coord) -> Option<Pt> {
-    let Shape::Rect {
-        c,
-        hx,
-        hy,
-        rot_deg,
-        corner,
-    } = pad
-    else {
-        return None;
-    };
-    if hx == hy {
-        return None;
-    }
-    let rel = (a_deg - rot_deg).rem_euclid(360.0);
-    if ((rel % 90.0) - 45.0).abs() > 1e-6 {
-        return None;
-    }
-    let (sx, sy) = (
-        rel.to_radians().cos().signum(),
-        rel.to_radians().sin().signum(),
-    );
-    let csz = match corner {
-        Corner::Sharp => 0,
-        Corner::Round(r) | Corner::Chamfer(r) => *r,
-    };
-    // t = 2 hw: the back edge lies hw / √2 inside both pad edges (robust
-    // against rounding on rotated pads)
-    let t = (2 * spoke_hw + 2 * csz).max(1) as f64;
-    let r2 = std::f64::consts::FRAC_1_SQRT_2;
-    // local frame: start = corner − u·t, back edge = start ± n·hw
-    let (lx, ly) = (sx * (*hx as f64 - t * r2), sy * (*hy as f64 - t * r2));
-    let back = [
-        (
-            lx - sy * spoke_hw as f64 * r2,
-            ly + sx * spoke_hw as f64 * r2,
-        ),
-        (
-            lx + sy * spoke_hw as f64 * r2,
-            ly - sx * spoke_hw as f64 * r2,
-        ),
-    ];
-    let (ca, sa) = (rot_deg.to_radians().cos(), rot_deg.to_radians().sin());
-    let w = |x: f64, y: f64| {
-        Pt::new(
-            c.x + (x * ca - y * sa).round() as Coord,
-            c.y + (x * sa + y * ca).round() as Coord,
-        )
-    };
-    if back
-        .iter()
-        .any(|&(x, y)| crate::dist::distance(pad, &Shape::Circle { c: w(x, y), r: 0 }) > 0.0)
-    {
-        return None;
-    }
-    Some(w(lx, ly))
-}
-
-/// Where relief spokes leave from: the pad centre; a polygon (custom pad
-/// shape, RefEDA region linked to a pad) has no stored centre – its bbox
-/// centre, not a boundary vertex (run 43; before, spokes started at the
-/// first outline vertex). Shared by the pour and the starved-thermal check.
-/// Spoke channel length from `c`: past the farthest corner of the pad's
-/// bbox `pb` and the relief ring (`2 gap + spoke_hw` beyond it). For `c`
-/// at the bbox centre this is at least the old `max(w, h) + 2 gap + spoke_hw`
-/// bound minus nothing that matters (the ring lies within `gap` of the bbox).
-pub(crate) fn spoke_reach(pb: &BBox, c: Pt, gap: Coord, spoke_hw: Coord) -> Coord {
-    let far = [pb.min.x, pb.max.x]
-        .iter()
-        .flat_map(|&x| {
-            [pb.min.y, pb.max.y]
-                .map(move |y| (((x - c.x) as f64).powi(2) + ((y - c.y) as f64).powi(2)).sqrt())
-        })
-        .fold(0.0, f64::max);
-    let old = (pb.max.x - pb.min.x).max(pb.max.y - pb.min.y);
-    (far.ceil() as Coord).max(old) + 2 * gap + spoke_hw
-}
-
-/// Where the spokes of object `o`'s land `shape` leave from: the pad anchor
-/// for a custom pad shape under [`SpokeOrigin::Anchor`], else the shape's
-/// own centre ([`spoke_centre`]). Shared by the pour and the starved-thermal
-/// check.
-pub(crate) fn spoke_origin(o: &Obj, shape: &Shape, opts: &PourOpts) -> Pt {
-    match (opts.spoke_origin, o.anchor) {
-        (SpokeOrigin::Anchor, Some(a)) => a,
-        _ => spoke_centre(shape),
-    }
-}
-
-pub(crate) fn spoke_centre(s: &Shape) -> Pt {
-    match s {
-        Shape::Polygon(_) => {
-            let pb = s.bbox();
-            Pt::new(
-                pb.min.x + (pb.max.x - pb.min.x) / 2,
-                pb.min.y + (pb.max.y - pb.min.y) / 2,
-            )
-        }
-        _ => anchor_of(s),
     }
 }
 
