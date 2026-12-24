@@ -464,14 +464,22 @@ pub struct BarrelResult {
 /// A ground that is the return of +5 V and, written as `pos` = ground and `neg` = VEE, also the output of a −5 V
 /// supply holds both roles: its rise against the +5 V return pin counts however the −5 V supply is written. Of the
 /// two, the role whose worst drop is the larger fraction of its basis decides the result (an output on equal
-/// terms). A net that is no source's or regulator's output (also one that a regulator returns into, such as an
-/// analog ground behind a ferrite) takes the roles of the nets around it through series parts
-/// (ferrite, shunt, diode), less their `v_drop`: an output behind them is a rail of its own nominal however small,
-/// and over all paths the lowest |nominal| wins; a return behind them stays a return, judged against the voltage
-/// of its sources (not the diode's), over all paths the lowest. Where devices of equal |voltage| qualify (several
-/// feed one net, or several of the lowest voltage return into it), the drop is the worst measured from any of
-/// their return pins, each in its own polarity (+5 V and −5 V on one net are each judged their way), so neither
-/// ids nor order can change a verdict. A source or regulator output below 1 mV (a net tie or current probe) fixes
+/// terms).
+///
+/// Behind series parts (ferrite, shunt, diode) each source or regulator output hands on both its roles, less the
+/// parts' `v_drop`, along the paths of fewest parts (a loop of parts adds nothing, so unrelated nets cannot change
+/// a verdict). A role crosses into every net with no source or regulator on it. Into a net that has one it crosses
+/// only where a load, resistor or regulator input carries this supply's current across to it: a return into a net
+/// that a consumer fed from the supply's output nets returns into (an analog ground behind a ferrite keeps the
+/// limit of the supply whose load returns through it, even with a regulator on it, while the main ground takes
+/// nothing from that regulator); an output into a net from which a consumer returns into the supply's return nets
+/// (48 V behind a fuse that another supply stands on), never into another supply's output (two supplies joined by
+/// a diode do not judge each other). An output behind parts is a rail of its own nominal, however small, and each
+/// supply keeps its own signed nominal to the end: of several, those of the lowest |nominal| decide (+5 V and −5 V
+/// on one net behind a 0.3 V part are 4.7 V and −5.3 V, and the 4.7 V side decides). A return behind parts stays a
+/// return, judged against the voltage of its own supply (not the diode's). Where references tie (devices of equal
+/// |voltage|, or paths of equal length), the drop is the worst measured from any of them, each in its own
+/// polarity, so neither ids nor order can change a verdict. A source or regulator output below 1 mV (a net tie or current probe) fixes
 /// a potential but feeds no rail: it joins its two nets like a series part with `v_drop` = its voltage, so 1 µV
 /// behaves like 0 V. A net with no voltage of at least 1 mV to be judged against is no rail and is named in a
 /// [`Assumption::NET_NOT_A_RAIL`] entry: the check is never skipped in silence. Nominal voltages take the ideal

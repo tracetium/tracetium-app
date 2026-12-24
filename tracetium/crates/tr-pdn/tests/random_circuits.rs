@@ -212,7 +212,7 @@ impl Circuit {
             rails.push((hot, v));
         }
         while c.nets.len() < budget {
-            match c.rng.below(10) {
+            match c.rng.below(13) {
                 0 if grounds.len() < 2 => {
                     let ag = c.net();
                     let r = c.rng.pick(&[0.0, 0.005]);
@@ -237,7 +237,9 @@ impl Circuit {
                     let down = c.net();
                     let (p, n) = (c.own(up), c.own(down));
                     c.devs.push(Kind::Resistor { r: 10.0, p, n });
-                    c.load(down, gnd, v, 0.05);
+                    // into the ground of its own circuit (an isolated rail has its own)
+                    let g = c.ground_of(up, &grounds);
+                    c.load(down, g, v, 0.05);
                 }
                 4 | 5 if c.nets.len() + 4 <= budget => {
                     // two supplies joined through series parts, the lower one behind one part more
@@ -250,6 +252,36 @@ impl Circuit {
                     c.series(lo, f, sign, 0.0, 0.02);
                     c.series(f, x, sign, 0.0, 2.0);
                     c.load(x, gnd, sign * low, 0.2);
+                }
+                10 if c.nets.len() + 3 <= budget => {
+                    // one net fed by +5 V from gnd and −5 V from a net 5 V above it, a part with a fixed drop of
+                    // either sign behind it, loads into x from both sides
+                    let (hot, top, x) = (c.net(), c.net(), c.net());
+                    let f0 = c.rng.chance(0.4);
+                    c.source(hot, gnd, 5.0, f0);
+                    let flip = c.rng.chance(0.4);
+                    c.source(hot, top, -5.0, flip);
+                    let drop = c.rng.pick(&[0.3, -0.3, 0.0]);
+                    let r = c.rng.pick(&[0.0, 0.02]);
+                    c.series(hot, x, 1.0, drop, r);
+                    c.load(x, top, -(5.0 + drop), 0.5);
+                    c.load(x, gnd, 5.0 - drop, 0.5);
+                }
+                11 if grounds.len() == 2 => {
+                    // a linear regulator on the ground behind the part, loads back into both grounds
+                    let ag = grounds[1];
+                    c.regulator_on(&mut rails, Some(ag));
+                    let (out, v) = *rails.last().expect("pushed");
+                    c.load(out, gnd, v, 0.5);
+                }
+                12 if grounds.len() < 2 => {
+                    // a ground reached through two parts side by side with different fixed drops
+                    let ag = c.net();
+                    let d = c.rng.pick(&[0.0, 0.3]);
+                    c.series(gnd, ag, 1.0, d, 0.05);
+                    let d = c.rng.pick(&[0.0, 0.31]);
+                    c.series(gnd, ag, 1.0, d, 0.05);
+                    grounds.push(ag);
                 }
                 _ => c.regulator(&mut rails, &mut grounds, budget),
             }
@@ -272,17 +304,41 @@ impl Circuit {
         c
     }
     fn regulator(&mut self, rails: &mut Vec<(usize, f64)>, grounds: &mut [usize], budget: usize) {
-        // from a stiff enough rail: a constant-power load on a weak one has no solution
-        let strong: Vec<_> = rails.iter().copied().filter(|r| r.1.abs() >= 4.0).collect();
+        let isolated = self.nets.len() + 1 < budget && self.rng.chance(0.2 * 0.6);
+        self.regulator_with(rails, grounds, None, isolated);
+    }
+    /// A linear regulator with both grounds on `on`.
+    fn regulator_on(&mut self, rails: &mut Vec<(usize, f64)>, on: Option<usize>) {
+        self.regulator_with(rails, &[], on, false);
+    }
+    fn regulator_with(
+        &mut self,
+        rails: &mut Vec<(usize, f64)>,
+        grounds: &[usize],
+        on: Option<usize>,
+        isolated: bool,
+    ) {
+        // from a stiff enough rail of the same circuit: a constant-power load on a weak one has no solution
+        let comp = self.circuits();
+        let strong: Vec<_> = rails
+            .iter()
+            .copied()
+            .filter(|r| r.1.abs() >= 4.0 && on.is_none_or(|g| comp[g] == comp[r.0]))
+            .collect();
         let (up, vin) = self.rng.pick(&strong);
-        let gi = self.ground_of(up, grounds);
+        let gi = match on {
+            Some(g) => g,
+            None => self.ground_of(up, grounds),
+        };
         let out = self.net();
-        let linear = self.rng.chance(0.4);
-        let isolated = !linear && self.nets.len() < budget && self.rng.chance(0.2);
+        let linear = on.is_some() || (!isolated && self.rng.chance(0.4));
         let go = if isolated {
             self.net()
         } else {
-            self.ground_of(up, grounds)
+            match on {
+                Some(g) => g,
+                None => self.ground_of(up, grounds),
+            }
         };
         let mag = self.rng.pick(&[1.0, 1.8, 3.3]);
         let sign = if linear || self.rng.chance(0.6) {
@@ -741,96 +797,163 @@ impl Role {
     }
 }
 
-/// Roles of every net by the contract. A net on the output of one device and the return of another has two: it must
-/// keep both limits. A return is one role per voltage of the devices returning into it (each judged against its own
-/// device). A net without its own output takes the roles of the nets around it through series parts: an output by the
-/// lowest voltage of several, every return.
-fn roles(c: &Circuit, t: &Truth) -> Vec<Vec<Role>> {
-    let mut out: Vec<Vec<Role>> = vec![Vec::new(); c.nets.len()];
-    for (net, slot) in out.iter_mut().enumerate() {
-        for supply in [true, false] {
-            let mut found: Vec<(f64, (f64, f64, f64))> = Vec::new();
-            for d in &c.devs {
-                if let Kind::Source { v, p, n, .. } | Kind::Reg { v, p, n, .. } = d {
-                    let zero = t.u[n.0][n.1[0]];
-                    if supply && p.0 == net {
-                        found.push((v.abs(), (zero, t.u[p.0][p.1[0]] - zero, v.signum())));
-                    }
-                    if !supply && n.0 == net {
-                        found.push((v.abs(), (zero, 0.0, 0.0)));
-                    }
+/// Every simple path from `start` along `edges` (a, b, v with u(b) = u(a) − v, walked either way) through nets that
+/// `enter` allows, as (net, sum of the rises on the way) at the end of each path of the fewest parts to that net.
+fn shortest_paths(
+    edges: &[(usize, usize, f64)],
+    n: usize,
+    start: usize,
+    enter: &dyn Fn(usize) -> bool,
+) -> Vec<Vec<f64>> {
+    // all simple paths by brute force, then per net those of the fewest parts
+    fn walk(
+        at: usize,
+        rise: f64,
+        len: usize,
+        on: &mut Vec<bool>,
+        edges: &[(usize, usize, f64)],
+        enter: &dyn Fn(usize) -> bool,
+        out: &mut Vec<Vec<(usize, f64)>>,
+    ) {
+        out[at].push((len, rise));
+        for &(a, b, v) in edges {
+            for (from, to, r) in [(a, b, -v), (b, a, v)] {
+                if from == at && !on[to] && enter(to) {
+                    on[to] = true;
+                    walk(to, rise + r, len + 1, on, edges, enter, out);
+                    on[to] = false;
                 }
-            }
-            let mut bases: Vec<f64> = found.iter().map(|f| f.0).collect();
-            bases.sort_by(f64::total_cmp);
-            bases.dedup_by(|a, b| *a <= *b * (1.0 + 1e-9));
-            // an output: the lowest voltage; a return: every voltage
-            let keep = if supply {
-                bases.len().min(1)
-            } else {
-                bases.len()
-            };
-            for &basis in &bases[..keep] {
-                let refs = found
-                    .iter()
-                    .filter(|f| (f.0 - basis).abs() <= basis * 1e-9)
-                    .map(|f| f.1)
-                    .collect();
-                slot.push(Role {
-                    supply,
-                    basis,
-                    refs,
-                });
             }
         }
     }
-    let fixed: Vec<bool> = out.iter().map(|r| r.iter().any(|q| q.supply)).collect();
-    for _ in 0..c.nets.len() {
-        let mut next: Vec<Vec<Role>> = out.clone();
-        for (net, slot) in next.iter_mut().enumerate().filter(|(k, _)| !fixed[*k]) {
-            for d in &c.devs {
-                let Kind::Series { v, p, n, .. } = d else {
-                    continue;
-                };
-                let (from, rise) = if n.0 == net {
-                    (p.0, -v)
-                } else if p.0 == net {
-                    (n.0, *v)
+    let mut all: Vec<Vec<(usize, f64)>> = vec![Vec::new(); n];
+    let mut on = vec![false; n];
+    on[start] = true;
+    walk(start, 0.0, 0, &mut on, edges, enter, &mut all);
+    all.into_iter()
+        .map(|p| {
+            let best = p.iter().map(|x| x.0).min();
+            p.iter()
+                .filter(|x| Some(x.0) == best)
+                .map(|x| x.1)
+                .collect()
+        })
+        .collect()
+}
+
+/// Roles of every net by the contract, in one rule: each source or regulator output gives its output role along the
+/// paths of fewest series parts to every net with no source or regulator on it, and to a net with one only where a
+/// load, resistor or regulator input carries this supply's current across to it: a return into a net that a consumer
+/// fed from the supply's output nets returns into, an output into a net (never another output) from which a consumer
+/// returns into the supply's return nets. Per net an output keeps the lowest |nominal|, a return every reference,
+/// each against its own device's voltage.
+fn roles(c: &Circuit, t: &Truth) -> Vec<Vec<Role>> {
+    let n = c.nets.len();
+    let mut edges: Vec<(usize, usize, f64)> = Vec::new();
+    // (output net, return net, voltage, voltage delivered at the output pin above the return pin, return pin's voltage)
+    let mut feeds: Vec<(usize, usize, f64, f64, f64)> = Vec::new();
+    let mut consumers: Vec<(usize, usize)> = Vec::new();
+    for d in &c.devs {
+        match d {
+            Kind::Source { v, p, n, .. } | Kind::Reg { v, p, n, .. } => {
+                if v.abs() < 1e-3 {
+                    edges.push((p.0, n.0, *v));
                 } else {
-                    continue;
-                };
-                for r in &out[from] {
-                    let r = Role {
-                        supply: r.supply,
-                        // a supply's own nominal falls by the drop; a return keeps its sources' voltage
-                        basis: if r.supply {
-                            (r.refs[0].2 * r.basis + rise).abs()
-                        } else {
-                            r.basis
-                        },
-                        refs: r.refs.iter().map(|&(z, a, s)| (z, a + rise, s)).collect(),
-                    };
-                    // a return joins the role of the same basis or adds one
-                    let same = |q: &&mut Role| {
-                        q.supply == r.supply
-                            && (r.supply || (q.basis - r.basis).abs() <= r.basis * 1e-9)
-                    };
-                    match slot.iter_mut().find(same) {
-                        None => slot.push(r),
-                        Some(q) if r.basis < q.basis * (1.0 - 1e-9) => *q = r,
-                        Some(q) if r.basis <= q.basis * (1.0 + 1e-9) => {
-                            for x in r.refs {
-                                if !q.refs.contains(&x) {
-                                    q.refs.push(x);
-                                }
-                            }
-                        }
-                        Some(_) => {}
-                    }
+                    let zero = t.u[n.0][n.1[0]];
+                    feeds.push((p.0, n.0, *v, t.u[p.0][p.1[0]] - zero, zero));
                 }
             }
+            Kind::Series { v, p, n, .. } => edges.push((p.0, n.0, *v)),
+            Kind::Sink { .. } | Kind::Resistor { .. } => {}
         }
-        out = next;
+        match d {
+            Kind::Sink { p, n, .. }
+            | Kind::Resistor { p, n, .. }
+            | Kind::Reg { ip: p, inn: n, .. } => {
+                consumers.push((p.0, n.0));
+                consumers.push((n.0, p.0));
+            }
+            _ => {}
+        }
+    }
+    let mut own_output = vec![false; n];
+    let mut own_role = vec![false; n];
+    for f in &feeds {
+        own_output[f.0] = true;
+        own_role[f.0] = true;
+        own_role[f.1] = true;
+    }
+    // per net: outputs as (|nominal|, reference), returns likewise
+    type Found = Vec<Vec<(f64, (f64, f64, f64))>>;
+    let mut outs: Found = vec![Vec::new(); n];
+    let mut rets: Found = vec![Vec::new(); n];
+    for &(hi, lo, v, delivered, zero) in &feeds {
+        // which nets with a role of their own a consumer carries this supply's current across to, until nothing grows
+        let (mut fed_out, mut fed_ret) = (vec![false; n], vec![false; n]);
+        let (out_reach, ret_reach) = loop {
+            let o = shortest_paths(&edges, n, hi, &|k| {
+                !own_output[k] && (!own_role[k] || fed_out[k])
+            });
+            let r = shortest_paths(&edges, n, lo, &|k| !own_role[k] || fed_ret[k]);
+            let (oi, ri): (Vec<bool>, Vec<bool>) = (
+                o.iter().map(|p| !p.is_empty()).collect(),
+                r.iter().map(|p| !p.is_empty()).collect(),
+            );
+            let mut grew = false;
+            for &(x, y) in &consumers {
+                if oi[x] && !ri[y] && !fed_ret[y] {
+                    fed_ret[y] = true;
+                    grew = true;
+                }
+                if ri[x] && !oi[y] && !fed_out[y] {
+                    fed_out[y] = true;
+                    grew = true;
+                }
+            }
+            if !grew {
+                break (o, r);
+            }
+        };
+        for (net, rises) in out_reach.iter().enumerate() {
+            for rise in rises {
+                let nominal = v + rise;
+                outs[net].push((nominal.abs(), (zero, delivered + rise, nominal.signum())));
+            }
+        }
+        for (net, rises) in ret_reach.iter().enumerate() {
+            for rise in rises {
+                rets[net].push((v.abs(), (zero, *rise, 0.0)));
+            }
+        }
+    }
+    let mut out: Vec<Vec<Role>> = vec![Vec::new(); n];
+    for net in 0..n {
+        let close = |a: f64, b: f64| (a - b).abs() <= 1e-9 * a.max(b);
+        if let Some(low) = outs[net].iter().map(|x| x.0).min_by(f64::total_cmp) {
+            out[net].push(Role {
+                supply: true,
+                basis: low,
+                refs: outs[net]
+                    .iter()
+                    .filter(|x| close(x.0, low))
+                    .map(|x| x.1)
+                    .collect(),
+            });
+        }
+        let mut bases: Vec<f64> = rets[net].iter().map(|x| x.0).collect();
+        bases.sort_by(f64::total_cmp);
+        bases.dedup_by(|a, b| close(*a, *b));
+        for basis in bases {
+            out[net].push(Role {
+                supply: false,
+                basis,
+                refs: rets[net]
+                    .iter()
+                    .filter(|x| close(x.0, basis))
+                    .map(|x| x.1)
+                    .collect(),
+            });
+        }
     }
     out
 }
