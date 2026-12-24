@@ -5,6 +5,8 @@
 //! * "Nets with no driving source" – input pins but no output / IO / open collector / open emitter / power / Hi-Z pin
 //!   and no power port on the net;
 //!
+//! * "Duplicate nets" (Q-400) – separate nets of one name, checked only where an Off Sheet Connector is on one of them.
+//!   The number of this type in the project file is not known, so it is always an error (level UNVERIFIED).
 //! * "Off-grid object" (R20261103T0108) – a part, net label or directive (parameter set) whose location is off its
 //!   sheet's snap grid (text frames are not checked); matches the reference's 139 findings on a corpus project exactly.
 //!
@@ -91,9 +93,9 @@ fn pin_places(
     out
 }
 
-/// Places of the naming objects (net labels, power ports, ports) with one of `names` on the sheets the net has pins
-/// on (every sheet when the net has no pin with a sheet). The same name on one sheet is one net, so these are the
-/// net's own identifiers.
+/// Places of the naming objects (net labels, power ports, off sheet connectors, ports) with one of `names` on the
+/// sheets the net has pins on (every sheet when the net has no pin with a sheet). Objects of one kind and name on one
+/// sheet are on one net, so the ones the net lists among its identifiers are its own.
 fn name_places(n: &crate::Net, names: &[&str], sheets: &[(&str, &Sheet)]) -> Vec<Place> {
     use tr_model::sch::SchKind;
     let docs: Vec<&str> = n.pins.iter().map(|p| p.sheet.as_str()).collect();
@@ -103,12 +105,18 @@ fn name_places(n: &crate::Net, names: &[&str], sheets: &[(&str, &Sheet)]) -> Vec
             continue;
         }
         for o in sh.live().filter(|o| o.owner.is_none()) {
-            let text = match o.kind {
-                SchKind::NetLabel | SchKind::PowerPort => o.text.as_str(),
-                SchKind::Port => o.name.as_str(),
+            let (kind, text) = match o.kind {
+                SchKind::NetLabel => ("Net Label", o.text.as_str()),
+                SchKind::PowerPort if o.is_off_sheet_connector() => {
+                    (crate::off_sheet::KIND, o.text.as_str())
+                }
+                SchKind::PowerPort => ("Power Port", o.text.as_str()),
+                SchKind::Port => ("Port", o.name.as_str()),
                 _ => continue,
             };
-            if names.contains(&text) {
+            // an off sheet connector and a net label of one name are on two nets
+            let on_net = n.identifiers.iter().any(|(k, t)| *k == kind && t == text);
+            if names.contains(&text) && on_net {
                 out.push(Place {
                     doc: d.to_string(),
                     object: o.id,
@@ -318,6 +326,19 @@ pub fn check_with(nl: &Netlist, sheets: &[(&str, &Sheet)], levels: &Levels) -> V
             });
         }
     }
+    for (name, nets) in crate::off_sheet::clashes(&nl.nets) {
+        let mut places = Vec::new();
+        for n in &nets {
+            let names: Vec<&str> = n.identifiers.iter().map(|(_, t)| t.as_str()).collect();
+            places.extend(name_places(n, &names, sheets));
+        }
+        v.push(Violation {
+            kind: "Duplicate nets",
+            level: 2,
+            text: crate::off_sheet::clash_text(name, nets.len()),
+            places,
+        });
+    }
     v.extend(off_grid(sheets, levels.of(0, default_level(0))));
     // project levels for the net checks (reference kinds 13 / 10 / 9); a level of 0 drops the type
     v.retain_mut(|x| {
@@ -500,7 +521,7 @@ pub fn connection_problems(
             let k = raw(&mut isl, o.location);
             union(&mut par, &k, &Key::Label(si, o.text.clone()));
         }
-        for o in sh.of_kind(SchKind::PowerPort) {
+        for o in sh.power_ports() {
             let k = raw(&mut isl, o.location);
             union(&mut par, &k, &Key::Power(o.text.clone()));
         }
@@ -654,9 +675,9 @@ pub fn connection_problems(
 }
 
 /// "Nets with multiple names": more than one distinct name among the net's naming identifiers (net labels, power
-/// ports and – when `ports` – ports; sheet entries never). RefEDA oracle (R20261106T1809, standing refout of 3 corpus
-/// projects): with the project option `AllowPortNetNames=0` ports do not take part – one project 2 violations (two
-/// different net labels on one net) where counting ports gave 16 (child-sheet port vs parent label, chained channel
+/// ports, off sheet connectors and – when `ports` – ports; sheet entries never). RefEDA oracle (R20261106T1809,
+/// standing refout of 3 corpus projects): with the project option `AllowPortNetNames=0` ports do not take part – one
+/// project 2 violations (two different net labels on one net) where counting ports gave 16 (child-sheet port vs parent label, chained channel
 /// ports); a project with `AllowPortNetNames=1` 11 incl. port-only conflicts of sibling sheets.
 pub fn multiple_names(nl: &Netlist, ports: bool) -> Vec<Violation> {
     multiple_names_at(nl, ports, &[])

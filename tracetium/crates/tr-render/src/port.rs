@@ -11,14 +11,18 @@
 //!   Location (bottom) end of a vertical one; Bidirectional has a tip on both ends.
 //!   one wire: Input points at the wire (tip on the wired end), Output points away from it (tip on the other end),
 //!   Unspecified is a plain rectangle.
+//!   wires on both ends: Input has both tips, Output and Unspecified are plain rectangles.
+//!   The same by end on a vertical port; a bus acts like a wire.
+//! - `Height` 50 is drawn 100 mil high; 100, 200 and 300 as stored (tip 50 / 100 / 150 long).
 //! - Name: the port's font and TextColor, vertically centred in the body (baseline 31 mil below the centre line for
 //!   the 10-point serif default). `Alignment` 1 = starts 98 mil from the Location end, 0 = centred on the whole
 //!   length, 2 = ends 98 mil before the far end. Vertical port: the name reads bottom → top; Alignment 1 = ends
-//!   98 mil below the top end.
+//!   98 mil below the top end, 0 = centred, 2 = starts 98 mil above the bottom end.
 //!
-//! UNVERIFIED (not measured; the nearest measured rule is applied): a wire on a vertical port (same rule by end), a
-//! bus instead of a wire (counts as a wire), wires on both ends (drawn as without a wire), Alignment 0 / 2 on a
-//! vertical port (centred / mirrored to the bottom end), `Height` other than 100 mil (tip = half the height).
+//! UNVERIFIED (not measured; the nearest measured rule is applied): a bus on a vertical port or on both ends (counts
+//! as a wire), a `Height` below 100 mil other than 50 (drawn 100 mil high like 50). The reference draws an
+//! `AutoSize` port as long as its name needs; what it stores as `Width` then is not measured, so the stored `Width`
+//! is drawn.
 use tr_model::sch::{SchKind, SchObject, Sheet};
 use tr_model::units::{mil, Coord, Point};
 
@@ -26,7 +30,8 @@ use tr_model::units::{mil, Coord, Point};
 pub const TEXT_INSET_MIL: f64 = 98.0;
 /// Width of a port record without a `Width` (not seen in a reference file; the painter's old value).
 const DEFAULT_WIDTH_MIL: f64 = 500.0;
-const DEFAULT_HEIGHT_MIL: f64 = 100.0;
+/// Drawn height of a port record without a `Height`, and the least drawn height (measured: 50 is drawn as 100).
+const MIN_HEIGHT_MIL: f64 = 100.0;
 
 /// What is drawn for a port.
 #[derive(Debug, Clone, PartialEq)]
@@ -63,6 +68,11 @@ pub fn ends(o: &SchObject) -> (Point, Point) {
     (a, b)
 }
 
+/// The height a port's body is drawn with (at least 100 mil).
+pub fn height(o: &SchObject) -> Coord {
+    o.radius2.max(mil(MIN_HEIGHT_MIL))
+}
+
 /// The straight pieces of the sheet's wires and buses – what [`wired_ends`] tests a port against.
 pub fn wire_segments(sheet: &Sheet) -> Vec<(Point, Point)> {
     let mut out = Vec::new();
@@ -95,8 +105,9 @@ pub fn tips(io_type: i64, vertical: bool, wired: (bool, bool)) -> (bool, bool) {
         return (true, true);
     }
     match wired {
-        // no wire – or one on both ends, which is not measured and drawn the same
-        (false, false) | (true, true) => (vertical, !vertical),
+        (false, false) => (vertical, !vertical),
+        // wired on both ends: Input points at both wires, Output and Unspecified are plain rectangles
+        (true, true) => (io_type == 2, io_type == 2),
         (at_location, _) => match io_type {
             // Input points at the wire
             2 => (at_location, !at_location),
@@ -113,11 +124,7 @@ pub fn look(o: &SchObject, wired: (bool, bool)) -> PortLook {
     let up = vertical(o);
     let (a, b) = ends(o);
     let len = (b.x - a.x) + (b.y - a.y);
-    let h = if o.radius2 > 0 {
-        o.radius2
-    } else {
-        mil(DEFAULT_HEIGHT_MIL)
-    } / 2;
+    let h = height(o) / 2;
     let tips = tips(o.props.get_i64("IOType").unwrap_or(0), up, wired);
     // a tip is half the height long; on a port shorter than its two tips they meet in the middle
     let t: Coord = h.min(len / 2);
@@ -274,6 +281,65 @@ mod tests {
         );
     }
 
+    /// Wires on both ends, horizontal and vertical alike: Unspecified and Output are the plain rectangle, Input and
+    /// Bidirectional have both tips. One wire on a vertical port: the same rule by end as on a horizontal one.
+    #[test]
+    fn wires_on_both_ends_and_on_a_vertical_port() {
+        for vertical in [false, true] {
+            let at = |wired| [0, 1, 2, 3].map(|io| tips(io, vertical, wired));
+            let (none, start, far, both) =
+                ((false, false), (true, false), (false, true), (true, true));
+            assert_eq!(at(both), [none, none, both, both], "{vertical}");
+            assert_eq!(at(start), [none, far, start, both], "{vertical}");
+            assert_eq!(at(far), [none, start, far, both], "{vertical}");
+        }
+        let l = look(&port(0, 1, 1000.0, 1), (true, true));
+        assert_eq!(
+            mils(&l.outline),
+            vec![(500, 7050), (1500, 7050), (1500, 6950), (500, 6950)]
+        );
+        let l = look(&port(4, 2, 1000.0, 1), (true, true));
+        assert_eq!(
+            mils(&l.outline),
+            vec![
+                (450, 7050),
+                (450, 7950),
+                (500, 8000),
+                (550, 7950),
+                (550, 7050),
+                (500, 7000),
+            ]
+        );
+    }
+
+    /// (stored Height, drawn height, tip length) as measured; the name stays on the centre line.
+    #[test]
+    fn the_height_is_drawn_as_measured() {
+        for (stored, drawn, tip) in [
+            (50.0, 100, 50),
+            (100.0, 100, 50),
+            (200.0, 200, 100),
+            (300.0, 300, 150),
+        ] {
+            let mut o = port(0, 0, 1000.0, 1);
+            o.radius2 = mil(stored);
+            let l = look(&o, (false, false));
+            let (top, bottom) = (7000 + drawn / 2, 7000 - drawn / 2);
+            assert_eq!(
+                mils(&l.outline),
+                vec![
+                    (500, top),
+                    (1500 - tip, top),
+                    (1500, 7000),
+                    (1500 - tip, bottom),
+                    (500, bottom),
+                ],
+                "Height {stored}"
+            );
+            assert_eq!(mils(&[l.text_at]), vec![(598, 7000)]);
+        }
+    }
+
     /// Alignment row (width 2000): 1 starts 98 mil from Location, 0 is centred on the whole length, 2 ends 98 mil
     /// before the far end; a vertical port's name (Alignment 1) reads upwards and ends 98 mil below the top.
     #[test]
@@ -291,6 +357,8 @@ mod tests {
         assert_eq!(at(0, 3), (1500, 7000, 0, 4));
         assert_eq!(at(2, 3), (2402, 7000, 0, 5));
         assert_eq!(at(1, 4), (500, 8902, 1, 5));
+        assert_eq!(at(0, 4), (500, 8000, 1, 4));
+        assert_eq!(at(2, 4), (500, 7098, 1, 3));
         // the tip on the Location end does not move the name (measured: wired input and output ports)
         let l = look(&port(0, 2, 1000.0, 1), (true, false));
         assert_eq!(l.text_at.x / mil(1.0), 598);

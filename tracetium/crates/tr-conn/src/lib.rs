@@ -12,6 +12,8 @@
 //! * pin ends, net labels, power ports, port ends and sheet entries connect to a wire when they lie on one of its
 //!   vertices or segments, and to each other when they coincide.
 //!
+//! Off Sheet Connectors join only connectors and ports of their name ([`off_sheet`]).
+//!
 //! Naming: power ports are global; net labels are global in Flat / Global scope and sheet-local in Hierarchical
 //! scope; ports are global in Flat / Global scope and connect to the matching sheet entry of the parent sheet symbol in
 //! Hierarchical scope. Auto names `Net<designator>_<pin>` are taken from the first pin in designator order.
@@ -69,7 +71,8 @@ pub struct Net {
     /// True when the name comes from a label / port / power port (not an auto name).
     pub named: bool,
     pub pins: Vec<PinRef>,
-    /// Net identifiers on the net as drawn: (kind, text) – "Power Port", "Net Label", "Port", "Sheet Entry".
+    /// Net identifiers on the net as drawn: (kind, text) – "Power Port", "Net Label", "Port", "Sheet Entry",
+    /// "Off Sheet Connector".
     pub identifiers: Vec<(&'static str, String)>,
     /// QUEUE Q-402: an active Generic No ERC marker (record 22 with `IsActive=T` and `SuppressAll=T`) sits on the net
     /// – on one of its wires or exactly on the connection point of one of its pins / identifiers. The net checks of
@@ -567,7 +570,20 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
             )
         })
         .collect();
+    // the symbol may name its file with a folder (`sub/part.kicad_sch`): matched by file name when the caller asks
+    // for it
+    let sheet_of_file = |f: &str| {
+        by_file
+            .get(f)
+            .or_else(|| {
+                opts.sheet_files_by_name
+                    .then(|| by_file.get(f.rsplit(['\\', '/']).next().unwrap_or(f)))
+                    .flatten()
+            })
+            .copied()
+    };
     // sheet symbols per sheet: (symbol id, child sheet index, symbol name)
+    let mut shared_symbols: Vec<Vec<usize>> = Vec::new();
     let syms: Vec<Vec<(SchId, Option<usize>, String)>> = sheets
         .iter()
         .map(|s| {
@@ -585,20 +601,18 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
                         .find(|o| o.kind == SchKind::SheetName)
                         .map(|o| o.text.clone())
                         .unwrap_or_default();
-                    // the symbol may name its file with a folder (`sub/part.kicad_sch`): matched by file name when
-                    // the caller asks for it
-                    let child = file.and_then(|f| {
-                        by_file
-                            .get(&f)
-                            .or_else(|| {
-                                opts.sheet_files_by_name
-                                    .then(|| {
-                                        by_file.get(f.rsplit(['\\', '/']).next().unwrap_or(&f))
-                                    })
-                                    .flatten()
-                            })
-                            .copied()
-                    });
+                    let child = file.as_deref().and_then(&sheet_of_file);
+                    if child.is_none() && scope == Scope::Hierarchical {
+                        // Q-400: a symbol of several sheets; its sheets are compiled as top sheets so far
+                        let files = file.as_deref().unwrap_or_default();
+                        if off_sheet::sheet_files(files).nth(1).is_some() {
+                            shared_symbols.push(
+                                off_sheet::sheet_files(files)
+                                    .filter_map(&sheet_of_file)
+                                    .collect(),
+                            );
+                        }
+                    }
                     (sym.id, child, name)
                 })
                 .collect()
@@ -703,6 +717,23 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
                 todo.push((ci, depth + 1, *s2, *c2, None));
             }
         }
+    }
+    // Q-400: the sheets whose Off Sheet Connectors know each other (all of them outside Hierarchical scope)
+    let connector_group = match scope {
+        Scope::Hierarchical => {
+            let placements: Vec<usize> = insts.iter().map(|i| i.sheet).collect();
+            off_sheet::groups(&placements, &shared_symbols, |s| {
+                refs.get(&s).copied().unwrap_or(0)
+            })
+        }
+        _ => vec![0; insts.len()],
+    };
+    let mut off_sheet_links = off_sheet::Links::default();
+    if !shared_symbols.is_empty() {
+        nl.unsupported.insert(
+            "entries and channels of a sheet symbol with several files".into(),
+            shared_symbols.len(),
+        );
     }
     let mut inst_ports: Vec<HashMap<String, Vec<usize>>> = vec![HashMap::new(); insts.len()];
     let mut entry_links: Vec<(usize, String, usize)> = Vec::new(); // (child instance, entry name, node)
@@ -984,7 +1015,7 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
             }
             _ => text.to_string(),
         };
-        for o in sh.of_kind(SchKind::PowerPort) {
+        for o in sh.power_ports() {
             let n = d.add();
             // a power symbol connects like a pin; a design-wide label like a label
             attach(
@@ -997,6 +1028,18 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
             knames.push((n, (0, 0), kicad_escape(&o.text)));
             idents.push((n, "Power Port", o.text.clone()));
             join.entry(format!("pwr:{}", o.text)).or_default().push(n);
+        }
+        for o in sh
+            .of_kind(SchKind::PowerPort)
+            .filter(|o| o.is_off_sheet_connector())
+        {
+            // Q-400: names the net after its labels, like a port
+            let n = d.add();
+            attach(&mut d, n, o.location, true);
+            names.push((n, 2, local(&o.text)));
+            knames.push((n, (3, kdepth), format!("{kpath}{}", kicad_escape(&o.text))));
+            idents.push((n, off_sheet::KIND, o.text.clone()));
+            off_sheet_links.connector(connector_group[ii], &o.text, n);
         }
         for o in sh.of_kind(SchKind::NetLabel) {
             let n = d.add();
@@ -1021,6 +1064,7 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
             ident(&mut join, &mut names, ii, n, 2, &local(&o.name));
             knames.push((n, (3, kdepth), format!("{kpath}{}", kicad_escape(&o.name))));
             idents.push((n, "Port", o.name.clone()));
+            off_sheet_links.port(connector_group[ii], &o.name, n);
             match scope {
                 Scope::Hierarchical => inst_ports[ii].entry(o.name.clone()).or_default().push(n),
                 _ => join.entry(format!("port:{}", o.name)).or_default().push(n),
@@ -1262,6 +1306,7 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
             d.union(w[0], w[1]);
         }
     }
+    off_sheet_links.join(&mut d);
     // R2 bus: a sheet entry / port named like `D[0..7]` carries the signals D0 … D7 between the parent and the child
     // sheet – each element joins the net labels of that name on both sides (hierarchical scope; in flat / global
     // scope same-named labels connect anyway)
@@ -1712,6 +1757,11 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
         &net_names,
     );
     nl.classes.warnings.extend(rule_warnings);
+    nl.classes.warnings.extend(
+        off_sheet::clashes(&nl.nets)
+            .iter()
+            .map(|(name, nets)| off_sheet::clash_text(name, nets.len())),
+    );
     // once for a sheet that is placed more than once
     let mut said = std::collections::HashSet::new();
     out_of_range.retain(|w| said.insert(w.clone()));
@@ -1790,6 +1840,7 @@ pub mod compare;
 pub mod erc;
 mod harness;
 pub mod mask;
+pub mod off_sheet;
 pub mod options;
 pub mod params;
 pub mod physical;
@@ -2009,7 +2060,7 @@ fn kicad_bus_runs(sh: &Sheet, ii: usize, inst: &Inst, opts: &Options) -> Vec<Vec
             );
         }
     }
-    for o in sh.of_kind(SchKind::PowerPort) {
+    for o in sh.power_ports() {
         if let Some(m) = members(&o.text) {
             put(
                 &mut g,

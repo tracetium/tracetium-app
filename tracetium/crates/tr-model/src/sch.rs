@@ -69,7 +69,7 @@ pub enum SchKind {
     Rectangle,          // 14
     SheetSymbol,        // 15
     SheetEntry,         // 16
-    PowerPort,          // 17
+    PowerPort,          // 17 (also an Off Sheet Connector: `SchObject::is_off_sheet_connector`)
     Port,               // 18
     NoErc,              // 22
     NetLabel,           // 25
@@ -349,6 +349,12 @@ impl SchObject {
     pub fn touch(&mut self) {
         self.raw = None;
     }
+    /// An Off Sheet Connector (QUEUE Q-400, measured): the file stores it as a power port record with
+    /// `IsCrossSheetConnector=T`, so it has the kind [`SchKind::PowerPort`] but none of a power port's rules – it
+    /// joins only connectors and ports of its name and says nothing about power.
+    pub fn is_off_sheet_connector(&self) -> bool {
+        self.kind == SchKind::PowerPort && self.props.flag("IsCrossSheetConnector")
+    }
     /// Line style as stored: `LineStyleExt` when the record has it, else `LineStyle`, else solid. The reference
     /// writes Dashed (1) and Dotted (2) into both keys and Dash-dot ONLY as `LineStyleExt=3` (measured, QUEUE Q-228);
     /// a value outside 1..=3 is not known and reads as solid.
@@ -486,6 +492,13 @@ pub const STANDARD_SHEET_ZONES: [(&str, i64, i64, i64, i64, i64); 18] = [
 ];
 
 impl Sheet {
+    /// The real power ports of the sheet: live objects of kind [`SchKind::PowerPort`] without the Off Sheet
+    /// Connectors, which share the record but not the rules.
+    pub fn power_ports(&self) -> impl Iterator<Item = &SchObject> {
+        self.of_kind(SchKind::PowerPort)
+            .filter(|o| !o.is_off_sheet_connector())
+    }
+
     /// Snap grid state of the sheet (QUEUE Q-348): whether the sheet record stores it (`stored`), snap on / off and the
     /// effective step. Only a sheet read from a sheet file (header record `HEADER` + sheet record first) stores the
     /// grid; other sheets (`.kicad_sch`, library symbols) report snap on with today's step. `step` falls back to
@@ -655,8 +668,8 @@ pub struct Project {
 }
 
 /// The alphabetic part suffix of part `n` (1-based) of a multi-part component: 1 → `A`, 26 → `Z`, 27 → `AA`
-/// (QUEUE Q-015). Beyond `Z` the letters continue like spreadsheet columns (UNVERIFIED against RefEDA – no corpus
-/// component has more than 26 parts).
+/// (QUEUE Q-015). Beyond `Z` the letters continue like spreadsheet columns (measured up to part 54 = `BB`, Q-305;
+/// beyond `ZZ` UNVERIFIED).
 pub fn part_suffix(n: i32) -> String {
     let mut n = n.max(1) as u32;
     let mut out = Vec::new();
@@ -699,12 +712,22 @@ impl PartSuffixStyle {
 }
 
 /// The suffix of part `n` (1-based) in `style`: Alpha = [`part_suffix`], Dot = `.n`, Colon = `:n` (0 or less → 1).
-/// Two-digit part numbers are UNVERIFIED against RefEDA (no measured symbol had 10 parts).
+/// Measured up to part 54, no padding (Q-305).
 pub fn part_suffix_in(n: i32, style: PartSuffixStyle) -> String {
+    let separator = match style {
+        PartSuffixStyle::Alpha => "",
+        PartSuffixStyle::Dot => ".",
+        PartSuffixStyle::Colon => ":",
+    };
+    format!("{separator}{}", part_name_in(n, style))
+}
+
+/// Part `n` (1-based) named on its own, without designator and separator (Properties › Part, measured Q-305):
+/// `AA` with Alpha, `27` with a numeric style.
+pub fn part_name_in(n: i32, style: PartSuffixStyle) -> String {
     match style {
         PartSuffixStyle::Alpha => part_suffix(n),
-        PartSuffixStyle::Dot => format!(".{}", n.max(1)),
-        PartSuffixStyle::Colon => format!(":{}", n.max(1)),
+        PartSuffixStyle::Dot | PartSuffixStyle::Colon => n.max(1).to_string(),
     }
 }
 
@@ -799,6 +822,33 @@ mod part_suffix_tests {
             sh.objects[2].text, "U1",
             "the stored designator keeps no suffix"
         );
+    }
+
+    /// The measured table of a 60-part symbol (Q-305).
+    #[test]
+    fn suffixes_of_many_parts_are_the_measured_ones() {
+        for (n, alpha) in [
+            (1, "A"),
+            (2, "B"),
+            (9, "I"),
+            (10, "J"),
+            (11, "K"),
+            (25, "Y"),
+            (26, "Z"),
+            (27, "AA"),
+            (28, "AB"),
+            (51, "AY"),
+            (52, "AZ"),
+            (53, "BA"),
+            (54, "BB"),
+        ] {
+            assert_eq!(part_suffix_in(n, S::Alpha), alpha);
+            assert_eq!(part_suffix_in(n, S::Dot), format!(".{n}"));
+            assert_eq!(part_suffix_in(n, S::Colon), format!(":{n}"));
+        }
+        assert_eq!(super::part_name_in(27, S::Alpha), "AA");
+        assert_eq!(super::part_name_in(27, S::Dot), "27");
+        assert_eq!(super::part_name_in(27, S::Colon), "27");
     }
 
     #[test]

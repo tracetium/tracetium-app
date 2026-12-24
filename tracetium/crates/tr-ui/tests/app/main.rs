@@ -110,6 +110,7 @@ mod sch_clipboard;
 mod select_connected;
 mod select_physical;
 mod selection_filter;
+mod sheet_align;
 mod sheet_duplicate;
 mod sheet_snap;
 mod statusbar;

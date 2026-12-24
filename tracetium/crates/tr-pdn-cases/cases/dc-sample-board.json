@@ -1,0 +1,527 @@
+{
+  "schema": 1,
+  "id": "dc-sample-board",
+  "title": "Sample board: connector, load with two supply pins, ground pour",
+  "checks": "the same copper as `sample_board`, a two-layer board with a track, a layer change over four vias and a pour",
+  "model": {
+    "dc": {
+      "layers": [
+        {
+          "index": 0,
+          "thickness_m": 3.5e-05,
+          "z_m": 0.0015
+        },
+        {
+          "index": 1,
+          "thickness_m": 3.5e-05,
+          "z_m": 0.0
+        }
+      ],
+      "material": {
+        "sigma_20_s_per_m": 58000000.0,
+        "alpha_per_k": 0.00393,
+        "temp_c": 20.0
+      },
+      "nets": [
+        {
+          "name": "P3V3",
+          "copper": [
+            {
+              "layer": 0,
+              "shape": {
+                "polygon": [
+                  [
+                    0.003,
+                    0.017
+                  ],
+                  [
+                    0.057,
+                    0.017
+                  ],
+                  [
+                    0.057,
+                    0.019
+                  ],
+                  [
+                    0.005,
+                    0.019
+                  ],
+                  [
+                    0.005,
+                    0.029
+                  ],
+                  [
+                    0.003,
+                    0.029
+                  ]
+                ]
+              }
+            },
+            {
+              "layer": 0,
+              "shape": {
+                "rect": [
+                  0.025,
+                  0.021,
+                  0.067,
+                  0.029
+                ]
+              }
+            },
+            {
+              "layer": 1,
+              "shape": {
+                "polygon": [
+                  [
+                    0.003,
+                    0.017
+                  ],
+                  [
+                    0.005,
+                    0.017
+                  ],
+                  [
+                    0.005,
+                    0.021
+                  ],
+                  [
+                    0.045,
+                    0.021
+                  ],
+                  [
+                    0.045,
+                    0.029
+                  ],
+                  [
+                    0.003,
+                    0.029
+                  ]
+                ]
+              }
+            }
+          ],
+          "barrels": [
+            {
+              "id": "V1",
+              "at": [
+                0.035,
+                0.022
+              ],
+              "drill_m": 0.0004,
+              "plating_m": 2.5e-05,
+              "from": 0,
+              "to": 1
+            },
+            {
+              "id": "V2",
+              "at": [
+                0.035,
+                0.024
+              ],
+              "drill_m": 0.0004,
+              "plating_m": 2.5e-05,
+              "from": 0,
+              "to": 1
+            },
+            {
+              "id": "V3",
+              "at": [
+                0.035,
+                0.026
+              ],
+              "drill_m": 0.0004,
+              "plating_m": 2.5e-05,
+              "from": 0,
+              "to": 1
+            },
+            {
+              "id": "V4",
+              "at": [
+                0.035,
+                0.028
+              ],
+              "drill_m": 0.0004,
+              "plating_m": 2.5e-05,
+              "from": 0,
+              "to": 1
+            },
+            {
+              "id": "J1.1",
+              "at": [
+                0.004,
+                0.023
+              ],
+              "drill_m": 0.001,
+              "plating_m": 2.5e-05,
+              "from": 0,
+              "to": 1
+            }
+          ],
+          "terminals": [
+            {
+              "pin": "J1.1",
+              "contacts": [
+                {
+                  "layer": 0,
+                  "shape": {
+                    "drilled_rect": {
+                      "rect": [
+                        0.003,
+                        0.017,
+                        0.005,
+                        0.029
+                      ],
+                      "at": [
+                        0.004,
+                        0.023
+                      ],
+                      "drill_m": 0.001
+                    }
+                  }
+                },
+                {
+                  "layer": 1,
+                  "shape": {
+                    "drilled_rect": {
+                      "rect": [
+                        0.003,
+                        0.017,
+                        0.005,
+                        0.029
+                      ],
+                      "at": [
+                        0.004,
+                        0.023
+                      ],
+                      "drill_m": 0.001
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "pin": "U1.1",
+              "contacts": [
+                {
+                  "layer": 0,
+                  "shape": {
+                    "rect": [
+                      0.055,
+                      0.017,
+                      0.057,
+                      0.019
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "pin": "U1.2",
+              "contacts": [
+                {
+                  "layer": 0,
+                  "shape": {
+                    "rect": [
+                      0.065,
+                      0.021,
+                      0.067,
+                      0.029
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "GND",
+          "copper": [
+            {
+              "layer": 0,
+              "shape": {
+                "rect": [
+                  0.003,
+                  0.003,
+                  0.005,
+                  0.013
+                ]
+              }
+            },
+            {
+              "layer": 0,
+              "shape": {
+                "rect": [
+                  0.055,
+                  0.003,
+                  0.057,
+                  0.013
+                ]
+              }
+            },
+            {
+              "layer": 1,
+              "shape": {
+                "rect": [
+                  0.003,
+                  0.003,
+                  0.057,
+                  0.013
+                ]
+              }
+            }
+          ],
+          "barrels": [
+            {
+              "id": "J1.2",
+              "at": [
+                0.004,
+                0.008
+              ],
+              "drill_m": 0.001,
+              "plating_m": 2.5e-05,
+              "from": 0,
+              "to": 1
+            },
+            {
+              "id": "U1.3",
+              "at": [
+                0.056,
+                0.008
+              ],
+              "drill_m": 0.001,
+              "plating_m": 2.5e-05,
+              "from": 0,
+              "to": 1
+            }
+          ],
+          "terminals": [
+            {
+              "pin": "J1.2",
+              "contacts": [
+                {
+                  "layer": 0,
+                  "shape": {
+                    "drilled_rect": {
+                      "rect": [
+                        0.003,
+                        0.003,
+                        0.005,
+                        0.013
+                      ],
+                      "at": [
+                        0.004,
+                        0.008
+                      ],
+                      "drill_m": 0.001
+                    }
+                  }
+                },
+                {
+                  "layer": 1,
+                  "shape": {
+                    "drilled_rect": {
+                      "rect": [
+                        0.003,
+                        0.003,
+                        0.005,
+                        0.013
+                      ],
+                      "at": [
+                        0.004,
+                        0.008
+                      ],
+                      "drill_m": 0.001
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "pin": "U1.3",
+              "contacts": [
+                {
+                  "layer": 0,
+                  "shape": {
+                    "drilled_rect": {
+                      "rect": [
+                        0.055,
+                        0.003,
+                        0.057,
+                        0.013
+                      ],
+                      "at": [
+                        0.056,
+                        0.008
+                      ],
+                      "drill_m": 0.001
+                    }
+                  }
+                },
+                {
+                  "layer": 1,
+                  "shape": {
+                    "drilled_rect": {
+                      "rect": [
+                        0.055,
+                        0.003,
+                        0.057,
+                        0.013
+                      ],
+                      "at": [
+                        0.056,
+                        0.008
+                      ],
+                      "drill_m": 0.001
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "devices": [
+        {
+          "id": "PS1",
+          "type": "voltage_source",
+          "plus": [
+            "J1.1"
+          ],
+          "minus": [
+            "J1.2"
+          ],
+          "v": 3.3,
+          "r_out_ohm": 0.0
+        },
+        {
+          "id": "U1",
+          "type": "current_sink",
+          "plus": [
+            "U1.1",
+            "U1.2"
+          ],
+          "minus": [
+            "U1.3"
+          ],
+          "i_a": 2.0
+        }
+      ]
+    }
+  },
+  "expected": [
+    {
+      "quantity": {
+        "voltage_between": {
+          "plus": "J1.1",
+          "minus": "U1.1"
+        }
+      },
+      "unit": "V",
+      "value": 0.0059567579226329674,
+      "rel_tol": 0.01
+    },
+    {
+      "quantity": {
+        "voltage_between": {
+          "plus": "U1.3",
+          "minus": "J1.2"
+        }
+      },
+      "unit": "V",
+      "value": 0.004926108374384238,
+      "rel_tol": 0.01
+    },
+    {
+      "quantity": {
+        "voltage_between": {
+          "plus": "U1.1",
+          "minus": "U1.3"
+        }
+      },
+      "unit": "V",
+      "value": 3.2891171337029825,
+      "rel_tol": 0.001
+    },
+    {
+      "quantity": {
+        "rail_worst_drop": {
+          "net": "P3V3"
+        }
+      },
+      "unit": "V",
+      "value": 0.0059567579226329674,
+      "rel_tol": 0.01
+    },
+    {
+      "quantity": {
+        "pin_current": {
+          "pin": "U1.1"
+        }
+      },
+      "unit": "A",
+      "value": 0.48368874331779643,
+      "rel_tol": 0.01
+    },
+    {
+      "quantity": {
+        "pin_current": {
+          "pin": "U1.2"
+        }
+      },
+      "unit": "A",
+      "value": 1.5163112566822037,
+      "rel_tol": 0.01
+    },
+    {
+      "quantity": {
+        "barrel_current": {
+          "barrel": "V1"
+        }
+      },
+      "unit": "A",
+      "value": 0.3790778141705509,
+      "rel_tol": 0.01
+    },
+    {
+      "quantity": {
+        "barrel_current": {
+          "barrel": "V2"
+        }
+      },
+      "unit": "A",
+      "value": 0.3790778141705509,
+      "rel_tol": 0.01
+    },
+    {
+      "quantity": {
+        "barrel_current": {
+          "barrel": "V3"
+        }
+      },
+      "unit": "A",
+      "value": 0.3790778141705509,
+      "rel_tol": 0.01
+    },
+    {
+      "quantity": {
+        "barrel_current": {
+          "barrel": "V4"
+        }
+      },
+      "unit": "A",
+      "value": 0.3790778141705509,
+      "rel_tol": 0.01
+    }
+  ],
+  "derivation": [
+    "Every pad spans the whole width of the copper it feeds, so each branch ends in an equipotential edge.",
+    "Branch A: the 2 mm x 50 mm track of dc-supply-loop. Branch B: the 8 mm wide strip with four vias of dc-via-row, from the bottom to the top layer.",
+    "Both branches start at pin J1.1 and the supply pins of U1 are held at one voltage, so the drop is I R_A R_B / (R_A + R_B) and the currents split as the conductances.",
+    "Ground: the 10 mm x 50 mm strip of dc-supply-loop."
+  ],
+  "references": [
+    "Ohm's law for a uniform conductor, R = L / (sigma t W)",
+    "Steady conduction in two dimensions (Laplace equation), any electromagnetics textbook"
+  ],
+  "limits": "As dc-via-row: vias with a / p = 0.1. The two supply pins are at one voltage because they belong to one load."
+}

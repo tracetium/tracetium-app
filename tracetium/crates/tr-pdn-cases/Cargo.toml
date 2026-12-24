@@ -15,4 +15,8 @@ workspace = true
 [dependencies]
 serde = { workspace = true }
 serde_json = { workspace = true }
+tr-model = { workspace = true }
 tr-pdn = { path = "../tr-pdn" }
+
+[dev-dependencies]
+tr-pdn-extract = { path = "../tr-pdn-extract" }
