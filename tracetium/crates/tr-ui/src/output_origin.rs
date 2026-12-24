@@ -13,7 +13,8 @@ fn origin_of(path: &Path) -> Option<Option<String>> {
     let named = path.is_file() && crate::fab_view::is_fabrication_file(path);
     let mut head = Vec::new();
     let file = named.then(|| std::fs::File::open(path).ok())??;
-    file.take(4096).read_to_end(&mut head).ok()?;
+    // the legend of a drill drawing stands before the format statement
+    file.take(64 * 1024).read_to_end(&mut head).ok()?;
     if !tr_out::gerber::is_gerber(&head) {
         return None;
     }
@@ -22,8 +23,10 @@ fn origin_of(path: &Path) -> Option<Option<String>> {
         return Some(Some(rest.split('*').next()?.to_string()));
     }
     // a file of another program without the comment may count from anywhere
-    head.contains("%TF.GenerationSoftware,Tracetium,")
-        .then_some(None)
+    // (plain files have no attributes, only the comment of the first line)
+    let ours =
+        head.starts_with("G04 Tracetium ") || head.contains("%TF.GenerationSoftware,Tracetium,");
+    ours.then_some(None)
 }
 
 /// One warning per folder of the `written` files that also holds Gerber files counting from another origin, with their
