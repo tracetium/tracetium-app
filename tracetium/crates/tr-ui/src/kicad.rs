@@ -338,7 +338,7 @@ pub const RULES_WRITABLE: &str =
     "the values can be changed here: File › Save writes them into the project file";
 
 /// Replace a file's content: temporary file in the same folder, then rename over the target.
-pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".tracetium-tmp");
     let tmp = PathBuf::from(tmp);
