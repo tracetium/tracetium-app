@@ -3543,6 +3543,12 @@ $compnetsSaved = @(
 $q117cOk = (@($compnetsSaved | Where-Object { $_ -ne $true }).Count -eq 0) -and ($compnetsSaved.Count -eq 2) -and ($uq117c.ok -eq $true) -and ($uq117c.steps_done -eq $uq117c.steps_total)
 $sheetsOk = $sheetsOk -and $q117cOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $q117cOk'
 Write-Host "Q-117 compnets $compnetsSaved"
+# QUEUE Q-487: netclassopts - the project file has the options for bus sections and named signal harnesses on
+$uq487 = Read-Json (Join-Path $Out "ui_script_netclassopts.json")
+$q487p = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_netclassopts") "Demo.PrjPcb")))
+$netclassoptsOk = ((& $e54n $q487p "[PrjClassGen]`r`nNetClassSeparateForBusSections=1`r`nNetClassAutoNamedHarnessEnabled=1`r`n") -eq 1) -and ($uq487.ok -eq $true) -and ($uq487.steps_done -eq $uq487.steps_total)
+$sheetsOk = $sheetsOk -and $netclassoptsOk; Note-Sheets 'install_test.ps1 Q-487 netclassoptsOk'
+Write-Host "Q-487 netclassopts $netclassoptsOk $($uq487.steps_done) / $($uq487.steps_total)"
 # QUEUE Q-171: q171dir - the directive placed from the Active Bar was mirrored / turned on the cursor and saved
 # (Child.SchDoc: the sample's directive plus one named Parameter Set with Orientation=1); the project file holds
 # Generate Net Classes for Buses back on after Set To Installation Defaults (one key, value 1)

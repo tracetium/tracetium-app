@@ -19,6 +19,7 @@
 #[cfg(doctest)]
 pub struct ReadmeDoctests;
 
+mod absent_members;
 pub mod assembly;
 pub mod assembly_check;
 pub mod assembly_file;
