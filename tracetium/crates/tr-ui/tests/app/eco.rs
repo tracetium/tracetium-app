@@ -31,7 +31,7 @@ fn harness_at(dir: std::path::PathBuf) -> (Harness<'static, TracetiumApp>, std::
 
 /// A second resistor on the child sheet: a copy of R1 (with its footprint model) named `des`, moved so that the end
 /// of its pin 2 sits on the end of the SIG wire at the port (5000, 2000) mil; pin 1 touches nothing.
-fn add_part(app: &mut TracetiumApp, des: &str, footprint: Option<&str>) -> SchId {
+pub(super) fn add_part(app: &mut TracetiumApp, des: &str, footprint: Option<&str>) -> SchId {
     let p = app.project.as_mut().unwrap();
     let ed = p.editor(CHILD).unwrap();
     // R1 is the first object after the sheet record

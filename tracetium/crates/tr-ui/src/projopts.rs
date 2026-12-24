@@ -9,7 +9,8 @@
 //!   `_P` / `_N`; Net Identifier Scope (QUEUE Q-390, `HierarchyMode` of `[Design]`): which names connect the sheets. A
 //!   stored number this version does not know is named as such and stays in the file until a scope is chosen. Allow
 //!   Ports / Sheet Entries to Name Nets (`AllowPortNetNames`, `AllowSheetEntryNetNames`), Power Port Names Take Priority
-//!   (`PowerPortNamesTakePriority`), Higher Level Names Take Priority (`NameNetsHierarchically`).
+//!   (`PowerPortNamesTakePriority`), Higher Level Names Take Priority (`NameNetsHierarchically`), Allow Single Pin Nets
+//!   (`NetlistSinglePinNets`).
 //! * **Connection Matrix** (QUEUE Q-171, P-schematic-0339) – the `[ERC Connection Matrix]` report level of every pair
 //!   of pin / port / sheet entry types that Compile uses for "Nets with possible connection problems"; a click
 //!   cycles No Report → Warning → Error → Fatal Error, the mirrored cell changes with it (the stored matrices are
@@ -117,6 +118,8 @@ pub struct Settings {
     pub power_names_first: bool,
     /// `NameNetsHierarchically`.
     pub higher_level_first: bool,
+    /// `NetlistSinglePinNets`: a pin alone on a net without a name has a net on the board, too.
+    pub single_pin_nets: bool,
 }
 
 /// The boxes of the Options tab below the scope.
@@ -124,6 +127,7 @@ pub const PORT_NAMES: &str = "Allow Ports to Name Nets";
 pub const ENTRY_NAMES: &str = "Allow Sheet Entries to Name Nets";
 pub const POWER_FIRST: &str = "Power Port Names Take Priority";
 pub const HIGHER_FIRST: &str = "Higher Level Names Take Priority";
+pub const SINGLE_PIN: &str = "Allow Single Pin Nets";
 
 /// Name and description of a net identifier scope in the Options tab (QUEUE Q-390).
 pub fn net_scope_text(s: tr_conn::Scope) -> (&'static str, &'static str) {
@@ -415,6 +419,7 @@ impl Settings {
             entry_names: tr_conn::sheet_entries_name_nets(text),
             power_names_first: tr_conn::power_ports_first(text),
             higher_level_first: tr_conn::higher_level_first(text),
+            single_pin_nets: tr_conn::single_pin_nets_allowed(text),
         }
     }
 
@@ -743,6 +748,11 @@ impl Settings {
                 original.higher_level_first,
                 "NameNetsHierarchically",
             ),
+            (
+                self.single_pin_nets,
+                original.single_pin_nets,
+                "NetlistSinglePinNets",
+            ),
         ] {
             if now != was {
                 design.push((key.to_string(), u8::from(now).to_string()));
@@ -821,6 +831,7 @@ impl Settings {
                 self.entry_names = d.entry_names;
                 self.power_names_first = d.power_names_first;
                 self.higher_level_first = d.higher_level_first;
+                self.single_pin_nets = d.single_pin_nets;
             }
             // the reference's installation matrix is not documented: the button is off on this tab
             Tab::ConnectionMatrix => {}
@@ -967,6 +978,7 @@ impl Settings {
                 original.higher_level_first,
                 HIGHER_FIRST,
             ),
+            (self.single_pin_nets, original.single_pin_nets, SINGLE_PIN),
         ] {
             if now != was {
                 out.push(format!("{name} {}", if now { "on" } else { "off" }));
@@ -1604,6 +1616,8 @@ fn options_tab(ui: &mut egui::Ui, w: &mut ProjectOptionsDialog, typing: bool) {
         .on_hover_text("A net with a power port and a net label is named after the power port. Off: after the net label");
     ui.checkbox(&mut w.now.higher_level_first, HIGHER_FIRST)
         .on_hover_text("Of several names of one kind the one of the highest sheet names the net. Off: the first in the alphabet, as always in Flat and Global scope");
+    ui.checkbox(&mut w.now.single_pin_nets, SINGLE_PIN)
+        .on_hover_text("Every pin has a net on the board, also one that is not connected, like NetR1_1. Off: a pin alone on its net has one only with a net label, power port or port");
     ui.add_space(6.0);
     ui.strong("Allow Pin-Swapping Using These Methods");
     ui.checkbox(
