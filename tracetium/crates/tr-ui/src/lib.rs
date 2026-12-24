@@ -5534,6 +5534,7 @@ impl TracetiumApp {
         tr_render::viewcfg::set_current(&self.view_cfgs.current);
         self.drc_poll(ui.ctx());
         self.dfm_poll(ui.ctx());
+        self.power_poll(ui.ctx());
         self.autosave_tick(ui.ctx());
         self.online_poll();
         // Q-112: location links handed over by a second process / given on the command line
@@ -5568,6 +5569,7 @@ impl TracetiumApp {
                     };
                     self.drc_status(ui);
                     self.dfm_status(ui);
+                    self.power_status(ui);
                     self.online_status(ui);
                     self.connections_status(ui);
                     // a routing command says what it is doing (the text of its heads-up display, Q-042)
@@ -19167,6 +19169,18 @@ impl Viewer<'_> {
                 state.current,
             );
         }
+        // the map of a power analysis covers the board, the selection stays visible on it
+        self.power.paint_map(
+            doc,
+            &pdn::map::Canvas {
+                painter: &painter,
+                view,
+                board: &lb.scene,
+                visible: &|l| state.is_visible(l),
+                current: state.current,
+                pointer: resp.hover_pos(),
+            },
+        );
         let (ids, delta) = match lb.ed.drag_state() {
             Some((ids, d)) => (ids.to_vec(), d),
             None => (

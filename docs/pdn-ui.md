@@ -103,7 +103,7 @@ The estimates live in one table in the code, with these reasons as text, so that
 |---|---|---|
 | X1 | `Run Analysis`, the primary button; works on a snapshot on a worker thread | K: the window answers input during a run; two runs of the same input give equal results |
 | X2 | Progress in the panel and the status bar: `Copper`, `Mesh`, `Solve`, `Tables`; `Cancel` and Esc | K: after `Cancel` the previous result is still shown |
-| X3 | Errors in the user's words, with the way out | K: one test per error: `P3V3: J1.1 and U1.1 are not joined by copper` with `Show Gap`; `U1: no way back to the source`; `The calculation did not converge` with `Try Coarse Detail` |
+| X3 | Errors in the user's words, with the way out | K: one test per error: `P3V3: J1.1 and U1.1 are not joined by copper` with `Show Gap`; `U1: no way back to the source`; `P3V3: reached through series elements with too many different voltage drops …`; `The calculation did not converge` with `Try Coarse Detail` |
 | X4 | A change of the board or an input after the run marks the result `Outdated` (map dimmed, `Run Again`) | K: moving a track sets the mark, Undo to the analysed state removes it |
 
 ### 3.6 Map on the board
@@ -135,10 +135,10 @@ One tab each; a click on a column head sorts, a double-click jumps to the place 
 
 | Id | Table | Columns | Acceptance |
 |---|---|---|---|
-| T1 | `Rails` | net, nominal, worst voltage, drop in mV and %, where, copper loss, state | K: worst rail first |
-| T2 | `Pins` | device, pin, net, voltage, drop, current | K: sorted by drop; sum of the source currents equals the sum of the loads |
-| T3 | `Vias` | via, net, layers, current, voltage across, state | K: a via above the limit is first and marked |
-| T4 | `Violations` | kind, place, value, limit | K: same rows as in Messages; a limit that is an estimate is shown as `2.5 % (estimate)`; with all three fields emptied the table says `No limits set` with the button `Set Limits` |
+| T1 | `Rails` | net, drop in mV and %, state, nominal, worst voltage, copper loss, where | K: worst rail first |
+| T2 | `Pins` | device, pin, net, voltage, drop, current into the pin | K: sorted by drop; sum of the source currents equals the sum of the loads |
+| T3 | `Vias` | via, net, layers, current, voltage across, state; the hole of a component pin is `not checked`, the current in its wall is not known | K: a via above the limit is first and marked |
+| T4 | `Violations` | kind, net, value, limit, place | K: same rows as in Messages; a limit that is an estimate is shown as `2.5 % (estimate)`; with all three fields emptied the table says `No limits set` with the button `Set Limits` |
 | T5 | `Assumptions` | what was assumed and why | K: 20 °C and every limit that is still an estimate appear here |
 | T6 | Right-click menu: `Jump to Place`, `Copy Row`, `Copy Table` | | K: `Copy Table` gives tab-separated text with a header |
 

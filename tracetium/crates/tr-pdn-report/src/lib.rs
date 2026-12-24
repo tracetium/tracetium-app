@@ -17,7 +17,7 @@ mod text;
 
 use std::collections::BTreeMap;
 
-use tr_pdn::{DcProblem, DcResult, NetKey, Point};
+use tr_pdn::{Assumption, DcProblem, DcResult, NetKey, Point};
 use tr_pdn_ac::{Design, DesignInput, Pdn, Sweep, TargetImpedance};
 
 /// Where the value of a limit comes from.
@@ -99,6 +99,28 @@ pub fn file_name(board_doc: &str) -> String {
         _ => base,
     };
     format!("Power Analysis - {stem}.html")
+}
+
+/// Code of an assumption that tells something about the copper of a net the user should look at.
+pub const COPPER_NOTE: &str = "copper-note";
+
+/// The name of an assumption for the user, from its code; an unknown code is its own name.
+pub fn assumption_name(code: &str) -> &str {
+    match code {
+        Assumption::SLOT_AS_ROUND_BARREL => "Slot calculated as a round hole",
+        Assumption::PLATING_DEFAULT => "Hole plating assumed",
+        Assumption::ISLAND_WITHOUT_TERMINAL => "Copper without a connected pin",
+        Assumption::PIN_CURRENT_SHARED => "Current split over several pins",
+        Assumption::BARREL_NOT_CONNECTED => "Via that joins no layers",
+        Assumption::NET_NOT_A_RAIL => "Drop not checked",
+        Assumption::SHARED_VIA_RING => "Pads on the ring of one via",
+        Assumption::NET_SPLIT => "Net in separate pieces",
+        "hole-size-as-drilled" => "Hole size taken as drilled",
+        "plating-closes-hole" => "Plating fills the hole",
+        page::LIMIT_ESTIMATE => "Limit is an estimate",
+        COPPER_NOTE => "Copper to look at",
+        other => other,
+    }
 }
 
 /// The report page.
