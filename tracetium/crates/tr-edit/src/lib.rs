@@ -25,7 +25,7 @@ pub use contacts::{connection_points, ContactChange};
 
 use std::collections::{BTreeMap, BTreeSet};
 use tr_model::sch::{SchFont, SchId, SchKind, SchObject, Sheet};
-use tr_model::units::{Coord, Point};
+use tr_model::units::{mirrored_arc, turned_arc, Coord, Point};
 
 /// One undoable step.
 #[derive(Debug, Clone)]
@@ -1479,8 +1479,8 @@ pub fn rotate_object_quarters(o: &mut SchObject, center: Point, turns: u8) {
         o.kind,
         SchKind::Arc | SchKind::EllipticalArc | SchKind::Piechart
     ) {
-        o.start_angle = (o.start_angle + 90.0 * turns as f64) % 360.0;
-        o.end_angle = (o.end_angle + 90.0 * turns as f64) % 360.0;
+        (o.start_angle, o.end_angle) =
+            turned_arc(o.start_angle, o.end_angle, 90.0 * f64::from(turns));
     }
 }
 
@@ -1544,13 +1544,10 @@ pub fn mirror_object(o: &mut SchObject, center: Point, horizontal: bool) {
             }
         }
         SchKind::Arc | SchKind::EllipticalArc | SchKind::Piechart => {
-            let m = |a: f64| {
-                let r = if horizontal { 180.0 - a } else { -a };
-                r.rem_euclid(360.0)
-            };
-            let (s0, e0) = (o.start_angle, o.end_angle);
-            o.start_angle = m(e0);
-            o.end_angle = m(s0);
+            let (start, end) = mirrored_arc(o.start_angle, o.end_angle);
+            // a mirror in Y is the one in X turned by half a turn
+            let turn = if horizontal { 0.0 } else { 180.0 };
+            (o.start_angle, o.end_angle) = turned_arc(start, end, turn);
         }
         _ => {}
     }

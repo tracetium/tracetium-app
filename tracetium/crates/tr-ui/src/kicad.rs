@@ -2435,6 +2435,51 @@ mod tests {
         );
     }
 
+    /// Flip Selection over the whole board: parts and free objects are saved on their new side.
+    #[test]
+    fn a_flipped_selection_is_saved_on_the_other_side() {
+        let d = project("flip-selection", false);
+        let mut p = OpenProject::open(&d.join("demo.kicad_pro")).unwrap();
+        assert!(p.load_board("demo.kicad_pcb").is_ok());
+        let lb = p.boards.get_mut("demo.kicad_pcb").unwrap().as_mut().ok();
+        let lb = lb.unwrap();
+        let b = lb.board();
+        let mut ids: Vec<tr_model::ObjectId> = b.components().iter().map(|x| x.id.into()).collect();
+        // the edges of a rectangle are one graphic of the file: they are not saved one by one
+        let copper = |x: &&tr_model::Track| matches!(x.layer, tr_model::Layer::Copper(_));
+        let tracks = b.tracks().iter().filter(copper);
+        ids.extend(tracks.map(|x| tr_model::ObjectId::from(x.id)));
+        ids.extend(b.arcs().iter().map(|x| tr_model::ObjectId::from(x.id)));
+        ids.extend(b.vias().iter().map(|x| tr_model::ObjectId::from(x.id)));
+        ids.extend(b.texts().iter().map(|x| tr_model::ObjectId::from(x.id)));
+        let count = crate::flip_selection::flippable(b, &ids).len();
+        assert!(count > b.components().len());
+        tr_model::units::set_file_unit(tr_model::units::FILE_UNIT_KICAD);
+        let done = crate::flip_selection::flip(lb, true, &ids).unwrap();
+        assert_eq!(done.count, count);
+        let want = lb.board().clone();
+        p.save("demo.kicad_pcb").unwrap();
+        let mut q = OpenProject::open(&d.join("demo.kicad_pro")).unwrap();
+        assert!(q.load_board("demo.kicad_pcb").is_ok());
+        let back = q.boards["demo.kicad_pcb"].as_ref().ok().unwrap().board();
+        for (a, b) in want.components().iter().zip(back.components().iter()) {
+            assert_eq!(
+                (a.position, a.side),
+                (b.position, b.side),
+                "{}",
+                a.designator
+            );
+        }
+        let tracks = |b: &tr_model::Board| -> Vec<_> {
+            let free = b.tracks().iter().filter(|x| x.component.is_none());
+            free.map(|x| (x.layer, x.start, x.end)).collect()
+        };
+        assert_eq!(tracks(&want), tracks(back));
+        let vias =
+            |b: &tr_model::Board| -> Vec<_> { b.vias().iter().map(|x| x.position).collect() };
+        assert_eq!(vias(&want), vias(back));
+    }
+
     /// File › Save of a KiCad board: a moved footprint is one changed line (its children are relative to it), a
     /// moved via another; a new track and a deleted via are written and the board continues from the file.
     #[test]

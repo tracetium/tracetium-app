@@ -17,6 +17,7 @@ pub enum PaletteCmd {
     ParameterManager,
     Align,
     MoveBy,
+    FlipSelection,
     FitDocument,
     Home,
     ThemeDark,
@@ -33,7 +34,7 @@ pub enum PaletteCmd {
 }
 
 impl PaletteCmd {
-    pub const ALL: [PaletteCmd; 24] = [
+    pub const ALL: [PaletteCmd; 25] = [
         PaletteCmd::OpenProject,
         PaletteCmd::OpenByPath,
         PaletteCmd::Save,
@@ -45,6 +46,7 @@ impl PaletteCmd {
         PaletteCmd::ParameterManager,
         PaletteCmd::Align,
         PaletteCmd::MoveBy,
+        PaletteCmd::FlipSelection,
         PaletteCmd::FitDocument,
         PaletteCmd::Home,
         PaletteCmd::ThemeDark,
@@ -73,6 +75,7 @@ impl PaletteCmd {
             PaletteCmd::ParameterManager => "Tools › Parameter Manager…",
             PaletteCmd::Align => "Edit › Align › Align…",
             PaletteCmd::MoveBy => "Edit › Move › Move Selection by X, Y…",
+            PaletteCmd::FlipSelection => "Edit › Move › Flip Selection",
             PaletteCmd::FitDocument => "View › Fit Document",
             PaletteCmd::Home => "View › Home",
             PaletteCmd::ThemeDark => "View › Theme › Dark",

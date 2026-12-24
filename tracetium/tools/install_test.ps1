@@ -5184,6 +5184,14 @@ $flText = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes
 $flText0 = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_fresh") "Demo.PcbDoc")))
 $flipOk = ([regex]::Matches($flText, "\|LAYER=BOTTOM\|").Count) -eq ([regex]::Matches($flText0, "\|LAYER=BOTTOM\|").Count + 1)
 $sheetsOk = $sheetsOk -and ($ufl.ok -eq $true) -and ($ufl.steps_done -eq $ufl.steps_total) -and $flipOk; Note-Sheets 'install_test.ps1:2417 $sheetsOk = $sheetsOk -and ($ufl.ok -eq $true) -and ($ufl.steps_done -eq $ufl.steps_total) -and $flipOk'
+# Edit > Move > Flip Selection: the locked R1 is on the bottom and still locked
+$ufs = Read-Json (Join-Path $Out "ui_script_flipsel.json")
+$fsText = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_flipsel") "Demo.PcbDoc")))
+$flipselSaved = @()
+foreach ($k in @("\|LAYER=BOTTOM\|", "\|LOCKED=TRUE")) { $flipselSaved += [regex]::Matches($fsText, $k).Count - [regex]::Matches($flText0, $k).Count }
+$flipselOk = ($ufs.ok -eq $true) -and ($ufs.steps_done -eq $ufs.steps_total) -and (($flipselSaved -join ",") -eq "1,1")
+Write-Host "flipsel $($ufs.ok) $($ufs.steps_done)/$($ufs.steps_total) saved $flipselSaved"
+$sheetsOk = $sheetsOk -and $flipselOk; Note-Sheets 'flipsel: the ui-script or the saved side and lock of R1'
 # R2 bus: Place › Bus + P, U bus entry, saved as records 26 / 37
 $sampleBs = Join-Path $Out "sample_bus"
 $ubsF = Join-Path $Out "ui_script_bus.json"

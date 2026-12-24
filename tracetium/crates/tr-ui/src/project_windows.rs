@@ -71,6 +71,7 @@ impl TracetiumApp {
             pick_choice,
             locked_ask,
             sheet_align,
+            flip_ask,
             find_similar,
             post_filter,
             pour_net_pick,
@@ -158,6 +159,7 @@ impl TracetiumApp {
         close_of(save_as, gone, |w| &w.doc);
         close_of(pick_choice, gone, |w| &w.doc);
         close_of(locked_ask, gone, |w| &w.0);
+        close_of(flip_ask, gone, |w| w);
         close_of(&mut sheet_align.align, gone, |w| &w.0);
         close_of(&mut sheet_align.move_by, gone, |w| &w.doc);
         close_of(find_similar, gone, |w| &w.doc);

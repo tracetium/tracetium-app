@@ -46,7 +46,7 @@
 use crate::pcbdoc::{read_pcbdoc_bytes, read_pcbdoc_mapped, Rec};
 use std::collections::HashMap;
 use std::io::Read;
-use tr_model::units::{from_refeda, norm_deg, to_refeda};
+use tr_model::units::{from_refeda, mirrored_arc, norm_deg, to_refeda, turned_arc};
 use tr_model::{Angle, Board, BoardBuilder, Coord, Point};
 
 /// What the writer did.
@@ -1010,7 +1010,8 @@ pub(crate) fn fresh_pad_record_on(
             ))
         }
     };
-    if p.rotation != 0.0
+    // the half turn of a flip leaves a simple shape as it is
+    if (p.rotation != 0.0 && p.rotation != 180.0)
         || p.clearance.is_some()
         || p.connect.is_some()
         || p.solder_mask != tr_model::Expansion::FromRules
@@ -1037,7 +1038,7 @@ pub(crate) fn fresh_pad_record_on(
         g.extend((v as i32).to_le_bytes());
     }
     g.extend([top.0, mid.0, bot.0]);
-    g.extend(0.0f64.to_le_bytes());
+    g.extend(p.rotation.to_le_bytes());
     g.extend([u8::from(plated), 0, 0]); // plated, ?, simple stack
     g.extend([0u8; 40]);
     // geometry @86 = paste-mask expansion (no opening for a through-hole pad), @90 = solder-mask expansion
@@ -2664,10 +2665,14 @@ impl Xf {
     }
     /// An arc's (start, end) angles: mirrored arcs run the other way, so start and end swap.
     fn arc(&self, s: Angle, e: Angle) -> (Angle, Angle) {
-        if self.mirror.is_some() {
-            (self.a(180.0 + e), self.a(180.0 + s))
+        let (s, e) = match self.mirror {
+            Some(_) => mirrored_arc(s, e),
+            None => (s, e),
+        };
+        if self.theta == 0.0 {
+            (s, e)
         } else {
-            (self.a(s), self.a(e))
+            turned_arc(s, e, self.theta)
         }
     }
     /// The same transform on RefEDA i32 units.
@@ -3482,6 +3487,9 @@ fn plan(
     donors: &Donors,
 ) -> crate::Result<(HashMap<(Rec, usize), Xf>, Structure)> {
     same_ids(orig, e)?;
+    // flipped free objects first: what follows compares with a board on which they are flipped already
+    let flips = flips::flipped(orig, e);
+    let orig = flips.as_ref().map_or(orig, |(b, _)| b);
     let mut st = Structure::default();
     // added components (UX baseline gap 7b): each must be a copy of a file component – same footprint, side, kind,
     // parameters and primitives (moved / rotated with the component; nets, designator / comment strings may differ)
@@ -3941,9 +3949,13 @@ fn plan(
                 "changed object has no source record (not read from this file)",
             ));
         };
-        out.insert((rec, ix), xf);
+        let d = out.get(&(rec, ix)).map_or(xf.d, |f| f.d + xf.d);
+        out.entry((rec, ix)).or_insert(xf).d = d;
         Ok(())
     };
+    for (id, xf) in flips.iter().flat_map(|(_, f)| f) {
+        put(*id, *xf)?;
+    }
     let mut expect = BoardBuilder::from_board(orig.clone());
     // re-poured polygons (writer v2): only the fill may differ; solid copper pours only
     for p in e.polygons().iter() {
@@ -5338,7 +5350,7 @@ fn patch_record(
         Rec::Vias => {
             xf_i32(r, 5 + 13, xf)?;
             if xf.mirror.is_some() {
-                // a via of a flipped component (Q-096 phase 5): the span counted from the other side, and the
+                // a flipped via (Q-096 phase 5): the span counted from the other side, and the
                 // tenting of a via with a manual mask opening (mode byte 66 = 2: head flag bits) changes sides
                 if r.len() < 5 + 31 {
                     return Err(err("via record too short"));
@@ -5362,6 +5374,8 @@ use text_flags::TextFlags;
 
 #[path = "pcbwrite_bodies.rs"]
 mod bodies;
+#[path = "pcbwrite_flips.rs"]
+mod flips;
 #[path = "pcbwrite_masks.rs"]
 mod masks;
 use bodies::{finish_extruded_body, old_form_to_board};
