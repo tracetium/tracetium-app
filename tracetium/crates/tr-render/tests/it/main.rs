@@ -17,6 +17,7 @@ mod line_styles;
 mod look_zoo;
 mod net_label_look;
 mod noerc_look;
+mod off_sheet_look;
 mod pick_kinds;
 mod pin_symbols_look;
 mod port_look;

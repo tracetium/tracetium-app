@@ -48,7 +48,7 @@ fn shape() -> PadShape {
 }
 
 /// Board component with link `uid`, footprint `fp` and SMD pads (name, net) in a row; designator + comment strings.
-fn bcomp(
+pub(super) fn bcomp(
     b: &mut BoardBuilder,
     des: &str,
     uid: &str,
@@ -91,7 +91,7 @@ fn bcomp(
     id
 }
 
-fn board() -> BoardBuilder {
+pub(super) fn board() -> BoardBuilder {
     let mut b = Board::builder(2, mm(1.6));
     b.outline_rect(tr_model::Rect::new(
         Point::ORIGIN,

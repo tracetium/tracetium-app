@@ -454,14 +454,13 @@ fn make(
     actual: Option<Coord>,
     required: Option<Coord>,
     at: Pt,
-    net: NetId,
+    nets: impl IntoIterator<Item = NetId>,
     message: String,
 ) -> Violation {
-    let nets = c
-        .board
-        .net_name(Some(net))
-        .map(str::to_string)
+    let nets = nets
         .into_iter()
+        .filter_map(|n| c.board.net_name(Some(n)))
+        .map(str::to_string)
         .collect();
     let mut v = c.violation(
         Some(ty),
@@ -558,7 +557,7 @@ pub(crate) fn net_antennae(c: &Ctx, r: &Routed) -> Vec<Violation> {
                 Some(len),
                 Some(tolerance),
                 open_at,
-                q.net,
+                Some(q.net),
                 message,
             );
             // every segment of the stub and the lone via are the culprits
@@ -720,7 +719,7 @@ pub(crate) fn smd_to_corner(c: &Ctx, r: &Routed) -> Vec<Violation> {
                 Some(run),
                 Some(distance),
                 far,
-                net,
+                Some(net),
                 message,
             );
             if let Some(o) = c.object(r.prims[next].id) {
@@ -909,7 +908,7 @@ pub(crate) fn smd_entry(c: &Ctx, r: &Routed) -> Vec<Violation> {
                 None,
                 None,
                 e.at,
-                net,
+                Some(net),
                 message,
             ));
         }
@@ -1038,7 +1037,7 @@ pub(crate) fn smd_to_plane(c: &Ctx, r: &Routed) -> Vec<Violation> {
                     Some(len),
                     Some(distance),
                     pad.position,
-                    net,
+                    Some(net),
                     format!(
                         "SMD To Plane: {len_s} > {dist_s} of track from {} to {}, which reaches the plane{on}",
                         c.text(pad.id.0),
@@ -1056,7 +1055,7 @@ pub(crate) fn smd_to_plane(c: &Ctx, r: &Routed) -> Vec<Violation> {
                 None,
                 Some(distance),
                 pad.position,
-                net,
+                Some(net),
                 format!(
                     "SMD To Plane: {} has no track to a via that reaches the plane of its net{on}",
                     c.text(pad.id.0)
@@ -1194,7 +1193,7 @@ pub(crate) fn uncoupled_length(c: &Ctx, r: &Routed) -> Vec<Violation> {
                     Some(width),
                     Some(limit_w),
                     if q.arc.is_some() { q.a } else { mid(q.a, q.b) },
-                    net,
+                    Some(net),
                     format!(
                         "Differential Pairs Routing: {} of net {name} (pair {}) is {w_s} wide, {word} {lim_s} (pair width)",
                         c.text(q.id),
@@ -1213,7 +1212,7 @@ pub(crate) fn uncoupled_length(c: &Ctx, r: &Routed) -> Vec<Violation> {
                     None,
                     Some(limit),
                     first.a,
-                    net,
+                    Some(net),
                     format!(
                         "Differential Pairs Routing: net {name} of pair {} is routed, its partner net is not",
                         pair.name
@@ -1253,7 +1252,7 @@ pub(crate) fn uncoupled_length(c: &Ctx, r: &Routed) -> Vec<Violation> {
                             Some(gap),
                             Some(g.min),
                             closest_mid(q, o),
-                            net,
+                            Some(net),
                             format!(
                                 "Differential Pairs Routing: {} and {} of pair {} are {gap_s} apart < {min_s} (pair gap)",
                                 c.text(q.id),
@@ -1355,7 +1354,7 @@ pub(crate) fn uncoupled_length(c: &Ctx, r: &Routed) -> Vec<Violation> {
                 Some(longest),
                 Some(limit),
                 at,
-                net,
+                Some(net),
                 format!(
                     "Differential Pairs Routing: net {name} of pair {} runs {long_s} without its partner > {lim_s} (max uncoupled length)",
                     pair.name,
@@ -1483,7 +1482,7 @@ pub(crate) fn connectivity_family(c: &Ctx, opts: &crate::BatchOptions) -> Vec<Vi
         out.extend(notch::acute_angle(c, &r, opts.angle_tolerance));
     }
     if has(&RuleType::SmdNeckDown) {
-        out.extend(notch::smd_neck_down(c, &r));
+        out.extend(notch::smd_neck_down(c));
     }
     out
 }

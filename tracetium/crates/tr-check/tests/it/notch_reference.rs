@@ -266,39 +266,140 @@ fn a_round_pad_and_a_via_are_checked_in_every_direction() {
     }
 }
 
-/// Assumed, not measured (the reference was measured with scope All only): the rule of the pad counts for the pair too.
-#[test]
-fn a_rule_scoped_to_the_pads_or_the_component_is_used() {
-    let board = |scope: &str, tracks_only: bool| {
-        let mut b = empty_board();
-        let kind = |min_angle_deg, tracks_only| RuleKind::AcuteAngle {
-            min_angle_deg,
-            tracks_only,
-        };
-        let scope = Scope::Query(scope.into());
-        b.add_rule("Pads", 1, scope, Scope::All, kind(70.0, false));
-        b.add_rule("Rest", 2, Scope::All, Scope::All, kind(10.0, tracks_only));
-        let n = b.net("A");
-        let c = at(0.0, 0.0);
-        let u = b.add_component("U1", "X", c, 0.0, tr_model::Side::Top);
-        let side = PadShape::rect(mil(60.0), mil(60.0));
-        b.add_smd_pad(Some(u), "1", c, TOP, side, Some(n));
-        b.add_track(TOP, c, polar((0.0, 0.0), 300.0, 30.0), mil(10.0), Some(n));
-        let o = BatchOptions {
-            types: [RuleType::AcuteAngle].into(),
-            polygon_necks: false,
-            ..BatchOptions::default()
-        };
-        run_batch(&b.build(), &o, &AtomicBool::new(false), &mut |_| {}).violations
+/// A board with one track across the edge of a pad of U1 on net A (60° there; the track 25 % of the pad), the rules
+/// (scope, kind) in priority order, checked for the type of the first.
+fn scoped(rules: &[(&str, RuleKind)], nets: (Option<&str>, Option<&str>)) -> tr_check::BatchResult {
+    let mut b = empty_board();
+    for (i, (scope, kind)) in rules.iter().enumerate() {
+        let scope = Scope::Query((*scope).into());
+        b.add_rule(
+            &format!("R{i}"),
+            i as u32 + 1,
+            scope,
+            Scope::All,
+            kind.clone(),
+        );
+    }
+    for n in ["A", "B"] {
+        b.net(n);
+    }
+    let (pad_net, track_net) = (nets.0.map(|n| b.net(n)), nets.1.map(|n| b.net(n)));
+    let c = at(0.0, 0.0);
+    let u = b.add_component("U1", "X", c, 0.0, tr_model::Side::Top);
+    let side = PadShape::rect(mil(60.0), mil(60.0));
+    b.add_smd_pad(Some(u), "1", c, TOP, side, pad_net);
+    b.add_track(TOP, c, polar((0.0, 0.0), 300.0, 30.0), mil(15.0), track_net);
+    let ty = match rules[0].1 {
+        RuleKind::AcuteAngle { .. } => RuleType::AcuteAngle,
+        _ => RuleType::SmdNeckDown,
     };
-    for tracks_only in [false, true] {
-        for scope in ["IsPad", "InComponent('U1')"] {
-            let v = board(scope, tracks_only);
-            assert_eq!(v.len(), 1, "{scope}");
-            assert_eq!(v[0].rule_name, "Pads", "{scope}");
-            assert!((shown(&v[0]) - 60.0).abs() < 0.1, "{}", v[0].message);
+    let o = BatchOptions {
+        types: [ty].into(),
+        polygon_necks: false,
+        ..BatchOptions::default()
+    };
+    run_batch(&b.build(), &o, &AtomicBool::new(false), &mut |_| {})
+}
+
+fn rule_names(r: &tr_check::BatchResult) -> Vec<&str> {
+    let mut names: Vec<_> = r.violations.iter().map(|v| v.rule_name.as_str()).collect();
+    names.sort_unstable();
+    names
+}
+
+/// Measured: Acute Angle takes its rule by net. Scopes for objects select nothing, also together with a net.
+#[test]
+fn an_acute_angle_rule_is_chosen_by_net() {
+    let same = (Some("A"), Some("A"));
+    let used = [
+        "All",
+        "InNet('A')",
+        "NOT InNet('B')",
+        "NOT IsTrack",
+        "InNet('A') OR IsPad",
+    ];
+    for scope in used {
+        let r = scoped(&[(scope, angle(70.0))], same);
+        assert_eq!(rule_names(&r), ["R0"], "{scope}");
+        assert!(
+            r.warnings.iter().all(|w| !w.contains("is not used")),
+            "{scope}"
+        );
+    }
+    let unused = [
+        "InNet('Z')",
+        "IsPad",
+        "IsTrack",
+        "InComponent('U1')",
+        "HasPad('U1-1')",
+        "OnLayer('Top Layer')",
+        "AsMils(Width) > 5",
+        "InNet('A') AND IsTrack",
+    ];
+    for scope in unused {
+        let r = scoped(&[(scope, angle(70.0))], same);
+        assert!(r.violations.is_empty(), "{scope}");
+        assert!(
+            r.warnings
+                .iter()
+                // or a part of the scope is not evaluated for every object, which is said for every rule type
+                .any(|w| w.starts_with("Acute Angle: rule R0 is not used")
+                    || w.starts_with("Rule \"R0\", scope 1: not evaluated")),
+            "{scope}: {:?}",
+            r.warnings
+        );
+        // the next rule is used instead
+        let r = scoped(&[(scope, angle(70.0)), ("All", angle(65.0))], same);
+        assert_eq!(rule_names(&r), ["R1"], "{scope}");
+    }
+    // the reference tool uses this one; it is not evaluated here, and that is said
+    let r = scoped(&[("ObjectKind = 'Net'", angle(70.0))], same);
+    assert!(r.violations.is_empty());
+    assert!(
+        r.warnings.iter().any(|w| w.contains("ObjectKind")),
+        "{:?}",
+        r.warnings
+    );
+    // the first rule that selects the net counts, not the stricter one
+    let r = scoped(&[("InNet('A')", angle(10.0)), ("All", angle(70.0))], same);
+    assert!(r.violations.is_empty());
+    // copper without a net and pairs of two nets are not checked
+    for nets in [(None, None), (Some("A"), None), (Some("A"), Some("B"))] {
+        assert!(scoped(&[("All", angle(70.0))], nets).violations.is_empty());
+    }
+}
+
+/// Measured: SMD Neck-Down looks up a rule for the pad and one for the track and checks both, one message each.
+#[test]
+fn neck_down_checks_the_rule_of_the_pad_and_the_rule_of_the_track() {
+    let same = (Some("A"), Some("A"));
+    let neck = |percent| RuleKind::SmdNeckDown { percent };
+    // the track is 25 % of the pad
+    for scope in ["IsPad", "InComponent('U1')", "HasPad('U1-1')", "IsTrack"] {
+        let r = scoped(&[(scope, neck(20.0))], same);
+        assert_eq!(rule_names(&r), ["R0"], "{scope}");
+        // both limits broken: two messages, whichever is stricter or comes first
+        for (one, two) in [(20.0, 10.0), (10.0, 20.0)] {
+            let r = scoped(&[(scope, neck(one)), ("All", neck(two))], same);
+            assert_eq!(rule_names(&r), ["R0", "R1"], "{scope}");
         }
-        assert!(board("IsVia", tracks_only).is_empty());
+        // only one of them broken
+        let r = scoped(&[(scope, neck(20.0)), ("All", neck(30.0))], same);
+        assert_eq!(rule_names(&r), ["R0"], "{scope}");
+        let r = scoped(&[(scope, neck(30.0)), ("All", neck(20.0))], same);
+        assert_eq!(rule_names(&r), ["R1"], "{scope}");
+    }
+    // one rule for both objects: one message
+    let r = scoped(&[("All", neck(20.0))], same);
+    assert_eq!(rule_names(&r), ["R0"]);
+    // copper without a net and two nets; a net scope goes by the net of each object
+    for nets in [(None, None), (Some("A"), None), (Some("A"), Some("B"))] {
+        assert_eq!(rule_names(&scoped(&[("All", neck(20.0))], nets)), ["R0"]);
+    }
+    for net in ["A", "B"] {
+        let scope = format!("InNet('{net}')");
+        let r = scoped(&[(&scope, neck(20.0))], (Some("A"), Some("B")));
+        assert_eq!(rule_names(&r), ["R0"], "{net}");
     }
 }
 
@@ -307,13 +408,13 @@ fn a_rule_scoped_to_the_pads_or_the_component_is_used() {
 fn a_neck_message_never_shows_two_equal_numbers() {
     let v = run(
         RuleKind::SmdNeckDown {
-            percent: 33.333_332_6,
+            percent: 33.333_333_6,
         },
         neck(PadShapeKind::Rect, 0.0, 0.0, 40.0 / 3.0),
     );
     assert_eq!(v.len(), 1);
     assert!(
-        v[0].message.contains("33.3333327 % > 33.3333326 %"),
+        v[0].message.contains("33.3333337 % > 33.3333336 %"),
         "{}",
         v[0].message
     );

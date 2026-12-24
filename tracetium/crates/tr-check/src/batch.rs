@@ -1223,6 +1223,14 @@ pub fn run_batch(
             }
         }
     }
+    if opts.types.contains(&RuleType::AcuteAngle) {
+        for r in rules.without_a_net(&RuleType::AcuteAngle, &facts) {
+            res.warnings.push(format!(
+                "Acute Angle: rule {} is not used – its scope selects no net, and this rule type is chosen by net (InNet, InNetClass)",
+                r.name
+            ));
+        }
+    }
     for s in &res.summary {
         match s.state {
             TypeState::NotTicked => res.warnings.push(format!(

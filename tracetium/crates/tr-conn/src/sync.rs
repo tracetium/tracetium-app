@@ -599,6 +599,12 @@ fn free_copper(board: &Board, net: NetId) -> usize {
         + board.polygons().iter().filter(|o| o.net == n).count()
 }
 
+/// The board components that stand for components of the design, as Update PCB and the comparison match them: by link,
+/// by the part's own id, then by designator. Pairs of (board component, index in [`Netlist::components`]).
+pub fn component_pairs(design: &Netlist, board: &Board) -> Vec<(ComponentId, usize)> {
+    match_components(&design.components, board).0
+}
+
 /// Match board components with design components: (pairs, pairs that need a new link).
 fn match_components(
     design: &[CompiledComponent],
