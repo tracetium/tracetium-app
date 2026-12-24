@@ -304,26 +304,26 @@ fn line_and_text(
     let breaks = match position {
         TextPosition::Center | TextPosition::InsideRight | TextPosition::InsideLeft => {
             let u = corner.map_or(center, |c| c.0);
-            if u - gap - label.stroke < 0.0 {
-                out.note(Finding::TextWiderThanSpace);
-            }
             if label.stroke == 0.0 && position == TextPosition::Center && SHORT_LINE.contains(&len)
             {
                 out.note(Finding::ShortLineWithTrueType);
             }
-            let b = (u - gap - label.stroke).max(0.0);
-            (b, b + label.w + 2.0 * gap)
+            let start = u - gap - label.stroke;
+            (start, start.max(0.0) + label.w + 2.0 * gap)
         }
         TextPosition::UniDirectional => {
             if f.u.y != 0.0 {
                 out.note(Finding::HorizontalTextOnTiltedLine);
             }
-            let half = level_half(label, f.u) + gap + label.stroke;
-            (len / 2.0 - half, len / 2.0 + half)
+            let (before, after) = level_gap(label, f.u, gap);
+            (len / 2.0 - before, len / 2.0 + after)
         }
         // the text stands beside the line: two halves that meet
         _ => (len / 2.0, len / 2.0),
     };
+    if breaks.0 < 0.0 || breaks.1 > len {
+        out.note(Finding::TextWiderThanSpace);
+    }
     out.line(f.at(0.0, 0.0), f.at(breaks.0.clamp(0.0, len), 0.0), width);
     out.line(f.at(breaks.1.min(len), 0.0), f.at(len, 0.0), width);
 }
@@ -338,4 +338,23 @@ pub(crate) fn level_half(label: &Label, dir: V) -> f64 {
         }
     };
     reach(label.w, dir.x).min(reach(label.h, dir.y))
+}
+
+/// How far the gap for a horizontal text in the middle of a line reaches back and forth along the line's direction
+/// `dir`. The free box around the text is the measured one: `gap` and one stroke width before the text box to the left
+/// and below, and only `gap` less one stroke width behind it.
+fn level_gap(label: &Label, dir: V, gap: f64) -> (f64, f64) {
+    let (near, far) = (gap + label.stroke, gap - label.stroke);
+    let reach = |dir: V| {
+        let side = |size: f64, part: f64| {
+            let free = if part < 0.0 { near } else { far };
+            if part == 0.0 {
+                f64::INFINITY
+            } else {
+                (size / 2.0 + free) / part.abs()
+            }
+        };
+        side(label.w, dir.x).min(side(label.h, dir.y)).max(0.0)
+    };
+    (reach(dir * -1.0), reach(dir))
 }

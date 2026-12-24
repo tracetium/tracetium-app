@@ -54,6 +54,7 @@ fn a_text_beside_the_line_leaves_the_line_whole() {
         let d = draw(&flat(500.0, style(position)));
         assert_text(&d, corner, 0.0);
         assert_pieces(&d, WHOLE[0], WHOLE[1]);
+        assert_eq!(d.findings, []);
     }
 }
 
@@ -154,11 +155,11 @@ fn an_auto_text_close_to_the_measured_limit_is_named() {
 fn a_unidirectional_text_is_centred_exactly_and_stays_level() {
     let d = draw(&flat(500.0, style(P::UniDirectional)));
     assert_text(&d, (195.0, 180.0), 0.0);
-    // half a box, the gap and the stroke: 55 + 10 + 5 = 70 on either side of 250
+    // the rule of every text on the line: 195 - 10 - 5 = 180; 180 + 110 + 2 * 10 = 310
     assert_pieces(
         &d,
         ((0.0, 200.0), (180.0, 200.0)),
-        ((320.0, 200.0), (500.0, 200.0)),
+        ((310.0, 200.0), (500.0, 200.0)),
     );
     let mut up = flat(500.0, style(P::UniDirectional));
     up.references[1] = free(0.0, 500.0);
@@ -166,6 +167,12 @@ fn a_unidirectional_text_is_centred_exactly_and_stays_level() {
     up.angle = 90.0;
     let d = draw(&up);
     assert_text(&d, (45.0, 230.0), 0.0);
+    // the same free box crossed upwards: 230 - 15 = 215; 215 + 40 + 20 = 275
+    assert_pieces(
+        &d,
+        ((100.0, 0.0), (100.0, 215.0)),
+        ((100.0, 275.0), (100.0, 500.0)),
+    );
     assert_eq!(d.findings, [Finding::HorizontalTextOnTiltedLine]);
 }
 
@@ -246,6 +253,11 @@ fn a_zero_length_is_level_with_outside_arrows_and_named() {
 #[test]
 fn cases_the_measured_rules_missed_are_named() {
     let d = draw(&flat(100.0, style(P::InsideRight)));
+    assert_eq!(d.findings, [Finding::TextWiderThanSpace]);
+    // 45 + 130 runs over the right end
+    let d = draw(&flat(150.0, style(P::InsideLeft)));
+    assert_eq!(d.findings, [Finding::TextWiderThanSpace]);
+    let d = draw(&flat(100.0, style(P::UniDirectional)));
     assert_eq!(d.findings, [Finding::TextWiderThanSpace]);
     let mut truetype = style(P::Center);
     truetype.text_stroke = 0;
