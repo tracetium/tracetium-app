@@ -3362,6 +3362,7 @@ impl TracetiumApp {
                 // Q-227 phase 5c: objects shown as placeholders, objects the 2D view does not draw and records the
                 // reader left out – said once, in ONE line, when the board is loaded
                 let mut undrawn = None;
+                let mut notes = None;
                 match p.load_board(doc) {
                     Err(e) => self.messages.push(e.clone()),
                     Ok(lb) => {
@@ -3373,12 +3374,14 @@ impl TracetiumApp {
                                 &lb.scene.placeholders,
                                 &lb.stats.skipped,
                             );
+                            notes = inventory::reader_notes(doc, &lb.stats.notes);
                         }
                     }
                 }
                 if let Some(m) = undrawn {
                     self.push_message_at(m);
                 }
+                self.messages.extend(notes);
             }
             _ => {}
         }
@@ -6607,7 +6610,8 @@ impl TracetiumApp {
             kind,
             OutputKind::Gerber | OutputKind::Odb | OutputKind::Ipc2581
         ) {
-            extra_msgs.extend(order::paste_note(board, &variant));
+            let name = cur_variant.as_ref().map_or("", |v| v.name.as_str());
+            extra_msgs.extend(order::paste_note(board, &variant, name));
         }
         let files: Vec<tr_out::OutFile> = match kind {
             OutputKind::Gerber => {
@@ -7772,8 +7776,12 @@ impl TracetiumApp {
                                 ui.label(format!("{kind:?}"));
                                 ui.label(material.as_str());
                                 ui.label(mm(*thickness));
-                                ui.label(format!("{dk:.2}"));
-                                ui.label(format!("{df:.4}"));
+                                ui.label(
+ tr_model::layer::known_dk(*dk).map_or("–".into(), |v| format!("{v:.2}")),
+);
+                                ui.label(
+ tr_model::layer::known_df(*df).map_or("–".into(), |v| format!("{v:.4}")),
+);
                                 ui.label("");
                             }
                         }
@@ -7785,6 +7793,16 @@ impl TracetiumApp {
                     ui.label("");
                     ui.strong(mm(total));
                     ui.end_row();
+                    if let Some(finished) = st.finished_thickness {
+                        ui.label("");
+                        ui.strong("Finished board");
+                        ui.label("");
+                        ui.label("");
+                        ui.strong(mm(finished)).on_hover_text(
+                            "The board thickness set in the file, solder mask included. Manufacturing data state it.",
+                        );
+                        ui.end_row();
+                    }
                 });
         });
         esc_closes(ui.ctx(), &dlg, &mut open);

@@ -619,6 +619,11 @@ impl OpenProject {
                     }
                     let scene = tr_render::board::build_scene(&file.board);
                     let ed = tr_edit::BoardEditor::new(file.board.clone());
+                    // a stack-up that is not in the file, or not usable, is said in Messages with the board
+                    let stats = tr_io_refeda::pcbdoc::PcbReadStats {
+                        notes: file.stack_notes.clone(),
+                        ..Default::default()
+                    };
                     if let Some(k) = self.kicad.as_mut() {
                         k.boards.insert(doc.to_string(), file);
                     }
@@ -626,7 +631,7 @@ impl OpenProject {
                         ed,
                         scene,
                         scene_rev: 0,
-                        stats: Default::default(),
+                        stats,
                         modified_pours: Default::default(),
                         cutout_watch: Default::default(),
                         ghost: Vec::new(),

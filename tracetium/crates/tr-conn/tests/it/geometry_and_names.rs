@@ -216,7 +216,7 @@ fn names_ending_in_a_backslash_work_on_power_ports() {
 }
 
 #[test]
-fn a_power_port_names_a_net_reached_through_a_bus() {
+fn a_power_port_or_a_label_names_a_net_reached_through_a_bus() {
     // one sheet: R1.1 and R2.1 sit on wires labelled D0 and D1 that run into a bus D[0..1] through bus entries;
     // across the bus, wires labelled D0 / D1 go to R3.1 / R4.1, and R3.1 also carries the power port VDATA
     let mut b = B::new();
@@ -236,8 +236,20 @@ fn a_power_port_names_a_net_reached_through_a_bus() {
     }
     b.text(SchKind::PowerPort, 1800.0, 0.0, "VDATA");
     let s = b.sheet("bus.SchDoc");
-    for scope in [Scope::Flat, Scope::Global, Scope::Hierarchical] {
-        let nl = run(&[("bus.SchDoc", &s)], scope);
+    let cases = [Scope::Flat, Scope::Global, Scope::Hierarchical]
+        .into_iter()
+        .flat_map(|scope| [(scope, false, "D0"), (scope, true, "VDATA")]);
+    for (scope, power_names_first, want) in cases {
+        let sheet = SheetIn {
+            doc: "bus.SchDoc",
+            sheet: &s,
+        };
+        let opts = Options {
+            scope,
+            power_names_first,
+            ..Options::default()
+        };
+        let nl = compile(&[sheet], &opts);
         let name = |d: &str, p: &str| nl.net_of(d, p).map(|n| n.name.clone());
         assert!(
             same(&nl, ("R1", "2"), ("R3", "1")),
@@ -245,8 +257,8 @@ fn a_power_port_names_a_net_reached_through_a_bus() {
         );
         assert_eq!(
             name("R1", "2").as_deref(),
-            Some("VDATA"),
-            "{scope:?}: the power port names the net, also on the far side of the bus"
+            Some(want),
+            "{scope:?}: Power Port Names Take Priority {power_names_first}, also on the far side of the bus"
         );
         assert_eq!(
             name("R2", "2").as_deref(),
