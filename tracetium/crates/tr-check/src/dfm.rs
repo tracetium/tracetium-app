@@ -24,9 +24,8 @@ use serde::Deserialize;
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tr_geom::check::{Finding, FindingKind, WIDTH_SLACK};
-use tr_geom::model::{gid, neck_width, pour_tol};
-use tr_geom::neck::{BlockSites, FillCells, NeckSite, BLOCK_PITCH};
-use tr_geom::pour::THIN_PIECE_SPAN;
+use tr_geom::model::{gid, pour_tol};
+use tr_geom::neck::{BlockSites, FillCells, BLOCK_PITCH};
 use tr_geom::tiled::par_map;
 use tr_model::{
     Board, BoardBuilder, Coord, Font, Layer, ObjectId, PadStack, Point, PolygonId, Range3, RuleId,
@@ -1030,6 +1029,10 @@ fn finish(check: DfmCheck, mut v: Violation, l: &Limits, c: &Ctx) -> DfmFinding 
     }
 }
 
+/// An acid trap is sharper than the limit by more than this (degrees): rounding the ends of a turned right angle to
+/// the file grid makes it a few thousandths of a degree sharper, which no maker can tell.
+const ANGLE_TOLERANCE: f64 = 0.01;
+
 /// Run the manufacturability check of `board` against `profile` (a snapshot: nothing is modified). `cancel` is
 /// looked at between the steps; `progress` is called at the start of every step.
 pub fn run(
@@ -1104,6 +1107,7 @@ pub fn run(
         zero_hole_pads: false,
         broken_planes: false,
         dead_copper: l.copper_islands.then_some(0.0),
+        angle_tolerance: ANGLE_TOLERANCE,
         parallel: true,
     };
     let batch = run_batch(&cb, &opts, cancel, &mut |p| {
@@ -1158,15 +1162,8 @@ pub fn run(
     step!(8, "Copper slivers");
     if let Some(x) = l.copper_sliver {
         let limit = x.checked();
-        // the neck threshold comes from the board's own rules ("Obey Rules"), which the check board does not have
-        let pours: Vec<(PolygonId, Coord)> = board
-            .polygons()
-            .iter()
-            .map(|p| (p.id, neck_width(board, p)))
-            .collect();
-        let slivers = par_map(pours.len(), |i| {
-            sliver_of(&cb, pours[i].0, limit, pours[i].1)
-        });
+        let pours: Vec<PolygonId> = board.polygons().iter().map(|p| p.id).collect();
+        let slivers = par_map(pours.len(), |i| sliver_of(&cb, pours[i], limit));
         for f in slivers.into_iter().flatten() {
             if let Some(v) = ctx.finding(&f) {
                 found.push(finish(DfmCheck::CopperSliver, v, l, &ctx));
@@ -1219,14 +1216,9 @@ fn key(f: &DfmFinding) -> (Severity, DfmCheck, Option<Layer>, Coord, Coord, &str
 
 /// The thinnest place of a polygon's poured copper that is narrower than `limit`, less a band of twice the pour's
 /// arc tolerance IN TOTAL (0.15 mm at the default 0.0127 mm: below 0.1246 mm is reported). The band is there because
-/// the pour rounds its arcs with chords.
-///
-/// One kind of copper gets the wider band of the pour's own neck search, four times the tolerance: a small piece on
-/// its own ([`is_small_piece`]) in a polygon that removes necks up to `limit` itself (`poured_neck`, the threshold on
-/// the user's own board). The pour drops a piece only below that same wider band, so pouring again would not remove
-/// the finding. Bridges, dead ends and long strips get no wider band: an edit, an import or an older pour leaves them
-/// (our own pour a short dead end at most, rarely).
-fn sliver_of(b: &Board, id: PolygonId, limit: Coord, poured_neck: Coord) -> Option<Finding> {
+/// the pour rounds its arcs with chords. A small piece on its own (up to three limits across) is reported up to about
+/// one tolerance below the limit: the neck search takes the thin core of such a piece for rounding noise.
+fn sliver_of(b: &Board, id: PolygonId, limit: Coord) -> Option<Finding> {
     let p = b.polygon(id)?;
     let Layer::Copper(layer) = p.layer else {
         return None;
@@ -1236,14 +1228,8 @@ fn sliver_of(b: &Board, id: PolygonId, limit: Coord, poured_neck: Coord) -> Opti
     let tol = pour_tol(p.settings.arc_tolerance).min(limit / 4);
     let fill = p.fill.as_ref().filter(|f| !f.is_empty() && limit > 0)?;
     let cells = FillCells::of_model_fill(fill, tol);
-    let narrower = |width: Coord| BlockSites::new(&cells, width, tol, BLOCK_PITCH).sites;
-    let mut sites = narrower(sliver_search_width(limit, tol));
-    if poured_neck >= limit && sites.iter().any(|s| is_small_piece(s, limit)) {
-        let thin = narrower(limit);
-        sites.retain(|s| {
-            !is_small_piece(s, limit) || thin.iter().any(|t| t.bbox.intersects(&s.bbox))
-        });
-    }
+    let width = sliver_search_width(limit, tol);
+    let sites = BlockSites::new(&cells, width, tol, BLOCK_PITCH).sites;
     let s = sites.iter().min_by_key(|s| (s.thickness, s.at.x, s.at.y))?;
     Some(Finding {
         kind: FindingKind::Neck,
@@ -1254,13 +1240,6 @@ fn sliver_of(b: &Board, id: PolygonId, limit: Coord, poured_neck: Coord) -> Opti
         required: limit,
         at: s.at,
     })
-}
-
-/// Is the site a whole piece of copper without contact to wider copper, small enough for the pour to have judged it
-/// as a piece (`tr_geom::pour::drop_thin_pieces`)?
-fn is_small_piece(s: &NeckSite, limit: Coord) -> bool {
-    let (w, h) = (s.bbox.max.x - s.bbox.min.x, s.bbox.max.y - s.bbox.min.y);
-    s.contacts == 0 && w.max(h) <= THIN_PIECE_SPAN * (limit / 2)
 }
 
 /// The width to ask `tr_geom::neck` for so that it reports copper narrower than `limit - 2 * tol`. That search

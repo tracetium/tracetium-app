@@ -123,6 +123,9 @@ pub fn text_box(sheet: &Sheet, at: Point, s: &str, font_id: u16, orient: u8, jus
 /// power-port symbol + name, label text …), not just its anchor point. `None` for objects without such extents.
 pub fn extent_box(sheet: &Sheet, o: &SchObject) -> Option<Rect> {
     match o.kind {
+        SchKind::PowerPort if o.is_off_sheet_connector() => {
+            Some(crate::off_sheet::extent(sheet, o))
+        }
         SchKind::PowerPort => {
             // the drawn symbol of the port's Style (QUEUE Q-056)
             let g = crate::power::glyph(o.style);
@@ -151,7 +154,12 @@ pub fn extent_box(sheet: &Sheet, o: &SchObject) -> Option<Rect> {
         SchKind::Port => {
             let (dx, dy) = if o.style >= 4 { (0, 1) } else { (1, 0) };
             let w = if o.radius > 0 { o.radius } else { mil(500.0) };
-            let h = if o.radius2 > 0 { o.radius2 } else { mil(100.0) } / 2;
+            // like the painter: a single-point port keeps its stored height, any other is at least 100 mil high
+            let h = if o.radius2 > 0 && o.props.flag("SinglePoint") {
+                o.radius2
+            } else {
+                crate::port::height(o)
+            } / 2;
             let a = o.location;
             let b = a + Point::new(dx * w, dy * w);
             let (nx, ny) = (-dy * h, dx * h);
@@ -197,14 +205,7 @@ pub fn extent_box(sheet: &Sheet, o: &SchObject) -> Option<Rect> {
         SchKind::NoErc => Some(crate::noerc::look(o).bbox),
         SchKind::CompileMask => o.corner.map(|c| Rect::new(o.location, c)),
         SchKind::Junction => Some(Rect::new(o.location, o.location).inflate(mil(20.0))),
-        SchKind::NetLabel => Some(text_box(
-            sheet,
-            o.location,
-            &o.text,
-            o.font_id,
-            o.orientation,
-            0,
-        )),
+        SchKind::NetLabel => Some(crate::net_label::extent(sheet, o)),
         SchKind::Label
         | SchKind::Designator
         | SchKind::Parameter

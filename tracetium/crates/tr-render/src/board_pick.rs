@@ -33,6 +33,45 @@ pub fn component_box(board: &Board, c: tr_model::ComponentId) -> Rect {
     r
 }
 
+/// [`component_box`] of every component, in the order of the board, in one pass over its objects: a pick asks for all
+/// of them, and box by box that is components × objects (Q-397: the pick list picks once per object under the click).
+fn component_boxes(board: &Board) -> Vec<(tr_model::ComponentId, Rect)> {
+    let mut out: Vec<_> = (board.components().iter())
+        .map(|c| (c.id, Rect::EMPTY))
+        .collect();
+    let at: std::collections::HashMap<_, _> = out
+        .iter()
+        .enumerate()
+        .map(|(k, (id, _))| (*id, k))
+        .collect();
+    let mut join = |c: Option<tr_model::ComponentId>, bbox: &dyn Fn() -> Rect| {
+        if let Some(k) = c.and_then(|c| at.get(&c)) {
+            out[*k].1 = out[*k].1.union(bbox());
+        }
+    };
+    for p in board.pads().iter() {
+        join(p.component, &|| p.bbox());
+    }
+    for t in board.tracks().iter() {
+        join(t.component, &|| t.bbox());
+    }
+    for a in board.arcs().iter() {
+        join(a.component, &|| a.bbox());
+    }
+    for v in board.vias().iter() {
+        join(v.component, &|| v.bbox());
+    }
+    for b in board.bodies().iter() {
+        join(b.component, &|| b.outline.bbox());
+    }
+    for (c, r) in &mut out {
+        if r.is_empty() {
+            *r = component_box(board, *c);
+        }
+    }
+    out
+}
+
 /// Bounding box of a pickable object.
 pub fn object_box(board: &Board, id: ObjectId) -> Rect {
     match board.kind_of(id) {
@@ -283,12 +322,9 @@ pub fn pick_board_where(
             return Some(f.id.into());
         }
     }
-    let comp: Option<ObjectId> = board
-        .components()
-        .iter()
-        .filter(|c| allow(c.id.into()))
-        .map(|c| (c.id, component_box(board, c.id)))
-        .filter(|(_, r)| r.inflate(tol).contains(p))
+    let comp: Option<ObjectId> = component_boxes(board)
+        .into_iter()
+        .filter(|(c, r)| r.inflate(tol).contains(p) && allow((*c).into()))
         .min_by_key(|(_, r)| (r.width() as i128) * (r.height() as i128))
         .map(|(c, _)| c.into());
     if comp.is_some() {
@@ -787,6 +823,29 @@ mod tests {
 
     /// Q-096 phase 7 (found by M1 step 11): two SMD pads 60 mil apart and a pick tolerance wider than the gap between
     /// them (a zoomed-out view) – the pad under the cursor is taken, and its net, not the first pad of the list.
+    /// The boxes of one pass over the board are the boxes component by component (Q-397).
+    #[test]
+    fn component_boxes_are_the_box_of_every_component() {
+        let mut b = BoardBuilder::new(2, tr_model::units::mm(1.6));
+        for k in 0..4i64 {
+            let at = Point::new(mil(100.0) * k, mil(50.0));
+            let c = b.add_component(&format!("U{k}"), "FP", at, 0.0, tr_model::Side::Top);
+            // the last one has no copper: its box is a small one round its place
+            for d in 0..(3 - k) {
+                let to = Point::new(at.x + mil(20.0) * d, at.y + mil(30.0));
+                let t = b.add_track(Layer::Copper(0), at, to, mil(8.0), None);
+                b.track_mut(t).unwrap().component = Some(c);
+            }
+        }
+        let b = b.build();
+        let all = component_boxes(&b);
+        assert_eq!(all.len(), 4);
+        for (id, r) in all {
+            assert!(!r.is_empty());
+            assert_eq!(r, component_box(&b, id));
+        }
+    }
+
     #[test]
     fn of_two_pads_within_the_tolerance_the_one_under_the_cursor_is_picked() {
         let mut b = BoardBuilder::new(2, 0);

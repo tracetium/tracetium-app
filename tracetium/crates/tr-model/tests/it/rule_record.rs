@@ -87,15 +87,8 @@ fn every_file_kind_of_the_catalogue_has_a_typed_view() {
         ("AcuteAngle", "MINIMUM= 6.00000000000000E+0001|CHECKTRACKSONLY=FALSE"),
         ("SMDNeckDown", "PERCENT=50.000"),
     ];
-    // Q-299: kinds that are kept, edited and saved as records but have no typed view (no check reads them; the
-    // engine-only Acute Angle / SMD Neck-Down kinds stay code-only)
-    let record_only = [
-        "ParallelSegment",
-        "StubLength",
-        "MaximumViaCount",
-        "AcuteAngle",
-        "SMDNeckDown",
-    ];
+    // Q-299: kinds that are kept, edited and saved as records but have no typed view (no check reads them)
+    let record_only = ["ParallelSegment", "StubLength", "MaximumViaCount"];
     let file_kinds: Vec<&str> = RULE_TYPES.iter().filter_map(|t| t.kind).collect();
     assert_eq!(own.len(), file_kinds.len());
     for k in &file_kinds {
@@ -360,9 +353,13 @@ fn view_reads_the_rule_head_and_extras() {
     match &view(&p, b.stackup(), &[]).extras[..] {
         [RuleKind::PolygonConnectFull {
             th_pad: ConnectStyle::Direct,
-            relief_angle,
+            th_pad_angle,
+            smd_pad_angle,
+            via_angle,
             ..
-        }] => assert_eq!(*relief_angle, 45.0),
+        }] => {
+            assert_eq!([*th_pad_angle, *smd_pad_angle, *via_angle], [45.0; 3])
+        }
         o => panic!("{o:?}"),
     }
 }
@@ -681,4 +678,122 @@ fn a_length_outside_the_file_range_is_unreadable() {
             "{bad}"
         );
     }
+}
+
+#[test]
+fn acute_angle_and_smd_neck_down_read_their_measured_keys() {
+    // Q-431: the spellings of the factory records DEF_21 / DEF_47
+    let angle = |min_angle_deg, tracks_only| RuleKind::AcuteAngle {
+        min_angle_deg,
+        tracks_only,
+    };
+    assert_eq!(
+        kind(
+            "AcuteAngle",
+            "MINIMUM= 6.00000000000000E+0001|CHECKTRACKSONLY=FALSE"
+        ),
+        angle(60.0, false)
+    );
+    assert_eq!(
+        kind(
+            "AcuteAngle",
+            "MINIMUM= 9.00000000000000E+0001|CHECKTRACKSONLY=TRUE"
+        ),
+        angle(90.0, true)
+    );
+    assert_eq!(
+        kind("SMDNeckDown", "PERCENT=50.000"),
+        RuleKind::SmdNeckDown { percent: 50.0 }
+    );
+    // a missing or damaged limit is no limit: the rule is kept as a record
+    for own in [
+        "CHECKTRACKSONLY=FALSE",
+        "MINIMUM=|CHECKTRACKSONLY=FALSE",
+        "MINIMUM=NaN",
+        "MINIMUM=inf",
+        "MINIMUM=-60",
+        "MINIMUM=0",
+        "MINIMUM=1E+9999",
+        "MINIMUM=180.1",
+        "MINIMUM=sixty",
+    ] {
+        assert!(
+            matches!(kind("AcuteAngle", own), RuleKind::Other { .. }),
+            "{own}"
+        );
+    }
+    for own in [
+        "PERCENT=",
+        "PERCENT=NaN",
+        "PERCENT=inf",
+        "PERCENT=-1",
+        "PERCENT=0",
+        "PERCENT=1E+9999",
+    ] {
+        assert!(
+            matches!(kind("SMDNeckDown", own), RuleKind::Other { .. }),
+            "{own}"
+        );
+    }
+}
+
+/// Q-438: Min Distance without Conductors Auto is not measured, so the pour does not follow it and says so once.
+#[test]
+fn a_min_distance_the_pour_ignores_is_reported() {
+    let count = |ty: &str, body: &str| {
+        let texts = tr_model::rule_record::ignored_connect_options(&rec(ty, "P", 1, body));
+        assert!(texts.iter().all(|t| t.contains("Min Distance")));
+        texts.len()
+    };
+    let lone = "THPAD.ENABLEMINDISTANCE=TRUE|SMDPAD.ENABLEMINDISTANCE=TRUE|MINDISTANCE=16mil";
+    assert_eq!(count("PolygonConnect", lone), 1);
+    let auto = "CONDUCTORBYPADEDGE=TRUE|ENABLEMINDISTANCE=TRUE|MINDISTANCE=16mil";
+    assert_eq!(count("PolygonConnect", auto), 0);
+    let one_kind = "SMDPAD.CONDUCTORBYPADEDGE=TRUE|ENABLEMINDISTANCE=TRUE|MINDISTANCE=16mil";
+    assert_eq!(count("PolygonConnect", one_kind), 1);
+    assert_eq!(count("PolygonConnect", "ENABLEMINDISTANCE=FALSE"), 0);
+    assert_eq!(count("PlaneConnect", lone), 0);
+}
+
+/// Q-438: Conductors Auto and its Min Distance are read for each object kind.
+#[test]
+fn conductors_auto_is_read_per_object_kind() {
+    let auto = |body: &str| {
+        let extras = tr_model::rule_record::extras_of(&rec("PolygonConnect", "P", 1, body));
+        let [RuleKind::PolygonConnectFull {
+            th_pad_auto,
+            smd_pad_auto,
+            via_auto,
+            ..
+        }] = extras[..]
+        else {
+            panic!("{extras:?}");
+        };
+        [th_pad_auto, smd_pad_auto, via_auto]
+    };
+    assert_eq!(
+        auto("CONDUCTORBYPADEDGE=FALSE|MINDISTANCE=16mil"),
+        [None; 3]
+    );
+    let simple = "CONDUCTORBYPADEDGE=TRUE|MINDISTANCE=15mil|ENABLEMINDISTANCE=FALSE";
+    assert_eq!(auto(simple), [Some(0); 3]);
+    let kinds = "THPAD.CONDUCTORBYPADEDGE=TRUE|THPAD.ENABLEMINDISTANCE=TRUE|THPAD.MINDISTANCE=16mil|SMDPAD.CONDUCTORBYPADEDGE=TRUE";
+    assert_eq!(auto(kinds), [Some(mil(16.0)), Some(0), None]);
+}
+
+/// Q-438: a polygon connect rule in JSON written before every kind had its own angle keeps that
+/// angle for all kinds.
+#[test]
+fn a_connect_rule_with_one_angle_uses_it_for_every_kind() {
+    let old = r#"{"PolygonConnectFull":{"th_pad":"Direct","smd_pad":"Direct","via":"Direct","relief_angle":45.0}}"#;
+    let RuleKind::PolygonConnectFull {
+        th_pad_angle,
+        smd_pad_angle,
+        via_angle,
+        ..
+    } = serde_json::from_str(old).unwrap()
+    else {
+        panic!("another kind");
+    };
+    assert_eq!([th_pad_angle, smd_pad_angle, via_angle], [45.0; 3]);
 }

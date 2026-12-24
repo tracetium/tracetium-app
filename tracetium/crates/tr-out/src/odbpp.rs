@@ -792,7 +792,13 @@ fn npth_flashes(board: &Board, i: u8) -> (Vec<ExtraFlash>, usize) {
 /// (a reference board top paste: 465 pads incl. one `shape…` pad at the custom pad, 13 surfaces; its Gerber X2 paste:
 /// 464 flashes + the same 13 regions). A pad with a manual paste expansion already has its eroded shape in the image
 /// (a reference board) and is left alone. The regions carry the pad, so [`layer_features`] flashes them as user symbols.
-fn custom_pad_paste(img: &mut LayerImage, board: &Board, s: Side) {
+/// Pads of the parts in `omit` (not fitted) get none.
+fn custom_pad_paste(
+    img: &mut LayerImage,
+    board: &Board,
+    s: Side,
+    omit: &std::collections::HashSet<tr_model::ComponentId>,
+) {
     let n = board.copper_count();
     let li = match s {
         Side::Top => 0,
@@ -811,6 +817,7 @@ fn custom_pad_paste(img: &mut LayerImage, board: &Board, s: Side) {
         };
         if p.shape_on(li, n).is_none()
             || p.hole.is_some()
+            || p.component.is_some_and(|c| omit.contains(&c))
             || matches!(p.paste_mask, tr_model::Expansion::Manual(_))
         {
             continue;
@@ -1410,6 +1417,9 @@ pub struct OdbOptions {
     /// Clip the silkscreen layers at the solder-mask openings like the Gerber set does with
     /// [`crate::FabOptions::silk_clip`] (run 23); `None` = silk as drawn.
     pub silk_clip: Option<crate::silk_clip::ClipOptions>,
+    /// The paste layers leave out the parts this variant does not fit, as in the Gerber files. Everything else,
+    /// the component layers too, lists every part.
+    pub variant: crate::assembly::Variant,
 }
 
 /// Result: files (paths relative to the job's parent, `<job>/…`) and everything not represented.
@@ -1466,6 +1476,7 @@ pub(crate) fn odbpp_cached(
         .clone()
         .unwrap_or_else(|| "19700101.000000".into());
     let layers = odb_layers(board);
+    let omit = opts.variant.not_fitted_ids(board);
     let drills = drill_sets(board);
     let mut files: Vec<(String, Vec<u8>)> = Vec::new();
     let mut skipped: BTreeMap<&'static str, usize> = BTreeMap::new();
@@ -1575,10 +1586,11 @@ pub(crate) fn odbpp_cached(
                     &crate::FabOptions {
                         silk_clip: opts.silk_clip,
                     },
+                    &omit,
                     cache,
                 );
                 if let OutLayer::Paste(sd) = ol {
-                    custom_pad_paste(&mut img, board, sd);
+                    custom_pad_paste(&mut img, board, sd, &omit);
                 }
                 for (k, v) in &img.skipped {
                     *skipped.entry(k).or_default() += v;

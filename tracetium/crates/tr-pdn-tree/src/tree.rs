@@ -1,7 +1,8 @@
 //! The power tree of a settings document: every source, what it feeds, and so on down to the loads.
 //!
 //! A series part without a fixed voltage drop conducts both ways, so it is followed from whichever side is fed; one
-//! with a drop (a diode) only from `a` to `b`.
+//! with a drop (a diode) only from `a` to `b`. A series part between a rail and the return ends the branch as a load
+//! does: the return feeds nothing, so nothing is followed through it.
 //!
 //! The tree follows the document only. Whether the document fits the schematic is [`crate::check`]'s question.
 
@@ -17,7 +18,7 @@ use crate::settings::{DeviceKind, NetRole, Pins, PowerDevice, PowerNetwork};
 pub struct Branch {
     /// [`PowerDevice::id`].
     pub device: OurId,
-    /// The net the device feeds; `None` for a load.
+    /// The net the device feeds; `None` for a load and for a series part that leads to the return.
     pub feeds: Option<OurId>,
     /// What draws from that net. Empty when the net is drawn elsewhere in the tree already ([`Branch::again`]).
     pub children: Vec<Branch>,
@@ -52,7 +53,14 @@ pub(crate) fn flow(doc: &PowerNetwork, device: &PowerDevice) -> (Option<OurId>, 
     match &device.kind {
         DeviceKind::Source { pos, neg, .. } => (None, Some(hot(doc, pos, neg))),
         DeviceKind::Load { pos, neg, .. } => (Some(hot(doc, pos, neg)), None),
-        DeviceKind::Series { a, b, .. } => (Some(a.net), Some(b.net)),
+        DeviceKind::Series { a, b, .. } => {
+            let ground = |t: &Pins| doc.net(t.net).map(|n| n.role) == Some(NetRole::Ground);
+            match (ground(a), ground(b)) {
+                (true, false) => (Some(b.net), None),
+                (false, true) => (Some(a.net), None),
+                _ => (Some(a.net), Some(b.net)),
+            }
+        }
         DeviceKind::Regulator {
             in_pos,
             in_neg,

@@ -1,6 +1,7 @@
 //! Board painter (R1 v0). The board is tessellated ONCE into world-space triangles per layer ([`BoardScene`]); a frame
 //! only transforms vertices and hands one mesh per layer to the GPU (egui-wgpu).
 
+use crate::board_cull::{mesh_in, Pieces};
 use crate::view::View;
 use crate::PaintStats;
 use egui::epaint::{Mesh, Vertex as EVertex};
@@ -20,6 +21,37 @@ pub struct LayerMesh {
     pub kind: Option<crate::viewcfg::ObjClass>,
     pub pos: Vec<[f64; 2]>,
     pub idx: Vec<u32>,
+    /// The shapes `pos` and `idx` are made of, so that a frame leaves out what is not near the window (Q-445).
+    pub(crate) pieces: Pieces,
+}
+
+impl LayerMesh {
+    /// A mesh without triangles: the layer is there, nothing is drawn.
+    pub fn empty(
+        layer: Layer,
+        color: Color32,
+        kind: Option<crate::viewcfg::ObjClass>,
+    ) -> LayerMesh {
+        LayerMesh {
+            layer,
+            color,
+            kind,
+            pos: Vec::new(),
+            idx: Vec::new(),
+            pieces: Pieces::default(),
+        }
+    }
+
+    /// The identity of the mesh's triangles: the same for clones, and gone ([`std::sync::Weak`]) with the last one.
+    /// A mesh is not changed after it was built.
+    pub fn token(&self) -> &std::sync::Arc<()> {
+        self.pieces.token()
+    }
+
+    /// The smallest and the largest corner of the box around all triangles.
+    pub fn bounds(&self) -> [[f64; 2]; 2] {
+        self.pieces.bounds()
+    }
 }
 
 /// Pre-tessellated board.
@@ -64,6 +96,8 @@ pub struct BoardScene {
     pub placeholders: Vec<BoardPlaceholder>,
     /// Bottom → top draw order.
     pub layers: Vec<LayerMesh>,
+    /// 3D bodies with a stored outline, laid out per frame ([`crate::board_body`], Q-437).
+    pub bodies: Vec<crate::board_body::BodyShape>,
     pub holes: LayerMesh,
     pub outline: Vec<Vec<Point>>,
     pub primitives: usize,
@@ -83,9 +117,10 @@ impl BoardScene {
     pub fn present_layers(&self) -> Vec<Layer> {
         // one entry per layer (a layer has one mesh per object kind since Q-146)
         let mut v: Vec<Layer> = Vec::new();
-        for l in &self.layers {
-            if !v.contains(&l.layer) {
-                v.push(l.layer);
+        let carried = self.layers.iter().map(|l| l.layer);
+        for l in carried.chain(self.bodies.iter().map(|b| b.layer)) {
+            if !v.contains(&l) {
+                v.push(l);
             }
         }
         for i in 0..self.copper_count {
@@ -146,7 +181,7 @@ pub fn brand_layer_color(l: Layer, copper_count: u8) -> Color32 {
         Layer::Overlay(Side::Bottom) => PCB_BOTTOM_OVERLAY,
         Layer::Paste(_) => PCB_PASTE,
         Layer::SolderMask(_) => PCB_SOLDER,
-        Layer::Mechanical(_) => PCB_MECH,
+        Layer::Mechanical(n) => mechanical(n, PCB_MECH_BLACK),
         Layer::KeepOut => PCB_KEEPOUT,
         Layer::MultiLayer => PCB_MULTI,
         Layer::DrillGuide | Layer::DrillDrawing => PCB_PASTE,
@@ -169,7 +204,7 @@ pub fn refeda_layer_color(l: Layer, copper_count: u8) -> Color32 {
         Layer::Paste(_) => Color32::from_rgb(128, 128, 128),
         Layer::SolderMask(Side::Top) => Color32::from_rgb(128, 0, 128),
         Layer::SolderMask(Side::Bottom) => Color32::from_rgb(255, 0, 255),
-        Layer::Mechanical(_) => Color32::from_rgb(200, 100, 255),
+        Layer::Mechanical(n) => crate::palette::mechanical(n, Color32::BLACK),
         Layer::KeepOut => Color32::from_rgb(255, 0, 255),
         Layer::MultiLayer => Color32::from_rgb(192, 192, 192),
         Layer::DrillGuide | Layer::DrillDrawing => Color32::from_rgb(160, 60, 60),
@@ -187,6 +222,7 @@ pub fn visible_by_default(l: Layer) -> bool {
 struct Tess {
     pos: Vec<[f64; 2]>,
     idx: Vec<u32>,
+    pieces: Pieces,
     ec: earcut::Earcut<f64>,
     tmp: Vec<u32>,
 }
@@ -196,6 +232,7 @@ impl Tess {
         Tess {
             pos: Vec::new(),
             idx: Vec::new(),
+            pieces: Pieces::default(),
             ec: earcut::Earcut::new(),
             tmp: Vec::new(),
         }
@@ -210,6 +247,7 @@ impl Tess {
         for k in 1..pts.len() as u32 - 1 {
             self.idx.extend_from_slice(&[b, b + k, b + k + 1]);
         }
+        self.pieces.close(&self.pos, &self.idx);
     }
     /// Any polygon with holes (earcut).
     fn polygon(&mut self, outer: &[[f64; 2]], holes: &[Vec<[f64; 2]>]) {
@@ -228,6 +266,7 @@ impl Tess {
         let b = self.pos.len() as u32;
         self.pos.extend_from_slice(&data);
         self.idx.extend(self.tmp.iter().map(|i| b + i));
+        self.pieces.close(&self.pos, &self.idx);
     }
     fn circle(&mut self, c: Point, r: f64) {
         let n = 20;
@@ -256,8 +295,12 @@ impl Tess {
         }
         self.convex(&pts);
     }
-    fn take(&mut self) -> (Vec<[f64; 2]>, Vec<u32>) {
-        (std::mem::take(&mut self.pos), std::mem::take(&mut self.idx))
+    fn take(&mut self) -> (Vec<[f64; 2]>, Vec<u32>, Pieces) {
+        (
+            std::mem::take(&mut self.pos),
+            std::mem::take(&mut self.idx),
+            std::mem::take(&mut self.pieces),
+        )
     }
 }
 
@@ -363,7 +406,7 @@ pub fn build_scene_ghosted(
             let (o, h) = shape_pts(s);
             t.polygon(&o, &h);
         }
-        let (pos, idx) = t.take();
+        let (pos, idx, pieces) = t.take();
         if !idx.is_empty() {
             meshes.push(LayerMesh {
                 layer: p.layer,
@@ -371,6 +414,7 @@ pub fn build_scene_ghosted(
                 kind: None,
                 pos,
                 idx,
+                pieces,
             });
         }
     }
@@ -387,7 +431,7 @@ pub fn paint_ghosts(
 ) {
     for lm in meshes.iter().filter(|m| visible(m.layer)) {
         let col = layer_color(lm.layer, copper_count).gamma_multiply(GHOST_ALPHA);
-        painter.add(Shape::mesh(mesh(view, lm, col)));
+        add_mesh(painter, view, lm, col);
     }
 }
 
@@ -546,7 +590,7 @@ pub(crate) fn scene_of(
         // one mesh per object kind on the layer, in the draw order below (Q-146: Object Visibility hides / fades a kind)
         macro_rules! flush {
             ($k:expr) => {{
-                let (pos, idx) = t.take();
+                let (pos, idx, pieces) = t.take();
                 if !idx.is_empty() {
                     layers.push(LayerMesh {
                         layer: l,
@@ -554,6 +598,7 @@ pub(crate) fn scene_of(
                         kind: Some($k),
                         pos,
                         idx,
+                        pieces,
                     });
                 }
             }};
@@ -762,13 +807,24 @@ pub(crate) fn scene_of(
         t.circle(v.position, v.hole as f64 / 2.0);
         drew!(t, b0, v.id.0);
     }
-    let (pos, idx) = t.take();
+    let bodies: Vec<crate::board_body::BodyShape> = board
+        .bodies()
+        .iter()
+        .filter(|b| keep(None, b.id.0, b.component))
+        .filter_map(crate::board_body::shape_of)
+        .collect();
+    if let Some(tr) = trace.as_deref_mut() {
+        tr.ids.extend(bodies.iter().map(|b| b.id));
+    }
+    prims += bodies.len();
+    let (pos, idx, pieces) = t.take();
     let holes = LayerMesh {
         layer: Layer::DrillDrawing,
         color: HOLE_COLOR,
         kind: None,
         pos,
         idx,
+        pieces,
     };
     if !all {
         // a masked / dimmed result shows its free strings and the strings of its parts (Q-097)
@@ -788,6 +844,7 @@ pub(crate) fn scene_of(
         return BoardScene {
             placeholders: Vec::new(),
             layers,
+            bodies,
             holes,
             outline: Vec::new(),
             primitives: prims,
@@ -859,6 +916,7 @@ pub(crate) fn scene_of(
     BoardScene {
         placeholders,
         layers,
+        bodies,
         holes,
         outline,
         primitives: prims,
@@ -871,24 +929,14 @@ pub(crate) fn scene_of(
 /// Default colour of pad and via holes (System Colours › Pad and Via Holes).
 pub const HOLE_COLOR: Color32 = Color32::from_rgb(30, 30, 30);
 
-fn mesh(view: &View, lm: &LayerMesh, color: Color32) -> Mesh {
-    let mut m = Mesh::default();
-    let c = view.screen.center();
-    let (cx, cy, s) = (view.center.0, view.center.1, view.scale);
-    m.vertices = lm
-        .pos
-        .iter()
-        .map(|p| EVertex {
-            pos: Pos2::new(
-                c.x + ((p[0] - cx) * s) as f32,
-                c.y - ((p[1] - cy) * s) as f32,
-            ),
-            uv: egui::epaint::WHITE_UV,
-            color,
-        })
-        .collect();
-    m.indices = lm.idx.clone();
-    m
+/// Add the triangles of `lm` near the window of `painter` in `color`; a large mesh may be drawn by the sink instead.
+fn add_mesh(painter: &Painter, view: &View, lm: &LayerMesh, color: Color32) {
+    if crate::board_sink::offer(painter, view, lm, color) {
+        return;
+    }
+    if let Some(m) = mesh_in(view, painter.clip_rect(), lm, color) {
+        painter.add(Shape::mesh(m));
+    }
 }
 
 /// Paint a pre-tessellated board; `visible` filters layers, `current` (the active layer tab) is drawn on top of the
@@ -1042,19 +1090,37 @@ pub fn paint_mono(
         .iter()
         .filter(|l| Some(l.layer) != current)
         .chain(scene.layers.iter().filter(|l| Some(l.layer) == current));
+    // the masked look of a body is not measured: like every other object, in the one grey of this mode
+    let bodies = crate::board_body::BodyPainter {
+        painter,
+        view,
+        visible,
+        current,
+        style: &style,
+        color: &|_| grey,
+    };
+    bodies.paint(&scene.bodies, false, &mut st);
+    let mut active_bodies = true;
     for lm in order {
+        if active_bodies && crate::board_body::over_active_body(lm, current) {
+            bodies.paint(&scene.bodies, true, &mut st);
+            active_bodies = false;
+        }
         if !visible(lm.layer) || lm.kind.is_some_and(|k| !style.shown(k)) {
             continue;
         }
-        painter.add(Shape::mesh(mesh(view, lm, grey)));
+        add_mesh(painter, view, lm, grey);
         if prev != Some(lm.layer) {
             st.shapes += 1;
             prev = Some(lm.layer);
         }
         st.objects += lm.idx.len() / 3;
     }
+    if active_bodies {
+        bodies.paint(&scene.bodies, true, &mut st);
+    }
     if !scene.holes.idx.is_empty() {
-        painter.add(Shape::mesh(mesh(view, &scene.holes, bg)));
+        add_mesh(painter, view, &scene.holes, bg);
     }
     for o in &scene.outline {
         if o.len() >= 2 {
@@ -1135,7 +1201,8 @@ fn paint_texts_in(
     }
 }
 
-/// The layer meshes of a scene (current layer last = on top) and its holes – without background, outline or
+/// The layer meshes of a scene (current layer last = on top), its 3D bodies (below everything; those of the current
+/// layer over the copper, Q-437) and its holes – without background, outline or
 /// texts. [`paint_board_over`] draws the board with it; a net scene ([`build_net_scene`]) is drawn with it alone.
 pub fn paint_layers(
     painter: &Painter,
@@ -1151,8 +1218,22 @@ pub fn paint_layers(
         .filter(|l| Some(l.layer) != current)
         .chain(scene.layers.iter().filter(|l| Some(l.layer) == current));
     let style = crate::viewcfg::current();
+    let bodies = crate::board_body::BodyPainter {
+        painter,
+        view,
+        visible,
+        current,
+        style: &style,
+        color: &|l| layer_color(l, scene.copper_count),
+    };
+    bodies.paint(&scene.bodies, false, st);
+    let mut active_bodies = true;
     let mut prev: Option<Layer> = None;
     for lm in order {
+        if active_bodies && crate::board_body::over_active_body(lm, current) {
+            bodies.paint(&scene.bodies, true, st);
+            active_bodies = false;
+        }
         if !visible(lm.layer) {
             continue;
         }
@@ -1174,7 +1255,7 @@ pub fn paint_layers(
             col = col.gamma_multiply(alpha);
             st.see_through += 1;
         }
-        painter.add(Shape::mesh(mesh(view, lm, col)));
+        add_mesh(painter, view, lm, col);
         // `shapes` counts the layers drawn (one layer is one mesh per object kind since Q-146)
         if prev != Some(lm.layer) {
             st.shapes += 1;
@@ -1182,9 +1263,12 @@ pub fn paint_layers(
         }
         st.objects += lm.idx.len() / 3;
     }
+    if active_bodies {
+        bodies.paint(&scene.bodies, true, st);
+    }
     if !scene.holes.idx.is_empty() {
         let col = crate::viewcfg::system_or(crate::viewcfg::SysColor::Holes, scene.holes.color);
-        painter.add(Shape::mesh(mesh(view, &scene.holes, col)));
+        add_mesh(painter, view, &scene.holes, col);
     }
 }
 

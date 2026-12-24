@@ -2559,67 +2559,6 @@ pub fn projects_row(designator: &str, project: &str, board: &str) -> String {
     )
 }
 
-/// The Projects panel nodes of the open assemblies (spec §7b.8): one node `<name>.TrMbd` per assembly (`*` while
-/// modified) with its board entries below (read-only rows, red when the board project or document is missing).
-pub fn projects_nodes(
-    ui: &mut egui::Ui,
-    docs: &BTreeMap<String, AssemblyDoc>,
-) -> Option<ProjectsClick> {
-    let mut click = None;
-    for (key, d) in docs {
-        let name = d.file_name();
-        let shown = if d.is_dirty() {
-            format!("{name} *")
-        } else {
-            name.clone()
-        };
-        let r = ui.selectable_label(false, egui::RichText::new(shown).strong());
-        // "<file> assembly": told apart from the document tab of the same name
-        let acc = format!("{name} assembly");
-        r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &acc));
-        if r.on_hover_text(d.path.display().to_string()).clicked() {
-            click = Some(ProjectsClick {
-                key: key.clone(),
-                board: None,
-            });
-        }
-        ui.indent(("assembly_boards_of", key), |ui| {
-            let rows = d.rows();
-            if rows.is_empty() {
-                ui.weak("(no boards)");
-            }
-            for id in rows {
-                let Some(b) = d.assembly().board(id) else {
-                    continue;
-                };
-                let st = d.status(id);
-                let mut text =
-                    egui::RichText::new(projects_row(&b.designator, &b.project, &b.board));
-                if !st.is_ok() {
-                    text = text.color(ui.visuals().error_fg_color);
-                }
-                let full = clean_path(&d.project_path(&b.project));
-                let hover = if st.is_ok() {
-                    format!("{} › {} (read only)", full.display(), b.board)
-                } else {
-                    format!("{}\n{}", st.text(), full.display())
-                };
-                if ui
-                    .selectable_label(d.selected == Some(id), text)
-                    .on_hover_text(hover)
-                    .clicked()
-                {
-                    click = Some(ProjectsClick {
-                        key: key.clone(),
-                        board: Some(id),
-                    });
-                }
-            }
-        });
-    }
-    click
-}
-
 /// Q-294: File › Open Multi-board Assembly… – a path field with Browse… (the system dialog filtered to .TrMbd) for
 /// when the system dialog was not used or is not available; Open / Cancel / Esc; errors stay in the window.
 #[derive(Debug, Clone, PartialEq, Default)]
