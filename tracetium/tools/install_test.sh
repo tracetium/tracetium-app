@@ -1132,6 +1132,12 @@ xwindows_ok = uxw233.get("ok") is True and uxw233.get("steps_done") == uxw233.ge
 sheets_ok = sheets_ok and xwindows_ok
 note_sheets("install_test.sh Q-233 xwindows_ok")
 print("Q-233 xwindows", xwindows_ok, uxw233.get("steps_done"), "/", uxw233.get("steps_total"), file=sys.stderr)
+# QUEUE Q-481: hierarchy – Tools › Up/Down Hierarchy and Ctrl + double-click between the sheets (the patch hit once)
+uhi481 = json.load(open(os.path.join(sys.argv[6], "ui_script_hierarchy.json")))
+hierarchy_ok = open(os.path.join(sys.argv[6], "patch_hierarchy.txt")).read().split() == ["1"] and uhi481.get("ok") is True and uhi481.get("steps_done") == uhi481.get("steps_total")
+sheets_ok = sheets_ok and hierarchy_ok
+note_sheets("install_test.sh Q-481 hierarchy_ok")
+print("Q-481 hierarchy", hierarchy_ok, uhi481.get("steps_done"), "/", uhi481.get("steps_total"), file=sys.stderr)
 # QUEUE Q-285: pinshort – pads of R1 and R2 without a net dragged onto each other are a short; the report page (written
 # by the last check, after Redo) names both pads
 uq285 = json.load(open(os.path.join(sys.argv[6], "ui_script_pinshort.json")))

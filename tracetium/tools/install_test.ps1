@@ -1585,6 +1585,13 @@ $uxw233 = Read-Json (Join-Path $Out "ui_script_xwindows.json")
 $xwindowsOk = ($uxw233.ok -eq $true) -and ($uxw233.steps_done -eq $uxw233.steps_total)
 $sheetsOk = $sheetsOk -and $xwindowsOk; Note-Sheets 'install_test.ps1 Q-233 xwindowsOk'
 Write-Host "Q-233 xwindows $xwindowsOk $($uxw233.steps_done) / $($uxw233.steps_total)"
+# QUEUE Q-481: hierarchy - Tools > Up/Down Hierarchy and Ctrl + double-click between the sheets (the patch hit once)
+$uhi481 = Read-Json (Join-Path $Out "ui_script_hierarchy.json")
+$hi481F = Join-Path $Out "patch_hierarchy.txt"
+$hi481Patch = (Test-Path $hi481F) -and ((Get-Content $hi481F -Raw).Trim() -eq "1")
+$hierarchyOk = $hi481Patch -and ($uhi481.ok -eq $true) -and ($uhi481.steps_done -eq $uhi481.steps_total)
+$sheetsOk = $sheetsOk -and $hierarchyOk; Note-Sheets 'install_test.ps1 Q-481 hierarchyOk'
+Write-Host "Q-481 hierarchy $hierarchyOk $($uhi481.steps_done) / $($uhi481.steps_total)"
 # QUEUE Q-285: pinshort - pads of R1 and R2 without a net dragged onto each other are a short; the report page (written
 # by the last check, after Redo) names both pads
 $uq285 = Read-Json (Join-Path $Out "ui_script_pinshort.json")
