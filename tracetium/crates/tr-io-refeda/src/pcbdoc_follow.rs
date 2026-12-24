@@ -3,9 +3,10 @@
 
 use crate::pcbdoc::{
     dimension_lines, dimension_record_now, editor_copper, linear_dimension_record, linear_geometry,
-    on_segment,
+    on_segment, Rec,
 };
 use crate::pcbwrite::{mil_text, rot_text};
+use std::collections::HashMap;
 use tr_model::sch::Props;
 use tr_model::{
     Arc, ArcId, Board, BoardBuilder, ComponentId, Dimension, ObjKind, ObjectId, PadId, Point,
@@ -62,46 +63,117 @@ fn references(p: &Props) -> Vec<(String, Point)> {
 
 /// The other point of the line that point `k` of an angular dimension is on: only both tell which of two tracks that
 /// meet in the vertex is measured.
-fn line_mate(kind: u8, points: &[Point], k: usize) -> Option<Point> {
-    (kind == 2).then(|| points.get(k ^ 1).copied()).flatten()
+fn line_mate(p: &Props, refs: &[(String, Point)], k: usize) -> Option<Point> {
+    let angular = p.get("DIMENSIONKIND").map(str::trim) == Some("2");
+    angular.then(|| refs.get(k ^ 1).map(|r| r.1)).flatten()
 }
 
-/// The track that a reference at `at` measures: one through that point, best one through `mate` too.
-pub(crate) fn measured_track(board: &Board, at: Point, mate: Option<Point>) -> Option<&Track> {
-    let through = |t: &&Track, at: Point| {
-        near(t.start, at) || near(t.end, at) || on_segment(t.start, t.end, at)
+fn kind_of_word(object: &str) -> Option<(ObjKind, Rec)> {
+    Some(match object {
+        "Pad" => (ObjKind::Pad, Rec::Pads),
+        "Via" => (ObjKind::Via, Rec::Vias),
+        "Track" => (ObjKind::Track, Rec::Tracks),
+        "Arc" => (ObjKind::Arc, Rec::Arcs),
+        _ => return None,
+    })
+}
+
+/// The object with the record index that every reference of a record read from a file gives; `objects` are those of the
+/// file.
+pub(crate) fn numbered_objects(
+    p: &Props,
+    objects: &HashMap<(Rec, usize), ObjectId>,
+) -> Vec<Option<ObjectId>> {
+    let refs = references(p);
+    let of = |(k, (object, _)): (usize, &(String, Point))| {
+        let index = p.get(&format!("REFERENCE{k}PRIM"))?.trim().parse().ok()?;
+        objects.get(&(kind_of_word(object)?.1, index)).copied()
     };
-    let mut tracks = board.tracks().iter().filter(|t| through(t, at));
-    let first = tracks.clone().next();
-    mate.and_then(|mate| tracks.find(|t| through(t, mate)))
-        .or(first)
+    refs.iter().enumerate().map(of).collect()
 }
 
-/// The object that a reference (its word and point) names; `arc` is the measured arc of the dimension.
-fn measured_object(
-    board: &Board,
-    object: &str,
-    at: Point,
-    mate: Option<Point>,
-    arc: Option<ArcId>,
-) -> Option<ObjectId> {
-    let off = |p: Point| (p.x - at.x).abs() + (p.y - at.y).abs();
-    match object {
-        "Pad" => {
-            let pads = board.pads().iter().filter(|q| near(q.position, at));
-            Some(pads.min_by_key(|q| off(q.position))?.id.into())
+/// The point `at` of a reference lies on the object `id`.
+fn is_on(board: &Board, id: ObjectId, at: Point) -> bool {
+    let on = match board.kind_of(id) {
+        Some(ObjKind::Pad) => board.pad(PadId(id.0)).map(|p| near(p.position, at)),
+        Some(ObjKind::Via) => {
+            let via = board.vias().get(ViaId(id.0));
+            via.map(|v| near(v.position, at))
         }
-        "Via" => {
-            let vias = board.vias().iter().filter(|v| near(v.position, at));
-            Some(vias.min_by_key(|v| off(v.position))?.id.into())
+        Some(ObjKind::Track) => {
+            let track = board.tracks().get(TrackId(id.0));
+            track.map(|t| track_through(t, at))
         }
-        "Track" => Some(measured_track(board, at, mate)?.id.into()),
-        "Arc" => {
-            let at_centre = || board.arcs().iter().find(|a| near(a.center, at));
-            Some(arc.or_else(|| Some(at_centre()?.id))?.into())
+        Some(ObjKind::Arc) => {
+            let arc = board.arcs().get(ArcId(id.0));
+            arc.map(|a| near(a.center, at) || near(top(a), at))
         }
         _ => None,
+    };
+    on.unwrap_or(false)
+}
+
+fn track_through(t: &Track, at: Point) -> bool {
+    near(t.start, at) || near(t.end, at) || on_segment(t.start, t.end, at)
+}
+
+/// The point of a circle that a linear diameter names.
+fn top(a: &Arc) -> Point {
+    Point::new(a.center.x, a.center.y + a.radius)
+}
+
+/// The object of every reference of a record, empty when none has one. `named` are the objects as far as they are
+/// known (from the file or from the dimension on the board): two objects can meet in the point of a reference. RefEDA
+/// looks the object up by its kind and point and uses the number only between several, so one that is not in the point
+/// does not count, except for an arc.
+pub(crate) fn measured_objects(
+    p: &Props,
+    board: &Board,
+    named: &[Option<ObjectId>],
+) -> Vec<Option<ObjectId>> {
+    let refs = references(p);
+    let of = |(k, (object, at)): (usize, &(String, Point))| {
+        let kind = kind_of_word(object)?.0;
+        let known = named.get(k).copied().flatten();
+        let known = known.filter(|id| board.kind_of(*id) == Some(kind));
+        known
+            .filter(|id| is_on(board, *id, *at))
+            .or_else(|| object_at(board, kind, *at, line_mate(p, &refs, k)))
+            .or(known.filter(|_| kind == ObjKind::Arc))
+    };
+    let found: Vec<_> = refs.iter().enumerate().map(of).collect();
+    if found.iter().all(Option::is_none) {
+        return Vec::new();
     }
+    found
+}
+
+/// The object of `kind` in the point `at`, a track best through `mate` too.
+fn object_at(board: &Board, kind: ObjKind, at: Point, mate: Option<Point>) -> Option<ObjectId> {
+    let off = |p: Point| (p.x - at.x).abs() + (p.y - at.y).abs();
+    Some(match kind {
+        ObjKind::Pad => {
+            let pads = board.pads().iter().filter(|q| near(q.position, at));
+            pads.min_by_key(|q| off(q.position))?.id.into()
+        }
+        ObjKind::Via => {
+            let vias = board.vias().iter().filter(|v| near(v.position, at));
+            vias.min_by_key(|v| off(v.position))?.id.into()
+        }
+        ObjKind::Track => {
+            let mut tracks = board.tracks().iter().filter(|t| track_through(t, at));
+            let first = tracks.clone().next()?;
+            let both = mate.and_then(|mate| tracks.find(|t| track_through(t, mate)));
+            both.unwrap_or(first).id.into()
+        }
+        ObjKind::Arc => {
+            let mut arcs = board.arcs().iter();
+            arcs.find(|a| near(a.center, at) || near(top(a), at))?
+                .id
+                .into()
+        }
+        _ => return None,
+    })
 }
 
 /// The component that owns a pad, a track, an arc or a via.
@@ -126,16 +198,12 @@ pub fn dims_referencing(board: &Board, ids: &[ObjectId]) -> Vec<(usize, Vec<usiz
         let Some(rec) = dimension_record_now(board, k) else {
             continue;
         };
-        let refs = references(&Props(rec));
-        let points: Vec<Point> = refs.iter().map(|r| r.1).collect();
-        let goes = |r: usize, object: &str, at: Point| {
-            let mate = line_mate(d.kind, &points, r);
-            measured_object(board, object, at, mate, d.measured_arc).is_some_and(|id| {
-                ids.contains(&id) || owner(board, id).is_some_and(|c| ids.contains(&c.into()))
-            })
+        let goes = |id: ObjectId| {
+            ids.contains(&id) || owner(board, id).is_some_and(|c| ids.contains(&c.into()))
         };
-        let hit: Vec<usize> = (refs.iter().enumerate())
-            .filter(|(r, (object, at))| goes(*r, object, *at))
+        let measured = measured_objects(&Props(rec), board, &d.measured);
+        let hit: Vec<usize> = (measured.iter().enumerate())
+            .filter(|(_, id)| id.is_some_and(goes))
             .map(|(r, _)| r)
             .collect();
         if !hit.is_empty() {
@@ -172,7 +240,14 @@ pub fn detach_dimension_refs(
     refs.iter().for_each(|k| detach_reference(&mut keys, *k));
     let p = Props(keys.clone());
     let assoc = references(&p).iter().any(|(object, _)| !object.is_empty());
-    let d = dimension_lines(&p, &editor_copper(board), board, None)?;
+    let mut named = board.dimensions()[index].measured.clone();
+    let left = |(r, _): &(usize, &mut Option<ObjectId>)| refs.contains(r);
+    named
+        .iter_mut()
+        .enumerate()
+        .filter(left)
+        .for_each(|(_, id)| *id = None);
+    let d = dimension_lines(&p, &editor_copper(board), board, &named)?;
     Some((d, keys, assoc))
 }
 
@@ -222,34 +297,47 @@ pub fn follow_edit(before: &Board, edited: &mut BoardBuilder) -> usize {
 
 /// Where the point `at` of the object `id` of `before` is on `after`; `None` when the object is not there.
 fn moved_point(before: &Board, after: &Board, id: ObjectId, at: Point, kind: u8) -> Option<Point> {
+    // a point of the object goes exactly to its new place, or roundings would add up: RefEDA finds the object only by
+    // its exact point, 0.0001 mil beside it the dimension comes off
+    let along = |was: Point, new: Point| {
+        if near(was, at) {
+            new
+        } else {
+            at + (new - was)
+        }
+    };
     Some(match before.kind_of(id)? {
         ObjKind::Pad => {
             let id = PadId(id.0);
-            at + (after.pads().get(id)?.position - before.pads().get(id)?.position)
+            along(
+                before.pads().get(id)?.position,
+                after.pads().get(id)?.position,
+            )
         }
         ObjKind::Via => {
             let id = ViaId(id.0);
-            at + (after.vias().get(id)?.position - before.vias().get(id)?.position)
+            along(
+                before.vias().get(id)?.position,
+                after.vias().get(id)?.position,
+            )
         }
         ObjKind::Track => {
             let id = TrackId(id.0);
             let (new, was) = (after.tracks().get(id)?, before.tracks().get(id)?);
             if near(was.end, at) && !near(was.start, at) {
-                at + (new.end - was.end)
+                along(was.end, new.end)
             } else {
-                at + (new.start - was.start)
+                along(was.start, new.start)
             }
         }
         ObjKind::Arc => {
             let id = ArcId(id.0);
             let (new, was) = (after.arcs().get(id)?, before.arcs().get(id)?);
-            // a linear diameter names the top of the circle, the other kinds its centre. RefEDA finds the object
-            // only by its exact point: 0.0001 mil beside it the dimension comes off.
-            let top = |a: &Arc| Point::new(a.center.x, a.center.y + a.radius);
+            // a linear diameter names the top of the circle, the other kinds its centre
             if kind == 9 && near(at, top(was)) {
                 top(new)
             } else {
-                at + (new.center - was.center)
+                along(was.center, new.center)
             }
         }
         _ => return None,
@@ -261,17 +349,18 @@ fn followed(before: &Board, k: usize, after: &Board) -> Option<FollowedDimension
     let old = &before.dimensions()[k];
     let old_keys = dimension_record_now(before, k)?;
     let mut keys = old_keys.clone();
-    let refs = references(&Props(old_keys.clone()));
-    let mut points: Vec<Point> = refs.iter().map(|r| r.1).collect();
+    let before_edit = Props(old_keys.clone());
+    let refs = references(&before_edit);
+    let mut measured = measured_objects(&before_edit, before, &old.measured);
     let (mut moved, mut detached) = (false, false);
-    for (r, (object, at)) in refs.iter().enumerate() {
-        let mate = line_mate(old.kind, &points, r);
-        let Some(id) = measured_object(before, object, *at, mate, old.measured_arc) else {
+    for (r, ((_, at), object)) in refs.iter().zip(&mut measured).enumerate() {
+        let Some(id) = *object else {
             continue;
         };
         match moved_point(before, after, id, *at, old.kind) {
             None => {
                 detach_reference(&mut keys, r);
+                *object = None;
                 detached = true;
             }
             Some(to) if to != *at => {
@@ -282,36 +371,35 @@ fn followed(before: &Board, k: usize, after: &Board) -> Option<FollowedDimension
             Some(_) => {}
         }
     }
-    points = references(&Props(keys.clone()))
+    let points: Vec<Point> = references(&Props(keys.clone()))
         .iter()
         .map(|r| r.1)
         .collect();
-    let arc = old.measured_arc.filter(|a| after.arcs().get(*a).is_some());
-    let draw = |board: &Board, keys: &Keys, arc| {
-        dimension_lines(&Props(keys.clone()), &editor_copper(board), board, arc)
+    let draw = |board: &Board, keys: &Keys, named: &[Option<ObjectId>]| {
+        dimension_lines(&Props(keys.clone()), &editor_copper(board), board, named)
     };
     let linear = || {
         let (layer, _, x1, angle) = linear_geometry(after, &keys)?;
         let ends = (moved && old.kind == 1).then(|| Some((*points.first()?, *points.get(1)?)));
         let (r0, r1) = ends.flatten()?;
-        linear_dimension_record(after, layer, r0, r1, x1, angle, Some(&keys))
+        linear_dimension_record(after, layer, r0, r1, x1, angle, Some((&keys, &measured)))
     };
     let (dimension, record) = match linear() {
         Some(drawn) => drawn,
-        None => match draw(after, &keys, arc) {
+        None => match draw(after, &keys, &measured) {
             Some(new) if new == *old && keys == old_keys => return None,
             Some(new) if old.kind == 1 => (new, keys),
             Some(_) => {
-                let was = draw(before, &without_text_places(&old_keys), old.measured_arc);
-                let is = draw(after, &without_text_places(&keys), arc);
+                let was = draw(before, &without_text_places(&old_keys), &old.measured);
+                let is = draw(after, &without_text_places(&keys), &measured);
                 shift_text_places(&mut keys, was.as_ref(), is.as_ref());
-                (draw(after, &keys, arc)?, keys)
+                (draw(after, &keys, &measured)?, keys)
             }
             None if keys == old_keys => return None,
             // nothing to measure now: no arc, or the two lines of an angle became parallel
             None => {
                 let mut last = old.clone();
-                last.measured_arc = arc;
+                last.measured = measured;
                 (last, keys)
             }
         },

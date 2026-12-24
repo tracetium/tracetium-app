@@ -262,7 +262,7 @@ fn board() -> (Board, Vec<ObjectId>) {
     // a dimension (dragged along with the objects)
     b.add_dimension(
         Dimension {
-            measured_arc: None,
+            measured: Vec::new(),
             arcs: Vec::new(),
             more_texts: Vec::new(),
             layer: Layer::Mechanical(1),

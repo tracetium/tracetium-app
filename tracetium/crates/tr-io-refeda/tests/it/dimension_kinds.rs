@@ -274,7 +274,7 @@ fn edited(board: &Board, edit: &dyn Fn(&mut BoardBuilder)) -> Board {
 /// What two readings of a dimension have in common: all but the id of the measured arc.
 pub fn shown(board: &Board) -> Vec<Dimension> {
     let mut dimensions = board.dimensions().to_vec();
-    dimensions.iter_mut().for_each(|d| d.measured_arc = None);
+    dimensions.iter_mut().for_each(|d| d.measured.clear());
     dimensions
 }
 

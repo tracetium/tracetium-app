@@ -15,7 +15,9 @@ use tr_dim::{
     Unit, ValueFormat, MAX_COORD,
 };
 use tr_model::sch::Props;
-use tr_model::{Arc, Board, Coord, DimArc, DimLine, DimText, Dimension, Font, Layer, Point};
+use tr_model::{
+    ArcId, Board, Coord, DimArc, DimLine, DimText, Dimension, Font, Layer, ObjKind, ObjectId, Point,
+};
 
 /// The step of the directions of a radius or a diameter when the record names none, in degrees (measured).
 const DEFAULT_ANGLE_STEP: f64 = 45.0;
@@ -34,26 +36,27 @@ const STROKE_DIGIT: f64 = 0.99968;
 /// The box of a stroke text that ends with a degree sign: height, and the width the sign adds, in digits.
 const DEGREE_BOX: (f64, f64) = (7.0 / 6.0, 1.0 / 6.0);
 
-/// The dimension of a record of kind 2 to 7, 9 or 10, with what is missing in its picture. `arc_of` gives the arc with
-/// a record index of `Arcs6`. The error says why nothing can be drawn.
-pub(crate) fn dimension_of_record<'b>(
+/// The dimension of a record of kind 2 to 7, 9 or 10, with what is missing in its picture. `named`: the objects
+/// of its references as far as they are known. The error says why nothing can be drawn.
+pub(crate) fn dimension_of_record(
     p: &Props,
     kind: u8,
     layer: Layer,
-    board: &'b Board,
-    arc_of: &dyn Fn(usize) -> Option<&'b Arc>,
+    board: &Board,
+    named: &[Option<ObjectId>],
 ) -> Result<(Dimension, Vec<&'static str>), String> {
-    let rec = Record::new(p, board);
+    let mut rec = Record::new(p, board);
+    rec.measured = crate::pcbdoc_follow::measured_objects(p, board, named);
     // everything is computed from this point, so a record moved as a whole gives exactly the moved picture
     let anchor = rec.point("REFERENCE0POINT")?;
     let rec = Record { anchor, ..rec };
     let style = rec.style(kind);
     let words = rec.words("TEXTFORMAT");
     let measure = |w: &str| rec.text_box(w);
-    let arc = (rec.word("REFERENCE0OBJECTSTRING") == "Arc")
-        .then(|| rec.word("REFERENCE0PRIM").parse().ok())
-        .flatten()
-        .and_then(arc_of)
+    let measured = &rec.measured;
+    let arc = (measured.first().copied().flatten())
+        .filter(|id| board.kind_of(*id) == Some(ObjKind::Arc))
+        .and_then(|id| board.arcs().get(ArcId(id.0)))
         .filter(|a| (0..=MAX_COORD).contains(&a.radius) && in_range(a.center));
     let attached_arc = || arc.ok_or("the arc it measures is not in the file");
     let radial = || -> Result<Radial, String> {
@@ -159,7 +162,7 @@ pub(crate) fn dimension_of_record<'b>(
     .map_err(|e| e.to_string())?;
     let missing = drawn.findings.iter().filter_map(|f| missing(*f)).collect();
     let mut dimension = rec.dimension(layer, kind, &drawn);
-    dimension.measured_arc = arc.map(|a| a.id);
+    dimension.measured = rec.measured;
     Ok((dimension, missing))
 }
 
@@ -186,6 +189,8 @@ struct Record<'a> {
     /// Upper-case key → value; the first of a repeated key counts.
     keys: HashMap<String, &'a str>,
     board: &'a Board,
+    /// The object of every reference.
+    measured: Vec<Option<ObjectId>>,
     anchor: Point,
 }
 
@@ -198,6 +203,7 @@ impl<'a> Record<'a> {
         Self {
             keys,
             board,
+            measured: Vec::new(),
             anchor: Point::ORIGIN,
         }
     }
@@ -255,13 +261,8 @@ impl<'a> Record<'a> {
     /// Reference `k`; `normal` is the direction of its extension line in degrees.
     fn reference(&self, k: usize, normal: f64) -> Result<Reference, String> {
         let point = self.point(&format!("REFERENCE{k}POINT"))?;
-        let at = Point::new(point.x + self.anchor.x, point.y + self.anchor.y);
-        let object = self.word(&format!("REFERENCE{k}OBJECTSTRING"));
-        let mate = (self.word("DIMENSIONKIND") == "2")
-            .then(|| self.point(&format!("REFERENCE{}POINT", k ^ 1)).ok())
-            .flatten()
-            .map(|p| Point::new(p.x + self.anchor.x, p.y + self.anchor.y));
-        let edge = crate::pcbdoc::reference_edge(object, at, mate, normal, self.board);
+        let object = self.measured.get(k).copied().flatten();
+        let edge = object.and_then(|id| crate::pcbdoc::reference_edge(id, normal, self.board));
         Ok(Reference {
             point,
             edge: edge.map(|e| (e as Coord).clamp(0, MAX_COORD)),
@@ -461,7 +462,7 @@ impl<'a> Record<'a> {
             }
         });
         let mut out = Dimension {
-            measured_arc: None,
+            measured: Vec::new(),
             layer,
             kind,
             text: texts.next(),

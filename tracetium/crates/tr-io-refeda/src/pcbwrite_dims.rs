@@ -1,20 +1,22 @@
 //! Attached dimensions in the writer: their references name objects by record index, and what they show follows from
 //! the objects.
 
-use crate::pcbdoc::dimension_lines;
+use crate::pcbdoc::{dimension_lines, Rec};
 use crate::pcbdoc_follow::detach_reference;
 use crate::pcbwrite::{mil_text, Structure};
 use crate::records::parse_props;
 use std::collections::{BTreeSet, HashMap};
 use tr_model::sch::Props;
-use tr_model::{Board, BoardBuilder, Point};
+use tr_model::{Board, BoardBuilder, ObjectId, Point};
 
 fn err(why: &str) -> crate::Error {
     crate::Error::Format(why.into())
 }
 
-/// Record indices that leave the file, for the object kinds a dimension can be attached to.
+/// Record indices that leave the file, for the object kinds a dimension can be attached to, and the records that the
+/// objects of the file had before.
 pub(crate) struct Gone<'a> {
+    pub recs: &'a HashMap<u64, (Rec, usize)>,
     pub arcs: &'a BTreeSet<usize>,
     pub pads: &'a BTreeSet<usize>,
     pub tracks: &'a BTreeSet<usize>,
@@ -40,6 +42,32 @@ impl Gone<'_> {
 }
 
 const REFERENCE_KEYS: [&str; 4] = ["OBJECTSTRING", "OBJECTID", "PRIM", "ANCHOR"];
+
+/// Writes the record index of the objects `measured` into their references: the record of an edited dimension can hold
+/// the index of an object from before other edits. An object added in the editor keeps the index it was given.
+pub(crate) fn number_references(
+    keys: &mut [(String, String)],
+    measured: &[Option<ObjectId>],
+    gone: &Gone,
+) {
+    for (n, id) in measured.iter().enumerate() {
+        let Some((rec, index)) = id.and_then(|id| gone.recs.get(&id.0)) else {
+            continue;
+        };
+        let removed = match rec {
+            Rec::Arcs => gone.arcs,
+            Rec::Pads => gone.pads,
+            Rec::Tracks => gone.tracks,
+            Rec::Vias => gone.vias,
+            _ => continue,
+        };
+        let key = format!("REFERENCE{n}PRIM");
+        let kept = !removed.contains(index);
+        if let Some(e) = keys.iter_mut().find(|(k, _)| kept && *k == key) {
+            e.1 = (index - removed.range(..*index).count()).to_string();
+        }
+    }
+}
 
 /// The numbers of the references that `keys` hold, with their record index.
 fn reference_indices(keys: &[(String, String)]) -> Vec<(usize, String)> {
@@ -155,7 +183,7 @@ pub(crate) fn as_read_back(
         };
         let keys = keys.to_vec();
         let d = &edited.dimensions()[k];
-        match dimension_lines(&Props(keys.clone()), copper, edited, d.measured_arc) {
+        match dimension_lines(&Props(keys.clone()), copper, edited, &d.measured) {
             Some(new) if new == *d => {}
             Some(new) => {
                 b.replace_dimension(k, new, keys);
@@ -202,6 +230,7 @@ pub(crate) fn dimension_translation(
     let d = b.first_point()? - a.first_point()?;
     let mut m = a.clone();
     m.shift(d);
+    m.measured.clone_from(&b.measured);
     (&m == b && d != Point::ORIGIN).then_some(d)
 }
 
@@ -292,6 +321,7 @@ pub(crate) fn drop_dimension_records(
     plan: &Structure,
     gone: &Gone,
     orig: &Board,
+    edited: &Board,
 ) -> crate::Result<(Vec<u8>, KeptRecords)> {
     let (del, moves, edits) = (&plan.del_dims, &plan.move_dims, &plan.edit_dims);
     let mut out = Vec::with_capacity(data.len());
@@ -303,13 +333,14 @@ pub(crate) fn drop_dimension_records(
         if end > data.len() {
             return Err(err("Dimensions6: truncated record"));
         }
-        if let Some((_, rec)) = edits.get(&k).filter(|_| !del.contains(&k)) {
+        if let Some((d, rec)) = edits.get(&k).filter(|_| !del.contains(&k)) {
             // an edited record (QUEUE Q-024): written from its key / value pairs, the frame tag kept
             let now = renumbered(&parse_props(&data[i + 6..end]).0, gone);
             let old = (0..orig.dimensions().len())
                 .find(|j| orig.dimension_source(*j) == Some(k as u32))
                 .and_then(|j| orig.dimension_file_record(j));
-            let rec = with_references(rec, old.unwrap_or(&[]), &now);
+            let mut rec = with_references(rec, old.unwrap_or(&[]), &now);
+            number_references(&mut rec, &edited.dimensions()[*d].measured, gone);
             let mut f = new_dimension_record(&rec, kept)?;
             records.insert(k as u32, rec);
             f[..2].copy_from_slice(&data[i..i + 2]);

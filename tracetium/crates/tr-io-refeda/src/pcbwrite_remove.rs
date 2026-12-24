@@ -30,7 +30,7 @@
 //! Licence: MIT OR Apache-2.0.
 
 use crate::pcbdoc::{Rec, SourceMap};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use tr_model::{Board, BoardBuilder};
 
 fn err(m: impl Into<String>) -> crate::Error {
@@ -1019,6 +1019,7 @@ fn pass(streams: &mut [(String, Vec<u8>)], rm: &Removal) -> crate::Result<Droppe
     // 10. Dimensions6: references to objects by record index; one to a removed object becomes a free point
     if let Some(data) = find(streams, "Dimensions6/Data").cloned() {
         let gone = crate::pcbwrite_dims::Gone {
+            recs: &HashMap::new(),
             arcs: &d.arcs,
             pads: &d.pads,
             tracks: &d.tracks,

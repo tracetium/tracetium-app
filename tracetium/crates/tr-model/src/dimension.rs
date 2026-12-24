@@ -1,6 +1,6 @@
 //! Dimension objects of a board and what is drawn for them.
 
-use crate::ids::ArcId;
+use crate::ids::ObjectId;
 use crate::layer::Layer;
 use crate::pcb::Font;
 use crate::units::{Angle, Coord, Point};
@@ -33,10 +33,11 @@ pub struct Dimension {
     /// The texts after the first one: a baseline or datum dimension has one for every measured point.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub more_texts: Vec<DimText>,
-    /// The arc the first reference is attached to: a record of a radius or diameter has no radius of its own. Ids are
-    /// given anew on every reading, so two readings of a board compare without it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub measured_arc: Option<ArcId>,
+    /// The object of every reference, `None` for a free point; empty when no reference has one. Two objects can meet
+    /// in the point of a reference, so the point alone does not say which one is measured. Ids are given anew on every
+    /// reading, so two readings of a board compare without them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub measured: Vec<Option<ObjectId>>,
 }
 
 impl Dimension {

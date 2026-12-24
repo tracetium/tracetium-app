@@ -104,18 +104,11 @@ impl DimDrag {
         }
     }
     /// The dimension as the drop makes it: (dimension, record, associative) – `None` when the drop gives no length.
-    /// The reference not dragged keeps its point and its attachment (found again from the record's state).
+    /// The reference not dragged keeps its point and its object.
     pub fn result(&self, board: &tr_model::Board) -> Option<pd::ReshapedDimension> {
         let mut refs = self.h0.refs;
         let mut line = self.h0.line;
-        // keep = the record's attachment of that reference (re-found at its point)
-        let keep = |k: usize| {
-            if self.h0.attached[k] {
-                pd::dim_attach_at(board, self.h0.refs[k], 25_400).map(|(a, _)| a)
-            } else {
-                None
-            }
-        };
+        let keep = |k: usize| DimAttach::of_reference(board, self.index, k);
         let mut attach = [keep(0), keep(1)];
         let mut angle = None;
         match self.handle {
@@ -517,7 +510,7 @@ mod tests {
         };
         let mut b = tr_model::BoardBuilder::new(2, 0);
         b.push_dimension(tr_model::Dimension {
-            measured_arc: None,
+            measured: Vec::new(),
             layer,
             kind: 2,
             lines: Vec::new(),

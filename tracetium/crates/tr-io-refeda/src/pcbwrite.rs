@@ -47,7 +47,7 @@ use crate::pcbdoc::{read_pcbdoc_bytes, read_pcbdoc_mapped, Rec};
 pub use crate::pcbwrite_dims::shift_dimension_record;
 use crate::pcbwrite_dims::{
     dimension_frames, dimension_translation, drop_dimension_records, new_dimension_record,
-    shift_dimension_kv, DimEdits, Gone,
+    number_references, shift_dimension_kv, DimEdits, Gone,
 };
 use std::collections::HashMap;
 use std::io::Read;
@@ -2879,10 +2879,10 @@ pub fn board_difference_by_value(a: &Board, b: &Board) -> Option<String> {
 
 /// First difference of the dimension objects (layer, kind, generated lines and text), if any.
 fn dimension_difference(a: &Board, b: &Board) -> Option<String> {
-    // the id of a measured arc is new after every reading
+    // the ids of the measured objects are new after every reading
     let shown = |b: &Board| {
         let mut d = b.dimensions().to_vec();
-        d.iter_mut().for_each(|d| d.measured_arc = None);
+        d.iter_mut().for_each(|d| d.measured.clear());
         d
     };
     let (x, y) = (shown(a), shown(b));
@@ -3430,7 +3430,7 @@ fn plan(
                             &tr_model::sch::Props(rec.to_vec()),
                             &map.copper,
                             e,
-                            d.measured_arc,
+                            &d.measured,
                         );
                         let mut rec = rec.to_vec();
                         if g.as_ref() != Some(d) {
@@ -3474,7 +3474,7 @@ fn plan(
                         &tr_model::sch::Props(rec.to_vec()),
                         &map.copper,
                         e,
-                        None,
+                        &d.measured,
                     );
                     match gen {
                         Some(g) if &g == d => {}
@@ -6363,6 +6363,7 @@ fn write_pcbdoc_on(
         // deleted file dimensions: their records dropped; a kept record's VINDEXFORSAVE that held its old index
         // follows the new one (UX baseline gap 8e)
         let gone = Gone {
+            recs: &map.recs,
             arcs: &structure.del_arcs,
             pads: &structure.del_pads,
             tracks: &structure.del_tracks,
@@ -6377,7 +6378,7 @@ fn write_pcbdoc_on(
                 .iter_mut()
                 .find(|(n, _)| n.trim_start_matches('/') == "Dimensions6/Data")
             {
-                (*d, kept_dims) = drop_dimension_records(d, &structure, &gone, &orig)?;
+                (*d, kept_dims) = drop_dimension_records(d, &structure, &gone, &orig, edited)?;
                 stats.streams.push("Dimensions6/Data".into());
                 stats.patched += structure.move_dims.len() + structure.edit_dims.len();
             }
@@ -6397,6 +6398,7 @@ fn write_pcbdoc_on(
                 if let Some(d) = structure.add_dims_shift.get(k) {
                     shift_dimension_kv(&mut rec, *d);
                 }
+                number_references(&mut rec, &edited.dimensions()[*k].measured, &gone);
                 add.extend_from_slice(&new_dimension_record(&rec, have + j)?);
             }
             match streams

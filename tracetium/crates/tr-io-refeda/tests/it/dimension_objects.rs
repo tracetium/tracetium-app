@@ -3,7 +3,9 @@
 
 use crate::dimension_kinds::{key, of_kind, read, sample, shown, unattached, with_records, words};
 use std::io::{Read, Write};
-use tr_io_refeda::pcbdoc::{dims_referencing, follow_edit};
+use tr_io_refeda::pcbdoc::{
+    dims_referencing, follow_edit, linear_handles, reshape_linear_dimension, DimAttach,
+};
 use tr_io_refeda::pcbwrite::write_pcbdoc;
 use tr_model::units::file_len;
 use tr_model::{mil, mm, Board, BoardBuilder, ComponentId, ObjectId, Point};
@@ -262,4 +264,167 @@ fn a_diameter_always_has_its_sign() {
     assert_eq!(words(of_kind(&board, "Linear Diameter")), ["ø 600.0"]);
     assert_eq!(words(of_kind(&board, "Radial Diameter")), ["ø 500.0"]);
     assert_eq!(words(of_kind(&board, "Radial")), ["200.0"]);
+}
+
+/// `REFERENCEnOBJECTSTRING`, `PRIM`, `POINTX` and `POINTY` of reference `r`.
+fn reference(board: &Board, k: usize, r: usize) -> [&str; 4] {
+    ["OBJECTSTRING", "PRIM", "POINTX", "POINTY"]
+        .map(|part| key(board, k, &format!("REFERENCE{r}{part}")))
+}
+
+fn set(keys: &mut [(String, String)], name: &str, value: &str) {
+    keys.iter_mut().find(|(k, _)| k == name).unwrap().1 = value.into();
+}
+
+/// Two tracks meet in (400, 400) and the datum measures the second one there.
+#[test]
+fn a_dimension_keeps_to_its_own_track_where_two_meet() {
+    let bytes = with_records(&sample("corner", &|_| {}), &|keys| {
+        if keys.iter().any(|(k, v)| k == "DIMENSIONKIND" && v == "5") {
+            for (part, value) in [
+                ("OBJECTSTRING", "Track"),
+                ("OBJECTID", "4"),
+                ("PRIM", "1"),
+                ("POINTX", "400mil"),
+                ("POINTY", "400mil"),
+            ] {
+                set(keys, &format!("REFERENCE0{part}"), value);
+            }
+        }
+    });
+    let (board, _) = read(&bytes);
+    let k = index(&board, "Datum");
+    let tracks: Vec<_> = board.tracks().iter().map(|t| t.id).collect();
+    let of_datum = |id: ObjectId| {
+        let refs = dims_referencing(&board, &[id]);
+        refs.iter().any(|(d, _)| *d == k)
+    };
+    assert!(!of_datum(tracks[0].into()) && of_datum(tracks[1].into()));
+
+    let right = Point::mil(100.0, 0.0);
+    let edits: [(&str, Edit, [&str; 4]); 4] = [
+        (
+            "other moved",
+            &|b| assert!(b.translate(tracks[0], right)),
+            ["Track", "1", "400mil", "400mil"],
+        ),
+        (
+            "own moved",
+            &|b| assert!(b.translate(tracks[1], right)),
+            ["Track", "1", "500mil", "400mil"],
+        ),
+        (
+            "other deleted",
+            &|b| assert!(b.remove(tracks[0]).is_some()),
+            ["Track", "0", "400mil", "400mil"],
+        ),
+        (
+            "own deleted",
+            &|b| assert!(b.remove(tracks[1]).is_some()),
+            ["NoObject", "-1", "400mil", "400mil"],
+        ),
+    ];
+    for (name, edit, expected) in edits {
+        let mut b = BoardBuilder::from_board(board.clone());
+        edit(&mut b);
+        follow_edit(&board, &mut b);
+        let after = b.build();
+        let (again, _) = read(&save("corner", &after, &bytes).unwrap());
+        assert_eq!(reference(&again, k, 0), expected, "{name}");
+        assert_eq!(shown(&again)[k], shown(&after)[k], "{name}");
+    }
+}
+
+fn linear_sample(tag: &str) -> Vec<u8> {
+    let path = std::env::temp_dir().join(format!("tr_dimobj_{}_{tag}", std::process::id()));
+    tr_io_refeda::sample::write_dimensions_pcbdoc(&path).unwrap();
+    let bytes = std::fs::read(&path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    bytes
+}
+
+/// A second track starts in (800, 300), the end of the first one, and the linear dimension measures it there.
+#[test]
+fn a_linear_dimension_keeps_to_its_own_track_where_two_meet() {
+    let bytes = linear_sample("corner");
+    let (board, _) = read(&bytes);
+    let mut b = BoardBuilder::from_board(board);
+    let (from, to) = (Point::mil(800.0, 300.0), Point::mil(800.0, 700.0));
+    b.add_track(tr_model::Layer::Copper(0), from, to, mil(10.0), None);
+    let bytes = with_records(&save("lincorner", &b.build(), &bytes).unwrap(), &|keys| {
+        if keys.iter().any(|(_, v)| v == "Track") {
+            set(keys, "REFERENCE1PRIM", "1");
+            set(keys, "REFERENCE1ANCHOR", "1");
+        }
+    });
+    let (board, _) = read(&bytes);
+    let tracks: Vec<_> = board.tracks().iter().map(|t| t.id).collect();
+    for (own, xs) in [(0, ["200mil", "800mil"]), (1, ["300mil", "700mil"])] {
+        let mut b = BoardBuilder::from_board(board.clone());
+        assert!(b.translate(tracks[own], Point::mil(-100.0, 0.0)));
+        follow_edit(&board, &mut b);
+        // the line dragged by its handle: both ends stay on their objects
+        let h = linear_handles(b.board(), 1).unwrap();
+        let attach = [0, 1].map(|k| DimAttach::of_reference(b.board(), 1, k));
+        let index = |a: Option<DimAttach>| match a {
+            Some(DimAttach::Track { index, .. }) => index,
+            _ => panic!("{a:?}"),
+        };
+        assert_eq!(attach.map(index), [0, 1]);
+        let line = Point::new(h.line.x, mil(100.0));
+        let (d, record, attached) =
+            reshape_linear_dimension(b.board(), 1, h.refs, line, attach).unwrap();
+        assert!(attached);
+        b.replace_dimension(1, d, record);
+        let after = b.build();
+        let (again, _) = read(&save("lincorner", &after, &bytes).unwrap());
+        for r in 0..2 {
+            let expected = ["Track", ["0", "1"][r], xs[r], "300mil"];
+            assert_eq!(reference(&again, 1, r), expected, "track {own}");
+        }
+        assert_eq!(shown(&again), shown(&after));
+    }
+}
+
+/// A reference gets the number of a pad, then a pad before it is deleted.
+#[test]
+fn a_number_from_before_another_edit_is_corrected() {
+    let bytes = linear_sample("number");
+    let (board, _) = read(&bytes);
+    let h = linear_handles(&board, 1).unwrap();
+    let attach = [None, Some(DimAttach::Pad { index: 1 })];
+    let refs = [h.refs[0], Point::mil(800.0, 600.0)];
+    let mut b = BoardBuilder::from_board(board.clone());
+    let (d, record, attached) = reshape_linear_dimension(&board, 1, refs, h.line, attach).unwrap();
+    b.replace_dimension(1, d, record);
+    b.set_dimension_associative(1, attached);
+    let before = b.board().clone();
+    let first = board.pads().iter().next().unwrap().id;
+    assert!(b.remove(first).is_some());
+    follow_edit(&before, &mut b);
+    let (again, _) = read(&save("number", &b.build(), &bytes).unwrap());
+    assert_eq!(reference(&again, 1, 1), ["Pad", "0", "800mil", "600mil"]);
+}
+
+#[test]
+fn a_reference_stays_exactly_on_its_pad_after_several_edits_off_the_file_grid() {
+    let bytes = with_component("offgrid");
+    let (board, _) = read(&bytes);
+    let c = first_component(&board);
+    let mut now = board;
+    for turn in 0..12 {
+        let mut b = BoardBuilder::from_board(now.clone());
+        assert!(b.rotate_component(c, Point::mil(1000.0, 1000.0), 37.0));
+        assert!(b.translate(c, Point::new(101, -77)));
+        follow_edit(&now, &mut b);
+        now = b.build();
+        let pad = now.pads().iter().next().unwrap().position;
+        let k = index(&now, "Datum");
+        for (axis, at) in [("X", pad.x), ("Y", pad.y)] {
+            let text = key(&now, k, &format!("REFERENCE0POINT{axis}"));
+            let steps = text.trim_end_matches("mil").parse::<f64>().unwrap() * 1e4;
+            let expected = (at as f64 / 254.0).round();
+            assert_eq!(steps.round(), expected, "turn {turn} {axis}");
+        }
+    }
 }

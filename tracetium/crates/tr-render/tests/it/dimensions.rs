@@ -6,7 +6,7 @@ use tr_model::{mil, BoardBuilder, DimLine, DimText, Dimension, Layer, Point};
 fn dimension_lines_are_drawn_on_their_layer() {
     let mut b = BoardBuilder::new(2, mil(62.0));
     b.push_dimension(Dimension {
-        measured_arc: None,
+        measured: Vec::new(),
         arcs: Vec::new(),
         more_texts: Vec::new(),
         layer: Layer::Mechanical(13),
@@ -45,7 +45,7 @@ fn dimension_lines_are_drawn_on_their_layer() {
 fn dimension_text_is_drawn_like_a_board_text() {
     let mut b = BoardBuilder::new(2, mil(62.0));
     b.push_dimension(Dimension {
-        measured_arc: None,
+        measured: Vec::new(),
         arcs: Vec::new(),
         more_texts: Vec::new(),
         layer: Layer::Mechanical(13),
@@ -86,7 +86,7 @@ fn an_arc_and_further_texts_are_drawn_and_picked() {
     let layer = Layer::Mechanical(13);
     let mut b = BoardBuilder::new(2, mil(62.0));
     b.push_dimension(Dimension {
-        measured_arc: None,
+        measured: Vec::new(),
         layer,
         kind: 2,
         lines: Vec::new(),
