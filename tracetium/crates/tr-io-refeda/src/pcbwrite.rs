@@ -1242,6 +1242,7 @@ fn new_text_record(
         _ => r[5 + 43] = 0,
     }
     r[5 + 110] = 0;
+    text_place::stands_at_position(&mut r[5..5 + g_len]);
     if let Some(w) = wide_ix {
         r[5 + 115..5 + 119].copy_from_slice(&w.to_le_bytes());
     }
@@ -1970,20 +1971,6 @@ fn shape_based_from_plain(r: &[u8]) -> crate::Result<Vec<u8>> {
     out.extend_from_slice(&r[end..]);
     refresh_len(&mut out, Framing::Bin);
     Ok(out)
-}
-
-/// A `Texts6` record to start a new stroke text from when the file has none to copy: the 252-byte geometry block of
-/// the reference files with every field zero (stroke font, not inverted, no barcode) and an empty string.
-fn blank_text_record() -> Vec<u8> {
-    let mut r = vec![5u8];
-    r.extend(252u32.to_le_bytes());
-    let mut g = vec![0u8; 252];
-    g[1..3].copy_from_slice(&0x000cu16.to_le_bytes());
-    g[3..13].copy_from_slice(&[0xff; 10]);
-    r.extend(g);
-    r.extend(1u32.to_le_bytes());
-    r.push(0);
-    r
 }
 
 /// The designator / comment string `t` of added component number `index` as a new stroke `Texts6` record (see
@@ -5284,6 +5271,7 @@ fn patch_record(
         }
         Rec::Texts => {
             xf_i32(r, 5 + 13, xf)?;
+            text_place::move_other_points(r, xf)?;
             xf_angle(r, 5 + 27, xf)?;
             if xf.mirror.is_some() {
                 flip_head_layer_v7(r, 5, v7_offset(Rec::Texts), xf, lf)?;
@@ -5364,7 +5352,10 @@ use text_flags::TextFlags;
 mod bodies;
 #[path = "pcbwrite_masks.rs"]
 mod masks;
+#[path = "pcbwrite_text_place.rs"]
+pub(crate) mod text_place;
 use bodies::{finish_extruded_body, old_form_to_board};
+use text_place::blank_text_record;
 
 /// Write `edited` (read from `template` and then moved / rotated) to `path`.
 pub fn write_pcbdoc(
@@ -5535,6 +5526,7 @@ fn write_pcbdoc_on(
         deleted: removed,
         ..Default::default()
     };
+    text_place::repair_zero_places(&mut streams, &mut stats);
     let mut classes_added = 0usize;
     {
         let mut uids = crate::pcbwrite_nets::all_uids(&streams);
