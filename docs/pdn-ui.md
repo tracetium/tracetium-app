@@ -181,10 +181,15 @@ Synthetic board `sample_pdn`: two layers, 35 µm; connector J1 (3.3 V, ground), 
 50 mm, a layer change with four vias, a ground pour. It has the geometry of the cases `dc-supply-loop` and `dc-via-row`,
 so the expected drop is known from `tr-pdn-cases`.
 
-Script `pdn` (both install tests): File › Open Project… → open the board → Tools › `Power Analysis…` → tick `P3V3`, return
-`GND` → current of U1 `2 A` → `Run Analysis` → `Current Density` → table `Rails`, double-click → `Write Report…` → File › Save.
-Checks: drop at U1 within 1 % of the stored value, report file present, `.PcbDoc` bytes unchanged.
-A second script `pdnerr` opens the track, runs again and expects the sentence of X3 and `Show Gap`.
+In tests it is `tr_pdn_cases::sample_board`; as a file it is `Power/Power.PcbDoc` of the sample folder
+(`tracetium --write-sample`). A test compares the two.
+
+Script `pdn` (both install tests): File › Open Project by Path… → open the board → Tools › `Power Analysis…` → tick `P3V3`,
+return `GND` → J1 a Voltage Source of `3.3 V`, U1 a Load of `2 A`, `Via plating` `25 µm` → `Run Analysis` → `Current Density`
+→ table `Rails`, double-click → `Write Report…` → File › Save. Checks: both drops in the report within 1 % of the stored
+values, setup file present, board file not written.
+A second script `pdnerr` deletes the ground pour (deleting the track is not enough: U1 has a second supply pin), runs again
+and expects the sentence of X3 and `Show Gap`; after Undo the first result fits again.
 
 ## 7. Usability review of this design
 
@@ -200,6 +205,17 @@ Reviewed on paper with the desktop UX procedure (G27); it is repeated on the run
 | 6 | An old map on a changed board misleads | visibility of state | major | X4 |
 | 7 | `OK` without a limit, or against a limit nobody confirmed, reads as approval | match with the user's world | major | states `No limit` and `OK (estimate)` |
 | 8 | Red to green scale fails with colour vision deficiency | accessibility | major | M4 |
+
+Repeated on the running application (window 1280 × 800, panel docked beside Properties, about 220 points wide):
+
+| # | Finding | Gate | Severity | Answer |
+|---|---|---|---|---|
+| 9 | The fields for voltage and current lay right of the panel's edge; the footer asked for a value nobody saw | recognition over recall | blocker | in a narrow panel the pins and each field have lines of their own |
+| 10 | The marks and buttons of the limits and the reason of a proposed net were cut off the same way | visibility of state | major | they stand below their field or net in a narrow panel |
+| 11 | After the source was added the list of parts folded and nothing said that a load is needed | D7 | major | the list stays open and the text asks for a Load |
+| 12 | A new part needs a value at once, its field had to be looked for | flexibility | minor | its first field takes the keyboard |
+| 13 | A net named `P3V3` was not proposed | match with the user's world | major | a sign written as the letter P or N is read |
+| 14 | `Drop in %` pushes `State` out of sight in a narrow panel | visibility of state | minor | open: scroll or widen the panel; a row over a limit is red |
 
 The setup is a file of its own beside the project (`.TrPdn`, Q-413), so gate D3 (File › New / Open) applies: E5 to E7.
 

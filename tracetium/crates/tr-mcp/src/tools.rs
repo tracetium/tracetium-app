@@ -418,8 +418,8 @@ pub fn all() -> Vec<ToolDef> {
         ToolDef {
             name: "power_get_setup",
             title: "Setup of the power analysis",
-            description: "The setup of the power analysis of a board (the one the Power Analysis panel edits; in this \
-                version no menu opens the panel yet): rails (net, role supply / ground / \
+            description: "The setup of the power analysis of a board (the one the Power Analysis panel of Tools › \
+                Power Analysis… edits): rails (net, role supply / ground / \
                 not_power; a supply also has its nominal voltage_v and the current its loads draw – total_a, or \
                 at_least_a with the devices whose current is unknown), devices (source, regulator, load, series part; \
                 id, pins per net, values – null = not given, never 0), ignored components, limits (state estimate = \

@@ -1,6 +1,5 @@
-//! The Power Analysis panel in the application (docs/pdn-ui.md, sections 3.1 and 3.3): its menu entries, which are
-//! switched on here because the calculation is not part of the program yet, opening a setup from every place, the
-//! selection both ways, the keys of the focused panel and the question before a setup with changes is lost.
+//! The Power Analysis panel in the application (docs/pdn-ui.md, sections 3.1 and 3.3): its menu entries,
+//! opening a setup from every place, the selection both ways, the keys of the focused panel and the question before a setup with changes is lost.
 use std::path::{Path, PathBuf};
 
 use egui::accesskit::Role;
@@ -35,7 +34,6 @@ fn project(tag: &str, boards: usize) -> PathBuf {
 
 fn start(prj: Option<&Path>) -> H {
     let mut app = TracetiumApp::new();
-    app.pdn.in_menus = true;
     if let Some(p) = prj {
         app.open_project(p).unwrap();
     }
@@ -130,13 +128,10 @@ fn type_current(h: &mut H, text: &str) {
     h.run_steps(2);
 }
 
-/// Until the calculation is part of the program no menu leads to the panel.
+/// Every menu entry that leads to the power analysis is there.
 #[test]
-fn the_released_program_does_not_show_the_entries() {
-    let prj = project("hidden", 1);
-    let mut h = with_board(&prj);
-    h.state_mut().pdn.in_menus = tr_ui::pdn::IN_MENUS;
-    h.run_steps(2);
+fn the_program_shows_the_entries() {
+    let mut h = with_board(&project("entries", 1));
     for (m, entry) in [
         ("Tools", "Power Analysis…"),
         ("Tools", "Clear Power Map"),
@@ -144,7 +139,7 @@ fn the_released_program_does_not_show_the_entries() {
         ("View", "Panels › Power Analysis"),
     ] {
         click(&mut h, m);
-        assert!(h.query_by_label(entry).is_none(), "{entry}");
+        assert!(h.query_by_label(entry).is_some(), "{entry}");
         h.key_press(Key::Escape);
         h.run_steps(3);
     }
@@ -634,14 +629,27 @@ fn setups_of_the_same_name_are_asked_about_one_by_one() {
     assert!(h.state().project.is_none());
 }
 
-/// As long as the program does not offer the power analysis, a typed path does not open it either.
+/// Docked beside Properties the panel is narrow: every field of a part is in sight, and the part that was just added
+/// has the keyboard in its first field.
 #[test]
-fn a_setup_path_opens_nothing_while_the_menus_are_off() {
-    let prj = project("off", 1);
-    let file = saved(&prj);
-    let mut h = start(Some(&prj));
-    h.state_mut().pdn.in_menus = false;
-    assert!(h.state_mut().open_input(&file.to_string_lossy()).is_err());
-    h.run_steps(3);
-    assert!(!panel_open(&h));
+fn a_new_part_waits_for_its_value_in_a_narrow_panel() {
+    let mut h = with_board(&project("narrow", 1));
+    fill(&mut h);
+    let field = h.get_by_role_and_label(Role::TextInput, "R1 Current");
+    assert!(field.is_focused());
+    let (at, screen) = (field.rect(), h.ctx.content_rect());
+    assert!(at.right() <= screen.right(), "{at:?} in {screen:?}");
+    field.type_text("2 A");
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    h.run_steps(4);
+    assert_eq!(current(&mut h), Some(2_000_000));
+    assert!(h.query_by_label_contains("add it as a Load").is_none());
+    click(&mut h, "3 Limits");
+    for (i, button) in h.get_all_by_label("Confirm").enumerate() {
+        let at = button.rect();
+        assert!(at.right() <= screen.right(), "limit {i}: {at:?}");
+    }
+    let at = h.get_by_label("Confirm Temperature").rect();
+    assert!(at.right() <= screen.right(), "{at:?}");
 }

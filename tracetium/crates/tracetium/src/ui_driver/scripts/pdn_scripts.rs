@@ -1,0 +1,192 @@
+//! The ui-scripts of the power analysis (docs/pdn-ui.md, section 6) on `Power/Power.PrjPcb` of the sample folder, whose
+//! voltage drops are worked out by hand: 5.96 mV in P3V3 and 4.93 mV in GND at 2 A.
+use super::*;
+
+/// The scripts of this module by name.
+pub(super) fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
+    match name {
+        "pdn" => Some(whole_pass(arg)),
+        "pdnerr" => Some(broken_ground(arg)),
+        _ => None,
+    }
+}
+
+const BOARD: &str = "Power.PcbDoc";
+
+fn k(what: &str, s: Step) -> (String, Step) {
+    (c(what), s)
+}
+
+fn key(key: egui::Key) -> Step {
+    Step::Key(key, egui::Modifiers::NONE)
+}
+
+/// Types a value into the panel's field with this name, which has the keyboard already.
+fn typed(field: &str, text: &str) -> Vec<(String, Step)> {
+    vec![
+        (format!("{field}: type {text}"), Step::Type(c(text))),
+        (format!("{field}: Enter"), key(egui::Key::Enter)),
+        k("settle", Step::Frames(3)),
+    ]
+}
+
+/// From the closed project to the first result: J1 feeds 3.3 V, U1 takes 2 A, holes plated with 25 µm.
+fn first_run(arg: &str) -> Vec<(String, Step)> {
+    let project = std::path::Path::new(arg)
+        .with_file_name("Power")
+        .join("Power.PrjPcb")
+        .to_string_lossy()
+        .to_string();
+    let mut v = vec![
+        k("Tools", Step::Click(c("Tools"))),
+        k(
+            "Tools › Power Analysis… is listed and off without a board",
+            Step::WaitEnabled(c("Power Analysis…"), false),
+        ),
+        k("close the menu (Escape)", key(egui::Key::Escape)),
+        k("File", Step::Click(c("File"))),
+        k(
+            "File › Open Project by Path…",
+            Step::Click(c("Open Project by Path…")),
+        ),
+        k("Open Project › path field", Step::ClickTextInput),
+        k("Open Project › type the path", Step::Type(project)),
+        k("Open Project › Open", Step::Click(c("Open"))),
+        k(
+            "Projects panel shows Power.PrjPcb",
+            Step::WaitLabel(c("Power.PrjPcb"), 1),
+        ),
+        k(
+            "Projects › double-click Power.PcbDoc",
+            Step::DoubleClick(c(BOARD), false),
+        ),
+        k("Power.PcbDoc tab open", Step::WaitTab(c(BOARD))),
+        k("settle (board fitted)", Step::Frames(10)),
+        k("Tools", Step::Click(c("Tools"))),
+        k("Tools › Power Analysis…", Step::Click(c("Power Analysis…"))),
+        k("the panel is open", Step::WaitTab(c("Power Analysis"))),
+        k(
+            "Run Analysis waits for the setup",
+            Step::WaitEnabled(c("Run Analysis"), false),
+        ),
+        k("tick P3V3", Step::Click(c("P3V3"))),
+        k(
+            "a return net is asked for",
+            Step::WaitLabel(c("Choose Return Net…"), 1),
+        ),
+        k("tick GND (return)", Step::Click(c("GND"))),
+        k(
+            "voltages are counted from GND",
+            Step::WaitLabel(c("Voltages are counted from GND (0 V)."), 1),
+        ),
+        k(
+            "Next: Sources and Loads",
+            Step::Click(c("Next: Sources and Loads")),
+        ),
+        k("Add J1 as", Step::ClickContains(c("Add J1 as"))),
+        k("J1 is a Voltage Source", Step::Click(c("Voltage Source"))),
+        k("settle", Step::Frames(3)),
+    ];
+    // a part that was added has the keyboard in its first field
+    v.extend(typed("J1 Voltage", "3.3 V"));
+    v.extend([
+        k(
+            "a load is asked for, the list is still open",
+            Step::WaitPrefix(c("Choose what the supply feeds")),
+        ),
+        k("Add U1 as", Step::ClickContains(c("Add U1 as"))),
+        k("U1 is a Load", Step::Click(c("Load"))),
+        k(
+            "the current of U1 is missing, not 0",
+            Step::WaitLabel(c("Current missing"), 1),
+        ),
+    ]);
+    v.extend(typed("U1 Current", "2 A"));
+    v.extend([
+        k(
+            "the rail shows its load",
+            Step::WaitLabel(c("Loads 2 A"), 1),
+        ),
+        k("Next: Limits", Step::Click(c("Next: Limits"))),
+    ]);
+    v.push(k(
+        "Via plating field",
+        Step::ClickFieldRightOf(c("Via plating")),
+    ));
+    v.extend(typed("Via plating", "25 µm"));
+    v.extend([
+        k("Run Analysis", Step::Click(c("Run Analysis"))),
+        k(
+            "Messages: two rails, nothing over a limit",
+            Step::WaitPrefix(c(
+                "Power Analysis Power.PcbDoc: 2 rails, 0 places over a limit",
+            )),
+        ),
+    ]);
+    v
+}
+
+/// Setup, run, map, table, report and File › Save. The install tests read the drops from the report, find the setup
+/// beside the project and compare the board file with an untouched one.
+fn whole_pass(arg: &str) -> Vec<(String, Step)> {
+    let mut v = first_run(arg);
+    v.extend([
+        k("Rails: P3V3 row", Step::WaitPrefix(c("P3V3 | 5.9"))),
+        k("Rails: GND row", Step::WaitPrefix(c("GND | 4.9"))),
+        k("Map: Current Density", Step::Click(c("Current Density"))),
+        k(
+            "the map says its peak",
+            Step::WaitContains(c("Peak at a corner depends on Detail.")),
+        ),
+        k(
+            "double-click the P3V3 row",
+            Step::DoubleClickPrefix(c("P3V3 | 5.9")),
+        ),
+        k(
+            "the board shows the place",
+            Step::WaitJumpFocus(c(BOARD), true),
+        ),
+        k("Write Report…", Step::Click(c("Write Report…"))),
+        k(
+            "Messages: report written",
+            Step::WaitPrefix(c("Power Analysis: report ")),
+        ),
+        k("File", Step::Click(c("File"))),
+        k("File › Save", Step::Click(c("Save  Ctrl+S"))),
+        k("Messages: setup saved", Step::WaitPrefix(c("Saved "))),
+        k("settle", Step::Frames(5)),
+    ]);
+    v
+}
+
+/// The poured ground is deleted: the old result is marked, the next run names the pins that lost each other and
+/// `Show Gap` selects them; after Undo the first result fits again. Nothing is saved.
+fn broken_ground(arg: &str) -> Vec<(String, Step)> {
+    let gap = "GND: J1.2 and U1.3 are not joined by copper";
+    let mut v = first_run(arg);
+    v.extend([
+        k(
+            "board: click the ground pour",
+            Step::ClickWorld(c(BOARD), 1181.0, 315.0),
+        ),
+        k("the pour is selected", Step::WaitSelected(c(BOARD), 1)),
+        k("Delete", key(egui::Key::Delete)),
+        k("the result is outdated", Step::WaitLabel(c("Outdated"), 1)),
+        k("Run Again", Step::Click(c("Run Again"))),
+        k("the gap is named", Step::WaitPrefix(c(gap))),
+        k(
+            "Messages: the gap",
+            Step::WaitContains(format!("[Error] {gap}")),
+        ),
+        k("Show Gap", Step::Click(c("Show Gap"))),
+        k("both pins are selected", Step::WaitSelected(c(BOARD), 2)),
+        k(
+            "Power.PcbDoc tab (Edit then belongs to the board)",
+            Step::Click(format!("{BOARD} tab")),
+        ),
+        k("Edit", Step::Click(c("Edit"))),
+        k("Edit › Undo Delete", Step::ClickContains(c("Undo Delete"))),
+        k("the result fits again", Step::WaitGone(c("Outdated"))),
+    ]);
+    v
+}

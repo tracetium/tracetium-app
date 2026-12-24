@@ -5,6 +5,9 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+mod power;
+pub use power::{write_power_pcbdoc, write_power_project};
+
 fn rec(s: &str) -> Vec<u8> {
     let mut b = s.as_bytes().to_vec();
     b.push(0);
@@ -133,6 +136,8 @@ pub fn write_sample_project(dir: &Path) -> std::io::Result<PathBuf> {
     write_dimensions_project(dir)?;
     // a fifth one (Q-230): a sheet whose harness objects live in the second record list (stream `Additional`)
     write_harness_project(dir)?;
+    // a sixth one: a supplied load whose voltage drop is known (power analysis)
+    write_power_project(dir)?;
     let prj = dir.join("Demo.PrjPcb");
     std::fs::write(
         &prj,
@@ -211,6 +216,43 @@ fn bin_rec(kind: u8, body: &[u8]) -> Vec<u8> {
 
 fn mil4(v: f64) -> [u8; 4] {
     ((v * 10000.0).round() as i32).to_le_bytes()
+}
+
+/// One stored fill of polygon `poly` as a `Regions6` record, or with `shape_based` as a `ShapeBasedRegions6` one.
+/// `layer`: number and name; `ring` in mil, the first corner not repeated.
+fn pour_fill(
+    layer: (u8, &str),
+    net: u16,
+    poly: u16,
+    ring: &[(f64, f64)],
+    shape_based: bool,
+) -> Vec<u8> {
+    let mut b = vec![layer.0];
+    b.extend(0x000cu16.to_le_bytes());
+    b.extend(net.to_le_bytes());
+    b.extend(poly.to_le_bytes());
+    b.extend([0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0, 0]);
+    let props = format!(
+        "V7_LAYER={}|NAME= |KIND=0|SUBPOLYINDEX=0|UNIONINDEX=0|ARCRESOLUTION=0.5mil|ISSHAPEBASED=FALSE|CAVITYHEIGHT=0mil\0",
+        layer.1
+    );
+    b.extend((props.len() as u32).to_le_bytes());
+    b.extend(props.as_bytes());
+    b.extend((ring.len() as u32).to_le_bytes());
+    if shape_based {
+        for (x, y) in ring.iter().chain(ring.first()) {
+            let mut v = [0u8; 37];
+            v[1..5].copy_from_slice(&mil4(*x));
+            v[5..9].copy_from_slice(&mil4(*y));
+            b.extend(v);
+        }
+    } else {
+        for (x, y) in ring {
+            b.extend((x * 10000.0f64).to_le_bytes());
+            b.extend((y * 10000.0f64).to_le_bytes());
+        }
+    }
+    bin_rec(11, &b)
 }
 
 /// Synthetic 2-layer board (40 × 30 mm): outline, 4 nets (DP_P / DP_N = differential pair "DP" with free SMD pads at
@@ -1391,41 +1433,10 @@ pub fn write_violations_pcbdoc(path: &Path) -> std::io::Result<()> {
         (1290.0, 730.0),
         (1010.0, 730.0),
     ];
-    let fill_rec = |layer: u8,
-                    layer_name: &str,
-                    poly: u16,
-                    ring: &[(f64, f64)],
-                    shape_based: bool| {
-        let mut b = vec![layer];
-        b.extend(0x000cu16.to_le_bytes());
-        b.extend(net("GND").to_le_bytes());
-        b.extend(poly.to_le_bytes());
-        b.extend([0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0, 0]);
-        let props = format!(
-            "V7_LAYER={layer_name}|NAME= |KIND=0|SUBPOLYINDEX=0|UNIONINDEX=0|ARCRESOLUTION=0.5mil|ISSHAPEBASED=FALSE|CAVITYHEIGHT=0mil\0"
-        );
-        b.extend((props.len() as u32).to_le_bytes());
-        b.extend(props.as_bytes());
-        b.extend((ring.len() as u32).to_le_bytes());
-        if shape_based {
-            for (x, y) in ring.iter().chain(ring.first()) {
-                let mut v = [0u8; 37];
-                v[1..5].copy_from_slice(&mil4(*x));
-                v[5..9].copy_from_slice(&mil4(*y));
-                b.extend(v);
-            }
-        } else {
-            for (x, y) in ring {
-                b.extend((x * 10000.0f64).to_le_bytes());
-                b.extend((y * 10000.0f64).to_le_bytes());
-            }
-        }
-        bin_rec(11, &b)
-    };
     let fills = |shape_based: bool| {
         [
-            fill_rec(bottom, "BOTTOM", 0, dumbbell, shape_based),
-            fill_rec(top, "TOP", 1, strip, shape_based),
+            pour_fill((bottom, "BOTTOM"), net("GND"), 0, dumbbell, shape_based),
+            pour_fill((top, "TOP"), net("GND"), 1, strip, shape_based),
         ]
         .concat()
     };

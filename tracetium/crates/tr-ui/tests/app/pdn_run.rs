@@ -34,7 +34,6 @@ fn start(tag: &str, board: Board) -> H {
     std::fs::write(&prj, text).unwrap();
     tr_io_refeda::sample::write_sample_pcbdoc(&dir.join(DOC)).unwrap();
     let mut app = TracetiumApp::new();
-    app.pdn.in_menus = true;
     app.open_project(&prj).unwrap();
     let p = app.project.as_mut().unwrap();
     p.load_board(DOC).as_ref().expect("the board is read");
@@ -519,4 +518,55 @@ fn coarse_detail_is_one_step_and_a_new_run() {
     );
     h.state_mut().undo_power_setup(DOC, true);
     assert_eq!(setup(&mut h), steps);
+}
+
+/// The board file of the sample folder (`Power/Power.PcbDoc`, the board of the installed test) carries the same copper
+/// as the board of the case: the same objects in the same places and the drops worked out by hand.
+#[test]
+fn the_sample_file_gives_the_known_drops() {
+    let mut h = start("file", {
+        let dir = std::env::temp_dir().join(format!("tr-ui-pdnr-{}-power", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("Power.PcbDoc");
+        tr_io_refeda::sample::write_power_pcbdoc(&path).unwrap();
+        let (board, _) = tr_io_refeda::pcbdoc::read_pcbdoc(&path).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        board
+    });
+    let shapes = |b: &Board| {
+        // the file counts in steps of 2.54 nm
+        let near = |v: i64| (v as f64 / 1e6).round() as i64;
+        let mut all: Vec<String> = Vec::new();
+        for t in b.tracks().iter() {
+            let ends = [t.start.x, t.start.y, t.end.x, t.end.y, t.width].map(near);
+            all.push(format!("track {:?} {ends:?}", t.layer));
+        }
+        for f in b.fills().iter() {
+            let ends = [f.corner1.x, f.corner1.y, f.corner2.x, f.corner2.y].map(near);
+            all.push(format!("fill {:?} {ends:?}", f.layer));
+        }
+        for v in b.vias().iter() {
+            all.push(format!(
+                "via {:?}",
+                [v.position.x, v.position.y, v.diameter].map(near)
+            ));
+        }
+        for p in b.pads().iter() {
+            let at = [p.position.x, p.position.y].map(near);
+            all.push(format!("pad {} {at:?}", p.name));
+        }
+        all.sort();
+        all
+    };
+    let want = shapes(&tr_pdn_cases::sample_board());
+    assert_eq!(shapes(&editor(&mut h).board), want);
+    fill(&mut h);
+    run(&mut h, "Run Analysis");
+    let rails = &done(&h).result.rails;
+    let drop = |net: &str| {
+        let r = rails.iter().find(|r| r.net == NetKey(net.into()));
+        r.unwrap().worst_drop
+    };
+    near(drop("P3V3"), 5.956_8e-3, 0.01);
+    near(drop("GND"), 4.926_1e-3, 0.01);
 }
