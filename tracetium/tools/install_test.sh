@@ -2238,6 +2238,12 @@ q340_ok = paramgrid_saved == [True] * 6 and uq340.get("ok") is True and uq340.ge
 sheets_ok = sheets_ok and q340_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and q340_ok")
 print("Q-340 paramgrid", paramgrid_saved, f'{uq340.get("steps_done")}/{uq340.get("steps_total")}', file=sys.stderr)
+# Q-250: damagedlibs - two damaged libraries open and Messages names what could not be read (both patches hit once)
+uq250 = json.load(open(os.path.join(sys.argv[6], "ui_script_damagedlibs.json")))
+q250_ok = open(os.path.join(sys.argv[6], "patch_damagedlibs.txt")).read().split() == ["1", "1"] and uq250.get("ok") is True and uq250.get("steps_done") == uq250.get("steps_total")
+sheets_ok = sheets_ok and q250_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and q250_ok")
+print("Q-250 damagedlibs", q250_ok, f'{uq250.get("steps_done")}/{uq250.get("steps_total")}', file=sys.stderr)
 # Q-212: --text-bench measured 60 frames of the most text-heavy sample sheet, the report names no file
 try:
     tb = json.load(open(os.path.join(sys.argv[6], "text_bench.json")))

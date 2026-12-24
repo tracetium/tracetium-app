@@ -731,8 +731,12 @@ pub fn read_pcblib_reported(bytes: &[u8]) -> crate::Result<(Vec<LibFootprint>, V
             .map(|p| parse_props(p.get(4..).unwrap_or(&[])))
             .unwrap_or_default();
         let (board, stats, map) = crate::pcbdoc::read_pcbdoc_mapped(&name, &bytes)?;
-        // a pad tented on one side only is a limit of the model that a sound library meets too, not a lost record
-        let lost = |m: &&String| !m.starts_with("through-hole pad tented on one side only");
+        // limits of the model that a sound library meets too, not lost records
+        let limits = [
+            "through-hole pad tented on one side only",
+            "through-hole pad with manual paste on one side only",
+        ];
+        let lost = |m: &&String| !limits.iter().any(|l| m.starts_with(l));
         notes.extend(
             stats
                 .skipped
@@ -800,11 +804,20 @@ pub fn intlib_streams(path: &std::path::Path, prefix: &str) -> crate::Result<Vec
 
 /// Footprints of every PcbLib packed in an IntLib (`PCBLib/*` streams: marker byte 2 + zlib).
 pub fn read_intlib_footprints(path: &std::path::Path) -> crate::Result<Vec<LibFootprint>> {
-    let mut out = Vec::new();
+    read_intlib_footprints_reported(path).map(|(footprints, _)| footprints)
+}
+
+/// [`read_intlib_footprints`] with the messages of [`read_pcblib_reported`] for every library in the file.
+pub fn read_intlib_footprints_reported(
+    path: &std::path::Path,
+) -> crate::Result<(Vec<LibFootprint>, Vec<String>)> {
+    let (mut out, mut notes) = (Vec::new(), Vec::new());
     for raw in intlib_streams(path, "/pcblib/")? {
-        out.extend(read_pcblib_bytes(&raw)?);
+        let (footprints, more) = read_pcblib_reported(&raw)?;
+        out.extend(footprints);
+        notes.extend(more);
     }
-    Ok(out)
+    Ok((out, notes))
 }
 
 /// A footprint library without footprints (Q-300): the layout of the synthetic sample library (`sample`, confirmed

@@ -3104,6 +3104,12 @@ $pgLock = (@($pgRecs | Where-Object { $_.Contains('|ReadOnlyState=3|') }).Count 
 $q340Ok = $pgTwo -and $pgFive -and $pgShow -and $pgLock -and $pgComment -and ($uq340.ok -eq $true) -and ($uq340.steps_done -eq $uq340.steps_total)
 $sheetsOk = $sheetsOk -and $q340Ok; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $q340Ok'
 Write-Host "Q-340 paramgrid two=$pgTwo five=$pgFive show=$pgShow lock=$pgLock comment=$pgComment $($uq340.steps_done)/$($uq340.steps_total)"
+# Q-250: damagedlibs - two damaged libraries open and Messages names what could not be read (both patches hit once)
+$uq250 = Read-Json (Join-Path $Out "ui_script_damagedlibs.json")
+$q250Patch = ((Get-Content -Raw -LiteralPath (Join-Path $Out "patch_damagedlibs.txt")).Trim() -eq "1 1")
+$q250Ok = $q250Patch -and ($uq250.ok -eq $true) -and ($uq250.steps_done -eq $uq250.steps_total)
+$sheetsOk = $sheetsOk -and $q250Ok; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $q250Ok'
+Write-Host "Q-250 damagedlibs patch=$q250Patch $($uq250.steps_done)/$($uq250.steps_total)"
 # Q-212: --text-bench measured 60 frames of the most text-heavy sample sheet, the report names no file
 $tb = Read-Json $tbF
 $textBenchOk = ($tb.ok -eq $true) -and ($tb.frames -eq 60) -and ($tb.ms_p95 -gt 0) -and ($tb.texts -gt 0) -and ("$($tb.sheet)".StartsWith("sheet 1 of ")) -and (-not ((Get-Content -Raw -LiteralPath $tbF).Contains(".SchDoc")))

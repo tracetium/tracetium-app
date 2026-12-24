@@ -402,16 +402,25 @@ pub fn read_schlib(path: &std::path::Path) -> crate::Result<Vec<LibComponent>> {
 /// Schematic components of every SchLib packed in an IntLib (`SchLib/*` streams: marker byte 2 + zlib, as the
 /// footprint side – see [`crate::pcblib::read_intlib_footprints`]) (R5).
 pub fn read_intlib_components(path: &std::path::Path) -> crate::Result<Vec<LibComponent>> {
-    let mut out = Vec::new();
+    read_intlib_components_reported(path).map(|(parts, _)| parts)
+}
+
+/// [`read_intlib_components`] with the messages of [`read_schlib_reported`] for every library in the file.
+pub fn read_intlib_components_reported(
+    path: &std::path::Path,
+) -> crate::Result<(Vec<LibComponent>, Vec<String>)> {
+    let (mut out, mut notes) = (Vec::new(), Vec::new());
     for raw in crate::pcblib::intlib_streams(path, "/schlib/")? {
-        out.extend(read_schlib_bytes(&raw)?);
+        let (parts, more) = read_schlib_reported(&raw)?;
+        out.extend(parts);
+        notes.extend(more);
     }
     out.sort_by(|a, b| {
         a.name
             .to_ascii_lowercase()
             .cmp(&b.name.to_ascii_lowercase())
     });
-    Ok(out)
+    Ok((out, notes))
 }
 
 /// Read every component of a SchLib (compound-file bytes).

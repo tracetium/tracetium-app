@@ -4612,6 +4612,7 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
         // G23
         "arrangerect" | "sheetsnap" | "selcopper" | "selphys" | "pinshort" => sheet_grid_scripts::by_name(name, arg),
         "paramgrid" => param_scripts::param_grid(arg), // Q-340 step 2 (G23)
+        "damagedlibs" => damaged_scripts::damaged_libraries(arg), // Q-250 (G22)
         "partupright" => param_scripts::part_upright(arg), // Q-364 (G23)
         // QUEUE Q-041 phase 4 (spec §4.6, acceptance 5): a Design Rule Check row takes the user to its violation –
         // Demo.PcbDoc, Tools › Design Rule Check… › Run (the sample board has three nets in pieces), a double-click
@@ -26018,6 +26019,7 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
 mod addnew_scripts;
 mod assembly_scripts;
 mod clip_scripts;
+mod damaged_scripts;
 mod design_sync_scripts;
 mod draft_scripts;
 mod eco_scripts;

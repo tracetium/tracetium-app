@@ -76,6 +76,7 @@ pub mod project;
 pub mod projopts;
 pub mod propfield;
 pub(crate) use propfield::{prop_text, prop_value, text_reason, TextLimits};
+pub mod reader_notes;
 pub mod recent;
 mod recent_dialog;
 pub mod release;
@@ -5735,6 +5736,7 @@ impl TracetiumApp {
             self.smart_pdf();
         }
         self.load_sheet_images(ui.ctx());
+        self.say_reader_notes();
         let chrome = theme::chrome_frame(ui.ctx());
         egui::Panel::top("menu_bar").frame(chrome).show(ui, |ui| {
             egui::MenuBar::new().ui(ui, |ui| self.menu_bar(ui));
@@ -6448,9 +6450,12 @@ impl TracetiumApp {
             .map(|(d, _)| d.clone())
             .collect();
         for d in todo {
-            let bytes = std::fs::read(p.resolve(&d)).unwrap_or_default();
+            let path = p.resolve(&d);
+            let bytes = std::fs::read(&path).unwrap_or_default();
             let mut handles = Vec::new();
-            for im in tr_io_refeda::storage::read_images(&bytes) {
+            let (images, notes) = tr_io_refeda::storage::read_images_reported(&bytes);
+            p.reader_notes.add(&path, notes);
+            for im in images {
                 // Q-228 (RefEDA "Kind 9"): the alpha-keeping PNG after the stored bitmap when there is one; the
                 // screen shows the pixels unsmoothed (stair steps when zoomed in); outputs get the same pixels
                 if let Some((w, h, rgba)) = decode_rgba(im.picture()) {
@@ -6509,18 +6514,10 @@ impl TracetiumApp {
 
     pub fn load_library(&mut self) {
         let path = std::path::Path::new(self.library_path.trim());
-        let r = if self
-            .library_path
-            .trim()
-            .to_ascii_lowercase()
-            .ends_with(".intlib")
-        {
-            tr_io_refeda::schlib::read_intlib_components(path)
-        } else {
-            tr_io_refeda::schlib::read_schlib(path)
-        };
-        match r {
-            Ok(l) => {
+        match reader_notes::read_components(path) {
+            Ok((l, notes)) => {
+                let line = reader_notes::line(self.library_path.trim(), &notes);
+                self.messages.extend(line);
                 self.library = l;
                 self.library_pick = None;
             }
@@ -7290,6 +7287,7 @@ impl TracetiumApp {
         let ctx = self.egui_ctx.clone()?;
         // embedded sheet images go into the PDF (Q-228): make sure they are decoded even before a frame drew
         self.load_sheet_images(&ctx);
+        self.say_reader_notes();
         let painter = egui::Painter::new(
             ctx.clone(),
             egui::LayerId::background(),

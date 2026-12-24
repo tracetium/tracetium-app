@@ -76,6 +76,8 @@ pub struct OpenProject {
     /// Sheets whose Messages line about objects shown as placeholders was already written (Q-227: once per sheet
     /// and project open, whoever loaded the sheet first).
     pub unsupported_said: std::collections::HashSet<String>,
+    /// What the readers could not use of the libraries and sheet images (Q-250).
+    pub reader_notes: crate::reader_notes::ReaderNotes,
     /// Selected top-level objects per sheet document.
     pub selection: HashMap<String, Vec<tr_model::sch::SchId>>,
     /// Loaded boards (model + tessellated scene + read statistics) by document path.
@@ -337,6 +339,7 @@ impl OpenProject {
             description: String::new(),
             sheets: HashMap::new(),
             unsupported_said: Default::default(),
+            reader_notes: Default::default(),
             boards: HashMap::new(),
             views: HashMap::new(),
             layers: HashMap::new(),
@@ -740,12 +743,10 @@ impl OpenProject {
         }
         if !self.libs.contains_key(doc) {
             let path = self.resolve(doc);
-            let r = if doc.to_ascii_lowercase().ends_with(".intlib") {
-                tr_io_refeda::schlib::read_intlib_components(&path)
-            } else {
-                tr_io_refeda::schlib::read_schlib(&path)
-            }
-            .map_err(|e| format!("{}: {e}", path.display()));
+            let r = self
+                .reader_notes
+                .components(&path)
+                .map_err(|e| format!("{}: {e}", path.display()));
             self.libs.insert(doc.to_string(), r);
         }
         &self.libs[doc]
@@ -766,12 +767,10 @@ impl OpenProject {
         }
         if !self.fplibs.contains_key(doc) {
             let path = self.resolve(doc);
-            let r = if doc.to_ascii_lowercase().ends_with(".intlib") {
-                tr_io_refeda::pcblib::read_intlib_footprints(&path)
-            } else {
-                tr_io_refeda::pcblib::read_pcblib(&path)
-            }
-            .map_err(|e| format!("{}: {e}", path.display()));
+            let r = self
+                .reader_notes
+                .footprints(&path)
+                .map_err(|e| format!("{}: {e}", path.display()));
             self.fplibs.insert(doc.to_string(), r);
         }
         &self.fplibs[doc]
