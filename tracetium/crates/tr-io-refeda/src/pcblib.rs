@@ -670,24 +670,54 @@ pub fn write_pcblib_footprint(
     Ok(())
 }
 
-/// One message for every kind of record in a footprint `Data` stream of which some gave no object of the board.
+/// The end of a note about sound records that the footprint view has no layer for.
+const NOT_SHOWN: &str = "on inner copper layers not shown (kept when the library is saved)";
+
+/// `note` names a limit of the reader, not damage of the file.
+pub fn is_limit(note: &str) -> bool {
+    note.ends_with(NOT_SHOWN)
+}
+
+/// Is `id` a signal layer between the outer ones, or an internal plane?
+fn inner_copper(id: u8) -> bool {
+    matches!(id, 2..=31 | 39..=54)
+}
+
+/// Is `note` of the board reader ("track … on layer id 5") about an object on an inner copper layer?
+fn on_inner_copper(note: &str) -> bool {
+    let id = note.rsplit_once(" on layer id ").map(|(_, id)| id.parse());
+    matches!(id, Some(Ok(id)) if inner_copper(id))
+}
+
+/// One message for every kind of record in a footprint `Data` stream of which some gave no object of the board, and one
+/// for the records on inner copper layers, which a footprint has no place for ([`is_limit`]).
 fn unused_records(
     data: &[u8],
     map: &crate::pcbdoc::SourceMap,
 ) -> crate::Result<impl Iterator<Item = String>> {
     let mut in_file: BTreeMap<u8, usize> = BTreeMap::new();
-    for (_, _, kind) in record_spans(data)?.1 {
-        *in_file.entry(kind).or_insert(0) += 1;
+    let mut inner = 0;
+    for (start, _, kind) in record_spans(data)?.1 {
+        // arcs, tracks, texts, fills and regions start with their layer, after the kind and the length
+        let layer = matches!(kind, 1 | 4 | 5 | 6 | 11)
+            .then(|| data.get(start + 5).copied())
+            .flatten();
+        if layer.is_some_and(|l| inner_copper(l) && !map.copper.contains_key(&l)) {
+            inner += 1;
+        } else {
+            *in_file.entry(kind).or_insert(0) += 1;
+        }
     }
     let mut used: BTreeMap<u8, usize> = BTreeMap::new();
     for (rec, _) in map.recs.values() {
         *used.entry(kind_of(*rec)).or_insert(0) += 1;
     }
-    Ok(in_file.into_iter().filter_map(move |(kind, n)| {
+    let lost = in_file.into_iter().filter_map(move |(kind, n)| {
         let missing = n.saturating_sub(used.get(&kind).copied().unwrap_or(0));
         (missing > 0)
             .then(|| format!("{missing} of {n} record(s) of kind {kind} could not be used"))
-    }))
+    });
+    Ok(lost.chain((inner > 0).then(|| format!("{inner} record(s) {NOT_SHOWN}"))))
 }
 
 /// Read every footprint of a PcbLib (compound-file bytes).
@@ -736,7 +766,7 @@ pub fn read_pcblib_reported(bytes: &[u8]) -> crate::Result<(Vec<LibFootprint>, V
             "through-hole pad tented on one side only",
             "through-hole pad with manual paste on one side only",
         ];
-        let lost = |m: &&String| !limits.iter().any(|l| m.starts_with(l));
+        let lost = |m: &&String| !limits.iter().any(|l| m.starts_with(l)) && !on_inner_copper(m);
         notes.extend(
             stats
                 .skipped

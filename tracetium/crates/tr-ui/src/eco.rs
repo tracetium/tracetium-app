@@ -20,6 +20,7 @@
 //! order may hold both kinds of rows (made from the decisions of the Differences window): board rows first, then
 //! sheet rows. Sheet rows are executed as ONE undo step ("Update Schematics") per sheet.
 
+use crate::reader_notes::Part;
 use std::collections::{BTreeMap, BTreeSet};
 use tr_conn::compare::{self, SchRow, SheetProp};
 use tr_conn::sync::{
@@ -119,7 +120,8 @@ impl EcoFootprints {
             .find(|p| p.is_file())
             .and_then(|path| {
                 let r = self.reader_notes.footprints(&path);
-                r.map_err(|e| self.reader_notes.add(&path, vec![e])).ok()
+                r.map_err(|e| self.reader_notes.add(&path, Part::Footprints, vec![e]))
+                    .ok()
             })
             .map(std::sync::Arc::new);
         self.extra.borrow_mut().insert(lower, r.clone());
@@ -901,7 +903,7 @@ impl crate::TracetiumApp {
             {
                 match p.reader_notes.footprints(&part_lib) {
                     Ok(fps) => libs.push((name, std::sync::Arc::new(fps))),
-                    Err(e) => p.reader_notes.add(&part_lib, vec![e]),
+                    Err(e) => p.reader_notes.add(&part_lib, Part::Footprints, vec![e]),
                 }
             }
         }

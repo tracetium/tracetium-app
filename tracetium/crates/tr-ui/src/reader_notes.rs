@@ -9,10 +9,18 @@ use tr_io_refeda::{pcblib::LibFootprint, schlib::LibComponent};
 /// So many notes of a file are quoted, the others are counted.
 const QUOTED: usize = 3;
 
+/// What is read of a file.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Part {
+    Symbols,
+    Footprints,
+    Images,
+}
+
 #[derive(Default)]
 struct Inner {
-    /// The notes last said for a file.
-    said: HashMap<String, Vec<String>>,
+    /// The notes last said for what was read of a file (an integrated library has symbols and footprints).
+    said: HashMap<(String, Part), Vec<String>>,
     /// Lines that Messages does not have yet.
     lines: Vec<String>,
 }
@@ -27,14 +35,14 @@ impl ReaderNotes {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// `notes` = what the reader could not use of the file `path` this time.
-    pub fn add(&self, path: &Path, notes: Vec<String>) {
+    /// `notes` = what the reader could not use of `part` of the file `path` this time.
+    pub fn add(&self, path: &Path, part: Part, notes: Vec<String>) {
         let mut all = self.inner();
-        let key = path.to_string_lossy().to_string();
+        let key = (path.to_string_lossy().to_string(), part);
         if all.said.get(&key).map_or(&[][..], Vec::as_slice) == notes {
             return;
         }
-        all.lines.extend(line(&key, &notes));
+        all.lines.extend(line(&key.0, &notes));
         all.said.insert(key, notes);
     }
 
@@ -45,18 +53,18 @@ impl ReaderNotes {
 
     /// The footprints of the library file `path`; its notes, or why it cannot be read, are added.
     pub fn footprints(&self, path: &Path) -> Result<Vec<LibFootprint>, String> {
-        self.noted(path, read_footprints(path))
+        self.noted(path, Part::Footprints, read_footprints(path))
     }
 
     /// The components of the library file `path`, as [`ReaderNotes::footprints`].
     pub fn components(&self, path: &Path) -> Result<Vec<LibComponent>, String> {
-        self.noted(path, read_components(path))
+        self.noted(path, Part::Symbols, read_components(path))
     }
 
     /// An error is the caller's to say.
-    fn noted<T>(&self, path: &Path, r: Read<T>) -> Result<Vec<T>, String> {
+    fn noted<T>(&self, path: &Path, part: Part, r: Read<T>) -> Result<Vec<T>, String> {
         let (all, notes) = r.map_err(|e| e.to_string())?;
-        self.add(path, notes);
+        self.add(path, part, notes);
         Ok(all)
     }
 }
@@ -87,20 +95,28 @@ pub fn read_footprints(path: &Path) -> Read<LibFootprint> {
     }
 }
 
-/// The Messages line for the notes of the file `path`; None without notes.
-pub fn line(path: &str, notes: &[String]) -> Option<String> {
+/// The Messages line for the notes of the file `path`, damage before the limits of the reader; None without notes.
+fn line(path: &str, notes: &[String]) -> Option<String> {
     if notes.is_empty() {
         return None;
     }
     let file = path.rsplit(['/', '\\']).next().unwrap_or(path);
-    let quoted = notes[..notes.len().min(QUOTED)].join("; ");
+    let (limits, damage): (Vec<&str>, Vec<&str>) = notes
+        .iter()
+        .map(String::as_str)
+        .partition(|n| tr_io_refeda::pcblib::is_limit(n));
+    let what = if damage.is_empty() {
+        "not everything is shown"
+    } else {
+        "damaged, not everything could be read"
+    };
+    let all = [damage, limits].concat();
+    let quoted = all[..all.len().min(QUOTED)].join("; ");
     let more = match notes.len().saturating_sub(QUOTED) {
         0 => String::new(),
         n => format!("; and {n} more"),
     };
-    Some(format!(
-        "[Warning] {file}: damaged, not everything could be read – {quoted}{more}"
-    ))
+    Some(format!("[Warning] {file}: {what} – {quoted}{more}"))
 }
 
 impl crate::TracetiumApp {
@@ -121,18 +137,24 @@ mod tests {
         let notes = ReaderNotes::default();
         let path = Path::new("/lib/A.SchLib");
         let of = |n: usize| -> Vec<String> { (1..=n).map(|k| format!("n{k}")).collect() };
-        notes.add(path, of(0));
+        notes.add(path, Part::Symbols, of(0));
         assert!(notes.take().is_empty());
         let head = "[Warning] A.SchLib: damaged, not everything could be read – n1";
-        notes.clone().add(path, of(1));
+        notes.clone().add(path, Part::Symbols, of(1));
         assert_eq!(notes.take(), [head]);
-        notes.add(path, of(1));
+        notes.add(path, Part::Symbols, of(1));
         assert!(notes.take().is_empty());
-        notes.add(path, of(5));
+        notes.add(path, Part::Symbols, of(5));
         assert_eq!(notes.take(), [format!("{head}; n2; n3; and 2 more")]);
         // sound again, then damaged as before
-        notes.add(path, of(0));
-        notes.add(path, of(1));
+        notes.add(path, Part::Symbols, of(0));
+        notes.add(path, Part::Symbols, of(1));
         assert_eq!(notes.take(), [head]);
+        // the sound footprints of the same file do not make its symbols new again
+        for _ in 0..2 {
+            notes.add(path, Part::Footprints, of(0));
+            notes.add(path, Part::Symbols, of(1));
+            assert!(notes.take().is_empty());
+        }
     }
 }

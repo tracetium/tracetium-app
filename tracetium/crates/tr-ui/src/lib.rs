@@ -6454,7 +6454,7 @@ impl TracetiumApp {
             let bytes = std::fs::read(&path).unwrap_or_default();
             let mut handles = Vec::new();
             let (images, notes) = tr_io_refeda::storage::read_images_reported(&bytes);
-            p.reader_notes.add(&path, notes);
+            p.reader_notes.add(&path, reader_notes::Part::Images, notes);
             for im in images {
                 // Q-228 (RefEDA "Kind 9"): the alpha-keeping PNG after the stored bitmap when there is one; the
                 // screen shows the pixels unsmoothed (stair steps when zoomed in); outputs get the same pixels
@@ -6514,10 +6514,14 @@ impl TracetiumApp {
 
     pub fn load_library(&mut self) {
         let path = std::path::Path::new(self.library_path.trim());
-        match reader_notes::read_components(path) {
-            Ok((l, notes)) => {
-                let line = reader_notes::line(self.library_path.trim(), &notes);
-                self.messages.extend(line);
+        let notes = match &self.project {
+            Some(p) => p.reader_notes.clone(),
+            None => Default::default(),
+        };
+        let r = notes.components(path);
+        self.messages.extend(notes.take());
+        match r {
+            Ok(l) => {
                 self.library = l;
                 self.library_pick = None;
             }

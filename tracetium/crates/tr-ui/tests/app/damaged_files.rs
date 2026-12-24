@@ -105,10 +105,51 @@ fn place_part_names_a_damaged_library_and_a_sound_project_says_nothing() {
     let lib = dir.join("Sample.SchLib");
     damage(&lib, "/FileHeader", |d| wrong_list(d));
     h.state_mut().library_path = lib.to_string_lossy().to_string();
-    h.state_mut().load_library();
-    assert_eq!(h.state().library.len(), 1);
+    for _ in 0..2 {
+        h.state_mut().load_library();
+        assert_eq!(h.state().library.len(), 1);
+    }
     let lines = said(&h);
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(lines[0].starts_with(&format!("[Warning] Sample.SchLib: {HEAD} REX: ")));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A track on an inner signal layer or an internal plane is sound: a footprint has no such layer, which is said
+/// without calling the file damaged. A layer number that no file uses is damage.
+#[test]
+fn a_track_on_an_inner_layer_is_not_called_damage() {
+    for (layer, damaged) in [
+        (2u8, false),
+        (31, false),
+        (39, false),
+        (54, false),
+        (200, true),
+    ] {
+        let (dir, prj) = project(&format!("layer-{layer}"));
+        damage(&dir.join("Sample.PcbLib"), "/R0603/Data", |d| {
+            // the only track: kind 4, its length, its layer
+            let at = d
+                .windows(6)
+                .position(|w| w[0] == 4 && w[2..5] == [0; 3] && w[5] == 33);
+            d[at.unwrap() + 5] = layer;
+        });
+        let mut h = harness(&prj);
+        h.state_mut().open_document("Sample.PcbLib");
+        h.run();
+        h.run();
+        let all = h.state().messages.iter();
+        let lines: Vec<&String> = all.filter(|m| m.contains("Sample.PcbLib: ")).collect();
+        assert_eq!(lines.len(), 1, "{layer}: {lines:?}");
+        if damaged {
+            let want =
+                format!("[Warning] Sample.PcbLib: {HEAD} /R0603: track type 4 on layer id 200");
+            assert!(lines[0].starts_with(&want), "{lines:?}");
+        } else {
+            let want = "[Warning] Sample.PcbLib: not everything is shown – /R0603: 1 record(s) on inner copper \
+                        layers not shown (kept when the library is saved)";
+            assert_eq!(lines[0], want);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
