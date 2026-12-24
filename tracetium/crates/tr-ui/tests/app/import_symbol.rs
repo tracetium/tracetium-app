@@ -50,6 +50,66 @@ fn pins(
         .collect()
 }
 
+/// (text, hidden, location) of the part's one Comment parameter.
+fn comment(c: &tr_io_refeda::schlib::LibComponent) -> (String, bool, Point) {
+    let all: Vec<_> = c
+        .objects
+        .iter()
+        .filter(|o| o.kind == SchKind::Parameter)
+        .collect();
+    assert_eq!(all.len(), 1, "{}", c.name);
+    assert_eq!(all[0].name, "Comment");
+    (all[0].text.clone(), all[0].hidden, all[0].location)
+}
+
+#[test]
+fn the_value_of_a_symbol_becomes_the_comment_of_the_part() {
+    let (base, prj) = sample("value");
+    let dir = prj.parent().unwrap().to_path_buf();
+    let src = base.join("values.kicad_sym");
+    let symbol = |name: &str, value: &str| {
+        format!(
+            r#"  (symbol "{name}" (property "Reference" "R") (property "Value" "{value}")
+    (symbol "{name}_1_1" (pin passive line (at -5.08 0 0) (length 2.54) (name "A") (number "1"))))
+"#
+        )
+    };
+    let text = [
+        ("OWN", "OWN"),
+        ("EXPR", "=Value"),
+        ("NONE", ""),
+        ("TILDE", "~"),
+        ("BAR", "a|b"),
+    ]
+    .map(|(n, v)| symbol(n, v))
+    .concat();
+    std::fs::write(
+        &src,
+        format!("(kicad_symbol_lib (version 20241209) (generator \"hand\")\n{text})\n"),
+    )
+    .unwrap();
+    let mut app = TracetiumApp::new();
+    app.open_project(&prj).unwrap();
+    let p = app.project.as_mut().unwrap();
+    let r = p.import_symbols(&src, Some("Sample.SchLib"), &[]).unwrap();
+    assert_eq!(
+        r.warnings,
+        ["symbol \"BAR\": Value holds a '|' or a control character – not stored as comment"]
+    );
+    let lib = dir.join("Sample.SchLib");
+    for (name, text, hidden) in [
+        ("OWN", "OWN", false),
+        ("EXPR", "=Value", false),
+        ("NONE", "*", false),
+        ("TILDE", "*", false),
+        ("BAR", "*", false),
+    ] {
+        let (t, h, _) = comment(&component(&lib, name));
+        assert_eq!((t.as_str(), h), (text, hidden), "{name}");
+    }
+    let _ = std::fs::remove_dir_all(base);
+}
+
 #[test]
 fn the_symbols_of_a_file_become_parts_with_their_pins_and_bodies() {
     let (base, prj) = sample("ok");
@@ -200,7 +260,6 @@ fn off_grid_pins_unknown_types_and_texts_are_named_and_a_project_without_schlib_
         "pin 2: hidden in the file, written visible",
         "pin 2: shape inverted written as a plain line",
         "1 body text not imported",
-        "Value \"Odd part\" not stored as comment",
     ] {
         assert!(
             r.warnings.iter().any(|w| w.contains(want)),
@@ -210,6 +269,10 @@ fn off_grid_pins_unknown_types_and_texts_are_named_and_a_project_without_schlib_
     }
     let lib = dir.join("Parts.SchLib");
     let c = component(&lib, "ODD");
+    assert_eq!(
+        comment(&c),
+        ("Odd part".into(), false, Point::mil(-50.0, -150.0))
+    );
     assert_eq!(c.description, "two pins");
     let ps = pins(&c);
     assert_eq!(ps[0].3, Point::mil(-200.0, 0.0));

@@ -5,22 +5,22 @@ use tr_model::sch::{Props, SchId, SchKind, SchObject, Sheet};
 use tr_model::units::{mil, Point};
 
 #[derive(Default)]
-struct B {
-    objs: Vec<SchObject>,
+pub(super) struct B {
+    pub(super) objs: Vec<SchObject>,
 }
 impl B {
-    fn add(&mut self, mut o: SchObject) -> SchId {
+    pub(super) fn add(&mut self, mut o: SchObject) -> SchId {
         o.id = SchId(self.objs.len() as u32);
         self.objs.push(o);
         SchId(self.objs.len() as u32 - 1)
     }
-    fn obj(kind: SchKind, x: f64, y: f64) -> SchObject {
+    pub(super) fn obj(kind: SchKind, x: f64, y: f64) -> SchObject {
         let mut o = SchObject::new(SchId(0), kind);
         o.location = Point::mil(x, y);
         o
     }
     /// Two-pin part (pin ends at x, y and x + 300, y) – part `part` of `lib` with unique id `uid`.
-    fn part(
+    pub(super) fn part(
         &mut self,
         des: &str,
         uid: &str,
@@ -69,17 +69,17 @@ impl B {
         }
         c
     }
-    fn wire(&mut self, pts: &[(f64, f64)]) {
+    pub(super) fn wire(&mut self, pts: &[(f64, f64)]) {
         let mut w = Self::obj(SchKind::Wire, 0.0, 0.0);
         w.points = pts.iter().map(|(x, y)| Point::mil(*x, *y)).collect();
         self.add(w);
     }
-    fn label(&mut self, x: f64, y: f64, text: &str) {
+    pub(super) fn label(&mut self, x: f64, y: f64, text: &str) {
         let mut o = Self::obj(SchKind::NetLabel, x, y);
         o.text = text.into();
         self.add(o);
     }
-    fn symbol(&mut self, name: &str, file: &str, uid: &str, x: f64, y: f64) {
+    pub(super) fn symbol(&mut self, name: &str, file: &str, uid: &str, x: f64, y: f64) {
         let mut s = Self::obj(SchKind::SheetSymbol, x, y);
         s.props.set("UniqueID", uid);
         let s = self.add(s);
@@ -92,7 +92,7 @@ impl B {
         f.text = file.into();
         self.add(f);
     }
-    fn sheet(self, name: &str) -> Sheet {
+    pub(super) fn sheet(self, name: &str) -> Sheet {
         Sheet {
             file_name: name.into(),
             width: mil(11000.0),
