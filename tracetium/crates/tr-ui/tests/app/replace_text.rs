@@ -454,6 +454,38 @@ fn the_selection_before_the_questions_is_back_at_their_end() {
     assert_eq!(stored(&mut h, TOP, SchKind::NetLabel), ["VCC", "V_IN"]);
 }
 
+/// Ctrl+F during the questions opens Find Text: the run ends without a change and the user's own selection is back,
+/// so the next run with "Not Selected" leaves out the right object.
+#[test]
+fn find_text_opened_during_the_questions_gives_the_selection_back() {
+    let mut h = project("selection_find");
+    let first = {
+        let s = &ed(&mut h, TOP).sheet;
+        s.of_kind(SchKind::NetLabel).next().unwrap().id
+    };
+    fn sel(h: &mut H) -> &mut Vec<SchId> {
+        let p = h.state_mut().project.as_mut().unwrap();
+        p.selection.entry(TOP.into()).or_default()
+    }
+    let before = stored(&mut h, TOP, SchKind::NetLabel);
+    *sel(&mut h) = vec![first];
+    ask(&mut h, "VCC", "V");
+    click(&mut h, "Not Selected");
+    click(&mut h, "Replace");
+    assert_ne!(*sel(&mut h), [first], "the match is shown");
+    key(&mut h, egui::Modifiers::COMMAND, egui::Key::F);
+    assert!(h.query_by_label("Find Next").is_some());
+    assert!(h.query_by_label("Finish").is_none(), "the questions ended");
+    assert_eq!(*sel(&mut h), [first]);
+    assert_eq!(stored(&mut h, TOP, SchKind::NetLabel), before);
+    h.state_mut().find_text.query.text = "VCC".into(); // Replace Text takes it over
+    click(&mut h, "Edit");
+    click(&mut h, "Replace Text…  Ctrl+H");
+    click(&mut h, "Prompt On Replace");
+    click(&mut h, "Replace All");
+    assert_eq!(stored(&mut h, TOP, SchKind::NetLabel), ["VCC", "V_IN"]);
+}
+
 /// A question ends with its project: nothing of the next one, with sheets of the same names, is changed.
 #[test]
 fn another_project_ends_the_question() {
