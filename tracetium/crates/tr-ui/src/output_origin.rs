@@ -4,11 +4,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use tr_model::units::from_refeda;
+use tr_model::units::{from_refeda, UNITS_PER_MM};
 use tr_model::{Point, Rect};
 
 /// The farthest origin accepted from a header: 1 km in 1/10000 mil.
-const MAX_STEPS: u64 = 1_000_000_000_000 / 254;
+const MAX_STEPS: u64 = (1_000_000 * UNITS_PER_MM / 254) as u64;
 
 /// What the header of a Gerber file says about its origin: the value of `G04 Board_Origin=…`, or `None` = absolute.
 /// The outer `None` = no Gerber file this program can tell the origin of.
@@ -85,5 +85,33 @@ pub(crate) fn onto_board(result: &mut tr_check::dfm::DfmResult, origin: Point) {
         v.at = v.at + origin;
         v.bbox = Rect::new(v.bbox.min + origin, v.bbox.max + origin);
         v.line = v.line.map(|(a, b)| (a + origin, b + origin));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_origin_beyond_the_range_of_a_pcbdoc_is_read_up_to_1_km() {
+        let dir = std::env::temp_dir().join(format!("tr-ui-far-origin-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let read = |x: &str| {
+            let text = format!("%FSLAX46Y46*%\nG04 Board_Origin={x}|-{x}*\nM02*\n");
+            std::fs::write(dir.join("top.gbr"), text).unwrap();
+            of_folder(&dir)
+        };
+        // one step is 2.54 nm
+        assert_eq!(read("2400000000"), Ok(Point::mm(6096.0, -6096.0)));
+        assert_eq!(read("393700000000"), Ok(Point::mm(999_998.0, -999_998.0)));
+        for bad in [
+            "393700800000",
+            "9223372036854775807",
+            "99999999999999999999",
+            "x",
+        ] {
+            assert!(read(bad).is_err(), "{bad}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
