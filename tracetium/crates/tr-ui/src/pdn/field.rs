@@ -13,6 +13,8 @@ pub const ANY: Range = (-(1 << 53), 1 << 53);
 pub const NOT_NEGATIVE: Range = (0, 1 << 53);
 
 const WIDTH: f32 = 76.0;
+/// Where the field that had the keyboard last is kept.
+const EDITED: &str = "pdn_field_edited";
 
 /// The parts of a field that stay the same.
 pub struct Spec<'a> {
@@ -56,6 +58,9 @@ pub fn show(
             d.remove_temp::<String>(note_id);
         });
     }
+    if field.has_focus() {
+        ui.data_mut(|d| d.insert_temp(Id::new(EDITED), id));
+    }
     let typed = field.changed() || draft.is_some();
     if field.has_focus() || !typed {
         return (field, None);
@@ -72,6 +77,17 @@ pub fn show(
             (field, None)
         }
     }
+}
+
+/// Takes the keyboard from a field of the panel, so that it gives its value the next time it is drawn. False: no field
+/// of the panel has the keyboard.
+pub fn leave(ctx: &egui::Context) -> bool {
+    let id: Option<Id> = ctx.data(|d| d.get_temp(Id::new(EDITED)));
+    let Some(id) = id.filter(|id| ctx.memory(|m| m.has_focus(*id))) else {
+        return false;
+    };
+    ctx.memory_mut(|m| m.surrender_focus(id));
+    true
 }
 
 /// Gives a control the name a screen reader says.

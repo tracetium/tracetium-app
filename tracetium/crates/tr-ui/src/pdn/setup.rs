@@ -146,12 +146,6 @@ impl Setups {
             .map(|(b, _)| b.clone())
             .collect()
     }
-
-    /// Forgets a setup and its unsaved changes.
-    pub(crate) fn forget(&mut self, board: &str) {
-        self.by_board.remove(board);
-        self.looked.remove(board);
-    }
 }
 
 /// True for a path with the extension of a setup file.

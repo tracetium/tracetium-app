@@ -105,26 +105,30 @@ impl Unit {
             .find(|c: char| !(c.is_ascii_digit() || matches!(c, '.' | ',' | '+' | '-')))
             .unwrap_or(t.len());
         let (number, unit) = t.split_at(end);
+        if thousands(number) {
+            return Err(format!(
+                "{number} can be read in two ways: write {} or {}",
+                number.replace(',', ""),
+                number.replace(',', ".")
+            ));
+        }
         let number: f64 = number.replace(',', ".").parse().map_err(|_| wrong())?;
         let unit = unit.trim();
         let factor = match unit {
             "" => 1.0,
             u => {
-                // `m` and `M` differ, so the exact text goes first; then `ohm`, `OHM`, `a`, `v`
+                // the exact text goes first, then `ohm`, `OHM`, `a`, `v`; but `m` is never read as `M`
+                let milli = |t: &str| t.chars().next().filter(|c| matches!(c, 'm' | 'M'));
                 let words = self.words();
                 let exact = words.iter().find(|(w, _)| *w == u);
                 let loose = || {
-                    let mut same = words.iter().filter(|(w, _)| w.eq_ignore_ascii_case(u));
+                    let mut same = words
+                        .iter()
+                        .filter(|(w, _)| w.eq_ignore_ascii_case(u) && milli(w) == milli(u));
                     let one = same.next()?;
                     same.next().is_none().then_some(one)
                 };
-                // `10 mohm`: the prefix decides, the case of the unit does not
-                let by_prefix = || {
-                    words.iter().find(|(w, _)| {
-                        w.chars().next() == u.chars().next() && w.eq_ignore_ascii_case(u)
-                    })
-                };
-                exact.or_else(loose).or_else(by_prefix).ok_or_else(wrong)?.1
+                exact.or_else(loose).ok_or_else(wrong)?.1
             }
         };
         let stored = (number * factor * self.scale()).round();
@@ -171,6 +175,15 @@ impl Unit {
     }
 }
 
+/// `1,000`: a decimal comma or a mark of thousands. `0,350` can only be the first.
+fn thousands(number: &str) -> bool {
+    let Some((whole, part)) = number.split_once(',') else {
+        return false;
+    };
+    let whole = whole.trim_start_matches(['+', '-']);
+    part.len() == 3 && !whole.is_empty() && !whole.starts_with('0')
+}
+
 #[cfg(test)]
 mod tests {
     use super::Unit;
@@ -189,6 +202,9 @@ mod tests {
             (Unit::Ohm, "5mΩ", 5_000),
             (Unit::Volt, "-12", -12_000_000),
             (Unit::Volt, "3,3 V", 3_300_000),
+            (Unit::Volt, "0,350", 350_000),
+            (Unit::Ohm, "5 mr", 5_000),
+            (Unit::Ohm, "2 KOHM", 2_000_000_000),
             (Unit::SmallAmpere, "30 uA", 30_000),
             (Unit::Percent, "2.5 %", 25_000),
             (Unit::Density, "30 A/mm²", 30_000_000),
@@ -207,6 +223,16 @@ mod tests {
             let e = Unit::Ampere.parse(text).unwrap_err();
             assert!(e.contains(text), "{e}");
         }
+        // a prefix is never read as the other one of the same letter
+        for (unit, text) in [
+            (Unit::Ohm, "10 MR"),
+            (Unit::Volt, "1 MV"),
+            (Unit::Ampere, "1 MA"),
+        ] {
+            assert!(unit.parse(text).is_err(), "{text}");
+        }
+        let e = Unit::Ampere.parse("1,000 mA").unwrap_err();
+        assert!(e.contains("write 1000 or 1.000"), "{e}");
         assert!(Unit::Volt
             .parse("99999999999")
             .unwrap_err()

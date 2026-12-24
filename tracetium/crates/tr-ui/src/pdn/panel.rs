@@ -33,8 +33,8 @@ pub enum Cmd {
     Run,
     /// Open a setup file.
     Open(PathBuf),
-    /// Right-click on copper: this net of this board.
-    AnalyseNet(String, tr_model::NetId),
+    /// Right-click on copper: this net of the board.
+    AnalyseNet(tr_model::NetId),
 }
 
 /// The search field of `Add Net…` or `Choose Return Net…`.
@@ -415,7 +415,11 @@ fn picker(ui: &mut Ui, panel: &mut Panel, v: &View, out: &mut Vec<Cmd>) {
                 )
             });
             if field.lost_focus() && enter {
-                chosen = hits(v, p).first().map(|n| n.to_string());
+                // without a text the first net of the list is nobody's choice
+                match p.text.trim().is_empty() {
+                    true => p.fresh = true,
+                    false => chosen = hits(v, p).first().map(|n| n.to_string()),
+                }
             }
             close = esc || ui.button("Close Search").clicked();
         });
@@ -629,7 +633,7 @@ fn device_line(
         }));
     }
     pins_cell(ui, v, &d.kind);
-    ui.horizontal(|ui| values(ui, d, current, out, notes));
+    ui.horizontal(|ui| values(ui, &v.board, d, current, out, notes));
 }
 
 /// The list of kinds. `Some(None)`: `Ignored` was chosen.
@@ -755,6 +759,7 @@ fn fields(kind: &DeviceKind) -> Vec<(Field, String, Unit, field::Range, &'static
 
 fn values(
     ui: &mut Ui,
+    board: &str,
     d: &PowerDevice,
     to_current: bool,
     out: &mut Vec<Cmd>,
@@ -778,7 +783,7 @@ fn values(
     }
     let mut missing = false;
     for (i, (f, label, unit, range, empty)) in fields(&d.kind).into_iter().enumerate() {
-        let id = Id::new(("pdn_value", d.id, &f));
+        let id = Id::new(("pdn_value", board, d.id, &f));
         let stored = value(&d.kind, d.max_current_ua, &f).flatten();
         let name = format!("{} {label}", d.component.designator);
         let spec = Spec {
@@ -894,7 +899,7 @@ fn limits(ui: &mut Ui, v: &View, out: &mut Vec<Cmd>) {
     let all = v.doc.limits.entries();
     egui::Grid::new("pdn_limits").num_columns(3).show(ui, |ui| {
         for (i, ((about, limit), (label, unit, range))) in all.into_iter().zip(LIMITS).enumerate() {
-            let id = Id::new(("pdn_limit", about.key));
+            let id = Id::new(("pdn_limit", &v.board, about.key));
             let spec = Spec {
                 label,
                 name: label,
@@ -942,7 +947,7 @@ fn limits(ui: &mut Ui, v: &View, out: &mut Vec<Cmd>) {
     });
     ui.separator();
     ui.horizontal(|ui| {
-        let id = Id::new("pdn_temperature");
+        let id = Id::new(("pdn_temperature", &v.board));
         let spec = Spec {
             label: "Copper temperature",
             name: "Copper temperature",
@@ -967,7 +972,7 @@ fn limits(ui: &mut Ui, v: &View, out: &mut Vec<Cmd>) {
         notes.extend(field::note(ui, id));
     });
     ui.horizontal(|ui| {
-        let id = Id::new("pdn_plating");
+        let id = Id::new(("pdn_plating", &v.board));
         let spec = Spec {
             label: "Via plating",
             name: "Via plating",

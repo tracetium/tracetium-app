@@ -9,7 +9,7 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::Harness;
 use tr_model::units::{mil, to_mil, Point};
 use tr_model::ObjectId;
-use tr_pdn_tree::settings::{DeviceKind, LoadCurrent, NetRole, PowerNetwork};
+use tr_pdn_tree::settings::{DeviceKind, Limit, LoadCurrent, NetRole, PowerNetwork};
 use tr_ui::pdn::view::Step;
 use tr_ui::{AppRequest, Tab, TracetiumApp};
 
@@ -476,4 +476,98 @@ fn leaving_asks_about_a_setup_with_changes() {
     click(&mut h, "Don't Save");
     assert!(exit(&h));
     assert_eq!(std::fs::read(&file).unwrap(), before);
+}
+
+/// The allowed drop of a board's setup; `None`: the board has no setup.
+fn drop_limit(h: &mut H, board: &str) -> Option<Limit> {
+    setup(h, board).map(|s| s.limits.max_drop_ppm)
+}
+
+/// Types 7 into `Allowed drop` of the first of two boards and leaves the field as it is.
+fn half_typed(tag: &str) -> H {
+    let mut h = with_board(&project(tag, 2));
+    h.state_mut().open_document(SECOND);
+    h.run_steps(3);
+    h.state_mut().open_document(DOC);
+    h.run_steps(3);
+    menu(&mut h, &["Tools", "Power Analysis…", "3 Limits"]);
+    let field = "Allowed drop";
+    h.get_by_role_and_label(Role::TextInput, field).focus();
+    h.run_steps(2);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.run_steps(2);
+    h.get_by_role_and_label(Role::TextInput, field)
+        .type_text("7");
+    h.run_steps(2);
+    assert_eq!(drop_limit(&mut h, DOC), None, "still being typed");
+    h
+}
+
+/// A value belongs to the board it was typed for, also when another board comes to the front before Enter.
+#[test]
+fn a_value_being_typed_stays_with_its_board() {
+    // a click on the tab of the other board
+    let mut h = half_typed("two_click");
+    let tab = format!("{SECOND} tab");
+    let at = h.get_by_label(&tab).rect().center();
+    h.hover_at(at);
+    h.run_steps(1);
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton {
+            pos: at,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+        h.run_steps(1);
+    }
+    h.run_steps(5);
+    assert_eq!(h.state().power_board().as_deref(), Some(SECOND));
+    assert_eq!(drop_limit(&mut h, DOC), Some(Limit::Set(70_000)));
+    assert_eq!(drop_limit(&mut h, SECOND), None);
+    drop(h);
+    // the program shows the other board
+    let mut h = half_typed("two_open");
+    h.state_mut().open_document(SECOND);
+    h.run_steps(5);
+    assert_eq!(h.state().power_board().as_deref(), Some(SECOND));
+    assert_eq!(drop_limit(&mut h, DOC), Some(Limit::Set(70_000)));
+    assert_eq!(drop_limit(&mut h, SECOND), None);
+}
+
+/// "Don't Save" for the setup and then Cancel for a document: nothing closes, and the setup keeps its changes.
+#[test]
+fn a_cancelled_close_keeps_the_changes_of_the_setup() {
+    let mut h = with_board(&project("cancel", 1));
+    fill(&mut h);
+    let before = setup(&mut h, DOC);
+    let p = h.state_mut().project.as_mut().unwrap();
+    let ed = p.board_editor(DOC).unwrap();
+    let ids: Vec<ObjectId> = ed.board.tracks().iter().map(|t| t.id.into()).collect();
+    ed.delete(&ids[..1], "Delete");
+    h.run_steps(3);
+    assert!(!h.state().dirty_documents().is_empty());
+    for _ in 0..2 {
+        // the second time it is asked again
+        h.state_mut().request_exit();
+        h.run_steps(4);
+        click(&mut h, "Don't Save");
+        assert!(h.state().close_prompt.is_some());
+        click(&mut h, "Cancel");
+        assert!(!h.state().requests.contains(&AppRequest::Exit));
+        assert_eq!(setup(&mut h, DOC), before);
+        assert_eq!(h.state().unsaved_power_setups(), [DOC]);
+    }
+}
+
+/// As long as the program does not offer the power analysis, a typed path does not open it either.
+#[test]
+fn a_setup_path_opens_nothing_while_the_menus_are_off() {
+    let prj = project("off", 1);
+    let file = saved(&prj);
+    let mut h = start(Some(&prj));
+    h.state_mut().pdn.in_menus = false;
+    assert!(h.state_mut().open_input(&file.to_string_lossy()).is_err());
+    h.run_steps(3);
+    assert!(!panel_open(&h));
 }

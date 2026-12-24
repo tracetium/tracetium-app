@@ -399,7 +399,8 @@ const DOC_STRIP: &str = "tr_doc_strip";
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Action {
     /// The Power Analysis panel, its files in the Projects panel, a right-click on copper.
-    Power(pdn::panel::Cmd),
+    /// With the board it was asked for: another one can be active when it is done.
+    Power(Option<String>, pdn::panel::Cmd),
     /// Q-216 ph2 / Q-215 ph2: a line of a document of our own format (harness library, assembly) for Messages.
     OwnDocMessage(String),
     /// Q-215 ph4 (b): the Check Assembly button of the assembly tab `key`.
@@ -3130,7 +3131,7 @@ impl TracetiumApp {
         // still has the keyboard. Route through `close_documents` then too: the field commits first, and the
         // command asks two frames later. The check needs `egui_ctx` (only set inside `ui`); the command line and
         // the MCP session stay direct (no field is focused there).
-        let setup = open_input::clean_input(input).filter(|p| pdn::setup::is_setup_path(p));
+        let setup = self.setup_input(input);
         let resolved = match &setup {
             // a power analysis setup of the open project replaces nothing
             Some(p) => self.project_for_setup(Path::new(p)).is_some(),
@@ -3154,7 +3155,7 @@ impl TracetiumApp {
 
     /// [`Self::open_input`] without the save question.
     fn open_input_now(&mut self, input: &str) -> Result<(), String> {
-        if let Some(p) = open_input::clean_input(input).filter(|p| pdn::setup::is_setup_path(p)) {
+        if let Some(p) = self.setup_input(input) {
             let r = self.open_power_setup(Path::new(&p));
             self.open_error = r.as_ref().err().cloned();
             self.show_open &= r.is_err();
@@ -6115,7 +6116,7 @@ impl TracetiumApp {
         }
         for a in actions {
             match a {
-                Action::Power(c) => self.power_command(c),
+                Action::Power(board, c) => self.power_command(board, c),
                 Action::OwnDocMessage(m) => self.messages.push(m),
                 Action::AssemblyCheck(k) => {
                     self.assembly_check(&k);
@@ -10598,7 +10599,7 @@ impl TabViewer for Viewer<'_> {
                         }
                         if let Some(p) = self.project.as_deref().filter(|_| self.power.in_menus) {
                             let cmd = pdn::app::projects_rows(ui, &p.dir);
-                            self.actions.extend(cmd.map(Action::Power));
+                            self.actions.extend(cmd.map(|c| Action::Power(None, c)));
                         }
                     }
                 }
@@ -10657,8 +10658,9 @@ impl TabViewer for Viewer<'_> {
             Tab::Properties => self.properties(ui),
             Tab::ViewConfiguration => self.view_configuration(ui),
             Tab::PowerAnalysis => {
-                let cmds = pdn::app::tab(ui, self.power, self.project.as_deref());
-                self.actions.extend(cmds.into_iter().map(Action::Power));
+                let (board, cmds) = pdn::app::tab(ui, self.power, self.project.as_deref());
+                let act = |c| Action::Power(board.clone(), c);
+                self.actions.extend(cmds.into_iter().map(act));
             }
             Tab::Filter => {
                 let doc = self.active_doc.clone();
@@ -16872,8 +16874,9 @@ impl Viewer<'_> {
                     }
                     if power_menu {
                         let nets: Vec<tr_model::NetId> = sel_nets.iter().copied().collect();
-                        let cmd = pdn::app::net_menu(ui, doc, &nets);
-                        self.actions.extend(cmd.map(Action::Power));
+                        let cmd = pdn::app::net_menu(ui, &nets);
+                        let act = |c| Action::Power(Some(doc.to_string()), c);
+                        self.actions.extend(cmd.map(act));
                     }
                     if comps_selected {
                         ui.menu_button("Component Actions", |ui| {

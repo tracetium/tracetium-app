@@ -206,6 +206,13 @@ fn add_net_searches_and_enter_ticks_the_first_hit() {
     assert!(h.query_by_label("Take SCL").is_some());
     let field = h.get_by_role_and_label(Role::TextInput, "Net:");
     assert!(field.is_focused());
+    // Enter without a text takes nothing and leaves the search open
+    h.key_press(egui::Key::Enter);
+    h.run();
+    h.run();
+    assert_eq!(h.state().doc.nets.len(), 0);
+    let field = h.get_by_role_and_label(Role::TextInput, "Net:");
+    assert!(field.is_focused());
     field.type_text("cor");
     h.run();
     assert!(h.query_by_label("Take SCL").is_none());
