@@ -133,6 +133,11 @@ pub struct OpenProject {
     /// The view configuration's connection-line options every new layer state starts with (Q-123; the app's
     /// [`crate::TracetiumApp::conn_prefs`] when the project was opened, then every change in View Configuration).
     pub conn_defaults: crate::connections::ConnPrefs,
+    /// How many times a sheet or a board was read into `sheets` / `boards`: a document read again starts at the edit
+    /// revision it had before, so its revision alone does not tell the two apart (Q-233).
+    pub loads: u64,
+    /// The sheet ↔ board mapping made last (Q-233, [`crate::cross_map`]). Session state.
+    pub cross: crate::cross_map::CrossCache,
 }
 
 /// Board view layer state (RefEDA: layer tabs at the bottom, View Configuration panel, single-layer mode Shift+S).
@@ -362,6 +367,8 @@ impl OpenProject {
             connections: HashMap::new(),
             conn_ui: Default::default(),
             conn_defaults: Default::default(),
+            loads: 0,
+            cross: Default::default(),
             kicad,
         })
     }
@@ -394,6 +401,7 @@ impl OpenProject {
     /// Load a schematic document if not loaded yet.
     pub fn load(&mut self, doc: &str) -> Result<&Sheet, String> {
         if !self.sheets.contains_key(doc) {
+            self.loads += 1;
             if let Some((lib, name)) = lib_component_key(doc) {
                 // a library component opened for editing (R5): its symbol as a sheet
                 let r = match self.load_lib(lib) {
@@ -571,6 +579,7 @@ impl OpenProject {
     /// Load a board document if not loaded yet.
     pub fn load_board(&mut self, doc: &str) -> &Result<LoadedBoard, String> {
         if !self.boards.contains_key(doc) {
+            self.loads += 1;
             if let Some((lib, name)) = footprint_key(doc) {
                 // a library footprint opened for editing (R5): its primitives as a board
                 let r = match self.load_fplib(lib) {
