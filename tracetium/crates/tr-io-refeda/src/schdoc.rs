@@ -1111,9 +1111,11 @@ pub mod new {
         p.set("Designator", designator);
         object(0, p)
     }
-    /// Marks a graphic as the body of a symbol: `IsNotAccesible=T` (the spelling of the format), right after the owner.
+    /// Marks a graphic as the body of a symbol: `IsNotAccesible=T` (the spelling of the format).
     /// With it a click on the body selects the whole part in the reference tool, without it only the graphic
-    /// (measured on a rectangle of a placed part, Q-452).
+    /// (measured on a rectangle of a placed part, Q-452). Original sheets have it right after `OwnerIndex`; a record
+    /// without an owner index gets it after `RECORD`, and it stays there when the placement appends `OwnerIndex` at the
+    /// end. UNVERIFIED: that the order does not matter.
     pub fn symbol_body(p: &mut Props) {
         const KEY: &str = "IsNotAccesible";
         p.remove(KEY);
