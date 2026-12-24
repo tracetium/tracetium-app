@@ -139,6 +139,7 @@ mod sheet_duplicate;
 mod sheet_page;
 mod sheet_snap;
 mod statusbar;
+mod symbol_wizard;
 mod sync_options;
 mod text_bench;
 mod text_frame_edit;

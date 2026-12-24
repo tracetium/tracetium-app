@@ -729,6 +729,14 @@ if (Test-Path -LiteralPath $vp396Path) {
 $view3dpresetsOk = $vp396Shot -and ($uvp396.ok -eq $true) -and ($uvp396.steps_done -eq $uvp396.steps_total)
 $sheetsOk = $sheetsOk -and $view3dpresetsOk; Note-Sheets 'install_test.ps1 Q-396 view3dpresetsOk'
 Write-Host "Q-396 view3dpresets $view3dpresetsOk $($uvp396.steps_done) / $($uvp396.steps_total) screenshot=$vp396Shot"
+# Q-509: symbolwizard - the part made from pins.csv is in the library (2 parts, the negated name) and on the saved sheet
+$usw509 = Read-Json (Join-Path $Out "ui_script_symbolwizard.json")
+function Get-SwText([string]$file) { [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_symbolwizard") $file))) }
+$swLib = Get-SwText "Sample.SchLib"; $swDoc = Get-SwText "Child.SchDoc"
+$swSaved = $swLib.Contains('|LIBREFERENCE=WIZ6|') -and $swLib.Contains([string][char]10 + 'R\E\S\E\T\' + [char]1 + '2') -and $swDoc.Contains('|LibReference=WIZ6|') -and $swDoc.Contains('|Name=R\E\S\E\T\|')
+$symwizOk = $swSaved -and ($usw509.ok -eq $true) -and ($usw509.steps_done -eq $usw509.steps_total)
+$sheetsOk = $sheetsOk -and $symwizOk; Note-Sheets 'install_test.ps1 Q-509 symwizOk'
+Write-Host "Q-509 symbolwizard saved=$swSaved $($usw509.steps_done)/$($usw509.steps_total)"
 # R5 library wizard: two footprints written through the wizard window, both in the saved Sample.PcbLib
 $sampleFw = Join-Path $Out "sample_fpwizard"
 # R5 batch import: a wizard batch file in the reference's CSV format next to the project (2 good chip rows + 1 with min > max)

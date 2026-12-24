@@ -1759,15 +1759,22 @@ fn shapes_of(
                     );
                 }
                 if o.show_name {
-                    let name = o.name.replace('\\', "");
+                    // backslashes negate as on a net label (UNVERIFIED for a pin: only the label's bar is measured)
+                    let shown = crate::net_label::NetLabelText::of(&o.name);
+                    let n = cx.shapes.len();
                     cx.text_on_baseline(
                         nam.baseline,
-                        &name,
+                        &shown.text,
                         1,
                         nam.orient,
                         nam.right_aligned,
                         text_col,
                     );
+                    if let Some(t) = cx.shapes.get(n) {
+                        let bars = crate::net_label::bars(sheet, 1, &shown, t, view, text_col);
+                        cx.stats.negation_bars += bars.len();
+                        cx.shapes.extend(bars);
+                    }
                 }
             }
             SchKind::NetLabel => {

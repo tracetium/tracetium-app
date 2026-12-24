@@ -101,6 +101,7 @@ impl TracetiumApp {
             dfm_run,
             fp_wizard,
             fp_wizard_error,
+            symbol_wizard,
             paste_special,
             kicad_part,
             active_board,
@@ -192,6 +193,7 @@ impl TracetiumApp {
         close_of(active_sheet, gone, |w| w);
         close_of(active_doc, gone, |w| w);
         close_of(fp_wizard, gone, |w| &w.doc);
+        close_of(symbol_wizard, gone, |w| &w.doc);
         if fp_wizard.is_none() {
             *fp_wizard_error = None;
         }
@@ -310,6 +312,9 @@ impl TracetiumApp {
         }
         if let Some(w) = self.fp_wizard.as_ref().filter(|w| w.typed()) {
             v.push(("IPC Compliant Footprint Wizard", &w.doc));
+        }
+        if let Some(w) = self.symbol_wizard.as_ref().filter(|w| w.typed()) {
+            v.push(("Symbol Wizard", &w.doc));
         }
         let mut out: Vec<String> = v
             .into_iter()

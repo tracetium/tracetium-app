@@ -3917,6 +3917,16 @@ view3dpresets_ok = _vp396_shot and uvp396.get("ok") is True and uvp396.get("step
 sheets_ok = sheets_ok and view3dpresets_ok
 note_sheets("install_test.sh Q-396 view3dpresets_ok")
 print("Q-396 view3dpresets", view3dpresets_ok, uvp396.get("steps_done"), "/", uvp396.get("steps_total"), "screenshot", _vp396_shot, len(_vp396_png), file=sys.stderr)
+# Q-509: symbolwizard - the part made from pins.csv is in the library (2 parts, the negated name) and on the saved sheet
+usw509 = json.load(open(os.path.join(sys.argv[6], "ui_script_symbolwizard.json")))
+_sw_lib = open(os.path.join(sys.argv[6], "sample_symbolwizard", "Sample.SchLib"), "rb").read()
+_sw_doc = open(os.path.join(sys.argv[6], "sample_symbolwizard", "Child.SchDoc"), "rb").read()
+symwiz_saved = [_sw_lib.count(b"|LIBREFERENCE=WIZ6|") == 1, b"\x0aR\\E\\S\\E\\T\\\x012" in _sw_lib,
+                b"|LibReference=WIZ6|" in _sw_doc, b"|Name=R\\E\\S\\E\\T\\|" in _sw_doc]
+symwiz_ok = symwiz_saved == [True] * 4 and usw509.get("ok") is True and usw509.get("steps_done") == usw509.get("steps_total")
+sheets_ok = sheets_ok and symwiz_ok
+note_sheets("install_test.sh Q-509 symwiz_ok")
+print("Q-509 symbolwizard", symwiz_saved, usw509.get("steps_done"), "/", usw509.get("steps_total"), file=sys.stderr)
 ufw = json.load(open(os.path.join(sys.argv[6], "ui_script_fpwizard.json")))
 _fl = open(os.path.join(sys.argv[6], "sample_fpwizard", "Sample.PcbLib"), "rb").read()
 fpw_saved = [_fl.count(b"|PATTERN=RESC1608X55L|"), _fl.count(b"|PATTERN=SOIC127P600X175-14N|")]
