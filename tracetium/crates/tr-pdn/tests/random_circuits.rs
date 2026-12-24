@@ -212,7 +212,7 @@ impl Circuit {
             rails.push((hot, v));
         }
         while c.nets.len() < budget {
-            match c.rng.below(15) {
+            match c.rng.below(16) {
                 0 if grounds.len() < 2 => {
                     let ag = c.net();
                     let r = c.rng.pick(&[0.0, 0.005]);
@@ -289,6 +289,10 @@ impl Circuit {
                     let (ag, pg) = (grounds[1], c.net());
                     let r = c.rng.pick(&[0.0, 0.001]);
                     c.series(ag, pg, 1.0, 0.0, r);
+                    if c.rng.chance(0.5) {
+                        // and a direct path beside it, shorter in parts though the current takes both
+                        c.series(gnd, pg, 1.0, 0.0, 0.5);
+                    }
                     c.regulator_on(&mut rails, Some(ag));
                     let comp = c.circuits();
                     let own: Vec<_> = rails
@@ -317,6 +321,22 @@ impl Circuit {
                     c.load(vf, mid, 12.0, 0.05);
                     let g = c.ground_of(up, &grounds);
                     c.load(down, g, v.signum() * (v.abs() - drop), 1.0);
+                }
+                15 if c.nets.len() + 2 <= budget => {
+                    // a virtual ground: two parts from a supply to the ground, a floating supply on the net between,
+                    // loads across each part
+                    let strong: Vec<_> =
+                        rails.iter().copied().filter(|q| q.1.abs() >= 4.0).collect();
+                    let (up, v) = c.rng.pick(&strong);
+                    let g = c.ground_of(up, &grounds);
+                    let (mid, vf) = (c.net(), c.net());
+                    c.series(up, mid, v.signum(), 0.0, 10.0);
+                    c.series(mid, g, v.signum(), 0.0, 10.0);
+                    let flip = c.rng.chance(0.4);
+                    c.source(vf, mid, 3.3, flip);
+                    c.load(vf, mid, 3.3, 0.05);
+                    c.load(up, mid, v, 0.02);
+                    c.load(mid, g, v, 0.02);
                 }
                 _ => c.regulator(&mut rails, &mut grounds, budget),
             }
@@ -876,9 +896,9 @@ fn shortest_paths(
         .collect()
 }
 
-/// Every net on a simple path of the fewest parts from `start` to a net of `targets`, by brute force over all simple
-/// paths through nets that `enter` allows.
-fn on_shortest_paths(
+/// Every net on any simple path from `start` to a net of `targets`, by brute force over all simple paths through nets
+/// that `enter` allows.
+fn on_simple_paths(
     edges: &[(usize, usize, f64)],
     n: usize,
     start: usize,
@@ -906,15 +926,9 @@ fn on_shortest_paths(
     let mut paths = Vec::new();
     walk(&mut vec![start], edges, enter, &mut paths);
     let mut on = vec![false; n];
-    for t in (0..n).filter(|&t| targets[t]) {
-        let to_t: Vec<&Vec<usize>> = paths.iter().filter(|p| p.last() == Some(&t)).collect();
-        let Some(len) = to_t.iter().map(|p| p.len()).min() else {
-            continue;
-        };
-        for p in to_t.into_iter().filter(|p| p.len() == len) {
-            for &k in p {
-                on[k] = true;
-            }
+    for p in paths.iter().filter(|p| targets[*p.last().expect("start")]) {
+        for &k in p {
+            on[k] = true;
         }
     }
     on
@@ -922,9 +936,9 @@ fn on_shortest_paths(
 
 /// Roles of every net by the contract, in one rule: each source or regulator output gives its output role along the
 /// paths of fewest series parts to every net with no source or regulator on it, and to a net with one only on the way
-/// of this supply's current: a return on the paths of fewest parts from its return net to a net where a load,
-/// resistor or regulator input fed from its output nets ends, an output on those from its output net (never into or
-/// through another output) to a net where a consumer returning into its return nets starts. Per net an output keeps the lowest |nominal|, a return every reference,
+/// of this supply's current: a return on any simple path of parts from its return net to a net where a load,
+/// resistor or regulator input fed from its output nets ends, an output on any from its output net (never into or
+/// through another output) to a net where a consumer returning into its return nets starts. Those ends only grow. Per net an output keeps the lowest |nominal|, a return every reference,
 /// each against its own device's voltage.
 fn roles(c: &Circuit, t: &Truth) -> Vec<Vec<Role>> {
     let n = c.nets.len();
@@ -970,8 +984,9 @@ fn roles(c: &Circuit, t: &Truth) -> Vec<Vec<Role>> {
         // the way of this supply's current, until nothing grows: the nets on the paths of fewest parts to where its
         // consumers end (return) or start (output)
         let (mut oi, mut ri) = (vec![false; n], vec![false; n]);
+        // the ends only grow
+        let (mut ends_out, mut ends_ret) = (vec![false; n], vec![false; n]);
         let (out_reach, ret_reach) = loop {
-            let (mut ends_out, mut ends_ret) = (vec![false; n], vec![false; n]);
             for &(x, y) in &consumers {
                 if oi[x] && !oi[y] {
                     ends_ret[y] = true;
@@ -980,15 +995,21 @@ fn roles(c: &Circuit, t: &Truth) -> Vec<Vec<Role>> {
                     ends_out[y] = true;
                 }
             }
-            let way_out = on_shortest_paths(&edges, n, hi, &ends_out, &|k| !own_output[k]);
-            let way_ret = on_shortest_paths(&edges, n, lo, &ends_ret, &|_| true);
+            let way_out = on_simple_paths(&edges, n, hi, &ends_out, &|k| !own_output[k]);
+            let way_ret = on_simple_paths(&edges, n, lo, &ends_ret, &|_| true);
             let o = shortest_paths(&edges, n, hi, &|k| {
                 !own_output[k] && (!own_role[k] || way_out[k])
             });
             let r = shortest_paths(&edges, n, lo, &|k| !own_role[k] || way_ret[k]);
             let (o2, r2): (Vec<bool>, Vec<bool>) = (
-                o.iter().map(|p| !p.is_empty()).collect(),
-                r.iter().map(|p| !p.is_empty()).collect(),
+                o.iter()
+                    .zip(&oi)
+                    .map(|(p, b)| !p.is_empty() || *b)
+                    .collect(),
+                r.iter()
+                    .zip(&ri)
+                    .map(|(p, b)| !p.is_empty() || *b)
+                    .collect(),
             );
             if o2 == oi && r2 == ri {
                 break (o, r);

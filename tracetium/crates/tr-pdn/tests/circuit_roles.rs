@@ -1683,3 +1683,190 @@ fn a_rail_the_load_current_passes_on_its_way_keeps_that_supply_s_limit() {
         assert_eq!(on, ["load", "mid"], "floating {floating}");
     }
 }
+
+#[test]
+fn a_ground_on_a_longer_path_the_current_also_takes_keeps_that_supply_s_limit() {
+    // GND–0.5 Ω–PGND directly and GND–0.05 Ω–AGND–1 mΩ–PGND; 6 A from 5 V into PGND, most of it through AGND
+    for ldo in [false, true] {
+        let sr = |id: &str, r: f64, a, b| {
+            dev(
+                id,
+                DeviceKind::Series {
+                    r,
+                    v_drop: 0.0,
+                    a,
+                    b,
+                },
+            )
+        };
+        let nets = vec![
+            st(
+                "p12",
+                0,
+                0.0,
+                60.0,
+                10.0,
+                &[("V", "1", 0.0), ("L", "9", 5.0), ("U", "I", 50.0)],
+            ),
+            st(
+                "p5",
+                0,
+                0.0,
+                20.0,
+                10.0,
+                &[("J", "1", 0.0), ("L", "1", 19.0)],
+            ),
+            st(
+                "gnd",
+                1,
+                0.0,
+                20.0,
+                10.0,
+                &[
+                    ("V", "2", 0.0),
+                    ("J", "2", 1.0),
+                    ("L", "8", 5.0),
+                    ("G", "2", 12.0),
+                    ("F", "2", 19.0),
+                ],
+            ),
+            st(
+                "agnd",
+                1,
+                20.0,
+                20.0,
+                10.0,
+                &[
+                    ("F", "1", 0.0),
+                    ("T", "2", 10.0),
+                    ("U", "G", 12.0),
+                    ("K", "2", 19.0),
+                ],
+            ),
+            st(
+                "pgnd",
+                1,
+                40.0,
+                20.0,
+                10.0,
+                &[("T", "1", 0.0), ("G", "1", 10.0), ("L", "2", 19.0)],
+            ),
+            st(
+                "p33",
+                0,
+                20.0,
+                20.0,
+                10.0,
+                &[("U", "O", 0.0), ("K", "1", 19.0)],
+            ),
+        ];
+        let mut d = vec![
+            src("v", 12.0, 0.0, dt("p12", "V", "1"), dt("gnd", "V", "2")),
+            src("s", 5.0, 0.0, dt("p5", "J", "1"), dt("gnd", "J", "2")),
+            snk("l", 6.0, dt("p5", "L", "1"), dt("pgnd", "L", "2")),
+            snk("m", 0.01, dt("p12", "L", "9"), dt("gnd", "L", "8")),
+            sr("f", 0.05, dt("agnd", "F", "1"), dt("gnd", "F", "2")),
+            sr("t", 0.001, dt("pgnd", "T", "1"), dt("agnd", "T", "2")),
+            sr("g", 0.5, dt("pgnd", "G", "1"), dt("gnd", "G", "2")),
+        ];
+        if ldo {
+            d.push(reg(
+                "u",
+                3.3,
+                RegulatorInput::Bias(0.0),
+                0.0,
+                dt("p12", "U", "I"),
+                dt("agnd", "U", "G"),
+                dt("p33", "U", "O"),
+                dt("agnd", "U", "G"),
+            ));
+            d.push(snk("k", 0.01, dt("p33", "K", "1"), dt("agnd", "K", "2")));
+        }
+        let r = solve_dc(&lim(problem(two_layers(), nets, d))).expect("solves");
+        let a = rail_of(&r, "agnd");
+        assert_eq!(a.limit_basis, 5.0, "ldo {ldo}");
+        assert!(
+            rel(a.worst_drop, 0.2785) < 0.01,
+            "ldo {ldo}: {}",
+            a.worst_drop
+        );
+        let mut on: Vec<_> = r.violations.iter().map(|v| v.at.net.0.clone()).collect();
+        on.sort();
+        assert_eq!(on, ["agnd", "pgnd"], "ldo {ldo}");
+    }
+}
+
+#[test]
+fn a_virtual_ground_between_two_parts_settles_and_keeps_each_end_in_its_own_role() {
+    // 10 V, 10 Ω p10–mid and 10 Ω mid–gnd, a floating 3.3 V on mid, 20 mA across each part
+    let sr = |id: &str, r: f64, a, b| {
+        dev(
+            id,
+            DeviceKind::Series {
+                r,
+                v_drop: 0.0,
+                a,
+                b,
+            },
+        )
+    };
+    let nets = vec![
+        st(
+            "p10",
+            0,
+            0.0,
+            20.0,
+            10.0,
+            &[("J", "1", 0.0), ("A", "1", 10.0), ("L", "1", 19.0)],
+        ),
+        st(
+            "mid",
+            0,
+            20.0,
+            20.0,
+            10.0,
+            &[
+                ("A", "2", 0.0),
+                ("B", "1", 5.0),
+                ("L", "2", 10.0),
+                ("M", "1", 12.0),
+                ("Q", "2", 15.0),
+                ("N", "2", 19.0),
+            ],
+        ),
+        st(
+            "gnd",
+            1,
+            0.0,
+            20.0,
+            10.0,
+            &[("J", "2", 0.0), ("B", "2", 10.0), ("M", "2", 19.0)],
+        ),
+        st(
+            "vf",
+            0,
+            60.0,
+            20.0,
+            10.0,
+            &[("Q", "1", 0.0), ("N", "1", 19.0)],
+        ),
+    ];
+    let d = vec![
+        src("s", 10.0, 0.0, dt("p10", "J", "1"), dt("gnd", "J", "2")),
+        src("q", 3.3, 0.0, dt("vf", "Q", "1"), dt("mid", "Q", "2")),
+        snk("n", 0.01, dt("vf", "N", "1"), dt("mid", "N", "2")),
+        sr("a", 10.0, dt("p10", "A", "1"), dt("mid", "A", "2")),
+        sr("b", 10.0, dt("mid", "B", "1"), dt("gnd", "B", "2")),
+        snk("l", 0.02, dt("p10", "L", "1"), dt("mid", "L", "2")),
+        snk("m", 0.02, dt("mid", "M", "1"), dt("gnd", "M", "2")),
+    ];
+    let r = solve_dc(&lim(problem(two_layers(), nets, d))).expect("solves");
+    let (p, g) = (rail_of(&r, "p10"), rail_of(&r, "gnd"));
+    assert_eq!((p.nominal, p.limit_basis), (10.0, 10.0));
+    assert!(p.measured_from.iter().all(|m| m.role == RailRole::Output));
+    assert_eq!((g.nominal, g.limit_basis), (0.0, 10.0));
+    assert!(g.measured_from.iter().all(|m| m.role == RailRole::Return));
+    // only the virtual ground itself, half-way down the 10 V supply, is out of its limit
+    let on: Vec<_> = r.violations.iter().map(|v| v.at.net.0.clone()).collect();
+    assert_eq!(on, ["mid"]);
+}
