@@ -4893,7 +4893,7 @@ fn set_region_pad_index(r: &mut Vec<u8>, index: usize) -> crate::Result<()> {
 }
 
 /// Set `|key=value` in a text record body, appending it before the closing NUL when the key is missing.
-fn set_or_add_key(text: &mut Vec<u8>, key: &str, value: &str) {
+pub(crate) fn set_or_add_key(text: &mut Vec<u8>, key: &str, value: &str) {
     if set_key(text, key, |_| value.to_string()).is_ok() {
         return;
     }
@@ -6711,6 +6711,10 @@ fn write_pcbdoc_on(
     patch_drc_options(&mut streams, &orig, edited, &mut stats)?;
     patch_grids(&mut streams, &orig, edited, &mut stats)?;
     patch_outline(&mut streams, &orig, edited, &mut stats)?;
+    if crate::pcbwrite_origin::patch_origin(&mut streams, &orig, edited)? {
+        stats.patched += 1;
+        stats.streams.push("Board6/Data".into());
+    }
     stats.streams.sort();
     let tmp = path.with_extension("PcbDoc.tmp");
     crate::records::write_compound_like(&tmp, Some(template), &streams)?;
@@ -6821,6 +6825,7 @@ fn write_pcbdoc_on(
         })
     })
     .or_else(|| rules_difference(&rb, edited, &map))
+    .or_else(|| crate::pcbwrite_origin::origin_difference(&rb, edited))
     .or_else(|| {
         (rb.drc_options() != edited.drc_options())
             .then(|| "Design Rule Checker options differ after the write".to_string())

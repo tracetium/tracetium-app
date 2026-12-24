@@ -1467,6 +1467,13 @@ $ar398Saved = $ar398Text.Contains("|X=850.3937mil|Y=980.315mil|PATTERN=R0603|") 
 $arrangerectOk = $ar398Saved -and ($uar398.ok -eq $true) -and ($uar398.steps_done -eq $uar398.steps_total)
 $sheetsOk = $sheetsOk -and $arrangerectOk; Note-Sheets 'install_test.ps1 Q-398 arrangerectOk'
 Write-Host "Q-398 arrangerect saved=$ar398Saved $($uar398.steps_done) / $($uar398.steps_total)"
+# QUEUE Q-395: boardorigin - Edit > Origin > Set: the board record of the saved Demo.PcbDoc has the clicked origin
+$uo395 = Read-Json (Join-Path $Out "ui_script_boardorigin.json")
+$o395Text = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_boardorigin") "Demo.PcbDoc")))
+$o395Saved = $o395Text.Contains("|ORIGINX=1000mil|ORIGINY=500mil|")
+$boardoriginOk = $o395Saved -and ($uo395.ok -eq $true) -and ($uo395.steps_done -eq $uo395.steps_total)
+$sheetsOk = $sheetsOk -and $boardoriginOk; Note-Sheets 'install_test.ps1 Q-395 boardoriginOk'
+Write-Host "Q-395 boardorigin saved=$o395Saved $($uo395.steps_done) / $($uo395.steps_total)"
 # QUEUE Q-285: pinshort - pads of R1 and R2 without a net dragged onto each other are a short; the report page (written
 # by the last check, after Redo) names both pads
 $uq285 = Read-Json (Join-Path $Out "ui_script_pinshort.json")

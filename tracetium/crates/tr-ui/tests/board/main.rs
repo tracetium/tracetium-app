@@ -28,6 +28,7 @@ mod board_locked;
 mod board_locked_prims;
 mod board_measure;
 mod board_move_shape;
+mod board_origin;
 mod board_outline_modes;
 mod board_paste_class;
 mod board_paste_special;

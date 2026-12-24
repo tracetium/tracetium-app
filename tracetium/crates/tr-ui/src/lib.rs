@@ -19,6 +19,7 @@ pub mod assembly_props;
 pub mod autosave;
 pub mod backannot;
 mod board_inplace;
+mod board_origin;
 mod board_props;
 pub mod boardops;
 pub mod closecmd;
@@ -1010,6 +1011,8 @@ pub enum Tool {
     /// Board: Place › Work Guides (QUEUE Q-075, P-pcb-0330) – each click places a snap guide of this kind through the
     /// snapped cursor (one undo step "Place Guide"); Esc / right-click leaves the tool.
     WorkGuide(tr_model::GuideKind),
+    /// Board: Edit › Origin › Set (Q-395) – the next click is the relative origin; Esc / right-click cancels.
+    BoardOrigin,
     /// Board: a "… in PCB View" button of the Cartesian / Polar Grid Editor (Q-075) – the editor steps aside, the
     /// clicks give the value (`grids::GridPick`), then the editor comes back; Esc / right-click back unchanged.
     GridPick,
@@ -1082,6 +1085,7 @@ impl Tool {
             Tool::BoardPairTune => route::TuneKind::Pair.name(),
             Tool::BoardSkewTune => route::TuneKind::Skew.name(),
             Tool::WorkGuide(_) => "Work Guide",
+            Tool::BoardOrigin => "Set Origin",
             Tool::GridPick => "Pick in PCB View",
             Tool::ExplodeDimension => "Explode Dimension",
             Tool::BoardMeasure(_) => "Measure Distance",
@@ -1124,6 +1128,7 @@ impl Tool {
                 | Tool::BoardPairTune
                 | Tool::BoardSkewTune
                 | Tool::WorkGuide(_)
+                | Tool::BoardOrigin
                 | Tool::GridPick
                 | Tool::ExplodeDimension
                 | Tool::BoardMeasure(_)
@@ -8337,6 +8342,7 @@ impl TracetiumApp {
                 });
             });
             self.align_menu(ui);
+            self.origin_menu(ui); // Q-395
             ui.separator();
             // QUEUE Q-257: a focused harness library tab – Undo / Redo name its step (as Ctrl+Z / Ctrl+Y do); a cell
             // being edited is committed first (a refused value keeps its editor and nothing is undone). The project's
@@ -16577,6 +16583,7 @@ impl Viewer<'_> {
                                 lb.ed.edit_with("Place Guide", |b| {
                                     b.set_guides(g);
                                 });
+                                let c = board_origin::shown(lb.board(), c);
                                 let (x, y) = (
                                     tr_model::grid::format_length(c.x, true),
                                     tr_model::grid::format_length(c.y, true),
@@ -16588,6 +16595,14 @@ impl Viewer<'_> {
                             }
                         }
                         exit = esc;
+                    }
+                    Some(Tool::BoardOrigin) => {
+                        exit = esc;
+                        if let Some(c) = cursor.filter(|_| click) {
+                            let line = board_origin::set_origin(&mut lb.ed, c, "Set Origin");
+                            self.actions.extend(line.map(Action::Message));
+                            exit = true;
+                        }
                     }
                     Some(Tool::BoardMeasure(start)) => {
                         // Q-145 (P-pcb-0435): start point, end point (snapped); the measurement is kept as an
@@ -17535,9 +17550,10 @@ impl Viewer<'_> {
                                 lb.ed.edit_with("Move Guide", |b| {
                                     b.set_guides(g);
                                 });
+                                let at = board_origin::shown(lb.board(), gd.at);
                                 let (x, y) = (
-                                    tr_model::grid::format_length(gd.at.x, true),
-                                    tr_model::grid::format_length(gd.at.y, true),
+                                    tr_model::grid::format_length(at.x, true),
+                                    tr_model::grid::format_length(at.y, true),
                                 );
                                 self.actions.push(Action::Message(format!(
                                     "Move Guide: guide {} {} at ({x}, {y})",
@@ -19481,7 +19497,7 @@ impl Viewer<'_> {
             }),
         }
         // status bar cursor position; Q toggles its units mm ↔ mil (RefEDA)
-        if let Some(c) = cursor {
+        if let Some(c) = cursor.map(|c| board_origin::shown(lb.board(), c)) {
             ui.memory_mut(|m| {
                 m.data
                     .insert_temp(egui::Id::new("cursor_board"), [c.x, c.y])
@@ -21042,6 +21058,7 @@ pub fn mode_hint(tool: Option<&Tool>, board: bool) -> String {
             "Work Guide ({}) · click places a snap guide · Space turns 90° · X / Y mirror · G grid menu · Esc finish",
             k.label()
         ),
+        Tool::BoardOrigin => "Set Origin · click the point coordinates count from · Esc cancel".into(),
         Tool::GridPick => {
             "Grid editor · click the point(s) on the board · Esc back to the editor".into()
         }

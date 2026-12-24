@@ -1025,6 +1025,14 @@ arrangerect_ok = arrangerect_saved == [True] * 2 and uar398.get("ok") is True an
 sheets_ok = sheets_ok and arrangerect_ok
 note_sheets("install_test.sh Q-398 arrangerect_ok")
 print("Q-398 arrangerect", arrangerect_saved, uar398.get("steps_done"), "/", uar398.get("steps_total"), file=sys.stderr)
+# QUEUE Q-395: boardorigin – Edit › Origin › Set: the board record of the saved Demo.PcbDoc has the clicked origin
+uo395 = json.load(open(os.path.join(sys.argv[6], "ui_script_boardorigin.json")))
+_o395 = open(os.path.join(sys.argv[6], "sample_boardorigin", "Demo.PcbDoc"), "rb").read()
+boardorigin_saved = b"|ORIGINX=1000mil|ORIGINY=500mil|" in _o395
+boardorigin_ok = boardorigin_saved and uo395.get("ok") is True and uo395.get("steps_done") == uo395.get("steps_total")
+sheets_ok = sheets_ok and boardorigin_ok
+note_sheets("install_test.sh Q-395 boardorigin_ok")
+print("Q-395 boardorigin", boardorigin_saved, uo395.get("steps_done"), "/", uo395.get("steps_total"), file=sys.stderr)
 # QUEUE Q-285: pinshort – pads of R1 and R2 without a net dragged onto each other are a short; the report page (written
 # by the last check, after Redo) names both pads
 uq285 = json.load(open(os.path.join(sys.argv[6], "ui_script_pinshort.json")))

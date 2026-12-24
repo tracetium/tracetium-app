@@ -2,6 +2,8 @@
 //! ceiling of ui_driver.rs, G22 module split.
 use super::*;
 
+#[path = "board_origin_scripts.rs"]
+mod board_origin_scripts;
 #[path = "board_select_scripts.rs"]
 mod board_select_scripts;
 #[path = "drc_scripts.rs"]
@@ -17,6 +19,7 @@ pub(super) fn by_name(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
         "selcopper" => board_select_scripts::select_connected_copper(arg),
         "arrangerect" => board_select_scripts::arrange_within_rectangle(arg), // Q-398
         "selphys" => board_select_scripts::select_physical_connection(arg),   // Q-372
+        "boardorigin" => board_origin_scripts::board_origin(arg),             // Q-395
         "pinshort" => drc_scripts::pin_short(arg),                            // Q-285
         "view3dpresets" => view3d_scripts::presets(arg),                      // Q-396
         _ => sheet_snap(arg),
