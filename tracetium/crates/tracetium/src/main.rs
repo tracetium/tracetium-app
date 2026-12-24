@@ -130,6 +130,10 @@ impl eframe::App for Host {
                 .map(|t| t.title().to_string())
                 .collect();
             st.layout_ok = tr_ui::layout_ok(self.app.dock());
+            // canvas overlays (tool bar, beta notice) of this frame and their layout problems (Step::WaitOverlaysClear)
+            let overlays = tr_ui::overlay::last(ui.ctx());
+            st.overlay_problems = tr_ui::overlay::problems(&overlays, 0.5);
+            st.overlays = overlays.iter().map(|o| o.name.to_string()).collect();
             // Q-232 ph2: the extra native windows and their tabs (Step::InWindow / WaitWindows / WaitTabInWindow)
             st.windows = self
                 .app

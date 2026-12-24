@@ -96,6 +96,9 @@ pub enum Step {
     WaitTabGone(String),
     /// Wait until the dock layout keeps documents in the document area (host-reported `tr_ui::layout_ok`).
     WaitLayoutOk,
+    /// Wait until at least `n` floating canvas overlays (tool bar, beta notice) are drawn and none overlaps another,
+    /// leaves its canvas or spills its text (host-reported `tr_ui::overlay::problems`).
+    WaitOverlaysClear(usize),
     /// Ask the window for this inner size in logical points (QUEUE Q-019; the host sends the viewport command).
     SetWindowSize(f32, f32),
     /// Test hook (Q-074): boards with at least this many copper objects get their online first check / rebuilds on
@@ -420,6 +423,10 @@ pub struct DriverState {
     pub tabs: Vec<String>,
     /// `tr_ui::layout_ok` of the dock after every frame (host).
     pub layout_ok: bool,
+    /// Names of the canvas overlays drawn in the last frame (host).
+    pub overlays: Vec<String>,
+    /// `tr_ui::overlay::problems` of those overlays (host); empty = clean.
+    pub overlay_problems: Vec<String>,
     /// Dock leaves after every frame (host): leaf rect, tab titles, on the main surface (false = floating window).
     pub leaves: Vec<(egui::Rect, Vec<String>, bool)>,
     /// Brand slice 2: (dark?, panel fill rgb, first proportional + monospace font name) of the last frame.
@@ -1860,6 +1867,16 @@ impl DriverState {
                     self.finish_step(true, format!("{now:?}"));
                 } else if timeout {
                     self.finish_step(false, format!("window {now:?}, want {w} x {h}"));
+                }
+            }
+            Step::WaitOverlaysClear(n) => {
+                if self.overlays.len() >= n && self.overlay_problems.is_empty() {
+                    self.finish_step(true, format!("{:?}", self.overlays));
+                } else if timeout {
+                    self.finish_step(
+                        false,
+                        format!("overlays {:?}: {:?}", self.overlays, self.overlay_problems),
+                    );
                 }
             }
             Step::WaitLayoutOk => {
@@ -17453,6 +17470,7 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
             ]);
             Some(v)
         }
+        "betanarrow" => beta_scripts::narrow(arg), // Q-310 step 3 (G22)
         "editorbeta" => {
             // QUEUE Q-236 step 2 (D-129): the first schematic / PCB editor tab of a project session shows the beta notice
             // once - a "[Warning] <EDITOR_BETA_WARNING>" row in Messages and a dismissible strip on the canvas; Dismiss
@@ -17490,6 +17508,10 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                 k(
                     "canvas beta notice shows Dismiss",
                     Step::WaitLabel(c("Dismiss"), 1),
+                ),
+                k(
+                    "beta notice and tool bar do not overlap, text inside the notice",
+                    Step::WaitOverlaysClear(2),
                 ),
                 k("beta notice › Dismiss", Step::Click(c("Dismiss"))),
                 k("beta notice gone", Step::WaitGone(c("Dismiss"))),
@@ -26048,6 +26070,7 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
 mod addnew_scripts;
 mod align_scripts;
 mod assembly_scripts;
+mod beta_scripts;
 mod body_scripts;
 mod clip_scripts;
 mod close_scripts;

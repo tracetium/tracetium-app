@@ -331,6 +331,34 @@ const TOP: f32 = 8.0;
 /// stroke, rounded up). Scripted pointer steps (the binary's ui driver) never click inside it.
 pub const BAR_BAND: f32 = TOP + BTN + 2.0 * 3.0 + 2.0 + 6.0;
 
+/// Kind of the bar shown over the editor of `doc` (`board`: a board / footprint tab, else a sheet / symbol tab).
+pub fn kind_of(doc: &str, board: bool) -> BarKind {
+    match (
+        board,
+        crate::project::footprint_key(doc).is_some(),
+        crate::project::lib_component_key(doc).is_some(),
+    ) {
+        (true, true, _) => BarKind::Footprint,
+        (true, false, _) => BarKind::Board,
+        (false, _, true) => BarKind::LibComponent,
+        (false, _, false) => BarKind::Sheet,
+    }
+}
+
+/// Screen box of the bar of `kind` over `canvas`: centered, [`TOP`] below the canvas top; one [`BTN`] button per
+/// group (+ the Selection Filter button on sheets and boards), 2 pt apart, 5 × 3 pt frame margin and a 1 pt stroke.
+/// Other canvas overlays (the beta notice) keep out of it.
+pub fn bar_rect(kind: BarKind, canvas: Rect) -> Rect {
+    let filter = matches!(kind, BarKind::Board | BarKind::Sheet);
+    let count = groups(kind).len() + usize::from(filter);
+    let width = count as f32 * (BTN + 2.0) + 10.0;
+    let height = BTN + 2.0 * 3.0 + 2.0;
+    Rect::from_min_size(
+        Pos2::new(canvas.center().x - width / 2.0, canvas.top() + TOP),
+        Vec2::new(width, height),
+    )
+}
+
 fn face_key(kind: BarKind, group: usize) -> Id {
     Id::new(("tr_activebar_face", format!("{kind:?}"), group))
 }
@@ -402,17 +430,15 @@ impl TracetiumApp {
             BarKind::Sheet => Some(false),
             _ => None,
         };
-        let extra = if filt_board.is_some() { BTN + 2.0 } else { 0.0 };
-        let width = groups.len() as f32 * (BTN + 2.0) + 10.0 + extra;
         let filt_id = Id::new("tr_activebar_filter");
         let mut filt_open: bool = ctx.data(|d| d.get_temp::<bool>(filt_id)).unwrap_or(false);
         let mut filt_rect: Option<Rect> = None;
-        let pos = Pos2::new(screen.center().x - width / 2.0, screen.top() + TOP);
+        let pos = bar_rect(kind, screen).min;
         let open_id = Id::new("tr_activebar_open");
         let mut open: Option<usize> = ctx.data(|d| d.get_temp::<Option<usize>>(open_id)).flatten();
         let mut run: Option<(usize, usize)> = None;
         let mut group_rects = Vec::new();
-        egui::Area::new(Id::new("tr_activebar"))
+        let shown = egui::Area::new(Id::new("tr_activebar"))
             .order(egui::Order::Foreground)
             .fixed_pos(pos)
             .show(ctx, |ui| {
@@ -524,6 +550,19 @@ impl TracetiumApp {
                         });
                     });
             });
+        if let Some(doc) = self.active_doc.clone() {
+            let rect = shown.response.rect;
+            crate::overlay::record(
+                ctx,
+                crate::overlay::Overlay {
+                    name: "tool bar",
+                    doc,
+                    canvas: screen,
+                    rect,
+                    content: rect,
+                },
+            );
+        }
         if let Some(gi) = open.filter(|g| *g < groups.len()) {
             let anchor = group_rects
                 .get(gi)

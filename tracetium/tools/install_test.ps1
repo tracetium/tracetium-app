@@ -973,6 +973,9 @@ $sheetsOk = $sheetsOk -and ($uprg.ok -eq $true) -and ($uprg.steps_done -eq $uprg
 # Q-236 step 2 (D-129): the editor beta notice once per project session (Messages row + canvas Dismiss), ui-script only
 $uebeta = Read-Json (Join-Path $Out "ui_script_editorbeta.json")
 $sheetsOk = $sheetsOk -and ($uebeta.ok -eq $true) -and ($uebeta.steps_done -eq $uebeta.steps_total); Note-Sheets ('install_test.ps1 Q-236 editorbeta: ui-script ok ' + $uebeta.ok + ' steps ' + $uebeta.steps_done + '/' + $uebeta.steps_total)
+# Q-310 step 3: the beta notice in a narrow window, ui-script only
+$ubnar = Read-Json (Join-Path $Out "ui_script_betanarrow.json")
+$sheetsOk = $sheetsOk -and ($ubnar.ok -eq $true) -and ($ubnar.steps_done -eq $ubnar.steps_total); Note-Sheets ('install_test.ps1 Q-310 betanarrow: ui-script ok ' + $ubnar.ok + ' steps ' + $ubnar.steps_done + '/' + $ubnar.steps_total)
 # Q-143 Properties › Kind Cavity + Cavity Height 0.254mm: the region saved as KIND=4 with CAVITYHEIGHT=10mil in both
 # region streams (Regions6 + ShapeBasedRegions6), RefEDA 26 measured (refeda-session Item 6h)
 $sampleCav = Join-Path $Out "sample_cavity"

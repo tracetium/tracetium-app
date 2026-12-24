@@ -584,6 +584,10 @@ note_sheets("install_test.sh sheets_ok = sheets_ok and uprg.get(\"ok\") is True 
 uebeta = json.load(open(os.path.join(sys.argv[6], "ui_script_editorbeta.json")))
 sheets_ok = sheets_ok and uebeta.get("ok") is True and uebeta.get("steps_done") == uebeta.get("steps_total")
 note_sheets("install_test.sh sheets_ok = sheets_ok and uebeta.get(\"ok\") is True and uebeta.get(\"steps_done\") == uebeta.get(\"steps_total\")")
+# Q-310 step 3: the beta notice in a narrow window, ui-script only
+ubnar = json.load(open(os.path.join(sys.argv[6], "ui_script_betanarrow.json")))
+sheets_ok = sheets_ok and ubnar.get("ok") is True and ubnar.get("steps_done") == ubnar.get("steps_total")
+note_sheets("install_test.sh Q-310 betanarrow")
 # Q-143 Properties › Kind Cavity + Cavity Height 0.254mm: the region saved as KIND=4 with CAVITYHEIGHT=10mil in both
 # region streams (Regions6 + ShapeBasedRegions6), RefEDA 26 measured (refeda-session Item 6h)
 ucav = json.load(open(os.path.join(sys.argv[6], "ui_script_cavity.json")))
