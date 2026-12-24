@@ -472,13 +472,17 @@ pub struct BarrelResult {
 /// only on the way of this supply's current, where it carries at least 1 % of it (estimated through the series parts
 /// alone, each net one node, with 1 A sent between the supply's net and that net; a ground beside a ring that the
 /// current hardly takes keeps out): a return on any path of parts from the supply's return net to a net
-/// where a load, resistor or regulator input fed from its output nets ends (an analog ground behind a ferrite, and a
+/// where a consumer of this supply ends (an analog ground behind a ferrite, and a
 /// power ground behind that, keep the limit of the supply whose load current passes them, even with a regulator on
 /// them and a shorter direct path beside them, while the main ground takes nothing from that regulator); an output
-/// on any path of parts from the supply's output net to a net where a consumer returning into its return nets
-/// starts (48 V through a fuse to a net that another supply stands on, and on to the load), never into or through
-/// another supply's output (two supplies joined by a diode do not judge each other). A net where such a consumer
-/// ends or starts stays one once found, so the result settles. An output behind parts is a rail of its own nominal, however small, and each
+/// on any path of parts from the supply's output net to a net where a consumer of it starts (48 V through a fuse to a
+/// net that another supply stands on, and on to the load), never into or through another supply's output (two
+/// supplies joined by a diode do not judge each other). A consumer of a supply is a load, resistor or regulator input
+/// with one end reached through parts from the supply's output and the other from its return, whatever sources stand
+/// on the way (a load whose two ends both carry a floating supply of their own still keeps its supply's limit on
+/// both), and it starts at the end with fewer parts to the output. Paths of equal length with different `v_drop`s
+/// keep, per supply terminal, only the lowest nominal, the highest and the one nearest 0, the ones a verdict
+/// can turn on, so their number does not grow with the number of paths. An output behind parts is a rail of its own nominal, however small, and each
 /// supply keeps its own signed nominal to the end: of several, those of the lowest |nominal| decide (+5 V and −5 V
 /// on one net behind a 0.3 V part are 4.7 V and −5.3 V, and the 4.7 V side decides). A return behind parts stays a
 /// return, judged against the voltage of its own supply (not the diode's). Where references tie (devices of equal

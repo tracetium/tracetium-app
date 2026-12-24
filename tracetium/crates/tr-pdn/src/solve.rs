@@ -1163,7 +1163,7 @@ impl Model {
                 front = next.keys().copied().collect();
                 for (to, refs) in next {
                     seen[to] = true;
-                    found[to] = refs;
+                    found[to] = fewest_refs(refs);
                 }
             }
             (found, seen)
@@ -1265,51 +1265,51 @@ impl Model {
             }
             on
         };
+        // fewest parts from `start` to every net, not entering `blocked` (usize::MAX where none)
+        let hops = |start: usize, blocked: &dyn Fn(usize) -> bool| {
+            let mut d = vec![usize::MAX; n_nets];
+            d[start] = 0;
+            let mut queue = std::collections::VecDeque::from([start]);
+            while let Some(at) = queue.pop_front() {
+                for &to in &adjacent[at] {
+                    if d[to] == usize::MAX && !blocked(to) {
+                        d[to] = d[at] + 1;
+                        queue.push_back(to);
+                    }
+                }
+            }
+            d
+        };
         // a role crosses into a net with a role of its own only on the way of this supply's current (a net that
-        // carries at least SHARE of it, estimated through the parts alone): a return on any
-        // path of parts from its return net to a net where a consumer fed from its output nets ends (an analog
-        // ground behind a ferrite, a power ground behind that, also beside a shorter direct path), an output on any
-        // path from its output net to a net where a consumer returning into its return nets starts (48 V behind a
-        // fuse that another supply stands on); an output never into or through another output (two supplies joined
-        // by a diode). The ends only grow, so the rounds settle; each adds a net or ends.
+        // carries at least SHARE of it, estimated through the parts alone): a return on any path of parts from its
+        // return net to a net where a consumer of this supply ends (an analog ground behind a ferrite, a power
+        // ground behind that, also beside a shorter direct path), an output on any path from its output net to a
+        // net where such a consumer starts (48 V behind a fuse that another supply stands on); an output never into
+        // or through another output (two supplies joined by a diode). A consumer of this supply is a load, resistor
+        // or regulator input with one end reached from the supply's output and the other from its return through
+        // parts, whatever roles the nets on the way have, turned so that it runs from the output side to the return
+        // side: the end nearer the output in parts is its start.
         for (hi, lo, out, ret) in &feeds {
-            let mut out_region = vec![false; n_nets];
-            let mut ret_region = vec![false; n_nets];
+            let d_out = hops(*hi, &|k| own_output[k]);
+            let d_ret = hops(*lo, &|_| false);
+            let far = |d: usize| if d == usize::MAX { usize::MAX / 4 } else { d };
             let mut ends_out = vec![false; n_nets];
             let mut ends_ret = vec![false; n_nets];
-            let mut rounds = 0;
-            let (out_reach, ret_reach) = loop {
-                rounds += 1;
-                for &(x, y) in &consumers {
-                    if out_region[x] && !out_region[y] {
-                        ends_ret[y] = true;
-                    }
-                    if ret_region[x] && !ret_region[y] {
-                        ends_out[y] = true;
-                    }
+            for &(x, y) in &consumers {
+                if d_out[x] != usize::MAX
+                    && d_ret[y] != usize::MAX
+                    && far(d_out[x]) + far(d_ret[y]) < far(d_out[y]) + far(d_ret[x])
+                {
+                    ends_out[x] = true;
+                    ends_ret[y] = true;
                 }
-                let way_out = on_paths(*hi, &ends_out, &|k| own_output[k]);
-                let way_ret = on_paths(*lo, &ends_ret, &|_| false);
-                let (o, o_region) = search(*hi, out, 0, &|to| {
-                    !own_output[to] && (!own_role[to] || way_out[to])
-                });
-                let (r, r_region) = search(*lo, ret, 1, &|to| !own_role[to] || way_ret[to]);
-                let o_region: Vec<bool> = o_region
-                    .iter()
-                    .zip(&out_region)
-                    .map(|(a, b)| *a || *b)
-                    .collect();
-                let r_region: Vec<bool> = r_region
-                    .iter()
-                    .zip(&ret_region)
-                    .map(|(a, b)| *a || *b)
-                    .collect();
-                if (o_region == out_region && r_region == ret_region) || rounds > 2 * n_nets + 2 {
-                    break (o, r);
-                }
-                out_region = o_region;
-                ret_region = r_region;
-            };
+            }
+            let way_out = on_paths(*hi, &ends_out, &|k| own_output[k]);
+            let way_ret = on_paths(*lo, &ends_ret, &|_| false);
+            let (out_reach, _) = search(*hi, out, 0, &|to| {
+                !own_output[to] && (!own_role[to] || way_out[to])
+            });
+            let (ret_reach, _) = search(*lo, ret, 1, &|to| !own_role[to] || way_ret[to]);
             for (ni, refs) in out_reach.into_iter().enumerate() {
                 if !refs.is_empty() {
                     merge_judgement(
@@ -1856,6 +1856,36 @@ fn dense_solve(mut a: Vec<Vec<f64>>, mut b: Vec<f64>) -> Vec<f64> {
         };
     }
     x
+}
+
+/// The references that can decide a verdict, of the many that equal paths of parts with different `v_drop`s carry
+/// (their number can grow with the number of paths): per device terminal the lowest and highest nominal and the one
+/// nearest 0. A return's worst deviation and an output's worst shortfall lie at the extremes, and the lowest
+/// |nominal| decides an output's basis, so the verdict is the same as with all of them.
+fn fewest_refs(mut refs: Vec<Ref>) -> Vec<Ref> {
+    if refs.len() <= 3 {
+        return refs;
+    }
+    refs.sort_by(|x, y| {
+        (x.dev, x.k)
+            .cmp(&(y.dev, y.k))
+            .then(x.ideal.total_cmp(&y.ideal))
+    });
+    let mut keep: Vec<Ref> = Vec::new();
+    for group in refs.chunk_by(|x, y| (x.dev, x.k) == (y.dev, y.k)) {
+        let low = group[0];
+        let high = group[group.len() - 1];
+        let near = *group
+            .iter()
+            .min_by(|x, y| x.ideal.abs().total_cmp(&y.ideal.abs()))
+            .expect("not empty");
+        for r in [low, near, high] {
+            if !keep.iter().any(|x| x.same(&r)) {
+                keep.push(r);
+            }
+        }
+    }
+    keep
 }
 
 /// Nets of each block (biconnected piece, a single part counted as one) of the graph `adjacent` reachable from
