@@ -463,7 +463,7 @@ impl crate::TracetiumApp {
             self.messages.push(format!("Find Text: {NO_SHEET}"));
             return;
         }
-        self.replace_text.close(); // one window with a text to find at a time
+        self.replace_text_close(); // one window with a text to find at a time
         self.find_text.open = true;
         self.find_text.focus = true;
     }
