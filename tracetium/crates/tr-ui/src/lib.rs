@@ -17269,13 +17269,13 @@ impl Viewer<'_> {
                     } else {
                         Vec::new()
                     };
-                    // Find Similar takes a pour only where nothing else is under the click (as a plain click)
-                    if sf.allows_polygons() && hits.is_empty() {
-                        for g in tr_render::board_pick::polygons_at(lb.board(), w, &vis) {
-                            if rf_allows_board(lb.board(), g.into()) {
-                                hits.push(g.into());
-                            }
-                        }
+                    // Find Similar takes a pour or a free 3D body only where nothing else is under the click (as a
+                    // plain click)
+                    if hits.is_empty() {
+                        hits = tr_render::board_pick::areas_at(lb.board(), w, &vis);
+                        hits.retain(|id| {
+                            sf.allows_board(lb.board(), *id) && rf_allows_board(lb.board(), *id)
+                        });
                     }
                     match hits.as_slice() {
                         [] => {}
@@ -17323,7 +17323,6 @@ impl Viewer<'_> {
                         allow: &|id| {
                             sf.allows_board(lb.board(), id) && rf_allows_board(lb.board(), id)
                         },
-                        polygons: sf.allows_polygons(),
                         others: sf.allows_dimensions(),
                     };
                     board_pick_list::click(ui.ctx(), lb.board(), self.pick_choice, &c, &what)
@@ -17353,12 +17352,13 @@ impl Viewer<'_> {
                     };
                     let hit_obj = hit;
                     let hit = hit.or_else(|| {
-                        // nothing else under the pointer: the polygon pour whose area it is in (click selects it)
-                        (dim_hit.is_none() && sf.allows_polygons()).then(|| {
-                            tr_render::board_pick::polygon_at(lb.board(), view.to_world(pos), &vis)
-                                .map(Into::into)
-                                .filter(|id| rf_allows_board(lb.board(), *id))
-                        })?
+                        // nothing else under the pointer: the pour or free 3D body whose area it is in
+                        let areas = || {
+                            tr_render::board_pick::areas_at(lb.board(), view.to_world(pos), &vis)
+                        };
+                        (dim_hit.is_none().then(areas)?).into_iter().find(|id| {
+                            sf.allows_board(lb.board(), *id) && rf_allows_board(lb.board(), *id)
+                        })
                     });
                     let mut dsel = project::dims_valid(dims_map, doc, ndim);
                     // Shift or Ctrl + click toggles (RefEDA)
@@ -17676,12 +17676,15 @@ impl Viewer<'_> {
                         // Q-110: a press-drag on a linear guide (nothing else under it) moves it across
                         begin_guide_drag(ui, doc, lb.board(), gi, start, sel);
                         dims_map.remove(doc);
-                    } else if tr_render::board_pick::polygon_at(lb.board(), start, &vis)
+                    } else if (tr_render::board_pick::polygon_at(lb.board(), start, &vis)
                         .is_some_and(|pid| sel.contains(&pid.into()))
+                        || tr_render::board_pick::body_areas_at(lb.board(), start, &vis)
+                            .iter()
+                            .any(|id| sel.contains(id)))
                         && lb.ed.locked_objects(sel).is_empty()
                     {
                         // Q-043 spec §4.2: a press-drag inside a SELECTED polygon pour (away from its handles and
-                        // edges) moves the selection; Space / Shift+Space, X, Y, L turn the pours on the way
+                        // edges) or free 3D body (Q-473) moves the selection; Space / Shift+Space, X, Y, L turn the pours on the way
                         let (mdims, _) = movable_dims(
                             lb.board(),
                             &project::dims_valid(dims_map, doc, lb.board().dimensions().len()),

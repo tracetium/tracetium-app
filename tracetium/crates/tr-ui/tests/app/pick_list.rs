@@ -330,8 +330,8 @@ fn free_body(h: &mut Harness<'static, TracetiumApp>) -> ObjectId {
     id.into()
 }
 
-/// QUEUE Q-473: a click in the 2D board view selects a free 3D body by its outline, and where tracks lie on it the
-/// pick list has a row for the body after them; choosing that row selects the body.
+/// QUEUE Q-473: a click in the 2D board view selects a free 3D body by its area or edge; the pick list has a row for it
+/// where another object lies on its edge.
 #[test]
 fn a_click_selects_a_free_3d_body_also_from_the_list() {
     let mut h = harness("body");
@@ -353,17 +353,116 @@ fn a_click_selects_a_free_3d_body_also_from_the_list() {
         sel(&h).is_empty(),
         "a click beside the body selects nothing"
     );
-    // tracks on the body: the list offers the tracks first, then the body
-    let [top, bottom] = two_tracks(&mut h);
-    click(&mut h, at(0.0, 0.0));
+    // tracks on the body are taken without a question
+    let [_, bottom] = two_tracks(&mut h);
+    click(&mut h, at(-40.0, 0.0));
+    assert!(rows(&h).is_empty());
+    assert_eq!(sel(&h).len(), 1);
+    assert_ne!(sel(&h), [body]);
+    // where a track crosses the edge of the body, the list offers both
+    click(&mut h, at(0.0, 80.0));
     let r = rows(&h);
     let ids: Vec<u64> = r.iter().map(|x| x.0).collect();
-    assert_eq!(ids, [top.0, bottom.0, body.0]);
-    assert!(
-        r[2].1.starts_with("3D Body ("),
-        "row of the body: {}",
-        r[2].1
-    );
-    choose(&mut h, &r[2].1);
+    assert_eq!(ids, [bottom.0, body.0]);
+    let row = r[1].1.clone();
+    assert!(row.starts_with("3D Body ("), "{row}");
+    choose(&mut h, &row);
     assert_eq!(sel(&h), [body]);
+}
+
+/// A free body like an enclosure: it covers the whole board.
+fn enclosure(h: &mut Harness<'static, TracetiumApp>) -> ObjectId {
+    let id = free_body(h);
+    let p = h.state_mut().project.as_mut().unwrap();
+    let ed = p.board_editor(PCB).unwrap();
+    let all = ed.board.outline().bbox();
+    let mut b = tr_model::BoardBuilder::from_board(ed.board.clone());
+    b.body_mut(tr_model::BodyId(id.0)).unwrap().outline = tr_model::Contour::rect(all);
+    ed.board = b.build();
+    h.run();
+    id
+}
+
+fn drag(h: &mut Harness<'static, TracetiumApp>, from: Point, to: Point) {
+    let (a, b) = (screen(h, from), screen(h, to));
+    h.hover_at(a);
+    h.run();
+    h.run_steps(150);
+    press(h, a, true, egui::Modifiers::NONE);
+    h.run();
+    for k in 1..=5 {
+        h.hover_at(a + (b - a) * (k as f32 / 5.0));
+        h.run();
+    }
+    press(h, b, false, egui::Modifiers::NONE);
+    h.run();
+}
+
+/// An enclosure over the whole board stays out of the way of what lies in it: a part, a track and a pour are selected
+/// with one click as before, and a drag from bare board draws the selection frame instead of moving the enclosure.
+#[test]
+fn a_body_over_the_whole_board_hides_nothing_in_it() {
+    let mut h = harness("enclosure");
+    let find = |h: &Harness<'static, TracetiumApp>, at: Point| {
+        let p = h.state().project.as_ref().unwrap();
+        let b = p.boards[PCB].as_ref().unwrap().board();
+        tr_render::board_pick::polygons_at(b, at, &|_| true)
+            .first()
+            .map(|g| ObjectId::from(*g))
+            .unwrap()
+    };
+    let pour = find(&h, at(0.0, 0.0));
+    let body = enclosure(&mut h);
+    let r1 = {
+        let p = h.state().project.as_ref().unwrap();
+        let b = p.boards[PCB].as_ref().unwrap().board();
+        let c = b.component_by_designator("R1").unwrap();
+        (ObjectId::from(c.id), c.position)
+    };
+    click(&mut h, r1.1);
+    assert!(rows(&h).is_empty(), "no list for a part in an enclosure");
+    assert_eq!(sel(&h), [r1.0]);
+    click(&mut h, at(0.0, 0.0));
+    assert!(rows(&h).is_empty());
+    assert_eq!(sel(&h), [pour], "the smaller area first");
+    // a click on the selected pour offers both areas
+    click(&mut h, at(0.0, 0.0));
+    let ids: Vec<u64> = rows(&h).iter().map(|x| x.0).collect();
+    assert_eq!(ids, [pour.0, body.0]);
+    h.key_press(egui::Key::Escape);
+    h.run();
+    // a frame around the two tracks from bare board
+    let [top, bottom] = two_tracks(&mut h);
+    click(&mut h, r1.1);
+    let steps = |h: &mut Harness<'static, TracetiumApp>| {
+        let p = h.state_mut().project.as_mut().unwrap();
+        p.board_editor(PCB).unwrap().undo_depth()
+    };
+    let before = steps(&mut h);
+    drag(&mut h, at(-120.0, 120.0), at(120.0, -120.0));
+    assert_eq!(steps(&mut h), before, "nothing moved");
+    let mut got = sel(&h);
+    got.sort_by_key(|i| i.0);
+    assert_eq!(got, [top, bottom]);
+    // the selected enclosure dragged with a track: the track moves, the enclosure stays and Messages says so (the
+    // writer cannot save a moved free body)
+    let place = |h: &mut Harness<'static, TracetiumApp>| {
+        let p = h.state_mut().project.as_mut().unwrap();
+        let ed = p.board_editor(PCB).unwrap();
+        ed.board
+            .bodies()
+            .get(tr_model::BodyId(body.0))
+            .unwrap()
+            .outline
+            .bbox()
+    };
+    let home = place(&mut h);
+    let p = h.state_mut().project.as_mut().unwrap();
+    p.board_selection.insert(PCB.into(), vec![body, bottom]);
+    h.run();
+    drag(&mut h, at(-120.0, 120.0), at(-60.0, 120.0));
+    assert_eq!(place(&mut h), home);
+    assert_eq!(steps(&mut h), before + 1);
+    let said = h.state().messages.join("\n");
+    assert!(said.contains("1 free 3D body(s) not moved"), "{said}");
 }
