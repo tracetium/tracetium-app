@@ -2720,6 +2720,20 @@ $mlibSaved = @(
 $mlibOk = (@($mlibSaved | Where-Object { $_ -ne $true }).Count -eq 0) -and ($mlibSaved.Count -eq 11) -and ($umlib.ok -eq $true) -and ($umlib.steps_done -eq $umlib.steps_total)
 $sheetsOk = $sheetsOk -and $mlibOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $mlibOk'
 Write-Host "Q-302/Q-330 mcp_lib $($umlib.ok) $($umlib.steps_done)/$($umlib.steps_total) saved $($mlibSaved -join ',')"
+# QUEUE Q-430: ui-script mcp_harness is an MCP client that calls harness_library_summary, connector_family, mating_parts
+# and contact_options of the installed app on the synthetic board and harness library of hlmate, without and with the
+# library in Preferences. The tools only read: the board and the library keep the bytes this script wrote (Set-Content
+# ends every line with CRLF, so the hashes differ from install_test.sh's LF text).
+$umhl = Read-Json (Join-Path $Out "ui_script_mcp_harness.json")
+$mhlSha = [System.Security.Cryptography.SHA256]::Create()
+function Mhl-Sha([string]$Name) { $mhlP = Join-Path (Join-Path $Out "sample_mcp_harness") $Name; if (Test-Path -LiteralPath $mhlP) { return (($mhlSha.ComputeHash([System.IO.File]::ReadAllBytes($mhlP)) | ForEach-Object { $_.ToString('x2') }) -join '') } else { return "" } }
+$mhlSame = @(
+  ((Mhl-Sha "demo.kicad_pcb") -eq 'acf6bb83182bfcf6bba13066c22151c0f6643a645964f3321efbaca4596a78fe'),
+  ((Mhl-Sha "Syn.TrHlib") -eq '8ee719797248dfb4ace71e1a4c01ba3c3f83469dd560f894f6fd706ea4218ff7')
+)
+$mhlOk = (@($mhlSame | Where-Object { $_ -ne $true }).Count -eq 0) -and ($mhlSame.Count -eq 2) -and ($umhl.ok -eq $true) -and ($umhl.steps_done -eq $umhl.steps_total) -and ($umhl.steps_total -eq 7)
+$sheetsOk = $sheetsOk -and $mhlOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $mhlOk'
+Write-Host "Q-430 mcp_harness $($umhl.ok) $($umhl.steps_done)/$($umhl.steps_total) unchanged $($mhlSame -join ',')"
 # QUEUE Q-094 phases 2, 3, 5, 6: a native KiCad project opened by path, its sheets (kicad_sch) and its board (kicad_pcb).
 # kicad_sch drags R4 on the child sheet and saves: load.kicad_sch must be the patched KiCad file (same format line,
 # the symbol and its value field 7.62 mm further left, the two wires re-shaped into four). kicad_pcb drags the via
