@@ -479,3 +479,136 @@ fn folder_and_global_command_ask_in_the_same_order() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The question does not block the windows behind it: a document modified while it is open is asked about as well.
+#[test]
+fn a_change_made_during_the_question_is_asked_about_before_the_exit() {
+    let (mut h, dir, asm, lib) = mixed("meanwhile");
+    edit_asm(&mut h, &dir, &asm);
+    menu(&mut h, "File", "Exit");
+    assert!(asks(&h, "Sys.TrMbd"));
+    edit_lib(&mut h, &lib, "F1");
+    edit_child(&mut h);
+    click(&mut h, "Don't Save");
+    assert!(h.state().requests.is_empty(), "two documents are modified");
+    assert!(asks(&h, "Lib.TrHlib"));
+    click(&mut h, "Save");
+    assert!(asks(&h, CHILD));
+    click(&mut h, "Don't Save");
+    assert!(h.state().requests.contains(&AppRequest::Exit));
+    assert_eq!(families(&lib), ["F1"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Close Project with a sheet that has no tab, modified during the question.
+#[test]
+fn close_project_asks_for_a_sheet_without_a_tab_modified_during_the_question() {
+    let (mut h, dir, asm, _) = mixed("notab");
+    edit_asm(&mut h, &dir, &asm);
+    let tab = Tab::Document(CHILD.into());
+    let at = h.state().dock().find_tab(&tab).unwrap();
+    h.state_mut().dock_mut().remove_tab(at);
+    run(&mut h);
+    menu(&mut h, "Window", "Close All");
+    assert!(asks(&h, "Sys.TrMbd"));
+    edit_child(&mut h);
+    click(&mut h, "Don't Save");
+    assert!(h.state().project.is_some() && asks(&h, CHILD));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn enter(h: &mut H, pressed: bool) {
+    h.event(egui::Event::Key {
+        key: egui::Key::Enter,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+}
+
+/// Enter on the menu entry runs the command; the same press, still held, answers nothing.
+#[test]
+fn the_enter_that_runs_the_command_does_not_answer_the_question() {
+    let (mut h, dir, asm, lib) = mixed("menukey");
+    edit_asm(&mut h, &dir, &asm);
+    edit_lib(&mut h, &lib, "F1");
+    let before = std::fs::read(&asm).unwrap();
+    h.get_by_label("Window").click();
+    h.run();
+    h.get_by_label("Close Documents").focus();
+    h.run();
+    for _ in 0..5 {
+        // a held key: egui marks every press after the first as a repeat
+        enter(&mut h, true);
+        h.step();
+    }
+    assert!(asks(&h, "Sys.TrMbd"));
+    assert_eq!(std::fs::read(&asm).unwrap(), before);
+    // released and pressed again: Save, once
+    enter(&mut h, false);
+    h.step();
+    for _ in 0..5 {
+        enter(&mut h, true);
+        h.step();
+    }
+    assert_ne!(std::fs::read(&asm).unwrap(), before);
+    assert!(asks(&h, "Lib.TrHlib"), "one press answers one question");
+    assert!(families(&lib).is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Enter and Esc in a text field behind the question belong to the field.
+#[test]
+fn enter_in_a_field_behind_the_question_does_not_answer_it() {
+    let (mut h, dir, asm, lib) = free_only("behind");
+    edit_asm(&mut h, &dir, &asm);
+    edit_lib(&mut h, &lib, "F1");
+    let before = std::fs::read(&asm).unwrap();
+    h.state_mut().close_assembly(&asm);
+    run(&mut h);
+    assert!(asks(&h, "Sys.TrMbd"));
+    for key in [egui::Key::Enter, egui::Key::Escape] {
+        let d = h.state_mut().harness_docs.get_mut(&lib).unwrap();
+        let row = d.lib.families[0].id;
+        d.begin_edit(Table::Families, row, Col::Name);
+        run(&mut h);
+        assert!(h.ctx.text_edit_focused(), "the cell has the keyboard");
+        h.key_press(key);
+        run(&mut h);
+        assert!(asks(&h, "Sys.TrMbd"), "{key:?} did not answer");
+        h.state_mut().harness_docs.get_mut(&lib).unwrap().edit = None;
+        run(&mut h);
+    }
+    assert_eq!(std::fs::read(&asm).unwrap(), before);
+    // without a field the key answers
+    h.key_press(egui::Key::Escape);
+    run(&mut h);
+    assert!(h.state().close_prompt.is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A refused placement together with a designator still being typed: the refusal is not lost.
+#[test]
+fn a_typed_designator_does_not_hide_a_refused_placement() {
+    let (mut h, dir, asm, _) = free_only("both");
+    edit_asm(&mut h, &dir, &asm);
+    assert!(h.state_mut().save_assembly(&asm));
+    let d = h.state_mut().assembly_docs.get_mut(&asm).unwrap();
+    let id = d.rows()[0];
+    d.begin_rename(id);
+    d.rename.as_mut().unwrap().text = "MB7".into();
+    d.set_placement_text(id, Field::Origin(Axis::X), "abc")
+        .unwrap_err();
+    h.state_mut().close_assembly(&asm);
+    h.step();
+    assert!(h.state().close_prompt.is_some());
+    h.state_mut().answer_close_prompt(Some(true));
+    assert!(h.state().assembly_docs.contains_key(&asm), "stays open");
+    let last = h.state().messages.last().unwrap();
+    assert!(
+        last.contains("Sys.TrMbd not saved") && last.contains("abc"),
+        "{last}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

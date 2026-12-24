@@ -1883,6 +1883,11 @@ pub struct TracetiumApp {
     pub assembly_import: Option<assembly_doc::ImportDialog>,
     /// The user answered the exit prompt: the next window close request goes through.
     exit_confirmed: bool,
+    /// The answer an Enter or Esc of this frame gives to the save question (`closecmd`).
+    close_key: Option<Option<bool>>,
+    /// A text field had the keyboard when the save question was last drawn (egui drops the focus on Esc before the
+    /// next frame starts).
+    close_key_field: bool,
     /// Q-212 (data loss): Save / close tab / exit asked while a text field still holds a typed, unconfirmed value –
     /// the field was made to give up the keyboard (it commits on that, like Enter) and the command runs two frames
     /// later, after the commit: (frame of the request, command).
@@ -1935,6 +1940,8 @@ impl TracetiumApp {
             assembly_open: None,
             assembly_import: None,
             exit_confirmed: false,
+            close_key: None,
+            close_key_field: false,
             draft_cmd: None,
             egui_ctx: None,
             annotate: None,
@@ -5387,6 +5394,7 @@ impl TracetiumApp {
         self.assembly_keys(ui);
         self.all_recent_keys(ui);
         self.messages.extend(propfield::take_messages(ui.ctx()));
+        self.take_close_key(ui.ctx());
         self.draft_commands(ui);
         self.finish_recent_pending();
         // menu commands, keys and the panels of this frame work on the active document: its file's length grid

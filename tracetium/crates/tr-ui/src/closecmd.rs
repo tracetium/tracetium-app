@@ -236,12 +236,12 @@ impl TracetiumApp {
             Tab::Assembly(k) => {
                 let ctx = self.egui_ctx.clone();
                 self.assembly_docs.get_mut(k).is_some_and(|d| {
-                    let name = d.commit_rename().is_err();
-                    // a refused placement stays in its field with the reason: `placement_refusal`
+                    // a refused placement stays in its field with the reason: `placement_refusal`. It holds for this
+                    // revision only, so a designator still being typed is not taken then: it would hide the refusal
                     if let Some(c) = &ctx {
                         let _ = assembly_props::take_typed_placement(c, d);
                     }
-                    name || d.placement_refusal().is_some() || d.is_dirty()
+                    d.placement_refusal().is_some() || d.commit_rename().is_err() || d.is_dirty()
                 })
             }
             _ => false,
@@ -339,7 +339,8 @@ impl TracetiumApp {
         }
         self.drop_document(&t);
         cp.docs.append(&mut cp.rest);
-        self.ask_or_finish(cp.docs, cp.then);
+        // the question does not block the windows behind it: what was modified meanwhile is asked about too
+        self.close_tabs_now(cp.docs, cp.then);
     }
 
     /// Save of the close question. False = not written, the document has to stay.
@@ -375,6 +376,38 @@ impl TracetiumApp {
         }
     }
 
+    /// Start of a frame: the Enter or Esc that answers the save question. Only a key pressed while the question was
+    /// already on the screen counts, not the one that ran the close command and not the repeats of a held key; a text
+    /// field that has the keyboard keeps both keys, and Esc goes to a dialog in front first.
+    pub(crate) fn take_close_key(&mut self, ctx: &egui::Context) {
+        self.close_key = None;
+        let field = std::mem::take(&mut self.close_key_field);
+        // a second pass of the same frame sees the same events again
+        if self.close_prompt.is_none()
+            || ctx.current_pass_index() > 0
+            || field
+            || focused_text_field(ctx).is_some()
+        {
+            return;
+        }
+        let dialog = ctx.data(|d| {
+            d.get_temp::<egui::LayerId>(egui::Id::new(crate::DIALOG_FRONT))
+                .is_some()
+        });
+        let pressed = |key: egui::Key| {
+            ctx.input(|i| {
+                i.events.iter().any(|e| {
+                    matches!(e, egui::Event::Key { key: k, pressed: true, repeat: false, .. } if *k == key)
+                })
+            })
+        };
+        if pressed(egui::Key::Escape) && !dialog {
+            self.close_key = Some(None);
+        } else if pressed(egui::Key::Enter) {
+            self.close_key = Some(Some(true));
+        }
+    }
+
     /// The save question (RefEDA "Confirm": Save / Don't Save / Cancel; Enter = Save, Esc = Cancel).
     pub(crate) fn close_prompt_window(&mut self, ui: &mut egui::Ui) {
         let Some(cp) = self.close_prompt.clone() else {
@@ -384,6 +417,7 @@ impl TracetiumApp {
             self.close_prompt = None;
             return;
         };
+        self.close_key_field = focused_text_field(ui.ctx()).is_some();
         let mut answer: Option<Option<bool>> = None;
         let mut open = true;
         prompt_window(ui.ctx(), "Save Changes")
@@ -413,12 +447,11 @@ impl TracetiumApp {
                     }
                 });
             });
-        if !open || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        if !open {
             answer = Some(None);
-        } else if answer.is_none() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-            answer = Some(Some(true));
         }
-        if let Some(a) = answer {
+        // a button that has the keyboard answers itself
+        if let Some(a) = answer.or(self.close_key.take()) {
             self.answer_close_prompt(a);
         }
     }
