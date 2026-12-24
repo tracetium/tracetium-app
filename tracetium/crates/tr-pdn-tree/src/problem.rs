@@ -1,12 +1,14 @@
 //! The devices of a document as the solvers take them ([`tr_pdn::Device`]), in SI units.
 
 use tr_conn::Netlist;
-use tr_pdn::{Assumption, Device, DeviceId, DeviceTerminal, NetKey, PdnError, PinRef};
+use tr_pdn::{
+    Assumption, Device, DeviceId, DeviceTerminal, Material, MeshSettings, NetKey, PdnError, PinRef,
+};
 
 use crate::link;
 use crate::settings::{
-    DeviceKind, Limit, Limits, LoadCurrent, Pins, PowerDevice, PowerNet, PowerNetwork,
-    RegulatorInput,
+    Copper, Detail, DeviceKind, Limit, Limits, LoadCurrent, Pins, PowerDevice, PowerNet,
+    PowerNetwork, RegulatorInput, ASSUMED_TEMPERATURE_MC,
 };
 
 /// Turns the document's devices into contract devices, in document order.
@@ -51,6 +53,46 @@ pub fn limits(limits: &Limits) -> tr_pdn::Limits {
         max_drop_fraction: si(limits.max_drop_ppm, 1e6),
         max_current_density: si(limits.max_current_density, 1.0),
         max_barrel_current: si(limits.max_barrel_current_ua, 1e6),
+    }
+}
+
+/// Material of the copper at the document's temperature.
+pub fn material(copper: &Copper) -> Material {
+    let mc = copper.temperature_mc.unwrap_or(ASSUMED_TEMPERATURE_MC);
+    Material::annealed_copper(mc as f64 / 1e3)
+}
+
+/// Thickness of the copper on hole walls in metres, `None` when it is not given.
+pub fn plating(copper: &Copper) -> Option<f64> {
+    copper.plating_nm.map(|nm| nm as f64 / 1e9)
+}
+
+/// Mesh edges of a choice of detail. The lengths are this crate's own choice (UNVERIFIED on real boards): `Normal`
+/// puts four elements across a track of 2 mm.
+pub fn mesh(detail: Detail) -> MeshSettings {
+    let (max_mm, min_mm) = match detail {
+        Detail::Coarse => (1.0, 0.1),
+        Detail::Normal => (0.5, 0.05),
+        Detail::Fine => (0.25, 0.025),
+    };
+    MeshSettings {
+        max_edge_m: max_mm / 1e3,
+        min_edge_m: min_mm / 1e3,
+    }
+}
+
+/// Code of the assumption of [`copper_assumptions`].
+pub const TEMPERATURE_ASSUMED: &str = "copper-temperature";
+
+/// The copper temperature as an assumption while the user has not given one.
+pub fn copper_assumptions(copper: &Copper) -> Vec<Assumption> {
+    let text = format!(
+        "copper at {} °C, no temperature was given; hotter copper has a higher resistance (about 0.4 % per °C)",
+        ASSUMED_TEMPERATURE_MC / 1000
+    );
+    match copper.temperature_mc {
+        None => vec![Assumption::new(TEMPERATURE_ASSUMED, text)],
+        Some(_) => Vec::new(),
     }
 }
 

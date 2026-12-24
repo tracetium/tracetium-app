@@ -453,7 +453,11 @@ fn the_bill_of_materials_comes_from_the_board_or_from_the_compiled_schematic() {
         .unwrap();
     assert_eq!(
         pnp.bytes,
-        tr_out::assembly::pick_and_place_csv(&board, &Default::default(), &Default::default())
+        tr_out::assembly::pick_and_place_csv(
+            &board,
+            &Default::default(),
+            &tr_out::assembly::PnpOptions::beside_gerber()
+        )
     );
     assert!(!String::from_utf8_lossy(&pnp.bytes).contains("R7"));
     // saved: the manifest in the zip says so
@@ -482,4 +486,109 @@ fn the_bill_of_materials_comes_from_the_board_or_from_the_compiled_schematic() {
     assert_eq!(m["bom_source"], "board");
     assert_eq!(again, from_board);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The board file has an origin of its own: the package is the one of the same board without it, so the parts still
+/// stand on their pads – also when a variant's own values write the placement file again.
+#[test]
+fn the_placement_of_the_package_counts_from_the_origin_of_its_gerber_files() {
+    let package = |tag: &str, prepare: &dyn Fn(&std::path::Path), variant: Option<&str>| {
+        let (mut h, dir) = harness_with(tag, BOARD, prepare);
+        h.state_mut().variant = variant.map(Into::into);
+        h.state_mut().open_order_pcb(BOARD);
+        built(&mut h);
+        let (pkg, _) = h.state().order_pcb.as_ref().unwrap().built.clone().unwrap();
+        let (board, _) = tr_io_refeda::pcbdoc::read_pcbdoc(&dir.join(BOARD)).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        let text = |name: &str| {
+            let f = pkg.files.iter().find(|f| f.name == name).unwrap();
+            String::from_utf8(f.bytes.clone()).unwrap()
+        };
+        let files = ["assembly/pick_place.csv", "gerber/copper_l1.gbr"].map(text);
+        (files, board.origin())
+    };
+    let own_origin = |dir: &std::path::Path| {
+        let file = dir.join(BOARD);
+        let mut bytes = std::fs::read(&file).unwrap();
+        let (old, new) = (
+            b"|ORIGINX=0mil|ORIGINY=0mil|",
+            b"|ORIGINX=9mil|ORIGINY=8mil|",
+        );
+        let at: Vec<usize> = (0..bytes.len())
+            .filter(|i| bytes[*i..].starts_with(old))
+            .collect();
+        assert_eq!(at.len(), 1);
+        bytes[at[0]..][..new.len()].copy_from_slice(new);
+        std::fs::write(&file, bytes).unwrap();
+    };
+    for (variant, value) in [(None, "10k"), (Some("R1 22k"), "22k")] {
+        let ([placed, copper], origin) = package("origin0", &|_| {}, variant);
+        assert_eq!(origin, tr_model::Point::ORIGIN);
+        // R1 stands between its two pads
+        assert!(
+            placed.contains(&format!("R1,{value},R0603,Top,15.2400,15.2400,")),
+            "{placed}"
+        );
+        for pad in ["X14478000Y15240000D03*", "X16002000Y15240000D03*"] {
+            assert!(copper.contains(pad), "{pad}");
+        }
+        let (files, origin) = package("origin9", &own_origin, variant);
+        let mil = tr_model::mil;
+        assert_eq!(origin, tr_model::Point::new(mil(9.0), mil(8.0)));
+        assert_eq!(files, [placed, copper]);
+    }
+}
+
+/// The operations of a Gerber file: flashes, draws and regions.
+fn operations(gerber: &[u8]) -> usize {
+    let text = String::from_utf8_lossy(gerber);
+    let of = |what: &str| text.lines().filter(|l| l.ends_with(what)).count();
+    of("D03*") + of("D01*") + of("G36*")
+}
+
+/// QUEUE Q-288: a part the current variant does not fit gets no paste in the order package, in the Gerber files and in
+/// those of an OutJob; copper and mask stay, and Messages says it. Without a variant every part has its paste.
+#[test]
+fn the_paste_of_every_gerber_output_follows_the_variant() {
+    let note = "[Info] No paste for 1 part the current variant does not fit";
+    let mut pads = Vec::new();
+    for variant in [None, Some("Without R1".to_string())] {
+        let tag = format!("paste-{}", variant.is_some());
+        let (mut h, dir) = harness(&tag, BOARD);
+        h.state_mut().variant = variant.clone();
+        // the order package
+        h.state_mut().open_order_pcb(BOARD);
+        built(&mut h);
+        let (pkg, _) = h.state().order_pcb.as_ref().unwrap().built.clone().unwrap();
+        let of = |n: &str| operations(&pkg.files.iter().find(|f| f.name == n).unwrap().bytes);
+        let order = ["paste_top", "mask_top", "copper_l1"].map(|n| of(&format!("gerber/{n}.gbr")));
+        // File › Fabrication Outputs › Gerber Files + NC Drill
+        let files = h
+            .state_mut()
+            .generate_outputs(BOARD, tr_ui::OutputKind::Gerber);
+        let file = |ends: &str| {
+            let path = files.iter().find(|p| p.ends_with(ends)).unwrap();
+            operations(&std::fs::read(path).unwrap())
+        };
+        let gerber = ["paste_top.gbr", "mask_top.gbr", "copper_l1.gbr"].map(file);
+        assert_eq!(gerber, order);
+        let said = h.state().messages.iter().any(|m| m == note);
+        assert_eq!(said, variant.is_some(), "{:?}", h.state().messages);
+        // the Gerber X2 output of the OutJob
+        let files = h.state_mut().generate_outjob("Demo.OutJob");
+        let paste = files.iter().find(|p| {
+            let name = p.file_name().unwrap().to_string_lossy();
+            name.contains("Paste") && name.contains("Top")
+        });
+        let paste = operations(&std::fs::read(paste.expect("a paste file")).unwrap());
+        assert_eq!(paste, gerber[0]);
+        let said = h.state().messages.iter().filter(|m| m.contains("No paste"));
+        let want = "[Info] Gerber X2 Files: No paste for 1 part the current variant does not fit";
+        let want: Vec<&str> = variant.iter().map(|_| want).collect();
+        assert_eq!(said.collect::<Vec<_>>(), want);
+        pads.push(gerber);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    assert!(pads[0][0] > pads[1][0], "{pads:?}");
+    assert_eq!(pads[0][1..], pads[1][1..]);
 }

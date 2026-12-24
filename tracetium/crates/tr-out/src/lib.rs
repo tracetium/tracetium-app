@@ -95,9 +95,35 @@ pub struct FabOptions {
     pub silk_clip: Option<silk_clip::ClipOptions>,
 }
 
+/// Count the coordinates of a Gerber or Excellon file of this crate from `origin` (nm) instead of the absolute origin;
+/// other files stay. A coordinate the move takes out of the coordinate format joins the file's report.
+pub fn count_from_origin(file: &mut OutFile, origin: (i64, i64)) {
+    let shift = match file.name.rsplit_once('.') {
+        Some((_, "gbr")) => gerber::relative_to_origin,
+        Some((_, "drl")) => excellon::relative_to_origin,
+        _ => return,
+    };
+    fmt::take_clamped(); // count this file's clamped coordinates only
+    file.bytes = shift(&file.bytes, origin);
+    let clamped = fmt::take_clamped();
+    if clamped > 0 {
+        file.skipped.push((fmt::CLAMPED_WHAT, clamped));
+    }
+}
+
 /// One layer image as the fabrication set writes it (silk clipped when `fab.silk_clip` asks for it).
 pub fn fab_layer_image(board: &Board, layer: OutLayer, fab: &FabOptions) -> gerber::LayerImage {
-    let mut img = image::layer_image(board, layer);
+    fab_layer_image_fitted(board, layer, fab, &Default::default())
+}
+
+/// [`fab_layer_image`] without the paste of the components in `omit` (not fitted, [`assembly::Variant::not_fitted_ids`]).
+fn fab_layer_image_fitted(
+    board: &Board,
+    layer: OutLayer,
+    fab: &FabOptions,
+    omit: &std::collections::HashSet<tr_model::ComponentId>,
+) -> gerber::LayerImage {
+    let mut img = image::layer_image_fitted(board, layer, omit);
     if let (OutLayer::Silk(s), Some(c)) = (layer, fab.silk_clip) {
         let mask = image::layer_image(board, OutLayer::Mask(s));
         let rep = silk_clip::clip_silk_to_mask(&mut img, &mask, c);
@@ -112,16 +138,18 @@ pub fn fab_layer_image(board: &Board, layer: OutLayer, fab: &FabOptions) -> gerb
 /// the Gerber set, IPC-2581 and ODB++ – run 24). Crate-internal; a layer not in the cache is built as usual.
 pub(crate) type ImageCache = std::collections::HashMap<OutLayer, gerber::LayerImage>;
 
-/// [`fab_layer_image`], taken from `cache` when it holds the layer.
+/// [`fab_layer_image`] for the components not in `omit`, taken from `cache` when it holds the layer (the cache
+/// holds silk only, which every variant shares).
 pub(crate) fn fab_layer_image_cached(
     board: &Board,
     layer: OutLayer,
     fab: &FabOptions,
+    omit: &std::collections::HashSet<tr_model::ComponentId>,
     cache: Option<&ImageCache>,
 ) -> gerber::LayerImage {
     match cache.and_then(|c| c.get(&layer)) {
         Some(img) => img.clone(),
-        None => fab_layer_image(board, layer, fab),
+        None => fab_layer_image_fitted(board, layer, fab, omit),
     }
 }
 
@@ -149,21 +177,35 @@ fn silk_cache(board: &Board, fab: &FabOptions) -> ImageCache {
 
 /// [`fabrication_set`] with [`FabOptions`].
 pub fn fabrication_set_with(board: &Board, opts: &GerberOptions, fab: &FabOptions) -> Vec<OutFile> {
-    fabrication_set_cached(board, opts, fab, None)
+    fabrication_set_cached(board, &assembly::Variant::default(), opts, fab, None)
+}
+
+/// [`fabrication_set_with`] for an assembly variant: the paste files leave out the parts the variant does not fit;
+/// copper, mask, silk and drills are the same for every variant.
+pub fn fabrication_set_variant(
+    board: &Board,
+    variant: &assembly::Variant,
+    opts: &GerberOptions,
+    fab: &FabOptions,
+) -> Vec<OutFile> {
+    fabrication_set_cached(board, variant, opts, fab, None)
 }
 
 fn fabrication_set_cached(
     board: &Board,
+    variant: &assembly::Variant,
     opts: &GerberOptions,
     fab: &FabOptions,
     cache: Option<&ImageCache>,
 ) -> Vec<OutFile> {
     let layers = gerber_layers_named(board, &opts.names);
+    let omit = variant.not_fitted_ids(board);
+    let omit = &omit;
     let mut files: Vec<OutFile> = std::thread::scope(|s| {
         let mut hs = Vec::new();
         for (layer, name) in &layers {
             hs.push(s.spawn(move || {
-                let mut img = fab_layer_image_cached(board, *layer, fab, cache);
+                let mut img = fab_layer_image_cached(board, *layer, fab, omit, cache);
                 image::flash_mask_paste_fills(&mut img, board, *layer);
                 image::flash_npth_pads(&mut img, board, *layer);
                 image::split_pour_holes(&mut img, board, *layer);
@@ -203,7 +245,8 @@ pub fn output_package(
 }
 
 /// [`output_package`] with [`FabOptions`]: the silk clip applies to the Gerber set, IPC-2581 and ODB++ alike (the
-/// documentation PDF keeps the silk as drawn).
+/// documentation PDF keeps the silk as drawn), and so does the variant: their paste layers leave out the parts it does
+/// not fit.
 pub fn output_package_with(
     board: &Board,
     variant: &assembly::Variant,
@@ -212,7 +255,7 @@ pub fn output_package_with(
 ) -> Vec<OutFile> {
     let cache = silk_cache(board, fab);
     let cache = Some(&cache);
-    let mut files = fabrication_set_cached(board, opts, fab, cache);
+    let mut files = fabrication_set_cached(board, variant, opts, fab, cache);
     files.push(gbrjob::gerber_job(board, &files, opts));
     let ipc = netlist::ipc356(board);
     let plain = |name: &str, bytes: Vec<u8>| OutFile {
@@ -229,7 +272,7 @@ pub fn output_package_with(
     files.push(plain("netlist.net", netlist::protel_netlist(board)));
     files.push(plain(
         "pick_place.csv",
-        assembly::pick_and_place_csv(board, variant, &Default::default()),
+        assembly::pick_and_place_csv(board, variant, &assembly::PnpOptions::beside_gerber()),
     ));
     files.push(plain("bom.csv", assembly::bom_csv(board, variant)));
     // a component layer is its attributes: without them its flashes would say nothing
@@ -277,6 +320,7 @@ pub fn output_package_with(
         board,
         &odbpp::OdbOptions {
             silk_clip: fab.silk_clip,
+            variant: variant.clone(),
             ..Default::default()
         },
         cache,

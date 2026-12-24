@@ -290,9 +290,108 @@ pub fn write_excellon(set: &DrillSet, copper_layers: u8, opts: &GerberOptions) -
     out
 }
 
+/// A decimal of [`push_dec`] (`-0.0254`) in nm; `None` = not one.
+fn parse_dec(text: &str) -> Option<Nm> {
+    let (neg, digits) = match text.strip_prefix('-') {
+        Some(d) => (true, d),
+        None => (false, text),
+    };
+    let (int, frac) = digits.split_once('.')?;
+    if frac.len() > 6 || !(int.bytes().chain(frac.bytes())).all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let nm = int.parse::<Nm>().ok()?.checked_mul(1_000_000)?;
+    let nm = nm.checked_add(format!("{frac:0<6}").parse().ok()?)?;
+    Some(if neg { -nm } else { nm })
+}
+
+/// A drill file of [`write_excellon`] with its coordinates counted from `origin` (nm) – the twin of
+/// [`crate::gerber::relative_to_origin`], so that the holes and the copper of one set agree.
+pub fn relative_to_origin(bytes: &[u8], origin: (Nm, Nm)) -> Vec<u8> {
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return bytes.to_vec();
+    };
+    if origin == (0, 0) {
+        return bytes.to_vec();
+    }
+    let mut out = Vec::with_capacity(bytes.len() + 64);
+    for line in text.split_inclusive('\n') {
+        // `X…Y…`, `G00X…Y…` or `G01X…Y…`; comments, tools and commands have no such pair
+        let hit = line
+            .trim_end()
+            .split_once('X')
+            .filter(|(code, _)| matches!(*code, "" | "G00" | "G01"))
+            .and_then(|(code, xy)| {
+                let (x, y) = xy.split_once('Y')?;
+                Some((code, Pt::new(parse_dec(x)?, parse_dec(y)?)))
+            });
+        match hit {
+            Some((code, p)) => {
+                out.extend_from_slice(code.as_bytes());
+                let (x, y) = (p.x.saturating_sub(origin.0), p.y.saturating_sub(origin.1));
+                push_xy(&mut out, Pt::new(x, y));
+                out.push(b'\n');
+            }
+            None => out.extend_from_slice(line.as_bytes()),
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod t {
     use super::*;
+
+    #[test]
+    fn a_file_counted_from_an_origin_is_the_file_of_the_moved_holes() {
+        let set = |o: (Nm, Nm)| {
+            let p = |x: Nm, y: Nm| Pt::new(x - o.0, y - o.1);
+            DrillSet {
+                span: Span::Pth,
+                tools: vec![(
+                    (300_000, DrillFunc::ViaDrill),
+                    vec![
+                        Hit::Drill(p(1_000_000, 2_500_000)),
+                        Hit::Drill(p(-254, 7)),
+                        Hit::Slot(p(0, 0), p(25_400_000, -12_700_001)),
+                    ],
+                )],
+                skipped: Default::default(),
+            }
+        };
+        let write = |o| write_excellon(&set(o), 4, &GerberOptions::default());
+        for o in [(0, 0), (25_400_000, 12_700_000), (-3, 999_999)] {
+            let got = String::from_utf8(relative_to_origin(&write((0, 0)), o)).unwrap();
+            assert_eq!(got, String::from_utf8(write(o)).unwrap());
+        }
+    }
+
+    /// An origin far off the board: the move ends at the limit of the format, is reported by the moved file and leaves
+    /// no count behind for the next one.
+    #[test]
+    fn a_far_origin_is_clamped_and_reported() {
+        let file = |name: &str, bytes: &[u8]| crate::OutFile {
+            name: name.into(),
+            bytes: bytes.to_vec(),
+            skipped: Vec::new(),
+        };
+        for far in [-20_000_000_000, i64::MIN] {
+            let mut drill = file("drill_pth.drl", b"T1\nX1.0Y2.0\nM30\n");
+            crate::count_from_origin(&mut drill, (far, 0));
+            let text = String::from_utf8(drill.bytes).unwrap();
+            assert_eq!(text, "T1\nX9999.999999Y2.000000\nM30\n");
+            assert_eq!(drill.skipped, vec![(crate::fmt::CLAMPED_WHAT, 1)]);
+            let mut copper = file("top.gbr", b"%FSLAX46Y46*%\nX1000000Y2000000D03*\n");
+            crate::count_from_origin(&mut copper, (far, 0));
+            let text = String::from_utf8(copper.bytes).unwrap();
+            assert!(text.ends_with("X9999999999Y2000000D03*\n"), "{text}");
+            assert_eq!(copper.skipped, vec![(crate::fmt::CLAMPED_WHAT, 1)]);
+            assert_eq!(crate::fmt::take_clamped(), 0);
+        }
+        let mut other = file("job.gbrjob", b"X1Y1");
+        crate::count_from_origin(&mut other, (5, 5));
+        assert_eq!(other.bytes, b"X1Y1");
+    }
 
     #[test]
     fn small_drill_exact() {

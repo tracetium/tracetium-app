@@ -279,7 +279,7 @@ impl ParamManager {
                 id: o.id,
                 name: o.name.clone(),
                 text: o.text.clone(),
-                locked: o.locked,
+                locked: o.lock_closed(),
             });
         }
         for r in &mut self.rows[first..] {

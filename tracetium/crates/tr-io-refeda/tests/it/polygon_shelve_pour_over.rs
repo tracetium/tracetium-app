@@ -2,7 +2,7 @@
 //! measured in RefEDA (N-051, tests-local/refeda-session/N051_Polygons6.txt): SHELVED=TRUE + RESTORELAYER=<layer>
 //! (LAYER unchanged, the poured region stays in the file, the reader gives the pour no copper); not shelved =
 //! SHELVED=FALSE + RESTORELAYER=UNKNOWN; Pour Over = POUROVERSTYLE 0 / 1 / 2 with POUROVER=TRUE only for 1.
-//! A shelved pour with a net is refused (RESTORENET of a net pour not measured). Synthetic sample.
+//! Q-440 (measured): a shelved pour with a net has RESTORENET = the NAME of the net, `NET` stays. Synthetic sample.
 use std::io::Read;
 use tr_io_refeda::pcbdoc::read_pcbdoc_bytes;
 use tr_io_refeda::pcbwrite::write_pcbdoc;
@@ -278,19 +278,126 @@ fn added_shelved_pour_is_saved() {
     );
 }
 
-#[test]
-fn shelved_pour_with_a_net_is_refused_with_a_sentence() {
-    let t = tmp("shelve_net");
-    let bytes0 = sample(&t);
+/// The keys of a shelve in record order.
+fn shelve_keys(rec: &str) -> String {
+    rec.split('|')
+        .filter(|kv| kv.starts_with("SHELVED=") || kv.starts_with("RESTORE"))
+        .collect::<Vec<_>>()
+        .join("|")
+}
+
+/// The sample with its GND pour shelved and saved.
+fn shelved_gnd(t: &Tmp) -> (Vec<u8>, Vec<u8>, tr_model::PolygonId) {
+    let bytes0 = sample(t);
     let (board, _) = read_pcbdoc_bytes("t", &bytes0).unwrap();
-    let gnd = board.polygons().iter().next().unwrap();
-    assert!(gnd.net.is_some(), "the sample pour has a net");
-    let mut b = BoardBuilder::from_board(board.clone());
-    {
-        let p = b.polygon_mut(gnd.id).unwrap();
-        p.shelved = true;
-        p.fill = None;
+    let id = board.polygons().iter().next().unwrap().id;
+    assert!(
+        board.polygon(id).unwrap().net.is_some(),
+        "the pour has a net"
+    );
+    let mut b = BoardBuilder::from_board(board);
+    let p = b.polygon_mut(id).unwrap();
+    p.shelved = true;
+    p.fill = None;
+    let bytes1 = save(t, "shelved.PcbDoc", &b.build(), &bytes0).unwrap();
+    (bytes0, bytes1, id)
+}
+
+#[test]
+fn shelved_pour_with_a_net_keeps_the_name_of_its_net() {
+    let t = tmp("shelve_net");
+    let (bytes0, bytes1, id) = shelved_gnd(&t);
+    let (r0, r1) = (&poly_records(&bytes0)[0], &poly_records(&bytes1)[0]);
+    let layer = key(r0, "LAYER").unwrap();
+    assert_eq!(
+        shelve_keys(r1),
+        format!("SHELVED=TRUE|RESTORELAYER={layer}|RESTORENET=GND"),
+        "{r1}"
+    );
+    assert_eq!(key(r1, "NET"), key(r0, "NET"), "the index stays");
+    let (b1, _) = read_pcbdoc_bytes("t", &bytes1).unwrap();
+    let q = b1.polygon(id).unwrap();
+    assert!(q.shelved && q.fill.is_none() && q.net.is_some());
+
+    // another edit of the board leaves the record alone
+    let mut b = BoardBuilder::from_board(b1.clone());
+    let other = b1.nets().iter().find(|n| Some(n.id) != q.net).unwrap().id;
+    b.net_mut(other).unwrap().name = "OTHER".into();
+    let bytes2 = save(&t, "other.PcbDoc", &b.build(), &bytes1).unwrap();
+    assert_eq!(&poly_records(&bytes2)[0], r1);
+
+    // restored: not shelved, no net name to restore
+    let mut b = BoardBuilder::from_board(b1.clone());
+    b.polygon_mut(id).unwrap().shelved = false;
+    let bytes3 = save(&t, "restored.PcbDoc", &b.build(), &bytes1).unwrap();
+    let r3 = &poly_records(&bytes3)[0];
+    assert_eq!(
+        shelve_keys(r3),
+        "SHELVED=FALSE|RESTORELAYER=UNKNOWN|RESTORENET="
+    );
+    assert_eq!(key(r3, "NET"), key(r0, "NET"));
+}
+
+#[test]
+fn a_shelved_pour_follows_its_renamed_or_changed_net_and_layer() {
+    let t = tmp("shelve_rename");
+    let (_, bytes1, id) = shelved_gnd(&t);
+    let (b1, _) = read_pcbdoc_bytes("t", &bytes1).unwrap();
+    let net = b1.polygon(id).unwrap().net.unwrap();
+    // the net renamed, the pour untouched; é is one byte of the file's code page
+    let mut b = BoardBuilder::from_board(b1.clone());
+    b.net_mut(net).unwrap().name = "MASSÉ".into();
+    let bytes2 = save(&t, "renamed.PcbDoc", &b.build(), &bytes1).unwrap();
+    let d = stream(&bytes2, "/Polygons6/Data").unwrap();
+    let want = b"|RESTORENET=MASS\xC9";
+    let at = d.windows(want.len()).position(|w| w == want);
+    let end = at.expect("the new name") + want.len();
+    assert!(matches!(d[end], b'|' | 0), "the whole name");
+
+    // another net given to the shelved pour: index and name; no net: neither
+    let other = b1.nets().iter().find(|n| n.id != net).unwrap().clone();
+    for n in [Some(other.id), None] {
+        let mut b = BoardBuilder::from_board(b1.clone());
+        b.polygon_mut(id).unwrap().net = n;
+        let out = save(&t, "net.PcbDoc", &b.build(), &bytes1).unwrap();
+        let rec = &poly_records(&out)[0];
+        let name = n.map_or("", |_| other.name.as_str());
+        assert_eq!(key(rec, "RESTORENET"), Some(name), "{rec}");
+        assert_eq!(key(rec, "NET").is_some(), n.is_some(), "{rec}");
     }
-    let e = save(&t, "x.PcbDoc", &b.build(), &bytes0).expect_err("not measured");
-    assert!(e.contains("shelved polygon pour with a net"), "{e}");
+
+    // moved to the top layer while shelved: both layer keys follow
+    let mut b = BoardBuilder::from_board(b1.clone());
+    b.polygon_mut(id).unwrap().layer = Layer::Copper(0);
+    let out = save(&t, "layer.PcbDoc", &b.build(), &bytes1).unwrap();
+    let rec = &poly_records(&out)[0];
+    assert_eq!(key(rec, "RESTORELAYER"), Some("TOP"), "{rec}");
+    assert_eq!(key(rec, "LAYER"), Some("TOP"), "{rec}");
+}
+
+#[test]
+fn added_shelved_pour_with_a_net_beside_a_deleted_one_is_saved() {
+    let t = tmp("shelve_add");
+    let (bytes1, _) = with_free_pour(&t);
+    let (b1, _) = read_pcbdoc_bytes("t", &bytes1).unwrap();
+    let gnd = b1.polygons().iter().next().unwrap().clone();
+    let free = b1.polygons().iter().nth(1).unwrap().id;
+    let mut b = BoardBuilder::from_board(b1);
+    b.remove(free);
+    let id = b.add_polygon(
+        "SHELVED_POUR",
+        Layer::Copper(0),
+        Contour::from_points([pt(200.0, 600.0), pt(600.0, 600.0), pt(600.0, 900.0)]),
+        gnd.net,
+        PourSettings::default(),
+    );
+    b.polygon_mut(id).unwrap().shelved = true;
+    let out = save(&t, "new.PcbDoc", &b.build(), &bytes1).unwrap();
+    let recs = poly_records(&out);
+    assert_eq!(recs.len(), 2);
+    assert_eq!(
+        shelve_keys(&recs[1]),
+        "SHELVED=TRUE|RESTORELAYER=TOP|RESTORENET=GND"
+    );
+    assert_ne!(key(&recs[0], "SHELVED"), Some("TRUE"), "{}", recs[0]);
 }

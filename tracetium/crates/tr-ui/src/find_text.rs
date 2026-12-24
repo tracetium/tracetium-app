@@ -66,6 +66,13 @@ pub struct FindText {
     last: Option<Last>,
 }
 
+impl FindText {
+    /// The project of the last search is gone: its matches are too, the query stays.
+    pub(crate) fn forget_results(&mut self) {
+        self.last = None;
+    }
+}
+
 /// The last search: what was asked, of which state of the documents, and its block of Messages lines.
 #[derive(Clone, Debug)]
 struct Last {
@@ -463,7 +470,7 @@ impl crate::TracetiumApp {
             self.messages.push(format!("Find Text: {NO_SHEET}"));
             return;
         }
-        self.replace_text.close(); // one window with a text to find at a time
+        self.replace_text_close(); // one window with a text to find at a time
         self.find_text.open = true;
         self.find_text.focus = true;
     }
