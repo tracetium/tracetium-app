@@ -117,8 +117,8 @@ pub struct ClosePrompt {
     pub rest: Vec<Tab>,
     /// What follows when every document is answered (exit, close the project, open another project).
     pub then: CloseThen,
-    /// Titles of the windows (Q-460) and names of the power analysis setups whose changes the user already gave up for
-    /// this command.
+    /// Titles of the windows (Q-460) and boards of the power analysis setups whose changes the user already gave up
+    /// for this command.
     pub given_up: Vec<String>,
 }
 

@@ -365,10 +365,11 @@ impl TracetiumApp {
     }
 
     /// A setup with unsaved changes the user did not give up yet by an answer for this close command.
-    pub(crate) fn power_setup_to_ask(&mut self, given_up: &[String]) -> Option<String> {
-        let dirty = self.unsaved_power_setups();
-        let mut ask = dirty.into_iter();
-        ask.find(|b| !given_up.contains(&self.power_setup_name(b)))
+    pub(crate) fn power_setup_to_ask(&self, given_up: &[String]) -> Option<String> {
+        // by the board: two boards of one name can have setups of the same name before the first save
+        self.unsaved_power_setups()
+            .into_iter()
+            .find(|b| !given_up.contains(b))
     }
 
     /// Before the project closes: asks for the setup of `board`. The answer goes on with the command.
@@ -417,7 +418,8 @@ impl TracetiumApp {
             .collapsible(false)
             .resizable(false)
             .show(ctx, |ui| {
-                ui.label(format!("Save changes to {name}?"));
+                ui.label(format!("Save changes to {name}?"))
+                    .on_hover_text(&ask.board);
                 ui.horizontal(|ui| {
                     for (text, a) in [
                         ("Save", Some(true)),
@@ -449,7 +451,7 @@ impl TracetiumApp {
                 }
             }
             // the changes are gone with the close, not before: a later question can still be cancelled
-            Some(false) => ask.given_up.push(name),
+            Some(false) => ask.given_up.push(ask.board),
         }
         self.close_when_answered(ask.tabs, ask.then, ask.given_up);
     }
