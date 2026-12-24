@@ -5264,6 +5264,15 @@ fn patch_record(
                         set_f64(r, per + 4 + 267, tr_model::units::norm_deg(-a))?;
                     }
                 }
+                // the copper stands beside its hole: the y of the shift changes its sign (measured), on every layer
+                let [_, shift_y] = crate::pcbdoc::COPPER_SHIFT;
+                if per + 4 + shift_y + 4 * crate::pcbdoc::SHIFT_ENTRIES <= r.len() {
+                    for k in 0..crate::pcbdoc::SHIFT_ENTRIES {
+                        let at = per + 4 + shift_y + 4 * k;
+                        let y = get_i32(r, at)?;
+                        set_i32(r, at, -y)?;
+                    }
+                }
                 // per-layer block (6th): the 32-entry shape / corner-radius tables at 532 / 564 must be uniform –
                 // otherwise their top / bottom entries would have to swap too (not done yet)
                 let per = g + u32_at(r, g - 4)?;

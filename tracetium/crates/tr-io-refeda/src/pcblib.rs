@@ -1071,11 +1071,14 @@ fn new_free_smd_pad(p: &tr_model::Pad, salt: u64) -> crate::Result<Vec<u8>> {
         kind,
         size_x,
         size_y,
-        ..
+        offset,
     } = shape
     else {
         return Err(err("new library pads: simple shapes only"));
     };
+    if *offset != tr_model::Point::ORIGIN {
+        return Err(err("new library pads: no copper beside the hole"));
+    }
     let (code, radius) = match kind {
         PadShapeKind::Round => (1u8, None),
         PadShapeKind::Rect => (2u8, None),
