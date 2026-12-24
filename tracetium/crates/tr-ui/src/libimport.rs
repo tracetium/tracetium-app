@@ -175,7 +175,6 @@ impl OpenProject {
             ImportError::Failed(format!("Not created – {}: {e}", lib_path.display()))
         })?;
         let clean = |p: &Path| {
-            let _ = std::fs::remove_file(p.with_extension("PcbLib.new.tmp"));
             let _ = std::fs::remove_file(p);
         };
         let mut r = match self.import_into(

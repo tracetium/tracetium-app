@@ -2227,13 +2227,14 @@ fn place_part(app: &mut TracetiumApp, args: &Value) -> ToolResult {
         )
         .hint(format!("components: {}", names.join(", "))));
     };
-    let (lib_name, mut clip) = (comp.name.clone(), comp.objects.clone());
+    let (lib_name, mut clip) = (comp.name.clone(), tr_ui::libclip::library_clip(comp));
     if clip.first().map(|o| o.kind) != Some(SchKind::Component) {
         return Err(failed(format!(
             "{lib_name} cannot be placed – its library record has no component"
         )));
     }
     prepare_clip(&mut clip, args)?;
+    tr_ui::libclip::settle_comment(&mut clip);
     let doc = sheet_for_edit(app, args)?;
     let p = app.project.as_mut().ok_or_else(no_project)?;
     let ed = p.editor(&doc).ok_or_else(|| failed("sheet not loaded"))?;
@@ -3089,11 +3090,8 @@ fn set_text(app: &mut TracetiumApp, args: &Value) -> ToolResult {
             format!("The text already is {stored:?} – nothing changed"),
         ));
     }
-    if tr_ui::place::parameter_locked(&ed.sheet, id) {
-        return Err(ToolError::new(
-            "invalid",
-            tr_ui::place::locked_reason(&o.name),
-        ));
+    if tr_ui::place::parameter_value_locked(&ed.sheet, id) {
+        return Err(ToolError::new("invalid", tr_ui::place::locked_reason(o)));
     }
     let label =
         tr_ui::place::edit_text(ed, id, &stored).ok_or_else(|| failed("object vanished"))?;

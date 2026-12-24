@@ -880,6 +880,15 @@ findtext_ok = uft.get("ok") is True and uft.get("steps_done") == uft.get("steps_
 sheets_ok = sheets_ok and findtext_ok
 note_sheets("install_test.sh Q-408 findtext_ok")
 print("Q-408 findtext", f'{uft.get("steps_done")}/{uft.get("steps_total")}', file=sys.stderr)
+# QUEUE Q-409: replacetext – Edit › Replace Text…: the saved sheets have the port and the net label SYNC (was SIG) and the
+# designator R7 (was R1)
+urt = json.load(open(os.path.join(sys.argv[6], "ui_script_replacetext.json")))
+_rt = {f: open(os.path.join(sys.argv[6], "sample_replacetext", f), "rb").read().split(b"|RECORD=") for f in ("Child.SchDoc", "Top.SchDoc")}
+replacetext_saved = [sum(r.startswith(n + b"|") and t in r for r in _rt[f]) for f, n, t in (("Child.SchDoc", b"18", b"|Name=SYNC|"), ("Top.SchDoc", b"25", b"|Text=SYNC|"), ("Child.SchDoc", b"34", b"|Text=R7|"))]
+replacetext_ok = replacetext_saved == [1, 1, 1] and urt.get("ok") is True and urt.get("steps_done") == urt.get("steps_total")
+sheets_ok = sheets_ok and replacetext_ok
+note_sheets("install_test.sh Q-409 replacetext_ok")
+print("Q-409 replacetext", replacetext_saved, f'{urt.get("steps_done")}/{urt.get("steps_total")}', file=sys.stderr)
 # QUEUE Q-406 / Q-407: alignsheet – Edit › Align and Move Selection by X, Y…: the saved Child.SchDoc has R1 at 3300, 2900
 # mil and the note at 6300, 2900 mil (file units of 10 mil)
 ual = json.load(open(os.path.join(sys.argv[6], "ui_script_alignsheet.json")))
@@ -960,11 +969,13 @@ def _pm15_get(r, k):
     return m.group(1) if m else None
 _pm15_comp = sorted((int(_pm15_get(r, rb"Location\.X") or 0), int(_pm15_get(r, b"CurrentPartId") or 1)) for r in _pm15_recs if r.startswith(b"1|") and _pm15_get(r, b"LibReference") == b"DUAL")
 _pm15_des = sorted(_pm15_get(r, b"Text").decode() for r in _pm15_recs if r.startswith(b"34|") and (_pm15_get(r, b"Text") or b"")[:1] == b"U")
-partmulti_saved = [_pm15_comp == [(150, 1), (250, 2), (350, 2)], _pm15_des == ["U1", "U1", "U2"]]
-partmulti_ok = partmulti_saved == [True] * 2 and upm15.get("ok") is True and upm15.get("steps_done") == upm15.get("steps_total")
+# Q-329: DUAL has no comment in the library ("*") - each placed part shows its name, 10 (100 mil) under its body
+_pm15_cmt = sorted((int(_pm15_get(r, rb"Location\.X") or 0), _pm15_get(r, rb"Location\.Y"), _pm15_get(r, b"Text")) for r in _pm15_recs if r.startswith(b"41|") and _pm15_get(r, b"Name") == b"Comment" and _pm15_get(r, b"Text") in (b"DUAL", b"*") and not _pm15_get(r, b"IsHidden"))
+partmulti_saved = [_pm15_comp == [(150, 1), (250, 2), (350, 2)], _pm15_des == ["U1", "U1", "U2"], _pm15_cmt == [(x, b"134", b"DUAL") for x in (140, 240, 340)]]
+partmulti_ok = partmulti_saved == [True] * 3 and upm15.get("ok") is True and upm15.get("steps_done") == upm15.get("steps_total")
 sheets_ok = sheets_ok and partmulti_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and partmulti_ok")
-print("Q-015 partmulti", partmulti_saved, _pm15_comp, _pm15_des, file=sys.stderr)
+print("Q-015 partmulti", partmulti_saved, _pm15_comp, _pm15_des, _pm15_cmt, file=sys.stderr)
 # QUEUE Q-032: Alpha Numeric Suffix is a user preference – preferences.json of the step's config folder holds Colon, the
 # saved sheet keeps the two DUAL parts as CurrentPartId 1 / 2 and designators without any suffix; both runs drew the form
 ups32 = [json.load(open(os.path.join(sys.argv[6], f))) for f in ("ui_script_partsuffix.json", "ui_script_partsuffix2.json")]
@@ -1035,6 +1046,30 @@ arrangerect_ok = arrangerect_saved == [True] * 2 and uar398.get("ok") is True an
 sheets_ok = sheets_ok and arrangerect_ok
 note_sheets("install_test.sh Q-398 arrangerect_ok")
 print("Q-398 arrangerect", arrangerect_saved, uar398.get("steps_done"), "/", uar398.get("steps_total"), file=sys.stderr)
+# QUEUE Q-344: altdrag – Alt held during a board drag keeps one axis: the saved Demo.PcbDoc has R1 still at Y 600 mil and
+# the free pad 1 (70 mil) still at X 300 mil, both moved along the other axis on the 0.1 mm snap grid
+uad344 = json.load(open(os.path.join(sys.argv[6], "ui_script_altdrag.json")))
+_ad344 = open(os.path.join(sys.argv[6], "sample_altdrag", "Demo.PcbDoc"), "rb").read()
+altdrag_saved = [x in _ad344 for x in (b"|X=450.3937mil|Y=600mil|PATTERN=R0603|", _st.pack("<3i", 3000000, 9905512, 700000))]
+altdrag_ok = altdrag_saved == [True] * 2 and uad344.get("ok") is True and uad344.get("steps_done") == uad344.get("steps_total")
+sheets_ok = sheets_ok and altdrag_ok
+note_sheets("install_test.sh Q-344 altdrag_ok")
+print("Q-344 altdrag", altdrag_saved, uad344.get("steps_done"), "/", uad344.get("steps_total"), file=sys.stderr)
+# QUEUE Q-293: ctrldrag – a part dragged with Ctrl held moves alone: the saved Child.SchDoc has R1 at its new place and
+# both of its wires where they were
+ucd293 = json.load(open(os.path.join(sys.argv[6], "ui_script_ctrldrag.json")))
+_cd293 = open(os.path.join(sys.argv[6], "sample_ctrldrag", "Child.SchDoc"), "rb").read()
+ctrldrag_saved = [x in _cd293 for x in (b"|RECORD=1|Location.X=350|Location.Y=320|", b"|X1=300|Y1=340|X2=300|Y2=400|", b"|X1=300|Y1=260|X2=300|Y2=200|X3=500|Y3=200|")]
+ctrldrag_ok = ctrldrag_saved == [True] * 3 and ucd293.get("ok") is True and ucd293.get("steps_done") == ucd293.get("steps_total")
+sheets_ok = sheets_ok and ctrldrag_ok
+note_sheets("install_test.sh Q-293 ctrldrag_ok")
+print("Q-293 ctrldrag", ctrldrag_saved, ucd293.get("steps_done"), "/", ucd293.get("steps_total"), file=sys.stderr)
+# QUEUE Q-233: xprobe – Tools › Cross Probe between the sheet and the board (edits nothing, so the report is the proof)
+uxp233 = json.load(open(os.path.join(sys.argv[6], "ui_script_xprobe.json")))
+xprobe_ok = uxp233.get("ok") is True and uxp233.get("steps_done") == uxp233.get("steps_total")
+sheets_ok = sheets_ok and xprobe_ok
+note_sheets("install_test.sh Q-233 xprobe_ok")
+print("Q-233 xprobe", xprobe_ok, uxp233.get("steps_done"), "/", uxp233.get("steps_total"), file=sys.stderr)
 # QUEUE Q-285: pinshort – pads of R1 and R2 without a net dragged onto each other are a short; the report page (written
 # by the last check, after Redo) names both pads
 uq285 = json.load(open(os.path.join(sys.argv[6], "ui_script_pinshort.json")))
@@ -1089,6 +1124,17 @@ sheetnum_ok = sheetnum_saved == [True] * 6 and usn73.get("ok") is True and usn73
 sheets_ok = sheets_ok and sheetnum_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and sheetnum_ok")
 print("Q-073 sheetnum", sheetnum_saved, file=sys.stderr)
+# QUEUE Q-399: entrysync – Synchronize Sheet Entries and Ports: the ports of the child sheet and the entry of the symbol
+ues399 = json.load(open(os.path.join(sys.argv[6], "ui_script_entrysync.json")))
+def _es399(doc, rec):
+    d = open(os.path.join(sys.argv[6], "sample_entrysync", doc), "rb").read()
+    recs = [r.split(b"\x00")[0] + b"|" for r in d.split(b"|RECORD=")[1:]]
+    return sorted((_pm15_get(r, b"Name"), _pm15_get(r, b"IOType")) for r in recs if r.startswith(rec))
+entrysync_saved = [_es399("Child.SchDoc", b"18|") == [(b"IN_POS", b"1"), (b"LIN_TX", b"2"), (b"SIG", b"3")], _es399("Top.SchDoc", b"16|") == [(b"IN_POS", b"1"), (b"LIN_TX", b"2"), (b"SIG", b"3")]]
+entrysync_ok = entrysync_saved == [True] * 2 and ues399.get("ok") is True and ues399.get("steps_done") == ues399.get("steps_total")
+sheets_ok = sheets_ok and entrysync_ok
+note_sheets("install_test.sh Q-399 entrysync_ok")
+print("Q-399 entrysync", entrysync_saved, ues399.get("steps_done"), "/", ues399.get("steps_total"), file=sys.stderr)
 # QUEUE Q-017: wire modes on Top.SchDoc (file units of 10 mil) – 45 Degree End wire with the last segment undone, an
 # Any Angle wire and an Auto Wire routed orthogonally round the sheet symbol (100..300 x 400..500)
 uwm17 = json.load(open(os.path.join(sys.argv[6], "ui_script_wiremode.json")))
@@ -1859,6 +1905,10 @@ def _q377_body_first(d):
         o += 4 + n
         i += 1
     return body is not None and pin is not None and body < pin
+# Q-329: the part's comment is its record 41 right after the designator (34); a part without one keeps "*".
+def _q329_comment(d, text):
+    r = d.split(b"|RECORD=34|")[-1].partition(b"\x00")[2][4:].split(b"\x00")[0]
+    return r.startswith(b"|RECORD=41|INDEXINSHEET=-1|OWNERPARTID=-1|") and b"|COLOR=8388608|FONTID=1|" + text + b"|NAME=Comment|UNIQUEID=" in r
 umlib = json.load(open(os.path.join(sys.argv[6], "ui_script_mcp_lib.json")))
 _mlibd = os.path.join(sys.argv[6], "sample_mcp_lib", "McpWork", "Lib")
 _mlibf = lambda n: os.path.join(_mlibd, n)
@@ -1875,8 +1925,9 @@ mlib_saved = ["DocumentPath=Lib.SchLib" in _mlibp, "DocumentPath=Lib.PcbLib" in 
               _mlibc.count(b"|PATTERN=CAPC2013X60N|") == 3 and _mlibc.count(b"|SOURCEFOOTPRINTLIBRARY=Lib.PcbLib|") == 3,
               os.path.isfile(_mlibf("Lib.PcbLib")) and len(_cfb_stream(_mlibf("Lib.PcbLib"), "C_0603_v7/Data")) > 0,
               os.path.isfile(_mlibl) and b"|modelname=c_0603_v7" in _cfb_stream(_mlibl, "TWO_PIN/Data").lower(),
-              os.path.isfile(_mlibl) and all(_q377_body_first(_cfb_stream(_mlibl, n + "/Data")) for n in ("CAP", "LED"))]
-mlib_ok = mlib_saved == [True] * 10 and umlib.get("ok") is True and umlib.get("steps_done") == umlib.get("steps_total")
+              os.path.isfile(_mlibl) and all(_q377_body_first(_cfb_stream(_mlibl, n + "/Data")) for n in ("CAP", "LED")),
+              os.path.isfile(_mlibl) and all(_q329_comment(_cfb_stream(_mlibl, n + "/Data"), t) for n, t in (("CAP", b"TEXT=100n"), ("LED", b"TEXT=*"), ("TWO_PIN", b"TEXT=TWO_PIN")))]
+mlib_ok = mlib_saved == [True] * 11 and umlib.get("ok") is True and umlib.get("steps_done") == umlib.get("steps_total")
 sheets_ok = sheets_ok and mlib_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and mlib_ok")
 print("Q-302/Q-330 mcp_lib", umlib.get("ok"), f'{umlib.get("steps_done")}/{umlib.get("steps_total")}', "saved", mlib_saved, file=sys.stderr)
@@ -2279,6 +2330,16 @@ q340_ok = paramgrid_saved == [True] * 6 and uq340.get("ok") is True and uq340.ge
 sheets_ok = sheets_ok and q340_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and q340_ok")
 print("Q-340 paramgrid", paramgrid_saved, f'{uq340.get("steps_done")}/{uq340.get("steps_total")}', file=sys.stderr)
+# Q-355: paramstate - a value locked alone (ReadOnlyState=2) is free after Lock and unlock, the key is gone; a name locked alone (1) stays so while the value changes
+uq355 = json.load(open(os.path.join(sys.argv[6], "ui_script_paramstate.json")))
+_ps355 = [m.group().decode("latin-1") + "|" for m in _re.finditer(rb"\|RECORD=41\|[^\x00]*", open(os.path.join(sys.argv[6], "sample_paramstate", "Child.SchDoc"), "rb").read())]
+paramstate_saved = [open(os.path.join(sys.argv[6], "patch_paramstate.txt")).read().split() == ["1", "1"],
+                    [("|Text=22k|" in x, "|ReadOnlyState=" in x) for x in _ps355 if "|Name=Comment|" in x] == [(True, False)],
+                    [("|Text=Width2|" in x, "|ReadOnlyState=1|" in x) for x in _ps355 if "|Name=Rule|" in x] == [(True, True)]]
+q355_ok = paramstate_saved == [True] * 3 and uq355.get("ok") is True and uq355.get("steps_done") == uq355.get("steps_total")
+sheets_ok = sheets_ok and q355_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and q355_ok")
+print("Q-355 paramstate", paramstate_saved, f'{uq355.get("steps_done")}/{uq355.get("steps_total")}', file=sys.stderr)
 # Q-212: --text-bench measured 60 frames of the most text-heavy sample sheet, the report names no file
 try:
     tb = json.load(open(os.path.join(sys.argv[6], "text_bench.json")))
@@ -3134,6 +3195,13 @@ q147_ok = uq147.get("ok") is True and uq147.get("steps_done") == uq147.get("step
 print("Q-147 q147", q147_ok, uq147.get("steps_done"), "/", uq147.get("steps_total"), file=sys.stderr)
 sheets_ok = sheets_ok and q147_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and q147_ok")
+# QUEUE Q-442: prjend – Repair Project File appended one empty section to Old.PrjPcb (it ended with its sheet)
+uq442 = json.load(open(os.path.join(sys.argv[6], "ui_script_prjend.json")))
+_q442_saved = open(os.path.join(sys.argv[6], "sample_prjend", "Old.PrjPcb"), "rb").read().replace(b"\r\n", b"\n").endswith(b"[Document2]\nDocumentPath=Top.SchDoc\n[Configuration1]\nName=\n")
+q442_ok = uq442.get("ok") is True and uq442.get("steps_done") == uq442.get("steps_total") and _q442_saved
+print("Q-442 prjend", q442_ok, uq442.get("steps_done"), "/", uq442.get("steps_total"), "saved", _q442_saved, file=sys.stderr)
+sheets_ok = sheets_ok and q442_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and q442_ok")
 # QUEUE Q-163 (D-080): wslink – a project linked to a Workspace warns on open and before the first save (Cancel saves
 # nothing, Save Anyway saves); checked here: the sheet on disk differs from the fresh sample (it was saved) and the
 # project file is unchanged (nothing rewrote the mark)
@@ -3329,6 +3397,25 @@ hlmenu_ok = _hmn_fams == ["SYN-M1", "SYN-M2"] and uhm2.get("ok") is True and uhm
 print("Q-257 hlmenu", hlmenu_ok, uhm2.get("steps_done"), "/", uhm2.get("steps_total"), "families", _hmn_fams, file=sys.stderr)
 sheets_ok = sheets_ok and hlmenu_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and hlmenu_ok")
+# QUEUE Q-351: freeclose – an assembly and a harness library close from Projects › Free Documents and by Window › Close
+# All (saved: one board, the family SYN-F1; the sheet answered with Don't Save keeps its note); folderclose – Close All
+# of the panel's folders (the library answered with Don't Save has no family)
+def _fc_json(*path):
+    try:
+        return json.load(open(os.path.join(sys.argv[6], *path), encoding="utf-8"))
+    except Exception:
+        return {}
+ufrc = _fc_json("ui_script_freeclose.json")
+ufoc = _fc_json("ui_script_folderclose.json")
+_fc_boards = len(_fc_json("sample_freeclose", "Sys", "Sys.TrMbd").get("boards", []))
+_fc_fams = [f.get("name") for f in _fc_json("sample_freeclose", "Loose.TrHlib").get("families", [])]
+_fc_rec = next((r for r in open(os.path.join(sys.argv[6], "sample_freeclose", "Child.SchDoc"), "rb").read().split(b"|RECORD=28|")[1:2]), b"").split(b"\x00")[0]
+freeclose_ok = _fc_boards == 1 and _fc_fams == ["SYN-F1"] and b"Location.X=600" in _fc_rec and ufrc.get("ok") is True and ufrc.get("steps_done") == ufrc.get("steps_total")
+_fo_lib = _fc_json("sample_folderclose", "Loose.TrHlib")
+folderclose_ok = _fo_lib != {} and not _fo_lib.get("families") and ufoc.get("ok") is True and ufoc.get("steps_done") == ufoc.get("steps_total")
+print("Q-351 freeclose", freeclose_ok, ufrc.get("steps_done"), "/", ufrc.get("steps_total"), "boards", _fc_boards, "families", _fc_fams, "folderclose", folderclose_ok, ufoc.get("steps_done"), "/", ufoc.get("steps_total"), file=sys.stderr)
+sheets_ok = sheets_ok and freeclose_ok and folderclose_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and freeclose_ok and folderclose_ok")
 # QUEUE Q-216 ph3: hlmate – Tools › Preferences… › Harness Libraries gets the sample Syn.TrHlib (path field, Add Library,
 # OK); on the synthetic KiCad board J1 (MPN SYN-B2) shows its family and the verified / suggested housings in Properties,
 # J2 (MPN in no table) "unknown family"; the board file is only read (sha256 of the fixture text as this script writes it,
