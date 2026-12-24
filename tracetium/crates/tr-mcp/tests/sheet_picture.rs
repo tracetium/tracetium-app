@@ -16,6 +16,7 @@ const TOP: &str = "Top.SchDoc";
 const LOGO: &str = "four-colours.png";
 /// The image's colours: top left, top right, bottom left, bottom right.
 const COLOURS: [[u8; 3]; 4] = [[200, 0, 0], [0, 150, 0], [0, 0, 220], [220, 180, 0]];
+const GREY: [u8; 3] = [120, 120, 120];
 /// Centres of the image's quarters on the sheet in mil, in the order of [`COLOURS`].
 const QUARTERS: [(f64, f64); 4] = [
     (3500.0, 5500.0),
@@ -39,6 +40,22 @@ fn png() -> Vec<u8> {
         .write_image(&COLOURS.concat(), 2, 2, image::ExtendedColorType::Rgb8)
         .unwrap();
     out
+}
+
+/// An image of one colour under the name of the top sheet's image, on the child sheet.
+fn child_with_grey_image(prj: &Path) {
+    let child = prj.with_file_name("Child.SchDoc");
+    std::fs::remove_file(&child).unwrap();
+    let image = format!("|RECORD=30|Location.X=300|Location.Y=400|Corner.X=500|Corner.Y=600|EmbedImage=T|FileName={LOGO}");
+    let mut grey = Vec::new();
+    image::codecs::png::PngEncoder::new(&mut grey)
+        .write_image(&GREY, 1, 1, image::ExtendedColorType::Rgb8)
+        .unwrap();
+    let logo = EmbeddedImage {
+        file_name: LOGO.into(),
+        bytes: grey,
+    };
+    write_schdoc_records_with_images(&child, &[image.as_str()], &[logo]).unwrap();
 }
 
 /// The sample project with a top sheet of a sheet symbol, the wire SIG, a note with `text` and the image.
@@ -117,12 +134,12 @@ fn an_enlarged_picture_shows_mentioned_names_and_images_and_changes_nothing() {
     assert_eq!(differing(&enlarged(&h).0, &first), 0);
 }
 
-/// The tile of the top sheet that shows (`x`, `y`) mil, and the pixel there.
-fn tile_pixel(out: &Path, x: f64, y: f64) -> [u8; 3] {
+/// The tile of the sheet `doc` that shows (`x`, `y`) mil, and the pixel there.
+fn tile_pixel(out: &Path, doc: &str, x: f64, y: f64) -> [u8; 3] {
     let text = std::fs::read_to_string(out.join("design.json")).unwrap();
     let d: serde_json::Value = serde_json::from_str(&text).unwrap();
     let mut sheets = d["sheets"].as_array().unwrap().iter();
-    let sheet = sheets.find(|s| s["document"] == TOP).unwrap();
+    let sheet = sheets.find(|s| s["document"] == doc).unwrap();
     let mil = |t: &serde_json::Value, k: &str| t[k].as_f64().unwrap();
     let mut tiles = sheet["tiles"].as_array().unwrap().iter();
     let t = tiles
@@ -167,9 +184,51 @@ fn exported_tiles_show_mentioned_names_and_images_without_a_window() {
     assert!(shown == tiles(&export("tiles-typed", TYPED)), "as typed");
     assert!(shown != tiles(&export("tiles-empty", " via  end")));
     for ((x, y), colour) in QUARTERS.into_iter().zip(COLOURS) {
-        assert_eq!(tile_pixel(&mentioned, x, y), colour, "at {x}, {y} mil");
+        assert_eq!(tile_pixel(&mentioned, TOP, x, y), colour, "at {x}, {y} mil");
     }
     // the export's names were its own: the painter resolves the mention to nothing again
     let text = tr_render::sheet::mention_text(MENTIONED);
     assert_eq!(text.trim(), "via  end");
+}
+
+/// The images of the sheets are kept by file name: each sheet still shows its own, in every export.
+#[test]
+fn exported_sheets_with_images_of_one_name_show_their_own() {
+    let _serial = serial();
+    let prj = project("tiles-one-name", TYPED);
+    child_with_grey_image(&prj);
+    let out = prj.with_file_name("export");
+    for _ in 0..6 {
+        tr_mcp::export::export_design(prj.to_str().unwrap(), &out).unwrap();
+        for ((x, y), colour) in QUARTERS.into_iter().zip(COLOURS) {
+            assert_eq!(tile_pixel(&out, TOP, x, y), colour);
+            assert_eq!(tile_pixel(&out, "Child.SchDoc", x, y), GREY);
+        }
+    }
+}
+
+/// The MCP server goes on after a tool that panicked: what the picture had set for the thread is gone then.
+#[test]
+fn a_panic_while_painting_leaves_the_window_s_images_and_names() {
+    use tr_render::sheet::{
+        image_texture, mention_text, with_image_pixels, with_images, with_mentions,
+    };
+    let _serial = serial();
+    let h = window(&project("panic", MENTIONED));
+    let before = (image_texture(LOGO), mention_text(MENTIONED).to_string());
+    assert!(before.0.is_some());
+    let painting = std::panic::AssertUnwindSafe(|| {
+        with_mentions(Default::default(), || {
+            with_images(Vec::new(), || {
+                with_image_pixels(|| {
+                    assert_eq!(image_texture(LOGO), None);
+                    panic!("in the painter");
+                })
+            })
+        })
+    });
+    assert!(std::panic::catch_unwind(painting).is_err());
+    let after = (image_texture(LOGO), mention_text(MENTIONED).to_string());
+    assert_eq!(after, before);
+    drop(h);
 }

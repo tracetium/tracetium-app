@@ -213,6 +213,9 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
     /// Set by [`with_image_pixels`]: sheet images are the registered pixels, not the window's textures.
     static OWN_PIXELS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The images of [`with_images`] on this thread; `None` = the registered ones ([`IMAGE_PIXELS`]).
+    static OWN_IMAGES: std::cell::RefCell<Option<std::rc::Rc<[NamedPixels]>>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 /// Run `f` with `names` for the object mentions painted on this thread. The names the window uses ([`set_mentions`])
@@ -222,9 +225,10 @@ pub fn with_mentions<R>(
     f: impl FnOnce() -> R,
 ) -> R {
     let old = OWN_MENTIONS.with(|m| m.replace(Some(names.into())));
-    let r = f();
-    OWN_MENTIONS.with(|m| m.replace(old));
-    r
+    let _back = crate::palette::AtEnd(|| {
+        OWN_MENTIONS.with(|m| m.replace(old.clone()));
+    });
+    f()
 }
 
 /// Run `f` for a picture painted outside the window: embedded images get the stand-in ids of their registered pixels
@@ -232,9 +236,23 @@ pub fn with_mentions<R>(
 /// stay the ones of the window.
 pub fn with_image_pixels<R>(f: impl FnOnce() -> R) -> R {
     let old = OWN_PIXELS.with(|p| p.replace(true));
-    let r = f();
-    OWN_PIXELS.with(|p| p.set(old));
-    r
+    let _back = crate::palette::AtEnd(|| OWN_PIXELS.with(|p| p.set(old)));
+    f()
+}
+
+/// Run `f` with exactly `images` as the pixels of the embedded images painted on this thread. Two sheets can embed
+/// different images under one name: a picture of one sheet then never shows the image of the other. The registered
+/// images ([`register_image_pixels`]) stay as they are.
+pub fn with_images<R>(images: Vec<DecodedImage>, f: impl FnOnce() -> R) -> R {
+    let mut own = Vec::new();
+    for im in images {
+        put_pixels(&mut own, im);
+    }
+    let old = OWN_IMAGES.with(|m| m.replace(Some(own.into())));
+    let _back = crate::palette::AtEnd(|| {
+        OWN_IMAGES.with(|m| m.replace(old.clone()));
+    });
+    f()
 }
 
 /// Tester issue #3: a text frame / text can hold OBJECT MENTIONS `@{"Id":"<sheet id>\<object id>","ObjectType":n}`
@@ -297,11 +315,8 @@ pub fn image_texture(file_name: &str) -> Option<egui::TextureId> {
     }
     let key = file_name.to_ascii_lowercase();
     if crate::palette::in_output() || OWN_PIXELS.with(|p| p.get()) {
-        let g = IMAGE_PIXELS.lock().unwrap_or_else(|e| e.into_inner());
-        return g
-            .iter()
-            .find(|(k, _)| *k == key)
-            .map(|(_, px)| egui::TextureId::User(OUTPUT_IMAGE_BASE + px.id));
+        return pixels(|(k, _)| *k == key)
+            .map(|px| egui::TextureId::User(OUTPUT_IMAGE_BASE + px.id));
     }
     let g = IMAGES.lock().unwrap_or_else(|e| e.into_inner());
     g.iter().find(|(k, _)| *k == key).map(|(_, t)| *t)
@@ -322,21 +337,40 @@ pub struct ImagePixels {
 /// First user texture id of the output stand-ins (far above any id the UI hands out).
 const OUTPUT_IMAGE_BASE: u64 = 0x7472_0000_0000;
 
-static IMAGE_PIXELS: std::sync::Mutex<Vec<(String, std::sync::Arc<ImagePixels>)>> =
-    std::sync::Mutex::new(Vec::new());
+/// An image under its lower-case file name.
+type NamedPixels = (String, std::sync::Arc<ImagePixels>);
+
+/// A decoded image of a sheet file: file name, width, height, straight RGBA rows from the top.
+pub type DecodedImage = (String, u32, u32, Vec<u8>);
+
+static IMAGE_PIXELS: std::sync::Mutex<Vec<NamedPixels>> = std::sync::Mutex::new(Vec::new());
 static IMAGE_PIXEL_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Register the decoded pixels of an embedded image under the Image record's `FileName` (case-insensitive) so
 /// outputs can embed it; `rgba` must hold `w * h * 4` bytes (otherwise nothing is registered).
 pub fn register_image_pixels(file_name: &str, w: u32, h: u32, rgba: Vec<u8>) {
+    let mut g = IMAGE_PIXELS.lock().unwrap_or_else(|e| e.into_inner());
+    put_pixels(&mut g, (file_name.to_string(), w, h, rgba));
+}
+
+/// Adds an image to `list`; it replaces one of the same name.
+fn put_pixels(list: &mut Vec<NamedPixels>, (file_name, w, h, rgba): DecodedImage) {
     if w == 0 || h == 0 || rgba.len() != w as usize * h as usize * 4 {
         return;
     }
     let key = file_name.to_ascii_lowercase();
     let id = IMAGE_PIXEL_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let mut g = IMAGE_PIXELS.lock().unwrap_or_else(|e| e.into_inner());
-    g.retain(|(k, _)| *k != key);
-    g.push((key, std::sync::Arc::new(ImagePixels { id, w, h, rgba })));
+    list.retain(|(k, _)| *k != key);
+    list.push((key, std::sync::Arc::new(ImagePixels { id, w, h, rgba })));
+}
+
+/// The first image for which `is` holds, among the ones this thread paints with.
+fn pixels(is: impl Fn(&NamedPixels) -> bool) -> Option<std::sync::Arc<ImagePixels>> {
+    let find = |list: &[NamedPixels]| list.iter().find(|e| is(e)).map(|(_, px)| px.clone());
+    match OWN_IMAGES.with(|m| m.borrow().clone()) {
+        Some(own) => find(&own),
+        None => find(&IMAGE_PIXELS.lock().unwrap_or_else(|e| e.into_inner())),
+    }
 }
 
 /// The registered pixels behind an output texture stand-in (see [`image_texture`]).
@@ -345,10 +379,7 @@ pub fn output_image(tex: egui::TextureId) -> Option<std::sync::Arc<ImagePixels>>
         return None;
     };
     let id = u.checked_sub(OUTPUT_IMAGE_BASE)?;
-    let g = IMAGE_PIXELS.lock().unwrap_or_else(|e| e.into_inner());
-    g.iter()
-        .find(|(_, px)| px.id == id)
-        .map(|(_, px)| px.clone())
+    pixels(|(_, px)| px.id == id)
 }
 
 /// How a sheet text's special string was shown (QUEUE Q-231).

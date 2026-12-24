@@ -804,11 +804,10 @@ Document parameters: {}
 /// Render the PNG tiles of every exported sheet into `folder/sheets/` and list them in each sheet of `d`
 /// (`tile_dpi`, `tiles`: file relative to `folder`, row, col, pixel size, sheet area in mil). Returns the tile count.
 fn write_tiles(app: &mut TracetiumApp, d: &mut Value, folder: &Path) -> Result<usize, String> {
-    // what the window hands the painter when it shows a sheet: the images and the names of mentioned objects
-    app.register_sheet_image_pixels();
     let Some(p) = app.project.as_mut() else {
         return Ok(0);
     };
+    // what the window hands the painter when it shows a sheet: the names of mentioned objects, and below the images
     let names = p.mention_names();
     let dir = folder.join(TILES_FOLDER);
     let mut renderer = crate::tiles::TileRenderer::new();
@@ -823,7 +822,9 @@ fn write_tiles(app: &mut TracetiumApp, d: &mut Value, folder: &Path) -> Result<u
         };
         let stem = crate::tiles::stem(i, &doc);
         let tiles = tr_render::sheet::with_mentions(names.clone(), || {
-            renderer.sheet_tiles(&e.sheet, &dir, &stem)
+            tr_render::sheet::with_images(p.sheet_images(&doc), || {
+                renderer.sheet_tiles(&e.sheet, &dir, &stem)
+            })
         })?;
         count += tiles.len();
         let list: Vec<Value> = tiles

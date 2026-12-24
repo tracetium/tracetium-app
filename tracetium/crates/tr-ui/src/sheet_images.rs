@@ -1,14 +1,13 @@
 //! The images embedded in the open project's sheets, handed to the sheet painter: textures for the window, pixels for
 //! outputs and for pictures drawn without the window.
+use crate::project::OpenProject;
 use crate::{decode_rgba, TracetiumApp};
 use std::path::Path;
-
-/// An image of a sheet file: file name, width, height, straight RGBA rows from the top.
-type Decoded = (String, u32, u32, Vec<u8>);
+use tr_render::sheet::DecodedImage;
 
 /// The embedded images (`Storage` stream) of a sheet file. Q-228 (RefEDA "Kind 9"): the alpha-keeping PNG after the
 /// stored bitmap when there is one.
-fn decoded(path: &Path) -> impl Iterator<Item = Decoded> {
+fn decoded(path: &Path) -> impl Iterator<Item = DecodedImage> {
     let bytes = std::fs::read(path).unwrap_or_default();
     let images = tr_io_refeda::storage::read_images(&bytes).into_iter();
     images.filter_map(|im| {
@@ -46,16 +45,11 @@ impl TracetiumApp {
             self.sheet_images.insert(d, handles);
         }
     }
+}
 
-    /// Without a window (`--export-design`): register the pixels of the images of every loaded sheet for outputs.
-    pub fn register_sheet_image_pixels(&self) {
-        let Some(p) = &self.project else {
-            return;
-        };
-        for (d, _) in p.sheets.iter().filter(|(_, s)| s.is_ok()) {
-            for (name, w, h, rgba) in decoded(&p.resolve(d)) {
-                tr_render::sheet::register_image_pixels(&name, w, h, rgba);
-            }
-        }
+impl OpenProject {
+    /// The images embedded in the sheet `doc`, for a picture without a window (`--export-design`).
+    pub fn sheet_images(&self, doc: &str) -> Vec<DecodedImage> {
+        decoded(&self.resolve(doc)).collect()
     }
 }
