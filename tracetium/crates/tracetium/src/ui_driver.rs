@@ -3426,6 +3426,11 @@ fn m1_step13_drc(board: &str) -> Vec<(String, Step)> {
 
 /// Named scripts. `arg` = the synthetic sample project file (written with `--write-sample`).
 pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
+    listed_here(name, arg).or_else(|| scripts::by_name(name, arg))
+}
+
+/// The older scripts and the modules not moved to [`scripts`] yet. A new script goes into its module only (G22).
+fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
     let k = |path: &str, s: Step| (c(path), s);
     match name {
         // R1 open usability + the main R1/R2/R3/R4 menu paths, all through real clicks on the sample project
@@ -7147,11 +7152,6 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
         // QUEUE Q-351: ui_driver/close_scripts.rs (G23)
         "freeclose" => close_scripts::freeclose(arg),
         "folderclose" => close_scripts::folderclose(arg),
-        "kicad_sch" => kicad_scripts::kicad_sch(arg),
-        "kicad_inst" => kicad_scripts::kicad_inst(arg),
-        "kicad_turn" => kicad_scripts::kicad_turn(arg),
-        "kicad_paste" => kicad_scripts::kicad_paste(arg),
-        "kicad_place" => kicad_scripts::kicad_place(arg),
         // QUEUE Q-120 part 2 (Place › Sheet Entry, a sheet of the reference format; the sample in a folder of its
         // own): Place › Sheet Entry – the entry floats on the right edge of the sheet symbol under the cursor, a click
         // anchors it (Entry1, 500 mil below the top edge); a click away from the symbol places nothing; Tab pauses
@@ -7243,16 +7243,6 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                 k("settle", Step::Frames(5)),
             ])
         }
-        "kicad_entry" => kicad_scripts::kicad_entry(arg),
-        "autosave_kicad" => kicad_scripts::autosave_kicad(arg),
-        "autosave_kicad_recover" => kicad_scripts::autosave_kicad_recover(arg),
-        "kicad_open" => kicad_scripts::kicad_open(arg),
-        "kicad_rules" => kicad_scripts::kicad_rules(arg),
-        "kicad_pcb" => kicad_scripts::kicad_pcb(arg),
-        "kicad_gfx" => kicad_scripts::kicad_gfx(arg),
-        "kicad_eco" => kicad_scripts::kicad_eco(arg),
-        "kicad_glued" => kicad_scripts::kicad_glued(arg),
-        "kicad_flip" => kicad_scripts::kicad_flip(arg),
         // RUNBOOK §4g gap 14: a middle-click on a document tab closes it (unmodified: at once; modified: Save / Don't
         // Save / Cancel first, like Ctrl+F4)
         "middletab" => Some(vec![
@@ -7648,8 +7638,6 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
             ]);
             Some(v)
         }
-        "savedel" => save_scripts::save_delete(arg), // Q-375 (G23)
-        "saveasname" => save_scripts::save_as_name(arg), // Q-362 (G23)
         // owner click-test #2 item 4 (remaining kinds): a selected wire's vertex drags on its own (RefEDA), one undo
         // step, File › Save
         "wire" => {
@@ -9570,7 +9558,6 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                 k("settle (stored)", Step::Frames(10)),
             ])
         }
-        "placetabp" => placetab_scripts::placetabp(arg),
         "partkeys" => {
             // RUNBOOK §4g gap 17 [UX-BASE placement Tab] slice 8: Child.SchDoc – Place › Part… › RES › OK, Space turns
             // the part on the cursor 90° CCW, X mirrors it, Tab pauses (Properties › Part shows Rotation 90 and
@@ -9652,9 +9639,6 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
             ];
             Some(v)
         }
-        "placetabd" => placetab_scripts::placetabd(arg),
-        "placetabj" => placetab_scripts::placetabj(arg),
-        "placetabl" => placetab_scripts::placetabl(arg),
         "fpnewpad" => {
             // QUEUE Q-292 (headless twin: tr-ui tests/app/footprint_new_pad_designator.rs): Sample.PcbLib › R0603 –
             // Place › Pad, Tab (Properties › Pad › Designator 3), Designator → EP1, Resume, two clicks place EP1 and
@@ -12504,8 +12488,6 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
             v.push(k("settle", Step::Frames(10)));
             Some(v)
         }
-        "placetabw" => placetab_scripts::placetabw(arg),
-        "placetabb" => placetab_scripts::placetabb(arg),
         "rq115" => {
             // QUEUE R-Q-115 (review of Q-115, S1-1) in the INSTALLED app: P, V, Tab pauses the via placement, Properties
             // Hole Size 0.7112mm → 0.35mm and Diameter 1.27mm → 0.65mm (no multiples of 0.1 mm), Resume placement, a
@@ -12653,9 +12635,6 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
             ]);
             Some(v)
         }
-        "placetabs" => placetab_scripts::placetabs(arg),
-        "placetab" => placetab_scripts::placetab(arg),
-        "placetabsch" => placetab_scripts::placetabsch(arg),
         "compclip" => {
             // RUNBOOK §4g gap 7b [UX-BASE board clipboard components]: click pad 1 of R1 (Properties shows Component),
             // Ctrl+C, pointer 10 mm above R1, Ctrl+V (Edit › Undo Paste; the copy is R2), Edit › Copy / Paste of the
@@ -13013,7 +12992,6 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                 k("settle", Step::Frames(5)),
             ])
         }
-        "backsync" | "showdiff" | "complinks" => design_sync_scripts::backsync(name, arg),
         "q134" => {
             // QUEUE Q-134 in the INSTALLED app on the sample project: Child.SchDoc – the GND power port of R1 pin 1
             // and the SIG port of pin 2 deleted, net labels placed instead at the same wire ends but SWAPPED (SIG on
@@ -13135,9 +13113,6 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
             ]);
             Some(v)
         }
-        "syncopts" => design_sync_scripts::syncopts(arg),
-        "ecosync" | "ecolong" => design_sync_scripts::ecosync(name, arg),
-        "ecoremove" => design_sync_scripts::ecoremove(arg),
         "wslink" => {
             // QUEUE Q-163 (D-080): a project linked to a Workspace of the reference tool – Linked.PrjPcb of the
             // sample folder names a managed project (ManagedProjectGUID / VaultGUID, a fixture of the install test).
@@ -13909,13 +13884,6 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
             ]);
             Some(v)
         }
-        // QUEUE Q-096 phase 5 / Q-319 / Q-437: ui_driver/eco_scripts.rs (G23)
-        "ecobodies" | "ecoturn" | "ecoarcs" | "bodies2d" => eco_scripts::bodies(name, arg),
-        "diffrules" => eco_scripts::rule_differences(arg), // Q-303 (G23)
-        "ecoclasses" => design_sync_scripts::ecoclasses(arg),
-        "ecoparams" => design_sync_scripts::ecoparams(arg),
-        "ecoparamsback" => design_sync_scripts::ecoparamsback(arg),
-        "compnets" => design_sync_scripts::compnets(arg),
         "q171dir" => {
             // QUEUE Q-171 (Q-054 / Q-117 leftovers): Active Bar › right-click the directives group › Parameter Set;
             // X / Y mirror the directive on the cursor (X turns a flag pointing right round, Y keeps it; Space turns
@@ -14638,7 +14606,6 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
             ]);
             Some(v)
         }
-        "ecorooms" => design_sync_scripts::ecorooms(arg),
         "classgen" => {
             // QUEUE Q-054 phase 7 (acceptance 8; P-sch-pcb-0061 … 0063): Project › Project Options…. A part R2 is
             // placed on Child.SchDoc (as in ecosync). Class Generation: "Component Classes" of Child.SchDoc is
@@ -21633,8 +21600,6 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                 k("settle", Step::Frames(5)),
             ])
         }
-        // QUEUE Q-215 ph3 step c: ui_driver/assembly_scripts.rs (G23)
-        "mbconnect" => assembly_scripts::connect(arg),
         "mbcheck" => {
             // QUEUE Q-215 ph4 in the INSTALLED app (spec docs/features Q-215 §6 ph4, §7d.6 step c): the prepared
             // assembly Nine.TrMbd of the step's sample folder (fixtures of install_steps.json: boards MB1 = main,
@@ -21786,10 +21751,6 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
             ]);
             Some(v)
         }
-        // QUEUE Q-215 ph4b step d: ui_driver/assembly_scripts.rs (G23)
-        "mbblock" => assembly_scripts::block_view(arg),
-        // QUEUE Q-215 ph5 step d: the 3D view of an assembly
-        "mb3d" => assembly_scripts::stack_3d(arg),
         "winfacts" => {
             // QUEUE Q-232 spec §8.5 (measurement, not an install test): what the platform reports about monitors and
             // per-window DPI. Messages goes to its own window, the facts are logged, the window is moved to the point
@@ -26104,7 +26065,7 @@ mod param_table_scripts;
 mod placetab_scripts;
 mod project_scripts;
 mod route_scripts;
-mod save_scripts;
+mod scripts;
 mod sheet_grid_scripts;
 #[cfg(test)]
 mod tests;
