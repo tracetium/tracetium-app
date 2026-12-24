@@ -5,6 +5,8 @@ use egui::{epaint::TextShape, Align2, Color32, FontId, Painter, Pos2, Shape, Str
 use tr_model::sch::{SchId, SchKind, SchObject, Sheet};
 use tr_model::units::{mil, Coord, Point, Rect as WRect};
 
+mod system_texts;
+pub use system_texts::{with_system_texts, SystemText, SystemValues};
 mod title_block;
 pub use title_block::{
     set_document_paths, set_title_block_date, standard_block_origin, title_block, title_block_file,
@@ -525,6 +527,11 @@ pub fn special_string_source<'a>(
     let lookup = |n: &str| -> Option<String> {
         if n.eq_ignore_ascii_case("DocumentName") {
             return Some(sheet.file_name.clone());
+        }
+        // Q-383, measured: a value nobody stores (date, path, …) wins over every parameter of its name, of the project
+        // and of the document
+        if let Some(v) = system_texts::by_name(n) {
+            return Some(v);
         }
         let doc_param = |o: &&SchObject| {
             o.kind == SchKind::Parameter

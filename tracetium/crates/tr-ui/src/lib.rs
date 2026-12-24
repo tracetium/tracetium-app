@@ -119,6 +119,7 @@ mod sheet_props;
 pub mod sheetgrid;
 pub mod sheetnum;
 pub mod syncopts;
+mod system_texts;
 pub mod textbench;
 pub mod theme;
 pub mod toast;
@@ -5846,6 +5847,7 @@ impl TracetiumApp {
         let mut viewer = Viewer {
             capture_canvas: self.capture_canvas,
             sheet_images: &self.sheet_images,
+            variant: self.variant.as_deref(),
             messages: &self.messages,
             message_targets: &self.message_targets,
             prj_end: self.prj_end.as_ref(),
@@ -7205,7 +7207,11 @@ impl TracetiumApp {
                 },
                 Some(OutJobAction::Pdf) => {
                     if !pdf_done {
+                        // `=VariantName` on the sheets: the output's own variant, else the current one
+                        let keep = self.variant.clone();
+                        self.variant = job.variant_of(o).or(self.variant.take());
                         written.extend(self.smart_pdf_now());
+                        self.variant = keep;
                         pdf_done = true;
                     }
                     done += 1;
@@ -7332,9 +7338,10 @@ impl TracetiumApp {
         self.smart_pdf_wait = 0;
         let mut sheets = 0;
         for (d, _) in docs.iter().filter(|(_, k)| *k == DocKind::Schematic) {
+            let texts = p.system_texts(d, self.variant.as_deref());
             match p.load(d) {
                 Ok(sh) => {
-                    let pg = sheet_images::with_images_of(&self.sheet_images, d, || {
+                    let pg = sheet_images::with_images_of(&self.sheet_images, d, texts, || {
                         tr_render::sheet_pdf::sheet_page_with(&painter, sh, &mut fonts, &mut images)
                     });
                     pages.push(tr_out::pdf::Page {
@@ -10210,6 +10217,8 @@ struct Viewer<'a> {
     capture_canvas: bool,
     /// The images each sheet embeds.
     sheet_images: &'a sheet_images::LoadedImages,
+    /// The current project variant (`=VariantName`).
+    variant: Option<&'a str>,
     messages: &'a [String],
     message_targets: &'a messages::Targets,
     prj_end: Option<&'a prjend::Offer>,
@@ -10647,7 +10656,13 @@ impl TabViewer for Viewer<'_> {
                 // the document drawn decides the file grid of what its editor places (Q-115); afterwards the
                 // active document's again – the other panels (Properties) work on that one
                 route::set_file_unit_for(Some(doc));
-                sheet_images::with_images_of(self.sheet_images, doc, || self.document(ui, doc));
+                let texts = self
+                    .project
+                    .as_deref()
+                    .and_then(|p| p.system_texts(doc, self.variant));
+                sheet_images::with_images_of(self.sheet_images, doc, texts, || {
+                    self.document(ui, doc)
+                });
                 route::set_file_unit_for(self.active_doc.as_deref());
             }
             Tab::HarnessLib(k) => match self.harness_docs.get_mut(k.as_str()) {
