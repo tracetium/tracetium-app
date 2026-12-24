@@ -6560,6 +6560,9 @@ fn project_options_json(s: &tr_ui::projopts::Settings) -> Value {
             "rooms_for_component_classes": s.comp_manual_rooms, "sheets": kept_sheets},
         "net_identifier_scope": tr_conn::Scope::of_stored(&s.identifier_scope).map(net_scope_word),
         "stored_hierarchy_mode": s.identifier_scope,
+        "ports_name_nets": s.port_names,
+        "sheet_entries_name_nets": s.entry_names,
+        "power_port_names_take_priority": s.power_names_first,
         "differential_pair_suffixes": suffixes,
         "built_in_differential_pair_suffixes": {"positive": "_P", "negative": "_N"},
         "connection_matrix": matrix_json(s),
@@ -6804,6 +6807,18 @@ fn set_project_options(app: &mut TracetiumApp, args: &Value) -> ToolResult {
         };
         if tr_conn::Scope::of_stored(&w.now.identifier_scope) != Some(scope) {
             w.now.identifier_scope = scope.stored().to_string();
+        }
+    }
+    for (key, slot) in [
+        ("ports_name_nets", &mut w.now.port_names),
+        ("sheet_entries_name_nets", &mut w.now.entry_names),
+        (
+            "power_port_names_take_priority",
+            &mut w.now.power_names_first,
+        ),
+    ] {
+        if let Some(on) = args.get(key).and_then(Value::as_bool) {
+            *slot = on;
         }
     }
     // Multi-Channel (QUEUE Q-171): the designator format, refused with the window's reason
