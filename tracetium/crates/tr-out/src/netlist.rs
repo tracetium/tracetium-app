@@ -131,6 +131,11 @@ fn pad_mask_open(board: &Board, p: &Pad, side: Side) -> bool {
 
 /// IPC-D-356A netlist of all pads and vias.
 pub fn ipc356(board: &Board) -> Ipc356 {
+    ipc356_from(board, (0, 0))
+}
+
+/// [`ipc356`] with its coordinates counted from `origin` (nm).
+pub fn ipc356_from(board: &Board, origin: (Nm, Nm)) -> Ipc356 {
     let n = board.copper_count();
     let mut clamped: BTreeMap<&'static str, usize> = BTreeMap::new();
     // Net names / aliases.
@@ -295,7 +300,8 @@ pub fn ipc356(board: &Board) -> Ipc356 {
         }
         s.push('A');
         num(&mut s, r.access as i64, 2, &mut clamped, "access");
-        for (k, v) in [('X', r.x), ('Y', r.y)] {
+        for (k, v, o) in [('X', r.x, origin.0), ('Y', r.y, origin.1)] {
+            let v = v.saturating_sub(o);
             s.push(k);
             s.push(if v < 0 { '-' } else { '+' });
             num(&mut s, um(v), 6, &mut clamped, "coordinate");
