@@ -1080,6 +1080,15 @@ arrangerect_ok = arrangerect_saved == [True] * 2 and uar398.get("ok") is True an
 sheets_ok = sheets_ok and arrangerect_ok
 note_sheets("install_test.sh Q-398 arrangerect_ok")
 print("Q-398 arrangerect", arrangerect_saved, uar398.get("steps_done"), "/", uar398.get("steps_total"), file=sys.stderr)
+# QUEUE Q-482: reposition – the saved Demo.PcbDoc has R1, turned by 90°, and MH1 at the clicked places (900, 700) and
+# (1200, 700) mil on the 0.1 mm snap grid
+urp482 = json.load(open(os.path.join(sys.argv[6], "ui_script_reposition.json")))
+_rp482 = open(os.path.join(sys.argv[6], "sample_reposition", "Demo.PcbDoc"), "rb").read()
+reposition_saved = [x in _rp482 for x in (b"|X=901.5748mil|Y=700.7874mil|PATTERN=R0603|ROTATION= 9.00000000000000E+0001|", b"|X=1200.7874mil|Y=700.7874mil|PATTERN=MH|ROTATION= 0.0|")]
+reposition_ok = reposition_saved == [True] * 2 and urp482.get("ok") is True and urp482.get("steps_done") == urp482.get("steps_total")
+sheets_ok = sheets_ok and reposition_ok
+note_sheets("install_test.sh Q-482 reposition_ok")
+print("Q-482 reposition", reposition_saved, urp482.get("steps_done"), "/", urp482.get("steps_total"), file=sys.stderr)
 # QUEUE Q-395: boardorigin – Edit › Origin › Set: the board record of the saved Demo.PcbDoc has the clicked origin
 uo395 = json.load(open(os.path.join(sys.argv[6], "ui_script_boardorigin.json")))
 _o395 = open(os.path.join(sys.argv[6], "sample_boardorigin", "Demo.PcbDoc"), "rb").read()
@@ -1132,6 +1141,12 @@ xwindows_ok = uxw233.get("ok") is True and uxw233.get("steps_done") == uxw233.ge
 sheets_ok = sheets_ok and xwindows_ok
 note_sheets("install_test.sh Q-233 xwindows_ok")
 print("Q-233 xwindows", xwindows_ok, uxw233.get("steps_done"), "/", uxw233.get("steps_total"), file=sys.stderr)
+# QUEUE Q-481: hierarchy – Tools › Up/Down Hierarchy and Ctrl + double-click between the sheets (the patch hit once)
+uhi481 = json.load(open(os.path.join(sys.argv[6], "ui_script_hierarchy.json")))
+hierarchy_ok = open(os.path.join(sys.argv[6], "patch_hierarchy.txt")).read().split() == ["1"] and uhi481.get("ok") is True and uhi481.get("steps_done") == uhi481.get("steps_total")
+sheets_ok = sheets_ok and hierarchy_ok
+note_sheets("install_test.sh Q-481 hierarchy_ok")
+print("Q-481 hierarchy", hierarchy_ok, uhi481.get("steps_done"), "/", uhi481.get("steps_total"), file=sys.stderr)
 # QUEUE Q-285: pinshort – pads of R1 and R2 without a net dragged onto each other are a short; the report page (written
 # by the last check, after Redo) names both pads
 uq285 = json.load(open(os.path.join(sys.argv[6], "ui_script_pinshort.json")))

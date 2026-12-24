@@ -136,6 +136,7 @@ mod select_physical;
 mod selection_filter;
 mod sheet_align;
 mod sheet_duplicate;
+mod sheet_hierarchy;
 mod sheet_page;
 mod sheet_snap;
 mod statusbar;

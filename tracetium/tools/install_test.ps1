@@ -1540,6 +1540,14 @@ $ar398Saved = $ar398Text.Contains("|X=850.3937mil|Y=980.315mil|PATTERN=R0603|") 
 $arrangerectOk = $ar398Saved -and ($uar398.ok -eq $true) -and ($uar398.steps_done -eq $uar398.steps_total)
 $sheetsOk = $sheetsOk -and $arrangerectOk; Note-Sheets 'install_test.ps1 Q-398 arrangerectOk'
 Write-Host "Q-398 arrangerect saved=$ar398Saved $($uar398.steps_done) / $($uar398.steps_total)"
+# QUEUE Q-482: reposition - the saved Demo.PcbDoc has R1, turned by 90 degrees, and MH1 at the clicked places (900, 700)
+# and (1200, 700) mil on the 0.1 mm snap grid
+$urp482 = Read-Json (Join-Path $Out "ui_script_reposition.json")
+$rp482Text = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_reposition") "Demo.PcbDoc")))
+$rp482Saved = $rp482Text.Contains("|X=901.5748mil|Y=700.7874mil|PATTERN=R0603|ROTATION= 9.00000000000000E+0001|") -and $rp482Text.Contains("|X=1200.7874mil|Y=700.7874mil|PATTERN=MH|ROTATION= 0.0|")
+$repositionOk = $rp482Saved -and ($urp482.ok -eq $true) -and ($urp482.steps_done -eq $urp482.steps_total)
+$sheetsOk = $sheetsOk -and $repositionOk; Note-Sheets 'install_test.ps1 Q-482 repositionOk'
+Write-Host "Q-482 reposition saved=$rp482Saved $($urp482.steps_done) / $($urp482.steps_total)"
 # QUEUE Q-395: boardorigin - Edit > Origin > Set: the board record of the saved Demo.PcbDoc has the clicked origin
 $uo395 = Read-Json (Join-Path $Out "ui_script_boardorigin.json")
 $o395Text = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_boardorigin") "Demo.PcbDoc")))
@@ -1585,6 +1593,13 @@ $uxw233 = Read-Json (Join-Path $Out "ui_script_xwindows.json")
 $xwindowsOk = ($uxw233.ok -eq $true) -and ($uxw233.steps_done -eq $uxw233.steps_total)
 $sheetsOk = $sheetsOk -and $xwindowsOk; Note-Sheets 'install_test.ps1 Q-233 xwindowsOk'
 Write-Host "Q-233 xwindows $xwindowsOk $($uxw233.steps_done) / $($uxw233.steps_total)"
+# QUEUE Q-481: hierarchy - Tools > Up/Down Hierarchy and Ctrl + double-click between the sheets (the patch hit once)
+$uhi481 = Read-Json (Join-Path $Out "ui_script_hierarchy.json")
+$hi481F = Join-Path $Out "patch_hierarchy.txt"
+$hi481Patch = (Test-Path $hi481F) -and ((Get-Content $hi481F -Raw).Trim() -eq "1")
+$hierarchyOk = $hi481Patch -and ($uhi481.ok -eq $true) -and ($uhi481.steps_done -eq $uhi481.steps_total)
+$sheetsOk = $sheetsOk -and $hierarchyOk; Note-Sheets 'install_test.ps1 Q-481 hierarchyOk'
+Write-Host "Q-481 hierarchy $hierarchyOk $($uhi481.steps_done) / $($uhi481.steps_total)"
 # QUEUE Q-285: pinshort - pads of R1 and R2 without a net dragged onto each other are a short; the report page (written
 # by the last check, after Redo) names both pads
 $uq285 = Read-Json (Join-Path $Out "ui_script_pinshort.json")

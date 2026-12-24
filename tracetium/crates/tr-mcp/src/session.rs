@@ -8,9 +8,11 @@ use tr_model::units::{to_mil, to_mm, Point};
 use tr_ui::project::OpenProject;
 use tr_ui::TracetiumApp;
 
+mod move_objects;
 mod off_sheet;
 mod params;
 use params::set_parameter;
+mod pour_follow;
 mod text_frame;
 mod title_block;
 
@@ -209,7 +211,7 @@ fn follow_cutouts(app: &mut TracetiumApp, r: &mut ToolOk) {
                 " – {} polygon pour(s) poured again around the changed cutout, in the same undo step",
                 repoured.len()
             ));
-            m.insert("repoured".into(), Value::Array(repoured));
+            pour_follow::merge_repoured(m, repoured);
         }
         if lb.modified_pours.len() > waiting {
             r.text.push_str(
@@ -325,7 +327,7 @@ fn call_tool(app: &mut TracetiumApp, name: &str, args: &Value) -> ToolResult {
         "place_directive" => place_directive(app, args),
         "place_compile_mask" => place_compile_mask(app, args),
         "set_compile_mask" => set_compile_mask(app, args),
-        "move_objects" => move_objects(app, args),
+        "move_objects" => move_objects::move_objects(app, args),
         "delete_objects" => delete_objects(app, args),
         "set_text" => set_text(app, args),
         "set_parameter" => set_parameter(app, args),
@@ -2897,83 +2899,6 @@ fn board_ids(board: &tr_model::Board, ids: &[u64]) -> Result<Vec<tr_model::Objec
     Ok(out)
 }
 
-fn move_objects(app: &mut TracetiumApp, args: &Value) -> ToolResult {
-    let (doc, kind) = doc_for_edit(app, args)?;
-    let ids = id_list(args);
-    let (dx, dy) = (
-        args["dx"].as_f64().unwrap_or_default(),
-        args["dy"].as_f64().unwrap_or_default(),
-    );
-    let p = app.project.as_mut().ok_or_else(no_project)?;
-    let (left, unit, undo) = if kind == DocKind::Schematic {
-        let ed = p.editor(&doc).ok_or_else(|| failed("sheet not loaded"))?;
-        let sids = sheet_ids(&ed.sheet, &ids)?;
-        let delta = Point::mil(dx, dy);
-        if delta == Point::ORIGIN {
-            return Err(ToolError::new(
-                "invalid",
-                "dx and dy are both 0 – nothing to move",
-            ));
-        }
-        ed.move_by(&sids, delta, "Move");
-        (
-            Vec::new(),
-            "mil",
-            ed.undo_label().unwrap_or_default().to_string(),
-        )
-    } else {
-        let ed = p
-            .board_editor(&doc)
-            .ok_or_else(|| failed("board not loaded"))?;
-        let bids = board_ids(&ed.board, &ids)?;
-        let locked = ed.locked_objects(&bids);
-        if !locked.is_empty() {
-            return Err(ToolError::new(
-                "invalid",
-                format!(
-                    "Locked – the window would ask the user before moving: {}",
-                    locked.join(", ")
-                ),
-            )
-            .hint("ask the user to unlock it (Properties › Locked) or leave it where it is"));
-        }
-        let delta = board_xy(dx, dy);
-        if delta == Point::ORIGIN {
-            return Err(ToolError::new(
-                "invalid",
-                "dx and dy are both 0 – nothing to move",
-            ));
-        }
-        // a pad of a component stays in its footprint unless the component moves too
-        let left: Vec<u64> = ed.left_behind(&bids).iter().map(|id| id.0).collect();
-        if left.len() == bids.len() {
-            return Err(ToolError::new(
-                "invalid",
-                "nothing moved – a pad of a component moves only with its component",
-            )
-            .hint("move the component: get_board, part \"components\", lists their ids"));
-        }
-        ed.move_by(&bids, delta, "Move");
-        let undo = ed.undo_label().unwrap_or_default().to_string();
-        (left, "mm", undo)
-    };
-    let moved: Vec<u64> = ids.iter().copied().filter(|i| !left.contains(i)).collect();
-    let mut text = format!(
-        "{doc}: moved {} object(s) by ({dx}, {dy}) {unit} (undo: {undo})",
-        moved.len()
-    );
-    if !left.is_empty() {
-        text.push_str(&format!(
-            "; not moved: {} pad(s) of components, they move only with the component",
-            left.len()
-        ));
-    }
-    ok(
-        text,
-        json!({"document": doc, "moved": moved, "not_moved": left, "by": [dx, dy], "units": unit, "undo": undo, "modified": [doc]}),
-    )
-}
-
 fn delete_objects(app: &mut TracetiumApp, args: &Value) -> ToolResult {
     let (doc, kind) = doc_for_edit(app, args)?;
     let ids = id_list(args);
@@ -3952,8 +3877,16 @@ fn move_component(app: &mut TracetiumApp, args: &Value) -> ToolResult {
             steps.push("Rotate");
         }
     }
-    if flip && ed.flip_by(&[id], "Flip Component") {
-        steps.push("Flip Component");
+    if flip {
+        // `to` names the place of the reference point, so it stays there; without it the part stays where it is
+        let flipped = if to.is_some() {
+            ed.flip_by(&[id], "Flip Component")
+        } else {
+            tr_ui::flip::flip_component(ed, cid, "Flip Component")
+        };
+        if flipped {
+            steps.push("Flip Component");
+        }
     }
     if steps.is_empty() {
         return Err(ToolError::new(
