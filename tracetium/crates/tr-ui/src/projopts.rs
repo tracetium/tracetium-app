@@ -130,6 +130,10 @@ pub fn net_scope_text(s: tr_conn::Scope) -> (&'static str, &'static str) {
             "Global (net labels and ports global)",
             "Net labels of one name connect on all sheets, and so do ports",
         ),
+        Scope::StrictHierarchical => (
+            "Strict Hierarchical (power ports local)",
+            "A sheet entry connects to the port of that name on its sheet; net labels and power ports stay on their sheet",
+        ),
     }
 }
 
@@ -1519,8 +1523,11 @@ fn net_scope_row(ui: &mut egui::Ui, s: &mut Settings) {
             });
     });
     ui.label(match now {
+        Some(tr_conn::Scope::StrictHierarchical) => {
+            format!("{}.", net_scope_text(tr_conn::Scope::StrictHierarchical).1)
+        }
         Some(n) => format!("{}. Power ports connect on all sheets.", net_scope_text(n).1),
-        None => "This version does not know what the stored value means and compiles the project as Automatic. The value stays in the file until you choose a scope.".to_string(),
+        None => "The stored value names no scope; the project compiles as Hierarchical. The value stays in the file until you choose a scope.".to_string(),
     });
 }
 

@@ -6523,6 +6523,7 @@ fn net_scope_word(s: tr_conn::Scope) -> &'static str {
         tr_conn::Scope::Flat => "flat",
         tr_conn::Scope::Hierarchical => "hierarchical",
         tr_conn::Scope::Global => "global",
+        tr_conn::Scope::StrictHierarchical => "strict_hierarchical",
     }
 }
 
@@ -6790,7 +6791,7 @@ fn set_project_options(app: &mut TracetiumApp, args: &Value) -> ToolResult {
             return Err(ToolError::new(
                 "invalid",
                 format!(
-                    "net_identifier_scope {word:?} is not automatic, flat, hierarchical or global"
+                    "net_identifier_scope {word:?} is not automatic, flat, hierarchical, global or strict_hierarchical"
                 ),
             )
             .hint("nothing was written"));

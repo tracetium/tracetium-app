@@ -76,6 +76,7 @@ fn the_chosen_scope_is_written_and_changes_the_nets() {
     for (scope, stored, want) in [
         (Scope::Global, "3", (2, 2)),
         (Scope::Hierarchical, "2", (1, 1)),
+        (Scope::StrictHierarchical, "4", (1, 1)),
         (Scope::Flat, "1", (1, 2)),
         (Scope::Automatic, "0", (1, 2)),
     ] {
@@ -111,9 +112,9 @@ fn the_chosen_scope_is_written_and_changes_the_nets() {
 
 #[test]
 fn an_unknown_stored_scope_is_named_and_kept_until_a_scope_is_chosen() {
-    let head = "[Design]\r\nVersion=1.0\r\nHierarchyMode=4\r\n";
+    let head = "[Design]\r\nVersion=1.0\r\nHierarchyMode=5\r\n";
     let (mut h, prj) = open("unknown", head);
-    assert_eq!(joined(&mut h), (1, 2), "compiled as automatic");
+    assert_eq!(joined(&mut h), (1, 1), "compiled as hierarchical");
     // another option changes: the unknown value stays
     h.state_mut().open_project_options();
     let mut w = h.state_mut().project_options.take().unwrap();
@@ -122,7 +123,7 @@ fn an_unknown_stored_scope_is_named_and_kept_until_a_scope_is_chosen() {
     assert!(text(&prj).starts_with(head), "{}", text(&prj));
     choose(
         &mut h,
-        "Not known (stored value 4)",
+        "Not known (stored value 5)",
         net_scope_text(tr_conn::Scope::Automatic).0,
     );
     h.get_by_label("OK").click();

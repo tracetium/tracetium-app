@@ -187,13 +187,15 @@ fn each_scope_joins_what_its_description_says() {
             sheet: &c,
         },
     ];
-    // (scope, labels join, ports join); power ports join in every scope
-    for (scope, labels, ports) in [
-        (Scope::Global, true, true),
-        (Scope::Flat, false, true),
-        (Scope::Hierarchical, false, false),
+    // (scope, labels join, ports join, power ports join, sheets without a symbol are named), measured in the reference
+    // tool; it leaves the parts of c.SchDoc out in the two hierarchical scopes
+    for (scope, labels, ports, power, named) in [
+        (Scope::Global, true, true, true, false),
+        (Scope::Flat, false, true, true, false),
+        (Scope::Hierarchical, false, false, true, true),
+        (Scope::StrictHierarchical, false, false, false, true),
         // ports and no sheet entry: Flat
-        (Scope::Automatic, false, true),
+        (Scope::Automatic, false, true, true, false),
     ] {
         let nl = compile(&ins, &opts(scope));
         for (pin, joined) in [("1", labels), ("2", ports)] {
@@ -211,8 +213,14 @@ fn each_scope_joins_what_its_description_says() {
                 .collect();
             assert_eq!(pins, want, "{scope:?} pin {pin}");
         }
-        assert_eq!(nl.net_of("R3", "1"), nl.net_of("R4", "1"), "{scope:?}");
-        assert_eq!(nl.net_of("R3", "1").unwrap().pins.len(), 2, "{scope:?}");
+        let vcc = nl.net_of("R3", "1").unwrap().pins.len();
+        assert_eq!(vcc, if power { 2 } else { 1 }, "{scope:?}");
+        let said = nl
+            .classes
+            .warnings
+            .iter()
+            .any(|w| w.starts_with("2 sheets have no sheet symbol (a.SchDoc, c.SchDoc)"));
+        assert_eq!(said, named, "{scope:?} {:?}", nl.classes.warnings);
     }
 }
 
@@ -242,8 +250,8 @@ fn automatic_scope_follows_the_sheets() {
             sheet: &s,
         }];
         assert_eq!(Scope::Automatic.in_use(&ins), want, "{port} {entry}");
-        for chosen in [Scope::Flat, Scope::Hierarchical, Scope::Global] {
-            assert_eq!(chosen.in_use(&ins), chosen);
+        for chosen in &Scope::ALL[1..] {
+            assert_eq!(chosen.in_use(&ins), *chosen);
         }
     }
 }
@@ -281,7 +289,8 @@ fn a_bus_port_joins_its_elements_in_flat_scope() {
     }
 }
 
-/// Q-390: `HierarchyMode` is read from `[Design]` only; a number without a known meaning compiles as Automatic.
+/// Q-390: `HierarchyMode` is read from `[Design]` only; a value that names no scope compiles as
+/// Hierarchical (measured for 5: the ports do not connect the sheets, power ports do).
 #[test]
 fn the_stored_scope_is_read_from_the_design_section() {
     for (text, stored, scope) in [
@@ -301,17 +310,22 @@ fn the_stored_scope_is_read_from_the_design_section() {
         (
             "[Design]\r\nHierarchyMode=4\r\n",
             Some("4"),
-            Scope::Automatic,
+            Scope::StrictHierarchical,
+        ),
+        (
+            "[Design]\r\nHierarchyMode=5\r\n",
+            Some("5"),
+            Scope::Hierarchical,
         ),
         (
             "[Design]\r\nHierarchyMode=-1\r\n",
             Some("-1"),
-            Scope::Automatic,
+            Scope::Hierarchical,
         ),
         (
             "[Design]\r\nHierarchyMode=99999999999999999999999\r\n",
             Some("99999999999999999999999"),
-            Scope::Automatic,
+            Scope::Hierarchical,
         ),
         (
             "[Other]\r\nHierarchyMode=3\r\n[Design]\r\nVersion=1.0\r\n",
@@ -324,6 +338,89 @@ fn the_stored_scope_is_read_from_the_design_section() {
     }
     for s in Scope::ALL {
         assert_eq!(Scope::of_stored(s.stored()), Some(s));
+    }
+}
+
+/// Q-390, measured in the reference tool: a top sheet with a symbol for each of two sheets below. On the top sheet R0-2
+/// is on the entry PRT of the first symbol.
+#[test]
+fn each_scope_joins_the_sheets_of_a_hierarchy_as_measured() {
+    let child = |r: usize, doc: &str| {
+        let mut b = B::new();
+        b.part(&format!("R{r}"), 0.0, 0.0);
+        b.named(SchKind::NetLabel, 0.0, 0.0, "LBL");
+        b.named(SchKind::Port, 300.0, 0.0, "PRT");
+        b.part(&format!("R{}", r + 2), 0.0, 3000.0);
+        b.named(SchKind::PowerPort, 0.0, 3000.0, "VCC");
+        b.sheet(doc)
+    };
+    let mut top = B::new();
+    for (i, file) in ["A.SchDoc", "B.SchDoc"].iter().enumerate() {
+        let y = 5000.0 - 3000.0 * i as f64;
+        let mut sym = B::obj(SchKind::SheetSymbol, 2000.0, y);
+        sym.corner = Some(Point::mil(3000.0, y - 1000.0));
+        let s = top.add(sym);
+        for (kind, text) in [
+            (SchKind::SheetFileName, *file),
+            (SchKind::SheetName, if i == 0 { "U_A" } else { "U_B" }),
+        ] {
+            let mut o = B::obj(kind, 2000.0, y);
+            o.owner = Some(s);
+            o.text = text.into();
+            top.add(o);
+        }
+        let mut e = B::obj(SchKind::SheetEntry, 0.0, 0.0);
+        e.owner = Some(s);
+        e.name = "PRT".into();
+        e.radius = mil(500.0);
+        top.add(e);
+    }
+    // pin 2 of R0 ends on the entry of the first symbol: left edge, 500 mil below its top
+    top.part("R0", 1700.0, 4500.0);
+    let (t, a, b) = (
+        top.sheet("Top.SchDoc"),
+        child(1, "A.SchDoc"),
+        child(2, "B.SchDoc"),
+    );
+    let ins = [
+        SheetIn {
+            doc: "Top.SchDoc",
+            sheet: &t,
+        },
+        SheetIn {
+            doc: "A.SchDoc",
+            sheet: &a,
+        },
+        SheetIn {
+            doc: "B.SchDoc",
+            sheet: &b,
+        },
+    ];
+    // (scope, LBL, entry with the port below it, the port on both sheets, VCC)
+    for (scope, want) in [
+        (Scope::Automatic, (false, true, false, true)),
+        (Scope::Flat, (false, false, true, true)),
+        (Scope::Hierarchical, (false, true, false, true)),
+        (Scope::Global, (true, false, true, true)),
+        (Scope::StrictHierarchical, (false, true, false, false)),
+    ] {
+        let nl = compile(&ins, &opts(scope));
+        let on = |d: &str, p: &str, other: &str| {
+            let net = nl.net_of(d, p).unwrap();
+            net.pins.iter().any(|x| x.designator == other)
+        };
+        let got = (
+            on("R1", "1", "R2"),
+            on("R0", "2", "R1"),
+            on("R1", "2", "R2"),
+            on("R3", "1", "R4"),
+        );
+        assert_eq!(got, want, "{scope:?}");
+        assert!(
+            nl.classes.warnings.is_empty(),
+            "one top sheet: {:?}",
+            nl.classes.warnings
+        );
     }
 }
 

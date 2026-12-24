@@ -716,6 +716,7 @@ fn net_identifier_scope_through_the_tools() {
         ("flat", "1"),
         ("hierarchical", "2"),
         ("global", "3"),
+        ("strict_hierarchical", "4"),
         ("automatic", "0"),
     ] {
         let r = c.ok("set_project_options", json!({"net_identifier_scope": word}));
@@ -725,13 +726,13 @@ fn net_identifier_scope_through_the_tools() {
         assert_eq!(f.matches("HierarchyMode=").count(), 1, "{f}");
         assert!(f.contains(&format!("HierarchyMode={stored}\r\n")), "{f}");
     }
-    let f = c.file().replace("HierarchyMode=0", "HierarchyMode=4");
+    let f = c.file().replace("HierarchyMode=0", "HierarchyMode=5");
     std::fs::write(&c.prj, &f).unwrap();
     let r = c.ok(
         "set_project_options",
         json!({"set_parameters": [{"name": "Revision", "value": "C"}]}),
     );
     assert_eq!(r["net_identifier_scope"], Value::Null, "{r}");
-    assert_eq!(r["stored_hierarchy_mode"], "4", "{r}");
-    assert!(c.file().contains("HierarchyMode=4\r\n"));
+    assert_eq!(r["stored_hierarchy_mode"], "5", "{r}");
+    assert!(c.file().contains("HierarchyMode=5\r\n"));
 }
