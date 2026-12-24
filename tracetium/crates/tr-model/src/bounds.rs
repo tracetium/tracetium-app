@@ -120,7 +120,7 @@ impl Extent for Polygon {
 
 /// The pour settings with every length held within ±[`GAP`]; `None`: they are already.
 fn held_settings(s: &PourSettings) -> Option<PourSettings> {
-    let mut h = s.clone();
+    let mut h = *s;
     let mut hold = |v: &mut Coord| *v = (*v).clamp(-GAP, GAP);
     hold(&mut h.min_neck);
     hold(&mut h.arc_tolerance);

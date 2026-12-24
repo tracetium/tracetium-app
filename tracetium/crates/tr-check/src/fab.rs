@@ -25,7 +25,7 @@ use std::path::Path;
 use crate::dfm::{CheckState, DfmCheck, DfmResult, Profile};
 use tr_geom::boolean::{self, Shapes, IP};
 use tr_io_gerber::{read_excellon, read_gerber, Aperture, DrillHit, GObj, GShape, Image, Template};
-use tr_model::bounds::fits;
+use tr_model::bounds::{fits, reachable};
 use tr_model::{
     units, ArcEdge, Board, BoardBuilder, ComponentId, Contour, Coord, Expansion, Hole, HoleKind,
     Layer, NetId, PadShape, PadShapeKind, Point, RegionKind, Shape, Side, Vertex,
@@ -187,26 +187,37 @@ fn left_out(name: &str, n: usize, notes: &mut Vec<String>) {
     }
 }
 
+/// Does the box from `a` to `b`, `hx` and `hy` larger on each side, stay where the polygon engine can compute?
+fn within(a: Point, b: Point, (hx, hy): (Coord, Coord)) -> bool {
+    let r = tr_model::Rect::new(a, b);
+    let out = |p: Point, s: Coord| Point::new(p.x + s * hx, p.y + s * hy);
+    fits(&(a, b)) && reachable(tr_model::Rect::new(out(r.min, -1), out(r.max, 1)))
+}
+
 /// Drop the holes with a place or diameter outside the coordinate range; how many.
 fn holes_in_range(d: &mut tr_io_gerber::DrillFile) -> usize {
     let before = d.hits.len();
     let tools = &d.tools;
     d.hits.retain(|h| {
-        let place = match h {
-            DrillHit::Drill { at, .. } => fits(at),
-            DrillHit::Slot { a, b, .. } => fits(a) && fits(b),
+        let (a, b) = match h {
+            DrillHit::Drill { at, .. } => (*at, *at),
+            DrillHit::Slot { a, b, .. } => (*a, *b),
         };
-        place && tools.get(&h.tool()).is_some_and(|t| fits(&t.diameter))
+        tools.get(&h.tool()).is_some_and(|t| {
+            let d = t.diameter;
+            fits(&d) && within(a, b, (d / 2, d / 2))
+        })
     });
     before - d.hits.len()
 }
 
 /// Drop the objects with a place or an aperture outside the coordinate range; how many.
 fn objects_in_range(img: &mut Image) -> usize {
-    let sound: HashMap<_, bool> = img
+    // half the size of every aperture that is no larger than the range
+    let sizes: HashMap<_, (Coord, Coord)> = img
         .apertures
         .iter()
-        .map(|(k, a)| {
+        .filter_map(|(k, a)| {
             let ok = match &a.template {
                 Template::Circle { d, hole } | Template::Polygon { d, hole, .. } => {
                     fits(&[*d, *hole])
@@ -222,21 +233,42 @@ fn objects_in_range(img: &mut Image) -> usize {
                             .all(|(_, p)| p.iter().all(|q| near(q.0) && near(q.1)))
                 }
             };
-            (*k, ok)
+            ok.then(|| (*k, a.half_extent()))
         })
         .collect();
     let before = img.objects.len();
-    img.objects.retain(|o| match &o.shape {
-        GShape::Flash { ap, at } => sound[ap] && fits(at),
-        GShape::Line { ap, a, b } => sound[ap] && fits(a) && fits(b),
-        GShape::Arc {
-            ap,
-            start,
-            end,
-            center,
-            ..
-        } => sound[ap] && fits(start) && fits(end) && fits(center),
-        GShape::Region(c) => fits(c),
+    img.objects.retain(|o| {
+        let half = |ap: &u32| sizes.get(ap).copied();
+        match &o.shape {
+            GShape::Flash { ap, at } => half(ap).is_some_and(|h| within(*at, *at, h)),
+            GShape::Line { ap, a, b } => half(ap).is_some_and(|h| within(*a, *b, h)),
+            GShape::Arc {
+                ap,
+                start,
+                end,
+                center,
+                ccw,
+            } => half(ap).is_some_and(|h| {
+                // the drawn part of the circle: the centre of a flat arc may lie far outside
+                let arc = ArcEdge {
+                    center: *center,
+                    ccw: *ccw,
+                };
+                let from = Vertex {
+                    p: *start,
+                    arc: Some(arc),
+                };
+                let to = Vertex { p: *end, arc: None };
+                let c = Contour {
+                    vertices: vec![from, to],
+                };
+                fits(&c) && {
+                    let r = c.bbox();
+                    within(r.min, r.max, h)
+                }
+            }),
+            GShape::Region(c) => fits(c) && reachable(c.bbox()),
+        }
     });
     before - img.objects.len()
 }

@@ -280,9 +280,9 @@ fn a_pad_beyond_the_range_has_no_exits() {
 
 #[test]
 fn fabrication_files_with_places_beyond_the_range() {
-    // 5 456 mm is just beyond the range; the third line is sound
+    // the line to 5 m, the circle of 2 m radius and the aperture of 10 km are out of reach; the short line is sound
     let top = "%TF.FileFunction,Copper,L1,Top*%\n%FSLAX46Y46*%\n%MOMM*%\n%ADD10C,0.2*%\n%ADD11C,9999999*%\nD10*\n\
-        X0Y0D02*\nX5456000000Y0D01*\nX0Y0D02*\nX5000000Y0D01*\nD11*\nX0Y0D03*\nM02*\n";
+        X0Y0D02*\nX5000000000Y0D01*\nX0Y0D02*\nX5000000Y0D01*\nG75*\nG03X5000000Y0I2000000000J0D01*\nD11*\nX0Y0D03*\nM02*\n";
     let drill = "M48\nMETRIC,TZ\nT1C0.3\n%\nT1\nX1.0Y1.0\nX9999999.0Y1.0\nX1.0Y1.0G85X9999999.0Y1.0\nT0\nM30\n";
     let job = r#"{"GeneralSpecs":{"BoardThickness":1e300,"LayerNumber":258}}"#;
     let files = [("a.gtl", top), ("a.drl", drill), ("a.gbrjob", job)]
@@ -290,8 +290,10 @@ fn fabrication_files_with_places_beyond_the_range() {
     let f = tr_check::fab::read_fab(&files, 1600 * UM).unwrap();
     assert_eq!(f.board.tracks().len(), 1);
     let said = |s: &str| f.notes.iter().any(|n| n.starts_with(s));
-    assert!(said("a.gtl: 2 object(s) left out"), "{:?}", f.notes);
+    assert!(said("a.gtl: 3 object(s) left out"), "{:?}", f.notes);
     assert!(said("a.drl: 2 object(s) left out"), "{:?}", f.notes);
     assert!(said("No Gerber job file states the board thickness"));
     assert_eq!(f.board.copper_count(), 1);
+    // what is left can be computed with
+    batch(&f.board);
 }
