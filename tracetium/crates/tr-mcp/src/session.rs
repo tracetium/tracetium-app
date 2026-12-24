@@ -7747,8 +7747,11 @@ pub fn image_finish(
         .filter(|_| !job.board);
     let pic = match sheet {
         Some(ed) if (view.screen.width() * ppp).round() < job.width as f32 => {
-            let (png, height, _) = crate::tiles::TileRenderer::new()
-                .sheet_picture(&ed.sheet, view, job.width)
+            let mut renderer = crate::tiles::TileRenderer::new();
+            let (png, height, _) = app
+                .with_images_of(&job.doc, || {
+                    renderer.sheet_picture(&ed.sheet, view, job.width)
+                })
                 .map_err(|e| ToolError::new("not_available", e))?;
             crate::image::Picture {
                 png,

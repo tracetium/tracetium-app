@@ -1867,9 +1867,9 @@ pub struct TracetiumApp {
     pub active_doc: Option<String>,
     /// Active placement tool (None = select / drag).
     pub tool: Option<Tool>,
-    /// Textures of the embedded images (logos) per loaded sheet document – tester issue #4; kept alive here, the
-    /// renderer looks them up by the Image record's FileName.
-    sheet_images: std::collections::HashMap<String, Vec<egui::TextureHandle>>,
+    /// The embedded images (logos) per loaded sheet document – tester issue #4; the renderer looks them up by the
+    /// Image record's FileName, those of the painted sheet first.
+    sheet_images: sheet_images::LoadedImages,
     /// "P" was pressed over a sheet: the next key picks a Place tool (RefEDA accelerator P, W / N / O / R / J).
     place_prefix: bool,
     /// Counter for default net label / port names.
@@ -1960,7 +1960,7 @@ impl TracetiumApp {
     pub fn new() -> Self {
         set_title_block_date();
         TracetiumApp {
-            sheet_images: std::collections::HashMap::new(),
+            sheet_images: sheet_images::LoadedImages::new(),
             close_prompt: None,
             harness_docs: std::collections::BTreeMap::new(),
             harness_file: None,
@@ -5688,6 +5688,7 @@ impl TracetiumApp {
         self.prj_end_refresh(now);
         let mut viewer = Viewer {
             capture_canvas: self.capture_canvas,
+            sheet_images: &self.sheet_images,
             messages: &self.messages,
             message_targets: &self.message_targets,
             prj_end: self.prj_end.as_ref(),
@@ -7040,12 +7041,9 @@ impl TracetiumApp {
         for (d, _) in docs.iter().filter(|(_, k)| *k == DocKind::Schematic) {
             match p.load(d) {
                 Ok(sh) => {
-                    let pg = tr_render::sheet_pdf::sheet_page_with(
-                        &painter,
-                        sh,
-                        &mut fonts,
-                        &mut images,
-                    );
+                    let pg = sheet_images::with_images_of(&self.sheet_images, d, || {
+                        tr_render::sheet_pdf::sheet_page_with(&painter, sh, &mut fonts, &mut images)
+                    });
                     pages.push(tr_out::pdf::Page {
                         w_mm: pg.w_mm,
                         h_mm: pg.h_mm,
@@ -9844,6 +9842,8 @@ fn board_allowed(
 struct Viewer<'a> {
     /// Q-363: an MCP picture is being taken – no beta notice over the canvas.
     capture_canvas: bool,
+    /// The images each sheet embeds.
+    sheet_images: &'a sheet_images::LoadedImages,
     messages: &'a [String],
     message_targets: &'a messages::Targets,
     prj_end: Option<&'a prjend::Offer>,
@@ -10233,7 +10233,7 @@ impl TabViewer for Viewer<'_> {
                 // the document drawn decides the file grid of what its editor places (Q-115); afterwards the
                 // active document's again – the other panels (Properties) work on that one
                 route::set_file_unit_for(Some(doc));
-                self.document(ui, doc);
+                sheet_images::with_images_of(self.sheet_images, doc, || self.document(ui, doc));
                 route::set_file_unit_for(self.active_doc.as_deref());
             }
             Tab::HarnessLib(k) => match self.harness_docs.get_mut(k.as_str()) {

@@ -216,6 +216,9 @@ thread_local! {
     /// The images of [`with_images`] on this thread; `None` = the registered ones ([`IMAGE_PIXELS`]).
     static OWN_IMAGES: std::cell::RefCell<Option<std::rc::Rc<[NamedPixels]>>> =
         const { std::cell::RefCell::new(None) };
+    /// The sheet of [`with_sheet_images`] on this thread.
+    static OF_SHEET: std::cell::RefCell<Option<std::sync::Arc<SheetImages>>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 /// Run `f` with `names` for the object mentions painted on this thread. The names the window uses ([`set_mentions`])
@@ -253,6 +256,46 @@ pub fn with_images<R>(images: Vec<DecodedImage>, f: impl FnOnce() -> R) -> R {
         OWN_IMAGES.with(|m| m.replace(old.clone()));
     });
     f()
+}
+
+/// The embedded images of one sheet of the open project ([`register_sheet_images`]).
+#[derive(Debug, Default)]
+pub struct SheetImages {
+    textures: Vec<(String, egui::TextureId)>,
+    pixels: Vec<NamedPixels>,
+}
+
+/// Run `f`, which paints a sheet of the open project, with the sheet's own `images` first: in the window their
+/// textures, in outputs and pictures outside the window their pixels. A name the sheet does not embed (an image pasted
+/// from another sheet) is still looked up among the registered images of the project.
+pub fn with_sheet_images<R>(
+    images: Option<std::sync::Arc<SheetImages>>,
+    f: impl FnOnce() -> R,
+) -> R {
+    let old = OF_SHEET.with(|m| m.replace(images));
+    let _back = crate::palette::AtEnd(|| {
+        OF_SHEET.with(|m| m.replace(old.clone()));
+    });
+    f()
+}
+
+/// Register the decoded images of one sheet with their window textures and return them for [`with_sheet_images`].
+pub fn register_sheet_images(images: Vec<(DecodedImage, egui::TextureId)>) -> SheetImages {
+    let mut own = SheetImages::default();
+    for (image, texture) in images {
+        put_texture(&mut own.textures, &image.0, texture);
+        put_pixels(&mut own.pixels, image);
+    }
+    let mut g = IMAGES.lock().unwrap_or_else(|e| e.into_inner());
+    for (name, texture) in &own.textures {
+        put_texture(&mut g, name, *texture);
+    }
+    let mut g = IMAGE_PIXELS.lock().unwrap_or_else(|e| e.into_inner());
+    for (key, px) in &own.pixels {
+        g.retain(|(k, _)| k != key);
+        g.push((key.clone(), px.clone()));
+    }
+    own
 }
 
 /// Tester issue #3: a text frame / text can hold OBJECT MENTIONS `@{"Id":"<sheet id>\<object id>","ObjectType":n}`
@@ -300,10 +343,15 @@ pub fn mention_text_counted(text: &str) -> (std::borrow::Cow<'_, str>, usize) {
 /// Register the texture of an embedded image under the Image record's `FileName` (case-insensitive; the UI decodes
 /// the SchDoc's `Storage` stream and keeps the texture alive).
 pub fn register_image(file_name: &str, tex: egui::TextureId) {
-    let key = file_name.to_ascii_lowercase();
     let mut g = IMAGES.lock().unwrap_or_else(|e| e.into_inner());
-    g.retain(|(k, _)| *k != key);
-    g.push((key, tex));
+    put_texture(&mut g, file_name, tex);
+}
+
+/// Adds a texture to `list`; it replaces one of the same name.
+fn put_texture(list: &mut Vec<(String, egui::TextureId)>, file_name: &str, tex: egui::TextureId) {
+    let key = file_name.to_ascii_lowercase();
+    list.retain(|(k, _)| *k != key);
+    list.push((key, tex));
 }
 
 /// The registered texture of an embedded image, if any. While an output (Smart PDF) or a picture outside the window
@@ -318,8 +366,12 @@ pub fn image_texture(file_name: &str) -> Option<egui::TextureId> {
         return pixels(|(k, _)| *k == key)
             .map(|px| egui::TextureId::User(OUTPUT_IMAGE_BASE + px.id));
     }
-    let g = IMAGES.lock().unwrap_or_else(|e| e.into_inner());
-    g.iter().find(|(k, _)| *k == key).map(|(_, t)| *t)
+    let find = |list: &[(String, egui::TextureId)]| {
+        let mut named = list.iter().filter(|(k, _)| *k == key);
+        named.next().map(|(_, t)| *t)
+    };
+    let own = OF_SHEET.with(|m| m.borrow().as_ref().and_then(|s| find(&s.textures)));
+    own.or_else(|| find(&IMAGES.lock().unwrap_or_else(|e| e.into_inner())))
 }
 
 /// Decoded pixels of an embedded image for outputs (QUEUE Q-228, RefEDA measurement "Kind 9": the Smart PDF holds
@@ -369,7 +421,9 @@ fn pixels(is: impl Fn(&NamedPixels) -> bool) -> Option<std::sync::Arc<ImagePixel
     let find = |list: &[NamedPixels]| list.iter().find(|e| is(e)).map(|(_, px)| px.clone());
     match OWN_IMAGES.with(|m| m.borrow().clone()) {
         Some(own) => find(&own),
-        None => find(&IMAGE_PIXELS.lock().unwrap_or_else(|e| e.into_inner())),
+        None => OF_SHEET
+            .with(|m| m.borrow().as_ref().and_then(|s| find(&s.pixels)))
+            .or_else(|| find(&IMAGE_PIXELS.lock().unwrap_or_else(|e| e.into_inner()))),
     }
 }
 
