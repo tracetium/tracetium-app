@@ -74,11 +74,17 @@ impl Edge {
                 let q = sub(x, v2(arc.c));
                 let th = q.1.atan2(q.0);
                 let turned = (th - arc.a0).rem_euclid(std::f64::consts::TAU);
+                // a full circle has no ends: it goes on in both directions, also where its angles start
+                let (ahead, behind) = if arc.sw >= std::f64::consts::TAU {
+                    (f64::INFINITY, f64::INFINITY)
+                } else {
+                    ((arc.sw - turned) * r, turned * r)
+                };
                 arc.has_angle(th).then_some(At {
                     t: (-q.1, q.0),
                     n: (q.0 / r * out, q.1 / r * out),
-                    ahead: (arc.sw - turned) * r,
-                    behind: turned * r,
+                    ahead,
+                    behind,
                 })
             }
         }
@@ -304,6 +310,16 @@ pub(crate) fn acute_angle(c: &Ctx, r: &Routed, tolerance: f64) -> Vec<Violation>
             _ => None,
         }
     };
+    // two objects under different rules: the stricter one; a rule for tracks only says nothing about a pair with
+    // anything `else_too`
+    type Limit<'a> = Option<(&'a tr_model::Rule, f64, bool)>;
+    fn stricter<'a>(a: Limit<'a>, b: Limit<'a>, else_too: bool) -> Limit<'a> {
+        [a, b]
+            .into_iter()
+            .flatten()
+            .filter(|l| !(else_too && l.2))
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+    }
     let mut report = |rule: &tr_model::Rule,
                       min: f64,
                       (angle, x): (f64, Pt),
@@ -349,15 +365,10 @@ pub(crate) fn acute_angle(c: &Ctx, r: &Routed, tolerance: f64) -> Vec<Violation>
                 continue;
             }
             let o = &r.prims[j];
-            // two objects under different rules: the stricter one
-            let pair = [limits[i], limits[j]].into_iter().flatten();
-            let Some((rule, min, tracks_only)) = pair.max_by(|a, b| a.1.total_cmp(&b.1)) else {
+            let arcs = q.arc.is_some() || o.arc.is_some();
+            let Some((rule, min, tracks_only)) = stricter(limits[i], limits[j], arcs) else {
                 continue;
             };
-            let arcs = q.arc.is_some() || o.arc.is_some();
-            if tracks_only && arcs {
-                continue;
-            }
             let joint = if arcs { smooth_joint(q, o) } else { None };
             for (angle, x) in notches(&edges, &edges_of(o)) {
                 let x = whole(x);
@@ -374,9 +385,11 @@ pub(crate) fn acute_angle(c: &Ctx, r: &Routed, tolerance: f64) -> Vec<Violation>
     }
     // the edges of pads and vias
     let mut against = |id: u64, net: NetId, layer: u8, bb: Rect, edges: &[Edge]| {
+        // a rule can also be scoped to the pad, the via or its component
+        let own = limit_of(id);
         for i in r.near(net, layer, bb) {
             let q = &r.prims[i as usize];
-            let Some((rule, min, false)) = limits[i as usize] else {
+            let Some((rule, min, _)) = stricter(limits[i as usize], own, true) else {
                 continue;
             };
             if q.fill || q.arc.is_some() {
@@ -471,7 +484,7 @@ pub(crate) fn smd_neck_down(c: &Ctx, r: &Routed) -> Vec<Violation> {
         };
         let q = &r.prims[i];
         let width = 2 * q.hw;
-        let (share_s, pct_s) = f64_pair(share(q), percent, 1, 6);
+        let (share_s, pct_s) = f64_pair(share(q), percent, 1, 9);
         let message = format!(
             "SMD Neck-Down: {} is {} wide on {} which is {} across – {share_s} % > {pct_s} %{}",
             c.text(q.id),

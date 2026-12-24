@@ -231,6 +231,94 @@ fn a_round_pad_is_only_reported_for_a_track_off_its_centre() {
     assert!((shown(&v[0]) - 60.0).abs() < 0.051, "{}", v[0].message);
 }
 
+/// The angle at a circle does not depend on the direction the track leaves in, also where the angles of the circle
+/// start (0°): the edge of the track passes the circle exactly there.
+#[test]
+fn a_round_pad_and_a_via_are_checked_in_every_direction() {
+    for deg in 0..360 {
+        for via in [false, true] {
+            // the notch itself lies at the angle `deg`
+            let tip = polar((0.0, 0.0), 25.0, f64::from(deg));
+            let v = run(angle(30.0), |b, n| {
+                let c = at(0.0, 0.0);
+                if via {
+                    b.add_via(c, mil(50.0), mil(20.0), Some(n));
+                } else {
+                    let p = PadShape::round(mil(50.0));
+                    b.add_smd_pad(None, "1", c, TOP, p, Some(n));
+                }
+                // its inner edge crosses the circle at the tip, 20° off the tangent
+                let dir = f64::from(deg) + 90.0 - 20.0;
+                let (s, c) = (dir - 90.0).to_radians().sin_cos();
+                let half = 5.0;
+                let on = |l: f64| {
+                    let (ds, dc) = dir.to_radians().sin_cos();
+                    let m = UNITS_PER_MIL as f64;
+                    let x = tip.x as f64 + (l * dc + half * c) * m;
+                    let y = tip.y as f64 + (l * ds + half * s) * m;
+                    Point::new(x.round() as i64, y.round() as i64)
+                };
+                b.add_track(TOP, on(-15.0), on(300.0), mil(10.0), Some(n));
+            });
+            assert_eq!(v.len(), 1, "{deg}°, via {via}: {v:?}");
+            assert!((shown(&v[0]) - 20.0).abs() < 0.1, "{}", v[0].message);
+        }
+    }
+}
+
+/// Assumed, not measured (the reference was measured with scope All only): the rule of the pad counts for the pair too.
+#[test]
+fn a_rule_scoped_to_the_pads_or_the_component_is_used() {
+    let board = |scope: &str, tracks_only: bool| {
+        let mut b = empty_board();
+        let kind = |min_angle_deg, tracks_only| RuleKind::AcuteAngle {
+            min_angle_deg,
+            tracks_only,
+        };
+        let scope = Scope::Query(scope.into());
+        b.add_rule("Pads", 1, scope, Scope::All, kind(70.0, false));
+        b.add_rule("Rest", 2, Scope::All, Scope::All, kind(10.0, tracks_only));
+        let n = b.net("A");
+        let c = at(0.0, 0.0);
+        let u = b.add_component("U1", "X", c, 0.0, tr_model::Side::Top);
+        let side = PadShape::rect(mil(60.0), mil(60.0));
+        b.add_smd_pad(Some(u), "1", c, TOP, side, Some(n));
+        b.add_track(TOP, c, polar((0.0, 0.0), 300.0, 30.0), mil(10.0), Some(n));
+        let o = BatchOptions {
+            types: [RuleType::AcuteAngle].into(),
+            polygon_necks: false,
+            ..BatchOptions::default()
+        };
+        run_batch(&b.build(), &o, &AtomicBool::new(false), &mut |_| {}).violations
+    };
+    for tracks_only in [false, true] {
+        for scope in ["IsPad", "InComponent('U1')"] {
+            let v = board(scope, tracks_only);
+            assert_eq!(v.len(), 1, "{scope}");
+            assert_eq!(v[0].rule_name, "Pads", "{scope}");
+            assert!((shown(&v[0]) - 60.0).abs() < 0.1, "{}", v[0].message);
+        }
+        assert!(board("IsVia", tracks_only).is_empty());
+    }
+}
+
+/// A share just above the limit reads as such.
+#[test]
+fn a_neck_message_never_shows_two_equal_numbers() {
+    let v = run(
+        RuleKind::SmdNeckDown {
+            percent: 33.333_332_6,
+        },
+        neck(PadShapeKind::Rect, 0.0, 0.0, 40.0 / 3.0),
+    );
+    assert_eq!(v.len(), 1);
+    assert!(
+        v[0].message.contains("33.3333327 % > 33.3333326 %"),
+        "{}",
+        v[0].message
+    );
+}
+
 #[test]
 fn a_track_and_an_arc_give_the_angle_of_their_edges() {
     // radius 80, the track 30° off the tangent at the arc's end: 42.5° measured (in steps), 40.9° between the edges
