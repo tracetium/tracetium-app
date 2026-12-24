@@ -1040,6 +1040,7 @@ fn pass(streams: &mut [(String, Vec<u8>)], rm: &Removal) -> crate::Result<Droppe
                 };
                 let kind = value(body, &ps, &format!("REFERENCE{r}OBJECTID")).unwrap_or(b"");
                 let (set, what) = match kind {
+                    b"1" => (&d.arcs, "arc"),
                     b"2" => (&d.pads, "pad"),
                     b"4" => (&d.tracks, "track"),
                     other => {

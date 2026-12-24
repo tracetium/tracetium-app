@@ -1836,6 +1836,17 @@ q113_ok = q113_saved == [True] * 3 and uq113.get("ok") is True and uq113.get("st
 sheets_ok = sheets_ok and q113_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and q113_ok")
 print("Q-113 q113dims", uq113.get("ok"), uq113.get("steps_done"), "/", uq113.get("steps_total"), q113_saved, file=sys.stderr)
+# Q-137: q137kinds – the saved DimensionKinds.PcbDoc: seven dimension records left (the leader exploded, the arc of the
+# radius still named), the leader's words in Texts6
+uq137 = json.load(open(os.path.join(sys.argv[6], "ui_script_q137kinds.json")))
+_q137f = os.path.join(sys.argv[6], "sample_q137kinds", "DimensionKinds", "DimensionKinds.PcbDoc")
+_q137d = _cfb_stream(_q137f, "Dimensions6/Data").decode("latin1")
+_q137t = _cfb_stream(_q137f, "Texts6/Data")
+q137_saved = [_q137d.count("DIMENSIONKIND=") == 7, "DIMENSIONKIND=4|" not in _q137d, "REFERENCE0OBJECTSTRING=Arc" in _q137d, b"Fiducial" in _q137t]
+q137_ok = q137_saved == [True] * 4 and uq137.get("ok") is True and uq137.get("steps_done") == uq137.get("steps_total")
+sheets_ok = sheets_ok and q137_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and q137_ok")
+print("Q-137 q137kinds", uq137.get("ok"), uq137.get("steps_done"), "/", uq137.get("steps_total"), q137_saved, file=sys.stderr)
 # QUEUE Q-131: q131dims – the saved Dimensions.PcbDoc: ONE dimension record (the other exploded) with its text moved
 # by hand (TEXTPOSITION=Manual), both references free (NoObject) and turned to 31.228 degrees; the exploded string
 # 12.70mm written in the dimension's TrueType font (Consolas, UTF-16 in Texts6)

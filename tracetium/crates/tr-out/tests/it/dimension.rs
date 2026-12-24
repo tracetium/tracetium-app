@@ -30,6 +30,8 @@ fn lines() -> Vec<(Point, Point)> {
 
 fn dim(layer: Layer) -> Dimension {
     Dimension {
+        arcs: Vec::new(),
+        more_texts: Vec::new(),
         layer,
         kind: 1,
         lines: lines()
@@ -243,4 +245,38 @@ fn pdf_gets_a_page_with_the_dimension_strokes() {
     assert!(n_text >= 7, "{}", pg.content);
     let pdf = tr_out::pdf::documentation_pdf(&b);
     assert!(pdf.starts_with(b"%PDF"));
+}
+
+/// An angular dimension has arcs and a baseline dimension several texts: both reach the Gerber like the same arc and
+/// texts of the board.
+#[test]
+fn arcs_and_every_text_of_a_dimension_are_plotted() {
+    let layer = Layer::Mechanical(13);
+    let mut d = dim(layer);
+    d.lines.clear();
+    d.arcs.push(tr_model::DimArc {
+        center: Point::mm(20.0, 8.0),
+        radius: mm(6.0),
+        start_angle: 20.0,
+        sweep: 100.0,
+        width: mm(W_LINE),
+    });
+    let mut second = d.text.clone().unwrap();
+    second.text = "7.50mm".into();
+    second.position = Point::mm(16.0, 12.0);
+    d.more_texts.push(second);
+    let mut with_dimension = base();
+    with_dimension.push_dimension(d);
+
+    let mut primitives = base();
+    let (center, r, w) = (Point::mm(20.0, 8.0), mm(6.0), mm(W_LINE));
+    primitives.add_arc(layer, center, r, 20.0, 120.0, w, None);
+    for (y, words) in [(6.0, "20.00mm"), (12.0, "7.50mm")] {
+        let t = primitives.add_text(layer, Point::mm(16.0, y), mm(1.0), words);
+        primitives.text_mut(t).unwrap().stroke_width = mm(W_TEXT);
+    }
+    let plotted = |b: BoardBuilder| text(&mech(&b.build(), &[13])[0]);
+    let got = plotted(with_dimension);
+    assert!(got.contains("G03") || got.contains("G02"), "{got}");
+    assert_eq!(got, plotted(primitives));
 }

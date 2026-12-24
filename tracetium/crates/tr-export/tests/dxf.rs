@@ -47,3 +47,37 @@ fn board_dxf_has_layers_entities_and_mm() {
     // outline corner (40, 30) mm
     assert!(t.contains(" 10\r\n40\r\n 20\r\n30\r\n"));
 }
+
+#[test]
+fn the_arc_of_a_dimension_is_two_bulges() {
+    let mut b = Board::builder(2, mm(1.6));
+    let before = board_dxf(&b.board().clone()).1.entities;
+    b.push_dimension(tr_model::Dimension {
+        layer: Layer::Mechanical(13),
+        kind: 2,
+        lines: Vec::new(),
+        arcs: vec![tr_model::DimArc {
+            center: Point::mm(10.0, 10.0),
+            radius: mm(5.0),
+            start_angle: 0.0,
+            sweep: 180.0,
+            width: mm(0.25),
+        }],
+        text: None,
+        more_texts: Vec::new(),
+    });
+    let (t, st) = board_dxf(&b.build());
+    assert_eq!(st.entities, before + 1);
+    // two quarter circles: the bulge is the tangent of a quarter of 90 degrees
+    let bulges = t.split("\r\n 42\r\n").skip(1);
+    let bulges: Vec<f64> = bulges
+        .map(|v| v.split("\r\n").next().unwrap().parse().unwrap())
+        .collect();
+    let quarter = 2f64.sqrt() - 1.0;
+    let found = bulges.iter().filter(|v| (**v - quarter).abs() < 1e-6);
+    assert_eq!(found.count(), 2, "{bulges:?}");
+    for point in [(15, 10), (10, 15), (5, 10)] {
+        let (x, y) = point;
+        assert!(t.contains(&format!(" 10\r\n{x}\r\n 20\r\n{y}\r\n")));
+    }
+}

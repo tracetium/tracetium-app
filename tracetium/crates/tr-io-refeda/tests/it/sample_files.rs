@@ -33,6 +33,7 @@ fn sample_project_writes_exactly_its_documents_and_reads_back() {
         // subfolder with the second project (Q-041): a board that breaks every checked rule
         "Violations",
         // subfolder with the fourth project (Q-076): associative dimensions on two pads and a track
+        "DimensionKinds",
         "Dimensions",
         // subfolder with the fifth project (Q-122): courtyards on a CourtyardTop layer, free SMD pads to route
         "Courtyard",

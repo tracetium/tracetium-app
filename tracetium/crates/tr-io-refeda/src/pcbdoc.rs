@@ -1131,7 +1131,8 @@ pub fn read_pcbdoc_mapped(
         map.put(id, Rec::Tracks, rec_ix);
         st.tracks += 1;
     }
-    // arcs
+    // arcs; a dimension names the arc it measures by its record index
+    let mut arc_ids = HashMap::new();
     for (rec_ix, (_, r)) in bin_records(&stream(&mut comp, "/Arcs6/Data").unwrap_or_default())
         .into_iter()
         .enumerate()
@@ -1157,6 +1158,7 @@ pub fn read_pcbdoc_mapped(
                 crate::smartunion::union_index_at(r, crate::smartunion::ARC_UNION_OFFSET);
         }
         map.put(id, Rec::Arcs, rec_ix);
+        arc_ids.insert(rec_ix, id);
         st.arcs += 1;
     }
     // vias: from / to copper layer ids at 29 / 30
@@ -1828,20 +1830,45 @@ pub fn read_pcbdoc_mapped(
             let p = parse_props(&d[i + 6..end]);
             i = end;
             rec += 1;
-            if let Some(dim) = dimension_lines(&p, &copper, b.board()) {
+            let kind = p.get("DIMENSIONKIND").and_then(|k| k.trim().parse().ok());
+            let layer = p.get("LAYER").and_then(|l| layer_by_name(l, &copper));
+            let dim = match (kind, layer) {
+                (Some(1), _) => dimension_lines(&p, &copper, b.board())
+                    .ok_or_else(|| "the record cannot be read".to_string()),
+                // its lines and text are ordinary tracks and texts of the file
+                (Some(crate::pcbdoc_dims::STANDARD), _) => continue,
+                (_, None) => Err("the record names no known layer".into()),
+                (kind, Some(layer)) => {
+                    let board = b.board();
+                    let arc_of = |ix: usize| board.arcs().get(*arc_ids.get(&ix)?);
+                    let kind = kind.unwrap_or(0);
+                    crate::pcbdoc_dims::dimension_of_record(&p, kind, layer, board, &arc_of).map(
+                        |(dim, missing)| {
+                            st.skipped.extend(
+                                missing
+                                    .iter()
+                                    .map(|m| format!("Dimensions6: record {}: {m}", rec - 1)),
+                            );
+                            dim
+                        },
+                    )
+                }
+            };
+            let dim = dim.map_err(|why| {
+                st.skipped
+                    .push(format!("Dimensions6: record {} not drawn: {why}", rec - 1))
+            });
+            if let Ok(dim) = dim {
                 // the record index lets the writer drop the record of a deleted dimension (UX baseline gap 8e)
-                let assoc = (0..2).any(|k| {
-                    p.get(&format!("REFERENCE{k}OBJECTSTRING"))
-                        .map(str::trim)
-                        .is_some_and(|v| !v.is_empty() && v != "NoObject")
+                let assoc = p.0.iter().any(|(k, v)| {
+                    k.starts_with("REFERENCE")
+                        && k.ends_with("OBJECTSTRING")
+                        && !matches!(v.trim(), "" | "NoObject")
                 });
                 b.push_dimension_from_file(dim, rec - 1, assoc);
                 // its record: copy / paste clones it with shifted coordinates (gap 8e slice 3)
                 let k = b.board().dimensions().len() - 1;
                 b.set_dimension_file_record(k, p.0.clone());
-            } else {
-                st.skipped
-                    .push("Dimensions6: dimension kind not generated (only linear)".into());
             }
         }
     }
@@ -1860,16 +1887,21 @@ pub fn read_pcbdoc_mapped(
 ///   width, ARROWLINEWIDTH) point outward at both ends; when the text does not fit between the ends, the arrows sit
 ///   outside pointing inward and the line continues ARROWLENGTH past each end instead (no middle piece);
 /// - text position Manual: the line is split in two halves at its middle, arrows inside.
-///   Other kinds (angular, radial, leader …) are not generated yet (`None`).
+///
+/// The other kinds are generated in [`crate::pcbdoc_dims`]. Without the file no arc is known here, so a kind that
+/// measures an arc is `None`; such a dimension is attached, and only free ones are generated outside the reader.
 pub(crate) fn dimension_lines(
     p: &Props,
     copper: &HashMap<u8, u8>,
     board: &Board,
 ) -> Option<tr_model::Dimension> {
-    if p.get("DIMENSIONKIND").map(str::trim) != Some("1") {
-        return None;
-    }
+    let kind = p.get("DIMENSIONKIND")?.trim().parse().ok()?;
     let layer = layer_by_name(p.get("LAYER")?, copper)?;
+    if kind != 1 {
+        return crate::pcbdoc_dims::dimension_of_record(p, kind, layer, board, &|_| None)
+            .ok()
+            .map(|(dim, _)| dim);
+    }
     let num = |k: &str| p.get(k).map(length);
     let ang = float(p.get("ANGLE")).to_radians();
     // unit vectors in f64: u along the dimension, n normal, w = u pointing to +x / +y
@@ -1910,37 +1942,9 @@ pub(crate) fn dimension_lines(
         ends.push(e);
         let s = if dist >= 0.0 { 1.0 } else { -1.0 };
         let rp = Point::new(r.0.round() as Coord, r.1.round() as Coord);
-        let near = |a: Point, b: Point| (a.x - b.x).abs() <= 25_400 && (a.y - b.y).abs() <= 25_400;
-        let start_gap = match p.get(&format!("REFERENCE{k}OBJECTSTRING")).map(str::trim) {
-            Some("Pad") => board
-                .pads()
-                .iter()
-                .find(|q| near(q.position, rp))
-                .map(|q| {
-                    let top = match &q.stack {
-                        tr_model::PadStack::Smd { shape, .. } => shape,
-                        tr_model::PadStack::Through { top, .. } => top,
-                    };
-                    let (sx, sy) = match top {
-                        tr_model::PadShape::Simple { size_x, size_y, .. } => (*size_x, *size_y),
-                        _ => {
-                            let r = q.bbox();
-                            (r.max.x - r.min.x, r.max.y - r.min.y)
-                        }
-                    };
-                    let quarter = (q.rotation.round() as i64).rem_euclid(180) == 90;
-                    let (hx, hy) = if quarter { (sy, sx) } else { (sx, sy) };
-                    (if ny.abs() > 0.5 { hy } else { hx }) as f64 / 2.0 + pick
-                })
-                .unwrap_or(0.0),
-            Some("Track") => board
-                .tracks()
-                .iter()
-                .find(|t| on_segment(t.start, t.end, rp))
-                .map(|t| t.width as f64 / 2.0 + pick)
-                .unwrap_or(0.0),
-            _ => 0.0,
-        };
+        let object = p.get(&format!("REFERENCE{k}OBJECTSTRING")).unwrap_or("");
+        let start_gap = reference_edge(object.trim(), rp, ny.atan2(nx).to_degrees(), board)
+            .map_or(0.0, |e| e + pick);
         let st = (r.0 + s * start_gap * nx, r.1 + s * start_gap * ny);
         let mut en = (e.0 + s * ext_off * nx, e.1 + s * ext_off * ny);
         if ((en.0 - st.0) * nx + (en.1 - st.1) * ny) * s < 0.0 {
@@ -1986,8 +1990,41 @@ pub(crate) fn dimension_lines(
         layer,
         kind: 1,
         lines,
+        arcs: Vec::new(),
         text,
+        more_texts: Vec::new(),
     })
+}
+
+/// Distance from the point `at` of the object it belongs to (a word of `REFERENCEnOBJECTSTRING`) to the object's edge
+/// along `normal` (degrees). `None`: no such object there, or a kind whose edge is not known.
+pub(crate) fn reference_edge(object: &str, at: Point, normal: f64, board: &Board) -> Option<f64> {
+    let near = |a: Point| (a.x - at.x).abs() <= 25_400 && (a.y - at.y).abs() <= 25_400;
+    match object {
+        "Pad" => board.pads().iter().find(|q| near(q.position)).map(|q| {
+            let top = match &q.stack {
+                tr_model::PadStack::Smd { shape, .. } => shape,
+                tr_model::PadStack::Through { top, .. } => top,
+            };
+            let (sx, sy) = match top {
+                tr_model::PadShape::Simple { size_x, size_y, .. } => (*size_x, *size_y),
+                _ => {
+                    let r = q.bbox();
+                    (r.max.x - r.min.x, r.max.y - r.min.y)
+                }
+            };
+            let quarter = (q.rotation.round() as i64).rem_euclid(180) == 90;
+            let (hx, hy) = if quarter { (sy, sx) } else { (sx, sy) };
+            let upright = normal.to_radians().sin().abs() > 0.5;
+            (if upright { hy } else { hx }) as f64 / 2.0
+        }),
+        "Track" => board
+            .tracks()
+            .iter()
+            .find(|t| on_segment(t.start, t.end, at))
+            .map(|t| t.width as f64 / 2.0),
+        _ => None,
+    }
 }
 
 /// Text height of a dimension placed in the editor (2 mm; the style of every corpus dimension – RefEDA's factory

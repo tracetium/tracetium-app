@@ -262,6 +262,8 @@ fn board() -> (Board, Vec<ObjectId>) {
     // a dimension (dragged along with the objects)
     b.add_dimension(
         Dimension {
+            arcs: Vec::new(),
+            more_texts: Vec::new(),
             layer: Layer::Mechanical(1),
             kind: 1,
             lines: vec![DimLine {

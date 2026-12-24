@@ -10,6 +10,7 @@
 pub mod blank;
 pub mod outjob;
 pub mod pcbdoc;
+mod pcbdoc_dims;
 pub mod pcbgrid;
 pub mod pcblib;
 pub mod pcbwrite;
@@ -21,6 +22,7 @@ mod pcbwrite_rules;
 pub mod project;
 pub mod records;
 pub mod sample;
+pub mod sample_dims;
 pub mod schdoc;
 pub mod schlib;
 pub mod sheetpage;

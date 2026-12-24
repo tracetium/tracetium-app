@@ -124,20 +124,9 @@ pub(crate) fn dimension_translation(
     a: &tr_model::Dimension,
     b: &tr_model::Dimension,
 ) -> Option<Point> {
-    let d = match (a.lines.first(), b.lines.first(), &a.text, &b.text) {
-        (Some(p), Some(q), _, _) => q.start - p.start,
-        (None, None, Some(p), Some(q)) => q.position - p.position,
-        _ => return None,
-    };
+    let d = b.first_point()? - a.first_point()?;
     let mut m = a.clone();
-    let sh = |p: Point| Point::new(p.x + d.x, p.y + d.y);
-    for l in m.lines.iter_mut() {
-        l.start = sh(l.start);
-        l.end = sh(l.end);
-    }
-    if let Some(t) = m.text.as_mut() {
-        t.position = sh(t.position);
-    }
+    m.shift(d);
     (&m == b && d != Point::ORIGIN).then_some(d)
 }
 
@@ -153,6 +142,14 @@ fn dimension_coord_axis(k: &str) -> Option<usize> {
         "X1" | "X2" | "LX" | "HX" => return Some(0),
         "Y1" | "Y2" | "LY" | "HY" => return Some(1),
         _ => {}
+    }
+    // the line of each distance of a baseline dimension: TEXTLOCATIONSXn, TEXTLOCATIONSYn
+    if let Some(r) = k.strip_prefix("TEXTLOCATIONS") {
+        let n = r.trim_start_matches(['X', 'Y']);
+        let one_axis = r.len() == n.len() + 1 && !n.is_empty();
+        return (one_axis && n.chars().all(|c| c.is_ascii_digit()))
+            .then(|| axis(r.chars().next()?))
+            .flatten();
     }
     let last = k.chars().last()?;
     if let Some(mid) = k.strip_prefix("TEXT").map(|r| &r[..r.len() - 1]) {

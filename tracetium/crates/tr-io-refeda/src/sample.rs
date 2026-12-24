@@ -131,6 +131,8 @@ pub fn write_sample_project(dir: &Path) -> std::io::Result<PathBuf> {
     write_courtyard_project(dir)?;
     // a fourth one (Q-076): associative dimensions that measure two pads and a track
     write_dimensions_project(dir)?;
+    // and one dimension of each other kind that a file holds as a record only (Q-137)
+    crate::sample_dims::write_dimension_kinds_project(dir)?;
     // a fifth one (Q-230): a sheet whose harness objects live in the second record list (stream `Additional`)
     write_harness_project(dir)?;
     let prj = dir.join("Demo.PrjPcb");
@@ -183,11 +185,11 @@ pub fn write_harness_project(dir: &Path) -> std::io::Result<PathBuf> {
     Ok(prj)
 }
 
-fn text_rec(s: &str) -> Vec<u8> {
+pub(crate) fn text_rec(s: &str) -> Vec<u8> {
     rec(s)
 }
 
-fn prim_head(layer: u8, net: u16, component: u16) -> Vec<u8> {
+pub(crate) fn prim_head(layer: u8, net: u16, component: u16) -> Vec<u8> {
     prim_head_flags(layer, 0x000c, net, component)
 }
 
@@ -202,14 +204,14 @@ fn prim_head_flags(layer: u8, flags: u16, net: u16, component: u16) -> Vec<u8> {
     b
 }
 
-fn bin_rec(kind: u8, body: &[u8]) -> Vec<u8> {
+pub(crate) fn bin_rec(kind: u8, body: &[u8]) -> Vec<u8> {
     let mut out = vec![kind];
     out.extend((body.len() as u32).to_le_bytes());
     out.extend(body);
     out
 }
 
-fn mil4(v: f64) -> [u8; 4] {
+pub(crate) fn mil4(v: f64) -> [u8; 4] {
     ((v * 10000.0).round() as i32).to_le_bytes()
 }
 
@@ -218,7 +220,7 @@ fn mil4(v: f64) -> [u8; 4] {
 /// stored fill (R3 repour).
 /// Self-consistent with this crate's reader (UI tests / installed smoke) – not a proof of RefEDA compatibility.
 #[allow(clippy::too_many_arguments)]
-fn sample_pad(
+pub(crate) fn sample_pad(
     name: &str,
     layer: u8,
     x: f64,

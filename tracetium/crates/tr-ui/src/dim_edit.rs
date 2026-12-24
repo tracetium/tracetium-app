@@ -256,7 +256,7 @@ pub fn paint(
     }
 }
 
-/// Explode the dimensions `dims` (indices) into free primitives: every dimension line a track of its width on the
+/// Explode the dimensions `dims` (indices) into free primitives: every dimension line a track (an arc an arc) of its width on the
 /// dimension's layer, the value text a free string (the dimension's font, its height / line width / rotation / place); the
 /// dimensions are removed. Returns the number of tracks and strings made.
 pub fn explode(b: &mut tr_model::BoardBuilder, dims: &[usize]) -> (usize, usize) {
@@ -278,7 +278,13 @@ pub fn explode(b: &mut tr_model::BoardBuilder, dims: &[usize]) -> (usize, usize)
                 nt += 1;
             }
         }
-        if let Some(t) = &d.text {
+        for a in &d.arcs {
+            let end = a.start_angle + a.sweep;
+            let (r, w) = (q(a.radius).max(1), q(a.width).max(1));
+            b.add_arc(d.layer, qp(a.center), r, a.start_angle, end, w, None);
+            nt += 1;
+        }
+        for t in d.texts() {
             let id = b.add_text(d.layer, qp(t.position), q(t.height), &t.text);
             if let Some(x) = b.text_mut(id) {
                 x.stroke_width = q(t.stroke_width);
@@ -489,6 +495,42 @@ impl crate::TracetiumApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_exploded_arc_and_every_text_become_free_primitives() {
+        let layer = tr_model::Layer::Mechanical(13);
+        let text = |words: &str| tr_model::DimText {
+            text: words.into(),
+            position: Point::mil(10.0, 20.0),
+            height: tr_model::mil(60.0),
+            stroke_width: tr_model::mil(6.0),
+            rotation: 0.0,
+            font: tr_model::Font::Stroke,
+        };
+        let mut b = tr_model::BoardBuilder::new(2, 0);
+        b.push_dimension(tr_model::Dimension {
+            layer,
+            kind: 2,
+            lines: Vec::new(),
+            arcs: vec![tr_model::DimArc {
+                center: Point::mil(100.0, 200.0),
+                radius: tr_model::mil(300.0),
+                start_angle: 30.0,
+                sweep: 45.0,
+                width: tr_model::mil(8.0),
+            }],
+            text: Some(text("45")),
+            more_texts: vec![text("90")],
+        });
+        assert_eq!(explode(&mut b, &[0]), (1, 2));
+        let board = b.build();
+        assert!(board.dimensions().is_empty());
+        let arc = board.arcs().iter().next().unwrap();
+        assert_eq!((arc.start_angle, arc.end_angle), (30.0, 75.0));
+        assert_eq!(arc.center, Point::mil(100.0, 200.0));
+        let words: Vec<_> = board.texts().iter().map(|t| t.text.clone()).collect();
+        assert_eq!(words, ["45", "90"]);
+    }
 
     #[test]
     fn handles_are_grabbed_nearest_first() {
