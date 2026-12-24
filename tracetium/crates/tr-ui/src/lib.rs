@@ -21374,15 +21374,6 @@ fn file_name_text(s: &str) -> String {
         .to_string()
 }
 
-/// `s` as a part of a file name: the characters Windows does not allow become `_`.
-fn file_name_text(s: &str) -> String {
-    s.chars()
-        .map(|c| if "\\/:*?\"<>|".contains(c) { '_' } else { c })
-        .collect::<String>()
-        .trim()
-        .to_string()
-}
-
 /// Evaluate the Folder Structure naming of OutJob output `o` (`None` when the output has no such medium naming).
 /// Names: ProjectName, OutputType ([`tr_io_refeda::outjob::output_type_label`]), OutputName, project parameters.
 pub fn outjob_naming(
