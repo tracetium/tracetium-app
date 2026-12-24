@@ -1303,8 +1303,11 @@ _sd21_xy = lambda r: (int(_pm15_get(r, rb"Location\.X") or 0), int(_pm15_get(r, 
 _sd21_notes = sorted(_sd21_xy(r) for r in _sd21_recs if r.startswith(b"28|"))
 _sd21_parts = [r for r in _sd21_recs if r.startswith(b"1|")]
 _sd21_copy = next((r for r in _sd21_parts if _sd21_xy(r) == (450, 150)), b"")
-sheetdup_saved = [_sd21_notes == [(50, 50), (50, 150), (600, 300)], len(_sd21_parts) == 2, _pm15_get(_sd21_copy, b"Orientation") == b"1", _pm15_get(_sd21_copy, b"UniqueID") not in (None, b"ABCDEFGH")]
-sheetdup_ok = sheetdup_saved == [True] * 4 and usd21.get("ok") is True and usd21.get("steps_done") == usd21.get("steps_total")
+sheetdup_saved = [_sd21_notes == [(50, 50), (50, 150), (600, 300)], len(_sd21_parts) == 2, _pm15_get(_sd21_copy, b"Orientation") == b"1", _pm15_get(_sd21_copy, b"UniqueID") not in (None, b"ABCDEFGH"),
+                  # Q-466: the texts of the turned copy at their automatic places, level
+                  all(any(_sd21_xy(r) == at and r.startswith(rec) and text in r and b"|Orientation=" not in r for r in _sd21_recs)
+                      for rec, text, at in ((b"34|", b"|Text=R1|", (430, 160)), (b"41|", b"|Text=10k|", (430, 130))))]
+sheetdup_ok = sheetdup_saved == [True] * 5 and usd21.get("ok") is True and usd21.get("steps_done") == usd21.get("steps_total")
 sheets_ok = sheets_ok and sheetdup_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and sheetdup_ok")
 print("Q-021 sheetdup", sheetdup_saved, _sd21_notes, file=sys.stderr)
