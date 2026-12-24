@@ -9,6 +9,7 @@ use crate::view::View;
 use egui::epaint::{Mesh, Vertex, WHITE_UV};
 use egui::{Color32, Pos2, Rect};
 use std::ops::Range;
+use std::sync::Arc;
 
 /// Distance from the window (points) up to which triangles are kept: more than the rounding of a corner.
 const MARGIN: f32 = 2.0;
@@ -57,6 +58,20 @@ impl Area {
         (0..2).any(|k| other.max[k] < self.min[k] || other.min[k] > self.max[k])
     }
 
+    /// The part of `other` that lies in `self`, 0 to 1 (0 for one without a size).
+    fn part_of(&self, other: &Area) -> f64 {
+        let along = |k: usize| {
+            let common = self.max[k].min(other.max[k]) - self.min[k].max(other.min[k]);
+            (common / (other.max[k] - other.min[k])).clamp(0.0, 1.0)
+        };
+        let part = along(0) * along(1);
+        if part.is_finite() {
+            part
+        } else {
+            0.0
+        }
+    }
+
     fn contains(&self, other: &Area) -> bool {
         (0..2).all(|k| other.min[k] >= self.min[k] && other.max[k] <= self.max[k])
     }
@@ -76,6 +91,7 @@ struct Piece {
 pub(crate) struct Pieces {
     list: Vec<Piece>,
     area: Area,
+    token: Arc<()>,
 }
 
 impl Default for Pieces {
@@ -83,11 +99,42 @@ impl Default for Pieces {
         Pieces {
             list: Vec::new(),
             area: Area::EMPTY,
+            token: Arc::new(()),
         }
     }
 }
 
 impl Pieces {
+    pub(crate) fn token(&self) -> &Arc<()> {
+        &self.token
+    }
+
+    pub(crate) fn bounds(&self) -> [[f64; 2]; 2] {
+        [self.area.min, self.area.max]
+    }
+
+    /// About how many triangles [`mesh_in`] takes: of a large shape as many as its part in `clip`.
+    pub(crate) fn shown_triangles(&self, view: &View, clip: Rect) -> usize {
+        let shown = Area::shown(view, clip);
+        let end = |p: &Piece| p.idx_end as usize;
+        if shown.contains(&self.area) {
+            return self.list.last().map_or(0, end) / 3;
+        }
+        let (mut from, mut n) = (0, 0);
+        for p in &self.list {
+            if !shown.misses(&p.area) {
+                let count = (end(p) - from) / 3;
+                n += if count >= MANY {
+                    (count as f64 * shown.part_of(&p.area)) as usize
+                } else {
+                    count
+                };
+            }
+            from = end(p);
+        }
+        n
+    }
+
     /// Take the corners and indices added since the last call as one shape.
     pub(crate) fn close(&mut self, pos: &[[f64; 2]], idx: &[u32]) {
         let start = self.list.last().map_or(0, |p| p.pos_end as usize);
