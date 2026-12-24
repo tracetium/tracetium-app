@@ -508,3 +508,151 @@ fn model_keepouts_report_overlapping_restricted_copper() {
     assert!(b.remove(ko2).is_some());
     step(&mut b, "keep-out removed", vec![]);
 }
+
+mod rule_areas {
+    use tr_geom::model::{check_keepouts, from_model, pour_all, ModelClearance};
+    use tr_geom::shape::{MM, UM};
+    use tr_model::{
+        Board, BoardBuilder, Contour, KeepoutGeom, KeepoutId, KeepoutRestrict, Layer, LayerSet,
+        Point, PourSettings, Rect, Shape,
+    };
+
+    fn square(mm: i64) -> Contour {
+        Contour::rect(Rect::new(Point::new(0, 0), Point::new(mm * MM, mm * MM)))
+    }
+    fn area(b: &mut BoardBuilder, c: Contour) -> KeepoutId {
+        b.add_keepout(
+            LayerSet::One(Layer::Copper(0)),
+            KeepoutGeom::Area(Shape::new(c)),
+            KeepoutRestrict {
+                vias: false,
+                ..KeepoutRestrict::default()
+            },
+        )
+    }
+    fn found(b: &BoardBuilder) -> usize {
+        check_keepouts(&from_model(b.board()), b.board()).len()
+    }
+
+    /// The fill around a round area is a polygon whose chords cut into the circle by up to the arc tolerance.
+    #[test]
+    fn our_own_pour_around_a_round_area_is_clean_and_a_real_overlap_is_not() {
+        let at = Point::new(30 * MM, 30 * MM);
+        for radius in [MM / 2, 2 * MM, 4 * MM, 20 * MM] {
+            for arc_tolerance in [0, 5 * UM, tr_model::units::mil(0.5), 25 * UM, 100 * UM] {
+                let mut b = Board::builder(2, 1_600 * UM);
+                b.outline(square(60));
+                let gnd = b.net("GND");
+                // the pour keeps the pieces that reach its net
+                let corner = Point::new(55 * MM, 5 * MM);
+                b.add_via(corner, 600 * UM, 300 * UM, Some(gnd));
+                let s = PourSettings {
+                    arc_tolerance,
+                    ..PourSettings::default()
+                };
+                b.add_polygon("P", Layer::Copper(0), square(60), Some(gnd), s);
+                let ko = area(&mut b, Contour::circle(at, radius));
+                let rule = ModelClearance::new(b.board());
+                let mut g = from_model(b.board());
+                pour_all(&mut g, &mut b, &rule);
+                let what = format!("radius {radius}, arc tolerance {arc_tolerance}");
+                assert_eq!(found(&b), 0, "{what}");
+                // the same fill with an area that reaches 150 µm into it
+                b.remove(ko);
+                let wider = area(&mut b, Contour::circle(at, radius + 150 * UM));
+                assert_eq!(found(&b), 1, "{what}");
+                b.remove(wider);
+                // and one far smaller than the fill, deep inside it
+                let r = Rect::new(Point::new(2 * MM, 2 * MM), Point::new(3 * MM, 3 * MM));
+                area(&mut b, Contour::rect(r));
+                assert_eq!(found(&b), 1, "{what}");
+            }
+        }
+    }
+
+    /// A fill is one object of several pieces; one that lies whole inside the area crosses none of its edges.
+    #[test]
+    fn a_piece_of_a_pour_inside_an_area_is_found_whatever_the_other_pieces_do() {
+        let rect = |x: i64, y: i64, w: i64| {
+            let (a, z) = (Point::new(x, y), Point::new(x + w, y + w));
+            Contour::rect(Rect::new(a, z))
+        };
+        let pieces = [(2 * MM, 2 * MM), (20 * MM, 20 * MM)];
+        for (ko, n) in [
+            (rect(19 * MM, 19 * MM, 5 * MM), 1),
+            (rect(MM, MM, 5 * MM), 1),
+            // inside a piece, across an edge, between the pieces, and along an edge
+            (rect(20 * MM + 100 * UM, 20 * MM + 100 * UM, 200 * UM), 1),
+            (rect(21 * MM - 100 * UM, 20 * MM, 5 * MM), 1),
+            (rect(8 * MM, 8 * MM, 5 * MM), 0),
+            (rect(21 * MM - 10 * UM, 20 * MM, 5 * MM), 0),
+        ] {
+            let mut b = Board::builder(2, 1_600 * UM);
+            b.outline(square(60));
+            let s = PourSettings::default();
+            let p = b.add_polygon("P", Layer::Copper(0), square(60), None, s);
+            let fill = pieces.map(|(x, y)| Shape::new(rect(x, y, MM)));
+            b.polygon_mut(p).unwrap().fill = Some(fill.into());
+            area(&mut b, ko.clone());
+            assert_eq!(found(&b), n, "{ko:?}");
+        }
+    }
+
+    /// Random areas in random fills of several pieces, compared with the boolean intersection of the polygons.
+    #[test]
+    fn random_areas_agree_with_the_polygon_intersection() {
+        use tr_geom::boolean::{area as size, intersection, offset, to_polys, Join};
+        let mut seed = 7_u64;
+        let mut below = |n: i64| {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            ((seed >> 33) as i64) % n
+        };
+        let settings = PourSettings::default();
+        // what the check allows: the arc tolerance of the pour and the one of the area
+        let tol = settings.arc_tolerance + 2 * UM;
+        let (mut hits, mut clean) = (0, 0);
+        for round in 0..600 {
+            let mut star = |at: Point, most: i64| {
+                let n = 3 + below(9);
+                let ray = |i: i64, r: i64| {
+                    let (s, c) = (i as f64 / n as f64 * std::f64::consts::TAU).sin_cos();
+                    let (x, y) = ((r as f64 * c) as i64, (r as f64 * s) as i64);
+                    Point::new(at.x + x, at.y + y)
+                };
+                let pts: Vec<Point> = (0..n).map(|i| ray(i, most / 4 + below(most))).collect();
+                Contour::from_points(pts)
+            };
+            // pieces in cells of their own, one of them with a hole
+            let cell = |x: i64| Point::new((10 + 14 * x) * MM, 15 * MM);
+            let mut fill: Vec<Shape> = (0..3).map(|x| Shape::new(star(cell(x), 5 * MM))).collect();
+            fill[1].holes = vec![star(cell(1), 800 * UM)];
+            let most = [300 * UM, 2 * MM, 12 * MM][round % 3];
+            let place = round as i64;
+            let at = Point::new(
+                place * 7_919 % 45_000 * UM,
+                (5_000 + place * 3_557 % 21_000) * UM,
+            );
+            let ko = star(at, most);
+            let mut b = Board::builder(2, 1_600 * UM);
+            b.outline(square(60));
+            let p = b.add_polygon("P", Layer::Copper(0), square(60), None, settings);
+            b.polygon_mut(p).unwrap().fill = Some(fill);
+            area(&mut b, ko.clone());
+            let g = from_model(b.board());
+            let copper = &g.iter().next().unwrap().parts[0].shape;
+            let ko = tr_geom::model::poly_of(&Shape::new(ko), 2 * UM);
+            let ko = to_polys(&tr_geom::shape::Shape::Polygon(ko), 2 * UM, false);
+            let inner = offset(&ko, -tol, Join::Miter(0.5));
+            let common = size(&intersection(&to_polys(copper, 2 * UM, false), &inner));
+            assert_eq!(
+                found(&b),
+                usize::from(common > 0.0),
+                "round {round}: {common}"
+            );
+            *(if common > 0.0 { &mut hits } else { &mut clean }) += 1;
+        }
+        assert!(hits > 100 && clean > 100, "{hits} {clean}");
+    }
+}

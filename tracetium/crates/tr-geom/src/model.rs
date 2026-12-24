@@ -2375,30 +2375,6 @@ struct KoItem {
 }
 /// (copper net, copper kind code, copper component, layer, keep-out table code, keep-out component)
 type KoGapKey = (Option<NetId>, u8, Option<u64>, LayerId, u8, Option<u64>);
-/// Overlap a copper object must exceed to violate a model `Keepout`; touching
-/// the edge is allowed. The KiCad 7.0.11 rule check passes a track, via or pad
-/// 490 nm inside a rule area and reports it from 510 nm.
-const KO_OVERLAP_TOL: Coord = 500 * NM;
-/// The same for a pour: its stored fill and a round keep-out are polygons, each
-/// off the true arc by its own chord tolerance.
-const KO_POUR_TOL: Coord = 10 * UM;
-/// Does `part` lie inside the model keep-out `it` by more than the tolerance?
-/// `raw` = distance of the two cores.
-fn overlaps_keepout(part: &crate::board::Part, it: &KoItem, pour: bool, raw: f64) -> bool {
-    let tol = if pour { KO_POUR_TOL } else { KO_OVERLAP_TOL };
-    let r = part.core.r + it.core.r;
-    if r - raw <= 0.0 && raw > 0.0 {
-        return false;
-    }
-    if r > 0.0 {
-        return r - raw > tol as f64;
-    }
-    // two polygons: the part against the keep-out shrunk by the tolerance
-    let ko = boolean::to_polys(&it.shape, CONTOUR_TOL, false);
-    let inner = boolean::offset(&ko, -tol, boolean::Join::Miter(0.5));
-    let own = boolean::to_polys(&part.shape, CONTOUR_TOL, false);
-    boolean::area(&boolean::intersection(&own, &inner)) > 0.0
-}
 type KoBox = rstar::primitives::GeomWithData<rstar::primitives::Rectangle<[f64; 2]>, u32>;
 
 /// The keep-out primitives prepared for per-object checks ([`check_keepouts`]
@@ -2413,6 +2389,7 @@ pub struct KeepoutChecker {
     /// ids of the keep-out primitives
     ids: std::collections::BTreeSet<ObjId>,
     gaps: HashMap<KoGapKey, Coord>,
+    overlap: crate::keepout_overlap::Overlap,
 }
 
 impl KeepoutChecker {
@@ -2525,6 +2502,7 @@ impl KeepoutChecker {
             reach,
             ids,
             gaps: HashMap::new(),
+            overlap: Default::default(),
         }
     }
 
@@ -2555,6 +2533,7 @@ impl KeepoutChecker {
         let kc = kind_code(o);
         // model keep-outs this object is already reported for
         let mut done: Vec<usize> = Vec::new();
+        let ko_tol = crate::keepout_overlap::tolerance(b, o, kc == POUR);
         let pad = o.kind == Kind::Pad;
         for part in o.parts.iter() {
             let hole = part.npth || part.hole;
@@ -2574,7 +2553,7 @@ impl KeepoutChecker {
             near.sort_unstable();
             for k in near {
                 let it = &self.items[k];
-                if it.kinds & (1 << kc) == 0 || (hole && !it.exact) {
+                if it.kinds & (1 << kc) == 0 || (hole && !it.exact) || done.contains(&k) {
                     continue;
                 }
                 for l in part
@@ -2585,7 +2564,8 @@ impl KeepoutChecker {
                     let raw = core_dist(&part.core, &it.core);
                     let d = (raw - part.core.r - it.core.r).max(0.0);
                     if it.exact {
-                        if !done.contains(&k) && overlaps_keepout(part, it, kc == POUR, raw) {
+                        let ko = (k, &it.core, &it.shape);
+                        if self.overlap.exceeds(&part.core, ko, ko_tol, raw) {
                             done.push(k);
                             out.push(crate::drc::Violation {
                                 layer: l,
@@ -2596,7 +2576,8 @@ impl KeepoutChecker {
                                 at: core_witness_at(&part.core, &it.core, raw),
                             });
                         }
-                        continue;
+                        // the same shapes on every layer
+                        break;
                     }
                     let key = (
                         o.net,

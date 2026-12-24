@@ -19,6 +19,7 @@ pub mod edgegrid;
 pub mod full_width;
 pub mod holes;
 pub mod index;
+mod keepout_overlap;
 pub mod model;
 pub mod neck;
 mod other_objects;
