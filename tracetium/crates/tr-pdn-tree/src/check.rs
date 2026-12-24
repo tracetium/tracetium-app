@@ -8,7 +8,8 @@ use tr_model::sch::PinElectrical;
 
 use crate::extend::pins_on;
 use crate::link::{self, Found};
-use crate::settings::{DeviceKind, NetRole, PowerNetwork};
+use crate::rail::voltages;
+use crate::settings::{DeviceKind, NetRole, PowerDevice, PowerNetwork};
 use crate::tree::{self, PowerTree};
 
 /// How much a finding matters.
@@ -353,6 +354,11 @@ fn no_return(doc: &PowerNetwork, tree: &PowerTree) -> Vec<Finding> {
             behind.entry(net).or_default().insert(*g);
         }
     }
+    let volts = voltages(doc);
+    let back_to_a = |d: &PowerDevice, a| {
+        // a diode in a negative rail feeds its anode
+        tree::both_ways(d) || volts.through.get(&a) == Some(&d.id)
+    };
     let series: Vec<(OurId, OurId)> = doc
         .devices
         .iter()
@@ -361,7 +367,7 @@ fn no_return(doc: &PowerNetwork, tree: &PowerTree) -> Vec<Finding> {
             (Some(a), Some(b)) => Some(
                 [(a, b)]
                     .into_iter()
-                    .chain(tree::both_ways(d).then_some((b, a))),
+                    .chain(back_to_a(d, a).then_some((b, a))),
             ),
             _ => None,
         })

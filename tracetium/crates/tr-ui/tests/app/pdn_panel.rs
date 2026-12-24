@@ -352,6 +352,13 @@ fn the_kind_decides_the_fields() {
     assert_eq!(fields(&h, "FB1"), ["Resistance"]);
     choose(&mut h, "Kind of FB1", "Series Element");
     assert_eq!(fields(&h, "FB1"), ["Resistance", "Fixed drop"]);
+    // a drop below zero would make voltage out of nothing
+    enter(&mut h, "FB1 Fixed drop", "-0.7");
+    assert!(has(&h, "-0.7 is below 0"));
+    let DeviceKind::Series { v_drop_uv, .. } = kind(&h, "FB1") else {
+        panic!("a series part")
+    };
+    assert_eq!(v_drop_uv, None);
     choose(&mut h, "Kind of U3", "Ignored");
     assert!(fields(&h, "U3").is_empty());
     assert_eq!(h.state().doc.ignored.len(), 1);
