@@ -97,10 +97,19 @@ fn set_distance_from_top(p: &mut Props, distance: Coord) {
     }
 }
 
-/// The key of a parameter's Lock and its value (measured, Q-355): absent when unlocked. Other values are not the lock
-/// (document parameters carry `1`) and stay as read.
+/// The key of a parameter's Lock (measured): 1 = the name is read-only, 2 = the value, 3 = both, which is the closed
+/// lock (Q-355); absent when unlocked. Any other value locks nothing and stays as read.
 const READ_ONLY_STATE: &str = "ReadOnlyState";
-const PARAMETER_LOCK: &str = "3";
+
+/// The value of [`READ_ONLY_STATE`] for a parameter's `locked` and `half_lock`.
+fn read_only_state(locked: bool, half: Option<HalfLock>) -> Option<&'static str> {
+    match (locked, half) {
+        (true, _) => Some("3"),
+        (false, Some(HalfLock::Value)) => Some("2"),
+        (false, Some(HalfLock::Name)) => Some("1"),
+        (false, None) => None,
+    }
+}
 
 fn object(id: u32, p: Props) -> SchObject {
     let rec = p.get_i64("RECORD").unwrap_or(-1);
@@ -139,7 +148,14 @@ fn object(id: u32, p: Props) -> SchObject {
     o.hidden = p.flag("IsHidden");
     o.mirrored = p.flag("IsMirrored");
     o.param_name_shown = kind == SchKind::Parameter && p.flag("ShowName");
-    o.locked = kind == SchKind::Parameter && p.get(READ_ONLY_STATE) == Some(PARAMETER_LOCK);
+    if kind == SchKind::Parameter {
+        match p.get(READ_ONLY_STATE) {
+            Some("1") => o.half_lock = Some(HalfLock::Name),
+            Some("2") => o.half_lock = Some(HalfLock::Value),
+            Some("3") => o.locked = true,
+            _ => {}
+        }
+    }
     o.style = int(&p, "Style") as i32;
     match kind {
         SchKind::Component => {
@@ -559,13 +575,12 @@ pub fn sync_props(o: &mut SchObject) {
             // Show Parameter Name (Q-340): `ShowName=T`, absent when off – as in original files
             set_flag(p, "ShowName", o.param_name_shown);
         }
-        if o.kind == SchKind::Parameter && now.locked != o.locked {
-            // only a changed lock touches the key. UNVERIFIED: what the reference tool writes when a parameter that
-            // had another value is locked, saved and unlocked again (here the key goes, as for any unlocked one)
-            if o.locked {
-                p.set(READ_ONLY_STATE, PARAMETER_LOCK);
-            } else {
-                p.remove(READ_ONLY_STATE);
+        let state = read_only_state(o.locked, o.half_lock);
+        if o.kind == SchKind::Parameter && read_only_state(now.locked, now.half_lock) != state {
+            // only a changed lock touches the key; one that was 1 or 2 is gone after locking and unlocking (measured)
+            match state {
+                Some(v) => p.set(READ_ONLY_STATE, v),
+                None => p.remove(READ_ONLY_STATE),
             }
         }
     }

@@ -194,9 +194,9 @@ pub fn change_parameter(
     if c.kind != SchKind::Parameter {
         return None;
     }
-    // a locked row keeps its value; its Visible box still works (Q-340)
+    // a read-only value stays; the Visible box still works (Q-340)
     let value = value
-        .filter(|v| *v != c.text && !c.locked)
+        .filter(|v| *v != c.text && !c.value_locked())
         .map(str::to_string);
     let hidden = visible.map(|v| !v).filter(|h| *h != c.hidden);
     let label = match (&value, hidden) {
@@ -230,27 +230,38 @@ pub fn remove_parameter(ed: &mut SheetEditor, id: SchId) -> bool {
     true
 }
 
-/// Is `id` a locked parameter (Q-340)? Its name and value are read-only.
-pub fn parameter_locked(sheet: &tr_model::sch::Sheet, id: SchId) -> bool {
+/// Is `id` a parameter whose value is read-only: locked (Q-340), or only its value is?
+pub fn parameter_value_locked(sheet: &tr_model::sch::Sheet, id: SchId) -> bool {
     sheet
         .get(id)
-        .is_some_and(|c| c.kind == SchKind::Parameter && c.locked)
+        .is_some_and(|c| c.kind == SchKind::Parameter && c.value_locked())
 }
 
-/// The Messages line of an edit refused on a locked parameter `name` (Q-340).
-pub fn locked_reason(name: &str) -> String {
-    format!("parameter {name} is locked – unlock it to edit")
+/// The Messages line of a new value refused by the parameter `c` (Q-340).
+pub fn locked_reason(c: &SchObject) -> String {
+    let name = &c.name;
+    if c.locked {
+        format!("parameter {name} is locked – unlock it to edit")
+    } else {
+        format!(
+            "the value of parameter {name} is locked – lock and unlock the parameter to edit it"
+        )
+    }
 }
 
 /// Lock / Unlock of a parameter row as ONE undo step ("Lock <name>" / "Unlock <name>"). None when `id` is not a
-/// parameter or nothing would change.
+/// parameter or nothing would change. A parameter with only its name or value read-only (`half_lock`) counts as
+/// unlocked; after locking and unlocking it both are free (measured).
 pub fn set_parameter_locked(ed: &mut SheetEditor, id: SchId, locked: bool) -> Option<String> {
     let c = ed.sheet.get(id)?;
     if c.kind != SchKind::Parameter || c.locked == locked {
         return None;
     }
     let label = format!("{} {}", if locked { "Lock" } else { "Unlock" }, c.name);
-    ed.modify(id, &label, |x| x.locked = locked);
+    ed.modify(id, &label, |x| {
+        x.locked = locked;
+        x.half_lock = None;
+    });
     Some(label)
 }
 
@@ -271,10 +282,10 @@ pub fn set_parameter_show_name(ed: &mut SheetEditor, id: SchId, shown: bool) -> 
 }
 
 /// Properties › Parameters, the Name cell: the parameter is renamed to `name` as ONE undo step ("Rename
-/// Parameter"). None when `id` is not a parameter, is locked (Q-340) or keeps its name.
+/// Parameter"). None when `id` is not a parameter, its name is read-only (Q-340) or stays the same.
 pub fn rename_parameter(ed: &mut SheetEditor, id: SchId, name: &str) -> Option<&'static str> {
     let c = ed.sheet.get(id)?;
-    if c.kind != SchKind::Parameter || c.locked || c.name == name {
+    if c.kind != SchKind::Parameter || c.name_locked() || c.name == name {
         return None;
     }
     let name = name.to_string();
@@ -456,9 +467,9 @@ pub fn text_editable(k: SchKind) -> bool {
 
 /// Accepting an in-place text edit: `stored` (line breaks of a text frame already written as `~1`) becomes the
 /// object's text – a port's name – as ONE undo step ("Edit Text" / "Edit Name"). Returns the undo label; None when
-/// the object does not exist or is a locked parameter (Q-340).
+/// the object does not exist or is a parameter with a read-only value (Q-340).
 pub fn edit_text(ed: &mut SheetEditor, id: SchId, stored: &str) -> Option<&'static str> {
-    if parameter_locked(&ed.sheet, id) {
+    if parameter_value_locked(&ed.sheet, id) {
         return None;
     }
     let kind = ed.sheet.get(id)?.kind;

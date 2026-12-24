@@ -12862,7 +12862,10 @@ impl Viewer<'_> {
             {
                 start = Some(sel[0]);
             }
-            if let Some(o) = start.and_then(|id| ed.sheet.get(id)).filter(|o| o.locked) {
+            if let Some(o) = start
+                .and_then(|id| ed.sheet.get(id))
+                .filter(|o| o.value_locked())
+            {
                 // a locked parameter keeps its text; the refusal is told in Messages (Q-340)
                 let _ = propfield::refuse_on_canvas(
                     ui.ctx(),
@@ -12870,7 +12873,7 @@ impl Viewer<'_> {
                     ("Value", &o.name),
                     &o.text,
                     &o.text,
-                    &place::locked_reason(&o.name),
+                    &place::locked_reason(o),
                 );
                 start = None;
             }
