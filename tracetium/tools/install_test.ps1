@@ -1484,6 +1484,11 @@ $cd293Saved = $cd293Text.Contains("|RECORD=1|Location.X=350|Location.Y=320|") -a
 $ctrldragOk = $cd293Saved -and ($ucd293.ok -eq $true) -and ($ucd293.steps_done -eq $ucd293.steps_total)
 $sheetsOk = $sheetsOk -and $ctrldragOk; Note-Sheets 'install_test.ps1 Q-293 ctrldragOk'
 Write-Host "Q-293 ctrldrag saved=$cd293Saved $($ucd293.steps_done) / $($ucd293.steps_total)"
+# QUEUE Q-233: xprobe - Tools > Cross Probe between the sheet and the board (edits nothing, so the report is the proof)
+$uxp233 = Read-Json (Join-Path $Out "ui_script_xprobe.json")
+$xprobeOk = ($uxp233.ok -eq $true) -and ($uxp233.steps_done -eq $uxp233.steps_total)
+$sheetsOk = $sheetsOk -and $xprobeOk; Note-Sheets 'install_test.ps1 Q-233 xprobeOk'
+Write-Host "Q-233 xprobe $xprobeOk $($uxp233.steps_done) / $($uxp233.steps_total)"
 # QUEUE Q-285: pinshort - pads of R1 and R2 without a net dragged onto each other are a short; the report page (written
 # by the last check, after Redo) names both pads
 $uq285 = Read-Json (Join-Path $Out "ui_script_pinshort.json")

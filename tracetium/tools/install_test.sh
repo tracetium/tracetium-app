@@ -1044,6 +1044,12 @@ ctrldrag_ok = ctrldrag_saved == [True] * 3 and ucd293.get("ok") is True and ucd2
 sheets_ok = sheets_ok and ctrldrag_ok
 note_sheets("install_test.sh Q-293 ctrldrag_ok")
 print("Q-293 ctrldrag", ctrldrag_saved, ucd293.get("steps_done"), "/", ucd293.get("steps_total"), file=sys.stderr)
+# QUEUE Q-233: xprobe – Tools › Cross Probe between the sheet and the board (edits nothing, so the report is the proof)
+uxp233 = json.load(open(os.path.join(sys.argv[6], "ui_script_xprobe.json")))
+xprobe_ok = uxp233.get("ok") is True and uxp233.get("steps_done") == uxp233.get("steps_total")
+sheets_ok = sheets_ok and xprobe_ok
+note_sheets("install_test.sh Q-233 xprobe_ok")
+print("Q-233 xprobe", xprobe_ok, uxp233.get("steps_done"), "/", uxp233.get("steps_total"), file=sys.stderr)
 # QUEUE Q-285: pinshort – pads of R1 and R2 without a net dragged onto each other are a short; the report page (written
 # by the last check, after Redo) names both pads
 uq285 = json.load(open(os.path.join(sys.argv[6], "ui_script_pinshort.json")))

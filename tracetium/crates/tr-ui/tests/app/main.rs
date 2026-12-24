@@ -38,6 +38,7 @@ mod connections_q123;
 mod context_menu_q178;
 mod create_lib_symbol;
 mod cross_map;
+mod cross_probe;
 mod ctrl_drag;
 mod dfm;
 mod dialogs_close;

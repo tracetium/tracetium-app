@@ -27,6 +27,7 @@ pub mod connections;
 pub mod convert;
 pub mod copytext;
 pub mod cross_map;
+pub mod cross_probe;
 pub mod dfm;
 pub mod dialog;
 pub mod differences;
@@ -458,6 +459,8 @@ enum Action {
     ModifyShape(String, Vec<tr_model::Vertex>, tr_model::Coord),
     /// Define Board Shape from 3D Body clicked: (board, point) – Q-109.
     ShapeFrom3d(String, tr_model::units::Point),
+    /// Q-233: a click of Cross Probe on an object of this document (true: go to its counterpart).
+    CrossProbe(String, cross_probe::Picked, bool),
     /// A grid command over this board (G menu, Ctrl+G, Ctrl+Shift+G – Q-071), with the cursor position.
     Grid(String, grids::GridMenuCmd, Option<tr_model::Point>),
     /// A Grid Manager button / row of Properties (Q-071).
@@ -1027,6 +1030,9 @@ pub enum Tool {
     /// second click arranges the selected components in the rectangle (one undo step) and leaves the tool; Esc /
     /// right-click drops the corner, then leaves.
     BoardArrange(Option<tr_model::units::Point>),
+    /// Sheet and board: Tools › Cross Probe (Q-233) – a click shows the counterpart in the other editor; Esc /
+    /// right-click ends.
+    CrossProbe,
 }
 
 pub use route::{
@@ -1089,6 +1095,7 @@ impl Tool {
             Tool::ExplodeDimension => "Explode Dimension",
             Tool::BoardMeasure(_) => "Measure Distance",
             Tool::BoardArrange(_) => arrange::NAME,
+            Tool::CrossProbe => cross_probe::NAME,
         }
     }
     /// The tuning command of a tuning tool.
@@ -3737,6 +3744,10 @@ impl TracetiumApp {
                     self.validate();
                     true
                 }
+                "TC" => {
+                    self.start_cross_probe();
+                    true
+                }
                 "TD" => {
                     if let Some(b) = &board {
                         self.open_drc_dialog(b);
@@ -5530,6 +5541,9 @@ impl TracetiumApp {
                         }
                     }
                     let mut hint = mode_hint(self.tool.as_ref(), board);
+                    if let Some(said) = cross_probe::status(&ctx, self.tool.as_ref()) {
+                        hint = said;
+                    }
                     if matches!(self.tool, Some(Tool::Wire(_)) | Some(Tool::Bus(_))) {
                         // the wire placement mode (Q-017: Shift+Space cycles, Space Start / End)
                         let d = &self.sheet_defaults;
@@ -5805,6 +5819,9 @@ impl TracetiumApp {
                 Action::Arrange(d, a, b) => self.arrange_here(&d, a, b),
                 Action::ModifyShape(d, pts, reach) => self.modify_board_shape_here(&d, &pts, reach),
                 Action::ShapeFrom3d(d, at) => self.shape_from_body_here(&d, at),
+                Action::CrossProbe(d, from, jump) => {
+                    self.cross_probe(&d, from, jump);
+                }
                 Action::Grid(d, cmd, at) => self.grid_menu_cmd(&d, cmd, at),
                 Action::GridManager(d, cmd) => self.grid_cmd(&d, cmd),
                 Action::GuideManager(d, cmd) => self.guide_cmd(&d, cmd),
@@ -9058,6 +9075,8 @@ impl TracetiumApp {
             // Q-070: Annotate Schematics…, the reset commands, Annotate Quietly, Force Annotate
             self.annotation_menu(ui);
             ui.separator();
+            self.cross_probe_menu(ui); // Q-233
+            ui.separator();
             // R5 library wizard: enabled while a PCB library tab is the active document
             let pcblib = self
                 .active_doc
@@ -11446,8 +11465,21 @@ impl Viewer<'_> {
                 *self.place_prefix = false;
             }
         }
-        let mut tool_active = false;
-        if let Some(tool) = self.tool.as_mut().filter(|t| !t.is_board()) {
+        let probing = matches!(self.tool, Some(Tool::CrossProbe));
+        let mut tool_active = probing;
+        if probing {
+            let ends = cross_probe::tool_frame(ui, &resp, doc, self.actions, |pos| {
+                let allow = |o: &tr_model::sch::SchObject| {
+                    sf.allows_sheet(&ed.sheet, o) && rf_allows_sheet(&ed.sheet, o)
+                };
+                let tol = tr_render::pick::tolerance(view);
+                cross_probe::pick_sheet(&ed.sheet, view.to_world(pos), tol, &allow)
+                    .map(cross_probe::Picked::Sheet)
+            });
+            if ends {
+                *self.tool = None;
+            }
+        } else if let Some(tool) = self.tool.as_mut().filter(|t| !t.is_board()) {
             tool_active = true;
             sel.clear();
             let esc = ui.input(|i| i.key_pressed(egui::Key::Escape)) || resp.secondary_clicked();
@@ -12593,6 +12625,7 @@ impl Viewer<'_> {
         }
         // idle right-click (no tool, no drag; a right-drag still pans): context menu at the object under the pointer
         if self.tool.is_none()
+            && !probing
             && self.pick_cmd.is_none()
             && !ed.dragging()
             && !was_dragging
@@ -12624,6 +12657,7 @@ impl Viewer<'_> {
             let can_paste = !self.clipboard.is_empty();
             let mut chosen: Option<&'static str> = None;
             let mut place: Option<Tool> = None;
+            let probe_refused = cross_probe::refusal(&p.project, Some(doc));
             resp.context_menu(|ui| {
                 for (label, en) in [
                     ("Copy  Ctrl+C", has),
@@ -12645,6 +12679,13 @@ impl Viewer<'_> {
                 if rf.is_some() && ui.button("Clear Filter  Shift+C").clicked() {
                     chosen = Some("Clear Filter  Shift+C");
                     ui.close();
+                }
+                if cross_probe::menu_entry(ui, probe_refused, sel.len()) {
+                    self.actions.push(Action::CrossProbe(
+                        doc.to_string(),
+                        cross_probe::Picked::Sheet(sel[0]),
+                        true,
+                    ));
                 }
                 // Q-025: the object under the pointer is the reference / the object to restack
                 ui.separator();
@@ -13053,7 +13094,10 @@ impl Viewer<'_> {
             stats.hotspots = 1;
         }
         // placement preview (rubber wire / cross-hair at the snapped cursor)
-        if let (Some(t), Some(c)) = (self.tool.as_ref().filter(|t| !t.is_board()), cursor) {
+        if let (Some(t), Some(c)) = (
+            self.tool.as_ref().filter(|t| !t.is_board() && !probing),
+            cursor,
+        ) {
             let col = egui::Color32::from_rgb(0, 160, 255);
             let cs = view.to_screen(c);
             painter.line_segment(
@@ -15215,7 +15259,8 @@ impl Viewer<'_> {
                     *self.place_prefix = false;
                 }
             }
-            let board_tool = self.tool.as_ref().is_some_and(|t| t.is_board());
+            let probing = matches!(self.tool, Some(Tool::CrossProbe));
+            let board_tool = probing || self.tool.as_ref().is_some_and(|t| t.is_board());
             // gap 15: Edit › Duplicate / Ctrl+R (rubber stamp) floating – clicks place copies, no selection / drag
             let stamp_id = egui::Id::new(("bstamp", doc));
             // QUEUE Q-022: the click that placed a floating paste (press) must not select on its release either
@@ -15232,7 +15277,17 @@ impl Viewer<'_> {
                             .get_temp::<BoardRefPick>(egui::Id::new(("bref_pick", doc)))
                             .is_some()
                 });
-            if board_tool {
+            if probing {
+                let ends = cross_probe::tool_frame(ui, &resp, doc, self.actions, |pos| {
+                    let b = lb.board();
+                    let allow = |id| sf.allows_board(b, id) && rf_allows_board(b, id);
+                    cross_probe::pick_board(b, view.to_world(pos), tol, &vis, &allow)
+                        .map(cross_probe::Picked::Board)
+                });
+                if ends {
+                    *self.tool = None;
+                }
+            } else if board_tool {
                 // Q-398: Arrange Within Rectangle works on the selection
                 if !matches!(self.tool, Some(Tool::BoardArrange(_))) {
                     sel.clear();
@@ -16423,10 +16478,18 @@ impl Viewer<'_> {
                 let mut edit_net: Option<tr_model::NetId> = None;
                 let filtered = rf.is_some();
                 let mut sel_conn: Option<PickCmd> = None;
+                let probe_refused = cross_probe::refusal(&p.project, Some(doc));
                 resp.context_menu(|ui| {
                     if filtered && ui.button("Clear Filter  Shift+C").clicked() {
                         self.actions.push(Action::ClearFilter(doc.to_string()));
                         ui.close();
+                    }
+                    if cross_probe::menu_entry(ui, probe_refused, sel_ids.len()) {
+                        self.actions.push(Action::CrossProbe(
+                            doc.to_string(),
+                            cross_probe::Picked::Board(sel_ids[0]),
+                            true,
+                        ));
                     }
                     // Q-371 / Q-372 (desktop-ux-review D5): the selected copper grows to its piece / connection
                     if !sel_nets.is_empty() {
@@ -20760,6 +20823,7 @@ pub fn mode_hint(tool: Option<&Tool>, board: bool) -> String {
             "Measure Distance · click the end point · Q units · Shift+C clears · Esc finish".into()
         }
         Tool::Part(..) => "Part · click places · Space / Shift+Space rotate · X / Y mirror · Tab properties · Esc finish".into(),
+        Tool::CrossProbe => cross_probe::HINT.into(),
         Tool::BoardArrange(_) => {
             "Arrange Within Rectangle · click two opposite corners · right-click / Esc back".into()
         }

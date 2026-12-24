@@ -4621,6 +4621,7 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
         "findtext" => find_scripts::find_text(arg), // Q-408 (G22)
         "netnegate" | "netnegate2" => net_label_scripts::by_name(name, arg), // Q-338 (G22)
         "alignsheet" => align_scripts::align_sheet(arg), // Q-406, Q-407 (G22)
+        "xprobe" => cross_scripts::cross_probe(arg), // Q-233 (G22)
         "recentdocs" => env_scripts::recent_docs(arg), // Q-343 (G23)
         // G23
         "arrangerect" | "sheetsnap" | "selcopper" | "selphys" | "pinshort" | "view3dpresets" | "entrysync" => sheet_grid_scripts::by_name(name, arg),
@@ -26056,6 +26057,7 @@ mod assembly_scripts;
 mod body_scripts;
 mod clip_scripts;
 mod close_scripts;
+mod cross_scripts;
 mod design_sync_scripts;
 mod draft_scripts;
 mod drag_scripts;
