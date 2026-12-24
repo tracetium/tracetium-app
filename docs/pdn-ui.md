@@ -203,6 +203,9 @@ With a schematic the pins of a part and their nets come from there, the copper f
   designator, gives no result; the sentence names the pin,
 - a net the board does not have keeps `Run Analysis` off; the sentence beside it names the net.
 
+A pad without a name belongs to no pin, with or without a schematic: it carries no current and T5 names it under
+`Copper to look at`.
+
 ## 7. Usability review of this design
 
 Reviewed on paper with the desktop UX procedure (G27); it is repeated on the running application.

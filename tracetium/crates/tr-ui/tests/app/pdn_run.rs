@@ -679,6 +679,29 @@ fn a_pin_drawn_on_another_net_is_named_with_the_result() {
     assert!(has(&h, said));
 }
 
+/// A thermal pad often has no name. On a board without a schematic nothing is said about a schematic.
+#[test]
+fn a_pad_without_a_name_is_told_as_such() {
+    let mut h = start("unnamed-pad", {
+        let mut b = tr_model::BoardBuilder::from_board(tr_pdn_cases::sample_board());
+        let load = b.board().components().iter().find(|c| c.designator == "U1");
+        let load = load.unwrap().id;
+        let ground = b.board().pads_of(load).find(|p| p.name == "3").unwrap();
+        let (at, net) = (ground.position, ground.net);
+        let shape = tr_model::PadShape::rect(tr_model::mil(20.0), tr_model::mil(20.0));
+        b.add_smd_pad(Some(load), "", at, tr_model::Layer::Copper(0), shape, net);
+        b.build()
+    });
+    fill(&mut h);
+    run(&mut h, "Run Analysis");
+    let a = done(&h);
+    assert_eq!(differences(a), Vec::<&str>::new());
+    let said = "GND: a pad of U1 has no name; it belongs to no pin and carries no current here";
+    let first = &a.result.assumptions[0];
+    assert_eq!(first.code, tr_pdn_report::COPPER_NOTE);
+    assert_eq!(first.detail, said);
+}
+
 /// A net renamed in the schematic alone, and a part with another designator there: no result, and the reason.
 #[test]
 fn names_the_board_does_not_have_are_the_reason_for_no_result() {
