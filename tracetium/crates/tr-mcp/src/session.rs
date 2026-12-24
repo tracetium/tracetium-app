@@ -374,9 +374,12 @@ fn call_tool(app: &mut TracetiumApp, name: &str, args: &Value) -> ToolResult {
         "get_drc_options" => get_drc_options(app, args),
         "set_drc_options" => set_drc_options(app, args),
         "generate_outputs" => generate_outputs(app, args),
-        "save" => save(app, args),
-        "undo" => undo_redo(app, args, true),
-        "redo" => undo_redo(app, args, false),
+        n if crate::power::handles(n) => crate::power::call(app, n, args),
+        "save" => crate::power::save(app, args).unwrap_or_else(|| save(app, args)),
+        "undo" | "redo" => {
+            let back = name == "undo";
+            crate::power::undo_redo(app, args, back).unwrap_or_else(|| undo_redo(app, args, back))
+        }
         n if crate::library::handles(n) => crate::library::call(app, n, args),
         _ => Err(ToolError::new(
             "unknown_tool",
@@ -1473,13 +1476,15 @@ fn save(app: &mut TracetiumApp, args: &Value) -> ToolResult {
         }
         let before = app.messages.len();
         saved = app.save_all();
+        saved.extend(crate::power::save_all(app)?);
         let still = app.dirty_documents();
         if !still.is_empty() {
             let why = app.messages[before.min(app.messages.len())..].join(" | ");
             return Err(failed(format!("Not saved: {} – {why}", still.join(", "))));
         }
     }
-    let still = app.dirty_documents();
+    let mut still = app.dirty_documents();
+    still.extend(crate::power::unsaved(app));
     let mut data = json!({"saved": saved, "still_modified": still});
     if let Some(w) = &warning {
         data["warning"] = json!(w);
@@ -1544,8 +1549,9 @@ fn undo_redo(app: &mut TracetiumApp, args: &Value, undo: bool) -> ToolResult {
 
 /// Refuse `what` (it closes the project) while the application would ask about unsaved documents or about windows with
 /// changes nobody applied.
-fn unsaved_first(app: &TracetiumApp, what: &str) -> Result<(), ToolError> {
-    let dirty = app.dirty_documents();
+fn unsaved_first(app: &mut TracetiumApp, what: &str) -> Result<(), ToolError> {
+    let mut dirty = app.dirty_documents();
+    dirty.extend(crate::power::unsaved(app));
     if !dirty.is_empty() {
         return Err(ToolError::new(
             "busy",
@@ -2241,7 +2247,7 @@ fn place_part(app: &mut TracetiumApp, args: &Value) -> ToolResult {
         )));
     }
     prepare_clip(&mut clip, args)?;
-    tr_ui::libclip::settle_comment(&mut clip);
+    tr_ui::libclip::settle_texts(&mut clip);
     let doc = sheet_for_edit(app, args)?;
     let p = app.project.as_mut().ok_or_else(no_project)?;
     let ed = p.editor(&doc).ok_or_else(|| failed("sheet not loaded"))?;

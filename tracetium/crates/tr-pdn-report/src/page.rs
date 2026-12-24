@@ -5,13 +5,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use tr_pdn::{
-    Assumption, BarrelResult, DcProblem, DcResult, DeviceKind, DeviceTerminal, LayerField,
-    LayerIndex, Location, NetKey, PinRef, Point, RailResult, RegulatorInput, Terminal, Violation,
-    ViolationKind,
+    BarrelResult, DcProblem, DcResult, DeviceKind, DeviceTerminal, LayerField, LayerIndex,
+    Location, NetKey, PinRef, Point, RailResult, RegulatorInput, Violation, ViolationKind,
 };
 
 use crate::ac;
-use crate::map::{self, Frame, Value, Zero};
+use crate::map::{self, Frame, Value};
 use crate::text::{esc, fixed, given, percent, quantity, step_labels, volts, NOT_AVAILABLE};
 use crate::{LimitBasis, RailImpedance, ReportInfo};
 
@@ -20,7 +19,7 @@ const MARKS_PER_PICTURE: usize = 50;
 /// The colour scale of a density map ends at the value this share of the copper area stays below (as on the board).
 const DENSITY_SHARE: f64 = 0.995;
 /// Code of the assumptions the settings add for limits nobody confirmed (`LIMIT_ESTIMATE` of `tr-pdn-tree`).
-const LIMIT_ESTIMATE: &str = "limit-estimate";
+pub(crate) const LIMIT_ESTIMATE: &str = "limit-estimate";
 pub(crate) const DASH: &str = "–";
 
 const STYLE: &str = "\
@@ -112,8 +111,8 @@ pub(crate) struct Page<'a> {
     limits: [Limit<'a>; 3],
     /// Violations, the largest excess first; their place in this list is their number on the page.
     violations: Vec<&'a Violation>,
-    /// What each rail's drop is measured from and compared with.
-    bases: BTreeMap<&'a NetKey, Base>,
+    /// The rail of each net: what its drop is measured from and compared with.
+    bases: BTreeMap<&'a NetKey, &'a RailResult>,
     /// Net names used by more than one net.
     ambiguous: BTreeSet<&'a str>,
     out: String,
@@ -171,11 +170,7 @@ impl<'a> Page<'a> {
             impedance,
             limits,
             violations,
-            bases: result
-                .rails
-                .iter()
-                .map(|r| (&r.net, Base::of(problem, result, r)))
-                .collect(),
+            bases: result.rails.iter().map(|r| (&r.net, r)).collect(),
             ambiguous,
             out: String::with_capacity(16 * 1024),
         }
@@ -306,7 +301,9 @@ impl<'a> Page<'a> {
                      <td class=\"n\">{}</td><td>{}</td><td class=\"n\">{}</td>{}<td>{}</td></tr>",
                     self.net(&r.net),
                     volts(r.nominal),
-                    voltage_at(self.result, &r.worst_at).map_or_else(|| NOT_AVAILABLE.into(), volts),
+                    voltage_at(self.result, &r.worst_at)
+                        .and_then(|u| r.voltage_at(u))
+                        .map_or_else(|| NOT_AVAILABLE.into(), volts),
                     quantity(r.worst_drop, 1e3, "mV"),
                     percent(fraction),
                     self.place(&r.worst_at),
@@ -322,8 +319,7 @@ impl<'a> Page<'a> {
                  delivers at its pins, in % of the nominal voltage. What the source loses inside (its output \
                  resistance) is not part of it. On a return net (nominal 0 V) it is the distance from the return pin \
                  of the source, in % of the voltage of that source; it adds to the drop of the supply. The worst \
-                 voltage counts from the return pin of the first source of the circuit, the drop from that of the rail's \
-                 own source.</p>"
+                 voltage and the drop count from the return pin of the rail's own source.</p>"
             );
         }
         let unchecked = self.nets_without_verdict();
@@ -348,7 +344,7 @@ impl<'a> Page<'a> {
         if let Some(v) = compared {
             return v.value;
         }
-        let f = r.worst_drop / self.bases.get(&r.net).map_or(f64::NAN, |b| b.share_of);
+        let f = r.worst_drop / r.limit_basis;
         // rounding may leave a few nanovolts below zero
         if f.is_finite() && r.worst_drop > -1e-9 {
             f
@@ -513,9 +509,10 @@ impl<'a> Page<'a> {
         let (value, limit, from) = match kind {
             MapKind::Voltage => (Value::Voltage, None, String::new()),
             MapKind::Drop => {
-                let base = self.bases.get(net).copied();
-                let Some((base, zero)) = base.and_then(|b| Some((b, b.zero?))) else {
-                    let why = if base.is_some() {
+                let rail = self.bases.get(net).copied();
+                let from = rail.and_then(|r| Some((r, r.measured_from.first()?)));
+                let Some((rail, first)) = from else {
+                    let why = if rail.is_some() {
                         "the result does not tell what voltage its source delivers"
                     } else {
                         "no source fixes the voltage of this net, so it is no rail"
@@ -523,11 +520,11 @@ impl<'a> Page<'a> {
                     line!(self, "<h4>{name}</h4>\n<p>Not drawn: {why}.</p>");
                     return;
                 };
-                let allowed = self.limits[0].value.map(|l| l * base.share_of);
+                let allowed = self.limits[0].value.map(|l| l * rail.limit_basis);
                 (
-                    Value::Drop(zero),
+                    Value::Drop(rail),
                     allowed.filter(|v| v.is_finite()),
-                    format!(", measured from {}", volts(zero.volts())),
+                    format!(", measured from {}", volts(first.no_drop())),
                 )
             }
             MapKind::Density => (Value::Density, self.limits[1].value, String::new()),
@@ -686,8 +683,8 @@ impl<'a> Page<'a> {
             .pins
             .iter()
             .map(|p| {
-                let zero = self.bases.get(&p.net).and_then(|b| b.zero);
-                let drop = zero.map(|z| z.drop_at(p.voltage));
+                let rail = self.bases.get(&p.net);
+                let drop = rail.and_then(|r| map::drop_at(r, p.voltage));
                 (drop, p)
             })
             .collect();
@@ -784,21 +781,9 @@ impl<'a> Page<'a> {
 
     /// Plated holes inside a pad that touches several layers: the component's pin joins these layers.
     fn filled_holes(&self) -> BTreeSet<(&'a NetKey, &'a str)> {
-        let mut out = BTreeSet::new();
-        for net in &self.problem.nets {
-            let pads: Vec<_> = net
-                .terminals
-                .iter()
-                .filter(|t| t.contacts.len() > 1)
-                .collect();
-            for b in &net.barrels {
-                let inside = |t: &&Terminal| t.contacts.iter().any(|c| in_box(b.at, &c.poly.outer));
-                if pads.iter().any(inside) {
-                    out.insert((&net.net, b.id.as_str()));
-                }
-            }
-        }
-        out
+        let nets = self.problem.nets.iter();
+        nets.flat_map(|n| n.pin_holes().into_iter().map(move |id| (&n.net, id)))
+            .collect()
     }
 
     fn inputs(&mut self) {
@@ -1031,16 +1016,7 @@ impl<'a> Page<'a> {
             if repeated && a.code == LIMIT_ESTIMATE {
                 continue;
             }
-            let what = match a.code.as_str() {
-                Assumption::SLOT_AS_ROUND_BARREL => "Slot calculated as a round hole",
-                Assumption::PLATING_DEFAULT => "Hole plating assumed",
-                Assumption::ISLAND_WITHOUT_TERMINAL => "Copper without a connected pin",
-                Assumption::PIN_CURRENT_SHARED => "Current split over several pins",
-                Assumption::BARREL_NOT_CONNECTED => "Via that joins no layers",
-                Assumption::NET_NOT_A_RAIL => "Drop not checked",
-                LIMIT_ESTIMATE => "Limit is an estimate",
-                other => other,
-            };
+            let what = crate::assumption_name(&a.code);
             rows.push((esc(what), esc(&self.with_net_names(&a.detail))));
         }
         line!(self, "<h2>Assumptions ({})</h2>", rows.len());
@@ -1140,14 +1116,6 @@ fn largest_first(a: f64, b: f64) -> Ordering {
     }
 }
 
-/// The point lies in the bounding box of the ring.
-fn in_box(p: Point, ring: &[Point]) -> bool {
-    let within = |v: f64, of: fn(&Point) -> f64| {
-        ring.iter().any(|q| of(q) <= v) && ring.iter().any(|q| of(q) >= v)
-    };
-    within(p.x, |q| q.x) && within(p.y, |q| q.y)
-}
-
 /// Voltage of the mesh node nearest to a place the solver reports.
 fn voltage_at(result: &DcResult, at: &Location) -> Option<f64> {
     let away = |p: &Point| {
@@ -1162,69 +1130,4 @@ fn voltage_at(result: &DcResult, at: &Location) -> Option<f64> {
         .filter(|(p, v)| away(p).is_finite() && v.is_finite())
         .min_by(|a, b| away(a.0).total_cmp(&away(b.0)))
         .map(|(_, v)| *v)
-}
-
-/// What the drop of a rail is measured from and compared with.
-#[derive(Clone, Copy)]
-struct Base {
-    /// `None` when the result does not tell it.
-    zero: Option<Zero>,
-    /// The voltage the allowed drop is a share of: |nominal| of the rail, for a return net that of its source. NaN
-    /// when it is not known.
-    share_of: f64,
-}
-
-impl Base {
-    fn of(problem: &DcProblem, result: &DcResult, rail: &RailResult) -> Self {
-        let worst = voltage_at(result, &rail.worst_at).filter(|_| rail.worst_drop.is_finite());
-        if rail.nominal != 0.0 {
-            let sign = rail.nominal.signum();
-            return Self {
-                zero: worst.map(|v| Zero::Supply {
-                    volts: v + rail.worst_drop * sign,
-                    sign,
-                }),
-                share_of: rail.nominal.abs(),
-            };
-        }
-        // The result does not name the source a return net belongs to. It is the first one with a pin that lies
-        // `worst_drop` away from the worst place; pins on the net itself go first (a series part may lie between).
-        let source = |own: bool| {
-            let worst = worst?;
-            problem.devices.iter().find_map(|d| {
-                let (v, pos, neg) = match &d.kind {
-                    DeviceKind::VoltageSource { v, pos, neg, .. } => (*v, pos, neg),
-                    DeviceKind::Regulator {
-                        v_out,
-                        out_pos,
-                        out_neg,
-                        ..
-                    } => (*v_out, out_pos, out_neg),
-                    _ => return None,
-                };
-                [neg, pos]
-                    .into_iter()
-                    .filter(|t| (t.net == rail.net) == own)
-                    .find_map(|t| {
-                        let pin = result
-                            .pins
-                            .iter()
-                            .find(|p| p.net == t.net && t.pins.contains(&p.pin))?;
-                        let miss = ((worst - pin.voltage).abs() - rail.worst_drop).abs();
-                        (miss <= 1e-6 + rail.worst_drop.abs() * 1e-3)
-                            .then_some((pin.voltage, v.abs()))
-                    })
-            })
-        };
-        match source(true).or_else(|| source(false)) {
-            Some((volts, share_of)) => Self {
-                zero: Some(Zero::Return { volts }),
-                share_of,
-            },
-            None => Self {
-                zero: None,
-                share_of: f64::NAN,
-            },
-        }
-    }
 }

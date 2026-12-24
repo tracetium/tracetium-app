@@ -137,7 +137,9 @@ fn type_by_name(file: &str) -> &'static str {
         ("bottom", &["bottom", ".gbl"]),
         (
             "inner",
-            &["art", "signal", ".g1", ".g2", ".g3", ".g4", ".g5", ".g6"],
+            &[
+                "art", "signal", "internal", ".g1", ".g2", ".g3", ".g4", ".g5", ".g6",
+            ],
         ),
         ("plane", &["gnd", "ground", ".gp1", ".gp2"]),
         ("silk top", &["silk", ".gto"]),
@@ -190,6 +192,7 @@ fn a_base_name_that_spoils_the_layers_is_found() {
         ("computer", "comp"),
         ("start", "art"),
         ("signal", "signal"),
+        ("internal", "internal"),
         ("gnd", "gnd"),
         ("background", "ground"),
         ("Bottom", "bottom"),
@@ -197,6 +200,7 @@ fn a_base_name_that_spoils_the_layers_is_found() {
         ("mask", "mask"),
         ("sma", "sm"),
         ("small", "sm"),
+        ("paste", "paste"),
         ("x.gtl", ".g"),
     ] {
         assert!(misleading_parts(base).contains(&part), "{base}");
