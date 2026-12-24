@@ -1,5 +1,6 @@
 //! Library editor Place › Pin (Q-342): separate increments of the next pin's designator and name (negative counts
-//! down), the X / Y mirror keys, the Alt axis lock (shared with board Place › Pad / Via) and the floating pin preview.
+//! down), the X / Y mirror keys, the Alt axis lock (shared with board Place › Pad / Via and board drags) and the
+//! floating pin preview.
 use crate::{SheetPlaceDefaults, Tool};
 use tr_model::sch::{SchKind, Sheet};
 use tr_model::Point;
@@ -164,21 +165,61 @@ pub fn alt_axis(ui: &egui::Ui, doc: &str, tool: Option<&Tool>, c: Point) -> Poin
         ui.memory_mut(|m| m.data.remove::<(Point, u8)>(id));
         return c;
     }
-    let (a, mut axis) = ui
-        .memory(|m| m.data.get_temp::<(Point, u8)>(id))
-        .unwrap_or((c, 0));
+    let held = ui.memory(|m| m.data.get_temp::<(Point, u8)>(id));
+    let (state, out) = axis_step(held, c, c);
+    ui.memory_mut(|m| m.data.insert_temp(id, state));
+    out
+}
+
+/// One frame of the Alt axis lock: `held` is the state of the frame before (anchor, axis: 0 = not picked yet,
+/// 1 = horizontal, 2 = vertical), `from` the anchor when Alt goes down now, `c` the wanted point. Returns the new
+/// state and the point on the axis.
+fn axis_step(held: Option<(Point, u8)>, from: Point, c: Point) -> ((Point, u8), Point) {
+    let (a, mut axis) = held.unwrap_or((from, 0));
     if axis == 0 {
         let (dx, dy) = ((c.x - a.x).abs(), (c.y - a.y).abs());
         if dx != dy {
             axis = if dx > dy { 1 } else { 2 };
         }
     }
-    ui.memory_mut(|m| m.data.insert_temp(id, (a, axis)));
-    match axis {
+    let out = match axis {
         1 => Point::new(c.x, a.y),
         2 => Point::new(a.x, c.y),
         _ => a,
-    }
+    };
+    ((a, axis), out)
+}
+
+/// Alt held while objects are dragged on a board, or a pasted copy follows the pointer (Q-344): the move `d`
+/// (already on the snap grid) changes only horizontally or vertically from `from`, the move of the frame before –
+/// so Alt held from the press keeps the object's own row or column, and Alt pressed on the way keeps the row or
+/// column reached there. The axis wins over a polar grid. Releasing Alt frees the move; Alt released in the very
+/// frame of the mouse button that drops the objects still counts, so they do not jump on the drop.
+pub fn drag_axis(ui: &egui::Ui, doc: &str, from: Option<Point>, d: Point) -> Point {
+    let id = drag_axis_id(doc);
+    let held = ui.memory(|m| m.data.get_temp::<(Point, u8)>(id));
+    let on = ui.input(|i| {
+        let button = egui::PointerButton::Primary;
+        i.modifiers.alt
+            || (held.is_some()
+                && (i.pointer.button_released(button) || i.pointer.button_pressed(button)))
+    });
+    let Some(from) = from.filter(|_| on) else {
+        end_drag_axis(ui, doc);
+        return d;
+    };
+    let (state, out) = axis_step(held, from, d);
+    ui.memory_mut(|m| m.data.insert_temp(id, state));
+    out
+}
+
+/// No drag any more: the next one picks its own axis, also when Alt stays down in between.
+pub fn end_drag_axis(ui: &egui::Ui, doc: &str) {
+    ui.memory_mut(|m| m.data.remove::<(Point, u8)>(drag_axis_id(doc)));
+}
+
+fn drag_axis_id(doc: &str) -> egui::Id {
+    egui::Id::new(("alt_axis_drag", doc))
 }
 
 /// Sheet / library canvas cursor, every frame after the grid and hot-spot snap: the Alt axis applied last (a hot spot
@@ -429,5 +470,25 @@ mod tests {
         (o.location, o.pin_length, o.orientation) = (c, 30, 2);
         assert_eq!(preview_ends(c, 2, 30).1, o.pin_end());
         assert!(hint(2).starts_with("Pin  180°"));
+    }
+
+    #[test]
+    fn axis_step_picks_the_axis_of_the_first_movement_and_keeps_it() {
+        let (o, p) = (Point::ORIGIN, Point::new);
+        // from the anchor: mostly right = horizontal, mostly up = vertical; later movement does not change it
+        let (st, d) = axis_step(None, o, p(30, 10));
+        assert_eq!((st, d), ((o, 1), p(30, 0)));
+        assert_eq!(axis_step(Some(st), p(30, 0), p(40, 900)).1, p(40, 0));
+        let (st, d) = axis_step(None, o, p(-10, -30));
+        assert_eq!((st, d), ((o, 2), p(0, -30)));
+        assert_eq!(axis_step(Some(st), p(0, -30), p(900, 5)).1, p(0, 5));
+        // no movement, or exactly 45°: it waits at the anchor
+        let (st, d) = axis_step(None, o, p(20, -20));
+        assert_eq!((st, d), ((o, 0), o));
+        assert_eq!(axis_step(Some(st), o, p(20, -21)), ((o, 2), p(0, -21)));
+        // Alt down on the way: the row / column reached there; pressed again: a new anchor
+        let a = p(100, 50);
+        assert_eq!(axis_step(None, a, p(104, 70)), ((a, 2), p(100, 70)));
+        assert_eq!(axis_step(None, p(7, 8), p(90, 9)), ((p(7, 8), 1), p(90, 8)));
     }
 }
