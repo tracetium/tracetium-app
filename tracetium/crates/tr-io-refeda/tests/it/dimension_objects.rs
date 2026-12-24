@@ -166,8 +166,18 @@ fn a_turned_or_moved_component_takes_its_dimensions_along() {
         let after = b.build();
         let pad = after.pads().iter().next().unwrap().position;
         let centre = after.arcs().iter().next().unwrap().center;
-        let (again, _) = read(&save("turned", &after, &bytes).unwrap());
-        assert_eq!(shown(&again), shown(&after), "{name}");
+        let (again, stats) = read(&save("turned", &after, &bytes).unwrap());
+        // turned by 90 degrees the two lines of the angle are parallel: the record stays, there is nothing to draw
+        let parallel = name == "rotated";
+        let mut expected = shown(&after);
+        expected.retain(|d| d.kind != 2 || !parallel);
+        assert_eq!(shown(&again), expected, "{name}");
+        assert_eq!(stats.skipped.len(), usize::from(parallel), "{name}");
+        let track = after.tracks().iter().next().unwrap().end;
+        let angle = after.dimension_file_record(0).unwrap();
+        let x = angle.iter().find(|(k, _)| k == "REFERENCE0POINTX").unwrap();
+        let steps = x.1.trim_end_matches("mil").parse::<f64>().unwrap() * 1e4;
+        assert_eq!(steps.round() as i64, track.x / 254, "{name}");
         for (kind, at) in [("Datum", pad), ("Radial", centre)] {
             let k = index(&again, kind);
             for (axis, at) in [("X", at.x), ("Y", at.y)] {
