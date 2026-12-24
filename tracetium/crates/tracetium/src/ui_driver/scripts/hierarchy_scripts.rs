@@ -62,15 +62,16 @@ fn up_and_down(arg: &str) -> Vec<(String, Step)> {
         ),
         k("the child sheet opens", Step::WaitTab(child.clone())),
         k("settle (document fitted)", Step::Frames(10)),
-        k("nothing selected", Step::WaitSelected(child.clone(), 0)),
+        k("nothing dimmed", Step::WaitJumpFocus(child.clone(), false)),
         k(
             "click the port",
             Step::ClickWorld(child.clone(), 5300.0, 2000.0),
         ),
         k(
-            "its sheet entry is selected",
-            Step::WaitSelected(top.clone(), 1),
+            "its sheet entry is shown, the rest dimmed",
+            Step::WaitJumpFocus(top.clone(), true),
         ),
+        k("nothing selected", Step::WaitSelected(top.clone(), 0)),
         k("the tool still runs", Step::WaitTool(c("Hierarchy"))),
         k("Esc", Step::Key(egui::Key::Escape, egui::Modifiers::NONE)),
         k("the tool has ended", Step::WaitTool(c("None"))),
@@ -87,18 +88,24 @@ fn up_and_down(arg: &str) -> Vec<(String, Step)> {
             "Messages names the missing port",
             Step::WaitContains(c("Child.SchDoc has no port LIN_TX")),
         ),
+        k(
+            "the sheet entry is shown",
+            Step::WaitJumpFocus(top.clone(), true),
+        ),
         k("Esc", Step::Key(egui::Key::Escape, egui::Modifiers::NONE)),
         k("the tool has ended", Step::WaitTool(c("None"))),
-        k(
-            "Projects › double-click Top.SchDoc",
-            Step::DoubleClick(top.clone(), false),
-        ),
         k("settle", Step::Frames(10)),
+    ]);
+    v.extend(whole("V, D: the whole parent sheet"));
+    v.extend([
         k(
             "Ctrl + double-click the sheet entry with a port",
             Step::DoubleClickWorld(top.clone(), 1040.0, 4200.0, true),
         ),
-        k("its port is selected", Step::WaitSelected(child.clone(), 1)),
+        k(
+            "its port is shown, the rest dimmed",
+            Step::WaitJumpFocus(child.clone(), true),
+        ),
         k("settle", Step::Frames(10)),
     ]);
     v.extend(whole("V, D: the whole child sheet"));
@@ -108,9 +115,10 @@ fn up_and_down(arg: &str) -> Vec<(String, Step)> {
             Step::DoubleClickWorld(child.clone(), 5300.0, 2000.0, true),
         ),
         k(
-            "its sheet entry is selected",
-            Step::WaitSelected(top.clone(), 1),
+            "its sheet entry is shown, the rest dimmed",
+            Step::WaitJumpFocus(top.clone(), true),
         ),
+        k("nothing selected", Step::WaitSelected(top.clone(), 0)),
         k("settle", Step::Frames(10)),
     ]);
     v.extend(whole("V, D: the whole parent sheet"));
@@ -123,7 +131,10 @@ fn up_and_down(arg: &str) -> Vec<(String, Step)> {
             "right-click › Go to Port on Child Sheet",
             Step::Click(c("Go to Port on Child Sheet")),
         ),
-        k("its port is selected", Step::WaitSelected(child, 1)),
+        k(
+            "its port is shown, the rest dimmed",
+            Step::WaitJumpFocus(child, true),
+        ),
         k("File", Step::Click(c("File"))),
         k(
             "File › Save is disabled: nothing was edited",
