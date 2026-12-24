@@ -51,6 +51,7 @@ mod tests {
             terminals: pads
                 .iter()
                 .map(|&(c, x)| Terminal {
+                    soldered: None,
                     pad_id: format!("{c}-{name}"),
                     pin: PinRef::new(c, name),
                     contacts: vec![LayerContact {
@@ -203,6 +204,7 @@ mod tests {
         }
         for (c, x) in ground_pads {
             g.terminals.push(Terminal {
+                soldered: None,
                 pad_id: format!("{c}-g"),
                 pin: PinRef::new(&c, "g"),
                 contacts: vec![LayerContact {

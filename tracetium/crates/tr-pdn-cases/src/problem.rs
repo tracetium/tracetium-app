@@ -209,6 +209,7 @@ fn net_copper(n: &NetInput) -> NetCopper {
             .terminals
             .iter()
             .map(|t| Terminal {
+                soldered: None,
                 pad_id: t.pin.clone(),
                 pin: pin_ref(&t.pin),
                 contacts: t
