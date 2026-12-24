@@ -3,7 +3,9 @@
 
 use tr_edit::BoardEditor;
 use tr_model::units::{file_len, UNITS_PER_NM};
-use tr_model::{Board, BoardBuilder, ComponentId, Coord, Font, ObjectId, Point, Rect, Text};
+use tr_model::{
+    Board, BoardBuilder, ComponentId, ComponentParts, Coord, Font, ObjectId, Point, Rect, Text,
+};
 use tr_out::geom::Pt;
 
 /// Properties › Layer: moves the component to the other side of the board, mirrored about the middle of its outline,
@@ -53,9 +55,15 @@ pub fn middle_axis(board: &Board, id: ComponentId) -> Option<Coord> {
     Some(sum / 2)
 }
 
-/// The box around the drawn objects of a component.
+/// The box around the drawn objects of a component, without its designator and comment.
 fn outline_box(b: &Board, id: ComponentId) -> Rect {
-    let own = b.component_parts(id);
+    let mut own = b.component_parts(id);
+    own.texts.retain(|t| t.role == tr_model::TextRole::Free);
+    drawn_box(b, &own)
+}
+
+/// The box around drawn objects; a hidden text does not count.
+pub(crate) fn drawn_box(b: &Board, own: &ComponentParts) -> Rect {
     let n = b.copper_count();
     let mut r = Rect::EMPTY;
     for p in &own.pads {
@@ -79,8 +87,7 @@ fn outline_box(b: &Board, id: ComponentId) -> Rect {
     for x in &own.bodies {
         r = r.union(x.outline.bbox());
     }
-    let free = |t: &&Text| t.role == tr_model::TextRole::Free && !t.hidden;
-    for t in own.texts.iter().filter(free) {
+    for t in own.texts.iter().filter(|t| !t.hidden) {
         r = r.union(text_box(b, t));
     }
     r

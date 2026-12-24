@@ -46,6 +46,7 @@ mod fill_place;
 pub mod find_similar;
 pub mod find_text;
 pub mod flip;
+pub mod flip_selection;
 pub mod fpwizard;
 mod free_documents;
 pub mod golden3d;
@@ -442,6 +443,8 @@ enum Action {
     SetSelection(String, bool, Vec<u64>),
     /// Right-click menu of a sheet: Align ⏵ / Move Selection by X, Y….
     Align(String, sheet_align::Cmd),
+    /// Right-click menu of the board in front: Flip Selection.
+    FlipSelection,
     OpenDocument(String),
     /// Open the project document with this file name (sheet symbol target).
     OpenSheetFile(String),
@@ -1757,6 +1760,8 @@ pub struct TracetiumApp {
     pub find_text: find_text::FindText,
     pub replace_text: replace_text::ReplaceText,
     pub sheet_align: sheet_align::SheetAlign,
+    /// The board whose Flip Selection waits for the answer about its locked objects.
+    pub flip_ask: Option<String>,
     /// Q-025: the open Find Similar Objects window.
     pub find_similar: Option<find_similar::FindSimilar>,
     /// Q-025: post-selection filter of the Properties panel – the selection it narrowed (document, full selection).
@@ -2156,6 +2161,7 @@ impl TracetiumApp {
             find_text: Default::default(),
             replace_text: Default::default(),
             sheet_align: Default::default(),
+            flip_ask: None,
             find_similar: None,
             post_filter: None,
             string_defaults: Default::default(),
@@ -4183,6 +4189,7 @@ impl TracetiumApp {
                 C::ParameterManager => self.open_param_manager(),
                 C::Align => self.align_palette(sheet_align::Cmd::Window),
                 C::MoveBy => self.align_palette(sheet_align::Cmd::MoveBy),
+                C::FlipSelection => self.flip_selection(),
                 C::FitDocument => {
                     if let Some(d) = &self.active_doc {
                         ctx.memory_mut(|m| {
@@ -5913,6 +5920,7 @@ impl TracetiumApp {
                     self.filter_panel_apply();
                 }
                 Action::Align(d, c) => self.align_command(&d, c),
+                Action::FlipSelection => self.flip_selection(),
                 Action::ClearFilter(d) => {
                     self.clear_result_filter(&d);
                 }
@@ -6169,6 +6177,7 @@ impl TracetiumApp {
         self.find_text_window(ui);
         self.replace_text_window(ui);
         self.align_windows(ui);
+        self.flip_ask_window(ui);
         self.find_similar_window(&ui.ctx().clone());
         self.connections_windows(ui);
         self.palette_window(ui);
@@ -8250,6 +8259,7 @@ impl TracetiumApp {
             ui.add_enabled_ui(on_sheet || on_board, |ui| {
                 ui.menu_button("Move", |ui| {
                     self.move_by_menu(ui);
+                    self.flip_selection_menu(ui);
                     for cmd in PickCmd::ORDER {
                         let hover = match (cmd, on_board) {
                             (PickCmd::BringToFrontOf { .. }, false) => "Click the object, then the object it is drawn directly above.",
@@ -16897,6 +16907,10 @@ impl Viewer<'_> {
                                 ui.close();
                             }
                         });
+                    }
+                    let on_board = project::footprint_key(doc).is_none();
+                    if on_board && TracetiumApp::flip_selection_item(ui, None) {
+                        self.actions.push(Action::FlipSelection);
                     }
                     if !pours_selected {
                         return;

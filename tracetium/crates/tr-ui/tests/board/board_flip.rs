@@ -7,7 +7,7 @@ use tr_model::{mil, Board, BoardBuilder, ComponentId, Layer, PadShape, Point, Si
 use tr_ui::flip::{flip_component, flip_dragged, middle_axis};
 
 /// Pads of 60 by 60 at 0 and 200 and a track of 20 from (300, 0) to (500, 100), turned by `deg`.
-fn part(b: &mut BoardBuilder, name: &str, x: f64, deg: f64) -> ComponentId {
+pub fn part(b: &mut BoardBuilder, name: &str, x: f64, deg: f64) -> ComponentId {
     let at = |dx: f64, dy: f64| Point::mil(x + dx, 1000.0 + dy);
     let c = b.add_component(name, "TEST", at(0.0, 0.0), 0.0, Side::Top);
     for (n, dx) in [("1", 0.0), ("2", 200.0)] {
@@ -26,13 +26,13 @@ fn part(b: &mut BoardBuilder, name: &str, x: f64, deg: f64) -> ComponentId {
     c
 }
 
-fn x_of(b: &Board, c: ComponentId) -> i64 {
+pub fn x_of(b: &Board, c: ComponentId) -> i64 {
     b.component(c).unwrap().position.x
 }
 
 /// Within a thousandth of a mil.
 #[track_caller]
-fn assert_near(x: i64, want: f64) {
+pub fn assert_near(x: i64, want: f64) {
     assert!(
         (x - mil(want)).abs() <= mil(0.001),
         "{} is not {want}",
