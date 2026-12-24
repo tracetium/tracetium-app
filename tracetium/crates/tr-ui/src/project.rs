@@ -105,6 +105,8 @@ pub struct OpenProject {
     pub outjobs: HashMap<String, Result<tr_io_refeda::outjob::OutJob, String>>,
     /// Board 3D view state per board document (layer bar 2D / 3D, View › 3D Layout Mode, keys 2 / 3).
     pub view3d: HashMap<String, crate::view3d::View3d>,
+    /// What the current variant leaves out of the 3D views (Q-494).
+    pub left_out: crate::variants::LeftOut,
     /// Documents from Add New to Project that were never saved (QUEUE Q-012): the blank file bytes, written at the
     /// first save (see [`crate::adddoc`]).
     pub new_docs: HashMap<String, Vec<u8>>,
@@ -362,6 +364,7 @@ impl OpenProject {
             intlib_symbols: HashMap::new(),
             outjobs: HashMap::new(),
             view3d: HashMap::new(),
+            left_out: Default::default(),
             new_docs: HashMap::new(),
             drc: HashMap::new(),
             dfm: HashMap::new(),
@@ -1686,7 +1689,7 @@ impl OpenProject {
 
     pub fn variants(&self) -> Vec<tr_io_refeda::project::ProjectVariant> {
         let t = std::fs::read(&self.file).unwrap_or_default();
-        tr_io_refeda::project::parse_variants(&String::from_utf8_lossy(&t))
+        tr_io_refeda::project::parse_variants(&tr_io_refeda::project::project_text(t))
     }
 
     /// Tester issue #3: the names object mentions in text frames show (`@{"Id":"…\\<UniqueID>","ObjectType":n}`) –
