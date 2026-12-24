@@ -6,6 +6,8 @@
 //! their axes whatever their widths; the ends need not share a point, and where the edges would only meet beyond the
 //! end of a track there is no notch.
 use super::*;
+use std::collections::BTreeMap;
+use tr_model::{RuleId, Track};
 
 type V2 = (f64, f64);
 
@@ -287,11 +289,17 @@ fn covered(r: &Routed, net: NetId, layer: u8, x: Pt, skip: [u64; 2], tracks_only
             })
 }
 
+/// The rule of a net, its minimum angle and its Check Tracks Only.
+type Limit<'a> = Option<(&'a tr_model::Rule, f64, bool)>;
+
 /// **Acute Angle**: a notch ([`notches`]) between two tracks of a net on one layer that is sharper than the rule's
 /// minimum. With Check Tracks Only off also between a track and an arc, two arcs, and a track and the edge of a pad
 /// (rectangle, rounded rectangle, circle; SMD or through-hole) or a via. A track from the centre
 /// of a circle leaves it at more than 90° on both sides. Two tracks give a message per notch, so a crossing gives two; a track and a pad
 /// or via give one, the sharpest.
+///
+/// The rule is chosen for the net and not for the objects: a scope for pads, tracks, components or layers selects
+/// nothing (measured; [`crate::RuleSet::rule_for_net`]). Copper without a net and pairs of two nets are not looked at.
 ///
 /// `tolerance`: degrees below the limit that still pass (0 for the rule, see `BatchOptions::angle_tolerance`).
 ///
@@ -300,26 +308,24 @@ fn covered(r: &Routed, net: NetId, layer: u8, x: Pt, skip: [u64; 2], tracks_only
 pub(crate) fn acute_angle(c: &Ctx, r: &Routed, tolerance: f64) -> Vec<Violation> {
     let mut out = Vec::new();
     let slack = tolerance.max(ROUNDING);
-    let limit_of = |id: u64| -> Option<(&tr_model::Rule, f64, bool)> {
-        let rule = model_rule(c, &RuleType::AcuteAngle, id)?;
-        match rule.kind {
-            RuleKind::AcuteAngle {
-                min_angle_deg,
-                tracks_only,
-            } => Some((rule, min_angle_deg, tracks_only)),
-            _ => None,
-        }
-    };
-    // two objects under different rules: the stricter one; a rule for tracks only says nothing about a pair with
-    // anything `else_too`
-    type Limit<'a> = Option<(&'a tr_model::Rule, f64, bool)>;
-    fn stricter<'a>(a: Limit<'a>, b: Limit<'a>, else_too: bool) -> Limit<'a> {
-        [a, b]
-            .into_iter()
-            .flatten()
-            .filter(|l| !(else_too && l.2))
-            .max_by(|a, b| a.1.total_cmp(&b.1))
+    // one rule for the whole net, whatever the objects are (measured)
+    let mut limits: HashMap<NetId, Limit> = HashMap::new();
+    for q in &r.prims {
+        limits.entry(q.net).or_insert_with(|| {
+            let found = c
+                .rules
+                .rule_for_net(&RuleType::AcuteAngle, c.facts, q.net)?;
+            let rule = c.board.rules().get(found.id)?;
+            match rule.kind {
+                RuleKind::AcuteAngle {
+                    min_angle_deg,
+                    tracks_only,
+                } => Some((rule, min_angle_deg, tracks_only)),
+                _ => None,
+            }
+        });
     }
+    let limit_of = |net: NetId| limits.get(&net).copied().flatten();
     let mut report = |rule: &tr_model::Rule,
                       min: f64,
                       (angle, x): (f64, Pt),
@@ -343,16 +349,15 @@ pub(crate) fn acute_angle(c: &Ctx, r: &Routed, tolerance: f64) -> Vec<Violation>
             None,
             None,
             x,
-            net,
+            Some(net),
             message,
         ));
     };
     let whole = |x: V2| Pt::new(x.0.round() as Coord, x.1.round() as Coord);
-    let limits: Vec<_> = r.prims.iter().map(|q| limit_of(q.id)).collect();
     for (i, q) in r.prims.iter().enumerate() {
-        if q.fill {
+        let Some((rule, min, tracks_only)) = limit_of(q.net).filter(|_| !q.fill) else {
             continue;
-        }
+        };
         let bb = match &q.arc {
             Some(g) => Rect::new(g.bbox().min, g.bbox().max),
             None => Rect::new(q.a, q.b),
@@ -366,9 +371,9 @@ pub(crate) fn acute_angle(c: &Ctx, r: &Routed, tolerance: f64) -> Vec<Violation>
             }
             let o = &r.prims[j];
             let arcs = q.arc.is_some() || o.arc.is_some();
-            let Some((rule, min, tracks_only)) = stricter(limits[i], limits[j], arcs) else {
+            if tracks_only && arcs {
                 continue;
-            };
+            }
             let joint = if arcs { smooth_joint(q, o) } else { None };
             for (angle, x) in notches(&edges, &edges_of(o)) {
                 let x = whole(x);
@@ -385,13 +390,11 @@ pub(crate) fn acute_angle(c: &Ctx, r: &Routed, tolerance: f64) -> Vec<Violation>
     }
     // the edges of pads and vias
     let mut against = |id: u64, net: NetId, layer: u8, bb: Rect, edges: &[Edge]| {
-        // a rule can also be scoped to the pad, the via or its component
-        let own = limit_of(id);
+        let Some((rule, min, false)) = limit_of(net) else {
+            return;
+        };
         for i in r.near(net, layer, bb) {
             let q = &r.prims[i as usize];
-            let Some((rule, min, _)) = stricter(limits[i as usize], own, true) else {
-                continue;
-            };
             if q.fill || q.arc.is_some() {
                 continue;
             }
@@ -436,80 +439,149 @@ pub(crate) fn acute_angle(c: &Ctx, r: &Routed, tolerance: f64) -> Vec<Violation>
     out
 }
 
-/// **SMD Neck-Down**: the width of a track that touches an SMD pad of its net, in percent of the SHORTER side of the
-/// pad, whatever the direction of the track and the rotation or shape of the pad. Violation when the share is larger
-/// than the rule's percentage; one per pad, which names the narrowest track that breaks the rule. Through-hole pads
-/// and arcs are not checked (all of this measured). Not looked at: custom-shape pads, and tracks that lie in the pad
-/// with both ends.
-pub(crate) fn smd_neck_down(c: &Ctx, r: &Routed) -> Vec<Violation> {
-    let mut out = Vec::new();
-    for (pad, net, layer, shape, exits) in smd_exits(r) {
-        let Some(PadShape::Simple { size_x, size_y, .. }) = pad.shape_on(layer, r.n) else {
+/// **SMD Neck-Down**: the width of a track that touches an SMD pad, in percent of the SHORTER side of the pad, whatever
+/// the direction of the track and the rotation or shape of the pad. Violation when the share is larger than the rule's
+/// percentage. The rule of the pad and the rule of the track both count, each on its own; a pad gives one message per
+/// rule, which names the narrowest track that breaks it. Nets play no part: copper without a net and a track of
+/// another net are checked too. Through-hole pads and arcs are not checked (all of this measured). Not looked at:
+/// custom-shape pads, and tracks that lie in the pad with both ends.
+pub(crate) fn smd_neck_down(c: &Ctx) -> Vec<Violation> {
+    let b = c.board;
+    let limit_of = |id: u64| -> Option<(&tr_model::Rule, f64)> {
+        let rule = model_rule(c, &RuleType::SmdNeckDown, id)?;
+        match rule.kind {
+            RuleKind::SmdNeckDown { percent } => Some((rule, percent)),
+            _ => None,
+        }
+    };
+    // the pads of each layer from left to right, and the width of the widest
+    let mut pads: HashMap<u8, Vec<(Rect, &Pad, Coord)>> = HashMap::new();
+    for pad in b.pads().iter() {
+        let PadStack::Smd {
+            layer: Layer::Copper(l),
+            shape: PadShape::Simple { size_x, size_y, .. },
+        } = &pad.stack
+        else {
             continue;
         };
         let across = *size_x.min(size_y);
-        let Some(rule) = model_rule(c, &RuleType::SmdNeckDown, pad.id.0) else {
+        if across > 0 {
+            pads.entry(*l).or_default().push((pad.bbox(), pad, across));
+        }
+    }
+    let mut widest: HashMap<u8, Coord> = HashMap::new();
+    for (l, list) in &mut pads {
+        list.sort_by_key(|(bb, pad, _)| (bb.min.x, pad.id));
+        let w = list.iter().map(|(bb, ..)| bb.max.x - bb.min.x).max();
+        widest.insert(*l, w.unwrap_or(0));
+    }
+    // (pad, rule) → the narrowest track that breaks the rule there
+    let mut worst: BTreeMap<(PadId, RuleId), &Track> = BTreeMap::new();
+    for t in b.tracks().iter() {
+        let Layer::Copper(layer) = t.layer else {
             continue;
         };
-        let RuleKind::SmdNeckDown { percent } = rule.kind else {
-            continue;
-        };
-        if across <= 0 {
+        if t.flags.keepout || t.flags.polygon_fill {
             continue;
         }
-        let share = |q: &Prim| 2.0 * q.hw as f64 * 100.0 / across as f64;
-        let ends = r.ends_in_pad(pad, net, layer);
-        let worst = r
-            .near(net, layer, pad.bbox())
-            .into_iter()
-            .map(|i| i as usize)
-            .filter(|i| {
-                let q = &r.prims[*i];
-                !q.fill
-                    && q.arc.is_none()
-                    && share(q) > percent + ROUNDING
-                    && !(ends.contains(&(*i, true)) && ends.contains(&(*i, false)))
-                    && intersects(
-                        &shape,
-                        &Shape::Capsule {
-                            a: q.a,
-                            b: q.b,
-                            hw: q.hw,
-                        },
-                    )
-            })
-            .min_by_key(|i| (r.prims[*i].hw, r.prims[*i].id));
-        let Some(i) = worst else {
+        let Some(list) = pads.get(&layer) else {
             continue;
         };
-        let q = &r.prims[i];
-        let width = 2 * q.hw;
-        let (share_s, pct_s) = f64_pair(share(q), percent, 1, 9);
+        let own = limit_of(t.id.0);
+        let bb = t.bbox().inflate(TOL);
+        let from = list.partition_point(|(p, ..)| p.min.x < bb.min.x - widest[&layer]);
+        for (pb, pad, across) in list[from..]
+            .iter()
+            .take_while(|(p, ..)| p.min.x <= bb.max.x)
+        {
+            if !pb.intersects(&bb) {
+                continue;
+            }
+            let share = t.width as f64 * 100.0 / *across as f64;
+            let broken: Vec<_> = [limit_of(pad.id.0), own]
+                .into_iter()
+                .flatten()
+                .filter(|(_, percent)| share > percent + ROUNDING)
+                .collect();
+            if broken.is_empty() {
+                continue;
+            }
+            let Some(copper) = land(pad, layer, b.copper_count()) else {
+                continue;
+            };
+            let line = Shape::Capsule {
+                a: t.start,
+                b: t.end,
+                hw: t.width / 2,
+            };
+            let inside = [t.start, t.end].map(|p| in_land(&copper, p));
+            if inside == [true, true] || !intersects(&copper, &line) {
+                continue;
+            }
+            for (rule, _) in broken {
+                let e = worst.entry((pad.id, rule.id)).or_insert(t);
+                if (t.width, t.id) < (e.width, e.id) {
+                    *e = t;
+                }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for ((pad, rule), t) in worst {
+        let (Some(pad), Some(rule), Layer::Copper(layer)) =
+            (b.pad(pad), b.rules().get(rule), t.layer)
+        else {
+            continue;
+        };
+        let (RuleKind::SmdNeckDown { percent }, Some(PadShape::Simple { size_x, size_y, .. })) =
+            (&rule.kind, pad.shape_on(layer, b.copper_count()))
+        else {
+            continue;
+        };
+        let across = *size_x.min(size_y);
+        let share = t.width as f64 * 100.0 / across as f64;
+        let (share_s, pct_s) = f64_pair(share, *percent, 1, 9);
         let message = format!(
             "SMD Neck-Down: {} is {} wide on {} which is {} across – {share_s} % > {pct_s} %{}",
-            c.text(q.id),
-            mm_text(width),
+            c.text(t.id.0),
+            mm_text(t.width),
             c.text(pad.id.0),
             mm_text(across),
             c.layer_text(Some(Layer::Copper(layer)))
         );
-        let at = match exits.iter().find(|e| e.prim == i) {
-            Some(e) => e.at,
-            None => foot(pad.position, q.a, q.b),
+        // where the track leaves the pad, else its nearest point to the middle of the pad
+        let copper = land(pad, layer, b.copper_count());
+        let ends = [t.start, t.end].map(|p| copper.as_ref().is_some_and(|s| in_land(s, p)));
+        let at = match (&copper, ends) {
+            (Some(s), [true, false]) => exit_point(s, t.start, t.end),
+            (Some(s), [false, true]) => exit_point(s, t.end, t.start),
+            _ => foot(pad.position, t.start, t.end),
         };
+        let mut nets = vec![pad.net, t.net];
+        nets.dedup();
         out.push(make(
             c,
             RuleType::SmdNeckDown,
             ViolationKind::SmdNeckDown,
             rule,
             layer,
-            &[pad.id.0, q.id],
-            Some(width),
+            &[pad.id.0, t.id.0],
+            Some(t.width),
             Some((across as f64 * percent / 100.0).round() as Coord),
             at,
-            net,
+            nets.into_iter().flatten(),
             message,
         ));
     }
     out
+}
+
+/// The copper of a pad on `layer`.
+fn land(pad: &Pad, layer: u8, copper_count: u8) -> Option<Shape> {
+    pad.shape_on(layer, copper_count)
+        .map(|s| tr_geom::model::pad_shape(s, pad.position, pad.rotation))
+}
+
+fn in_land(land: &Shape, p: Pt) -> bool {
+    intersects(land, &Shape::Circle { c: p, r: TOL })
 }
