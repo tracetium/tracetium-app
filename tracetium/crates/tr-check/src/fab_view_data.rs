@@ -705,8 +705,8 @@ fn polygon(s: &Shape) -> Geo {
     })
 }
 
-fn hit_shape(d: &DrillFile, h: &DrillHit) -> Geo {
-    let r = tool_diameter(&d.tools, h).unwrap_or(0) / 2;
+fn hit_shape(h: &DrillHit, diameter: Coord) -> Geo {
+    let r = diameter / 2;
     match h {
         DrillHit::Drill { at, .. } => Geo::Circle { c: *at, r },
         DrillHit::Slot { a, b, .. } => Geo::Capsule {
@@ -715,6 +715,34 @@ fn hit_shape(d: &DrillFile, h: &DrillHit) -> Geo {
             hw: r,
         },
     }
+}
+
+/// What `cuts` leave of an object, only inside `window` when there is one. Pieces thinner than the chord tolerance are
+/// no copper: they come from the same curve drawn in two ways.
+fn rest_of<'a>(
+    img: &Image,
+    o: &GObj,
+    cuts: impl Iterator<Item = &'a GObj>,
+    window: Option<tr_geom::shape::BBox>,
+) -> Vec<Geo> {
+    let mut whole = obj_polys(img, o, DEFAULT_CHORD_TOL);
+    if let Some(bb) = window {
+        whole = whole
+            .iter()
+            .filter_map(|s| boolean::clip_shape_to_box(s, &bb))
+            .collect();
+    }
+    let cuts: Vec<boolean::Shapes> = cuts.map(|c| obj_polys(img, c, DEFAULT_CHORD_TOL)).collect();
+    let mut rest = boolean::difference(&whole, &boolean::union_all(cuts.iter()));
+    rest.retain(|s| {
+        let length: f64 = s
+            .iter()
+            .flat_map(|r| r.iter().zip(r.iter().cycle().skip(1)))
+            .map(|(a, b)| (boolean::pt(*a) - boolean::pt(*b)).len())
+            .sum();
+        2.0 * boolean::area(&vec![s.clone()]) > DEFAULT_CHORD_TOL as f64 * length
+    });
+    shapes_to_model(&rest).iter().map(polygon).collect()
 }
 
 fn cores(shapes: &[Geo]) -> Vec<Core> {
@@ -882,15 +910,21 @@ impl FabSet {
 
     /// The objects within `reach` of `p` on the files `shown` accepts: file by file in [`FabSet::stack_order`],
     /// within a file holes and flashes before tracks before regions, the last drawn first. What a later clear object
-    /// cut away at `p` is not there. A hole of unknown diameter is found at its centre.
+    /// cut away is not there, neither at `p` nor within `reach`. A hole of unknown diameter is found at its centre.
     pub fn query_at(&self, p: Point, reach: Coord, shown: &dyn Fn(usize) -> bool) -> Vec<FabHit> {
-        let reach = reach.max(0);
+        // files are read up to `REACH` from the origin
+        let reach = reach.clamp(0, 2 * REACH);
         let mut out = Vec::new();
         for file in self.stack_order().into_iter().filter(|i| shown(*i)) {
             let mut found: Vec<FabHit> = Vec::new();
             match &self.files[file].content {
                 FabContent::Gerber(img) => {
                     let extents = aperture_extents(img);
+                    // one micrometre more than the reach: the edge of the window is not an edge of copper
+                    let r = Point::new(reach + TOL, reach + TOL);
+                    let window = Rect::new(p - r, p + r).into();
+                    // the clear objects drawn later that touch the reach
+                    let mut cuts: Vec<&GObj> = Vec::new();
                     for (index, o) in img.objects.iter().enumerate().rev() {
                         let near =
                             object_box(o, &extents).is_some_and(|b| b.inflate(reach).contains(p));
@@ -898,18 +932,29 @@ impl FabSet {
                             continue;
                         }
                         let d = distance_to(&object_shapes(img, o), p);
+                        if d > reach as f64 {
+                            continue;
+                        }
                         if !o.dark {
-                            if d <= 0.0 {
+                            if reach == 0 {
                                 break;
                             }
-                        } else if d <= reach as f64 {
+                            cuts.push(o);
+                            continue;
+                        }
+                        let left = || {
+                            let rest = rest_of(img, o, cuts.iter().copied(), Some(window));
+                            distance_to(&rest, p) <= reach as f64
+                        };
+                        if cuts.is_empty() || left() {
                             found.push(gerber_hit(img, o, FabObject { file, index }, &extents));
                         }
                     }
                 }
                 FabContent::Drill(d) => {
                     for (index, h) in d.hits.iter().enumerate().rev() {
-                        if distance_to(&[hit_shape(d, h)], p) <= reach as f64 {
+                        let shape = hit_shape(h, tool_diameter(&d.tools, h).unwrap_or(0));
+                        if distance_to(&[shape], p) <= reach as f64 {
                             found.push(drill_hit(d, h, FabObject { file, index }));
                         }
                     }
@@ -940,36 +985,35 @@ impl FabSet {
         out
     }
 
-    /// The outline of an object as the file leaves it: without what later clear objects cut away. Empty for a clear
-    /// object and for one that is cut away completely.
+    /// The outline of an object as the file leaves it: without what later clear objects cut away. Empty for one that
+    /// is cut away completely, `None` for a clear object and for a hole whose diameter the file does not say.
     fn visible_shapes(&self, o: FabObject) -> Option<Vec<Geo>> {
         match &self.files.get(o.file)?.content {
-            FabContent::Drill(d) => Some(vec![hit_shape(d, d.hits.get(o.index)?)]),
+            FabContent::Drill(d) => {
+                let h = d.hits.get(o.index)?;
+                let diameter = tool_diameter(&d.tools, h).filter(|d| *d > 0)?;
+                Some(vec![hit_shape(h, diameter)])
+            }
             FabContent::Gerber(img) => {
                 let obj = img.objects.get(o.index).filter(|o| o.dark)?;
                 let extents = aperture_extents(img);
                 let bb = object_box(obj, &extents)?;
-                let cuts: Vec<boolean::Shapes> = img.objects[o.index + 1..]
+                let mut cuts = img.objects[o.index + 1..]
                     .iter()
                     .filter(|c| !c.dark)
                     .filter(|c| object_box(c, &extents).is_some_and(|b| b.intersects(&bb)))
-                    .map(|c| obj_polys(img, c, DEFAULT_CHORD_TOL))
-                    .collect();
-                if cuts.is_empty() {
+                    .peekable();
+                if cuts.peek().is_none() {
                     return Some(object_shapes(img, obj));
                 }
-                let rest = boolean::difference(
-                    &obj_polys(img, obj, DEFAULT_CHORD_TOL),
-                    &boolean::union_all(cuts.iter()),
-                );
-                Some(shapes_to_model(&rest).iter().map(polygon).collect())
+                Some(rest_of(img, obj, cuts, None))
             }
             FabContent::Job | FabContent::NotRead(_) => None,
         }
     }
 
     /// The gap between the edges of two objects (of any files: the coordinates of a set are common). `None` for an
-    /// object that draws nothing.
+    /// object that draws nothing and for a hole of unknown diameter: where its edge is, no file says.
     pub fn edge_clearance(&self, a: FabObject, b: FabObject) -> Option<Gap> {
         let (ca, cb) = (
             cores(&self.visible_shapes(a)?),
@@ -991,49 +1035,95 @@ impl FabSet {
         })
     }
 
-    /// The centre nearest to `p` within `reach`: of a flash or a hole, an end of a track, an arc or a slot.
+    /// The centre nearest to `p` within `reach`: of a flash or a hole, an end of a track, an arc or a slot. Copper that
+    /// a later clear object cut away has none: a flash when nothing of it is left, an end when it is not there.
     pub fn snap_centre(
         &self,
         p: Point,
         reach: Coord,
         shown: &dyn Fn(usize) -> bool,
     ) -> Option<Point> {
-        let mut best: Option<(f64, Point)> = None;
-        let mut take = |c: Point| {
-            let d = (c - p).len();
-            if d <= reach as f64 && best.is_none_or(|b| d < b.0) {
-                best = Some((d, c));
-            }
-        };
-        for (_, f) in self.files.iter().enumerate().filter(|(i, _)| shown(*i)) {
-            match &f.content {
-                FabContent::Gerber(img) => {
-                    for o in img.objects.iter().filter(|o| o.dark) {
-                        match &o.shape {
-                            GShape::Flash { at, .. } => take(*at),
-                            GShape::Line { a, b, .. } => [*a, *b].into_iter().for_each(&mut take),
-                            GShape::Arc { start, end, .. } => {
-                                [*start, *end].into_iter().for_each(&mut take)
-                            }
-                            GShape::Region(_) => {}
-                        }
-                    }
+        let reach = reach.max(0);
+        let mut near: Vec<(f64, Point, FabObject)> = Vec::new();
+        for (file, f) in self.files.iter().enumerate().filter(|(i, _)| shown(*i)) {
+            for (c, index) in centres(&f.content) {
+                let d = (c - p).len();
+                if d <= reach as f64 {
+                    near.push((d, c, FabObject { file, index }));
                 }
-                FabContent::Drill(d) => {
-                    for h in &d.hits {
-                        match h {
-                            DrillHit::Drill { at, .. } => take(*at),
-                            DrillHit::Slot { a, b, .. } => {
-                                [*a, *b, middle(*a, *b)].into_iter().for_each(&mut take)
-                            }
-                        }
-                    }
-                }
-                FabContent::Job | FabContent::NotRead(_) => {}
             }
         }
-        best.map(|b| b.1)
+        self.nearest_left(near, p, reach)
     }
+
+    /// The nearest of `near` (distance from `p`, centre, its object) that no later clear object cut away.
+    fn nearest_left(
+        &self,
+        mut near: Vec<(f64, Point, FabObject)>,
+        p: Point,
+        reach: Coord,
+    ) -> Option<Point> {
+        near.sort_by(|a, b| a.0.total_cmp(&b.0));
+        // per file the clear objects around `p`, with their boxes
+        let mut clear: HashMap<usize, Vec<(usize, Rect)>> = HashMap::new();
+        near.into_iter()
+            .find(|(_, c, o)| {
+                let FabContent::Gerber(img) = &self.files[o.file].content else {
+                    return true;
+                };
+                let clear = clear.entry(o.file).or_insert_with(|| {
+                    let extents = aperture_extents(img);
+                    let clear = img.objects.iter().enumerate().filter(|(_, o)| !o.dark);
+                    clear
+                        .filter_map(|(i, o)| Some((i, object_box(o, &extents)?)))
+                        .filter(|(_, b)| b.inflate(reach).contains(p))
+                        .collect()
+                });
+                let mut over = clear
+                    .iter()
+                    .filter(|(i, b)| *i > o.index && b.contains(*c))
+                    .peekable();
+                if over.peek().is_none() {
+                    return true;
+                }
+                match img.objects[o.index].shape {
+                    GShape::Flash { .. } => self.visible_shapes(*o).is_some_and(|s| !s.is_empty()),
+                    _ => !over.any(|(i, _)| {
+                        distance_to(&object_shapes(img, &img.objects[*i]), *c) <= 0.0
+                    }),
+                }
+            })
+            .map(|n| n.1)
+    }
+}
+
+/// The points of a file a measurement snaps to, each with the index of its object.
+fn centres(content: &FabContent) -> Vec<(Point, usize)> {
+    let mut v = Vec::new();
+    match content {
+        FabContent::Gerber(img) => {
+            for (i, o) in img.objects.iter().enumerate().filter(|(_, o)| o.dark) {
+                match &o.shape {
+                    GShape::Flash { at, .. } => v.push((*at, i)),
+                    GShape::Line { a, b, .. } => v.extend([(*a, i), (*b, i)]),
+                    GShape::Arc { start, end, .. } => v.extend([(*start, i), (*end, i)]),
+                    GShape::Region(_) => {}
+                }
+            }
+        }
+        FabContent::Drill(d) => {
+            for (i, h) in d.hits.iter().enumerate() {
+                match h {
+                    DrillHit::Drill { at, .. } => v.push((*at, i)),
+                    DrillHit::Slot { a, b, .. } => {
+                        v.extend([(*a, i), (*b, i), (middle(*a, *b), i)])
+                    }
+                }
+            }
+        }
+        FabContent::Job | FabContent::NotRead(_) => {}
+    }
+    v
 }
 
 fn gerber_hit(img: &Image, o: &GObj, object: FabObject, extents: &HashMap<u32, Coord>) -> FabHit {
