@@ -79,6 +79,7 @@ pub mod overlay;
 pub mod palette;
 pub mod param_manager;
 mod params_grid;
+mod part_properties;
 pub mod pdn;
 pub mod pin_place;
 pub mod place;
@@ -12999,18 +13000,19 @@ impl Viewer<'_> {
             {
                 start = Some(sel[0]);
             }
-            if let Some(o) = start
-                .and_then(|id| ed.sheet.get(id))
-                .filter(|o| o.value_locked())
-            {
-                // a locked parameter keeps its text; the refusal is told in Messages (Q-340)
+            let locked = start.and_then(|id| {
+                let reason = place::text_locked_reason(&ed.sheet, id)?;
+                Some((ed.sheet.get(id)?, reason))
+            });
+            if let Some((o, reason)) = locked {
+                // a locked parameter or designator keeps its text; the refusal is told in Messages (Q-340)
                 let _ = propfield::refuse_on_canvas(
                     ui.ctx(),
                     doc,
                     ("Value", &o.name),
                     &o.text,
                     &o.text,
-                    &place::locked_reason(o),
+                    &reason,
                 );
                 start = None;
             }

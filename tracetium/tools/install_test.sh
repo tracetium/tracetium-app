@@ -2414,6 +2414,17 @@ q340_ok = paramgrid_saved == [True] * 6 and uq340.get("ok") is True and uq340.ge
 sheets_ok = sheets_ok and q340_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and q340_ok")
 print("Q-340 paramgrid", paramgrid_saved, f'{uq340.get("steps_done")}/{uq340.get("steps_total")}', file=sys.stderr)
+# QUEUE Q-349: partprops – the placed DUAL is saved as part 2 with the lock of its designator; the lock of the sub-part was
+# taken off after the reopen
+uq349 = json.load(open(os.path.join(sys.argv[6], "ui_script_partprops.json")))
+_pp = [m.group().decode("latin-1") + "|" for m in _re.finditer(rb"\|RECORD=1\|[^\x00]*", open(os.path.join(sys.argv[6], "sample_partprops", "Child.SchDoc"), "rb").read())]
+_ppd = [x for x in _pp if "|libreference=dual|" in x.lower()]
+partprops_saved = [len(_ppd) == 1, all("|currentpartid=2|" in x.lower() for x in _ppd), all("|DesignatorLocked=T|" in x for x in _ppd),
+                   sum("|PartIDLocked=F|" in x for x in _ppd) == 1 and sum("|PartIDLocked=" in x for x in _pp) == 1, sum("|DesignatorLocked=" in x for x in _pp) == 1]
+q349_ok = partprops_saved == [True] * 5 and uq349.get("ok") is True and uq349.get("steps_done") == uq349.get("steps_total")
+sheets_ok = sheets_ok and q349_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and q349_ok")
+print("Q-349 partprops", partprops_saved, f'{uq349.get("steps_done")}/{uq349.get("steps_total")}', file=sys.stderr)
 # Q-355: paramstate - the Comment with a value locked alone (ReadOnlyState=2) has a closed lock, unlocked it is saved with 1; a name locked alone (1) stays so while the value changes
 uq355 = json.load(open(os.path.join(sys.argv[6], "ui_script_paramstate.json")))
 _ps355 = [m.group().decode("latin-1") + "|" for m in _re.finditer(rb"\|RECORD=41\|[^\x00]*", open(os.path.join(sys.argv[6], "sample_paramstate", "Child.SchDoc"), "rb").read())]
