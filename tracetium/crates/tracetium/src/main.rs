@@ -1002,6 +1002,8 @@ fn main() -> eframe::Result {
             // board 3D views render on the GPU through eframe's own wgpu device
             if let Some(rs) = &cc.wgpu_render_state {
                 tr_ui::gpu3d::install(rs);
+                // large boards in the 2D view stay in the graphics memory (Q-445)
+                tr_ui::board_gpu::install(&cc.egui_ctx, rs);
             }
             if let Some(d) = &driver {
                 cc.egui_ctx

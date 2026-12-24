@@ -18,6 +18,7 @@ pub mod assembly_doc;
 pub mod assembly_props;
 pub mod autosave;
 pub mod backannot;
+pub mod board_gpu;
 mod board_inplace;
 mod board_props;
 pub mod boardops;
@@ -5730,6 +5731,7 @@ impl TracetiumApp {
         // (1 nm for a KiCad board, 1e-4 mil for a PcbDoc – Q-115)
         route::set_file_unit_for(self.active_doc.as_deref());
         take_dialog_esc(ui.ctx());
+        board_gpu::begin_frame();
         dialog::begin_frame(ui.ctx(), self.native_tool_windows, self.window_hook);
         // Q-146: the board canvases of this frame draw and pick with the View Configuration in use
         tr_render::viewcfg::set_current(&self.view_cfgs.current);

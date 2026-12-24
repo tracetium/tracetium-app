@@ -9,6 +9,7 @@ pub mod board_body;
 mod board_cull;
 pub mod board_inventory;
 pub mod board_pick;
+pub mod board_sink;
 pub mod directive;
 pub mod harness;
 pub mod linestyle;
