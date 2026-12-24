@@ -269,8 +269,8 @@ fn arc_ring(
             .collect();
         return union_all(caps.iter());
     }
-    let ro = (radius + hw) as f64;
-    let ri = (radius - hw) as f64;
+    let ro = radius as f64 + hw as f64;
+    let ri = radius as f64 - hw as f64;
     let k = segments_for(ro, tol as f64, sw).max(1);
     let step = sw / k as f64;
     let ro_eff = if circ { ro / (step / 2.0).cos() } else { ro };
