@@ -41,6 +41,17 @@ pub fn in_range(bb: BBox) -> BBox {
     }
 }
 
+/// The move (whole grid steps) that brings copper lying beyond the range to the origin; `None`: it is in the range.
+/// For questions whose answer does not depend on the place.
+pub(crate) fn shift_into_range(boxes: impl IntoIterator<Item = BBox>) -> Option<Pt> {
+    let bb = boxes.into_iter().reduce(|a, b| a.union(b))?;
+    if in_range(bb) == bb {
+        return None;
+    }
+    let mid = |a: Coord, b: Coord| -snap_down(a + (b - a) / 2);
+    Some(Pt::new(mid(bb.min.x, bb.max.x), mid(bb.min.y, bb.max.y)))
+}
+
 /// Boolean grid size in model units (1 nm).
 pub const GRID: Coord = NM;
 
@@ -482,7 +493,9 @@ pub fn ring_is_flat(ring: &[Pt]) -> bool {
     if acc != 0 {
         return false;
     }
-    let norm = normalize(vec![vec![r.iter().map(|p| ip(*p)).collect()]]);
+    let d = shift_into_range([BBox::of_points(&r)]).unwrap_or(Pt::ORIGIN);
+    let near = |p: &Pt| ip(Pt::new(p.x + d.x, p.y + d.y));
+    let norm = normalize(vec![vec![r.iter().map(near).collect()]]);
     norm.iter().flatten().all(|c| c.len() < 3) || area(&norm) == 0.0
 }
 

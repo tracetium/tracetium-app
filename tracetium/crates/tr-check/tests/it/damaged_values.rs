@@ -8,8 +8,8 @@ use tr_check::online::OnlineState;
 use tr_check::{run_batch, BatchOptions, BatchResult};
 use tr_model::bounds::{LIMIT, REACH};
 use tr_model::{
-    Board, BoardBuilder, Contour, Hole, Layer, PadShape, Point, PourSettings, RegionKind, RuleKind,
-    RuleType, Shape,
+    ArcEdge, Board, BoardBuilder, Contour, Hole, Layer, PadShape, Point, PourSettings, RegionKind,
+    RuleKind, RuleType, Scope, Shape,
 };
 
 const TOP: Layer = Layer::Copper(0);
@@ -113,11 +113,10 @@ fn an_object_beyond_the_range_is_left_out_and_said_and_changes_nothing_else() {
 #[test]
 fn objects_at_the_ends_of_the_usable_range_do_not_overflow() {
     for (kind, add) in KINDS {
-        for sign in [1, -1] {
+        for v in [REACH / 2, -REACH / 2, LIMIT / 2, -LIMIT / 2] {
             let mut b = BoardBuilder::from_board(clean_board());
-            let v = sign * REACH / 2;
             // the second corner or the length of a text goes as far again
-            add(&mut b, Point::new(v, v), REACH / 10);
+            add(&mut b, Point::new(v, v), v.abs() / 5);
             let r = batch(&b.build());
             assert!(
                 !r.warnings.iter().any(|w| w.contains("left out")),
@@ -296,4 +295,173 @@ fn fabrication_files_with_places_beyond_the_range() {
     assert_eq!(f.board.copper_count(), 1);
     // what is left can be computed with
     batch(&f.board);
+}
+
+/// A sound board `off` from the origin with one fault of each kind; `flat`: its lower edge and one track are arcs of
+/// 6.25 m radius, whose centres lie farther out than a board file can store.
+fn board_at(off: i64, flat: bool) -> Board {
+    let mut b = empty_board();
+    let at = |x: f64, y: f64| Point::new(off + tr_model::mm(x), off + tr_model::mm(y));
+    let mut outline = Contour::from_points([at(0., 0.), at(100., 0.), at(100., 50.), at(0., 50.)]);
+    if flat {
+        // 100 mm wide, 0.2 mm deep
+        let (sag, r) = (0.2, 100.0 * 100.0 / (8.0 * 0.2) + 0.1);
+        outline.vertices[0].arc = Some(ArcEdge {
+            center: at(50.0, r - sag),
+            ccw: true,
+        });
+    }
+    b.outline(outline);
+    let edge = RuleKind::BoardOutlineClearance { gap: 500 * UM };
+    b.add_rule("E", 1, Scope::All, Scope::All, edge);
+    let gap = RuleKind::Clearance { gap: 200 * UM };
+    b.add_rule("C", 1, Scope::All, Scope::All, gap);
+    let (n1, n2) = (b.net("A"), b.net("B"));
+    // too near to the edge, and two tracks 0.1 mm apart
+    b.add_track(TOP, at(10., 0.4), at(20., 0.4), 200 * UM, Some(n1));
+    b.add_track(TOP, at(10., 10.), at(20., 10.), 200 * UM, Some(n1));
+    b.add_track(TOP, at(10., 10.3), at(20., 10.3), 200 * UM, Some(n2));
+    if flat {
+        // 20 mm of a circle, across a track of another net
+        let half = (10.0f64 / 6250.0).to_degrees();
+        let ends = (270.0 - half, 270.0 + half);
+        let (c, r) = (at(70., 6270.), tr_model::mm(6250.0));
+        b.add_arc(TOP, c, r, ends.0, ends.1, 200 * UM, Some(n1));
+        b.add_track(TOP, at(70., 15.), at(70., 25.), 200 * UM, Some(n2));
+    }
+    // a pour of two squares with a neck of 0.1 mm
+    let neck = [
+        (40., 5.),
+        (45., 5.),
+        (45., 9.),
+        (46., 9.),
+        (46., 5.),
+        (51., 5.),
+        (51., 10.),
+        (46., 10.),
+        (46., 9.1),
+        (45., 9.1),
+        (45., 10.),
+        (40., 10.),
+    ];
+    let ring = Contour::from_points(neck.map(|(x, y)| at(x, y)));
+    let settings = PourSettings {
+        min_neck: 200 * UM,
+        ..PourSettings::default()
+    };
+    let id = b.add_polygon("P", TOP, ring.clone(), Some(n1), settings);
+    b.polygon_mut(id).unwrap().fill = Some(vec![Shape::new(ring)]);
+    // a region whose rings cross, so that its area is looked at by the polygon engine
+    let bow = [at(80., 5.), at(85., 10.), at(85., 5.), at(80., 10.)];
+    let bow = Shape::new(Contour::from_points(bow));
+    b.add_region(TOP, bow, RegionKind::Copper, Some(n1));
+    b.build()
+}
+
+fn faults(r: &BatchResult) -> Vec<(tr_check::ViolationKind, String)> {
+    r.violations
+        .iter()
+        .map(|v| (v.detail, v.message.clone()))
+        .collect()
+}
+
+/// A sound board anywhere in the space of a board file is checked like the same board at the origin.
+#[test]
+fn a_sound_board_far_from_the_origin_is_checked() {
+    let types: std::collections::BTreeSet<RuleType> = tr_check::online::online_types().collect();
+    let profile = &tr_check::dfm::bundled_profiles()[0];
+    let dfm = |b: &Board| {
+        let r = tr_check::dfm::run(b, profile, &AtomicBool::new(false), &mut |_| {});
+        let found: Vec<_> = r
+            .findings
+            .iter()
+            .map(|f| f.violation.message.clone())
+            .collect();
+        let copper: Vec<_> = r.copper.iter().map(|c| (c.1 * 1e3).round()).collect();
+        assert!(copper[0] > 0.0);
+        (found, r.notes, copper)
+    };
+    let near = board_at(0, false);
+    let (want, want_dfm) = (batch(&near), dfm(&near));
+    let kinds: Vec<_> = faults(&want).into_iter().map(|f| f.0).collect();
+    use tr_check::ViolationKind as K;
+    for k in [K::Clearance, K::BoardEdge, K::Neck] {
+        assert!(kinds.contains(&k), "{k:?}: {kinds:?}");
+    }
+    let online = OnlineState::new(&near, &types).violations().len();
+    assert!(online >= 2);
+    // 2.54 m: the corner of the space a board file offers for drawing
+    for off in [1_000 * MM, 1_270 * MM, 2_540 * MM, -1_270 * MM] {
+        let b = board_at(off, false);
+        let r = batch(&b);
+        assert_eq!(faults(&r), faults(&want), "{off}");
+        let moved = |v: &[tr_check::Violation], d: i64| -> Vec<_> {
+            v.iter().map(|v| (v.at.x - d, v.at.y - d)).collect()
+        };
+        assert_eq!(
+            moved(&r.violations, off),
+            moved(&want.violations, 0),
+            "{off}"
+        );
+        assert!(
+            !r.warnings.iter().any(|w| w.contains("range")),
+            "{:?}",
+            r.warnings
+        );
+        assert_eq!(dfm(&b), want_dfm, "{off}");
+        let s = OnlineState::new(&b, &types);
+        assert_eq!(s.violations().len(), online, "{off}");
+        assert!(s.left_out().is_empty());
+    }
+}
+
+/// The centre of a flat arc may lie anywhere: what counts is the drawn part.
+#[test]
+fn flat_arcs_of_the_outline_and_the_copper_are_checked() {
+    let types: std::collections::BTreeSet<RuleType> = tr_check::online::online_types().collect();
+    for off in [0, 1_270 * MM] {
+        let b = board_at(off, true);
+        let r = batch(&b);
+        assert!(
+            !r.warnings.iter().any(|w| w.contains("range")),
+            "{:?}",
+            r.warnings
+        );
+        use tr_check::ViolationKind as K;
+        let count = |k: K| r.violations.iter().filter(|v| v.detail == k).count();
+        assert_eq!(count(K::BoardEdge), 1, "{off}: {:?}", messages(&r));
+        // the arc crosses the track of the other net 20 mm above the lower edge
+        let hit = r.violations.iter().find(|v| {
+            matches!(v.detail, K::Clearance | K::Short) && (v.at.x - off - 70 * MM).abs() < MM
+        });
+        let hit = hit.unwrap_or_else(|| panic!("{off}: {:?}", messages(&r)));
+        assert!((hit.at.y - off - 20 * MM).abs() < MM);
+        assert!(OnlineState::new(&b, &types).left_out().is_empty());
+    }
+}
+
+/// What the online check leaves out is said as in the batch check.
+#[test]
+fn the_online_check_says_what_it_leaves_out() {
+    let types: std::collections::BTreeSet<RuleType> = tr_check::online::online_types().collect();
+    let mut b = BoardBuilder::from_board(clean_board());
+    b.add_track(TOP, Point::ORIGIN, Point::new(i64::MAX, 0), MM, None);
+    let s = OnlineState::new(&b.build(), &types);
+    let said = "1 track(s) left out – a place, size or angle is outside the coordinate range";
+    assert_eq!(s.left_out(), [said]);
+}
+
+#[test]
+fn a_flat_arc_of_a_fabrication_file_is_read() {
+    // 20 mm of a circle of 6.25 m radius
+    let top = "%FSLAX46Y46*%\n%MOMM*%\n%TF.FileFunction,Copper,L1,Top*%\n%ADD10C,0.200000*%\nD10*\nG75*\n\
+        X60000000Y20000000D02*\nG03*\nX80000000Y20000000I10000000J6250000000D01*\nM02*\n";
+    let files = [("a.gtl".to_string(), top.as_bytes().to_vec())];
+    let f = tr_check::fab::read_fab(&files, 1600 * UM).unwrap();
+    assert_eq!(f.board.arcs().len(), 1, "{:?}", f.notes);
+    assert!(
+        !f.notes.iter().any(|n| n.contains("left out")),
+        "{:?}",
+        f.notes
+    );
 }

@@ -13,7 +13,7 @@
 //! * Pieces smaller than [`SLIVER_AREA`] are dropped and counted.
 
 use crate::boolean::{self, Shapes, IP};
-use crate::shape::{Coord, Pt, Shape, UM};
+use crate::shape::{BBox, Coord, Pt, Shape, UM};
 use std::collections::HashMap;
 use tr_model::Contour;
 
@@ -258,8 +258,20 @@ fn encloses(c: &Contour) -> bool {
     c.len() >= 3 || (c.len() == 2 && c.has_arcs())
 }
 
-/// Area of a contour as the operations see it (arcs flattened within `tol`), model units².
+/// Area of a contour as the operations see it (arcs flattened within `tol`), model units². Beyond the range of the
+/// overlay it is summed from the corners: the same for an outline that does not cross itself.
 pub fn area(c: &Contour, tol: Coord) -> f64 {
+    let ring = c.flatten(tol.clamp(1, ARC_FLAT));
+    if ring.len() > 2 && boolean::shift_into_range([BBox::of_points(&ring)]).is_some() {
+        let from = ring[0];
+        let next = ring.iter().cycle().skip(1);
+        let twice: i128 = ring
+            .iter()
+            .zip(next)
+            .map(|(p, q)| tr_model::units::cross(*p - from, *q - from))
+            .sum();
+        return (twice as f64 / 2.0).abs();
+    }
     boolean::area(&Back::default().shapes(c, tol))
 }
 

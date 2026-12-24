@@ -1,8 +1,8 @@
 //! Places and sizes of a damaged file (QUEUE Q-434). Lengths are `i64`, and a reader hands out whatever number the
 //! file holds; adding a size to a place near the end of `i64` overflows, and the polygon engine (`tr_geom::boolean`)
 //! reaches 1.07 m from the origin only. A consumer that computes with a whole board asks for [`Board::bounded`]
-//! first: what is beyond [`LIMIT`] or [`REACH`] is left out of the copy and named, and the rest can be summed,
-//! doubled and grown by a rule limit.
+//! first: what is drawn beyond [`LIMIT`] is left out of the copy and named, and the rest can be summed, doubled and
+//! grown by a rule limit. A check that calls the polygon engine asks for [`Board::within_reach`].
 
 use crate::board::{Board, ObjKind};
 use crate::ids::*;
@@ -10,37 +10,45 @@ use crate::pcb::*;
 use crate::rules::{Range3, RuleKind};
 use crate::shape::Contour;
 use crate::units::{from_refeda, Coord, Point, Rect};
-use crate::{HasId, StackEntry};
+use crate::{CopperKind, HasId, StackEntry};
 use serde::ser::{self, Serialize};
 use std::borrow::Cow;
 
 /// The largest place or size used: all a PcbDoc can store (32 bits of 1e-4 mil, 5.45 m).
 pub const LIMIT: Coord = from_refeda(1 << 31);
 
-/// How far from the origin an object may reach (0.95 m): grown by [`GAP`] it still lies inside the polygon engine. The
-/// centre of a flat arc may lie outside: only its copper counts.
+/// The largest radius of an arc and the farthest place of its centre (5.45 km). The centre of a flat arc lies far
+/// outside the board: only its drawn part has to stay within [`LIMIT`].
+const FLAT: Coord = 1000 * LIMIT;
+
+/// How far from the origin an object may reach for the polygon engine (0.95 m): grown by [`GAP`] it still lies inside.
 pub const REACH: Coord = 950 * crate::units::UNITS_PER_MM;
 
 /// The largest distance a rule may keep between objects (0.1 m).
 const GAP: Coord = 100 * crate::units::UNITS_PER_MM;
 
-/// Is every length in `v` within ±[`LIMIT`] and every angle or factor a finite number? Looks at every `i64` and
-/// float `v` serializes, so a new field of a model type is covered without a change here.
+/// Is every length in `v` within ±[`LIMIT`] and every angle or factor a finite number? The centre and the radius of an
+/// arc may be larger ([`FLAT`]). Looks at every `i64` and float `v` serializes, so a new field of a model type is
+/// covered without a change here.
 pub fn fits<T: Serialize + ?Sized>(v: &T) -> bool {
-    v.serialize(Scan).is_ok()
+    v.serialize(Scan { max: LIMIT }).is_ok()
 }
 
 /// Does the box stay within [`REACH`] (an empty one does)?
 pub fn reachable(r: Rect) -> bool {
+    inside(r, REACH)
+}
+
+fn inside(r: Rect, max: Coord) -> bool {
     r.is_empty()
         || [r.min.x, r.min.y, r.max.x, r.max.y]
             .iter()
-            .all(|v| v.unsigned_abs() <= REACH.unsigned_abs())
+            .all(|v| v.unsigned_abs() <= max.unsigned_abs())
 }
 
-/// Can a check compute with the object: its numbers [`fits`] and the object is [`reachable`]?
-fn sound<T: Extent>(o: &T) -> bool {
-    o.numbers_fit() && o.extent().is_some_and(reachable)
+/// Can a check compute with the object: its numbers [`fits`] and it stays within `max` of the origin?
+fn sound<T: Extent>(o: &T, max: Coord) -> bool {
+    o.numbers_fit() && o.extent().is_some_and(|r| inside(r, max))
 }
 
 /// The box of an object whose numbers fit, with what grows it; `None`: a setting of its own is too large.
@@ -75,15 +83,7 @@ impl Extent for Track {
 }
 impl Extent for Arc {
     fn extent(&self) -> Option<Rect> {
-        let mut r = Rect::new(self.start_point(), self.end_point());
-        let sweep = crate::units::norm_deg(self.end_angle - self.start_angle);
-        for quarter in [0.0, 90.0, 180.0, 270.0] {
-            let turned = crate::units::norm_deg(quarter - self.start_angle);
-            if sweep == 0.0 || turned <= sweep {
-                r.include(self.point_at(quarter));
-            }
-        }
-        Some(r.inflate(self.width / 2))
+        Some(self.drawn_bbox())
     }
 }
 impl Extent for Via {
@@ -161,20 +161,20 @@ impl Extent for Text {
         let reach = long
             .saturating_abs()
             .max(self.stroke_width.saturating_abs());
-        (reach <= REACH).then(|| Rect::new(self.position, self.position).inflate(reach))
+        (reach <= LIMIT).then(|| Rect::new(self.position, self.position).inflate(reach))
     }
 }
 impl Extent for Keepout {
     fn extent(&self) -> Option<Rect> {
         Some(match &self.geom {
             KeepoutGeom::Track { start, end, width } => Rect::new(*start, *end).inflate(width / 2),
-            // the full circle: a keep-out arc is drawn by hand on the board
             KeepoutGeom::Arc {
                 center,
                 radius,
+                start_angle,
+                end_angle,
                 width,
-                ..
-            } => Rect::new(*center, *center).inflate(radius + width / 2),
+            } => crate::pcb::arc_bbox(*center, *radius, (*start_angle, *end_angle), *width),
             KeepoutGeom::Area(s) => s.bbox(),
         })
     }
@@ -191,39 +191,79 @@ pub fn clamp(v: Coord) -> Coord {
 }
 
 impl Board {
+    /// How far an object may reach: the copper of plane layers is computed with the polygon engine, whatever is checked.
+    fn range(&self) -> Coord {
+        let plane = |e: &StackEntry| {
+            matches!(
+                e,
+                StackEntry::Copper {
+                    kind: CopperKind::Plane,
+                    ..
+                }
+            )
+        };
+        if self.stackup.entries.iter().any(plane) {
+            REACH
+        } else {
+            LIMIT
+        }
+    }
+
     /// Would [`Board::bounded`] keep the board object `id` as it is? `true` also when there is no such object.
     pub fn object_fits(&self, id: ObjectId) -> bool {
+        let max = self.range();
         let i = id.0;
         match self.kinds.get(&i) {
             Some(ObjKind::Component) => self.components.get(ComponentId(i)).is_none_or(fits),
-            Some(ObjKind::Pad) => self.pads.get(PadId(i)).is_none_or(sound),
-            Some(ObjKind::Track) => self.tracks.get(TrackId(i)).is_none_or(sound),
-            Some(ObjKind::Arc) => self.arcs.get(ArcId(i)).is_none_or(sound),
-            Some(ObjKind::Via) => self.vias.get(ViaId(i)).is_none_or(sound),
-            Some(ObjKind::Fill) => self.fills.get(FillId(i)).is_none_or(sound),
-            Some(ObjKind::Region) => self.regions.get(RegionId(i)).is_none_or(sound),
+            Some(ObjKind::Pad) => self.pads.get(PadId(i)).is_none_or(|o| sound(o, max)),
+            Some(ObjKind::Track) => self.tracks.get(TrackId(i)).is_none_or(|o| sound(o, max)),
+            Some(ObjKind::Arc) => self.arcs.get(ArcId(i)).is_none_or(|o| sound(o, max)),
+            Some(ObjKind::Via) => self.vias.get(ViaId(i)).is_none_or(|o| sound(o, max)),
+            Some(ObjKind::Fill) => self.fills.get(FillId(i)).is_none_or(|o| sound(o, max)),
+            Some(ObjKind::Region) => self.regions.get(RegionId(i)).is_none_or(|o| sound(o, max)),
             Some(ObjKind::Polygon) => self
                 .polygons
                 .get(PolygonId(i))
-                .is_none_or(|p| sound(p) && held_settings(&p.settings).is_none()),
-            Some(ObjKind::Text) => self.texts.get(TextId(i)).is_none_or(sound),
-            Some(ObjKind::Keepout) => self.keepouts.get(KeepoutId(i)).is_none_or(sound),
-            Some(ObjKind::Body) => self.bodies.get(BodyId(i)).is_none_or(sound),
+                .is_none_or(|p| sound(p, max) && held_settings(&p.settings).is_none()),
+            Some(ObjKind::Text) => self.texts.get(TextId(i)).is_none_or(|o| sound(o, max)),
+            Some(ObjKind::Keepout) => self
+                .keepouts
+                .get(KeepoutId(i))
+                .is_none_or(|o| sound(o, max)),
+            Some(ObjKind::Body) => self.bodies.get(BodyId(i)).is_none_or(|o| sound(o, max)),
             _ => true,
         }
     }
 
     /// The board for a check that computes with every object, and what is not the same in it (one sentence each).
-    /// Objects that reach beyond [`REACH`], with a size beyond [`LIMIT`] or an angle that is no number are left out;
-    /// rule limits, layer thicknesses and component places are held within the range. A sound board is lent as it is.
+    /// Objects drawn beyond [`LIMIT`] (on a board with plane layers [`REACH`]) or with an angle that is no number are
+    /// left out; rule limits, layer thicknesses and component places are held within the range. A sound board is lent
+    /// as it is.
     ///
     /// The copy keeps all ids. It is for computing only: never write it to a file.
     pub fn bounded(&self) -> (Cow<'_, Board>, Vec<String>) {
+        let max = self.range();
+        let (board, mut said) = self.within(max);
+        if max < LIMIT && !said.is_empty() && self.within(LIMIT).1 != said {
+            said.push(
+                "The board has plane layers: they are computed up to 0.95 m from the origin, and what reaches farther is not checked"
+                    .into(),
+            );
+        }
+        (board, said)
+    }
+
+    /// The board for a check that calls the polygon engine (0.95 m, see [`Board::bounded`]).
+    pub fn within_reach(&self) -> (Cow<'_, Board>, Vec<String>) {
+        self.within(REACH)
+    }
+
+    fn within(&self, max: Coord) -> (Cow<'_, Board>, Vec<String>) {
         let mut said = Vec::new();
         let mut out = Cow::Borrowed(self);
         macro_rules! leave_out {
             ($($store:ident $what:literal),*) => {$(
-                let bad: Vec<_> = self.$store.iter().filter(|o| !sound(*o)).map(HasId::id).collect();
+                let bad: Vec<_> = self.$store.iter().filter(|o| !sound(*o, max)).map(HasId::id).collect();
                 if !bad.is_empty() {
                     let b = out.to_mut();
                     b.$store.retain(|o| bad.binary_search(&o.id()).is_err());
@@ -322,7 +362,7 @@ impl Board {
                 .for_each(|v| *v = (*v).clamp(-GAP, GAP));
             said.push("Layer stack: a thickness is outside the coordinate range".into());
         }
-        let gone = |c: &Contour| !fits(c) || !reachable(c.bbox());
+        let gone = |c: &Contour| !fits(c) || !inside(c.bbox(), max);
         if gone(&self.shape.outline) {
             out.to_mut().shape.outline = Contour::default();
             said.push("Board outline left out – it is outside the coordinate range".into());
@@ -488,7 +528,18 @@ impl ser::Error for Outside {
 /// Serializer without an output: visits every value and stops at the first length or float out of range. Lengths are
 /// the only `i64` of the model; ids are `u64`, counts and layers narrower.
 #[derive(Clone, Copy)]
-struct Scan;
+struct Scan {
+    /// The largest length.
+    max: Coord,
+}
+
+/// The named fields of a struct or variant.
+#[derive(Clone, Copy)]
+struct Fields {
+    scan: Scan,
+    /// The struct describes an arc: its `center` and `radius` may be larger.
+    arc: bool,
+}
 
 type Seen = Result<(), Outside>;
 
@@ -504,11 +555,13 @@ impl ser::Serializer for Scan {
     type SerializeTupleStruct = Scan;
     type SerializeTupleVariant = Scan;
     type SerializeMap = Scan;
-    type SerializeStruct = Scan;
-    type SerializeStructVariant = Scan;
+    type SerializeStruct = Fields;
+    type SerializeStructVariant = Fields;
 
     fn serialize_i64(self, v: i64) -> Seen {
-        (v == clamp(v)).then_some(()).ok_or(Outside)
+        (v.unsigned_abs() <= self.max.unsigned_abs())
+            .then_some(())
+            .ok_or(Outside)
     }
     fn serialize_f64(self, v: f64) -> Seen {
         v.is_finite().then_some(()).ok_or(Outside)
@@ -566,17 +619,23 @@ impl ser::Serializer for Scan {
     fn serialize_map(self, _: Option<usize>) -> Result<Scan, Outside> {
         Ok(self)
     }
-    fn serialize_struct(self, _: &'static str, _: usize) -> Result<Scan, Outside> {
-        Ok(self)
+    fn serialize_struct(self, name: &'static str, _: usize) -> Result<Fields, Outside> {
+        Ok(Fields {
+            scan: self,
+            arc: matches!(name, "Arc" | "ArcEdge"),
+        })
     }
     fn serialize_struct_variant(
         self,
         _: &'static str,
         _: u32,
-        _: &'static str,
+        variant: &'static str,
         _: usize,
-    ) -> Result<Scan, Outside> {
-        Ok(self)
+    ) -> Result<Fields, Outside> {
+        Ok(Fields {
+            scan: self,
+            arc: variant == "Arc",
+        })
     }
 }
 
@@ -593,12 +652,19 @@ macro_rules! compound {
 compound!(SerializeSeq serialize_element, SerializeTuple serialize_element, SerializeTupleStruct serialize_field,
     SerializeTupleVariant serialize_field);
 
+impl Fields {
+    fn field<T: Serialize + ?Sized>(self, name: &str, v: &T) -> Seen {
+        let far = self.arc && matches!(name, "center" | "radius");
+        v.serialize(if far { Scan { max: FLAT } } else { self.scan })
+    }
+}
+
 macro_rules! named {
     ($($tr:ident),*) => {$(
-        impl ser::$tr for Scan {
+        impl ser::$tr for Fields {
             type Ok = ();
             type Error = Outside;
-            fn serialize_field<T: Serialize + ?Sized>(&mut self, _: &'static str, v: &T) -> Seen { v.serialize(*self) }
+            fn serialize_field<T: Serialize + ?Sized>(&mut self, name: &'static str, v: &T) -> Seen { self.field(name, v) }
             fn end(self) -> Seen { Ok(()) }
         }
     )*};

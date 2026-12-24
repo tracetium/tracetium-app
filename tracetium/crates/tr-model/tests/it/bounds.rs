@@ -2,8 +2,8 @@
 use tr_model::bounds::{clamp, fits, reachable, LIMIT, REACH};
 use tr_model::units::UNITS_PER_MM as MM;
 use tr_model::{
-    mm, Board, BoardBuilder, Contour, Layer, ObjectId, Point, PourSettings, Rect, RuleKind, Scope,
-    Side,
+    mm, ArcEdge, Board, BoardBuilder, Contour, CopperKind, Layer, ObjectId, Point, PourSettings,
+    Rect, RuleKind, Scope, Side, StackEntry,
 };
 
 const TOP: Layer = Layer::Copper(0);
@@ -36,18 +36,34 @@ fn a_sound_board_is_lent_and_not_copied() {
     assert!(said.is_empty());
 }
 
-/// Exactly up to the reach an object is kept, one unit further it is left out, with its own width counted.
+/// Exactly up to the limit an object is kept, one unit further it is left out, with its own width counted. Plane
+/// layers need the polygon engine: there the limit is its reach.
 #[test]
 fn the_reach_counts_the_copper_and_not_only_the_place() {
     let w = mm(0.2);
-    for (x, kept) in [(REACH - w / 2, true), (REACH - w / 2 + 1, false)] {
+    let edges = [(LIMIT, false), (REACH, true)];
+    for (planes, x, kept) in edges.into_iter().flat_map(|(max, planes)| {
+        [
+            (planes, max - w / 2, true),
+            (planes, max - w / 2 + 1, false),
+        ]
+    }) {
         for x in [x, -x] {
             let mut b = board();
+            if planes {
+                let mut st = b.board().stackup().clone();
+                if let Some(StackEntry::Copper { kind, .. }) = st.entries.last_mut() {
+                    *kind = CopperKind::Plane;
+                }
+                b.stackup(st);
+            }
             let t = b.add_track(TOP, Point::ORIGIN, Point::new(x, 0), w, None);
             let b = b.build();
             let (c, said) = b.bounded();
             assert_eq!(c.track(t).is_some(), kept, "{x}");
             assert_eq!(said.is_empty(), kept, "{x}");
+            let why = said.iter().any(|s| s.contains("plane layers"));
+            assert_eq!(why, planes && !kept, "{said:?}");
             assert_eq!(b.object_fits(ObjectId(t.0)), kept, "{x}");
             assert_eq!(c.tracks().iter().count(), 1 + usize::from(kept));
         }
@@ -58,15 +74,23 @@ fn the_reach_counts_the_copper_and_not_only_the_place() {
 /// A flat arc has its centre far outside the board; its copper is on it.
 #[test]
 fn a_flat_arc_with_a_far_centre_is_kept() {
-    let r = mm(3_000.0);
+    let r = mm(6_250.0);
     let mut b = board();
     let flat = b.add_arc(TOP, Point::new(0, -r), r, 89.9, 90.1, mm(0.2), None);
-    // the same circle whole reaches 6 m down
+    // the same as an edge of the board
+    let mut outline = b.board().outline().clone();
+    outline.vertices[0].arc = Some(ArcEdge {
+        center: Point::new(mm(25.0), r),
+        ccw: true,
+    });
+    b.outline(outline.clone());
+    // the same circle whole reaches 12 m down
     let whole = b.add_arc(TOP, Point::new(0, -r), r, 0.0, 360.0, mm(0.2), None);
     let b = b.build();
     let (c, said) = b.bounded();
     assert!(c.arc(flat).is_some());
     assert!(c.arc(whole).is_none());
+    assert_eq!(*c.outline(), outline);
     assert_eq!(
         said,
         ["1 arc(s) left out – a place, size or angle is outside the coordinate range"]

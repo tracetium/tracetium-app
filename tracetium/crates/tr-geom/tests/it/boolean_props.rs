@@ -944,3 +944,32 @@ fn clip_to_box_keeps_the_point_set_inside_the_box() {
     println!("clip to box: {samples_checked} samples, worst xor / perimeter {worst:.3} grid units");
     assert!(samples_checked > 40_000, "{samples_checked}");
 }
+
+/// Q-434: questions that do not depend on the place are answered beyond the range of the overlay too, with the same
+/// answer as at the origin; also for a place that is no whole step of the grid.
+#[test]
+fn questions_about_a_shape_far_from_the_origin() {
+    use tr_geom::shape::{Poly, Pt, Shape, MM};
+    use tr_geom::{boolean, dist, outline_ops};
+    let sq = |o: Pt, a: i64, b: i64| {
+        [(a, a), (b, a), (b, b), (a, b)].map(|(x, y)| Pt::new(o.x + x * MM, o.y + y * MM))
+    };
+    let poly = |r: [Pt; 4]| {
+        Shape::Polygon(Poly {
+            outer: r.to_vec(),
+            holes: vec![],
+        })
+    };
+    for far in [0, 1_270 * MM + 50, 2_540 * MM + 7, -2_540 * MM - 33] {
+        let o = Pt::new(far, -far);
+        let (big, small, off) = (sq(o, 0, 10), sq(o, 2, 5), sq(o, 8, 12));
+        assert!(dist::contains(&poly(big), &poly(small)), "{far}");
+        assert!(!dist::contains(&poly(big), &poly(off)), "{far}");
+        // a bow tie has no signed area and is not flat, a line there and back is
+        let [a, b, c, d] = big;
+        assert!(!boolean::ring_is_flat(&[a, c, b, d]), "{far}");
+        assert!(boolean::ring_is_flat(&[a, b, a]), "{far}");
+        let area = outline_ops::area(&tr_model::Contour::from_points(big), 1000);
+        assert_eq!(area, (100 * MM * MM) as f64, "{far}");
+    }
+}

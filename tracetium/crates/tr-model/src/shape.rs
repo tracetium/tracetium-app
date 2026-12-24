@@ -225,4 +225,10 @@ impl Shape {
     pub fn bbox(&self) -> Rect {
         self.outer.bbox()
     }
+    pub fn translated(&self, d: Point) -> Shape {
+        Shape {
+            outer: self.outer.translated(d),
+            holes: self.holes.iter().map(|h| h.translated(d)).collect(),
+        }
+    }
 }

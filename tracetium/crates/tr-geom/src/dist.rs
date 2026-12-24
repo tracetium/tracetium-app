@@ -1355,12 +1355,22 @@ pub fn contains_point(s: &Shape, p: Pt) -> bool {
     intersects(s, &Shape::Circle { c: p, r: 0 })
 }
 
+fn core_bbox(s: &Shape) -> BBox {
+    core_of(s, DEFAULT_CHORD_TOL).bbox()
+}
+
 /// True if `outer` fully contains `inner`. Exact for area-like outers with r=0
 /// (polygons, sharp/chamfered rects, octagons); for round-cornered outers it
 /// uses a conservative polygonal inner approximation.
 pub fn contains(outer: &Shape, inner: &Shape) -> bool {
     // Approach: inner ⊆ outer  <=>  inner ∩ complement(outer) = ∅.
-    // Use booleans for generality.
+    // Use booleans for generality; beyond the engine's range near the origin.
+    let far = crate::boolean::shift_into_range([core_bbox(outer), core_bbox(inner)]);
+    let moved = far.map(|d| [outer, inner].map(|s| crate::board::translate(s, d.x, d.y)));
+    let (outer, inner) = match &moved {
+        Some([o, i]) => (o, i),
+        None => (outer, inner),
+    };
     let a = crate::boolean::to_polys(outer, DEFAULT_CHORD_TOL, false);
     let b = crate::boolean::to_polys(inner, DEFAULT_CHORD_TOL, true);
     let diff = crate::boolean::difference(&b, &a);

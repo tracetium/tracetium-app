@@ -1005,8 +1005,47 @@ pub fn polygon_blocks_cells(
     let w = polygon_min_width(p, override_width);
     let fill = p.fill.as_ref().filter(|f| !f.is_empty() && w > 0)?;
     let tol = crate::model::pour_tol(p.settings.arc_tolerance);
-    let cells = FillCells::of_model_fill(fill, tol);
-    Some((BlockSites::new(&cells, w, tol, BLOCK_PITCH), cells))
+    sites_of_model_fill(fill, w, tol)
+}
+
+/// The sites of a model fill at `width`, with the cells they were taken from. Copper beyond the range of the overlay
+/// is computed near the origin (the cells then lie there, the sites at their place). `None`: the fill is
+/// [`too_large`].
+pub fn sites_of_model_fill(
+    fill: &[tr_model::Shape],
+    width: Coord,
+    tol: Coord,
+) -> Option<(BlockSites, FillCells)> {
+    let Some(d) = far(fill) else {
+        let cells = FillCells::of_model_fill(fill, tol);
+        return Some((BlockSites::new(&cells, width, tol, BLOCK_PITCH), cells));
+    };
+    if too_large(fill) {
+        return None;
+    }
+    let moved: Vec<_> = fill.iter().map(|s| s.translated(d)).collect();
+    let cells = FillCells::of_model_fill(&moved, tol);
+    let mut found = BlockSites::new(&cells, width, tol, BLOCK_PITCH);
+    let back = |p: Pt| Pt::new(p.x - d.x, p.y - d.y);
+    for s in &mut found.sites {
+        s.at = back(s.at);
+        s.bbox = BBox {
+            min: back(s.bbox.min),
+            max: back(s.bbox.max),
+        };
+    }
+    Some((found, cells))
+}
+
+/// The move that brings a fill beyond the range of the overlay near the origin.
+pub(crate) fn far(fill: &[tr_model::Shape]) -> Option<Pt> {
+    boolean::shift_into_range(fill.iter().map(|s| BBox::from(s.bbox())))
+}
+
+/// Is the fill larger than the overlay can hold (over 2 m), so that its narrow places are not looked for?
+pub fn too_large(fill: &[tr_model::Shape]) -> bool {
+    far(fill)
+        .is_some_and(|d| far(&fill.iter().map(|s| s.translated(d)).collect::<Vec<_>>()).is_some())
 }
 
 #[cfg(test)]

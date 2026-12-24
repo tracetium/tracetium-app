@@ -25,7 +25,7 @@ use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tr_geom::check::{Finding, FindingKind, WIDTH_SLACK};
 use tr_geom::model::{gid, pour_tol};
-use tr_geom::neck::{BlockSites, FillCells, BLOCK_PITCH};
+use tr_geom::neck::sites_of_model_fill;
 use tr_geom::tiled::par_map;
 use tr_model::{
     Board, BoardBuilder, Coord, Font, Layer, ObjectId, PadStack, Point, PolygonId, Range3, RuleId,
@@ -1166,6 +1166,7 @@ pub fn run(
     if let Some(x) = l.copper_sliver {
         let limit = x.checked();
         let pours: Vec<PolygonId> = board.polygons().iter().map(|p| p.id).collect();
+        res.notes.extend(crate::batch::too_large_pours(&cb));
         let slivers = par_map(pours.len(), |i| sliver_of(&cb, pours[i], limit));
         for f in slivers.into_iter().flatten() {
             if let Some(v) = ctx.finding(&f) {
@@ -1230,9 +1231,8 @@ fn sliver_of(b: &Board, id: PolygonId, limit: Coord) -> Option<Finding> {
     // value must neither overflow them nor count real copper as noise
     let tol = pour_tol(p.settings.arc_tolerance).min(limit / 4);
     let fill = p.fill.as_ref().filter(|f| !f.is_empty() && limit > 0)?;
-    let cells = FillCells::of_model_fill(fill, tol);
-    let width = sliver_search_width(limit, tol);
-    let sites = BlockSites::new(&cells, width, tol, BLOCK_PITCH).sites;
+    let (found, _) = sites_of_model_fill(fill, sliver_search_width(limit, tol), tol)?;
+    let sites = found.sites;
     let s = sites.iter().min_by_key(|s| (s.thickness, s.at.x, s.at.y))?;
     Some(Finding {
         kind: FindingKind::Neck,

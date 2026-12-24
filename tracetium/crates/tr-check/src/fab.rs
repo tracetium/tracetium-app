@@ -1489,6 +1489,37 @@ pub fn image_area(img: &Image, tol: Coord) -> f64 {
         .sum::<f64>()
 }
 
+/// Move an image that reaches beyond the polygon engine to the origin. What does not fit there either (an image over
+/// 1.9 m) is dropped.
+fn near_origin(img: &mut Image) {
+    let mut r = tr_model::Rect::EMPTY;
+    for o in &img.objects {
+        match &o.shape {
+            GShape::Flash { at, .. } => r.include(*at),
+            GShape::Line { a, b, .. } => [*a, *b].into_iter().for_each(|p| r.include(p)),
+            GShape::Arc { start, end, .. } => [*start, *end].into_iter().for_each(|p| r.include(p)),
+            GShape::Region(c) => c.vertices.iter().for_each(|v| r.include(v.p)),
+        }
+    }
+    if reachable(r) {
+        return;
+    }
+    let mid = r.center();
+    let snap = |v: Coord| -boolean::snap_down(v);
+    let d = Point::new(snap(mid.x), snap(mid.y));
+    for o in &mut img.objects {
+        match &mut o.shape {
+            GShape::Flash { at, .. } => *at = *at + d,
+            GShape::Line { a, b, .. } => (*a, *b) = (*a + d, *b + d),
+            GShape::Arc {
+                start, end, center, ..
+            } => (*start, *end, *center) = (*start + d, *end + d, *center + d),
+            GShape::Region(c) => *c = c.translated(d),
+        }
+    }
+    objects_in_range(img);
+}
+
 /// Copper balance (R5 phase 3): the share of the board area every copper layer covers, in percent, from the layer
 /// as the Gerber writer draws it (pours as stored, plane clearances cut). Empty without a board outline.
 pub fn copper_coverage(board: &Board) -> Vec<(u8, f64)> {
@@ -1512,7 +1543,8 @@ pub fn copper_coverage(board: &Board) -> Vec<(u8, f64)> {
                 board,
                 &tr_out::gerber::GerberOptions::default(),
             );
-            let read = read_gerber(&bytes, tol);
+            let mut read = read_gerber(&bytes, tol);
+            near_origin(&mut read);
             (i, (image_area(&read, tol) / area * 100.0).clamp(0.0, 100.0))
         })
         .collect()
