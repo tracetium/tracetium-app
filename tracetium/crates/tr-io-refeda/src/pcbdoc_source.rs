@@ -59,9 +59,12 @@ fn framing(name: &str) -> Option<Framing> {
 /// Number, from 1, of the record that runs past the end of `data`: the last one that is read. Zeros behind the last
 /// record are no record.
 fn cut_record(data: &[u8], framing: Framing) -> Option<usize> {
+    // found once: a long run of zeros is as many empty records
+    let end = data.iter().rposition(|b| *b != 0).map_or(0, |i| i + 1);
+    let zeros = data.len() - end;
     let mut rest = data;
     let mut number = 0;
-    while rest.iter().any(|b| *b != 0) {
+    while rest.len() > zeros {
         number += 1;
         let Some(mut at) = rest.get(framing.head..) else {
             return Some(number);
@@ -154,5 +157,18 @@ mod tests {
         let wide = [0, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 4, 0, 0, 0, 65, 0, 0, 0];
         assert_eq!(cut("/WideStrings6/Data", &wide), None);
         assert_eq!(cut("/WideStrings6/Data", &wide[..18]), Some(2));
+    }
+    /// A wiped part of a stream reads as empty records: the time grows with its length, not with the square of it.
+    #[test]
+    fn a_megabyte_of_zeros_is_checked_at_once() {
+        let mut data = vec![0; 1 << 20];
+        let start = std::time::Instant::now();
+        for name in ["/Nets6/Data", "/Pads6/Data"] {
+            assert_eq!(cut_record(&data, framing(name).unwrap()), None);
+        }
+        data.extend([3, 0, 0, 0, b'|']);
+        let found = cut_record(&data, framing("/Nets6/Data").unwrap());
+        assert_eq!(found, Some((1 << 18) + 1));
+        assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
     }
 }
