@@ -187,6 +187,34 @@ impl SymbolSync {
     }
 }
 
+/// A child sheet can have several sheet symbols: an unmatched port that has its entry on another one says so, because
+/// deleting the port takes the partner of that entry away.
+fn name_other_users(symbols: &mut [SymbolSync], kicad: bool) {
+    let linked: Vec<(String, String, Key)> = symbols
+        .iter()
+        .filter_map(|s| Some((s, s.child.as_ref().ok()?)))
+        .flat_map(|(s, child)| {
+            let port = |l: &(Row, Row)| (child.clone(), s.name.clone(), l.1.key.clone());
+            s.found.links.iter().map(port)
+        })
+        .collect();
+    for s in symbols {
+        let Ok(child) = &s.child else { continue };
+        for r in &mut s.found.ports {
+            let user = linked
+                .iter()
+                .find(|(c, _, k)| c == child && k.matches(&r.key, kicad));
+            if let Some((_, name, _)) = user {
+                let more = format!("sheet symbol {name} has a sheet entry for this port");
+                r.note = Some(match r.note.take() {
+                    Some(n) => format!("{n}; {more}"),
+                    None => more,
+                });
+            }
+        }
+    }
+}
+
 /// A button of the window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Command {
@@ -350,6 +378,7 @@ impl crate::TracetiumApp {
                 });
             }
         }
+        name_other_users(&mut out, kicad);
         out
     }
 
@@ -467,13 +496,15 @@ impl crate::TracetiumApp {
                 }
                 twice(&port_keys, &s.found.entries)?;
                 let made = place::entries(&ed.sheet, s.symbol, &port_keys, kicad)?;
-                let grown = !made.changed.is_empty();
+                let (grown, covers) = (!made.changed.is_empty(), made.covers);
                 ed.change_and_add(made.changed, made.added, label);
                 let n = count(port_keys.len(), "sheet entry");
-                let more = if grown {
-                    ", the sheet symbol was made taller for them"
-                } else {
-                    ""
+                let more = match (grown, covers) {
+                    (true, true) => {
+                        ", the sheet symbol was made taller for them and lies over objects below it now"
+                    }
+                    (true, false) => ", the sheet symbol was made taller for them",
+                    _ => "",
                 };
                 Ok(format!("{n} added to {tab}{more}"))
             }

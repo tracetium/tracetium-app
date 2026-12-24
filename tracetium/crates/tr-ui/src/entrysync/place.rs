@@ -17,6 +17,8 @@ const MAX_ROWS: Coord = 1000;
 pub(super) struct Made {
     pub changed: Vec<SchObject>,
     pub added: Vec<SchObject>,
+    /// The taller sheet symbol lies over something that was below it.
+    pub covers: bool,
 }
 
 /// The straight pieces of wires and buses as boxes.
@@ -40,14 +42,24 @@ pub(super) fn drawn_box(sheet: &Sheet, o: &SchObject) -> Rect {
     b
 }
 
+/// What the top-level objects other than wires, buses and `but` cover.
+fn boxes(sheet: &Sheet, but: Option<SchId>) -> impl Iterator<Item = Rect> + '_ {
+    let drawn = move |o: &&SchObject| {
+        !o.hidden
+            && o.owner.is_none()
+            && Some(o.id) != but
+            && !o.kind.is_non_graphical()
+            && !matches!(o.kind, SchKind::Sheet | SchKind::Wire | SchKind::Bus)
+    };
+    sheet.live().filter(drawn).map(|o| drawn_box(sheet, o))
+}
+
 /// Would an entry at `p` join something already drawn there?
 fn touched(sheet: &Sheet, p: Point) -> bool {
     runs(sheet).any(|r| r.contains(p))
-        || sheet.live().any(|o| match o.kind {
-            SchKind::Pin => o.pin_end() == p,
-            SchKind::Port | SchKind::PowerPort | SchKind::NetLabel => o.location == p,
-            _ => false,
-        })
+        || sheet
+            .live()
+            .any(|o| tr_edit::connection_points(sheet, o).contains(&p))
 }
 
 /// New entries for `keys` on the left (outputs: right) edge of `symbol`, at free places of the 100 mil grid. When
@@ -106,7 +118,15 @@ pub(super) fn entries(
         added.push(renamed(&o, key, kicad));
     }
     let mut changed = Vec::new();
+    let mut covers = false;
     if bottom < corner.y {
+        let gained = Rect::new(
+            Point::new(sym.location.x, corner.y - 1),
+            Point::new(corner.x, bottom),
+        );
+        covers = runs(sheet)
+            .chain(boxes(sheet, Some(symbol)))
+            .any(|r| r.intersects(&gained));
         let mut s = sym.clone();
         s.corner = Some(Point::new(corner.x, bottom));
         changed.push(s);
@@ -121,7 +141,11 @@ pub(super) fn entries(
             changed.push(t);
         }
     }
-    Ok(Made { changed, added })
+    Ok(Made {
+        changed,
+        added,
+        covers,
+    })
 }
 
 /// New ports for `keys` on free places of the sheet, column by column from its upper left corner.
@@ -134,18 +158,7 @@ pub(super) fn ports(sheet: &Sheet, keys: &[Key], kicad: bool) -> Result<Vec<SchO
                 .into(),
         );
     }
-    let mut taken: Vec<Rect> = runs(sheet).collect();
-    taken.extend(
-        sheet
-            .live()
-            .filter(|o| {
-                !o.hidden
-                    && o.owner.is_none()
-                    && !o.kind.is_non_graphical()
-                    && !matches!(o.kind, SchKind::Sheet | SchKind::Wire | SchKind::Bus)
-            })
-            .map(|o| drawn_box(sheet, o)),
-    );
+    let mut taken: Vec<Rect> = runs(sheet).chain(boxes(sheet, None)).collect();
     let snap = |v: Coord| v.div_euclid(STEP) * STEP;
     let first_row = snap(sheet.height - MARGIN);
     let mut at = Point::new(MARGIN, first_row);

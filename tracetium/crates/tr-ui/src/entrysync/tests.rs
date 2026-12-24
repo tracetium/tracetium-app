@@ -343,3 +343,75 @@ fn a_kicad_project_is_synchronized_by_name_and_saved() {
         .unwrap();
     assert_eq!((out.0.key.io_type, out.1.key.io_type), (1, 1));
 }
+
+#[test]
+fn a_new_entry_lands_on_no_end_of_a_port_or_bus_entry_and_on_no_other_entry() {
+    use tr_io_refeda::schdoc::new;
+    let (_dir, mut app) = sample("ends");
+    let symbol = only(&mut app).symbol;
+    let left = editor(&mut app, TOP).sheet.get(symbol).unwrap().location;
+    let slot = |k: i64| Point::new(left.x, left.y - mil(100.0 * k as f64));
+    let step = |x: f64, y: f64| Point::new(mil(x), mil(y));
+    // slot 1: the far end of a port; slot 2: the far end of a bus entry; slot 3: an entry of a neighbour symbol
+    let far = new::port_typed(slot(1) - step(500.0, 0.0), "OTHER", 2, Some(mil(500.0)));
+    place(&mut app, TOP, far);
+    let bus = new::bus_entry(slot(2) - step(100.0, 100.0), slot(2));
+    place(&mut app, TOP, bus);
+    let mut neighbour = editor(&mut app, TOP).sheet.get(symbol).unwrap().clone();
+    neighbour.location = left - step(1000.0, 0.0);
+    neighbour.corner = Some(Point::new(left.x, left.y - mil(800.0)));
+    let neighbour = place(&mut app, TOP, neighbour);
+    let (entry, _) = crate::place::sheet_entry_object(false, neighbour, 1, mil(300.0), "N", 2);
+    place(&mut app, TOP, entry);
+    let all = app.entry_sync_symbols(None, &BTreeSet::new());
+    let s = all.into_iter().find(|s| s.symbol == symbol).unwrap();
+    let ports = keys(&s.found.ports);
+    app.entry_sync_run(&s, Command::AddEntries, &BTreeSet::new(), &ports)
+        .unwrap();
+    let top = &editor(&mut app, TOP).sheet;
+    let sig = top.children(symbol).find(|o| o.name == "SIG").unwrap();
+    let at = tr_edit::sheet_entry_point(top, sig).unwrap();
+    assert_eq!((sig.style, at), (0, slot(4)));
+}
+
+#[test]
+fn a_symbol_that_grows_over_something_says_so() {
+    let (_dir, mut app) = sample("over");
+    for k in 0..20 {
+        place(&mut app, CHILD, port(&format!("D{k:02}"), 2));
+    }
+    let symbol = only(&mut app).symbol;
+    let corner = editor(&mut app, TOP).sheet.get(symbol).unwrap().corner;
+    let below = corner.unwrap() - Point::new(mil(300.0), mil(300.0));
+    let label = tr_io_refeda::schdoc::new::net_label(below, "UNDER");
+    place(&mut app, TOP, label);
+    let said = run(&mut app, Command::AddEntries).unwrap();
+    assert!(said.ends_with("lies over objects below it now"), "{said}");
+}
+
+#[test]
+fn a_port_used_by_another_symbol_of_the_sheet_is_marked() {
+    let (_dir, mut app) = sample("shared");
+    let first = only(&mut app).symbol;
+    run(&mut app, Command::AddEntries).unwrap();
+    // a second symbol of the same child sheet without entries
+    let top = editor(&mut app, TOP);
+    let mut copy = top.sheet.get(first).unwrap().clone();
+    let kids: Vec<_> = top.sheet.children(first).cloned().collect();
+    copy.location.x -= mil(3000.0);
+    copy.corner = copy.corner.map(|c| Point::new(c.x - mil(3000.0), c.y));
+    let second = place(&mut app, TOP, copy);
+    for k in kids.iter().filter(|k| k.kind != SchKind::SheetEntry) {
+        let mut k = k.clone();
+        k.owner = Some(second);
+        if k.kind == SchKind::SheetName {
+            k.text = "Second".into();
+        }
+        place(&mut app, TOP, k);
+    }
+    let all = app.entry_sync_symbols(None, &BTreeSet::new());
+    let s = all.iter().find(|s| s.symbol == second).unwrap();
+    let sig = s.found.ports.iter().find(|r| r.key.name == "SIG").unwrap();
+    let note = sig.note.as_deref().unwrap();
+    assert!(note.contains("has a sheet entry for this port"), "{note}");
+}
