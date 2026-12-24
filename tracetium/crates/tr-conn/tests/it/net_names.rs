@@ -365,3 +365,29 @@ fn an_auto_name_comes_from_a_part_of_the_higher_sheet_with_the_option() {
         assert_eq!(nets(&p.compile_with(&o)), [format!("{want}: B72 D72")]);
     }
 }
+
+/// Two objects of the sheets share a number in `net_ids` exactly when they are on one net, whatever its name is. The
+/// expected nets come from the pins alone (`Netlist::nets`), not from the links.
+#[test]
+fn the_objects_of_separate_nets_of_one_name_have_numbers_of_their_own() {
+    let project = Project::of(vec![
+        ("A.SchDoc", Draw::default().part("A1", true, &[Label("X")])),
+        ("B.SchDoc", Draw::default().part("B1", true, &[Label("X")])),
+    ]);
+    for (scope, separate) in [(Scope::Hierarchical, 2), (Scope::Global, 1)] {
+        let nl = project.compile_with(&options(scope, false, false, false));
+        assert_eq!(nl.nets.iter().filter(|n| n.name == "X").count(), separate);
+        let of = |doc: &str| {
+            let mut ids: Vec<usize> = Vec::new();
+            for l in nl.links.iter().filter(|l| l.doc == doc) {
+                assert_eq!(l.nets.len(), l.net_ids.len());
+                ids.extend(&l.net_ids);
+            }
+            assert!(ids.len() >= 3, "pin, wire and label: {ids:?}");
+            ids.dedup();
+            assert_eq!(ids.len(), 1, "one net on {doc}");
+            ids[0]
+        };
+        assert_eq!(of("A.SchDoc") != of("B.SchDoc"), separate == 2, "{scope:?}");
+    }
+}

@@ -136,7 +136,8 @@ pub struct OpenProject {
     /// [`crate::TracetiumApp::conn_prefs`] when the project was opened, then every change in View Configuration).
     pub conn_defaults: crate::connections::ConnPrefs,
     /// How many times a sheet or a board was read into `sheets` / `boards`: a document read again starts at the edit
-    /// revision it had before, so its revision alone does not tell the two apart (Q-233).
+    /// revision it had before, so its revision alone does not tell the two apart (Q-233). Changed project options count
+    /// too.
     pub loads: u64,
     /// The sheet ↔ board mapping made last (Q-233, [`crate::cross_map`]). Session state.
     pub cross: crate::cross_map::CrossCache,

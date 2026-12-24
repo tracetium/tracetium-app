@@ -303,3 +303,112 @@ fn the_commands_of_the_menus() {
     h.run();
     assert!(nets(&h).is_empty());
 }
+
+/// [`three_sheets`] with a net label X on the wire of pin 1 of each part instead of GND: two nets of one name.
+fn two_local_nets(name: &str) -> H {
+    let local = |part: &str| {
+        let mut r = channel(part);
+        r[6] = "|RECORD=25|Location.X=300|Location.Y=380|Text=X|Color=8388608".into();
+        r
+    };
+    let mut top = symbol(1, 100, "L", LEFT, "SIG");
+    top.extend(symbol(5, 500, "R", RIGHT, "SIG"));
+    open(
+        name,
+        &[(TOP, top), (LEFT, local("R1")), (RIGHT, local("R2"))],
+    )
+}
+
+const LOCAL_NET: [SchKind; 3] = [SchKind::Pin, SchKind::Wire, SchKind::NetLabel];
+
+#[test]
+fn separate_nets_of_one_name_are_highlighted_one_by_one() {
+    let mut h = two_local_nets("samename");
+    let p = h.state_mut().project.as_mut().unwrap();
+    let design = p.compiled_design().unwrap().1;
+    let x = design.nets.iter().filter(|n| n.name == "X").count();
+    assert_eq!(x, 2, "the sheets keep them apart");
+    for (doc, other) in [(LEFT, RIGHT), (RIGHT, LEFT)] {
+        focus_tab(&mut h, doc);
+        alt(&mut h, doc, at(3000.0, 3700.0));
+        assert_eq!(nets(&h), ["X"]);
+        assert_eq!(kinds(&h, doc), LOCAL_NET);
+        assert!(kinds(&h, other).is_empty(), "{:?}", kinds(&h, other));
+        let line = said(&h);
+        assert!(
+            line.contains("on 1 sheet ") && line.contains("another net has the same name"),
+            "{line}"
+        );
+    }
+    let label = h.state().project.as_ref().unwrap().sheets[LEFT]
+        .as_ref()
+        .unwrap()
+        .sheet
+        .of_kind(SchKind::NetLabel)
+        .next()
+        .unwrap()
+        .id;
+    let select = NetClick::Select;
+    assert!(h.state_mut().net_click(LEFT, Some(label), select, false));
+    let line = said(&h);
+    assert!(!line.contains("the net is on"), "{line}");
+}
+
+/// The same project with View › Set Net Colors: each of the two nets has its own colour.
+#[test]
+fn separate_nets_of_one_name_are_coloured_one_by_one() {
+    use egui::Color32;
+    let (red, blue) = (Color32::RED, Color32::BLUE);
+    let mut h = two_local_nets("samecolour");
+    let label = |h: &H, doc: &str| {
+        let sheet = &h.state().project.as_ref().unwrap().sheets[doc];
+        let sheet = &sheet.as_ref().unwrap().sheet;
+        sheet.of_kind(SchKind::NetLabel).next().unwrap().id
+    };
+    let on = |h: &H, doc: &str| -> Vec<Color32> {
+        let p = h.state().project.as_ref().unwrap();
+        let sheet = p.net_colours.sheet(doc);
+        sheet.map_or_else(Vec::new, |s| s.values().copied().collect())
+    };
+    let (left, right) = (label(&h, LEFT), label(&h, RIGHT));
+    assert!(h.state_mut().set_net_colour(LEFT, Some(left), Some(red)));
+    assert_eq!(on(&h, LEFT), [red; 3]);
+    assert!(on(&h, RIGHT).is_empty());
+    // nothing to clear on the other one
+    h.state_mut().set_net_colour(RIGHT, Some(right), None);
+    assert!(said(&h).ends_with("Net X has no color"), "{}", said(&h));
+    h.state_mut().set_net_colour(RIGHT, Some(right), Some(blue));
+    assert_eq!((on(&h, LEFT), on(&h, RIGHT)), (vec![red; 3], vec![blue; 3]));
+    // the object that was clicked is deleted: the wire with another such label keeps the colour of its own net
+    edit(&mut h, LEFT, |ed| {
+        let mut copy = ed.sheet.get(left).unwrap().clone();
+        copy.location.y -= mil(100.0);
+        ed.add(copy, "Label");
+        ed.delete(&[left], "Delete");
+    });
+    assert_eq!((on(&h, LEFT), on(&h, RIGHT)), (vec![red; 3], vec![blue; 3]));
+    // clearing one leaves the other and the name's colour
+    h.state_mut().set_net_colour(RIGHT, Some(right), None);
+    assert_eq!((on(&h, LEFT).len(), on(&h, RIGHT).len()), (3, 0));
+    let p = h.state().project.as_ref().unwrap();
+    assert_eq!(p.net_colours.nets().get("X"), Some(&red));
+}
+
+/// OK in Project Options with another Net Identifier Scope: the highlight shows the net as it is now.
+#[test]
+fn the_highlight_follows_the_net_identifier_scope() {
+    let mut h = two_local_nets("scope");
+    focus_tab(&mut h, LEFT);
+    alt(&mut h, LEFT, at(3000.0, 3700.0));
+    assert!(kinds(&h, RIGHT).is_empty());
+    let app = h.state_mut();
+    app.open_project_options();
+    let mut w = app.project_options.take().unwrap();
+    // Global: net labels connect all sheets
+    w.now.identifier_scope = "3".into();
+    assert_eq!(app.project_options_apply(&w), 1);
+    h.run();
+    h.run();
+    assert_eq!(nets(&h), ["X"]);
+    assert_eq!(kinds(&h, RIGHT), LOCAL_NET);
+}

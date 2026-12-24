@@ -9,8 +9,8 @@ pub(super) fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
     }
 }
 
-/// File › Open Project by Path… the sample. Alt + click on the SIG wire of Child.SchDoc highlights the net, the status
-/// bar names it on Top.SchDoc too, a click on free paper ends it. Edit › Highlight Net with the GND wire, Shift+C ends
+/// File › Open Project by Path… the sample. Alt + click on the SIG wire of Child.SchDoc highlights the net and says
+/// that the SIG of Top.SchDoc is another one, the status bar names the net there too, a click on free paper ends it. Edit › Highlight Net with the GND wire, Shift+C ends
 /// it. Edit › Select › Connection selects the net's objects on the sheet. The right-click menu highlights the net under
 /// the pointer and clears it. Nothing was edited: File › Save is disabled.
 fn net_highlight(arg: &str) -> Vec<(String, Step)> {
@@ -47,7 +47,8 @@ fn net_highlight(arg: &str) -> Vec<(String, Step)> {
             "Alt + click the SIG wire",
             Step::ClickWorldMods(child(), 4000.0, 2000.0, egui::Modifiers::ALT),
         ),
-        said("Net SIG highlighted on 2 sheets"),
+        // (the label SIG on Top.SchDoc is on a wire that no sheet entry joins to this sheet: another net)
+        said("Net SIG highlighted on 1 sheet · another net has the same name"),
         k("nothing was selected", Step::WaitSelected(child(), 0)),
     ]);
     v.extend(open("Top.SchDoc"));

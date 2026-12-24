@@ -6,7 +6,8 @@
 //! What is kept is the object that was clicked, not its net: net names change with every edit. After an edit the
 //! highlight shows the net the object has now; it ends when the object is gone or has no net any more. An object of a
 //! sheet that is placed more than once has one net per placement – when those differ there is no one net to show, and
-//! the command says so. UNVERIFIED against the reference tool: the look, and what happens on a repeated sheet.
+//! the command says so. Separate nets of one name (a local net label on several sheets) stay separate: only the
+//! clicked one is shown, and the message says that there are others. UNVERIFIED against the reference tool: the look, and what happens on a repeated sheet.
 use crate::project::OpenProject;
 use crate::toast::{Toast, ToastKind};
 use crate::{Action, Tool, TracetiumApp};
@@ -43,6 +44,8 @@ struct Shown {
     /// The object that was clicked and its sheet.
     seed: (String, SchId),
     nets: Vec<String>,
+    /// Another net of the project has one of these names.
+    namesake: bool,
     objects: HashMap<String, HashSet<SchId>>,
 }
 
@@ -105,12 +108,13 @@ impl NetHighlight {
 /// Where the net of `object` is. `Err`: the end of the sentence that says why there is none.
 fn find(design: &tr_conn::Netlist, doc: &str, object: SchId) -> Result<Shown, String> {
     let own = |l: &&tr_conn::cross::SheetLink| l.object == object && l.doc == doc;
-    let mut placed = design.links.iter().filter(own).map(|l| &l.nets);
-    let nets = placed.next().cloned().unwrap_or_default();
+    let mut placed = design.links.iter().filter(own);
+    let (nets, ids) = placed
+        .next()
+        .map_or_else(Default::default, |l| (l.nets.clone(), l.net_ids.clone()));
     let mut others: Vec<&str> = placed
-        .filter(|n| **n != nets)
-        .flatten()
-        .map(String::as_str)
+        .filter(|l| l.net_ids != ids)
+        .flat_map(|l| l.nets.iter().map(String::as_str))
         .collect();
     if !others.is_empty() {
         others.extend(nets.iter().map(String::as_str));
@@ -125,18 +129,22 @@ fn find(design: &tr_conn::Netlist, doc: &str, object: SchId) -> Result<Shown, St
     if nets.is_empty() {
         return Err("this object has no net".into());
     }
-    let wanted: HashSet<&String> = nets.iter().collect();
+    let wanted: HashSet<usize> = ids.into_iter().collect();
+    let mut namesake = false;
     let mut objects: HashMap<String, HashSet<SchId>> = HashMap::new();
     for l in &design.links {
         // a bus belongs to the net when it carries it
-        if l.nets.iter().any(|n| wanted.contains(n)) {
+        if l.net_ids.iter().any(|n| wanted.contains(n)) {
             let on = objects.entry(l.doc.clone()).or_default();
             on.insert(l.object);
         }
+        let mut each = l.nets.iter().zip(&l.net_ids);
+        namesake |= each.any(|(name, id)| !wanted.contains(id) && nets.contains(name));
     }
     Ok(Shown {
         seed: (doc.to_string(), object),
         nets,
+        namesake,
         objects,
     })
 }
@@ -304,8 +312,14 @@ impl TracetiumApp {
         let net = title(&shown.nets);
         let on = shown.objects.values().filter(|o| !o.is_empty()).count();
         let sheets = if on == 1 { "sheet" } else { "sheets" };
+        let own = match shown.namesake {
+            true => " · another net has the same name and is not part of it",
+            false => "",
+        };
         let line = match what {
-            NetClick::Highlight => format!("{net} highlighted on {on} {sheets} · Shift+C ends"),
+            NetClick::Highlight => {
+                format!("{net} highlighted on {on} {sheets}{own} · Shift+C ends")
+            }
             NetClick::Select => {
                 let n = self.select_net_objects(doc, &shown, add);
                 let s = if n == 1 { "" } else { "s" };
@@ -313,7 +327,7 @@ impl TracetiumApp {
                     1 => String::new(),
                     _ => format!(" · the net is on {on} sheets"),
                 };
-                format!("{net}: {n} object{s} selected on this sheet{more}")
+                format!("{net}: {n} object{s} selected on this sheet{more}{own}")
             }
         };
         if let Some(p) = self
