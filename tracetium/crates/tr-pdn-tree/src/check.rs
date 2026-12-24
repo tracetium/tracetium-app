@@ -355,20 +355,14 @@ fn no_return(doc: &PowerNetwork, tree: &PowerTree) -> Vec<Finding> {
         }
     }
     let volts = voltages(doc);
-    let back_to_a = |d: &PowerDevice, a| {
-        // a diode in a negative rail feeds its anode
-        tree::both_ways(d) || volts.through.get(&a) == Some(&d.id)
-    };
+    // a diode in a negative rail feeds its anode
+    let back_to_a = |d: &PowerDevice| tree::both_ways(d) || volts.backwards.contains(&d.id);
     let series: Vec<(OurId, OurId)> = doc
         .devices
         .iter()
         .filter(|d| matches!(d.kind, DeviceKind::Series { .. }) && !tree::in_return(doc, d))
         .filter_map(|d| match tree::flow(doc, d) {
-            (Some(a), Some(b)) => Some(
-                [(a, b)]
-                    .into_iter()
-                    .chain(back_to_a(d, a).then_some((b, a))),
-            ),
+            (Some(a), Some(b)) => Some([(a, b)].into_iter().chain(back_to_a(d).then_some((b, a)))),
             _ => None,
         })
         .flatten()

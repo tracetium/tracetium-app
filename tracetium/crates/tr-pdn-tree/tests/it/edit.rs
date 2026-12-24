@@ -893,3 +893,63 @@ fn a_settled_voltage_does_not_depend_on_a_missing_value() {
     }
     assert!(settled > 800 && left_open > 400, "{settled} {left_open}");
 }
+
+/// A source of `v` µV on `hot` against RET.
+fn source(t: &mut Setup, name: &str, hot: &str, v: Option<i64>) -> OurId {
+    let kind = DeviceKind::Source {
+        v_uv: v,
+        r_out_uohm: Some(0),
+        pos: pins(t, hot),
+        neg: pins(t, "RET"),
+    };
+    part(t, name, kind)
+}
+
+/// Two negative supplies with a diode each: the direction of both follows from the polarity of the rails, not from
+/// which of them wins, and not from a voltage that is still missing.
+#[test]
+fn two_negative_supplies_carry_their_own_loads() {
+    for negb in [Some(-3_000_000), None] {
+        let mut t = with_aux();
+        for n in ["NEGA", "NEGB"] {
+            net(&mut t, n);
+        }
+        source(&mut t, "J8", "NEGA", Some(-5_000_000));
+        source(&mut t, "J9", "NEGB", negb);
+        series(&mut t, "D1", ("SCL", "NEGA"), Some(700_000));
+        series(&mut t, "D2", ("SCL", "NEGB"), Some(700_000));
+        load(&mut t, "U8", "SCL", 100_000);
+        load(&mut t, "U9", "NEGB", 1_000_000);
+        assert_eq!(volts(&t, "SCL"), negb.map(|_| -4_300_000));
+        assert_eq!(tree::build(&t.doc).unfed, [], "{negb:?}");
+        let (a, b) = (t.draw("NEGA"), t.draw("NEGB"));
+        assert_eq!((a.ua, b.ua), (100_000, 1_000_000), "{negb:?}");
+        assert!(a.shared && b.shared, "either can carry SCL");
+    }
+}
+
+/// SYS is held by a regulator on BAT, or by a source; USB leads to it through a diode as well. The current belongs to
+/// what holds the voltage.
+#[test]
+fn a_held_net_draws_from_what_holds_it() {
+    for (by_regulator, diode) in [(true, "D1"), (true, "Z9"), (false, "D1"), (false, "Z9")] {
+        let mut t = with_aux();
+        for n in ["USB", "BAT", "SYS"] {
+            net(&mut t, n);
+        }
+        source(&mut t, "J7", "USB", Some(5_000_000));
+        source(&mut t, "J8", "BAT", Some(4_000_000));
+        series(&mut t, diode, ("USB", "SYS"), Some(300_000));
+        match by_regulator {
+            true => switcher(&mut t, "U8", ("BAT", "SYS"), 5_000_000),
+            false => source(&mut t, "J9", "SYS", Some(5_000_000)),
+        };
+        load(&mut t, "U9", "SYS", 1_000_000);
+        let (usb, bat) = (t.draw("USB"), t.draw("BAT"));
+        // 5 V · 1 A / 4 V
+        let expected = if by_regulator { 1_250_000 } else { 0 };
+        assert_eq!((usb.ua, bat.ua), (0, expected), "{diode}");
+        assert_eq!((usb.shared, bat.shared), (true, by_regulator));
+        assert_eq!(t.draw("SYS").ua, 1_000_000);
+    }
+}
