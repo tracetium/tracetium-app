@@ -140,3 +140,62 @@ fn tab_pauses_sheet_placements_and_names_count_up() {
     key(&mut h, egui::Key::Escape);
     assert!(!h.state().placement_paused);
 }
+
+/// Q-338: a negated name typed in the pause counts up on its last number, is drawn with a bar per negated run, keeps
+/// its backslashes in the model, in the in-place editor and in the file, and undoes placement by placement.
+#[test]
+fn a_negated_net_name_counts_up_and_keeps_its_backslashes() {
+    let mut h = harness();
+    let path = {
+        let p = h.state().project.as_ref().unwrap();
+        p.dir.join(DOC)
+    };
+    let view = h.state().project.as_ref().unwrap().views[DOC];
+    let at = |x: f64, y: f64| view.to_screen(Point::new(mil(x), mil(y)));
+    let names = |h: &Harness<'static, TracetiumApp>| {
+        let mut t = texts(h, SchKind::NetLabel);
+        t.retain(|t| t.contains('\\'));
+        t
+    };
+    h.hover_at(at(1500.0, 1500.0));
+    h.run();
+    key(&mut h, egui::Key::P);
+    key(&mut h, egui::Key::N);
+    key(&mut h, egui::Key::Tab);
+    retype(&mut h, "NetLabel1", r"D\8");
+    key(&mut h, egui::Key::Tab);
+    click(&mut h, at(1500.0, 1500.0));
+    click(&mut h, at(1500.0, 1700.0));
+    key(&mut h, egui::Key::Escape);
+    assert_eq!(names(&h), [r"D\8", r"D\9"]);
+    h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::Z);
+    h.run();
+    assert_eq!(names(&h), [r"D\8"]);
+    h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::Y);
+    h.run();
+    assert_eq!(names(&h), [r"D\8", r"D\9"]);
+    // F2 shows the stored name; the edited one is stored as typed
+    click(&mut h, at(1520.0, 1530.0));
+    key(&mut h, egui::Key::F2);
+    h.run();
+    let field = h
+        .query_all(by().role(Role::TextInput))
+        .find(|n| n.is_focused())
+        .expect("in-place editor focused");
+    assert_eq!(field.value().as_deref(), Some(r"D\8"));
+    field.type_text(r"N\R\S\T\");
+    h.run();
+    key(&mut h, egui::Key::Enter);
+    h.run();
+    assert_eq!(names(&h), [r"N\R\S\T\", r"D\9"]);
+    h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::S);
+    h.run();
+    let back = tr_io_refeda::schdoc::read_schdoc(&path).unwrap();
+    let mut saved: Vec<_> = back
+        .of_kind(SchKind::NetLabel)
+        .map(|o| o.text.clone())
+        .filter(|t| t.contains('\\'))
+        .collect();
+    saved.sort();
+    assert_eq!(saved, [r"D\9", r"N\R\S\T\"]);
+}

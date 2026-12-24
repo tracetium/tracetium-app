@@ -249,3 +249,38 @@ fn passed_over_files_are_named() {
         .is_some());
     assert_eq!(after, before);
 }
+
+/// Files that have the name of a temporary file keep their content; a failed save leaves nothing behind.
+#[test]
+fn a_save_touches_no_file_but_its_own() {
+    let prj = project("temp");
+    let own = prj.with_file_name("Demo.TrPdn");
+    for name in [
+        "Demo.TrPdn.tmp",
+        "Demo.TrPdn.2.tmp",
+        "Demo.TrPdn.tracetium-tmp",
+    ] {
+        std::fs::write(prj.with_file_name(name), "not ours").unwrap();
+    }
+    let before = files(&prj);
+    let mut app = open(&prj);
+    fill(&mut app);
+    for _ in 0..2 {
+        assert!(app.save_power_setup(DOC));
+        let mut after = files(&prj);
+        assert!(after.remove(&own).is_some());
+        assert_eq!(after, before);
+    }
+    // the place of the setup is taken by a folder: said, still unsaved, nothing left behind
+    assert!(app.undo_power_setup(DOC, true));
+    std::fs::remove_file(&own).unwrap();
+    std::fs::create_dir(&own).unwrap();
+    std::fs::write(own.join("x"), "x").unwrap();
+    assert!(!app.save_power_setup(DOC));
+    assert_eq!(app.unsaved_power_setups(), [DOC]);
+    assert!(app
+        .messages
+        .iter()
+        .any(|m| m.contains("Demo.TrPdn not saved")));
+    assert_eq!(files(&prj), before);
+}

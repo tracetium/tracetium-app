@@ -464,9 +464,20 @@ pub fn hatch_holes(origin: BBox, region: BBox, h: &Hatch) -> Vec<Vec<IP>> {
 /// integer lattice indices alone, so tiles agree with the untiled pour.
 fn hatch_holes_45(origin: BBox, region: BBox, line: Coord, pitch: Coord) -> Vec<Vec<IP>> {
     let mut out = Vec::new();
-    if pitch <= line || pitch <= 0 {
+    if pitch <= line || pitch <= 0 || !region.intersects(&origin) {
         return out;
     }
+    // holes lie inside `origin`: a window far larger adds only lattice points
+    let region = BBox {
+        min: Pt::new(
+            region.min.x.max(origin.min.x),
+            region.min.y.max(origin.min.y),
+        ),
+        max: Pt::new(
+            region.max.x.min(origin.max.x),
+            region.max.y.min(origin.max.y),
+        ),
+    };
     let q = pitch as f64 / std::f64::consts::SQRT_2;
     let hd = ((pitch - line) as f64 / std::f64::consts::SQRT_2).floor() as Coord; // half diagonal
     let o = origin.min;
@@ -528,6 +539,7 @@ fn hatch_holes_45(origin: BBox, region: BBox, line: Coord, pitch: Coord) -> Vec<
 }
 
 pub fn rect_shapes(b: BBox) -> Shapes {
+    let b = boolean::in_range(b);
     vec![vec![ring_of(&[
         b.min,
         Pt::new(b.max.x, b.min.y),
@@ -828,16 +840,21 @@ pub(crate) fn pour_core(
     // clips are united (NonZero) before the difference.
     let mut copper = crate::stage!(3, ov.overlay(OverlayRule::Difference, FillRule::NonZero));
     if opts.min_width > 0 {
-        copper = remove_necks_with(
+        let h = opts.min_width / 2;
+        let (kept, cuts) = remove_necks_cuts(
             &copper,
-            opts.min_width / 2,
+            h,
             opts.tol,
             window,
             opts.neck_erosion,
+            crate::model::CUSP_CUT,
         );
-        if opts.thin_pieces == ThinPieces::Drop {
-            copper = drop_thin_pieces(copper, opts.min_width / 2, opts.tol, window);
-        }
+        copper = if opts.thin_pieces == ThinPieces::Drop {
+            let kept = drop_thin_pieces(kept, h, opts.tol, window);
+            crate::full_width::full_width_pieces(kept, &copper, &cuts, h, opts.tol, window)
+        } else {
+            kept
+        };
     }
     (copper, anchors, n_obs)
 }
@@ -885,11 +902,25 @@ pub fn remove_necks_cusps(
     erosion: NeckErosion,
     cusp_cut: bool,
 ) -> Shapes {
+    remove_necks_cuts(copper, h, tol, window, erosion, cusp_cut).0
+}
+
+/// [`remove_necks_cusps`] and the straight cuts it made (acute tips and
+/// cusp caps) – what [`crate::full_width`] judges the small pieces by.
+pub fn remove_necks_cuts(
+    copper: &Shapes,
+    h: Coord,
+    tol: Coord,
+    window: Option<BBox>,
+    erosion: NeckErosion,
+    cusp_cut: bool,
+) -> (Shapes, Shapes) {
     if h <= 0 || copper.is_empty() {
-        return copper.clone();
+        return (copper.clone(), Vec::new());
     }
     let (out, tips) = remove_necks_once(copper, h, tol, window, erosion, cusp_cut);
-    settle_tips(out, &tips, h, tol, window, erosion, cusp_cut)
+    let out = settle_tips(out, &tips, h, tol, window, erosion, cusp_cut);
+    (out, tips)
 }
 
 /// Second, local pass after the flat tip cuts (run 62, DESIGN §7b addendum
@@ -950,7 +981,7 @@ fn settle_tips(
         // (a whole thin piece is `drop_thin_pieces`' business; corner
         // roundings at the chord ends are no sites and stay)
         let zs = vec![z.clone()];
-        let sites: Vec<Pt> = crate::neck::neck_sites(&local, 2 * h, tol)
+        let sites: Vec<Pt> = crate::neck::neck_sites(&local, 2 * (h + tol), tol)
             .into_iter()
             .filter(|st| st.contacts > 0)
             .map(|st| st.at)
@@ -986,7 +1017,7 @@ fn settle_tips(
     res
 }
 
-fn ring_box(r: &[IP]) -> BBox {
+pub(crate) fn ring_box(r: &[IP]) -> BBox {
     BBox::of_points(&r.iter().map(|p| boolean::pt(*p)).collect::<Vec<_>>())
 }
 
@@ -1016,7 +1047,7 @@ fn tip_backed(near: &Shapes, tip: &[IP], h: Coord, tol: Coord) -> bool {
         .flatten()
         .map(|r| r.iter().map(|q| boolean::pt(*q)).collect())
         .collect();
-    let r = crate::neck::check_radius(2 * h, tol);
+    let r = crate::neck::check_radius(2 * (h + tol), tol);
     let hf = h as f64;
     for j in 0..n {
         let (a, b) = (p[j], p[(j + 1) % n]);
@@ -1208,7 +1239,7 @@ fn is_crumb(piece: &[Vec<boolean::IP>], h: Coord, tol: Coord, window: Option<BBo
 
 /// A whole piece whose outer ring's mean width (2 · area / perimeter) is
 /// below [`SLIVER`] grid units.
-fn is_sliver(piece: &[Vec<boolean::IP>]) -> bool {
+pub(crate) fn is_sliver(piece: &[Vec<boolean::IP>]) -> bool {
     let Some(outer) = piece.first().filter(|o| o.len() >= 3) else {
         return true;
     };
@@ -1222,7 +1253,7 @@ fn is_sliver(piece: &[Vec<boolean::IP>]) -> bool {
     per > 0.0 && (a2.unsigned_abs() as f64) / per < SLIVER as f64
 }
 
-fn is_speck(piece: &[Vec<boolean::IP>]) -> bool {
+pub(crate) fn is_speck(piece: &[Vec<boolean::IP>]) -> bool {
     let Some(outer) = piece.first() else {
         return true;
     };
@@ -1279,7 +1310,6 @@ pub fn drop_thin_pieces(copper: Shapes, h: Coord, tol: Coord, window: Option<BBo
     // whose largest disk lies between the two radii – no neck site, so a
     // `Drop` pour removed copper the check accepts; extra-seed sweep)
     let r = crate::neck::check_radius(2 * h, tol);
-    let span = THIN_PIECE_SPAN * h;
     copper
         .into_iter()
         .filter(|piece| {
@@ -1287,20 +1317,10 @@ pub fn drop_thin_pieces(copper: Shapes, h: Coord, tol: Coord, window: Option<BBo
                 return false;
             };
             let bb = BBox::of_points(&outer.iter().map(|p| boolean::pt(*p)).collect::<Vec<_>>());
-            let (w, hh) = (bb.max.x - bb.min.x, bb.max.y - bb.min.y);
-            if w.max(hh) > span {
+            if !crate::full_width::is_small_inside(&bb, h, window) {
                 return true;
             }
-            if let Some(win) = window {
-                if !(bb.min.x > win.min.x
-                    && bb.min.y > win.min.y
-                    && bb.max.x < win.max.x
-                    && bb.max.y < win.max.y)
-                {
-                    return true;
-                }
-            }
-            if w.min(hh) < 2 * r {
+            if (bb.max.x - bb.min.x).min(bb.max.y - bb.min.y) < 2 * r {
                 return false;
             }
             // eroded as the neck check sees it (run 57, sweep seed 45 case

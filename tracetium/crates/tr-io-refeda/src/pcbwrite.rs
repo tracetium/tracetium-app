@@ -3120,17 +3120,11 @@ fn rule_record(ordinal: u16, raw: &[(String, String)]) -> crate::Result<Vec<u8>>
     Ok(out)
 }
 
-/// The file rules of a board (no extra view rules, no rules without a record) by id.
-fn file_rules(b: &Board) -> impl Iterator<Item = &tr_model::Rule> {
-    b.rules()
-        .iter()
-        .filter(|r| !r.is_derived() && !r.raw.is_empty())
-}
-
 /// Design rules (Q-041 phase 2): `Rules6/Data` is rebuilt only when a rule's record differs from the file. An
 /// untouched rule keeps its record bytes; an edited rule's record is rebuilt from `Rule::raw` (key order kept, only
 /// the touched values differ); a deleted rule's record is dropped; an added rule (a record cloned in the model) is
-/// appended with a fresh `UNIQUEID` when it has none or one the file already uses. `Rules6/Header` gets the count.
+/// written where [`crate::pcbwrite_rules::added_rules`] says, with a fresh `UNIQUEID` when it has none or one the file already uses.
+/// `Rules6/Header` gets the count.
 fn patch_rules(
     streams: &mut Vec<(String, Vec<u8>)>,
     orig: &Board,
@@ -3138,15 +3132,12 @@ fn patch_rules(
     map: &crate::pcbdoc::SourceMap,
     stats: &mut PcbWriteStats,
 ) -> crate::Result<()> {
-    let in_file: std::collections::HashSet<tr_model::RuleId> = map.rules.iter().copied().collect();
-    let added: Vec<&tr_model::Rule> = file_rules(edited)
-        .filter(|r| !in_file.contains(&r.id))
-        .collect();
+    let (front, back) = crate::pcbwrite_rules::added_rules(edited, map);
     let same = |id: &tr_model::RuleId| match (orig.rules().get(*id), edited.rules().get(*id)) {
         (Some(a), Some(b)) => a.raw == b.raw,
         _ => false,
     };
-    if added.is_empty() && map.rules.iter().all(same) {
+    if front.is_empty() && back.is_empty() && map.rules.iter().all(same) {
         return Ok(());
     }
     let find = |streams: &[(String, Vec<u8>)]| {
@@ -3157,8 +3148,7 @@ fn patch_rules(
     let pos = match find(streams) {
         Some(pos) => pos,
         None => {
-            // a board without the section (made by Add New before Q-114) gets an empty one: the records of the added
-            // rules follow below
+            // a board without the section (made by Add New before Q-114) gets an empty one, filled below
             if !map.rules.is_empty() {
                 return Err(err("Rules6: rules were read but the stream is gone"));
             }
@@ -3170,7 +3160,7 @@ fn patch_rules(
     let data = std::mem::take(&mut streams[pos].1);
     let mut out: Vec<u8> = Vec::with_capacity(data.len());
     let mut taken = file_uids(streams);
-    taken.extend(file_rules(orig).map(|r| r.unique_id.clone()));
+    taken.extend(crate::pcbwrite_rules::file_rules(orig).map(|r| r.unique_id.clone()));
     let (mut i, mut ix, mut count) = (0usize, 0usize, 0u32);
     while i + 6 <= data.len() {
         let n = u32::from_le_bytes([data[i + 2], data[i + 3], data[i + 4], data[i + 5]]) as usize;
@@ -3204,7 +3194,8 @@ fn patch_rules(
     if i != data.len() || ix != map.rules.len() {
         return Err(err("Rules6: truncated stream"));
     }
-    for (k, r) in added.iter().enumerate() {
+    let mut head: Vec<u8> = Vec::new();
+    for (k, r) in front.iter().chain(&back).enumerate() {
         let ordinal = r
             .ordinal
             .or_else(|| r.rule_type().info().map(|t| t.ordinal as u16))
@@ -3216,11 +3207,13 @@ fn patch_rules(
         } else {
             taken.insert(r.unique_id.clone());
         }
-        out.extend(rule_record(ordinal, &raw)?);
+        let to = if k < front.len() { &mut head } else { &mut out };
+        to.extend(rule_record(ordinal, &raw)?);
         stats.added += 1;
         count += 1;
     }
-    streams[pos].1 = out;
+    head.append(&mut out);
+    streams[pos].1 = head;
     if let Some((_, h)) = streams
         .iter_mut()
         .find(|(n, _)| n.trim_start_matches('/') == "Rules6/Header")
@@ -3445,14 +3438,13 @@ fn rules_difference(
     edited: &Board,
     map: &crate::pcbdoc::SourceMap,
 ) -> Option<String> {
-    let in_file: std::collections::HashSet<tr_model::RuleId> = map.rules.iter().copied().collect();
-    let want: Vec<&tr_model::Rule> = map
-        .rules
-        .iter()
-        .filter_map(|id| edited.rules().get(*id))
-        .chain(file_rules(edited).filter(|r| !in_file.contains(&r.id)))
+    let (front, behind) = crate::pcbwrite_rules::added_rules(edited, map);
+    let want: Vec<&tr_model::Rule> = front
+        .into_iter()
+        .chain(map.rules.iter().filter_map(|id| edited.rules().get(*id)))
+        .chain(behind)
         .collect();
-    let got: Vec<&tr_model::Rule> = file_rules(back).collect();
+    let got: Vec<&tr_model::Rule> = crate::pcbwrite_rules::file_rules(back).collect();
     if want.len() != got.len() {
         return Some(format!("rules: {} vs {} records", got.len(), want.len()));
     }
@@ -5400,11 +5392,7 @@ pub fn write_pcbdoc(
     let mut streams = crate::pcbwrite_remove::read_streams(template)?;
     let dropped = crate::pcbwrite_remove::remove_from_streams(&mut streams, &removal)?;
     let (reduced, reduced_map) = removal.reduce(&orig, &map, &dropped);
-    let tmp = path.with_extension("PcbDoc.rm.tmp");
-    crate::records::write_compound_like(&tmp, Some(template), &streams)?;
-    let bytes = std::fs::read(&tmp);
-    let _ = std::fs::remove_file(&tmp);
-    let bytes = bytes?;
+    let bytes = crate::records::compound_like_bytes(Some(template), &streams)?;
     // the pass and the reduced board must agree: what the reader makes of the reduced file has exactly the records
     // of the reduced source map and is the reduced board, object for object
     let (rb, _, rmap) = read_pcbdoc_mapped(edited.name(), &bytes)?;
@@ -6720,10 +6708,10 @@ fn write_pcbdoc_on(
     patch_grids(&mut streams, &orig, edited, &mut stats)?;
     patch_outline(&mut streams, &orig, edited, &mut stats)?;
     stats.streams.sort();
-    let tmp = path.with_extension("PcbDoc.tmp");
-    crate::records::write_compound_like(&tmp, Some(template), &streams)?;
+    let tmp = crate::temp::Temp::beside(path, "PcbDoc")?;
+    crate::records::write_compound_like(tmp.path(), Some(template), &streams)?;
     // self-check: what was written must read back as the edited board
-    let back = std::fs::read(&tmp)?;
+    let back = std::fs::read(tmp.path())?;
     let (rb, _) = read_pcbdoc_bytes(edited.name(), &back)?;
     // Q-318: the free regions written at the end of both region streams – added and replaced (Q-053) ones, in
     // object id order like every appended record – read back after every region kept in place; a replaced region
@@ -6859,13 +6847,12 @@ fn write_pcbdoc_on(
         })
     });
     if let Some(diff) = diff {
-        let _ = std::fs::remove_file(&tmp);
         return Err(err(format!(
             "writer self-check failed, file not replaced: {}",
             diff.chars().take(4000).collect::<String>()
         )));
     }
-    std::fs::rename(&tmp, path)?;
+    tmp.replace(path)?;
     Ok(stats)
 }
 

@@ -28,10 +28,12 @@ pub enum ObjClass {
     Cutouts,
     Dimensions,
     Texts,
+    /// 3D bodies in the 2D view (Q-437).
+    Bodies,
 }
 
 impl ObjClass {
-    pub const ALL: [ObjClass; 10] = [
+    pub const ALL: [ObjClass; 11] = [
         ObjClass::Tracks,
         ObjClass::Arcs,
         ObjClass::Pads,
@@ -42,6 +44,7 @@ impl ObjClass {
         ObjClass::Cutouts,
         ObjClass::Dimensions,
         ObjClass::Texts,
+        ObjClass::Bodies,
     ];
     /// Name in the Object Visibility list.
     pub fn name(self) -> &'static str {
@@ -56,6 +59,7 @@ impl ObjClass {
             ObjClass::Cutouts => "Cutouts",
             ObjClass::Dimensions => "Dimensions",
             ObjClass::Texts => "Texts",
+            ObjClass::Bodies => "3D Bodies",
         }
     }
 }
@@ -99,6 +103,8 @@ impl SysColor {
 #[serde(default)]
 pub struct ObjLook {
     pub hidden: bool,
+    /// Outline only, no hatch. Only 3D bodies have a measured draft look; every other kind ignores it.
+    pub draft: bool,
     /// 0 = solid … 100 = invisible (percent).
     pub transparency: u8,
 }
@@ -160,6 +166,7 @@ impl ViewStyle {
             ObjClass::Polygons,
             ObjLook {
                 hidden: false,
+                draft: false,
                 transparency: 70,
             },
         );

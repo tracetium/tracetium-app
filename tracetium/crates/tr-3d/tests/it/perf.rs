@@ -271,38 +271,97 @@ fn timing_perf_fine_torus_ends_within_the_own_budget() {
     }
 }
 
+/// Sets this thread's finishing rate (`finish::set`) and puts it back to
+/// `None` when dropped, also when an assertion unwinds, so no hand-set rate
+/// outlives the test that set it.
+struct FinishRate;
+
+impl FinishRate {
+    fn set(rate: Option<f64>) -> Self {
+        tr_3d::facemesh::finish::set(rate);
+        FinishRate
+    }
+}
+
+impl Drop for FinishRate {
+    fn drop(&mut self) {
+        tr_3d::facemesh::finish::set(None);
+    }
+}
+
 /// Run 18: the finishing reserve is measured at run time. Meshing the fine
 /// torus unbudgeted leaves a per-thread estimate in the clamp range; a
 /// pretended slow machine (10 µs per vertex) makes the refinement stop
 /// earlier, so the mesh ends coarser but within the budget.
+///
+/// Q-241: the coarser-mesh comparison runs on the nominal work clock, so it no
+/// longer depends on the machine's load (on the wall clock a busy machine cut
+/// both runs at their first check: 18558 / 18558 triangles). `own_only` routes
+/// every body to `Route::OwnOnly`, which leaves no truck job, so the own mesher
+/// runs on this thread, where the thread-local hand-set rate applies (a rate
+/// the meshing thread did not see could not make the two meshes differ). The
+/// wall-clock timing of the same budget is checked separately.
 #[test]
 fn timing_perf_finishing_reserve_is_measured_and_scales() {
     use tr_3d::facemesh::finish;
+    const FAST: f64 = 1e-6;
+    const SLOW: f64 = 10e-6;
+    const NOMINAL_CAP: u32 = 100;
+    let _reset = FinishRate::set(None);
     let text = synth::revolved_torus(3.0, 1.0, true).to_string();
-    finish::set(None);
+    // real measurement on the wall clock: in range, and published process-wide
     let o = MeshOptions {
         own_only: true,
         ..MeshOptions::with_tolerance(1e-4, 2e-3)
     };
     let (m, _) = tessellate(&text, &o).unwrap();
     let r = finish::measured().expect("a large face was measured");
+    // (other tests of this binary may publish too: only the range is checked)
+    let shared = finish::shared_estimate().expect("the measurement was published");
     eprintln!(
-        "PERF measured finishing cost: {:.2} µs per vertex ({} triangles)",
+        "PERF measured finishing cost: {:.2} µs per vertex, shared {:.2} µs ({} triangles)",
         r * 1e6,
+        shared * 1e6,
         m.triangles()
     );
-    assert!((finish::RANGE.0..=finish::RANGE.1).contains(&r), "{r}");
-    let at = |rate: Option<f64>| {
-        finish::set(rate);
-        let o = MeshOptions {
-            own_only: true,
-            // ×TR_PERF_SLACK (D-094): desktop runs 48253562674 / 48293262288 (linux-wsl, busy build PC) took ≈ 200 ms
-            // for the 150 ms budget and both reserves gave the coarsest mesh (18558 / 18558) in all five tries
-            own_budget: Some(tr_3d::perf::budget(std::time::Duration::from_millis(150))),
-            ..MeshOptions::with_tolerance(1e-6, 2e-5)
-        };
+    let in_range = |x: f64| (finish::RANGE.0..=finish::RANGE.1).contains(&x);
+    assert!(in_range(r), "{r}");
+    assert!(in_range(shared), "{shared}");
+    assert!(in_range(FAST) && in_range(SLOW) && FAST < SLOW);
+    let own_budget = std::time::Duration::from_millis(150);
+    let budgeted = |own_budget, nominal_clock: Option<u32>| MeshOptions {
+        own_only: true,
+        own_budget: Some(own_budget),
+        nominal_clock,
+        ..MeshOptions::with_tolerance(1e-6, 2e-5)
+    };
+    // deterministic scaling: same geometry, tolerance, budget and clock cap, only the rate differs
+    let nominal = |rate: f64| {
+        let _rate = FinishRate::set(Some(rate));
+        let (m, c) = tessellate(&text, &budgeted(own_budget, Some(NOMINAL_CAP))).unwrap();
+        assert_eq!(
+            (c.faces_failed, c.bodies_boxed, m.open_edges()),
+            (0, 0, 0),
+            "{}",
+            c.report()
+        );
+        assert_eq!(c.budget_wall_cuts, 0, "wall-clock cap hit: {}", c.report());
+        assert!(c.faces_cut > 0, "the budget must cut: {}", c.report());
+        assert_eq!(finish::measured(), Some(rate), "nothing measured over it");
+        (m.triangles(), c.faces_cut)
+    };
+    let (fast, fast_cut) = nominal(FAST);
+    let (slow, slow_cut) = nominal(SLOW);
+    eprintln!(
+        "PERF nominal fine torus at 150 ms: 1 µs reserve {fast} triangles ({fast_cut} cut), \
+         10 µs reserve {slow} triangles ({slow_cut} cut)"
+    );
+    assert!(slow < fast, "{slow} vs {fast}");
+    // real time of the 150 ms own budget (×TR_PERF_SLACK, D-094) with the measured and a 10 µs reserve
+    let wall = |rate: f64| {
+        let _rate = FinishRate::set(Some(rate));
         let t = Instant::now();
-        let (m, c) = tessellate(&text, &o).unwrap();
+        let (m, c) = tessellate(&text, &budgeted(tr_3d::perf::budget(own_budget), None)).unwrap();
         let ms = t.elapsed().as_secs_f64() * 1e3;
         assert_eq!(
             (c.faces_failed, c.bodies_boxed, m.open_edges()),
@@ -312,22 +371,9 @@ fn timing_perf_finishing_reserve_is_measured_and_scales() {
         );
         (m.triangles(), ms)
     };
-    // on a busy shared test machine (D-127) both budgeted runs can be cut at their first check and give the same
-    // coarsest mesh (desktop run 47537327537, linux-wsl: 18558 / 18558), so the pair is tried up to 5 times with a
-    // growing pause; the try that is used is checked in full
-    let mut pause = std::time::Duration::from_secs(1);
-    let (fast, fast_ms, slow, slow_ms) = loop {
-        let (fast, fast_ms) = at(Some(r));
-        let (slow, slow_ms) = at(Some(10e-6));
-        eprintln!("PERF fine torus at 150 ms: measured reserve {fast} triangles {fast_ms:.1} ms, 10 µs reserve {slow} triangles {slow_ms:.1} ms");
-        if slow < fast || pause > std::time::Duration::from_secs(8) {
-            break (fast, fast_ms, slow, slow_ms);
-        }
-        std::thread::sleep(pause);
-        pause *= 2;
-    };
-    finish::set(None);
-    assert!(slow < fast, "{slow} vs {fast}");
+    let (fast, fast_ms) = wall(r);
+    let (slow, slow_ms) = wall(SLOW);
+    eprintln!("PERF fine torus at 150 ms: measured reserve {fast} triangles {fast_ms:.1} ms, 10 µs reserve {slow} triangles {slow_ms:.1} ms");
     budget(
         "fine torus at 150 ms with the measured reserve",
         fast_ms,
@@ -336,29 +382,56 @@ fn timing_perf_finishing_reserve_is_measured_and_scales() {
     budget("fine torus at 150 ms with a 10 µs reserve", slow_ms, 180.0);
 }
 
+/// Set (via `Command::env` only) on the child process of
+/// [`finishing_estimate_seeds_fresh_threads`].
+const SEED_CHILD: &str = "TR_3D_PERF_SEED_CHILD";
+const SEED_CHILD_DONE: &str = "seed child: fresh thread checked";
+
 /// Run 19: the measured finishing estimate is shared process-wide, so a
 /// fresh thread (each tessellation's truck worker) starts from it instead of
 /// the constant.
+///
+/// Q-241: the other tests of this binary publish their measurements into the
+/// same process-wide estimate, so the check runs once in a child process of
+/// this binary that runs only this test (no other publisher); the parent
+/// asserts that the child ran it and passed.
 #[test]
 fn finishing_estimate_seeds_fresh_threads() {
     use tr_3d::facemesh::finish;
+    if std::env::var_os(SEED_CHILD).is_none() {
+        // this file is a module of the test binary, so the test's full name is its path without the crate
+        let module = module_path!().split_once("::").map_or("", |(_, m)| m);
+        let name = format!("{module}::finishing_estimate_seeds_fresh_threads");
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([&name, "--exact", "--nocapture", "--test-threads=1"])
+            .env(SEED_CHILD, "1")
+            .output()
+            .expect("the test binary runs as a child");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let log = format!("{}\nstdout:\n{stdout}\nstderr:\n{stderr}", out.status);
+        assert!(out.status.success(), "child failed: {log}");
+        assert!(stdout.contains(SEED_CHILD_DONE), "check not run: {log}");
+        assert!(stdout.contains(" 1 passed;"), "not exactly one test: {log}");
+        return;
+    }
+    let _reset = FinishRate::set(None);
+    assert_eq!(finish::shared_estimate(), None, "nothing published yet");
     let text = synth::revolved_torus(3.0, 1.0, true).to_string();
-    finish::set(None);
     let o = MeshOptions {
         own_only: true,
         ..MeshOptions::with_tolerance(1e-4, 2e-3)
     };
     tessellate(&text, &o).unwrap();
-    assert!(finish::measured().is_some());
-    let ok = std::thread::spawn(|| {
+    let measured = finish::measured().expect("this thread measured a large face");
+    let shared = finish::shared_estimate().expect("the measurement was published");
+    assert_eq!(shared, measured);
+    std::thread::spawn(move || {
         assert_eq!(finish::measured(), None, "the thread has no own estimate");
-        // (other tests of this binary may publish in between: retry)
-        (0..5).any(|_| {
-            let s = finish::shared_estimate().expect("published");
-            finish::per_vertex() == s * finish::MARGIN
-        })
+        assert_eq!(finish::shared_estimate(), Some(shared));
+        assert_eq!(finish::per_vertex(), shared * finish::MARGIN);
     })
     .join()
     .unwrap();
-    assert!(ok);
+    println!("{SEED_CHILD_DONE}");
 }

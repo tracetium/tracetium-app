@@ -185,6 +185,16 @@ fn read(path: &Path) -> Result<PowerNetwork, String> {
     PowerNetwork::from_bytes(&bytes).map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// Puts the text in the place of the file in one step. Only a file of our own is used on the way.
+fn write(path: &Path, text: &str) -> Result<(), String> {
+    let new = || {
+        let temp = tr_io_refeda::temp::Temp::beside(path, EXTENSION)?;
+        std::fs::write(temp.path(), text)?;
+        temp.replace(path)
+    };
+    new().map_err(|e: std::io::Error| format!("{} not saved: {e}", path.display()))
+}
+
 /// The board document of the project a setup names.
 pub fn board_of(p: &OpenProject, net: &PowerNetwork) -> Option<String> {
     let wanted = net.board.as_deref()?;
@@ -349,7 +359,7 @@ impl TracetiumApp {
             .net
             .to_text()
             .map_err(|e| format!("{} not saved: {e}", path.display()))
-            .and_then(|text| crate::kicad::write_atomic(&path, text.as_bytes()));
+            .and_then(|text| write(&path, &text));
         match written {
             Ok(()) => {
                 s.saved_rev = s.rev;

@@ -13,8 +13,8 @@ workspace = true
 
 [dependencies]
 tr-model = { workspace = true }
+tr-conn = { path = "../tr-conn" }
 serde = { workspace = true }
 
 [dev-dependencies]
-tr-conn = { path = "../tr-conn" }
 tr-io-refeda = { path = "../tr-io-refeda" }

@@ -659,16 +659,12 @@ pub fn write_schlib_component(
             }
         }
     }
-    let tmp = path.with_extension("SchLib.tmp");
-    records::write_compound_like(&tmp, Some(template), &streams)?;
-    let checked = std::fs::read(&tmp)
+    let tmp = crate::temp::Temp::beside(path, "SchLib")?;
+    records::write_compound_like(tmp.path(), Some(template), &streams)?;
+    std::fs::read(tmp.path())
         .map_err(crate::Error::from)
-        .and_then(|f| check_written(&f, &comp.storage, &comp.name, objects, &owners));
-    if let Err(e) = checked {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(e);
-    }
-    std::fs::rename(&tmp, path)?;
+        .and_then(|f| check_written(&f, &comp.storage, &comp.name, objects, &owners))?;
+    tmp.replace(path)?;
     Ok(())
 }
 
@@ -938,13 +934,10 @@ fn finish(
     streams: &[(String, Vec<u8>)],
     path: &std::path::Path,
 ) -> crate::Result<()> {
-    let tmp = path.with_extension("SchLib.tmp");
-    records::write_compound_like(&tmp, Some(template), streams)?;
-    if let Err(e) = read_schlib_bytes(&std::fs::read(&tmp)?) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(e);
-    }
-    std::fs::rename(&tmp, path)?;
+    let tmp = crate::temp::Temp::beside(path, "SchLib")?;
+    records::write_compound_like(tmp.path(), Some(template), streams)?;
+    read_schlib_bytes(&std::fs::read(tmp.path())?)?;
+    tmp.replace(path)?;
     Ok(())
 }
 
@@ -1046,9 +1039,9 @@ pub fn add_schlib_component_with_objects(
         None => None,
     };
     let bytes = component_with_objects_bytes(template.as_deref(), name, descr, objects)?;
-    let tmp = path.with_extension("SchLib.tmp");
-    std::fs::write(&tmp, &bytes)?;
-    std::fs::rename(&tmp, path)?;
+    let tmp = crate::temp::Temp::beside(path, "SchLib")?;
+    std::fs::write(tmp.path(), &bytes)?;
+    tmp.replace(path)?;
     Ok(())
 }
 

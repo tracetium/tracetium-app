@@ -40,6 +40,7 @@ mod outline_hole_properties;
 mod plane_props;
 mod pour_props;
 mod pour_rule_cases;
+mod pour_thin_pieces;
 mod props;
 mod refeda_probes;
 mod refeda_probes_relief;

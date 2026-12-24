@@ -534,6 +534,94 @@ fn a_part_to_the_return_gives_a_rail_no_voltage() {
     }
 }
 
+/// A series part between two nets of the document.
+fn series(t: &mut Setup, name: &str, (a, b): (&str, &str), drop: Option<i64>) -> OurId {
+    let pins = |net| Pins {
+        net,
+        pins: vec!["1".into()],
+    };
+    let kind = DeviceKind::Series {
+        r_uohm: Some(10_000),
+        v_drop_uv: drop,
+        a: pins(t.id(a)),
+        b: pins(t.id(b)),
+    };
+    let component = ComponentRef {
+        designator: name.into(),
+        source_key: None,
+    };
+    t.doc.add_device(component, kind, &mut t.ids)
+}
+
+/// `complete()` with one more supply net that nothing feeds.
+fn with_aux() -> Setup {
+    let (mut t, ..) = Setup::complete();
+    t.take("SCL", NetRole::Supply);
+    t
+}
+
+fn volts(t: &Setup, net: &str) -> Option<i64> {
+    voltages(&t.doc).nets.get(&t.id(net)).copied()
+}
+
+/// A drop nobody has given is not 0 V: the net behind it has no voltage until the drop is known.
+#[test]
+fn a_missing_drop_leaves_the_voltage_behind_it_open() {
+    let mut t = with_aux();
+    let d1 = series(&mut t, "D1", ("MAIN", "SCL"), None);
+    assert_eq!(volts(&t, "SCL"), None);
+    if let DeviceKind::Series { v_drop_uv, .. } = &mut t.device(d1).kind {
+        *v_drop_uv = Some(700_000);
+    }
+    assert_eq!(volts(&t, "SCL"), Some(4_300_000));
+    // also on the way to a regulator: its input current is then not known
+    for d in &mut t.doc.devices {
+        if let (true, DeviceKind::Series { v_drop_uv, .. }) =
+            (d.component.designator == "F1", &mut d.kind)
+        {
+            *v_drop_uv = None;
+        }
+    }
+    assert_eq!(volts(&t, "VIN"), None);
+    let u1 = t.doc.devices.iter();
+    let u1 = u1
+        .clone()
+        .find(|d| d.component.designator == "U1")
+        .unwrap()
+        .id;
+    assert!(t.draw("VIN_RAW").unknown.contains(&u1));
+}
+
+/// A diode feeds only in its direction; a net behind its cathode does not lift the anode to 5.7 V.
+#[test]
+fn a_diode_feeds_no_net_against_its_direction() {
+    let mut t = with_aux();
+    series(&mut t, "D1", ("SCL", "MAIN"), Some(700_000));
+    assert_eq!(volts(&t, "SCL"), None);
+    // nor does it make a voltage of less than its drop
+    let mut t = with_aux();
+    series(&mut t, "D1", ("CORE", "SCL"), Some(3_300_000));
+    assert_eq!(volts(&t, "SCL"), None);
+    // a part without a drop leads both ways
+    for ends in [("SCL", "MAIN"), ("MAIN", "SCL")] {
+        let mut t = with_aux();
+        series(&mut t, "R1", ends, Some(0));
+        assert_eq!(volts(&t, "SCL"), Some(5_000_000));
+    }
+}
+
+/// Two supplies joined by diodes: the higher one feeds, whichever comes first in the document.
+#[test]
+fn of_two_diodes_the_higher_supply_counts() {
+    for order in [["VIN", "MAIN"], ["MAIN", "VIN"]] {
+        let mut t = with_aux();
+        for (i, from) in order.into_iter().enumerate() {
+            series(&mut t, &format!("D{i}"), (from, "SCL"), Some(500_000));
+        }
+        assert_eq!(volts(&t, "SCL"), Some(11_500_000));
+    }
+}
+
 /// A stored reference keeps its link when the design is numbered anew.
 #[test]
 fn a_renumbered_component_is_still_the_same_part() {

@@ -21,10 +21,12 @@ pub struct Voltages {
 
 /// The nominal voltage of every net against the return nets, which are all at 0 V.
 ///
-/// Voltages come from sources and regulator outputs; a series part passes them on, less its fixed drop. The voltage
-/// lost in resistance is not counted: it depends on the current. A series part between a rail and the return is a load
-/// of the rail and gives it no voltage: the rail does not become 0 V, it stays unknown until a source says more. A negative rail is one whose source holds it below
-/// the return; without a return net nothing has a voltage.
+/// Voltages come from sources and regulator outputs; a series part passes them on, less its fixed drop, and passes on
+/// nothing while that drop is not given. The voltage lost in resistance is not counted: it depends on the current. A
+/// part with a drop is a diode: it feeds only from `a` to `b`, and only what is left above the return. Where several
+/// parts lead to a net, the highest voltage counts. A series part between a rail and the return is a load of the rail
+/// and gives it no voltage: the rail does not become 0 V, it stays unknown until a source says more. A negative rail
+/// is one whose source holds it below the return; without a return net nothing has a voltage.
 pub fn voltages(doc: &PowerNetwork) -> Voltages {
     let mut out = Voltages::default();
     for n in doc.nets.iter().filter(|n| n.role == NetRole::Ground) {
@@ -49,15 +51,16 @@ pub fn voltages(doc: &PowerNetwork) -> Voltages {
                 ..
             } => given.push((out_neg.net, out_pos.net, *v)),
             DeviceKind::Series {
-                v_drop_uv, a, b, ..
-            } if ground(a.net) == ground(b.net) => {
-                series.push((a.net, b.net, v_drop_uv.unwrap_or(0).saturating_neg()));
-            }
+                v_drop_uv: Some(drop),
+                a,
+                b,
+                ..
+            } if ground(a.net) == ground(b.net) => series.push((a.net, b.net, *drop)),
             _ => {}
         }
     }
     // a source decides before a series part does, so a resistor between two rails changes neither
-    while spread(&given, &mut out.nets, true) || spread(&series, &mut out.nets, false) {}
+    while spread(&given, &mut out.nets) || pass_on(&series, &mut out.nets) {}
     for d in &doc.devices {
         let (v, pos, neg) = match &d.kind {
             DeviceKind::Source {
@@ -83,9 +86,9 @@ pub fn voltages(doc: &PowerNetwork) -> Voltages {
     out
 }
 
-/// Gives a voltage to nets next to one that has it: to all of them, or to the first only (`all` = false). True when
-/// something changed; every change adds a net, so the caller's loop ends.
-fn spread(edges: &[(OurId, OurId, i64)], nets: &mut BTreeMap<OurId, i64>, all: bool) -> bool {
+/// Gives a voltage to every net next to one that has it. True when something changed; every change adds a net, so the
+/// caller's loop ends. Edges: (from, to, volts from `from` to `to`).
+fn spread(edges: &[(OurId, OurId, i64)], nets: &mut BTreeMap<OurId, i64>) -> bool {
     let mut changed = false;
     for (from, to, v) in edges {
         let new = match (nets.get(from), nets.get(to)) {
@@ -95,11 +98,26 @@ fn spread(edges: &[(OurId, OurId, i64)], nets: &mut BTreeMap<OurId, i64>, all: b
         };
         nets.insert(new.0, new.1);
         changed = true;
-        if !all {
-            break;
-        }
     }
     changed
+}
+
+/// Takes one net without a voltage behind a series part in: the one that gets the highest. The order of the document
+/// makes no difference. Parts: (`a`, `b`, fixed drop).
+fn pass_on(parts: &[(OurId, OurId, i64)], nets: &mut BTreeMap<OurId, i64>) -> bool {
+    let next = parts
+        .iter()
+        .filter_map(|(a, b, drop)| match (nets.get(a), nets.get(b)) {
+            (Some(x), None) if *drop == 0 => Some((*x, *b)),
+            (Some(x), None) => Some((x.saturating_sub(*drop), *b)).filter(|(v, _)| *v > 0),
+            (None, Some(y)) if *drop == 0 => Some((*y, *a)),
+            _ => None,
+        })
+        .max();
+    if let Some((v, net)) = next {
+        nets.insert(net, v);
+    }
+    next.is_some()
 }
 
 /// The current drawn from a rail ([`draws`]).

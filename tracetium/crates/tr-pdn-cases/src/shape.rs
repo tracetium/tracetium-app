@@ -30,6 +30,15 @@ pub enum Shape {
         /// Outer radius.
         r_out: f64,
     },
+    /// Rectangular land with a round hole.
+    DrilledRect {
+        /// Outline as x0, y0, x1, y1.
+        rect: [f64; 4],
+        /// Centre of the hole.
+        at: [f64; 2],
+        /// Diameter of the hole.
+        drill_m: f64,
+    },
     /// Rectangle with a rectangular opening, both as x0, y0, x1, y1.
     Frame {
         /// Outline.
@@ -85,6 +94,14 @@ impl Shape {
                 hole.reverse();
                 Poly {
                     outer: arc(*center, *r_out, ARC_CORNERS),
+                    holes: vec![hole],
+                }
+            }
+            Self::DrilledRect { rect, at, drill_m } => {
+                let mut hole = circle(*at, drill_m / 2.0, ARC_CORNERS);
+                hole.reverse();
+                Poly {
+                    outer: Self::Rect(*rect).poly().outer,
                     holes: vec![hole],
                 }
             }
