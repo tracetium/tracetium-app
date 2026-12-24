@@ -1777,7 +1777,8 @@ pub fn all() -> Vec<ToolDef> {
                 net_identifier_scope – which names connect the sheets: automatic, flat (ports), hierarchical \
                 (sheet entry to port), global (net labels and ports) or strict_hierarchical (power ports stay on their \
                 sheet, too), null when stored_hierarchy_mode names no scope (compiled as hierarchical); \
-                ports_name_nets, sheet_entries_name_nets, power_port_names_take_priority – what names a net. \
+                ports_name_nets, sheet_entries_name_nets, power_port_names_take_priority, \
+                higher_level_names_take_priority – what names a net. \
                 Not for KiCad projects.",
             input: obj(json!({}), &[]),
             output: out(json!({"project": {"type": "string"}, "class_generation": {"type": "object"},
@@ -1788,6 +1789,7 @@ pub fn all() -> Vec<ToolDef> {
                 "net_identifier_scope": {"type": ["string", "null"]}, "stored_hierarchy_mode": {"type": "string"},
                 "ports_name_nets": {"type": "boolean"}, "sheet_entries_name_nets": {"type": "boolean"},
                 "power_port_names_take_priority": {"type": "boolean"},
+                "higher_level_names_take_priority": {"type": "boolean"},
                 "multi_channel": {"type": "object"}})),
             read_only: true,
             edits: false,
@@ -1811,7 +1813,9 @@ pub fn all() -> Vec<ToolDef> {
                 ports_name_nets (a net without a net label or power port is named after its port; off: after a pin, \
                 like NetR1_1), sheet_entries_name_nets (a wire between sheet entries that reaches no pin, in flat and \
                 global scope), power_port_names_take_priority (a net with a power port and a net label is named after the \
-                power port; off: after the net label) – these three change names, not connections – then OK. set_to_installation_defaults presses Set To Installation Defaults on the named tabs \
+                power port; off: after the net label), \
+                higher_level_names_take_priority (of several names of one kind the one of the highest sheet; off: the \
+                first in the alphabet) – these four change names, not connections – then OK. set_to_installation_defaults presses Set To Installation Defaults on the named tabs \
                 first (the values a new project starts with); the boxes named in the same call then win. Only what you name changes. \
                 OK writes the changed options into the PROJECT FILE at once – this is not an undo step and \
                 needs no save; the answer's before holds the old values to set them back. The schematics then \
@@ -1827,6 +1831,7 @@ pub fn all() -> Vec<ToolDef> {
                 "ports_name_nets": {"type": "boolean"},
                 "sheet_entries_name_nets": {"type": "boolean"},
                 "power_port_names_take_priority": {"type": "boolean"},
+                "higher_level_names_take_priority": {"type": "boolean"},
                 "remove_parameters": {"type": "array", "maxItems": 1000, "items": {"type": "string"}},
                 "set_parameters": {"type": "array", "maxItems": 1000, "items": {"type": "object",
                     "required": ["name", "value"], "additionalProperties": false,
@@ -1860,6 +1865,7 @@ pub fn all() -> Vec<ToolDef> {
                 "net_identifier_scope": {"type": ["string", "null"]}, "stored_hierarchy_mode": {"type": "string"},
                 "ports_name_nets": {"type": "boolean"}, "sheet_entries_name_nets": {"type": "boolean"},
                 "power_port_names_take_priority": {"type": "boolean"},
+                "higher_level_names_take_priority": {"type": "boolean"},
                 "multi_channel": {"type": "object"},
                 "changed": {"type": "array", "items": {"type": "string"}},
                 "before": {"type": "object"}})),

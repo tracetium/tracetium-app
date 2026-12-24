@@ -253,3 +253,66 @@ fn a_net_without_a_name_is_named_after_the_first_part_and_pin() {
     assert_eq!(name(&[("D1", &["K", "A"])]), "NetD1_A");
     assert_eq!(name(&[("D1", &["A", "1"])]), "NetD1_1");
 }
+
+/// One net over two sheets: `top` on the wire of the entry OUT of the top sheet, `sub` beside the port OUT of the sheet
+/// below; `parts` = the part of the top sheet and the one below.
+fn two_levels(top_names: &[On], sub: &[On], parts: [&str; 2]) -> Project {
+    let mut top = Draw::default().part(parts[0], true, top_names); // its wire ends at (500, 0)
+    let mut s = Draw::at(SchKind::SheetSymbol, 500.0, 500.0);
+    s.corner = Some(Point::mil(1500.0, -500.0));
+    let s = top.add(s);
+    let mut f = Draw::at(SchKind::SheetFileName, 500.0, -600.0);
+    f.owner = Some(s);
+    f.text = "Sub.SchDoc".into();
+    top.add(f);
+    let mut e = Draw::at(SchKind::SheetEntry, 0.0, 0.0);
+    e.owner = Some(s);
+    e.name = "OUT".into();
+    e.radius = mil(500.0);
+    top.add(e);
+    let names: Vec<On> = sub.iter().copied().chain([Port("OUT")]).collect();
+    Project::of(vec![
+        ("Top.SchDoc", top),
+        ("Sub.SchDoc", Draw::default().part(parts[1], true, &names)),
+    ])
+}
+
+#[test]
+fn the_name_of_the_higher_sheet_goes_first_with_its_option() {
+    // the name without and with Higher Level Names Take Priority
+    let names = |p: Project, power: bool| {
+        [false, true].map(|higher| {
+            let nl = p.compile_with(&Options {
+                higher_level_first: higher,
+                ..options(Scope::Automatic, true, true, power)
+            });
+            assert_eq!(nl.nets.len(), 1, "{:?}", nets(&nl));
+            nl.nets[0].name.clone()
+        })
+    };
+    let r = ["R1", "R2"];
+    let labels = two_levels(&[Label("ZZZ")], &[Label("AAA")], r);
+    assert_eq!(names(labels, false), ["AAA", "ZZZ"]);
+    let ports = two_levels(&[Port("UB")], &[Port("UA")], r);
+    assert_eq!(names(ports, false), ["OUT", "UB"]);
+    // on one sheet the alphabet decides
+    let one = two_levels(&[Label("Z2"), Label("Z1")], &[Label("A")], r);
+    assert_eq!(names(one, false), ["A", "Z1"]);
+    // the kind goes before the sheet: the label below, not the port or the power port above
+    let kinds = || two_levels(&[Port("UB"), Power("VCC")], &[Label("ZZ")], r);
+    assert_eq!(names(kinds(), false), ["ZZ", "ZZ"]);
+    assert_eq!(names(kinds(), true), ["VCC", "VCC"]);
+}
+
+#[test]
+fn an_auto_name_comes_from_a_part_of_the_higher_sheet_with_the_option() {
+    let p = two_levels(&[], &[], ["D72", "B72"]);
+    for (higher, want) in [(false, "NetB72_1"), (true, "NetD72_1")] {
+        let o = Options::from_prjpcb(&format!(
+            "[Design]\r\nNameNetsHierarchically={}\r\n",
+            u8::from(higher)
+        ));
+        assert_eq!(o.higher_level_first, higher);
+        assert_eq!(nets(&p.compile_with(&o)), [format!("{want}: B72 D72")]);
+    }
+}
