@@ -5,7 +5,7 @@
 
 use tr_edit::{BoardEditor, SheetEditor};
 use tr_io_refeda::schdoc::new;
-use tr_model::sch::{SchId, SchKind, SchObject};
+use tr_model::sch::{HalfLock, SchId, SchKind, SchObject};
 use tr_model::units::Point;
 use tr_model::{Coord, Layer, NetId, PadId, TrackId, ViaId};
 
@@ -266,7 +266,7 @@ pub fn parameter_value_locked(sheet: &tr_model::sch::Sheet, id: SchId) -> bool {
 /// The Messages line of a new value refused by the parameter `c` (Q-340).
 pub fn locked_reason(c: &SchObject) -> String {
     let name = &c.name;
-    if c.locked {
+    if c.lock_closed() {
         format!("parameter {name} is locked – unlock it to edit")
     } else {
         format!(
@@ -277,16 +277,24 @@ pub fn locked_reason(c: &SchObject) -> String {
 
 /// Lock / Unlock of a parameter row as ONE undo step ("Lock <name>" / "Unlock <name>"). None when `id` is not a
 /// parameter or nothing would change. A parameter with only its name or value read-only (`half_lock`) counts as
-/// unlocked; after locking and unlocking it both are free (measured).
+/// unlocked; after locking and unlocking it both are free (measured). A Comment differs (measured): a read-only value
+/// is its closed lock, and unlocked it keeps `ReadOnlyState=1`. UNVERIFIED: the 1 when it is unlocked from 2.
 pub fn set_parameter_locked(ed: &mut SheetEditor, id: SchId, locked: bool) -> Option<String> {
     let c = ed.sheet.get(id)?;
-    if c.kind != SchKind::Parameter || c.locked == locked {
+    if c.kind != SchKind::Parameter || c.lock_closed() == locked {
         return None;
     }
+    let kicad = crate::kicad::is_kicad_document(&ed.sheet.file_name);
+    // only of a part: a directive's own parameter of that name can be renamed, so its unlocked name must be free
+    let of_part = c.is_comment()
+        && c.owner
+            .and_then(|w| ed.sheet.get(w))
+            .is_some_and(|w| w.kind == SchKind::Component);
+    let left = (!locked && of_part && !kicad).then_some(HalfLock::Name);
     let label = format!("{} {}", if locked { "Lock" } else { "Unlock" }, c.name);
     ed.modify(id, &label, |x| {
         x.locked = locked;
-        x.half_lock = None;
+        x.half_lock = left;
     });
     Some(label)
 }

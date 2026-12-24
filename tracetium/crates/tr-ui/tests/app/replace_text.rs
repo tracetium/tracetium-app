@@ -591,3 +591,24 @@ fn names_that_become_one_are_told_after_the_answers() {
     click(&mut h, "Skip");
     assert_eq!(warned(&mut h), [warning("R3", "\"R3\", \"R7\"")]);
 }
+
+/// A parameter whose value alone is read-only (`ReadOnlyState=2`) stays like a locked one.
+#[test]
+fn a_read_only_value_is_not_replaced() {
+    let mut h = project("half-locked");
+    let e = ed(&mut h, TOP);
+    let of_name = |n: &str| e.sheet.live().find(|o| o.name == n).unwrap().id;
+    let (comment, note) = (of_name("Comment"), of_name("Note"));
+    for id in [comment, note] {
+        e.modify(id, "test", |o| {
+            o.locked = false;
+            o.half_lock = Some(tr_model::sch::HalfLock::Value);
+        });
+    }
+    ask(&mut h, "VCC", "VDD");
+    click(&mut h, "Prompt On Replace");
+    click(&mut h, "Replace All");
+    let kept = ["VCC ref", "VCC fixed", "VCC board"];
+    assert_eq!(stored(&mut h, TOP, SchKind::Parameter), kept);
+    assert_eq!(stored(&mut h, TOP, SchKind::NetLabel), ["VDD", "VDD_IN"]);
+}
