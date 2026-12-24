@@ -82,6 +82,26 @@ impl Contour {
         }
         out
     }
+    /// [`Contour::flatten`] with no point inside the area lost: an arc that bulges outwards becomes a polyline around
+    /// it (tangents, at most `tol` away), one that bulges inwards keeps its chords.
+    pub fn flatten_outside(&self, tol: Coord) -> Vec<Point> {
+        let n = self.vertices.len();
+        let outwards = self.signed_area() > 0.0;
+        let mut out = Vec::with_capacity(n);
+        for (i, v) in self.vertices.iter().enumerate() {
+            out.push(v.p);
+            if let Some(a) = v.arc {
+                let next = self.vertices[(i + 1) % n].p;
+                let points = if a.ccw == outwards {
+                    arc_tangent_points
+                } else {
+                    arc_points
+                };
+                out.extend(points(a.center, v.p, next, a.ccw, tol));
+            }
+        }
+        out
+    }
     /// Signed area (positive = CCW) in internal units², arcs exact (circular segments), as f64.
     pub fn signed_area(&self) -> f64 {
         let n = self.vertices.len();
@@ -203,6 +223,29 @@ pub fn arc_points(c: Point, a: Point, b: Point, ccw: bool, tol: Coord) -> Vec<Po
             Point::new(
                 c.x + (r * t.cos()).round() as Coord,
                 c.y + (r * t.sin()).round() as Coord,
+            )
+        })
+        .collect()
+}
+
+/// Like [`arc_points`], around the arc: the corners where the tangents of its parts meet, at most `tol` outside it.
+fn arc_tangent_points(c: Point, a: Point, b: Point, ccw: bool, tol: Coord) -> Vec<Point> {
+    let r = (a - c).len();
+    if r < 1.0 {
+        return vec![];
+    }
+    let from = ((a.y - c.y) as f64).atan2((a.x - c.x) as f64);
+    let sweep = arc_sweep(c, a, b, ccw);
+    let step = (2.0 * (r / (r + tol.max(1) as f64)).acos()).min(std::f64::consts::FRAC_PI_2);
+    let n = ((sweep.abs() / step).ceil() as usize).max(1);
+    let half = sweep / (2 * n) as f64;
+    let corner = r / half.cos();
+    (0..n)
+        .map(|k| {
+            let t = from + half * (2 * k + 1) as f64;
+            Point::new(
+                c.x + (corner * t.cos()).round() as Coord,
+                c.y + (corner * t.sin()).round() as Coord,
             )
         })
         .collect()

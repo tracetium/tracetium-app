@@ -3343,8 +3343,8 @@ fn patch_grids(
 
 /// Board shape (QUEUE Q-043 phase 7, spec §2.3 / §11a): an edited outline is written twice, as the file holds it
 /// twice – the vertex series of the board record (`Board6/Data`: replaced in place, every other key and the key
-/// order kept) and the ring of the ONE `BoardRegions/Data` record (the same outline flattened, arcs as chords within
-/// the record's `ARCRESOLUTION`; head and properties kept). A file with more than one board region (rigid-flex) is
+/// order kept) and the ring of the ONE `BoardRegions/Data` record (the same outline flattened within the record's
+/// `ARCRESOLUTION`, round corners from outside: checks measure to it; head and properties kept). A file with more than one board region (rigid-flex) is
 /// refused – its regions are not ours to guess. A file without the `BoardRegions` stream gets the board record only.
 fn patch_outline(
     streams: &mut [(String, Vec<u8>)],
@@ -3354,7 +3354,9 @@ fn patch_outline(
 ) -> crate::Result<()> {
     const NAME: &str = "Board6/Data";
     const REGIONS: &str = "BoardRegions/Data";
-    if orig.outline() == edited.outline() {
+    // an outline that was changed and drawn back again: the regions it had are no longer the shape
+    let redrawn = orig.shape().regions != edited.shape().regions;
+    if orig.outline() == edited.outline() && !redrawn {
         return Ok(());
     }
     let c = edited.outline();
@@ -3370,6 +3372,11 @@ fn patch_outline(
         Some(pos) => {
             let data = &streams[pos].1;
             let fr = frames(data, Framing::Bin);
+            if !crate::pcbdoc::records_whole(data) {
+                return Err(err(
+                    "the board region record of the file is damaged – the board shape cannot be saved into it",
+                ));
+            }
             if fr.len() != 1 {
                 return Err(err(format!(
                     "the board has {} board regions (rigid-flex) – its shape cannot be saved by this version",
@@ -3394,7 +3401,7 @@ fn patch_outline(
                 .map(len_of)
                 .filter(|t| *t > 0)
                 .unwrap_or(tr_model::units::mil(0.5));
-            let pts = c.flatten(tol);
+            let pts = c.flatten_outside(tol);
             let mut out = rec[..5 + ring_at].to_vec();
             out.extend_from_slice(&(pts.len() as u32).to_le_bytes());
             for q in &pts {

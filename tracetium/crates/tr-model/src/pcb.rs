@@ -961,10 +961,16 @@ pub struct Keepout {
 }
 
 /// Board outline + cut-outs (holes in the board, milled).
+///
+/// `regions` = the areas the file keeps next to the outline as the shape of the board (RefEDA `BoardRegions`: one on an
+/// ordinary board, more on a rigid-flex board; arcs already flattened). The board-edge check measures to them. Empty
+/// when the file has none and after every edit of the outline, which then is the shape.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct BoardShape {
     pub outline: Contour,
     pub cutouts: Vec<(CutoutId, Contour)>,
+    #[serde(default)]
+    pub regions: Vec<Contour>,
 }
 
 /// What a [`ComponentBody`] shows in 3D (since 0.3.0).
