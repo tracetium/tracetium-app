@@ -1517,6 +1517,11 @@ $uxs233 = Read-Json (Join-Path $Out "ui_script_xselect.json")
 $xselectOk = ($uxs233.ok -eq $true) -and ($uxs233.steps_done -eq $uxs233.steps_total)
 $sheetsOk = $sheetsOk -and $xselectOk; Note-Sheets 'install_test.ps1 Q-233 xselectOk'
 Write-Host "Q-233 xselect $xselectOk $($uxs233.steps_done) / $($uxs233.steps_total)"
+# QUEUE Q-233: xwindows - the sheet in a window of its own, the board in the main window (edits nothing)
+$uxw233 = Read-Json (Join-Path $Out "ui_script_xwindows.json")
+$xwindowsOk = ($uxw233.ok -eq $true) -and ($uxw233.steps_done -eq $uxw233.steps_total)
+$sheetsOk = $sheetsOk -and $xwindowsOk; Note-Sheets 'install_test.ps1 Q-233 xwindowsOk'
+Write-Host "Q-233 xwindows $xwindowsOk $($uxw233.steps_done) / $($uxw233.steps_total)"
 # QUEUE Q-285: pinshort - pads of R1 and R2 without a net dragged onto each other are a short; the report page (written
 # by the last check, after Redo) names both pads
 $uq285 = Read-Json (Join-Path $Out "ui_script_pinshort.json")

@@ -4624,6 +4624,7 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
         "alignsheet" => align_scripts::align_sheet(arg), // Q-406, Q-407 (G22)
         "xprobe" => cross_scripts::cross_probe(arg), // Q-233 (G22)
         "xselect" => cross_scripts::cross_select(arg),
+        "xwindows" => cross_scripts::cross_windows(arg),
         "recentdocs" => env_scripts::recent_docs(arg), // Q-343 (G23)
         // G23
         "arrangerect" | "sheetsnap" | "selcopper" | "selphys" | "pinshort" | "view3dpresets" | "entrysync" => sheet_grid_scripts::by_name(name, arg),

@@ -1067,6 +1067,12 @@ xselect_ok = uxs233.get("ok") is True and uxs233.get("steps_done") == uxs233.get
 sheets_ok = sheets_ok and xselect_ok
 note_sheets("install_test.sh Q-233 xselect_ok")
 print("Q-233 xselect", xselect_ok, uxs233.get("steps_done"), "/", uxs233.get("steps_total"), file=sys.stderr)
+# QUEUE Q-233: xwindows – the sheet in a window of its own, the board in the main window (edits nothing)
+uxw233 = json.load(open(os.path.join(sys.argv[6], "ui_script_xwindows.json")))
+xwindows_ok = uxw233.get("ok") is True and uxw233.get("steps_done") == uxw233.get("steps_total")
+sheets_ok = sheets_ok and xwindows_ok
+note_sheets("install_test.sh Q-233 xwindows_ok")
+print("Q-233 xwindows", xwindows_ok, uxw233.get("steps_done"), "/", uxw233.get("steps_total"), file=sys.stderr)
 # QUEUE Q-285: pinshort – pads of R1 and R2 without a net dragged onto each other are a short; the report page (written
 # by the last check, after Redo) names both pads
 uq285 = json.load(open(os.path.join(sys.argv[6], "ui_script_pinshort.json")))
