@@ -2066,8 +2066,7 @@ pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) 
     // Keep-Out layer restrict every copper layer, copper primitives with the
     // keep-out flag their own layer), grown by the clearance rule between the
     // pour and the keep-out object (main's R3 RefEDA DRC finding 1, §6v)
-    let solid = matches!(p.settings.fill, tr_model::PourFill::Solid);
-    for (s, kind, comp) in keepout_prims(b, p.layer, solid) {
+    for (s, kind, comp) in keepout_prims(b, p.layer) {
         let gap = keepout_gap(b, p, kind, comp);
         cut.push(boolean::inflated(&s, gap + slack, tol, true));
     }
@@ -2131,13 +2130,10 @@ pub fn is_keepout_prim(b: &Board, id: ObjectId) -> bool {
     false
 }
 
-/// Bits per [`KIND_NAMES`] code of the copper a keep-out primitive forbids. The restrictions of a keep-out on a net and
-/// of a region on the Keep-Out layer were not measured: such keep-outs forbid everything.
-fn forbidden_kinds(layer: Layer, flags: &tr_model::PrimFlags, on_net: bool, region: bool) -> u16 {
+/// Bits per [`KIND_NAMES`] code of the copper a keep-out primitive forbids. Its layer and net do not matter: copper on
+/// the net of the keep-out is no exception (measured).
+fn forbidden_kinds(flags: &tr_model::PrimFlags) -> u16 {
     use tr_model::PrimFlags as F;
-    if on_net || (region && layer == Layer::KeepOut) {
-        return u16::MAX;
-    }
     let mask = flags.keepout_restrictions();
     if mask == F::KEEPOUT_ALL {
         return u16::MAX;
@@ -2154,17 +2150,15 @@ fn forbidden_kinds(layer: Layer, flags: &tr_model::PrimFlags, on_net: bool, regi
     .fold(0, |all, (_, kinds)| all | kinds)
 }
 
-/// Keep-out primitives restricting pours on copper layer `on`: (shape, rule-query kind, component). With
-/// `restrictions` those that let poured copper through are left out; a hatched pour was not measured and keeps off all.
+/// Keep-out primitives a pour on copper layer `on`, solid or hatched, keeps off: (shape, rule-query kind, component).
 pub fn keepout_prims(
     b: &Board,
     on: Layer,
-    restrictions: bool,
 ) -> Vec<(Shape, &'static str, Option<tr_model::ComponentId>)> {
     keepout_prims_all(b)
         .into_iter()
         .filter(|k| k.layer.is_none_or(|l| l == on))
-        .filter(|k| !restrictions || k.forbids & (1 << POUR) != 0)
+        .filter(|k| k.forbids & (1 << POUR) != 0)
         .map(|k| (k.shape, k.kind, k.comp))
         .collect()
 }
@@ -2270,7 +2264,7 @@ pub fn keepout_prims_all(b: &Board) -> Vec<KeepoutPrim> {
             },
             kind: "Track",
             comp: t.component,
-            forbids: forbidden_kinds(t.layer, &t.flags, t.net.is_some(), false),
+            forbids: forbidden_kinds(&t.flags),
         });
     }
     for a in b.arcs().iter().filter(|t| ko(t.layer, &t.flags)) {
@@ -2291,7 +2285,7 @@ pub fn keepout_prims_all(b: &Board) -> Vec<KeepoutPrim> {
             shape: s,
             kind: "Arc",
             comp: a.component,
-            forbids: forbidden_kinds(a.layer, &a.flags, a.net.is_some(), false),
+            forbids: forbidden_kinds(&a.flags),
         });
     }
     for f in b.fills().iter().filter(|t| ko(t.layer, &t.flags)) {
@@ -2309,7 +2303,7 @@ pub fn keepout_prims_all(b: &Board) -> Vec<KeepoutPrim> {
             shape: s,
             kind: "Fill",
             comp: f.component,
-            forbids: forbidden_kinds(f.layer, &f.flags, f.net.is_some(), false),
+            forbids: forbidden_kinds(&f.flags),
         });
     }
     for r in b
@@ -2323,7 +2317,7 @@ pub fn keepout_prims_all(b: &Board) -> Vec<KeepoutPrim> {
             shape: Shape::Polygon(poly_of(&r.shape, CONTOUR_TOL)),
             kind: "Region",
             comp: r.component,
-            forbids: forbidden_kinds(r.layer, &r.flags, r.net.is_some(), true),
+            forbids: forbidden_kinds(&r.flags),
         });
     }
     out
