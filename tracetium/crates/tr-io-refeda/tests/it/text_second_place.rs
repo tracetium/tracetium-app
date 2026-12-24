@@ -242,3 +242,139 @@ fn a_damaged_end_of_the_texts_is_reported() {
     }
     assert!(write(&sample()).0.notes.is_empty());
 }
+
+/// i32 at `o` of a geometry block.
+fn int(g: &[u8], o: usize) -> i32 {
+    i32::from_le_bytes(g[o..o + 4].try_into().unwrap())
+}
+
+/// The sample with the free text TOP as the reference tool saved it aligned right centre: measured bytes, position
+/// (500, 500) mil, alignment point (665.9483, 529.9903) mil.
+fn aligned() -> Vec<u8> {
+    let file = sample();
+    let mut b = BoardBuilder::from_board(read(&file));
+    let at = Point::new(mil(500.0), mil(500.0));
+    let id = b.add_text(Layer::Overlay(Side::Top), at, mil(60.0), "TOP");
+    b.text_mut(id).unwrap().stroke_width = mil(6.0);
+    let out = save(&b.build(), &file);
+    let mut d = texts(&out);
+    let (s, _) = *blocks(&d).last().unwrap();
+    assert_eq!((int(&d[s..], 13), d[s + 240]), (5_000_000, 0));
+    for (o, v) in [
+        (124, 1_719_483),
+        (128, 719_806),
+        (244, 6_659_483),
+        (248, 5_299_903),
+    ] {
+        d[s + o..s + o + 4].copy_from_slice(&i32::to_le_bytes(v));
+    }
+    (d[s + 132], d[s + 240]) = (8, 1);
+    with_texts(&out, &d)
+}
+
+/// Save `file` with TOP changed by `f`: (position, alignment point, bytes 132 and 240) of its record and the notes.
+type Placed = ([i32; 2], [i32; 2], [u8; 2], Vec<String>);
+fn top_after(file: &[u8], f: impl FnOnce(&mut tr_model::Text)) -> Placed {
+    let board = read(file);
+    let id = board.texts().iter().find(|t| t.text == "TOP").unwrap().id;
+    let mut b = BoardBuilder::from_board(board);
+    f(b.text_mut(id).unwrap());
+    let p = std::env::temp_dir().join(format!("tr_text_place_{}.PcbDoc", nonce()));
+    let stats = write_pcbdoc(&b.build(), file, &p).unwrap();
+    let d = texts(&std::fs::read(&p).unwrap());
+    let _ = std::fs::remove_file(&p);
+    let (s, _) = *blocks(&d).last().unwrap();
+    let g = &d[s..];
+    let two = |o| [int(g, o), int(g, o + 4)];
+    (two(13), two(244), [g[132], g[240]], stats.notes)
+}
+
+/// MEASURED: with 1 in byte 240 the reference tool puts the text by its alignment point. Turned about its position by
+/// 90° the text needs the point (470.0097, 665.9483) mil; with the old point it opened at (695.939, 364.042) mil.
+#[test]
+fn the_alignment_point_turns_with_its_text() {
+    let file = aligned();
+    let at = [5_000_000; 2];
+    let turned = top_after(&file, |t| t.rotation = 90.0);
+    assert_eq!(turned, (at, [4_700_097, 6_659_483], [8, 1], vec![]));
+    let moved = top_after(&file, |t| {
+        t.rotation = 180.0;
+        t.position = t.position + Point::new(mil(300.0), mil(200.0));
+    });
+    let at = [8_000_000, 7_000_000];
+    assert_eq!(moved, (at, [6_340_517, 6_700_097], [8, 1], vec![]));
+    // mirrored: the text runs to the other side of its position
+    let mirrored = top_after(&file, |t| {
+        t.mirrored = true;
+        t.layer = Layer::Overlay(Side::Bottom);
+    });
+    let point = [3_340_517, 5_299_903];
+    assert_eq!(mirrored, ([5_000_000; 2], point, [8, 1], vec![]));
+}
+
+/// With another string or size the point would depend on the size the reference tool gives the string: the text is
+/// aligned left bottom, so that it opens where the board shows it, and the save says so.
+#[test]
+fn a_text_with_another_string_or_size_is_aligned_left_bottom() {
+    let file = aligned();
+    let changes: [fn(&mut tr_model::Text); 3] = [
+        |t| t.text = "TOPLONGER".into(),
+        |t| t.height = mil(80.0),
+        |t| t.stroke_width = mil(8.0),
+    ];
+    for f in changes {
+        let (at, point, bytes, notes) = top_after(&file, f);
+        assert_eq!((at, point, bytes), ([5_000_000; 2], [5_000_000; 2], [3, 0]));
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(notes[0].contains("aligned left bottom now"), "{notes:?}");
+    }
+    // an ordinary text: nothing to say
+    let plain = top_after(&with_plain(&file), |t| t.text = "TOPLONGER".into());
+    assert_eq!((plain.1, plain.3), ([5_000_000; 2], vec![]));
+}
+
+/// The file of [`aligned`] with TOP aligned left bottom.
+fn with_plain(file: &[u8]) -> Vec<u8> {
+    let mut d = texts(file);
+    let (s, _) = *blocks(&d).last().unwrap();
+    d.copy_within(s + 13..s + 21, s + 244);
+    (d[s + 132], d[s + 240]) = (3, 0);
+    with_texts(file, &d)
+}
+
+/// A new text made from an aligned one of the file stands at its own position.
+#[test]
+fn a_new_text_does_not_take_over_the_alignment() {
+    let file = aligned();
+    let mut b = BoardBuilder::from_board(read(&file));
+    let free = |b: &mut BoardBuilder| add_string(b, Point::new(mil(100.0), mil(200.0)));
+    free(&mut b);
+    let d = texts(&save(&b.build(), &file));
+    let (s, _) = *blocks(&d).last().unwrap();
+    let g = &d[s..];
+    assert_eq!((int(g, 13), int(g, 244), g[240]), (1_000_000, 1_000_000, 0));
+}
+
+/// Damaged numbers in an aligned record never stop the program.
+#[test]
+fn a_damaged_alignment_does_not_panic() {
+    let whole = aligned();
+    for (o, v) in [
+        (27, f64::NAN),
+        (27, 1e300),
+        (244, f64::from_bits(0x7fff_ffff_8000_0000)),
+    ] {
+        let mut d = texts(&whole);
+        let (s, _) = *blocks(&d).last().unwrap();
+        d[s + o..s + o + 8].copy_from_slice(&v.to_le_bytes());
+        let file = with_texts(&whole, &d);
+        let board = read(&file);
+        let id = board.texts().iter().find(|t| t.text == "TOP").unwrap().id;
+        let mut b = BoardBuilder::from_board(board);
+        b.text_mut(id).unwrap().rotation = 45.0;
+        let p = std::env::temp_dir().join(format!("tr_text_place_{}.PcbDoc", nonce()));
+        // refused or written, both are fine
+        let _ = write_pcbdoc(&b.build(), &file, &p);
+        let _ = std::fs::remove_file(&p);
+    }
+}
