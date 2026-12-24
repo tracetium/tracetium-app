@@ -221,7 +221,7 @@ pub fn build(
         crate::assembly::pick_and_place_csv(
             board,
             variant,
-            &crate::assembly::PnpOptions::beside_gerber(),
+            &crate::assembly::PnpOptions::order_package(),
         ),
     ));
     files.sort_by(|a, b| a.name.cmp(&b.name));

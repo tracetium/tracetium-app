@@ -3,8 +3,8 @@
 //! units and decimal separator come from the OutJob's P&P setup (`Record=PickPlaceView`, decoded by tr-io-refeda).
 //!
 //! Oracle: the reference tool's own P&P files in the corpus outputs (two boards): header lines 5–12, the column line
-//! and the row order (board component order) are equal; `Center-X/Y` = the pads' bounding-box centre snapped to the
-//! reference's internal unit (1/10000 mil, half away from zero), parts without pads at the placement origin.
+//! and the row order (board component order) are equal; `Center-X/Y` = the centre of the box around the pads' centre
+//! points ([`PlacePoint::PadCentres`], as in the Pick and Place command) snapped to the reference's internal unit (1/10000 mil, half away from zero), parts without pads at the placement origin.
 //! UNPROVEN (no reference file): imperial units (written as mil with 4 decimals), `ShowUnits=False`, the text format
 //! (not written – the caller reports it), `YFlip`, the columns Pad-X/Y (first pad named "1", else the first pad),
 //! Footprint Description and Variation.
@@ -185,7 +185,7 @@ pub fn pick_and_place_report_csv(
     }
     s.push_str("\r\n");
     for c in report_components(board, variant, f) {
-        let center = pad_center(board, c, PlacePoint::PadCenter).unwrap_or(origin);
+        let center = pad_center(board, c, PlacePoint::PadCentres).unwrap_or(origin);
         let rel = |p: Point| (snap(p.x - origin.x), snap(p.y - origin.y));
         let (cx, cy) = rel(center);
         let (rx, ry) = rel(c.position);
