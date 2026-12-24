@@ -1,8 +1,8 @@
 //! The settings document and its file: one text per document, byte round trips, strict reading.
 use tr_model::our_id::{self, IdKind, SeededIds};
 use tr_pdn_tree::settings::{
-    ComponentRef, DeviceKind, ErrorKind, Limit, Limits, LoadCurrent, NetRole, Pins, PowerNetwork,
-    RegulatorInput, LIMIT_ESTIMATES,
+    ComponentRef, Detail, DeviceKind, ErrorKind, Limit, Limits, LoadCurrent, NetRole, Pins,
+    PowerNetwork, RegulatorInput, LIMIT_ESTIMATES,
 };
 
 /// The expected text of [`sample`].
@@ -10,6 +10,7 @@ const CANONICAL: &str = r#"{
   "format": "tracetium-pdn",
   "version": 1,
   "id": "pdn_50f5647d2380309d432a5cd27a6b13a1",
+  "board": "Main \"A\".PcbDoc",
   "limits": {
     "max_drop_ppm": {
       "value": 30000
@@ -19,6 +20,11 @@ const CANONICAL: &str = r#"{
     },
     "max_barrel_current_ua": null
   },
+  "copper": {
+    "temperature_mc": 65500,
+    "plating_nm": null
+  },
+  "detail": "fine",
   "nets": [
     {
       "id": "prl_19bb512052f09f64c7ace7416bba95ea",
@@ -108,6 +114,7 @@ const CANONICAL: &str = r#"{
       "kind": "source",
       "v_uv": -12000000,
       "r_out_uohm": 0,
+      "max_current_ua": 3000000,
       "pos": {
         "net": "prl_a356be306e9b126d812e6299272e6df0",
         "pins": ["1"]
@@ -129,6 +136,7 @@ const CANONICAL: &str = r#"{
       "input": {
         "efficiency_ppm": 900000
       },
+      "max_current_ua": null,
       "in_pos": {
         "net": "prl_a356be306e9b126d812e6299272e6df0",
         "pins": ["1"]
@@ -146,6 +154,16 @@ const CANONICAL: &str = r#"{
         "pins": ["2"]
       }
     }
+  ],
+  "ignored": [
+    {
+      "designator": "TP1",
+      "source_key": null
+    },
+    {
+      "designator": "U9",
+      "source_key": "\\KEYU9"
+    }
   ]
 }
 "#;
@@ -161,6 +179,16 @@ fn part(designator: &str) -> ComponentRef {
 fn sample() -> PowerNetwork {
     let ids = &mut SeededIds::new(11);
     let mut doc = PowerNetwork::new(ids);
+    doc.board = Some("Main \"A\".PcbDoc".into());
+    doc.copper.temperature_mc = Some(65_500);
+    doc.detail = Detail::Fine;
+    doc.ignored = vec![
+        part("U9"),
+        ComponentRef {
+            designator: "TP1".into(),
+            source_key: None,
+        },
+    ];
     doc.limits.max_drop_ppm = Limit::Set(30_000);
     doc.limits.max_barrel_current_ua = Limit::Off;
     let vin = doc.set_net("VIN", NetRole::Supply, ids);
@@ -182,6 +210,7 @@ fn sample() -> PowerNetwork {
         },
         ids,
     );
+    doc.devices[0].max_current_ua = Some(3_000_000);
     doc.add_device(
         ComponentRef {
             designator: "U1".into(),
@@ -263,6 +292,7 @@ fn the_order_of_the_lists_does_not_change_the_text() {
     let mut doc = sample();
     doc.nets.reverse();
     doc.devices.reverse();
+    doc.ignored.reverse();
     assert_eq!(doc.to_text().unwrap(), CANONICAL);
 }
 
@@ -356,6 +386,13 @@ fn wrong_texts_are_refused_with_their_place() {
         UnknownField,
         "limits.max_current_density.guess",
     );
+    refused(&with("\"fine\"", "\"finest\""), Value, "detail");
+    refused(&with("65500", "65.5"), Type, "copper.temperature_mc");
+    refused(
+        &with("\"plating_nm\": null", "\"plating_nm\": 0"),
+        Value,
+        "copper.plating_nm",
+    );
     refused(
         &with("\"not_power\"", "\"maybe\""),
         Value,
@@ -431,6 +468,20 @@ fn a_document_that_breaks_a_rule_is_not_written() {
         }
     });
     check(ErrorKind::Value, "nets[0].net", |d| d.nets[0].net.clear());
+    check(ErrorKind::Value, "board", |d| d.board = Some(String::new()));
+    check(ErrorKind::Value, "copper.temperature_mc", |d| {
+        d.copper.temperature_mc = Some(300_001)
+    });
+    check(ErrorKind::Value, "copper.plating_nm", |d| {
+        d.copper.plating_nm = Some(0)
+    });
+    // only what delivers current has a largest current
+    check(ErrorKind::Value, "devices[3].max_current_ua", |d| {
+        d.devices[3].max_current_ua = Some(1)
+    });
+    check(ErrorKind::Duplicate, "ignored[2].designator", |d| {
+        d.ignored.push(part("U9"))
+    });
 }
 
 #[test]
@@ -528,4 +579,17 @@ fn estimate_confirmed_and_emptied_limits_survive_saving_unchanged() {
     }
     assert_eq!(texts.len(), 27, "every combination has its own text");
     assert_eq!(Limit::Off.confirmed(), Limit::Off);
+}
+
+/// Every key of the file is needed: a file that lost one is refused, not completed with a guess.
+#[test]
+fn a_missing_key_is_refused() {
+    for line in [
+        "  \"board\": \"Main \\\"A\\\".PcbDoc\",\n",
+        "  \"detail\": \"fine\",\n",
+        "      \"max_current_ua\": null,\n",
+    ] {
+        let e = PowerNetwork::from_text(&with(line, "")).unwrap_err();
+        assert_eq!(e.kind, ErrorKind::Missing, "{line}: {e}");
+    }
 }

@@ -23,7 +23,7 @@
 //! Minimum Solder Mask Sliver, SMD To Plane, Acute Angle, SMD Neck-Down and the uncoupled length of differential
 //! pairs.
 
-use crate::batch::{clearance_violates, order_key, pour_tolerance, scan_row, Ctx};
+use crate::batch::{clearance_violates, kind_table_need, order_key, pour_tolerance, scan_row, Ctx};
 use crate::facts::BoardFacts;
 use crate::more::Routed;
 use crate::ruleset::RuleSet;
@@ -434,8 +434,9 @@ impl OnlineState {
         let board = &*board;
         let types: BTreeSet<RuleType> = online_types().filter(|t| types.contains(t)).collect();
         let has = |t: RuleType| types.contains(&t);
-        let rule = ModelClearance::new(board);
+        let mut rule = ModelClearance::new(board);
         let (g1, planes1, pieces, piece_base) = poured_view(board);
+        rule.pour_pieces_from(piece_base);
         let opts1 = CheckOpts {
             clearance: has(RuleType::Clearance),
             board_edge: has(RuleType::BoardOutlineClearance),
@@ -577,16 +578,16 @@ impl OnlineState {
                     &self.desc(b, x.b),
                     Layer::Copper(x.layer),
                 );
-                clearance_violates(&x, is_region(x.a) || is_region(x.b), need, self.arc_tol).then(
-                    || {
+                let need = kind_table_need(&self.rule, &x, need);
+                clearance_violates(b, &x, is_region(x.a) || is_region(x.b), need, self.arc_tol)
+                    .then(|| {
                         ctx.pair(
                             RuleType::Clearance,
                             ViolationKind::Clearance,
                             "Clearance",
                             &x,
                         )
-                    },
-                )
+                    })
             }
             FindingKind::BoardEdge => Some(ctx.pair(
                 RuleType::BoardOutlineClearance,

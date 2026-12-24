@@ -384,3 +384,52 @@ fn a_connection_point_of_a_damaged_sheet_is_a_warning_of_the_mapping() {
     };
     assert!(line.contains("Main.SchDoc: pin 2 of R1"), "{line}");
 }
+
+/// Not a check: prints what a probe or Cross Select Mode costs on a large project after an edit of a sheet (compile
+/// and mapping) and after an edit of the board (mapping alone).
+/// `cargo test --release -p tr-conn --test it measure_the_mapping -- --ignored --nocapture`
+#[test]
+#[ignore = "measurement"]
+fn measure_the_mapping_of_a_large_project() {
+    for (sheets, parts) in [(10, 100), (40, 100), (80, 125)] {
+        let names: Vec<String> = (0..sheets).map(|s| format!("S{s}.SchDoc")).collect();
+        let mut bd = board();
+        let docs: Vec<Sheet> = (names.iter().enumerate())
+            .map(|(s, name)| {
+                let mut b = B::default();
+                for i in 0..parts {
+                    let (at, uid) = ((0.0, 400.0 * i as f64), format!("P{s:03}{i:04}"));
+                    let part = format!("R{}", s * parts + i + 1);
+                    b.part(&part, &uid, "RES", 1, ["1", "2"], at);
+                    b.wire(&[(300.0, at.1), (600.0, at.1)]);
+                    let net = format!("N{}", s * parts + i);
+                    b.label(600.0, at.1, &net);
+                    let pads = [("1", None), ("2", Some(net.as_str()))];
+                    let place = (i as f64, s as f64);
+                    bcomp(&mut bd, &part, &format!("\\{uid}"), "R0603", place, &pads);
+                }
+                b.sheet(name)
+            })
+            .collect();
+        let bd = bd.build();
+        let ins: Vec<SheetIn> = (names.iter().zip(&docs))
+            .map(|(doc, sheet)| SheetIn { doc, sheet })
+            .collect();
+        let ms = |t: std::time::Instant| t.elapsed().as_secs_f64() * 1e3;
+        let mut best = [f64::MAX; 2];
+        for _ in 0..7 {
+            let t = std::time::Instant::now();
+            let design = compile(&ins, &Options::default());
+            best[0] = best[0].min(ms(t));
+            let t = std::time::Instant::now();
+            let m = CrossMap::build(&design, &bd);
+            best[1] = best[1].min(ms(t));
+            assert_eq!(m.components_of_part("S0.SchDoc", SchId(0)).len(), 1);
+        }
+        let [compile, map] = best;
+        println!(
+            "{} parts on {sheets} sheets: compile {compile:.0} ms, mapping {map:.0} ms",
+            sheets * parts
+        );
+    }
+}

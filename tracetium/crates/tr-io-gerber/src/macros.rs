@@ -53,9 +53,18 @@ impl Expr {
     }
 }
 
+/// Longest expression that is parsed (characters): it bounds the nesting, so a damaged file cannot exhaust the stack.
+const MAX_EXPR: usize = 1000;
+
+/// Highest macro variable `$n` that can be set.
+const MAX_VAR: usize = 10_000;
+
 /// Parse an expression (`+ - x X /`, parentheses, unary minus / plus, `$n`, decimals).
 pub fn parse_expr(s: &str) -> Option<Expr> {
     let toks: Vec<char> = s.chars().filter(|c| !c.is_whitespace()).collect();
+    if toks.len() > MAX_EXPR {
+        return None;
+    }
     let mut p = 0;
     let e = sum(&toks, &mut p)?;
     (p == toks.len()).then_some(e)
@@ -141,7 +150,8 @@ pub fn parse_macro(blocks: &[&str], notes: &mut Notes) -> Option<Macro> {
         }
         if let Some(rest) = b.strip_prefix('$') {
             if let Some((v, e)) = rest.split_once('=') {
-                if let (Ok(v), Some(e)) = (v.trim().parse::<usize>(), parse_expr(e)) {
+                let v = v.trim().parse::<usize>().ok().filter(|v| *v <= MAX_VAR);
+                if let (Some(v), Some(e)) = (v, parse_expr(e)) {
                     body.push(Stmt::Assign(v, e));
                     continue;
                 }
@@ -260,7 +270,8 @@ pub fn evaluate(m: &Macro, params: &[f64], unit: f64, tol: f64, notes: &mut Note
                     }
                     4 => {
                         // outline: exposure, n, x0, y0 … xn, yn, rotation
-                        let n = g(1).max(0.0) as usize;
+                        // more vertices than values: too few values, whatever the count says
+                        let n = (g(1).max(0.0) as usize).min(a.len());
                         if a.len() < 2 + 2 * (n + 1) + 1 {
                             notes.add(format!(
                                 "aperture macro {}: outline with too few values",
@@ -357,6 +368,29 @@ mod t {
         assert_eq!(parse_expr("-1.5X2").unwrap().eval(&[]), -3.0);
         assert!(parse_expr("1+").is_none());
         assert!(parse_expr("(1").is_none());
+    }
+
+    #[test]
+    fn a_damaged_macro_cannot_exhaust_memory_or_stack() {
+        assert!(parse_expr(&"(".repeat(1_000_000)).is_none());
+        assert!(parse_expr(&"-".repeat(1_000_000)).is_none());
+        assert!(parse_expr(&format!("1{}", "+1".repeat(500_000))).is_none());
+        assert_eq!(
+            parse_expr(&format!("1{}", "+1".repeat(400)))
+                .unwrap()
+                .eval(&[]),
+            401.0
+        );
+        let mut n = Notes::default();
+        let blocks = [
+            "AMX",
+            "$18446744073709551615=1",
+            "$99999999999=1",
+            "4,1,99999999999999999999999,0,0,1,1,0",
+        ];
+        let m = parse_macro(&blocks, &mut n).unwrap();
+        assert!(evaluate(&m, &[], 1.0, 0.1, &mut n).is_empty());
+        assert_eq!(n.lines().len(), 2, "{n:?}");
     }
 
     #[test]

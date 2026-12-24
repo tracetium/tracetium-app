@@ -95,12 +95,13 @@ are in mm. `document` is the document's path as the project lists it, or simply 
 | `place_wire` | one wire through the given vertices | Place › Wire |
 | `place_net_label` | a net label on a wire | Place › Net Label |
 | `place_power_port` | a power port (name, style, direction) | Place › Power Port |
+| `place_off_sheet_connector` | an Off Sheet Connector (name, style Left / Right, direction): joins connectors and ports of its name on other sheets, never net labels or power ports | Place › Off Sheet Connector |
 | `place_port` | a port (connects sheets by name) | Place › Port |
 | `place_bus` | one bus line through the given vertices | Place › Bus |
 | `place_bus_entry` | the short 45° line that joins a wire to a bus (four directions) | Place › Bus Entry |
 | `place_text` | one line of free text – a note, it connects nothing | Place › Text String |
 | `place_text_frame` | a rectangle holding a text of several lines; border, colours, fill and alignment can be given at once (not filled unless asked, so it hides nothing under it) | Place › Text Frame |
-| `fill_title_block` | puts the texts `=Title`, `=DocumentNumber`, `=Revision`, `=SheetNumber`, `=SheetTotal` and `=DrawnBy` into the fields of the Standard title block of an A4 sheet, as a sheet template holds them; each shows the sheet or project parameter of that name. Fields that already have a text are left alone, so a second call adds nothing; the answer lists the parameters that have no value yet | Place › Text String, once per field |
+| `fill_title_block` | puts the texts `=Title`, `=DocumentNumber`, `=Revision`, `=SheetNumber`, `=SheetTotal` and `=DrawnBy` into the fields of the Standard title block of a sheet (any size but OrCAD B to D; not ANSI), as a sheet template holds them; each shows the sheet or project parameter of that name. Fields that already have a text are left alone, so a second call adds nothing; the answer lists the parameters that have no value yet | Place › Text String, once per field |
 | `place_sheet_symbol` | a sheet symbol with its designator and the file name of the child sheet; the answer says whether the project has that sheet | Place › Sheet Symbol |
 | `draw_line` | a drawn line through the given vertices, any angle – a picture, not a wire | Place › Drawing Tools › Line |
 | `draw_polygon` | a closed drawn shape, filled or not | Place › Drawing Tools › Polygon |
@@ -191,8 +192,8 @@ Not every edit can be written to those files yet. The rule the assistant can rel
   the steps) named in the reason and the document can be saved again.
 - Saved today: moving, turning and editing what is on a sheet (values, references, labels), new wires, labels,
   junctions and no-connect marks, new parts (see below); on a board moved parts, tracks and vias, new tracks and
-  vias, new copper pours. Not saved yet, among others: new power ports and sheet ports placed by `place_power_port` /
-  `place_port`.
+  vias, new copper pours. Not saved yet, among others: new power ports, Off Sheet Connectors and sheet ports placed by
+  `place_power_port` / `place_off_sheet_connector` / `place_port`.
 - `add_document` adds a blank sheet `Sheet<n>.kicad_sch` with its sheet symbol on the root sheet, or the board
   `<project>.kicad_pcb` when the project has none. The name is fixed, so `save` takes it without `file_name`; a new
   sheet and its root sheet are written together. Until then nothing is on disk.
@@ -279,9 +280,8 @@ Not every edit can be written to those files yet. The rule the assistant can rel
 - **Pours start solid and straight-edged.** `place_polygon_pour` makes a solid pour with straight edges and the
   default settings; a new pour removes dead copper, so a pour that reaches no pad or via of its net has no copper.
   `set_polygon_pour` then changes its settings like the Properties panel does (each field is one undo step, and
-  `get_board` with part `polygons` reads them back). The board file cannot hold every state yet: a hatched,
-  outline-only or shelved pour and Pour Over "Don't Pour Over Same Net Objects" make `save` refuse the board and
-  say why – set the value back or undo before saving. Arcs in the outline, the outline's corners and the pour order
+  `get_board` with part `polygons` reads them back). The board file cannot hold every state yet: an outline-only
+  pour with arc edges makes `save` refuse the board and say why – set the value back or undo before saving. Arcs in the outline, the outline's corners and the pour order
   stay in the window. Copper placed after a pour is avoided only after `repour`.
 - **Cutouts have straight edges.** `place_cutout` makes a polygon pour cutout or a board cutout from corners; the
   pours around it follow in the same undo step – also when the cutout is later moved or deleted with

@@ -279,18 +279,27 @@ fn a_pad_beyond_the_range_has_no_exits() {
 
 #[test]
 fn fabrication_files_with_places_beyond_the_range() {
-    // the line to 5 m, the circle of 2 m radius and the aperture of 10 km are out of reach; the short line is sound
-    let top = "%TF.FileFunction,Copper,L1,Top*%\n%FSLAX46Y46*%\n%MOMM*%\n%ADD10C,0.2*%\n%ADD11C,9999999*%\nD10*\n\
+    // the line to 5 m, the circle of 2 m radius and the aperture of 5 m are out of reach; the short line is sound
+    let top = "%TF.FileFunction,Copper,L1,Top*%\n%FSLAX46Y46*%\n%MOMM*%\n%ADD10C,0.2*%\n%ADD11C,5000*%\nD10*\n\
         X0Y0D02*\nX5000000000Y0D01*\nX0Y0D02*\nX5000000Y0D01*\nG75*\nG03X5000000Y0I2000000000J0D01*\nD11*\nX0Y0D03*\nM02*\n";
-    let drill = "M48\nMETRIC,TZ\nT1C0.3\n%\nT1\nX1.0Y1.0\nX9999999.0Y1.0\nX1.0Y1.0G85X9999999.0Y1.0\nT0\nM30\n";
+    let drill =
+        "M48\nMETRIC,TZ\nT1C0.3\n%\nT1\nX1.0Y1.0\nX5000.0Y1.0\nX1.0Y1.0G85X5000.0Y1.0\nT0\nM30\n";
     let job = r#"{"GeneralSpecs":{"BoardThickness":1e300,"LayerNumber":258}}"#;
     let files = [("a.gtl", top), ("a.drl", drill), ("a.gbrjob", job)]
         .map(|(n, t)| (n.to_string(), t.as_bytes().to_vec()));
     let f = tr_check::fab::read_fab(&files, 1600 * UM).unwrap();
     assert_eq!(f.board.tracks().len(), 1);
     let said = |s: &str| f.notes.iter().any(|n| n.starts_with(s));
-    assert!(said("a.gtl: 3 object(s) left out"), "{:?}", f.notes);
-    assert!(said("a.drl: 2 object(s) left out"), "{:?}", f.notes);
+    assert!(
+        said("a.gtl: 3 object(s) farther than 1 m from the origin"),
+        "{:?}",
+        f.notes
+    );
+    assert!(
+        said("a.drl: 2 object(s) farther than 1 m from the origin"),
+        "{:?}",
+        f.notes
+    );
     assert!(said("No Gerber job file states the board thickness"));
     assert_eq!(f.board.copper_count(), 1);
     // what is left can be computed with
@@ -460,10 +469,41 @@ fn a_flat_arc_of_a_fabrication_file_is_read() {
     let f = tr_check::fab::read_fab(&files, 1600 * UM).unwrap();
     assert_eq!(f.board.arcs().len(), 1, "{:?}", f.notes);
     assert!(
-        !f.notes.iter().any(|n| n.contains("left out")),
+        !f.notes.iter().any(|n| n.contains("farther than")),
         "{:?}",
         f.notes
     );
+}
+
+/// The reader keeps what lies within 1 m of the origin: every check of the files can compute with it.
+#[test]
+fn fabrication_files_at_the_end_of_the_reach_are_checked() {
+    let head = "%FSLAX46Y46*%\n%MOMM*%\n%ADD10C,0.2*%\n%ADD11C,1.5*%\n";
+    let top = format!(
+        "%TF.FileFunction,Copper,L1,Top*%\n{head}D10*\nX-999000000Y-999000000D02*\nX999000000Y999000000D01*\n\
+        D11*\nX999000000Y999000000D03*\nX-999000000Y999000000D03*\nM02*\n"
+    );
+    let mask = format!(
+        "%TF.FileFunction,Soldermask,Top*%\n{head}D11*\nX999000000Y999000000D03*\nX-999000000Y999000000D03*\nM02*\n"
+    );
+    let edge = format!(
+        "%TF.FileFunction,Profile,NP*%\n{head}D10*\nX-999900000Y-999900000D02*\nX999900000Y-999900000D01*\n\
+        X999900000Y999900000D01*\nX-999900000Y999900000D01*\nX-999900000Y-999900000D01*\nM02*\n"
+    );
+    let drill = "M48\nMETRIC,TZ\nT1C0.3\n%\nT1\nX999.0Y999.0\nT0\nM30\n".to_string();
+    let files = [
+        ("a.gtl", top),
+        ("a.gts", mask),
+        ("a.gko", edge),
+        ("a.drl", drill),
+    ]
+    .map(|(n, t)| (n.to_string(), t.into_bytes()));
+    let f = tr_check::fab::read_fab(&files, 1600 * UM).unwrap();
+    assert!(!f.board.tracks().is_empty() && !f.board.outline().is_empty());
+    for p in tr_check::dfm::bundled_profiles() {
+        tr_check::fab::run_fab(&f, &p, &AtomicBool::new(false), &mut |_| {});
+    }
+    batch(&f.board);
 }
 
 /// One object too large for the polygon engine wherever it lies, but within the range of a board file.
