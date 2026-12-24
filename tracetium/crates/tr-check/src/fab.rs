@@ -25,6 +25,7 @@ use std::path::Path;
 use crate::dfm::{CheckState, DfmCheck, DfmResult, Profile};
 use tr_geom::boolean::{self, Shapes, IP};
 use tr_io_gerber::{read_excellon, read_gerber, Aperture, DrillHit, GObj, GShape, Image, Template};
+use tr_model::bounds::fits;
 use tr_model::{
     units, ArcEdge, Board, BoardBuilder, ComponentId, Contour, Coord, Expansion, Hole, HoleKind,
     Layer, NetId, PadShape, PadShapeKind, Point, RegionKind, Shape, Side, Vertex,
@@ -178,6 +179,68 @@ pub fn read_fab_dir(dir: &Path, default_thickness: Coord) -> Result<FabBoard, St
     read_fab(&files, default_thickness)
 }
 
+fn left_out(name: &str, n: usize, notes: &mut Vec<String>) {
+    if n > 0 {
+        notes.push(format!(
+            "{name}: {n} object(s) left out – a place or size is outside the coordinate range"
+        ));
+    }
+}
+
+/// Drop the holes with a place or diameter outside the coordinate range; how many.
+fn holes_in_range(d: &mut tr_io_gerber::DrillFile) -> usize {
+    let before = d.hits.len();
+    let tools = &d.tools;
+    d.hits.retain(|h| {
+        let place = match h {
+            DrillHit::Drill { at, .. } => fits(at),
+            DrillHit::Slot { a, b, .. } => fits(a) && fits(b),
+        };
+        place && tools.get(&h.tool()).is_some_and(|t| fits(&t.diameter))
+    });
+    before - d.hits.len()
+}
+
+/// Drop the objects with a place or an aperture outside the coordinate range; how many.
+fn objects_in_range(img: &mut Image) -> usize {
+    let sound: HashMap<_, bool> = img
+        .apertures
+        .iter()
+        .map(|(k, a)| {
+            let ok = match &a.template {
+                Template::Circle { d, hole } | Template::Polygon { d, hole, .. } => {
+                    fits(&[*d, *hole])
+                }
+                Template::Rect { w, h, hole } | Template::Obround { w, h, hole } => {
+                    fits(&[*w, *h, *hole])
+                }
+                Template::Macro { params, polys, .. } => {
+                    let near = |v: f64| v.abs() <= tr_model::bounds::LIMIT as f64;
+                    params.iter().all(|v| v.is_finite())
+                        && polys
+                            .iter()
+                            .all(|(_, p)| p.iter().all(|q| near(q.0) && near(q.1)))
+                }
+            };
+            (*k, ok)
+        })
+        .collect();
+    let before = img.objects.len();
+    img.objects.retain(|o| match &o.shape {
+        GShape::Flash { ap, at } => sound[ap] && fits(at),
+        GShape::Line { ap, a, b } => sound[ap] && fits(a) && fits(b),
+        GShape::Arc {
+            ap,
+            start,
+            end,
+            center,
+            ..
+        } => sound[ap] && fits(start) && fits(end) && fits(center),
+        GShape::Region(c) => fits(c),
+    });
+    before - img.objects.len()
+}
+
 /// Read fabrication files (name, bytes) into a board. `default_thickness` is used when no Gerber job file states
 /// the board thickness. Fails when no copper layer is found.
 pub fn read_fab(files: &[(String, Vec<u8>)], default_thickness: Coord) -> Result<FabBoard, String> {
@@ -194,7 +257,7 @@ pub fn read_fab(files: &[(String, Vec<u8>)], default_thickness: Coord) -> Result
                 Ok(v) => {
                     let g = &v["GeneralSpecs"];
                     thickness = g["BoardThickness"].as_f64().map(units::mm);
-                    job_layers = g["LayerNumber"].as_u64().map(|n| n as u8);
+                    job_layers = g["LayerNumber"].as_u64().and_then(|n| u8::try_from(n).ok());
                     uses.push(FabFileUse {
                         name: name.clone(),
                         what: "Gerber job".into(),
@@ -208,7 +271,8 @@ pub fn read_fab(files: &[(String, Vec<u8>)], default_thickness: Coord) -> Result
             continue;
         }
         if tr_io_gerber::looks_like_excellon(bytes) {
-            let d = read_excellon(bytes);
+            let mut d = read_excellon(bytes);
+            left_out(name, holes_in_range(&mut d), &mut notes);
             for l in d.notes.lines() {
                 notes.push(format!("{name}: {l}"));
             }
@@ -227,7 +291,8 @@ pub fn read_fab(files: &[(String, Vec<u8>)], default_thickness: Coord) -> Result
             });
             continue;
         }
-        let img = read_gerber(bytes, TOL);
+        let mut img = read_gerber(bytes, TOL);
+        left_out(name, objects_in_range(&mut img), &mut notes);
         let role = match img.file_function.as_deref() {
             Some(f) => role_from_function(f),
             None => match role_from_extension(name) {
@@ -304,7 +369,7 @@ pub fn read_fab(files: &[(String, Vec<u8>)], default_thickness: Coord) -> Result
         });
     }
     let thick = match thickness {
-        Some(t) if t > 0 => t,
+        Some(t) if t > 0 && fits(&t) => t,
         _ => {
             notes.push(format!(
                 "No Gerber job file states the board thickness: {} assumed (hole aspect ratio)",

@@ -9,6 +9,7 @@ mod common;
 
 mod batch;
 mod copper_options;
+mod damaged_values;
 mod dfm_sliver_raster;
 mod drc_correctness;
 mod fab_robust;

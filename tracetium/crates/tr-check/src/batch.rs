@@ -279,6 +279,7 @@ pub fn drc_violations(
     Vec<tr_geom::drc::Violation>,
     Vec<tr_geom::drc::Violation>,
 ) {
+    let board = &*board.bounded().0;
     let (poured, _) = poured_board(board);
     let (v, edge) = clearance_and_edge(board, &poured, true, true, false);
     (poured, v, edge)
@@ -1056,6 +1057,10 @@ pub fn run_batch(
     progress: &mut dyn FnMut(Progress),
 ) -> BatchResult {
     let mut res = BatchResult::default();
+    // what a damaged file put outside the coordinate range is left out and said
+    let (board, damaged) = board.bounded();
+    let board = &*board;
+    res.warnings.extend(damaged);
     let steps = 6;
     let mut step = 0;
     let mut next = |what: &str, progress: &mut dyn FnMut(Progress)| -> bool {

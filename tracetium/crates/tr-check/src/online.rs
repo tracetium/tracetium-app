@@ -316,6 +316,8 @@ impl OnlineDelta {
 /// The online check of one board (session state; holds no reference to the board).
 pub struct OnlineState {
     types: BTreeSet<RuleType>,
+    /// The board held places or sizes outside the coordinate range: the state is of its [`Board::bounded`] copy.
+    damaged: bool,
     tag: Tag,
     rule: ModelClearance,
     /// Poured view: pour fills as region pieces (clearance, board outline clearance).
@@ -428,6 +430,8 @@ impl OnlineState {
     }
 
     fn build(board: &Board, types: &BTreeSet<RuleType>) -> OnlineState {
+        let (board, said) = board.bounded();
+        let board = &*board;
         let types: BTreeSet<RuleType> = online_types().filter(|t| types.contains(t)).collect();
         let has = |t: RuleType| types.contains(&t);
         let rule = ModelClearance::new(board);
@@ -451,6 +455,7 @@ impl OnlineState {
         let check2 = OnlineCheck::full(&g2, board, &rule, None, &opts2);
         let mut s = OnlineState {
             types,
+            damaged: !said.is_empty(),
             tag: Tag::of(board),
             rule,
             poured: View {
@@ -601,6 +606,9 @@ impl OnlineState {
         ids: &[(ObjectId, ObjKind)],
     ) -> Option<&'static str> {
         let want: BTreeSet<RuleType> = online_types().filter(|t| types.contains(t)).collect();
+        if self.damaged || ids.iter().any(|(id, _)| !board.object_fits(*id)) {
+            return Some("an object of the board is outside the coordinate range");
+        }
         if want != self.types {
             return Some("the rule types to check changed");
         }

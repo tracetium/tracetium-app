@@ -791,7 +791,7 @@ pub fn check_board(board: &Board, l: &Limits) -> (Board, BTreeSet<RuleType>) {
                 width: Range3 {
                     min: w,
                     preferred: w,
-                    max: tr_model::units::mm(10_000.0),
+                    max: tr_model::bounds::LIMIT,
                 },
             },
             Scope::All,
@@ -1043,6 +1043,9 @@ pub fn run(
 ) -> DfmResult {
     let l = &profile.limits;
     let mut res = DfmResult::default();
+    let (board, damaged) = board.bounded();
+    let board = &*board;
+    res.notes.extend(damaged);
     const STEPS: usize = 9;
     macro_rules! step {
         ($n:expr, $what:expr) => {
@@ -1371,7 +1374,7 @@ fn aspect_ratio(c: &Ctx, l: &Limits) -> Vec<DfmFinding> {
 /// between them).
 pub fn span_depth(st: &tr_model::Stackup, from: u8, to: u8) -> Coord {
     let mut inside = false;
-    let mut depth = 0;
+    let mut depth: Coord = 0;
     for e in &st.entries {
         match e {
             tr_model::StackEntry::Copper {
@@ -1381,7 +1384,7 @@ pub fn span_depth(st: &tr_model::Stackup, from: u8, to: u8) -> Coord {
                     inside = true;
                 }
                 if inside {
-                    depth += thickness;
+                    depth = depth.saturating_add(*thickness);
                 }
                 if *index == to {
                     break;
@@ -1389,7 +1392,7 @@ pub fn span_depth(st: &tr_model::Stackup, from: u8, to: u8) -> Coord {
             }
             tr_model::StackEntry::Dielectric { thickness, .. } => {
                 if inside {
-                    depth += thickness;
+                    depth = depth.saturating_add(*thickness);
                 }
             }
         }

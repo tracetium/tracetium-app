@@ -261,8 +261,19 @@ impl<'b> Routed<'b> {
             .flatten()
             .copied()
             .collect();
-        for x in bb.min.x.div_euclid(CELL)..=bb.max.x.div_euclid(CELL) {
-            for y in bb.min.y.div_euclid(CELL)..=bb.max.y.div_euclid(CELL) {
+        let xs = bb.min.x.div_euclid(CELL)..=bb.max.x.div_euclid(CELL);
+        let ys = bb.min.y.div_euclid(CELL)..=bb.max.y.div_euclid(CELL);
+        // a box over more cells than are filled (an object as large as the coordinate range): the filled ones alone
+        if (xs.end() - xs.start() + 1) * (ys.end() - ys.start() + 1) > self.grid.len() as i64 {
+            for ((n, l, x, y), v) in &self.grid {
+                if (*n, *l) == (net, layer) && xs.contains(x) && ys.contains(y) {
+                    out.extend(v);
+                }
+            }
+            return out;
+        }
+        for x in xs {
+            for y in ys.clone() {
                 out.extend(self.grid.get(&(net, layer, x, y)).into_iter().flatten());
             }
         }

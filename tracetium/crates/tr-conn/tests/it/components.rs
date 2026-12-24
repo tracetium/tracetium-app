@@ -313,6 +313,17 @@ fn channel_copies_have_the_sheet_symbol_in_their_link_and_their_channel_designat
 
 #[test]
 fn the_footprint_models_pin_map_turns_pins_into_pads() {
+    mapped_pins(None);
+}
+
+/// A damaged file (QUEUE Q-434): a count far above the pads the record holds neither hangs nor changes them.
+#[test]
+fn a_damaged_pad_count_of_the_pin_map_keeps_the_pads_that_are_there() {
+    mapped_pins(Some(i64::MAX));
+}
+
+/// The pin map test design with `count` as every `DesImpCount` (`None`: the right one).
+fn mapped_pins(count: Option<i64>) {
     let mut b = B::default();
     let c = b.part("D1", "DDDDDDDD", "LED", 1, ["A", "K"], (0.0, 0.0));
     b.part("R1", "AAAAAAAA", "RES", 1, ["1", "2"], (300.0, 0.0)); // R1-1 on D1-K
@@ -340,7 +351,8 @@ fn the_footprint_models_pin_map_turns_pins_into_pads() {
         if let Some(p) = pin {
             e.props.set("DesIntf", p);
         }
-        e.props.set("DesImpCount", pads.len().to_string());
+        let count = count.unwrap_or(pads.len() as i64);
+        e.props.set("DesImpCount", count.to_string());
         for (k, p) in pads.iter().enumerate() {
             e.props.set(&format!("DesImp{k}"), *p);
         }

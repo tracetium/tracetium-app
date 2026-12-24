@@ -1802,6 +1802,9 @@ impl Footprint {
 
     fn taken(board: &Board, c: ComponentId, own_texts: bool) -> Option<Footprint> {
         let comp = board.component(c)?.clone();
+        if !tr_model::bounds::fits(&comp) || !tr_model::bounds::fits(&board.component_parts(c)) {
+            return None;
+        }
         let mut b = tr_model::BoardBuilder::from_board(board.clone());
         if comp.side == tr_model::Side::Bottom {
             b.flip_component(c, comp.position.x);
@@ -1994,7 +1997,12 @@ struct Cursor {
 
 impl Cursor {
     fn new(board: &Board, pl: &Placement) -> Cursor {
-        let bb = board.outline().bbox();
+        let bb = if tr_model::bounds::fits(board.outline()) {
+            board.outline().bbox()
+        } else {
+            // a damaged outline: the parts go where they go on a board without one
+            tr_model::Rect::EMPTY
+        };
         let (x0, y, w) = if bb.is_empty() {
             (0, 0, tr_model::mm(100.0))
         } else {
@@ -2316,6 +2324,16 @@ fn swap_footprint(
     Some(id)
 }
 
+/// `Err` when a damaged library footprint has a place or size outside the coordinate range: it cannot be placed.
+fn in_range(fp: &Footprint, name: &str) -> Result<(), String> {
+    if tr_model::bounds::fits(&fp.component) && tr_model::bounds::fits(&fp.parts) {
+        return Ok(());
+    }
+    Err(format!(
+        "footprint {name} has a place or size outside the coordinate range"
+    ))
+}
+
 /// Run the active rows in order on `b`. `gate(row)` says whether a row may run (Validate: every active row;
 /// Execute: active rows whose check passed); the result of every row that ran is returned by id.
 fn run(
@@ -2390,6 +2408,7 @@ fn run(
                         &d.designator,
                         &d.comment,
                     )?;
+                    in_range(&fp, &d.footprint)?;
                     let at = cursor.next(fp.bbox(), &d.doc, pl);
                     let id = place(b, &fp, d, at, pl);
                     added.insert(d.designator.clone(), id);
@@ -2448,6 +2467,14 @@ fn run(
                         ));
                     }
                     let id = now(&remap, *board);
+                    in_range(&fp, to)?;
+                    let old = b.board().component(id).ok_or("component is gone")?;
+                    if !tr_model::bounds::fits(old) {
+                        return Err(format!(
+                            "the place of {} on the board is outside the coordinate range",
+                            old.designator
+                        ));
+                    }
                     let n = swap_footprint(b, id, &fp, to, &d.footprint_library)
                         .ok_or("component is gone")?;
                     remap.insert(*board, n);
