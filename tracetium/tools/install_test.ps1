@@ -2293,7 +2293,7 @@ function Read-M1Out([string]$rel) {
 $m1G1 = Read-M1Out "Gerber\copper_l1.gbr"; $m1G2 = Read-M1Out "Gerber\copper_l2.gbr"; $m1Drl = Read-M1Out "Gerber\drill_pth.drl"
 $m1OutG1 = $m1G1.Contains("%TF.FileFunction,Copper,L1,Top") -and $m1G1.Contains("%TO.N,VCC*%")
 $m1OutG2 = $m1G2.Contains("%TF.FileFunction,Copper,L2,Bot") -and $m1G2.Contains("%TO.N,GND*%") -and (-not $m1G2.Contains("%TO.N,VCC*%"))
-$m1OutDrl = $m1Drl.Contains("T1C0.7112") -and $m1Drl.Contains("X51.0Y51.0") -and $m1Drl.Contains("X63.5Y51.0") -and (([regex]::Matches($m1Drl, "(?m)^X[0-9.]+Y[0-9.]+\r?$")).Count -eq 3)
+$m1OutDrl = $m1Drl.Contains("T1C0.711200") -and $m1Drl.Contains("X51.000000Y51.000000") -and $m1Drl.Contains("X63.500000Y51.000000") -and (([regex]::Matches($m1Drl, "(?m)^X[0-9.]+Y[0-9.]+\r?$")).Count -eq 3)
 $m1PpL = @((Read-M1Out "Pick Place\Pick Place for PCB1.csv") -split "\r?\n" | Where-Object { $_ -ne "" } | ForEach-Object { ($_ -split ",")[0] })
 $m1PpWant = @(1..20 | ForEach-Object { "R$_" } | Sort-Object)
 $m1OutPp = ($m1PpL.Count -eq 21) -and ($m1PpL[0] -eq "Designator") -and ((@($m1PpL[1..20] | Sort-Object) -join ",") -eq ($m1PpWant -join ","))
