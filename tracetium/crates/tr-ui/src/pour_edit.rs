@@ -168,6 +168,23 @@ pub(crate) fn drop_pour_tracks(b: &mut tr_model::BoardBuilder, ids: &[PolygonId]
     }
 }
 
+/// Put the pours `ids` behind all others in the pour order of `b`, each group keeping its own order. The pour index
+/// decides only between pours that are poured together: the copper of a pour that stays as it is is an obstacle also
+/// when its index is higher (measured with Repour Selected and Repour Modified, Q-438).
+pub(crate) fn pour_after_the_others(b: &mut tr_model::BoardBuilder, ids: &[PolygonId]) {
+    let order = tr_geom::model::pour_order(b.board());
+    let (again, others): (Vec<PolygonId>, Vec<PolygonId>) =
+        order.into_iter().partition(|id| ids.contains(id));
+    if again.is_empty() || others.is_empty() {
+        return;
+    }
+    for (n, id) in others.into_iter().chain(again).enumerate() {
+        if let Some(p) = b.polygon_mut(id) {
+            p.settings.priority = n as u32;
+        }
+    }
+}
+
 /// Apply a change `f` of the pours `ids` (net, layer, settings, outline, order, shelving …) as ONE undo step
 /// `label`. With `auto_repour` the step also holds the repour of the pours that poured around the old copper, of
 /// the changed pours and of what pours around them now; without it the copper stays and the pours are listed as
@@ -2295,6 +2312,66 @@ mod tests {
             repour_set(&board, &[first], Rect::EMPTY),
             vec![first, a, chained]
         );
+    }
+
+    /// Repour Selected as measured (Q-438): a 400 × 300 mil pour with the lower pour index and a 400 × 100 one,
+    /// overlapping by 100 × 100, both whole before. The selected ones follow the index among themselves and give way
+    /// to the copper of the other one, whatever its index; the other one stays as it is.
+    #[test]
+    fn repour_selected_gives_way_to_the_copper_of_the_others() {
+        for one_net in [true, false] {
+            let mut b = BoardBuilder::new(2, tr_model::units::mm(1.6));
+            let gap = tr_model::units::mil(10.0);
+            b.add_rule(
+                "gap",
+                1,
+                tr_model::Scope::All,
+                tr_model::Scope::All,
+                tr_model::RuleKind::Clearance { gap },
+            );
+            let gnd = b.net("GND");
+            let nets = [gnd, if one_net { gnd } else { b.net("VCC") }];
+            let mut add = |name: &str, i: usize, c: [f64; 4], index| {
+                let mut set = PourSettings {
+                    priority: index,
+                    remove_dead_copper: false,
+                    ..Default::default()
+                };
+                set.set_pour_over(tr_model::PourOver::Nothing);
+                let (x0, y0) = (tr_model::units::mil(c[0]), tr_model::units::mil(c[1]));
+                let (x1, y1) = (tr_model::units::mil(c[2]), tr_model::units::mil(c[3]));
+                let o = Contour::rect(Rect::new(Point::new(x0, y0), Point::new(x1, y1)));
+                let whole = vec![tr_model::Shape::new(o.clone())];
+                let id = b.add_polygon(name, Layer::Copper(0), o, Some(nets[i]), set);
+                b.polygon_mut(id).unwrap().fill = Some(whole);
+                id
+            };
+            let large = add("large", 0, [0.0, 0.0, 400.0, 300.0], 3);
+            let small = add("small", 1, [300.0, 100.0, 700.0, 200.0], 4);
+            let board = b.build();
+            let mil2 = |b: &Board, id| {
+                let ring = |c: &Contour| c.signed_area().abs();
+                let of =
+                    |s: &tr_model::Shape| ring(&s.outer) - s.holes.iter().map(ring).sum::<f64>();
+                let fill = b.polygon(id).unwrap().fill.iter().flatten();
+                fill.map(of).sum::<f64>() / (tr_model::units::mil(1.0) as f64).powi(2)
+            };
+            for (ids, want) in [
+                (vec![large, small], [120000.0, 28980.0]),
+                (vec![small], [120000.0, 28980.0]),
+                (vec![large], [106782.0, 40000.0]),
+            ] {
+                let (out, n) = crate::repour(&board, Some(&ids));
+                assert_eq!(n, ids.len());
+                for (id, want) in [(large, want[0]), (small, want[1])] {
+                    let got = mil2(&out, id);
+                    assert!((got - want).abs() < 60.0, "{ids:?}: {got}, measured {want}");
+                    // the pour order of the board itself stays
+                    let index = |b: &Board| b.polygon(id).unwrap().settings.priority;
+                    assert_eq!(index(&out), index(&board));
+                }
+            }
+        }
     }
 
     /// A pour turned while it is moved: about the centre of its outline box; L goes to the other side mirrored.
