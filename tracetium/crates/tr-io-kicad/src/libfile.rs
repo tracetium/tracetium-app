@@ -256,6 +256,7 @@ pub fn read_footprint_text(text: &str) -> Result<LibFootprint, FootprintFileErro
     if version > NEWEST_FP_VERSION {
         return Err(FootprintFileError::TooNew(version));
     }
+    crate::range::check(root, src).map_err(FootprintFileError::Unreadable)?;
     let name = root.arg(src, 0).unwrap_or_default().into_owned();
     let description = root
         .prop(src, "descr")

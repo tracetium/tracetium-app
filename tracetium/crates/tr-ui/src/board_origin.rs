@@ -27,8 +27,11 @@ fn has_marker(doc: &str) -> bool {
     project::footprint_key(doc).is_none() && !crate::kicad::is_kicad_document(doc)
 }
 
-/// Draw the marker of the relative origin over the canvas of board `doc`: a circle with a cross, the same size at every
-/// zoom. On screen only, never in an output.
+/// Radius of the marker on the screen, in points.
+const RADIUS: f32 = 20.5;
+
+/// Draw the marker of the relative origin over the canvas of board `doc`: a white circle with an X in it, line 1,
+/// about 41 across at every zoom, at 0/0 too (measured with RefEDA 26.10). On screen only, never in an output.
 pub(crate) fn paint(
     ui: &egui::Ui,
     painter: &egui::Painter,
@@ -38,15 +41,13 @@ pub(crate) fn paint(
 ) {
     let at = board.origin();
     let c = view.to_screen(at);
-    let drawn = has_marker(doc) && view.screen.expand(12.0).contains(c);
+    let drawn = has_marker(doc) && view.screen.expand(RADIUS).contains(c);
     if drawn {
-        let halo = egui::Stroke::new(3.0, egui::Color32::from_black_alpha(150));
-        let line = egui::Stroke::new(1.2, tr_render::palette::PCB_ORIGIN_MARKER);
-        for stroke in [halo, line] {
-            painter.circle_stroke(c, 6.0, stroke);
-            for arm in [egui::vec2(11.0, 0.0), egui::vec2(0.0, 11.0)] {
-                painter.line_segment([c - arm, c + arm], stroke);
-            }
+        let line = egui::Stroke::new(1.0, tr_render::palette::PCB_ORIGIN_MARKER);
+        painter.circle_stroke(c, RADIUS, line);
+        let arm = RADIUS * std::f32::consts::FRAC_1_SQRT_2;
+        for arm in [egui::vec2(arm, arm), egui::vec2(arm, -arm)] {
+            painter.line_segment([c - arm, c + arm], line);
         }
     }
     ui.data_mut(|d| d.insert_temp(marker_id(doc), drawn.then_some(at)));

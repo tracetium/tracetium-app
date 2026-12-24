@@ -20,6 +20,7 @@ fn batch(b: &Board, types: &BTreeSet<RuleType>) -> Vec<Violation> {
             zero_hole_pads: false,
             broken_planes: false,
             dead_copper: None,
+            angle_tolerance: 0.0,
             parallel: false,
         },
         &AtomicBool::new(false),
