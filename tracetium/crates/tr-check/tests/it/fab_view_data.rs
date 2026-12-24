@@ -4,7 +4,7 @@
 use crate::common::{p, MM, UM};
 use tr_check::fab::{build_fab_board, image_area, image_shapes, read_fab};
 use tr_check::fab_view_data::{
-    read_fab_set, FabFunction, FabKind, FabObject, FabSet, FunctionSource,
+    read_fab_set, FabContent, FabFunction, FabKind, FabObject, FabSet, FunctionSource,
 };
 use tr_model::{
     Board, BoardBuilder, Contour, CopperKind, Hole, HoleKind, Layer, PadShape, Point, PourSettings,
@@ -608,4 +608,38 @@ fn the_areas_of_a_net_are_its_copper_and_holes_only() {
     }
     let stopped = set.object_areas(&set.net_objects("GND"), 2 * UM, &|| true);
     assert!(stopped.len() < gnd.len());
+}
+
+/// A plane with thousands of openings: they are cut together, not one by one over the whole layer (4 000 took 19 s in an
+/// optimised build). What is drawn after them stays, also inside an opening.
+#[test]
+fn a_plane_with_thousands_of_openings_is_ready_at_once() {
+    use std::fmt::Write;
+    const SIDE: usize = 64;
+    let mut text =
+        String::from("%FSLAX46Y46*%\n%MOMM*%\n%ADD10C,0.5*%\n%ADD11C,0.2*%\nG01*\nG36*\n");
+    text += "X0Y0D02*\nX64000000Y0D01*\nX64000000Y64000000D01*\nX0Y64000000D01*\nX0Y0D01*\nG37*\n";
+    let flash = |text: &mut String, i: usize| {
+        let at = |k: usize| k * 1_000_000 + 500_000;
+        writeln!(text, "X{}Y{}D03*", at(i % SIDE), at(i / SIDE)).unwrap();
+    };
+    text += "%LPC*%\nD10*\n";
+    (0..SIDE * SIDE).for_each(|i| flash(&mut text, i));
+    text += "%LPD*%\nD11*\n";
+    flash(&mut text, 0);
+    text += "%LPC*%\nD10*\n";
+    flash(&mut text, 1);
+    text += "M02*\n";
+    let set = read_fab_set(&[("copper_l1.gbr".into(), text.into_bytes())]);
+    let FabContent::Gerber(image) = &set.files[0].content else {
+        panic!("a Gerber file")
+    };
+    let start = std::time::Instant::now();
+    let shapes = image_shapes(image, UM);
+    let took = start.elapsed();
+    // the plane and the island in its first opening
+    assert_eq!(shapes.len(), 2);
+    let holes: usize = shapes.iter().map(|s| s.holes.len()).sum();
+    assert_eq!(holes, SIDE * SIDE);
+    assert!(took.as_secs() < 10, "{took:?}");
 }

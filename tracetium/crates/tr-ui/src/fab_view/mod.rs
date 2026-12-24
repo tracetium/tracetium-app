@@ -411,6 +411,8 @@ impl Ready {
 
     /// Take file `i` for `function` (`None` = for what the file, the job file or its name says).
     pub fn set_function(&mut self, i: usize, function: Option<FabFunction>) {
+        // the marks belong to the layers as they were
+        self.dfm = None;
         let set = Arc::make_mut(&mut self.set);
         match function {
             Some(f) => {
