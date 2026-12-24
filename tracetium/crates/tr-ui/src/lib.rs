@@ -1189,6 +1189,7 @@ fn begin_guide_drag(
 }
 
 fn end_board_drag(ui: &egui::Ui, doc: &str, lb: &mut project::LoadedBoard, auto_repour: bool) {
+    pin_place::end_drag_axis(ui, doc);
     let comps: Vec<tr_model::ComponentId> = lb
         .ed
         .drag_state()
@@ -12586,7 +12587,13 @@ impl Viewer<'_> {
                     }
                     let depth = ed.undo_depth();
                     ed.orthogonal_drag = !self.drag_any_angle;
-                    ed.drag_begin(sel, "Move");
+                    // Q-293: Ctrl held when the drag starts – only the selection moves, its wires stay (Ctrl + click
+                    // without a move is a click: it adds to the selection, above)
+                    if mods.ctrl || mods.command {
+                        ed.drag_begin_alone(sel, "Move");
+                    } else {
+                        ed.drag_begin(sel, "Move");
+                    }
                     ui.memory_mut(|m| {
                         m.data.insert_temp(egui::Id::new(("drag0", doc)), start);
                         m.data
@@ -12736,6 +12743,7 @@ impl Viewer<'_> {
                 if (ksp || kx || ky || kcw) && !ed.resizing() {
                     let ids: Vec<tr_model::sch::SchId> = sel.clone();
                     if !ids.is_empty() {
+                        let alone = ed.dragging_alone();
                         ed.drag_end();
                         // about the grab point (the point of the objects under the cursor), as the reference tool does
                         let c = tr_model::units::Point::new(snap(start.x), snap(start.y)) + d;
@@ -12746,7 +12754,11 @@ impl Viewer<'_> {
                         } else {
                             ed.mirror(&ids, c, kx, if kx { "Mirror X" } else { "Mirror Y" });
                         }
-                        ed.drag_begin(&ids, "Move");
+                        if alone {
+                            ed.drag_begin_alone(&ids, "Move");
+                        } else {
+                            ed.drag_begin(&ids, "Move");
+                        }
                         let s2 = start + d;
                         ui.memory_mut(|m| m.data.insert_temp(egui::Id::new(("drag0", doc)), s2));
                     }
@@ -15117,12 +15129,13 @@ impl Viewer<'_> {
             ),
         };
         let label = format!(
-            "3D view · {} triangles · {} bodies · {how} · {} · {} smooth-shaded · {} solder-mask",
+            "3D view · {} triangles · {} bodies · {how} · {} · {} smooth-shaded · {} solder-mask · {} bottom bodies",
             scene.tris.len(),
             scene.bodies,
             cam.orientation_label(),
             scene.smooth,
-            scene.mask
+            scene.mask,
+            scene.bottom_bodies
         );
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Other, true, &label));
         painter.text(
@@ -18260,7 +18273,9 @@ impl Viewer<'_> {
                         let d = match ui.input(|i| i.pointer.interact_pos()) {
                             Some(p) => {
                                 let w = view.to_world(p);
-                                snap_d(w, tr_model::Point::new(w.x - st.at.x, w.y - st.at.y))
+                                let d = tr_model::Point::new(w.x - st.at.x, w.y - st.at.y);
+                                let from = lb.ed.drag_state().map(|x| x.1);
+                                pin_place::drag_axis(ui, doc, from, snap_d(w, d))
                             }
                             None => lb.ed.drag_state().map_or(tr_model::Point::ORIGIN, |x| x.1),
                         };
@@ -18449,7 +18464,8 @@ impl Viewer<'_> {
                         tr_model::Point::new(w.x - start.x, w.y - start.y),
                         comp,
                     );
-                    lb.ed.drag_to(d);
+                    let from = lb.ed.drag_state().map(|x| x.1);
+                    lb.ed.drag_to(pin_place::drag_axis(ui, doc, from, d));
                 }
                 let follow_id = egui::Id::new(("bfollow", doc));
                 if ui.memory(|m| m.data.get_temp::<bool>(follow_id).unwrap_or(false)) {
@@ -18465,6 +18481,8 @@ impl Viewer<'_> {
                 } else if resp.drag_stopped() || !ui.input(|i| i.pointer.primary_down()) {
                     end_board_drag(ui, doc, lb, !self.board_defaults.no_auto_repour);
                 }
+            } else {
+                pin_place::end_drag_axis(ui, doc);
             }
             if resp.hovered() {
                 let (undo, redo, save) = ui.input(|i| {

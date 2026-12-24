@@ -609,6 +609,7 @@ fn check_path(path: &str) -> Result<(), String> {
 /// The checked harness library list, order kept: every path relative with `/`, none twice.
 pub(crate) fn harness_library_list(paths: &[&str]) -> Result<Vec<String>, Fault> {
     let mut list: Vec<String> = Vec::with_capacity(paths.len());
+    let mut seen = BTreeSet::new();
     for path in paths {
         check_path(path).map_err(|why| {
             Fault::new(
@@ -617,7 +618,7 @@ pub(crate) fn harness_library_list(paths: &[&str]) -> Result<Vec<String>, Fault>
                 format!("a harness library path {why}"),
             )
         })?;
-        if list.iter().any(|earlier| earlier == path) {
+        if !seen.insert(*path) {
             return Err(Fault::new(
                 ErrorKind::Value,
                 "harness_libraries",
