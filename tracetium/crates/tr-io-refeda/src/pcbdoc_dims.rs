@@ -17,6 +17,11 @@ use tr_dim::{
 use tr_model::sch::Props;
 use tr_model::{Arc, Board, Coord, DimArc, DimLine, DimText, Dimension, Font, Layer, Point};
 
+/// The step of the directions of a radius or a diameter when the record names none, in degrees (measured).
+const DEFAULT_ANGLE_STEP: f64 = 45.0;
+/// A stored step of 0 turns every direction to 0 degrees (measured): the same as a step above any angle.
+const LEVEL_STEP: f64 = 720.0;
+
 /// Kind number of a standard dimension.
 pub(crate) const STANDARD: u8 = 8;
 
@@ -45,21 +50,19 @@ pub(crate) fn dimension_of_record<'b>(
     let style = rec.style(kind);
     let words = rec.words("TEXTFORMAT");
     let measure = |w: &str| rec.text_box(w);
-    let attached_arc = || {
-        let arc = (rec.word("REFERENCE0OBJECTSTRING") == "Arc")
-            .then(|| rec.word("REFERENCE0PRIM").parse().ok())
-            .flatten()
-            .and_then(arc_of)
-            .filter(|a| (0..=MAX_COORD).contains(&a.radius) && in_range(a.center));
-        arc.ok_or("the arc it measures is not in the file")
-    };
+    let arc = (rec.word("REFERENCE0OBJECTSTRING") == "Arc")
+        .then(|| rec.word("REFERENCE0PRIM").parse().ok())
+        .flatten()
+        .and_then(arc_of)
+        .filter(|a| (0..=MAX_COORD).contains(&a.radius) && in_range(a.center));
+    let attached_arc = || arc.ok_or("the arc it measures is not in the file");
     let radial = || -> Result<Radial, String> {
         Ok(Radial {
             center: rec.point("REFERENCE0POINT")?,
             radius: attached_arc()?.radius,
             knee: rec.point("REFERENCE1POINT")?,
             text_at: rec.point("TEXT")?,
-            angle_step: rec.number("ANGLESTEP"),
+            angle_step: rec.angle_step(),
             stored_text: rec.stored_text(1),
             style: style.clone(),
         })
@@ -155,7 +158,9 @@ pub(crate) fn dimension_of_record<'b>(
     }
     .map_err(|e| e.to_string())?;
     let missing = drawn.findings.iter().filter_map(|f| missing(*f)).collect();
-    Ok((rec.dimension(layer, kind, &drawn), missing))
+    let mut dimension = rec.dimension(layer, kind, &drawn);
+    dimension.measured_arc = arc.map(|a| a.id);
+    Ok((dimension, missing))
 }
 
 /// What the picture lacks for a finding; `None` when everything is drawn and only the exact place is unsure.
@@ -209,6 +214,15 @@ impl<'a> Record<'a> {
         self.word(key).parse().unwrap_or(0.0)
     }
 
+    fn angle_step(&self) -> f64 {
+        match self.keys.contains_key("ANGLESTEP") {
+            false => DEFAULT_ANGLE_STEP,
+            true => Some(self.number("ANGLESTEP"))
+                .filter(|s| *s != 0.0)
+                .unwrap_or(LEVEL_STEP),
+        }
+    }
+
     /// The position in the keys `x` and `y`, from the anchor.
     fn pair(&self, x: &str, y: &str) -> Result<Point, String> {
         if !(self.keys.contains_key(x) && self.keys.contains_key(y)) {
@@ -243,7 +257,11 @@ impl<'a> Record<'a> {
         let point = self.point(&format!("REFERENCE{k}POINT"))?;
         let at = Point::new(point.x + self.anchor.x, point.y + self.anchor.y);
         let object = self.word(&format!("REFERENCE{k}OBJECTSTRING"));
-        let edge = crate::pcbdoc::reference_edge(object, at, normal, self.board);
+        let mate = (self.word("DIMENSIONKIND") == "2")
+            .then(|| self.point(&format!("REFERENCE{}POINT", k ^ 1)).ok())
+            .flatten()
+            .map(|p| Point::new(p.x + self.anchor.x, p.y + self.anchor.y));
+        let edge = crate::pcbdoc::reference_edge(object, at, mate, normal, self.board);
         Ok(Reference {
             point,
             edge: edge.map(|e| (e as Coord).clamp(0, MAX_COORD)),
@@ -303,6 +321,11 @@ impl<'a> Record<'a> {
             },
             precision: self.word("TEXTPRECISION").parse().unwrap_or(2),
         };
+        // RefEDA adds this prefix to a radius whose record names none
+        let named = ["TEXTPREFIX", "TEXTPREFIXUNIV", "UNICODE__TEXTPREFIX"];
+        if kind == 3 && !named.iter().any(|k| self.keys.contains_key(*k)) {
+            format.prefix = "R ".into();
+        }
         // an angle is written by a pattern with whole degrees, whatever TEXTPRECISION says
         if kind == 2 {
             if let Some((before, after)) = self.words("TEXTFORMAT").split_once("%d") {
@@ -434,6 +457,7 @@ impl<'a> Record<'a> {
             }
         });
         let mut out = Dimension {
+            measured_arc: None,
             layer,
             kind,
             text: texts.next(),

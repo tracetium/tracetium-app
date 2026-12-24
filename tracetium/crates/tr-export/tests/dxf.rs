@@ -53,6 +53,7 @@ fn the_arc_of_a_dimension_is_two_bulges() {
     let mut b = Board::builder(2, mm(1.6));
     let before = board_dxf(&b.board().clone()).1.entities;
     b.push_dimension(tr_model::Dimension {
+        measured_arc: None,
         layer: Layer::Mechanical(13),
         kind: 2,
         lines: Vec::new(),

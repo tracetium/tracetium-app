@@ -11,8 +11,8 @@ pub(super) fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
 
 /// Q-137: DimensionKinds/DimensionKinds.PrjPcb of the sample folder has one dimension of each kind that a file holds as
 /// a record only. A click on the arc of the angular one and on the line of the radial one selects them (Properties
-/// names the kind), the leader is exploded into free primitives, saved. The install tests look for the seven records
-/// that stay and for the leader's words among the texts.
+/// names the kind), the leader is exploded into free primitives, the arc of the radial one is deleted, saved. The
+/// install tests look for the six records that stay and for the leader's words among the texts.
 fn dimension_kinds(arg: &str) -> Vec<(String, Step)> {
     let k = |name: &str, s: Step| (c(name), s);
     let pcb = c("DimensionKinds.PcbDoc");
@@ -50,7 +50,7 @@ fn dimension_kinds(arg: &str) -> Vec<(String, Step)> {
         k("settle (view fitted)", Step::Frames(10)),
         click("click the arc 10 degrees after its start", 744.683, 460.777),
         shows("Angular"),
-        click("click the level part of the radial line", 1850.0, 900.0),
+        click("click the level part of the radial line", 1850.0, 800.0),
         shows("Radial"),
         click("click the level part of the leader", 350.0, 1700.0),
         shows("Leader"),
@@ -63,6 +63,24 @@ fn dimension_kinds(arg: &str) -> Vec<(String, Step)> {
         k(
             "Messages: exploded",
             Step::WaitPrefix(c("Explode Dimension: 1 dimension(s) →")),
+        ),
+        // only the radius measures this arc; the dimensions of the later arcs get the new numbers of theirs
+        click("click the arc that the radius measures", 1312.061, 431.596),
+        k(
+            "Delete",
+            Step::Key(egui::Key::Delete, egui::Modifiers::NONE),
+        ),
+        k(
+            "the question names one dimension",
+            Step::WaitPrefix(c("1 dimension(s) reference the object(s)")),
+        ),
+        k("settle (window sized)", Step::Frames(3)),
+        k("the question about the radius › No", Step::Click(c("No"))),
+        k(
+            "Messages: the radius went with its arc",
+            Step::WaitPrefix(c(
+                "Delete: 1 object(s), with 1 dimension(s) that measured an arc",
+            )),
         ),
         k("File", Step::Click(c("File"))),
         k("File › Save", Step::Click(c("Save  Ctrl+S"))),

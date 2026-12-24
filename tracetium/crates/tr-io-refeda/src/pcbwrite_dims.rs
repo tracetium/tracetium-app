@@ -1,0 +1,376 @@
+//! Attached dimensions in the writer: their references name objects by record index, and what they show follows from
+//! the objects.
+
+use crate::pcbdoc::dimension_lines;
+use crate::pcbdoc_follow::detach_reference;
+use crate::pcbwrite::{mil_text, Structure};
+use crate::records::parse_props;
+use std::collections::{BTreeSet, HashMap};
+use tr_model::sch::Props;
+use tr_model::{Board, BoardBuilder, Point};
+
+fn err(why: &str) -> crate::Error {
+    crate::Error::Format(why.into())
+}
+
+/// Record indices that leave the file, for the object kinds a dimension can be attached to.
+pub(crate) struct Gone<'a> {
+    pub arcs: &'a BTreeSet<usize>,
+    pub pads: &'a BTreeSet<usize>,
+    pub tracks: &'a BTreeSet<usize>,
+}
+
+impl Gone<'_> {
+    pub fn is_empty(&self) -> bool {
+        self.arcs.is_empty() && self.pads.is_empty() && self.tracks.is_empty()
+    }
+
+    fn of_object(&self, id: &str) -> Option<&BTreeSet<usize>> {
+        Some(match id.trim() {
+            "1" => self.arcs,
+            "2" => self.pads,
+            "4" => self.tracks,
+            _ => return None,
+        })
+    }
+}
+
+const REFERENCE_KEYS: [&str; 4] = ["OBJECTSTRING", "OBJECTID", "PRIM", "ANCHOR"];
+
+/// The numbers of the references that `keys` hold, with their record index.
+fn reference_indices(keys: &[(String, String)]) -> Vec<(usize, String)> {
+    keys.iter()
+        .filter_map(|(k, v)| {
+            let n = k.strip_prefix("REFERENCE")?.strip_suffix("PRIM")?;
+            Some((n.parse().ok()?, v.trim().to_string()))
+        })
+        .collect()
+}
+
+fn value<'a>(keys: &'a [(String, String)], key: &str) -> Option<&'a str> {
+    let found = keys.iter().find(|(k, _)| k == key);
+    found.map(|(_, v)| v.trim())
+}
+
+/// `keys` after the records `gone` left the file: a reference to a later record gets its new index, one to a removed
+/// record becomes a free point.
+fn renumbered(keys: &[(String, String)], gone: &Gone) -> Vec<(String, String)> {
+    let mut out = keys.to_vec();
+    for (n, index) in reference_indices(keys) {
+        let id = value(keys, &format!("REFERENCE{n}OBJECTID"));
+        let (Some(set), Ok(index)) = (id.and_then(|i| gone.of_object(i)), index.parse::<usize>())
+        else {
+            continue;
+        };
+        if set.contains(&index) {
+            detach_reference(&mut out, n);
+        } else {
+            let new = index - set.range(..index).count();
+            let key = format!("REFERENCE{n}PRIM");
+            if let Some(e) = out.iter_mut().find(|(k, _)| *k == key) {
+                e.1 = new.to_string();
+            }
+        }
+    }
+    out
+}
+
+/// A record body with the references of [`renumbered`], its other bytes unchanged; `None` when no reference changes.
+fn renumbered_body(body: &[u8], gone: &Gone) -> Option<Vec<u8>> {
+    let keys = parse_props(body).0;
+    let new = renumbered(&keys, gone);
+    let mut changed = keys.iter().zip(&new).filter(|(a, b)| a != b).peekable();
+    changed.peek()?;
+    let changed: HashMap<&[u8], &str> = changed
+        .map(|(_, (k, v))| (k.as_bytes(), v.as_str()))
+        .collect();
+    let end = body.iter().position(|b| *b == 0).unwrap_or(body.len());
+    let mut out = Vec::with_capacity(body.len() + 16);
+    for (n, part) in body[..end].split(|b| *b == b'|').enumerate() {
+        if n > 0 {
+            out.push(b'|');
+        }
+        let key = part.split(|b| *b == b'=').next().unwrap_or(&[]);
+        match changed.get(key) {
+            Some(v) => {
+                out.extend_from_slice(key);
+                out.push(b'=');
+                out.extend_from_slice(v.as_bytes());
+            }
+            None => out.extend_from_slice(part),
+        }
+    }
+    out.extend_from_slice(&body[end..]);
+    Some(out)
+}
+
+/// The edited record `keys` with the references that were not edited (the same in `old`, the record as it was read)
+/// taken from `now`, the record as the file will hold it: other records may have left the file since.
+fn with_references(
+    keys: &[(String, String)],
+    old: &[(String, String)],
+    now: &[(String, String)],
+) -> Vec<(String, String)> {
+    let mut out = keys.to_vec();
+    for (n, _) in reference_indices(keys) {
+        let names = REFERENCE_KEYS.map(|k| format!("REFERENCE{n}{k}"));
+        if names.iter().any(|k| value(keys, k) != value(old, k)) {
+            continue;
+        }
+        for name in names {
+            let new = now.iter().find(|(k, _)| *k == name);
+            if let (Some(e), Some((_, v))) = (out.iter_mut().find(|(k, _)| *k == name), new) {
+                e.1.clone_from(v);
+            }
+        }
+    }
+    out
+}
+
+/// What a file with the objects of `edited` and the records `written` shows for its attached dimensions: each drawn
+/// again from its record. One
+/// whose arc is gone is not drawn, its record stays in the file. `None` when nothing differs from `edited`.
+pub(crate) fn as_read_back(
+    edited: &Board,
+    copper: &HashMap<u8, u8>,
+    written: &KeptRecords,
+) -> Option<Board> {
+    let mut b = BoardBuilder::from_board(edited.clone());
+    let mut changed = false;
+    for k in (0..edited.dimensions().len()).rev() {
+        if !edited.dimension_is_associative(k) {
+            continue;
+        }
+        let kept = edited.dimension_source(k).and_then(|s| written.get(&s));
+        let record = kept.map(|r| r.as_slice());
+        let record = record.or_else(|| edited.dimension_record(k));
+        let Some(keys) = record.or_else(|| edited.dimension_file_record(k)) else {
+            continue;
+        };
+        let keys = keys.to_vec();
+        let d = &edited.dimensions()[k];
+        match dimension_lines(&Props(keys.clone()), copper, edited, d.measured_arc) {
+            Some(new) if new == *d => {}
+            Some(new) => {
+                b.replace_dimension(k, new, keys);
+                changed = true;
+            }
+            None => {
+                b.remove_dimension(k);
+                changed = true;
+            }
+        }
+    }
+    changed.then(|| b.build())
+}
+
+/// Edited file dimensions: `Dimensions6` record index → (index into `Board::dimensions`, edited record) – QUEUE Q-024.
+pub(crate) type DimEdits = std::collections::BTreeMap<usize, (usize, Vec<(String, String)>)>;
+
+/// Records of a `Dimensions6/Data` stream: `u16 tag | u32 len | |K=V|…\0` (tag = the kind of the dimension).
+pub(crate) fn dimension_frames(data: &[u8]) -> usize {
+    let mut i = 0usize;
+    let mut n = 0usize;
+    while i + 6 <= data.len() {
+        let len = u32::from_le_bytes([data[i + 2], data[i + 3], data[i + 4], data[i + 5]]) as usize;
+        i = (i + 6 + len).min(data.len());
+        n += 1;
+    }
+    n
+}
+
+/// `b` = `a` moved by some vector (lines, text position; everything else equal) → that vector.
+pub(crate) fn dimension_translation(
+    a: &tr_model::Dimension,
+    b: &tr_model::Dimension,
+) -> Option<Point> {
+    let d = b.first_point()? - a.first_point()?;
+    let mut m = a.clone();
+    m.shift(d);
+    (&m == b && d != Point::ORIGIN).then_some(d)
+}
+
+/// Axis of a `Dimensions6` coordinate key: 0 = x, 1 = y (X1 / Y1 / X2 / Y2, LX / LY / HX / HY, TEXTX / TEXTY,
+/// TEXTnX / TEXTnY, REFERENCEnPOINTX / Y); `None` for every other key.
+fn dimension_coord_axis(k: &str) -> Option<usize> {
+    let axis = |c: char| match c {
+        'X' => Some(0),
+        'Y' => Some(1),
+        _ => None,
+    };
+    match k {
+        "X1" | "X2" | "LX" | "HX" => return Some(0),
+        "Y1" | "Y2" | "LY" | "HY" => return Some(1),
+        _ => {}
+    }
+    // the line of each distance of a baseline dimension: TEXTLOCATIONSXn, TEXTLOCATIONSYn
+    if let Some(r) = k.strip_prefix("TEXTLOCATIONS") {
+        let n = r.trim_start_matches(['X', 'Y']);
+        let one_axis = r.len() == n.len() + 1 && !n.is_empty();
+        return (one_axis && n.chars().all(|c| c.is_ascii_digit()))
+            .then(|| axis(r.chars().next()?))
+            .flatten();
+    }
+    let last = k.chars().last()?;
+    if let Some(mid) = k.strip_prefix("TEXT").map(|r| &r[..r.len() - 1]) {
+        if mid.chars().all(|c| c.is_ascii_digit()) {
+            return axis(last);
+        }
+    }
+    if let Some(r) = k.strip_prefix("REFERENCE") {
+        let r = &r[..r.len() - 1];
+        if let Some(n) = r.strip_suffix("POINT") {
+            if !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) {
+                return axis(last);
+            }
+        }
+    }
+    None
+}
+
+/// Shift every coordinate key of a dimension record by `d` (values written like the file: `1234.5678mil`).
+pub(crate) fn shift_dimension_kv(kv: &mut [(String, String)], d: Point) {
+    for (k, v) in kv.iter_mut() {
+        if let Some(a) = dimension_coord_axis(k) {
+            let c = crate::pcbdoc::length(v) + if a == 0 { d.x } else { d.y };
+            *v = mil_text(c);
+        }
+    }
+}
+
+/// Shift every coordinate key of a `Dimensions6` record (key / value pairs, e.g. [`tr_model::Board::dimension_record`]
+/// or [`tr_model::Board::dimension_file_record`]) by `d` – the record of a pasted copy (UX baseline gap 8e slice 3).
+/// `d` should lie on the file's 1e-4 mil grid.
+pub fn shift_dimension_record(kv: &mut [(String, String)], d: Point) {
+    shift_dimension_kv(kv, d);
+}
+
+/// A `Dimensions6` record body (`|K=V|…\0`) with every coordinate key shifted by `d`; other bytes unchanged.
+fn shift_dimension_body(body: &[u8], d: Point) -> Vec<u8> {
+    let nul = body.last() == Some(&0);
+    let text: String = body[..body.len() - usize::from(nul)]
+        .iter()
+        .map(|&b| b as char)
+        .collect();
+    let segs: Vec<String> = text
+        .split('|')
+        .map(|seg| match seg.split_once('=') {
+            Some((k, v)) if dimension_coord_axis(k).is_some() => {
+                let mut kv = [(k.to_string(), v.to_string())];
+                shift_dimension_kv(&mut kv, d);
+                format!("{k}={}", kv[0].1)
+            }
+            _ => seg.to_string(),
+        })
+        .collect();
+    let mut out: Vec<u8> = segs.join("|").chars().map(|c| c as u32 as u8).collect();
+    if nul {
+        out.push(0);
+    }
+    out
+}
+
+/// The records a written file keeps, by their index in the file before: keys and values as written.
+pub(crate) type KeptRecords = std::collections::BTreeMap<u32, Vec<(String, String)>>;
+
+/// A `Dimensions6/Data` stream without the records at `del` (record indices); every kept record whose
+/// `VINDEXFORSAVE` equals its old index gets its new index (RefEDA writes the record index there).
+pub(crate) fn drop_dimension_records(
+    data: &[u8],
+    plan: &Structure,
+    gone: &Gone,
+    orig: &Board,
+) -> crate::Result<(Vec<u8>, KeptRecords)> {
+    let (del, moves, edits) = (&plan.del_dims, &plan.move_dims, &plan.edit_dims);
+    let mut out = Vec::with_capacity(data.len());
+    let mut records = KeptRecords::new();
+    let (mut i, mut k, mut kept) = (0usize, 0usize, 0usize);
+    while i + 6 <= data.len() {
+        let len = u32::from_le_bytes([data[i + 2], data[i + 3], data[i + 4], data[i + 5]]) as usize;
+        let end = i + 6 + len;
+        if end > data.len() {
+            return Err(err("Dimensions6: truncated record"));
+        }
+        if let Some((_, rec)) = edits.get(&k).filter(|_| !del.contains(&k)) {
+            // an edited record (QUEUE Q-024): written from its key / value pairs, the frame tag kept
+            let now = renumbered(&parse_props(&data[i + 6..end]).0, gone);
+            let old = (0..orig.dimensions().len())
+                .find(|j| orig.dimension_source(*j) == Some(k as u32))
+                .and_then(|j| orig.dimension_file_record(j));
+            let rec = with_references(rec, old.unwrap_or(&[]), &now);
+            let mut f = new_dimension_record(&rec, kept)?;
+            records.insert(k as u32, rec);
+            f[..2].copy_from_slice(&data[i..i + 2]);
+            out.extend_from_slice(&f);
+            kept += 1;
+        } else if !del.contains(&k) {
+            // a moved record: coordinate keys shifted (gap 8e slice 2)
+            let shifted = moves
+                .get(&k)
+                .map(|d| shift_dimension_body(&data[i + 6..end], *d));
+            let body: &[u8] = shifted.as_deref().unwrap_or(&data[i + 6..end]);
+            let numbered = renumbered_body(body, gone);
+            let shifted = numbered.or_else(|| shifted.clone());
+            let body: &[u8] = shifted.as_deref().unwrap_or(body);
+            records.insert(k as u32, parse_props(body).0);
+            let old = format!("|VINDEXFORSAVE={k}|");
+            let pos = body.windows(old.len()).position(|w| w == old.as_bytes());
+            match pos {
+                Some(p) if kept != k => {
+                    let mut b = body[..p].to_vec();
+                    b.extend_from_slice(format!("|VINDEXFORSAVE={kept}|").as_bytes());
+                    b.extend_from_slice(&body[p + old.len()..]);
+                    out.extend_from_slice(&data[i..i + 2]);
+                    out.extend_from_slice(&(b.len() as u32).to_le_bytes());
+                    out.extend_from_slice(&b);
+                }
+                _ if shifted.is_some() => {
+                    out.extend_from_slice(&data[i..i + 2]);
+                    out.extend_from_slice(&(body.len() as u32).to_le_bytes());
+                    out.extend_from_slice(body);
+                }
+                _ => out.extend_from_slice(&data[i..end]),
+            }
+            kept += 1;
+        }
+        i = end;
+        k += 1;
+    }
+    out.extend_from_slice(&data[i..]);
+    Ok((out, records))
+}
+
+/// One `Dimensions6` record of a dimension added in the editor: tag = its kind, length, `|K=V|…` with `VINDEXFORSAVE` = its
+/// index in the stream, NUL-terminated (corpus form).
+pub(crate) fn new_dimension_record(
+    rec: &[(String, String)],
+    index: usize,
+) -> crate::Result<Vec<u8>> {
+    let mut body = String::new();
+    for (k, v) in rec {
+        if k.contains(['|', '=']) || v.contains('|') || v.contains('\0') {
+            return Err(err("a dimension property may not contain '|' or NUL"));
+        }
+        let v = if k == "VINDEXFORSAVE" {
+            index.to_string()
+        } else {
+            v.clone()
+        };
+        body.push('|');
+        body.push_str(k);
+        body.push('=');
+        body.push_str(&v);
+    }
+    let mut b: Vec<u8> = body
+        .chars()
+        .map(|c| u8::try_from(c as u32).unwrap_or(b'?'))
+        .collect();
+    b.push(0);
+    // RefEDA takes the kind from the number in front of the record, not from the key
+    let kind = rec.iter().find(|(k, _)| k == "DIMENSIONKIND");
+    let kind: u16 = kind.and_then(|(_, v)| v.trim().parse().ok()).unwrap_or(1);
+    let mut out = kind.to_le_bytes().to_vec();
+    out.extend_from_slice(&(b.len() as u32).to_le_bytes());
+    out.extend_from_slice(&b);
+    Ok(out)
+}

@@ -1972,7 +1972,7 @@ pub fn write_dimensions_pcbdoc(path: &Path) -> std::io::Result<()> {
             }
         }
         dims.extend(
-            crate::pcbwrite::new_dimension_record(&rec, i)
+            crate::pcbwrite_dims::new_dimension_record(&rec, i)
                 .map_err(|e| std::io::Error::other(e.to_string()))?,
         );
     }

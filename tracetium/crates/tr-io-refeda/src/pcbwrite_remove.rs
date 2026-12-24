@@ -20,7 +20,7 @@
 //! * `PrimitiveParameters`: groups `ID=Component#<index>`.
 //! * `PadViaCacheLibraryLinksSection`: `u8 | u32 index | u8 kind (2 pad, 3 via) | u32 entry`.
 //! * `DrillManager`: `i32 | u32 tools | tools × (u32 len | text | u32 n | n × pad index | u32 m | m × via index) | rest`.
-//! * `Dimensions6` `REFERENCE<n>PRIM` (+ `REFERENCE<n>OBJECTID` 2 = pad, 4 = track).
+//! * `Dimensions6` `REFERENCE<n>PRIM` (+ `REFERENCE<n>OBJECTID` 1 = arc, 2 = pad, 4 = track).
 //! * `LettersGeometry/PrimIndexes`: `u32 n | n × (u32 kind, u32 index) | u32 0` – kind 13 (dimension) only.
 //!
 //! A file with a stream this pass does not know, or with a non-empty stream whose layout is unknown, loses nothing:
@@ -1537,6 +1537,23 @@ mod tests {
         lg[4..8].copy_from_slice(&5u32.to_le_bytes());
         let e = refusal(&s).unwrap();
         assert!(e.contains("LettersGeometry/PrimIndexes"), "{e}");
+    }
+
+    #[test]
+    fn a_dimension_of_an_arc_follows_its_new_number_and_refuses_without_it() {
+        let mut s = file();
+        let arcs = [1, 0xffff, 2].map(|c| bin(1, 0xffff, c, &[0; 4])).concat();
+        s.push(("/Arcs6/Data".into(), arcs));
+        s.push(("/Arcs6/Header".into(), hdr(3)));
+        let dims = find_mut(&mut s, "Dimensions6/Data").unwrap();
+        let record = text("|REFERENCE0PRIM=2|REFERENCE0OBJECTID=1");
+        *dims = [vec![3u8, 0], record].concat();
+        let mut other = s.clone();
+        remove_from_streams(&mut s, &rm(&[1], &[])).unwrap();
+        let dims = get(&s, "Dimensions6/Data");
+        assert!(String::from_utf8_lossy(dims).contains("|REFERENCE0PRIM=1|"));
+        let e = remove_from_streams(&mut other, &rm(&[2], &[])).unwrap_err();
+        assert!(e.to_string().contains("attached to a"), "{e}");
     }
 
     #[test]

@@ -385,20 +385,22 @@ impl crate::TracetiumApp {
         dims.sort_unstable();
         dims.dedup();
         // the detached records are made on the board before the delete (indices as they are now)
-        #[allow(clippy::type_complexity)]
-        let detached: Vec<(usize, tr_model::Dimension, Vec<(String, String)>, bool)> =
-            if answer == DeleteAnswer::No {
-                ask.referencing
-                    .iter()
-                    .filter(|(k, _)| !dims.contains(k))
-                    .filter_map(|(k, refs)| {
-                        let (d, r, a) = pd::detach_dimension_refs(&ed.board, *k, refs)?;
-                        Some((*k, d, r, a))
-                    })
-                    .collect()
-            } else {
-                Vec::new()
-            };
+        let mut detached = Vec::new();
+        let mut lost = 0;
+        if answer == DeleteAnswer::No {
+            for (k, refs) in &ask.referencing {
+                match pd::detach_dimension_refs(&ed.board, *k, refs) {
+                    _ if dims.contains(k) => {}
+                    Some((d, r, a)) => detached.push((*k, d, r, a)),
+                    // a radius or a diameter shows nothing without its arc
+                    None => {
+                        dims.push(*k);
+                        lost += 1;
+                    }
+                }
+            }
+            dims.sort_unstable();
+        }
         let depth = ed.undo_depth();
         let n = ed.delete_with_dimensions(&objects, &dims, label);
         if ed.undo_depth() > depth && !detached.is_empty() {
@@ -416,6 +418,11 @@ impl crate::TracetiumApp {
             DeleteAnswer::Yes => {
                 format!("{label}: {n} object(s), with {nd} dimension(s) that referenced them")
             }
+            _ if lost > 0 => format!(
+                "{label}: {} object(s), with {lost} dimension(s) that measured an arc and cannot stay without it; {} kept with their references detached",
+                n.saturating_sub(lost),
+                detached.len()
+            ),
             _ => format!(
                 "{label}: {n} object(s); {nd} dimension(s) kept with their references detached"
             ),
@@ -462,7 +469,7 @@ impl crate::TracetiumApp {
                     "{} dimension(s) reference the object(s) being deleted. Delete the dimension(s) too?",
                     ask.referencing.len()
                 ));
-                ui.weak("No keeps them as free (non-referenced) dimensions.");
+                ui.weak("No keeps them as free (non-referenced) dimensions; a radius or diameter goes with its arc.");
                 ui.horizontal(|ui| {
                     if ui.button("Yes").clicked() {
                         answer = Some(DeleteAnswer::Yes);
@@ -509,6 +516,7 @@ mod tests {
         };
         let mut b = tr_model::BoardBuilder::new(2, 0);
         b.push_dimension(tr_model::Dimension {
+            measured_arc: None,
             layer,
             kind: 2,
             lines: Vec::new(),

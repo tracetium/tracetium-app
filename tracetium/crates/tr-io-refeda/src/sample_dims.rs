@@ -78,6 +78,8 @@ impl Kind {
         put("TEXTFORMAT", "10".into());
         put("TEXTDIMENSIONUNIT", "Mils".into());
         put("TEXTPRECISION", "1".into());
+        put("TEXTPREFIX", String::new());
+        put("TEXTPREFIXUNIV", String::new());
         put("ARROWPOSITION", "Inside".into());
         put("REFERENCES_COUNT", self.refs.len().to_string());
         for (k, (object, x, y)) in self.refs.iter().enumerate() {
@@ -97,7 +99,7 @@ impl Kind {
             put(k, v.clone());
         }
         let text: String = keys.iter().map(|(k, v)| format!("|{k}={v}")).collect();
-        let mut out = vec![1, 0];
+        let mut out = u16::from(self.kind).to_le_bytes().to_vec();
         out.extend(text_rec(&text));
         out
     }
@@ -133,14 +135,14 @@ fn kinds() -> Vec<Kind> {
                 ("UNICODE__TEXTFORMAT", "37,100,176".into()),
             ],
         ),
-        // radius of arc 0; the knee is 300 to the right and 400 up
+        // radius of arc 0; the knee is 300 to the right and 300 up
         kind(
             3,
-            vec![on(ARC, 0, 2, 1500.0, 500.0), free(1800.0, 900.0)],
-            (1900.0, 900.0),
+            vec![on(ARC, 0, 2, 1500.0, 500.0), free(1800.0, 800.0)],
+            (1900.0, 800.0),
             "UniDirectional",
             vec![
-                ("ANGLESTEP", "0".into()),
+                ("ANGLESTEP", "45".into()),
                 ("ARROWPOSITION", "Outside".into()),
             ],
         ),
@@ -156,7 +158,7 @@ fn kinds() -> Vec<Kind> {
             vec![
                 ("TEXTFORMAT", "Fiducial".into()),
                 ("TEXT1X", "412mil".into()),
-                ("TEXT1Y", "1662mil".into()),
+                ("TEXT1Y", "1670.0081mil".into()),
                 ("TEXT1ANGLE", "0".into()),
                 ("SHAPE", "NONE".into()),
                 ("DOT", "FALSE".into()),
@@ -194,10 +196,10 @@ fn kinds() -> Vec<Kind> {
         ),
         kind(
             10,
-            vec![on(ARC, 2, 2, 2600.0, 1600.0), free(2900.0, 2000.0)],
-            (3000.0, 2000.0),
+            vec![on(ARC, 2, 2, 2600.0, 1600.0), free(2900.0, 1900.0)],
+            (3000.0, 1900.0),
             "UniDirectional",
-            vec![("ANGLESTEP", "0".into()), codes("TEXTPREFIXUNIV")],
+            vec![("ANGLESTEP", "45".into()), codes("TEXTPREFIXUNIV")],
         ),
     ]
 }

@@ -115,6 +115,7 @@ fn zoo() -> Zoo {
     b.text_mut(hidden_text).unwrap().hidden = true;
     let empty_text = b.add_text(Layer::Overlay(Side::Top), Point::mm(5.0, 48.0), mm(1.0), "");
     b.push_dimension(Dimension {
+        measured_arc: None,
         arcs: Vec::new(),
         more_texts: Vec::new(),
         layer: Layer::Mechanical(1),
@@ -557,6 +558,7 @@ fn a_dimension_layer_is_listed_once() {
     let l = Layer::Overlay(Side::Top);
     b.add_track(l, Point::mm(2.0, 2.0), Point::mm(20.0, 2.0), mm(0.2), None);
     b.push_dimension(Dimension {
+        measured_arc: None,
         arcs: Vec::new(),
         more_texts: Vec::new(),
         layer: l,

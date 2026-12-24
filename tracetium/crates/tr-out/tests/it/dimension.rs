@@ -30,6 +30,7 @@ fn lines() -> Vec<(Point, Point)> {
 
 fn dim(layer: Layer) -> Dimension {
     Dimension {
+        measured_arc: None,
         arcs: Vec::new(),
         more_texts: Vec::new(),
         layer,

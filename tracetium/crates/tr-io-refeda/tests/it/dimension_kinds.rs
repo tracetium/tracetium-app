@@ -2,7 +2,9 @@
 //! back at its new place. The expected numbers are computed by hand from the values in the sample board.
 
 use std::io::{Read, Write};
-use tr_io_refeda::pcbdoc::{read_pcbdoc_bytes, PcbReadStats};
+use tr_io_refeda::pcbdoc::{
+    detach_dimension_refs, dims_referencing, follow_associative, read_pcbdoc_bytes, PcbReadStats,
+};
 use tr_io_refeda::pcbwrite::write_pcbdoc;
 use tr_io_refeda::records::parse_props;
 use tr_model::{mil, Board, BoardBuilder, Dimension, Point};
@@ -132,16 +134,16 @@ fn a_radius_and_a_diameter_come_from_the_attached_arc() {
     let (board, _) = read(&sample("radius", &|_| {}));
     let radial = of_kind(&board, "Radial");
     assert_eq!(words(radial), ["200.0"]);
-    // 200 and 500 from the centre along (3, 4) / 5
-    assert_line(radial, (1620.0, 660.0), (1800.0, 900.0));
-    assert_line(radial, (1800.0, 900.0), (1900.0, 900.0));
+    // 200 from the centre along 45 degrees: 200 / sqrt(2) = 141.421
+    assert_line(radial, (1641.421, 641.421), (1800.0, 800.0));
+    assert_line(radial, (1800.0, 800.0), (1900.0, 800.0));
     let text = radial.text.as_ref().unwrap().position;
-    assert!(near(text, 1912.0, 870.008), "{text:?}");
+    assert!(near(text, 1912.0, 770.008), "{text:?}");
 
     let both = of_kind(&board, "Radial Diameter");
     assert_eq!(words(both), ["ø 500.0"]);
-    assert_line(both, (2600.0, 1600.0), (2900.0, 2000.0));
-    assert_line(both, (2600.0, 1600.0), (2450.0, 1400.0));
+    assert_line(both, (2600.0, 1600.0), (2900.0, 1900.0));
+    assert_line(both, (2600.0, 1600.0), (2423.223, 1423.223));
 
     // the centre is only in the arc, the record has the top of the circle
     let linear = of_kind(&board, "Linear Diameter");
@@ -170,7 +172,7 @@ fn a_leader_and_a_centre_mark_are_drawn() {
     assert_line(leader, (300.0, 1411.0), (300.0, 1700.0));
     // letters have no measured width: the text stands where the record has it
     let text = leader.text.as_ref().unwrap().position;
-    assert!(near(text, 412.0, 1662.0));
+    assert!(near(text, 412.0, 1670.008));
     let centre = of_kind(&board, "Center");
     assert_eq!(centre.lines.len(), 2);
     assert_line(centre, (2540.0, 500.0), (2660.0, 500.0));
@@ -258,4 +260,286 @@ fn a_damaged_value_never_stops_the_reader() {
             assert!(shown + stats.skipped.len() >= 7, "{name}={bad}");
         }
     }
+}
+
+/// The board after `edit`, its attached dimensions following as they do in the editor.
+fn edited(board: &Board, edit: &dyn Fn(&mut BoardBuilder)) -> Board {
+    let mut b = BoardBuilder::from_board(board.clone());
+    edit(&mut b);
+    let after = b.build();
+    let mut b = BoardBuilder::from_board(after.clone());
+    for (k, d, keys) in follow_associative(board, &after) {
+        b.replace_dimension(k, d, keys);
+    }
+    b.build()
+}
+
+/// What two readings of a dimension have in common: all but the id of the measured arc.
+fn shown(board: &Board) -> Vec<Dimension> {
+    let mut dimensions = board.dimensions().to_vec();
+    dimensions.iter_mut().for_each(|d| d.measured_arc = None);
+    dimensions
+}
+
+type Edit = (&'static str, Box<dyn Fn(&mut BoardBuilder)>);
+
+/// Every edit of an object that a dimension of the sample measures.
+fn edits(board: &Board) -> Vec<Edit> {
+    let arcs: Vec<_> = board.arcs().iter().map(|a| a.id).collect();
+    let pads: Vec<_> = board.pads().iter().map(|p| p.id).collect();
+    let tracks: Vec<_> = board.tracks().iter().map(|t| t.id).collect();
+    let mut all: Vec<Edit> = Vec::new();
+    let by = Point::mil(30.0, 20.0);
+    for (n, id) in arcs.into_iter().enumerate() {
+        let name = |what| -> &'static str { format!("arc {n} {what}").leak() };
+        all.push((
+            name("moved"),
+            Box::new(move |b| assert!(b.translate(id, by))),
+        ));
+        let radius = move |b: &mut BoardBuilder| b.arc_mut(id).unwrap().radius = mil(170.0);
+        all.push((name("radius"), Box::new(radius)));
+        let width = move |b: &mut BoardBuilder| b.arc_mut(id).unwrap().width = mil(24.0);
+        all.push((name("width"), Box::new(width)));
+        all.push((
+            name("deleted"),
+            Box::new(move |b| assert!(b.remove(id).is_some())),
+        ));
+    }
+    for (n, id) in pads.into_iter().enumerate() {
+        let name = |what| -> &'static str { format!("pad {n} {what}").leak() };
+        all.push((
+            name("moved"),
+            Box::new(move |b| assert!(b.translate(id, by))),
+        ));
+        all.push((
+            name("deleted"),
+            Box::new(move |b| assert!(b.remove(id).is_some())),
+        ));
+    }
+    for (n, id) in tracks.into_iter().enumerate() {
+        let name = |what| -> &'static str { format!("track {n} {what}").leak() };
+        all.push((
+            name("moved"),
+            Box::new(move |b| assert!(b.translate(id, by))),
+        ));
+        let width = move |b: &mut BoardBuilder| b.track_mut(id).unwrap().width = mil(24.0);
+        all.push((name("width"), Box::new(width)));
+        all.push((
+            name("deleted"),
+            Box::new(move |b| assert!(b.remove(id).is_some())),
+        ));
+    }
+    all
+}
+
+#[test]
+fn a_board_is_saved_after_every_edit_of_a_measured_object() {
+    let bytes = sample("edits", &|_| {});
+    let (board, _) = read(&bytes);
+    let edits = edits(&board);
+    assert_eq!(edits.len(), 24);
+    for (name, edit) in edits {
+        let after = edited(&board, &*edit);
+        let (again, _) = read(&written("edits", &after, &bytes));
+        if name.ends_with("deleted") {
+            continue;
+        }
+        // the editor shows what the file will show
+        assert_eq!(shown(&again), shown(&after), "{name}");
+        // only a dimension with extension lines depends on the line width of its arc
+        let unseen = ["arc 0 width", "arc 2 width"].contains(&name);
+        assert_eq!(shown(&again) == shown(&board), unseen, "{name}");
+
+        // the same edit by a caller that does not let the dimensions follow
+        let mut b = BoardBuilder::from_board(board.clone());
+        edit(&mut b);
+        read(&written("edits", &b.build(), &bytes));
+    }
+}
+
+#[test]
+fn a_dimension_follows_the_object_it_measures() {
+    let (board, _) = read(&sample("follow", &|_| {}));
+    let arcs: Vec<_> = board.arcs().iter().map(|a| a.id).collect();
+    let pad = board.pads().iter().nth(1).unwrap().id;
+    let after = edited(&board, &|b| {
+        b.translate(arcs[1], Point::mil(-100.0, 0.0));
+        b.arc_mut(arcs[2]).unwrap().radius = mil(200.0);
+        b.translate(pad, Point::mil(50.0, 0.0));
+    });
+    let linear = of_kind(&after, "Linear Diameter");
+    assert_line(linear, (2200.0, 516.0), (2200.0, 1015.0));
+    let both = of_kind(&after, "Radial Diameter");
+    assert_eq!(words(both), ["ø 400.0"]);
+    let centre = of_kind(&after, "Center");
+    assert_line(centre, (2440.0, 500.0), (2560.0, 500.0));
+    assert_eq!(words(of_kind(&after, "Datum")), ["0.0", "650.0", "1300.0"]);
+    assert_eq!(words(of_kind(&after, "Baseline")), ["650.0", "1300.0"]);
+    // nothing else measures them
+    assert_eq!(of_kind(&after, "Radial"), of_kind(&board, "Radial"));
+}
+
+fn key<'a>(board: &'a Board, index: usize, name: &str) -> &'a str {
+    let keys = board.dimension_file_record(index).unwrap();
+    &keys.iter().find(|(k, _)| k == name).unwrap().1
+}
+
+#[test]
+fn a_reference_stays_exactly_on_its_object() {
+    let bytes = sample("exact", &|_| {});
+    let (board, _) = read(&bytes);
+    let arcs: Vec<_> = board.arcs().iter().map(|a| a.id).collect();
+    let pad = board.pads().iter().nth(1).unwrap().id;
+    let track = board.tracks().iter().next().unwrap().id;
+    // 0.127 mm and 1.27 mm: no whole numbers of mils
+    let by = Point::mm(0.127, 1.27);
+    let after = edited(&board, &|b| {
+        arcs.iter().for_each(|a| assert!(b.translate(*a, by)));
+        b.arc_mut(arcs[1]).unwrap().radius = tr_model::units::file_len(tr_model::mm(5.4321));
+        assert!(b.translate(pad, by) && b.translate(track, by));
+    });
+    let out = written("exact", &after, &bytes);
+    let (again, _) = read(&out);
+    let index = |name| {
+        let mut of = again.dimensions().iter();
+        of.position(|d| d.kind_name() == Some(name)).unwrap()
+    };
+    let point = |kind, r: usize| {
+        let at = |axis| {
+            let v = key(&again, index(kind), &format!("REFERENCE{r}POINT{axis}"));
+            // whole steps of 0.0001 mil
+            (v.trim_end_matches("mil").parse::<f64>().unwrap() * 1e4).round() as i64
+        };
+        (at("X"), at("Y"))
+    };
+    let steps = |p: Point| (p.x / 254, p.y / 254);
+    let circles: Vec<_> = again.arcs().iter().map(|a| (a.center, a.radius)).collect();
+    assert_eq!(point("Radial", 0), steps(circles[0].0));
+    assert_eq!(point("Center", 0), steps(circles[1].0));
+    let top = circles[1].0 + Point::new(0, circles[1].1);
+    assert_eq!(point("Linear Diameter", 0), steps(top));
+    assert_eq!(point("Radial Diameter", 0), steps(circles[2].0));
+    let place = again.pads().iter().nth(1).unwrap().position;
+    assert_eq!(point("Datum", 1), steps(place));
+    assert_eq!(point("Baseline", 1), steps(place));
+    let moved = again.tracks().iter().next().unwrap();
+    assert_eq!(point("Angular", 0), steps(moved.end));
+    assert_eq!(point("Angular", 1), steps(moved.start));
+}
+
+#[test]
+fn a_deleted_object_leaves_the_other_references_on_their_objects() {
+    let bytes = sample("renumber", &|_| {});
+    let (board, _) = read(&bytes);
+    let arc = board.arcs().iter().next().unwrap().id;
+    let pad = board.pads().iter().next().unwrap().id;
+    let track = board.tracks().iter().next().unwrap().id;
+    let after = edited(&board, &|b| {
+        b.remove(arc);
+        b.remove(pad);
+        b.remove(track);
+    });
+    let (again, stats) = read(&written("renumber", &after, &bytes));
+    // the radius measured the deleted arc: its record stays, but has nothing to show
+    assert_eq!(stats.skipped.len(), 1, "{:?}", stats.skipped);
+    let index = |name| {
+        let mut of = again.dimensions().iter();
+        of.position(|d| d.kind_name() == Some(name)).unwrap()
+    };
+    let datum = index("Datum");
+    assert_eq!(key(&again, datum, "REFERENCE0OBJECTSTRING"), "NoObject");
+    assert_eq!(key(&again, datum, "REFERENCE0PRIM"), "-1");
+    assert_eq!(key(&again, datum, "REFERENCE1PRIM"), "0");
+    assert_eq!(key(&again, datum, "REFERENCE2PRIM"), "1");
+    assert_eq!(key(&again, index("Angular"), "REFERENCE2PRIM"), "0");
+    assert_eq!(key(&again, index("Linear Diameter"), "REFERENCE0PRIM"), "0");
+    assert_eq!(words(of_kind(&again, "Linear Diameter")), ["ø 600.0"]);
+    assert_eq!(words(of_kind(&again, "Radial Diameter")), ["ø 500.0"]);
+}
+
+#[test]
+fn an_edited_dimension_keeps_its_object_when_another_is_deleted() {
+    let bytes = sample("editandremove", &|_| {});
+    let (board, _) = read(&bytes);
+    let arcs: Vec<_> = board.arcs().iter().map(|a| a.id).collect();
+    let after = edited(&board, &|b| {
+        b.remove(arcs[0]);
+        b.translate(arcs[1], Point::mil(-100.0, 0.0));
+    });
+    let (again, _) = read(&written("editandremove", &after, &bytes));
+    let linear = of_kind(&again, "Linear Diameter");
+    assert_line(linear, (2200.0, 516.0), (2200.0, 1015.0));
+}
+
+#[test]
+fn the_number_in_front_of_a_record_is_its_kind() {
+    let bytes = sample("tag", &unattached);
+    let (board, _) = read(&bytes);
+    let mut b = BoardBuilder::from_board(board.clone());
+    let datum = 2;
+    let keys = board.dimension_file_record(datum).unwrap().to_vec();
+    b.add_dimension(board.dimensions()[datum].clone(), keys);
+    b.translate_dimension(0, Point::mil(10.0, 0.0));
+    let out = written("tag", &b.build(), &bytes);
+    let mut file = cfb::CompoundFile::open(std::io::Cursor::new(out)).unwrap();
+    let mut data = Vec::new();
+    let mut stream = file.open_stream("/Dimensions6/Data").unwrap();
+    stream.read_to_end(&mut data).unwrap();
+    let mut rest = &data[..];
+    let mut tags = Vec::new();
+    while let [t0, t1, a, b, c, d, body @ ..] = rest {
+        tags.push(u16::from_le_bytes([*t0, *t1]));
+        rest = &body[u32::from_le_bytes([*a, *b, *c, *d]) as usize..];
+    }
+    assert_eq!(tags, [2, 3, 4, 5, 6, 7, 9, 10, 5]);
+}
+
+#[test]
+fn directions_keep_to_the_stored_angle_step() {
+    // the knee lies at 45 degrees; (step, end of the first line)
+    for (step, knee) in [(Some("0"), (1924.264, 500.0)), (None, (1800.0, 800.0))] {
+        let bytes = sample("step", &|keys| match step {
+            Some(s) => {
+                for (k, v) in keys.iter_mut().filter(|(k, _)| k == "ANGLESTEP") {
+                    assert_eq!(k, "ANGLESTEP");
+                    *v = s.into();
+                }
+            }
+            None => keys.retain(|(k, _)| k != "ANGLESTEP"),
+        });
+        let (board, _) = read(&bytes);
+        let radial = of_kind(&board, "Radial");
+        let found = radial.lines.iter().any(|l| near(l.end, knee.0, knee.1));
+        assert!(found, "{step:?}: {:?}", radial.lines);
+    }
+}
+
+#[test]
+fn a_radius_without_a_prefix_key_gets_the_letter() {
+    let (board, _) = read(&sample("prefix", &|keys| {
+        keys.retain(|(k, _)| !k.starts_with("TEXTPREFIX"));
+    }));
+    assert_eq!(words(of_kind(&board, "Radial")), ["R 200.0"]);
+}
+
+#[test]
+fn deleting_an_object_names_the_dimensions_that_measure_it() {
+    let (board, _) = read(&sample("refs", &|_| {}));
+    let ids = |k: usize| board.arcs().iter().nth(k).unwrap().id.into();
+    // arc 1: centre mark and linear diameter
+    assert_eq!(
+        dims_referencing(&board, &[ids(1)]),
+        [(5, vec![0]), (6, vec![0])]
+    );
+    let pad = board.pads().iter().nth(1).unwrap().id.into();
+    assert_eq!(
+        dims_referencing(&board, &[pad]),
+        [(3, vec![1]), (4, vec![1])]
+    );
+
+    let (d, _, attached) = detach_dimension_refs(&board, 3, &[0, 1, 2]).unwrap();
+    assert!(!attached);
+    // free points: the lines start on them, no gap for a pad
+    assert_line(&d, (900.0, 1400.0), (900.0, 1200.0));
+    assert!(detach_dimension_refs(&board, 6, &[0]).is_none());
 }
