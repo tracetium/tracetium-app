@@ -104,6 +104,8 @@ pub struct Obj {
     pub clearance: Option<Coord>,
     /// Per-object pour connection override (pad connect style), `None` = pour settings / rules.
     pub connect: Option<PadConnect>,
+    /// What that override says beyond its mode: spoke angle, Conductors Auto, width of a closed gap.
+    pub connect_detail: tr_model::ConnectDetail,
     /// Owning component (raw `ComponentId`), for component-scoped rules.
     pub comp: Option<u64>,
     /// The pad this copper is part of (pads and custom pad shape regions);
@@ -140,6 +142,7 @@ impl Obj {
             net,
             clearance: None,
             connect: None,
+            connect_detail: Default::default(),
             comp: None,
             pin: None,
             smd: false,
@@ -178,6 +181,7 @@ impl Obj {
             net: None,
             clearance: self.clearance,
             connect: None,
+            connect_detail: Default::default(),
             comp: self.comp,
             pin: self.pin,
             smd: self.smd,

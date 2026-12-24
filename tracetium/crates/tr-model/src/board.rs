@@ -1181,7 +1181,7 @@ impl Board {
 
     /// Plane connection of a pad (since 0.5.0, LOUT request 16b/d): the highest-priority `PlaneConnectFull` rule
     /// (else `PlaneConnect`) matching the pad's net / classes / component. `Pad::connect` is a POUR override only –
-    /// planes always follow the rules. Default when no rule matches: relief 10 mil spokes, 4 entries, 10 mil gap,
+    /// planes always follow the rules (measured in RefEDA, Q-438). Default when no rule matches: relief 10 mil spokes, 4 entries, 10 mil gap,
     /// 20 mil expansion (RefEDA's default rule).
     pub fn plane_connection_pad(&self, pad: &Pad) -> PlaneConnection {
         let comp = pad
@@ -1742,6 +1742,7 @@ impl BoardBuilder {
             paste_mask: Expansion::FromRules,
             clearance: None,
             connect: None,
+            connect_detail: ConnectDetail::default(),
             flags: PrimFlags::default(),
         });
         id
@@ -1776,6 +1777,7 @@ impl BoardBuilder {
             paste_mask: Expansion::None,
             clearance: None,
             connect: None,
+            connect_detail: ConnectDetail::default(),
             flags: PrimFlags::default(),
         });
         id
@@ -1881,6 +1883,8 @@ impl BoardBuilder {
             tented_bottom: false,
             flags: PrimFlags::default(),
             component: None,
+            connect: None,
+            connect_detail: ConnectDetail::default(),
         });
         // a new via follows the board's SolderMaskExpansion rule tenting (RefEDA; since 0.17.0)
         let t = self.b.vias.get(id).map(|v| self.b.via_tenting_by_rule(v));

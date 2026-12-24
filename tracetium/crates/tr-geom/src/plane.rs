@@ -654,6 +654,7 @@ impl PlaneLayer {
             net: self.net,
             clearance: None,
             connect: None,
+            connect_detail: Default::default(),
             comp: None,
             pin: None,
             smd: false,

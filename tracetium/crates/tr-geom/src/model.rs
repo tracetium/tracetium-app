@@ -130,8 +130,9 @@ pub enum TextCopper {
 }
 
 /// tr-model connect style → pour connection mode, spokes at `angle_deg`
-/// (from `RuleKind::PolygonConnectFull`; pad overrides carry
-/// none and take the pour's angle, see [`crate::pour::connect_mode`]).
+/// (from `RuleKind::PolygonConnectFull`; a pad or via override has its own
+/// in [`Obj::connect_detail`] or takes the pour's, see
+/// [`crate::pour::connect_mode`]).
 pub fn connect_of(c: ConnectStyle, angle_deg: f64) -> PadConnect {
     match c {
         ConnectStyle::Direct => PadConnect::Direct,
@@ -378,6 +379,7 @@ pub fn pad_obj(p: &tr_model::Pad, n: u8, strip: u64) -> Option<Obj> {
         net: p.net,
         clearance: p.clearance,
         connect: p.connect.map(|c| connect_of(c, DEFAULT_ANGLE)),
+        connect_detail: p.connect_detail,
         comp: p.component.map(|c| c.0),
         pin: Some(Pin::of(p)),
         smd: p.is_smd(),
@@ -471,7 +473,8 @@ pub fn obj_of_planes(c: CopperRef<'_>, n: u8, planes: u64) -> Option<Obj> {
                 kind: Kind::Via,
                 net,
                 clearance: None,
-                connect: None,
+                connect: v.connect.map(|c| connect_of(c, DEFAULT_ANGLE)),
+                connect_detail: v.connect_detail,
                 comp: None,
                 pin: None,
                 smd: false,
@@ -571,6 +574,7 @@ pub fn apply_pad_role(b: &Board, c: &CopperRef<'_>, o: &mut Obj) {
     o.pin = Some(Pin::of(p));
     o.smd = p.is_smd();
     o.connect = p.connect.map(|c| connect_of(c, DEFAULT_ANGLE));
+    o.connect_detail = p.connect_detail;
     if o.net.is_none() {
         o.net = p.net;
     }
@@ -3426,6 +3430,7 @@ impl PourCache {
                     net: p.net,
                     clearance: None,
                     connect: None,
+                    connect_detail: Default::default(),
                     comp: None,
                     pin: None,
                     smd: false,

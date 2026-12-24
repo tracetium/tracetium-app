@@ -242,6 +242,7 @@ fn zone_obj(net: Option<NetId>, clearance: Option<Coord>) -> Obj {
         net,
         clearance,
         connect: None,
+        connect_detail: Default::default(),
         comp: None,
         pin: None,
         smd: false,
@@ -319,9 +320,10 @@ fn connect_mode_raw(o: &Obj, opts: &PourOpts) -> PadConnect {
             spokes,
             angle_deg: spoke_angle(
                 spokes,
-                match o.kind {
-                    Kind::Via => opts.relief_angles.via,
-                    Kind::Pad if o.smd => opts.relief_angles.smd,
+                match (o.connect_detail.angle, o.kind) {
+                    (Some(own), _) if own.is_finite() => own,
+                    (_, Kind::Via) => opts.relief_angles.via,
+                    (_, Kind::Pad) if o.smd => opts.relief_angles.smd,
                     _ => opts.relief_angles.pad,
                 },
             ),
@@ -699,8 +701,8 @@ pub const fn neck_reach(min_width: Coord) -> Coord {
     4 * min_width
 }
 
-/// Largest per-object thermal relief gap on `layer` (pad overrides carry
-/// their own gap, which [`pour_reach`] – options only – does not know). A
+/// Largest per-object relief or closed gap on `layer` (pad and via overrides
+/// carry their own gap, which [`pour_reach`] – options only – does not know). A
 /// relief ring reaches that far beyond its pad, so it is part of the reach.
 pub fn override_gap(board: &GeomBoard, layer: LayerId) -> Coord {
     board
@@ -708,6 +710,7 @@ pub fn override_gap(board: &GeomBoard, layer: LayerId) -> Coord {
         .filter(|o| o.part_on(layer).is_some())
         .filter_map(|o| match o.connect {
             Some(PadConnect::Thermal { gap, .. }) => Some(gap),
+            Some(PadConnect::None) => o.connect_detail.closed_gap,
             _ => None,
         })
         .max()
@@ -823,7 +826,11 @@ pub(crate) fn pour_core(
                     PadConnect::None => {
                         // RefEDA "no connect": keep the clearance of the pair rule
                         // as if the nets differed (rule for zone net vs itself)
-                        let cl = zone_self_gap(rule, o, &zrep, layer);
+                        // (a land with its own closed gap has that instead)
+                        let cl = match (o.connect, o.connect_detail.closed_gap) {
+                            (Some(PadConnect::None), Some(gap)) => gap,
+                            _ => zone_self_gap(rule, o, &zrep, layer),
+                        };
                         add_clip(
                             &mut ov,
                             crate::stage!(13, obstacle(part, cl, opts.tol, qbb)),

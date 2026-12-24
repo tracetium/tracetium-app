@@ -40,8 +40,9 @@ pub(crate) fn spoke_angle(spokes: u8, angle_deg: f64) -> f64 {
 }
 
 /// The spokes of land `shape` of `o` under the relief `mode`
-/// ([`crate::pour::connect_mode`]). A relief of the pad itself keeps its
-/// fixed number; so does a shape without a measured answer (custom outlines).
+/// ([`crate::pour::connect_mode`]). A relief set on the land itself says
+/// itself whether it has Conductors Auto; a shape without a measured answer
+/// (custom outlines) keeps the fixed number.
 pub(crate) fn land_spokes(
     o: &Obj,
     shape: &Shape,
@@ -58,7 +59,7 @@ pub(crate) fn land_spokes(
         return Vec::new();
     };
     let auto = match o.kind {
-        _ if o.connect.is_some() => None,
+        _ if o.connect.is_some() => o.connect_detail.auto,
         Kind::Via => opts.auto_spokes.via,
         Kind::Pad if o.smd => opts.auto_spokes.smd,
         Kind::Pad => opts.auto_spokes.pad,

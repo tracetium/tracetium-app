@@ -881,7 +881,7 @@ fn new_pad_record(
             && q.solder_mask == p.solder_mask
             && q.paste_mask == p.paste_mask
             && q.clearance == p.clearance
-            && q.connect == p.connect
+            && (q.connect, q.connect_detail) == (p.connect, p.connect_detail)
             && !q.flags.keepout
     };
     let rec_of = |q: &tr_model::Pad| map.recs.get(&tr_model::ObjectId::from(q.id).0).map(|r| r.1);
@@ -1252,7 +1252,8 @@ fn new_text_record(
 }
 
 /// A new `Vias6` record: a copy of a free via of the same file (the common 321-byte form when present) with
-/// position, diameter (also every per-layer diameter equal to the template's), hole, span and net replaced.
+/// position, diameter (also every per-layer diameter equal to the template's), hole, span and net replaced. The via
+/// copied has the same own polygon connection, or none like the new one.
 fn new_via_record(
     v: &tr_model::Via,
     recs: &[&[u8]],
@@ -1260,7 +1261,8 @@ fn new_via_record(
 ) -> crate::Result<Vec<u8>> {
     // no via in the file (e.g. a blank board from Add New, QUEUE Q-029): the common 321-byte free-via record
     let fresh = fresh_via_record();
-    let tpl = template_record(recs, Some(5 + 321)).unwrap_or(&fresh);
+    let recs = crate::own_connect::vias_like(v, recs)?;
+    let tpl = template_record(&recs, Some(5 + 321)).unwrap_or(&fresh);
     let fresh_used = std::ptr::eq(tpl, fresh.as_slice());
     let mut r = tpl.to_vec();
     if r.len() < 5 + 31 {

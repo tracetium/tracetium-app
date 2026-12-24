@@ -306,6 +306,19 @@ pub enum ConnectStyle {
     NoConnect,
 }
 
+/// What a connection set on a pad or via itself says beyond its [`ConnectStyle`] (Q-438). Pours read it; inner planes
+/// follow the rules only. The default says nothing: the spoke angle and a closed gap then come from the rules.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub struct ConnectDetail {
+    /// Spoke angle in degrees in the land's frame (RefEDA stores 45 or 90); `None` = the angle of the rule.
+    pub angle: Option<Angle>,
+    /// Conductors Auto: one conductor in the middle of every edge of the land instead of the style's `entries` at the
+    /// angle. The value is the Min Distance between conductors, 0 = none.
+    pub auto: Option<Coord>,
+    /// Width of the closed gap around a [`ConnectStyle::NoConnect`] land; `None` = the clearance rule.
+    pub closed_gap: Option<Coord>,
+}
+
 /// Pad stack: which layers carry copper and with which shape.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum PadStack {
@@ -339,6 +352,9 @@ pub struct Pad {
     pub clearance: Option<Coord>,
     /// Per-pad pour connection override.
     pub connect: Option<ConnectStyle>,
+    /// The rest of that override; the default without one.
+    #[serde(default)]
+    pub connect_detail: ConnectDetail,
     pub flags: PrimFlags,
 }
 
@@ -512,6 +528,12 @@ pub struct Via {
     /// phase 5). `None` = a free via. A via with an owner moves, turns, flips and goes with its component.
     #[serde(default)]
     pub component: Option<ComponentId>,
+    /// Per-via pour connection override, like [`Pad::connect`].
+    #[serde(default)]
+    pub connect: Option<ConnectStyle>,
+    /// The rest of that override; the default without one.
+    #[serde(default)]
+    pub connect_detail: ConnectDetail,
 }
 
 impl Via {

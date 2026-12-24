@@ -9,6 +9,7 @@
 
 pub mod blank;
 pub mod outjob;
+mod own_connect;
 pub mod pcbdoc;
 pub mod pcbgrid;
 pub mod pcblib;

@@ -786,3 +786,105 @@ fn every_land_kind_gets_its_own_spoke_angle() {
         }
     }
 }
+
+/// Q-438: a connection set on the pad or via itself replaces the rule for that land only – style, spoke angle,
+/// Conductors Auto and the width of a closed gap (measured in RefEDA).
+#[test]
+fn a_land_with_its_own_connection_does_not_follow_the_rule() {
+    let rule_style = ConnectStyle::Relief {
+        conductor_width: 300 * UM,
+        entries: 4,
+        air_gap: 400 * UM,
+    };
+    let own = |entries| ConnectStyle::Relief {
+        conductor_width: 300 * UM,
+        entries,
+        air_gap: 400 * UM,
+    };
+    let detail = |angle, auto| tr_model::ConnectDetail {
+        angle,
+        auto,
+        closed_gap: None,
+    };
+    let closed = tr_model::ConnectDetail {
+        closed_gap: Some(700 * UM),
+        ..Default::default()
+    };
+    // (style, detail, copper right of the land, on its diagonal); the rule has four spokes at 90
+    type Case = (ConnectStyle, tr_model::ConnectDetail, bool, bool);
+    let cases: [Case; 6] = [
+        (own(4), detail(Some(45.0), None), false, true),
+        (own(4), detail(None, None), true, false),
+        // Auto: round lands have their spokes on the diagonals, the square pad on its sides (below)
+        (own(4), detail(Some(90.0), Some(0)), false, true),
+        (own(2), detail(Some(45.0), None), false, true),
+        (ConnectStyle::Direct, Default::default(), true, true),
+        (ConnectStyle::NoConnect, closed, false, false),
+    ];
+    for (style, detail, right, diagonal) in cases {
+        let (mut b, poly, _) = pour_board(None, PourSettings::default());
+        b.add_rule(
+            "pc",
+            1,
+            Scope::All,
+            Scope::All,
+            RuleKind::PolygonConnectFull {
+                th_pad: rule_style,
+                smd_pad: rule_style,
+                via: rule_style,
+                th_pad_angle: 90.0,
+                smd_pad_angle: 90.0,
+                via_angle: 90.0,
+                th_pad_auto: None,
+                smd_pad_auto: None,
+                via_auto: None,
+            },
+        );
+        let (pads, via) = {
+            let b = b.board();
+            let pads: Vec<_> = b.pads().iter().map(|p| p.id).collect();
+            (pads, b.vias().iter().next().unwrap().id)
+        };
+        let ctx = format!("{style:?} {detail:?}");
+        let check = |b: &BoardBuilder, set: [bool; 3]| {
+            let g = from_model(b.board());
+            let rule = ModelClearance::new(b.board());
+            let fill = pour_polygon(&g, b.board(), poly, &rule).unwrap();
+            let lands = [
+                (5, 1000 * UM, 1000 * UM),
+                (12, 700 * UM, 950 * UM),
+                (19, 500 * UM, 500 * UM),
+            ];
+            for ((x, r, diag), set) in lands.into_iter().zip(set) {
+                let at = Point::new(x * MM, 10 * MM);
+                let got = (spoke_at(&fill, at, r, 0.0), spoke_at(&fill, at, diag, 45.0));
+                let rectangle = detail.auto.is_some() && x == 12;
+                let want = match set {
+                    true if rectangle => (true, false),
+                    true => (right, diagonal),
+                    false => (true, false),
+                };
+                assert_eq!(got, want, "land at {x} mm: {ctx}");
+            }
+            fill
+        };
+        check(&b, [false; 3]);
+        {
+            let v = b.via_mut(via).unwrap();
+            (v.connect, v.connect_detail) = (Some(style), detail);
+        }
+        let fill = check(&b, [false, false, true]);
+        if style == ConnectStyle::NoConnect {
+            // the gap has the land's own width, not the clearance of the rules
+            let r = b.board().via(via).unwrap().diameter / 2;
+            let at = Point::new(19 * MM, 10 * MM);
+            assert!(!spoke_at(&fill, at, r + 690 * UM, 0.0));
+            assert!(spoke_at(&fill, at, r + 710 * UM, 0.0));
+        }
+        for p in pads {
+            let p = b.pad_mut(p).unwrap();
+            (p.connect, p.connect_detail) = (Some(style), detail);
+        }
+        check(&b, [true; 3]);
+    }
+}
