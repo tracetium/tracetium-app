@@ -60,9 +60,15 @@ pub struct PcbWriteStats {
     pub added: usize,
     /// Records dropped (tracks, vias) – since writer v1.
     pub deleted: usize,
+    /// Damaged parts of the file that were kept as they are, one sentence each.
+    pub notes: Vec<String>,
 }
 
 impl PcbWriteStats {
+    /// [`PcbWriteStats::notes`] as the end of a "Saved …" message.
+    pub fn notes_text(&self) -> String {
+        self.notes.iter().map(|n| format!(" – {n}")).collect()
+    }
     /// The file got new / fewer records: object ids of a re-read differ from the editor's (reload after saving).
     pub fn structural(&self) -> bool {
         self.added + self.deleted > 0
@@ -1209,11 +1215,12 @@ fn new_text_record(
     // writer takes only free stroke-font strings as added texts)
     let blank = blank_text_record();
     let tpl = template_record(recs, None).unwrap_or(blank.as_slice());
-    let g_len = u32_at(tpl, 1)?;
+    let mut r = tpl.to_vec();
+    // the length the record states, held against the bytes it has (a damaged file)
+    let g_len = text_place::geometry(&mut r)?.len();
     if g_len < 230 {
         return Err(err("text template record too short"));
     }
-    let mut r = tpl.to_vec();
     let layer = crate::pcbdoc::layer_id(t.layer, &map.copper)
         .ok_or_else(|| err(format!("layer {:?} cannot be written", t.layer)))?;
     head_into(&mut r, layer, 0xffff);

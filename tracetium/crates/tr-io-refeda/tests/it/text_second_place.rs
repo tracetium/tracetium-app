@@ -189,3 +189,56 @@ fn a_short_text_record_is_moved_without_the_field() {
     );
     assert_eq!(out.len(), d.len());
 }
+
+/// The sample board whose last text record states `len` bytes of geometry and has only `keep` of them.
+fn cut(len: u32, keep: usize) -> Vec<u8> {
+    let bytes = with_places(&sample(), [0; 8]);
+    let mut d = texts(&bytes);
+    let (at, _) = *blocks(&d).last().unwrap();
+    d[at - 4..at].copy_from_slice(&len.to_le_bytes());
+    d.truncate(at + keep);
+    with_texts(&bytes, &d)
+}
+
+/// A length the record does not have never stops the program: the new text is refused with a message.
+#[test]
+fn a_new_text_beside_a_damaged_one_does_not_panic() {
+    let whole = sample();
+    let first = blocks(&texts(&whole))[0].0;
+    for len in [u32::MAX, i32::MAX as u32, 300] {
+        let mut d = texts(&whole);
+        d.truncate(first + 252);
+        d[first - 4..first].copy_from_slice(&len.to_le_bytes());
+        let bytes = with_texts(&whole, &d);
+        let mut b = BoardBuilder::from_board(read(&bytes));
+        add_string(&mut b, Point::new(mil(300.0), mil(400.0)));
+        let p = std::env::temp_dir().join(format!("tr_text_place_{}.PcbDoc", nonce()));
+        let e = write_pcbdoc(&b.build(), &bytes, &p)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("text record too short"), "{len}: {e}");
+        assert!(!p.exists());
+    }
+}
+
+/// The whole texts are repaired, the damaged end stays byte for byte and the save says so.
+#[test]
+fn a_damaged_end_of_the_texts_is_reported() {
+    let write = |bytes: &[u8]| {
+        let p = std::env::temp_dir().join(format!("tr_text_place_{}.PcbDoc", nonce()));
+        let stats = write_pcbdoc(&read(bytes), bytes, &p).unwrap();
+        let out = texts(&std::fs::read(&p).unwrap());
+        let _ = std::fs::remove_file(&p);
+        (stats, out)
+    };
+    for bytes in [cut(252, 100), cut(u32::MAX, 252), cut(252, 252)] {
+        let (stats, out) = write(&bytes);
+        let n = blocks(&texts(&sample())).len();
+        let said = format!("damaged from text record {n} on");
+        assert!(stats.notes_text().contains(&said), "{:?}", stats.notes);
+        let (first, _) = blocks(&texts(&sample()))[0];
+        assert_eq!(out[first + 232..first + 240], NO_PLACE);
+        assert_eq!(out.len(), texts(&bytes).len());
+    }
+    assert!(write(&sample()).0.notes.is_empty());
+}

@@ -30,7 +30,7 @@ fn is_zero(g: &[u8], at: std::ops::Range<usize>) -> bool {
 }
 
 /// Geometry block of a `Texts6` record.
-fn geometry(r: &mut [u8]) -> crate::Result<&mut [u8]> {
+pub(super) fn geometry(r: &mut [u8]) -> crate::Result<&mut [u8]> {
     let end = u32_at(r, 1)?.checked_add(5);
     end.and_then(|e| r.get_mut(5..e))
         .ok_or_else(|| err("text record too short"))
@@ -53,7 +53,14 @@ pub(super) fn move_other_points(r: &mut [u8], xf: &Xf) -> crate::Result<()> {
     Ok(())
 }
 
-/// Texts written with zeros by an earlier version stand at their position, so saving such a board repairs it.
+/// Both blocks of `Texts6` record `r` have the bytes their lengths state.
+fn is_whole(r: &[u8]) -> bool {
+    let end = |at: usize| u32_at(r, at).ok()?.checked_add(at)?.checked_add(4);
+    end(1).and_then(end) == Some(r.len())
+}
+
+/// Texts written with zeros by an earlier version stand at their position, so saving such a board repairs it. A
+/// damaged end of the stream stays as it is and is named in the notes.
 pub(super) fn repair_zero_places(streams: &mut [(String, Vec<u8>)], stats: &mut PcbWriteStats) {
     let texts = streams
         .iter_mut()
@@ -62,8 +69,11 @@ pub(super) fn repair_zero_places(streams: &mut [(String, Vec<u8>)], stats: &mut 
         return;
     };
     let mut repaired = 0;
-    for (s, e) in frames(data, Framing::Blocks(2)) {
-        // a record cut off at the end of the stream stays as it is
+    let mut damaged = None;
+    for (k, (s, e)) in frames(data, Framing::Blocks(2)).into_iter().enumerate() {
+        if damaged.is_none() && !is_whole(&data[s..e]) {
+            damaged = Some(k + 1);
+        }
         let Ok(g) = geometry(&mut data[s..e]) else {
             continue;
         };
@@ -71,6 +81,11 @@ pub(super) fn repair_zero_places(streams: &mut [(String, Vec<u8>)], stats: &mut 
             stands_at_position(g);
             repaired += 1;
         }
+    }
+    if let Some(k) = damaged {
+        stats.notes.push(format!(
+            "the texts of the file are damaged from text record {k} on, that part was kept as it is"
+        ));
     }
     if repaired > 0 {
         stats.patched += repaired;
