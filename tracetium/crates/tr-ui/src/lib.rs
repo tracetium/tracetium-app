@@ -3412,6 +3412,7 @@ impl TracetiumApp {
     /// document leaf; with no document leaf left the area is re-created where the default layout has it (left of
     /// Properties, else right of Projects, else left of Messages).
     fn push_to_document_area(&mut self, tab: Tab) {
+        self.focus_main_window();
         let active = self.active_doc.clone().map(Tab::Document);
         let leaf = active
             .and_then(|t| self.dock.find_tab(&t))
@@ -5258,7 +5259,8 @@ impl TracetiumApp {
     }
 
     /// Q-232 ph2: make `tab` the active tab of its leaf in whatever window holds it; an extra native window is
-    /// brought to the front. False when no window holds the tab.
+    /// brought to the front, and so is the main window for a document when an extra one had the focus. False when no
+    /// window holds the tab.
     pub fn activate_tab(&mut self, tab: &Tab) -> bool {
         match self.windows.activate(&mut self.dock, tab) {
             Some(windows::WinRef::Extra(id)) => {
@@ -5268,8 +5270,24 @@ impl TracetiumApp {
                 self.windows.focused = Some(id);
                 true
             }
-            Some(windows::WinRef::Main) => true,
+            Some(windows::WinRef::Main) => {
+                // a panel shows itself without taking the user out of the window they work in
+                if tab.is_document_area() {
+                    self.focus_main_window();
+                }
+                true
+            }
             None => false,
+        }
+    }
+
+    /// Q-233 step 4: an extra window has the focus and a document of the main window is wanted.
+    fn focus_main_window(&mut self) {
+        if self.windows.focused.take().is_none() {
+            return;
+        }
+        if let Some(c) = &self.egui_ctx {
+            c.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Focus);
         }
     }
 

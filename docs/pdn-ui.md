@@ -103,7 +103,7 @@ The estimates live in one table in the code, with these reasons as text, so that
 |---|---|---|
 | X1 | `Run Analysis`, the primary button; works on a snapshot on a worker thread | K: the window answers input during a run; two runs of the same input give equal results |
 | X2 | Progress in the panel and the status bar: `Copper`, `Mesh`, `Solve`, `Tables`; `Cancel` and Esc | K: after `Cancel` the previous result is still shown |
-| X3 | Errors in the user's words, with the way out | K: one test per error: `P3V3: J1.1 and U1.1 are not joined by copper` with `Show Gap`; `U1: no way back to the source`; `The calculation did not converge` with `Try Coarse Detail` |
+| X3 | Errors in the user's words, with the way out | K: one test per error: `P3V3: J1.1 and U1.1 are not joined by copper` with `Show Gap`; `U1: no way back to the source`; `P3V3: reached through series elements with too many different voltage drops …`; `The calculation did not converge` with `Try Coarse Detail` |
 | X4 | A change of the board or an input after the run marks the result `Outdated` (map dimmed, `Run Again`) | K: moving a track sets the mark, Undo to the analysed state removes it |
 
 ### 3.6 Map on the board
