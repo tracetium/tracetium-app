@@ -295,6 +295,15 @@ fn the_name_of_the_higher_sheet_goes_first_with_its_option() {
     assert_eq!(names(labels, false), ["AAA", "ZZZ"]);
     let ports = two_levels(&[Port("UB")], &[Port("UA")], r);
     assert_eq!(names(ports, false), ["OUT", "UB"]);
+    // in Flat and Global scope the option changes nothing: the port UA of both sheets is one net
+    let flat = two_levels(&[Label("ZZZ"), Port("UA")], &[Label("AAA"), Port("UA")], r);
+    for scope in [Scope::Flat, Scope::Global] {
+        let nl = flat.compile_with(&Options {
+            higher_level_first: true,
+            ..options(scope, true, true, false)
+        });
+        assert_eq!(nets(&nl), ["AAA: R1 R2"], "{scope:?}");
+    }
     // on one sheet the alphabet decides
     let one = two_levels(&[Label("Z2"), Label("Z1")], &[Label("A")], r);
     assert_eq!(names(one, false), ["A", "Z1"]);

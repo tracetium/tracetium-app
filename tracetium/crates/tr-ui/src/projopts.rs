@@ -1603,7 +1603,7 @@ fn options_tab(ui: &mut egui::Ui, w: &mut ProjectOptionsDialog, typing: bool) {
     ui.checkbox(&mut w.now.power_names_first, POWER_FIRST)
         .on_hover_text("A net with a power port and a net label is named after the power port. Off: after the net label");
     ui.checkbox(&mut w.now.higher_level_first, HIGHER_FIRST)
-        .on_hover_text("Of several names of one kind the one of the highest sheet names the net. Off: the first in the alphabet");
+        .on_hover_text("Of several names of one kind the one of the highest sheet names the net. Off: the first in the alphabet, as always in Flat and Global scope");
     ui.add_space(6.0);
     ui.strong("Allow Pin-Swapping Using These Methods");
     ui.checkbox(

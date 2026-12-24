@@ -489,7 +489,7 @@ pub struct Options {
     /// power port always goes before a port (MEASURED).
     pub power_names_first: bool,
     /// Among names of one kind the one of the highest sheet names the net, and an auto name comes from a part of the
-    /// highest sheet ([`higher_level_first`], MEASURED on two levels). Off = the first in the alphabet on any sheet.
+    /// highest sheet ([`higher_level_first`], MEASURED on two levels); not in Flat and Global scope (MEASURED). Off = the first in the alphabet on any sheet.
     pub higher_level_first: bool,
     /// Net names as KiCad's own netlist gives them (measured against that program's netlist export, tr-io-kicad):
     /// labels with their sheet path, `Net-(R1-Pad1)` / `unconnected-(U1-NC-Pad5)` for the others. `Some(format
@@ -994,7 +994,7 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
         let s = &sheets[si];
         let sh = s.sheet;
         let chan = insts[ii].channel.clone();
-        if opts.higher_level_first {
+        if opts.higher_level_first && scope.is_hierarchical() {
             levels.push((d.0.len(), insts[ii].names.len()));
         }
         let wires: Vec<&SchObject> = sh
