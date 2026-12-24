@@ -3194,6 +3194,12 @@ $ecosyncOk = ($ecoR2 -eq 1) -and ($ecoLinks -eq 2) -and ($ecoLib -eq 1) -and ($e
 $q044Ok = $ecosyncOk -and ($uq44.ok -eq $true) -and ($uq44.steps_done -eq $uq44.steps_total)
 $sheetsOk = $sheetsOk -and $q044Ok; Note-Sheets 'install_test.ps1:2066 $sheetsOk = $sheetsOk -and $q044Ok'
 Write-Host "Q-044 ecosync $ecosyncOk"
+# econetnames - Update PCB with SIG taking the name GND gives up: the saved board has VSS and GND once each, no SIG
+$uenn = Read-Json (Join-Path $Out "ui_script_econetnames.json")
+$ennText = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_econetnames") "Demo.PcbDoc")))
+$econetnamesOk = (([regex]::Matches($ennText, "\|NAME=VSS(?=[|\x00])")).Count -eq 1) -and (([regex]::Matches($ennText, "\|NAME=GND(?=[|\x00])")).Count -eq 1) -and (([regex]::Matches($ennText, "\|NAME=SIG(?=[|\x00])")).Count -eq 0)
+$sheetsOk = $sheetsOk -and ($uenn.ok -eq $true) -and ($uenn.steps_done -eq $uenn.steps_total) -and $econetnamesOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and econetnames'
+Write-Host "econetnames $econetnamesOk"
 # QUEUE Q-211: ecolong - the ecosync sequence in a project folder with a long name; Report Changes... wrote the report
 # (its long path in the window's info line) and Close still closed the window: every step done, the report exists and
 # the saved board has R2 as in ecosync

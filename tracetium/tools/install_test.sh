@@ -2288,6 +2288,14 @@ q044_ok = ecosync_saved == [True] * 5 and uq44.get("ok") is True and uq44.get("s
 sheets_ok = sheets_ok and q044_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and q044_ok")
 print("Q-044 ecosync", ecosync_saved, file=sys.stderr)
+# econetnames - Update PCB with SIG taking the name GND gives up: the saved board has VSS and GND once each, no SIG
+uenn = json.load(open(os.path.join(sys.argv[6], "ui_script_econetnames.json")))
+_enn = open(os.path.join(sys.argv[6], "sample_econetnames", "Demo.PcbDoc"), "rb").read()
+econetnames_saved = [len(_re.findall(rb"\|NAME=%s(?=[|\x00])" % n, _enn)) == k for n, k in ((b"VSS", 1), (b"GND", 1), (b"SIG", 0))]
+econetnames_ok = econetnames_saved == [True] * 3 and uenn.get("ok") is True and uenn.get("steps_done") == uenn.get("steps_total")
+sheets_ok = sheets_ok and econetnames_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and econetnames_ok")
+print("econetnames", econetnames_saved, file=sys.stderr)
 # QUEUE Q-211: ecolong – the ecosync sequence in a project folder with a long name; Report Changes… wrote the report
 # (its long path in the window's info line) and Close still closed the window: every step done, the report exists and
 # the saved board has R2 as in ecosync

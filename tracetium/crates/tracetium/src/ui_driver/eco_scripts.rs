@@ -7,6 +7,7 @@ pub(super) fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
     match name {
         "ecobodies" | "ecoturn" | "ecoarcs" | "bodies2d" => bodies(name, arg),
         "diffrules" => rule_differences(arg),
+        "econetnames" => net_names(arg),
         _ => None,
     }
 }
@@ -560,6 +561,85 @@ pub(super) fn rule_differences(arg: &str) -> Option<Vec<(String, Step)>> {
         ),
         key("close the menu (Escape)", egui::Key::Escape),
         k("Demo.PcbDoc is still open", Step::WaitTab(pcb)),
+    ]);
+    Some(v)
+}
+
+/// Two texts replaced on the sheets, so that SIG gets the name GND gives up in the same update (review of PR 226):
+/// Edit › Replace Text…: GND by VSS (the power port of Child.SchDoc), SIG by GND (the port and the net label), then
+/// Design › Update PCB Document: both Change Net Names rows pass Validate and are done, Save All, no differences.
+/// install_test reads the two names from the saved board.
+fn net_names(arg: &str) -> Option<Vec<(String, Step)>> {
+    let k = |path: &str, s: Step| (c(path), s);
+    let none = egui::Modifiers::NONE;
+    let child = c("Child.SchDoc");
+    let press = |name: &str| k(name, Step::Click(c(name)));
+    let shown = |text: &str| k(&format!("shown: {text}"), Step::WaitLabel(c(text), 1));
+    let says = |text: &str| k(&format!("Messages: {text}"), Step::WaitPrefix(c(text)));
+    let replace = |find: &str, with: &str| {
+        vec![
+            k("Ctrl+H", Step::Key(egui::Key::H, egui::Modifiers::COMMAND)),
+            shown("Text to find"),
+            k("settle (the field has the keyboard)", Step::Frames(3)),
+            k(&format!("Text to find: {find}"), Step::Type(c(find))),
+            k("Tab to Replace with", Step::Key(egui::Key::Tab, none)),
+            k("settle", Step::Frames(3)),
+            k(
+                "select the old text",
+                Step::Key(egui::Key::A, egui::Modifiers::COMMAND),
+            ),
+            k(&format!("Replace with: {with}"), Step::Type(c(with))),
+        ]
+    };
+    let mut v = vec![
+        press("File"),
+        press("Open Project by Path…"),
+        k("Open Project › path field", Step::ClickTextInput),
+        k("Open Project › type the path", Step::Type(arg.to_string())),
+        press("Open"),
+        shown("Demo.PrjPcb"),
+        k(
+            "Projects › double-click Child.SchDoc",
+            Step::DoubleClick(child.clone(), false),
+        ),
+        k("Child.SchDoc tab open", Step::WaitTab(child)),
+        k("settle (view fitted)", Step::Frames(10)),
+    ];
+    v.extend(replace("GND", "VSS"));
+    v.extend([
+        press("Match Case"),
+        press("Prompt On Replace"),
+        press("Replace All"),
+        says("Replace Text Demo: \"GND\" → \"VSS\" – 1 text changed on 1 sheet"),
+        k("Esc closes the window", Step::Key(egui::Key::Escape, none)),
+        k("Replace Text gone", Step::WaitGone(c("Text to find"))),
+    ]);
+    v.extend(replace("SIG", "GND"));
+    v.extend([
+        press("Replace All"),
+        says("Replace Text Demo: \"SIG\" → \"GND\" – 2 texts changed on 2 sheets"),
+        k("Esc closes the window", Step::Key(egui::Key::Escape, none)),
+        k("Replace Text gone", Step::WaitGone(c("Text to find"))),
+        press("Design"),
+        press("Update PCB Document Demo.PcbDoc"),
+        shown("Change Net Names (2)"),
+        shown("GND -> VSS"),
+        shown("SIG -> GND"),
+        press("Validate Changes"),
+        shown("Validate Changes: 2 passed, 0 failed"),
+        press("Execute Changes"),
+        shown("Execute Changes: 2 done, 0 failed"),
+        press("Close"),
+        k(
+            "the window is closed",
+            Step::WaitGone(c("Validate Changes")),
+        ),
+        press("File"),
+        press("Save All"),
+        press("Design"),
+        press("Update PCB Document Demo.PcbDoc"),
+        says("Update PCB Document Demo.PcbDoc: no differences"),
+        k("settle", Step::Frames(5)),
     ]);
     Some(v)
 }

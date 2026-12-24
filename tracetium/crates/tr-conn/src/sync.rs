@@ -947,30 +947,16 @@ pub fn diff(design: &Netlist, board: &Board, opts: &SyncOptions) -> ChangeList {
             pair_d.insert(dn, bn);
         }
     }
+    let by_hand: BTreeSet<NetId> = pair_b.keys().copied().collect();
     for (_, _, bn, dn) in cands {
         if !pair_b.contains_key(&bn) && !pair_d.contains_key(dn) {
             pair_b.insert(bn, dn);
             pair_d.insert(dn, bn);
         }
     }
-    // two board nets that would swap names (A takes B, B takes A) are not renamed: that is a pin or part swap on
-    // the board (Q-104) – both keep their names and the pins show the swap (our rule; UNVERIFIED for the reference)
-    let by_name: HashMap<&str, NetId> = board
-        .nets()
-        .iter()
-        .map(|n| (n.name.as_str(), n.id))
-        .collect();
-    let swapped: Vec<(NetId, NetId)> = pair_b
-        .iter()
-        .filter_map(|(bn, dn)| {
-            let bname = board.net(*bn).map(|n| n.name.as_str())?;
-            if bname == *dn || !design_nets.contains(bname) {
-                return None;
-            }
-            let other = *by_name.get(dn)?;
-            (pair_b.get(&other).copied() == Some(bname) && *bn < other).then_some((*bn, other))
-        })
-        .collect();
+    // two nets that exchange their names only because pins of one component were swapped keep them
+    let swapped =
+        crate::net_renames::pin_swaps(board, &pair_b, &by_hand, &board_members, &design_members);
     for (a, b) in swapped {
         for x in [a, b] {
             if let Some(dn) = pair_b.remove(&x) {
@@ -1263,6 +1249,12 @@ pub fn diff(design: &Netlist, board: &Board, opts: &SyncOptions) -> ChangeList {
                     c.depends_on.push(*id);
                 }
             }
+            // the member is named as after its rename: without it another net could have that name
+            ChangeKind::RemoveClassMember {
+                kind: ClassKind::Net,
+                member,
+                ..
+            } => c.depends_on.extend(rename_to.get(member)),
             ChangeKind::AddDiffPair {
                 positive, negative, ..
             }
@@ -2378,6 +2370,12 @@ fn run(
     // component classes list designators: they follow the renamed components, all at once (R1 <-> R2 may swap)
     let mut des_renames: Vec<(String, String)> = Vec::new();
     let mut renames_applied = false;
+    // nets get their names all at once: one may take the name another gives up, or two exchange them
+    let refused = crate::net_renames::apply(
+        b,
+        (list.changes.iter())
+            .filter(|c| list.active(c.id) && gate(c) && lib.can_save(&c.kind).is_ok()),
+    );
     for c in order {
         if !renames_applied && c.kind.group() > Group::ChangeDesignators {
             apply_class_renames(b, &des_renames);
@@ -2557,8 +2555,8 @@ fn run(
                     if to.is_empty() {
                         return Err("empty net name".into());
                     }
-                    if b.board().net_by_name(to).is_some_and(|n| n.id != *board) {
-                        return Err(format!("net {to} exists already"));
+                    if let Some(why) = refused.get(&c.id) {
+                        return Err(why.clone());
                     }
                     let n = b.net_mut(*board).ok_or("net is gone")?;
                     n.name = to.clone();

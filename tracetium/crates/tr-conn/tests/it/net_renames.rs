@@ -1,0 +1,261 @@
+//! Update PCB: nets that pass their names on or exchange them in one list.
+use super::sync::{bcomp, board, dcomp, design, lib, rows, run_all, shape};
+use std::collections::{BTreeMap, BTreeSet};
+use tr_conn::sync::*;
+use tr_conn::Netlist;
+use tr_model::{mm, Board, BoardBuilder, Layer, NetId, Point};
+
+/// `parts` components of one pad per net: pad `i + 1` is on `nets[i]`.
+fn design_of(parts: usize, nets: &[Option<&str>]) -> Netlist {
+    let pins: Vec<(String, Option<&str>)> =
+        (1..).map(|i| i.to_string()).zip(nets.to_vec()).collect();
+    let pins: Vec<(&str, Option<&str>)> = pins.iter().map(|(p, n)| (p.as_str(), *n)).collect();
+    design(
+        (1..=parts)
+            .map(|k| dcomp(&format!("U{k}"), &format!("\\U{k}"), "X", &pins))
+            .collect(),
+    )
+}
+
+/// The board of [`design_of`], every net with a track.
+fn board_of(parts: usize, nets: &[Option<&str>]) -> BoardBuilder {
+    let mut b = board();
+    let pins: Vec<(String, Option<&str>)> =
+        (1..).map(|i| i.to_string()).zip(nets.to_vec()).collect();
+    let pins: Vec<(&str, Option<&str>)> = pins.iter().map(|(p, n)| (p.as_str(), *n)).collect();
+    for k in 1..=parts {
+        let (des, uid) = (format!("U{k}"), format!("\\U{k}"));
+        bcomp(&mut b, &des, &uid, "X", (5.0, 5.0 * k as f64), &pins);
+    }
+    let ids: Vec<NetId> = b.board().nets().iter().map(|n| n.id).collect();
+    for (i, n) in (0..).zip(ids) {
+        let p = Point::new(mm(5.0 + 2.0 * i as f64), mm(5.0));
+        let q = Point::new(p.x, mm(10.0));
+        b.add_track(Layer::Copper(0), p, q, mm(0.2), Some(n));
+    }
+    b
+}
+
+fn names(b: &Board) -> Vec<String> {
+    b.nets().iter().map(|n| n.name.clone()).collect()
+}
+
+/// Net of every pad and track; the names may change, these may not.
+fn copper(b: &Board) -> Vec<Option<NetId>> {
+    let pads = b.pads().iter().map(|p| p.net);
+    pads.chain(b.tracks().iter().map(|t| t.net)).collect()
+}
+
+/// What became of every row that was tried; a refused row is not carried out, its check says why.
+fn done(l: &ChangeList) -> Vec<(String, Result<(), String>)> {
+    l.changes
+        .iter()
+        .filter_map(|c| Some((c.kind.object(), c.done.clone().or(c.check.clone())?)))
+        .collect()
+}
+
+#[test]
+fn two_nets_exchange_their_names_and_the_copper_stays_on_its_pads() {
+    let mut b = board_of(2, &[Some("A"), Some("B")]);
+    let d = design_of(2, &[Some("B"), Some("A")]);
+    let before = copper(b.board());
+    let l = run_all(&d, &mut b);
+    assert_eq!(
+        rows(&l),
+        ["Change Net Names: A -> B", "Change Net Names: B -> A"]
+    );
+    assert!(done(&l).iter().all(|(_, r)| r.is_ok()), "{:?}", done(&l));
+    assert_eq!(names(b.board()), ["B", "A"]);
+    assert_eq!(copper(b.board()), before);
+    assert!(diff(&d, b.board(), &SyncOptions::default()).is_empty());
+}
+
+#[test]
+fn a_chain_and_a_ring_of_names_are_done_with_the_rows_that_need_them() {
+    // A takes B, B takes C, and a new pin goes to the net that is B now
+    let mut b = board_of(3, &[Some("A"), Some("B"), None]);
+    let mut d = design_of(3, &[Some("B"), Some("C"), None]);
+    d.components[0].pins[2].1 = Some("B".into());
+    let l = run_all(&d, &mut b);
+    assert_eq!(
+        done(&l),
+        [
+            ("A -> B".to_string(), Ok(())),
+            ("B -> C".to_string(), Ok(())),
+            ("U1-3 to B".to_string(), Ok(())),
+        ]
+    );
+    assert_eq!(names(b.board()), ["B", "C"]);
+    assert!(diff(&d, b.board(), &SyncOptions::default()).is_empty());
+
+    let mut b = board_of(2, &[Some("A"), Some("B"), Some("C")]);
+    let d = design_of(2, &[Some("B"), Some("C"), Some("A")]);
+    let l = run_all(&d, &mut b);
+    assert_eq!(l.changes.len(), 3);
+    assert_eq!(names(b.board()), ["B", "C", "A"]);
+    assert!(diff(&d, b.board(), &SyncOptions::default()).is_empty());
+}
+
+#[test]
+fn a_new_net_takes_the_name_another_one_gives_up() {
+    let mut b = board_of(2, &[Some("A"), None]);
+    let d = design_of(2, &[Some("B"), Some("A")]);
+    let l = run_all(&d, &mut b);
+    assert!(done(&l).iter().all(|(_, r)| r.is_ok()), "{:?}", done(&l));
+    assert_eq!(names(b.board()), ["B", "A"]);
+    assert!(diff(&d, b.board(), &SyncOptions::default()).is_empty());
+}
+
+#[test]
+fn a_name_that_stays_on_another_net_is_refused_and_so_is_what_needs_it() {
+    // C is on a free pad the design does not know: B cannot take it, keeps its name, and A cannot take that
+    let mut b = board_of(2, &[Some("A"), Some("B")]);
+    let c = b.net("C");
+    let at = Point::new(mm(30.0), mm(30.0));
+    b.add_smd_pad(None, "1", at, Layer::Copper(0), shape(), Some(c));
+    let d = design_of(2, &[Some("B"), Some("C")]);
+    let l = run_all(&d, &mut b);
+    assert_eq!(
+        done(&l),
+        [
+            ("A -> B".to_string(), Err("net B exists already".into())),
+            ("B -> C".to_string(), Err("net C exists already".into())),
+        ]
+    );
+    assert_eq!(names(b.board()), ["A", "B", "C"]);
+}
+
+#[test]
+fn a_rename_switched_off_keeps_its_name_taken() {
+    let mut b = board_of(2, &[Some("A"), Some("B"), Some("D")]);
+    let d = design_of(2, &[Some("B"), Some("C"), Some("E")]);
+    let mut l = diff(&d, b.board(), &SyncOptions::default());
+    let off = |l: &ChangeList, o: &str| l.changes.iter().find(|c| c.kind.object() == o).unwrap().id;
+    let id = off(&l, "B -> C");
+    l.set_enabled(id, false);
+    execute(&mut l, &d, &mut b, &lib(), &Placement::default());
+    assert_eq!(names(b.board()), ["A", "B", "E"]);
+    assert_eq!(
+        done(&l),
+        [
+            ("A -> B".to_string(), Err("net B exists already".into())),
+            ("D -> E".to_string(), Ok(())),
+        ]
+    );
+}
+
+#[test]
+fn a_couple_matched_by_hand_exchanges_its_names_even_on_one_component() {
+    let b = board_of(1, &[Some("A"), Some("B")]);
+    let d = design_of(1, &[Some("B"), Some("A")]);
+    let mut o = SyncOptions::default();
+    // pads of one component: a pin swap, the nets keep their names
+    let l = diff(&d, b.board(), &o);
+    assert!(
+        rows(&l).iter().all(|r| r.contains("Pins")),
+        "{:?}",
+        rows(&l)
+    );
+    o.net_pairs = vec![("A".into(), "B".into()), ("B".into(), "A".into())];
+    let l = diff(&d, b.board(), &o);
+    assert_eq!(
+        rows(&l),
+        ["Change Net Names: A -> B", "Change Net Names: B -> A"]
+    );
+}
+
+#[test]
+fn a_net_class_follows_the_net_not_the_name() {
+    let mut b = board_of(2, &[Some("A"), Some("B")]);
+    let a = b.net("A");
+    let id = b.add_net_class("PWR", vec![a]);
+    // the design has the class with the net that was A, B now
+    let mut d = design_of(2, &[Some("B"), Some("C")]);
+    d.classes.net_classes = vec![tr_conn::classes::DesignClass {
+        name: "PWR".into(),
+        members: vec!["B".into()],
+        origin: tr_conn::classes::ClassOrigin::Sheet,
+        sources: Vec::new(),
+    }];
+    run_all(&d, &mut b);
+    let class = |b: &Board| {
+        b.net_classes()
+            .iter()
+            .find(|c| c.id == id)
+            .unwrap()
+            .nets
+            .clone()
+    };
+    assert_eq!(class(b.board()), [a]);
+    // the class has no member any more, but A -> B is switched off: the other net B stays in the class
+    let mut b = board_of(2, &[Some("A"), Some("B")]);
+    let (a, other) = (b.net("A"), b.net("B"));
+    let id = b.add_net_class("PWR", vec![a, other]);
+    d.classes.net_classes[0].members = vec!["C".into()];
+    let mut l = diff(&d, b.board(), &SyncOptions::default());
+    let first = l
+        .changes
+        .iter()
+        .find(|c| c.kind.object() == "A -> B")
+        .unwrap()
+        .id;
+    l.set_enabled(first, false);
+    execute(&mut l, &d, &mut b, &lib(), &Placement::default());
+    let class = b.board().net_classes().iter().find(|c| c.id == id).unwrap();
+    assert_eq!(class.nets, [a, other]);
+}
+
+/// Every assignment of names to three nets out of five, with every choice of rows switched off, against a search for
+/// the largest set of renames that leaves no name twice.
+#[test]
+fn every_small_case_gives_each_name_to_one_net() {
+    let pool = ["A", "B", "C", "D", "E"];
+    let start = ["A", "B", "C"];
+    let mut cases = 0;
+    for code in 0..125usize {
+        let to: Vec<&str> = [code / 25, code / 5 % 5, code % 5]
+            .map(|i| pool[i])
+            .to_vec();
+        if to.iter().collect::<BTreeSet<_>>().len() < 3 {
+            continue;
+        }
+        let nets: Vec<Option<&str>> = to.iter().map(|n| Some(*n)).collect();
+        let d = design_of(2, &nets);
+        let b = board_of(2, &start.map(Some));
+        let list = diff(&d, b.board(), &SyncOptions::default());
+        let renames: Vec<usize> = (0..3).filter(|i| start[*i] != to[*i]).collect();
+        assert_eq!(list.changes.len(), renames.len(), "{:?}", rows(&list));
+        for off in 0..1u32 << renames.len() {
+            let mut l = list.clone();
+            let mut on: Vec<usize> = Vec::new();
+            for (bit, i) in renames.iter().enumerate() {
+                if off >> bit & 1 == 1 {
+                    let object = format!("{} -> {}", start[*i], to[*i]);
+                    let id = l.changes.iter().find(|c| c.kind.object() == object);
+                    let id = id.unwrap().id;
+                    l.set_enabled(id, false);
+                } else {
+                    on.push(*i);
+                }
+            }
+            let mut b = board_of(2, &start.map(Some));
+            execute(&mut l, &d, &mut b, &lib(), &Placement::default());
+            let best = (0..1u32 << on.len())
+                .filter_map(|pick| {
+                    let mut names: BTreeMap<usize, &str> = (0..3).map(|i| (i, start[i])).collect();
+                    for (bit, i) in on.iter().enumerate() {
+                        if pick >> bit & 1 == 1 {
+                            names.insert(*i, to[*i]);
+                        }
+                    }
+                    let unique = names.values().collect::<BTreeSet<_>>().len() == 3;
+                    unique.then(|| (pick.count_ones(), names.into_values().collect::<Vec<_>>()))
+                })
+                .max_by_key(|x| x.0)
+                .unwrap();
+            assert_eq!(names(b.board()), best.1, "to {to:?}, on {on:?}");
+            cases += 1;
+        }
+    }
+    assert!(cases > 200, "{cases}");
+}
