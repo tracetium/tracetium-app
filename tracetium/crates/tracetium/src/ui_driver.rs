@@ -24842,7 +24842,7 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
         // QUEUE Q-240 (RefEDA Kind 8): install_steps.json patches the sample: Top.SchDoc gets TitleBlockOn=T (A4 –
         // the measured Standard block: lines, captions, Size / Date / File) and its document parameter PartB the
         // value `*`, the project parameter PartB=PRJ9 (so =PartA+'-'+PartB takes the project value); Child.SchDoc
-        // becomes OrCAD B with the block on – not measured, so the placeholder and ONE Messages line.
+        // gets a sheet style that names no size, with the block on – no known look, so the placeholder and ONE Messages line.
         "tbprec" => {
             let top = c("Top.SchDoc");
             let child = c("Child.SchDoc");
@@ -24878,7 +24878,7 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                 ),
                 k("Child.SchDoc tab open", Step::WaitTab(child.clone())),
                 k(
-                    "OrCAD B: block not measured -> placeholder, not drawn",
+                    "unknown sheet style: no known block -> placeholder, not drawn",
                     Step::WaitTitleBlock(child.clone(), 0, 1, 0),
                 ),
                 k(
