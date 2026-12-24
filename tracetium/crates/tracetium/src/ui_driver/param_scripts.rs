@@ -223,7 +223,8 @@ pub(super) fn param_grid(arg: &str) -> Option<Vec<(String, Step)>> {
 /// Orientation=2 and require that no designator record is stored at 180° / 270° (before the fix it stood on its head)
 /// and no Justification (Q-446, measured: the automatic designator is level, its anchor at the lower left).
 /// A second part at (2500,1500) mil is selected and turned with Space after it was placed: its designator and comment
-/// (RES has none in the library, it gets its name) stand where placing it at 270° would put them.
+/// (RES has none in the library, it gets its name) stand where placing it at 270° would put them. The designator of a
+/// third part at (3500,1500) mil is dragged first: it is placed by hand then and turns with its part.
 pub(super) fn part_upright(arg: &str) -> Option<Vec<(String, Step)>> {
     let k = |path: &str, s: Step| (c(path), s);
     let sch = c("Child.SchDoc");
@@ -271,6 +272,11 @@ pub(super) fn part_upright(arg: &str) -> Option<Vec<(String, Step)>> {
             Step::ClickWorld(sch.clone(), 2500.0, 1500.0),
         ),
         k("settle", Step::Frames(3)),
+        k(
+            "click places a third part turned 180° (3500,1500) mil",
+            Step::ClickWorld(sch.clone(), 3500.0, 1500.0),
+        ),
+        k("settle", Step::Frames(3)),
         key("Esc leaves the tool", egui::Key::Escape),
         k("settle", Step::Frames(3)),
         k(
@@ -279,6 +285,18 @@ pub(super) fn part_upright(arg: &str) -> Option<Vec<(String, Step)>> {
         ),
         k("settle", Step::Frames(3)),
         key("Space turns the placed part to 270°", egui::Key::Space),
+        k("settle", Step::Frames(3)),
+        k(
+            "drag moves only the designator of the third part 300 mil up",
+            Step::DragWorld(sch.clone(), (3430.0, 1580.0), (3430.0, 1880.0)),
+        ),
+        k("settle", Step::Frames(3)),
+        k(
+            "click selects the third part (3500,1500) mil",
+            Step::ClickWorld(sch.clone(), 3500.0, 1500.0),
+        ),
+        k("settle", Step::Frames(3)),
+        key("Space turns the third part to 270°", egui::Key::Space),
         k("settle", Step::Frames(3)),
         k("File", Step::Click(c("File"))),
         k("File › Save", Step::Click(c("Save  Ctrl+S"))),

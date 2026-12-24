@@ -597,12 +597,18 @@ impl SheetEditor {
                 }
             }
         }
+        let schdoc = has_extension(&self.sheet.file_name, "SchDoc");
+        let moved: BTreeSet<SchId> = d.rigid.values().map(|o| o.id).collect();
         let mut changes = Vec::new();
         for (i, before) in d
             .rigid
             .into_iter()
             .chain(d.stretch.into_iter().map(|(i, (o, _))| (i, o)))
         {
+            let with_part = before.owner.is_none_or(|w| moved.contains(&w));
+            if schdoc && !with_part && self.sheet.objects[i].location != before.location {
+                autotext::placed_by_hand(&mut self.sheet.objects[i]);
+            }
             let after = self.sheet.objects[i].clone();
             if after.location != before.location
                 || after.points != before.points
@@ -886,18 +892,17 @@ impl SheetEditor {
             .map(|o| o.id)
             .collect();
         for id in parts {
-            let of_part = |o: &SchObject| o.id == id || o.owner == Some(id);
-            let mut rows: Vec<&mut SchObject> = changes
+            let mut rows: Vec<(usize, &mut SchObject)> = changes
                 .iter_mut()
-                .filter_map(|c| c.2.as_mut())
-                .filter(|o| of_part(o))
+                .filter_map(|(i, _, after)| Some((*i, after.as_mut()?)))
+                .filter(|(_, o)| o.id == id || o.owner == Some(id))
                 .collect();
-            rows.sort_by_key(|o| o.id != id);
-            let mut objects: Vec<SchObject> = rows.iter().map(|o| (**o).clone()).collect();
+            rows.sort_by_key(|(_, o)| o.id != id);
+            let mut objects: Vec<SchObject> = rows.iter().map(|(_, o)| (**o).clone()).collect();
             autotext::settle_texts(&mut objects, true);
-            for (row, o) in rows.into_iter().zip(objects) {
+            for ((i, row), o) in rows.into_iter().zip(objects) {
                 if matches!(o.kind, SchKind::Designator | SchKind::Parameter) {
-                    self.sheet.objects[o.id.0 as usize] = o.clone();
+                    self.sheet.objects[i] = o.clone();
                     *row = o;
                 }
             }

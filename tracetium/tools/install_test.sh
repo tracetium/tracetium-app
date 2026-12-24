@@ -726,12 +726,14 @@ upu = json.load(open(os.path.join(sys.argv[6], "ui_script_partupright.json")))
 _pu = open(os.path.join(sys.argv[6], "sample_partupright", "Child.SchDoc"), "rb").read()
 _pu_parts = [r.split(b"\x00")[0] + b"|" for r in _pu.split(b"|RECORD=1|")[1:] if all(k in r.split(b"\x00")[0] + b"|" for k in (b"Location.X=150|", b"Location.Y=150|"))]
 _pu_desig = [r.split(b"\x00")[0] + b"|" for r in _pu.split(b"|RECORD=34|")[1:]]
-# Q-446: designator and comment (text, X, Y in 10 mil) of the part at 150,150 and of the one at 250,150 turned after placing
+# Q-446: designator and comment (text, X, Y in 10 mil) of the part at 150,150 and of the one at 250,150 turned after placing;
+# the designator of the one at 350,150 was dragged before that turn: placed by hand, it turns with its part
 def _pu_text(kind, text):
     _rs = [r.split(b"\x00")[0] + b"|" for r in _pu.split(b"|RECORD=" + kind + b"|")[1:]]
     return sorted([_re.search(rb"Location\.X=(-?\d+)\|", r).group(1), _re.search(rb"Location\.Y=(-?\d+)\|", r).group(1)] for r in _rs if b"|Text=" + text + b"|" in r and b"|IsHidden=" not in r)
-_pu_auto = [_pu_text(b"34", b"R?") == [[b"140", b"154"], [b"254", b"150"]], _pu_text(b"41", b"RES") == [[b"140", b"136"], [b"254", b"140"]]]
-partupright_ok = (len(_pu_parts) == 1 and _pu_auto == [True] * 2 and b"Orientation=2|" in _pu_parts[0] and len(_pu_desig) >= 2
+_pu_auto = [_pu_text(b"34", b"R?") == [[b"140", b"154"], [b"254", b"150"], [b"316", b"140"]], _pu_text(b"41", b"RES") == [[b"140", b"136"], [b"254", b"140"], [b"354", b"140"]],
+            [b"Location.X=316|" in r for r in _pu_desig if b"|NotAutoPosition=T|" in r] == [True]]
+partupright_ok = (len(_pu_parts) == 1 and _pu_auto == [True] * 3 and b"Orientation=2|" in _pu_parts[0] and len(_pu_desig) >= 2
                   and not any(b"Orientation=2|" in r or b"Orientation=3|" in r for r in _pu_desig)
                   and not any(b"|Justification=" in r for r in _pu_desig))
 sheets_ok = sheets_ok and upu.get("ok") is True and upu.get("steps_done") == upu.get("steps_total") and partupright_ok

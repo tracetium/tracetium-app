@@ -106,3 +106,36 @@ fn a_moved_part_a_text_by_hand_and_another_format_are_left_alone() {
     assert_eq!(e.sheet.objects[6].orientation, 1);
     assert_eq!(e.sheet.objects[6].location - at, Point::mil(300.0, 0.0));
 }
+
+/// A text moved without its part is placed by hand: the next turn keeps the place it has on the part.
+#[test]
+fn a_text_moved_by_hand_keeps_its_place_when_the_part_is_turned() {
+    let at = Point::mil(4000.0, 4000.0);
+    let key = |e: &SheetEditor, i: usize| {
+        let v = e.sheet.objects[i].props.get("NotAutoPosition");
+        v.map(str::to_string)
+    };
+    for (moved, other) in [(5, 6), (6, 5)] {
+        let mut e = SheetEditor::new(sheet("Top.SchDoc"));
+        let start = e.sheet.clone();
+        e.move_by(&[SchId(moved)], Point::mil(700.0, 50.0), "Move");
+        let i = moved as usize;
+        assert_eq!(key(&e, i).as_deref(), Some("T"));
+        assert_eq!(key(&e, other), None);
+        let place = e.sheet.objects[i].location - at;
+        e.rotate90(&[PART], at, "Rotate");
+        let turned = e.sheet.objects[i].location - at;
+        assert_eq!(turned, Point::new(-place.y, place.x));
+        e.undo();
+        e.undo();
+        assert_eq!(e.sheet, start, "the move and the key are one undo step");
+    }
+    // with the part, by nothing, and on a sheet of another format the text stays as it is
+    let mut e = SheetEditor::new(sheet("Top.SchDoc"));
+    e.move_by(&[PART, SchId(5)], Point::mil(100.0, 0.0), "Move");
+    e.move_by(&[SchId(5)], Point::mil(0.0, 0.0), "Move");
+    assert_eq!(key(&e, 5), None);
+    let mut e = SheetEditor::new(sheet("top.kicad_sch"));
+    e.move_by(&[SchId(5)], Point::mil(100.0, 0.0), "Move");
+    assert_eq!(key(&e, 5), None);
+}

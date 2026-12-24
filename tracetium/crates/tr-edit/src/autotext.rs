@@ -17,6 +17,16 @@ fn by_hand(o: &SchObject) -> bool {
         .is_some_and(|v| v.eq_ignore_ascii_case("T"))
 }
 
+/// A Designator or Comment that was moved without its part is placed by hand from then on (the tool's help: moving a
+/// designator turns its automatic position off), or the next turn of the part would throw the place away. UNVERIFIED:
+/// the place of the key in the record.
+pub fn placed_by_hand(o: &mut SchObject) {
+    if (o.kind == SchKind::Designator || is_comment(o)) && !by_hand(o) {
+        o.props.set("NotAutoPosition", "T");
+        o.touch();
+    }
+}
+
 /// Put the Designator and the Comment of a part (`part[0]` = the component, then its children) where their automatic
 /// positions are. A text placed by hand and a part without body graphics (not measured) stay as they are. The
 /// Designator stands on its own place only when the Comment is visible and automatic; when it is hidden or placed by
