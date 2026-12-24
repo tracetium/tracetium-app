@@ -303,9 +303,9 @@ fn the_name_and_attribute_choices_of_the_menu_do_not_reach_an_output_job() {
     );
     let mut app = moved_board(&dir, &[("Bare", bare)]);
     app.fab.gerber_extensions = true;
+    app.fab.gerber_plain = true;
     let menu = app.generate_outputs(DOC, tr_ui::OutputKind::Gerber);
     assert!(menu.iter().any(|f| f.ends_with("Demo.GTL")), "{menu:?}");
-    app.fab.gerber_plain = true;
     let files = app.generate_outjob("Bare.OutJob");
     assert!(app.fab.gerber_extensions && app.fab.gerber_plain);
     let copper = files.iter().find(|f| f.ends_with("copper_l1.gbr"));
@@ -315,7 +315,7 @@ fn the_name_and_attribute_choices_of_the_menu_do_not_reach_an_output_job() {
     let told = |m: &&String| m.contains("another origin");
     let said: Vec<_> = app.messages.iter().filter(told).collect();
     assert_eq!(said.len(), 1, "{:?}", app.messages);
-    for old in ["Demo.GTL", "Demo.GBL", "Demo.GKO"] {
+    for old in ["Demo.GTL", "Demo.GBL", "Demo.GKO", "Demo.GD1"] {
         assert!(said[0].contains(old), "{old}: {said:?}");
     }
     let _ = std::fs::remove_dir_all(dir);
