@@ -768,12 +768,13 @@ impl TiledPour {
             if part.hole || !same_net(o.net, self.net) {
                 continue;
             }
+            let mode = connect_mode(o, &self.opts);
             let PadConnect::Thermal {
                 gap,
                 spoke_hw,
                 spokes,
-                angle_deg,
-            } = connect_mode(o, &self.opts)
+                ..
+            } = mode
             else {
                 continue;
             };
@@ -818,16 +819,14 @@ impl TiledPour {
                     }
                 }
             }
+            let lines = crate::spokes::land_spokes(o, &part.shape, mode, &self.opts);
             let mut connected = 0u8;
             if !near.is_empty() {
                 // the kept pieces abut along the tile seams: one overlay of
                 // them (non-zero fill = their union) against the region
                 let copper = boolean::intersection(&near, &region);
                 let inner = core_of(&part.shape, DEFAULT_CHORD_TOL);
-                let c0 = crate::pour::spoke_origin(o, &part.shape, &self.opts);
                 let rs = self.opts.relief_shape;
-                let lines =
-                    crate::pour::spoke_lines(&part.shape, c0, angle_deg, spokes, spoke_hw, rs);
                 let gap_r = if rs.sharp_ring { gap + gap / 2 } else { gap };
                 let hw = (spoke_hw + tol) as f64;
                 // the axis fast path needs a convex land (distance to it is
@@ -844,7 +843,7 @@ impl TiledPour {
                 };
                 let far_min = (gap + delta / 2) as f64;
                 for &(c, a) in &lines {
-                    let len = (crate::pour::spoke_reach(&part.shape.bbox(), c, gap_r, spoke_hw)
+                    let len = (crate::spokes::spoke_reach(&part.shape.bbox(), c, gap_r, spoke_hw)
                         + 2 * delta) as f64;
                     let (ux, uy) = (a.cos(), a.sin());
                     let q = |s: f64, t: f64| {
@@ -907,7 +906,12 @@ impl TiledPour {
             }
             out.push(ThermalCheck {
                 id,
-                expected: spokes,
+                // Conductors Auto finds no edge long enough: the land is isolated
+                expected: if spokes == 0 {
+                    0
+                } else {
+                    lines.len().max(1) as u8
+                },
                 connected,
             });
         }

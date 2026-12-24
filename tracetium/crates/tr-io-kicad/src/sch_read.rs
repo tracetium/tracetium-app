@@ -9,6 +9,7 @@
 //! Every model object remembers the list it came from ([`Link`]) so a later save can patch exactly that list.
 
 use crate::num::{decimal, mm_to_coord};
+use crate::range::{reach, MAX_REACH};
 use crate::sexpr::{Doc, Node, ParseError};
 use crate::symbols::{flag, read_symbols, Graphic, LibSymbol};
 use tr_model::sch::{Props, SchFont, SchId, SchKind, SchObject, Sheet};
@@ -105,12 +106,15 @@ pub enum ReadError {
     NotSchematic(String),
     /// Written by a release older than 6.0 (version token found).
     TooOld(u32),
+    /// A position or size beyond [`crate::range::MAX_COORD`] (the sentence which one).
+    OutOfRange(String),
 }
 
 impl std::fmt::Display for ReadError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             ReadError::Parse(e) => write!(f, "{e}"),
+            ReadError::OutOfRange(e) => write!(f, "the file is damaged – {e}"),
             ReadError::NotSchematic(r) => {
                 write!(f, "not a KiCad schematic (the file starts with \"{r}\")")
             }
@@ -443,8 +447,8 @@ impl<'a> Builder<'a> {
             o.name = lib_id.clone();
             o.current_part = unit;
             // the model's convention: parts + 1
-            o.part_count = units + 1;
-            o.display_mode = style - 1;
+            o.part_count = units.saturating_add(1);
+            o.display_mode = style.saturating_sub(1);
             o.color = colour::BODY;
             o.area_color = colour::BODY_FILL;
             o.props.set("LibReference", lib_id.clone());
@@ -508,9 +512,9 @@ impl<'a> Builder<'a> {
         for part in &sym.parts {
             // graphics and pins common to every body style are drawn in each of them
             let modes: Vec<i32> = if part.style == 0 {
-                styles.iter().map(|s| s - 1).collect()
+                styles.iter().map(|s| s.saturating_sub(1)).collect()
             } else {
-                vec![part.style - 1]
+                vec![part.style.saturating_sub(1)]
             };
             for mode in modes {
                 let owner_part = if part.unit == 0 { -1 } else { part.unit };
@@ -616,7 +620,8 @@ impl<'a> Builder<'a> {
                     o.props.set("KiCadPinType", pin.kind.clone());
                     // a hidden power-input pin of an ordinary symbol joins the design-wide net named like the pin
                     // (measured: three such "VPP" symbols of a shipped demo are one net in the reference netlist)
-                    let shown = (part.unit == 0 || part.unit == unit) && mode == style - 1;
+                    let shown =
+                        (part.unit == 0 || part.unit == unit) && mode == style.saturating_sub(1);
                     if shown && pin.hidden && pin.kind == "power_in" && !sym.power {
                         let at = origin + place.apply(pin.at);
                         let o = self.add(SchKind::PowerPort, derived);
@@ -817,17 +822,16 @@ pub fn arc_from_three(s: Point, m: Point, e: Point) -> Option<(Point, Coord, f64
         + (cx * cx + cy * cy) * (bx - ax))
         / d;
     let r = ((ax - ux).powi(2) + (ay - uy).powi(2)).sqrt();
+    // so flat that it is a straight line at any size a sheet can have
+    if r > MAX_REACH as f64 {
+        return None;
+    }
     let ang = |x: f64, y: f64| (y - uy).atan2(x - ux).to_degrees().rem_euclid(360.0);
     let (a0, am, a1) = (ang(ax, ay), ang(bx, by), ang(cx, cy));
     // the middle point tells the direction: counter-clockwise when it lies between start and end going up
     let ccw = (am - a0).rem_euclid(360.0) < (a1 - a0).rem_euclid(360.0);
     let (a0, a1) = if ccw { (a0, a1) } else { (a1, a0) };
-    Some((
-        Point::new(ux.round() as Coord, uy.round() as Coord),
-        r.round() as Coord,
-        a0,
-        a1,
-    ))
+    Some((Point::new(reach(ux), reach(uy)), reach(r), a0, a1))
 }
 
 /// Read a schematic file.
@@ -849,6 +853,7 @@ pub fn read_sch_bytes(file_name: &str, bytes: Vec<u8>) -> Result<SheetFile, Read
     if version < MIN_SCH_VERSION {
         return Err(ReadError::TooOld(version));
     }
+    crate::range::check(root, src).map_err(ReadError::OutOfRange)?;
     let (w, page_height) = page(root, src);
     let h = flip_for(page_height);
     let lib = root

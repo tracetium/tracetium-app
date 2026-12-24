@@ -84,7 +84,7 @@ fn edit(props: tr_model::sch::Props) -> LibEdit {
     }
 }
 
-/// A library object of the sheet constructors: owned by part 1, line colour of the library lines.
+/// A library object of the sheet constructors: a symbol body owned by part 1, line colour of the library lines.
 fn lib_object(mut o: tr_model::sch::SchObject, solid: Option<bool>) -> LibEdit {
     tr_io_refeda::schdoc::sync_props(&mut o);
     o.props.set("OwnerPartId", "1");
@@ -97,6 +97,7 @@ fn lib_object(mut o: tr_model::sch::SchObject, solid: Option<bool>) -> LibEdit {
         Some(false) => o.props.remove("IsSolid"),
         None => {}
     }
+    tr_io_refeda::schdoc::new::symbol_body(&mut o.props);
     edit(o.props)
 }
 

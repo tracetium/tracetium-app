@@ -421,7 +421,8 @@ fn output_package_with_clip() {
         "default options = output_package"
     );
     let get = |v: &[tr_out::OutFile], n: &str| v.iter().find(|f| f.name == n).cloned().unwrap();
-    for f in fabrication_set_with(&board, &opts, &fab) {
+    // the package's Gerber set is the fabrication set of its variant (Q-288: paste without the not-fitted parts)
+    for f in tr_out::fabrication_set_variant(&board, &variant, &opts, &fab) {
         assert_eq!(get(&with, &f.name).bytes, f.bytes, "{}", f.name);
     }
     let mut docs = vec!["ipc2581.xml".to_string(), "silk_top.gbr".to_string()];

@@ -6,7 +6,7 @@
 //!
 //! How files become a board:
 //! - layers by `%TF.FileFunction` (copper `L<n>`, solder mask, legend, profile; paste and the rest are not used),
-//!   or by the classic file extension when a file has none;
+//!   or by the Gerber job file or the file name when a file has none ([`crate::fab_view_data`]);
 //! - nets from the X2 `.N` attributes; files without them get nets from touching copper (one net per connected
 //!   piece of copper);
 //! - a plated hole with flashes on its layers = a via (`ViaDrill` / `ViaPad`) or a through pad, a non-plated hole =
@@ -23,8 +23,11 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use crate::dfm::{CheckState, DfmCheck, DfmResult, Profile};
+use crate::fab_view_data::{
+    load_fab_dir, read_fab_set, FabContent, FabFile, FabFunction, FabSet, FunctionSource, NEGATIVE,
+};
 use tr_geom::boolean::{self, Shapes, IP};
-use tr_io_gerber::{read_excellon, read_gerber, Aperture, DrillHit, GObj, GShape, Image, Template};
+use tr_io_gerber::{read_gerber, Aperture, DrillFile, DrillHit, GObj, GShape, Image, Template};
 use tr_model::{
     units, ArcEdge, Board, BoardBuilder, ComponentId, Contour, Coord, Expansion, Hole, HoleKind,
     Layer, NetId, PadShape, PadShapeKind, Point, RegionKind, Shape, Side, Vertex,
@@ -50,85 +53,6 @@ pub struct FabBoard {
     pub files: Vec<FabFileUse>,
     /// The copper layers carried no net attributes: nets come from touching copper.
     pub nets_from_copper: bool,
-}
-
-/// What a layer file is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Role {
-    Copper(u8),
-    /// copper bottom of a board whose layer count is not known yet (classic extension)
-    CopperBottom,
-    Mask(Side),
-    Silk(Side),
-    Profile,
-    Unused(&'static str),
-}
-
-fn role_from_function(f: &str) -> Role {
-    let p: Vec<&str> = f.split(',').collect();
-    let side = |s: Option<&&str>| {
-        if s.is_some_and(|s| *s == "Bot") {
-            Side::Bottom
-        } else {
-            Side::Top
-        }
-    };
-    match p[0] {
-        "Copper" => match p
-            .get(1)
-            .and_then(|l| l.strip_prefix('L'))
-            .and_then(|n| n.parse::<u8>().ok())
-        {
-            Some(n) if n >= 1 => Role::Copper(n - 1),
-            _ => Role::Unused("copper without a layer number"),
-        },
-        "Soldermask" => Role::Mask(side(p.get(1))),
-        "Legend" => Role::Silk(side(p.get(1))),
-        "Profile" => Role::Profile,
-        "Paste" => Role::Unused("paste"),
-        "Plated" | "NonPlated" => Role::Unused("drill or route in Gerber format"),
-        "Drillmap" => Role::Unused("drill map"),
-        "Component" => Role::Unused("component layer"),
-        _ => Role::Unused("not a layer the check uses"),
-    }
-}
-
-fn role_from_extension(name: &str) -> Option<Role> {
-    let ext = Path::new(name).extension()?.to_str()?.to_ascii_lowercase();
-    Some(match ext.as_str() {
-        "gtl" => Role::Copper(0),
-        "gbl" => Role::CopperBottom,
-        "gts" => Role::Mask(Side::Top),
-        "gbs" => Role::Mask(Side::Bottom),
-        "gto" => Role::Silk(Side::Top),
-        "gbo" => Role::Silk(Side::Bottom),
-        "gko" | "gm1" => Role::Profile,
-        "gtp" | "gbp" => Role::Unused("paste"),
-        e if e.len() >= 2 && e.starts_with('g') && e[1..].chars().all(|c| c.is_ascii_digit()) => {
-            // inner signal layer n = copper index n
-            Role::Copper(e[1..].parse().ok()?)
-        }
-        _ => return None,
-    })
-}
-
-fn layer_text(r: Role, n: u8) -> String {
-    match r {
-        Role::Copper(i) => format!("copper L{}", i + 1),
-        Role::CopperBottom => format!("copper L{n}"),
-        Role::Mask(s) => format!("solder mask {}", side_word(s)),
-        Role::Silk(s) => format!("legend {}", side_word(s)),
-        Role::Profile => "board outline".into(),
-        Role::Unused(w) => format!("not used: {w}"),
-    }
-}
-
-fn side_word(s: Side) -> &'static str {
-    if s == Side::Top {
-        "top"
-    } else {
-        "bottom"
-    }
 }
 
 /// A drilled hole read from a drill file.
@@ -158,152 +82,52 @@ struct FlashRec {
 
 /// Read the fabrication files of `dir` (not recursive).
 pub fn read_fab_dir(dir: &Path, default_thickness: Coord) -> Result<FabBoard, String> {
-    let rd = std::fs::read_dir(dir)
-        .map_err(|e| format!("cannot read the folder {}: {e}", dir.display()))?;
-    let mut files = Vec::new();
-    for e in rd.flatten() {
-        let p = e.path();
-        if !p.is_file() {
-            continue;
-        }
-        let name = p
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or_default()
-            .to_string();
-        let bytes = std::fs::read(&p).map_err(|e| format!("cannot read {}: {e}", p.display()))?;
-        files.push((name, bytes));
-    }
-    files.sort_by(|a, b| a.0.cmp(&b.0));
-    read_fab(&files, default_thickness)
+    read_fab(&load_fab_dir(dir)?, default_thickness)
 }
 
 /// Read fabrication files (name, bytes) into a board. `default_thickness` is used when no Gerber job file states
 /// the board thickness. Fails when no copper layer is found.
 pub fn read_fab(files: &[(String, Vec<u8>)], default_thickness: Coord) -> Result<FabBoard, String> {
+    build_fab_board(&read_fab_set(files), default_thickness)
+}
+
+/// Build the board of a read set, with the functions its files have now. `default_thickness` and errors as
+/// [`read_fab`].
+pub fn build_fab_board(set: &FabSet, default_thickness: Coord) -> Result<FabBoard, String> {
+    let n = set.copper_count();
     let mut notes: Vec<String> = Vec::new();
-    let mut uses: Vec<FabFileUse> = Vec::new();
-    let mut layers: Vec<(Role, String, Image)> = Vec::new();
-    let mut drills: Vec<(String, tr_io_gerber::DrillFile)> = Vec::new();
-    let mut thickness: Option<Coord> = None;
-    let mut job_layers: Option<u8> = None;
-    for (name, bytes) in files {
-        let lower = name.to_ascii_lowercase();
-        if lower.ends_with(".gbrjob") {
-            match serde_json::from_slice::<serde_json::Value>(bytes) {
-                Ok(v) => {
-                    let g = &v["GeneralSpecs"];
-                    thickness = g["BoardThickness"].as_f64().map(units::mm);
-                    job_layers = g["LayerNumber"].as_u64().map(|n| n as u8);
-                    uses.push(FabFileUse {
-                        name: name.clone(),
-                        what: "Gerber job".into(),
-                    });
-                }
-                Err(_) => uses.push(FabFileUse {
-                    name: name.clone(),
-                    what: "not used: unreadable job file".into(),
-                }),
-            }
-            continue;
+    let mut layers: Vec<(FabFunction, &Image)> = Vec::new();
+    let mut drills: Vec<(&FabFile, &DrillFile)> = Vec::new();
+    for f in &set.files {
+        let unused = f.unused_reason();
+        if unused.is_none() || unused == Some(NEGATIVE) {
+            notes.extend(f.notes.iter().map(|l| format!("{}: {l}", f.name)));
         }
-        if tr_io_gerber::looks_like_excellon(bytes) {
-            let d = read_excellon(bytes);
-            for l in d.notes.lines() {
-                notes.push(format!("{name}: {l}"));
-            }
-            drills.push((name.clone(), d));
-            continue;
-        }
-        let text_start = String::from_utf8_lossy(&bytes[..bytes.len().min(2048)]).to_string();
-        if !(text_start.contains("%FS")
-            || text_start.contains("%MO")
-            || text_start.contains("G04")
-            || text_start.contains("%TF"))
-        {
-            uses.push(FabFileUse {
-                name: name.clone(),
-                what: "not used: not a Gerber or drill file".into(),
-            });
-            continue;
-        }
-        let img = read_gerber(bytes, TOL);
-        let role = match img.file_function.as_deref() {
-            Some(f) => role_from_function(f),
-            None => match role_from_extension(name) {
-                Some(r) => r,
-                None => {
-                    uses.push(FabFileUse {
-                        name: name.clone(),
-                        what: "not used: no file function and an unknown extension".into(),
-                    });
-                    continue;
-                }
-            },
-        };
-        if let Role::Unused(w) = role {
-            uses.push(FabFileUse {
-                name: name.clone(),
-                what: format!("not used: {w}"),
-            });
-            continue;
-        }
-        for l in img.notes.lines() {
-            notes.push(format!("{name}: {l}"));
-        }
-        // a solder mask image shows the openings: X2 calls that polarity Negative (the normal case)
-        if img.negative && !matches!(role, Role::Mask(_)) {
+        if unused == Some(NEGATIVE) {
             notes.push(format!(
-                "{name}: a negative layer is not read (its copper is not checked)"
+                "{}: a negative layer is not read (its copper is not checked)",
+                f.name
             ));
-            uses.push(FabFileUse {
-                name: name.clone(),
-                what: "not used: negative layer".into(),
-            });
-            continue;
         }
-        layers.push((role, name.clone(), img));
-    }
-    // copper count: the highest copper index, the job file, the drill spans
-    let mut n: u8 = layers
-        .iter()
-        .filter_map(|(r, _, _)| {
-            if let Role::Copper(i) = r {
-                Some(i + 1)
-            } else {
-                None
+        match &f.content {
+            FabContent::Gerber(img) if unused.is_none() => {
+                let function = match f.function {
+                    FabFunction::CopperBottom => FabFunction::Copper(n.saturating_sub(1)),
+                    other => other,
+                };
+                layers.push((function, img));
             }
-        })
-        .max()
-        .unwrap_or(0);
-    if layers.iter().any(|(r, _, _)| *r == Role::CopperBottom) {
-        n = n.max(2);
-    }
-    n = n.max(job_layers.unwrap_or(0));
-    for (_, d) in &drills {
-        if let Some((_, b)) = d.span() {
-            n = n.max(b);
+            FabContent::Drill(d) => drills.push((f, d)),
+            _ => {}
         }
     }
-    if n == 0
-        || !layers
-            .iter()
-            .any(|(r, _, _)| matches!(r, Role::Copper(_) | Role::CopperBottom))
+    if !layers
+        .iter()
+        .any(|(r, _)| matches!(r, FabFunction::Copper(_)))
     {
         return Err("no copper layer among the files (Gerber files with a copper file function or the extensions .gtl / .gbl / .g<n>)".into());
     }
-    for (r, _, _) in layers.iter_mut() {
-        if *r == Role::CopperBottom {
-            *r = Role::Copper(n - 1);
-        }
-    }
-    for (r, name, _) in &layers {
-        uses.push(FabFileUse {
-            name: name.clone(),
-            what: layer_text(*r, n),
-        });
-    }
-    let thick = match thickness {
+    let thick = match set.thickness {
         Some(t) if t > 0 => t,
         _ => {
             notes.push(format!(
@@ -324,13 +148,13 @@ pub fn read_fab(files: &[(String, Vec<u8>)], default_thickness: Coord) -> Result
     };
     let has_nets = layers
         .iter()
-        .any(|(r, _, i)| matches!(r, Role::Copper(_)) && i.has_nets);
+        .any(|(r, i)| matches!(r, FabFunction::Copper(_)) && i.has_nets);
 
     // board outline
     let profile: Vec<&Image> = layers
         .iter()
-        .filter(|(r, _, _)| *r == Role::Profile)
-        .map(|(_, _, i)| i)
+        .filter(|(r, _)| *r == FabFunction::Profile)
+        .map(|(_, i)| *i)
         .collect();
     let mut loops = Vec::new();
     for img in &profile {
@@ -350,43 +174,31 @@ pub fn read_fab(files: &[(String, Vec<u8>)], default_thickness: Coord) -> Result
 
     // holes
     let mut holes: Vec<HoleRec> = Vec::new();
-    for (name, d) in &drills {
-        let plated = match d.plated() {
-            Some(p) => p,
-            None => {
-                let p = !name.to_ascii_lowercase().contains("npth");
-                notes.push(format!(
-                    "{name}: no file function – read as {}",
-                    if p { "plated" } else { "non-plated" }
-                ));
-                p
-            }
+    let mut unknown_holes = 0usize;
+    for (f, d) in &drills {
+        let FabFunction::Drill { plated, span } = f.function else {
+            continue;
         };
-        let span = d
-            .span()
-            .map(|(a, c)| {
-                (
-                    a.saturating_sub(1).min(n - 1),
-                    c.saturating_sub(1).min(n - 1),
-                )
-            })
-            .unwrap_or((0, n - 1));
-        uses.push(FabFileUse {
-            name: name.clone(),
-            what: format!(
-                "drill {} L{}–L{}",
-                if plated { "plated" } else { "non-plated" },
-                span.0 + 1,
-                span.1 + 1
-            ),
-        });
+        if f.source == FunctionSource::Name {
+            notes.push(format!(
+                "{}: no file function – read as {}",
+                f.name,
+                if plated { "plated" } else { "non-plated" }
+            ));
+        }
+        let span = FabSet::drill_layers(span, n);
+        let before = unknown_holes;
         for h in &d.hits {
-            let tool = &d.tools[&h.tool()];
+            let Some((tool, dia)) = d.tools.get(&h.tool()).and_then(|t| Some((t, t.diameter?)))
+            else {
+                unknown_holes += 1;
+                continue;
+            };
             let via = tool.function.as_deref().map(|f| f.ends_with("ViaDrill"));
             match h {
                 DrillHit::Drill { at, .. } => holes.push(HoleRec {
                     at: *at,
-                    dia: tool.diameter,
+                    dia,
                     plated,
                     span,
                     via,
@@ -394,12 +206,12 @@ pub fn read_fab(files: &[(String, Vec<u8>)], default_thickness: Coord) -> Result
                 }),
                 DrillHit::Slot { a, b: e, .. } => {
                     let (dx, dy) = ((e.x - a.x) as f64, (e.y - a.y) as f64);
-                    let len = (dx * dx + dy * dy).sqrt().round() as Coord + tool.diameter;
+                    let len = (dx * dx + dy * dy).sqrt().round() as Coord + dia;
                     let rot = dy.atan2(dx).to_degrees();
                     let mid = Point::new((a.x + e.x) / 2, (a.y + e.y) / 2);
                     holes.push(HoleRec {
                         at: mid,
-                        dia: tool.diameter,
+                        dia,
                         plated,
                         span,
                         via,
@@ -407,6 +219,13 @@ pub fn read_fab(files: &[(String, Vec<u8>)], default_thickness: Coord) -> Result
                     });
                 }
             }
+        }
+        if unknown_holes > before {
+            notes.push(format!(
+                "{}: {} hole(s) with unknown tool diameter skipped in DFM drill checks",
+                f.name,
+                unknown_holes - before
+            ));
         }
     }
     if drills.is_empty() {
@@ -416,8 +235,10 @@ pub fn read_fab(files: &[(String, Vec<u8>)], default_thickness: Coord) -> Result
     // copper layers: tracks, arcs, regions; flashes collected
     let mut flashes: Vec<FlashRec> = Vec::new();
     let mut odd_draws = 0usize;
-    for (role, _, img) in &layers {
-        let Role::Copper(i) = *role else { continue };
+    for (role, img) in &layers {
+        let FabFunction::Copper(i) = *role else {
+            continue;
+        };
         let layer = Layer::Copper(i);
         let mut areas = Areas::default();
         for o in &img.objects {
@@ -689,9 +510,9 @@ pub fn read_fab(files: &[(String, Vec<u8>)], default_thickness: Coord) -> Result
     // solder mask: openings at pads and vias
     let masks: Vec<(Side, &Image)> = layers
         .iter()
-        .filter_map(|(r, _, i)| {
-            if let Role::Mask(s) = r {
-                Some((*s, i))
+        .filter_map(|(r, i)| {
+            if let FabFunction::Mask(s) = r {
+                Some((*s, *i))
             } else {
                 None
             }
@@ -844,8 +665,10 @@ pub fn read_fab(files: &[(String, Vec<u8>)], default_thickness: Coord) -> Result
     }
 
     // legend
-    for (role, _, img) in &layers {
-        let Role::Silk(s) = *role else { continue };
+    for (role, img) in &layers {
+        let FabFunction::Silk(s) = *role else {
+            continue;
+        };
         let layer = Layer::Overlay(s);
         let mut areas = Areas::default();
         for o in &img.objects {
@@ -891,7 +714,19 @@ pub fn read_fab(files: &[(String, Vec<u8>)], default_thickness: Coord) -> Result
     if nets_from_copper {
         board = nets_from_touching(board);
         notes.push("The copper files carry no net attributes: nets come from touching copper (copper that should be one net but is not connected is not found)".into());
+        if unknown_holes > 0 {
+            notes.push(
+                "Copper joined only through holes of unknown diameter counts as separate nets"
+                    .into(),
+            );
+        }
     }
+    let mut uses: Vec<FabFileUse> = (0..set.files.len())
+        .map(|i| FabFileUse {
+            name: set.files[i].name.clone(),
+            what: set.what(i),
+        })
+        .collect();
     uses.sort_by(|a, c| a.name.cmp(&c.name));
     Ok(FabBoard {
         board,
@@ -994,7 +829,7 @@ pub fn pad_shape(ap: &Aperture) -> (PadShape, f64) {
 }
 
 /// Dark / clear polygons of an aperture placed at `at` → shapes (union of the dark minus the clear, in order).
-fn polys_to_shapes(polys: &[tr_io_gerber::macros::Poly], at: Point) -> Vec<Shape> {
+pub(crate) fn polys_to_shapes(polys: &[tr_io_gerber::macros::Poly], at: Point) -> Vec<Shape> {
     let mut acc: Shapes = Vec::new();
     for (dark, pts) in polys {
         let ring: Vec<IP> = pts
@@ -1033,7 +868,7 @@ fn ccw_shape(mut ring: Vec<IP>) -> Shapes {
     vec![vec![ring]]
 }
 
-fn shapes_to_model(s: &Shapes) -> Vec<Shape> {
+pub(crate) fn shapes_to_model(s: &Shapes) -> Vec<Shape> {
     s.iter()
         .filter(|sh| !sh.is_empty())
         .map(|sh| {
@@ -1047,7 +882,7 @@ fn shapes_to_model(s: &Shapes) -> Vec<Shape> {
 }
 
 /// The area of a graphical object (as overlay shapes).
-fn obj_polys(img: &Image, o: &GObj, tol: Coord) -> Shapes {
+pub(crate) fn obj_polys(img: &Image, o: &GObj, tol: Coord) -> Shapes {
     let tolf = tol as f64;
     match &o.shape {
         GShape::Flash { ap, at } => {
@@ -1109,7 +944,7 @@ fn to_shapes(v: &[Shape], tol: Coord) -> Shapes {
 
 /// The area swept by an aperture along a polyline: the convex hull of the aperture at both ends of every segment
 /// (exact for convex apertures).
-fn stroke(ap: &Aperture, pts: &[Point], tol: Coord) -> Shapes {
+pub(crate) fn stroke(ap: &Aperture, pts: &[Point], tol: Coord) -> Shapes {
     let polys = ap.polygons(tol as f64);
     let dark: Vec<(f64, f64)> = polys
         .iter()
@@ -1372,9 +1207,8 @@ fn nets_from_touching(board: Board) -> Board {
     b.build()
 }
 
-/// Copper area of a layer image in board units² (dark objects merged, clear objects cut in file order); `tol` =
-/// chord tolerance of the round shapes.
-pub fn image_area(img: &Image, tol: Coord) -> f64 {
+/// The picture of a layer image (dark objects merged, clear objects cut in file order).
+fn image_polys(img: &Image, tol: Coord) -> Shapes {
     let mut areas = Areas::default();
     for o in &img.objects {
         let s = obj_polys(img, o, tol);
@@ -1385,11 +1219,19 @@ pub fn image_area(img: &Image, tol: Coord) -> f64 {
         }
     }
     areas.flush();
-    areas
-        .done
-        .values()
-        .map(|s| boolean::area(s).abs())
-        .sum::<f64>()
+    areas.done.remove(&None).unwrap_or_default()
+}
+
+/// The picture of a layer image as areas with holes: dark objects merged, clear objects cut in file order; `tol` =
+/// chord tolerance of the round shapes.
+pub fn image_shapes(img: &Image, tol: Coord) -> Vec<Shape> {
+    shapes_to_model(&image_polys(img, tol))
+}
+
+/// Copper area of a layer image in board units² (dark objects merged, clear objects cut in file order); `tol` =
+/// chord tolerance of the round shapes.
+pub fn image_area(img: &Image, tol: Coord) -> f64 {
+    boolean::area(&image_polys(img, tol)).abs()
 }
 
 /// Copper balance (R5 phase 3): the share of the board area every copper layer covers, in percent, from the layer
