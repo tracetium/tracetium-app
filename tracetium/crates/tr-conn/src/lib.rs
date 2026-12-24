@@ -17,14 +17,17 @@
 //! Naming: power ports are global except in Strict Hierarchical scope; net labels are global in Global scope only and
 //! sheet-local in the others; ports are global in Flat / Global scope and connect to the matching sheet entry of the parent
 //! sheet symbol in the hierarchical scopes; Automatic picks one of the first three ([`Scope::in_use`]).
+//! A net is named by its labels, else its power ports (before the labels with [`Options::power_names_first`]), else its
+//! ports when the project allows it ([`Options::port_names`]), else after a pin. A sheet entry names
+//! a wire without a pin only ([`Options::entry_names`]). Among names of one
+//! kind the first in the alphabet wins, with [`Options::higher_level_first`] the one of the highest sheet.
 //! Auto names `Net<designator>_<pin>` are taken from the first pin in designator order.
 //! Multi-channel: a sheet placed by several sheet symbols is compiled once per symbol; its designators follow the
 //! project's channel designator format (`$Component`, `$RoomName` = symbol name, `$ChannelAlpha`, `$ChannelIndex`).
 //! Duplicate designators: of several different parts with one designator only the first in compile order is in the
 //! netlist ([`Netlist::duplicates`]).
-//! Hierarchical scope: a port / sheet entry name (as drawn) that ends up on several different nets names none of
-//! them – each falls back to its next name or its auto name (e.g. the input and output port
-//! of a multi-channel sheet: the reference tool auto-names those nets).
+//! Hierarchical scope: a port name (as drawn) on several separate nets names each of them when ports may name nets
+//! (MEASURED); the check for duplicate net names reports them.
 //! Not yet: buses / harnesses, `Repeat(…)` symbols, hidden power pins – reported in `Netlist::unsupported`.
 //!
 //! Licence: MIT OR Apache-2.0.
@@ -100,9 +103,34 @@ impl Scope {
 
 /// `HierarchyMode` of the project's `[Design]` section as stored; `None` = the key is not there (Automatic).
 pub fn stored_hierarchy_mode(prjpcb: &str) -> Option<&str> {
+    design_value(prjpcb, "HierarchyMode")
+}
+
+/// The project option "Allow Ports to Name Nets" (`AllowPortNetNames` of `[Design]`). Off without the key (MEASURED).
+pub fn ports_name_nets(prjpcb: &str) -> bool {
+    design_value(prjpcb, "AllowPortNetNames") == Some("1")
+}
+
+/// The project option "Allow Sheet Entries to Name Nets" (`AllowSheetEntryNetNames` of `[Design]`). On without the key
+/// (MEASURED).
+pub fn sheet_entries_name_nets(prjpcb: &str) -> bool {
+    design_value(prjpcb, "AllowSheetEntryNetNames").is_none_or(|v| v == "1")
+}
+
+/// The project option "Power Port Names Take Priority" (`PowerPortNamesTakePriority` of `[Design]`). Off without the key.
+pub fn power_ports_first(prjpcb: &str) -> bool {
+    design_value(prjpcb, "PowerPortNamesTakePriority") == Some("1")
+}
+
+/// The project option "Higher Level Names Take Priority" (`NameNetsHierarchically` of `[Design]`). Off without the key.
+pub fn higher_level_first(prjpcb: &str) -> bool {
+    design_value(prjpcb, "NameNetsHierarchically") == Some("1")
+}
+
+fn design_value<'a>(prjpcb: &'a str, key: &str) -> Option<&'a str> {
     options::section(prjpcb, "Design")
         .into_iter()
-        .find(|(k, _)| k.trim().eq_ignore_ascii_case("HierarchyMode"))
+        .find(|(k, _)| k.trim().eq_ignore_ascii_case(key))
         .map(|(_, v)| v.trim())
 }
 
@@ -456,6 +484,19 @@ pub struct Options {
     /// that reaches one pad only is not part of what a board is compared with ([`CompiledComponent::pins`]). The
     /// netlist itself ([`Netlist::nets`]) lists such nets either way.
     pub single_pin_nets: bool,
+    /// A port names a net that has no label or power port ([`ports_name_nets`]). Off = such a net is named after a
+    /// pin. The nets themselves are the same either way.
+    pub port_names: bool,
+    /// A sheet entry names a wire that reaches no pin, in Flat and Global scope ([`sheet_entries_name_nets`]). It
+    /// never names a net with a pin (MEASURED).
+    pub entry_names: bool,
+    /// A power port names a net that has a net label, too ([`power_ports_first`]). Off = the label does; a
+    /// power port always goes before a port (MEASURED).
+    pub power_names_first: bool,
+    /// Among names of one kind the one of the highest sheet names the net, and an auto name comes from a part of the
+    /// highest sheet ([`higher_level_first`], MEASURED on two levels); not in Flat and Global scope (MEASURED). Off =
+    /// the first in the alphabet on any sheet.
+    pub higher_level_first: bool,
     /// Net names as KiCad's own netlist gives them (measured against that program's netlist export, tr-io-kicad):
     /// labels with their sheet path, `Net-(R1-Pad1)` / `unconnected-(U1-NC-Pad5)` for the others. `Some(format
     /// version of the root sheet)` – one detail follows the release that wrote the file. `None` = the reference
@@ -485,6 +526,10 @@ impl Default for Options {
             bus_aliases: HashMap::new(),
             sheet_files_by_name: false,
             single_pin_nets: false,
+            port_names: false,
+            entry_names: true,
+            power_names_first: false,
+            higher_level_first: false,
             kicad_names: None,
             footprint_field: false,
             class_gen: classes::ClassGen::default(),
@@ -516,6 +561,10 @@ impl Options {
             bus_aliases: HashMap::new(),
             sheet_files_by_name: false,
             single_pin_nets: get("NetlistSinglePinNets=").is_some_and(|v| v == "1"),
+            port_names: ports_name_nets(text),
+            entry_names: sheet_entries_name_nets(text),
+            power_names_first: power_ports_first(text),
+            higher_level_first: higher_level_first(text),
             kicad_names: None,
             footprint_field: false,
             class_gen: classes::ClassGen::from_prjpcb(text),
@@ -646,8 +695,12 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
     let mut nl = Netlist::default();
     let mut d = Dsu(Vec::new());
     let mut pins: Vec<(usize, PinRef)> = Vec::new();
-    let mut names: Vec<(usize, u8, String)> = Vec::new(); // (node, priority 0 = power port … 3 = sheet entry, name)
-                                                          // the same for `Options::kicad_names`: (node, priority, name with its sheet path)
+    // (node, rank – the lowest names the net, name): net label 1, power port 0 or 2, port and connector 3, entry 4
+    let mut names: Vec<(usize, u8, String)> = Vec::new();
+    // with `Options::higher_level_first`: (first node of a placed sheet, how many sheets are above it)
+    let mut levels: Vec<(usize, usize)> = Vec::new();
+    let power_rank = if opts.power_names_first { 0 } else { 2 };
+    // the same for `Options::kicad_names`: (node, priority, name with its sheet path)
     let mut knames: Vec<(usize, (u8, usize), String)> = Vec::new();
     // (designator, pin) → the reference as KiCad shows it in a net name: `U1A` for a unit of a multi-unit symbol
     let mut kref: HashMap<(String, String), KicadPin> = HashMap::new();
@@ -950,6 +1003,9 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
         let s = &sheets[si];
         let sh = s.sheet;
         let chan = insts[ii].channel.clone();
+        if opts.higher_level_first && scope.is_hierarchical() {
+            levels.push((d.0.len(), insts[ii].names.len()));
+        }
         let wires: Vec<&SchObject> = sh
             .live()
             .filter(|o| o.kind == SchKind::Wire && o.points.len() >= 2)
@@ -1137,7 +1193,7 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
                 o.location,
                 o.props.get("KiCadKind") == Some("global_label"),
             );
-            ident(&mut join, &mut names, ii, n, 0, &o.text);
+            ident(&mut join, &mut names, ii, n, power_rank, &o.text);
             knames.push((n, (0, 0), kicad_escape(&o.text)));
             idents.push((n, "Power Port", o.text.clone()));
             net_objects.push((n, si, o.id));
@@ -1152,7 +1208,7 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
             // Q-400: names the net after its labels, like a port
             let n = d.add();
             attach(&mut d, n, o.location, true);
-            names.push((n, 2, local(&o.text)));
+            names.push((n, 3, local(&o.text)));
             knames.push((n, (3, kdepth), format!("{kpath}{}", kicad_escape(&o.text))));
             idents.push((n, off_sheet::KIND, o.text.clone()));
             net_objects.push((n, si, o.id));
@@ -1179,7 +1235,7 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
             for p in port_points(o) {
                 attach(&mut d, n, p, true);
             }
-            ident(&mut join, &mut names, ii, n, 2, &local(&o.name));
+            ident(&mut join, &mut names, ii, n, 3, &local(&o.name));
             knames.push((n, (3, kdepth), format!("{kpath}{}", kicad_escape(&o.name))));
             idents.push((n, "Port", o.name.clone()));
             net_objects.push((n, si, o.id));
@@ -1208,7 +1264,7 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
                 };
                 let n = d.add();
                 attach(&mut d, n, p, false);
-                names.push((n, 3, e.name.clone()));
+                names.push((n, 4, e.name.clone()));
                 knames.push((n, (4, kdepth), format!("{kpath}{}", kicad_escape(&e.name))));
                 idents.push((n, "Sheet Entry", e.name.clone()));
                 if let (true, Some(ci)) = (scope.is_hierarchical(), child) {
@@ -1450,6 +1506,20 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
             }
         }
     }
+    // 0 for every node without the option
+    let level = |n: usize| match levels.partition_point(|(first, _)| *first <= n) {
+        0 => 0,
+        i => levels[i - 1].1,
+    };
+    let mut pin_level: HashMap<(String, String), usize> = HashMap::new();
+    if opts.higher_level_first {
+        for (n, p) in &pins {
+            let l = pin_level
+                .entry((p.designator.clone(), p.pin.clone()))
+                .or_insert(usize::MAX);
+            *l = level(*n).min(*l);
+        }
+    }
     let mut groups: BTreeMap<usize, Vec<PinRef>> = BTreeMap::new();
     // Q-044: net root of every pin, first pin of a (designator, pin) wins like in the nets
     let mut pin_root: HashMap<(String, String), usize> = HashMap::new();
@@ -1464,12 +1534,30 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
     let touched: std::collections::HashSet<usize> =
         touch_nodes.iter().map(|n| d.find(*n)).collect();
     let mut pins_in_root: HashMap<usize, usize> = HashMap::new();
-    // a port / sheet entry name (as drawn) found on several different nets names none of them (hierarchical scope)
+    // an Off Sheet Connector whose name (as drawn) is on several different nets names none of them (hierarchical
+    // scope); a port does name each of them (MEASURED: two nets of one name)
     let raw: HashMap<usize, String> = idents.iter().map(|(n, _, t)| (*n, t.clone())).collect();
+    // the project's options: ports name nets when allowed, sheet entries wires without a pin
+    let without_name: HashSet<usize> = idents
+        .iter()
+        .filter(|(n, kind, _)| match *kind {
+            "Port" => !opts.port_names,
+            "Sheet Entry" => {
+                !opts.entry_names || scope.is_hierarchical() || groups.contains_key(&d.find(*n))
+            }
+            _ => false,
+        })
+        .map(|(n, _, _)| *n)
+        .collect();
+    let ports: HashSet<usize> = idents
+        .iter()
+        .filter(|(_, kind, _)| *kind == "Port")
+        .map(|(n, _, _)| *n)
+        .collect();
     let mut nets_of_name: HashMap<&str, std::collections::BTreeSet<usize>> = HashMap::new();
     if scope.is_hierarchical() {
         for (n, prio, _) in &names {
-            if *prio >= 2 {
+            if *prio >= 3 {
                 if let Some(t) = raw.get(n) {
                     nets_of_name
                         .entry(t.as_str())
@@ -1482,7 +1570,8 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
     let shared: std::collections::HashSet<usize> = names
         .iter()
         .filter(|(n, prio, _)| {
-            *prio >= 2
+            *prio >= 3
+                && !ports.contains(n)
                 && raw
                     .get(n)
                     .and_then(|t| nets_of_name.get(t.as_str()))
@@ -1495,17 +1584,25 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
         let r = d.find(n);
         id_of.entry(r).or_default().push((k, t));
     }
-    let mut best: HashMap<usize, (u8, String)> = HashMap::new();
+    // (rank, level, name)
+    let mut found: HashMap<usize, (u8, usize, String)> = HashMap::new();
     for (n, prio, name) in names {
-        if name.is_empty() || shared.contains(&n) {
+        if name.is_empty() || shared.contains(&n) || without_name.contains(&n) {
             continue;
         }
         let r = d.find(n);
-        let e = best.entry(r).or_insert((u8::MAX, String::new()));
-        if prio < e.0 || (prio == e.0 && name < e.1) {
-            *e = (prio, name);
+        let at = (prio, level(n));
+        let better = found
+            .get(&r)
+            .is_none_or(|(p, l, m)| at < (*p, *l) || (at == (*p, *l) && first_name(&name, m)));
+        if better {
+            found.insert(r, (at.0, at.1, name));
         }
     }
+    let mut best: HashMap<usize, (u8, String)> = found
+        .into_iter()
+        .map(|(r, (prio, _, name))| (r, (prio, name)))
+        .collect();
     if opts.kicad_names.is_some() {
         best.clear();
         let mut kbest: HashMap<usize, ((u8, usize), String)> = HashMap::new();
@@ -1544,14 +1641,23 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
                 // AFTER other characters ("SIG_LINE" < "SIG1B") – fits every auto-named net of the 3 corpus
                 // projects' RefEDA netlists (116 nets; the plain natural first pin missed 3 on the multi-channel
                 // project)
+                let sheet_level = |p: &PinRef| {
+                    pin_level
+                        .get(&(p.designator.clone(), p.pin.clone()))
+                        .copied()
+                };
                 let p = ps
                     .iter()
                     .min_by(|a, b| {
-                        chan_set
-                            .contains(&a.designator)
-                            .cmp(&chan_set.contains(&b.designator))
+                        sheet_level(a)
+                            .cmp(&sheet_level(b))
+                            .then(
+                                chan_set
+                                    .contains(&a.designator)
+                                    .cmp(&chan_set.contains(&b.designator)),
+                            )
                             .then(natural_digits_last(&a.designator, &b.designator))
-                            .then(natural_digits_last(&a.pin, &b.pin))
+                            .then(first_pin(&a.pin, &b.pin))
                     })
                     .unwrap_or(&ps[0]);
                 (false, format!("Net{}_{}", p.designator, p.pin))
@@ -2034,6 +2140,19 @@ fn natural_digits_last(a: &str, b: &str) -> std::cmp::Ordering {
         out
     };
     key(a).cmp(&key(b))
+}
+
+/// Which of two names of one kind a net takes: the first in the alphabet, numbers as numbers (MEASURED: W2 before W10).
+fn first_name(a: &str, b: &str) -> bool {
+    natural(a, b).then_with(|| a.cmp(b)).is_lt()
+}
+
+/// The order of the pins of a part for an auto net name: `1` before `A` (MEASURED), else [`natural_digits_last`].
+fn first_pin(a: &str, b: &str) -> std::cmp::Ordering {
+    let number = |s: &str| s.starts_with(|c: char| c.is_ascii_digit());
+    number(b)
+        .cmp(&number(a))
+        .then_with(|| natural_digits_last(a, b))
 }
 
 pub mod classes;
