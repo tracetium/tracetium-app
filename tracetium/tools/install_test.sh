@@ -386,6 +386,7 @@ _ojp = os.path.join(sys.argv[6], "sample_outjob", "Project Outputs for Demo", "O
 _ojl = open(_ojp, encoding="utf-8", newline="").read().split("\r\n") if os.path.isfile(_ojp) else [""] * 14
 outjob_ok = (_ojl[10] == "Units used: mm" and _ojl[12] == '"Designator","Comment","Footprint","Center-X(mm)","Center-Y(mm)","Layer","Rotation"'
              and any(l.startswith('"R1",') for l in _ojl)
+             and os.path.isfile(_ojp[:-4] + ".txt") and any(l.startswith("R1 ") for l in open(_ojp[:-4] + ".txt", encoding="utf-8"))
              and os.path.isfile(os.path.join(sys.argv[6], "sample_outjob", "Project Outputs for Demo", "OUTING_Demo_Rev_B", "Demo_BOM", "Demo_Bill of Materials.xlsx"))
              and os.path.isfile(os.path.join(sys.argv[6], "sample_outjob", "Project Outputs for Demo", "OUTING_Demo_Rev_B", "Demo_GerberX2", "Demo_Gerber X2 Files_Copper_Signal_Top.gbr")))
 sheets_ok = sheets_ok and uoj.get("ok") is True and uoj.get("steps_done") == uoj.get("steps_total") and outjob_ok

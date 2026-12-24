@@ -6700,9 +6700,9 @@ impl TracetiumApp {
             OutputKind::PickPlace if self.outjob_pnp.is_some() => {
                 // OutJob Pick Place output: the reference tool's report layout with the output's own settings
                 let st = self.outjob_pnp.clone().unwrap_or_default();
-                let name = match naming.as_ref().and_then(|n| n.file_stem.as_ref()) {
-                    Some(f) => format!("{f}.csv"),
-                    None => format!("Pick Place for {stem}.csv"),
+                let file = match naming.as_ref().and_then(|n| n.file_stem.as_ref()) {
+                    Some(f) => f.clone(),
+                    None => format!("Pick Place for {stem}"),
                 };
                 let fmt = tr_out::pnp_report::PnpReportFormat {
                     metric: st.metric,
@@ -6724,7 +6724,7 @@ impl TracetiumApp {
                 let now = chrono::Local::now();
                 let header = tr_out::pnp_report::PnpHeader {
                     title: "Tracetium Pick and Place Locations".into(),
-                    path: dir.join(&name).to_string_lossy().to_string(),
+                    path: String::new(),
                     date: now.format("%d.%m.%y").to_string(),
                     time: now.format("%H:%M").to_string(),
                     revision: project::vcs_revision(&board_path).unwrap_or_default(),
@@ -6733,27 +6733,31 @@ impl TracetiumApp {
                         .map(|v| v.name.clone())
                         .unwrap_or_default(),
                 };
-                if st.text {
-                    extra_msgs.push(
-                        "[Warning] Pick Place: the text format is not written yet (CSV only)"
-                            .into(),
-                    );
-                }
                 if st.filter_active {
                     let what = "the filter of the OutJob setup is not applied yet";
                     extra_msgs.push(format!("[Warning] Pick Place: {what}"));
                 }
-                if !st.csv {
-                    Vec::new()
-                } else {
-                    vec![tr_out::OutFile {
-                        name,
-                        bytes: tr_out::pnp_report::pick_and_place_report_csv(
-                            board, &variant, &fmt, &header,
-                        ),
-                        skipped: Vec::new(),
-                    }]
-                }
+                use tr_out::pnp_report as report;
+                let kinds: [(bool, &str, report::Writer); 2] = [
+                    (st.csv, "csv", report::pick_and_place_report_csv),
+                    (st.text, "txt", report::pick_and_place_report_text),
+                ];
+                let wanted = kinds.into_iter().filter(|(on, ..)| *on);
+                wanted
+                    .map(|(_, extension, write)| {
+                        let name = format!("{file}.{extension}");
+                        let path = dir.join(&name).to_string_lossy().to_string();
+                        let header = report::PnpHeader {
+                            path,
+                            ..header.clone()
+                        };
+                        tr_out::OutFile {
+                            name,
+                            bytes: write(board, &variant, &fmt, &header),
+                            skipped: Vec::new(),
+                        }
+                    })
+                    .collect()
             }
             OutputKind::PickPlace => vec![tr_out::OutFile {
                 name: format!("Pick Place for {stem}.csv"),
