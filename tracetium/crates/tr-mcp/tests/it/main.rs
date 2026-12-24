@@ -26,6 +26,7 @@ mod library_symbol;
 mod mcp_drive;
 mod noerc_validate;
 mod outputs;
+mod outputs_agree;
 mod parameters;
 mod place;
 mod polyops;
