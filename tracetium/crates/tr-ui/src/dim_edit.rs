@@ -318,6 +318,8 @@ pub struct DeleteAsk {
     pub referencing: Vec<(usize, Vec<usize>)>,
     /// Q-131: Cut (Edit › Cut / Ctrl+X) – the objects and free dimensions go to the board clipboard first.
     pub cut: bool,
+    /// Q-479: the reference point of a Cut With Reference, picked before the question.
+    pub anchor: Option<tr_model::Point>,
 }
 
 /// QUEUE Q-131: the associative dimensions (not among `dims`) that reference an object of `objects` – the delete
@@ -367,8 +369,14 @@ impl crate::TracetiumApp {
                             || ed.board.dimension_file_record(k).is_some())
                 })
                 .collect();
-            let (clip, _) = ed.copy_with_dimensions(&ask.objects, &copy_dims);
+            let (mut clip, _) = ed.copy_with_dimensions(&ask.objects, &copy_dims);
+            if ask.anchor.is_some() {
+                clip.anchor = ask.anchor;
+                clip.picked = true;
+            }
             self.board_clipboard = clip;
+            // the clipboard holds objects or guides, never both
+            self.guide_clipboard.clear();
             objects = ed.cuttable(&ask.objects);
         }
         let label = if ask.cut { "Cut" } else { "Delete" };
