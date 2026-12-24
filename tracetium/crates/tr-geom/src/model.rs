@@ -15,7 +15,7 @@ use crate::pour::{Hatch, PadConnect, PourOpts, ReliefAngles, Zone};
 use crate::shape::*;
 use crate::spokes::{spoke_angle, AutoSpokes};
 use std::collections::HashMap;
-use tr_model::rules::{scope_matches, scope_matches_kind, ObjCtx, Scope};
+use tr_model::rules::{NetScope, ObjCtx, Scope};
 use tr_model::{
     Board, ConnectStyle, Contour, CopperRef, Layer, NetId, ObjKind, ObjectId, PadShape,
     PadShapeKind, PolygonId, PourFill, RegionKind, RuleKind,
@@ -527,7 +527,8 @@ pub fn obj_of_planes(c: CopperRef<'_>, n: u8, planes: u64) -> Option<Obj> {
         CopperRef::Fill(t) => t.component,
         CopperRef::Region(t) => t.component,
         CopperRef::Pad(t) => t.component,
-        CopperRef::Via(_) | CopperRef::Polygon(_) => None,
+        CopperRef::Via(t) => t.component,
+        CopperRef::Polygon(_) => None,
     };
     o.filter(|o| !o.parts.is_empty()).map(|mut o| {
         o.comp = comp.map(|c| c.0);
@@ -1133,7 +1134,7 @@ pub fn sync_changes(g: &mut GeomBoard, b: &Board, changes: &[tr_model::Change]) 
 /// contexts first seen later are evaluated on the fly. Boards without
 /// object-level rules take the net-only path (no hashing).
 ///
-/// Rebuild after rule, net-class or component-designator edits
+/// Rebuild after rule, net-class or component edits
 /// ([`Applied::needs_rebuild`] tells).
 pub struct ModelClearance {
     n_layers: u8,
@@ -1143,16 +1144,20 @@ pub struct ModelClearance {
     /// net slot (by NetId raw; 0 = no net) → dense index
     slot: Vec<u32>,
     /// [dense net][layer] → (scope1 mask, scope2 mask), net-level rules only
-    masks: Vec<(u64, u64)>,
+    masks: Vec<(Mask, Mask)>,
     max: Coord,
     /// object-level rules: (bit, scope1, scope2); empty = fast path
     obj_rules: Vec<(u32, Scope, Scope)>,
     /// per dense net: name, classes, diff pair
     net_ctx: Vec<NetCtx>,
-    designators: HashMap<u64, String>,
+    /// designator and footprint per component
+    components: HashMap<u64, (String, String)>,
+    /// name of every copper layer
+    layer_names: Vec<String>,
+    vias_span_all: bool,
     /// (dense net, kind code, component) → index into `ctx_masks` (× layers)
     ctx_index: HashMap<(u32, u8, Option<u64>), u32>,
-    ctx_masks: Vec<(u64, u64)>,
+    ctx_masks: Vec<(Mask, Mask)>,
     /// plane copper layers (bit mask) and the `PlaneClearance` gap per
     /// [dense net][layer] (anti-pad gap; 0 on other layers)
     planes: u64,
@@ -1164,6 +1169,15 @@ pub struct ModelClearance {
     /// region ids from here on are pieces of poured copper ([`ModelClearance::pour_pieces_from`])
     pub(crate) pour_from: u64,
 }
+
+/// One bit per clearance rule, the lowest bit = the first rule in priority order.
+type Mask = u128;
+
+/// Clearance rules beyond this number (the lowest priorities) are not looked at.
+pub const MAX_CLEARANCE_RULES: usize = Mask::BITS as usize;
+
+mod scopes;
+use scopes::{layer_scope, object_scope};
 
 /// Object-kind code of a drill hole in the per-kind tables (RefEDA "Hole").
 const HOLE: u8 = 10;
@@ -1249,30 +1263,6 @@ pub(crate) fn kind_code(o: &Obj) -> u8 {
     }
 }
 
-/// Does the scope's value depend on the object (kind, component) rather than
-/// only on its net and layer?
-fn object_scope(s: &Scope) -> bool {
-    match s {
-        Scope::Component(_) => true,
-        Scope::Query(q) => {
-            // drop quoted literals (net names like 'ISO_5V'), then look at words
-            let mut plain = String::with_capacity(q.len());
-            let mut quoted = false;
-            for ch in q.chars() {
-                if ch == '\'' {
-                    quoted = !quoted;
-                } else if !quoted {
-                    plain.push(ch.to_ascii_lowercase());
-                }
-            }
-            plain
-                .split(|c: char| !(c.is_alphanumeric() || c == '_'))
-                .any(|w| w == "incomponent" || (w.len() > 2 && w.starts_with("is")))
-        }
-        _ => false,
-    }
-}
-
 impl ModelClearance {
     pub fn new(b: &Board) -> Self {
         let n = b.copper_count();
@@ -1280,9 +1270,11 @@ impl ModelClearance {
             .rules()
             .iter()
             .filter(|r| r.enabled && matches!(r.kind, RuleKind::Clearance { .. }))
+            // only pairs of different nets are asked for
+            .filter(|r| r.net_scope != NetScope::SameNet)
             .collect();
         rules.sort_by_key(|r| (r.priority, r.id));
-        rules.truncate(64); // documented limit (MODEL_REQUESTS notes); more rules: lowest priority ignored
+        rules.truncate(MAX_CLEARANCE_RULES);
         let gaps: Vec<Coord> = rules
             .iter()
             .map(|r| {
@@ -1336,15 +1328,15 @@ impl ModelClearance {
                     component: None,
                     diff_pair: nc.diff_pair.as_deref(),
                 };
-                let (mut m1, mut m2) = (0u64, 0u64);
+                let (mut m1, mut m2): (Mask, Mask) = (0, 0);
                 for (i, r) in rules.iter().enumerate() {
                     if is_obj[i] {
                         continue;
                     }
-                    if scope_matches(&r.scope1, &ctx) == Some(true) {
+                    if b.scope_holds(&r.scope1, &ctx, None) == Some(true) {
                         m1 |= 1 << i;
                     }
-                    if scope_matches(&r.scope2, &ctx) == Some(true) {
+                    if b.scope_holds(&r.scope2, &ctx, None) == Some(true) {
                         m2 |= 1 << i;
                     }
                 }
@@ -1362,8 +1354,8 @@ impl ModelClearance {
         // object-level rules count always (contexts may appear later)
         let (o1, o2) = masks
             .iter()
-            .fold((0u64, 0u64), |(x, y), (m1, m2)| (x | m1, y | m2));
-        let usable = (o1 & o2) | obj_rules.iter().fold(0u64, |a, r| a | 1 << r.0);
+            .fold((0, 0), |(x, y), (m1, m2)| (x | m1, y | m2));
+        let usable = (o1 & o2) | obj_rules.iter().fold(0, |a: Mask, r| a | 1 << r.0);
         let rule_max = gaps
             .iter()
             .zip(&tables)
@@ -1408,11 +1400,13 @@ impl ModelClearance {
             max,
             obj_rules,
             net_ctx,
-            designators: b
+            components: b
                 .components()
                 .iter()
-                .map(|c| (c.id.0, c.designator.clone()))
+                .map(|c| (c.id.0, (c.designator.clone(), c.footprint.clone())))
                 .collect(),
+            layer_names: b.copper_names(),
+            vias_span_all: b.vias_span_all(),
             ctx_index: HashMap::new(),
             ctx_masks: Vec::new(),
         };
@@ -1423,7 +1417,7 @@ impl ModelClearance {
                 for c in b.copper_on(l) {
                     let (code, comp) = match c {
                         CopperRef::Pad(p) => (if p.is_smd() { 2 } else { 1 }, p.component),
-                        CopperRef::Via(_) => (3, None),
+                        CopperRef::Via(v) => (3, v.component),
                         CopperRef::Track(t) => (4, t.component),
                         CopperRef::Arc(t) => (5, t.component),
                         CopperRef::Fill(t) => (6, t.component),
@@ -1449,12 +1443,10 @@ impl ModelClearance {
             }
             keys.sort_unstable();
             keys.dedup();
-            // object-level scopes never test the layer (queries have no layer
-            // predicate); only a `Scope::Layer` partner makes masks per layer
             let per_layer = mc
                 .obj_rules
                 .iter()
-                .any(|(_, a, b)| matches!(a, Scope::Layer(_)) || matches!(b, Scope::Layer(_)));
+                .any(|(_, a, b)| layer_scope(a) || layer_scope(b));
             mc.ctx_masks.reserve(keys.len() * n as usize);
             for k in keys {
                 let idx = mc.ctx_index.len() as u32;
@@ -1470,34 +1462,8 @@ impl ModelClearance {
         mc
     }
 
-    /// Object-level rule bits of a context on a layer.
-    fn eval_obj(&self, (dense, kind, comp): (u32, u8, Option<u64>), l: LayerId) -> (u64, u64) {
-        let nc = &self.net_ctx[dense as usize];
-        let classes: Vec<&str> = nc.classes.iter().map(String::as_str).collect();
-        let ctx = ObjCtx {
-            net: nc.name.as_deref(),
-            classes: &classes,
-            layer: Some(Layer::Copper(l)),
-            component: comp
-                .and_then(|c| self.designators.get(&c))
-                .map(String::as_str),
-            diff_pair: nc.diff_pair.as_deref(),
-        };
-        let kind = KIND_NAMES[kind as usize];
-        let (mut m1, mut m2) = (0u64, 0u64);
-        for (bit, s1, s2) in &self.obj_rules {
-            if scope_matches_kind(s1, &ctx, kind) == Some(true) {
-                m1 |= 1 << bit;
-            }
-            if scope_matches_kind(s2, &ctx, kind) == Some(true) {
-                m2 |= 1 << bit;
-            }
-        }
-        (m1, m2)
-    }
-
     #[inline]
-    fn obj_masks(&self, key: (u32, u8, Option<u64>), l: usize) -> (u64, u64) {
+    fn obj_masks(&self, key: (u32, u8, Option<u64>), l: usize) -> (Mask, Mask) {
         match self.ctx_index.get(&key) {
             Some(i) => self.ctx_masks[*i as usize * self.n_layers as usize + l],
             None => self.eval_obj(key, l as LayerId),
@@ -1508,9 +1474,13 @@ impl ModelClearance {
     /// Still valid for `b` after the context edits `ctx` (journal entries of
     /// nets / classes / diff pairs / components): every net's name, classes
     /// and diff pair as captured (no net added or removed), and – when
-    /// object-level rules exist – the designators of the edited components.
+    /// object-level rules exist – the designators and footprints of the edited
+    /// components.
     /// Rule edits are not covered (see [`Applied::rules_changed`]).
     pub fn is_current(&self, b: &Board, ctx: &[(ObjectId, ObjKind)]) -> bool {
+        if !self.obj_rules.is_empty() && self.vias_span_all != b.vias_span_all() {
+            return false;
+        }
         if ctx
             .iter()
             .any(|(_, k)| matches!(k, ObjKind::Net | ObjKind::NetClass | ObjKind::DiffPair))
@@ -1539,8 +1509,9 @@ impl ModelClearance {
                 if *k == ObjKind::Component {
                     let now = b
                         .component(tr_model::ComponentId(id.0))
-                        .map(|c| c.designator.as_str());
-                    if now != self.designators.get(&id.0).map(String::as_str) {
+                        .map(|c| (c.designator.as_str(), c.footprint.as_str()));
+                    let seen = self.components.get(&id.0);
+                    if now != seen.map(|(d, f)| (d.as_str(), f.as_str())) {
                         return false;
                     }
                 }
@@ -1567,7 +1538,7 @@ impl ModelClearance {
     }
 
     #[inline]
-    fn pick(&self, m: u64) -> Coord {
+    fn pick(&self, m: Mask) -> Coord {
         if m == 0 {
             self.default
         } else {
@@ -1613,7 +1584,7 @@ impl ModelClearance {
 
     /// Bits of the clearance rules that match the pair (either order).
     #[inline]
-    fn mask_objs(&self, a: &Obj, b: &Obj, layer: LayerId) -> u64 {
+    fn mask_objs(&self, a: &Obj, b: &Obj, layer: LayerId) -> Mask {
         let l = layer.min(self.n_layers.saturating_sub(1)) as usize;
         let n = self.n_layers as usize;
         let (da, db) = (self.dense(a.net), self.dense(b.net));
@@ -1628,7 +1599,7 @@ impl ModelClearance {
     }
 
     #[inline]
-    fn pick_kinds(&self, m: u64, ka: u8, kb: u8) -> Coord {
+    fn pick_kinds(&self, m: Mask, ka: u8, kb: u8) -> Coord {
         if m == 0 {
             return self.default;
         }
@@ -1721,7 +1692,10 @@ pub fn pour_opts(b: &Board, p: &tr_model::Polygon) -> PourOpts {
         classes: &classes,
         layer: Some(p.layer),
         component: None,
-        diff_pair: None,
+        diff_pair: p
+            .net
+            .and_then(|x| b.diff_pair_of(x))
+            .map(|d| d.name.as_str()),
     };
     // Connect rules are binary (object, polygon): each land kind is resolved
     // as the pair (pour-net land of that kind, the polygon), so scopes such as
@@ -1863,7 +1837,10 @@ pub fn width_rule_min(b: &Board, p: &tr_model::Polygon) -> Option<Coord> {
         classes: &classes,
         layer: Some(p.layer),
         component: None,
-        diff_pair: None,
+        diff_pair: p
+            .net
+            .and_then(|x| b.diff_pair_of(x))
+            .map(|d| d.name.as_str()),
     };
     match resolve_unary(
         b,
