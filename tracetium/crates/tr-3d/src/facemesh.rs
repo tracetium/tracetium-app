@@ -464,16 +464,14 @@ impl PhaseGrace {
 }
 
 /// The phase clock of [`PhaseGrace`]: the nominal budget clock when it runs
-/// (time since the thread's first call), else [`thread_time`].
+/// (time since its start), else [`thread_time`].
 fn phase_time() -> std::time::Duration {
-    thread_local! {
-        static ORIGIN: std::time::Instant = std::time::Instant::now();
-    }
-    match ORIGIN.with(|o| crate::uvfix::budget::nominal_elapsed_since(*o)) {
-        Some(d) => d,
-        None => thread_time(),
-    }
+    crate::uvfix::budget::nominal_elapsed().unwrap_or_else(thread_time)
 }
+
+#[cfg(test)]
+#[path = "phase_grace_tests.rs"]
+mod phase_grace_tests;
 
 /// CPU time of the calling thread (unix), else wall time since the first call.
 #[allow(unsafe_code)] // G6: libc clock_gettime for the thread CPU clock

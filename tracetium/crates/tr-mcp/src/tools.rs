@@ -110,7 +110,8 @@ pub fn all() -> Vec<ToolDef> {
                 size and snap grid, then the top-level objects with id, kind, position (mil), text / name, vertices; a \
                 part (kind Component) lists its designator, comment, library reference, parameters (name → value, \
                 visible, id; set_parameter changes them) and pins with the connection point of each pin. Filter by kind (Component, Wire, NetLabel, PowerPort, Port, Junction, Bus, \
-                SheetSymbol, ParameterSet, …) and page with offset / limit. A directive (kind ParameterSet) lists its \
+                SheetSymbol, ParameterSet, …) and page with offset / limit. An Off Sheet Connector has the kind PowerPort \
+                with off_sheet_connector true and its style. A directive (kind ParameterSet) lists its \
                 parameters (ClassName = net class, DifferentialPair, DifferentialPairClassName). A compile mask (kind \
                 CompileMask) has at, corner and collapsed; an object an active mask hides from the compiler carries \
                 masked true. Drawings (kinds Polyline, Polygon, Rectangle, Ellipse, Arc – the draw_* tools) list \
@@ -666,7 +667,7 @@ pub fn all() -> Vec<ToolDef> {
                 value; `unset` lists those without a value (number_sheets sets SheetNumber, SheetTotal and \
                 DocumentNumber, set_project_options the project parameters). A field that already shows its \
                 parameter (status present) or holds another text (occupied) is left alone, so calling it again \
-                changes nothing. Only for the Standard block of an A4 sheet with its border on. One undo step.",
+                changes nothing. Only for the Standard block (not ANSI) of a sheet, any size but OrCAD B to D. One undo step.",
             input: obj(json!({"document": {"type": "string", "description": DOC}}), &["document"]),
             output: out(json!({"document": {"type": "string"}, "placed": {"type": "integer"},
                 "fields": {"type": "array", "items": {"type": "object"}},
@@ -796,6 +797,25 @@ pub fn all() -> Vec<ToolDef> {
             input: obj(json!({"document": {"type": "string", "description": DOC}, "at": point("Connection point, mil"),
                 "name": {"type": "string", "maxLength": 255},
                 "style": {"type": "string", "maxLength": 40},
+                "orientation": {"type": "integer", "enum": [0, 90, 180, 270]}}), &["document", "at", "name"]),
+            output: out(json!({"document": {"type": "string"}, "id": {"type": "integer"}, "object": {"type": "object"},
+                "undo": {"type": "string"}})),
+            read_only: false,
+            edits: true,
+        },
+        ToolDef {
+            name: "place_off_sheet_connector",
+            title: "Place an Off Sheet Connector",
+            description: "Place › Off Sheet Connector: joins the net `name` to other sheets, with its connection point \
+                at `at` (mil) – put it on a wire end or a pin. It joins only Off Sheet Connectors and ports of the \
+                same name (letter case ignored), never a net label or a power port. Across sheets it joins in the \
+                automatic (project without sheet entries), flat and global net scope; in a hierarchical project only \
+                between the files that ONE sheet symbol names. style: Left (default) = its chevrons point back to \
+                the connection point, Right = away from it; orientation 0 / 90 / 180 / 270 = the direction the symbol extends to from its connection \
+                point (0 right, 90 up, 180 left, 270 down). One undo step.",
+            input: obj(json!({"document": {"type": "string", "description": DOC}, "at": point("Connection point, mil"),
+                "name": {"type": "string", "maxLength": 255},
+                "style": {"type": "string", "enum": ["Left", "Right"]},
                 "orientation": {"type": "integer", "enum": [0, 90, 180, 270]}}), &["document", "at", "name"]),
             output: out(json!({"document": {"type": "string"}, "id": {"type": "integer"}, "object": {"type": "object"},
                 "undo": {"type": "string"}})),
@@ -1516,8 +1536,8 @@ pub fn all() -> Vec<ToolDef> {
                 refused call changes nothing. A field that changes copper pours the pours again inside its step \
                 (with automatic repour switched off they wait in modified_pours for repour). The answer lists \
                 the pours as get_board does (copper regions, area, settings) and `steps` [{field, undo}]. The \
-                board file cannot hold every state yet: a shelved pour with a net and an outline-only pour with \
-                arc edges make File › Save (tool save) refuse the board with the reason – set the value back or \
+                board file cannot hold every state yet: an outline-only pour with arc edges makes File › Save (tool save) \
+                refuse the board with the reason – set the value back or \
                 undo before saving (hatched / outline-only pours are saved as their tracks, Q-121). Pour order (Bring to Front / Send to Back) and outline corners stay in the window.",
             input: obj(json!({"document": {"type": "string", "description": DOC},
                 "ids": {"type": "array", "minItems": 1, "maxItems": 500, "items": {"type": "integer", "minimum": 0},
@@ -1884,7 +1904,8 @@ pub fn all() -> Vec<ToolDef> {
                 document_numbers = depth_first or breadth_first: the window's Auto buttons, numbering 1, 2, … along \
                 the sheet hierarchy. update_sheet_count = true writes the number of sheets into SheetTotal of every \
                 sheet. set = single cells as text. Called without any of these it changes nothing and returns the \
-                rows as they are. One undo step (Number Schematic Sheets) per changed sheet. When the project \
+                rows as they are. A parameter whose value is locked keeps it: the numbering passes it by and the \
+                message names it, set refuses it. One undo step (Number Schematic Sheets) per changed sheet. When the project \
                 option Automatic Sheet Numbering is on (automatic: true), the window numbers in project order and \
                 ignores what was asked – the option is switched in the window.",
             input: obj(json!({"sheet_numbers": {"type": "string", "enum": ["depth_first", "breadth_first"]},

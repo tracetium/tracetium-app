@@ -100,6 +100,7 @@ pub fn board_list(
         }
         _ => return Err("the file is not a footprint".into()),
     }
+    crate::range::check(root, src).map_err(|e| format!("the footprint file is damaged ({e})"))?;
     let lib_version = root
         .prop(src, "version")
         .and_then(|v| v.parse::<u32>().ok())

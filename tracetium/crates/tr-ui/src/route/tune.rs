@@ -102,6 +102,9 @@ pub struct TunePrefs {
     /// Miter (or arc radius) of the bump corners in percent of the space, 0 … 50.
     pub miter_pct: u8,
     pub target: TargetMode,
+    /// Stop at the target (one net). Off: the pattern fills the way from the pick to the cursor and the length may go
+    /// past the target.
+    pub clip: bool,
     /// The last manual targets used, newest first (at most five), in mm.
     pub recent_mm: Vec<f64>,
     /// Skew tuning stops when the members differ by no more than this.
@@ -119,6 +122,7 @@ impl Default for TunePrefs {
             space: None,
             miter_pct: 33,
             target: TargetMode::default(),
+            clip: true,
             recent_mm: Vec::new(),
             skew_tolerance: tr_model::units::mm(0.025),
             gauge: true,
@@ -344,14 +348,28 @@ const PICK: &str = "Click a track to tune its length";
 fn status_text(st: &TuneStatus) -> String {
     match st {
         TuneStatus::Reached => "target reached".to_string(),
-        TuneStatus::Short { missing } => format!(
-            "{:.3} mm short (no room)",
-            tr_model::units::to_mm(*missing as i64)
-        ),
+        TuneStatus::Short { missing } => format!("{} short (no room)", mm3(*missing)),
         TuneStatus::Long { excess } => format!(
-            "Target length shorter than the current length (by {:.3} mm) – nothing is added",
-            tr_model::units::to_mm(*excess as i64)
+            "Target length shorter than the current length (by {}) – nothing is added",
+            mm3(*excess)
         ),
+    }
+}
+
+/// [`status_text`] of one net: with the clip off the length may be past the target; a pattern whose bumps have no room
+/// to grow cannot take a rest smaller than one more bump.
+fn net_status_text(r: &tr_route::tune::TuneResult, ms: &MeanderSettings, clip: bool) -> String {
+    match r.status {
+        TuneStatus::Short { missing } if !clip => {
+            format!("{} short – the pattern ends at the cursor", mm3(missing))
+        }
+        TuneStatus::Long { excess } if !clip => format!("{} over the target", mm3(excess)),
+        TuneStatus::Short { missing } if r.bumps > 0 && missing < ms.smallest_step() => format!(
+            "{} short – too little for one more bump (the smallest adds {}) and no bump has room to grow",
+            mm3(missing),
+            mm3(ms.smallest_step())
+        ),
+        _ => status_text(&r.status),
     }
 }
 
@@ -759,6 +777,7 @@ fn preview(
             // the target is the NET's routed length; the engine tunes the clicked chain
             let now = net.map(&routed).unwrap_or(base);
             sess.target = aim.target - (now - base);
+            sess.clip_to_target = prefs.clip;
             if let Ok(r) = sess.update(c) {
                 ts.preview = track_segs(&r.added);
                 let tuned = now - base + r.result.length;
@@ -768,7 +787,7 @@ fn preview(
                     tr_model::units::to_mm(tuned as i64),
                     tr_model::units::to_mm(aim.target as i64),
                     r.result.bumps,
-                    status_text(&r.result.status)
+                    net_status_text(&r.result, &settings, prefs.clip)
                 );
                 ts.numbers = Some(TuneNumbers {
                     now,
@@ -989,6 +1008,16 @@ fn length_field(
     })
 }
 
+/// The switch beside the target (one net): stop at it, or fill the way to the cursor.
+pub(crate) fn clip_switch(ui: &mut egui::Ui, prefs: &mut TunePrefs, kind: TuneKind) {
+    if kind == TuneKind::Net {
+        ui.checkbox(&mut prefs.clip, "Clip to Target").on_hover_text(
+            "On: the pattern stops at the target length. Off: it fills the way from the picked point to the cursor with \
+             bumps of the full height and the length may go past the target.",
+        );
+    }
+}
+
 /// The form of a tuning command in Properties while it is paused by Tab (spec §6): PATTERN (every field is a setting
 /// the engine uses) and TARGET (Manual with the last values used, From Net, From Rules); skew tuning has its
 /// tolerance instead of a target.
@@ -1076,6 +1105,7 @@ pub(crate) fn form(
             ui.radio_value(&mut prefs.target, m, m.label());
         }
     });
+    clip_switch(ui, prefs, kind);
     match prefs.target {
         TargetMode::Manual => {
             let mut chosen = None;

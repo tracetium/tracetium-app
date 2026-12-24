@@ -38,6 +38,7 @@ pub mod pcb_read;
 pub mod pcb_write;
 pub mod prl;
 pub mod project;
+pub mod range;
 pub mod rules;
 pub mod rules_write;
 pub mod sch_place;

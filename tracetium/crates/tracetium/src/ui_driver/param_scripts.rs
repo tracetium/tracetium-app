@@ -219,8 +219,8 @@ pub(super) fn param_grid(arg: &str) -> Option<Vec<(String, Step)>> {
 
 /// Q-355, a parameter whose name alone or value alone is read-only. Child.SchDoc is patched before the start: the
 /// Comment of R1 is `5` with `ReadOnlyState=2`, the Rule of the directive at (6500,2200) mil is `Wid` with
-/// `ReadOnlyState=1`. R1 › Comment: Lock, unlock, then the value takes 22k. The Rule selected on the sheet: its value
-/// takes Width2 with the lock untouched. File › Save (the install tests read a Comment without the key and `Width2` with 1).
+/// `ReadOnlyState=1`. R1 › Comment shows a closed lock (measured); unlocked, the value takes 22k. The Rule selected on the sheet: its value
+/// takes Width2 with the lock untouched. File › Save (the install tests read both the Comment and `Width2` with 1).
 pub(super) fn param_state(arg: &str) -> Option<Vec<(String, Step)>> {
     let k = |path: &str, s: Step| (c(path), s);
     let doc = c("Child.SchDoc");
@@ -261,8 +261,6 @@ pub(super) fn param_state(arg: &str) -> Option<Vec<(String, Step)>> {
             Step::ClickWorld(doc.clone(), 3000.0, 3000.0),
         ),
         k("the Comment shows 5", Step::WaitLabel(c("5"), 1)),
-        k("Comment › Lock", Step::Click(c("Lock Comment"))),
-        k("settle", Step::Frames(3)),
         k("Comment › unlock", Step::Click(c("Lock Comment"))),
         k("settle", Step::Frames(3)),
     ];
