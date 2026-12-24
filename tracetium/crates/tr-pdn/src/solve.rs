@@ -149,6 +149,8 @@ struct Model {
     merges: Vec<(usize, usize)>,
     /// (net, terminal index) -> global nodes of the pad on its meshes
     pad_nodes: BTreeMap<(usize, usize), Vec<usize>>,
+    /// (net, terminal index) -> node the device joins (the soldered layer's contact of a through-hole pad)
+    lead_node: BTreeMap<(usize, usize), usize>,
     /// net, barrel -> list of (layer, barrel-layer node)
     barrel_nodes: BTreeMap<(usize, usize), Vec<(LayerIndex, usize)>>,
     /// nodes of each barrel ring on each layer, with the barrel's (net, index)
@@ -349,9 +351,14 @@ impl Model {
         }
         let mut merges = Vec::new();
         let mut pad_nodes = BTreeMap::new();
+        // node a device joins on each terminal (the soldered layer's contact of a through-hole pad)
+        let mut lead_node: BTreeMap<(usize, usize), usize> = BTreeMap::new();
+        let mut plating_unknown: Vec<String> = Vec::new();
+        let mut plating_bad: Vec<String> = Vec::new();
         for (ni, net) in problem.nets.iter().enumerate() {
             for (ti, t) in net.terminals.iter().enumerate() {
-                let mut nodes = Vec::new();
+                // nodes per layer of the pad
+                let mut by_layer: BTreeMap<LayerIndex, Vec<usize>> = BTreeMap::new();
                 for c in &t.contacts {
                     for lm in meshes
                         .iter()
@@ -359,11 +366,12 @@ impl Model {
                     {
                         for (k, p) in lm.mesh.nodes.iter().enumerate() {
                             if mesh::inside_or_on(&c.poly, *p) && lm.mesh.used[k] {
-                                nodes.push(lm.first + k);
+                                by_layer.entry(c.layer).or_default().push(lm.first + k);
                             }
                         }
                     }
                 }
+                let nodes: Vec<usize> = by_layer.values().flatten().copied().collect();
                 if nodes.is_empty() {
                     return Err(PdnError::MissingData {
                         what: format!(
@@ -372,8 +380,48 @@ impl Model {
                         ),
                     });
                 }
-                for w in nodes.windows(2) {
-                    merges.push((w[0], w[1]));
+                // a through-hole pad: contacts on several layers around a barrel of the net
+                let plated = by_layer.len() > 1
+                    && net.barrels.iter().any(|b| {
+                        t.contacts.iter().any(|c| {
+                            let outline = Poly {
+                                outer: c.poly.outer.clone(),
+                                holes: Vec::new(),
+                            };
+                            b.from <= c.layer
+                                && c.layer <= b.to
+                                && mesh::inside_or_on(&outline, b.at)
+                        })
+                    });
+                let name = || format!("{}.{} ({})", t.pin.component, t.pin.pin, t.pad_id);
+                let soldered = match (plated, t.soldered) {
+                    (true, Some(l)) if by_layer.contains_key(&l) => Some(l),
+                    (true, Some(_)) => {
+                        plating_bad.push(name());
+                        None
+                    }
+                    (true, None) => {
+                        plating_unknown.push(name());
+                        None
+                    }
+                    (false, _) => None,
+                };
+                match soldered {
+                    // each layer's contact is one patch; the layers meet only through the plating
+                    Some(l) => {
+                        for v in by_layer.values() {
+                            for w in v.windows(2) {
+                                merges.push((w[0], w[1]));
+                            }
+                        }
+                        lead_node.insert((ni, ti), by_layer[&l][0]);
+                    }
+                    None => {
+                        for w in nodes.windows(2) {
+                            merges.push((w[0], w[1]));
+                        }
+                        lead_node.insert((ni, ti), nodes[0]);
+                    }
                 }
                 pad_nodes.insert((ni, ti), nodes);
             }
@@ -382,6 +430,26 @@ impl Model {
         let mut barrel_nodes = BTreeMap::new();
         let mut rings = Vec::new();
         let mut assumptions = Vec::new();
+        if !plating_unknown.is_empty() {
+            assumptions.push(Assumption::new(
+                Assumption::PAD_PLATING_NOT_CHECKED,
+                format!(
+                    "through-hole pads {}: the soldered layer is not given, so all their layers are held at one \
+                     potential and the current in their plating is not checked",
+                    plating_unknown.join(", ")
+                ),
+            ));
+        }
+        if !plating_bad.is_empty() {
+            assumptions.push(Assumption::new(
+                Assumption::PAD_PLATING_NOT_CHECKED,
+                format!(
+                    "through-hole pads {}: the given soldered layer has no contact of the pad, so all their layers \
+                     are held at one potential and the current in their plating is not checked",
+                    plating_bad.join(", ")
+                ),
+            ));
+        }
         for (ni, net) in problem.nets.iter().enumerate() {
             // copper of the net per layer mesh, gathered once for all its barrels
             let layer_polys: Vec<Vec<&Poly>> = meshes
@@ -450,8 +518,8 @@ impl Model {
                 for pin in &term.pins {
                     for (ti, t) in problem.nets[ni].terminals.iter().enumerate() {
                         if &t.pin == pin {
-                            if let Some(first) = pad_nodes.get(&(ni, ti)).and_then(|v| v.first()) {
-                                merges.push((node, *first));
+                            if let Some(&lead) = lead_node.get(&(ni, ti)) {
+                                merges.push((node, lead));
                             }
                         }
                     }
@@ -478,6 +546,7 @@ impl Model {
             dev_nodes,
             merges,
             pad_nodes,
+            lead_node,
             barrel_nodes,
             rings,
             assumptions,
@@ -895,7 +964,7 @@ impl Model {
             let mut pins: Vec<PinRef> = Vec::new();
             let mut split = false;
             for (ti, t) in problem.nets[ni].terminals.iter().enumerate() {
-                if let Some(first) = self.pad_nodes.get(&(ni, ti)).and_then(|v| v.first()) {
+                if let Some(first) = self.lead_node.get(&(ni, ti)) {
                     if comp.find(roots[*first].0) != here {
                         split = true;
                     }
@@ -1341,7 +1410,9 @@ impl Model {
         let mut dead_pads = Vec::new();
         for (pi, (&(ni, ti), nodes)) in self.pad_nodes.iter().enumerate() {
             let t = &problem.nets[ni].terminals[ti];
-            let Some(&k0) = nodes.first() else { continue };
+            let Some(&k0) = self.lead_node.get(&(ni, ti)).or(nodes.first()) else {
+                continue;
+            };
             if !sol.live[k0] {
                 // copper joined to no device: no defined voltage, no part in rails or limits
                 dead_pads.push(format!("{}.{} ({})", t.pin.component, t.pin.pin, t.pad_id));

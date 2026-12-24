@@ -181,6 +181,13 @@ pub struct Terminal {
     pub pin: PinRef,
     /// Contact patches, one per copper layer the pad touches.
     pub contacts: Vec<LayerContact>,
+    /// Layer where the component's lead is soldered, for a through-hole pad (contacts on several layers around a
+    /// [`Barrel`] of its net). With it, the device connects on that layer's contact only and the current reaches the
+    /// other layers through the pad's plating, which is checked like a via barrel. Without it, all contacts are held
+    /// at one potential, the plating carries no current, and the solver names such pads in a
+    /// [`Assumption::PAD_PLATING_NOT_CHECKED`] entry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub soldered: Option<LayerIndex>,
 }
 
 /// Everything a solver needs to know about the copper of one net.
@@ -589,6 +596,9 @@ impl Assumption {
     /// A net's copper falls into separate pieces that each carry device terminals (for example a ground cut under a
     /// regulator); the pieces are joined only through the devices, as drawn.
     pub const NET_SPLIT: &'static str = "net-split";
+    /// Through-hole pads whose soldered layer is not given ([`Terminal::soldered`]): all their contacts are held at
+    /// one potential and the current in their plating is not compared with [`Limits::max_barrel_current`].
+    pub const PAD_PLATING_NOT_CHECKED: &'static str = "pad-plating-not-checked";
 
     /// Creates an assumption from one of the codes above (or a new one) and an explanation.
     pub fn new(code: &str, detail: impl Into<String>) -> Self {

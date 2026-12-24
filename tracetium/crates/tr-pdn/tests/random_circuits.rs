@@ -378,6 +378,7 @@ impl Circuit {
                 s.x.iter()
                     .enumerate()
                     .map(|(i, x)| Terminal {
+                        soldered: None,
                         pad_id: format!("n{k}p{i}"),
                         pin: pin(k, i),
                         contacts: vec![LayerContact {

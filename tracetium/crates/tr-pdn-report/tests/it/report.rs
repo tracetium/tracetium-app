@@ -639,6 +639,7 @@ fn holes_of_component_pins_are_named_as_not_checked() {
         ),
     };
     p.nets[0].terminals.push(Terminal {
+        soldered: None,
         pad_id: "pad:1".into(),
         pin: PinRef::new("J1", "1"),
         contacts: vec![patch(0), patch(1)],
