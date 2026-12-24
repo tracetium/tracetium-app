@@ -149,6 +149,27 @@ impl Pieces {
     }
 }
 
+/// The shapes of `lm` that `keep` names (one entry per shape, in their order) as a mesh of their own; `None` when there
+/// are none, or when `keep` does not belong to this mesh.
+pub(crate) fn part_of_mesh(lm: &LayerMesh, keep: &[bool]) -> Option<LayerMesh> {
+    if keep.len() != lm.pieces.list.len() {
+        return None;
+    }
+    let mut out = LayerMesh::empty(lm.layer, lm.color, lm.kind);
+    let (mut p0, mut i0) = (0, 0);
+    for (piece, keep) in lm.pieces.list.iter().zip(keep) {
+        let (p1, i1) = (piece.pos_end as usize, piece.idx_end as usize);
+        if *keep {
+            let (from, to) = (p0 as u32, out.pos.len() as u32);
+            out.pos.extend_from_slice(&lm.pos[p0..p1]);
+            out.idx.extend(lm.idx[i0..i1].iter().map(|i| i - from + to));
+            out.pieces.close(&out.pos, &out.idx);
+        }
+        (p0, i0) = (p1, i1);
+    }
+    (!out.idx.is_empty()).then_some(out)
+}
+
 /// The triangles of `lm` that reach into `clip` as a screen mesh; `None` when there are none.
 pub(crate) fn mesh_in(view: &View, clip: Rect, lm: &LayerMesh, color: Color32) -> Option<Mesh> {
     let c = view.screen.center();

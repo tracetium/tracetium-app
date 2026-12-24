@@ -32,6 +32,7 @@ pub mod copytext;
 pub mod cross_map;
 pub mod cross_probe;
 pub mod cross_select;
+pub mod cursor_info;
 pub mod dfm;
 pub mod dialog;
 pub mod differences;
@@ -895,6 +896,10 @@ pub struct BoardPlaceDefaults {
     /// are placed switched off – edited in Properties while the placement is paused by Tab.
     pub guide_color: Option<i64>,
     pub guide_disabled: bool,
+    /// View › Cursor Information and Highlight Net Under Cursor (Q-495): the panel with the data at the pointer, the net
+    /// under it drawn brighter.
+    pub cursor_info: bool,
+    pub hover_net: bool,
 }
 
 /// Placement tool active on the focused sheet (Place menu / P + key, RefEDA style).
@@ -1527,6 +1532,7 @@ fn take_dialog_esc(ctx: &egui::Context) {
         d.remove::<egui::LayerId>(egui::Id::new(DIALOG_FRONT));
         d.remove::<egui::LayerId>(egui::Id::new(DIALOG_ESC));
     });
+    cursor_info::note_window(ctx, front.is_some());
     if let Some(layer) = front {
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
             ctx.data_mut(|d| d.insert_temp(egui::Id::new(DIALOG_ESC), layer));
@@ -8947,6 +8953,13 @@ impl TracetiumApp {
                 self.show_panel(Tab::ViewConfiguration);
                 ui.close();
             }
+            // Q-495: the data at the pointer and the net under it
+            let off = if board.is_none() || self.active_doc != board {
+                Some("A board document must be active")
+            } else {
+                on3d.then_some("Only in the 2D Layout Mode (key 2)")
+            };
+            cursor_info::view_items(ui, &mut self.board_defaults, off);
         });
         ui.menu_button("Project", |ui| {
             // QUEUE Q-012: Add New to Project / Add Existing to Project… (also on the project's right-click menu)
@@ -19286,6 +19299,24 @@ impl Viewer<'_> {
             &|l| state.is_visible(l),
             lb.scene.copper_count,
         );
+        // Q-495: the net under the pointer drawn brighter, Shift+H
+        let state_visible = |l: tr_model::Layer| state.is_visible(l);
+        let canvas = cursor_info::Canvas {
+            doc,
+            view,
+            visible: &state_visible,
+            current: state.current,
+            routing: self.drag_route.is_some()
+                || self.tool.as_ref().is_some_and(|t| {
+                    t.tune_kind().is_some() || matches!(t, Tool::BoardRoute | Tool::BoardPairRoute)
+                }),
+            choosing: self.pick_choice.is_some(),
+            highlighted: p
+                .connections
+                .get(doc)
+                .is_some_and(|c| !c.highlight().is_empty()),
+        };
+        cursor_info::update(ui, &painter, &resp, lb, self.board_defaults, &canvas);
         // connection lines + net highlight (Q-045), over the copper and below the selection
         {
             let bc = p
@@ -19810,6 +19841,14 @@ impl Viewer<'_> {
                 }
             }
         }
+        cursor_info::collect(
+            ui.ctx(),
+            &resp,
+            lb,
+            self.board_defaults.cursor_info,
+            cursor,
+            &canvas,
+        );
         // status bar: the grid under the cursor (Q-071)
         match cursor {
             Some(c) => {
@@ -20410,6 +20449,9 @@ impl Viewer<'_> {
         let capture = self.capture_canvas;
         if let Some(p) = self.project.as_deref_mut().filter(|_| !capture) {
             editor_beta_banner::paint(ui, &painter, rect, doc, true, p);
+        }
+        if !capture {
+            cursor_info::draw(ui, doc, rect);
         }
 
         self.paint.insert(doc.to_string(), stats);

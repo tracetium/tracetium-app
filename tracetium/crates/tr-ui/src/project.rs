@@ -21,6 +21,8 @@ pub struct LoadedBoard {
     /// is left out of `scene` and kept in `ghost_meshes`, drawn at 30 %.
     pub ghost: Vec<tr_model::PolygonId>,
     pub ghost_meshes: Vec<tr_render::board::LayerMesh>,
+    /// The data at the pointer (Q-495).
+    pub cursor_info: crate::cursor_info::CursorInfo,
 }
 
 impl LoadedBoard {
@@ -603,6 +605,7 @@ impl OpenProject {
                             cutout_watch: Default::default(),
                             ghost: Vec::new(),
                             ghost_meshes: Vec::new(),
+                            cursor_info: Default::default(),
                             stats: Default::default(),
                         })
                         .ok_or_else(|| format!("{lib}: no footprint {name}")),
@@ -639,6 +642,7 @@ impl OpenProject {
                         cutout_watch: Default::default(),
                         ghost: Vec::new(),
                         ghost_meshes: Vec::new(),
+                        cursor_info: Default::default(),
                     }
                 });
                 self.boards.insert(doc.to_string(), r);
@@ -655,6 +659,7 @@ impl OpenProject {
                         cutout_watch: Default::default(),
                         ghost: Vec::new(),
                         ghost_meshes: Vec::new(),
+                        cursor_info: Default::default(),
                         stats,
                     }
                 })

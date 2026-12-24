@@ -35,7 +35,7 @@ pub fn component_box(board: &Board, c: tr_model::ComponentId) -> Rect {
 
 /// [`component_box`] of every component, in the order of the board, in one pass over its objects: a pick asks for all
 /// of them, and box by box that is components × objects (Q-397: the pick list picks once per object under the click).
-fn component_boxes(board: &Board) -> Vec<(tr_model::ComponentId, Rect)> {
+pub(crate) fn component_boxes(board: &Board) -> Vec<(tr_model::ComponentId, Rect)> {
     let mut out: Vec<_> = (board.components().iter())
         .map(|c| (c.id, Rect::EMPTY))
         .collect();
@@ -179,7 +179,7 @@ fn free_region(r: &tr_model::Region) -> bool {
     r.component.is_none() && r.pad.is_none()
 }
 
-fn seg_dist2(p: Point, a: Point, b: Point) -> f64 {
+pub(crate) fn seg_dist2(p: Point, a: Point, b: Point) -> f64 {
     let (ax, ay, bx, by, px, py) = (
         a.x as f64, a.y as f64, b.x as f64, b.y as f64, p.x as f64, p.y as f64,
     );

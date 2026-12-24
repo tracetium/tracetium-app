@@ -42,6 +42,7 @@ mod cross_map;
 mod cross_probe;
 mod cross_select;
 mod ctrl_drag;
+mod cursor_info;
 mod damaged_files;
 mod dfm;
 mod dialogs_close;

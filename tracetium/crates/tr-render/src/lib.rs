@@ -8,6 +8,7 @@ pub mod big_text;
 pub mod board;
 pub mod board_body;
 mod board_cull;
+pub mod board_hover;
 pub mod board_inventory;
 pub mod board_pick;
 pub mod board_sink;
