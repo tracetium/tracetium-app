@@ -1,14 +1,19 @@
 //! Gerber job file (`.gbrjob`, JSON – Ucamco "Gerber Job Format" companion to the X2 spec).
 //!
 //! Lists every file of the fabrication set with the `FileFunction` / `FilePolarity` read back from that file's own
-//! header (so the job can never disagree with the files), plus board size, layer count, thickness and the material
+//! header (so the job can never disagree with the files) – or, for a file written without X2 attributes, those its
+//! layer or drill span has – plus board size, layer count, thickness and the material
 //! stack-up. Hand-written JSON (no dependency); numbers in mm, exact from integer nm.
+
+use std::collections::HashMap;
 
 use tr_model::{Board, DielectricKind, StackEntry};
 
 use crate::fmt::push_mm;
 use crate::geom::nm;
 use crate::gerber::GerberOptions;
+use crate::gerber_drill;
+use crate::image::{layer_file_attrs, OutLayer};
 use crate::OutFile;
 
 fn json_str(out: &mut String, s: &str) {
@@ -77,6 +82,28 @@ fn project_guid(name: &str) -> String {
     )
 }
 
+/// `(FileFunction, FilePolarity)` of the fabrication files by name, for files that carry no attributes themselves.
+fn attributes_by_name(board: &Board, files: &[OutFile]) -> HashMap<String, (String, &'static str)> {
+    let mechanical = files.iter().filter_map(|f| {
+        let n = crate::mechanical_file_layer(&f.name)?;
+        Some((OutLayer::Mechanical(n), f.name.clone()))
+    });
+    let polarity = |negative: bool| if negative { "Negative" } else { "Positive" };
+    let mut m = HashMap::new();
+    for (layer, name) in crate::gerber_layers(board).into_iter().chain(mechanical) {
+        let (function, negative) = layer_file_attrs(board, layer);
+        m.insert(name, (function, polarity(negative)));
+    }
+    let n = board.copper_count();
+    for set in crate::excellon::drill_sets(board) {
+        let gerber = gerber_drill::labelled_file_function(&set, n);
+        m.insert(gerber_drill::file_name(set.span), (gerber, polarity(false)));
+        let excellon = gerber_drill::file_function(set.span, n);
+        m.insert(set.span.file_name(), (excellon, polarity(false)));
+    }
+    m
+}
+
 /// Build `<board>.gbrjob` for the given fabrication files (Gerber + drill; other files are ignored).
 pub fn gerber_job(board: &Board, files: &[OutFile], opts: &GerberOptions) -> OutFile {
     let mut j = String::with_capacity(4096);
@@ -127,12 +154,21 @@ pub fn gerber_job(board: &Board, files: &[OutFile], opts: &GerberOptions) -> Out
     ));
     j.push_str("  \"FilesAttributes\": [");
     let mut first = true;
+    let mut by_name = None;
     for f in files {
         if !(f.name.ends_with(".gbr") || f.name.ends_with(".drl")) {
             continue;
         }
-        let (ff, pol) = file_attributes(&f.bytes);
-        let Some(ff) = ff else { continue };
+        let (ff, pol) = match file_attributes(&f.bytes) {
+            (Some(ff), pol) => (ff, pol),
+            (None, _) => {
+                let by_name = by_name.get_or_insert_with(|| attributes_by_name(board, files));
+                let Some((ff, pol)) = by_name.get(&f.name) else {
+                    continue;
+                };
+                (ff.clone(), Some(pol.to_string()))
+            }
+        };
         j.push_str(if first { "\n" } else { ",\n" });
         first = false;
         j.push_str("    {\n      \"Path\": ");

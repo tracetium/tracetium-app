@@ -2,6 +2,16 @@
 //! (ph5 step d); a module of its own for the G23 size ceiling of ui_driver.rs, G22 module split.
 use super::*;
 
+/// The scripts of this module by name.
+pub(super) fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
+    match name {
+        "mbconnect" => connect(arg),
+        "mbblock" => block_view(arg),
+        "mb3d" => stack_3d(arg),
+        _ => None,
+    }
+}
+
 impl DriverState {
     /// [`Step::DragNode`]: the left button goes down on the centre of `from`, the pointer travels to the centre of
     /// `to`, rests there and the button is released.

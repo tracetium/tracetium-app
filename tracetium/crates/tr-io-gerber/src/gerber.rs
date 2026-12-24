@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 
 use crate::macros::{self, Macro, Poly};
-use crate::{unescape, Notes};
+use crate::{coordinate, length, short, unescape, Notes, MAX_COORD};
 use tr_model::{units, ArcEdge, Contour, Coord, Point, Vertex};
 
 /// Standard aperture templates and macro apertures. Sizes in board units.
@@ -175,6 +175,8 @@ pub struct GObj {
     pub net: Option<String>,
     /// `.P` refdes and pin.
     pub pad: Option<(String, String)>,
+    /// `.C` refdes of the component the object belongs to.
+    pub component: Option<String>,
     /// `.AperFunction` (of the aperture, or the one in force at a region statement).
     pub function: Option<String>,
 }
@@ -204,34 +206,41 @@ struct Fmt {
 
 impl Fmt {
     fn coord(&self, s: &str) -> Option<Coord> {
-        let s = s.trim();
-        if s.contains('.') {
-            let v: f64 = s.parse().ok()?;
-            return Some((v * self.unit as f64).round() as Coord);
-        }
-        let (neg, digits) = match s.strip_prefix('-') {
-            Some(d) => (true, d),
-            None => (false, s.strip_prefix('+').unwrap_or(s)),
-        };
-        if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
-            return None;
-        }
-        let mut d = digits.to_string();
-        if self.trailing {
-            // trailing zeros omitted: the digits are the leading ones
-            let total = (self.int + self.dec) as usize;
-            while d.len() < total {
-                d.push('0');
-            }
-        }
-        let v: i128 = d.parse().ok()?;
-        let num = v * self.unit as i128;
-        let den = 10i128.pow(self.dec);
-        let r = (num + den / 2 * num.signum()) / den;
-        Some(if neg { -(r as Coord) } else { r as Coord })
+        coordinate(s, self.int, self.dec, self.trailing, self.unit)
     }
-    fn len(&self, v: f64) -> Coord {
-        (v * self.unit as f64).round() as Coord
+}
+
+/// Object attributes in force (`%TO…%`).
+#[derive(Default)]
+struct ObjAttrs {
+    net: Option<String>,
+    pad: Option<(String, String)>,
+    component: Option<String>,
+}
+
+/// Attribute names of the format specification the reader knows; any other one is noted. Those without a field in
+/// [`Image`] / [`GObj`] say nothing about the picture or its nets.
+const FILE_ATTRS: [&str; 8] = [
+    "Part",
+    "FileFunction",
+    "FilePolarity",
+    "SameCoordinates",
+    "CreationDate",
+    "GenerationSoftware",
+    "ProjectId",
+    "MD5",
+];
+const APERTURE_ATTRS: [&str; 3] = ["AperFunction", "DrillTolerance", "FlashText"];
+const OBJECT_ATTRS: [&str; 16] = [
+    "N", "P", "C", "CRot", "CMfr", "CMPN", "CPkg", "CMnt", "CFtp", "CPgN", "CPgD", "CHgt", "CLbN",
+    "CLbD", "CSup", "CVal",
+];
+
+/// Note an attribute that is not one of `known`. `cmd` = `TF` / `TA` / `TO`, `name` with the leading dot of a
+/// standard attribute (one without it is the file's own).
+fn note_attribute(notes: &mut Notes, cmd: &str, name: &str, known: &[&str]) {
+    if !name.strip_prefix('.').is_some_and(|n| known.contains(&n)) {
+        notes.add(format!("attribute %{cmd}{}% is not known", short(name)));
     }
 }
 
@@ -292,11 +301,12 @@ pub fn read_gerber(bytes: &[u8], tol: Coord) -> Image {
     let mut unit_set = false;
     let mut macros_by_name: BTreeMap<String, Macro> = BTreeMap::new();
     let mut aper_attrs: BTreeMap<String, String> = BTreeMap::new();
-    let mut obj_net: Option<String> = None;
-    let mut obj_pad: Option<(String, String)> = None;
+    let mut attrs = ObjAttrs::default();
     let mut dark = true;
     let mut cur_ap: Option<u32> = None;
     let mut cur = Point::ORIGIN;
+    // false after an unreadable coordinate: the current point is unknown until both axes are given again
+    let mut cur_known = true;
     #[derive(PartialEq, Clone, Copy)]
     enum Mode {
         Linear,
@@ -306,11 +316,17 @@ pub fn read_gerber(bytes: &[u8], tol: Coord) -> Image {
     let mut mode = Mode::Linear;
     let mut multi = true;
     let mut region: Option<Vec<Vertex>> = None;
+    // the current contour lost a vertex to an unreadable coordinate: it is not used
+    let mut broken = false;
     let tolf = tol as f64;
 
     // close the current region contour into an object
-    fn close(region: &mut Option<Vec<Vertex>>) -> Option<Contour> {
+    fn close(region: &mut Option<Vec<Vertex>>, broken: &mut bool) -> Option<Contour> {
         let vs = region.as_mut()?;
+        if std::mem::take(broken) {
+            vs.clear();
+            return None;
+        }
         if vs.len() < 2 && vs.first().map(|v| v.arc.is_none()).unwrap_or(true) {
             vs.clear();
             return None;
@@ -370,25 +386,30 @@ pub fn read_gerber(bytes: &[u8], tol: Coord) -> Image {
                     img.negative = r.starts_with("NEG");
                 } else if let Some(r) = b.strip_prefix("AD") {
                     read_ad(r, &fmt, &macros_by_name, &aper_attrs, tolf, &mut img);
-                } else if let Some(r) = b.strip_prefix("TF.") {
+                } else if let Some(r) = b.strip_prefix("TF") {
                     let f = attr_fields(r);
+                    note_attribute(&mut img.notes, "TF", &f[0], &FILE_ATTRS);
                     match f[0].as_str() {
-                        "FileFunction" => img.file_function = Some(f[1..].join(",")),
-                        "FilePolarity" => img.negative = f.get(1).is_some_and(|p| p == "Negative"),
+                        ".FileFunction" => img.file_function = Some(f[1..].join(",")),
+                        ".FilePolarity" => img.negative = f.get(1).is_some_and(|p| p == "Negative"),
                         _ => {}
                     }
-                } else if let Some(r) = b.strip_prefix("TA.") {
+                } else if let Some(r) = b.strip_prefix("TA") {
                     let f = attr_fields(r);
-                    aper_attrs.insert(f[0].clone(), f[1..].join(","));
-                } else if let Some(r) = b.strip_prefix("TO.") {
+                    note_attribute(&mut img.notes, "TA", &f[0], &APERTURE_ATTRS);
+                    let name = f[0].trim_start_matches('.').to_string();
+                    aper_attrs.insert(name, f[1..].join(","));
+                } else if let Some(r) = b.strip_prefix("TO") {
                     let f = attr_fields(r);
+                    note_attribute(&mut img.notes, "TO", &f[0], &OBJECT_ATTRS);
                     match f[0].as_str() {
-                        "N" => {
-                            obj_net = Some(f.get(1).cloned().unwrap_or_default());
+                        ".N" => {
+                            attrs.net = Some(f.get(1).cloned().unwrap_or_default());
                             img.has_nets = true;
                         }
-                        "P" => {
-                            obj_pad = Some((
+                        ".C" => attrs.component = f.get(1).cloned(),
+                        ".P" => {
+                            attrs.pad = Some((
                                 f.get(1).cloned().unwrap_or_default(),
                                 f.get(2).cloned().unwrap_or_default(),
                             ))
@@ -400,11 +421,11 @@ pub fn read_gerber(bytes: &[u8], tol: Coord) -> Image {
                     match r {
                         "" => {
                             aper_attrs.clear();
-                            obj_net = None;
-                            obj_pad = None;
+                            attrs = ObjAttrs::default();
                         }
-                        "N" => obj_net = None,
-                        "P" => obj_pad = None,
+                        "N" => attrs.net = None,
+                        "P" => attrs.pad = None,
+                        "C" => attrs.component = None,
                         k => {
                             aper_attrs.remove(k);
                         }
@@ -461,6 +482,8 @@ pub fn read_gerber(bytes: &[u8], tol: Coord) -> Image {
             }
         }
         let (mut x, mut y, mut ii, mut jj) = (None, None, None, None);
+        // a coordinate / an arc offset that is there but not readable
+        let (mut bad_xy, mut bad_ij) = (false, false);
         let mut op: Option<u32> = None;
         for (c, v) in &codes {
             match c {
@@ -470,16 +493,15 @@ pub fn read_gerber(bytes: &[u8], tol: Coord) -> Image {
                     3 => mode = Mode::Ccw,
                     74 => multi = false,
                     75 => multi = true,
-                    36 => region = Some(Vec::new()),
+                    36 => (region, broken) = (Some(Vec::new()), false),
                     37 => {
-                        if let Some(c) = close(&mut region) {
-                            img.objects.push(GObj {
-                                shape: GShape::Region(c),
+                        if let Some(c) = close(&mut region, &mut broken) {
+                            img.objects.push(obj(
+                                GShape::Region(c),
                                 dark,
-                                net: obj_net.clone(),
-                                pad: obj_pad.clone(),
-                                function: aper_attrs.get("AperFunction").cloned(),
-                            });
+                                &attrs,
+                                aper_attrs.get("AperFunction").cloned(),
+                            ));
                         }
                         region = None;
                     }
@@ -495,10 +517,22 @@ pub fn read_gerber(bytes: &[u8], tol: Coord) -> Image {
                     54 | 55 | 90 => {}
                     _ => img.notes.add(format!("G code G{v} not read")),
                 },
-                'X' => x = fmt.coord(v),
-                'Y' => y = fmt.coord(v),
-                'I' => ii = fmt.coord(v),
-                'J' => jj = fmt.coord(v),
+                'X' => {
+                    x = fmt.coord(v);
+                    bad_xy |= x.is_none();
+                }
+                'Y' => {
+                    y = fmt.coord(v);
+                    bad_xy |= y.is_none();
+                }
+                'I' => {
+                    ii = fmt.coord(v);
+                    bad_ij |= ii.is_none();
+                }
+                'J' => {
+                    jj = fmt.coord(v);
+                    bad_ij |= jj.is_none();
+                }
                 'D' => {
                     let d = v.parse::<u32>().unwrap_or(0);
                     if d >= 10 {
@@ -521,26 +555,53 @@ pub fn read_gerber(bytes: &[u8], tol: Coord) -> Image {
                 .add("no unit statement (%MO%): millimetres assumed");
             unit_set = true;
         }
-        let has_xy = x.is_some() || y.is_some();
+        let has_xy = x.is_some() || y.is_some() || bad_xy;
         // a coordinate word without D code repeats D01 (deprecated, still common)
         let op = op.or(if has_xy { Some(1) } else { None });
         let Some(op) = op else { continue };
         let to = Point::new(x.unwrap_or(cur.x), y.unwrap_or(cur.y));
+        let to_known = !bad_xy && (cur_known || (x.is_some() && y.is_some()));
+        let from_known = std::mem::replace(&mut cur_known, to_known);
+        let usable = match op {
+            // an arc whose offset is lost has no centre
+            1 => to_known && from_known && !(bad_ij && mode != Mode::Linear),
+            _ => to_known,
+        };
+        if !usable {
+            img.notes
+                .add("coordinates missing, unreadable or beyond 10 m (the object is not read)");
+            if op == 2 && region.as_ref().is_some_and(|r| !r.is_empty()) {
+                // the contour before this move is complete
+                if let Some(c) = close(&mut region, &mut broken) {
+                    img.objects.push(obj(
+                        GShape::Region(c),
+                        dark,
+                        &attrs,
+                        aper_attrs.get("AperFunction").cloned(),
+                    ));
+                }
+            }
+            broken = region.is_some();
+            if to_known {
+                cur = to;
+            }
+            continue;
+        }
         match op {
             2 => {
                 if let Some(nonempty) = region.as_ref().map(|r| !r.is_empty()) {
                     if nonempty {
-                        if let Some(c) = close(&mut region) {
-                            img.objects.push(GObj {
-                                shape: GShape::Region(c),
+                        if let Some(c) = close(&mut region, &mut broken) {
+                            img.objects.push(obj(
+                                GShape::Region(c),
                                 dark,
-                                net: obj_net.clone(),
-                                pad: obj_pad.clone(),
-                                function: aper_attrs.get("AperFunction").cloned(),
-                            });
+                                &attrs,
+                                aper_attrs.get("AperFunction").cloned(),
+                            ));
                         }
                     }
                     region = Some(vec![Vertex::line(to)]);
+                    broken = false;
                 }
                 cur = to;
             }
@@ -589,8 +650,8 @@ pub fn read_gerber(bytes: &[u8], tol: Coord) -> Image {
                             ccw,
                         },
                     };
-                    img.objects
-                        .push(obj(&img, shape, ap, dark, &obj_net, &obj_pad));
+                    let function = aperture_function(&img, ap);
+                    img.objects.push(obj(shape, dark, &attrs, function));
                 } else {
                     img.notes.add("draw without a selected aperture");
                 }
@@ -598,14 +659,9 @@ pub fn read_gerber(bytes: &[u8], tol: Coord) -> Image {
             }
             3 => {
                 if let Some(ap) = cur_ap {
-                    img.objects.push(obj(
-                        &img,
-                        GShape::Flash { ap, at: to },
-                        ap,
-                        dark,
-                        &obj_net,
-                        &obj_pad,
-                    ));
+                    let function = aperture_function(&img, ap);
+                    let shape = GShape::Flash { ap, at: to };
+                    img.objects.push(obj(shape, dark, &attrs, function));
                 } else {
                     img.notes.add("flash without a selected aperture");
                 }
@@ -613,6 +669,10 @@ pub fn read_gerber(bytes: &[u8], tol: Coord) -> Image {
             }
             _ => {}
         }
+    }
+    if region.as_ref().is_some_and(|r| !r.is_empty()) {
+        img.notes
+            .add("region without an end (G37): its last contour is not read");
     }
     // objects using an undefined aperture
     let undefined = img
@@ -638,21 +698,19 @@ pub fn read_gerber(bytes: &[u8], tol: Coord) -> Image {
     img
 }
 
-fn obj(
-    img: &Image,
-    shape: GShape,
-    ap: u32,
-    dark: bool,
-    net: &Option<String>,
-    pad: &Option<(String, String)>,
-) -> GObj {
+fn obj(shape: GShape, dark: bool, attrs: &ObjAttrs, function: Option<String>) -> GObj {
     GObj {
         shape,
         dark,
-        net: net.clone(),
-        pad: pad.clone(),
-        function: img.apertures.get(&ap).and_then(|a| a.function.clone()),
+        net: attrs.net.clone(),
+        pad: attrs.pad.clone(),
+        component: attrs.component.clone(),
+        function,
     }
+}
+
+fn aperture_function(img: &Image, ap: u32) -> Option<String> {
+    img.apertures.get(&ap).and_then(|a| a.function.clone())
 }
 
 /// Centre of a single-quadrant arc (G74): the signs of the unsigned offsets that put both ends on one circle with a
@@ -707,30 +765,42 @@ fn read_ad(
             .collect()
     };
     let g = |i: usize| nums.get(i).copied().unwrap_or(0.0);
+    // a size below zero, not a number or beyond the range marks a damaged definition
+    let mut usable = true;
+    let mut size = |i: usize| {
+        let v = length(g(i), fmt.unit).filter(|v| *v >= 0);
+        usable &= v.is_some();
+        v.unwrap_or(0)
+    };
     let template = match name {
         "C" => Template::Circle {
-            d: fmt.len(g(0)),
-            hole: fmt.len(g(1)),
+            d: size(0),
+            hole: size(1),
         },
         "R" => Template::Rect {
-            w: fmt.len(g(0)),
-            h: fmt.len(g(1)),
-            hole: fmt.len(g(2)),
+            w: size(0),
+            h: size(1),
+            hole: size(2),
         },
         "O" => Template::Obround {
-            w: fmt.len(g(0)),
-            h: fmt.len(g(1)),
-            hole: fmt.len(g(2)),
+            w: size(0),
+            h: size(1),
+            hole: size(2),
         },
         "P" => Template::Polygon {
-            d: fmt.len(g(0)),
+            d: size(0),
             vertices: g(1) as u32,
             rotation: g(2),
-            hole: fmt.len(g(3)),
+            hole: size(3),
         },
         m => match macros_by_name.get(m) {
             Some(mac) => {
                 let polys = macros::evaluate(mac, &nums, fmt.unit as f64, tol, &mut img.notes);
+                let inside = |v: f64| v.abs() <= MAX_COORD as f64;
+                usable = polys
+                    .iter()
+                    .flat_map(|p| &p.1)
+                    .all(|p| inside(p.0) && inside(p.1));
                 Template::Macro {
                     name: m.to_string(),
                     params: nums.clone(),
@@ -744,6 +814,12 @@ fn read_ad(
             }
         },
     };
+    if !usable {
+        img.apertures.remove(&code);
+        img.notes
+            .add(format!("aperture D{code} has an unusable size (not read)"));
+        return;
+    }
     img.apertures.insert(
         code,
         Aperture {
@@ -830,5 +906,112 @@ mod t {
             (maxx - 1.5).abs() < 1e-6 && (maxy - 0.5).abs() < 1e-3,
             "{maxx} {maxy}"
         );
+    }
+
+    #[test]
+    fn the_component_attribute_and_unknown_attributes() {
+        let g = b"%FSLAX46Y46*%%MOMM*%%TF.Part,Single*%%TFMyFile,1*%%TA.AperFunction,SMDPad,CuDef*%%TAMine,2*%\
+%ADD10C,1*%%TD*%D10*%TO.C,U1*%%TO.P,U1,3*%%TO.CVal,10k*%%TO.Later,x*%X0Y0D03*%TD.C*%X1Y0D03*%TO.C,U2*%%TD*%X2Y0D03*M02*";
+        let img = read_gerber(g, 1000);
+        let c: Vec<_> = img.objects.iter().map(|o| o.component.as_deref()).collect();
+        assert_eq!(c, [Some("U1"), None, None]);
+        assert_eq!(img.objects[0].function.as_deref(), Some("SMDPad,CuDef"));
+        assert_eq!(
+            img.notes.lines(),
+            [
+                "attribute %TAMine% is not known",
+                "attribute %TFMyFile% is not known",
+                "attribute %TO.Later% is not known"
+            ]
+        );
+    }
+
+    /// Statements after a head with a 1 mm round aperture selected.
+    fn read_body(body: &str) -> Image {
+        let s = format!("%FSLAX36Y36*%%MOMM*%%ADD10C,1*%D10*G01*{body}M02*");
+        read_gerber(s.as_bytes(), 1000)
+    }
+
+    #[test]
+    fn an_object_with_a_lost_coordinate_is_noted_and_not_drawn_elsewhere() {
+        let far = "9".repeat(30);
+        // the flash, the draw to the lost point, the draw from it and a move that needs the lost Y
+        let img = read_body(&format!(
+            "X0Y0D03*X{far}Y0D03*X0Y0D02*X{far}Y0D01*X1000000Y1000000D01*X2000000D01*X{far}D02*X5D02*X0Y0D03*"
+        ));
+        let shapes: Vec<_> = img.objects.iter().map(|o| o.shape.clone()).collect();
+        assert_eq!(
+            shapes,
+            [
+                GShape::Flash {
+                    ap: 10,
+                    at: Point::ORIGIN
+                },
+                GShape::Line {
+                    ap: 10,
+                    a: Point::mm(1.0, 1.0),
+                    b: Point::mm(2.0, 1.0)
+                },
+                GShape::Flash {
+                    ap: 10,
+                    at: Point::ORIGIN
+                },
+            ]
+        );
+        assert_eq!(
+            img.notes.lines(),
+            ["coordinates missing, unreadable or beyond 10 m (the object is not read) (5×)"]
+        );
+        // an arc without its centre
+        let img = read_body(&format!("G75*X0Y0D02*G03X1000000Y0I{far}J0D01*"));
+        assert!(img.objects.is_empty());
+        assert_eq!(img.notes.0.len(), 1);
+    }
+
+    #[test]
+    fn a_contour_with_a_lost_vertex_is_left_out_and_the_others_stay() {
+        let sq = |x: i64| {
+            format!(
+                "X{x}000000Y0D02*X{}000000Y0D01*X{}000000Y1000000D01*X{x}000000Y0D01*",
+                x + 1,
+                x + 1
+            )
+        };
+        let bad = "X0Y0D02*X1000000Y0D01*X-Y1000000D01*X0Y0D01*";
+        let img = read_body(&format!("G36*{}{bad}{}G37*", sq(2), sq(4)));
+        let first: Vec<_> = img
+            .objects
+            .iter()
+            .map(|o| match &o.shape {
+                GShape::Region(c) => (c.vertices[0].p, c.vertices.len()),
+                s => panic!("{s:?}"),
+            })
+            .collect();
+        assert_eq!(first, [(Point::mm(2.0, 0.0), 3), (Point::mm(4.0, 0.0), 3)]);
+        assert!(!img.notes.is_empty());
+        // the lost vertex is the start of a contour
+        let img = read_body(&format!(
+            "G36*{}X-Y0D02*X0Y0D01*X1Y1D01*{}G37*",
+            sq(2),
+            sq(4)
+        ));
+        assert_eq!(img.objects.len(), 2);
+    }
+
+    #[test]
+    fn an_aperture_with_an_unusable_size_is_noted() {
+        for ad in ["C,-1", "C,99999999", "R,1XNaN", "C,inf", "M,1e300"] {
+            let s = format!("%FSLAX46Y46*%%MOMM*%%AMM*1,1,$1,0,0*%%ADD10{ad}*%D10*X0Y0D03*M02*");
+            let img = read_gerber(s.as_bytes(), 1000);
+            assert!(img.objects.is_empty() && img.apertures.is_empty(), "{ad}");
+            assert!(
+                img.notes
+                    .0
+                    .contains_key("aperture D10 has an unusable size (not read)"),
+                "{ad}: {:?}",
+                img.notes
+            );
+        }
+        assert_eq!(read_body("X0Y0D03*").notes.lines(), Vec::<String>::new());
     }
 }
