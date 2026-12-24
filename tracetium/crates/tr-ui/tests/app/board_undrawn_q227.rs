@@ -186,7 +186,7 @@ fn a_board_whose_every_object_is_drawn_gets_no_line() {
     assert!(lb.stats.skipped.is_empty());
 }
 
-/// A board with one / several objects of each case: the three parts of the line, singular and plural.
+/// A board with one / several objects of each case (the bodies carry no outline, so the 2D view cannot draw them): the three parts of the line, singular and plural.
 fn zoo(bodies: usize, keepouts: usize, unpoured: usize) -> tr_model::Board {
     let mut b = BoardBuilder::new(2, mm(1.6));
     b.outline_rect(Rect::new(Point::mm(0.0, 0.0), Point::mm(100.0, 80.0)));
@@ -309,7 +309,7 @@ fn the_headless_inventory_lists_boards_and_fails_on_a_silent_board_object() {
     assert_eq!(bad.silent(), tracks.silent);
     assert_eq!(bad.exit_code(), inventory::EXIT_SILENT);
 
-    // a board with a 3D body is silent today (its 2D look is not measured): the gate says so
+    // a 3D body stored without an outline has nothing to draw by (Q-437): silent, the gate says so
     let rep = inventory::Report {
         boards: vec![inventory::BoardDoc {
             inventory: tr_render::board_inventory::inventory(&zoo(2, 0, 0)),

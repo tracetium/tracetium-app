@@ -7,6 +7,29 @@ fn header(n: usize) -> String {
     format!("Validate Demo: 2 sheets, 2 nets, {n} violations")
 }
 
+/// File › Open Project by Path… with the project file `path`.
+fn open_project(path: &str) -> Vec<(String, Step)> {
+    let k = |path: &str, s: Step| (c(path), s);
+    vec![
+        k("File", Step::Click(c("File"))),
+        k(
+            "File › Open Project by Path…",
+            Step::Click(c("Open Project by Path…")),
+        ),
+        k("Open Project › path field", Step::ClickTextInput),
+        k(
+            "Open Project › select all",
+            Step::Key(egui::Key::A, egui::Modifiers::COMMAND),
+        ),
+        k("Open Project › type the path", Step::Type(path.to_string())),
+        k("Open Project › Open", Step::Click(c("Open"))),
+        k(
+            "Projects panel shows Demo.PrjPcb",
+            Step::WaitLabel(c("Demo.PrjPcb"), 1),
+        ),
+    ]
+}
+
 /// QUEUE Q-402 step 2: an active Generic No ERC marker is honoured by Project › Validate. install_steps.json turns
 /// both pins of R1 on Child.SchDoc into Input pins (test input only), so Validate reports the pin checks on both
 /// nets: GND (pin 1 + the power port: floating input pin, unconnected objects) and SIG (pin 2 + the port: these two
@@ -19,26 +42,7 @@ pub(super) fn noerc_validate(arg: &str) -> Option<Vec<(String, Step)>> {
     let k = |path: &str, s: Step| (c(path), s);
     let sch = c("Child.SchDoc");
     let key = |name: &str, kk: egui::Key| k(name, Step::Key(kk, egui::Modifiers::NONE));
-    let open = || {
-        vec![
-            k("File", Step::Click(c("File"))),
-            k(
-                "File › Open Project by Path…",
-                Step::Click(c("Open Project by Path…")),
-            ),
-            k("Open Project › path field", Step::ClickTextInput),
-            k(
-                "Open Project › select all",
-                Step::Key(egui::Key::A, egui::Modifiers::COMMAND),
-            ),
-            k("Open Project › type the path", Step::Type(arg.to_string())),
-            k("Open Project › Open", Step::Click(c("Open"))),
-            k(
-                "Projects panel shows Demo.PrjPcb",
-                Step::WaitLabel(c("Demo.PrjPcb"), 1),
-            ),
-        ]
-    };
+    let open = || open_project(arg);
     // Project › Validate PCB Project and the header with the number of violations it must report
     let validate = |n: usize| {
         vec![
@@ -179,3 +183,80 @@ pub(super) fn noerc_validate(arg: &str) -> Option<Vec<(String, Step)>> {
 /// Violations Project › Validate reports on the sample project with both pins of R1 turned into Input pins: none in
 /// the untouched sample, 2 for GND, 3 for SIG.
 const ALL: usize = 5;
+
+/// QUEUE Q-400 step 1: an Off Sheet Connector joins only connectors and ports of its name. install_steps.json makes the
+/// power port on pin 1 of R1 a connector SIG and the port on pin 2 a net label SIG (test input only): Project ›
+/// Validate counts two nets and reports the shared name. The connector renamed to OS1 in Properties: nothing is
+/// reported; File › Save All, Project › Close Project, opened again from disk: the same (the install tests read the
+/// saved record, which must still be a connector).
+pub(super) fn off_sheet_connector(arg: &str) -> Option<Vec<(String, Step)>> {
+    let k = |path: &str, s: Step| (c(path), s);
+    let key = |name: &str, kk: egui::Key| k(name, Step::Key(kk, egui::Modifiers::NONE));
+    let sch = c("Child.SchDoc");
+    let clash = "[Error] Duplicate nets: SIG: 2 separate nets have this name";
+    let validate = |violations: usize| {
+        vec![
+            k("Project", Step::Click(c("Project"))),
+            k(
+                "Project › Validate PCB Project",
+                Step::Click(c("Validate PCB Project")),
+            ),
+            k(
+                &format!("Messages: 2 nets, {violations} violations"),
+                Step::WaitLabel(header(violations), 1),
+            ),
+        ]
+    };
+    let mut v = open_project(arg);
+    v.extend([
+        k(
+            "Projects › double-click Child.SchDoc",
+            Step::DoubleClick(c("Child.SchDoc"), false),
+        ),
+        k("Child.SchDoc tab open", Step::WaitTab(sch.clone())),
+        k("settle (view fitted)", Step::Frames(10)),
+    ]);
+    v.extend(validate(1));
+    v.extend([
+        k(
+            "Messages: connector and net label SIG are two nets",
+            Step::WaitPrefix(c(clash)),
+        ),
+        k(
+            "sheet: click the connector (3000,4000) mil",
+            Step::ClickWorld(sch.clone(), 3000.0, 4000.0),
+        ),
+        k("settle (Properties)", Step::Frames(5)),
+        k("Properties › Text field (SIG)", Step::ClickField(c("SIG"))),
+        k("settle (field focused)", Step::Frames(5)),
+        k(
+            "select the old name",
+            Step::Key(egui::Key::A, egui::Modifiers::COMMAND),
+        ),
+        k("type OS1", Step::Type(c("OS1"))),
+        key("Enter applies the field", egui::Key::Enter),
+        k("settle", Step::Frames(5)),
+    ]);
+    v.extend(validate(0));
+    v.extend([
+        k(
+            "Messages: no shared net name",
+            Step::WaitNoPrefix(c("[Error] Duplicate nets:")),
+        ),
+        k("File", Step::Click(c("File"))),
+        k("File › Save All", Step::Click(c("Save All"))),
+        k("File", Step::Click(c("File"))),
+        k(
+            "File › Save All is disabled after saving",
+            Step::WaitEnabled(c("Save All"), false),
+        ),
+        key("close the menu (Escape)", egui::Key::Escape),
+        k("Project", Step::Click(c("Project"))),
+        k("Project › Close Project", Step::Click(c("Close Project"))),
+        k("project closed", Step::WaitTabGone(sch)),
+    ]);
+    v.extend(open_project(arg));
+    v.extend(validate(0));
+    v.push(k("settle", Step::Frames(5)));
+    Some(v)
+}

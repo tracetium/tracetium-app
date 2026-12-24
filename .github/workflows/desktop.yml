@@ -56,6 +56,12 @@ jobs:
         with:
           workspaces: tracetium
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: temporary folder without a short (8.3) name (Windows)
+        # TEMP is C:\Users\RUNNER~1\… here; the app shows and stores the long form of a path, the tests compare the text
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          "TEMP=$env:RUNNER_TEMP", "TMP=$env:RUNNER_TEMP" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
       - name: test
         run: tools/ci_cargo_test.sh
       - name: GPU tests (headless wgpu, software renderer) – own step, 15 min limit
@@ -173,6 +179,22 @@ jobs:
         with:
           name: installer-Windows
           path: ${{ runner.temp }}/installer
+      - name: software OpenGL driver (Mesa llvmpipe, pinned)
+        # no GPU here: with the software DX12 adapter of Windows one ui-script takes about 75 s, with this driver about 5 s
+        # (measured on four machines), so scripts would pass their 120 s limit. Registered as the system's driver: the
+        # installed app's folder stays as the installer made it. Test machines only, never shipped.
+        shell: pwsh
+        run: |
+          $f = "$env:RUNNER_TEMP\mesa.7z"
+          Invoke-WebRequest https://github.com/pal1000/mesa-dist-win/releases/download/26.3.2/mesa3d-26.3.2-release-msvc.7z -OutFile $f -MaximumRetryCount 3 -RetryIntervalSec 5
+          if ((Get-FileHash $f -Algorithm SHA256).Hash -ne "C84F03AB5732298821E9D72C9D459F5301A1F1A98CE9A195F0E5FABFC8056D08") { throw "mesa: wrong checksum" }
+          7z x $f "-o$env:RUNNER_TEMP\mesa" x64\libgallium_wgl.dll | Out-Null
+          Copy-Item "$env:RUNNER_TEMP\mesa\x64\libgallium_wgl.dll" "$env:windir\System32\mesadrv.dll"
+          $k = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\OpenGLDrivers\MSOGL"
+          New-Item $k -Force | Out-Null
+          Set-ItemProperty $k DLL mesadrv.dll
+          foreach ($n in @{ DriverVersion = 1; Flags = 1; Version = 2 }.GetEnumerator()) { Set-ItemProperty $k $n.Key $n.Value -Type DWord }
+          "WGPU_BACKEND=gl", "GALLIUM_DRIVER=llvmpipe" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
       - name: installed-app test (Windows NSIS) – shard ${{ matrix.shard }} of 2
         shell: powershell
         run: |
@@ -213,6 +235,22 @@ jobs:
         with:
           pattern: install-test-Windows-shard-*
           path: ${{ runner.temp }}/sh   # short: the deepest output path is ~175 characters (MAX_PATH 260)
+      - name: software OpenGL driver (Mesa llvmpipe, pinned)
+        # no GPU here: with the software DX12 adapter of Windows one ui-script takes about 75 s, with this driver about 5 s
+        # (measured on four machines), so scripts would pass their 120 s limit. Registered as the system's driver: the
+        # installed app's folder stays as the installer made it. Test machines only, never shipped.
+        shell: pwsh
+        run: |
+          $f = "$env:RUNNER_TEMP\mesa.7z"
+          Invoke-WebRequest https://github.com/pal1000/mesa-dist-win/releases/download/26.3.2/mesa3d-26.3.2-release-msvc.7z -OutFile $f -MaximumRetryCount 3 -RetryIntervalSec 5
+          if ((Get-FileHash $f -Algorithm SHA256).Hash -ne "C84F03AB5732298821E9D72C9D459F5301A1F1A98CE9A195F0E5FABFC8056D08") { throw "mesa: wrong checksum" }
+          7z x $f "-o$env:RUNNER_TEMP\mesa" x64\libgallium_wgl.dll | Out-Null
+          Copy-Item "$env:RUNNER_TEMP\mesa\x64\libgallium_wgl.dll" "$env:windir\System32\mesadrv.dll"
+          $k = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\OpenGLDrivers\MSOGL"
+          New-Item $k -Force | Out-Null
+          Set-ItemProperty $k DLL mesadrv.dll
+          foreach ($n in @{ DriverVersion = 1; Flags = 1; Version = 2 }.GetEnumerator()) { Set-ItemProperty $k $n.Key $n.Value -Type DWord }
+          "WGPU_BACKEND=gl", "GALLIUM_DRIVER=llvmpipe" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
       - name: both shards merged, every step exactly once, checks + summary
         shell: powershell
         run: |

@@ -15,6 +15,7 @@ pub mod diag;
 pub mod dist;
 pub mod drc;
 pub mod edgegrid;
+pub mod full_width;
 pub mod holes;
 pub mod index;
 pub mod model;

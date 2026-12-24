@@ -92,6 +92,10 @@ fn annotate_window_update_accept_undo_save() {
     h.run();
     h.get_by_label("Update Changes List").click();
     h.run();
+    // Q-305: the Sub columns hold plain part numbers, no letters: the two U? are both part 1, proposed 1 and 2
+    assert!(h.query_all_by_label("B").next().is_none());
+    assert!(h.query_all_by_label("1").count() >= 3);
+    assert!(h.query_all_by_label("2").next().is_some());
     let w = h.state().annotate.clone().unwrap();
     let got: Vec<String> = w
         .proposed
