@@ -156,11 +156,13 @@ Such a test fails on a busy machine although the code is fine, so it is kept apa
   `tests/timing/main.rs`: a new file with a `timing_*` test is listed there instead of in `tests/it/main.rs`
   (`cargo test -p <crate> --test timing -- timing_ --test-threads=1`). Elsewhere `timing_*` tests sit in the normal
   binaries (e.g. tr-ui's `app` group, unit tests in `tr-3d/src/facemesh.rs`) and are found by the name filter.
-- **The name is enforced.** `tracetium/tools/check_timing_names.py` looks at every `#[test]` function and fails when
-  one asserts on `Instant::now`, `.elapsed()` or `duration_since` (directly or through a variable) without the
+- **The name can be checked.** `tracetium/tools/check_timing_names.py` looks at every `#[test]` function and reports
+  one that asserts on `Instant::now`, `.elapsed()` or `duration_since` (directly or through a variable) without the
   `timing_` prefix. A test that only reads the clock without asserting on it (prints a time, makes a unique folder
   name, bounds a poll loop) is listed with its reason in `tracetium/tools/timing_allow.txt`
   (`<repo path>::<test fn>  # reason`). Run it from the repository root: `python3 tracetium/tools/check_timing_names.py .`
+  No workflow runs it yet and it still reports older tests, so it ends with an error on a clean checkout: look only
+  for the tests you added or changed.
 - **Slack factor.** Time budgets are written as measured on a normal machine. A machine that sets the variable
   `TR_PERF_SLACK` multiplies them by that factor, clamped to 1–4 (`tr-geom/tests/common/perf.rs`, `tr_3d::perf`);
   the test jobs of `rust.yml` and `desktop.yml` set `2`. A new budget goes through these helpers (`perf::budget` /
