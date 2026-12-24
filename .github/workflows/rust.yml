@@ -62,6 +62,26 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: test
         run: tools/ci_cargo_test.sh
+  # The Gerber, IPC-2581 and ODB++ files of tr-out read by independent programs (gerbonara, pygerber). `test` has none of
+  # them and skips these tests; here a missing reader fails. A job of its own: the packages come from outside, so they
+  # get no secret, no cache that another run uses, and no other job's files.
+  export-readers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: readers (pinned with their sha256)
+        run: |
+          python3.12 -m venv "$RUNNER_TEMP/readers"
+          "$RUNNER_TEMP/readers/bin/pip" install --quiet --only-binary :all: --require-hashes -r tools/export-readers.txt
+          "$RUNNER_TEMP/readers/bin/pip" list
+      - name: test
+        env:
+          TR_OUT_REQUIRE_GERBONARA: "1"
+          TR_OUT_REQUIRE_PYGERBER: "1"
+        run: PATH="$RUNNER_TEMP/readers/bin:$PATH" cargo test -p tr-out --test it
   wasm:
     runs-on: ubuntu-22.04
     timeout-minutes: 30
