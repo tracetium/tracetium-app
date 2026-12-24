@@ -222,6 +222,87 @@ fn new_rule_is_appended_with_a_fresh_unique_id() {
     assert_eq!(ids.len(), 6, "unique ids stay unique");
 }
 
+/// Measured in the reference tool (QUEUE Q-303): what Update PCB adds goes to the start of `Rules6`, rules and rooms
+/// alike, the last added first; the records of the file keep their places and only their `PRIORITY` grows. The same
+/// again on the saved board.
+#[test]
+fn rules_and_rooms_of_the_schematic_are_written_in_front_the_last_added_first() {
+    fn add_first(b: &mut BoardBuilder, ordinal: u16, text: &str) {
+        let raw: Vec<(String, String)> = text
+            .split('|')
+            .filter_map(|kv| kv.split_once('='))
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        let id = b.add_rule_record(Some(ordinal), raw);
+        let ty = b.board().rules().get(id).unwrap().rule_type();
+        let mut order = vec![id];
+        order.extend(
+            b.board()
+                .rules_of_type(&ty)
+                .iter()
+                .map(|r| r.id)
+                .filter(|x| *x != id),
+        );
+        b.set_rule_priorities(&order);
+    }
+    let width = |name: &str, uid: &str| {
+        width_rule(name, 1, "InNet('GND')", 15.0)
+            .replace("W1PROBEX", uid)
+            .replace("DOCUMENT=FALSE", "DOCUMENT=TRUE")
+    };
+    let room = |name: &str, uid: &str| {
+        format!("RULEKIND=RoomDefinition|NAME={name}|SCOPE1EXPRESSION=InComponentClass('{name}')|SCOPE2EXPRESSION=All|ENABLED=TRUE|PRIORITY=1|UNIQUEID={uid}|DEFINEDBYLOGICALDOCUMENT=FALSE")
+    };
+    let list = |file: &[u8]| -> Vec<String> {
+        let (b, _) = read_pcbdoc_bytes("t", file).unwrap();
+        b.rules()
+            .iter()
+            .filter(|r| !r.is_derived())
+            .map(|r| format!("{} {}", r.name, r.param("PRIORITY").unwrap_or("")))
+            .collect()
+    };
+    let room_ordinal = RuleType::RoomDefinition.info().unwrap().ordinal as u16;
+    let (st, bytes, written, _) = edit("front", |b| {
+        add_first(b, room_ordinal, &room("Sheet1", "ROOMAAAA"));
+        add_first(b, 2, &width("Bus", "BUSAAAAA"));
+        add_first(b, 2, &width("Twin", "TWINAAAA"));
+        add_first(b, 2, &width("Twin_1", "TWINBBBB"));
+    });
+    assert_eq!((st.added, st.deleted), (4, 0));
+    assert_eq!(header_count(&written), 9);
+    assert_eq!(
+        list(&written),
+        [
+            "Twin_1 1",
+            "Twin 2",
+            "Bus 3",
+            "Sheet1 1",
+            "Clearance 1",
+            "Width_GND 4",
+            "PolygonConnect 1",
+            "Width 5",
+            "Future 1"
+        ]
+    );
+    // records no priority changed are the file's own bytes
+    let (old, new) = (records(&bytes), records(&written));
+    assert!(old[0] == new[4] && old[2] == new[6] && old[4] == new[8]);
+
+    // the next change order on the saved board: a second room and one more rule, in front of the first ones
+    let (board, _) = read_pcbdoc_bytes("t", &written).unwrap();
+    let mut b = BoardBuilder::from_board(board);
+    add_first(&mut b, room_ordinal, &room("Sheet2", "ROOMBBBB"));
+    add_first(&mut b, 2, &width("Late", "LATEAAAA"));
+    let out = std::env::temp_dir().join(format!("tr_rules_front_{}.PcbDoc", std::process::id()));
+    write_pcbdoc(&b.build(), &written, &out).unwrap();
+    let again = list(&std::fs::read(&out).unwrap());
+    std::fs::remove_file(&out).unwrap();
+    assert_eq!(
+        again[..6],
+        ["Late 1", "Sheet2 1", "Twin_1 2", "Twin 3", "Bus 4", "Sheet1 2"]
+    );
+}
+
 #[test]
 fn deleted_rule_is_dropped_and_priorities_close_up() {
     let (st, _, written, back) = edit("del", |b| {

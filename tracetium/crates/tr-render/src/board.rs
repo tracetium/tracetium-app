@@ -64,6 +64,8 @@ pub struct BoardScene {
     pub placeholders: Vec<BoardPlaceholder>,
     /// Bottom → top draw order.
     pub layers: Vec<LayerMesh>,
+    /// 3D bodies with a stored outline, laid out per frame ([`crate::board_body`], Q-437).
+    pub bodies: Vec<crate::board_body::BodyShape>,
     pub holes: LayerMesh,
     pub outline: Vec<Vec<Point>>,
     pub primitives: usize,
@@ -83,9 +85,10 @@ impl BoardScene {
     pub fn present_layers(&self) -> Vec<Layer> {
         // one entry per layer (a layer has one mesh per object kind since Q-146)
         let mut v: Vec<Layer> = Vec::new();
-        for l in &self.layers {
-            if !v.contains(&l.layer) {
-                v.push(l.layer);
+        let carried = self.layers.iter().map(|l| l.layer);
+        for l in carried.chain(self.bodies.iter().map(|b| b.layer)) {
+            if !v.contains(&l) {
+                v.push(l);
             }
         }
         for i in 0..self.copper_count {
@@ -146,7 +149,7 @@ pub fn brand_layer_color(l: Layer, copper_count: u8) -> Color32 {
         Layer::Overlay(Side::Bottom) => PCB_BOTTOM_OVERLAY,
         Layer::Paste(_) => PCB_PASTE,
         Layer::SolderMask(_) => PCB_SOLDER,
-        Layer::Mechanical(_) => PCB_MECH,
+        Layer::Mechanical(n) => mechanical(n, PCB_MECH_BLACK),
         Layer::KeepOut => PCB_KEEPOUT,
         Layer::MultiLayer => PCB_MULTI,
         Layer::DrillGuide | Layer::DrillDrawing => PCB_PASTE,
@@ -169,7 +172,7 @@ pub fn refeda_layer_color(l: Layer, copper_count: u8) -> Color32 {
         Layer::Paste(_) => Color32::from_rgb(128, 128, 128),
         Layer::SolderMask(Side::Top) => Color32::from_rgb(128, 0, 128),
         Layer::SolderMask(Side::Bottom) => Color32::from_rgb(255, 0, 255),
-        Layer::Mechanical(_) => Color32::from_rgb(200, 100, 255),
+        Layer::Mechanical(n) => crate::palette::mechanical(n, Color32::BLACK),
         Layer::KeepOut => Color32::from_rgb(255, 0, 255),
         Layer::MultiLayer => Color32::from_rgb(192, 192, 192),
         Layer::DrillGuide | Layer::DrillDrawing => Color32::from_rgb(160, 60, 60),
@@ -762,6 +765,16 @@ pub(crate) fn scene_of(
         t.circle(v.position, v.hole as f64 / 2.0);
         drew!(t, b0, v.id.0);
     }
+    let bodies: Vec<crate::board_body::BodyShape> = board
+        .bodies()
+        .iter()
+        .filter(|b| keep(None, b.id.0, b.component))
+        .filter_map(crate::board_body::shape_of)
+        .collect();
+    if let Some(tr) = trace.as_deref_mut() {
+        tr.ids.extend(bodies.iter().map(|b| b.id));
+    }
+    prims += bodies.len();
     let (pos, idx) = t.take();
     let holes = LayerMesh {
         layer: Layer::DrillDrawing,
@@ -788,6 +801,7 @@ pub(crate) fn scene_of(
         return BoardScene {
             placeholders: Vec::new(),
             layers,
+            bodies,
             holes,
             outline: Vec::new(),
             primitives: prims,
@@ -859,6 +873,7 @@ pub(crate) fn scene_of(
     BoardScene {
         placeholders,
         layers,
+        bodies,
         holes,
         outline,
         primitives: prims,
@@ -1042,7 +1057,22 @@ pub fn paint_mono(
         .iter()
         .filter(|l| Some(l.layer) != current)
         .chain(scene.layers.iter().filter(|l| Some(l.layer) == current));
+    // the masked look of a body is not measured: like every other object, in the one grey of this mode
+    let bodies = crate::board_body::BodyPainter {
+        painter,
+        view,
+        visible,
+        current,
+        style: &style,
+        color: &|_| grey,
+    };
+    bodies.paint(&scene.bodies, false, &mut st);
+    let mut active_bodies = true;
     for lm in order {
+        if active_bodies && crate::board_body::over_active_body(lm, current) {
+            bodies.paint(&scene.bodies, true, &mut st);
+            active_bodies = false;
+        }
         if !visible(lm.layer) || lm.kind.is_some_and(|k| !style.shown(k)) {
             continue;
         }
@@ -1052,6 +1082,9 @@ pub fn paint_mono(
             prev = Some(lm.layer);
         }
         st.objects += lm.idx.len() / 3;
+    }
+    if active_bodies {
+        bodies.paint(&scene.bodies, true, &mut st);
     }
     if !scene.holes.idx.is_empty() {
         painter.add(Shape::mesh(mesh(view, &scene.holes, bg)));
@@ -1135,7 +1168,8 @@ fn paint_texts_in(
     }
 }
 
-/// The layer meshes of a scene (current layer last = on top) and its holes – without background, outline or
+/// The layer meshes of a scene (current layer last = on top), its 3D bodies (below everything; those of the current
+/// layer over the copper, Q-437) and its holes – without background, outline or
 /// texts. [`paint_board_over`] draws the board with it; a net scene ([`build_net_scene`]) is drawn with it alone.
 pub fn paint_layers(
     painter: &Painter,
@@ -1151,8 +1185,22 @@ pub fn paint_layers(
         .filter(|l| Some(l.layer) != current)
         .chain(scene.layers.iter().filter(|l| Some(l.layer) == current));
     let style = crate::viewcfg::current();
+    let bodies = crate::board_body::BodyPainter {
+        painter,
+        view,
+        visible,
+        current,
+        style: &style,
+        color: &|l| layer_color(l, scene.copper_count),
+    };
+    bodies.paint(&scene.bodies, false, st);
+    let mut active_bodies = true;
     let mut prev: Option<Layer> = None;
     for lm in order {
+        if active_bodies && crate::board_body::over_active_body(lm, current) {
+            bodies.paint(&scene.bodies, true, st);
+            active_bodies = false;
+        }
         if !visible(lm.layer) {
             continue;
         }
@@ -1181,6 +1229,9 @@ pub fn paint_layers(
             prev = Some(lm.layer);
         }
         st.objects += lm.idx.len() / 3;
+    }
+    if active_bodies {
+        bodies.paint(&scene.bodies, true, st);
     }
     if !scene.holes.idx.is_empty() {
         let col = crate::viewcfg::system_or(crate::viewcfg::SysColor::Holes, scene.holes.color);

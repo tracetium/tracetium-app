@@ -32,6 +32,7 @@ struct Zoo {
     poured: u64,
     keepout: u64,
     body: u64,
+    bare_body: u64,
 }
 
 /// A two-layer board with one object of every [`BoardKind`] on a layer the 2D view lists, plus the cases the file
@@ -137,6 +138,16 @@ fn zoo() -> Zoo {
         [0.0; 3],
         0,
     );
+    b.body_mut(body).unwrap().outline = square(8.0, 8.0, 4.0);
+    let bare_body = b.add_body(
+        Some(c),
+        Layer::Mechanical(1),
+        Side::Top,
+        BodyModel::Extruded,
+        Point::mm(10.0, 10.0),
+        [0.0; 3],
+        0,
+    );
     Zoo {
         board: b.build(),
         hidden_text: hidden_text.0,
@@ -146,6 +157,7 @@ fn zoo() -> Zoo {
         poured: poured.0,
         keepout: keepout.0,
         body: body.0,
+        bare_body: bare_body.0,
     }
 }
 
@@ -253,16 +265,17 @@ fn a_region_without_area_is_hidden_by_the_file() {
 
 /// The objects the 2D view makes no shape for today. The list is exact on purpose: an object that starts to be
 /// drawn (or to be shown as a placeholder) must leave it, and a new silent case must not appear unnoticed.
-/// Since phase 5c the keepout object and the pour without copper are shown as placeholders; the 3D body is the one
-/// silent kind left (its 2D look waits for a measurement).
+/// Since phase 5c the keepout object and the pour without copper are shown as placeholders; since Q-437 a 3D body is
+/// drawn by the outline the file stores. A body stored without an outline is the one silent case left.
 #[test]
 fn objects_without_a_shape_are_counted_silent() {
     let z = zoo();
     let inv = inventory(&z.board);
     let v = |id| inv.verdict(BoardItem::Object(id));
-    assert_eq!(v(z.body), Some(Verdict::Silent), "3D body in the 2D view");
+    assert_eq!(v(z.body), Some(Verdict::Drawn), "3D body in the 2D view");
+    assert_eq!(v(z.bare_body), Some(Verdict::Silent), "no outline stored");
     assert_eq!(inv.silent_kinds(), vec![(BoardKind::Body, 1)]);
-    assert_eq!(inv.silent_items(), vec![BoardItem::Object(z.body)]);
+    assert_eq!(inv.silent_items(), vec![BoardItem::Object(z.bare_body)]);
 }
 
 /// Phase 5c: an object without a look is never dropped silently – the scene shows a placeholder for a keepout
