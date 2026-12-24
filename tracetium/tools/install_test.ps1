@@ -1597,29 +1597,41 @@ Write-Host "Q-285 pinshort $pinshortOk $($uq285.steps_done) / $($uq285.steps_tot
 # pdn / pdnerr - Power Analysis on Power/Power.PrjPcb: the report holds the drops worked out by hand (2 A: 5.957 mV in
 # P3V3, 4.926 mV in GND), the setup lies beside the project; the sample writes the board before the project file, so a
 # board file that is not newer than the project file was never written again
-function Test-PdnStep($report, $sample) {
+function Test-PdnStep($report, $sample, $name = "Power") {
     $r = Read-Json (Join-Path $Out $report)
-    $d = Join-Path (Join-Path $Out $sample) "Power"
-    $board = (Get-Item (Join-Path $d "Power.PcbDoc")).LastWriteTimeUtc
-    ($r.ok -eq $true) -and ($r.steps_done -eq $r.steps_total) -and ($board -le (Get-Item (Join-Path $d "Power.PrjPcb")).LastWriteTimeUtc)
+    $d = Join-Path (Join-Path $Out $sample) $name
+    $board = (Get-Item (Join-Path $d "$name.PcbDoc")).LastWriteTimeUtc
+    ($r.ok -eq $true) -and ($r.steps_done -eq $r.steps_total) -and ($board -le (Get-Item (Join-Path $d "$name.PrjPcb")).LastWriteTimeUtc)
+}
+function Read-PdnPage($dir, $name) {
+    $page = Join-Path (Join-Path $dir "Project Outputs for $name") "Power Analysis - $name.html"
+    if (Test-Path $page) { [System.IO.File]::ReadAllText($page) } else { "" }
+}
+function Get-PdnDrops($text) {
+    foreach ($net in @("P3V3", "GND")) {
+        $m = [regex]::Match($text, "<td>$net</td>.*?>([0-9.]+) mV<")
+        if ($m.Success) { [double]::Parse($m.Groups[1].Value, [cultureinfo]::InvariantCulture) } else { 0.0 }
+    }
+}
+function Test-PdnDrops($drops) {
+    ([math]::Abs($drops[0] - 5.957) -le 0.05957) -and ([math]::Abs($drops[1] - 4.926) -le 0.04926)
 }
 $pdnDir = Join-Path (Join-Path $Out "sample_pdn") "Power"
-$pdnPage = Join-Path (Join-Path $pdnDir "Project Outputs for Power") "Power Analysis - Power.html"
-$pdnText = if (Test-Path $pdnPage) { [System.IO.File]::ReadAllText($pdnPage) } else { "" }
-$pdnDrops = @()
-$pdnOk = Test-PdnStep "ui_script_pdn.json" "sample_pdn"
-foreach ($pdnRail in @(@("P3V3", 5.957), @("GND", 4.926))) {
-    $pdnMatch = [regex]::Match($pdnText, "<td>$($pdnRail[0])</td>.*?>([0-9.]+) mV<")
-    $pdnDrop = if ($pdnMatch.Success) { [double]::Parse($pdnMatch.Groups[1].Value, [cultureinfo]::InvariantCulture) } else { 0.0 }
-    $pdnDrops += $pdnDrop
-    $pdnOk = $pdnOk -and ([math]::Abs($pdnDrop - $pdnRail[1]) -le 0.01 * $pdnRail[1])
-}
+$pdnText = Read-PdnPage $pdnDir "Power"
+$pdnDrops = @(Get-PdnDrops $pdnText)
+$pdnOk = (Test-PdnStep "ui_script_pdn.json" "sample_pdn") -and (Test-PdnDrops $pdnDrops)
 $pdnOk = $pdnOk -and $pdnText.Contains("not yet against a measured board")
 $pdnFile = Join-Path $pdnDir "Power.TrPdn"
 $pdnOk = $pdnOk -and (Test-Path $pdnFile) -and [System.IO.File]::ReadAllText($pdnFile).Contains('"current_ua": 2000000')
 $pdnerrOk = (Test-PdnStep "ui_script_pdnerr.json" "sample_pdnerr") -and -not (Test-Path (Join-Path (Join-Path (Join-Path $Out "sample_pdnerr") "Power") "Power.TrPdn"))
-$sheetsOk = $sheetsOk -and $pdnOk -and $pdnerrOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $pdnOk -and $pdnerrOk'
-Write-Host "Power Analysis pdn $pdnOk drops in mV $($pdnDrops -join ', ') pdnerr $pdnerrOk"
+# pdnsch - the same board with its schematic: the same drops
+$pdnschText = Read-PdnPage (Join-Path (Join-Path $Out "sample_pdnsch") "PowerSheets") "PowerSheets"
+$pdnschDrops = @(Get-PdnDrops $pdnschText)
+$pdnschOk = (Test-PdnStep "ui_script_pdnsch.json" "sample_pdnsch" "PowerSheets") -and (Test-PdnDrops $pdnschDrops)
+$pdnschOk = $pdnschOk -and -not $pdnschText.Contains("Schematic and board differ")
+$sheetsOk = $sheetsOk -and $pdnOk -and $pdnerrOk -and $pdnschOk
+Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $pdnOk -and $pdnerrOk -and $pdnschOk'
+Write-Host "Power Analysis pdn $pdnOk drops in mV $($pdnDrops -join ', ') pdnerr $pdnerrOk pdnsch $pdnschOk $($pdnschDrops -join ', ')"
 # QUEUE Q-033: electrical grid while dragging / pasting (file units of 10 mil, Snap Grid 10 mil): the pasted copy of R1
 # sits at 300,160 (its pin 1 end on the junction; the grid alone gives 299,162), the dragged R1 at 500,240 (pin 2 end on
 # the SIG port; the grid alone gives 499,242)

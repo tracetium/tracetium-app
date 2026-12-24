@@ -192,6 +192,16 @@ return `GND` → J1 a Voltage Source of `3.3 V`, U1 a Load of `2 A`, `Via platin
 values, setup file present, board file not written.
 A second script `pdnerr` deletes the ground pour (deleting the track is not enough: U1 has a second supply pin), runs again
 and expects the sentence of X3 and `Show Gap`; after Undo the first result fits again.
+A third script `pdnsch` runs on `PowerSheets/PowerSheets.PrjPcb`, the same board with a schematic of two sheets: the
+power ports give the nets (`Tick 2 Proposed`), the pins of type Power give the load, the drops are the same.
+
+With a schematic the pins of a part and their nets come from there, the copper from the board. Where the two differ:
+
+- a pad that the board has on an analysed net and the schematic elsewhere carries no current; T5 names it under
+  `Schematic and board differ`,
+- a pin that the schematic has on an analysed net and the board elsewhere, or a part the board does not have under that
+  designator, gives no result; the sentence names the pin,
+- a net the board does not have keeps `Run Analysis` off; the sentence beside it names the net.
 
 ## 7. Usability review of this design
 
