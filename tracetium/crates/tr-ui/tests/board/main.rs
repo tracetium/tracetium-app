@@ -9,6 +9,7 @@
 //! Tests in one binary run in parallel threads of ONE process: a test that changes process-wide state (tr_render's
 //! set_mentions / set_project_parameters / set_document_colours, environment variables) needs its own binary.
 
+mod board_alt_drag;
 mod board_arrange;
 mod board_clipboard;
 mod board_component_clipboard;
