@@ -2,6 +2,15 @@
 //! size ceiling, G22 module split).
 use super::*;
 
+/// The scripts of this module by name.
+pub(super) fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
+    match name {
+        "ecobodies" | "ecoturn" | "ecoarcs" | "bodies2d" => bodies(name, arg),
+        "diffrules" => rule_differences(arg),
+        _ => None,
+    }
+}
+
 /// `ecobodies` (QUEUE Q-096 phase 5), `ecoturn` (QUEUE Q-319), `ecoarcs` (QUEUE Q-321) and `bodies2d` (QUEUE Q-437)
 /// on a fresh sample folder given as `arg`.
 pub(super) fn bodies(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
@@ -144,13 +153,17 @@ pub(super) fn bodies(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
         ]);
         v
     };
-    // the 3D view of the board draws `n` bodies; back to 2D
-    let bodies_3d = |n: usize, what: &str| {
+    // the 3D view of the board draws `n` bodies, `bottom` of them on the bottom side (Q-249); back to 2D
+    let bodies_3d = |n: usize, bottom: usize, what: &str| {
         vec![
             k("layer bar › 3D", Step::Click(c("3D"))),
             k(
                 what,
                 Step::WaitContains(c(&format!("triangles · {n} bodies"))),
+            ),
+            k(
+                "3D view: bodies on the bottom side",
+                Step::WaitContains(format!(" · {bottom} bottom bodies")),
             ),
             k("settle", Step::Frames(10)),
             k("layer bar › 2D", Step::Click(c("2D"))),
@@ -237,6 +250,7 @@ pub(super) fn bodies(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
         ]);
         v.extend(bodies_3d(
             n,
+            n,
             &format!("3D view: {what} of the turned and flipped R1 drawn"),
         ));
         v.extend(save_all());
@@ -260,6 +274,7 @@ pub(super) fn bodies(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
         ]);
         v.extend(bodies_3d(
             n,
+            n,
             &format!("3D view of the reopened board: {what} of R1 drawn"),
         ));
         return Some(v);
@@ -268,6 +283,7 @@ pub(super) fn bodies(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
     v.extend(change("R0603", "C0603M"));
     v.extend(bodies_3d(
         1,
+        0,
         "3D view before the save: the STEP body of R1 is drawn (model from the library records)",
     ));
     v.extend(save_all());
@@ -281,11 +297,16 @@ pub(super) fn bodies(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
     ]);
     v.extend(bodies_3d(
         1,
+        0,
         "3D view after the save: the STEP body is drawn (model embedded in the board file)",
     ));
     // --- a via, an extruded body and a cylinder ---
     v.extend(change("C0603M", "R0603B"));
-    v.extend(bodies_3d(2, "3D view: the two bodies of R0603B are drawn"));
+    v.extend(bodies_3d(
+        2,
+        0,
+        "3D view: the two bodies of R0603B are drawn",
+    ));
     v.extend(save_all());
     v.extend([
         k("Project menu", Step::Click(c("Project"))),

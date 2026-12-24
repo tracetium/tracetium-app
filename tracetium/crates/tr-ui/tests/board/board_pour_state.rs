@@ -681,15 +681,15 @@ fn shelve_restore_assign_net_and_commands() {
     h.state_mut().repour_all(DOC);
     h.run();
     assert!(poly(&h, id).fill.is_none(), "a shelved pour is not poured");
-    // a shelved pour WITH A NET is not written yet (its stored net is not measured, Q-121); this pour took the net
-    // of the pad P1
+    // a shelved pour with a net (this one took the net of the pad P1) is saved: Q-440
     assert!(q.net.is_some());
-    assert!(!save(&mut h));
-    assert!(
-        messages(&h).contains("shelved polygon pour with a net"),
-        "{}",
-        messages(&h)
-    );
+    assert!(save(&mut h), "{}", messages(&h));
+    // Save reads the board anew: the pour has another id
+    let saved = board(&h);
+    let id = saved.polygons().iter().find(|x| x.name == q.name);
+    let id = id.expect("the saved pour").id;
+    let q = poly(&h, id);
+    assert!(q.shelved && q.fill.is_none() && q.net.is_some());
     // Restore: poured again
     select(&mut h, &view, id);
     press(&mut h, "Restore");

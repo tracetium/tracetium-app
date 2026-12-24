@@ -16,9 +16,10 @@
 //! the switch to what the model says, else the tool would measure the new value from the wrong edge.
 
 use super::*;
+use crate::hole_masks::{PAD_FROM_HOLE, VIA_FROM_HOLE};
 use crate::pcbdoc::{
-    PAD_BOTTOM, PAD_FROM_HOLE, PAD_NO_OPENING, PAD_PASTE_SWITCH, PASTE_BOTTOM, PASTE_TOP,
-    VIA_FROM_HOLE, VIA_TENTED_BOTTOM, VIA_TENTED_TOP,
+    PAD_BOTTOM, PAD_NO_OPENING, PAD_PASTE_SWITCH, PASTE_BOTTOM, PASTE_TOP, VIA_TENTED_BOTTOM,
+    VIA_TENTED_TOP,
 };
 use tr_model::{Expansion, Side};
 
@@ -412,4 +413,69 @@ pub(super) fn flip_tenting(rec: Rec, r: &mut [u8]) -> crate::Result<()> {
         }
     }
     Ok(())
+}
+
+/// First pad added to `orig` whose masks have other sides in the written board `a` than in the edited one, `b`. A pad of
+/// the file is not compared: what an edit does to its sides is up to the record.
+pub(super) fn added_sides_difference(a: &Board, b: &Board, orig: &Board) -> Option<String> {
+    (a.pads().iter().zip(b.pads().iter()))
+        .find(|(p, q)| orig.pad(q.id).is_none() && p.mask_sides() != q.mask_sides())
+        .map(|(p, q)| {
+            let sides = (p.mask_sides(), q.mask_sides());
+            format!("sides of the masks of pad {}: {sides:?}", q.name)
+        })
+}
+
+/// The `Pads6` record a new pad is copied from, and whether its head must be patched (sources 1 and 2 of
+/// [`new_pad_record`]); `None` = the file has no such pad.
+pub(super) fn pad_source(
+    p: &tr_model::Pad,
+    orig: &Board,
+    map: &crate::pcbdoc::SourceMap,
+) -> crate::Result<Option<(usize, bool)>> {
+    let same = |q: &tr_model::Pad| {
+        let mut a = q.clone();
+        a.id = p.id;
+        a.position = p.position;
+        a.name = p.name.clone();
+        a.read_sides = p.read_sides; // compared below
+        &a == p
+    };
+    let similar = |q: &tr_model::Pad| {
+        q.stack == p.stack
+            && q.hole == p.hole
+            && q.rotation == p.rotation
+            && q.solder_mask == p.solder_mask
+            && q.paste_mask == p.paste_mask
+            && q.clearance == p.clearance
+            && q.connect == p.connect
+            && !q.flags.keepout
+    };
+    let rec_of = |q: &tr_model::Pad| map.recs.get(&tr_model::ObjectId::from(q.id).0).map(|r| r.1);
+    // the sides of the masks go with a copied pad: a record whose sides differ in another way is no source for it, or
+    // the new pad would get or lose the paste or the opening of one side
+    let sides = p.mask_sides();
+    let sided = || (orig.pads().iter()).filter(|q| q.mask_sides() == sides);
+    let exact = (sided().filter(|q| q.component.is_none() && same(q))).find_map(rec_of);
+    let source = exact.map(|ix| (ix, false)).or_else(|| {
+        let mut like = sided().filter(|q| similar(q));
+        like.find_map(rec_of).map(|ix| (ix, true))
+    });
+    if source.is_none() && sides != Default::default() {
+        return Err(no_source(p));
+    }
+    Ok(source)
+}
+
+/// The refusal of a copied pad whose sides no pad of the file has.
+fn no_source(p: &tr_model::Pad) -> crate::Error {
+    let mil = |v: tr_model::Coord| to_refeda(v) as f64 / 10_000.0;
+    err(format!(
+        "the copied pad {} at {:.1}, {:.1} mil has different masks on top and bottom, and this file has no \
+         pad with the same ones to take them from: delete the copy, or copy the pad with its masks as they \
+         are in the file",
+        p.name,
+        mil(p.position.x),
+        mil(p.position.y)
+    ))
 }

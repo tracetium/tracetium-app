@@ -385,6 +385,8 @@ impl Board {
                     .map(|r| (ObjectId(r.id.0), &r.shape.outer)),
             )
     }
+    /// The relative origin: the point coordinates are shown and exported from. The objects are stored in absolute
+    /// coordinates, so moving the origin moves nothing.
     pub fn origin(&self) -> Point {
         self.origin
     }

@@ -6,6 +6,7 @@
 //! lengths with unit suffix ("12.5mil"). Binary streams: u8 record type + u32 length + body; the common primitive head is
 //! `layer u8 | flags u16 | net u16 | polygon u16 | component u16 | 4 bytes`, coordinates i32 in 1/10000 mil.
 
+use crate::hole_masks;
 use crate::records::parse_props;
 use std::collections::HashMap;
 use std::io::Read;
@@ -88,8 +89,7 @@ fn pour_settings(p: &Props) -> PourSettings {
         connect: None,
         clearance: None,
         outline_width: length(p.get("TRACKWIDTH").unwrap_or("8mil")),
-        // corpus: POUROVER=TRUE ↔ POUROVERSTYLE=1, FALSE ↔ 2; 0 was never seen – ASSUMPTION (UNVERIFIED, Q-099):
-        // it is the third state "Don't Pour Over Same Net Objects"
+        // measured: POUROVERSTYLE 0 / 1 / 2 with POUROVER FALSE / TRUE / FALSE; 0 = "Don't Pour Over Same Net Objects"
         clear_same_net_pours: !p.flag("POUROVER") && p.get("POUROVERSTYLE") == Some("0"),
         // corpus: the key is `TRUE` or absent (Q-099 spec §2)
         neck_from_rule: p.flag("NECKWIDTHFROMRULE"),
@@ -767,54 +767,6 @@ fn pad_expansion(value: i32, mode: u8) -> tr_model::Expansion {
     }
 }
 
-/// Byte "From Hole Edge" (1 = on) of the pad geometry block and of the via body: the manual solder-mask value counts
-/// from the edge of the hole (Q-284, measured in the reference tool 26.10.1). An object that follows the rules has 0
-/// there – its rule says it.
-pub(crate) const PAD_FROM_HOLE: usize = 125;
-pub(crate) const VIA_FROM_HOLE: usize = 258;
-
-/// A manual value with the switch "From Hole Edge" on.
-fn from_hole(e: tr_model::Expansion) -> tr_model::Expansion {
-    match e {
-        tr_model::Expansion::Manual(v) => tr_model::Expansion::FromHole(v),
-        e => e,
-    }
-}
-
-/// Say which pads have a mask opening "From Hole Edge" that was not measured (Q-284).
-fn unmeasured_hole_masks(b: &Board, skipped: &mut Vec<String>) {
-    let by_rule = (b.rules().iter()).any(tr_model::Rule::mask_from_hole);
-    for p in b.pads().iter() {
-        if !by_rule && !matches!(p.solder_mask, tr_model::Expansion::FromHole(_)) {
-            continue;
-        }
-        let sides: &[Side] = match p.stack {
-            PadStack::Smd {
-                layer: Layer::Copper(0),
-                ..
-            } => &[Side::Top],
-            PadStack::Smd { .. } => &[Side::Bottom],
-            PadStack::Through { .. } => &[Side::Top, Side::Bottom],
-        };
-        if !sides.iter().any(|s| b.pad_mask_from_hole(p, *s)) {
-            continue;
-        }
-        let why = match (&p.stack, &p.hole) {
-            (PadStack::Through { .. }, Some(h)) if h.offset != Point::ORIGIN => {
-                "solder mask from the edge of an offset hole (opening around the hole, not measured)"
-            }
-            (PadStack::Through { .. }, Some(h))
-                if h.kind == HoleKind::Square && p.rotation % 90.0 != 0.0 =>
-            {
-                "solder mask from the edge of a turned square hole (opening turned with the pad, not measured)"
-            }
-            (PadStack::Through { .. }, Some(h)) if h.diameter > 0 => continue,
-            _ => "solder mask from the hole edge on a pad without a hole (counted from the pad edge, not measured)",
-        };
-        skipped.push(why.into());
-    }
-}
-
 /// Byte of the pad geometry block that switches a manual paste of a through-hole pad (bits [`PASTE_TOP`],
 /// [`PASTE_BOTTOM`]) and says whether its value counts: bit 2 set or bit 1 clear, and bit 4 clear – else the value is
 /// 0. Measured in the reference tool 26.10.1 for all values 0–31. With the paste from the rules the byte has no say.
@@ -857,8 +809,8 @@ fn mask_sides(g: &[u8], p: &tr_model::Pad, tented: (bool, bool)) -> tr_model::Ma
     let manual = g.get(102) == Some(&2);
     let own = (manual && !tented.1 && g.len() >= PAD_BOTTOM + 5 && g[PAD_BOTTOM] == 1)
         .then(|| pad_expansion(i32_at(g, PAD_BOTTOM + 1), 2))
-        .map(|below| match g.get(PAD_FROM_HOLE) {
-            Some(1) => from_hole(below),
+        .map(|below| match g.get(hole_masks::PAD_FROM_HOLE) {
+            Some(1) => hole_masks::from_hole(below),
             _ => below,
         })
         .filter(|below| *below != p.solder_mask);
@@ -1296,8 +1248,8 @@ pub fn read_pcbdoc_mapped(
                 } else {
                     tr_model::Expansion::Manual(from_refeda(v as i64))
                 };
-                if r.get(VIA_FROM_HOLE) == Some(&1) {
-                    x.solder_mask = from_hole(x.solder_mask);
+                if r.get(hole_masks::VIA_FROM_HOLE) == Some(&1) {
+                    x.solder_mask = hole_masks::from_hole(x.solder_mask);
                 }
                 x.tented_top = h.flags & VIA_TENTED_TOP != 0;
                 x.tented_bottom = h.flags & VIA_TENTED_BOTTOM != 0;
@@ -1450,8 +1402,8 @@ pub fn read_pcbdoc_mapped(
                     pad_expansion(i32_at(g, 86), g[101])
                 };
                 p.solder_mask = pad_expansion(i32_at(g, 90), g[102]);
-                if g.get(PAD_FROM_HOLE) == Some(&1) {
-                    p.solder_mask = from_hole(p.solder_mask);
+                if g.get(hole_masks::PAD_FROM_HOLE) == Some(&1) {
+                    p.solder_mask = hole_masks::from_hole(p.solder_mask);
                 }
             } else if g.len() >= 94 {
                 if i32_at(g, 86) <= PAD_NO_OPENING {
@@ -1690,11 +1642,18 @@ pub fn read_pcbdoc_mapped(
         }
         // Q-143: KIND 4 = Cavity with its depth in CAVITYHEIGHT (RefEDA 26 measured, refeda-session Item 6h:
         // eRegionKind_Cavity 4, `CAVITYHEIGHT=20mil` / `12.5mil`, the key written on every region, `0mil` default)
+        // Q-224 (RefEDA 26 measured): RefEDA stores a board cut-out as `KIND=0` with `ISBOARDCUTOUT=TRUE`, layer byte
+        // Keep-Out and `V7_LAYER=MULTILAYER`; it takes `KIND=3` alone as one too. Its layer here is Multi-Layer.
         let kind = match props.get_i64("KIND").unwrap_or(0) {
+            _ if props.flag("ISBOARDCUTOUT") => RegionKind::BoardCutout,
             1 => RegionKind::PolygonCutout,
             3 => RegionKind::BoardCutout,
             4 => RegionKind::Cavity,
             _ => RegionKind::Copper,
+        };
+        let layer = match kind {
+            RegionKind::BoardCutout if layer == Layer::KeepOut => Layer::MultiLayer,
+            _ => layer,
         };
         let id = b.add_region(layer, shape, kind, net(h.net));
         if let Some(x) = b.region_mut(id) {
@@ -1834,6 +1793,8 @@ pub fn read_pcbdoc_mapped(
             let p = parse_props(&d[i + 6..end]);
             i = end;
             let before = b.board().rules().len();
+            let ignored = tr_model::rule_record::ignored_connect_options(&p.0);
+            st.skipped.extend(ignored.into_iter().map(String::from));
             let id = b.add_rule_record(Some(ordinal), p.0);
             map.rules.push(id);
             // via / pad tenting of a SolderMaskExpansion rule (applied below)
@@ -1902,7 +1863,7 @@ pub fn read_pcbdoc_mapped(
             b.mark_rule_tented_pad(id);
         }
     }
-    unmeasured_hole_masks(b.board(), &mut st.skipped);
+    hole_masks::unmeasured(b.board(), &mut st.skipped);
     for (pi, shapes) in poly_fill {
         if let Some(pid) = polys.get(pi as usize) {
             if let Some(p) = b.polygon_mut(*pid) {
@@ -3085,12 +3046,12 @@ mod tests {
     use crate::records::parse_props;
 
     /// QUEUE Q-099: the keys of a `Polygons6` record behind the three Pour Over states, Obey Rules and the hatch
-    /// modes. POUROVERSTYLE=0 and the spellings Horizontal / Vertical are UNVERIFIED (never seen, never written).
+    /// modes. POUROVERSTYLE 0 / 1 / 2 is measured; the spellings Horizontal / Vertical are UNVERIFIED (never seen).
     #[test]
     fn pour_settings_pour_over_obey_rules_hatch_modes() {
         use tr_model::{HatchMode, PourOver};
         let st = |t: &str| pour_settings(&parse_props(t.as_bytes()));
-        // the two pairs of the corpus
+        // the three measured pairs (0 below)
         assert_eq!(
             st("|POUROVER=TRUE|POUROVERSTYLE=1").pour_over(),
             PourOver::AllSameNetObjects

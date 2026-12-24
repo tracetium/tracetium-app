@@ -157,9 +157,9 @@ fn parameter_lock_is_read_only_state_3() {
     assert_eq!(l.props, p.props, "unlocked = the record without the key");
 }
 
-/// Q-355: only 3 is the lock. Every other `ReadOnlyState` reads as unlocked and survives an edit of its record; the
-/// key of another record kind (a designator carries `ReadOnlyState=1`) is never the lock; records that were not
-/// edited stay byte for byte.
+/// Q-355: only 3 is the closed lock; 1 locks the name alone and 2 the value alone, with the lock open (measured), and
+/// any other value nothing. Every state survives an edit of its record; the key of another record kind (a designator
+/// carries `ReadOnlyState=1`) is never a lock; records that were not edited stay byte for byte.
 #[test]
 fn other_read_only_states_are_kept_and_are_not_the_lock() {
     let records = [
@@ -170,9 +170,10 @@ fn other_read_only_states_are_kept_and_are_not_the_lock() {
         "|RECORD=41|OwnerIndex=1|Text=b|Name=Two|ReadOnlyState=2|UniqueID=CCCCCCCC",
         "|RECORD=41|OwnerIndex=1|Text=c|Name=Free|UniqueID=DDDDDDDD",
         "|RECORD=34|OwnerIndex=1|Text=R1|Name=Designator|ReadOnlyState=3|UniqueID=EEEEEEEE",
+        "|RECORD=41|OwnerIndex=1|Text=d|Name=Odd|ReadOnlyState=4|UniqueID=FFFFFFFF",
     ];
     let mut d =
-        rec("|HEADER=Protel for Windows - Schematic Capture Binary File Version 5.0|Weight=7");
+        rec("|HEADER=Protel for Windows - Schematic Capture Binary File Version 5.0|Weight=8");
     for r in records {
         d.extend(rec(r));
     }
@@ -184,6 +185,20 @@ fn other_read_only_states_are_kept_and_are_not_the_lock() {
         .map(|o| o.name.as_str())
         .collect();
     assert_eq!(locked, ["Locked"]);
+    let read_only: Vec<(bool, bool)> = s.objects[2..]
+        .iter()
+        .map(|o| (o.name_locked(), o.value_locked()))
+        .collect();
+    let (yes, no) = (true, false);
+    let want = [
+        (yes, yes),
+        (yes, no),
+        (no, yes),
+        (no, no),
+        (no, no),
+        (no, no),
+    ];
+    assert_eq!(read_only, want, "name, value");
     assert_eq!(schdoc::write_file_header(&s), d, "untouched: byte for byte");
 
     // new values: every state stays as read
@@ -197,8 +212,20 @@ fn other_read_only_states_are_kept_and_are_not_the_lock() {
         .iter()
         .map(|o| o.props.get("ReadOnlyState"))
         .collect();
-    assert_eq!(states, [Some("3"), Some("1"), Some("2"), None, Some("3")]);
+    let want = [Some("3"), Some("1"), Some("2"), None, Some("3"), Some("4")];
+    assert_eq!(states, want);
     assert_eq!(back.objects[3].text, "1x");
+
+    // locking 1 or 2 makes it 3; after unlocking the key is gone and the state before does not return (measured)
+    for i in [3, 4] {
+        let mut o = s.objects[i].clone();
+        (o.locked, o.half_lock) = (true, None);
+        schdoc::sync_props(&mut o);
+        assert_eq!(o.props.get("ReadOnlyState"), Some("3"));
+        o.locked = false;
+        schdoc::sync_props(&mut o);
+        assert_eq!(o.props.get("ReadOnlyState"), None);
+    }
 
     // unlocking one changes that record only
     let mut u = s.clone();
@@ -354,4 +381,33 @@ fn a_damaged_sheet_entry_distance_is_bounded() {
         schdoc::sync_props(&mut same);
         assert_eq!(same.props, p, "the stored values stay");
     }
+}
+
+/// Q-400 step 3: a placed Off Sheet Connector is written with the keys, order and values of the measured record (which
+/// also has `IndexInSheet`, left out for every new object); a style and an orientation of 0 have no key.
+#[test]
+fn a_new_off_sheet_connector_has_the_measured_record() {
+    let text = |o: &tr_model::sch::SchObject| -> String {
+        let keys = o.props.0.iter().filter(|(k, _)| k != "UniqueID");
+        keys.map(|(k, v)| format!("|{k}={v}")).collect()
+    };
+    let at = Point::mil(3500.0, 5000.0);
+    let turned = schdoc::new::off_sheet_connector(at, "OS12", 1, 2);
+    assert_eq!(
+        text(&turned),
+        "|RECORD=17|OwnerPartId=-1|Style=1|ShowNetName=T|Location.X=350|Location.Y=500|Orientation=2|Color=255|FontID=1|Text=OS12|IsCrossSheetConnector=T"
+    );
+    assert_eq!(turned.props.0.last().unwrap().0, "UniqueID");
+    assert!(turned.is_off_sheet_connector());
+    let plain = schdoc::new::off_sheet_connector(at, "OS1", 0, 0);
+    assert_eq!(
+        text(&plain),
+        "|RECORD=17|OwnerPartId=-1|ShowNetName=T|Location.X=350|Location.Y=500|Color=255|FontID=1|Text=OS1|IsCrossSheetConnector=T"
+    );
+    // read back as what was placed
+    let back = schdoc::object_from_props(5, turned.props.clone());
+    assert!(back.is_off_sheet_connector());
+    let seen = (back.text.as_str(), back.style, back.orientation, back.color);
+    assert_eq!(seen, ("OS12", 1, 2, 255));
+    assert_eq!(back.location, at);
 }

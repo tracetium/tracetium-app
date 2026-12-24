@@ -1029,6 +1029,10 @@ fn finish(check: DfmCheck, mut v: Violation, l: &Limits, c: &Ctx) -> DfmFinding 
     }
 }
 
+/// An acid trap is sharper than the limit by more than this (degrees): rounding the ends of a turned right angle to
+/// the file grid makes it a few thousandths of a degree sharper, which no maker can tell.
+const ANGLE_TOLERANCE: f64 = 0.01;
+
 /// Run the manufacturability check of `board` against `profile` (a snapshot: nothing is modified). `cancel` is
 /// looked at between the steps; `progress` is called at the start of every step.
 pub fn run(
@@ -1103,6 +1107,7 @@ pub fn run(
         zero_hole_pads: false,
         broken_planes: false,
         dead_copper: l.copper_islands.then_some(0.0),
+        angle_tolerance: ANGLE_TOLERANCE,
         parallel: true,
     };
     let batch = run_batch(&cb, &opts, cancel, &mut |p| {

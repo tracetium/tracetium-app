@@ -70,8 +70,6 @@ fn ctx<'a>(
 /// Lane default plane clearance (RefEDA's out-of-the-box rule): 20 mil from the hole edge. The relief defaults
 /// (10 mil conductors, 4 entries, 10 mil gap, expansion 20 mil) and the 20 mil pull-back live in tr-model now.
 pub const DEFAULT_PLANE_CLEARANCE: Coord = 20 * tr_model::units::UNITS_PER_MIL;
-/// Spoke angle when the model stores none (`PlaneConnection::relief_angle == None`): spokes at 0° / 90° / …
-pub const DEFAULT_RELIEF_ANGLE: tr_model::Angle = 0.0;
 
 /// Plane clearance (anti-pad gap from the hole edge) for an object of `net` on plane layer `layer`.
 pub fn plane_clearance(

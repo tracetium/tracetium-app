@@ -11,6 +11,7 @@ use tr_model::Board;
 use crate::excellon::{drill_sets, DrillFunc, Hit, Span};
 use crate::geom::{Nm, Pt};
 use crate::gerber::{ApFunc, ApShape, ApertureTable, LayerImage, Prim};
+use crate::image::{layer_file_attrs, OutLayer};
 
 /// Stroke width of the profile and of the drawn legend (legend variant only).
 pub const STROKE: Nm = 100_000;
@@ -236,7 +237,7 @@ pub fn drill_map_image_with_legend(board: &Board) -> LayerImage {
 
 fn drill_map_image_opts(board: &Board, legend_drawn: bool) -> LayerImage {
     let mut img = LayerImage {
-        file_function: "Drawing".into(),
+        file_function: layer_file_attrs(board, OutLayer::DrillMap).0,
         negative: false,
         copper: false,
         apertures: ApertureTable::default(),
@@ -366,7 +367,7 @@ pub const GUIDE_STROKE: Nm = 127_000;
 /// R20261103T0908); a routed slot gets one cross of the slot width at its midpoint (3 slots of one board, reference).
 pub fn drill_guide_image(board: &Board) -> LayerImage {
     let mut img = LayerImage {
-        file_function: "Drillmap".into(),
+        file_function: layer_file_attrs(board, OutLayer::DrillGuide).0,
         negative: false,
         copper: false,
         apertures: ApertureTable::default(),

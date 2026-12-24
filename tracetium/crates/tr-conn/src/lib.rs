@@ -126,6 +126,12 @@ pub struct Netlist {
     /// QUEUE Q-173: rooms the project asks for – one per sheet component class whose document has
     /// `ClassGenCCAutoRoomEnabled=1`, named like the class.
     pub rooms: Vec<String>,
+    /// QUEUE Q-233: what every connected object of every sheet placement stands for – its net and, for a pin, the
+    /// pads it feeds ([`cross::CrossMap`] is built from it). One entry per object and placement, in compile order.
+    pub links: Vec<cross::SheetLink>,
+    /// Connection points a damaged file puts outside the coordinate range, one sentence each: nothing connects there,
+    /// so nets and `links` are not complete. The same sentences are in `classes.warnings`.
+    pub damaged: Vec<String>,
 }
 
 /// A footprint model (`ModelType=PCBLIB` implementation) of a schematic part.
@@ -269,6 +275,48 @@ pub(crate) fn on_segment(p: Point, a: Point, b: Point) -> bool {
     one.is_some() && one == other
 }
 
+/// `p` lies on the line `o` (a wire, a bus): one of its vertices or segments.
+pub(crate) fn on_line(o: &SchObject, p: Point) -> bool {
+    o.points.contains(&p) || o.points.windows(2).any(|ab| on_segment(p, ab[0], ab[1]))
+}
+
+/// Bus lines that touch are one bus: the group number of every line of `buses`.
+pub(crate) fn bus_groups(buses: &[&SchObject]) -> Vec<usize> {
+    let mut grp: Vec<usize> = (0..buses.len()).collect();
+    let end_on = |x: &SchObject, y: &SchObject| {
+        [x.points.first(), x.points.last()]
+            .into_iter()
+            .flatten()
+            .any(|p| on_line(y, *p))
+    };
+    for a in 0..buses.len() {
+        for b in 0..a {
+            let meet = end_on(buses[a], buses[b]) || end_on(buses[b], buses[a]);
+            if meet && grp[a] != grp[b] {
+                let (from, to) = (grp[a], grp[b]);
+                for g in grp.iter_mut().filter(|g| **g == from) {
+                    *g = to;
+                }
+            }
+        }
+    }
+    grp
+}
+
+/// The pads the pin designated `pin` feeds: what the footprint model's pin map says, else the pad of its own name.
+fn pads_of_pin(map: &BTreeMap<String, Vec<String>>, pin: &str) -> Vec<String> {
+    match map.get(pin) {
+        Some(pads) => pads.clone(),
+        // a pin designated with a comma list ("5,6,7,8") and no map entry stands for those pads – on the
+        // corpus boards every pad of such a list carries the pin's net (8 pins; UNVERIFIED as a rule of
+        // the reference tool)
+        None if pin.contains(',') && pin.split(',').all(|x| !x.trim().is_empty()) => {
+            pin.split(',').map(|x| x.trim().to_string()).collect()
+        }
+        None => vec![pin.to_string()],
+    }
+}
+
 /// Hot spot of a sheet entry: on the symbol edge given by its side, DistanceFromTop below the top edge (left / right)
 /// or right of the left edge (top / bottom). `None` also when a damaged distance puts it outside the coordinate range.
 pub fn sheet_entry_point(sheet: &Sheet, e: &SchObject) -> Option<Point> {
@@ -313,7 +361,7 @@ pub struct SheetIn<'a> {
 }
 
 /// Project options that change the netlist.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Options {
     pub scope: Scope,
     /// PrjPcb `ChannelDesignatorFormatString`, e.g. `$Component_$RoomName` or `$Component$ChannelAlpha`.
@@ -836,6 +884,11 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
     // objects whose damaged size or place puts a connection point outside the coordinate range
     let mut out_of_range: Vec<String> = Vec::new();
     let mut bus_raw: Vec<(String, Vec<String>)> = Vec::new();
+    // Q-233: (node, sheet, object) of what carries a net, the same for pins with their designator and pads, and
+    // (placement, object, member names as drawn) of the bus lines and bus entries
+    let mut net_objects: Vec<(usize, usize, SchId)> = Vec::new();
+    let mut pin_objects: Vec<(usize, usize, SchId, String, Vec<String>)> = Vec::new();
+    let mut bus_objects: Vec<(usize, SchId, std::rc::Rc<Vec<String>>)> = Vec::new();
     for ii in 0..insts.len() {
         let si = insts[ii].sheet;
         let s = &sheets[si];
@@ -847,6 +900,7 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
             .collect();
         let wnode: Vec<usize> = wires.iter().map(|_| d.add()).collect();
         touch_nodes.extend(wnode.iter().copied());
+        net_objects.extend(wires.iter().zip(&wnode).map(|(w, n)| (*n, si, w.id)));
         // Q-134: what this placement adds – its pins, identifiers and net labels (for `sole_labels`)
         let (pins_from, idents_from) = (pins.len(), idents.len());
         let mut label_nodes: Vec<(usize, SchId, String)> = Vec::new();
@@ -906,6 +960,7 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
         for j in sh.of_kind(SchKind::Junction) {
             let n = d.add();
             attach(&mut d, n, j.location, true);
+            net_objects.push((n, si, j.id));
         }
         if opts.kicad_names.is_some() {
             // a no-connect flag joins nothing; it marks the net it sits on (see `kicad_auto_name`)
@@ -937,6 +992,7 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
             } else {
                 placed.push((des.clone(), ii, c.id));
             }
+            let pads = protel::pin_map(sh, c);
             for p in sh.children(c.id).filter(|o| {
                 o.kind == SchKind::Pin
                     && (o.owner_part <= 0 || o.owner_part == unit)
@@ -973,6 +1029,7 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
                         })
                         .or_insert_with(|| (shown.clone(), twins > 1));
                 }
+                pin_objects.push((n, si, p.id, des.clone(), pads_of_pin(&pads, &p.text)));
                 pins.push((
                     n,
                     PinRef {
@@ -1027,6 +1084,7 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
             ident(&mut join, &mut names, ii, n, 0, &o.text);
             knames.push((n, (0, 0), kicad_escape(&o.text)));
             idents.push((n, "Power Port", o.text.clone()));
+            net_objects.push((n, si, o.id));
             join.entry(format!("pwr:{}", o.text)).or_default().push(n);
         }
         for o in sh
@@ -1039,6 +1097,7 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
             names.push((n, 2, local(&o.text)));
             knames.push((n, (3, kdepth), format!("{kpath}{}", kicad_escape(&o.text))));
             idents.push((n, off_sheet::KIND, o.text.clone()));
+            net_objects.push((n, si, o.id));
             off_sheet_links.connector(connector_group[ii], &o.text, n);
         }
         for o in sh.of_kind(SchKind::NetLabel) {
@@ -1048,6 +1107,7 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
             ident(&mut join, &mut names, ii, n, 1, &local(&o.text));
             knames.push((n, (2, kdepth), format!("{kpath}{}", kicad_escape(&o.text))));
             idents.push((n, "Net Label", o.text.clone()));
+            net_objects.push((n, si, o.id));
             labels_at.entry((ii, o.text.clone())).or_default().push(n);
             if scope != Scope::Hierarchical {
                 join.entry(format!("lbl:{}", o.text)).or_default().push(n);
@@ -1064,6 +1124,7 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
             ident(&mut join, &mut names, ii, n, 2, &local(&o.name));
             knames.push((n, (3, kdepth), format!("{kpath}{}", kicad_escape(&o.name))));
             idents.push((n, "Port", o.name.clone()));
+            net_objects.push((n, si, o.id));
             off_sheet_links.port(connector_group[ii], &o.name, n);
             match scope {
                 Scope::Hierarchical => inst_ports[ii].entry(o.name.clone()).or_default().push(n),
@@ -1130,12 +1191,14 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
                 }
             }
         }
+        // Q-233: the bus lines and bus entries of this placement with the members their names list
+        if !opts.positional_buses {
+            bus_objects.extend(cross::buses(sh).into_iter().map(|(o, m)| (ii, o, m)));
+        }
         // Q-054: directives and labelled buses of this placement. A directive names what it touches without
         // connecting anything (two wires crossing under it stay apart).
         if opts.class_gen.any() {
-            let on_obj = |o: &SchObject, p: Point| {
-                o.points.contains(&p) || o.points.windows(2).any(|ab| on_segment(p, ab[0], ab[1]))
-            };
+            let on_obj = on_line;
             let buses: Vec<&SchObject> = if opts.positional_buses {
                 Vec::new()
             } else {
@@ -1143,21 +1206,7 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
                     .filter(|o| o.kind == SchKind::Bus && o.points.len() >= 2)
                     .collect()
             };
-            // bus lines that touch are one bus
-            let mut grp: Vec<usize> = (0..buses.len()).collect();
-            for a in 0..buses.len() {
-                for b in 0..a {
-                    let ends = |x: &SchObject| [x.points[0], *x.points.last().unwrap()];
-                    let meet = ends(buses[a]).iter().any(|p| on_obj(buses[b], *p))
-                        || ends(buses[b]).iter().any(|p| on_obj(buses[a], *p));
-                    if meet && grp[a] != grp[b] {
-                        let (from, to) = (grp[a], grp[b]);
-                        for g in grp.iter_mut().filter(|g| **g == from) {
-                            *g = to;
-                        }
-                    }
-                }
-            }
+            let grp = bus_groups(&buses);
             let mut bus_of_group: HashMap<usize, usize> = HashMap::new();
             let mut labels: Vec<&SchObject> = sh
                 .of_kind(SchKind::NetLabel)
@@ -1482,20 +1531,11 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
                 .get(&(des.clone(), p.text.clone()))
                 .filter(|r| touched.contains(r) || pins_in_root.get(r).copied().unwrap_or(0) > 1)
                 .and_then(|r| name_of_root.get(r).cloned());
-            match map.get(&p.text) {
-                Some(pads) => part_pins.extend(pads.iter().map(|x| (x.clone(), net.clone()))),
-                // a pin designated with a comma list ("5,6,7,8") and no map entry stands for those pads – on the
-                // corpus boards every pad of such a list carries the pin's net (8 pins; UNVERIFIED as a rule of
-                // the reference tool)
-                None if p.text.contains(',') && p.text.split(',').all(|x| !x.trim().is_empty()) => {
-                    part_pins.extend(
-                        p.text
-                            .split(',')
-                            .map(|x| (x.trim().to_string(), net.clone())),
-                    )
-                }
-                None => part_pins.push((p.text.clone(), net)),
-            }
+            part_pins.extend(
+                pads_of_pin(&map, &p.text)
+                    .into_iter()
+                    .map(|x| (x, net.clone())),
+            );
         }
         let mut facts = protel::sheet_facts(sh, s.doc, c);
         facts.parts.push(PartFacts {
@@ -1579,6 +1619,8 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
             }
         }
     }
+    // Q-233: the place of every component by its designator, which is unique until the board-level ones are applied
+    let number_of: HashMap<String, usize> = comps.keys().cloned().zip(0..).collect();
     nl.components = comps.into_values().collect();
     // sheet objects that stand for more than one physical component (Q-050: no change goes back through them)
     let mut users: HashMap<(String, SchId), usize> = HashMap::new();
@@ -1614,9 +1656,66 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
     for c in &mut nl.components {
         c.pins.sort_by(|a, b| natural(&a.0, &b.0));
     }
+    // Q-233: the objects of the sheets with their nets (a pin that touches nothing has none)
+    for (n, si, object) in net_objects {
+        let net = name_of_root.get(&d.find(n)).cloned();
+        nl.links.push(cross::SheetLink {
+            doc: sheets[si].doc.to_string(),
+            object,
+            nets: net.into_iter().collect(),
+            component: None,
+            pads: Vec::new(),
+            bus: false,
+        });
+    }
+    for (n, si, object, designator, pads) in pin_objects {
+        let r = d.find(n);
+        let net = (touched.contains(&r) || pins_in_root.get(&r).copied().unwrap_or(0) > 1)
+            .then(|| name_of_root.get(&r).cloned())
+            .flatten();
+        nl.links.push(cross::SheetLink {
+            doc: sheets[si].doc.to_string(),
+            object,
+            nets: net.into_iter().collect(),
+            component: number_of.get(&designator).copied(),
+            pads,
+            bus: false,
+        });
+    }
+    for (ii, object, members) in bus_objects {
+        let mut nets: Vec<String> = Vec::new();
+        for m in members.iter() {
+            for n in labels_at.get(&(ii, m.clone())).into_iter().flatten() {
+                if let Some(name) = name_of_root.get(&d.find(*n)) {
+                    if !nets.contains(name) {
+                        nets.push(name.clone());
+                    }
+                }
+            }
+        }
+        nl.links.push(cross::SheetLink {
+            doc: sheets[insts[ii].sheet].doc.to_string(),
+            object,
+            nets,
+            component: None,
+            pads: Vec::new(),
+            bus: true,
+        });
+    }
     apply_board_designators(&mut nl, &opts.board_designators);
-    nl.components
-        .sort_by(|a, b| natural(&a.designator, &b.designator));
+    let mut sorted: Vec<(usize, CompiledComponent)> = std::mem::take(&mut nl.components)
+        .into_iter()
+        .enumerate()
+        .collect();
+    sorted.sort_by(|a, b| natural(&a.1.designator, &b.1.designator));
+    let mut place = vec![0; sorted.len()];
+    for (new, (old, _)) in sorted.iter().enumerate() {
+        place[*old] = new;
+    }
+    for l in &mut nl.links {
+        l.component = l.component.map(|old| place[old]);
+    }
+    nl.components = sorted.into_iter().map(|(_, c)| c).collect();
     for (u, n) in wire_uids {
         if let Some(name) = name_of_root.get(&d.find(n)) {
             nl.wire_nets.insert(u, name.clone());
@@ -1765,9 +1864,13 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
     // once for a sheet that is placed more than once
     let mut said = std::collections::HashSet::new();
     out_of_range.retain(|w| said.insert(w.clone()));
-    nl.classes.warnings.extend(out_of_range.into_iter().map(|w| {
-        format!("{w}: a connection point outside the coordinate range – the file is damaged, nothing connects there")
-    }));
+    nl.damaged = out_of_range
+        .into_iter()
+        .map(|w| {
+            format!("{w}: a connection point outside the coordinate range – the file is damaged, nothing connects there")
+        })
+        .collect();
+    nl.classes.warnings.extend(nl.damaged.iter().cloned());
     nl.rules_read = opts.class_gen.any();
     nl.rooms = classes::sheet_rooms(&opts.class_gen, &comps_in);
     nl
@@ -1837,6 +1940,7 @@ fn natural_digits_last(a: &str, b: &str) -> std::cmp::Ordering {
 
 pub mod classes;
 pub mod compare;
+pub mod cross;
 pub mod erc;
 mod harness;
 pub mod mask;

@@ -1,8 +1,11 @@
 //! tr-model board → per-file layer images (the primitive lists the Gerber writer serialises).
 
 use std::borrow::Cow;
+use std::collections::HashSet;
+
 use tr_model::{
-    Board, Contour, Coord, Hole, HoleKind, Layer, NetId, Pad, PadShape, RegionKind, Shape, Side,
+    Board, ComponentId, Contour, Coord, Hole, HoleKind, Layer, NetId, Pad, PadShape, RegionKind,
+    Shape, Side,
 };
 
 use crate::cutin::cut_in;
@@ -648,15 +651,11 @@ pub(crate) fn custom_pad_regions(
         .collect()
 }
 
-pub fn layer_image(board: &Board, layer: OutLayer) -> LayerImage {
-    if layer == OutLayer::DrillMap {
-        return crate::drillmap::drill_map_image(board);
-    }
-    if layer == OutLayer::DrillGuide {
-        return crate::drillmap::drill_guide_image(board);
-    }
+/// `.FileFunction` of a layer's file and whether its `.FilePolarity` is `Negative` – what [`layer_image`] writes and
+/// the Gerber job file lists.
+pub(crate) fn layer_file_attrs(board: &Board, layer: OutLayer) -> (String, bool) {
     let n = board.copper_count();
-    let (ff, negative, copper) = match layer {
+    match layer {
         OutLayer::Copper(i) => {
             let pos = if i == 0 {
                 "Top"
@@ -669,19 +668,45 @@ pub fn layer_image(board: &Board, layer: OutLayer) -> LayerImage {
                 Some(tr_model::CopperKind::Plane) => "Plane",
                 _ => "Signal",
             };
-            (format!("Copper,L{},{pos},{kind}", i + 1), false, true)
+            (format!("Copper,L{},{pos},{kind}", i + 1), false)
         }
-        OutLayer::Mask(s) => (format!("Soldermask,{}", side_text(s)), true, false),
-        OutLayer::Paste(s) => (format!("Paste,{}", side_text(s)), false, false),
-        OutLayer::Silk(s) => (format!("Legend,{}", side_text(s)), false, false),
-        OutLayer::Profile => ("Profile,NP".to_string(), false, false),
+        OutLayer::Mask(s) => (format!("Soldermask,{}", side_text(s)), true),
+        OutLayer::Paste(s) => (format!("Paste,{}", side_text(s)), false),
+        OutLayer::Silk(s) => (format!("Legend,{}", side_text(s)), false),
+        OutLayer::Profile => ("Profile,NP".to_string(), false),
         OutLayer::Mechanical(m) => (
             format!("Other,{}", mechanical_function_name(board, m)),
             false,
-            false,
         ),
-        OutLayer::DrillMap | OutLayer::DrillGuide => unreachable!(),
+        OutLayer::DrillMap => ("Drawing".to_string(), false),
+        OutLayer::DrillGuide => ("Drillmap".to_string(), false),
+    }
+}
+
+pub fn layer_image(board: &Board, layer: OutLayer) -> LayerImage {
+    layer_image_fitted(board, layer, &Default::default())
+}
+
+/// [`layer_image`] for an assembly variant: on a paste layer the pads and the free paste primitives (tracks, arcs,
+/// fills, regions, texts) of the components in `omit` (not fitted) are left out. Every other layer ignores `omit`
+/// (the bare board is the same for every variant); an empty `omit` is [`layer_image`] byte for byte.
+pub(crate) fn layer_image_fitted(
+    board: &Board,
+    layer: OutLayer,
+    omit: &HashSet<ComponentId>,
+) -> LayerImage {
+    let omitted = |c: Option<ComponentId>| {
+        matches!(layer, OutLayer::Paste(_)) && c.is_some_and(|c| omit.contains(&c))
     };
+    if layer == OutLayer::DrillMap {
+        return crate::drillmap::drill_map_image(board);
+    }
+    if layer == OutLayer::DrillGuide {
+        return crate::drillmap::drill_guide_image(board);
+    }
+    let n = board.copper_count();
+    let (ff, negative) = layer_file_attrs(board, layer);
+    let copper = matches!(layer, OutLayer::Copper(_));
     let mut img = LayerImage {
         file_function: ff,
         negative,
@@ -824,7 +849,10 @@ pub fn layer_image(board: &Board, layer: OutLayer) -> LayerImage {
                 }
             }
             for p in board.pads().iter() {
-                if p.shape_on(li, n).is_none() || paste && p.hole.is_some() {
+                if p.shape_on(li, n).is_none() {
+                    continue;
+                }
+                if paste && (p.hole.is_some() || omitted(p.component)) {
                     continue;
                 }
                 let Some((land, grow)) = pad_opening(board, p, which, s) else {
@@ -972,7 +1000,7 @@ pub fn layer_image(board: &Board, layer: OutLayer) -> LayerImage {
         for t in board
             .tracks()
             .iter()
-            .filter(|t| t.layer == ml && !t.flags.keepout)
+            .filter(|t| t.layer == ml && !t.flags.keepout && !omitted(t.component))
         {
             let ap = img.apertures.get(ApShape::Circle(nm(t.width)), f);
             img.prims.push(Prim::Line {
@@ -985,7 +1013,7 @@ pub fn layer_image(board: &Board, layer: OutLayer) -> LayerImage {
         for a in board
             .arcs()
             .iter()
-            .filter(|a| a.layer == ml && !a.flags.keepout)
+            .filter(|a| a.layer == ml && !a.flags.keepout && !omitted(a.component))
         {
             if a.radius <= 0 {
                 skip(&mut img, "zero-radius arc");
@@ -1000,7 +1028,7 @@ pub fn layer_image(board: &Board, layer: OutLayer) -> LayerImage {
         for fl in board
             .fills()
             .iter()
-            .filter(|f| f.layer == ml && !f.flags.keepout)
+            .filter(|f| f.layer == ml && !f.flags.keepout && !omitted(f.component))
         {
             push_valid_region(&mut img, &Shape::new(fl.contour()), fl.net);
         }
@@ -1008,7 +1036,7 @@ pub fn layer_image(board: &Board, layer: OutLayer) -> LayerImage {
             .regions()
             .iter()
             .filter(|r| r.layer == ml && r.kind == RegionKind::Copper && !r.flags.keepout)
-            .filter(|r| !custom_flashed.contains(&r.id))
+            .filter(|r| !custom_flashed.contains(&r.id) && !omitted(r.component))
         {
             push_valid_region(&mut img, &r.shape, r.net);
         }
@@ -1022,7 +1050,7 @@ pub fn layer_image(board: &Board, layer: OutLayer) -> LayerImage {
         for t in board
             .texts()
             .iter()
-            .filter(|t| t.layer == ml && !t.flags.keepout)
+            .filter(|t| t.layer == ml && !t.flags.keepout && !omitted(t.component))
         {
             // tr-model 0.8.0 `Text::hidden`: a designator / comment the component does not show (NAMEON /
             // COMMENTON false) is not drawn on any output (MODEL_REQUESTS #21c). Intended, so not counted as skipped.

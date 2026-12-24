@@ -1481,6 +1481,33 @@ fn set_harness_libraries_refuses_bad_lists_and_changes_nothing() {
     assert_eq!(asm.to_text().unwrap(), CANONICAL);
 }
 
+/// A list as long as the format allows is checked in one pass: comparing every path with all earlier ones takes hours
+/// here, so the limit of a minute says nothing about the machine.
+#[test]
+fn a_harness_library_list_at_the_allowed_length_opens_and_saves() {
+    let (done, wait) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let paths: Vec<String> = (0..1_000_000).rev().map(|n| format!("l/{n}")).collect();
+        let list = |paths: &[String]| with_libraries(&format!("\"{}\"", paths.join("\", \"")));
+        let text = list(&paths);
+        let asm = Assembly::from_text(&text).unwrap();
+        let same = asm.harness_libraries() == paths && asm.to_text().unwrap() == text;
+        // only the last entry repeats the first one
+        let mut twice = paths;
+        *twice.last_mut().unwrap() = twice[0].clone();
+        done.send((same, read_err(&list(&twice)))).unwrap();
+    });
+    let (same, e) = wait
+        .recv_timeout(std::time::Duration::from_secs(60))
+        .expect("the list is checked within a minute");
+    assert!(same, "read and written in the same order");
+    assert_eq!(
+        (e.kind, e.field.as_str()),
+        (ErrorKind::Value, "harness_libraries")
+    );
+    assert_eq!(e.message, "harness library 'l/999999' is listed twice");
+}
+
 #[test]
 fn the_assemblys_libraries_come_first_in_the_lookup_order() {
     use std::path::{Path, PathBuf};
