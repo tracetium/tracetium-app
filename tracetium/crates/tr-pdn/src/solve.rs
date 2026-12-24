@@ -1072,22 +1072,22 @@ impl Model {
             let node = t[k].node;
             let out = Nominal {
                 volts: v_ideal,
-                scale: v_ideal.abs(),
                 refs: vec![Ref {
                     node,
                     ideal: v_ideal,
                     at: delivered,
+                    basis: v_ideal.abs(),
                     dev: d,
                     k,
                 }],
             };
             let ret = Nominal {
                 volts: 0.0,
-                scale: v_ideal.abs(),
                 refs: vec![Ref {
                     node,
                     ideal: 0.0,
                     at: 0.0,
+                    basis: v_ideal.abs(),
                     dev: d,
                     k,
                 }],
@@ -1095,11 +1095,10 @@ impl Model {
             merge_judgement(&mut nom[hi][0], out, 0);
             merge_judgement(&mut nom[lo][1], ret, 1);
         }
-        // a net joined directly to a source or regulator keeps exactly its own roles
-        let seeded: Vec<bool> = nom
-            .iter()
-            .map(|s| s[0].is_some() || s[1].is_some())
-            .collect();
+        // a net on a source's or regulator's output keeps its own output and takes no role through series parts (two
+        // supplies joined by a diode would otherwise judge each other); every other net takes both, so a ground behind
+        // a ferrite keeps the limit of the supply returning through it even where a regulator returns into it too
+        let own_output: Vec<bool> = nom.iter().map(|s| s[0].is_some()).collect();
         // the other nets in rounds, each from the state before it, so the device order cannot matter; a path that
         // visits a net twice adds nothing, so as many rounds as nets reach every simple path
         for _ in 0..=problem.nets.len() {
@@ -1107,7 +1106,7 @@ impl Model {
             let mut changed = false;
             for &(a, b, v) in &ties {
                 for (from, to, sign) in [(a, b, -1.0), (b, a, 1.0)] {
-                    if seeded[to] || from == to {
+                    if own_output[to] || from == to {
                         continue;
                     }
                     for role in 0..2 {
@@ -1115,15 +1114,15 @@ impl Model {
                         let volts = x.volts + sign * v;
                         let cand = Nominal {
                             volts,
-                            // a return net stays judged against its source behind a part; a rail behind one is a
-                            // rail of its own nominal, however small (|nominal| 0 has no basis and is named)
-                            scale: if role == 0 { volts.abs() } else { x.scale },
                             refs: x
                                 .refs
                                 .iter()
                                 .map(|r| Ref {
                                     ideal: r.ideal + sign * v,
                                     at: r.at + sign * v,
+                                    // a return keeps its sources' voltage behind a part; a rail behind one is a
+                                    // rail of its own nominal, however small (|nominal| 0 has no basis and is named)
+                                    basis: if role == 0 { volts.abs() } else { r.basis },
                                     ..*r
                                 })
                                 .collect(),
@@ -1424,57 +1423,77 @@ impl Model {
                 }
                 continue;
             }
-            // each judgement's worst place: (role, judgement, drop, place)
-            let mut found: Vec<(usize, &Nominal, f64, Location)> = Vec::new();
+            // each judgement's worst place: the largest fraction of a reference's basis (each reference of a return
+            // has the basis of its own device), or for a judgement with no basis the largest drop
+            struct Worst<'a> {
+                role: usize,
+                nom: &'a Nominal,
+                frac: f64,
+                drop: f64,
+                basis: f64,
+                at: Location,
+            }
+            let mut found: Vec<Worst> = Vec::new();
             for (role, nom) in judged[ni].iter().enumerate() {
                 let Some(nom) = nom else { continue };
-                let mut worst: Option<(f64, Location)> = None;
+                let mut worst: Option<Worst> = None;
                 for lm in self.meshes.iter().filter(|lm| lm.net == ni) {
                     for (k, pt) in lm.mesh.nodes.iter().enumerate() {
                         let g = lm.first + k;
                         if !lm.mesh.used[k] || !sol.live[g] {
                             continue;
                         }
-                        // the worst over the references, each with its own polarity
-                        let d = nom
-                            .refs
-                            .iter()
-                            .map(|r| ref_drop(role, r, sol.diff(g, r.node)))
-                            .fold(f64::NEG_INFINITY, f64::max);
-                        if worst.as_ref().is_none_or(|w| d > w.0) {
-                            let loc = Location {
-                                net: net.net.clone(),
-                                layer: lm.layer,
-                                at: *pt,
+                        for r in &nom.refs {
+                            let d = ref_drop(role, r, sol.diff(g, r.node)).max(0.0);
+                            let frac = if r.basis > 0.0 {
+                                d / r.basis
+                            } else {
+                                f64::NEG_INFINITY
                             };
-                            worst = Some((d, loc));
+                            let better = worst.as_ref().is_none_or(|w| {
+                                frac > w.frac
+                                    || (frac == w.frac
+                                        && (d > w.drop || (d == w.drop && r.basis < w.basis)))
+                            });
+                            if better {
+                                worst = Some(Worst {
+                                    role,
+                                    nom,
+                                    frac,
+                                    drop: d,
+                                    basis: r.basis.max(0.0),
+                                    at: Location {
+                                        net: net.net.clone(),
+                                        layer: lm.layer,
+                                        at: *pt,
+                                    },
+                                });
+                            }
                         }
                     }
                 }
-                if let Some((d, loc)) = worst {
-                    found.push((role, nom, d.max(0.0), loc));
-                }
+                found.extend(worst);
             }
             // the stricter judgement: the larger fraction of its basis (an output first on equal terms); one with no
             // basis only when no other can be judged
-            let frac = |x: &(usize, &Nominal, f64, Location)| {
-                if x.1.scale > 0.0 {
-                    x.2 / x.1.scale
-                } else {
-                    f64::NEG_INFINITY
-                }
-            };
             let mut pick: Option<usize> = None;
             for i in 0..found.len() {
-                if pick.is_none_or(|p| frac(&found[i]) > frac(&found[p])) {
+                if pick.is_none_or(|p| found[i].frac > found[p].frac) {
                     pick = Some(i);
                 }
             }
             let Some(pick) = pick else { continue };
-            let (role, nom, drop, worst_at) = found.swap_remove(pick);
+            let Worst {
+                role,
+                nom,
+                drop,
+                basis,
+                at: worst_at,
+                ..
+            } = found.swap_remove(pick);
             if let Some(limit) = problem.limits.max_drop_fraction {
                 // never a silent pass: a rail without a voltage to judge against says so
-                if nom.scale <= 0.0 {
+                if basis <= 0.0 {
                     assumptions.push(Assumption::new(
                         Assumption::NET_NOT_A_RAIL,
                         format!(
@@ -1483,25 +1502,28 @@ impl Model {
                         ),
                     ));
                 }
-                if nom.scale > 0.0 && drop / nom.scale > limit {
+                if basis > 0.0 && drop / basis > limit {
                     violations.push(Violation {
                         kind: ViolationKind::VoltageDrop,
                         at: worst_at.clone(),
-                        value: drop / nom.scale,
+                        value: drop / basis,
                         limit,
                     });
                 }
             }
+            // the references of the deciding basis (several where devices of that voltage tie)
+            let same_basis = |r: &&Ref| (r.basis - basis).abs() <= 1e-12 * basis.max(1e-300);
             rails.push(RailResult {
                 net: net.net.clone(),
                 nominal: nom.volts,
                 worst_drop: drop,
                 worst_at,
                 copper_power: rail_power.get(&ni).copied().unwrap_or(0.0),
-                limit_basis: nom.scale,
+                limit_basis: basis,
                 measured_from: nom
                     .refs
                     .iter()
+                    .filter(same_basis)
                     .map(|r| RailReference {
                         device: problem.devices[r.dev].id.clone(),
                         terminal: (*problem.devices[r.dev].kind.terminals()[r.k]).clone(),
@@ -1642,9 +1664,7 @@ fn dense_solve(mut a: Vec<Vec<f64>>, mut b: Vec<f64>) -> Vec<f64> {
 struct Nominal {
     /// nominal voltage of the net relative to its references (0 for a return net)
     volts: f64,
-    /// voltage a drop is compared with: |nominal| for an output, the lowest source voltage for a return net
-    scale: f64,
-    /// return terminals the net is measured from
+    /// return terminals the net is measured from, each with the voltage its drop is compared with
     refs: Vec<Ref>,
 }
 
@@ -1658,21 +1678,23 @@ fn ref_drop(role: usize, r: &Ref, rel: f64) -> f64 {
     }
 }
 
-/// Merges `cand` into a judgement slot (`role` 0 output, 1 return): the lower |nominal| (output) or basis (return)
-/// wins, and on a tie the references of both are kept, each with its own polarity. Returns whether the slot changed.
+/// Merges `cand` into a judgement slot (`role` 0 output, 1 return). An output: the lower |nominal| wins, and on a
+/// tie the references of both are kept, each with its own polarity. A return keeps every reference, each judged
+/// against its own device's voltage. Returns whether the slot changed.
 fn merge_judgement(slot: &mut Option<Nominal>, cand: Nominal, role: usize) -> bool {
-    let key = |n: &Nominal| if role == 0 { n.volts.abs() } else { n.scale };
     let Some(cur) = slot else {
         *slot = Some(cand);
         return true;
     };
-    let (kc, kn) = (key(cur), key(&cand));
-    if kn < kc * (1.0 - 1e-12) {
-        *slot = Some(cand);
-        return true;
-    }
-    if kn > kc * (1.0 + 1e-12) {
-        return false;
+    if role == 0 {
+        let (kc, kn) = (cur.volts.abs(), cand.volts.abs());
+        if kn < kc * (1.0 - 1e-12) {
+            *slot = Some(cand);
+            return true;
+        }
+        if kn > kc * (1.0 + 1e-12) {
+            return false;
+        }
     }
     let mut changed = false;
     for r in cand.refs {
@@ -1681,8 +1703,15 @@ fn merge_judgement(slot: &mut Option<Nominal>, cand: Nominal, role: usize) -> bo
             changed = true;
         }
     }
-    // +v and −v tie on one net: each reference keeps its own sign, the reported nominal is the higher one
-    if cand.volts > cur.volts {
+    // +v and −v tie on one net: each reference keeps its own sign, the reported nominal is the higher one; a return
+    // reports the nominal nearest 0
+    let take = if role == 0 {
+        cand.volts > cur.volts
+    } else {
+        cand.volts.abs() < cur.volts.abs()
+            || (cand.volts.abs() == cur.volts.abs() && cand.volts > cur.volts)
+    };
+    if take {
         cur.volts = cand.volts;
         changed = true;
     }
@@ -1691,6 +1720,7 @@ fn merge_judgement(slot: &mut Option<Nominal>, cand: Nominal, role: usize) -> bo
             .cmp(&(y.dev, y.k))
             .then(x.at.total_cmp(&y.at))
             .then(x.ideal.total_cmp(&y.ideal))
+            .then(x.basis.total_cmp(&y.basis))
     });
     changed
 }
@@ -1704,6 +1734,9 @@ struct Ref {
     ideal: f64,
     /// voltage the device actually delivers there (after `r_out`), less series `v_drop`s on the way
     at: f64,
+    /// voltage a drop measured from here is compared with: |nominal| of an output, the device's |voltage| for a
+    /// return
+    basis: f64,
     /// device and terminal index
     dev: usize,
     k: usize,
@@ -1718,6 +1751,7 @@ impl Ref {
             && self.k == o.k
             && close(self.at, o.at)
             && close(self.ideal, o.ideal)
+            && close(self.basis, o.basis)
     }
 }
 

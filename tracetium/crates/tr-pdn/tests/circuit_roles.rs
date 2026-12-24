@@ -810,3 +810,205 @@ fn two_ideal_regulators_on_one_ground_pin_draw_the_power_of_both() {
         pin(&r, "J", "1").current
     );
 }
+
+/// +5 V into a 5 A load returning to AGND, a 0.05 Ω ferrite from AGND to the source's GND; with `ldo`, a 1.8 V
+/// regulator from 5 V returns into AGND with a 10 mA load.
+fn agnd_behind_ferrite(ldo: bool) -> DcProblem {
+    let mut nets = vec![
+        st(
+            "p5",
+            0,
+            0.0,
+            20.0,
+            10.0,
+            &[("J", "1", 0.0), ("L", "1", 19.0), ("U", "I", 10.0)],
+        ),
+        st(
+            "gnd",
+            1,
+            0.0,
+            20.0,
+            10.0,
+            &[("J", "2", 0.0), ("F", "2", 2.0)],
+        ),
+        st(
+            "agnd",
+            1,
+            20.0,
+            20.0,
+            1.0,
+            &[
+                ("F", "1", 0.0),
+                ("U", "G", 10.0),
+                ("L", "2", 19.0),
+                ("K", "2", 15.0),
+            ],
+        ),
+    ];
+    let mut d = vec![
+        src("s", 5.0, 0.0, dt("p5", "J", "1"), dt("gnd", "J", "2")),
+        dev(
+            "f",
+            DeviceKind::Series {
+                r: 0.05,
+                v_drop: 0.0,
+                a: dt("agnd", "F", "1"),
+                b: dt("gnd", "F", "2"),
+            },
+        ),
+        snk("l", 5.0, dt("p5", "L", "1"), dt("agnd", "L", "2")),
+    ];
+    if ldo {
+        nets.push(st(
+            "v18",
+            0,
+            30.0,
+            20.0,
+            2.0,
+            &[("U", "O", 10.0), ("K", "1", 15.0)],
+        ));
+        d.push(reg(
+            "u",
+            1.8,
+            RegulatorInput::Bias(0.0),
+            0.0,
+            dt("p5", "U", "I"),
+            dt("agnd", "U", "G"),
+            dt("v18", "U", "O"),
+            dt("agnd", "U", "G"),
+        ));
+        d.push(snk("k", 0.01, dt("v18", "K", "1"), dt("agnd", "K", "2")));
+    }
+    lim(problem(two_layers(), nets, d))
+}
+
+#[test]
+fn a_ground_behind_a_ferrite_keeps_its_supply_limit_when_a_regulator_returns_into_it() {
+    let (a, b) = (
+        solve_dc(&agnd_behind_ferrite(false)).expect("solves"),
+        solve_dc(&agnd_behind_ferrite(true)).expect("solves"),
+    );
+    for (r, what) in [(&a, "without regulator"), (&b, "with regulator")] {
+        let g = rail_of(r, "agnd");
+        // 5 A through 0.05 Ω plus the strip: over 5 % of 5 V
+        assert!(g.worst_drop > 0.25, "{what}: {}", g.worst_drop);
+        assert_eq!(g.limit_basis, 5.0, "{what}");
+        assert_eq!(g.measured_from[0].device, DeviceId("s".into()), "{what}");
+        let v: Vec<_> = r
+            .violations
+            .iter()
+            .filter(|v| v.at.net == key("agnd"))
+            .collect();
+        assert_eq!(v.len(), 1, "{what}: {:?}", r.violations);
+        assert!(v[0].value > 0.05, "{what}: {}", v[0].value);
+    }
+    assert!(
+        rel(
+            rail_of(&a, "agnd").worst_drop,
+            rail_of(&b, "agnd").worst_drop
+        ) < 0.01
+    );
+}
+
+#[test]
+fn a_shared_ground_judges_each_returning_supply_against_its_own_voltage() {
+    // 12 V with 1 A and 1.8 V with 10 mA return over one 1 mm ground strip; the 12 V return carries the drop
+    let nets = vec![
+        st("a", 0, 0.0, 20.0, 4.0, &[("J", "1", 0.0), ("L", "1", 19.0)]),
+        st(
+            "b",
+            0,
+            10.0,
+            20.0,
+            4.0,
+            &[("K", "1", 0.0), ("M", "1", 19.0)],
+        ),
+        st(
+            "gnd",
+            1,
+            0.0,
+            20.0,
+            1.0,
+            &[
+                ("J", "2", 0.0),
+                ("K", "2", 1.0),
+                ("L", "2", 19.0),
+                ("M", "2", 18.0),
+            ],
+        ),
+    ];
+    let mut pr = problem(
+        two_layers(),
+        nets,
+        vec![
+            src("s", 12.0, 0.0, dt("a", "J", "1"), dt("gnd", "J", "2")),
+            src("t", 1.8, 0.0, dt("b", "K", "1"), dt("gnd", "K", "2")),
+            snk("l", 1.0, dt("a", "L", "1"), dt("gnd", "L", "2")),
+            snk("m", 0.01, dt("b", "M", "1"), dt("gnd", "M", "2")),
+        ],
+    );
+    pr.limits.max_drop_fraction = Some(0.003);
+    let r = solve_dc(&pr).expect("solves");
+    let g = rail_of(&r, "gnd");
+    // 9.3 mV from either pin; 0.08 % of 12 V, 0.5 % of 1.8 V: the 1.8 V supply decides
+    assert_eq!(g.limit_basis, 1.8);
+    assert_eq!(g.measured_from.len(), 1);
+    assert_eq!(g.measured_from[0].device, DeviceId("t".into()));
+    assert_eq!(
+        r.violations
+            .iter()
+            .filter(|v| v.at.net == key("gnd"))
+            .count(),
+        1,
+        "{:?}",
+        r.violations
+    );
+}
+
+#[test]
+fn two_supplies_joined_by_a_diode_do_not_judge_each_other() {
+    // 5 V and 3.3 V, an ideal 0.3 V diode from 5 V into the 3.3 V rail (it is reverse biased by 1.4 V in its own
+    // terms, so it carries no current); neither rail drops
+    let nets = vec![
+        st("a", 0, 0.0, 20.0, 4.0, &[("J", "1", 0.0), ("D", "A", 19.0)]),
+        st(
+            "b",
+            0,
+            10.0,
+            20.0,
+            4.0,
+            &[("K", "1", 0.0), ("D", "K", 19.0), ("L", "1", 10.0)],
+        ),
+        st(
+            "gnd",
+            1,
+            0.0,
+            20.0,
+            20.0,
+            &[("J", "2", 0.0), ("K", "2", 1.0), ("L", "2", 10.0)],
+        ),
+    ];
+    let r = solve_dc(&lim(problem(
+        two_layers(),
+        nets,
+        vec![
+            src("s", 5.0, 0.0, dt("a", "J", "1"), dt("gnd", "J", "2")),
+            src("t", 3.3, 0.0, dt("b", "K", "1"), dt("gnd", "K", "2")),
+            dev(
+                "d",
+                DeviceKind::Resistor {
+                    r: 1e3,
+                    a: dt("a", "D", "A"),
+                    b: dt("b", "D", "K"),
+                },
+            ),
+            snk("l", 0.1, dt("b", "L", "1"), dt("gnd", "L", "2")),
+        ],
+    )))
+    .expect("solves");
+    assert_eq!(
+        (rail_of(&r, "a").limit_basis, rail_of(&r, "b").limit_basis),
+        (5.0, 3.3)
+    );
+    assert!(r.violations.is_empty(), "{:?}", r.violations);
+}

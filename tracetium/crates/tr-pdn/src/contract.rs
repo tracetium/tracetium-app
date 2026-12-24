@@ -457,13 +457,15 @@ pub struct BarrelResult {
 /// ids of the devices. A net can be judged in two roles, and is checked against the stricter of them:
 /// - as an output: the net on the output side (`pos`, `out_pos`) of a voltage source or regulator of at least
 ///   1 mV, with that device's `v` (`v_out`) as nominal, measured from the device's own return pin;
-/// - as a return: the net on the return side (`neg`, `out_neg`) of one, with a nominal of 0 V, judged against the
-///   lowest |voltage| among the devices that return into it and measured from their return pins.
+/// - as a return: the net on the return side (`neg`, `out_neg`) of one, with a nominal of 0 V, measured from the
+///   return pin of every device that returns into it, each judged against that device's own |voltage|; the
+///   reference with the largest fraction decides (and gives `limit_basis`).
 ///
 /// A ground that is the return of +5 V and, written as `pos` = ground and `neg` = VEE, also the output of a −5 V
 /// supply holds both roles: its rise against the +5 V return pin counts however the −5 V supply is written. Of the
 /// two, the role whose worst drop is the larger fraction of its basis decides the result (an output on equal
-/// terms). A net joined to no source or regulator takes the roles of the nets around it through series parts
+/// terms). A net that is no source's or regulator's output (also one that a regulator returns into, such as an
+/// analog ground behind a ferrite) takes the roles of the nets around it through series parts
 /// (ferrite, shunt, diode), less their `v_drop`: an output behind them is a rail of its own nominal however small,
 /// and over all paths the lowest |nominal| wins; a return behind them stays a return, judged against the voltage
 /// of its sources (not the diode's), over all paths the lowest. Where devices of equal |voltage| qualify (several

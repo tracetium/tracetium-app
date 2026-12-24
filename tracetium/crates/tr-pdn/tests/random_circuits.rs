@@ -742,7 +742,9 @@ impl Role {
 }
 
 /// Roles of every net by the contract. A net on the output of one device and the return of another has two: it must
-/// keep both limits. A net behind series parts takes the roles of the net that feeds it, the lowest voltage of several.
+/// keep both limits. A return is one role per voltage of the devices returning into it (each judged against its own
+/// device). A net without its own output takes the roles of the nets around it through series parts: an output by the
+/// lowest voltage of several, every return.
 fn roles(c: &Circuit, t: &Truth) -> Vec<Vec<Role>> {
     let mut out: Vec<Vec<Role>> = vec![Vec::new(); c.nets.len()];
     for (net, slot) in out.iter_mut().enumerate() {
@@ -759,22 +761,30 @@ fn roles(c: &Circuit, t: &Truth) -> Vec<Vec<Role>> {
                     }
                 }
             }
-            let Some(basis) = found.iter().map(|f| f.0).min_by(f64::total_cmp) else {
-                continue;
+            let mut bases: Vec<f64> = found.iter().map(|f| f.0).collect();
+            bases.sort_by(f64::total_cmp);
+            bases.dedup_by(|a, b| *a <= *b * (1.0 + 1e-9));
+            // an output: the lowest voltage; a return: every voltage
+            let keep = if supply {
+                bases.len().min(1)
+            } else {
+                bases.len()
             };
-            let refs = found
-                .iter()
-                .filter(|f| f.0 < basis * (1.0 + 1e-9))
-                .map(|f| f.1)
-                .collect();
-            slot.push(Role {
-                supply,
-                basis,
-                refs,
-            });
+            for &basis in &bases[..keep] {
+                let refs = found
+                    .iter()
+                    .filter(|f| (f.0 - basis).abs() <= basis * 1e-9)
+                    .map(|f| f.1)
+                    .collect();
+                slot.push(Role {
+                    supply,
+                    basis,
+                    refs,
+                });
+            }
         }
     }
-    let fixed: Vec<bool> = out.iter().map(|r| !r.is_empty()).collect();
+    let fixed: Vec<bool> = out.iter().map(|r| r.iter().any(|q| q.supply)).collect();
     for _ in 0..c.nets.len() {
         let mut next: Vec<Vec<Role>> = out.clone();
         for (net, slot) in next.iter_mut().enumerate().filter(|(k, _)| !fixed[*k]) {
@@ -800,7 +810,12 @@ fn roles(c: &Circuit, t: &Truth) -> Vec<Vec<Role>> {
                         },
                         refs: r.refs.iter().map(|&(z, a, s)| (z, a + rise, s)).collect(),
                     };
-                    match slot.iter_mut().find(|q| q.supply == r.supply) {
+                    // a return joins the role of the same basis or adds one
+                    let same = |q: &&mut Role| {
+                        q.supply == r.supply
+                            && (r.supply || (q.basis - r.basis).abs() <= r.basis * 1e-9)
+                    };
+                    match slot.iter_mut().find(same) {
                         None => slot.push(r),
                         Some(q) if r.basis < q.basis * (1.0 - 1e-9) => *q = r,
                         Some(q) if r.basis <= q.basis * (1.0 + 1e-9) => {
