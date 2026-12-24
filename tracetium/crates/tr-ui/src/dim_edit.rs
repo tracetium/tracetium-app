@@ -326,17 +326,17 @@ pub struct DeleteAsk {
     pub cut: bool,
 }
 
-/// QUEUE Q-131: the associative dimensions (not among `dims`) that reference an object of `objects` – the delete
-/// question is asked when this is not empty (Delete key, Edit › Delete, Edit › Cut, Ctrl+X).
+/// QUEUE Q-131: the associative dimensions (not among `dims`) that reference an object of `objects` that can be deleted
+/// – the delete question is asked when this is not empty (Delete key, Edit › Delete, Edit › Cut, Ctrl+X).
 pub fn referencing_unselected(
-    board: &tr_model::Board,
+    ed: &tr_edit::BoardEditor,
     objects: &[tr_model::ObjectId],
     dims: &[usize],
 ) -> Vec<(usize, Vec<usize>)> {
     if objects.is_empty() {
         return Vec::new();
     }
-    pd::dims_referencing(board, objects)
+    pd::dims_referencing(&ed.board, &ed.deletable(objects))
         .into_iter()
         .filter(|(k, _)| !dims.contains(k))
         .collect()
@@ -384,35 +384,19 @@ impl crate::TracetiumApp {
         }
         dims.sort_unstable();
         dims.dedup();
-        // the detached records are made on the board before the delete (indices as they are now)
-        let mut detached = Vec::new();
-        let mut lost = 0;
+        // the editor detaches the dimensions that stay; a radius or a diameter shows nothing without its arc
+        let unmeasured = |(k, refs): &&(usize, Vec<usize>)| {
+            !dims.contains(k) && pd::detach_dimension_refs(&ed.board, *k, refs).is_none()
+        };
+        let mut lost = Vec::new();
         if answer == DeleteAnswer::No {
-            for (k, refs) in &ask.referencing {
-                match pd::detach_dimension_refs(&ed.board, *k, refs) {
-                    _ if dims.contains(k) => {}
-                    Some((d, r, a)) => detached.push((*k, d, r, a)),
-                    // a radius or a diameter shows nothing without its arc
-                    None => {
-                        dims.push(*k);
-                        lost += 1;
-                    }
-                }
-            }
-            dims.sort_unstable();
+            lost.extend(ask.referencing.iter().filter(unmeasured).map(|(k, _)| *k));
         }
-        let depth = ed.undo_depth();
+        dims.extend(&lost);
+        dims.sort_unstable();
+        let lost = lost.len();
         let n = ed.delete_with_dimensions(&objects, &dims, label);
-        if ed.undo_depth() > depth && !detached.is_empty() {
-            ed.amend_last(|b| {
-                for (k, d, r, a) in &detached {
-                    // later indices moved down by the deleted dimensions before them
-                    let k2 = k - dims.iter().filter(|x| **x < *k).count();
-                    b.replace_dimension(k2, d.clone(), r.clone());
-                    b.set_dimension_associative(k2, *a);
-                }
-            });
-        }
+        ed.take_lost_references();
         let nd = ask.referencing.len();
         Some(match answer {
             DeleteAnswer::Yes => {
@@ -421,12 +405,29 @@ impl crate::TracetiumApp {
             _ if lost > 0 => format!(
                 "{label}: {} object(s), with {lost} dimension(s) that measured an arc and cannot stay without it; {} kept with their references detached",
                 n.saturating_sub(lost),
-                detached.len()
+                nd - lost
             ),
             _ => format!(
                 "{label}: {n} object(s); {nd} dimension(s) kept with their references detached"
             ),
         })
+    }
+
+    /// Messages: the dimensions that an edit without the delete question (Update PCB, an MCP tool)
+    /// left without an object they measured.
+    pub(crate) fn lost_reference_messages(&mut self) {
+        let Some(p) = self.project.as_mut() else {
+            return;
+        };
+        for (doc, board) in &mut p.boards {
+            let Ok(board) = board else { continue };
+            let n = board.ed.take_lost_references();
+            if n > 0 {
+                self.messages.push(format!(
+                    "{doc}: {n} dimension(s) measured an object that is gone – they keep their last points, no longer attached to it"
+                ));
+            }
+        }
     }
 
     /// Tools › Convert › Explode Dimension to Free Primitives: the selected dimensions of board `doc` now, else the

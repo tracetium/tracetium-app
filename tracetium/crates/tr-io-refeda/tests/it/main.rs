@@ -12,6 +12,7 @@ mod board_origin;
 mod board_shape_write;
 mod component_copy;
 mod dimension_kinds;
+mod dimension_objects;
 mod drc_options_write;
 mod eco_bodies;
 mod eco_library_shapes;

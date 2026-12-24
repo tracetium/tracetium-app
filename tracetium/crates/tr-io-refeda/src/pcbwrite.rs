@@ -3419,24 +3419,26 @@ fn plan(
                         orig.dimension_file_record(j) == e.dimension_file_record(k)
                     });
                     // what an attached dimension shows follows from its record and its object
-                    let follows = d.kind != 1 && e.dimension_is_associative(k);
+                    let follows = e.dimension_is_associative(k)
+                        || o.is_some_and(|j| orig.dimension_is_associative(j));
                     let edited = o.and_then(|_| {
                         let rec = e.dimension_file_record(k)?;
                         if same_record {
                             return None;
                         }
-                        if follows {
-                            return Some(rec.to_vec());
-                        }
                         let g = crate::pcbdoc::dimension_lines(
                             &tr_model::sch::Props(rec.to_vec()),
                             &map.copper,
                             e,
-                            None,
-                        )?;
+                            d.measured_arc,
+                        );
                         let mut rec = rec.to_vec();
-                        if &g != d {
-                            shift_dimension_kv(&mut rec, dimension_translation(&g, d)?);
+                        if g.as_ref() != Some(d) {
+                            match g.and_then(|g| dimension_translation(&g, d)) {
+                                Some(by) => shift_dimension_kv(&mut rec, by),
+                                None if follows => {}
+                                None => return None,
+                            }
                         }
                         Some(rec)
                     });
@@ -4406,11 +4408,9 @@ fn plan(
         // an attached dimension is drawn again when its object changes; its record says what it is
         let k =
             (0..e.dimensions().len()).find(|k| e.dimension_source(*k).map(|s| s as usize) == src);
-        if let Some(k) = k.filter(|k| src.is_some() && e.dimension_is_associative(*k)) {
-            if let Some(rec) = e
-                .dimension_file_record(k)
-                .filter(|_| e.dimensions()[k].kind != 1)
-            {
+        let attached = |k: usize| orig.dimension_is_associative(j) || e.dimension_is_associative(k);
+        if let Some(k) = k.filter(|k| src.is_some() && attached(*k)) {
+            if let Some(rec) = e.dimension_file_record(k) {
                 expect.replace_dimension(j, e.dimensions()[k].clone(), rec.to_vec());
             }
         }
@@ -5236,7 +5236,10 @@ pub fn write_pcbdoc(
     } else if rmap.nets.len() != reduced_map.nets.len() {
         Some("the nets of the file and of the board differ".to_string())
     } else {
-        board_difference_by_value(&rb, &reduced)
+        // a dimension of a removed object lost its reference in the file
+        let records = crate::pcbwrite_dims::records_read(&rb);
+        let shown = crate::pcbwrite_dims::as_read_back(&reduced, &reduced_map.copper, &records);
+        board_difference_by_value(&rb, shown.as_ref().unwrap_or(&reduced))
     };
     if let Some(why) = why {
         return Err(err(format!(
@@ -6363,6 +6366,7 @@ fn write_pcbdoc_on(
             arcs: &structure.del_arcs,
             pads: &structure.del_pads,
             tracks: &structure.del_tracks,
+            vias: &structure.del_vias,
         };
         if !(structure.del_dims.is_empty()
             && structure.move_dims.is_empty()

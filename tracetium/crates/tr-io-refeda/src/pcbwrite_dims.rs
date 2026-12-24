@@ -18,17 +18,21 @@ pub(crate) struct Gone<'a> {
     pub arcs: &'a BTreeSet<usize>,
     pub pads: &'a BTreeSet<usize>,
     pub tracks: &'a BTreeSet<usize>,
+    pub vias: &'a BTreeSet<usize>,
 }
 
 impl Gone<'_> {
     pub fn is_empty(&self) -> bool {
-        self.arcs.is_empty() && self.pads.is_empty() && self.tracks.is_empty()
+        [self.arcs, self.pads, self.tracks, self.vias]
+            .iter()
+            .all(|s| s.is_empty())
     }
 
     fn of_object(&self, id: &str) -> Option<&BTreeSet<usize>> {
         Some(match id.trim() {
             "1" => self.arcs,
             "2" => self.pads,
+            "3" => self.vias,
             "4" => self.tracks,
             _ => return None,
         })
@@ -76,7 +80,7 @@ fn renumbered(keys: &[(String, String)], gone: &Gone) -> Vec<(String, String)> {
 }
 
 /// A record body with the references of [`renumbered`], its other bytes unchanged; `None` when no reference changes.
-fn renumbered_body(body: &[u8], gone: &Gone) -> Option<Vec<u8>> {
+pub(crate) fn renumbered_body(body: &[u8], gone: &Gone) -> Option<Vec<u8>> {
     let keys = parse_props(body).0;
     let new = renumbered(&keys, gone);
     let mut changed = keys.iter().zip(&new).filter(|(a, b)| a != b).peekable();
@@ -128,8 +132,8 @@ fn with_references(
 }
 
 /// What a file with the objects of `edited` and the records `written` shows for its attached dimensions: each drawn
-/// again from its record. One
-/// whose arc is gone is not drawn, its record stays in the file. `None` when nothing differs from `edited`.
+/// again from its record. One whose arc is gone is not drawn, its record stays in the file. `None` when nothing differs
+/// from `edited`.
 pub(crate) fn as_read_back(
     edited: &Board,
     copper: &HashMap<u8, u8>,
@@ -138,7 +142,9 @@ pub(crate) fn as_read_back(
     let mut b = BoardBuilder::from_board(edited.clone());
     let mut changed = false;
     for k in (0..edited.dimensions().len()).rev() {
-        if !edited.dimension_is_associative(k) {
+        // a radius or a diameter is never free in the file: without its arc it has no length
+        let of_arc = matches!(edited.dimensions()[k].kind, 3 | 9 | 10);
+        if !of_arc && !edited.dimension_is_associative(k) {
             continue;
         }
         let kept = edited.dimension_source(k).and_then(|s| written.get(&s));
@@ -162,6 +168,15 @@ pub(crate) fn as_read_back(
         }
     }
     changed.then(|| b.build())
+}
+
+/// The records of the dimensions of a board as it was read, for [`as_read_back`].
+pub(crate) fn records_read(board: &Board) -> KeptRecords {
+    let record = |k| {
+        let keys = board.dimension_file_record(k)?;
+        Some((board.dimension_source(k)?, keys.to_vec()))
+    };
+    (0..board.dimensions().len()).filter_map(record).collect()
 }
 
 /// Edited file dimensions: `Dimensions6` record index → (index into `Board::dimensions`, edited record) – QUEUE Q-024.
@@ -211,21 +226,18 @@ fn dimension_coord_axis(k: &str) -> Option<usize> {
             .then(|| axis(r.chars().next()?))
             .flatten();
     }
-    let last = k.chars().last()?;
-    if let Some(mid) = k.strip_prefix("TEXT").map(|r| &r[..r.len() - 1]) {
-        if mid.chars().all(|c| c.is_ascii_digit()) {
-            return axis(last);
-        }
-    }
-    if let Some(r) = k.strip_prefix("REFERENCE") {
-        let r = &r[..r.len() - 1];
-        if let Some(n) = r.strip_suffix("POINT") {
-            if !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) {
-                return axis(last);
-            }
-        }
-    }
-    None
+    let name = k.strip_suffix(['X', 'Y'])?;
+    let digits = |n: &str| n.chars().all(|c| c.is_ascii_digit());
+    let reference = |n: &str| {
+        Some(
+            n.strip_prefix("REFERENCE")?
+                .strip_suffix("POINT")?
+                .to_string(),
+        )
+    };
+    let text = name.strip_prefix("TEXT").is_some_and(digits);
+    let point = reference(name).is_some_and(|n| !n.is_empty() && digits(&n));
+    (text || point).then(|| axis(k.chars().last()?)).flatten()
 }
 
 /// Shift every coordinate key of a dimension record by `d` (values written like the file: `1234.5678mil`).
@@ -340,8 +352,8 @@ pub(crate) fn drop_dimension_records(
     Ok((out, records))
 }
 
-/// One `Dimensions6` record of a dimension added in the editor: tag = its kind, length, `|K=V|…` with `VINDEXFORSAVE` = its
-/// index in the stream, NUL-terminated (corpus form).
+/// One `Dimensions6` record of a dimension added in the editor: tag = its kind, length, `|K=V|…` with `VINDEXFORSAVE`
+/// = its index in the stream, NUL-terminated (corpus form).
 pub(crate) fn new_dimension_record(
     rec: &[(String, String)],
     index: usize,

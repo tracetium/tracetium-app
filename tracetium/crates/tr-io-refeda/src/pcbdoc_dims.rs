@@ -326,6 +326,10 @@ impl<'a> Record<'a> {
         if kind == 3 && !named.iter().any(|k| self.keys.contains_key(*k)) {
             format.prefix = "R ".into();
         }
+        // the sign of a diameter cannot be left out: RefEDA puts it back for an empty prefix too
+        if matches!(kind, 9 | 10) && format.prefix.is_empty() {
+            format.prefix = "ø ".into();
+        }
         // an angle is written by a pattern with whole degrees, whatever TEXTPRECISION says
         if kind == 2 {
             if let Some((before, after)) = self.words("TEXTFORMAT").split_once("%d") {

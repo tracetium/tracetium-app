@@ -11,7 +11,8 @@ pub(super) fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
 
 /// Q-137: DimensionKinds/DimensionKinds.PrjPcb of the sample folder has one dimension of each kind that a file holds as
 /// a record only. A click on the arc of the angular one and on the line of the radial one selects them (Properties
-/// names the kind), the leader is exploded into free primitives, the arc of the radial one is deleted, saved. The
+/// names the kind), the leader is exploded into free primitives, another arc gets a radius
+/// in Properties that its diameter follows, the arc of the radial one is deleted, saved. The
 /// install tests look for the six records that stay and for the leader's words among the texts.
 fn dimension_kinds(arg: &str) -> Vec<(String, Step)> {
     let k = |name: &str, s: Step| (c(name), s);
@@ -64,6 +65,22 @@ fn dimension_kinds(arg: &str) -> Vec<(String, Step)> {
             "Messages: exploded",
             Step::WaitPrefix(c("Explode Dimension: 1 dimension(s) →")),
         ),
+        click(
+            "click the arc that the linear diameter measures",
+            2318.092,
+            397.394,
+        ),
+        k("Properties › Radius", Step::ClickFieldRightOf(c("Radius"))),
+        k(
+            "select the old radius",
+            Step::Key(egui::Key::A, egui::Modifiers::COMMAND),
+        ),
+        k("type 170mil", Step::Type(c("170mil"))),
+        k(
+            "Enter applies it",
+            Step::Key(egui::Key::Enter, egui::Modifiers::NONE),
+        ),
+        k("settle (radius applied)", Step::Frames(5)),
         // only the radius measures this arc; the dimensions of the later arcs get the new numbers of theirs
         click("click the arc that the radius measures", 1312.061, 431.596),
         k(

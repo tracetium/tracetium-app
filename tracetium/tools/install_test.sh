@@ -1843,13 +1843,13 @@ sheets_ok = sheets_ok and q113_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and q113_ok")
 print("Q-113 q113dims", uq113.get("ok"), uq113.get("steps_done"), "/", uq113.get("steps_total"), q113_saved, file=sys.stderr)
 # Q-137: q137kinds – the saved DimensionKinds.PcbDoc: six dimension records left (the leader exploded, the
-# radius gone with its arc), arc 2 now named as arc 1, the leader's words in Texts6
+# radius gone with its arc), arc 2 now named as arc 1, the diameter on the top of its smaller arc (500 + 170 mil), the leader's words in Texts6
 uq137 = json.load(open(os.path.join(sys.argv[6], "ui_script_q137kinds.json")))
 _q137f = os.path.join(sys.argv[6], "sample_q137kinds", "DimensionKinds", "DimensionKinds.PcbDoc")
 _q137d = _cfb_stream(_q137f, "Dimensions6/Data").decode("latin1")
 _q137t = _cfb_stream(_q137f, "Texts6/Data")
-q137_saved = [_q137d.count("DIMENSIONKIND=") == 6, "DIMENSIONKIND=4|" not in _q137d, "DIMENSIONKIND=3|" not in _q137d, "REFERENCE0PRIM=1|REFERENCE0OBJECTID=1|" in _q137d and "REFERENCE0PRIM=2|REFERENCE0OBJECTID=1|" not in _q137d, b"Fiducial" in _q137t]
-q137_ok = q137_saved == [True] * 5 and uq137.get("ok") is True and uq137.get("steps_done") == uq137.get("steps_total")
+q137_saved = [_q137d.count("DIMENSIONKIND=") == 6, "DIMENSIONKIND=4|" not in _q137d, "DIMENSIONKIND=3|" not in _q137d, "REFERENCE0PRIM=1|REFERENCE0OBJECTID=1|" in _q137d and "REFERENCE0PRIM=2|REFERENCE0OBJECTID=1|" not in _q137d, "REFERENCE0POINTY=670mil" in _q137d, b"Fiducial" in _q137t]
+q137_ok = q137_saved == [True] * 6 and uq137.get("ok") is True and uq137.get("steps_done") == uq137.get("steps_total")
 sheets_ok = sheets_ok and q137_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and q137_ok")
 print("Q-137 q137kinds", uq137.get("ok"), uq137.get("steps_done"), "/", uq137.get("steps_total"), q137_saved, file=sys.stderr)

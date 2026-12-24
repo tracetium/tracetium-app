@@ -7,7 +7,7 @@
 //! `layer u8 | flags u16 | net u16 | polygon u16 | component u16 | 4 bytes`, coordinates i32 in 1/10000 mil.
 
 pub use crate::pcbdoc_follow::{
-    detach_dimension_refs, dims_referencing, follow_associative, FollowedDimension,
+    detach_dimension_refs, dims_referencing, follow_associative, follow_edit, FollowedDimension,
 };
 use crate::records::parse_props;
 use std::collections::HashMap;
@@ -2653,8 +2653,12 @@ pub fn dimension_record_now(board: &Board, index: usize) -> Option<Vec<(String, 
     }
     let g = dimension_lines(&Props(rec.clone()), &editor_copper(board), board, None)?;
     if &g != d {
-        let sh = crate::pcbwrite_dims::dimension_translation(&g, d)?;
-        crate::pcbwrite::shift_dimension_record(&mut rec, sh);
+        match crate::pcbwrite_dims::dimension_translation(&g, d) {
+            Some(sh) => crate::pcbwrite::shift_dimension_record(&mut rec, sh),
+            // the object changed its size: what the record says is right
+            None if board.dimension_is_associative(index) => {}
+            None => return None,
+        }
     }
     Some(rec)
 }

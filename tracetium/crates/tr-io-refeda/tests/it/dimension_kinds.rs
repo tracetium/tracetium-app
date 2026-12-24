@@ -3,17 +3,18 @@
 
 use std::io::{Read, Write};
 use tr_io_refeda::pcbdoc::{
-    detach_dimension_refs, dims_referencing, follow_associative, read_pcbdoc_bytes, PcbReadStats,
+    detach_dimension_refs, dims_referencing, follow_edit, read_pcbdoc_bytes, PcbReadStats,
 };
 use tr_io_refeda::pcbwrite::write_pcbdoc;
 use tr_io_refeda::records::parse_props;
-use tr_model::{mil, Board, BoardBuilder, Dimension, Point};
+use tr_model::units::file_len;
+use tr_model::{mil, mm, Board, BoardBuilder, Dimension, Point};
 
 /// The keys of a record, in file order.
-type Keys = Vec<(String, String)>;
+pub type Keys = Vec<(String, String)>;
 
 /// The sample board, each `Dimensions6` record changed by `change`.
-fn sample(tag: &str, change: &dyn Fn(&mut Keys)) -> Vec<u8> {
+pub fn sample(tag: &str, change: &dyn Fn(&mut Keys)) -> Vec<u8> {
     let name = format!("tr_dimkinds_{tag}_{}.PcbDoc", std::process::id());
     let path = std::env::temp_dir().join(name);
     tr_io_refeda::sample_dims::write_dimension_kinds_pcbdoc(&path).unwrap();
@@ -22,7 +23,7 @@ fn sample(tag: &str, change: &dyn Fn(&mut Keys)) -> Vec<u8> {
     with_records(&bytes, change)
 }
 
-fn with_records(bytes: &[u8], change: &dyn Fn(&mut Keys)) -> Vec<u8> {
+pub fn with_records(bytes: &[u8], change: &dyn Fn(&mut Keys)) -> Vec<u8> {
     let mut file = cfb::CompoundFile::open(std::io::Cursor::new(bytes.to_vec())).unwrap();
     let mut old = Vec::new();
     let mut stream = file.open_stream("/Dimensions6/Data").unwrap();
@@ -48,7 +49,7 @@ fn with_records(bytes: &[u8], change: &dyn Fn(&mut Keys)) -> Vec<u8> {
     file.into_inner().into_inner()
 }
 
-fn read(bytes: &[u8]) -> (Board, PcbReadStats) {
+pub fn read(bytes: &[u8]) -> (Board, PcbReadStats) {
     read_pcbdoc_bytes("kinds", bytes).unwrap()
 }
 
@@ -62,7 +63,7 @@ fn written(tag: &str, board: &Board, bytes: &[u8]) -> Vec<u8> {
     out
 }
 
-fn of_kind<'b>(board: &'b Board, name: &str) -> &'b Dimension {
+pub fn of_kind<'b>(board: &'b Board, name: &str) -> &'b Dimension {
     let mut of = board.dimensions().iter();
     of.find(|d| d.kind_name() == Some(name)).expect(name)
 }
@@ -81,11 +82,11 @@ fn assert_line(d: &Dimension, (x0, y0): (f64, f64), (x1, y1): (f64, f64)) {
     assert!(found, "no line {x0},{y0} to {x1},{y1} in {:?}", d.lines);
 }
 
-fn words(d: &Dimension) -> Vec<&str> {
+pub fn words(d: &Dimension) -> Vec<&str> {
     d.texts().map(|t| t.text.as_str()).collect()
 }
 
-fn unattached(keys: &mut Keys) {
+pub fn unattached(keys: &mut Keys) {
     for (k, v) in keys {
         if k.ends_with("OBJECTSTRING") {
             *v = "NoObject".into();
@@ -266,16 +267,12 @@ fn a_damaged_value_never_stops_the_reader() {
 fn edited(board: &Board, edit: &dyn Fn(&mut BoardBuilder)) -> Board {
     let mut b = BoardBuilder::from_board(board.clone());
     edit(&mut b);
-    let after = b.build();
-    let mut b = BoardBuilder::from_board(after.clone());
-    for (k, d, keys) in follow_associative(board, &after) {
-        b.replace_dimension(k, d, keys);
-    }
+    follow_edit(board, &mut b);
     b.build()
 }
 
 /// What two readings of a dimension have in common: all but the id of the measured arc.
-fn shown(board: &Board) -> Vec<Dimension> {
+pub fn shown(board: &Board) -> Vec<Dimension> {
     let mut dimensions = board.dimensions().to_vec();
     dimensions.iter_mut().for_each(|d| d.measured_arc = None);
     dimensions
@@ -379,7 +376,7 @@ fn a_dimension_follows_the_object_it_measures() {
     assert_eq!(of_kind(&after, "Radial"), of_kind(&board, "Radial"));
 }
 
-fn key<'a>(board: &'a Board, index: usize, name: &str) -> &'a str {
+pub fn key<'a>(board: &'a Board, index: usize, name: &str) -> &'a str {
     let keys = board.dimension_file_record(index).unwrap();
     &keys.iter().find(|(k, _)| k == name).unwrap().1
 }
@@ -391,11 +388,11 @@ fn a_reference_stays_exactly_on_its_object() {
     let arcs: Vec<_> = board.arcs().iter().map(|a| a.id).collect();
     let pad = board.pads().iter().nth(1).unwrap().id;
     let track = board.tracks().iter().next().unwrap().id;
-    // 0.127 mm and 1.27 mm: no whole numbers of mils
-    let by = Point::mm(0.127, 1.27);
+    // no whole numbers of mils
+    let by = Point::new(file_len(mm(1.0)), file_len(mm(0.3333)));
     let after = edited(&board, &|b| {
         arcs.iter().for_each(|a| assert!(b.translate(*a, by)));
-        b.arc_mut(arcs[1]).unwrap().radius = tr_model::units::file_len(tr_model::mm(5.4321));
+        b.arc_mut(arcs[1]).unwrap().radius = file_len(mm(5.4321));
         assert!(b.translate(pad, by) && b.translate(track, by));
     });
     let out = written("exact", &after, &bytes);
