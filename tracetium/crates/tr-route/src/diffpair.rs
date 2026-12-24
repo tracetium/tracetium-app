@@ -1343,9 +1343,10 @@ pub fn tune_pair(
     tune_pair_arcs(obs, cp, st, route, target, ms, corner, 0)
 }
 
-/// [`tune_pair`] with arc corners of radius ≤ `arc_radius` on the meandered pair
-/// ([`crate::pairarc::round_route`]; corners too tight for concentric member arcs stay
-/// chamfered). The length error is measured on the rounded pair (exact arc lengths).
+/// [`tune_pair`] with arc corners: one round serpentine for both members as measured in RefEDA
+/// ([`crate::pairwave`]), the route's own corners with radius ≤ `arc_radius`. What it cannot
+/// reach takes the rounded bumps ([`crate::pairarc::round_route`]; corners too tight for
+/// concentric member arcs stay chamfered). The length error is measured on the rounded pair (exact arc lengths).
 #[allow(clippy::too_many_arguments)]
 pub fn tune_pair_arcs(
     obs: &dyn Obstacles,
@@ -1379,8 +1380,18 @@ pub fn tune_pair_arcs(
     let base_centre_len = path_length(&base_centre);
     let mut want = base_centre_len + (target - now);
     let mut best: Option<PairRoute> = None;
+    if arc_radius > 0 {
+        best =
+            crate::pairwave::wave_route(obs, &free, cp, st, route, target, ms, corner, arc_radius);
+    }
     // two passes: the members' offsets / stubs shift the mean slightly against the centreline
     for _ in 0..3 {
+        if best
+            .as_ref()
+            .is_some_and(|b| (mean(b) - target).abs() <= ms.tolerance)
+        {
+            break;
+        }
         let r = tune_path_skew(
             &free,
             cp,
@@ -3539,7 +3550,75 @@ impl<'w> PairTuneSession<'w> {
                 );
                 let mut best: Option<(f64, Cand)> = None;
                 let _plp = crate::prof::scope("pair.passes");
-                for _pass in 0..if arcs_on { 3 } else { 1 } {
+                // round bends: one serpentine for both members as measured in RefEDA; the rounded
+                // chamfered bumps below are for what it cannot reach, for shove and spanned arcs
+                let mut wave_target = goal - now;
+                let waves = arcs_on && full_ends && shove.is_none() && chords.is_empty();
+                for _ in 0..if waves { 2 } else { 0 } {
+                    let along: Vec<Pt> = if rev {
+                        centre.iter().rev().copied().collect()
+                    } else {
+                        centre.clone()
+                    };
+                    let msw = MeanderSettings {
+                        left_first: msx.left_first != rev,
+                        ..*msx
+                    };
+                    let Some(w) = crate::pairwave::pair_wave(
+                        obs,
+                        self.cp,
+                        &st,
+                        &along,
+                        wave_target,
+                        &msw,
+                        4 * ms.spacing,
+                    ) else {
+                        break;
+                    };
+                    let w = if rev { w.reversed() } else { w };
+                    let (left, right) = w.members;
+                    let ((mut am, aa), (mut bm, ba)) = if sgn < 0.0 {
+                        (left, right)
+                    } else {
+                        (right, left)
+                    };
+                    *am.first_mut().unwrap() = a0;
+                    *am.last_mut().unwrap() = a1;
+                    *bm.first_mut().unwrap() = f0;
+                    *bm.last_mut().unwrap() = f1;
+                    let (na, nb) = (splice(pa, s0, s1, ta, &am), splice(pb, t0, t1, tb, &bm));
+                    let mean = (crate::pairarc::member_length(&na, &aa)
+                        + ex(&na)
+                        + crate::pairarc::member_length(&nb, &ba)
+                        + ex(&nb))
+                        / 2.0;
+                    let err = mean - goal;
+                    placed.set(w.turns);
+                    if best.as_ref().is_none_or(|(e, _)| err.abs() < e.abs()) {
+                        let r = crate::tune::TuneResult {
+                            length: path_length(&w.centre),
+                            path: w.centre,
+                            status: TuneStatus::Reached,
+                            bumps: w.turns,
+                            arcs: Vec::new(),
+                        };
+                        best = Some((err, (r, am, bm, aa, ba)));
+                    }
+                    if err.abs() <= ms.tolerance / 2.0 {
+                        break;
+                    }
+                    wave_target -= err;
+                }
+                let reached = best
+                    .as_ref()
+                    .is_some_and(|(e, _)| e.abs() <= ms.tolerance / 2.0);
+                for _pass in 0..if reached {
+                    0
+                } else if arcs_on {
+                    3
+                } else {
+                    1
+                } {
                     crate::prof::count("pair.pass_n", 1.0);
                     let msc = MeanderSettings {
                         tolerance: ms.tolerance / 2.0,
@@ -3630,7 +3709,7 @@ impl<'w> PairTuneSession<'w> {
                     // the chamfered tune itself – taken as it is (the further passes, aimed for
                     // rounded corners, moved such a bump off its flush corner: arc board seed
                     // 116 kept its whole 0.7 mm skew)
-                    if !arcs_on || (unrounded && _pass == 0) {
+                    if !arcs_on || (unrounded && _pass == 0 && best.is_none()) {
                         best = Some((0.0, (r, am, bm, aa, ba)));
                         break;
                     }
