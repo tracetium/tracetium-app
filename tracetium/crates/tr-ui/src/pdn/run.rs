@@ -386,6 +386,11 @@ pub fn in_words(e: &PdnError, devices: &[Device]) -> RunError {
         PdnError::NoReturnPath { device } => {
             RunError::plain(format!("{}: no way back to the source", device.0))
         }
+        PdnError::TooManyReferences { net, .. } => RunError::plain(format!(
+            "{}: reached through series elements with too many different voltage drops to judge its rail; give parallel \
+             elements the same Fixed drop or take some of them out",
+            net.0
+        )),
         PdnError::NotConverged { .. } => RunError {
             text: "The calculation did not converge".into(),
             way: Some(WayOut::Coarse),
@@ -416,6 +421,17 @@ mod tests {
             device: DeviceId("U1".into()),
         };
         assert_eq!(in_words(&e, &[]).text, "U1: no way back to the source");
+        let e = PdnError::TooManyReferences {
+            net: NetKey("P3V3".into()),
+            count: 4097,
+        };
+        let e = in_words(&e, &[]);
+        let start = "P3V3: reached through series elements with too many different voltage drops";
+        assert!(e.text.starts_with(start), "{}", e.text);
+        assert!(e
+            .text
+            .contains("give parallel elements the same Fixed drop"));
+        assert_eq!(e.way, None);
         let e = PdnError::NotConverged {
             iterations: 9,
             residual: 1.0,
