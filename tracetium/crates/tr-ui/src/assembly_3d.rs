@@ -157,6 +157,7 @@ pub fn place(boards: &[(Transform, &Scene3d)]) -> Scene3d {
             },
         }));
         out.bodies += s.bodies;
+        out.bottom_bodies += s.bottom_bodies;
         out.models_ok += s.models_ok;
         out.models_failed += s.models_failed;
         out.mask += s.mask;
