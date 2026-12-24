@@ -55,6 +55,7 @@ mod board_reposition;
 mod board_rq115;
 mod board_rq126;
 mod board_rq136;
+mod board_select;
 mod board_shape;
 mod board_string_inplace;
 mod board_string_props;

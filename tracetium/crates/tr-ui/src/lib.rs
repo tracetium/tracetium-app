@@ -23,6 +23,7 @@ mod board_inplace;
 pub mod board_origin;
 mod board_pick_list;
 mod board_props;
+pub mod board_select;
 pub mod boardops;
 pub mod closecmd;
 pub mod complinks;
@@ -478,6 +479,8 @@ enum Action {
     FilterApply,
     /// Shift+C / right-click › Clear Filter / Filter panel › Clear Filter on this document (Q-097).
     ClearFilter(String),
+    /// Q-385: right-click › Deselect on a board.
+    Deselect(String, board_select::Deselect),
     /// New pour priorities of this board from Edit › Move on a board (Q-097): (board, priorities, undo label).
     PourOrder(String, Vec<(tr_model::PolygonId, u32)>, String),
     /// Place › Slice Polygon Pour: the path ended on this board and layer (Q-053).
@@ -3623,6 +3626,7 @@ impl TracetiumApp {
             }
         }
         self.pick_ignore_space(&ctx);
+        self.end_waiting_select(&ctx);
         let (now, letters) = ctx.input(|i| {
             let letters: String = i
                 .events
@@ -5699,6 +5703,9 @@ impl TracetiumApp {
                     if let Some(said) = cross_probe::status(&ctx, self.tool.as_ref()) {
                         hint = said;
                     }
+                    if let Some(waits) = board_select::status(self.area_mode, self.pick_cmd) {
+                        hint = waits;
+                    }
                     if matches!(self.tool, Some(Tool::Wire(_)) | Some(Tool::Bus(_))) {
                         // the wire placement mode (Q-017: Shift+Space cycles, Space Start / End)
                         let d = &self.sheet_defaults;
@@ -5973,6 +5980,7 @@ impl TracetiumApp {
                     self.filter_panel_apply();
                 }
                 Action::Align(d, c) => self.align_command(&d, c),
+                Action::Deselect(d, cmd) => self.deselect(&d, cmd),
                 Action::ClearFilter(d) => {
                     self.clear_result_filter(&d);
                 }
@@ -8251,10 +8259,7 @@ impl TracetiumApp {
                         ("Touching Rectangle", AreaMode::Touching),
                     ] {
                         if ui.button(label).clicked() {
-                            self.area_mode = Some(m);
-                            self.messages.push(format!(
-                                "Select {label}: drag the rectangle on the document"
-                            ));
+                            self.start_area(m);
                             ui.close();
                         }
                     }
@@ -8275,6 +8280,7 @@ impl TracetiumApp {
                         }
                         ui.close();
                     }
+                    self.board_select_menu(ui); // Q-373
                     // Q-043 spec §5 (KB-0142): what a changed board shape left outside
                     let board = self.active_board.clone();
                     // Q-371 (P-pcb-0003): the copper connected to the clicked copper object, click after click
@@ -8294,6 +8300,7 @@ impl TracetiumApp {
                     }
                 });
             });
+            self.deselect_menu(ui); // Q-385
             // Q-025: Find Similar Objects (sheets + boards) and the drawing-order commands (sheets) take the next click
             let (on_sheet, on_board) = match (self.active_doc.as_deref(), self.project.as_ref()) {
                 (Some(d), Some(p)) => (
@@ -12767,6 +12774,7 @@ impl Viewer<'_> {
             let touching = now.x < origin.x;
             if cancel {
                 ui.memory_mut(|m| m.data.remove::<egui::Pos2>(egui::Id::new(("rubber0", doc))));
+                *self.area_mode = None;
             } else if down {
                 rubber_frame = Some((egui::Rect::from_two_pos(origin, now), touching));
             } else {
@@ -13055,6 +13063,11 @@ impl Viewer<'_> {
                 }
             }
         }
+        // a right-click cancels a waiting area selection and nothing else
+        let area_ends = self.area_mode.is_some() && resp.secondary_clicked();
+        if area_ends {
+            *self.area_mode = None;
+        }
         // Q-025: a right-click cancels a command that waits for an object click
         if self.pick_cmd.is_some() && resp.secondary_clicked() {
             *self.pick_cmd = None;
@@ -13063,6 +13076,7 @@ impl Viewer<'_> {
         // idle right-click (no tool, no drag; a right-drag still pans): context menu at the object under the pointer
         if self.tool.is_none()
             && !probing
+            && !area_ends
             && self.pick_cmd.is_none()
             && !ed.dragging()
             && !was_dragging
@@ -14940,6 +14954,8 @@ pub enum PickCmd {
     SelectPhysicalConnection { single_layer: bool },
     /// Design › Create Sheet From Sheet Symbol (Q-382): the clicked sheet symbol gets its child sheet.
     SheetFromSymbol,
+    /// Edit › Select › Toggle Selection (board; Q-373): every click works like Shift+click.
+    ToggleSelection,
 }
 
 impl PickCmd {
@@ -14951,6 +14967,7 @@ impl PickCmd {
             PickCmd::BringToFrontOf { .. } => "Bring To Front Of",
             PickCmd::SendToBackOf { .. } => "Send To Back Of",
             PickCmd::SheetFromSymbol => sheet_from::SHEET_FROM_SYMBOL,
+            PickCmd::ToggleSelection => "Toggle Selection",
             c => c.copper_label(),
         }
     }
@@ -15008,6 +15025,9 @@ pub enum AreaMode {
     Inside,
     Outside,
     Touching,
+    /// Edit › Deselect (board; Q-385).
+    DeselectInside,
+    DeselectOutside,
 }
 
 /// Apply a finished area selection: `inside` / `touching` = the objects the rectangle holds / touches, `all` = every
@@ -15022,6 +15042,8 @@ fn apply_area<T: PartialEq + Copy>(
     add: bool,
 ) {
     let hits = match mode {
+        // `board_select::deselect_area` has taken the objects out
+        Some(AreaMode::DeselectInside | AreaMode::DeselectOutside) => return,
         Some(AreaMode::Inside) => inside,
         Some(AreaMode::Touching) => touching(),
         Some(AreaMode::Outside) => all().into_iter().filter(|x| !inside.contains(x)).collect(),
@@ -16921,14 +16943,11 @@ impl Viewer<'_> {
             // Q-097: right-click › Clear Filter while a Find Similar / Filter result is masked or dimmed (with pours,
             // nets or parts selected the entry heads the menu below)
             let power_menu = self.power.in_menus && pdn::app::copper_selected(lb.board(), &sel_ids);
-            let selection_menu =
-                pours_selected || !sel_nets.is_empty() || comps_selected || power_menu;
-            if rf.is_some()
-                && !selection_menu
-                && !board_tool
-                && !stamp_on
-                && self.pick_cmd.is_none()
-            {
+            let selection_menu = !sel.is_empty()
+                || !project::dims_valid(dims_map, doc, lb.board().dimensions().len()).is_empty();
+            // a right-click that ends a waiting command opens no menu
+            let waits = self.area_mode.is_some() || self.pick_cmd.is_some();
+            if rf.is_some() && !selection_menu && !board_tool && !stamp_on && !waits {
                 resp.context_menu(|ui| {
                     if ui.button("Clear Filter  Shift+C").clicked() {
                         self.actions.push(Action::ClearFilter(doc.to_string()));
@@ -16936,7 +16955,8 @@ impl Viewer<'_> {
                     }
                 });
             }
-            if (pours_selected || !sel_nets.is_empty() || comps_selected || power_menu)
+            if selection_menu
+                && !waits
                 && !board_tool
                 && !stamp_on
                 && !handle_held
@@ -17052,6 +17072,9 @@ impl Viewer<'_> {
                             }
                         });
                     }
+                    let cmd = board_select::context_menu(ui, st.current); // Q-385
+                    self.actions
+                        .extend(cmd.map(|c| Action::Deselect(doc.to_string(), c)));
                     if !pours_selected {
                         return;
                     }
@@ -17263,11 +17286,18 @@ impl Viewer<'_> {
                 });
             // Q-025 / Q-097: Find Similar Objects waits for the reference object, Edit › Move on a board for a polygon
             // pour (a click on empty space keeps waiting); several objects under the click open the overlap chooser
-            let picking = self.pick_cmd.is_some();
-            if picking && resp.secondary_clicked() {
+            if waits && resp.secondary_clicked() {
                 *self.pick_cmd = None;
                 *self.pick_choice = None;
+                *self.area_mode = None;
             }
+            // Q-373: Toggle Selection takes a plain click as a Shift+click, and a drag draws a frame
+            let toggling = board_select::toggling(*self.pick_cmd);
+            let picking = self.pick_cmd.is_some() && !toggling;
+            let mods = egui::Modifiers {
+                shift: mods.shift || toggling,
+                ..mods
+            };
             // Q-397: without a waiting command the open list belongs to a plain click
             let mine = self.pick_choice.as_ref().is_some_and(|c| c.doc == doc);
             if mine && !picking {
@@ -17526,7 +17556,7 @@ impl Viewer<'_> {
             if resp.drag_started_by(egui::PointerButton::Primary)
                 && !board_tool
                 && !stamp_on
-                && self.area_mode.is_some()
+                && (self.area_mode.is_some() || toggling)
             {
                 if let Some(pos) = resp.interact_pointer_pos() {
                     let origin = ui.input(|i| i.pointer.press_origin()).unwrap_or(pos);
@@ -17944,6 +17974,7 @@ impl Viewer<'_> {
                     });
                 }
                 if cancel {
+                    *self.area_mode = None;
                 } else if down {
                     ui.memory_mut(|m| {
                         m.data.insert_temp(
@@ -17979,7 +18010,15 @@ impl Viewer<'_> {
                         },
                         add,
                     );
-                    dims_map.insert(doc.to_string(), (ndim, dsel));
+                    let mut gs = grids::guide_selection(ui.ctx(), doc);
+                    // Q-385: Deselect Inside / Outside Area
+                    let mut picked = board_select::Picked {
+                        ids: std::mem::take(sel),
+                        dims: dsel,
+                    };
+                    board_select::deselect_area(b, mode, area, &mut picked, &mut gs);
+                    *sel = picked.ids;
+                    dims_map.insert(doc.to_string(), (ndim, picked.dims));
                     apply_area(
                         sel,
                         mode,
@@ -18018,7 +18057,6 @@ impl Viewer<'_> {
                     );
                     // Q-128: snap guides join an area selection – inside: point guides in the frame; touching: also
                     // the linear guides crossing it (same modes, Shift / Ctrl add)
-                    let mut gs = grids::guide_selection(ui.ctx(), doc);
                     // Q-136: no guides when the Selection Filter's "Other" is off
                     let no_guides: &[tr_model::SnapGuide] = &[];
                     let guides = if sf.allows_dimensions() {
@@ -20937,7 +20975,9 @@ fn sheet_pick_apply(
 ) -> Option<PickCmd> {
     match cmd {
         // a board command (Q-371, Q-372): a click on a sheet ends it
-        PickCmd::SelectConnectedCopper | PickCmd::SelectPhysicalConnection { .. } => None,
+        PickCmd::SelectConnectedCopper
+        | PickCmd::SelectPhysicalConnection { .. }
+        | PickCmd::ToggleSelection => None,
         PickCmd::SheetFromSymbol => {
             let hit = sheet_from::symbol_of(&ed.sheet, &[id]);
             match hit {
@@ -21072,7 +21112,9 @@ fn board_pick_apply(
         }
         // a sheet command never gets here with a pour (Q-382)
         PickCmd::FindSimilar | PickCmd::SheetFromSymbol => None,
-        PickCmd::SelectConnectedCopper | PickCmd::SelectPhysicalConnection { .. } => None,
+        PickCmd::SelectConnectedCopper
+        | PickCmd::SelectPhysicalConnection { .. }
+        | PickCmd::ToggleSelection => None,
     }
 }
 

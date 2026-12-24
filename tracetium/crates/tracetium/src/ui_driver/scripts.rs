@@ -12,6 +12,7 @@ mod lib_update_scripts;
 mod net_colour_scripts;
 mod reposition_scripts;
 mod save_scripts;
+mod select_scripts;
 mod sheet_from_scripts;
 
 type Lookup = fn(&str, &str) -> Option<Vec<(String, Step)>>;
@@ -31,6 +32,7 @@ pub(super) const MODULES: &[Lookup] = &[
     reposition_scripts::script,
     save_scripts::script,
     sheet_from_scripts::script,
+    select_scripts::script,
 ];
 
 pub(super) fn by_name(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
