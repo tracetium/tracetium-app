@@ -564,6 +564,20 @@ $samplePr = Join-Path $Out "sample_pair"
 $upF = Join-Path $Out "ui_script_pair.json"
 $up = Read-Json $upF
 $sheetsOk = $sheetsOk -and ($up.ok -eq $true) -and ($up.steps_done -eq $up.steps_total); Note-Sheets 'install_test.ps1:222 $sheetsOk = $sheetsOk -and ($up.ok -eq $true) -and ($up.steps_done -eq $up.steps_total)'
+# Q-503: Reports > Board Information... and Net Lengths...: the CSV files of the sample board (40 x 30 mm, one via, one
+# through pad, SIG = one straight track of 9.398 mm)
+$ubrF = Join-Path $Out "ui_script_boardreports.json"
+$ubr = Read-Json $ubrF
+function Get-ReportLines([string]$name) {
+  $f = Join-Path (Join-Path (Join-Path $Out "sample_boardreports") "Project Outputs for Demo") "$name.csv"
+  if (Test-Path $f) { return @(Get-Content $f -Encoding UTF8) }
+  return @()
+}
+$brGeneral = @(Get-ReportLines "Board Information - Demo - General")
+$brHoles = @(Get-ReportLines "Board Information - Demo - Holes" | Select-Object -Skip 1 | ForEach-Object { $_.Split(",")[0] })
+$brSig = @(Get-ReportLines "Net Lengths - Demo - Nets" | Where-Object { $_.StartsWith("SIG,") } | ForEach-Object { $_.Split(",")[2] })
+$boardreportsOk = ($brGeneral -contains "Board width,40.000,mm") -and ($brGeneral -contains "Board height,30.000,mm") -and (($brHoles -join " ") -eq "0.305 1.016") -and (($brSig -join " ") -eq "9.398")
+$sheetsOk = $sheetsOk -and ($ubr.ok -eq $true) -and ($ubr.steps_done -eq $ubr.steps_total) -and $boardreportsOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and ($ubr.ok -eq $true) -and ($ubr.steps_done -eq $ubr.steps_total) -and $boardreportsOk'
 $sampleLb = Join-Path $Out "sample_lib"
 $ulF = Join-Path $Out "ui_script_library.json"
 $ul = Read-Json $ulF

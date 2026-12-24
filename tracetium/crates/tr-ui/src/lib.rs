@@ -23,6 +23,7 @@ mod board_inplace;
 pub mod board_origin;
 mod board_pick_list;
 mod board_props;
+pub mod board_report;
 pub mod boardops;
 pub mod closecmd;
 pub mod complinks;
@@ -1887,6 +1888,10 @@ pub struct TracetiumApp {
     pub autotune: Option<route::AutoTuneWindow>,
     /// Tools › Polygon Pours › Polygon Manager… window (QUEUE Q-023).
     pub pour_manager: Option<pour_manager::PourManager>,
+    /// Q-503: Reports › Board Information….
+    pub board_info: Option<board_report::ReportWindow>,
+    /// Q-503: Reports › Net Lengths….
+    pub net_lengths: Option<board_report::ReportWindow>,
     /// Q-102: the Edit Net window (right-click › Net Actions › Edit Net…).
     pub edit_net: Option<editnet::EditNet>,
     /// Wall times of the router sessions' preview updates of this run, per session kind (Q-042 spec §7).
@@ -2063,6 +2068,8 @@ impl TracetiumApp {
             matched: None,
             autotune: None,
             pour_manager: None,
+            board_info: None,
+            net_lengths: None,
             edit_net: None,
             preview_times: route::PreviewTimes::default(),
             drc_run: None,
@@ -6137,6 +6144,7 @@ impl TracetiumApp {
         self.matched_lengths_window(ui);
         self.auto_tune_window(ui);
         self.pour_manager_window(ui);
+        self.board_report_windows(ui);
         self.edit_net_window(ui);
         self.locked_ask_window(ui);
         self.annotate_window(ui);
@@ -9938,6 +9946,7 @@ impl TracetiumApp {
                 self.tool = Some(Tool::BoardMeasure(None));
                 ui.close();
             }
+            self.board_report_menu(ui);
             ui.separator();
             if ui
                 .add_enabled(board.is_some(), egui::Button::new("Bill of Materials"))

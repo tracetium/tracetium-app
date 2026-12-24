@@ -308,6 +308,19 @@ note_sheets("install_test.sh sheets_ok = sheets_ok and utr.get(\"ok\") is True a
 up = json.load(open(os.path.join(sys.argv[6], "ui_script_pair.json")))
 sheets_ok = sheets_ok and up.get("ok") is True and up.get("steps_done") == up.get("steps_total")
 note_sheets("install_test.sh sheets_ok = sheets_ok and up.get(\"ok\") is True and up.get(\"steps_done\") == up.get(\"steps_total\")")
+# Q-503: Reports › Board Information… and Net Lengths…: the CSV files of the sample board (40 x 30 mm, one via, one
+# through pad, SIG = one straight track of 9.398 mm)
+ubr = json.load(open(os.path.join(sys.argv[6], "ui_script_boardreports.json")))
+def _report_rows(name):
+    path = os.path.join(sys.argv[6], "sample_boardreports", "Project Outputs for Demo", name + ".csv")
+    return [l.split(",") for l in open(path, encoding="utf-8").read().splitlines()] if os.path.exists(path) else []
+_br_general = _report_rows("Board Information - Demo - General")
+_br_holes = _report_rows("Board Information - Demo - Holes")
+_br_nets = _report_rows("Net Lengths - Demo - Nets")
+boardreports_ok = (["Board width", "40.000", "mm"] in _br_general and ["Board height", "30.000", "mm"] in _br_general
+    and [r[0] for r in _br_holes[1:]] == ["0.305", "1.016"] and [r[2] for r in _br_nets if r[0] == "SIG"] == ["9.398"])
+sheets_ok = sheets_ok and ubr.get("ok") is True and ubr.get("steps_done") == ubr.get("steps_total") and boardreports_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and ubr.get(\"ok\") is True and ubr.get(\"steps_done\") == ubr.get(\"steps_total\") and boardreports_ok")
 ul = json.load(open(os.path.join(sys.argv[6], "ui_script_library.json")))
 libs_changed = int(open(os.path.join(sys.argv[6], "libs_changed.txt")).read().strip())
 sheets_ok = sheets_ok and ul.get("ok") is True and ul.get("steps_done") == ul.get("steps_total") and libs_changed == 2
