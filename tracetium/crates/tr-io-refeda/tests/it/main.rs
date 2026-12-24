@@ -25,6 +25,7 @@ mod new_object_defaults;
 mod outjob;
 mod pad_via_mask_records;
 mod pad_via_masks_round_trip;
+mod paste_switch;
 mod pcb_write;
 mod pcblib;
 mod polygon_closing_vertex;

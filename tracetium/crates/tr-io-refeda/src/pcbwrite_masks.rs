@@ -10,10 +10,13 @@
 //!
 //! Measured in the reference tool 26.10.1 (Q-284, 2026-12-23): manual, tented, separate sides and back to the rules.
 //! Files written here open there with the masks they were given; "no opening" shows as a manual value and has none.
+//! A changed paste also sets its switch (geometry byte 185, see `pcbdoc::PAD_PASTE_SWITCH`).
 //! Known limit: a paste value of a through-hole pad whose geometry block has only 103 bytes is switched off there.
 
 use super::*;
-use crate::pcbdoc::{PAD_NO_OPENING, VIA_TENTED_BOTTOM, VIA_TENTED_TOP};
+use crate::pcbdoc::{
+    PAD_NO_OPENING, PAD_PASTE_SWITCH, PASTE_BOTTOM, PASTE_TOP, VIA_TENTED_BOTTOM, VIA_TENTED_TOP,
+};
 use tr_model::{Expansion, Side};
 
 /// Mode byte of a manual value.
@@ -25,6 +28,11 @@ const MODE_FROM_RULES: u8 = 1;
 const PAD_PASTE: (usize, usize) = (86, 101);
 const PAD_SOLDER: (usize, usize) = (90, 102);
 const PAD_MASK_END: usize = 103;
+/// Value of the paste switch: the value next to it counts / no value (as the tool writes them).
+const PASTE_VALUE: u8 = 3;
+const PASTE_NO_VALUE: u8 = 1;
+/// Layer byte of a through-hole pad.
+const THROUGH_HOLE: u8 = 74;
 /// Flag byte "the bottom side has its own solder value" of a through-hole pad and of a via; the value follows it.
 /// Shorter records have neither.
 const PAD_BOTTOM: usize = 120;
@@ -171,12 +179,14 @@ fn patch_pad(g: &mut [u8], m: &MaskPatch) -> crate::Result<()> {
         ));
     }
     if let Some(p) = m.paste {
+        let was_manual = g[PAD_PASTE.1] == MODE_MANUAL;
         put_mask(g, PAD_PASTE, &p)?;
+        put_paste_switch(g, &p, was_manual);
     }
     if let Some(p) = m.solder {
         let was_manual = g[PAD_SOLDER.1] == MODE_MANUAL;
         put_mask(g, PAD_SOLDER, &p)?;
-        if g[0] == 74 {
+        if g[0] == THROUGH_HOLE {
             put_bottom(g, PAD_BOTTOM, p.bottom)?;
         }
         let (top, bottom) = tenting(g);
@@ -232,6 +242,26 @@ fn put_mask(g: &mut [u8], (value, mode): (usize, usize), p: &Setting) -> crate::
     set_i32(g, value, p.value.into())?;
     g[mode] = to;
     Ok(())
+}
+
+/// The paste switch that goes with a changed paste. A block that ends before it has none.
+fn put_paste_switch(g: &mut [u8], p: &Setting, was_manual: bool) {
+    const SIDES: u8 = PASTE_TOP | PASTE_BOTTOM;
+    let hole = g[0] == THROUGH_HOLE;
+    let Some(b) = g.get_mut(PAD_PASTE_SWITCH) else {
+        return;
+    };
+    let (keep, new) = match p.own {
+        // a through-hole pad with paste on one side only keeps that: the model does not know it, so it was not edited
+        Expansion::Manual(_) if hole && was_manual && *b & SIDES != 0 => (*b & SIDES, PASTE_VALUE),
+        Expansion::Manual(_) if hole => (SIDES, PASTE_VALUE),
+        Expansion::Manual(_) => (0, PASTE_VALUE),
+        Expansion::None => (0, PASTE_NO_VALUE),
+        // a surface pad has paste by the rules; for a through-hole pad only the rule itself counts
+        Expansion::FromRules => (0, if hole { PASTE_NO_VALUE } else { PASTE_VALUE }),
+    };
+    // the bits above were never seen set and stay
+    *b = (*b & 0xe0) | keep | new;
 }
 
 /// One value for both sides: the flag of a separate bottom value off, and the value there as the tool writes it.
