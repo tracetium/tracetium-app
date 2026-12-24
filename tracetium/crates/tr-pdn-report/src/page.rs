@@ -6,8 +6,7 @@ use std::fmt::Write as _;
 
 use tr_pdn::{
     BarrelResult, DcProblem, DcResult, DeviceKind, DeviceTerminal, LayerField, LayerIndex,
-    Location, NetKey, PinRef, Point, RailResult, RegulatorInput, Terminal, Violation,
-    ViolationKind,
+    Location, NetKey, PinRef, Point, RailResult, RegulatorInput, Violation, ViolationKind,
 };
 
 use crate::ac;
@@ -781,21 +780,9 @@ impl<'a> Page<'a> {
 
     /// Plated holes inside a pad that touches several layers: the component's pin joins these layers.
     fn filled_holes(&self) -> BTreeSet<(&'a NetKey, &'a str)> {
-        let mut out = BTreeSet::new();
-        for net in &self.problem.nets {
-            let pads: Vec<_> = net
-                .terminals
-                .iter()
-                .filter(|t| t.contacts.len() > 1)
-                .collect();
-            for b in &net.barrels {
-                let inside = |t: &&Terminal| t.contacts.iter().any(|c| in_box(b.at, &c.poly.outer));
-                if pads.iter().any(inside) {
-                    out.insert((&net.net, b.id.as_str()));
-                }
-            }
-        }
-        out
+        let nets = self.problem.nets.iter();
+        nets.flat_map(|n| n.pin_holes().into_iter().map(move |id| (&n.net, id)))
+            .collect()
     }
 
     fn inputs(&mut self) {
@@ -1126,14 +1113,6 @@ fn largest_first(a: f64, b: f64) -> Ordering {
         (false, false) => b.total_cmp(&a),
         (a, b) => b.cmp(&a),
     }
-}
-
-/// The point lies in the bounding box of the ring.
-fn in_box(p: Point, ring: &[Point]) -> bool {
-    let within = |v: f64, of: fn(&Point) -> f64| {
-        ring.iter().any(|q| of(q) <= v) && ring.iter().any(|q| of(q) >= v)
-    };
-    within(p.x, |q| q.x) && within(p.y, |q| q.y)
 }
 
 /// Voltage of the mesh node nearest to a place the solver reports.

@@ -1,5 +1,6 @@
 //! The tables of a result (docs/pdn-ui.md, section 3.8): rows of text with what to sort them by and the place a
-//! double-click jumps to. Worked out once, on the worker thread.
+//! double-click jumps to. Worked out once, on the worker thread. The verdict stands near the net: a docked panel shows
+//! the first columns only.
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
@@ -319,17 +320,17 @@ fn rails(a: &Analysis) -> Table {
         Row {
             cells: vec![
                 Cell::text(&r.net.0),
-                Cell::number(volts(r.nominal), r.nominal),
-                voltage.map_or(Cell::text("–"), |v| Cell::number(volts(v), v)),
                 Cell::number(volts(r.worst_drop), r.worst_drop),
                 Cell::number(percent(share(r)), share(r)),
+                state(over, limit),
+                Cell::number(volts(r.nominal), r.nominal),
+                voltage.map_or(Cell::text("–"), |v| Cell::number(volts(v), v)),
+                Cell::number(watts(r.copper_power), r.copper_power),
                 Cell::text(format!(
                     "{} on {}",
                     place_text(&a.board, place.at),
                     a.layer(r.worst_at.layer)
                 )),
-                Cell::number(watts(r.copper_power), r.copper_power),
-                state(over, limit),
             ],
             place: Some(place),
             over,
@@ -338,13 +339,13 @@ fn rails(a: &Analysis) -> Table {
     Table {
         heads: vec![
             "Net",
-            "Nominal",
-            "Worst Voltage",
             "Drop",
             "Drop in %",
-            "Where",
-            "Copper Loss",
             "State",
+            "Nominal",
+            "Worst Voltage",
+            "Copper Loss",
+            "Where",
         ],
         rows: all.into_iter().map(row).collect(),
     }
@@ -411,13 +412,15 @@ fn pins(a: &Analysis) -> Table {
     }
 }
 
-/// The hole of a component pin: its current goes through the pin, not only through the wall.
-fn is_pin(id: &str) -> bool {
-    id.starts_with("pad:")
+/// The holes of component pins: the current in their wall is not known.
+fn pin_holes(a: &Analysis) -> BTreeSet<(&NetKey, &str)> {
+    let nets = a.problem.nets.iter();
+    nets.flat_map(|n| n.pin_holes().into_iter().map(move |id| (&n.net, id)))
+        .collect()
 }
 
 fn barrel_name(b: &Board, barrel: &Barrel) -> String {
-    match object(&barrel.id).filter(|_| is_pin(&barrel.id)) {
+    match object(&barrel.id).filter(|_| barrel.id.starts_with("pad:")) {
         Some(id) => pad_name(b, PadId(id.0)),
         None => format!("Via {}", place_text(b, model_point(barrel.at))),
     }
@@ -434,9 +437,14 @@ fn vias(a: &Analysis) -> Table {
         .collect();
     let mut all: Vec<_> = a.result.barrels.iter().collect();
     all.sort_by(|x, y| y.current.total_cmp(&x.current));
+    let filled = pin_holes(a);
     let row = |r: &tr_pdn::BarrelResult| {
         let barrel = barrels.get(&(&r.net, r.id.as_str())).copied();
-        let pin = is_pin(&r.id);
+        let pin = filled.contains(&(&r.net, r.id.as_str()));
+        let known = |text: String, v: f64| match pin {
+            true => Cell::text("–"),
+            false => Cell::number(text, v),
+        };
         let over = !pin && most.is_some_and(|m| r.current > m);
         let layers = barrel.map_or("?".into(), |b| {
             format!("{} – {}", a.layer(b.from), a.layer(b.to))
@@ -446,8 +454,8 @@ fn vias(a: &Analysis) -> Table {
                 Cell::text(barrel.map_or("?".into(), |b| barrel_name(&a.board, b))),
                 Cell::text(&r.net.0),
                 Cell::text(layers),
-                Cell::number(amperes(r.current), r.current),
-                Cell::number(volts(r.voltage_drop), r.voltage_drop),
+                known(amperes(r.current), r.current),
+                known(volts(r.voltage_drop), r.voltage_drop),
                 match pin {
                     true => Cell::number("Component pin, not checked".into(), 1.0),
                     false => state(over, limit),
@@ -532,16 +540,16 @@ fn violations(a: &Analysis) -> Table {
             cells: vec![
                 Cell::text(t.what),
                 Cell::text(&v.at.net.0),
-                Cell::text(format!("{at} on {}", a.layer(v.at.layer))),
                 Cell::number(t.value, v.value),
                 Cell::number(t.limit, v.limit),
+                Cell::text(format!("{at} on {}", a.layer(v.at.layer))),
             ],
             place: Some(violation_place(a, v)),
             over: true,
         }
     };
     Table {
-        heads: vec!["Kind", "Net", "Where", "Value", "Limit"],
+        heads: vec!["Kind", "Net", "Value", "Limit", "Where"],
         rows: a.result.violations.iter().map(row).collect(),
     }
 }
@@ -551,7 +559,8 @@ fn assumptions(a: &Analysis) -> Table {
     if a.inputs.temperature_assumed() {
         all.push((
             format!("Copper at {} °C", a.problem.material.temp_c),
-            "No temperature was given. On a board that runs warmer the drop is larger, about 0.4 % for each °C.".into(),
+            "No temperature was given. A warmer board has a larger drop, about 0.4 % for each °C."
+                .into(),
         ));
     }
     let names = [
@@ -570,11 +579,11 @@ fn assumptions(a: &Analysis) -> Table {
         }
         all.push((format!("{name} up to {}", unit.text(v)), why));
     }
-    let holes = a.result.barrels.iter().filter(|b| is_pin(&b.id)).count();
+    let holes = pin_holes(a).len();
     if holes > 0 {
         all.push((
             "Holes of component pins not checked".into(),
-            format!("{holes} plated holes hold a pin, which carries a part of the current that is not known."),
+            format!("Plated holes with a pin: {holes}. The pin joins the layers; the current in the wall is not known."),
         ));
     }
     for one in &a.result.assumptions {

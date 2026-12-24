@@ -232,7 +232,7 @@ pub struct PowerScene {
     pub kind: MapKind,
     /// Coloured copper in drawing order (bottom layer first).
     pub meshes: Vec<MapMesh>,
-    /// Vias of the shown nets that reach a shown layer.
+    /// Vias of the shown nets that reach a shown layer; not the holes of component pins, whose current is not known.
     pub vias: Vec<ViaMark>,
     /// The colour scale. An automatic range covers every layer of the shown nets, so that a colour means the same
     /// value after a change of layer.
@@ -324,6 +324,12 @@ impl PowerScene {
             })
             .collect();
 
+        // the current in the wall of a hole with a component pin is not known
+        let filled: BTreeSet<(&NetKey, &str)> = problem
+            .nets
+            .iter()
+            .flat_map(|n| n.pin_holes().into_iter().map(move |id| (&n.net, id)))
+            .collect();
         let mut vias = Vec::new();
         for b in result.barrels.iter().filter(|b| wanted(&b.net)) {
             let barrel = find_barrel(problem, &b.net, &b.id).ok_or_else(|| {
@@ -336,7 +342,7 @@ impl PowerScene {
                 MapLayers::One(l) => barrel.from <= l && l <= barrel.to,
                 MapLayers::All => true,
             };
-            if !reaches {
+            if !reaches || filled.contains(&(&b.net, b.id.as_str())) {
                 continue;
             }
             let current = b.current.abs();

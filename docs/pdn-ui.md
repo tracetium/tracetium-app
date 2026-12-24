@@ -135,10 +135,10 @@ One tab each; a click on a column head sorts, a double-click jumps to the place 
 
 | Id | Table | Columns | Acceptance |
 |---|---|---|---|
-| T1 | `Rails` | net, nominal, worst voltage, drop in mV and %, where, copper loss, state | K: worst rail first |
-| T2 | `Pins` | device, pin, net, voltage, drop, current | K: sorted by drop; sum of the source currents equals the sum of the loads |
-| T3 | `Vias` | via, net, layers, current, voltage across, state | K: a via above the limit is first and marked |
-| T4 | `Violations` | kind, place, value, limit | K: same rows as in Messages; a limit that is an estimate is shown as `2.5 % (estimate)`; with all three fields emptied the table says `No limits set` with the button `Set Limits` |
+| T1 | `Rails` | net, drop in mV and %, state, nominal, worst voltage, copper loss, where | K: worst rail first |
+| T2 | `Pins` | device, pin, net, voltage, drop, current into the pin | K: sorted by drop; sum of the source currents equals the sum of the loads |
+| T3 | `Vias` | via, net, layers, current, voltage across, state; the hole of a component pin is `not checked`, the current in its wall is not known | K: a via above the limit is first and marked |
+| T4 | `Violations` | kind, net, value, limit, place | K: same rows as in Messages; a limit that is an estimate is shown as `2.5 % (estimate)`; with all three fields emptied the table says `No limits set` with the button `Set Limits` |
 | T5 | `Assumptions` | what was assumed and why | K: 20 °C and every limit that is still an estimate appear here |
 | T6 | Right-click menu: `Jump to Place`, `Copy Row`, `Copy Table` | | K: `Copy Table` gives tab-separated text with a header |
 

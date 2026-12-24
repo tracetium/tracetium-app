@@ -1,5 +1,7 @@
 //! Contract types shared by the extractor, the power tree, the DC solver and the reference cases.
 
+use std::collections::BTreeSet;
+
 use serde::{Deserialize, Serialize};
 
 /// A point in board coordinates, in metres (Y axis up).
@@ -198,6 +200,24 @@ pub struct NetCopper {
     pub barrels: Vec<Barrel>,
     /// Pads where devices connect.
     pub terminals: Vec<Terminal>,
+}
+
+impl NetCopper {
+    /// Identifiers of the plated holes inside a pad that touches several layers. The component's pin joins these
+    /// layers in the model, so the current in the wall of such a hole is not known: the result has 0 A there.
+    pub fn pin_holes(&self) -> BTreeSet<&str> {
+        let within = |b: &Barrel, ring: &[Point]| {
+            let between = |v: f64, of: fn(&Point) -> f64| {
+                ring.iter().any(|q| of(q) <= v) && ring.iter().any(|q| of(q) >= v)
+            };
+            between(b.at.x, |q| q.x) && between(b.at.y, |q| q.y)
+        };
+        let pads = || self.terminals.iter().filter(|t| t.contacts.len() > 1);
+        let filled =
+            |b: &&Barrel| pads().any(|t| t.contacts.iter().any(|c| within(b, &c.poly.outer)));
+        let holes = self.barrels.iter().filter(filled);
+        holes.map(|b| b.id.as_str()).collect()
+    }
 }
 
 /// Connection of a device to a net: one or more pins. All pads of these pins are at one potential (see

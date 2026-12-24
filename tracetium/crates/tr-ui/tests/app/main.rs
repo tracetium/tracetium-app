@@ -85,6 +85,7 @@ mod palette;
 mod params_grid;
 mod pdn_app;
 mod pdn_panel;
+mod pdn_run;
 mod pdn_setup;
 mod pin_placement;
 mod pin_properties;

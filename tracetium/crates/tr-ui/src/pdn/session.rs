@@ -9,6 +9,7 @@ use std::sync::{mpsc, Arc, Mutex};
 use tr_pdn::{PinRef, Point};
 use tr_pdn_report::{LimitBases, LimitBasis, ReportInfo};
 use tr_pdn_tree::settings::{Detail, Limit, LimitEstimate, PowerNetwork};
+use tr_render::power_map::PowerScene;
 
 use super::change::Change;
 use super::map::Drawn;
@@ -54,6 +55,13 @@ pub struct Done {
     pub(super) drawn: Option<Drawn>,
 }
 
+impl Done {
+    /// The map as it was painted last.
+    pub fn scene(&self) -> Option<Arc<PowerScene>> {
+        self.drawn.as_ref()?.scene.as_ref().ok().cloned()
+    }
+}
+
 /// What the runs of one board have left.
 #[derive(Default)]
 pub struct Outcome {
@@ -76,6 +84,11 @@ impl Runs {
 
     pub fn done(&self, board: &str) -> Option<&Done> {
         self.outcome(board)?.done.as_ref()
+    }
+
+    /// Keeps why a run of the board gave no result; the result before it stays.
+    pub fn set_error(&mut self, board: &str, e: RunError) {
+        self.by_board.entry(board.to_string()).or_default().error = Some(e);
     }
 
     /// The stage of the run of this board.
@@ -233,8 +246,7 @@ impl TracetiumApp {
             Toast::new(text, ToastKind::Error)
                 .with_action("Show", crate::toast::ToastAction::ShowMessages),
         );
-        let outcome = self.pdn.runs.by_board.entry(board.to_string());
-        outcome.or_default().error = Some(e);
+        self.pdn.runs.set_error(board, e);
     }
 
     fn power_finished(&mut self, board: &str, a: Analysis) {
@@ -451,10 +463,11 @@ fn basis((about, limit): (LimitEstimate, Limit)) -> LimitBasis {
         return LimitBasis::Confirmed;
     }
     // the reason belongs to today's number; an older setup may hold another one
-    let known = limit.value() == Some(about.value);
-    LimitBasis::Estimate {
-        reason: known.then_some(about.reason).unwrap_or_default().into(),
-    }
+    let reason = match limit.value() == Some(about.value) {
+        true => about.reason.to_string(),
+        false => String::new(),
+    };
+    LimitBasis::Estimate { reason }
 }
 
 fn target(board: &str, p: Place) -> Target {

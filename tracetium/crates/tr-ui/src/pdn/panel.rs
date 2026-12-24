@@ -158,8 +158,15 @@ pub fn show(
     });
     step_strip(ui, panel, v, run);
     ui.separator();
+    // the lines the footer needs: the buttons may take two, the results have fewer of them
     let told = run.stage.is_some() || run.error.is_some();
-    let foot = if told { 118.0 } else { 92.0 };
+    let lines = [
+        true,
+        panel.step != Step::Results,
+        told,
+        !v.blockers.is_empty(),
+    ];
+    let foot = 44.0 + 26.0 * lines.iter().filter(|l| **l).count() as f32;
     let height = (ui.available_height() - foot).max(80.0);
     if panel.step == Step::Results {
         // the tables scroll on their own, so that their heads stay in view
