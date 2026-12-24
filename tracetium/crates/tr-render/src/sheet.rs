@@ -524,6 +524,11 @@ pub fn special_string_source<'a>(
         if n.eq_ignore_ascii_case("DocumentName") {
             return Some(sheet.file_name.clone());
         }
+        // Q-383, measured: a value nobody stores (date, path, …) wins over every parameter of its name, of the project
+        // and of the document
+        if let Some(v) = system_texts::by_name(n) {
+            return Some(v);
+        }
         let doc_param = |o: &&SchObject| {
             o.kind == SchKind::Parameter
                 && !o.deleted
@@ -542,9 +547,7 @@ pub fn special_string_source<'a>(
             from_project.set(true);
             return Some(v.clone());
         }
-        // Q-383: a value nobody stores (date, path, …); measured only against the document's `*`, that a project
-        // parameter of that name wins over it is UNVERIFIED
-        system_texts::by_name(n).or(doc)
+        doc
     };
     let single = name
         .chars()

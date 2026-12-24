@@ -118,7 +118,7 @@ mod tests {
     }
 
     #[test]
-    fn a_system_value_wins_over_the_stored_asterisk_but_not_over_a_real_value() {
+    fn a_system_value_wins_over_every_document_parameter_of_its_name() {
         let s = sheet(&[
             ("CurrentDate", "*"),
             ("CurrentTime", "at noon"),
@@ -131,7 +131,7 @@ mod tests {
             assert_eq!((&*shown, state), ("22.11.2026", Special::Resolved));
             assert!(!from_project);
             assert_eq!(special_string(&s, "=currentdate"), "22.11.2026");
-            assert_eq!(special_string(&s, "=CurrentTime"), "at noon");
+            assert_eq!(special_string(&s, "=CurrentTime"), "3:49:01");
             assert_eq!(
                 special_string(&s, "=CurrentDate+' '+SheetNumber"),
                 "22.11.2026 *"
@@ -141,6 +141,7 @@ mod tests {
             assert_eq!(special_string(&s, "=ModifiedDate"), "=ModifiedDate");
         });
         assert_eq!(special_string(&s, "=CurrentDate"), "*");
+        assert_eq!(special_string(&s, "=CurrentTime"), "at noon");
     }
 
     #[test]
