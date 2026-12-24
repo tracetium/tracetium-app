@@ -24,6 +24,7 @@ mod other_objects;
 pub mod outline_ops;
 pub mod plane;
 pub mod pour;
+mod pour_edge;
 mod pour_kinds;
 pub mod prof;
 pub mod ratsnest;

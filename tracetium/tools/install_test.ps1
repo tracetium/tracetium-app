@@ -1530,6 +1530,14 @@ $ar398Saved = $ar398Text.Contains("|X=850.3937mil|Y=980.315mil|PATTERN=R0603|") 
 $arrangerectOk = $ar398Saved -and ($uar398.ok -eq $true) -and ($uar398.steps_done -eq $uar398.steps_total)
 $sheetsOk = $sheetsOk -and $arrangerectOk; Note-Sheets 'install_test.ps1 Q-398 arrangerectOk'
 Write-Host "Q-398 arrangerect saved=$ar398Saved $($uar398.steps_done) / $($uar398.steps_total)"
+# QUEUE Q-456: pouredge - the GND pour dragged over the right board edge (40 mm): its copper beyond 40.5 mm is in the
+# Gerber file of the bottom layer, and the script has seen the warning at the output and in Order PCB
+$uo456 = Read-Json (Join-Path $Out "ui_script_pouredge.json")
+$o456Text = [System.IO.File]::ReadAllText((Join-Path (Join-Path (Join-Path (Join-Path $Out "sample_pouredge") "Project Outputs for Demo") "Gerber") "copper_l2.gbr"))
+$o456Copper = @([regex]::Matches($o456Text, "(?m)^X(\d+)Y") | Where-Object { [long]$_.Groups[1].Value -gt 40500000 }).Count -gt 0
+$pouredgeOk = $o456Copper -and ($uo456.ok -eq $true) -and ($uo456.steps_done -eq $uo456.steps_total)
+$sheetsOk = $sheetsOk -and $pouredgeOk; Note-Sheets 'install_test.ps1 Q-456 pouredgeOk'
+Write-Host "Q-456 pouredge copper=$o456Copper $($uo456.steps_done) / $($uo456.steps_total)"
 # QUEUE Q-395: boardorigin - Edit > Origin > Set: the board record of the saved Demo.PcbDoc has the clicked origin
 $uo395 = Read-Json (Join-Path $Out "ui_script_boardorigin.json")
 $o395Text = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_boardorigin") "Demo.PcbDoc")))

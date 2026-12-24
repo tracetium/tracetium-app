@@ -1845,6 +1845,7 @@ pub fn read_pcbdoc_mapped(
             }
         }
     }
+    b.pours_pass_edge(true);
     Ok((b.build(), st, map))
 }
 

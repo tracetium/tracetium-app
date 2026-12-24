@@ -5,6 +5,7 @@
 //! branches that each add a module do not conflict. `cargo fmt` puts the lines back in order after such a merge.
 use super::*;
 
+mod pour_edge_scripts;
 mod save_scripts;
 
 type Lookup = fn(&str, &str) -> Option<Vec<(String, Step)>>;
@@ -16,6 +17,7 @@ pub(super) const MODULES: &[Lookup] = &[
     eco_scripts::script,
     kicad_scripts::script,
     placetab_scripts::script,
+    pour_edge_scripts::script,
     save_scripts::script,
 ];
 
