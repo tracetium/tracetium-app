@@ -570,8 +570,11 @@ $ubrF = Join-Path $Out "ui_script_boardreports.json"
 $ubr = Read-Json $ubrF
 function Get-ReportLines([string]$name) {
   $f = Join-Path (Join-Path (Join-Path $Out "sample_boardreports") "Project Outputs for Demo") "$name.csv"
-  if (Test-Path $f) { return @(Get-Content $f -Encoding UTF8) }
-  return @()
+  if (-not (Test-Path $f)) { return @() }
+  # a CSV for a spreadsheet starts with the UTF-8 mark; without it the rows count as missing
+  $raw = [System.IO.File]::ReadAllBytes($f)
+  if ($raw.Length -lt 3 -or $raw[0] -ne 0xEF -or $raw[1] -ne 0xBB -or $raw[2] -ne 0xBF) { return @() }
+  return @(Get-Content $f -Encoding UTF8)
 }
 $brGeneral = @(Get-ReportLines "Board Information - Demo - General")
 $brHoles = @(Get-ReportLines "Board Information - Demo - Holes" | Select-Object -Skip 1 | ForEach-Object { $_.Split(",")[0] })
@@ -2460,6 +2463,15 @@ $m1OutBom = $false
 foreach ($m1BomL in ((Read-M1Out "BOM\PCB1 BOM.csv") -split "\r?\n")) {
   if ($m1BomL.StartsWith("1,20,") -and $m1BomL.Contains(",R0603,") -and $m1BomL.Contains("R1, R2, ") -and $m1BomL.Contains("R20")) { $m1OutBom = $true }
 }
+# the BOM of the Reports menu is for a spreadsheet: it starts with the UTF-8 mark, the pick and place file does not
+function Test-M1Mark([string]$rel) {
+  $f = Join-Path $m1Out $rel
+  if (-not (Test-Path -LiteralPath $f)) { return $false }
+  $b = [System.IO.File]::ReadAllBytes($f)
+  return ($b.Length -ge 3) -and ($b[0] -eq 0xEF) -and ($b[1] -eq 0xBB) -and ($b[2] -eq 0xBF)
+}
+$m1OutBom = $m1OutBom -and (Test-M1Mark "BOM\PCB1 BOM.csv")
+$m1OutPp = $m1OutPp -and (-not (Test-M1Mark "Pick Place\Pick Place for PCB1.csv"))
 $m1OutPdf = $false
 $m1PdfF = Join-Path $m1Out "PDF\M1.pdf"
 if (Test-Path -LiteralPath $m1PdfF) {

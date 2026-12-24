@@ -11,6 +11,7 @@ use egui::{Align2, RichText, Sense, TextStyle, Ui};
 use tr_model::units::{mm, Point, Rect};
 use tr_model::{Board, NetId, ObjectId, PolygonId};
 
+use crate::spreadsheet_csv::marked;
 use crate::theme::palette;
 
 mod board_info;
@@ -274,7 +275,8 @@ impl crate::TracetiumApp {
         let mut written = Vec::new();
         for t in &w.tables {
             let path = dir.join(format!("{title} - {board} - {}.csv", t.name));
-            let done = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, t.csv()));
+            let done = std::fs::create_dir_all(&dir)
+                .and_then(|_| std::fs::write(&path, marked(t.csv().as_bytes())));
             match done {
                 Ok(()) => {
                     self.messages.push(format!("{title} → {}", path.display()));
