@@ -1,0 +1,20 @@
+[package]
+name = "tr-pdn-ac-extract"
+description = "Tracetium power delivery network analysis: impedance input read from a board (plane pair, ports, capacitor mounts)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+tr-geom = { path = "../tr-geom" }
+tr-model = { workspace = true }
+tr-pdn = { path = "../tr-pdn" }
+tr-pdn-ac = { path = "../tr-pdn-ac" }
+tr-pdn-extract = { path = "../tr-pdn-extract" }
