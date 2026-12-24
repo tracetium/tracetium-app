@@ -1,7 +1,7 @@
 //! The power tree of a settings document: every source, what it feeds, and so on down to the loads.
 //!
 //! A series part without a fixed voltage drop conducts both ways, so it is followed from whichever side is fed; one
-//! with a drop (a diode) only from `a` to `b`, or from `b` to `a` where it brings a negative rail on. A series part
+//! with a drop (a diode) only from `a` to `b`, or from `b` to `a` in a negative rail. A series part
 //! between a rail and the return ends the branch as a load does: the return feeds nothing, so nothing is followed
 //! through it.
 //!
@@ -120,7 +120,7 @@ pub fn build(doc: &PowerNetwork) -> PowerTree {
     let mut sources = Vec::new();
     for d in &devices {
         let (mut draws, mut gives) = flow(doc, d);
-        if draws.is_some_and(|a| !both_ways(d) && volts.through.get(&a) == Some(&d.id)) {
+        if volts.backwards.contains(&d.id) {
             std::mem::swap(&mut draws, &mut gives);
         }
         if let (Some(a), Some(b_side), true) = (draws, gives, both_ways(d)) {

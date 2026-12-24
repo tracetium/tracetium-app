@@ -17,6 +17,8 @@ pub struct Voltages {
     pub nets: BTreeMap<OurId, i64>,
     /// Net → the series part its voltage comes through. A net held by a source or a regulator is not listed.
     pub through: BTreeMap<OurId, OurId>,
+    /// Diodes (parts with a drop) in a negative rail: they feed the net at `a` from the one at `b`.
+    pub backwards: BTreeSet<OurId>,
     /// Sources and regulators that ask for another voltage than the one listed for their nets.
     pub conflicts: Vec<OurId>,
 }
@@ -32,7 +34,8 @@ pub struct Voltages {
 /// nothing has a voltage.
 ///
 /// A value that is missing leaves open every net it could change: behind a part without its drop there may be up to
-/// the whole voltage, and a source without a voltage may be higher than the others.
+/// the whole voltage, and a source without a voltage may be higher than the others. This holds for supplies of one
+/// polarity; where missing values could join a positive and a negative rail, a listed voltage can still change.
 pub fn voltages(doc: &PowerNetwork) -> Voltages {
     let edges = Edges::of(doc);
     let mut out = Voltages::default();
@@ -47,6 +50,7 @@ pub fn voltages(doc: &PowerNetwork) -> Voltages {
         out.through.retain(|net, _| nets.contains_key(net));
     }
     out.nets = nets;
+    out.backwards = edges.backwards();
     for (id, neg, pos, v) in &edges.held {
         if let (Some(p), Some(n), Some(v)) = (out.nets.get(pos), out.nets.get(neg), v) {
             if p.checked_sub(*n) != Some(*v) {
@@ -98,6 +102,21 @@ impl Edges {
 
     fn any_open(&self) -> bool {
         self.held.iter().any(|(.., v)| v.is_none()) || self.series.iter().any(|(.., d)| d.is_none())
+    }
+
+    /// See [`Voltages::backwards`]. The polarity of the rails decides, not which part brings the highest voltage; an
+    /// open source counts with the polarity its terminals give it, an open drop as none.
+    fn backwards(&self) -> BTreeSet<OurId> {
+        const ANY: i64 = 1_000_000_000_000;
+        let nets = self.settle(Some(ANY), &mut BTreeMap::new());
+        let sign = |net: &OurId| nets.get(net).map_or(0, |v| v.signum());
+        let series = self.series.iter();
+        series
+            .filter(|(_, a, b, drop)| {
+                drop.is_some_and(|d| d > 0) && (sign(a) < 0 || (sign(a) == 0 && sign(b) < 0))
+            })
+            .map(|(id, ..)| *id)
+            .collect()
     }
 
     /// The voltages with the open values left out (`most`: `None`), or with every open source at `most` and every open
@@ -180,7 +199,8 @@ pub struct Draw {
     /// a value that is missing. The current is then more than [`Draw::ua`], never "zero".
     pub unknown: Vec<OurId>,
     /// Another feed carries a part of it, or can; how much of it is a question for the solver. The whole current is
-    /// counted on the way the nominal voltage comes from.
+    /// counted on the way the nominal voltage comes from: the source or regulator that holds the net, otherwise the
+    /// part it comes through.
     pub shared: bool,
     /// The sources and regulators that feed the rail directly.
     pub feeds: Vec<OurId>,
@@ -275,7 +295,7 @@ impl Sums<'_> {
         let children = shown.get(&net).map_or(&[][..], |b| &b.children);
         for child in children {
             if let Some(fed) = child.feeds {
-                let (carries, other_ways) = self.way(net, fed, child);
+                let (carries, other_ways) = self.way(net, fed, child.device, shown);
                 sum.shared |= other_ways;
                 if !carries {
                     continue;
@@ -306,18 +326,29 @@ impl Sums<'_> {
         sum
     }
 
-    /// Whether the current of the net `fed` is counted through `child`, a branch of the net `from`, and whether it can
-    /// come from another net than `from` too. It is counted once: through the part the nominal voltage comes through,
-    /// otherwise where the tree shows the net. Parts in parallel (two beads) are one way.
-    fn way(&self, from: OurId, fed: OurId, child: &Branch) -> (bool, bool) {
-        let ways = self.ways.get(&fed);
-        let others = ways.is_some_and(|w| w.iter().any(|(net, _)| *net != Some(from)));
-        let by_voltage = self.volts.through.get(&fed).filter(|part| {
-            // a part that conducts both ways can stand in the tree the other way round
-            ways.is_some_and(|w| w.iter().any(|(_, device)| device == *part))
-        });
-        let carries = by_voltage.map_or(!child.again, |part| *part == child.device);
-        (carries, others)
+    /// Whether the current of the net `fed` is counted through `device`, which stands below the net `from`, and whether
+    /// it can come from another net than `from` too. It is counted once ([`Draw::shared`]). Parts in parallel (two
+    /// beads) are one way.
+    fn way(
+        &self,
+        from: OurId,
+        fed: OurId,
+        device: OurId,
+        shown: &BTreeMap<OurId, &Branch>,
+    ) -> (bool, bool) {
+        let none = BTreeSet::new();
+        let ways = self.ways.get(&fed).unwrap_or(&none);
+        let others = ways.iter().any(|(net, _)| *net != Some(from));
+        let holds = |id: &OurId| self.devices.get(id).is_some_and(|d| d.kind.delivers());
+        // a part that conducts both ways can stand in the tree the other way round
+        let listed = |id: &&OurId| ways.iter().any(|(_, way)| way == *id);
+        let first = shown.get(&fed).map(|b| b.device);
+        let carrier = first
+            .filter(holds)
+            .or_else(|| ways.iter().map(|(_, id)| *id).find(holds))
+            .or_else(|| self.volts.through.get(&fed).filter(listed).copied())
+            .or(first);
+        (carrier == Some(device), others)
     }
 
     /// A resistor from the rail to a return net is a load of its own: `Some` with its current at the nominal voltage,
