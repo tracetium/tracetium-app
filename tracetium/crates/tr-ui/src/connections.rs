@@ -112,6 +112,8 @@ pub struct BoardConnections {
     live: Option<Live>,
     /// Nets whose connection lines are hidden (the nets' Hide Connections switch, as of `revision`).
     hidden: BTreeSet<NetId>,
+    /// Q-483: nets coloured in the schematic; their lines have that colour.
+    pub(crate) net_colours: BTreeMap<NetId, egui::Color32>,
     /// Highlighted nets (Ctrl+click).
     highlight: BTreeSet<NetId>,
     /// The bright copper of the highlighted nets: (revision, nets) it was tessellated for.
@@ -206,6 +208,7 @@ impl BoardConnections {
             hidden: hidden_of(board),
             highlight: BTreeSet::new(),
             hl_scene: None,
+            net_colours: BTreeMap::new(),
             live_frames: 0,
             rebuilds: 0,
             plane_updates: 0,
@@ -1287,7 +1290,12 @@ pub fn paint(
             continue;
         }
         drawn += 1;
-        let base = line_color(board, l.net, look.system);
+        let own = bc
+            .net_colours
+            .get(&l.net)
+            .copied()
+            .map(tr_render::net_colours::on_board);
+        let base = own.unwrap_or_else(|| line_color(board, l.net, look.system));
         let col = if hl && !bc.highlight.contains(&l.net) {
             base.gamma_multiply(0.25)
         } else {

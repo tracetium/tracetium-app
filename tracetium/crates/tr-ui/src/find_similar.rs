@@ -635,21 +635,20 @@ pub fn masked_sheet(
             return sh;
         }
     }
+    let sh = std::sync::Arc::new(only(sheet, |id| r.ids.contains(&u64::from(id.0))));
+    ctx.memory_mut(|m| m.data.insert_temp(id, (key, sh.clone())));
+    sh
+}
+
+/// `sheet` with only the objects `keep` names and their children – what is drawn again over a dimmed sheet.
+pub(crate) fn only(sheet: &Sheet, keep: impl Fn(tr_model::sch::SchId) -> bool) -> Sheet {
     let mut sh = sheet.clone();
     for k in 0..sh.objects.len() {
-        let keep = {
-            let o = &sh.objects[k];
-            o.id.0 == 0
-                || r.ids.contains(&(o.id.0 as u64))
-                || r.ids
-                    .contains(&(tr_render::pick::top_level(&sh, o).0 as u64))
-        };
-        if !keep {
+        let o = &sh.objects[k];
+        if o.id.0 != 0 && !keep(o.id) && !keep(tr_render::pick::top_level(&sh, o)) {
             sh.objects[k].deleted = true;
         }
     }
-    let sh = std::sync::Arc::new(sh);
-    ctx.memory_mut(|m| m.data.insert_temp(id, (key, sh.clone())));
     sh
 }
 
