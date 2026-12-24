@@ -444,3 +444,37 @@ fn pattern_keys_and_form_change_the_meanders() {
     h.key_press(egui::Key::Tab);
     h.run();
 }
+
+/// The switch beside the target: with it off the pattern fills the way to the cursor and passes the target, the gauge
+/// says by how much; a pair has no such switch.
+#[test]
+fn the_clip_switch_lets_the_pattern_pass_the_target() {
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness();
+    let sig = net(&board(&h), "SIG");
+    start_tool(&mut h);
+    let (grab, end) = grab_and_end(&h);
+    click(&mut h, grab);
+    hover(&mut h, end);
+    assert!(h.state().board_defaults.tune.clip, "clipped by default");
+    assert!(labels_with(&h, "% · on target") >= 1);
+    h.get_by_label("Clip to Target").click();
+    h.run();
+    assert!(!h.state().board_defaults.tune.clip);
+    hover(&mut h, end);
+    let ts = h.state().tune.as_ref().unwrap();
+    let n = ts.numbers.clone().unwrap();
+    assert!(n.tuned > n.target + mm(5.0) as f64, "{n:?}");
+    assert!(ts.status.ends_with(" over the target"), "{}", ts.status);
+    let over = format!(
+        "{:.3} mm over",
+        tr_model::units::to_mm((n.tuned - n.target) as i64)
+    );
+    let gauge = tr_ui::route::hud::gauge(&n);
+    assert!(gauge.starts_with("Gauge [====================]") && gauge.ends_with(&over));
+    press(&mut h, end);
+    assert!((routed(&board(&h), sig) - n.tuned).abs() <= mm(0.01) as f64);
+    h.state_mut().tool = Some(tr_ui::Tool::BoardPairTune);
+    h.run();
+    assert_eq!(labels_with(&h, "Clip to Target"), 0);
+}
