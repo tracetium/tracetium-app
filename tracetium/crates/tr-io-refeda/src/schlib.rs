@@ -371,6 +371,11 @@ pub fn pin_props(b: &[u8]) -> Option<Props> {
     if mode != 0 {
         p.set("OwnerPartDisplayMode", mode.to_string());
     }
+    for (k, v) in PIN_EDGE_SYMBOLS.into_iter().zip(&b[8..10]) {
+        if *v != 0 {
+            p.set(k, v.to_string());
+        }
+    }
     if !desc.is_empty() {
         p.set("Description", desc);
     }
@@ -559,6 +564,10 @@ fn normalized_props(kind: u8, rec: &[u8]) -> Option<Props> {
     }
 }
 
+/// The symbols on a pin's inner and outer edge (clock, dot …) as a sheet names them: the first two of the four symbol
+/// bytes of a library's pin.
+const PIN_EDGE_SYMBOLS: [&str; 2] = ["SymBol_InnerEdge", "SymBol_OuterEdge"];
+
 fn put_pascal(out: &mut Vec<u8>, s: &str) -> crate::Result<()> {
     let b: Vec<u8> = s
         .chars()
@@ -594,7 +603,7 @@ fn pin_record(p: &Props, template: Option<&[u8]>) -> crate::Result<Vec<u8>> {
             .map(|x| x.to_le_bytes())
             .map_err(|_| crate::Error::Format(format!("pin {k} out of range")))
     };
-    let (symbols, tail) = match template.and_then(|t| t.get(4..)) {
+    let (mut symbols, tail) = match template.and_then(|t| t.get(4..)) {
         Some(b) if b.len() >= 13 => {
             let mut o = 12;
             let _ = pascal(b, &mut o);
@@ -605,6 +614,12 @@ fn pin_record(p: &Props, template: Option<&[u8]>) -> crate::Result<Vec<u8>> {
         }
         _ => (vec![0; 4], vec![0, 0, 0]),
     };
+    for (b, k) in symbols.iter_mut().zip(PIN_EDGE_SYMBOLS) {
+        if let Some(v) = p.get_i64(k) {
+            *b = u8::try_from(v)
+                .map_err(|_| crate::Error::Format(format!("pin {k} out of range: {v}")))?;
+        }
+    }
     let mut b = 2u32.to_le_bytes().to_vec();
     b.push(0);
     b.extend((int("OwnerPartId") as i16).to_le_bytes());
@@ -903,6 +918,8 @@ fn check_written(
                     "Location.X",
                     "Location.Y",
                     "Color",
+                    PIN_EDGE_SYMBOLS[0],
+                    PIN_EDGE_SYMBOLS[1],
                 ] {
                     if matches!(p.get(k), Some("0") | Some("")) {
                         p.remove(k);
@@ -1000,7 +1017,7 @@ fn pins_not_last_order(objects: &[LibEdit]) -> Vec<usize> {
     out
 }
 
-fn lib_streams(template: &[u8]) -> crate::Result<Vec<(String, Vec<u8>)>> {
+pub(crate) fn lib_streams(template: &[u8]) -> crate::Result<Vec<(String, Vec<u8>)>> {
     let mut c = cfb::CompoundFile::open(std::io::Cursor::new(template))
         .map_err(|e| crate::Error::Format(format!("not a compound file: {e}")))?;
     let names: Vec<String> = c
@@ -1017,7 +1034,7 @@ fn lib_streams(template: &[u8]) -> crate::Result<Vec<(String, Vec<u8>)>> {
     Ok(out)
 }
 
-fn header_props(streams: &[(String, Vec<u8>)]) -> crate::Result<Props> {
+pub(crate) fn header_props(streams: &[(String, Vec<u8>)]) -> crate::Result<Props> {
     streams
         .iter()
         .find(|(n, _)| n == "/FileHeader")
@@ -1186,7 +1203,7 @@ pub fn new_schlib_bytes(name: &str) -> crate::Result<Vec<u8>> {
 
 /// [`add_schlib_component_with_objects`] in memory: `template` = the library bytes to append to, `None` = a new
 /// library in the sample layout. Returns the checked file bytes.
-fn component_with_objects_bytes(
+pub(crate) fn component_with_objects_bytes(
     template: Option<&[u8]>,
     name: &str,
     descr: &str,
