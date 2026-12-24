@@ -7538,6 +7538,9 @@ impl TracetiumApp {
             ),
             Err(e) => msgs.insert(0, format!("[Error] {}: {e}", path.display())),
         }
+        for (_, note) in &nl.placing_notes {
+            msgs.push(format!("[Warning] {note}"));
+        }
         for (k, n) in &nl.unsupported {
             msgs.push(format!("[Info] not in the netlist yet: {k} ({n})"));
         }

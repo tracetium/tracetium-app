@@ -6525,6 +6525,17 @@ fn annotate_update(
 /// Tools › Annotation › Number Schematic Sheets: the Sheet Numbering For Project window's model, its buttons and
 /// its OK – never drawn, never left open. Without an argument that changes something the answer is the window's
 /// rows as they are.
+/// The word of a net identifier scope in the tools (QUEUE Q-390).
+fn net_scope_word(s: tr_conn::Scope) -> &'static str {
+    match s {
+        tr_conn::Scope::Automatic => "automatic",
+        tr_conn::Scope::Flat => "flat",
+        tr_conn::Scope::Hierarchical => "hierarchical",
+        tr_conn::Scope::Global => "global",
+        tr_conn::Scope::StrictHierarchical => "strict_hierarchical",
+    }
+}
+
 /// The settings of Project › Project Options… as the tools show them.
 fn project_options_json(s: &tr_ui::projopts::Settings) -> Value {
     let sheets: Vec<Value> = s
@@ -6550,6 +6561,8 @@ fn project_options_json(s: &tr_ui::projopts::Settings) -> Value {
         "kept_only": {"separate_net_classes_for_bus_sections": s.net_bus_sections,
             "net_classes_for_named_signal_harnesses": s.net_harness,
             "rooms_for_component_classes": s.comp_manual_rooms, "sheets": kept_sheets},
+        "net_identifier_scope": tr_conn::Scope::of_stored(&s.identifier_scope).map(net_scope_word),
+        "stored_hierarchy_mode": s.identifier_scope,
         "differential_pair_suffixes": suffixes,
         "built_in_differential_pair_suffixes": {"positive": "_P", "negative": "_N"},
         "connection_matrix": matrix_json(s),
@@ -6777,6 +6790,24 @@ fn set_project_options(app: &mut TracetiumApp, args: &Value) -> ToolResult {
     let mut w = project_options_window(app)?;
     for tab in tabs {
         w.now.set_tab_defaults(tab);
+    }
+    // Options › Net Identifier Scope (QUEUE Q-390); the words are checked by the input schema
+    if let Some(word) = args.get("net_identifier_scope").and_then(Value::as_str) {
+        let Some(scope) = tr_conn::Scope::ALL
+            .into_iter()
+            .find(|s| net_scope_word(*s) == word)
+        else {
+            return Err(ToolError::new(
+                "invalid",
+                format!(
+                    "net_identifier_scope {word:?} is not automatic, flat, hierarchical, global or strict_hierarchical"
+                ),
+            )
+            .hint("nothing was written"));
+        };
+        if tr_conn::Scope::of_stored(&w.now.identifier_scope) != Some(scope) {
+            w.now.identifier_scope = scope.stored().to_string();
+        }
     }
     // Multi-Channel (QUEUE Q-171): the designator format, refused with the window's reason
     if let Some(f) = args

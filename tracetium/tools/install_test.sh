@@ -3333,6 +3333,17 @@ q442_ok = uq442.get("ok") is True and uq442.get("steps_done") == uq442.get("step
 print("Q-442 prjend", q442_ok, uq442.get("steps_done"), "/", uq442.get("steps_total"), "saved", _q442_saved, file=sys.stderr)
 sheets_ok = sheets_ok and q442_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and q442_ok")
+# QUEUE Q-390: netscope – the chosen Net Identifier Scope is one line in [Design]; every other line of the project file
+# is as in the fresh sample
+uq390 = json.load(open(os.path.join(sys.argv[6], "ui_script_netscope.json")))
+_q390 = open(os.path.join(sys.argv[6], "sample_netscope", "Demo.PrjPcb"), "rb").read()
+_q390_was = open(os.path.join(sys.argv[6], "sample_fresh", "Demo.PrjPcb"), "rb").read()
+_q390_saved = [b"HierarchyMode=1" in _q390.split(b"[Design]\r\n", 1)[-1].split(b"\r\n[")[0].split(b"\r\n"),
+               _q390.replace(b"HierarchyMode=1\r\n", b"", 1) == _q390_was]
+q390_ok = uq390.get("ok") is True and uq390.get("steps_done") == uq390.get("steps_total") and _q390_saved == [True] * 2
+print("Q-390 netscope", q390_ok, uq390.get("steps_done"), "/", uq390.get("steps_total"), "saved", _q390_saved, file=sys.stderr)
+sheets_ok = sheets_ok and q390_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and q390_ok")
 # QUEUE Q-163 (D-080): wslink – a project linked to a Workspace warns on open and before the first save (Cancel saves
 # nothing, Save Anyway saves); checked here: the sheet on disk differs from the fresh sample (it was saved) and the
 # project file is unchanged (nothing rewrote the mark)
