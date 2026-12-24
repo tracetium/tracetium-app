@@ -52,7 +52,7 @@ macro_rules! f {
 }
 use FieldKind::{Bool, Flag, Float, Int, Length, Text};
 
-const CONNECT: FieldKind = FieldKind::Choice(&["Relief", "Direct"]);
+const CONNECT: FieldKind = FieldKind::Choice(&["Relief", "Direct", "NoConnect"]);
 
 const TESTPOINT_STYLE: &[Field] = &[
     f!("MINSIZE", "Min Size", Length),

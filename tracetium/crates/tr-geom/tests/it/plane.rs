@@ -1337,3 +1337,42 @@ fn rings_near_keeps_copper_inside_box() {
     )
     .is_none());
 }
+
+/// Q-438: the simple form of a plane connect rule stores `RELIEFEXPANSION` without a prefix; the reader took 20 mil
+/// for it whatever the file said. The relief ring starts at the hole edge + expansion and is one air gap wide.
+#[test]
+fn relief_ring_follows_the_expansion_of_a_rule_in_simple_form() {
+    let ring_of = |keys: &str| -> f64 {
+        let (mut b, gnd, _) = small();
+        let full = mm2(plane_area(b.board()));
+        b.add_via(Point::new(10 * MM, 10 * MM), MM, MM / 2, Some(gnd));
+        let text = format!("RULEKIND=PlaneConnect|NAME=pc|PRIORITY=1|{keys}");
+        let record = text.split('|').map(|e| {
+            let (k, v) = e.split_once('=').unwrap();
+            (k.to_string(), v.to_string())
+        });
+        b.add_rule_record(None, record.collect());
+        full - mm2(plane_area(b.board()))
+    };
+    // the area cut out of the plane, by hand: a ring one gap wide less four spokes
+    let by_hand = |expansion: Coord| {
+        let inner = (MM / 4 + expansion) as f64;
+        let outer = inner + (12 * MIL) as f64;
+        let ring = std::f64::consts::PI * (outer * outer - inner * inner);
+        mm2(ring - 4.0 * (10 * MIL) as f64 * (outer - inner))
+    };
+    let style = "STYLEKEY=Relief|RELIEFENTRIES=4|RELIEFCONDUCTORWIDTH=10mil|RELIEFAIRGAP=12mil";
+    let style = style.replace("STYLEKEY", "PLANECONNECTSTYLE");
+    for (keys, expansion) in [
+        ("RELIEFEXPANSION=15mil", 15),
+        ("RELIEFEXPANSION=30mil", 30),
+        ("RELIEFEXPANSION=30mil|VIA.RELIEFEXPANSION=15mil", 15),
+        ("PAD.RELIEFEXPANSION=30mil", 20), // nothing stored for vias: the default
+    ] {
+        let (got, want) = (
+            ring_of(&format!("{style}|{keys}")),
+            by_hand(expansion * MIL),
+        );
+        assert!((got - want).abs() < 0.03 * want, "{keys}: {got} vs {want}");
+    }
+}
