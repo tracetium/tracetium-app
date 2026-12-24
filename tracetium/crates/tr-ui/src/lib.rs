@@ -20,7 +20,7 @@ pub mod autosave;
 pub mod backannot;
 pub mod board_gpu;
 mod board_inplace;
-mod board_origin;
+pub mod board_origin;
 mod board_pick_list;
 mod board_props;
 pub mod boardops;
@@ -19239,6 +19239,8 @@ impl Viewer<'_> {
             };
             ui.memory_mut(|m| m.data.insert_temp(hint_id, hint));
         }
+        // Q-395: the marker of the relative origin
+        board_origin::paint(ui, &painter, view, doc, lb.board());
         // violation markers of the board's last design rule check (violations.rs)
         violations::paint(
             ui,

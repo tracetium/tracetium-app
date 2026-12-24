@@ -90,6 +90,8 @@ pub const PCB_PASTE: Color32 = hex(0x8f949c);
 pub const PCB_OUTLINE: Color32 = hex(0xeceef0);
 /// Connection lines (what is left to route) – a light neutral that reads on every layer colour.
 pub const PCB_CONNECTION: Color32 = hex(0xb9bec6);
+/// The marker of the relative origin of a board.
+pub const PCB_ORIGIN_MARKER: Color32 = hex(0xffffff);
 
 /// Measured default colours of the mechanical layers 1 to 4 (Q-279); the following layers repeat them in fours.
 pub const MECH_REPEAT: [Color32; 4] = [hex(0xff00ff), hex(0x800080), hex(0x008000), hex(0x808000)];
