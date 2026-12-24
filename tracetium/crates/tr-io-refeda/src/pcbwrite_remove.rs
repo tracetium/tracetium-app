@@ -270,8 +270,6 @@ pub(crate) struct Removal {
     pub comps: BTreeSet<usize>,
     /// `Nets6` record indices.
     pub nets: BTreeSet<usize>,
-    /// Where connection lines may end on the lands that go.
-    pub line_ends: std::collections::HashSet<connections::NetPoint>,
     comp_ids: Vec<tr_model::ComponentId>,
     net_ids: Vec<tr_model::NetId>,
 }
@@ -350,7 +348,6 @@ impl Removal {
                 r.net_ids.push(*id);
             }
         }
-        r.line_ends = connections::ends_of(orig, map, &r.comp_ids);
         Ok(r)
     }
 

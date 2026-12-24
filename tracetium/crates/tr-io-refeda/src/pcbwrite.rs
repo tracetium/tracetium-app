@@ -6710,6 +6710,9 @@ fn write_pcbdoc_on(
             stats.streams.push("Polygons6/Data".into());
         }
     }
+    if crate::pcbwrite_connections::recount(&mut streams, named, edited, &map) {
+        stats.streams.push("Connections6/Data".into());
+    }
     if crate::pcbwrite_origin::patch_origin(&mut streams, &orig, edited)? {
         stats.patched += 1;
         stats.streams.push("Board6/Data".into());
