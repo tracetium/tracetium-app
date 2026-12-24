@@ -21,8 +21,8 @@ fn time(t: DateTime<Local>) -> String {
 
 impl OpenProject {
     /// The values for the sheet `doc` as they are now, with the current `variant`; None = `doc` is no sheet of the
-    /// project (a library symbol). `=ModifiedDate` is the date of the last save of the sheet's file (UNVERIFIED: only
-    /// measured on the day of the save) and has no value before the first one.
+    /// project (a library symbol). `=ModifiedDate` is the date of the sheet's file, as measured, and has no value
+    /// before the first save.
     pub fn system_texts(&self, doc: &str, variant: Option<&str>) -> Option<SystemValues> {
         let of_project = |d: &tr_model::sch::ProjectDoc| {
             d.path == doc && d.kind == tr_model::sch::DocKind::Schematic

@@ -537,17 +537,14 @@ pub fn special_string_source<'a>(
         if let Some(v) = doc.as_ref().filter(|v| v.as_str() != DOC_PARAM_UNSET) {
             return Some(v.clone());
         }
-        // Q-383: a value nobody stores (date, path, …); measured only against the document's `*`, that it also wins
-        // over a project parameter of that name is UNVERIFIED
-        if let Some(v) = system_texts::by_name(n) {
-            return Some(v);
-        }
         // owner 2026-11-07 (title block showed =Customer / =Project): project parameters (PrjPcb [ParameterN])
         if let Some((_, v)) = prj.iter().find(|(k, _)| k.eq_ignore_ascii_case(n)) {
             from_project.set(true);
             return Some(v.clone());
         }
-        doc
+        // Q-383: a value nobody stores (date, path, …); measured only against the document's `*`, that a project
+        // parameter of that name wins over it is UNVERIFIED
+        system_texts::by_name(n).or(doc)
     };
     let single = name
         .chars()
