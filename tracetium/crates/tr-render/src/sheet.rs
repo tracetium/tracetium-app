@@ -1307,10 +1307,7 @@ impl Ctx<'_> {
         }
     }
     fn arc(&mut self, c: Point, rx: Coord, ry: Coord, a0: f64, a1: f64, stroke: Stroke) {
-        let mut sweep = (a1 - a0).rem_euclid(360.0);
-        if sweep == 0.0 {
-            sweep = 360.0;
-        }
+        let (a0, sweep) = tr_model::units::ellipse_sweep(rx, ry, a0, a1);
         let n = ((sweep / 6.0).ceil() as usize).max(4);
         let pts: Vec<Point> = (0..=n)
             .map(|k| {

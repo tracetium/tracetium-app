@@ -1488,6 +1488,13 @@ pub fn rotate_object_quarters(o: &mut SchObject, center: Point, turns: u8) {
     for p in &mut o.points {
         *p = r(*p);
     }
+    // an ellipse without a second radius is a circle
+    if matches!(o.kind, SchKind::Ellipse | SchKind::EllipticalArc)
+        && !turns.is_multiple_of(2)
+        && o.radius.min(o.radius2) > 0
+    {
+        std::mem::swap(&mut o.radius, &mut o.radius2);
+    }
     if matches!(
         o.kind,
         SchKind::Component
