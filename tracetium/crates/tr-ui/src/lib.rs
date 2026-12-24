@@ -5208,7 +5208,8 @@ impl TracetiumApp {
     }
 
     /// Q-232 ph2: make `tab` the active tab of its leaf in whatever window holds it; an extra native window is
-    /// brought to the front. False when no window holds the tab.
+    /// brought to the front, and so is the main window when an extra one had the focus. False when no window holds
+    /// the tab.
     pub fn activate_tab(&mut self, tab: &Tab) -> bool {
         match self.windows.activate(&mut self.dock, tab) {
             Some(windows::WinRef::Extra(id)) => {
@@ -5218,7 +5219,16 @@ impl TracetiumApp {
                 self.windows.focused = Some(id);
                 true
             }
-            Some(windows::WinRef::Main) => true,
+            Some(windows::WinRef::Main) => {
+                // an extra window had the focus: it goes to the main window with the tab (Q-233 step 4)
+                if self.windows.focused.take().is_some() {
+                    if let Some(c) = &self.egui_ctx {
+                        let main = egui::ViewportId::ROOT;
+                        c.send_viewport_cmd_to(main, egui::ViewportCommand::Focus);
+                    }
+                }
+                true
+            }
             None => false,
         }
     }
