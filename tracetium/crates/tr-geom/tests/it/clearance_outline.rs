@@ -348,7 +348,7 @@ fn a_region_over_many_tiles_gets_the_same_hole_in_each() {
     let ring = |n: u32, near: f64, far: f64| {
         let corner = |k: u32| {
             let (s, c) = (f64::from(k) / f64::from(n) * std::f64::consts::TAU).sin_cos();
-            let r = if k % 2 == 0 { far } else { near };
+            let r = if k.is_multiple_of(2) { far } else { near };
             at(r * c, r * s)
         };
         Contour::from_points((0..n).map(corner).collect::<Vec<_>>())
