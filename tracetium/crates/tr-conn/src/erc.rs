@@ -5,6 +5,7 @@
 //! * "Nets with no driving source" – input pins but no output / IO / open collector / open emitter / power / Hi-Z pin
 //!   and no power port on the net;
 //!
+//! * "Sheet symbols" (Q-418) – symbols and entries `Repeat(…)` that do not give what is drawn.
 //! * "Duplicate nets" (Q-400, Q-390) – separate nets of one name ([`crate::same_name`]).
 //!   The number of this type in the project file is not known, so it is always an error (level UNVERIFIED).
 //! * "Off-grid object" (R20261103T0108) – a part, net label or directive (parameter set) whose location is off its
@@ -339,6 +340,12 @@ pub fn check_with(nl: &Netlist, sheets: &[(&str, &Sheet)], levels: &Levels) -> V
             places,
         });
     }
+    v.extend(nl.placing_notes.iter().map(|(level, note)| Violation {
+        kind: "Sheet symbols",
+        level: *level as _,
+        text: note.clone(),
+        places: Vec::new(),
+    }));
     v.extend(off_grid(sheets, levels.of(0, default_level(0))));
     // project levels for the net checks (reference kinds 13 / 10 / 9); a level of 0 drops the type
     v.retain_mut(|x| {

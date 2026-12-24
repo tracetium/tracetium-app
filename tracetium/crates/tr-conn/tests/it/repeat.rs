@@ -1,6 +1,6 @@
 //! `Repeat(name, first, last)` sheet symbols (QUEUE Q-418). Tests named `measured_…` expect what the reference tool gave
 //! on projects of one-pin parts, not the output of the compiler.
-use tr_conn::{compile, sync, Netlist, Options, Scope, SheetIn};
+use tr_conn::{compile, erc, sync, Netlist, Options, Scope, SheetIn};
 use tr_model::sch::{Props, SchId, SchKind, SchObject, Sheet};
 use tr_model::units::{mil, Point};
 
@@ -286,6 +286,10 @@ fn measured_a_bus_on_the_entry_connects_no_channel() {
         w.contains("Repeat(SIG) on Top.SchDoc does not connect channel 1, 2"),
         "{w}"
     );
+    let found = erc::check_project(&nl, &[("Top.SchDoc", &t), ("CH.SchDoc", &c)], "");
+    let found: Vec<_> = found.iter().filter(|v| v.kind == "Sheet symbols").collect();
+    assert_eq!(found.len(), 1, "Validate says it, too");
+    assert_eq!((found[0].level, &found[0].text), (2, w));
 }
 
 /// The wire of the entry shows the nets of all channels in Cross Probe, not a net `STK` that no part has.

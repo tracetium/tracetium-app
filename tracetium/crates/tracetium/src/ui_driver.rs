@@ -4618,6 +4618,7 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
         "pinplace" => lib_scripts::pin_place(arg), // Q-342 step 2 (G23)
         "noercval" => erc_scripts::noerc_validate(arg), // Q-402 step 2 (G23)
         "offsheet" => erc_scripts::off_sheet_connector(arg), // Q-400 step 1 (G23)
+        "repeatsheet" => erc_scripts::repeated_sheet(arg), // Q-418 (G23)
         "findtext" => find_scripts::find_text(arg), // Q-408 (G22)
         "netnegate" | "netnegate2" => net_label_scripts::by_name(name, arg), // Q-338 (G22)
         "replacetext" => find_scripts::replace_text(arg), // Q-409 (G22)

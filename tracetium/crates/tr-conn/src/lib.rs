@@ -187,6 +187,10 @@ pub struct Netlist {
     /// Connection points a damaged file puts outside the coordinate range, one sentence each: nothing connects there,
     /// so nets and `links` are not complete. The same sentences are in `classes.warnings`.
     pub damaged: Vec<String>,
+    /// QUEUE Q-418: where the sheet symbols do not give what is drawn – (ERC level, sentence): an entry `Repeat(port)`
+    /// that connects no channel, a `Repeat(…)` that cannot be read, a sheet that Flat or Global scope does not repeat.
+    /// The same sentences are in `classes.warnings`.
+    pub placing_notes: Vec<(u8, String)>,
 }
 
 /// A footprint model (`ModelType=PCBLIB` implementation) of a schematic part.
@@ -671,7 +675,7 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
             .copied()
     };
     let mut shared_symbols: Vec<Vec<usize>> = Vec::new();
-    let mut placing_notes: Vec<String> = Vec::new();
+    let mut placing_notes: Vec<(u8, String)> = Vec::new();
     let syms: Vec<Vec<placement::Symbol>> = sheets
         .iter()
         .map(|s| {
@@ -710,9 +714,13 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
                         !opts.positional_buses,
                     );
                     if let Some(why) = problem.filter(|_| scope.is_hierarchical()) {
-                        placing_notes.push(format!(
-                            "Sheet symbol {} on {} is compiled as one sheet: {why}",
-                            symbol.name, s.doc
+                        let name = &symbol.name;
+                        placing_notes.push((
+                            2,
+                            format!(
+                                "Sheet symbol {name} on {} is compiled as one sheet: {why}",
+                                s.doc
+                            ),
                         ));
                     }
                     symbol
@@ -722,16 +730,16 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
         .collect();
     let refs = placement::references(&syms);
     let (insts, left_out) = placement::unfold(&syms, &refs, scope);
-    placing_notes.extend(left_out);
+    placing_notes.extend(left_out.map(|note| (2, note)));
     if !scope.is_hierarchical() {
         for (i, s) in sheets.iter().enumerate() {
             let times = refs.get(&i).copied().unwrap_or(0);
             if times > 1 {
-                placing_notes.push(format!(
+                placing_notes.push((1, format!(
                     "{} is placed {times} times by sheet symbols but compiled once: like RefEDA, only the hierarchical net \
                      identifier scopes repeat a sheet",
                     s.doc
-                ));
+                )));
             }
         }
     }
@@ -1194,8 +1202,8 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
                     s.doc,
                     open.join(", ")
                 );
-                if !placing_notes.contains(&note) {
-                    placing_notes.push(note);
+                if !placing_notes.iter().any(|(_, n)| *n == note) {
+                    placing_notes.push((2, note));
                 }
             }
             // the wire stands for these nets like a bus, not for a net of its label
@@ -1921,7 +1929,10 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
         &net_names,
     );
     nl.classes.warnings.extend(rule_warnings);
-    nl.classes.warnings.extend(placing_notes);
+    nl.classes
+        .warnings
+        .extend(placing_notes.iter().map(|(_, note)| note.clone()));
+    nl.placing_notes = placing_notes;
     // chosen, not found by Automatic: there the reference tool was not measured
     if opts.scope.is_hierarchical() && !opts.scope_unknown && opts.kicad_names.is_none() {
         nl.classes

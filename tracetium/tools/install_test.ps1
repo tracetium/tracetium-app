@@ -1281,6 +1281,12 @@ if (Test-Path $osHitsF) { $osHits = (Get-Content $osHitsF -Raw).Trim() }
 $offsheetOk = ($osHits -eq "1 1") -and ($osRecs.Count -eq 1) -and ($osGood -eq 1) -and ($uos.ok -eq $true) -and ($uos.steps_done -eq $uos.steps_total)
 $sheetsOk = $sheetsOk -and $offsheetOk; Note-Sheets 'install_test.ps1 Q-400 offsheetOk'
 Write-Host "Q-400 offsheet patch=$osHits recs=$($osRecs.Count) good=$osGood $($uos.steps_done)/$($uos.steps_total)"
+# QUEUE Q-418: repeatsheet - a sheet symbol Repeat(CH,1,3) places its sheet three times (every check is a step of the
+# script; nothing is saved)
+$urs = Read-Json (Join-Path $Out "ui_script_repeatsheet.json")
+$repeatsheetOk = ($urs.ok -eq $true) -and ($urs.steps_done -eq $urs.steps_total)
+$sheetsOk = $sheetsOk -and $repeatsheetOk; Note-Sheets 'install_test.ps1 Q-418 repeatsheetOk'
+Write-Host "Q-418 repeatsheet $($urs.steps_done)/$($urs.steps_total)"
 # QUEUE Q-408: findtext - Edit > Find Text... (every check is a step of the script; nothing is saved)
 $uft = Read-Json (Join-Path $Out "ui_script_findtext.json")
 $findtextOk = ($uft.ok -eq $true) -and ($uft.steps_done -eq $uft.steps_total)
