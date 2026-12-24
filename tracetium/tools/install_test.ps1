@@ -2436,6 +2436,14 @@ if (Test-Path $fxFile) {
 }
 $fillextrasOk = $fxGnd -and ($fxCount -eq 3) -and (($fxHits -join ",") -eq "1,1,1")
 $sheetsOk = $sheetsOk -and ($ufx.ok -eq $true) -and ($ufx.steps_done -eq $ufx.steps_total) -and $fillextrasOk; Note-Sheets "install_test.ps1 Q-374 fillextrasOk (GND $fxGnd, $fxCount fills, hits $($fxHits -join ','))"
+# QUEUE Q-490 stitch: the via of the sample board and the 8 stitching vias are saved
+$ust = Read-Json (Join-Path $Out "ui_script_stitch.json")
+$stFile = Join-Path (Join-Path $Out "sample_stitch") "Demo.PcbDoc"
+$stSaved = 0
+if (Test-Path $stFile) { $stSaved = [BitConverter]::ToUInt32((Get-CfbStream $stFile "Vias6/Header"), 0) }
+$stitchOk = ($ust.ok -eq $true) -and ($ust.steps_done -eq $ust.steps_total) -and ($stSaved -eq 9)
+Write-Host "Q-490 stitch $($ust.ok) $($ust.steps_done)/$($ust.steps_total) saved vias $stSaved"
+$sheetsOk = $sheetsOk -and $stitchOk; Note-Sheets 'stitch: the ui-script or the number of saved vias'
 $q41dText = [System.Text.Encoding]::ASCII.GetString((Get-CfbStream (Join-Path (Join-Path $Out "sample_drcdialog") "Demo.PcbDoc") "Design Rule Checker Options6/Data"))
 $q41hPath = Join-Path (Join-Path (Join-Path $Out "sample_drcdialog") "Project Outputs for Demo") "Design Rule Check - Demo.html"
 $q41hText = if (Test-Path $q41hPath) { [System.IO.File]::ReadAllText($q41hPath) } else { "" }
