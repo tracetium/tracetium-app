@@ -1,12 +1,16 @@
 //! QUEUE Q-233, step 3: Tools › Cross Select Mode – what is selected in one editor is selected in the other, no view
 //! moves and nothing is edited. Synthetic sample project, real pointer clicks and keys on the canvases.
 use super::cross_probe::*;
-use egui::{Key, Modifiers, PointerButton::Primary};
+use egui::PointerButton::{self, Primary};
+use egui::{Key, Modifiers};
 use egui_kittest::kittest::Queryable;
 use tr_model::sch::SchId;
 use tr_model::units::Point;
 use tr_model::{ObjKind, ObjectId};
+use tr_ui::cross_probe::Picked;
 use tr_ui::messages;
+use tr_ui::windows::WinRef;
+use tr_ui::Tab;
 
 const MODE: &str = "Cross Select Mode";
 
@@ -175,4 +179,127 @@ fn a_probe_is_not_carried_back() {
     click(&mut h, CHILD, r1_body(), false, Primary);
     assert_eq!(board_sel(&h), [ObjectId::from(comp(&h))]);
     assert!(sheet_sel(&h, CHILD).is_empty());
+}
+
+/// The extra window with `doc` in it. The harness draws it inside the main one, on the same code path.
+fn own_window(h: &mut H, doc: &str) -> WinRef {
+    let label = format!("{doc} tab");
+    let at = h.get_by_label(&label).rect().center();
+    press(h, at, PointerButton::Secondary);
+    h.get_by_label("Move to New Window").click();
+    h.run();
+    // the whole sheet in the new window
+    h.state_mut().project.as_mut().unwrap().views.clear();
+    h.run();
+    h.run();
+    let w = h.state().tab_window(&tab(doc)).unwrap();
+    assert!(matches!(w, WinRef::Extra(_)), "{w:?}");
+    w
+}
+
+fn press(h: &mut H, pos: egui::Pos2, button: PointerButton) {
+    h.hover_at(pos);
+    h.run();
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton {
+            pos,
+            button,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+    }
+    h.run();
+}
+
+#[test]
+fn a_sheet_in_a_window_of_its_own_and_the_board_in_the_main_window_select_each_other() {
+    let mut h = harness(&[BOARD, CHILD]);
+    toggle(&mut h);
+    own_window(&mut h, CHILD);
+    let seen = views(&h);
+    click(&mut h, CHILD, r1_body(), false, Primary);
+    assert_eq!(h.state().active_doc.as_deref(), Some(CHILD));
+    assert_eq!(sheet_sel(&h, CHILD), [part(&h)]);
+    assert_eq!(board_sel(&h), [ObjectId::from(comp(&h))]);
+    click(&mut h, CHILD, NOWHERE, false, Primary);
+    assert!(board_sel(&h).is_empty());
+    let pad = board(&h).pads_of(comp(&h)).find(|p| p.name == "2").unwrap();
+    let id = ObjectId::from(pad.id);
+    let p = h.state_mut().project.as_mut().unwrap();
+    p.board_selection.insert(BOARD.into(), vec![id]);
+    h.run();
+    assert_eq!(sheet_sel(&h, CHILD), [pin(&h, "2")]);
+    assert_eq!(views(&h), seen);
+}
+
+/// A probe that stays keeps the focus in the window it was made in; Ctrl + click takes it to the other one.
+#[test]
+fn a_probe_goes_from_window_to_window_only_with_ctrl() {
+    let mut h = harness(&[BOARD, CHILD]);
+    let own = own_window(&mut h, CHILD);
+    let focus = |h: &H| h.state().active_doc.clone().unwrap();
+    click(&mut h, CHILD, NOWHERE, false, Primary);
+    assert_eq!(focus(&h), CHILD);
+    h.state_mut().start_cross_probe();
+    click(&mut h, CHILD, r1_body(), false, Primary);
+    assert_eq!(board_sel(&h), [ObjectId::from(comp(&h))]);
+    assert_eq!(focus(&h), CHILD);
+    assert_eq!(h.state().tool, Some(tr_ui::Tool::CrossProbe));
+    // nothing hides the board: it is in front in its own window, so nothing is said about going there
+    let said = h.state().messages.last().cloned().unwrap();
+    assert_eq!(said, "Cross Probe: Part R1 – shown in Demo.PcbDoc");
+    click(&mut h, CHILD, r1_body(), true, Primary);
+    h.run_steps(5);
+    assert_eq!(focus(&h), BOARD);
+    assert_eq!(h.state().tool, None);
+    assert_eq!(h.state().tab_window(&tab(CHILD)), Some(own));
+    // and back into the sheet's window
+    h.state_mut().start_cross_probe();
+    let r1 = comp(&h);
+    h.state_mut()
+        .cross_probe(BOARD, Picked::Board(r1.into()), true);
+    h.run_steps(5);
+    assert_eq!(focus(&h), CHILD);
+    assert_eq!(sheet_sel(&h, CHILD), [part(&h)]);
+}
+
+/// The Preferences window works on a copy: its OK does not take back what a menu switched in the meantime.
+#[test]
+fn ok_in_preferences_keeps_the_mode_as_the_menu_has_it() {
+    let mut h = harness(&[CHILD]);
+    h.state_mut().open_prefs();
+    h.run();
+    h.state_mut().autosave.prefs.cross_select = true;
+    h.state_mut().autosave.prefs.reset_designators_on_paste = true;
+    h.run();
+    h.get_by_label("OK").click();
+    h.run();
+    assert!(h.state().prefs_edit.is_none());
+    let prefs = &h.state().autosave.prefs;
+    assert!(prefs.cross_select && prefs.reset_designators_on_paste);
+}
+
+/// The board is not open: Ctrl + click opens it in the main window and goes there.
+#[test]
+fn a_probe_from_a_window_goes_to_a_document_it_has_to_open() {
+    let mut h = harness(&[CHILD]);
+    own_window(&mut h, CHILD);
+    h.state_mut().start_cross_probe();
+    click(&mut h, CHILD, r1_body(), true, Primary);
+    h.run_steps(5);
+    assert_eq!(h.state().tab_window(&tab(BOARD)), Some(WinRef::Main));
+    assert_eq!(h.state().active_doc.as_deref(), Some(BOARD));
+    assert_eq!(board_sel(&h), [ObjectId::from(comp(&h))]);
+}
+
+/// A panel of the main window that is brought up does not take the user out of the window they work in.
+#[test]
+fn a_panel_brought_up_leaves_the_focus_in_the_extra_window() {
+    let mut h = harness(&[BOARD, CHILD]);
+    own_window(&mut h, CHILD);
+    click(&mut h, CHILD, NOWHERE, false, Primary);
+    assert_eq!(h.state().active_doc.as_deref(), Some(CHILD));
+    assert!(h.state_mut().activate_tab(&Tab::Messages));
+    h.run_steps(5);
+    assert_eq!(h.state().active_doc.as_deref(), Some(CHILD));
 }
