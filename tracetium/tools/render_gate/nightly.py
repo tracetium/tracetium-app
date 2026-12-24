@@ -8,8 +8,9 @@ Neither output carries file names; this tool reads and writes counts only.
 
 Verdict RED when, against the baseline:
   * a row has a silent object that the baseline does not list as known (pattern + reason), or a known silent row grows;
-  * a row has more placeholders or fewer drawn objects than before, or a row with drawn objects disappeared;
-  * more unreadable files than before; or an input cannot be read (exit 2).
+  * a row has more placeholders or fewer drawn objects than before, or a row with any object disappeared;
+  * more unreadable files than before; an inventory output has no end (its program died or stopped in the middle);
+    or an input cannot be read (exit 2).
 Everything else is GREEN; rows that got better are listed so that a runner can store a new baseline on purpose.
 
   nightly.py report   --sheet S.txt --board B.txt --baseline BASELINE.json --out report.md
@@ -31,6 +32,21 @@ SECTION_SHORT = (("sheets", "sheet"), ("library", "library"))
 
 class InputError(Exception):
     pass
+
+
+def missing_end(text, totals_wanted):
+    """What a complete inventory output has and `text` does not (None = complete).
+
+    A failed test prints its counts first and is complete. A killed or aborted program never prints the result line of
+    the test run; a test that panics while it counts prints that line, but not the total of every table.
+    """
+    lines = text.splitlines()
+    totals_found = sum(1 for ln in lines if ln.strip().strip("|").split("|")[0].strip().lower() == "total")
+    if totals_found < totals_wanted:
+        return f"{totals_found} of {totals_wanted} total rows"
+    if not any(ln.startswith("test result: ") for ln in lines):
+        return "no test result line"
+    return None
 
 
 def _ints(cells):
@@ -92,6 +108,12 @@ def collect(sheet_path, board_path):
     return {"rows": rows, "unreadable": {"sheet": smeta["unreadable"], "board": bmeta["unreadable"]}}
 
 
+def incomplete(sheet_path, board_path):
+    """-> {"sheet" / "board": what its output misses} (empty = both programs ran to their end)."""
+    ends = {"sheet": missing_end(read(sheet_path), len(SECTION_SHORT)), "board": missing_end(read(board_path), 1)}
+    return {side: why for side, why in ends.items() if why}
+
+
 def known_reason(key, known):
     for pattern, reason in known.items():
         if fnmatch.fnmatchcase(key, pattern):
@@ -99,17 +121,22 @@ def known_reason(key, known):
     return None
 
 
-def compare(cur, base):
-    """-> (reds, betters, knowns): lists of text lines (counts only)."""
+def compare(cur, base, cut=None):
+    """-> (reds, betters, knowns): lists of text lines (counts only); `cut` = the result of `incomplete`."""
+    cut = cut or {}
     reds, betters, knowns = [], [], []
+    for side, why in cut.items():
+        reds.append(f"{side} inventory: output incomplete ({why}), its rows are not proven")
     known = base.get("known_silent", {})
     brows = base.get("rows", {})
     for key in sorted(set(cur["rows"]) | set(brows)):
         now = cur["rows"].get(key)
         old = brows.get(key)
         if now is None:
-            if old[0] > 0:
-                reds.append(f"{key}: row gone (drawn before {old[0]})")
+            # (an output that stops early lost its rows for one reason: that is one red line above)
+            if sum(old) > 0 and key.split("/")[0] not in cut:
+                had = ", ".join(f"{name} {n}" for name, n in zip(COLS, old) if n > 0)
+                reds.append(f"{key}: row gone (before: {had})")
             continue
         d, p, _c, _h, s = now
         od, op, _oc, _oh, os_ = old if old is not None else (0, 0, 0, 0, 0)
@@ -184,7 +211,7 @@ def cmd_report(a):
         base = json.loads(read(a.baseline))
     except json.JSONDecodeError as e:
         raise InputError(f"baseline {a.baseline}: {e}") from e
-    reds, betters, knowns = compare(cur, base)
+    reds, betters, knowns = compare(cur, base, incomplete(a.sheet, a.board))
     verdict = "RED" if reds else "GREEN"
     date = a.date or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
     report_name = a.out.replace("\\", "/").split("/")[-1]
@@ -212,6 +239,8 @@ def cmd_report(a):
 
 def cmd_baseline(a):
     cur = collect(a.sheet, a.board)
+    for side, why in incomplete(a.sheet, a.board).items():
+        raise InputError(f"{side} inventory: output incomplete ({why}), not stored as a baseline")
     known = {}
     if a.from_baseline:
         known.update(json.loads(read(a.from_baseline)).get("known_silent", {}))

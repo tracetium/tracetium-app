@@ -219,9 +219,12 @@ fn via_count_writes_a_bare_number_and_the_acute_angle_minimum_keeps_its_bytes() 
     let acute = back.rules().get(id_of(&back, "AcuteAngle")).unwrap();
     assert_eq!(acute.param("MINIMUM"), Some(" 6.00000000000000E+0001"));
     assert_eq!(acute.rule_type(), tr_model::RuleType::AcuteAngle);
-    assert!(
-        matches!(acute.kind, RuleKind::Other { .. }),
-        "a file Acute Angle rule stays a kept, unchecked record"
+    assert_eq!(
+        acute.kind,
+        RuleKind::AcuteAngle {
+            min_angle_deg: 60.0,
+            tracks_only: false
+        }
     );
     let count = back.rules().get(id_of(&back, "MaximumViaCount")).unwrap();
     assert_eq!(count.param("LIMIT"), Some("500"));

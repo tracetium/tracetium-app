@@ -32,6 +32,9 @@ use crate::world::{Obstacles, World};
 
 use crate::line::ArcCorner;
 
+#[path = "tune_fill.rs"]
+mod fill;
+
 const SQRT2: f64 = std::f64::consts::SQRT_2;
 const HALF_PI: f64 = std::f64::consts::FRAC_PI_2;
 
@@ -2107,7 +2110,8 @@ fn tune_path_core(
     }
     .added();
     let k = (need / full).ceil().max(1.0);
-    let a_uniform = amp_for(need / k, c_set, k_corner).clamp(amp_min, amp_max);
+    let a_uniform =
+        std::cell::Cell::new(amp_for(need / k, c_set, k_corner).clamp(amp_min, amp_max));
 
     let need0 = need;
     let cs = CornerSettings {
@@ -2269,7 +2273,7 @@ fn tune_path_core(
                     let a0 = if a_fin < amp_min {
                         a_fin
                     } else {
-                        a_fin.min(a_uniform)
+                        a_fin.min(a_uniform.get())
                     };
                     let mut a = a0;
                     let sides: [f64; 2] = match s.style {
@@ -2601,6 +2605,15 @@ fn tune_path_core(
     crate::prof::count("tune.half_skipped", (!half_worth) as u8 as f64);
     if need > s.tolerance && half_worth {
         let (p2, c2, n2) = place(0.0, look, true);
+        if n2 < need - s.tolerance {
+            (placed, corners, need) = (p2, c2, n2);
+        }
+    }
+    // too many bumps for the room: sharing the length among them made each lower than it had to be, so the path took
+    // less than it can – full bumps, the last one for the rest
+    if need > s.tolerance && a_uniform.get() < amp_max && !placed.is_empty() {
+        a_uniform.set(amp_max);
+        let (p2, c2, n2) = place(0.0, look, false);
         if n2 < need - s.tolerance {
             (placed, corners, need) = (p2, c2, n2);
         }
@@ -3957,6 +3970,9 @@ pub struct TuneSession<'w> {
     /// bumps stay where they are while the cursor moves on. Off: spread over the region (the
     /// bumps re-space on every cursor move).
     pub anchor_bumps: bool,
+    /// Stop at the target (default). Off: the pattern fills the stretch between the grab point and the cursor with
+    /// bumps of the full height, and the length may go past the target; nothing is pushed away (`shove` is not used).
+    pub clip_to_target: bool,
     /// Effort cap of one update (run 31, DESIGN §3.44): an update starts no fresh placement
     /// (one not in the session's placement cache) once the placements it made count this much
     /// effort (obstacle probes, see [`TUNE_EFFORT_BUDGET`]); it returns the best result of the
@@ -4003,7 +4019,12 @@ impl TuneCache {
 }
 
 /// What a [`TuneSession`] placement depends on besides the chain and the stretch.
-type TuneConfig = (MeanderSettings, u64, Option<crate::shove::ShoveSettings>);
+type TuneConfig = (
+    MeanderSettings,
+    u64,
+    Option<crate::shove::ShoveSettings>,
+    bool,
+);
 
 impl<'w> TuneSession<'w> {
     pub fn new(
@@ -4024,6 +4045,7 @@ impl<'w> TuneSession<'w> {
             last: None,
             shove: None,
             anchor_bumps: true,
+            clip_to_target: true,
             effort_budget: Some(TUNE_EFFORT_BUDGET),
             memo: WindowMemo::default(),
             attempts: AttemptMemo::default(),
@@ -4120,6 +4142,11 @@ impl<'w> TuneSession<'w> {
         (self.memo.hits, self.memo.misses)
     }
 
+    fn config(&self) -> TuneConfig {
+        let clip = self.clip_to_target;
+        (self.settings, self.target.to_bits(), self.shove, clip)
+    }
+
     /// [`Self::tune_window`] through the session's placement cache.
     fn tune_window_memo(
         &mut self,
@@ -4130,7 +4157,7 @@ impl<'w> TuneSession<'w> {
         allow_shove: bool,
     ) -> Option<ChainTune> {
         let mut memo = std::mem::take(&mut self.memo);
-        let cfg = (self.settings, self.target.to_bits(), self.shove);
+        let cfg = self.config();
         if !memo.same_cfg(&cfg) {
             self.attempts.clear();
         }
@@ -4157,7 +4184,7 @@ impl<'w> TuneSession<'w> {
         have: bool,
     ) -> Option<ChainTune> {
         let key = window_key(s0, s1, rev, placement, allow_shove);
-        let cfg = (self.settings, self.target.to_bits(), self.shove);
+        let cfg = self.config();
         let cached = self.memo.cfg.as_ref() == Some(&cfg) && self.memo.contains(&key);
         let _ = have;
         if let (Some(b), false) = (self.effort_budget, cached) {
@@ -4193,6 +4220,10 @@ impl<'w> TuneSession<'w> {
         // it runs from the grab point – with the cursor before the grab point (in chain
         // order) on the reversed region – and the bumps stay put while the cursor moves
         let rev = c < self.grab;
+        if !self.clip_to_target {
+            self.cursor = Some(cursor);
+            return Ok(self.update_fill(s0, s1, rev));
+        }
         // with anchored bumps the region opens once it can hold the bumps the target needs
         // (else the result flips from `Reached` to a short region and back while the cursor
         // opens the region)
@@ -4264,32 +4295,37 @@ impl<'w> TuneSession<'w> {
         if best.is_some() || !self.pending {
             self.last = best.map(|(_, t)| t);
         } else if self.last.is_none() {
-            let chain = self.chain.as_ref().expect("tuning");
-            let length = path_length(&chain.path) + chord_excess(&chain.path, &self.chords);
-            let miss = self.target - length;
-            self.last = Some(ChainTune {
-                result: TuneResult {
-                    path: chain.path.clone(),
-                    length,
-                    status: if miss.abs() <= s.tolerance {
-                        TuneStatus::Reached
-                    } else if miss > 0.0 {
-                        TuneStatus::Short { missing: miss }
-                    } else {
-                        TuneStatus::Long { excess: -miss }
-                    },
-                    bumps: 0,
-                    arcs: Vec::new(),
-                },
-                removed: Vec::new(),
-                added: Vec::new(),
-                arcs: Vec::new(),
-                shoved_chains: 0,
-                shove: Default::default(),
-                shove_attempts: 0,
-            });
+            self.last = Some(self.untuned());
         }
         Ok(self.last.as_ref().unwrap())
+    }
+
+    /// The chain as it is, with no pattern.
+    fn untuned(&self) -> ChainTune {
+        let chain = self.chain.as_ref().expect("tuning");
+        let length = path_length(&chain.path) + chord_excess(&chain.path, &self.chords);
+        let miss = self.target - length;
+        ChainTune {
+            result: TuneResult {
+                path: chain.path.clone(),
+                length,
+                status: if miss.abs() <= self.settings.tolerance {
+                    TuneStatus::Reached
+                } else if miss > 0.0 {
+                    TuneStatus::Short { missing: miss }
+                } else {
+                    TuneStatus::Long { excess: -miss }
+                },
+                bumps: 0,
+                arcs: Vec::new(),
+            },
+            removed: Vec::new(),
+            added: Vec::new(),
+            arcs: Vec::new(),
+            shoved_chains: 0,
+            shove: Default::default(),
+            shove_attempts: 0,
+        }
     }
 
     /// One placement on the stretch `s0..s1` of the chain (`rev`: packed from `s1` backwards;
@@ -4309,7 +4345,8 @@ impl<'w> TuneSession<'w> {
         let chain = self.chain.as_ref().expect("tuning");
         let path = &chain.path;
         let total = path_length(path);
-        let s = &self.settings;
+        let (s, goal) = self.aim(total);
+        let s = &s;
         let spacing = s.spacing as f64;
         let middle = crate::geom::sub_path(path, s0, s1);
         let middle_rev: Vec<Pt> = middle.iter().rev().copied().collect();
@@ -4405,8 +4442,8 @@ impl<'w> TuneSession<'w> {
         // (run 33, `AttemptMemo`): a stretch the effort cap stopped resumes on the next update
         let (base, _) =
             self.attempts
-                .get_or(attempt_key(wkey_walk, false, false, s, self.target), || {
-                    let result = tune(&ov, s, self.target, placement);
+                .get_or(attempt_key(wkey_walk, false, false, s, goal), || {
+                    let result = tune(&ov, s, goal, placement);
                     let t = ChainTune {
                         arcs: new_arcs(chain, &result.arcs),
                         added: chain_segs(chain, &self.chords, &result.path, &result.arcs),

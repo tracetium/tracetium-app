@@ -197,9 +197,11 @@ pub fn text_ink(o: &SchObject) -> Color32 {
 
 static IMAGES: std::sync::Mutex<Vec<(String, egui::TextureId)>> = std::sync::Mutex::new(Vec::new());
 
+/// UniqueID of an object → the text its mentions show.
+type Names = std::collections::HashMap<String, String>;
+
 /// Display text of mentioned objects by their UniqueID (see [`mention_text`]); set by the UI per open project.
-static MENTIONS: std::sync::Mutex<Option<std::collections::HashMap<String, String>>> =
-    std::sync::Mutex::new(None);
+static MENTIONS: std::sync::Mutex<Option<Names>> = std::sync::Mutex::new(None);
 
 /// Set the names object mentions show (UniqueID → wire net name / component designator) – the UI computes them from
 /// the compiled project; an empty map clears them.
@@ -212,6 +214,109 @@ thread_local! {
     /// project is open. The headless report then never depends on the names another open document set in
     /// [`MENTIONS`] (QUEUE Q-241: parallel tests in one process shared the map and the counts differed run to run).
     static HEADLESS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The names of [`with_mentions`] on this thread; `None` = the ones of the window ([`MENTIONS`]).
+    static OWN_MENTIONS: std::cell::RefCell<Option<std::rc::Rc<Names>>> =
+        const { std::cell::RefCell::new(None) };
+    /// Set by [`with_image_pixels`]: sheet images are the registered pixels, not the window's textures.
+    static OWN_PIXELS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The images of [`with_images`] on this thread; `None` = the registered ones ([`IMAGE_PIXELS`]).
+    static OWN_IMAGES: std::cell::RefCell<Option<std::rc::Rc<[NamedPixels]>>> =
+        const { std::cell::RefCell::new(None) };
+    /// The sheet of [`with_sheet_images`] on this thread.
+    static OF_SHEET: std::cell::RefCell<Option<std::sync::Arc<SheetImages>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Run `f` with `names` for the object mentions painted on this thread. The names the window uses ([`set_mentions`])
+/// stay as they are.
+pub fn with_mentions<R>(
+    names: std::collections::HashMap<String, String>,
+    f: impl FnOnce() -> R,
+) -> R {
+    let old = OWN_MENTIONS.with(|m| m.replace(Some(names.into())));
+    let _back = crate::palette::AtEnd(|| {
+        OWN_MENTIONS.with(|m| m.replace(old.clone()));
+    });
+    f()
+}
+
+/// Run `f` for a picture painted outside the window: embedded images get the stand-in ids of their registered pixels
+/// ([`output_image`]) as in an output, because a texture of the window is unknown to another egui context. The colours
+/// stay the ones of the window.
+pub fn with_image_pixels<R>(f: impl FnOnce() -> R) -> R {
+    let old = OWN_PIXELS.with(|p| p.replace(true));
+    let _back = crate::palette::AtEnd(|| OWN_PIXELS.with(|p| p.set(old)));
+    f()
+}
+
+/// Run `f` with exactly `images` as the pixels of the embedded images painted on this thread. Two sheets can embed
+/// different images under one name: a picture of one sheet then never shows the image of the other. The registered
+/// images ([`register_image_pixels`]) stay as they are.
+pub fn with_images<R>(images: Vec<DecodedImage>, f: impl FnOnce() -> R) -> R {
+    let mut own = Vec::new();
+    for im in images {
+        put_pixels(&mut own, im);
+    }
+    let old = OWN_IMAGES.with(|m| m.replace(Some(own.into())));
+    let _back = crate::palette::AtEnd(|| {
+        OWN_IMAGES.with(|m| m.replace(old.clone()));
+    });
+    f()
+}
+
+/// The embedded images of one sheet of the open project ([`register_sheet_images`]).
+#[derive(Debug, Default)]
+pub struct SheetImages {
+    textures: Vec<(String, egui::TextureId)>,
+    pixels: Vec<NamedPixels>,
+    /// Lower-case names of embedded images nobody can decode: drawn as a frame, never as another sheet's image.
+    unreadable: Vec<String>,
+}
+
+/// The painted sheet embeds an image under this lower-case name, but it cannot be decoded.
+fn unreadable(key: &str) -> bool {
+    let of = |s: &SheetImages| s.unreadable.iter().any(|k| k == key);
+    OF_SHEET.with(|m| m.borrow().as_deref().is_some_and(of))
+}
+
+/// Run `f`, which paints a sheet of the open project, with the sheet's own `images` first: in the window their
+/// textures, in outputs and pictures outside the window their pixels. A name the sheet does not embed (an image pasted
+/// from another sheet) is still looked up among the registered images of the project.
+pub fn with_sheet_images<R>(
+    images: Option<std::sync::Arc<SheetImages>>,
+    f: impl FnOnce() -> R,
+) -> R {
+    let old = OF_SHEET.with(|m| m.replace(images));
+    let _back = crate::palette::AtEnd(|| {
+        OF_SHEET.with(|m| m.replace(old.clone()));
+    });
+    f()
+}
+
+/// Register the decoded images of one sheet with their window textures and return them for [`with_sheet_images`].
+/// `unreadable`: the names of its images that cannot be decoded.
+pub fn register_sheet_images(
+    images: Vec<(DecodedImage, egui::TextureId)>,
+    unreadable: &[String],
+) -> SheetImages {
+    let mut own = SheetImages {
+        unreadable: unreadable.iter().map(|n| n.to_ascii_lowercase()).collect(),
+        ..Default::default()
+    };
+    for (image, texture) in images {
+        put_texture(&mut own.textures, &image.0, texture);
+        put_pixels(&mut own.pixels, image);
+    }
+    let mut g = IMAGES.lock().unwrap_or_else(|e| e.into_inner());
+    for (name, texture) in &own.textures {
+        put_texture(&mut g, name, *texture);
+    }
+    let mut g = IMAGE_PIXELS.lock().unwrap_or_else(|e| e.into_inner());
+    for (key, px) in &own.pixels {
+        g.retain(|(k, _)| k != key);
+        g.push((key.clone(), px.clone()));
+    }
+    own
 }
 
 /// Tester issue #3: a text frame / text can hold OBJECT MENTIONS `@{"Id":"<sheet id>\<object id>","ObjectType":n}`
@@ -230,7 +335,9 @@ pub fn mention_text_counted(text: &str) -> (std::borrow::Cow<'_, str>, usize) {
     }
     let mut resolved = 0;
     let headless = HEADLESS.with(|h| h.get());
+    let own = OWN_MENTIONS.with(|m| m.borrow().clone());
     let g = MENTIONS.lock().unwrap_or_else(|e| e.into_inner());
+    let names = own.as_deref().or(g.as_ref()).filter(|_| !headless);
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(i) = rest.find("@{\"Id\":\"") {
@@ -244,7 +351,7 @@ pub fn mention_text_counted(text: &str) -> (std::borrow::Cow<'_, str>, usize) {
         let token = &after[..=end];
         let id = token["@{\"Id\":\"".len()..].split('"').next().unwrap_or("");
         let obj = id.rsplit('\\').next().unwrap_or(id);
-        if let Some(name) = g.as_ref().filter(|_| !headless).and_then(|m| m.get(obj)) {
+        if let Some(name) = names.and_then(|m| m.get(obj)) {
             out.push_str(name);
             resolved += 1;
         }
@@ -257,28 +364,38 @@ pub fn mention_text_counted(text: &str) -> (std::borrow::Cow<'_, str>, usize) {
 /// Register the texture of an embedded image under the Image record's `FileName` (case-insensitive; the UI decodes
 /// the SchDoc's `Storage` stream and keeps the texture alive).
 pub fn register_image(file_name: &str, tex: egui::TextureId) {
-    let key = file_name.to_ascii_lowercase();
     let mut g = IMAGES.lock().unwrap_or_else(|e| e.into_inner());
-    g.retain(|(k, _)| *k != key);
-    g.push((key, tex));
+    put_texture(&mut g, file_name, tex);
 }
 
-/// The registered texture of an embedded image, if any. While an output is drawn (Smart PDF) it is the stand-in id
-/// of the image's registered pixels ([`register_image_pixels`], [`output_image`]) – the PDF writer embeds them.
+/// Adds a texture to `list`; it replaces one of the same name.
+fn put_texture(list: &mut Vec<(String, egui::TextureId)>, file_name: &str, tex: egui::TextureId) {
+    let key = file_name.to_ascii_lowercase();
+    list.retain(|(k, _)| *k != key);
+    list.push((key, tex));
+}
+
+/// The registered texture of an embedded image, if any. While an output (Smart PDF) or a picture outside the window
+/// ([`with_image_pixels`]) is drawn it is the stand-in id of the image's registered pixels
+/// ([`register_image_pixels`], [`output_image`]) – the PDF writer embeds them.
 pub fn image_texture(file_name: &str) -> Option<egui::TextureId> {
     if file_name.is_empty() {
         return None;
     }
     let key = file_name.to_ascii_lowercase();
-    if crate::palette::in_output() {
-        let g = IMAGE_PIXELS.lock().unwrap_or_else(|e| e.into_inner());
-        return g
-            .iter()
-            .find(|(k, _)| *k == key)
-            .map(|(_, px)| egui::TextureId::User(OUTPUT_IMAGE_BASE + px.id));
+    if crate::palette::in_output() || OWN_PIXELS.with(|p| p.get()) {
+        return pixels(|(k, _)| *k == key, unreadable(&key))
+            .map(|px| egui::TextureId::User(OUTPUT_IMAGE_BASE + px.id));
     }
-    let g = IMAGES.lock().unwrap_or_else(|e| e.into_inner());
-    g.iter().find(|(k, _)| *k == key).map(|(_, t)| *t)
+    let find = |list: &[(String, egui::TextureId)]| {
+        let mut named = list.iter().filter(|(k, _)| *k == key);
+        named.next().map(|(_, t)| *t)
+    };
+    let own = OF_SHEET.with(|m| m.borrow().as_ref().and_then(|s| find(&s.textures)));
+    if own.is_none() && unreadable(&key) {
+        return None;
+    }
+    own.or_else(|| find(&IMAGES.lock().unwrap_or_else(|e| e.into_inner())))
 }
 
 /// Decoded pixels of an embedded image for outputs (QUEUE Q-228, RefEDA measurement "Kind 9": the Smart PDF holds
@@ -296,21 +413,49 @@ pub struct ImagePixels {
 /// First user texture id of the output stand-ins (far above any id the UI hands out).
 const OUTPUT_IMAGE_BASE: u64 = 0x7472_0000_0000;
 
-static IMAGE_PIXELS: std::sync::Mutex<Vec<(String, std::sync::Arc<ImagePixels>)>> =
-    std::sync::Mutex::new(Vec::new());
+/// An image under its lower-case file name.
+type NamedPixels = (String, std::sync::Arc<ImagePixels>);
+
+/// A decoded image of a sheet file: file name, width, height, straight RGBA rows from the top.
+pub type DecodedImage = (String, u32, u32, Vec<u8>);
+
+static IMAGE_PIXELS: std::sync::Mutex<Vec<NamedPixels>> = std::sync::Mutex::new(Vec::new());
 static IMAGE_PIXEL_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Register the decoded pixels of an embedded image under the Image record's `FileName` (case-insensitive) so
 /// outputs can embed it; `rgba` must hold `w * h * 4` bytes (otherwise nothing is registered).
 pub fn register_image_pixels(file_name: &str, w: u32, h: u32, rgba: Vec<u8>) {
+    let mut g = IMAGE_PIXELS.lock().unwrap_or_else(|e| e.into_inner());
+    put_pixels(&mut g, (file_name.to_string(), w, h, rgba));
+}
+
+/// Adds an image to `list`; it replaces one of the same name.
+fn put_pixels(list: &mut Vec<NamedPixels>, (file_name, w, h, rgba): DecodedImage) {
     if w == 0 || h == 0 || rgba.len() != w as usize * h as usize * 4 {
         return;
     }
     let key = file_name.to_ascii_lowercase();
     let id = IMAGE_PIXEL_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let mut g = IMAGE_PIXELS.lock().unwrap_or_else(|e| e.into_inner());
-    g.retain(|(k, _)| *k != key);
-    g.push((key, std::sync::Arc::new(ImagePixels { id, w, h, rgba })));
+    list.retain(|(k, _)| *k != key);
+    list.push((key, std::sync::Arc::new(ImagePixels { id, w, h, rgba })));
+}
+
+/// The first image for which `is` holds, among the ones this thread paints with.
+/// `own_only`: not among those of other sheets.
+fn pixels(
+    is: impl Fn(&NamedPixels) -> bool,
+    own_only: bool,
+) -> Option<std::sync::Arc<ImagePixels>> {
+    let find = |list: &[NamedPixels]| list.iter().find(|e| is(e)).map(|(_, px)| px.clone());
+    match OWN_IMAGES.with(|m| m.borrow().clone()) {
+        Some(own) => find(&own),
+        None => OF_SHEET
+            .with(|m| m.borrow().as_ref().and_then(|s| find(&s.pixels)))
+            .or_else(|| {
+                let all = IMAGE_PIXELS.lock().unwrap_or_else(|e| e.into_inner());
+                find(&all).filter(|_| !own_only)
+            }),
+    }
 }
 
 /// The registered pixels behind an output texture stand-in (see [`image_texture`]).
@@ -319,10 +464,7 @@ pub fn output_image(tex: egui::TextureId) -> Option<std::sync::Arc<ImagePixels>>
         return None;
     };
     let id = u.checked_sub(OUTPUT_IMAGE_BASE)?;
-    let g = IMAGE_PIXELS.lock().unwrap_or_else(|e| e.into_inner());
-    g.iter()
-        .find(|(_, px)| px.id == id)
-        .map(|(_, px)| px.clone())
+    pixels(|(_, px)| px.id == id, false)
 }
 
 /// How a sheet text's special string was shown (QUEUE Q-231).
@@ -995,10 +1137,9 @@ impl Ctx<'_> {
         }
         let s = s.replace("~1", "\n");
         let doc_family = self.doc_family(font);
-        let fmt = text_format(font, px, col, self.bold_family, doc_family);
-        let galley = self
-            .p
-            .layout_job(egui::text::LayoutJob::simple_format(s, fmt));
+        let galley = crate::big_text::layout(self.p, s, px, |px| {
+            text_format(font, px, col, self.bold_family, doc_family.clone())
+        });
         let pos = self.v.to_screen(at);
         let just = match how {
             TextAnchor::Just(j) => j,
@@ -1121,9 +1262,9 @@ impl Ctx<'_> {
                 continue;
             }
             let lay_line = |px: f32| {
-                let fmt = text_format(font, px, col, self.bold_family, doc_family.clone());
-                self.p
-                    .layout_job(egui::text::LayoutJob::simple_format(text.to_string(), fmt))
+                crate::big_text::layout(self.p, text.to_string(), px, |px| {
+                    text_format(font, px, col, self.bold_family, doc_family.clone())
+                })
             };
             let mut galley = lay_line(em_px);
             let want = self.v.len(mil(line.width));
@@ -1232,6 +1373,12 @@ fn cull_box(sheet: &Sheet, o: &SchObject) -> WRect {
     }
     if o.kind == SchKind::Port {
         r.include(o.location + Point::new(o.radius, o.radius));
+    }
+    if o.kind == SchKind::ParameterSet {
+        // the label starts beside the circle, so its extent is added to this box below
+        let reach = mil(crate::directive::REACH_MIL);
+        r.include(o.location + Point::new(reach, reach));
+        r.include(o.location - Point::new(reach, reach));
     }
     if kind_class(o.kind) == KindClass::Unsupported {
         // the placeholder text (font 1) starts beside the anchor
