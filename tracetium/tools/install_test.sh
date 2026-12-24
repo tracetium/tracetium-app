@@ -608,7 +608,7 @@ note_sheets("install_test.sh sheets_ok = sheets_ok and uppl.get(\"ok\") is True 
 # Over Same Net Objects, the value measured in RefEDA, N-051), REMOVEISLANDSBYAREA
 # + AREATHRESHOLD (0.5 mm²), ARCRESOLUTION (0.02 mm), the first corner's X = 5 mm, the net of index 2 (DP_P, given
 # back by Assign Net… + a click on the pad), TRACKWIDTH 10 mil (typed while the pour was hatched), HATCHSTYLE Solid and
-# SHELVED FALSE (hatched / outline only taken back; shelved with a net refused by Save), IGNOREVIOLATIONS, LOCKED (the
+# SHELVED FALSE (hatched / outline only and Shelve taken back), IGNOREVIOLATIONS, LOCKED (the
 # key sits before POLYGONTYPE: counted in the file), no AUTONAME (Auto Naming switched off).
 def _q43_pour(folder):
     data = open(os.path.join(sys.argv[6], folder, "Demo.PcbDoc"), "rb").read()
@@ -1057,6 +1057,14 @@ boardorigin_ok = boardorigin_saved and uo395.get("ok") is True and uo395.get("st
 sheets_ok = sheets_ok and boardorigin_ok
 note_sheets("install_test.sh Q-395 boardorigin_ok")
 print("Q-395 boardorigin", boardorigin_saved, uo395.get("steps_done"), "/", uo395.get("steps_total"), file=sys.stderr)
+# QUEUE Q-440: pourshelve – the GND pour shelved and saved: its record keeps the layer and the name of its net
+uo440 = json.load(open(os.path.join(sys.argv[6], "ui_script_pourshelve.json")))
+_o440 = open(os.path.join(sys.argv[6], "sample_pourshelve", "Demo.PcbDoc"), "rb").read()
+pourshelve_saved = bool(_re.search(rb"\|SHELVED=TRUE\|[^\x00]*RESTORELAYER=BOTTOM[^\x00]*\|RESTORENET=GND[|\x00]", _o440))
+pourshelve_ok = pourshelve_saved and uo440.get("ok") is True and uo440.get("steps_done") == uo440.get("steps_total")
+sheets_ok = sheets_ok and pourshelve_ok
+note_sheets("install_test.sh Q-440 pourshelve_ok")
+print("Q-440 pourshelve", pourshelve_saved, uo440.get("steps_done"), "/", uo440.get("steps_total"), file=sys.stderr)
 # QUEUE Q-344: altdrag – Alt held during a board drag keeps one axis: the saved Demo.PcbDoc has R1 still at Y 600 mil and
 # the free pad 1 (70 mil) still at X 300 mil, both moved along the other axis on the 0.1 mm snap grid
 uad344 = json.load(open(os.path.join(sys.argv[6], "ui_script_altdrag.json")))

@@ -88,8 +88,7 @@ fn pour_settings(p: &Props) -> PourSettings {
         connect: None,
         clearance: None,
         outline_width: length(p.get("TRACKWIDTH").unwrap_or("8mil")),
-        // corpus: POUROVER=TRUE ↔ POUROVERSTYLE=1, FALSE ↔ 2; 0 was never seen – ASSUMPTION (UNVERIFIED, Q-099):
-        // it is the third state "Don't Pour Over Same Net Objects"
+        // measured: POUROVERSTYLE 0 / 1 / 2 with POUROVER FALSE / TRUE / FALSE; 0 = "Don't Pour Over Same Net Objects"
         clear_same_net_pours: !p.flag("POUROVER") && p.get("POUROVERSTYLE") == Some("0"),
         // corpus: the key is `TRUE` or absent (Q-099 spec §2)
         neck_from_rule: p.flag("NECKWIDTHFROMRULE"),
@@ -2980,12 +2979,12 @@ mod tests {
     use crate::records::parse_props;
 
     /// QUEUE Q-099: the keys of a `Polygons6` record behind the three Pour Over states, Obey Rules and the hatch
-    /// modes. POUROVERSTYLE=0 and the spellings Horizontal / Vertical are UNVERIFIED (never seen, never written).
+    /// modes. POUROVERSTYLE 0 / 1 / 2 is measured; the spellings Horizontal / Vertical are UNVERIFIED (never seen).
     #[test]
     fn pour_settings_pour_over_obey_rules_hatch_modes() {
         use tr_model::{HatchMode, PourOver};
         let st = |t: &str| pour_settings(&parse_props(t.as_bytes()));
-        // the two pairs of the corpus
+        // the three measured pairs (0 below)
         assert_eq!(
             st("|POUROVER=TRUE|POUROVERSTYLE=1").pour_over(),
             PourOver::AllSameNetObjects

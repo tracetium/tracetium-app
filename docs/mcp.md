@@ -279,9 +279,8 @@ Not every edit can be written to those files yet. The rule the assistant can rel
 - **Pours start solid and straight-edged.** `place_polygon_pour` makes a solid pour with straight edges and the
   default settings; a new pour removes dead copper, so a pour that reaches no pad or via of its net has no copper.
   `set_polygon_pour` then changes its settings like the Properties panel does (each field is one undo step, and
-  `get_board` with part `polygons` reads them back). The board file cannot hold every state yet: a hatched,
-  outline-only or shelved pour and Pour Over "Don't Pour Over Same Net Objects" make `save` refuse the board and
-  say why – set the value back or undo before saving. Arcs in the outline, the outline's corners and the pour order
+  `get_board` with part `polygons` reads them back). The board file cannot hold every state yet: an outline-only
+  pour with arc edges makes `save` refuse the board and say why – set the value back or undo before saving. Arcs in the outline, the outline's corners and the pour order
   stay in the window. Copper placed after a pour is avoided only after `repour`.
 - **Cutouts have straight edges.** `place_cutout` makes a polygon pour cutout or a board cutout from corners; the
   pours around it follow in the same undo step – also when the cutout is later moved or deleted with

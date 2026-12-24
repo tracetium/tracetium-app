@@ -1516,8 +1516,8 @@ pub fn all() -> Vec<ToolDef> {
                 refused call changes nothing. A field that changes copper pours the pours again inside its step \
                 (with automatic repour switched off they wait in modified_pours for repour). The answer lists \
                 the pours as get_board does (copper regions, area, settings) and `steps` [{field, undo}]. The \
-                board file cannot hold every state yet: a shelved pour with a net and an outline-only pour with \
-                arc edges make File › Save (tool save) refuse the board with the reason – set the value back or \
+                board file cannot hold every state yet: an outline-only pour with arc edges makes File › Save (tool save) \
+                refuse the board with the reason – set the value back or \
                 undo before saving (hatched / outline-only pours are saved as their tracks, Q-121). Pour order (Bring to Front / Send to Back) and outline corners stay in the window.",
             input: obj(json!({"document": {"type": "string", "description": DOC},
                 "ids": {"type": "array", "minItems": 1, "maxItems": 500, "items": {"type": "integer", "minimum": 0},
