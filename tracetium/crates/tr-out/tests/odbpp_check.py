@@ -5,9 +5,10 @@ Usage: python3 -I odbpp_check.py <dir>   (dir holds <job>.tgz, the Gerber/drill 
 The .tgz is opened with the Python standard library (tarfile/gzip), the text records are parsed here, and:
 1. structure: misc/info, matrix (every layer has steps/pcb/layers/<name>/features), stephdr, profile, eda/data;
    every symbol / attribute index used is declared; user symbols exist under symbols/.
-2. geometry: per layer, P / L / A / S records equal the objects gerbonara (Apache-2.0) reads from the matching
-   Gerber / Excellon file - counts and exact nm sums - and every pad's symbol extent (rotated) equals gerbonara's
-   flash bounding box at the same position.
+2. geometry: per layer, P / L / A / S records against the objects gerbonara (Apache-2.0) reads from the matching
+   Gerber file: equal objects, and equal area where the two formats use other objects for the same image, texts and
+   pours (image_compare.py); drill layers: counts and exact nm sums. Every pad's symbol extent (rotated) equals
+   gerbonara's flash bounding box at the same position.
 3. surfaces: islands clockwise, holes counter-clockwise, every contour closed.
 4. eda/data: every FID points at an existing copper / plated-drill feature, no feature twice; pin subnets point at
    P records; via subnets: copper pads and the drill hit at one point; plated holes referenced as FID H (count
@@ -17,9 +18,12 @@ The .tgz is opened with the Python standard library (tarfile/gzip), the text rec
 Prints 'OK <summary>' or the problems (exit 1).
 """
 import sys, pathlib, tarfile, csv, math, re, warnings
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(pathlib.Path(__file__).parent))
 warnings.simplefilter("ignore")
 from gerbonara import GerberFile, ExcellonFile
 from gerbonara.utils import MM
+import image_compare
 
 d = pathlib.Path(sys.argv[1])
 tgz = next(d.glob("*.tgz"))
@@ -164,6 +168,28 @@ def odb_stats(fs):
                 s["region"] += 1; s["region_pts"] += len(segs); s["sum"] += sum(x + y for x, y, _ in segs)
     return s
 
+def odb_objects(syms, fs):
+    # lines and arcs are drawn with a round symbol r<um>
+    def width(i):
+        m = re.fullmatch(r"r([\d.]+)", syms[int(i)])
+        if not m: err(f"line symbol {syms[int(i)]}"); return 0
+        return int(round(float(m[1]) * 1000))
+    out = []
+    for k, f, pol, *_ in fs:
+        dark = pol == "P"
+        if k == "P": out.append(("F", nm(f[1]), nm(f[2]), dark))
+        elif k == "L": out.append(("L", *(nm(v) for v in f[1:5]), width(f[5]), dark))
+        elif k == "A": out.append(("A", *(nm(v) for v in f[1:7]), f[-1] == "Y", width(f[7]), dark))
+        else:
+            rings = []
+            for typ, st, segs in f:
+                pts = [st]
+                for x, y, arc in segs:
+                    pts += image_compare.flat_arc(pts[-1], (x, y), arc[:2], arc[2]) if arc else [(x, y)]
+                rings.append(pts[:-1])
+            out.append(("R", rings, dark))
+    return out
+
 # the job writes every board-space coordinate relative to the board origin (datum 0, like RefEDA's own ODB++
 # export) while the Gerber / Excellon reference is absolute: `origin` (written by the test, "x y" in mm) moves the
 # reference into the job's frame, so both sides are compared in the same coordinates
@@ -181,17 +207,20 @@ if (d / "odb_dropped").exists():
         g, x, y, k = l.split()
         DROPPED[(g, int(x), int(y))] = "ViaPad" if k == "via" else "ComponentPad"
 
+def dropped(name, o):
+    if type(o).__name__ != "Flash" or not DROPPED: return False
+    want = DROPPED.get((name, nm(o.x), nm(o.y)))
+    ap = getattr(o, "aperture", None)
+    fn = dict(ap.attrs).get(".AperFunction") if ap is not None and ap.attrs else None
+    return bool(want and fn and fn[0] == want)
+
 def gb_stats(path):
     s = dict(flash=0, line=0, arc=0, arc_cw=0, region=0, region_pts=0, sum=0, clear=0); boxes = {}
     f = (ExcellonFile if path.suffix == ".drl" else GerberFile).open(path)
     for o in f.objects:
         t = type(o).__name__
         s["clear"] += not getattr(o, "polarity_dark", True)
-        if t == "Flash" and DROPPED:
-            want = DROPPED.get((path.name, nm(o.x), nm(o.y)))
-            ap = getattr(o, "aperture", None)
-            fn = dict(ap.attrs).get(".AperFunction") if ap is not None and ap.attrs else None
-            if want and fn and fn[0] == want: continue
+        if dropped(path.name, o): continue
         if t == "Flash":
             s["flash"] += 1; s["sum"] += X(o.x) + Y(o.y)
             if path.suffix == ".gbr":
@@ -208,7 +237,7 @@ ncu = sum(1 for m in matrix if m["TYPE"] in ("SIGNAL", "POWER_GROUND"))
 copper_order = [m["NAME"].lower() for m in matrix if m["TYPE"] in ("SIGNAL", "POWER_GROUND")]
 first_cu_row = min((int(m["ROW"]) for m in matrix if m["TYPE"] in ("SIGNAL", "POWER_GROUND")), default=0)
 parsed = {}
-checked = objects = box_checks = 0
+checked = objects = box_checks = area_rows = 0
 for m in matrix:
     lname = m["NAME"].lower()
     syms, fs = parse_features(files.get(f"{job}/steps/pcb/layers/{lname}/features", "UNITS=MM"), lname)
@@ -224,7 +253,14 @@ for m in matrix:
         a, b = m["START_NAME"].lower(), m["END_NAME"].lower()
         if a not in copper_order or b not in copper_order: err(f"{lname}: drill span {a}-{b}")
     a = odb_stats(fs); b, boxes = gb_stats(d / g)
-    if a != b: err(f"{lname} vs {g}: odb {a} gerbonara {b}")
+    if g.endswith(".drl"):
+        if a != b: err(f"{lname} vs {g}: odb {a} gerbonara {b}")
+    else:
+        # a text is one surface here and strokes or glyph regions in the Gerber file, a pour one surface with holes
+        kept = lambda o: not dropped(g, o)
+        why, scanned = image_compare.compare(odb_objects(syms, fs), image_compare.gerber_objects(d / g, lambda o: False, OX, OY, kept), "LR")
+        if why: err(f"{lname} vs {g}: {why}; odb {a} gerbonara {b}")
+        area_rows += scanned
     checked += 1; objects += a["flash"] + a["line"] + a["arc"] + a["region"]
     if g.endswith(".gbr"):
         mine = {}
@@ -361,5 +397,5 @@ if ncomp == 0: err("no components")
 
 if errs:
     print("\n".join(errs)); sys.exit(1)
-print(f"OK layers={checked} objects={objects} box_checks={box_checks} fids={fids} pkg_ct={pkg_ct} hole_fids={hole_fids}/{sum(len(parsed[x][1]) for x in plated_drills)} nets={len(nets)} "
+print(f"OK layers={checked} objects={objects} box_checks={box_checks} area_rows={area_rows} fids={fids} pkg_ct={pkg_ct} hole_fids={hole_fids}/{sum(len(parsed[x][1]) for x in plated_drills)} nets={len(nets)} "
       f"packages={len(pkgs)} components={ncomp} pin_checks={pin_checks} files={len(files)}")

@@ -3,6 +3,7 @@
 //! Skipped when python3 + gerbonara are missing, unless TR_OUT_REQUIRE_GERBONARA=1.
 #![cfg(feature = "tgz")]
 
+use crate::image_compare::{every_damage_is_noticed, run_check};
 use std::process::Command;
 
 use tr_out::assembly::{pick_and_place_csv, PnpOptions};
@@ -27,6 +28,8 @@ fn odbpp_matches_gerber_set() {
     }
     let (board, variant) = synth_board_variant(12, 6, 3000);
     check(&board, &variant, "odbpp");
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("odbpp");
+    every_damage_is_noticed("odbpp_check.py", &dir);
     // every TH pad "remove unused": fewer inner copper features, FIDs must still point at the right ones
     let flagged = tr_out::synth::with_unused_inner_removed(board);
     assert!((1..5).any(|i| !tr_out::unused::removed_on_layer(&flagged, i).is_empty()));
@@ -178,19 +181,7 @@ fn run(
         ),
     )
     .unwrap();
-    let out = Command::new("python3")
-        .arg("-I")
-        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/odbpp_check.py"))
-        .arg(&dir)
-        .output()
-        .unwrap();
-    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
-    if !out.status.success() {
-        return Err(format!(
-            "{stdout}\n{}",
-            String::from_utf8_lossy(&out.stderr)
-        ));
-    }
+    let stdout = run_check("odbpp_check.py", &dir)?;
     eprintln!("{stdout}");
     Ok(stdout)
 }
@@ -207,4 +198,6 @@ fn check_fields(stdout: &str) {
     assert!(field("box_checks=") > 3000);
     assert!(field("pin_checks=") > 500);
     assert!(field("fids=") > 3000);
+    // texts and pours are compared by area (Gerber: strokes, outline with clear holes, job: one surface)
+    assert!(field("area_rows=") > 5000);
 }
