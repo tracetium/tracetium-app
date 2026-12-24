@@ -259,3 +259,26 @@ fn a_sheet_without_the_measured_block_is_refused_unchanged() {
     let r = c.tool("fill_title_block", json!({"document": "Demo.PcbDoc"}));
     assert_eq!(r["structuredContent"]["code"], "wrong_document_kind");
 }
+
+/// Q-306: the block has one size on every sheet, so the texts stand at the same place from the frame corner; the ANSI
+/// block has other fields and is refused.
+#[test]
+fn an_a3_sheet_is_filled_at_its_own_corner_and_the_ansi_block_is_refused() {
+    let mut c = Client::open("a3");
+    let set = |c: &mut Client, f: fn(&mut tr_model::sch::SchObject)| {
+        let p = c.app.project.as_mut().unwrap();
+        let ed = p.sheets.get_mut(&c.doc).unwrap().as_mut().unwrap();
+        ed.modify(SchId(0), "Page", f);
+    };
+    set(&mut c, |o| tr_io_refeda::sheetpage::set_standard_size(o, 1));
+    let v = c.fill();
+    assert_eq!(v["placed"], 6);
+    // A3 = 15500 mil wide, margin 200: the block starts at x 11800, y 200
+    assert_eq!(v["fields"][0]["at"], json!([11900.0, 750.0]));
+    set(&mut c, |o| {
+        tr_io_refeda::sheetpage::set_block_style(o, tr_io_refeda::sheetpage::BlockStyle::Ansi)
+    });
+    let doc = c.doc.clone();
+    let r = c.tool("fill_title_block", json!({"document": doc}));
+    assert_eq!(r["structuredContent"]["code"], "invalid", "{r}");
+}

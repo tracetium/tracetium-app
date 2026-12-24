@@ -34,27 +34,7 @@ fn int(p: &Props, k: &str) -> i64 {
 
 /// Standard sheet sizes (style index → width, height in 10 mil units).
 pub fn sheet_style_size(style: i64) -> (i64, i64) {
-    match style {
-        0 => (1150, 760),   // A4
-        1 => (1550, 1110),  // A3
-        2 => (2230, 1570),  // A2
-        3 => (3150, 2230),  // A1
-        4 => (4460, 3150),  // A0
-        5 => (950, 750),    // A
-        6 => (1500, 950),   // B
-        7 => (2000, 1500),  // C
-        8 => (3200, 2000),  // D
-        9 => (4200, 3200),  // E
-        10 => (1100, 850),  // Letter
-        11 => (1400, 850),  // Legal
-        12 => (1700, 1100), // Tabloid
-        13 => (990, 790),   // OrCAD A
-        14 => (1540, 990),  // OrCAD B
-        15 => (2060, 1560), // OrCAD C
-        16 => (3260, 2060), // OrCAD D
-        17 => (4280, 3280), // OrCAD E
-        _ => (1150, 760),
-    }
+    tr_model::sch::standard_sheet_size(style)
 }
 
 /// A count key of a text record (`LocationCount`, `FontIdCount`) checked against the record body (QUEUE Q-250): every
@@ -196,11 +176,7 @@ fn object(id: u32, p: Props) -> SchObject {
 
 fn sheet_from(file_name: &str, header: Props, rest: Vec<Props>) -> Sheet {
     let sp = rest.first().cloned().unwrap_or_default();
-    let (w, h) = if sp.flag("UseCustomSheet") {
-        (int(&sp, "CustomX"), int(&sp, "CustomY"))
-    } else {
-        sheet_style_size(int(&sp, "SheetStyle"))
-    };
+    let (width, height) = Sheet::record_size(&sp);
     let fonts = SchFont::table_from(&sp);
     let objects: Vec<SchObject> = rest
         .into_iter()
@@ -209,8 +185,8 @@ fn sheet_from(file_name: &str, header: Props, rest: Vec<Props>) -> Sheet {
         .collect();
     Sheet {
         file_name: file_name.to_string(),
-        width: w * UNIT,
-        height: h * UNIT,
+        width,
+        height,
         fonts,
         snap_grid: num(&sp, "SnapGridSize"),
         visible_grid: num(&sp, "VisibleGridSize"),
@@ -277,7 +253,7 @@ pub fn parse_file_header(file_name: &str, data: &[u8]) -> crate::Result<Sheet> {
 /// counts in this list and is OMITTED when it is 0 (`OwnerIndexAdditionalList=T` marks every child). Binary records
 /// are kept as `RECORD=-<kind>` like in `FileHeader`. A stream without its header record yields nothing.
 pub fn parse_additional(data: &[u8]) -> crate::Result<Vec<SchObject>> {
-    let raw = records::split_raw(data)?;
+    let raw = records::split_raw_lenient(data)?;
     let mut it = raw.into_iter();
     match it.next() {
         Some((0, bytes)) if records::parse_props(&bytes[4..]).get("HEADER").is_some() => {}
@@ -337,6 +313,11 @@ pub fn write_file_header(sheet: &Sheet) -> Vec<u8> {
             (Some(r), false) => out.extend(r),
             _ => {
                 let mut o = o.clone();
+                if o.kind == SchKind::SheetEntry {
+                    if let Some(symbol) = o.owner.and_then(|w| sheet.get(w)) {
+                        o.radius = stored_distance(symbol, &o);
+                    }
+                }
                 sync_props(&mut o);
                 if renumber {
                     match new_owner {
@@ -351,7 +332,47 @@ pub fn write_file_header(sheet: &Sheet) -> Vec<u8> {
     out
 }
 
+/// The nearest coordinate the file can hold (a multiple of [`FRAC`], halves up). The rule is the same on both sides of
+/// zero, so a point and its neighbour a whole number of steps away stay exactly that far apart – unlike cutting
+/// towards zero, which opened a pin whose end is at a negative coordinate (QUEUE Q-282). Every coordinate of a sheet
+/// goes through here; a length whose far end is a connection point goes through [`stored_span`].
+fn stored(c: Coord) -> Coord {
+    let rest = c.rem_euclid(FRAC);
+    let up = if rest * 2 >= FRAC { FRAC } else { 0 };
+    (c - rest).saturating_add(up)
+}
+
+/// The length to store between two coordinates of which `from` is stored too: `to` comes back exactly where a wire
+/// drawn to it is stored. Rounding the length on its own can put it one step beside (QUEUE Q-282).
+fn stored_span(from: Coord, to: Coord) -> Coord {
+    stored(to).saturating_sub(stored(from))
+}
+
+/// The length to store for a pin, see [`stored_span`].
+fn stored_pin_length(o: &SchObject) -> Coord {
+    let (a, Some(b)) = (o.location, o.checked_pin_end()) else {
+        return o.pin_length;
+    };
+    match o.orientation & 3 {
+        0 => stored_span(a.x, b.x),
+        1 => stored_span(a.y, b.y),
+        2 => stored_span(b.x, a.x),
+        _ => stored_span(b.y, a.y),
+    }
+}
+
+/// The distance to store for a sheet entry of `symbol`, see [`stored_span`].
+fn stored_distance(symbol: &SchObject, entry: &SchObject) -> Coord {
+    let Point { x, y } = symbol.location;
+    let ends = match entry.style {
+        2 | 3 => x.checked_add(entry.radius).map(|e| (x, e)),
+        _ => y.checked_sub(entry.radius).map(|e| (e, y)),
+    };
+    ends.map_or(entry.radius, |(from, to)| stored_span(from, to))
+}
+
 fn set_num(p: &mut Props, k: &str, c: Coord) {
+    let c = stored(c);
     let (whole, frac) = (c / UNIT, (c % UNIT) / FRAC);
     if whole != 0 || p.get(k).is_some() {
         p.set(k, whole.to_string());
@@ -458,6 +479,7 @@ pub fn electrical_code(e: PinElectrical) -> i64 {
 
 pub fn sync_props(o: &mut SchObject) {
     let now = object(o.id.0, o.props.clone());
+    let pin_length = stored_pin_length(o);
     let p = &mut o.props;
     if now.owner != o.owner {
         match o.owner {
@@ -475,8 +497,8 @@ pub fn sync_props(o: &mut SchObject) {
         SchKind::SheetSymbol => {
             if let (Some(c), Some(c0)) = (o.corner, now.corner) {
                 if c - o.location != c0 - now.location {
-                    set_num(p, "XSize", c.x - o.location.x);
-                    set_num(p, "YSize", o.location.y - c.y);
+                    set_num(p, "XSize", stored_span(o.location.x, c.x));
+                    set_num(p, "YSize", stored_span(c.y, o.location.y));
                 }
             }
         }
@@ -524,7 +546,7 @@ pub fn sync_props(o: &mut SchObject) {
             p.set("Name", o.name.clone());
         }
         if now.pin_length != o.pin_length {
-            set_num(p, "PinLength", o.pin_length);
+            set_num(p, "PinLength", pin_length);
         }
         if now.electrical != o.electrical {
             if let Some(e) = o.electrical {
@@ -1070,6 +1092,26 @@ pub mod new {
         p.set("UniqueID", unique_id(fresh_seed()));
         object(0, p)
     }
+    /// An Off Sheet Connector: the power port record with `IsCrossSheetConnector=T`. `style` 0 = Left, 1 = Right;
+    /// keys, order and values (colour 255) are those of the measured record, where a style and an orientation of 0
+    /// have no key (QUEUE Q-400).
+    pub fn off_sheet_connector(a: Point, text: &str, style: i32, orientation: u8) -> SchObject {
+        let mut p = base(17);
+        if style != 0 {
+            p.set("Style", style.to_string());
+        }
+        p.set("ShowNetName", "T");
+        at(&mut p, a);
+        if orientation != 0 {
+            p.set("Orientation", orientation.to_string());
+        }
+        p.set("Color", "255");
+        p.set("FontID", "1");
+        p.set("Text", text);
+        p.set("IsCrossSheetConnector", "T");
+        p.set("UniqueID", unique_id(fresh_seed()));
+        object(0, p)
+    }
     pub fn port(a: Point, name: &str) -> SchObject {
         port_typed(a, name, 0, None)
     }
@@ -1126,12 +1168,27 @@ pub mod new {
         p.set("Designator", designator);
         object(0, p)
     }
+    /// Marks a graphic as the body of a symbol: `IsNotAccesible=T` (the spelling of the format).
+    /// With it a click on the body selects the whole part in the reference tool, without it only the graphic
+    /// (measured on a rectangle of a placed part, Q-452). Original sheets have it right after `OwnerIndex`; a record
+    /// without an owner index gets it after `RECORD`, and it stays there when the placement appends `OwnerIndex` at the
+    /// end. UNVERIFIED: that the order does not matter.
+    pub fn symbol_body(p: &mut Props) {
+        const KEY: &str = "IsNotAccesible";
+        p.remove(KEY);
+        let after = |k: &str| p.0.iter().position(|(a, _)| a.eq_ignore_ascii_case(k));
+        let at = after("OwnerIndex")
+            .or_else(|| after("RECORD"))
+            .map_or(0, |i| i + 1);
+        p.0.insert(at, (KEY.into(), "T".into()));
+    }
     /// Library graphics (R5 library editor): a line (record 13) from `a` to `b`, keys as in the corpus library lines.
     pub fn lib_line(a: Point, b: Point) -> SchObject {
         let mut p = Props(vec![
             ("RECORD".into(), "13".into()),
             ("OwnerPartId".into(), "1".into()),
         ]);
+        symbol_body(&mut p);
         at(&mut p, a);
         coord_props(&mut p, "Corner.X", b.x);
         coord_props(&mut p, "Corner.Y", b.y);
@@ -1150,6 +1207,7 @@ pub mod new {
             ("RECORD".into(), "14".into()),
             ("OwnerPartId".into(), "1".into()),
         ]);
+        symbol_body(&mut p);
         at(&mut p, lo);
         coord_props(&mut p, "Corner.X", hi.x);
         coord_props(&mut p, "Corner.Y", hi.y);
@@ -1169,5 +1227,32 @@ pub mod new {
         p.set("Locked", "T");
         p.set("UniqueID", unique_id(fresh_seed()));
         object(0, p)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{stored, FRAC};
+
+    #[test]
+    fn a_coordinate_goes_to_the_nearest_file_step_alike_on_both_sides_of_zero() {
+        for (c, want) in [
+            (0, 0),
+            (126, 0),
+            (127, 254),
+            (254, 254),
+            (-127, 0),
+            (-128, -254),
+            (-254, -254),
+            (-381, -254),
+        ] {
+            assert_eq!(stored(c), want, "{c}");
+        }
+        for c in -600..600 {
+            assert_eq!(stored(c + 7 * FRAC), stored(c) + 7 * FRAC, "{c}");
+            assert!((stored(c) - c).abs() <= FRAC / 2, "{c}");
+        }
+        // a damaged value stays in range
+        assert!(stored(i64::MAX) > 0 && stored(i64::MIN + FRAC) < 0);
     }
 }
