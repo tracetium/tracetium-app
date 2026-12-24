@@ -34,7 +34,8 @@ const NET_TIE_V: f64 = 1e-3;
 const ZERO_V: f64 = 1e-9;
 /// Judgements per net (output, return), and the nets left unjudged for too many references.
 type Judged = (Vec<[Option<Nominal>; 2]>, Vec<bool>);
-/// Most distinct references (equal paths of parts with different `v_drop`s) one net may take from the role search
+/// Most distinct references (equal paths of parts with different `v_drop`s) one net may take from one supply's role
+/// search
 /// before the circuit is rejected with [`PdnError::TooManyReferences`] (with a drop limit; without one that net and
 /// those reached from it are left unjudged and named): every one can decide a verdict once later parts shift them,
 /// so none is dropped.
@@ -1363,8 +1364,10 @@ impl Model {
                                 continue;
                             }
                             let slot = next.entry(to).or_default();
+                            // a net left unjudged hands no references on: the nets behind it are unjudged too
                             if tainted[at] {
                                 taint_next.push(to);
+                                continue;
                             }
                             for r in &found[at] {
                                 // a sum of drops that cancels the supply's voltage is 0, whatever the rounding
@@ -1878,8 +1881,8 @@ impl Model {
                     assumptions.push(Assumption::new(
                         Assumption::NET_NOT_A_RAIL,
                         format!(
-                            "net {}: paths of series parts give it more than {MAX_REFS} different voltages to be judged \
-                             against; its drop is not checked",
+                            "net {}: paths of series parts give it more than {MAX_REFS} different voltages of one supply \
+                             to be judged against; its drop is not checked",
                             net.net.0
                         ),
                     ));

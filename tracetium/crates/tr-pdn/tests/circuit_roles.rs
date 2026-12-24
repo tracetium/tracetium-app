@@ -2262,6 +2262,11 @@ fn sixteen_stages(distinct: bool) -> Result<DcResult, PdnError> {
 }
 
 fn staged(distinct: bool, limited: bool) -> Result<DcResult, PdnError> {
+    staged_tail(distinct, limited, 0)
+}
+
+/// [`staged`], and behind g16 a chain of `tail` more ground nets joined by 10 mΩ parts, 1 mA from 5 V into its end.
+fn staged_tail(distinct: bool, limited: bool, tail: usize) -> Result<DcResult, PdnError> {
     // 5 V; its 0.1 A load returns into g16, reached from gnd through 16 stages of two parts side by side, one with
     // no drop and one with 0.1 V / 2^stage: 65 536 paths of equal length, each with its own sum of drops
     let mut nets = vec![
@@ -2271,7 +2276,7 @@ fn staged(distinct: bool, limited: bool) -> Result<DcResult, PdnError> {
             0.0,
             20.0,
             4.0,
-            &[("J", "1", 0.0), ("L", "1", 19.0)],
+            &[("J", "1", 0.0), ("L", "1", 19.0), ("M", "1", 10.0)],
         ),
         st(
             "g0",
@@ -2293,6 +2298,9 @@ fn staged(distinct: bool, limited: bool) -> Result<DcResult, PdnError> {
             pads.push((nb.as_str(), "2", 19.0));
         } else {
             pads.push(("L", "2", 19.0));
+            if tail > 0 {
+                pads.push(("T0", "1", 10.0));
+            }
         }
         nets.push(st(&name, 1, 6.0 * i as f64, 20.0, 4.0, &pads));
         let prev = format!("g{}", i - 1);
@@ -2319,6 +2327,31 @@ fn staged(distinct: bool, limited: bool) -> Result<DcResult, PdnError> {
         }
     }
     d.push(snk("l", 0.1, dt("p5", "L", "1"), dt("g16", "L", "2")));
+    let mut last = "g16".to_string();
+    for k in 1..=tail {
+        let name = format!("t{k}");
+        let (inp, out) = (format!("T{}", k - 1), format!("T{k}"));
+        let mut pads = vec![(inp.as_str(), "2", 0.0)];
+        if k < tail {
+            pads.push((out.as_str(), "1", 19.0));
+        } else {
+            pads.push(("M", "2", 19.0));
+        }
+        nets.push(st(&name, 1, 100.0 + 6.0 * k as f64, 20.0, 4.0, &pads));
+        d.push(dev(
+            &inp.to_lowercase(),
+            DeviceKind::Series {
+                r: 0.01,
+                v_drop: 0.0,
+                a: dt(&last, &inp, "1"),
+                b: dt(&name, &inp, "2"),
+            },
+        ));
+        last = name;
+    }
+    if tail > 0 {
+        d.push(snk("m", 0.001, dt("p5", "M", "1"), dt(&last, "M", "2")));
+    }
     let pr = problem(two_layers(), nets, d);
     solve_dc(&if limited { lim(pr) } else { pr })
 }
@@ -2338,6 +2371,19 @@ fn without_a_drop_limit_a_net_with_too_many_references_is_left_unjudged_and_name
     );
     // the nets before the stages where the references grow past the bound are judged
     assert_eq!(rail_of(&r, "g1").limit_basis, 5.0);
+    // the nets behind it take no references from it: unjudged and named too
+    let r = staged_tail(true, false, 20).expect("solves without a limit");
+    for n in ["t1", "t20"] {
+        assert!(r.rails.iter().all(|g| g.net != key(n)), "{n}");
+        assert!(
+            r.assumptions
+                .iter()
+                .any(|a| a.code == Assumption::NET_NOT_A_RAIL
+                    && a.detail.contains(&format!("net {n}:"))),
+            "{n}: {:?}",
+            r.assumptions
+        );
+    }
 }
 
 #[test]
