@@ -1662,6 +1662,14 @@ q052_ok = drcmore_report == [True] * 11 and uq52.get("ok") is True and uq52.get(
 sheets_ok = sheets_ok and q052_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and q052_ok")
 print("Q-052 drcmore", uq52.get("ok"), uq52.get("steps_done"), "/", uq52.get("steps_total"), drcmore_report, file=sys.stderr)
+# QUEUE Q-431: angleneck – Acute Angle and SMD Neck-Down rules made, checked by the batch check and saved
+uq431 = json.load(open(os.path.join(sys.argv[6], "ui_script_angleneck.json")))
+_q431 = _cfb_stream(os.path.join(sys.argv[6], "sample_angleneck", "Demo.PcbDoc"), "Rules6/Data").decode("latin1")
+q431_saved = [_q431.count("RULEKIND=AcuteAngle|") == 1, "|MINIMUM= 6.00000000000000E+0001|" in _q431, _q431.count("RULEKIND=SMDNeckDown|") == 1, "|PERCENT=5.000" in _q431]
+q431_ok = q431_saved == [True] * 4 and uq431.get("ok") is True and uq431.get("steps_done") == uq431.get("steps_total")
+sheets_ok = sheets_ok and q431_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and q431_ok")
+print("Q-431 angleneck", uq431.get("ok"), uq431.get("steps_done"), "/", uq431.get("steps_total"), q431_saved, file=sys.stderr)
 # QUEUE Q-135: q135cc – Component Clearance Vertical Clearance Mode Infinite + the two key-only boxes, saved board
 uq135 = json.load(open(os.path.join(sys.argv[6], "ui_script_q135cc.json")))
 _q135p = os.path.join(sys.argv[6], "sample_q135cc", "MoreViolations", "MoreViolations.PcbDoc")

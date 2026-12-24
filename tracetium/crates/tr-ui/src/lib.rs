@@ -6813,11 +6813,12 @@ impl TracetiumApp {
             if naming.as_ref().is_some_and(|n| n.relative_to_board_origin) {
                 let o = board.origin();
                 for f in &mut files {
+                    let o = (tr_out::geom::nm(o.x), tr_out::geom::nm(o.y));
                     if f.name.ends_with(".gbr") {
-                        f.bytes = tr_out::gerber::relative_to_origin(
-                            &f.bytes,
-                            (tr_out::geom::nm(o.x), tr_out::geom::nm(o.y)),
-                        );
+                        f.bytes = tr_out::gerber::relative_to_origin(&f.bytes, o);
+                    } else if f.name.ends_with(".drl") {
+                        // the holes must land on the copper of the same set
+                        f.bytes = tr_out::excellon::relative_to_origin(&f.bytes, o);
                     }
                 }
             }

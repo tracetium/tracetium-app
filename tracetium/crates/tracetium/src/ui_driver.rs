@@ -4622,6 +4622,7 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
         "netnegate" | "netnegate2" => net_label_scripts::by_name(name, arg), // Q-338 (G22)
         "replacetext" => find_scripts::replace_text(arg), // Q-409 (G22)
         "alignsheet" => align_scripts::align_sheet(arg), // Q-406, Q-407 (G22)
+        "angleneck" => drc_scripts::angle_neck(arg), // Q-431 (G22)
         "xprobe" => cross_scripts::cross_probe(arg), // Q-233 (G22)
         "recentdocs" => env_scripts::recent_docs(arg), // Q-343 (G23)
         // G23
@@ -4788,7 +4789,7 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                 k("the toast is gone", Step::WaitNoPrefix(c("Toast:"))),
                 k(
                     "summary line counts every type",
-                    Step::WaitPrefix(c("[Info] 20 violations; checked: Clearance 4, Width 1, Routing Layers 1, Routing Via Style 1, Short-Circuit 1, Un-Routed Net 2, Minimum Annular Ring 2, SMD To Corner 0, Component Clearance 0, Hole Size 1, Un-Connected Pin 1, SMD To Plane 0, Height 1, Differential Pairs Routing 0, Hole To Hole Clearance 1, Minimum Solder Mask Sliver 0, Silk To Solder Mask Clearance 0, Silk To Silk Clearance 0, Net Antennae 0, SMD Entry 0, Modified Polygon 1, Board Outline Clearance 1, Polygon neck 1, Starved thermal 1")),
+                    Step::WaitPrefix(c("[Info] 20 violations; checked: Clearance 4, Width 1, Routing Layers 1, Routing Via Style 1, Short-Circuit 1, Un-Routed Net 2, Minimum Annular Ring 2, Acute Angle 0, SMD To Corner 0, Component Clearance 0, Hole Size 1, Un-Connected Pin 1, SMD To Plane 0, SMD Neck-Down 0, Height 1, Differential Pairs Routing 0, Hole To Hole Clearance 1, Minimum Solder Mask Sliver 0, Silk To Solder Mask Clearance 0, Silk To Silk Clearance 0, Net Antennae 0, SMD Entry 0, Modified Polygon 1, Board Outline Clearance 1, Polygon neck 1, Starved thermal 1")),
                 ),
             ];
             v.extend([
@@ -5340,7 +5341,7 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                 k("the toast is gone", Step::WaitNoPrefix(c("Toast:"))),
                 k(
                     "summary line: one per type",
-                    Step::WaitPrefix(c("[Info] 9 violations; checked: Clearance 0, Width 0, Routing Layers 0, Routing Via Style 0, Short-Circuit 0, Un-Routed Net 0, Minimum Annular Ring 0, SMD To Corner 1, Component Clearance 1, Hole Size 0, Un-Connected Pin 0, SMD To Plane 1, Height 0, Differential Pairs Routing 1, Hole To Hole Clearance 0, Minimum Solder Mask Sliver 1, Silk To Solder Mask Clearance 1, Silk To Silk Clearance 1, Net Antennae 1, SMD Entry 1, Modified Polygon 0, Board Outline Clearance 0")),
+                    Step::WaitPrefix(c("[Info] 9 violations; checked: Clearance 0, Width 0, Routing Layers 0, Routing Via Style 0, Short-Circuit 0, Un-Routed Net 0, Minimum Annular Ring 0, Acute Angle 0, SMD To Corner 1, Component Clearance 1, Hole Size 0, Un-Connected Pin 0, SMD To Plane 1, SMD Neck-Down 0, Height 0, Differential Pairs Routing 1, Hole To Hole Clearance 0, Minimum Solder Mask Sliver 1, Silk To Solder Mask Clearance 1, Silk To Silk Clearance 1, Net Antennae 1, SMD Entry 1, Modified Polygon 0, Board Outline Clearance 0")),
                 ),
                 k("a marker per violation", Step::WaitMarkers(pcb.clone(), 9)),
                 k(
@@ -26091,6 +26092,7 @@ mod cross_scripts;
 mod design_sync_scripts;
 mod draft_scripts;
 mod drag_scripts;
+mod drc_scripts;
 mod eco_scripts;
 mod env_scripts;
 mod erc_scripts;
@@ -26101,8 +26103,8 @@ mod lib_scripts;
 mod net_label_scripts;
 mod param_lock_scripts;
 mod param_scripts;
-mod part_properties_scripts;
 mod param_table_scripts;
+mod part_properties_scripts;
 mod placetab_scripts;
 mod project_scripts;
 mod route_scripts;

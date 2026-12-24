@@ -13,6 +13,7 @@ mod dfm_sliver_raster;
 mod drc_correctness;
 mod fab_robust;
 mod more;
+mod notch_reference;
 mod online;
 mod pad_options;
 mod padexit;

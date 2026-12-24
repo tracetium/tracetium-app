@@ -87,15 +87,8 @@ fn every_file_kind_of_the_catalogue_has_a_typed_view() {
         ("AcuteAngle", "MINIMUM= 6.00000000000000E+0001|CHECKTRACKSONLY=FALSE"),
         ("SMDNeckDown", "PERCENT=50.000"),
     ];
-    // Q-299: kinds that are kept, edited and saved as records but have no typed view (no check reads them; the
-    // engine-only Acute Angle / SMD Neck-Down kinds stay code-only)
-    let record_only = [
-        "ParallelSegment",
-        "StubLength",
-        "MaximumViaCount",
-        "AcuteAngle",
-        "SMDNeckDown",
-    ];
+    // Q-299: kinds that are kept, edited and saved as records but have no typed view (no check reads them)
+    let record_only = ["ParallelSegment", "StubLength", "MaximumViaCount"];
     let file_kinds: Vec<&str> = RULE_TYPES.iter().filter_map(|t| t.kind).collect();
     assert_eq!(own.len(), file_kinds.len());
     for k in &file_kinds {
@@ -641,6 +634,63 @@ fn length_and_matched_lengths_read_the_keys_measured_in_refeda() {
         }
     );
     assert!(RuleType::MatchedLengths.verified() && RuleType::Length.verified());
+}
+
+#[test]
+fn acute_angle_and_smd_neck_down_read_their_measured_keys() {
+    // Q-431: the spellings of the factory records DEF_21 / DEF_47
+    let angle = |min_angle_deg, tracks_only| RuleKind::AcuteAngle {
+        min_angle_deg,
+        tracks_only,
+    };
+    assert_eq!(
+        kind(
+            "AcuteAngle",
+            "MINIMUM= 6.00000000000000E+0001|CHECKTRACKSONLY=FALSE"
+        ),
+        angle(60.0, false)
+    );
+    assert_eq!(
+        kind(
+            "AcuteAngle",
+            "MINIMUM= 9.00000000000000E+0001|CHECKTRACKSONLY=TRUE"
+        ),
+        angle(90.0, true)
+    );
+    assert_eq!(
+        kind("SMDNeckDown", "PERCENT=50.000"),
+        RuleKind::SmdNeckDown { percent: 50.0 }
+    );
+    // a missing or damaged limit is no limit: the rule is kept as a record
+    for own in [
+        "CHECKTRACKSONLY=FALSE",
+        "MINIMUM=|CHECKTRACKSONLY=FALSE",
+        "MINIMUM=NaN",
+        "MINIMUM=inf",
+        "MINIMUM=-60",
+        "MINIMUM=0",
+        "MINIMUM=1E+9999",
+        "MINIMUM=180.1",
+        "MINIMUM=sixty",
+    ] {
+        assert!(
+            matches!(kind("AcuteAngle", own), RuleKind::Other { .. }),
+            "{own}"
+        );
+    }
+    for own in [
+        "PERCENT=",
+        "PERCENT=NaN",
+        "PERCENT=inf",
+        "PERCENT=-1",
+        "PERCENT=0",
+        "PERCENT=1E+9999",
+    ] {
+        assert!(
+            matches!(kind("SMDNeckDown", own), RuleKind::Other { .. }),
+            "{own}"
+        );
+    }
 }
 
 /// Q-438: options of a polygon connect rule the pour does not follow are named, once each and only when on.
