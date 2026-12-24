@@ -1550,6 +1550,9 @@ pub struct TracetiumApp {
     /// While OutJob › Generate Content runs a "Gerber X2" output: the set also carries the Gerber X2 drill files
     /// (PTH / NPTH) like the reference's Gerber X2 output.
     outjob_gerber_x2: bool,
+    /// While OutJob › Generate Content runs a Gerber or drill output: it is a Gerber X2 output or writes into the folder of
+    /// one (drill files of the same names), so its coordinates count from the board origin.
+    outjob_with_x2: bool,
     /// Mechanical layers the OutJob Gerber X2 output plots (its layer selection).
     outjob_mech: Vec<u16>,
     dock: DockState<Tab>,
@@ -2020,6 +2023,7 @@ impl TracetiumApp {
             outjob_pnp: None,
             outjob_naming: None,
             outjob_gerber_x2: false,
+            outjob_with_x2: false,
             outjob_mech: Vec::new(),
             dock: Self::default_layout(),
             windows: windows::WindowSet::default(),
@@ -6801,16 +6805,12 @@ impl TracetiumApp {
         // Gerber X2 in a named OutJob folder: `<file name>_<label>.gbr` with the reference's label of the file's X2
         // .FileFunction (Copper_Signal_Top, Soldermask_Bot, PTH_Drill, …); files without a label keep their names
         if kind == OutputKind::Gerber {
-            if naming.as_ref().is_some_and(|n| n.relative_to_board_origin) {
+            if self.outjob_with_x2 {
                 let o = board.origin();
+                let o = (tr_out::geom::nm(o.x), tr_out::geom::nm(o.y));
                 for f in &mut files {
-                    let o = (tr_out::geom::nm(o.x), tr_out::geom::nm(o.y));
-                    if f.name.ends_with(".gbr") {
-                        f.bytes = tr_out::gerber::relative_to_origin(&f.bytes, o);
-                    } else if f.name.ends_with(".drl") {
-                        // the holes must land on the copper of the same set
-                        f.bytes = tr_out::excellon::relative_to_origin(&f.bytes, o);
-                    }
+                    // copper and holes: they must stay on each other
+                    tr_out::count_from_origin(f, o);
                 }
             }
             if let Some(fs) = naming.as_ref().and_then(|n| n.file_stem.clone()) {
@@ -6909,6 +6909,19 @@ impl TracetiumApp {
         let mut notes = Vec::new();
         let (mut done, mut skipped, mut disabled) = (0, 0, 0);
         let mut pdf_done = false;
+        // the folders of the Gerber X2 outputs, whose coordinates count from the board origin (`G04 Board_Origin=…`,
+        // R20261106T2109); Windows: no matter the case
+        let folder = |n: &Option<OutJobNaming>| {
+            let default = std::path::PathBuf::from(OutputKind::Gerber.folder());
+            let dir = n.as_ref().map_or(default, |n| n.rel_dir.clone());
+            dir.to_string_lossy().to_lowercase()
+        };
+        let x2_folders: Vec<String> = job
+            .outputs
+            .iter()
+            .filter(|o| o.enabled && o.kind == "Gerber X2")
+            .map(|o| folder(&outjob_naming(&job, o, &prj_name, &params)))
+            .collect();
         for o in &job.outputs {
             if !o.enabled {
                 disabled += 1;
@@ -6925,6 +6938,14 @@ impl TracetiumApp {
                         }
                         self.outjob_naming = outjob_naming(&job, o, &prj_name, &params);
                         self.outjob_gerber_x2 = o.kind == "Gerber X2";
+                        self.outjob_with_x2 = k == OutputKind::Gerber
+                            && x2_folders.contains(&folder(&self.outjob_naming));
+                        if self.outjob_with_x2 && !self.outjob_gerber_x2 {
+                            notes.push(format!(
+                                "[Info] {}: same folder as a Gerber X2 output, so its coordinates count from the board origin too",
+                                o.name
+                            ));
+                        }
                         self.outjob_mech = o.gerber_plot_mechanical();
                         // the output's own settings (R4): Pick Place units / columns / format
                         self.outjob_pnp = if k == OutputKind::PickPlace {
@@ -6936,6 +6957,7 @@ impl TracetiumApp {
                         self.outjob_pnp = None;
                         self.outjob_naming = None;
                         self.outjob_gerber_x2 = false;
+                        self.outjob_with_x2 = false;
                         self.outjob_mech.clear();
                         self.variant = keep;
                         done += 1;
@@ -21264,8 +21286,6 @@ pub struct OutJobNaming {
     pub rel_dir: std::path::PathBuf,
     /// File name without extension for the output's files (`None` = the engine's own names).
     pub file_stem: Option<String>,
-    /// RefEDA "Gerber X2" output: coordinates relative to the board origin (`G04 Board_Origin=…`), R20261106T2109.
-    pub relative_to_board_origin: bool,
 }
 
 /// Evaluate the Folder Structure naming of OutJob output `o` (`None` when the output has no such medium naming).
@@ -21323,7 +21343,6 @@ pub fn outjob_naming(
     Some(OutJobNaming {
         rel_dir: rel,
         file_stem: (!stem.is_empty()).then_some(stem),
-        relative_to_board_origin: o.kind == "Gerber X2",
     })
 }
 

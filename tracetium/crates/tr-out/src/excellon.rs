@@ -324,7 +324,8 @@ pub fn relative_to_origin(bytes: &[u8], origin: (Nm, Nm)) -> Vec<u8> {
         match hit {
             Some((code, p)) => {
                 out.extend_from_slice(code.as_bytes());
-                push_xy(&mut out, Pt::new(p.x - origin.0, p.y - origin.1));
+                let (x, y) = (p.x.saturating_sub(origin.0), p.y.saturating_sub(origin.1));
+                push_xy(&mut out, Pt::new(x, y));
                 out.push(b'\n');
             }
             None => out.extend_from_slice(line.as_bytes()),
@@ -359,6 +360,33 @@ mod t {
             let got = String::from_utf8(relative_to_origin(&write((0, 0)), o)).unwrap();
             assert_eq!(got, String::from_utf8(write(o)).unwrap());
         }
+    }
+
+    /// An origin far off the board: the move ends at the limit of the format, is reported by the moved file and leaves
+    /// no count behind for the next one.
+    #[test]
+    fn a_far_origin_is_clamped_and_reported() {
+        let file = |name: &str, bytes: &[u8]| crate::OutFile {
+            name: name.into(),
+            bytes: bytes.to_vec(),
+            skipped: Vec::new(),
+        };
+        for far in [-20_000_000_000, i64::MIN] {
+            let mut drill = file("drill_pth.drl", b"T1\nX1.0Y2.0\nM30\n");
+            crate::count_from_origin(&mut drill, (far, 0));
+            let text = String::from_utf8(drill.bytes).unwrap();
+            assert_eq!(text, "T1\nX9999.999999Y2.0\nM30\n");
+            assert_eq!(drill.skipped, vec![(crate::fmt::CLAMPED_WHAT, 1)]);
+            let mut copper = file("top.gbr", b"%FSLAX46Y46*%\nX1000000Y2000000D03*\n");
+            crate::count_from_origin(&mut copper, (far, 0));
+            let text = String::from_utf8(copper.bytes).unwrap();
+            assert!(text.ends_with("X9999999999Y2000000D03*\n"), "{text}");
+            assert_eq!(copper.skipped, vec![(crate::fmt::CLAMPED_WHAT, 1)]);
+            assert_eq!(crate::fmt::take_clamped(), 0);
+        }
+        let mut other = file("job.gbrjob", b"X1Y1");
+        crate::count_from_origin(&mut other, (5, 5));
+        assert_eq!(other.bytes, b"X1Y1");
     }
 
     #[test]
