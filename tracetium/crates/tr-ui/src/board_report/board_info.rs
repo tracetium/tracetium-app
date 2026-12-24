@@ -141,11 +141,16 @@ fn general(s: &Source, holes: &BTreeMap<Drill, Drilled>) -> Table {
         let size = unit.length(d.diameter);
         row("Smallest hole", size, unit.name(), Some(place));
     }
-    let on_copper = b.tracks().iter().filter(|t| t.layer.is_copper());
-    if let Some(thin) = on_copper.min_by_key(|t| t.width) {
-        let place = Place::Objects(vec![thin.id.into()], Rect::EMPTY);
-        let width = unit.length(thin.width);
-        row("Narrowest copper track", width, unit.name(), Some(place));
+    // the tracks a hatched pour is made of are no route
+    let tracks = b.tracks().iter().filter(|t| t.pour.is_none());
+    let tracks = tracks.map(|t| (t.width, t.layer, ObjectId::from(t.id)));
+    let arcs = b.arcs().iter().map(|a| (a.width, a.layer, a.id.into()));
+    let on_copper = tracks.chain(arcs).filter(|x| x.1.is_copper());
+    if let Some((width, _, id)) = on_copper.min_by_key(|x| x.0) {
+        let place = Place::Objects(vec![id], Rect::EMPTY);
+        let width = unit.length(width);
+        let name = "Narrowest copper track or arc";
+        row(name, width, unit.name(), Some(place));
     }
     t
 }
@@ -244,7 +249,14 @@ fn objects(b: &Board) -> Table {
             inside += usize::from(o);
         }
         // these never belong to a component
-        let single = ["Components", "Polygon pours", "Keep-outs", "Dimensions"].contains(&name);
+        let single = [
+            "Components",
+            "Tracks of hatched pours",
+            "Polygon pours",
+            "Keep-outs",
+            "Dimensions",
+        ]
+        .contains(&name);
         let inside = if single {
             Cell::default()
         } else {
@@ -271,7 +283,14 @@ fn objects(b: &Board) -> Table {
     row("Through vias", &mut vias(true));
     row("Blind and buried vias", &mut vias(false));
     let owned = |c: Option<tr_model::ComponentId>| c.is_some();
-    row("Tracks", &mut b.tracks().iter().map(|x| owned(x.component)));
+    let tracks = |poured: bool| {
+        b.tracks()
+            .iter()
+            .filter(move |t| t.pour.is_some() == poured)
+            .map(|t| t.component.is_some())
+    };
+    row("Tracks", &mut tracks(false));
+    row("Tracks of hatched pours", &mut tracks(true));
     row("Arcs", &mut b.arcs().iter().map(|x| owned(x.component)));
     row("Fills", &mut b.fills().iter().map(|x| owned(x.component)));
     let regions = b.regions().iter();
