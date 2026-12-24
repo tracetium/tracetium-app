@@ -712,7 +712,8 @@ pub fn all() -> Vec<ToolDef> {
             title: "Place a wire",
             description: "Place › Wire: one wire through the given vertices (mil), at least two, consecutive vertices \
                 different. A wire connects where its END or a vertex meets a pin's connection point, another wire's \
-                end, a net label or a power port; crossing wires do not connect. One undo step.",
+                end, a net label or a power port; crossing wires do not connect. A wire that goes on from the end \
+                of another one becomes part of it: id and object are then the joined wire. One undo step.",
             input: obj(json!({"document": {"type": "string", "description": DOC},
                 "points": {"type": "array", "minItems": 2, "maxItems": 500, "items": point("Vertex, mil")}}),
                 &["document", "points"]),

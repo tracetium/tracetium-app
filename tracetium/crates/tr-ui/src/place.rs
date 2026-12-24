@@ -10,7 +10,8 @@ use tr_model::units::Point;
 use tr_model::{Coord, Layer, NetId, PadId, TrackId, ViaId};
 
 /// End of Place › Wire / Place › Bus: the vertices become one wire (bus) with line width class `width`
-/// (0 Smallest … 3 Large; the placement default of the tool).
+/// (0 Smallest … 3 Large; the placement default of the tool). A wire that continues another one becomes part of it
+/// (Q-477): the ID is that of the wire on the sheet afterwards.
 pub fn wire(ed: &mut SheetEditor, pts: &[Point], width: u8, bus: bool) -> SchId {
     let (mut o, label) = if bus {
         (new::bus(pts), "Place Bus")
@@ -21,7 +22,7 @@ pub fn wire(ed: &mut SheetEditor, pts: &[Point], width: u8, bus: bool) -> SchId 
         o.line_width = width.min(3);
         o.touch();
     }
-    ed.add(o, label)
+    ed.place_line(o, label)
 }
 
 /// The net label a click of Place › Net Label makes, with its undo label.

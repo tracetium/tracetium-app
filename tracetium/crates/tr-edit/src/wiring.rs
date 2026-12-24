@@ -13,10 +13,11 @@
 //!
 //! Licence: MIT OR Apache-2.0.
 
+use crate::{connection_points, on_segment};
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::time::{Duration, Instant};
-use tr_model::sch::{SchKind, Sheet};
+use tr_model::sch::{SchKind, SchObject, Sheet};
 use tr_model::units::{Coord, Point, Rect};
 
 /// Wire / bus placement mode, cycled by Shift+Space while placing (status bar shows it).
@@ -120,6 +121,43 @@ pub fn click_points(
     }
     v.push(to);
     v
+}
+
+/// One click of Place › Wire (`bus`: Place › Bus) at `to`: the vertices it adds after `from` and whether it ends the
+/// line ([`ends_line`]). A click that ends nothing fixes only the first of the two shown segments, the second one
+/// follows the cursor on (measured in RefEDA in the 90° mode, Q-477; UNVERIFIED for 45°).
+pub fn place_click(
+    (mode, corner_end): (WireMode, bool),
+    from: Point,
+    to: Point,
+    sheet: &Sheet,
+    bus: bool,
+    timeout: Duration,
+) -> (Vec<Point>, bool) {
+    let mut add = click_points(mode, corner_end, from, to, sheet, timeout);
+    let ends = !add.is_empty() && ends_line(sheet, to, bus);
+    if !ends && mode.has_sub_mode() {
+        add.truncate(1);
+    }
+    (add, ends)
+}
+
+/// Does a click at `p` end the wire (`bus`: the bus) being placed? Measured in RefEDA (Q-477): a wire ends on every
+/// electrical point of another object – anywhere on a wire or bus, the end of a shown pin, a port end, sheet entry,
+/// power port, net label, No ERC marker, bus entry and harness entry; a bus ends on another bus, a net label, a port end
+/// and a sheet entry, whatever their name, not on a wire. The command itself goes on. UNVERIFIED for a bus: a pin, a
+/// power port, a No ERC marker, a bus entry and a harness entry (they do not end it here).
+pub fn ends_line(sheet: &Sheet, p: Point, bus: bool) -> bool {
+    let at = |o: &SchObject| connection_points(sheet, o).contains(&p);
+    let on = |o: &SchObject| o.points.windows(2).any(|w| on_segment(p, w[0], w[1]));
+    sheet.live().any(|o| match o.kind {
+        SchKind::Bus => on(o),
+        SchKind::Wire => !bus && on(o),
+        SchKind::NetLabel | SchKind::Port | SchKind::SheetEntry => at(o),
+        SchKind::Pin | SchKind::PowerPort | SchKind::BusEntry => !bus && at(o),
+        SchKind::NoErc => !bus && o.location == p,
+        _ => false,
+    }) || (!bus && tr_conn::harness_entry_points(sheet).contains(&p))
 }
 
 /// Backspace while placing: drop the vertices of the last click (`marks` = vertex counts before each click). The
