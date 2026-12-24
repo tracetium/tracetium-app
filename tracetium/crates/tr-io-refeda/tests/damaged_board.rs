@@ -20,6 +20,13 @@ fn file(name: &str, write: impl FnOnce(&std::path::Path) -> std::io::Result<()>)
     bytes
 }
 
+/// A path for a file that a test writes, removed afterwards.
+fn file_name(test: impl FnOnce(&std::path::Path)) {
+    let path = std::env::temp_dir().join(format!("tr_damaged_out_{}.PcbLib", std::process::id()));
+    test(&path);
+    let _ = std::fs::remove_file(&path);
+}
+
 /// The sample board with at least one record in every stream of [`STREAMS`]: an arc, a fill and a dimension from the board
 /// writer, 3D bodies and their models from a sample footprint, one group of component parameters.
 fn board() -> Vec<u8> {
@@ -184,6 +191,89 @@ fn a_damaged_footprint_record_is_kept_reported_or_an_error() {
             );
         }
     }
+}
+
+/// The length of the name in front of the records: too long for the stream it is an error, any other wrong length is an
+/// error or is named, also when it ends exactly with the stream and leaves no record at all.
+#[test]
+fn a_damaged_footprint_name_length_is_reported_or_an_error() {
+    for file in libraries() {
+        for fp in pcblib::read_pcblib_bytes(&file).unwrap() {
+            let name = format!("{}/Data", fp.storage);
+            let sound = stream(&file, &name);
+            let (all, right) = (sound.len() as u32, name_len(&sound) as u32 - 4);
+            let read = |n: u32| {
+                let mut d = sound.clone();
+                d[..4].copy_from_slice(&n.to_le_bytes());
+                pcblib::read_pcblib_reported(&with_stream(&file, &name, &d))
+            };
+            for n in [all - 3, all, 0xFF_FFFF, u32::MAX] {
+                assert!(read(n).is_err(), "{name}: {n}");
+            }
+            let (_, notes) = read(all - 4).unwrap();
+            assert!(notes.iter().any(|m| m.starts_with(&fp.storage)), "{name}");
+            // every length near the right one, then some over the whole stream (each read takes milliseconds)
+            let near = 0..(right + 20).min(all - 4);
+            let far = (near.end..all - 4).step_by(all as usize / 20 + 1);
+            for n in near.chain(far).filter(|n| *n != right) {
+                if let Ok((_, notes)) = read(n) {
+                    let named = notes.iter().any(|m| m.starts_with(&fp.storage));
+                    assert!(named, "{name}: {n}");
+                }
+            }
+        }
+    }
+}
+
+/// A stream whose sector chain is broken is not taken as an empty one: the reader names it, and the writer refuses to
+/// save the library instead of writing the stream empty.
+#[test]
+fn a_library_stream_that_cannot_be_read_is_named_and_never_written_empty() {
+    let [_, _, sound] = libraries();
+    let fp = &pcblib::read_pcblib_bytes(&sound).unwrap()[0];
+    let names = [
+        "/Library/Data".to_string(),
+        "/Library/Models/Data".to_string(),
+        "/Library/Models/0".to_string(),
+        format!("{}/Parameters", fp.storage),
+    ];
+    let unreadable = |file: &[u8], name: &str| {
+        let Ok(mut c) = cfb::CompoundFile::open(std::io::Cursor::new(file)) else {
+            return false;
+        };
+        c.is_stream(name)
+            && c.open_stream(name)
+                .is_ok_and(|mut s| std::io::Read::read_to_end(&mut s, &mut Vec::new()).is_err())
+    };
+    let mut seen = std::collections::BTreeMap::new();
+    // ends the sector chains of the file one after the other, a few cases for each stream
+    for at in (512..sound.len() - 4).step_by(4) {
+        let mut file = sound.clone();
+        file[at..at + 4].copy_from_slice(&0xFFFF_FFFE_u32.to_le_bytes());
+        for name in names.iter().filter(|n| unreadable(&file, n)) {
+            let cases = seen.entry(name).or_insert(0);
+            *cases += 1;
+            if *cases > 5 {
+                continue;
+            }
+            if let Ok((_, notes)) = pcblib::read_pcblib_reported(&file) {
+                // a model or the parameters are not asked for when what leads to them is gone, which is named
+                let above = match name.strip_suffix("/Parameters") {
+                    Some(footprint) => format!("{footprint}: left out"),
+                    None => "/Library/Models/Data: cannot be read".to_string(),
+                };
+                let own = format!("{name}: cannot be read");
+                let named =
+                    |m: &String| *m == own || (name != "/Library/Data" && m.starts_with(&above));
+                assert!(notes.iter().any(named), "byte {at}, {name}: {notes:?}");
+            }
+            file_name(|path| {
+                let r = pcblib::write_pcblib_footprint(&file, fp, &fp.board, path);
+                assert!(r.is_err() && !path.exists(), "byte {at}: {name} saved");
+            });
+        }
+    }
+    assert_eq!(seen.len(), names.len(), "{seen:?}");
 }
 
 #[test]

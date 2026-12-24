@@ -277,9 +277,46 @@ fn stream(c: &mut cfb::CompoundFile<std::io::Cursor<&[u8]>>, name: &str) -> Opti
     Some(v)
 }
 
+/// [`stream`]; a stream that is there but cannot be read (a damaged sector chain) goes to `notes`.
+fn stream_noted(
+    c: &mut cfb::CompoundFile<std::io::Cursor<&[u8]>>,
+    name: &str,
+    notes: &mut Vec<String>,
+) -> Option<Vec<u8>> {
+    let d = stream(c, name);
+    if d.is_none() && c.is_stream(name) {
+        notes.push(format!("{name}: cannot be read"));
+    }
+    d
+}
+
+/// A stream that is known to be in the file: an error when it cannot be read, so that nothing is taken as empty.
+fn listed_stream(
+    c: &mut cfb::CompoundFile<std::io::Cursor<&[u8]>>,
+    name: &str,
+) -> crate::Result<Vec<u8>> {
+    stream(c, name).ok_or_else(|| err(format!("{name}: cannot be read")))
+}
+
 fn u32_at(b: &[u8], o: usize) -> Option<usize> {
     b.get(o..o + 4)
         .map(|x| u32::from_le_bytes([x[0], x[1], x[2], x[3]]) as usize)
+}
+
+/// End of the name a footprint's `Data` stream starts with (`u32 len | u8 len | name`), and whether its two lengths
+/// agree. A name that runs past the stream is an error: no record can be found behind it.
+fn name_end(d: &[u8]) -> crate::Result<(usize, bool)> {
+    let n = u32_at(d, 0).ok_or_else(|| err("footprint data too short"))?;
+    let end = 4 + n;
+    let name = d
+        .get(4..end)
+        .ok_or_else(|| err("the footprint name runs past the end of its data"))?;
+    // the second length is one byte: a longer name leaves its low bits there
+    let agree = match name.split_first() {
+        Some((&len, text)) => len == text.len() as u8,
+        None => d.len() == end,
+    };
+    Ok((end, agree))
 }
 
 /// Per-kind record bytes (framing kept) and skipped kinds of one footprint.
@@ -287,14 +324,14 @@ type Split = (String, BTreeMap<u8, Vec<u8>>, BTreeMap<u8, usize>);
 
 /// Split a footprint `Data` stream into per-kind record bytes (framing kept). Returns (name, kind → bytes, skipped).
 fn split_records(d: &[u8]) -> crate::Result<Split> {
-    let n = u32_at(d, 0).ok_or_else(|| err("footprint data too short"))?;
+    let (head, _) = name_end(d)?;
     let name: String = d
-        .get(5..4 + n)
+        .get(5..head)
         .unwrap_or(&[])
         .iter()
         .map(|&c| c as char)
         .collect();
-    let mut i = 4 + n;
+    let mut i = head;
     let mut by: BTreeMap<u8, Vec<u8>> = BTreeMap::new();
     let mut skipped = BTreeMap::new();
     while i < d.len() {
@@ -423,12 +460,12 @@ struct LibModel {
 struct LibModels(Vec<LibModel>);
 
 impl LibModels {
-    /// `notes`: a message when the list ends inside a record.
+    /// `notes`: a message when the list ends inside a record or a stream cannot be read.
     fn read(
         c: &mut cfb::CompoundFile<std::io::Cursor<&[u8]>>,
         notes: &mut Vec<String>,
     ) -> LibModels {
-        let d = stream(c, "/Library/Models/Data").unwrap_or_default();
+        let d = stream_noted(c, "/Library/Models/Data", notes).unwrap_or_default();
         let mut out = Vec::new();
         let mut i = 0usize;
         while let Some(n) = u32_at(&d, i) {
@@ -443,7 +480,7 @@ impl LibModels {
             out.push(LibModel {
                 id: parse_props(r).get("ID").unwrap_or("").to_string(),
                 record: r.to_vec(),
-                stream: stream(c, &format!("/Library/Models/{k}")),
+                stream: stream_noted(c, &format!("/Library/Models/{k}"), notes),
             });
             i += 4 + n;
         }
@@ -456,9 +493,8 @@ impl LibModels {
 type Spans = (usize, Vec<(usize, usize, u8)>);
 
 fn record_spans(d: &[u8]) -> crate::Result<Spans> {
-    let n = u32_at(d, 0).ok_or_else(|| err("footprint data too short"))?;
-    let mut i = 4 + n;
-    let head = i;
+    let (head, _) = name_end(d)?;
+    let mut i = head;
     let mut out = Vec::new();
     while i < d.len() {
         let t = d[i];
@@ -607,13 +643,13 @@ pub fn write_pcblib_footprint(
             out.clone()
         } else if n == header_key {
             // the footprint Header = its record count (corpus: every footprint)
-            let mut h = stream(&mut c, &n).unwrap_or_default();
+            let mut h = listed_stream(&mut c, &n)?;
             if h.len() >= 4 {
                 h[0..4].copy_from_slice(&n_records.to_le_bytes());
             }
             h
         } else {
-            stream(&mut c, &n).unwrap_or_default()
+            listed_stream(&mut c, &n)?
         };
         streams.push((n, d));
     }
@@ -664,8 +700,8 @@ pub fn read_pcblib_bytes(bytes: &[u8]) -> crate::Result<Vec<LibFootprint>> {
 pub fn read_pcblib_reported(bytes: &[u8]) -> crate::Result<(Vec<LibFootprint>, Vec<String>)> {
     let mut c = cfb::CompoundFile::open(std::io::Cursor::new(bytes))
         .map_err(|e| err(format!("not a compound file: {e}")))?;
-    let lib = stream(&mut c, "/Library/Data").unwrap_or_default();
     let mut notes = Vec::new();
+    let lib = stream_noted(&mut c, "/Library/Data", &mut notes).unwrap_or_default();
     let models = LibModels::read(&mut c, &mut notes);
     let storages: Vec<String> = c
         .read_root_storage()
@@ -680,15 +716,30 @@ pub fn read_pcblib_reported(bytes: &[u8]) -> crate::Result<(Vec<LibFootprint>, V
             continue;
         }
         let Some(data) = stream(&mut c, &format!("/{s}/Data")) else {
-            notes.push(format!("/{s}: left out, it has no data"));
+            notes.push(format!(
+                "/{s}: left out, its data is missing or cannot be read"
+            ));
             continue;
         };
+        if !name_end(&data)?.1 {
+            notes.push(format!(
+                "/{s}: the length of the name in its data is wrong, records may be missing"
+            ));
+        }
         let (name, bytes, skipped) = footprint_pcbdoc(&lib, &data, &models)?;
-        let params = stream(&mut c, &format!("/{s}/Parameters"))
+        let params = stream_noted(&mut c, &format!("/{s}/Parameters"), &mut notes)
             .map(|p| parse_props(p.get(4..).unwrap_or(&[])))
             .unwrap_or_default();
         let (board, stats, map) = crate::pcbdoc::read_pcbdoc_mapped(&name, &bytes)?;
-        notes.extend(stats.skipped.iter().map(|m| format!("/{s}: {m}")));
+        // a pad tented on one side only is a limit of the model that a sound library meets too, not a lost record
+        let lost = |m: &&String| !m.starts_with("through-hole pad tented on one side only");
+        notes.extend(
+            stats
+                .skipped
+                .iter()
+                .filter(lost)
+                .map(|m| format!("/{s}: {m}")),
+        );
         notes.extend(unused_records(&data, &map)?.map(|m| format!("/{s}: {m}")));
         let unplaceable = unplaceable_bodies(&bytes, &board, &map)?;
         out.push(LibFootprint {
@@ -738,7 +789,7 @@ pub fn intlib_streams(path: &std::path::Path, prefix: &str) -> crate::Result<Vec
     let mut out = Vec::new();
     let mut left = MAX_INTLIB_BYTES;
     for n in names {
-        let d = stream(&mut c, &n).unwrap_or_default();
+        let d = listed_stream(&mut c, &n)?;
         if d.is_empty() {
             continue;
         }
@@ -771,13 +822,13 @@ fn lib_streams(template: &[u8]) -> crate::Result<Vec<(String, Vec<u8>)>> {
         .filter(|e| e.is_stream())
         .map(|e| e.path().to_string_lossy().replace('\\', "/"))
         .collect();
-    Ok(names
+    names
         .into_iter()
         .map(|n| {
-            let d = stream(&mut c, &n).unwrap_or_default();
-            (n, d)
+            let d = listed_stream(&mut c, &n)?;
+            Ok((n, d))
         })
-        .collect())
+        .collect()
 }
 
 /// `Library/Data` = the library record (`u32 len | props`) + the footprint list `u32 count` + per footprint
