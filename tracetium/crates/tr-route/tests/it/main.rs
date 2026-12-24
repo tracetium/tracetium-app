@@ -20,5 +20,6 @@ mod lookahead;
 mod loops;
 mod model;
 mod modes;
+mod pair_wave;
 mod snap_margin;
 mod trim_stacked;
