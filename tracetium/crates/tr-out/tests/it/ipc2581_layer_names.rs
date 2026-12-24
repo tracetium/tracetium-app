@@ -58,6 +58,7 @@ fn layers_use_board_names_in_refeda_order() {
         ],
         plane_pullback: Default::default(),
         solder_mask: Default::default(),
+        finished_thickness: None,
         // Top Courtyard (3, enabled) ↔ Bottom Courtyard (4, disabled) → both listed; 7 ↔ 8 unused → neither
         mechanical_pairs: vec![(3, 4), (7, 8)],
         mechanical_names: [
@@ -227,6 +228,7 @@ fn prepreg_and_unnamed_fall_back() {
         mechanical: vec![],
         plane_pullback: Default::default(),
         solder_mask: Default::default(),
+        finished_thickness: None,
         mechanical_pairs: vec![],
         mechanical_names: Default::default(),
         mechanical_kinds: Default::default(),

@@ -35,6 +35,8 @@ pub struct PcbReadStats {
     /// Design rules read (tr-model 0.4.0).
     pub rules: usize,
     pub skipped: Vec<String>,
+    /// Values the file does not state or that could not be used, one sentence each; no object is lost by them.
+    pub notes: Vec<String>,
     /// Records of the `BoardRegions` stream (Q-043 spec §11a): 1 on an ordinary board (the board shape, flattened), more
     /// on a rigid-flex board – there the board shape commands are disabled; 0 = the file has no such stream.
     pub board_regions: usize,
@@ -541,6 +543,7 @@ fn stack_from_board(p: &Props) -> (Stackup, HashMap<u8, u8>) {
             mechanical_names,
             mechanical_kinds,
             solder_mask,
+            finished_thickness: None,
         },
         map,
     )

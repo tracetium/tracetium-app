@@ -506,7 +506,7 @@ fn title_blocks_are_drawn_as_measured() {
         ("CustomMarginWidth", "25"),
     ];
     // width, height (10 mil), SheetStyle, zone margin (mil), measured
-    let sizes: [(i64, i64, &str, f64, bool); 13] = [
+    let sizes: [(i64, i64, &str, f64, bool); 16] = [
         (1150, 760, "0", 200.0, true),
         (1550, 1110, "1", 200.0, true),
         (2230, 1570, "2", 300.0, true),
@@ -518,8 +518,11 @@ fn title_blocks_are_drawn_as_measured() {
         (1100, 850, "10", 200.0, true),
         (1700, 1100, "12", 200.0, true),
         (990, 790, "13", 200.0, true),
-        (1540, 990, "14", 200.0, false),
+        (1540, 990, "14", 200.0, true),
+        (2060, 1560, "15", 300.0, true),
+        (3260, 2060, "16", 300.0, true),
         (4280, 3280, "17", 400.0, true),
+        (1150, 760, "18", 200.0, false),
     ];
     for (w, h, style, m, measured) in sizes {
         let corner = (w as f64 * 10.0 - m, m);
@@ -588,6 +591,8 @@ fn title_blocks_name_the_sheet_size() {
         ("6", "B"),
         ("10", "Letter"),
         ("12", "Tabloid"),
+        ("14", "Orcad B"),
+        ("16", "Orcad D"),
         ("17", "Orcad E"),
     ] {
         let t = texts(&[("SheetStyle", style)]);
