@@ -277,7 +277,7 @@ fn channel_copies_have_the_sheet_symbol_in_their_link_and_their_channel_designat
                 sheet: &ch,
             },
         ],
-        // Automatic scope takes sheets without a port or a sheet entry for a flat design (measured, Q-418)
+        // Automatic scope takes sheets without a port or a sheet entry for a flat design (measured, Q-390)
         &Options {
             scope: Scope::Hierarchical,
             ..Options::default()
@@ -568,7 +568,7 @@ fn q050_parts_of_a_repeated_sheet_are_marked_shared() {
                 sheet: &ch,
             },
         ],
-        // Automatic scope takes sheets without a port or a sheet entry for a flat design (measured, Q-418)
+        // Automatic scope takes sheets without a port or a sheet entry for a flat design (measured, Q-390)
         &Options {
             scope: Scope::Hierarchical,
             ..Options::default()

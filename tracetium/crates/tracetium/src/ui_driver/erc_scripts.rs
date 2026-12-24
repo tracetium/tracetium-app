@@ -349,8 +349,8 @@ pub(super) fn place_off_sheet_connector(arg: &str) -> Option<Vec<(String, Step)>
 }
 
 /// QUEUE Q-418: the sheet symbol of Top.SchDoc becomes `Repeat(CH,1,3)` in Properties. Project › Validate finds
-/// four nets, GND and the SIG of each channel, and no fault; before that, with the channels the wrong way round (`Repeat(CH,3,1)`) it says why
-/// the sheet is not repeated.
+/// four nets, GND and the SIG of each channel, and no fault; before that, with the channels the wrong way round
+/// (`Repeat(CH,3,1)`) it says why the sheet is not repeated.
 pub(super) fn repeated_sheet(arg: &str) -> Option<Vec<(String, Step)>> {
     let k = |path: &str, s: Step| (c(path), s);
     let key = |name: &str, kk: egui::Key| k(name, Step::Key(kk, egui::Modifiers::NONE));
