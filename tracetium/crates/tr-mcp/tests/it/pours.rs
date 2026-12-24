@@ -676,3 +676,130 @@ fn a_cutout_the_window_refuses_is_refused_and_automatic_repour_off_is_respected(
     let a1 = re["polygons"][0]["copper_area_mm2"].as_f64().unwrap();
     assert!(a1 < a0 - 30.0, "{a0} → {a1}");
 }
+
+/// Sampled on a 0.1 mm grid, without the pour's own geometry code: the copper of the pours `a` and `b` never lies
+/// closer together than 0.2 mm (the board's clearance is wider).
+fn keep_apart(c: &Client, a: &Value, b: &Value) -> bool {
+    let fill = |id: &Value| {
+        let id = tr_model::PolygonId(id.as_u64().unwrap());
+        let g = c.board().polygon(id).unwrap();
+        g.fill.clone().expect("the pour has copper")
+    };
+    let mm = |v: f64| v * tr_model::units::mm(1.0) as f64;
+    let ring = |c: &tr_model::Contour, x: f64, y: f64| {
+        let v = c.flatten(tr_model::units::mm(0.01));
+        let mut inside = false;
+        for (i, p) in v.iter().enumerate() {
+            let q = v[(i + 1) % v.len()];
+            let ((px, py), (qx, qy)) = ((p.x as f64, p.y as f64), (q.x as f64, q.y as f64));
+            if (py > y) != (qy > y) && x < px + (y - py) / (qy - py) * (qx - px) {
+                inside = !inside;
+            }
+        }
+        inside
+    };
+    let copper = |f: &[tr_model::Shape], x: f64, y: f64| {
+        f.iter()
+            .any(|s| ring(&s.outer, x, y) && !s.holes.iter().any(|h| ring(h, x, y)))
+    };
+    let (fa, fb) = (fill(a), fill(b));
+    (0..400).all(|i| {
+        (0..300).all(|j| {
+            let (x, y) = (mm(0.1 * i as f64 + 0.03), mm(0.1 * j as f64 + 0.03));
+            !copper(&fa, x, y)
+                || [(0.0, 0.0), (0.2, 0.0), (-0.2, 0.0), (0.0, 0.2), (0.0, -0.2)]
+                    .iter()
+                    .all(|(dx, dy)| !copper(&fb, x + mm(*dx), y + mm(*dy)))
+        })
+    })
+}
+
+/// Two pours side by side on the top layer, GND left and SIG right of it.
+fn two_pours(c: &mut Client) -> [Value; 2] {
+    [("GND", 2.0, 14.0), ("SIG", 20.0, 36.0)].map(|(net, x1, x2)| {
+        let r = c.ok(
+            "place_polygon_pour",
+            json!({"layer": "Top Layer", "net": net, "points": rect(x1, 14.0, x2, 26.0)}),
+        );
+        r["id"].clone()
+    })
+}
+
+/// A pour moved over a pour of another net kept its copper: a short, and Repour Modified said nothing was edited.
+#[test]
+fn a_moved_pour_is_poured_again_with_the_pours_around_it() {
+    for first in [0, 1] {
+        let mut c = Client::open(&format!("move-pour-{first}"));
+        let ids = two_pours(&mut c);
+        let (id, dx) = (&ids[first], if first == 0 { 10.0 } else { -10.0 });
+        let areas = |c: &mut Client| ids.each_ref().map(|i| area_of(c, i));
+        let a0 = areas(&mut c);
+        assert!(keep_apart(&c, &ids[0], &ids[1]));
+        let depth = depth_of(&c);
+        let r = c.ok(
+            "move_objects",
+            json!({"document": PCB, "ids": [id], "dx": dx, "dy": 0.0}),
+        );
+        assert_eq!(r["undo"], "Move");
+        assert_eq!(depth_of(&c), depth + 1, "one undo step");
+        assert!(keep_apart(&c, &ids[0], &ids[1]), "{r}");
+        let again = r["repoured"].as_array().unwrap();
+        assert!(again.iter().any(|g| g["id"] == *id), "{r}");
+        let a1 = areas(&mut c);
+        assert!(a1[0] + a1[1] < a0[0] + a0[1] - 20.0, "{a0:?} → {a1:?}");
+        // undo and redo take the move and the repour together
+        assert_eq!(c.ok("undo", json!({"document": PCB}))["undone"], "Move");
+        assert_eq!(areas(&mut c), a0);
+        c.ok("redo", json!({"document": PCB}));
+        assert_eq!(areas(&mut c), a1);
+        // away again: the place it leaves is filled by the other pour, as if it never had been there
+        c.ok(
+            "move_objects",
+            json!({"document": PCB, "ids": [id], "dx": -dx, "dy": 0.0}),
+        );
+        assert_eq!(areas(&mut c), a0);
+    }
+}
+
+/// With automatic repour off the moved pour waits for Repour Modified, which then finds it.
+#[test]
+fn a_moved_pour_waits_for_repour_modified() {
+    let mut c = Client::open("move-pour-modified");
+    let ids = two_pours(&mut c);
+    c.app.board_defaults.no_auto_repour = true;
+    let r = c.ok(
+        "move_objects",
+        json!({"document": PCB, "ids": [ids[0]], "dx": 10.0, "dy": 0.0}),
+    );
+    assert!(r.get("repoured").is_none(), "{r}");
+    assert_eq!(r["modified_pours"], json!([ids[0]]));
+    assert!(!keep_apart(&c, &ids[0], &ids[1]));
+    c.ok("repour", json!({"which": "modified"}));
+    assert!(keep_apart(&c, &ids[0], &ids[1]));
+}
+
+/// The other edits of a pour through a tool: its net, its layer and its removal leave no short either.
+#[test]
+fn a_changed_or_deleted_pour_leaves_no_short() {
+    let mut c = Client::open("change-pour");
+    let ids = two_pours(&mut c);
+    let set = |c: &mut Client, args: Value| {
+        c.ok("set_polygon_pour", args);
+    };
+    // over each other on two layers, then onto one layer
+    set(&mut c, json!({"ids": [ids[0]], "layer": "Bottom Layer"}));
+    c.ok(
+        "move_objects",
+        json!({"document": PCB, "ids": [ids[0]], "dx": 10.0, "dy": 0.0}),
+    );
+    set(&mut c, json!({"ids": [ids[0]], "layer": "Top Layer"}));
+    assert!(keep_apart(&c, &ids[0], &ids[1]));
+    // one net may touch, two nets may not
+    set(&mut c, json!({"ids": [ids[0]], "net": "SIG"}));
+    set(&mut c, json!({"ids": [ids[0]], "net": "GND"}));
+    assert!(keep_apart(&c, &ids[0], &ids[1]));
+    // Delete, as in the window: the copper of the other pour stays as it is
+    let a = area_of(&mut c, &ids[1]);
+    c.ok("delete_objects", json!({"document": PCB, "ids": [ids[0]]}));
+    assert_eq!(area_of(&mut c, &ids[1]), a);
+}

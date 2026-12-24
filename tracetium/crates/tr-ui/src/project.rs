@@ -728,23 +728,6 @@ impl OpenProject {
     }
 }
 
-/// Child sheet file named by the sheet symbol under `p` (world), if any.
-pub fn sheet_symbol_target(sheet: &Sheet, p: tr_model::units::Point) -> Option<String> {
-    for sym in sheet.of_kind(SchKind::SheetSymbol) {
-        let Some(c) = sym.corner else { continue };
-        let r = tr_model::units::Rect::new(sym.location, c);
-        if r.contains(p) {
-            if let Some(f) = sheet
-                .children(sym.id)
-                .find(|o| o.kind == SchKind::SheetFileName)
-            {
-                return Some(f.text.clone());
-            }
-        }
-    }
-    None
-}
-
 impl OpenProject {
     /// Load a schematic library document once (R5).
     pub fn load_lib(

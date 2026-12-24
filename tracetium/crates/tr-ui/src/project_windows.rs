@@ -69,6 +69,7 @@ impl TracetiumApp {
             order_pcb,
             save_as,
             pick_choice,
+            hierarchy_choice,
             locked_ask,
             sheet_align,
             find_similar,
@@ -115,6 +116,7 @@ impl TracetiumApp {
             release_error,
             add_existing,
             pick_cmd,
+            pick_add,
             last_match_docs,
             last_matches,
             find_text,
@@ -157,6 +159,7 @@ impl TracetiumApp {
         close_of(order_pcb, gone, |w| &w.doc);
         close_of(save_as, gone, |w| &w.doc);
         close_of(pick_choice, gone, |w| &w.doc);
+        close_of(hierarchy_choice, gone, |w| &w.doc);
         close_of(locked_ask, gone, |w| &w.0);
         close_of(&mut sheet_align.align, gone, |w| &w.0);
         close_of(&mut sheet_align.move_by, gone, |w| &w.doc);
@@ -221,6 +224,7 @@ impl TracetiumApp {
         *release_error = None;
         *add_existing = None;
         *pick_cmd = None;
+        *pick_add = false;
         *last_match_docs = 0;
         last_matches.clear();
         find_text.forget_results();
