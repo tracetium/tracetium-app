@@ -171,11 +171,17 @@ pub(super) fn plan_masks(
 
 /// Write the changed masks into a framed `Pads6` / `Vias6` record. The record keeps its length – one too short to hold
 /// the settings is refused – unless a through-hole pad gets a manual paste (see [`lengthen`]).
-pub(super) fn patch_masks(rec: Rec, r: &mut Vec<u8>, m: &MaskPatch) -> crate::Result<()> {
+/// `ix` = index of the record in its stream.
+pub(super) fn patch_masks(
+    rec: Rec,
+    ix: usize,
+    r: &mut Vec<u8>,
+    m: &MaskPatch,
+) -> crate::Result<()> {
     match rec {
         Rec::Pads => {
             if matches!(m.paste, Some(p) if matches!(p.own, Expansion::Manual(_))) {
-                lengthen(r)?;
+                lengthen(r, ix)?;
             }
             patch_pad(pad_geometry(r)?, m)
         }
@@ -276,21 +282,29 @@ fn put_paste_switch(g: &mut [u8], p: &Setting, was_manual: bool) {
     *b = (*b & 0xe0) | keep | new;
 }
 
-/// Give a through-hole pad whose geometry block ends before the paste switch the rest of the block.
-fn lengthen(r: &mut Vec<u8>) -> crate::Result<()> {
+/// Give a through-hole pad whose geometry block ends before the paste switch the rest of the block. Its GUID comes
+/// from the record and its index, so that the same edit of the same file always gives the same bytes.
+fn lengthen(r: &mut Vec<u8>, ix: usize) -> crate::Result<()> {
     let at = pad_geometry_offset(r)?;
     let g = pad_geometry(r)?;
     let n = g.len();
     if g.first() != Some(&THROUGH_HOLE) || !(PAD_MASK_END..=PAD_PASTE_SWITCH).contains(&n) {
         return Ok(());
     }
+    let mut guid = [0u8; 16];
+    for (half, seed) in guid.chunks_mut(8).zip([1, 2]) {
+        let h = crate::pcblib::fnv64(&(ix as u64).to_le_bytes(), seed);
+        half.copy_from_slice(&crate::pcblib::fnv64(g, h).to_le_bytes());
+    }
+    guid[7] = (guid[7] & 0x0f) | 0x40; // the form of the tool's own ids, as `fresh_guid`
+    guid[8] = (guid[8] & 0x3f) | 0x80;
     let solder: [u8; 4] = [g[90], g[91], g[92], g[93]];
     let mut tail = crate::pcblib::hex(TH_TAIL);
     let mut put = |o: usize, v: &[u8]| {
         tail[o - PAD_MASK_END..o - PAD_MASK_END + v.len()].copy_from_slice(v);
     };
     put(PAD_BOTTOM + 1, &solder);
-    put(126, &fresh_guid(at as u64));
+    put(126, &guid);
     let tail = &tail[n - PAD_MASK_END..];
     let len = u32::try_from(n + tail.len()).map_err(|_| err("pad geometry too long"))?;
     r.splice(at + n..at + n, tail.iter().copied());
@@ -332,22 +346,47 @@ fn pad_geometry(r: &mut [u8]) -> crate::Result<&mut [u8]> {
         .ok_or_else(|| err("pad geometry truncated"))
 }
 
-/// True for a framed record of a through-hole pad with a manual paste on one side only, or with a manual solder mask
-/// that is tented on one side only or has a value of its own for the bottom side: the model does not know the sides.
-pub(super) fn sides_differ(r: &[u8]) -> bool {
-    let g = pad_geometry_offset(r)
-        .and_then(|at| Ok((at, u32_at(r, at - 4)?)))
-        .ok()
-        .and_then(|(at, n)| r.get(at..at.checked_add(n)?))
-        .unwrap_or_default();
-    if g.len() < PAD_MASK_END || g[0] != THROUGH_HOLE {
-        return false;
+/// What the manual masks of a pad record open on each side: `[top, bottom]` stored values, `None` = closed. A mask that
+/// follows the rules, a surface pad and a record too short for masks have nothing to compare (the default).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct Sides {
+    paste: [Option<i32>; 2],
+    solder: [Option<i32>; 2],
+}
+
+impl Sides {
+    /// Of a framed `Pads6` record.
+    pub(super) fn of(r: &[u8]) -> Sides {
+        let g = pad_geometry_offset(r)
+            .and_then(|at| Ok((at, u32_at(r, at - 4)?)))
+            .ok()
+            .and_then(|(at, n)| r.get(at..at.checked_add(n)?))
+            .unwrap_or_default();
+        let mut sides = Sides::default();
+        if g.len() < PAD_MASK_END || g[0] != THROUGH_HOLE {
+            return sides;
+        }
+        let value = |o: usize| i32::from_le_bytes([g[o], g[o + 1], g[o + 2], g[o + 3]]);
+        let open = |on: bool, v: i32| (on && v > PAD_NO_OPENING).then_some(v);
+        if g[PAD_PASTE.1] == MODE_MANUAL {
+            let switch = g.get(PAD_PASTE_SWITCH).copied().unwrap_or(0);
+            let v = value(PAD_PASTE.0);
+            sides.paste = [PASTE_TOP, PASTE_BOTTOM].map(|bit| open(switch & bit != 0, v));
+        }
+        if g[PAD_SOLDER.1] == MODE_MANUAL {
+            let (top, bottom) = tenting(g);
+            let v = value(PAD_SOLDER.0);
+            let own = g.len() >= PAD_BOTTOM + 5 && g[PAD_BOTTOM] == 1;
+            let below = if own { value(PAD_BOTTOM + 1) } else { v };
+            sides.solder = [open(!top, v), open(!bottom, below)];
+        }
+        sides
     }
-    let paste = g.get(PAD_PASTE_SWITCH).copied().unwrap_or(0);
-    let (top, bottom) = tenting(g);
-    let own_bottom = g.len() >= PAD_BOTTOM + 5 && g[PAD_BOTTOM] == 1;
-    (g[PAD_PASTE.1] == MODE_MANUAL && (paste & PASTE_TOP != 0) != (paste & PASTE_BOTTOM != 0))
-        || (g[PAD_SOLDER.1] == MODE_MANUAL && (top != bottom || own_bottom))
+
+    /// Both sides have the same openings, as the model says of every pad.
+    pub(super) fn even(&self) -> bool {
+        self.paste[0] == self.paste[1] && self.solder[0] == self.solder[1]
+    }
 }
 
 /// Tenting bits (top, bottom) of a record head; `g` starts at the head and is longer than it.
