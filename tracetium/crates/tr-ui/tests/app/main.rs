@@ -87,6 +87,7 @@ mod noerc_symbol;
 mod online_drc;
 mod order;
 mod palette;
+mod param_manager;
 mod params_grid;
 mod pick_list;
 mod pin_placement;

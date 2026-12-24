@@ -22,7 +22,8 @@ mkdir -p "$TR_GATE_OUT"
 DATE="$(date -u +%Y-%m-%dT%H:%MZ)"
 DAY="$(date -u +%Y-%m-%d)"
 # A test binary exits non-zero when its own assertion fails (e.g. a silent sheet object): its counts are still printed
-# before the assertion, so the run goes on and the gate decides.
+# before the assertion, so the run goes on and the gate decides. A program that died in the middle leaves an output
+# without its end: nightly.py finds that and answers RED, whatever the exit code printed here is.
 env "$TR_GATE_CORPUS_VAR=$TR_GATE_CORPUS" TR_LOCAL_REPORT="$TR_GATE_OUT/sheet_details.txt" "$TR_GATE_SHEET_BIN" --nocapture \
     > "$TR_GATE_OUT/sheet_counts.txt" 2>&1
 echo "sheet inventory exit $?"
