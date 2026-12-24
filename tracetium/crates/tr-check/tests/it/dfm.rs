@@ -811,7 +811,7 @@ fn copper_poured_with_the_limit_as_its_neck_threshold_is_not_a_sliver() {
         };
         of(&check(b, l), DfmCheck::CopperSliver).len()
     };
-    // boards whose pour leaves copper between the two bands (0.1992 and 0.2246 mm)
+    // boards whose pour left small pieces 0.1992 to 0.2246 mm wide before Q-432
     for case in [0, 13, 46] {
         let b = dense_pour(
             case,
@@ -823,10 +823,10 @@ fn copper_poured_with_the_limit_as_its_neck_threshold_is_not_a_sliver() {
         );
         assert_eq!(slivers(&b), 0, "board {case}");
         let poly = b.polygons().iter().next().unwrap().id;
-        // the same copper in a polygon that does not promise the limit is reported
+        // because of the copper itself, not of what the polygon promises
         let mut bb = BoardBuilder::from_board(b);
         bb.polygon_mut(poly).unwrap().settings.min_neck = 249 * UM;
-        assert_eq!(slivers(&bb.clone().build()), 1, "board {case}");
+        assert_eq!(slivers(&bb.clone().build()), 0, "board {case}");
         // "Obey Rules": the threshold is the Min Width of the board's own Width rule
         bb.polygon_mut(poly).unwrap().settings.neck_from_rule = true;
         bb.add_rule(
@@ -843,7 +843,7 @@ fn copper_poured_with_the_limit_as_its_neck_threshold_is_not_a_sliver() {
 }
 
 /// Q-421: an edit, an import or an older pour can leave a bridge in a polygon whose neck threshold is the limit; it is
-/// reported at the same width as in any other polygon. The same goes for a long strip on its own.
+/// reported at the same width as in any other polygon. The same goes for a piece on its own, long or small.
 #[test]
 fn a_sliver_in_a_polygon_that_removes_necks_at_the_limit_is_reported() {
     let tol = PourSettings::default().arc_tolerance;
@@ -861,9 +861,16 @@ fn a_sliver_in_a_polygon_that_removes_necks_at_the_limit_is_reported() {
     assert_eq!(slivers(bridged_plates(100 * UM, tol)), 1);
     assert_eq!(slivers(bridged_plates(edge - UM, tol)), 1);
     assert_eq!(slivers(bridged_plates(edge + UM, tol)), 0);
-    let strip = |w_um: i64| poured(vec![rect(5_000, 5_000, 8_000, 5_000 + w_um)], false);
-    assert_eq!(slivers(strip(110)), 1);
-    assert_eq!(slivers(strip(130)), 0);
+    // (a small piece is reported a little further up, to one tolerance below the limit: the neck search takes its
+    // thin core for rounding noise)
+    for (length_um, passes) in [(3_000, 130), (300, 140)] {
+        let piece = |w_um: i64| {
+            let area = rect(5_000, 5_000, 5_000 + length_um, 5_000 + w_um);
+            poured(vec![area], false)
+        };
+        assert_eq!(slivers(piece(110)), 1, "{length_um} µm long");
+        assert_eq!(slivers(piece(passes)), 0, "{length_um} µm long");
+    }
 }
 
 #[test]
@@ -1064,6 +1071,27 @@ fn nextpcb_silkscreen_limits_follow_the_mil_values_of_the_page_within_the_check_
         };
         assert_eq!(found(&text(761), DfmCheck::SilkTextHeight), 1, "{id}");
         assert_eq!(found(&text(762), DfmCheck::SilkTextHeight), 0, "{id}");
+    }
+}
+
+/// Q-426: NextPCB asks for a mask opening of at least 1.5 mil (0.0381 mm) around a pad
+/// (<https://www.nextpcb.com/pcb-capabilities>). The check accepts only 3 nm of file rounding below the limit.
+#[test]
+fn nextpcb_mask_opening_accepts_exactly_the_stated_width_and_nothing_narrower() {
+    for id in ["nextpcb-2l", "nextpcb-4l"] {
+        let pr = bundled_profiles().into_iter().find(|p| p.id == id).unwrap();
+        let messages = |opening_nm: i64| {
+            let b = pads(5_000, Expansion::Manual(opening_nm * UM / 1_000));
+            let r = run(&b, &pr, &AtomicBool::new(false), &mut |_| {});
+            let found = of(&r, DfmCheck::MaskOpening);
+            found.iter().map(|f| f.message.clone()).collect::<Vec<_>>()
+        };
+        assert!(messages(38_100).is_empty(), "{id}: 1.5 mil");
+        assert!(messages(50_000).is_empty(), "{id}: wider");
+        let narrow = messages(38_000);
+        assert_eq!(narrow.len(), 1, "{id}: 0.1 um too narrow");
+        assert!(narrow[0].contains("0.0380 mm < 0.0381 mm"), "{narrow:?}");
+        assert_eq!(messages(25_400).len(), 1, "{id}: 1 mil");
     }
 }
 
@@ -1320,10 +1348,12 @@ fn the_eight_bundled_profiles_parse_and_name_the_source_of_each_checked_value() 
     assert_eq!(get("jlcpcb-2l").limits.silk_text_height, lim(1000));
     assert_eq!(get("nextpcb-4l").limits.copper_to_edge, lim(200));
     assert_eq!(get("nextpcb-2l").limits.mask_bridge, lim(89));
-    assert_eq!(get("nextpcb-2l").limits.mask_expansion, lim(38));
     assert_eq!(get("nextpcb-2l").limits.silk_line_width, lim(127));
+    // Q-426: 1.5 mil = 0.0381 mm exactly
     // Q-421: 6 mil = 0.1524 mm and 30 mil = 0.762 mm, never rounded below what the page asks for
     for id in ["nextpcb-2l", "nextpcb-4l"] {
+        let opening = get(id).limits.mask_expansion.unwrap();
+        assert_eq!(opening.min, 381 * UM / 10, "{id}");
         assert_eq!(get(id).limits.silk_to_pad, lim(153), "{id}");
         assert_eq!(get(id).limits.silk_text_height, lim(762), "{id}");
     }
@@ -1339,10 +1369,9 @@ fn expected_bundled_limits() -> [(&'static str, Limits); 8] {
     // Table rounding takes precedence over exact mil conversion in these cases:
     // field                    page wording   table / stored value (um)
     // NextPCB mask_bridge       3.5 mil        89
-    // NextPCB mask_expansion    1.5 mil        38
     // JLCPCB silk_text_height   40 mil         1000
-    // Exact mil values elsewhere: 3 mil = 76.2 um, 3.5 mil = 88.9 um, 12 mil = 304.8 um, 5 mil = 127 um,
-    // 30 mil = 762 um. NextPCB silk_to_pad "> 6 mil" = 152.4 um is stored rounded up to 153 um.
+    // Exact mil values elsewhere: 1.5 mil = 38.1 um, 3 mil = 76.2 um, 3.5 mil = 88.9 um, 12 mil = 304.8 um,
+    // 5 mil = 127 um, 30 mil = 762 um. NextPCB silk_to_pad "> 6 mil" = 152.4 um is stored rounded up to 153 um.
 
     // Stored conditional / suggested values, pinned separately from unconditional capability expectations.
     // Conditional limit collapsed to its less strict branch - the stricter branch is NOT checked
@@ -1356,6 +1385,11 @@ fn expected_bundled_limits() -> [(&'static str, Limits); 8] {
     let aisler_pth_drill_max_used_for_vias = Some(5600 * UM);
     let jlcpcb_via_spacing_used_for_pads = lim(200);
     let nextpcb_thin_board_drill_min = lim(150);
+    let nextpcb_mask_opening = Some(Limit {
+        min: 381 * UM / 10,
+        recommended: None,
+        unverified: false,
+    });
     // Page says suggested / recommended only; stored as min = Error, not Warning.
     let aisler_suggested_mask_expansion = lim(50);
     let aisler_4l_recommended_mask_bridge = lim(100);
@@ -1481,7 +1515,7 @@ fn expected_bundled_limits() -> [(&'static str, Limits); 8] {
                 acute_angle_deg: None,
                 copper_islands: true,
                 mask_bridge: lim(89),
-                mask_expansion: lim(38),
+                mask_expansion: nextpcb_mask_opening,
                 silk_to_pad: lim(153),
                 silk_line_width: lim(127),
                 silk_text_height: lim(762),
@@ -1519,7 +1553,7 @@ fn expected_bundled_limits() -> [(&'static str, Limits); 8] {
                 acute_angle_deg: None,
                 copper_islands: true,
                 mask_bridge: lim(89),
-                mask_expansion: lim(38),
+                mask_expansion: nextpcb_mask_opening,
                 silk_to_pad: lim(153),
                 silk_line_width: lim(127),
                 silk_text_height: lim(762),

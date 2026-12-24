@@ -1242,6 +1242,7 @@ pub(super) fn kicad_pcb(arg: &str) -> Option<Vec<(String, Step)>> {
             "board: click the via at (118, 64) mm",
             Step::ClickWorld(pcb.clone(), vx, vy),
         ),
+        k("pick list › the via", Step::ClickContains(c("Via "))), // Q-397: tracks end in it
         k("Properties shows Via", Step::WaitLabel(c("Via"), 1)),
         k(
             "board: click the track from J1 at (106, 57.46) mm",
@@ -1747,6 +1748,7 @@ pub(super) fn kicad_glued(arg: &str) -> Option<Vec<(String, Step)>> {
             "board: click the via at (118, 64) mm",
             Step::ClickWorld(pcb.clone(), vx, vy),
         ),
+        k("pick list › the via", Step::ClickContains(c("Via "))), // Q-397: tracks end in it
         k("Properties shows Via", Step::WaitLabel(c("Via"), 1)),
         k(
             "drag the via 2 mm down (document modified)",

@@ -296,6 +296,15 @@ pub fn sections(ui: &mut egui::Ui, vc: &mut ViewConfigs, notes: &mut Vec<String>
                     }
                 }
             });
+            // Q-437: the draft look is measured for 3D bodies only, so only they offer it
+            let mut l = vc.current.look(ObjClass::Bodies);
+            if ui
+                .checkbox(&mut l.draft, "3D Bodies: Draft")
+                .on_hover_text("Draw 3D bodies as an outline without the hatch")
+                .changed()
+            {
+                vc.current.set_look(ObjClass::Bodies, l);
+            }
         });
     egui::CollapsingHeader::new("Configurations")
         .id_salt("vc_configs")
@@ -408,6 +417,7 @@ mod tests {
         c.current.set_look(
             ObjClass::Tracks,
             ObjLook {
+                draft: false,
                 hidden: true,
                 transparency: 0,
             },

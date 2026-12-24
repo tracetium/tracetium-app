@@ -283,3 +283,15 @@ fn a_click_on_the_selected_pour_offers_the_pours_under_it() {
     choose(&mut h, &r[1].1);
     assert_eq!(sel(&h), [big]);
 }
+
+/// Found by the installed-app script q142gloss: zoomed out, a track 2 px beside the clicked one is within the pick
+/// tolerance, but it does not overlap it. The click takes the object under the pointer without a list.
+#[test]
+fn a_close_neighbour_that_is_not_under_the_pointer_opens_no_list() {
+    let mut h = harness("near");
+    let [top, _] = two_tracks(&mut h);
+    let px = (screen(&h, at(100.0, 0.0)).x - screen(&h, at(0.0, 0.0)).x) as f64 / 100.0;
+    click(&mut h, at(5.0 + 2.0 / px, 0.0));
+    assert!(rows(&h).is_empty());
+    assert_eq!(sel(&h), [top]);
+}

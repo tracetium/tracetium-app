@@ -497,6 +497,15 @@ pub struct AnnotateEco {
     pub info: Option<String>,
 }
 
+/// The Sub columns: the plain part number whatever the suffix style (measured, Q-305); empty for a one-part symbol.
+fn sub_text(parts: i32, part: i32) -> String {
+    if parts > 1 {
+        part.to_string()
+    } else {
+        String::new()
+    }
+}
+
 impl AnnotateEco {
     /// The rows: every part whose designator, sub-part or a lock changes.
     pub fn new(
@@ -1292,7 +1301,7 @@ impl crate::TracetiumApp {
                                     );
                                     ui.add_sized(
                                         [30.0, row_h],
-                                        egui::Label::new(if parts > 1 { part_suffix(o.part) } else { String::new() }),
+                                        egui::Label::new(sub_text(parts, o.part)),
                                     );
                                     ui.add_enabled_ui(parts > 1, |ui| {
                                         ui.add_sized(
@@ -1308,7 +1317,7 @@ impl crate::TracetiumApp {
                                     );
                                     ui.add_sized(
                                         [30.0, row_h],
-                                        egui::Label::new(if parts > 1 { part_suffix(n.part) } else { String::new() }),
+                                        egui::Label::new(sub_text(parts, n.part)),
                                     );
                                     ui.label(crate::tab_name(&w.docs[w.parts[i].sheet]));
                                     ui.end_row();

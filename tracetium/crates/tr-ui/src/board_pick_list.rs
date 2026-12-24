@@ -29,11 +29,16 @@ pub(crate) struct Click<'a> {
     pub selected: &'a [ObjectId],
 }
 
-/// Everything a plain click at `c` could mean, the object it takes first. A pour's area counts only where nothing else
+/// Everything a plain click at `c` could mean, the object it takes first: what lies under the pointer, and only where
+/// nothing does what is within the pick tolerance (zoomed out, a neighbour is close without overlapping). A pour's area counts only where nothing else
 /// is under the pointer, as for a click without the list. Pours cover most of a board and lie in each other, so the
 /// first click takes the smallest one as before; a click on that selected pour offers all of them.
 fn candidates(board: &Board, c: &Click<'_>, what: &Pickable<'_>) -> Vec<ObjectId> {
-    let hits = board_pick::pick_all_board_where(board, c.world, c.tol, what.visible, what.allow);
+    let at = |tol| board_pick::pick_all_board_where(board, c.world, tol, what.visible, what.allow);
+    let hits = match at(0) {
+        under if !under.is_empty() => under,
+        _ => at(c.tol),
+    };
     let dimension =
         || what.others && board_pick::dimension_at(board, c.world, c.tol, what.visible).is_some();
     if !hits.is_empty() || !what.polygons || dimension() {
