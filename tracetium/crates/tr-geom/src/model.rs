@@ -2616,16 +2616,28 @@ pub fn edge_clearance_for(
     layer: Layer,
     kind: Option<&str>,
 ) -> Coord {
+    edge_clearance_in(b, net, layer, kind, None)
+}
+
+/// [`edge_clearance_for`] of copper that belongs to component `comp`.
+fn edge_clearance_in(
+    b: &Board,
+    net: Option<NetId>,
+    layer: Layer,
+    kind: Option<&str>,
+    comp: Option<u64>,
+) -> Coord {
     let name = b.net_name(net);
     let classes: Vec<&str> = net
         .map(|x| b.classes_of(x).map(|c| c.name.as_str()).collect())
         .unwrap_or_default();
+    let component = comp.and_then(|c| b.component(tr_model::ComponentId(c)));
     let ctx = ObjCtx {
         net: name,
         classes: &classes,
         layer: Some(layer),
-        component: None,
-        diff_pair: None,
+        component: component.map(|c| c.designator.as_str()),
+        diff_pair: net.and_then(|x| b.diff_pair_of(x)).map(|d| d.name.as_str()),
     };
     match resolve_unary(
         b,
@@ -2697,7 +2709,8 @@ pub struct EdgeChecker {
     edges: Vec<BoardEdge>,
     tree: rstar::RTree<EdgeSeg>,
     outline_k: Option<usize>,
-    gaps: std::collections::HashMap<(Option<NetId>, u8, u8), Coord>,
+    /// By net, layer, kind and component.
+    gaps: std::collections::HashMap<(Option<NetId>, u8, u8, Option<u64>), Coord>,
     /// Whether plane pieces are checked ([`PLANE_EDGE_RULE`]).
     plane_rule: bool,
 }
@@ -2767,8 +2780,9 @@ impl EdgeChecker {
             let rep = core_point(c);
             for l in part.layers.iter().filter(|l| *l < n_layers) {
                 let kc = kind_code(o);
-                let gap = *self.gaps.entry((o.net, l, kc)).or_insert_with(|| {
-                    edge_clearance_for(b, o.net, Layer::Copper(l), KIND_NAMES[kc as usize])
+                let gap = *self.gaps.entry((o.net, l, kc, o.comp)).or_insert_with(|| {
+                    let kind = KIND_NAMES[kc as usize];
+                    edge_clearance_in(b, o.net, Layer::Copper(l), kind, o.comp)
                 });
                 let bb = c.bbox().inflate(gap);
                 near.clear();

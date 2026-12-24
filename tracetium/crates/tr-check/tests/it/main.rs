@@ -25,5 +25,6 @@ mod rule_limit_rounding;
 mod rule_scope_reference;
 mod ruleset;
 mod shared_geometry;
+mod spacing_reference;
 mod surface;
 mod violation_message_precision;
