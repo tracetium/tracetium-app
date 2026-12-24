@@ -1422,7 +1422,6 @@ impl OpenProject {
         let template = tr_io_refeda::pcblib::empty_pcblib_bytes()
             .map_err(|e| format!("Not created – {}: {e}", path.display()))?;
         if let Err(e) = tr_libgen::add_to_library(g, &template, &path) {
-            let _ = std::fs::remove_file(path.with_extension("PcbLib.new.tmp"));
             let _ = std::fs::remove_file(&path);
             return Err(format!("Not created – {}: {e}", path.display()));
         }

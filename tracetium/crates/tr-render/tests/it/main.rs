@@ -5,6 +5,7 @@
 //! process-wide state (environment variables, global setters) keeps its own file directly in tests/.
 
 mod board_inventory;
+mod body_look;
 mod dimensions;
 mod directive_look;
 mod entry_look;
@@ -14,6 +15,7 @@ mod image_look;
 mod inventory;
 mod line_styles;
 mod look_zoo;
+mod net_label_look;
 mod noerc_look;
 mod pick_kinds;
 mod pin_symbols_look;

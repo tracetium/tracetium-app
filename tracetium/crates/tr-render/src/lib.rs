@@ -5,11 +5,13 @@
 //! replaces the shape path when the frame budget (p95 < 16 ms on the largest sheet) needs it.
 
 pub mod board;
+pub mod board_body;
 pub mod board_inventory;
 pub mod board_pick;
 pub mod directive;
 pub mod harness;
 pub mod linestyle;
+pub mod net_label;
 pub mod noerc;
 pub mod palette;
 pub mod pick;

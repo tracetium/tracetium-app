@@ -24,7 +24,8 @@
 //! - Harness-type port (record 18 with `HarnessType`): tips on both ends whatever the I/O type, the harness-entry colours
 //!   and shadow copy (+5, −10) – see [`port_look`].
 //!
-//! UNVERIFIED (the nearest measured rule is applied): `PrimaryConnectionPosition` other than 10 and 50 (a peak of 50 mil
+//! UNVERIFIED (the nearest measured rule is applied): a harness-type port of `Height` below 100 mil (drawn 100 mil
+//! high like any port), `PrimaryConnectionPosition` other than 10 and 50 (a peak of 50 mil
 //! below 300 mil, of 100 mil from there – measured: 50 at 100 mil, 100 at 500 mil), the bracket width for LineWidth
 //! 0 / 2 / 3 (10 mil like 1), the corner joins of a bent harness (plain segment ends), the screen look of the bracket (a
 //! smooth brace in RefEDA; drawn here as in its vector export).
@@ -296,7 +297,7 @@ pub fn port_look(o: &SchObject) -> (crate::port::PortLook, Vec<Point>) {
     let up = crate::port::vertical(o);
     let (a, b) = crate::port::ends(o);
     let len = (b.x - a.x) + (b.y - a.y);
-    let h = if o.radius2 > 0 { o.radius2 } else { mil(100.0) } / 2;
+    let h = crate::port::height(o) / 2;
     let t = h.min(len / 2);
     let u = |d: Coord| {
         if up {

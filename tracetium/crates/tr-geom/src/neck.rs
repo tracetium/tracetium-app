@@ -973,11 +973,12 @@ pub const THIN_PIECE_MIN_FILL: f64 = 0.35;
 /// Width a polygon's copper must keep: `override_width` when > 0, else the
 /// polygon's own min-neck setting (0 = not checked).
 pub fn polygon_min_width(p: &tr_model::Polygon, override_width: Coord) -> Coord {
-    if override_width > 0 {
+    let w = if override_width > 0 {
         override_width
     } else {
-        p.settings.min_neck.max(0)
-    }
+        p.settings.min_neck
+    };
+    w.clamp(0, crate::model::MAX_NECK_WIDTH)
 }
 
 /// Neck sites of one model polygon's fill (stored or poured; tile-form fills
