@@ -1229,7 +1229,31 @@ pub fn paint_layers(
     bodies.paint(&scene.bodies, false, st);
     let mut active_bodies = true;
     let mut prev: Option<Layer> = None;
+    // Q-483: the copper of coloured nets, each layer right over its own meshes
+    let nets = crate::net_colours::board();
+    let coloured = |l: Layer| {
+        for (net, scene) in nets.iter().flat_map(|n| n.iter()) {
+            for lm in scene.layers.iter().filter(|m| m.layer == l) {
+                let alpha = lm.kind.map_or(1.0, |k| {
+                    if style.shown(k) {
+                        style.opacity(k)
+                    } else {
+                        0.0
+                    }
+                });
+                if alpha > 0.0 {
+                    let col = crate::net_colours::copper(*net, layer_color(l, scene.copper_count));
+                    add_mesh(painter, view, lm, col.gamma_multiply(alpha));
+                }
+            }
+        }
+    };
+    let mut under: Option<Layer> = None;
     for lm in order {
+        if let Some(l) = under.filter(|l| *l != lm.layer) {
+            coloured(l);
+        }
+        under = Some(lm.layer).filter(|l| visible(*l));
         if active_bodies && crate::board_body::over_active_body(lm, current) {
             bodies.paint(&scene.bodies, true, st);
             active_bodies = false;
@@ -1262,6 +1286,9 @@ pub fn paint_layers(
             prev = Some(lm.layer);
         }
         st.objects += lm.idx.len() / 3;
+    }
+    if let Some(l) = under {
+        coloured(l);
     }
     if active_bodies {
         bodies.paint(&scene.bodies, true, st);

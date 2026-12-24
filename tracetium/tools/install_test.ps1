@@ -1583,6 +1583,17 @@ $uxp233 = Read-Json (Join-Path $Out "ui_script_xprobe.json")
 $xprobeOk = ($uxp233.ok -eq $true) -and ($uxp233.steps_done -eq $uxp233.steps_total)
 $sheetsOk = $sheetsOk -and $xprobeOk; Note-Sheets 'install_test.ps1 Q-233 xprobeOk'
 Write-Host "Q-233 xprobe $xprobeOk $($uxp233.steps_done) / $($uxp233.steps_total)"
+# QUEUE Q-483: netcolors - View > Set Net Colors on two sheets, F5 on the board, clearing; the sheets and the project
+# file are the same bytes as those of the xprobe sample, which never had a net color
+$unc483 = Read-Json (Join-Path $Out "ui_script_netcolors.json")
+$nc483 = @(foreach ($n in 'Top.SchDoc', 'Child.SchDoc', 'Demo.PrjPcb') {
+    $a483 = (Get-FileHash (Join-Path (Join-Path $Out 'sample_netcolors') $n) -Algorithm SHA256).Hash
+    $b483 = (Get-FileHash (Join-Path (Join-Path $Out 'sample_xprobe') $n) -Algorithm SHA256).Hash
+    [bool]$a483 -and ($a483 -eq $b483)
+})
+$netcolorsOk = ($nc483.Count -eq 3) -and ($nc483 -notcontains $false) -and ($unc483.ok -eq $true) -and ($unc483.steps_done -eq $unc483.steps_total)
+$sheetsOk = $sheetsOk -and $netcolorsOk; Note-Sheets 'install_test.ps1 Q-483 netcolorsOk'
+Write-Host "Q-483 netcolors $nc483 $($unc483.steps_done) / $($unc483.steps_total)"
 # QUEUE Q-233: xselect - Tools > Cross Select Mode, sheet to board and back (edits nothing, so the report is the proof)
 $uxs233 = Read-Json (Join-Path $Out "ui_script_xselect.json")
 $xselectOk = ($uxs233.ok -eq $true) -and ($uxs233.steps_done -eq $uxs233.steps_total)

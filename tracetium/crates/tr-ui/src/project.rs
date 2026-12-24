@@ -142,6 +142,8 @@ pub struct OpenProject {
     pub cross: crate::cross_map::CrossCache,
     /// What Cross Select Mode has carried over ([`crate::cross_select`]). Session state.
     pub(crate) cross_seen: Option<crate::cross_select::Seen>,
+    /// The colours of nets set with View › Set Net Colors ([`crate::net_colours`]). Session state, never in a file.
+    pub net_colours: crate::net_colours::NetColours,
 }
 
 /// Board view layer state (RefEDA: layer tabs at the bottom, View Configuration panel, single-layer mode Shift+S).
@@ -375,6 +377,7 @@ impl OpenProject {
             loads: 0,
             cross: Default::default(),
             cross_seen: None,
+            net_colours: Default::default(),
             kicad,
         })
     }
