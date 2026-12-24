@@ -1112,6 +1112,8 @@ impl Model {
         let net = |t: &DeviceTerminal| net_index(problem, &t.net);
         // (a net, b net, v_drop) with b = a − v_drop: series parts and sources or regulator outputs below NET_TIE_V
         let mut ties: Vec<(usize, usize, f64)> = Vec::new();
+        // sources and regulator outputs of at least NET_TIE_V: (output net, return net, output seed, return seed)
+        let mut feeds: Vec<(usize, usize, Nominal, Nominal)> = Vec::new();
         for (d, dev) in problem.devices.iter().enumerate() {
             let t = &self.dev_nodes[d];
             match &dev.kind {
@@ -1141,69 +1143,142 @@ impl Model {
             let node = t[k].node;
             let out = Nominal {
                 volts: v_ideal,
-                scale: v_ideal.abs(),
                 refs: vec![Ref {
                     node,
                     ideal: v_ideal,
                     at: delivered,
+                    basis: v_ideal.abs(),
                     dev: d,
                     k,
                 }],
             };
             let ret = Nominal {
                 volts: 0.0,
-                scale: v_ideal.abs(),
                 refs: vec![Ref {
                     node,
                     ideal: 0.0,
                     at: 0.0,
+                    basis: v_ideal.abs(),
                     dev: d,
                     k,
                 }],
             };
-            merge_judgement(&mut nom[hi][0], out, 0);
-            merge_judgement(&mut nom[lo][1], ret, 1);
+            feeds.push((hi, lo, out, ret));
         }
-        // a net joined directly to a source or regulator keeps exactly its own roles
-        let seeded: Vec<bool> = nom
-            .iter()
-            .map(|s| s[0].is_some() || s[1].is_some())
-            .collect();
-        // the other nets in rounds, each from the state before it, so the device order cannot matter; a path that
-        // visits a net twice adds nothing, so as many rounds as nets reach every simple path
-        for _ in 0..=problem.nets.len() {
-            let mut next = nom.clone();
-            let mut changed = false;
-            for &(a, b, v) in &ties {
-                for (from, to, sign) in [(a, b, -1.0), (b, a, 1.0)] {
-                    if seeded[to] || from == to {
-                        continue;
-                    }
-                    for role in 0..2 {
-                        let Some(x) = &nom[from][role] else { continue };
-                        let volts = x.volts + sign * v;
-                        let cand = Nominal {
-                            volts,
-                            // a return net stays judged against its source behind a part; a rail behind one is a
-                            // rail of its own nominal, however small (|nominal| 0 has no basis and is named)
-                            scale: if role == 0 { volts.abs() } else { x.scale },
-                            refs: x
-                                .refs
-                                .iter()
-                                .map(|r| Ref {
-                                    ideal: r.ideal + sign * v,
+        let n_nets = problem.nets.len();
+        // a net on either output pin of a source or regulator has a role of its own
+        let mut own_output = vec![false; n_nets];
+        let mut own_role = vec![false; n_nets];
+        for (hi, lo, _, _) in &feeds {
+            own_output[*hi] = true;
+            own_role[*hi] = true;
+            own_role[*lo] = true;
+        }
+        // consumers: (one net, other net) of every load, resistor and regulator input, both ways
+        let mut consumers: Vec<(usize, usize)> = Vec::new();
+        for dev in &problem.devices {
+            let pair = match &dev.kind {
+                DeviceKind::CurrentSink { pos, neg, .. } => (net(pos), net(neg)),
+                DeviceKind::Resistor { a, b, .. } => (net(a), net(b)),
+                DeviceKind::Regulator { in_pos, in_neg, .. } => (net(in_pos), net(in_neg)),
+                _ => continue,
+            };
+            consumers.push(pair);
+            consumers.push((pair.1, pair.0));
+        }
+        // one search per source or regulator output, along series parts and ties, by the fewest parts: a net keeps
+        // what reaches it first (all paths of that length), so a loop of parts adds nothing
+        let search = |start: usize, seed: &Nominal, role: usize, enter: &dyn Fn(usize) -> bool| {
+            let mut found: Vec<Vec<Ref>> = vec![Vec::new(); n_nets];
+            let mut seen = vec![false; n_nets];
+            seen[start] = true;
+            found[start] = seed.refs.clone();
+            let mut front = vec![start];
+            while !front.is_empty() {
+                let mut next: BTreeMap<usize, Vec<Ref>> = BTreeMap::new();
+                for &at in &front {
+                    for &(a, b, v) in &ties {
+                        // b = a − v_drop
+                        for (from, to, sign) in [(a, b, -1.0), (b, a, 1.0)] {
+                            if from != at || seen[to] || !enter(to) {
+                                continue;
+                            }
+                            let slot = next.entry(to).or_default();
+                            for r in &found[at] {
+                                let ideal = r.ideal + sign * v;
+                                let moved = Ref {
+                                    ideal,
                                     at: r.at + sign * v,
+                                    // an output behind a part is a rail of its own nominal, however small (|nominal|
+                                    // 0 has no basis and is named); a return keeps its source's voltage
+                                    basis: if role == 0 { ideal.abs() } else { r.basis },
                                     ..*r
-                                })
-                                .collect(),
-                        };
-                        changed |= merge_judgement(&mut next[to][role], cand, role);
+                                };
+                                if !slot.iter().any(|x| x.same(&moved)) {
+                                    slot.push(moved);
+                                }
+                            }
+                        }
                     }
                 }
+                front = next.keys().copied().collect();
+                for (to, refs) in next {
+                    seen[to] = true;
+                    found[to] = refs;
+                }
             }
-            nom = next;
-            if !changed {
-                break;
+            (found, seen)
+        };
+        // a role crosses into a net with a role of its own only where a consumer carries this supply's current across
+        // to it: a return where a consumer fed from the supply's output nets returns into it (an analog ground behind
+        // a ferrite), an output where a consumer on it returns into the supply's return nets (48 V behind a fuse that
+        // another supply stands on); an output never into another output (two supplies joined by a diode)
+        for (hi, lo, out, ret) in &feeds {
+            let mut fed_out = vec![false; n_nets];
+            let mut fed_ret = vec![false; n_nets];
+            let (out_reach, ret_reach) = loop {
+                let (o, out_region) = search(*hi, out, 0, &|to| {
+                    !own_output[to] && (!own_role[to] || fed_out[to])
+                });
+                let (r, ret_region) = search(*lo, ret, 1, &|to| !own_role[to] || fed_ret[to]);
+                let mut grew = false;
+                for &(x, y) in &consumers {
+                    if out_region[x] && !ret_region[y] && !fed_ret[y] {
+                        fed_ret[y] = true;
+                        grew = true;
+                    }
+                    if ret_region[x] && !out_region[y] && !fed_out[y] {
+                        fed_out[y] = true;
+                        grew = true;
+                    }
+                }
+                if !grew {
+                    break (o, r);
+                }
+            };
+            for (ni, refs) in out_reach.into_iter().enumerate() {
+                if !refs.is_empty() {
+                    merge_judgement(
+                        &mut nom[ni][0],
+                        Nominal {
+                            volts: refs[0].ideal,
+                            refs,
+                        },
+                        0,
+                    );
+                }
+            }
+            for (ni, refs) in ret_reach.into_iter().enumerate() {
+                if !refs.is_empty() {
+                    merge_judgement(
+                        &mut nom[ni][1],
+                        Nominal {
+                            volts: refs[0].ideal,
+                            refs,
+                        },
+                        1,
+                    );
+                }
             }
         }
         nom
@@ -1495,57 +1570,77 @@ impl Model {
                 }
                 continue;
             }
-            // each judgement's worst place: (role, judgement, drop, place)
-            let mut found: Vec<(usize, &Nominal, f64, Location)> = Vec::new();
+            // each judgement's worst place: the largest fraction of a reference's basis (each reference of a return
+            // has the basis of its own device), or for a judgement with no basis the largest drop
+            struct Worst<'a> {
+                role: usize,
+                nom: &'a Nominal,
+                frac: f64,
+                drop: f64,
+                basis: f64,
+                at: Location,
+            }
+            let mut found: Vec<Worst> = Vec::new();
             for (role, nom) in judged[ni].iter().enumerate() {
                 let Some(nom) = nom else { continue };
-                let mut worst: Option<(f64, Location)> = None;
+                let mut worst: Option<Worst> = None;
                 for lm in self.meshes.iter().filter(|lm| lm.net == ni) {
                     for (k, pt) in lm.mesh.nodes.iter().enumerate() {
                         let g = lm.first + k;
                         if !lm.mesh.used[k] || !sol.live[g] {
                             continue;
                         }
-                        // the worst over the references, each with its own polarity
-                        let d = nom
-                            .refs
-                            .iter()
-                            .map(|r| ref_drop(role, r, sol.diff(g, r.node)))
-                            .fold(f64::NEG_INFINITY, f64::max);
-                        if worst.as_ref().is_none_or(|w| d > w.0) {
-                            let loc = Location {
-                                net: net.net.clone(),
-                                layer: lm.layer,
-                                at: *pt,
+                        for r in &nom.refs {
+                            let d = ref_drop(role, r, sol.diff(g, r.node)).max(0.0);
+                            let frac = if r.basis > 0.0 {
+                                d / r.basis
+                            } else {
+                                f64::NEG_INFINITY
                             };
-                            worst = Some((d, loc));
+                            let better = worst.as_ref().is_none_or(|w| {
+                                frac > w.frac
+                                    || (frac == w.frac
+                                        && (d > w.drop || (d == w.drop && r.basis < w.basis)))
+                            });
+                            if better {
+                                worst = Some(Worst {
+                                    role,
+                                    nom,
+                                    frac,
+                                    drop: d,
+                                    basis: r.basis.max(0.0),
+                                    at: Location {
+                                        net: net.net.clone(),
+                                        layer: lm.layer,
+                                        at: *pt,
+                                    },
+                                });
+                            }
                         }
                     }
                 }
-                if let Some((d, loc)) = worst {
-                    found.push((role, nom, d.max(0.0), loc));
-                }
+                found.extend(worst);
             }
             // the stricter judgement: the larger fraction of its basis (an output first on equal terms); one with no
             // basis only when no other can be judged
-            let frac = |x: &(usize, &Nominal, f64, Location)| {
-                if x.1.scale > 0.0 {
-                    x.2 / x.1.scale
-                } else {
-                    f64::NEG_INFINITY
-                }
-            };
             let mut pick: Option<usize> = None;
             for i in 0..found.len() {
-                if pick.is_none_or(|p| frac(&found[i]) > frac(&found[p])) {
+                if pick.is_none_or(|p| found[i].frac > found[p].frac) {
                     pick = Some(i);
                 }
             }
             let Some(pick) = pick else { continue };
-            let (role, nom, drop, worst_at) = found.swap_remove(pick);
+            let Worst {
+                role,
+                nom,
+                drop,
+                basis,
+                at: worst_at,
+                ..
+            } = found.swap_remove(pick);
             if let Some(limit) = problem.limits.max_drop_fraction {
                 // never a silent pass: a rail without a voltage to judge against says so
-                if nom.scale <= 0.0 {
+                if basis <= 0.0 {
                     assumptions.push(Assumption::new(
                         Assumption::NET_NOT_A_RAIL,
                         format!(
@@ -1554,25 +1649,28 @@ impl Model {
                         ),
                     ));
                 }
-                if nom.scale > 0.0 && drop / nom.scale > limit {
+                if basis > 0.0 && drop / basis > limit {
                     violations.push(Violation {
                         kind: ViolationKind::VoltageDrop,
                         at: worst_at.clone(),
-                        value: drop / nom.scale,
+                        value: drop / basis,
                         limit,
                     });
                 }
             }
+            // the references of the deciding basis (several where devices of that voltage tie)
+            let same_basis = |r: &&Ref| (r.basis - basis).abs() <= 1e-12 * basis.max(1e-300);
             rails.push(RailResult {
                 net: net.net.clone(),
                 nominal: nom.volts,
                 worst_drop: drop,
                 worst_at,
                 copper_power: rail_power.get(&ni).copied().unwrap_or(0.0),
-                limit_basis: nom.scale,
+                limit_basis: basis,
                 measured_from: nom
                     .refs
                     .iter()
+                    .filter(same_basis)
                     .map(|r| RailReference {
                         device: problem.devices[r.dev].id.clone(),
                         terminal: (*problem.devices[r.dev].kind.terminals()[r.k]).clone(),
@@ -1713,9 +1811,7 @@ fn dense_solve(mut a: Vec<Vec<f64>>, mut b: Vec<f64>) -> Vec<f64> {
 struct Nominal {
     /// nominal voltage of the net relative to its references (0 for a return net)
     volts: f64,
-    /// voltage a drop is compared with: |nominal| for an output, the lowest source voltage for a return net
-    scale: f64,
-    /// return terminals the net is measured from
+    /// return terminals the net is measured from, each with the voltage its drop is compared with
     refs: Vec<Ref>,
 }
 
@@ -1729,22 +1825,57 @@ fn ref_drop(role: usize, r: &Ref, rel: f64) -> f64 {
     }
 }
 
-/// Merges `cand` into a judgement slot (`role` 0 output, 1 return): the lower |nominal| (output) or basis (return)
-/// wins, and on a tie the references of both are kept, each with its own polarity. Returns whether the slot changed.
+/// Merges `cand` into a judgement slot (`role` 0 output, 1 return). An output: the lower |nominal| wins, and on a
+/// tie the references of both are kept, each with its own polarity. A return keeps every reference, each judged
+/// against its own device's voltage. Returns whether the slot changed.
 fn merge_judgement(slot: &mut Option<Nominal>, cand: Nominal, role: usize) -> bool {
-    let key = |n: &Nominal| if role == 0 { n.volts.abs() } else { n.scale };
+    if role == 0 {
+        // an output: each reference carries its own signed nominal (`ideal`), and only those of the lowest |nominal|
+        // stay, chosen here at the net and never from a nominal carried along for all of them
+        let low = slot
+            .iter()
+            .flat_map(|c| c.refs.iter())
+            .chain(cand.refs.iter())
+            .map(|r| r.basis)
+            .min_by(f64::total_cmp)
+            .unwrap_or(0.0);
+        let keep = |r: &Ref| r.basis <= low * (1.0 + 1e-12);
+        let mut refs: Vec<Ref> = slot
+            .iter()
+            .flat_map(|c| c.refs.iter().copied())
+            .filter(|r| keep(r))
+            .collect();
+        let before = refs.len();
+        let had = slot.as_ref().map_or(0, |c| c.refs.len());
+        for r in cand.refs.iter().copied().filter(|r| keep(r)) {
+            if !refs.iter().any(|x| x.same(&r)) {
+                refs.push(r);
+            }
+        }
+        // +v and −v tie on one net: the reported nominal is the higher one
+        let volts = refs
+            .iter()
+            .map(|r| r.ideal)
+            .max_by(f64::total_cmp)
+            .unwrap_or(cand.volts);
+        refs.sort_by(|x, y| {
+            (x.dev, x.k)
+                .cmp(&(y.dev, y.k))
+                .then(x.at.total_cmp(&y.at))
+                .then(x.ideal.total_cmp(&y.ideal))
+                .then(x.basis.total_cmp(&y.basis))
+        });
+        let changed = slot.is_none()
+            || refs.len() != had
+            || before != had
+            || slot.as_ref().is_some_and(|c| c.volts != volts);
+        *slot = Some(Nominal { volts, refs });
+        return changed;
+    }
     let Some(cur) = slot else {
         *slot = Some(cand);
         return true;
     };
-    let (kc, kn) = (key(cur), key(&cand));
-    if kn < kc * (1.0 - 1e-12) {
-        *slot = Some(cand);
-        return true;
-    }
-    if kn > kc * (1.0 + 1e-12) {
-        return false;
-    }
     let mut changed = false;
     for r in cand.refs {
         if !cur.refs.iter().any(|x| x.same(&r)) {
@@ -1752,8 +1883,10 @@ fn merge_judgement(slot: &mut Option<Nominal>, cand: Nominal, role: usize) -> bo
             changed = true;
         }
     }
-    // +v and −v tie on one net: each reference keeps its own sign, the reported nominal is the higher one
-    if cand.volts > cur.volts {
+    // a return reports the nominal nearest 0
+    let take = cand.volts.abs() < cur.volts.abs()
+        || (cand.volts.abs() == cur.volts.abs() && cand.volts > cur.volts);
+    if take {
         cur.volts = cand.volts;
         changed = true;
     }
@@ -1762,6 +1895,7 @@ fn merge_judgement(slot: &mut Option<Nominal>, cand: Nominal, role: usize) -> bo
             .cmp(&(y.dev, y.k))
             .then(x.at.total_cmp(&y.at))
             .then(x.ideal.total_cmp(&y.ideal))
+            .then(x.basis.total_cmp(&y.basis))
     });
     changed
 }
@@ -1775,6 +1909,9 @@ struct Ref {
     ideal: f64,
     /// voltage the device actually delivers there (after `r_out`), less series `v_drop`s on the way
     at: f64,
+    /// voltage a drop measured from here is compared with: |nominal| of an output, the device's |voltage| for a
+    /// return
+    basis: f64,
     /// device and terminal index
     dev: usize,
     k: usize,
@@ -1789,6 +1926,7 @@ impl Ref {
             && self.k == o.k
             && close(self.at, o.at)
             && close(self.ideal, o.ideal)
+            && close(self.basis, o.basis)
     }
 }
 
