@@ -99,6 +99,11 @@ fn the_chosen_scope_is_written_and_changes_the_nets() {
             name(scope)
         )));
         assert_eq!(joined(&mut h), want, "{scope:?}");
+        // Validate names the sheets of a net label that is a net of its own on each of them
+        h.state_mut().validate();
+        let same = "[Error] Duplicate nets: LBL: 2 separate nets have this name – A.SchDoc (R1-1), B.SchDoc (R2-1)";
+        let said = h.state().messages.iter().any(|m| m.starts_with(same));
+        assert_eq!(said, want.0 == 1, "{scope:?} {:?}", h.state().messages);
         shown = name(scope);
     }
     // Cancel writes nothing

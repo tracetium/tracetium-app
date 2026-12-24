@@ -224,6 +224,33 @@ fn each_scope_joins_what_its_description_says() {
     }
 }
 
+/// Q-390: with a stored number that names no scope the parts of every top sheet are in the reference tool's netlist, so
+/// nothing is said about the top sheets.
+#[test]
+fn several_top_sheets_are_said_only_in_a_chosen_scope() {
+    let mk = |r: &str, doc: &str| {
+        let mut b = B::new();
+        b.part(r, 0.0, 0.0);
+        b.sheet(doc)
+    };
+    let (a, c) = (mk("R1", "a.SchDoc"), mk("R2", "c.SchDoc"));
+    let ins = [
+        SheetIn {
+            doc: "a.SchDoc",
+            sheet: &a,
+        },
+        SheetIn {
+            doc: "c.SchDoc",
+            sheet: &c,
+        },
+    ];
+    for (stored, said) in [(0, 0), (1, 0), (2, 1), (3, 0), (4, 1), (5, 0)] {
+        let o = Options::from_prjpcb(&format!("[Design]\r\nHierarchyMode={stored}\r\n"));
+        let w = compile(&ins, &o).classes.warnings;
+        assert_eq!(w.len(), said, "{stored} {w:?}");
+    }
+}
+
 /// Q-390: Automatic is Hierarchical with sheet entries, Flat with ports only, Global with neither.
 #[test]
 fn automatic_scope_follows_the_sheets() {
@@ -334,7 +361,10 @@ fn the_stored_scope_is_read_from_the_design_section() {
         ),
     ] {
         assert_eq!(tr_conn::stored_hierarchy_mode(text), stored, "{text:?}");
-        assert_eq!(Options::from_prjpcb(text).scope, scope, "{text:?}");
+        let o = Options::from_prjpcb(text);
+        assert_eq!(o.scope, scope, "{text:?}");
+        let unknown = stored.is_some_and(|v| !["0", "1", "2", "3", "4"].contains(&v));
+        assert_eq!(o.scope_unknown, unknown, "{text:?}");
     }
     for s in Scope::ALL {
         assert_eq!(Scope::of_stored(s.stored()), Some(s));
@@ -416,11 +446,41 @@ fn each_scope_joins_the_sheets_of_a_hierarchy_as_measured() {
             on("R3", "1", "R4"),
         );
         assert_eq!(got, want, "{scope:?}");
-        assert!(
-            nl.classes.warnings.is_empty(),
-            "one top sheet: {:?}",
-            nl.classes.warnings
-        );
+        // one top sheet, nothing to say about it; each name that stays on its sheet is two nets
+        let mut names = Vec::new();
+        if !want.0 {
+            names.push("LBL: 2 separate nets have this name – A.SchDoc (R1-1), B.SchDoc (R2-1); on a board");
+        }
+        if want.2 {
+            // the entry of the top sheet is not connected with the ports of its name
+            names.push("PRT: 2 separate nets have this name – A.SchDoc + B.SchDoc (R1-2 and 1 more pin), Top.SchDoc (R0-2); on a board");
+        }
+        if !want.3 {
+            names.push("VCC: 2 separate nets have this name – A.SchDoc (R3-1), B.SchDoc (R4-1); on a board");
+        }
+        let said = &nl.classes.warnings;
+        assert_eq!(said.len(), names.len(), "{scope:?} {said:?}");
+        for (s, n) in said.iter().zip(&names) {
+            assert!(s.starts_with(n), "{scope:?} {s}");
+        }
+        let sheets = [("Top.SchDoc", &t), ("A.SchDoc", &a), ("B.SchDoc", &b)];
+        let found: Vec<(String, Vec<String>)> = tr_conn::erc::check_project(&nl, &sheets, "")
+            .into_iter()
+            .filter(|v| v.kind == "Duplicate nets")
+            .map(|v| {
+                let mut docs: Vec<String> = v.places.into_iter().map(|p| p.doc).collect();
+                docs.sort();
+                (v.text, docs)
+            })
+            .collect();
+        assert_eq!(found.len(), names.len(), "{scope:?} {found:?}");
+        for ((text, docs), n) in found.iter().zip(&names) {
+            assert!(text.starts_with(n), "{scope:?} {text}");
+            assert!(
+                docs.starts_with(&["A.SchDoc".into(), "B.SchDoc".into()]),
+                "{docs:?}"
+            );
+        }
     }
 }
 
