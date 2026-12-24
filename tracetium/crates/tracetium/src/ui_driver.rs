@@ -4619,7 +4619,7 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
         "alignsheet" => align_scripts::align_sheet(arg), // Q-406, Q-407 (G22)
         "recentdocs" => env_scripts::recent_docs(arg), // Q-343 (G23)
         // G23
-        "arrangerect" | "sheetsnap" | "selcopper" | "selphys" | "pinshort" | "view3dpresets" | "boardorigin" => sheet_grid_scripts::by_name(name, arg),
+        "arrangerect" | "sheetsnap" | "selcopper" | "selphys" | "pinshort" | "view3dpresets" | "boardorigin" | "pourshelve" => sheet_grid_scripts::by_name(name, arg),
         "paramgrid" => param_scripts::param_grid(arg), // Q-340 step 2 (G23)
         "partupright" => param_scripts::part_upright(arg), // Q-364 (G23)
         // QUEUE Q-041 phase 4 (spec §4.6, acceptance 5): a Design Rule Check row takes the user to its violation –
@@ -19660,8 +19660,7 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
             // Name → MY_POUR, Net DP_P → GND, Remove Dead Copper off, Remove Necks Less Than 0.2mm, Remove Islands Less
             // Than 0.5 (mm²), Arc Approximation 0.02mm, Outline Vertices: X of the first corner 6.2mm → 5mm, Repour,
             // Fill Mode Hatched (Track Width, Hatch Mode incl. Horizontal / Vertical) / None / Solid,
-            // Pour Over Same Net (all three states, the third one saved – Q-121), Remove Necks › Obey Rules, Shelve
-            // (Save refused while the pour has a net – Q-121) /
+            // Pour Over Same Net (all three states, the third one saved – Q-121), Remove Necks › Obey Rules, Shelve /
             // Restore, Assign Net… + click on the pad (DP_P), right-click › Polygon Actions › Repour Selected, Locked,
             // Ignore On-Line DRC Violations – each one its own undo step in Edit; File › Save (install_test checks
             // the keys of the saved Polygons6 record).
@@ -19734,22 +19733,6 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                         &format!("{what} shows {item}"),
                         Step::WaitLabel(c(item), 1),
                     ),
-                ]
-            };
-            let save_refused = |why: &str| -> Vec<(String, Step)> {
-                vec![
-                    k("File", Step::Click(c("File"))),
-                    k("File › Save", Step::Click(c("Save  Ctrl+S"))),
-                    k(
-                        &format!("Messages: not saved – {why}"),
-                        Step::WaitContains(c(why)),
-                    ),
-                    k("File", Step::Click(c("File"))),
-                    k(
-                        "File › Save stays enabled (nothing was written)",
-                        Step::WaitEnabled(c("Save  Ctrl+S"), true),
-                    ),
-                    key("close the menu (Escape)", egui::Key::Escape),
                 ]
             };
             let mut v = vec![
@@ -19891,11 +19874,9 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                 "the row names the Width rule's value",
                 Step::WaitLabel(c("0.254mm (Width rule)"), 1),
             ));
-            // Shelve takes the copper away; a shelved pour WITH A NET is not written yet (its stored net is not
-            // measured, Q-121 – shelved pours without a net are saved), Restore pours again
+            // Shelve takes the copper away, Restore pours again (saving a shelved pour: script pourshelve, Q-440)
             v.extend(press("Properties › Shelve", "Shelve"));
             v.extend(undo_offered("Shelve Polygon"));
-            v.extend(save_refused("shelved polygon pour with a net cannot be saved yet"));
             v.extend(press("Properties › Restore", "Restore"));
             v.extend(undo_offered("Restore Polygon"));
             // Assign Net…: the click on the pad P1 gives the pour its net (DP_P) back

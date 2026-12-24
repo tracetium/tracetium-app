@@ -338,7 +338,7 @@ fn template_record<'a>(recs: &[&'a [u8]], prefer_len: Option<usize>) -> Option<&
 mod polygons;
 use polygons::{
     hatch_fill_as_tracks, hatch_keys, patch_polygon_records, pour_over_style, pour_track_head,
-    pour_track_leaves, pour_track_ok, SHELVED_NET_REFUSAL,
+    pour_track_leaves, pour_track_ok, write_restore_nets,
 };
 
 fn net_index(net: Option<tr_model::NetId>, map: &crate::pcbdoc::SourceMap) -> crate::Result<u16> {
@@ -650,9 +650,6 @@ fn new_polygon_record(
             "Remove Necks with Obey Rules needs a neck width above 0 to be saved",
         ));
     }
-    if p.shelved && p.net.is_some() {
-        return Err(err(SHELVED_NET_REFUSAL));
-    }
     // Q-121: HATCHSTYLE, TRACKWIDTH and GRIDSIZE of the fill mode (N-051, measured)
     let hatch = hatch_keys(s);
     let mut t = format!(
@@ -671,7 +668,8 @@ fn new_polygon_record(
         "|SHELVED={}|RESTORELAYER={}|RESTORENET=|REMOVEISLANDSBYAREA={}|REMOVENECKS={}|AREATHRESHOLD={area}|\
          ARCRESOLUTION={}|NECKWIDTHTHRESHOLD={}{}|POUROVERSTYLE={}|NAME={}|POURINDEX={}|IGNOREVIOLATIONS={}|\
          OPTIMALVOIDROTATION=TRUE|OBEYPOLYGONCUTOUT=TRUE",
-        // shelved (N-051, measured): SHELVED=TRUE + RESTORELAYER = the layer it had, LAYER unchanged
+        // shelved (N-051, measured): SHELVED=TRUE + RESTORELAYER = the layer it had, LAYER unchanged; RESTORENET is
+        // filled by `write_restore_nets`
         tf(p.shelved),
         if p.shelved { lname.as_str() } else { "UNKNOWN" },
         tf(islands),
@@ -6711,6 +6709,14 @@ fn write_pcbdoc_on(
     patch_drc_options(&mut streams, &orig, edited, &mut stats)?;
     patch_grids(&mut streams, &orig, edited, &mut stats)?;
     patch_outline(&mut streams, &orig, edited, &mut stats)?;
+    let polys = streams
+        .iter_mut()
+        .find(|(n, _)| n.trim_start_matches('/') == "Polygons6/Data");
+    if let Some((_, d)) = polys {
+        if write_restore_nets(d, &structure.add_polys, &orig, edited)? > 0 {
+            stats.streams.push("Polygons6/Data".into());
+        }
+    }
     if crate::pcbwrite_origin::patch_origin(&mut streams, &orig, edited)? {
         stats.patched += 1;
         stats.streams.push("Board6/Data".into());

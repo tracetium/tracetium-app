@@ -1000,7 +1000,7 @@ $sheetsOk = $sheetsOk -and ($uppl.ok -eq $true) -and ($uppl.steps_done -eq $uppl
 # Over Same Net Objects, the value measured in RefEDA, N-051),
 # REMOVEISLANDSBYAREA + AREATHRESHOLD (0.5 mm2), ARCRESOLUTION (0.02 mm), the first corner's X = 5 mm, net index 2
 # (DP_P, given back by Assign Net + a click on the pad), TRACKWIDTH 10 mil (typed while the pour was hatched),
-# HATCHSTYLE Solid and SHELVED FALSE (hatched / outline only taken back; shelved with a net refused by Save),
+# HATCHSTYLE Solid and SHELVED FALSE (hatched / outline only and Shelve taken back),
 # IGNOREVIOLATIONS, LOCKED (the key sits before POLYGONTYPE: counted in the file), no AUTONAME (Auto Naming off).
 function Get-Q43Pours([string]$folder) {
   $t = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out $folder) "Demo.PcbDoc")))
@@ -1474,6 +1474,13 @@ $o395Saved = $o395Text.Contains("|ORIGINX=1000mil|ORIGINY=500mil|")
 $boardoriginOk = $o395Saved -and ($uo395.ok -eq $true) -and ($uo395.steps_done -eq $uo395.steps_total)
 $sheetsOk = $sheetsOk -and $boardoriginOk; Note-Sheets 'install_test.ps1 Q-395 boardoriginOk'
 Write-Host "Q-395 boardorigin saved=$o395Saved $($uo395.steps_done) / $($uo395.steps_total)"
+# QUEUE Q-440: pourshelve - the GND pour shelved and saved: its record keeps the layer and the name of its net
+$uo440 = Read-Json (Join-Path $Out "ui_script_pourshelve.json")
+$o440Text = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_pourshelve") "Demo.PcbDoc")))
+$o440Saved = [regex]::IsMatch($o440Text, "\|SHELVED=TRUE\|[^\x00]*RESTORELAYER=BOTTOM[^\x00]*\|RESTORENET=GND[|\x00]")
+$pourshelveOk = $o440Saved -and ($uo440.ok -eq $true) -and ($uo440.steps_done -eq $uo440.steps_total)
+$sheetsOk = $sheetsOk -and $pourshelveOk; Note-Sheets 'install_test.ps1 Q-440 pourshelveOk'
+Write-Host "Q-440 pourshelve saved=$o440Saved $($uo440.steps_done) / $($uo440.steps_total)"
 # QUEUE Q-285: pinshort - pads of R1 and R2 without a net dragged onto each other are a short; the report page (written
 # by the last check, after Redo) names both pads
 $uq285 = Read-Json (Join-Path $Out "ui_script_pinshort.json")
