@@ -6511,9 +6511,6 @@ fn annotate_update(
     Ok((changed, extra))
 }
 
-/// Tools › Annotation › Number Schematic Sheets: the Sheet Numbering For Project window's model, its buttons and
-/// its OK – never drawn, never left open. Without an argument that changes something the answer is the window's
-/// rows as they are.
 /// The word of a net identifier scope in the tools (QUEUE Q-390).
 fn net_scope_word(s: tr_conn::Scope) -> &'static str {
     match s {
@@ -7000,6 +6997,9 @@ fn set_project_options(app: &mut TracetiumApp, args: &Value) -> ToolResult {
     )
 }
 
+/// Tools › Annotation › Number Schematic Sheets: the Sheet Numbering For Project window's model, its buttons and
+/// its OK – never drawn, never left open. Without an argument that changes something the answer is the window's
+/// rows as they are.
 fn number_sheets(app: &mut TracetiumApp, args: &Value) -> ToolResult {
     use tr_ui::sheetnum::NumScheme;
     let p = app.project.as_ref().ok_or_else(no_project)?;

@@ -224,6 +224,33 @@ fn each_scope_joins_what_its_description_says() {
     }
 }
 
+/// Q-390: with a stored number that names no scope the parts of every top sheet are in the reference tool's netlist, so
+/// nothing is said about the top sheets.
+#[test]
+fn several_top_sheets_are_said_only_in_a_chosen_scope() {
+    let mk = |r: &str, doc: &str| {
+        let mut b = B::new();
+        b.part(r, 0.0, 0.0);
+        b.sheet(doc)
+    };
+    let (a, c) = (mk("R1", "a.SchDoc"), mk("R2", "c.SchDoc"));
+    let ins = [
+        SheetIn {
+            doc: "a.SchDoc",
+            sheet: &a,
+        },
+        SheetIn {
+            doc: "c.SchDoc",
+            sheet: &c,
+        },
+    ];
+    for (stored, said) in [(0, 0), (1, 0), (2, 1), (3, 0), (4, 1), (5, 0)] {
+        let o = Options::from_prjpcb(&format!("[Design]\r\nHierarchyMode={stored}\r\n"));
+        let w = compile(&ins, &o).classes.warnings;
+        assert_eq!(w.len(), said, "{stored} {w:?}");
+    }
+}
+
 /// Q-390: Automatic is Hierarchical with sheet entries, Flat with ports only, Global with neither.
 #[test]
 fn automatic_scope_follows_the_sheets() {
@@ -334,7 +361,10 @@ fn the_stored_scope_is_read_from_the_design_section() {
         ),
     ] {
         assert_eq!(tr_conn::stored_hierarchy_mode(text), stored, "{text:?}");
-        assert_eq!(Options::from_prjpcb(text).scope, scope, "{text:?}");
+        let o = Options::from_prjpcb(text);
+        assert_eq!(o.scope, scope, "{text:?}");
+        let unknown = stored.is_some_and(|v| !["0", "1", "2", "3", "4"].contains(&v));
+        assert_eq!(o.scope_unknown, unknown, "{text:?}");
     }
     for s in Scope::ALL {
         assert_eq!(Scope::of_stored(s.stored()), Some(s));

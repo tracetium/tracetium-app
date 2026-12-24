@@ -418,6 +418,9 @@ pub struct SheetIn<'a> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Options {
     pub scope: Scope,
+    /// The project stores a number that names no scope: `scope` is [`Scope::UNKNOWN`], and unlike in the scopes the
+    /// user can choose the parts of every top sheet are in the reference tool's netlist (measured for 5).
+    pub scope_unknown: bool,
     /// PrjPcb `ChannelDesignatorFormatString`, e.g. `$Component_$RoomName` or `$Component$ChannelAlpha`.
     pub channel_format: String,
     /// Geometry of sheets read from KiCad files (measured with that program's own netlist export on a probe sheet,
@@ -469,6 +472,7 @@ impl Default for Options {
     fn default() -> Self {
         Options {
             scope: Scope::Automatic,
+            scope_unknown: false,
             channel_format: "$Component_$RoomName".into(),
             end_points_only: false,
             units_by_designator: false,
@@ -493,8 +497,10 @@ impl Options {
             text.lines()
                 .find_map(|l| l.trim().strip_prefix(k).map(|v| v.trim().to_string()))
         };
+        let stored = stored_hierarchy_mode(text);
         Options {
-            scope: stored_hierarchy_mode(text).map_or(Scope::Automatic, |v| {
+            scope_unknown: stored.is_some_and(|v| Scope::of_stored(v).is_none()),
+            scope: stored.map_or(Scope::Automatic, |v| {
                 Scope::of_stored(v).unwrap_or(Scope::UNKNOWN)
             }),
             channel_format: get("ChannelDesignatorFormatString=")
@@ -1919,7 +1925,7 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
     );
     nl.classes.warnings.extend(rule_warnings);
     // chosen, not found by Automatic: there the reference tool was not measured
-    if opts.scope.is_hierarchical() {
+    if opts.scope.is_hierarchical() && !opts.scope_unknown && opts.kicad_names.is_none() {
         nl.classes
             .warnings
             .extend(several_top_sheets(sheets, &refs, &shared_symbols));
