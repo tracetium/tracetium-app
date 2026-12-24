@@ -1039,10 +1039,15 @@ impl TracetiumApp {
             };
         }
         if self.fab.views.insert(key.to_string(), d).is_some() {
-            self.dfm_cancel_files(key);
-            self.message_targets.forget_fabrication(key);
+            self.forget_fab_files(key);
         }
         Ok(())
+    }
+
+    /// The files of the tab `key` are gone: what was found in them is no result for files opened there later.
+    fn forget_fab_files(&mut self, key: &str) {
+        self.dfm_cancel_files(key);
+        self.message_targets.forget_fabrication(key);
     }
 
     fn show_fab(&mut self, key: &str) {
@@ -1056,6 +1061,7 @@ impl TracetiumApp {
         self.windows
             .take(&mut self.dock, &Tab::FabView(key.to_string()));
         self.fab.views.remove(key);
+        self.forget_fab_files(key);
     }
 
     /// Wait for the reading of `key` (tests, scripts).
@@ -1114,7 +1120,7 @@ impl TracetiumApp {
                 .filter_map(|p| Some(p.file_name()?.to_string_lossy().to_string()))
                 .collect();
             self.messages.push(format!(
-                "[Info] not opened, no fabrication files: {}",
+                "[Info] not opened with the fabrication files: {}",
                 names.join(", ")
             ));
         }
