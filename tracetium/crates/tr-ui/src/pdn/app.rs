@@ -34,15 +34,21 @@ impl ViewKey {
     }
 }
 
+/// Save or not, asked by a close command that waits for the answer.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SaveAsk {
+    pub board: String,
+    pub tabs: Vec<Tab>,
+    pub then: CloseThen,
+    /// What was given up by earlier answers for the same command, as in `ClosePrompt`.
+    pub given_up: Vec<String>,
+}
+
 /// A question of the power analysis that is on screen.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Question {
     /// Save the setup of this board before the documents close.
-    Save {
-        board: String,
-        docs: Vec<String>,
-        then: CloseThen,
-    },
+    Save(SaveAsk),
     /// Which board a new setup is for.
     NewFor,
     /// A read setup whose board the project does not have. `list`: the boards are shown.
@@ -75,13 +81,6 @@ impl TracetiumApp {
 
     /// Start of a frame: keys of the focused panel, and what the panel shows.
     pub(crate) fn power_frame(&mut self, ui: &mut Ui) {
-        let closing = self.pdn.question.is_some()
-            || self.own_close.is_some()
-            || self.close_prompt.is_some()
-            || self.draft_cmd.is_some();
-        if !closing {
-            self.pdn.given_up.clear();
-        }
         // another board comes: a value being typed goes to the board it was typed for, drawn once more for that
         let shown = self.pdn.shown.as_ref().ok().map(|v| v.board.clone());
         if shown.is_some() && shown != self.power_board() && super::field::leave(ui.ctx()) {
@@ -141,7 +140,10 @@ impl TracetiumApp {
             self.pdn.save_at = None;
             return;
         };
-        if self.pdn.question.is_some() || self.own_close.is_some() || self.close_prompt.is_some() {
+        if self.pdn.question.is_some()
+            || self.unapplied_ask.is_some()
+            || self.close_prompt.is_some()
+        {
             return;
         }
         let frame = ctx.cumulative_frame_nr();
@@ -367,22 +369,28 @@ impl TracetiumApp {
         }
     }
 
-    /// Before the project closes: asks for a setup with unsaved changes. True when a question is on screen; its answer
-    /// goes on with the command.
-    pub(crate) fn ask_power_setups(&mut self, docs: &[String], then: &CloseThen) -> bool {
-        if *then == CloseThen::Nothing {
-            return false;
-        }
-        let mut dirty = self.pdn.setups.dirty().into_iter();
-        let Some(board) = dirty.find(|b| !self.pdn.given_up.contains(b)) else {
-            return false;
-        };
-        self.pdn.question = Some(Question::Save {
+    /// A setup with unsaved changes the user did not give up yet by an answer for this close command.
+    pub(crate) fn power_setup_to_ask(&self, given_up: &[String]) -> Option<String> {
+        // by the board: two boards of one name can have setups of the same name before the first save
+        self.unsaved_power_setups()
+            .into_iter()
+            .find(|b| !given_up.contains(b))
+    }
+
+    /// Before the project closes: asks for the setup of `board`. The answer goes on with the command.
+    pub(crate) fn ask_power_setup(
+        &mut self,
+        board: String,
+        tabs: Vec<Tab>,
+        then: CloseThen,
+        given_up: Vec<String>,
+    ) {
+        self.pdn.question = Some(Question::Save(SaveAsk {
             board,
-            docs: docs.to_vec(),
-            then: then.clone(),
-        });
-        true
+            tabs,
+            then,
+            given_up,
+        }));
     }
 
     /// The windows of the power analysis.
@@ -390,9 +398,7 @@ impl TracetiumApp {
         self.open_setup_window(ctx);
         match self.pdn.question.clone() {
             None => {}
-            Some(Question::Save { board, docs, then }) => {
-                self.save_question(ctx, board, docs, then)
-            }
+            Some(Question::Save(ask)) => self.save_question(ctx, ask),
             Some(Question::NewFor) => {
                 if let Some(answer) = self.board_question(ctx, None) {
                     self.pdn.question = None;
@@ -407,14 +413,8 @@ impl TracetiumApp {
         }
     }
 
-    fn save_question(
-        &mut self,
-        ctx: &egui::Context,
-        board: String,
-        docs: Vec<String>,
-        then: CloseThen,
-    ) {
-        let name = self.power_setup_name(&board);
+    fn save_question(&mut self, ctx: &egui::Context, mut ask: SaveAsk) {
+        let name = self.power_setup_name(&ask.board);
         let mut answer: Option<Option<bool>> = None;
         let mut open = true;
         prompt_window(ctx, "Save Changes")
@@ -423,7 +423,8 @@ impl TracetiumApp {
             .collapsible(false)
             .resizable(false)
             .show(ctx, |ui| {
-                ui.label(format!("Save changes to {name}?"));
+                ui.label(format!("Save changes to {name}?"))
+                    .on_hover_text(&ask.board);
                 ui.horizontal(|ui| {
                     for (text, a) in [
                         ("Save", Some(true)),
@@ -444,18 +445,20 @@ impl TracetiumApp {
         };
         self.pdn.question = None;
         match answer {
-            None => return,
+            None => {
+                self.pending_description = None;
+                return;
+            }
             Some(true) => {
-                if !self.save_power_setup(&board) {
+                if !self.save_power_setup(&ask.board) {
+                    self.pending_description = None;
                     return; // not written: nothing closes
                 }
             }
             // the changes are gone with the close, not before: a later question can still be cancelled
-            Some(false) => {
-                self.pdn.given_up.insert(board);
-            }
+            Some(false) => ask.given_up.push(ask.board),
         }
-        self.close_documents(docs, then);
+        self.close_when_answered(ask.tabs, ask.then, ask.given_up);
     }
 
     /// The list of the project's boards. `Some(None)`: closed without a choice.

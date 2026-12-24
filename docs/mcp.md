@@ -95,12 +95,13 @@ are in mm. `document` is the document's path as the project lists it, or simply 
 | `place_wire` | one wire through the given vertices | Place › Wire |
 | `place_net_label` | a net label on a wire | Place › Net Label |
 | `place_power_port` | a power port (name, style, direction) | Place › Power Port |
+| `place_off_sheet_connector` | an Off Sheet Connector (name, style Left / Right, direction): joins connectors and ports of its name on other sheets, never net labels or power ports | Place › Off Sheet Connector |
 | `place_port` | a port (connects sheets by name) | Place › Port |
 | `place_bus` | one bus line through the given vertices | Place › Bus |
 | `place_bus_entry` | the short 45° line that joins a wire to a bus (four directions) | Place › Bus Entry |
 | `place_text` | one line of free text – a note, it connects nothing | Place › Text String |
 | `place_text_frame` | a rectangle holding a text of several lines; border, colours, fill and alignment can be given at once (not filled unless asked, so it hides nothing under it) | Place › Text Frame |
-| `fill_title_block` | puts the texts `=Title`, `=DocumentNumber`, `=Revision`, `=SheetNumber`, `=SheetTotal` and `=DrawnBy` into the fields of the Standard title block of an A4 sheet, as a sheet template holds them; each shows the sheet or project parameter of that name. Fields that already have a text are left alone, so a second call adds nothing; the answer lists the parameters that have no value yet | Place › Text String, once per field |
+| `fill_title_block` | puts the texts `=Title`, `=DocumentNumber`, `=Revision`, `=SheetNumber`, `=SheetTotal` and `=DrawnBy` into the fields of the Standard title block of a sheet (not ANSI), as a sheet template holds them; each shows the sheet or project parameter of that name. Fields that already have a text are left alone, so a second call adds nothing; the answer lists the parameters that have no value yet | Place › Text String, once per field |
 | `place_sheet_symbol` | a sheet symbol with its designator and the file name of the child sheet; the answer says whether the project has that sheet | Place › Sheet Symbol |
 | `draw_line` | a drawn line through the given vertices, any angle – a picture, not a wire | Place › Drawing Tools › Line |
 | `draw_polygon` | a closed drawn shape, filled or not | Place › Drawing Tools › Polygon |
@@ -151,8 +152,8 @@ are in mm. `document` is the document's path as the project lists it, or simply 
 | `explode_polygons` | the poured copper of polygon pours becomes free regions; the pours are removed | Polygon Actions › Explode Selected Polygons To Free Primitives |
 | `move_board_shape` | moves the board outline with its board cutouts, optionally turned in quarter turns and mirrored; nothing else moves | Design › Board Shape › Move Board Shape |
 | `annotate` | numbers the designators (quiet), resets them, or forces a new numbering; mode update works like the Annotate window: order of processing, per-sheet start index and suffix, a dry run that returns the proposal | Tools › Annotation (the commands and Annotate Schematics…) |
-| `get_project_options` | the project's class generation options (net classes for buses, a net class per component, component classes from `ClassName`, net classes from directives, a component class per sheet), its own differential pair suffixes, its ERC connection matrix (report level per pair of pin / port / sheet entry types) the Error Reporting report mode of each violation type the compile checks, the project parameters and the multi-channel designator format | Project › Project Options… |
-| `set_project_options` | ticks or unticks those options, adds or removes suffix pairs, sets connection matrix cells (All Off / Warning / Error / Fatal, then single cells with their mirror), sets Error Reporting report modes (all, then single types), removes, adds or changes project parameters, sets the multi-channel designator format, presses Set To Installation Defaults on a tab, then OK – written into the project file at once (not an undo step; the answer holds the old values) | Project › Project Options…, OK |
+| `get_project_options` | the project's class generation options (net classes for buses, a net class per component, component classes from `ClassName`, net classes from directives, a component class per sheet), its own differential pair suffixes, its ERC connection matrix (report level per pair of pin / port / sheet entry types) the Error Reporting report mode of each violation type the compile checks, the project parameters and the multi-channel designator format, the net identifier scope, whether ports and sheet entries name nets and whether power ports go before net labels and higher sheets before lower ones | Project › Project Options… |
+| `set_project_options` | ticks or unticks those options, adds or removes suffix pairs, sets connection matrix cells (All Off / Warning / Error / Fatal, then single cells with their mirror), sets Error Reporting report modes (all, then single types), removes, adds or changes project parameters, sets the multi-channel designator format, the net identifier scope, whether ports and sheet entries name nets and whether power ports go before net labels and higher sheets before lower ones, presses Set To Installation Defaults on a tab, then OK – written into the project file at once (not an undo step; the answer holds the old values) | Project › Project Options…, OK |
 | `number_sheets` | reads or sets the sheet number, document number and sheet count of the schematic sheets; numbers them along the hierarchy | Tools › Annotation › Number Schematic Sheets |
 | `run_drc` | batch design rule check of a board: counts per rule type, the first 100 violations with objects and position | Tools › Design Rule Check › Run |
 | `get_violations` | the violations the last check of a board left behind, in pages or for one rule type – nothing runs again | the violation markers and the Messages rows of that check |
@@ -191,8 +192,8 @@ Not every edit can be written to those files yet. The rule the assistant can rel
   the steps) named in the reason and the document can be saved again.
 - Saved today: moving, turning and editing what is on a sheet (values, references, labels), new wires, labels,
   junctions and no-connect marks, new parts (see below); on a board moved parts, tracks and vias, new tracks and
-  vias, new copper pours. Not saved yet, among others: new power ports and sheet ports placed by `place_power_port` /
-  `place_port`.
+  vias, new copper pours. Not saved yet, among others: new power ports, Off Sheet Connectors and sheet ports placed by
+  `place_power_port` / `place_off_sheet_connector` / `place_port`.
 - `add_document` adds a blank sheet `Sheet<n>.kicad_sch` with its sheet symbol on the root sheet, or the board
   `<project>.kicad_pcb` when the project has none. The name is fixed, so `save` takes it without `file_name`; a new
   sheet and its root sheet are written together. Until then nothing is on disk.
@@ -219,17 +220,17 @@ Not every edit can be written to those files yet. The rule the assistant can rel
   name. Libraries are only read, from wherever they are – except that `create_symbol` and `import_library_items` add parts to a .SchLib and
   `footprint_wizard` and `import_library_items` add footprints to a library inside the project folder.
 - **New library parts are simple.** `create_symbol` writes a part into a .SchLib inside the project folder at once
-  (undo does not take it back): one body rectangle and its pins on the 100-mil grid, the designator and the footprint
-  link – only records known from original library files. The comment is not stored yet (the answer warns), a footprint
+  (undo does not take it back): one body rectangle and its pins on the 100-mil grid, the designator, the comment and the
+  footprint link – only records known from original library files. A footprint
   no project footprint library holds is not linked (warned too), and an existing file that is not a project document
-  is never overwritten. Parts with several sub-parts, other graphics and parameter tables come later.
+  is never overwritten. A part made without a comment shows its name as the comment once it is placed. Parts with several sub-parts, other graphics and parameter tables come later.
 - **Imported library items keep what the library can hold.** `import_library_items` takes from a `.kicad_mod` the pads
   (position, shape, size, hole, layers), lines, arcs and rectangles on top copper, top overlay, fab and courtyard; from
   a `.kicad_sym` the first unit of each symbol: pins (their ends on the 10-mil grid), rectangles, lines, polygons,
-  circles and arcs, the designator prefix, the description, and the footprint link when a footprint library of the
+  circles and arcs, the designator prefix, the Value as the part's comment, the description, and the footprint link when a footprint library of the
   project holds that footprint. What is not taken over is listed in the answer, never dropped silently: from a
   footprint back-side and other layers, texts, filled polygons and 3D models; from a symbol further units, the
-  alternate body style, texts, pin shapes and the Value (hidden pins are written visible, with a warning). A name the library
+  alternate body style, texts and pin shapes (hidden pins are written visible, with a warning). A name the library
   already has is refused (footprint) or skipped (part), nothing is overwritten; a file of a newer format version or
   over 16 MB is refused with the reason. There is no undo step for it.
 - **On the sheet only.** A part, wire, label, port or power port is refused when its position lies outside the sheet.
@@ -279,9 +280,8 @@ Not every edit can be written to those files yet. The rule the assistant can rel
 - **Pours start solid and straight-edged.** `place_polygon_pour` makes a solid pour with straight edges and the
   default settings; a new pour removes dead copper, so a pour that reaches no pad or via of its net has no copper.
   `set_polygon_pour` then changes its settings like the Properties panel does (each field is one undo step, and
-  `get_board` with part `polygons` reads them back). The board file cannot hold every state yet: a hatched,
-  outline-only or shelved pour and Pour Over "Don't Pour Over Same Net Objects" make `save` refuse the board and
-  say why – set the value back or undo before saving. Arcs in the outline, the outline's corners and the pour order
+  `get_board` with part `polygons` reads them back). The board file cannot hold every state yet: an outline-only
+  pour with arc edges makes `save` refuse the board and say why – set the value back or undo before saving. Arcs in the outline, the outline's corners and the pour order
   stay in the window. Copper placed after a pour is avoided only after `repour`.
 - **Cutouts have straight edges.** `place_cutout` makes a polygon pour cutout or a board cutout from corners; the
   pours around it follow in the same undo step – also when the cutout is later moved or deleted with

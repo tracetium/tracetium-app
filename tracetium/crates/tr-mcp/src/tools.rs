@@ -110,7 +110,8 @@ pub fn all() -> Vec<ToolDef> {
                 size and snap grid, then the top-level objects with id, kind, position (mil), text / name, vertices; a \
                 part (kind Component) lists its designator, comment, library reference, parameters (name → value, \
                 visible, id; set_parameter changes them) and pins with the connection point of each pin. Filter by kind (Component, Wire, NetLabel, PowerPort, Port, Junction, Bus, \
-                SheetSymbol, ParameterSet, …) and page with offset / limit. A directive (kind ParameterSet) lists its \
+                SheetSymbol, ParameterSet, …) and page with offset / limit. An Off Sheet Connector has the kind PowerPort \
+                with off_sheet_connector true and its style. A directive (kind ParameterSet) lists its \
                 parameters (ClassName = net class, DifferentialPair, DifferentialPairClassName). A compile mask (kind \
                 CompileMask) has at, corner and collapsed; an object an active mask hides from the compiler carries \
                 masked true. Drawings (kinds Polyline, Polygon, Rectangle, Ellipse, Arc – the draw_* tools) list \
@@ -475,9 +476,9 @@ pub fn all() -> Vec<ToolDef> {
                 .SchLib document of the project (as create_symbol; none → the first, else a new <project>.SchLib). \
                 Per symbol unit 1 / body style 1: pins (number, name, type, position, length) with their ends on the \
                 10-mil grid (a moved pin is named), body rectangles, polylines, polygons, circles and arcs, the \
-                designator prefix from Reference, the description, the footprint model when a project PcbLib holds \
-                the Footprint name. Other units, the alternate style, texts, pin shapes and Value as comment are \
-                warnings; a part name the library has is skipped (skipped), never overwritten.",
+                designator prefix from Reference, Value as the comment, the description, the footprint \
+                model when a project PcbLib holds the Footprint name. Other units, the alternate style, texts and \
+                pin shapes are warnings; a part name the library has is skipped (skipped), never overwritten.",
             input: obj(json!({"path": {"type": "string", "minLength": 1, "maxLength": 4096, "description": "The .kicad_mod file"},
                 "library": {"type": "string", "maxLength": 1024, "description": "A .PcbLib document of the project"},
                 "name": {"type": "string", "maxLength": 31, "description": "Footprint name; empty = the file's footprint name"},
@@ -524,8 +525,8 @@ pub fn all() -> Vec<ToolDef> {
                 (list_footprints), else the answer warns and the part has no footprint. library: a project SchLib \
                 or a new .SchLib name inside the project folder; without it the project's first SchLib, else a new \
                 <project>.SchLib that joins the project. An existing file that is no project document is never \
-                overwritten. The comment is not stored yet (the answer warns). Returns the pin points relative to \
-                the part's reference point; list_library_parts and place_part see the part at once. Undo does not \
+                overwritten. comment = the part's Comment, stored as typed; a part without one shows its name when placed. \
+                Returns the pin points relative to the part's reference point; list_library_parts and place_part see the part at once. Undo does not \
                 take it back.",
             input: obj(json!({"name": {"type": "string", "maxLength": 31, "description": "Part name (no / \\ : ! |)"},
                 "prefix": {"type": "string", "maxLength": 9, "description": "Designator prefix, 1-8 letters (default U)"},
@@ -666,7 +667,7 @@ pub fn all() -> Vec<ToolDef> {
                 value; `unset` lists those without a value (number_sheets sets SheetNumber, SheetTotal and \
                 DocumentNumber, set_project_options the project parameters). A field that already shows its \
                 parameter (status present) or holds another text (occupied) is left alone, so calling it again \
-                changes nothing. Only for the Standard block of an A4 sheet with its border on. One undo step.",
+                changes nothing. Only for the Standard block (not ANSI) of a sheet. One undo step.",
             input: obj(json!({"document": {"type": "string", "description": DOC}}), &["document"]),
             output: out(json!({"document": {"type": "string"}, "placed": {"type": "integer"},
                 "fields": {"type": "array", "items": {"type": "object"}},
@@ -796,6 +797,25 @@ pub fn all() -> Vec<ToolDef> {
             input: obj(json!({"document": {"type": "string", "description": DOC}, "at": point("Connection point, mil"),
                 "name": {"type": "string", "maxLength": 255},
                 "style": {"type": "string", "maxLength": 40},
+                "orientation": {"type": "integer", "enum": [0, 90, 180, 270]}}), &["document", "at", "name"]),
+            output: out(json!({"document": {"type": "string"}, "id": {"type": "integer"}, "object": {"type": "object"},
+                "undo": {"type": "string"}})),
+            read_only: false,
+            edits: true,
+        },
+        ToolDef {
+            name: "place_off_sheet_connector",
+            title: "Place an Off Sheet Connector",
+            description: "Place › Off Sheet Connector: joins the net `name` to other sheets, with its connection point \
+                at `at` (mil) – put it on a wire end or a pin. It joins only Off Sheet Connectors and ports of the \
+                same name (letter case ignored), never a net label or a power port. Across sheets it joins in the \
+                automatic (project without sheet entries), flat and global net scope; in a hierarchical project only \
+                between the files that ONE sheet symbol names. style: Left (default) = its chevrons point back to \
+                the connection point, Right = away from it; orientation 0 / 90 / 180 / 270 = the direction the symbol extends to from its connection \
+                point (0 right, 90 up, 180 left, 270 down). One undo step.",
+            input: obj(json!({"document": {"type": "string", "description": DOC}, "at": point("Connection point, mil"),
+                "name": {"type": "string", "maxLength": 255},
+                "style": {"type": "string", "enum": ["Left", "Right"]},
                 "orientation": {"type": "integer", "enum": [0, 90, 180, 270]}}), &["document", "at", "name"]),
             output: out(json!({"document": {"type": "string"}, "id": {"type": "integer"}, "object": {"type": "object"},
                 "undo": {"type": "string"}})),
@@ -984,7 +1004,7 @@ pub fn all() -> Vec<ToolDef> {
                 case. A parameter ClassName puts the part into the component class of that name (several classes: \
                 names separated by commas) – the class reaches the board with update_pcb, and the answer lists the \
                 component classes the design now gives the part. get_sheet lists a part's parameters. A \
-                locked parameter refuses a new value (only the user can unlock it, in Properties) but can be \
+                parameter whose value is locked refuses a new one (only the user can unlock it, in Properties) but can be \
                 removed. The designator is changed with set_text. One undo step.",
             input: obj(json!({"document": {"type": "string", "description": DOC},
                 "id": {"type": "integer", "minimum": 0, "description": "The part (kind Component)"},
@@ -1516,8 +1536,8 @@ pub fn all() -> Vec<ToolDef> {
                 refused call changes nothing. A field that changes copper pours the pours again inside its step \
                 (with automatic repour switched off they wait in modified_pours for repour). The answer lists \
                 the pours as get_board does (copper regions, area, settings) and `steps` [{field, undo}]. The \
-                board file cannot hold every state yet: a shelved pour with a net and an outline-only pour with \
-                arc edges make File › Save (tool save) refuse the board with the reason – set the value back or \
+                board file cannot hold every state yet: an outline-only pour with arc edges makes File › Save (tool save) \
+                refuse the board with the reason – set the value back or \
                 undo before saving (hatched / outline-only pours are saved as their tracks, Q-121). Pour order (Bring to Front / Send to Back) and outline corners stay in the window.",
             input: obj(json!({"document": {"type": "string", "description": DOC},
                 "ids": {"type": "array", "minItems": 1, "maxItems": 500, "items": {"type": "integer", "minimum": 0},
@@ -1773,7 +1793,12 @@ pub fn all() -> Vec<ToolDef> {
                 Report switches it off; for Nets with possible connection problems the matrix gives each finding's \
                 level); parameters – the project parameters (name, value) that =Name on sheets and .Name on \
                 boards show; multi_channel – the designator format of the components of a sheet placed by several \
-                sheet symbols (with a preview, the presets this version fills, the room options it keeps only). \
+                sheet symbols (with a preview, the presets this version fills, the room options it keeps only); \
+                net_identifier_scope – which names connect the sheets: automatic, flat (ports), hierarchical \
+                (sheet entry to port), global (net labels and ports) or strict_hierarchical (power ports stay on their \
+                sheet, too), null when stored_hierarchy_mode names no scope (compiled as hierarchical); \
+                ports_name_nets, sheet_entries_name_nets, power_port_names_take_priority, \
+                higher_level_names_take_priority – what names a net. \
                 Not for KiCad projects.",
             input: obj(json!({}), &[]),
             output: out(json!({"project": {"type": "string"}, "class_generation": {"type": "object"},
@@ -1781,6 +1806,10 @@ pub fn all() -> Vec<ToolDef> {
                 "built_in_differential_pair_suffixes": {"type": "object"}, "connection_matrix": {"type": "object"},
                 "error_reporting": {"type": "array", "items": {"type": "object"}},
                 "parameters": {"type": "array", "items": {"type": "object"}},
+                "net_identifier_scope": {"type": ["string", "null"]}, "stored_hierarchy_mode": {"type": "string"},
+                "ports_name_nets": {"type": "boolean"}, "sheet_entries_name_nets": {"type": "boolean"},
+                "power_port_names_take_priority": {"type": "boolean"},
+                "higher_level_names_take_priority": {"type": "boolean"},
                 "multi_channel": {"type": "object"}})),
             read_only: true,
             edits: false,
@@ -1797,7 +1826,16 @@ pub fn all() -> Vec<ToolDef> {
                 matrix gets a full one with every other cell No Report), set Error Reporting report modes \
                 (error_reporting_all first, then error_reporting per violation type), remove_parameters by name \
                 and set_parameters (a new name is added, a known one gets the value; case ignored), \
-                channel_designator_format (keywords $Component, $RoomName, $ChannelAlpha, $ChannelIndex), then OK. set_to_installation_defaults presses Set To Installation Defaults on the named tabs \
+                channel_designator_format (keywords $Component, $RoomName, $ChannelAlpha, $ChannelIndex), \
+                net_identifier_scope (flat: only ports connect the sheets by name; hierarchical: sheet entry to \
+                port; strict_hierarchical: and power ports stay on their sheet; global: net labels and ports; automatic: hierarchical with sheet entries, else flat with \
+                ports, else global – this changes the nets), \
+                ports_name_nets (a net without a net label or power port is named after its port; off: after a pin, \
+                like NetR1_1), sheet_entries_name_nets (a wire between sheet entries that reaches no pin, in flat and \
+                global scope), power_port_names_take_priority (a net with a power port and a net label is named after the \
+                power port; off: after the net label), \
+                higher_level_names_take_priority (of several names of one kind the one of the highest sheet; off: the \
+                first in the alphabet) – these four change names, not connections – then OK. set_to_installation_defaults presses Set To Installation Defaults on the named tabs \
                 first (the values a new project starts with); the boxes named in the same call then win. Only what you name changes. \
                 OK writes the changed options into the PROJECT FILE at once – this is not an undo step and \
                 needs no save; the answer's before holds the old values to set them back. The schematics then \
@@ -1809,6 +1847,11 @@ pub fn all() -> Vec<ToolDef> {
                 "user_defined_component_classes": {"type": "boolean"},
                 "user_defined_net_classes": {"type": "boolean"},
                 "channel_designator_format": {"type": "string", "minLength": 1, "maxLength": 255},
+                "net_identifier_scope": {"type": "string", "enum": ["automatic", "flat", "hierarchical", "global", "strict_hierarchical"]},
+                "ports_name_nets": {"type": "boolean"},
+                "sheet_entries_name_nets": {"type": "boolean"},
+                "power_port_names_take_priority": {"type": "boolean"},
+                "higher_level_names_take_priority": {"type": "boolean"},
                 "remove_parameters": {"type": "array", "maxItems": 1000, "items": {"type": "string"}},
                 "set_parameters": {"type": "array", "maxItems": 1000, "items": {"type": "object",
                     "required": ["name", "value"], "additionalProperties": false,
@@ -1839,6 +1882,10 @@ pub fn all() -> Vec<ToolDef> {
                 "built_in_differential_pair_suffixes": {"type": "object"}, "connection_matrix": {"type": "object"},
                 "error_reporting": {"type": "array", "items": {"type": "object"}},
                 "parameters": {"type": "array", "items": {"type": "object"}},
+                "net_identifier_scope": {"type": ["string", "null"]}, "stored_hierarchy_mode": {"type": "string"},
+                "ports_name_nets": {"type": "boolean"}, "sheet_entries_name_nets": {"type": "boolean"},
+                "power_port_names_take_priority": {"type": "boolean"},
+                "higher_level_names_take_priority": {"type": "boolean"},
                 "multi_channel": {"type": "object"},
                 "changed": {"type": "array", "items": {"type": "string"}},
                 "before": {"type": "object"}})),
@@ -1853,7 +1900,8 @@ pub fn all() -> Vec<ToolDef> {
                 document_numbers = depth_first or breadth_first: the window's Auto buttons, numbering 1, 2, … along \
                 the sheet hierarchy. update_sheet_count = true writes the number of sheets into SheetTotal of every \
                 sheet. set = single cells as text. Called without any of these it changes nothing and returns the \
-                rows as they are. One undo step (Number Schematic Sheets) per changed sheet. When the project \
+                rows as they are. A parameter whose value is locked keeps it: the numbering passes it by and the \
+                message names it, set refuses it. One undo step (Number Schematic Sheets) per changed sheet. When the project \
                 option Automatic Sheet Numbering is on (automatic: true), the window numbers in project order and \
                 ignores what was asked – the option is switched in the window.",
             input: obj(json!({"sheet_numbers": {"type": "string", "enum": ["depth_first", "breadth_first"]},

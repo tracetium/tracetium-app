@@ -37,8 +37,6 @@ pub struct Pdn {
     /// The setup and the design `shown` was made from.
     pub(crate) shown_key: Option<app::ViewKey>,
     pub(crate) question: Option<app::Question>,
-    /// Boards whose changes the user gives up when the close under way goes through; a cancelled one keeps them.
-    pub(crate) given_up: std::collections::BTreeSet<String>,
     pub(crate) open_window: Option<app::OpenWindow>,
     /// Ctrl+S while a field had the keyboard: save in the frame after the field has given its value.
     pub(crate) save_at: Option<u64>,
@@ -54,7 +52,6 @@ impl Default for Pdn {
             shown: Err(app::NO_BOARD.into()),
             shown_key: None,
             question: None,
-            given_up: Default::default(),
             open_window: None,
             save_at: None,
         }

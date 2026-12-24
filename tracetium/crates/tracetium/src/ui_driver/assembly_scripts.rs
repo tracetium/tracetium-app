@@ -2,6 +2,16 @@
 //! (ph5 step d); a module of its own for the G23 size ceiling of ui_driver.rs, G22 module split.
 use super::*;
 
+/// The scripts of this module by name.
+pub(super) fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
+    match name {
+        "mbconnect" => connect(arg),
+        "mbblock" => block_view(arg),
+        "mb3d" => stack_3d(arg),
+        _ => None,
+    }
+}
+
 impl DriverState {
     /// [`Step::DragNode`]: the left button goes down on the centre of `from`, the pointer travels to the centre of
     /// `to`, rests there and the button is released.
@@ -413,7 +423,7 @@ fn ctrl_a() -> (String, Step) {
 
 /// File › New › Multi-board Assembly… `name` in the folder `dir`: the tab `<name>.TrMbd` is open and shows tables
 /// and block view.
-fn new_assembly(dir: &std::path::Path, name: &str) -> Vec<(String, Step)> {
+pub(super) fn new_assembly(dir: &std::path::Path, name: &str) -> Vec<(String, Step)> {
     let win = || c("New Multi-board Assembly");
     vec![
         sk("settle", Step::Frames(10)),

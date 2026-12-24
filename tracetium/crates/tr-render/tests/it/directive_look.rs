@@ -326,3 +326,27 @@ fn the_pdf_page_has_the_glyphs() {
     });
     assert!(stem, "{}", page.content);
 }
+
+/// [`tr_render::directive::REACH_MIL`] covers the strokes with half their pen and the start of the label.
+#[test]
+fn no_look_reaches_farther_than_the_culling_box() {
+    let mut s = sheet();
+    let sets: Vec<usize> = (0..s.objects.len())
+        .filter(|i| s.objects[*i].kind == SchKind::ParameterSet)
+        .collect();
+    let mut farthest = 0;
+    for orientation in 0..4 {
+        for &i in &sets {
+            s.objects[i].orientation = orientation;
+            let at = s.objects[i].location;
+            let l = tr_render::directive::look(&s, &s.objects[i]);
+            let points = l.strokes.iter().flat_map(|k| k.pts.iter().copied());
+            for p in points.chain(l.label.map(|x| x.0)) {
+                farthest = farthest.max((p.x - at.x).abs()).max((p.y - at.y).abs());
+            }
+        }
+    }
+    let reach = mil(tr_render::directive::REACH_MIL);
+    assert!(farthest + mil(5.0) <= reach, "{farthest}");
+    assert!(farthest > mil(200.0), "the sheet holds the widest look");
+}

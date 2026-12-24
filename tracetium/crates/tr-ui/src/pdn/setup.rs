@@ -212,6 +212,10 @@ impl TracetiumApp {
         if self.pdn.panel.step == super::view::Step::Results {
             self.pdn.panel.step = Default::default();
         }
+        // a question about one of them has nothing left to save
+        if matches!(self.pdn.question, Some(super::app::Question::Save(_))) {
+            self.pdn.question = None;
+        }
     }
 
     /// The setup of a board: the one being edited, else the board's file beside the project. `Ok(None)`: the board
