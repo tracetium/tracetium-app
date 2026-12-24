@@ -8,6 +8,9 @@
 //! build machine (Vulkan, integrated GPU) the step hung twice right after all pixel checks had passed, with three
 //! tests releasing their devices within the same 70 ms (CI desktop runs 42826755444 and 43312342741). The guard is
 //! taken first in every test, so it is released last – after the device of that test is gone.
+#[path = "gpu3d/board2d.rs"]
+mod board2d;
+
 use tr_model::{Contour, Layer, Side};
 use tr_ui::golden3d;
 use tr_ui::gpu3d::{read_rgba, Core};

@@ -29,6 +29,7 @@ documents 4 | with a placeholder 0 | objects 20
 | 2 | 12 | 0 | 0 | 0 | {libsilent} |
 | total | 12 | 0 | 0 | 0 | 0 |
 test corpus_inventory_has_no_silent_object ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
 """
 
 BOARD = """running 1 test
@@ -42,6 +43,7 @@ component | - | 0 | 0 | 7 | 0 | 0
 track | * | 50 | 0 | 0 | 0 | 0
 TOTAL | * | 50 | 1 | 7 | 0 | 8
 -- reader skipped records (message x count)
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
 """
 
 BASE = dict(unreadable=0, drawn2=40, ph209=1, libsilent=0, track=50, body=8)
@@ -119,6 +121,51 @@ def main():
         print(f"{'ok  ' if okk else 'FAIL'} known silent listed + status appended: rc {rc}")
         if not okk:
             failures.append("known silent section / appended status line")
+
+        # a row that is gone: red for whatever objects it had, green only when it had none
+        def gone(name, row, want_rc, want_text, known=""):
+            stored_rows = json.load(open(base, encoding="utf-8"))
+            stored_rows["rows"][name] = row
+            if known:
+                stored_rows["known_silent"][name] = known
+            b1 = write(d, "gone.json", json.dumps(stored_rows))
+            rep = os.path.join(d, "gone.md")
+            rc, _ = run("report", "--sheet", s0, "--board", b0, "--baseline", b1, "--out", rep)
+            ok = rc == want_rc and want_text in open(rep, encoding="utf-8").read()
+            print(f"{'ok  ' if ok else 'FAIL'} row gone {row}: rc {rc}")
+            if not ok:
+                failures.append(f"row gone {row}: rc {rc} (want {want_rc})")
+
+        gone("board/arc/Copper(0)", [3, 0, 0, 0, 0], 1, "board/arc/Copper(0): row gone (before: drawn 3)")
+        gone("board/arc/Copper(0)", [0, 2, 0, 0, 0], 1, "board/arc/Copper(0): row gone (before: placeholder 2)")
+        gone("board/arc/Copper(0)", [0, 0, 0, 0, 4], 1, "row gone (before: silent 4)", known="not measured yet")
+        gone("board/arc/Copper(0)", [0, 0, 5, 1, 0], 1, "row gone (before: container 5, hidden 1)")
+        gone("board/arc/Copper(0)", [0, 0, 0, 0, 0], 0, "Red rows\n\nnone")
+
+        # an inventory program that died in the middle: every place its output can stop at, once it has a row
+        sheet, board = SHEET.format(**BASE), BOARD.format(**BASE)
+        cuts = [("sheet", sheet, i) for i in range(7, len(sheet.splitlines()))]
+        cuts += [("board", board, i) for i in range(4, len(board.splitlines()))]
+        for side, full, n in cuts:
+            part = write(d, "cut.txt", "\n".join(full.splitlines()[:n]) + "\n")
+            pair = ["--sheet", part if side == "sheet" else s0, "--board", part if side == "board" else b0]
+            rep = os.path.join(d, "cut.md")
+            rc, _ = run("report", *pair, "--baseline", base, "--out", rep)
+            rcb, _ = run("baseline", *pair, "--out", os.path.join(d, "cut.json"))
+            text = open(rep, encoding="utf-8").read()
+            ok = (rc, rcb) == (1, 2) and f"{side} inventory: output incomplete" in text and "row gone" not in text
+            if not ok or n == len(full.splitlines()) - 1:
+                print(f"{'ok  ' if ok else 'FAIL'} {side} output cut after line {n}: rc {rc}, as baseline rc {rcb}")
+            if not ok:
+                failures.append(f"{side} output cut after line {n}: rc {rc} (want 1), baseline rc {rcb} (want 2)")
+        # a panic while the board is counted: the test run ends with its result line, the table without its total
+        part = write(d, "panic.txt", "\n".join(board.splitlines()[:4] + board.splitlines()[-1:]) + "\n")
+        rep = os.path.join(d, "panic.md")
+        rc, _ = run("report", "--sheet", s0, "--board", part, "--baseline", base, "--out", rep)
+        ok = rc == 1 and "output incomplete (0 of 1 total rows)" in open(rep, encoding="utf-8").read()
+        print(f"{'ok  ' if ok else 'FAIL'} panic while counting: rc {rc}")
+        if not ok:
+            failures.append(f"panic while counting: rc {rc} (want 1)")
 
         # inputs that are not inventory outputs
         junk = write(d, "junk.txt", "error: could not open\n")

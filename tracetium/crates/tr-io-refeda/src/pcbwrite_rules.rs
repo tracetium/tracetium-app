@@ -35,5 +35,21 @@ pub(crate) fn added_rules<'a>(
                 .all(|x| r.priority < x.priority)
     });
     front.sort_by_key(|r| std::cmp::Reverse(r.id.0));
-    (front, back)
+    (by_priority(front), by_priority(back))
+}
+
+/// The same records, those of one kind in the order of their priority: every measured board has it so. The places a
+/// kind takes among the others stay.
+fn by_priority(rules: Vec<&Rule>) -> Vec<&Rule> {
+    let mut left: Vec<Option<&Rule>> = rules.iter().copied().map(Some).collect();
+    rules
+        .iter()
+        .filter_map(|place| {
+            let kind = place.rule_type();
+            left.iter_mut()
+                .filter(|r| r.is_some_and(|r| r.rule_type() == kind))
+                .min_by_key(|r| r.map(|r| r.priority))?
+                .take()
+        })
+        .collect()
 }

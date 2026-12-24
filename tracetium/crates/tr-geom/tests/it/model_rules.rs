@@ -311,7 +311,12 @@ fn polygon_connect_full_styles_and_angle() {
         th_pad: relief,
         smd_pad: ConnectStyle::NoConnect,
         via: ConnectStyle::Direct,
-        relief_angle: 90.0,
+        th_pad_angle: 90.0,
+        smd_pad_angle: 90.0,
+        via_angle: 90.0,
+        th_pad_auto: None,
+        smd_pad_auto: None,
+        via_auto: None,
     };
     let (b, poly, [_, _, _, _]) = pour_board(Some(full), PourSettings::default());
     let p = b.board().polygon(poly).unwrap();
@@ -377,7 +382,7 @@ fn plain_polygon_connect_rule_still_applies_to_all_kinds() {
         (o.connect, o.smd_connect, o.via_connect),
         (PadConnect::Direct, PadConnect::Direct, PadConnect::Direct)
     );
-    assert_eq!(o.relief_angle, 45.0);
+    assert_eq!(o.relief_angles, tr_geom::pour::ReliefAngles::all(45.0));
 }
 
 #[test]
@@ -705,4 +710,79 @@ fn kind_scoped_polygon_connect_rules() {
         (o2.connect, o2.smd_connect, o2.via_connect),
         (th, PadConnect::None, PadConnect::Direct)
     );
+}
+
+/// Whether the pour has copper in the relief gap of the land at `at`, in direction `deg`.
+fn spoke_at(fill: &[tr_model::Shape], at: Point, r: Coord, deg: f64) -> bool {
+    let (s, c) = deg.to_radians().sin_cos();
+    inside(
+        fill,
+        Point::new(
+            at.x + (r as f64 * c) as Coord,
+            at.y + (r as f64 * s) as Coord,
+        ),
+    )
+}
+
+/// Q-438: every land kind has its own spoke angle in the file (measured: THPAD 135, SMDPAD 90 in one rule); the pour
+/// used the through-hole angle for all of them. The polygon's own connect style and a pad's own relief carry no
+/// angle and take the one of the land's kind.
+#[test]
+fn every_land_kind_gets_its_own_spoke_angle() {
+    let record = |angles: [&str; 3]| -> Vec<(String, String)> {
+        let kinds = ["THPAD", "SMDPAD", "VIA"].into_iter().zip(angles);
+        let keys = kinds.flat_map(|(k, a)| {
+            [
+                ("CONNECTSTYLE", "Relief"),
+                ("RELIEFCONDUCTORWIDTH", "0.3mm"),
+                ("RELIEFENTRIES", "4"),
+                ("AIRGAPWIDTH", "0.4mm"),
+                ("POLYGONRELIEFANGLE", a),
+            ]
+            .map(|(key, v)| (format!("{k}.{key}"), v.to_string()))
+        });
+        let head = [
+            ("RULEKIND", "PolygonConnect"),
+            ("NAME", "pc"),
+            ("PRIORITY", "1"),
+        ];
+        let head = head.map(|(k, v)| (k.to_string(), v.to_string()));
+        head.into_iter().chain(keys).collect()
+    };
+    let own = ConnectStyle::Relief {
+        conductor_width: 300 * UM,
+        entries: 4,
+        air_gap: 400 * UM,
+    };
+    for (angles, straight) in [
+        (["135 Angle", "90 Angle", "45 Angle"], [false, true, false]),
+        (["90 Angle", "45 Angle", "90 Angle"], [true, false, true]),
+    ] {
+        for connect in [None, Some(own)] {
+            let settings = PourSettings {
+                connect,
+                ..PourSettings::default()
+            };
+            let (mut b, poly, _) = pour_board(None, settings);
+            b.add_rule_record(None, record(angles));
+            let g = from_model(b.board());
+            let rule = ModelClearance::new(b.board());
+            let fill = pour_polygon(&g, b.board(), poly, &rule).unwrap();
+            // radius of a point in the gap, straight right of the land and on its diagonal
+            let lands = [
+                (5, 1000 * UM, 1000 * UM),
+                (12, 700 * UM, 950 * UM),
+                (19, 500 * UM, 500 * UM),
+            ];
+            for ((x, r, diagonal), straight) in lands.into_iter().zip(straight) {
+                let at = Point::new(x * MM, 10 * MM);
+                let got = (
+                    spoke_at(&fill, at, r, 0.0),
+                    spoke_at(&fill, at, diagonal, 45.0),
+                );
+                let ctx = format!("land at {x} mm, angles {angles:?}, polygon style {connect:?}");
+                assert_eq!(got, (straight, !straight), "{ctx}");
+            }
+        }
+    }
 }

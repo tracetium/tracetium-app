@@ -34,9 +34,18 @@ pub fn in_output() -> bool {
 /// Run `f` with the file's own colours on this thread (outputs such as Smart PDF never take the screen palette).
 pub fn with_document_colours<R>(f: impl FnOnce() -> R) -> R {
     let old = FORCE_DOCUMENT.with(|c| c.replace(true));
-    let r = f();
-    FORCE_DOCUMENT.with(|c| c.set(old));
-    r
+    let _back = AtEnd(|| FORCE_DOCUMENT.with(|c| c.set(old)));
+    f()
+}
+
+/// Runs its closure when it goes out of scope, also after a panic: what a thread sets for one picture must not stay
+/// when a caught panic ends it.
+pub(crate) struct AtEnd<F: FnMut()>(pub F);
+
+impl<F: FnMut()> Drop for AtEnd<F> {
+    fn drop(&mut self) {
+        (self.0)();
+    }
 }
 
 /// View › Theme › Document Colours: `false` = brand palette, `true` = the file's own colours (default).
