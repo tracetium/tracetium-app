@@ -2365,11 +2365,13 @@ fn run(
         .into_iter()
         .map(|(name, nets)| (name, crate::same_name::text(name, &nets)))
         .collect();
-    let kept: HashMap<&Pin, &String> = list
+    let kept: HashMap<(&Pin, Option<ComponentId>), &String> = list
         .changes
         .iter()
         .filter_map(|c| match &c.kind {
-            ChangeKind::AddPinToNet { pin, net, .. } => Some((pin, several.get(net.as_str())?)),
+            ChangeKind::AddPinToNet { pin, net, board } => {
+                Some(((pin, *board), several.get(net.as_str())?))
+            }
             _ => None,
         })
         .collect();
@@ -2395,12 +2397,13 @@ fn run(
         let r: Result<(), String> = (|| {
             lib.can_save(&c.kind)
                 .map_err(|e| format!("cannot be saved in this version: {e}"))?;
-            if let ChangeKind::AddPinToNet { pin, .. } | ChangeKind::RemovePinFromNet { pin, .. } =
-                &c.kind
-            {
-                if let Some(why) = kept.get(pin) {
-                    return Err((*why).clone());
-                }
+            let pin = match &c.kind {
+                ChangeKind::AddPinToNet { pin, board, .. } => Some((pin, *board)),
+                ChangeKind::RemovePinFromNet { pin, board, .. } => Some((pin, Some(*board))),
+                _ => None,
+            };
+            if let Some(why) = pin.and_then(|p| kept.get(&p)) {
+                return Err((*why).clone());
             }
             match &c.kind {
                 ChangeKind::AddComponent { component, .. } => {

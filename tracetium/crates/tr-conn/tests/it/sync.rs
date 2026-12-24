@@ -1755,3 +1755,62 @@ fn pins_of_two_nets_of_one_name_are_not_joined_on_the_board() {
         );
     }
 }
+
+/// The same with a part that is removed while another takes its designator: only the pin of the part that stays keeps its
+/// net.
+#[test]
+fn a_removed_part_gives_up_its_net_when_its_designator_goes_to_a_net_name_of_two_nets() {
+    let net = |des: &str, sheet: &str| tr_conn::Net {
+        name: "LBL".into(),
+        named: true,
+        pins: vec![tr_conn::PinRef {
+            designator: des.into(),
+            pin: "1".into(),
+            name: String::new(),
+            sheet: sheet.into(),
+            electrical: None,
+            object: None,
+        }],
+        identifiers: Vec::new(),
+        no_erc: false,
+    };
+    let mut d = design(vec![
+        dcomp("R1", "\\B", "RES", &[("1", Some("LBL"))]),
+        dcomp("R2", "\\C", "RES", &[("1", Some("LBL"))]),
+    ]);
+    d.nets = vec![net("R1", "A.SchDoc"), net("R2", "B.SchDoc")];
+    let mut b = Board::builder(2, mm(1.6));
+    bcomp(
+        &mut b,
+        "R1",
+        "\\A",
+        "RES",
+        (0.0, 0.0),
+        &[("1", Some("GONE"))],
+    );
+    let r5 = bcomp(
+        &mut b,
+        "R5",
+        "\\B",
+        "RES",
+        (5.0, 0.0),
+        &[("1", Some("STAYS"))],
+    );
+    bcomp(
+        &mut b,
+        "R2",
+        "\\C",
+        "RES",
+        (9.0, 0.0),
+        &[("1", Some("LBL"))],
+    );
+    let before = b.build();
+    let mut list = diff(&d, &before, &SyncOptions::default());
+    let mut b = BoardBuilder::from_board(before);
+    execute(&mut list, &d, &mut b, &Lib(vec![]), &Placement::default());
+    let after = b.build();
+    assert_eq!(after.component(r5).unwrap().designator, "R1");
+    assert!(after.net_by_name("GONE").is_none(), "{list:?}");
+    let stays = after.net_by_name("STAYS").unwrap().id;
+    assert_eq!(after.pads_of(r5).next().unwrap().net, Some(stays));
+}
