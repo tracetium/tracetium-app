@@ -2749,7 +2749,7 @@ fn clone_xf(
         m.flip_component(id, ax);
     }
     let rot = m.board().component(id).map_or(t.rotation, |x| x.rotation);
-    let theta = norm_deg(c.rotation - rot);
+    let theta = angles::turn(rot, c.rotation);
     if theta != 0.0 {
         m.rotate_component(id, t.position, theta);
         snap_component_to_file_grid(&mut m, id);
@@ -2757,7 +2757,8 @@ fn clone_xf(
     let d = c.position - t.position;
     m.translate(id, d);
     let mp = m.board().component_parts(id);
-    (parts_key(&mp) == parts_key(cp)).then_some(Xf {
+    let cp = parts_key(cp);
+    (angles::parts_like(parts_key(&mp), &cp) == cp).then_some(Xf {
         pivot: t.position,
         theta,
         d,
@@ -4155,7 +4156,7 @@ fn plan(
             .component(c.id)
             .map(|x| x.rotation)
             .unwrap_or(o.rotation);
-        let theta = norm_deg(c.rotation - o_rot);
+        let theta = angles::turn(o_rot, c.rotation);
         if theta != 0.0 {
             expect.rotate_component(c.id, o.position, theta);
             // the file holds whole units: the rotated integers are rounded (as `Xf::raw` does on save)
@@ -4644,7 +4645,9 @@ fn plan(
         expect.refresh_rule_tenting();
     }
     masks::plan_masks(&mut expect, e, map, &mut st.props)?;
-    if let Some(diff) = board_difference(&expect.build(), &e_old.build()) {
+    let (expect, e_old) = (expect.build(), e_old.build());
+    let expect = angles::like(&expect, &e_old).unwrap_or(expect);
+    if let Some(diff) = board_difference(&expect, &e_old) {
         return Err(err(format!(
             "PcbDoc writer saves component moves / rotations / flips, primitive moves, added / deleted tracks, arcs and vias, free track / arc width, layer, net and via size, net only – other change: {}",
             diff.chars().take(300).collect::<String>()
@@ -5364,6 +5367,8 @@ fn patch_record(
 mod text_flags;
 use text_flags::TextFlags;
 
+#[path = "pcbwrite_angles.rs"]
+mod angles;
 #[path = "pcbwrite_bodies.rs"]
 mod bodies;
 #[path = "pcbwrite_masks.rs"]
@@ -6750,6 +6755,7 @@ fn write_pcbdoc_on(
     } else {
         edited
     };
+    let rb = angles::like(&rb, expect).unwrap_or(rb);
     let diff = if structure.is_empty()
         && !rules_structural
         && new_nets.is_empty()
