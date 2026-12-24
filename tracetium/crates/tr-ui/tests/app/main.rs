@@ -84,6 +84,7 @@ mod modified_flag;
 mod multi_props;
 mod native_windows;
 mod net_colours;
+mod net_highlight;
 mod net_scope;
 mod new_footprint_library;
 mod new_library_q354;

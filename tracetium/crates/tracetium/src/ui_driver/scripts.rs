@@ -7,6 +7,7 @@ use super::*;
 
 mod guide_scripts;
 mod net_colour_scripts;
+mod net_highlight_scripts;
 mod save_scripts;
 
 type Lookup = fn(&str, &str) -> Option<Vec<(String, Step)>>;
@@ -19,6 +20,7 @@ pub(super) const MODULES: &[Lookup] = &[
     guide_scripts::script,
     kicad_scripts::script,
     net_colour_scripts::script,
+    net_highlight_scripts::script,
     placetab_scripts::script,
     save_scripts::script,
 ];

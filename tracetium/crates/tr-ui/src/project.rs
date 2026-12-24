@@ -144,6 +144,8 @@ pub struct OpenProject {
     pub(crate) cross_seen: Option<crate::cross_select::Seen>,
     /// The colours of nets set with View › Set Net Colors ([`crate::net_colours`]). Session state, never in a file.
     pub net_colours: crate::net_colours::NetColours,
+    /// The net highlighted on the sheets ([`crate::net_highlight`]).
+    pub net_highlight: crate::net_highlight::NetHighlight,
 }
 
 /// Board view layer state (RefEDA: layer tabs at the bottom, View Configuration panel, single-layer mode Shift+S).
@@ -378,6 +380,7 @@ impl OpenProject {
             cross: Default::default(),
             cross_seen: None,
             net_colours: Default::default(),
+            net_highlight: Default::default(),
             kicad,
         })
     }

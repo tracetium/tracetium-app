@@ -47,12 +47,19 @@ struct Entry {
     colour: Option<Color32>,
 }
 
-/// What the coloured objects were made from: the entries and every sheet with its edit revision.
-#[derive(Debug, PartialEq)]
-struct Made {
-    entries: u64,
+/// The sheets of the project as they are now: what a look-up in the compiled sheets was made from.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Sheets {
+    /// [`OpenProject::loads`].
     loads: u64,
-    sheets: Vec<(String, u64)>,
+    /// The loaded schematic documents with their edit revisions.
+    revisions: Vec<(String, u64)>,
+}
+
+impl Sheets {
+    pub(crate) fn has(&self, doc: &str) -> bool {
+        self.revisions.iter().any(|(d, _)| d == doc)
+    }
 }
 
 /// The copper of the coloured nets on one board and what it was made from.
@@ -75,7 +82,8 @@ pub struct NetColours {
     pub shown: bool,
     /// The colour of Set Net Colors › Custom.
     custom: Color32,
-    made: Option<Made>,
+    /// `changes` and the sheets the coloured objects were made from.
+    made: Option<(u64, Sheets)>,
     /// Net name → colour, and the count of its changes.
     nets: BTreeMap<String, Color32>,
     nets_changes: u64,
@@ -207,28 +215,35 @@ impl NetColours {
 }
 
 impl OpenProject {
-    /// Bring the coloured objects up to date with the sheets. Ok(true): something was looked up again.
-    fn net_colours_refresh(&mut self) -> Result<bool, String> {
-        if self.net_colours.entries.is_empty() && self.net_colours.made.is_none() {
-            return Ok(false);
-        }
-        let mut sheets = Vec::new();
+    /// The state of the sheets, `None` while one is being dragged.
+    pub(crate) fn sheets_now(&self) -> Option<Sheets> {
+        let mut revisions = Vec::new();
         for d in &self.project.documents {
             if d.kind != DocKind::Schematic {
                 continue;
             }
             if let Some(Ok(ed)) = self.sheets.get(&d.path) {
                 if ed.dragging() {
-                    return Ok(false);
+                    return None;
                 }
-                sheets.push((d.path.clone(), ed.revision));
+                revisions.push((d.path.clone(), ed.revision));
             }
         }
-        let now = Made {
-            entries: self.net_colours.changes,
+        Some(Sheets {
             loads: self.loads,
-            sheets,
+            revisions,
+        })
+    }
+
+    /// Bring the coloured objects up to date with the sheets. Ok(true): something was looked up again.
+    fn net_colours_refresh(&mut self) -> Result<bool, String> {
+        if self.net_colours.entries.is_empty() && self.net_colours.made.is_none() {
+            return Ok(false);
+        }
+        let Some(sheets) = self.sheets_now() else {
+            return Ok(false);
         };
+        let now = (self.net_colours.changes, sheets);
         if self.net_colours.made.as_ref() == Some(&now) {
             return Ok(false);
         }
@@ -257,7 +272,7 @@ pub(crate) fn hint(colour: Option<Color32>) -> String {
 }
 
 /// The object with a net under a click: a pin before the wire on its end.
-fn pick(
+pub(crate) fn pick(
     sheet: &Sheet,
     p: tr_model::units::Point,
     tol: tr_model::units::Coord,

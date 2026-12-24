@@ -68,6 +68,7 @@ pub mod messages;
 pub mod migrate;
 pub mod moveshape;
 pub mod net_colours;
+pub mod net_highlight;
 pub mod newproject;
 mod newproject_app;
 pub mod newproject_template;
@@ -489,6 +490,14 @@ enum Action {
     ShapeFrom3d(String, tr_model::units::Point),
     /// Q-483: a click of View › Set Net Colors on a sheet – the object under it and the colour (`None` = none).
     NetColour(String, Option<tr_model::sch::SchId>, Option<egui::Color32>),
+    /// Q-386: the net of the object under a click is highlighted or selected (true: added to the selection).
+    NetClick(
+        String,
+        Option<tr_model::sch::SchId>,
+        net_highlight::NetClick,
+        bool,
+    ),
+    NetHighlightClear,
     /// Q-233: a click of Cross Probe on an object of this document (true: go to its counterpart).
     CrossProbe(String, cross_probe::Picked, bool),
     /// A grid command over this board (G menu, Ctrl+G, Ctrl+Shift+G – Q-071), with the cursor position.
@@ -893,6 +902,8 @@ pub struct BoardPlaceDefaults {
 pub enum Tool {
     /// Q-483, View › Set Net Colors: every click on a sheet gives the net this colour (`None`: takes it away).
     NetColour(Option<egui::Color32>),
+    /// Q-386: Edit › Highlight Net, Edit › Select › Connection – the next click on a sheet names the net.
+    NetClick(net_highlight::NetClick),
     /// Wire: vertices placed so far (orthogonal: each click adds the corner and the point).
     Wire(Vec<tr_model::units::Point>),
     /// Bus (R2, P, B): like a wire – orthogonal vertices, double-click / right-click ends one bus, Esc leaves.
@@ -1150,6 +1161,7 @@ impl Tool {
             Tool::BoardArrange(_) => arrange::NAME,
             Tool::CrossProbe => cross_probe::NAME,
             Tool::NetColour(_) => net_colours::NAME,
+            Tool::NetClick(what) => what.name(),
         }
     }
     /// The tuning command of a tuning tool.
@@ -3573,7 +3585,9 @@ impl TracetiumApp {
             })
         {
             if let Some(d) = self.active_doc.clone() {
-                if self.clear_result_filter(&d) {
+                // Q-386: a net highlight of the sheets ends with it
+                let on_sheet = self.schematic_docs().contains(&d) && self.clear_net_highlight();
+                if self.clear_result_filter(&d) || on_sheet {
                     self.last_shortcut = Some("Shift+C".into());
                 }
             }
@@ -5580,6 +5594,7 @@ impl TracetiumApp {
                     self.power_status(ui);
                     self.online_status(ui);
                     self.connections_status(ui);
+                    self.net_highlight_status(ui);
                     // a routing command says what it is doing (the text of its heads-up display, Q-042)
                     if let Some(t) = route::hud::published(ui.ctx()) {
                         ui.separator();
@@ -5942,6 +5957,12 @@ impl TracetiumApp {
                 Action::NetColour(d, at, colour) => {
                     self.set_net_colour(&d, at, colour);
                 }
+                Action::NetClick(d, at, what, add) => {
+                    self.net_click(&d, at, what, add);
+                }
+                Action::NetHighlightClear => {
+                    self.clear_net_highlight();
+                }
                 Action::Grid(d, cmd, at) => self.grid_menu_cmd(&d, cmd, at),
                 Action::GridManager(d, cmd) => self.grid_cmd(&d, cmd),
                 Action::GuideManager(d, cmd) => self.guide_cmd(&d, cmd),
@@ -6228,6 +6249,7 @@ impl TracetiumApp {
         self.store_view_cfgs();
         self.cross_select_sync(ui.ctx());
         self.net_colours_sync(ui.ctx());
+        self.net_highlight_sync(ui.ctx());
     }
 
     /// The quick guides and the welcome tour, with what their buttons ask for.
@@ -8187,6 +8209,7 @@ impl TracetiumApp {
             }
             self.find_text_menu(ui); // Q-408
             self.replace_text_menu(ui); // Q-409
+            self.net_highlight_menu(ui); // Q-386
             // Edit › Select (owner click-test #4 item 1): the area modes act on the next left-drag on a canvas
             ui.add_enabled_ui(self.project.is_some(), |ui| {
                 ui.menu_button("Select", |ui| {
@@ -8220,6 +8243,7 @@ impl TracetiumApp {
                         }
                         ui.close();
                     }
+                    self.select_connection_menu(ui); // Q-386
                     // Q-043 spec §5 (KB-0142): what a changed board shape left outside
                     let board = self.active_board.clone();
                     // Q-371 (P-pcb-0003): the copper connected to the clicked copper object, click after click
@@ -11804,6 +11828,13 @@ impl Viewer<'_> {
             if net_colours::tool_frame(ui, &resp, on, view, c, self.actions, &allow) {
                 *self.tool = None;
             }
+        } else if let Some(Tool::NetClick(what)) = *self.tool {
+            tool_active = true;
+            let allow = |o: &tr_model::sch::SchObject| rf_allows_sheet(&ed.sheet, o);
+            let on = (doc, &ed.sheet);
+            if net_highlight::frame(ui, &resp, on, view, Some(what), self.actions, &allow) {
+                *self.tool = None;
+            }
         } else if probing {
             let ends = cross_probe::tool_frame(ui, &resp, doc, self.actions, |pos| {
                 let allow = |o: &tr_model::sch::SchObject| {
@@ -12542,6 +12573,18 @@ impl Viewer<'_> {
                     }
                 }
             }
+        } else if resp.clicked() && mods.alt && !(mods.ctrl || mods.command) {
+            // Q-386: Alt + click highlights the net; the selection stays
+            let allow = |o: &tr_model::sch::SchObject| rf_allows_sheet(&ed.sheet, o);
+            net_highlight::frame(
+                ui,
+                &resp,
+                (doc, &ed.sheet),
+                view,
+                None,
+                self.actions,
+                &allow,
+            );
         } else if resp.clicked() && !sch_clip::swallow(ui, doc) {
             // click: select the object under the cursor (Shift adds / removes), empty space clears
             if let Some(pos) = resp.interact_pointer_pos() {
@@ -12578,7 +12621,10 @@ impl Viewer<'_> {
                         }
                     }
                     (Some(id), false) => *sel = vec![id],
-                    (None, false) => sel.clear(),
+                    (None, false) => {
+                        sel.clear();
+                        self.actions.push(Action::NetHighlightClear);
+                    }
                     (None, true) => {}
                 }
             }
@@ -13036,6 +13082,8 @@ impl Viewer<'_> {
                     chosen = Some("Clear Filter  Shift+C");
                     ui.close();
                 }
+                let on = !p.net_highlight.nets().is_empty();
+                net_highlight::context_menu(ui, (doc, &ed.sheet), view, on, self.actions);
                 if cross_probe::menu_entry(ui, probe_refused, sel.len()) {
                     self.actions.push(Action::CrossProbe(
                         doc.to_string(),
@@ -13179,6 +13227,18 @@ impl Viewer<'_> {
             tr_render::sheet::paper_colour(&ed.sheet),
             || tr_render::paint_sheet(&painter, view, &ed.sheet),
         );
+        // Q-386: the highlighted net over the dimmed sheet, in the colours the sheet has
+        if let Some(only) = p.net_highlight.picture(doc, ed) {
+            let paper = tr_render::sheet::paper_colour(&ed.sheet);
+            tr_render::net_colours::with_sheet(p.net_colours.sheet(doc), paper, || {
+                net_highlight::paint(
+                    &painter,
+                    view,
+                    (&ed.sheet, &only),
+                    self.filter_panel.mask_level,
+                );
+            });
+        }
         // Q-097: a masked / dimmed result – a veil over the sheet, the matched objects again on top of it
         if let Some(r) = rf
             .as_ref()
@@ -21230,6 +21290,7 @@ pub fn mode_hint(tool: Option<&Tool>, board: bool) -> String {
         Tool::Part(..) => "Part · click places · Space / Shift+Space rotate · X / Y mirror · Tab properties · Esc finish".into(),
         Tool::CrossProbe => cross_probe::HINT.into(),
         Tool::NetColour(c) => net_colours::hint(*c),
+        Tool::NetClick(what) => net_highlight::hint(*what),
         Tool::BoardArrange(_) => {
             "Arrange Within Rectangle · click two opposite corners · right-click / Esc back".into()
         }
