@@ -6437,6 +6437,7 @@ impl TracetiumApp {
                 } else {
                     ui.label(format!("Target: {} (Tab: Properties)", mode.label()));
                 }
+                route::tune::clip_switch(ui, &mut self.board_defaults.tune, kind);
                 ui.label(&ts.status);
                 ui.weak("Click a track, move along it, click to apply · right-click / Esc cancels");
             });

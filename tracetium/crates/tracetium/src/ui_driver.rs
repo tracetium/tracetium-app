@@ -4179,6 +4179,7 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
             Some(v)
         }
         "tune" => route_scripts::tune(arg),
+        "tuneclip" => tune_scripts::tuneclip(arg),
         "pair" => route_scripts::pair(arg),
         "layout" => route_scripts::layout(arg),
         "routepanel" => route_scripts::routepanel(arg),
@@ -26070,3 +26071,4 @@ mod save_scripts;
 mod sheet_grid_scripts;
 #[cfg(test)]
 mod tests;
+mod tune_scripts;

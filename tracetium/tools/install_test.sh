@@ -3712,6 +3712,7 @@ _q42 = {"dragshove": json.load(open(os.path.join(sys.argv[6], "ui_script_dragsho
         "tunepair": json.load(open(os.path.join(sys.argv[6], "ui_script_tunepair.json"))),
         "tuneskew": json.load(open(os.path.join(sys.argv[6], "ui_script_tuneskew.json"))),
         "matched": json.load(open(os.path.join(sys.argv[6], "ui_script_matched.json"))),
+        "tuneclip": json.load(open(os.path.join(sys.argv[6], "ui_script_tuneclip.json"))),
         # Q-051 (router quality) scripts ride the same check: ran to the end, preview times, saved records
         "routemodes": json.load(open(os.path.join(sys.argv[6], "ui_script_routemodes.json"))),
         # Q-095: the router leftovers (accelerators, rule picks, boundaries, blocking rule, lock mark, break)
@@ -3730,6 +3731,8 @@ _q42_want = {"dragshove": (lambda a: a == 4, [_q42_i(10511811, 11299213, 1500000
              "pairarc": (lambda a: a == 8, [_q42_i(2519685, 3228346, 2519685) + _q42_any(1) + _q42_w]),
              "tunepair": (lambda a: a >= 14, [_q42_i(2519685, 3228346, 2519685) + _q42_any(1) + _q42_w]),
              "tuneskew": (lambda a: a >= 10, [_q42_i(2519685, 3228346, 2519685) + _q42_any(1) + _q42_w]),
+             # tuneclip: five full bumps of eight pieces and the ends, the first piece from the SIG pad to the pattern
+             "tuneclip": (lambda a: a == 41, [_q42_i(6300000, 6000000) + _q42_any(1) + _q42_i(6000000, 100000)]),
              # routemodes: the crossing track where Place › Line put it (19.0 mm, 17.8 … 25.4 mm), the first piece
              # from the GND pad, the Stop At First Obstacle piece (its end x is checked below)
              "routemodes": (lambda a: a == 8, [_q42_i(7480315, 7007874, 7480315, 10000000, 100000), _q42_i(5700000, 6000000, 5700000) + _q42_any(1) + _q42_w, _q42_i(5708661, 8503937) + _q42_any(1) + _q42_i(8503937, 100000)]),

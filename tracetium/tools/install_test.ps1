@@ -769,7 +769,7 @@ $rbRows = @($rb.rows)
 foreach ($r in $rbRows) { Write-Host ("Q-042 budget {0,-14} {1,4} updates  p50 {2:F3} ms  p95 {3:F3} ms  max {4:F3} ms  {5}" -f $r.kind, $r.updates, $r.p50_ms, $r.p95_ms, $r.max_ms, $(if ($r.ok) { "ok" } else { "OVER" })) }
 $routeBudgetOk = ($rb.ok -eq $true) -and ($rbRows.Count -eq 7) -and (@($rbRows | Where-Object { ($_.updates -ne 600) -or ($_.p95_ms -ge 16.0) }).Count -eq 0)
 Write-Host "Q-042 route budget $routeBudgetOk (board items $($rb.board.items), import $($rb.board.import_ms) ms)"
-$q42Files = [ordered]@{ dragshove = "ui_script_dragshove.json"; lookahead = "ui_script_lookahead.json"; pairarc = "ui_script_pairarc.json"; tunepair = "ui_script_tunepair.json"; tuneskew = "ui_script_tuneskew.json"; matched = "ui_script_matched.json"; routemodes = "ui_script_routemodes.json"; routekeys = "ui_script_routekeys.json"; gloss = "ui_script_gloss.json"; loopremoval = "ui_script_loopremoval.json"; follow = "ui_script_follow.json"; autotune = "ui_script_autotune.json" }
+$q42Files = [ordered]@{ dragshove = "ui_script_dragshove.json"; lookahead = "ui_script_lookahead.json"; pairarc = "ui_script_pairarc.json"; tunepair = "ui_script_tunepair.json"; tuneskew = "ui_script_tuneskew.json"; matched = "ui_script_matched.json"; tuneclip = "ui_script_tuneclip.json"; routemodes = "ui_script_routemodes.json"; routekeys = "ui_script_routekeys.json"; gloss = "ui_script_gloss.json"; loopremoval = "ui_script_loopremoval.json"; follow = "ui_script_follow.json"; autotune = "ui_script_autotune.json" }
 # records (x1, y1, x2, y2, width in 1e-4 mil): the SIG track the script placed and never moved; the first piece of the
 # dragged GND track (its start stays); the first head piece from the GND pad; the P member's piece from pad P1
 function Get-Q42Pattern([int[]]$head, [int]$anyInts) { [regex]::Escape((Get-I32Pattern $head)) + "[\s\S]{$(4 * $anyInts)}" + [regex]::Escape((Get-I32Pattern @(100000))) }
@@ -779,6 +779,8 @@ $q42Want = @{
   pairarc = @{ min = 8; max = 8; pats = @((Get-Q42Pattern @(2519685, 3228346, 2519685) 1)) }
   tunepair = @{ min = 14; max = 100000; pats = @((Get-Q42Pattern @(2519685, 3228346, 2519685) 1)) }
   tuneskew = @{ min = 10; max = 100000; pats = @((Get-Q42Pattern @(2519685, 3228346, 2519685) 1)) }
+  # tuneclip: five full bumps of eight pieces and the ends, the first piece from the SIG pad to the pattern
+  tuneclip = @{ min = 41; max = 41; pats = @(([regex]::Escape((Get-I32Pattern @(6300000, 6000000))) + "[\s\S]{4}" + [regex]::Escape((Get-I32Pattern @(6000000, 100000))))) }
   # Q-051 routemodes: the crossing track where Place > Line put it, the first piece from the GND pad, the Stop At
   # First Obstacle piece (its end x is checked below)
   routemodes = @{ min = 8; max = 8; pats = @([regex]::Escape((Get-I32Pattern @(7480315, 7007874, 7480315, 10000000, 100000))), (Get-Q42Pattern @(5700000, 6000000, 5700000) 1), ([regex]::Escape((Get-I32Pattern @(5708661, 8503937))) + "[\s\S]{4}" + [regex]::Escape((Get-I32Pattern @(8503937, 100000))))) }
