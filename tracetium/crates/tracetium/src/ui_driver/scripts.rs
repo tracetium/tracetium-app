@@ -7,6 +7,7 @@ use super::*;
 
 mod guide_scripts;
 mod hierarchy_scripts;
+mod lib_update_scripts;
 mod net_colour_scripts;
 mod reposition_scripts;
 mod save_scripts;
@@ -23,6 +24,7 @@ pub(super) const MODULES: &[Lookup] = &[
     hierarchy_scripts::script,
     kicad_scripts::script,
     net_colour_scripts::script,
+    lib_update_scripts::script,
     placetab_scripts::script,
     reposition_scripts::script,
     save_scripts::script,

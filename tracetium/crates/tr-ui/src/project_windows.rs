@@ -149,6 +149,7 @@ impl TracetiumApp {
             entry_sync,
             sheet_choice,
             param_manager,
+            lib_update,
             // what stays: `STAYS` in the test below
             ..
         } = self;
@@ -214,6 +215,8 @@ impl TracetiumApp {
         close_of(drc_run, gone, |r| &r.doc);
         close_of(dfm_run, gone, |r| &r.doc);
 
+        // its rows name objects of the dropped edits; it opens again with one click
+        *lib_update = None;
         if gone != Gone::Project {
             return;
         }
