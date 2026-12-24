@@ -1,18 +1,15 @@
 //! Sheet objects placed in millimetres still meet after save → open. The SchDoc stores every coordinate and every
 //! length on its own 1e-4 mil grid (254 units), so a connection point the program works out from TWO stored numbers
-//! (pin place + pin length, port place + width, symbol corner + size) can land one step beside a wire end that is ONE
-//! stored number. Points connect only when they are equal, so one step is an open connection.
-//!
-//! BROKEN and not covered here: a pin whose end lies left of or below the sheet corner (negative coordinates) and an
-//! entry on the right or bottom edge of a symbol whose corner was set in millimetres on its own can miss by one step.
+//! (pin place + pin length, port place + width, symbol corner + size) could land one step beside a wire end that is ONE
+//! stored number. Points connect only when they are equal, so one step is an open connection (QUEUE Q-282).
 use tr_io_refeda::blank::blank_schdoc_bytes;
 use tr_io_refeda::schdoc::{new, read_schdoc_bytes, write_schdoc};
 use tr_model::sch::{SchId, SchObject, Sheet};
 use tr_model::units::{mil, mm, Coord, Point};
 
-/// The places tried: every 0.05 mm of 10 mm, from 20 mm on.
-fn places() -> impl Iterator<Item = Coord> {
-    (0..200).map(move |i| mm(20.0) + i * mm(0.05))
+/// The places tried: every 0.05 mm of 10 mm, from `first` on.
+fn places(first: f64) -> impl Iterator<Item = Coord> {
+    (0..200).map(move |i| mm(first) + i * mm(0.05))
 }
 
 /// Save the objects as a new sheet with the program's writer and read the file back: the objects in the same order.
@@ -48,17 +45,22 @@ fn wire(at: Point) -> SchObject {
     w
 }
 
-/// Pins of several lengths, made by the program and moved to every place in all four directions, each
+/// Pins of several lengths, made by the program and moved to every place from `first` on in all four directions, each
 /// with a wire on its end: (how many miss the wire after save → open, how many there are, the first that misses).
-fn missed_pins(tag: &str) -> (usize, usize, String) {
+fn missed_pins(tag: &str, first: f64) -> (usize, usize, String) {
     let mut objects = Vec::new();
-    for at in places() {
+    for at in places(first) {
         for length in [mil(100.0), mil(12.3456), mm(2.0), mm(2.5), mm(5.0)] {
             for orientation in 0..4 {
                 let made = new::pin(Point::ORIGIN, "A", "1", length, orientation);
                 let p = placed(made, Point::new(at, at + mm(20.0)));
-                let end = p.pin_end();
-                objects.extend([p, wire(end)]);
+                // and the same pin with the length set afterwards, not rounded
+                let mut long = p.clone();
+                long.pin_length = length;
+                for p in [p, long] {
+                    let end = p.pin_end();
+                    objects.extend([p, wire(end)]);
+                }
             }
         }
     }
@@ -75,14 +77,20 @@ fn missed_pins(tag: &str) -> (usize, usize, String) {
 
 #[test]
 fn a_pin_placed_in_mm_still_meets_the_wire_on_its_end() {
-    let (missed, all, first) = missed_pins("pin");
+    let (missed, all, first) = missed_pins("pin", 20.0);
+    assert_eq!(missed, 0, "of {all}: pin end {first}");
+}
+
+#[test]
+fn a_pin_across_the_sheet_edge_still_meets_the_wire_on_its_end() {
+    let (missed, all, first) = missed_pins("edge", 0.05);
     assert_eq!(missed, 0, "of {all}: pin end {first}");
 }
 
 #[test]
 fn both_ends_of_a_port_placed_in_mm_still_meet_their_wires() {
     let mut objects = Vec::new();
-    for at in places() {
+    for at in places(20.0) {
         let made = new::port_typed(Point::ORIGIN, "P", 0, Some(mm(12.3)));
         let p = placed(made, Point::new(at, at));
         let [a, b] = tr_conn::port_points(&p);
@@ -96,19 +104,25 @@ fn both_ends_of_a_port_placed_in_mm_still_meet_their_wires() {
     assert_eq!(missed, 0, "of {}", back.len() / 3);
 }
 
-/// Symbols 30 mm × 20 mm with one entry on every side and a wire on each entry: how many wires miss.
-fn missed_entries(tag: &str) -> (usize, usize) {
+/// Symbols at 20 mm, `size` large, with one entry on every side and a wire on each entry: how many wires miss.
+fn missed_entries(
+    tag: &str,
+    distance: Coord,
+    corner: impl Fn(Coord) -> Option<Point>,
+) -> (usize, usize) {
     let blank = blank_schdoc_bytes().unwrap();
     let mut sheet = read_schdoc_bytes("Sheet1.SchDoc", &blank).unwrap();
     let mut pairs = Vec::new();
-    for at in places() {
+    for at in places(20.0) {
         let made = new::sheet_symbol(Point::ORIGIN, mm(30.0), mm(20.0), "S", "S.SchDoc").remove(0);
         let mut symbol = placed(made, Point::new(at, at + mm(50.0)));
+        symbol.corner = corner(at).or(symbol.corner);
         let id = SchId(sheet.objects.len() as u32);
         symbol.id = id;
         sheet.objects.push(symbol);
         for side in 0..4 {
             let mut e = new::sheet_entry(id, side, mm(7.5), "E", 0);
+            e.radius = distance;
             e.id = SchId(sheet.objects.len() as u32);
             let place = tr_conn::sheet_entry_point(&sheet, &e).unwrap();
             pairs.push(sheet.objects.len());
@@ -132,6 +146,14 @@ fn missed_entries(tag: &str) -> (usize, usize) {
 
 #[test]
 fn sheet_entries_of_a_symbol_placed_in_mm_still_meet_their_wires() {
-    let (missed, all) = missed_entries("entry");
+    let (missed, all) = missed_entries("entry", mil(300.0), |_| None);
+    assert_eq!(missed, 0, "of {all}");
+}
+
+#[test]
+fn sheet_entries_of_a_symbol_resized_in_mm_still_meet_their_wires() {
+    let (missed, all) = missed_entries("resized", mm(7.5), |at| {
+        Some(Point::new(at + mm(40.0), at + mm(20.0)))
+    });
     assert_eq!(missed, 0, "of {all}");
 }
