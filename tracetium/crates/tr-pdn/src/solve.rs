@@ -1168,48 +1168,59 @@ impl Model {
                 adjacent[b].push(a);
             }
         }
-        let hops = |start: usize, blocked: &dyn Fn(usize) -> bool| {
-            let mut d = vec![usize::MAX; n_nets];
-            d[start] = 0;
+        // every net on some simple path of parts from `start` to one of `targets` through nets not `blocked`: the
+        // nets of the blocks (biconnected pieces) on the way from `start` to each target in the block tree
+        let on_paths = |start: usize, targets: &[bool], blocked: &dyn Fn(usize) -> bool| {
+            let free = |k: usize| k == start || !blocked(k);
+            let pieces = biconnected_blocks(&adjacent, start, &free);
+            // block tree: nets 0..n_nets, blocks after them
+            let mut tree: Vec<Vec<usize>> = vec![Vec::new(); n_nets + pieces.len()];
+            for (bi, piece) in pieces.iter().enumerate() {
+                for &k in piece {
+                    tree[k].push(n_nets + bi);
+                    tree[n_nets + bi].push(k);
+                }
+            }
+            let mut parent = vec![usize::MAX; tree.len()];
+            parent[start] = start;
             let mut queue = std::collections::VecDeque::from([start]);
             while let Some(at) = queue.pop_front() {
-                for &to in &adjacent[at] {
-                    if d[to] == usize::MAX && !blocked(to) {
-                        d[to] = d[at] + 1;
+                for &to in &tree[at] {
+                    if parent[to] == usize::MAX {
+                        parent[to] = at;
                         queue.push_back(to);
                     }
                 }
             }
-            d
-        };
-        // every net on a path of fewest parts from `start` to one of `targets`
-        let on_paths = |start: usize, targets: &[bool], blocked: &dyn Fn(usize) -> bool| {
-            let from = hops(start, blocked);
             let mut on = vec![false; n_nets];
-            for t in (0..n_nets).filter(|&t| targets[t] && from[t] != usize::MAX) {
-                let back = hops(t, &|k| k == start || blocked(k));
-                for k in 0..n_nets {
-                    if from[k] != usize::MAX
-                        && back[k] != usize::MAX
-                        && from[k] + back[k] == from[t]
-                    {
-                        on[k] = true;
+            for t in (0..n_nets).filter(|&t| targets[t] && parent[t] != usize::MAX) {
+                let mut at = t;
+                on[t] = true;
+                while at != start {
+                    at = parent[at];
+                    if at >= n_nets {
+                        for &k in &pieces[at - n_nets] {
+                            on[k] = true;
+                        }
                     }
                 }
             }
             on
         };
-        // a role crosses into a net with a role of its own only on the way of this supply's current: a return on the
-        // paths of fewest parts from its return net to a net where a consumer fed from its output nets ends (an
-        // analog ground behind a ferrite, a power ground behind that), an output on those from its output net to a
-        // net where a consumer returning into its return nets starts (48 V behind a fuse that another supply stands
-        // on); an output never into or through another output (two supplies joined by a diode)
+        // a role crosses into a net with a role of its own only on the way of this supply's current: a return on any
+        // path of parts from its return net to a net where a consumer fed from its output nets ends (an analog
+        // ground behind a ferrite, a power ground behind that, also beside a shorter direct path), an output on any
+        // path from its output net to a net where a consumer returning into its return nets starts (48 V behind a
+        // fuse that another supply stands on); an output never into or through another output (two supplies joined
+        // by a diode). The ends only grow, so the rounds settle; each adds a net or ends.
         for (hi, lo, out, ret) in &feeds {
             let mut out_region = vec![false; n_nets];
             let mut ret_region = vec![false; n_nets];
+            let mut ends_out = vec![false; n_nets];
+            let mut ends_ret = vec![false; n_nets];
+            let mut rounds = 0;
             let (out_reach, ret_reach) = loop {
-                let mut ends_out = vec![false; n_nets];
-                let mut ends_ret = vec![false; n_nets];
+                rounds += 1;
                 for &(x, y) in &consumers {
                     if out_region[x] && !out_region[y] {
                         ends_ret[y] = true;
@@ -1224,7 +1235,17 @@ impl Model {
                     !own_output[to] && (!own_role[to] || way_out[to])
                 });
                 let (r, r_region) = search(*lo, ret, 1, &|to| !own_role[to] || way_ret[to]);
-                if o_region == out_region && r_region == ret_region {
+                let o_region: Vec<bool> = o_region
+                    .iter()
+                    .zip(&out_region)
+                    .map(|(a, b)| *a || *b)
+                    .collect();
+                let r_region: Vec<bool> = r_region
+                    .iter()
+                    .zip(&ret_region)
+                    .map(|(a, b)| *a || *b)
+                    .collect();
+                if (o_region == out_region && r_region == ret_region) || rounds > 2 * n_nets + 2 {
                     break (o, r);
                 }
                 out_region = o_region;
@@ -1776,6 +1797,66 @@ fn dense_solve(mut a: Vec<Vec<f64>>, mut b: Vec<f64>) -> Vec<f64> {
         };
     }
     x
+}
+
+/// Nets of each block (biconnected piece, a single part counted as one) of the graph `adjacent` reachable from
+/// `start` through nets that `free` allows; one net may be in several blocks (a cut net).
+fn biconnected_blocks(
+    adjacent: &[Vec<usize>],
+    start: usize,
+    free: &dyn Fn(usize) -> bool,
+) -> Vec<Vec<usize>> {
+    let n = adjacent.len();
+    let mut depth = vec![usize::MAX; n];
+    let mut low = vec![0usize; n];
+    let mut blocks: Vec<Vec<usize>> = Vec::new();
+    let mut edges: Vec<(usize, usize)> = Vec::new();
+    // (net, parent, next neighbour index, the edge index to the parent skipped once for parallel parts)
+    let mut stack: Vec<(usize, usize, usize, bool)> = vec![(start, usize::MAX, 0, false)];
+    depth[start] = 0;
+    low[start] = 0;
+    while let Some(&mut (at, parent, ref mut next, ref mut skipped)) = stack.last_mut() {
+        if *next < adjacent[at].len() {
+            let to = adjacent[at][*next];
+            *next += 1;
+            if !free(to) {
+                continue;
+            }
+            if to == parent && !*skipped {
+                // the part we came by (a second part between the same nets is a cycle)
+                *skipped = true;
+                continue;
+            }
+            if depth[to] == usize::MAX {
+                depth[to] = depth[at] + 1;
+                low[to] = depth[to];
+                edges.push((at, to));
+                stack.push((to, at, 0, false));
+            } else if depth[to] < depth[at] {
+                low[at] = low[at].min(depth[to]);
+                edges.push((at, to));
+            }
+        } else {
+            stack.pop();
+            if parent != usize::MAX {
+                low[parent] = low[parent].min(low[at]);
+                if low[at] >= depth[parent] {
+                    let mut piece = Vec::new();
+                    while let Some(e) = edges.pop() {
+                        piece.push(e.0);
+                        piece.push(e.1);
+                        if e == (parent, at) {
+                            break;
+                        }
+                    }
+                    piece.sort_unstable();
+                    piece.dedup();
+                    blocks.push(piece);
+                }
+            }
+        }
+    }
+    blocks
 }
 
 /// One way a net is judged (see `Model::judgements`): as an output (slot 0) or as a return net (slot 1).
