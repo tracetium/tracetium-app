@@ -93,6 +93,7 @@ pub mod rules_editor;
 pub mod saveas;
 pub mod sch_clip;
 pub mod sheet_align;
+mod sheet_images;
 mod sheet_props;
 pub mod sheetgrid;
 pub mod sheetnum;
@@ -6182,40 +6183,6 @@ impl TracetiumApp {
     }
 
     /// Place › Part…: default library = the first SchLib of the project, else one next to the project file.
-    /// Decode the embedded images (`Storage` stream) of every newly loaded sheet once and register their textures.
-    fn load_sheet_images(&mut self, ctx: &egui::Context) {
-        let Some(p) = &self.project else {
-            return;
-        };
-        let todo: Vec<String> = p
-            .sheets
-            .iter()
-            .filter(|(d, s)| s.is_ok() && !self.sheet_images.contains_key(*d))
-            .map(|(d, _)| d.clone())
-            .collect();
-        for d in todo {
-            let bytes = std::fs::read(p.resolve(&d)).unwrap_or_default();
-            let mut handles = Vec::new();
-            for im in tr_io_refeda::storage::read_images(&bytes) {
-                // Q-228 (RefEDA "Kind 9"): the alpha-keeping PNG after the stored bitmap when there is one; the
-                // screen shows the pixels unsmoothed (stair steps when zoomed in); outputs get the same pixels
-                if let Some((w, h, rgba)) = decode_rgba(im.picture()) {
-                    let ci =
-                        egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
-                    let h_tex = ctx.load_texture(
-                        format!("sheet-image:{}", im.file_name),
-                        ci,
-                        egui::TextureOptions::NEAREST,
-                    );
-                    tr_render::sheet::register_image(&im.file_name, h_tex.id());
-                    tr_render::sheet::register_image_pixels(&im.file_name, w, h, rgba);
-                    handles.push(h_tex);
-                }
-            }
-            self.sheet_images.insert(d, handles);
-        }
-    }
-
     pub fn open_place_part(&mut self) {
         // a KiCad sheet takes its parts from its own symbols and the project's symbol libraries
         if self.open_kicad_part() {
