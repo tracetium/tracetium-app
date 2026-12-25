@@ -11,7 +11,10 @@
 //! to it); a bottom component's `rotation` is measured as seen from the top
 //! and applied after the flip.
 
-use crate::assembly::{export_assembly_to, BoardSpec, ExportError, ExportReport, Placement, Side};
+use crate::assembly::{
+    export_assembly_to, export_system_to, BoardSpec, ExportError, ExportReport, Placement, Side,
+    SystemBoard, SystemInstance, SystemReport,
+};
 use crate::brep::{Profile, Seg};
 use crate::geom::Transform;
 use crate::p21::StepFile;
@@ -246,7 +249,11 @@ pub fn board_spec(b: &Board, opts: &ModelExportOptions) -> (BoardSpec, Vec<Strin
         }
         let c = h.offset.rotated(Point::ORIGIN, p.rotation);
         let c = pmm(Point::new(p.position.x + c.x, p.position.y + c.y));
-        let name = format!("pad {}", p.name);
+        let part = p.component.and_then(|c| b.component(c));
+        let name = match part {
+            Some(c) => format!("pad {}-{}", c.designator, p.name),
+            None => format!("pad {}", p.name),
+        };
         let dr = match h.kind {
             HoleKind::Round => Drill::Round {
                 x: c[0],
@@ -713,6 +720,108 @@ fn export_board_step_bodies_impl(
     export_common(
         b, models, generated, pls, &mut notes, opts, file_name, timestamp, out,
     )
+}
+
+/// One board document of a multi-board assembly for [`export_system_step`].
+pub struct SystemBoardModel {
+    /// Name of the board in the file (made unique when two boards have the same one).
+    pub name: String,
+    pub board: Board,
+    /// STEP models of the board's bodies by `model_id` (the ids of two boards need not agree).
+    pub models: BTreeMap<String, StepFile>,
+}
+
+/// Several boards with their 3D bodies as one STEP file: the root product `name`, one sub-assembly per instance
+/// (a board entry of the assembly, `transform` = its placement) and in it the board solid and the bodies as
+/// [`export_board_step_bodies`] writes them. The board frame (bottom face at z = 0) is the one of
+/// [`bodies_scene`], so the same placement puts the board where the 3D view shows it. Equal models of different
+/// boards are written once. The report has one entry per board of `boards`.
+pub fn export_system_step(
+    name: &str,
+    boards: Vec<SystemBoardModel>,
+    instances: &[SystemInstance],
+    opts: &ModelExportOptions,
+    file_name: &str,
+    timestamp: &str,
+    out: Option<Box<dyn std::io::Write + Send>>,
+) -> Result<(String, SystemReport), ExportError> {
+    let mut models: BTreeMap<String, StepFile> = BTreeMap::new();
+    let mut names: Vec<String> = vec![name.to_string()];
+    let mut out_boards = vec![];
+    let mut notes = vec![];
+    for (i, b) in boards.into_iter().enumerate() {
+        let (mut spec, mut warn) = board_spec(&b.board, opts);
+        let (mut pls, generated, mut body_notes) = body_placements(&b.board, spec.thickness);
+        warn.append(&mut body_notes);
+        // the board's own model keys → keys of the whole file
+        let mut keys: BTreeMap<String, String> = BTreeMap::new();
+        for (key, file) in b.models.into_iter().chain(generated) {
+            let same = models
+                .iter()
+                .find(|(_, f)| {
+                    f.entities.len() == file.entities.len() && f.entities == file.entities
+                })
+                .map(|(k, _)| k.clone());
+            let global = same.unwrap_or_else(|| {
+                let mut k = key.clone();
+                if models.contains_key(&k) {
+                    k = format!("{key} (board {})", i + 1);
+                }
+                models.insert(k.clone(), file);
+                k
+            });
+            keys.insert(key, global);
+        }
+        // a model this board does not have: never the model another board has under that key
+        let mut skip = vec![];
+        pls.retain_mut(|p| match keys.get(&p.model) {
+            Some(k) => {
+                p.model = k.clone();
+                true
+            }
+            None => {
+                warn.push(format!("{}: model '{}' not provided", p.refdes, p.model));
+                skip.push(p.refdes.clone());
+                false
+            }
+        });
+        let product = unique_name(&b.name, &mut names);
+        spec.name = unique_name(&format!("{product} PCB"), &mut names);
+        out_boards.push(SystemBoard {
+            name: product,
+            board: spec,
+            placements: pls,
+        });
+        notes.push((warn, skip));
+    }
+    let (text, mut rep) = export_system_to(
+        name,
+        &out_boards,
+        instances,
+        &models,
+        file_name,
+        timestamp,
+        out,
+    )?;
+    for (r, (mut warn, skip)) in rep.boards.iter_mut().zip(notes) {
+        if let Ok(r) = r {
+            warn.append(&mut r.warnings);
+            r.warnings = warn;
+            r.skipped.extend(skip);
+        }
+    }
+    Ok((text, rep))
+}
+
+/// `want`, or `want (2)`, `want (3)` … when the name is taken; readers may join products of one name.
+fn unique_name(want: &str, taken: &mut Vec<String>) -> String {
+    let want = if want.is_empty() { "BOARD" } else { want };
+    let name = std::iter::once(want.to_string())
+        .chain((2..).map(|n| format!("{want} ({n})")))
+        .find(|n| !taken.contains(n))
+        .unwrap_or_default();
+    taken.push(name.clone());
+    name
 }
 
 /// 3D view of the board with its bodies: STEP bodies use `meshes` (keyed by

@@ -204,6 +204,14 @@ side); the assembly's space is right-handed with Z up.
     height, it is 10 mm and the application says that this is a guess.
   - The other board stays where it is, also when it is turned. Wires and harness connections place nothing.
 
+- Assembly › Export STEP (also a button of the tab and File › Export › Assembly STEP) writes the boards as one STEP
+  AP214 file, `Project Outputs for <assembly>/STEP/<assembly>.step` beside the assembly: the root product is the
+  assembly, each board entry a sub-assembly instance named by its designator (`MB1`) at the placement above, in it
+  the board solid and every part by its own designator. The board files are read from the disk. A board that cannot
+  be read, the parts without a 3D model, and the holes and cut-outs the board solid cannot have (over the board edge
+  or over another hole) are named in Messages, the first five per board entry, the rest counted. How a particular
+  mechanical CAD shows the names is UNPROVEN; OpenCascade reads names and places as written.
+
 Example: a board 20 mm above the origin, turned half a turn about X (its bottom side up):
 `"origin": [0, 0, 2000000000]`, `"rotation": [[1000000000, 0, 0], [0, -1000000000, 0], [0, 0, -1000000000]]`,
 `"side_up": "bottom"`.
