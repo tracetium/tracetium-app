@@ -250,205 +250,205 @@ pub(crate) fn paste_into(
         })
         .collect();
     let none = None;
-            let nets: (Vec<_>, Vec<_>, Vec<_>, Vec<_>, Vec<_>, Vec<_>) = (
-                clip.tracks
-                    .iter()
-                    .map(|t| net(b, if cu(t.0.layer) { &t.1 } else { &none }))
-                    .collect(),
-                clip.arcs
-                    .iter()
-                    .map(|a| net(b, if cu(a.0.layer) { &a.1 } else { &none }))
-                    .collect(),
-                clip.vias.iter().map(|v| net(b, &v.1)).collect(),
-                clip.pads.iter().map(|p| net(b, &p.1)).collect(),
-                clip.fills
-                    .iter()
-                    .map(|f| net(b, if cu(f.0.layer) { &f.1 } else { &none }))
-                    .collect(),
-                clip.regions
-                    .iter()
-                    .map(|r| net(b, if cu(r.0.layer) { &r.1 } else { &none }))
-                    .collect(),
-            );
-            let mut out: Vec<ObjectId> = Vec::new();
-            let mut added: Vec<usize> = Vec::new();
-            for ((t, _), n) in clip.tracks.iter().zip(&nets.0) {
-                let (start, end) = (mv(t.start), mv(t.end));
-                let id = b.add_track(lay(t.layer), start, end, t.width, lnet(t.layer, *n));
-                if let Some(x) = b.track_mut(id) {
-                    keep_out(&mut x.flags, x.layer, &t.flags);
+    let nets: (Vec<_>, Vec<_>, Vec<_>, Vec<_>, Vec<_>, Vec<_>) = (
+        clip.tracks
+            .iter()
+            .map(|t| net(b, if cu(t.0.layer) { &t.1 } else { &none }))
+            .collect(),
+        clip.arcs
+            .iter()
+            .map(|a| net(b, if cu(a.0.layer) { &a.1 } else { &none }))
+            .collect(),
+        clip.vias.iter().map(|v| net(b, &v.1)).collect(),
+        clip.pads.iter().map(|p| net(b, &p.1)).collect(),
+        clip.fills
+            .iter()
+            .map(|f| net(b, if cu(f.0.layer) { &f.1 } else { &none }))
+            .collect(),
+        clip.regions
+            .iter()
+            .map(|r| net(b, if cu(r.0.layer) { &r.1 } else { &none }))
+            .collect(),
+    );
+    let mut out: Vec<ObjectId> = Vec::new();
+    let mut added: Vec<usize> = Vec::new();
+    for ((t, _), n) in clip.tracks.iter().zip(&nets.0) {
+        let (start, end) = (mv(t.start), mv(t.end));
+        let id = b.add_track(lay(t.layer), start, end, t.width, lnet(t.layer, *n));
+        if let Some(x) = b.track_mut(id) {
+            keep_out(&mut x.flags, x.layer, &t.flags);
+        }
+        out.push(id.into());
+    }
+    for ((a, _), n) in clip.arcs.iter().zip(&nets.1) {
+        let id = b.add_arc(
+            lay(a.layer),
+            mv(a.center),
+            a.radius,
+            a.start_angle,
+            a.end_angle,
+            a.width,
+            lnet(a.layer, *n),
+        );
+        if let Some(x) = b.arc_mut(id) {
+            keep_out(&mut x.flags, x.layer, &a.flags);
+        }
+        out.push(id.into());
+    }
+    for ((v, _), n) in clip.vias.iter().zip(&nets.2) {
+        out.push(
+            b.add_via_span(mv(v.position), v.diameter, v.hole, v.from, v.to, *n)
+                .into(),
+        );
+    }
+    for ((p, _), n) in clip.pads.iter().zip(&nets.3) {
+        let mut like = p.clone();
+        like.net = *n;
+        out.push(b.add_pad_like(&like, mv(p.position), &p.name).into());
+    }
+    for t in &clip.texts {
+        let id = b.add_text(lay(t.layer), mv(t.position), t.height, &t.text);
+        if let Some(x) = b.text_mut(id) {
+            let keep = x.id;
+            *x = t.clone();
+            x.id = keep;
+            x.position = mv(t.position);
+            x.layer = lay(t.layer);
+        }
+        out.push(id.into());
+    }
+    for ((f, _), n) in clip.fills.iter().zip(&nets.4) {
+        let id = b.add_fill(
+            lay(f.layer),
+            mv(f.corner1),
+            mv(f.corner2),
+            f.rotation,
+            lnet(f.layer, *n),
+        );
+        if let Some(x) = b.fill_mut(id) {
+            keep_out(&mut x.flags, x.layer, &f.flags);
+        }
+        out.push(id.into());
+    }
+    for ((r, _), n) in clip.regions.iter().zip(&nets.5) {
+        let mut sh = r.shape.clone();
+        for c in std::iter::once(&mut sh.outer).chain(sh.holes.iter_mut()) {
+            for v in &mut c.vertices {
+                v.p = mv(v.p);
+                if let Some(a) = v.arc.as_mut() {
+                    a.center = mv(a.center);
                 }
-                out.push(id.into());
             }
-            for ((a, _), n) in clip.arcs.iter().zip(&nets.1) {
-                let id = b.add_arc(
-                    lay(a.layer),
-                    mv(a.center),
-                    a.radius,
-                    a.start_angle,
-                    a.end_angle,
-                    a.width,
-                    lnet(a.layer, *n),
-                );
-                if let Some(x) = b.arc_mut(id) {
-                    keep_out(&mut x.flags, x.layer, &a.flags);
-                }
-                out.push(id.into());
+        }
+        let id = b.add_region(lay(r.layer), sh, r.kind, lnet(r.layer, *n));
+        if let Some(x) = b.region_mut(id) {
+            keep_out(&mut x.flags, x.layer, &r.flags);
+        }
+        out.push(id.into());
+    }
+    // components (UX baseline gap 7b): a copy with every part, nets by name, the next free designator
+    let mut taken: std::collections::HashSet<String> = b
+        .board()
+        .components()
+        .iter()
+        .map(|c| c.designator.clone())
+        .collect();
+    for cc in &clip.components {
+        let des = if opts.duplicate_designator {
+            cc.comp.designator.clone()
+        } else {
+            next_free_designator(&cc.comp.designator, &taken)
+        };
+        taken.insert(des.clone());
+        let netn = net;
+        let mut parts = cc.parts.clone();
+        for (x, n) in parts.pads.iter_mut().zip(&cc.pad_nets) {
+            x.net = netn(b, n);
+        }
+        // nets by name; a copy is no SmartUnion member
+        for (x, n) in parts.tracks.iter_mut().zip(&cc.track_nets) {
+            x.net = netn(b, n);
+            x.union_index = 0;
+        }
+        for (x, n) in parts.arcs.iter_mut().zip(&cc.arc_nets) {
+            x.net = netn(b, n);
+            x.union_index = 0;
+        }
+        for (x, n) in parts.fills.iter_mut().zip(&cc.fill_nets) {
+            x.net = netn(b, n);
+        }
+        for (x, n) in parts.regions.iter_mut().zip(&cc.region_nets) {
+            x.net = netn(b, n);
+        }
+        for t in parts.texts.iter_mut() {
+            // a designator text holding the designator itself follows the new one (".Designator" stays)
+            if t.role == tr_model::TextRole::Designator && t.text == cc.comp.designator {
+                t.text = des.clone();
             }
-            for ((v, _), n) in clip.vias.iter().zip(&nets.2) {
-                out.push(
-                    b.add_via_span(mv(v.position), v.diameter, v.hole, v.from, v.to, *n)
-                        .into(),
-                );
+        }
+        if opts.add_to_class {
+            for cl in &cc.classes {
+                b.add_to_component_class(cl, &des);
             }
-            for ((p, _), n) in clip.pads.iter().zip(&nets.3) {
-                let mut like = p.clone();
-                like.net = *n;
-                out.push(b.add_pad_like(&like, mv(p.position), &p.name).into());
+        }
+        let mut comp = cc.comp.clone();
+        comp.designator = des;
+        let id = b.add_component_copy(&comp, &parts);
+        b.translate(id, offset);
+        out.push(id.into());
+    }
+    for (d, r) in dims {
+        let k = b.add_dimension(d, r);
+        b.translate_dimension(k, offset);
+        added.push(k);
+    }
+    // polygon pours: outline, settings, flags and copper of the source; net by name (paste on
+    // the current layer: a pour that leaves copper has no net); an auto-named copy is named by the scheme,
+    // another name gets the first free `_<n>` suffix (ASSUMPTION: the reference's naming of a pasted pour is
+    // UNVERIFIED); the copy is the last of its layer's pour order
+    for (p, n) in &clip.polygons {
+        let layer = lay(p.layer);
+        let netid = if cu(p.layer) { net(b, n) } else { None };
+        let netid = lnet(p.layer, netid);
+        let name = if p.auto_name {
+            b.board().free_polygon_name(layer, netid)
+        } else {
+            let taken = |x: &str| b.board().polygons().iter().any(|q| q.name == x);
+            if taken(&p.name) {
+                (1..)
+                    .map(|k| format!("{}_{k}", p.name))
+                    .find(|x| !taken(x))
+                    .expect("free name")
+            } else {
+                p.name.clone()
             }
-            for t in &clip.texts {
-                let id = b.add_text(lay(t.layer), mv(t.position), t.height, &t.text);
-                if let Some(x) = b.text_mut(id) {
-                    let keep = x.id;
-                    *x = t.clone();
-                    x.id = keep;
-                    x.position = mv(t.position);
-                    x.layer = lay(t.layer);
-                }
-                out.push(id.into());
-            }
-            for ((f, _), n) in clip.fills.iter().zip(&nets.4) {
-                let id = b.add_fill(
-                    lay(f.layer),
-                    mv(f.corner1),
-                    mv(f.corner2),
-                    f.rotation,
-                    lnet(f.layer, *n),
-                );
-                if let Some(x) = b.fill_mut(id) {
-                    keep_out(&mut x.flags, x.layer, &f.flags);
-                }
-                out.push(id.into());
-            }
-            for ((r, _), n) in clip.regions.iter().zip(&nets.5) {
-                let mut sh = r.shape.clone();
-                for c in std::iter::once(&mut sh.outer).chain(sh.holes.iter_mut()) {
-                    for v in &mut c.vertices {
-                        v.p = mv(v.p);
-                        if let Some(a) = v.arc.as_mut() {
-                            a.center = mv(a.center);
-                        }
-                    }
-                }
-                let id = b.add_region(lay(r.layer), sh, r.kind, lnet(r.layer, *n));
-                if let Some(x) = b.region_mut(id) {
-                    keep_out(&mut x.flags, x.layer, &r.flags);
-                }
-                out.push(id.into());
-            }
-            // components (UX baseline gap 7b): a copy with every part, nets by name, the next free designator
-            let mut taken: std::collections::HashSet<String> = b
-                .board()
-                .components()
-                .iter()
-                .map(|c| c.designator.clone())
-                .collect();
-            for cc in &clip.components {
-                let des = if opts.duplicate_designator {
-                    cc.comp.designator.clone()
-                } else {
-                    next_free_designator(&cc.comp.designator, &taken)
-                };
-                taken.insert(des.clone());
-                let netn = net;
-                let mut parts = cc.parts.clone();
-                for (x, n) in parts.pads.iter_mut().zip(&cc.pad_nets) {
-                    x.net = netn(b, n);
-                }
-                // nets by name; a copy is no SmartUnion member
-                for (x, n) in parts.tracks.iter_mut().zip(&cc.track_nets) {
-                    x.net = netn(b, n);
-                    x.union_index = 0;
-                }
-                for (x, n) in parts.arcs.iter_mut().zip(&cc.arc_nets) {
-                    x.net = netn(b, n);
-                    x.union_index = 0;
-                }
-                for (x, n) in parts.fills.iter_mut().zip(&cc.fill_nets) {
-                    x.net = netn(b, n);
-                }
-                for (x, n) in parts.regions.iter_mut().zip(&cc.region_nets) {
-                    x.net = netn(b, n);
-                }
-                for t in parts.texts.iter_mut() {
-                    // a designator text holding the designator itself follows the new one (".Designator" stays)
-                    if t.role == tr_model::TextRole::Designator && t.text == cc.comp.designator {
-                        t.text = des.clone();
-                    }
-                }
-                if opts.add_to_class {
-                    for cl in &cc.classes {
-                        b.add_to_component_class(cl, &des);
-                    }
-                }
-                let mut comp = cc.comp.clone();
-                comp.designator = des;
-                let id = b.add_component_copy(&comp, &parts);
-                b.translate(id, offset);
-                out.push(id.into());
-            }
-            for (d, r) in dims {
-                let k = b.add_dimension(d, r);
-                b.translate_dimension(k, offset);
-                added.push(k);
-            }
-            // polygon pours: outline, settings, flags and copper of the source; net by name (paste on
-            // the current layer: a pour that leaves copper has no net); an auto-named copy is named by the scheme,
-            // another name gets the first free `_<n>` suffix (ASSUMPTION: the reference's naming of a pasted pour is
-            // UNVERIFIED); the copy is the last of its layer's pour order
-            for (p, n) in &clip.polygons {
-                let layer = lay(p.layer);
-                let netid = if cu(p.layer) { net(b, n) } else { None };
-                let netid = lnet(p.layer, netid);
-                let name = if p.auto_name {
-                    b.board().free_polygon_name(layer, netid)
-                } else {
-                    let taken = |x: &str| b.board().polygons().iter().any(|q| q.name == x);
-                    if taken(&p.name) {
-                        (1..)
-                            .map(|k| format!("{}_{k}", p.name))
-                            .find(|x| !taken(x))
-                            .expect("free name")
-                    } else {
-                        p.name.clone()
-                    }
-                };
-                let last = b
-                    .board()
-                    .polygons()
-                    .iter()
-                    .filter(|q| q.layer == layer)
-                    .map(|q| q.settings.priority + 1)
-                    .max()
-                    .unwrap_or(0);
-                let mut settings = p.settings;
-                settings.priority = last;
-                let id = b.add_polygon(&name, layer, p.outline.clone(), netid, settings);
-                if let Some(x) = b.polygon_mut(id) {
-                    x.fill = if layer == p.layer {
-                        p.fill.clone()
-                    } else {
-                        None
-                    };
-                    x.flags = p.flags;
-                    x.shelved = p.shelved;
-                    x.auto_name = p.auto_name;
-                    x.ignore_violations = p.ignore_violations;
-                }
-                b.translate(id, offset);
-                out.push(id.into());
-            }
-            (out, added)
+        };
+        let last = b
+            .board()
+            .polygons()
+            .iter()
+            .filter(|q| q.layer == layer)
+            .map(|q| q.settings.priority + 1)
+            .max()
+            .unwrap_or(0);
+        let mut settings = p.settings;
+        settings.priority = last;
+        let id = b.add_polygon(&name, layer, p.outline.clone(), netid, settings);
+        if let Some(x) = b.polygon_mut(id) {
+            x.fill = if layer == p.layer {
+                p.fill.clone()
+            } else {
+                None
+            };
+            x.flags = p.flags;
+            x.shelved = p.shelved;
+            x.auto_name = p.auto_name;
+            x.ignore_violations = p.ignore_violations;
+        }
+        b.translate(id, offset);
+        out.push(id.into());
+    }
+    (out, added)
 }
 
 /// A board with an undo history (moves).
