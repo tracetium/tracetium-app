@@ -102,6 +102,7 @@ mod recent_dialog;
 pub mod release;
 pub mod replace_text;
 pub mod route;
+pub mod route_cmds;
 pub mod rules_editor;
 pub mod saveas;
 pub mod sch_clip;
@@ -1887,6 +1888,8 @@ pub struct TracetiumApp {
     pub autotune: Option<route::AutoTuneWindow>,
     /// Tools › Polygon Pours › Polygon Manager… window (QUEUE Q-023).
     pub pour_manager: Option<pour_manager::PourManager>,
+    /// Q-507: the open Route › Fanout window.
+    pub fanout: Option<route_cmds::fanout::Window>,
     /// Q-102: the Edit Net window (right-click › Net Actions › Edit Net…).
     pub edit_net: Option<editnet::EditNet>,
     /// Wall times of the router sessions' preview updates of this run, per session kind (Q-042 spec §7).
@@ -2063,6 +2066,7 @@ impl TracetiumApp {
             matched: None,
             autotune: None,
             pour_manager: None,
+            fanout: None,
             edit_net: None,
             preview_times: route::PreviewTimes::default(),
             drc_run: None,
@@ -6134,6 +6138,7 @@ impl TracetiumApp {
         self.layer_stack_window(ui);
         self.rules_editor_window(ui);
         self.drc_dialog_window(ui);
+        self.fanout_window(ui);
         self.matched_lengths_window(ui);
         self.auto_tune_window(ui);
         self.pour_manager_window(ui);
@@ -9923,6 +9928,7 @@ impl TracetiumApp {
                 }
             });
         });
+        self.route_menu(ui);
         ui.menu_button("Reports", |ui| {
             let board = self.active_board.clone();
             // Q-145 (P-pcb-0435): point-to-point measurement on the board in front
@@ -19262,6 +19268,7 @@ impl Viewer<'_> {
             };
             ui.memory_mut(|m| m.data.insert_temp(hint_id, hint));
         }
+        route_cmds::fanout::paint(ui, &painter, view, doc);
         // Q-395: the marker of the relative origin
         board_origin::paint(ui, &painter, view, doc, lb.board());
         // violation markers of the board's last design rule check (violations.rs)

@@ -51,6 +51,7 @@ mod board_properties;
 mod board_q109;
 mod board_q126;
 mod board_q136;
+mod board_route_menu;
 mod board_rq115;
 mod board_rq126;
 mod board_rq136;
