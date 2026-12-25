@@ -224,3 +224,200 @@ fn a_kicad_board_keeps_its_waiting_zone_and_its_filter_after_the_save() {
     assert_eq!(*ids, [track_now.id.0, zone_now.id.0].into());
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// Two crossing tracks of different nets (a short the rule check lists), saved. Returns their ids too.
+fn short_circuit(h: &mut App) -> Vec<ObjectId> {
+    let at = |x: f64, y: f64| Point::new(mil(x), mil(y));
+    edit(h, |b| {
+        let (n1, n2) = (b.net("X1"), b.net("X2"));
+        let top = Layer::Copper(0);
+        b.add_track(top, at(900., 60.), at(1000., 60.), mil(10.0), Some(n1));
+        b.add_track(top, at(950., 20.), at(950., 100.), mil(10.0), Some(n2));
+    });
+    save(h);
+    the_short(h)
+}
+
+fn the_short(h: &App) -> Vec<ObjectId> {
+    let t = board(h).tracks().iter();
+    let ours = |t: &&tr_model::Track| t.start.x >= mil(900.0) && t.end.y <= mil(100.0);
+    t.filter(ours).map(|t| t.id.into()).collect()
+}
+
+/// Line of Messages that points at all of `objects`.
+fn line_of(h: &App, objects: &[ObjectId]) -> Option<usize> {
+    use tr_ui::messages::Target::Board;
+    let mut lines = 0..h.state().messages.len();
+    lines.find(|i| match h.state().message_target(*i) {
+        Some(Board { objects: o, .. }) => objects.iter().all(|id| o.contains(id)),
+        _ => false,
+    })
+}
+
+fn selected(h: &App) -> Vec<ObjectId> {
+    let p = h.state().project.as_ref().unwrap();
+    p.board_selection[DOC].clone()
+}
+
+/// Save All leaves the rows of the last check in Messages; a double-click or F3 has to select what the row names.
+#[test]
+fn a_messages_row_selects_the_same_objects_after_save_all() {
+    let mut h = harness("messages");
+    let old = short_circuit(&mut h);
+    assert!(h.state_mut().drc_start(DOC) && h.state_mut().drc_wait());
+    let row = line_of(&h, &old).expect("the row of the short");
+    assert!(h.state_mut().message_jump(row));
+    assert_eq!(selected(&h), old);
+    delete_a_track(&mut h);
+    h.state_mut().save_all();
+    // before the next frame too
+    let now = the_short(&h);
+    assert_ne!(now, old, "the save moved the ids");
+    assert!(h.state_mut().message_jump(row));
+    assert_eq!(selected(&h), now);
+}
+
+/// Both checks work on a copy of the board made when they start; the board is saved while they run.
+#[test]
+fn a_check_that_runs_during_the_save_names_the_present_objects() {
+    let mut h = harness("running");
+    let old = short_circuit(&mut h);
+    delete_a_track(&mut h);
+    assert!(h.state_mut().drc_start(DOC));
+    let p = h.state_mut().project.as_mut().unwrap();
+    p.save_board(DOC).unwrap();
+    assert!(h.state_mut().drc_wait());
+    let now = the_short(&h);
+    assert_ne!(now, old, "the save moved the ids");
+    let p = h.state().project.as_ref().unwrap();
+    let mut found = p.drc[DOC].result.violations.iter();
+    assert!(found.any(|v| now.iter().all(|id| v.objects.contains(id))));
+    let row = line_of(&h, &now).expect("the row of the short");
+    assert!(h.state_mut().message_jump(row));
+    assert_eq!(selected(&h), now);
+
+    // the finished DFM check follows the next save, a check that runs during it as well
+    let profile = h.state().dfm_profiles().0[0].id.clone();
+    let places = |h: &App| -> Vec<(String, Vec<tr_model::Rect>)> {
+        let p = h.state().project.as_ref().unwrap();
+        let v = p.dfm[DOC].result.findings.iter().map(|f| &f.violation);
+        let bx = |id: &ObjectId| tr_render::board_pick::object_box(board(h), *id);
+        v.map(|v| (v.message.clone(), v.objects.iter().map(bx).collect()))
+            .collect()
+    };
+    h.state_mut().dfm_start(DOC, &profile).unwrap();
+    assert!(h.state_mut().dfm_wait());
+    let before = places(&h);
+    assert!(before.iter().any(|(_, b)| !b.is_empty()));
+    let at = |x: f64| Point::new(mil(x), mil(60.0));
+    edit(&mut h, |b| {
+        b.add_track(Layer::Copper(1), at(20.0), at(60.0), mil(10.0), None)
+    });
+    save(&mut h);
+    assert_eq!(places(&h), before, "after the save");
+    let old = the_short(&h);
+    delete_a_track(&mut h);
+    h.state_mut().dfm_start(DOC, &profile).unwrap();
+    let p = h.state_mut().project.as_mut().unwrap();
+    p.save_board(DOC).unwrap();
+    assert!(h.state_mut().dfm_wait());
+    assert_ne!(the_short(&h), old);
+    let gone = places(&h);
+    // (the deleted track may have had findings of its own)
+    assert!(
+        !gone.is_empty() && gone.iter().all(|f| before.contains(f)),
+        "{gone:?}"
+    );
+}
+
+/// Polygon Pour Manager with a change that waits for Apply, a pour deleted on the board, a save: the change stays with
+/// its pour.
+#[test]
+fn a_change_waiting_in_the_pour_manager_stays_with_its_pour_after_the_save() {
+    let mut h = harness("manager");
+    for (n, x) in [("A", 900.0), ("B", 1200.0), ("C", 1500.0)] {
+        add_pour(&mut h, n, x);
+    }
+    save(&mut h);
+    let id = |h: &App, n: &str| {
+        let pours = board(h).polygons();
+        pours.iter().find(|p| p.name == n).unwrap().id
+    };
+    h.state_mut().open_pour_manager(DOC);
+    let (a, b) = (id(&h, "A"), id(&h, "B"));
+    let m = h.state_mut().pour_manager.as_mut().unwrap();
+    m.rename(b, "B2");
+    m.selected = vec![a, b];
+    edit(&mut h, |x| x.remove(a)).unwrap();
+    save(&mut h);
+    let mut m = h.state_mut().pour_manager.take().unwrap();
+    assert!(m.pending());
+    assert_eq!(m.selected, [id(&h, "B")]);
+    assert_eq!(h.state_mut().apply_pour_manager(&mut m), 1);
+    let names = board(&h).polygons().iter().map(|p| p.name.clone());
+    let names: Vec<_> = names.filter(|n| n.len() < 3).collect();
+    assert_eq!(names, ["B2", "C"]);
+}
+
+/// The Edit Net window and Assign Net… stay open over a save.
+#[test]
+fn edit_net_and_assign_net_keep_their_net_and_pour_after_the_save() {
+    let mut h = harness("net");
+    add_pour(&mut h, "P", 900.0);
+    save(&mut h);
+    let net = board(&h).nets().iter().last().unwrap().clone();
+    assert!(h.state_mut().open_edit_net(DOC, net.id));
+    let old = board(&h)
+        .polygons()
+        .iter()
+        .find(|p| p.name == "P")
+        .unwrap()
+        .id;
+    h.state_mut().pour_net_pick = Some((DOC.into(), vec![old]));
+    delete_a_track(&mut h);
+    save(&mut h);
+    let w = h.state().edit_net.clone().expect("the window stays");
+    assert_eq!(board(&h).net(w.net).unwrap().name, net.name);
+    let now = board(&h)
+        .polygons()
+        .iter()
+        .find(|p| p.name == "P")
+        .unwrap()
+        .id;
+    assert_ne!(now, old, "the save moved the id");
+    assert_eq!(h.state().pour_net_pick, Some((DOC.into(), vec![now])));
+}
+
+/// An edit that waits in the rules editor goes to its rule, not to the one that has its old id now.
+#[test]
+fn an_edit_waiting_in_the_rules_editor_stays_with_its_rule_after_the_save() {
+    let mut h = harness("rules");
+    save(&mut h);
+    h.state_mut().open_rules_editor(DOC);
+    let names = |h: &App| -> Vec<(String, String)> {
+        let r = board(h).rules().iter().filter(|r| !r.is_derived());
+        let comment = |r: &tr_model::Rule| {
+            let found = r.raw.iter().find(|(k, _)| k == "COMMENT");
+            found.map_or(String::new(), |(_, v)| v.clone())
+        };
+        r.map(|r| (r.name.clone(), comment(r))).collect()
+    };
+    let before = names(&h);
+    assert!(before.len() > 1);
+    let w = h.state_mut().rules_editor.as_mut().unwrap();
+    let rule = w.rules.iter_mut().find(|r| r.name() == before[0].0);
+    let rule = rule.unwrap();
+    rule.raw.retain(|(k, _)| k != "COMMENT");
+    rule.raw.push(("COMMENT".into(), "edited".into()));
+    let old = rule.id;
+    delete_a_track(&mut h);
+    save(&mut h);
+    let w = h.state().rules_editor.as_ref().expect("the window stays");
+    let rule = w.rules.iter().find(|r| r.name() == before[0].0).unwrap();
+    assert_ne!(rule.id, old, "the save moved the id");
+    assert!(w.pending() && !w.stale(board(&h)));
+    assert!(h.state_mut().rules_apply(true, true));
+    let mut want = before;
+    want[0].1 = "edited".into();
+    assert_eq!(names(&h), want);
+}

@@ -949,7 +949,7 @@ impl OpenProject {
         }
         k.boards.insert(doc.to_string(), fresh);
         if let Some(ids) = new_ids {
-            self.follow_new_ids(doc, &ids);
+            self.follow_new_ids(doc, ids);
         }
         let rules_note = if project_text.is_some() {
             format!(

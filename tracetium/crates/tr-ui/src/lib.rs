@@ -5510,6 +5510,7 @@ impl TracetiumApp {
             self.placement_paused,
         );
         self.egui_ctx = Some(ui.ctx().clone());
+        self.follow_moved_ids();
         // Q-032: designators of multi-part components drawn in this frame use the user's suffix preference
         tr_model::sch::set_part_suffix_style(self.autosave.prefs.part_suffix);
         self.clipboard.reset_designators = self.autosave.prefs.reset_designators_on_paste;

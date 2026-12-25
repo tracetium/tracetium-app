@@ -142,6 +142,8 @@ pub struct OpenProject {
     pub cross: crate::cross_map::CrossCache,
     /// What Cross Select Mode has carried over ([`crate::cross_select`]). Session state.
     pub(crate) cross_seen: Option<crate::cross_select::Seen>,
+    /// Boards read again after a save, for what the application itself keeps by id ([`crate::new_ids`]).
+    pub(crate) moved_ids: Vec<(String, std::sync::Arc<crate::new_ids::NewIds>)>,
 }
 
 /// Board view layer state (RefEDA: layer tabs at the bottom, View Configuration panel, single-layer mode Shift+S).
@@ -373,6 +375,7 @@ impl OpenProject {
             conn_ui: Default::default(),
             conn_defaults: Default::default(),
             loads: 0,
+            moved_ids: Vec::new(),
             cross: Default::default(),
             cross_seen: None,
             kicad,
@@ -503,7 +506,7 @@ impl OpenProject {
                     .map_err(|e| format!("re-read after save – {}: {e}", path.display()))?;
             let ids = crate::new_ids::read_again(lb, board);
             lb.stats = rs;
-            self.follow_new_ids(doc, &ids);
+            self.follow_new_ids(doc, ids);
             return Ok(format!(
                 "Saved {} ({} objects changed, {} added, {} deleted; undo history starts again after adding / deleting)",
                 path.display(),

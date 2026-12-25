@@ -124,6 +124,9 @@ impl Targets {
             .map(|(i, t)| (if i >= gone.end { i - gone.len() } else { i }, t))
             .collect();
     }
+    pub(crate) fn iter_mut(&mut self) -> impl Iterator<Item = &mut Target> {
+        self.0.values_mut().map(|(_, t)| t)
+    }
     pub fn len(&self) -> usize {
         self.0.len()
     }
@@ -840,6 +843,7 @@ pub fn panel(ui: &mut egui::Ui, lines: &[String], targets: &Targets) -> Option<P
 impl crate::TracetiumApp {
     /// Replace the Messages lines with `msgs`, keeping their targets for the jump.
     pub fn set_messages(&mut self, msgs: Vec<Message>) {
+        self.follow_moved_ids(); // the new rows name objects of the present boards
         self.messages = self.message_targets.replace(msgs);
     }
 
@@ -870,6 +874,7 @@ impl crate::TracetiumApp {
     /// view zooms so the finding fills a third of it and the rest is dimmed. Returns false when the line has no
     /// target or its document does not load (nothing changes then).
     pub fn message_jump(&mut self, line: usize) -> bool {
+        self.follow_moved_ids();
         let Some(target) = self.message_target(line).cloned() else {
             return false;
         };
