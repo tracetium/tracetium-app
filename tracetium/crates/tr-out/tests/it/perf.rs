@@ -55,7 +55,7 @@ fn stretch_200k_objects_recorded() {
 /// Documentation PDF (all layer pages + 2 assembly pages) for the 20k-object board. Budget 1 s release
 /// (provisional – no PDF budget in the brief; recorded in REPORT.md).
 #[test]
-fn pdf_20k_objects_recorded() {
+fn timing_pdf_20k_objects_recorded() {
     let b = synth_board(42, 6, 20_000);
     let t = Instant::now();
     let pdf = tr_out::pdf::documentation_pdf(&b);
@@ -82,7 +82,7 @@ fn pdf_20k_objects_recorded() {
 
 /// IPC-2581C document of the 20k-object board. Provisional budget 1 s release (recorded in REPORT.md).
 #[test]
-fn ipc2581_20k_objects_recorded() {
+fn timing_ipc2581_20k_objects_recorded() {
     let b = synth_board(42, 6, 20_000);
     let v = Default::default();
     let mut best = u128::MAX;
@@ -105,7 +105,7 @@ fn ipc2581_20k_objects_recorded() {
 
 /// ODB++ job (all files, uncompressed tar) of the 20k-object board. Provisional budget 1 s release.
 #[test]
-fn odbpp_20k_objects_recorded() {
+fn timing_odbpp_20k_objects_recorded() {
     let b = synth_board(42, 6, 20_000);
     let mut best = u128::MAX;
     let mut len = 0;
@@ -166,7 +166,7 @@ fn output_package_complete() {
 /// Text-heavy silkscreen: 20 000 texts of 6–8 characters (≈ 400 k strokes) on the top silk. Budget 1 s release
 /// (provisional, lane-set; recorded in REPORT.md).
 #[test]
-fn text_heavy_silk() {
+fn timing_text_heavy_silk() {
     use tr_model::{units::mm, BoardBuilder, Contour, Layer, Point, Rect, Side};
     let mut b = BoardBuilder::new(2, mm(1.6));
     b.outline(Contour::rect(Rect::new(
@@ -199,7 +199,7 @@ fn text_heavy_silk() {
 /// Full Gerber + drill set with EVERY through-hole pad flagged `remove_unused_inner` (the connectivity search of
 /// `tr_out::unused` on all inner signal layers). Same 1 s budget as the plain set.
 #[test]
-fn budget_20k_objects_unused_inner_pads() {
+fn timing_budget_20k_objects_unused_inner_pads() {
     let b = tr_out::synth::with_unused_inner_removed(synth_board(42, 6, 20_000));
     let ths = b.pads().iter().filter(|p| !p.is_smd()).count();
     let removed: usize = (1..5)
@@ -228,7 +228,7 @@ fn budget_20k_objects_unused_inner_pads() {
 /// budget 200 ms release. The synthetic generator gives one generator kind of R0805 a chamfered pin 1 (a second land
 /// under the same footprint name), so the only findings are `LandDiffers` on pin 1 of R0805 parts.
 #[test]
-fn footprint_check_20k_objects_recorded() {
+fn timing_footprint_check_20k_objects_recorded() {
     let b = synth_board(42, 6, 20_000);
     let mut best = u128::MAX;
     let mut findings = 0;
@@ -265,7 +265,7 @@ fn footprint_check_20k_objects_recorded() {
 /// ODB++ (it used to clip each side three times). Recorded: the package with the clip vs without it – the extra
 /// must stay about one clip (both sides in parallel), well under the three clips it used to be.
 #[test]
-fn output_package_with_clip_recorded() {
+fn timing_output_package_with_clip_recorded() {
     let release = !cfg!(debug_assertions);
     let (b, v) = tr_out::synth::synth_board_variant(42, 6, 20_000);
     let o = Default::default();

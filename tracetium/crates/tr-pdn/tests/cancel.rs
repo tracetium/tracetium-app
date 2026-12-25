@@ -125,7 +125,7 @@ fn plane(edge_mm: f64, strips: usize) -> DcProblem {
 }
 
 #[test]
-fn a_token_cancelled_before_the_start_stops_at_once() {
+fn timing_a_token_cancelled_before_the_start_stops_at_once() {
     let token = CancelToken::new();
     token.cancel();
     assert!(token.is_cancelled());

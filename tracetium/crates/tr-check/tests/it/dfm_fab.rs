@@ -537,7 +537,7 @@ fn the_strokes_of_a_thin_text_are_one_finding() {
 }
 /// Budget: the files of the largest synthetic board are read and checked in under ten seconds (release build).
 #[test]
-fn budget_the_files_of_the_largest_synthetic_board() {
+fn timing_budget_the_files_of_the_largest_synthetic_board() {
     let s = tr_geom::synth::generate(&tr_geom::synth::GenSpec::budget());
     let files = files_of(&s.board);
     let profile = tr_check::dfm::bundled_profiles()

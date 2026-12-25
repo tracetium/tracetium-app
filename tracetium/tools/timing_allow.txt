@@ -4,9 +4,14 @@ tracetium/crates/tr-3d/src/facemesh.rs::phase_grace_counts_cpu_time_not_wall_tim
 tracetium/crates/tr-3d/tests/it/robust.rs::own_mesher_budget_cuts_refinement_short  # asserts compare triangle counts; times are printed
 tracetium/crates/tr-3d/tests/it/tess.rs::cloned_faces_are_meshed_once  # prints a time only, no time assert
 tracetium/crates/tr-3d/tests/it/view.rs::stl_fallback_through_cache  # clock only makes a unique temp folder name
+tracetium/crates/tr-conn/tests/it/cross.rs::measure_the_mapping_of_a_large_project  # ignored measurement: prints the best compile and mapping times, asserts only one component per part
 tracetium/crates/tr-geom/tests/it/block_edit.rs::block_edits_live_equal_check_all  # prints a time only, no time assert
 tracetium/crates/tr-geom/tests/it/flip.rs::component_moves_rotations_flips_live_equal_check_all  # prints a time only, no time assert
 tracetium/crates/tr-geom/tests/it/routed.rs::budget_routed_board_checks_and_pours  # prints a time only, no time assert
+tracetium/crates/tr-pdn/tests/cancel.rs::a_token_cancelled_from_another_thread_ends_a_running_solve  # checks that a cancel ends the solve; the 30 s bound only catches a solve that ignores the cancel, a timing_ name would drop it from the CI run
+tracetium/crates/tr-pdn/tests/dc_review.rs::nine_hundred_vias_are_solved_and_timed  # ignored measurement: prints node count and solve time, asserts only the 900 barrels
+tracetium/crates/tr-pdn/tests/dc_solver.rs::a_plane_with_over_200k_nodes_is_solved_and_timed  # ignored measurement: prints solve time and residual, asserts only the node count
+tracetium/crates/tr-render/tests/it/board_cull.rs::measure_the_time_of_a_frame  # ignored measurement: prints median frame times and GPU bytes with and without culling
 tracetium/crates/tr-route/tests/it/diffpair.rs::blocked_lead_in_finds_a_gateway  # prints a time only, no time assert
 tracetium/crates/tr-route/tests/it/diffpair.rs::pair_tune_session_tunes_an_existing_pair  # prints a time only, no time assert
 tracetium/crates/tr-route/tests/it/diffpair_shove.rs::pair_shove_limit_stops_before_locked_copper  # prints a time only, no time assert
@@ -21,6 +26,8 @@ tracetium/crates/tr-route/tests/it/shove.rs::shove_limit_stops_head_before_locke
 tracetium/crates/tr-route/tests/it/shove.rs::shove_limits_keep_arc_corners  # prints a time only, no time assert
 tracetium/crates/tr-route/tests/it/tune.rs::tune_session_places_meanders_in_the_dragged_region  # prints a time only, no time assert
 tracetium/crates/tr-ui/tests/app/connections_q123.rs::a_drag_opening_a_ring_of_anti_pads_joins_the_plane_while_the_button_is_down  # clock bounds a poll loop (timeout), the asserts check the result
+tracetium/crates/tr-ui/tests/app/param_manager.rs::five_hundred_parts_lay_out_only_what_is_in_view  # times of open, frame and apply are printed; the asserts check visible cell count and applied parameters
 tracetium/crates/tr-ui/tests/app/view3d.rs::corpus_board_scene_timing  # prints a time only, no time assert
 tracetium/crates/tr-ui/tests/gpu3d.rs::corpus_board_gpu_frame_time  # prints a time only, no time assert
+tracetium/crates/tr-ui/tests/gpu3d/board2d.rs::measure_the_time_of_a_large_board  # ignored measurement: prints frame times and bytes handed to the card, asserts nothing on time
 tracetium/crates/xcheck-lout/tests/it/planes.rs::budget_board_plane_differences_are_spoke_only  # prints a time only, no time assert
