@@ -164,6 +164,7 @@ impl TracetiumApp {
             sheet_choice,
             make_pcblib,
             make_schlib,
+            body_side,
             param_manager,
             lib_update,
             variants_window,
@@ -304,6 +305,7 @@ impl TracetiumApp {
         *sheet_choice = None;
         *make_pcblib = None;
         *make_schlib = None;
+        *body_side = None;
         *param_manager = None;
         *variants_window = None;
         *variants_undo = None;

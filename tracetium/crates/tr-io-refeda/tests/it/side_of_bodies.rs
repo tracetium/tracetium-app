@@ -108,12 +108,17 @@ fn copies_moves_and_flips_keep_the_side_of_the_editor() {
     let mut b = BoardBuilder::from_board(board);
     let (t1, b1, b2) = (part(&b, "T1"), part(&b, "B1"), part(&b, "B2"));
     put_right(&mut b, b1);
-    let (c, parts) = {
+    let (c, mut parts) = {
         let brd = b.board();
         (brd.component(b1).unwrap().clone(), brd.component_parts(b1))
     };
     let mut c2 = c.clone();
     c2.designator = "B3".into();
+    for t in &mut parts.texts {
+        if t.role == tr_model::TextRole::Designator {
+            t.text = "B3".into();
+        }
+    }
     let b3 = b.add_component_copy(&c2, &parts);
     b.translate(b3, tr_model::Point::new(tr_model::units::mil(2000.0), 0));
     b.rotate_component(b1, c.position, 90.0);

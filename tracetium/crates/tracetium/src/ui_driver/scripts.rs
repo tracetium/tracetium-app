@@ -5,6 +5,7 @@
 //! branches that each add a module do not conflict. `cargo fmt` puts the lines back in order after such a merge.
 use super::*;
 
+mod body_side_scripts;
 mod class_scripts;
 mod compare_scripts;
 mod component_rule_check_scripts;
@@ -12,7 +13,6 @@ mod cursor_scripts;
 mod dimension_scripts;
 mod dxf_scripts;
 mod flip_scripts;
-mod body_side_scripts;
 mod guide_scripts;
 mod hierarchy_scripts;
 mod ibom_scripts;

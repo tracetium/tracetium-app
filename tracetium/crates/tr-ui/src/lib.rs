@@ -1928,6 +1928,8 @@ pub struct TracetiumApp {
     pub copy_room: Option<copy_room::Window>,
     /// Q-488: Make Schematic Library, while open.
     pub make_schlib: Option<make_schlib::MakeSchLib>,
+    /// Q-493: 3D Bodies to Component Side, while open.
+    pub body_side: Option<body_side::BodySide>,
     /// The open Project › Project Options window (QUEUE Q-054 phase 7).
     pub project_options: Option<projopts::ProjectOptionsDialog>,
     /// Accept Changes of the Annotate window: the annotation's Engineering Change Order (Q-073).
@@ -2152,6 +2154,7 @@ impl TracetiumApp {
             make_pcblib: None,
             copy_room: None,
             make_schlib: None,
+            body_side: None,
             project_options: None,
             annotate_eco: None,
             back_annotate: None,
@@ -6378,6 +6381,7 @@ impl TracetiumApp {
         self.make_pcblib_window(ui);
         self.copy_room_window(ui);
         self.make_schlib_window(ui);
+        self.body_side_window(ui);
         self.project_options_window(ui);
         self.annotate_eco_window(ui);
         self.back_annotate_window(ui);
