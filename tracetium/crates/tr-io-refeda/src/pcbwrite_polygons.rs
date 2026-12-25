@@ -143,7 +143,8 @@ pub(super) fn patch_polygon_records(
             }
         }
         if o.name != p.name {
-            set_or_add_key(&mut body, "NAME", &p.name);
+            remove_key(&mut body, "%UTF8%NAME"); // a copy of the old name would win on reading
+            set_or_add_key(&mut body, "NAME", &crate::polygon_name::encode(&p.name)?);
         }
         let (so, sp) = (&o.settings, &p.settings);
         if so.priority != sp.priority {
