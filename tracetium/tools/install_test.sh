@@ -1308,9 +1308,15 @@ pdnerr_ok = pdnerr_ok and not os.path.exists(os.path.join(_pdn_e, "Power.TrPdn")
 pdnsch_ok, _pdn_s = _pdn("ui_script_pdnsch.json", "sample_pdnsch", "PowerSheets")
 _pdnsch_html, pdnsch_drops, _pdnsch_known = _pdn_report(_pdn_s, "PowerSheets")
 pdnsch_ok = pdnsch_ok and _pdnsch_known and "Schematic and board differ" not in _pdnsch_html
-sheets_ok = sheets_ok and pdn_ok and pdnerr_ok and pdnsch_ok
-note_sheets("install_test.sh sheets_ok = sheets_ok and pdn_ok and pdnerr_ok and pdnsch_ok")
-print("Power Analysis pdn", pdn_ok, "drops in mV", pdn_drops, "pdnerr", pdnerr_ok, "pdnsch", pdnsch_ok, pdnsch_drops, file=sys.stderr)
+# pdnz – the impedance of a rail: the values the board does not give are saved with the setup, the load too
+pdnz_ok, _pdn_z = _pdn("ui_script_pdnz.json", "sample_pdnz", "PowerPlanes")
+_pdnz_file = os.path.join(_pdn_z, "PowerPlanes.TrPdn")
+_pdnz_set = json.load(open(_pdnz_file, encoding="utf-8")).get("impedance", []) if os.path.exists(_pdnz_file) else []
+pdnz_ok = pdnz_ok and len(_pdnz_set) == 1 and _pdnz_set[0]["load"]["designator"] == "U1"
+pdnz_ok = pdnz_ok and [c["esr_uohm"] for c in _pdnz_set[0]["capacitors"]] == [5000, 20000, 20000, 20000]
+sheets_ok = sheets_ok and pdn_ok and pdnerr_ok and pdnsch_ok and pdnz_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and pdn_ok and pdnerr_ok and pdnsch_ok and pdnz_ok")
+print("Power Analysis pdn", pdn_ok, "drops in mV", pdn_drops, "pdnerr", pdnerr_ok, "pdnsch", pdnsch_ok, pdnsch_drops, "pdnz", pdnz_ok, file=sys.stderr)
 # QUEUE Q-033: electrical grid while dragging / pasting (file units of 10 mil, Snap Grid 10 mil): the pasted copy of R1
 # sits at 300,160 (its pin 1 end on the junction; the grid alone gives 299,162), the dragged R1 at 500,240 (pin 2 end on
 # the SIG port; the grid alone gives 499,242)

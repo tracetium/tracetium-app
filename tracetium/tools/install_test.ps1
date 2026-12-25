@@ -1777,9 +1777,17 @@ $pdnschText = Read-PdnPage (Join-Path (Join-Path $Out "sample_pdnsch") "PowerShe
 $pdnschDrops = @(Get-PdnDrops $pdnschText)
 $pdnschOk = (Test-PdnStep "ui_script_pdnsch.json" "sample_pdnsch" "PowerSheets") -and (Test-PdnDrops $pdnschDrops)
 $pdnschOk = $pdnschOk -and -not $pdnschText.Contains("Schematic and board differ")
-$sheetsOk = $sheetsOk -and $pdnOk -and $pdnerrOk -and $pdnschOk
-Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $pdnOk -and $pdnerrOk -and $pdnschOk'
-Write-Host "Power Analysis pdn $pdnOk drops in mV $($pdnDrops -join ', ') pdnerr $pdnerrOk pdnsch $pdnschOk $($pdnschDrops -join ', ')"
+# pdnz - the impedance of a rail: the values the board does not give are saved with the setup, the load too
+$pdnzFile = Join-Path (Join-Path (Join-Path $Out "sample_pdnz") "PowerPlanes") "PowerPlanes.TrPdn"
+$pdnzOk = (Test-PdnStep "ui_script_pdnz.json" "sample_pdnz" "PowerPlanes") -and (Test-Path $pdnzFile)
+if ($pdnzOk) {
+    $pdnzSet = @((Read-Json $pdnzFile).impedance)
+    $pdnzEsr = @($pdnzSet[0].capacitors | ForEach-Object { $_.esr_uohm }) -join ","
+    $pdnzOk = ($pdnzSet.Count -eq 1) -and ($pdnzSet[0].load.designator -eq "U1") -and ($pdnzEsr -eq "5000,20000,20000,20000")
+}
+$sheetsOk = $sheetsOk -and $pdnOk -and $pdnerrOk -and $pdnschOk -and $pdnzOk
+Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $pdnOk -and $pdnerrOk -and $pdnschOk -and $pdnzOk'
+Write-Host "Power Analysis pdn $pdnOk drops in mV $($pdnDrops -join ', ') pdnerr $pdnerrOk pdnsch $pdnschOk $($pdnschDrops -join ', ') pdnz $pdnzOk"
 # QUEUE Q-033: electrical grid while dragging / pasting (file units of 10 mil, Snap Grid 10 mil): the pasted copy of R1
 # sits at 300,160 (its pin 1 end on the junction; the grid alone gives 299,162), the dragged R1 at 500,240 (pin 2 end on
 # the SIG port; the grid alone gives 499,242)
