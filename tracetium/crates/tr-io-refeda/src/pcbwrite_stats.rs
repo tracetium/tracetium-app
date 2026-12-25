@@ -20,7 +20,7 @@ pub struct PcbWriteStats {
     pub deleted: usize,
     /// An object reads back under another id than the written board has it, whatever the counts say.
     pub renumbered: bool,
-    /// Damaged parts of the file that were kept as they are, one sentence each.
+    /// What the user has to know, one sentence each: damaged parts that were kept as they are, texts aligned anew.
     pub notes: Vec<String>,
 }
 
