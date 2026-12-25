@@ -4051,6 +4051,56 @@ mbrec_ok = _mr_files == [True] * 4 and all(u.get("ok") is True and u.get("steps_
 print("Q-262 autosave_assembly", mbrec_ok, [f'{u.get("steps_done")}/{u.get("steps_total")}' for u in umr], "restored, backup, no copy, boards unchanged", _mr_files, file=sys.stderr)
 sheets_ok = sheets_ok and mbrec_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and mbrec_ok")
+# Assembly › Connect with Harness: mbharn – the script opens Stack.TrMbd, puts a harness in the place of the direct
+# connection between J1 of both boards, adds the same harness file once more and removes that entry. Here: the saved
+# assembly has no connection and one harness W1 plugged into both connectors; its file has the connectors P1 and P2 and
+# one wire for each pin, from P1 to P2, named after the nets of MB1; the board files are only read
+umhn = json.load(open(os.path.join(sys.argv[6], "ui_script_mbharn.json")))
+_mhn_dir = os.path.join(sys.argv[6], "sample_mbharn")
+def _mhn_read(*path):
+    try:
+        return json.loads(open(os.path.join(_mhn_dir, *path), "rb").read().decode("utf-8", "replace"))
+    except (OSError, ValueError):
+        return {}
+_mhn = _mhn_read("Stack.TrMbd")
+_mhn_h = _mhn_read("Harnesses", "W1.TrHar")
+_mhn_p = {c.get("id"): c.get("designator") for c in _mhn_h.get("connectors", [])}
+_mhn_b = {b.get("id"): b.get("designator") for b in _mhn.get("boards", [])}
+_mhn_c = {c.get("id"): "%s:%s" % (_mhn_b.get(c.get("board")), c.get("designator")) for c in _mhn.get("connectors", [])}
+_mhn_uses = [[h.get("designator"), h.get("file"), sorted([_mhn_p.get(e[0]), _mhn_c.get(e[1])] for e in h.get("ends", []))] for h in _mhn.get("harnesses", [])]
+_mhn_wires = sorted([_mhn_p.get(w["from"][0]), w["from"][1], _mhn_p.get(w["to"][0]), w["to"][1], w["signal"]] for w in _mhn_h.get("wires", []))
+_mhn_file = (_mhn.get("connections") == [] and _mhn_uses == [["W1", "Harnesses/W1.TrHar", [["P1", "MB1:J1"], ["P2", "MB2:J1"]]]]
+             and _mhn_wires == [["P1", "1", "P2", "1", "VIN"], ["P1", "2", "P2", "2", "GND"], ["P1", "3", "P2", "3", "SIG"]])
+_mhn_sha = lambda n: _hl_hash.sha256(open(os.path.join(_mhn_dir, n), "rb").read()).hexdigest() if os.path.exists(os.path.join(_mhn_dir, n)) else ""
+_mhn_read_only = all(_mhn_sha(n) == v for n, v in _mq_want.items())
+mbharn_ok = _mhn_file and _mhn_read_only and umhn.get("ok") is True and umhn.get("steps_done") == umhn.get("steps_total")
+print("mbharn", mbharn_ok, umhn.get("steps_done"), "/", umhn.get("steps_total"), "harnesses", _mhn_uses, "wires", _mhn_wires, "file", _mhn_file, "boards unchanged", _mhn_read_only, file=sys.stderr)
+sheets_ok = sheets_ok and mbharn_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and mbharn_ok")
+# QUEUE Q-237: mbcollide – two boards of an assembly at the same place are named as a collision under the 3D view, 20 mm
+# up there is none, with Stop at Collisions MB2 stops in front of MB1 (all asserted by the script). Here:
+# Stack/Stack.TrMbd read – MB1 at the origin, MB2 at [0, 0, 1.51 mm] (10 pm units), neither turned; the screenshot is a
+# PNG file; the four board project files are only read (the fixture texts of mbblock)
+umcl = json.load(open(os.path.join(sys.argv[6], "ui_script_mbcollide.json")))
+_mcl_dir = os.path.join(sys.argv[6], "sample_mbcollide")
+_mcl_path = os.path.join(_mcl_dir, "Stack", "Stack.TrMbd")
+_mcl_text = open(_mcl_path, "rb").read().decode("utf-8", "replace") if os.path.exists(_mcl_path) else ""
+try:
+    _mcl = json.loads(_mcl_text)
+except ValueError:
+    _mcl = {}
+_mcl_boards = sorted([b.get("designator"), (b.get("transform") or {}).get("origin"), (b.get("transform") or {}).get("rotation")] for b in _mcl.get("boards", []))
+_mcl_unit = [[1000000000, 0, 0], [0, 1000000000, 0], [0, 0, 1000000000]]
+_mcl_file = _mcl_boards == [["MB1", [0, 0, 0], _mcl_unit], ["MB2", [0, 0, 151000000], _mcl_unit]]
+_mcl_png_path = os.path.join(_mcl_dir, "mbcollide.png")
+_mcl_png = open(_mcl_png_path, "rb").read() if os.path.exists(_mcl_png_path) else b""
+_mcl_shot = _mcl_png[:8] == b"\x89PNG\r\n\x1a\n" and len(_mcl_png) > 5000
+_mcl_sha = lambda n: _hl_hash.sha256(open(os.path.join(_mcl_dir, n), "rb").read()).hexdigest() if os.path.exists(os.path.join(_mcl_dir, n)) else ""
+_mcl_read_only = all(_mcl_sha(n) == v for n, v in _mq_want.items())
+mbcollide_ok = (_mcl_file and _mcl_shot and _mcl_read_only and umcl.get("ok") is True and umcl.get("steps_done") == umcl.get("steps_total"))
+print("Q-237 mbcollide", mbcollide_ok, umcl.get("steps_done"), "/", umcl.get("steps_total"), "placements", [b[:2] for b in _mcl_boards], "file", _mcl_file, "screenshot", _mcl_shot, len(_mcl_png), "boards unchanged", _mcl_read_only, file=sys.stderr)
+sheets_ok = sheets_ok and mbcollide_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and mbcollide_ok")
 # QUEUE R-Q-115 (review S1-1): rq115 – the via placed with 0.65 / 0.35 mm typed is saved with exactly those sizes:
 # x / y (1000, 401.5748) mil (the click on the 0.1 mm snap grid), diameter 255906, hole 137795 (1e-4 mil)
 urq115 = json.load(open(os.path.join(sys.argv[6], "ui_script_rq115.json")))

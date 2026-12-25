@@ -2,11 +2,12 @@
 //! the rule of a port dropped on a port.
 
 use tr_model::assembly::{Assembly, ConnectionKind};
+use tr_model::assembly_harness::HarnessUse;
 use tr_model::assembly_view::{
     layout, port_drop, snap, PortDrop, Side, BLOCK_GAP, BLOCK_WIDTH, GRID, HEADER, MIN_HEIGHT,
     PORT_PITCH, STUB,
 };
-use tr_model::our_id::{OurId, SeededIds};
+use tr_model::our_id::{self, IdKind, OurId, SeededIds};
 
 const STEP: i64 = BLOCK_WIDTH + BLOCK_GAP;
 
@@ -503,4 +504,96 @@ fn one_stored_place_keeps_the_row_of_the_others() {
         let at = view.block(s.boards[n]).unwrap().at;
         assert_eq!(at, [n as i64 * STEP, 0]);
     }
+}
+
+/// Plugs a harness entry into `connectors`.
+fn harness(s: &mut Sample, connectors: &[OurId]) -> OurId {
+    let name = s.asm.next_harness_designator();
+    let mut h = HarnessUse::new(&mut s.ids, &name, "cables/A.TrHar");
+    for c in connectors {
+        let end = our_id::mint(IdKind::HarnessConnector, &mut s.ids);
+        h.plug(end, Some(*c));
+    }
+    let id = h.id();
+    s.asm.restore_harness(h).unwrap();
+    id
+}
+
+#[test]
+fn a_harness_joins_the_ports_it_is_plugged_into() {
+    let mut s = boards(3);
+    let ends = [
+        s.connector(0, "J1"),
+        s.connector(1, "P1"),
+        s.connector(2, "X1"),
+    ];
+    let free = s.connector(2, "X2");
+    let two = harness(&mut s, &ends[..2]);
+    let three = harness(&mut s, &ends);
+    let one = harness(&mut s, &[free]);
+    harness(&mut s, &[]);
+    let view = layout(&s.asm);
+    assert_eq!(
+        view.cables.len(),
+        3,
+        "the one plugged into nothing is left out"
+    );
+    let cable = |id| view.cables.iter().find(|c| c.harness == id).unwrap();
+    let port = |c| view.port(c).unwrap().1;
+
+    let mut want: Vec<_> = ends[..2]
+        .iter()
+        .map(|c| (port(*c).at, port(*c).side))
+        .collect();
+    let mut got = cable(two).ends.clone();
+    want.sort_by_key(|e| e.0);
+    got.sort_by_key(|e| e.0);
+    assert_eq!(got, want);
+    // the ports face each other, so the meeting point is half-way between the blocks
+    assert_eq!(
+        [port(ends[0]).side, port(ends[1]).side],
+        [Side::Right, Side::Left]
+    );
+    assert_eq!(cable(two).hub[0], BLOCK_WIDTH + BLOCK_GAP / 2);
+    assert_eq!(cable(three).ends.len(), 3);
+    let x2 = port(free);
+    assert!(x2.connected);
+    let out = if x2.side == Side::Right { STUB } else { -STUB };
+    assert_eq!(cable(one).hub, [x2.at[0] + out, x2.at[1]]);
+}
+
+#[test]
+fn many_boards_joined_by_harnesses_are_arranged_as_with_direct_connections() {
+    let sample = |cables: bool| {
+        let mut s = boards(5);
+        for k in 1..5 {
+            let (a, b) = (s.connector(0, &format!("J{k}")), s.connector(k, "P1"));
+            if cables {
+                harness(&mut s, &[a, b]);
+            } else {
+                s.direct(a, b);
+            }
+        }
+        let places: Vec<_> = layout(&s.asm).blocks.into_iter().map(|b| b.at).collect();
+        places
+    };
+    assert_eq!(sample(true), sample(false));
+}
+
+#[test]
+fn a_port_with_a_harness_takes_no_direct_connection() {
+    let mut s = boards(2);
+    let (j1, p1, p2) = (
+        s.connector(0, "J1"),
+        s.connector(1, "P1"),
+        s.connector(1, "P2"),
+    );
+    harness(&mut s, &[p1]);
+    for (from, onto) in [(j1, p1), (p1, j1)] {
+        assert_eq!(
+            port_drop(&s.asm, from, onto),
+            PortDrop::Refused("harness W1 is plugged into MB2:P1".to_string())
+        );
+    }
+    assert_eq!(port_drop(&s.asm, j1, p2), PortDrop::Connect);
 }

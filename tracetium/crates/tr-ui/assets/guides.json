@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "revision": 3,
+  "revision": 4,
   "groups": [
     {
       "title": "First steps",
@@ -153,6 +153,7 @@
             {"text": "Choose the connectors of the boards. The likely ones are ticked and each says why; correct the ticks and press Import. Show all components also offers a motor or a battery.", "menu": ["Assembly", "Import Connectors…"]},
             {"text": "Join the connectors: in the block view drag one onto the other. Or select both in the Connectors table (Ctrl+click the second one).", "menu": ["Assembly", "Connect Direct"]},
             {"text": "Click the connection to see its pin map. Pins with the same number are joined at first; a list in the column Pin B changes a pair."},
+            {"text": "For a cable between two boards select the connection, or both connectors. The command makes a harness file that joins the same pairs of pins.", "menu": ["Assembly", "Connect with Harness"]},
             {"text": "Check the connectors, the pins and the joined nets. A double-click on a line in Messages shows the place.", "menu": ["Assembly", "Check Assembly"]},
             {"text": "Choose Show: 3D above the document to see the boards in space. Select a board: this command puts it where its connectors plug into the board it is connected to.", "menu": ["Assembly", "Put on Connected Board"]},
             {"text": "Correct the distance in Z, or set the whole placement of a board joined by a cable. It stops in front of another board, and the line under the view names everything that collides.", "menu": ["Assembly", "Board Placement…"]},
