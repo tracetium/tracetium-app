@@ -1288,6 +1288,14 @@ sheetfrom_ok = sheetfrom_saved == [True] * 3 and usf382.get("ok") is True and us
 sheets_ok = sheets_ok and sheetfrom_ok
 note_sheets("install_test.sh Q-382 sheetfrom_ok")
 print("Q-382 sheetfrom", sheetfrom_saved, usf382.get("steps_done"), "/", usf382.get("steps_total"), file=sys.stderr)
+# QUEUE Q-493: makepcblib – Make PCB Library: Demo.PcbLib with the two footprints of the board, in the project once
+umf493 = json.load(open(os.path.join(sys.argv[6], "ui_script_makepcblib.json")))
+_mf493 = [open(os.path.join(sys.argv[6], "sample_makepcblib", f), "rb").read() for f in ("Demo.PcbLib", "Demo.PrjPcb")]
+makepcblib_saved = [_mf493[0].count(b"|PATTERN=R0603|"), _mf493[0].count(b"|PATTERN=MH|"), _mf493[1].count(b"DocumentPath=Demo.PcbLib")]
+makepcblib_ok = makepcblib_saved == [1, 1, 1] and umf493.get("ok") is True and umf493.get("steps_done") == umf493.get("steps_total")
+sheets_ok = sheets_ok and makepcblib_ok
+note_sheets("install_test.sh Q-493 makepcblib_ok")
+print("Q-493 makepcblib", makepcblib_saved, umf493.get("steps_done"), "/", umf493.get("steps_total"), file=sys.stderr)
 # QUEUE Q-017: wire modes on Top.SchDoc (file units of 10 mil) – 45 Degree End wire with the last segment undone, an
 # Any Angle wire and an Auto Wire routed orthogonally round the sheet symbol (100..300 x 400..500)
 uwm17 = json.load(open(os.path.join(sys.argv[6], "ui_script_wiremode.json")))
