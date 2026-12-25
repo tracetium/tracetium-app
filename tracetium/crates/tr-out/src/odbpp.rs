@@ -1435,8 +1435,8 @@ pub struct OdbOptions {
     /// Clip the silkscreen layers at the solder-mask openings like the Gerber set does with
     /// [`crate::FabOptions::silk_clip`] (run 23); `None` = silk as drawn.
     pub silk_clip: Option<crate::silk_clip::ClipOptions>,
-    /// The paste layers leave out the parts this variant does not fit, as in the Gerber files. Everything else,
-    /// the component layers too, lists every part.
+    /// The paste layers leave out the parts this variant does not fit, as in the Gerber files, and the
+    /// component layers mark them. Everything else lists every part.
     pub variant: crate::assembly::Variant,
 }
 
@@ -2155,6 +2155,10 @@ pub(crate) fn odbpp_cached(
             });
             b.extend_from_slice(if thru { b";0=2,1=" } else { b";0=1,1=" });
             crate::fmt::push_mm_fixed(&mut b, h.max(0), 4);
+            // `.no_pop` and `.comp_ignore`, both without a value: a part the variant leaves out (measured in RefEDA 26)
+            if omit.contains(&c.id) {
+                b.extend_from_slice(b",2,3");
+            }
             b.extend_from_slice(b",5=0\n");
             match &c.user_parameters {
                 // the file's own parameter list (RefEDA PcbDoc): RefEDA writes exactly these, in file order
