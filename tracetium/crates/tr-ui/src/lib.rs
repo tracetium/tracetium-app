@@ -16,6 +16,7 @@ pub mod assembly_canvas;
 pub mod assembly_cmds;
 pub mod assembly_doc;
 pub mod assembly_props;
+pub mod assembly_recovery;
 pub mod autosave;
 pub mod backannot;
 pub mod board_gpu;
@@ -4596,6 +4597,7 @@ impl TracetiumApp {
         if !self.assembly_docs.contains_key(&key) {
             let doc = assembly_doc::AssemblyDoc::open(&abs)?;
             self.assembly_docs.insert(key.clone(), doc);
+            self.assembly_copy_offer(&key);
         }
         self.show_assembly(&key);
         // Q-262: File › Recent Projects and the Start page list assemblies too (one most-recent-first list)
@@ -6295,6 +6297,7 @@ impl TracetiumApp {
             && (self.exit_confirmed || !self.any_unsaved())
         {
             self.autosave_clear();
+            self.assembly_copies_clear();
         }
         if ui.input(|i| i.viewport().close_requested())
             && self.draft_cmd.is_none()

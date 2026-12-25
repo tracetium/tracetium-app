@@ -465,7 +465,7 @@ pub(super) fn new_assembly(dir: &std::path::Path, name: &str) -> Vec<(String, St
 
 /// The Add Board Project window, opened by the steps `open`, takes the board project `<p>.kicad_pro` of `dir` as
 /// the board `d`.
-fn add_board(
+pub(super) fn add_board(
     dir: &std::path::Path,
     open: Vec<(String, Step)>,
     d: &str,
