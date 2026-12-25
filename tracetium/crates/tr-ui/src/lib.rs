@@ -135,6 +135,7 @@ pub mod sheetgrid;
 pub mod sheetnum;
 pub mod snippets;
 pub mod symwizard;
+pub mod spreadsheet_csv;
 pub mod syncopts;
 mod system_texts;
 pub mod textbench;
@@ -164,6 +165,7 @@ use sheet_props::{
     no_erc_properties, off_sheet_style_combo, pin_properties, power_port_properties,
     power_style_combo, text_frame_properties, text_string_properties,
 };
+use spreadsheet_csv::CsvReader;
 use std::path::{Path, PathBuf};
 use tr_model::sch::DocKind;
 
@@ -6802,7 +6804,23 @@ impl TracetiumApp {
         }
     }
 
+    /// The output files of `kind` as programs read them (a CSV without the UTF-8 mark): the File menu, OutJob,
+    /// Release and the tools of an agent.
     pub fn generate_outputs(&mut self, doc: &str, kind: OutputKind) -> Vec<std::path::PathBuf> {
+        self.write_outputs(doc, kind, CsvReader::Program)
+    }
+
+    /// Reports › Bill of Materials: the files of [`OutputKind::Bom`], the CSV with the UTF-8 mark for a spreadsheet.
+    pub fn bom_report(&mut self, doc: &str) -> Vec<std::path::PathBuf> {
+        self.write_outputs(doc, OutputKind::Bom, CsvReader::Person)
+    }
+
+    fn write_outputs(
+        &mut self,
+        doc: &str,
+        kind: OutputKind,
+        reader: CsvReader,
+    ) -> Vec<std::path::PathBuf> {
         let Some(p) = self.project.as_mut() else {
             return Vec::new();
         };
@@ -7195,9 +7213,9 @@ impl TracetiumApp {
             self.messages = vec![format!("[Error] {}: {e}", dir.display())];
             return Vec::new();
         }
-        for f in &files {
+        for f in files {
             let path = dir.join(&f.name);
-            match std::fs::write(&path, &f.bytes) {
+            match std::fs::write(&path, reader.bytes(&f.name, f.bytes)) {
                 Ok(()) => written.push(path),
                 Err(e) => msgs.push(format!("[Error] {}: {e}", path.display())),
             }
@@ -7400,7 +7418,7 @@ impl TracetiumApp {
         let mut written = Vec::new();
         for v in &names {
             self.variant = v.clone();
-            let files = self.generate_outputs(doc, OutputKind::Bom);
+            let files = self.bom_report(doc);
             // move into BOM/<variant>/
             for f in files {
                 let dir = f
@@ -10248,7 +10266,7 @@ impl TracetiumApp {
                 .clicked()
             {
                 if let Some(b) = board.clone() {
-                    self.generate_outputs(&b, OutputKind::Bom);
+                    self.bom_report(&b);
                 }
                 ui.close();
             }

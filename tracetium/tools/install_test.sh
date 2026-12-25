@@ -333,7 +333,9 @@ note_sheets("install_test.sh sheets_ok = sheets_ok and up.get(\"ok\") is True an
 ubr = json.load(open(os.path.join(sys.argv[6], "ui_script_boardreports.json")))
 def _report_rows(name):
     path = os.path.join(sys.argv[6], "sample_boardreports", "Project Outputs for Demo", name + ".csv")
-    return [l.split(",") for l in open(path, encoding="utf-8").read().splitlines()] if os.path.exists(path) else []
+    raw = open(path, "rb").read() if os.path.exists(path) else b""
+    # a CSV for a spreadsheet starts with the UTF-8 mark; without it the rows count as missing
+    return [l.split(",") for l in raw[3:].decode("utf-8").splitlines()] if raw[:3] == b"\xef\xbb\xbf" else []
 _br_general = _report_rows("Board Information - Demo - General")
 _br_holes = _report_rows("Board Information - Demo - Holes")
 _br_nets = _report_rows("Net Lengths - Demo - Nets")
@@ -1894,7 +1896,8 @@ m1_outputs = ["%TF.FileFunction,Copper,L1,Top" in _m1o_rd("Gerber", "copper_l1.g
               "%TF.FileFunction,Copper,L2,Bot" in _m1o_rd("Gerber", "copper_l2.gbr") and "%TO.N,GND*%" in _m1o_rd("Gerber", "copper_l2.gbr") and "%TO.N,VCC*%" not in _m1o_rd("Gerber", "copper_l2.gbr"),
               "T1C0.711200" in _m1o_drl and "X51.000000Y51.000000" in _m1o_drl and "X63.500000Y51.000000" in _m1o_drl and len(_re.findall(r"(?m)^X[0-9.]+Y[0-9.]+$", _m1o_drl)) == 3,
               _m1o_pp[:1] == ["Designator"] and sorted(_m1o_pp[1:]) == sorted(f"R{i}" for i in range(1, 21)),
-              any(l.startswith("1,20,") and ",R0603," in l and "R1, R2, " in l and "R20" in l for l in _m1o_rd("BOM", "PCB1 BOM.csv").splitlines()),
+              # the BOM of the Reports menu is for a spreadsheet: it starts with the UTF-8 mark, the pick and place file does not
+              _m1o_rd("BOM", "PCB1 BOM.csv").startswith("\ufeff") and any(l.startswith("1,20,") and ",R0603," in l and "R1, R2, " in l and "R20" in l for l in _m1o_rd("BOM", "PCB1 BOM.csv").splitlines()),
               _m1o_pdf[:5] == b"%PDF-" and len(_re.findall(rb"/Type\s*/Page\b", _m1o_pdf)) >= 2]
 sheets_ok = sheets_ok and m1_outputs == [True] * 6
 note_sheets("install_test.sh Q-096 m1_outputs")

@@ -156,6 +156,7 @@ mod sheet_page;
 mod sheet_snap;
 mod single_pin_nets;
 mod snippets;
+mod spreadsheet_csv;
 mod statusbar;
 mod symbol_wizard;
 mod sync_options;
