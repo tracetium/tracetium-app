@@ -16,6 +16,7 @@ pub mod assembly;
 pub mod autotext;
 pub mod board;
 mod contacts;
+mod font_paste;
 pub mod junctions;
 pub mod was;
 pub mod wiring;

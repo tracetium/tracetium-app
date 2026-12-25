@@ -67,6 +67,31 @@ pub struct ClipComponent {
     /// User component classes the original was a member of when copied (Q-059, Paste Special › Add to component
     /// class).
     pub classes: Vec<String>,
+    /// What the file writer needs to store the copy on another board (`Board::footprint_records`), if known.
+    pub records: Option<Arc<tr_model::FootprintRecords>>,
+}
+
+/// Poured copper as a new record of a board file holds it: the outline clockwise, the cut-outs counter-clockwise, arcs
+/// as straight pieces 0.5 mil or less beside them (the writer refuses arcs in the copper of a pour).
+fn stored_copper(s: &tr_model::Shape) -> tr_model::Shape {
+    let straight = |c: &tr_model::Contour| {
+        if !c.has_arcs() {
+            return c.clone();
+        }
+        let on_grid = |v: Coord| tr_model::units::file_len(v);
+        let mut pts: Vec<Point> = c.flatten(tr_model::mil(0.5));
+        pts.iter_mut()
+            .for_each(|p| *p = Point::new(on_grid(p.x), on_grid(p.y)));
+        pts.dedup();
+        if pts.len() > 1 && pts.first() == pts.last() {
+            pts.pop();
+        }
+        tr_model::Contour::from_points(pts)
+    };
+    tr_model::Shape {
+        outer: straight(&s.outer).cw(),
+        holes: s.holes.iter().map(|h| straight(h).ccw()).collect(),
+    }
 }
 
 /// The next designator after `d` that is not in `taken` (RefEDA paste without "Duplicate designator"): the trailing
@@ -1094,6 +1119,7 @@ impl BoardEditor {
                     .component_classes_of(&comp.designator)
                     .map(str::to_string)
                     .collect(),
+                records: b.footprint_records(cid).cloned(),
                 parts,
             });
         }
@@ -1361,7 +1387,22 @@ impl BoardEditor {
                 }
                 let mut comp = cc.comp.clone();
                 comp.designator = des;
+                if cc.records.is_some() {
+                    // the record written for it has these keys, also when the original's has none
+                    comp.source.get_or_insert_with(|| {
+                        let own = |k: &str| cc.comp.parameters.get(k).cloned().unwrap_or_default();
+                        tr_model::SourceLink {
+                            footprint_library: cc.comp.library.clone(),
+                            lib_reference: own("LibReference"),
+                            description: own("Description"),
+                            ..Default::default()
+                        }
+                    });
+                }
                 let id = b.add_component_copy(&comp, &parts);
+                if let Some(r) = &cc.records {
+                    b.set_footprint_records(id, r.clone());
+                }
                 b.translate(id, offset);
                 out.push(id.into());
             }
@@ -1378,7 +1419,7 @@ impl BoardEditor {
                 let layer = lay(p.layer);
                 let netid = if cu(p.layer) { net(b, n) } else { None };
                 let netid = lnet(p.layer, netid);
-                let name = if p.auto_name {
+                let name = if p.auto_name || p.name.is_empty() {
                     b.board().free_polygon_name(layer, netid)
                 } else {
                     let taken = |x: &str| b.board().polygons().iter().any(|q| q.name == x);
@@ -1404,7 +1445,8 @@ impl BoardEditor {
                 let id = b.add_polygon(&name, layer, p.outline.clone(), netid, settings);
                 if let Some(x) = b.polygon_mut(id) {
                     x.fill = if layer == p.layer {
-                        p.fill.clone()
+                        let fill = p.fill.as_ref();
+                        fill.map(|f| f.iter().map(stored_copper).collect())
                     } else {
                         None
                     };

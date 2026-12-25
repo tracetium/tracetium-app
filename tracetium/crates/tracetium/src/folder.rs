@@ -135,6 +135,11 @@ use imp::open_folder_on;
 #[cfg(all(unix, not(target_os = "macos")))]
 pub use imp::serve_stand_in;
 
+/// Move the file to the recycle bin of the system (the app's [`tr_ui::snippets::Recycler`]).
+pub fn recycle(file: &Path) -> Result<(), String> {
+    trash::delete(file).map_err(|e| e.to_string())
+}
+
 /// Show `dir` in the system file manager (the app's [`tr_ui::FolderOpener`]).
 #[allow(unsafe_code)] // G6: Win32 ShellExecuteW
 pub fn open_folder(dir: &Path) -> Result<(), String> {
