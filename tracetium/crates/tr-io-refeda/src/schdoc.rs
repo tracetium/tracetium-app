@@ -1017,6 +1017,22 @@ pub mod new {
         p.set("UniqueID", unique_id(fresh_seed()));
         object(0, p)
     }
+    /// The visible Comment a library part without one gets when it is placed: keys and order as measured.
+    pub fn comment(owner: tr_model::sch::SchId, a: Point, text: &str) -> SchObject {
+        let mut p = Props(vec![
+            ("RECORD".into(), "41".into()),
+            ("OwnerIndex".into(), owner.0.to_string()),
+            ("IndexInSheet".into(), "-1".into()),
+            ("OwnerPartId".into(), "-1".into()),
+        ]);
+        at(&mut p, a);
+        p.set("Color", "8388608");
+        p.set("FontID", "1");
+        p.set("Text", text);
+        p.set("Name", "Comment");
+        p.set("UniqueID", unique_id(fresh_seed()));
+        object(0, p)
+    }
     /// A sheet's own parameter (Tools › Annotation › Number Schematic Sheets, Q-073): no owner, hidden – the keys
     /// the corpus stores for `SheetNumber` / `DocumentNumber` / `SheetTotal` (`OwnerPartId=-1`, `ReadOnlyState=1`);
     /// `IndexInSheet` is left out (a fresh record has none – UNVERIFIED whether RefEDA wants it).
