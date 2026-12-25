@@ -16,6 +16,7 @@ pub enum PaletteCmd {
     ReplaceText,
     ParameterManager,
     UpdateFromLibraries,
+    ManageVariants,
     Align,
     MoveBy,
     FlipSelection,
@@ -40,6 +41,7 @@ pub enum PaletteCmd {
 
 impl PaletteCmd {
     pub const ALL: [PaletteCmd; 30] = [
+    pub const ALL: [PaletteCmd; 25] = [
         PaletteCmd::OpenProject,
         PaletteCmd::OpenByPath,
         PaletteCmd::Save,
@@ -50,6 +52,7 @@ impl PaletteCmd {
         PaletteCmd::ReplaceText,
         PaletteCmd::ParameterManager,
         PaletteCmd::UpdateFromLibraries,
+        PaletteCmd::ManageVariants,
         PaletteCmd::Align,
         PaletteCmd::MoveBy,
         PaletteCmd::FlipSelection,
@@ -84,6 +87,7 @@ impl PaletteCmd {
             PaletteCmd::ReplaceText => "Edit › Replace Text…",
             PaletteCmd::ParameterManager => "Tools › Parameter Manager…",
             PaletteCmd::UpdateFromLibraries => "Tools › Update From Libraries…",
+            PaletteCmd::ManageVariants => "Project › Variants › Manage Variants…",
             PaletteCmd::Align => "Edit › Align › Align…",
             PaletteCmd::MoveBy => "Edit › Move › Move Selection by X, Y…",
             PaletteCmd::FlipSelection => "Edit › Move › Flip Selection",

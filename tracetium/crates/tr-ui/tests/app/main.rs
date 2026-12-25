@@ -173,6 +173,7 @@ mod ui;
 mod undo_links_q178;
 mod unsupported_kinds;
 mod update_from_libs;
+mod variants;
 mod vertex_edit;
 mod view3d;
 mod viewcfg_q146;

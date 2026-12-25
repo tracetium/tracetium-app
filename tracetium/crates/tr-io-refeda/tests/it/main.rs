@@ -55,6 +55,7 @@ mod polygon_delete;
 mod polygon_hatch_tracks;
 mod polygon_shelve_pour_over;
 mod probe_rules;
+mod project_variants;
 mod region_arcs;
 mod region_cavity;
 mod region_malformed;

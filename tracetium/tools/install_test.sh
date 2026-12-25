@@ -3131,6 +3131,23 @@ q288_ok = ordervariant_saved == [True] * 4 and uq288.get("ok") is True and uq288
 sheets_ok = sheets_ok and q288_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and q288_ok")
 print("Q-288 ordervariant", ordervariant_saved, file=sys.stderr)
+# QUEUE Q-494: variants – Manage Variants… took Without R1 out of the project file and wrote Lite copy (R1 with the Comment
+# 47k) in front of Lite (without R1); the lines before the variants and the variant with an alternate part stayed
+uq494 = json.load(open(os.path.join(sys.argv[6], "ui_script_variants.json")))
+_v494 = open(os.path.join(sys.argv[6], "sample_variants", "Demo.PrjPcb"), encoding="utf-8", newline="").read()
+_v494o = open(os.path.join(sys.argv[6], "sample_ordervariant", "Demo.PrjPcb"), encoding="utf-8", newline="").read()
+_v494h, _v494s = _v494.split("[ProjectVariant1]", 1)
+_v494n = "UniqueId=ID\r\nDescription={}\r\nAllowFabrication=0\r\nParameterCount=0\r\nVariationCount=1\r\nVariation1=Designator=R1|UniqueId=\\CHILDSHT\\ABCDEFGH|Kind={}\r\n"
+_v494t = _re.sub(r"UniqueId=[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\r", "UniqueId=ID\r", _v494s)
+variants_saved = [_v494h == _v494o.split("[ProjectVariant1]", 1)[0],
+                  _v494t == _v494o.split("[ProjectVariant2]", 1)[1]
+                  + "[ProjectVariant2]\r\n" + _v494n.format("Lite copy", "0|AlternatePart=47k")
+                  + "ParamVariation1=ParameterName=Comment|VariantValue=47k\r\nParamDesignator1=R1\r\nParamVariationCount=1\r\n"
+                  + "[ProjectVariant3]\r\n" + _v494n.format("Lite", "1|AlternatePart=") + "ParamVariationCount=0\r\n"]
+q494_ok = variants_saved == [True] * 2 and uq494.get("ok") is True and uq494.get("steps_done") == uq494.get("steps_total")
+sheets_ok = sheets_ok and q494_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and q494_ok")
+print("Q-494 variants", variants_saved, file=sys.stderr)
 # QUEUE Q-050: PCB → schematic. backsync – Design › Update Schematics took the board's designator (R7), comment (4k7)
 # and footprint (R0603; the sheet had been changed to R0805) into Child.SchDoc: the saved sheet has all three and the
 # saved board its comment. showdiff – decisions in opposite directions from ONE change order: the saved sheet has the

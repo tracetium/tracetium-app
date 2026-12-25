@@ -32,6 +32,7 @@ mod pcbwrite_rules;
 mod pcbwrite_snap;
 mod pcbwrite_stats;
 pub mod project;
+pub mod project_variants;
 pub mod records;
 pub mod sample;
 pub mod sample_channels;

@@ -111,6 +111,8 @@ pub struct OpenProject {
     pub outjobs: HashMap<String, Result<tr_io_refeda::outjob::OutJob, String>>,
     /// Board 3D view state per board document (layer bar 2D / 3D, View › 3D Layout Mode, keys 2 / 3).
     pub view3d: HashMap<String, crate::view3d::View3d>,
+    /// What the current variant leaves out of the 3D views (Q-494).
+    pub left_out: crate::variants::LeftOut,
     /// Documents from Add New to Project that were never saved (QUEUE Q-012): the blank file bytes, written at the
     /// first save (see [`crate::adddoc`]).
     pub new_docs: HashMap<String, Vec<u8>>,
@@ -375,6 +377,7 @@ impl OpenProject {
             intlib_symbols: HashMap::new(),
             outjobs: HashMap::new(),
             view3d: HashMap::new(),
+            left_out: Default::default(),
             new_docs: HashMap::new(),
             drc: HashMap::new(),
             dfm: HashMap::new(),
@@ -1694,7 +1697,7 @@ impl OpenProject {
 
     pub fn variants(&self) -> Vec<tr_io_refeda::project::ProjectVariant> {
         let t = std::fs::read(&self.file).unwrap_or_default();
-        tr_io_refeda::project::parse_variants(&String::from_utf8_lossy(&t))
+        tr_io_refeda::project::parse_variants(&tr_io_refeda::project::project_text(t))
     }
 
     /// Tester issue #3: the names object mentions in text frames show (`@{"Id":"…\\<UniqueID>","ObjectType":n}`) –
@@ -1746,6 +1749,26 @@ impl OpenProject {
     /// same `tr_conn::compile` with the project's options that Project › Validate runs. Second value: load errors.
     /// Entry point for readers outside the UI (the MCP tool `list_nets`).
     pub fn compiled_netlist(&mut self) -> (tr_conn::Netlist, Vec<String>) {
+        self.compiled_with(Default::default())
+    }
+
+    /// The board-level designators of the project's annotation file (Q-104), by uid path; empty without one.
+    pub(crate) fn board_designators(&self) -> std::collections::BTreeMap<String, String> {
+        std::fs::read(crate::syncopts::annotation_file_of(&self.file))
+            .map(|b| tr_conn::parse_board_designators(&String::from_utf8_lossy(&b)))
+            .unwrap_or_default()
+    }
+
+    /// [`OpenProject::compiled_netlist`] with the designators the board has (the ones Update PCB gives it).
+    pub(crate) fn compiled_as_on_board(&mut self) -> (tr_conn::Netlist, Vec<String>) {
+        let names = self.board_designators();
+        self.compiled_with(names)
+    }
+
+    fn compiled_with(
+        &mut self,
+        board_designators: std::collections::BTreeMap<String, String>,
+    ) -> (tr_conn::Netlist, Vec<String>) {
         let docs: Vec<String> = self
             .project
             .documents
@@ -1759,9 +1782,10 @@ impl OpenProject {
                 errs.push(e);
             }
         }
-        let opts = tr_conn::Options::from_prjpcb(&String::from_utf8_lossy(
+        let mut opts = tr_conn::Options::from_prjpcb(&String::from_utf8_lossy(
             &std::fs::read(&self.file).unwrap_or_default(),
         ));
+        opts.board_designators = board_designators;
         let ins: Vec<tr_conn::SheetIn> = docs
             .iter()
             .filter_map(|d| match self.sheets.get(d) {
@@ -1808,7 +1832,19 @@ impl OpenProject {
             return (Vec::new(), errs);
         }
         let nl = tr_conn::compile(&ins, &opts);
-        (tr_conn::protel::parts(&ins, &nl), errs)
+        let mut parts = tr_conn::protel::parts(&ins, &nl);
+        // the parts are found by their sheet designators, the board and the variants name them as the board does
+        let mut on_board = nl.clone();
+        tr_conn::apply_board_designators(&mut on_board, &self.board_designators());
+        let renamed: HashMap<&str, &str> = (nl.components.iter().zip(&on_board.components))
+            .map(|(sheet, board)| (sheet.designator.as_str(), board.designator.as_str()))
+            .collect();
+        for p in &mut parts {
+            if let Some(name) = renamed.get(p.designator.as_str()) {
+                p.designator = name.to_string();
+            }
+        }
+        (parts, errs)
     }
 }
 
