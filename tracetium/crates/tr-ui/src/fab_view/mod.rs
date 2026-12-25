@@ -896,7 +896,8 @@ pub(crate) fn gerber_names(doc: &str) -> GerberNames {
 }
 
 /// What the user should know about Gerber files with the usual extensions, for Messages: a board name or layers that a
-/// reader takes for something else, and files of the other naming that are still in `dir`.
+/// reader takes for something else, files of the other naming that are still in `dir`, and files with these extensions
+/// that this set does not write – the folder is shared by all boards of a project.
 pub(crate) fn gerber_name_notes(
     board: &tr_model::Board,
     names: &GerberNames,
@@ -922,23 +923,40 @@ parts of the file name can take files for the wrong layer – check the layers t
         }
     }
     let described = matches!(names, GerberNames::Layers);
-    let others: Vec<String> = std::fs::read_dir(dir)
+    let mut there: Vec<String> = std::fs::read_dir(dir)
         .into_iter()
         .flatten()
         .flatten()
         .map(|e| e.file_name().to_string_lossy().to_string())
-        .filter(|n| match described {
-            true => is_layer_extension(n),
-            false => tr_out::gerber_layers(board).iter().any(|(_, o)| o == n),
-        })
         .collect();
-    if let Some(one) = others.iter().min() {
+    there.sort_unstable();
+    let first_of = |keep: &dyn Fn(&str) -> bool| {
+        let mut found = there.iter().filter(|n| keep(n));
+        found.next().map(|one| (one, 1 + found.count()))
+    };
+    let others = first_of(&|n| match described {
+        true => is_layer_extension(n),
+        false => tr_out::gerber_layers(board).iter().any(|(_, o)| o == n),
+    });
+    if let Some((one, count)) = others {
         out.push(format!(
-            "[Warning] {}: {} Gerber files with the other file names are still there ({one}, …). They are older – remove \
-them before you send the folder",
-            dir.display(),
-            others.len()
+            "[Warning] {}: {count} Gerber files with the other file names are still there ({one}, …). They are older – \
+remove them before you send the folder",
+            dir.display()
         ));
+    }
+    if !described {
+        let own = tr_out::gerber_layers_named(board, names);
+        let foreign = first_of(&|n| {
+            is_layer_extension(n) && !own.iter().any(|(_, o)| o.eq_ignore_ascii_case(n))
+        });
+        if let Some((one, count)) = foreign {
+            out.push(format!(
+                "[Warning] {}: {count} Gerber files of another board or of an older output are still there ({one}, …). \
+A reader takes the whole folder for one board – remove them before you send the folder",
+                dir.display()
+            ));
+        }
     }
     out
 }

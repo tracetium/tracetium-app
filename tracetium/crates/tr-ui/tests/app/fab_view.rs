@@ -698,6 +698,24 @@ fn gerber_files_get_the_usual_extensions_and_a_misleading_board_name_is_said() {
     let set = &ready(&h, &k).set;
     assert_eq!(set.copper_count(), 2);
     assert_eq!(set.what(file(&h, &k, "Compact.GTL")), "copper L1");
+    // the folder is shared by the boards of a project: a file of another board and an inner layer this board no longer
+    // has are said, notes and the set's own files are not
+    let foreign = |m: &String| m.contains("of another board or of an older output");
+    assert!(!warned(&h).iter().any(foreign));
+    for f in ["Second.GTL", "Compact.G4", "readme.txt"] {
+        std::fs::write(folder.join(f), "G04 other*\nM02*\n").unwrap();
+    }
+    h.state_mut().generate_outputs(doc, OutputKind::Gerber);
+    let said = warned(&h);
+    let line = said.iter().find(|m| foreign(m)).expect("said");
+    assert!(line.contains(": 2 Gerber files of another board"), "{line}");
+    assert!(line.contains("(Compact.G4, …)"), "{line}");
+    for f in ["Second.GTL", "Compact.G4"] {
+        assert!(folder.join(f).is_file(), "{f} is not deleted");
+        std::fs::remove_file(folder.join(f)).unwrap();
+    }
+    h.state_mut().generate_outputs(doc, OutputKind::Gerber);
+    assert!(!warned(&h).iter().any(foreign));
     // back to the default names: now those files are the older ones
     h.state_mut().fab.gerber_extensions = false;
     h.state_mut().generate_outputs(doc, OutputKind::Gerber);
