@@ -165,6 +165,42 @@ fn a_circle_turns_the_copies_or_keeps_them() {
     }
 }
 
+/// Two parts copied together, the hole first, so that R1 is not the reference point: every copy of R1 still is R1
+/// turned about itself (the file refused a pad one grid step off), and the saved board reads back the same.
+#[test]
+fn a_group_turned_with_the_circle_is_saved_whichever_part_is_the_reference() {
+    let (board, file, dir) = sample("group");
+    let (r1, hole) = (part(&board, "R1"), part(&board, "MH1"));
+    let at = |b: &Board, c: ComponentId| b.component(c).unwrap().position;
+    let apart = at(&board, r1) - at(&board, hole);
+    let rotation = board.component(r1).unwrap().rotation;
+    let pads = board.component_parts(r1).pads;
+    for (count, x) in [(5, 13.0), (7, 0.0), (7, 26.0), (9, 39.0)] {
+        let center = Point::new(mm(100.0) + mil(x), mm(100.0));
+        let first = center + Point::new(mm(20.0) + mil(x), mm(1.0));
+        let step = 360.0 / f64::from(count);
+        let mut ed = BoardEditor::new(board.clone());
+        let clip = ed.copy(&[hole.into(), r1.into()]);
+        paste(&mut ed, &clip, first, &circle(count, center, step, true));
+        let after = saved(&ed, &file, &dir);
+        for b in [&ed.board, &after] {
+            for k in 0..count {
+                let c = part(b, &format!("R{}", k + 2));
+                let want = turned(first + apart, center, step * f64::from(k));
+                // the turn of a copy is rounded to 0.001 degrees, which shifts a part beside the reference point
+                let off = at(b, c) - want;
+                assert!(off.x.abs().max(off.y.abs()) < mm(0.001), "{count}/{k}");
+                for (p, q) in b.component_parts(c).pads.iter().zip(&pads) {
+                    let own = q.position - at(&board, r1) + at(b, c);
+                    let turn = b.component(c).unwrap().rotation - rotation;
+                    let own = turned(own, at(b, c), turn);
+                    assert_eq!(p.position, own, "{count}/{k} pad {}", p.name);
+                }
+            }
+        }
+    }
+}
+
 /// A part on the bottom: its copies stay there, and turning them goes the same way as on the top.
 #[test]
 fn copies_of_a_bottom_part_stay_on_the_bottom() {

@@ -271,7 +271,14 @@ fn turn(b: &mut BoardBuilder, id: ObjectId, center: Point, deg: Angle) {
     match b.board().kind_of(id) {
         Some(ObjKind::Component) => {
             let c = tr_model::ComponentId(id.0);
-            b.rotate_component(c, center, deg);
+            let Some(from) = b.board().component(c).map(|x| x.position) else {
+                return;
+            };
+            // first to its place on the grid, then about itself: its pads and body then stand to the component as in a
+            // turned component of the file, whatever the reference point of the copy is
+            let to = on_grid(from.rotated(center, deg));
+            b.translate(id, to - from);
+            b.rotate_component(c, to, deg);
             let parts = b.board().component_parts(c);
             let ids = parts.pads.iter().map(|x| ObjectId::from(x.id));
             let ids = ids
@@ -283,10 +290,10 @@ fn turn(b: &mut BoardBuilder, id: ObjectId, center: Point, deg: Angle) {
                 .chain(parts.bodies.iter().map(|x| x.id.into()))
                 .chain(parts.vias.iter().map(|x| x.id.into()));
             for id in ids.collect::<Vec<_>>() {
-                turn_primitive(b, id, center, 0.0);
+                turn_primitive(b, id, to, 0.0);
             }
             if let Some(x) = b.component_mut(c) {
-                x.position = on_grid(x.position);
+                x.position = to;
             }
         }
         _ => turn_primitive(b, id, center, deg),
