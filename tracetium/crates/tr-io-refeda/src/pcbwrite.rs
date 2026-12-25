@@ -133,8 +133,8 @@ mod empty;
 #[path = "pcbwrite_polygons.rs"]
 mod polygons;
 use polygons::{
-    hatch_fill_as_tracks, hatch_keys, patch_polygon_records, pour_over_style, pour_track_head,
-    pour_track_leaves, pour_track_ok, write_restore_nets,
+    fills_as_written, hatch_fill_as_tracks, hatch_keys, patch_polygon_records, pour_over_style,
+    pour_track_head, pour_track_leaves, pour_track_ok, write_restore_nets,
 };
 
 fn net_index(net: Option<tr_model::NetId>, map: &crate::pcbdoc::SourceMap) -> crate::Result<u16> {
@@ -5923,6 +5923,9 @@ fn write_pcbdoc_on(
         expected_board = b.build();
         &expected_board
     };
+    let poured = structure.fills.values().chain(&structure.add_polys);
+    let expected_fills = fills_as_written(edited, poured);
+    let edited = expected_fills.as_ref().unwrap_or(edited);
     let expected_unions = crate::smartunion::fixed_unions(orig.smart_unions(), &fixes);
     let rules_structural = stats.added + stats.deleted;
     patch_rules(&mut streams, &orig, edited, &map, &mut stats)?;
