@@ -126,7 +126,7 @@ impl<'b> Extractor<'b> {
         Ok(Extractor {
             board,
             layers,
-            geom: tr_geom::unused::from_model_resolved(board),
+            geom: tr_geom::unused::made_copper(board),
             planes: plane_shapes(board)
                 .into_iter()
                 .map(|(l, net, shapes)| (l, (net, shapes)))

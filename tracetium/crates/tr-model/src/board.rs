@@ -738,7 +738,7 @@ impl Board {
         v.extend(
             self.regions
                 .iter()
-                .filter(|t| t.layer == l && t.kind == RegionKind::Copper && !t.flags.keepout)
+                .filter(|t| t.layer == l && t.kind.rules_as_copper() && !t.flags.keepout)
                 .map(CopperRef::Region),
         );
         v.extend(

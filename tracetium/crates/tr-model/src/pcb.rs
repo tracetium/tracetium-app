@@ -638,6 +638,18 @@ pub enum RegionKind {
     /// Cavity definition (embedded components, Q-109): no copper effect; its depth is
     /// [`Region::cavity_height`]. Stored as RefEDA `KIND=4` + `CAVITYHEIGHT` (Q-143, measured).
     Cavity,
+    /// Named region (RefEDA `KIND=2`): no copper and in no fabrication file; a pour keeps its clearance from it like
+    /// from a copper region without a net (Q-520, measured).
+    Named,
+}
+
+impl RegionKind {
+    /// Do pours, the design rule check and the router treat a region of this kind as copper? A named region is on no
+    /// output, yet a pour keeps its clearance from it and a track of another net over it is a clearance violation and
+    /// a short circuit (Q-520, measured).
+    pub fn rules_as_copper(self) -> bool {
+        matches!(self, RegionKind::Copper | RegionKind::Named)
+    }
 }
 
 /// Solid region (RefEDA Region / KiCad zone fill without pour logic).

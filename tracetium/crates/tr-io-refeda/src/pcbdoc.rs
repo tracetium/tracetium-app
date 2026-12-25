@@ -1633,6 +1633,8 @@ pub fn read_pcbdoc_mapped(
         let kind = match props.get_i64("KIND").unwrap_or(0) {
             _ if props.flag("ISBOARDCUTOUT") => RegionKind::BoardCutout,
             1 => RegionKind::PolygonCutout,
+            // Q-520 (measured): the copper files of RefEDA hold KIND 0 only
+            2 => RegionKind::Named,
             3 => RegionKind::BoardCutout,
             4 => RegionKind::Cavity,
             _ => RegionKind::Copper,

@@ -790,6 +790,32 @@ fn a_3d_body_is_drawn_in_the_2d_board_view() {
     assert_eq!((st.bodies, st.hatched_bodies, st.unsupported), (1, 1, 0));
 }
 
+/// Q-520: a named region (`KIND=2`), which is no copper, was drawn as a solid copper region; now its outline only.
+#[test]
+fn a_named_region_is_drawn_as_an_outline() {
+    use tr_model::{BoardBuilder, Contour, Layer, RegionKind};
+    // the area of the triangles that one region of 10 × 10 mm draws on the top layer, in mm²
+    let area = |kind| {
+        let square = Contour::rect(WRect::new(Point::ORIGIN, Point::mm(10.0, 10.0)));
+        let mut b = BoardBuilder::new(2, tr_model::units::mm(1.6));
+        b.add_region(Layer::Copper(0), tr_model::Shape::new(square), kind, None);
+        let scene = tr_render::board::build_scene(&b.build());
+        let mm = tr_model::units::mm(1.0) as f64;
+        let layers = scene.layers.iter().filter(|l| l.layer == Layer::Copper(0));
+        let mut sum = 0.0;
+        for l in layers {
+            for t in l.idx.chunks_exact(3) {
+                let [a, b, c] = [t[0], t[1], t[2]].map(|i| l.pos[i as usize].map(|v| v / mm));
+                sum += ((b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])).abs() / 2.0;
+            }
+        }
+        sum
+    };
+    assert!((area(RegionKind::Copper) - 100.0).abs() < 0.1);
+    let named = area(RegionKind::Named);
+    assert!(named > 0.1 && named < 10.0, "{named}");
+}
+
 /// Q-279: a track on any mechanical layer was drawn in one and the same pink. Expected: the measured default colours of
 /// layers 1 to 16 (they repeat in fours, 16 is black). On screen 16 is a dark grey, because black does not show on the
 /// dark canvas. A board object, so it is not a row of `cases()`.

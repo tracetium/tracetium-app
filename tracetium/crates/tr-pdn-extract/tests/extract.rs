@@ -719,3 +719,21 @@ fn the_same_board_gives_the_same_result() {
     };
     assert_eq!(make(), make());
 }
+
+/// Q-520: a named region is on no output, so it carries no current, though the rule check takes it as copper.
+#[test]
+fn a_named_region_is_no_copper() {
+    let net_area = |kind: RegionKind| {
+        let (mut b, net) = board(2);
+        b.add_region(
+            TOP,
+            Shape::new(rect(5.0, 5.0, 9.0, 9.0)),
+            RegionKind::Copper,
+            Some(net),
+        );
+        b.add_region(TOP, Shape::new(rect(20.0, 5.0, 22.0, 9.0)), kind, Some(net));
+        area(&extract(&b.build(), net), 0)
+    };
+    assert_area(net_area(RegionKind::Copper), 24.0);
+    assert_area(net_area(RegionKind::Named), 16.0);
+}

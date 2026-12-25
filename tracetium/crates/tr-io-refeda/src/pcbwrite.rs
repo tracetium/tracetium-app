@@ -794,6 +794,7 @@ fn new_free_region_record(
         tr_model::RegionKind::BoardCutout => "3",
         // Q-143 (RefEDA 26 measured, refeda-session Item 6h): Cavity = KIND=4 with its depth in CAVITYHEIGHT
         tr_model::RegionKind::Cavity => "4",
+        tr_model::RegionKind::Named => "2",
     };
     if cutout {
         set_or_add_key(&mut props, "LAYER", "KEEPOUT");

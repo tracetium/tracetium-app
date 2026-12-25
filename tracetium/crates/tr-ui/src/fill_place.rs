@@ -138,9 +138,7 @@ fn contacts(
                 tr_model::CopperRef::Track(t) => t.flags.keepout,
                 tr_model::CopperRef::Arc(t) => t.flags.keepout,
                 tr_model::CopperRef::Fill(t) => t.flags.keepout,
-                tr_model::CopperRef::Region(t) => {
-                    t.flags.keepout || t.kind != tr_model::RegionKind::Copper
-                }
+                tr_model::CopperRef::Region(t) => t.flags.keepout || !t.kind.rules_as_copper(),
                 tr_model::CopperRef::Polygon(p) => p.shelved || p.flags.keepout,
                 _ => false,
             };

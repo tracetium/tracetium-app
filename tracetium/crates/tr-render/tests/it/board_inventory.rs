@@ -81,6 +81,7 @@ fn zoo() -> Zoo {
         RegionKind::PolygonCutout,
         RegionKind::BoardCutout,
         RegionKind::Cavity,
+        RegionKind::Named,
     ]
     .into_iter()
     .enumerate()
@@ -88,7 +89,7 @@ fn zoo() -> Zoo {
         let s = Shape::new(square(40.0 + 6.0 * i as f64, 5.0, 4.0));
         b.add_region(top, s, kind, None);
     }
-    b.add_cutout(square(70.0, 5.0, 4.0));
+    b.add_cutout(square(76.0, 5.0, 4.0));
     let settings = PourSettings::default();
     let poured = b.add_polygon("P1", top, square(5.0, 20.0, 10.0), Some(net), settings);
     b.polygon_mut(poured).unwrap().fill = Some(vec![Shape::new(square(5.0, 20.0, 10.0))]);
@@ -207,6 +208,7 @@ fn drawn_kinds_are_drawn_and_file_hidden_objects_are_hidden() {
         BoardKind::PolygonCutout,
         BoardKind::BoardCutout,
         BoardKind::Cavity,
+        BoardKind::NamedRegion,
         BoardKind::Dimension,
     ] {
         let r = inv.of_kind(k);
