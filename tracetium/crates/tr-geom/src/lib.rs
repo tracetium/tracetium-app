@@ -29,6 +29,7 @@ mod pour_kinds;
 pub mod prof;
 mod range;
 pub mod ratsnest;
+pub mod reach;
 pub mod routed;
 pub mod shape;
 pub mod spokes;

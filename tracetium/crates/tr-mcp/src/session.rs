@@ -194,6 +194,10 @@ fn follow_cutouts(app: &mut TracetiumApp, r: &mut ToolOk) {
         let before = state(lb.board());
         let waiting = lb.modified_pours.len();
         tr_ui::pour_edit::watch_cutouts(lb, auto, false);
+        if let Some(m) = tr_ui::pour_left::watch(lb, auto, false) {
+            r.text.push_str(&format!(" – {m}"));
+            app.messages.push(m);
+        }
         let b = lb.board();
         let repoured: Vec<Value> = state(b)
             .iter()
@@ -211,7 +215,7 @@ fn follow_cutouts(app: &mut TracetiumApp, r: &mut ToolOk) {
             ));
             m.insert("repoured".into(), Value::Array(repoured));
         }
-        if lb.modified_pours.len() > waiting {
+        if !auto && lb.modified_pours.len() > waiting {
             r.text.push_str(
                 " – automatic repour is switched off: the pours around the changed cutout wait for repour (which: modified)",
             );
@@ -5791,10 +5795,7 @@ fn slice_polygon_pour(app: &mut TracetiumApp, args: &Value) -> ToolResult {
         // the window's own sentence
         return Err(ToolError::new(
             "invalid",
-            format!(
-                "Slice Polygon Pour: the line cuts no polygon pour of {} apart (it must start and end outside the pour) – nothing changed",
-                lb.board().stackup().layer_name(layer)
-            ),
+            polyops::slice_miss(lb.board(), layer, &path, width),
         ));
     }
     let question = polyops::slice_question(&hits);

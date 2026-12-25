@@ -87,6 +87,7 @@ pub mod placedefs;
 mod placing_ui;
 pub mod polyops;
 pub mod pour_edit;
+pub mod pour_left;
 pub mod pour_manager;
 pub mod prjend;
 pub mod project;
@@ -7262,12 +7263,18 @@ impl TracetiumApp {
                 }
             }
         });
-        if let Some(Ok(lb)) = p.boards.get_mut(doc) {
-            lb.modified_pours.clear();
-        }
-        self.messages = vec![format!(
+        let line = format!(
             "Repour All {doc}: {n} polygon(s) poured, {pieces} copper region(s) ({ms:.0} ms)"
-        )];
+        );
+        let line = match p.boards.get_mut(doc) {
+            Some(Ok(lb)) => {
+                let all: Vec<_> = lb.board().polygons().iter().map(|p| p.id).collect();
+                lb.modified_pours.clear();
+                pour_left::after_repour(lb, &all, line)
+            }
+            _ => line,
+        };
+        self.messages = vec![line];
     }
 
     /// Pours of `doc` edited since their last pour (Q-043: auto repour off), in id order.
@@ -7300,9 +7307,8 @@ impl TracetiumApp {
             .edit_with("Repour Modified", |b| pour_edit::repour_in(b, &set));
         lb.modified_pours.clear();
         let ms = t0.elapsed().as_secs_f64() * 1000.0;
-        self.messages = vec![format!(
-            "Repour Modified {doc}: {n} polygon(s) poured ({ms:.0} ms)"
-        )];
+        let line = format!("Repour Modified {doc}: {n} polygon(s) poured ({ms:.0} ms)");
+        self.messages = vec![pour_left::after_repour(lb, &set, line)];
     }
 
     /// Why the board shape commands are not offered for `doc` (`None` = they are): a board with more than one
@@ -7452,12 +7458,14 @@ impl TracetiumApp {
                 }
             }
         });
-        if let Some(Ok(lb)) = p.boards.get_mut(doc) {
-            lb.modified_pours.retain(|id| !only.contains(id));
-        }
-        self.messages = vec![format!(
+        let line = format!(
             "Repour Selected {doc}: {n} polygon(s) poured, {pieces} copper region(s) ({ms:.0} ms)"
-        )];
+        );
+        let line = match p.boards.get_mut(doc) {
+            Some(Ok(lb)) => pour_left::after_repour(lb, &only, line),
+            _ => line,
+        };
+        self.messages = vec![line];
     }
 
     /// The design rule check of board `doc` run at once, on the calling thread, without the window and without a
@@ -14003,9 +14011,14 @@ impl Viewer<'_> {
                         {
                             let set =
                                 pour_edit::repour_set(lb.board(), &ids, tr_model::Rect::EMPTY);
-                            lb.ed
+                            let n = lb
+                                .ed
                                 .edit_with("Repour Selected", |b| pour_edit::repour_in(b, &set));
-                            lb.modified_pours.retain(|id| !set.contains(id));
+                            let line = format!("Repour Selected: {n} polygon(s) poured");
+                            let line = pour_left::after_repour(lb, &set, line);
+                            if line.starts_with("[Warning]") {
+                                self.actions.push(Action::Message(line));
+                            }
                         }
                     }
                     None => {}
@@ -15070,6 +15083,15 @@ impl Viewer<'_> {
             egui::FontId::monospace(11.0),
             ui.visuals().weak_text_color(),
         );
+        if scene.mask_left_out {
+            painter.text(
+                rect.left_top() + egui::vec2(8.0, 8.0),
+                egui::Align2::LEFT_TOP,
+                tr_3d::layers::MASK_LEFT_OUT,
+                egui::FontId::proportional(13.0),
+                ui.visuals().warn_fg_color,
+            );
+        }
     }
 
     fn board_document(&mut self, ui: &mut egui::Ui, doc: &str) {
@@ -18875,11 +18897,12 @@ impl Viewer<'_> {
                 }
             }
             // Q-053 spec §4.1: whatever changed a cutout region this frame, the pours it reaches follow in that step
-            pour_edit::watch_cutouts(
-                lb,
-                !self.board_defaults.no_auto_repour,
-                ui.input(|i| i.pointer.primary_down()),
-            );
+            let auto = !self.board_defaults.no_auto_repour;
+            let busy = ui.input(|i| i.pointer.primary_down());
+            pour_edit::watch_cutouts(lb, auto, busy);
+            if let Some(m) = pour_left::watch(lb, auto, busy) {
+                self.actions.push(Action::Message(m));
+            }
             lb.refresh();
         }
         if let Some(l) = string_layer_now {
@@ -19008,6 +19031,9 @@ impl Viewer<'_> {
                 self.tool.is_some(),
                 state.line_look(),
             );
+            if let Some(m) = bc.left_out_news(doc) {
+                self.actions.push(Action::Message(m));
+            }
         }
         // Q-097: a masked / dimmed result – a veil over the board, the matched objects again on top of it
         if let Some(r) = rf
@@ -21574,7 +21600,8 @@ pub fn outjob_kind(kind: &str) -> Option<OutJobAction> {
 pub use tr_check::pour_view;
 
 /// Re-pour polygons with tr-geom (Tools › Polygon Pours): `only` = these polygons (others keep their fill), `None` =
-/// all, in pour order. Returns the board with the new fills (`Polygon::fill`) and the number of polygons poured.
+/// all, in pour order; a pour that cannot be computed ([`pour_left::left_pours`]) keeps its copper and does not count.
+/// Returns the board with the new fills (`Polygon::fill`) and the number of polygons poured.
 pub fn repour(
     board: &tr_model::Board,
     only: Option<&[tr_model::PolygonId]>,
@@ -21605,9 +21632,14 @@ pub fn repour(
         pour_edit::drop_pour_tracks(&mut v, &again);
         v.build()
     };
+    // a pour out of the range of the polygon engine keeps its copper ([`pour_left`])
+    let mut left = pour_left::left_pours(board);
+    let near = tr_geom::reach::pourable(&view);
+    left.extend(near.left);
+    let view = near.board;
     let mut g = tr_geom::model::from_model(&view);
     let rule = tr_geom::model::ModelClearance::new(&view);
-    let mut vb = tr_model::BoardBuilder::from_board(view.clone());
+    let mut vb = tr_model::BoardBuilder::from_board(view.clone().into_owned());
     let mut n = 0;
     for id in tr_geom::model::pour_order(&view) {
         if only.is_some_and(|o| !o.contains(&id)) {
@@ -21616,7 +21648,7 @@ pub fn repour(
         let Some(src) = board.polygon(id) else {
             continue;
         };
-        if src.shelved {
+        if src.shelved || left.contains_key(&id) {
             continue;
         }
         let mut fill = tr_geom::model::pour_polygon(&g, vb.board(), id, &rule);
@@ -21634,7 +21666,7 @@ pub fn repour(
     let poured = vb.build();
     let mut out = tr_model::BoardBuilder::from_board(board.clone());
     for p in poured.polygons().iter() {
-        if only.is_some_and(|o| !o.contains(&p.id)) {
+        if only.is_some_and(|o| !o.contains(&p.id)) || left.contains_key(&p.id) {
             continue;
         }
         if let Some(q) = out.polygon_mut(p.id) {

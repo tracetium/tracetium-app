@@ -501,6 +501,15 @@ pub fn primitives_from_shape(lb: &mut LoadedBoard, o: PrimOpts) -> Result<String
     if o.width <= 0 {
         return Err("the width must be greater than 0".into());
     }
+    if o.route_tool_outline {
+        let b = lb.board();
+        let outline = Contour::rect(b.outline().bbox().inflate(o.width));
+        let cutouts = b.board_cutouts().filter(|_| o.include_cutouts);
+        let all = cutouts.map(|(_, c)| c).chain([&outline]);
+        if let Some(why) = crate::pour_left::contours_refused("the board shape", all) {
+            return Err(why);
+        }
+    }
     let paths = primitive_paths(lb.board(), &o);
     if paths.iter().all(|c| c.len() < 2) {
         return Err("the board has no shape".into());

@@ -676,3 +676,17 @@ fn a_cutout_the_window_refuses_is_refused_and_automatic_repour_off_is_respected(
     let a1 = re["polygons"][0]["copper_area_mm2"].as_f64().unwrap();
     assert!(a1 < a0 - 30.0, "{a0} → {a1}");
 }
+
+#[test]
+fn a_pour_too_far_from_the_origin_is_named_in_the_answers() {
+    let mut c = Client::open("farpour");
+    let r = c.tool(
+        "place_polygon_pour",
+        json!({"layer": "Top Layer", "net": "GND", "points": rect(1502.0, 12.0, 1538.0, 28.0)}),
+    );
+    assert!(r.to_string().contains("cannot be poured, they keep"), "{r}");
+    let r = c.ok("repour", json!({}));
+    let m = r["message"].as_str().unwrap();
+    assert!(m.starts_with("[Warning] Repour All"), "{m}");
+    assert!(m.contains("1 polygon(s) NOT poured"), "{m}");
+}

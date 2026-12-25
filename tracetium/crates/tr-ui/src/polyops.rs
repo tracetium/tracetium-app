@@ -15,6 +15,7 @@
 //! The functions taking a [`LoadedBoard`] have no window: the MCP tools and the tests call them.
 
 use crate::pour_edit::{self, outline_box, repour_in, repour_set};
+use crate::pour_left::{contours_refused, left_pours, outlines_refused};
 use crate::project::LoadedBoard;
 use tr_geom::outline_ops::{self, Piece};
 use tr_model::units::{to_mm, Coord, Point};
@@ -107,13 +108,14 @@ pub struct SliceHit {
 /// The unshelved pours of `layer` that the line path `path`, `width` wide, cuts into two or more pieces (spec §4.3).
 /// A path that only notches a pour, or misses it, is no hit.
 pub fn slice_hits(board: &Board, layer: Layer, path: &[Point], width: Coord) -> Vec<SliceHit> {
-    if path.len() < 2 || width <= 0 {
+    if path.len() < 2 || width <= 0 || path_refused(path, width).is_some() {
         return Vec::new();
     }
     tr_geom::model::pour_order(board)
         .into_iter()
         .filter_map(|id| board.polygon(id))
         .filter(|p| p.layer == layer && !p.shelved)
+        .filter(|p| outlines_refused(board, &[p.id]).is_none())
         .filter_map(|p| {
             let cut = outline_ops::slice(&p.outline, path, width, tol_of(p));
             (cut.pieces.len() >= 2).then(|| SliceHit {
@@ -124,6 +126,28 @@ pub fn slice_hits(board: &Board, layer: Layer, path: &[Point], width: Coord) -> 
             })
         })
         .collect()
+}
+
+fn path_refused(path: &[Point], width: Coord) -> Option<String> {
+    let band = Contour::from_points(path.iter().copied());
+    let band = Contour::rect(band.bbox().inflate(width));
+    contours_refused("the line", [&band])
+}
+
+/// Why the line of a slice cuts nothing apart.
+pub fn slice_miss(board: &Board, layer: Layer, path: &[Point], width: Coord) -> String {
+    let on = board.polygons().iter();
+    let on = on.filter(|p| p.layer == layer && !p.shelved);
+    let ids: Vec<PolygonId> = on.map(|p| p.id).collect();
+    if let Some(why) = path_refused(path, width) {
+        return format!("Slice Polygon Pour: {why}");
+    }
+    let far = outlines_refused(board, &ids);
+    let far = far.map_or(String::new(), |why| format!(". Not looked at: {why}"));
+    format!(
+        "Slice Polygon Pour: the line cuts no polygon pour of {} apart (it must start and end outside the pour) – nothing changed{far}",
+        board.stackup().layer_name(layer)
+    )
 }
 
 /// The question of the Confirm window for these hits.
@@ -212,6 +236,9 @@ pub fn combine(
         .filter_map(|id| board.polygon(*id))
         .filter(|p| !p.shelved)
         .collect();
+    if let Some(why) = outlines_refused(board, sel) {
+        return Err(why);
+    }
     let mut layers: Vec<Layer> = pours.iter().map(|p| p.layer).collect();
     layers.sort();
     layers.dedup();
@@ -336,6 +363,9 @@ pub fn subtract(
             "{} is on another layer than {} – nothing changed",
             c0.name, b0.name
         ));
+    }
+    if let Some(why) = outlines_refused(board, &[base, clicked]) {
+        return Err(why);
     }
     let tol = tol_of(b0).min(tol_of(c0));
     if outline_ops::common_area(&b0.outline, &c0.outline, tol) <= 0.0 {
@@ -855,6 +885,21 @@ pub fn explode(lb: &mut LoadedBoard, sel: &[PolygonId]) -> Result<(String, Vec<O
             )
         });
     }
+    // a hatched or outline-only pour is taken apart by computing with its copper, a solid one is only copied
+    for id in &with {
+        let computed = |p: &&tr_model::Polygon| p.settings.fill != tr_model::PourFill::Solid;
+        let Some(p) = board.polygon(*id).filter(computed) else {
+            continue;
+        };
+        let copper = p.fill.iter().flatten().map(|s| &s.outer);
+        let shape = [&p.outline, board.outline()];
+        if let Some(why) = contours_refused(&p.name, shape.into_iter().chain(copper)) {
+            return Err(why);
+        }
+        if left_pours(board).contains_key(id) {
+            return Err(format!("{} cannot be computed: an object in or beside it reaches farther than {} – nothing changed", p.name, tr_geom::reach::REACH_TEXT));
+        }
+    }
     let done = names(board, &with);
     let with2 = with.clone();
     let g = |q: Point| Point::new(crate::route::file_len(q.x), crate::route::file_len(q.y));
@@ -982,10 +1027,8 @@ impl crate::TracetiumApp {
         }
         let hits = slice_hits(lb.board(), layer, &path, width);
         if hits.is_empty() {
-            let name = lb.board().stackup().layer_name(layer);
-            self.messages.push(format!(
-                "Slice Polygon Pour: the line cuts no polygon pour of {name} apart (it must start and end outside the pour) – nothing changed"
-            ));
+            let why = slice_miss(lb.board(), layer, &path, width);
+            self.messages.push(why);
             return;
         }
         self.slice_pending = Some(SlicePending {

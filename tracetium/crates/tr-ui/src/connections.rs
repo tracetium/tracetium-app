@@ -124,6 +124,10 @@ pub struct BoardConnections {
     pub plane_updates: u64,
     /// Drag frames that moved the cuts of the dragged copper in the plane copper (Q-123; tests).
     pub plane_live: u64,
+    /// What the plane layers are computed without, because it lies too far from the origin ([`tr_geom::reach`]).
+    left_out: Option<String>,
+    /// The `left_out` the user has read.
+    left_out_told: Option<String>,
 }
 
 /// The copper objects a drag of `ids` moves: a component with everything it owns, a pad with its custom shape
@@ -189,7 +193,8 @@ fn dragged_copper(board: &Board, ids: &[ObjectId]) -> Vec<ObjId> {
 impl BoardConnections {
     /// Build for the editor's board as it is now.
     pub fn new(ed: &tr_edit::BoardEditor) -> BoardConnections {
-        let board = &ed.board;
+        let (near, left_out) = tr_geom::reach::plane_board(&ed.board);
+        let board = &*near;
         let (geom, planes) = tr_geom::model::from_model_planes(board, PlaneOpts::default());
         let conn = OnlineConn::full(&geom);
         let lines = ratsnest::all_lines(&geom, &conn);
@@ -198,7 +203,7 @@ impl BoardConnections {
             geom,
             conn,
             revision: ed.revision,
-            fp: fingerprint(board),
+            fp: fingerprint(&ed.board),
             planes,
             plane_tag,
             lines,
@@ -210,6 +215,8 @@ impl BoardConnections {
             rebuilds: 0,
             plane_updates: 0,
             plane_live: 0,
+            left_out,
+            left_out_told: None,
         }
     }
 
@@ -221,6 +228,7 @@ impl BoardConnections {
         self.fp = fresh.fp;
         self.planes = fresh.planes;
         self.plane_tag = fresh.plane_tag;
+        self.left_out = fresh.left_out;
         self.hidden = fresh.hidden;
         self.revision = ed.revision;
         self.live = None;
@@ -234,8 +242,24 @@ impl BoardConnections {
     fn planes_follow(&self, board: &Board) -> bool {
         match &self.plane_tag {
             None => tr_geom::plane::plane_mask(board) == 0,
-            Some(t) => *t == PlaneTag::of(board),
+            Some(_) => self.planes_follow_drag(board) && tr_geom::reach::board_in_reach(board),
         }
+    }
+
+    /// The same during a drag: the board was looked at when its last edit was taken over.
+    fn planes_follow_drag(&self, board: &Board) -> bool {
+        let same = |t: &PlaneTag| *t == PlaneTag::of(board);
+        self.left_out.is_none() && self.plane_tag.as_ref().is_some_and(same)
+    }
+
+    /// A message about what the connection lines of board `doc` do not know, once each time it changes.
+    pub fn left_out_news(&mut self, doc: &str) -> Option<String> {
+        if self.left_out == self.left_out_told {
+            return None;
+        }
+        self.left_out_told = self.left_out.clone();
+        let what = self.left_out.as_ref()?;
+        Some(format!("[Warning] Connection lines of {doc}: {what}"))
     }
 
     /// Bring the lines in line with the editor: model changes since the last call (journal, or a rebuild when
@@ -321,7 +345,14 @@ impl BoardConnections {
                     originals,
                 });
             }
-            let follow = !self.planes.is_empty() && self.planes_follow(board);
+            // plane copper cannot be cut by what is dragged out of the range: it waits for the drop
+            let near = |o: &Obj| {
+                let b = o.translated(d.x, d.y).bbox();
+                tr_geom::reach::in_reach(tr_model::Rect::new(b.min, b.max))
+            };
+            let follow = !self.planes.is_empty()
+                && self.planes_follow_drag(board)
+                && self.live.iter().flat_map(|l| &l.originals).all(near);
             let l = self.live.as_mut().expect("set above");
             if l.delta != d {
                 for o in &l.originals {

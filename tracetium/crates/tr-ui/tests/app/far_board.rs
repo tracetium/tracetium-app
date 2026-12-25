@@ -1,0 +1,246 @@
+//! A board or an object farther from the origin than the polygon engine reaches (1.07 m): no command crashes, the pours
+//! that cannot be computed keep their copper and are named, the others are poured as always.
+use tr_model::units::mm;
+use tr_model::*;
+use tr_ui::TracetiumApp;
+
+const DOC: &str = "Demo.PcbDoc";
+
+fn app(tag: &str, f: impl FnOnce(&mut BoardBuilder)) -> TracetiumApp {
+    let dir = std::env::temp_dir().join(format!("tr-ui-far-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let prj = tr_io_refeda::sample::write_sample_project(&dir).unwrap();
+    let mut a = TracetiumApp::new();
+    a.open_project(&prj).unwrap();
+    a.open_document(DOC);
+    let p = a.project.as_mut().unwrap();
+    p.load_board(DOC).as_ref().unwrap();
+    p.board_editor(DOC).unwrap().edit_with("setup", f);
+    a
+}
+
+fn show(a: TracetiumApp) -> egui_kittest::Harness<'static, TracetiumApp> {
+    let mut h = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .build_ui_state(|ui, app: &mut TracetiumApp| app.ui(ui), a);
+    h.run_steps(5);
+    h
+}
+
+fn board(a: &TracetiumApp) -> &Board {
+    let p = a.project.as_ref().unwrap();
+    p.boards[DOC].as_ref().unwrap().board()
+}
+
+fn square(x: f64, side: f64) -> Contour {
+    let at = |x, y| Point::new(mm(x), mm(y));
+    Contour::rect(Rect::new(at(x, 0.0), at(x + side, side)))
+}
+
+fn pour(b: &mut BoardBuilder, name: &str, x: f64) -> PolygonId {
+    let net = b.board().nets().iter().next().map(|n| n.id);
+    let set = PourSettings {
+        remove_dead_copper: false,
+        ..Default::default()
+    };
+    b.add_polygon(name, Layer::Copper(0), square(x, 10.0), net, set)
+}
+
+fn track(b: &mut BoardBuilder, from: (f64, f64), to: (f64, f64)) {
+    let at = |(x, y)| Point::new(mm(x), mm(y));
+    b.add_track(Layer::Copper(0), at(from), at(to), mm(0.2), None);
+}
+
+fn fill_of(a: &TracetiumApp, name: &str) -> Option<Vec<Shape>> {
+    let mut all = board(a).polygons().iter();
+    all.find(|p| p.name == name).unwrap().fill.clone()
+}
+
+#[test]
+fn a_far_pour_is_named_and_the_others_are_poured_as_without_it() {
+    let outline = |b: &mut BoardBuilder| {
+        b.outline(square(-5.0, 60.0));
+    };
+    let mut sound = app("sound", |b| {
+        outline(b);
+        pour(b, "NEAR", 0.0);
+    });
+    sound.repour_all(DOC);
+    let want = fill_of(&sound, "NEAR");
+    assert!(want.is_some());
+    assert!(!sound.messages[0].contains("[Warning]"));
+
+    let mut a = app("pour", |b| {
+        outline(b);
+        pour(b, "NEAR", 0.0);
+        let far = pour(b, "FAR", 1500.0);
+        b.polygon_mut(far).unwrap().fill = Some(vec![Shape::new(square(1500.0, 10.0))]);
+    });
+    a.repour_all(DOC);
+    assert_eq!(fill_of(&a, "NEAR"), want);
+    let old = Some(vec![Shape::new(square(1500.0, 10.0))]);
+    assert_eq!(fill_of(&a, "FAR"), old, "the old copper stays");
+    let line = a.messages.last().unwrap();
+    assert!(line.starts_with("[Warning] Repour All"), "{line}");
+    let why = "FAR (its outline reaches farther than 1.07 m from the origin)";
+    assert!(line.contains(why), "{line}");
+    assert!(!line.contains("NEAR"), "{line}");
+    let far = board(&a).polygons().iter().find(|p| p.name == "FAR");
+    let far = far.unwrap().id;
+    assert_eq!(a.modified_polygons(DOC), [far], "it waits");
+    a.repour_modified(DOC);
+    let line = a.messages.last().unwrap();
+    assert!(
+        line.starts_with("[Warning] Repour Modified") && line.contains(why),
+        "{line}"
+    );
+}
+
+#[test]
+fn a_track_that_leaves_the_range_stops_only_the_pours_it_touches() {
+    let mut a = app("track", |b| {
+        b.outline(square(-5.0, 60.0));
+        pour(b, "CROSSED", 0.0);
+        pour(b, "BESIDE", 30.0);
+        track(b, (5.0, 5.0), (5.0, -3000.0));
+    });
+    a.repour_all(DOC);
+    let line = a.messages.last().unwrap();
+    assert!(line.contains("CROSSED (a track in or beside it"), "{line}");
+    assert!(!line.contains("BESIDE"), "{line}");
+    assert!(fill_of(&a, "CROSSED").is_none());
+    assert!(fill_of(&a, "BESIDE").is_some());
+}
+
+#[test]
+fn an_edit_that_moves_the_board_shape_away_says_so_once() {
+    let mut h = show(app("shape", |b| {
+        pour(b, "NEAR", 0.0);
+        b.outline(square(0.0, 1500.0));
+    }));
+    let told = |a: &TracetiumApp| {
+        let of = |m: &&String| m.contains("cannot be poured");
+        a.messages.iter().filter(of).cloned().collect::<Vec<_>>()
+    };
+    let first = told(h.state());
+    assert_eq!(first.len(), 1, "{:?}", h.state().messages);
+    assert!(
+        first[0].contains("NEAR (the board shape reaches"),
+        "{first:?}"
+    );
+    let ed = h.state_mut().project.as_mut().unwrap();
+    let ed = ed.board_editor(DOC).unwrap();
+    ed.edit_with("more", |b| track(b, (1.0, 1.0), (2.0, 1.0)));
+    h.run_steps(5);
+    assert_eq!(told(h.state()), first);
+}
+
+/// Four copper layers, the second one a plane.
+fn with_plane(b: &mut BoardBuilder) {
+    let net = b.board().nets().iter().next().unwrap().name.clone();
+    let mut s = Board::builder(4, mm(1.6)).board().stackup().clone();
+    for e in &mut s.entries {
+        if let StackEntry::Copper {
+            index: 1,
+            kind,
+            plane_net,
+            ..
+        } = e
+        {
+            (*kind, *plane_net) = (CopperKind::Plane, Some(net.clone()));
+        }
+    }
+    b.stackup(s);
+}
+
+#[test]
+fn a_board_with_planes_opens_and_says_what_its_connections_do_not_know() {
+    let note = |a: &TracetiumApp| {
+        let of = |m: &&String| m.contains("Connection lines of");
+        a.messages.iter().find(of).cloned()
+    };
+    let sound = show(app("plane-sound", with_plane));
+    assert_eq!(note(sound.state()), None);
+
+    let mut h = show(app("plane-shape", |b| {
+        with_plane(b);
+        b.outline(square(0.0, 1500.0));
+    }));
+    let text = note(h.state()).unwrap();
+    assert!(text.contains("the board shape reaches farther"), "{text}");
+    // back in range: the lines are as on the sound board
+    let p = h.state_mut().project.as_mut().unwrap();
+    let lines = |a: &mut TracetiumApp| a.connections_now(DOC).unwrap().total();
+    p.board_editor(DOC).unwrap().undo();
+    let ed = p.board_editor(DOC).unwrap();
+    ed.edit_with("planes", with_plane);
+    h.run_steps(5);
+    let mut sound = sound;
+    assert_eq!(lines(h.state_mut()), lines(sound.state_mut()));
+
+    // an object put far away while the board is open
+    let mut h = show(app("plane-track", with_plane));
+    let p = h.state_mut().project.as_mut().unwrap();
+    let ed = p.board_editor(DOC).unwrap();
+    ed.edit_with("far", |b| track(b, (1.0, 1.0), (3000.0, 1.0)));
+    h.run_steps(5);
+    let text = note(h.state()).unwrap();
+    assert!(text.contains("1 object(s) that reach farther"), "{text}");
+}
+
+#[test]
+fn the_polygon_actions_refuse_a_far_pour_and_name_it() {
+    use tr_ui::polyops;
+    let mut ids = Vec::new();
+    let mut a = app("actions", |b| {
+        ids = vec![pour(b, "ONE", 1500.0), pour(b, "TWO", 1505.0)];
+    });
+    let lb = a.project.as_mut().unwrap().boards.get_mut(DOC).unwrap();
+    let lb = lb.as_mut().unwrap();
+    let steps = lb.ed.edit_count();
+    let why = polyops::combine(lb, &ids, true).unwrap_err();
+    assert!(why.starts_with("ONE, TWO reaches farther than"), "{why}");
+    let why = polyops::subtract(lb, ids[0], ids[1], true).unwrap_err();
+    assert!(why.contains("reaches farther than"), "{why}");
+    let at = |x, y| Point::new(mm(x), mm(y));
+    let path = [at(1503.0, -5.0), at(1503.0, 15.0)];
+    let layer = Layer::Copper(0);
+    assert!(polyops::slice_hits(lb.board(), layer, &path, mm(0.3)).is_empty());
+    let why = polyops::slice_miss(lb.board(), layer, &path, mm(0.3));
+    assert!(why.contains("the line reaches farther than"), "{why}");
+    let path = [at(3.0, -5.0), at(3.0, 15.0)];
+    let why = polyops::slice_miss(lb.board(), layer, &path, mm(0.3));
+    assert!(why.contains("Not looked at: ONE, TWO"), "{why}");
+    assert_eq!(lb.ed.edit_count(), steps, "nothing changed");
+}
+
+#[test]
+fn the_board_shape_and_outer_edge_commands_refuse_what_is_too_far() {
+    use tr_ui::{boardops, convert};
+    let mut far = Vec::new();
+    let mut a = app("shapeops", |b| {
+        b.outline(square(1500.0, 50.0));
+        track(b, (1500.0, 0.0), (1510.0, 0.0));
+        far = vec![b.board().tracks().iter().last().unwrap().id.into()];
+    });
+    let lb = a.project.as_mut().unwrap().boards.get_mut(DOC).unwrap();
+    let lb = lb.as_mut().unwrap();
+    let mut o = boardops::PrimOpts {
+        width: mm(0.2),
+        layer: Layer::Mechanical(1),
+        include_cutouts: true,
+        route_tool_outline: true,
+        delete_existing: false,
+    };
+    let why = boardops::primitives_from_shape(lb, o).unwrap_err();
+    assert!(why.contains("the board shape reaches farther"), "{why}");
+    // the centre lines need no polygon engine
+    o.route_tool_outline = false;
+    boardops::primitives_from_shape(lb, o).unwrap();
+    let kind = convert::ConvertKind::Polygon;
+    let got = convert::run(lb, kind, &far, Layer::Copper(0), true, true);
+    let convert::Outcome::Refused(why) = got else {
+        panic!("not refused");
+    };
+    assert!(why.contains("reach farther than 1.07 m"), "{why}");
+}
