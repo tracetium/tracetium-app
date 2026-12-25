@@ -5360,6 +5360,8 @@ fn patch_record(
 mod text_flags;
 use text_flags::TextFlags;
 
+#[path = "pcbwrite_empty.rs"]
+mod empty;
 #[path = "pcbwrite_bodies.rs"]
 mod bodies;
 #[path = "pcbwrite_masks.rs"]
@@ -6027,7 +6029,7 @@ fn write_pcbdoc_on(
         ("ShapeBasedComponentBodies6", copied(Rec::Bodies)),
         ("ComponentBodies6", copied(Rec::Bodies)),
     ];
-    crate::pcbwrite_empty::add_missing(&mut streams, &missing);
+    empty::add_missing(&mut streams, &missing);
     let mut wide_done: std::collections::HashSet<u32> = Default::default();
     for (name, data) in streams.iter_mut() {
         let key = name.trim_start_matches('/');
