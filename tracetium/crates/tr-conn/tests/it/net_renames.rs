@@ -181,17 +181,12 @@ fn two_nets_of_one_component_exchange_their_names_and_the_copper_stays() {
     assert_eq!(rows(&l), renames);
     assert_eq!(copper(b.board()), before);
     assert!(diff(&d, b.board(), &SyncOptions::default()).is_empty());
-    // without copper there is nothing to keep: the pins are listed, and can be taken back into the sheet
-    let mut b = board();
-    let pads = [("1", Some("A")), ("2", Some("B"))];
-    bcomp(&mut b, "U1", "\\U1", "X", (5.0, 5.0), &pads);
-    let l = run_all(&d, &mut b);
-    assert!(
-        rows(&l).iter().all(|r| r.contains("Pins")),
-        "{:?}",
-        rows(&l)
-    );
-    assert!(diff(&d, b.board(), &SyncOptions::default()).is_empty());
+    // Show Differences and Update Schematics can take the same difference back into the sheet: there it is a pin swap
+    let b = board_of(1, &[Some("A"), Some("B")]);
+    let x = tr_conn::compare::compare(&d, b.board(), &SyncOptions::default());
+    let text = x.items[0].board.as_deref().unwrap_or_default();
+    assert_eq!(x.items.len(), 1);
+    assert!(text.contains("U1-1 on A, U1-2 on B"), "{text}");
 }
 
 #[test]

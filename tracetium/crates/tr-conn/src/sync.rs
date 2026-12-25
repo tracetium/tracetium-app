@@ -968,6 +968,7 @@ pub fn diff(design: &Netlist, board: &Board, opts: &SyncOptions) -> ChangeList {
         &board_members,
         &design_members,
         renames,
+        !opts.eco_filter,
     );
     for (a, b) in swapped {
         for x in [a, b] {

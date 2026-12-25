@@ -13,9 +13,9 @@ type Members = BTreeSet<(usize, String)>;
 /// only because pins or parts of ONE component were swapped (Q-104). Such nets keep their names and the pins show the
 /// swap. Every other exchange is a rename, which keeps the routed copper on its pads (the reference tool does that also
 /// when all the pads belong to one component, measured). It is a swap when all pads that go from one of the two nets to
-/// the other are pads of one component, and
-/// - another pad stays on one of the two nets, so that net is the same net still; or
-/// - neither net has any copper. The board is the same either way then, and a swap can be taken back into the sheet.
+/// the other are pads of one component and another pad stays on one of the two nets, so that net is the same net still.
+/// A comparison that can also change the sheet (`both_ways`) does not need the other pad: a rename has no way back into
+/// the sheet, swapped pins or parts have.
 ///
 /// A couple the user matched by hand (`by_hand`) is always renamed. Where the project ignores Change Net Names
 /// (`renames` off), every exchange is done with the pins.
@@ -26,6 +26,7 @@ pub(crate) fn pin_swaps(
     on_board: &BTreeMap<NetId, Members>,
     in_design: &BTreeMap<&str, Members>,
     renames: bool,
+    both_ways: bool,
 ) -> Vec<(NetId, NetId)> {
     let by_name: HashMap<&str, NetId> = board
         .nets()
@@ -61,20 +62,9 @@ pub(crate) fn pin_swaps(
                 let same = board.net(*net).and_then(|n| in_design.get(n.name.as_str()));
                 !have.is_disjoint(same.unwrap_or(&none))
             });
-            stays || !(has_copper(board, *a) || has_copper(board, *b))
+            both_ways || stays
         })
         .collect()
-}
-
-/// Does the net have copper besides its pads?
-fn has_copper(board: &Board, net: NetId) -> bool {
-    let on = |n: Option<NetId>| n == Some(net);
-    board.tracks().iter().any(|x| on(x.net))
-        || board.arcs().iter().any(|x| on(x.net))
-        || board.vias().iter().any(|x| on(x.net))
-        || board.fills().iter().any(|x| on(x.net))
-        || board.regions().iter().any(|x| on(x.net))
-        || board.polygons().iter().any(|x| on(x.net))
 }
 
 /// Take the rows out of the list that ECO Generation ignores (Q-104). Returns why the board does not have a net under
