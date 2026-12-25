@@ -628,19 +628,7 @@ fn new_free_region_record(
 /// A `Pads6` record with block 0 (the designator: u8 length + characters) replaced.
 fn with_pad_name(r: &[u8], name: &str) -> crate::Result<Vec<u8>> {
     let n0 = u32_at(r, 1)?;
-    let b: Vec<u8> = name
-        .chars()
-        .map(|c| {
-            if (c as u32) < 256 {
-                c as u32 as u8
-            } else {
-                b'?'
-            }
-        })
-        .collect();
-    if b.len() > 255 {
-        return Err(err("pad designator too long"));
-    }
+    let b = masks::pad_name_bytes(name)?;
     let mut out = vec![r[0]];
     out.extend(((b.len() + 1) as u32).to_le_bytes());
     out.push(b.len() as u8);
@@ -704,20 +692,7 @@ fn new_pad_record(
         );
         i += 4 + n;
     }
-    let name: Vec<u8> = p
-        .name
-        .chars()
-        .map(|c| {
-            if (c as u32) < 256 {
-                c as u32 as u8
-            } else {
-                b'?'
-            }
-        })
-        .collect();
-    if name.len() > 255 {
-        return Err(err("pad designator too long"));
-    }
+    let name = masks::pad_name_bytes(&p.name)?;
     let mut b0 = vec![name.len() as u8];
     b0.extend(name);
     blocks[0] = b0;

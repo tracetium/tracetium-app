@@ -43,6 +43,7 @@ mod new_object_defaults;
 mod outjob;
 mod own_connect;
 mod pad_copper_shift;
+mod pad_names;
 mod pad_via_mask_records;
 mod pad_via_masks_round_trip;
 mod paste_switch;

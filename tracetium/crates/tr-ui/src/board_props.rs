@@ -793,7 +793,7 @@ pub(crate) fn board_properties(
                                     ("pad_designator", id.0),
                                     &p.name,
                                     "Designator",
-                                    |t| text_reason(t, TextLimits::NOT_EMPTY),
+                                    |t| text_reason(t, TextLimits::PAD_NAME),
                                 ) {
                                     change = Some(BoardPropChange::PadName(p.id, t));
                                 }
