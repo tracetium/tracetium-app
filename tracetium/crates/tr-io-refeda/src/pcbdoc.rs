@@ -1585,18 +1585,7 @@ pub fn read_pcbdoc_mapped(
             .and_then(|n| u16::try_from(n).ok())
             .and_then(net);
         let settings = pour_settings(&p);
-        // names are sometimes stored as comma-separated character codes ("71,78,68" = "GND")
-        let raw_name = p.get("NAME").unwrap_or("");
-        let name: String = if !raw_name.is_empty()
-            && raw_name.split(',').all(|c| c.trim().parse::<u8>().is_ok())
-        {
-            raw_name
-                .split(',')
-                .map(|c| c.trim().parse::<u8>().unwrap_or(b'?') as char)
-                .collect()
-        } else {
-            raw_name.to_string()
-        };
+        let name = crate::polygon_name::decode(p.get("NAME").unwrap_or(""));
         let id = b.add_polygon(&name, layer, outline_from(&p), pn, settings);
         if let Some(x) = b.polygon_mut(id) {
             // LOCKED = the Properties tick "Locked" (the same key locks a component); PRIMITIVELOCK is another

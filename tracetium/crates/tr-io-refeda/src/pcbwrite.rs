@@ -483,7 +483,7 @@ fn new_polygon_record(
             ""
         },
         pour_over_style(s.pour_over()),
-        p.name,
+        crate::polygon_name::encode(&p.name)?,
         s.priority,
         tf(p.ignore_violations)
     ));
@@ -3177,9 +3177,6 @@ fn plan(
             if p.outline.len() < 2 || (p.outline.len() < 3 && !p.outline.has_arcs()) {
                 return Err(err("an added polygon pour needs ≥ 3 outline vertices"));
             }
-            if p.name.contains('|') || p.name.is_empty() {
-                return Err(err("a polygon name may not be empty or contain '|'"));
-            }
             for sh in p.fill.iter().flatten() {
                 if sh.outer.has_arcs() || sh.holes.iter().any(|h| h.has_arcs()) {
                     return Err(err("a pour fill with arcs cannot be saved yet"));
@@ -3229,9 +3226,6 @@ fn plan(
             }
             if p.outline.len() < 2 || (p.outline.len() < 3 && !p.outline.has_arcs()) {
                 return Err(err("a polygon pour needs ≥ 3 outline vertices"));
-            }
-            if p.name.contains('|') || p.name.is_empty() {
-                return Err(err("a polygon name may not be empty or contain '|'"));
             }
         }
         if !matches!(p.layer, tr_model::Layer::Copper(_)) {
