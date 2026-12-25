@@ -80,6 +80,9 @@ fn the_arc_of_a_dimension_is_two_bulges() {
     for point in [(15, 10), (10, 15), (5, 10)] {
         let (x, y) = point;
         assert!(t.contains(&format!(" 10\r\n{x}\r\n 20\r\n{y}\r\n")));
+    }
+}
+
 /// Q-438: an octagonal pad is cut by a quarter of its shorter side, a chamfered one by its own percentage and only at
 /// its own corners.
 #[test]
