@@ -25,6 +25,7 @@ mod board_pick_list;
 mod board_props;
 pub mod boardops;
 pub mod closecmd;
+pub mod compare_versions;
 pub mod complinks;
 pub mod connections;
 pub mod convert;
@@ -436,6 +437,8 @@ enum Action {
     MoveTab(Tab, windows::MoveTo),
     /// Q-104: a click on a row of the physical comparison in the Differences panel.
     PhysicalProbe(usize),
+    /// Q-505: Compare Versions with the two versions of the physical comparison (document, other file).
+    CompareVersions(String, String),
     /// Q-104: Projects panel right-click › Show Differences… on the project (empty) or on a document.
     ShowDifferencesOf(String),
     /// Q-025: post-selection filter – the narrowed selection of this document (board = board ids, else sheet ids).
@@ -1864,6 +1867,8 @@ pub struct TracetiumApp {
     /// Project › Show Physical Differences…: the open Choose window and the comparison in the panel (QUEUE Q-104).
     pub physical_choose: Option<syncopts::PhysChoose>,
     pub physical_panel: Option<syncopts::PhysicalData>,
+    /// Project › Compare Versions… (Q-505).
+    pub compare_versions: compare_versions::CompareVersions,
     /// Project › Component Links…: the open Edit Component Links window (Q-050).
     pub complinks: Option<complinks::LinksWindow>,
     /// Board snap grids (Q-071): Cartesian Grid Editor, Snap Grid dialog, delete confirmation, Grid Manager row.
@@ -2048,6 +2053,7 @@ impl TracetiumApp {
             manual_net_pairs: None,
             physical_choose: None,
             physical_panel: None,
+            compare_versions: Default::default(),
             differences_panel: None,
             complinks: None,
             grid_editor: None,
@@ -4180,6 +4186,7 @@ impl TracetiumApp {
                 }
                 C::FindText => self.find_text_open(),
                 C::ReplaceText => self.replace_text_open(),
+                C::CompareVersions => self.compare_versions_command(),
                 C::ParameterManager => self.open_param_manager(),
                 C::Align => self.align_palette(sheet_align::Cmd::Window),
                 C::MoveBy => self.align_palette(sheet_align::Cmd::MoveBy),
@@ -5995,6 +6002,7 @@ impl TracetiumApp {
                 Action::PhysicalProbe(i) => {
                     self.physical_probe(i);
                 }
+                Action::CompareVersions(doc, other) => self.compare_versions_of(&doc, &other),
                 Action::ShowDifferencesOf(doc) => self.show_differences_of(&doc),
                 Action::ShowProperties => self.show_panel(Tab::Properties),
                 Action::CloseTab(d) => {
@@ -6157,6 +6165,7 @@ impl TracetiumApp {
         self.differences_window(ui);
         self.net_match_window(ui);
         self.physical_choose_window(ui);
+        self.compare_versions_window(ui);
         self.complinks_window(ui);
         self.grid_windows(ui);
         self.dim_delete_window(ui);
@@ -8982,6 +8991,7 @@ impl TracetiumApp {
                 self.show_physical_differences_command();
                 ui.close();
             }
+            self.compare_versions_menu(ui); // Q-505
             // Q-050: which board component belongs to which schematic component (board editor)
             let board_on = self.active_board.is_some()
                 && self.active_doc.as_ref() == self.active_board.as_ref();
@@ -10616,9 +10626,7 @@ impl TabViewer for Viewer<'_> {
             Tab::Differences => {
                 // Q-104: a physical comparison replaces the logical tree until the next comparison
                 if let Some(pd) = self.physical_panel.as_mut() {
-                    if let Some(i) = syncopts::physical_panel_ui(ui, pd) {
-                        self.actions.push(Action::PhysicalProbe(i));
-                    }
+                    self.actions.extend(syncopts::physical_panel_ui(ui, pd));
                 } else if let Some(a) =
                     differences::panel_ui(ui, self.differences_panel, self.project.as_deref())
                 {

@@ -2194,7 +2194,6 @@ pub mod mask;
 pub mod off_sheet;
 pub mod options;
 pub mod params;
-pub mod physical;
 mod placement;
 pub use placement::repeated_entry;
 use placement::{Channel, Inst};

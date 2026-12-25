@@ -1468,6 +1468,17 @@ pub fn draw_order(sheet: &Sheet) -> Vec<usize> {
     order
 }
 
+/// The colour of the sheet itself, under all objects.
+pub fn paper_color(sheet: &Sheet) -> Color32 {
+    if crate::palette::brand() {
+        crate::palette::SCH_SHEET
+    } else if sheet.area_color == 0 {
+        Color32::from_rgb(255, 252, 248)
+    } else {
+        color(sheet.area_color)
+    }
+}
+
 fn shapes_of(
     painter: &Painter,
     view: &View,
@@ -1498,13 +1509,7 @@ fn shapes_of(
     // sheet background + border
     let brand = crate::palette::brand();
     if paper {
-        let bg = if brand {
-            crate::palette::SCH_SHEET
-        } else if sheet.area_color == 0 {
-            Color32::from_rgb(255, 252, 248)
-        } else {
-            color(sheet.area_color)
-        };
+        let bg = paper_color(sheet);
         // around the paper: the brand canvas grey (owner 2026-11-07 – the only brand colour on a document canvas); in
         // outputs the page is the paper itself
         if !crate::palette::in_output() {

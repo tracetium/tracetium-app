@@ -105,6 +105,21 @@ pub fn mechanical(n: u16, black: Color32) -> Color32 {
     }
 }
 
+// two versions of a document (Project > Compare Versions): each kind has a colour for a dark and for a light ground; a
+// sign and a line style tell them apart as well.
+/// An object only the old version has, on a dark ground.
+pub const DIFF_REMOVED: Color32 = hex(0xff7a5c);
+/// An object only the new version has, on a dark ground.
+pub const DIFF_ADDED: Color32 = hex(0x4fe0a0);
+/// An object that differs, on a dark ground.
+pub const DIFF_CHANGED: Color32 = hex(0xffd04a);
+/// An object only the old version has, on paper.
+pub const DIFF_REMOVED_PAPER: Color32 = hex(0xc0301c);
+/// An object only the new version has, on paper.
+pub const DIFF_ADDED_PAPER: Color32 = hex(0x0b7545);
+/// An object that differs, on paper.
+pub const DIFF_CHANGED_PAPER: Color32 = hex(0x8a5200);
+
 // power map (Tools > Power Analysis, docs/pdn-ui.md M4): one ordered scale from dark to light. The order is carried by
 // lightness, so it also reads with a colour vision deficiency and in greyscale.
 /// The colours at the five labelled steps of the power map's scale, low value first; between them they are blended.
