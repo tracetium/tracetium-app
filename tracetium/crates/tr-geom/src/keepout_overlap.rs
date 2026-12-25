@@ -70,7 +70,7 @@ fn area_core(rings: &[Vec<boolean::IP>]) -> Option<Core> {
 /// Do two areas share a point? The distance of two cores looks at one point of each, which misses a piece of a pour that
 /// lies whole inside the keep-out while the others are elsewhere. Only the edges of `copper` near `area` are looked at.
 fn areas_meet(copper: &Core, area: &Core) -> bool {
-    if copper.area_contains(area.any_point()) {
+    if area.any_point().is_some_and(|p| copper.area_contains(p)) {
         return true;
     }
     let bb = area.bbox();
