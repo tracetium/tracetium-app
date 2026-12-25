@@ -438,6 +438,7 @@ impl OnlineState {
         let opts1 = CheckOpts {
             clearance: has(RuleType::Clearance),
             board_edge: has(RuleType::BoardOutlineClearance),
+            pour_from: piece_base,
             ..CheckOpts::none()
         };
         let check1 = OnlineCheck::full(&g1, board, &rule, None, &opts1);
@@ -650,7 +651,9 @@ impl OnlineState {
                     let plain = board.region(RegionId(id.0)).is_some_and(|r| {
                         r.kind == RegionKind::Copper && r.pad.is_none() && !r.flags.polygon_fill
                     });
-                    if !plain {
+                    // a cut-out turned into copper is no edge any more
+                    let was_edge = (self.more.surface.as_ref()).is_some_and(|s| s.is_edge(id.0));
+                    if !plain || was_edge {
                         return Some("a region that is no free copper region changed");
                     }
                 }

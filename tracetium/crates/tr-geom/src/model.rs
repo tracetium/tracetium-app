@@ -9,13 +9,14 @@
 use crate::board::{GeomBoard, Kind, Obj, Part, Pin};
 use crate::board_edge::{self, BoardEdge};
 use crate::boolean::{self, Shapes};
-use crate::check::{chord_slack, short_of, EDGE_SLACK};
+use crate::check::{chord_slack, EDGE_SLACK};
 use crate::drc::ClearanceRule;
 use crate::index::{LayerId, LayerMask, ObjId, Placement};
 use crate::pour::{Hatch, PadConnect, PourOpts, ReliefAngles, Zone};
 use crate::shape::*;
 use crate::spokes::{spoke_angle, AutoSpokes};
 use std::collections::HashMap;
+use tr_model::edge_clearance::{edge_gaps, EdgeGaps};
 use tr_model::rules::{NetScope, ObjCtx, Scope};
 use tr_model::{
     Board, ConnectStyle, Contour, CopperRef, Layer, NetId, ObjKind, ObjectId, PadShape,
@@ -1940,7 +1941,9 @@ pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) 
             false,
         )
     };
-    let edge = edge_clearance_for(b, p.net, p.layer, Some("Polygon"));
+    // a polygon that is not checked against an edge ends at it
+    let gaps = edge_clearance_for(b, p.net, p.layer, Some("Polygon"));
+    let (edge, cut_gap) = (gaps.outline.unwrap_or(0), gaps.cutout.unwrap_or(0));
     let mut z = poly(&p.outline);
     // The board contours are flattened with chord tolerance `tol` (chords
     // up to `tol` off the true arcs), and the DRC measures against the true
@@ -1965,8 +1968,8 @@ pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) 
     let mut cut: Vec<Shapes> = b
         .board_cutouts()
         .map(|(_, c)| {
-            if edge > 0 {
-                boolean::ngon_dilate(&poly(c), edge + slack + arc_extra(c), tol)
+            if cut_gap > 0 {
+                boolean::ngon_dilate(&poly(c), cut_gap + slack + arc_extra(c), tol)
             } else {
                 boolean::inflated_area(&poly(c), arc_extra(c).max(boolean::GRID), tol)
             }
@@ -1974,7 +1977,7 @@ pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) 
         .collect();
     // zero-area contour parts (outline slits / spikes, flat cut-outs) are
     // lost by the overlay but measured by the board-edge check (run 24)
-    let lost_hw = |c: &Contour| {
+    let lost_hw = |c: &Contour, edge: Coord| {
         if edge > 0 {
             edge + slack + arc_extra(c)
         } else {
@@ -1985,7 +1988,7 @@ pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) 
         cut.extend(boolean::lost_contour_edges(
             &ring_of(b.outline(), tol),
             true,
-            lost_hw(b.outline()),
+            lost_hw(b.outline(), edge),
             tol,
         ));
     }
@@ -1993,7 +1996,7 @@ pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) 
         cut.extend(boolean::lost_contour_edges(
             &ring_of(c, tol),
             false,
-            lost_hw(c),
+            lost_hw(c, cut_gap),
             tol,
         ));
     }
@@ -2601,7 +2604,7 @@ impl KeepoutChecker {
 /// the kind (`IsElectrical or IsPoly` …) are skipped – see
 /// [`edge_clearance_for`].
 pub fn edge_clearance(b: &Board, net: Option<NetId>, layer: Layer) -> Coord {
-    edge_clearance_for(b, net, layer, None)
+    edge_clearance_for(b, net, layer, None).max()
 }
 
 /// Board-edge clearance for copper of `net` on `layer` of object kind `kind`
@@ -2609,24 +2612,26 @@ pub fn edge_clearance(b: &Board, net: Option<NetId>, layer: Layer) -> Coord {
 /// "Region", "Polygon", "Text"), so kind queries such as the common
 /// `IsElectrical or IsPoly` scope evaluate (run 15, main's R3 finding 1: with
 /// the kind unknown every such rule was skipped and the edge gap was 0).
-/// Pours use "Polygon", the DRC the object's own kind.
+/// Pours use "Polygon", the DRC the object's own kind. The outline and the
+/// cut-outs have a distance each ([`tr_model::edge_clearance`]).
 pub fn edge_clearance_for(
     b: &Board,
     net: Option<NetId>,
     layer: Layer,
     kind: Option<&str>,
-) -> Coord {
-    edge_clearance_in(b, net, layer, kind, None)
+) -> EdgeGaps {
+    edge_clearance_in(b, net, layer, kind, None, false)
 }
 
-/// [`edge_clearance_for`] of copper that belongs to component `comp`.
+/// [`edge_clearance_for`] of copper that belongs to component `comp`; `pour` = a region that is poured copper.
 fn edge_clearance_in(
     b: &Board,
     net: Option<NetId>,
     layer: Layer,
     kind: Option<&str>,
     comp: Option<u64>,
-) -> Coord {
+    pour: bool,
+) -> EdgeGaps {
     let name = b.net_name(net);
     let classes: Vec<&str> = net
         .map(|x| b.classes_of(x).map(|c| c.name.as_str()).collect())
@@ -2639,17 +2644,11 @@ fn edge_clearance_in(
         component: component.map(|c| c.designator.as_str()),
         diff_pair: net.and_then(|x| b.diff_pair_of(x)).map(|d| d.name.as_str()),
     };
-    match resolve_unary(
-        b,
-        |k| matches!(k, RuleKind::BoardOutlineClearance { .. }),
-        &ctx,
-        kind,
-    ) {
-        Some(tr_model::Rule {
-            kind: RuleKind::BoardOutlineClearance { gap },
-            ..
-        }) => *gap,
-        _ => 0,
+    let of_type = |k: &RuleKind| matches!(k, RuleKind::BoardOutlineClearance { .. });
+    let cell = if pour { Some("Poly") } else { kind };
+    match resolve_unary(b, of_type, &ctx, kind) {
+        Some(rule) => edge_gaps(rule, cell),
+        None => EdgeGaps::both(0),
     }
 }
 
@@ -2690,7 +2689,17 @@ pub const OUTLINE_ID: ObjId = ObjId::MAX;
 /// Outline and cut-out edges sit in an R-tree; a part whose bbox (+ rule) meets
 /// no edge is entirely inside or outside, which one representative point decides.
 pub fn check_board_edge(g: &GeomBoard, b: &Board) -> Vec<crate::drc::Violation> {
-    let mut ec = EdgeChecker::new(b);
+    check_board_edge_poured(g, b, ObjId::MAX)
+}
+
+/// [`check_board_edge`] of a view whose regions with the id `pour_from` or
+/// above are pieces of poured copper.
+pub fn check_board_edge_poured(
+    g: &GeomBoard,
+    b: &Board,
+    pour_from: ObjId,
+) -> Vec<crate::drc::Violation> {
+    let mut ec = EdgeChecker::new(b).pour_pieces_from(pour_from);
     let mut out = Vec::new();
     for o in g.iter() {
         ec.check_obj(b, g.n_layers, o, &mut out);
@@ -2701,16 +2710,20 @@ pub fn check_board_edge(g: &GeomBoard, b: &Board) -> Vec<crate::drc::Violation> 
 
 type EdgeSeg = rstar::primitives::GeomWithData<rstar::primitives::Rectangle<[f64; 2]>, u32>;
 
+type EdgeKey = (Option<NetId>, u8, u8, Option<u64>, bool);
+
 /// The board outline and cut-outs prepared for per-object board-edge checks
 /// ([`check_board_edge`] is a loop over [`EdgeChecker::check_obj`]); valid
 /// until the outline, a cut-out or a `BoardOutlineClearance` rule changes.
 pub struct EdgeChecker {
     /// The outside of the board, then its cut-outs.
-    edges: Vec<BoardEdge>,
-    tree: rstar::RTree<EdgeSeg>,
-    outline_k: Option<usize>,
-    /// By net, layer, kind and component.
-    gaps: std::collections::HashMap<(Option<NetId>, u8, u8, Option<u64>), Coord>,
+    pub(crate) edges: Vec<BoardEdge>,
+    pub(crate) tree: rstar::RTree<EdgeSeg>,
+    pub(crate) outline_k: Option<usize>,
+    /// By net, layer, kind, component and whether it is a piece of poured copper.
+    gaps: std::collections::HashMap<EdgeKey, EdgeGaps>,
+    /// Region ids from here on are pieces of poured copper.
+    pub(crate) pour_from: ObjId,
     /// Whether plane pieces are checked ([`PLANE_EDGE_RULE`]).
     plane_rule: bool,
 }
@@ -2756,8 +2769,15 @@ impl EdgeChecker {
             tree: rstar::RTree::bulk_load(segs),
             outline_k,
             gaps: Default::default(),
+            pour_from: ObjId::MAX,
             plane_rule,
         }
+    }
+
+    /// Regions with the id `first` or above are pieces of poured copper.
+    pub fn pour_pieces_from(mut self, first: ObjId) -> Self {
+        self.pour_from = first;
+        self
     }
 
     /// Board-edge violations of one object on copper layers `< n_layers`,
@@ -2769,77 +2789,35 @@ impl EdgeChecker {
         o: &crate::board::Obj,
         out: &mut Vec<crate::drc::Violation>,
     ) {
-        use crate::dist::core_witness;
-        use rstar::AABB;
         if !self.plane_rule && crate::plane::is_plane_id(o.id) {
             return;
         }
-        let mut near: Vec<usize> = Vec::new();
+        let kc = kind_code(o);
+        let pour = o.kind == Kind::Region && o.id >= self.pour_from;
         for part in o.parts.iter().filter(|p| !p.npth) {
-            let c = &part.core;
-            let rep = core_point(c);
             for l in part.layers.iter().filter(|l| *l < n_layers) {
-                let kc = kind_code(o);
-                let gap = *self.gaps.entry((o.net, l, kc, o.comp)).or_insert_with(|| {
+                let key = (o.net, l, kc, o.comp, pour);
+                let need = *self.gaps.entry(key).or_insert_with(|| {
                     let kind = KIND_NAMES[kc as usize];
-                    edge_clearance_in(b, o.net, Layer::Copper(l), kind, o.comp)
+                    edge_clearance_in(b, o.net, Layer::Copper(l), kind, o.comp, pour)
                 });
-                let bb = c.bbox().inflate(gap);
-                near.clear();
-                let env = AABB::from_corners(
-                    [bb.min.x as f64, bb.min.y as f64],
-                    [bb.max.x as f64, bb.max.y as f64],
-                );
-                near.extend(
-                    self.tree
-                        .locate_in_envelope_intersecting(env)
-                        .map(|s| s.data as usize),
-                );
-                near.sort_unstable();
-                near.dedup();
-                for (k, edge) in self.edges.iter().enumerate() {
-                    let is_outline = Some(k) == self.outline_k;
-                    if near.binary_search(&k).is_err() {
-                        // no edge within reach: entirely inside or outside this contour
-                        if edge.contains(rep) != is_outline {
-                            out.push(crate::drc::Violation {
-                                layer: l,
-                                a: o.id,
-                                b: edge.id,
-                                actual: 0.0,
-                                required: gap,
-                                at: rep,
-                            });
-                        }
-                        continue;
-                    }
-                    let (distance, line) = edge.nearest(c);
-                    let raw = distance - c.r;
-                    // copper crossing the outline / sitting in a cut-out counts as 0
-                    let wrong_side = raw <= 0.0 || edge.contains(rep) != is_outline;
-                    let actual = if wrong_side { 0.0 } else { raw };
-                    let short = || {
-                        let slack = EDGE_SLACK + edge.slack + chord_slack(b, o.id, l);
-                        short_of(raw, gap, slack)
-                    };
-                    if wrong_side || short() {
-                        out.push(crate::drc::Violation {
-                            layer: l,
-                            a: o.id,
-                            b: edge.id,
-                            actual,
-                            required: gap,
-                            at: core_witness(c, line),
-                        });
-                    }
-                }
+                let slack = || EDGE_SLACK + chord_slack(b, o.id, l);
+                let found = self.short_edges(&part.core, o.kind == Kind::Text, need, slack);
+                out.extend(found.into_iter().map(|e| crate::drc::Violation {
+                    layer: l,
+                    a: o.id,
+                    b: e.edge,
+                    actual: e.actual,
+                    required: e.required,
+                    at: e.at,
+                }));
             }
         }
     }
 }
 
 /// A point of a core's skeleton (first vertex).
-fn core_point(c: &crate::dist::Core) -> Pt {
+pub(crate) fn core_point(c: &crate::dist::Core) -> Pt {
     use crate::dist::CoreKind;
     match &c.kind {
         CoreKind::Point(p) | CoreKind::Seg(p, _) => *p,

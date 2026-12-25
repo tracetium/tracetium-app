@@ -749,7 +749,9 @@ fn a_board_edge_rule_for_a_pair_is_taken_by_the_pours_of_its_nets() {
     let board = b.build();
     let asked = [x, y, z].map(|n| {
         let layer = Layer::Copper(0);
-        tr_geom::model::edge_clearance_for(&board, Some(n), layer, Some("Polygon")) / UM
+        tr_geom::model::edge_clearance_for(&board, Some(n), layer, Some("Polygon"))
+            .outline
+            .map(|g| g / UM)
     });
-    assert_eq!(asked, [700, 700, 300]);
+    assert_eq!(asked, [700, 700, 300].map(Some));
 }

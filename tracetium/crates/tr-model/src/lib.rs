@@ -27,6 +27,7 @@ pub mod assembly_view;
 pub mod board;
 pub mod contour_edit;
 pub mod drc_options;
+pub mod edge_clearance;
 pub mod grid;
 pub mod harness_lib;
 pub mod harness_lib_file;

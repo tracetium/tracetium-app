@@ -1481,8 +1481,9 @@ pub fn write_violations_pcbdoc(path: &Path) -> std::io::Result<()> {
         ),
         (
             63,
+            // only the cell of tracks and the outline has a value: the other kinds are not checked, GAP has no effect
             head("BoardOutlineClearance", "DifferentNets", "BoardOutlineClearance", "VIOLEDGE")
-                + "|GAP=10mil|GENERICCLEARANCE=10mil|OBJECTCLEARANCES=",
+                + "|GAP=0mil|GENERICCLEARANCE=0mil|OBJECTCLEARANCES=ClearanceObj_Track-ClearanceObj_OutlineEdge:100000",
         ),
     ];
     let rules_data: Vec<u8> = rules.iter().flat_map(|(k, t)| rule_rec(*k, t)).collect();

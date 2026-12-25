@@ -297,14 +297,14 @@ fn clearance_and_edge(
     parallel: bool,
 ) -> (Vec<tr_geom::drc::Violation>, Vec<tr_geom::drc::Violation>) {
     let b = poured;
+    // the regions `poured_board` added are poured copper
+    let pieces = b.regions().iter().map(|r| r.id);
+    let added = pieces.filter(|id| board.region(*id).is_none()).min();
+    let pour_from = added.map_or(u64::MAX, |id| id.0);
     let mut v = Vec::new();
     if clearance {
         let mut rule = tr_geom::model::ModelClearance::new(b);
-        // the regions `poured_board` added are poured copper
-        let pieces = b.regions().iter().map(|r| r.id);
-        if let Some(id) = pieces.filter(|id| board.region(*id).is_none()).min() {
-            rule.pour_pieces_from(id.0);
-        }
+        rule.pour_pieces_from(pour_from);
         // tolerance: pour-arc resolution for poured copper, `pair_slack` for other pairs
         let arc_tol = pour_tolerance(board);
         let is_pour = |id: u64| matches!(b.kind_of(ObjectId(id)), Some(ObjKind::Region));
@@ -325,7 +325,7 @@ fn clearance_and_edge(
             .collect();
     }
     let e = if edge {
-        tr_geom::model::check_board_edge(g, b)
+        tr_geom::model::check_board_edge_poured(g, b, pour_from)
     } else {
         Vec::new()
     };
