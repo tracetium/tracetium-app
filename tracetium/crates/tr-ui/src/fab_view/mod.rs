@@ -20,6 +20,7 @@ use tr_check::fab_view_data::{
     FabSet,
 };
 use tr_model::{units, Coord, Layer, Point, Rect, Side};
+use tr_out::gerber_names::{misleading_parts, unknown_inner_extensions, GerberNames};
 use tr_render::area_mesh::{AreaMesh, SideView};
 
 /// Chord tolerance of the drawn shapes (2 µm).
@@ -36,9 +37,9 @@ const MAX_SET: u64 = 2048 * 1024 * 1024;
 const MAX_STRANGER: u64 = 4 * 1024 * 1024;
 
 /// Extensions of fabrication files (lower case); `g1` … `g63` are inner layers.
-const EXTENSIONS: [&str; 15] = [
+const EXTENSIONS: [&str; 17] = [
     "gbr", "gbrjob", "ger", "gtl", "gbl", "gts", "gbs", "gto", "gbo", "gtp", "gbp", "gko", "gm1",
-    "drl", "xln",
+    "gd1", "gg1", "drl", "xln",
 ];
 
 /// One layer of the document: the picture of a file.
@@ -205,6 +206,8 @@ pub struct FabState {
     pub open: Option<OpenDialog>,
     /// File › Fabrication Outputs › Gerber X2 Attributes is off: plain Gerber files are written.
     pub gerber_plain: bool,
+    /// File › Fabrication Outputs › Usual Gerber Extensions is on: `<board>.GTL` instead of `copper_l1.gbr`.
+    pub gerber_extensions: bool,
     /// Esc of this frame belongs to no menu, popup or text field (known before they are drawn).
     esc_free: bool,
     /// A text field had the keyboard at the end of the last frame (egui takes it away at the next Esc).
@@ -226,6 +229,9 @@ pub fn is_fabrication_file(path: &Path) -> bool {
     let ext = ext.to_ascii_lowercase();
     if EXTENSIONS.contains(&ext.as_str()) {
         return true;
+    }
+    if let Some(n) = ext.strip_prefix("gm").and_then(|n| n.parse::<u16>().ok()) {
+        return (1..=1024).contains(&n); // a mechanical layer
     }
     if let Some(n) = ext.strip_prefix('g').and_then(|n| n.parse::<u8>().ok()) {
         return (1..64).contains(&n);
@@ -868,14 +874,83 @@ pub(crate) fn open_button(ui: &mut egui::Ui, text: &str) -> bool {
         .clicked()
 }
 
-/// File › Fabrication Outputs: with or without the X2 attributes.
-pub(crate) fn attributes_item(ui: &mut egui::Ui, plain: &mut bool) {
-    let mut x2 = !*plain;
+/// File › Fabrication Outputs: how the Gerber files are written – X2 attributes and file names.
+pub(crate) fn gerber_items(ui: &mut egui::Ui, fab: &mut FabState) {
+    let mut x2 = !fab.gerber_plain;
     ui.checkbox(&mut x2, "Gerber X2 Attributes").on_hover_text(
         "On: the Gerber files name the layer, nets, pins and components. Off: plain Gerber for readers that stop at \
 attributes. Order PCB… and output job files always write them.",
     );
-    *plain = !x2;
+    fab.gerber_plain = !x2;
+    ui.checkbox(&mut fab.gerber_extensions, "Usual Gerber Extensions (.GTL, .GBL, …)")
+        .on_hover_text(
+            "On: the files are called <board>.GTL, .GBL, .G1, .GTS … for readers that tell the layers by the file name. \
+Off: copper_l1.gbr, mask_top.gbr … Order PCB… and output job files keep their names.",
+        );
+}
+
+/// File names of the Gerber output of board document `doc`.
+pub(crate) fn gerber_names(doc: &str) -> GerberNames {
+    let base = Path::new(doc).file_stem().unwrap_or_default();
+    GerberNames::with_extensions(&base.to_string_lossy())
+}
+
+/// What the user should know about Gerber files with the usual extensions, for Messages: a board name or layers that a
+/// reader takes for something else, and files of the other naming that are still in `dir`.
+pub(crate) fn gerber_name_notes(
+    board: &tr_model::Board,
+    names: &GerberNames,
+    dir: &Path,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    if let GerberNames::Extensions { base } = names {
+        let parts = misleading_parts(base);
+        if !parts.is_empty() {
+            let parts: Vec<String> = parts.iter().map(|p| format!("\"{p}\"")).collect();
+            out.push(format!(
+                "[Warning] Gerber file names: the board name \"{base}\" contains {}. A CAM editor that tells layers by \
+parts of the file name can take files for the wrong layer – check the layers there, or rename the board document",
+                parts.join(", ")
+            ));
+        }
+        let inner = unknown_inner_extensions(board.copper_count());
+        if !inner.is_empty() {
+            out.push(format!(
+                "[Warning] Gerber file names: a CAM editor may not take {} for inner copper – set these layers there",
+                inner.join(", ")
+            ));
+        }
+    }
+    let described = matches!(names, GerberNames::Layers);
+    let others: Vec<String> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().to_string())
+        .filter(|n| match described {
+            true => is_layer_extension(n),
+            false => tr_out::gerber_layers(board).iter().any(|(_, o)| o == n),
+        })
+        .collect();
+    if let Some(one) = others.iter().min() {
+        out.push(format!(
+            "[Warning] {}: {} Gerber files with the other file names are still there ({one}, …). They are older – remove \
+them before you send the folder",
+            dir.display(),
+            others.len()
+        ));
+    }
+    out
+}
+
+/// Does the file name end like one of the usual layer extensions?
+fn is_layer_extension(name: &str) -> bool {
+    let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase());
+    ext.is_some_and(|e| {
+        e.starts_with('g')
+            && !matches!(e.as_str(), "gbr" | "gbrjob" | "ger")
+            && is_fabrication_file(Path::new(name))
+    })
 }
 
 impl TracetiumApp {
@@ -1249,10 +1324,18 @@ mod tests {
 
     #[test]
     fn fabrication_files_are_known_by_their_extension() {
-        for yes in ["a.gbr", "A.GTL", "x.g2", "job.gbrjob", "p.drl"] {
+        for yes in ["a.gbr", "A.GTL", "x.g2", "x.GM13", "job.gbrjob", "p.drl"] {
             assert!(is_fabrication_file(Path::new(yes)), "{yes}");
         }
-        for no in ["a.PcbDoc", "a", "a.gz", "a.g0", "a.g64", "missing.txt"] {
+        for no in [
+            "a.PcbDoc",
+            "a",
+            "a.gz",
+            "a.g0",
+            "a.g64",
+            "a.gm0",
+            "missing.txt",
+        ] {
             assert!(!is_fabrication_file(Path::new(no)), "{no}");
         }
     }

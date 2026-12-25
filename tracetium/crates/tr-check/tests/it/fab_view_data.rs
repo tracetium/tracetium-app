@@ -58,12 +58,18 @@ fn board() -> Board {
 }
 
 fn files_of(b: &Board, attributes: bool) -> Files {
-    let opts = GerberOptions {
-        attributes,
-        ..Default::default()
-    };
-    let mut files = tr_out::fabrication_set(b, &opts);
-    files.push(tr_out::gbrjob::gerber_job(b, &files, &opts));
+    files_with(
+        b,
+        &GerberOptions {
+            attributes,
+            ..Default::default()
+        },
+    )
+}
+
+fn files_with(b: &Board, opts: &GerberOptions) -> Files {
+    let mut files = tr_out::fabrication_set(b, opts);
+    files.push(tr_out::gbrjob::gerber_job(b, &files, opts));
     files.into_iter().map(|f| (f.name, f.bytes)).collect()
 }
 
@@ -103,6 +109,50 @@ const WHAT: [&str; 14] = [
     "silk_top.gbr: legend top",
     "fabrication.gbrjob: Gerber job",
 ];
+
+/// Q-435: the files with the usual extensions are the same layers, by the attributes, by the job file and by the name
+/// alone.
+#[test]
+fn files_with_the_usual_extensions_are_read_as_the_same_layers() {
+    let b = board();
+    let names = [
+        ("copper_l1.gbr", "GTL"),
+        ("copper_l2.gbr", "GBL"),
+        ("drillguide.gbr", "GG1"),
+        ("drillmap.gbr", "GD1"),
+        ("mask_bot.gbr", "GBS"),
+        ("mask_top.gbr", "GTS"),
+        ("paste_bot.gbr", "GBP"),
+        ("paste_top.gbr", "GTP"),
+        ("profile.gbr", "GKO"),
+        ("silk_bot.gbr", "GBO"),
+        ("silk_top.gbr", "GTO"),
+    ];
+    let mut want: Vec<String> = WHAT.iter().map(|w| w.to_string()).collect();
+    for (old, ext) in names {
+        let w = want.iter_mut().find(|w| w.starts_with(old)).unwrap();
+        *w = w.replace(old, &format!("Main.{ext}"));
+    }
+    want.sort();
+    for attributes in [true, false] {
+        let files = files_with(
+            &b,
+            &GerberOptions {
+                attributes,
+                names: tr_out::gerber_names::GerberNames::with_extensions("Main"),
+                ..Default::default()
+            },
+        );
+        let mut got = whats(&read_fab_set(&files));
+        got.sort();
+        assert_eq!(got, want);
+        let mut got = whats(&read_fab_set(&without_job(&files)));
+        got.sort();
+        let job = "fabrication.gbrjob: Gerber job";
+        let want: Vec<&String> = want.iter().filter(|w| *w != job).collect();
+        assert_eq!(got.iter().collect::<Vec<_>>(), want);
+    }
+}
 
 #[test]
 fn every_file_says_what_it_is_from_attributes_job_file_or_name() {

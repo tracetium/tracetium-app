@@ -148,3 +148,88 @@ pub(super) fn fab_view(arg: &str) -> Option<Vec<(String, Step)>> {
         k("the board is still open", Step::WaitTab(c("Violations.PcbDoc"))),
     ])
 }
+
+/// QUEUE Q-435: File › Fabrication Outputs › Usual Gerber Extensions is switched on for the violations board, Gerber
+/// Files + NC Drill writes `Violations.GTL` … , no name warning is said (the board name holds no part of a layer name),
+/// and File › Open Fabrication Files… shows the files as the same layers: copper L1 and L2, a click finds pad A.
+pub(super) fn gerber_extensions(arg: &str) -> Option<Vec<(String, Step)>> {
+    let k = |path: &str, s: Step| (c(path), s);
+    let shown = |s: &str| k(&format!("shown: {s}"), Step::WaitLabel(c(s), 1));
+    let dir = std::path::absolute(arg)
+        .unwrap_or_else(|_| std::path::PathBuf::from(arg))
+        .with_file_name("Violations");
+    let folder = dir.join("Project Outputs for Violations").join("Gerber");
+    let view = tr_ui::fab_view::zoom_key(&folder.to_string_lossy());
+    let project = dir.join("Violations.PrjPcb").to_string_lossy().to_string();
+    let pcb = c("Violations.PcbDoc");
+    let outputs = || {
+        [
+            k("File", Step::Click(c("File"))),
+            k(
+                "File › Fabrication Outputs",
+                Step::ClickContains(c("Fabrication Outputs")),
+            ),
+        ]
+    };
+    let mut v = vec![
+        k("File", Step::Click(c("File"))),
+        k(
+            "File › Open Project by Path…",
+            Step::Click(c("Open Project by Path…")),
+        ),
+        k("Open Project › path field", Step::ClickTextInput),
+        k("Open Project › type the path", Step::Type(project)),
+        k("Open Project › Open", Step::Click(c("Open"))),
+        shown("Violations.PrjPcb"),
+        k(
+            "Projects › double-click Violations.PcbDoc",
+            Step::DoubleClick(pcb.clone(), false),
+        ),
+        k("Violations.PcbDoc tab open", Step::WaitTab(pcb)),
+        k("settle (board fitted)", Step::Frames(10)),
+    ];
+    v.extend(outputs());
+    v.extend([
+        k(
+            "Usual Gerber Extensions on",
+            Step::Click(c("Usual Gerber Extensions (.GTL, .GBL, …)")),
+        ),
+        k(
+            "Gerber Files + NC Drill",
+            Step::Click(c("Gerber Files + NC Drill")),
+        ),
+        k(
+            "Messages: Gerber and drill files written",
+            Step::WaitPrefix(c("Gerber Files + NC Drill Violations: 14 files")),
+        ),
+        k(
+            "no warning about the names",
+            Step::WaitNoPrefix(c("[Warning] Gerber file names")),
+        ),
+        k("close the toast", Step::Click(c("Close toast"))),
+        k("the toast is gone", Step::WaitNoPrefix(c("Toast:"))),
+        k("File", Step::Click(c("File"))),
+        k(
+            "File › Open Fabrication Files…",
+            Step::Click(c("Open Fabrication Files…")),
+        ),
+        k(
+            "Open (the folder of the written files is offered)",
+            Step::Click(c("Open")),
+        ),
+        k("the Gerber tab is open", Step::WaitTab(c("Gerber"))),
+        shown("Violations.GTL"),
+        shown("Violations.GBL"),
+        shown("Violations.GKO"),
+        shown("copper L1"),
+        shown("copper L2"),
+        shown("board outline"),
+        k("settle (board fitted)", Step::Frames(10)),
+        k(
+            "click pad A of net OPEN",
+            Step::ClickWorld(view, 1250.0, 250.0),
+        ),
+        shown("OPEN"),
+    ]);
+    Some(v)
+}

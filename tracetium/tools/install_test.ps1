@@ -4401,6 +4401,22 @@ if (Test-Path $q357out) { $q357only = ((@(Get-ChildItem -LiteralPath $q357out | 
 $q357Ok = $q357shot -and $q357only -and ($uq357.ok -eq $true) -and ($uq357.steps_done -eq $uq357.steps_total)
 Write-Host "Q-357 fabview $q357Ok $($uq357.steps_done) / $($uq357.steps_total) screenshot $q357shot only the Gerber folder $q357only"
 $sheetsOk = $sheetsOk -and $q357Ok; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $q357Ok'
+# QUEUE Q-435: gerbext - the Gerber files with the usual extensions: the window and the read-back are checked by the
+# ui-script; here: the folder holds exactly those names, and the job file lists them
+$uq435 = Read-Json (Join-Path $Out "ui_script_gerbext.json")
+$q435dir = Join-Path (Join-Path (Join-Path (Join-Path $Out "sample_gerbext") "Violations") "Project Outputs for Violations") "Gerber"
+$q435files = @("GTL GBL GTS GBS GTP GBP GTO GBO GKO GD1 GG1".Split(" ") | ForEach-Object { "Violations.$_" }) + @("drill_npth.drl", "drill_pth.drl")
+$q435names = $false
+$q435job = $false
+if (Test-Path $q435dir) {
+  $q435got = @(Get-ChildItem -LiteralPath $q435dir | ForEach-Object { $_.Name })
+  $q435names = ((@($q435got | Sort-Object) -join "|") -ceq (@(($q435files + "fabrication.gbrjob") | Sort-Object) -join "|"))
+  $q435list = Read-Json (Join-Path $q435dir "fabrication.gbrjob")
+  $q435job = ((@($q435list.FilesAttributes | ForEach-Object { $_.Path } | Sort-Object) -join "|") -ceq (@($q435files | Sort-Object) -join "|"))
+}
+$q435Ok = $q435names -and $q435job -and ($uq435.ok -eq $true) -and ($uq435.steps_done -eq $uq435.steps_total)
+Write-Host "Q-435 gerbext $q435Ok $($uq435.steps_done) / $($uq435.steps_total) names $q435names job file $q435job"
+$sheetsOk = $sheetsOk -and $q435Ok; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $q435Ok'
 # QUEUE Q-183: regionbad - the sample board with a damaged pour fill region (ring count larger than its record, patched
 # once) opens and Repour All works; the ui-script checks the window, here: the patch hit exactly once
 $uq183 = Read-Json (Join-Path $Out "ui_script_regionbad.json")

@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 
 use crate::fmt::{push_i64, push_mm};
+use crate::gerber_names::GerberNames;
 use tr_model::{Board, NetId, PadId};
 
 use crate::geom::{Nm, Pt};
@@ -249,6 +250,8 @@ pub struct GerberOptions {
     /// X2 attributes (`%TF`, `%TA`, `%TO`, `%TD`: file function, net, pin and component of every object). `false` =
     /// plain RS-274X for readers that stop at attributes: the same objects and apertures, only without those lines.
     pub attributes: bool,
+    /// How the files of the layers are called. Drill files and component layers keep their names.
+    pub names: GerberNames,
 }
 
 impl Default for GerberOptions {
@@ -258,6 +261,7 @@ impl Default for GerberOptions {
             creation_date: None,
             project_id: None,
             attributes: true,
+            names: GerberNames::default(),
         }
     }
 }
@@ -682,6 +686,11 @@ pub fn outline_macro_text(k: usize, cs: &[Vec<Pt>]) -> String {
     let mut v = Vec::new();
     push_outline_macro(&mut v, k, cs);
     String::from_utf8(v).expect("ascii")
+}
+
+/// Whether `bytes` are a Gerber file with absolute coordinates: its format statement `%FSLA` is there.
+pub fn is_gerber(bytes: &[u8]) -> bool {
+    bytes.windows(5).any(|w| w == b"%FSLA")
 }
 
 /// Gerber X2 coordinates relative to the board origin, as RefEDA writes its "Gerber X2" output (R20261106T2109,

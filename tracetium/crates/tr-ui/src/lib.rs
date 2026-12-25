@@ -6874,7 +6874,12 @@ impl TracetiumApp {
         let gopts = tr_out::gerber::GerberOptions {
             software_version: format!("Tracetium {}", VERSION),
             project_id: Some(prj_name.clone()),
-            attributes: !self.fab.gerber_plain || self.outjob_naming.is_some(),
+            attributes: !self.fab.gerber_plain,
+            names: if self.fab.gerber_extensions {
+                fab_view::gerber_names(tab_name(doc))
+            } else {
+                Default::default()
+            },
             ..Default::default()
         };
         let stem = tab_name(doc)
@@ -6910,6 +6915,9 @@ impl TracetiumApp {
                         &self.outjob_mech,
                         &gopts,
                     ));
+                }
+                if naming.is_none() {
+                    extra_msgs.extend(fab_view::gerber_name_notes(board, &gopts.names, &dir));
                 }
                 let job = tr_out::gbrjob::gerber_job(board, &f, &gopts);
                 f.push(job);
@@ -7274,6 +7282,9 @@ impl TracetiumApp {
                 )
             })
             .collect();
+        // the menu's choices for Gerber files are not the job's
+        let (plain, usual) = (self.fab.gerber_plain, self.fab.gerber_extensions);
+        (self.fab.gerber_plain, self.fab.gerber_extensions) = (false, false);
         for o in &job.outputs {
             if !o.enabled {
                 disabled += 1;
@@ -7357,6 +7368,7 @@ impl TracetiumApp {
                 }
             }
         }
+        (self.fab.gerber_plain, self.fab.gerber_extensions) = (plain, usual);
         let mut msgs = vec![format!(
             "OutJob {}: {done} outputs generated ({} files), {skipped} not supported yet, {disabled} disabled",
             job.name,
@@ -8359,7 +8371,7 @@ impl TracetiumApp {
                         ui.close();
                     }
                 }
-                fab_view::attributes_item(ui, &mut self.fab.gerber_plain);
+                fab_view::gerber_items(ui, &mut self.fab);
                 ui.separator();
                 if ui
                     .add_enabled(board.is_some(), egui::Button::new("Order PCB…"))

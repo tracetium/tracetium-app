@@ -15,6 +15,7 @@ mod fab_package;
 mod footprint;
 mod gbrjob;
 mod gerber_drill;
+mod gerber_names;
 mod gerbonara;
 mod image_compare;
 mod ipc2581;
