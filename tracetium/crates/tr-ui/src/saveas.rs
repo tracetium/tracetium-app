@@ -230,7 +230,7 @@ fn problem(p: &OpenProject, doc: &str, target: Option<&Path>) -> Option<String> 
 
 impl OpenProject {
     /// The template bytes a copy of `doc` starts from: the blank bytes of a never-saved document, else its file.
-    fn template_bytes(&self, doc: &str) -> Result<Vec<u8>, String> {
+    pub(crate) fn template_bytes(&self, doc: &str) -> Result<Vec<u8>, String> {
         if let Some(b) = self.new_docs.get(doc) {
             return Ok(b.clone());
         }
@@ -253,6 +253,7 @@ impl OpenProject {
             return Err(e);
         }
         let template = self.template_bytes(doc)?;
+        let mut notes = String::new();
         let written = if self.is_new(doc) && library_extension(doc).is_some() {
             // a never-saved library is exactly its bytes (D1 d)
             create_new(target, &template)?;
@@ -269,7 +270,7 @@ impl OpenProject {
                 &template,
                 target,
             )
-            .map(|_| ())
+            .map(|st| notes = st.notes_text())
             .map_err(|e| e.to_string())
         } else {
             let Some(Ok(ed)) = self.sheets.get(doc) else {
@@ -284,7 +285,7 @@ impl OpenProject {
             return Err(format!("Not saved – {}: {e}", target.display()));
         }
         Ok(format!(
-            "Saved a copy of {doc} as {} (the project still uses {doc})",
+            "Saved a copy of {doc} as {} (the project still uses {doc}){notes}",
             target.display()
         ))
     }

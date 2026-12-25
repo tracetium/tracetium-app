@@ -23,7 +23,8 @@ pub(super) fn other_project(arg: &str) -> String {
 /// QUEUE Q-325 (Q-308 step 4): a value the Properties field cannot take says why. 12.5m (unknown unit) half-typed
 /// into Location X of R1 and Ctrl+S: the old 3000mil stays, the field shows the note under it, Messages gets one
 /// line naming field, part and document, File › Save stays disabled (nothing changed). Then a valid 2500mil +
-/// Enter clears the note and applies; Ctrl+S saves it (the install tests read Location.X=250 from the file).
+/// Enter clears the note and applies; R|1 as the Designator is refused; Ctrl+S saves (the install tests read
+/// Location.X=250 and R1 from the file).
 /// Q-326: then 12.5m half-typed again and File › Recent Projects › the other sample (`other_project`, opened first
 /// so the recent list holds it): the switch asks nothing and the other project's Messages still show the refusal
 /// with "… in the project that was open before this one".
@@ -147,6 +148,17 @@ pub(super) fn refused_value(arg: &str) -> Option<Vec<(String, Step)>> {
             Step::WaitLabel(c("Undo Move  Ctrl+Z"), 1),
         ),
         key("close the menu (Escape)", egui::Key::Escape),
+    ]);
+    // a "|" would cut the designator in the file: refused, R1 is saved below
+    v.extend(half_type("R1", "R|1"));
+    v.extend([
+        key("Enter (Designator R|1)", egui::Key::Enter),
+        k(
+            "Messages: the designator cannot hold the |",
+            Step::WaitContains(c(
+                "[Warning] Designator of R1 (Child.SchDoc): \"R|1\" refused",
+            )),
+        ),
         k(
             "Ctrl+S (save)",
             Step::Key(egui::Key::S, egui::Modifiers::COMMAND),

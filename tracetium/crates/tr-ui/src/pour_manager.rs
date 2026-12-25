@@ -249,6 +249,22 @@ impl PourManager {
         self.rows != self.base
     }
 
+    /// The board was read again after a save: the rows and the selection name the same pours by their new ids, and
+    /// the changes that wait stay with them. A pour that is gone leaves the window.
+    pub(crate) fn follow_new_ids(&mut self, ids: &crate::new_ids::NewIds) {
+        for rows in [&mut self.rows, &mut self.base] {
+            *rows = (rows.drain(..))
+                .filter_map(|r| ids.polygon(r.id).map(|id| ManagerRow { id, ..r }))
+                .collect();
+        }
+        self.selected = (self.selected.iter())
+            .filter_map(|id| ids.polygon(*id))
+            .collect();
+        self.anchor = self.anchor.and_then(|id| ids.polygon(id));
+        let editing = self.editing.take();
+        self.editing = editing.and_then(|(id, text)| Some((ids.polygon(id)?, text)));
+    }
+
     pub fn row(&self, id: PolygonId) -> Option<&ManagerRow> {
         self.rows.iter().find(|r| r.id == id)
     }

@@ -3,7 +3,10 @@
 
 use tr_edit::BoardEditor;
 use tr_model::units::{file_len, UNITS_PER_NM};
-use tr_model::{Board, BoardBuilder, ComponentId, Coord, Font, ObjectId, Point, Rect, Text};
+use tr_model::{
+    Board, BoardBuilder, ComponentId, ComponentParts, Coord, Expansion, Font, Layer, ObjectId, Pad,
+    PadStack, Point, Rect, Side, Text,
+};
 use tr_out::geom::Pt;
 
 /// Properties › Layer: moves the component to the other side of the board, mirrored about the middle of its outline,
@@ -38,7 +41,12 @@ pub fn middle_axis(board: &Board, id: ComponentId) -> Option<Coord> {
     let c = board.component(id)?;
     // the part turned back to 0 degrees, on a board of its own
     let mut scratch = BoardBuilder::new(board.copper_count(), 0);
-    let copy = scratch.add_component_copy(c, &board.component_parts(id));
+    let mut parts = board.component_parts(id);
+    for p in &mut parts.pads {
+        // the rules stay behind on the board of the part
+        (p.solder_mask, p.read_sides) = (Expansion::Manual(opening(board, p)), Default::default());
+    }
+    let copy = scratch.add_component_copy(c, &parts);
     scratch.rotate_component(copy, c.position, -c.rotation);
     let r = outline_box(scratch.board(), copy);
     if r.is_empty() {
@@ -53,13 +61,39 @@ pub fn middle_axis(board: &Board, id: ComponentId) -> Option<Coord> {
     Some(sum / 2)
 }
 
-/// The box around the drawn objects of a component.
+/// The box around the drawn objects of a component, without its designator and comment.
 fn outline_box(b: &Board, id: ComponentId) -> Rect {
-    let own = b.component_parts(id);
+    let mut own = b.component_parts(id);
+    own.texts.retain(|t| t.role == tr_model::TextRole::Free);
+    drawn_box(b, &own)
+}
+
+/// How far the solder mask opening of a pad reaches beyond its land, on the side where it reaches further; a smaller
+/// opening counts as none. Measured with values of a rule, of the pad and with no rule at all (4 mil); not measured with
+/// a mask closed or different on one side, and for vias.
+fn opening(b: &Board, p: &Pad) -> Coord {
+    let sides = p.mask_sides();
+    let outer = |s: Side| match s {
+        Side::Top => Layer::Copper(0),
+        Side::Bottom => Layer::Copper(b.copper_count().saturating_sub(1)),
+    };
+    let grow = |s: Side| match (&p.stack, sides.own_bottom) {
+        (PadStack::Smd { layer, .. }, _) if *layer != outer(s) => None,
+        _ if sides.tented == Some(s) => None,
+        (_, Some((Expansion::Manual(v), _))) if s == Side::Bottom => Some(v),
+        (_, Some(_)) if s == Side::Bottom => None,
+        _ => b.mask_expansion_on(p, s),
+    };
+    grow(Side::Top).max(grow(Side::Bottom)).unwrap_or(0).max(0)
+}
+
+/// The box around drawn objects, the solder mask openings of the pads included; a hidden text does not count.
+pub(crate) fn drawn_box(b: &Board, own: &ComponentParts) -> Rect {
     let n = b.copper_count();
     let mut r = Rect::EMPTY;
     for p in &own.pads {
-        r = r.union(tr_out::assembly::pad_bbox_exact(p, n, 0..n.max(1)));
+        let land = tr_out::assembly::pad_bbox_exact(p, n, 0..n.max(1));
+        r = r.union(land.inflate(opening(b, p)));
     }
     for v in &own.vias {
         r = r.union(v.bbox());
@@ -79,8 +113,7 @@ fn outline_box(b: &Board, id: ComponentId) -> Rect {
     for x in &own.bodies {
         r = r.union(x.outline.bbox());
     }
-    let free = |t: &&Text| t.role == tr_model::TextRole::Free && !t.hidden;
-    for t in own.texts.iter().filter(free) {
+    for t in own.texts.iter().filter(|t| !t.hidden) {
         r = r.union(text_box(b, t));
     }
     r

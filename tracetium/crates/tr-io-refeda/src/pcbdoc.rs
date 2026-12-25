@@ -6,9 +6,12 @@
 //! lengths with unit suffix ("12.5mil"). Binary streams: u8 record type + u32 length + body; the common primitive head is
 //! `layer u8 | flags u16 | net u16 | polygon u16 | component u16 | 4 bytes`, coordinates i32 in 1/10000 mil.
 
-use crate::records::parse_props;
+use crate::hole_masks;
+pub use crate::pcbdoc_follow::{
+    detach_dimension_refs, dims_referencing, follow_associative, follow_edit, FollowedDimension,
+};
+use crate::records::{parse_props, PropsView};
 use std::collections::HashMap;
-use std::io::Read;
 use tr_model::layer::{CopperKind, DielectricKind, Layer, Side, StackEntry, Stackup};
 use tr_model::pcb::*;
 use tr_model::sch::Props;
@@ -20,9 +23,15 @@ use tr_model::{Board, BoardBuilder, ComponentId, NetId};
 mod board_regions;
 #[path = "pcbdoc_pad_sides.rs"]
 mod pad_sides;
+#[path = "pcbdoc_source.rs"]
+mod source;
 
+pub use crate::dimension_words::dimension_affix;
+use crate::dimension_words::value_format;
 use board_regions::{board_region_ring, wider_than};
-use pad_sides::{mask_sides, through_hole_paste};
+use pad_sides::{copper_shift, mask_sides, through_hole_paste};
+pub(crate) use pad_sides::{COPPER_SHIFT, SHIFT_ENTRIES};
+use source::{stream, Source};
 
 /// Statistics of one read (counts per kind, skipped records) – for oracle tests and the Messages panel.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -51,13 +60,6 @@ pub struct PcbReadStats {
     /// The file has no Design Rule Checker options record (a board made by Add New before Q-114): the board got the
     /// default record ([`crate::sample::drc_options_record`]); the writer adds the section once the options change.
     pub drc_options_default: bool,
-}
-
-fn stream(comp: &mut cfb::CompoundFile<std::io::Cursor<&[u8]>>, name: &str) -> Option<Vec<u8>> {
-    let mut s = comp.open_stream(name).ok()?;
-    let mut v = Vec::new();
-    s.read_to_end(&mut v).ok()?;
-    Some(v)
 }
 
 /// The settings of a polygon pour from its `Polygons6` record.
@@ -105,13 +107,26 @@ fn pour_settings(p: &Props) -> PourSettings {
     }
 }
 
-fn text_records(data: &[u8]) -> Vec<Props> {
+pub(crate) fn text_records(data: &[u8]) -> Vec<Props> {
     let mut out = Vec::new();
     let mut i = 0;
     while i + 4 <= data.len() {
         let n = u32::from_le_bytes([data[i], data[i + 1], data[i + 2], data[i + 3]]) as usize;
         let end = (i + 4 + n).min(data.len());
-        out.push(parse_props(&data[i + 4..end]));
+        out.push(crate::unicode_keys::props(&data[i + 4..end]));
+        i = end;
+    }
+    out
+}
+
+/// [`text_records`] borrowed from `data`, for streams whose records are only looked up.
+fn text_views(data: &[u8]) -> Vec<PropsView<'_>> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i + 4 <= data.len() {
+        let n = u32::from_le_bytes([data[i], data[i + 1], data[i + 2], data[i + 3]]) as usize;
+        let end = (i + 4).saturating_add(n).min(data.len());
+        out.push(PropsView::board(&data[i + 4..end]));
         i = end;
     }
     out
@@ -812,7 +827,23 @@ fn flags(h: &Head) -> PrimFlags {
         keepout: h.flags & 0x0200 != 0,
         polygon_fill: h.polygon != 0xffff,
         pour_outline: false,
+        keepout_allows: 0,
     }
+}
+
+/// Byte of a track / arc / fill record with the kinds a keep-out forbids (measured; `KEEPOUTRESTRICTIONS` of a region).
+pub(crate) const TRACK_KEEPOUT_MASK: usize = 45;
+pub(crate) const ARC_KEEPOUT_MASK: usize = 56;
+pub(crate) const FILL_KEEPOUT_MASK: usize = 46;
+
+/// [`flags`] of a track, arc or fill with the restrictions of a keep-out from byte `at`. A record without the
+/// keep-out flag or too short for the byte has none: it forbids everything where its layer makes it a keep-out.
+fn flags_with_mask(h: &Head, r: &[u8], at: usize) -> PrimFlags {
+    let mut f = flags(h);
+    if let (true, Some(mask)) = (f.keepout, r.get(at)) {
+        f.set_keepout_restrictions(*mask);
+    }
+    f
 }
 
 fn is_designator_text(g: &[u8], text: &str) -> bool {
@@ -848,11 +879,20 @@ pub struct SourceMap {
     pub copper: HashMap<u8, u8>,
     /// Rule of every `Rules6` record, in record order (the rule itself, not its extra view rules).
     pub rules: Vec<tr_model::RuleId>,
+    /// Records of `Dimensions6` that make no picture now, by their index: they stay in the file, the board does not
+    /// have them.
+    pub(crate) undrawn_dims: std::collections::BTreeMap<u32, Vec<(String, String)>>,
 }
 
 impl SourceMap {
     fn put(&mut self, id: impl Into<tr_model::ObjectId>, r: Rec, ix: usize) {
         self.recs.insert(id.into().0, (r, ix));
+    }
+
+    /// Stream and record index → object.
+    fn objects(&self) -> HashMap<(Rec, usize), tr_model::ObjectId> {
+        let of = |(id, rec): (&u64, &(Rec, usize))| (*rec, tr_model::ObjectId(*id));
+        self.recs.iter().map(of).collect()
     }
 }
 
@@ -861,7 +901,7 @@ pub fn read_pcbdoc_mapped(
     name: &str,
     bytes: &[u8],
 ) -> crate::Result<(Board, PcbReadStats, SourceMap)> {
-    let mut comp = cfb::CompoundFile::open(std::io::Cursor::new(bytes))
+    let mut comp = Source::open(bytes)
         .map_err(|e| crate::Error::Format(format!("not a compound file: {e}")))?;
     let board_p = stream(&mut comp, "/Board6/Data")
         .map(|d| text_records(&d))
@@ -876,6 +916,7 @@ pub fn read_pcbdoc_mapped(
         length(board_p.get("ORIGINX").unwrap_or("0")),
         length(board_p.get("ORIGINY").unwrap_or("0")),
     ));
+    b.shows_mil(board_p.get("DISPLAYUNIT").map(str::trim) == Some("1"));
     b.set_grids(crate::pcbgrid::grids_from(&board_p));
     b.set_guides(crate::pcbgrid::guides_from(&board_p));
     b.drill_symbols(drill_symbols(
@@ -914,10 +955,8 @@ pub fn read_pcbdoc_mapped(
 
     // nets (index = position in the stream)
     let mut nets: Vec<NetId> = Vec::new();
-    for p in stream(&mut comp, "/Nets6/Data")
-        .map(|d| text_records(&d))
-        .unwrap_or_default()
-    {
+    let data = stream(&mut comp, "/Nets6/Data").unwrap_or_default();
+    for p in text_views(&data) {
         let id = b.net(p.get("NAME").unwrap_or(""));
         // Q-093: the colour of the net's connection lines and its "Hide Connections" switch
         let color = p.get("COLOR").and_then(|v| v.trim().parse::<u32>().ok());
@@ -951,11 +990,19 @@ pub fn read_pcbdoc_mapped(
         .unwrap_or_default()
     {
         if p.get_i64("KIND") == Some(0) {
-            let members: Vec<NetId> = (0..10_000)
-                .map_while(|k| p.get(&format!("M{k}")))
-                .filter_map(|n| b.board().net_by_name(n).map(|x| x.id))
-                .collect();
-            b.add_net_class(p.get("NAME").unwrap_or(""), members);
+            // a member without a net on the board stays in the class by its name (Q-487)
+            let (mut nets, mut absent) = (Vec::new(), Vec::new());
+            for name in (0..10_000).map_while(|k| p.get(&format!("M{k}"))) {
+                match b.board().net_by_name(name) {
+                    Some(n) => nets.push(n.id),
+                    None => absent.push(name.to_string()),
+                }
+            }
+            let id = b.add_net_class(p.get("NAME").unwrap_or(""), nets);
+            if let Some(c) = b.net_class_mut(id) {
+                c.absent = absent;
+                c.auto = p.flag("SUPERCLASS") || p.flag("AUTOGENERATEDCLASS");
+            }
         } else if p.get_i64("KIND") == Some(1) {
             // component classes (Q-059; KIND=1 records list designators as M0, M1 … on the whole corpus)
             let members: Vec<String> = (0..100_000)
@@ -999,10 +1046,8 @@ pub fn read_pcbdoc_mapped(
     // components
     let mut comps: Vec<ComponentId> = Vec::new();
     let mut comp_show: HashMap<ComponentId, (bool, bool)> = HashMap::new();
-    for p in stream(&mut comp, "/Components6/Data")
-        .map(|d| text_records(&d))
-        .unwrap_or_default()
-    {
+    let data = stream(&mut comp, "/Components6/Data").unwrap_or_default();
+    for p in text_views(&data) {
         let side = if p
             .get("LAYER")
             .is_some_and(|l| l.eq_ignore_ascii_case("BOTTOM"))
@@ -1161,7 +1206,7 @@ pub fn read_pcbdoc_mapped(
         );
         if let Some(x) = b.track_mut(id) {
             x.component = compo(h.component);
-            x.flags = flags(&h);
+            x.flags = flags_with_mask(&h, r, TRACK_KEEPOUT_MASK);
             // Q-121 (N-051, measured): head flag 0x0002 of a pour's track = it runs along the pour's border
             x.flags.pour_outline = h.polygon != 0xffff && h.flags & POUR_OUTLINE_FLAG != 0;
             x.union_index =
@@ -1180,6 +1225,7 @@ pub fn read_pcbdoc_mapped(
     {
         let h = head(r);
         let Some(layer) = layer_of(h.layer, &copper) else {
+            st.skipped.push(format!("arc on layer id {}", h.layer));
             continue;
         };
         let layer = mech_beyond_16(r, 52, layer);
@@ -1194,13 +1240,16 @@ pub fn read_pcbdoc_mapped(
         );
         if let Some(x) = b.arc_mut(id) {
             x.component = compo(h.component);
-            x.flags = flags(&h);
+            x.flags = flags_with_mask(&h, r, ARC_KEEPOUT_MASK);
             x.union_index =
                 crate::smartunion::union_index_at(r, crate::smartunion::ARC_UNION_OFFSET);
         }
         map.put(id, Rec::Arcs, rec_ix);
         st.arcs += 1;
     }
+    let mut moved = crate::moved_conductors::Moved::read(
+        &stream(&mut comp, "/CustomReliefs/Data").unwrap_or_default(),
+    );
     // vias: from / to copper layer ids at 29 / 30
     let mut via_ids = Vec::new();
     for (rec_ix, (_, r)) in bin_records(&stream(&mut comp, "/Vias6/Data").unwrap_or_default())
@@ -1240,9 +1289,13 @@ pub fn read_pcbdoc_mapped(
                 } else {
                     tr_model::Expansion::Manual(from_refeda(v as i64))
                 };
+                if r.get(hole_masks::VIA_FROM_HOLE) == Some(&1) {
+                    x.solder_mask = hole_masks::from_hole(x.solder_mask);
+                }
                 x.tented_top = h.flags & VIA_TENTED_TOP != 0;
                 x.tented_bottom = h.flags & VIA_TENTED_BOTTOM != 0;
             }
+            crate::own_connect::read_via(x, r, moved.via(rec_ix), &mut st.skipped);
         }
         if !manual {
             via_ids.push(id);
@@ -1257,6 +1310,7 @@ pub fn read_pcbdoc_mapped(
     {
         let h = head(r);
         let Some(layer) = layer_of(h.layer, &copper) else {
+            st.skipped.push(format!("fill on layer id {}", h.layer));
             continue;
         };
         let layer = mech_beyond_16(r, 42, layer);
@@ -1269,7 +1323,7 @@ pub fn read_pcbdoc_mapped(
         );
         if let Some(x) = b.fill_mut(id) {
             x.component = compo(h.component);
-            x.flags = flags(&h);
+            x.flags = flags_with_mask(&h, r, FILL_KEEPOUT_MASK);
         }
         map.put(id, Rec::Fills, rec_ix);
         st.fills += 1;
@@ -1301,12 +1355,17 @@ pub fn read_pcbdoc_mapped(
         }
         let name = blocks[0]
             .get(1..)
-            .map(|s| s.iter().map(|&b| b as char).collect::<String>())
+            .map(|s| {
+                s.iter()
+                    .map(|&b| crate::records::cp1252(b))
+                    .collect::<String>()
+            })
             .unwrap_or_default();
         let g = blocks[4];
         let h = head(g);
         let per = blocks.get(5).copied().unwrap_or(&[]);
         let pos = Point::new(c(g, 13), c(g, 17));
+        let shift = copper_shift(per);
         let shape_of = |code: u8, sx: Coord, sy: Coord, layer_idx: usize| -> PadShape {
             // alternative shape per layer: 32-entry tables at 532 (shape code, 9 = rounded rectangle) and 564 (corner
             // radius %) of the per-layer block – same offsets in the 651-, 666- and 681-byte blocks of the corpus
@@ -1329,7 +1388,7 @@ pub fn read_pcbdoc_mapped(
                 kind,
                 size_x: sx,
                 size_y: sy,
-                offset: Point::ORIGIN,
+                offset: shift,
             }
         };
         let top = shape_of(g[49], c(g, 21), c(g, 25), 0);
@@ -1380,6 +1439,7 @@ pub fn read_pcbdoc_mapped(
         if let Some(p) = b.pad_mut(id) {
             p.rotation = rot;
             p.flags = flags(&h);
+            crate::own_connect::read_pad(p, g, &copper, moved.pad(this_ix), &mut st.skipped);
             // paste / solder-mask "no opening" (census R20261104T1108 on the RefEDA ODB++ oracle board, 553 pads):
             // geometry i32 @86 = paste-mask expansion, @90 = solder-mask expansion (internal units); a value
             // <= PAD_NO_OPENING means RefEDA writes no paste (41 pads) / no mask opening (18 pads) for that pad,
@@ -1391,6 +1451,9 @@ pub fn read_pcbdoc_mapped(
                     pad_expansion(i32_at(g, 86), g[101])
                 };
                 p.solder_mask = pad_expansion(i32_at(g, 90), g[102]);
+                if g.get(hole_masks::PAD_FROM_HOLE) == Some(&1) {
+                    p.solder_mask = hole_masks::from_hole(p.solder_mask);
+                }
             } else if g.len() >= 94 {
                 if i32_at(g, 86) <= PAD_NO_OPENING {
                     p.paste_mask = tr_model::Expansion::None;
@@ -1462,6 +1525,7 @@ pub fn read_pcbdoc_mapped(
         }
         let h = head(g);
         let Some(layer) = layer_of(h.layer, &copper) else {
+            st.skipped.push(format!("text on layer id {}", h.layer));
             continue;
         };
         let layer = mech_beyond_16(g, 226, layer);
@@ -1525,18 +1589,7 @@ pub fn read_pcbdoc_mapped(
             .and_then(|n| u16::try_from(n).ok())
             .and_then(net);
         let settings = pour_settings(&p);
-        // names are sometimes stored as comma-separated character codes ("71,78,68" = "GND")
-        let raw_name = p.get("NAME").unwrap_or("");
-        let name: String = if !raw_name.is_empty()
-            && raw_name.split(',').all(|c| c.trim().parse::<u8>().is_ok())
-        {
-            raw_name
-                .split(',')
-                .map(|c| c.trim().parse::<u8>().unwrap_or(b'?') as char)
-                .collect()
-        } else {
-            raw_name.to_string()
-        };
+        let name = crate::polygon_name::decode(p.get("NAME").unwrap_or(""));
         let id = b.add_polygon(&name, layer, outline_from(&p), pn, settings);
         if let Some(x) = b.polygon_mut(id) {
             // LOCKED = the Properties tick "Locked" (the same key locks a component); PRIMITIVELOCK is another
@@ -1648,6 +1701,9 @@ pub fn read_pcbdoc_mapped(
             }
             x.component = compo(h.component);
             x.flags = flags(&h);
+            if let (true, Some(mask)) = (x.flags.keepout, props.get_i64("KEEPOUTRESTRICTIONS")) {
+                x.flags.set_keepout_restrictions((mask & 0xff) as u8);
+            }
             // custom pad shape (R20261104T1510): PADINDEX = the pad record (1-based; corpus: 0-based hits a neighbour pad
             // and leaves the anchor flash) this region is the shape of
             x.pad = props
@@ -1658,6 +1714,7 @@ pub fn read_pcbdoc_mapped(
         map.put(id, Rec::Regions, rec_ix);
         st.regions += 1;
     }
+    crate::moved_conductors::leave_custom_shapes(&mut b, &mut st.skipped);
     // component 3D bodies: binary head (layer, flags, …, component index at 7) + u32 length + |K=V| props +
     // u32 vertex count + (f64 x, f64 y) vertices in RefEDA units (observed on the corpus)
     for (rec_ix, (_, r)) in
@@ -1667,6 +1724,7 @@ pub fn read_pcbdoc_mapped(
     {
         let h = head(r);
         if r.len() < 22 {
+            st.skipped.push("3D body without its text part".into());
             continue;
         }
         let pl = u32::from_le_bytes([r[18], r[19], r[20], r[21]]) as usize;
@@ -1722,6 +1780,11 @@ pub fn read_pcbdoc_mapped(
         }
         if let Some(x) = b.body_mut(id) {
             x.outline = Contour::from_points(pts);
+            x.projection = match p.get("BODYPROJECTION").map(str::trim) {
+                Some("0") => Some(Side::Top),
+                Some("1") => Some(Side::Bottom),
+                _ => None,
+            };
             x.standoff = length(p.get("STANDOFFHEIGHT").unwrap_or("0"));
             x.overall = length(p.get("OVERALLHEIGHT").unwrap_or("0"));
         }
@@ -1776,7 +1839,7 @@ pub fn read_pcbdoc_mapped(
             let ordinal = u16::from_le_bytes([d[i], d[i + 1]]);
             let n = u32::from_le_bytes([d[i + 2], d[i + 3], d[i + 4], d[i + 5]]) as usize;
             let end = (i + 6 + n).min(d.len());
-            let p = parse_props(&d[i + 6..end]);
+            let p = crate::unicode_keys::props(&d[i + 6..end]);
             i = end;
             let before = b.board().rules().len();
             let ignored = tr_model::rule_record::ignored_connect_options(&p.0);
@@ -1849,6 +1912,7 @@ pub fn read_pcbdoc_mapped(
             b.mark_rule_tented_pad(id);
         }
     }
+    hole_masks::unmeasured(b.board(), &mut st.skipped);
     for (pi, shapes) in poly_fill {
         if let Some(pid) = polys.get(pi as usize) {
             if let Some(p) = b.polygon_mut(*pid) {
@@ -1865,10 +1929,15 @@ pub fn read_pcbdoc_mapped(
         let names = stream(&mut comp, "/UnionNames/Data")
             .map(|n| crate::smartunion::union_names(&n))
             .unwrap_or_default();
-        b.set_smart_unions(crate::smartunion::parse_unions(&d, &names));
+        let unions = crate::smartunion::parse_unions(&d, &names);
+        st.skipped
+            .extend(crate::smartunion::tuning_problems(&unions));
+        b.set_smart_unions(unions);
     }
     // dimension objects: RefEDA rebuilds their lines from the parameters (no Tracks6 records) – generated here
     if let Some(d) = stream(&mut comp, "/Dimensions6/Data") {
+        // a dimension names the objects it measures by their record index
+        let objects = map.objects();
         let mut i = 0usize;
         let mut rec = 0u32;
         while i + 6 <= d.len() {
@@ -1877,24 +1946,57 @@ pub fn read_pcbdoc_mapped(
             let p = parse_props(&d[i + 6..end]);
             i = end;
             rec += 1;
-            if let Some(dim) = dimension_lines(&p, &copper, b.board()) {
+            let kind = p.get("DIMENSIONKIND").and_then(|k| k.trim().parse().ok());
+            let layer = p.get("LAYER").and_then(|l| layer_by_name(l, &copper));
+            let named = crate::pcbdoc_follow::numbered_objects(&p, &objects);
+            let dim = match (kind, layer) {
+                (Some(1), _) => dimension_lines(&p, &copper, b.board(), &named)
+                    .ok_or_else(|| "the record cannot be read".to_string()),
+                // its lines and text are ordinary tracks and texts of the file
+                (Some(crate::pcbdoc_dims::STANDARD), _) => continue,
+                (_, None) => Err("the record names no known layer".into()),
+                (kind, Some(layer)) => {
+                    let board = b.board();
+                    let kind = kind.unwrap_or(0);
+                    crate::pcbdoc_dims::dimension_of_record(&p, kind, layer, board, &named).map(
+                        |(dim, missing)| {
+                            st.skipped.extend(
+                                missing
+                                    .iter()
+                                    .map(|m| format!("Dimensions6: record {}: {m}", rec - 1)),
+                            );
+                            dim
+                        },
+                    )
+                }
+            };
+            let dim = dim.map_err(|why| {
+                st.skipped
+                    .push(format!("Dimensions6: record {} not drawn: {why}", rec - 1));
+                map.undrawn_dims.insert(rec - 1, p.0.clone());
+            });
+            if let Ok(dim) = dim {
                 // the record index lets the writer drop the record of a deleted dimension (UX baseline gap 8e)
-                let assoc = (0..2).any(|k| {
-                    p.get(&format!("REFERENCE{k}OBJECTSTRING"))
-                        .map(str::trim)
-                        .is_some_and(|v| !v.is_empty() && v != "NoObject")
-                });
+                let assoc = names_an_object(&p.0);
                 b.push_dimension_from_file(dim, rec - 1, assoc);
                 // its record: copy / paste clones it with shifted coordinates (gap 8e slice 3)
                 let k = b.board().dimensions().len() - 1;
                 b.set_dimension_file_record(k, p.0.clone());
-            } else {
-                st.skipped
-                    .push("Dimensions6: dimension kind not generated (only linear)".into());
             }
         }
     }
+    b.pours_pass_edge(true);
+    st.skipped.append(&mut comp.notes);
     Ok((b.build(), st, map))
+}
+
+/// Does a reference of the dimension record name an object?
+pub(crate) fn names_an_object(keys: &[(String, String)]) -> bool {
+    keys.iter().any(|(k, v)| {
+        k.starts_with("REFERENCE")
+            && k.ends_with("OBJECTSTRING")
+            && !matches!(v.trim(), "" | "NoObject")
+    })
 }
 
 /// The lines RefEDA draws for a LINEAR dimension (`DIMENSIONKIND=1`), rules derived from the RefEDA lane's board dump
@@ -1909,16 +2011,23 @@ pub fn read_pcbdoc_mapped(
 ///   width, ARROWLINEWIDTH) point outward at both ends; when the text does not fit between the ends, the arrows sit
 ///   outside pointing inward and the line continues ARROWLENGTH past each end instead (no middle piece);
 /// - text position Manual: the line is split in two halves at its middle, arrows inside.
-///   Other kinds (angular, radial, leader …) are not generated yet (`None`).
+///
+/// The other kinds are generated in [`crate::pcbdoc_dims`], a radius or diameter from its arc.
+/// `named`: the objects of the references as far as they are known, see [`crate::pcbdoc_follow::measured_objects`].
 pub(crate) fn dimension_lines(
     p: &Props,
     copper: &HashMap<u8, u8>,
     board: &Board,
+    named: &[Option<tr_model::ObjectId>],
 ) -> Option<tr_model::Dimension> {
-    if p.get("DIMENSIONKIND").map(str::trim) != Some("1") {
-        return None;
-    }
+    let kind = p.get("DIMENSIONKIND")?.trim().parse().ok()?;
     let layer = layer_by_name(p.get("LAYER")?, copper)?;
+    if kind != 1 {
+        return crate::pcbdoc_dims::dimension_of_record(p, kind, layer, board, named)
+            .ok()
+            .map(|(dim, _)| dim);
+    }
+    let measured = crate::pcbdoc_follow::measured_objects(p, board, named);
     let num = |k: &str| p.get(k).map(length);
     let ang = float(p.get("ANGLE")).to_radians();
     // unit vectors in f64: u along the dimension, n normal, w = u pointing to +x / +y
@@ -1958,38 +2067,9 @@ pub(crate) fn dimension_lines(
         let e = (r.0 + dist * nx, r.1 + dist * ny);
         ends.push(e);
         let s = if dist >= 0.0 { 1.0 } else { -1.0 };
-        let rp = Point::new(r.0.round() as Coord, r.1.round() as Coord);
-        let near = |a: Point, b: Point| (a.x - b.x).abs() <= 25_400 && (a.y - b.y).abs() <= 25_400;
-        let start_gap = match p.get(&format!("REFERENCE{k}OBJECTSTRING")).map(str::trim) {
-            Some("Pad") => board
-                .pads()
-                .iter()
-                .find(|q| near(q.position, rp))
-                .map(|q| {
-                    let top = match &q.stack {
-                        tr_model::PadStack::Smd { shape, .. } => shape,
-                        tr_model::PadStack::Through { top, .. } => top,
-                    };
-                    let (sx, sy) = match top {
-                        tr_model::PadShape::Simple { size_x, size_y, .. } => (*size_x, *size_y),
-                        _ => {
-                            let r = q.bbox();
-                            (r.max.x - r.min.x, r.max.y - r.min.y)
-                        }
-                    };
-                    let quarter = (q.rotation.round() as i64).rem_euclid(180) == 90;
-                    let (hx, hy) = if quarter { (sy, sx) } else { (sx, sy) };
-                    (if ny.abs() > 0.5 { hy } else { hx }) as f64 / 2.0 + pick
-                })
-                .unwrap_or(0.0),
-            Some("Track") => board
-                .tracks()
-                .iter()
-                .find(|t| on_segment(t.start, t.end, rp))
-                .map(|t| t.width as f64 / 2.0 + pick)
-                .unwrap_or(0.0),
-            _ => 0.0,
-        };
+        let start_gap = (measured.get(k).copied().flatten())
+            .and_then(|id| reference_edge(id, ny.atan2(nx).to_degrees(), board))
+            .map_or(0.0, |e| e + pick);
         let st = (r.0 + s * start_gap * nx, r.1 + s * start_gap * ny);
         let mut en = (e.0 + s * ext_off * nx, e.1 + s * ext_off * ny);
         if ((en.0 - st.0) * nx + (en.1 - st.1) * ny) * s < 0.0 {
@@ -2030,13 +2110,45 @@ pub(crate) fn dimension_lines(
         line(at(c0 - arrow_len), lo, lw);
         line(hi, at(c1 + arrow_len), lw);
     }
-    let text = dimension_text(p, c1 - c0, manual, inside);
+    let text = dimension_text(p, c1 - c0, board.shows_mil(), manual, inside);
     Some(tr_model::Dimension {
+        measured,
         layer,
         kind: 1,
         lines,
+        arcs: Vec::new(),
         text,
+        more_texts: Vec::new(),
     })
+}
+
+/// Distance from the point of a reference to the edge of its object `id` along `normal` (degrees). `None`: a kind whose
+/// edge is not known.
+pub(crate) fn reference_edge(id: tr_model::ObjectId, normal: f64, board: &Board) -> Option<f64> {
+    match board.kind_of(id)? {
+        tr_model::ObjKind::Pad => board.pad(tr_model::PadId(id.0)).map(|q| {
+            let top = match &q.stack {
+                tr_model::PadStack::Smd { shape, .. } => shape,
+                tr_model::PadStack::Through { top, .. } => top,
+            };
+            let (sx, sy) = match top {
+                tr_model::PadShape::Simple { size_x, size_y, .. } => (*size_x, *size_y),
+                _ => {
+                    let r = q.bbox();
+                    (r.max.x - r.min.x, r.max.y - r.min.y)
+                }
+            };
+            let quarter = (q.rotation.round() as i64).rem_euclid(180) == 90;
+            let (hx, hy) = if quarter { (sy, sx) } else { (sx, sy) };
+            let upright = normal.to_radians().sin().abs() > 0.5;
+            (if upright { hy } else { hx }) as f64 / 2.0
+        }),
+        tr_model::ObjKind::Track => {
+            let track = board.tracks().get(tr_model::TrackId(id.0));
+            track.map(|t| t.width as f64 / 2.0)
+        }
+        _ => None,
+    }
 }
 
 /// Text height of a dimension placed in the editor (2 mm; the style of every corpus dimension – RefEDA's factory
@@ -2112,22 +2224,26 @@ const LINEAR_GEOMETRY_KEYS: [&str; 18] = [
     "ANGLE",
 ];
 
+/// The record of an existing dimension and the objects its references measure.
+pub(crate) type BaseDimension<'a> = (&'a [(String, String)], &'a [Option<tr_model::ObjectId>]);
+
 /// Core of [`new_linear_dimension`]: the record of a linear dimension between `r0` and `r1` along `angle` with its
 /// line through `at`. With `base` (the record of an existing dimension) every style key of `base` is kept and only
 /// the [`LINEAR_GEOMETRY_KEYS`] are generated (QUEUE Q-076: Rotation in Properties, associative dimensions that
 /// follow their objects). The text is centred on the line along the line's reading direction (0° … 90° … < 180°):
 /// for the axis directions exactly as before; for other angles the text angle = that direction (UNVERIFIED – the
 /// corpus holds 0° and 90° dimensions only).
-fn linear_dimension_record(
+pub(crate) fn linear_dimension_record(
     board: &Board,
     layer: Layer,
     r0: Point,
     r1: Point,
     at: Point,
     angle: f64,
-    base: Option<&[(String, String)]>,
+    base: Option<BaseDimension>,
 ) -> Option<(tr_model::Dimension, Vec<(String, String)>)> {
     use crate::pcbwrite::{mil_text, rot_text};
+    let (base, named) = base.map_or((None, &[][..]), |(record, named)| (Some(record), named));
     let cc = board.copper_count();
     let lname = dim_layer_name(layer, cc)?;
     let a = angle.rem_euclid(360.0);
@@ -2156,10 +2272,12 @@ fn linear_dimension_record(
         .map(|(_, v)| length(v) as f64)
         .filter(|v| *v > 0.0)
         .unwrap_or(mil(NEW_DIM_TEXT_HEIGHT_MIL) as f64);
-    let text = format!(
-        "{}mm",
-        dim_value_string(len / tr_model::units::UNITS_PER_MM as f64, 2)
-    );
+    let text = tr_dim::ValueFormat {
+        suffix: "mm".into(),
+        precision: 2,
+        ..Default::default()
+    }
+    .length(len);
     // the text runs along w; its up direction is w turned 90° (+y unrotated, -x at 90°); the stored location sits
     // half a box below the line
     let text_rot = (wy.atan2(wx).to_degrees() * 1000.0).round() / 1000.0;
@@ -2272,7 +2390,7 @@ fn linear_dimension_record(
         }
         rec = merged;
         // its own value text (unit, precision, prefix / suffix) decides the width the text is centred with
-        let g = dimension_lines(&Props(rec.clone()), &editor_copper(board), board)?;
+        let g = dimension_lines(&Props(rec.clone()), &editor_copper(board), board, named)?;
         let bp = Props(base.to_vec());
         let manual = bp.get("TEXTPOSITION").map(str::trim) == Some("Manual");
         let base_pt =
@@ -2295,7 +2413,7 @@ fn linear_dimension_record(
             set(&mut rec, "TEXT1Y", m(t1.y));
         }
     }
-    let dim = dimension_lines(&Props(rec.clone()), &editor_copper(board), board)?;
+    let dim = dimension_lines(&Props(rec.clone()), &editor_copper(board), board, named)?;
     // bounding rectangle: the generated lines (with their widths) and the text box
     let (mut lx, mut ly, mut hx, mut hy) = (i64::MAX, i64::MAX, i64::MIN, i64::MIN);
     let mut grow = |p: Point, r: Coord| {
@@ -2328,7 +2446,7 @@ fn linear_dimension_record(
 }
 
 /// Layer, reference points, a point of the dimension line (X1 / Y1) and the angle of a linear `Dimensions6` record.
-fn linear_geometry(
+pub(crate) fn linear_geometry(
     board: &Board,
     rec: &[(String, String)],
 ) -> Option<(Layer, [Point; 2], Point, f64)> {
@@ -2364,7 +2482,8 @@ pub fn rotate_linear_dimension(
         (mid.0 + off * n1.0).round() as Coord,
         (mid.1 + off * n1.1).round() as Coord,
     );
-    linear_dimension_record(board, layer, r0, r1, at, angle, Some(&rec))
+    let named = measured_of(board, index);
+    linear_dimension_record(board, layer, r0, r1, at, angle, Some((&rec, named)))
 }
 
 /// A dimension regenerated by an edit of its references (QUEUE Q-113): dimension, record, still associative.
@@ -2419,7 +2538,7 @@ pub fn linear_handles(board: &Board, index: usize) -> Option<LinearHandles> {
         (mid.0 + d * nx).round() as Coord,
         (mid.1 + d * ny).round() as Coord,
     );
-    let text = dimension_lines(&p, &editor_copper(board), board)
+    let text = dimension_lines(&p, &editor_copper(board), board, measured_of(board, index))
         .and_then(|d| d.text)
         .map(|t| dim_text_center(&t));
     Some(LinearHandles {
@@ -2439,6 +2558,31 @@ pub fn linear_handles(board: &Board, index: usize) -> Option<LinearHandles> {
 pub enum DimAttach {
     Pad { index: usize },
     Track { index: usize, anchor: u8 },
+}
+
+impl DimAttach {
+    fn object(self, board: &Board) -> Option<tr_model::ObjectId> {
+        match self {
+            Self::Pad { index } => Some(board.pads().iter().nth(index)?.id.into()),
+            Self::Track { index, .. } => Some(board.tracks().iter().nth(index)?.id.into()),
+        }
+    }
+
+    /// The object that reference `k` of the dimension at `index` measures now; `None` for a free point or an object of
+    /// another kind.
+    pub fn of_reference(board: &Board, index: usize, k: usize) -> Option<Self> {
+        let rec = Props(dimension_record_now(board, index)?);
+        let named = measured_of(board, index);
+        let measured = crate::pcbdoc_follow::measured_objects(&rec, board, named);
+        let id = (*measured.get(k)?)?;
+        if let Some(index) = board.pads().iter().position(|p| id == p.id.into()) {
+            return Some(Self::Pad { index });
+        }
+        let index = board.tracks().iter().position(|t| id == t.id.into())?;
+        let anchor = rec.get(&format!("REFERENCE{k}ANCHOR"));
+        let anchor = anchor.and_then(|a| a.trim().parse().ok()).unwrap_or(0);
+        Some(Self::Track { index, anchor })
+    }
 }
 
 /// The object a reference dropped at `p` attaches to (within `tol`): the nearest pad centre (its point becomes the
@@ -2518,7 +2662,12 @@ pub fn move_linear_dimension_text(
 ) -> Option<ReshapedDimension> {
     let rec = dimension_record_now(board, index)?;
     linear_geometry(board, &rec)?;
-    let d0 = dimension_lines(&Props(rec.clone()), &editor_copper(board), board)?;
+    let d0 = dimension_lines(
+        &Props(rec.clone()),
+        &editor_copper(board),
+        board,
+        measured_of(board, index),
+    )?;
     let t0 = d0.text.as_ref()?;
     let c0 = dim_text_center(t0);
     let q = |v: Coord| from_refeda(to_refeda(v));
@@ -2537,7 +2686,12 @@ pub fn move_linear_dimension_text(
     set(&mut r, "TEXTPOSITION", "Manual".into());
     set(&mut r, "TEXT1X", crate::pcbwrite::mil_text(at.x));
     set(&mut r, "TEXT1Y", crate::pcbwrite::mil_text(at.y));
-    let d = dimension_lines(&Props(r.clone()), &editor_copper(board), board)?;
+    let d = dimension_lines(
+        &Props(r.clone()),
+        &editor_copper(board),
+        board,
+        measured_of(board, index),
+    )?;
     Some((d, r, board.dimension_is_associative(index)))
 }
 
@@ -2589,11 +2743,20 @@ pub fn reshape_linear_dimension_at(
         }
     }
     let angle = angle.unwrap_or(a0);
-    let (d, mut r) =
-        linear_dimension_record(board, layer, refs[0], refs[1], line, angle, Some(&rec2))?;
+    let named = measured_of(board, index);
+    let (d, mut r) = linear_dimension_record(
+        board,
+        layer,
+        refs[0],
+        refs[1],
+        line,
+        angle,
+        Some((&rec2, named)),
+    )?;
     attach_refs(&mut r, &attach);
+    let named = attach.map(|a| a?.object(board));
     let assoc = attach.iter().any(Option::is_some);
-    let d = dimension_lines(&Props(r.clone()), &editor_copper(board), board).unwrap_or(d);
+    let d = dimension_lines(&Props(r.clone()), &editor_copper(board), board, &named).unwrap_or(d);
     Some((d, r, assoc))
 }
 
@@ -2626,164 +2789,8 @@ fn attach_refs(r: &mut Vec<(String, String)>, attach: &[Option<DimAttach>; 2]) {
     }
 }
 
-/// The references of a linear dimension that point at a pad / track of `ids` (QUEUE Q-113 delete prompt): for every
-/// associative dimension, the indices of its references attached to one of the objects about to be deleted (found
-/// as the follow-up does: a pad near the reference point, a track through it).
-pub fn dims_referencing(board: &Board, ids: &[tr_model::ObjectId]) -> Vec<(usize, Vec<usize>)> {
-    let near = |a: Point, b: Point| (a.x - b.x).abs() <= 25_400 && (a.y - b.y).abs() <= 25_400;
-    let mut out = Vec::new();
-    for k in 0..board.dimensions().len() {
-        if !board.dimension_is_associative(k) {
-            continue;
-        }
-        let Some(rec) = dimension_record_now(board, k) else {
-            continue;
-        };
-        let Some((_, refs, _, _)) = linear_geometry(board, &rec) else {
-            continue;
-        };
-        let p = Props(rec.clone());
-        let mut hit = Vec::new();
-        for (r, rp) in refs.iter().enumerate() {
-            let obj = p
-                .get(&format!("REFERENCE{r}OBJECTSTRING"))
-                .map(str::trim)
-                .unwrap_or("");
-            let referenced = match obj {
-                "Pad" => board.pads().iter().any(|q| {
-                    near(q.position, *rp) && ids.contains(&tr_model::ObjectId::from(q.id))
-                }),
-                "Track" => board.tracks().iter().any(|t| {
-                    (near(t.start, *rp) || near(t.end, *rp) || on_segment(t.start, t.end, *rp))
-                        && ids.contains(&tr_model::ObjectId::from(t.id))
-                }),
-                _ => false,
-            };
-            if referenced {
-                hit.push(r);
-            }
-        }
-        if !hit.is_empty() {
-            out.push((k, hit));
-        }
-    }
-    out
-}
-
-/// The record of the dimension at `index` with the references `refs` detached (NoObject; the points stay): the
-/// "No" of the delete prompt (QUEUE Q-113) – the dimension stays, measuring its last points.
-pub fn detach_dimension_refs(
-    board: &Board,
-    index: usize,
-    refs: &[usize],
-) -> Option<ReshapedDimension> {
-    let rec = dimension_record_now(board, index)?;
-    let mut r = rec.clone();
-    for k in refs {
-        for (key, v) in [
-            ("OBJECTSTRING", "NoObject"),
-            ("OBJECTID", "-1"),
-            ("PRIM", "-1"),
-            ("ANCHOR", "-1"),
-        ] {
-            let key = format!("REFERENCE{k}{key}");
-            if let Some(e) = r.iter_mut().find(|(kk, _)| *kk == key) {
-                e.1 = v.to_string();
-            }
-        }
-    }
-    let p = Props(r.clone());
-    let assoc = (0..2).any(|k| {
-        p.get(&format!("REFERENCE{k}OBJECTSTRING"))
-            .map(str::trim)
-            .is_some_and(|v| !v.is_empty() && v != "NoObject")
-    });
-    let d = dimension_lines(&p, &editor_copper(board), board)?;
-    Some((d, r, assoc))
-}
-
-/// A dimension regenerated by [`follow_associative`]: index into `Board::dimensions`, dimension, record.
-pub type FollowedDimension = (usize, tr_model::Dimension, Vec<(String, String)>);
-
-/// Associative dimensions follow their objects (QUEUE Q-076, P-pcb-0415): for every linear dimension of `before`
-/// whose references name a pad or a track (`REFERENCEnOBJECTSTRING` Pad / Track) that `after` holds at another
-/// place, the dimension regenerated on `after` – each reference point shifted with its object (a pad by its
-/// centre's move; a track by the move of the end the point sits on, else of its start), the dimension line kept
-/// where it was (RefEDA: the text follows in its alignment plane, the extension lines stretch), every style key and
-/// the references themselves kept. Result: (index into `Board::dimensions`, dimension, record) – for
-/// `Board::replace_dimension` in the step of the edit. Empty when the dimension lists differ in length.
-pub fn follow_associative(before: &Board, after: &Board) -> Vec<FollowedDimension> {
-    let n = before.dimensions().len();
-    if after.dimensions().len() != n {
-        return Vec::new();
-    }
-    let near = |a: Point, b: Point| (a.x - b.x).abs() <= 25_400 && (a.y - b.y).abs() <= 25_400;
-    let add = |p: Point, a: Point, b: Point| Point::new(p.x + a.x - b.x, p.y + a.y - b.y);
-    let mut out = Vec::new();
-    for k in 0..n {
-        if !before.dimension_is_associative(k) {
-            continue;
-        }
-        let Some(rec) = dimension_record_now(before, k) else {
-            continue;
-        };
-        let Some((_, refs, x1, angle)) = linear_geometry(before, &rec) else {
-            continue;
-        };
-        let p = Props(rec.clone());
-        let mut moved = refs;
-        for (r, rp) in refs.iter().enumerate() {
-            let obj = p
-                .get(&format!("REFERENCE{r}OBJECTSTRING"))
-                .map(str::trim)
-                .unwrap_or("");
-            let np = match obj {
-                "Pad" => before
-                    .pads()
-                    .iter()
-                    .filter(|q| near(q.position, *rp))
-                    .min_by_key(|q| (q.position.x - rp.x).abs() + (q.position.y - rp.y).abs())
-                    .and_then(|q| {
-                        let a = after.pads().get(q.id)?;
-                        Some(add(*rp, a.position, q.position))
-                    }),
-                "Track" => before
-                    .tracks()
-                    .iter()
-                    .find(|t| {
-                        near(t.start, *rp) || near(t.end, *rp) || on_segment(t.start, t.end, *rp)
-                    })
-                    .and_then(|t| {
-                        let a = after.tracks().get(t.id)?;
-                        Some(if near(t.end, *rp) && !near(t.start, *rp) {
-                            add(*rp, a.end, t.end)
-                        } else {
-                            add(*rp, a.start, t.start)
-                        })
-                    }),
-                _ => None,
-            };
-            if let Some(np) = np {
-                moved[r] = np;
-            }
-        }
-        if moved == refs {
-            continue;
-        }
-        let Some((layer, ..)) = linear_geometry(after, &rec) else {
-            continue;
-        };
-        if let Some((d, r)) =
-            linear_dimension_record(after, layer, moved[0], moved[1], x1, angle, Some(&rec))
-        {
-            out.push((k, d, r));
-        }
-    }
-    out
-}
-
 /// Copper layer ids of a `Dimensions6` record name (TOP / BOTTOM) for a dimension generated in the editor.
-fn editor_copper(board: &Board) -> HashMap<u8, u8> {
+pub(crate) fn editor_copper(board: &Board) -> HashMap<u8, u8> {
     [(1u8, 0u8), (32u8, board.copper_count().saturating_sub(1))]
         .into_iter()
         .collect()
@@ -2795,6 +2802,12 @@ pub fn dimension_layer_name(board: &Board, l: Layer) -> Option<String> {
     dim_layer_name(l, board.copper_count())
 }
 
+/// The objects the dimension at `index` measures, as far as they are known.
+fn measured_of(board: &Board, index: usize) -> &[Option<tr_model::ObjectId>] {
+    let d = board.dimensions().get(index);
+    d.map_or(&[], |d| d.measured.as_slice())
+}
+
 /// The `Dimensions6` record that generates the dimension at `index` as the editor shows it now: its editor record
 /// (added in the editor) or the record read from the file, with the coordinate keys shifted by a move made since.
 /// `None` for a dimension without a record or of a kind / layer the generator does not handle (QUEUE Q-024).
@@ -2804,10 +2817,23 @@ pub fn dimension_record_now(board: &Board, index: usize) -> Option<Vec<(String, 
         .dimension_record(index)
         .or_else(|| board.dimension_file_record(index))?
         .to_vec();
-    let g = dimension_lines(&Props(rec.clone()), &editor_copper(board), board)?;
+    // an attached dimension of another kind stands where its record and its objects put it, it is never moved itself
+    if d.kind != 1 && board.dimension_is_associative(index) {
+        return Some(rec);
+    }
+    let g = dimension_lines(
+        &Props(rec.clone()),
+        &editor_copper(board),
+        board,
+        measured_of(board, index),
+    )?;
     if &g != d {
-        let sh = crate::pcbwrite::dimension_translation(&g, d)?;
-        crate::pcbwrite::shift_dimension_record(&mut rec, sh);
+        match crate::pcbwrite_dims::dimension_translation(&g, d) {
+            Some(sh) => crate::pcbwrite::shift_dimension_record(&mut rec, sh),
+            // the object changed its size: what the record says is right
+            None if board.dimension_is_associative(index) => {}
+            None => return None,
+        }
     }
     Some(rec)
 }
@@ -2828,7 +2854,12 @@ pub fn edit_dimension(
             None => rec.push((k.clone(), v.clone())),
         }
     }
-    let d = dimension_lines(&Props(rec.clone()), &editor_copper(board), board)?;
+    let d = dimension_lines(
+        &Props(rec.clone()),
+        &editor_copper(board),
+        board,
+        measured_of(board, index),
+    )?;
     Some((d, rec))
 }
 
@@ -2882,7 +2913,7 @@ pub fn dimension_unit_changes(rec: &[(String, String)], unit: &str) -> Vec<(Stri
             .map(|(_, s)| *s)
     };
     if let (Some(os), Some(ns)) = (suffix_of(old), suffix_of(unit)) {
-        if get("TEXTSUFFIX") == Some(os) && os != ns {
+        if dimension_affix(rec, "TEXTSUFFIX") == os && os != ns {
             out.extend(dimension_affix_changes("TEXTSUFFIX", ns).unwrap_or_default());
         }
     }
@@ -2899,53 +2930,25 @@ pub fn dimension_unit_changes(rec: &[(String, String)], unit: &str) -> Vec<(Stri
 /// across-line offset is kept. Stroke-font dimension texts have no corpus instance: the same rule is applied, unproven.
 const DIM_TEXT_BOX_DELTA: f64 = 0.134_965_4;
 
-/// Decimal string of a dimension value with `prec` decimals and `.` as separator (RefEDA follows the OS locale there).
-/// The value is first rounded to 5 decimals, then half-up to `prec` (RefEDA rounds a span just below a half step up – a single binary
-/// rounding would round it down; one corpus instance).
-fn dim_value_string(v: f64, prec: usize) -> String {
-    let fine = (v.abs() * 1e5).round() as i128;
-    let prec = prec.min(5) as u32;
-    let step = 10i128.pow(5 - prec);
-    let q = (fine + step / 2) / step;
-    let neg = v < 0.0 && q != 0;
-    let scale = 10i128.pow(prec);
-    let (int, frac) = (q / scale, q % scale);
-    let sign = if neg { "-" } else { "" };
-    if prec == 0 {
-        format!("{sign}{int}")
-    } else {
-        format!("{sign}{int}.{frac:0w$}", w = prec as usize)
-    }
-}
-
 /// The text RefEDA generates for a linear dimension of length `len` (model units):
-/// - string = TEXTPREFIX + length in TEXTDIMENSIONUNIT with TEXTPRECISION decimals + TEXTSUFFIX (the suffix holds the
-///   unit when RefEDA shows one; TEXTFORMAT 10 is the only corpus value);
+/// - the string as [`value_format`] says (`mils`: the board's unit is mil), `None` when nothing is left of it;
 /// - Manual: the location is TEXT1X / TEXT1Y as stored;
 /// - Auto: along the line the location is TEXT1's (RefEDA keeps the stored value there – recomputing it would need the
 ///   TrueType ink widths); across the line it moves by [`DIM_TEXT_BOX_DELTA`] × TEXTHEIGHT: half of it towards the
 ///   text's top when the text sits between the arrows, all of it towards the bottom otherwise;
 /// - rotation TEXT1ANGLE, height TEXTHEIGHT, font FONTNAME when USETTFONTS, else the stroke font (TEXTLINEWIDTH).
-fn dimension_text(p: &Props, len: f64, manual: bool, inside: bool) -> Option<tr_model::DimText> {
+fn dimension_text(
+    p: &Props,
+    len: f64,
+    mils: bool,
+    manual: bool,
+    inside: bool,
+) -> Option<tr_model::DimText> {
     let num = |k: &str| p.get(k).map(length);
-    let per_unit = match p.get("TEXTDIMENSIONUNIT").map(str::trim) {
-        Some("Mils") => tr_model::units::UNITS_PER_MIL as f64,
-        Some("Inches") => tr_model::units::UNITS_PER_INCH as f64,
-        Some("Centimeters") => 10.0 * tr_model::units::UNITS_PER_MM as f64,
-        Some("Meters") => 1000.0 * tr_model::units::UNITS_PER_MM as f64,
-        _ => tr_model::units::UNITS_PER_MM as f64,
-    };
-    let prec = p
-        .get("TEXTPRECISION")
-        .and_then(|v| v.trim().parse::<usize>().ok())
-        .unwrap_or(2)
-        .min(12);
-    let text = format!(
-        "{}{}{}",
-        p.get("TEXTPREFIX").unwrap_or(""),
-        dim_value_string(len / per_unit, prec),
-        p.get("TEXTSUFFIX").unwrap_or("")
-    );
+    let text = value_format(&|k| p.get(k), 1, mils).length(len);
+    if text.is_empty() {
+        return None;
+    }
     let height = num("TEXTHEIGHT")?;
     let rotation = float(p.get("TEXT1ANGLE"));
     let t1 = (num("TEXT1X")? as f64, num("TEXT1Y")? as f64);
@@ -2980,7 +2983,7 @@ fn dimension_text(p: &Props, len: f64, manual: bool, inside: bool) -> Option<tr_
 }
 
 /// `p` lies on the segment a–b (within 0.05 mil = 127 000 units).
-fn on_segment(a: Point, b: Point, p: Point) -> bool {
+pub(crate) fn on_segment(a: Point, b: Point, p: Point) -> bool {
     let (ax, ay, bx, by, px, py) = (
         a.x as f64, a.y as f64, b.x as f64, b.y as f64, p.x as f64, p.y as f64,
     );
@@ -3013,7 +3016,7 @@ pub fn read_embedded_model_raw(
     stream_index: u32,
 ) -> crate::Result<Vec<u8>> {
     let bytes = std::fs::read(path)?;
-    let mut comp = cfb::CompoundFile::open(std::io::Cursor::new(&bytes[..]))
+    let mut comp = Source::open(&bytes)
         .map_err(|e| crate::Error::Format(format!("not a compound file: {e}")))?;
     stream(&mut comp, &format!("/Models/{stream_index}"))
         .ok_or_else(|| crate::Error::Format(format!("no model stream {stream_index}")))
@@ -3219,7 +3222,7 @@ mod dimension_text_tests {
 
     fn text(extra: &str) -> tr_model::DimText {
         let board = BoardBuilder::new(2, mil(62.0)).build();
-        dimension_lines(&record(extra), &HashMap::new(), &board)
+        dimension_lines(&record(extra), &HashMap::new(), &board, &[])
             .expect("linear dimension")
             .text
             .expect("dimension text")
@@ -3243,6 +3246,18 @@ mod dimension_text_tests {
     }
 
     #[test]
+    fn a_linear_dimension_reads_its_words_from_the_codes_and_the_form() {
+        const AT: &str = "|REFERENCE1POINTX=1000mil|REFERENCE1POINTY=0mil|TEXT1X=0mil|TEXT1Y=0mil";
+        let codes = "|TEXTPREFIXUNIV=76,32|TEXTSUFFIXUNIV=";
+        let t = text(&format!("{AT}{MM}{codes}|TEXTFORMAT=10 (mil)"));
+        assert_eq!(t.text, "L 25.40 (mm)");
+        let board = BoardBuilder::new(2, mil(62.0)).build();
+        let none = record(&format!("{AT}{MM}|TEXTSUFFIXUNIV=|TEXTFORMAT="));
+        let d = dimension_lines(&none, &HashMap::new(), &board, &[]).unwrap();
+        assert!(d.text.is_none() && !d.lines.is_empty());
+    }
+
+    #[test]
     fn auto_text_outside_moves_a_full_box_delta_down() {
         // 40 mil span: the text box does not fit between the arrows
         let t = text(&format!("|TEXTPOSITION=Auto|REFERENCE1POINTX=40mil|REFERENCE1POINTY=0mil|TEXT1X=-100mil|TEXT1Y=230mil{MM}"));
@@ -3259,15 +3274,6 @@ mod dimension_text_tests {
         assert_eq!(t.position, Point::new(mil(123.0), mil(456.0)));
         assert_eq!(t.font, Font::Stroke);
         assert_eq!(t.stroke_width, mil(6.0));
-    }
-
-    #[test]
-    fn value_rounds_in_two_decimal_steps() {
-        assert_eq!(dim_value_string(2.004_999_6, 2), "2.01");
-        assert_eq!(dim_value_string(3.25, 4), "3.2500");
-        assert_eq!(dim_value_string(0.125, 3), "0.125");
-        assert_eq!(dim_value_string(12.0, 0), "12");
-        assert_eq!(dim_value_string(-0.001, 2), "0.00");
     }
 }
 

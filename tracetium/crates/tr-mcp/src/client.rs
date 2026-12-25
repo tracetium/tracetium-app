@@ -78,8 +78,8 @@ impl Peer {
         Peer::start_with(exe, config, stderr, None, &[])
     }
 
-    /// `documents` stands in for the user's Documents folder (the projects folder is `<documents>/Tracetium/Projects`,
-    /// D-079); `roots` are passed as `--mcp-root <folder>` each.
+    /// `documents` stands in for the user's Documents folder (the projects folder is `<documents>/Tracetium/Projects`);
+    /// `roots` are passed as `--mcp-root <folder>` each.
     pub(crate) fn start_with(
         exe: &Path,
         config: &Path,
@@ -99,7 +99,7 @@ impl Peer {
         }
         let mut child = cmd
             .env("TRACETIUM_CONFIG_DIR", config)
-            // Q-139: a test window – inactive, in the corner, real pointer / keys ignored (tracetium src/nofocus.rs)
+            // a test window – inactive, in the corner, real pointer / keys ignored (tracetium src/nofocus.rs)
             .env("TRACETIUM_TEST_WINDOW", "1")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -200,7 +200,7 @@ impl Peer {
     }
 }
 
-/// Q-359 (MCP 2025-06-18): every tool answer, success or refusal, has an object `structuredContent`, the summary as the
+/// MCP 2025-06-18: every tool answer, success or refusal, has an object `structuredContent`, the summary as the
 /// first text block and the same JSON serialized as the last text block.
 fn same_json_text(name: &str, r: &Value) -> Result<(), String> {
     let texts: Vec<&str> = r["content"]
@@ -245,7 +245,7 @@ pub(crate) fn xy(v: &Value) -> (f64, f64) {
 /// (its folder holds the sample library and receives the work folders). Returns true when every step passed.
 pub fn run(name: &str, exe: &Path, report: &Path, sample: &Path) -> bool {
     let t0 = Instant::now();
-    // Q-207: the sample folder may be given relative to the working directory (rust.yml). A client names files
+    // the sample folder may be given relative to the working directory (rust.yml). A client names files
     // by absolute paths – in a tool argument a relative path means "relative to the open project's folder".
     let (report, sample) = (
         std::path::absolute(report).unwrap_or_else(|_| report.to_path_buf()),
@@ -314,7 +314,7 @@ fn m1(
     let config = sample_dir.join("McpConfig");
     std::fs::create_dir_all(&config).map_err(|e| format!("{}: {e}", config.display()))?;
     let s = |p: &Path| p.display().to_string();
-    // D-079 (Q-162): the user's Documents folder is a folder of the test; the work folder is allowed with --mcp-root
+    // the user's Documents folder is a folder of the test; the work folder is allowed with --mcp-root
     let documents = sample_dir.join("McpDocuments");
     let mut peer = Peer::start_with(
         exe,
@@ -477,7 +477,7 @@ fn m1_steps(
     )?;
     pass(log, format!("version {}", st["version"]));
 
-    // 4 create_project (M1 step 1). D-079 (Q-162): a folder that is neither the projects folder nor an --mcp-root
+    // 4 create_project (M1 step 1). A folder that is neither the projects folder nor an --mcp-root
     // folder is refused; without location the project goes into <Documents>/Tracetium/Projects, created when missing
     let sample_dir = work.parent().ok_or("the work folder has no parent")?;
     let outside = sample_dir.join("McpOutside");
@@ -836,7 +836,7 @@ fn m1_steps(
     const EXTRA: &str = "Extra.SchDoc";
     let sheet0 = peer.tool("get_sheet", json!({"document": EXTRA}))?;
     let total0 = sheet0["total"].clone();
-    // Q-348: get_sheet reports the sheet's snap on / off next to its snap grid
+    // get_sheet reports the sheet's snap on / off next to its snap grid
     want(sheet0["sheet"]["snap_on"].is_boolean(), || {
         format!("get_sheet snap_on: {}", sheet0["sheet"])
     })?;
@@ -961,12 +961,12 @@ fn m1_steps(
         "port, junction, No ERC placed, renamed, moved, shown, deleted (one undo step each); 2 sheets numbered 1 and 2 of 2, read back, undone".into(),
     );
 
-    // sheet structure on the extra sheet (phase 24): the bus, its entries, the two kinds of text and a sheet symbol
+    // sheet structure on the extra sheet: the bus, its entries, the two kinds of text and a sheet symbol
     // are placed, read back, seen in the picture and written by File › Save; then deleted so that the project's
     // sheets are what the later steps expect
     let sheet0 = peer.tool("get_sheet", json!({"document": EXTRA}))?;
     let total0 = sheet0["total"].clone();
-    // Q-348: get_sheet reports the sheet's snap on / off next to its snap grid
+    // get_sheet reports the sheet's snap on / off next to its snap grid
     want(sheet0["sheet"]["snap_on"].is_boolean(), || {
         format!("get_sheet snap_on: {}", sheet0["sheet"])
     })?;
@@ -995,7 +995,7 @@ fn m1_steps(
         "place_sheet_symbol",
         json!({"document": EXTRA, "from": pt(2200.0, 1600.0), "to": pt(2800.0, 2000.0), "name": "Later"}),
     )?;
-    // Q-376: the frame's border shown in its own colour (Properties › Border, Border Colour, Border Width)
+    // the frame's border shown in its own colour (Properties › Border, Border Colour, Border Width)
     let styled = peer.tool(
         "set_text_frame",
         json!({"document": EXTRA, "ids": [frame["id"].clone()], "border_color": "#FF00FF", "border_width": "large"}),
@@ -1116,7 +1116,7 @@ fn m1_steps(
         ),
     );
 
-    // sheet drawings on the extra sheet (phase 30): the five tools of Place › Drawing Tools – placed, read back,
+    // sheet drawings on the extra sheet: the five tools of Place › Drawing Tools – placed, read back,
     // seen in the picture (the rectangle not filled, the arc only its upper half), written by File › Save, deleted
     let file0 = std::fs::read(work.join("M1").join(EXTRA)).map_err(|e| format!("{EXTRA}: {e}"))?;
     let line = peer.tool(
@@ -1277,7 +1277,7 @@ fn m1_steps(
             )
         },
     )?;
-    // Q-115: the value of every rule is a sentence, never debug text – also for the kinds without a number
+    // the value of every rule is a sentence, never debug text – also for the kinds without a number
     // (Short-Circuit, Un-Routed Net)
     let value_of = |name: &str| {
         rules["rules"]
@@ -1751,7 +1751,7 @@ fn m1_steps(
     )?;
     let all = peer.tool("repour", json!({}))?;
     want(all["undo"] == "Repour All", || format!("{all}"))?;
-    // cutouts (Q-053): a polygon pour cutout takes the copper at (45, 30) mm away again, a board cutout makes a
+    // cutouts: a polygon pour cutout takes the copper at (45, 30) mm away again, a board cutout makes a
     // hole through the board – each one undo step in which the pour follows
     let cut = peer.tool(
         "place_cutout",
@@ -1827,7 +1827,7 @@ fn m1_steps(
             )
         },
     )?;
-    // the polygon commands (Q-053 phases 4–6). Slice: the question first, then the cut – two pours, a bare strip
+    // the polygon commands. Slice: the question first, then the cut – two pours, a bare strip
     // in the picture – and one undo brings the one pour back
     let cut_line = json!([pt(25.0, 1.0), pt(25.0, 39.0)]);
     let ask = peer.tool(
@@ -2001,7 +2001,7 @@ fn m1_steps(
     // after reopening finds the board in sync with the schematic
     const M1PCB: &str = "Main.PcbDoc";
     let m1_dir = work.join("M1");
-    // GND gets a second place in the schematic (a net with one pin is not transferred): a power port on the pin
+    // GND gets a second place in the schematic, so that there is something to pour: a power port on the pin
     // where the tenth and the eleventh part meet
     let g = peer.tool(
         "place_power_port",
@@ -2239,7 +2239,7 @@ fn m1_steps(
         format!("{shape}")
     })?;
     // the order of the chain, read from the board: the part after X is the one whose pad 1 is on the net of X's
-    // pad 2; the chain starts at the part whose pad 1 has no net (VCC has one pin and is not transferred)
+    // pad 2; the chain starts at the part whose pad 1 is on VCC (one pin, but named)
     let read_parts = |peer: &mut Peer| -> Result<Vec<BoardPart>, String> {
         let comps = peer.tool(
             "get_board",
@@ -2270,7 +2270,7 @@ fn m1_steps(
     let parts0 = read_parts(peer)?;
     let mut order: Vec<usize> = parts0
         .iter()
-        .position(|p| p.1[0].1.is_empty())
+        .position(|p| p.1[0].1 == "VCC")
         .into_iter()
         .collect();
     while let Some(&last) = order.last() {
@@ -2632,7 +2632,7 @@ fn m1_steps(
         ),
     );
 
-    // Remove Component through the transfer (Q-096): R20 deleted on the sheet → its row passes the check, the
+    // Remove Component through the transfer: R20 deleted on the sheet → its row passes the check, the
     // footprint leaves the board in the one undo step and the board is saved without it. The sheet's deletion is
     // then undone (the sheet file never changed) and the transfer places R20 again – the board ends in sync.
     let all_parts = peer.tool("list_parts", json!({"limit": 100}))?;
@@ -2718,7 +2718,7 @@ fn m1_steps(
         ),
     );
 
-    // the footprint of a part through tools (phase 25): the project has no footprint library of its own (the
+    // the footprint of a part through tools: the project has no footprint library of its own (the
     // transfer took R0603 from the library file the parts name); a second library with R0805 joins the project,
     // R1 gets that footprint in its Properties, the transfer exchanges it on the board, both files are saved
     let none = peer.tool("list_footprints", json!({}))?;
@@ -2817,7 +2817,7 @@ fn m1_steps(
     let detail = crate::client_lib::m1_wizard_outside(peer, Path::new(&lib0805))?;
     pass(log, detail);
 
-    // rules created, re-ordered, renamed and deleted through tools (phase 26) on the M1 board: a width rule for
+    // rules created, re-ordered, renamed and deleted through tools on the M1 board: a width rule for
     // one net above the board's own, a clearance no board keeps (the batch check reports it, and no longer once
     // the rule is deleted); the width rule stays and is in the saved file
     let rules_of = |v: &Value, kind: &str| -> Vec<(String, u64)> {
@@ -2928,7 +2928,7 @@ fn m1_steps(
         ),
     );
 
-    // the board's drawing objects through tools (phase 27), above everything the board holds: a string on the top
+    // the board's drawing objects through tools, above everything the board holds: a string on the top
     // overlay, a circle on a mechanical layer, a keep-out fill and a solid GND region – listed, seen in the
     // picture where nothing was drawn before, saved and read back from the file
     let sum = peer.tool("get_board", json!({"document": M1PCB}))?["summary"].clone();
@@ -3060,7 +3060,7 @@ fn m1_steps(
         ),
     );
 
-    // what the window shows of the board's connections and order (phase 29), on the routed M1 board: a net gets
+    // what the window shows of the board's connections and order, on the routed M1 board: a net gets
     // its own connection colour; a track of it is deleted, so one connection is left to route and its line is in
     // the picture in that colour; hidden, it leaves the picture and stays in the list; shown again; a measurement
     // is drawn and cleared; a small pour is brought in front of the GND pour and takes its copper. The track and

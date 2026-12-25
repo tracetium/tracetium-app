@@ -5,12 +5,13 @@
 //! nothing here edits a document. The command and its messages say so, because the reference tool keeps its colours.
 //!
 //! A colour belongs to the object that was clicked: when an edit gives that object's net another name, the colour
-//! goes along. Objects are named by the compiled sheets ([`crate::project::OpenProject::compiled_design`]), which are
+//! goes along. Separate nets of one name (a local net label on several sheets) are coloured one by one on the sheets; a
+//! board knows a net by its name, so there the name has the colour given last. Objects are named by the compiled sheets ([`crate::project::OpenProject::compiled_design`]), which are
 //! asked only when a sheet or a colour has changed, and not during a drag.
 use crate::project::OpenProject;
 use crate::{Action, Tool, TracetiumApp};
 use egui::Color32;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use tr_model::sch::{DocKind, SchId, SchKind, Sheet};
 use tr_model::NetId;
@@ -47,12 +48,19 @@ struct Entry {
     colour: Option<Color32>,
 }
 
-/// What the coloured objects were made from: the entries and every sheet with its edit revision.
-#[derive(Debug, PartialEq)]
-struct Made {
-    entries: u64,
+/// The sheets of the project as they are now: what a look-up in the compiled sheets was made from.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Sheets {
+    /// [`OpenProject::loads`].
     loads: u64,
-    sheets: Vec<(String, u64)>,
+    /// The loaded schematic documents with their edit revisions.
+    revisions: Vec<(String, u64)>,
+}
+
+impl Sheets {
+    pub(crate) fn has(&self, doc: &str) -> bool {
+        self.revisions.iter().any(|(d, _)| d == doc)
+    }
 }
 
 /// The copper of the coloured nets on one board and what it was made from.
@@ -75,9 +83,13 @@ pub struct NetColours {
     pub shown: bool,
     /// The colour of Set Net Colors › Custom.
     custom: Color32,
-    made: Option<Made>,
+    /// `changes` and the sheets the coloured objects were made from.
+    made: Option<(u64, Sheets)>,
     /// Net name → colour, and the count of its changes.
     nets: BTreeMap<String, Color32>,
+    /// The coloured nets as numbers of the compiled sheets ([`tr_conn::cross::SheetLink::net_ids`]): separate nets of
+    /// one name have colours of their own. The board knows names only.
+    by_id: HashMap<usize, Color32>,
     nets_changes: u64,
     sheets: HashMap<String, Rc<SheetColours>>,
     boards: HashMap<String, OnBoard>,
@@ -92,6 +104,7 @@ impl Default for NetColours {
             custom: Color32::from_rgb(255, 128, 0),
             made: None,
             nets: BTreeMap::new(),
+            by_id: HashMap::new(),
             nets_changes: 0,
             sheets: HashMap::new(),
             boards: HashMap::new(),
@@ -160,35 +173,73 @@ impl NetColours {
 
     /// Put the clicks together and find the objects of the coloured nets.
     fn apply(&mut self, design: &tr_conn::Netlist) {
-        let mut at: HashMap<(&str, SchId), Vec<&String>> = HashMap::new();
+        let mut at: HashMap<(&str, SchId), Vec<usize>> = HashMap::new();
+        let mut name_of: HashMap<usize, &String> = HashMap::new();
+        let mut ids_of: HashMap<&String, BTreeSet<usize>> = HashMap::new();
+        // the nets of the objects that had each colour so far
+        let mut had: HashSet<(usize, Color32)> = HashSet::new();
         for l in &design.links {
-            at.entry((&l.doc, l.object)).or_default().extend(&l.nets);
+            let ids = at.entry((&l.doc, l.object)).or_default();
+            ids.extend(&l.net_ids);
+            for (name, id) in l.nets.iter().zip(&l.net_ids) {
+                name_of.insert(*id, name);
+                ids_of.entry(name).or_default().insert(*id);
+            }
+            let before = self.sheets.get(&l.doc).and_then(|s| s.get(&l.object));
+            if let (Some(c), false) = (before, l.bus) {
+                had.extend(l.net_ids.iter().map(|id| (*id, *c)));
+            }
         }
         let mut nets: BTreeMap<String, Color32> = BTreeMap::new();
+        let mut by_id: HashMap<usize, Color32> = HashMap::new();
         for e in &mut self.entries {
             let now = at.get(&(e.doc.as_str(), e.object));
-            if let Some(now) = now.filter(|n| !n.is_empty()) {
-                e.nets = now.iter().map(|n| n.to_string()).collect();
+            let mut ids: Vec<usize> = now.cloned().unwrap_or_default();
+            if ids.is_empty() {
+                // the object is gone: its net is the one of that name, of several the one that looks like it
+                for same in e.nets.iter().filter_map(|n| ids_of.get(n)) {
+                    let colour = e.colour;
+                    let like = |id: &&usize| match colour {
+                        Some(c) => had.contains(&(**id, c)),
+                        None => !had.iter().any(|(h, _)| h == *id),
+                    };
+                    let one = same.len() == 1;
+                    ids.extend(same.iter().filter(|id| one || like(id)));
+                }
+            } else {
+                e.nets = ids.iter().map(|id| name_of[id].clone()).collect();
+            }
+            for id in ids {
+                match e.colour {
+                    Some(c) => by_id.insert(id, c),
+                    None => by_id.remove(&id),
+                };
             }
             for n in &e.nets {
-                match e.colour {
+                // a net of the same name can still have its colour
+                let left = ids_of.get(n).into_iter().flatten();
+                match e
+                    .colour
+                    .or(left.filter_map(|id| by_id.get(id)).next().copied())
+                {
                     Some(c) => nets.insert(n.clone(), c),
                     None => nets.remove(n),
                 };
             }
         }
+        self.by_id = by_id;
         if self.nets != nets {
             self.nets = nets;
             self.nets_changes += 1;
         }
         let mut sheets: HashMap<String, SheetColours> = HashMap::new();
-        if !self.nets.is_empty() {
-            let bus: std::collections::HashSet<(&str, SchId)> = (design.links.iter())
+        if !self.by_id.is_empty() {
+            let bus: HashSet<(&str, SchId)> = (design.links.iter())
                 .filter(|l| l.bus)
                 .map(|l| (l.doc.as_str(), l.object))
                 .collect();
-            for ((doc, id), names) in at {
-                let mut colours = names.iter().map(|n| self.nets.get(*n).copied());
+            for ((doc, id), ids) in at {
+                let mut colours = ids.iter().map(|n| self.by_id.get(n).copied());
                 // a bus takes a colour only when all its nets have it; a wire of a sheet that is placed more than
                 // once takes that of its first coloured net
                 let c = if bus.contains(&(doc, id)) {
@@ -207,28 +258,35 @@ impl NetColours {
 }
 
 impl OpenProject {
-    /// Bring the coloured objects up to date with the sheets. Ok(true): something was looked up again.
-    fn net_colours_refresh(&mut self) -> Result<bool, String> {
-        if self.net_colours.entries.is_empty() && self.net_colours.made.is_none() {
-            return Ok(false);
-        }
-        let mut sheets = Vec::new();
+    /// The state of the sheets, `None` while one is being dragged.
+    pub(crate) fn sheets_now(&self) -> Option<Sheets> {
+        let mut revisions = Vec::new();
         for d in &self.project.documents {
             if d.kind != DocKind::Schematic {
                 continue;
             }
             if let Some(Ok(ed)) = self.sheets.get(&d.path) {
                 if ed.dragging() {
-                    return Ok(false);
+                    return None;
                 }
-                sheets.push((d.path.clone(), ed.revision));
+                revisions.push((d.path.clone(), ed.revision));
             }
         }
-        let now = Made {
-            entries: self.net_colours.changes,
+        Some(Sheets {
             loads: self.loads,
-            sheets,
+            revisions,
+        })
+    }
+
+    /// Bring the coloured objects up to date with the sheets. Ok(true): something was looked up again.
+    fn net_colours_refresh(&mut self) -> Result<bool, String> {
+        if self.net_colours.entries.is_empty() && self.net_colours.made.is_none() {
+            return Ok(false);
+        }
+        let Some(sheets) = self.sheets_now() else {
+            return Ok(false);
         };
+        let now = (self.net_colours.changes, sheets);
         if self.net_colours.made.as_ref() == Some(&now) {
             return Ok(false);
         }
@@ -257,7 +315,7 @@ pub(crate) fn hint(colour: Option<Color32>) -> String {
 }
 
 /// The object with a net under a click: a pin before the wire on its end.
-fn pick(
+pub(crate) fn pick(
     sheet: &Sheet,
     p: tr_model::units::Point,
     tol: tr_model::units::Coord,
@@ -317,17 +375,26 @@ impl TracetiumApp {
     ) -> bool {
         use crate::toast::ToastKind::{Ok as Done, Warning};
         let name = if colour.is_some() { NAME } else { CLEAR };
+        if let Some(p) = self.project.as_mut() {
+            // (what is coloured now; an error comes back from the look-up below)
+            let _ = p.net_colours_refresh();
+        }
+        let mut coloured = false;
         let nets = match (at, self.project.as_mut()) {
-            (Some(id), Some(p)) => p.compiled_design().map(|(_, design)| {
-                let links = design.links.iter();
-                let mut v: Vec<String> = links
-                    .filter(|l| l.object == id && l.doc == doc)
-                    .flat_map(|l| l.nets.iter().cloned())
-                    .collect();
-                v.sort_by(|a, b| tr_conn::natural(a, b));
-                v.dedup();
-                v
-            }),
+            (Some(id), Some(p)) => {
+                let by_id = p.net_colours.by_id.clone();
+                p.compiled_design().map(|(_, design)| {
+                    let own = |l: &&tr_conn::cross::SheetLink| l.object == id && l.doc == doc;
+                    let mut v: Vec<String> = Vec::new();
+                    for l in design.links.iter().filter(own) {
+                        coloured |= l.net_ids.iter().any(|n| by_id.contains_key(n));
+                        v.extend(l.nets.iter().cloned());
+                    }
+                    v.sort_by(|a, b| tr_conn::natural(a, b));
+                    v.dedup();
+                    v
+                })
+            }
             _ => Err("click a wire, a bus, a net label, a port or a pin".into()),
         };
         let nets = match nets {
@@ -345,7 +412,7 @@ impl TracetiumApp {
         let s = if nets.len() == 1 { "" } else { "s" };
         let title = format!("Net{s} {}", nets.join(", "));
         let state = &mut p.net_colours;
-        if colour.is_none() && !nets.iter().any(|n| state.nets.contains_key(n)) {
+        if colour.is_none() && !coloured {
             self.net_colours_said(format!("{name}: {title} has no color"), Done);
             return true;
         }
@@ -380,7 +447,8 @@ impl TracetiumApp {
         let Some(p) = self.project.as_mut() else {
             return;
         };
-        let count = p.net_colours.nets.len();
+        // (a net can be gone from the sheets, and several can have one name)
+        let count = p.net_colours.nets.len().max(p.net_colours.by_id.len());
         p.net_colours.entries.clear();
         p.net_colours.changes += 1;
         let line = match p.net_colours_refresh() {

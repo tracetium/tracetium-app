@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use tr_io_refeda::sample::{write_sample_pcbdoc, write_schdoc_records};
 use tr_ui::projopts::{
     net_scope_text, Settings, Tab, ENTRY_NAMES, HIGHER_FIRST, PORT_NAMES, POWER_FIRST,
+    SHEET_NUMBERS, SINGLE_PIN,
 };
 use tr_ui::TracetiumApp;
 
@@ -173,6 +174,8 @@ fn what_names_a_net_is_chosen_and_written() {
         (ENTRY_NAMES, "AllowSheetEntryNetNames=0", "off"),
         (POWER_FIRST, "PowerPortNamesTakePriority=1", "on"),
         (HIGHER_FIRST, "NameNetsHierarchically=1", "on"),
+        (SINGLE_PIN, "NetlistSinglePinNets=1", "on"),
+        (SHEET_NUMBERS, "AppendSheetNumberToLocalNets=1", "on"),
     ] {
         h.state_mut().open_project_options();
         h.state_mut().project_options.as_mut().unwrap().tab = Tab::Options;
@@ -196,8 +199,14 @@ fn what_names_a_net_is_chosen_and_written() {
         d.entry_names,
         d.power_names_first,
         d.higher_level_first,
+        d.single_pin_nets,
+        d.sheet_numbers,
     ];
-    assert_eq!(boxes, [false, true, false, false], "as in a new project");
+    assert_eq!(
+        boxes,
+        [false, true, false, false, false, false],
+        "as in a new project"
+    );
     let _ = std::fs::remove_dir_all(prj.parent().unwrap());
 }
 

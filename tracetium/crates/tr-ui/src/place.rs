@@ -10,7 +10,8 @@ use tr_model::units::Point;
 use tr_model::{Coord, Layer, NetId, PadId, TrackId, ViaId};
 
 /// End of Place › Wire / Place › Bus: the vertices become one wire (bus) with line width class `width`
-/// (0 Smallest … 3 Large; the placement default of the tool).
+/// (0 Smallest … 3 Large; the placement default of the tool). A wire that continues another one becomes part of it
+/// (Q-477): the ID is that of the wire on the sheet afterwards.
 pub fn wire(ed: &mut SheetEditor, pts: &[Point], width: u8, bus: bool) -> SchId {
     let (mut o, label) = if bus {
         (new::bus(pts), "Place Bus")
@@ -21,7 +22,7 @@ pub fn wire(ed: &mut SheetEditor, pts: &[Point], width: u8, bus: bool) -> SchId 
         o.line_width = width.min(3);
         o.touch();
     }
-    ed.add(o, label)
+    ed.place_line(o, label)
 }
 
 /// The net label a click of Place › Net Label makes, with its undo label.
@@ -697,6 +698,14 @@ pub fn draw_angle(deg: f64) -> f64 {
     }
 }
 
+/// The lower right corner that the second click of Place › Sheet Symbol gives for the cursor `c` and the upper left
+/// corner `a`: the symbol grows right and down only and is never under 100 mil (measured), so a drag left or up, or a
+/// second click at the same place, makes the smallest one.
+pub fn sheet_symbol_corner(a: Point, c: Point) -> Point {
+    let least = tr_model::units::mil(100.0);
+    Point::new(c.x.max(a.x + least), c.y.min(a.y - least))
+}
+
 /// Second corner of Place › Sheet Symbol: the symbol between the opposite corners `a` and `c` with its sheet name
 /// (designator) and the file name of the child sheet. Returns the top-level ids (the symbol first); empty when
 /// the corners share an X or a Y – the tool waits for another corner.
@@ -710,13 +719,26 @@ pub fn sheet_symbol(
     if a.x == c.x || a.y == c.y {
         return Vec::new();
     }
-    let objs = new::sheet_symbol(
+    let mut objs = new::sheet_symbol(
         Point::new(a.x.min(c.x), a.y.max(c.y)),
         (a.x - c.x).abs(),
         (a.y - c.y).abs(),
         name,
         file,
     );
+    if ed.sheet.file_name.ends_with(".kicad_sch") {
+        // the two texts are named fields there, and the file name stands below the symbol
+        for o in &mut objs {
+            match o.kind {
+                SchKind::SheetName => o.name = "Sheetname".into(),
+                SchKind::SheetFileName => {
+                    o.name = "Sheetfile".into();
+                    o.location.y = a.y.min(c.y) - tr_model::units::mil(100.0);
+                }
+                _ => {}
+            }
+        }
+    }
     ed.paste(&objs, Point::new(0, 0), "Place Sheet Symbol")
 }
 

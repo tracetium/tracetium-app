@@ -115,7 +115,7 @@ pub(super) fn old_form_to_board(r: &[u8]) -> crate::Result<(Vec<u8>, Option<Vec<
     out.extend(t);
     out.extend_from_slice(&r[ps + pl..]);
     refresh_len(&mut out, Framing::Bin);
-    finish_extruded_body(&mut out, false, false, true)?;
+    finish_extruded_body(&mut out, false, true)?;
     debug_assert!(!crate::pcblib::old_form_body(&out));
     let twin = arcs.then(|| {
         let pl = u32_at(&out, 5 + 18).unwrap_or(0);
@@ -131,14 +131,13 @@ pub(super) fn old_form_to_board(r: &[u8]) -> crate::Result<(Vec<u8>, Option<Vec<
 }
 
 /// The outline keys of an extruded 3D body (`MODEL.MODELTYPE=0`, RefEDA session Item 6i): `MODEL.2D.X` / `.Y` =
-/// centre of the outline's bounding box; `flipped` toggles `BODYPROJECTION` (top → bottom measured 0 → 1); `new_id`:
+/// centre of the outline's bounding box; `new_id`:
 /// `MODELID` / `MODEL.CHECKSUM` derived from the outline relative to its box and the heights (identical shapes share
 /// one id, as measured). Used for the library body at the component origin and, without `new_id`, for a placed body
 /// whose component turned or flipped ([`xf_record_with_props`], Q-319; tr-model `ComponentBody::extruded_origin`).
 pub(super) fn finish_extruded_body(
     r: &mut Vec<u8>,
     shape_based: bool,
-    flipped: bool,
     new_id: bool,
 ) -> crate::Result<()> {
     let pl = u32_at(r, 5 + 18)?;
@@ -200,15 +199,6 @@ pub(super) fn finish_extruded_body(
     let from = tr_model::units::from_refeda;
     set_key(&mut props, "MODEL.2D.X", |_| mil_text(from((x0 + x1) / 2)))?;
     set_key(&mut props, "MODEL.2D.Y", |_| mil_text(from((y0 + y1) / 2)))?;
-    if flipped {
-        set_key(&mut props, "BODYPROJECTION", |v| {
-            if v.trim() == "0" {
-                "1".into()
-            } else {
-                "0".into()
-            }
-        })?;
-    }
     if new_id {
         let text = String::from_utf8_lossy(&props).to_string();
         let grab = |k: &str| {
@@ -230,5 +220,93 @@ pub(super) fn finish_extruded_body(
     r[5 + 18..ps].copy_from_slice(&(props.len() as u32).to_le_bytes());
     r.splice(ps..ring, props);
     refresh_len(r, Framing::Bin);
+    Ok(())
+}
+
+/// `BODYPROJECTION` of a body whose part goes to the other side: 0 on the top side, 1 on the bottom side (measured for
+/// extruded bodies, cylinders and STEP models; RefEDA shows a body on the bottom side with 0 above the board and does
+/// not repair it). A record without the key is left without it.
+pub(super) fn swap_projection(props: &mut Vec<u8>) -> crate::Result<()> {
+    if !String::from_utf8_lossy(props).contains("|BODYPROJECTION=") {
+        return Ok(());
+    }
+    set_key(props, "BODYPROJECTION", |v| match v.trim() {
+        "0" => "1".into(),
+        "1" => "0".into(),
+        _ => v.into(),
+    })
+}
+
+/// The sides of the edited board become the expected ones: [`write_projections`] writes them.
+pub(super) fn take_projections(expect: &mut BoardBuilder, edited: &Board) {
+    for x in edited.bodies().iter() {
+        if let Some(y) = expect.body_mut(x.id) {
+            y.projection = x.projection;
+        }
+    }
+}
+
+/// `BODYPROJECTION` of every body record that says another side than the edited board (a side put right in the editor,
+/// or a copy whose records come from a component with another value). The k-th record is the k-th body of the board in
+/// both body streams; with another number of records nothing is written and the self-check decides.
+pub(super) fn write_projections(
+    streams: &mut [(String, Vec<u8>)],
+    edited: &Board,
+    stats: &mut PcbWriteStats,
+) -> crate::Result<()> {
+    let want: Vec<_> = edited.bodies().iter().map(|x| x.projection).collect();
+    for (name, data) in streams.iter_mut() {
+        let name = name.trim_start_matches('/');
+        if name != "ComponentBodies6/Data" && name != "ShapeBasedComponentBodies6/Data" {
+            continue;
+        }
+        let (mut at, mut ranges) = (0, Vec::new());
+        while at + 5 <= data.len() {
+            let end = at.saturating_add(5).saturating_add(u32_at(data, at + 1)?);
+            let Some(r) = data.get(at..end) else { break };
+            let props = 5usize + 22;
+            if r.len() < props {
+                break;
+            }
+            let size = u32_at(r, 5 + 18)?;
+            if r.get(props..props.saturating_add(size)).is_none() {
+                break;
+            }
+            ranges.push(at + props..at + props + size);
+            at = end;
+        }
+        if at != data.len() || ranges.len() != want.len() {
+            continue;
+        }
+        let mut changed = 0;
+        for (range, side) in ranges.into_iter().zip(&want) {
+            let value = match side {
+                Some(tr_model::Side::Top) => b'0',
+                Some(tr_model::Side::Bottom) => b'1',
+                None => continue,
+            };
+            let key = b"|BODYPROJECTION=";
+            let props = &mut data[range];
+            let Some(k) = props.windows(key.len()).position(|w| w == key) else {
+                continue;
+            };
+            // one digit for another: the record keeps its length
+            let k = k + key.len();
+            let single = !props.get(k + 1).is_some_and(u8::is_ascii_digit);
+            match props.get_mut(k) {
+                Some(v) if single && matches!(*v, b'0' | b'1') && *v != value => {
+                    *v = value;
+                    changed += 1;
+                }
+                _ => {}
+            }
+        }
+        if changed > 0 {
+            stats.patched += changed;
+            if !stats.streams.iter().any(|s| s == name) {
+                stats.streams.push(name.to_string());
+            }
+        }
+    }
     Ok(())
 }

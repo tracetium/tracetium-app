@@ -24,10 +24,12 @@ use std::path::Path;
 
 use crate::dfm::{CheckState, DfmCheck, DfmResult, Profile};
 use crate::fab_view_data::{
-    load_fab_dir, read_fab_set, FabContent, FabFile, FabFunction, FabSet, FunctionSource, NEGATIVE,
+    drop_far_objects, load_fab_dir, read_fab_set, FabContent, FabFile, FabFunction, FabSet,
+    FunctionSource, NEGATIVE,
 };
 use tr_geom::boolean::{self, Shapes, IP};
 use tr_io_gerber::{read_gerber, Aperture, DrillFile, DrillHit, GObj, GShape, Image, Template};
+use tr_model::bounds::reachable;
 use tr_model::{
     units, ArcEdge, Board, BoardBuilder, ComponentId, Contour, Coord, Expansion, Hole, HoleKind,
     Layer, NetId, PadShape, PadShapeKind, Point, RegionKind, Shape, Side, Vertex,
@@ -1006,11 +1008,16 @@ fn convex_hull(mut p: Vec<(i64, i64)>) -> Vec<(i64, i64)> {
 struct Areas {
     pending: Vec<(Option<NetId>, Shapes)>,
     done: BTreeMap<Option<NetId>, Shapes>,
+    /// Clear objects since the last dark one: cut together, one boolean pass over the layer.
+    cuts: Vec<Shapes>,
 }
 
 impl Areas {
     fn add(&mut self, net: Option<NetId>, s: Shapes) {
         if !s.is_empty() {
+            if !self.cuts.is_empty() {
+                self.flush();
+            }
             self.pending.push((net, s));
         }
     }
@@ -1027,15 +1034,18 @@ impl Areas {
             self.done
                 .insert(n, boolean::union_all(std::iter::once(&all)));
         }
+        if !self.cuts.is_empty() {
+            let cut = boolean::union_all(self.cuts.drain(..).collect::<Vec<_>>().iter());
+            for v in self.done.values_mut() {
+                *v = boolean::difference(v, &cut);
+            }
+        }
     }
     fn cut(&mut self, s: &Shapes) {
         if s.is_empty() || (self.pending.is_empty() && self.done.is_empty()) {
             return;
         }
-        self.flush();
-        for v in self.done.values_mut() {
-            *v = boolean::difference(v, s);
-        }
+        self.cuts.push(s.clone());
     }
     fn finish(mut self) -> Vec<(Option<NetId>, Shape)> {
         self.flush();
@@ -1234,10 +1244,29 @@ pub fn image_area(img: &Image, tol: Coord) -> f64 {
     boolean::area(&image_polys(img, tol)).abs()
 }
 
+/// Move an image by `d`.
+fn move_image(img: &mut Image, d: Point) {
+    for o in &mut img.objects {
+        match &mut o.shape {
+            GShape::Flash { at, .. } => *at = *at + d,
+            GShape::Line { a, b, .. } => (*a, *b) = (*a + d, *b + d),
+            GShape::Arc {
+                start, end, center, ..
+            } => (*start, *end, *center) = (*start + d, *end + d, *center + d),
+            GShape::Region(c) => *c = c.translated(d),
+        }
+    }
+}
+
 /// Copper balance (R5 phase 3): the share of the board area every copper layer covers, in percent, from the layer
-/// as the Gerber writer draws it (pours as stored, plane clearances cut). Empty without a board outline.
-pub fn copper_coverage(board: &Board) -> Vec<(u8, f64)> {
+/// as the Gerber writer draws it (pours as stored, plane clearances cut). Empty without a board outline. An outline
+/// far from the origin is computed near it; what the polygon engine cannot reach then, and what [`Board::bounded`]
+/// leaves out, does not count and is said in `notes`.
+pub fn copper_coverage(board: &Board, notes: &mut Vec<String>) -> Vec<(u8, f64)> {
     let tol = units::mm(0.01);
+    let (board, damaged) = board.bounded();
+    let board = &*board;
+    notes.extend(damaged);
     let outline = board.outline();
     if outline.is_empty() {
         return Vec::new();
@@ -1249,6 +1278,14 @@ pub fn copper_coverage(board: &Board) -> Vec<(u8, f64)> {
     if area <= 0.0 {
         return Vec::new();
     }
+    let at = outline.bbox();
+    let mid = at.center();
+    let to_origin = |v: Coord| -boolean::snap_down(v);
+    let d = if reachable(at) {
+        Point::ORIGIN
+    } else {
+        Point::new(to_origin(mid.x), to_origin(mid.y))
+    };
     (0..board.copper_count())
         .map(|i| {
             let mut img = tr_out::image::layer_image(board, tr_out::image::OutLayer::Copper(i));
@@ -1257,7 +1294,15 @@ pub fn copper_coverage(board: &Board) -> Vec<(u8, f64)> {
                 board,
                 &tr_out::gerber::GerberOptions::default(),
             );
-            let read = read_gerber(&bytes, tol);
+            let mut read = read_gerber(&bytes, tol);
+            move_image(&mut read, d);
+            let gone = drop_far_objects(&mut read);
+            if gone > 0 {
+                notes.push(format!(
+                    "Copper share of {}: {gone} object(s) not counted – too large or too far from the board",
+                    board.stackup().layer_name(Layer::Copper(i))
+                ));
+            }
             (i, (image_area(&read, tol) / area * 100.0).clamp(0.0, 100.0))
         })
         .collect()

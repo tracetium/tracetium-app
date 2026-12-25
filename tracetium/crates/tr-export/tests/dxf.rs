@@ -47,3 +47,81 @@ fn board_dxf_has_layers_entities_and_mm() {
     // outline corner (40, 30) mm
     assert!(t.contains(" 10\r\n40\r\n 20\r\n30\r\n"));
 }
+
+#[test]
+fn the_arc_of_a_dimension_is_two_bulges() {
+    let mut b = Board::builder(2, mm(1.6));
+    let before = board_dxf(&b.board().clone()).1.entities;
+    b.push_dimension(tr_model::Dimension {
+        measured: Vec::new(),
+        layer: Layer::Mechanical(13),
+        kind: 2,
+        lines: Vec::new(),
+        arcs: vec![tr_model::DimArc {
+            center: Point::mm(10.0, 10.0),
+            radius: mm(5.0),
+            start_angle: 0.0,
+            sweep: 180.0,
+            width: mm(0.25),
+        }],
+        text: None,
+        more_texts: Vec::new(),
+    });
+    let (t, st) = board_dxf(&b.build());
+    assert_eq!(st.entities, before + 1);
+    // two quarter circles: the bulge is the tangent of a quarter of 90 degrees
+    let bulges = t.split("\r\n 42\r\n").skip(1);
+    let bulges: Vec<f64> = bulges
+        .map(|v| v.split("\r\n").next().unwrap().parse().unwrap())
+        .collect();
+    let quarter = 2f64.sqrt() - 1.0;
+    let found = bulges.iter().filter(|v| (**v - quarter).abs() < 1e-6);
+    assert_eq!(found.count(), 2, "{bulges:?}");
+    for point in [(15, 10), (10, 15), (5, 10)] {
+        let (x, y) = point;
+        assert!(t.contains(&format!(" 10\r\n{x}\r\n 20\r\n{y}\r\n")));
+    }
+}
+
+/// Q-438: an octagonal pad is cut by a quarter of its shorter side, a chamfered one by its own percentage and only at
+/// its own corners.
+#[test]
+fn cut_pad_corners_are_written_where_they_are() {
+    use tr_model::PadShapeKind::{self, Chamfered, Octagon};
+    let dxf = |kind: PadShapeKind| {
+        let mut b = Board::builder(2, mm(1.6));
+        let shape = PadShape::Simple {
+            kind,
+            size_x: mm(4.0),
+            size_y: mm(2.0),
+            offset: Point::ORIGIN,
+        };
+        b.add_smd_pad(
+            None,
+            "1",
+            Point::mm(10.0, 10.0),
+            Layer::Copper(0),
+            shape,
+            None,
+        );
+        board_dxf(&b.build()).0
+    };
+    let has = |t: &str, x: f64, y: f64| t.contains(&format!(" 10\r\n{x}\r\n 20\r\n{y}\r\n"));
+    let t = dxf(Octagon);
+    for (x, y) in [(8.0, 9.5), (8.5, 9.0), (12.0, 10.5), (11.5, 11.0)] {
+        assert!(has(&t, x, y), "octagon corner {x}, {y}");
+    }
+    let t = dxf(Chamfered {
+        chamfer_pct: 25,
+        corners: 0b0010,
+    });
+    for (x, y) in [
+        (8.0, 9.0),
+        (12.0, 9.0),
+        (12.0, 10.75),
+        (11.75, 11.0),
+        (8.0, 11.0),
+    ] {
+        assert!(has(&t, x, y), "chamfered corner {x}, {y}");
+    }
+}

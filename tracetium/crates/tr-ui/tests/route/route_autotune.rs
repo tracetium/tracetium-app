@@ -119,13 +119,33 @@ fn equalize_brings_the_short_net_of_a_matched_group_into_its_window() {
             Some(gnd),
         );
         b.add_net_class("BUS", vec![sig, gnd]);
-        b.add_rule(
+        let rule = b.add_rule(
             "Match_BUS",
             1,
             Scope::NetClass("BUS".into()),
             Scope::All,
             RuleKind::MatchedLengths { tolerance: mm(0.5) },
         );
+        // with its file record, as every rule made in the app has: a rule without one cannot be saved (Q-281)
+        let record = tr_model::rule_factory::FACTORY_RULES
+            .iter()
+            .map(|(_, r)| *r)
+            .find(|r| tr_model::rule_factory::factory_kind(r) == Some("MatchedLengths"))
+            .unwrap();
+        let mut raw: Vec<(String, String)> = record
+            .split('|')
+            .filter_map(|kv| kv.split_once('='))
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        for (k, v) in [
+            ("NAME", "Match_BUS"),
+            ("SCOPE1EXPRESSION", "InNetClass('BUS')"),
+            ("PRIORITY", "1"),
+            ("TOLERANCE", "0.5mm"),
+        ] {
+            tr_model::rule_record::set_key(&mut raw, k, v);
+        }
+        assert!(b.set_rule_record(rule, raw));
     });
     let clean = drc(&mut h);
     let b1 = board(&h);

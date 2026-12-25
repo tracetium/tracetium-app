@@ -205,7 +205,7 @@ fn kicad_steps(
             .into(),
     );
 
-    // Place › Part through tools (phase 28): the window's two columns, then a symbol the sheet already holds and
+    // Place › Part through tools: the window's two columns, then a symbol the sheet already holds and
     // a symbol of the library the project's sym-lib-table names – both saved into the sheet's own file
     let own = peer.tool("list_library_parts", json!({"document": CHILD}))?;
     let lib = peer.tool(
@@ -348,7 +348,7 @@ fn kicad_steps(
             format!("{PCB} does not hold one more via at (105 70) and one more segment from it to (108 70)")
         },
     )?;
-    // a new pour is saved as a zone list of its own (Q-120 part 4); what the file still cannot hold – a free pad:
+    // a new pour is saved as a zone list of its own; what the file still cannot hold – a free pad:
     // the format keeps pads only inside footprints – is said at once and the save is refused
     let pour = peer.tool(
         "place_polygon_pour",
@@ -466,7 +466,7 @@ fn kicad_steps(
             )
         },
     )?;
-    // Add New › Schematic (Q-354): in memory with its symbol on the root sheet until save writes both files. Last,
+    // Add New › Schematic: in memory with its symbol on the root sheet until save writes both files. Last,
     // because an unsaved document makes open_project answer busy.
     let root_before = file_text(dir, ROOT)?;
     let r = peer.call("add_document", json!({"kind": "schematic"}))?;

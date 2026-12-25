@@ -1,0 +1,368 @@
+//! A component turned again and again by angles that are no quarters is saved. The editor rounds its parts to whole file
+//! units after every turn and the writer turns the records of the file once, so the two came a few units apart and the
+//! writer refused the board ("other change: pads"). A place that really changed is still refused.
+
+use std::io::{Read, Write};
+
+use super::circle_turn::{save, temp_file, with_circle};
+use tr_io_refeda::pcbdoc::read_pcbdoc_bytes;
+use tr_io_refeda::pcbwrite::{snap_component_to_file_grid, write_pcbdoc};
+use tr_model::shape::{Contour, Shape};
+use tr_model::{mil, Board, BoardBuilder, ComponentId, Layer, Point, RegionKind, Side};
+
+/// One unit of the file, 0.0001 mil.
+const UNIT: i64 = 254;
+
+fn read(bytes: &[u8]) -> Board {
+    read_pcbdoc_bytes("t", bytes).unwrap().0
+}
+
+/// As the window does it: about the component's own place, then onto the file's units.
+fn turn(board: Board, id: ComponentId, deg: f64) -> Board {
+    let at = board.component(id).unwrap().position;
+    let mut b = BoardBuilder::from_board(board);
+    assert!(b.rotate_component(id, at, deg));
+    if deg % 90.0 != 0.0 {
+        snap_component_to_file_grid(&mut b, id);
+    }
+    b.build()
+}
+
+/// The places of the pads, tracks, arcs and vias the component owns, in the order of the board.
+fn points(board: &Board, id: ComponentId) -> Vec<Point> {
+    let own = board.component_parts(id);
+    let mut out: Vec<Point> = own.pads.iter().map(|x| x.position).collect();
+    out.extend(own.tracks.iter().flat_map(|x| [x.start, x.end]));
+    out.extend(own.arcs.iter().map(|x| x.center));
+    out.extend(own.vias.iter().map(|x| x.position));
+    out
+}
+
+/// The largest distance along an axis between two lists of points, in units of the file.
+fn apart(a: &[Point], b: &[Point]) -> i64 {
+    assert_eq!(a.len(), b.len());
+    let far = |(p, q): (&Point, &Point)| (p.x - q.x).abs().max((p.y - q.y).abs());
+    a.iter().zip(b).map(far).max().unwrap() / UNIT
+}
+
+/// Pseudo-random numbers below `n`, the same in every run.
+fn random(mut seed: u64) -> impl FnMut(u64) -> u64 {
+    move |n| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed % n
+    }
+}
+
+/// The last record of a stream becomes one of the first component: its number stands 7 bytes into the record.
+fn own_last(file: &mut cfb::CompoundFile<std::io::Cursor<Vec<u8>>>, stream: &str) {
+    let mut data = Vec::new();
+    let mut from = file.open_stream(stream).unwrap();
+    from.read_to_end(&mut data).unwrap();
+    drop(from);
+    let (mut at, mut last) = (0, 0);
+    while at < data.len() {
+        last = at;
+        at += 5 + u32::from_le_bytes(data[at + 1..at + 5].try_into().unwrap()) as usize;
+    }
+    data[last + 5 + 7..last + 5 + 9].copy_from_slice(&[0, 0]);
+    let mut to = file.create_stream(stream).unwrap();
+    to.write_all(&data).unwrap();
+}
+
+/// The sample whose first component owns two pads, two texts, two arcs, a track, a fill, a via and a region.
+fn sample() -> (Vec<u8>, ComponentId) {
+    let bytes = with_circle();
+    let board = read(&bytes);
+    let part = board.components().iter().next().unwrap();
+    let (id, at) = (part.id, part.position);
+    let near = |x: f64, y: f64| Point::new(at.x + mil(x), at.y + mil(y));
+    let mut b = BoardBuilder::from_board(board);
+    let (silk, top) = (Layer::Overlay(Side::Top), Layer::Copper(1));
+    b.add_track(silk, near(-31.4, 17.3), near(52.7, 17.3), mil(6.0), None);
+    b.add_fill(silk, near(11.1, -40.0), near(33.3, -27.9), 0.0, None);
+    b.add_via(near(-61.3, 22.2), mil(24.0), mil(12.0), None);
+    let corners = [(70.1, 0.0), (91.3, 3.7), (80.9, 33.1)].map(|(x, y)| near(x, y));
+    let shape = Shape::new(Contour::from_points(corners));
+    b.add_region(top, shape, RegionKind::Copper, None);
+    let bytes = save("parts", &b.build(), &bytes);
+    let mut file = cfb::CompoundFile::open(std::io::Cursor::new(bytes)).unwrap();
+    for stream in [
+        "Tracks6",
+        "Fills6",
+        "Vias6",
+        "Regions6",
+        "ShapeBasedRegions6",
+    ] {
+        own_last(&mut file, &format!("/{stream}/Data"));
+    }
+    file.flush().unwrap();
+    let bytes = file.into_inner().into_inner();
+    let own = read(&bytes).component_parts(id);
+    let few = (own.tracks.len(), own.fills.len(), own.vias.len());
+    assert_eq!((few, own.regions.len()), ((1, 1, 1), 1));
+    (bytes, id)
+}
+
+/// The points of the file turned once by an own calculation: flipped or not, then by `deg` about `at`.
+fn turned_once(from: &[Point], at: Point, flipped: bool, deg: f64) -> Vec<Point> {
+    let (sin, cos) = deg.to_radians().sin_cos();
+    let one = |p: &Point| {
+        let x = (if flipped { at.x - p.x } else { p.x - at.x }) as f64;
+        let y = (p.y - at.y) as f64;
+        let on_grid = |v: f64| (v / UNIT as f64).round() as i64 * UNIT;
+        let (x, y) = (x * cos - y * sin, x * sin + y * cos);
+        Point::new(at.x + on_grid(x), at.y + on_grid(y))
+    };
+    from.iter().map(one).collect()
+}
+
+fn flip(board: Board, id: ComponentId) -> Board {
+    let at = board.component(id).unwrap().position;
+    let mut b = BoardBuilder::from_board(board);
+    assert!(b.flip_component(id, at.x));
+    b.build()
+}
+
+/// Saves the board over `bytes`; the file has the places of `bytes` turned once, by an own calculation.
+fn saved_once_turned(board: &Board, bytes: &[u8], id: ComponentId) -> Vec<u8> {
+    let saved = save("turned", board, bytes);
+    let (before, now) = (read(bytes), read(&saved));
+    let (old, new) = (before.component(id).unwrap(), now.component(id).unwrap());
+    assert_eq!(new.position, board.component(id).unwrap().position);
+    let flipped = old.side != new.side;
+    let stood = if flipped {
+        180.0 - old.rotation
+    } else {
+        old.rotation
+    };
+    let once = turned_once(
+        &points(&before, id),
+        old.position,
+        flipped,
+        new.rotation - stood,
+    );
+    assert!(apart(&points(&now, id), &once) <= 1);
+    saved
+}
+
+#[test]
+fn a_component_turned_many_times_is_saved() {
+    let (bytes, id) = sample();
+    let mut r = random(77);
+    let mut beside = 0;
+    for _ in 0..12 {
+        let mut board = read(&bytes);
+        for _ in 0..3 + r(10) {
+            board = match r(4) {
+                0 => flip(board, id),
+                1 => turn(board, id, 90.0),
+                _ => turn(board, id, (1 + r(359_999)) as f64 / 1000.0),
+            };
+        }
+        let saved = saved_once_turned(&board, &bytes, id);
+        let far = apart(&points(&board, id), &points(&read(&saved), id));
+        beside = beside.max(far);
+        // the board stays in the window as it is: saved again, and after one more turn
+        let again = saved_once_turned(&board, &saved, id);
+        saved_once_turned(&turn(board, id, 33.3), &again, id);
+    }
+    // the case of this test did happen: the window and the file are not the same to the last unit
+    assert!((1..=9).contains(&beside), "{beside} units");
+}
+
+#[test]
+fn a_component_turned_by_many_small_steps_is_saved() {
+    let (bytes, id) = sample();
+    let mut board = read(&bytes);
+    for _ in 0..40 {
+        board = turn(board, id, 1.7);
+    }
+    saved_once_turned(&board, &bytes, id);
+}
+
+#[test]
+fn a_copy_turned_many_times_is_saved_as_a_copy() {
+    let (bytes, id) = sample();
+    let board = read(&bytes);
+    let source = board.component(id).unwrap().clone();
+    let mut b = BoardBuilder::from_board(board.clone());
+    let copy = b.add_component_copy(&source, &board.component_parts(id));
+    b.translate(copy, Point::new(mil(800.0), 0));
+    let mut board = b.build();
+    for deg in [33.3, 71.9, 12.345, 200.2, 47.1, 5.5, 101.3] {
+        board = turn(board, copy, deg);
+        let again = read(&save("copy", &board, &bytes));
+        let last = again.components().iter().last().unwrap().id;
+        assert!(apart(&points(&again, last), &points(&board, copy)) <= 9);
+    }
+}
+
+#[test]
+fn a_place_that_really_changed_is_refused() {
+    let (bytes, id) = sample();
+    let board = turn(read(&bytes), id, 33.3);
+    let own = board.component_parts(id);
+    let path = temp_file("place");
+    // 0.001 mil, the smallest step a window shows
+    for by in [10 * UNIT, -10 * UNIT, mil(5.0)] {
+        type Edit<'a> = (&'a str, &'a dyn Fn(&mut BoardBuilder));
+        let edits: [Edit; 7] = [
+            ("pads", &|b| {
+                b.pad_mut(own.pads[1].id).unwrap().position.x += by
+            }),
+            ("tracks", &|b| {
+                b.track_mut(own.tracks[0].id).unwrap().end.y += by
+            }),
+            ("arcs", &|b| {
+                b.arc_mut(own.arcs[0].id).unwrap().center.x += by
+            }),
+            ("fills", &|b| {
+                b.fill_mut(own.fills[0].id).unwrap().corner2.y += by
+            }),
+            ("vias", &|b| {
+                b.via_mut(own.vias[0].id).unwrap().position.y += by
+            }),
+            ("texts", &|b| {
+                b.text_mut(own.texts[0].id).unwrap().position.x += by
+            }),
+            ("regions", &|b| {
+                let region = b.region_mut(own.regions[0].id).unwrap();
+                region.shape.outer.vertices[2].p.x += by;
+            }),
+        ];
+        for (what, edit) in edits {
+            let mut b = BoardBuilder::from_board(board.clone());
+            edit(&mut b);
+            let e = write_pcbdoc(&b.build(), &bytes, &path).unwrap_err();
+            assert!(
+                e.to_string().contains(&format!("other change: {what}")),
+                "{e}"
+            );
+            assert!(!path.exists());
+        }
+    }
+}
+
+#[test]
+fn a_free_object_moved_by_one_unit_is_saved_there() {
+    let bytes = with_circle();
+    let mut b = BoardBuilder::from_board(read(&bytes));
+    let silk = Layer::Overlay(Side::Top);
+    let at = Point::new(mil(500.0), mil(500.0));
+    b.add_track(silk, at, Point::new(at.x + mil(50.0), at.y), mil(6.0), None);
+    let bytes = save("free", &b.build(), &bytes);
+    let board = read(&bytes);
+    let track = board.tracks().iter().last().unwrap().clone();
+    assert_eq!((track.component, track.start), (None, at));
+    let mut b = BoardBuilder::from_board(board);
+    b.translate(track.id, Point::new(UNIT, 0));
+    let again = read(&save("unit", &b.build(), &bytes));
+    let moved = again.tracks().iter().last().unwrap().start;
+    assert_eq!(moved, Point::new(at.x + UNIT, at.y));
+}
+
+/// `MODEL.3D.ROTZ` of the 3D bodies of a board file; both body streams say the same.
+fn model_angles(bytes: &[u8]) -> Vec<String> {
+    let mut file = cfb::CompoundFile::open(std::io::Cursor::new(bytes)).unwrap();
+    let mut read = |stream: &str| -> Vec<String> {
+        let mut data = Vec::new();
+        let mut from = file.open_stream(stream).unwrap();
+        from.read_to_end(&mut data).unwrap();
+        let text = String::from_utf8_lossy(&data).to_string();
+        let angles = text.split("MODEL.3D.ROTZ=").skip(1);
+        angles
+            .map(|t| t.split('|').next().unwrap().to_string())
+            .collect()
+    };
+    let plain = read("/ComponentBodies6/Data");
+    assert_eq!(read("/ShapeBasedComponentBodies6/Data"), plain);
+    plain
+}
+
+/// The sample with a part from a library that has a STEP model.
+fn with_model() -> (Vec<u8>, ComponentId) {
+    let path = temp_file("model_lib");
+    tr_io_refeda::sample::write_sample_body_pcblib(&path).unwrap();
+    let lib = tr_io_refeda::pcblib::read_pcblib(&path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    let placed = lib.iter().find(|f| f.name == "C0603M").unwrap();
+    let placed = placed.placed("SampleBody.PcbLib");
+    let mut part = placed.component;
+    part.designator = "C1".into();
+    part.source = Some(tr_model::SourceLink {
+        footprint_library: "SampleBody.PcbLib".into(),
+        ..Default::default()
+    });
+    let bytes = with_circle();
+    let mut b = BoardBuilder::from_board(read(&bytes));
+    let id = b.add_component_copy(&part, &placed.parts);
+    b.set_footprint_records(id, placed.records);
+    b.translate(id, Point::new(mil(1000.0), mil(1000.0)));
+    let bytes = save("model", &b.build(), &bytes);
+    let board = read(&bytes);
+    let id = board.component_by_designator("C1").unwrap().id;
+    (bytes, id)
+}
+
+fn model_angle(board: &Board, id: ComponentId) -> f64 {
+    board.component_parts(id).bodies[0].rotation[2]
+}
+
+/// The file holds the angle of a STEP model with three decimals. A part turned by more of them was refused ("other
+/// change: bodies"). The angle written is the one of the window rounded once, also after many saves of one session.
+#[test]
+fn a_part_with_a_step_model_is_saved_at_any_angle() {
+    let (first, id) = with_model();
+    for deg in [33.3333, 0.0004, 0.0005, 123.45678, 359.9996, 16.66665] {
+        for flipped in [false, true] {
+            let mut bytes = first.clone();
+            let mut board = read(&bytes);
+            if flipped {
+                board = flip(board, id);
+            }
+            for _ in 0..12 {
+                board = turn(board, id, deg);
+                bytes = save("model", &board, &bytes);
+                let shown = model_angle(&board, id);
+                let told = model_angles(&bytes);
+                let [told] = told.as_slice() else {
+                    panic!("{told:?}")
+                };
+                let off = (told.parse::<f64>().unwrap() - shown).abs();
+                assert!(off.min(360.0 - off) <= 0.000_500_001, "{told} for {shown}");
+                assert_eq!(told.split('.').nth(1).map(str::len), Some(3), "{told}");
+                assert_ne!(told, "360.000");
+            }
+            // the board as the window has it is saved again without a change, and so is a copy turned on
+            assert_eq!(
+                model_angles(&save("again", &board, &bytes)),
+                model_angles(&bytes)
+            );
+            let source = board.component(id).unwrap().clone();
+            let mut b = BoardBuilder::from_board(board.clone());
+            let copy = b.add_component_copy(&source, &board.component_parts(id));
+            b.translate(copy, Point::new(mil(700.0), 0));
+            let board = turn(b.build(), copy, deg);
+            let told = model_angles(&save("copy", &board, &bytes));
+            let off = (told[1].parse::<f64>().unwrap() - model_angle(&board, copy)).abs();
+            assert!(off.min(360.0 - off) <= 0.000_500_001, "{told:?}");
+        }
+    }
+}
+
+/// A model turned by the last decimal of the file, without its part, is no rounding.
+#[test]
+fn a_model_that_really_turned_is_refused() {
+    let (bytes, id) = with_model();
+    for by in [0.001, 0.0006, 1.0] {
+        let board = turn(read(&bytes), id, 33.3333);
+        let body = board.component_parts(id).bodies[0].id;
+        let mut b = BoardBuilder::from_board(board);
+        b.body_mut(body).unwrap().rotation[2] += by;
+        let path = temp_file("model_refused");
+        let e = write_pcbdoc(&b.build(), &bytes, &path).unwrap_err();
+        assert!(e.to_string().contains("other change: bodies"), "{e}");
+    }
+}

@@ -104,6 +104,12 @@ pub struct Obj {
     pub clearance: Option<Coord>,
     /// Per-object pour connection override (pad connect style), `None` = pour settings / rules.
     pub connect: Option<PadConnect>,
+    /// What that override says beyond its mode: spoke angle, Conductors Auto, width of a closed gap.
+    pub connect_detail: tr_model::ConnectDetail,
+    /// Its relief conductors where they were moved by hand; empty = not moved.
+    pub conductor_points: Vec<tr_model::ConductorPoint>,
+    /// Overrides for single layers; read where `connect` is `None` ([`Obj::connect_on`]).
+    pub layer_connects: std::collections::BTreeMap<LayerId, (PadConnect, tr_model::ConnectDetail)>,
     /// Owning component (raw `ComponentId`), for component-scoped rules.
     pub comp: Option<u64>,
     /// The pad this copper is part of (pads and custom pad shape regions);
@@ -126,6 +132,13 @@ pub struct Obj {
 }
 
 impl Obj {
+    /// The object's own pour connection on `layer` and what it says beyond the mode.
+    pub fn connect_on(&self, layer: LayerId) -> (Option<PadConnect>, tr_model::ConnectDetail) {
+        match self.layer_connects.get(&layer) {
+            Some((c, detail)) if self.connect.is_none() => (Some(*c), *detail),
+            _ => (self.connect, self.connect_detail),
+        }
+    }
     /// Object with one shape on `layers`.
     pub fn single(
         id: ObjId,
@@ -140,6 +153,9 @@ impl Obj {
             net,
             clearance: None,
             connect: None,
+            connect_detail: Default::default(),
+            conductor_points: Vec::new(),
+            layer_connects: Default::default(),
             comp: None,
             pin: None,
             smd: false,
@@ -178,6 +194,9 @@ impl Obj {
             net: None,
             clearance: self.clearance,
             connect: None,
+            connect_detail: Default::default(),
+            conductor_points: Vec::new(),
+            layer_connects: Default::default(),
             comp: self.comp,
             pin: self.pin,
             smd: self.smd,
@@ -479,7 +498,7 @@ impl GeomBoard {
 
 /// Translate a shape by (dx, dy).
 pub fn translate(s: &Shape, dx: Coord, dy: Coord) -> Shape {
-    let m = |p: Pt| Pt::new(p.x + dx, p.y + dy);
+    let m = |p: Pt| Pt::new(p.x.saturating_add(dx), p.y.saturating_add(dy));
     match s {
         Shape::Circle { c, r } => Shape::Circle { c: m(*c), r: *r },
         Shape::Capsule { a, b, hw } => Shape::Capsule {

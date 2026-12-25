@@ -1,7 +1,7 @@
-//! The read-only tools of the harness libraries (`.TrHlib`, QUEUE Q-216 phase 4): `harness_library_summary`,
+//! The read-only tools of the harness libraries (`.TrHlib`): `harness_library_summary`,
 //! `connector_family`, `mating_parts` and `contact_options`. They call the lookups Properties › HARNESS uses
 //! (`tr_ui::harness_use`, `tr_model::harness_lookup`) over the libraries in use: the open assembly's own list first,
-//! then Tools › Preferences › Harness Libraries (spec §5.7). Nothing is written, Messages stay as they are; a library
+//! then Tools › Preferences › Harness Libraries. Nothing is written, Messages stay as they are; a library
 //! is read for the one call. A path from the client is read only when it is a library in use or lies inside the
 //! open project's folder.
 

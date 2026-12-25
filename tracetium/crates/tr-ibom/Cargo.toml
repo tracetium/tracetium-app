@@ -1,0 +1,20 @@
+[package]
+name = "tr-ibom"
+description = "Tracetium interactive bill of materials: the parts list with a picture of the board in one HTML file"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+tr-model.workspace = true
+tr-out = { path = "../tr-out" }
+serde_json.workspace = true
+# digest of the page's own script for its content security policy (MIT OR Apache-2.0, already in the workspace)
+sha2 = "0.10"

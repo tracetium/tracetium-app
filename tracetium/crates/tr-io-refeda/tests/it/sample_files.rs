@@ -25,6 +25,8 @@ fn sample_project_writes_exactly_its_documents_and_reads_back() {
         "Sample0805.PcbLib",
         // a third one (Q-096 phase 5): footprints with a via, 3D bodies and an embedded STEP model
         "SampleBody.PcbLib",
+        // a board as an earlier version saved it, no project document: 3D bodies of the bottom side on the top (Q-493)
+        "OldSides.PcbDoc",
         "Sample.IntLib",
         "Demo.OutJob",
         "Demo.PrjPcb",
@@ -32,12 +34,24 @@ fn sample_project_writes_exactly_its_documents_and_reads_back() {
         "MoreViolations",
         // subfolder with the second project (Q-041): a board that breaks every checked rule
         "Violations",
+        // subfolder with one dimension of every other kind (Q-137)
+        "DimensionKinds",
         // subfolder with the fourth project (Q-076): associative dimensions on two pads and a track
         "Dimensions",
         // subfolder with the fifth project (Q-122): courtyards on a CourtyardTop layer, free SMD pads to route
         "Courtyard",
         // subfolder with the sixth project (Q-230): harness objects in the sheet's second record list
         "Harness",
+        // subfolder with the seventh project (Q-518): a board that lists its pads by record number
+        "PadLists",
+        // subfolder with the seventh project (Q-510): three channels, only the first one arranged
+        "Channels",
+        // subfolder with the seventh project: a supplied load whose voltage drop is known (power analysis)
+        "Power",
+        // a supply area over a ground area with capacitors (impedance)
+        "PowerPlanes",
+        // the board of `Power` with its schematic
+        "PowerSheets",
     ]
     .iter()
     .map(|s| s.to_string())
@@ -336,4 +350,65 @@ fn trailing_pins_move_behind_the_last_pin_run() {
     // already fine / only pins: unchanged
     let v = vec![e("1", "c"), e("2", "a"), e("14", "r")];
     assert_eq!(ids(&pins_not_last(&v)), "c,a,r");
+}
+
+/// The reference tool opens a board empty when a pad or via names a template that the file does not hold; the sample
+/// board with lists holds no templates, so it has no library links either.
+#[test]
+fn the_sample_board_with_lists_names_no_missing_template() {
+    let dir = std::env::temp_dir().join(format!("tr_sample_no_links_{}", std::process::id()));
+    let prj = tr_io_refeda::sample_pads::write_pad_lists_project(&dir).unwrap();
+    let file = cfb::open(prj.with_extension("PcbDoc")).unwrap();
+    assert!(file.exists("/PrimitiveGuids/Data"));
+    assert!(!file.exists("/PadViaCacheLibraryLinksSection"));
+    drop(file);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Q-493: the region of the board belongs to the board's layer stack. The reference tool draws neither the board nor
+/// its 3D models when a region names no stack, or one the board record does not have (measured).
+#[test]
+fn the_board_region_belongs_to_the_layer_stack_of_the_board() {
+    let dir = std::env::temp_dir().join(format!("tr-sample-region-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("Demo.PcbDoc");
+    tr_io_refeda::sample::write_sample_pcbdoc(&file).unwrap();
+    let mut cf = cfb::open(&file).unwrap();
+    let mut text = |stream: &str| {
+        let mut d = Vec::new();
+        std::io::Read::read_to_end(&mut cf.open_stream(stream).unwrap(), &mut d).unwrap();
+        String::from_utf8_lossy(&d).into_owned()
+    };
+    let (region, board) = (text("/BoardRegions/Data"), text("/Board6/Data"));
+    let (_, id) = region.split_once("|LAYERSTACKID=").unwrap();
+    let id = id.split(['|', '\0']).next().unwrap();
+    assert!(id.starts_with('{') && id.ends_with('}'), "{id}");
+    assert!(board.contains(&format!("|LAYERSUBSTACK_V8_0ID={id}|")));
+    // from paste to paste, every layer in the stack
+    let layers: Vec<_> = (0..9)
+        .map(|k| {
+            assert!(
+                board.contains(&format!("|LAYER_V8_{k}_{id}CONTEXT=0|")),
+                "{k}"
+            );
+            let (_, rest) = board.split_once(&format!("|LAYER_V8_{k}NAME=")).unwrap();
+            rest.split('|').next().unwrap()
+        })
+        .collect();
+    assert_eq!(
+        layers,
+        [
+            "Top Paste",
+            "Top Overlay",
+            "Top Solder",
+            "Top Layer",
+            "Dielectric 1",
+            "Bottom Layer",
+            "Bottom Solder",
+            "Bottom Overlay",
+            "Bottom Paste"
+        ]
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }

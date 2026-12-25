@@ -4,6 +4,7 @@
 //!
 //! Text encoding: single-byte (Windows code page); keys prefixed `%UTF8%` repeat a value in UTF-8 – those win.
 
+use std::borrow::Cow;
 use tr_model::sch::Props;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -113,6 +114,28 @@ pub(crate) fn cp1252_encode(c: char) -> Option<u8> {
     (0x80u8..0xA0).find(|&b| cp1252(b) == c)
 }
 
+/// Can a text that a record holds as Windows-1252 bytes only (a pad designator) have the character `c`?
+pub fn in_code_page(c: char) -> bool {
+    c != '\0' && cp1252_encode(c).is_some()
+}
+
+/// Why [`write_text_record`] cannot hold `p`: a "|" would start the next field and a NUL ends the record, so the rest
+/// of the text would be lost without a word. `what` names the object in the message.
+pub(crate) fn check_text_record(p: &Props, what: &str) -> crate::Result<()> {
+    let bad = |t: &str| t.contains(['|', '\0']);
+    let Some((k, v)) = p.0.iter().find(|(k, v)| bad(k) || bad(v)) else {
+        return Ok(());
+    };
+    let mut shown: String = v.chars().take(40).collect();
+    if shown.len() < v.len() {
+        shown.push('…');
+    }
+    let k = k.replace(['|', '\0'], "?");
+    Err(crate::Error::Format(format!(
+        "{what}: {k} {shown:?} holds a \"|\" or a NUL character, which the file cannot store – change the text and save again"
+    )))
+}
+
 /// Serialise properties as a text record (u32 header, `|K=V…` payload, NUL). Values that Windows-1252 cannot hold are
 /// written as `?` plus a `%UTF8%K` copy in UTF-8 (the form the reader merges back).
 pub fn write_text_record(p: &Props) -> Vec<u8> {
@@ -144,7 +167,7 @@ pub fn write_text_record(p: &Props) -> Vec<u8> {
 }
 
 /// Decode one byte as Windows-1252 (the common Western code page; other code pages come in `%UTF8%` keys).
-fn cp1252(b: u8) -> char {
+pub(crate) fn cp1252(b: u8) -> char {
     const HI: [u16; 32] = [
         0x20AC, 0x81, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160,
         0x2039, 0x0152, 0x8D, 0x017D, 0x8F, 0x90, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013,
@@ -157,43 +180,95 @@ fn cp1252(b: u8) -> char {
     }
 }
 
+/// Windows-1252 text; ASCII (the usual case) is borrowed from the record.
+fn cp1252_text(b: &[u8]) -> Cow<'_, str> {
+    match std::str::from_utf8(b) {
+        Ok(s) if b.is_ascii() => Cow::Borrowed(s),
+        _ => Cow::Owned(b.iter().map(|&c| cp1252(c)).collect()),
+    }
+}
+
+/// The properties of one `|K=V|K=V` payload as [`parse_props`] reads them, borrowed from the record where the text
+/// allows: a reader that only looks values up skips two allocations per field (Q-474: the `Components6` records of a
+/// board of 10 000 parts took more than half of its read).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct PropsView<'a>(Vec<(Cow<'a, str>, Cow<'a, str>)>);
+
+impl<'a> PropsView<'a> {
+    /// Parse a payload; same rules as [`parse_props`].
+    pub(crate) fn parse(body: &'a [u8]) -> Self {
+        let body = match body.iter().position(|&b| b == 0) {
+            Some(n) => &body[..n],
+            None => body,
+        };
+        let mut v: Vec<(Cow<'a, str>, Cow<'a, str>)> = Vec::new();
+        let mut utf8: Vec<(Cow<'a, str>, Cow<'a, str>)> = Vec::new();
+        for field in body.split(|&b| b == b'|') {
+            let Some(eq) = field.iter().position(|&b| b == b'=') else {
+                continue;
+            };
+            let (k, val) = (&field[..eq], &field[eq + 1..]);
+            if let Some(rest) = k.strip_prefix(b"%UTF8%") {
+                utf8.push((String::from_utf8_lossy(rest), String::from_utf8_lossy(val)));
+            } else {
+                v.push((cp1252_text(k), cp1252_text(val)));
+            }
+        }
+        for (k, val) in utf8 {
+            if let Some(e) = v.iter_mut().find(|(a, _)| *a == k) {
+                e.1 = val;
+            } else {
+                v.push((k, val));
+            }
+        }
+        PropsView(v)
+    }
+
+    /// A record of a board, whose `UNICODE__` keys hold the real texts (see [`crate::unicode_keys`]).
+    pub(crate) fn board(body: &'a [u8]) -> Self {
+        let v = Self::parse(body);
+        if !v.0.iter().any(|(k, _)| k.starts_with("UNICODE__")) {
+            return v;
+        }
+        let owned = crate::unicode_keys::props(body).0.into_iter();
+        PropsView(owned.map(|(k, v)| (k.into(), v.into())).collect())
+    }
+
+    /// The value of the first key equal to `k` in any case, as [`Props::get`].
+    pub(crate) fn get(&self, k: &str) -> Option<&str> {
+        self.0
+            .iter()
+            .find(|(a, _)| a.eq_ignore_ascii_case(k))
+            .map(|(_, v)| v.as_ref())
+    }
+
+    /// As [`Props::get_i64`].
+    pub(crate) fn get_i64(&self, k: &str) -> Option<i64> {
+        self.get(k).and_then(|v| v.trim().parse().ok())
+    }
+
+    /// As [`Props::flag`].
+    pub(crate) fn flag(&self, k: &str) -> bool {
+        self.get(k).is_some_and(|v| {
+            let v = v.trim();
+            v == "1" || v.eq_ignore_ascii_case("t") || v.eq_ignore_ascii_case("true")
+        })
+    }
+
+    /// The owned properties.
+    pub(crate) fn into_props(self) -> Props {
+        Props(
+            self.0
+                .into_iter()
+                .map(|(k, v)| (k.into_owned(), v.into_owned()))
+                .collect(),
+        )
+    }
+}
+
 /// Parse a `|K=V|K=V` payload. Order is kept; `%UTF8%K` values replace the value of `K` (and are not kept twice).
 pub fn parse_props(body: &[u8]) -> Props {
-    let body = match body.iter().position(|&b| b == 0) {
-        Some(n) => &body[..n],
-        None => body,
-    };
-    let mut v: Vec<(String, String)> = Vec::new();
-    let mut utf8: Vec<(String, String)> = Vec::new();
-    for field in body.split(|&b| b == b'|') {
-        if field.is_empty() {
-            continue;
-        }
-        let Some(eq) = field.iter().position(|&b| b == b'=') else {
-            continue;
-        };
-        let k = &field[..eq];
-        let val = &field[eq + 1..];
-        if let Some(rest) = k.strip_prefix(b"%UTF8%") {
-            utf8.push((
-                String::from_utf8_lossy(rest).into_owned(),
-                String::from_utf8_lossy(val).into_owned(),
-            ));
-        } else {
-            v.push((
-                k.iter().map(|&b| cp1252(b)).collect(),
-                val.iter().map(|&b| cp1252(b)).collect(),
-            ));
-        }
-    }
-    for (k, val) in utf8 {
-        if let Some(e) = v.iter_mut().find(|(a, _)| *a == k) {
-            e.1 = val;
-        } else {
-            v.push((k, val));
-        }
-    }
-    Props(v)
+    PropsView::parse(body).into_props()
 }
 
 /// Write `streams` as a compound file shaped like `template` (since R3 writer, LOUT request 22): the template's CFB
@@ -249,4 +324,122 @@ pub fn compound_like_bytes(
 mod uuid_bytes {
     /// The CLSID type of the cfb crate.
     pub type Clsid = uuid::Uuid;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BODIES: [&[u8]; 6] = [
+        b"|RECORD=1|Name=R1|LOCKED=TRUE|X=12.5mil|COUNT= 7 |locked=FALSE\0|AFTER=NUL",
+        b"|NAME=\x80uro \xe9t\xe9|%UTF8%NAME=\xe2\x82\xacuro \xc3\xa9t\xc3\xa9|%UTF8%NEW=\xc3\xa4|FLAG=t",
+        b"no bar|=empty key|KEY=|NOEQ||K=a=b|%UTF8%BAD=\xff\xfe|ONE=1",
+        b"|\x9f\x8d=\x81\x8f\x90\x9d|lower=T",
+        b"",
+        b"|%UTF8%ONLY=x|ONLY=y|only=z",
+    ];
+
+    /// The parser before the view (0.8): every key and value decoded into its own string.
+    fn parse_props_before(body: &[u8]) -> Props {
+        let body = match body.iter().position(|&b| b == 0) {
+            Some(n) => &body[..n],
+            None => body,
+        };
+        let mut v: Vec<(String, String)> = Vec::new();
+        let mut utf8: Vec<(String, String)> = Vec::new();
+        for field in body.split(|&b| b == b'|') {
+            if field.is_empty() {
+                continue;
+            }
+            let Some(eq) = field.iter().position(|&b| b == b'=') else {
+                continue;
+            };
+            let k = &field[..eq];
+            let val = &field[eq + 1..];
+            if let Some(rest) = k.strip_prefix(b"%UTF8%") {
+                utf8.push((
+                    String::from_utf8_lossy(rest).into_owned(),
+                    String::from_utf8_lossy(val).into_owned(),
+                ));
+            } else {
+                v.push((
+                    k.iter().map(|&b| cp1252(b)).collect(),
+                    val.iter().map(|&b| cp1252(b)).collect(),
+                ));
+            }
+        }
+        for (k, val) in utf8 {
+            if let Some(e) = v.iter_mut().find(|(a, _)| *a == k) {
+                e.1 = val;
+            } else {
+                v.push((k, val));
+            }
+        }
+        Props(v)
+    }
+
+    #[test]
+    fn a_props_view_reads_every_record_as_the_owned_props() {
+        for body in BODIES {
+            let (view, props) = (PropsView::parse(body), parse_props(body));
+            assert_eq!(props, parse_props_before(body), "{body:?}");
+            assert_eq!(view.clone().into_props(), props, "{body:?}");
+            let keys: Vec<String> = props.0.iter().map(|(k, _)| k.clone()).collect();
+            for k in keys
+                .iter()
+                .map(String::as_str)
+                .chain(["MISSING", "name", "locked"])
+            {
+                assert_eq!(view.get(k), props.get(k), "{k} in {body:?}");
+                assert_eq!(view.get_i64(k), props.get_i64(k), "{k} in {body:?}");
+                assert_eq!(view.flag(k), props.flag(k), "{k} in {body:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn mixed_bytes_parse_as_before() {
+        let pieces: [&[u8]; 12] = [
+            b"|",
+            b"=",
+            b"K",
+            b"k",
+            b"1",
+            b" ",
+            b"\0",
+            b"%UTF8%",
+            b"\x80",
+            b"\xe9",
+            b"\xc3\xa9",
+            b"\xff",
+        ];
+        let mut seed = 0x2545_f491_u32;
+        let mut next = |n: usize| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 16) as usize % n
+        };
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..5_000 {
+            let mut body = Vec::new();
+            for _ in 0..next(24) {
+                body.extend_from_slice(pieces[next(pieces.len())]);
+            }
+            assert_eq!(parse_props(&body), parse_props_before(&body), "{body:?}");
+            seen.insert(body);
+        }
+        // the bodies differ: a generator that stands still would compare the same one again and again
+        assert!(seen.len() > 4_000, "{}", seen.len());
+    }
+
+    #[test]
+    fn a_props_view_decodes_windows_1252_and_lets_utf8_copies_win() {
+        let v = PropsView::parse(BODIES[1]);
+        assert_eq!(v.get("name"), Some("\u{20ac}uro \u{e9}t\u{e9}"));
+        assert_eq!(v.get("NEW"), Some("\u{e4}"));
+        assert!(v.flag("FLAG"));
+        let v = PropsView::parse(BODIES[0]);
+        assert!(matches!(v.0[1].1, Cow::Borrowed("R1")), "ASCII is borrowed");
+        assert_eq!((v.get("AFTER"), v.get_i64("count")), (None, Some(7)));
+        assert!(v.flag("locked"), "the first key wins in any case");
+    }
 }

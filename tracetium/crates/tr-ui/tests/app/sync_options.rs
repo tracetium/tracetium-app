@@ -65,16 +65,16 @@ fn comparator_and_eco_generation_options_are_written_and_obeyed() {
     let before = prj_text(&dir);
     h.state_mut().open_project_options();
     let mut w = h.state().project_options.clone().unwrap();
-    w.now.sync.levels.diff.insert(15, 0); // Different Comments: Ignore Differences
-    w.now.sync.levels.eco.insert(8, 0); // Change Component Footprints: Ignore Differences
+    w.now.sync.levels.diff.insert(16, 0); // Different Comments: Ignore Differences
+    w.now.sync.levels.eco.insert(9, 0); // Change Component Footprints: Ignore Differences
     assert_eq!(h.state_mut().project_options_apply(&w), 2);
     let after = prj_text(&dir);
     assert!(
-        after.contains("[Difference Levels]\r\nType15=0\r\n"),
+        after.contains("[Difference Levels]\r\nType16=0\r\n"),
         "{after}"
     );
     assert!(
-        after.contains("[Modification Levels]\r\nType8=0\r\n"),
+        after.contains("[Modification Levels]\r\nType9=0\r\n"),
         "{after}"
     );
     // every other line unchanged
@@ -254,14 +254,14 @@ fn physical_differences_of_the_board_and_the_sheet() {
     assert!(
         pd.items
             .iter()
-            .any(|d| d.text.starts_with("R1 moved 2.000 mm")),
+            .any(|d| d.summary().starts_with("R1 moved 2.000 mm")),
         "{:?}",
         pd.items
     );
     let i = pd
         .items
         .iter()
-        .position(|d| d.text.starts_with("R1 moved"))
+        .position(|d| d.summary().starts_with("R1 moved"))
         .unwrap();
     assert!(h.state_mut().physical_probe(i));
     // a wire deleted on the sheet: an extra object of the saved file
@@ -274,8 +274,8 @@ fn physical_differences_of_the_board_and_the_sheet() {
         assert!(
             pd.items
                 .iter()
-                .any(|d| d.kind == tr_conn::physical::PhysKind::ExtraSecond
-                    && d.text.starts_with("Wire")),
+                .any(|d| d.change == tr_edit::versions::Change::Removed
+                    && d.summary().starts_with("Wire")),
             "{:?}",
             pd.items
         );

@@ -10,6 +10,7 @@
 //! applies it once.
 
 use std::sync::Arc;
+use tr_io_refeda::pcbdoc::{follow_associative, follow_edit};
 use tr_model::{
     Board, BoardBuilder, Coord, Layer, NetId, ObjKind, ObjectId, Point, TrackId, ViaId,
 };
@@ -67,6 +68,31 @@ pub struct ClipComponent {
     /// User component classes the original was a member of when copied (Paste Special › Add to component
     /// class).
     pub classes: Vec<String>,
+    /// What the file writer needs to store the copy on another board (`Board::footprint_records`), if known.
+    pub records: Option<Arc<tr_model::FootprintRecords>>,
+}
+
+/// Poured copper as a new record of a board file holds it: the outline clockwise, the cut-outs counter-clockwise, arcs
+/// as straight pieces 0.5 mil or less beside them (the writer refuses arcs in the copper of a pour).
+fn stored_copper(s: &tr_model::Shape) -> tr_model::Shape {
+    let straight = |c: &tr_model::Contour| {
+        if !c.has_arcs() {
+            return c.clone();
+        }
+        let on_grid = |v: Coord| tr_model::units::file_len(v);
+        let mut pts: Vec<Point> = c.flatten(tr_model::mil(0.5));
+        pts.iter_mut()
+            .for_each(|p| *p = Point::new(on_grid(p.x), on_grid(p.y)));
+        pts.dedup();
+        if pts.len() > 1 && pts.first() == pts.last() {
+            pts.pop();
+        }
+        tr_model::Contour::from_points(pts)
+    };
+    tr_model::Shape {
+        outer: straight(&s.outer).cw(),
+        holes: s.holes.iter().map(|h| straight(h).ccw()).collect(),
+    }
 }
 
 /// The next designator after `d` that is not in `taken` (RefEDA paste without "Duplicate designator"): the trailing
@@ -118,8 +144,8 @@ impl Default for PasteOptions {
 /// Board clipboard ([`BoardEditor::copy`] / [`BoardEditor::paste`]): free primitives with their nets by name.
 #[derive(Debug, Clone, Default)]
 pub struct BoardClip {
-    /// (layer, start, end, width, net name)
-    pub tracks: Vec<(Layer, Point, Point, Coord, Option<String>)>,
+    /// Free tracks with their net names.
+    pub tracks: Vec<(tr_model::Track, Option<String>)>,
     pub arcs: Vec<(tr_model::Arc, Option<String>)>,
     pub vias: Vec<(tr_model::Via, Option<String>)>,
     pub pads: Vec<(tr_model::Pad, Option<String>)>,
@@ -139,7 +165,36 @@ pub struct BoardClip {
     pub polygons: Vec<(tr_model::Polygon, Option<String>)>,
     /// Paste reference point (first copied object's reference point).
     pub anchor: Option<Point>,
+    /// The anchor was picked with Copy / Cut With Reference (Q-479): a paste puts it exactly on the snapped cursor
+    /// instead of moving the copy by whole grid steps.
+    pub picked: bool,
+    /// The board it was copied from; `None` = the objects fit any board as they are.
+    pub origin: Option<ClipOrigin>,
 }
+
+/// The board a [`BoardClip`] was copied from: a paste into another board counts the layers of that board and stores
+/// the components with records made from the file they came from.
+#[derive(Debug, Clone)]
+pub struct ClipOrigin {
+    /// [`BoardEditor::id`]
+    pub editor: u64,
+    pub stackup: tr_model::Stackup,
+    /// Kept by the window when components are copied: the board may be changed, saved or closed before the paste.
+    pub source: Option<Arc<ClipSource>>,
+}
+
+/// A board as it was when components were copied from it, and the file it was read from.
+#[derive(Debug)]
+pub struct ClipSource {
+    pub board: Board,
+    /// The bytes of the file, or why its components cannot be stored on another board.
+    pub file: Result<Vec<u8>, String>,
+    /// The components of the clipboard for another board, made at the first paste that needs them.
+    pub taken: std::sync::OnceLock<Result<Vec<PartRecords>, String>>,
+}
+
+/// The parts of a component and the records the file writer stores them with.
+pub type PartRecords = (tr_model::ComponentParts, Arc<tr_model::FootprintRecords>);
 
 impl BoardClip {
     pub fn is_empty(&self) -> bool {
@@ -158,7 +213,7 @@ impl BoardClip {
     /// [`PasteOptions::create_nets`] creates them, else those copies have no net), sorted, without repeats.
     pub fn missing_nets(&self, board: &Board) -> Vec<String> {
         let mut names: Vec<&Option<String>> = Vec::new();
-        names.extend(self.tracks.iter().map(|t| &t.4));
+        names.extend(self.tracks.iter().map(|x| &x.1));
         names.extend(self.arcs.iter().map(|x| &x.1));
         names.extend(self.vias.iter().map(|x| &x.1));
         names.extend(self.pads.iter().map(|x| &x.1));
@@ -195,10 +250,284 @@ impl BoardClip {
     }
 }
 
+/// A pasted copy of a keep-out is a keep-out with the same restrictions, not copper. Pasted onto a layer that is
+/// neither copper nor the Keep-Out layer it is plain artwork.
+fn keep_out(copy: &mut tr_model::PrimFlags, layer: Layer, from: &tr_model::PrimFlags) {
+    if from.keepout && (layer.is_copper() || layer == Layer::KeepOut) {
+        copy.keepout = true;
+        copy.keepout_allows = from.keepout_allows;
+    }
+}
+
+/// The copies of one paste, added to `b` without an undo step of its own: the clipboard moved by `offset` (snapped onto
+/// the file's length grid) with `opts`. Returns the new objects and the indices of the new dimensions.
+pub(crate) fn paste_into(
+    b: &mut BoardBuilder,
+    clip: &BoardClip,
+    offset: Point,
+    opts: PasteOptions,
+    shift_record: &impl Fn(&mut [(String, String)], Point),
+) -> (Vec<ObjectId>, Vec<usize>) {
+    let keep = opts.keep_nets;
+    let create = opts.create_nets;
+    // Keep net name: the net of that name; a missing one is created with `create_nets` (Q-059, KB-0078), else
+    // the copy has no net; off = no net
+    let net = move |b: &mut BoardBuilder, n: &Option<String>| -> Option<NetId> {
+        let n = n.as_deref().filter(|n| keep && !n.is_empty())?;
+        match b.board().net_by_name(n) {
+            Some(x) => Some(x.id),
+            None if create => Some(b.net(n)),
+            None => None,
+        }
+    };
+    // paste on current layer: single-layer free primitives move there; a copy that leaves copper has no net
+    let lay = |l: Layer| opts.current_layer.unwrap_or(l);
+    let lnet = |l: Layer, n: Option<NetId>| if lay(l).is_copper() { n } else { None };
+    // a net is only created for a copy that keeps copper (paste on a non-copper layer drops it)
+    let cu = |l: Layer| lay(l).is_copper();
+    // onto the file's own length grid (1e-4 mil for a PcbDoc, 1 nm for a KiCad board): a pasted object must be
+    // stored exactly (the PcbDoc writer's self-check compares the written file with the model) – e.g. a 1 mm
+    // menu offset is not a whole number of 1e-4 mil
+    let q = |v: Coord| tr_model::units::file_len(v);
+    let offset = Point::new(q(offset.x), q(offset.y));
+    let mv = |p: Point| Point::new(p.x + offset.x, p.y + offset.y);
+    let dims: Vec<(tr_model::Dimension, Vec<(String, String)>)> = clip
+        .dimensions
+        .iter()
+        .map(|(d, r)| {
+            let mut r = r.clone();
+            shift_record(&mut r, offset);
+            (d.clone(), r)
+        })
+        .collect();
+    let none = None;
+    let nets: (Vec<_>, Vec<_>, Vec<_>, Vec<_>, Vec<_>, Vec<_>) = (
+        clip.tracks
+            .iter()
+            .map(|t| net(b, if cu(t.0.layer) { &t.1 } else { &none }))
+            .collect(),
+        clip.arcs
+            .iter()
+            .map(|a| net(b, if cu(a.0.layer) { &a.1 } else { &none }))
+            .collect(),
+        clip.vias.iter().map(|v| net(b, &v.1)).collect(),
+        clip.pads.iter().map(|p| net(b, &p.1)).collect(),
+        clip.fills
+            .iter()
+            .map(|f| net(b, if cu(f.0.layer) { &f.1 } else { &none }))
+            .collect(),
+        clip.regions
+            .iter()
+            .map(|r| net(b, if cu(r.0.layer) { &r.1 } else { &none }))
+            .collect(),
+    );
+    let mut out: Vec<ObjectId> = Vec::new();
+    let mut added: Vec<usize> = Vec::new();
+    for ((t, _), n) in clip.tracks.iter().zip(&nets.0) {
+        let (start, end) = (mv(t.start), mv(t.end));
+        let id = b.add_track(lay(t.layer), start, end, t.width, lnet(t.layer, *n));
+        if let Some(x) = b.track_mut(id) {
+            keep_out(&mut x.flags, x.layer, &t.flags);
+        }
+        out.push(id.into());
+    }
+    for ((a, _), n) in clip.arcs.iter().zip(&nets.1) {
+        let id = b.add_arc(
+            lay(a.layer),
+            mv(a.center),
+            a.radius,
+            a.start_angle,
+            a.end_angle,
+            a.width,
+            lnet(a.layer, *n),
+        );
+        if let Some(x) = b.arc_mut(id) {
+            keep_out(&mut x.flags, x.layer, &a.flags);
+        }
+        out.push(id.into());
+    }
+    for ((v, _), n) in clip.vias.iter().zip(&nets.2) {
+        out.push(
+            b.add_via_span(mv(v.position), v.diameter, v.hole, v.from, v.to, *n)
+                .into(),
+        );
+    }
+    for ((p, _), n) in clip.pads.iter().zip(&nets.3) {
+        let mut like = p.clone();
+        like.net = *n;
+        out.push(b.add_pad_like(&like, mv(p.position), &p.name).into());
+    }
+    for t in &clip.texts {
+        let id = b.add_text(lay(t.layer), mv(t.position), t.height, &t.text);
+        if let Some(x) = b.text_mut(id) {
+            let keep = x.id;
+            *x = t.clone();
+            x.id = keep;
+            x.position = mv(t.position);
+            x.layer = lay(t.layer);
+        }
+        out.push(id.into());
+    }
+    for ((f, _), n) in clip.fills.iter().zip(&nets.4) {
+        let id = b.add_fill(
+            lay(f.layer),
+            mv(f.corner1),
+            mv(f.corner2),
+            f.rotation,
+            lnet(f.layer, *n),
+        );
+        if let Some(x) = b.fill_mut(id) {
+            keep_out(&mut x.flags, x.layer, &f.flags);
+        }
+        out.push(id.into());
+    }
+    for ((r, _), n) in clip.regions.iter().zip(&nets.5) {
+        let mut sh = r.shape.clone();
+        for c in std::iter::once(&mut sh.outer).chain(sh.holes.iter_mut()) {
+            for v in &mut c.vertices {
+                v.p = mv(v.p);
+                if let Some(a) = v.arc.as_mut() {
+                    a.center = mv(a.center);
+                }
+            }
+        }
+        let id = b.add_region(lay(r.layer), sh, r.kind, lnet(r.layer, *n));
+        if let Some(x) = b.region_mut(id) {
+            keep_out(&mut x.flags, x.layer, &r.flags);
+        }
+        out.push(id.into());
+    }
+    // components (UX baseline gap 7b): a copy with every part, nets by name, the next free designator
+    let mut taken: std::collections::HashSet<String> = b
+        .board()
+        .components()
+        .iter()
+        .map(|c| c.designator.clone())
+        .collect();
+    for cc in &clip.components {
+        let des = if opts.duplicate_designator {
+            cc.comp.designator.clone()
+        } else {
+            next_free_designator(&cc.comp.designator, &taken)
+        };
+        taken.insert(des.clone());
+        let netn = net;
+        let mut parts = cc.parts.clone();
+        for (x, n) in parts.pads.iter_mut().zip(&cc.pad_nets) {
+            x.net = netn(b, n);
+        }
+        // nets by name; a copy is no SmartUnion member
+        for (x, n) in parts.tracks.iter_mut().zip(&cc.track_nets) {
+            x.net = netn(b, n);
+            x.union_index = 0;
+        }
+        for (x, n) in parts.arcs.iter_mut().zip(&cc.arc_nets) {
+            x.net = netn(b, n);
+            x.union_index = 0;
+        }
+        for (x, n) in parts.fills.iter_mut().zip(&cc.fill_nets) {
+            x.net = netn(b, n);
+        }
+        for (x, n) in parts.regions.iter_mut().zip(&cc.region_nets) {
+            x.net = netn(b, n);
+        }
+        for t in parts.texts.iter_mut() {
+            // a designator text holding the designator itself follows the new one (".Designator" stays)
+            if t.role == tr_model::TextRole::Designator && t.text == cc.comp.designator {
+                t.text = des.clone();
+            }
+        }
+        if opts.add_to_class {
+            for cl in &cc.classes {
+                b.add_to_component_class(cl, &des);
+            }
+        }
+        let mut comp = cc.comp.clone();
+        comp.designator = des;
+        if cc.records.is_some() {
+            // the record written for it has these keys, also when the original's has none
+            comp.source.get_or_insert_with(|| {
+                let own = |k: &str| cc.comp.parameters.get(k).cloned().unwrap_or_default();
+                tr_model::SourceLink {
+                    footprint_library: cc.comp.library.clone(),
+                    lib_reference: own("LibReference"),
+                    description: own("Description"),
+                    ..Default::default()
+                }
+            });
+        }
+        let id = b.add_component_copy(&comp, &parts);
+        if let Some(r) = &cc.records {
+            b.set_footprint_records(id, r.clone());
+        }
+        b.translate(id, offset);
+        // a PcbDoc needs both strings of a component; a KiCad footprint keeps its name without them
+        if tr_model::units::file_unit() == tr_model::units::FILE_UNIT_REFEDA {
+            b.complete_component_texts(id);
+        }
+        out.push(id.into());
+    }
+    for (d, r) in dims {
+        let k = b.add_dimension(d, r);
+        b.translate_dimension(k, offset);
+        added.push(k);
+    }
+    // polygon pours: outline, settings, flags and copper of the source; net by name (paste on
+    // the current layer: a pour that leaves copper has no net); an auto-named copy is named by the scheme,
+    // another name gets the first free `_<n>` suffix (ASSUMPTION: the reference's naming of a pasted pour is
+    // UNVERIFIED); the copy is the last of its layer's pour order
+    for (p, n) in &clip.polygons {
+        let layer = lay(p.layer);
+        let netid = if cu(p.layer) { net(b, n) } else { None };
+        let netid = lnet(p.layer, netid);
+        let name = if p.auto_name || p.name.is_empty() {
+            b.board().free_polygon_name(layer, netid)
+        } else {
+            let taken = |x: &str| b.board().polygons().iter().any(|q| q.name == x);
+            if taken(&p.name) {
+                (1..)
+                    .map(|k| format!("{}_{k}", p.name))
+                    .find(|x| !taken(x))
+                    .expect("free name")
+            } else {
+                p.name.clone()
+            }
+        };
+        let last = b
+            .board()
+            .polygons()
+            .iter()
+            .filter(|q| q.layer == layer)
+            .map(|q| q.settings.priority + 1)
+            .max()
+            .unwrap_or(0);
+        let mut settings = p.settings;
+        settings.priority = last;
+        let id = b.add_polygon(&name, layer, p.outline.clone(), netid, settings);
+        if let Some(x) = b.polygon_mut(id) {
+            x.fill = if layer == p.layer {
+                let fill = p.fill.as_ref();
+                fill.map(|f| f.iter().map(stored_copper).collect())
+            } else {
+                None
+            };
+            x.flags = p.flags;
+            x.shelved = p.shelved;
+            x.auto_name = p.auto_name;
+            x.ignore_violations = p.ignore_violations;
+        }
+        b.translate(id, offset);
+        out.push(id.into());
+    }
+    (out, added)
+}
+
 /// A board with an undo history (moves).
 #[derive(Debug, Clone)]
 pub struct BoardEditor {
     pub board: Board,
+    /// Tells the open boards apart ([`ClipOrigin::editor`]); a clone has the id of its original.
+    id: u64,
     undo: Vec<BoardTxn>,
     redo: Vec<BoardTxn>,
     saved_depth: Option<usize>,
@@ -208,10 +537,14 @@ pub struct BoardEditor {
     edits: u64,
     /// Incremented on every model change (the UI rebuilds its scene when it differs).
     pub revision: u64,
+    /// Why no pad can be deleted from the file of this board, if so (Q-518): a list in it that is not understood.
+    pub pads_stay: Option<String>,
     /// What the last model changes touched: (revision reached, the model's edit journal of that step – `None`
     /// when the step swapped whole boards, i.e. undo / redo of a snapshot step). See
     /// [`BoardEditor::changes_since`].
     journal: std::collections::VecDeque<(u64, Option<Vec<tr_model::Change>>)>,
+    /// See [`BoardEditor::take_lost_references`].
+    lost_references: usize,
 }
 
 /// How many revision steps [`BoardEditor::changes_since`] can look back.
@@ -219,16 +552,32 @@ const JOURNAL_STEPS: usize = 64;
 
 impl BoardEditor {
     pub fn new(board: Board) -> BoardEditor {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         BoardEditor {
             board,
+            id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             undo: Vec::new(),
             redo: Vec::new(),
             saved_depth: Some(0),
             drag: None,
             edits: 0,
             revision: 0,
+            pads_stay: None,
             journal: std::collections::VecDeque::new(),
+            lost_references: 0,
         }
+    }
+
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
+    /// The same board read again from its file (after a save): it keeps the id and the revisions go on.
+    pub fn read_again(&mut self, board: Board) {
+        let (id, revision) = (self.id, self.revision + 1);
+        let pads_stay = self.pads_stay.take();
+        *self = BoardEditor::new(board);
+        (self.id, self.revision, self.pads_stay) = (id, revision, pads_stay);
     }
 
     /// The board continues under another file name (File › Save As): the name changes in the model and in every
@@ -392,6 +741,7 @@ impl BoardEditor {
     }
 
     fn flip_step(&mut self, ids: &[ObjectId], axis: Option<Coord>, label: &str) -> bool {
+        let before = self.before_edit();
         if !self.flip(ids, axis) {
             return false;
         }
@@ -401,11 +751,13 @@ impl BoardEditor {
             op: BoardOp::Flip(axis),
             snap: None,
         });
+        self.follow_step(before);
         true
     }
 
     /// Rotate the selected components by `deg` (CCW, RefEDA Space = 90°) about their reference points, one step.
     pub fn rotate_by(&mut self, ids: &[ObjectId], deg: f64, label: &str) -> bool {
+        let before = self.before_edit();
         if !self.rotate(ids, deg) {
             return false;
         }
@@ -415,7 +767,36 @@ impl BoardEditor {
             op: BoardOp::Rotate(deg),
             snap: None,
         });
+        self.follow_step(before);
         true
+    }
+
+    /// The board before an edit, when it holds a dimension attached to an object. Every step ends in
+    /// `follow_edit` with it: the dimensions follow the objects they measure, whoever makes the edit.
+    fn before_edit(&self) -> Option<Board> {
+        let dimensions = 0..self.board.dimensions().len();
+        let attached = dimensions
+            .into_iter()
+            .any(|k| self.board.dimension_is_associative(k));
+        attached.then(|| self.board.clone())
+    }
+
+    /// Lets the dimensions follow the step just pushed, as part of that step.
+    fn follow_step(&mut self, before: Option<Board>) {
+        let Some(before) = before else {
+            return;
+        };
+        if follow_associative(&before, &self.board).is_empty() {
+            return;
+        }
+        let lost = self.amend(|b| follow_edit(&before, b));
+        self.lost_references += lost.unwrap_or(0);
+    }
+
+    /// How many dimensions lost an object they measured in the steps since the last call: the object was deleted and
+    /// the dimension stays with free points. For a message to the user.
+    pub fn take_lost_references(&mut self) -> usize {
+        std::mem::take(&mut self.lost_references)
     }
 
     fn push(&mut self, t: BoardTxn) {
@@ -440,6 +821,15 @@ impl BoardEditor {
     /// snapshot step). `None` (and nothing done) when there is no step to amend. For what an edit drags along by
     /// rule, e.g. the repour of the pours around a moved cutout.
     pub fn amend_last<R>(&mut self, f: impl FnOnce(&mut BoardBuilder) -> R) -> Option<R> {
+        let before = self.before_edit();
+        let r = self.amend(f);
+        if r.is_some() {
+            self.follow_step(before);
+        }
+        r
+    }
+
+    fn amend<R>(&mut self, f: impl FnOnce(&mut BoardBuilder) -> R) -> Option<R> {
         let t = self.undo.pop()?;
         let before = match (&t.op, &t.snap) {
             (BoardOp::Snapshot, Some((before, _))) => before.clone(),
@@ -478,6 +868,7 @@ impl BoardEditor {
         if d == Point::ORIGIN || ids.is_empty() {
             return;
         }
+        let before = self.before_edit();
         self.translate(&ids, d);
         self.push(BoardTxn {
             label: label.into(),
@@ -485,6 +876,7 @@ impl BoardEditor {
             op: BoardOp::Move(d),
             snap: None,
         });
+        self.follow_step(before);
     }
     /// Move objects and the dimensions at the indices `dims` by `d` as ONE undo step (UX baseline gap 8e slice 2);
     /// without dimensions the same as [`BoardEditor::move_by`].
@@ -587,6 +979,7 @@ impl BoardEditor {
         let before = Arc::new(self.board.clone());
         let mut b = BoardBuilder::from_board(self.board.clone());
         let r = f(&mut b);
+        self.lost_references += follow_edit(&before, &mut b);
         let changes = b.take_changes();
         self.board = b.build();
         self.bump(Some(changes));
@@ -950,6 +1343,22 @@ impl BoardEditor {
     /// pour), vias, free pads / fills / strings / copper regions and polygon pours (UX baseline gap 8d – the pour with
     /// its fill) – what the PcbDoc writer can save.
     pub fn deletable(&self, ids: &[ObjectId]) -> Vec<ObjectId> {
+        let mut free = self.free(ids);
+        if self.pads_stay.is_some() {
+            free.retain(|id| self.board.kind_of(*id) != Some(ObjKind::Pad));
+        }
+        free
+    }
+
+    /// Why a free pad among `ids` cannot be deleted from this board ([`BoardEditor::pads_stay`]).
+    pub fn pads_kept(&self, ids: &[ObjectId]) -> Option<&str> {
+        let why = self.pads_stay.as_deref()?;
+        let pad = |id: &ObjectId| self.board.kind_of(*id) == Some(ObjKind::Pad);
+        self.free(ids).iter().any(pad).then_some(why)
+    }
+
+    /// Objects among `ids` that belong to no component and no pour.
+    fn free(&self, ids: &[ObjectId]) -> Vec<ObjectId> {
         ids.iter()
             .copied()
             .filter(|id| match self.board.kind_of(*id) {
@@ -959,7 +1368,7 @@ impl BoardEditor {
                     .board
                     .via(ViaId(id.0))
                     .is_some_and(|v| v.component.is_none()),
-                // free pads (footprint editor; the PcbDoc writer refuses pad deletions on boards with pad GUIDs)
+                // a pad of a component goes only with it
                 Some(ObjKind::Pad) => self
                     .board
                     .pad(tr_model::PadId(id.0))
@@ -993,10 +1402,10 @@ impl BoardEditor {
             .collect()
     }
 
-    /// Objects among `ids` that Edit › Cut removes: the deletable ones the board clipboard can take
-    /// ([`BoardEditor::copy`]; polygon pours too).
+    /// Objects among `ids` that Edit › Cut and Copy take to the board clipboard ([`BoardEditor::copy`]; polygon pours
+    /// too). Cut then removes those of them that are [`BoardEditor::deletable`].
     pub fn cuttable(&self, ids: &[ObjectId]) -> Vec<ObjectId> {
-        self.deletable(ids)
+        self.free(ids)
     }
 
     /// Delete the deletable objects among `ids` as one undo step; returns how many were deleted (others stay).
@@ -1048,14 +1457,20 @@ impl BoardEditor {
     pub fn copy(&self, ids: &[ObjectId]) -> BoardClip {
         let b = &self.board;
         let name = |n: Option<NetId>| b.net_name(n).map(str::to_string);
-        let mut c = BoardClip::default();
-        for id in self.deletable(ids) {
+        let mut c = BoardClip {
+            origin: Some(ClipOrigin {
+                editor: self.id,
+                stackup: b.stackup().clone(),
+                source: None,
+            }),
+            ..BoardClip::default()
+        };
+        for id in self.free(ids) {
             match b.kind_of(id) {
                 Some(ObjKind::Track) => {
                     if let Some(t) = b.track(TrackId(id.0)) {
                         c.anchor.get_or_insert(t.start);
-                        c.tracks
-                            .push((t.layer, t.start, t.end, t.width, name(t.net)));
+                        c.tracks.push((t.clone(), name(t.net)));
                     }
                 }
                 Some(ObjKind::Arc) => {
@@ -1132,6 +1547,7 @@ impl BoardEditor {
                     .component_classes_of(&comp.designator)
                     .map(str::to_string)
                     .collect(),
+                records: b.footprint_records(cid).cloned(),
                 parts,
             });
         }
@@ -1227,233 +1643,8 @@ impl BoardEditor {
         if clip.is_empty() {
             return (Vec::new(), Vec::new());
         }
-        let keep = opts.keep_nets;
-        let create = opts.create_nets;
-        // Keep net name: the net of that name; a missing one is created with `create_nets` (KB-0078), else
-        // the copy has no net; off = no net
-        let net = move |b: &mut BoardBuilder, n: &Option<String>| -> Option<NetId> {
-            let n = n.as_deref().filter(|n| keep && !n.is_empty())?;
-            match b.board().net_by_name(n) {
-                Some(x) => Some(x.id),
-                None if create => Some(b.net(n)),
-                None => None,
-            }
-        };
-        // paste on current layer: single-layer free primitives move there; a copy that leaves copper has no net
-        let lay = |l: Layer| opts.current_layer.unwrap_or(l);
-        let lnet = |l: Layer, n: Option<NetId>| if lay(l).is_copper() { n } else { None };
-        // a net is only created for a copy that keeps copper (paste on a non-copper layer drops it)
-        let cu = |l: Layer| lay(l).is_copper();
-        // onto the file's own length grid (1e-4 mil for a PcbDoc, 1 nm for a KiCad board): a pasted object must be
-        // stored exactly (the PcbDoc writer's self-check compares the written file with the model) – e.g. a 1 mm
-        // menu offset is not a whole number of 1e-4 mil
-        let q = |v: Coord| tr_model::units::file_len(v);
-        let offset = Point::new(q(offset.x), q(offset.y));
-        let mv = |p: Point| Point::new(p.x + offset.x, p.y + offset.y);
-        let dims: Vec<(tr_model::Dimension, Vec<(String, String)>)> = clip
-            .dimensions
-            .iter()
-            .map(|(d, r)| {
-                let mut r = r.clone();
-                shift_record(&mut r, offset);
-                (d.clone(), r)
-            })
-            .collect();
         self.structural(label, |b| {
-            let none = None;
-            let nets: (Vec<_>, Vec<_>, Vec<_>, Vec<_>, Vec<_>, Vec<_>) = (
-                clip.tracks
-                    .iter()
-                    .map(|t| net(b, if cu(t.0) { &t.4 } else { &none }))
-                    .collect(),
-                clip.arcs
-                    .iter()
-                    .map(|a| net(b, if cu(a.0.layer) { &a.1 } else { &none }))
-                    .collect(),
-                clip.vias.iter().map(|v| net(b, &v.1)).collect(),
-                clip.pads.iter().map(|p| net(b, &p.1)).collect(),
-                clip.fills
-                    .iter()
-                    .map(|f| net(b, if cu(f.0.layer) { &f.1 } else { &none }))
-                    .collect(),
-                clip.regions
-                    .iter()
-                    .map(|r| net(b, if cu(r.0.layer) { &r.1 } else { &none }))
-                    .collect(),
-            );
-            let mut out: Vec<ObjectId> = Vec::new();
-            let mut added: Vec<usize> = Vec::new();
-            for (t, n) in clip.tracks.iter().zip(&nets.0) {
-                out.push(
-                    b.add_track(lay(t.0), mv(t.1), mv(t.2), t.3, lnet(t.0, *n))
-                        .into(),
-                );
-            }
-            for ((a, _), n) in clip.arcs.iter().zip(&nets.1) {
-                out.push(
-                    b.add_arc(
-                        lay(a.layer),
-                        mv(a.center),
-                        a.radius,
-                        a.start_angle,
-                        a.end_angle,
-                        a.width,
-                        lnet(a.layer, *n),
-                    )
-                    .into(),
-                );
-            }
-            for ((v, _), n) in clip.vias.iter().zip(&nets.2) {
-                out.push(
-                    b.add_via_span(mv(v.position), v.diameter, v.hole, v.from, v.to, *n)
-                        .into(),
-                );
-            }
-            for ((p, _), n) in clip.pads.iter().zip(&nets.3) {
-                let mut like = p.clone();
-                like.net = *n;
-                out.push(b.add_pad_like(&like, mv(p.position), &p.name).into());
-            }
-            for t in &clip.texts {
-                let id = b.add_text(lay(t.layer), mv(t.position), t.height, &t.text);
-                if let Some(x) = b.text_mut(id) {
-                    let keep = x.id;
-                    *x = t.clone();
-                    x.id = keep;
-                    x.position = mv(t.position);
-                    x.layer = lay(t.layer);
-                }
-                out.push(id.into());
-            }
-            for ((f, _), n) in clip.fills.iter().zip(&nets.4) {
-                out.push(
-                    b.add_fill(
-                        lay(f.layer),
-                        mv(f.corner1),
-                        mv(f.corner2),
-                        f.rotation,
-                        lnet(f.layer, *n),
-                    )
-                    .into(),
-                );
-            }
-            for ((r, _), n) in clip.regions.iter().zip(&nets.5) {
-                let mut sh = r.shape.clone();
-                for c in std::iter::once(&mut sh.outer).chain(sh.holes.iter_mut()) {
-                    for v in &mut c.vertices {
-                        v.p = mv(v.p);
-                        if let Some(a) = v.arc.as_mut() {
-                            a.center = mv(a.center);
-                        }
-                    }
-                }
-                out.push(
-                    b.add_region(lay(r.layer), sh, r.kind, lnet(r.layer, *n))
-                        .into(),
-                );
-            }
-            // components (UX baseline gap 7b): a copy with every part, nets by name, the next free designator
-            let mut taken: std::collections::HashSet<String> = b
-                .board()
-                .components()
-                .iter()
-                .map(|c| c.designator.clone())
-                .collect();
-            for cc in &clip.components {
-                let des = if opts.duplicate_designator {
-                    cc.comp.designator.clone()
-                } else {
-                    next_free_designator(&cc.comp.designator, &taken)
-                };
-                taken.insert(des.clone());
-                let netn = net;
-                let mut parts = cc.parts.clone();
-                for (x, n) in parts.pads.iter_mut().zip(&cc.pad_nets) {
-                    x.net = netn(b, n);
-                }
-                // nets by name; a copy is no SmartUnion member
-                for (x, n) in parts.tracks.iter_mut().zip(&cc.track_nets) {
-                    x.net = netn(b, n);
-                    x.union_index = 0;
-                }
-                for (x, n) in parts.arcs.iter_mut().zip(&cc.arc_nets) {
-                    x.net = netn(b, n);
-                    x.union_index = 0;
-                }
-                for (x, n) in parts.fills.iter_mut().zip(&cc.fill_nets) {
-                    x.net = netn(b, n);
-                }
-                for (x, n) in parts.regions.iter_mut().zip(&cc.region_nets) {
-                    x.net = netn(b, n);
-                }
-                for t in parts.texts.iter_mut() {
-                    // a designator text holding the designator itself follows the new one (".Designator" stays)
-                    if t.role == tr_model::TextRole::Designator && t.text == cc.comp.designator {
-                        t.text = des.clone();
-                    }
-                }
-                if opts.add_to_class {
-                    for cl in &cc.classes {
-                        b.add_to_component_class(cl, &des);
-                    }
-                }
-                let mut comp = cc.comp.clone();
-                comp.designator = des;
-                let id = b.add_component_copy(&comp, &parts);
-                b.translate(id, offset);
-                out.push(id.into());
-            }
-            for (d, r) in dims {
-                let k = b.add_dimension(d, r);
-                b.translate_dimension(k, offset);
-                added.push(k);
-            }
-            // polygon pours: outline, settings, flags and copper of the source; net by name (paste on
-            // the current layer: a pour that leaves copper has no net); an auto-named copy is named by the scheme,
-            // another name gets the first free `_<n>` suffix (ASSUMPTION: the reference's naming of a pasted pour is
-            // UNVERIFIED); the copy is the last of its layer's pour order
-            for (p, n) in &clip.polygons {
-                let layer = lay(p.layer);
-                let netid = if cu(p.layer) { net(b, n) } else { None };
-                let netid = lnet(p.layer, netid);
-                let name = if p.auto_name {
-                    b.board().free_polygon_name(layer, netid)
-                } else {
-                    let taken = |x: &str| b.board().polygons().iter().any(|q| q.name == x);
-                    if taken(&p.name) {
-                        (1..)
-                            .map(|k| format!("{}_{k}", p.name))
-                            .find(|x| !taken(x))
-                            .expect("free name")
-                    } else {
-                        p.name.clone()
-                    }
-                };
-                let last = b
-                    .board()
-                    .polygons()
-                    .iter()
-                    .filter(|q| q.layer == layer)
-                    .map(|q| q.settings.priority + 1)
-                    .max()
-                    .unwrap_or(0);
-                let mut settings = p.settings;
-                settings.priority = last;
-                let id = b.add_polygon(&name, layer, p.outline.clone(), netid, settings);
-                if let Some(x) = b.polygon_mut(id) {
-                    x.fill = if layer == p.layer {
-                        p.fill.clone()
-                    } else {
-                        None
-                    };
-                    x.flags = p.flags;
-                    x.shelved = p.shelved;
-                    x.auto_name = p.auto_name;
-                    x.ignore_violations = p.ignore_violations;
-                }
-                b.translate(id, offset);
-                out.push(id.into());
-            }
+            let (out, added) = paste_into(b, clip, offset, opts, &shift_record);
             then(b, &out);
             (out, added)
         })

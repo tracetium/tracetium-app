@@ -3,6 +3,8 @@
 
 CI runs the `timing_*` tests in their own serial step (`--test-threads=1`) and the other tests with `--skip timing_`, so
 a timing test without the prefix runs in the parallel step again, where a busy runner turns its limit into a flake.
+The serial step (timing.yml) is not a required check: whatever else such a test checks needs a test without the prefix.
+A time that comes out of a helper function is not seen here: name the test timing_* yourself.
 
 For every `#[test]` function in the tracked `.rs` files the guard looks at the function body (comments and string
 contents removed):

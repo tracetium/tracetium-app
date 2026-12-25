@@ -564,6 +564,8 @@ fn place_wire_and_net_label_then_save() {
     h.run();
     assert!(matches!(h.state().tool, Some(tr_ui::Tool::Wire(_))));
     click(&mut h, at(6000.0, 6000.0), egui::PointerButton::Primary);
+    // a click fixes one of the two shown segments (Q-477)
+    click(&mut h, at(8000.0, 6000.0), egui::PointerButton::Primary);
     click(&mut h, at(8000.0, 7000.0), egui::PointerButton::Primary);
     click(&mut h, at(8000.0, 7000.0), egui::PointerButton::Secondary);
     assert_eq!(
@@ -665,6 +667,8 @@ fn place_bus_and_bus_entry_then_save() {
     h.run();
     assert!(matches!(h.state().tool, Some(tr_ui::Tool::Bus(_))));
     click(&mut h, at(5000.0, 4000.0), egui::PointerButton::Primary);
+    // a click fixes one of the two shown segments (Q-477)
+    click(&mut h, at(7000.0, 4000.0), egui::PointerButton::Primary);
     click(&mut h, at(7000.0, 5000.0), egui::PointerButton::Primary);
     click(&mut h, at(7000.0, 5000.0), egui::PointerButton::Secondary);
     assert_eq!(
@@ -2861,7 +2865,7 @@ fn outjob_document_generate_content() {
     h.get_by_label("Export STEP");
     // Settings column: the P&P setup the engine applies
     h.get_by_label(
-        "mm, CSV, columns: Designator / Comment / Footprint / Center-X / Center-Y / Layer / Rotation",
+        "mm, CSV + text, columns: Designator / Comment / Footprint / Center-X / Center-Y / Layer / Rotation",
     );
     assert_eq!(
         h.query_all_by_label("not yet").count(),
@@ -2927,6 +2931,9 @@ fn outjob_document_generate_content() {
         "{pnp}"
     );
     assert!(!pnp.contains("\"MH1\""), "Standard (No BOM) not placed");
+    let pnp_dir = out.join("OUTING_Demo_Rev_B/Demo_Pick Place");
+    crate::pnp_variants_reference::text_file_beside(&pnp_dir, lines.len());
+    assert!(!m.iter().any(|l| l.contains("Pick Place:")), "{m:?}");
     assert!(
         !out.join("Test Points").exists(),
         "disabled output not generated"

@@ -2,7 +2,7 @@
 //! Fill Mode (Solid / Hatched / None) with its lattice fields, Locked, Ignore On-Line DRC Violations, Shelve /
 //! Restore, Assign Net… (click copper), Tools › Polygon Pours › Repour Violating / Shelve / Restore, the board's
 //! right-click › Polygon Actions, and a pour turned while it is moved (one undo step with its repour). What the board
-//! file cannot hold yet (a shelved pour with a net – Q-121) is refused at Save with a sentence; hatched / outline-only
+//! file cannot hold yet is refused at Save with a sentence; hatched / outline-only
 //! pours are saved as their tracks (Q-121 part 2, N-051).
 use egui::accesskit::Role;
 use egui_kittest::kittest::{by, Queryable};
@@ -891,4 +891,68 @@ fn file_pour_lattice_is_picked_and_deleted_as_the_pour() {
         lattice.len()
     );
     assert_eq!(back.tracks().len(), all);
+}
+
+/// A saved pour moved to another layer in Properties and shelved before the next save: the board is saved, twice, and
+/// Restore pours the same copper on the new layer. Reported: the save was refused.
+#[test]
+fn a_pour_moved_to_another_layer_and_shelved_is_saved_and_restored() {
+    let (mut h, dir) = harness("shelve-layer");
+    let view = *h.state().project.as_ref().unwrap().views.get(DOC).unwrap();
+    let id = placed(&mut h, &view);
+    let outline = poly(&h, id).outline;
+    // no other pour on the bottom layer, and copper that reaches no pad of its net stays
+    {
+        let others = board(&h).polygons().clone();
+        let p = h.state_mut().project.as_mut().unwrap();
+        p.board_editor(DOC).unwrap().edit_with("Edit", |b| {
+            for x in others.iter().filter(|x| x.id != id) {
+                b.remove(x.id);
+            }
+            b.polygon_mut(id).unwrap().settings.remove_dead_copper = false;
+        });
+    }
+    assert!(save(&mut h), "{}", messages(&h));
+    // a save that adds a pour reads the board anew; Auto Naming renames the pour with its layer
+    let find = |h: &mut Harness<'static, TracetiumApp>| {
+        let b = board(h);
+        let q = b.polygons().iter().find(|x| x.outline == outline);
+        let q = q.unwrap().clone();
+        let p = h.state_mut().project.as_mut().unwrap();
+        p.board_selection.insert(DOC.into(), vec![q.id.into()]);
+        h.run();
+        q
+    };
+    find(&mut h);
+    pick(&mut h, "Top Layer", "Bottom Layer");
+    let moved = find(&mut h);
+    assert_eq!(moved.layer, tr_model::Layer::Copper(1));
+    assert!(moved.fill.is_some());
+    press(&mut h, "Shelve");
+    assert!(find(&mut h).shelved);
+
+    let files = |b: &tr_model::Board| {
+        let set = tr_out::gerber_drill::gerber_drill_set(b, &Default::default());
+        set.into_iter()
+            .map(|f| (f.name, f.bytes))
+            .collect::<Vec<_>>()
+    };
+    let shown = files(&board(&h));
+    let on_disk = || {
+        let read = tr_io_refeda::pcbdoc::read_pcbdoc(&dir.join(DOC));
+        read.unwrap().0
+    };
+    assert!(save(&mut h), "{}", messages(&h));
+    assert_eq!(files(&on_disk()), shown, "Gerber and drill files");
+    let q = find(&mut h);
+    assert!(q.shelved && q.fill.is_none() && q.layer == moved.layer);
+    press(&mut h, "Locked");
+    assert!(save(&mut h), "saved again: {}", messages(&h));
+
+    find(&mut h);
+    press(&mut h, "Restore");
+    let q = find(&mut h);
+    assert_eq!((&q.fill, q.layer), (&moved.fill, moved.layer));
+    assert!(save(&mut h), "{}", messages(&h));
+    assert_eq!(files(&on_disk()), files(&board(&h)));
 }

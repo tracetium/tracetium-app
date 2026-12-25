@@ -560,6 +560,10 @@ pub struct View3d {
     pub scene: Option<std::sync::Arc<Scene3d>>,
     /// Model revision the scene was built from.
     pub rev: Option<u64>,
+    /// Designators of the parts the current variant does not fit: their bodies are not shown (Q-494).
+    pub left_out: std::sync::Arc<std::collections::BTreeSet<String>>,
+    /// [`View3d::left_out`] of the scene that is there or being built.
+    built_without: std::sync::Arc<std::collections::BTreeSet<String>>,
     pending: Option<(u64, std::sync::mpsc::Receiver<Scene3d>)>,
 }
 
@@ -577,16 +581,45 @@ impl View3d {
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => self.pending = None,
             }
         }
-        if self.rev == Some(rev) || self.pending.is_some() {
+        let same = self.built_without == self.left_out;
+        if (self.rev == Some(rev) && same) || self.pending.is_some() {
             return;
         }
+        self.built_without = self.left_out.clone();
         let (tx, rx) = std::sync::mpsc::channel();
         // one copy per model revision (the build runs on a snapshot – ARCHITECTURE §2 threads)
-        let b = board.clone();
+        let b = crate::variants::board_without_bodies(board, &self.left_out)
+            .unwrap_or_else(|| board.clone());
         std::thread::spawn(move || {
             let _ = tx.send(build_scene(&b, path.as_deref()));
         });
         self.pending = Some((rev, rx));
+    }
+
+    /// What the current variant leaves out of the view (Q-494).
+    fn left_out_text(&self) -> Option<String> {
+        match self.left_out.len() {
+            0 => None,
+            1 => Some("1 part of the variant not fitted".into()),
+            n => Some(format!("{n} parts of the variant not fitted")),
+        }
+    }
+
+    /// `label` with [`View3d::left_out_text`].
+    pub fn with_variant(&self, label: String) -> String {
+        match self.left_out_text() {
+            Some(t) => format!("{label} · {t}"),
+            None => label,
+        }
+    }
+
+    /// Say in the corner of the view that parts are left out.
+    pub fn paint_left_out(&self, p: &egui::Painter, rect: egui::Rect, color: egui::Color32) {
+        if let Some(t) = self.left_out_text() {
+            let at = rect.left_top() + egui::vec2(8.0, 8.0);
+            let font = egui::FontId::proportional(12.0);
+            p.text(at, egui::Align2::LEFT_TOP, t, font, color);
+        }
     }
 
     /// A build is running.

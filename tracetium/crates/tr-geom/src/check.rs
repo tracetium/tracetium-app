@@ -26,8 +26,8 @@ use crate::dist::core_witness;
 use crate::drc::{check_board, check_board_par, OnlineDrc, Violation};
 use crate::index::{LayerId, ObjId};
 use crate::model::{
-    check_board_edge, check_keepouts, gid, Applied, EdgeChecker, KeepoutChecker, ModelClearance,
-    PourCache, OUTLINE_ID,
+    check_board_edge_poured, check_keepouts, gid, Applied, EdgeChecker, KeepoutChecker,
+    ModelClearance, PourCache, OUTLINE_ID,
 };
 use crate::shape::{Coord, Pt};
 use std::collections::{BTreeMap, BTreeSet};
@@ -85,6 +85,9 @@ pub struct CheckOpts {
     pub plane_neck_width: Coord,
     /// Copper ↔ keep-out primitives ([`crate::model::check_keepouts`]).
     pub keepouts: bool,
+    /// Regions with this id or above are pieces of poured copper: the board-edge check takes the distances of the
+    /// kind "Poly" for them (see [`ModelClearance::pour_pieces_from`]).
+    pub pour_from: ObjId,
 }
 
 impl CheckOpts {
@@ -104,6 +107,7 @@ impl CheckOpts {
             neck_width: 0,
             plane_neck_width: 0,
             keepouts: false,
+            pour_from: ObjId::MAX,
         }
     }
 }
@@ -124,6 +128,7 @@ impl Default for CheckOpts {
             neck_width: 0,
             plane_neck_width: 0,
             keepouts: true,
+            pour_from: ObjId::MAX,
         }
     }
 }
@@ -204,7 +209,7 @@ pub fn check_all(
         );
     }
     if opts.board_edge {
-        for v in check_board_edge(g, b) {
+        for v in check_board_edge_poured(g, b, opts.pour_from) {
             let mut f = from_violation(g, FindingKind::BoardEdge, v);
             f.nets = nets_of(g, &f.objs[..1]);
             out.push(f);
@@ -326,18 +331,20 @@ pub fn width_finding(b: &Board, id: tr_model::ObjectId) -> Option<Finding> {
     use crate::model::{copper_ref, resolve_unary};
     use tr_model::rules::{ObjCtx, RuleKind};
     use tr_model::CopperRef;
-    let (layer, width, net, kind, flags, at) = match copper_ref(b, id)? {
+    let (layer, width, net, comp, kind, flags, at) = match copper_ref(b, id)? {
         CopperRef::Track(t) => (
             t.layer,
             t.width,
             t.net,
+            t.component,
             "Track",
             t.flags,
             Pt::new(t.start.x / 2 + t.end.x / 2, t.start.y / 2 + t.end.y / 2),
         ),
         CopperRef::Arc(a) => {
             let m = a.start_angle + (a.end_angle - a.start_angle).rem_euclid(360.0) / 2.0;
-            (a.layer, a.width, a.net, "Arc", a.flags, a.point_at(m))
+            let at = a.point_at(m);
+            (a.layer, a.width, a.net, a.component, "Arc", a.flags, at)
         }
         _ => return None,
     };
@@ -355,8 +362,10 @@ pub fn width_finding(b: &Board, id: tr_model::ObjectId) -> Option<Finding> {
         net: name,
         classes: &classes,
         layer: Some(layer),
-        component: None,
-        diff_pair: None,
+        component: comp
+            .and_then(|c| b.component(c))
+            .map(|c| c.designator.as_str()),
+        diff_pair: net.and_then(|x| b.diff_pair_of(x)).map(|d| d.name.as_str()),
     };
     let Some(tr_model::Rule {
         kind: RuleKind::Width { width: r },
@@ -475,7 +484,10 @@ pub fn neck_state_update(
     {
         return None;
     }
-    if width != old.width || tol != old.tol {
+    if width != old.width
+        || tol != old.tol
+        || crate::neck::place(fill) != crate::boolean::Place::InRange
+    {
         return neck_state(b, pours, id, override_width);
     }
     let cells = crate::neck::FillCells::of_model_fill_reusing(fill, tol, Some(&old.cells));
@@ -797,13 +809,7 @@ fn conn_findings(
             }
             let mut objs: Vec<ObjId> = comps
                 .iter()
-                .map(|k| {
-                    *conn.components[*k]
-                        .objs
-                        .iter()
-                        .find(|id| g.get(**id).and_then(|o| o.net) == Some(net))
-                        .unwrap()
-                })
+                .filter_map(|k| conn.first_of(g, *k, net))
                 .collect();
             objs.sort_unstable();
             out.push(open_finding(g, net, objs));
@@ -944,7 +950,9 @@ impl OnlineCheck {
             opts: *opts,
             drc: opts.clearance.then(|| OnlineDrc::full(g, rule)),
             conn: (opts.shorts || opts.opens).then(|| OnlineConn::full(g)),
-            edge: opts.board_edge.then(|| EdgeChecker::new(b)),
+            edge: opts
+                .board_edge
+                .then(|| EdgeChecker::new(b).pour_pieces_from(opts.pour_from)),
             edge_v: BTreeMap::new(),
             ko: opts.keepouts.then(|| KeepoutChecker::new(b)),
             ko_v: BTreeMap::new(),
@@ -1569,7 +1577,8 @@ impl OnlineCheck {
             ch.entry((FindingKind::BoardEdge, Some(v.layer), vec![v.a, v.b]))
                 .or_insert(None);
         }
-        let mut ec = EdgeChecker::new(b);
+        let from = self.edge.as_ref().map_or(ObjId::MAX, |ec| ec.pour_from);
+        let mut ec = EdgeChecker::new(b).pour_pieces_from(from);
         let mut v = Vec::new();
         for o in g.iter() {
             v.clear();

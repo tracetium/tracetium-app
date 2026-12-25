@@ -36,6 +36,9 @@ use crate::{natural, CompiledComponent, Netlist};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use tr_model::{Board, ComponentId, ComponentKind, Coord, DiffPairId, NetId, Point};
 
+mod cursor;
+use cursor::Cursor;
+
 /// Options of the comparison.
 #[derive(Debug, Clone)]
 pub struct SyncOptions {
@@ -85,20 +88,6 @@ impl SyncOptions {
         }
         o.project = project;
         o
-    }
-    /// Is this board row generated (ECO Generation and its source comparison type)?
-    pub fn eco_allowed(&self, k: &ChangeKind) -> bool {
-        crate::options::eco_ordinal(k).is_none_or(|n| self.project.levels.eco_on(n))
-    }
-    /// Comments compared exactly (Comparator level 2 of Different Comments); else case and blanks are ignored.
-    pub fn comment_exact(&self) -> bool {
-        self.project.levels.diff_level(15) == 2
-    }
-    /// Show Manual Matching Dialog of nets: for unmatched objects.
-    pub fn show_net_match(&self) -> bool {
-        self.project
-            .criteria_of("Net")
-            .is_some_and(|c| c.show_match)
     }
 }
 
@@ -501,6 +490,8 @@ pub struct ChangeList {
     pub mass_removal: Option<(usize, usize)>,
     /// Board component ↔ design component (index into `Netlist::components`) as matched.
     pub matched: Vec<(ComponentId, usize)>,
+    /// Net names of the design the board does not get, as ECO Generation ignores their rows, and the sentence why.
+    pub left_out: BTreeMap<String, String>,
 }
 
 impl ChangeList {
@@ -947,30 +938,22 @@ pub fn diff(design: &Netlist, board: &Board, opts: &SyncOptions) -> ChangeList {
             pair_d.insert(dn, bn);
         }
     }
+    let by_hand: BTreeSet<NetId> = pair_b.keys().copied().collect();
     for (_, _, bn, dn) in cands {
         if !pair_b.contains_key(&bn) && !pair_d.contains_key(dn) {
             pair_b.insert(bn, dn);
             pair_d.insert(dn, bn);
         }
     }
-    // two board nets that would swap names (A takes B, B takes A) are not renamed: that is a pin or part swap on
-    // the board (Q-104) – both keep their names and the pins show the swap (our rule; UNVERIFIED for the reference)
-    let by_name: HashMap<&str, NetId> = board
-        .nets()
-        .iter()
-        .map(|n| (n.name.as_str(), n.id))
-        .collect();
-    let swapped: Vec<(NetId, NetId)> = pair_b
-        .iter()
-        .filter_map(|(bn, dn)| {
-            let bname = board.net(*bn).map(|n| n.name.as_str())?;
-            if bname == *dn || !design_nets.contains(bname) {
-                return None;
-            }
-            let other = *by_name.get(dn)?;
-            (pair_b.get(&other).copied() == Some(bname) && *bn < other).then_some((*bn, other))
-        })
-        .collect();
+    // two nets that exchange their names only because pins of one component were swapped keep them
+    let swapped = crate::net_renames::pin_swaps(
+        board,
+        &pair_b,
+        &by_hand,
+        &board_members,
+        &design_members,
+        opts,
+    );
     for (a, b) in swapped {
         for x in [a, b] {
             if let Some(dn) = pair_b.remove(&x) {
@@ -1123,10 +1106,13 @@ pub fn diff(design: &Netlist, board: &Board, opts: &SyncOptions) -> ChangeList {
     // --- classes and differential pairs (Q-054) -----------------------------------------------------------------
     class_rows(design, board, &mut kinds);
     rule_rows(design, board, &mut kinds);
+    let given = crate::net_renames::given(&kinds);
     // ECO Generation (Q-104): ignored modification types never reach the list
     if opts.eco_filter {
-        kinds.retain(|(k, _)| opts.eco_allowed(k));
+        kinds.retain(|(k, _)| opts.eco_allowed(k, board));
     }
+
+    let left_out = crate::net_renames::left_out(given, &kinds);
 
     // --- order, ids, dependencies -------------------------------------------------------------------------------
     kinds.sort_by(|a, b| {
@@ -1161,6 +1147,7 @@ pub fn diff(design: &Netlist, board: &Board, opts: &SyncOptions) -> ChangeList {
             .collect(),
         mass_removal: None,
         matched: pairs,
+        left_out,
     };
     let mut add_comp: HashMap<String, u32> = HashMap::new();
     let mut add_net: HashMap<String, u32> = HashMap::new();
@@ -1263,6 +1250,12 @@ pub fn diff(design: &Netlist, board: &Board, opts: &SyncOptions) -> ChangeList {
                     c.depends_on.push(*id);
                 }
             }
+            // the member is named as after its rename: without it another net could have that name
+            ChangeKind::RemoveClassMember {
+                kind: ClassKind::Net,
+                member,
+                ..
+            } => c.depends_on.extend(rename_to.get(member)),
             ChangeKind::AddDiffPair {
                 positive, negative, ..
             }
@@ -1665,18 +1658,14 @@ fn class_rows(design: &Netlist, board: &Board, kinds: &mut Vec<(ChangeKind, Opti
     }
     // net classes
     for c in dcl.net_classes.iter().filter(|c| user_class_name(&c.name)) {
-        let have = board
-            .net_classes()
-            .iter()
-            .find(|b| b.name == c.name)
-            .map(|b| {
-                b.nets
-                    .iter()
-                    .filter(|n| !net_gone.contains(n))
-                    .filter_map(|n| net_name(*n))
-                    .collect()
-            });
-        members(ClassKind::Net, c, have, &|_| true, kinds);
+        let on_board = board.net_classes().iter().find(|b| b.name == c.name);
+        let have =
+            on_board.map(|b| crate::net_members::after_the_rows(board, b, c, &net_gone, &net_name));
+        // where the design does not list the members without a net, theirs on the board are no difference
+        let live = |m: &str| {
+            dcl.lists_absent || !on_board.is_some_and(|b| b.absent.iter().any(|a| a == m))
+        };
+        members(ClassKind::Net, c, have, &live, kinds);
     }
     // differential pairs: by nets, then by name
     let mut pair_name: HashMap<&str, String> = HashMap::new(); // design pair → its name on the board
@@ -1808,6 +1797,9 @@ impl Footprint {
 
     fn taken(board: &Board, c: ComponentId, own_texts: bool) -> Option<Footprint> {
         let comp = board.component(c)?.clone();
+        if !tr_model::bounds::fits(&comp) || !tr_model::bounds::fits(&board.component_parts(c)) {
+            return None;
+        }
         let mut b = tr_model::BoardBuilder::from_board(board.clone());
         if comp.side == tr_model::Side::Bottom {
             b.flip_component(c, comp.position.x);
@@ -1986,65 +1978,6 @@ impl Default for Placement {
             text_width: tr_model::mil(10.0),
             parameter_lists: false,
         }
-    }
-}
-
-struct Cursor {
-    x0: Coord,
-    x: Coord,
-    y: Coord,
-    row_h: Coord,
-    max_w: Coord,
-    sheet: Option<String>,
-}
-
-impl Cursor {
-    fn new(board: &Board, pl: &Placement) -> Cursor {
-        let bb = board.outline().bbox();
-        let (x0, y, w) = if bb.is_empty() {
-            (0, 0, tr_model::mm(100.0))
-        } else {
-            (
-                bb.max.x + pl.gap,
-                bb.max.y,
-                (bb.max.x - bb.min.x).max(tr_model::mm(60.0)),
-            )
-        };
-        Cursor {
-            x0,
-            x: x0,
-            y,
-            row_h: 0,
-            max_w: w,
-            sheet: None,
-        }
-    }
-    /// Reference point for a footprint with box `bb` (relative to its reference point) of sheet `sheet`.
-    fn next(&mut self, bb: tr_model::Rect, sheet: &str, pl: &Placement) -> Point {
-        let (w, h) = (bb.max.x - bb.min.x, bb.max.y - bb.min.y);
-        let new_sheet = self.sheet.as_deref().is_some_and(|s| s != sheet);
-        if new_sheet || (self.x > self.x0 && self.x + w > self.x0 + self.max_w) {
-            self.y -= self.row_h + if new_sheet { pl.gap } else { pl.spacing };
-            self.x = self.x0;
-            self.row_h = 0;
-        }
-        self.sheet = Some(sheet.to_string());
-        let snap = |v: Coord| {
-            if pl.grid > 0 {
-                (v as f64 / pl.grid as f64).round() as Coord * pl.grid
-            } else {
-                v
-            }
-        };
-        // the box's top left corner goes to (x, y); a board file stores whole units of 1e-4 mil, so the grid point
-        // is rounded to them (0.1 mm is not a whole number of those units)
-        let p = Point::new(
-            file_unit(snap(self.x - bb.min.x)),
-            file_unit(snap(self.y - bb.max.y)),
-        );
-        self.x += w + pl.spacing;
-        self.row_h = self.row_h.max(h);
-        p
     }
 }
 
@@ -2318,8 +2251,20 @@ fn swap_footprint(
             x.component = Some(id);
         }
     }
+    // an old part without strings of its own gets them now
+    b.complete_component_texts(id);
     b.remove(c);
     Some(id)
+}
+
+/// `Err` when a damaged library footprint has a place or size outside the coordinate range: it cannot be placed.
+fn in_range(fp: &Footprint, name: &str) -> Result<(), String> {
+    if tr_model::bounds::fits(&fp.component) && tr_model::bounds::fits(&fp.parts) {
+        return Ok(());
+    }
+    Err(format!(
+        "footprint {name} has a place or size outside the coordinate range"
+    ))
 }
 
 /// Run the active rows in order on `b`. `gate(row)` says whether a row may run (Validate: every active row;
@@ -2360,7 +2305,7 @@ fn run(
             .then(x.id.cmp(&y.id))
     });
     // a board knows a net by its name only: pins of several sheet nets of one name would be joined there. No pin goes to
-    // such a net, and a pin that should go there keeps the net it has.
+    // such a net, and a pin that should go there keeps the net it has; so does one for a name the board does not get.
     let several: HashMap<&str, String> = crate::same_name::nets_of_one_name(&design.nets)
         .into_iter()
         .map(|(name, nets)| (name, crate::same_name::text(name, &nets)))
@@ -2370,18 +2315,46 @@ fn run(
         .iter()
         .filter_map(|c| match &c.kind {
             ChangeKind::AddPinToNet { pin, net, board } => {
-                Some(((pin, *board), several.get(net.as_str())?))
+                let why = several.get(net.as_str());
+                Some(((pin, *board), why.or_else(|| list.left_out.get(net))?))
             }
             _ => None,
         })
         .collect();
+    // the nets the design brings to the board
+    let transferred: HashSet<&str> = design
+        .components
+        .iter()
+        .flat_map(|c| c.pins.iter().filter_map(|(_, n)| n.as_deref()))
+        .collect();
     // component classes list designators: they follow the renamed components, all at once (R1 <-> R2 may swap)
     let mut des_renames: Vec<(String, String)> = Vec::new();
     let mut renames_applied = false;
+    let savable = |c: &Change| {
+        lib.can_save(&c.kind).is_ok()
+            && crate::net_renames::without_net(&c.kind, &list.left_out).is_none()
+    };
+    // nets get their names all at once: one may take the name another gives up, or two exchange them
+    let refused = crate::net_renames::apply(
+        b,
+        (list.changes.iter()).filter(|c| list.active(c.id) && gate(c) && savable(c)),
+    );
+    let mut pairs: Option<HashMap<u32, String>> = None;
     for c in order {
         if !renames_applied && c.kind.group() > Group::ChangeDesignators {
             apply_class_renames(b, &des_renames);
             renames_applied = true;
+        }
+        if pairs.is_none() && c.kind.group() >= Group::AddDiffPairs {
+            // so do the pairs with their nets
+            let ready = |c: &&Change| {
+                let done = |d: &u32| matches!(out.get(d), Some(Ok(())));
+                list.active(c.id) && gate(c) && c.depends_on.iter().all(done) && savable(c)
+            };
+            pairs = Some(crate::pair_changes::apply(
+                b,
+                list.changes.iter().filter(ready),
+            ));
         }
         if !list.active(c.id) || !gate(c) {
             continue;
@@ -2405,6 +2378,9 @@ fn run(
             if let Some(why) = pin.and_then(|p| kept.get(&p)) {
                 return Err((*why).clone());
             }
+            if let Some(why) = crate::net_renames::without_net(&c.kind, &list.left_out) {
+                return Err(why);
+            }
             match &c.kind {
                 ChangeKind::AddComponent { component, .. } => {
                     let d = design
@@ -2420,6 +2396,7 @@ fn run(
                         &d.designator,
                         &d.comment,
                     )?;
+                    in_range(&fp, &d.footprint)?;
                     let at = cursor.next(fp.bbox(), &d.doc, pl);
                     let id = place(b, &fp, d, at, pl);
                     added.insert(d.designator.clone(), id);
@@ -2478,6 +2455,14 @@ fn run(
                         ));
                     }
                     let id = now(&remap, *board);
+                    in_range(&fp, to)?;
+                    let old = b.board().component(id).ok_or("component is gone")?;
+                    if !tr_model::bounds::fits(old) {
+                        return Err(format!(
+                            "the place of {} on the board is outside the coordinate range",
+                            old.designator
+                        ));
+                    }
                     let n = swap_footprint(b, id, &fp, to, &d.footprint_library)
                         .ok_or("component is gone")?;
                     remap.insert(*board, n);
@@ -2557,11 +2542,12 @@ fn run(
                     if to.is_empty() {
                         return Err("empty net name".into());
                     }
-                    if b.board().net_by_name(to).is_some_and(|n| n.id != *board) {
-                        return Err(format!("net {to} exists already"));
+                    if let Some(why) = refused.get(&c.id) {
+                        return Err(why.clone());
                     }
                     let n = b.net_mut(*board).ok_or("net is gone")?;
                     n.name = to.clone();
+                    b.join_absent_class_members(*board);
                     Ok(())
                 }
                 ChangeKind::RemovePinFromNet {
@@ -2622,7 +2608,7 @@ fn run(
                     if b.board().pads().iter().any(|p| p.net == Some(*board)) {
                         return Err("the net still has pins".into());
                     }
-                    b.remove(*board).map(|_| ()).ok_or("net is gone".into())
+                    crate::net_members::remove_net(design, b, *board)
                 }
                 ChangeKind::AddRule {
                     rule,
@@ -2724,26 +2710,7 @@ fn run(
                         b.add_to_component_class(class, member);
                         Ok(())
                     }
-                    ClassKind::Net => {
-                        let n = b
-                            .board()
-                            .net_by_name(member)
-                            .map(|n| n.id)
-                            .ok_or_else(|| format!("unknown net {member}"))?;
-                        let id = b
-                            .board()
-                            .net_classes()
-                            .iter()
-                            .find(|c| c.name == *class)
-                            .map(|c| c.id)
-                            .ok_or_else(|| format!("unknown net class {class}"))?;
-                        if let Some(c) = b.net_class_mut(id) {
-                            if !c.nets.contains(&n) {
-                                c.nets.push(n);
-                            }
-                        }
-                        Ok(())
-                    }
+                    ClassKind::Net => crate::net_members::add(b, class, member, &transferred),
                     ClassKind::DiffPair => {
                         let cl = b
                             .board()
@@ -2772,16 +2739,7 @@ fn run(
                             b.remove_from_component_class(class, member);
                         }
                         ClassKind::Net => {
-                            let n = b.board().net_by_name(member).map(|n| n.id);
-                            let id = b
-                                .board()
-                                .net_classes()
-                                .iter()
-                                .find(|c| c.name == *class)
-                                .map(|c| c.id);
-                            if let (Some(n), Some(c)) = (n, id.and_then(|id| b.net_class_mut(id))) {
-                                c.nets.retain(|x| *x != n);
-                            }
+                            crate::net_members::remove(b, class, member);
                         }
                         ClassKind::DiffPair => {
                             b.remove_from_diff_pair_class(class, member);
@@ -2800,21 +2758,17 @@ fn run(
                     if b.board().diff_pairs().iter().any(|p| p.name == *name) {
                         return Err(format!("differential pair {name} exists already"));
                     }
-                    let (p, n) = pair_nets(b.board(), positive, negative, None)?;
+                    let (p, n) = crate::pair_changes::free_nets(b.board(), positive, negative)?;
                     b.add_diff_pair(name, p, n);
                     Ok(())
                 }
-                ChangeKind::ChangeDiffPair {
-                    board,
-                    positive,
-                    negative,
-                    ..
-                } => {
-                    let (p, n) = pair_nets(b.board(), positive, negative, Some(*board))?;
-                    let x = b.diff_pair_mut(*board).ok_or("pair is gone")?;
-                    x.positive = p;
-                    x.negative = n;
-                    Ok(())
+                ChangeKind::ChangeDiffPair { board, .. } => {
+                    if let Some(why) = pairs.as_ref().and_then(|p| p.get(&c.id)) {
+                        return Err(why.clone());
+                    }
+                    b.diff_pair_mut(*board)
+                        .map(|_| ())
+                        .ok_or("pair is gone".into())
                 }
                 ChangeKind::RemoveDiffPair { board, name } => {
                     b.remove(*board).ok_or("pair is gone")?;
@@ -2876,36 +2830,6 @@ fn apply_class_renames(b: &mut tr_model::BoardBuilder, renames: &[(String, Strin
     for (i, (_, to)) in renames.iter().enumerate() {
         b.rename_component_class_member(&format!("\u{1}{i}"), to);
     }
-}
-
-/// The two nets of a pair by name: both known, different, and in no other pair than `own`.
-fn pair_nets(
-    board: &Board,
-    positive: &str,
-    negative: &str,
-    own: Option<DiffPairId>,
-) -> Result<(NetId, NetId), String> {
-    let id = |name: &str| {
-        board
-            .net_by_name(name)
-            .map(|n| n.id)
-            .ok_or_else(|| format!("unknown net {name}"))
-    };
-    let (p, n) = (id(positive)?, id(negative)?);
-    if p == n {
-        return Err("a pair needs two different nets".into());
-    }
-    for x in board.diff_pairs().iter().filter(|x| Some(x.id) != own) {
-        for (net, name) in [(p, positive), (n, negative)] {
-            if x.positive == net || x.negative == net {
-                return Err(format!(
-                    "net {name} is in differential pair {} already",
-                    x.name
-                ));
-            }
-        }
-    }
-    Ok((p, n))
 }
 
 /// A via of a footprint that sits on a pad of its component is copper of that pad's net (QUEUE Q-096 phase 5: a

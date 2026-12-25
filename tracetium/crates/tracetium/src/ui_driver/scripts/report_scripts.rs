@@ -10,8 +10,8 @@ pub(super) fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
 }
 
 /// Both commands of the Reports menu: off without a board, then Board Information… with its tables and
-/// Export CSV, Net Lengths… with a click on a net that selects its copper and a sort by a head. The install tests
-/// read the written CSV files.
+/// both exports, Net Lengths… with a click on a net that selects its copper and a sort by a head. The install tests
+/// read the written files.
 fn board_reports(arg: &str) -> Vec<(String, Step)> {
     let k = |what: &str, s: Step| (c(what), s);
     let click = |label: &str| (c(label), Step::Click(c(label)));
@@ -51,6 +51,8 @@ fn board_reports(arg: &str) -> Vec<(String, Step)> {
         sees("Surface pads | "),
         click("Export CSV"),
         sees("Board Information written · 6 files"),
+        click("Export Excel"),
+        sees("Board Information written · 1 file"),
         k(
             "Board Information in front",
             Step::ClickContains(c("Surface pads | ")),
@@ -74,5 +76,7 @@ fn board_reports(arg: &str) -> Vec<(String, Step)> {
         sees("GND | "),
         click("Export CSV"),
         sees("Net Lengths written · 3 files"),
+        click("Export Excel"),
+        sees("Net Lengths written · 1 file"),
     ]
 }

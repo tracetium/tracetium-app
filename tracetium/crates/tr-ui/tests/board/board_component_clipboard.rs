@@ -197,3 +197,65 @@ fn ctrl_c_ctrl_v_pastes_a_component_with_its_parts_and_save_keeps_it() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The board file as RefEDA writes it when its parts were placed by hand: no `SOURCE…` key in a component record.
+fn without_schematic_sources(path: &std::path::Path) {
+    use std::io::{Read, Write};
+    const DATA: &str = "/Components6/Data";
+    let mut c = cfb::open_rw(path).unwrap();
+    let mut old = Vec::new();
+    c.open_stream(DATA).unwrap().read_to_end(&mut old).unwrap();
+    let (mut new, mut at) = (Vec::new(), 0);
+    while at < old.len() {
+        let n = u32::from_le_bytes(old[at..at + 4].try_into().unwrap()) as usize;
+        let rec = String::from_utf8_lossy(&old[at + 4..at + 4 + n]).to_string();
+        let keep = rec.split('|').filter(|kv| !kv.starts_with("SOURCE"));
+        let mut rec = keep.collect::<Vec<_>>().join("|");
+        if !rec.ends_with('\0') {
+            rec.push('\0');
+        }
+        new.extend((rec.len() as u32).to_le_bytes());
+        new.extend(rec.as_bytes());
+        at += 4 + n;
+    }
+    c.create_stream(DATA).unwrap().write_all(&new).unwrap();
+    c.flush().unwrap();
+}
+
+/// Ctrl+C, Ctrl+V and Ctrl+S on a part placed by hand (no link to a schematic): the save was refused and the file
+/// stayed as it was. A second copy after the save is saved too.
+#[test]
+fn a_pasted_component_without_a_schematic_link_is_saved() {
+    let dir = std::env::temp_dir().join(format!("tr-ui-comp-nolink-{}", std::process::id()));
+    let prj = tr_io_refeda::sample::write_sample_project(&dir).unwrap();
+    without_schematic_sources(&dir.join(DOC));
+    let mut app = TracetiumApp::new();
+    app.open_project(&prj).unwrap();
+    app.open_document(DOC);
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .with_step_dt(0.005)
+        .build_ui_state(|ui, app: &mut TracetiumApp| app.ui(ui), app);
+    h.run();
+    let view = *h.state().project.as_ref().unwrap().views.get(DOC).unwrap();
+    let r1 = board(&h).component_by_designator("R1").unwrap().clone();
+    assert!(r1.source.is_none());
+    let count = board(&h).components().len();
+    for turn in 1..=2 {
+        click(&mut h, view.to_screen(Point::new(mil(570.0), mil(600.0))));
+        ctrl(&mut h, egui::Key::C);
+        let target = Point::new(r1.position.x, r1.position.y + mm(6.0 * turn as f64));
+        h.hover_at(view.to_screen(target));
+        h.run();
+        ctrl(&mut h, egui::Key::V);
+        click(&mut h, view.to_screen(target));
+        assert_eq!(board(&h).components().len(), count + turn);
+        ctrl(&mut h, egui::Key::S);
+        let p = h.state().project.as_ref().unwrap();
+        assert!(!p.is_dirty(DOC), "save {turn}");
+        let (back, _) = tr_io_refeda::pcbdoc::read_pcbdoc(&dir.join(DOC)).unwrap();
+        assert_eq!(back.components().len(), count + turn, "save {turn}");
+        assert!(back.components().iter().all(|c| c.source.is_none()));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

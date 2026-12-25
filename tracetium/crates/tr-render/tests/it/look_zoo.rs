@@ -524,6 +524,42 @@ fn an_off_sheet_connector_draws_its_chevrons() {
     );
 }
 
+/// The name of a power port was drawn at a distance of our own. Measured with fonts 10 and 20: the text box is
+/// horizontal, centred on the axis of the port, and starts 200 mil from the hot spot of a Power Ground that points down
+/// and 220 mil from one that points right.
+#[test]
+fn the_name_of_a_power_port_starts_at_the_measured_distance() {
+    let port = |id: u32, x: f64, text: &str, orientation: u8| {
+        let mut o = at(id, SchKind::PowerPort, x, 3000.0);
+        o.text = text.into();
+        o.style = 4;
+        o.orientation = orientation;
+        o
+    };
+    let sheet = sheet(vec![
+        port(1, 1000.0, "ZOO_DOWN", 3),
+        port(2, 3000.0, "ZOO_RIGHT", 0),
+    ]);
+    let (texts, _) = painted_texts(&sheet);
+    let place = |t: &str| texts.iter().find(|(s, _)| s == t).unwrap().1;
+    let (down, right) = (place("ZOO_DOWN"), place("ZOO_RIGHT"));
+    // a text is given by the middle of its left edge
+    let box_ = |id: u32| {
+        let o = sheet.objects.iter().find(|o| o.id == SchId(id)).unwrap();
+        tr_render::pick::extent_box(&sheet, o).unwrap()
+    };
+    assert!((right.0 - 3220.0).abs() < 3.0, "{right:?}");
+    assert!((right.1 - 3000.0).abs() < 3.0, "{right:?}");
+    let half = (1000.0 - down.0).abs();
+    assert!(half > 100.0 && down.1 < 2800.0, "{down:?}");
+    // the frame reaches as far below the text's middle as the text's top lies above it
+    let low = box_(1).min.y as f64 / tr_model::units::mil(1.0) as f64;
+    assert!(
+        (down.1 - low - (2800.0 - down.1)).abs() < 6.0,
+        "{down:?} {low}"
+    );
+}
+
 /// Q-428: a sheet whose record has `ReferenceZonesOn=T` was drawn with reference zones; the key switches them off. The
 /// object is the sheet record itself, so it is not a row of `cases()`.
 #[test]
@@ -855,4 +891,77 @@ fn a_track_on_each_mechanical_layer_has_the_measured_colour() {
     assert_eq!(output(32), Color32::BLACK);
     assert_eq!(output(0), rgb(MEASURED[0]));
     assert_eq!(output(u16::MAX), rgb(MEASURED[2]));
+}
+
+/// The copper of a pad was drawn around its hole although the file sets it beside the hole. Expected, measured in the
+/// reference tool: a shift of 15 / 7 mil on a pad turned by 30° puts the copper 9.49 / 13.56 mil from the hole.
+#[test]
+fn a_pad_with_its_hole_off_the_middle_is_drawn_so() {
+    use tr_model::{Hole, PadShape, PadShapeKind};
+    let mut b = tr_model::BoardBuilder::new(2, mil(62.0));
+    let shape = PadShape::Simple {
+        kind: PadShapeKind::Rect,
+        size_x: mil(100.0),
+        size_y: mil(60.0),
+        offset: Point::mil(15.0, 7.0),
+    };
+    let hole = Hole::round(mil(24.0), true);
+    let id = b.add_th_pad(None, "1", Point::mil(500.0, 500.0), shape, hole, None);
+    b.pad_mut(id).unwrap().rotation = 30.0;
+    let scene = tr_render::board::build_scene(&b.build());
+    let middle = |m: &tr_render::board::LayerMesh| {
+        [0, 1].map(|axis| {
+            let all = m.pos.iter().map(|p| p[axis]);
+            let (lo, hi) = (
+                all.clone().fold(f64::MAX, f64::min),
+                all.fold(f64::MIN, f64::max),
+            );
+            (lo + hi) / 2.0
+        })
+    };
+    let hole = middle(&scene.holes);
+    let lands = scene.layers.iter().filter(|m| m.pos.len() >= 4);
+    let mut seen = 0;
+    for land in lands {
+        let at = middle(land);
+        for (axis, want) in [9.49, 13.56].into_iter().enumerate() {
+            let got = (at[axis] - hole[axis]) / mil(1.0) as f64;
+            assert!(
+                (got - want).abs() < 0.02,
+                "{:?}: {got} mil, {want}",
+                land.layer
+            );
+        }
+        seen += 1;
+    }
+    assert!(seen > 0, "the pad is drawn");
+}
+
+/// An elliptical arc ended beside its place: its angles are the directions of its ends from the centre, not the
+/// parameter of the ellipse. Measured with the radii 400 and 250: the end at 30 degrees is 294 right of the centre
+/// and 170 above it.
+#[test]
+fn an_elliptical_arc_ends_in_the_direction_of_its_angle() {
+    for (from, to, first, last, over_the_top) in [
+        (0.0, 30.0, (400.0, 0.0), (294.0, 170.0), false),
+        (30.0, 180.0, (294.0, 170.0), (-400.0, 0.0), true),
+        (210.0, 330.0, (-294.0, -170.0), (294.0, -170.0), false),
+        (0.0, 360.0, (400.0, 0.0), (400.0, 0.0), true),
+        (90.0, 90.0, (0.0, 250.0), (0.0, 250.0), true),
+    ] {
+        let mut o = at(1, SchKind::EllipticalArc, 1000.0, 1000.0);
+        (o.radius, o.radius2) = (mil(400.0), mil(250.0));
+        (o.start_angle, o.end_angle) = (from, to);
+        let scene = painted(&sheet(vec![o]));
+        let points: Vec<_> = scene.paths.iter().flat_map(|p| &p.points).collect();
+        let near = |p: &(f64, f64), q: (f64, f64)| {
+            (p.0 - 1000.0 - q.0).abs() < 1.0 && (p.1 - 1000.0 - q.1).abs() < 1.0
+        };
+        assert!(near(points[0], first), "{from}: {:?}", points[0]);
+        let end = points.last().unwrap();
+        assert!(near(end, last), "{to}: {end:?}");
+        // the drawn points stand up to 6 degrees apart, 1.4 of 250 below the top
+        let top = points.iter().map(|p| p.1 - 1000.0).fold(-250.0, f64::max);
+        assert_eq!(top > 248.0, over_the_top, "{from} {to}: {top}");
+    }
 }

@@ -1,10 +1,10 @@
-//! Library tools (R14, QUEUE Q-300): `footprint_wizard` = Tools › IPC Compliant Footprint Wizard… › Finish without the
+//! Library tools: `footprint_wizard` = Tools › IPC Compliant Footprint Wizard… › Finish without the
 //! window. The input is typed into the wizard's own fields ([`WizardSpec`]), the window's maths makes the footprint and
 //! the window's Finish writes it ([`OpenProject::add_generated_footprint`]); a project without footprint library gets
 //! a new one ([`OpenProject::new_footprint_library`]). Nothing here computes a pad.
-//! `import_library_items` (Q-301 step 4) = a `.kicad_mod` footprint file imported into a project PcbLib
+//! `import_library_items` = a `.kicad_mod` footprint file imported into a project PcbLib
 //! ([`OpenProject::import_footprint`]); a `.kicad_sym` symbol file goes to [`crate::library_symbol::import_symbols`]
-//! (Q-301 step 7). Every library tool is dispatched from session.rs by ONE arm ([`handles`]).
+//! Every library tool is dispatched from session.rs by ONE arm ([`handles`]).
 use crate::safety;
 use crate::session::{failed, ok, ToolError, ToolResult};
 use serde_json::{json, Map, Value};
@@ -259,7 +259,7 @@ pub fn footprint_wizard(app: &mut TracetiumApp, args: &Value) -> ToolResult {
     )
 }
 
-/// The tool `import_library_items` (R14 phase 2; `.kicad_sym` → [`crate::library_symbol::import_symbols`]): the footprint of a `.kicad_mod` file (read only, anywhere, size
+/// The tool `import_library_items` (`.kicad_sym` → [`crate::library_symbol::import_symbols`]): the footprint of a `.kicad_mod` file (read only, anywhere, size
 /// capped by its reader) → a new footprint in a PcbLib of the project (`library`, else the first; none → a new
 /// `<project>.PcbLib`, joined to the project). Never overwrites; what the library cannot take is named in `losses`.
 pub fn import_library_items(app: &mut TracetiumApp, args: &Value) -> ToolResult {

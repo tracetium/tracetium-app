@@ -82,7 +82,7 @@ pub fn summary(file: &str, f: &was::WasFile, o: &was::Outcome) -> String {
 
 impl crate::TracetiumApp {
     /// The folder of the open project.
-    fn project_folder(&self) -> Option<PathBuf> {
+    pub(crate) fn project_folder(&self) -> Option<PathBuf> {
         self.project
             .as_ref()
             .and_then(|p| p.file.parent().map(Path::to_path_buf))

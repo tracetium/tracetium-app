@@ -8,25 +8,46 @@
 //! * [`schdoc`] – SchDoc (OLE compound file, stream `FileHeader`) → [`tr_model::sch::Sheet`].
 
 pub mod blank;
+pub mod board_footprint;
+mod dimension_words;
+mod hole_masks;
+mod model_checksum;
+mod moved_conductors;
 pub mod outjob;
+mod own_connect;
 pub mod pcbdoc;
+mod pcbdoc_dims;
+mod pcbdoc_follow;
 pub mod pcbgrid;
 pub mod pcblib;
 pub mod pcbwrite;
+mod pcbwrite_connections;
+mod pcbwrite_dims;
+mod pcbwrite_lists;
 mod pcbwrite_nets;
 mod pcbwrite_origin;
 mod pcbwrite_params;
 mod pcbwrite_remove;
 mod pcbwrite_rules;
+mod pcbwrite_snap;
+mod pcbwrite_stats;
+mod pcbwrite_templates;
+mod polygon_name;
 pub mod project;
+pub mod project_variants;
 pub mod records;
 pub mod sample;
+pub mod sample_channels;
+pub mod sample_dims;
+pub mod sample_pads;
 pub mod schdoc;
 pub mod schlib;
+pub mod schlib_build;
 pub mod sheetpage;
 pub mod smartunion;
 pub mod storage;
 pub mod temp;
+mod unicode_keys;
 
 /// Reader error.
 #[derive(Debug)]

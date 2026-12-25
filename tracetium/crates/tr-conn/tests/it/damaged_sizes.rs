@@ -121,7 +121,9 @@ fn a_port_too_wide_for_the_coordinate_range_connects_at_its_location() {
 
 #[test]
 fn a_sheet_entry_outside_the_coordinate_range_is_left_out() {
-    for style in 0..4 {
+    // the whole range, and what a reader holds a too large `DistanceFromTop` at (32 bits of 100 mil)
+    let held = mil(100.0) * i64::from(i32::MAX);
+    for (style, radius) in (0..4).flat_map(|s| [(s, HUGE), (s, held), (s, -held)]) {
         let mut b = two_resistors();
         let mut s = B::obj(SchKind::SheetSymbol, 5000.0, -5000.0);
         s.corner = Some(Point::mil(6000.0, -6000.0));
@@ -130,7 +132,7 @@ fn a_sheet_entry_outside_the_coordinate_range_is_left_out() {
         e.owner = Some(s);
         e.name = "IN".into();
         e.style = style;
-        e.radius = HUGE;
+        e.radius = radius;
         b.add(e);
         assert_said(&compiled(&b.sheet("Main.SchDoc")), "sheet entry IN");
     }

@@ -160,9 +160,8 @@ impl ParamManager {
                 .on_disabled_hover_text(finish)
                 .clicked()
             {
-                self.commit();
-                ask.apply = self.pending();
-                ask.close = true;
+                ask.close = self.commit_to_close();
+                ask.apply = ask.close && self.pending();
             }
             if ui
                 .add_enabled(some && !form, egui::Button::new("Apply"))
@@ -188,7 +187,9 @@ impl ParamManager {
             return;
         };
         let (mut done, mut cancel) = (false, false);
-        let ok = self.column_name(f.rename, &f.name);
+        let ok = self
+            .column_name(f.rename, &f.name)
+            .and_then(|n| self.storable(&n, &f.value));
         ui.horizontal(|ui| {
             let title = match f.rename {
                 Some(c) => format!("New name of {}", self.columns[c].name),

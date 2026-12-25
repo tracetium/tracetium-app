@@ -973,6 +973,41 @@ fn flipped_body_is_turned_over_about_the_flip_axis() {
     assert_eq!(back.side, Side::Top);
 }
 
+/// Q-493, measured in the reference tool: with `r` = the angle of the model on a part at 0° on the top side and `c` =
+/// the angle of the part, ROTZ is r + c on the top side and r - c on the bottom side, however the part got there.
+#[test]
+fn a_model_on_the_bottom_side_turns_against_its_part() {
+    let measured = [
+        // c, top r = 0, bottom r = 0, top r = 30, bottom r = 30
+        (0.0, 0.0, 0.0, 30.0, 30.0),
+        (90.0, 90.0, 270.0, 120.0, 300.0),
+        (180.0, 180.0, 180.0, 210.0, 210.0),
+        (270.0, 270.0, 90.0, 300.0, 120.0),
+        (37.0, 37.0, 323.0, 67.0, 353.0),
+    ];
+    for (c, top0, bottom0, top30, bottom30) in measured {
+        for (r, top, bottom) in [(0.0, top0, bottom0), (30.0, top30, bottom30)] {
+            let mut b = BoardBuilder::new(2, mm(1.6));
+            let at = Point::mm(12.0, 15.0);
+            let part = b.add_component("C1", "C0603", at, 0.0, Side::Top);
+            let model = BodyModel::Step {
+                model_id: "m".into(),
+            };
+            let layer = Layer::Mechanical(1);
+            let body = b.add_body(Some(part), layer, Side::Top, model, at, [90.0, 0.0, r], 0);
+            let angle = |b: &BoardBuilder| b.board().bodies().get(body).unwrap().rotation;
+            b.rotate_component(part, at, c);
+            assert_eq!(angle(&b), [90.0, 0.0, top]);
+            b.rotate_component(part, at, -c);
+            b.flip_component(part, at.x);
+            let now = b.board().component(part).unwrap().rotation;
+            b.rotate_component(part, at, c - now);
+            assert_eq!(b.board().component(part).unwrap().rotation, c);
+            assert_eq!(angle(&b), [90.0, 0.0, bottom], "{c} {r}");
+        }
+    }
+}
+
 #[test]
 fn props_flag_reads_every_true_spelling() {
     // schematic records write `T`, PcbDoc records `TRUE` (R20261103T1313: upper-case TRUE read as false before)
@@ -1037,4 +1072,48 @@ fn pour_settings_q099_fields_default_and_helpers() {
     let mut solid = PourFill::Solid;
     solid.set_hatch_mode(HatchMode::Vertical);
     assert_eq!((solid, solid.hatch_mode()), (PourFill::Solid, None));
+}
+
+/// Q-438: the corner cuts RefEDA writes for octagonal pads, in mil, and those of a chamfered pad.
+#[test]
+fn cut_corners_of_octagonal_and_chamfered_pads() {
+    for (x, y, cut) in [
+        (80.0, 80.0, 20.0),
+        (40.0, 40.0, 10.0),
+        (100.0, 60.0, 15.0),
+        (60.0, 100.0, 15.0),
+        (200.0, 40.0, 10.0),
+    ] {
+        let (hx, hy) = (x / 2.0, y / 2.0);
+        assert_eq!(
+            PadShapeKind::Octagon.cut_rect(x, y),
+            [
+                (-hx, -hy + cut),
+                (-hx + cut, -hy),
+                (hx - cut, -hy),
+                (hx, -hy + cut),
+                (hx, hy - cut),
+                (hx - cut, hy),
+                (-hx + cut, hy),
+                (-hx, hy - cut),
+            ]
+        );
+    }
+    let top_right = PadShapeKind::Chamfered {
+        chamfer_pct: 50,
+        corners: 0b0010,
+    };
+    assert_eq!(
+        top_right.cut_rect(4.0, 2.0),
+        [
+            (-2.0, -1.0),
+            (2.0, -1.0),
+            (2.0, 0.5),
+            (1.5, 1.0),
+            (-2.0, 1.0)
+        ]
+    );
+    let sharp = [(-2.0, -1.0), (2.0, -1.0), (2.0, 1.0), (-2.0, 1.0)];
+    assert_eq!(PadShapeKind::Rect.cut_rect(4.0, 2.0), sharp);
+    assert_eq!(PadShapeKind::Octagon.corner_cut(0.0), None);
 }

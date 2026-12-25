@@ -12,11 +12,12 @@ already known, and without a surprise: nothing runs by itself (D-049), nothing i
 
 | First version (DC) | Later | Not planned here |
 |---|---|---|
-| panel with rails, sources, loads, limits | impedance over frequency, target impedance (needs PDN-4) | signal integrity |
-| voltage map and current density map | proposal of capacitor values and counts | full-wave 3D |
+| panel with rails, sources, loads, limits | capacitors proposed at places the board does not have | signal integrity |
+| voltage map and current density map | impedance of planes with slots, of more than one plane pair | full-wave 3D |
 | current arrows, probe | heat of the copper fed back into its temperature | thermal simulation |
 | tables of pins, vias, rails, violations | comparison of two runs, what-if edits | automatic changes of copper |
 | report file, MCP tools | map in the 3D view | |
+| impedance over frequency against a target, proposal of capacitors (section 3.10), MCP tools for both | | package and die of the load |
 
 Release (maintainer, 2026-12-23): Nightly first; part of a public release only after a check on a real board.
 
@@ -153,6 +154,30 @@ without a limit.
 | O2 | Content in this order: result per rail, violations, picture of each map, tables, inputs, limits with the words `Estimate - change it to the value of your design` where the user did not confirm them, assumptions, detail and residual, version | K: all headings present; the words appear for each unconfirmed limit and only there; the same result gives the same bytes apart from the date line |
 | O3 | A result that is `Outdated` is named so in the first line | K |
 
+### 3.10 Impedance
+
+`Impedance` stands after the steps of the strip, as it needs only step 1: how large is the impedance the load sees between
+10 kHz and 1 GHz, and where is it above the target? The planes, vias and capacitors come from the board
+(`tr-pdn-ac-extract`), the numbers from `tr-pdn-ac`. The input is kept per supply in the `.TrPdn` file.
+
+| Id | Element | Acceptance |
+|---|---|---|
+| Z1 | Lists `Supply`, `Return`, `Load`, `Seen from` (when the load reaches the planes through several vias) | S: the load is chosen from the parts that are on both nets |
+| Z2 | `Calculate Impedance` reads the board, then calculates; on the worker thread, with `Cancel` and Esc | K: the same numbers as the calculation alone; far below the resonances the numbers of the parts in parallel, worked out in the test; a cancelled run gives nothing |
+| Z3 | A value neither the board nor the user gives (ESR, ESL, loss tangent, output of a regulator) is `missing`, named at the button, and there is no curve | K: both missing values of the test are named; S: the button is off until they are typed |
+| Z4 | Capacitors with equal values and equal evidence share one set of fields; the reason why they are capacitors stands under their names; the tick leaves a part out; a part that only its designator calls a capacitor is asked about; a place without a part is not calculated | K: C2 to C4 together, C5 not fitted; one value for three parts is one Undo step |
+| Z5 | Chart with logarithmic axes: curve, peaks (filled) and dips (open), target line, shaded frequencies above the target; the pointer reads the nearest point. Below it in words: highest value, bands above the target, resonances, cautions of the calculation | S: `Above the target of 82.5 mOhm from 10 kHz to 169.8 kHz` |
+| Z6 | `Target`: voltage (from step 2 when empty), ripple, current step. Without them the curve is drawn and not judged | K: another target does not make the result outdated |
+| Z7 | A change of the board or a value marks the result `Outdated`; the board is read again only when it or what is read from it changed | K |
+| Z8 | `Capacitor Proposal`: free places (parts that are not fitted, and parts the user has unticked), parts of the rail with all values known, `Add Part` for others with name, capacitance, ESR and ESL; `Propose Capacitors` on the worker thread | K: the same choice as the search of `tr-pdn-ac` alone; a missing value, target or place is named; a cancelled search gives nothing. S: 10 µF at C5 brings the rail below 82.5 mOhm from 100 kHz to 2 MHz |
+| Z9 | The proposal says per capacitor its resonance and the worst place before and after it, what was tried and not needed, and from which frequency no part at these places can help. A target that is not reached is said, never as proof that there is no solution. The chart shows the rail with the proposal dashed | K: board and setup are the same before and after |
+| Z10 | `Write Report…` writes `Project Outputs for <project>/Impedance - <board>.html` with every rail whose result fits: chart, bands above the target, parts, proposal, assumptions, formulas. The page of section 3.9 holds the same section. An outdated rail is not written; Messages names it | K, S: the file exists and holds the proposal; without a result of now the button is disabled |
+| Z11 | A new result scrolls to the chart; drawing the panel never changes the setup | K |
+| Z12 | A rail whose impedance is outdated is named in the report instead of shown; a proposal says what it does not check | K |
+
+Limits of the model, said beside the button: the supply and the return are one pair of planes, taken as a rectangle of the
+same area; other layers, slots, and the package and die of the load are not in it.
+
 ## 4. MCP tools
 
 Names and answers follow `docs/mcp.md`: board coordinates in mm, one undo step per change, plain words for errors.
@@ -161,16 +186,22 @@ Names and answers follow `docs/mcp.md`: board coordinates in mm, one undo step p
 |---|---|---|---|
 | `power_get_setup` | rails, devices, limits, proposals with their reason, which limits are estimates, what is still missing | the panel, steps 1 to 3 | a board without setup answers with proposals and an empty rail list |
 | `power_set_setup` | sets rails, devices and limits; only what is named changes | editing the panel | one undo step; an unknown net or pin is refused by name, nothing changes |
+| `power_get_impedance` | input, missing values and results of a rail, outdated ones marked | Impedance part (section 3.10) | reading makes no setup and no step |
+| `power_set_impedance` | changes the input of a rail; only what is named changes | its fields | one undo step; an unknown name is refused, nothing changes |
+| `power_run_impedance` | reads the board and calculates; the answer comes when the worker is done | Calculate Impedance | the numbers of the panel; a missing value is named and nothing is calculated; a cancel is told |
+| `power_propose_capacitors` | the capacitor proposal with reasons | Propose Capacitors | the proposal of the panel; board and setup stay as they are |
 | `power_analyse` | runs the DC analysis, returns rails, violations, assumptions and the worst 20 pins and vias | Run Analysis | same numbers as the panel; missing data is an error that lists every missing item |
 | `power_result` | more rows of a table, or voltage and density at a point | tables, probe | `outdated: true` after a change of the board |
 | `power_show_map` | shows a map on a layer, so that the picture tool can look at it | map switch | the panel shows the chosen map |
 
-`power_analyse` runs only on request, like the button. A reply never calls a rail good when no limit is set,
-and it says when the verdict rests on an estimate.
+`power_analyse`, `power_result` and `power_show_map` do not exist yet. `power_analyse` runs only on request, like the
+button. A reply never calls a rail good when no limit is set, and it says when the verdict rests on an estimate.
 
 ## 5. Texts that protect the user
 
 - Beside every result: `DC only - no ripple, no noise, no heating by the current itself`.
+- With every result, in the panel and in the report, until a measured board has confirmed the calculation:
+  `Beta: checked against hand calculations, not yet against a measured board.`
 - Every assumption of the extractor and the solver (default plating, slots as round holes, islands without a pin, current
   split over several pins) is a row of T5 in plain words; the panel shows their number beside the result.
 - Accuracy: no percentage is promised in the window until the reference cases (`tr-pdn-cases`) pass on the shipped solver.
@@ -181,10 +212,31 @@ Synthetic board `sample_pdn`: two layers, 35 µm; connector J1 (3.3 V, ground), 
 50 mm, a layer change with four vias, a ground pour. It has the geometry of the cases `dc-supply-loop` and `dc-via-row`,
 so the expected drop is known from `tr-pdn-cases`.
 
-Script `pdn` (both install tests): File › Open Project… → open the board → Tools › `Power Analysis…` → tick `P3V3`, return
-`GND` → current of U1 `2 A` → `Run Analysis` → `Current Density` → table `Rails`, double-click → `Write Report…` → File › Save.
-Checks: drop at U1 within 1 % of the stored value, report file present, `.PcbDoc` bytes unchanged.
-A second script `pdnerr` opens the track, runs again and expects the sentence of X3 and `Show Gap`.
+In tests it is `tr_pdn_cases::sample_board`; as a file it is `Power/Power.PcbDoc` of the sample folder
+(`tracetium --write-sample`). A test compares the two.
+
+Script `pdn` (both install tests): File › Open Project by Path… → open the board → Tools › `Power Analysis…` → tick `P3V3`,
+return `GND` → J1 a Voltage Source of `3.3 V`, U1 a Load of `2 A`, `Via plating` `25 µm` → `Run Analysis` → `Current Density`
+→ table `Rails`, double-click → `Write Report…` → File › Save. Checks: both drops in the report within 1 % of the stored
+values, setup file present, board file not written.
+A second script `pdnerr` deletes the ground pour (deleting the track is not enough: U1 has a second supply pin), runs again
+and expects the sentence of X3 and `Show Gap`; after Undo the first result fits again.
+A third script `pdnsch` runs on `PowerSheets/PowerSheets.PrjPcb`, the same board with a schematic of two sheets: the
+power ports give the nets (`Tick 2 Proposed`), the pins of type Power give the load, the drops are the same.
+A fourth script `pdnz` runs on `PowerPlanes/PowerPlanes.PrjPcb`: 40 mm x 20 mm of `P3V3` over `GND`, regulator U2, load U1,
+C1 of 10 µF, C2 to C4 of 100 nF and C5, which is not fitted. It goes through section 3.10 from the first reading, which
+names the missing values, to the curve and the saved setup.
+
+With a schematic the pins of a part and their nets come from there, the copper from the board. Where the two differ:
+
+- a pad that the board has on an analysed net and the schematic elsewhere carries no current; T5 names it under
+  `Schematic and board differ`,
+- a pin that the schematic has on an analysed net and the board elsewhere, or a part the board does not have under that
+  designator, gives no result; the sentence names the pin,
+- a net the board does not have keeps `Run Analysis` off; the sentence beside it names the net.
+
+A pad without a name belongs to no pin, with or without a schematic: it carries no current and T5 names it under
+`Copper to look at`.
 
 ## 7. Usability review of this design
 
@@ -200,6 +252,17 @@ Reviewed on paper with the desktop UX procedure (G27); it is repeated on the run
 | 6 | An old map on a changed board misleads | visibility of state | major | X4 |
 | 7 | `OK` without a limit, or against a limit nobody confirmed, reads as approval | match with the user's world | major | states `No limit` and `OK (estimate)` |
 | 8 | Red to green scale fails with colour vision deficiency | accessibility | major | M4 |
+
+Repeated on the running application (window 1280 × 800, panel docked beside Properties, about 220 points wide):
+
+| # | Finding | Gate | Severity | Answer |
+|---|---|---|---|---|
+| 9 | The fields for voltage and current lay right of the panel's edge; the footer asked for a value nobody saw | recognition over recall | blocker | in a narrow panel the pins and each field have lines of their own |
+| 10 | The marks and buttons of the limits and the reason of a proposed net were cut off the same way | visibility of state | major | they stand below their field or net in a narrow panel |
+| 11 | After the source was added the list of parts folded and nothing said that a load is needed | D7 | major | the list stays open and the text asks for a Load |
+| 12 | A new part needs a value at once, its field had to be looked for | flexibility | minor | its first field takes the keyboard |
+| 13 | A net named `P3V3` was not proposed | match with the user's world | major | a sign written as the letter P or N is read |
+| 14 | `Drop in %` pushes `State` out of sight in a narrow panel | visibility of state | minor | open: scroll or widen the panel; a row over a limit is red |
 
 The setup is a file of its own beside the project (`.TrPdn`, Q-413), so gate D3 (File › New / Open) applies: E5 to E7.
 

@@ -1,6 +1,6 @@
 //! Q-503: Reports › Board Information… and Reports › Net Lengths…, two windows of tables that only read the board.
 //!
-//! A click on a row shows its objects on the board, a click on a head sorts, Export CSV writes every table of the
+//! A click on a row shows its objects on the board, a click on a head sorts, Export CSV and Export Excel write every table of the
 //! window into `Project Outputs for <project>/`. The tables follow the board: an edit, an undo and a change of the
 //! length unit (Q) read them again. Which tables, columns and states there are is our own choice; how the reference
 //! tool reports the same things is UNVERIFIED.
@@ -11,6 +11,7 @@ use egui::{Align2, RichText, Sense, TextStyle, Ui};
 use tr_model::units::{mm, Point, Rect};
 use tr_model::{Board, NetId, ObjectId, PolygonId};
 
+use crate::spreadsheet_csv::marked;
 use crate::theme::palette;
 
 mod board_info;
@@ -25,6 +26,13 @@ pub use table::{Cell, Place, Row, Table, Unit};
 pub enum Report {
     BoardInformation,
     NetLengths,
+}
+
+/// What the tables of a window are written as.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Format {
+    Csv,
+    Excel,
 }
 
 impl Report {
@@ -106,7 +114,7 @@ impl ReportWindow {
 #[derive(Default)]
 struct Asked {
     place: Option<Place>,
-    export: bool,
+    export: Option<Format>,
 }
 
 /// Why the two commands are not available without a board.
@@ -203,8 +211,8 @@ impl crate::TracetiumApp {
             if let Some(place) = &asked.place {
                 self.show_report_place(&w.doc, place);
             }
-            if asked.export {
-                self.export_board_report(&w);
+            if let Some(format) = asked.export {
+                self.export_board_report(&w, format);
             }
             if open {
                 *self.board_report_slot(report) = Some(w);
@@ -259,8 +267,9 @@ impl crate::TracetiumApp {
         self.open_document(doc);
     }
 
-    /// Write every table of the window as `<report> - <board> - <table>.csv`; the written files.
-    pub fn export_board_report(&mut self, w: &ReportWindow) -> Vec<PathBuf> {
+    /// Write the tables of the window: as CSV one file each, `<report> - <board> - <table>.csv`, or as one Excel
+    /// workbook with a sheet for each, `<report> - <board>.xlsx`. The written files.
+    pub fn export_board_report(&mut self, w: &ReportWindow, format: Format) -> Vec<PathBuf> {
         let Some(p) = self.project.as_ref() else {
             return Vec::new();
         };
@@ -271,10 +280,26 @@ impl crate::TracetiumApp {
         let dir = p.dir.join(format!("Project Outputs for {}", stem(&p.file)));
         let board = stem(std::path::Path::new(crate::tab_name(&w.doc)));
         let title = w.report.title();
+        let name = format!("{title} - {board}");
+        let files: Vec<(String, Result<Vec<u8>, String>)> = match format {
+            Format::Csv => {
+                let csv = |t: &Table| Ok(marked(t.csv().as_bytes()));
+                let file = |t: &Table| (format!("{name} - {}.csv", t.name), csv(t));
+                w.tables.iter().map(file).collect()
+            }
+            Format::Excel => {
+                let sheets: Vec<_> = w.tables.iter().map(Table::sheet).collect();
+                vec![(format!("{name}.xlsx"), tr_out::workbook::workbook(&sheets))]
+            }
+        };
         let mut written = Vec::new();
-        for t in &w.tables {
-            let path = dir.join(format!("{title} - {board} - {}.csv", t.name));
-            let done = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, t.csv()));
+        for (name, bytes) in files {
+            let path = dir.join(name);
+            let done = bytes.and_then(|bytes| {
+                std::fs::create_dir_all(&dir)
+                    .and_then(|_| std::fs::write(&path, bytes))
+                    .map_err(|e| e.to_string())
+            });
             match done {
                 Ok(()) => {
                     self.messages.push(format!("{title} → {}", path.display()));
@@ -331,7 +356,16 @@ fn contents(ui: &mut Ui, w: &mut ReportWindow, asked: &mut Asked) {
             )
             .clicked()
         {
-            asked.export = true;
+            asked.export = Some(Format::Csv);
+        }
+        if ui
+            .button("Export Excel")
+            .on_hover_text(
+                "Write all tables of this window: Project Outputs for <project>, one .xlsx file with a sheet each",
+            )
+            .clicked()
+        {
+            asked.export = Some(Format::Excel);
         }
         let table = w.tables.get(w.tab);
         if table.is_some_and(|t| t.rows.iter().any(|r| r.place.is_some())) {

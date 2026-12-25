@@ -23,7 +23,9 @@
 //! Minimum Solder Mask Sliver, SMD To Plane, Acute Angle, SMD Neck-Down and the uncoupled length of differential
 //! pairs.
 
-use crate::batch::{clearance_violates, kind_table_need, order_key, pour_tolerance, scan_row, Ctx};
+use crate::batch::{
+    clearance_violates, free_of_text, kind_table_need, order_key, pour_tolerance, scan_row, Ctx,
+};
 use crate::facts::BoardFacts;
 use crate::more::Routed;
 use crate::ruleset::RuleSet;
@@ -253,6 +255,10 @@ impl More {
     }
 }
 
+fn named(c: &tr_model::Component) -> [&str; 3] {
+    [&c.designator, &c.footprint, &c.comment]
+}
+
 /// What does not come with the edit journal: compared after every edit, a difference rebuilds the state.
 #[derive(Clone, PartialEq)]
 struct Tag {
@@ -316,6 +322,8 @@ impl OnlineDelta {
 /// The online check of one board (session state; holds no reference to the board).
 pub struct OnlineState {
     types: BTreeSet<RuleType>,
+    /// What is not the same in the [`Board::bounded`] copy the state is of (one sentence each).
+    left_out: Vec<String>,
     tag: Tag,
     rule: ModelClearance,
     /// Poured view: pour fills as region pieces (clearance, board outline clearance).
@@ -331,7 +339,9 @@ pub struct OnlineState {
     keepout_prims: BTreeSet<u64>,
     /// Net and component of every pad (a change moves rule scopes of other objects: rebuild).
     pads: HashMap<u64, (Option<NetId>, Option<ComponentId>)>,
-    designators: HashMap<u64, String>,
+    /// Designator, footprint and comment of every component: rule scopes and the texts that show them.
+    components: HashMap<u64, [String; 3]>,
+    vias_span_all: bool,
     /// End points of every track and arc (Un-Connected Pin: which pads an edited track end touched before).
     ends: HashMap<u64, [Point; 2]>,
     /// The Q-052 checks kept online.
@@ -356,8 +366,7 @@ fn ends_of(b: &Board, id: ObjectId) -> Option<[Point; 2]> {
 /// The geometry view with every stored pour fill as copper region pieces instead of its polygon – the same copper
 /// `batch::poured_board` gives the batch check, without a second board.
 fn poured_view(board: &Board) -> (GeomBoard, PlaneCache, HashMap<u64, PolygonId>, u64) {
-    let (mut g, planes) =
-        tr_geom::model::from_model_planes(board, tr_geom::plane::PlaneOpts::default());
+    let (mut g, planes) = crate::copper_text::geometry_and_planes(board);
     let n = board.copper_count();
     let mask = tr_geom::plane::plane_mask(board);
     let mut pieces = HashMap::new();
@@ -428,6 +437,8 @@ impl OnlineState {
     }
 
     fn build(board: &Board, types: &BTreeSet<RuleType>) -> OnlineState {
+        let (board, said) = board.bounded();
+        let board = &*board;
         let types: BTreeSet<RuleType> = online_types().filter(|t| types.contains(t)).collect();
         let has = |t: RuleType| types.contains(&t);
         let mut rule = ModelClearance::new(board);
@@ -436,11 +447,11 @@ impl OnlineState {
         let opts1 = CheckOpts {
             clearance: has(RuleType::Clearance),
             board_edge: has(RuleType::BoardOutlineClearance),
+            pour_from: piece_base,
             ..CheckOpts::none()
         };
         let check1 = OnlineCheck::full(&g1, board, &rule, None, &opts1);
-        let (g2, planes2) =
-            tr_geom::model::from_model_planes(board, tr_geom::plane::PlaneOpts::default());
+        let (g2, planes2) = crate::copper_text::geometry_and_planes(board);
         let opts2 = CheckOpts {
             keepouts: has(RuleType::Clearance),
             hole_to_hole: has(RuleType::HoleToHoleClearance),
@@ -452,6 +463,7 @@ impl OnlineState {
         let check2 = OnlineCheck::full(&g2, board, &rule, None, &opts2);
         let mut s = OnlineState {
             types,
+            left_out: said,
             tag: Tag::of(board),
             rule,
             poured: View {
@@ -473,10 +485,11 @@ impl OnlineState {
                 .iter()
                 .map(|p| (p.id.0, (p.net, p.component)))
                 .collect(),
-            designators: board
+            vias_span_all: board.vias_span_all(),
+            components: board
                 .components()
                 .iter()
-                .map(|c| (c.id.0, c.designator.clone()))
+                .map(|c| (c.id.0, named(c).map(str::to_string)))
                 .collect(),
             ends: HashMap::new(),
             more: More::default(),
@@ -568,21 +581,19 @@ impl OnlineState {
                     self.pieces.contains_key(&id)
                         || b.kind_of(ObjectId(id)) == Some(ObjKind::Region)
                 };
-                let need = b.clearance_for(
-                    &self.desc(b, x.a),
-                    &self.desc(b, x.b),
-                    Layer::Copper(x.layer),
-                );
+                let (one, two) = (self.desc(b, x.a), self.desc(b, x.b));
+                if free_of_text(&one, &two) {
+                    return None;
+                }
+                let need = b.clearance_for(&one, &two, Layer::Copper(x.layer));
                 let need = kind_table_need(&self.rule, &x, need);
                 clearance_violates(b, &x, is_region(x.a) || is_region(x.b), need, self.arc_tol)
-                    .then(|| {
-                        ctx.pair(
-                            RuleType::Clearance,
-                            ViolationKind::Clearance,
-                            "Clearance",
-                            &x,
-                        )
-                    })
+                    .then(|| ctx.clearance_pair(&x))
+                    .flatten()
+            }
+            // texts are checked by their ink instead (surface.rs)
+            FindingKind::BoardEdge if ctx.board.kind_of(ObjectId(x.a)) == Some(ObjKind::Text) => {
+                None
             }
             FindingKind::BoardEdge => Some(ctx.pair(
                 RuleType::BoardOutlineClearance,
@@ -602,6 +613,9 @@ impl OnlineState {
         ids: &[(ObjectId, ObjKind)],
     ) -> Option<&'static str> {
         let want: BTreeSet<RuleType> = online_types().filter(|t| types.contains(t)).collect();
+        if !self.left_out.is_empty() || ids.iter().any(|(id, _)| !board.object_fits(*id)) {
+            return Some("an object of the board is outside the coordinate range");
+        }
         if want != self.types {
             return Some("the rule types to check changed");
         }
@@ -610,6 +624,10 @@ impl OnlineState {
         }
         if !self.tag.matches(board) {
             return Some("rules, nets, classes, layers, board shape or keep-outs changed");
+        }
+        let vias = ids.iter().any(|(_, k)| *k == ObjKind::Via);
+        if vias && self.vias_span_all != board.vias_span_all() {
+            return Some("the first blind via was added or the last one removed");
         }
         for (id, kind) in ids {
             let now_keepout = tr_geom::model::is_keepout_prim(board, *id);
@@ -628,11 +646,12 @@ impl OnlineState {
                     }
                 }
                 ObjKind::Component => {
-                    let now = board
-                        .component(ComponentId(id.0))
-                        .map(|c| c.designator.as_str());
-                    if now != self.designators.get(&id.0).map(String::as_str) {
-                        return Some("a component was added, removed or renamed");
+                    let now = board.component(ComponentId(id.0)).map(named);
+                    let seen = self.components.get(&id.0);
+                    if now != seen.map(|s| s.each_ref().map(String::as_str)) {
+                        return Some(
+                            "a component was added, removed, renamed or got another footprint or comment",
+                        );
                     }
                 }
                 ObjKind::Region => {
@@ -640,7 +659,9 @@ impl OnlineState {
                     let plain = board.region(RegionId(id.0)).is_some_and(|r| {
                         r.kind == RegionKind::Copper && r.pad.is_none() && !r.flags.polygon_fill
                     });
-                    if !plain {
+                    // a cut-out turned into copper is no edge any more
+                    let was_edge = (self.more.surface.as_ref()).is_some_and(|s| s.is_edge(id.0));
+                    if !plain || was_edge {
                         return Some("a region that is no free copper region changed");
                     }
                 }
@@ -973,6 +994,12 @@ impl OnlineState {
     /// Wall time of the last [`OnlineState::new`] / [`OnlineState::update`] in microseconds.
     pub fn last_micros(&self) -> f64 {
         self.last_micros
+    }
+
+    /// What of the board is not checked, or not with its own values, because it is outside the coordinate range (one
+    /// sentence each).
+    pub fn left_out(&self) -> &[String] {
+        &self.left_out
     }
 
     /// Why the last update rebuilt the state from the whole board (`None`: it did not).

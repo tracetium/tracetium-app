@@ -252,6 +252,7 @@ fn windows_without_changes_of_their_own_close_with_the_project() {
         dims: Vec::new(),
         referencing: Vec::new(),
         cut: false,
+        anchor: None,
     });
     app.slice_pending = Some(tr_ui::polyops::SlicePending {
         doc: BOARD.into(),

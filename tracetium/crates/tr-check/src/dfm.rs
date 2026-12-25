@@ -25,7 +25,7 @@ use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tr_geom::check::{Finding, FindingKind, WIDTH_SLACK};
 use tr_geom::model::{gid, pour_tol};
-use tr_geom::neck::{BlockSites, FillCells, BLOCK_PITCH};
+use tr_geom::neck::sites_of_model_fill;
 use tr_geom::tiled::par_map;
 use tr_model::{
     Board, BoardBuilder, Coord, Font, Layer, ObjectId, PadStack, Point, PolygonId, Range3, RuleId,
@@ -791,7 +791,7 @@ pub fn check_board(board: &Board, l: &Limits) -> (Board, BTreeSet<RuleType>) {
                 width: Range3 {
                     min: w,
                     preferred: w,
-                    max: tr_model::units::mm(10_000.0),
+                    max: tr_model::bounds::LIMIT,
                 },
             },
             Scope::All,
@@ -1043,6 +1043,9 @@ pub fn run(
 ) -> DfmResult {
     let l = &profile.limits;
     let mut res = DfmResult::default();
+    let (board, damaged) = board.bounded();
+    let board = &*board;
+    res.notes.extend(damaged);
     const STEPS: usize = 9;
     macro_rules! step {
         ($n:expr, $what:expr) => {
@@ -1163,6 +1166,7 @@ pub fn run(
     if let Some(x) = l.copper_sliver {
         let limit = x.checked();
         let pours: Vec<PolygonId> = board.polygons().iter().map(|p| p.id).collect();
+        res.notes.extend(crate::batch::too_large_pours(&cb));
         let slivers = par_map(pours.len(), |i| sliver_of(&cb, pours[i], limit));
         for f in slivers.into_iter().flatten() {
             if let Some(v) = ctx.finding(&f) {
@@ -1175,7 +1179,7 @@ pub fn run(
     found.extend(aspect_ratio(&ctx, l));
     found.extend(mask_openings(&ctx, l));
     found.extend(silk_sizes(&ctx, l));
-    res.copper = crate::fab::copper_coverage(board);
+    res.copper = crate::fab::copper_coverage(board, &mut res.notes);
 
     found.sort_by(|a, b| key(a).cmp(&key(b)));
     for c in DfmCheck::ALL {
@@ -1227,9 +1231,8 @@ fn sliver_of(b: &Board, id: PolygonId, limit: Coord) -> Option<Finding> {
     // value must neither overflow them nor count real copper as noise
     let tol = pour_tol(p.settings.arc_tolerance).min(limit / 4);
     let fill = p.fill.as_ref().filter(|f| !f.is_empty() && limit > 0)?;
-    let cells = FillCells::of_model_fill(fill, tol);
-    let width = sliver_search_width(limit, tol);
-    let sites = BlockSites::new(&cells, width, tol, BLOCK_PITCH).sites;
+    let (found, _) = sites_of_model_fill(fill, sliver_search_width(limit, tol), tol)?;
+    let sites = found.sites;
     let s = sites.iter().min_by_key(|s| (s.thickness, s.at.x, s.at.y))?;
     Some(Finding {
         kind: FindingKind::Neck,
@@ -1371,7 +1374,7 @@ fn aspect_ratio(c: &Ctx, l: &Limits) -> Vec<DfmFinding> {
 /// between them).
 pub fn span_depth(st: &tr_model::Stackup, from: u8, to: u8) -> Coord {
     let mut inside = false;
-    let mut depth = 0;
+    let mut depth: Coord = 0;
     for e in &st.entries {
         match e {
             tr_model::StackEntry::Copper {
@@ -1381,7 +1384,7 @@ pub fn span_depth(st: &tr_model::Stackup, from: u8, to: u8) -> Coord {
                     inside = true;
                 }
                 if inside {
-                    depth += thickness;
+                    depth = depth.saturating_add(*thickness);
                 }
                 if *index == to {
                     break;
@@ -1389,7 +1392,7 @@ pub fn span_depth(st: &tr_model::Stackup, from: u8, to: u8) -> Coord {
             }
             tr_model::StackEntry::Dielectric { thickness, .. } => {
                 if inside {
-                    depth += thickness;
+                    depth = depth.saturating_add(*thickness);
                 }
             }
         }
@@ -1420,7 +1423,7 @@ fn mask_openings(c: &Ctx, l: &Limits) -> Vec<DfmFinding> {
             PadStack::Through { .. } => &[Side::Top, Side::Bottom],
         };
         for side in sides {
-            let Some(e) = b.mask_expansion_on(p, *side) else {
+            let Some(e) = b.least_mask_growth(p, *side) else {
                 continue;
             };
             if let Some((sev, need)) = too_small(e, &lim) {

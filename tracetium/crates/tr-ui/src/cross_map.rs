@@ -75,9 +75,7 @@ impl crate::project::OpenProject {
             self.load(d)?;
         }
         let mut options = self.conn_options();
-        options.board_designators = std::fs::read(crate::syncopts::annotation_file_of(&self.file))
-            .map(|b| tr_conn::parse_board_designators(&String::from_utf8_lossy(&b)))
-            .unwrap_or_default();
+        options.board_designators = self.board_designators();
         let sheets: Vec<(&str, &tr_edit::SheetEditor)> = docs
             .iter()
             .filter_map(|d| Some((d.as_str(), self.sheets.get(d)?.as_ref().ok()?)))

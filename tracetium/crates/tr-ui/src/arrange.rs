@@ -460,14 +460,11 @@ pub fn arrange(
         locked,
     };
     if !steps.is_empty() {
-        let depth = lb.ed.undo_depth();
-        let assoc = crate::assoc_before(lb.board());
         lb.ed.edit_with(NAME, |b| {
             for (id, d) in &steps {
                 b.translate(*id, *d);
             }
         });
-        crate::follow_associative_dims(&mut lb.ed, assoc.as_ref(), depth);
     }
     Ok(done)
 }
@@ -526,6 +523,7 @@ impl crate::TracetiumApp {
                 self.reposition_selected();
                 ui.close();
             }
+            self.body_side_menu_item(ui); // Q-493
         });
     }
 

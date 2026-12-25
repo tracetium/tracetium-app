@@ -1,5 +1,6 @@
 //! tr-model board → per-file layer images (the primitive lists the Gerber writer serialises).
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 
 use tr_model::{
@@ -8,7 +9,7 @@ use tr_model::{
 };
 
 use crate::cutin::cut_in;
-use crate::expansion::{pad_expansion, via_expansion, Mask};
+use crate::expansion::{pad_opening, Mask};
 use crate::geom::{nm, pt, Nm, Pt};
 use crate::gerber::{ApFunc, ApShape, ApertureTable, LayerImage, Prim, RVert};
 use crate::pads::{pad_geom, shrink_outline, PadAp, ARC_TOL};
@@ -607,7 +608,7 @@ pub fn merge_full_circles(prims: &[Prim]) -> std::borrow::Cow<'_, [Prim]> {
 }
 
 /// Is `pad` an unplated hole whose copper would be swallowed by the hole (mounting hole)? Then no copper flash.
-pub(crate) fn npth_without_copper(pad: &Pad, shape: &PadShape) -> bool {
+pub fn npth_without_copper(pad: &Pad, shape: &PadShape) -> bool {
     match pad.hole {
         Some(Hole {
             plated: false,
@@ -848,16 +849,22 @@ pub(crate) fn layer_image_fitted(
                 }
             }
             for p in board.pads().iter() {
-                let Some(shape) = p.shape_on(li, n) else {
+                if p.shape_on(li, n).is_none() {
                     continue;
-                };
+                }
                 if paste && (p.hole.is_some() || omitted(p.component)) {
                     continue;
                 }
-                let Some(grow) = pad_expansion(board, p, which, s) else {
+                let Some((land, grow)) = pad_opening(board, p, which, s) else {
                     continue;
                 };
-                if let Some(rs) = custom.get(&p.id) {
+                // an opening that counts from the edge of the hole has nothing of the pad's shape
+                let own_land = matches!(land, Cow::Borrowed(_));
+                let p = land.as_ref();
+                let Some(shape) = p.shape_on(li, n) else {
+                    continue;
+                };
+                if let Some(rs) = custom.get(&p.id).filter(|_| own_land) {
                     // paste: only a pad with its own (manual) paste expansion gets the region eroded / grown by it
                     // (a reference board R20261106T2109: a −0.349 mm manual expansion → RefEDA's round-cornered
                     // Minkowski erosion of the custom shape); otherwise the footprint's own paste region is the paste
@@ -951,13 +958,13 @@ pub(crate) fn layer_image_fitted(
                         Side::Top => v.tented_top,
                         Side::Bottom => v.tented_bottom,
                     };
-                    let Some(d) = v.diameter_on(li) else {
-                        continue;
-                    };
                     if tented {
                         continue;
                     }
-                    let Some(grow) = via_expansion(board, v, s) else {
+                    let Some((v, grow)) = board.via_mask_opening(v, s) else {
+                        continue;
+                    };
+                    let Some(d) = v.diameter_on(li) else {
                         continue;
                     };
                     let dia: Coord = d + 2 * grow;
@@ -1066,7 +1073,12 @@ pub(crate) fn layer_image_fitted(
                     net: None,
                 });
             }
-            if let Some(dt) = &dm.text {
+            for a in dm.arcs.iter().filter(|a| a.radius > 0) {
+                let ap = img.apertures.get(ApShape::Circle(nm(a.width)), f);
+                let (start, end) = (pt(a.at(0.0)), pt(a.at(a.sweep)));
+                push_arc(&mut img.prims, ap, start, end, pt(a.center), true, None);
+            }
+            for dt in dm.texts() {
                 push_text(
                     &mut img,
                     board,

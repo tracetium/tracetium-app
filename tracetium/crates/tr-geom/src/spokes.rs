@@ -13,6 +13,8 @@
 //!   between the middles, less the conductor width; equal is enough.
 
 use crate::board::{Kind, Obj};
+use crate::index::LayerId;
+use crate::moved_spokes::moved_spokes;
 use crate::pour::{anchor_of, PadConnect, PourOpts, ReliefShape, SpokeOrigin};
 use crate::shape::*;
 use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, SQRT_2};
@@ -40,10 +42,12 @@ pub(crate) fn spoke_angle(spokes: u8, angle_deg: f64) -> f64 {
 }
 
 /// The spokes of land `shape` of `o` under the relief `mode`
-/// ([`crate::pour::connect_mode`]). A relief of the pad itself keeps its
-/// fixed number; so does a shape without a measured answer (custom outlines).
+/// ([`crate::pour::connect_mode`]). A relief set on the land itself says
+/// itself whether it has Conductors Auto; a shape without a measured answer
+/// (custom outlines) keeps the fixed number.
 pub(crate) fn land_spokes(
     o: &Obj,
+    layer: LayerId,
     shape: &Shape,
     mode: PadConnect,
     opts: &PourOpts,
@@ -57,8 +61,16 @@ pub(crate) fn land_spokes(
     else {
         return Vec::new();
     };
+    // a region that takes the pad's role has no points: they belong to the pad's own outline
+    if o.connect.is_some() && !o.conductor_points.is_empty() {
+        let moved = moved_spokes(shape, o.rot_deg, &o.conductor_points, spoke_hw);
+        if let Some(lines) = moved {
+            return lines;
+        }
+    }
+    let (own, detail) = o.connect_on(layer);
     let auto = match o.kind {
-        _ if o.connect.is_some() => None,
+        _ if own.is_some() => detail.auto,
         Kind::Via => opts.auto_spokes.via,
         Kind::Pad if o.smd => opts.auto_spokes.smd,
         Kind::Pad => opts.auto_spokes.pad,

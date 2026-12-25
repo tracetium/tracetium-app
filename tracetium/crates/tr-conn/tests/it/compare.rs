@@ -13,7 +13,7 @@ use tr_model::{
 const DOC: &str = "Sheet1.SchDoc";
 
 /// Design component number `n` (its sheet objects: part 10n, designator 10n+1, comment 10n+2, model 10n+3).
-fn dcomp(
+pub(super) fn dcomp(
     n: u32,
     des: &str,
     uid: &str,
@@ -66,7 +66,7 @@ fn dcomp(
     }
 }
 
-fn design(c: Vec<CompiledComponent>) -> Netlist {
+pub(super) fn design(c: Vec<CompiledComponent>) -> Netlist {
     Netlist {
         components: c,
         ..Default::default()
@@ -82,7 +82,7 @@ fn shape() -> PadShape {
     }
 }
 
-fn bcomp(
+pub(super) fn bcomp(
     b: &mut BoardBuilder,
     des: &str,
     uid: &str,
@@ -125,7 +125,7 @@ fn bcomp(
     id
 }
 
-fn board() -> BoardBuilder {
+pub(super) fn board() -> BoardBuilder {
     let mut b = Board::builder(2, mm(1.6));
     b.outline_rect(tr_model::Rect::new(
         Point::ORIGIN,
@@ -134,7 +134,7 @@ fn board() -> BoardBuilder {
     b
 }
 
-struct Lib;
+pub(super) struct Lib;
 impl FootprintSource for Lib {
     fn find(&self, name: &str, library: &str) -> Result<Footprint, String> {
         let pads: &[&str] = match name {
@@ -163,7 +163,7 @@ const R1: &[(&str, Option<&str>)] = &[("1", Some("VIN")), ("2", Some("MID"))];
 const R2: &[(&str, Option<&str>)] = &[("1", Some("MID")), ("2", Some("GND"))];
 
 /// Two resistors in series, in sync.
-fn in_sync() -> (Netlist, BoardBuilder) {
+pub(super) fn in_sync() -> (Netlist, BoardBuilder) {
     let d = design(vec![
         dcomp(1, "R1", "\\AAA", "R0603", R1),
         dcomp(2, "R2", "\\BBB", "R0603", R2),
@@ -178,7 +178,7 @@ fn cmp(d: &Netlist, b: &BoardBuilder) -> Differences {
     compare(d, b.board(), &SyncOptions::default())
 }
 
-fn lines(x: &Differences) -> Vec<String> {
+pub(super) fn lines(x: &Differences) -> Vec<String> {
     x.items
         .iter()
         .map(|d| {
@@ -192,7 +192,7 @@ fn lines(x: &Differences) -> Vec<String> {
         .collect()
 }
 
-fn comp(b: &BoardBuilder, des: &str) -> ComponentId {
+pub(super) fn comp(b: &BoardBuilder, des: &str) -> ComponentId {
     b.board()
         .components()
         .iter()
@@ -882,18 +882,18 @@ fn kb_0307_board_only_classes_are_not_reported() {
 // QUEUE Q-104
 // ---------------------------------------------------------------------------------------------------------------
 
-const PRJ_LEVELS: &str = "[Design]\r\nPinSwapBy_Netlabel=1\r\nPinSwapBy_Pin=1\r\nPushECOToAnnotationFile=1\r\n\r\n[Modification Levels]\r\nType1=1\r\nType8=0\r\n\r\n[Difference Levels]\r\nType1=1\r\nType15=0\r\n\r\n[Comparison Options]\r\nComparisonOptions0=Kind=Net|MinPercent=75|MinMatch=3|ShowMatch=-1|UseName=0|InclAllRules=0\r\n";
+const PRJ_LEVELS: &str = "[Design]\r\nPinSwapBy_Netlabel=1\r\nPinSwapBy_Pin=1\r\nPushECOToAnnotationFile=1\r\n\r\n[Modification Levels]\r\nType1=1\r\nType9=0\r\n\r\n[Difference Levels]\r\nType1=1\r\nType16=0\r\n\r\n[Comparison Options]\r\nComparisonOptions0=Kind=Net|MinPercent=75|MinMatch=3|ShowMatch=-1|UseName=0|InclAllRules=0\r\n";
 
 const CORPUS_NET: &str = "[Comparison Options]\r\nComparisonOptions0=Kind=Net|MinPercent=75|MinMatch=3|ShowMatch=0|UseName=-1|InclAllRules=0\r\n";
 
 #[test]
 fn project_options_are_read_from_the_file() {
     let o = SyncOptions::from_prjpcb(PRJ_LEVELS);
-    assert_eq!(o.project.levels.diff_level(15), 0);
-    assert_eq!(o.project.levels.diff_level(14), 1);
-    assert!(!o.project.levels.eco_on(8));
-    // a modification type whose comparison is ignored is not generated either
+    assert_eq!(o.project.levels.diff_level(16), 0);
+    assert_eq!(o.project.levels.diff_level(15), 1);
     assert!(!o.project.levels.eco_on(9));
+    // a modification type whose comparison is ignored is not generated either
+    assert!(!o.project.levels.eco_on(10));
     assert!((o.net_match - 0.75).abs() < 1e-9);
     assert_eq!(o.min_members, 3);
     assert!(!o.use_name && o.show_net_match());
@@ -953,7 +953,7 @@ fn a_comment_compared_case_sensitive_only_at_level_two() {
     let c = comp(&b, "R1");
     b.component_mut(c).unwrap().comment = "CR1".into();
     assert!(cmp(&d, &b).is_empty());
-    let o = SyncOptions::from_prjpcb("[Difference Levels]\r\nType15=2\r\n");
+    let o = SyncOptions::from_prjpcb("[Difference Levels]\r\nType16=2\r\n");
     let x = compare(&d, b.board(), &o);
     assert_eq!(lines(&x), ["Different Comments: R1: cR1 | R1: CR1"]);
 }
@@ -1201,7 +1201,7 @@ fn kb_0371_a_part_without_a_model_gets_one() {
     assert_eq!(e[0].id, SchId(20));
     assert_eq!(e[0].value.as_deref(), Some("R0805\u{1}Board.PcbLib"));
     // the ECO Generation tab can ignore Add Component Implementations
-    let o2 = SyncOptions::from_prjpcb("[Modification Levels]\r\nType46=0\r\n");
+    let o2 = SyncOptions::from_prjpcb("[Modification Levels]\r\nType47=0\r\n");
     let x = compare(&d, b.board(), &o2);
     assert!(x
         .can(1, Decision::UpdateDesign)

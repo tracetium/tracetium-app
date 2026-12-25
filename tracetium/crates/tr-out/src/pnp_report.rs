@@ -5,9 +5,9 @@
 //! Oracle: the reference tool's own P&P files in the corpus outputs (two boards): header lines 5–12, the column line
 //! and the row order (board component order) are equal; `Center-X/Y` = the centre of the box around the pads' centre
 //! points ([`PlacePoint::PadCentres`], as in the Pick and Place command) snapped to the reference's internal unit (1/10000 mil, half away from zero), parts without pads at the placement origin.
-//! UNPROVEN (no reference file): imperial units (written as mil with 4 decimals), `ShowUnits=False`, the text format
-//! (not written – the caller reports it), `YFlip`, the columns Pad-X/Y (first pad named "1", else the first pad),
-//! Footprint Description and Variation.
+//! The text format, mil, the units beside the values, the decimal comma, Y-Flip and the rotation were measured on 15
+//! files of a purpose-made board. UNPROVEN: letters outside ASCII (written as UTF-8), the columns Footprint Description
+//! and Variation.
 use crate::assembly::{pad_center, PlacePoint, Variant};
 use tr_model::units::{Coord, UNITS_PER_MIL};
 use tr_model::{Board, Component, Point, Side};
@@ -46,6 +46,9 @@ pub struct PnpReportFormat {
     /// Decimal separator of length values ("." or ",").
     pub separator: String,
     pub include_no_bom: bool,
+    /// "Y-Flip Bottom Side Components": Ref-Y and Pad-Y of a part on the bottom change their sign, Center-Y does not
+    /// (measured).
+    pub y_flip: bool,
     /// Visible columns in output order.
     pub columns: Vec<PnpReportColumn>,
     /// Placement origin (`None` = the board's user origin).
@@ -64,6 +67,7 @@ impl Default for PnpReportFormat {
             show_units: true,
             separator: ".".into(),
             include_no_bom: false,
+            y_flip: false,
             columns: vec![
                 c("Designator", false),
                 c("Center-X", true),
@@ -84,22 +88,46 @@ fn snap(v: Coord) -> Coord {
     v.signum() * q * REF_UNIT
 }
 
-/// Length text with 4 decimals (mm, or mil when not metric), rounding half away from zero, optional unit suffix.
+/// Length text with 4 decimals in mm or 3 in mil, optional unit suffix. Half a decimal in mm goes away from zero. In mil
+/// the reference tool rounds the binary number nearest to the value, so 216.8925 gives 216.893 and 239.3885 gives
+/// 239.388 (measured).
 fn length(v: Coord, f: &PnpReportFormat) -> String {
-    let per = if f.metric {
-        tr_model::units::UNITS_PER_MM
+    let text = if f.metric {
+        let step = i128::from(tr_model::units::UNITS_PER_MM / 10_000);
+        let q = (i128::from(v).abs() * 2 + step) / (2 * step);
+        format!("{}.{:04}", q / 10_000, q % 10_000)
     } else {
-        UNITS_PER_MIL
+        format!("{:.3}", v.unsigned_abs() as f64 / UNITS_PER_MIL as f64)
     };
-    let step = per / 10_000; // one unit of the 4th decimal
-    let q = (v.abs() as i128 * 2 + step as i128) / (2 * step as i128);
-    let sign = if v < 0 && q != 0 { "-" } else { "" };
-    let s = format!("{sign}{}{}{:04}", q / 10_000, f.separator, q % 10_000);
-    if f.show_units {
-        format!("{s}{}", if f.metric { "mm" } else { "mil" })
+    let zero = text.bytes().all(|b| matches!(b, b'0' | b'.'));
+    let sign = if v < 0 && !zero { "-" } else { "" };
+    let unit = match (f.show_units, f.metric) {
+        (false, _) => "",
+        (true, true) => "mm",
+        (true, false) => "mil",
+    };
+    format!("{sign}{}{unit}", text.replace('.', &f.separator))
+}
+
+/// The rotation in [0, 360) with up to 12 significant digits and no zeros at the end.
+fn rotation(degrees: f64, f: &PnpReportFormat) -> String {
+    let turn = degrees.rem_euclid(360.0);
+    let whole = if turn >= 100.0 {
+        3
+    } else if turn >= 10.0 {
+        2
     } else {
-        s
-    }
+        1
+    };
+    let text = format!("{turn:.*}", 12 - whole);
+    let text = text.trim_end_matches('0').trim_end_matches('.');
+    // a hair under the full turn rounds up to it, and -360 leaves a zero with a sign
+    let text = if matches!(text, "360" | "-0") {
+        "0"
+    } else {
+        text
+    };
+    text.replace('.', &f.separator)
 }
 
 fn kind_name(c: &Component) -> &'static str {
@@ -113,6 +141,22 @@ fn kind_name(c: &Component) -> &'static str {
         K::StandardNoBom => "Standard (No BOM)",
         K::Jumper => "Jumper",
     }
+}
+
+/// The pad the columns Pad-X/Y tell, measured on 76 parts of three boards: one named exactly `1`, `A` or `A1` (no
+/// priority among the three), of several the last in the board file; without any the first pad of the part in the
+/// file. The board keeps the order of the file.
+fn reported_pad(board: &Board, c: &Component) -> Option<Point> {
+    let mut first = None;
+    let mut named = None;
+    for p in board.pads_of(c.id) {
+        first.get_or_insert(p.position);
+        if matches!(p.name.as_str(), "1" | "A" | "A1") {
+            named = Some(p.position);
+        }
+    }
+    // the position of a pad is the centre of its hole, also under copper that stands beside it
+    named.or(first)
 }
 
 fn quote(out: &mut String, s: &str) {
@@ -136,16 +180,9 @@ pub fn report_components<'a>(
         .collect()
 }
 
-/// The P&P report (CR LF lines).
-pub fn pick_and_place_report_csv(
-    board: &Board,
-    variant: &Variant,
-    f: &PnpReportFormat,
-    h: &PnpHeader,
-) -> Vec<u8> {
-    let origin = f.origin.unwrap_or_else(|| board.origin());
+/// The lines above the table (CR LF).
+fn head(f: &PnpReportFormat, h: &PnpHeader) -> String {
     let unit = if f.metric { "mm" } else { "mil" };
-    let mut s = String::new();
     let rev = if h.revision.is_empty() {
         "Not in VersionControl"
     } else {
@@ -156,6 +193,7 @@ pub fn pick_and_place_report_csv(
     } else {
         h.variant.as_str()
     };
+    let mut s = String::new();
     for l in [
         h.title.as_str(),
         h.path.as_str(),
@@ -173,36 +211,29 @@ pub fn pick_and_place_report_csv(
         s.push_str(l);
         s.push_str("\r\n");
     }
-    for (i, c) in f.columns.iter().enumerate() {
-        if i > 0 {
-            s.push(',');
-        }
-        if c.metric {
-            quote(&mut s, &format!("{}({unit})", c.name));
-        } else {
-            quote(&mut s, &c.name);
-        }
-    }
-    s.push_str("\r\n");
+    s
+}
+
+/// The table: the names of the columns, then one row per part.
+fn table(board: &Board, variant: &Variant, f: &PnpReportFormat) -> Vec<Vec<String>> {
+    let origin = f.origin.unwrap_or_else(|| board.origin());
+    let unit = if f.metric { "mm" } else { "mil" };
+    let names = f.columns.iter().map(|c| match c.metric {
+        true => format!("{}({unit})", c.name),
+        false => c.name.clone(),
+    });
+    let mut rows: Vec<Vec<String>> = vec![names.collect()];
     for c in report_components(board, variant, f) {
         let center = pad_center(board, c, PlacePoint::PadCentres).unwrap_or(origin);
         let rel = |p: Point| (snap(p.x - origin.x), snap(p.y - origin.y));
         let (cx, cy) = rel(center);
         let (rx, ry) = rel(c.position);
-        let pad1 = {
-            let pads: Vec<_> = board.pads_of(c.id).collect();
-            pads.iter()
-                .find(|p| p.name == "1")
-                .or(pads.first())
-                .map(|p| p.position)
-                .unwrap_or(c.position)
-        };
-        let (px, py) = rel(pad1);
-        for (i, col) in f.columns.iter().enumerate() {
-            if i > 0 {
-                s.push(',');
-            }
-            let v: String = if !col.fixed {
+        // a part without pads: 0 / 0, like its centre
+        let (px, py) = rel(reported_pad(board, c).unwrap_or(origin));
+        let flipped = f.y_flip && c.side == Side::Bottom;
+        let (ry, py) = if flipped { (-ry, -py) } else { (ry, py) };
+        let cells = f.columns.iter().map(|col| {
+            if !col.fixed {
                 c.parameters.get(&col.name).cloned().unwrap_or_default()
             } else {
                 match col.name.as_str() {
@@ -212,7 +243,8 @@ pub fn pick_and_place_report_csv(
                         Side::Bottom => "BottomLayer".into(),
                         _ => "TopLayer".into(),
                     },
-                    "Footprint" => c.footprint.clone(),
+                    // measured: only this name gets underscores for its spaces
+                    "Footprint" => c.footprint.replace(' ', "_"),
                     "Footprint Description" => c
                         .parameters
                         .get("FootprintDescription")
@@ -226,12 +258,63 @@ pub fn pick_and_place_report_csv(
                     "Pad-X" => length(px, f),
                     "Pad-Y" => length(py, f),
                     "Height" => length(c.height, f),
-                    "Rotation" => format!("{}", (c.rotation.round() as i64).rem_euclid(360)),
+                    "Rotation" => rotation(c.rotation, f),
                     "ComponentKind" => kind_name(c).into(),
                     _ => String::new(),
                 }
-            };
-            quote(&mut s, &v);
+            }
+        });
+        rows.push(cells.collect());
+    }
+    rows
+}
+
+/// One of the two writers of the report.
+pub type Writer = fn(&Board, &Variant, &PnpReportFormat, &PnpHeader) -> Vec<u8>;
+
+/// The P&P report with its table as CSV, every value in quotes (CR LF lines).
+pub fn pick_and_place_report_csv(
+    board: &Board,
+    variant: &Variant,
+    f: &PnpReportFormat,
+    h: &PnpHeader,
+) -> Vec<u8> {
+    let mut s = head(f, h);
+    for row in table(board, variant, f) {
+        for (i, v) in row.iter().enumerate() {
+            if i > 0 {
+                s.push(',');
+            }
+            quote(&mut s, v);
+        }
+        s.push_str("\r\n");
+    }
+    s.into_bytes()
+}
+
+/// The P&P report with its table as text (CR LF lines): every column as wide as its longest value and one space, the
+/// last one too. Only an empty value and one with a space stand in quotes.
+pub fn pick_and_place_report_text(
+    board: &Board,
+    variant: &Variant,
+    f: &PnpReportFormat,
+    h: &PnpHeader,
+) -> Vec<u8> {
+    let mut rows = table(board, variant, f);
+    let mut widths = vec![0; f.columns.len()];
+    for row in &mut rows {
+        for (v, width) in row.iter_mut().zip(&mut widths) {
+            if v.is_empty() || v.contains(char::is_whitespace) {
+                let bare = std::mem::take(v);
+                quote(v, &bare);
+            }
+            *width = v.chars().count().max(*width);
+        }
+    }
+    let mut s = head(f, h);
+    for row in rows {
+        for (v, width) in row.iter().zip(&widths) {
+            s.push_str(&format!("{v:<width$} "));
         }
         s.push_str("\r\n");
     }
@@ -259,7 +342,7 @@ mod tests {
             metric: false,
             ..Default::default()
         };
-        assert_eq!(length(UNITS_PER_MIL * 100, &i), "100.0000mil");
+        assert_eq!(length(UNITS_PER_MIL * 100, &i), "100.000mil");
         assert_eq!(snap(REF_UNIT / 2), REF_UNIT);
         assert_eq!(snap(-REF_UNIT / 2), -REF_UNIT);
     }

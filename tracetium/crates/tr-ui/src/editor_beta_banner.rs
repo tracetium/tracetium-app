@@ -125,7 +125,9 @@ pub(crate) fn paint(
             content,
         },
     );
-    let dismissed = egui::Area::new(egui::Id::new(("editor_beta_dismiss", doc)))
+    let id = egui::Id::new(("editor_beta_dismiss", doc));
+    ui.ctx().data_mut(|d| d.insert_temp(notice_key(id), true));
+    let dismissed = egui::Area::new(id)
         .order(egui::Order::Middle)
         .fixed_pos(button.min)
         .show(ui.ctx(), |ui| {
@@ -138,6 +140,16 @@ pub(crate) fn paint(
     if dismissed {
         p.editor_beta_banner_dismissed = true;
     }
+}
+
+fn notice_key(id: egui::Id) -> egui::Id {
+    id.with("notice")
+}
+
+/// The layer is the button of this notice, not a dialog (see `esc_closes`).
+pub(crate) fn is_notice(ctx: &egui::Context, layer: egui::LayerId) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(notice_key(layer.id)))
+        .is_some()
 }
 
 #[cfg(test)]

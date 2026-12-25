@@ -19,10 +19,11 @@ use tr_model::{
 use crate::geom::{Coord, Pt, PtExt};
 use crate::item::{
     is_wall_net, model_net, net_of, ClearanceProvider, Item, ItemId, LayerId, NetId, Shape,
-    FIXED_NET, KEEPOUT_TRACKS, KEEPOUT_VIAS, NO_NET,
+    FIXED_NET, KEEPOUT_PRIM_TRACKS, KEEPOUT_PRIM_VIAS, KEEPOUT_TRACKS, KEEPOUT_VIAS, NO_NET,
 };
 use crate::router::{RouteMode, RouteSettings, Transaction};
 use crate::world::World;
+use tr_model::edge_clearance::{edge_gaps, has_edge_matrix, largest_edge_gap};
 
 /// Chord tolerance for arc flattening (the chord capsules are widened by twice this).
 pub fn arc_tolerance() -> Coord {
@@ -116,8 +117,8 @@ fn pad_core(shape: &PadShape) -> PadCore {
                     PadCore::Poly(rect_pts(c, hx - r, hy - r), r)
                 }
                 PadShapeKind::Octagon => {
-                    // regular octagon when square: leg = m·(2 − √2), rounded down (larger)
-                    let k = ((m as f64) * (2.0 - std::f64::consts::SQRT_2)).floor() as Coord;
+                    // rounded down (larger)
+                    let k = (2.0 * m as f64 * tr_model::OCTAGON_CUT).floor() as Coord;
                     PadCore::Poly(chamfered_pts(c, hx, hy, k, 0xF), 0)
                 }
                 PadShapeKind::Chamfered {
@@ -267,8 +268,9 @@ pub fn import(board: &Board) -> World {
 /// keep-outs – it creates no `Keepout` objects, see tr-model the model notes R3 finding 1): a
 /// track / arc / fill / region on the Keep-Out layer restricts every copper layer, a copper
 /// primitive with the keep-out flag its own layer. `None` = not a keep-out. Keep-out primitives
-/// are imported as locked net-less obstacles (the clearance rules apply to them like tr-geom's
-/// `keepout_gap_for`: no net, the primitive's own object kind) and are never moved or exported.
+/// are imported as locked net-less obstacles for the copper they forbid ([`keepout_net`]; the
+/// clearance rules apply to them like tr-geom's `keepout_gap_for`: no net, the primitive's own
+/// object kind) and are never moved or exported.
 pub fn keepout_layers(
     layer: Layer,
     flags: &tr_model::PrimFlags,
@@ -278,6 +280,20 @@ pub fn keepout_layers(
         Layer::KeepOut => Some(0..n),
         Layer::Copper(l) if flags.keepout => Some(l..l + 1),
         _ => None,
+    }
+}
+
+/// Router net of a keep-out primitive with `flags`: which of the router's copper it forbids. `None` =
+/// neither tracks nor vias, no obstacle at all. Measured in the reference tool: interactive routing goes around a keep-out only when it
+/// restricts tracks (arcs count as tracks), a via is reported only against one that restricts vias.
+fn keepout_net(flags: &tr_model::PrimFlags) -> Option<NetId> {
+    use tr_model::PrimFlags as F;
+    let mask = flags.keepout_restrictions();
+    match (mask & F::KEEPOUT_TRACK != 0, mask & F::KEEPOUT_VIA != 0) {
+        (true, true) => Some(NO_NET),
+        (true, false) => Some(KEEPOUT_PRIM_TRACKS),
+        (false, true) => Some(KEEPOUT_PRIM_VIAS),
+        (false, false) => None,
     }
 }
 
@@ -318,10 +334,13 @@ fn import_track(w: &mut World, board: &Board, t: &tr_model::Track) {
     let n = board.copper_count();
     let tol = arc_tolerance();
     if let Some(ls) = keepout_layers(t.layer, &t.flags, n) {
+        let Some(net) = keepout_net(&t.flags) else {
+            return;
+        };
         for l in ls {
             let it = Item {
                 id: 0,
-                net: NO_NET,
+                net,
                 shape: Shape::Track {
                     a: t.start,
                     b: t.end,
@@ -388,11 +407,14 @@ fn import_arc(w: &mut World, board: &Board, a: &tr_model::Arc) {
     pts.push(e);
     if ko.is_some() {
         // keep-out arc (run 68): locked net-less chords on every layer it restricts
+        let Some(net) = keepout_net(&a.flags) else {
+            return;
+        };
         for l in layers {
             for c in pts.windows(2) {
                 let it = Item {
                     id: 0,
-                    net: NO_NET,
+                    net,
                     shape: Shape::Track {
                         a: c[0],
                         b: c[1],
@@ -511,8 +533,11 @@ fn import_fill(w: &mut World, board: &Board, f: &tr_model::Fill) {
     let n = board.copper_count();
     let tol = arc_tolerance();
     let ko = keepout_layers(f.layer, &f.flags, n);
-    let (layers, net): (Vec<LayerId>, NetId) = match (&ko, f.layer) {
-        (Some(ls), _) => (ls.clone().collect(), NO_NET),
+    let (layers, net): (Vec<LayerId>, NetId) = match (ko, f.layer) {
+        (Some(ls), _) => match keepout_net(&f.flags) {
+            Some(net) => (ls.collect(), net),
+            None => return,
+        },
         (None, Layer::Copper(l)) => (vec![l], net_of(f.net)),
         _ => return,
     };
@@ -630,8 +655,11 @@ fn import_region(w: &mut World, board: &Board, r: &tr_model::Region) {
         return;
     }
     let ko = keepout_layers(r.layer, &r.flags, n);
-    let (layers, net): (Vec<LayerId>, NetId) = match (&ko, r.layer) {
-        (Some(ls), _) => (ls.clone().collect(), NO_NET),
+    let (layers, net): (Vec<LayerId>, NetId) = match (ko, r.layer) {
+        (Some(ls), _) => match keepout_net(&r.flags) {
+            Some(net) => (ls.collect(), net),
+            None => return,
+        },
         (None, Layer::Copper(l)) => (vec![l], net_of(r.net)),
         _ => return,
     };
@@ -1018,6 +1046,8 @@ pub struct BoardRules<'b> {
     /// Clearance to board-edge / keep-out walls (`FIXED_NET`): the highest-priority
     /// board-outline clearance rule, else the default clearance.
     edge: Coord,
+    /// The Board Outline Clearance rule when it has values per object kind.
+    edge_rule: Option<&'b tr_model::Rule>,
     cache: RefCell<HashMap<(u64, u64, u8), Coord>>,
     /// The world whose imported items carry per-object context (pad clearance overrides,
     /// object descriptions) – resolved lazily per item, see [`BoardRules::with_overrides`].
@@ -1165,21 +1195,20 @@ impl<'b> BoardRules<'b> {
                 _ => None,
             })
             .fold(board.defaults().clearance, Coord::max);
-        let edge = board
+        let edge_rule = board
             .rules()
             .iter()
-            .filter(|r| r.enabled)
-            .filter_map(|r| match r.kind {
-                RuleKind::BoardOutlineClearance { gap } => Some((r.priority, gap)),
-                _ => None,
-            })
-            .min_by_key(|x| x.0)
-            .map(|x| x.1)
-            .unwrap_or(board.defaults().clearance);
+            .filter(|r| r.enabled && matches!(r.kind, RuleKind::BoardOutlineClearance { .. }))
+            .min_by_key(|r| r.priority);
+        let edge = match edge_rule.map(|r| &r.kind) {
+            Some(RuleKind::BoardOutlineClearance { gap }) => *gap,
+            _ => board.defaults().clearance,
+        };
         BoardRules {
             board,
-            max: max.max(edge),
+            max: max.max(edge).max(edge_rule.map_or(0, largest_edge_gap)),
             edge,
+            edge_rule: edge_rule.filter(|r| has_edge_matrix(r)),
             cache: RefCell::new(HashMap::new()),
             world: None,
             has_overrides: false,
@@ -1434,6 +1463,18 @@ impl<'b> BoardRules<'b> {
         }
     }
 
+    /// What `it` keeps from the board edge: the larger of its kind's distances from the outline and from a cut-out –
+    /// the walls of the router do not tell which of the two they are.
+    fn edge_gap(&self, rule: &tr_model::Rule, it: &Item) -> Coord {
+        let kinds = self.features(it).into_iter().flatten();
+        let gaps = kinds.map(|(_, kind, _)| match kind {
+            // the hole of a pad or via has no value of its own
+            "Hole" => 0,
+            kind => edge_gaps(rule, Some(kind)).max(),
+        });
+        gaps.max().unwrap_or(0)
+    }
+
     /// Gap between two features (cached): the first enabled clearance rule by priority whose
     /// scopes match the pair (the tr-model resolver: kind / component queries evaluated, rules
     /// it cannot evaluate skipped), its table's gap for the two kinds when it has one, raised
@@ -1564,7 +1605,11 @@ impl ClearanceProvider for BoardRules<'_> {
             return 0;
         }
         if is_wall_net(a.net) || is_wall_net(b.net) {
-            return self.edge;
+            return match self.edge_rule {
+                Some(rule) if a.net == FIXED_NET => self.edge_gap(rule, b),
+                Some(rule) if b.net == FIXED_NET => self.edge_gap(rule, a),
+                _ => self.edge,
+            };
         }
         let l = common_layer(a, b);
         if !self.tables.is_empty() {

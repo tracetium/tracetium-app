@@ -1,4 +1,4 @@
-//! Phase 18 (spec R3 §11, after Q-024 / Q-076): `place_dimension` = the three clicks of Place › Dimension › Linear
+//! `place_dimension` = the three clicks of Place › Dimension › Linear
 //! on a board, and `get_board` part `dimensions` reads the dimensions back with the value text they show.
 
 use serde_json::{json, Value};

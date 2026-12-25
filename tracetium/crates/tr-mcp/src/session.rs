@@ -181,26 +181,16 @@ fn follow_cutouts(app: &mut TracetiumApp, r: &mut ToolOk) {
         let Some(Ok(lb)) = p.boards.get_mut(&doc) else {
             continue;
         };
-        let state = |b: &tr_model::Board| -> Vec<(u64, usize, f64)> {
-            b.polygons()
-                .iter()
-                .map(|g| {
-                    (
-                        g.id.0,
-                        g.fill.as_ref().map_or(0, Vec::len),
-                        tr_ui::pour_edit::fill_area_mm2(g),
-                    )
-                })
-                .collect()
-        };
-        let before = state(lb.board());
+        // the copper itself: a cutout that moves in open copper leaves the area as it was
+        let before: Vec<_> = (lb.board().polygons().iter())
+            .map(|g| (g.id, g.fill.clone()))
+            .collect();
         let waiting = lb.modified_pours.len();
         tr_ui::pour_edit::watch_cutouts(lb, auto, false);
         let b = lb.board();
-        let repoured: Vec<Value> = state(b)
-            .iter()
-            .filter(|s| !before.contains(s))
-            .filter_map(|s| b.polygon(tr_model::PolygonId(s.0)))
+        let same = |g: &tr_model::Polygon| before.iter().any(|(id, f)| *id == g.id && *f == g.fill);
+        let repoured: Vec<Value> = (b.polygons().iter())
+            .filter(|g| !same(g))
             .map(|g| polygon_json(b, g))
             .collect();
         let Some(m) = r.data.as_object_mut() else {
@@ -1035,13 +1025,18 @@ fn layer_order_json(b: &tr_model::Board, l: tr_model::Layer) -> Value {
 /// The classes of a board as the PCB panel's class lists show them: net classes first, then component classes, then
 /// differential pair classes – each group in the board's own order. `auto` = a class the file format keeps itself
 /// ("All Components", "All Differential Pairs", a generated one): its member list in the file is not what it holds.
+/// `members_without_net` = what a net class lists although the board has no such net (a bus member nothing is on).
 fn board_classes_json(b: &tr_model::Board) -> Vec<Value> {
     let mut out: Vec<Value> = b
         .net_classes()
         .iter()
         .map(|c| {
             let members: Vec<Value> = c.nets.iter().map(|n| json!(b.net_name(Some(*n)))).collect();
-            json!({"kind": "net", "id": c.id.0, "name": c.name, "members": members})
+            let mut j = json!({"kind": "net", "id": c.id.0, "name": c.name, "members": members});
+            if !c.absent.is_empty() {
+                j["members_without_net"] = json!(c.absent);
+            }
+            j
         })
         .collect();
     out.extend(b.component_classes().iter().map(
@@ -1370,6 +1365,10 @@ fn message_rows(app: &TracetiumApp) -> Vec<Value> {
                 }
                 Some(Target::Assembly { key, .. }) => {
                     m.insert("document".into(), json!(key));
+                }
+                Some(Target::Fabrication { key, at, .. }) => {
+                    m.insert("document".into(), json!(key));
+                    m.insert("at".into(), pt_mm(*at));
                 }
                 None => {}
             }
@@ -2935,6 +2934,12 @@ fn delete_objects(app: &mut TracetiumApp, args: &Value) -> ToolResult {
             .ok_or_else(|| failed("board not loaded"))?;
         let bids = board_ids(&ed.board, &ids)?;
         let del = ed.deletable(&bids);
+        if let Some(why) = ed.pads_kept(&bids).filter(|_| del.is_empty()) {
+            return Err(ToolError::new(
+                "invalid",
+                format!("Pads stay on this board: {why}"),
+            ));
+        }
         if del.is_empty() {
             return Err(ToolError::new(
                 "invalid",
@@ -3741,11 +3746,9 @@ fn dimension_json(b: &tr_model::Board, index: usize) -> Value {
     m.insert("index".into(), json!(index));
     m.insert(
         "kind".into(),
-        json!(if d.kind == 1 {
-            "linear".to_string()
-        } else {
-            format!("kind {}", d.kind)
-        }),
+        json!(d
+            .kind_name()
+            .map_or_else(|| format!("kind {}", d.kind), str::to_lowercase)),
     );
     m.insert("layer".into(), json!(b.stackup().layer_name(d.layer)));
     if let Some(t) = &d.text {
@@ -3757,7 +3760,10 @@ fn dimension_json(b: &tr_model::Board, index: usize) -> Value {
         bbox.include(l.start);
         bbox.include(l.end);
     }
-    if !d.lines.is_empty() {
+    for a in &d.arcs {
+        a.points(10.0).into_iter().for_each(|p| bbox.include(p));
+    }
+    if !(d.lines.is_empty() && d.arcs.is_empty()) {
         m.insert("box".into(), json!([pt_mm(bbox.min), pt_mm(bbox.max)]));
     }
     m.insert("lines".into(), json!(d.lines.len()));
@@ -6509,17 +6515,19 @@ fn project_options_json(s: &tr_ui::projopts::Settings) -> Value {
     json!({
         "class_generation": {"net_classes_for_buses": s.net_bus,
             "net_classes_for_components": s.net_component,
+            "separate_net_classes_for_bus_sections": s.net_bus_sections,
+            "net_classes_for_named_signal_harnesses": s.net_harness,
             "user_defined_component_classes": s.comp_manual, "user_defined_net_classes": s.net_manual,
             "sheets": sheets},
-        "kept_only": {"separate_net_classes_for_bus_sections": s.net_bus_sections,
-            "net_classes_for_named_signal_harnesses": s.net_harness,
-            "rooms_for_component_classes": s.comp_manual_rooms, "sheets": kept_sheets},
+        "kept_only": {"rooms_for_component_classes": s.comp_manual_rooms, "sheets": kept_sheets},
         "net_identifier_scope": tr_conn::Scope::of_stored(&s.identifier_scope).map(net_scope_word),
         "stored_hierarchy_mode": s.identifier_scope,
         "ports_name_nets": s.port_names,
         "sheet_entries_name_nets": s.entry_names,
         "power_port_names_take_priority": s.power_names_first,
         "higher_level_names_take_priority": s.higher_level_first,
+        "allow_single_pin_nets": s.single_pin_nets,
+        "append_sheet_numbers_to_local_nets": s.sheet_numbers,
         "differential_pair_suffixes": suffixes,
         "built_in_differential_pair_suffixes": {"positive": "_P", "negative": "_N"},
         "connection_matrix": matrix_json(s),
@@ -6777,6 +6785,11 @@ fn set_project_options(app: &mut TracetiumApp, args: &Value) -> ToolResult {
             "higher_level_names_take_priority",
             &mut w.now.higher_level_first,
         ),
+        ("allow_single_pin_nets", &mut w.now.single_pin_nets),
+        (
+            "append_sheet_numbers_to_local_nets",
+            &mut w.now.sheet_numbers,
+        ),
     ] {
         if let Some(on) = args.get(key).and_then(Value::as_bool) {
             *slot = on;
@@ -6872,6 +6885,14 @@ fn set_project_options(app: &mut TracetiumApp, args: &Value) -> ToolResult {
     for (key, flag) in [
         ("net_classes_for_buses", &mut w.now.net_bus),
         ("net_classes_for_components", &mut w.now.net_component),
+        (
+            "separate_net_classes_for_bus_sections",
+            &mut w.now.net_bus_sections,
+        ),
+        (
+            "net_classes_for_named_signal_harnesses",
+            &mut w.now.net_harness,
+        ),
         ("user_defined_component_classes", &mut w.now.comp_manual),
         ("user_defined_net_classes", &mut w.now.net_manual),
     ] {
@@ -7572,15 +7593,14 @@ fn generate_outputs(app: &mut TracetiumApp, args: &Value) -> ToolResult {
     let dir = p.dir.clone();
     let kind = args["kind"].as_str().unwrap_or_default();
     let before = app.messages.len();
-    // Smart PDF replaces the Messages panel with its own lines
-    let mut whole_panel = false;
+    // every output but the netlist replaces the lines of the Messages panel with its own
+    let whole_panel = kind != "netlist";
     let files: Vec<std::path::PathBuf> = if kind == "netlist" {
         app.export_netlist().into_iter().collect()
     } else if kind == "smart_pdf" {
         // File › Smart PDF…: every sheet and board of the project in one file (drawn with the window's fonts)
         let was = app.messages.clone();
         let pdf = app.smart_pdf_now();
-        whole_panel = true;
         if pdf.is_none() && app.messages == was {
             return Err(ToolError::new(
                 "not_available",

@@ -22,8 +22,8 @@ use std::collections::{BTreeMap, HashMap};
 use tr_model::units::{Coord, Point, UNITS_PER_MM};
 use tr_model::{
     Board, BoardBuilder, ComponentId, ComponentKind, ConnectStyle, Contour, Expansion, Hole,
-    HoleKind, Layer, NetId, ObjectId, PadShape, PadShapeKind, PourSettings, RegionKind, Shape,
-    Side, TextRole, Vertex,
+    HoleKind, KeepoutGeom, Layer, LayerSet, NetId, ObjectId, PadShape, PadShapeKind, PourSettings,
+    RegionKind, Shape, Side, TextRole, Vertex,
 };
 
 /// Where a model object lives in the file: index into the root list's items, and for a footprint's child the
@@ -968,21 +968,44 @@ impl<'a> Reader<'a> {
                         self.text(c, &v, &fr, Some(cid), role, hidden, link);
                     }
                 }
+                "zone" => self.note("zone or rule area inside a footprint not read"),
                 _ => {}
             }
         }
     }
 
-    fn zone(&mut self, n: &Node, ri: u32) {
+    /// A rule area on the board: one keep-out on all its copper layers.
+    fn rule_area(&mut self, n: &Node, ko: &Node, ri: u32) {
         let src = self.src;
-        if n.child(src, "keepout").is_some() {
-            self.note("rule area (keep-out zone) not shown");
-            return;
+        let layers = self.zone_layers(n);
+        let copper: Vec<Layer> = layers
+            .into_iter()
+            .map(|(_, l)| l)
+            .filter(|l| l.is_copper())
+            .collect();
+        let restrict = crate::rule_area::restrict(ko, src);
+        if restrict.components {
+            self.note("rule area forbids footprints: not checked");
         }
-        let net = self.net(n).or_else(|| {
-            let name = n.child(src, "net_name")?.arg(src, 0)?;
-            (!name.is_empty()).then(|| self.b.net(&name))
-        });
+        let Some(shape) = crate::rule_area::area(n, src) else {
+            self.note("rule area without a usable outline: not checked");
+            return;
+        };
+        let set = match copper.as_slice() {
+            [] => {
+                self.note("rule area without a copper layer: not checked");
+                return;
+            }
+            [one] => LayerSet::One(*one),
+            _ => LayerSet::List(copper),
+        };
+        let id = self.b.add_keepout(set, KeepoutGeom::Area(shape), restrict);
+        self.links.push((id.into(), Link::Root(ri)));
+    }
+
+    /// The layers of a zone that the model has, with their names in the file.
+    fn zone_layers(&self, n: &Node) -> Vec<(String, Layer)> {
+        let src = self.src;
         let mut layers: Vec<(String, Layer)> = Vec::new();
         for key in ["layer", "layers"] {
             if let Some(l) = n.child(src, key) {
@@ -1000,6 +1023,20 @@ impl<'a> Reader<'a> {
                 }
             }
         }
+        layers
+    }
+
+    fn zone(&mut self, n: &Node, ri: u32) {
+        let src = self.src;
+        if let Some(ko) = n.child(src, "keepout") {
+            self.rule_area(n, ko, ri);
+            return;
+        }
+        let net = self.net(n).or_else(|| {
+            let name = n.child(src, "net_name")?.arg(src, 0)?;
+            (!name.is_empty()).then(|| self.b.net(&name))
+        });
+        let layers = self.zone_layers(n);
         let outline: Vec<Point> = n
             .child(src, "polygon")
             .map(|p| self.pts(p, &Frame::ROOT))

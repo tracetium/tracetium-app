@@ -1322,19 +1322,31 @@ pub fn compare(design: &Netlist, board: &Board, opts: &SyncOptions) -> Differenc
             })
     };
     items.retain(|d| {
+        // a pair and a parameter list are made of two types: what the row changes says which
+        if matches!(
+            d.ty,
+            DiffType::ChangedDiffPair | DiffType::DifferentParameters
+        ) {
+            let mut rows = d.to_board.iter().filter_map(|r| forward.get(*r));
+            return !rows.any(|c| levels.unseen(&c.kind, board));
+        }
         crate::options::diff_ordinal(d.ty, class_of(d)).is_none_or(|n| levels.diff_level(n) != 0)
+            && !(d.to_board.iter())
+                .filter_map(|r| forward.get(*r))
+                .any(|c| levels.case_only(&c.kind))
     });
     for d in &mut items {
         let before = d.to_board.len();
         let mut ignored: BTreeSet<&'static str> = BTreeSet::new();
         d.to_board.retain(|r| match forward.get(*r) {
-            Some(c) if !opts.eco_allowed(&c.kind) => {
-                if let Some(n) = crate::options::eco_ordinal(&c.kind) {
+            Some(c) => match levels.ignored(&c.kind, board) {
+                Some(n) => {
                     ignored.insert(crate::options::eco_name(n));
+                    false
                 }
-                false
-            }
-            _ => true,
+                None => true,
+            },
+            None => true,
         });
         if before > 0 && d.to_board.is_empty() {
             d.why_not_board = format!(
@@ -1348,6 +1360,8 @@ pub fn compare(design: &Netlist, board: &Board, opts: &SyncOptions) -> Differenc
                     .get(ch.component)
                     .is_some_and(|c| c.back.models.is_empty());
             let n = crate::options::sheet_eco_ordinal(ch.kind, no_model);
+            // component parameters have a second type (see `eco_types`)
+            let n = if n == 40 && levels.eco_on(40) { 90 } else { n };
             if !levels.eco_on(n) {
                 d.why_not_design = format!(
                     "Project Options › ECO Generation ignores {}",
@@ -1424,6 +1438,7 @@ pub fn order(d: &Differences) -> MixedOrder {
             changes,
             mass_removal: None,
             matched: d.forward.matched.clone(),
+            left_out: d.forward.left_out.clone(),
         },
         sheet,
     }
@@ -2126,7 +2141,7 @@ pub fn compare_snapshots(a: &Snapshot, b: &Snapshot, opts: &SyncOptions) -> Diff
             ),
             Some((fp2, cm2)) => {
                 let pb = b.component_probes.get(des).cloned();
-                if fp != fp2 {
+                if !opts.project.levels.same_text(15, fp, fp2) {
                     push(
                         DiffType::DifferentFootprint,
                         Some(format!("{des}: {fp}")),

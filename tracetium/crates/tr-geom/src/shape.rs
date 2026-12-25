@@ -42,17 +42,20 @@ impl From<tr_model::units::Rect> for BBox {
     }
 }
 
+/// The boxes end at the ends of the coordinate range: a box that would reach past them (a damaged file) stops there.
 impl BBox {
     pub fn around(c: Pt, rx: Coord, ry: Coord) -> Self {
         Self {
-            min: Pt::new(c.x - rx, c.y - ry),
-            max: Pt::new(c.x + rx, c.y + ry),
+            min: Pt::new(c.x.saturating_sub(rx), c.y.saturating_sub(ry)),
+            max: Pt::new(c.x.saturating_add(rx), c.y.saturating_add(ry)),
         }
     }
+    /// No point at all (a damaged file) gives the empty box at the origin.
     pub fn of_points(pts: &[Pt]) -> Self {
+        let first = pts.first().copied().unwrap_or(Pt::ORIGIN);
         let mut b = BBox {
-            min: pts[0],
-            max: pts[0],
+            min: first,
+            max: first,
         };
         for p in pts {
             b.min.x = b.min.x.min(p.x);
@@ -62,10 +65,19 @@ impl BBox {
         }
         b
     }
+    /// Box of the rings that have a corner.
+    pub(crate) fn of_rings<'a>(rings: impl IntoIterator<Item = &'a Vec<Pt>>) -> Self {
+        rings
+            .into_iter()
+            .filter(|r| !r.is_empty())
+            .map(|r| BBox::of_points(r))
+            .reduce(BBox::union)
+            .unwrap_or(BBox::of_points(&[]))
+    }
     pub fn inflate(self, d: Coord) -> Self {
         Self {
-            min: Pt::new(self.min.x - d, self.min.y - d),
-            max: Pt::new(self.max.x + d, self.max.y + d),
+            min: Pt::new(self.min.x.saturating_sub(d), self.min.y.saturating_sub(d)),
+            max: Pt::new(self.max.x.saturating_add(d), self.max.y.saturating_add(d)),
         }
     }
     pub fn union(self, o: BBox) -> Self {
@@ -129,8 +141,7 @@ pub enum Shape {
         rot_deg: f64,
         corner: Corner,
     },
-    /// Regular-ish PCB octagon = rectangle with 45° chamfers of
-    /// `min(hx,hy) * (1 - 1/(1+sqrt2))`-style legs; stored as chamfered rect.
+    /// Octagonal pad = rectangle with 45° chamfers of [`Shape::octagon_leg`].
     Octagon {
         c: Pt,
         hx: Coord,
@@ -143,40 +154,36 @@ pub enum Shape {
 impl Shape {
     pub fn bbox(&self) -> BBox {
         match self {
-            Shape::Circle { c, r } => BBox::around(*c, *r, *r),
-            Shape::Capsule { a, b, hw } => BBox::of_points(&[*a, *b]).inflate(*hw),
+            Shape::Circle { c, r } => BBox::around(*c, (*r).max(0), (*r).max(0)),
+            Shape::Capsule { a, b, hw } => BBox::of_points(&[*a, *b]).inflate((*hw).max(0)),
             Shape::Arc { .. } | Shape::Rect { .. } | Shape::Octagon { .. } => {
                 // Conservative: bbox of the core polyline inflated by radius.
                 let core = crate::dist::core_of(self, DEFAULT_CHORD_TOL);
                 core.bbox()
             }
-            Shape::Polygon(p) => p.holes.iter().fold(BBox::of_points(&p.outer), |b, h| {
-                if h.is_empty() {
-                    b
-                } else {
-                    b.union(BBox::of_points(h))
-                }
-            }),
+            Shape::Polygon(p) => BBox::of_rings(std::iter::once(&p.outer).chain(&p.holes)),
         }
     }
 
-    /// Octagon chamfer leg for a given half extent pair (regular octagon when square).
+    /// Octagon chamfer leg for a given half extent pair: [`tr_model::OCTAGON_CUT`] of the shorter side.
     pub fn octagon_leg(hx: Coord, hy: Coord) -> Coord {
-        let m = hx.min(hy) as f64;
-        // side of regular octagon with inradius m: s = 2m(sqrt2-1); leg = (2m - s)/2
-        let s = 2.0 * m * (std::f64::consts::SQRT_2 - 1.0);
-        ((2.0 * m - s) / 2.0).round() as Coord
+        (2.0 * hx.min(hy) as f64 * tr_model::OCTAGON_CUT).round() as Coord
     }
 }
 
-/// Number of segments so that sagitta <= tol for a full circle of radius r.
+/// Most segments of one circle or arc.
+const MAX_SEGMENTS: usize = 1 << 16;
+
+/// Number of segments so that sagitta <= tol for a full circle of radius r, at most 65,536 (enough for a radius of
+/// 87 m at 100 nm).
 pub fn segments_for(r: f64, tol: f64, sweep_rad: f64) -> usize {
     if r <= tol {
-        return 4.max((sweep_rad / (std::f64::consts::PI / 2.0)).ceil() as usize);
+        let quarters = (sweep_rad / (std::f64::consts::PI / 2.0)).ceil() as usize;
+        return quarters.clamp(4, MAX_SEGMENTS);
     }
     let half = (1.0 - tol / r).clamp(-1.0, 1.0).acos(); // half angle per segment
     let n = (sweep_rad.abs() / (2.0 * half)).ceil() as usize;
-    n.max(1)
+    n.clamp(1, MAX_SEGMENTS)
 }
 
 /// Vertex count of a circumscribed full circle of radius `r`: the smallest
@@ -190,7 +197,7 @@ pub fn ngon_count(r: f64, tol: f64) -> usize {
     if r <= 0.0 || tol <= 0.0 {
         return n;
     }
-    while r * (1.0 / (std::f64::consts::PI / n as f64).cos() - 1.0) > tol && n < 1 << 16 {
+    while r * (1.0 / (std::f64::consts::PI / n as f64).cos() - 1.0) > tol && n < MAX_SEGMENTS {
         n += 8;
     }
     n
@@ -215,8 +222,8 @@ pub fn circle_poly(c: Pt, r: Coord, tol: Coord, circumscribe: bool) -> Vec<Pt> {
         .map(|i| {
             let a = i as f64 * std::f64::consts::TAU / n as f64;
             Pt::new(
-                c.x + (rr * a.cos()).round() as Coord,
-                c.y + (rr * a.sin()).round() as Coord,
+                c.x.saturating_add((rr * a.cos()).round() as Coord),
+                c.y.saturating_add((rr * a.sin()).round() as Coord),
             )
         })
         .collect()

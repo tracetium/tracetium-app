@@ -396,8 +396,8 @@ fn place_sheet_symbol_from_the_keyboard_then_save() {
         "name 100 mil above: {at_:?}"
     );
     assert!(
-        at_.contains(&Point::new(mil(6000.0), mil(4900.0))),
-        "file name 100 mil below: {at_:?}"
+        at_.contains(&Point::new(mil(6000.0), mil(6000.0))),
+        "file name on the upper left corner (measured): {at_:?}"
     );
     assert!(
         kids.contains(&(SchKind::SheetName, "Sheet1".to_string())),

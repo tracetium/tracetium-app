@@ -21,15 +21,15 @@ pub struct ToolDef {
     pub edits: bool,
 }
 
-fn obj(props: Value, required: &[&str]) -> Value {
+pub(crate) fn obj(props: Value, required: &[&str]) -> Value {
     json!({"type": "object", "properties": props, "required": required, "additionalProperties": false})
 }
 
-fn out(props: Value) -> Value {
+pub(crate) fn out(props: Value) -> Value {
     json!({"type": "object", "properties": props})
 }
 
-fn paging() -> (Value, Value) {
+pub(crate) fn paging() -> (Value, Value) {
     (
         json!({"type": "integer", "minimum": 0, "description": "Index of the first item (default 0)"}),
         json!({"type": "integer", "minimum": 1, "maximum": 1000, "description": "Most items returned (default 200)"}),
@@ -111,7 +111,7 @@ fn power_output(more: Value) -> Value {
     let mut props = json!({"board": {"type": "string"}, "setup_document": {"type": "string"},
         "unsaved": {"type": "boolean"}, "on_disk": {"type": "boolean"}, "rails": objects, "devices": objects,
         "ignored": texts, "limits": {"type": "object"}, "copper": {"type": "object"}, "detail": {"type": "string"},
-        "missing": texts, "notes": texts, "complete": {"type": "boolean"}});
+        "missing": texts, "notes": texts, "complete": {"type": "boolean"}, "impedance": objects});
     if let (Some(all), Value::Object(more)) = (props.as_object_mut(), more) {
         all.extend(more);
     }
@@ -137,7 +137,7 @@ pub fn all() -> Vec<ToolDef> {
             )
         })
         .collect();
-    vec![
+    let mut tools = vec![
         ToolDef {
             name: "get_status",
             title: "Application status",
@@ -214,7 +214,8 @@ pub fn all() -> Vec<ToolDef> {
                 stands and the box of their lines – associative marks one that follows a pad or track; classes: \
                 net classes, component classes and differential pair classes (kind net / component / \
                 differential_pair) with their members by name – auto marks a class the board keeps itself, such \
-                as All Components, whose member list is not stored; differential_pairs: name, positive and negative \
+                as All Components, whose member list is not stored, members_without_net are the names a net class lists \
+                although the board has no such net; differential_pairs: name, positive and negative \
                 net, the pair classes it is in. Classes and pairs come to the board with update_pcb (from the \
                 schematic's directives, buses and sheets); these two parts only read them. connections: the \
                 connection lines the window draws – every pair of points of a net that copper does not join yet \
@@ -418,16 +419,18 @@ pub fn all() -> Vec<ToolDef> {
         ToolDef {
             name: "power_get_setup",
             title: "Setup of the power analysis",
-            description: "The setup of the power analysis of a board (the one the Power Analysis panel edits; in this \
-                version no menu opens the panel yet): rails (net, role supply / ground / \
-                not_power; a supply also has its nominal voltage_v and the current its loads draw – total_a, or \
-                at_least_a with the devices whose current is unknown), devices (source, regulator, load, series part; \
-                id, pins per net, values – null = not given, never 0), ignored components, limits (state estimate = \
-                filled in by the program with a reason and not confirmed by the user, set, off), copper \
-                (temperature_assumed = nobody gave it) and detail. missing = what is still needed or does not fit the \
-                design before anything can be computed, complete = there is no such point, notes = worth a look. proposals = nets that look like power nets and are not in the setup, with the \
-                reasons; name_only = nothing but the name speaks for it: ask the user before you take it in. A board \
-                without a setup answers with empty rails and the proposals. Nothing is computed or changed.",
+            description: "The setup of the power analysis of a board (the one the Power Analysis panel of Tools › Power \
+                Analysis… edits): rails (net, role supply / ground / not_power; a supply also has its nominal \
+                voltage_v and the current its loads draw – total_a, or at_least_a with the devices whose current is \
+                unknown), devices (source, regulator, load, series part; id, pins per net, values – null = not \
+                given, never 0), ignored components, limits (state estimate = filled in by the program with a reason \
+                and not confirmed by the user, set, off), copper (temperature_assumed = nobody gave it) and detail. \
+                missing = what is still needed or does not fit the design before anything can be computed, complete \
+                = there is no such point, notes = worth a look. impedance = the supplies with an impedance input \
+                (power_get_impedance shows it). proposals = nets that look like power nets and are not in the setup, \
+                with the reasons; name_only = nothing but the name speaks for it: ask the user before you take it \
+                in. A board without a setup answers with empty rails and the proposals. Nothing is computed or \
+                changed.",
             input: obj(json!({"document": {"type": "string", "description": "Board document when the project has several"},
                 "offset": offset, "limit": limit}), &[]),
             output: power_output(json!({"proposals": {"type": "array", "items": {"type": "object"}},
@@ -438,17 +441,18 @@ pub fn all() -> Vec<ToolDef> {
         ToolDef {
             name: "power_set_setup",
             title: "Change the setup of the power analysis",
-            description: "Changes the setup of the power analysis of a board; only what is named changes, everything \
-                in one undo step (Power Analysis Setup). An unknown net, component or pin is refused by its name and \
+            description: "Changes the setup of the power analysis of a board; only what is named changes, everything in one \
+                undo step (Power Analysis Setup). An unknown net, component or pin is refused by its name and \
                 nothing changes. rails: role undecided takes a net out of the setup (its devices must go in the same \
                 call). devices: without id a new device (designator and kind needed), with id a change of that one, \
                 with id and remove it goes. Terminals: source and load pos + neg, regulator in_pos, in_neg, out_pos, \
                 out_neg, series a + b; a terminal without pins takes every pin of the component on that net, and its \
                 net must be a rail of the setup or of this call. A part that feeds or loads several rails is one \
-                device per rail. Values are plain numbers in the unit of their name; null = not given. Never invent a \
-                current, voltage or resistance: leave it out and tell the user what is missing. A series part \
+                device per rail. Values are plain numbers in the unit of their name; null = not given. Never invent \
+                a current, voltage or resistance: leave it out and tell the user what is missing. A series part \
                 needs drop_v 0 unless it has a fixed drop (a diode). limits: a number, \"confirm\" (the user agrees \
-                with the estimate), \"estimate\" or \"off\". The setup is a file of its own beside the project; no \
+                with the estimate), \"estimate\" or \"off\". A supply that leaves or changes its role loses its \
+                impedance input: impedance_dropped names it. The setup is a file of its own beside the project; no \
                 design file changes. save, undo and redo take setup_document as their document. Returns the setup as \
                 power_get_setup, without proposals.",
             input: obj(json!({"document": {"type": "string", "description": "Board document when the project has several"},
@@ -468,7 +472,8 @@ pub fn all() -> Vec<ToolDef> {
                     "plating_um": {"type": ["number", "null"], "exclusiveMinimum": 0, "maximum": 1000,
                         "description": "Copper on the hole walls, µm"}}), &[]),
                 "detail": {"type": "string", "enum": ["coarse", "normal", "fine"]}}), &[]),
-            output: power_output(json!({"changed": {"type": "boolean"}, "undo": {"type": ["string", "null"]}})),
+            output: power_output(json!({"changed": {"type": "boolean"}, "undo": {"type": ["string", "null"]},
+                "impedance_dropped": {"type": "array", "items": {"type": "string"}}})),
             read_only: false,
             edits: true,
         },
@@ -712,7 +717,8 @@ pub fn all() -> Vec<ToolDef> {
             title: "Place a wire",
             description: "Place › Wire: one wire through the given vertices (mil), at least two, consecutive vertices \
                 different. A wire connects where its END or a vertex meets a pin's connection point, another wire's \
-                end, a net label or a power port; crossing wires do not connect. One undo step.",
+                end, a net label or a power port; crossing wires do not connect. A wire that goes on from the end \
+                of another one becomes part of it: id and object are then the joined wire. One undo step.",
             input: obj(json!({"document": {"type": "string", "description": DOC},
                 "points": {"type": "array", "minItems": 2, "maxItems": 500, "items": point("Vertex, mil")}}),
                 &["document", "points"]),
@@ -1920,7 +1926,9 @@ pub fn all() -> Vec<ToolDef> {
             description: "Project › Project Options… as the window shows it: class_generation – which classes the \
                 schematics give the board with update_pcb: net_classes_for_buses (one net class per named bus), \
                 net_classes_for_components (one net class <Designator>_Nets per component with the nets on its \
-                pins), user_defined_component_classes (ClassName parameter of a part, see set_parameter), \
+                pins), separate_net_classes_for_bus_sections (with the buses: also one per label of a part of the bus), \
+                net_classes_for_named_signal_harnesses (one per harness with a net label, design of one sheet only), \
+                user_defined_component_classes (ClassName parameter of a part, see set_parameter), \
                 user_defined_net_classes (Parameter Set directives, see place_directive) and per sheet \
                 component_classes (one component class with the sheet's parts); differential_pair_suffixes – the \
                 project's own net name endings that make a pair, beside the built-in _P / _N; kept_only – stored \
@@ -1937,7 +1945,9 @@ pub fn all() -> Vec<ToolDef> {
                 (sheet entry to port), global (net labels and ports) or strict_hierarchical (power ports stay on their \
                 sheet, too), null when stored_hierarchy_mode names no scope (compiled as hierarchical); \
                 ports_name_nets, sheet_entries_name_nets, power_port_names_take_priority, \
-                higher_level_names_take_priority – what names a net. \
+                higher_level_names_take_priority, append_sheet_numbers_to_local_nets – what names a net. \
+                allow_single_pin_nets – every pin has a net on the board, also an unconnected one (off: a pin \
+                alone on its net only with a net label, power port or port). \
                 Not for KiCad projects.",
             input: obj(json!({}), &[]),
             output: out(json!({"project": {"type": "string"}, "class_generation": {"type": "object"},
@@ -1949,6 +1959,8 @@ pub fn all() -> Vec<ToolDef> {
                 "ports_name_nets": {"type": "boolean"}, "sheet_entries_name_nets": {"type": "boolean"},
                 "power_port_names_take_priority": {"type": "boolean"},
                 "higher_level_names_take_priority": {"type": "boolean"},
+                "allow_single_pin_nets": {"type": "boolean"},
+                "append_sheet_numbers_to_local_nets": {"type": "boolean"},
                 "multi_channel": {"type": "object"}})),
             read_only: true,
             edits: false,
@@ -1957,7 +1969,8 @@ pub fn all() -> Vec<ToolDef> {
             name: "set_project_options",
             title: "Change the project options",
             description: "Project › Project Options…: tick or untick the Class Generation boxes \
-                (net_classes_for_buses, net_classes_for_components, user_defined_component_classes, \
+                (net_classes_for_buses, net_classes_for_components, separate_net_classes_for_bus_sections, \
+                net_classes_for_named_signal_harnesses, user_defined_component_classes, \
                 user_defined_net_classes, sheets with component_classes per document) and add or remove \
                 differential pair suffix pairs (a suffix starts with _ and holds no blank; _P / _N are built in), \
                 set the Connection Matrix (connection_matrix_all = All Off / Warning / Error / Fatal as a level \
@@ -1974,13 +1987,18 @@ pub fn all() -> Vec<ToolDef> {
                 global scope), power_port_names_take_priority (a net with a power port and a net label is named after the \
                 power port; off: after the net label), \
                 higher_level_names_take_priority (of several names of one kind the one of the highest sheet; off: the \
-                first in the alphabet) – these four change names, not connections – then OK. set_to_installation_defaults presses Set To Installation Defaults on the named tabs \
+                first in the alphabet) – these four change names, not connections, \
+                append_sheet_numbers_to_local_nets (a net named by a net label gets its sheet number, LOC_2), \
+                allow_single_pin_nets (every pin has a net on the board, also an unconnected one; off: a pin alone \
+                on its net only with a net label, power port or port) – then OK. set_to_installation_defaults presses Set To Installation Defaults on the named tabs \
                 first (the values a new project starts with); the boxes named in the same call then win. Only what you name changes. \
                 OK writes the changed options into the PROJECT FILE at once – this is not an undo step and \
                 needs no save; the answer's before holds the old values to set them back. The schematics then \
                 compile with the new options (list_nets, list_parts, update_pcb). Not for KiCad projects.",
             input: obj(json!({"net_classes_for_buses": {"type": "boolean"},
                 "net_classes_for_components": {"type": "boolean"},
+                "separate_net_classes_for_bus_sections": {"type": "boolean"},
+                "net_classes_for_named_signal_harnesses": {"type": "boolean"},
                 "set_to_installation_defaults": {"type": "array", "maxItems": 4, "items": {"type": "string",
                     "enum": ["class_generation", "comparator", "eco_generation", "options", "error_reporting", "multi_channel"]}},
                 "user_defined_component_classes": {"type": "boolean"},
@@ -1991,6 +2009,8 @@ pub fn all() -> Vec<ToolDef> {
                 "sheet_entries_name_nets": {"type": "boolean"},
                 "power_port_names_take_priority": {"type": "boolean"},
                 "higher_level_names_take_priority": {"type": "boolean"},
+                "allow_single_pin_nets": {"type": "boolean"},
+                "append_sheet_numbers_to_local_nets": {"type": "boolean"},
                 "remove_parameters": {"type": "array", "maxItems": 1000, "items": {"type": "string"}},
                 "set_parameters": {"type": "array", "maxItems": 1000, "items": {"type": "object",
                     "required": ["name", "value"], "additionalProperties": false,
@@ -2025,6 +2045,8 @@ pub fn all() -> Vec<ToolDef> {
                 "ports_name_nets": {"type": "boolean"}, "sheet_entries_name_nets": {"type": "boolean"},
                 "power_port_names_take_priority": {"type": "boolean"},
                 "higher_level_names_take_priority": {"type": "boolean"},
+                "allow_single_pin_nets": {"type": "boolean"},
+                "append_sheet_numbers_to_local_nets": {"type": "boolean"},
                 "multi_channel": {"type": "object"},
                 "changed": {"type": "array", "items": {"type": "string"}},
                 "before": {"type": "object"}})),
@@ -2287,7 +2309,9 @@ pub fn all() -> Vec<ToolDef> {
             read_only: false,
             edits: true,
         },
-    ]
+    ];
+    tools.extend(crate::power::impedance_tools());
+    tools
 }
 
 /// The `tools/list` entry of a tool.

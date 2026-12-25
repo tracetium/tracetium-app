@@ -5,7 +5,7 @@
 //!
 //! ```text
 //! format   "tracetium-pdn"
-//! version  1
+//! version  1, 2 with the key impedance, or 3 when an entry there has candidates
 //! id       pdn_…
 //! board    the board document as the project names it, or null
 //! limits   { max_drop_ppm, max_current_density, max_barrel_current_ua }
@@ -20,6 +20,13 @@
 //!   load       current_ua or pin_currents_ua: [ [pin, µA] ], pos, neg
 //!   series     r_uohm, v_drop_uv, a, b
 //! ignored  [ { designator, source_key: text or null } ]
+//! impedance  only when there is an entry:
+//!          [ { supply: prl_…, return: prl_… or null, load: component or null, load_pin: text or null,
+//!              regulators: [ { component, r_uohm, l_fh } ],
+//!              dielectric: { eps_r_ppm, loss_tangent_ppm },
+//!              capacitors: [ { component, c_ff, esr_uohm, esl_fh, left_out: true | false } ],
+//!              target: { supply_uv, ripple_ppm, step_ua }, f_min_hz, f_max_hz,
+//!              candidates: [ { name, c_ff, esr_uohm, esl_fh } ] only when there is one } ]
 //! ```
 //! A terminal is `{ net: prl_…, pins: [ … ] }`. A value the user has not given is `null`.
 //!
@@ -37,10 +44,15 @@ use crate::settings::{
 
 /// Value of the `format` key.
 pub const FORMAT: &str = "tracetium-pdn";
-/// The format version this program writes, and the newest it reads.
-pub const VERSION: i64 = 1;
+/// The newest format version this program reads. A document is written in the oldest version that has all its keys: one
+/// without an impedance input keeps version 1 and its text, so an older program still opens it.
+pub const VERSION: i64 = 3;
+/// The version without the key `impedance`.
+const FIRST_VERSION: i64 = 1;
 /// File name extension (without the dot).
 pub const EXTENSION: &str = "TrPdn";
+
+mod impedance;
 
 impl PowerNetwork {
     /// The one text of the document. `Err` when [`PowerNetwork::validate`] finds a problem.
@@ -120,9 +132,13 @@ fn list(items: impl Iterator<Item = Node>) -> Node {
 }
 
 fn document(doc: &PowerNetwork) -> Node {
-    object(vec![
+    let version = match doc.impedance.is_empty() {
+        true => FIRST_VERSION,
+        false => impedance::version(&doc.impedance),
+    };
+    let mut keys = vec![
         ("format", text(FORMAT)),
-        ("version", number(Some(VERSION))),
+        ("version", number(Some(version))),
         ("id", text(doc.id)),
         ("board", text_or_null(doc.board.as_ref())),
         (
@@ -155,7 +171,12 @@ fn document(doc: &PowerNetwork) -> Node {
         ),
         ("devices", list(doc.devices.iter().map(device))),
         ("ignored", list(doc.ignored.iter().map(component))),
-    ])
+    ];
+    if !doc.impedance.is_empty() {
+        let all = doc.impedance.iter().map(impedance::write);
+        keys.push(("impedance", list(all)));
+    }
+    object(keys)
 }
 
 fn component(c: &ComponentRef) -> Node {
@@ -421,18 +442,34 @@ fn read(root: &Node) -> Result<PowerNetwork, SettingsError> {
         return Err(fail(ErrorKind::Format, &format, message));
     }
     let version = root.get("version")?;
-    match version.int()? {
-        VERSION => {}
+    let version_nr = version.int()?;
+    match version_nr {
+        FIRST_VERSION..=VERSION => {}
         v if v > VERSION => {
             let message = format!("version {v} is newer than this program reads ({VERSION})");
             return Err(fail(ErrorKind::Version, &version, message));
         }
         v => return Err(fail(ErrorKind::Value, &version, format!("no version {v}"))),
     }
-    root.only(&[
-        "format", "version", "id", "board", "limits", "copper", "detail", "nets", "devices",
+    let known = [
+        "format",
+        "version",
+        "id",
+        "board",
+        "limits",
+        "copper",
+        "detail",
+        "nets",
+        "devices",
         "ignored",
-    ])?;
+        "impedance",
+    ];
+    // the last one came with version 2
+    let first = known.len() - 1;
+    root.only(match version_nr {
+        FIRST_VERSION => &known[..first],
+        _ => &known,
+    })?;
 
     let limits = root.get("limits")?;
     limits.only(&[
@@ -481,6 +518,14 @@ fn read(root: &Node) -> Result<PowerNetwork, SettingsError> {
             .iter()
             .map(At::component)
             .collect::<Result<_, _>>()?,
+        impedance: match root.find("impedance")? {
+            Some(all) => all
+                .items()?
+                .iter()
+                .map(|i| impedance::read(i, version_nr))
+                .collect::<Result<_, _>>()?,
+            None => Vec::new(),
+        },
     })
 }
 

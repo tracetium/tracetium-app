@@ -31,7 +31,7 @@ fn harness_at(dir: std::path::PathBuf) -> (Harness<'static, TracetiumApp>, std::
 
 /// A second resistor on the child sheet: a copy of R1 (with its footprint model) named `des`, moved so that the end
 /// of its pin 2 sits on the end of the SIG wire at the port (5000, 2000) mil; pin 1 touches nothing.
-fn add_part(app: &mut TracetiumApp, des: &str, footprint: Option<&str>) -> SchId {
+pub(super) fn add_part(app: &mut TracetiumApp, des: &str, footprint: Option<&str>) -> SchId {
     let p = app.project.as_mut().unwrap();
     let ed = p.editor(CHILD).unwrap();
     // R1 is the first object after the sheet record
@@ -848,15 +848,14 @@ fn project_options_switch_class_generation_and_store_pair_suffixes() {
         &h.get_by_label("Generate Net Classes for Components")
     )
     .is_disabled());
-    for kept in [
-        "Generate Separate Net Classes for Bus Sections",
-        "Generate Net Classes for Named Signal Harnesses",
-        "Generate Rooms for Component Classes",
+    for (name, off) in [
+        ("Generate Separate Net Classes for Bus Sections", false),
+        ("Generate Net Classes for Named Signal Harnesses", false),
+        ("Generate Rooms for Component Classes", true),
     ] {
-        assert!(
-            egui_kittest::kittest::NodeT::accesskit_node(&h.get_by_label(kept)).is_disabled(),
-            "{kept}"
-        );
+        let node = h.get_by_label(name);
+        let node = egui_kittest::kittest::NodeT::accesskit_node(&node);
+        assert_eq!(node.is_disabled(), off, "{name}");
     }
     // two sheets (Top, Child): the second row is Child.SchDoc
     let boxes: Vec<_> = h.get_all_by_label("Component Classes").collect();

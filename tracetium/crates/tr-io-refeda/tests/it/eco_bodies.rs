@@ -412,6 +412,36 @@ fn a_part_placed_from_a_library_has_its_via_and_bodies_after_save_and_reopen() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The first component of a board, with everything a footprint can hold, on a file without a storage for any of it.
+#[test]
+fn the_first_part_is_saved_on_a_board_file_without_the_storages_it_needs() {
+    let (dir, path) = sample("first");
+    let lib = libs(&dir);
+    std::fs::write(&path, crate::first_objects::bare_board()).unwrap();
+    let before = all_streams(&path);
+    assert!(!before.iter().any(|(n, _)| n.starts_with("/Components6")));
+    let d = design(vec![two_pins("R2", "R0603B")]);
+    let (edited, back, rows) = eco(&path, &d, &lib, &|_| {});
+    assert!(rows.is_empty(), "{rows:?}");
+    let r2 = back.component_by_designator("R2").unwrap();
+    let parts = back.component_parts(r2.id);
+    let counts = (parts.pads.len(), parts.vias.len(), parts.bodies.len());
+    assert_eq!(counts, (2, 1, 2));
+    assert_eq!(header(&path, "Components6"), 1);
+    assert_eq!(header(&path, "ComponentBodies6"), 2);
+    assert_eq!(header(&path, "ShapeBasedComponentBodies6"), 2);
+    assert_eq!(
+        tr_io_refeda::pcbwrite::board_difference_by_value(&edited, &back),
+        None
+    );
+    // the change order adds the nets of the part; every other stream of the file stays
+    let after = all_streams(&path);
+    for (n, data) in before.iter().filter(|(n, _)| !n.starts_with("/Nets6")) {
+        assert!(after.contains(&(n.clone(), data.clone())), "{n} changed");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn a_placed_part_turned_and_flipped_before_the_save_takes_its_via_and_bodies_along() {
     let (dir, path) = sample("flip");
@@ -606,27 +636,43 @@ fn a_board_with_placed_bodies_saved_without_a_change_is_stream_identical() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Refused until Q-518: only the via's own record goes, everything else of the component stays.
 #[test]
-fn a_via_of_a_component_cannot_go_without_it() {
-    let (dir, path) = sample("refuse");
+fn a_via_of_a_component_goes_without_it() {
+    let (dir, path) = sample("one_via");
     let lib = libs(&dir);
     let d = design(vec![r1(), two_pins("R2", "R0603B")]);
     let (_, back, _) = eco(&path, &d, &lib, &|_| {});
     let before = std::fs::read(&path).unwrap();
+    let records = bin_records(&stream(&path, "/Vias6/Data")).len();
     let r2 = back.component_by_designator("R2").unwrap().id;
     let via = back.component_parts(r2).vias[0].id;
     let mut b = BoardBuilder::from_board(back.clone());
     b.remove(via);
-    let e = tr_io_refeda::pcbwrite::write_pcbdoc(&b.build(), &before, &path).unwrap_err();
-    assert!(
-        e.to_string()
-            .contains("deleting a via of a component without the component"),
-        "{e}"
+    let edited = b.build();
+    tr_io_refeda::pcbwrite::write_pcbdoc(&edited, &before, &path).unwrap();
+    assert_eq!(
+        bin_records(&stream(&path, "/Vias6/Data")).len(),
+        records - 1
+    );
+    let (saved, _) = tr_io_refeda::pcbdoc::read_pcbdoc(&path).unwrap();
+    let r2 = saved.component_by_designator("R2").unwrap().id;
+    let (is, was) = (
+        saved.component_parts(r2),
+        back.component_parts(back.component_by_designator("R2").unwrap().id),
+    );
+    assert_eq!(is.vias.len(), was.vias.len() - 1);
+    assert_eq!(
+        (is.pads.len(), is.tracks.len()),
+        (was.pads.len(), was.tracks.len())
     );
     assert_eq!(
-        std::fs::read(&path).unwrap(),
-        before,
-        "the file is untouched"
+        (is.bodies.len(), is.texts.len()),
+        (was.bodies.len(), was.texts.len())
+    );
+    assert_eq!(
+        tr_io_refeda::pcbwrite::board_difference_by_value(&edited, &saved),
+        None
     );
     let _ = std::fs::remove_dir_all(&dir);
 }

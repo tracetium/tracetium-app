@@ -91,6 +91,15 @@ fn net_colours(arg: &str) -> Vec<(String, Step)> {
             "sheet: click the SIG wire",
             Step::ClickWorld(c("Child.SchDoc"), 4000.0, 2000.0),
         ),
+        // (no sheet entry joins it to the coloured SIG of Top.SchDoc: another net of the same name)
+        said("Net SIG has no color"),
+    ]);
+    v.extend(open("Top.SchDoc"));
+    v.extend([
+        k(
+            "sheet: click the colored SIG wire",
+            Step::ClickWorld(c("Top.SchDoc"), 3500.0, 4500.0),
+        ),
         said("Net SIG has no color any more"),
         key("Esc", egui::Key::Escape),
         k("the tool has ended", Step::WaitTool(c("None"))),

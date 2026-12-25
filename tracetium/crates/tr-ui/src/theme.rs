@@ -1497,7 +1497,7 @@ mod tests {
     fn chrome_and_status_colours_use_semantic_tokens() {
         const WHOLE_FILE_EXEMPT: &[(&str, usize)] = &[
             ("tr-ui/src/theme.rs", 32),
-            ("tr-render/src/palette.rs", 41),
+            ("tr-render/src/palette.rs", 47),
             ("tr-render/src/board.rs", 19),
             ("tr-render/src/sheet.rs", 17),
             ("tr-render/src/viewcfg.rs", 2),
@@ -1550,6 +1550,7 @@ mod tests {
                 "canvas-overlay",
                 5,
             ),
+            ("tr-ui/src/paste_array.rs", "paint", "canvas-overlay", 2),
             ("tr-ui/src/pour_manager.rs", "preview", "canvas-overlay", 2),
             (
                 "tr-ui/src/route/mod.rs",
@@ -1558,6 +1559,12 @@ mod tests {
                 1,
             ),
             ("tr-ui/src/route/mod.rs", "lock_glyph", "canvas-overlay", 2),
+            (
+                "tr-ui/src/route_cmds/fanout.rs",
+                "paint",
+                "canvas-overlay",
+                1,
+            ),
             ("tr-ui/src/toast.rs", "show", "canvas-overlay", 1),
             ("tr-ui/src/via_stitching.rs", "paint", "canvas-overlay", 1),
             ("tr-ui/src/violations.rs", "paint", "canvas-overlay", 2),

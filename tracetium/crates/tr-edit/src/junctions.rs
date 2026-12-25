@@ -26,7 +26,7 @@ pub fn is_manual(o: &SchObject) -> bool {
     o.kind == SchKind::Junction && o.props.flag("Locked")
 }
 
-fn strictly_inside(p: Point, a: Point, b: Point) -> bool {
+pub(crate) fn strictly_inside(p: Point, a: Point, b: Point) -> bool {
     if p == a || p == b {
         return false;
     }

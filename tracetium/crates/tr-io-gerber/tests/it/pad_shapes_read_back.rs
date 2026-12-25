@@ -117,7 +117,7 @@ fn custom(pts_mm: &[(f64, f64)], holes: Vec<Contour>) -> PadShape {
 }
 
 fn cases() -> Vec<Case> {
-    let oct = |w: f64, h: f64| chamfer_pts(w, h, 0.292_893_218_813_452_5 * w.min(h), 15);
+    let oct = |w: f64, h: f64| chamfer_pts(w, h, 0.25 * w.min(h), 15);
     let l_mm = [
         (-1.0, -1.0),
         (1.0, -1.0),

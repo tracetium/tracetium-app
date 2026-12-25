@@ -56,39 +56,168 @@ fn stub_board(tolerance: i64, stub: bool) -> BoardBuilder {
     b
 }
 
+/// A track counts from the edge of the copper it leaves to half its width before its end: 3 mm less 0.1 and 0.1.
 #[test]
 fn a_stub_from_a_junction_is_an_antenna_and_the_tolerance_is_its_length() {
     let v = antennae(&stub_board(0, true).build());
     assert_eq!(v.len(), 1);
-    assert_eq!(v[0].actual, Some(3 * MM));
+    assert_eq!(v[0].actual, Some(2_800 * UM));
     assert_eq!(v[0].required, Some(0));
     assert_eq!(v[0].at, p(10_000, 8_000));
     assert_eq!(v[0].rule_name, "R");
     assert_eq!(v[0].nets, ["A"]);
-    assert!(v[0].message.contains("3.000 mm"), "{}", v[0].message);
-    // 1 µm under the stub length: still a violation; the stub length itself: inside the tolerance
-    assert_eq!(
-        antennae(&stub_board(3 * MM - 2 * UM, true).build()).len(),
-        1
-    );
-    assert!(antennae(&stub_board(3 * MM, true).build()).is_empty());
+    assert!(v[0].message.contains("2.800 mm"), "{}", v[0].message);
+    // 2 µm under the stub length: still a violation; the stub length itself: inside the tolerance
+    assert_eq!(antennae(&stub_board(2_798 * UM, true).build()).len(), 1);
+    assert!(antennae(&stub_board(2_800 * UM, true).build()).is_empty());
     // fixed: no stub
     assert!(antennae(&stub_board(0, false).build()).is_empty());
+}
+
+const MIL: i64 = tr_model::units::UNITS_PER_MIL;
+
+fn m(x: i64, y: i64) -> tr_model::Point {
+    tr_model::Point::new(x * MIL, y * MIL)
+}
+
+/// A track of `w` mil between two pads of 30 mil at (200, 200) and (800, 200), the tolerance in mil.
+fn held_track(tolerance: i64, w: i64) -> (BoardBuilder, tr_model::NetId) {
+    let mut b = empty_board();
+    let tolerance = tolerance * MIL;
+    rule(&mut b, RuleKind::NetAntennae { tolerance });
+    let a = b.net("A");
+    for (n, x) in [("1", 200), ("2", 800)] {
+        let shape = PadShape::rect(30 * MIL, 30 * MIL);
+        b.add_smd_pad(None, n, m(x, 200), TOP, shape, Some(a));
+    }
+    b.add_track(TOP, m(200, 200), m(800, 200), w * MIL, Some(a));
+    (b, a)
+}
+
+/// Measured in RefEDA, mil, tolerance 40: the longest stub that passes and the shortest one reported.
+#[test]
+fn a_stub_counts_its_last_piece_from_the_edge_of_the_copper_it_leaves() {
+    let branch = |held: i64, own: i64, len: i64| {
+        let (mut b, a) = held_track(40, held);
+        b.add_track(TOP, m(500, 200), m(500, 200 + len), own * MIL, Some(a));
+        antennae(&b.build()).len()
+    };
+    for (held, own, pass, row) in [(10, 10, 50, 52), (30, 10, 60, 62), (10, 20, 54, 56)] {
+        assert_eq!(branch(held, own, pass), 0, "{own} from {held}: {pass}");
+        assert_eq!(branch(held, own, row), 1, "{own} from {held}: {row}");
+    }
+    // a via of 24 and 50 in the held track, the stub on the other layer
+    let from_via = |d: i64, len: i64| {
+        let (mut b, a) = held_track(40, 10);
+        b.add_via(m(500, 200), d * MIL, 10 * MIL, Some(a));
+        let bottom = Layer::Copper(1);
+        b.add_track(bottom, m(500, 200), m(500, 200 + len), 10 * MIL, Some(a));
+        antennae(&b.build()).len()
+    };
+    for (d, pass, row) in [(24, 56, 58), (50, 70, 72)] {
+        assert_eq!((from_via(d, pass), from_via(d, row)), (0, 1), "via {d}");
+    }
+    // behind a corner and behind a joint: the piece before it is not added
+    for (x, y) in [(1, 0), (0, 1)] {
+        let bent = |len: i64| {
+            let (mut b, a) = held_track(40, 10);
+            b.add_track(TOP, m(500, 200), m(500, 300), 10 * MIL, Some(a));
+            let end = m(500 + x * len, 300 + y * len);
+            b.add_track(TOP, m(500, 300), end, 10 * MIL, Some(a));
+            antennae(&b.build()).len()
+        };
+        assert_eq!((bent(50), bent(52)), (0, 1), "direction {x} {y}");
+    }
+}
+
+/// Measured in RefEDA, mil: pad 30, track 10, tolerance 35: a stub of 55 passes, 60 is reported.
+#[test]
+fn a_stub_from_a_pad_counts_from_the_edge_of_the_pad() {
+    let at = |len: i64| {
+        let mut b = empty_board();
+        let tolerance = 35 * MIL;
+        rule(&mut b, RuleKind::NetAntennae { tolerance });
+        let a = b.net("A");
+        let shape = PadShape::rect(30 * MIL, 30 * MIL);
+        b.add_smd_pad(None, "1", m(200, 200), TOP, shape, Some(a));
+        let end = tr_model::Point::new(200 * MIL + len, 200 * MIL);
+        b.add_track(TOP, m(200, 200), end, 10 * MIL, Some(a));
+        antennae(&b.build())
+    };
+    assert!(at(55 * MIL).is_empty());
+    let v = at(60 * MIL);
+    assert_eq!(v.len(), 1);
+    assert!((v[0].actual.unwrap() - 40 * MIL).abs() < UM);
+    assert_eq!(at(55 * MIL + 2 * UM).len(), 1);
+}
+
+/// Measured in RefEDA, mil: an arc of radius 20 is not reported at tolerance 40 even with a length of 112, at 35 it
+/// is from a length of 56 on.
+#[test]
+fn an_arc_counts_the_largest_straight_distance() {
+    let arc = |tolerance: i64, len: f64| {
+        let (mut b, a) = held_track(tolerance, 10);
+        // it leaves the top of a branch at (500, 230) and turns around a centre above it
+        b.add_track(TOP, m(500, 200), m(500, 230), 10 * MIL, Some(a));
+        let end = (270.0 + (len / 20.0).to_degrees()) % 360.0;
+        b.add_arc(TOP, m(500, 250), 20 * MIL, 270.0, end, 10 * MIL, Some(a));
+        antennae(&b.build()).len()
+    };
+    assert_eq!(arc(35, 56.0), 1);
+    assert_eq!(arc(35, 40.0), 0);
+    for len in [56.0, 80.0, 112.0] {
+        assert_eq!(arc(40, len), 0, "{len}");
+    }
+}
+
+/// Measured in RefEDA: a pad, a track and a lone via: only the via is reported, at every tolerance; a free stub on the
+/// other side of the via is reported instead of it above the tolerance.
+#[test]
+fn a_lone_via_is_the_row_and_not_its_track() {
+    let rows = |tolerance: i64, len: i64, stub: i64| {
+        let mut b = empty_board();
+        let tolerance = tolerance * MIL;
+        rule(&mut b, RuleKind::NetAntennae { tolerance });
+        let a = b.net("A");
+        let shape = PadShape::rect(30 * MIL, 30 * MIL);
+        b.add_smd_pad(None, "1", m(200, 200), TOP, shape, Some(a));
+        b.add_track(TOP, m(200, 200), m(200 + len, 200), 10 * MIL, Some(a));
+        let via = b.add_via(m(200 + len, 200), 24 * MIL, 10 * MIL, Some(a));
+        let mut other = 0;
+        if stub > 0 {
+            let (from, to) = (m(200 + len, 200), m(200 + len, 200 + stub));
+            let t = b.add_track(Layer::Copper(1), from, to, 10 * MIL, Some(a));
+            other = t.0;
+        }
+        let rows = antennae(&b.build()).into_iter().map(|v| v.objects);
+        let ids: Vec<Vec<u64>> = rows.map(|o| o.iter().map(|o| o.0).collect()).collect();
+        (ids, via.0, other)
+    };
+    for tolerance in [0, 40] {
+        for len in [40, 60, 80] {
+            let (ids, via, _) = rows(tolerance, len, 0);
+            assert_eq!(ids, [[via]], "{tolerance} {len}");
+        }
+    }
+    let (ids, via, _) = rows(40, 60, 56);
+    assert_eq!(ids, [[via]]);
+    let (ids, _, stub) = rows(40, 60, 58);
+    assert_eq!(ids, [[stub]]);
 }
 
 #[test]
 fn a_stub_on_the_body_of_a_track_and_a_stub_of_two_segments() {
     let mut b = stub_board(0, false);
     let a = b.net("A");
-    // T on the body of the first track, then a bend: 2 mm + 1 mm, one violation for the whole chain
-    let t1 = b.add_track(TOP, p(7_000, 5_000), p(7_000, 7_000), 200 * UM, Some(a));
+    // T on the body of the first track, then a bend: one row for the last piece alone, 1 mm less 0.1 and 0.1
+    b.add_track(TOP, p(7_000, 5_000), p(7_000, 7_000), 200 * UM, Some(a));
     let t2 = b.add_track(TOP, p(7_000, 7_000), p(8_000, 7_000), 200 * UM, Some(a));
     let v = antennae(&b.build());
     assert_eq!(v.len(), 1);
-    assert_eq!(v[0].actual, Some(3 * MM));
+    assert_eq!(v[0].actual, Some(800 * UM));
     assert_eq!(v[0].at, p(8_000, 7_000));
     let ids: Vec<u64> = v[0].objects.iter().map(|o| o.0).collect();
-    assert_eq!(ids, [t2.0, t1.0]);
+    assert_eq!(ids, [t2.0]);
 }
 
 #[test]
@@ -98,7 +227,7 @@ fn a_track_that_ends_on_a_lone_via_is_an_antenna_until_the_via_connects() {
     let via = b.add_via(p(10_000, 8_000), 600 * UM, 300 * UM, Some(a));
     let v = antennae(&b.board().clone());
     assert_eq!(v.len(), 1);
-    assert!(v[0].message.contains("via that connects nothing"));
+    assert!(v[0].message.contains("connects nothing else"));
     assert!(v[0].objects.iter().any(|o| o.0 == via.0));
     // a bottom-layer track from the via to a through pad: connected
     b.add_track(
@@ -137,7 +266,7 @@ fn a_via_inside_a_pad_of_its_net_is_connected() {
 }
 
 #[test]
-fn a_loop_is_no_antenna_and_a_floating_piece_is_listed_once() {
+fn a_loop_is_no_antenna_and_a_floating_track_is_listed_once() {
     let mut b = empty_board();
     rule(&mut b, RuleKind::NetAntennae { tolerance: 0 });
     let (a, f) = (b.net("A"), b.net("F"));
@@ -151,13 +280,17 @@ fn a_loop_is_no_antenna_and_a_floating_piece_is_listed_once() {
         b.add_track(TOP, sq[i], sq[(i + 1) % 4], 200 * UM, Some(a));
     }
     assert!(antennae(&b.board().clone()).is_empty());
-    // two joined tracks that touch nothing: open at both ends, one row
+    // a track that touches nothing: open at both ends, one row with its whole length
+    b.add_track(TOP, p(30_000, 5_000), p(32_000, 5_000), 200 * UM, Some(f));
+    let v = antennae(&b.board().clone());
+    assert_eq!((v.len(), v[0].actual), (1, Some(2 * MM)));
+    // two joined tracks that touch nothing else: each has a free end and is a stub of the other
     b.add_track(TOP, p(20_000, 5_000), p(22_000, 5_000), 200 * UM, Some(f));
     b.add_track(TOP, p(22_000, 5_000), p(22_000, 6_000), 200 * UM, Some(f));
     let v = antennae(&b.build());
-    assert_eq!(v.len(), 1);
-    assert_eq!(v[0].actual, Some(3 * MM));
-    assert_eq!(v[0].objects.len(), 2);
+    let mut lengths: Vec<_> = v.iter().map(|v| v.actual).collect();
+    lengths.sort();
+    assert_eq!(lengths, [Some(800 * UM), Some(1_800 * UM), Some(2 * MM)]);
 }
 
 #[test]
@@ -186,8 +319,11 @@ fn a_track_that_ends_in_poured_copper_or_on_an_arc_is_connected() {
     let v = antennae(&b.build());
     assert_eq!(v.len(), 1);
     let len = v[0].actual.unwrap();
-    let want = (std::f64::consts::FRAC_PI_2 * 2.0 * MM as f64) as i64;
-    assert!((len - want).abs() < 2 * UM, "{len} {want}");
+    // straight from where it leaves the pad (0.5 mm beside the centre) to 0.1 mm of arc before its end
+    let from = (0.5, 2.0 - (4.0f64 - 0.25).sqrt());
+    let to = (2.0 * 0.05f64.cos(), 2.0 - 2.0 * 0.05f64.sin());
+    let want = (to.0 - from.0).hypot(to.1 - from.1) * MM as f64;
+    assert!((len as f64 - want).abs() < 2.0 * UM as f64, "{len} {want}");
 }
 
 // ---------------------------------------------------------------- SMD To Corner
@@ -229,11 +365,69 @@ fn smd_to_corner_measures_from_the_pad_edge_to_the_first_bend() {
         "{}",
         v[0].message
     );
-    // at the limit and 1 µm inside it
-    assert!(c(&corner_board(500 * UM, true)).is_empty());
-    assert_eq!(c(&corner_board(502 * UM, true)).len(), 1);
-    // a straight track has no corner
-    assert!(c(&corner_board(600 * UM, false)).is_empty());
+    // measured in RefEDA: only what is more than 1 mil short is reported
+    let mil = tr_model::units::mil(1.0);
+    assert!(c(&corner_board(500 * UM + mil, true)).is_empty());
+    assert_eq!(c(&corner_board(500 * UM + mil + 1, true)).len(), 1);
+    // measured in RefEDA: the joint of two tracks in one line is a corner too
+    let v = c(&corner_board(600 * UM, false));
+    assert_eq!((v.len(), v[0].actual), (1, Some(500 * UM)));
+    // 0 checks nothing
+    assert!(c(&corner_board(0, true)).is_empty());
+}
+
+/// Measured in RefEDA: the end of the first track counts whatever is there, and a pad with a hole is checked like an SMD
+/// pad.
+#[test]
+fn smd_to_corner_ends_at_every_joint_and_checks_pads_with_a_hole() {
+    let c = |b: BoardBuilder| {
+        check(
+            &b.build(),
+            RuleType::SmdToCorner,
+            ViolationKind::SmdToCorner,
+        )
+    };
+    let board = |hole: bool| {
+        let mut b = empty_board();
+        rule(&mut b, RuleKind::SmdToCorner { distance: 600 * UM });
+        let a = b.net("A");
+        if hole {
+            let (land, hole) = (PadShape::rect(MM, MM), Hole::round(500 * UM, true));
+            b.add_th_pad(None, "P", p(5_000, 5_000), land, hole, Some(a));
+        } else {
+            pad(&mut b, 5_000, 5_000, a);
+        }
+        b.add_track(TOP, p(5_000, 5_000), p(6_000, 5_000), 200 * UM, Some(a));
+        (b, a)
+    };
+    for hole in [false, true] {
+        let (mut b, a) = board(hole);
+        b.add_track(TOP, p(6_000, 5_000), p(9_000, 5_000), 400 * UM, Some(a));
+        assert_eq!(c(b)[0].actual, Some(500 * UM), "width, hole {hole}");
+        let (mut b, a) = board(hole);
+        let via = b.add_via(p(6_000, 5_000), 600 * UM, 300 * UM, Some(a));
+        let v = c(b);
+        assert_eq!((v.len(), v[0].actual), (1, Some(500 * UM)));
+        assert_eq!(v[0].objects[2], via.into());
+        let v = c(board(hole).0);
+        assert_eq!((v.len(), v[0].actual), (1, Some(500 * UM)), "open end");
+        assert_eq!(v[0].objects.len(), 2);
+        // in the middle of another pad, of 0.9 mm: a row for each pad
+        let (mut b, a) = board(hole);
+        let size = PadShape::rect(900 * UM, 900 * UM);
+        b.add_smd_pad(None, "Q", p(6_000, 5_000), TOP, size, Some(a));
+        let mut gaps: Vec<_> = c(b).iter().map(|v| v.actual.unwrap() / UM).collect();
+        gaps.sort();
+        assert_eq!(gaps, [500, 550], "hole {hole}");
+        // a track that runs through another pad and ends far behind it passes
+        let mut b = empty_board();
+        rule(&mut b, RuleKind::SmdToCorner { distance: 600 * UM });
+        let a = b.net("A");
+        pad(&mut b, 5_000, 5_000, a);
+        pad(&mut b, 6_500, 5_000, a);
+        b.add_track(TOP, p(5_000, 5_000), p(9_000, 5_000), 200 * UM, Some(a));
+        assert!(c(b).is_empty());
+    }
 }
 
 // ---------------------------------------------------------------- SMD Entry
@@ -398,11 +592,20 @@ fn smd_to_plane_is_the_track_length_to_the_via_that_reaches_the_plane() {
         v[0].message
     );
     assert_eq!(v[0].actual, None);
-    // a via on the pad itself: length 0
+    // 0 stays switched on: only a via in the pad or touching it passes
+    let v = c(&plane_board(0, true).build());
+    assert_eq!((v.len(), v[0].required), (1, Some(0)));
+    // a via on the pad itself or touching it passes
     let mut b = plane_board(0, false);
     let g = b.net("GND");
     b.add_via(p(10_200, 10_000), 600 * UM, 300 * UM, Some(g));
     assert!(c(&b.build()).is_empty());
+    let mut b = plane_board(0, false);
+    b.add_via(p(10_000, 10_790), 600 * UM, 300 * UM, Some(g));
+    assert!(c(&b.build()).is_empty(), "touches with 10 µm");
+    let mut b = plane_board(0, false);
+    b.add_via(p(10_000, 10_810), 600 * UM, 300 * UM, Some(g));
+    assert_eq!(c(&b.build()).len(), 1, "10 µm beside the pad");
     // a blind via that does not reach the plane layer does not count; a pad of a net without a plane is not checked
     let mut b = plane_board(10 * MM, false);
     let (g, s) = (b.net("GND"), b.net("SIG"));
@@ -411,18 +614,98 @@ fn smd_to_plane_is_the_track_length_to_the_via_that_reaches_the_plane() {
     assert_eq!(c(&b.build()).len(), 1);
 }
 
+/// Measured in RefEDA, mil, with pads of 40: whole tracks are summed, wherever the next one branches off.
 #[test]
-fn smd_to_plane_follows_the_shortest_path_through_other_pads() {
-    let c = |b: &Board| check(b, RuleType::SmdToPlane, ViolationKind::SmdToPlane);
-    // pad – 2 mm – second pad – 1 mm – via: 3 mm for the first pad, 1 mm for the second
-    let mut b = plane_board(1500 * UM, false);
-    let g = b.net("GND");
+fn smd_to_plane_sums_whole_tracks() {
+    // SMD pads at (x, 0), tracks as x1, y1, x2, y2, a via that reaches the plane; the length of each pad's way
+    let ways = |pads: &[i64], tracks: &[[i64; 4]], via: (i64, i64)| {
+        let mut b = plane_board(0, false);
+        let g = b.net("GND");
+        let at = |x: i64, y: i64| m(1000 + x, 1000 + y);
+        let mut ids = Vec::new();
+        for x in pads {
+            let shape = PadShape::rect(40 * MIL, 40 * MIL);
+            ids.push(b.add_smd_pad(None, "S", at(*x, 0), TOP, shape, Some(g)).0);
+        }
+        for [x1, y1, x2, y2] in tracks {
+            b.add_track(TOP, at(*x1, *y1), at(*x2, *y2), 10 * MIL, Some(g));
+        }
+        b.add_via(at(via.0, via.1), 24 * MIL, 10 * MIL, Some(g));
+        let v = check(&b.build(), RuleType::SmdToPlane, ViolationKind::SmdToPlane);
+        let of = |id: &u64| v.iter().find(|v| v.objects[0].0 == *id).unwrap().actual;
+        let mils = |l: i64| (l as f64 / MIL as f64).round() as i64;
+        ids.iter().map(|id| of(id).map(mils)).collect::<Vec<_>>()
+    };
+    // a track of 150 with a branch of 50 at 80 without a vertex; the same with the track split there
+    let branch = [80, 0, 80, 50];
+    let v = (80, 50);
+    assert_eq!(ways(&[0], &[[0, 0, 150, 0], branch], v), [Some(200)]);
+    let split = [[0, 0, 80, 0], [80, 0, 150, 0], branch];
+    assert_eq!(ways(&[0], &split, v), [Some(130)]);
+    // the pad in the middle of a track of 160, the via at its end; the track split at the pad's centre
+    let v = (100, 0);
+    assert_eq!(ways(&[0], &[[-60, 0, 100, 0]], v), [Some(160)]);
+    let split = [[-60, 0, 0, 0], [0, 0, 100, 0]];
+    assert_eq!(ways(&[0], &split, v), [Some(100)]);
+    // across a second pad: without an end in it the way goes on, for both pads; an end in it breaks it
+    let v = (160, 0);
+    let through = [[0, 0, 160, 0]];
+    assert_eq!(ways(&[0, 100], &through, v), [Some(160), Some(160)]);
+    for (x, rest) in [(100, 60), (90, 70)] {
+        let broken = [[0, 0, x, 0], [x, 0, 160, 0]];
+        assert_eq!(ways(&[0, 100], &broken, v), [None, Some(rest)], "{x}");
+    }
+    let before = [[0, 0, 50, 0], [50, 0, 160, 0]];
+    assert_eq!(ways(&[0, 100], &before, v)[0], Some(160));
+    // two tracks that cross without a vertex are joined
+    let cross = [[0, 0, 150, 0], [80, -30, 80, 50]];
+    assert_eq!(ways(&[0], &cross, (80, 50)), [Some(230)]);
+    // from the end of the track: 15 beside the centre and on the pad's edge
+    assert_eq!(ways(&[0], &[[15, 0, 100, 0]], (100, 0)), [Some(85)]);
+    assert_eq!(ways(&[0], &[[20, 0, 100, 0]], (100, 0)), [Some(80)]);
+    // a via in the middle of the first track counts where it is
+    assert_eq!(ways(&[0], &[[0, 0, 150, 0]], (80, 0)), [Some(80)]);
+}
+
+/// Measured in RefEDA: the way counts from the end of the track in the pad, not from the pad's centre; another SMD pad, an arc and a fill on the way end the search.
+#[test]
+fn smd_to_plane_counts_from_the_end_of_the_track_along_tracks_only() {
+    let c = |b: BoardBuilder| check(&b.build(), RuleType::SmdToPlane, ViolationKind::SmdToPlane);
+    let board = || {
+        let mut b = plane_board(0, false);
+        let g = b.net("GND");
+        (b, g)
+    };
+    // the track starts 0.3 mm beside the centre and ends in a via 1 mm further
+    let (mut b, g) = board();
+    pad(&mut b, 30_000, 10_000, g);
+    b.add_track(TOP, p(30_300, 10_000), p(31_300, 10_000), 200 * UM, Some(g));
+    b.add_via(p(31_300, 10_000), 600 * UM, 300 * UM, Some(g));
+    let lengths: Vec<_> = c(b).iter().map(|v| v.actual).collect();
+    assert_eq!(lengths, [None, Some(MM)]);
+    // two ways to a via: the shorter one
+    let (mut b, g) = board();
+    b.add_track(TOP, p(12_000, 10_000), p(12_000, 14_000), 200 * UM, Some(g));
+    b.add_track(TOP, p(12_000, 10_000), p(12_000, 9_000), 200 * UM, Some(g));
+    b.add_via(p(12_000, 14_000), 600 * UM, 300 * UM, Some(g));
+    b.add_via(p(12_000, 9_000), 600 * UM, 300 * UM, Some(g));
+    assert_eq!(c(b)[0].actual, Some(3 * MM));
+    // pad – 2 mm – second pad – 1 mm – via: only the second pad has a path
+    let (mut b, g) = board();
     pad(&mut b, 12_000, 10_000, g);
     b.add_track(TOP, p(12_000, 10_000), p(12_000, 11_000), 200 * UM, Some(g));
     b.add_via(p(12_000, 11_000), 600 * UM, 300 * UM, Some(g));
-    let v = c(&b.build());
-    assert_eq!(v.len(), 1);
-    assert_eq!(v[0].actual, Some(3 * MM));
+    let lengths: Vec<_> = c(b).iter().map(|v| v.actual).collect();
+    assert_eq!(lengths, [None, Some(MM)]);
+    // the track goes on as an arc, or through a fill
+    let (mut b, g) = board();
+    b.add_arc(TOP, p(12_000, 11_000), MM, 270.0, 360.0, 200 * UM, Some(g));
+    b.add_via(p(13_000, 11_000), 600 * UM, 300 * UM, Some(g));
+    assert_eq!(c(b)[0].actual, None);
+    let (mut b, g) = board();
+    b.add_fill(TOP, p(11_900, 9_500), p(14_000, 10_500), 0.0, Some(g));
+    b.add_via(p(14_000, 10_000), 600 * UM, 300 * UM, Some(g));
+    assert_eq!(c(b)[0].actual, None);
 }
 
 /// One SMD pad of `shape` at (10, 10) mm and one 0.2 mm track from `from` to `to` that leaves it (the far end on
@@ -1066,8 +1349,8 @@ fn the_sample_board_has_one_violation_of_each_of_the_nine_checks() {
         println!("warning: {w}");
     }
     let nine = [
-        (NetAntenna, RuleType::NetAntennae, "Net Antennae: Track (ANT) ends open, stub 3.810 mm > 0.000 mm on Top Layer"),
-        (SmdToCorner, RuleType::SmdToCorner, "SMD To Corner: 0.254 mm < 0.508 mm from the edge of Pad C1 (CORN) to the first corner of Track (CORN) on Top Layer"),
+        (NetAntenna, RuleType::NetAntennae, "Net Antennae: Track (ANT) ends open, stub 3.302 mm > 0.000 mm on Top Layer"),
+        (SmdToCorner, RuleType::SmdToCorner, "SMD To Corner: 0.254 mm < 0.508 mm from the edge of Pad C1 (CORN) to the end of Track (CORN) on Top Layer"),
         (SmdEntry, RuleType::SmdEntry, "SMD Entry: Track (ENTRY) leaves Pad E1 (ENTRY) through a long side of the pad, which the rule does not allow on Top Layer"),
         (SmdToPlane, RuleType::SmdToPlane, "SMD To Plane: 5.080 mm > 2.540 mm of track from Pad S1 (PLN) to Via (PLN), which reaches the plane on Top Layer"),
         (UncoupledLength, RuleType::DiffPairsRouting, "Differential Pairs Routing: net D_P of pair D runs"),

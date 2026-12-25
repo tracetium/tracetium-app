@@ -99,6 +99,7 @@ impl TracetiumApp {
             self.pdn.shown_key = None;
         }
         self.pdn.shown = made;
+        self.impedance_frame();
     }
 
     fn power_view(&mut self, board: &str) -> Result<Arc<View>, String> {
@@ -207,6 +208,9 @@ impl TracetiumApp {
             }
             (Cmd::WayOut(way), Some(b)) => self.power_way_out(&b, way),
             (Cmd::Jump(place), Some(b)) => self.show_power_place(&b, place),
+            (Cmd::Impedance(rail), Some(b)) => self.start_impedance_run(&b, rail),
+            (Cmd::Propose(rail), Some(b)) => self.start_proposal(&b, rail),
+            (Cmd::ImpedanceReport, Some(b)) => self.impedance_report_command(&b),
             (Cmd::Report, Some(b)) => self.power_report_command(&b),
             (Cmd::Open(path), _) => {
                 if let Err(e) = self.open_input(&path.to_string_lossy()) {
@@ -272,11 +276,9 @@ impl TracetiumApp {
 
     // ---- files -------------------------------------------------------------------------------------------------
 
-    /// The path of a setup file in what the user gave to open; `None` for anything else, and while the program does
-    /// not offer the power analysis.
+    /// The path of a setup file in what the user gave to open; `None` for anything else.
     pub(crate) fn setup_input(&self, input: &str) -> Option<String> {
-        crate::open_input::clean_input(input)
-            .filter(|p| self.pdn.in_menus && setup::is_setup_path(p))
+        crate::open_input::clean_input(input).filter(|p| setup::is_setup_path(p))
     }
 
     /// The project file that has to be opened for a setup, when it is not the open one: a setup lies beside it.
@@ -582,9 +584,6 @@ impl TracetiumApp {
 
     /// Tools menu, below DFM Check.
     pub(crate) fn power_tools_menu(&mut self, ui: &mut Ui) {
-        if !self.pdn.in_menus {
-            return;
-        }
         if ui
             .add_enabled(
                 self.power_board().is_some(),
@@ -614,9 +613,6 @@ impl TracetiumApp {
 
     /// File › New.
     pub(crate) fn power_new_menu(&mut self, ui: &mut Ui) {
-        if !self.pdn.in_menus {
-            return;
-        }
         let any = self.project.as_ref().map(setup::boards);
         if ui
             .add_enabled(
@@ -634,11 +630,10 @@ impl TracetiumApp {
 
     /// The File menu, beside the other formats of our own.
     pub(crate) fn power_open_menu(&mut self, ui: &mut Ui) {
-        if self.pdn.in_menus
-            && ui
-                .button("Open Power Analysis Setup…")
-                .on_hover_text("Open a .TrPdn setup with its board")
-                .clicked()
+        if ui
+            .button("Open Power Analysis Setup…")
+            .on_hover_text("Open a .TrPdn setup with its board")
+            .clicked()
         {
             self.pdn.open_window = Some(OpenWindow::default());
             ui.close();
@@ -793,7 +788,13 @@ pub(crate) fn tab(
     for e in &v.basis.errors {
         ui.colored_label(crate::theme::palette(ui.ctx()).err, e);
     }
-    let run = RunView::of(&pdn.runs, &v.board);
+    let mut run = RunView::of(&pdn.runs, &v.board);
+    let impedance = pdn.impedance.as_ref().map(|(_, z)| z.clone());
+    run.impedance = impedance.as_deref();
+    run.impedance_error = impedance.as_ref().and_then(|z| {
+        let own = pdn.runs.impedance.get(&(v.board.clone(), z.supply))?;
+        own.error.as_ref()
+    });
     let cmds = panel::show(ui, &mut pdn.panel, &v, selected, run);
     (Some(v.board.clone()), cmds)
 }

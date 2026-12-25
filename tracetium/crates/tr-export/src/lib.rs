@@ -50,7 +50,8 @@ impl Dxf {
         to_mm(p.y - self.origin.y)
     }
     fn f(v: f64) -> String {
-        let s = format!("{:.6}", v);
+        // 10 pm, the unit of the model: nothing is rounded
+        let s = format!("{:.8}", v);
         let s = s.trim_end_matches('0').trim_end_matches('.');
         if s == "-0" {
             "0".into()
@@ -89,7 +90,8 @@ impl Dxf {
             self.g(8, layer);
             self.xy(*p);
             if let Some(b) = bulges.get(i).filter(|b| **b != 0.0) {
-                self.g(42, Self::f(*b));
+                // a flat arc has a small bulge: six decimals would move its centre by micrometres
+                self.g(42, format!("{b:.12}"));
             }
         }
         self.g(0, "SEQEND");
@@ -131,8 +133,10 @@ impl Dxf {
         self.g(40, Self::f(r));
         self.count(layer);
     }
-    fn text(&mut self, layer: &str, at: Point, h: f64, rot: f64, s: &str) {
-        let s: String = s
+    fn text(&mut self, layer: &str, t: &tr_model::Text) {
+        let (h, rot) = (to_mm(t.height), t.rotation);
+        let s: String = t
+            .text
             .chars()
             .map(|c| if (' '..='~').contains(&c) { c } else { '?' })
             .collect();
@@ -141,11 +145,14 @@ impl Dxf {
         }
         self.g(0, "TEXT");
         self.g(8, layer);
-        self.xy(at);
+        self.xy(t.position);
         self.g(40, Self::f(h.max(0.01)));
         self.g(1, s);
         if rot != 0.0 {
             self.g(50, Self::f(rot));
+        }
+        if t.mirrored {
+            self.g(71, 2); // backwards
         }
         self.count(layer);
     }
@@ -195,19 +202,11 @@ fn pad_points(shape: &PadShape, at: Point, rot: f64) -> Vec<Point> {
                 PadShapeKind::RoundedRect { radius_pct } => {
                     rounded(hx.min(hy) * *radius_pct as f64 / 100.0)
                 }
-                PadShapeKind::Octagon | PadShapeKind::Chamfered { .. } => {
-                    let c = hx.min(hy) * (1.0 - std::f64::consts::FRAC_1_SQRT_2);
-                    vec![
-                        (ox - hx + c, oy - hy),
-                        (ox + hx - c, oy - hy),
-                        (ox + hx, oy - hy + c),
-                        (ox + hx, oy + hy - c),
-                        (ox + hx - c, oy + hy),
-                        (ox - hx + c, oy + hy),
-                        (ox - hx, oy + hy - c),
-                        (ox - hx, oy - hy + c),
-                    ]
-                }
+                PadShapeKind::Octagon | PadShapeKind::Chamfered { .. } => kind
+                    .cut_rect(2.0 * hx, 2.0 * hy)
+                    .into_iter()
+                    .map(|(x, y)| (ox + x, oy + y))
+                    .collect(),
             }
         }
     };
@@ -245,6 +244,11 @@ pub fn board_dxf(b: &Board) -> (String, DxfStats) {
         let l = layer_name(b, dm.layer);
         for ln in &dm.lines {
             d.polyline(&l, &[ln.start, ln.end], &[], false, to_mm(ln.width));
+        }
+        for a in &dm.arcs {
+            let bulge = (a.sweep.to_radians() / 8.0).tan();
+            let points = [a.at(0.0), a.at(a.sweep / 2.0), a.at(a.sweep)];
+            d.polyline(&l, &points, &[bulge; 2], false, to_mm(a.width));
         }
     }
     for a in b.arcs().iter() {
@@ -332,7 +336,7 @@ pub fn board_dxf(b: &Board) -> (String, DxfStats) {
     }
     for t in b.texts().iter().filter(|t| !t.hidden) {
         let l = layer_name(b, t.layer);
-        d.text(&l, t.position, to_mm(t.height), t.rotation, &t.text);
+        d.text(&l, t);
     }
     let entities = std::mem::take(&mut d.out);
     // header

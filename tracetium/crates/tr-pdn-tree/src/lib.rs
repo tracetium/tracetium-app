@@ -8,6 +8,7 @@
 //! * [`tree`] – the tree the document describes: source, regulators, loads, with the series parts in between.
 //! * [`extend`] – power nets continued through a series part the document does not have yet.
 //! * [`edit`] – changes of the document as a user makes them: take a net in or out, change what a component is.
+//! * [`impedance`] – what the user states for the impedance over frequency of a rail, a part of the document.
 //! * [`rail`] – nominal voltages against the return and the current each rail has to carry.
 //! * [`check`] – what is missing or no longer fits the compiled schematic, before a computation is started.
 //! * [`problem`] – the document's devices in the form the solvers take ([`tr_pdn::Device`]).
@@ -20,6 +21,7 @@
 pub mod check;
 pub mod edit;
 pub mod extend;
+pub mod impedance;
 mod link;
 pub mod problem;
 pub mod propose;

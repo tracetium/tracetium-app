@@ -59,7 +59,7 @@ impl B {
         self.add(o);
     }
     /// Parameter Set directive touching (x, y).
-    fn directive(&mut self, x: f64, y: f64, params: &[(&str, &str)]) -> SchId {
+    pub(super) fn directive(&mut self, x: f64, y: f64, params: &[(&str, &str)]) -> SchId {
         let d = self.add(Self::obj(SchKind::ParameterSet, x, y));
         for (n, v) in params {
             self.param(d, n, v);
@@ -97,7 +97,7 @@ impl B {
     }
 }
 
-pub(super) const PRJ: &str = "[Design]\r\nHierarchyMode=0\r\nNetlistSinglePinNets=1\r\n";
+pub(super) const PRJ: &str = "[Design]\r\nHierarchyMode=0\r\n";
 
 pub(super) fn run(sheets: &[(&str, &Sheet)], prj: &str) -> Netlist {
     let ins: Vec<SheetIn<'_>> = sheets
@@ -347,6 +347,40 @@ fn two_flagged_nets_named_alike_are_a_pair_and_its_class() {
     assert_eq!(nl.classes.warnings.len(), 2, "{:?}", nl.classes.warnings);
 }
 
+/// MEASURED: the number of the sheet goes before `_P` / `_N`, also in lower case, so the pair stays and has the number
+/// in its name.
+#[test]
+fn a_pair_stays_a_pair_with_the_number_of_its_sheet() {
+    for lower in [false, true] {
+        let mut b = pair_sheet();
+        for o in b.objs.iter_mut().filter(|o| o.kind == SchKind::NetLabel) {
+            if lower && o.text.starts_with("D_") {
+                o.text = o.text.replace("_P", "_p").replace("_N", "_n");
+            }
+        }
+        for y in [0.0, 1000.0] {
+            b.directive(-300.0, y, &[("DifferentialPair", "True")]);
+        }
+        let mut number = B::obj(SchKind::Parameter, 0.0, 0.0);
+        number.name = "SheetNumber".into();
+        number.text = "20".into();
+        b.add(number);
+        let sh = b.sheet("Main.SchDoc");
+        let prj = format!("[Design]\r\nAppendSheetNumberToLocalNets=1\r\n{PRJ}");
+        let nl = run(&[("Main.SchDoc", &sh)], &prj);
+        let dp = &nl.classes.diff_pairs;
+        assert_eq!(dp.len(), 1, "{dp:?} {:?}", nl.classes.warnings);
+        let names = [&dp[0].name, &dp[0].positive, &dp[0].negative];
+        let want = if lower {
+            ["D_20", "D_20_p", "D_20_n"]
+        } else {
+            ["D_20", "D_20_P", "D_20_N"]
+        };
+        assert_eq!(names, want);
+        assert!(nl.classes.warnings.is_empty(), "{:?}", nl.classes.warnings);
+    }
+}
+
 #[test]
 fn half_a_pair_makes_no_pair_and_says_so_kb_0312() {
     let mut b = pair_sheet();
@@ -365,7 +399,7 @@ fn half_a_pair_makes_no_pair_and_says_so_kb_0312() {
 }
 
 #[test]
-fn a_named_bus_is_a_net_class_of_its_nets_that_exist() {
+fn a_named_bus_is_a_net_class_of_the_nets_its_label_names() {
     let mut b = B::default();
     b.part("R1", (0.0, 0.0));
     b.part("R2", (0.0, 1000.0));
@@ -380,7 +414,7 @@ fn a_named_bus_is_a_net_class_of_its_nets_that_exist() {
         b.line(SchKind::Wire, &[(x, y), (x - 300.0, y)]);
         b.label(x - 300.0, y, name);
     }
-    // the bus: two touching lines, labelled on the first; D2 and D3 are no nets
+    // the bus: two touching lines, labelled on the first; D2 and D3 are no nets, but members of the class (Q-487)
     b.line(SchKind::Bus, &[(-1000.0, 0.0), (-1000.0, 2000.0)]);
     b.line(SchKind::Bus, &[(-1000.0, 2000.0), (2000.0, 2000.0)]);
     b.label(-1000.0, 500.0, "D[0..3]");
@@ -388,9 +422,9 @@ fn a_named_bus_is_a_net_class_of_its_nets_that_exist() {
     let sh = b.sheet("Main.SchDoc");
     let nl = run(&[("Main.SchDoc", &sh)], PRJ);
     let nc = &nl.classes.net_classes;
-    assert_eq!(class(nc, "D[0..3]").members, ["D0", "D1"]);
+    assert_eq!(class(nc, "D[0..3]").members, ["D0", "D1", "D2", "D3"]);
     assert_eq!(class(nc, "D[0..3]").origin, ClassOrigin::Bus);
-    // a directive on the bus stands for every net of the bus
+    // a directive on the bus stands for every net of the bus that exists
     assert_eq!(class(nc, "Data").members, ["D0", "D1"]);
     let nl = run(
         &[("Main.SchDoc", &sh)],
@@ -515,7 +549,7 @@ fn generate_rooms_of_a_sheet_asks_for_a_room_named_like_its_class() {
 const WIDTH: &str = "UNIONINDEX=0\u{a6}RULEKIND=Width\u{a6}NAME=W\u{a6}MAXLIMIT=25mil";
 
 /// A directive at (x, y) with one Width rule, rule parameter UniqueID `uid`.
-fn rule_directive(b: &mut B, (x, y): (f64, f64), uid: &str) {
+pub(super) fn rule_directive(b: &mut B, (x, y): (f64, f64), uid: &str) {
     let d = b.directive(x, y, &[]);
     let mut p = B::obj(SchKind::Parameter, x, y);
     p.owner = Some(d);

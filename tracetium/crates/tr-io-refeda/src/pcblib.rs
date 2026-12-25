@@ -12,6 +12,10 @@ use std::io::{Read, Write};
 use tr_model::units::Coord;
 use tr_model::Board;
 
+#[path = "pcblib_make.rs"]
+mod make;
+pub use make::{make_pcblib, make_pcblib_of, MadeLibrary};
+
 /// One footprint of a library: name, description / height from its parameters, primitives as a board (no
 /// component – everything free, footprint origin = board origin).
 #[derive(Debug, Clone)]
@@ -1071,11 +1075,14 @@ fn new_free_smd_pad(p: &tr_model::Pad, salt: u64) -> crate::Result<Vec<u8>> {
         kind,
         size_x,
         size_y,
-        ..
+        offset,
     } = shape
     else {
         return Err(err("new library pads: simple shapes only"));
     };
+    if *offset != tr_model::Point::ORIGIN {
+        return Err(err("new library pads: no copper beside the hole"));
+    }
     let (code, radius) = match kind {
         PadShapeKind::Round => (1u8, None),
         PadShapeKind::Rect => (2u8, None),
@@ -1173,6 +1180,11 @@ fn new_free_other_pad(p: &tr_model::Pad, copper_count: u8) -> crate::Result<Vec<
         };
         crate::Error::NotWritable(format!("pad {}: {why}", p.name))
     };
+    if p.rotation != 0.0 {
+        return Err(not(err(
+            "a turned pad needs a pad of the same kind in the library",
+        )));
+    }
     let tpl = crate::pcbwrite::fresh_pad_record_on(p, &copper, || Ok(0xffff)).map_err(not)?;
     let mut name = vec![0u8];
     name.extend(p.name.chars().map(|c| {
@@ -1366,8 +1378,8 @@ pub(crate) fn fnv64(data: &[u8], seed: u64) -> u64 {
     h
 }
 
-/// `MODELID` (a GUID) and `MODEL.CHECKSUM` derived from `shape` (identical shapes share one id, as in the reference
-/// files; the reference tool's own checksum algorithm is not known).
+/// `MODELID` (a GUID) and `MODEL.CHECKSUM` of a body without a model file, derived from `shape` (identical shapes
+/// share one id, as in the reference files; what the reference tool writes for such a body is not known).
 pub(crate) fn shape_id(shape: &[u8]) -> (String, u32) {
     let (h1, h2) = (fnv64(shape, 1), fnv64(shape, 2));
     let guid = format!(
@@ -1491,7 +1503,7 @@ fn new_body(b: &LibBody) -> Vec<u8> {
 pub(crate) fn new_step_body(
     rect: (Coord, Coord, Coord, Coord),
     model_id: &str,
-    checksum: u32,
+    checksum: i32,
     name: &str,
 ) -> Vec<u8> {
     let r = new_body(&LibBody {

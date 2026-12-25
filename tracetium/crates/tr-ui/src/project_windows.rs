@@ -67,11 +67,15 @@ impl TracetiumApp {
             pair,
             drag_route,
             order_pcb,
+            copy_room,
             save_as,
             pick_choice,
             hierarchy_choice,
             locked_ask,
             sheet_align,
+            flip_ask,
+            snippets,
+            import_dxf,
             find_similar,
             post_filter,
             pour_net_pick,
@@ -86,6 +90,7 @@ impl TracetiumApp {
             differences_panel,
             physical_choose,
             physical_panel,
+            compare_versions,
             complinks,
             grid_editor,
             snap_grid_dialog,
@@ -99,8 +104,10 @@ impl TracetiumApp {
             board_info,
             net_lengths,
             stitching,
+            fanout,
             edit_net,
             place_image,
+            net_classes,
             drc_run,
             dfm_dialog,
             dfm_run,
@@ -108,6 +115,7 @@ impl TracetiumApp {
             fp_wizard_error,
             symbol_wizard,
             paste_special,
+            paste_array,
             kicad_part,
             active_board,
             active_sheet,
@@ -150,11 +158,17 @@ impl TracetiumApp {
             close_prompt,
             unapplied_ask,
             replace_text,
+            component_rule_check,
             prj_end,
             entry_sync,
             sheet_choice,
+            make_pcblib,
+            make_schlib,
+            body_side,
             param_manager,
             lib_update,
+            variants_window,
+            variants_undo,
             // what stays: `STAYS` in the test below
             ..
         } = self;
@@ -164,12 +178,17 @@ impl TracetiumApp {
         close_of(pair, gone, |w| &w.doc);
         close_of(drag_route, gone, |w| &w.doc);
         close_of(order_pcb, gone, |w| &w.doc);
+        close_of(copy_room, gone, |w| &w.doc);
         close_of(save_as, gone, |w| &w.doc);
         close_of(pick_choice, gone, |w| &w.doc);
         close_of(hierarchy_choice, gone, |w| &w.doc);
         close_of(locked_ask, gone, |w| &w.0);
+        close_of(flip_ask, gone, |w| w);
         close_of(&mut sheet_align.align, gone, |w| &w.0);
         close_of(&mut sheet_align.move_by, gone, |w| &w.doc);
+        // the panel, its folder and its question about a file have no part in a project
+        close_of(&mut snippets.save, gone, |w| &w.doc);
+        close_of(&mut import_dxf.window, gone, |w| &w.doc);
         close_of(find_similar, gone, |w| &w.doc);
         close_of(post_filter, gone, |w| &w.doc);
         close_of(pour_net_pick, gone, |w| &w.0);
@@ -184,6 +203,9 @@ impl TracetiumApp {
         close_of(differences_panel, gone, |w| &w.board);
         close_of(physical_choose, gone, |w| &w.doc);
         close_of(physical_panel, gone, |w| &w.doc);
+        if gone == Gone::Project || compare_versions.doc().is_some_and(|d| gone.takes(d)) {
+            *compare_versions = Default::default();
+        }
         close_of(complinks, gone, |w| &w.board);
         close_of(grid_editor, gone, |w| &w.doc);
         close_of(snap_grid_dialog, gone, |w| &w.doc);
@@ -196,6 +218,7 @@ impl TracetiumApp {
         close_of(pour_manager, gone, |w| &w.doc);
         close_of(board_info, gone, |w| &w.doc);
         close_of(net_lengths, gone, |w| &w.doc);
+        close_of(fanout, gone, |w| &w.doc);
         close_of(edit_net, gone, |w| &w.doc);
         close_of(&mut stitching.window, gone, |w| &w.doc);
         stitching.forget(match gone {
@@ -203,8 +226,11 @@ impl TracetiumApp {
             Gone::Document(d) => Some(d),
         });
         close_of(place_image, gone, |w| &w.doc);
+        close_of(net_classes, gone, |w| &w.doc);
         close_of(dfm_dialog, gone, |w| &w.doc);
         close_of(paste_special, gone, |w| w);
+        close_of(&mut paste_array.doc, gone, |w| w);
+        close_of(&mut paste_array.placing, gone, |w| w);
         close_of(kicad_part, gone, |w| &w.doc);
         close_of(active_board, gone, |w| w);
         close_of(active_sheet, gone, |w| w);
@@ -273,10 +299,16 @@ impl TracetiumApp {
         *unapplied_ask = None;
         // the window and what was typed into it stay
         replace_text.project_changed();
+        component_rule_check.project_changed();
         *prj_end = None;
         *entry_sync = None;
         *sheet_choice = None;
+        *make_pcblib = None;
+        *make_schlib = None;
+        *body_side = None;
         *param_manager = None;
+        *variants_window = None;
+        *variants_undo = None;
     }
 
     /// Snap guides are selected by document name and row: the next project's board must not inherit the rows.
@@ -316,6 +348,9 @@ impl TracetiumApp {
             .filter(|w| board(&w.doc).is_some_and(|b| w.changes(b)))
         {
             v.push(("Edit Net", &w.doc));
+        }
+        if let Some(w) = self.net_classes.as_ref().filter(|w| w.pending()) {
+            v.push((crate::net_classes::TITLE, &w.doc));
         }
         if let Some(w) = self.grid_editor.as_ref().filter(|w| w.grid != w.base) {
             v.push(("Grid Editor", &w.doc));
@@ -360,6 +395,7 @@ impl TracetiumApp {
                 .as_ref()
                 .is_some_and(|w| !w.executed && !w.rows.is_empty());
             let parameters = self.param_manager.as_ref().is_some_and(|w| w.pending());
+            let variants = self.variants_window.as_ref().is_some_and(|w| w.pending());
             let nets = self.net_match.as_ref().is_some_and(|w| !w.pairs.is_empty());
             for (on, title) in [
                 (annotate, "Annotate"),
@@ -368,6 +404,7 @@ impl TracetiumApp {
                 (options, "Project Options"),
                 (nets, "Match Nets"),
                 (parameters, crate::param_manager::LABEL),
+                (variants, crate::variants::TITLE),
             ] {
                 if on {
                     out.push(title.to_string());
@@ -459,8 +496,9 @@ mod tests {
         "exit_confirmed",
         "requests",
         // ---- documents and windows of their own, no part of the board project: harness libraries, assemblies,
-        //      a project that is being created, the Preferences, the recent files, Help
+        //      fabrication files, a project that is being created, the Preferences, the recent files, Help
         "harness_docs",
+        "fab",
         "harness_file",
         "harness_libs",
         "close_key",

@@ -1,7 +1,7 @@
 //! QUEUE Q-022 (UX-BASE 7b, P-pcb-0512 / 0514 / 0516, KB-0078): the board clipboard for components – Ctrl+V and
 //! Edit › Paste float the copy on the cursor until a click places it (ONE undo step "Paste"; Esc drops it without a
 //! step), Edit › Paste Special… (Paste on current layer, Keep net name, Duplicate designator; Add to component class
-//! and Paste Array shown disabled with the reason), Alt+Insert pastes on the current layer, Edit › Duplicate / Ctrl+R
+//! and Paste Array), Alt+Insert pastes on the current layer, Edit › Duplicate / Ctrl+R
 //! rubber-stamps components (each click a copy with the next free designator); File › Save keeps everything.
 use egui_kittest::kittest::Queryable;
 use egui_kittest::Harness;

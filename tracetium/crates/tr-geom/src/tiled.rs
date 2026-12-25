@@ -39,7 +39,7 @@ pub struct Tile {
 }
 
 fn rect_shapes_rot(r: [Pt; 4]) -> Shapes {
-    vec![vec![r.iter().map(|p| boolean::ip(*p)).collect()]]
+    vec![vec![crate::range::grown_ring(r.to_vec())]]
 }
 
 /// Spokes of one thermal relief: asked for vs actually connected.
@@ -346,6 +346,7 @@ impl TiledPour {
             board,
             self.layer,
             self.net,
+            &self.zone.shapes,
             &subject,
             &hatch,
             qbb,
@@ -768,7 +769,7 @@ impl TiledPour {
             if part.hole || !same_net(o.net, self.net) {
                 continue;
             }
-            let mode = connect_mode(o, &self.opts);
+            let mode = connect_mode(o, self.layer, &self.opts);
             let PadConnect::Thermal {
                 gap,
                 spoke_hw,
@@ -819,7 +820,7 @@ impl TiledPour {
                     }
                 }
             }
-            let lines = crate::spokes::land_spokes(o, &part.shape, mode, &self.opts);
+            let lines = crate::spokes::land_spokes(o, self.layer, &part.shape, mode, &self.opts);
             let mut connected = 0u8;
             if !near.is_empty() {
                 // the kept pieces abut along the tile seams: one overlay of

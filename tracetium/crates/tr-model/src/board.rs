@@ -1,14 +1,21 @@
 //! The board document: read-only query API ([`Board`]) and the construction / edit entry ([`BoardBuilder`]).
 
+use crate::dimension::Dimension;
 use crate::ids::*;
 use crate::layer::{Layer, LayerSet, Side, Stackup};
 use crate::pcb::*;
-use crate::rules::{resolve, resolve_kind, ObjCtx, PlaneConnection, Range3, Rule, RuleKind, Scope};
+use crate::rules::{
+    resolve, resolve_scopes, NetScope, ObjCtx, PlaneConnection, Range3, Rule, RuleKind, Scope,
+};
 use crate::shape::{Contour, Shape};
 use crate::store::Store;
 use crate::units::{mil, Angle, Coord, Point, Rect};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+
+mod obj_desc;
+mod scopes;
+pub use obj_desc::ObjDesc;
 
 /// Values used when no rule matches (RefEDA's out-of-the-box defaults).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -112,6 +119,9 @@ pub struct Board {
     pub(crate) shape: BoardShape,
     /// User origin (RefEDA "relative origin"); coordinates stay absolute.
     pub(crate) origin: Point,
+    /// The board shows its lengths in mil (RefEDA `DISPLAYUNIT` 1).
+    #[serde(default)]
+    pub(crate) shows_mil: bool,
     pub(crate) defaults: Defaults,
     pub(crate) kinds: BTreeMap<u64, ObjKind>,
     pub(crate) nets: Store<Net>,
@@ -175,6 +185,9 @@ pub struct Board {
     /// back when the rules change.
     #[serde(default)]
     pub(crate) rule_tented_pads: std::collections::BTreeSet<PadId>,
+    /// See [`Board::pours_pass_edge`].
+    #[serde(default)]
+    pub(crate) pours_pass_edge: bool,
     /// Component classes in file order (since 0.26.0; see [`ComponentClass`]).
     #[serde(default)]
     pub(crate) component_classes: Vec<ComponentClass>,
@@ -249,7 +262,7 @@ impl SmartUnion {
 
 /// Everything a component owns (UX baseline gap 7b – component copy / paste): its pads, tracks, arcs, fills, regions,
 /// texts (designator / comment / other) and 3D bodies in board order, each with its own ID and `component` set.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct ComponentParts {
     pub pads: Vec<Pad>,
     pub tracks: Vec<Track>,
@@ -281,44 +294,6 @@ impl ComponentParts {
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
-}
-
-/// One line RefEDA generates for a dimension object (extension line, dimension line piece, arrow stroke).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct DimLine {
-    pub start: Point,
-    pub end: Point,
-    pub width: Coord,
-}
-
-/// A dimension object (RefEDA `Dimensions6`) and the lines RefEDA draws for it. The member lines are NOT primitives
-/// of the board (no `Tracks6` records): RefEDA rebuilds them from the dimension parameters, so they live here and
-/// never reach the track store / writer.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Dimension {
-    pub layer: Layer,
-    /// RefEDA `DIMENSIONKIND` (1 = linear).
-    pub kind: u8,
-    pub lines: Vec<DimLine>,
-    /// The value text RefEDA generates (prefix + measured value + suffix) with its placement; `None` when the
-    /// reader did not generate one. Old JSON loads as `None`.
-    #[serde(default)]
-    pub text: Option<DimText>,
-}
-
-/// The text RefEDA generates for a dimension object (read-only, like the lines).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct DimText {
-    /// The displayed string, e.g. `53.00mm` (decimal point `.`).
-    pub text: String,
-    /// The text location (RefEDA `XLocation` / `YLocation` of the text: the anchor every board text uses).
-    pub position: Point,
-    pub height: Coord,
-    /// Stroke width (stroke font; RefEDA `TEXTLINEWIDTH`).
-    pub stroke_width: Coord,
-    /// Degrees, counter-clockwise.
-    pub rotation: Angle,
-    pub font: Font,
 }
 
 /// The drill symbol a hole tool gets on the Drill Drawing layer (RefEDA `DrillManager` record `HOLEMARK`).
@@ -389,6 +364,10 @@ impl Board {
     /// coordinates, so moving the origin moves nothing.
     pub fn origin(&self) -> Point {
         self.origin
+    }
+    /// The unit of the board is mil, not mm: a dimension whose unit is automatic shows its length in it.
+    pub fn shows_mil(&self) -> bool {
+        self.shows_mil
     }
     /// Snap grids as stored (index 0 = global). Empty when the file had no grid records.
     pub fn grids(&self) -> &[crate::grid::BoardGrid] {
@@ -696,7 +675,10 @@ impl Board {
     where
         F: Fn(&RuleKind) -> bool,
     {
-        resolve_kind(self.rules.iter(), kind_ok, a, b).0
+        resolve_scopes(self.rules.iter(), kind_ok, a, b, |s, (o, kind)| {
+            self.scope_holds(s, o, kind)
+        })
+        .0
     }
 
     /// All copper primitives present on copper layer `index` (vias spanning it, pads with copper there, everything
@@ -923,7 +905,8 @@ impl Board {
 
     /// Clearance between two objects on a layer (since 0.4.0): the first enabled clearance rule (by priority) whose
     /// scopes match the pair, queries evaluated with the objects' kind and component (`IsPad`, `InComponent(…)` …),
-    /// raised to a pad's own clearance override; rules whose query cannot be evaluated are skipped.
+    /// raised to a pad's own clearance override; rules whose query cannot be evaluated are skipped, and so are the
+    /// rules for objects of the same net (`NetScope::SameNet`) when the nets differ.
     /// Since 0.6.0 = `clearance_for(&ObjDesc::of(self, a), &ObjDesc::of(self, b), layer)`.
     pub fn clearance_between(&self, a: ObjectId, b: ObjectId, layer: Layer) -> Coord {
         self.clearance_for(&ObjDesc::of(self, a), &ObjDesc::of(self, b), layer)
@@ -955,15 +938,15 @@ impl Board {
             diff_pair: bd,
         };
         let (ka, kb) = (a.query_kind(), b.query_kind());
+        let same_net = a.net.is_some() && a.net == b.net;
         let mut rules: Vec<&Rule> = self
             .rules
             .iter()
             .filter(|r| r.enabled && matches!(r.kind, RuleKind::Clearance { .. }))
+            .filter(|r| same_net || r.net_scope != NetScope::SameNet)
             .collect();
         rules.sort_by_key(|r| (r.priority, r.id));
-        let m = |s: &crate::rules::Scope, c: &ObjCtx, k: &str| {
-            crate::rules::scope_matches_kind(s, c, Some(k))
-        };
+        let m = |s: &Scope, c: &ObjCtx, k: &str| self.scope_holds(s, c, Some(k));
         let mut gap = self.defaults.clearance;
         for r in rules {
             let ab = m(&r.scope1, &ca, ka)
@@ -999,7 +982,7 @@ impl Board {
     }
     fn expansion(&self, pad: &Pad, e: Expansion, mask: bool) -> Option<Coord> {
         match e {
-            Expansion::Manual(v) => return Some(v),
+            Expansion::Manual(v) | Expansion::FromHole(v) => return Some(v),
             Expansion::None => return None,
             Expansion::FromRules => {}
         }
@@ -1040,22 +1023,14 @@ impl Board {
     /// [`Board::mask_expansion`], but rules scoped to a layer (`OnLayer(..)`, `Scope::Layer`) are evaluated with that
     /// side – a rule matches when its layer is the side's solder-mask layer OR the side's outer copper layer (the
     /// reference tool accepts both spellings; which one its own rules use is UNVERIFIED). The caller decides whether
-    /// the pad has an opening on that side at all (an SMD pad on top has none on the bottom).
+    /// the pad has an opening on that side at all (an SMD pad on top has none on the bottom). What grows by the value is
+    /// the pad or its hole: draw and measure with [`Board::pad_mask_opening`].
     pub fn mask_expansion_on(&self, pad: &Pad, side: Side) -> Option<Coord> {
         let comp = pad
             .component
             .and_then(|c| self.component(c))
             .map(|c| c.designator.as_str());
-        self.side_expansion(pad.solder_mask, pad.net, comp, side, true)
-    }
-    /// Paste opening growth of a pad on one side (since 0.6.0), see [`Board::mask_expansion_on`]; layer scopes are
-    /// evaluated with the side's paste layer or outer copper layer. Default 0.
-    pub fn paste_expansion_on(&self, pad: &Pad, side: Side) -> Option<Coord> {
-        let comp = pad
-            .component
-            .and_then(|c| self.component(c))
-            .map(|c| c.designator.as_str());
-        self.side_expansion(pad.paste_mask, pad.net, comp, side, false)
+        self.side_expansion_kind(pad.solder_mask, pad.net, comp, side, "Pad")
     }
     /// Solder-mask opening growth of a via on one side (since 0.6.0, LOUT request 19): `None` when the via is tented
     /// on that side (`tented_top` / `tented_bottom`) or its expansion is `Expansion::None`; `Manual(v)` → v; else the
@@ -1068,17 +1043,7 @@ impl Board {
         if tented {
             return None;
         }
-        self.side_expansion_kind(via.solder_mask, via.net, None, side, true, "Via")
-    }
-    fn side_expansion(
-        &self,
-        e: Expansion,
-        net: Option<NetId>,
-        comp: Option<&str>,
-        side: Side,
-        mask: bool,
-    ) -> Option<Coord> {
-        self.side_expansion_kind(e, net, comp, side, mask, "Pad")
+        self.side_expansion_kind(via.solder_mask, via.net, None, side, "Via")
     }
     fn side_expansion_kind(
         &self,
@@ -1086,22 +1051,10 @@ impl Board {
         net: Option<NetId>,
         comp: Option<&str>,
         side: Side,
-        mask: bool,
         kind: &str,
     ) -> Option<Coord> {
-        match e {
-            Expansion::Manual(v) => return Some(v),
-            Expansion::None => return None,
-            Expansion::FromRules => {}
-        }
-        match self
-            .side_rule_kind(net, comp, side, mask, kind)
-            .map(|r| &r.kind)
-        {
-            Some(RuleKind::SolderMaskExpansion { expansion })
-            | Some(RuleKind::PasteMaskExpansion { expansion }) => Some(*expansion),
-            _ => Some(if mask { crate::units::mil(4.0) } else { 0 }),
-        }
+        let rule = || self.side_rule_kind(net, comp, side, true, kind);
+        Self::mask_growth(e, side, rule).map(|(grow, _)| grow)
     }
 
     /// The `SolderMaskExpansion` rule that applies to a via on one side (R20261104T2109): the first enabled rule by
@@ -1133,7 +1086,7 @@ impl Board {
         self.side_rule_kind(pad.net, comp, side, true, "Pad")
     }
 
-    fn side_rule_kind(
+    pub(crate) fn side_rule_kind(
         &self,
         net: Option<NetId>,
         comp: Option<&str>,
@@ -1181,7 +1134,7 @@ impl Board {
 
     /// Plane connection of a pad (since 0.5.0, LOUT request 16b/d): the highest-priority `PlaneConnectFull` rule
     /// (else `PlaneConnect`) matching the pad's net / classes / component. `Pad::connect` is a POUR override only –
-    /// planes always follow the rules. Default when no rule matches: relief 10 mil spokes, 4 entries, 10 mil gap,
+    /// planes always follow the rules (measured in RefEDA, Q-438). Default when no rule matches: relief 10 mil spokes, 4 entries, 10 mil gap,
     /// 20 mil expansion (RefEDA's default rule).
     pub fn plane_connection_pad(&self, pad: &Pad) -> PlaneConnection {
         let comp = pad
@@ -1309,7 +1262,7 @@ pub enum Change {
 
 #[derive(Debug, Clone)]
 pub struct BoardBuilder {
-    b: Board,
+    pub(crate) b: Board,
     journal: Vec<Change>,
 }
 
@@ -1332,7 +1285,9 @@ impl BoardBuilder {
                 stackup: Stackup::simple(copper_layers, thickness),
                 shape: BoardShape::default(),
                 origin: Point::ORIGIN,
+                shows_mil: false,
                 defaults: Defaults::default(),
+                pours_pass_edge: false,
                 kinds: BTreeMap::new(),
                 nets: Store::default(),
                 classes: Store::default(),
@@ -1409,6 +1364,10 @@ impl BoardBuilder {
     }
     pub fn origin(&mut self, p: Point) -> &mut Self {
         self.b.origin = p;
+        self
+    }
+    pub fn shows_mil(&mut self, yes: bool) -> &mut Self {
+        self.b.shows_mil = yes;
         self
     }
     /// Replace the snap grids (reader; Grid Manager, G menu). Not an object – no journal entry.
@@ -1544,14 +1503,7 @@ impl BoardBuilder {
         let Some(dm) = self.b.dimensions.get_mut(index) else {
             return false;
         };
-        let sh = |p: Point| Point::new(p.x + d.x, p.y + d.y);
-        for l in dm.lines.iter_mut() {
-            l.start = sh(l.start);
-            l.end = sh(l.end);
-        }
-        if let Some(t) = dm.text.as_mut() {
-            t.position = sh(t.position);
-        }
+        dm.shift(d);
         true
     }
     /// Replace the dimension at `index` by `d` with the `Dimensions6` record it was generated from (Properties edit of
@@ -1666,15 +1618,12 @@ impl BoardBuilder {
             hide_connections: false,
             keep_loops: false,
         });
+        self.join_absent_class_members(id);
         id
     }
     pub fn add_net_class(&mut self, name: &str, nets: Vec<NetId>) -> NetClassId {
         let id = NetClassId(self.alloc(ObjKind::NetClass));
-        self.b.classes.insert(NetClass {
-            id,
-            name: name.into(),
-            nets,
-        });
+        self.b.classes.insert(NetClass::new(id, name, nets));
         id
     }
     pub fn add_diff_pair(&mut self, name: &str, positive: NetId, negative: NetId) -> DiffPairId {
@@ -1723,6 +1672,7 @@ impl BoardBuilder {
         p.component = None;
         p.position = position;
         p.name = name.into();
+        p.conductor_points.clear();
         self.b.pads.insert(p);
         id
     }
@@ -1750,6 +1700,9 @@ impl BoardBuilder {
             paste_mask: Expansion::FromRules,
             clearance: None,
             connect: None,
+            connect_detail: ConnectDetail::default(),
+            conductor_points: Vec::new(),
+            layer_connects: LayerConnects::default(),
             flags: PrimFlags::default(),
             read_sides: Default::default(),
         });
@@ -1785,6 +1738,9 @@ impl BoardBuilder {
             paste_mask: Expansion::None,
             clearance: None,
             connect: None,
+            connect_detail: ConnectDetail::default(),
+            conductor_points: Vec::new(),
+            layer_connects: LayerConnects::default(),
             flags: PrimFlags::default(),
             read_sides: Default::default(),
         });
@@ -1891,6 +1847,9 @@ impl BoardBuilder {
             tented_bottom: false,
             flags: PrimFlags::default(),
             component: None,
+            connect: None,
+            connect_detail: ConnectDetail::default(),
+            conductor_points: Vec::new(),
         });
         // a new via follows the board's SolderMaskExpansion rule tenting (RefEDA; since 0.17.0)
         let t = self.b.vias.get(id).map(|v| self.b.via_tenting_by_rule(v));
@@ -2398,6 +2357,7 @@ impl BoardBuilder {
         self.b.bodies.insert(ComponentBody {
             id,
             component,
+            projection: None,
             layer,
             side,
             model,
@@ -2448,6 +2408,7 @@ impl BoardBuilder {
             let mut x = p.clone();
             x.id = n;
             x.component = Some(id);
+            x.conductor_points.clear();
             self.b.pads.insert(x);
         }
         macro_rules! copy {
@@ -2482,6 +2443,7 @@ impl BoardBuilder {
             let mut x = o.clone();
             x.id = vid;
             x.component = Some(id);
+            x.conductor_points.clear();
             if parts.copper != 0 {
                 x.refit(parts.copper, n);
             }
@@ -2638,7 +2600,7 @@ impl BoardBuilder {
     /// [`Point::rotated`] (exact for multiples of 90°). A fill keeps its size and turns about its own centre.
     /// Returns false for anything that is not a component.
     pub fn rotate_component(&mut self, id: ComponentId, center: Point, deg: Angle) -> bool {
-        use crate::units::norm_deg;
+        use crate::units::{norm_deg, turned_arc};
         if self.b.kind_of(id) != Some(ObjKind::Component) {
             return false;
         }
@@ -2673,8 +2635,7 @@ impl BoardBuilder {
         for i in owned!(arcs) {
             if let Some(x) = self.arc_mut(i) {
                 x.center = r(x.center);
-                x.start_angle = norm_deg(x.start_angle + deg);
-                x.end_angle = norm_deg(x.end_angle + deg);
+                (x.start_angle, x.end_angle) = turned_arc(x.start_angle, x.end_angle, deg);
             }
         }
         for i in owned!(fills) {
@@ -2713,7 +2674,9 @@ impl BoardBuilder {
                     Some(o) => x.position = o,
                     None => {
                         x.position = r(x.position);
-                        x.rotation[2] = norm_deg(x.rotation[2] + deg);
+                        // seen from below the model turns the other way (measured, see `ComponentBody`)
+                        let turn = if x.side == Side::Bottom { -deg } else { deg };
+                        x.rotation[2] = norm_deg(x.rotation[2] + turn);
                     }
                 }
             }
@@ -2721,192 +2684,6 @@ impl BoardBuilder {
         for i in owned!(vias) {
             if let Some(x) = self.via_mut(i) {
                 x.position = r(x.position);
-            }
-        }
-        true
-    }
-
-    /// Flip a component to the other board side (RefEDA `L`): everything it owns is mirrored in X about the vertical
-    /// line through `axis_x` and moved to the opposite layer (copper top ↔ bottom, overlay / paste / mask sides,
-    /// a mechanical layer of a pair of `Stackup::mechanical_pairs` ↔ its partner – tracks, arcs, fills, regions and
-    /// texts; through-hole stacks swap top / bottom), texts toggle `mirrored`, angles become their mirror images, the
-    /// component's side flips and its rotation becomes `180 − rotation` (RefEDA's own flip; see
-    /// [`Component::rotation`], since 0.13.1 – was `360 − rotation`); 3D bodies are turned over (`rotation[2] + 180°`, see [`ComponentBody`], since 0.13.1); an extruded body only
-    /// mirrors its outline and keeps `rotation` ([`ComponentBody::extruded_origin`], Q-319).
-    /// Flipping twice restores every value; pad-only custom shapes go along (Q-289). Since 0.11.0 (additive).
-    pub fn flip_component(&mut self, id: ComponentId, axis_x: Coord) -> bool {
-        use crate::units::norm_deg;
-        if self.b.kind_of(id) != Some(ObjKind::Component) {
-            return false;
-        }
-        let c = id;
-        let n = self.b.copper_count();
-        let m = |p: Point| p.mirrored_x(axis_x);
-        let ma = |a: Angle| norm_deg(-a);
-        // a mechanical layer that has a partner (`Stackup::mechanical_pairs`: courtyard, fabrication, … of the two
-        // sides) goes to its partner – what the board's own tool does with a paired layer when a part changes sides
-        let pairs = self.b.stackup().mechanical_pairs.clone();
-        let fl = move |l: Layer| match l {
-            Layer::Mechanical(k) => pairs
-                .iter()
-                .find_map(|&(a, b)| {
-                    if a == k {
-                        Some(b)
-                    } else if b == k {
-                        Some(a)
-                    } else {
-                        None
-                    }
-                })
-                .map_or(l, Layer::Mechanical),
-            l => l.flipped(n),
-        };
-        macro_rules! owned {
-            ($store:ident) => {
-                self.b
-                    .$store
-                    .iter()
-                    .filter(|o| o.component == Some(c))
-                    .map(|o| o.id)
-                    .collect::<Vec<_>>()
-            };
-        }
-        if let Some(x) = self.component_mut(c) {
-            x.position = m(x.position);
-            // RefEDA stores a flipped part as 180° − θ (its own flip, oracle R20261103T0108: 180→0, 0→180, 90→90,
-            // 270→270): bottom placement = T · Rz(θ) · MirrorY (see `Component::rotation`). Was 360° − θ before 0.13.1.
-            x.rotation = norm_deg(180.0 - x.rotation);
-            x.side = x.side.flip();
-        }
-        for i in owned!(pads) {
-            if let Some(x) = self.pad_mut(i) {
-                x.position = m(x.position);
-                // world = T · R(θ) · local; its mirror image is T' · R(−θ) · Mx · local = T' · R(180° − θ) · My · local.
-                // RefEDA stores the second form (its own flip: pad 270° → 270°, i.e. 180° − θ; oracle R20261103T0108),
-                // so the pad-local frame is mirrored in Y (offset lands, chamfered corners, custom shapes, hole offset /
-                // slot angle – LGEO #21; 0.13.1, was R(−θ) · Mx – the same world geometry).
-                x.rotation = norm_deg(180.0 - x.rotation);
-                x.read_sides = x.read_sides.flipped();
-                if let Some(h) = x.hole.as_mut() {
-                    h.offset.y = -h.offset.y;
-                    if let HoleKind::Slot { rotation, .. } = &mut h.kind {
-                        *rotation = norm_deg(-*rotation);
-                    }
-                }
-                match &mut x.stack {
-                    PadStack::Smd { layer, shape } => {
-                        *layer = layer.flipped(n);
-                        mirror_pad_local_y(shape);
-                    }
-                    PadStack::Through {
-                        top,
-                        mid,
-                        bottom,
-                        per_layer,
-                        ..
-                    } => {
-                        for s in [&mut *top, &mut *mid, &mut *bottom] {
-                            mirror_pad_local_y(s);
-                        }
-                        for s in per_layer.values_mut() {
-                            mirror_pad_local_y(s);
-                        }
-                        std::mem::swap(top, bottom);
-                        if n > 0 {
-                            *per_layer = std::mem::take(per_layer)
-                                .into_iter()
-                                .map(|(k, v)| (n - 1 - k.min(n - 1), v))
-                                .collect();
-                        }
-                    }
-                }
-            }
-        }
-        for i in owned!(tracks) {
-            if let Some(x) = self.track_mut(i) {
-                x.start = m(x.start);
-                x.end = m(x.end);
-                x.layer = fl(x.layer);
-            }
-        }
-        for i in owned!(arcs) {
-            if let Some(x) = self.arc_mut(i) {
-                x.center = m(x.center);
-                let (s, e) = (x.start_angle, x.end_angle);
-                x.start_angle = norm_deg(180.0 - e);
-                x.end_angle = norm_deg(180.0 - s);
-                x.layer = fl(x.layer);
-            }
-        }
-        for i in owned!(fills) {
-            if let Some(x) = self.fill_mut(i) {
-                let mid = Point::new(
-                    (x.corner1.x + x.corner2.x) / 2,
-                    (x.corner1.y + x.corner2.y) / 2,
-                );
-                let nm = m(mid);
-                x.corner1 = nm + (x.corner1 - mid);
-                x.corner2 = nm + (x.corner2 - mid);
-                x.rotation = ma(x.rotation);
-                x.layer = fl(x.layer);
-            }
-        }
-        for i in self.part_regions(c) {
-            if let Some(x) = self.region_mut(i) {
-                x.shape = Shape {
-                    outer: x.shape.outer.mirrored_x(axis_x),
-                    holes: x.shape.holes.iter().map(|h| h.mirrored_x(axis_x)).collect(),
-                };
-                x.layer = fl(x.layer);
-            }
-        }
-        for i in owned!(texts) {
-            if let Some(x) = self.text_mut(i) {
-                x.position = m(x.position);
-                x.rotation = ma(x.rotation);
-                x.mirrored = !x.mirrored;
-                x.layer = fl(x.layer);
-            }
-        }
-        for i in owned!(bodies) {
-            if let Some(x) = self.body_mut(i) {
-                let extruded = x.model == crate::BodyModel::Extruded;
-                x.position = m(x.position);
-                // A 3D body is turned over, not mirrored: the flipped body is the half turn of the unflipped one about
-                // the line x = axis in the board mid-plane. With the bottom convention S = Rx(180°) (see
-                // `ComponentBody`) and Rx(180°)·Ry(180°) = Rz(180°) that is rotation[2] + 180° in both directions,
-                // tilt angles unchanged (L3D 8; 0.13.1 – was 360° − r, which left the body turned 180° on its pads).
-                // An extruded body is no model: its outline is mirrored, ROTZ stays and the origin is the centre of
-                // the mirrored outline's box (RefEDA session Item 6i, Q-319).
-                if !extruded {
-                    x.rotation[2] = norm_deg(x.rotation[2] + 180.0);
-                }
-                x.outline = x.outline.mirrored_x(axis_x);
-                if let Some(o) = x.extruded_origin() {
-                    x.position = o;
-                }
-                x.side = x.side.flip();
-                x.layer = x.layer.flipped(n);
-            }
-        }
-        // a via of the footprint: mirrored place, the span and the per-layer lands counted from the other side
-        for i in owned!(vias) {
-            if let Some(x) = self.via_mut(i) {
-                x.position = m(x.position);
-                if n > 0 {
-                    let f = |k: u8| n - 1 - k.min(n - 1);
-                    let (a, b) = (f(x.to), f(x.from));
-                    x.from = a;
-                    x.to = b;
-                    x.per_layer = std::mem::take(&mut x.per_layer)
-                        .into_iter()
-                        .map(|(k, v)| (f(k), v))
-                        .collect();
-                }
-                // a manual mask opening goes over with the via; a "from rule" via keeps what the rules give each side
-                if x.solder_mask != Expansion::FromRules {
-                    std::mem::swap(&mut x.tented_top, &mut x.tented_bottom);
-                }
             }
         }
         true
@@ -3012,7 +2789,16 @@ impl BoardBuilder {
                     self.remove(ObjectId(o));
                 }
             }
-            ObjKind::Pad => drop(b.pads.remove(PadId(raw))),
+            ObjKind::Pad => {
+                let p = PadId(raw);
+                b.pads.remove(p);
+                // the regions of its custom shape go with it (Q-518)
+                let shape = b.regions.iter().filter(|r| r.pad == Some(p));
+                let shape: Vec<RegionId> = shape.map(|r| r.id).collect();
+                for r in shape {
+                    self.remove(r);
+                }
+            }
             ObjKind::Track => drop(b.tracks.remove(TrackId(raw))),
             ObjKind::Arc => drop(b.arcs.remove(ArcId(raw))),
             ObjKind::Via => drop(b.vias.remove(ViaId(raw))),
@@ -3053,146 +2839,8 @@ pub fn rotate_fill(c1: Point, c2: Point, center: Point, deg: Angle) -> (Point, P
     (c1 + d, c2 + d)
 }
 
+mod flip;
+
 #[cfg(test)]
 #[path = "board_plane_tests.rs"]
 mod plane_connection_tests;
-
-/// Description of a copper object for rule resolution without an object id (since 0.6.0, LRT request 15) – e.g. a
-/// track the router is drawing. `ObjDesc::of(board, id)` describes an existing object exactly as
-/// [`Board::clearance_between`] sees it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ObjDesc {
-    pub net: Option<NetId>,
-    /// `Pad`, `Track`, `Arc`, `Via`, `Fill`, `Region`, `Polygon` (anything else = generic object).
-    pub kind: ObjKind,
-    /// For pads: surface-mount (matches `IsSMDPad`).
-    pub smd: bool,
-    pub component: Option<ComponentId>,
-    /// Per-object clearance override (pads); the result is raised to it.
-    pub clearance_override: Option<Coord>,
-}
-
-impl ObjDesc {
-    /// A description of `kind` on `net` (no component, not SMD, no override).
-    pub fn new(kind: ObjKind, net: Option<NetId>) -> ObjDesc {
-        ObjDesc {
-            net,
-            kind,
-            smd: false,
-            component: None,
-            clearance_override: None,
-        }
-    }
-    /// Describe an existing object (unknown id → generic object without net).
-    pub fn of(board: &Board, id: ObjectId) -> ObjDesc {
-        let mut d = ObjDesc::new(board.kind_of(id).unwrap_or(ObjKind::Rule), None);
-        match d.kind {
-            ObjKind::Pad => {
-                if let Some(p) = board.pad(PadId(id.0)) {
-                    d.net = p.net;
-                    d.component = p.component;
-                    d.smd = p.is_smd();
-                    d.clearance_override = p.clearance;
-                }
-            }
-            ObjKind::Track => {
-                if let Some(t) = board.track(TrackId(id.0)) {
-                    d.net = t.net;
-                    d.component = t.component;
-                }
-            }
-            ObjKind::Arc => {
-                if let Some(t) = board.arc(ArcId(id.0)) {
-                    d.net = t.net;
-                    d.component = t.component;
-                }
-            }
-            ObjKind::Via => d.net = board.via(ViaId(id.0)).and_then(|v| v.net),
-            ObjKind::Fill => {
-                if let Some(f) = board.fill(FillId(id.0)) {
-                    d.net = f.net;
-                    d.component = f.component;
-                }
-            }
-            ObjKind::Region => {
-                if let Some(r) = board.region(RegionId(id.0)) {
-                    d.net = r.net;
-                    d.component = r.component;
-                }
-            }
-            ObjKind::Polygon => d.net = board.polygon(PolygonId(id.0)).and_then(|p| p.net),
-            _ => {}
-        }
-        d
-    }
-    /// The kind string the query evaluator uses (`IsPad`, `IsSMDPad`, …).
-    pub fn query_kind(&self) -> &'static str {
-        match self.kind {
-            ObjKind::Pad if self.smd => "SMDPad",
-            ObjKind::Pad => "Pad",
-            ObjKind::Track => "Track",
-            ObjKind::Arc => "Arc",
-            ObjKind::Via => "Via",
-            ObjKind::Fill => "Fill",
-            ObjKind::Region => "Region",
-            ObjKind::Polygon => "Polygon",
-            ObjKind::Text => "Text",
-            _ => "Object",
-        }
-    }
-}
-
-/// Mirror a pad shape about its own local x = 0 (the pad-local half of a flip): offset x negated, chamfered corner bits
-/// swapped left ↔ right (bit 0 top-left ↔ bit 1 top-right, bit 2 bottom-left ↔ bit 3 bottom-right), custom contours
-/// mirrored (orientation kept by `mirrored_x`).
-pub fn mirror_pad_local(s: &mut PadShape) {
-    match s {
-        PadShape::Simple { kind, offset, .. } => {
-            offset.x = -offset.x;
-            if let PadShapeKind::Chamfered { corners, .. } = kind {
-                let c = *corners;
-                *corners = (c & !0x0f)
-                    | ((c & 0x01) << 1)
-                    | ((c & 0x02) >> 1)
-                    | ((c & 0x04) << 1)
-                    | ((c & 0x08) >> 1);
-            }
-        }
-        PadShape::Custom { shape } => {
-            *shape = Shape {
-                outer: shape.outer.mirrored_x(0),
-                holes: shape.holes.iter().map(|h| h.mirrored_x(0)).collect(),
-            };
-        }
-    }
-}
-
-/// Mirror a pad shape's local frame in Y ((x, y) → (x, −y)): offset, chamfered corners (top ↔ bottom), custom
-/// contour. Used by `flip_component` since 0.13.1 (pad rotation 180° − θ, RefEDA's form); [`mirror_pad_local`] is the
-/// X variant.
-pub fn mirror_pad_local_y(s: &mut PadShape) {
-    match s {
-        PadShape::Simple { kind, offset, .. } => {
-            offset.y = -offset.y;
-            if let PadShapeKind::Chamfered { corners, .. } = kind {
-                let c = *corners;
-                *corners = (c & !0x0f)
-                    | ((c & 0x01) << 2)
-                    | ((c & 0x04) >> 2)
-                    | ((c & 0x02) << 2)
-                    | ((c & 0x08) >> 2);
-            }
-        }
-        PadShape::Custom { shape } => {
-            // My = R(180°) · Mx
-            *shape = Shape {
-                outer: shape.outer.mirrored_x(0).rotated(Point::ORIGIN, 180.0),
-                holes: shape
-                    .holes
-                    .iter()
-                    .map(|h| h.mirrored_x(0).rotated(Point::ORIGIN, 180.0))
-                    .collect(),
-            };
-        }
-    }
-}

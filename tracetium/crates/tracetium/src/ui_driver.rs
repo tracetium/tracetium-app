@@ -3500,7 +3500,7 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
             k("Demo.OutJob tab open", Step::WaitTab(c("Demo.OutJob"))),
             k(
                 "OutJob › Settings of Pick Place",
-                Step::WaitContains(c("mm, CSV, columns: Designator / Comment / Footprint")),
+                Step::WaitContains(c("mm, CSV + text, columns: Designator / Comment / Footprint")),
             ),
             k(
                 "OutJob › Generate Content",
@@ -4585,6 +4585,31 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                 ),
                 k("no marker", Step::WaitMarkers(pcb.clone(), 0)),
                 k("no online row", Step::WaitNoPrefix(c("[Online DRC]"))),
+                // a string on the Top Layer is copper: across the SIG track it is a short, undo takes it away
+                k("Place", Step::Click(c("Place"))),
+                k("Place › String", Step::Click(c("String  P, S"))),
+                k(
+                    "click places a string across the SIG track",
+                    Step::ClickWorld(pcb.clone(), 780.0, 600.0),
+                ),
+                k(
+                    "Esc leaves the tool",
+                    Step::Key(egui::Key::Escape, egui::Modifiers::NONE),
+                ),
+                k(
+                    "Messages: the text touches the net",
+                    Step::WaitPrefix(c("[Online DRC] [Short-Circuit] ")),
+                ),
+                k("Edit", Step::Click(c("Edit"))),
+                k(
+                    "Edit › Undo Place String",
+                    Step::Click(c("Undo Place String  Ctrl+Z")),
+                ),
+                k(
+                    "no online row after the undo",
+                    Step::WaitNoPrefix(c("[Online DRC]")),
+                ),
+                k("no marker", Step::WaitMarkers(pcb.clone(), 0)),
                 k(
                     "click the SIG track (selects it)",
                     Step::ClickWorld(pcb.clone(), 815.0, 600.0),
@@ -4653,8 +4678,11 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
         // QUEUE Q-325 (Q-308 step 4): ui_driver/draft_scripts.rs (G23)
         "refusedvalue" => draft_scripts::refused_value(arg),
         "schclip" => clip_scripts::sch_clip(arg),
+        "copyref" => clip_scripts::board_reference(arg), // Q-479 (G23)
         "pinplace" => lib_scripts::pin_place(arg), // Q-342 step 2 (G23)
         "noercval" => erc_scripts::noerc_validate(arg), // Q-402 step 2 (G23)
+        "fabview" => fab_scripts::fab_view(arg), // Q-357
+        "gerbext" => fab_scripts::gerber_extensions(arg), // Q-435
         "offsheet" => erc_scripts::off_sheet_connector(arg), // Q-400 step 1 (G23)
         "offplace" => erc_scripts::place_off_sheet_connector(arg), // Q-400 step 3
         "repeatsheet" => erc_scripts::repeated_sheet(arg), // Q-418 (G23)
@@ -4668,7 +4696,7 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
         "xwindows" => cross_scripts::cross_windows(arg),
         "recentdocs" => env_scripts::recent_docs(arg), // Q-343 (G23)
         // G23
-        "arrangerect" | "sheetsnap" | "selcopper" | "selphys" | "pinshort" | "view3dpresets" | "entrysync" | "boardorigin" | "pourshelve" => sheet_grid_scripts::by_name(name, arg),
+        "arrangerect" | "sheetsnap" | "selcopper" | "selphys" | "pinshort" | "view3dpresets" | "entrysync" | "makeschlib" | "boardorigin" | "pourshelve" => sheet_grid_scripts::by_name(name, arg),
         "picklist" => sheet_grid_scripts::by_name(name, arg), // Q-397 (G23)
         "docoptions" => doc_option_scripts::doc_options(arg), // Q-347
         "altdrag" => drag_scripts::alt_drag(arg), // Q-344 (G23)
@@ -5404,14 +5432,14 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
             // F3 walks the rows in list order; each jump selects the culprits (a pad or a line of a component
             // selects the component) and makes the row's layer current when the board shows that layer
             for (what, prefix, selected, layer) in [
-                ("SMD to corner", "[SMD To Corner] 0.254 mm < 0.508 mm from the edge of Pad C1 (CORN) to the first corner of Track (CORN)", 3, "Copper(0)"),
+                ("SMD to corner", "[SMD To Corner] 0.254 mm < 0.508 mm from the edge of Pad C1 (CORN) to the end of Track (CORN)", 3, "Copper(0)"),
                 ("component clearance", "[Component Clearance] Component R1 to Component R2 0.152 mm < 0.254 mm", 2, "Copper(0)"),
                 ("SMD to plane", "[SMD To Plane] 5.080 mm > 2.540 mm of track from Pad S1 (PLN) to Via (PLN), which reaches the plane", 2, "Copper(0)"),
                 ("uncoupled length", "[Differential Pairs Routing] net D_P of pair D runs 7.400 mm without its partner > 2.540 mm", 1, "Copper(0)"),
                 ("mask sliver", "[Minimum Solder Mask Sliver] Pad M1 to Pad M2 0.051 mm < 0.203 mm", 2, "Copper(0)"),
                 ("silk to mask", "[Silk To Solder Mask Clearance] Track to Pad K1 0.025 mm < 0.102 mm", 2, "Overlay(Top)"),
                 ("silk to silk", "[Silk To Silk Clearance] Text \"T1\" to Track 0.000 mm < 0.127 mm", 2, "Overlay(Top)"),
-                ("net antenna", "[Net Antennae] Track (ANT) ends open, stub 3.810 mm > 0.000 mm", 1, "Copper(0)"),
+                ("net antenna", "[Net Antennae] Track (ANT) ends open, stub 3.302 mm > 0.000 mm", 1, "Copper(0)"),
                 ("SMD entry", "[SMD Entry] Track (ENTRY) leaves Pad E1 (ENTRY) through a long side of the pad", 2, "Copper(0)"),
             ] {
                 v.push(k(
@@ -8067,6 +8095,11 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                     Step::ClickWorld(top.clone(), 5000.0, 4000.0),
                 ),
                 k(
+                    "corner at (7000,4000) mil",
+                    Step::ClickWorld(top.clone(), 7000.0, 4000.0),
+                ),
+                k("settle", Step::Frames(3)),
+                k(
                     "sheet: click the bus end (corner inserted)",
                     Step::ClickWorld(top.clone(), 7000.0, 5000.0),
                 ),
@@ -10061,12 +10094,11 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                             Step::ClickWorld(sheet.clone(), a, y),
                         ),
                         k("settle", Step::Frames(3)),
+                        // the pin ends the wire, the tool goes on (Q-477)
                         k(
                             &format!("click ends it on the next pin end ({b},{y}) mil"),
                             Step::ClickWorld(sheet.clone(), b, y),
                         ),
-                        k("settle", Step::Frames(3)),
-                        key("Esc finishes the wire", egui::Key::Escape),
                         k("settle", Step::Frames(3)),
                     ]);
                 }
@@ -11800,7 +11832,12 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                 ),
                 k("settle", Step::Frames(3)),
                 k(
-                    "click (6500,6200): 45° first, then horizontal",
+                    "click (6200,6200): 45° first",
+                    Step::ClickWorld(top.clone(), 6200.0, 6200.0),
+                ),
+                k("settle", Step::Frames(3)),
+                k(
+                    "click (6500,6200): then horizontal",
                     Step::ClickWorld(top.clone(), 6500.0, 6200.0),
                 ),
                 k("settle", Step::Frames(3)),
@@ -12885,8 +12922,8 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                     Step::WaitEnabled(c("Add to component class"), true),
                 ),
                 k(
-                    "Paste Special shows Paste Array… (disabled)",
-                    Step::WaitEnabled(c("Paste Array…"), false),
+                    "Paste Special shows Paste Array…",
+                    Step::WaitEnabled(c("Paste Array…"), true),
                 ),
                 k(
                     "Duplicate designator on",
@@ -26142,6 +26179,7 @@ mod drc_scripts;
 mod eco_scripts;
 mod env_scripts;
 mod erc_scripts;
+mod fab_scripts;
 mod fill_scripts;
 mod find_scripts;
 mod kicad_scripts;

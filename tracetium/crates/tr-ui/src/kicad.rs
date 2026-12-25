@@ -933,17 +933,13 @@ impl OpenProject {
         // shows such a value is read again from the project file. Either way the undo history starts again
         let structural = patched.structural() || project_text.is_some();
         let version = fresh.version;
+        let mut new_ids = None;
         if structural {
-            let rev = lb.ed.revision + 1;
             // R-Q-123 (review S2-1): the session's net colours / Remove Loops (and hidden lines the local settings
             // file did not take) stay, as the save message says; the stored file view keeps the file's values
             let mut session = fresh.board.clone();
             carry_session_switches(&lb.ed.board, &mut session, hide_kept);
-            lb.ed = tr_edit::BoardEditor::new(session);
-            lb.ed.revision = rev;
-            if let Some(sel) = self.board_selection.get_mut(doc) {
-                sel.clear();
-            }
+            new_ids = Some(crate::new_ids::read_again(lb, session));
         } else {
             // the stored file view = the session's board with the file's own net switches (R-Q-123: a later save
             // still sees the session-only colours as not in the file and says so)
@@ -952,6 +948,9 @@ impl OpenProject {
             lb.ed.mark_saved();
         }
         k.boards.insert(doc.to_string(), fresh);
+        if let Some(ids) = new_ids {
+            self.follow_new_ids(doc, ids);
+        }
         let rules_note = if project_text.is_some() {
             format!(
                 "; project file {}: {} value{} changed ({})",
@@ -2433,6 +2432,51 @@ mod tests {
             None,
             "not in the file"
         );
+    }
+
+    /// Flip Selection over the whole board: parts and free objects are saved on their new side.
+    #[test]
+    fn a_flipped_selection_is_saved_on_the_other_side() {
+        let d = project("flip-selection", false);
+        let mut p = OpenProject::open(&d.join("demo.kicad_pro")).unwrap();
+        assert!(p.load_board("demo.kicad_pcb").is_ok());
+        let lb = p.boards.get_mut("demo.kicad_pcb").unwrap().as_mut().ok();
+        let lb = lb.unwrap();
+        let b = lb.board();
+        let mut ids: Vec<tr_model::ObjectId> = b.components().iter().map(|x| x.id.into()).collect();
+        // the edges of a rectangle are one graphic of the file: they are not saved one by one
+        let copper = |x: &&tr_model::Track| matches!(x.layer, tr_model::Layer::Copper(_));
+        let tracks = b.tracks().iter().filter(copper);
+        ids.extend(tracks.map(|x| tr_model::ObjectId::from(x.id)));
+        ids.extend(b.arcs().iter().map(|x| tr_model::ObjectId::from(x.id)));
+        ids.extend(b.vias().iter().map(|x| tr_model::ObjectId::from(x.id)));
+        ids.extend(b.texts().iter().map(|x| tr_model::ObjectId::from(x.id)));
+        let count = crate::flip_selection::flippable(b, &ids).len();
+        assert!(count > b.components().len());
+        tr_model::units::set_file_unit(tr_model::units::FILE_UNIT_KICAD);
+        let done = crate::flip_selection::flip(lb, true, &ids).unwrap();
+        assert_eq!(done.count, count);
+        let want = lb.board().clone();
+        p.save("demo.kicad_pcb").unwrap();
+        let mut q = OpenProject::open(&d.join("demo.kicad_pro")).unwrap();
+        assert!(q.load_board("demo.kicad_pcb").is_ok());
+        let back = q.boards["demo.kicad_pcb"].as_ref().ok().unwrap().board();
+        for (a, b) in want.components().iter().zip(back.components().iter()) {
+            assert_eq!(
+                (a.position, a.side),
+                (b.position, b.side),
+                "{}",
+                a.designator
+            );
+        }
+        let tracks = |b: &tr_model::Board| -> Vec<_> {
+            let free = b.tracks().iter().filter(|x| x.component.is_none());
+            free.map(|x| (x.layer, x.start, x.end)).collect()
+        };
+        assert_eq!(tracks(&want), tracks(back));
+        let vias =
+            |b: &tr_model::Board| -> Vec<_> { b.vias().iter().map(|x| x.position).collect() };
+        assert_eq!(vias(&want), vias(back));
     }
 
     /// File › Save of a KiCad board: a moved footprint is one changed line (its children are relative to it), a

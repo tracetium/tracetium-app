@@ -85,6 +85,10 @@ are in mm. `document` is the document's path as the project lists it, or simply 
 | `contact_options` | the crimp contacts of a housing (by MPN) that take a wire (cross-section in µm², insulation diameter in mm – both required, no default gauge), with a mixed-plating warning against `mate_plating`, and the reason for every contact that does not fit | – (the contact filter of the harness libraries) |
 | `power_get_setup` | the setup of the power analysis of a board: rails with their nominal voltage and the current their loads draw, sources, regulators, loads and series parts with their pins and values, limits (which ones are only estimates, and why), copper data; what is still missing or no longer fits the design; and the nets that look like power nets, each with its reasons | the Power Analysis panel, steps 1 to 3 (not in the menus of this version) |
 | `power_set_setup` | changes that setup: rails, devices, ignored components, limits, copper data, detail. Only what is named changes, one call is one undo step | editing that panel |
+| `power_get_impedance` | the impedance of a supply rail: the input (return, load, regulators, dielectric, target, capacitor values – which come from the board and which from you), what is missing, and the last results: highest value, frequency ranges above the target, resonances, cautions, whether they are outdated | the Impedance part of the Power Analysis panel |
+| `power_set_impedance` | changes that input; only what is named changes, one call is one undo step | editing that part |
+| `power_run_impedance` | reads the planes and capacitors from the board and calculates; a value nobody gave is named and nothing is calculated | Calculate Impedance |
+| `power_propose_capacitors` | searches which capacitors at free places of the board bring the rail below its target, with the reason for each; changes nothing | Propose Capacitors |
 | `validate` | compiles the schematics and runs the electrical rules check | Project › Validate PCB Project |
 | `add_existing_document` | adds a document file that already exists (a sheet, a board, a library) to the project | Projects › Add Existing to Project… |
 | `list_library_parts` | components of a schematic library (.SchLib / .IntLib) | the list of Place › Part… |
@@ -154,8 +158,8 @@ are in mm. `document` is the document's path as the project lists it, or simply 
 | `explode_polygons` | the poured copper of polygon pours becomes free regions; the pours are removed | Polygon Actions › Explode Selected Polygons To Free Primitives |
 | `move_board_shape` | moves the board outline with its board cutouts, optionally turned in quarter turns and mirrored; nothing else moves | Design › Board Shape › Move Board Shape |
 | `annotate` | numbers the designators (quiet), resets them, or forces a new numbering; mode update works like the Annotate window: order of processing, per-sheet start index and suffix, a dry run that returns the proposal | Tools › Annotation (the commands and Annotate Schematics…) |
-| `get_project_options` | the project's class generation options (net classes for buses, a net class per component, component classes from `ClassName`, net classes from directives, a component class per sheet), its own differential pair suffixes, its ERC connection matrix (report level per pair of pin / port / sheet entry types) the Error Reporting report mode of each violation type the compile checks, the project parameters and the multi-channel designator format, the net identifier scope, whether ports and sheet entries name nets and whether power ports go before net labels and higher sheets before lower ones | Project › Project Options… |
-| `set_project_options` | ticks or unticks those options, adds or removes suffix pairs, sets connection matrix cells (All Off / Warning / Error / Fatal, then single cells with their mirror), sets Error Reporting report modes (all, then single types), removes, adds or changes project parameters, sets the multi-channel designator format, the net identifier scope, whether ports and sheet entries name nets and whether power ports go before net labels and higher sheets before lower ones, presses Set To Installation Defaults on a tab, then OK – written into the project file at once (not an undo step; the answer holds the old values) | Project › Project Options…, OK |
+| `get_project_options` | the project's class generation options (net classes for buses, a net class per component, component classes from `ClassName`, net classes from directives, a component class per sheet), its own differential pair suffixes, its ERC connection matrix (report level per pair of pin / port / sheet entry types) the Error Reporting report mode of each violation type the compile checks, the project parameters and the multi-channel designator format, the net identifier scope, whether ports and sheet entries name nets and whether power ports go before net labels and higher sheets before lower ones, whether local nets get their sheet number | Project › Project Options… |
+| `set_project_options` | ticks or unticks those options, adds or removes suffix pairs, sets connection matrix cells (All Off / Warning / Error / Fatal, then single cells with their mirror), sets Error Reporting report modes (all, then single types), removes, adds or changes project parameters, sets the multi-channel designator format, the net identifier scope, whether ports and sheet entries name nets and whether power ports go before net labels and higher sheets before lower ones, whether local nets get their sheet number, presses Set To Installation Defaults on a tab, then OK – written into the project file at once (not an undo step; the answer holds the old values) | Project › Project Options…, OK |
 | `number_sheets` | reads or sets the sheet number, document number and sheet count of the schematic sheets; numbers them along the hierarchy | Tools › Annotation › Number Schematic Sheets |
 | `run_drc` | batch design rule check of a board: counts per rule type, the first 100 violations with objects and position | Tools › Design Rule Check › Run |
 | `get_violations` | the violations the last check of a board left behind, in pages or for one rule type – nothing runs again | the violation markers and the Messages rows of that check |
@@ -277,8 +281,8 @@ Not every edit can be written to those files yet. The rule the assistant can rel
   left without pins goes, the footprint goes), and a changed footprint is exchanged; the saved board file no longer
   holds them. When the schematic has far fewer parts than the board, the removals are proposed switched off and
   the answer says so – they run only when the assistant switches them on by number. On a board file holding
-  something the removal cannot handle, such a row fails its check and names the reason. A net with a single pin is
-  not transferred unless the project says so.
+  something the removal cannot handle, such a row fails its check and names the reason. A net with a single pin
+  is transferred when a net label, power port or port is on it; with Allow Single Pin Nets every pin has a net.
 - **Pours start solid and straight-edged.** `place_polygon_pour` makes a solid pour with straight edges and the
   default settings; a new pour removes dead copper, so a pour that reaches no pad or via of its net has no copper.
   `set_polygon_pour` then changes its settings like the Properties panel does (each field is one undo step, and
@@ -324,7 +328,7 @@ Not every edit can be written to those files yet. The rule the assistant can rel
   (UNPROVEN until measured there) – it reads back in Tracetium before it replaces anything.
 - **Project options are written at once.** `set_project_options` is the OK of Project › Project Options…: the
   changed options go straight into the project file – no save is needed and undo does not take them back; the
-  answer's `before` holds the old values. Options of rooms and of the class kinds this version does not generate
+  answer's `before` holds the old values. Options of rooms and structure classes this version does not act on
   are shown (`kept_only`) and never changed. A KiCad project keeps its classes in its own
   project file: both tools answer with the window's sentence.
 - **Rules are applied whole.** `set_rule` changes one rule (values, scopes, enabled, its place among the rules of
@@ -349,7 +353,14 @@ Not every edit can be written to those files yet. The rule the assistant can rel
   in the unit of their name (`current_a`: 0.35, not "350mA"). The setup is a file of its own beside the project
   (`<board>.TrPdn`); no design file is changed, and its undo steps are its own: `save`, `undo` and `redo` take that name
   (`setup_document`) as their `document`. `save` without a document saves it too, and `open_project` / `create_project`
-  are refused while it has unsaved changes. These two tools compute nothing: the analysis itself has no tool yet.
+  are refused while it has unsaved changes. These two tools compute nothing: the voltage drop analysis has no tool yet.
+- **The impedance tools show the same numbers as the panel.** `power_run_impedance` never starts with a value missing:
+  the first run reads the board and names what is not there (ESR, ESL, loss tangent …), `null` is "not given". `from_user`
+  tells your values from those of the board, `evidence` why a part was taken as a capacitor. After a change of the board
+  or of a value the old result stays, marked `outdated`. The calculation runs beside the window and Esc or `Cancel`
+  there ends it; the tool then answers with an error. A proposal is a text: package and voltage rating are not checked,
+  and neither the board nor the setup is changed. `model` and `beta` say what the numbers leave out. When
+  `power_set_setup` takes a supply out, its impedance input goes too and `impedance_dropped` names it.
 - **Every change is one undo step.** A tool that changes a document makes exactly one step in that document's undo
   history, with the same name the menu command gives it (annotation: one step per changed sheet). Saving a file cannot be undone – work on a copy of anything
   you cannot recreate.

@@ -1329,10 +1329,7 @@ impl Ctx<'_> {
         }
     }
     fn arc(&mut self, c: Point, rx: Coord, ry: Coord, a0: f64, a1: f64, stroke: Stroke) {
-        let mut sweep = (a1 - a0).rem_euclid(360.0);
-        if sweep == 0.0 {
-            sweep = 360.0;
-        }
+        let (a0, sweep) = tr_model::units::ellipse_sweep(rx, ry, a0, a1);
         let n = ((sweep / 6.0).ceil() as usize).max(4);
         let pts: Vec<Point> = (0..=n)
             .map(|k| {
@@ -1887,13 +1884,8 @@ fn shapes_of(
                     crate::power::STYLE_BAR as usize
                 };
                 cx.stats.power_styles[k] += 1;
-                let tp = at((g.text_u + 30.0, 0.0));
-                let just = match o.orientation & 3 {
-                    0 => 3,
-                    2 => 5,
-                    1 => 1,
-                    _ => 7,
-                };
+                let (name_at, just) = crate::power::name_place(o.style, o.orientation);
+                let tp = at(name_at);
                 cx.text(tp, &o.text, o.font_id, 0, just, ink(o, false));
             }
             // a single-point port (an imported hierarchical label): the plain box around its name, as before

@@ -5,21 +5,43 @@
 //! branches that each add a module do not conflict. `cargo fmt` puts the lines back in order after such a merge.
 use super::*;
 
+mod body_side_scripts;
+mod class_scripts;
+mod compare_scripts;
+mod component_rule_check_scripts;
+mod copy_scripts;
 mod cursor_scripts;
+mod dimension_scripts;
+mod dxf_scripts;
+mod flip_scripts;
 mod guide_scripts;
 mod hierarchy_scripts;
+mod ibom_scripts;
 mod image_scripts;
 mod lib_update_scripts;
+mod make_pcblib_scripts;
+mod manage_variant_scripts;
 mod net_colour_scripts;
+mod net_highlight_scripts;
+mod pad_scripts;
+mod paste_array_scripts;
+mod paste_between_scripts;
+mod pdn_scripts;
+mod port_sheet_scripts;
+mod pour_edge_scripts;
 mod region_scripts;
 mod report_scripts;
 mod reposition_scripts;
+mod room_scripts;
+mod route_scripts;
 mod save_scripts;
 mod select_scripts;
 mod sheet_from_scripts;
+mod snippet_scripts;
 mod stitching_scripts;
 mod symbol_wizard_scripts;
 mod system_text_scripts;
+mod wire_scripts;
 
 type Lookup = fn(&str, &str) -> Option<Vec<(String, Step)>>;
 
@@ -27,24 +49,46 @@ type Lookup = fn(&str, &str) -> Option<Vec<(String, Step)>>;
 pub(super) const MODULES: &[Lookup] = &[
     assembly_scripts::script,
     cursor_scripts::script,
+    compare_scripts::script,
+    body_side_scripts::script,
+    copy_scripts::script,
     design_sync_scripts::script,
+    dimension_scripts::script,
+    dxf_scripts::script,
     eco_scripts::script,
+    flip_scripts::script,
+    class_scripts::script,
+    component_rule_check_scripts::script,
     guide_scripts::script,
     hierarchy_scripts::script,
     image_scripts::script,
+    ibom_scripts::script,
     kicad_scripts::script,
     net_colour_scripts::script,
     lib_update_scripts::script,
+    paste_array_scripts::script,
+    make_pcblib_scripts::script,
+    paste_between_scripts::script,
+    net_highlight_scripts::script,
+    manage_variant_scripts::script,
+    pdn_scripts::script,
     placetab_scripts::script,
     reposition_scripts::script,
     report_scripts::script,
     region_scripts::script,
+    pad_scripts::script,
+    room_scripts::script,
+    pour_edge_scripts::script,
+    route_scripts::script,
+    port_sheet_scripts::script,
     save_scripts::script,
     sheet_from_scripts::script,
     select_scripts::script,
     stitching_scripts::script,
     system_text_scripts::script,
     symbol_wizard_scripts::script,
+    snippet_scripts::script,
+    wire_scripts::script,
 ];
 
 pub(super) fn by_name(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {

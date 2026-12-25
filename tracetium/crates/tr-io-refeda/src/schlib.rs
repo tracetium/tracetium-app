@@ -5,7 +5,7 @@
 
 use crate::records;
 use std::io::Read;
-use tr_model::sch::{Props, SchId, SchObject};
+use tr_model::sch::{is_font_key, Props, SchFont, SchId, SchObject};
 
 /// Property keys as they are spelled in SchDoc records (observed on the corpus).
 pub const SCHDOC_KEYS: &[&str] = &[
@@ -371,6 +371,11 @@ pub fn pin_props(b: &[u8]) -> Option<Props> {
     if mode != 0 {
         p.set("OwnerPartDisplayMode", mode.to_string());
     }
+    for (k, v) in PIN_EDGE_SYMBOLS.into_iter().zip(&b[8..10]) {
+        if *v != 0 {
+            p.set(k, v.to_string());
+        }
+    }
     if !desc.is_empty() {
         p.set("Description", desc);
     }
@@ -440,6 +445,21 @@ pub fn read_schlib_reported(bytes: &[u8]) -> crate::Result<(Vec<LibComponent>, V
         .collect();
     let mut out = Vec::new();
     let mut notes = Vec::new();
+    // a stream that cannot be read is reported below or by the images' own reader
+    let mut stream = |name: &str| {
+        let mut d = Vec::new();
+        let read = comp.open_stream(name).ok();
+        read.and_then(|mut s| s.read_to_end(&mut d).ok());
+        d
+    };
+    let pictures = stream("/Storage");
+    let head = stream("/FileHeader");
+    let head = records::parse_props(head.get(4..).unwrap_or(&[]));
+    let fonts = font_table(&head).unwrap_or_else(|e| {
+        notes.push(format!("/FileHeader: the font table is left out: {e}"));
+        Vec::new()
+    });
+    let fonts = std::sync::Arc::new(fonts);
     for s in datas {
         let storage = s.trim_end_matches("/Data");
         let mut data = Vec::new();
@@ -497,6 +517,10 @@ pub fn read_schlib_reported(bytes: &[u8]) -> crate::Result<(Vec<LibComponent>, V
             notes.push(format!(
                 "{storage}: {undecoded} record(s) could not be read"
             ));
+        }
+        crate::storage::attach_pictures(&mut objs, &pictures);
+        for o in &mut objs {
+            o.fonts = Some(fonts.clone());
         }
         out.push(LibComponent {
             storage: storage.to_string(),
@@ -559,17 +583,20 @@ fn normalized_props(kind: u8, rec: &[u8]) -> Option<Props> {
     }
 }
 
+/// The symbols on a pin's inner and outer edge (clock, dot …) as a sheet names them: the first two of the four symbol
+/// bytes of a library's pin.
+const PIN_EDGE_SYMBOLS: [&str; 2] = ["SymBol_InnerEdge", "SymBol_OuterEdge"];
+
 fn put_pascal(out: &mut Vec<u8>, s: &str) -> crate::Result<()> {
     let b: Vec<u8> = s
         .chars()
-        .map(|c| {
-            if (c as u32) < 256 {
-                c as u32 as u8
-            } else {
-                b'?'
-            }
-        })
-        .collect();
+        .map(|c| u8::try_from(u32::from(c)))
+        .collect::<Result<_, _>>()
+        .map_err(|_| {
+            crate::Error::Format(format!(
+                "pin text {s:?} has a character that the library's pin record cannot hold"
+            ))
+        })?;
     if b.len() > 255 {
         return Err(crate::Error::Format(format!("pin text too long: {s}")));
     }
@@ -594,7 +621,7 @@ fn pin_record(p: &Props, template: Option<&[u8]>) -> crate::Result<Vec<u8>> {
             .map(|x| x.to_le_bytes())
             .map_err(|_| crate::Error::Format(format!("pin {k} out of range")))
     };
-    let (symbols, tail) = match template.and_then(|t| t.get(4..)) {
+    let (mut symbols, tail) = match template.and_then(|t| t.get(4..)) {
         Some(b) if b.len() >= 13 => {
             let mut o = 12;
             let _ = pascal(b, &mut o);
@@ -605,6 +632,12 @@ fn pin_record(p: &Props, template: Option<&[u8]>) -> crate::Result<Vec<u8>> {
         }
         _ => (vec![0; 4], vec![0, 0, 0]),
     };
+    for (b, k) in symbols.iter_mut().zip(PIN_EDGE_SYMBOLS) {
+        if let Some(v) = p.get_i64(k) {
+            *b = u8::try_from(v)
+                .map_err(|_| crate::Error::Format(format!("pin {k} out of range: {v}")))?;
+        }
+    }
     let mut b = 2u32.to_le_bytes().to_vec();
     b.push(0);
     b.extend((int("OwnerPartId") as i16).to_le_bytes());
@@ -684,6 +717,28 @@ pub fn write_schlib_component(
     objects: &[LibEdit],
     path: &std::path::Path,
 ) -> crate::Result<()> {
+    write_schlib_component_with(template, comp, objects, &LibExtras::default(), path)
+}
+
+/// What the edited objects of a component need outside of their records.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct LibExtras<'a> {
+    /// The font table that the font numbers of the edited objects belong to: that of the library as it was read and
+    /// the fonts added since. Empty = the library's own.
+    pub fonts: &'a [SchFont],
+    /// Objects whose pictures ([`SchObject::picture`]) the library must hold.
+    pub pictures: &'a [SchObject],
+}
+
+/// [`write_schlib_component`] with the fonts and pictures the editor added: they go into the font table (`/FileHeader`)
+/// and the image stream (`/Storage`) of the library, which all its components share.
+pub fn write_schlib_component_with(
+    template: &[u8],
+    comp: &LibComponent,
+    objects: &[LibEdit],
+    extras: &LibExtras<'_>,
+    path: &std::path::Path,
+) -> crate::Result<()> {
     if comp.undecoded > 0 {
         return Err(crate::Error::Format(format!(
             "{}: {} records of this component are not decoded – not saved",
@@ -695,12 +750,6 @@ pub fn write_schlib_component(
             "the component record must come first".into(),
         ));
     }
-    let Encoded {
-        objects,
-        data,
-        owners,
-    } = encode_component(&comp.records, objects, false)?;
-    let objects = objects.as_slice();
     let mut c = cfb::CompoundFile::open(std::io::Cursor::new(template))
         .map_err(|e| crate::Error::Format(format!("not a compound file: {e}")))?;
     let names: Vec<String> = c
@@ -724,6 +773,21 @@ pub fn write_schlib_component(
         }
         streams.push((n.clone(), d));
     }
+    let mut objects = objects.to_vec();
+    if let Some((_, d)) = streams.iter_mut().find(|(n, _)| n == "/FileHeader") {
+        let mut h = records::parse_props(d.get(4..).unwrap_or(&[]));
+        if put_fonts(&mut h, extras.fonts, &mut objects)? {
+            *d = records::write_text_record(&h);
+        }
+    }
+    let pictures = name_pictures(&streams, &target, extras.pictures, &mut objects)?;
+    crate::schdoc::put_pictures(&mut streams, pictures.iter())?;
+    let Encoded {
+        objects,
+        data,
+        owners,
+    } = encode_component(&comp.records, &objects, false)?;
+    let objects = objects.as_slice();
     let old_n = streams
         .iter()
         .find(|(n, _)| n == &target)
@@ -753,6 +817,125 @@ pub fn write_schlib_component(
     tmp.replace(path)?;
     Ok(())
 }
+
+/// The `pictures` of the symbol in the stream `target`, renamed (in its records `objects` too) where another symbol of
+/// the library shows a different picture under that name: all symbols share one image stream.
+fn name_pictures(
+    streams: &[(String, Vec<u8>)],
+    target: &str,
+    pictures: &[SchObject],
+    objects: &mut [LibEdit],
+) -> crate::Result<Vec<SchObject>> {
+    let mut pictures: Vec<SchObject> = (pictures.iter())
+        .filter(|o| o.picture.is_some())
+        .cloned()
+        .collect();
+    if pictures.is_empty() {
+        return Ok(pictures);
+    }
+    let storage = streams.iter();
+    let mut storage = storage.filter(|(n, _)| n.eq_ignore_ascii_case("/Storage"));
+    let storage = storage.next().map_or(&[][..], |(_, d)| d);
+    let mut others = std::collections::BTreeSet::new();
+    for (n, d) in streams {
+        if n != target && n.ends_with("/Data") && n.matches('/').count() == 2 {
+            let Ok(list) = records::split_raw(d) else {
+                // a damaged symbol may show any of the pictures
+                others.extend(crate::storage::picture_keys(storage));
+                continue;
+            };
+            for (_, r) in list.iter().filter(|(kind, _)| *kind == 0) {
+                others.extend(crate::storage::picture_key(&records::parse_props(&r[4..])));
+            }
+        }
+    }
+    let new = crate::storage::names_beside(storage, &others, &pictures);
+    if new.is_empty() {
+        return Ok(pictures);
+    }
+    let rename = |p: &mut Props| {
+        let name = crate::storage::picture_key(p).and_then(|k| new.get(&k));
+        name.map(|n| p.set("FileName", n.clone())).is_some()
+    };
+    for o in &mut pictures {
+        rename(&mut o.props);
+    }
+    for o in objects {
+        if rename(&mut o.props) {
+            o.untouched = false;
+        }
+    }
+    Ok(pictures)
+}
+
+/// Give the edited `objects` the rows of the library's font table (in its file header `h`) for their font numbers,
+/// which count in `fonts`. A font the library lacks is added behind its last one; `true` when there was one.
+fn put_fonts(h: &mut Props, fonts: &[SchFont], objects: &mut [LibEdit]) -> crate::Result<bool> {
+    if fonts.is_empty() {
+        return Ok(false);
+    }
+    let mut table = font_table(h)?;
+    let old = table.len();
+    for o in objects.iter_mut().filter(|o| !o.untouched) {
+        for (_, v) in o.props.0.iter_mut().filter(|(k, _)| is_font_key(k)) {
+            let id = v
+                .trim()
+                .parse::<usize>()
+                .ok()
+                .and_then(|n| n.checked_sub(1));
+            let Some((id, font)) = id.and_then(|i| Some((i, fonts.get(i)?))) else {
+                continue;
+            };
+            if table.get(id) == Some(font) {
+                continue;
+            }
+            let row = table.iter().position(|f| f == font).unwrap_or_else(|| {
+                table.push(font.clone());
+                table.len() - 1
+            });
+            *v = (row + 1).to_string();
+        }
+    }
+    if table.len() == old {
+        return Ok(false);
+    }
+    let mut keys = Props::default();
+    keys.set("FontIdCount", old.to_string());
+    for f in &table[old..] {
+        f.append_to(&mut keys);
+    }
+    let rows = keys.0.split_off(1);
+    // the keys of a font stand behind those of the font before it (measured)
+    let last = old.to_string();
+    let of_last = |k: &str| {
+        k.strip_suffix(&last)
+            .is_some_and(|k| FONT_KEYS.contains(&k))
+    };
+    let at =
+        h.0.iter()
+            .rposition(|(k, _)| k == "FontIdCount" || of_last(k));
+    let at = at.map_or(h.0.len(), |i| i + 1);
+    h.0.splice(at..at, rows);
+    h.set("FontIdCount", table.len().to_string());
+    Ok(true)
+}
+
+/// The font table in a library's file header `h`. Every font has keys of its own: a count above the number of keys is
+/// damaged.
+fn font_table(h: &Props) -> crate::Result<Vec<SchFont>> {
+    crate::schdoc::count_key(0, h, "FontIdCount", h.0.len())?;
+    Ok(SchFont::table_from(h))
+}
+
+/// The keys of a font table, each followed by the number of its font.
+const FONT_KEYS: [&str; 6] = [
+    "Size",
+    "Rotation",
+    "Italic",
+    "Bold",
+    "Underline",
+    "FontName",
+];
 
 /// The `Data` stream of one component (the record loop of [`write_schlib_component`] and
 /// [`add_schlib_component_with_objects`]): `objects` in the order of [`pins_not_last`], the stream, and per written
@@ -856,6 +1039,7 @@ fn encode_component(
         if props.get("RECORD").is_none() {
             props.set("RECORD", o.props.get("RECORD").unwrap_or("0"));
         }
+        records::check_text_record(&props, &format!("symbol object {i}"))?;
         data.extend(records::write_text_record(&props));
         owners.push(owner);
     }
@@ -903,6 +1087,8 @@ fn check_written(
                     "Location.X",
                     "Location.Y",
                     "Color",
+                    PIN_EDGE_SYMBOLS[0],
+                    PIN_EDGE_SYMBOLS[1],
                 ] {
                     if matches!(p.get(k), Some("0") | Some("")) {
                         p.remove(k);
@@ -1000,7 +1186,7 @@ fn pins_not_last_order(objects: &[LibEdit]) -> Vec<usize> {
     out
 }
 
-fn lib_streams(template: &[u8]) -> crate::Result<Vec<(String, Vec<u8>)>> {
+pub(crate) fn lib_streams(template: &[u8]) -> crate::Result<Vec<(String, Vec<u8>)>> {
     let mut c = cfb::CompoundFile::open(std::io::Cursor::new(template))
         .map_err(|e| crate::Error::Format(format!("not a compound file: {e}")))?;
     let names: Vec<String> = c
@@ -1017,7 +1203,7 @@ fn lib_streams(template: &[u8]) -> crate::Result<Vec<(String, Vec<u8>)>> {
     Ok(out)
 }
 
-fn header_props(streams: &[(String, Vec<u8>)]) -> crate::Result<Props> {
+pub(crate) fn header_props(streams: &[(String, Vec<u8>)]) -> crate::Result<Props> {
     streams
         .iter()
         .find(|(n, _)| n == "/FileHeader")
@@ -1066,7 +1252,7 @@ fn finish(
 /// A storage name for a new component: the reference names each component's storage by its library reference (all 42
 /// corpus components); compound-file names are at most 31 characters and cannot hold `/ \ : !`.
 fn storage_name(name: &str) -> crate::Result<String> {
-    if name.is_empty() || name.chars().count() > 31 || name.contains(['/', '\\', ':', '!']) {
+    if name.is_empty() || name.encode_utf16().count() > 31 || name.contains(['/', '\\', ':', '!']) {
         return Err(crate::Error::Format(format!(
             "component name {name:?}: 1–31 characters without / \\ : !"
         )));
@@ -1186,7 +1372,7 @@ pub fn new_schlib_bytes(name: &str) -> crate::Result<Vec<u8>> {
 
 /// [`add_schlib_component_with_objects`] in memory: `template` = the library bytes to append to, `None` = a new
 /// library in the sample layout. Returns the checked file bytes.
-fn component_with_objects_bytes(
+pub(crate) fn component_with_objects_bytes(
     template: Option<&[u8]>,
     name: &str,
     descr: &str,

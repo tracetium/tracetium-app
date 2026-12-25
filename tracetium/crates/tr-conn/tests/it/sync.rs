@@ -7,7 +7,12 @@ use tr_model::{
     Side, SourceLink,
 };
 
-fn dcomp(des: &str, uid: &str, fp: &str, pins: &[(&str, Option<&str>)]) -> CompiledComponent {
+pub(super) fn dcomp(
+    des: &str,
+    uid: &str,
+    fp: &str,
+    pins: &[(&str, Option<&str>)],
+) -> CompiledComponent {
     CompiledComponent {
         designator: des.into(),
         source_designator: des.into(),
@@ -31,14 +36,14 @@ fn dcomp(des: &str, uid: &str, fp: &str, pins: &[(&str, Option<&str>)]) -> Compi
     }
 }
 
-fn design(c: Vec<CompiledComponent>) -> Netlist {
+pub(super) fn design(c: Vec<CompiledComponent>) -> Netlist {
     Netlist {
         components: c,
         ..Default::default()
     }
 }
 
-fn shape() -> PadShape {
+pub(super) fn shape() -> PadShape {
     PadShape::Simple {
         kind: PadShapeKind::Rect,
         size_x: mm(1.0),
@@ -101,7 +106,7 @@ pub(super) fn board() -> BoardBuilder {
 }
 
 /// Library: footprints by name → pad names.
-struct Lib(Vec<(&'static str, Vec<&'static str>)>);
+pub(super) struct Lib(Vec<(&'static str, Vec<&'static str>)>);
 impl FootprintSource for Lib {
     fn find(&self, name: &str, library: &str) -> Result<Footprint, String> {
         let pads = self
@@ -133,7 +138,7 @@ impl FootprintSource for Lib {
         Footprint::from_board(&nb, id).ok_or_else(|| "bad footprint".into())
     }
 }
-fn lib() -> Lib {
+pub(super) fn lib() -> Lib {
     Lib(vec![
         ("VIAPAD", vec!["1", "2"]),
         ("R0603", vec!["1", "2"]),
@@ -144,14 +149,14 @@ fn lib() -> Lib {
     ])
 }
 
-fn rows(l: &ChangeList) -> Vec<String> {
+pub(super) fn rows(l: &ChangeList) -> Vec<String> {
     l.changes
         .iter()
         .map(|c| format!("{}: {}", c.kind.group().title(), c.kind.object()))
         .collect()
 }
 
-fn run_all(d: &Netlist, b: &mut BoardBuilder) -> ChangeList {
+pub(super) fn run_all(d: &Netlist, b: &mut BoardBuilder) -> ChangeList {
     let mut l = diff(d, b.board(), &SyncOptions::default());
     execute(&mut l, d, b, &lib(), &Placement::default());
     l
@@ -820,7 +825,7 @@ fn kb_0312_a_pair_net_missing_on_one_side_syncs_as_nets_only_and_does_not_repeat
 }
 
 #[test]
-fn designators_that_would_collide_fail_validation() {
+pub(super) fn designators_that_would_collide_fail_validation() {
     // the linked board part R1 becomes R5 in the design and a NEW part takes the name R1
     let d = design(vec![
         dcomp("R1", "\\NEW", "R0603", &[("1", None), ("2", None)]),
@@ -1088,6 +1093,7 @@ fn with_classes() -> (Netlist, BoardBuilder) {
         }],
         diff_pair_classes: vec![dclass("Fast", &["D"])],
         warnings: Vec::new(),
+        ..Default::default()
     };
     (d, b)
 }
@@ -1684,6 +1690,101 @@ fn a_via_of_a_footprint_on_a_pad_follows_the_net_of_that_pad() {
     b.via_mut(via).unwrap().net = Some(sig);
     run(&part("GND"), &mut b);
     assert_eq!(nets(&b), (Some("SIG".into()), None));
+}
+
+/// A library whose footprints come from a damaged file: pad 2 is at the end of the coordinate range.
+struct DamagedLib(i64);
+impl FootprintSource for DamagedLib {
+    fn find(&self, name: &str, library: &str) -> Result<Footprint, String> {
+        let mut fp = lib().find(name, library)?;
+        fp.parts.pads[1].position.x = self.0;
+        Ok(fp)
+    }
+}
+
+const OUTSIDE: [i64; 4] = [
+    i64::MIN,
+    i64::MAX,
+    tr_model::bounds::LIMIT + 1,
+    -tr_model::bounds::LIMIT - 1,
+];
+
+/// What is on the board: designator, footprint, place.
+fn placed(b: &BoardBuilder) -> Vec<(String, String, Point)> {
+    let c = b.board().components().iter();
+    c.map(|c| (c.designator.clone(), c.footprint.clone(), c.position))
+        .collect()
+}
+
+/// QUEUE Q-434: a footprint with a place outside the range is an error of its row; the other rows run.
+#[test]
+fn a_damaged_footprint_is_an_error_of_its_row_and_is_not_placed() {
+    for v in OUTSIDE {
+        // added
+        let (d, _) = in_sync();
+        let mut b = board();
+        let mut l = diff(&d, b.board(), &SyncOptions::default());
+        execute(&mut l, &d, &mut b, &DamagedLib(v), &Placement::default());
+        let said = |l: &ChangeList| {
+            l.changes
+                .iter()
+                .filter_map(|c| c.check.clone()?.err())
+                .filter(|e| e.contains("outside the coordinate range"))
+                .count()
+        };
+        assert_eq!(said(&l), 2, "{v}: {l:?}");
+        assert_eq!(placed(&b), [], "{v}");
+        // changed
+        let (mut d, mut b) = in_sync();
+        d.components[0].footprint = "R0805".into();
+        let before = placed(&b);
+        let mut l = diff(&d, b.board(), &SyncOptions::default());
+        execute(&mut l, &d, &mut b, &DamagedLib(v), &Placement::default());
+        assert_eq!(said(&l), 1, "{v}: {l:?}");
+        assert_eq!(placed(&b), before, "{v}");
+    }
+}
+
+/// A component of the board that lies outside the range keeps its footprint, and the row says why.
+#[test]
+fn the_footprint_of_a_component_outside_the_range_is_not_changed() {
+    for v in OUTSIDE {
+        let (mut d, mut b) = in_sync();
+        d.components[0].footprint = "R0805".into();
+        let id = b.board().component_by_designator("R1").unwrap().id;
+        b.component_mut(id).unwrap().position = Point::new(v, v);
+        let before = placed(&b);
+        let l = run_all(&d, &mut b);
+        assert!(
+            l.changes
+                .iter()
+                .filter_map(|c| c.check.clone()?.err())
+                .any(|e| e == "the place of R1 on the board is outside the coordinate range"),
+            "{v}: {l:?}"
+        );
+        assert_eq!(placed(&b), before, "{v}");
+        assert!(Footprint::from_board(b.board(), id).is_none(), "{v}");
+    }
+}
+
+/// With a damaged board outline new parts are placed as on a board without one.
+#[test]
+fn new_parts_beside_a_damaged_outline_go_where_they_go_without_one() {
+    let (d, _) = in_sync();
+    let place = |outline: Option<i64>| {
+        let mut b = Board::builder(2, mm(1.6));
+        if let Some(v) = outline {
+            let ring = [Point::ORIGIN, Point::new(v, 0), Point::new(0, v)];
+            b.outline(tr_model::Contour::from_points(ring));
+        }
+        run_all(&d, &mut b);
+        placed(&b)
+    };
+    let without = place(None);
+    assert_eq!(without.len(), 2);
+    for v in OUTSIDE {
+        assert_eq!(place(Some(v)), without, "{v}");
+    }
 }
 
 /// Two sheet nets of one name (a net label the scope keeps on its sheet): on the board they would be one, so no pin is

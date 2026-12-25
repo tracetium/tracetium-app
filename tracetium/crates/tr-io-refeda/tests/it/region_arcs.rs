@@ -127,3 +127,108 @@ fn region_with_arcs_round_trips_as_shape_based() {
     assert!(e.to_string().contains("hole with arc edges"), "{e}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The rings of the last region record in `stream`, taken apart by hand: hole count of the head, points of the outer
+/// ring (of the shape-based form the arc flags), the hole rings.
+type Rings = (u16, usize, Vec<bool>, Vec<Vec<(f64, f64)>>);
+
+fn last_record(data: &[u8], shape_based: bool) -> Rings {
+    let long = |at: usize| u32::from_le_bytes(data[at..at + 4].try_into().unwrap()) as usize;
+    let (mut at, mut last) = (0, 0);
+    while at < data.len() {
+        last = at + 5;
+        at += 5 + long(at + 1);
+    }
+    let r = &data[last..];
+    let long = |at: usize| u32::from_le_bytes(r[at..at + 4].try_into().unwrap()) as usize;
+    let real = |at: usize| f64::from_le_bytes(r[at..at + 8].try_into().unwrap());
+    let holes = u16::from_le_bytes([r[14], r[15]]);
+    let mut o = 22 + long(18);
+    let n = long(o);
+    o += 4;
+    let arcs = if shape_based {
+        let flags = (0..n).map(|k| r[o + k * 37] != 0).collect();
+        o += (n + 1) * 37;
+        flags
+    } else {
+        o += n * 16;
+        Vec::new()
+    };
+    let mut rings = Vec::new();
+    while o < r.len() {
+        let m = long(o);
+        o += 4;
+        rings.push(
+            (0..m)
+                .map(|k| (real(o + k * 16), real(o + k * 16 + 8)))
+                .collect(),
+        );
+        o += m * 16;
+    }
+    assert_eq!(o, r.len());
+    (holes, n, arcs, rings)
+}
+
+/// Q-520 (RefEDA 26 measured): a region may have arcs in its outline and holes at once. The arcs stand in
+/// `ShapeBasedRegions6`, the hole in both streams – RefEDA loses one that only `Regions6` holds.
+#[test]
+fn a_region_with_arcs_and_a_hole_keeps_both() {
+    let dir = std::env::temp_dir().join(format!("tr_regarchole_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("Demo.PcbDoc");
+    tr_io_refeda::sample::write_sample_pcbdoc(&path).unwrap();
+    let mut bytes = std::fs::read(&path).unwrap();
+    let (board, _) = read_pcbdoc_bytes("t", &bytes).unwrap();
+    let pt = |x: f64, y: f64| Point::new(mil(x), mil(y));
+    let hole = [
+        (350.0, 200.0),
+        (450.0, 200.0),
+        (450.0, 300.0),
+        (350.0, 300.0),
+    ];
+    let mut shape = Shape::new(slot(100.0, 100.0));
+    shape
+        .holes
+        .push(Contour::from_points(hole.map(|(x, y)| pt(x, y))).ccw());
+    let mut b = BoardBuilder::from_board(board);
+    let id = b.add_region(Layer::Copper(0), shape.clone(), RegionKind::Copper, None);
+    let mut edited = b.build();
+    let mut save = |edited: &tr_model::Board, d: f64| {
+        write_pcbdoc(edited, &bytes, &path).unwrap();
+        bytes = std::fs::read(&path).unwrap();
+        for (name, shape_based) in [("Regions6", false), ("ShapeBasedRegions6", true)] {
+            let data = stream(&bytes, &format!("/{name}/Data"));
+            let (count, corners, arcs, rings) = last_record(&data, shape_based);
+            assert_eq!((count, rings.len()), (1, 1), "{name}");
+            let want = hole.map(|(x, y)| ((x + d) * 1e4, y * 1e4));
+            assert!(
+                want.iter().all(|q| rings[0].contains(q)),
+                "{name}: {rings:?}"
+            );
+            assert_eq!(rings[0].len(), 4);
+            if shape_based {
+                assert_eq!(arcs.iter().filter(|a| **a).count(), 1);
+            } else {
+                assert!(corners > 20, "the outline flattened: {corners}");
+            }
+        }
+        read_pcbdoc_bytes("t", &bytes).unwrap().0
+    };
+    let back = save(&edited, 0.0);
+    let r = back.regions().iter().last().unwrap().clone();
+    assert_eq!(r.shape, shape);
+    assert!(edited.regions().get(id).is_some());
+    // moved in place, then written anew on another layer
+    let mut b = BoardBuilder::from_board(back);
+    b.translate(r.id, pt(50.0, 0.0));
+    edited = b.build();
+    let back = save(&edited, 50.0);
+    let moved = back.regions().iter().last().unwrap().clone();
+    assert_eq!(moved.shape, edited.regions().get(r.id).unwrap().shape);
+    let mut b = BoardBuilder::from_board(back);
+    b.region_mut(moved.id).unwrap().layer = Layer::Copper(1);
+    let back = save(&b.build(), 50.0);
+    let last = back.regions().iter().last().unwrap();
+    assert_eq!((last.layer, &last.shape), (Layer::Copper(1), &moved.shape));
+    let _ = std::fs::remove_dir_all(&dir);
+}

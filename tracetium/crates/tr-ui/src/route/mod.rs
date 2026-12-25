@@ -277,7 +277,7 @@ pub fn clearance_boundaries(
         let Some(it) = world.get(id) else {
             continue;
         };
-        if !it.on_layer(layer) {
+        if !it.shares_layer(&probe) {
             continue;
         }
         let clr = rules.clearance(&probe, it);
@@ -379,7 +379,7 @@ pub fn area_boundaries(
             continue;
         };
         let clr = rules.clearance(&probe, it);
-        if !it.on_layer(layer) || clr <= 0 {
+        if !it.shares_layer(&probe) || clr <= 0 {
             continue;
         }
         if let Shape::Poly { pts, r, .. } = &it.shape {

@@ -1,16 +1,16 @@
 //! TrueType text → filled outlines (Gerber regions) from an INSTALLED font file.
 //!
 //! RefEDA draws a TrueType text with the operating system's font; its Gerber holds the glyph outlines as regions.
-//! No font is bundled (which font to ship as a substitute is an owner decision); the face is looked up by family
+//! No font is bundled (a substitute font to ship is the maintainers' decision); the face is looked up by family
 //! name + bold / italic in the system font folders (plus `TR_FONT_DIRS`, a path list). A family that is not
 //! installed returns `None` – the caller then keeps the stroke-font fallback and counts it.
 //!
-//! Placement (corpus observation, R20261105T0709 – one board, Consolas digits, UNPROVEN for other fonts): the anchor
+//! Placement (corpus observation – one board, Consolas digits, UNPROVEN for other fonts): the anchor
 //! is the left end of the BASELINE (a "2" of the reference sits with its flat foot exactly on the anchor y, a "3"
 //! overshoots 0.022 mm below it); the scale maps the text height to the font's cell height
 //! (OS/2 usWinAscent + usWinDescent, else hhea ascender − descender) – a 3 mm Consolas "2" is 1.657 mm tall in the
 //! reference. Mirrored texts run left of the anchor, rotation is about the anchor (same as the stroke font).
-//! Grid (N-072, RefEDA measured 2026-11-20): the glyph outline is taken at a fixed cell of 1200 units, hinted for a
+//! Grid (RefEDA measured 2026-11-20): the glyph outline is taken at a fixed cell of 1200 units, hinted for a
 //! monochrome target with integer coordinates, and one unit is `round(height_coords / 1200)` coords – see
 //! [`text_line_contours`].
 //!
@@ -269,7 +269,7 @@ impl Flat {
 }
 
 /// Every point the scaler hands over, and every point of a flattened curve, is snapped to the integer grid of the
-/// reference cell (N-072: every vertex of a RefEDA TrueType text is a whole multiple of the internal unit).
+/// reference cell (measured: every vertex of a RefEDA TrueType text is a whole multiple of the internal unit).
 fn snap(v: f32) -> f64 {
     (v as f64).round()
 }
@@ -327,14 +327,14 @@ pub fn cell_units(face: &ttf_parser::Face) -> f64 {
     (face.ascender() as f64 - face.descender() as f64).max(1.0)
 }
 
-/// Height of the fixed cell (in internal units) RefEDA takes every TrueType glyph outline at (N-072, measured
+/// Height of the fixed cell (in internal units) RefEDA takes every TrueType glyph outline at (measured
 /// 2026-11-20 at 100 mm and 1 mm: the same integer outline at both heights).
 pub const REF_CELL: f64 = 1200.0;
 
 /// RefEDA coordinate unit (1e-7 inch) in nm.
 const COORD_NM: f64 = 2.54;
 
-/// Size of one internal unit in nm for a text of `height` nm: `round(height_coords / 1200)` coords (N-072:
+/// Size of one internal unit in nm for a text of `height` nm: `round(height_coords / 1200)` coords (measured:
 /// 100 mm → 32808 coords, 1 mm → 328). Heights below one coord per unit keep the exact ratio.
 pub fn unit_nm(height: Nm) -> f64 {
     let u = (height as f64 / COORD_NM / REF_CELL).round();
@@ -391,7 +391,7 @@ struct CellGlyph {
 }
 
 /// Glyph outlines of a face at the reference cell, hinted with the TrueType interpreter for a monochrome target
-/// (N-072 reproduced on Arial "g" / "H" / "HH" at 100 mm and 1 mm and on the TTINV probe: Arial 5 mm / 2 mm and
+/// (reproduced on Arial "g" / "H" / "HH" at 100 mm and 1 mm and on the TTINV probe: Arial 5 mm / 2 mm and
 /// Consolas 3 mm within 0.01 µm); a face the interpreter refuses is scaled unhinted to the same grid.
 struct CellOutlines<'a> {
     face: &'a TextFace<'a>,
@@ -470,7 +470,7 @@ impl<'a> CellOutlines<'a> {
 /// Glyphs already drawn at the reference cell, per face ([`TextFace`] id) and glyph id. The cell does not depend on
 /// the text height, so a glyph is hinted once per process: creating the TrueType interpreter instance of a face runs
 /// its font program, far too slow to repeat for every text of a board (the DRC and the outputs draw the same texts
-/// many times – desktop run 44737726931: ui-script drcdialog timed out on Windows, where the faces are installed).
+/// many times – ui-script drcdialog timed out on Windows, where the faces are installed).
 type GlyphKey = ((usize, u32, u32), u16);
 fn glyph_cache() -> &'static Mutex<HashMap<GlyphKey, Arc<CellGlyph>>> {
     static CACHE: OnceLock<Mutex<HashMap<GlyphKey, Arc<CellGlyph>>>> = OnceLock::new();
@@ -512,7 +512,7 @@ pub fn text_contours(
 
 /// Glyph contours of `text` per text line (`\n`-separated), in board nm.
 ///
-/// Model (N-072, RefEDA measured 2026-11-20): the outline of every glyph is taken at a fixed cell of
+/// Model (RefEDA measured 2026-11-20): the outline of every glyph is taken at a fixed cell of
 /// [`REF_CELL`] units with integer coordinates; one unit is [`unit_nm`] of the text height (a whole number of
 /// coords); advances are whole units; the first glyph's left ink edge is the anchor, the baseline the anchor's y.
 pub fn text_line_contours(
@@ -549,7 +549,7 @@ pub fn text_line_contours(
                 continue;
             };
             let glyph = cell_glyph(face, &mut cell, g);
-            // RefEDA probe R20261105T1708 (Arial + Consolas) and N-072: the INK of the first glyph starts at the
+            // measured on RefEDA (Arial + Consolas): the INK of the first glyph starts at the
             // anchor – its left side bearing is dropped; the baseline stays at anchor y.
             let at = *pen.get_or_insert_with(|| {
                 let min = glyph

@@ -18,6 +18,7 @@ pub mod assembly_doc;
 pub mod assembly_props;
 pub mod autosave;
 pub mod backannot;
+mod board_clip;
 pub mod board_gpu;
 mod board_inplace;
 pub mod board_origin;
@@ -26,10 +27,14 @@ mod board_props;
 pub mod board_report;
 pub mod board_select;
 pub mod boardops;
+pub mod body_side;
 pub mod closecmd;
+pub mod compare_versions;
 pub mod complinks;
+pub mod component_rule_check;
 pub mod connections;
 pub mod convert;
+pub mod copy_room;
 pub mod copytext;
 pub mod cross_map;
 pub mod cross_probe;
@@ -45,10 +50,12 @@ pub mod eco;
 pub mod editnet;
 pub mod editor_beta_banner;
 pub mod entrysync;
+pub mod fab_view;
 mod fill_place;
 pub mod find_similar;
 pub mod find_text;
 pub mod flip;
+pub mod flip_selection;
 pub mod fpwizard;
 mod free_documents;
 pub mod golden3d;
@@ -57,7 +64,9 @@ pub mod grids;
 pub mod guides;
 pub mod harness_doc;
 pub mod harness_use;
+pub mod ibom;
 pub mod icons;
+pub mod import_dxf;
 pub mod inventory;
 pub mod kicad;
 pub mod layout;
@@ -65,12 +74,17 @@ pub mod libclip;
 pub mod libimport;
 pub mod libimport_sym;
 pub mod links;
+pub mod make_pcblib;
+pub mod make_schlib;
 pub mod mcp_guide;
 pub mod measure;
 pub mod messages;
 pub mod migrate;
 pub mod moveshape;
+pub mod net_classes;
 pub mod net_colours;
+pub mod net_highlight;
+mod new_ids;
 pub mod newproject;
 mod newproject_app;
 pub mod newproject_template;
@@ -79,6 +93,7 @@ mod notice;
 pub mod online_drc;
 pub mod open_input;
 pub mod order;
+mod other_board;
 pub mod outline_edit;
 mod output_origin;
 pub mod overlay;
@@ -86,6 +101,7 @@ pub mod palette;
 pub mod param_manager;
 mod params_grid;
 mod part_properties;
+pub mod paste_array;
 pub mod pdn;
 mod pick_prompt;
 pub mod pin_place;
@@ -96,13 +112,14 @@ mod placing_ui;
 pub mod polyops;
 pub mod pour_edit;
 pub mod pour_manager;
+pub mod power_presets;
 pub mod prjend;
 pub mod project;
 pub mod project_windows;
 pub mod projopts;
 pub mod propfield;
 pub mod sheet_from;
-pub(crate) use propfield::{prop_text, prop_value, text_reason, TextLimits};
+pub(crate) use propfield::{prop_text, prop_value, sheet_text, text_reason, TextLimits};
 pub mod reader_notes;
 pub mod recent;
 mod recent_dialog;
@@ -111,6 +128,7 @@ pub mod release;
 pub mod replace_text;
 pub mod reposition;
 pub mod route;
+pub mod route_cmds;
 pub mod rules_editor;
 pub mod saveas;
 pub mod sch_clip;
@@ -120,6 +138,8 @@ mod sheet_images;
 mod sheet_props;
 pub mod sheetgrid;
 pub mod sheetnum;
+pub mod snippets;
+pub mod spreadsheet_csv;
 pub mod symwizard;
 pub mod syncopts;
 mod system_texts;
@@ -128,6 +148,7 @@ pub mod theme;
 pub mod toast;
 pub mod tour;
 pub mod update_from_libs;
+pub mod variants;
 pub mod via_stitching;
 pub mod view3d;
 pub mod view3d_presets;
@@ -150,6 +171,7 @@ use sheet_props::{
     no_erc_properties, off_sheet_style_combo, pin_properties, power_port_properties,
     power_style_combo, text_frame_properties, text_string_properties,
 };
+use spreadsheet_csv::CsvReader;
 use std::path::{Path, PathBuf};
 use tr_model::sch::DocKind;
 
@@ -204,12 +226,16 @@ pub enum Tab {
     /// Tools › Power Analysis… ([`pdn`]): a panel beside Properties, not in the default layout. It shows the setup of
     /// the board drawn last.
     PowerAnalysis,
+    /// The files of the snippets folder ([`snippets`]): a panel beside Properties, not in the default layout.
+    Snippets,
     /// Q-216 ph2: a harness library (`.TrHlib`, our format) by its file path – a document of its own, outside any
     /// project ([`harness_doc`]).
     HarnessLib(String),
     /// Q-215 ph2: a multi-board assembly (`.TrMbd`, our format) by its file path – a document of its own beside the
     /// open board project ([`assembly_doc`]).
     Assembly(String),
+    /// Q-357: fabrication files ([`fab_view`]) by their folder; read-only, for this session.
+    FabView(String),
 }
 
 impl Tab {
@@ -223,7 +249,8 @@ impl Tab {
             Tab::Filter => "Filter",
             Tab::ViewConfiguration => "View Configuration",
             Tab::PowerAnalysis => "Power Analysis",
-            Tab::Document(p) | Tab::HarnessLib(p) | Tab::Assembly(p) => {
+            Tab::Snippets => "Snippets",
+            Tab::Document(p) | Tab::HarnessLib(p) | Tab::Assembly(p) | Tab::FabView(p) => {
                 p.rsplit(['\\', '/']).next().unwrap_or(p)
             }
         }
@@ -233,7 +260,7 @@ impl Tab {
     pub fn is_document_area(&self) -> bool {
         matches!(
             self,
-            Tab::Start | Tab::Document(_) | Tab::HarnessLib(_) | Tab::Assembly(_)
+            Tab::Start | Tab::Document(_) | Tab::HarnessLib(_) | Tab::Assembly(_) | Tab::FabView(_)
         )
     }
 }
@@ -450,12 +477,17 @@ enum Action {
     MoveTab(Tab, windows::MoveTo),
     /// Q-104: a click on a row of the physical comparison in the Differences panel.
     PhysicalProbe(usize),
+    /// Q-505: Compare Versions with the two versions of the physical comparison (document, other file).
+    CompareVersions(String, String),
     /// Q-104: Projects panel right-click › Show Differences… on the project (empty) or on a document.
     ShowDifferencesOf(String),
     /// Q-025: post-selection filter – the narrowed selection of this document (board = board ids, else sheet ids).
     SetSelection(String, bool, Vec<u64>),
     /// Right-click menu of a sheet: Align ⏵ / Move Selection by X, Y….
     Align(String, sheet_align::Cmd),
+    /// Right-click menu of the board in front: Flip Selection.
+    FlipSelection,
+    Snippet(snippets::Cmd),
     OpenDocument(String),
     /// Q-481: go where a sheet symbol, sheet entry or port of a sheet leads; the click's place on the screen.
     Hierarchy(String, tr_model::sch::SchId, egui::Pos2),
@@ -508,6 +540,14 @@ enum Action {
     ShapeFrom3d(String, tr_model::units::Point),
     /// Q-483: a click of View › Set Net Colors on a sheet – the object under it and the colour (`None` = none).
     NetColour(String, Option<tr_model::sch::SchId>, Option<egui::Color32>),
+    /// Q-386: the net of the object under a click is highlighted or selected (true: added to the selection).
+    NetClick(
+        String,
+        Option<tr_model::sch::SchId>,
+        net_highlight::NetClick,
+        bool,
+    ),
+    NetHighlightClear,
     /// Q-233: a click of Cross Probe on an object of this document (true: go to its counterpart).
     CrossProbe(String, cross_probe::Picked, bool),
     /// A grid command over this board (G menu, Ctrl+G, Ctrl+Shift+G – Q-071), with the cursor position.
@@ -538,6 +578,8 @@ enum Action {
     /// Q-294: Start page › New Multi-board Assembly… / Open Multi-board Assembly….
     NewAssembly,
     OpenAssembly,
+    OpenFabrication,
+    FabReply(String, fab_view::Reply),
     /// PCB Library › Footprint Wizard… / Tools › IPC Compliant Footprint Wizard… for this library (R5).
     FootprintWizard(String),
     /// SCH Library › Symbol Wizard… of a library.
@@ -629,6 +671,8 @@ pub struct SheetPlaceDefaults {
     /// Place › Power Port: Style of the next power port (stored ordinal, tr_render::power – QUEUE Q-056); the GND /
     /// VCC presets set Power Ground / Bar.
     pub power_style: i32,
+    /// The direction of the next power port (0 right, 1 up, 2 left, 3 down): Place › Power Port repeats the last one.
+    pub power_direction: u8,
     /// Place › Off Sheet Connector (Q-400): name of the next connector (`None` = the automatic OffSheet<n>; a typed name
     /// ending in a number counts up after each placement) and its stored style ([`tr_render::off_sheet::STYLES`]).
     pub off_sheet: Option<String>,
@@ -648,6 +692,7 @@ impl Default for SheetPlaceDefaults {
             port: None,
             power_port: "VCC".into(),
             power_style: tr_render::power::STYLE_BAR,
+            power_direction: 1,
             off_sheet: None,
             off_sheet_style: tr_render::off_sheet::STYLES[0].0,
             text: "Text".into(),
@@ -918,6 +963,8 @@ pub struct BoardPlaceDefaults {
 pub enum Tool {
     /// Q-483, View › Set Net Colors: every click on a sheet gives the net this colour (`None`: takes it away).
     NetColour(Option<egui::Color32>),
+    /// Q-386: Edit › Highlight Net, Edit › Select › Connection – the next click on a sheet names the net.
+    NetClick(net_highlight::NetClick),
     /// Wire: vertices placed so far (orthogonal: each click adds the corner and the point).
     Wire(Vec<tr_model::units::Point>),
     /// Bus (R2, P, B): like a wire – orthogonal vertices, double-click / right-click ends one bus, Esc leaves.
@@ -1188,6 +1235,7 @@ impl Tool {
             Tool::CrossProbe => cross_probe::NAME,
             Tool::Hierarchy => sheet_hierarchy::NAME,
             Tool::NetColour(_) => net_colours::NAME,
+            Tool::NetClick(what) => what.name(),
         }
     }
     /// The tuning command of a tuning tool.
@@ -1315,9 +1363,7 @@ fn end_board_drag(ui: &egui::Ui, doc: &str, lb: &mut project::LoadedBoard, auto_
         }
         None => (Vec::new(), false),
     };
-    let assoc0 = assoc_before(lb.board());
     lb.ed.drag_end();
-    follow_associative_dims(&mut lb.ed, assoc0.as_ref(), depth0);
     // Q-075 (P-pcb-0325): a component dropped onto a polar grid turns to face the grid's origin (in the move's step)
     if !comps.is_empty() && lb.ed.undo_depth() > depth0 {
         let turns = polar_turns(lb.board(), &comps, tr_model::Point::ORIGIN);
@@ -1345,39 +1391,6 @@ fn end_board_drag(ui: &egui::Ui, doc: &str, lb: &mut project::LoadedBoard, auto_
         });
         pour_edit::after_drag(lb, auto_repour, depth, &pours, all);
     }
-}
-
-/// QUEUE Q-076 (P-pcb-0415): associative dimensions follow the pads / tracks they reference – after an edit step that
-/// moved objects (`before` = the board before it, `depth0` = the undo depth before it) every dimension whose
-/// referenced object now stands elsewhere is regenerated in that same step (one undo step). `before` is `None` when
-/// the board has no associative dimension (nothing to do).
-pub(crate) fn follow_associative_dims(
-    ed: &mut tr_edit::BoardEditor,
-    before: Option<&tr_model::Board>,
-    depth0: usize,
-) {
-    let Some(before) = before else {
-        return;
-    };
-    if ed.undo_depth() <= depth0 {
-        return;
-    }
-    let edits = tr_io_refeda::pcbdoc::follow_associative(before, &ed.board);
-    if edits.is_empty() {
-        return;
-    }
-    ed.amend_last(|b| {
-        for (k, d, rec) in edits {
-            b.replace_dimension(k, d, rec);
-        }
-    });
-}
-
-/// The board before an edit when it holds an associative dimension (for [`follow_associative_dims`]).
-pub(crate) fn assoc_before(b: &tr_model::Board) -> Option<tr_model::Board> {
-    (0..b.dimensions().len())
-        .any(|k| b.dimension_is_associative(k))
-        .then(|| b.clone())
 }
 
 /// Corner of a "Line 45 Degree" segment from `a` to `b`: straight along the major axis, then 45° (RefEDA default
@@ -1532,6 +1545,8 @@ fn esc_closes<R>(ctx: &egui::Context, resp: &Option<egui::InnerResponse<R>>, ope
         let top = m.areas().top_layer_id(egui::Order::Middle);
         (top, top.is_some_and(|t| m.areas().is_visible(&t)))
     });
+    // the button of the beta notice is no dialog, a board opened behind a dialog puts it on top
+    let top_shown = top_shown && !top.is_some_and(|t| editor_beta_banner::is_notice(ctx, t));
     if top == Some(layer) || !top_shown {
         ctx.data_mut(|d| d.insert_temp(egui::Id::new(DIALOG_FRONT), layer));
     }
@@ -1805,9 +1820,17 @@ pub struct TracetiumApp {
     /// Q-408: the Find Text window and its last search.
     pub find_text: find_text::FindText,
     pub replace_text: replace_text::ReplaceText,
+    /// Q-508: Component Rule Check of the library in front.
+    pub component_rule_check: component_rule_check::ComponentRuleCheck,
     pub sheet_align: sheet_align::SheetAlign,
     /// Q-490: Tools › Via Stitching, its window and the groups placed since the boards were opened.
     pub stitching: via_stitching::Stitching,
+    /// The board whose Flip Selection waits for the answer about its locked objects.
+    pub flip_ask: Option<String>,
+    /// The snippets folder, its panel and windows.
+    pub snippets: snippets::Snippets,
+    /// File › Import › DXF….
+    pub import_dxf: import_dxf::ImportDxf,
     /// Q-025: the open Find Similar Objects window.
     pub find_similar: Option<find_similar::FindSimilar>,
     /// Q-025: post-selection filter of the Properties panel – the selection it narrowed (document, full selection).
@@ -1888,6 +1911,9 @@ pub struct TracetiumApp {
     pub param_manager: Option<param_manager::ParamManager>,
     /// The open Update From Libraries window (Q-492).
     pub lib_update: Option<update_from_libs::LibUpdate>,
+    /// Project › Variants › Manage Variants…: the open window and its last applied change (Q-494).
+    pub variants_window: Option<variants::VariantsWindow>,
+    pub variants_undo: Option<variants::Applied>,
     /// D-080 (Q-163): the warning window of a project linked to a Workspace (on open; before the first save).
     pub ws_ask: Option<wslink::WsAsk>,
     /// Q-442: the open project file ends with a sheet – Repair Project File in the Messages panel.
@@ -1900,6 +1926,14 @@ pub struct TracetiumApp {
     pub hierarchy_choice: Option<sheet_hierarchy::Choice>,
     /// Design › Create Sheet Symbol From Sheet: the window that asks for the sheet (Q-382).
     pub sheet_choice: Option<sheet_from::SheetChoice>,
+    /// Q-493: Make PCB Library, while open.
+    pub make_pcblib: Option<make_pcblib::MakePcbLib>,
+    /// Design › Copy Room Layout.
+    pub copy_room: Option<copy_room::Window>,
+    /// Q-488: Make Schematic Library, while open.
+    pub make_schlib: Option<make_schlib::MakeSchLib>,
+    /// Q-493: 3D Bodies to Component Side, while open.
+    pub body_side: Option<body_side::BodySide>,
     /// The open Project › Project Options window (QUEUE Q-054 phase 7).
     pub project_options: Option<projopts::ProjectOptionsDialog>,
     /// Accept Changes of the Annotate window: the annotation's Engineering Change Order (Q-073).
@@ -1926,6 +1960,8 @@ pub struct TracetiumApp {
     /// Project › Show Physical Differences…: the open Choose window and the comparison in the panel (QUEUE Q-104).
     pub physical_choose: Option<syncopts::PhysChoose>,
     pub physical_panel: Option<syncopts::PhysicalData>,
+    /// Project › Compare Versions… (Q-505).
+    pub compare_versions: compare_versions::CompareVersions,
     /// Project › Component Links…: the open Edit Component Links window (Q-050).
     pub complinks: Option<complinks::LinksWindow>,
     /// Board snap grids (Q-071): Cartesian Grid Editor, Snap Grid dialog, delete confirmation, Grid Manager row.
@@ -1953,8 +1989,12 @@ pub struct TracetiumApp {
     pub board_info: Option<board_report::ReportWindow>,
     /// Q-503: Reports › Net Lengths….
     pub net_lengths: Option<board_report::ReportWindow>,
+    /// Q-507: the open Route › Fanout window.
+    pub fanout: Option<route_cmds::fanout::Window>,
     /// Q-102: the Edit Net window (right-click › Net Actions › Edit Net…).
     pub edit_net: Option<editnet::EditNet>,
+    /// Q-384: the Net Classes window (Design › Classes…).
+    pub net_classes: Option<net_classes::NetClasses>,
     /// Wall times of the router sessions' preview updates of this run, per session kind (Q-042 spec §7).
     pub preview_times: route::PreviewTimes,
     /// The batch check running on its worker thread (status bar: step, Esc / Cancel).
@@ -2002,6 +2042,8 @@ pub struct TracetiumApp {
     /// (RefEDA keeps the last choice).
     pub paste_special: Option<String>,
     pub paste_special_opts: BoardPasteReq,
+    /// Edit › Paste Special… › Paste Array… (Q-506).
+    pub paste_array: paste_array::Setup,
     /// Place › Part… dialog: library path, loaded components, filter, selection.
     pub show_place_part: bool,
     /// Place › Part… on a KiCad sheet: the two-column window (the sheet's own symbols and the project's libraries).
@@ -2017,6 +2059,7 @@ pub struct TracetiumApp {
     pub unapplied_ask: Option<project_windows::UnappliedAsk>,
     /// Q-216 ph2: open harness libraries by file path (key of their [`Tab::HarnessLib`]).
     pub harness_docs: std::collections::BTreeMap<String, harness_doc::HarnessDoc>,
+    pub fab: fab_view::FabState,
     /// Tools › Power Analysis…: the setups of the open project and the panel's own state.
     pub pdn: pdn::Pdn,
     /// Q-216 ph2: File › New › Harness Library… / File › Open Harness Library… shown.
@@ -2085,6 +2128,7 @@ impl TracetiumApp {
             close_prompt: None,
             unapplied_ask: None,
             harness_docs: std::collections::BTreeMap::new(),
+            fab: Default::default(),
             pdn: pdn::Pdn::default(),
             harness_file: None,
             harness_libs: harness_use::LibsInUse::default(),
@@ -2103,12 +2147,18 @@ impl TracetiumApp {
             annotate_confirm: None,
             param_manager: None,
             lib_update: None,
+            variants_window: None,
+            variants_undo: None,
             ws_ask: None,
             prj_end: None,
             sheet_numbering: None,
             entry_sync: None,
             hierarchy_choice: None,
             sheet_choice: None,
+            make_pcblib: None,
+            copy_room: None,
+            make_schlib: None,
+            body_side: None,
             project_options: None,
             annotate_eco: None,
             back_annotate: None,
@@ -2122,6 +2172,7 @@ impl TracetiumApp {
             manual_net_pairs: None,
             physical_choose: None,
             physical_panel: None,
+            compare_versions: Default::default(),
             differences_panel: None,
             complinks: None,
             grid_editor: None,
@@ -2139,7 +2190,9 @@ impl TracetiumApp {
             pour_manager: None,
             board_info: None,
             net_lengths: None,
+            fanout: None,
             edit_net: None,
+            net_classes: None,
             preview_times: route::PreviewTimes::default(),
             drc_run: None,
             dfm_dialog: None,
@@ -2232,8 +2285,12 @@ impl TracetiumApp {
             last_matches: Vec::new(),
             find_text: Default::default(),
             replace_text: Default::default(),
+            import_dxf: Default::default(),
+            component_rule_check: Default::default(),
             sheet_align: Default::default(),
             stitching: Default::default(),
+            flip_ask: None,
+            snippets: Default::default(),
             find_similar: None,
             post_filter: None,
             string_defaults: Default::default(),
@@ -2281,6 +2338,7 @@ impl TracetiumApp {
             guide_clipboard: Vec::new(),
             paste_special: None,
             paste_special_opts: BoardPasteReq::default(),
+            paste_array: Default::default(),
             show_place_part: false,
             kicad_part: None,
             library_path: String::new(),
@@ -2372,6 +2430,7 @@ impl TracetiumApp {
         self.config_dir = recent::config_dir();
         self.projects_dir = newproject::app_projects_dir();
         self.templates_dir = newproject_template::app_templates_dir();
+        self.snippets.load(self.config_dir.as_deref());
         // Q-132: settings of the previous product name are taken over once (copies; the old folder stays)
         match migrate::config_once(
             migrate::legacy_config_dir().as_deref(),
@@ -2785,6 +2844,7 @@ impl TracetiumApp {
         let o = &mut self.paste_special_opts;
         let mut open = true;
         let mut paste = false;
+        let mut array = false;
         let mut cancel = false;
         let dlg = dialog_window(ui.ctx(), "Paste Special")
             .open(&mut open)
@@ -2818,8 +2878,10 @@ impl TracetiumApp {
                     if ui.button("Paste").clicked() {
                         paste = true;
                     }
-                    ui.add_enabled(false, egui::Button::new("Paste Array…"))
-                        .on_disabled_hover_text("Paste Array is not in this version");
+                    array = ui
+                        .button("Paste Array…")
+                        .on_hover_text("Several copies at once, in a line or in a circle")
+                        .clicked();
                     if ui.button("Cancel").clicked() {
                         cancel = true;
                     }
@@ -2844,7 +2906,10 @@ impl TracetiumApp {
                     .insert_temp(egui::Id::new(("bpaste_req", doc.as_str())), req)
             });
         }
-        if !open || cancel || paste {
+        if array {
+            self.open_paste_array(doc);
+        }
+        if !open || cancel || paste || array {
             self.paste_special = None;
         }
     }
@@ -3293,6 +3358,9 @@ impl TracetiumApp {
 
     /// [`Self::open_input`] without the save question.
     fn open_input_now(&mut self, input: &str) -> Result<(), String> {
+        if let Some(r) = self.open_fab_input(input) {
+            return r;
+        }
         if let Some(p) = self.setup_input(input) {
             let r = self.open_power_setup(Path::new(&p));
             self.open_error = r.as_ref().err().cloned();
@@ -3606,6 +3674,11 @@ impl TracetiumApp {
             self.chord.clear();
             return;
         }
+        // Q-357: the keys below are commands of the project document behind a fabrication tab
+        if self.focused_fab().is_some() {
+            self.chord.clear();
+            return;
+        }
         self.align_keys(&ctx);
         self.net_colours_key(&ctx);
         // Q-025: Shift+F = Find Similar Objects (click the reference); Esc cancels a command waiting for a click
@@ -3647,7 +3720,9 @@ impl TracetiumApp {
             })
         {
             if let Some(d) = self.active_doc.clone() {
-                if self.clear_result_filter(&d) {
+                // Q-386: a net highlight of the sheets ends with it
+                let on_sheet = self.schematic_docs().contains(&d) && self.clear_net_highlight();
+                if self.clear_result_filter(&d) || on_sheet {
                     self.last_shortcut = Some("Shift+C".into());
                 }
             }
@@ -4263,11 +4338,16 @@ impl TracetiumApp {
                 }
                 C::FindText => self.find_text_open(),
                 C::ReplaceText => self.replace_text_open(),
+                C::CompareVersions => self.compare_versions_command(),
                 C::ParameterManager => self.open_param_manager(),
                 C::UpdateFromLibraries => self.open_update_from_libs(),
+                C::ManageVariants => self.open_variants(),
                 C::Align => self.align_palette(sheet_align::Cmd::Window),
                 C::MoveBy => self.align_palette(sheet_align::Cmd::MoveBy),
                 C::AddStitchingVias => self.open_stitching(),
+                C::FlipSelection => self.flip_selection(),
+                C::SaveSnippet => self.snippet_command(snippets::Cmd::Save),
+                C::InsertSnippet => self.snippet_command(snippets::Cmd::Show),
                 C::FitDocument => {
                     if let Some(d) = &self.active_doc {
                         ctx.memory_mut(|m| {
@@ -4285,6 +4365,7 @@ impl TracetiumApp {
                         .messages
                         .push("Design Rules: open a board first".into()),
                 },
+                C::CopyRoomLayout => self.open_copy_room(),
                 C::UpdatePcb => self.update_pcb_command(None),
                 C::UpdateSchematics => match self.eco_default_board() {
                     Some(b) => self.update_schematics_command(&b),
@@ -5172,6 +5253,7 @@ impl TracetiumApp {
         }
         self.assembly_windows(&ctx);
         self.assembly_open_window(&ctx);
+        self.fab_window(&ctx);
     }
 
     /// Document tabs currently open (dock order).
@@ -5234,7 +5316,7 @@ impl TracetiumApp {
                 .find(|(p, _)| *p == path)
                 .map(|(_, t)| t.clone());
             // Q-215 ph2: a tab of our own format closes through its own path (its document is dropped too)
-            if let Some(t @ (Tab::HarnessLib(_) | Tab::Assembly(_))) = tab {
+            if let Some(t @ (Tab::HarnessLib(_) | Tab::Assembly(_) | Tab::FabView(_))) = tab {
                 self.close_tabs(vec![t], closecmd::CloseThen::Nothing);
                 return;
             }
@@ -5256,6 +5338,10 @@ impl TracetiumApp {
     /// the Properties panel – undo / redo in the active document (RUNBOOK §4g: every edit is one undo step reachable by
     /// Ctrl+Z; before, the keys only worked with the pointer over the canvas). Not while a text field takes the keys.
     fn undo_keys_outside_canvas(&mut self, ui: &mut egui::Ui) {
+        // a fabrication tab in front has nothing to undo (Q-357)
+        if self.focused_fab().is_some() {
+            return;
+        }
         // a focused TEXT field keeps its own Ctrl+Z (a clicked check box / button also holds the focus – not a reason)
         let focused = ui.ctx().memory(|m| m.focused());
         if focused.is_some_and(|f| egui::TextEdit::load_state(ui.ctx(), f).is_some()) {
@@ -5537,7 +5623,10 @@ impl TracetiumApp {
         }
         // Differences shares the leaf of Messages (a second tab there), else of Properties; View Configuration
         // (Q-232 ph1) the leaf of Properties, else of Messages
-        let beside_properties = matches!(tab, Tab::ViewConfiguration | Tab::PowerAnalysis);
+        let beside_properties = matches!(
+            tab,
+            Tab::ViewConfiguration | Tab::PowerAnalysis | Tab::Snippets
+        );
         if tab == Tab::Differences || tab == Tab::Filter || beside_properties {
             let order = if beside_properties {
                 [Tab::Properties, Tab::Messages]
@@ -5587,6 +5676,7 @@ impl TracetiumApp {
 
     /// Draw one frame.
     pub fn ui(&mut self, ui: &mut egui::Ui) {
+        self.lost_reference_messages();
         fill_place::sync_axis(
             ui.ctx(),
             self.active_doc.as_deref(),
@@ -5594,6 +5684,7 @@ impl TracetiumApp {
             self.placement_paused,
         );
         self.egui_ctx = Some(ui.ctx().clone());
+        self.follow_moved_ids();
         // Q-032: designators of multi-part components drawn in this frame use the user's suffix preference
         tr_model::sch::set_part_suffix_style(self.autosave.prefs.part_suffix);
         self.clipboard.reset_designators = self.autosave.prefs.reset_designators_on_paste;
@@ -5605,6 +5696,7 @@ impl TracetiumApp {
         self.power_frame(ui);
         self.harness_keys(ui);
         self.assembly_keys(ui);
+        self.fab_keys(ui);
         self.all_recent_keys(ui);
         self.messages.extend(propfield::take_messages(ui.ctx()));
         self.take_close_key(ui.ctx());
@@ -5658,6 +5750,7 @@ impl TracetiumApp {
                     self.power_status(ui);
                     self.online_status(ui);
                     self.connections_status(ui);
+                    self.net_highlight_status(ui);
                     // a routing command says what it is doing (the text of its heads-up display, Q-042)
                     if let Some(t) = route::hud::published(ui.ctx()) {
                         ui.separator();
@@ -5677,8 +5770,10 @@ impl TracetiumApp {
                     );
                     // cursor position of the active document (board: mm or mil – Q toggles; sheet: mil)
                     let ctx = ui.ctx().clone();
-                    let board = self.active_doc.is_some() && self.active_doc == self.active_board;
-                    let sheet = self.active_doc.is_some() && self.active_doc == self.active_sheet;
+                    // a fabrication tab in front shows its own line (Q-357)
+                    let doc = self.active_doc.is_some() && self.focused_fab().is_none();
+                    let board = doc && self.active_doc == self.active_board;
+                    let sheet = doc && self.active_doc == self.active_sheet;
                     let key = if board {
                         "cursor_board"
                     } else {
@@ -5740,12 +5835,17 @@ impl TracetiumApp {
                     if let Some(waits) = board_select::status(self.area_mode, self.pick_cmd) {
                         hint = waits;
                     }
+                    if let Some(t) = self.active_doc.as_ref().filter(|_| board) {
+                        hint = board_clip::status(&ctx, t).unwrap_or(hint);
+                    }
                     if matches!(self.tool, Some(Tool::Wire(_)) | Some(Tool::Bus(_))) {
                         // the wire placement mode (Q-017: Shift+Space cycles, Space Start / End)
                         let d = &self.sheet_defaults;
                         hint = format!("{} · {hint}", d.wire_mode.label(d.wire_corner_end));
                     }
-                    ui.label(hint);
+                    if self.focused_fab().is_none() {
+                        ui.label(hint);
+                    }
                     // `tracetium --mcp`: the last tool call of the chat assistant, so the user sees every call
                     if let Some(line) = &self.assistant_line {
                         ui.separator();
@@ -5754,6 +5854,7 @@ impl TracetiumApp {
                     let zoom = self
                         .active_doc
                         .as_ref()
+                        .filter(|_| doc)
                         .and_then(|d| self.project.as_ref()?.views.get(d))
                         .map(|v| zoom_percent(v.scale));
                     // Q-348: snap state of the active sheet (status-bar Grid text + Snap On / Off button)
@@ -5856,6 +5957,7 @@ impl TracetiumApp {
         let asked = self.close_prompt.is_some();
         let hl_keys = self.focused_harness().filter(|_| !asked);
         let asm_keys = self.focused_assembly().filter(|_| !asked);
+        let fab_keys = self.focused_fab().filter(|_| !asked);
         let closable = self.closable_tabs();
         self.track_props_assembly();
         let now = ui.input(|i| i.time);
@@ -5887,6 +5989,7 @@ impl TracetiumApp {
             place_prefix: &mut self.place_prefix,
             place_count: &mut self.place_count,
             clipboard: &mut self.clipboard,
+            snippets: &mut self.snippets,
             board_clipboard: &mut self.board_clipboard,
             guide_clipboard: &mut self.guide_clipboard,
             recent: &self.recent,
@@ -5914,6 +6017,8 @@ impl TracetiumApp {
             power: &mut self.pdn,
             recent_docs: &self.recent_docs,
             harness_docs: &mut self.harness_docs,
+            fab: &mut self.fab,
+            fab_keys,
             harness_keys: hl_keys,
             assembly_docs: &mut self.assembly_docs,
             assembly_keys: asm_keys,
@@ -5989,6 +6094,7 @@ impl TracetiumApp {
         for a in actions {
             match a {
                 Action::Power(board, c) => self.power_command(board, c),
+                Action::Snippet(c) => self.snippet_command(c),
                 Action::OwnDocMessage(m) => self.messages.push(m),
                 Action::AssemblyCheck(k) => {
                     self.assembly_check(&k);
@@ -6016,6 +6122,7 @@ impl TracetiumApp {
                 }
                 Action::Align(d, c) => self.align_command(&d, c),
                 Action::Deselect(d, cmd) => self.deselect(&d, cmd),
+                Action::FlipSelection => self.flip_selection(),
                 Action::ClearFilter(d) => {
                     self.clear_result_filter(&d);
                 }
@@ -6037,6 +6144,12 @@ impl TracetiumApp {
                 }
                 Action::NetColour(d, at, colour) => {
                     self.set_net_colour(&d, at, colour);
+                }
+                Action::NetClick(d, at, what, add) => {
+                    self.net_click(&d, at, what, add);
+                }
+                Action::NetHighlightClear => {
+                    self.clear_net_highlight();
                 }
                 Action::Grid(d, cmd, at) => self.grid_menu_cmd(&d, cmd, at),
                 Action::GridManager(d, cmd) => self.grid_cmd(&d, cmd),
@@ -6075,6 +6188,8 @@ impl TracetiumApp {
                 Action::StartTour => self.tour.start(),
                 Action::NewAssembly => self.open_new_assembly(),
                 Action::OpenAssembly => self.start_open_assembly(),
+                Action::OpenFabrication => self.open_fab_dialog(),
+                Action::FabReply(k, r) => self.fab_reply(&k, r),
                 Action::SetSelection(d, board, ids) => {
                     if let Some(p) = self.project.as_mut() {
                         if board {
@@ -6102,6 +6217,7 @@ impl TracetiumApp {
                 Action::PhysicalProbe(i) => {
                     self.physical_probe(i);
                 }
+                Action::CompareVersions(doc, other) => self.compare_versions_of(&doc, &other),
                 Action::ShowDifferencesOf(doc) => self.show_differences_of(&doc),
                 Action::ShowProperties => self.show_panel(Tab::Properties),
                 Action::CloseTab(d) => {
@@ -6142,7 +6258,9 @@ impl TracetiumApp {
                 .filter(|p| !p.as_os_str().is_empty())
                 .collect()
         });
-        if let Some(p) = dropped.first() {
+        if let Some(r) = self.open_if_fabrication(&dropped) {
+            self.messages.extend(r.err());
+        } else if let Some(p) = dropped.first() {
             if let Err(e) = self.open_input(&p.to_string_lossy()) {
                 if self.open_choices.is_empty() {
                     self.messages.push(e);
@@ -6234,6 +6352,7 @@ impl TracetiumApp {
         self.add_existing_window(ui);
         self.save_as_window(ui);
         self.paste_special_window(ui);
+        self.paste_array_window(ui);
         if let Some(m) = measure::result_window(ui) {
             self.messages.push(m);
         }
@@ -6241,17 +6360,20 @@ impl TracetiumApp {
         self.layer_stack_window(ui);
         self.rules_editor_window(ui);
         self.drc_dialog_window(ui);
+        self.fanout_window(ui);
         self.matched_lengths_window(ui);
         self.auto_tune_window(ui);
         self.pour_manager_window(ui);
         self.board_report_windows(ui);
         self.stitching_window(ui);
         self.edit_net_window(ui);
+        self.net_classes_window(ui);
         self.locked_ask_window(ui);
         self.annotate_window(ui);
         self.annotate_confirm_window(ui);
         self.param_manager_window(ui);
         self.update_from_libs_window(ui);
+        self.variants_window_ui(ui); // Q-494
         self.ws_window(ui);
         self.convert_window(ui);
         self.prims_window(ui);
@@ -6260,6 +6382,10 @@ impl TracetiumApp {
         self.sheet_numbering_window(ui);
         self.entry_sync_window(ui);
         self.sheet_choice_window(ui);
+        self.make_pcblib_window(ui);
+        self.copy_room_window(ui);
+        self.make_schlib_window(ui);
+        self.body_side_window(ui);
         self.project_options_window(ui);
         self.annotate_eco_window(ui);
         self.back_annotate_window(ui);
@@ -6269,6 +6395,7 @@ impl TracetiumApp {
         self.differences_window(ui);
         self.net_match_window(ui);
         self.physical_choose_window(ui);
+        self.compare_versions_window(ui);
         self.complinks_window(ui);
         self.grid_windows(ui);
         self.dim_delete_window(ui);
@@ -6281,7 +6408,12 @@ impl TracetiumApp {
         self.jump_window(ui);
         self.find_text_window(ui);
         self.replace_text_window(ui);
+        self.component_rule_check_window(ui);
         self.align_windows(ui);
+        self.flip_ask_window(ui);
+        self.snippet_windows(ui);
+        self.keep_clipboard_source();
+        self.import_dxf_window(ui);
         self.find_similar_window(&ui.ctx().clone());
         self.connections_windows(ui);
         self.palette_window(ui);
@@ -6331,6 +6463,7 @@ impl TracetiumApp {
         self.store_view_cfgs();
         self.cross_select_sync(ui.ctx());
         self.net_colours_sync(ui.ctx());
+        self.net_highlight_sync(ui.ctx());
     }
 
     /// The quick guides and the welcome tour, with what their buttons ask for.
@@ -6546,6 +6679,9 @@ impl TracetiumApp {
         let Some(p) = self.project.as_ref() else {
             return Err("No project is open.".into());
         };
+        if let Some(e) = self.unknown_variant() {
+            return Err(e.trim_start_matches("[Error] ").to_string()); // Q-494
+        }
         let prj_name = p
             .file
             .file_stem()
@@ -6602,6 +6738,7 @@ impl TracetiumApp {
         std::fs::write(dir.join("checks/validate.txt"), erc.join("\n") + "\n")
             .map_err(|e| io(e, &dir))?;
         let mut outputs = 0usize;
+        let mut past_outline = Vec::new();
         if let Some(b) = &board {
             self.design_rule_check(b);
             let drc = self.messages.clone();
@@ -6632,7 +6769,9 @@ impl TracetiumApp {
                         .join(format!("Project Outputs for {prj_name}"))
                         .join(k.folder())
                 });
-                for f in self.generate_outputs(b, k) {
+                let files = self.generate_outputs(b, k);
+                order::keep_outline_warnings(&mut past_outline, &self.messages);
+                for f in files {
                     let rel = gen_dir
                         .as_ref()
                         .and_then(|g| f.strip_prefix(g).ok())
@@ -6664,6 +6803,7 @@ impl TracetiumApp {
                 .iter()
                 .map(|(k, n)| format!("[Info] release check {k}: {n}")),
         );
+        msgs.extend(past_outline);
         self.messages = msgs;
         Ok(zip)
     }
@@ -6701,7 +6841,27 @@ impl TracetiumApp {
         }
     }
 
+    /// The output files of `kind` as programs read them (a CSV without the UTF-8 mark): the File menu, OutJob,
+    /// Release and the tools of an agent.
     pub fn generate_outputs(&mut self, doc: &str, kind: OutputKind) -> Vec<std::path::PathBuf> {
+        self.write_outputs(doc, kind, CsvReader::Program)
+    }
+
+    /// Reports › Bill of Materials: the files of [`OutputKind::Bom`], the CSV with the UTF-8 mark for a spreadsheet.
+    pub fn bom_report(&mut self, doc: &str) -> Vec<std::path::PathBuf> {
+        self.write_outputs(doc, OutputKind::Bom, CsvReader::Person)
+    }
+
+    fn write_outputs(
+        &mut self,
+        doc: &str,
+        kind: OutputKind,
+        reader: CsvReader,
+    ) -> Vec<std::path::PathBuf> {
+        if let Some(e) = self.unknown_variant() {
+            self.messages = vec![e]; // Q-494
+            return Vec::new();
+        }
         let Some(p) = self.project.as_mut() else {
             return Vec::new();
         };
@@ -6773,6 +6933,12 @@ impl TracetiumApp {
         let gopts = tr_out::gerber::GerberOptions {
             software_version: format!("Tracetium {}", VERSION),
             project_id: Some(prj_name.clone()),
+            attributes: !self.fab.gerber_plain,
+            names: if self.fab.gerber_extensions {
+                fab_view::gerber_names(tab_name(doc))
+            } else {
+                Default::default()
+            },
             ..Default::default()
         };
         let stem = tab_name(doc)
@@ -6795,6 +6961,7 @@ impl TracetiumApp {
         ) {
             let name = cur_variant.as_ref().map_or("", |v| v.name.as_str());
             extra_msgs.extend(order::paste_note(board, &variant, name));
+            extra_msgs.extend(order::outline_warning(board));
         }
         let files: Vec<tr_out::OutFile> = match kind {
             OutputKind::Gerber => {
@@ -6808,6 +6975,9 @@ impl TracetiumApp {
                         &gopts,
                     ));
                 }
+                if naming.is_none() {
+                    extra_msgs.extend(fab_view::gerber_name_notes(board, &gopts.names, &dir));
+                }
                 let job = tr_out::gbrjob::gerber_job(board, &f, &gopts);
                 f.push(job);
                 f
@@ -6815,15 +6985,16 @@ impl TracetiumApp {
             OutputKind::PickPlace if self.outjob_pnp.is_some() => {
                 // OutJob Pick Place output: the reference tool's report layout with the output's own settings
                 let st = self.outjob_pnp.clone().unwrap_or_default();
-                let name = match naming.as_ref().and_then(|n| n.file_stem.as_ref()) {
-                    Some(f) => format!("{f}.csv"),
-                    None => format!("Pick Place for {stem}.csv"),
+                let file = match naming.as_ref().and_then(|n| n.file_stem.as_ref()) {
+                    Some(f) => f.clone(),
+                    None => format!("Pick Place for {stem}"),
                 };
                 let fmt = tr_out::pnp_report::PnpReportFormat {
                     metric: st.metric,
                     show_units: st.show_units,
                     separator: st.separator.clone(),
                     include_no_bom: st.include_standard_no_bom,
+                    y_flip: st.y_flip,
                     columns: st
                         .visible_columns()
                         .iter()
@@ -6838,7 +7009,7 @@ impl TracetiumApp {
                 let now = chrono::Local::now();
                 let header = tr_out::pnp_report::PnpHeader {
                     title: "Tracetium Pick and Place Locations".into(),
-                    path: dir.join(&name).to_string_lossy().to_string(),
+                    path: String::new(),
                     date: now.format("%d.%m.%y").to_string(),
                     time: now.format("%H:%M").to_string(),
                     revision: project::vcs_revision(&board_path).unwrap_or_default(),
@@ -6847,28 +7018,31 @@ impl TracetiumApp {
                         .map(|v| v.name.clone())
                         .unwrap_or_default(),
                 };
-                if st.text {
-                    extra_msgs.push(
-                        "[Warning] Pick Place: the text format is not written yet (CSV only)"
-                            .into(),
-                    );
+                if st.filter_active {
+                    let what = "the filter of the OutJob setup is not applied yet";
+                    extra_msgs.push(format!("[Warning] Pick Place: {what}"));
                 }
-                if st.y_flip || st.filter_active {
-                    extra_msgs.push(
-                        "[Warning] Pick Place: Y flip / filter of the OutJob setup are not applied yet".into(),
-                    );
-                }
-                if !st.csv {
-                    Vec::new()
-                } else {
-                    vec![tr_out::OutFile {
-                        name,
-                        bytes: tr_out::pnp_report::pick_and_place_report_csv(
-                            board, &variant, &fmt, &header,
-                        ),
-                        skipped: Vec::new(),
-                    }]
-                }
+                use tr_out::pnp_report as report;
+                let kinds: [(bool, &str, report::Writer); 2] = [
+                    (st.csv, "csv", report::pick_and_place_report_csv),
+                    (st.text, "txt", report::pick_and_place_report_text),
+                ];
+                let wanted = kinds.into_iter().filter(|(on, ..)| *on);
+                wanted
+                    .map(|(_, extension, write)| {
+                        let name = format!("{file}.{extension}");
+                        let path = dir.join(&name).to_string_lossy().to_string();
+                        let header = report::PnpHeader {
+                            path,
+                            ..header.clone()
+                        };
+                        tr_out::OutFile {
+                            name,
+                            bytes: write(board, &variant, &fmt, &header),
+                            skipped: Vec::new(),
+                        }
+                    })
+                    .collect()
             }
             OutputKind::PickPlace => vec![tr_out::OutFile {
                 name: format!("Pick Place for {stem}.csv"),
@@ -6978,8 +7152,14 @@ impl TracetiumApp {
                     skipped.push(("embedded 3D models that could not be read", bad));
                 }
                 let opts = tr_3d::from_model::ModelExportOptions::default();
+                // the parts the variant does not fit are left out, as in the 3D view (Q-494)
+                let fitted = variants::board_without_bodies(board, &variant.not_fitted);
+                if let Some(f) = &fitted {
+                    let n = board.bodies().iter().count() - f.bodies().iter().count();
+                    skipped.push(("3D bodies of parts the variant does not fit", n));
+                }
                 match tr_3d::from_model::export_board_step_bodies(
-                    board,
+                    fitted.as_ref().unwrap_or(board),
                     &models,
                     &opts,
                     &format!("{stem}.step"),
@@ -7080,9 +7260,9 @@ impl TracetiumApp {
             self.messages = vec![format!("[Error] {}: {e}", dir.display())];
             return Vec::new();
         }
-        for f in &files {
+        for f in files {
             let path = dir.join(&f.name);
-            match std::fs::write(&path, &f.bytes) {
+            match std::fs::write(&path, reader.bytes(&f.name, f.bytes)) {
                 Ok(()) => written.push(path),
                 Err(e) => msgs.push(format!("[Error] {}: {e}", path.display())),
             }
@@ -7167,6 +7347,9 @@ impl TracetiumApp {
                 )
             })
             .collect();
+        // the menu's choices for Gerber files are not the job's
+        let (plain, usual) = (self.fab.gerber_plain, self.fab.gerber_extensions);
+        (self.fab.gerber_plain, self.fab.gerber_extensions) = (false, false);
         for o in &job.outputs {
             if !o.enabled {
                 disabled += 1;
@@ -7214,8 +7397,10 @@ impl TracetiumApp {
                         } else {
                             None
                         };
+                        notes.extend(self.unknown_variant().map(|e| format!("{e} ({})", o.name)));
                         written.extend(self.generate_outputs(b, k));
                         notes.extend(order::paste_notes_of(&self.messages, &o.name));
+                        order::keep_outline_warnings(&mut notes, &self.messages);
                         self.outjob_pnp = None;
                         self.outjob_naming = None;
                         self.outjob_gerber_x2 = false;
@@ -7249,6 +7434,7 @@ impl TracetiumApp {
                 }
             }
         }
+        (self.fab.gerber_plain, self.fab.gerber_extensions) = (plain, usual);
         let mut msgs = vec![format!(
             "OutJob {}: {done} outputs generated ({} files), {skipped} not supported yet, {disabled} disabled",
             job.name,
@@ -7280,7 +7466,7 @@ impl TracetiumApp {
         let mut written = Vec::new();
         for v in &names {
             self.variant = v.clone();
-            let files = self.generate_outputs(doc, OutputKind::Bom);
+            let files = self.bom_report(doc);
             // move into BOM/<variant>/
             for f in files {
                 let dir = f
@@ -8102,6 +8288,10 @@ impl TracetiumApp {
                 self.start_open_assembly();
                 ui.close();
             }
+            if fab_view::open_button(ui, "Open Fabrication Files…") {
+                self.open_fab_dialog();
+                ui.close();
+            }
             self.power_open_menu(ui);
             self.recent_menus(ui);
             // QUEUE Q-014: File › Close (Ctrl+F4) – the active document, asking first when it is modified
@@ -8206,6 +8396,7 @@ impl TracetiumApp {
                 }
                 ui.close();
             }
+            self.import_menu(ui);
             ui.menu_button("Export", |ui| {
                 if ui
                     .add_enabled(board.is_some(), egui::Button::new(OutputKind::Step.label()))
@@ -8246,6 +8437,7 @@ impl TracetiumApp {
                         ui.close();
                     }
                 }
+                fab_view::gerber_items(ui, &mut self.fab);
                 ui.separator();
                 if ui
                     .add_enabled(board.is_some(), egui::Button::new("Order PCB…"))
@@ -8295,6 +8487,7 @@ impl TracetiumApp {
             }
             self.find_text_menu(ui); // Q-408
             self.replace_text_menu(ui); // Q-409
+            self.net_highlight_menu(ui); // Q-386
             // Edit › Select (owner click-test #4 item 1): the area modes act on the next left-drag on a canvas
             ui.add_enabled_ui(self.project.is_some(), |ui| {
                 ui.menu_button("Select", |ui| {
@@ -8326,6 +8519,7 @@ impl TracetiumApp {
                         ui.close();
                     }
                     self.board_select_menu(ui); // Q-373
+                    self.select_connection_menu(ui); // Q-386
                     // Q-043 spec §5 (KB-0142): what a changed board shape left outside
                     let board = self.active_board.clone();
                     // Q-371 (P-pcb-0003): the copper connected to the clicked copper object, click after click
@@ -8368,6 +8562,7 @@ impl TracetiumApp {
             ui.add_enabled_ui(on_sheet || on_board, |ui| {
                 ui.menu_button("Move", |ui| {
                     self.move_by_menu(ui);
+                    self.flip_selection_menu(ui);
                     for cmd in PickCmd::ORDER {
                         let hover = match (cmd, on_board) {
                             (PickCmd::BringToFrontOf { .. }, false) => "Click the object, then the object it is drawn directly above.",
@@ -8388,6 +8583,7 @@ impl TracetiumApp {
             });
             self.align_menu(ui);
             self.origin_menu(ui); // Q-395
+            self.snippet_menu(ui);
             ui.separator();
             if self.power_edit_menu(ui) {
                 return;
@@ -8493,13 +8689,14 @@ impl TracetiumApp {
                         .count();
                     let mut new_sel: Option<Vec<tr_model::ObjectId>> = None;
                     // Q-131: Cut / Delete of objects associative dimensions reference ask first (as the Delete key)
-                    let referencing = dim_edit::referencing_unselected(&ed.board, &bsel, &bdims);
+                    let referencing = dim_edit::referencing_unselected(ed, &bsel, &bdims);
                     let ask = |cut: bool| dim_edit::DeleteAsk {
                         doc: d.clone(),
                         objects: bsel.clone(),
                         dims: bdims.clone(),
                         referencing: referencing.clone(),
                         cut,
+                        anchor: None,
                     };
                     // Q-136: with only snap guides selected Cut / Copy / Duplicate take the guides
                     let n_guides = {
@@ -8544,7 +8741,10 @@ impl TracetiumApp {
                         ui.memory_mut(|m| {
                             m.data.insert_temp(
                                 egui::Id::new(("bref_pick", d.as_str())),
-                                BoardRefPick { cut: true },
+                                BoardRefPick {
+                                    cut: true,
+                                    with_ref: false,
+                                },
                             )
                         });
                         self.messages
@@ -8570,12 +8770,24 @@ impl TracetiumApp {
                             ui.memory_mut(|m| {
                                 m.data.insert_temp(
                                     egui::Id::new(("bref_pick", d.as_str())),
-                                    BoardRefPick { cut: false },
+                                    BoardRefPick {
+                                        cut: false,
+                                        with_ref: false,
+                                    },
                                 )
                             });
                             self.messages
                                 .push("Copy: click the reference point – Esc cancels".into());
                         }
+                        ui.close();
+                    }
+                    // Q-479: Cut / Copy With Reference
+                    let ok = board_clip::Can {
+                        copy: n_copy + n_dim_copy + n_comp > 0,
+                        cut: n_copy + n_dim_copy > 0,
+                    };
+                    if let Some(cut) = board_clip::menu_items(ui, ok) {
+                        self.messages.push(board_clip::start(ui.ctx(), &d, cut));
                         ui.close();
                     }
                     // Q-144 (P-pcb-0512): Edit › Copy As Text – one plain-text line per selected object (type,
@@ -8611,13 +8823,17 @@ impl TracetiumApp {
                         )
                         .clicked()
                     {
-                        if let Some(pk) = ref_pick_take(ui.ctx(), &d) {
+                        let pk = ref_pick_take(ui.ctx(), &d);
+                        let asks = pk.is_some_and(|pk| pk.cut) && !referencing.is_empty();
+                        if asks {
+                            self.dim_delete_ask = Some(ask(true));
+                        } else if let Some(pk) = pk {
                             let mut s2 = bsel.clone();
                             if board_copy_cut(
                                 ed,
                                 &mut s2,
                                 &bdims,
-                                pk.cut,
+                                pk,
                                 None,
                                 &mut self.board_clipboard,
                                 &mut self.guide_clipboard,
@@ -8630,7 +8846,9 @@ impl TracetiumApp {
                         // QUEUE Q-022: the copy floats on the cursor (from the menu it starts 1 mm right / 1 mm down
                         // of the copied objects) until a click places it – the board canvas takes the request
                         let id = egui::Id::new(("bpaste_req", d.as_str()));
-                        ui.memory_mut(|m| m.data.insert_temp(id, BoardPasteReq::default()));
+                        if !asks {
+                            ui.memory_mut(|m| m.data.insert_temp(id, BoardPasteReq::default()));
+                        }
                         ui.close();
                     }
                     if ui
@@ -8640,13 +8858,17 @@ impl TracetiumApp {
                         )
                         .clicked()
                     {
-                        if let Some(pk) = ref_pick_take(ui.ctx(), &d) {
+                        let pk = ref_pick_take(ui.ctx(), &d);
+                        let asks = pk.is_some_and(|pk| pk.cut) && !referencing.is_empty();
+                        if asks {
+                            self.dim_delete_ask = Some(ask(true));
+                        } else if let Some(pk) = pk {
                             let mut s2 = bsel.clone();
                             if board_copy_cut(
                                 ed,
                                 &mut s2,
                                 &bdims,
-                                pk.cut,
+                                pk,
                                 None,
                                 &mut self.board_clipboard,
                                 &mut self.guide_clipboard,
@@ -8656,7 +8878,7 @@ impl TracetiumApp {
                                 new_sel = Some(s2);
                             }
                         }
-                        self.paste_special = Some(d.to_string());
+                        self.paste_special = (!asks).then(|| d.to_string());
                         ui.close();
                     }
                     // gap 15: Edit › Duplicate (RefEDA rubber stamp) – the board canvas takes the request
@@ -8676,6 +8898,7 @@ impl TracetiumApp {
                             n_del > 0 || !bdims.is_empty() || only_guides,
                             egui::Button::new("Delete  Del"),
                         )
+                        .on_disabled_hover_text(ed.pads_kept(&bsel).unwrap_or_default())
                         .clicked();
                     if del_clicked && only_guides {
                         // R-Q-136: only snap guides selected – as Delete on the canvas (asks like the Guide Manager)
@@ -8786,10 +9009,8 @@ impl TracetiumApp {
                 Tab::Filter,
                 Tab::ViewConfiguration,
                 Tab::PowerAnalysis,
+                Tab::Snippets,
             ] {
-                if tab == Tab::PowerAnalysis && !self.pdn.in_menus {
-                    continue;
-                }
                 let open = self.tab_window(&tab).is_some();
                 if ui
                     .selectable_label(open, format!("Panels › {}", tab.title()))
@@ -8830,12 +9051,15 @@ impl TracetiumApp {
                     .as_ref()
                     .is_some_and(|p| p.views.contains_key(d))
             });
-            let has_sel = zdoc.as_ref().is_some_and(|d| {
-                self.project.as_ref().is_some_and(|p| {
-                    p.selection.get(d).is_some_and(|v| !v.is_empty())
-                        || p.board_selection.get(d).is_some_and(|v| !v.is_empty())
-                })
-            });
+            let fab = self.fab_ready(); // Q-357: a fabrication tab in front is meant
+            let zdoc = fab.as_deref().map(fab_view::zoom_key).or(zdoc);
+            let has_sel = self.fab_has_selection()
+                || zdoc.as_ref().is_some_and(|d| {
+                    self.project.as_ref().is_some_and(|p| {
+                        p.selection.get(d).is_some_and(|v| !v.is_empty())
+                            || p.board_selection.get(d).is_some_and(|v| !v.is_empty())
+                    })
+                });
             for cmd in zoom::ZoomCmd::ALL {
                 let on = zdoc.is_some() && (cmd != zoom::ZoomCmd::Selected || has_sel);
                 let b = ui
@@ -9064,6 +9288,7 @@ impl TracetiumApp {
                         ui.close();
                     }
                 }
+                self.variants_menu(ui); // Q-494
             });
             ui.separator();
             if ui
@@ -9108,6 +9333,7 @@ impl TracetiumApp {
                 self.show_physical_differences_command();
                 ui.close();
             }
+            self.compare_versions_menu(ui); // Q-505
             // Q-050: which board component belongs to which schematic component (board editor)
             let board_on = self.active_board.is_some()
                 && self.active_doc.as_ref() == self.active_board.as_ref();
@@ -9236,29 +9462,32 @@ impl TracetiumApp {
                 ("Bus  P, B", Tool::Bus(Vec::new())),
                 ("Bus Entry  P, U", Tool::BusEntry(0)),
                 ("Net Label  P, N", Tool::NetLabel),
-                ("Power Port  P, O", Tool::PowerPort(1)),
+                ("Power Port  P, O", self.sheet_defaults.power_tool()),
             ] {
                 if ui.add_enabled(on, egui::Button::new(label)).clicked() {
                     self.tool = Some(tool);
                     ui.close();
                 }
             }
-            // pre-assigned power ports (RefEDA Wiring toolbar GND / VCC): name, style and direction preset
-            for (label, name, style, orient) in [
-                (
-                    "Power Port GND",
-                    "GND",
-                    tr_render::power::STYLE_POWER_GROUND,
-                    3u8,
-                ),
-                ("Power Port VCC", "VCC", tr_render::power::STYLE_BAR, 1u8),
-            ] {
-                if ui.add_enabled(on, egui::Button::new(label)).clicked() {
-                    self.sheet_defaults.power_port = name.into();
-                    self.sheet_defaults.power_style = style;
-                    self.tool = Some(Tool::PowerPort(orient));
-                    ui.close();
+            // the pre-assigned power ports: the two usual ones here, the others one level down
+            let mut preset = None;
+            for p in &power_presets::PRESETS[..power_presets::IN_MENU] {
+                if ui.add_enabled(on, egui::Button::new(p.label)).clicked() {
+                    preset = Some(p);
                 }
+            }
+            ui.add_enabled_ui(on, |ui| {
+                ui.menu_button("More Power Ports", |ui| {
+                    for p in &power_presets::PRESETS[power_presets::IN_MENU..] {
+                        if ui.button(p.label).clicked() {
+                            preset = Some(p);
+                        }
+                    }
+                });
+            });
+            if let Some(p) = preset {
+                self.tool = Some(p.start(&mut self.sheet_defaults));
+                ui.close();
             }
             for (label, tool) in [
                 ("Port  P, R", Tool::Port),
@@ -9497,12 +9726,17 @@ impl TracetiumApp {
             }
             // Q-118: the board against a maker's process
             if ui
-                .add_enabled(board.is_some(), egui::Button::new("DFM Check…"))
-                .on_hover_text("Check the board against what a PCB maker's process can build – offline, nothing is uploaded")
-                .on_disabled_hover_text("Open a board first")
+                .add_enabled(
+                    board.is_some() || self.fab_ready().is_some(),
+                    egui::Button::new("DFM Check…"),
+                )
+                .on_hover_text("Check the board (or the open fabrication files) against what a PCB maker's process can build – offline, nothing is uploaded")
+                .on_disabled_hover_text("Open a board or fabrication files first")
                 .clicked()
             {
-                if let Some(b) = board.clone() {
+                if let Some(k) = self.fab_ready() {
+                    self.open_dfm_dialog_for_files(&k);
+                } else if let Some(b) = board.clone() {
                     self.open_dfm_dialog(&b);
                 }
                 ui.close();
@@ -9986,6 +10220,7 @@ impl TracetiumApp {
                 }
                 ui.close();
             }
+            self.net_class_menu(ui); // Q-384
             ui.separator();
             // Q-044: one Update PCB Document entry per board of the project; on a board also Import Changes
             let boards = self.pcb_docs();
@@ -10044,6 +10279,9 @@ impl TracetiumApp {
             ui.separator();
             self.sheet_from_menu_items(ui); // Q-382
             self.entry_sync_menu_item(ui); // Q-399
+            self.make_pcblib_menu_item(ui); // Q-493
+            self.copy_room_menu_item(ui); // Q-510
+            self.make_schlib_menu_item(ui); // Q-488
             let has_project = self.project.is_some();
             ui.menu_button("Netlist For Project", |ui| {
                 if ui
@@ -10055,6 +10293,7 @@ impl TracetiumApp {
                 }
             });
         });
+        self.route_menu(ui);
         ui.menu_button("Reports", |ui| {
             let board = self.active_board.clone();
             // Q-145 (P-pcb-0435): point-to-point measurement on the board in front
@@ -10071,13 +10310,14 @@ impl TracetiumApp {
                 ui.close();
             }
             self.board_report_menu(ui);
+            self.component_rule_check_menu_item(ui); // Q-508
             ui.separator();
             if ui
                 .add_enabled(board.is_some(), egui::Button::new("Bill of Materials"))
                 .clicked()
             {
                 if let Some(b) = board.clone() {
-                    self.generate_outputs(&b, OutputKind::Bom);
+                    self.bom_report(&b);
                 }
                 ui.close();
             }
@@ -10093,6 +10333,7 @@ impl TracetiumApp {
                 }
                 ui.close();
             }
+            self.interactive_bom_menu_item(ui); // Q-502
         });
         ui.menu_button("Window", |ui| {
             // Q-147 (P-env-0136): the zoom commands of the active sheet or board (also the Z menu at the pointer)
@@ -10101,12 +10342,15 @@ impl TracetiumApp {
                     .as_ref()
                     .is_some_and(|p| p.views.contains_key(d))
             });
-            let has_sel = zdoc.as_ref().is_some_and(|d| {
-                self.project.as_ref().is_some_and(|p| {
-                    p.selection.get(d).is_some_and(|v| !v.is_empty())
-                        || p.board_selection.get(d).is_some_and(|v| !v.is_empty())
-                })
-            });
+            let fab = self.fab_ready(); // Q-357: a fabrication tab in front is meant
+            let zdoc = fab.as_deref().map(fab_view::zoom_key).or(zdoc);
+            let has_sel = self.fab_has_selection()
+                || zdoc.as_ref().is_some_and(|d| {
+                    self.project.as_ref().is_some_and(|p| {
+                        p.selection.get(d).is_some_and(|v| !v.is_empty())
+                            || p.board_selection.get(d).is_some_and(|v| !v.is_empty())
+                    })
+                });
             for cmd in zoom::ZoomCmd::ALL {
                 let on = zdoc.is_some() && (cmd != zoom::ZoomCmd::Selected || has_sel);
                 let b = ui
@@ -10263,6 +10507,7 @@ struct Viewer<'a> {
     place_prefix: &'a mut bool,
     place_count: &'a mut u32,
     clipboard: &'a mut sch_clip::SchClip,
+    snippets: &'a mut snippets::Snippets,
     board_clipboard: &'a mut tr_edit::BoardClip,
     guide_clipboard: &'a mut Vec<tr_model::SnapGuide>,
     recent: &'a [PathBuf],
@@ -10292,6 +10537,8 @@ struct Viewer<'a> {
     /// Q-216 ph2: open harness libraries and the one whose tab has the keyboard.
     harness_docs: &'a mut std::collections::BTreeMap<String, harness_doc::HarnessDoc>,
     harness_keys: Option<String>,
+    fab: &'a mut fab_view::FabState,
+    fab_keys: Option<String>,
     /// Q-215 ph2: open assemblies and the one whose tab has the keyboard.
     assembly_docs: &'a mut std::collections::BTreeMap<String, assembly_doc::AssemblyDoc>,
     assembly_keys: Option<String>,
@@ -10478,7 +10725,10 @@ fn draw_extra_windows(
 impl TabViewer for Viewer<'_> {
     type Tab = Tab;
     fn id(&mut self, tab: &mut Tab) -> egui::Id {
-        egui::Id::new(tab.title())
+        match tab {
+            Tab::FabView(k) => egui::Id::new(("fab_tab", k)), // the same folder name may be open twice
+            _ => egui::Id::new(tab.title()),
+        }
     }
     fn title(&mut self, tab: &mut Tab) -> egui::WidgetText {
         if let Tab::HarnessLib(k) = &*tab {
@@ -10563,6 +10813,12 @@ impl TabViewer for Viewer<'_> {
                         self.actions.push(Action::OpenAssembly);
                     }
                 });
+                ui.horizontal(|ui| {
+                    ui.label("Fabrication files (Gerber, drill):");
+                    if fab_view::open_button(ui, "View Fabrication Files…") {
+                        self.actions.push(Action::OpenFabrication);
+                    }
+                });
                 ui.add_space(8.0);
                 if self.recent.is_empty() {
                     ui.label("Open a project with File › Open Project… (R1).");
@@ -10576,7 +10832,7 @@ impl TabViewer for Viewer<'_> {
                 }
                 let is_setup = |p: &Path| pdn::setup::is_setup_path(&p.to_string_lossy());
                 let setups = self.recent_docs.iter().filter(|e| is_setup(&e.doc));
-                if self.power.in_menus && setups.clone().next().is_some() {
+                if setups.clone().next().is_some() {
                     ui.add_space(8.0);
                     ui.strong("Recent power analysis setups");
                     for e in setups {
@@ -10670,7 +10926,7 @@ impl TabViewer for Viewer<'_> {
                         if let Some(k) = self.project.as_deref().and_then(|p| p.kicad.as_ref()) {
                             kicad::projects_groups(ui, k);
                         }
-                        if let Some(p) = self.project.as_deref().filter(|_| self.power.in_menus) {
+                        if let Some(p) = self.project.as_deref() {
                             let cmd = pdn::app::projects_rows(ui, &p.dir);
                             self.actions.extend(cmd.map(|c| Action::Power(None, c)));
                         }
@@ -10690,6 +10946,12 @@ impl TabViewer for Viewer<'_> {
                     self.document(ui, doc)
                 });
                 route::set_file_unit_for(self.active_doc.as_deref());
+            }
+            Tab::FabView(k) => {
+                let keys = self.fab_keys.as_deref() == Some(k.as_str());
+                for r in fab_view::ui(ui, k, self.fab, keys) {
+                    self.actions.push(Action::FabReply(k.clone(), r));
+                }
             }
             Tab::HarnessLib(k) => match self.harness_docs.get_mut(k.as_str()) {
                 Some(d) => {
@@ -10734,6 +10996,11 @@ impl TabViewer for Viewer<'_> {
                 let act = |c| Action::Power(board.clone(), c);
                 self.actions.extend(cmds.into_iter().map(act));
             }
+            Tab::Snippets => {
+                let doc = self.active_doc.as_deref();
+                let cmd = self.snippets.panel(ui, self.project.as_deref(), doc);
+                self.actions.extend(cmd.map(Action::Snippet));
+            }
             Tab::Filter => {
                 let doc = self.active_doc.clone();
                 let board = match (doc.as_deref(), self.project.as_deref()) {
@@ -10759,9 +11026,7 @@ impl TabViewer for Viewer<'_> {
             Tab::Differences => {
                 // Q-104: a physical comparison replaces the logical tree until the next comparison
                 if let Some(pd) = self.physical_panel.as_mut() {
-                    if let Some(i) = syncopts::physical_panel_ui(ui, pd) {
-                        self.actions.push(Action::PhysicalProbe(i));
-                    }
+                    self.actions.extend(syncopts::physical_panel_ui(ui, pd));
                 } else if let Some(a) =
                     differences::panel_ui(ui, self.differences_panel, self.project.as_deref())
                 {
@@ -10872,7 +11137,10 @@ impl TabViewer for Viewer<'_> {
         }
         // Q-351: a document of our own format always closes through the close command – it takes a value still being
         // typed, asks when needed and drops the document with its windows
-        if matches!(&*tab, Tab::HarnessLib(_) | Tab::Assembly(_)) {
+        if matches!(
+            &*tab,
+            Tab::HarnessLib(_) | Tab::Assembly(_) | Tab::FabView(_)
+        ) {
             self.actions
                 .push(Action::Close(closecmd::CloseScope::Tabs(vec![tab.clone()])));
             return egui_dock::tab_viewer::OnCloseResponse::Ignore;
@@ -11920,7 +12188,7 @@ impl Viewer<'_> {
                 *self.tool = Some(match keys[1..].iter().position(|k| *k).unwrap() {
                     0 => Tool::Wire(Vec::new()),
                     1 => Tool::NetLabel,
-                    2 => Tool::PowerPort(1),
+                    2 => self.sheet_defaults.power_tool(),
                     3 => Tool::Port,
                     4 => Tool::Junction,
                     5 => Tool::Bus(Vec::new()),
@@ -11944,6 +12212,13 @@ impl Viewer<'_> {
             let allow = |o: &tr_model::sch::SchObject| rf_allows_sheet(&ed.sheet, o);
             let on = (doc, &ed.sheet);
             if net_colours::tool_frame(ui, &resp, on, view, c, self.actions, &allow) {
+                *self.tool = None;
+            }
+        } else if let Some(Tool::NetClick(what)) = *self.tool {
+            tool_active = true;
+            let allow = |o: &tr_model::sch::SchObject| rf_allows_sheet(&ed.sheet, o);
+            let on = (doc, &ed.sheet);
+            if net_highlight::frame(ui, &resp, on, view, Some(what), self.actions, &allow) {
                 *self.tool = None;
             }
         } else if probing {
@@ -12016,36 +12291,45 @@ impl Viewer<'_> {
                             tr_edit::wiring::undo_segment(pts, &mut marks);
                         }
                     }
+                    // the click that connects a line ends it, the command goes on; a double-click ends only a bus (Q-477)
+                    let mut connected = false;
                     // paused by Tab (gap 17 slice 6): Properties edits the width, clicks add no vertex
                     if click && !paused {
                         if let Some(c) = cursor {
                             match pts.last().copied() {
+                                // the first click of this double-click ended a line here: no new one from it
+                                None if resp.double_clicked() => {}
                                 None => pts.push(c),
                                 Some(l) => {
                                     let d = &*self.sheet_defaults;
-                                    let add = tr_edit::wiring::click_points(
-                                        d.wire_mode,
-                                        d.wire_corner_end,
+                                    let mode = (d.wire_mode, d.wire_corner_end);
+                                    let (add, ends) = tr_edit::wiring::place_click(
+                                        mode,
                                         l,
                                         c,
                                         &ed.sheet,
+                                        bus,
                                         WIRE_ROUTE_TIMEOUT,
                                     );
                                     if !add.is_empty() {
                                         marks.push(pts.len());
                                         pts.extend(add);
+                                        connected = ends;
                                     }
                                 }
                             }
                         }
                     }
                     ui.data_mut(|d| d.insert_temp(marks_id, marks));
-                    if esc || (resp.double_clicked() && !paused) {
+                    if esc || connected || (bus && resp.double_clicked() && !paused) {
                         if pts.len() >= 2 {
                             let d = &*self.sheet_defaults;
                             // the commit step shared with callers that have no pointer (place.rs)
                             let width = if bus { d.bus_width } else { d.wire_width };
                             place::wire(ed, pts, width, bus);
+                            pts.clear();
+                        } else if esc && !pts.is_empty() {
+                            // only the start point is fixed: this line is given up, the next Esc ends the command
                             pts.clear();
                         } else if esc {
                             exit = true;
@@ -12098,15 +12382,15 @@ impl Viewer<'_> {
                         if let Some(c) = cursor {
                             match *start {
                                 None => *start = Some(c),
-                                Some(a) if a.x != c.x && a.y != c.y => {
+                                Some(a) => {
                                     *self.place_count += 1;
                                     let n = *self.place_count;
                                     let (name, file) =
                                         take_sheet_symbol_names(self.sheet_defaults, n);
+                                    let c = place::sheet_symbol_corner(a, c);
                                     place::sheet_symbol(ed, a, c, &name, &file);
                                     *start = None;
                                 }
-                                Some(_) => {}
                             }
                         }
                     }
@@ -12415,7 +12699,7 @@ impl Viewer<'_> {
                     // QUEUE Q-171: X / Y mirror the directive on the cursor (a flag pointing left / right turns
                     // round on X, one pointing up / down on Y – the same rule as Edit › Mirror of a placed one)
                     // (not while a Properties field has the keyboard – Tab pauses for the class names)
-                    if let Tool::Directive(_, o) = &mut *other {
+                    if let Tool::Directive(_, o) | Tool::PowerPort(o) = &mut *other {
                         let (kx, ky) = pin_place::xy_keys(ui);
                         pin_place::mirror_key(o, kx, ky);
                     }
@@ -12430,6 +12714,9 @@ impl Viewer<'_> {
                                     1
                                 }) % 4;
                         }
+                    }
+                    if let Tool::PowerPort(o) = &*other {
+                        self.sheet_defaults.power_direction = *o;
                     }
                     // paused by Tab (gap 17): Properties edits the name / text, clicks place nothing
                     if click && !paused {
@@ -12519,6 +12806,14 @@ impl Viewer<'_> {
                         && i.key_pressed(egui::Key::R)
                 });
             let mut stamp = ui.memory(|m| m.data.get_temp::<SheetStamp>(stamp_id));
+            // a snippet on the clipboard: it floats like a duplicate, one click places it and ends
+            if stamp.is_none() && !ed.dragging() {
+                stamp = sch_clip::floating_paste(ui, doc, ed, self.clipboard);
+                if stamp.is_some() {
+                    self.actions
+                        .push(Action::Message(sch_clip::FLOATING_HINT.into()));
+                }
+            }
             if (req || key) && stamp.is_none() && !ed.dragging() {
                 let top = top_level(&ed.sheet, sel);
                 let clip = ed.copy(&top);
@@ -12526,6 +12821,8 @@ impl Viewer<'_> {
                     Some(anchor) => {
                         stamp = Some(SheetStamp {
                             clip: std::sync::Arc::new(clip),
+                            fonts: Default::default(),
+                            label: "Duplicate",
                             anchor,
                             depth0: ed.undo_depth(),
                             off: None,
@@ -12558,23 +12855,18 @@ impl Viewer<'_> {
                     if sp || kx || ky {
                         // turn / mirror the clipboard copy about its anchor (= the cursor while floating)
                         let mut c = (*st.clip).clone();
-                        for o in c.iter_mut().filter(|o| {
-                            !matches!(
-                                o.kind,
-                                tr_model::sch::SchKind::SheetSymbol
-                                    | tr_model::sch::SchKind::SheetEntry
-                            )
-                        }) {
-                            if sp {
-                                tr_edit::rotate_object_quarters(o, st.anchor, 1);
-                            } else {
-                                tr_edit::mirror_object(o, st.anchor, kx);
-                            }
-                        }
                         // the owners in a clip are positions in it; make the ids say the same (a paste gives new ones)
                         for (k, o) in c.iter_mut().enumerate() {
                             o.id = tr_model::sch::SchId(k as u32);
                         }
+                        let turn = if sp {
+                            tr_edit::Turn::Quarters(1)
+                        } else if kx {
+                            tr_edit::Turn::MirrorX
+                        } else {
+                            tr_edit::Turn::MirrorY
+                        };
+                        tr_edit::turning::turn_objects(&mut c, &ed.sheet.fonts, st.anchor, turn);
                         let turned: Vec<_> = c.iter().collect();
                         for (k, at) in tr_edit::autotext::after_turn(&ed.sheet, &turned) {
                             tr_edit::autotext::put(&mut c[k], at);
@@ -12589,7 +12881,7 @@ impl Viewer<'_> {
                     };
                     if st.off != Some(off) {
                         ed.rollback_to(st.depth0);
-                        *sel = ed.paste(&st.clip, off, "Duplicate");
+                        *sel = ed.paste_with_fonts(&st.clip, &st.fonts, off, st.label);
                         st.off = Some(off);
                     }
                     if resp.clicked() {
@@ -12597,9 +12889,12 @@ impl Viewer<'_> {
                         ed.rollback_to(st.depth0);
                         let mut c = (*st.clip).clone();
                         tr_io_refeda::schdoc::fresh_unique_ids(&mut c);
-                        *sel = ed.paste(&c, off, "Duplicate");
+                        *sel = ed.paste_with_fonts(&c, &st.fonts, off, st.label);
                         st.depth0 = ed.undo_depth();
                         st.off = None;
+                        if st.label == "Paste" {
+                            stamp = None;
+                        }
                     }
                 }
             }
@@ -12690,6 +12985,18 @@ impl Viewer<'_> {
                     }
                 }
             }
+        } else if resp.clicked() && mods.alt && !(mods.ctrl || mods.command) {
+            // Q-386: Alt + click highlights the net; the selection stays
+            let allow = |o: &tr_model::sch::SchObject| rf_allows_sheet(&ed.sheet, o);
+            net_highlight::frame(
+                ui,
+                &resp,
+                (doc, &ed.sheet),
+                view,
+                None,
+                self.actions,
+                &allow,
+            );
         } else if resp.clicked() && !sch_clip::swallow(ui, doc) {
             // click: select the object under the cursor (Shift adds / removes), empty space clears
             if let Some(pos) = resp.interact_pointer_pos() {
@@ -12726,7 +13033,10 @@ impl Viewer<'_> {
                         }
                     }
                     (Some(id), false) => *sel = vec![id],
-                    (None, false) => sel.clear(),
+                    (None, false) => {
+                        sel.clear();
+                        self.actions.push(Action::NetHighlightClear);
+                    }
                     (None, true) => {}
                 }
             }
@@ -13169,6 +13479,7 @@ impl Viewer<'_> {
             let mut chosen: Option<&'static str> = None;
             let mut place: Option<Tool> = None;
             let probe_refused = cross_probe::refusal(&p.project, Some(doc));
+            let snip_refused = snippets::selection_refusal(p.kicad.is_some(), doc, sel.len());
             resp.context_menu(|ui| {
                 for (label, en) in [
                     ("Copy  Ctrl+C", has),
@@ -13195,6 +13506,8 @@ impl Viewer<'_> {
                 }
                 self.actions
                     .extend(sheet_hierarchy::menu_entry(ui, doc, &ed.sheet, sel)); // Q-481
+                let on = !p.net_highlight.nets().is_empty();
+                net_highlight::context_menu(ui, (doc, &ed.sheet), view, on, self.actions);
                 if cross_probe::menu_entry(ui, probe_refused, sel.len()) {
                     self.actions.push(Action::CrossProbe(
                         doc.to_string(),
@@ -13222,13 +13535,15 @@ impl Viewer<'_> {
                 let c = sheet_align::context_items(ui, &ed.sheet, sel);
                 self.actions
                     .extend(c.map(|c| Action::Align(doc.to_string(), c)));
+                let c = snippets::menu_items(ui, snip_refused);
+                self.actions.extend(c.map(Action::Snippet));
                 ui.separator();
                 ui.menu_button("Place", |ui| {
                     for (label, tool) in [
                         ("Wire  P, W", Tool::Wire(Vec::new())),
                         ("Bus  P, B", Tool::Bus(Vec::new())),
                         ("Net Label  P, N", Tool::NetLabel),
-                        ("Power Port  P, O", Tool::PowerPort(1)),
+                        ("Power Port  P, O", self.sheet_defaults.power_tool()),
                         ("Port  P, R", Tool::Port),
                         (tr_conn::off_sheet::KIND, Tool::OffSheet(0)),
                         ("Text String  P, T", Tool::Text),
@@ -13338,6 +13653,18 @@ impl Viewer<'_> {
             tr_render::sheet::paper_colour(&ed.sheet),
             || tr_render::paint_sheet(&painter, view, &ed.sheet),
         );
+        // Q-386: the highlighted net over the dimmed sheet, in the colours the sheet has
+        if let Some(only) = p.net_highlight.picture(doc, ed) {
+            let paper = tr_render::sheet::paper_colour(&ed.sheet);
+            tr_render::net_colours::with_sheet(p.net_colours.sheet(doc), paper, || {
+                net_highlight::paint(
+                    &painter,
+                    view,
+                    (&ed.sheet, &only),
+                    self.filter_panel.mask_level,
+                );
+            });
+        }
         // Q-097: a masked / dimmed result – a veil over the sheet, the matched objects again on top of it
         if let Some(r) = rf
             .as_ref()
@@ -13581,7 +13908,23 @@ impl Viewer<'_> {
                         ui.memory_mut(|m| m.data.remove::<InPlace>(ip_key));
                         if accept && st.buf != st.orig {
                             let stored = place::stored_text(&st.buf, st.multiline);
-                            place::edit_text(ed, id, &stored);
+                            match propfield::bar_reason(&stored) {
+                                Ok(()) => {
+                                    place::edit_text(ed, id, &stored);
+                                }
+                                Err(why) => {
+                                    let object = sheet_obj_label(&ed.sheet, id);
+                                    let of = ("Text", object.as_str());
+                                    propfield::refuse_on_canvas(
+                                        ui.ctx(),
+                                        doc,
+                                        of,
+                                        &st.buf,
+                                        &st.orig,
+                                        &why,
+                                    );
+                                }
+                            }
                         }
                     } else {
                         ui.memory_mut(|m| m.data.insert_temp(ip_key, st));
@@ -13685,8 +14028,12 @@ impl Viewer<'_> {
             | Tool::SchRect(Some(a))
             | Tool::CompileMask(Some(a)) = t
             {
+                let corner = match t {
+                    Tool::SheetSymbol(_) => view.to_screen(place::sheet_symbol_corner(*a, c)),
+                    _ => cs,
+                };
                 painter.rect_stroke(
-                    egui::Rect::from_two_pos(view.to_screen(*a), cs),
+                    egui::Rect::from_two_pos(view.to_screen(*a), corner),
                     0.0,
                     egui::Stroke::new(1.5, col),
                     egui::StrokeKind::Middle,
@@ -14277,9 +14624,7 @@ impl Viewer<'_> {
                     }
                     Some(BoardPropChange::Move(ids, delta)) => {
                         if let Some(ed) = self.project.as_mut().and_then(|p| p.board_editor(&d)) {
-                            let (assoc0, depth0) = (assoc_before(&ed.board), ed.undo_depth());
                             ed.move_by(&ids, delta, "Move");
-                            follow_associative_dims(ed, assoc0.as_ref(), depth0);
                         }
                     }
                     Some(BoardPropChange::Rotate(id, deg)) => {
@@ -14435,7 +14780,7 @@ impl Viewer<'_> {
                         };
                         ui.horizontal(|ui| {
                             ui.label(label);
-                            if let Some(t) = prop_text(ui, ("pss", c.id.0), &c.text) {
+                            if let Some(t) = sheet_text(ui, ("pss", c.id.0), &c.text, label) {
                                 ed.modify(c.id, &format!("Change {label}"), |x| x.text = t.clone());
                             }
                         });
@@ -14447,7 +14792,7 @@ impl Viewer<'_> {
                 ) {
                     ui.horizontal(|ui| {
                         ui.label("Text");
-                        if let Some(t) = prop_text(ui, ("ptext", o.id.0), &o.text) {
+                        if let Some(t) = sheet_text(ui, ("ptext", o.id.0), &o.text, "Text") {
                             ed.modify(o.id, "Edit Text", |x| x.text = t.clone());
                         }
                     });
@@ -14477,7 +14822,7 @@ impl Viewer<'_> {
                 if o.kind == SchKindAlias::Port {
                     ui.horizontal(|ui| {
                         ui.label("Name");
-                        if let Some(t) = prop_text(ui, ("pname", o.id.0), &o.name) {
+                        if let Some(t) = sheet_text(ui, ("pname", o.id.0), &o.name, "Name") {
                             place::edit_text(ed, o.id, &t);
                         }
                     });
@@ -14521,7 +14866,9 @@ impl Viewer<'_> {
                         let shown = if same_t { t0.clone() } else { "*".to_string() };
                         if let Some(Some(v)) =
                             prop_value(ui, ("pts_text_many", ids[0].0), &shown, "Text", |t| {
-                                propfield::unless_star(t, |t| text_reason(t, TextLimits::NOT_EMPTY))
+                                propfield::unless_star(t, |t| {
+                                    text_reason(t, TextLimits::NOT_EMPTY.on_sheet())
+                                })
                             })
                         {
                             if !same_t || v != t0 {
@@ -14599,6 +14946,8 @@ impl Default for BoardPasteReq {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct BoardRefPick {
     pub cut: bool,
+    /// Asked for by name (Copy / Cut With Reference, Q-479): the paste puts the point exactly on the cursor.
+    pub with_ref: bool,
 }
 
 /// The board Cut / Copy itself (gap 7 / 8e / Q-144): the selection `sel` with the free dimensions `csel` into the
@@ -14610,13 +14959,14 @@ fn board_copy_cut(
     ed: &mut tr_edit::BoardEditor,
     sel: &mut Vec<tr_model::ObjectId>,
     csel: &[usize],
-    cut: bool,
+    pk: BoardRefPick,
     anchor: Option<tr_model::Point>,
     board_clipboard: &mut tr_edit::BoardClip,
     guide_clipboard: &mut Vec<tr_model::SnapGuide>,
     msgs: &mut Vec<String>,
 ) -> bool {
     let (mut clip, dims_left) = ed.copy_with_dimensions(sel, csel);
+    let cut = pk.cut;
     let what = if cut { "Cut" } else { "Copy" };
     if clip.is_empty() {
         msgs.push(format!(
@@ -14626,6 +14976,7 @@ fn board_copy_cut(
     }
     if anchor.is_some() {
         clip.anchor = anchor;
+        clip.picked = pk.with_ref;
     }
     let kept = sel.len().saturating_sub(clip.len());
     let n_comps = clip.components.len();
@@ -14654,6 +15005,9 @@ fn board_copy_cut(
         msgs.push(format!(
             "Cut: {n_comps} component(s) copied but left on the board – removing components is not saved yet (use Copy, then delete later)"
         ));
+    }
+    if let Some(why) = ed.pads_kept(sel).filter(|_| cut) {
+        msgs.push(format!("Cut: pads copied but left on the board – {why}"));
     }
     if dims_left > 0 {
         msgs.push(format!(
@@ -14698,6 +15052,10 @@ fn trim_mm(v: tr_model::Coord) -> String {
 #[derive(Clone)]
 struct SheetStamp {
     clip: std::sync::Arc<Vec<tr_model::sch::SchObject>>,
+    /// Fonts of the objects, as in [`sch_clip::SchClip::fonts`].
+    fonts: std::sync::Arc<Vec<tr_model::sch::SchFont>>,
+    /// "Duplicate", or "Paste" for one copy only.
+    label: &'static str,
     anchor: tr_model::units::Point,
     depth0: usize,
     off: Option<tr_model::units::Point>,
@@ -15198,6 +15556,7 @@ fn tab_name(path: &str) -> &str {
 pub fn tab_label(tab: &Tab, project: Option<&OpenProject>) -> String {
     match (tab, project) {
         (Tab::Document(d), Some(p)) if p.is_dirty(d) => format!("{} *", tab_name(d)),
+        (Tab::FabView(k), _) => fab_view::title(k),
         (t, _) => t.title().to_string(),
     }
 }
@@ -15393,7 +15752,9 @@ impl Viewer<'_> {
             scene.mask,
             scene.bottom_bodies
         );
+        let label = v3.with_variant(label);
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Other, true, &label));
+        v3.paint_left_out(&painter, rect, ui.visuals().warn_fg_color);
         painter.text(
             rect.left_bottom() + egui::vec2(8.0, -8.0),
             egui::Align2::LEFT_BOTTOM,
@@ -15565,6 +15926,7 @@ impl Viewer<'_> {
             let path = p.dir.join(rel);
             let rev = lb.ed.revision;
             let v3 = p.view3d.entry(doc.to_string()).or_default();
+            v3.left_out = p.left_out.parts.clone(); // Q-494
             Self::board_3d(ui, v3, lb.board(), path, rev, doc);
             return;
         }
@@ -15807,6 +16169,7 @@ impl Viewer<'_> {
             }
             // Q-144: a Cut / Copy waiting for its reference point takes the click as well
             let stamp_on = swallow
+                || paste_array::placing(ui.ctx(), doc)
                 || ui.memory(|m| {
                     m.data.get_temp::<BoardStamp>(stamp_id).is_some()
                         || m.data
@@ -17006,9 +17369,10 @@ impl Viewer<'_> {
                 .any(|id| lb.board().kind_of(*id) == Some(tr_model::ObjKind::Component));
             // Q-097: right-click › Clear Filter while a Find Similar / Filter result is masked or dimmed (with pours,
             // nets or parts selected the entry heads the menu below)
-            let power_menu = self.power.in_menus && pdn::app::copper_selected(lb.board(), &sel_ids);
-            let selection_menu = !sel.is_empty()
-                || !project::dims_valid(dims_map, doc, lb.board().dimensions().len()).is_empty();
+            let power_menu = pdn::app::copper_selected(lb.board(), &sel_ids);
+            // Q-479: anything the board clipboard takes has a menu with Cut / Copy With Reference
+            let sel_dims = project::dims_valid(dims_map, doc, lb.board().dimensions().len());
+            let selection_menu = !sel.is_empty() || !sel_dims.is_empty();
             // a right-click that ends a waiting command opens no menu
             let waits = self.area_mode.is_some() || self.pick_cmd.is_some();
             if rf.is_some() && !selection_menu && !board_tool && !stamp_on && !waits {
@@ -17043,9 +17407,17 @@ impl Viewer<'_> {
                 let filtered = rf.is_some();
                 let mut sel_conn: Option<PickCmd> = None;
                 let probe_refused = cross_probe::refusal(&p.project, Some(doc));
+                let snip_refused =
+                    snippets::selection_refusal(p.kicad.is_some(), doc, sel_ids.len());
                 resp.context_menu(|ui| {
                     if filtered && ui.button("Clear Filter  Shift+C").clicked() {
                         self.actions.push(Action::ClearFilter(doc.to_string()));
+                        ui.close();
+                    }
+                    let ok = board_clip::Can::of(&lb.ed, &sel_ids, &sel_dims);
+                    if let Some(cut) = board_clip::menu_items(ui, ok) {
+                        let said = board_clip::start(ui.ctx(), doc, cut);
+                        self.actions.push(Action::Message(said));
                         ui.close();
                     }
                     if cross_probe::menu_entry(ui, probe_refused, sel_ids.len()) {
@@ -17055,6 +17427,8 @@ impl Viewer<'_> {
                             true,
                         ));
                     }
+                    let c = snippets::menu_items(ui, snip_refused);
+                    self.actions.extend(c.map(Action::Snippet));
                     // Q-371 / Q-372 (desktop-ux-review D5): the selected copper grows to its piece / connection
                     if !sel_nets.is_empty() {
                         sel_conn = connections::grow_menu(ui);
@@ -17139,6 +17513,10 @@ impl Viewer<'_> {
                     let cmd = board_select::context_menu(ui, st.current); // Q-385
                     self.actions
                         .extend(cmd.map(|c| Action::Deselect(doc.to_string(), c)));
+                    let on_board = project::footprint_key(doc).is_none();
+                    if on_board && TracetiumApp::flip_selection_item(ui, None) {
+                        self.actions.push(Action::FlipSelection);
+                    }
                     if !pours_selected {
                         return;
                     }
@@ -18346,10 +18724,14 @@ impl Viewer<'_> {
             // QUEUE Q-144 (P-pcb-0512): a board Cut / Copy waiting for its reference point – a click on the board copies
             // with the snapped point as the paste reference (the release does not select); Esc / right-click cancels;
             // a paste while waiting copies with the default reference first, so the paste below takes the selection
+            let mut cut_asks = false; // Q-479: the Cut waits for the dimension question, so does the paste
             {
                 let pick_id = egui::Id::new(("bref_pick", doc));
                 if let Some(pk) = ui.memory(|m| m.data.get_temp::<BoardRefPick>(pick_id)) {
-                    let what = if pk.cut { "Cut" } else { "Copy" };
+                    let what = pk.name();
+                    if pk.with_ref && resp.hovered() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+                    }
                     let (esc, press, paste_key) = ui.input(|i| {
                         let c = i.modifiers.ctrl || i.modifiers.command;
                         (
@@ -18395,19 +18777,23 @@ impl Viewer<'_> {
                         let csel =
                             project::dims_valid(dims_map, doc, lb.ed.board.dimensions().len());
                         let mut msgs = Vec::new();
-                        let cleared = board_copy_cut(
-                            &mut lb.ed,
-                            sel,
-                            &csel,
-                            pk.cut,
-                            anchor,
-                            &mut *self.board_clipboard,
-                            &mut *self.guide_clipboard,
-                            &mut msgs,
-                        );
+                        let ask = board_clip::cut_question(&lb.ed, doc, pk, sel, &csel, anchor);
+                        cut_asks = ask.is_some();
+                        let cleared = ask.is_none()
+                            && board_copy_cut(
+                                &mut lb.ed,
+                                sel,
+                                &csel,
+                                pk,
+                                anchor,
+                                &mut *self.board_clipboard,
+                                &mut *self.guide_clipboard,
+                                &mut msgs,
+                            );
                         if cleared {
                             dims_map.remove(doc);
                         }
+                        self.actions.extend(ask.map(Action::DimDeleteAsk));
                         self.actions.extend(msgs.into_iter().map(Action::Message));
                     }
                 }
@@ -18454,7 +18840,8 @@ impl Viewer<'_> {
                         })
                     } else {
                         None
-                    });
+                    })
+                    .filter(|_| !cut_asks);
                 let cur_layer = st.current;
                 let to_opts = |r: BoardPasteReq| tr_edit::PasteOptions {
                     current_layer: if r.on_layer { cur_layer } else { None },
@@ -18472,7 +18859,8 @@ impl Viewer<'_> {
                              label: &str|
                  -> (usize, tr_model::Point, Vec<tr_model::ObjectId>, Vec<usize>) {
                     let a = clip.anchor.unwrap_or(at);
-                    let off = snap_d(at, tr_model::Point::new(at.x - a.x, at.y - a.y));
+                    let off = tr_model::Point::new(at.x - a.x, at.y - a.y);
+                    let off = if clip.picked { off } else { snap_d(at, off) };
                     let depth0 = ed.undo_depth();
                     let (new, dims) = ed.paste_special(
                         clip,
@@ -18495,6 +18883,25 @@ impl Viewer<'_> {
                         m.data.insert_temp(egui::Id::new(("bfollow", doc)), true);
                     });
                 };
+                // Q-479: Space / Shift+Space / L turn the floating copy about its reference point; the clipboard copy
+                // that the click places (and a rubber stamp repeats) is the turned one
+                if let Some(st) = stamp.as_mut().filter(|st| !st.next && lb.ed.dragging()) {
+                    let t = board_clip::turn_key(ui, resp.hovered());
+                    match t.map(|t| board_clip::turned(&st.clip, lb.board(), t)) {
+                        Some(Ok(clip)) => {
+                            lb.ed.rollback_to(st.depth0);
+                            let label = if st.once { "Paste" } else { "Duplicate" };
+                            let (depth0, off0, new, _) =
+                                float(&mut lb.ed, &clip, st.at, st.opts, label);
+                            *sel = new;
+                            follow(ui, st.at, depth0);
+                            (st.depth0, st.off0) = (depth0, off0);
+                            st.clip = std::sync::Arc::new(clip);
+                        }
+                        Some(Err(why)) => self.actions.push(Action::Message(why)),
+                        None => {}
+                    }
+                }
                 let idle = stamp.is_none() && self.tool.is_none() && !lb.ed.dragging();
                 // Q-136: snap guides – Duplicate with only guides selected puts copies 1 mm right / 1 mm down (OUR
                 // offset, the one a menu Paste starts with); Paste of copied guides puts them at the pointer (the
@@ -18573,17 +18980,20 @@ impl Viewer<'_> {
                             at,
                         });
                         self.actions.push(Action::Message(
-                            "Duplicate: click to place a copy, Esc or right-click ends".into(),
+                            "Duplicate: click to place a copy, Space turns it, L flips it to the other side, Esc or right-click ends".into(),
                         ));
                     }
                 } else if let (Some(r), true) = (preq, idle) {
+                    let clip = other_board::clip_for(self.board_clipboard, &lb.ed, doc);
                     if self.board_clipboard.is_empty() {
                         self.actions.push(Action::Message(
                             "Paste: the board clipboard is empty – copy something first (Ctrl+C)"
                                 .into(),
                         ));
-                    } else {
-                        let clip = self.board_clipboard.clone();
+                    } else if let Err(why) = clip {
+                        self.actions
+                            .push(Action::Message(format!("Paste: nothing pasted – {why}")));
+                    } else if let Ok(clip) = clip {
                         let opts = to_opts(r);
                         // from the menu (no cursor on the board) the copy starts 1 mm right / 1 mm down of the
                         // copied objects and follows the pointer once it is over the board
@@ -18635,7 +19045,7 @@ impl Viewer<'_> {
                             at,
                         });
                         self.actions.push(Action::Message(
-                            "Paste: click to place, Esc or right-click cancels".into(),
+                            "Paste: click to place, Space turns, L flips to the other side, Esc or right-click cancels".into(),
                         ));
                     }
                 } else if let Some(st) = stamp.as_mut() {
@@ -18660,7 +19070,9 @@ impl Viewer<'_> {
                                 let w = view.to_world(p);
                                 let d = tr_model::Point::new(w.x - st.at.x, w.y - st.at.y);
                                 let from = lb.ed.drag_state().map(|x| x.1);
-                                pin_place::drag_axis(ui, doc, from, snap_d(w, d))
+                                let d = board_clip::exact_move(st, snap_pt(w))
+                                    .unwrap_or_else(|| snap_d(w, d));
+                                pin_place::drag_axis(ui, doc, from, d)
                             }
                             None => lb.ed.drag_state().map_or(tr_model::Point::ORIGIN, |x| x.1),
                         };
@@ -18711,6 +19123,21 @@ impl Viewer<'_> {
                         m.data.remove::<BoardStamp>(stamp_id);
                     }
                 });
+            }
+            let array = paste_array::Input {
+                doc,
+                pointer: (ui
+                    .input(|i| i.pointer.interact_pos())
+                    .filter(|_| resp.hovered()))
+                .map(|p| snap_pt(view.to_world(p))),
+                layer: st.current,
+                repour: !self.board_defaults.no_auto_repour,
+                busy: self.tool.is_some() || lb.ed.dragging(),
+            };
+            if let Some((new, dims)) = paste_array::interact(ui, &resp, &array, lb, self.actions) {
+                *sel = new;
+                dims_map.insert(doc.to_string(), (lb.ed.board.dimensions().len(), dims));
+                ui.memory_mut(|m| m.data.insert_temp(swallow_id, true));
             }
             // Q-042 spec §3: a router drag in progress – the copper follows the pointer (snap grid), Shift+R next
             // conflict mode, Shift+Space arcs kept / straight, Shift+H heads-up display, Shift+F1 the list; release
@@ -18849,6 +19276,7 @@ impl Viewer<'_> {
                         tr_model::Point::new(w.x - start.x, w.y - start.y),
                         comp,
                     );
+                    let d = board_clip::floating_move(ui.ctx(), doc, snap_pt(w)).unwrap_or(d);
                     let from = lb.ed.drag_state().map(|x| x.1);
                     lb.ed.drag_to(pin_place::drag_axis(ui, doc, from, d));
                 }
@@ -19048,14 +19476,12 @@ impl Viewer<'_> {
                                 .copied()
                                 .partition(|id| lb.ed.locked_objects(&[*id]).is_empty());
                         let depth = lb.ed.undo_depth();
-                        let assoc0 = assoc_before(lb.board());
                         lb.ed.move_with_dimensions(
                             &free,
                             &mdims,
                             tr_model::Point::new(q(nx * g0.step_x), q(ny * g0.step_y)),
                             "Move",
                         );
-                        follow_associative_dims(&mut lb.ed, assoc0.as_ref(), depth);
                         // Q-043: moved polygon pours are poured again (pours only: one step with the move)
                         let pours: Vec<tr_model::PolygonId> = free
                             .iter()
@@ -19143,7 +19569,7 @@ impl Viewer<'_> {
                 let csel = project::dims_valid(dims_map, doc, lb.ed.board.dimensions().len());
                 // Q-131: Ctrl+X of objects associative dimensions reference asks first (as the Delete key)
                 let cut_refs = if cut && !lb.ed.dragging() {
-                    dim_edit::referencing_unselected(&lb.ed.board, sel, &csel)
+                    dim_edit::referencing_unselected(&lb.ed, sel, &csel)
                 } else {
                     Vec::new()
                 };
@@ -19154,6 +19580,7 @@ impl Viewer<'_> {
                         dims: csel.clone(),
                         referencing: cut_refs,
                         cut: true,
+                        anchor: None,
                     }));
                 } else if (copy || cut)
                     && sel.is_empty()
@@ -19204,7 +19631,10 @@ impl Viewer<'_> {
                         ui.memory_mut(|m| {
                             m.data.insert_temp(
                                 egui::Id::new(("bref_pick", doc)),
-                                BoardRefPick { cut },
+                                BoardRefPick {
+                                    cut,
+                                    with_ref: false,
+                                },
                             )
                         });
                         self.actions.push(Action::Message(format!(
@@ -19231,14 +19661,7 @@ impl Viewer<'_> {
                     ));
                 }
                 // Q-113: objects associative dimensions (not themselves deleted) reference – ask first
-                let referencing: Vec<(usize, Vec<usize>)> = if sel.is_empty() {
-                    Vec::new()
-                } else {
-                    tr_io_refeda::pcbdoc::dims_referencing(&lb.ed.board, sel)
-                        .into_iter()
-                        .filter(|(k, _)| !dsel.contains(k))
-                        .collect()
-                };
+                let referencing = dim_edit::referencing_unselected(&lb.ed, sel, &dsel);
                 if ui.input(|i| i.key_pressed(egui::Key::Delete))
                     && !referencing.is_empty()
                     && !lb.ed.dragging()
@@ -19249,17 +19672,22 @@ impl Viewer<'_> {
                         dims: dsel.clone(),
                         referencing,
                         cut: false,
+                        anchor: None,
                     }));
                 } else if ui.input(|i| i.key_pressed(egui::Key::Delete))
                     && !(sel.is_empty() && dsel.is_empty())
                     && !lb.ed.dragging()
                 {
                     // gap 8e: selected dimensions go in the same undo step
+                    let pads = lb.ed.pads_kept(sel).map(str::to_string);
                     let n = lb.ed.delete_with_dimensions(sel, &dsel, "Delete");
                     let left = (sel.len() + dsel.len()).saturating_sub(n);
                     sel.retain(|id| lb.ed.board.kind_of(*id).is_some());
                     dims_map.remove(doc);
-                    if left > 0 {
+                    if let Some(why) = pads {
+                        let line = format!("Delete: pads stay on this board – {why}");
+                        self.actions.push(Action::Message(line));
+                    } else if left > 0 {
                         self.actions.push(Action::Message(format!(
                             "Delete: {left} selected object(s) kept – component primitives and pour fill pieces are not deleted on their own"
                         )));
@@ -19550,9 +19978,11 @@ impl Viewer<'_> {
             };
             ui.memory_mut(|m| m.data.insert_temp(hint_id, hint));
         }
+        route_cmds::fanout::paint(ui, &painter, view, doc);
         // Q-395: the marker of the relative origin
         board_origin::paint(ui, &painter, view, doc, lb.board());
         via_stitching::paint(ui, &painter, view, doc);
+        paste_array::paint(ui, &painter, view, doc);
         // violation markers of the board's last design rule check (violations.rs)
         violations::paint(
             ui,
@@ -19564,7 +19994,8 @@ impl Viewer<'_> {
             &|l| state.is_visible(l),
         );
         // Q-118: markers of the board's last DFM check (dfm.rs)
-        dfm::paint(ui, &painter, view, doc, p.dfm.get(doc), &|l| {
+        let to = |p| view.to_screen(p);
+        dfm::paint(ui, &painter, view.screen, &to, doc, p.dfm.get(doc), &|l| {
             state.is_visible(l)
         });
         // Q-074: a marker under the pointer tells what it marks
@@ -19579,7 +20010,7 @@ impl Viewer<'_> {
             lines.extend(dfm::hover_lines(
                 p.dfm.get(doc),
                 &|l| state.is_visible(l),
-                view,
+                &to,
                 pos,
             ));
             if !lines.is_empty() {
@@ -19651,11 +20082,7 @@ impl Viewer<'_> {
                             let text = if od.refused {
                                 format!("{} – the outline would cross itself", od.drag.mode_label())
                             } else {
-                                format!(
-                                    "{}{}  (Shift+Space: next mode)",
-                                    od.drag.mode_label(),
-                                    region_segments::drag_hint(lb.board(), od.target)
-                                )
+                                format!("{}  (Shift+Space: next mode)", od.drag.mode_label())
                             };
                             painter.text(
                                 h + egui::vec2(14.0, 14.0),
@@ -21485,7 +21912,7 @@ pub fn mode_hint(tool: Option<&Tool>, board: bool) -> String {
             "Compile Mask · click / Enter = corner · Tab properties · Esc finish".into()
         }
         Tool::SymbolFromSheet(_) => "Sheet Symbol · click places its upper left corner · Esc cancel".into(),
-        Tool::SheetSymbol(_) => "Sheet Symbol · two corner clicks · Tab properties · Esc finish".into(),
+        Tool::SheetSymbol(_) => "Sheet Symbol · click the upper left, then the lower right corner · Tab properties · Esc finish".into(),
         Tool::SheetEntry => {
             "Sheet Entry · click / Enter on a sheet symbol's edge · Tab properties · Esc finish".into()
         }
@@ -21524,6 +21951,7 @@ pub fn mode_hint(tool: Option<&Tool>, board: bool) -> String {
         Tool::CrossProbe => cross_probe::HINT.into(),
         Tool::Hierarchy => sheet_hierarchy::HINT.into(),
         Tool::NetColour(c) => net_colours::hint(*c),
+        Tool::NetClick(what) => net_highlight::hint(*what),
         Tool::BoardArrange(_) => {
             "Arrange Within Rectangle · click two opposite corners · right-click / Esc back".into()
         }
@@ -22086,7 +22514,7 @@ pub fn repour(
         pour_edit::pour_after_the_others(&mut v, &again);
         v.build()
     };
-    let mut g = tr_geom::model::from_model(&view);
+    let mut g = tr_check::copper_text::geometry_with_texts(&view);
     let rule = tr_geom::model::ModelClearance::new(&view);
     let mut vb = tr_model::BoardBuilder::from_board(view.clone());
     let mut n = 0;
