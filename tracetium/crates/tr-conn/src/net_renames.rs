@@ -10,11 +10,15 @@ use tr_model::{Board, BoardBuilder, NetId};
 type Members = BTreeSet<(usize, String)>;
 
 /// Of the board nets matched with a design net (`pair_b`), the couples that exchange their names (A takes B, B takes A)
-/// only because pins or parts of ONE component were swapped (Q-104): all pads that go from one of the two nets to the
-/// other are pads of that component. Such nets keep their names and the pins show the swap. When pads of several
-/// components change over, the names were exchanged, and renaming keeps the routed copper on its pads. OUR rule,
-/// UNVERIFIED for the reference tool. A couple the user matched by hand (`by_hand`) is always renamed. Where the project
-/// ignores Change Net Names (`renames` off), every exchange is done with the pins.
+/// only because pins or parts of ONE component were swapped (Q-104). Such nets keep their names and the pins show the
+/// swap. Every other exchange is a rename, which keeps the routed copper on its pads (the reference tool does that also
+/// when all the pads belong to one component, measured). It is a swap when all pads that go from one of the two nets to
+/// the other are pads of one component, and
+/// - another pad stays on one of the two nets, so that net is the same net still; or
+/// - neither net has any copper. The board is the same either way then, and a swap can be taken back into the sheet.
+///
+/// A couple the user matched by hand (`by_hand`) is always renamed. Where the project ignores Change Net Names
+/// (`renames` off), every exchange is done with the pins.
 pub(crate) fn pin_swaps(
     board: &Board,
     pair_b: &BTreeMap<NetId, &str>,
@@ -49,9 +53,28 @@ pub(crate) fn pin_swaps(
                 let want = pair_b.get(net).and_then(|name| in_design.get(name));
                 have.intersection(want.unwrap_or(&none))
             });
-            over.map(|(part, _)| *part).collect::<BTreeSet<_>>().len() <= 1
+            if over.map(|(part, _)| *part).collect::<BTreeSet<_>>().len() > 1 {
+                return false;
+            }
+            let stays = [a, b].into_iter().any(|net| {
+                let have = on_board.get(net).unwrap_or(&none);
+                let same = board.net(*net).and_then(|n| in_design.get(n.name.as_str()));
+                !have.is_disjoint(same.unwrap_or(&none))
+            });
+            stays || !(has_copper(board, *a) || has_copper(board, *b))
         })
         .collect()
+}
+
+/// Does the net have copper besides its pads?
+fn has_copper(board: &Board, net: NetId) -> bool {
+    let on = |n: Option<NetId>| n == Some(net);
+    board.tracks().iter().any(|x| on(x.net))
+        || board.arcs().iter().any(|x| on(x.net))
+        || board.vias().iter().any(|x| on(x.net))
+        || board.fills().iter().any(|x| on(x.net))
+        || board.regions().iter().any(|x| on(x.net))
+        || board.polygons().iter().any(|x| on(x.net))
 }
 
 /// Take the rows out of the list that ECO Generation ignores (Q-104). Returns why the board does not have a net under

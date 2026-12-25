@@ -144,24 +144,54 @@ fn a_rename_switched_off_keeps_its_name_taken() {
     );
 }
 
+/// U1 with two pads on A and two on B, every net with a track, and U2 with its pad 1 on A. In the design the pads of U1
+/// are swapped and U2-1 stays on A; `joins` puts U2-2 there too.
+fn swapped_pins(joins: bool) -> (Netlist, BoardBuilder) {
+    let mut b = board_of(1, &[Some("A"), Some("A"), Some("B"), Some("B")]);
+    let two = [("1", Some("A")), ("2", None), ("3", None), ("4", None)];
+    bcomp(&mut b, "U2", "\\U2", "X", (5.0, 20.0), &two);
+    let mut d = design_of(2, &[Some("B"), Some("B"), Some("A"), Some("A")]);
+    for (i, pin) in d.components[1].pins.iter_mut().enumerate() {
+        pin.1 = (i == 0 || i == 1 && joins).then(|| "A".to_string());
+    }
+    (d, b)
+}
+
 #[test]
-fn a_couple_matched_by_hand_exchanges_its_names_even_on_one_component() {
-    let b = board_of(1, &[Some("A"), Some("B")]);
-    let d = design_of(1, &[Some("B"), Some("A")]);
+fn a_couple_matched_by_hand_exchanges_its_names_even_after_a_pin_swap() {
+    let (d, b) = swapped_pins(false);
     let mut o = SyncOptions::default();
-    // pads of one component: a pin swap, the nets keep their names
     let l = diff(&d, b.board(), &o);
+    assert_eq!(l.changes.len(), 8, "{:?}", rows(&l));
+    assert!(rows(&l).iter().all(|r| r.contains("Pins")));
+    o.net_pairs = vec![("A".into(), "B".into()), ("B".into(), "A".into())];
+    let l = diff(&d, b.board(), &o);
+    let renames = ["Change Net Names: A -> B", "Change Net Names: B -> A"];
+    assert!(renames.iter().all(|r| rows(&l).iter().any(|x| x == r)));
+}
+
+/// Measured in the reference tool: the names are exchanged also when all pads of the two nets are on one component.
+#[test]
+fn two_nets_of_one_component_exchange_their_names_and_the_copper_stays() {
+    let mut b = board_of(1, &[Some("A"), Some("B")]);
+    let d = design_of(1, &[Some("B"), Some("A")]);
+    let before = copper(b.board());
+    let l = run_all(&d, &mut b);
+    let renames = ["Change Net Names: A -> B", "Change Net Names: B -> A"];
+    assert_eq!(rows(&l), renames);
+    assert_eq!(copper(b.board()), before);
+    assert!(diff(&d, b.board(), &SyncOptions::default()).is_empty());
+    // without copper there is nothing to keep: the pins are listed, and can be taken back into the sheet
+    let mut b = board();
+    let pads = [("1", Some("A")), ("2", Some("B"))];
+    bcomp(&mut b, "U1", "\\U1", "X", (5.0, 5.0), &pads);
+    let l = run_all(&d, &mut b);
     assert!(
         rows(&l).iter().all(|r| r.contains("Pins")),
         "{:?}",
         rows(&l)
     );
-    o.net_pairs = vec![("A".into(), "B".into()), ("B".into(), "A".into())];
-    let l = diff(&d, b.board(), &o);
-    assert_eq!(
-        rows(&l),
-        ["Change Net Names: A -> B", "Change Net Names: B -> A"]
-    );
+    assert!(diff(&d, b.board(), &SyncOptions::default()).is_empty());
 }
 
 #[test]
@@ -302,18 +332,25 @@ fn a_row_that_needs_an_ignored_rename_is_refused_with_the_reason() {
     assert_eq!(copper(b.board()), before);
 }
 
+/// The same for a pin that has a net: it keeps that net, it is not left without one.
+#[test]
+fn a_pin_that_cannot_go_to_an_ignored_name_keeps_its_net() {
+    let o = SyncOptions::from_prjpcb("[Modification Levels]\r\nType14=0\r\n");
+    let mut b = board_of(2, &[Some("A"), Some("B"), Some("D"), Some("D")]);
+    let mut d = design_of(2, &[Some("B"), Some("C"), Some("D"), Some("D")]);
+    d.components[0].pins[2].1 = Some("B".into());
+    let before = copper(b.board());
+    let mut l = diff(&d, b.board(), &o);
+    execute(&mut l, &d, &mut b, &lib(), &Placement::default());
+    let why = "net A keeps its name instead of B: Change Net Names is ignored (Project Options › ECO Generation)";
+    let refused: Vec<_> = done(&l).into_iter().map(|(_, r)| r).collect();
+    assert_eq!(refused, [Err(why.to_string()), Err(why.to_string())]);
+    assert_eq!(copper(b.board()), before);
+}
+
 #[test]
 fn swapped_pins_stay_a_pin_swap_when_another_part_joins_one_of_the_nets() {
-    // U1 has several pads per net and they are swapped; U2 gets a new pin on A
-    let nets = [Some("A"), Some("A"), Some("B"), Some("B")];
-    let b = board_of(1, &nets);
-    let mut b = b;
-    let none = [("1", None), ("2", None), ("3", None), ("4", None)];
-    bcomp(&mut b, "U2", "\\U2", "X", (5.0, 20.0), &none);
-    let mut d = design_of(2, &[Some("B"), Some("B"), Some("A"), Some("A")]);
-    for (i, pin) in d.components[1].pins.iter_mut().enumerate() {
-        pin.1 = (i == 0).then(|| "A".to_string());
-    }
+    let (d, mut b) = swapped_pins(true);
     let l = run_all(&d, &mut b);
     assert!(
         rows(&l).iter().all(|r| r.contains("Pins")),

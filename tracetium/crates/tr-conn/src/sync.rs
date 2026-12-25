@@ -2367,7 +2367,7 @@ fn run(
             .then(x.id.cmp(&y.id))
     });
     // a board knows a net by its name only: pins of several sheet nets of one name would be joined there. No pin goes to
-    // such a net, and a pin that should go there keeps the net it has.
+    // such a net, and a pin that should go there keeps the net it has; so does one for a name the board does not get.
     let several: HashMap<&str, String> = crate::same_name::nets_of_one_name(&design.nets)
         .into_iter()
         .map(|(name, nets)| (name, crate::same_name::text(name, &nets)))
@@ -2377,7 +2377,8 @@ fn run(
         .iter()
         .filter_map(|c| match &c.kind {
             ChangeKind::AddPinToNet { pin, net, board } => {
-                Some(((pin, *board), several.get(net.as_str())?))
+                let why = several.get(net.as_str());
+                Some(((pin, *board), why.or_else(|| list.left_out.get(net))?))
             }
             _ => None,
         })
