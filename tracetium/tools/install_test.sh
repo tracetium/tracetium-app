@@ -2890,6 +2890,11 @@ _dp = open(os.path.join(sys.argv[6], "sample_dimprops", "Demo.PcbDoc"), "rb").re
 dimprops_ok = _dp.count(b"|DIMENSIONKIND=") == 1 and all(t in _dp for t in (b"|TEXTHEIGHT=59.0551mil|", b"|TEXTDIMENSIONUNIT=Mils|", b"|TEXTSUFFIX=mil|"))
 print("Q-024 dimprops", dimprops_ok, file=sys.stderr)
 sheets_ok = sheets_ok and udp.get("ok") is True and udp.get("steps_done") == udp.get("steps_total") and dimprops_ok
+# QUEUE Q-137: Properties gives the designator of R1 an automatic place, saved in the component record
+utp = json.load(open(os.path.join(sys.argv[6], "ui_script_textplace.json")))
+textplace_ok = open(os.path.join(sys.argv[6], "sample_textplace", "Demo.PcbDoc"), "rb").read().count(b"|NAMEAUTOPOSITION=8") == 1
+print("Q-137 textplace", textplace_ok, file=sys.stderr)
+sheets_ok = sheets_ok and utp.get("ok") is True and utp.get("steps_done") == utp.get("steps_total") and textplace_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and udp.get(\"ok\") is True and udp.get(\"steps_done\") == udp.get(\"steps_total\") and dimpro")
 # QUEUE Q-076: the associative dimension followed pad A2 (reference 843.3071 mil, still Pad), a free one placed with
 # numpad + / Shift+Space and turned to 0° in Properties – 3 Dimensions6 records, all on Mechanical 1 at 0°

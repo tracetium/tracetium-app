@@ -3874,6 +3874,12 @@ $dpDims = ([regex]::Matches($dpText, [regex]::Escape("|DIMENSIONKIND="))).Count
 $dimpropsOk = ($dpDims -eq 1) -and $dpText.Contains("|TEXTHEIGHT=59.0551mil|") -and $dpText.Contains("|TEXTDIMENSIONUNIT=Mils|") -and $dpText.Contains("|TEXTSUFFIX=mil|")
 Write-Host "Q-024 dimprops $dimpropsOk"
 $sheetsOk = $sheetsOk -and ($udp.ok -eq $true) -and ($udp.steps_done -eq $udp.steps_total) -and $dimpropsOk; Note-Sheets 'install_test.ps1:2181 $sheetsOk = $sheetsOk -and ($udp.ok -eq $true) -and ($udp.steps_done -eq $udp.steps_total) -and $dimpropsOk'
+# QUEUE Q-137: Properties gives the designator of R1 an automatic place, saved in the component record
+$utp = Read-Json (Join-Path $Out "ui_script_textplace.json")
+$tpText = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_textplace") "Demo.PcbDoc")))
+$textplaceOk = ([regex]::Matches($tpText, [regex]::Escape("|NAMEAUTOPOSITION=8"))).Count -eq 1
+Write-Host "Q-137 textplace $textplaceOk"
+$sheetsOk = $sheetsOk -and ($utp.ok -eq $true) -and ($utp.steps_done -eq $utp.steps_total) -and $textplaceOk; Note-Sheets 'Q-137 textplace: $utp.ok, all steps, $textplaceOk'
 # QUEUE Q-076: the associative dimension followed pad A2 (reference 843.3071 mil, still Pad), a free one placed with
 # numpad + / Shift+Space and turned to 0° in Properties – 3 Dimensions6 records, all on Mechanical 1 at 0°
 $sampleDf = Join-Path $Out "sample_dimfollow"

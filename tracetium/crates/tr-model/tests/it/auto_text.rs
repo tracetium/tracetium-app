@@ -218,3 +218,56 @@ fn a_string_of_unknown_size_goes_with_its_part() {
         assert_eq!(b.board().texts().get(t), rigid.board().texts().get(t));
     }
 }
+
+/// Outline of the part from its origin: x -154 … 55, y -85 … 125. A string gets its place when the number is set, also
+/// a hidden one; by hand it stays there and turns with the part.
+#[test]
+fn a_place_that_is_set_moves_the_string_there() {
+    for hidden in [false, true] {
+        let (mut b, c, t) = part(0, Side::Top);
+        b.text_mut(t).unwrap().hidden = hidden;
+        let mut set = |n| b.set_text_place(c, TextRole::Designator, AutoPlace::from_code(n));
+        assert!(set(8));
+        assert!(!set(8), "the same place");
+        let near = |a: f64, b: f64| (a - b).abs() <= 0.51;
+        let [left, low, _, high] = string_box(b.board(), t);
+        assert!(near(left, 55.0 + 20.0), "{left}");
+        assert!(near((low + high) / 2.0, (125.0 - 85.0) / 2.0));
+        b.set_text_place(c, TextRole::Designator, AutoPlace::from_code(6));
+        let [_, _, _, high] = string_box(b.board(), t);
+        assert!(near(high, -85.0 - 20.0), "{high}");
+        let there = b.board().texts().get(t).unwrap().position;
+        assert!(b.set_text_place(c, TextRole::Designator, None));
+        assert_eq!(b.board().texts().get(t).unwrap().position, there);
+        b.turn_component(c, mil_point(), 90.0);
+        assert_eq!(b.board().texts().get(t).unwrap().rotation, 90.0);
+    }
+}
+
+#[test]
+fn a_place_that_cannot_be_worked_out_is_refused() {
+    let (mut b, c, t) = part(0, Side::Top);
+    let role = TextRole::Designator;
+    assert_eq!(b.board().auto_place_refused(c, role), None);
+    assert!(b.board().auto_place_refused(c, TextRole::Comment).is_some());
+    b.text_mut(t).unwrap().text = "two\nlines".into();
+    let before = b.board().texts().get(t).cloned();
+    assert!(b.board().auto_place_refused(c, role).is_some());
+    assert!(!b.set_text_place(c, role, AutoPlace::from_code(1)));
+    assert_eq!(b.board().texts().get(t).cloned(), before);
+}
+
+/// Two strings set to the same place make room for each other.
+#[test]
+fn the_second_string_set_to_a_place_moves_the_first() {
+    let (mut b, c, t) = part(4, Side::Top);
+    let mut other = b.board().texts().get(t).unwrap().clone();
+    let at = other.position;
+    let n = b.add_text(other.layer, at, other.height, "10k");
+    (other.id, other.role, other.auto_place) = (n, TextRole::Comment, None);
+    *b.text_mut(n).unwrap() = other;
+    assert!(b.set_text_place(c, TextRole::Comment, AutoPlace::from_code(4)));
+    let (d, k) = (string_box(b.board(), t), string_box(b.board(), n));
+    assert!((k[1] - (125.0 + 20.0)).abs() <= 0.51, "{k:?}");
+    assert!((d[1] - (k[3] + 20.0)).abs() <= 1.01, "{d:?} {k:?}");
+}

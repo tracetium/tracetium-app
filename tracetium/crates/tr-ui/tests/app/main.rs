@@ -144,6 +144,7 @@ mod sync_options;
 mod text_bench;
 mod text_frame_edit;
 mod text_frame_props;
+mod text_place_props;
 mod text_string_props;
 mod titleblock;
 mod toast;

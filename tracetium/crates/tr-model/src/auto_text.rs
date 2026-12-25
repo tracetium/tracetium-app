@@ -53,6 +53,26 @@ impl AutoPlace {
             .map(AutoPlace)
     }
 
+    /// All places, in the order of their numbers.
+    pub fn all() -> impl Iterator<Item = AutoPlace> {
+        (1..=9).map(AutoPlace)
+    }
+
+    /// The name the reference tool documents for the place.
+    pub fn name(self) -> &'static str {
+        match self.0 {
+            1 => "Left-Above",
+            2 => "Left-Center",
+            3 => "Left-Below",
+            4 => "Center-Above",
+            5 => "Center",
+            6 => "Center-Below",
+            7 => "Right-Above",
+            8 => "Right-Center",
+            _ => "Right-Below",
+        }
+    }
+
     /// The number in the file.
     pub fn code(self) -> u8 {
         self.0
@@ -366,6 +386,30 @@ impl Board {
             .any(|t| t.auto_place_of_component().is_some_and(|(o, _)| o == c))
     }
 
+    /// Why the designator or comment string of `c` cannot be given an automatic place; `None` = it can.
+    pub fn auto_place_refused(&self, c: ComponentId, role: TextRole) -> Option<&'static str> {
+        let mut own = self.component_strings(c, role).peekable();
+        if own.peek().is_none() {
+            return Some("The component has no such string.");
+        }
+        if own.any(|t| text_box(t).is_none()) {
+            return Some("An automatic place needs a string of one line in the stroke font.");
+        }
+        let none = outline(self, c).is_none();
+        none.then_some("The component has no pads, silkscreen or body the string could stand by.")
+    }
+
+    /// The designator or comment strings of `c`, special strings left out.
+    pub fn component_strings(
+        &self,
+        c: ComponentId,
+        role: TextRole,
+    ) -> impl Iterator<Item = &Text> + '_ {
+        let of =
+            move |t: &&Text| t.component == Some(c) && t.role == role && t.is_component_string();
+        self.texts().iter().filter(of)
+    }
+
     fn auto_texts(&self, c: ComponentId) -> Vec<Text> {
         let of_c = |t: &&Text| t.auto_place_of_component().is_some_and(|(o, _)| o == c);
         self.texts().iter().filter(of_c).cloned().collect()
@@ -377,6 +421,9 @@ impl BoardBuilder {
     /// around the turned component, hidden ones stay.
     pub fn turn_component(&mut self, c: ComponentId, center: Point, deg: Angle) -> bool {
         let before = self.board().auto_texts(c);
+        if before.is_empty() {
+            return self.rotate_component(c, center, deg);
+        }
         let has_outline = outline(self.board(), c).is_some();
         if !self.rotate_component(c, center, deg) {
             return false;
@@ -405,15 +452,55 @@ impl BoardBuilder {
         true
     }
 
+    /// Gives the designator or comment string of `c` an automatic place and puts it there, or leaves it where it is and
+    /// placed by hand (`None`). `false` = nothing changed, see [`Board::auto_place_refused`]. A hidden string is placed
+    /// as if it were alone (not measured), so that it stands right when it is shown.
+    pub fn set_text_place(
+        &mut self,
+        c: ComponentId,
+        role: TextRole,
+        place: Option<AutoPlace>,
+    ) -> bool {
+        let b = self.board();
+        if place.is_some() && b.auto_place_refused(c, role).is_some() {
+            return false;
+        }
+        let own = b.component_strings(c, role);
+        let own: Vec<TextId> = own
+            .filter(|t| t.auto_place != place)
+            .map(|t| t.id)
+            .collect();
+        for id in &own {
+            if let Some(t) = self.text_mut(*id) {
+                t.auto_place = place;
+            }
+        }
+        if place.is_some() && !own.is_empty() {
+            let b = self.board();
+            if let Some((comp, outline)) = b.component(c).zip(outline(b, c)) {
+                let hidden = own.iter().filter_map(|id| b.texts().get(*id));
+                let hidden = hidden.filter(|t| t.hidden);
+                let placed = hidden.filter_map(|t| Placed::alone(t, outline, comp.side));
+                let placed = placed.collect();
+                self.put(placed);
+            }
+            self.place_visible(c, None);
+        }
+        !own.is_empty()
+    }
+
     /// The visible strings of `c` with an automatic place go there. `side`: other than the side of the component. A
     /// string or component without a known size stays.
     fn place_visible(&mut self, c: ComponentId, side: Option<Side>) {
         let b = self.board();
+        let texts = b.auto_texts(c);
+        if texts.is_empty() {
+            return;
+        }
         let Some((comp, outline)) = b.component(c).zip(outline(b, c)) else {
             return;
         };
         let side = side.unwrap_or(comp.side);
-        let texts = b.auto_texts(c);
         let mut placed: Vec<Placed> = texts
             .iter()
             .filter(|t| !t.hidden)
@@ -425,6 +512,10 @@ impl BoardBuilder {
                 make_room(d, c, side);
             }
         }
+        self.put(placed);
+    }
+
+    fn put(&mut self, placed: Vec<Placed>) {
         for p in placed {
             if let Some(t) = self.text_mut(p.id) {
                 t.position = Point::new(file_len(p.at.x), file_len(p.at.y));

@@ -23,6 +23,7 @@ mod board_inplace;
 pub mod board_origin;
 mod board_pick_list;
 mod board_props;
+mod board_text_place;
 pub mod boardops;
 pub mod closecmd;
 pub mod complinks;
