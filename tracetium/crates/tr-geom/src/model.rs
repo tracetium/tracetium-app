@@ -1933,8 +1933,8 @@ pub fn pour_all(g: &mut GeomBoard, b: &mut tr_model::BoardBuilder, rule: &dyn Cl
     }
 }
 
-/// The area a polygon may pour into: its outline ∩ board outline − board
-/// cut-outs − polygon cut-out regions on its layer − keepouts that restrict
+/// The area a polygon may pour into: its outline ∩ board outline
+/// (see [`Board::pours_pass_edge`]) − board cut-outs − polygon cut-out regions on its layer − keepouts that restrict
 /// pours on its layer.
 pub fn zone_of(b: &Board, p: &tr_model::Polygon, tol: Coord) -> Zone {
     zone_of_slits(b, p, tol, OUTLINE_SLITS)
@@ -1967,7 +1967,7 @@ pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) 
     // circumscribed N-gon of the rule (`boolean::ngon_erode`), as RefEDA does
     // (main's R3 corpus comparison, run 15): straight edges then keep between
     // the rule and rule / cos(π/N) (≤ rule + tol) depending on direction.
-    if !b.outline().is_empty() {
+    if !b.outline().is_empty() && (edge > 0 || !b.pours_pass_edge()) {
         let d = edge + slack + arc_extra(b.outline());
         let o = if edge > 0 {
             boolean::ngon_erode(&poly(b.outline()), d, tol)
@@ -1976,11 +1976,12 @@ pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) 
         };
         z = boolean::intersection(&z, &o);
     }
+    let cut_edge = crate::pour_edge::cutout_gap(b, p, edge);
     let mut cut: Vec<Shapes> = b
         .board_cutouts()
         .map(|(_, c)| {
-            if edge > 0 {
-                boolean::ngon_dilate(&poly(c), edge + slack + arc_extra(c), tol)
+            if cut_edge > 0 {
+                boolean::ngon_dilate(&poly(c), cut_edge + slack + arc_extra(c), tol)
             } else {
                 boolean::inflated_area(&poly(c), arc_extra(c).max(boolean::GRID), tol)
             }
@@ -1988,7 +1989,7 @@ pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) 
         .collect();
     // zero-area contour parts (outline slits / spikes, flat cut-outs) are
     // lost by the overlay but measured by the board-edge check (run 24)
-    let lost_hw = |c: &Contour| {
+    let lost_hw = |c: &Contour, edge: Coord| {
         if edge > 0 {
             edge + slack + arc_extra(c)
         } else {
@@ -1999,7 +2000,7 @@ pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) 
         cut.extend(boolean::lost_contour_edges(
             &ring_of(b.outline(), tol),
             true,
-            lost_hw(b.outline()),
+            lost_hw(b.outline(), edge),
             tol,
         ));
     }
@@ -2007,7 +2008,7 @@ pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) 
         cut.extend(boolean::lost_contour_edges(
             &ring_of(c, tol),
             false,
-            lost_hw(c),
+            lost_hw(c, cut_edge),
             tol,
         ));
     }

@@ -71,3 +71,4 @@ mod board_text_repair;
 mod board_via_stitching;
 mod gerber_x2_origin;
 mod outjob_job_file;
+mod pour_past_outline;

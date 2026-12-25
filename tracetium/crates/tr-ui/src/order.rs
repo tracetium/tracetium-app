@@ -26,7 +26,7 @@ type BuiltFrom = (u64, bool, Option<String>, u32, BomSource);
 
 /// What the worker thread hands back: the package, its manifest, the parts the compiled schematic added to the
 /// bill of materials and the time the build took (ms).
-type JobResult = Result<(FabPackage, String, usize, f64), String>;
+type JobResult = Result<(FabPackage, String, usize, f64, Option<String>), String>;
 
 /// A package being built on a worker thread (QUEUE Q-149) from a snapshot of the board.
 #[derive(Debug)]
@@ -79,6 +79,22 @@ pub(crate) fn paste_notes_of(messages: &[String], output: &str) -> Vec<String> {
     notes
         .map(|m| format!("[Info] {output}: {}", &m["[Info] ".len()..]))
         .collect()
+}
+
+/// The Messages line of a copper output for poured copper past the board outline (QUEUE Q-456).
+pub(crate) fn outline_warning(board: &tr_model::Board) -> Option<String> {
+    tr_check::past_outline::warning(board).map(|w| format!("[Warning] {w}"))
+}
+
+/// Keep the lines of [`outline_warning`] among `messages` in `notes`, each once: several outputs of one board say
+/// the same.
+pub(crate) fn keep_outline_warnings(notes: &mut Vec<String>, messages: &[String]) {
+    let start = format!("[Warning] {}", tr_check::past_outline::WARNING);
+    for m in messages.iter().filter(|m| m.starts_with(&start)) {
+        if !notes.contains(m) {
+            notes.push(m.clone());
+        }
+    }
 }
 
 /// Build the package and its manifest from `inp` (runs on the worker thread): the texts and the parts as the
@@ -164,6 +180,8 @@ pub struct OrderWindow {
     /// Parts of the compiled schematic without a footprint on the board that the bill of materials lists
     /// ([`BomSource::Schematic`]).
     pub bom_added: usize,
+    /// Poured copper past the board outline, said in the window ([`tr_check::past_outline`]).
+    pub past_outline: Option<String>,
     /// Sheets the compiled schematic could not take (one line each, [`BomSource::Schematic`]).
     pub bom_notes: Vec<String>,
     /// How long the last build took on its thread (ms).
@@ -292,7 +310,8 @@ pub fn zip_files(files: &[(&str, &[u8])], out: &Path) -> Result<(), String> {
 fn order_take(w: &mut OrderWindow, from: BuiltFrom, res: JobResult) {
     w.from = Some(from);
     match res {
-        Ok((pkg, manifest, added, ms)) => {
+        Ok((pkg, manifest, added, ms, past_outline)) => {
+            w.past_outline = past_outline;
             w.built = Some((pkg, manifest));
             w.bom_added = added;
             w.build_ms = Some(ms);
@@ -435,14 +454,16 @@ impl TracetiumApp {
                     .spawn(move || {
                         let t0 = std::time::Instant::now();
                         let (pkg, manifest, added) = build_package(&inp);
+                        let past = tr_check::past_outline::warning(&inp.board);
                         let ms = t0.elapsed().as_secs_f64() * 1000.0;
-                        let _ = tx.send(Ok((pkg, manifest, added, ms)));
+                        let _ = tx.send(Ok((pkg, manifest, added, ms, past)));
                         if let Some(ctx) = &ctx {
                             ctx.request_repaint();
                         }
                     });
                 w.bom_notes = notes;
                 w.bom_added = 0;
+                w.past_outline = None;
                 w.error = None;
                 match spawned {
                     Ok(_) => w.job = Some(Job { from, rx }),
@@ -567,6 +588,7 @@ impl TracetiumApp {
             )
         });
         let bom_notes = w.bom_notes.clone();
+        let past_outline = w.past_outline.clone().filter(|_| w.built.is_some());
         let build_ms = w.build_ms;
         let rows = w
             .built
@@ -672,6 +694,9 @@ impl TracetiumApp {
                     ));
                     if let Some(ms) = build_ms {
                         head.on_hover_text(format!("Built in {ms:.0} ms on a worker thread"));
+                    }
+                    if let Some(l) = &past_outline {
+                        ui.colored_label(crate::theme::palette(ui.ctx()).wrn, l);
                     }
                     if let Some(l) = &bom_line {
                         ui.label(l);

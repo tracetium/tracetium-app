@@ -22,6 +22,7 @@ mod online;
 mod pad_copper_shift;
 mod pad_options;
 mod padexit;
+mod past_outline;
 mod report;
 mod rule_limit_rounding;
 mod rule_limit_saved;
