@@ -466,7 +466,7 @@ fn faces(
         for p in points {
             r.extend_with(at(*p));
         }
-        mesh.add_colored_rect(r, egui::Color32::from_gray(150));
+        mesh.add_colored_rect(r, tr_render::palette::SCH_PIN);
         return egui::Shape::mesh(mesh);
     }
     let mut order: Vec<(f32, [usize; 3], f32)> = Vec::new();

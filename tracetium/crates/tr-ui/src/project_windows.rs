@@ -538,6 +538,8 @@ mod tests {
         "assembly_picker",
         "was_picker",
         "was_picker_unavailable",
+        "step_picker",
+        "step_picker_unavailable",
         "image_picker",
         "image_picker_unavailable",
         "assembly_picker_unavailable",
