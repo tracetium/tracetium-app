@@ -534,3 +534,63 @@ fn an_angle_stays_on_its_side_of_the_board_when_a_line_turns_around() {
         }
     }
 }
+
+/// A board on which an angle became parallel is saved as often as the user likes. The first save went through and every
+/// later one was refused until the board was opened again.
+#[test]
+fn a_board_is_saved_again_after_an_angle_became_parallel() {
+    let bytes = with_component("parallel");
+    let (board, _) = read(&bytes);
+    let c = first_component(&board);
+    let edit = |from: &Board, f: Edit| {
+        let mut b = BoardBuilder::from_board(from.clone());
+        f(&mut b);
+        follow_edit(from, &mut b);
+        b.build()
+    };
+    let turn = |from: &Board, by: f64| {
+        let at = Point::mil(1000.0, 1000.0);
+        edit(from, &|b| assert!(b.rotate_component(c, at, by)))
+    };
+    let save = |board: &Board, file: &[u8]| save("parallel", board, file).unwrap();
+
+    let turned = turn(&board, 90.0);
+    let once = save(&turned, &bytes);
+    assert_eq!(shown(&read(&once).0), shown(&turned));
+    assert_eq!(turned.dimensions().len(), board.dimensions().len());
+    // nothing changed
+    let records = |file: &[u8]| {
+        let mut file = cfb::CompoundFile::open(std::io::Cursor::new(file)).unwrap();
+        let mut data = Vec::new();
+        let mut from = file.open_stream("/Dimensions6/Data").unwrap();
+        from.read_to_end(&mut data).unwrap();
+        data
+    };
+    assert!(records(&save(&turned, &once)) == records(&once));
+    // another object moves, then the component too
+    let pad = board.pads().iter().nth(1).unwrap().id;
+    let moved = edit(&turned, &|b| {
+        assert!(b.translate(pad, Point::mil(30.0, 20.0)))
+    });
+    let twice = save(&moved, &once);
+    assert_eq!(shown(&read(&twice).0), shown(&moved));
+    let moved = edit(
+        &moved,
+        &|b| assert!(b.translate(c, Point::mil(37.5, -12.5))),
+    );
+    let twice = save(&moved, &twice);
+    assert_eq!(shown(&read(&twice).0), shown(&moved));
+    // turned on by a quarter
+    let on = turn(&moved, 90.0);
+    let (again, stats) = read(&save(&on, &twice));
+    assert_eq!(shown(&again), shown(&on));
+    assert!(stats.skipped.is_empty(), "{:?}", stats.skipped);
+    // the component goes: the angle has free points now, the radius shows 0
+    let gone = edit(&moved, &|b| remove_component(b, c));
+    let (again, stats) = read(&save(&gone, &twice));
+    assert!(stats.skipped.is_empty(), "{:?}", stats.skipped);
+    assert_eq!(key(&again, 0, "REFERENCE0OBJECTSTRING"), "NoObject");
+    // the angle is deleted in the window: the board is saved, too
+    let less = edit(&moved, &|b| assert!(b.remove_dimension(0).is_some()));
+    assert_eq!(shown(&read(&save(&less, &twice)).0), shown(&less));
+}
