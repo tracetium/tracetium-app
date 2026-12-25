@@ -132,18 +132,69 @@ fn the_texts_of_a_placed_part_and_of_the_samples_have_no_second_place() {
     assert_eq!(places(&out), [NO_PLACE; 6]);
 }
 
-/// A board saved by an earlier version holds zeros: saving any change of it repairs every text, not only the changed.
-#[test]
-fn zeros_of_an_earlier_version_are_repaired_on_saving() {
-    let old = with_places(&sample(), [0; 8]);
-    let board = read(&old);
+/// `file` saved with a wider track: the new file and what the save says.
+fn with_a_wider_track(file: &[u8]) -> (Vec<u8>, String) {
+    let board = read(file);
     let mut b = BoardBuilder::from_board(board.clone());
     let track = board.tracks().iter().next().unwrap().id;
     b.track_mut(track).unwrap().width += mil(1.0);
-    let out = save(&b.build(), &old);
-    assert_eq!(places(&out), [NO_PLACE; 4]);
+    let p = std::env::temp_dir().join(format!("tr_text_place_{}.PcbDoc", nonce()));
+    let said = write_pcbdoc(&b.build(), file, &p).unwrap().notes_text();
+    let out = std::fs::read(&p).unwrap();
+    let _ = std::fs::remove_file(&p);
+    (out, said)
+}
+
+/// A board saved by an earlier version holds zeros: saving any change of it repairs every text, not only the changed,
+/// and says so once.
+#[test]
+fn zeros_of_an_earlier_version_are_repaired_on_saving() {
+    let old = with_places(&sample(), [0; 8]);
+    let (out, said) = with_a_wider_track(&old);
+    assert_eq!(places(&out), [NO_PLACE; 2]);
     let at = |b: &Board| b.texts().iter().map(|t| t.position).collect::<Vec<_>>();
-    assert_eq!(at(&read(&out)), at(&board));
+    assert_eq!(at(&read(&out)), at(&read(&old)));
+    assert!(said.contains("2 texts written by an earlier"), "{said}");
+    // the points are all that changed
+    let (before, mut after) = (texts(&old), texts(&out));
+    for (s, _) in blocks(&after) {
+        after[s + 232..s + 240].fill(0);
+        after[s + 244..s + 252].fill(0);
+    }
+    assert_eq!(after, before);
+    let (again, said) = with_a_wider_track(&out);
+    assert_eq!((texts(&again), said.as_str()), (texts(&out), ""));
+}
+
+/// Only what is surely our own fault is repaired. A text at (0, 0) needs nothing, and zeros in a record with a size or
+/// an alignment come from another program: both stay byte for byte, and the save says nothing about them.
+#[test]
+fn zeros_that_are_not_ours_stay() {
+    let old = with_places(&sample(), [0; 8]);
+    // (offset in the geometry block, its new bytes) of every text
+    let at_zero: (usize, &[u8]) = (13, &[0; 8]);
+    let sized: (usize, &[u8]) = (124, &1_719_483i32.to_le_bytes());
+    for (o, v) in [at_zero, sized, (132, &[3]), (240, &[1]), (244, &[1])] {
+        let mut d = texts(&old);
+        for (s, _) in blocks(&d) {
+            d[s + o..s + o + v.len()].copy_from_slice(v);
+        }
+        let (out, said) = with_a_wider_track(&with_texts(&old, &d));
+        assert_eq!((texts(&out), said.as_str()), (d, ""), "{o}");
+    }
+}
+
+/// One wrong text beside a good one: only that one changes.
+#[test]
+fn only_the_text_without_its_place_is_repaired() {
+    let file = aligned();
+    let mut d = texts(&file);
+    let first = blocks(&d)[0].0;
+    d[first + 232..first + 240].fill(0);
+    d[first + 244..first + 252].fill(0);
+    let (out, said) = with_a_wider_track(&with_texts(&file, &d));
+    assert_eq!(texts(&out), texts(&file));
+    assert!(said.contains("1 text written by an earlier"), "{said}");
 }
 
 #[test]
