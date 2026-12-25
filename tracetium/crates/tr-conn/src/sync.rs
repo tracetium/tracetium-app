@@ -501,6 +501,8 @@ pub struct ChangeList {
     pub mass_removal: Option<(usize, usize)>,
     /// Board component ↔ design component (index into `Netlist::components`) as matched.
     pub matched: Vec<(ComponentId, usize)>,
+    /// Net names of the design the board does not get, as ECO Generation ignores their rows, and the sentence why.
+    pub left_out: BTreeMap<String, String>,
 }
 
 impl ChangeList {
@@ -955,8 +957,18 @@ pub fn diff(design: &Netlist, board: &Board, opts: &SyncOptions) -> ChangeList {
         }
     }
     // two nets that exchange their names only because pins of one component were swapped keep them
-    let swapped =
-        crate::net_renames::pin_swaps(board, &pair_b, &by_hand, &board_members, &design_members);
+    let renames = opts
+        .project
+        .levels
+        .eco_on(crate::options::ECO_CHANGE_NET_NAME);
+    let swapped = crate::net_renames::pin_swaps(
+        board,
+        &pair_b,
+        &by_hand,
+        &board_members,
+        &design_members,
+        renames,
+    );
     for (a, b) in swapped {
         for x in [a, b] {
             if let Some(dn) = pair_b.remove(&x) {
@@ -1110,9 +1122,11 @@ pub fn diff(design: &Netlist, board: &Board, opts: &SyncOptions) -> ChangeList {
     class_rows(design, board, &mut kinds);
     rule_rows(design, board, &mut kinds);
     // ECO Generation (Q-104): ignored modification types never reach the list
-    if opts.eco_filter {
-        kinds.retain(|(k, _)| opts.eco_allowed(k));
-    }
+    let left_out = if opts.eco_filter {
+        crate::net_renames::leave_out(&mut kinds, opts)
+    } else {
+        BTreeMap::new()
+    };
 
     // --- order, ids, dependencies -------------------------------------------------------------------------------
     kinds.sort_by(|a, b| {
@@ -1147,6 +1161,7 @@ pub fn diff(design: &Netlist, board: &Board, opts: &SyncOptions) -> ChangeList {
             .collect(),
         mass_removal: None,
         matched: pairs,
+        left_out,
     };
     let mut add_comp: HashMap<String, u32> = HashMap::new();
     let mut add_net: HashMap<String, u32> = HashMap::new();
@@ -2370,16 +2385,31 @@ fn run(
     // component classes list designators: they follow the renamed components, all at once (R1 <-> R2 may swap)
     let mut des_renames: Vec<(String, String)> = Vec::new();
     let mut renames_applied = false;
+    let savable = |c: &Change| {
+        lib.can_save(&c.kind).is_ok()
+            && crate::net_renames::without_net(&c.kind, &list.left_out).is_none()
+    };
     // nets get their names all at once: one may take the name another gives up, or two exchange them
     let refused = crate::net_renames::apply(
         b,
-        (list.changes.iter())
-            .filter(|c| list.active(c.id) && gate(c) && lib.can_save(&c.kind).is_ok()),
+        (list.changes.iter()).filter(|c| list.active(c.id) && gate(c) && savable(c)),
     );
+    let mut pairs: Option<HashMap<u32, String>> = None;
     for c in order {
         if !renames_applied && c.kind.group() > Group::ChangeDesignators {
             apply_class_renames(b, &des_renames);
             renames_applied = true;
+        }
+        if pairs.is_none() && c.kind.group() >= Group::AddDiffPairs {
+            // so do the pairs with their nets
+            let ready = |c: &&Change| {
+                let done = |d: &u32| matches!(out.get(d), Some(Ok(())));
+                list.active(c.id) && gate(c) && c.depends_on.iter().all(done) && savable(c)
+            };
+            pairs = Some(crate::pair_changes::apply(
+                b,
+                list.changes.iter().filter(ready),
+            ));
         }
         if !list.active(c.id) || !gate(c) {
             continue;
@@ -2402,6 +2432,9 @@ fn run(
             };
             if let Some(why) = pin.and_then(|p| kept.get(&p)) {
                 return Err((*why).clone());
+            }
+            if let Some(why) = crate::net_renames::without_net(&c.kind, &list.left_out) {
+                return Err(why);
             }
             match &c.kind {
                 ChangeKind::AddComponent { component, .. } => {
@@ -2798,21 +2831,17 @@ fn run(
                     if b.board().diff_pairs().iter().any(|p| p.name == *name) {
                         return Err(format!("differential pair {name} exists already"));
                     }
-                    let (p, n) = pair_nets(b.board(), positive, negative, None)?;
+                    let (p, n) = crate::pair_changes::free_nets(b.board(), positive, negative)?;
                     b.add_diff_pair(name, p, n);
                     Ok(())
                 }
-                ChangeKind::ChangeDiffPair {
-                    board,
-                    positive,
-                    negative,
-                    ..
-                } => {
-                    let (p, n) = pair_nets(b.board(), positive, negative, Some(*board))?;
-                    let x = b.diff_pair_mut(*board).ok_or("pair is gone")?;
-                    x.positive = p;
-                    x.negative = n;
-                    Ok(())
+                ChangeKind::ChangeDiffPair { board, .. } => {
+                    if let Some(why) = pairs.as_ref().and_then(|p| p.get(&c.id)) {
+                        return Err(why.clone());
+                    }
+                    b.diff_pair_mut(*board)
+                        .map(|_| ())
+                        .ok_or("pair is gone".into())
                 }
                 ChangeKind::RemoveDiffPair { board, name } => {
                     b.remove(*board).ok_or("pair is gone")?;
@@ -2874,36 +2903,6 @@ fn apply_class_renames(b: &mut tr_model::BoardBuilder, renames: &[(String, Strin
     for (i, (_, to)) in renames.iter().enumerate() {
         b.rename_component_class_member(&format!("\u{1}{i}"), to);
     }
-}
-
-/// The two nets of a pair by name: both known, different, and in no other pair than `own`.
-fn pair_nets(
-    board: &Board,
-    positive: &str,
-    negative: &str,
-    own: Option<DiffPairId>,
-) -> Result<(NetId, NetId), String> {
-    let id = |name: &str| {
-        board
-            .net_by_name(name)
-            .map(|n| n.id)
-            .ok_or_else(|| format!("unknown net {name}"))
-    };
-    let (p, n) = (id(positive)?, id(negative)?);
-    if p == n {
-        return Err("a pair needs two different nets".into());
-    }
-    for x in board.diff_pairs().iter().filter(|x| Some(x.id) != own) {
-        for (net, name) in [(p, positive), (n, negative)] {
-            if x.positive == net || x.negative == net {
-                return Err(format!(
-                    "net {name} is in differential pair {} already",
-                    x.name
-                ));
-            }
-        }
-    }
-    Ok((p, n))
 }
 
 /// A via of a footprint that sits on a pad of its component is copper of that pad's net (QUEUE Q-096 phase 5: a

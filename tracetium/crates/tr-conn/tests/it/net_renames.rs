@@ -259,3 +259,127 @@ fn every_small_case_gives_each_name_to_one_net() {
     }
     assert!(cases > 200, "{cases}");
 }
+
+/// The project ignores Change Net Names (Type14=0): the exchange is done with the pins, also with one pin more.
+#[test]
+fn an_exchange_is_done_with_the_pins_where_the_project_ignores_renames() {
+    let o = SyncOptions::from_prjpcb("[Modification Levels]\r\nType14=0\r\n");
+    for more in [false, true] {
+        let mut b = board_of(2, &[Some("A"), Some("B"), None]);
+        let mut d = design_of(2, &[Some("B"), Some("A"), None]);
+        if more {
+            d.components[0].pins[2].1 = Some("A".into());
+        }
+        let mut l = diff(&d, b.board(), &o);
+        execute(&mut l, &d, &mut b, &lib(), &Placement::default());
+        assert!(done(&l).iter().all(|(_, r)| r.is_ok()), "{:?}", done(&l));
+        assert_eq!(names(b.board()), ["A", "B"]);
+        for c in b.board().components().iter() {
+            let nets: Vec<_> = b
+                .board()
+                .pads_of(c.id)
+                .map(|p| b.board().net_name(p.net).map(String::from))
+                .collect();
+            let third = (more && c.designator == "U1").then(|| "A".to_string());
+            assert_eq!(nets, [Some("B".into()), Some("A".into()), third]);
+        }
+        assert!(diff(&d, b.board(), &o).is_empty());
+    }
+}
+
+/// A chain whose renames the project ignores: a row that needs one of the names must not take the net that has it now.
+#[test]
+fn a_row_that_needs_an_ignored_rename_is_refused_with_the_reason() {
+    let o = SyncOptions::from_prjpcb("[Modification Levels]\r\nType14=0\r\n");
+    let mut b = board_of(2, &[Some("A"), Some("B"), None]);
+    let mut d = design_of(2, &[Some("B"), Some("C"), None]);
+    d.components[0].pins[2].1 = Some("B".into());
+    let before = copper(b.board());
+    let mut l = diff(&d, b.board(), &o);
+    execute(&mut l, &d, &mut b, &lib(), &Placement::default());
+    let why = "net A keeps its name instead of B: Change Net Names is ignored (Project Options › ECO Generation)";
+    assert_eq!(done(&l), [("U1-3 to B".to_string(), Err(why.to_string()))]);
+    assert_eq!(copper(b.board()), before);
+}
+
+#[test]
+fn swapped_pins_stay_a_pin_swap_when_another_part_joins_one_of_the_nets() {
+    // U1 has several pads per net and they are swapped; U2 gets a new pin on A
+    let nets = [Some("A"), Some("A"), Some("B"), Some("B")];
+    let b = board_of(1, &nets);
+    let mut b = b;
+    let none = [("1", None), ("2", None), ("3", None), ("4", None)];
+    bcomp(&mut b, "U2", "\\U2", "X", (5.0, 20.0), &none);
+    let mut d = design_of(2, &[Some("B"), Some("B"), Some("A"), Some("A")]);
+    for (i, pin) in d.components[1].pins.iter_mut().enumerate() {
+        pin.1 = (i == 0).then(|| "A".to_string());
+    }
+    let l = run_all(&d, &mut b);
+    assert!(
+        rows(&l).iter().all(|r| r.contains("Pins")),
+        "{:?}",
+        rows(&l)
+    );
+    assert!(done(&l).iter().all(|(_, r)| r.is_ok()), "{:?}", done(&l));
+    assert!(diff(&d, b.board(), &SyncOptions::default()).is_empty());
+}
+
+fn pair(name: &str, positive: &str, negative: &str) -> tr_conn::classes::DesignPair {
+    tr_conn::classes::DesignPair {
+        name: name.into(),
+        positive: positive.into(),
+        negative: negative.into(),
+        sources: Vec::new(),
+    }
+}
+
+fn pairs(b: &Board) -> Vec<(String, String, String)> {
+    let name = |n: NetId| b.net(n).unwrap().name.clone();
+    b.diff_pairs()
+        .iter()
+        .map(|p| (p.name.clone(), name(p.positive), name(p.negative)))
+        .collect()
+}
+
+#[test]
+fn two_differential_pairs_exchange_a_net_after_an_exchange_of_names() {
+    let start = [Some("A"), Some("B"), Some("C"), Some("D")];
+    let mut b = board_of(2, &start);
+    let ids = ["A", "B", "C", "D"].map(|n| b.net(n));
+    b.add_diff_pair("P1", ids[0], ids[1]);
+    b.add_diff_pair("P2", ids[2], ids[3]);
+    let mut d = design_of(2, &[Some("A"), Some("C"), Some("B"), Some("D")]);
+    d.classes.diff_pairs = vec![pair("P1", "A", "B"), pair("P2", "C", "D")];
+    let l = run_all(&d, &mut b);
+    assert!(done(&l).iter().all(|(_, r)| r.is_ok()), "{:?}", done(&l));
+    let want = |n: &str, p: &str, q: &str| (n.to_string(), p.to_string(), q.to_string());
+    assert_eq!(
+        pairs(b.board()),
+        [want("P1", "A", "B"), want("P2", "C", "D")]
+    );
+    assert!(diff(&d, b.board(), &SyncOptions::default()).is_empty());
+}
+
+#[test]
+fn a_pair_change_switched_off_keeps_its_net_taken() {
+    let nets = [Some("A"), Some("B"), Some("C"), Some("D")];
+    let mut b = board_of(2, &nets);
+    let ids = ["A", "B", "C", "D"].map(|n| b.net(n));
+    b.add_diff_pair("P1", ids[0], ids[1]);
+    b.add_diff_pair("P2", ids[2], ids[3]);
+    let mut d = design_of(2, &nets);
+    d.classes.diff_pairs = vec![pair("P1", "A", "C"), pair("P2", "B", "D")];
+    let mut l = diff(&d, b.board(), &SyncOptions::default());
+    assert_eq!(l.changes.len(), 2, "{:?}", rows(&l));
+    let second = l.changes[1].id;
+    l.set_enabled(second, false);
+    execute(&mut l, &d, &mut b, &lib(), &Placement::default());
+    let refused = &done(&l)[0].1;
+    let why = "net C is in differential pair P2 already";
+    assert_eq!(refused, &Err(why.to_string()));
+    let want = |n: &str, p: &str, q: &str| (n.to_string(), p.to_string(), q.to_string());
+    assert_eq!(
+        pairs(b.board()),
+        [want("P1", "A", "B"), want("P2", "C", "D")]
+    );
+}

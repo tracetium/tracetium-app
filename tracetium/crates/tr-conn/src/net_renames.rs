@@ -2,7 +2,7 @@
 //! Names rows carried out together, so that nets can pass their names on (A takes B while B takes C) or exchange them.
 //!
 //! Licence: MIT OR Apache-2.0.
-use crate::sync::{Change, ChangeKind};
+use crate::sync::{Change, ChangeKind, ClassKind, Probe, SyncOptions};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use tr_model::{Board, BoardBuilder, NetId};
 
@@ -10,16 +10,18 @@ use tr_model::{Board, BoardBuilder, NetId};
 type Members = BTreeSet<(usize, String)>;
 
 /// Of the board nets matched with a design net (`pair_b`), the couples that exchange their names (A takes B, B takes A)
-/// only because pins or parts of ONE component were swapped (Q-104): all pads whose net differs are pads of that
-/// component. Such nets keep their names and the pins show the swap. When pads of several components change over, the
-/// names were exchanged, and renaming keeps the routed copper on its pads. OUR rule, UNVERIFIED for the reference tool.
-/// A couple the user matched by hand (`by_hand`) is always renamed.
+/// only because pins or parts of ONE component were swapped (Q-104): all pads that go from one of the two nets to the
+/// other are pads of that component. Such nets keep their names and the pins show the swap. When pads of several
+/// components change over, the names were exchanged, and renaming keeps the routed copper on its pads. OUR rule,
+/// UNVERIFIED for the reference tool. A couple the user matched by hand (`by_hand`) is always renamed. Where the project
+/// ignores Change Net Names (`renames` off), every exchange is done with the pins.
 pub(crate) fn pin_swaps(
     board: &Board,
     pair_b: &BTreeMap<NetId, &str>,
     by_hand: &BTreeSet<NetId>,
     on_board: &BTreeMap<NetId, Members>,
     in_design: &BTreeMap<&str, Members>,
+    renames: bool,
 ) -> Vec<(NetId, NetId)> {
     let by_name: HashMap<&str, NetId> = board
         .nets()
@@ -32,20 +34,86 @@ pub(crate) fn pin_swaps(
         .filter_map(|(a, takes)| {
             let name = board.net(*a)?.name.as_str();
             let b = *by_name.get(takes)?;
-            let exchange = *a < b && pair_b.get(&b).copied() == Some(name);
-            (exchange && !by_hand.contains(a) && !by_hand.contains(&b)).then_some((*a, b))
+            (*a < b && pair_b.get(&b).copied() == Some(name)).then_some((*a, b))
         })
         .filter(|(a, b)| {
-            let mut parts: BTreeSet<usize> = BTreeSet::new();
-            for net in [a, b] {
-                let name = board.net(*net).map_or("", |n| n.name.as_str());
-                let have = on_board.get(net).unwrap_or(&none);
-                let want = in_design.get(name).unwrap_or(&none);
-                parts.extend(have.symmetric_difference(want).map(|(part, _)| *part));
+            if !renames {
+                return true;
             }
-            parts.len() <= 1
+            if by_hand.contains(a) || by_hand.contains(b) {
+                return false;
+            }
+            // the pads that are on one net and belong to the design net the other one is named after
+            let over = [a, b].into_iter().flat_map(|net| {
+                let have = on_board.get(net).unwrap_or(&none);
+                let want = pair_b.get(net).and_then(|name| in_design.get(name));
+                have.intersection(want.unwrap_or(&none))
+            });
+            over.map(|(part, _)| *part).collect::<BTreeSet<_>>().len() <= 1
         })
         .collect()
+}
+
+/// Take the rows out of the list that ECO Generation ignores (Q-104). Returns why the board does not have a net under
+/// the design's name then, by that name: another net of the board can have it, and no row may take that one for it.
+pub(crate) fn leave_out(
+    kinds: &mut Vec<(ChangeKind, Option<Probe>)>,
+    opts: &SyncOptions,
+) -> BTreeMap<String, String> {
+    let ignored = "is ignored (Project Options › ECO Generation)";
+    let mut nets = BTreeMap::new();
+    kinds.retain(|(k, _)| {
+        let keep = opts.eco_allowed(k);
+        match k {
+            ChangeKind::ChangeNetName { from, to, .. } if !keep => {
+                nets.insert(
+                    to.clone(),
+                    format!(
+                        "net {from} keeps its name instead of {to}: Change Net Names {ignored}"
+                    ),
+                );
+            }
+            ChangeKind::AddNet { name } if !keep => {
+                nets.insert(
+                    name.clone(),
+                    format!("net {name} is not added: Add Nets {ignored}"),
+                );
+            }
+            _ => {}
+        }
+        keep
+    });
+    nets
+}
+
+/// Why the row cannot be carried out: it names a net the board does not have under that name ([`leave_out`]).
+pub(crate) fn without_net(
+    kind: &ChangeKind,
+    left_out: &BTreeMap<String, String>,
+) -> Option<String> {
+    let nets: [Option<&String>; 2] = match kind {
+        ChangeKind::AddPinToNet { net, .. }
+        | ChangeKind::AddRule {
+            net,
+            net_class: None,
+            ..
+        } => [Some(net), None],
+        ChangeKind::AddClassMember { kind, member, .. }
+        | ChangeKind::RemoveClassMember { kind, member, .. }
+            if *kind == ClassKind::Net =>
+        {
+            [Some(member), None]
+        }
+        ChangeKind::AddDiffPair {
+            positive, negative, ..
+        }
+        | ChangeKind::ChangeDiffPair {
+            positive, negative, ..
+        } => [Some(positive), Some(negative)],
+        _ => return None,
+    };
+    let mut why = nets.into_iter().flatten().filter_map(|n| left_out.get(n));
+    why.next().cloned()
 }
 
 /// Give the nets of the Change Net Names rows in `rows` their new names, all at once. A name is free when no net has it

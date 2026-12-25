@@ -2199,6 +2199,7 @@ mod placement;
 pub use placement::repeated_entry;
 use placement::{Channel, Inst};
 mod net_renames;
+mod pair_changes;
 pub mod protel;
 mod rule_compare;
 pub mod same_name;
