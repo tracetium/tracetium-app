@@ -8,6 +8,7 @@ use crate::pcbdoc::{
 use crate::pcbwrite::{mil_text, rot_text};
 use std::collections::HashMap;
 use tr_model::sch::Props;
+use tr_model::units::to_refeda;
 use tr_model::{
     Arc, ArcId, Board, BoardBuilder, ComponentId, Dimension, ObjKind, ObjectId, PadId, Point,
     Track, TrackId, ViaId,
@@ -229,8 +230,8 @@ pub(crate) fn detach_reference(keys: &mut Keys, k: usize) {
 }
 
 /// The record of the dimension at `index` with the references `refs` detached (NoObject; the points stay): the
-/// "No" of the delete prompt (QUEUE Q-113) – the dimension stays, measuring its last points. `None` for a radius or a
-/// diameter: without its arc nothing says how long it is.
+/// "No" of the delete prompt (QUEUE Q-113) – the dimension stays, measuring its last points; a radius or a
+/// diameter shows 0 without its arc.
 pub fn detach_dimension_refs(
     board: &Board,
     index: usize,
@@ -256,9 +257,8 @@ pub fn detach_dimension_refs(
 /// `after`: each reference point is shifted with its object (a pad by its centre's move; a track by the move of the
 /// end the point sits on, else of its start; an arc by its centre's move), the line and the text point stay (RefEDA:
 /// the text follows in its alignment plane, the extension lines stretch), every style key is kept. A reference whose
-/// object is gone becomes a free point. A radius or diameter without its arc and an angle between lines that became
-/// parallel keep showing their last measure. A
-/// dimension that the edit itself changed is left as the edit made it. The index is the one in `after`.
+/// object is gone becomes a free point. A radius or a diameter without its arc shows 0; an angle between lines
+/// that became parallel in opposite directions keeps showing its last measure. A dimension that the edit itself changed is left as the edit made it. The index is the one in `after`.
 pub fn follow_associative(before: &Board, after: &Board) -> Vec<FollowedDimension> {
     let same = |j: usize, k: usize| {
         let record = |b: &Board, i: usize| {
@@ -344,6 +344,36 @@ fn moved_point(before: &Board, after: &Board, id: ObjectId, at: Point, kind: u8)
     })
 }
 
+/// RefEDA stores a track from its end with the smaller x, at the same x the smaller y, and a reference keeps the number
+/// of its end (measured): a line of an angle that an edit turns to the other side changes its two ends, and the angle
+/// stays on the same side of the board.
+fn swap_turned_ends(before: &Board, after: &Board, keys: &mut Keys, measured: &[Option<ObjectId>]) {
+    let forwards = |b: &Board, id: ObjectId| {
+        let t = b.tracks().get(TrackId(id.0))?;
+        let at = |p: Point| (to_refeda(p.x), to_refeda(p.y));
+        Some(at(t.start) <= at(t.end))
+    };
+    for line in [0, 2] {
+        let (Some(Some(id)), Some(Some(other))) = (measured.get(line), measured.get(line + 1))
+        else {
+            continue;
+        };
+        if id != other || forwards(before, *id) == forwards(after, *id) {
+            continue;
+        }
+        for part in ["POINTX", "POINTY", "ANCHOR"] {
+            let place = |k: usize| {
+                let name = format!("REFERENCE{k}{part}");
+                keys.iter().position(|(key, _)| *key == name)
+            };
+            if let (Some(i), Some(j)) = (place(line), place(line + 1)) {
+                let first = std::mem::take(&mut keys[i].1);
+                keys[i].1 = std::mem::replace(&mut keys[j].1, first);
+            }
+        }
+    }
+}
+
 /// The dimension at `k` of `before` on `after`; `None` when nothing of it changes.
 fn followed(before: &Board, k: usize, after: &Board) -> Option<FollowedDimension> {
     let old = &before.dimensions()[k];
@@ -371,6 +401,9 @@ fn followed(before: &Board, k: usize, after: &Board) -> Option<FollowedDimension
             Some(_) => {}
         }
     }
+    if old.kind == 2 {
+        swap_turned_ends(before, after, &mut keys, &measured);
+    }
     let points: Vec<Point> = references(&Props(keys.clone()))
         .iter()
         .map(|r| r.1)
@@ -396,7 +429,7 @@ fn followed(before: &Board, k: usize, after: &Board) -> Option<FollowedDimension
                 (draw(after, &keys, &measured)?, keys)
             }
             None if keys == old_keys => return None,
-            // nothing to measure now: no arc, or the two lines of an angle became parallel
+            // parallel lines whose angle has no picture
             None => {
                 let mut last = old.clone();
                 last.measured = measured;

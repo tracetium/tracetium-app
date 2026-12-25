@@ -107,9 +107,8 @@ fn a_deleted_object_frees_its_dimensions_and_is_counted() {
             .collect()
     };
     assert_eq!(kinds(false), ["Radial", "Leader"]);
-    assert_eq!(words(&ed.board, "Radial"), ["200.0"]);
-    // a radius without its arc cannot be written as a new record, so it is not copied
+    assert_eq!(words(&ed.board, "Radial"), ["0.0"]);
     let (clip, left) = ed.copy_with_dimensions(&[], &[1, 2]);
-    assert_eq!((clip.dimensions.len(), left), (1, 1));
+    assert_eq!((clip.dimensions.len(), left), (2, 0));
     undo_and_redo(&mut ed, &before);
 }

@@ -377,17 +377,7 @@ impl crate::TracetiumApp {
         }
         dims.sort_unstable();
         dims.dedup();
-        // the editor detaches the dimensions that stay; a radius or a diameter shows nothing without its arc
-        let unmeasured = |(k, refs): &&(usize, Vec<usize>)| {
-            !dims.contains(k) && pd::detach_dimension_refs(&ed.board, *k, refs).is_none()
-        };
-        let mut lost = Vec::new();
-        if answer == DeleteAnswer::No {
-            lost.extend(ask.referencing.iter().filter(unmeasured).map(|(k, _)| *k));
-        }
-        dims.extend(&lost);
-        dims.sort_unstable();
-        let lost = lost.len();
+        // the editor detaches the dimensions that stay
         let n = ed.delete_with_dimensions(&objects, &dims, label);
         ed.take_lost_references();
         let nd = ask.referencing.len();
@@ -395,11 +385,6 @@ impl crate::TracetiumApp {
             DeleteAnswer::Yes => {
                 format!("{label}: {n} object(s), with {nd} dimension(s) that referenced them")
             }
-            _ if lost > 0 => format!(
-                "{label}: {} object(s), with {lost} dimension(s) that measured an arc and cannot stay without it; {} kept with their references detached",
-                n.saturating_sub(lost),
-                nd - lost
-            ),
             _ => format!(
                 "{label}: {n} object(s); {nd} dimension(s) kept with their references detached"
             ),

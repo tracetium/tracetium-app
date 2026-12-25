@@ -187,7 +187,7 @@ fn with_references(
 }
 
 /// What a file with the objects of `edited` and the records `written` shows for its attached dimensions: each drawn
-/// again from its record. One whose arc is gone is not drawn, its record stays in the file. `None` when nothing differs
+/// again from its record. One without a picture is left out, its record stays in the file. `None` when nothing differs
 /// from `edited`.
 pub(crate) fn as_read_back(
     edited: &Board,
@@ -197,9 +197,7 @@ pub(crate) fn as_read_back(
     let mut b = BoardBuilder::from_board(edited.clone());
     let mut changed = false;
     for k in (0..edited.dimensions().len()).rev() {
-        // a radius or a diameter is never free in the file: without its arc it has no length
-        let of_arc = matches!(edited.dimensions()[k].kind, 3 | 9 | 10);
-        if !of_arc && !edited.dimension_is_associative(k) {
+        if !edited.dimension_is_associative(k) {
             continue;
         }
         let kept = edited.dimension_source(k).and_then(|s| written.get(&s));

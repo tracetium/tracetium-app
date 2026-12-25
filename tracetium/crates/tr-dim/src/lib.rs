@@ -7,7 +7,7 @@
 //!
 //! Lengths and positions are in internal units ([`tr_model::units`]), angles in degrees counter-clockwise. The text box
 //! depends on the font, so every kind with a text takes a function that measures the words ([`Measure`]);
-//! [`stroke_box`] is that measure for digits in the stroke font.
+//! [`stroke_box`] is that measure for the stroke font.
 //!
 //! Terms: the *text corner* is the lower left corner of the text box in the direction of the text. The *reading
 //! direction* of a line is its angle turned into (-90, 90], so no text stands on its head.
@@ -24,7 +24,7 @@ use tr_model::units::{Angle, Coord, Point, UNITS_PER_MIL};
 pub use angular::Angular;
 pub use fixed::{Center, Standard, StandardStyle};
 pub use linear::{Baseline, BaselineLine, Linear, LinearDiameter};
-pub use pointed::{Datum, DatumItem, Leader, Radial, RadialDiameter};
+pub use pointed::{Datum, DatumItem, Leader, LeaderShape, Radial, RadialDiameter};
 pub use text::{stroke_box, Measure, TextBox, Unit, ValueFormat};
 
 /// Largest position or size a dimension may have (10 km). Up to here `f64` holds every internal unit exactly.
@@ -133,7 +133,7 @@ pub struct Line {
     pub width: Coord,
 }
 
-/// An arc of an angular dimension, counter-clockwise from `start` over `sweep` degrees.
+/// An arc of an angular dimension or a circle of a leader, counter-clockwise from `start` over `sweep` degrees.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Arc {
     pub center: Point,
@@ -226,10 +226,8 @@ pub enum Finding {
     SmallRadius,
     /// The lines behind outside heads are longer than the circle allows.
     ArrowLongerThanCircle,
-    /// The shape around a leader text was not measured and is left out.
-    LeaderShape,
-    /// The dot of a leader was not measured; an arrow head is drawn.
-    LeaderDot,
+    /// An angle between parallel lines: compared once, for upright lines.
+    ParallelLines,
     /// A datum point lies on the text row, so its line has no direction: line and text are left out.
     DatumPointOnRow,
 }

@@ -1211,9 +1211,7 @@ impl BoardEditor {
         ks.dedup();
         for k in ks {
             let d = &b.dimensions()[k];
-            // a radius or a diameter that lost its arc has no length in a file: a copy of it could not be saved
-            let of_arc = matches!(d.kind, 3 | 9 | 10);
-            let rec = if of_arc || b.dimension_is_associative(k) {
+            let rec = if b.dimension_is_associative(k) {
                 None
             } else {
                 b.dimension_record(k).or_else(|| b.dimension_file_record(k))
