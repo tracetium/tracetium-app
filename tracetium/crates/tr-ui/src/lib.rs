@@ -30,6 +30,7 @@ pub mod assembly_props;
 pub mod assembly_recovery;
 pub mod assembly_route;
 pub mod assembly_step;
+mod assembly_wire_list;
 pub mod autosave;
 pub mod backannot;
 pub mod board_gpu;
@@ -4765,7 +4766,9 @@ impl TracetiumApp {
             rows.len() - bad,
             bad
         );
+        let kept = d.not_reloaded();
         self.messages.push(line);
+        self.messages.extend(kept);
         for n in notes {
             self.messages.push(n);
         }

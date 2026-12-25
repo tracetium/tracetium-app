@@ -4077,8 +4077,26 @@ _mhn_read_only = all(_mhn_sha(n) == v for n, v in _mq_want.items())
 # the cable led by hand: one route with one point, its Z the typed 40 mm
 _mhn_via = [r.get("via") for h in _mhn.get("harnesses", []) for r in h.get("routes", [])]
 _mhn_route = len(_mhn_via) == 1 and len(_mhn_via[0]) == 1 and _mhn_via[0][0][2] == 4000000000
-mbharn_ok = _mhn_file and _mhn_route and _mhn_read_only and umhn.get("ok") is True and umhn.get("steps_done") == umhn.get("steps_total")
-print("mbharn", mbharn_ok, umhn.get("steps_done"), "/", umhn.get("steps_total"), "harnesses", _mhn_uses, "wires", _mhn_wires, "file", _mhn_file, "route", _mhn_via, "boards unchanged", _mhn_read_only, file=sys.stderr)
+# Take Lengths from 3D: every wire is as long as a whole number of mm, longer than the 20 mm for its ends; Wire List: a
+# line for each wire with that length, and the parts: 2 housings, 6 contacts, the metres of the red and the other wires
+_mhn_long = {w["from"][1]: w["length"] for w in _mhn_h.get("wires", [])}
+def _mhn_csv(name):
+    import csv
+    try:
+        with open(os.path.join(_mhn_dir, "Project Outputs for Stack", "Wire List", name), encoding="utf-8", newline="") as f:
+            return [r for r in csv.reader(f)][1:]
+    except OSError:
+        return []
+_mhn_list = _mhn_csv("Stack Wire List.csv")
+_mhn_parts = _mhn_csv("Stack Harness Parts.csv")
+_mhn_mm = {p: str(v // 100000000) for p, v in _mhn_long.items()}
+_mhn_tables = (len(_mhn_long) == 3 and all(v > 2000000000 and v % 100000000 == 0 for v in _mhn_long.values())
+               and [r[:3] + r[4:6] + r[7:9] + [r[9], r[11]] for r in _mhn_list] == [
+                   ["W1", "P1." + p, "MB1:J1", "P2." + p, "MB2:J1", n, c, "0.35", _mhn_mm.get(p)] for p, n, c in [("1", "VIN", "red"), ("2", "GND", ""), ("3", "SIG", "")]]
+               and [[r[0], r[3], r[5], r[6]] for r in _mhn_parts] == [["Housing", "3 cavities", "pcs", "W1"], ["Contact", "", "pcs", "W1"], ["Wire", "0.35 mm2", "m", "W1"], ["Wire", "red, 0.35 mm2", "m", "W1"]]
+               and [r[4] for r in _mhn_parts[:2]] == ["2", "6"] and all(float(r[4]) > 0 for r in _mhn_parts[2:]))
+mbharn_ok = _mhn_file and _mhn_route and _mhn_tables and _mhn_read_only and umhn.get("ok") is True and umhn.get("steps_done") == umhn.get("steps_total")
+print("mbharn", mbharn_ok, umhn.get("steps_done"), "/", umhn.get("steps_total"), "harnesses", _mhn_uses, "wires", _mhn_wires, "file", _mhn_file, "route", _mhn_via, "lengths", _mhn_mm, "tables", _mhn_tables, "boards unchanged", _mhn_read_only, file=sys.stderr)
 sheets_ok = sheets_ok and mbharn_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and mbharn_ok")
 # Assembly › Add Mechanical Part…: mbpart – the script adds the box of Mechanics/Case.step twice, removes the second

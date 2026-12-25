@@ -34,6 +34,7 @@ mod assembly_parts;
 mod assembly_props;
 mod assembly_recovery;
 mod assembly_step;
+mod assembly_wire_list;
 mod auto_junctions_ui;
 mod autosave;
 mod autosave_kicad;
