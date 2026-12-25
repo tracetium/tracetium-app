@@ -850,7 +850,7 @@ impl PinSide {
     }
     /// The pin's orientation bits (`PinConglomerate` & 3): the electrical end points away from the body
     /// ([`tr_model::sch::SchObject::pin_end`] = location + length in this direction, y up).
-    fn orientation(self) -> u8 {
+    pub(crate) fn orientation(self) -> u8 {
         match self {
             PinSide::Right => 0,
             PinSide::Top => 1,

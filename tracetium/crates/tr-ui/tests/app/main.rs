@@ -147,6 +147,7 @@ mod sheet_hierarchy;
 mod sheet_page;
 mod sheet_snap;
 mod statusbar;
+mod symbol_wizard;
 mod sync_options;
 mod system_texts;
 mod text_bench;

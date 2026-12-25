@@ -119,6 +119,7 @@ mod sheet_images;
 mod sheet_props;
 pub mod sheetgrid;
 pub mod sheetnum;
+pub mod symwizard;
 pub mod syncopts;
 mod system_texts;
 pub mod textbench;
@@ -538,6 +539,8 @@ enum Action {
     OpenAssembly,
     /// PCB Library › Footprint Wizard… / Tools › IPC Compliant Footprint Wizard… for this library (R5).
     FootprintWizard(String),
+    /// SCH Library › Symbol Wizard… of a library.
+    SymbolWizard(String),
     OpenByPath,
     /// Start page › Set Up an AI Assistant… (the Help › Connect an AI Assistant (MCP)… window).
     McpGuide,
@@ -1970,6 +1973,8 @@ pub struct TracetiumApp {
     /// Tools › IPC Compliant Footprint Wizard… window (R5) and its last write error.
     pub fp_wizard: Option<fpwizard::FpWizard>,
     pub fp_wizard_error: Option<String>,
+    /// Tools › Symbol Wizard…: the open window.
+    pub symbol_wizard: Option<symwizard::SymWizard>,
     /// Board document drawn last (the focused board tab) – target of View › View Configuration….
     pub active_board: Option<String>,
     /// Schematic document drawn last (the focused sheet tab) – target of Edit › Undo / Redo and File › Save.
@@ -2263,6 +2268,7 @@ impl TracetiumApp {
             rules_editor: None,
             fp_wizard: None,
             fp_wizard_error: None,
+            symbol_wizard: None,
             active_board: None,
             active_sheet: None,
             active_doc: None,
@@ -6050,6 +6056,7 @@ impl TracetiumApp {
                 Action::DrcRunAgain(doc) => {
                     self.drc_start(&doc);
                 }
+                Action::SymbolWizard(d) => self.open_symbol_wizard(&d),
                 Action::FootprintWizard(d) => {
                     self.fp_wizard = Some(fpwizard::FpWizard::new(&d));
                     self.fp_wizard_error = None;
@@ -6267,6 +6274,7 @@ impl TracetiumApp {
         self.recover_window(ui);
         self.prefs_window(ui);
         self.fp_wizard_window(ui);
+        self.symbol_wizard_window(ui);
         self.place_part_dialog(ui);
         self.kicad_part_dialog(ui);
         self.jump_window(ui);
@@ -9461,6 +9469,7 @@ impl TracetiumApp {
                 }
                 ui.close();
             }
+            self.symbol_wizard_menu(ui);
             ui.separator();
             let board = self.active_board.clone();
             if ui
@@ -11398,6 +11407,9 @@ impl Viewer<'_> {
                             lib_op = Some(false);
                         }
                     });
+                    if ui.button("Symbol Wizard…").clicked() {
+                        self.actions.push(Action::SymbolWizard(doc.to_string()));
+                    }
                 }
                 ui.add(egui::TextEdit::singleline(filter).hint_text("Filter"));
                 egui::ScrollArea::vertical().show(ui, |ui| {
