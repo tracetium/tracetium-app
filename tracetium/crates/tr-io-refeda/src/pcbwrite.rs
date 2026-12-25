@@ -5862,7 +5862,6 @@ fn write_pcbdoc_on(
                 .sum::<usize>();
         }
         renumber_side_streams(&mut streams, &structure, &mut stats)?;
-        reliefs::renumber(&mut streams, &structure, &mut stats)?;
         let moved = |_: &str, kind: &[u8], ix: usize| structure.moved(kind, ix);
         let lists = crate::pcbwrite_lists::renumber_all(&mut streams, &moved);
         stats.streams.extend(lists);
