@@ -67,6 +67,7 @@ pub mod libclip;
 pub mod libimport;
 pub mod libimport_sym;
 pub mod links;
+pub mod make_pcblib;
 pub mod mcp_guide;
 pub mod measure;
 pub mod messages;
@@ -10062,6 +10063,7 @@ impl TracetiumApp {
             ui.separator();
             self.sheet_from_menu_items(ui); // Q-382
             self.entry_sync_menu_item(ui); // Q-399
+            self.make_pcblib_menu_item(ui); // Q-493
             let has_project = self.project.is_some();
             ui.menu_button("Netlist For Project", |ui| {
                 if ui
