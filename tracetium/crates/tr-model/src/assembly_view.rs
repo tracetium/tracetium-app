@@ -12,6 +12,10 @@
 //!   block's top-left corner, so a block that gets more ports grows down and does not move.
 //! * A block without a stored place gets an automatic one: one row with the top at Y 0, in designator order, the
 //!   first at X 0 – or [`BLOCK_GAP`] right of the right-most placed block – and [`BLOCK_GAP`] between blocks.
+//! * With more than [`ROW_LIMIT`] boards and no stored place at all the blocks stand in columns around the board that
+//!   is joined to most others: its neighbours left and right of it, their neighbours further out, so no line runs
+//!   behind the middle block. Boards joined to each other apart from the middle one stay on one side; a column is in
+//!   the order of the ports it is joined to. Boards without a connection to the rest follow to the right.
 //! * A port with a direct connection faces the block of its mate (the first direct connection in ID order; a mate
 //!   on the same block or exactly above / below → right). A port without one (unconnected, or harness only) faces
 //!   the mean centre of the other blocks (no other block → right). Ports of one side are in designator order.
@@ -38,6 +42,10 @@ pub const PORT_PITCH: Coord = 2 * GRID;
 pub const MIN_HEIGHT: Coord = 6 * GRID;
 /// Free space between two automatically placed blocks.
 pub const BLOCK_GAP: Coord = 8 * GRID;
+/// Free space between two blocks of one column of the automatic arrangement.
+pub const COLUMN_GAP: Coord = 4 * GRID;
+/// Up to this many boards without stored places stand in one row, more are arranged around the most joined board.
+pub const ROW_LIMIT: usize = 3;
 /// Length of the line from a port to the stub of its harness connection.
 pub const STUB: Coord = 4 * GRID;
 
@@ -157,6 +165,103 @@ impl BlockView {
     }
 }
 
+/// The automatic arrangement: the columns from left to right, each with its boards from top to bottom. Boards that
+/// no direct connection joins to the rest follow in columns of their own.
+fn columns(asm: &Assembly, boards: &[&BoardEntry]) -> Vec<Vec<OurId>> {
+    // the boards each board is joined to, in the order of its own ports
+    let mut mates: BTreeMap<OurId, Vec<&ConnectorRef>> = BTreeMap::new();
+    for n in asm.connections() {
+        let ends = (asm.connector(n.a()), n.b().and_then(|b| asm.connector(b)));
+        if let (ConnectionKind::Direct, (Some(a), Some(b))) = (n.kind(), ends) {
+            if a.board() != b.board() {
+                mates.entry(a.id()).or_default().push(b);
+                mates.entry(b.id()).or_default().push(a);
+            }
+        }
+    }
+    let mut ports: Vec<&ConnectorRef> = asm.connectors().collect();
+    ports.sort_by(|x, y| pin_order(&x.designator, &y.designator).then_with(|| x.id().cmp(&y.id())));
+    let mut joined: BTreeMap<OurId, Vec<OurId>> = BTreeMap::new();
+    for port in ports {
+        for mate in mates.get(&port.id()).into_iter().flatten() {
+            let list = joined.entry(port.board()).or_default();
+            if !list.contains(&mate.board()) {
+                list.push(mate.board());
+            }
+        }
+    }
+    let count = |id: OurId| joined.get(&id).map_or(0, Vec::len);
+    // the boards reached from `starts` without passing a board of `seen`, with their distance, nearest first
+    let reach = |starts: &[OurId], seen: &mut BTreeSet<OurId>| -> Vec<(OurId, usize)> {
+        let mut out: Vec<(OurId, usize)> = Vec::new();
+        for s in starts {
+            if seen.insert(*s) {
+                out.push((*s, 0));
+            }
+        }
+        let mut i = 0;
+        while let Some(&(id, far)) = out.get(i) {
+            for next in joined.get(&id).into_iter().flatten() {
+                if seen.insert(*next) {
+                    out.push((*next, far + 1));
+                }
+            }
+            i += 1;
+        }
+        out
+    };
+
+    let mut done: BTreeSet<OurId> = BTreeSet::new();
+    let mut out: Vec<Vec<OurId>> = Vec::new();
+    for b in boards {
+        if done.contains(&b.id()) {
+            continue;
+        }
+        let part: BTreeSet<OurId> = reach(&[b.id()], &mut done.clone())
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        let mut middle = b.id();
+        for other in boards.iter().map(|b| b.id()).filter(|id| part.contains(id)) {
+            if count(other) > count(middle) {
+                middle = other;
+            }
+        }
+        done.insert(middle);
+        // the groups that hang together without the middle board, the largest first; each goes to the side with
+        // fewer boards
+        let near = joined.get(&middle).cloned().unwrap_or_default();
+        let mut groups: Vec<Vec<OurId>> = Vec::new();
+        for n in &near {
+            let group = reach(&[*n], &mut done);
+            if !group.is_empty() {
+                groups.push(group.into_iter().map(|(id, _)| id).collect());
+            }
+        }
+        groups.sort_by_key(|g| std::cmp::Reverse(g.len()));
+        let mut sides: [BTreeSet<OurId>; 2] = Default::default();
+        for g in groups {
+            let side = usize::from(sides[0].len() >= sides[1].len());
+            sides[side].extend(g);
+        }
+        let [left, right] = sides.map(|side| {
+            let starts: Vec<OurId> = near.iter().copied().filter(|n| side.contains(n)).collect();
+            let mut cols: Vec<Vec<OurId>> = Vec::new();
+            for (id, far) in reach(&starts, &mut BTreeSet::from([middle])) {
+                if cols.len() <= far {
+                    cols.push(Vec::new());
+                }
+                cols[far].push(id);
+            }
+            cols
+        });
+        out.extend(left.into_iter().rev());
+        out.push(vec![middle]);
+        out.extend(right);
+    }
+    out
+}
+
 /// The block view of `asm` (module text). Pure and total: the same assembly always gives the same view.
 pub fn layout(asm: &Assembly) -> BlockView {
     let mut boards: Vec<&BoardEntry> = asm.boards().collect();
@@ -172,7 +277,19 @@ pub fn layout(asm: &Assembly) -> BlockView {
         .max()
         .unwrap_or(0);
     let mut place: BTreeMap<OurId, ([Coord; 2], bool)> = BTreeMap::new();
-    for b in &boards {
+    let columns = if boards.len() > ROW_LIMIT && boards.iter().all(|b| b.block.is_none()) {
+        columns(asm, &boards)
+    } else {
+        Vec::new()
+    };
+    for column in &columns {
+        // the Y follows once the heights are known
+        for id in column {
+            place.insert(*id, ([next, 0], false));
+        }
+        next = next.saturating_add(step);
+    }
+    for b in boards.iter().filter(|_| columns.is_empty()) {
         match b.block {
             Some(at) => {
                 place.insert(b.id(), (at, true));
@@ -222,10 +339,37 @@ pub fn layout(asm: &Assembly) -> BlockView {
         by_board.entry(c.board()).or_default().push(c);
     }
 
+    let height = |board: OurId| -> Coord {
+        let ports = by_board.get(&board).map_or(&[][..], Vec::as_slice);
+        let right = ports.iter().filter(|c| side_of(c) == Side::Right).count();
+        let rows = right.max(ports.len() - right) as Coord;
+        MIN_HEIGHT.max(HEADER.saturating_add(rows.saturating_mul(PORT_PITCH)))
+    };
+    let heights: BTreeMap<OurId, Coord> = boards.iter().map(|b| (b.id(), height(b.id()))).collect();
+    // every column is centred on the tallest one
+    let tall = |column: &[OurId]| -> Coord {
+        let blocks: Coord = column.iter().map(|id| heights[id] + COLUMN_GAP).sum();
+        blocks - COLUMN_GAP
+    };
+    let tallest = columns.iter().map(|c| tall(c)).max().unwrap_or(0);
+    let mut tops: BTreeMap<OurId, Coord> = BTreeMap::new();
+    if columns.iter().any(|c| c.len() > 1) {
+        for column in &columns {
+            let mut y = snap((tallest - tall(column)) / 2);
+            for id in column {
+                tops.insert(*id, y);
+                y += heights[id] + COLUMN_GAP;
+            }
+        }
+    }
+
     let mut view = BlockView::default();
     let mut anchors: BTreeMap<OurId, ([Coord; 2], Side)> = BTreeMap::new();
     for b in &boards {
-        let (at, placed) = place[&b.id()];
+        let (mut at, placed) = place[&b.id()];
+        if let Some(y) = tops.get(&b.id()) {
+            at[1] = *y;
+        }
         let mut connectors = by_board.remove(&b.id()).unwrap_or_default();
         connectors.sort_by(|x, y| {
             pin_order(&x.designator, &y.designator).then_with(|| x.id().cmp(&y.id()))
@@ -253,13 +397,11 @@ pub fn layout(asm: &Assembly) -> BlockView {
                 });
             }
         }
-        let height =
-            MIN_HEIGHT.max(HEADER.saturating_add(rows[0].max(rows[1]).saturating_mul(PORT_PITCH)));
         view.blocks.push(Block {
             board: b.id(),
             designator: b.designator.clone(),
             at,
-            size: [BLOCK_WIDTH, height],
+            size: [BLOCK_WIDTH, heights[&b.id()]],
             placed,
             ports,
         });

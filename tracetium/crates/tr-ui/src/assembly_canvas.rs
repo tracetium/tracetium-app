@@ -26,6 +26,7 @@ use tr_model::our_id::OurId;
 use tr_model::units::{Coord, Point, Rect as WRect};
 use tr_render::View;
 
+use crate::assembly_cmds::AsmCmd;
 use crate::assembly_doc::{AssemblyDoc, DocReply, MenuCmd};
 use crate::zoom;
 
@@ -592,6 +593,11 @@ pub fn show(ui: &mut egui::Ui, doc: &mut AssemblyDoc, keys: bool) -> Vec<DocRepl
                     Act::Placement(b.board),
                 ),
                 (
+                    AsmCmd::OpenBoard.label(),
+                    AsmCmd::OpenBoard.hover(),
+                    Act::Reply(DocReply::Menu(MenuCmd::OpenBoard(b.board))),
+                ),
+                (
                     "Remove Board",
                     "Remove this board entry from the assembly (the board files stay)",
                     Act::RemoveBoard(b.board),
@@ -1046,6 +1052,7 @@ impl crate::TracetiumApp {
                 self.assembly_export_bom(key);
             }
             MenuCmd::Placement => self.assembly_show_placement(key),
+            MenuCmd::OpenBoard(id) => self.assembly_open_board(key, id),
             MenuCmd::ShowFinding(i) => {
                 self.assembly_check_mark(key, i);
             }

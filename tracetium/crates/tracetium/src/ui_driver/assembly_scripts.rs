@@ -172,8 +172,10 @@ pub(super) fn block_view(arg: &str) -> Option<Vec<(String, Step)>> {
             "MB1:J1 is offered (marked System = Connector, ticked)",
             Step::WaitLabel(c("MB1:J1 – 3 pins"), 1),
         ),
-        k("tick MB2:J1", Step::Click(c("MB2:J1 – 3 pins"))),
-        k("tick MB2:J2", Step::Click(c("MB2:J2 – 2 pins"))),
+        k(
+            "MB2:J1 and MB2:J2 are ticked: likely connectors",
+            Step::WaitLabel(c("3 of 3 ticked"), 1),
+        ),
         k("Import", Step::Click(c("Import"))),
         k("window closed", Step::WaitGone(c("Import Connectors"))),
         k("three connectors", Step::WaitLabel(c("Connectors (3)"), 1)),
@@ -465,7 +467,7 @@ pub(super) fn new_assembly(dir: &std::path::Path, name: &str) -> Vec<(String, St
 
 /// The Add Board Project window, opened by the steps `open`, takes the board project `<p>.kicad_pro` of `dir` as
 /// the board `d`.
-fn add_board(
+pub(super) fn add_board(
     dir: &std::path::Path,
     open: Vec<(String, Step)>,
     d: &str,
@@ -729,8 +731,8 @@ pub(super) fn connect(arg: &str) -> Option<Vec<(String, Step)>> {
     let k = |path: &str, s: Step| (c(path), s);
     // QUEUE Q-215 ph3 in the INSTALLED app (spec docs/features Q-215 §6 ph3, §7c.5 step c): a multi-board
     // assembly Sys over two synthetic KiCad board projects (main = MB1: J1 marked System = Connector; psu =
-    // MB2: marks none, J1 / J2 offered by designator) → Assembly › Import Connectors… (MB1:J1 is ticked,
-    // MB2:J1 is ticked by the script, MB2:J2 stays out) → click MB1:J1, Ctrl+click MB2:J1 → Assembly ›
+    // MB2: marks none, J1 / J2 are headers) → Assembly › Import Connectors… (MB1:J1, MB2:J1 and MB2:J2 are
+    // ticked, the script unticks MB2:J2) → click MB1:J1, Ctrl+click MB2:J1 → Assembly ›
     // Connect Direct → the pin map 1–1, 2–2, 3–3 → the Pin B pick lists cross pins 1 and 2 (Undo / Redo of
     // the second change) → File › Save → Ctrl+F4 → File › Open Project by Path… → the same connectors, the
     // same connection and the same pairs 1–2, 2–1, 3–3 in the pick lists. The install test reads
@@ -879,17 +881,17 @@ pub(super) fn connect(arg: &str) -> Option<Vec<(String, Step)>> {
             Step::WaitLabel(c("MB1:J1 – 3 pins"), 1),
         ),
         k(
-            "MB2 marks none: offered by designator",
+            "MB2 marks none: the likely ones are ticked",
             Step::WaitLabel(
-                c("MB2 – no component is marked as a connector; designators J, P, X, CN offered"),
+                c("MB2 – no component is marked as a connector; the likely ones are ticked"),
                 1,
             ),
         ),
         k(
-            "MB2:J2 is offered (stays unticked)",
+            "MB2:J2 is offered (ticked)",
             Step::WaitLabel(c("MB2:J2 – 2 pins"), 1),
         ),
-        k("tick MB2:J1", Step::Click(c("MB2:J1 – 3 pins"))),
+        k("untick MB2:J2", Step::Click(c("MB2:J2 – 2 pins"))),
         k("Import", Step::Click(c("Import"))),
         k("window closed", Step::WaitGone(c("Import Connectors"))),
         k("two connectors", Step::WaitLabel(c("Connectors (2)"), 1)),

@@ -26,8 +26,11 @@ pub const VERTEX_BYTES: usize = 20;
 /// lines across the board: QUEUE Q-226, owner report 18c / 18d).
 pub const CHUNK_VERTICES: usize = (1 << 20) / 3 * 3;
 const _: () = assert!(CHUNK_VERTICES.is_multiple_of(3));
-/// Off-screen colour format: sRGB, so the shader writes linear colour and egui samples it like its own textures.
-pub const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+/// Off-screen colour format. egui takes the bytes of a texture as they are, already sRGB-encoded, and asks for this
+/// format; with an sRGB format the sampler decodes them once more and the whole view comes out far too dark. The
+/// shader therefore encodes the colour itself. (A second view of the texture in the other format would do too, but
+/// the GL backend has none.)
+pub const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
 /// Graphics APIs the app and the GPU tests may pick (QUEUE Q-265): `WGPU_BACKEND` wins when it is set; otherwise
@@ -70,7 +73,11 @@ struct VOut { @builtin(position) clip: vec4f, @location(0) col: vec4f };
     o.col = vec4f(clamp(v.col.rgb * k, vec3f(0.0), vec3f(1.0)), 1.0);
     return o;
 }
-@fragment fn fs(i: VOut) -> @location(0) vec4f { return i.col; }
+@fragment fn fs(i: VOut) -> @location(0) vec4f {
+    let c = clamp(i.col.rgb, vec3f(0.0), vec3f(1.0));
+    let srgb = select(1.055 * pow(c, vec3f(1.0 / 2.4)) - 0.055, 12.92 * c, c <= vec3f(0.0031308));
+    return vec4f(srgb, 1.0);
+}
 "#;
 
 /// The scene's vertices in GPU layout, board solid first; returns (bytes, board vertex count).
@@ -389,7 +396,7 @@ impl Core {
         let u = uniform(scene, cam, size_points);
         let bytes: Vec<u8> = u.iter().flat_map(|f| f.to_le_bytes()).collect();
         queue.write_buffer(&target.ubuf, 0, &bytes);
-        let lin = egui::Rgba::from(bg);
+        let clear = |v: u8| f64::from(v) / 255.0;
         let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("tr_view3d"),
         });
@@ -405,9 +412,9 @@ impl Core {
                     resolve_target: resolve,
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: lin.r() as f64,
-                            g: lin.g() as f64,
-                            b: lin.b() as f64,
+                            r: clear(bg.r()),
+                            g: clear(bg.g()),
+                            b: clear(bg.b()),
                             a: 1.0,
                         }),
                         store: wgpu::StoreOp::Store,
@@ -649,6 +656,12 @@ mod tests {
         let env = wgpu::Backends::from_comma_list("vulkan");
         assert_eq!(backends_for(Some(env), true), wgpu::Backends::VULKAN);
         assert_eq!(backends_for(Some(env), false), wgpu::Backends::VULKAN);
+    }
+
+    /// egui takes the bytes of a texture as sRGB-encoded colour: an sRGB format would decode them twice.
+    #[test]
+    fn the_view_texture_has_the_format_egui_asks_for() {
+        assert_eq!(COLOR_FORMAT, wgpu::TextureFormat::Rgba8Unorm);
     }
 
     fn scene_one_tri(group: u8) -> Scene3d {
