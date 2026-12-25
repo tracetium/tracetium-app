@@ -38,8 +38,8 @@ pub mod surface;
 pub mod violation;
 
 pub use batch::{
-    checked_types, drc_violations, pour_view, run_batch, starved_thermal_findings, BatchOptions,
-    BatchResult, Progress, TypeState, TypeSummary,
+    checked_types, drc_violations, run_batch, starved_thermal_findings, BatchOptions, BatchResult,
+    Progress, TypeState, TypeSummary,
 };
 pub use facts::BoardFacts;
 pub use online::{online_types, online_types_of, OnlineDelta, OnlineState};

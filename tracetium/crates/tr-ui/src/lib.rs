@@ -21741,8 +21741,6 @@ pub fn outjob_kind(kind: &str) -> Option<OutJobAction> {
     })
 }
 
-pub use tr_check::pour_view;
-
 /// Re-pour polygons with tr-geom (Tools › Polygon Pours): `only` = these polygons (others keep their fill), `None` =
 /// all, in pour order. Returns the board with the new fills (`Polygon::fill`) and the number of polygons poured.
 pub fn repour(
@@ -21752,7 +21750,7 @@ pub fn repour(
     // an outline-only pour (Fill Mode None) is poured solid – every clearance, cutout and connect rule applies – and
     // then cut down to the band along its outline (Q-043 spec §4.3); a shelved pour is not poured and has no copper
     let view = {
-        let mut v = tr_model::BoardBuilder::from_board(pour_view(board));
+        let mut v = tr_model::BoardBuilder::from_board(board.clone());
         let ids: Vec<tr_model::PolygonId> = v.board().polygons().iter().map(|p| p.id).collect();
         for id in ids {
             if let Some(p) = v.polygon_mut(id) {

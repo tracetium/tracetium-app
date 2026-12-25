@@ -189,49 +189,6 @@ pub fn poured_board(board: &Board) -> (Board, HashMap<u64, PolygonId>) {
     (e.build(), owner)
 }
 
-/// Board copy used for pouring: every enabled `BoardOutlineClearance` rule whose first scope is a query that names
-/// object kinds (`IsPoly`, `IsElectrical` …) and is true for a polygon is given scope `All` – tr-geom resolves the
-/// board-edge rule with a net-only context, where such queries cannot be evaluated (without this a pour ignores the
-/// board-edge clearance of such a rule). Other rules are unchanged.
-pub fn pour_view(board: &Board) -> Board {
-    use tr_model::rules::{eval_query, ObjCtx, Scope};
-    let fix: Vec<tr_model::rules::Rule> = board
-        .rules()
-        .iter()
-        .filter(|r| r.enabled && matches!(r.kind, RuleKind::BoardOutlineClearance { .. }))
-        .filter(|r| match &r.scope1 {
-            Scope::Query(q) => {
-                let ctx = ObjCtx {
-                    net: None,
-                    classes: &[],
-                    layer: None,
-                    component: None,
-                    diff_pair: None,
-                };
-                eval_query(q, &ctx, None).is_none()
-                    && eval_query(q, &ctx, Some("Polygon")) == Some(true)
-            }
-            _ => false,
-        })
-        .cloned()
-        .collect();
-    if fix.is_empty() {
-        return board.clone();
-    }
-    let mut b = tr_model::BoardBuilder::from_board(board.clone());
-    for r in fix {
-        b.remove(r.id);
-        b.add_rule(
-            &r.name,
-            r.priority,
-            Scope::All,
-            r.scope2.clone(),
-            r.kind.clone(),
-        );
-    }
-    b.build()
-}
-
 /// The starved thermal reliefs of `board` (report option, [`BatchOptions::starved_thermals`]): every polygon is
 /// poured again by tr-geom on a scratch copy – the stored copper of the board says nothing about spokes – and the
 /// reliefs of the fresh pours (and of plane layers) are counted. A relief is listed when it keeps less than
@@ -249,10 +206,9 @@ pub fn starved_thermal_findings(board: &Board, percent: u32, parallel: bool) -> 
     if board.polygons().is_empty() && !planes {
         return Vec::new();
     }
-    let view = pour_view(board);
-    let mut g = tr_geom::model::from_model(&view);
-    let rule = tr_geom::model::ModelClearance::new(&view);
-    let mut scratch = tr_model::BoardBuilder::from_board(view);
+    let mut g = tr_geom::model::from_model(board);
+    let rule = tr_geom::model::ModelClearance::new(board);
+    let mut scratch = tr_model::BoardBuilder::from_board(board.clone());
     let mut cache = tr_geom::model::PourCache::new(tr_geom::model::PourCache::RECOMMENDED_TILE);
     cache.pour_all(&mut g, &mut scratch, &rule);
     let opts = CheckOpts {
