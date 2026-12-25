@@ -31,5 +31,5 @@ cfb = "0.15"
 default = ["xlsx", "tgz"]
 # ODB++ job as .tgz (flate2 with the pure-Rust miniz_oxide backend, MIT OR Apache-2.0).
 tgz = ["dep:flate2"]
-# BOM as .xlsx (rust_xlsxwriter, MIT OR Apache-2.0).
+# BOM and report tables as .xlsx (rust_xlsxwriter, MIT OR Apache-2.0).
 xlsx = ["dep:rust_xlsxwriter"]

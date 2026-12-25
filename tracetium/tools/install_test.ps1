@@ -601,6 +601,22 @@ $brGeneral = @(Get-ReportLines "Board Information - Demo - General")
 $brHoles = @(Get-ReportLines "Board Information - Demo - Holes" | Select-Object -Skip 1 | ForEach-Object { $_.Split(",")[0] })
 $brSig = @(Get-ReportLines "Net Lengths - Demo - Nets" | Where-Object { $_.StartsWith("SIG,") } | ForEach-Object { $_.Split(",")[2] })
 $boardreportsOk = ($brGeneral -contains "Board width,40.000,mm") -and ($brGeneral -contains "Board height,30.000,mm") -and (($brHoles -join " ") -eq "0.305 1.016") -and (($brSig -join " ") -eq "9.398")
+# Export Excel: one sheet per table, the length of SIG is a number in it, not a text
+function Get-ReportSheets([string]$name) {
+  $f = Join-Path (Join-Path (Join-Path $Out "sample_boardreports") "Project Outputs for Demo") "$name.xlsx"
+  if (-not (Test-Path $f)) { return @() }
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  $z = [System.IO.Compression.ZipFile]::OpenRead($f)
+  try {
+    return @($z.Entries | Where-Object { $_.FullName.StartsWith("xl/worksheets/sheet") } | Sort-Object FullName | ForEach-Object {
+      $r = New-Object System.IO.StreamReader($_.Open())
+      try { $r.ReadToEnd() } finally { $r.Dispose() }
+    })
+  } finally { $z.Dispose() }
+}
+$brInfoX = @(Get-ReportSheets "Board Information - Demo")
+$brNetX = @(Get-ReportSheets "Net Lengths - Demo")
+$boardreportsOk = $boardreportsOk -and ($brInfoX.Count -eq 6) -and ($brNetX.Count -eq 3) -and $brNetX[0].Contains("<v>9.398</v>")
 $sheetsOk = $sheetsOk -and ($ubr.ok -eq $true) -and ($ubr.steps_done -eq $ubr.steps_total) -and $boardreportsOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and ($ubr.ok -eq $true) -and ($ubr.steps_done -eq $ubr.steps_total) -and $boardreportsOk'
 $sampleLb = Join-Path $Out "sample_lib"
 $ulF = Join-Path $Out "ui_script_library.json"

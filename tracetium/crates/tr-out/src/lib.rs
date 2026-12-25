@@ -32,6 +32,8 @@ pub mod silk_clip;
 pub mod synth;
 pub mod ttfont;
 pub mod unused;
+#[cfg(feature = "xlsx")]
+pub mod workbook;
 
 use gerber::GerberOptions;
 use gerber_names::GerberNames;

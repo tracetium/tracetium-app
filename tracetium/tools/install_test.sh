@@ -341,6 +341,15 @@ _br_holes = _report_rows("Board Information - Demo - Holes")
 _br_nets = _report_rows("Net Lengths - Demo - Nets")
 boardreports_ok = (["Board width", "40.000", "mm"] in _br_general and ["Board height", "30.000", "mm"] in _br_general
     and [r[0] for r in _br_holes[1:]] == ["0.305", "1.016"] and [r[2] for r in _br_nets if r[0] == "SIG"] == ["9.398"])
+# Export Excel: one sheet per table, the length of SIG is a number in it, not a text
+def _report_xlsx(name):
+    path = os.path.join(sys.argv[6], "sample_boardreports", "Project Outputs for Demo", name + ".xlsx")
+    if not os.path.exists(path): return [], ""
+    import zipfile
+    z = zipfile.ZipFile(path)
+    return [n for n in z.namelist() if n.startswith("xl/worksheets/sheet")], z.read("xl/worksheets/sheet1.xml").decode("utf-8")
+boardreports_ok = (boardreports_ok and len(_report_xlsx("Board Information - Demo")[0]) == 6 and len(_report_xlsx("Net Lengths - Demo")[0]) == 3
+    and "<v>9.398</v>" in _report_xlsx("Net Lengths - Demo")[1])
 sheets_ok = sheets_ok and ubr.get("ok") is True and ubr.get("steps_done") == ubr.get("steps_total") and boardreports_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and ubr.get(\"ok\") is True and ubr.get(\"steps_done\") == ubr.get(\"steps_total\") and boardreports_ok")
 ul = json.load(open(os.path.join(sys.argv[6], "ui_script_library.json")))
