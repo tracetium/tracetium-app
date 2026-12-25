@@ -1240,6 +1240,9 @@ _pdnz_file = os.path.join(_pdn_z, "PowerPlanes.TrPdn")
 _pdnz_set = json.load(open(_pdnz_file, encoding="utf-8")).get("impedance", []) if os.path.exists(_pdnz_file) else []
 pdnz_ok = pdnz_ok and len(_pdnz_set) == 1 and _pdnz_set[0]["load"]["designator"] == "U1"
 pdnz_ok = pdnz_ok and [c["esr_uohm"] for c in _pdnz_set[0]["capacitors"]] == [5000, 20000, 20000, 20000]
+_pdnz_page = os.path.join(_pdn_z, "Project Outputs for PowerPlanes", "Impedance - PowerPlanes.html")
+_pdnz_html = open(_pdnz_page, encoding="utf-8").read() if os.path.exists(_pdnz_page) else ""
+pdnz_ok = pdnz_ok and "Proposed capacitors (1)" in _pdnz_html and "not yet against a measured board" in _pdnz_html
 sheets_ok = sheets_ok and pdn_ok and pdnerr_ok and pdnsch_ok and pdnz_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and pdn_ok and pdnerr_ok and pdnsch_ok and pdnz_ok")
 print("Power Analysis pdn", pdn_ok, "drops in mV", pdn_drops, "pdnerr", pdnerr_ok, "pdnsch", pdnsch_ok, pdnsch_drops, "pdnz", pdnz_ok, file=sys.stderr)

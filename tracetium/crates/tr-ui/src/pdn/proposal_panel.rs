@@ -78,7 +78,8 @@ fn result(ui: &mut Ui, z: &ImpedanceView, p: &Proposal) {
     for r in p.remarks() {
         wrapped(ui, r);
     }
-    let text = "A proposal only: the board and the schematic stay as they are.";
+    let text = "A proposal only: the board and the schematic stay as they are. Whether a part fits the pads of its \
+                place and stands the voltage is not checked.";
     wrapped(ui, RichText::new(text).weak());
 }
 
