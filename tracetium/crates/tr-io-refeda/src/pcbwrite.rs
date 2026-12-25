@@ -5364,6 +5364,8 @@ use text_flags::TextFlags;
 mod bodies;
 #[path = "pcbwrite_masks.rs"]
 mod masks;
+#[path = "pcbwrite_wide.rs"]
+mod wide;
 use bodies::{finish_extruded_body, old_form_to_board};
 
 /// Write `edited` (read from `template` and then moved / rotated) to `path`.
@@ -5529,6 +5531,13 @@ fn write_pcbdoc_on(
         let mut data = Vec::new();
         comp.open_stream(&n)?.read_to_end(&mut data)?;
         streams.push((n, data));
+    }
+    if edited
+        .texts()
+        .iter()
+        .any(|t| t.text.chars().any(|c| c > '\u{ff}'))
+    {
+        wide::add_table(&mut streams)?;
     }
     let mut stats = PcbWriteStats {
         patched: plan.len(),
@@ -6012,13 +6021,7 @@ fn write_pcbdoc_on(
             // entries of added texts (board Place › String) and copied component texts: appended with the next free
             // indices
             for (ix, t) in wide_add.iter().chain(&clone_wide_add) {
-                let mut units: Vec<u16> = t.encode_utf16().collect();
-                units.push(0);
-                data.extend(ix.to_le_bytes());
-                data.extend(((units.len() * 2) as u32).to_le_bytes());
-                for u in units {
-                    data.extend(u.to_le_bytes());
-                }
+                wide::push_entry(data, *ix, t);
             }
             stats.streams.push(name.clone());
             continue;
@@ -6384,6 +6387,7 @@ fn write_pcbdoc_on(
         *data = out;
         stats.streams.push(key.to_string());
     }
+    wide::count_entries(&mut streams);
     // an edited text without a Unicode entry is read from its 8-bit string: Latin-1 only
     for (ix, t) in &wide_new {
         if !wide_done.contains(ix) && !t.chars().all(|c| (c as u32) < 256) {
