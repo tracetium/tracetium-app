@@ -899,4 +899,31 @@ fn a_pad_with_its_hole_off_the_middle_is_drawn_so() {
         seen += 1;
     }
     assert!(seen > 0, "the pad is drawn");
+/// An elliptical arc ended beside its place: its angles are the directions of its ends from the centre, not the
+/// parameter of the ellipse. Measured with the radii 400 and 250: the end at 30 degrees is 294 right of the centre
+/// and 170 above it.
+#[test]
+fn an_elliptical_arc_ends_in_the_direction_of_its_angle() {
+    for (from, to, first, last, over_the_top) in [
+        (0.0, 30.0, (400.0, 0.0), (294.0, 170.0), false),
+        (30.0, 180.0, (294.0, 170.0), (-400.0, 0.0), true),
+        (210.0, 330.0, (-294.0, -170.0), (294.0, -170.0), false),
+        (0.0, 360.0, (400.0, 0.0), (400.0, 0.0), true),
+        (90.0, 90.0, (0.0, 250.0), (0.0, 250.0), true),
+    ] {
+        let mut o = at(1, SchKind::EllipticalArc, 1000.0, 1000.0);
+        (o.radius, o.radius2) = (mil(400.0), mil(250.0));
+        (o.start_angle, o.end_angle) = (from, to);
+        let scene = painted(&sheet(vec![o]));
+        let points: Vec<_> = scene.paths.iter().flat_map(|p| &p.points).collect();
+        let near = |p: &(f64, f64), q: (f64, f64)| {
+            (p.0 - 1000.0 - q.0).abs() < 1.0 && (p.1 - 1000.0 - q.1).abs() < 1.0
+        };
+        assert!(near(points[0], first), "{from}: {:?}", points[0]);
+        let end = points.last().unwrap();
+        assert!(near(end, last), "{to}: {end:?}");
+        // the drawn points stand up to 6 degrees apart, 1.4 of 250 below the top
+        let top = points.iter().map(|p| p.1 - 1000.0).fold(-250.0, f64::max);
+        assert_eq!(top > 248.0, over_the_top, "{from} {to}: {top}");
+    }
 }
