@@ -18,6 +18,7 @@ mod pcbwrite_origin;
 mod pcbwrite_params;
 mod pcbwrite_remove;
 mod pcbwrite_rules;
+mod polygon_name;
 pub mod project;
 pub mod records;
 pub mod sample;
