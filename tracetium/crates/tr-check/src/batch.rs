@@ -266,8 +266,6 @@ pub fn starved_thermal_findings(board: &Board, percent: u32, parallel: bool) -> 
         return Vec::new();
     }
     let view = pour_view(&board.within_reach().0);
-    let mut g = tr_geom::model::from_model(&view);
-    let view = pour_view(board);
     let mut g = geometry_with_texts(&view);
     let rule = tr_geom::model::ModelClearance::new(&view);
     let mut scratch = tr_model::BoardBuilder::from_board(view);
@@ -1281,7 +1279,6 @@ pub fn run_batch(
         if geo.necks {
             res.warnings.extend(too_large_pours(board));
         }
-        let g = match geometry {
         let mut g = match geometry {
             Some(g) => {
                 let regions = owner.keys().map(|id| ObjectId(*id));
