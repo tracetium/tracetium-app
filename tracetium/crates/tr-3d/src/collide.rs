@@ -22,8 +22,9 @@ const LEAF: usize = 4;
 /// inside each other.
 const CORE_POINTS: usize = 48;
 
-/// A shell with free edges is a sheet, not a body, when its faces leave more than this share of its area open.
-const OPEN: f64 = 0.01;
+/// A shell with free edges is a sheet, not a body, when its faces add up to more than this share of its area: 1 for a
+/// flat face. A plate of 10 × 10 × 2 mm without one wall has 0.56 at most and stays a body.
+const SHEET: f64 = 0.9;
 
 /// Directions of the rays that decide whether a point is inside. Askew, so they rarely run along a face or edge.
 const RAYS: [V3; 3] = [
@@ -176,9 +177,9 @@ impl Faces {
         self.sum = self.sum + n;
     }
 
-    /// Small gaps, as neighbouring faces of a model often have, leave it a body.
-    fn open(&self) -> bool {
-        !self.free.is_empty() && self.sum.len() > OPEN * self.area
+    /// Whether the shell is nearly flat. Models often have small gaps or miss a wall; those are bodies.
+    fn is_sheet(&self) -> bool {
+        !self.free.is_empty() && self.sum.len() > SHEET * self.area
     }
 }
 
@@ -229,7 +230,7 @@ impl Solid {
                 Tri { p, shell }
             })
             .collect();
-        let sheets = faces.into_iter().filter(|(_, f)| f.open());
+        let sheets = faces.into_iter().filter(|(_, f)| f.is_sheet());
         let sheets = sheets.map(|(shell, _)| shell).collect();
         let mut nodes = Vec::new();
         if !tris.is_empty() {
@@ -782,6 +783,22 @@ mod tests {
         let b = block([0.0; 3], [4.0, 4.0, 4.0]);
         let hit = overlap((&a, &HERE), (&b, &shift(3.0, 3.0, 1.0))).unwrap();
         assert!((hit.depth - 1.0).abs() < 1e-6, "{hit:?}");
+    }
+
+    /// Models without a bottom face, or with a wall that was not converted.
+    #[test]
+    fn a_body_without_one_wall_is_a_body() {
+        let pin = block([4.3, 4.6, 0.0], [5.3, 5.6, 20.0]);
+        for height in [2.0, 10.0] {
+            for wall in 0..6 {
+                let mut t = cuboid([0.0; 3], [10.0, 10.0, height]);
+                t.drain(2 * wall..2 * wall + 2);
+                let body = Solid::new(t);
+                let at = |z: f64| overlap((&body, &HERE), (&pin, &shift(0.0, 0.0, z)));
+                assert!(at(height - 1.0).is_some(), "{height} {wall}");
+                assert_eq!(at(height + 0.5), None, "{height} {wall}");
+            }
+        }
     }
 
     /// No corner of either plate is inside the other one.
