@@ -307,6 +307,28 @@ impl EdgeIndex {
     }
 }
 
+/// Identity of the copper of a chunk or of a whole indexed area: the edge
+/// index is built anew whenever the rings change, and holding it keeps its
+/// address from being used again.
+#[derive(Clone, Debug)]
+pub(crate) enum ChunkKey {
+    Tile(Arc<EdgeGrid>),
+    Whole(Arc<EdgeIndex>),
+}
+
+impl ChunkKey {
+    pub fn same(&self, o: &ChunkKey) -> bool {
+        match (self, o) {
+            (ChunkKey::Tile(a), ChunkKey::Tile(b)) => Arc::ptr_eq(a, b),
+            (ChunkKey::Whole(a), ChunkKey::Whole(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+}
+
+/// First ring, number of rings, bbox and identity of a chunk.
+pub(crate) type ChunkSpan = (u32, u32, Option<BBox>, Option<ChunkKey>);
+
 /// Circular arc core: centre, radius, start angle and CCW sweep (radians,
 /// 0 < sweep <= 2π), plus a fine polyline used for witness locations only.
 #[derive(Clone, Debug)]
@@ -661,6 +683,46 @@ impl Core {
         true
     }
 
+    /// Chunks of a chunked area core: first ring, number of rings, bbox and
+    /// the identity of their copper (`None` for any other core).
+    pub(crate) fn chunk_keys(&self) -> Option<Vec<ChunkSpan>> {
+        match self.edges.as_deref() {
+            Some(EdgeIndex::Chunked(cs)) => Some(
+                cs.iter()
+                    .map(|c| (c.ring0, c.n, c.bb, c.grid.clone().map(ChunkKey::Tile)))
+                    .collect(),
+            ),
+            _ => None,
+        }
+    }
+
+    /// Identity of the copper of an indexed core.
+    pub(crate) fn whole_key(&self) -> Option<ChunkKey> {
+        self.edges.clone().map(ChunkKey::Whole)
+    }
+
+    /// Area edges whose bbox meets `b`, with their ring.
+    pub(crate) fn edges_near(&self, b: BBox, mut f: impl FnMut(u32, Pt, Pt)) {
+        let CoreKind::Area(rings) = &self.kind else {
+            return;
+        };
+        if let Some(ix) = &self.edges {
+            ix.locate(b, |ri, i| {
+                let (p, q) = self.area_edge(ri, i);
+                f(ri, p, q);
+            });
+            return;
+        }
+        for (ri, ring) in rings.iter().enumerate() {
+            for i in 0..ring.len() {
+                let (p, q) = (ring[i], ring[(i + 1) % ring.len()]);
+                if BBox::of_points(&[p, q]).intersects(&b) {
+                    f(ri as u32, p, q);
+                }
+            }
+        }
+    }
+
     fn n_edges(&self) -> usize {
         match &self.kind {
             CoreKind::Point(_) | CoreKind::Seg(..) => 1,
@@ -706,15 +768,31 @@ impl Core {
     /// cores cast the ray towards the nearest bbox side (±x / ±y), so only
     /// the edges near that short ray are tested.
     pub fn area_contains(&self, p: Pt) -> bool {
+        let mut inside = false;
+        self.cast(p, |_| inside = !inside);
+        inside
+    }
+
+    /// The ray behind [`Core::area_contains`]: calls `hit` with the ring of
+    /// every area edge that a ray from `p` crosses.
+    pub(crate) fn cast(&self, p: Pt, mut hit: impl FnMut(u32)) {
         let CoreKind::Area(rings) = &self.kind else {
-            return false;
+            return;
         };
         let Some(ix) = &self.edges else {
-            return point_in_rings(p, rings);
+            for (ri, ring) in rings.iter().enumerate() {
+                let n = ring.len();
+                for i in 0..n {
+                    if crossing_right(p, ring[(i + 1) % n], ring[i]) {
+                        hit(ri as u32);
+                    }
+                }
+            }
+            return;
         };
         let bb = self.core_bbox();
         if p.x < bb.min.x || p.x > bb.max.x || p.y < bb.min.y || p.y > bb.max.y {
-            return false;
+            return;
         }
         // ray direction: 0 = +x, 1 = -x, 2 = +y, 3 = -y; map to the +x case
         let dists = [
@@ -755,14 +833,12 @@ impl Core {
             ),
         };
         let mp = map(p);
-        let mut inside = false;
         ix.locate(seg, |ri, i| {
             let (a, b) = self.area_edge(ri, i);
             if crossing_right(mp, map(a), map(b)) {
-                inside = !inside;
+                hit(ri);
             }
         });
-        inside
     }
 
     /// Upper bound of the core distance from point `p` to this (indexed) core's edges.
@@ -804,7 +880,7 @@ impl Core {
         }
     }
 
-    fn any_point(&self) -> Pt {
+    pub(crate) fn any_point(&self) -> Pt {
         match &self.kind {
             CoreKind::Point(p) => *p,
             CoreKind::Seg(a, _) => *a,
