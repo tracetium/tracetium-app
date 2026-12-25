@@ -1,7 +1,11 @@
-//! The setup of the power network analysis for an assistant (docs/pdn-ui.md, section 4): `power_get_setup` and
-//! `power_set_setup`. The setup lives in one place, the same one the Power Network panel edits; nothing is kept here.
+//! The power network analysis for an assistant (docs/pdn-ui.md, section 4): `power_get_setup` and `power_set_setup`,
+//! and the impedance of a rail ([`impedance`]). The setup lives in one place, the same one the Power Network panel
+//! edits; nothing is kept here.
 
 mod change;
+mod impedance;
+mod impedance_change;
+mod impedance_tools;
 #[cfg(test)]
 mod tests;
 
@@ -31,19 +35,32 @@ const PERCENT: f64 = 1e4;
 /// Stored steps of one °C (stored in thousandths) and of one µm (stored in nm).
 const MILLI: f64 = 1e3;
 
+pub(crate) use impedance::{finish, running, start, Job};
+pub(crate) use impedance_tools::tools as impedance_tools;
+
 /// The setup tools session.rs hands to [`call`] (one shared dispatch arm, G23 ceiling of session.rs).
 pub fn handles(name: &str) -> bool {
-    matches!(name, "power_get_setup" | "power_set_setup")
+    matches!(
+        name,
+        "power_get_setup" | "power_set_setup" | "power_get_impedance" | "power_set_impedance"
+    ) || calculates(name)
+}
+
+/// The tools that wait for the worker thread.
+pub fn calculates(name: &str) -> bool {
+    matches!(name, "power_run_impedance" | "power_propose_capacitors")
 }
 
 /// Runs the setup tool `name` (one of [`handles`]).
 pub fn call(app: &mut TracetiumApp, name: &str, args: &Value) -> ToolResult {
     let p = app.project.as_ref().ok_or_else(no_project)?;
     let board = board_doc(p, args)?;
-    if name == "power_set_setup" {
-        set_setup(app, &board, args)
-    } else {
-        get_setup(app, &board, args)
+    match name {
+        "power_set_setup" => set_setup(app, &board, args),
+        "power_get_setup" => get_setup(app, &board, args),
+        "power_set_impedance" => impedance_change::set(app, &board, args),
+        "power_get_impedance" => impedance::get(app, &board, args),
+        _ => impedance::run(app, name, args),
     }
 }
 
@@ -86,9 +103,13 @@ fn get_setup(app: &mut TracetiumApp, board: &str, args: &Value) -> ToolResult {
 
 fn set_setup(app: &mut TracetiumApp, board: &str, args: &Value) -> ToolResult {
     let mut refused = None;
+    let mut impedance_dropped = Vec::new();
     let made = app.edit_power_setup(board, STEP, |net, basis, ids| {
         match change::changed(net, &basis.netlist, args, ids) {
             Ok(new) => {
+                let gone = net.impedance.iter().map(|z| z.supply);
+                let gone = gone.filter(|id| new.impedance_of(*id).is_none());
+                impedance_dropped = gone.map(|id| net_name(net, id)).collect();
                 *net = new;
                 Ok(())
             }
@@ -103,9 +124,17 @@ fn set_setup(app: &mut TracetiumApp, board: &str, args: &Value) -> ToolResult {
     let mut data = setup_json(&view(app, board)?);
     data.insert("changed".into(), json!(made));
     data.insert("undo".into(), if made { json!(STEP) } else { Value::Null });
+    data.insert("impedance_dropped".into(), json!(impedance_dropped));
     about_file(app, board, &mut data);
     let text = if made {
-        format!("{board}: the power analysis setup was changed (one undo step: {STEP})")
+        let lost = match impedance_dropped.is_empty() {
+            true => String::new(),
+            false => format!(
+                "; the impedance input of {} went with it",
+                impedance_dropped.join(", ")
+            ),
+        };
+        format!("{board}: the power analysis setup was changed (one undo step: {STEP}){lost}")
     } else {
         format!("{board}: the setup was like this already – nothing was changed")
     };
@@ -256,6 +285,13 @@ fn setup_json(v: &View) -> Map<String, Value> {
             "plating_um": in_unit(doc.copper.plating_nm, MILLI)}),
     );
     m.insert("detail".into(), json!(doc.detail.as_str()));
+    let mut stated: Vec<_> = doc.impedance.iter().collect();
+    stated.sort_by(|a, b| natural(&net_name(doc, a.supply), &net_name(doc, b.supply)));
+    let stated = stated.into_iter().map(|z| {
+        json!({"rail": net_name(doc, z.supply), "return": z.ret.map(|r| net_name(doc, r)),
+            "load": z.load.as_ref().map(|c| &c.designator)})
+    });
+    m.insert("impedance".into(), stated.collect());
     m.insert("complete".into(), json!(missing.is_empty()));
     m.insert("missing".into(), json!(missing));
     m.insert("notes".into(), json!(v.notes));

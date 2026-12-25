@@ -17,7 +17,7 @@ already known, and without a surprise: nothing runs by itself (D-049), nothing i
 | current arrows, probe | heat of the copper fed back into its temperature | thermal simulation |
 | tables of pins, vias, rails, violations | comparison of two runs, what-if edits | automatic changes of copper |
 | report file, MCP tools | map in the 3D view | |
-| impedance over frequency against a target, proposal of capacitors (section 3.10) | impedance in MCP | package and die of the load |
+| impedance over frequency against a target, proposal of capacitors (section 3.10), MCP tools for both | | package and die of the load |
 
 Release (maintainer, 2026-12-23): Nightly first; part of a public release only after a check on a real board.
 
@@ -173,6 +173,7 @@ without a limit.
 | Z9 | The proposal says per capacitor its resonance and the worst place before and after it, what was tried and not needed, and from which frequency no part at these places can help. A target that is not reached is said, never as proof that there is no solution. The chart shows the rail with the proposal dashed | K: board and setup are the same before and after |
 | Z10 | `Write Report…` writes `Project Outputs for <project>/Impedance - <board>.html` with every rail whose result fits: chart, bands above the target, parts, proposal, assumptions, formulas. The page of section 3.9 holds the same section. An outdated rail is not written; Messages names it | K, S: the file exists and holds the proposal; without a result of now the button is disabled |
 | Z11 | A new result scrolls to the chart; drawing the panel never changes the setup | K |
+| Z12 | A rail whose impedance is outdated is named in the report instead of shown; a proposal says what it does not check | K |
 
 Limits of the model, said beside the button: the supply and the return are one pair of planes, taken as a rectangle of the
 same area; other layers, slots, and the package and die of the load are not in it.
@@ -185,12 +186,16 @@ Names and answers follow `docs/mcp.md`: board coordinates in mm, one undo step p
 |---|---|---|---|
 | `power_get_setup` | rails, devices, limits, proposals with their reason, which limits are estimates, what is still missing | the panel, steps 1 to 3 | a board without setup answers with proposals and an empty rail list |
 | `power_set_setup` | sets rails, devices and limits; only what is named changes | editing the panel | one undo step; an unknown net or pin is refused by name, nothing changes |
+| `power_get_impedance` | input, missing values and results of a rail, outdated ones marked | Impedance part (section 3.10) | reading makes no setup and no step |
+| `power_set_impedance` | changes the input of a rail; only what is named changes | its fields | one undo step; an unknown name is refused, nothing changes |
+| `power_run_impedance` | reads the board and calculates; the answer comes when the worker is done | Calculate Impedance | the numbers of the panel; a missing value is named and nothing is calculated; a cancel is told |
+| `power_propose_capacitors` | the capacitor proposal with reasons | Propose Capacitors | the proposal of the panel; board and setup stay as they are |
 | `power_analyse` | runs the DC analysis, returns rails, violations, assumptions and the worst 20 pins and vias | Run Analysis | same numbers as the panel; missing data is an error that lists every missing item |
 | `power_result` | more rows of a table, or voltage and density at a point | tables, probe | `outdated: true` after a change of the board |
 | `power_show_map` | shows a map on a layer, so that the picture tool can look at it | map switch | the panel shows the chosen map |
 
-`power_analyse` runs only on request, like the button. A reply never calls a rail good when no limit is set,
-and it says when the verdict rests on an estimate.
+`power_analyse`, `power_result` and `power_show_map` do not exist yet. `power_analyse` runs only on request, like the
+button. A reply never calls a rail good when no limit is set, and it says when the verdict rests on an estimate.
 
 ## 5. Texts that protect the user
 

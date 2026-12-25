@@ -15,15 +15,15 @@ use tr_pdn_tree::settings::{
 use super::{net_name, MICRO, MILLI, NANO, PERCENT};
 use crate::session::ToolError;
 
-type Object = Map<String, Value>;
-type Outcome<T> = Result<T, ToolError>;
+pub(super) type Object = Map<String, Value>;
+pub(super) type Outcome<T> = Result<T, ToolError>;
 
 /// Terminal keys of the call; every kind of device has some of them.
 const TERMINALS: [&str; 8] = [
     "pos", "neg", "in_pos", "in_neg", "out_pos", "out_neg", "a", "b",
 ];
 
-fn invalid(message: impl Into<String>) -> ToolError {
+pub(super) fn invalid(message: impl Into<String>) -> ToolError {
     ToolError::new("invalid", message)
 }
 
@@ -112,7 +112,7 @@ fn device_name(d: &PowerDevice) -> String {
     format!("{} ({})", d.component.designator, d.kind.as_str())
 }
 
-fn objects<'a>(args: &'a Value, key: &str) -> Vec<&'a Object> {
+pub(super) fn objects<'a>(args: &'a Value, key: &str) -> Vec<&'a Object> {
     args.get(key)
         .and_then(Value::as_array)
         .map(|list| list.iter().filter_map(Value::as_object).collect())
@@ -125,7 +125,7 @@ fn names<'a>(args: &'a Value, key: &str) -> Vec<&'a str> {
         .unwrap_or_default()
 }
 
-fn text<'a>(o: &'a Object, key: &str) -> &'a str {
+pub(super) fn text<'a>(o: &'a Object, key: &str) -> &'a str {
     o.get(key).and_then(Value::as_str).unwrap_or_default()
 }
 
@@ -200,7 +200,10 @@ fn known_names(base: &PowerNetwork, netlist: &Netlist, args: &Value) -> Outcome<
     })
 }
 
-fn component<'n>(netlist: &'n Netlist, designator: &str) -> Option<&'n CompiledComponent> {
+pub(super) fn component<'n>(
+    netlist: &'n Netlist,
+    designator: &str,
+) -> Option<&'n CompiledComponent> {
     netlist
         .components
         .iter()
@@ -590,7 +593,7 @@ impl DeviceCall<'_> {
 
 /// A number of the call in steps of the stored unit (`per_unit` steps make 1). A number is never turned into 0
 /// or cut off silently.
-fn stored(v: &Value, per_unit: f64) -> Result<Option<i64>, String> {
+pub(super) fn stored(v: &Value, per_unit: f64) -> Result<Option<i64>, String> {
     /// Every integer up to this size is exact as `f64`; the settings file has the same bound.
     const MAX: f64 = 9_007_199_254_740_992.0;
     if v.is_null() {

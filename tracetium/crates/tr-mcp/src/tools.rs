@@ -21,15 +21,15 @@ pub struct ToolDef {
     pub edits: bool,
 }
 
-fn obj(props: Value, required: &[&str]) -> Value {
+pub(crate) fn obj(props: Value, required: &[&str]) -> Value {
     json!({"type": "object", "properties": props, "required": required, "additionalProperties": false})
 }
 
-fn out(props: Value) -> Value {
+pub(crate) fn out(props: Value) -> Value {
     json!({"type": "object", "properties": props})
 }
 
-fn paging() -> (Value, Value) {
+pub(crate) fn paging() -> (Value, Value) {
     (
         json!({"type": "integer", "minimum": 0, "description": "Index of the first item (default 0)"}),
         json!({"type": "integer", "minimum": 1, "maximum": 1000, "description": "Most items returned (default 200)"}),
@@ -111,7 +111,7 @@ fn power_output(more: Value) -> Value {
     let mut props = json!({"board": {"type": "string"}, "setup_document": {"type": "string"},
         "unsaved": {"type": "boolean"}, "on_disk": {"type": "boolean"}, "rails": objects, "devices": objects,
         "ignored": texts, "limits": {"type": "object"}, "copper": {"type": "object"}, "detail": {"type": "string"},
-        "missing": texts, "notes": texts, "complete": {"type": "boolean"}});
+        "missing": texts, "notes": texts, "complete": {"type": "boolean"}, "impedance": objects});
     if let (Some(all), Value::Object(more)) = (props.as_object_mut(), more) {
         all.extend(more);
     }
@@ -137,7 +137,7 @@ pub fn all() -> Vec<ToolDef> {
             )
         })
         .collect();
-    vec![
+    let mut tools = vec![
         ToolDef {
             name: "get_status",
             title: "Application status",
@@ -418,16 +418,18 @@ pub fn all() -> Vec<ToolDef> {
         ToolDef {
             name: "power_get_setup",
             title: "Setup of the power analysis",
-            description: "The setup of the power analysis of a board (the one the Power Analysis panel of Tools › \
-                Power Analysis… edits): rails (net, role supply / ground / \
-                not_power; a supply also has its nominal voltage_v and the current its loads draw – total_a, or \
-                at_least_a with the devices whose current is unknown), devices (source, regulator, load, series part; \
-                id, pins per net, values – null = not given, never 0), ignored components, limits (state estimate = \
-                filled in by the program with a reason and not confirmed by the user, set, off), copper \
-                (temperature_assumed = nobody gave it) and detail. missing = what is still needed or does not fit the \
-                design before anything can be computed, complete = there is no such point, notes = worth a look. proposals = nets that look like power nets and are not in the setup, with the \
-                reasons; name_only = nothing but the name speaks for it: ask the user before you take it in. A board \
-                without a setup answers with empty rails and the proposals. Nothing is computed or changed.",
+            description: "The setup of the power analysis of a board (the one the Power Analysis panel of Tools › Power \
+                Analysis… edits): rails (net, role supply / ground / not_power; a supply also has its nominal \
+                voltage_v and the current its loads draw – total_a, or at_least_a with the devices whose current is \
+                unknown), devices (source, regulator, load, series part; id, pins per net, values – null = not \
+                given, never 0), ignored components, limits (state estimate = filled in by the program with a reason \
+                and not confirmed by the user, set, off), copper (temperature_assumed = nobody gave it) and detail. \
+                missing = what is still needed or does not fit the design before anything can be computed, complete \
+                = there is no such point, notes = worth a look. impedance = the supplies with an impedance input \
+                (power_get_impedance shows it). proposals = nets that look like power nets and are not in the setup, \
+                with the reasons; name_only = nothing but the name speaks for it: ask the user before you take it \
+                in. A board without a setup answers with empty rails and the proposals. Nothing is computed or \
+                changed.",
             input: obj(json!({"document": {"type": "string", "description": "Board document when the project has several"},
                 "offset": offset, "limit": limit}), &[]),
             output: power_output(json!({"proposals": {"type": "array", "items": {"type": "object"}},
@@ -438,17 +440,18 @@ pub fn all() -> Vec<ToolDef> {
         ToolDef {
             name: "power_set_setup",
             title: "Change the setup of the power analysis",
-            description: "Changes the setup of the power analysis of a board; only what is named changes, everything \
-                in one undo step (Power Analysis Setup). An unknown net, component or pin is refused by its name and \
+            description: "Changes the setup of the power analysis of a board; only what is named changes, everything in one \
+                undo step (Power Analysis Setup). An unknown net, component or pin is refused by its name and \
                 nothing changes. rails: role undecided takes a net out of the setup (its devices must go in the same \
                 call). devices: without id a new device (designator and kind needed), with id a change of that one, \
                 with id and remove it goes. Terminals: source and load pos + neg, regulator in_pos, in_neg, out_pos, \
                 out_neg, series a + b; a terminal without pins takes every pin of the component on that net, and its \
                 net must be a rail of the setup or of this call. A part that feeds or loads several rails is one \
-                device per rail. Values are plain numbers in the unit of their name; null = not given. Never invent a \
-                current, voltage or resistance: leave it out and tell the user what is missing. A series part \
+                device per rail. Values are plain numbers in the unit of their name; null = not given. Never invent \
+                a current, voltage or resistance: leave it out and tell the user what is missing. A series part \
                 needs drop_v 0 unless it has a fixed drop (a diode). limits: a number, \"confirm\" (the user agrees \
-                with the estimate), \"estimate\" or \"off\". The setup is a file of its own beside the project; no \
+                with the estimate), \"estimate\" or \"off\". A supply that leaves or changes its role loses its \
+                impedance input: impedance_dropped names it. The setup is a file of its own beside the project; no \
                 design file changes. save, undo and redo take setup_document as their document. Returns the setup as \
                 power_get_setup, without proposals.",
             input: obj(json!({"document": {"type": "string", "description": "Board document when the project has several"},
@@ -468,7 +471,8 @@ pub fn all() -> Vec<ToolDef> {
                     "plating_um": {"type": ["number", "null"], "exclusiveMinimum": 0, "maximum": 1000,
                         "description": "Copper on the hole walls, µm"}}), &[]),
                 "detail": {"type": "string", "enum": ["coarse", "normal", "fine"]}}), &[]),
-            output: power_output(json!({"changed": {"type": "boolean"}, "undo": {"type": ["string", "null"]}})),
+            output: power_output(json!({"changed": {"type": "boolean"}, "undo": {"type": ["string", "null"]},
+                "impedance_dropped": {"type": "array", "items": {"type": "string"}}})),
             read_only: false,
             edits: true,
         },
@@ -2281,7 +2285,9 @@ pub fn all() -> Vec<ToolDef> {
             read_only: false,
             edits: true,
         },
-    ]
+    ];
+    tools.extend(crate::power::impedance_tools());
+    tools
 }
 
 /// The `tools/list` entry of a tool.

@@ -3771,6 +3771,8 @@ dependencies = [
  "tr-io-gerber",
  "tr-io-refeda",
  "tr-model",
+ "tr-pdn-ac",
+ "tr-pdn-report",
  "tr-pdn-tree",
  "tr-render",
  "tr-ui",

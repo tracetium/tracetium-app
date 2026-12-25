@@ -85,6 +85,10 @@ are in mm. `document` is the document's path as the project lists it, or simply 
 | `contact_options` | the crimp contacts of a housing (by MPN) that take a wire (cross-section in µm², insulation diameter in mm – both required, no default gauge), with a mixed-plating warning against `mate_plating`, and the reason for every contact that does not fit | – (the contact filter of the harness libraries) |
 | `power_get_setup` | the setup of the power analysis of a board: rails with their nominal voltage and the current their loads draw, sources, regulators, loads and series parts with their pins and values, limits (which ones are only estimates, and why), copper data; what is still missing or no longer fits the design; and the nets that look like power nets, each with its reasons | the Power Analysis panel, steps 1 to 3 (not in the menus of this version) |
 | `power_set_setup` | changes that setup: rails, devices, ignored components, limits, copper data, detail. Only what is named changes, one call is one undo step | editing that panel |
+| `power_get_impedance` | the impedance of a supply rail: the input (return, load, regulators, dielectric, target, capacitor values – which come from the board and which from you), what is missing, and the last results: highest value, frequency ranges above the target, resonances, cautions, whether they are outdated | the Impedance part of the Power Analysis panel |
+| `power_set_impedance` | changes that input; only what is named changes, one call is one undo step | editing that part |
+| `power_run_impedance` | reads the planes and capacitors from the board and calculates; a value nobody gave is named and nothing is calculated | Calculate Impedance |
+| `power_propose_capacitors` | searches which capacitors at free places of the board bring the rail below its target, with the reason for each; changes nothing | Propose Capacitors |
 | `validate` | compiles the schematics and runs the electrical rules check | Project › Validate PCB Project |
 | `add_existing_document` | adds a document file that already exists (a sheet, a board, a library) to the project | Projects › Add Existing to Project… |
 | `list_library_parts` | components of a schematic library (.SchLib / .IntLib) | the list of Place › Part… |
@@ -349,7 +353,14 @@ Not every edit can be written to those files yet. The rule the assistant can rel
   in the unit of their name (`current_a`: 0.35, not "350mA"). The setup is a file of its own beside the project
   (`<board>.TrPdn`); no design file is changed, and its undo steps are its own: `save`, `undo` and `redo` take that name
   (`setup_document`) as their `document`. `save` without a document saves it too, and `open_project` / `create_project`
-  are refused while it has unsaved changes. These two tools compute nothing: the analysis itself has no tool yet.
+  are refused while it has unsaved changes. These two tools compute nothing: the voltage drop analysis has no tool yet.
+- **The impedance tools show the same numbers as the panel.** `power_run_impedance` never starts with a value missing:
+  the first run reads the board and names what is not there (ESR, ESL, loss tangent …), `null` is "not given". `from_user`
+  tells your values from those of the board, `evidence` why a part was taken as a capacitor. After a change of the board
+  or of a value the old result stays, marked `outdated`. The calculation runs beside the window and Esc or `Cancel`
+  there ends it; the tool then answers with an error. A proposal is a text: package and voltage rating are not checked,
+  and neither the board nor the setup is changed. `model` and `beta` say what the numbers leave out. When
+  `power_set_setup` takes a supply out, its impedance input goes too and `impedance_dropped` names it.
 - **Every change is one undo step.** A tool that changes a document makes exactly one step in that document's undo
   history, with the same name the menu command gives it (annotation: one step per changed sheet). Saving a file cannot be undone – work on a copy of anything
   you cannot recreate.
