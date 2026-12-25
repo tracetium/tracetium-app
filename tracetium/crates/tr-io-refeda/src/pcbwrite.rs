@@ -5485,7 +5485,9 @@ fn write_pcbdoc_on(
                 Rec::Vias => {
                     for id in &structure.add_vias {
                         let v = edited.vias().get(*id).expect("added via");
-                        tail.push((v.id.0, new_via_record(v, &recs, &map)?));
+                        let mut r = new_via_record(v, &recs, &map)?;
+                        masks::new_via_masks(&mut r, v, edited)?;
+                        tail.push((v.id.0, r));
                     }
                 }
                 Rec::Arcs => {
