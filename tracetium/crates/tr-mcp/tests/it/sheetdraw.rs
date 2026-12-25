@@ -422,3 +422,52 @@ fn width_and_fill_come_from_the_call_or_from_the_paused_tool() {
         .iter()
         .any(|o| o["kind"] == "Ellipse" && o["filled"] == false && o["radius_x"] == 100.0));
 }
+
+/// Q-404: a drawn line with end shapes stores the measured keys, in a polyline record, and keeps them in the file.
+#[test]
+fn a_line_with_end_shapes_is_stored_and_read_again() {
+    let mut c = Client::open("draw-ends");
+    c.ok("get_sheet", json!({"document": SCH}));
+    let pts = json!([{"x": 300, "y": 300}, {"x": 800, "y": 300}]);
+    let r = c.ok(
+        "draw_line",
+        json!({"document": SCH, "points": pts, "start_shape": "circle", "end_shape": "solid_arrow",
+            "shape_size": "medium"}),
+    );
+    let look = |o: &Value| {
+        ["start_shape", "end_shape", "shape_size"].map(|k| o[k].as_str().unwrap_or("-").to_string())
+    };
+    assert_eq!(look(&r["object"]), ["circle", "solid_arrow", "medium"]);
+    // no key for what is not there
+    let plain = c.ok(
+        "draw_line",
+        json!({"document": SCH, "points": pts, "start_shape": "none", "end_shape": "tail"}),
+    );
+    assert_eq!(look(&plain["object"]), ["-", "tail", "smallest"]);
+    let keys = |o: &tr_model::sch::SchObject| {
+        ["RECORD", "StartLineShape", "EndLineShape", "LineShapeSize"]
+            .map(|k| o.props.get(k).unwrap_or("-").to_string())
+    };
+    let s = c.sheet(SCH);
+    assert_eq!(keys(s.get(sid(&r)).unwrap()), ["6", "5", "2", "2"]);
+    assert_eq!(keys(s.get(sid(&plain)).unwrap()), ["6", "-", "3", "-"]);
+    c.ok("save", json!({"document": SCH}));
+    let path = c.app.project.as_ref().unwrap().resolve(SCH);
+    let again = tr_io_refeda::schdoc::read_schdoc(&path).unwrap();
+    let ends: Vec<_> = again
+        .objects
+        .iter()
+        .map(keys)
+        .filter(|k| k[2] != "-")
+        .collect();
+    assert_eq!(ends, [["6", "5", "2", "2"], ["6", "-", "3", "-"]]);
+
+    // a size without a shape is refused, and nothing is drawn
+    let before = c.live(SCH);
+    let e = c.err(
+        "draw_line",
+        json!({"document": SCH, "points": pts, "end_shape": "none", "shape_size": "large"}),
+    );
+    assert!(e.to_string().contains("shape_size needs"), "{e}");
+    assert_eq!(c.live(SCH), before);
+}

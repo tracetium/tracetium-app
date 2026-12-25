@@ -86,6 +86,8 @@ pub struct PaintStats {
     /// Lines / polylines drawn dashed, dotted or dash-dot, and the dashes and dots drawn for them (QUEUE Q-228).
     pub styled_lines: usize,
     pub style_marks: usize,
+    /// End shapes (arrow, tail, circle, square) drawn on polylines (QUEUE Q-404, [`crate::line_ends`]).
+    pub line_ends: usize,
     /// Power ports drawn per stored Style ordinal 0…10 (QUEUE Q-056; an unknown ordinal counts as Bar).
     pub power_styles: [usize; 11],
     /// Off Sheet Connectors drawn (QUEUE Q-400).
@@ -1109,6 +1111,25 @@ impl Ctx<'_> {
         self.stats.styled_lines += 1;
         self.stats.style_marks += marks.len();
     }
+    /// The shapes at the ends of a polyline (QUEUE Q-404).
+    fn line_ends(&mut self, o: &SchObject, stroke: Stroke) {
+        for end in crate::line_ends::of(o) {
+            match end {
+                crate::line_ends::Drawn::Strokes(lines) => {
+                    for l in &lines {
+                        self.poly(l, false, stroke, None);
+                    }
+                }
+                crate::line_ends::Drawn::Solid(s) => self.pieces(&s, stroke, stroke.color),
+                crate::line_ends::Drawn::Disc(c, r) => {
+                    let (c, r) = (self.v.to_screen(c), self.v.len(r));
+                    self.shapes.push(Shape::circle_filled(c, r, stroke.color));
+                    self.stats.shapes += 1;
+                }
+            }
+            self.stats.line_ends += 1;
+        }
+    }
     /// The egui family of a sheet font: the document's own face once bound (QUEUE Q-055), else `None` (UI font this
     /// frame, the face is requested); counts the font's styles.
     fn doc_family(&mut self, font: Option<&tr_model::sch::SchFont>) -> Option<egui::FontFamily> {
@@ -1430,6 +1451,7 @@ fn cull_box(sheet: &Sheet, o: &SchObject) -> WRect {
     if o.kind == SchKind::Port {
         r.include(o.location + Point::new(o.radius, o.radius));
     }
+    r = r.inflate(crate::line_ends::reach(o));
     if o.kind == SchKind::ParameterSet {
         // the label starts beside the circle, so its extent is added to this box below
         let reach = mil(crate::directive::REACH_MIL);
@@ -1633,7 +1655,10 @@ fn shapes_of(
                 let s = Stroke::new(width, ink(o, false));
                 cx.poly(&o.points, false, s, None);
             }
-            SchKind::Polyline => cx.styled(o, &o.points, st),
+            SchKind::Polyline => {
+                cx.styled(o, &o.points, st);
+                cx.line_ends(o, st);
+            }
             SchKind::Polygon => {
                 let fill = o.solid.then(|| ink(o, true));
                 cx.poly(&o.points, true, st, fill);

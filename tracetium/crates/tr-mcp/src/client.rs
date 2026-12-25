@@ -1122,7 +1122,7 @@ fn m1_steps(
     let line = peer.tool(
         "draw_line",
         json!({"document": EXTRA, "points": [pt(600.0, 1600.0), pt(900.0, 1900.0), pt(1200.0, 1900.0)],
-            "line_width": "large"}),
+            "line_width": "large", "end_shape": "solid_arrow"}),
     )?;
     let polygon = peer.tool(
         "draw_polygon",
@@ -1146,6 +1146,7 @@ fn m1_steps(
         line["undo"] == "Place Line"
             && line["object"]["kind"] == "Polyline"
             && line["object"]["line_width"] == "large"
+            && line["object"]["end_shape"] == "solid_arrow"
             && polygon["undo"] == "Place Polygon"
             && polygon["object"]["filled"] == true
             && rectangle["undo"] == "Place Rectangle"

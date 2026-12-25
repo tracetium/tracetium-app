@@ -244,7 +244,8 @@ Not every edit can be written to those files yet. The rule the assistant can rel
   make pictures for the reader (a box around a block, an arrow, a divider). A drawn line that touches two pins does
   not join them – only `place_wire` does. Line width (smallest, small, medium, large) and fill are those of the
   window's paused tool unless the call names them; a call does not change what your own next drawing gets. An
-  ellipse, and the whole circle an arc is part of, must lie on the sheet.
+  ellipse, and the whole circle an arc is part of, must lie on the sheet. `draw_line` can end in an arrow, a tail, a
+  circle or a square (`start_shape`, `end_shape`, `shape_size`).
 - **What is left to route.** `get_board` with part `connections` lists the connection lines the window draws:
   every pair of points of a net that copper does not join yet, and `to_route` – 0 means the board is routed.
   Hiding lines (`set_net`, `set_connections`) changes the picture only: hidden lines stay in that list, marked,

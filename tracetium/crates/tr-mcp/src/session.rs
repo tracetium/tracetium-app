@@ -12,6 +12,7 @@ mod move_objects;
 mod off_sheet;
 mod params;
 use params::set_parameter;
+mod line_ends;
 mod pour_follow;
 mod text_frame;
 mod title_block;
@@ -682,6 +683,7 @@ fn sch_object(sheet: &Sheet, o: &SchObject) -> Value {
             "line_width".into(),
             json!(DRAW_WIDTHS[usize::from(o.line_width.min(3))]),
         );
+        line_ends::describe(o, &mut m);
         if !matches!(o.kind, SchKind::Polyline | SchKind::Arc) {
             m.insert("filled".into(), json!(o.solid));
         }
@@ -2372,15 +2374,10 @@ fn draw_shape(app: &mut TracetiumApp, args: &Value, kind: Draw) -> ToolResult {
         Draw::Arc => (4, "arc"),
     };
     let mut d = app.sheet_defaults.clone();
-    if let Some(w) = args.get("line_width").and_then(Value::as_str) {
-        let Some(i) = DRAW_WIDTHS.iter().position(|n| n.eq_ignore_ascii_case(w)) else {
-            return Err(ToolError::new(
-                "invalid",
-                format!("line_width {w:?} is not one of {}", DRAW_WIDTHS.join(", ")),
-            ));
-        };
+    if let Some(i) = line_ends::word(args, "line_width", &DRAW_WIDTHS)? {
         d.draw_width[k] = i as u8;
     }
+    let ends = line_ends::keys(args)?;
     if let Some(f) = args.get("filled").and_then(Value::as_bool) {
         if (1..=3).contains(&k) {
             d.draw_solid[k - 1] = f;
@@ -2423,7 +2420,11 @@ fn draw_shape(app: &mut TracetiumApp, args: &Value, kind: Draw) -> ToolResult {
                 }
                 tr_ui::place::draw_polygon(ed, &pts, &d)
             } else {
-                tr_ui::place::draw_line(ed, &pts, &d)
+                tr_ui::place::draw_line_with(ed, &pts, &d, |o| {
+                    for (key, v) in ends {
+                        o.props.set(key, v.to_string());
+                    }
+                })
             }
         }
         Draw::Rectangle => {

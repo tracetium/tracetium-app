@@ -16,6 +16,7 @@ pub mod board_pick;
 pub mod board_sink;
 pub mod directive;
 pub mod harness;
+pub mod line_ends;
 pub mod linestyle;
 pub mod net_colours;
 pub mod net_label;

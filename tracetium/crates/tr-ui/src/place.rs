@@ -607,11 +607,23 @@ pub fn draw_line(
     pts: &[Point],
     d: &crate::SheetPlaceDefaults,
 ) -> Option<SchId> {
+    draw_line_with(ed, pts, d, |_| {})
+}
+
+/// [`draw_line`] with Properties set on the new line before it is placed (the end shapes of the MCP tool) – still one
+/// undo step "Place Line".
+pub fn draw_line_with(
+    ed: &mut SheetEditor,
+    pts: &[Point],
+    d: &crate::SheetPlaceDefaults,
+    style: impl FnOnce(&mut SchObject),
+) -> Option<SchId> {
     if pts.len() < 2 {
         return None;
     }
     let mut o = new::polyline(pts);
     crate::apply_draw_defaults(&mut o, d, 0);
+    style(&mut o);
     Some(ed.add(o, "Place Line"))
 }
 
