@@ -732,6 +732,8 @@ fn ink_to_edge(
         found,
         out,
     );
+}
+
 /// The strip of width `d` between the openings of `pair` belongs to one joined opening (measured in RefEDA 26.10.1):
 /// one of the two is a pad or via and a fill or track on the mask layer touches both, however much of the strip is
 /// left; or it touches one, ends closer to the other than `d` and has a row of its own there. Regions and arcs on the
