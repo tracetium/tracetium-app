@@ -8827,6 +8827,7 @@ impl TracetiumApp {
                 }
                 ui.close();
             }
+            self.assembly_view_items(ui);
             ui.separator();
             // Q-147 (P-env-0136): the zoom commands of the active sheet or board (also the Z menu at the pointer)
             let zdoc = self.active_doc.clone().filter(|d| {

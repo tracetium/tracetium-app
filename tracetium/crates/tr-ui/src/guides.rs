@@ -27,7 +27,7 @@ pub enum Needs {
     Project,
     Sheet,
     Board,
-    /// A guide that begins with an empty window and makes an assembly: its later steps work on that assembly.
+    /// The menus of the guide work on an assembly. Its first step makes one or says to open one, so there is no note.
     Assembly,
 }
 
@@ -345,6 +345,15 @@ pub const GROUPS: &[Group] = &[
                     ],
                 ),
                 GuideAction::NewAssembly,
+            ),
+            g(
+                "Look at an assembly",
+                Needs::Assembly,
+                &[
+                    s("Click the tab of an open assembly. The keys are the ones of a board.", &[]),
+                    s("The boards as blocks, their connections as lines:", &["View", "Block View  2"]),
+                    s("The boards placed in space:", &["View", "3D  3"]),
+                ],
             ),
             with(
                 g(
