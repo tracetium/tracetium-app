@@ -19,6 +19,7 @@ mod paste_array_scripts;
 mod region_scripts;
 mod report_scripts;
 mod reposition_scripts;
+mod paste_between_scripts;
 mod save_scripts;
 mod select_scripts;
 mod sheet_from_scripts;
@@ -45,6 +46,7 @@ pub(super) const MODULES: &[Lookup] = &[
     lib_update_scripts::script,
     paste_array_scripts::script,
     make_pcblib_scripts::script,
+    paste_between_scripts::script,
     placetab_scripts::script,
     reposition_scripts::script,
     report_scripts::script,

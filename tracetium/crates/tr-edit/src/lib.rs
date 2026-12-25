@@ -23,7 +23,10 @@ pub mod paste_array;
 pub mod was;
 pub mod wiring;
 pub use assembly::{AssemblyCommand, AssemblyEditor, AssemblyTxn};
-pub use board::{next_free_designator, BoardClip, BoardEditor, ClipComponent, PasteOptions};
+pub use board::{
+    next_free_designator, BoardClip, BoardEditor, ClipComponent, ClipOrigin, ClipSource,
+    PartRecords, PasteOptions,
+};
 pub use contacts::{connection_points, ContactChange};
 pub use paste_array::{PasteArray, Pasted, Spread};
 
