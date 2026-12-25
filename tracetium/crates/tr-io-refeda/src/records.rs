@@ -117,6 +117,8 @@ pub(crate) fn cp1252_encode(c: char) -> Option<u8> {
 /// Can a text that a record holds as Windows-1252 bytes only (a pad designator) have the character `c`?
 pub fn in_code_page(c: char) -> bool {
     c != '\0' && cp1252_encode(c).is_some()
+}
+
 /// Why [`write_text_record`] cannot hold `p`: a "|" would start the next field and a NUL ends the record, so the rest
 /// of the text would be lost without a word. `what` names the object in the message.
 pub(crate) fn check_text_record(p: &Props, what: &str) -> crate::Result<()> {

@@ -119,7 +119,6 @@ pub mod project_windows;
 pub mod projopts;
 pub mod propfield;
 pub mod sheet_from;
-pub(crate) use propfield::{prop_text, prop_value, text_reason, TextLimits};
 pub(crate) use propfield::{prop_text, prop_value, sheet_text, text_reason, TextLimits};
 pub mod reader_notes;
 pub mod recent;
