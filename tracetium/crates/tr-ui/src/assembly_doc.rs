@@ -222,7 +222,7 @@ pub struct AssemblyDoc {
     pub(crate) reveal: bool,
     status: BTreeMap<OurId, BoardStatus>,
     /// What was read from the board document of each board entry (`Err` = why it was not read).
-    read: BTreeMap<OurId, Result<BoardRead, String>>,
+    pub(crate) read: BTreeMap<OurId, Result<BoardRead, String>>,
     /// Per harness entry: its harness file as read last ([`crate::assembly_harness`]).
     pub(crate) harness_read: check::Harnesses,
     connector_status: BTreeMap<OurId, ConnectorStatus>,

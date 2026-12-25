@@ -16,6 +16,8 @@
 //!   double-click or right-click › Placement… brings its Properties › Placement to the front; hovering names it.
 //! * An empty view carries the button that fills it (`+ Add Board Project…`, `Reload Boards`).
 //! * Boards and parts that run into each other are red and named in a line under the view ([`assembly_collide`]).
+//! * Cables of harnesses run between their connectors around everything else ([`crate::assembly_cables`]); a click on
+//!   one selects its harness.
 //! * AccessKit: one node `Assembly 3D view` whose value is `2 boards, bounds X a..b Y c..d Z e..f mm · yaw … pitch …`
 //!   (millimetres of the assembly) for screen readers, the ui-script and the app tests.
 //!
@@ -29,6 +31,7 @@ use std::sync::Arc;
 use tr_model::assembly::{Transform, ROTATION_ONE};
 use tr_model::our_id::OurId;
 
+use crate::assembly_cables::{Cables, Tube};
 use crate::assembly_collide::{self, BoardSolids, Checker, Collision, Setup};
 use crate::assembly_doc::{AssemblyDoc, DocReply, MenuCmd};
 use crate::board_models::{missing_details, missing_text, BoardModels};
@@ -302,6 +305,7 @@ pub struct Assembly3d {
     /// The boards as they are placed now, for the collisions.
     solids: Vec<assembly_collide::Placed>,
     collisions: Checker,
+    cables: Cables,
     /// The collision that was clicked last.
     shown: Option<Collision>,
     /// Parts without a 3D model, with their board.
@@ -343,6 +347,11 @@ impl Assembly3d {
         (self.collisions.found(), !self.collisions.running())
     }
 
+    /// The cables as they are drawn now; empty while their ways are looked for.
+    pub fn tubes(&self) -> &[Tube] {
+        self.cables.tubes()
+    }
+
     pub(crate) fn setup(&self, asm: &tr_model::assembly::Assembly) -> Setup {
         Setup::new(asm, self.solids.clone())
     }
@@ -352,7 +361,7 @@ impl Assembly3d {
     pub fn keep_ready(doc: &mut AssemblyDoc) -> bool {
         let mut state = std::mem::take(&mut doc.view3d);
         state.update(doc);
-        let busy = state.building() || state.collisions.running();
+        let busy = state.building() || state.collisions.running() || state.cables.running();
         doc.view3d = state;
         busy
     }
@@ -411,7 +420,24 @@ impl Assembly3d {
             let setup = self.setup(doc.assembly());
             self.collisions.update(&setup)
         };
-        let same = self.placed.as_ref().is_some_and(|p| p.key == key);
+        let laid = !building && {
+            let runs = doc.cable_runs();
+            self.cables.update(doc.assembly(), runs, &self.solids)
+        };
+        for t in self.cables.tubes().iter().filter(|t| !t.free) {
+            self.notes.push(if !t.via.is_empty() {
+                (
+                    format!("{}: no free way through its points", t.name),
+                    "A point of its route is inside something, or there is no room between two of them.".into(),
+                )
+            } else {
+                (
+                    format!("{}: no free way for the cable", t.name),
+                    "Boards, parts or other cables leave no room for it. It is drawn straight on.".into(),
+                )
+            });
+        }
+        let same = !laid && self.placed.as_ref().is_some_and(|p| p.key == key);
         if same && !red {
             return;
         }
@@ -431,6 +457,7 @@ impl Assembly3d {
                 }
             }
         }
+        self.cables.draw(&mut scene);
         if !same {
             self.placings += 1;
         }
@@ -452,16 +479,25 @@ impl Assembly3d {
 
     /// The value text: how many boards are drawn, the bounds, what is missing, the direction of the view.
     fn value_text(&self, scene: &Scene3d, cam: Option<&Camera>) -> String {
-        let n = scene.parts.len();
+        let n = scene.parts.len() - self.cables.tubes().len().min(scene.parts.len());
         let mut v = format!("{n} board{}", if n == 1 { "" } else { "s" });
         if n > 0 {
             v.push_str(&format!(", bounds {}", bounds_text(scene)));
+        }
+        let cables = self.cables.tubes().len();
+        if cables > 0 {
+            v.push_str(&format!(
+                ", {cables} cable{}",
+                if cables == 1 { "" } else { "s" }
+            ));
         }
         if self.unread > 0 {
             v.push_str(&format!(", {} not read", self.unread));
         }
         if self.building() {
             v.push_str(", building");
+        } else if self.cables.running() {
+            v.push_str(", laying cables");
         }
         if let Some(c) = cam {
             v.push_str(&format!(" · {}", c.orientation_label()));
@@ -497,7 +533,7 @@ impl Assembly3d {
         let (resp, painter) = ui.allocate_painter(size, egui::Sense::click_and_drag());
         let rect = resp.rect;
         painter.rect_filled(rect, 0.0, tr_render::palette::VIEW3D_BG);
-        if self.building() || self.collisions.running() {
+        if self.building() || self.collisions.running() || self.cables.running() {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(50));
         }
@@ -708,10 +744,14 @@ impl Assembly3d {
         }
         self.camera = Some(cam);
         if resp.clicked() {
-            match resp
-                .interact_pointer_pos()
-                .and_then(|p| pick(boxes, &cam, rect, p, 3.0 / cam.scale))
-            {
+            let at = resp.interact_pointer_pos();
+            let cable = at.and_then(|p| self.cables.pick(&cam, rect, p));
+            match at.and_then(|p| pick(boxes, &cam, rect, p, 3.0 / cam.scale)) {
+                _ if cable.is_some() => {
+                    if let Some(t) = cable {
+                        doc.select_harness(t.id.harness);
+                    }
+                }
                 Some(id) => {
                     if doc.selected != Some(id) {
                         doc.select_board(id);
@@ -724,10 +764,28 @@ impl Assembly3d {
         if resp.double_clicked() && doc.selected.is_some() {
             out.push(DocReply::Menu(MenuCmd::Placement));
         }
-        // the board under the pointer says which one it is
-        if let Some(name) = resp
+        // the cable or board under the pointer says which one it is
+        let over = resp
             .hover_pos()
-            .filter(|_| !resp.dragged() && !resp.context_menu_opened())
+            .filter(|_| !resp.dragged() && !resp.context_menu_opened());
+        if let Some(t) = over.and_then(|p| self.cables.pick(&cam, rect, p)) {
+            let long: f64 = t
+                .points
+                .windows(2)
+                .map(|w| {
+                    (0..3)
+                        .map(|k| (w[1][k] - w[0][k]).powi(2))
+                        .sum::<f64>()
+                        .sqrt()
+                })
+                .sum();
+            resp.clone().on_hover_text_at_pointer(format!(
+                "Cable {} – {:.0} mm from connector to connector, {:.1} mm thick. Click selects it",
+                t.name,
+                long,
+                2.0 * t.radius
+            ));
+        } else if let Some(name) = over
             .and_then(|p| pick(boxes, &cam, rect, p, 3.0 / cam.scale))
             .and_then(|id| doc.assembly().board(id))
             .map(|b| b.designator.clone())
@@ -774,6 +832,23 @@ impl Assembly3d {
                     }
                 }
             }
+        }
+        // the selected harness: its middle line
+        let chosen = doc.sel_harness.as_ref().map(|s| s.harness);
+        for t in self
+            .cables
+            .tubes()
+            .iter()
+            .filter(|t| Some(t.id.harness) == chosen)
+        {
+            let line = t
+                .points
+                .iter()
+                .map(|p| cam.project(p.map(|v| v as f32), rect).0);
+            painter.with_clip_rect(rect).add(egui::Shape::line(
+                line.collect(),
+                egui::Stroke::new(2.0, tr_render::palette::ACCENT),
+            ));
         }
         // the place may be inside a part: a ring says where, the one that was clicked is thicker
         for c in self.collisions.found() {

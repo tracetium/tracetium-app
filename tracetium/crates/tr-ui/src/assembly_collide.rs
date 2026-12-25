@@ -86,7 +86,7 @@ pub struct Setup {
     mated: BTreeSet<(Thing, Thing)>,
 }
 
-fn place(t: &Transform) -> Place {
+pub(crate) fn place(t: &Transform) -> Place {
     let o = t.origin.map(|v| v as f64 / UNITS_PER_MM as f64);
     Place {
         r: t.rotation

@@ -12,6 +12,7 @@ pub mod adddoc;
 pub mod annotate;
 pub mod arrange;
 pub mod assembly_3d;
+pub mod assembly_cables;
 pub mod assembly_canvas;
 pub mod assembly_cmds;
 pub mod assembly_collide;
