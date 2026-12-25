@@ -22,7 +22,9 @@ mod parts;
 mod plane;
 mod relations;
 
-pub use design::{design, Design, DesignInput, Removal, Site, Step, MAX_ADDED, MIN_PER_DECADE};
+pub use design::{
+    design, design_unless, Design, DesignInput, Removal, Site, Step, MAX_ADDED, MIN_PER_DECADE,
+};
 pub use error::PdnAcError;
 pub use mount::{microstrip_inductance_per_m, via_pair_inductance, Mount};
 pub use network::{
