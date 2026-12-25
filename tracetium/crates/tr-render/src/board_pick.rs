@@ -797,13 +797,24 @@ fn dim_text_corners(t: &tr_model::DimText) -> [Point; 4] {
     [at(0.0, 0.0), at(w, 0.0), at(w, h), at(0.0, h)]
 }
 
+/// Every straight piece that is drawn for a dimension, its arcs in steps of 5 degrees, with the width.
+fn dimension_strokes(d: &tr_model::Dimension) -> impl Iterator<Item = (Point, Point, Coord)> + '_ {
+    let lines = d.lines.iter().map(|l| (l.start, l.end, l.width));
+    let arcs = d.arcs.iter().flat_map(|a| {
+        let p = a.points(5.0);
+        let pieces: Vec<_> = p.windows(2).map(|w| (w[0], w[1], a.width)).collect();
+        pieces
+    });
+    lines.chain(arcs)
+}
+
 /// Bounding box of a dimension: its generated lines (with their widths) and its value text box.
 pub fn dimension_box(d: &tr_model::Dimension) -> Rect {
     let mut r = Rect::EMPTY;
-    for l in &d.lines {
-        r = r.union(Rect::new(l.start, l.end).inflate(l.width / 2));
+    for (a, b, width) in dimension_strokes(d) {
+        r = r.union(Rect::new(a, b).inflate(width / 2));
     }
-    if let Some(t) = &d.text {
+    for t in d.texts() {
         for p in dim_text_corners(t) {
             r.include(p);
         }
@@ -826,11 +837,11 @@ pub fn dimension_at(
         .rev()
         .filter(|(_, d)| visible(d.layer) && crate::viewcfg::shown(ObjClass::Dimensions))
         .find(|(_, d)| {
-            let on_line = d.lines.iter().any(|l| {
-                let r = (tol + l.width / 2) as f64;
-                seg_dist2(p, l.start, l.end) <= r * r
+            let on_line = dimension_strokes(d).any(|(a, b, width)| {
+                let r = (tol + width / 2) as f64;
+                seg_dist2(p, a, b) <= r * r
             });
-            let in_text = d.text.as_ref().is_some_and(|t| {
+            let in_text = d.texts().any(|t| {
                 let c = dim_text_corners(t);
                 // point in the (convex) text box: same side of every edge
                 let side = |a: Point, b: Point| {
@@ -860,8 +871,8 @@ pub fn dimensions_in_area(
         .filter(|(_, d)| visible(d.layer) && crate::viewcfg::shown(ObjClass::Dimensions))
         .filter(|(_, d)| {
             if touching {
-                d.lines.iter().any(|l| seg_touches(l.start, l.end, &area))
-                    || d.text.as_ref().is_some_and(|t| {
+                dimension_strokes(d).any(|(a, b, _)| seg_touches(a, b, &area))
+                    || d.texts().any(|t| {
                         let c = dim_text_corners(t);
                         (0..4).any(|i| seg_touches(c[i], c[(i + 1) % 4], &area))
                             || area.contains(c[0])

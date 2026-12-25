@@ -1066,7 +1066,12 @@ pub(crate) fn layer_image_fitted(
                     net: None,
                 });
             }
-            if let Some(dt) = &dm.text {
+            for a in dm.arcs.iter().filter(|a| a.radius > 0) {
+                let ap = img.apertures.get(ApShape::Circle(nm(a.width)), f);
+                let (start, end) = (pt(a.at(0.0)), pt(a.at(a.sweep)));
+                push_arc(&mut img.prims, ap, start, end, pt(a.center), true, None);
+            }
+            for dt in dm.texts() {
                 push_text(
                     &mut img,
                     board,

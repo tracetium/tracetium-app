@@ -2715,6 +2715,16 @@ $q113Saved = ([regex]::Matches($q113Dims, "DIMENSIONKIND=").Count -eq 1) -and $q
 $q113Ok = $q113Saved -and ($uq113.ok -eq $true) -and ($uq113.steps_done -eq $uq113.steps_total)
 $sheetsOk = $sheetsOk -and $q113Ok; Note-Sheets 'install_test.ps1:1744 $sheetsOk = $sheetsOk -and $q113Ok'
 Write-Host "Q-113 q113dims $($uq113.ok) $($uq113.steps_done) / $($uq113.steps_total) $q113Saved"
+# Q-137: q137kinds - the saved DimensionKinds.PcbDoc: six dimension records left (the leader exploded, the
+# radius gone with its arc), arc 2 now named as arc 1, the diameter on the top of its smaller arc (500 + 170 mil), the leader's words in Texts6
+$uq137 = Read-Json (Join-Path $Out "ui_script_q137kinds.json")
+$q137File = Join-Path (Join-Path (Join-Path $Out "sample_q137kinds") "DimensionKinds") "DimensionKinds.PcbDoc"
+$q137Dims = [System.Text.Encoding]::GetEncoding(28591).GetString((Get-CfbStream $q137File "Dimensions6/Data"))
+$q137Texts = [System.Text.Encoding]::GetEncoding(28591).GetString((Get-CfbStream $q137File "Texts6/Data"))
+$q137Saved = ([regex]::Matches($q137Dims, "DIMENSIONKIND=").Count -eq 6) -and (-not $q137Dims.Contains("DIMENSIONKIND=4|")) -and (-not $q137Dims.Contains("DIMENSIONKIND=3|")) -and $q137Dims.Contains("REFERENCE0PRIM=1|REFERENCE0OBJECTID=1|") -and (-not $q137Dims.Contains("REFERENCE0PRIM=2|REFERENCE0OBJECTID=1|")) -and $q137Dims.Contains("REFERENCE0POINTY=670mil") -and $q137Texts.Contains("Fiducial")
+$q137Ok = $q137Saved -and ($uq137.ok -eq $true) -and ($uq137.steps_done -eq $uq137.steps_total)
+$sheetsOk = $sheetsOk -and $q137Ok; Note-Sheets 'install_test.ps1 Q-137 $sheetsOk = $sheetsOk -and $q137Ok'
+Write-Host "Q-137 q137kinds $($uq137.ok) $($uq137.steps_done) / $($uq137.steps_total) $q137Saved"
 # QUEUE Q-131: q131dims - the saved Dimensions.PcbDoc: ONE dimension record (the other exploded) with its text moved
 # by hand (TEXTPOSITION=Manual), both references free (NoObject) and turned to 31.228 degrees; the exploded string
 # 12.70mm written in the dimension's TrueType font (Consolas, UTF-16 in Texts6)

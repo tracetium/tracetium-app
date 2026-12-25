@@ -6,6 +6,9 @@
 //! lengths with unit suffix ("12.5mil"). Binary streams: u8 record type + u32 length + body; the common primitive head is
 //! `layer u8 | flags u16 | net u16 | polygon u16 | component u16 | 4 bytes`, coordinates i32 in 1/10000 mil.
 
+pub use crate::pcbdoc_follow::{
+    detach_dimension_refs, dims_referencing, follow_associative, follow_edit, FollowedDimension,
+};
 use crate::records::parse_props;
 use std::collections::HashMap;
 use std::io::Read;
@@ -854,6 +857,12 @@ pub struct SourceMap {
 impl SourceMap {
     fn put(&mut self, id: impl Into<tr_model::ObjectId>, r: Rec, ix: usize) {
         self.recs.insert(id.into().0, (r, ix));
+    }
+
+    /// Stream and record index → object.
+    fn objects(&self) -> HashMap<(Rec, usize), tr_model::ObjectId> {
+        let of = |(id, rec): (&u64, &(Rec, usize))| (*rec, tr_model::ObjectId(*id));
+        self.recs.iter().map(of).collect()
     }
 }
 
@@ -1871,6 +1880,8 @@ pub fn read_pcbdoc_mapped(
     }
     // dimension objects: RefEDA rebuilds their lines from the parameters (no Tracks6 records) – generated here
     if let Some(d) = stream(&mut comp, "/Dimensions6/Data") {
+        // a dimension names the objects it measures by their record index
+        let objects = map.objects();
         let mut i = 0usize;
         let mut rec = 0u32;
         while i + 6 <= d.len() {
@@ -1879,20 +1890,45 @@ pub fn read_pcbdoc_mapped(
             let p = parse_props(&d[i + 6..end]);
             i = end;
             rec += 1;
-            if let Some(dim) = dimension_lines(&p, &copper, b.board()) {
+            let kind = p.get("DIMENSIONKIND").and_then(|k| k.trim().parse().ok());
+            let layer = p.get("LAYER").and_then(|l| layer_by_name(l, &copper));
+            let named = crate::pcbdoc_follow::numbered_objects(&p, &objects);
+            let dim = match (kind, layer) {
+                (Some(1), _) => dimension_lines(&p, &copper, b.board(), &named)
+                    .ok_or_else(|| "the record cannot be read".to_string()),
+                // its lines and text are ordinary tracks and texts of the file
+                (Some(crate::pcbdoc_dims::STANDARD), _) => continue,
+                (_, None) => Err("the record names no known layer".into()),
+                (kind, Some(layer)) => {
+                    let board = b.board();
+                    let kind = kind.unwrap_or(0);
+                    crate::pcbdoc_dims::dimension_of_record(&p, kind, layer, board, &named).map(
+                        |(dim, missing)| {
+                            st.skipped.extend(
+                                missing
+                                    .iter()
+                                    .map(|m| format!("Dimensions6: record {}: {m}", rec - 1)),
+                            );
+                            dim
+                        },
+                    )
+                }
+            };
+            let dim = dim.map_err(|why| {
+                st.skipped
+                    .push(format!("Dimensions6: record {} not drawn: {why}", rec - 1))
+            });
+            if let Ok(dim) = dim {
                 // the record index lets the writer drop the record of a deleted dimension (UX baseline gap 8e)
-                let assoc = (0..2).any(|k| {
-                    p.get(&format!("REFERENCE{k}OBJECTSTRING"))
-                        .map(str::trim)
-                        .is_some_and(|v| !v.is_empty() && v != "NoObject")
+                let assoc = p.0.iter().any(|(k, v)| {
+                    k.starts_with("REFERENCE")
+                        && k.ends_with("OBJECTSTRING")
+                        && !matches!(v.trim(), "" | "NoObject")
                 });
                 b.push_dimension_from_file(dim, rec - 1, assoc);
                 // its record: copy / paste clones it with shifted coordinates (gap 8e slice 3)
                 let k = b.board().dimensions().len() - 1;
                 b.set_dimension_file_record(k, p.0.clone());
-            } else {
-                st.skipped
-                    .push("Dimensions6: dimension kind not generated (only linear)".into());
             }
         }
     }
@@ -1911,16 +1947,23 @@ pub fn read_pcbdoc_mapped(
 ///   width, ARROWLINEWIDTH) point outward at both ends; when the text does not fit between the ends, the arrows sit
 ///   outside pointing inward and the line continues ARROWLENGTH past each end instead (no middle piece);
 /// - text position Manual: the line is split in two halves at its middle, arrows inside.
-///   Other kinds (angular, radial, leader …) are not generated yet (`None`).
+///
+/// The other kinds are generated in [`crate::pcbdoc_dims`], a radius or diameter from its arc.
+/// `named`: the objects of the references as far as they are known, see [`crate::pcbdoc_follow::measured_objects`].
 pub(crate) fn dimension_lines(
     p: &Props,
     copper: &HashMap<u8, u8>,
     board: &Board,
+    named: &[Option<tr_model::ObjectId>],
 ) -> Option<tr_model::Dimension> {
-    if p.get("DIMENSIONKIND").map(str::trim) != Some("1") {
-        return None;
-    }
+    let kind = p.get("DIMENSIONKIND")?.trim().parse().ok()?;
     let layer = layer_by_name(p.get("LAYER")?, copper)?;
+    if kind != 1 {
+        return crate::pcbdoc_dims::dimension_of_record(p, kind, layer, board, named)
+            .ok()
+            .map(|(dim, _)| dim);
+    }
+    let measured = crate::pcbdoc_follow::measured_objects(p, board, named);
     let num = |k: &str| p.get(k).map(length);
     let ang = float(p.get("ANGLE")).to_radians();
     // unit vectors in f64: u along the dimension, n normal, w = u pointing to +x / +y
@@ -1960,38 +2003,9 @@ pub(crate) fn dimension_lines(
         let e = (r.0 + dist * nx, r.1 + dist * ny);
         ends.push(e);
         let s = if dist >= 0.0 { 1.0 } else { -1.0 };
-        let rp = Point::new(r.0.round() as Coord, r.1.round() as Coord);
-        let near = |a: Point, b: Point| (a.x - b.x).abs() <= 25_400 && (a.y - b.y).abs() <= 25_400;
-        let start_gap = match p.get(&format!("REFERENCE{k}OBJECTSTRING")).map(str::trim) {
-            Some("Pad") => board
-                .pads()
-                .iter()
-                .find(|q| near(q.position, rp))
-                .map(|q| {
-                    let top = match &q.stack {
-                        tr_model::PadStack::Smd { shape, .. } => shape,
-                        tr_model::PadStack::Through { top, .. } => top,
-                    };
-                    let (sx, sy) = match top {
-                        tr_model::PadShape::Simple { size_x, size_y, .. } => (*size_x, *size_y),
-                        _ => {
-                            let r = q.bbox();
-                            (r.max.x - r.min.x, r.max.y - r.min.y)
-                        }
-                    };
-                    let quarter = (q.rotation.round() as i64).rem_euclid(180) == 90;
-                    let (hx, hy) = if quarter { (sy, sx) } else { (sx, sy) };
-                    (if ny.abs() > 0.5 { hy } else { hx }) as f64 / 2.0 + pick
-                })
-                .unwrap_or(0.0),
-            Some("Track") => board
-                .tracks()
-                .iter()
-                .find(|t| on_segment(t.start, t.end, rp))
-                .map(|t| t.width as f64 / 2.0 + pick)
-                .unwrap_or(0.0),
-            _ => 0.0,
-        };
+        let start_gap = (measured.get(k).copied().flatten())
+            .and_then(|id| reference_edge(id, ny.atan2(nx).to_degrees(), board))
+            .map_or(0.0, |e| e + pick);
         let st = (r.0 + s * start_gap * nx, r.1 + s * start_gap * ny);
         let mut en = (e.0 + s * ext_off * nx, e.1 + s * ext_off * ny);
         if ((en.0 - st.0) * nx + (en.1 - st.1) * ny) * s < 0.0 {
@@ -2034,11 +2048,43 @@ pub(crate) fn dimension_lines(
     }
     let text = dimension_text(p, c1 - c0, manual, inside);
     Some(tr_model::Dimension {
+        measured,
         layer,
         kind: 1,
         lines,
+        arcs: Vec::new(),
         text,
+        more_texts: Vec::new(),
     })
+}
+
+/// Distance from the point of a reference to the edge of its object `id` along `normal` (degrees). `None`: a kind whose
+/// edge is not known.
+pub(crate) fn reference_edge(id: tr_model::ObjectId, normal: f64, board: &Board) -> Option<f64> {
+    match board.kind_of(id)? {
+        tr_model::ObjKind::Pad => board.pad(tr_model::PadId(id.0)).map(|q| {
+            let top = match &q.stack {
+                tr_model::PadStack::Smd { shape, .. } => shape,
+                tr_model::PadStack::Through { top, .. } => top,
+            };
+            let (sx, sy) = match top {
+                tr_model::PadShape::Simple { size_x, size_y, .. } => (*size_x, *size_y),
+                _ => {
+                    let r = q.bbox();
+                    (r.max.x - r.min.x, r.max.y - r.min.y)
+                }
+            };
+            let quarter = (q.rotation.round() as i64).rem_euclid(180) == 90;
+            let (hx, hy) = if quarter { (sy, sx) } else { (sx, sy) };
+            let upright = normal.to_radians().sin().abs() > 0.5;
+            (if upright { hy } else { hx }) as f64 / 2.0
+        }),
+        tr_model::ObjKind::Track => {
+            let track = board.tracks().get(tr_model::TrackId(id.0));
+            track.map(|t| t.width as f64 / 2.0)
+        }
+        _ => None,
+    }
 }
 
 /// Text height of a dimension placed in the editor (2 mm; the style of every corpus dimension – RefEDA's factory
@@ -2114,22 +2160,26 @@ const LINEAR_GEOMETRY_KEYS: [&str; 18] = [
     "ANGLE",
 ];
 
+/// The record of an existing dimension and the objects its references measure.
+pub(crate) type BaseDimension<'a> = (&'a [(String, String)], &'a [Option<tr_model::ObjectId>]);
+
 /// Core of [`new_linear_dimension`]: the record of a linear dimension between `r0` and `r1` along `angle` with its
 /// line through `at`. With `base` (the record of an existing dimension) every style key of `base` is kept and only
 /// the [`LINEAR_GEOMETRY_KEYS`] are generated (QUEUE Q-076: Rotation in Properties, associative dimensions that
 /// follow their objects). The text is centred on the line along the line's reading direction (0° … 90° … < 180°):
 /// for the axis directions exactly as before; for other angles the text angle = that direction (UNVERIFIED – the
 /// corpus holds 0° and 90° dimensions only).
-fn linear_dimension_record(
+pub(crate) fn linear_dimension_record(
     board: &Board,
     layer: Layer,
     r0: Point,
     r1: Point,
     at: Point,
     angle: f64,
-    base: Option<&[(String, String)]>,
+    base: Option<BaseDimension>,
 ) -> Option<(tr_model::Dimension, Vec<(String, String)>)> {
     use crate::pcbwrite::{mil_text, rot_text};
+    let (base, named) = base.map_or((None, &[][..]), |(record, named)| (Some(record), named));
     let cc = board.copper_count();
     let lname = dim_layer_name(layer, cc)?;
     let a = angle.rem_euclid(360.0);
@@ -2274,7 +2324,7 @@ fn linear_dimension_record(
         }
         rec = merged;
         // its own value text (unit, precision, prefix / suffix) decides the width the text is centred with
-        let g = dimension_lines(&Props(rec.clone()), &editor_copper(board), board)?;
+        let g = dimension_lines(&Props(rec.clone()), &editor_copper(board), board, named)?;
         let bp = Props(base.to_vec());
         let manual = bp.get("TEXTPOSITION").map(str::trim) == Some("Manual");
         let base_pt =
@@ -2297,7 +2347,7 @@ fn linear_dimension_record(
             set(&mut rec, "TEXT1Y", m(t1.y));
         }
     }
-    let dim = dimension_lines(&Props(rec.clone()), &editor_copper(board), board)?;
+    let dim = dimension_lines(&Props(rec.clone()), &editor_copper(board), board, named)?;
     // bounding rectangle: the generated lines (with their widths) and the text box
     let (mut lx, mut ly, mut hx, mut hy) = (i64::MAX, i64::MAX, i64::MIN, i64::MIN);
     let mut grow = |p: Point, r: Coord| {
@@ -2330,7 +2380,7 @@ fn linear_dimension_record(
 }
 
 /// Layer, reference points, a point of the dimension line (X1 / Y1) and the angle of a linear `Dimensions6` record.
-fn linear_geometry(
+pub(crate) fn linear_geometry(
     board: &Board,
     rec: &[(String, String)],
 ) -> Option<(Layer, [Point; 2], Point, f64)> {
@@ -2366,7 +2416,8 @@ pub fn rotate_linear_dimension(
         (mid.0 + off * n1.0).round() as Coord,
         (mid.1 + off * n1.1).round() as Coord,
     );
-    linear_dimension_record(board, layer, r0, r1, at, angle, Some(&rec))
+    let named = measured_of(board, index);
+    linear_dimension_record(board, layer, r0, r1, at, angle, Some((&rec, named)))
 }
 
 /// A dimension regenerated by an edit of its references (QUEUE Q-113): dimension, record, still associative.
@@ -2421,7 +2472,7 @@ pub fn linear_handles(board: &Board, index: usize) -> Option<LinearHandles> {
         (mid.0 + d * nx).round() as Coord,
         (mid.1 + d * ny).round() as Coord,
     );
-    let text = dimension_lines(&p, &editor_copper(board), board)
+    let text = dimension_lines(&p, &editor_copper(board), board, measured_of(board, index))
         .and_then(|d| d.text)
         .map(|t| dim_text_center(&t));
     Some(LinearHandles {
@@ -2441,6 +2492,31 @@ pub fn linear_handles(board: &Board, index: usize) -> Option<LinearHandles> {
 pub enum DimAttach {
     Pad { index: usize },
     Track { index: usize, anchor: u8 },
+}
+
+impl DimAttach {
+    fn object(self, board: &Board) -> Option<tr_model::ObjectId> {
+        match self {
+            Self::Pad { index } => Some(board.pads().iter().nth(index)?.id.into()),
+            Self::Track { index, .. } => Some(board.tracks().iter().nth(index)?.id.into()),
+        }
+    }
+
+    /// The object that reference `k` of the dimension at `index` measures now; `None` for a free point or an object of
+    /// another kind.
+    pub fn of_reference(board: &Board, index: usize, k: usize) -> Option<Self> {
+        let rec = Props(dimension_record_now(board, index)?);
+        let named = measured_of(board, index);
+        let measured = crate::pcbdoc_follow::measured_objects(&rec, board, named);
+        let id = (*measured.get(k)?)?;
+        if let Some(index) = board.pads().iter().position(|p| id == p.id.into()) {
+            return Some(Self::Pad { index });
+        }
+        let index = board.tracks().iter().position(|t| id == t.id.into())?;
+        let anchor = rec.get(&format!("REFERENCE{k}ANCHOR"));
+        let anchor = anchor.and_then(|a| a.trim().parse().ok()).unwrap_or(0);
+        Some(Self::Track { index, anchor })
+    }
 }
 
 /// The object a reference dropped at `p` attaches to (within `tol`): the nearest pad centre (its point becomes the
@@ -2520,7 +2596,12 @@ pub fn move_linear_dimension_text(
 ) -> Option<ReshapedDimension> {
     let rec = dimension_record_now(board, index)?;
     linear_geometry(board, &rec)?;
-    let d0 = dimension_lines(&Props(rec.clone()), &editor_copper(board), board)?;
+    let d0 = dimension_lines(
+        &Props(rec.clone()),
+        &editor_copper(board),
+        board,
+        measured_of(board, index),
+    )?;
     let t0 = d0.text.as_ref()?;
     let c0 = dim_text_center(t0);
     let q = |v: Coord| from_refeda(to_refeda(v));
@@ -2539,7 +2620,12 @@ pub fn move_linear_dimension_text(
     set(&mut r, "TEXTPOSITION", "Manual".into());
     set(&mut r, "TEXT1X", crate::pcbwrite::mil_text(at.x));
     set(&mut r, "TEXT1Y", crate::pcbwrite::mil_text(at.y));
-    let d = dimension_lines(&Props(r.clone()), &editor_copper(board), board)?;
+    let d = dimension_lines(
+        &Props(r.clone()),
+        &editor_copper(board),
+        board,
+        measured_of(board, index),
+    )?;
     Some((d, r, board.dimension_is_associative(index)))
 }
 
@@ -2591,11 +2677,20 @@ pub fn reshape_linear_dimension_at(
         }
     }
     let angle = angle.unwrap_or(a0);
-    let (d, mut r) =
-        linear_dimension_record(board, layer, refs[0], refs[1], line, angle, Some(&rec2))?;
+    let named = measured_of(board, index);
+    let (d, mut r) = linear_dimension_record(
+        board,
+        layer,
+        refs[0],
+        refs[1],
+        line,
+        angle,
+        Some((&rec2, named)),
+    )?;
     attach_refs(&mut r, &attach);
+    let named = attach.map(|a| a?.object(board));
     let assoc = attach.iter().any(Option::is_some);
-    let d = dimension_lines(&Props(r.clone()), &editor_copper(board), board).unwrap_or(d);
+    let d = dimension_lines(&Props(r.clone()), &editor_copper(board), board, &named).unwrap_or(d);
     Some((d, r, assoc))
 }
 
@@ -2628,164 +2723,8 @@ fn attach_refs(r: &mut Vec<(String, String)>, attach: &[Option<DimAttach>; 2]) {
     }
 }
 
-/// The references of a linear dimension that point at a pad / track of `ids` (QUEUE Q-113 delete prompt): for every
-/// associative dimension, the indices of its references attached to one of the objects about to be deleted (found
-/// as the follow-up does: a pad near the reference point, a track through it).
-pub fn dims_referencing(board: &Board, ids: &[tr_model::ObjectId]) -> Vec<(usize, Vec<usize>)> {
-    let near = |a: Point, b: Point| (a.x - b.x).abs() <= 25_400 && (a.y - b.y).abs() <= 25_400;
-    let mut out = Vec::new();
-    for k in 0..board.dimensions().len() {
-        if !board.dimension_is_associative(k) {
-            continue;
-        }
-        let Some(rec) = dimension_record_now(board, k) else {
-            continue;
-        };
-        let Some((_, refs, _, _)) = linear_geometry(board, &rec) else {
-            continue;
-        };
-        let p = Props(rec.clone());
-        let mut hit = Vec::new();
-        for (r, rp) in refs.iter().enumerate() {
-            let obj = p
-                .get(&format!("REFERENCE{r}OBJECTSTRING"))
-                .map(str::trim)
-                .unwrap_or("");
-            let referenced = match obj {
-                "Pad" => board.pads().iter().any(|q| {
-                    near(q.position, *rp) && ids.contains(&tr_model::ObjectId::from(q.id))
-                }),
-                "Track" => board.tracks().iter().any(|t| {
-                    (near(t.start, *rp) || near(t.end, *rp) || on_segment(t.start, t.end, *rp))
-                        && ids.contains(&tr_model::ObjectId::from(t.id))
-                }),
-                _ => false,
-            };
-            if referenced {
-                hit.push(r);
-            }
-        }
-        if !hit.is_empty() {
-            out.push((k, hit));
-        }
-    }
-    out
-}
-
-/// The record of the dimension at `index` with the references `refs` detached (NoObject; the points stay): the
-/// "No" of the delete prompt (QUEUE Q-113) – the dimension stays, measuring its last points.
-pub fn detach_dimension_refs(
-    board: &Board,
-    index: usize,
-    refs: &[usize],
-) -> Option<ReshapedDimension> {
-    let rec = dimension_record_now(board, index)?;
-    let mut r = rec.clone();
-    for k in refs {
-        for (key, v) in [
-            ("OBJECTSTRING", "NoObject"),
-            ("OBJECTID", "-1"),
-            ("PRIM", "-1"),
-            ("ANCHOR", "-1"),
-        ] {
-            let key = format!("REFERENCE{k}{key}");
-            if let Some(e) = r.iter_mut().find(|(kk, _)| *kk == key) {
-                e.1 = v.to_string();
-            }
-        }
-    }
-    let p = Props(r.clone());
-    let assoc = (0..2).any(|k| {
-        p.get(&format!("REFERENCE{k}OBJECTSTRING"))
-            .map(str::trim)
-            .is_some_and(|v| !v.is_empty() && v != "NoObject")
-    });
-    let d = dimension_lines(&p, &editor_copper(board), board)?;
-    Some((d, r, assoc))
-}
-
-/// A dimension regenerated by [`follow_associative`]: index into `Board::dimensions`, dimension, record.
-pub type FollowedDimension = (usize, tr_model::Dimension, Vec<(String, String)>);
-
-/// Associative dimensions follow their objects (QUEUE Q-076, P-pcb-0415): for every linear dimension of `before`
-/// whose references name a pad or a track (`REFERENCEnOBJECTSTRING` Pad / Track) that `after` holds at another
-/// place, the dimension regenerated on `after` – each reference point shifted with its object (a pad by its
-/// centre's move; a track by the move of the end the point sits on, else of its start), the dimension line kept
-/// where it was (RefEDA: the text follows in its alignment plane, the extension lines stretch), every style key and
-/// the references themselves kept. Result: (index into `Board::dimensions`, dimension, record) – for
-/// `Board::replace_dimension` in the step of the edit. Empty when the dimension lists differ in length.
-pub fn follow_associative(before: &Board, after: &Board) -> Vec<FollowedDimension> {
-    let n = before.dimensions().len();
-    if after.dimensions().len() != n {
-        return Vec::new();
-    }
-    let near = |a: Point, b: Point| (a.x - b.x).abs() <= 25_400 && (a.y - b.y).abs() <= 25_400;
-    let add = |p: Point, a: Point, b: Point| Point::new(p.x + a.x - b.x, p.y + a.y - b.y);
-    let mut out = Vec::new();
-    for k in 0..n {
-        if !before.dimension_is_associative(k) {
-            continue;
-        }
-        let Some(rec) = dimension_record_now(before, k) else {
-            continue;
-        };
-        let Some((_, refs, x1, angle)) = linear_geometry(before, &rec) else {
-            continue;
-        };
-        let p = Props(rec.clone());
-        let mut moved = refs;
-        for (r, rp) in refs.iter().enumerate() {
-            let obj = p
-                .get(&format!("REFERENCE{r}OBJECTSTRING"))
-                .map(str::trim)
-                .unwrap_or("");
-            let np = match obj {
-                "Pad" => before
-                    .pads()
-                    .iter()
-                    .filter(|q| near(q.position, *rp))
-                    .min_by_key(|q| (q.position.x - rp.x).abs() + (q.position.y - rp.y).abs())
-                    .and_then(|q| {
-                        let a = after.pads().get(q.id)?;
-                        Some(add(*rp, a.position, q.position))
-                    }),
-                "Track" => before
-                    .tracks()
-                    .iter()
-                    .find(|t| {
-                        near(t.start, *rp) || near(t.end, *rp) || on_segment(t.start, t.end, *rp)
-                    })
-                    .and_then(|t| {
-                        let a = after.tracks().get(t.id)?;
-                        Some(if near(t.end, *rp) && !near(t.start, *rp) {
-                            add(*rp, a.end, t.end)
-                        } else {
-                            add(*rp, a.start, t.start)
-                        })
-                    }),
-                _ => None,
-            };
-            if let Some(np) = np {
-                moved[r] = np;
-            }
-        }
-        if moved == refs {
-            continue;
-        }
-        let Some((layer, ..)) = linear_geometry(after, &rec) else {
-            continue;
-        };
-        if let Some((d, r)) =
-            linear_dimension_record(after, layer, moved[0], moved[1], x1, angle, Some(&rec))
-        {
-            out.push((k, d, r));
-        }
-    }
-    out
-}
-
 /// Copper layer ids of a `Dimensions6` record name (TOP / BOTTOM) for a dimension generated in the editor.
-fn editor_copper(board: &Board) -> HashMap<u8, u8> {
+pub(crate) fn editor_copper(board: &Board) -> HashMap<u8, u8> {
     [(1u8, 0u8), (32u8, board.copper_count().saturating_sub(1))]
         .into_iter()
         .collect()
@@ -2797,6 +2736,12 @@ pub fn dimension_layer_name(board: &Board, l: Layer) -> Option<String> {
     dim_layer_name(l, board.copper_count())
 }
 
+/// The objects the dimension at `index` measures, as far as they are known.
+fn measured_of(board: &Board, index: usize) -> &[Option<tr_model::ObjectId>] {
+    let d = board.dimensions().get(index);
+    d.map_or(&[], |d| d.measured.as_slice())
+}
+
 /// The `Dimensions6` record that generates the dimension at `index` as the editor shows it now: its editor record
 /// (added in the editor) or the record read from the file, with the coordinate keys shifted by a move made since.
 /// `None` for a dimension without a record or of a kind / layer the generator does not handle (QUEUE Q-024).
@@ -2806,10 +2751,23 @@ pub fn dimension_record_now(board: &Board, index: usize) -> Option<Vec<(String, 
         .dimension_record(index)
         .or_else(|| board.dimension_file_record(index))?
         .to_vec();
-    let g = dimension_lines(&Props(rec.clone()), &editor_copper(board), board)?;
+    // an attached dimension of another kind stands where its record and its objects put it, it is never moved itself
+    if d.kind != 1 && board.dimension_is_associative(index) {
+        return Some(rec);
+    }
+    let g = dimension_lines(
+        &Props(rec.clone()),
+        &editor_copper(board),
+        board,
+        measured_of(board, index),
+    )?;
     if &g != d {
-        let sh = crate::pcbwrite::dimension_translation(&g, d)?;
-        crate::pcbwrite::shift_dimension_record(&mut rec, sh);
+        match crate::pcbwrite_dims::dimension_translation(&g, d) {
+            Some(sh) => crate::pcbwrite::shift_dimension_record(&mut rec, sh),
+            // the object changed its size: what the record says is right
+            None if board.dimension_is_associative(index) => {}
+            None => return None,
+        }
     }
     Some(rec)
 }
@@ -2830,7 +2788,12 @@ pub fn edit_dimension(
             None => rec.push((k.clone(), v.clone())),
         }
     }
-    let d = dimension_lines(&Props(rec.clone()), &editor_copper(board), board)?;
+    let d = dimension_lines(
+        &Props(rec.clone()),
+        &editor_copper(board),
+        board,
+        measured_of(board, index),
+    )?;
     Some((d, rec))
 }
 
@@ -2982,7 +2945,7 @@ fn dimension_text(p: &Props, len: f64, manual: bool, inside: bool) -> Option<tr_
 }
 
 /// `p` lies on the segment a–b (within 0.05 mil = 127 000 units).
-fn on_segment(a: Point, b: Point, p: Point) -> bool {
+pub(crate) fn on_segment(a: Point, b: Point, p: Point) -> bool {
     let (ax, ay, bx, by, px, py) = (
         a.x as f64, a.y as f64, b.x as f64, b.y as f64, p.x as f64, p.y as f64,
     );
@@ -3221,7 +3184,7 @@ mod dimension_text_tests {
 
     fn text(extra: &str) -> tr_model::DimText {
         let board = BoardBuilder::new(2, mil(62.0)).build();
-        dimension_lines(&record(extra), &HashMap::new(), &board)
+        dimension_lines(&record(extra), &HashMap::new(), &board, &[])
             .expect("linear dimension")
             .text
             .expect("dimension text")
