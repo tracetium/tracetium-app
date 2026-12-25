@@ -7,22 +7,27 @@
 //!   key alone draws it 60 mil nearer to the body.
 //! - Two symbols on the same side make room for each other: the inner one lies 60 mil further in when the inner edge is
 //!   set too, the outer one 60 mil further out when the outer edge is set too (so at its own place).
-//! - A pin on the left is the mirror image. The pin length changes nothing.
-//! - All lines are hairlines. The dot and the flow arrows are filled #F8FCFF and cover the pin line.
+//! - The shapes are listed for a pin to the right. One pointing up turns them by 90°, one pointing left or down mirrors
+//!   that: a shape stays above a horizontal pin and left of a vertical one. Only the Schmitt trigger and the digital
+//!   signal turn with the pin ([`turned`]). The pin length changes nothing.
+//! - The outline is a hairline; `Symbol_LineWidth` 1 to 3 gives it the width of the other sheet lines of that class
+//!   ([`line_class`]). The pin line and the direction arrow of the pin keep theirs. The dot and the flow arrows are filled #F8FCFF and cover the pin line.
 //! - The direction arrow of an Input pin ([`crate::pinsym`]) takes the place of the outer symbol: 60 mil further out
-//!   behind an outer edge symbol, not drawn when the outer key is set.
-//! - The name moves behind the inner symbols: the measured one (Schmitt trigger, inner end 180 in) ends 228 in.
+//!   behind an outer edge symbol, not drawn when the outer key is set. The arrows of I/O and Output pins do the same.
+//! - The name moves behind the inner symbols: it ends 48 to 52 mil further in than their inner end.
 //!
-//! UNVERIFIED: pins on the top and bottom side (drawn as the side pins turned by 90° like their texts), the shifts for
-//! pairs of shapes other than the measured ones, the direction arrow of I/O and Output pins next to a symbol (drawn as
-//! the Input one), the name beside inner symbols other than the Schmitt trigger. A value outside 1 to 35 draws nothing.
+//! UNVERIFIED: the shifts for pairs of shapes other than the measured ones, all shapes on a vertical pin in keys other
+//! than the outer edge, a turned part, the arrow of a pin with a `Symbol_LineWidth`. A value outside 1 to 35 draws nothing.
 use tr_model::sch::{SchKind, SchObject};
 use tr_model::units::{mil, Point, Rect};
 
 /// How far the second symbol of a side moves, and how much nearer the outer key alone draws its shape (mil).
 pub const STEP_MIL: f64 = 60.0;
 /// From the inner end of the inner symbols to the name (mil).
-pub const NAME_GAP_MIL: f64 = 48.0;
+pub const NAME_GAP_MIL: f64 = 50.0;
+/// The two shapes that turn with the pin instead of being mirrored: Schmitt trigger and digital signal in.
+const SCHMITT: usize = 13;
+const DIGITAL: usize = 25;
 /// Straight pieces a curve is drawn with.
 const CURVE_STEPS: usize = 12;
 
@@ -198,6 +203,12 @@ pub fn count(o: &SchObject) -> usize {
     placed(o).len()
 }
 
+/// Line width class of the symbols' outlines, `None` for the hairline (0, no key, or a value that is no class).
+pub fn line_class(o: &SchObject) -> Option<u8> {
+    let class = u8::try_from(o.props.get_i64("Symbol_LineWidth")?).ok()?;
+    (1..=3).contains(&class).then_some(class)
+}
+
 /// Where the direction arrow of the pin starts (mil from the body edge); `None` = an outer symbol replaces it.
 pub fn arrow_shift(o: &SchObject) -> Option<f64> {
     if value(o, "Symbol_Outer").is_some() {
@@ -260,24 +271,31 @@ fn curve(p: &[(f64, f64)]) -> Vec<(f64, f64)> {
     out
 }
 
+/// A point of shape `v` (mil outward along the pin, mil up) on a pin of the orientation, relative to the body end.
+fn turned(v: usize, orientation: u8, x: f64, y: f64) -> (f64, f64) {
+    match (orientation & 3, v) {
+        (0, _) => (x, y),
+        (1, _) => (-y, x),
+        (2, SCHMITT) => (-x, -y),
+        (3, SCHMITT) => (y, -x),
+        (2, DIGITAL) => (-x, 90.0 - y),
+        (3, DIGITAL) => (y - 90.0, 30.0 - x),
+        (2, _) => (-x, y),
+        _ => (-y, -x),
+    }
+}
+
 /// Everything the symbols of a pin draw, in drawing order.
 pub fn marks(o: &SchObject) -> Vec<Mark> {
-    // unit vectors: outward along the pin, and up as the pin's texts have it (a left pin is the mirror image)
-    let ((ux, uy), (vx, vy)) = match o.orientation & 3 {
-        0 => ((1.0, 0.0), (0.0, 1.0)),
-        1 => ((0.0, 1.0), (-1.0, 0.0)),
-        2 => ((-1.0, 0.0), (0.0, 1.0)),
-        _ => ((0.0, -1.0), (-1.0, 0.0)),
-    };
     let mut out = Vec::new();
     for (v, shift) in placed(o) {
         for s in SHAPES[v - 1] {
             let (pts, closed, filled) = flat(s);
             let at = |&(x, y): &(f64, f64)| {
-                let along = x + shift;
+                let (dx, dy) = turned(v, o.orientation, x + shift, y);
                 Point::new(
-                    o.location.x.saturating_add(mil(along * ux + y * vx)),
-                    o.location.y.saturating_add(mil(along * uy + y * vy)),
+                    o.location.x.saturating_add(mil(dx)),
+                    o.location.y.saturating_add(mil(dy)),
                 )
             };
             out.push(Mark {
@@ -349,9 +367,16 @@ mod tests {
             }
             let outer = span(&pin(0, &[("Symbol_Outer", v)]));
             assert_eq!(outer, (a - 60, b - 60, c, d), "Symbol_Outer={v}");
-            // a left pin: mirrored along the pin, the same way up
-            let left = span(&pin(2, &[("Symbol_Inner", v)]));
-            assert_eq!(left, (-b, -a, c, d), "left {v}");
+            // the other sides: above a horizontal pin, left of a vertical one; two shapes turn with the pin
+            let side = |orientation| span(&pin(orientation, &[("Symbol_OuterEdge", v)]));
+            assert_eq!(side(1), (-d, -c, a, b), "up {v}");
+            let (left, down) = match v {
+                13 => ((20, 180, -40, 40), (-40, 40, 20, 180)),
+                25 => ((-140, -70, 20, 60), (-60, -20, -110, -40)),
+                _ => ((-b, -a, c, d), (-d, -c, -b, -a)),
+            };
+            assert_eq!(side(2), left, "left {v}");
+            assert_eq!(side(3), down, "down {v}");
         }
     }
 
@@ -416,12 +441,25 @@ mod tests {
     }
 
     #[test]
+    fn only_the_classes_1_to_3_widen_the_outline() {
+        for (stored, class) in [(0, None), (1, Some(1)), (3, Some(3)), (4, None), (-1, None)] {
+            let o = pin(0, &[("SymBol_LineWidth", stored)]);
+            assert_eq!(line_class(&o), class, "{stored}");
+        }
+        assert_eq!(line_class(&pin(0, &[])), None);
+    }
+
+    #[test]
     fn arrow_and_name_follow_the_symbols() {
         assert_eq!(arrow_shift(&pin(0, &[])), Some(0.0));
         assert_eq!(arrow_shift(&pin(0, &[("Symbol_OuterEdge", 1)])), Some(60.0));
         assert_eq!(arrow_shift(&pin(0, &[("Symbol_Outer", 1)])), None);
-        // the measured Schmitt trigger: the name ends 228 in; symbols outside the body leave it alone
-        assert_eq!(name_along(&pin(0, &[("Symbol_Inner", 13)]), 69.5), 228.0);
+        // measured: 228 behind the Schmitt trigger, 109 behind the open collector, 292 behind trigger and clock;
+        // symbols outside the body leave the name alone
+        assert_eq!(name_along(&pin(0, &[("Symbol_Inner", 13)]), 69.5), 230.0);
+        assert_eq!(name_along(&pin(3, &[("Symbol_Inner", 9)]), 69.5), 110.0);
+        let both = pin(3, &[("Symbol_Inner", 13), ("Symbol_InnerEdge", 3)]);
+        assert_eq!(name_along(&both, 69.5), 290.0);
         assert_eq!(name_along(&pin(0, &[("Symbol_Inner", 1)]), 69.5), 69.5);
         assert_eq!(name_along(&pin(0, &[("Symbol_OuterEdge", 13)]), 69.5), 69.5);
     }

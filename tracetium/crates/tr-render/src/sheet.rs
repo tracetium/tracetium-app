@@ -1744,8 +1744,12 @@ fn shapes_of(
                 };
                 let hairline = Stroke::new(1.0, edge);
                 // IEEE symbols on top of the pin line (QUEUE Q-228, crate::pin_ieee)
+                let outline = match crate::pin_ieee::line_class(o) {
+                    Some(class) => Stroke::new(view.len(line_width(class)).max(1.0), edge),
+                    None => hairline,
+                };
                 for m in crate::pin_ieee::marks(o) {
-                    cx.poly(&m.points, m.closed, hairline, m.filled.then_some(fill));
+                    cx.poly(&m.points, m.closed, outline, m.filled.then_some(fill));
                 }
                 cx.stats.pin_ieee_symbols += crate::pin_ieee::count(o);
                 // direction symbol of Input / I/O / Output on top of the pin line (QUEUE Q-228, crate::pinsym)

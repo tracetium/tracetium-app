@@ -232,7 +232,7 @@ fn pin_line_is_black_and_the_texts_sit_on_the_measured_baselines() {
 
 /// The IEEE symbols (`tr_render::pin_ieee`) on left pins, on screen and on the PDF page: an Input pin with the dot on
 /// the outer edge has its arrow behind the dot, one with an outer symbol has no arrow, and the name of a pin with the
-/// Schmitt trigger inside starts 228 mil from the body edge.
+/// Schmitt trigger inside starts behind it, 230 mil from the body edge.
 #[test]
 fn ieee_symbols_are_drawn_on_the_screen_and_on_the_pdf_page() {
     let mut s = sheet();
@@ -243,8 +243,25 @@ fn ieee_symbols_are_drawn_on_the_screen_and_on_the_pdf_page() {
     set(&mut s, 2, "Symbol_OuterEdge", "1"); // P0, Input, y 2400
     set(&mut s, 3, "Symbol_Outer", "33"); // P1, I/O, y 2200
     set(&mut s, 6, "Symbol_Inner", "13"); // P4, Passive, y 1600
+    set(&mut s, 6, "SymBol_LineWidth", "2");
     let (shapes, stats, v) = painted(&s);
     assert_eq!(stats.pin_ieee_symbols, 3);
+    // the wide outline of the trigger only; the hairline is one pixel
+    let widths = |corners: usize| -> Vec<f32> {
+        let of = |sh: &Shape| match sh {
+            Shape::Path(p) if p.closed && p.points.len() == corners && !p.stroke.is_empty() => {
+                Some(p.stroke.width)
+            }
+            _ => None,
+        };
+        shapes.iter().filter_map(of).collect()
+    };
+    assert!(
+        (widths(6)[0] - v.len(mil(30.0))).abs() < 0.01,
+        "{:?}",
+        widths(6)
+    );
+    assert_eq!(widths(3), [1.0; 3]);
     assert_eq!(stats.pin_direction_symbols, [1, 0, 1]);
     let tris = filled_triangles(&shapes, &v);
     let arrow = [(1940, 2400), (1880, 2380), (1880, 2420)];
@@ -283,11 +300,11 @@ fn ieee_symbols_are_drawn_on_the_screen_and_on_the_pdf_page() {
         l.ends_with(" h S")
             && n.len() == 12
             && (n[0] - mm(2180.0)).abs() < 0.01
-            && (n[1] - mm(1560.0)).abs() < 0.01
+            && (n[1] - mm(1640.0)).abs() < 0.01
     });
     assert!(schmitt, "{}", page.content);
     let name = page.content.lines().find(|l| l.contains("(P4) Tj"));
     let head = name.unwrap().split(" Tm (").next().unwrap();
     let n = numbers(head);
-    assert!((n[n.len() - 2] - mm(2228.0)).abs() < 0.02, "{n:?}");
+    assert!((n[n.len() - 2] - mm(2230.0)).abs() < 0.02, "{n:?}");
 }
