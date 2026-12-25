@@ -655,7 +655,7 @@ pub fn write_sample_pcbdoc(path: &Path) -> std::io::Result<()> {
     // every section also has a Header stream = u32 record count (RefEDA reads it)
     for (name, data) in [
         ("/Board6/Data", text_rec(&board)),
-("/BoardRegions/Data", board_region),
+        ("/BoardRegions/Data", board_region),
         ("/Polygons6/Data", poly),
         ("/Regions6/Data", fill_rec(false)),
         ("/ShapeBasedRegions6/Data", fill_rec(true)),

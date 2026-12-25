@@ -455,13 +455,15 @@ pub fn plane_edge_distance(b: &Board, layer: LayerId, tol: Coord) -> Coord {
 pub fn plane_edge_distance_rule(b: &Board, layer: LayerId, tol: Coord, rule: bool) -> Coord {
     let pull = bounded_gap(b.stackup().plane_pullback(layer));
     let gap = if rule {
-        bounded_gap(crate::model::edge_clearance_for(
-            b,
-            plane_net_of(b, layer),
-            Layer::Copper(layer),
-            Some("Polygon"),
+        bounded_gap(
+            crate::model::edge_clearance_for(
+                b,
+                plane_net_of(b, layer),
+                Layer::Copper(layer),
+                Some("Polygon"),
+            )
+            .max(),
         )
-        .max())
     } else {
         0
     };
