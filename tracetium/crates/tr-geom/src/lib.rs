@@ -42,4 +42,5 @@ pub mod spokes;
 pub mod stored;
 pub mod synth;
 pub mod tiled;
+mod tip_ends;
 pub mod unused;
