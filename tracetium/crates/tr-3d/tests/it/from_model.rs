@@ -211,7 +211,7 @@ fn board_with_bodies_exports_valid_step() {
     assert!((em.volume() - 62.5).abs() < 1e-6, "{}", em.volume());
 }
 
-/// QUEUE Q-249: every placement comes with the side its body is mounted on, and the geometry agrees with it: a bottom
+/// Every placement comes with the side its body is mounted on, and the geometry agrees with it: a bottom
 /// body lies below the board, a top one above. The placements themselves are the ones the STEP export writes.
 #[test]
 fn placed_bodies_carry_the_side_of_their_body() {

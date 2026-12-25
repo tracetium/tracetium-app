@@ -4,7 +4,7 @@
 //! derivation, sources and limits of validity. The values come from closed forms and are checked by a second method in
 //! `tools/pdn_cases.py`, which shares no code with a solver.
 //!
-//! A solver test runs every case of [`all`]: DC cases become a [`tr_pdn::DcProblem`] with [`DcModel::problem`], the
+//! `tests/it/dc_solver.rs` and `tests/it/ac_network.rs` run the solvers on every case of [`all`]: DC cases become a [`tr_pdn::DcProblem`] with [`DcModel::problem`], the
 //! answer goes to [`compare_dc`] (values) or [`compare_error`] (cases that must fail). AC cases give their inputs and
 //! values as data; [`Expected::deviation`] judges one value.
 //!

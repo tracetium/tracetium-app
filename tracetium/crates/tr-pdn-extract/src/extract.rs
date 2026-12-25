@@ -33,6 +33,23 @@ const PLATING_CLOSES_HOLE: &str = "plating-closes-hole";
 /// [`Assumption::code`]: the board does not say whether its hole sizes are before or after plating.
 const HOLE_SIZE_AS_DRILLED: &str = "hole-size-as-drilled";
 
+/// Whether `at` lies inside the closed ring `ring` (even-odd rule; on the edge counts either way).
+fn inside_ring(ring: &[Point], at: Point) -> bool {
+    let mut inside = false;
+    let mut j = ring.len().wrapping_sub(1);
+    for i in 0..ring.len() {
+        let (a, b) = (ring[i], ring[j]);
+        if (a.y > at.y) != (b.y > at.y) && at.x < (b.x - a.x) * (at.y - a.y) / (b.y - a.y) + a.x {
+            inside = !inside;
+        }
+        j = i;
+    }
+    inside
+}
+
+/// [`Assumption::code`]: the leads of through-hole pads are taken as soldered on the side away from the component.
+const LEAD_SOLDERED_OPPOSITE: &str = "lead-soldered-opposite";
+
 /// A barrel meets copper that ends within this distance of its wall: covers the chord error of both polygons.
 const BARREL_GAP: Coord = 2 * UM;
 
@@ -189,7 +206,29 @@ impl<'b> Extractor<'b> {
             .filter(|d| d.plated && d.net == Some(net))
             .collect();
         let barrels = self.barrels(net, &drills, opts, &mut findings, &mut assumptions)?;
-        let (terminals, lands) = self.terminals(net, &copper, &mut findings);
+        let (mut terminals, lands) = self.terminals(net, &copper, &mut findings);
+        // a lead's soldered side matters only where a plated barrel joins the pad's layers: an unplated hole keeps
+        // its contacts at one potential and is not counted
+        for t in &mut terminals {
+            let plated = barrels
+                .iter()
+                .any(|b| t.contacts.iter().any(|c| inside_ring(&c.poly.outer, b.at)));
+            if !plated {
+                t.soldered = None;
+            }
+        }
+        let soldered = terminals.iter().filter(|t| t.soldered.is_some()).count();
+        if soldered > 0 {
+            assumptions.push(Assumption::new(
+                LEAD_SOLDERED_OPPOSITE,
+                format!(
+                    "{soldered} through-hole pad(s): the lead is taken as soldered on the copper layer farthest from \
+                     its component, so the current to the other layers flows through the pad plating (where the solve \
+                     finds no plating or copper that joins the pad's layers, it holds the pad at one potential and \
+                     names it as plating not checked)."
+                ),
+            ));
+        }
         report_connectivity(&pieces, &drills, &lands, &mut findings);
         for f in findings
             .iter()
@@ -452,6 +491,19 @@ impl<'b> Extractor<'b> {
                 findings.push(Finding::PadWithoutCopper { pad: p.id });
             } else {
                 let component = p.component.and_then(|c| b.component(c));
+                // a lead through several layers is soldered on the side away from its component (wave or hand
+                // soldering from below a top part); the solver then checks the plating up to the other layers
+                let layers: BTreeSet<u32> = contacts.iter().map(|c| c.layer.0).collect();
+                let soldered = match (component, layers.first(), layers.last()) {
+                    (Some(c), Some(&top), Some(&bottom)) if layers.len() > 1 => {
+                        Some(LayerIndex(if c.side == tr_model::Side::Bottom {
+                            top
+                        } else {
+                            bottom
+                        }))
+                    }
+                    _ => None,
+                };
                 terminals.push(Terminal {
                     pad_id: pad_id(p.id),
                     pin: PinRef::new(
@@ -459,6 +511,7 @@ impl<'b> Extractor<'b> {
                         p.name.as_str(),
                     ),
                     contacts,
+                    soldered,
                 });
             }
             lands.push((p.id, patches));

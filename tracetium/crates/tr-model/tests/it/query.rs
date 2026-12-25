@@ -1,4 +1,4 @@
-//! Query language (QUEUE Q-041 phase 1): grammar, three-valued evaluation, errors with columns, KB edge cases.
+//! Query language: grammar, three-valued evaluation, errors with columns, KB edge cases.
 use tr_model::query::{is_known_name, parse, suggest, wildcard, ErrorKind, Expr, Facts};
 use tr_model::Layer;
 
@@ -273,7 +273,7 @@ fn wildcards() {
 
 #[test]
 fn system_functions_q124() {
-    // the documentation's global functions (Q-124) – any object, no facts needed
+    // the documentation's global functions - any object, no facts needed
     let f = Facts::default();
     let t = |q: &str| parse(q).unwrap().matches(&f);
     assert_eq!(t("Round(5.5) = 6"), Some(true));

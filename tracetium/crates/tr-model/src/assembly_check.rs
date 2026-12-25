@@ -1,4 +1,4 @@
-//! The check of a multi-board assembly and its system nets (QUEUE Q-215 phase 4). Nothing here reads a file,
+//! The check of a multi-board assembly and its system nets. Nothing here reads a file,
 //! changes the assembly or is stored: [`check`] takes the [`Assembly`] and what each of its boards says NOW
 //! ([`BoardFacts`], or the reason the board was not read) and returns the findings and the system nets.
 //!
@@ -582,7 +582,7 @@ pub fn system_nets(
     check(assembly, boards).system_nets
 }
 
-/// What a system net runs through in the assembly (the block view highlights it, Q-215 phase 4b step c).
+/// What a system net runs through in the assembly (the block view highlights it).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Reach {
     /// Connector references with at least one pin on a member net of the system net.

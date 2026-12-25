@@ -1,5 +1,5 @@
 //! How the connector references of an assembly ([`crate::assembly`]) relate to the components of a board that was
-//! read from its own file (QUEUE Q-215 phase 3). Nothing here reads a file or changes an assembly: the functions take
+//! read from its own file. Nothing here reads a file or changes an assembly: the functions take
 //! a read [`Board`] and say what an edit would store.
 //!
 //! * [`board_components`] – what a board gives for each placed component: designator, the file's own identity of

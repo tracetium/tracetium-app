@@ -409,13 +409,13 @@ pub struct Coverage {
     pub vet: crate::vet::VetStatus,
     /// Bodies that repeat an earlier body's (shell, unit) – under another
     /// placement or another solid record: meshed once, copied with the
-    /// relative transform (run 14).
+    /// relative transform.
     pub bodies_shared: usize,
     /// Own-meshed faces whose record repeats an earlier face of the same
     /// shell without its name (a face cloned under a new id, a face listed
-    /// twice): meshed once, the copy reused (run 18).
+    /// twice): meshed once, the copy reused.
     pub faces_shared: usize,
-    /// Q-226: budget checks of this (calling) thread that found the wall-clock
+    /// Budget checks of this (calling) thread that found the wall-clock
     /// cap of the nominal clock passed ([`MeshOptions::nominal_clock`]); > 0
     /// means a refinement may have stopped at a load-dependent point.
     pub budget_wall_cuts: usize,
@@ -517,7 +517,7 @@ pub struct MeshOptions {
     /// [`Coverage::faces_cut`]). Bounds the caller's time after a truck
     /// deadline on hostile geometry.
     pub own_budget: Option<Duration>,
-    /// Q-226: `Some(cap)` runs the own-mesher budgets on the nominal work
+    /// `Some(cap)` runs the own-mesher budgets on the nominal work
     /// clock (`uvfix::budget::nominal_clock`): a budget ends after the same
     /// work on every machine and at every load, so a mesh is repeatable
     /// (tests, corpus probes); `cap` times a budget is still the wall-clock
@@ -825,7 +825,7 @@ pub fn mesh_shell_own(f: &StepFile, body: &Body, opts: &MeshOptions, scale: f64)
             _ => (fid, false),
         };
         // faces with the same content (a face record cloned under a new id,
-        // one face listed twice) are meshed once (run 18): the content is
+        // one face listed twice) are meshed once: the content is
         // the record without its name, so clones share every boundary and
         // the surface and give the identical mesh
         let key = face_key(f, face);
@@ -1067,7 +1067,7 @@ pub(crate) fn wrong_ref_type<L: crate::p21::Lookup + ?Sized>(
     r: &crate::p21::Record,
 ) -> Option<String> {
     // simple records (nearly all): one match on the name instead of a part
-    // lookup per table row (run 12: 30 → ≈ 10 ms on a 100 k-record file)
+    // lookup per table row (30 → ≈ 10 ms on a 100 k-record file)
     if let crate::p21::Record::Simple(p) = r {
         if !matches!(
             p.name.as_str(),
@@ -1265,7 +1265,7 @@ pub fn tessellate_parsed(
     opts: &MeshOptions,
 ) -> Result<(Mesh, Coverage), MeshError> {
     let mut cov = Coverage::default();
-    // Q-226: deterministic budgets on request (tests, probes); the app keeps the wall clock
+    // deterministic budgets on request (tests, probes); the app keeps the wall clock
     let _clock = opts.nominal_clock.map(crate::uvfix::budget::nominal_clock);
     crate::uvfix::budget::take_wall_cut();
     for (n, c) in f.type_histogram() {
@@ -1316,11 +1316,11 @@ pub fn tessellate_parsed(
         ));
     }
     let colours = crate::style::item_colours(f);
-    // a body repeating an earlier (shell, unit) is meshed once: run 14 found a
+    // a body repeating an earlier (shell, unit) is meshed once: a
     // representation diamond with 82 k placements of one box meshed body by
     // body (6.9 s past a 1 s budget), and 20 k solid records on one shell.
     // The item only picks the colour (painted per body below).
-    // Run 15: distinct plain shell records listing the same faces (a cloned
+    // Distinct plain shell records listing the same faces (a cloned
     // shell record) share as well – keyed by their face list.
     let leader: Vec<usize> = {
         let mut content: HashMap<u64, u128> = HashMap::new();
@@ -1380,7 +1380,7 @@ pub fn tessellate_parsed(
         }
     }
     // bodies that never go to truck are meshed here, in parallel with the
-    // truck worker, each under its own budget (run 12: in the worker their
+    // truck worker, each under its own budget (in the worker their
     // meshing was cut at the truck deadline and then done a second time here)
     let (own_jobs, for_truck): (Vec<Job>, Vec<Job>) = for_truck
         .into_iter()
@@ -1427,7 +1427,7 @@ pub fn tessellate_parsed(
                 let _clock = o.nominal_clock.map(crate::uvfix::budget::nominal_clock);
                 // own meshing in the worker stops at the truck deadline (past
                 // it the caller re-meshes the body itself and abandons this
-                // thread) and after the own budget per body: run 12 found a
+                // thread) and after the own budget per body: a
                 // CBS face on a cylinder at 1e308 meshed here without any
                 // budget, still running long after the caller had given up
                 let _deadline = crate::uvfix::budget::set_wall(end);
@@ -1651,7 +1651,7 @@ mod ref_type_table_tests {
 mod nominal_clock_tests {
     use super::*;
 
-    /// Q-226: on the nominal work clock the own-mesher budget ends after the same work at any machine speed or
+    /// On the nominal work clock the own-mesher budget ends after the same work at any machine speed or
     /// load, so the same file gives the very same mesh. A fine torus whose refinement the budget cuts is meshed
     /// at normal speed and on a pretended much slower machine (every counted nanosecond of work burns 10 more of
     /// CPU): identical positions and indices, and the wall-clock cap never hit. Control: on the wall clock the
@@ -1694,9 +1694,9 @@ mod nominal_clock_tests {
             m.positions.iter().map(|p| p.map(f32::to_bits)).collect()
         };
         assert_eq!(bits(&a), bits(&b));
-        // control: the wall clock gives the slower machine a coarser mesh. On a busy shared test machine (D-127)
-        // both wall-clock runs can be cut at their first budget check and give the same coarsest mesh (desktop run
-        // 47537327537, linux-wsl: 22654 / 22654), so the control is tried up to 5 times with a growing pause.
+        // control: the wall clock gives the slower machine a coarser mesh. On a busy shared test machine
+        // both wall-clock runs can be cut at their first budget check and give the same coarsest mesh (seen on
+        // linux-wsl: 22654 / 22654), so the control is tried up to 5 times with a growing pause.
         let mut pause = Duration::from_secs(1);
         let (w, ws) = loop {
             let (w, cw) = run(None, 0);

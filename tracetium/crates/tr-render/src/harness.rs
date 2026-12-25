@@ -1,9 +1,9 @@
-//! The look of the harness objects of a sheet (QUEUE Q-230, owner click-through 2026-11-21 §2: "signal harnesses,
+//! The look of the harness objects of a sheet (before, "signal harnesses,
 //! harness connectors / entries and harness-type ports are not drawn at all").
 //!
 //! Measured in the reference (scratch sheet "Kind 4": connectors with 1–4 entries on all four sides, a signal harness
-//! from a connector to a harness-type port, free harnesses of every line width; vector export + captures agree, ±1 mil;
-//! reports/refeda-session/README.md Kind 4). The records live in the file's second list (`Sheet::additional`).
+//! from a connector to a harness-type port, free harnesses of every line width; vector export + captures agree, ±1 mil).
+//! The records live in the file's second list (`Sheet::additional`).
 //! - Connector (record 215): `Location` = top-left corner, `XSize` × `YSize` (10-mil units). `HarnessConnectorSide`
 //!   1 (default) = entries on the LEFT edge, the bracket on the RIGHT; 0 = mirrored; 2 = bracket on the TOP, entries on
 //!   the bottom edge; 3 = bracket at the bottom, entries on the top edge. The box keeps XSize × YSize on every side.

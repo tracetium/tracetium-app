@@ -694,8 +694,8 @@ pub struct Assembly {
     id: OurId,
     /// Display name of the assembly.
     pub name: String,
-    /// Harness libraries (`.TrHlib`) of this assembly, relative to the assembly file, in the user's order
-    /// (QUEUE Q-258, Q-216 spec §5.7 / §6). Empty = only the libraries of Preferences.
+    /// Harness libraries (`.TrHlib`) of this assembly, relative to the assembly file, in the user's order.
+    /// Empty = only the libraries of Preferences.
     harness_libraries: Vec<String>,
     boards: BTreeMap<OurId, BoardEntry>,
     connectors: BTreeMap<OurId, ConnectorRef>,

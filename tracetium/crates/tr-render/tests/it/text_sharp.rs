@@ -1,4 +1,4 @@
-//! QUEUE Q-229 Ph3 (acceptance F): sheet text is sharp – the stem edge of "l" in Times 10 goes from < 20 % to > 80 %
+//! Sheet text is sharp – the stem edge of "l" in Times 10 goes from < 20 % to > 80 %
 //! ink within 1.5 device px at 0.819 and 4.0 px/mil, at pixels_per_point 1 and 2.
 //!
 //! What a GPU shows is rebuilt on the CPU from egui's own output: the frame's shapes are tessellated by the egui

@@ -1,4 +1,4 @@
-//! Where a layer mesh of the board goes instead of the painter (QUEUE Q-445): the app keeps large meshes on the
+//! Where a layer mesh of the board goes instead of the painter: the app keeps large meshes on the
 //! graphics card and draws them with the view of the frame. Without a sink, or when the sink does not take a mesh, the
 //! painter gets the triangles near the window ([`crate::board_cull`]).
 

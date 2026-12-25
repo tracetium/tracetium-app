@@ -224,6 +224,30 @@ fn special_strings_fall_back_to_project_parameters() {
         "document parameter wins"
     );
     assert_eq!(special_string(&sh, "=Unknown"), "=Unknown");
+    // Q-383, measured: a system value wins over the parameter of its name, of the project and of the sheet; an ordinary
+    // parameter is the sheet's, then the project's
+    tr_render::sheet::set_project_parameters(vec![
+        ("ProjectName".into(), "Motor controller".into()),
+        ("Own".into(), "PrjOwn".into()),
+    ]);
+    let value = |t| (t == tr_render::sheet::SystemText::ProjectName).then(|| "PX.PrjPcb".into());
+    let values: tr_render::sheet::SystemValues = std::rc::Rc::new(value);
+    for (of_sheet, own) in [(None, "PrjOwn"), (Some("SheetOwn"), "SheetOwn")] {
+        let mut s = sheet(1150, 760, &[]);
+        for name in ["ProjectName", "Own"] {
+            let Some(text) = of_sheet else { continue };
+            let mut o = SchObject::new(SchId(s.objects.len() as u32), SchKind::Parameter);
+            (o.name, o.text) = (name.into(), text.into());
+            s.objects.push(o);
+        }
+        tr_render::sheet::with_system_texts(Some(values.clone()), || {
+            assert_eq!(special_string(&s, "=ProjectName"), "PX.PrjPcb");
+            assert_eq!(
+                special_string(&s, "=projectname+Own"),
+                format!("PX.PrjPcb{own}")
+            );
+        });
+    }
     tr_render::sheet::set_project_parameters(Vec::new());
     assert_eq!(special_string(&sh, "=Customer"), "=Customer");
 }

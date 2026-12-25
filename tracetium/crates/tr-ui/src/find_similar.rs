@@ -658,12 +658,11 @@ pub fn masked_sheet(
 pub fn masked_scene(
     ctx: &egui::Context,
     doc: &str,
-    revision: u64,
-    board: &Board,
+    lb: &crate::project::LoadedBoard,
     r: &ResultFilter,
 ) -> std::sync::Arc<tr_render::board::BoardScene> {
     let key = (
-        revision,
+        lb.ed.revision,
         r.ids.len(),
         r.ids
             .iter()
@@ -679,7 +678,11 @@ pub fn masked_scene(
             return sc;
         }
     }
-    let sc = std::sync::Arc::new(tr_render::board::build_id_scene(board, &r.ids));
+    let sc = std::sync::Arc::new(tr_render::board_part::id_scene(
+        lb.board(),
+        lb.whole_scene(),
+        &r.ids,
+    ));
     ctx.memory_mut(|m| m.data.insert_temp(id, (key, sc.clone())));
     sc
 }
@@ -1207,6 +1210,7 @@ pub fn board_attrs(board: &Board, id: ObjectId) -> Vec<(String, String)> {
         ObjKind::Polygon => "Polygon",
         ObjKind::Fill => "Fill",
         ObjKind::Text => "Text",
+        ObjKind::Body => "3D Body",
         _ => "Other",
     };
     push(KIND, kind.to_string());
@@ -1309,6 +1313,11 @@ pub fn board_attrs(board: &Board, id: ObjectId) -> Vec<(String, String)> {
                 push("Layer", layer(t.layer));
                 push("Text", t.text.clone());
                 push("Text Height", mm(t.height));
+            }
+        }
+        ObjKind::Body => {
+            if let Some(b) = board.bodies().get(tr_model::BodyId(id.0)) {
+                push("Layer", layer(b.layer));
             }
         }
         _ => {}
