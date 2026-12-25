@@ -126,7 +126,9 @@ pub(super) fn plan_masks(
         let rule = |f: fn(&Board, &tr_model::Pad, Side) -> Option<Coord>| {
             (f(edited, &ruled, sides.0), f(edited, &ruled, sides.1))
         };
-        let solder = solder.then(|| Setting::new(new, rule(Board::mask_expansion_on)));
+        let solder_rule =
+            |b: &Board, p: &tr_model::Pad, side| ruled_mask(b.pad_mask_rule_on(p, side), side);
+        let solder = solder.then(|| Setting::new(new, rule(solder_rule)));
         let paste = paste.then(|| Setting::new(x.paste_mask, rule(Board::paste_expansion_on)));
         props.entry(rec_of(x.id.into())?).or_default().masks = Some(MaskPatch {
             solder: solder.transpose()?,
@@ -150,11 +152,9 @@ pub(super) fn plan_masks(
         }
         let by_rule = tr_model::Via {
             solder_mask: Expansion::FromRules,
-            tented_top: false,
-            tented_bottom: false,
             ..x.clone()
         };
-        let rule = |side| edited.via_mask_expansion_on(&by_rule, side);
+        let rule = |side| ruled_mask(edited.via_mask_rule_on(&by_rule, side), side);
         let solder = solder
             .then(|| Setting::new(x.solder_mask, (rule(Side::Top), rule(Side::Bottom))))
             .transpose()?;
@@ -355,6 +355,13 @@ fn manual_value(v: Coord) -> crate::Result<i32> {
         .ok_or_else(|| {
             err("a mask expansion must be a multiple of 0.0001 mil within the file's range")
         })
+}
+
+/// The solder-mask value a rule gives on a side, also a rule that closes it (that is no part of the value).
+fn ruled_mask(rule: Option<&tr_model::Rule>, side: Side) -> Option<Coord> {
+    Some(rule.map_or(tr_model::mask_opening::DEFAULT_MASK, |r| {
+        r.mask_value_on(side)
+    }))
 }
 
 /// The stored copy of a rule's value (rounded to the file's unit: the mode byte says that the rule itself counts).

@@ -1,6 +1,7 @@
-//! The solder-mask opening of a pad or via with the option From Hole Edge (Q-284): the outline of the hole grown by
+//! What the mask rules give a pad or via on one side, and its solder-mask opening with the option From Hole Edge (Q-284): the outline of the hole grown by
 //! the value, whatever the size and the shape of the copper. Measured in the reference tool 26.10.1 for round and
 //! square holes and slots of pads and for vias; each side is on its own.
+use crate::rule_record::parse_length;
 use crate::{
     Board, Coord, Expansion, HoleKind, Pad, PadShape, PadShapeKind, PadStack, Point, Rule,
     RuleKind, Side, Via,
@@ -13,7 +14,82 @@ impl Rule {
         self.param("SOLDERMASKFROMHOLE")
             .is_some_and(|v| v.trim().eq_ignore_ascii_case("TRUE"))
     }
+
+    /// The value of a `SolderMaskExpansion` rule for one side, also when the rule closes that side. The bottom has a
+    /// value of its own only with `USESEPARATEEXPANSIONS=TRUE` (measured in RefEDA 26.10.1).
+    pub fn mask_value_on(&self, side: Side) -> Coord {
+        let RuleKind::SolderMaskExpansion { expansion } = self.kind else {
+            return DEFAULT_MASK;
+        };
+        let separate = (self.param("USESEPARATEEXPANSIONS"))
+            .is_some_and(|v| v.trim().eq_ignore_ascii_case("TRUE"));
+        let own = self
+            .param("EXPANSIONBOTTOM")
+            .filter(|_| separate && side == Side::Bottom);
+        own.map_or(expansion, parse_length)
+    }
+
+    /// The growth of the openings on one side; `None` = the rule closes the side, for every pad and via (measured).
+    fn mask_growth_on(&self, side: Side) -> Option<Coord> {
+        let (top, bottom) = self.tenting.unwrap_or_default();
+        let closed = match side {
+            Side::Top => top,
+            Side::Bottom => bottom,
+        };
+        (!closed).then(|| self.mask_value_on(side))
+    }
+
+    /// `PERCENT` of a `PasteMaskExpansion` rule: how much larger (or, negative, smaller) the AREA of the opening is than
+    /// the pad. RefEDA ignores `EXPANSION` in a rule that has it (measured).
+    pub fn paste_percent(&self) -> Option<f64> {
+        let v: f64 = self.param("PERCENT")?.trim().parse().ok()?;
+        (matches!(self.kind, RuleKind::PasteMaskExpansion { .. }) && v.is_finite()).then_some(v)
+    }
 }
+
+/// Solder-mask growth without a rule (the default of RefEDA).
+pub const DEFAULT_MASK: Coord = 4 * crate::units::UNITS_PER_MIL;
+
+/// How far the outline of `land` moves on every side for an opening with `percent` more area than the land; `None` = no
+/// area is left. Corners keep their share of the shorter side, as RefEDA counts them (measured for rectangles, circles,
+/// ovals, octagons and rounded rectangles; a hole in the pad is not taken off). UNVERIFIED: lands with single corners cut,
+/// and shapes of their own, which count as their bounding rectangle here.
+fn percent_offset(land: &PadShape, percent: f64) -> Option<Coord> {
+    let (hx, hy, _) = land.half_extent();
+    let (w, h) = (2.0 * hx as f64, 2.0 * hy as f64);
+    let (short, long) = (w.min(h), w.max(h));
+    // the corners take `cut` x short² off the rectangle
+    let round = |share: f64| (4.0 - std::f64::consts::PI) * (share / 2.0).powi(2);
+    let cut = match land {
+        PadShape::Simple { kind, .. } => match kind {
+            PadShapeKind::Round => round(1.0),
+            PadShapeKind::Rect => 0.0,
+            PadShapeKind::RoundedRect { radius_pct } => {
+                round(f64::from((*radius_pct).min(100)) / 100.0)
+            }
+            PadShapeKind::Octagon => 2.0 * (1.0 - std::f64::consts::FRAC_1_SQRT_2).powi(2),
+            PadShapeKind::Chamfered {
+                chamfer_pct,
+                corners,
+            } => {
+                let leg = f64::from((*chamfer_pct).min(100)) / 200.0;
+                f64::from((corners & 0b1111).count_ones()) * leg * leg / 2.0
+            }
+        },
+        PadShape::Custom { .. } => 0.0,
+    };
+    let area = (w * h - cut * short * short) * (1.0 + percent.min(MAX_PERCENT) / 100.0);
+    if area <= 0.0 {
+        return None;
+    }
+    // (1 - cut) s² + (long - short) s = area, s = the shorter side of the opening
+    let (a, b) = (1.0 - cut, long - short);
+    let side = ((b * b + 4.0 * a * area).sqrt() - b) / (2.0 * a);
+    Some(((side - short) / 2.0).round() as Coord)
+}
+
+/// No opening is more than this much larger than its pad (a damaged value).
+const MAX_PERCENT: f64 = 10_000.0;
 
 impl Board {
     /// Whether the solder-mask opening of `pad` on `side` counts from the hole edge, by its own setting or its rule.
@@ -29,8 +105,9 @@ impl Board {
 
     /// Growth of the opening of an object with the setting `own`, and whether it counts from the hole edge; the rule is
     /// looked up at most once. Values as [`Board::mask_expansion_on`].
-    fn mask_growth<'r>(
+    pub(crate) fn mask_growth<'r>(
         own: Expansion,
+        side: Side,
         rule: impl FnOnce() -> Option<&'r Rule>,
     ) -> Option<(Coord, bool)> {
         match own {
@@ -39,12 +116,38 @@ impl Board {
             Expansion::None => None,
             Expansion::FromRules => {
                 let rule = rule();
-                let grow = match rule.map(|r| &r.kind) {
-                    Some(RuleKind::SolderMaskExpansion { expansion }) => *expansion,
-                    _ => crate::units::mil(4.0),
+                let grow = match rule {
+                    Some(r) => r.mask_growth_on(side)?,
+                    None => DEFAULT_MASK,
                 };
                 Some((grow, rule.is_some_and(Rule::mask_from_hole)))
             }
+        }
+    }
+
+    /// Paste opening growth of a pad on one side (since 0.6.0), see [`Board::mask_expansion_on`]; layer scopes are
+    /// evaluated with the side's paste layer or outer copper layer. A rule in percent gives every pad a growth of its own.
+    /// `None` = no opening. Default 0.
+    pub fn paste_expansion_on(&self, pad: &Pad, side: Side) -> Option<Coord> {
+        match pad.paste_mask {
+            Expansion::Manual(v) | Expansion::FromHole(v) => return Some(v),
+            Expansion::None => return None,
+            Expansion::FromRules => {}
+        }
+        let comp = pad.component.and_then(|c| self.component(c));
+        let comp = comp.map(|c| c.designator.as_str());
+        let Some(rule) = self.side_rule_kind(pad.net, comp, side, false, "Pad") else {
+            return Some(0);
+        };
+        let index = match side {
+            Side::Top => 0,
+            Side::Bottom => self.copper_count().saturating_sub(1),
+        };
+        let land = pad.shape_on(index, self.copper_count());
+        match (rule.paste_percent(), land, &rule.kind) {
+            (Some(percent), Some(land), _) => percent_offset(land, percent),
+            (None, _, RuleKind::PasteMaskExpansion { expansion }) => Some(*expansion),
+            _ => Some(0),
         }
     }
 
@@ -54,7 +157,7 @@ impl Board {
     /// caller asks only for the sides the pad has.
     pub fn pad_mask_opening<'a>(&self, pad: &'a Pad, side: Side) -> Option<(Cow<'a, Pad>, Coord)> {
         let (grow, from_hole) =
-            Self::mask_growth(pad.solder_mask, || self.pad_mask_rule_on(pad, side))?;
+            Self::mask_growth(pad.solder_mask, side, || self.pad_mask_rule_on(pad, side))?;
         let land = match from_hole {
             true => hole_land(pad).map_or(Cow::Borrowed(pad), Cow::Owned),
             false => Cow::Borrowed(pad),
@@ -72,7 +175,7 @@ impl Board {
             return None;
         }
         let (grow, from_hole) =
-            Self::mask_growth(via.solder_mask, || self.via_mask_rule_on(via, side))?;
+            Self::mask_growth(via.solder_mask, side, || self.via_mask_rule_on(via, side))?;
         let land = if from_hole {
             Cow::Owned(Via {
                 diameter: via.hole,
