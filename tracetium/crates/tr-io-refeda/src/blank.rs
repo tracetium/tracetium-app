@@ -56,7 +56,8 @@ pub fn blank_schdoc_bytes_with(
 /// Board outline of a blank board in mil (width, height).
 pub const BLANK_BOARD_MIL: (f64, f64) = (6000.0, 4000.0);
 
-/// An empty 2-layer board: file headers, the board record (full legacy layer table, rectangular outline
+/// An empty 2-layer board: file headers, the board record (full legacy layer table and the layer stack in the newer
+/// form – without it RefEDA shows the board grey and without its solder mask in 3D, Q-493 –, rectangular outline
 /// [`BLANK_BOARD_MIL`]), empty sections for every primitive kind the writer can add records to (each with its
 /// `Header` record count 0) and – like a new board of the reference, which is never without rules (Q-114) – the
 /// design rules of [`crate::sample::default_rules`] and the Design Rule Checker options record of
