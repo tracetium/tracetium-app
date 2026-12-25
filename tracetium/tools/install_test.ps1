@@ -2498,7 +2498,7 @@ $q53Doc = Join-Path (Join-Path $Out "sample_pourcutout") "Demo.PcbDoc"
 $q53r = [System.Text.Encoding]::ASCII.GetString((Get-CfbStream $q53Doc "Regions6/Data"))
 $q53s = [System.Text.Encoding]::ASCII.GetString((Get-CfbStream $q53Doc "ShapeBasedRegions6/Data"))
 $pourcutoutSaved = @()
-foreach ($q53t in @($q53r, $q53s)) { foreach ($q53n in @("|KIND=1|", "|KIND=3|", "V7_LAYER=MULTILAYER|")) { $pourcutoutSaved += ([regex]::Matches($q53t, [regex]::Escape($q53n))).Count } }
+foreach ($q53t in @($q53r, $q53s)) { foreach ($q53n in @("|KIND=1|", "|ISBOARDCUTOUT=TRUE", "V7_LAYER=MULTILAYER|")) { $pourcutoutSaved += ([regex]::Matches($q53t, [regex]::Escape($q53n))).Count } }
 $q053CutoutOk = (($pourcutoutSaved -join ",") -eq "1,1,1,1,1,1") -and ($uq53.ok -eq $true) -and ($uq53.steps_done -eq $uq53.steps_total)
 $sheetsOk = $sheetsOk -and $q053CutoutOk; Note-Sheets 'install_test.ps1:1660 $sheetsOk = $sheetsOk -and $q053CutoutOk'
 Write-Host "Q-053 pourcutout $($uq53.ok) $($uq53.steps_done) / $($uq53.steps_total) $($pourcutoutSaved -join ',')"
@@ -2509,9 +2509,9 @@ $uq53c = Read-Json (Join-Path $Out "ui_script_convertshape.json")
 $q53cDoc = Join-Path (Join-Path $Out "sample_convertshape") "Demo.PcbDoc"
 $q53cBoard = [System.Text.Encoding]::GetEncoding(28591).GetString((Get-CfbStream $q53cDoc "Board6/Data"))
 $convertshapeSaved = @()
-foreach ($q53cs in @("Regions6/Data", "ShapeBasedRegions6/Data")) { $q53ct = [System.Text.Encoding]::ASCII.GetString((Get-CfbStream $q53cDoc $q53cs)); foreach ($q53cn in @("|KIND=0|SUBPOLYINDEX=-1|", "|KIND=1|", "|KIND=3|", "V7_LAYER=MULTILAYER|")) { $convertshapeSaved += ([regex]::Matches($q53ct, [regex]::Escape($q53cn))).Count } }
+foreach ($q53cs in @("Regions6/Data", "ShapeBasedRegions6/Data")) { $q53ct = [System.Text.Encoding]::ASCII.GetString((Get-CfbStream $q53cDoc $q53cs)); foreach ($q53cn in @("|KIND=0|SUBPOLYINDEX=-1|", "|KIND=1|", "|ISBOARDCUTOUT=TRUE", "V7_LAYER=MULTILAYER|")) { $convertshapeSaved += ([regex]::Matches($q53ct, [regex]::Escape($q53cn))).Count } }
 $convertshapeBoard = $q53cBoard.Contains("|VX0=118.1102mil|VY0=118.1102mil|") -and $q53cBoard.Contains("|VX2=1456.6929mil|VY2=1062.9921mil|") -and $q53cBoard.Contains("|VX4=118.1102mil|VY4=118.1102mil") -and (-not $q53cBoard.Contains("|VX5="))
-$q053ConvertOk = (($convertshapeSaved -join ",") -eq "1,1,2,2,1,1,2,2") -and $convertshapeBoard -and ($uq53c.ok -eq $true) -and ($uq53c.steps_done -eq $uq53c.steps_total)
+$q053ConvertOk = (($convertshapeSaved -join ",") -eq "3,1,2,2,3,1,2,2") -and $convertshapeBoard -and ($uq53c.ok -eq $true) -and ($uq53c.steps_done -eq $uq53c.steps_total)
 $sheetsOk = $sheetsOk -and $q053ConvertOk; Note-Sheets 'install_test.ps1:1672 $sheetsOk = $sheetsOk -and $q053ConvertOk'
 Write-Host "Q-053 convertshape $($uq53c.ok) $($uq53c.steps_done) / $($uq53c.steps_total) $($convertshapeSaved -join ',') $convertshapeBoard"
 # QUEUE Q-053: polyops - slice, combine, subtract, explode; the saved board holds four polygon records (bottom pour, the
@@ -2535,7 +2535,7 @@ $moveshapeBoard = $true
 foreach ($q53mn in @('\|VX0=78\.7402mil\|VY0=78\.7402mil\|', '\|VX1=78\.7402mil\|VY1=1653\.543\dmil\|', '\|VX2=1259\.842\dmil\|VY2=1653\.543\dmil\|', '\|VX3=1259\.842\dmil\|VY3=78\.7402mil\|')) { $moveshapeBoard = $moveshapeBoard -and [regex]::IsMatch($q53mBoard, $q53mn) }
 $moveshapeBoard = $moveshapeBoard -and (-not $q53mBoard.Contains("|VX5="))
 $moveshapeCuts = @()
-foreach ($q53ms in @("Regions6/Data", "ShapeBasedRegions6/Data")) { $moveshapeCuts += ([regex]::Matches([System.Text.Encoding]::ASCII.GetString((Get-CfbStream $q53mDoc $q53ms)), [regex]::Escape("|KIND=3|"))).Count }
+foreach ($q53ms in @("Regions6/Data", "ShapeBasedRegions6/Data")) { $moveshapeCuts += ([regex]::Matches([System.Text.Encoding]::ASCII.GetString((Get-CfbStream $q53mDoc $q53ms)), [regex]::Escape("|ISBOARDCUTOUT=TRUE"))).Count }
 $q053MoveshapeOk = $moveshapeBoard -and (($moveshapeCuts -join ",") -eq "1,1") -and ($uq53m.ok -eq $true) -and ($uq53m.steps_done -eq $uq53m.steps_total)
 $sheetsOk = $sheetsOk -and $q053MoveshapeOk; Note-Sheets 'install_test.ps1:1697 $sheetsOk = $sheetsOk -and $q053MoveshapeOk'
 Write-Host "Q-053 moveshape $($uq53m.ok) $($uq53m.steps_done) / $($uq53m.steps_total) $moveshapeBoard $($moveshapeCuts -join ',')"

@@ -710,9 +710,10 @@ fn new_polygon_record(
 /// there is one, else the corpus form (type 11, head flags 0x000C, props `V7_LAYER=…|NAME= |KIND=0|SUBPOLYINDEX=-1|
 /// UNIONINDEX=0|ARCRESOLUTION=0.5mil|ISSHAPEBASED=FALSE|CAVITYHEIGHT=0mil` + NUL – identical in both streams on
 /// every corpus board); layer byte + `V7_LAYER`, net, hole count, `KIND` and `SUBPOLYINDEX=-1` set from the region.
-/// `KIND` = 0 solid copper, 1 polygon pour cutout, 3 board cutout (QUEUE Q-053; the corpus records of kind 1 and 3
-/// have the key set and the head of a free copper region). A board cutout also gets RefEDA's own keys and layer byte
-/// (Q-224, measured: byte 56, `V7_LAYER=MULTILAYER|LAYER=KEEPOUT|KEEPOUT=TRUE|ISBOARDCUTOUT=TRUE`; `KIND` 0 or 3).
+/// `KIND` = 0 solid copper, 1 polygon pour cutout (QUEUE Q-053; the corpus records of kind 1 have the key set and the
+/// head of a free copper region). A board cutout is `KIND=0` with RefEDA's own keys and layer byte (Q-224, Q-520,
+/// measured: byte 56, `V7_LAYER=MULTILAYER|LAYER=KEEPOUT|KEEPOUT=TRUE|ISBOARDCUTOUT=TRUE`). RefEDA reads `KIND=3` as
+/// a cutout too, but stores it again in this form.
 /// The locked flag is the region's.
 fn new_free_region_record(
     rg: &tr_model::Region,
@@ -789,9 +790,9 @@ fn new_free_region_record(
         None => set_or_add_key(&mut props, "V7_LAYER", &lname),
     }
     let kind = match rg.kind {
-        tr_model::RegionKind::Copper => "0",
+        // a board cutout is told by ISBOARDCUTOUT, set below
+        tr_model::RegionKind::Copper | tr_model::RegionKind::BoardCutout => "0",
         tr_model::RegionKind::PolygonCutout => "1",
-        tr_model::RegionKind::BoardCutout => "3",
         // Q-143 (RefEDA 26 measured, refeda-session Item 6h): Cavity = KIND=4 with its depth in CAVITYHEIGHT
         tr_model::RegionKind::Cavity => "4",
     };

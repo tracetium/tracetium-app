@@ -1760,25 +1760,25 @@ sheets_ok = sheets_ok and q135_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and q135_ok")
 print("Q-135 q135cc", uq135.get("ok"), uq135.get("steps_done"), "/", uq135.get("steps_total"), q135_saved, file=sys.stderr)
 # QUEUE Q-053: pourcutout – a polygon pour cutout and a board cutout placed, moved, reshaped, re-kinded and deleted in
-# the installed app; the saved board holds ONE region record of kind 1 (TOP) and ONE of kind 3 (MULTILAYER), in both
+# the installed app; the saved board holds ONE region record of kind 1 (TOP) and ONE board cutout (MULTILAYER, KIND=0 with ISBOARDCUTOUT), in both
 # region streams (read as streams: a record may cross a sector boundary)
 uq53 = json.load(open(os.path.join(sys.argv[6], "ui_script_pourcutout.json")))
 _q53d = os.path.join(sys.argv[6], "sample_pourcutout", "Demo.PcbDoc")
 _q53r, _q53s = _cfb_stream(_q53d, "Regions6/Data"), _cfb_stream(_q53d, "ShapeBasedRegions6/Data")
-pourcutout_saved = [_q53r.count(b"|KIND=1|"), _q53r.count(b"|KIND=3|"), _q53r.count(b"V7_LAYER=MULTILAYER|"), _q53s.count(b"|KIND=1|"), _q53s.count(b"|KIND=3|"), _q53s.count(b"V7_LAYER=MULTILAYER|")]
+pourcutout_saved = [_q53r.count(b"|KIND=1|"), _q53r.count(b"|ISBOARDCUTOUT=TRUE"), _q53r.count(b"V7_LAYER=MULTILAYER|"), _q53s.count(b"|KIND=1|"), _q53s.count(b"|ISBOARDCUTOUT=TRUE"), _q53s.count(b"V7_LAYER=MULTILAYER|")]
 q053_cutout_ok = pourcutout_saved == [1] * 6 and uq53.get("ok") is True and uq53.get("steps_done") == uq53.get("steps_total")
 sheets_ok = sheets_ok and q053_cutout_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and q053_cutout_ok")
 print("Q-053 pourcutout", uq53.get("ok"), uq53.get("steps_done"), "/", uq53.get("steps_total"), pourcutout_saved, file=sys.stderr)
 # QUEUE Q-053: convertshape – Tools › Convert › Create … from Selected Primitives and Define Board Shape from Selected
-# Objects; the saved board holds a free copper region, a polygon pour cutout and two board cutouts (closed outline +
+# Objects; the saved board holds a free copper region, a polygon pour cutout and two board cutouts (KIND=0 like the copper; closed outline +
 # outer edges of the open L) in both region streams, and the board record is the 3–37 mm × 3–27 mm rectangle
 uq53c = json.load(open(os.path.join(sys.argv[6], "ui_script_convertshape.json")))
 _q53cd = os.path.join(sys.argv[6], "sample_convertshape", "Demo.PcbDoc")
 _q53cb = _cfb_stream(_q53cd, "Board6/Data").decode("latin1")
-convertshape_saved = [_cfb_stream(_q53cd, st).count(n) for st in ("Regions6/Data", "ShapeBasedRegions6/Data") for n in (b"|KIND=0|SUBPOLYINDEX=-1|", b"|KIND=1|", b"|KIND=3|", b"V7_LAYER=MULTILAYER|")]
+convertshape_saved = [_cfb_stream(_q53cd, st).count(n) for st in ("Regions6/Data", "ShapeBasedRegions6/Data") for n in (b"|KIND=0|SUBPOLYINDEX=-1|", b"|KIND=1|", b"|ISBOARDCUTOUT=TRUE", b"V7_LAYER=MULTILAYER|")]
 convertshape_board = [n in _q53cb for n in ("|VX0=118.1102mil|VY0=118.1102mil|", "|VX2=1456.6929mil|VY2=1062.9921mil|", "|VX4=118.1102mil|VY4=118.1102mil")] + ["|VX5=" not in _q53cb]
-q053_convert_ok = convertshape_saved == [1, 1, 2, 2] * 2 and convertshape_board == [True] * 4 and uq53c.get("ok") is True and uq53c.get("steps_done") == uq53c.get("steps_total")
+q053_convert_ok = convertshape_saved == [3, 1, 2, 2] * 2 and convertshape_board == [True] * 4 and uq53c.get("ok") is True and uq53c.get("steps_done") == uq53c.get("steps_total")
 sheets_ok = sheets_ok and q053_convert_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and q053_convert_ok")
 print("Q-053 convertshape", uq53c.get("ok"), uq53c.get("steps_done"), "/", uq53c.get("steps_total"), convertshape_saved, convertshape_board, file=sys.stderr)
@@ -1798,7 +1798,7 @@ print("Q-053 polyops", uq53p.get("ok"), uq53p.get("steps_done"), "/", uq53p.get(
 uq53m = json.load(open(os.path.join(sys.argv[6], "ui_script_moveshape.json")))
 _q53md = os.path.join(sys.argv[6], "sample_moveshape", "Demo.PcbDoc")
 _q53mb = _cfb_stream(_q53md, "Board6/Data").decode("latin1")
-moveshape_saved = [bool(_re.search(n, _q53mb)) for n in (r"\|VX0=78\.7402mil\|VY0=78\.7402mil\|", r"\|VX1=78\.7402mil\|VY1=1653\.543\dmil\|", r"\|VX2=1259\.842\dmil\|VY2=1653\.543\dmil\|", r"\|VX3=1259\.842\dmil\|VY3=78\.7402mil\|")] + ["|VX5=" not in _q53mb] + [_cfb_stream(_q53md, st).count(b"|KIND=3|") for st in ("Regions6/Data", "ShapeBasedRegions6/Data")]
+moveshape_saved = [bool(_re.search(n, _q53mb)) for n in (r"\|VX0=78\.7402mil\|VY0=78\.7402mil\|", r"\|VX1=78\.7402mil\|VY1=1653\.543\dmil\|", r"\|VX2=1259\.842\dmil\|VY2=1653\.543\dmil\|", r"\|VX3=1259\.842\dmil\|VY3=78\.7402mil\|")] + ["|VX5=" not in _q53mb] + [_cfb_stream(_q53md, st).count(b"|ISBOARDCUTOUT=TRUE") for st in ("Regions6/Data", "ShapeBasedRegions6/Data")]
 q053_moveshape_ok = moveshape_saved == [True] * 5 + [1, 1] and uq53m.get("ok") is True and uq53m.get("steps_done") == uq53m.get("steps_total")
 sheets_ok = sheets_ok and q053_moveshape_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and q053_moveshape_ok")
