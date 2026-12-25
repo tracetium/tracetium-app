@@ -3821,7 +3821,7 @@ Write-Host "Q-050 backsync $($uq50b.steps_done)/$($uq50b.steps_total) $backsyncS
 # key untouched), nothing else of the sample was saved by the script
 $uq104 = Read-Json (Join-Path $Out "ui_script_syncopts.json")
 $p104 = Get-Q50Text "sample_syncopts" "Demo.PrjPcb"
-$syncoptsSaved = @(((Get-Q50Count $p104 "[Difference Levels]`r`nType15=0`r`n") -eq 1), ((Get-Q50Count $p104 "[Modification Levels]`r`nType8=0`r`n") -eq 1), ((Get-Q50Count $p104 "Type") -eq 2))
+$syncoptsSaved = @(((Get-Q50Count $p104 "[Difference Levels]`r`nType16=0`r`n") -eq 1), ((Get-Q50Count $p104 "[Modification Levels]`r`nType9=0`r`n") -eq 1), ((Get-Q50Count $p104 "Type") -eq 2))
 $q104Ok = ($uq104.ok -eq $true) -and ($uq104.steps_done -eq $uq104.steps_total) -and (@($syncoptsSaved | Where-Object { $_ -ne $true }).Count -eq 0)
 $sheetsOk = $sheetsOk -and $q104Ok; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $q104Ok'
 Write-Host "Q-104 syncopts $($uq104.steps_done)/$($uq104.steps_total) $syncoptsSaved"
