@@ -638,7 +638,8 @@ pub enum RegionKind {
     PolygonCutout,
     /// Board cutout (also see `Board::cutouts`).
     BoardCutout,
-    /// Cavity definition (embedded components, Q-109): no copper effect; its depth is
+    /// Cavity definition (embedded components, Q-109): no copper, but a pour on its layer keeps the clearance of a
+    /// region without a net from it (Q-520, measured); its depth is
     /// [`Region::cavity_height`]. Stored as RefEDA `KIND=4` + `CAVITYHEIGHT` (Q-143, measured).
     Cavity,
 }

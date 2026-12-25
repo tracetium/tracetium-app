@@ -1921,8 +1921,8 @@ pub fn pour_all(g: &mut GeomBoard, b: &mut tr_model::BoardBuilder, rule: &dyn Cl
 }
 
 /// The area a polygon may pour into: its outline ∩ board outline
-/// (see [`Board::pours_pass_edge`]) − board cut-outs − polygon cut-out regions on its layer − keepouts that restrict
-/// pours on its layer.
+/// (see [`Board::pours_pass_edge`]) − board cut-outs − polygon cut-out regions on its layer − cavities on its
+/// layer with their clearance − keepouts that restrict pours on its layer.
 pub fn zone_of(b: &Board, p: &tr_model::Polygon, tol: Coord) -> Zone {
     zone_of_slits(b, p, tol, OUTLINE_SLITS)
 }
@@ -2012,6 +2012,7 @@ pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) 
             ));
         }
     }
+    cut.extend(crate::pour_edge::cavities(b, p, slack, tol));
     for k in b.keepouts().iter() {
         if k.restrict.pours && k.layers.contains(p.layer, n) {
             let s = match &k.geom {

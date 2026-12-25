@@ -226,3 +226,62 @@ fn the_pairs_of_poured_copper_count_as_measured() {
         gap(800.0 - hole, at_cutout);
     }
 }
+
+/// A cavity (Q-520), measured: a ring of radius 150 mil with a square hole of 120, without a net, on the layer of the
+/// pour, clearance 12 and board outline clearance 13 mil. RefEDA leaves the copper 162.2 to 162.5 mil from the centre
+/// and a square of 95.5 in the hole: the clearance rule counts, the board edge rule does not.
+#[test]
+fn a_pour_keeps_the_clearance_from_a_cavity() {
+    let (mut b, p) = board(12.0, Some(13.0), true);
+    let net = b.net("GND");
+    b.polygon_mut(p).unwrap().net = Some(net);
+    let at = Point::mil(400.0, 500.0);
+    let half = Point::mil(60.0, 60.0);
+    let mut ring = Shape::new(Contour::circle(at, mil(150.0)));
+    ring.holes = vec![Contour::rect(Rect::new(at - half, at + half))];
+    b.add_region(Layer::Copper(0), ring, RegionKind::Cavity, None);
+    let fill = poured(b.board(), p);
+    // the piece in the hole, and the hole of the large piece around the ring
+    let near = |c: &Contour| c.bbox().max.x < mil(600.0);
+    let inner = fill.iter().find(|s| near(&s.outer)).unwrap();
+    let inner = inner.outer.bbox();
+    let side = (inner.max.x - inner.min.x) as f64 / mil(1.0) as f64;
+    assert!((side - 95.5).abs() < 0.05, "{side}");
+    let around = fill.iter().flat_map(|s| &s.holes);
+    let around: Vec<_> = around.filter(|c| near(c)).collect();
+    assert_eq!((fill.len(), around.len()), (2, 1));
+    for q in around[0].flatten(mil(0.01)) {
+        let r = ((q.x - at.x) as f64).hypot((q.y - at.y) as f64) / mil(1.0) as f64;
+        assert!(r > 162.0 && r < 162.6, "{r}");
+    }
+}
+
+/// Cavities of a damaged file: no corner, one corner, no area, corners far outside every board. The pour is made; the
+/// one that reaches over half of the board takes that half.
+#[test]
+fn damaged_cavities_do_not_stop_a_pour() {
+    let far = 9e10;
+    let points = |v: &[(f64, f64)]| {
+        let v: Vec<_> = v.iter().map(|q| Point::mil(q.0, q.1)).collect();
+        Shape::new(Contour::from_points(v))
+    };
+    let (mut b, p) = board(12.0, None, true);
+    let on = Layer::Copper(0);
+    let mut hole = points(&[(100.0, 100.0), (200.0, 100.0), (200.0, 200.0)]);
+    hole.holes = vec![
+        Contour::from_points([]),
+        Contour::from_points([Point::mil(-far, far)]),
+    ];
+    for shape in [
+        points(&[]),
+        points(&[(1.0, 1.0)]),
+        points(&[(1.0, 1.0), (9.0, 1.0)]),
+        hole,
+        points(&[(1500.0, -far), (far, -far), (far, far), (1500.0, far)]),
+    ] {
+        b.add_region(on, shape, RegionKind::Cavity, None);
+    }
+    let fill = poured(b.board(), p);
+    let right = fill.iter().map(|s| s.outer.bbox().max.x).max().unwrap();
+    assert_gap(1500.0 - right as f64 / mil(1.0) as f64, 12.0, "far away");
+}
