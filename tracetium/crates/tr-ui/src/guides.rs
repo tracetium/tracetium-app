@@ -355,6 +355,26 @@ pub const GROUPS: &[Group] = &[
                     s("The boards placed in space:", &["View", "3D  3"]),
                 ],
             ),
+                g(
+                    "Keep a mechanical CAD up to date",
+                    Needs::Assembly,
+                    &[
+                        s(
+                            "Write the STEP file of the assembly. A single board has STEP 3D… in the same menu.",
+                            &["File", "Export", "Assembly STEP"],
+                        ),
+                        s(
+                            "Switch this on: every save of the assembly or of one of its boards writes the file again.",
+                            &["File", "Export", crate::step_live::LABEL],
+                        ),
+                        s(
+                            "In the mechanical CAD insert the file with a link and draw the mechanics around it. In \
+                             SolidCraft that is Insert › Insert STEP; Insert › Update Links brings a change in, and \
+                             what you drew stays.",
+                            &[],
+                        ),
+                    ],
+                ),
             with(
                 g(
                     "Let an AI assistant work in Tracetium",

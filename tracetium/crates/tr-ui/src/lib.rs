@@ -125,6 +125,7 @@ mod sheet_images;
 mod sheet_props;
 pub mod sheetgrid;
 pub mod sheetnum;
+pub mod step_live;
 pub mod symwizard;
 pub mod syncopts;
 mod system_texts;
@@ -1693,6 +1694,8 @@ pub struct TracetiumApp {
     pub guides: guides::Guides,
     /// The welcome tour (tour.rs); the binary starts it at the first start.
     pub tour: tour::Tour,
+    /// The documents whose STEP file is written again after a save.
+    pub step_live: step_live::StepLive,
     show_open: bool,
     /// File › New › Project…: the open Create Project window (QUEUE Q-011).
     pub new_project: Option<newproject::NewProject>,
@@ -2187,6 +2190,7 @@ impl TracetiumApp {
             show_mcp_guide: false,
             guides: guides::Guides::default(),
             tour: tour::Tour::default(),
+            step_live: step_live::StepLive::default(),
             show_open: false,
             new_project: None,
             add_existing: None,
@@ -2392,6 +2396,7 @@ impl TracetiumApp {
         }
         self.recent = recent::load(self.config_dir.as_deref());
         self.recent_docs = recent::load_docs(self.config_dir.as_deref());
+        self.step_live = step_live::StepLive::load(self.config_dir.as_deref());
         self.load_prefs();
         self
     }
@@ -4882,6 +4887,7 @@ impl TracetiumApp {
     /// Q-215 ph2 (c): the Add Board Project window (drawn with the other windows of our own documents).
     fn assembly_windows(&mut self, ctx: &egui::Context) {
         self.assembly_step_poll(ctx);
+        self.step_live_poll(ctx);
         // Q-215 ph3 (b): the Import Connectors window
         if let Some(mut d) = self.assembly_import.take() {
             if self.assembly_docs.contains_key(&d.key) {
@@ -8242,6 +8248,8 @@ impl TracetiumApp {
                     ui.close();
                 }
                 self.export_assembly_item(ui);
+                ui.separator();
+                self.step_live_item(ui);
             });
             ui.menu_button("Fabrication Outputs", |ui| {
                 for k in [

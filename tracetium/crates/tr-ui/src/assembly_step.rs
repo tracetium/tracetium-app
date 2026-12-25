@@ -73,10 +73,12 @@ pub struct StepJob {
     cancel: Arc<AtomicBool>,
     /// What the worker does now (`reading MB2`).
     progress: Arc<Mutex<String>>,
+    /// Started by a save ([`crate::step_live`]).
+    live: bool,
 }
 
 impl StepJob {
-    fn start(plan: Plan) -> StepJob {
+    fn start(plan: Plan, live: bool) -> StepJob {
         let (tx, rx) = std::sync::mpsc::channel();
         let cancel = Arc::new(AtomicBool::new(false));
         let progress = Arc::new(Mutex::new(String::from("reading boards")));
@@ -93,6 +95,7 @@ impl StepJob {
             rx,
             cancel,
             progress,
+            live,
         }
     }
 
@@ -135,20 +138,20 @@ fn placement(t: &tr_model::assembly::Transform) -> Transform {
     }
 }
 
+/// Where the STEP file of an assembly goes.
+pub(crate) fn out_file(doc: &AssemblyDoc) -> PathBuf {
+    let stem = doc.path.file_stem().unwrap_or_default().to_string_lossy();
+    doc.dir()
+        .join(format!("Project Outputs for {stem}"))
+        .join("STEP")
+        .join(format!("{stem}.step"))
+}
+
 fn plan(doc: &AssemblyDoc) -> Plan {
     let asm = doc.assembly();
-    let stem = doc
-        .path
-        .file_stem()
-        .map(|s| s.to_string_lossy().to_string())
-        .unwrap_or_default();
     let mut p = Plan {
         assembly: asm.name.clone(),
-        file: doc
-            .dir()
-            .join(format!("Project Outputs for {stem}"))
-            .join("STEP")
-            .join(format!("{stem}.step")),
+        file: out_file(doc),
         entries: vec![],
         not_read: vec![],
     };
@@ -440,8 +443,17 @@ impl crate::TracetiumApp {
                 ));
             }
         }
-        d.step_job = Some(StepJob::start(p));
+        d.step_job = Some(StepJob::start(p, false));
         true
+    }
+
+    /// The STEP file of the assembly `key` again, after a save.
+    pub(crate) fn assembly_update_step(&mut self, key: &str) {
+        if let Some(d) = self.assembly_docs.get_mut(key) {
+            if d.assembly().boards().next().is_some() {
+                d.step_job = Some(StepJob::start(plan(d), true));
+            }
+        }
     }
 
     /// Board files of the open project with changes that are not saved.
@@ -463,14 +475,21 @@ impl crate::TracetiumApp {
             let Some(job) = &d.step_job else { continue };
             match job.poll() {
                 Some(r) => {
+                    done.push((r, job.live));
                     d.step_job = None;
-                    done.push(r);
                 }
                 None => ctx.request_repaint_after(std::time::Duration::from_millis(100)),
             }
         }
-        for r in done {
-            self.toast = Some(toast(&r));
+        for (mut r, live) in done {
+            let whole = r.file.is_some() && r.boards_left_out == 0;
+            if live && whole {
+                // the parts without a model were named by the export the user asked for
+                r.messages.truncate(1);
+                self.toast = Some(Toast::new("Assembly STEP updated", ToastKind::Ok));
+            } else {
+                self.toast = Some(toast(&r));
+            }
             self.messages.extend(r.messages);
         }
     }

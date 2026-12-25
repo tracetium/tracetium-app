@@ -8,6 +8,7 @@ pub(super) fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
         "mbconnect" => connect(arg),
         "mbblock" => block_view(arg),
         "mb3d" => stack_3d(arg),
+        "mbstep" => step_on_save(arg),
         _ => None,
     }
 }
@@ -737,6 +738,69 @@ pub(super) fn stack_3d(arg: &str) -> Option<Vec<(String, Step)>> {
             Step::WaitEnabled(c("Save  Ctrl+S"), false),
         ),
         esc(),
+        sk("settle", Step::Frames(5)),
+    ]);
+    Some(v)
+}
+
+/// `mbstep` (QUEUE Q-237) on the sample folder given as `arg` (the board files of `mb3d`): Stack with MB1 = main and
+/// MB2 = psu → `Update on Save` in the tab → Placement Z `20` → File › Save: the STEP file is written without an
+/// export command. File › Export lists the same choice. The install test reads the placement from the STEP file.
+pub(super) fn step_on_save(arg: &str) -> Option<Vec<(String, Step)>> {
+    let dir = std::path::absolute(arg)
+        .unwrap_or_else(|_| std::path::PathBuf::from(arg))
+        .parent()
+        .map(|d| d.to_path_buf())
+        .unwrap_or_default();
+    let mut v = new_assembly(&dir, "Stack");
+    v.extend(add_board(
+        &dir,
+        vec![sk(
+            "empty block view › + Add Board Project…",
+            Step::Click(c("+ Add Board Project…")),
+        )],
+        "MB1",
+        "main",
+    ));
+    v.extend(add_board(
+        &dir,
+        vec![
+            sk("Assembly", Step::Click(c("Assembly"))),
+            sk(
+                "Assembly › Add Board Project…",
+                Step::Click(c("Add Board Project…")),
+            ),
+        ],
+        "MB2",
+        "psu",
+    ));
+    v.extend([
+        sk("two boards", Step::WaitLabel(c("Boards (2)"), 1)),
+        sk("the tab's Update on Save", Step::Click(c("Update on Save"))),
+        sk(
+            "Properties › Placement Z field",
+            Step::ClickField(c("Placement Z")),
+        ),
+        sk("settle (field focused)", Step::Frames(5)),
+        ctrl_a(),
+        sk("type 20", Step::Type(c("20"))),
+        sk("Enter", Step::Key(egui::Key::Enter, egui::Modifiers::NONE)),
+        sk("File", Step::Click(c("File"))),
+        sk("File › Save", Step::Click(c("Save  Ctrl+S"))),
+        sk(
+            "the STEP file is written after the save",
+            Step::WaitContains(c("Assembly STEP updated")),
+        ),
+        sk("File", Step::Click(c("File"))),
+        sk("File › Export", Step::Click(c("Export ⏵"))),
+        sk(
+            "File › Export lists the choice",
+            Step::WaitLabel(c("Update STEP on Save"), 1),
+        ),
+        sk(
+            "close the menus (Escape)",
+            Step::Key(egui::Key::Escape, egui::Modifiers::NONE),
+        ),
         sk("settle", Step::Frames(5)),
     ]);
     Some(v)

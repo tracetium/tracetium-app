@@ -199,6 +199,47 @@ fn the_step_export_of_a_board_has_the_models_and_names_the_parts_without_one() {
     assert_eq!(line("3D model of U10 not found: "), 1);
 }
 
+/// File › Export › Update STEP on Save for a board: written when switched on and again when the board file changes;
+/// Messages keeps what it holds.
+#[test]
+fn the_step_file_of_a_board_follows_the_board() {
+    let dir = Folder::new("live");
+    write_box(&dir.0.join("body.step"));
+    let project = write_project(&dir.0);
+    let mut app = TracetiumApp::new();
+    app.open_project(&project).unwrap();
+    app.open_document("m.kicad_pcb");
+    app.generate_outputs("m.kicad_pcb", tr_ui::OutputKind::Step);
+    let board = dir.0.join("m.kicad_pcb");
+    let file = std::fs::read_dir(&dir.0)
+        .unwrap()
+        .map(|e| e.unwrap().path().join("STEP/m.step"))
+        .find(|f| f.exists())
+        .unwrap();
+    std::fs::remove_file(&file).unwrap();
+    app.messages = vec!["kept".into()];
+    app.set_step_live(&board, true);
+    let mut h = super::assembly_connect::harness(app);
+    let written = |h: &mut egui_kittest::Harness<'static, TracetiumApp>| {
+        for _ in 0..500 {
+            h.run_steps(1);
+            if file.exists() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        panic!("not written: {:?}", h.state().messages);
+    };
+    written(&mut h);
+    assert_eq!(h.state().messages.len(), 2, "{:?}", h.state().messages);
+    assert_eq!(h.state().messages[0], "kept");
+    // the same file, written again later
+    std::fs::remove_file(&file).unwrap();
+    let text = std::fs::read(&board).unwrap();
+    std::fs::write(&board, text).unwrap();
+    written(&mut h);
+}
+
 /// A hole over the edge or over another hole cannot be in the board solid: Messages names each.
 #[test]
 fn the_step_export_says_which_holes_it_leaves_out() {

@@ -302,3 +302,80 @@ fn holes_that_are_not_in_the_file_are_named() {
     let more = "[Warning] MB1: 1 more warning about the board and its models";
     assert!(m.iter().any(|l| l == more), "{m:?}");
 }
+
+/// Runs frames for as long as `until` says no, at most 10 s.
+fn wait_for(h: &mut Harness<'static, TracetiumApp>, until: impl Fn(&TracetiumApp) -> bool) {
+    for _ in 0..500 {
+        h.run_steps(1);
+        if until(h.state()) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    panic!("waited too long; Messages: {:?}", h.state().messages);
+}
+
+/// Update on Save: the file follows a saved placement and a board that another program wrote; unsaved changes wait.
+#[test]
+fn the_step_file_follows_every_save() {
+    let (mut app, k, b1, b2) = two_boards("step-live");
+    let d = app.assembly_docs.get_mut(&k).unwrap();
+    d.save().unwrap();
+    d.select_board(b2);
+    let board = d.project_path(&d.assembly().board(b1).unwrap().project);
+    let board = board.with_extension("kicad_pcb");
+    let mut h = harness(app);
+    let file = out_file(&h, &k);
+    let text = || std::fs::read_to_string(&file).unwrap_or_default();
+
+    // switched on, the file is there without a further command
+    h.get_by_label("Update on Save").click();
+    wait_for(&mut h, |_| file.exists());
+    wait_done(&mut h, &k);
+    let first = text();
+    assert_eq!(
+        h.state().toast.as_ref().unwrap().text,
+        "Assembly STEP updated"
+    );
+
+    type_into(&mut h, "Placement Z", "20");
+    let t = std::time::Instant::now();
+    while t.elapsed() < std::time::Duration::from_millis(1500) {
+        h.run_steps(1);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(text(), first, "not saved yet");
+    let lines = h.state().messages.len();
+    assert!(h.state_mut().save_assembly(&k));
+    wait_for(&mut h, |_| text() != first);
+    wait_done(&mut h, &k);
+    let second = text();
+    let f = tr_3d::p21::parse(&second).unwrap();
+    let up = tr_3d::scene::bodies(&f)[1]
+        .transform
+        .apply(v3(0.0, 0.0, 0.0));
+    assert!((up - v3(0.0, 0.0, 20.0)).len() < 1e-6, "{up:?}");
+    let new = &h.state().messages[lines..];
+    assert!(
+        matches!(new, [l] if l.starts_with("STEP export of Sys: 2 boards → ")),
+        "{new:?}"
+    );
+
+    // a board saved by its own project or another program
+    let pcb = std::fs::read_to_string(&board).unwrap();
+    std::fs::write(&board, pcb.replace("(thickness 1.6)", "(thickness 1.0)")).unwrap();
+    wait_for(&mut h, |_| text() != second);
+    wait_done(&mut h, &k);
+
+    // off again: nothing follows
+    let third = text();
+    h.get_by_label("Update on Save").click();
+    h.run_steps(2);
+    std::fs::write(&board, &pcb).unwrap();
+    let t = std::time::Instant::now();
+    while t.elapsed() < std::time::Duration::from_millis(1500) {
+        h.run_steps(1);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(text(), third);
+}

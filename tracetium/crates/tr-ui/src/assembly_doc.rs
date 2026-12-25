@@ -212,6 +212,8 @@ pub struct AssemblyDoc {
     pub view3d: crate::assembly_3d::Assembly3d,
     /// The running Export STEP of this assembly.
     pub step_job: Option<crate::assembly_step::StepJob>,
+    /// What the box Update on Save shows; the choice itself is the app's ([`crate::step_live`]).
+    pub(crate) step_live: bool,
     /// The selected row still has to be scrolled into view (a Messages row took the user to it).
     reveal: bool,
     status: BTreeMap<OurId, BoardStatus>,
@@ -393,6 +395,7 @@ impl AssemblyDoc {
             canvas: Default::default(),
             view3d: Default::default(),
             step_job: None,
+            step_live: false,
             reveal: false,
             status: BTreeMap::new(),
             read: BTreeMap::new(),
@@ -1429,6 +1432,8 @@ pub enum MenuCmd {
     ReloadBoards,
     /// Assembly › Export STEP
     ExportStep,
+    /// The box beside it: the file is written again after a save ([`crate::step_live`]).
+    StepLive(bool),
     /// Assembly › Board Placement… / right-click a block › Placement…: the Properties panel comes to the front
     /// with the Placement section of the selected board entry (Q-215 ph5 b).
     Placement,
@@ -1501,6 +1506,13 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut AssemblyDoc, keys: bool) -> Vec<DocReply>
             {
                 job.cancel();
             }
+        } else if ui
+            .add_enabled(export.enabled(doc), egui::Checkbox::new(&mut doc.step_live, "Update on Save"))
+            .on_hover_text(crate::step_live::HINT)
+            .on_disabled_hover_text(export.needs())
+            .changed()
+        {
+            out.push(DocReply::Menu(MenuCmd::StepLive(doc.step_live)));
         }
         if ui
             .checkbox(&mut doc.show_system_nets, "System Nets")
