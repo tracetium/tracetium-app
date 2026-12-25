@@ -291,6 +291,7 @@ fn call_tool(app: &mut TracetiumApp, name: &str, args: &Value) -> ToolResult {
         "list_parts" => list_parts(app, args),
         "list_nets" => list_nets(app, args),
         "export_design" => export_design(app),
+        "get_mcad_snapshot" => crate::mcad::get_mcad_snapshot(app, args),
         "get_rules" => get_rules(app, args),
         "get_messages" => get_messages(app, args),
         "assembly_summary" => crate::assembly::assembly_summary(app, args),

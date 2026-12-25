@@ -12,7 +12,7 @@
 //!   extraction via `tr_io_kicad::sexpr::Doc` and path variable expansion via
 //!   `tr_io_kicad::libtable::expand` (`${KIPRJMOD}` and environment variables).
 //! - Multi-board assemblies combining multiple single-board projects/boards with
-//!   distinct 4×4 rigid transforms.
+//!   distinct 4×4 rigid transforms, from a `.TrMbd` file or put together by the caller.
 
 use crate::kicad_models::{self, FootprintModel, KicadFolders, Unusable};
 use crate::snapshot::{
@@ -139,7 +139,8 @@ impl std::fmt::Debug for ProjectSource {
 pub type LoadedProject = (McadSnapshot, Vec<PathBuf>, BTreeMap<String, StepFile>);
 
 impl ProjectSource {
-    /// Open a single-board project (`.PrjPcb`, `.kicad_pro`) or board (`.PcbDoc`, `.kicad_pcb`).
+    /// Open a single-board project (`.PrjPcb`, `.kicad_pro`), a board (`.PcbDoc`, `.kicad_pcb`) or a multi-board
+    /// assembly (`.TrMbd`).
     pub fn open(path: impl AsRef<Path>) -> Result<Self, McadError> {
         let path = path.as_ref().to_path_buf();
         let kind =
@@ -167,7 +168,7 @@ impl ProjectSource {
         harness_3d: Vec<HarnessSegment3d>,
     ) -> Result<Self, McadError> {
         for b in &boards {
-            if classify_path(&b.project_or_board_path).is_none() {
+            if !is_board_source(&b.project_or_board_path) {
                 return Err(McadError::UnsupportedProject(
                     b.project_or_board_path.clone(),
                 ));
@@ -231,7 +232,12 @@ impl ProjectSource {
 
         match self.kind {
             ProjectKind::MultiBoardAssembly => {
-                for input in &self.assembly_boards {
+                // the file is read on every load: a board moved or added there is a change like any other
+                let from_file = match &self.root_path {
+                    Some(path) => assembly_file_boards(path, &mut watched)?,
+                    None => Vec::new(),
+                };
+                for input in self.assembly_boards.iter().chain(&from_file) {
                     let (entries, target_warnings) = self.load_one_target(
                         &input.project_or_board_path,
                         Some(&input.board_id),
@@ -408,7 +414,10 @@ impl ProjectSource {
                     Vec::new(),
                 ))
             }
-            ProjectKind::MultiBoardAssembly => unreachable!(),
+            // the boards of an assembly are board documents (`is_board_source`)
+            ProjectKind::MultiBoardAssembly => {
+                Err(McadError::UnsupportedProject(path.to_path_buf()))
+            }
         }
     }
 
@@ -650,9 +659,61 @@ fn classify_path(path: &Path) -> Option<ProjectKind> {
         Some(ProjectKind::KiCadProject)
     } else if lower.ends_with(".kicad_pcb") {
         Some(ProjectKind::KiCadBoard)
+    } else if lower.ends_with(".trmbd") {
+        Some(ProjectKind::MultiBoardAssembly)
     } else {
         None
     }
+}
+
+/// Can `path` stand for the boards of an assembly? An assembly inside an assembly cannot.
+fn is_board_source(path: &Path) -> bool {
+    !matches!(
+        classify_path(path),
+        None | Some(ProjectKind::MultiBoardAssembly)
+    )
+}
+
+/// The boards of the assembly file `path` with their placement.
+fn assembly_file_boards(
+    path: &Path,
+    watched: &mut BTreeMap<PathBuf, FileState>,
+) -> Result<Vec<AssemblyBoardInput>, McadError> {
+    let bytes = read_watched_bytes(path, watched)?;
+    let asm = tr_model::assembly::Assembly::from_bytes(&bytes).map_err(|e| McadError::Format {
+        path: path.to_path_buf(),
+        message: e.to_string(),
+    })?;
+    let dir = path.parent().unwrap_or(Path::new(""));
+    // the file has them in the order of their random IDs
+    let mut boards: Vec<_> = asm.boards().collect();
+    boards.sort_by(|a, b| tr_model::assembly::pin_order(&a.designator, &b.designator));
+    boards
+        .into_iter()
+        .map(|b| {
+            // the board lies beside or below its project file; both paths are stored with `/`
+            let project = b
+                .project
+                .split('/')
+                .fold(dir.to_path_buf(), |p, s| p.join(s));
+            let folder = project.parent().unwrap_or(Path::new("")).to_path_buf();
+            let file = b.board.split(['/', '\\']).fold(folder, |p, s| p.join(s));
+            if !is_board_source(&file) {
+                return Err(McadError::UnsupportedProject(file));
+            }
+            let t = &b.transform;
+            let row = |i: usize| {
+                let r = t.rotation[i].map(|v| v as f64 / tr_model::assembly::ROTATION_ONE as f64);
+                [r[0], r[1], r[2], to_mm(t.origin[i])]
+            };
+            let m = [row(0), row(1), row(2), IDENTITY_4X4[3]];
+            Ok(AssemblyBoardInput {
+                board_id: b.designator.clone(),
+                project_or_board_path: file,
+                transform_4x4: m,
+            })
+        })
+        .collect()
 }
 
 fn same_pcblib_path(a: &Path, b: &Path) -> bool {

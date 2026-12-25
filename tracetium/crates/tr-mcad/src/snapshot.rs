@@ -8,7 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use tr_3d::assembly::BoardSpec;
 use tr_3d::brep::{Profile, Seg};
@@ -441,6 +441,27 @@ pub fn step_file_bbox_mm(step: &StepFile) -> Option<[f64; 6]> {
     any.then_some([lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]])
 }
 
+/// `<kind>_<id>.step` with the characters every file system takes; two ids that read the same get different names.
+fn step_file_name(kind: &str, id: &str, taken: &mut BTreeSet<String>) -> String {
+    let safe: String = id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let mut name = format!("{kind}_{safe}.step");
+    let mut n = 1;
+    while !taken.insert(name.to_ascii_lowercase()) {
+        n += 1;
+        name = format!("{kind}_{safe}~{n}.step");
+    }
+    name
+}
+
 /// Export per-board STEP assemblies (and individual part/placeholder STEP files) on demand
 /// into `models_dir` using `tr_3d`. Returns the written file paths keyed by board/model id.
 pub fn export_models_dir(
@@ -450,18 +471,9 @@ pub fn export_models_dir(
 ) -> Result<BTreeMap<String, PathBuf>, String> {
     std::fs::create_dir_all(models_dir).map_err(|e| format!("{}: {e}", models_dir.display()))?;
     let mut out = BTreeMap::new();
+    let mut taken = BTreeSet::new();
     for (id, step) in step_cache {
-        let safe: String = id
-            .chars()
-            .map(|c| {
-                if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') {
-                    c
-                } else {
-                    '_'
-                }
-            })
-            .collect();
-        let file_name = format!("model_{safe}.step");
+        let file_name = step_file_name("model", id, &mut taken);
         let path = models_dir.join(&file_name);
         let text = step.to_step();
         std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -494,18 +506,7 @@ pub fn export_models_dir(
                 });
             }
         }
-        let safe_board: String = board
-            .board_id
-            .chars()
-            .map(|c| {
-                if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') {
-                    c
-                } else {
-                    '_'
-                }
-            })
-            .collect();
-        let file_name = format!("board_{safe_board}.step");
+        let file_name = step_file_name("board", &board.board_id, &mut taken);
         let path = models_dir.join(&file_name);
         let (step_text, _) = tr_3d::assembly::export_assembly(
             &spec,
