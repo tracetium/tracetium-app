@@ -916,6 +916,100 @@ mod tests {
         v
     }
 
+    /// Poured copper as read from a file starts anywhere and runs either way round, and may have arcs.
+    #[test]
+    fn a_poured_polygon_is_stored_with_its_copper() {
+        let d = folder("pour");
+        tr_io_refeda::sample::write_sample_project(&d).unwrap();
+        let mut ed = BoardEditor::new(board_of(read(&d.join("Demo.PcbDoc")).unwrap()));
+        let id = (ed.board.polygons().iter())
+            .find(|p| p.fill.as_ref().is_some_and(|f| !f.is_empty()))
+            .unwrap()
+            .id;
+        let area = |b: &Board| -> f64 {
+            let p = b.polygons().iter().next().unwrap();
+            let ring = |c: &tr_model::Contour| c.signed_area().abs();
+            let shape =
+                |s: &tr_model::Shape| ring(&s.outer) - s.holes.iter().map(ring).sum::<f64>();
+            p.fill.iter().flatten().map(shape).sum()
+        };
+        let mut n = 0;
+        let mut stored = |ed: &BoardEditor| {
+            n += 1;
+            let to = d.join(format!("pour{n}.PcbDoc"));
+            assert_eq!(write_board(ed, none, &[id.into()], &[], &to), Ok(vec![]));
+            let b = board_of(read(&to).unwrap());
+            assert_eq!(b.polygons().iter().count(), 1);
+            b
+        };
+        let first = stored(&ed);
+        let whole = area(&first);
+        assert!(whole > 0.0);
+        // the other way round
+        ed.edit_with("turn", |b| {
+            for s in b.polygon_mut(id).unwrap().fill.iter_mut().flatten() {
+                s.outer = s.outer.reversed();
+                s.outer.vertices.rotate_left(1);
+                s.holes.iter_mut().for_each(|h| *h = h.reversed());
+            }
+        });
+        assert_eq!(area(&stored(&ed)), whole);
+        // a corner cut by a quarter of a circle, and a polygon without a name
+        ed.edit_with("round", |b| {
+            let p = b.polygon_mut(id).unwrap();
+            p.name.clear();
+            p.auto_name = false;
+            let at = |x: f64, y: f64| tr_model::shape::Vertex::line(Point::mil(x, y));
+            let mut v = vec![
+                at(0.0, 0.0),
+                at(100.0, 0.0),
+                at(100.0, 90.0),
+                at(90.0, 100.0),
+            ];
+            v.push(at(0.0, 100.0));
+            v[2].arc = Some(tr_model::shape::ArcEdge {
+                center: Point::mil(90.0, 90.0),
+                ccw: true,
+            });
+            p.fill = Some(vec![tr_model::Shape {
+                outer: tr_model::Contour { vertices: v },
+                holes: vec![],
+            }]);
+        });
+        let round = stored(&ed);
+        let want = (100.0 * 100.0 - 100.0 * (1.0 - std::f64::consts::FRAC_PI_4))
+            * (mil(1.0) as f64).powi(2);
+        assert!((area(&round) / want - 1.0).abs() < 1e-3);
+        assert!(!round.polygons().iter().next().unwrap().name.is_empty());
+    }
+
+    /// The record of a component placed by hand names no part of a schematic.
+    #[test]
+    fn a_part_without_a_source_is_stored() {
+        let d = folder("source");
+        let lib = d.join("Body.PcbLib");
+        tr_io_refeda::sample::write_sample_body_pcblib(&lib).unwrap();
+        let lib = tr_io_refeda::pcblib::read_pcblib(&lib).unwrap();
+        let part = lib.iter().find(|f| f.name == "C0603M").unwrap();
+        let part = part.placed("Body");
+        let mut b = tr_model::BoardBuilder::from_board(four_layers().board);
+        let mut c = part.component.clone();
+        // read from a file: without a string of its own the comment is the description
+        (c.designator, c.comment, c.source) = ("C1".into(), "Capacitor".into(), None);
+        c.parameters
+            .insert("Description".into(), "Capacitor".into());
+        c.parameters.insert("LibReference".into(), "CAP".into());
+        let id = b.add_component_copy(&c, &part.parts);
+        b.set_footprint_records(id, part.records.clone());
+        let to = d.join("part.PcbDoc");
+        let ed = BoardEditor::new(b.build());
+        let file = || Ok(vec![]);
+        assert_eq!(write_board(&ed, file, &[id.into()], &[], &to), Ok(vec![]));
+        let back = board_of(read(&to).unwrap());
+        let c = back.components().iter().next().unwrap();
+        assert_eq!((&*c.designator, &*c.library), ("C1", "Body"));
+    }
+
     #[test]
     fn a_turned_and_a_flipped_part_are_stored_on_other_boards() {
         let d = folder("turned");
