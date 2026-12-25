@@ -722,7 +722,7 @@ fn a_net_class_keeps_the_members_the_board_has_no_net_for() {
 }
 
 #[test]
-fn removing_a_class_is_refused_by_name() {
+fn a_removed_net_class_is_gone_and_a_removed_component_class_is_refused() {
     let (dir, path) = sample("class_refuse");
     let (board, _) = tr_io_refeda::pcbdoc::read_pcbdoc(&path).unwrap();
     let mut b = BoardBuilder::from_board(board);
@@ -740,9 +740,16 @@ fn removing_a_class_is_refused_by_name() {
         .unwrap()
         .id;
     b.remove(id);
-    let e = save(&path, &b.build()).unwrap_err().to_string();
+    save(&path, &b.build()).unwrap();
+    let (without, _) = tr_io_refeda::pcbdoc::read_pcbdoc(&path).unwrap();
+    assert!(without.net_classes().iter().all(|c| c.name != "Power"));
+    let mut b = BoardBuilder::from_board(without.clone());
+    b.add_component_class("Parts", vec!["R1".into()], false);
+    save(&path, &b.build()).unwrap();
+    // the file has the component class, the board to be saved does not
+    let e = save(&path, &without).unwrap_err().to_string();
     assert!(
-        e.contains("removing or renaming net classes is not saved yet"),
+        e.contains("removing or renaming component classes is not saved yet"),
         "{e}"
     );
     let _ = std::fs::remove_dir_all(&dir);

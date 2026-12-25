@@ -34,6 +34,7 @@ mod make_pcblib;
 mod mask_from_hole;
 mod mm_round_trip;
 mod moved_relief_conductors;
+mod net_class_records;
 mod net_switches;
 mod nets_classes_write;
 mod new_dimension;

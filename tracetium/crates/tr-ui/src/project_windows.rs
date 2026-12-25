@@ -106,6 +106,7 @@ impl TracetiumApp {
             fanout,
             edit_net,
             place_image,
+            net_classes,
             drc_run,
             dfm_dialog,
             dfm_run,
@@ -217,6 +218,7 @@ impl TracetiumApp {
             Gone::Document(d) => Some(d),
         });
         close_of(place_image, gone, |w| &w.doc);
+        close_of(net_classes, gone, |w| &w.doc);
         close_of(dfm_dialog, gone, |w| &w.doc);
         close_of(paste_special, gone, |w| w);
         close_of(&mut paste_array.doc, gone, |w| w);
@@ -334,6 +336,9 @@ impl TracetiumApp {
             .filter(|w| board(&w.doc).is_some_and(|b| w.changes(b)))
         {
             v.push(("Edit Net", &w.doc));
+        }
+        if let Some(w) = self.net_classes.as_ref().filter(|w| w.pending()) {
+            v.push((crate::net_classes::TITLE, &w.doc));
         }
         if let Some(w) = self.grid_editor.as_ref().filter(|w| w.grid != w.base) {
             v.push(("Grid Editor", &w.doc));

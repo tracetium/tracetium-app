@@ -1,10 +1,12 @@
-//! The ui-script of the net class options for bus sections and signal harnesses (QUEUE Q-487).
+//! The ui-scripts of net classes: the project options for bus sections and signal harnesses (QUEUE Q-487) and the
+//! window of the classes of a board (QUEUE Q-384).
 use super::*;
 
 /// The scripts of this module by name.
 pub(super) fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
     match name {
         "netclassopts" => Some(net_class_options(arg)),
+        "netclasses" => Some(net_classes(arg)),
         _ => None,
     }
 }
@@ -84,4 +86,101 @@ fn net_class_options(arg: &str) -> Vec<(String, Step)> {
         k("settle", Step::Frames(5)),
     ]);
     v
+}
+
+/// QUEUE Q-384: on the sample board Design › Create NetClass from Selected Nets makes the class Signals of the track's
+/// net, GND joins it, a second class Scrap is made, OK, Ctrl+S. Design › Classes… deletes Scrap and renames Signals to
+/// Mains, OK, Ctrl+S; the window shows the class again (the install test checks the board file).
+fn net_classes(arg: &str) -> Vec<(String, Step)> {
+    let k = |what: &str, s: Step| (c(what), s);
+    let click = |what: &str| (c(what), Step::Click(c(what)));
+    let shows = |text: &str| (format!("shown: {text}"), Step::WaitLabel(c(text), 1));
+    let message = |text: &str| (format!("Messages: {text}"), Step::WaitContains(c(text)));
+    let board = || c("Demo.PcbDoc");
+    let save = || k("Ctrl+S", Step::Key(egui::Key::S, egui::Modifiers::COMMAND));
+    vec![
+        click("File"),
+        click("Open Project by Path…"),
+        k("Open Project › path field", Step::ClickTextInput),
+        k("Open Project › type the path", Step::Type(arg.to_string())),
+        click("Open"),
+        k(
+            "Projects panel lists Demo.PcbDoc",
+            Step::WaitLabel(board(), 1),
+        ),
+        k(
+            "double-click Demo.PcbDoc",
+            Step::DoubleClick(board(), false),
+        ),
+        k("Demo.PcbDoc tab open", Step::WaitTab(board())),
+        k("settle", Step::Frames(10)),
+        click("Design"),
+        k(
+            "nothing selected: no class from it",
+            Step::WaitEnabled(c("Create NetClass from Selected Nets"), false),
+        ),
+        k(
+            "close the menu (Escape)",
+            Step::Key(egui::Key::Escape, egui::Modifiers::NONE),
+        ),
+        k("settle", Step::Frames(5)),
+        k(
+            "pointer on the track",
+            Step::HoverWorld(board(), 800.0, 600.0),
+        ),
+        k(
+            "click the track on SIG",
+            Step::ClickWorld(board(), 800.0, 600.0),
+        ),
+        k("the track is selected", Step::WaitSelected(board(), 1)),
+        click("Design"),
+        click("Create NetClass from Selected Nets"),
+        k("settle", Step::Frames(3)),
+        k("type the name", Step::Type(c("Signals"))),
+        shows("Members (1)"),
+        click("GND"),
+        click("Add to Class"),
+        shows("Members (2)"),
+        click("New Class"),
+        k("settle", Step::Frames(3)),
+        k("type the name", Step::Type(c("Scrap"))),
+        shows("Scrap"),
+        click("OK"),
+        message("Net Classes Demo.PcbDoc: 2 new (one undo step)"),
+        save(),
+        message("2 added, 0 deleted"),
+        click("Design"),
+        click("Classes…"),
+        click("Scrap"),
+        click("Delete Class"),
+        k("Scrap is gone", Step::WaitGone(c("Scrap"))),
+        k("the name field", Step::ClickField(c("Signals"))),
+        k(
+            "select the name",
+            Step::Key(egui::Key::A, egui::Modifiers::COMMAND),
+        ),
+        k("type the new name", Step::Type(c("Mains"))),
+        click("OK"),
+        message("Net Classes Demo.PcbDoc: 1 renamed, 1 deleted (one undo step)"),
+        save(),
+        k("settle (saved)", Step::Frames(10)),
+        click("File"),
+        k(
+            "File › Save is off: all is saved",
+            Step::WaitEnabled(c("Save  Ctrl+S"), false),
+        ),
+        k(
+            "close the menu (Escape)",
+            Step::Key(egui::Key::Escape, egui::Modifiers::NONE),
+        ),
+        k("settle", Step::Frames(5)),
+        click("Design"),
+        click("Classes…"),
+        click("All Nets"),
+        shows("Members (4)"),
+        click("Mains"),
+        shows("Members (2)"),
+        click("Cancel"),
+        k("settle", Step::Frames(5)),
+    ]
 }
