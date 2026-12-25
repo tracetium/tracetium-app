@@ -5411,7 +5411,7 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                 ("mask sliver", "[Minimum Solder Mask Sliver] Pad M1 to Pad M2 0.051 mm < 0.203 mm", 2, "Copper(0)"),
                 ("silk to mask", "[Silk To Solder Mask Clearance] Track to Pad K1 0.025 mm < 0.102 mm", 2, "Overlay(Top)"),
                 ("silk to silk", "[Silk To Silk Clearance] Text \"T1\" to Track 0.000 mm < 0.127 mm", 2, "Overlay(Top)"),
-                ("net antenna", "[Net Antennae] Track (ANT) ends open, stub 3.810 mm > 0.000 mm", 1, "Copper(0)"),
+                ("net antenna", "[Net Antennae] Track (ANT) ends open, stub 3.302 mm > 0.000 mm", 1, "Copper(0)"),
                 ("SMD entry", "[SMD Entry] Track (ENTRY) leaves Pad E1 (ENTRY) through a long side of the pad", 2, "Copper(0)"),
             ] {
                 v.push(k(

@@ -77,6 +77,41 @@ fn a_stub_from_a_junction_is_an_antenna_and_the_tolerance_is_its_length() {
 }
 
 #[test]
+fn a_stub_from_a_pad_counts_from_the_edge_of_the_pad() {
+    // measured in RefEDA, mil: pad 30, track 10, tolerance 35: a stub of 55 passes, 60 is a row
+    let mil = tr_model::units::UNITS_PER_MIL;
+    let at = |len: i64, bend: bool| {
+        let mut b = empty_board();
+        rule(
+            &mut b,
+            RuleKind::NetAntennae {
+                tolerance: 35 * mil,
+            },
+        );
+        let a = b.net("A");
+        let o = p(5_000, 5_000);
+        let shape = PadShape::rect(30 * mil, 30 * mil);
+        b.add_smd_pad(None, "1", o, TOP, shape, Some(a));
+        let knee = tr_model::Point::new(o.x + 30 * mil, o.y);
+        let rest = len - 30 * mil;
+        let end = match bend {
+            true => tr_model::Point::new(knee.x, knee.y + rest),
+            false => tr_model::Point::new(knee.x + rest, knee.y),
+        };
+        b.add_track(TOP, o, knee, 10 * mil, Some(a));
+        b.add_track(TOP, knee, end, 10 * mil, Some(a));
+        antennae(&b.build())
+    };
+    for bend in [false, true] {
+        assert!(at(55 * mil, bend).is_empty());
+        let v = at(60 * mil, bend);
+        assert_eq!(v.len(), 1);
+        assert!((v[0].actual.unwrap() - 40 * mil).abs() < UM);
+        assert_eq!(at(55 * mil + 2 * UM, bend).len(), 1);
+    }
+}
+
+#[test]
 fn a_stub_on_the_body_of_a_track_and_a_stub_of_two_segments() {
     let mut b = stub_board(0, false);
     let a = b.net("A");
@@ -1066,7 +1101,7 @@ fn the_sample_board_has_one_violation_of_each_of_the_nine_checks() {
         println!("warning: {w}");
     }
     let nine = [
-        (NetAntenna, RuleType::NetAntennae, "Net Antennae: Track (ANT) ends open, stub 3.810 mm > 0.000 mm on Top Layer"),
+        (NetAntenna, RuleType::NetAntennae, "Net Antennae: Track (ANT) ends open, stub 3.302 mm > 0.000 mm on Top Layer"),
         (SmdToCorner, RuleType::SmdToCorner, "SMD To Corner: 0.254 mm < 0.508 mm from the edge of Pad C1 (CORN) to the first corner of Track (CORN) on Top Layer"),
         (SmdEntry, RuleType::SmdEntry, "SMD Entry: Track (ENTRY) leaves Pad E1 (ENTRY) through a long side of the pad, which the rule does not allow on Top Layer"),
         (SmdToPlane, RuleType::SmdToPlane, "SMD To Plane: 5.080 mm > 2.540 mm of track from Pad S1 (PLN) to Via (PLN), which reaches the plane on Top Layer"),

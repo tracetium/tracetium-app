@@ -423,6 +423,20 @@ impl Routed<'_> {
             _ => Ok(ChainEnd::Anchored),
         }
     }
+
+    /// What does not count in the length of a stub whose last track `i` ends at `p`, on a pad: the part of the centre
+    /// line inside the pad and half the width `hw` of the open end. 0 when there is no pad or `i` is an arc.
+    fn hidden_at_pad(&self, i: usize, p: Pt, hw: Coord) -> f64 {
+        let q = &self.prims[i];
+        let shape = self
+            .pad_at(q.net, q.layer, p, q.hw, None)
+            .and_then(|pad| self.pad_shape(pad, q.layer));
+        let (Some(shape), None) = (shape, &q.arc) else {
+            return 0.0;
+        };
+        let other = if p == q.a { q.b } else { q.a };
+        dist(p, exit_point(&shape, p, other)) + hw as f64
+    }
 }
 
 fn model_rule<'a>(c: &'a Ctx, ty: &RuleType, id: u64) -> Option<&'a tr_model::Rule> {
@@ -471,7 +485,9 @@ fn make(
 /// via, no other track or arc and no area copper of the net touches – and runs back to the first connection (a pad,
 /// a via that connects further, a junction, area copper). Violation when the chain is longer than the rule's
 /// tolerance. A chain that ends on a via which connects nothing else is open there too (the via is listed with it);
-/// a via inside a pad of its net is connected. A piece of copper that is open at both ends is listed once.
+/// a via inside a pad of its net is connected. A chain that runs from a pad to nothing counts from the pad's edge to
+/// the centre of its round end, less half its width (measured in RefEDA); every other chain counts its centre line
+/// (UNVERIFIED). A piece of copper that is open at both ends is listed once.
 pub(crate) fn net_antennae(c: &Ctx, r: &Routed) -> Vec<Violation> {
     let mut out = Vec::new();
     let mut seen: HashSet<Vec<u64>> = HashSet::new();
@@ -510,6 +526,9 @@ pub(crate) fn net_antennae(c: &Ctx, r: &Routed) -> Vec<Violation> {
                     }
                     _ => break,
                 }
+            }
+            if via.is_none() && far_via.is_none() {
+                len -= r.hidden_at_pad(cur, far, q.hw);
             }
             if len <= (tolerance + TOL) as f64 {
                 continue;
