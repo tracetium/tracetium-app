@@ -1282,6 +1282,28 @@ pinshort_ok = pinshort_report and uq285.get("ok") is True and uq285.get("steps_d
 sheets_ok = sheets_ok and pinshort_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and pinshort_ok")
 print("Q-285 pinshort", pinshort_ok, uq285.get("steps_done"), "/", uq285.get("steps_total"), "report", pinshort_report, file=sys.stderr)
+# pdn / pdnerr – Power Analysis on Power/Power.PrjPcb: the report holds the drops worked out by hand (2 A: 5.957 mV in
+# P3V3, 4.926 mV in GND), the setup lies beside the project; the sample writes the board before the project file, so a
+# board file that is not newer than the project file was never written again
+def _pdn(report, sample):
+    r = json.load(open(os.path.join(sys.argv[6], report)))
+    d = os.path.join(sys.argv[6], sample, "Power")
+    steps = r.get("ok") is True and r.get("steps_done") == r.get("steps_total")
+    return steps and os.path.getmtime(os.path.join(d, "Power.PcbDoc")) <= os.path.getmtime(os.path.join(d, "Power.PrjPcb")), d
+pdn_ok, _pdn_d = _pdn("ui_script_pdn.json", "sample_pdn")
+_pdn_page = os.path.join(_pdn_d, "Project Outputs for Power", "Power Analysis - Power.html")
+_pdn_html = open(_pdn_page, encoding="utf-8").read() if os.path.exists(_pdn_page) else ""
+pdn_drops = [_re.search(r"<td>" + n + r"</td>.*?>([0-9.]+) mV<", _pdn_html) for n in ("P3V3", "GND")]
+pdn_drops = [float(m.group(1)) if m else 0.0 for m in pdn_drops]
+pdn_ok = pdn_ok and all(abs(d - w) <= 0.01 * w for d, w in zip(pdn_drops, (5.957, 4.926)))
+pdn_ok = pdn_ok and "not yet against a measured board" in _pdn_html
+_pdn_file = os.path.join(_pdn_d, "Power.TrPdn")
+pdn_ok = pdn_ok and os.path.exists(_pdn_file) and '"current_ua": 2000000' in open(_pdn_file, encoding="utf-8").read()
+pdnerr_ok, _pdn_e = _pdn("ui_script_pdnerr.json", "sample_pdnerr")
+pdnerr_ok = pdnerr_ok and not os.path.exists(os.path.join(_pdn_e, "Power.TrPdn"))
+sheets_ok = sheets_ok and pdn_ok and pdnerr_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and pdn_ok and pdnerr_ok")
+print("Power Analysis pdn", pdn_ok, "drops in mV", pdn_drops, "pdnerr", pdnerr_ok, file=sys.stderr)
 # QUEUE Q-033: electrical grid while dragging / pasting (file units of 10 mil, Snap Grid 10 mil): the pasted copy of R1
 # sits at 300,160 (its pin 1 end on the junction; the grid alone gives 299,162), the dragged R1 at 500,240 (pin 2 end on
 # the SIG port; the grid alone gives 499,242)

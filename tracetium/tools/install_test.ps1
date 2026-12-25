@@ -1742,6 +1742,32 @@ $pinshortReport = $q285Text.Contains("Short-Circuit: Pad R1-2 touches Pad R2-1")
 $pinshortOk = $pinshortReport -and ($uq285.ok -eq $true) -and ($uq285.steps_done -eq $uq285.steps_total)
 $sheetsOk = $sheetsOk -and $pinshortOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $pinshortOk'
 Write-Host "Q-285 pinshort $pinshortOk $($uq285.steps_done) / $($uq285.steps_total) report $pinshortReport"
+# pdn / pdnerr - Power Analysis on Power/Power.PrjPcb: the report holds the drops worked out by hand (2 A: 5.957 mV in
+# P3V3, 4.926 mV in GND), the setup lies beside the project; the sample writes the board before the project file, so a
+# board file that is not newer than the project file was never written again
+function Test-PdnStep($report, $sample) {
+    $r = Read-Json (Join-Path $Out $report)
+    $d = Join-Path (Join-Path $Out $sample) "Power"
+    $board = (Get-Item (Join-Path $d "Power.PcbDoc")).LastWriteTimeUtc
+    ($r.ok -eq $true) -and ($r.steps_done -eq $r.steps_total) -and ($board -le (Get-Item (Join-Path $d "Power.PrjPcb")).LastWriteTimeUtc)
+}
+$pdnDir = Join-Path (Join-Path $Out "sample_pdn") "Power"
+$pdnPage = Join-Path (Join-Path $pdnDir "Project Outputs for Power") "Power Analysis - Power.html"
+$pdnText = if (Test-Path $pdnPage) { [System.IO.File]::ReadAllText($pdnPage) } else { "" }
+$pdnDrops = @()
+$pdnOk = Test-PdnStep "ui_script_pdn.json" "sample_pdn"
+foreach ($pdnRail in @(@("P3V3", 5.957), @("GND", 4.926))) {
+    $pdnMatch = [regex]::Match($pdnText, "<td>$($pdnRail[0])</td>.*?>([0-9.]+) mV<")
+    $pdnDrop = if ($pdnMatch.Success) { [double]::Parse($pdnMatch.Groups[1].Value, [cultureinfo]::InvariantCulture) } else { 0.0 }
+    $pdnDrops += $pdnDrop
+    $pdnOk = $pdnOk -and ([math]::Abs($pdnDrop - $pdnRail[1]) -le 0.01 * $pdnRail[1])
+}
+$pdnOk = $pdnOk -and $pdnText.Contains("not yet against a measured board")
+$pdnFile = Join-Path $pdnDir "Power.TrPdn"
+$pdnOk = $pdnOk -and (Test-Path $pdnFile) -and [System.IO.File]::ReadAllText($pdnFile).Contains('"current_ua": 2000000')
+$pdnerrOk = (Test-PdnStep "ui_script_pdnerr.json" "sample_pdnerr") -and -not (Test-Path (Join-Path (Join-Path (Join-Path $Out "sample_pdnerr") "Power") "Power.TrPdn"))
+$sheetsOk = $sheetsOk -and $pdnOk -and $pdnerrOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $pdnOk -and $pdnerrOk'
+Write-Host "Power Analysis pdn $pdnOk drops in mV $($pdnDrops -join ', ') pdnerr $pdnerrOk"
 # QUEUE Q-033: electrical grid while dragging / pasting (file units of 10 mil, Snap Grid 10 mil): the pasted copy of R1
 # sits at 300,160 (its pin 1 end on the junction; the grid alone gives 299,162), the dragged R1 at 500,240 (pin 2 end on
 # the SIG port; the grid alone gives 499,242)

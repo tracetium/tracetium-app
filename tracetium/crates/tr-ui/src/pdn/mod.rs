@@ -1,6 +1,5 @@
 //! Tools › Power Analysis…: the panel with the nets, sources, loads and limits of a power analysis, its own document
-//! beside the project, the calculation and its result (docs/pdn-ui.md). Nothing in the menus leads here until
-//! [`IN_MENUS`] is switched on.
+//! beside the project, the calculation and its result (docs/pdn-ui.md).
 //!
 //! * [`setup`] – the documents, their undo steps and files; the only place that changes one;
 //! * [`change`] – the changes the panel makes; [`view`] – what it shows; [`panel`] and [`field`] – how it is drawn;
@@ -21,13 +20,8 @@ pub mod tables;
 pub mod value;
 pub mod view;
 
-/// The menus, the Start page and the Projects panel lead to the power analysis. Off until the solver is part of
-/// the main branch; tests switch [`Pdn::in_menus`] on.
-pub const IN_MENUS: bool = false;
-
 /// State of the power analysis in the application.
 pub struct Pdn {
-    pub in_menus: bool,
     pub setups: setup::Setups,
     pub panel: panel::Panel,
     /// The calculation under way and the results of the boards.
@@ -45,7 +39,6 @@ pub struct Pdn {
 impl Default for Pdn {
     fn default() -> Pdn {
         Pdn {
-            in_menus: IN_MENUS,
             setups: setup::Setups::default(),
             panel: panel::Panel::default(),
             runs: session::Runs::default(),
