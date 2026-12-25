@@ -22935,8 +22935,8 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
             // pour is cut in the same undo step), a click on the cutout's edge selects it (Properties › Region with
             // the Kind list), a drag moves it, the corner handle reshapes it, Properties › Kind makes it a Board
             // Cutout; Design › Board Shape › Define Board Cutout draws a second one, Delete removes it; a second
-            // polygon pour cutout stays; File › Save (install_test checks the region records: KIND=1 on TOP, KIND=3 on
-            // MULTILAYER).
+            // polygon pour cutout stays; File › Save (install_test checks the region records: KIND=1 on TOP, a board
+            // cutout on MULTILAYER).
             let pcb = c("Demo.PcbDoc");
             let key = |name: &str, kk: egui::Key| k(name, Step::Key(kk, egui::Modifiers::NONE));
             let undo_offered = |what: &str| {
