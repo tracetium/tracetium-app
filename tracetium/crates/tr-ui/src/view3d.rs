@@ -258,8 +258,8 @@ pub fn build_scene_of(models: &BoardModels) -> Scene3d {
     }
     let (step, failed) = models.meshes();
     s.models_ok = step.len();
-    s.models_failed = failed;
-    s.missing = models.missing.clone();
+    s.models_failed = failed.len();
+    s.missing = models.missing.iter().cloned().chain(failed).collect();
     let (pls, _, _) = fm::placed_bodies(board, spec.thickness);
     for (side, pl) in &pls {
         if let Some(m) = meshes

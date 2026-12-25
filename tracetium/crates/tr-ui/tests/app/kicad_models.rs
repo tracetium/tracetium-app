@@ -97,14 +97,28 @@ fn the_3d_view_draws_the_models_and_finds_one_that_arrives() {
     let l = label_with(&h, "3D view · ").unwrap();
     assert!(l.ends_with("· 1 bottom bodies"), "{l}");
     assert!(h
-        .query_by_label("3D models not found for 2 parts: R1, U10")
+        .query_by_label("3D models not shown for 2 parts: R1, U10")
+        .is_some());
+
+    // a file that is there and holds no model, as a repository keeps large files until they are fetched
+    std::fs::write(
+        dir.0.join("gone.step"),
+        "version https://git-lfs.github.com/spec/v1\n",
+    )
+    .unwrap();
+    h.get_by_label("Look Again").click();
+    for _ in 0..50 {
+        h.run_steps(2);
+    }
+    assert!(h
+        .query_by_label("3D models not shown for 2 parts: R1, U10")
         .is_some());
 
     write_box(&dir.0.join("gone.step"));
     h.get_by_label("Look Again").click();
     wait_for(&mut h, "· 3 bodies ·");
     assert!(h
-        .query_by_label("3D models not found for 1 part: R1")
+        .query_by_label("3D models not shown for 1 part: R1")
         .is_some());
 
     // the bodies are only shown: the board of the editor and the file have none
@@ -128,6 +142,13 @@ fn an_assembly_draws_the_models_of_a_kicad_board() {
     assert!((s.max[2] - 4.6).abs() < 1e-3, "{:?}", s.max);
     assert!((s.min[2] + 3.0).abs() < 1e-3, "{:?}", s.min);
     assert_eq!(s.missing.len(), 2);
+
+    std::fs::write(dir.0.join("gone.step"), "this is no STEP file").unwrap();
+    let s = tr_ui::assembly_3d::board_scene(&project, "m.kicad_pcb").unwrap();
+    assert_eq!((s.models_ok, s.models_failed), (1, 1));
+    let u10 = s.missing.iter().find(|m| m.designators == ["U10"]).unwrap();
+    assert!(u10.why.starts_with("cannot be read – "), "{}", u10.why);
+    assert!(u10.why.contains("gone.step"), "{}", u10.why);
 }
 
 #[test]
