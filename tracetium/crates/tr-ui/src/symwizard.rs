@@ -189,6 +189,17 @@ fn read_csv(path: &Path) -> Result<String, String> {
         .map_err(|_| "not UTF-8 text, save it as CSV UTF-8 or paste the cells".into())
 }
 
+/// The name of a new part is the name of a storage of the compound file: at most 31 characters. `|` separates the
+/// fields of a record.
+fn name_ok(name: &str) -> Result<(), String> {
+    if name.is_empty() || name.len() > 31 || name.contains(['/', '\\', ':', '!', '|']) {
+        return Err(format!(
+            "Name {name:?}: 1 to 31 characters without / \\ : ! |"
+        ));
+    }
+    Ok(())
+}
+
 impl OpenProject {
     /// Symbol Wizard › Finish: the new part `name` (its records, component first) written into the library `doc`.
     fn add_wizard_symbol(
@@ -202,12 +213,7 @@ impl OpenProject {
         let text = |e| match e {
             Invalid(t) | OutsideProject(t) | Failed(t) => t,
         };
-        // the name is the name of a storage of the compound file: at most 31 characters
-        if name.is_empty() || name.len() > 31 || name.contains(['/', '\\', ':', '!']) {
-            return Err(format!(
-                "Name {name:?}: 1 to 31 characters without / \\ : !"
-            ));
-        }
+        name_ok(name)?;
         plain_text("Name", name).map_err(text)?;
         plain_text("Description", description).map_err(text)?;
         if self
@@ -273,18 +279,18 @@ impl SymWizard {
         }
         ui.horizontal(|ui| {
             let why = if empty {
-                Some("The table has no pin")
+                Some("The table has no pin".to_string())
             } else if made.part.is_err() {
-                Some("The table has a problem")
+                Some("The table has a problem".to_string())
             } else if self.name.trim().is_empty() {
-                Some("The part has no name")
+                Some("The part has no name".to_string())
             } else {
-                None
+                name_ok(self.name.trim()).err()
             };
             let finish = ui
                 .add_enabled(why.is_none(), egui::Button::new("Finish"))
                 .on_hover_text("Write the part into the library file. There is no undo step.")
-                .on_disabled_hover_text(why.unwrap_or_default());
+                .on_disabled_hover_text(why.as_deref().unwrap_or_default());
             if finish.clicked() {
                 answer = Answer::Finish;
             }
@@ -416,8 +422,15 @@ impl SymWizard {
             .filter(|i| table::type_code(made.table.rows[*i].get(Column::Type)).is_none())
             .collect();
         let mut changed: Option<Vec<Row>> = None;
+        let whole = !made.table.incomplete;
+        if !whole {
+            ui.label("Correct the text of the table first. The list does not have all of its rows, so it cannot be changed.");
+        }
         if !unknown.is_empty() {
             ui.horizontal(|ui| {
+                if !whole {
+                    ui.disable();
+                }
                 ui.label(format!(
                     "{} without a known type:",
                     plural(unknown.len(), "row")
@@ -457,6 +470,9 @@ impl SymWizard {
                     ui.push_id(i, |ui| {
                         ui.horizontal(|ui| {
                             ui.set_height(ROW_HEIGHT);
+                            if !whole {
+                                ui.disable();
+                            }
                             cell(ui, 40.0, |ui| ui.weak(row.line.to_string()));
                             for (c, w) in Column::ALL.iter().zip(widths) {
                                 if let Some(new) = cell(ui, w, |ui| cell_ui(ui, row, *c, w)) {
@@ -472,7 +488,7 @@ impl SymWizard {
                     });
                 }
             });
-        if let Some(rows) = changed {
+        if let Some(rows) = changed.filter(|_| whole) {
             let t = Table {
                 rows,
                 ..Default::default()

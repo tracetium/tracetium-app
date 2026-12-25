@@ -278,3 +278,51 @@ fn the_menu_item_is_off_without_a_library_and_a_typed_table_is_asked_about() {
     let item = h.query_all_by_label("Symbol Wizard…").last().unwrap();
     assert!(item.accesskit_node().is_disabled());
 }
+
+/// The text of the pin table as the window has it.
+fn table_text(h: &Harness<'static, TracetiumApp>) -> String {
+    h.state().symbol_wizard.as_ref().unwrap().text.clone()
+}
+
+#[test]
+fn a_table_with_lost_rows_cannot_be_rewritten_from_the_list() {
+    let (mut h, _dir) = harness("quote");
+    click(&mut h, "Symbol Wizard…");
+    fill(&mut h, "Name:", "QUOTE");
+    // the quote on line 2 takes in lines 3 and 4; in the second table it ends in the middle of line 3
+    for (table, why) in [
+        (
+            "1,A,\n2,B,in,,\"Core\n3,C,in\n4,D,out",
+            "a quote is never closed",
+        ),
+        (
+            "1,A,\n2,B,in,,\"Core\n3,\"C\",in\n4,D,out",
+            "text follows the closing quote",
+        ),
+    ] {
+        h.state_mut().symbol_wizard.as_mut().unwrap().text = table.into();
+        h.run();
+        assert!(h.query_by_label_contains(why).is_some(), "{why}");
+        assert!(h
+            .query_by_label_contains("Correct the text of the table first")
+            .is_some());
+        assert!(h.get_by_label("Set Type").accesskit_node().is_disabled());
+        click(&mut h, "Set Type");
+        assert_eq!(table_text(&h), table);
+        assert!(!finish_is_on(&h));
+    }
+    // more rows than the wizard takes
+    let long: String = (1..=5003).map(|n| format!("{n},P{n},\n")).collect();
+    h.state_mut().symbol_wizard.as_mut().unwrap().text = long.clone();
+    h.run();
+    click(&mut h, "Set Type");
+    assert_eq!(table_text(&h), long);
+    assert!(!finish_is_on(&h));
+    // a table that is whole again can be changed
+    h.state_mut().symbol_wizard.as_mut().unwrap().text =
+        "1,A,\n2,B,in,,\"Core\"\n3,C,in\n4,D,out".into();
+    h.run();
+    click(&mut h, "Set Type");
+    assert!(finish_is_on(&h));
+    assert_eq!(table_text(&h).lines().count(), 5);
+}

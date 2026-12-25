@@ -147,17 +147,24 @@ pub struct Table {
     pub notes: Vec<String>,
     /// Why the text cannot be used as a table.
     pub errors: Vec<String>,
+    /// `rows` is not all of the text: a wrong quote joined lines, or there are too many rows. Writing the text again from
+    /// the rows would lose pins.
+    pub incomplete: bool,
 }
 
 /// Cells of a delimited text; a cell in quotes may hold the delimiter, line breaks and doubled quotes. Each record has
-/// the line it starts on. The second value: the line of a quote that is never closed.
-fn records(text: &str, delimiter: char) -> (Vec<(usize, Vec<String>)>, Option<usize>) {
+/// the line it starts on. The second value: the first quote that is never closed, or closed in the middle of a cell (a
+/// forgotten quote of an earlier line ends there).
+fn records(text: &str, delimiter: char) -> (Vec<(usize, Vec<String>)>, Option<String>) {
     let mut out = Vec::new();
     let (mut line, mut start) = (1, 1);
     let mut record: Vec<String> = Vec::new();
     let mut cell = String::new();
     // the line of the open quote
     let mut quoted: Option<usize> = None;
+    // the line of the quote that ended in this cell
+    let mut closed: Option<usize> = None;
+    let mut wrong: Option<String> = None;
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
         if c == '\n' {
@@ -169,27 +176,36 @@ fn records(text: &str, delimiter: char) -> (Vec<(usize, Vec<String>)>, Option<us
                     chars.next();
                     cell.push('"');
                 }
-                '"' => quoted = None,
+                '"' => closed = quoted.take(),
+                '\r' if chars.peek() == Some(&'\n') => {}
                 '\n' | '\r' => cell.push(' '),
                 c => cell.push(c),
             }
-        } else if c == '"' && cell.trim().is_empty() {
+        } else if c == '"' && cell.trim().is_empty() && closed.is_none() {
             cell.clear();
             quoted = Some(line);
         } else if c == delimiter {
             record.push(std::mem::take(&mut cell));
+            closed = None;
         } else if c == '\n' {
             record.push(std::mem::take(&mut cell));
             out.push((start, std::mem::take(&mut record)));
             start = line;
+            closed = None;
         } else if c != '\r' {
+            if let Some(l) = closed.filter(|_| wrong.is_none() && !c.is_whitespace()) {
+                wrong = Some(format!(
+                    "line {l}: text follows the closing quote of a cell"
+                ));
+            }
             cell.push(c);
         }
     }
     record.push(cell);
     out.push((start, record));
     out.retain(|(_, r)| r.iter().any(|c| !c.trim().is_empty()));
-    (out, quoted)
+    let open = quoted.map(|l| format!("line {l}: a quote is never closed"));
+    (out, wrong.or(open))
 }
 
 /// The delimiter of a text: a tab when its first line has one (a paste from a spreadsheet), else the more frequent of
@@ -223,11 +239,9 @@ impl Table {
     pub fn parse(text: &str) -> Table {
         let mut t = Table::default();
         let text = text.trim_start_matches('\u{feff}');
-        let (mut records, open) = records(text, delimiter(text));
-        if let Some(line) = open {
-            t.errors
-                .push(format!("line {line}: a quote is never closed"));
-        }
+        let (mut records, wrong) = records(text, delimiter(text));
+        t.incomplete = wrong.is_some();
+        t.errors.extend(wrong);
         let Some((_, first)) = records.first() else {
             return t;
         };
@@ -268,6 +282,7 @@ impl Table {
                 records.len()
             ));
             records.truncate(MAX_ROWS);
+            t.incomplete = true;
         }
         t.rows = records
             .into_iter()
@@ -473,6 +488,15 @@ mod tests {
             .iter()
             .map(|r| r.cells.iter().map(String::as_str).collect())
             .collect()
+    }
+
+    #[test]
+    fn a_line_break_in_a_quoted_cell_is_one_space() {
+        for text in ["1,\"two\r\nlines\",in\r\n", "1,\"two\nlines\" ,in\n"] {
+            let t = Table::parse(text);
+            assert_eq!(cells(&t), [["1", "two lines", "in", "", "", ""]]);
+            assert!(!t.incomplete && t.errors.is_empty(), "{t:?}");
+        }
     }
 
     #[test]
