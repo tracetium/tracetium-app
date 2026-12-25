@@ -979,7 +979,8 @@ pub fn embedded_step(raw: &[u8]) -> Result<String, EmbeddedError> {
             .or_else(|_| {
                 miniz_oxide::inflate::decompress_to_vec_with_limit(raw, EMBEDDED_MAX_BYTES)
             })
-            .map_err(|e| EmbeddedError::Inflate(format!("{e:?}")))?
+            // not the error itself: it holds the data unpacked so far
+            .map_err(|e| EmbeddedError::Inflate(format!("{:?}", e.status)))?
     };
     if !is_step(&data) {
         return Err(EmbeddedError::NotStep);

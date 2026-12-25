@@ -5051,7 +5051,7 @@ Write-Host "Q-215 mbconnect $mbconnectOk $($umc.steps_done) / $($umc.steps_total
 $sheetsOk = $sheetsOk -and $mbconnectOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $mbconnectOk'
 # kicad3d - the component models a KiCad board names, in its 3D view: the script reads "2 bodies", "1 bottom bodies" and
 # the part whose model file is not there; here: the screenshot of the board with its models is a PNG file and the board
-# files are only read (sha256 of the fixture texts as THIS script writes them, CRLF line ends)
+# files are only read (sha256 of the fixture texts as THIS script writes them, CRLF line ends); File > Export > STEP 3D... wrote the board, U1 and U2
 $uk3 = Read-Json (Join-Path $Out "ui_script_kicad3d.json")
 $k3Dir = Join-Path $Out "sample_kicad3d"
 $k3Path = Join-Path $k3Dir "kicad3d.png"
@@ -5067,9 +5067,12 @@ foreach ($k3Name in $k3Want.Keys) {
   $k3Hex = ""; if (Test-Path $k3Fx) { $k3Hex = ($hlSha.ComputeHash([System.IO.File]::ReadAllBytes($k3Fx)) | ForEach-Object { $_.ToString('x2') }) -join '' }
   if ($k3Hex -ne $k3Want[$k3Name]) { $k3ReadOnly = $false }
 }
-$kicad3dOk = $k3Shot -and $k3ReadOnly -and ($uk3.ok -eq $true) -and ($uk3.steps_done -eq $uk3.steps_total)
+$k3StepF = Join-Path (Join-Path (Join-Path $k3Dir "Project Outputs for models") "STEP") "models.step"
+$k3Step = ""; if (Test-Path -LiteralPath $k3StepF) { $k3Step = [System.IO.File]::ReadAllText($k3StepF) }
+$k3Parts = ([regex]::Matches($k3Step, "=NEXT_ASSEMBLY_USAGE_OCCURRENCE\(").Count -eq 3) -and $k3Step.Contains("'U1'") -and $k3Step.Contains("'U2'") -and (-not $k3Step.Contains("'U3'"))
+$kicad3dOk = $k3Shot -and $k3ReadOnly -and $k3Parts -and ($uk3.ok -eq $true) -and ($uk3.steps_done -eq $uk3.steps_total)
 $sheetsOk = $sheetsOk -and $kicad3dOk; Note-Sheets 'install_test.ps1 kicad3dOk'
-Write-Host "kicad3d $kicad3dOk $($uk3.steps_done) / $($uk3.steps_total) screenshot=$k3Shot board unchanged=$k3ReadOnly"
+Write-Host "kicad3d $kicad3dOk $($uk3.steps_done) / $($uk3.steps_total) screenshot=$k3Shot board unchanged=$k3ReadOnly STEP parts=$k3Parts"
 # QUEUE Q-215 ph4: mbcheck - Check Assembly in the installed app on the prepared assembly Nine.TrMbd (fixtures: boards
 # MB1 = main, MB2 = psu, MB3 = a board project that is not there; six connector references, two direct connections).
 # The script opens it with File > Open Project by Path..., presses the tab's Check Assembly button and reads from
