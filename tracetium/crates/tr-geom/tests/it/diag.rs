@@ -52,7 +52,9 @@ fn pieces_tell_islands_from_connected_copper() {
             );
         }
         for i in &info {
-            assert!(i.area > 0.0 && i.width > 0);
+            // the width is told to 1 µm: only a speck below 1 µm² between three holes (necks are kept) has none
+            let speck = (UM as f64).powi(2);
+            assert!(i.area > 0.0 && (i.width > 0 || i.area < speck));
             // the default pour keeps away from the board edge only by slack
             assert!(i.edge_dist >= 0.0 && i.edge_dist < i.edge_dist_max);
         }

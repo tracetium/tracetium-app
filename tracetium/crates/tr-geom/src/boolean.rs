@@ -169,6 +169,10 @@ fn dedupe(ring: &[Pt]) -> Vec<Pt> {
 }
 
 /// Minkowski sum of a convex CCW ring (1, 2 or more vertices) with a disc.
+/// Circumscribed, the disc is the N-gon of [`crate::shape::ngon_count`] turned
+/// with every edge, one vertex square to it: the sides lie at `r / cos(π/N)`,
+/// not at `r` (measured in RefEDA on tracks at seven angles and on pads,
+/// Q-449).
 pub fn convex_round(ring: &[Pt], r: f64, tol: Coord, circumscribe: bool) -> Vec<Pt> {
     let v = dedupe(ring);
     let n = v.len();
@@ -177,7 +181,12 @@ pub fn convex_round(ring: &[Pt], r: f64, tol: Coord, circumscribe: bool) -> Vec<
         return v;
     }
     let emit_arc = |out: &mut Vec<Pt>, c: Pt, a0: f64, sweep: f64| {
-        let k = segments_for(r, tol as f64, sweep).max(1);
+        let k = if circumscribe {
+            let n = crate::shape::ngon_count(r, tol as f64) as f64;
+            ((n * sweep / std::f64::consts::TAU - 1e-6).ceil() as usize).max(1)
+        } else {
+            segments_for(r, tol as f64, sweep).max(1)
+        };
         let step = sweep / k as f64;
         let rr = if circumscribe {
             r / (step / 2.0).cos()
@@ -238,6 +247,59 @@ pub fn convex_round(ring: &[Pt], r: f64, tol: Coord, circumscribe: bool) -> Vec<
     dedupe(&out)
 }
 
+/// The hole a clearance cuts around an arc: `radius` ± `hw` from `a0` over
+/// `sweep` (radians) with round ends. Measured in RefEDA (Q-449): all its
+/// polygons stand at fixed board angles, a vertex at 0°. The outer side and
+/// the ends are circumscribed N-gons ([`crate::shape::ngon_count`]); the
+/// inner side, `q` = `radius − hw`, has its sides at `q − tol` and the
+/// smallest N (a multiple of 8) whose vertices stay within `q`. `None` = the
+/// inner side is smaller than the tolerance (not measured).
+fn arc_hole(c: Pt, radius: Coord, a0: f64, sweep: f64, hw: Coord, tol: Coord) -> Option<Shapes> {
+    use std::f64::consts::{PI, TAU};
+    let (outer, q) = (radius as f64 + hw as f64, radius as f64 - hw as f64);
+    let inner = q - tol as f64;
+    if hw <= 0 || tol <= 0 || inner <= 0.0 {
+        return None;
+    }
+    let sweep = sweep.min(TAU);
+    let n_out = crate::shape::ngon_count(outer, tol as f64);
+    // q − tol = q·cos(π/N) at the limit
+    let least = PI / (inner / q).acos();
+    let n_in = ((least / 8.0 - 1e-9).ceil() as usize * 8).clamp(8, 1 << 16);
+    // the part of the N-gon with its sides at `apothem` between the end rays
+    let side = |n: usize, apothem: f64| -> Vec<Pt> {
+        let step = TAU / n as f64;
+        let first = (a0 / step).floor() as i64 + 1;
+        let corners = (first..).map(|k| k as f64 * step);
+        let mut angles = vec![a0];
+        angles.extend(corners.take_while(|a| *a < a0 + sweep));
+        angles.push(a0 + sweep);
+        let at = |a: f64| {
+            let r = apothem / (a.rem_euclid(step) - step / 2.0).cos();
+            Pt::new(
+                (c.x as f64 + r * a.cos()).round() as Coord,
+                (c.y as f64 + r * a.sin()).round() as Coord,
+            )
+        };
+        angles.into_iter().map(at).collect()
+    };
+    let mut ring = side(n_out, outer);
+    ring.extend(side(n_in, inner).into_iter().rev());
+    let mut parts = vec![normalize(vec![vec![dedupe(&ring)
+        .into_iter()
+        .map(ip)
+        .collect()]])];
+    for a in [a0, a0 + sweep] {
+        let end = Pt::new(
+            c.x + (radius as f64 * a.cos()).round() as Coord,
+            c.y + (radius as f64 * a.sin()).round() as Coord,
+        );
+        let cap = convex_round(&[end], hw as f64, tol, true);
+        parts.push(vec![vec![cap.into_iter().map(ip).collect()]]);
+    }
+    Some(union_all(parts.iter()))
+}
+
 /// Ring of a thick arc (round caps). Falls back to capsule union when hw >= radius.
 fn arc_ring(
     c: Pt,
@@ -272,8 +334,13 @@ fn arc_ring(
             .collect();
         return union_all(caps.iter());
     }
-    let ro = radius as f64 + hw as f64;
-    let ri = radius as f64 - hw as f64;
+    if circ {
+        if let Some(s) = arc_hole(c, radius, a0, sw, hw, tol) {
+            return s;
+        }
+    }
+    let ro = (radius + hw) as f64;
+    let ri = (radius - hw) as f64;
     let k = segments_for(ro, tol as f64, sw).max(1);
     let step = sw / k as f64;
     let ro_eff = if circ { ro / (step / 2.0).cos() } else { ro };
