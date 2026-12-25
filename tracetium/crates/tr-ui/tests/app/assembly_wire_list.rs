@@ -7,6 +7,10 @@ use tr_model::units::UNITS_PER_MM;
 use tr_ui::assembly_canvas::ViewMode;
 use tr_ui::assembly_cmds::AsmCmd;
 use tr_ui::assembly_harness_edit::Col;
+use tr_ui::assembly_parts::Field;
+
+/// A small box.
+const BOX: &[u8] = include_bytes!("../../../tr-io-refeda/src/sample_box.step");
 
 /// The length of a line through `points`, mm.
 fn long(points: &[[f64; 3]]) -> f64 {
@@ -68,9 +72,35 @@ fn wires_take_their_lengths_from_the_cable_laid_in_3d() {
     let further = doc.wire_ways(id).unwrap();
     assert!(all.iter().all(|w| further[w] > ways[w]));
     assert!(doc.take_lengths(id, &all, "a bit").is_err());
+    for far in ["1000001", "92233720368", "1e300"] {
+        let why = doc.take_lengths(id, &all, far).unwrap_err();
+        assert!(why.contains("greatest length"), "{far}: {why}");
+    }
     assert_eq!(doc.take_lengths(id, &all[..1], "0"), Ok(0));
     let now = doc.harness_read(id).unwrap();
     assert_eq!(now.wires.iter().filter(|w| w.length > 0).count(), 1);
+}
+
+#[test]
+fn another_step_file_of_a_part_ends_the_lengths_until_the_cables_are_laid_again() {
+    let (mut h, k) = cabled("wl-step");
+    let doc = h.state_mut().assembly_docs.get_mut(&k).unwrap();
+    for name in ["Case.step", "Other.step"] {
+        std::fs::write(doc.dir().join(name), BOX).unwrap();
+    }
+    let part = doc.add_part_file("Case.step".as_ref()).unwrap();
+    let place = [-60, 0, 60].map(|mm| mm * UNITS_PER_MM);
+    doc.ed.set_origin(part, place).unwrap();
+    show_3d(&mut h);
+    let id = laid(&mut h, &k).id.harness;
+    let doc = h.state_mut().assembly_docs.get_mut(&k).unwrap();
+    doc.set_view_mode(ViewMode::Tables);
+    assert!(doc.wire_ways(id).is_some());
+    doc.set_part_text(part, Field::File, "Other.step").unwrap();
+    assert!(doc.wire_ways(id).is_none());
+    show_3d(&mut h);
+    laid(&mut h, &k);
+    assert!(h.state().assembly_docs[&k].wire_ways(id).is_some());
 }
 
 #[test]

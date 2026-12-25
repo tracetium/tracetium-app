@@ -17,7 +17,7 @@ use egui::{Align, Button, TextEdit, Ui, WidgetInfo, WidgetType};
 use std::collections::BTreeMap;
 use tr_model::assembly::pin_order;
 use tr_model::assembly_harness::HarnessUse;
-use tr_model::harness::{End, Harness, HarnessConnector, Part, Wire, WireEnd};
+use tr_model::harness::{End, Harness, HarnessConnector, Part, Wire, WireEnd, MAX_LENGTH};
 use tr_model::our_id::{OsIds, OurId};
 use tr_model::units::{to_mm, UNITS_PER_MM};
 
@@ -184,9 +184,13 @@ fn length(text: &str) -> Result<i64, String> {
     if text.is_empty() {
         return Ok(0);
     }
-    crate::parse_length(text, UNITS_PER_MM)
+    let v = crate::parse_length(text, UNITS_PER_MM)
         .filter(|v| *v >= 0)
-        .ok_or_else(|| format!("\"{text}\" is not a length – type a number in mm, e.g. 120"))
+        .ok_or_else(|| format!("\"{text}\" is not a length – type a number in mm, e.g. 120"))?;
+    if v > MAX_LENGTH {
+        return Err(format!("\"{text}\" is more than the greatest length, 1 km"));
+    }
+    Ok(v)
 }
 
 /// Another order number is not a part of the same maker.
@@ -290,7 +294,9 @@ impl AssemblyDoc {
         self.edit_harness(id, &label, |h| {
             for w in &mut h.wires {
                 if let Some(way) = ways.get(&w.id) {
-                    w.length = (way + addition - 1e-6).ceil() as i64 * UNITS_PER_MM;
+                    // too much is refused by the check of the harness
+                    let mm = (way + addition - 1e-6).ceil() as i64;
+                    w.length = mm.saturating_mul(UNITS_PER_MM);
                 }
             }
             Ok(())
