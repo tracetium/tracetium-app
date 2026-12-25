@@ -90,6 +90,7 @@ mod new_project_browse;
 mod new_project_description;
 mod new_project_template;
 mod noerc_symbol;
+mod odb_variant;
 mod online_drc;
 mod order;
 mod overlay_layout;

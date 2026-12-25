@@ -6650,6 +6650,15 @@ impl TracetiumApp {
                 alt_board = variant_board(board, v);
                 &alt_board
             }
+            // the ODB++ part name is the comment of the variant; its packages keep the pads and the name of the board's
+            Some(v) if kind == OutputKind::Odb && !v.params.is_empty() => {
+                let mut comments = v.clone();
+                for values in comments.params.values_mut() {
+                    values.retain(|name, _| name == "Comment");
+                }
+                alt_board = variant_board(board, &comments);
+                &alt_board
+            }
             _ => board,
         };
         let t0 = std::time::Instant::now();
