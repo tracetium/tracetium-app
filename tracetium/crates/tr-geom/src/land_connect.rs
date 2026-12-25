@@ -1,6 +1,7 @@
 //! The pour connection of a pad or via from the board model (Q-438).
 use crate::index::LayerId;
 use crate::pour::PadConnect;
+use crate::range::bounded_gap;
 use crate::spokes::spoke_angle;
 use tr_model::ConnectStyle;
 
@@ -17,8 +18,8 @@ pub fn connect_of(c: ConnectStyle, angle_deg: f64) -> PadConnect {
             entries,
             air_gap,
         } => PadConnect::Thermal {
-            gap: air_gap,
-            spoke_hw: conductor_width / 2,
+            gap: bounded_gap(air_gap),
+            spoke_hw: bounded_gap(conductor_width) / 2,
             spokes: entries,
             angle_deg: spoke_angle(entries, angle_deg),
         },
