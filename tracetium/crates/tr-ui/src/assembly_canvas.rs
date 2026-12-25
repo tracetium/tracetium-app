@@ -67,10 +67,10 @@ impl ViewMode {
         match self {
             ViewMode::Tables => "Show only the tables of boards, connectors and connections",
             ViewMode::BlockView => {
-                "Show only the block view: boards as blocks, connectors as ports, connections as lines"
+                "Show only the block view: boards as blocks, connectors as ports, connections as lines (key 2)"
             }
             ViewMode::View3d => {
-                "Show only the 3D view: every board that is read, where Properties › Placement puts it"
+                "Show only the 3D view: every board that is read, where Properties › Placement puts it (key 3)"
             }
             ViewMode::Both => {
                 "Show the tables on the left and, on the right, the view shown last (block view or 3D)"

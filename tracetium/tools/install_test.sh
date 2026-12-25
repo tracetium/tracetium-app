@@ -3910,7 +3910,8 @@ note_sheets("install_test.sh sheets_ok = sheets_ok and mbblock_ok")
 # Assembly… Stack, the boards main / psu added, Show: 3D reads out two boards and the bounds of the files, Properties ›
 # Placement Z = 20 and Rotate +90° about X twice move the bounds as computed, Ctrl+Z takes the last quarter turn back
 # and the button makes it again, screenshot, File › Save, the tab closed and the file opened again by path shows the
-# same bounds – all asserted by the script). Here: Stack/Stack.TrMbd read – MB1 not placed (origin 0, the unit
+# same bounds, the keys 2 and 3 and View › Block View / 3D switch the views (Q-525) – all asserted by the script).
+# Here: Stack/Stack.TrMbd read – MB1 not placed (origin 0, the unit
 # rotation, top side up), MB2 at [0, 0, 20 mm] (10 pm units) turned half a turn about X (rotation rows in 1e-9:
 # X kept, Y and Z negated) with the bottom side up; the screenshot mb3d.png is a PNG file; the four board project
 # files are only read (the fixture texts of mbblock)

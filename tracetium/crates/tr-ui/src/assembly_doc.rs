@@ -1443,6 +1443,12 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut AssemblyDoc, keys: bool) -> Vec<DocReply>
             let _ = doc.commit_rename();
         }
     }
+    // keys 2 / 3 as on a board tab: block view / 3D view (never while the designator is typed)
+    if keys && doc.rename.is_none() {
+        if let Some(m) = crate::assembly_cmds::view_from_keys(ui) {
+            doc.set_view_mode(m);
+        }
+    }
     ui.horizontal(|ui| {
         ui.strong(doc.assembly().name.clone());
         ui.label(format!("– multi-board assembly · {}", doc.path.display()));

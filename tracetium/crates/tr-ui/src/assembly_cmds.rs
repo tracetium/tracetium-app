@@ -7,6 +7,7 @@
 //! Without a target every item is greyed with what to do first ([`crate::assembly_doc::NONE_OPEN`] /
 //! [`crate::assembly_doc::NONE_FOCUSED`]).
 
+use crate::assembly_canvas::ViewMode;
 use crate::assembly_doc::AssemblyDoc;
 use crate::AssemblyCommandKind;
 
@@ -158,7 +159,75 @@ impl AsmCmd {
     }
 }
 
+/// The key of a view of the assembly tab, as on a board tab: 2 = block view, 3 = 3D view.
+pub fn view_key(mode: ViewMode) -> Option<&'static str> {
+    match mode {
+        ViewMode::BlockView => Some("2"),
+        ViewMode::View3d => Some("3"),
+        ViewMode::Tables | ViewMode::Both => None,
+    }
+}
+
+/// The View menu item of a view: the name of the `Show:` switch, then its key after two spaces (`Block View  2`).
+pub fn view_menu_text(mode: ViewMode) -> String {
+    match view_key(mode) {
+        Some(key) => format!("{}  {key}", mode.label()),
+        None => mode.label().to_string(),
+    }
+}
+
+/// The view asked for by a key pressed in this frame, while the assembly tab has the keyboard. Nothing while a text
+/// field has the keyboard or a modifier is held (Ctrl+3 and the 0 of the 3D view keep their own meaning).
+pub fn view_from_keys(ui: &egui::Ui) -> Option<ViewMode> {
+    if ui.ctx().egui_wants_keyboard_input() {
+        return None;
+    }
+    ui.input(|i| {
+        if i.modifiers.any() {
+            return None;
+        }
+        i.events.iter().find_map(|e| match e {
+            egui::Event::Key {
+                key,
+                pressed: true,
+                modifiers,
+                ..
+            } if !modifiers.any() => match key {
+                egui::Key::Num2 => Some(ViewMode::BlockView),
+                egui::Key::Num3 => Some(ViewMode::View3d),
+                _ => None,
+            },
+            _ => None,
+        })
+    })
+}
+
 impl crate::TracetiumApp {
+    /// View › Tables / Block View / 3D / Both: the views of the focused assembly tab, the current one marked – the
+    /// same as its `Show:` switch. Nothing is listed while no assembly tab is in front.
+    pub(crate) fn assembly_view_items(&mut self, ui: &mut egui::Ui) {
+        let Some(doc) = self
+            .focused_assembly()
+            .and_then(|k| self.assembly_docs.get_mut(&k))
+        else {
+            return;
+        };
+        ui.separator();
+        for m in ViewMode::ALL {
+            if ui
+                .add(egui::Button::selectable(
+                    doc.view_mode == m,
+                    view_menu_text(m),
+                ))
+                .on_hover_text(m.hint())
+                .clicked()
+            {
+                doc.set_view_mode(m);
+                ui.close();
+            }
+        }
+    }
+
     /// Runs `cmd` on the assembly `key` (the menu, and later the toolbar and the right-click menus, call this).
     pub fn assembly_run(&mut self, key: &str, cmd: AsmCmd) {
         match cmd {
