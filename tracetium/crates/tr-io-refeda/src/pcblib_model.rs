@@ -11,8 +11,9 @@ use tr_model::units::Coord;
 /// Largest STEP file taken into a library.
 pub const MAX_STEP_BYTES: usize = 64 * 1024 * 1024;
 
-/// The highest a model may reach.
-const MAX_HEIGHT: Coord = 5000 * tr_model::units::UNITS_PER_MM;
+/// The farthest a model may reach from the origin of the footprint, per axis, in mm (OUR choice).
+pub const MAX_REACH_MM: i64 = 5000;
+const MAX_REACH: Coord = MAX_REACH_MM * tr_model::units::UNITS_PER_MM;
 
 const LIST: &str = "/Library/Models/Data";
 const COUNT: &str = "/Library/Models/Header";
@@ -34,6 +35,7 @@ pub struct StepModel<'a> {
     pub step: &'a [u8],
     /// Its file name, shown to the user of the library.
     pub file_name: &'a str,
+    /// Where the model stands on the footprint.
     pub place: ModelPlace,
     /// Outline of the placed model seen from above: x0, y0, x1, y1.
     pub outline: (Coord, Coord, Coord, Coord),
@@ -230,7 +232,14 @@ fn check(m: &StepModel) -> crate::Result<()> {
     if x0 >= x1 || y0 >= y1 {
         return Err(err("the outline of the model is empty"));
     }
-    if !(0..=MAX_HEIGHT).contains(&m.height) {
+    let [x, y, z] = m.place.offset;
+    let near = |v: &Coord| (-MAX_REACH..=MAX_REACH).contains(v);
+    if ![x0, y0, x1, y1, x, y, z].iter().all(near) {
+        return Err(err(format!(
+            "the model reaches more than {MAX_REACH_MM} mm from the origin"
+        )));
+    }
+    if !(0..=MAX_REACH).contains(&m.height) {
         return Err(err("the height of the model is out of range"));
     }
     if m.place.rotation.iter().any(|r| !r.is_finite()) {
