@@ -8,7 +8,8 @@ pub(super) fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
 
 /// File › Open Project by Path… Stack.TrMbd (written by the install test; a direct connection joins J1 of both
 /// boards) → Assembly › Connect with Harness is greyed → the connection picked in the block view → the command → the
-/// cable W1 in the block view, its connectors and wires in the table, one undo step → Check Assembly names the
+/// cable W1 in the block view, its connectors and wires in the table, one undo step → wire 1 gets the colour red, all
+/// three wires 0.35 mm² in the table → Check Assembly names the
 /// three pairs of differently named nets → Show: 3D, Properties › Add Point and its Z 40 mm lead the cable by hand →
 /// Assembly › Add Harness File… takes the same file as W2 → Del removes W2 → File › Save. The install tests read the
 /// saved assembly and the harness file.
@@ -75,6 +76,26 @@ fn connect_with_harness(arg: &str) -> Vec<(String, Step)> {
         k(
             "one undo step Add Harness W1",
             Step::WaitLabel(c("Undo Add Harness W1  Ctrl+Z"), 1),
+        ),
+        esc(),
+        settle(),
+        k("the colour of wire 1", Step::ClickField(c("P1.1 colour"))),
+        k("type red", Step::Type(c("red"))),
+        k("Enter", Step::Key(egui::Key::Enter, egui::Modifiers::NONE)),
+        settle(),
+        k("Select All Wires", Step::Click(c("Select All Wires"))),
+        settle(),
+        k(
+            "the cross-section of wire 1",
+            Step::ClickField(c("P1.1 cross-section")),
+        ),
+        k("type 0.35", Step::Type(c("0.35"))),
+        k("Enter", Step::Key(egui::Key::Enter, egui::Modifiers::NONE)),
+        settle(),
+        k("Edit", Step::Click(c("Edit"))),
+        k(
+            "one undo step for the three wires",
+            Step::WaitLabel(c("Undo Change Cross-section of 3 Wires of W1  Ctrl+Z"), 1),
         ),
         esc(),
         settle(),

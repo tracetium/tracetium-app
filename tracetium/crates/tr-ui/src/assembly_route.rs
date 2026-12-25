@@ -32,7 +32,7 @@ pub struct Grip {
 
 fn coords(p: [f64; 3]) -> [Coord; 3] {
     // whole micrometres
-    p.map(|v| (v * 1000.0).round() as Coord * (UNITS_PER_MM / 1000))
+    p.map(|v| ((v * 1000.0).round() as Coord).saturating_mul(UNITS_PER_MM / 1000))
 }
 
 /// The place on the line `tube` nearest to `p`: how far along it is and where.
@@ -57,6 +57,22 @@ fn on_line(tube: &[[f64; 3]], p: [f64; 3]) -> (f64, [f64; 3]) {
     }
     (best.1, best.2)
 }
+
+/// The place `far` mm along the line `tube`.
+fn along(tube: &[[f64; 3]], mut far: f64) -> Option<[f64; 3]> {
+    for w in tube.windows(2) {
+        let d = [0, 1, 2].map(|k| w[1][k] - w[0][k]);
+        let len = d.iter().map(|v| v * v).sum::<f64>().sqrt();
+        if far <= len && len > 0.0 {
+            return Some([0, 1, 2].map(|k| w[0][k] + d[k] * far / len));
+        }
+        far -= len;
+    }
+    None
+}
+
+/// A point is this far from the connectors, mm: before that the cable goes straight out of them.
+const CLEAR_OF_ENDS: f64 = 5.0;
 
 impl AssemblyDoc {
     /// The points cable `run` goes through, from its first connector to the second.
@@ -85,7 +101,19 @@ impl AssemblyDoc {
 
     /// Puts a point into the line of `tube` near `p` (mm); it comes between the points it lies between.
     pub fn add_route_point(&mut self, tube: &Tube, p: [f64; 3]) -> Result<(), String> {
-        let (here, at) = on_line(&tube.points, p);
+        let (mut here, mut at) = on_line(&tube.points, p);
+        let long: f64 = on_line(
+            &tube.points,
+            *tube.points.last().ok_or("the cable is not laid")?,
+        )
+        .0;
+        let clear = here.clamp(
+            CLEAR_OF_ENDS.min(long / 2.0),
+            (long - CLEAR_OF_ENDS).max(long / 2.0),
+        );
+        if clear != here {
+            (here, at) = (clear, along(&tube.points, clear).unwrap_or(at));
+        }
         let mut via = self.route_points(tube.id);
         let before = via
             .iter()
@@ -336,6 +364,10 @@ mod tests {
         let line = [[0.0; 3], [10.0, 0.0, 0.0], [10.0, 10.0, 0.0]];
         assert_eq!(on_line(&line, [4.0, 1.0, 0.0]), (4.0, [4.0, 0.0, 0.0]));
         assert_eq!(on_line(&line, [12.0, 7.0, 1.0]), (17.0, [10.0, 7.0, 0.0]));
+        assert_eq!(along(&line, 4.0), Some([4.0, 0.0, 0.0]));
+        assert_eq!(along(&line, 17.0), Some([10.0, 7.0, 0.0]));
+        assert_eq!(along(&line, 20.1), None);
+        assert_eq!(coords([1e12, 0.0, -1e300]), [Coord::MAX, 0, Coord::MIN]);
     }
 
     /// A step on the screen moves the drawn place by just that step, however the view is turned.

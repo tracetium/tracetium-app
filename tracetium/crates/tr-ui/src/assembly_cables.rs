@@ -61,14 +61,30 @@ impl Setup {
         self.runs == o.runs && self.same_boards(o)
     }
 
-    /// The same cables between the same places, whatever their routes.
+    /// The same ways: at most the colours of the wires are others.
+    fn same_ways(&self, o: &Setup) -> bool {
+        let plain = |r: &Run| {
+            let mut r = r.clone();
+            r.strands.iter_mut().for_each(|s| s.colour.clear());
+            r
+        };
+        self.runs.len() == o.runs.len()
+            && self
+                .runs
+                .iter()
+                .zip(&o.runs)
+                .all(|(a, b)| plain(a) == plain(b))
+            && self.same_boards(o)
+    }
+
+    /// The same cables between the same places, whatever their routes and wires.
     fn same_places(&self, o: &Setup) -> bool {
         self.runs.len() == o.runs.len()
             && self
                 .runs
                 .iter()
                 .zip(&o.runs)
-                .all(|(a, b)| a.id == b.id && a.exits == b.exits && a.strands == b.strands)
+                .all(|(a, b)| a.id == b.id && a.exits == b.exits)
             && self.same_boards(o)
     }
 
@@ -217,8 +233,12 @@ impl Cables {
         if self.of.as_ref().is_some_and(|s| s.same(&now)) {
             return news;
         }
+        if self.of.as_ref().is_some_and(|s| s.same_ways(&now)) {
+            (self.of, self.running) = (Some(now), None);
+            return true;
+        }
         if self.of.as_ref().is_some_and(|s| s.same_places(&now)) {
-            // only a route is another one: the cables stay as they are until the new ways are found
+            // a route or a wire is another one: the cables stay as they are until the new ways are found
             for t in &mut self.tubes {
                 if let Some(r) = now.runs.iter().find(|r| r.id == t.id) {
                     t.via.clone_from(&r.via);
@@ -314,9 +334,25 @@ impl Cables {
     }
 }
 
+/// The names of the colours [`colour`] knows.
+pub(crate) const COLOURS: [&str; 12] = [
+    "black",
+    "brown",
+    "red",
+    "orange",
+    "yellow",
+    "green",
+    "blue",
+    "violet",
+    "grey",
+    "white",
+    "pink",
+    "turquoise",
+];
+
 /// The colour of a wire by its name in the harness file (linear RGB). Of two (`white/blue`) the first is the
 /// insulation, the second a stripe that is not drawn.
-fn colour(name: &str) -> [f32; 3] {
+pub(crate) fn colour(name: &str) -> [f32; 3] {
     let name = name.to_lowercase();
     let first = name.split(['/', '-', ' ']).find(|w| !w.is_empty());
     match first.unwrap_or("") {
