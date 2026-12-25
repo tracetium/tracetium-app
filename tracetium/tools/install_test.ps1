@@ -5236,8 +5236,32 @@ foreach ($mhnName in $mqWant.Keys) {
 $mhnVia = @()
 if ($mhn) { foreach ($x in @($mhn.harnesses)) { if ($x) { foreach ($r in @($x.routes)) { if ($r) { foreach ($q in @($r.via)) { if ($q) { $mhnVia += "$($q[2])" } } } } } } }
 $mhnRoute = ((@($mhnVia)) -join ',') -ceq '4000000000'
-$mbharnOk = $mhnFile -and $mhnRoute -and $mhnReadOnly -and ($umhn.ok -eq $true) -and ($umhn.steps_done -eq $umhn.steps_total)
-Write-Host "mbharn $mbharnOk $($umhn.steps_done) / $($umhn.steps_total) harnesses [$mhnUsesText] wires [$mhnWiresText] file $mhnFile route [$($mhnVia -join ',')] boards unchanged $mhnReadOnly"
+# Take Lengths from 3D: every wire is as long as a whole number of mm, longer than the 20 mm for its ends; Wire List: a
+# line for each wire with that length, and the parts: 2 housings, 6 contacts, the metres of the red and the other wires
+$mhnLong = @(); $mhnLongOk = $true
+if ($mhnH) {
+  foreach ($x in (@($mhnH.wires) | Where-Object { $_ } | Sort-Object { [int]$_.from[1] })) {
+    $mhnV = [long]$x.length
+    if (($mhnV -le 2000000000) -or ($mhnV % 100000000 -ne 0)) { $mhnLongOk = $false }
+    $mhnLong += "$([long]($mhnV / 100000000))"
+  }
+}
+$mhnCsv = {
+  param($name)
+  $path = Join-Path (Join-Path (Join-Path $mhnDir "Project Outputs for Stack") "Wire List") $name
+  if (Test-Path $path) { return (([System.Text.Encoding]::UTF8.GetString([System.IO.File]::ReadAllBytes($path)) -split "`r`n") | Where-Object { $_ } | Select-Object -Skip 1) }
+  return @()
+}
+$mhnList = @(& $mhnCsv "Stack Wire List.csv" | ConvertFrom-Csv -Header h, from, into1, net1, to, into2, net2, signal, colour, area, dia, len, part, maker, note)
+$mhnPart = @(& $mhnCsv "Stack Harness Parts.csv" | ConvertFrom-Csv -Header kind, part, maker, what, n, unit, h)
+$mhnListText = (@($mhnList | ForEach-Object { "$($_.h) $($_.from)>$($_.to) $($_.into1)>$($_.into2) $($_.signal) $($_.colour) $($_.area) $($_.len)" }) -join '; ')
+$mhnPartText = (@($mhnPart | ForEach-Object { "$($_.kind) $($_.what) $(if ($_.unit -eq 'pcs') { $_.n }) $($_.unit) $($_.h)" }) -join '; ')
+$mhnTables = $false
+if ($mhnLong.Count -eq 3) {
+  $mhnTables = $mhnLongOk -and ($mhnListText -ceq "W1 P1.1>P2.1 MB1:J1>MB2:J1 VIN red 0.35 $($mhnLong[0]); W1 P1.2>P2.2 MB1:J1>MB2:J1 GND  0.35 $($mhnLong[1]); W1 P1.3>P2.3 MB1:J1>MB2:J1 SIG  0.35 $($mhnLong[2])") -and ($mhnPartText -ceq 'Housing 3 cavities 2 pcs W1; Contact  6 pcs W1; Wire 0.35 mm2  m W1; Wire red, 0.35 mm2  m W1')
+}
+$mbharnOk = $mhnFile -and $mhnRoute -and $mhnTables -and $mhnReadOnly -and ($umhn.ok -eq $true) -and ($umhn.steps_done -eq $umhn.steps_total)
+Write-Host "mbharn $mbharnOk $($umhn.steps_done) / $($umhn.steps_total) harnesses [$mhnUsesText] wires [$mhnWiresText] file $mhnFile route [$($mhnVia -join ',')] lengths [$($mhnLong -join ',')] tables $mhnTables boards unchanged $mhnReadOnly"
 $sheetsOk = $sheetsOk -and $mbharnOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $mbharnOk'
 # Assembly > Add Mechanical Part: mbpart - the script adds the box of Mechanics/Case.step twice, removes the second
 # part and gives the first one a name, a colour, 40 % opacity and the place Z 60 mm. Here: the saved assembly holds that

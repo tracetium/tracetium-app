@@ -7,11 +7,14 @@
 //! * The harness file is written by Save, together with the assembly. A file that another program changed since it was
 //!   read is not written over; Reload Boards takes it once there are no changes of our own.
 //! * A value typed into a cell of a selected wire goes to all selected wires.
+//! * The column 3D way tells how long each wire is as the 3D view lays it, and Take Lengths from 3D makes these the
+//!   lengths of the wires, with an addition for the ends.
 //! * A cell is taken when it is left, also by a click that selects something else; Escape gives the old value back.
 
 use crate::assembly_doc::{AssemblyDoc, DocReply};
 use crate::assembly_harness::read_harness;
 use egui::{Align, Button, TextEdit, Ui, WidgetInfo, WidgetType};
+use std::collections::BTreeMap;
 use tr_model::assembly::pin_order;
 use tr_model::assembly_harness::HarnessUse;
 use tr_model::harness::{End, Harness, HarnessConnector, Part, Wire, WireEnd};
@@ -145,6 +148,8 @@ pub struct Selected {
     refused: Option<String>,
     /// The ends picked for Add Wire.
     new_wire: [Option<End>; 2],
+    /// What Take Lengths from 3D adds to every wire for its ends, as typed.
+    addition: String,
 }
 
 impl Selected {
@@ -156,12 +161,17 @@ impl Selected {
             drawn: false,
             refused: None,
             new_wire: [None, None],
+            addition: "20".to_string(),
         }
     }
 }
 
+/// Why there are no lengths to take.
+const SHOW_3D: &str =
+    "Show the 3D view first: the lengths are those of the cables it lays for the assembly as it is now";
+
 /// A number with at most three decimals, without trailing zeros; empty for 0 (not given).
-fn given(v: f64) -> String {
+pub(crate) fn given(v: f64) -> String {
     if v == 0.0 {
         return String::new();
     }
@@ -238,6 +248,54 @@ impl AssemblyDoc {
             }
             Ok(())
         })
+    }
+
+    /// How long the wires of harness `id` are as the 3D view lays them, mm: the longest way of all uses of the harness
+    /// file; `None` where there is no free way. A wire with a free end is absent. Nothing before the 3D view laid the
+    /// cables of the assembly as it is now.
+    pub fn wire_ways(&self, id: OurId) -> Option<BTreeMap<OurId, Option<f64>>> {
+        let file = &self.assembly().harness(id)?.file;
+        let mut longest: BTreeMap<OurId, Option<f64>> = BTreeMap::new();
+        for ((entry, wire), way) in self.view3d.wire_ways(self)? {
+            if self
+                .assembly()
+                .harness(entry)
+                .is_some_and(|h| h.file == *file)
+            {
+                let now = longest.entry(wire).or_insert(way);
+                *now = now.zip(way).map(|(a, b)| a.max(b));
+            }
+        }
+        Some(longest)
+    }
+
+    /// The lengths of `wires` of harness `id` become those of the 3D view with `addition` for the ends, rounded up to
+    /// whole millimetres. Returns how many wires have no way there and keep their length.
+    pub fn take_lengths(
+        &mut self,
+        id: OurId,
+        wires: &[OurId],
+        addition: &str,
+    ) -> Result<usize, String> {
+        let addition = to_mm(length(addition.trim())?);
+        let ways = self.wire_ways(id).ok_or(SHOW_3D)?;
+        let ways: BTreeMap<OurId, f64> = wires
+            .iter()
+            .filter_map(|w| Some((*w, ways.get(w).copied()??)))
+            .collect();
+        if ways.is_empty() {
+            return Err("No free way is laid for these wires in the 3D view".to_string());
+        }
+        let label = format!("Take Lengths of {} from 3D", self.wires_name(id, wires));
+        self.edit_harness(id, &label, |h| {
+            for w in &mut h.wires {
+                if let Some(way) = ways.get(&w.id) {
+                    w.length = (way + addition - 1e-6).ceil() as i64 * UNITS_PER_MM;
+                }
+            }
+            Ok(())
+        })?;
+        Ok(wires.len() - ways.len())
     }
 
     /// `W1 P1.3`, or `3 Wires of W1`.
@@ -398,11 +456,25 @@ impl AssemblyDoc {
             .collect()
     }
 
+    /// What Reload Boards says when it leaves the harness files as they are.
+    pub(crate) fn not_reloaded(&self) -> Option<String> {
+        let unsaved = self.harness_files_unsaved();
+        let names: Vec<&str> = unsaved.iter().map(|(f, _)| f.as_str()).collect();
+        (!names.is_empty()).then(|| {
+            format!(
+                "[Warning] Reload Boards: the harness files are not read again while there are changes that are not \
+                 saved: {}",
+                names.join(", ")
+            )
+        })
+    }
+
     /// The harness file `file` is about to be used by a new entry: it is read as it is now, unless it has changes of
     /// our own.
     pub(crate) fn read_harness_anew(&mut self, file: &str) {
-        let ours = |(f, _): &(&String, &Harness)| *f == file;
-        if self.harness_files_unsaved().iter().any(ours) {
+        // also when no entry uses the file any more: an entry taken out and added again keeps its changes
+        let ours = self.ed.harness_files().get(file);
+        if ours.is_some() && ours != self.harness_disk.get(file) {
             return;
         }
         self.harness_disk.remove(file);
@@ -487,13 +559,15 @@ impl AssemblyDoc {
             .into_iter()
             .map(|(f, h)| (f.clone(), h.clone()))
             .collect();
+        let names: Vec<&str> = unsaved.iter().map(|(f, _)| f.as_str()).collect();
+        let names = names.join(", ");
         let mut texts = Vec::new();
         for (file, now) in unsaved {
             let path = self.project_path(&file);
             if path.exists() && read_harness(&path).ok().as_ref() != self.harness_disk.get(&file) {
                 return Err(format!(
-                    "Not saved: the harness file {file} was changed by another program since it was read. Undo the \
-                     changes of the harness and use Reload Boards to take that file."
+                    "Not saved: the harness file {file} was changed by another program since it was read. To take \
+                     that file, undo the changes that are not saved ({names}) and use Reload Boards."
                 ));
             }
             let text = now
@@ -676,20 +750,28 @@ fn wires_table(ui: &mut Ui, doc: &mut AssemblyDoc, id: OurId, harness: &Harness)
     let wires = harness.wires_in_order();
     let order: Vec<OurId> = wires.iter().map(|w| w.id).collect();
     ui.add_space(6.0);
+    let ways = doc.wire_ways(id);
     wire_buttons(ui, doc, id, harness, &order);
+    length_buttons(ui, doc, id, &order, ways.is_some());
     if wires.is_empty() {
         ui.label("The harness has no wires.");
         return;
     }
     egui::Grid::new("assembly_harness_wires")
         .striped(true)
-        .num_columns(4 + Col::ALL.len())
+        .num_columns(5 + Col::ALL.len())
         .show(ui, |ui| {
             for h in ["From", "Net", "To", "Net"] {
                 ui.strong(h);
             }
             for col in Col::ALL {
                 ui.strong(col.title()).on_hover_text(col.hint());
+                if col == Col::Length {
+                    ui.strong("3D way").on_hover_text(
+                        "How long the wire is in the 3D view, mm, from connector to connector, without what is in \
+                         the housings",
+                    );
+                }
             }
             ui.end_row();
             for w in wires {
@@ -734,10 +816,81 @@ fn wires_table(ui: &mut Ui, doc: &mut AssemblyDoc, id: OurId, harness: &Harness)
                     } else {
                         cell(ui, doc, field, &col.text(w), col.width(), &name);
                     }
+                    if col == Col::Length {
+                        let way = ways.as_ref().map(|v| v.get(&w.id).copied());
+                        way_cell(ui, way, harness.wire_length(w));
+                    }
                 }
                 ui.end_row();
             }
         });
+}
+
+/// How long a wire is in the 3D view: `None` = no cables are laid, `Some(None)` = the wire is in no cable,
+/// `Some(Some(None))` = no free way.
+fn way_cell(ui: &mut Ui, way: Option<Option<Option<f64>>>, given: Option<i64>) {
+    match way {
+        None => ui.weak("show 3D").on_hover_text(SHOW_3D),
+        Some(None) => ui.weak("no cable").on_hover_text(
+            "The wire is in no cable: an end is free or its connector is not plugged in",
+        ),
+        Some(Some(None)) => ui
+            .colored_label(ui.visuals().warn_fg_color, "no way")
+            .on_hover_text("Boards, parts or other cables leave no room for the cable"),
+        Some(Some(Some(mm))) => {
+            let text = format!("{mm:.0}");
+            if given.is_some_and(|l| to_mm(l) < mm) {
+                ui.colored_label(ui.visuals().warn_fg_color, text)
+                    .on_hover_text("The wire is shorter than its way")
+            } else {
+                ui.label(text)
+            }
+        }
+    };
+}
+
+/// Take Lengths from 3D with the addition for the ends; for the selected wires, else for all.
+fn length_buttons(ui: &mut Ui, doc: &mut AssemblyDoc, id: OurId, order: &[OurId], laid: bool) {
+    let Some(sel) = &mut doc.sel_harness else {
+        return;
+    };
+    let mut take = false;
+    ui.horizontal(|ui| {
+        let button = ui
+            .add_enabled(laid && !order.is_empty(), Button::new("Take Lengths from 3D"))
+            .on_hover_text(
+                "The length of the selected wires, else of all: their way in the 3D view and the addition for the \
+                 ends, rounded up to whole millimetres",
+            )
+            .on_disabled_hover_text(SHOW_3D);
+        take = button.clicked();
+        ui.label("+");
+        let field = TextEdit::singleline(&mut sel.addition).desired_width(40.0);
+        let r = ui.add(field).on_hover_text(
+            "Added to every wire: what is in the housings, what is stripped and crimped, and some slack",
+        );
+        r.widget_info(|| WidgetInfo::labeled(WidgetType::TextEdit, true, "Addition for the ends"));
+        ui.label("mm for the ends");
+    });
+    if !take {
+        return;
+    }
+    let addition = sel.addition.clone();
+    let wires = if sel.wires.is_empty() {
+        order.to_vec()
+    } else {
+        sel.wires.clone()
+    };
+    let done = doc.take_lengths(id, &wires, &addition);
+    if let Ok(left @ 1..) = done {
+        doc.said.push(format!(
+            "{left} of {} wires have no way in the 3D view and keep their length.",
+            wires.len()
+        ));
+    }
+    if let Some(sel) = &mut doc.sel_harness {
+        sel.refused = done.err();
+    }
 }
 
 /// The selection after a click on wire `on` in a table with the rows `order`.

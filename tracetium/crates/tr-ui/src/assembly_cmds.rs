@@ -27,6 +27,7 @@ pub enum AsmCmd {
     ConnectHarness,
     AddHarness,
     RemoveHarness,
+    WireList,
     AddPart,
     RemovePart,
     CheckAssembly,
@@ -35,7 +36,7 @@ pub enum AsmCmd {
 
 impl AsmCmd {
     /// Every command, in menu order.
-    pub const ALL: [AsmCmd; 17] = [
+    pub const ALL: [AsmCmd; 18] = [
         AsmCmd::AddBoard,
         AsmCmd::RemoveBoard,
         AsmCmd::OpenBoard,
@@ -49,6 +50,7 @@ impl AsmCmd {
         AsmCmd::ConnectHarness,
         AsmCmd::AddHarness,
         AsmCmd::RemoveHarness,
+        AsmCmd::WireList,
         AsmCmd::AddPart,
         AsmCmd::RemovePart,
         AsmCmd::CheckAssembly,
@@ -56,7 +58,7 @@ impl AsmCmd {
     ];
 
     /// The items of the Assembly menu (System Nets is listed under View).
-    pub const MENU: [AsmCmd; 16] = [
+    pub const MENU: [AsmCmd; 17] = [
         AsmCmd::AddBoard,
         AsmCmd::RemoveBoard,
         AsmCmd::OpenBoard,
@@ -70,6 +72,7 @@ impl AsmCmd {
         AsmCmd::ConnectHarness,
         AsmCmd::AddHarness,
         AsmCmd::RemoveHarness,
+        AsmCmd::WireList,
         AsmCmd::AddPart,
         AsmCmd::RemovePart,
         AsmCmd::CheckAssembly,
@@ -91,6 +94,7 @@ impl AsmCmd {
             AsmCmd::ConnectHarness => "Connect with Harness",
             AsmCmd::AddHarness => "Add Harness File…",
             AsmCmd::RemoveHarness => "Remove Harness",
+            AsmCmd::WireList => "Wire List",
             AsmCmd::AddPart => "Add Mechanical Part…",
             AsmCmd::RemovePart => "Remove Mechanical Part",
             AsmCmd::CheckAssembly => "Check Assembly",
@@ -154,6 +158,9 @@ impl AsmCmd {
             AsmCmd::RemoveHarness => {
                 "Remove the selected harness from the assembly (the harness file stays)"
             }
+            AsmCmd::WireList => {
+                "Write the wires of all harnesses and the parts they are made from as two tables (CSV)"
+            }
             AsmCmd::AddPart => {
                 "Put a STEP file into the assembly: a chassis, a bracket, a battery; the file is only read"
             }
@@ -186,6 +193,7 @@ impl AsmCmd {
                 "Select two connectors without a connection, or a direct connection, first"
             }
             AsmCmd::RemoveHarness => "Select a harness first",
+            AsmCmd::WireList => "Add a harness first",
             AsmCmd::ConnectDirect => "Select two connectors first (Ctrl+click adds the second)",
             AsmCmd::Disconnect => "Select a connection first",
             AsmCmd::RemoveConnector => "Select a connector first",
@@ -208,6 +216,7 @@ impl AsmCmd {
             AsmCmd::RemoveConnector => !doc.sel_connectors.is_empty(),
             AsmCmd::ConnectHarness => doc.can_connect_harness().is_ok(),
             AsmCmd::RemoveHarness => doc.sel_harness.is_some(),
+            AsmCmd::WireList => doc.assembly().harnesses().next().is_some(),
         }
     }
 
@@ -319,6 +328,9 @@ impl crate::TracetiumApp {
             }
             AsmCmd::ConnectHarness => self.assembly_harness_command(key, false),
             AsmCmd::RemoveHarness => self.assembly_harness_command(key, true),
+            AsmCmd::WireList => {
+                self.assembly_wire_list(key);
+            }
             AsmCmd::AddHarness => {
                 if let Some(doc) = self.assembly_docs.get_mut(key) {
                     doc.open_add_harness();
@@ -488,6 +500,7 @@ mod tests {
                 "Connect with Harness",
                 "Add Harness File…",
                 "Remove Harness  Del",
+                "Wire List",
                 "Add Mechanical Part…",
                 "Remove Mechanical Part  Del",
                 "Check Assembly",

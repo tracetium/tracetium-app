@@ -31,6 +31,7 @@ mod assembly_open_board;
 mod assembly_part_connectors;
 mod assembly_parts;
 mod assembly_props;
+mod assembly_wire_list;
 mod auto_junctions_ui;
 mod autosave;
 mod autosave_kicad;

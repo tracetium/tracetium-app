@@ -11,8 +11,9 @@ pub(super) fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
 /// cable W1 in the block view, its connectors and wires in the table, one undo step → wire 1 gets the colour red, all
 /// three wires 0.35 mm² in the table → Check Assembly names the
 /// three pairs of differently named nets → Show: 3D, Properties › Add Point and its Z 40 mm lead the cable by hand →
-/// Assembly › Add Harness File… takes the same file as W2 → Del removes W2 → File › Save. The install tests read the
-/// saved assembly and the harness file.
+/// Assembly › Add Harness File… takes the same file as W2 → Del removes W2 → MB2 up to
+/// Z 60 mm → Take Lengths from 3D → File › Save →
+/// Assembly › Wire List. The install tests read the saved assembly, the harness file and the two tables.
 fn connect_with_harness(arg: &str) -> Vec<(String, Step)> {
     let k = |path: &str, s: Step| (c(path), s);
     let esc = || {
@@ -154,6 +155,36 @@ fn connect_with_harness(arg: &str) -> Vec<(String, Step)> {
             "one harness is left",
             Step::WaitLabel(c("Harnesses (1)"), 1),
         ),
+        k("the row of MB2", Step::Click(c("MB2"))),
+        settle(),
+        k(
+            "Properties: Placement Z",
+            Step::ClickField(c("Placement Z")),
+        ),
+        k("Ctrl+A", Step::Key(egui::Key::A, egui::Modifiers::COMMAND)),
+        k(
+            "type 60: room for the cable between the boards",
+            Step::Type(c("60")),
+        ),
+        k("Enter", Step::Key(egui::Key::Enter, egui::Modifiers::NONE)),
+        settle(),
+        k("Show: 3D lays the cable again", Step::Click(c("3D"))),
+        k("settle", Step::Frames(60)),
+        k("Show: Both", Step::Click(c("Both"))),
+        k("the row of W1", Step::Click(c("Harness W1"))),
+        settle(),
+        k(
+            "Take Lengths from 3D",
+            Step::Click(c("Take Lengths from 3D")),
+        ),
+        settle(),
+        k("Edit", Step::Click(c("Edit"))),
+        k(
+            "one undo step for the three lengths",
+            Step::WaitLabel(c("Undo Take Lengths of 3 Wires of W1 from 3D  Ctrl+Z"), 1),
+        ),
+        esc(),
+        settle(),
         k("File", Step::Click(c("File"))),
         k("File › Save", Step::Click(c("Save  Ctrl+S"))),
         k("settle (saved)", Step::Frames(10)),
@@ -163,6 +194,12 @@ fn connect_with_harness(arg: &str) -> Vec<(String, Step)> {
             Step::WaitEnabled(c("Save  Ctrl+S"), false),
         ),
         esc(),
+        k("Assembly", Step::Click(c("Assembly"))),
+        k("Assembly › Wire List", Step::Click(c("Wire List"))),
+        k(
+            "both tables are written",
+            Step::WaitContains(c("Wire List written · 2 files")),
+        ),
         k("settle", Step::Frames(5)),
     ]
 }

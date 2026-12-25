@@ -26,6 +26,7 @@ pub mod assembly_part_connectors;
 pub mod assembly_parts;
 pub mod assembly_props;
 pub mod assembly_route;
+mod assembly_wire_list;
 pub mod autosave;
 pub mod backannot;
 pub mod board_gpu;
@@ -4755,7 +4756,9 @@ impl TracetiumApp {
             rows.len() - bad,
             bad
         );
+        let kept = d.not_reloaded();
         self.messages.push(line);
+        self.messages.extend(kept);
         for n in notes {
             self.messages.push(n);
         }

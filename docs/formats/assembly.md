@@ -183,6 +183,13 @@ byte for byte what earlier programs wrote. A program older than this key refuses
   they reach. Signal, colour, cross-section, diameter, length, part and note are typed in the table; a value typed into
   a selected wire goes to all selected ones. Add Wire and Remove Wires change the list. Each change is one undo step
   of the tab.
+- Lengths: the column 3D way tells how long each wire is in the 3D view, from connector to connector; a wire that is
+  shorter is marked. Take Lengths from 3D makes these the lengths of the selected wires, else of all, with an addition
+  for the ends (20 mm unless another is typed), rounded up to whole millimetres. A file used twice takes the longer
+  way. The 3D view has to have laid the cables of the assembly as it is now.
+- Assembly › Wire List (`tr-ui::assembly_wire_list`) writes `Project Outputs for <assembly>/Wire List/<assembly> Wire
+  List.csv`, a line for each wire of each entry, and `<assembly> Harness Parts.csv`: housings, a contact for every
+  cavity with a wire, parts at free ends and the metres of each wire. UTF-8, commas, CRLF.
 - Save writes the changed harness files and then the assembly. A harness file that another program changed since it
   was read is not written over: Save says so and writes nothing. Reload Boards reads the harness files again, except
   while the tab has changes of a harness that are not saved. Other open assemblies that use the file take the saved one.
