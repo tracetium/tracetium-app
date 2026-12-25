@@ -291,6 +291,8 @@ pub struct Checker {
     /// What `found` is about.
     of: Option<Setup>,
     found: Vec<Collision>,
+    /// The check broke off; it is not tried again for the same boards.
+    failed: bool,
     running: Option<(Setup, Receiver<Vec<Collision>>)>,
 }
 
@@ -302,10 +304,13 @@ impl Checker {
             match rx.try_recv() {
                 Ok(found) => {
                     news = true;
-                    (self.of, self.found) = (Some(setup), found);
+                    (self.of, self.found, self.failed) = (Some(setup), found, false);
                 }
                 Err(TryRecvError::Empty) => self.running = Some((setup, rx)),
-                Err(TryRecvError::Disconnected) => {}
+                Err(TryRecvError::Disconnected) => {
+                    news = true;
+                    (self.of, self.found, self.failed) = (Some(setup), Vec::new(), true);
+                }
             }
         }
         let known = self.of.as_ref().is_some_and(|s| s.same(now));
@@ -348,7 +353,12 @@ pub fn line(
             ui.weak("Looking for collisions…");
             return;
         }
-        if found.is_empty() {
+        if checker.failed {
+            ui.colored_label(
+                ui.visuals().warn_fg_color,
+                "The search for collisions failed",
+            );
+        } else if found.is_empty() {
             ui.label("No collisions");
         } else {
             let s = if found.len() == 1 { "" } else { "s" };
@@ -405,6 +415,12 @@ impl AssemblyDoc {
     /// The boards as the 3D view has them; `None` while one of them is still being read or built.
     fn collision_setup(&self) -> Option<Setup> {
         (!self.view3d.building()).then(|| self.view3d.setup(self.assembly()))
+    }
+
+    /// What is said about a board that goes somewhere while the shapes are not known yet.
+    pub(crate) fn not_looked(&self) -> Option<String> {
+        (self.stop_at_collisions && self.collision_setup().is_none())
+            .then(|| "Not checked for collisions: the boards are still being read".to_string())
     }
 
     /// Where board `id` may go along `axis` instead of `to`, and why not further. `None`: to `to`, because it is free
@@ -537,6 +553,25 @@ mod tests {
         // a board that is in another one is not held
         s.boards[1].transform.origin = [0, z(40.0), z(10.0)];
         assert_eq!(s.stopped(id, Axis::X, z(5.0)), None);
+    }
+
+    /// A check that breaks off is reported and not started again and again for the same boards.
+    #[test]
+    fn a_check_that_breaks_off_ends() {
+        let (_, setup) = sandwich(10, false);
+        let (tx, rx) = std::sync::mpsc::channel();
+        drop(tx);
+        let mut c = Checker {
+            running: Some((setup.clone(), rx)),
+            ..Checker::default()
+        };
+        assert!(c.update(&setup));
+        assert!(c.failed && !c.running());
+        assert!(!c.update(&setup) && !c.running());
+        // moved boards are looked at again
+        let (_, moved) = sandwich(14, false);
+        c.update(&moved);
+        assert!(c.running());
     }
 
     /// A very long way does not take longer than a short one.

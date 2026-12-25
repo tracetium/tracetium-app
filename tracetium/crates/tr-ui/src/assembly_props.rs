@@ -186,7 +186,7 @@ impl AssemblyDoc {
         let Some(t) = self.assembly().board(id).map(|b| b.transform) else {
             return Err("no such board entry".to_string());
         };
-        let mut note = None;
+        let mut note = self.not_looked();
         let done = match field {
             Field::Origin(axis) => match crate::parse_length(text, tr_model::units::UNITS_PER_MM) {
                 None => Err(
@@ -200,13 +200,13 @@ impl AssemblyDoc {
                         .then(|| self.stop_before(id, axis, v))
                         .flatten();
                     origin[axis.index()] = stop.as_ref().map_or(v, |s| s.0);
-                    note = stop.map(|(at, why)| {
-                        if at == t.origin[axis.index()] {
+                    if let Some((at, why)) = stop {
+                        note = Some(if at == t.origin[axis.index()] {
                             format!("Not moved, there is no room: {why}")
                         } else {
                             format!("Stopped at {} {}: {why}", axis.as_str(), length_text(at))
-                        }
-                    });
+                        });
+                    }
                     self.ed
                         .set_origin(id, origin)
                         .map_err(|e| format!("Not taken – {}", e.message))
@@ -246,7 +246,7 @@ impl AssemblyDoc {
             why: why.clone(),
             revision: self.ed.revision(),
         });
-        self.set_note(id, note);
+        self.set_note(id, note.filter(|_| done.is_ok()));
         done
     }
 
@@ -278,10 +278,13 @@ impl AssemblyDoc {
             self.set_note(id, Some(why.clone()));
             return Err(why);
         }
-        self.placement_note = None;
-        self.ed
+        let note = self.not_looked();
+        let done = self
+            .ed
             .turn_board(id, axis, quarters)
-            .map_err(|e| format!("Rotate refused: {}", e.message))
+            .map_err(|e| format!("Rotate refused: {}", e.message));
+        self.set_note(id, note.filter(|_| done.is_ok()));
+        done
     }
 
     /// Reset Placement: board entry `id` back at the assembly's origin, not rotated – one undo step.

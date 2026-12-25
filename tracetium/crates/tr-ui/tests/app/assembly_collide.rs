@@ -128,3 +128,25 @@ fn a_board_stops_although_the_3d_view_was_never_shown() {
     type_into(&mut h, "Placement Z", "1");
     assert_eq!(origin(&h, &k, b2)[2], "1.51mm");
 }
+
+/// Before the shapes are known a board goes where it is sent, and Properties says that nobody looked.
+#[test]
+fn a_move_before_the_boards_are_read_says_so() {
+    let (mut app, k, _b1, b2) = two_boards("collide-early");
+    let d = app.assembly_docs.get_mut(&k).unwrap();
+    d.select_board(b2);
+    assert!(tr_ui::assembly_3d::Assembly3d::keep_ready(d));
+    d.set_placement_text(
+        b2,
+        tr_ui::assembly_props::Field::Origin(tr_model::assembly::Axis::Z),
+        "1",
+    )
+    .unwrap();
+    let note = "Not checked for collisions: the boards are still being read";
+    assert_eq!(d.placement_note(b2), Some(note));
+    d.turn_board(b2, tr_model::assembly::Axis::Z, 2).unwrap();
+    assert_eq!(d.placement_note(b2), Some(note));
+    d.stop_at_collisions = false;
+    d.turn_board(b2, tr_model::assembly::Axis::Z, 2).unwrap();
+    assert_eq!(d.placement_note(b2), None);
+}

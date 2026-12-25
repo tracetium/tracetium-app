@@ -8,7 +8,7 @@
 //!
 //! All lengths in mm.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::geom::{v3, Transform, V3};
 
@@ -21,6 +21,9 @@ const LEAF: usize = 4;
 /// Points inside a solid that are tried besides its surface: two equal solids at the same place have no corner
 /// inside each other.
 const CORE_POINTS: usize = 48;
+
+/// A shell with free edges is a sheet, not a body, when its faces leave more than this share of its area open.
+const OPEN: f64 = 0.01;
 
 /// Directions of the rays that decide whether a point is inside. Askew, so they rarely run along a face or edge.
 const RAYS: [V3; 3] = [
@@ -146,6 +149,37 @@ pub struct Solid {
     /// The different corners of the mesh.
     corners: Vec<V3>,
     core: Vec<V3>,
+    /// The shells that enclose nothing, e.g. a label drawn as one face: no point is inside of them.
+    sheets: HashSet<u32>,
+}
+
+/// What the triangles of one shell add up to.
+#[derive(Default)]
+struct Faces {
+    /// Edges that an odd number of triangles has.
+    free: HashSet<(usize, usize)>,
+    area: f64,
+    /// The sum of the triangles as vectors: zero for a closed surface.
+    sum: V3,
+}
+
+impl Faces {
+    fn add(&mut self, p: &[V3; 3], id: [usize; 3]) {
+        for (a, b) in [(id[0], id[1]), (id[1], id[2]), (id[2], id[0])] {
+            let edge = (a.min(b), a.max(b));
+            if a != b && !self.free.remove(&edge) {
+                self.free.insert(edge);
+            }
+        }
+        let n = (p[1] - p[0]).cross(p[2] - p[0]);
+        self.area += n.len();
+        self.sum = self.sum + n;
+    }
+
+    /// Small gaps, as neighbouring faces of a model often have, leave it a body.
+    fn open(&self) -> bool {
+        !self.free.is_empty() && self.sum.len() > OPEN * self.area
+    }
 }
 
 /// Where two solids run into each other.
@@ -182,17 +216,21 @@ impl Solid {
                 let r = find(&mut parent, *i);
                 parent[r] = root;
             }
-            tris.push((p, id[0]));
+            tris.push((p, id));
         }
         let mut shells: HashMap<usize, u32> = HashMap::new();
+        let mut faces: HashMap<u32, Faces> = HashMap::new();
         let mut tris: Vec<Tri> = tris
             .into_iter()
-            .map(|(p, corner)| {
+            .map(|(p, id)| {
                 let next = shells.len() as u32;
-                let shell = *shells.entry(find(&mut parent, corner)).or_insert(next);
+                let shell = *shells.entry(find(&mut parent, id[0])).or_insert(next);
+                faces.entry(shell).or_default().add(&p, id);
                 Tri { p, shell }
             })
             .collect();
+        let sheets = faces.into_iter().filter(|(_, f)| f.open());
+        let sheets = sheets.map(|(shell, _)| shell).collect();
         let mut nodes = Vec::new();
         if !tris.is_empty() {
             build(&mut tris, 0, &mut nodes);
@@ -202,6 +240,7 @@ impl Solid {
             nodes,
             corners,
             core: Vec::new(),
+            sheets,
         };
         solid.core = solid.core_points();
         solid
@@ -271,7 +310,7 @@ impl Solid {
         }
         votes
             .into_iter()
-            .filter(|(_, n)| *n >= 2)
+            .filter(|(shell, n)| *n >= 2 && !self.sheets.contains(shell))
             .map(|(shell, _)| shell)
             .collect()
     }
@@ -709,6 +748,40 @@ mod tests {
         let hit = at(1.5).unwrap();
         assert!((hit.depth - 0.5).abs() < 1e-6, "{hit:?}");
         assert!((1.5..=2.0).contains(&hit.at.z), "{hit:?}");
+    }
+
+    /// A label drawn as one face beside a taller body of the same model.
+    #[test]
+    fn nothing_is_inside_a_single_face() {
+        let mut model = cuboid([20.0, 0.0, 0.0], [30.0, 10.0, 8.0]);
+        model.extend([
+            [v3(0.0, 0.0, 1.0), v3(10.0, 0.0, 1.0), v3(10.0, 10.0, 1.0)],
+            [v3(0.0, 0.0, 1.0), v3(10.0, 10.0, 1.0), v3(0.0, 10.0, 1.0)],
+        ]);
+        let model = Solid::new(model);
+        let b = block([0.0; 3], [4.0, 4.0, 4.0]);
+        for z in [-3.5, 1.5, 2.5] {
+            let at = shift(3.0, 3.0, z);
+            assert_eq!(overlap((&model, &HERE), (&b, &at)), None, "{z}");
+        }
+        assert!(overlap((&model, &HERE), (&b, &shift(18.0, 3.0, 2.0))).is_some());
+        // the face passes through the block
+        assert!(overlap((&model, &HERE), (&b, &shift(8.0, 8.0, -1.0))).is_some());
+    }
+
+    /// A gap of 0.02 mm along an edge does not turn a body into a sheet.
+    #[test]
+    fn a_body_with_a_narrow_gap_is_a_body() {
+        let mut t = cuboid([0.0; 3], [10.0, 10.0, 2.0]);
+        for p in &mut t[2..4] {
+            for c in p.iter_mut().filter(|c| c.x == 10.0) {
+                c.x = 9.98;
+            }
+        }
+        let a = Solid::new(t);
+        let b = block([0.0; 3], [4.0, 4.0, 4.0]);
+        let hit = overlap((&a, &HERE), (&b, &shift(3.0, 3.0, 1.0))).unwrap();
+        assert!((hit.depth - 1.0).abs() < 1e-6, "{hit:?}");
     }
 
     /// No corner of either plate is inside the other one.
