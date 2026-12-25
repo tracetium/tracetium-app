@@ -3,11 +3,13 @@
 //! Every check here is a pure scan of the board snapshot behind [`Ctx`]: routed copper (tracks and arcs with a net)
 //! is indexed per net and layer in [`Routed`], and each check walks that index. What each check measures is written
 //! at its function – the definitions come from the reference documentation text only (no oracle run), so parity of
-//! the thresholds is UNVERIFIED and said so in the spec. Acute Angle and SMD Neck-Down are measured: see [`notch`].
+//! the thresholds is UNVERIFIED and said so in the spec. SMD To Corner and SMD To Plane are measured (RefEDA 26.10), as
+//! are Acute Angle and SMD Neck-Down: see [`notch`].
 //!
 //! Tolerance: 1 µm, as in the other checks.
 
 mod notch;
+mod spots;
 
 use crate::batch::Ctx;
 use crate::violation::{f64_pair, mm_pair, mm_text, Violation, ViolationKind};
@@ -19,11 +21,19 @@ use tr_model::{
     Rect, RegionKind, RuleKind, RuleType, Via,
 };
 
+mod antennae;
+mod to_plane;
+pub(crate) use antennae::net_antennae;
+pub(crate) use to_plane::smd_to_plane;
+
 const TOL: Coord = tr_model::units::UNITS_PER_UM;
 /// Grid cell of the routed-copper index.
 const CELL: Coord = 2 * tr_model::units::UNITS_PER_MM;
 /// A primitive that covers more cells than this is kept in the per-net list of long primitives instead.
 const BIG: i64 = 64;
+/// How much less than the limit SMD To Corner lets pass (measured: at 20 mil 19 passes and 18.5 is reported, at 50 mil
+/// 49 and 48).
+const CORNER_SLACK: Coord = tr_model::units::UNITS_PER_MIL;
 /// Two directions closer than this are the same direction (sine of 0.5°).
 const SAME_DIR_SIN: f64 = 0.008_726_5;
 
@@ -84,6 +94,9 @@ pub(crate) struct Routed<'b> {
     big: HashMap<(NetId, u8), Vec<u32>>,
     pads: HashMap<NetId, Vec<PadId>>,
     vias: HashMap<NetId, Vec<tr_model::ViaId>>,
+    /// Where the objects of `pads` and `vias` are, by their place in these lists.
+    pad_spots: spots::Spots,
+    via_spots: spots::Spots,
     areas: HashMap<(NetId, u8), Areas>,
     /// Plane layers per net (stack-up plane net).
     planes: HashMap<NetId, Vec<u8>>,
@@ -169,14 +182,20 @@ impl<'b> Routed<'b> {
             }
         }
         let mut pads: HashMap<NetId, Vec<PadId>> = HashMap::new();
+        let (mut pad_spots, mut via_spots) = (spots::Spots::default(), spots::Spots::default());
         for p in board.pads().iter() {
             if let Some(net) = p.net.filter(|n| wanted(*n)) {
+                pad_spots.add(net, p.bbox());
                 pads.entry(net).or_default().push(p.id);
             }
         }
+        let n = board.copper_count();
         let mut vias: HashMap<NetId, Vec<tr_model::ViaId>> = HashMap::new();
         for v in board.vias().iter() {
             if let Some(net) = v.net.filter(|n| wanted(*n)) {
+                let lands = (0..n).filter_map(|l| v.diameter_on(l));
+                let r = lands.fold(v.hole, Coord::max) / 2;
+                via_spots.add(net, Rect::new(v.position, v.position).inflate(r));
                 vias.entry(net).or_default().push(v.id);
             }
         }
@@ -219,7 +238,6 @@ impl<'b> Routed<'b> {
                 area(p.net, p.layer, s.bbox(), rings_of(s));
             }
         }
-        let n = board.copper_count();
         let mut planes: HashMap<NetId, Vec<u8>> = HashMap::new();
         for l in 0..n {
             if let Some(net) = tr_geom::plane::plane_net_of(board, l) {
@@ -235,6 +253,8 @@ impl<'b> Routed<'b> {
             big,
             pads,
             vias,
+            pad_spots,
+            via_spots,
             areas,
             planes,
         }
@@ -308,7 +328,42 @@ impl<'b> Routed<'b> {
             .map(|s| tr_geom::model::pad_shape(s, pad.position, pad.rotation))
     }
 
-    /// A pad of `net` with copper on `layer` that a disc of radius `reach` at `p` touches (`skip` left out).
+    /// The pads of `net` that may touch `bb`, in the order of the board.
+    fn pads_near(&self, net: NetId, bb: Rect) -> impl Iterator<Item = &'b Pad> + '_ {
+        let ids = self.pads.get(&net).map_or(&[][..], Vec::as_slice);
+        let near = self.pad_spots.near(net, bb).into_iter();
+        near.filter_map(|k| self.board.pad(*ids.get(k)?))
+    }
+
+    /// The vias of `net` that may touch `bb`, in the order of the board.
+    fn vias_near(&self, net: NetId, bb: Rect) -> impl Iterator<Item = &'b Via> + '_ {
+        let ids = self.vias.get(&net).map_or(&[][..], Vec::as_slice);
+        let near = self.via_spots.near(net, bb).into_iter();
+        near.filter_map(|k| self.board.via(*ids.get(k)?))
+    }
+
+    /// The pads of `net` with copper on `layer` that a disc of radius `reach` at `p` touches.
+    fn pads_at(
+        &self,
+        net: NetId,
+        layer: u8,
+        p: Pt,
+        reach: Coord,
+    ) -> impl Iterator<Item = &'b Pad> + '_ {
+        let probe = Shape::Circle {
+            c: p,
+            r: reach + TOL,
+        };
+        self.pads_near(net, Rect::new(p, p).inflate(reach + TOL))
+            .filter(move |pad| pad.bbox().inflate(reach + TOL).contains(p))
+            .filter(move |pad| {
+                // a pad without a plated hole and without copper on the layer connects nothing there
+                self.pad_shape(pad, layer)
+                    .is_some_and(|s| intersects(&s, &probe))
+            })
+    }
+
+    /// The first of [`Self::pads_at`] that is not `skip`.
     fn pad_at(
         &self,
         net: NetId,
@@ -317,34 +372,17 @@ impl<'b> Routed<'b> {
         reach: Coord,
         skip: Option<PadId>,
     ) -> Option<&'b Pad> {
-        let probe = Shape::Circle {
-            c: p,
-            r: reach + TOL,
-        };
-        self.pads
-            .get(&net)?
-            .iter()
-            .filter(|id| Some(**id) != skip)
-            .filter_map(|id| self.board.pad(*id))
-            .filter(|pad| pad.bbox().inflate(reach + TOL).contains(p))
-            .find(|pad| {
-                // a pad without a plated hole and without copper on the layer connects nothing there
-                self.pad_shape(pad, layer)
-                    .is_some_and(|s| intersects(&s, &probe))
-            })
+        let mut pads = self.pads_at(net, layer, p, reach);
+        pads.find(|pad| Some(pad.id) != skip)
     }
 
     /// A via of `net` that spans `layer` and whose land a disc of radius `reach` at `p` touches.
     fn via_at(&self, net: NetId, layer: u8, p: Pt, reach: Coord) -> Option<&'b Via> {
-        self.vias
-            .get(&net)?
-            .iter()
-            .filter_map(|id| self.board.via(*id))
-            .find(|v| {
-                v.diameter_on(layer).is_some_and(|d| {
-                    dist(p, v.position) <= (d.max(v.hole) / 2 + reach + TOL) as f64
-                })
-            })
+        let mut vias = self.vias_near(net, Rect::new(p, p).inflate(reach + TOL));
+        vias.find(|v| {
+            v.diameter_on(layer)
+                .is_some_and(|d| dist(p, v.position) <= (d.max(v.hole) / 2 + reach + TOL) as f64)
+        })
     }
 
     /// Area copper of `net` on `layer` (fill, region, poured polygon) covers `p`.
@@ -352,20 +390,6 @@ impl<'b> Routed<'b> {
         self.areas.get(&(net, layer)).is_some_and(|a| {
             a.iter()
                 .any(|(bb, rings)| bb.contains(p) && point_in_rings(p, rings))
-        })
-    }
-
-    /// The via connects to something besides the primitive `from`: other routed copper, a pad (a via inside a pad of
-    /// its net is connected – KB-0200 a), area copper or a plane layer of its net, on any layer it spans.
-    fn via_connects(&self, v: &Via, net: NetId, from: usize) -> bool {
-        let r = v.diameter / 2;
-        let (lo, hi) = (v.from.min(v.to), v.from.max(v.to));
-        (lo..=hi).any(|l| {
-            let r = v.diameter_on(l).map_or(r, |d| d / 2);
-            !self.at(net, l, v.position, r, Some(from)).is_empty()
-                || self.pad_at(net, l, v.position, r, None).is_some()
-                || self.area_at(net, l, v.position)
-                || self.planes.get(&net).is_some_and(|p| p.contains(&l))
         })
     }
 
@@ -388,40 +412,6 @@ impl<'b> Routed<'b> {
             }
         }
         out
-    }
-}
-
-/// What ends a walk along a chain of primitives.
-enum ChainEnd {
-    /// Connected copper: a pad, a connected via, area copper, a junction.
-    Anchored,
-    /// Nothing there, or a via that connects nothing else.
-    Open(Option<u64>),
-}
-
-impl Routed<'_> {
-    /// What the end `p` of primitive `i` meets (besides `i`): `Err(next)` = exactly one other primitive that ends
-    /// there too – the chain goes on through it.
-    fn end_state(&self, i: usize, p: Pt) -> Result<ChainEnd, (usize, Hit)> {
-        let q = &self.prims[i];
-        let others = self.at(q.net, q.layer, p, q.hw, Some(i));
-        if self.pad_at(q.net, q.layer, p, q.hw, None).is_some() || self.area_at(q.net, q.layer, p) {
-            return Ok(ChainEnd::Anchored);
-        }
-        if let Some(v) = self.via_at(q.net, q.layer, p, q.hw) {
-            // a via: an end only when nothing else hangs on it
-            let lone = others.is_empty() && !self.via_connects(v, q.net, i);
-            return Ok(if lone {
-                ChainEnd::Open(Some(v.id.0))
-            } else {
-                ChainEnd::Anchored
-            });
-        }
-        match others.as_slice() {
-            [] => Ok(ChainEnd::Open(None)),
-            [(j, hit)] if *hit != Hit::Body && !self.prims[*j].fill => Err((*j, *hit)),
-            _ => Ok(ChainEnd::Anchored),
-        }
     }
 }
 
@@ -467,101 +457,6 @@ fn make(
     v
 }
 
-/// **Net Antennae**: a chain of tracks / arcs of a net that starts at an OPEN end – an end that no pad, no connected
-/// via, no other track or arc and no area copper of the net touches – and runs back to the first connection (a pad,
-/// a via that connects further, a junction, area copper). Violation when the chain is longer than the rule's
-/// tolerance. A chain that ends on a via which connects nothing else is open there too (the via is listed with it);
-/// a via inside a pad of its net is connected. A piece of copper that is open at both ends is listed once.
-pub(crate) fn net_antennae(c: &Ctx, r: &Routed) -> Vec<Violation> {
-    let mut out = Vec::new();
-    let mut seen: HashSet<Vec<u64>> = HashSet::new();
-    for (i, q) in r.prims.iter().enumerate() {
-        if q.fill {
-            continue;
-        }
-        let Some(rule) = model_rule(c, &RuleType::NetAntennae, q.id) else {
-            continue;
-        };
-        let RuleKind::NetAntennae { tolerance } = rule.kind else {
-            continue;
-        };
-        for from_a in [true, false] {
-            let open_at = if from_a { q.a } else { q.b };
-            let Ok(ChainEnd::Open(via)) = r.end_state(i, open_at) else {
-                continue;
-            };
-            // walk from the open end to the first connection
-            let mut ids = vec![q.id];
-            let mut len = q.len;
-            let (mut cur, mut far) = (i, q.far(from_a));
-            let mut far_via = None;
-            loop {
-                match r.end_state(cur, far) {
-                    Err((j, hit)) if !ids.contains(&r.prims[j].id) => {
-                        let nx = &r.prims[j];
-                        ids.push(nx.id);
-                        len += nx.len;
-                        far = nx.far(hit == Hit::A);
-                        cur = j;
-                    }
-                    Ok(ChainEnd::Open(v)) => {
-                        far_via = v;
-                        break;
-                    }
-                    _ => break,
-                }
-            }
-            if len <= (tolerance + TOL) as f64 {
-                continue;
-            }
-            let mut key = ids.clone();
-            key.sort_unstable();
-            if !seen.insert(key) {
-                continue;
-            }
-            let vias: Vec<u64> = via.into_iter().chain(far_via).collect();
-            let first = c.text(q.id);
-            let what = if vias.is_empty() {
-                "ends open"
-            } else {
-                "ends on a via that connects nothing else"
-            };
-            let more = match ids.len() {
-                1 => String::new(),
-                k => format!(" ({k} segments)"),
-            };
-            let len = len.round() as Coord;
-            let (len_s, tol_s) = mm_pair(len, tolerance);
-            let message = format!(
-                "Net Antennae: {first} {what}, stub {len_s}{more} > {tol_s}{}",
-                c.layer_text(Some(Layer::Copper(q.layer)))
-            );
-            let mut v = make(
-                c,
-                RuleType::NetAntennae,
-                ViolationKind::NetAntenna,
-                rule,
-                q.layer,
-                &[q.id],
-                Some(len),
-                Some(tolerance),
-                open_at,
-                Some(q.net),
-                message,
-            );
-            // every segment of the stub and the lone via are the culprits
-            for id in ids[1..].iter().chain(&vias) {
-                if let Some(o) = c.object(*id) {
-                    v.objects.push(o);
-                    v.object_text.push(c.text(*id));
-                }
-            }
-            out.push(v);
-        }
-    }
-    out
-}
-
 /// The point where the centre line from `inside` (in the pad) to `outside` leaves the pad's copper.
 fn exit_point(shape: &Shape, inside: Pt, outside: Pt) -> Pt {
     let at = |t: f64| {
@@ -592,25 +487,27 @@ struct Exit {
 
 /// The SMD pads with a net and, for each, the tracks (not arcs) that leave its copper.
 fn smd_exits<'b>(r: &Routed<'b>) -> Vec<(&'b Pad, NetId, u8, Shape, Vec<Exit>)> {
+    pad_exits(r, |pad| match pad.stack {
+        PadStack::Smd {
+            layer: Layer::Copper(l),
+            ..
+        } => l..l + 1,
+        _ => 0..0,
+    })
+}
+
+/// [`smd_exits`] for every pad on the copper layers that `layers` gives for it.
+fn pad_exits<'b>(
+    r: &Routed<'b>,
+    layers: impl Fn(&Pad) -> std::ops::Range<u8>,
+) -> Vec<(&'b Pad, NetId, u8, Shape, Vec<Exit>)> {
     let mut out = Vec::new();
-    for pad in r.board.pads().iter() {
-        let (
-            Some(net),
-            PadStack::Smd {
-                layer: Layer::Copper(l),
-                ..
-            },
-        ) = (pad.net, &pad.stack)
-        else {
+    let nets = (r.board.pads().iter()).filter_map(|p| Some((p, p.net.filter(|n| r.holds(*n))?)));
+    for (pad, net, l) in nets.flat_map(|(p, n)| layers(p).map(move |l| (p, n, l))) {
+        let Some(shape) = r.pad_shape(pad, l) else {
             continue;
         };
-        if !r.holds(net) {
-            continue;
-        }
-        let Some(shape) = r.pad_shape(pad, *l) else {
-            continue;
-        };
-        let ends = r.ends_in_pad(pad, net, *l);
+        let ends = r.ends_in_pad(pad, net, l);
         let mut exits = Vec::new();
         for (i, is_a) in &ends {
             let q = &r.prims[*i];
@@ -626,7 +523,7 @@ fn smd_exits<'b>(r: &Routed<'b>) -> Vec<(&'b Pad, NetId, u8, Shape, Vec<Exit>)> 
                 at: exit_point(&shape, inside, outside),
             });
         }
-        out.push((pad, net, *l, shape, exits));
+        out.push((pad, net, l, shape, exits));
     }
     out
 }
@@ -636,13 +533,23 @@ fn unit(a: Pt, b: Pt) -> (f64, f64) {
     ((b.x - a.x) as f64 / d, (b.y - a.y) as f64 / d)
 }
 
-/// **SMD To Corner**: for every track that leaves an SMD pad, the length of track from the pad's EDGE (where the
-/// centre line leaves the pad copper) to the first corner (the next track goes on in another direction, or an arc
-/// starts). Violation when shorter than the rule's distance. A track that runs straight to a pad, a via, a junction
-/// or its open end has no corner and passes.
+/// **SMD To Corner**: for every track that leaves a pad, the length of track from the pad's EDGE (where the centre line
+/// leaves the pad copper) to the track's other end. Measured in RefEDA: that end counts whatever is there – a bend, a
+/// track that goes straight on, a via, another pad (a row for each of the two pads), a fill or nothing – and pads with
+/// a hole are checked like SMD pads. Violation when shorter than the rule's distance less [`CORNER_SLACK`]; 0 checks
+/// nothing. UNVERIFIED: limits up to 1 mil (they report nothing here). RefEDA also reports a track of another net or
+/// without a net that starts in the pad; this check looks at the tracks of the pad's net.
 pub(crate) fn smd_to_corner(c: &Ctx, r: &Routed) -> Vec<Violation> {
     let mut out = Vec::new();
-    for (pad, net, layer, _, exits) in smd_exits(r) {
+    let layers = |pad: &Pad| match pad.stack {
+        PadStack::Smd {
+            layer: Layer::Copper(l),
+            ..
+        } => l..l + 1,
+        PadStack::Smd { .. } => 0..0,
+        _ => 0..r.n,
+    };
+    for (pad, net, layer, _, exits) in pad_exits(r, layers) {
         let Some(rule) = model_rule(c, &RuleType::SmdToCorner, pad.id.0) else {
             continue;
         };
@@ -650,50 +557,20 @@ pub(crate) fn smd_to_corner(c: &Ctx, r: &Routed) -> Vec<Violation> {
             continue;
         };
         for e in exits {
-            let dir = unit(e.inside, e.outside);
-            let mut run = dist(e.at, e.outside);
-            let (mut cur, mut far) = (e.prim, e.outside);
-            let mut seen = vec![e.prim];
-            let corner = loop {
-                let q = &r.prims[cur];
-                if r.pad_at(net, layer, far, q.hw, Some(pad.id)).is_some()
-                    || r.via_at(net, layer, far, q.hw).is_some()
-                {
-                    break None;
-                }
-                let others = r.at(net, layer, far, q.hw, Some(cur));
-                let [(j, hit)] = others.as_slice() else {
-                    break None;
-                };
-                let nx = &r.prims[*j];
-                if *hit == Hit::Body || seen.contains(j) {
-                    break None;
-                }
-                if nx.arc.is_some() {
-                    break Some(*j);
-                }
-                let nd = unit(far, nx.far(*hit == Hit::A));
-                if (dir.0 * nd.1 - dir.1 * nd.0).abs() > SAME_DIR_SIN
-                    || dir.0 * nd.0 + dir.1 * nd.1 < 0.0
-                {
-                    break Some(*j);
-                }
-                run += nx.len;
-                far = nx.far(*hit == Hit::A);
-                cur = *j;
-                seen.push(*j);
-            };
-            let Some(next) = corner else {
-                continue;
-            };
-            let run = run.round() as Coord;
-            if run + TOL >= distance {
+            let (far, hw) = (e.outside, r.prims[e.prim].hw);
+            let run = dist(e.at, far).round() as Coord;
+            if run >= distance - CORNER_SLACK {
                 continue;
             }
+            // what the track ends at, for the row
+            let joined = r.at(net, layer, far, hw, Some(e.prim)).into_iter();
+            let next = (joined.map(|(j, _)| r.prims[j].id).next())
+                .or_else(|| r.via_at(net, layer, far, hw).map(|v| v.id.0))
+                .or_else(|| r.pad_at(net, layer, far, hw, Some(pad.id)).map(|p| p.id.0));
             let track = r.prims[e.prim].id;
             let (run_s, dist_s) = mm_pair(run, distance);
             let message = format!(
-                "SMD To Corner: {run_s} < {dist_s} from the edge of {} to the first corner of {}{}",
+                "SMD To Corner: {run_s} < {dist_s} from the edge of {} to the end of {}{}",
                 c.text(pad.id.0),
                 c.text(track),
                 c.layer_text(Some(Layer::Copper(layer)))
@@ -711,7 +588,7 @@ pub(crate) fn smd_to_corner(c: &Ctx, r: &Routed) -> Vec<Violation> {
                 Some(net),
                 message,
             );
-            if let Some(o) = c.object(r.prims[next].id) {
+            if let Some(o) = next.and_then(|id| c.object(id)) {
                 v.objects.push(o);
             }
             out.push(v);
@@ -901,157 +778,6 @@ pub(crate) fn smd_entry(c: &Ctx, r: &Routed) -> Vec<Violation> {
                 message,
             ));
         }
-    }
-    out
-}
-
-/// **SMD To Plane**: for every SMD pad whose net has a plane layer in the stack-up, the routed length on the pad's
-/// layer from the pad to the first via or through-hole pad of the net that reaches a plane layer of the net. The
-/// length is the shortest path along tracks and arcs, counted from the track end in the pad; the path may pass
-/// through other pads of the net. A via on the pad itself is length 0. Violation when longer than the rule's
-/// distance, or when no such via can be reached at all.
-pub(crate) fn smd_to_plane(c: &Ctx, r: &Routed) -> Vec<Violation> {
-    let mut out = Vec::new();
-    if r.planes.is_empty() {
-        return out;
-    }
-    for pad in r.board.pads().iter() {
-        let (
-            Some(net),
-            PadStack::Smd {
-                layer: Layer::Copper(layer),
-                ..
-            },
-        ) = (pad.net, &pad.stack)
-        else {
-            continue;
-        };
-        let layer = *layer;
-        let Some(planes) = r.planes.get(&net) else {
-            continue;
-        };
-        let Some(rule) = model_rule(c, &RuleType::SmdToPlane, pad.id.0) else {
-            continue;
-        };
-        let RuleKind::SmdToPlane { distance } = rule.kind else {
-            continue;
-        };
-        // a via / through pad at `p` that reaches a plane of the net
-        let target = |p: Pt, reach: Coord| -> Option<u64> {
-            if let Some(v) = r.via_at(net, layer, p, reach) {
-                if planes.iter().any(|l| v.spans(*l)) {
-                    return Some(v.id.0);
-                }
-            }
-            r.pad_at(net, layer, p, reach, Some(pad.id))
-                .filter(|t| !t.is_smd() && t.hole.as_ref().is_none_or(|h| h.plated))
-                .map(|t| t.id.0)
-        };
-        // shortest path: (cost, primitive, arrived at its end A?)
-        let mut heap: BinaryHeap<(std::cmp::Reverse<i64>, usize, bool)> = BinaryHeap::new();
-        let mut done: HashSet<(usize, bool)> = HashSet::new();
-        let mut pads_done: HashSet<PadId> = HashSet::from([pad.id]);
-        let on_pad = r
-            .vias
-            .get(&net)
-            .into_iter()
-            .flatten()
-            .filter_map(|id| r.board.via(*id))
-            .find(|v| {
-                planes.iter().any(|l| v.spans(*l))
-                    && r.pad_at(net, layer, v.position, 0, None).map(|p| p.id) == Some(pad.id)
-            });
-        let mut best: Option<(i64, u64)> = on_pad.map(|v| (0, v.id.0));
-        if best.is_none() {
-            for (i, is_a) in r.ends_in_pad(pad, net, layer) {
-                heap.push((std::cmp::Reverse(r.prims[i].len.round() as i64), i, !is_a));
-            }
-        }
-        while let Some((std::cmp::Reverse(cost), i, at_a)) = heap.pop() {
-            if !done.insert((i, at_a)) {
-                continue;
-            }
-            let q = &r.prims[i];
-            let p = if at_a { q.a } else { q.b };
-            if let Some(t) = target(p, q.hw) {
-                best = Some((cost, t));
-                break;
-            }
-            for (j, hit) in r.at(net, layer, p, q.hw, Some(i)) {
-                let nx = &r.prims[j];
-                match hit {
-                    Hit::A => {
-                        heap.push((std::cmp::Reverse(cost + nx.len.round() as i64), j, false))
-                    }
-                    Hit::B => heap.push((std::cmp::Reverse(cost + nx.len.round() as i64), j, true)),
-                    Hit::Body => {
-                        heap.push((
-                            std::cmp::Reverse(cost + dist(p, nx.a).round() as i64),
-                            j,
-                            true,
-                        ));
-                        heap.push((
-                            std::cmp::Reverse(cost + dist(p, nx.b).round() as i64),
-                            j,
-                            false,
-                        ));
-                    }
-                }
-            }
-            // through another pad of the net: every track that ends in it goes on from there
-            if let Some(other) = r.pad_at(net, layer, p, q.hw, Some(pad.id)) {
-                if pads_done.insert(other.id) {
-                    for (j, is_a) in r.ends_in_pad(other, net, layer) {
-                        heap.push((
-                            std::cmp::Reverse(cost + r.prims[j].len.round() as i64),
-                            j,
-                            !is_a,
-                        ));
-                    }
-                }
-            }
-        }
-        let on = c.layer_text(Some(Layer::Copper(layer)));
-        let v = match best {
-            Some((len, _)) if len <= distance + TOL => continue,
-            Some((len, via)) => {
-                let (len_s, dist_s) = mm_pair(len, distance);
-                make(
-                    c,
-                    RuleType::SmdToPlane,
-                    ViolationKind::SmdToPlane,
-                    rule,
-                    layer,
-                    &[pad.id.0, via],
-                    Some(len),
-                    Some(distance),
-                    pad.position,
-                    Some(net),
-                    format!(
-                        "SMD To Plane: {len_s} > {dist_s} of track from {} to {}, which reaches the plane{on}",
-                        c.text(pad.id.0),
-                        c.text(via)
-                    ),
-                )
-            }
-            None => make(
-                c,
-                RuleType::SmdToPlane,
-                ViolationKind::SmdToPlane,
-                rule,
-                layer,
-                &[pad.id.0],
-                None,
-                Some(distance),
-                pad.position,
-                Some(net),
-                format!(
-                    "SMD To Plane: {} has no track to a via that reaches the plane of its net{on}",
-                    c.text(pad.id.0)
-                ),
-            ),
-        };
-        out.push(v);
     }
     out
 }
