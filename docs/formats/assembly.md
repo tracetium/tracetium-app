@@ -184,8 +184,25 @@ side); the assembly's space is right-handed with Z up.
   `Rotation X`, `Rotation Y`, `Rotation Z` in degrees with a `−90°` and a `+90°` button each (the exact quarter
   turn above), `Side up` (read-only) and Reset Placement (origin 0, no rotation). Each change is one undo step. A
   typed angle sets the matrix from the three angles shown. A text that is not a number, or a place out of range,
-  changes nothing: it stays in its field with the reason under it and in the status bar. The placement is not
-  part of what Check Assembly looks at – placing a board does not make the last check old.
+  changes nothing: it stays in its field with the reason under it and in the status bar. With `Stop at Collisions`
+  (on after opening, not stored) a board sent along an axis into another board stops in front of it, and a turn
+  into another board is refused; the panel names the two parts. The line under the 3D view lists every collision of
+  the assembly. Overlaps up to 0.1 mm count as touching, and two connectors joined by a Direct connection may be
+  inside each other. The placement is not part of what Check Assembly looks at – placing a board does not make the
+  last check old.
+- Assembly › Put on Connected Board (also in the menu of a block or a board in 3D, and the button "Put on MB1" in
+  Properties) works the placement out from the direct connections of the selected board to another one, as one undo
+  step. Only `transform` and `side_up` change:
+  - The joined pins lie over each other as well as a turn in the plane allows (least squares over all connections
+    between the two boards, no scaling). A turn within 0.01° of a quarter turn is stored as that quarter turn, the
+    place is rounded to 1 µm. Pins that then are more than 1 mm apart are refused with the measured distance.
+  - The sides that carry the connectors face each other. A through-hole connector may point to the other side
+    than its file says. The sides are chosen for all connections between the two boards together: the ones with the
+    most pins over each other, and among equals the ones the files give. A connection whose pins then do not lie
+    over each other is named.
+  - The gap between the boards is the greatest height of the joined connectors. When neither board file gives a
+    height, it is 10 mm and the application says that this is a guess.
+  - The other board stays where it is, also when it is turned. Wires and harness connections place nothing.
 
 - Assembly › Export STEP (also a button of the tab and File › Export › Assembly STEP) writes the boards as one STEP
   AP214 file, `Project Outputs for <assembly>/STEP/<assembly>.step` beside the assembly: the root product is the

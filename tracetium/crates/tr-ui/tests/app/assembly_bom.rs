@@ -206,6 +206,14 @@ fn parts_without_a_footprint_come_from_the_schematic_once_per_board() {
         &h,
         "[Warning] MB1: 1 part of the schematic on no board of the project, not listed: C7",
     );
+
+    // the second board cannot be read: C7 may be on it
+    std::fs::write(dir.join("Second.PcbDoc"), "no board").unwrap();
+    export(&mut h, &k);
+    said(
+        &h,
+        "[Warning] MB1: 1 part of the schematic on no board of the project, or on a board that cannot be read (Second.PcbDoc), not listed: C7",
+    );
 }
 
 #[test]

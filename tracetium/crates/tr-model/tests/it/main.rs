@@ -7,6 +7,7 @@
 mod assembly;
 mod assembly_check;
 mod assembly_link;
+mod assembly_mate;
 mod assembly_view;
 mod harness_lib;
 mod harness_lookup;

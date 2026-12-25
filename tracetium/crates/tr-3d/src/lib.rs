@@ -6,6 +6,7 @@
 //! * [`check`]: syntax, reference and topology validator.
 //! * [`scene`]: body/placement resolution for STEP shape structure.
 //! * [`mesh`], [`glb`], [`cache`]: truck tessellation, glTF writer, mesh cache.
+//! * [`collide`]: collisions between placed solids and cables.
 //! * [`synth`]: synthetic test models.
 
 pub mod assembly;
@@ -14,6 +15,7 @@ pub mod brep;
 pub mod cache;
 pub mod cbs;
 pub mod check;
+pub mod collide;
 pub mod facemesh;
 pub mod facet;
 pub mod font;

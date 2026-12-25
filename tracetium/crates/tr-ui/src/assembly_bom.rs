@@ -138,14 +138,15 @@ impl Source {
         if all.len() < 2 {
             return;
         }
+        let mut unread = vec![];
         for b in all {
-            let board = match self.boards.get(b) {
-                Some(Ok(b)) => b,
-                Some(Err(_)) => continue,
-                None => &match read_board(file, b) {
-                    Ok(b) => b,
-                    Err(_) => continue,
-                },
+            let read = match self.boards.get(b) {
+                Some(r) => r,
+                None => &read_board(file, b),
+            };
+            let Ok(board) = read else {
+                unread.push(b);
+                continue;
             };
             self.parts
                 .retain(|p| board.component_by_designator(&p.designator).is_none());
@@ -164,8 +165,17 @@ impl Source {
             } else {
                 String::new()
             };
+            // a part of a board that cannot be read looks the same as a part of none
+            let or = if unread.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    ", or on a board that cannot be read ({})",
+                    unread.join(", ")
+                )
+            };
             self.notes.push(format!(
-                "[Warning] {} of the schematic on no board of the project, not listed: {names}{more}",
+                "[Warning] {} of the schematic on no board of the project{or}, not listed: {names}{more}",
                 count(free.len(), "part")
             ));
         }

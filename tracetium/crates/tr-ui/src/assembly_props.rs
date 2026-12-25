@@ -83,6 +83,14 @@ pub struct Refused {
     revision: u64,
 }
 
+/// A board that did not go all the way, and why. Shown until the next edit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Note {
+    pub board: OurId,
+    pub text: String,
+    revision: u64,
+}
+
 /// A length of the section as its field shows it: millimetres, four decimals at most (`20mm`, `-1.5mm`).
 pub fn length_text(v: tr_model::units::Coord) -> String {
     let s = format!("{:.4}", tr_model::units::to_mm(v));
@@ -178,6 +186,7 @@ impl AssemblyDoc {
         let Some(t) = self.assembly().board(id).map(|b| b.transform) else {
             return Err("no such board entry".to_string());
         };
+        let mut note = self.not_looked();
         let done = match field {
             Field::Origin(axis) => match crate::parse_length(text, tr_model::units::UNITS_PER_MM) {
                 None => Err(
@@ -186,7 +195,18 @@ impl AssemblyDoc {
                 ),
                 Some(v) => {
                     let mut origin = t.origin;
-                    origin[axis.index()] = v;
+                    let stop = tr_model::assembly::check_origin(origin.map(|_| v))
+                        .is_ok()
+                        .then(|| self.stop_before(id, axis, v))
+                        .flatten();
+                    origin[axis.index()] = stop.as_ref().map_or(v, |s| s.0);
+                    if let Some((at, why)) = stop {
+                        note = Some(if at == t.origin[axis.index()] {
+                            format!("Not moved, there is no room: {why}")
+                        } else {
+                            format!("Stopped at {} {}: {why}", axis.as_str(), length_text(at))
+                        });
+                    }
                     self.ed
                         .set_origin(id, origin)
                         .map_err(|e| format!("Not taken – {}", e.message))
@@ -202,9 +222,19 @@ impl AssemblyDoc {
                         Ok(())
                     } else {
                         angles[axis.index()] = v;
-                        self.ed
-                            .set_angles(id, angles)
-                            .map_err(|e| format!("Not taken – {}", e.message))
+                        let blocked =
+                            Transform::rotation_of_angles(angles)
+                                .ok()
+                                .and_then(|rotation| {
+                                    self.turn_blocked(id, Transform { rotation, ..t })
+                                });
+                        match blocked {
+                            Some(why) => Err(format!("Not turned, there is no room: {why}")),
+                            None => self
+                                .ed
+                                .set_angles(id, angles)
+                                .map_err(|e| format!("Not taken – {}", e.message)),
+                        }
                     }
                 }
             },
@@ -216,21 +246,51 @@ impl AssemblyDoc {
             why: why.clone(),
             revision: self.ed.revision(),
         });
+        self.set_note(id, note.filter(|_| done.is_ok()));
         done
+    }
+
+    fn set_note(&mut self, board: OurId, text: Option<String>) {
+        let revision = self.ed.revision();
+        self.placement_note = text.map(|text| Note {
+            board,
+            text,
+            revision,
+        });
+    }
+
+    /// Why board entry `id` did not go where it was sent by the last edit.
+    pub fn placement_note(&self, id: OurId) -> Option<&str> {
+        self.placement_note
+            .as_ref()
+            .filter(|n| n.board == id && n.revision == self.ed.revision())
+            .map(|n| n.text.as_str())
     }
 
     /// The `−90°` / `+90°` button of an axis: an exact quarter turn of board entry `id` about `axis` of the
     /// assembly through the board's origin – one undo step "Rotate MB2 90° about X".
     pub fn turn_board(&mut self, id: OurId, axis: Axis, quarters: i32) -> Result<(), String> {
         self.placement_refused = None;
-        self.ed
+        let to = self.assembly().board(id).map(|b| b.transform);
+        let blocked = to.and_then(|t| self.turn_blocked(id, t.quarter_turned(axis, quarters)));
+        if let Some(why) = blocked {
+            let why = format!("Not turned, there is no room: {why}");
+            self.set_note(id, Some(why.clone()));
+            return Err(why);
+        }
+        let note = self.not_looked();
+        let done = self
+            .ed
             .turn_board(id, axis, quarters)
-            .map_err(|e| format!("Rotate refused: {}", e.message))
+            .map_err(|e| format!("Rotate refused: {}", e.message));
+        self.set_note(id, note.filter(|_| done.is_ok()));
+        done
     }
 
     /// Reset Placement: board entry `id` back at the assembly's origin, not rotated – one undo step.
     pub fn reset_placement(&mut self, id: OurId) -> Result<(), String> {
         self.placement_refused = None;
+        self.placement_note = None;
         self.ed
             .reset_placement(id)
             .map_err(|e| format!("Reset Placement refused: {}", e.message))
@@ -298,6 +358,8 @@ enum Act {
     Text(Field, String),
     Turn(Axis, i32),
     Reset,
+    /// Put on the connected board ([`crate::assembly_mate`]).
+    PutOn(OurId),
 }
 
 /// The Properties panel while an assembly is the document it looks at.
@@ -309,6 +371,10 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut AssemblyDoc) {
         nothing_selected(ui, doc);
         return;
     };
+    if doc.stop_at_collisions && crate::assembly_3d::Assembly3d::keep_ready(doc) {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(50));
+    }
     let refused = doc.placement_refusal().cloned();
     let key = doc.path.to_string_lossy().to_string();
     let mut acts: Vec<Act> = Vec::new();
@@ -365,6 +431,14 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut AssemblyDoc) {
             .on_hover_text("Which side of the board faces up (+Z of the assembly); follows the rotation");
             ui.end_row();
         });
+    if let Some(note) = doc.placement_note(id) {
+        ui.colored_label(ui.visuals().warn_fg_color, note);
+    }
+    ui.checkbox(&mut doc.stop_at_collisions, "Stop at Collisions")
+        .on_hover_text(
+            "A board that is moved stops in front of another board or a part on it, and is not turned into one. \
+             A board it already runs into does not hold it.",
+        );
     ui.add_space(4.0);
     if ui
         .add_enabled(!shown.is_reset, egui::Button::new("Reset Placement"))
@@ -373,6 +447,9 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut AssemblyDoc) {
         .clicked()
     {
         acts.push(Act::Reset);
+    }
+    if let Some(other) = crate::assembly_mate::buttons(ui, doc) {
+        acts.push(Act::PutOn(other));
     }
     ui.add_space(4.0);
     ui.weak(
@@ -448,6 +525,7 @@ fn apply(doc: &mut AssemblyDoc, id: OurId, acts: Vec<Act>) {
             Act::Text(f, text) => doc.set_placement_text(id, f, &text),
             Act::Turn(axis, quarters) => doc.turn_board(id, axis, quarters),
             Act::Reset => doc.reset_placement(id),
+            Act::PutOn(other) => doc.put_on(Some(other)).map(|_| ()),
         };
     }
 }

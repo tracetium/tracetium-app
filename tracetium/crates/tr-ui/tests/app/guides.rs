@@ -31,7 +31,7 @@ fn with_document(doc: &str) -> H {
 
 /// An assembly of two boards with two connectors, as it is when the guide comes to the menu item `path`: the two
 /// connectors are selected for Connect Direct, a board for everything else.
-fn with_assembly(path: &[&str]) -> H {
+fn with_assembly(path: &[String]) -> H {
     use super::assembly_connect::{board_project, temp, Fp};
     let dir = temp(&format!("guide{:?}", std::thread::current().id()));
     let j1 = |key| Fp {
@@ -49,7 +49,13 @@ fn with_assembly(path: &[&str]) -> H {
     let d = app.assembly_docs.get_mut(&k).unwrap();
     let picks = d.import_dialog(&k).picks();
     assert_eq!(d.import_connectors(&picks).unwrap(), 2, "both are selected");
-    if path.last() != Some(&"Connect Direct") {
+    let last = path.last().map(String::as_str);
+    if last != Some("Connect Direct") {
+        if last == Some("Put on Connected Board") {
+            // the step before it in the guide joined the two connectors
+            let ends: Vec<_> = d.assembly().connectors().map(|c| c.id()).collect();
+            d.ed.connect_direct(ends[0], ends[1]).unwrap();
+        }
         let board = d.board_by_designator("MB1").unwrap();
         d.select_board(board);
     }
@@ -96,16 +102,21 @@ fn click_menu_item(h: &mut H, item: &str) -> Result<(), String> {
 fn walk_paths(needs: Needs) {
     let mut wrong = Vec::new();
     let mut checked = 0;
-    let all = guides::GROUPS.iter().flat_map(|g| g.guides);
+    // TR_GUIDES_FILE: check another guides file, e.g. a changed one for the web site, in the menus of this version
+    let set = match std::env::var_os("TR_GUIDES_FILE") {
+        Some(file) => guides::parse(&std::fs::read_to_string(file).unwrap()).unwrap(),
+        None => guides::parse(guides::BUILT_IN).unwrap(),
+    };
+    let all = set.groups.iter().flat_map(|g| &g.guides);
     for guide in all.filter(|g| g.needs == needs) {
         for step in guide.steps.iter().filter(|s| !s.menu.is_empty()) {
             let mut h = match needs {
                 Needs::Nothing => show(TracetiumApp::new()),
                 Needs::Project | Needs::Sheet => with_document("Top.SchDoc"),
                 Needs::Board => with_document("Demo.PcbDoc"),
-                Needs::Assembly => with_assembly(step.menu),
+                Needs::Assembly => with_assembly(&step.menu),
             };
-            for item in step.menu {
+            for item in &step.menu {
                 if let Err(e) = click_menu_item(&mut h, item) {
                     wrong.push(format!("{}: {} – {e}", guide.title, step.menu.join(" › ")));
                     break;
@@ -160,6 +171,101 @@ fn the_bulb_the_help_menu_and_the_start_page_open_the_guides() {
     assert!(!shown(&h, guides::TITLE), "the bulb closes them again");
     click(&mut h, guides::START_LABEL);
     assert!(shown(&h, guides::TITLE));
+}
+
+const FROM_WEB: &str = r#"{"format": 1, "revision": 1000000, "groups": [{"title": "First steps", "guides": [
+    {"title": "A guide from the web", "action": "new_project", "steps": [{"text": "New text.", "menu": ["File"]}]}]}]}"#;
+
+/// The guides window of a program with this `fetcher` and config folder, opened and with the web's answer taken.
+fn opened(fetcher: guides::Fetcher, config_dir: Option<&std::path::Path>) -> H {
+    let mut app = TracetiumApp::new();
+    app.guides.load_from_web(fetcher, config_dir);
+    let mut h = show(app);
+    click(&mut h, guides::BULB_LABEL);
+    // the answer comes from another thread
+    for _ in 0..20 {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        h.run_steps(2);
+    }
+    h
+}
+
+#[test]
+fn newer_guides_from_the_web_replace_the_built_in_ones() {
+    let mut h = opened(|| Ok(FROM_WEB.into()), None);
+    assert!(shown(&h, "A guide from the web"));
+    assert!(!shown(&h, "Create a project"));
+    click(&mut h, "A guide from the web");
+    h.run_steps(60);
+    click(&mut h, guides::GuideAction::NewProject.label());
+    assert!(shown(&h, "Create Project"));
+}
+
+#[test]
+fn without_usable_guides_from_the_web_the_built_in_ones_stay() {
+    let h = opened(|| Err("no connection".into()), None);
+    assert!(shown(&h, "Create a project") && shown(&h, guides::NOT_READ));
+    let h = opened(|| Ok("<!DOCTYPE html>".into()), None);
+    assert!(shown(&h, "Create a project") && shown(&h, guides::NOT_READ));
+    // the web still has an older file than this program
+    let h = opened(|| Ok(FROM_WEB.replace("1000000", "0")), None);
+    assert!(shown(&h, "Create a project") && !shown(&h, guides::NOT_READ));
+}
+
+#[test]
+fn after_a_failure_the_next_opening_asks_the_web_again() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static ONLINE: AtomicBool = AtomicBool::new(false);
+    let mut h = opened(
+        || match ONLINE.load(Ordering::SeqCst) {
+            true => Ok(FROM_WEB.into()),
+            false => Err("no connection".into()),
+        },
+        None,
+    );
+    ONLINE.store(true, Ordering::SeqCst);
+    h.run_steps(5);
+    assert!(shown(&h, guides::NOT_READ), "one question per opening");
+    click(&mut h, guides::BULB_LABEL);
+    click(&mut h, guides::BULB_LABEL);
+    for _ in 0..20 {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        h.run_steps(2);
+    }
+    assert!(shown(&h, "A guide from the web") && !shown(&h, guides::NOT_READ));
+}
+
+#[test]
+fn reading_from_the_web_can_be_switched_off_for_good() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static ASKED: AtomicUsize = AtomicUsize::new(0);
+    fn fetch() -> Result<String, String> {
+        ASKED.fetch_add(1, Ordering::SeqCst);
+        Ok(FROM_WEB.into())
+    }
+    let dir = std::env::temp_dir().join(format!("tr-ui-guides-web-off-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut h = opened(fetch, Some(&dir));
+    assert_eq!(ASKED.load(Ordering::SeqCst), 1);
+    click(&mut h, guides::WEB_LABEL);
+    assert!(
+        shown(&h, "Create a project"),
+        "the program's own guides are back"
+    );
+    let mut h = opened(fetch, Some(&dir));
+    assert_eq!(
+        ASKED.load(Ordering::SeqCst),
+        1,
+        "no connection when it is off"
+    );
+    assert!(shown(&h, "Create a project"));
+    h.get_by_label(guides::WEB_LABEL).scroll_to_me();
+    h.run();
+    click(&mut h, guides::WEB_LABEL);
+    drop(h);
+    let h = opened(fetch, Some(&dir));
+    assert!(shown(&h, "A guide from the web"), "on again");
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]

@@ -15,9 +15,11 @@ pub mod assembly_3d;
 pub mod assembly_bom;
 pub mod assembly_canvas;
 pub mod assembly_cmds;
+pub mod assembly_collide;
 pub mod assembly_doc;
 pub mod assembly_import;
 pub mod assembly_job;
+pub mod assembly_mate;
 mod assembly_open_board;
 pub mod assembly_props;
 pub mod assembly_step;
@@ -6342,7 +6344,11 @@ impl TracetiumApp {
 
     /// The quick guides and the welcome tour, with what their buttons ask for.
     fn help_windows(&mut self, ctx: &egui::Context) {
-        match guides::window(ctx, &mut self.guides) {
+        let asked = guides::window(ctx, &mut self.guides);
+        if let Some(e) = asked.error {
+            self.messages.push(e);
+        }
+        match asked.action {
             Some(guides::GuideAction::OpenProject) => {
                 if self.file_picker.is_some() {
                     self.pick_pending = true;
@@ -8831,6 +8837,7 @@ impl TracetiumApp {
                 }
                 ui.close();
             }
+            self.assembly_view_items(ui);
             ui.separator();
             // Q-147 (P-env-0136): the zoom commands of the active sheet or board (also the Z menu at the pointer)
             let zdoc = self.active_doc.clone().filter(|d| {
