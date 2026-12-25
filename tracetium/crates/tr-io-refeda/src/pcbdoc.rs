@@ -12,7 +12,6 @@ pub use crate::pcbdoc_follow::{
 };
 use crate::records::parse_props;
 use std::collections::HashMap;
-use std::io::Read;
 use tr_model::layer::{CopperKind, DielectricKind, Layer, Side, StackEntry, Stackup};
 use tr_model::pcb::*;
 use tr_model::sch::Props;
@@ -24,12 +23,16 @@ use tr_model::{Board, BoardBuilder, ComponentId, NetId};
 mod board_regions;
 #[path = "pcbdoc_pad_sides.rs"]
 mod pad_sides;
+#[path = "pcbdoc_source.rs"]
+mod source;
 
 pub use crate::dimension_words::dimension_affix;
 use crate::dimension_words::value_format;
 use board_regions::{board_region_ring, wider_than};
 use pad_sides::{copper_shift, mask_sides, through_hole_paste};
 pub(crate) use pad_sides::{COPPER_SHIFT, SHIFT_ENTRIES};
+use pad_sides::{mask_sides, through_hole_paste};
+use source::{stream, Source};
 
 /// Statistics of one read (counts per kind, skipped records) – for oracle tests and the Messages panel.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -58,13 +61,6 @@ pub struct PcbReadStats {
     /// The file has no Design Rule Checker options record (a board made by Add New before Q-114): the board got the
     /// default record ([`crate::sample::drc_options_record`]); the writer adds the section once the options change.
     pub drc_options_default: bool,
-}
-
-fn stream(comp: &mut cfb::CompoundFile<std::io::Cursor<&[u8]>>, name: &str) -> Option<Vec<u8>> {
-    let mut s = comp.open_stream(name).ok()?;
-    let mut v = Vec::new();
-    s.read_to_end(&mut v).ok()?;
-    Some(v)
 }
 
 /// The settings of a polygon pour from its `Polygons6` record.
@@ -890,7 +886,7 @@ pub fn read_pcbdoc_mapped(
     name: &str,
     bytes: &[u8],
 ) -> crate::Result<(Board, PcbReadStats, SourceMap)> {
-    let mut comp = cfb::CompoundFile::open(std::io::Cursor::new(bytes))
+    let mut comp = Source::open(bytes)
         .map_err(|e| crate::Error::Format(format!("not a compound file: {e}")))?;
     let board_p = stream(&mut comp, "/Board6/Data")
         .map(|d| text_records(&d))
@@ -1218,6 +1214,7 @@ pub fn read_pcbdoc_mapped(
     {
         let h = head(r);
         let Some(layer) = layer_of(h.layer, &copper) else {
+            st.skipped.push(format!("arc on layer id {}", h.layer));
             continue;
         };
         let layer = mech_beyond_16(r, 52, layer);
@@ -1302,6 +1299,7 @@ pub fn read_pcbdoc_mapped(
     {
         let h = head(r);
         let Some(layer) = layer_of(h.layer, &copper) else {
+            st.skipped.push(format!("fill on layer id {}", h.layer));
             continue;
         };
         let layer = mech_beyond_16(r, 42, layer);
@@ -1512,6 +1510,7 @@ pub fn read_pcbdoc_mapped(
         }
         let h = head(g);
         let Some(layer) = layer_of(h.layer, &copper) else {
+            st.skipped.push(format!("text on layer id {}", h.layer));
             continue;
         };
         let layer = mech_beyond_16(g, 226, layer);
@@ -1721,6 +1720,7 @@ pub fn read_pcbdoc_mapped(
     {
         let h = head(r);
         if r.len() < 22 {
+            st.skipped.push("3D body without its text part".into());
             continue;
         }
         let pl = u32::from_le_bytes([r[18], r[19], r[20], r[21]]) as usize;
@@ -1980,6 +1980,7 @@ pub fn read_pcbdoc_mapped(
         }
     }
     b.pours_pass_edge(true);
+    st.skipped.append(&mut comp.notes);
     Ok((b.build(), st, map))
 }
 
@@ -3000,7 +3001,7 @@ pub fn read_embedded_model_raw(
     stream_index: u32,
 ) -> crate::Result<Vec<u8>> {
     let bytes = std::fs::read(path)?;
-    let mut comp = cfb::CompoundFile::open(std::io::Cursor::new(&bytes[..]))
+    let mut comp = Source::open(&bytes)
         .map_err(|e| crate::Error::Format(format!("not a compound file: {e}")))?;
     stream(&mut comp, &format!("/Models/{stream_index}"))
         .ok_or_else(|| crate::Error::Format(format!("no model stream {stream_index}")))
