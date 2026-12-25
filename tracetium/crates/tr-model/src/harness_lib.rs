@@ -569,7 +569,7 @@ impl HarnessLibrary {
     }
 }
 
-fn check_kind(path: &str, id: OurId, kind: IdKind) -> Result<(), HlibError> {
+pub(crate) fn check_kind(path: &str, id: OurId, kind: IdKind) -> Result<(), HlibError> {
     if id.kind() != kind {
         return Err(fail(
             path,
