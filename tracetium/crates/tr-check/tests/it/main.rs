@@ -14,6 +14,7 @@ mod body_side;
 mod clearance_matrix;
 mod copper_options;
 mod damaged_values;
+mod copper_texts;
 mod dfm_sliver_raster;
 mod drc_correctness;
 mod fab_robust;

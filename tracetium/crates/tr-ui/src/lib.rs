@@ -22491,7 +22491,7 @@ pub fn repour(
         pour_edit::pour_after_the_others(&mut v, &again);
         v.build()
     };
-    let mut g = tr_geom::model::from_model(&view);
+    let mut g = tr_check::copper_text::geometry_with_texts(&view);
     let rule = tr_geom::model::ModelClearance::new(&view);
     let mut vb = tr_model::BoardBuilder::from_board(view.clone());
     let mut n = 0;
