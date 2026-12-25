@@ -7,7 +7,6 @@ use std::path::PathBuf;
 use tr_io_refeda::sample::{write_sample_pcbdoc, write_schdoc_records};
 use tr_ui::projopts::{
     net_scope_text, Settings, Tab, ENTRY_NAMES, HIGHER_FIRST, PORT_NAMES, POWER_FIRST, SINGLE_PIN,
-    net_scope_text, Settings, Tab, ENTRY_NAMES, HIGHER_FIRST, PORT_NAMES, POWER_FIRST,
     SHEET_NUMBERS,
 };
 use tr_ui::TracetiumApp;

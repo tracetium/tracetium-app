@@ -131,6 +131,8 @@ pub fn higher_level_first(prjpcb: &str) -> bool {
 /// The project option "Allow Single Pin Nets" (`NetlistSinglePinNets` of `[Design]`). Off without the key (MEASURED).
 pub fn single_pin_nets_allowed(prjpcb: &str) -> bool {
     design_value(prjpcb, "NetlistSinglePinNets") == Some("1")
+}
+
 /// The project option "Append Sheet Numbers to Local Nets" (`AppendSheetNumberToLocalNets` of `[Design]`). Off without
 /// the key.
 pub fn sheet_numbers(prjpcb: &str) -> bool {

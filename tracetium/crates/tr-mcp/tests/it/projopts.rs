@@ -753,18 +753,18 @@ fn what_names_a_net_through_the_tools() {
     };
     // the sample's project file lets ports name nets and has no key of the others
     let o = c.ok("get_project_options", json!({}));
-    assert_eq!(boxes(&o), [true, true, false, false, false], "{o}");
+    assert_eq!(boxes(&o), [true, true, false, false, false, false], "{o}");
     let r = c.ok(
         "set_project_options",
         json!({"ports_name_nets": false, "sheet_entries_name_nets": false, "power_port_names_take_priority": true,
-            "higher_level_names_take_priority": true, "allow_single_pin_nets": true}),
-            "higher_level_names_take_priority": true, "append_sheet_numbers_to_local_nets": true}),
+            "higher_level_names_take_priority": true, "allow_single_pin_nets": true,
+            "append_sheet_numbers_to_local_nets": true}),
     );
-    assert_eq!(r["changed"].as_array().unwrap().len(), 5, "{r}");
-    assert_eq!(boxes(&r), [false, false, true, true, true], "{r}");
+    assert_eq!(r["changed"].as_array().unwrap().len(), 6, "{r}");
+    assert_eq!(boxes(&r), [false, false, true, true, true, true], "{r}");
     assert_eq!(
         boxes(&r["before"]),
-        [true, true, false, false, false],
+        [true, true, false, false, false, false],
         "{r}"
     );
     let f = c.file();
