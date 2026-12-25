@@ -120,7 +120,7 @@ pub fn placement_sheet_ui(
         .show(ui, |ui| {
             ui.label(field);
             if let Some(t) = prop_value(ui, ("pl_sch", title), &cur, field, |t| {
-                text_reason(t.trim(), TextLimits::STRING)
+                text_reason(t.trim(), TextLimits::STRING.on_sheet())
             }) {
                 match tool {
                     Tool::NetLabel => d.net_label = Some(t),
@@ -205,7 +205,7 @@ fn placement_sheet_extra_ui(
                 .show(ui, |ui| {
                     ui.label("Name");
                     if let Some(t) = prop_value(ui, ("pl_sch", "Sheet Entry"), &cur, "Name", |t| {
-                        text_reason(t.trim(), TextLimits::STRING)
+                        text_reason(t.trim(), TextLimits::STRING.on_sheet())
                     }) {
                         d.entry = Some(t);
                     }

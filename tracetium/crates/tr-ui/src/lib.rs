@@ -95,7 +95,7 @@ pub mod project;
 pub mod project_windows;
 pub mod projopts;
 pub mod propfield;
-pub(crate) use propfield::{prop_text, prop_value, text_reason, TextLimits};
+pub(crate) use propfield::{prop_text, prop_value, sheet_text, text_reason, TextLimits};
 pub mod reader_notes;
 pub mod recent;
 mod recent_dialog;
@@ -13399,7 +13399,23 @@ impl Viewer<'_> {
                         ui.memory_mut(|m| m.data.remove::<InPlace>(ip_key));
                         if accept && st.buf != st.orig {
                             let stored = place::stored_text(&st.buf, st.multiline);
-                            place::edit_text(ed, id, &stored);
+                            match propfield::bar_reason(&stored) {
+                                Ok(()) => {
+                                    place::edit_text(ed, id, &stored);
+                                }
+                                Err(why) => {
+                                    let object = sheet_obj_label(&ed.sheet, id);
+                                    let of = ("Text", object.as_str());
+                                    propfield::refuse_on_canvas(
+                                        ui.ctx(),
+                                        doc,
+                                        of,
+                                        &st.buf,
+                                        &st.orig,
+                                        &why,
+                                    );
+                                }
+                            }
                         }
                     } else {
                         ui.memory_mut(|m| m.data.insert_temp(ip_key, st));
@@ -14247,7 +14263,7 @@ impl Viewer<'_> {
                         };
                         ui.horizontal(|ui| {
                             ui.label(label);
-                            if let Some(t) = prop_text(ui, ("pss", c.id.0), &c.text) {
+                            if let Some(t) = sheet_text(ui, ("pss", c.id.0), &c.text, label) {
                                 ed.modify(c.id, &format!("Change {label}"), |x| x.text = t.clone());
                             }
                         });
@@ -14259,7 +14275,7 @@ impl Viewer<'_> {
                 ) {
                     ui.horizontal(|ui| {
                         ui.label("Text");
-                        if let Some(t) = prop_text(ui, ("ptext", o.id.0), &o.text) {
+                        if let Some(t) = sheet_text(ui, ("ptext", o.id.0), &o.text, "Text") {
                             ed.modify(o.id, "Edit Text", |x| x.text = t.clone());
                         }
                     });
@@ -14289,7 +14305,7 @@ impl Viewer<'_> {
                 if o.kind == SchKindAlias::Port {
                     ui.horizontal(|ui| {
                         ui.label("Name");
-                        if let Some(t) = prop_text(ui, ("pname", o.id.0), &o.name) {
+                        if let Some(t) = sheet_text(ui, ("pname", o.id.0), &o.name, "Name") {
                             place::edit_text(ed, o.id, &t);
                         }
                     });
@@ -14333,7 +14349,9 @@ impl Viewer<'_> {
                         let shown = if same_t { t0.clone() } else { "*".to_string() };
                         if let Some(Some(v)) =
                             prop_value(ui, ("pts_text_many", ids[0].0), &shown, "Text", |t| {
-                                propfield::unless_star(t, |t| text_reason(t, TextLimits::NOT_EMPTY))
+                                propfield::unless_star(t, |t| {
+                                    text_reason(t, TextLimits::NOT_EMPTY.on_sheet())
+                                })
                             })
                         {
                             if !same_t || v != t0 {
