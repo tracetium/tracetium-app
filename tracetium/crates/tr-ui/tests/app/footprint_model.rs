@@ -45,6 +45,8 @@ fn the_footprint_has_the_model_where_the_window_put_it() {
     let near = |a: i64, b: f64| (a - mm(b)).abs() <= mm(0.001);
     assert!(near(b.min.x, 0.6) && near(b.max.x, 1.4), "{b:?}");
     assert!(near(b.min.y, -2.8) && near(b.max.y, -1.2), "{b:?}");
+    // 0.45 mm of the box and 0.1 mm below it
+    assert!(near(bodies[0].overall, 0.55), "{}", bodies[0].overall);
     let m = p.set_footprint_model(LIB, "R0603", None).unwrap();
     assert!(m.contains("1 3D body removed (saved)"), "{m}");
     assert!(p.set_footprint_model(LIB, "R0603", None).is_err());

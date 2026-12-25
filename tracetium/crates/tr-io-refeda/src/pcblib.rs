@@ -1492,6 +1492,7 @@ fn new_body(b: &LibBody) -> Vec<u8> {
 pub(crate) fn new_step_body(
     rect: (Coord, Coord, Coord, Coord),
     place: Option<([Coord; 3], [f64; 3])>,
+    overall: Coord,
     model_id: &str,
     checksum: i32,
     name: &str,
@@ -1499,7 +1500,7 @@ pub(crate) fn new_step_body(
     let r = new_body(&LibBody {
         rect,
         standoff: 0,
-        overall: 0,
+        overall,
         colour: 0x808080,
         cylinder: false,
     });
