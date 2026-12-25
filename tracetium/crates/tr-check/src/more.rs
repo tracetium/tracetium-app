@@ -9,6 +9,7 @@
 //! Tolerance: 1 µm, as in the other checks.
 
 mod notch;
+mod spots;
 
 use crate::batch::Ctx;
 use crate::violation::{f64_pair, mm_pair, mm_text, Violation, ViolationKind};
@@ -93,6 +94,9 @@ pub(crate) struct Routed<'b> {
     big: HashMap<(NetId, u8), Vec<u32>>,
     pads: HashMap<NetId, Vec<PadId>>,
     vias: HashMap<NetId, Vec<tr_model::ViaId>>,
+    /// Where the objects of `pads` and `vias` are, by their place in these lists.
+    pad_spots: spots::Spots,
+    via_spots: spots::Spots,
     areas: HashMap<(NetId, u8), Areas>,
     /// Plane layers per net (stack-up plane net).
     planes: HashMap<NetId, Vec<u8>>,
@@ -178,14 +182,20 @@ impl<'b> Routed<'b> {
             }
         }
         let mut pads: HashMap<NetId, Vec<PadId>> = HashMap::new();
+        let (mut pad_spots, mut via_spots) = (spots::Spots::default(), spots::Spots::default());
         for p in board.pads().iter() {
             if let Some(net) = p.net.filter(|n| wanted(*n)) {
+                pad_spots.add(net, p.bbox());
                 pads.entry(net).or_default().push(p.id);
             }
         }
+        let n = board.copper_count();
         let mut vias: HashMap<NetId, Vec<tr_model::ViaId>> = HashMap::new();
         for v in board.vias().iter() {
             if let Some(net) = v.net.filter(|n| wanted(*n)) {
+                let lands = (0..n).filter_map(|l| v.diameter_on(l));
+                let r = lands.fold(v.hole, Coord::max) / 2;
+                via_spots.add(net, Rect::new(v.position, v.position).inflate(r));
                 vias.entry(net).or_default().push(v.id);
             }
         }
@@ -228,7 +238,6 @@ impl<'b> Routed<'b> {
                 area(p.net, p.layer, s.bbox(), rings_of(s));
             }
         }
-        let n = board.copper_count();
         let mut planes: HashMap<NetId, Vec<u8>> = HashMap::new();
         for l in 0..n {
             if let Some(net) = tr_geom::plane::plane_net_of(board, l) {
@@ -244,6 +253,8 @@ impl<'b> Routed<'b> {
             big,
             pads,
             vias,
+            pad_spots,
+            via_spots,
             areas,
             planes,
         }
@@ -317,7 +328,42 @@ impl<'b> Routed<'b> {
             .map(|s| tr_geom::model::pad_shape(s, pad.position, pad.rotation))
     }
 
-    /// A pad of `net` with copper on `layer` that a disc of radius `reach` at `p` touches (`skip` left out).
+    /// The pads of `net` that may touch `bb`, in the order of the board.
+    fn pads_near(&self, net: NetId, bb: Rect) -> impl Iterator<Item = &'b Pad> + '_ {
+        let ids = self.pads.get(&net).map_or(&[][..], Vec::as_slice);
+        let near = self.pad_spots.near(net, bb).into_iter();
+        near.filter_map(|k| self.board.pad(*ids.get(k)?))
+    }
+
+    /// The vias of `net` that may touch `bb`, in the order of the board.
+    fn vias_near(&self, net: NetId, bb: Rect) -> impl Iterator<Item = &'b Via> + '_ {
+        let ids = self.vias.get(&net).map_or(&[][..], Vec::as_slice);
+        let near = self.via_spots.near(net, bb).into_iter();
+        near.filter_map(|k| self.board.via(*ids.get(k)?))
+    }
+
+    /// The pads of `net` with copper on `layer` that a disc of radius `reach` at `p` touches.
+    fn pads_at(
+        &self,
+        net: NetId,
+        layer: u8,
+        p: Pt,
+        reach: Coord,
+    ) -> impl Iterator<Item = &'b Pad> + '_ {
+        let probe = Shape::Circle {
+            c: p,
+            r: reach + TOL,
+        };
+        self.pads_near(net, Rect::new(p, p).inflate(reach + TOL))
+            .filter(move |pad| pad.bbox().inflate(reach + TOL).contains(p))
+            .filter(move |pad| {
+                // a pad without a plated hole and without copper on the layer connects nothing there
+                self.pad_shape(pad, layer)
+                    .is_some_and(|s| intersects(&s, &probe))
+            })
+    }
+
+    /// The first of [`Self::pads_at`] that is not `skip`.
     fn pad_at(
         &self,
         net: NetId,
@@ -326,34 +372,17 @@ impl<'b> Routed<'b> {
         reach: Coord,
         skip: Option<PadId>,
     ) -> Option<&'b Pad> {
-        let probe = Shape::Circle {
-            c: p,
-            r: reach + TOL,
-        };
-        self.pads
-            .get(&net)?
-            .iter()
-            .filter(|id| Some(**id) != skip)
-            .filter_map(|id| self.board.pad(*id))
-            .filter(|pad| pad.bbox().inflate(reach + TOL).contains(p))
-            .find(|pad| {
-                // a pad without a plated hole and without copper on the layer connects nothing there
-                self.pad_shape(pad, layer)
-                    .is_some_and(|s| intersects(&s, &probe))
-            })
+        let mut pads = self.pads_at(net, layer, p, reach);
+        pads.find(|pad| Some(pad.id) != skip)
     }
 
     /// A via of `net` that spans `layer` and whose land a disc of radius `reach` at `p` touches.
     fn via_at(&self, net: NetId, layer: u8, p: Pt, reach: Coord) -> Option<&'b Via> {
-        self.vias
-            .get(&net)?
-            .iter()
-            .filter_map(|id| self.board.via(*id))
-            .find(|v| {
-                v.diameter_on(layer).is_some_and(|d| {
-                    dist(p, v.position) <= (d.max(v.hole) / 2 + reach + TOL) as f64
-                })
-            })
+        let mut vias = self.vias_near(net, Rect::new(p, p).inflate(reach + TOL));
+        vias.find(|v| {
+            v.diameter_on(layer)
+                .is_some_and(|d| dist(p, v.position) <= (d.max(v.hole) / 2 + reach + TOL) as f64)
+        })
     }
 
     /// Area copper of `net` on `layer` (fill, region, poured polygon) covers `p`.

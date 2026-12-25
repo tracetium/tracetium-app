@@ -2,6 +2,50 @@
 
 use super::*;
 
+/// How a track goes on in the next one.
+enum Joint {
+    /// Outside every pad.
+    Free,
+    /// Only in these pads: it counts for the way from one of them alone.
+    In(Vec<PadId>),
+}
+
+/// What the ways of the pads of one net on one layer have in common, found when a way first comes there.
+#[derive(Default)]
+struct Walk {
+    next: HashMap<usize, Vec<(usize, Joint)>>,
+    down: HashMap<usize, Vec<(u64, Pt)>>,
+    /// Is there a way down anywhere on the tracks joined with this one, whatever the pads between them?
+    leads: HashMap<usize, bool>,
+}
+
+impl Walk {
+    fn look(&mut self, r: &Routed, i: usize, planes: &[u8]) {
+        self.next.entry(i).or_insert_with(|| r.joints_of(i));
+        self.down.entry(i).or_insert_with(|| r.ways_down(i, planes));
+    }
+
+    fn leads_down(&mut self, r: &Routed, i: usize, planes: &[u8]) -> bool {
+        if let Some(known) = self.leads.get(&i) {
+            return *known;
+        }
+        let (mut seen, mut open) = (HashSet::from([i]), vec![i]);
+        let mut down = false;
+        while let Some(i) = open.pop() {
+            self.look(r, i, planes);
+            down |= !self.down[&i].is_empty();
+            open.extend(
+                self.next[&i]
+                    .iter()
+                    .map(|n| n.0)
+                    .filter(|j| seen.insert(*j)),
+            );
+        }
+        self.leads.extend(seen.into_iter().map(|i| (i, down)));
+        down
+    }
+}
+
 impl Routed<'_> {
     fn is_track(&self, i: usize) -> bool {
         let q = &self.prims[i];
@@ -29,47 +73,63 @@ impl Routed<'_> {
     }
 
     /// Two tracks are joined where one ends on the other or their centre lines cross; a joint in another SMD pad than
-    /// `from` does not count.
-    fn joined(&self, i: usize, j: usize, from: PadId) -> bool {
+    /// the one the way starts from does not count.
+    fn joint(&self, i: usize, j: usize) -> Option<Joint> {
         let (q, o) = (&self.prims[i], &self.prims[j]);
         let reach = (q.hw + o.hw + TOL) as f64;
-        let mut joints = [
+        let ends = [
             (q.a, q.hw, o),
             (q.b, q.hw, o),
             (o.a, o.hw, q),
             (o.b, o.hw, q),
-        ]
-        .into_iter()
-        .filter(|(p, _, other)| other.d(*p) <= reach)
-        .peekable();
-        if joints.peek().is_none() {
-            return tr_geom::dist::segs_intersect(q.a, q.b, o.a, o.b);
+        ];
+        let mut ends = ends.iter().filter(|(p, _, other)| other.d(*p) <= reach);
+        let mut end = ends.next();
+        if end.is_none() {
+            return tr_geom::dist::segs_intersect(q.a, q.b, o.a, o.b).then_some(Joint::Free);
         }
-        let in_pad = |p: Pt, hw: Coord| self.pad_at(q.net, q.layer, p, hw, Some(from)).is_some();
-        joints.any(|(p, hw, _)| !in_pad(p, hw))
+        let mut alone = Vec::new();
+        while let Some((p, hw, _)) = end {
+            let mut pads = self.pads_at(q.net, q.layer, *p, *hw);
+            match (pads.next(), pads.next()) {
+                (None, _) => return Some(Joint::Free),
+                (Some(pad), None) => alone.push(pad.id),
+                // in two pads: one of them is always another
+                (Some(_), Some(_)) => {}
+            }
+            end = ends.next();
+        }
+        (!alone.is_empty()).then_some(Joint::In(alone))
+    }
+
+    /// The tracks joined with track `i`.
+    fn joints_of(&self, i: usize) -> Vec<(usize, Joint)> {
+        let q = &self.prims[i];
+        let bb = Rect::new(q.a, q.b).inflate(q.hw + TOL);
+        let near = self.near(q.net, q.layer, bb).into_iter();
+        near.map(|j| j as usize)
+            .filter(|j| *j != i && self.is_track(*j))
+            .filter_map(|j| Some((j, self.joint(i, j)?)))
+            .collect()
     }
 
     /// The vias and through-hole pads on track `i` that reach a plane of the net: id and position.
-    fn ways_down(&self, i: usize, planes: &[u8], from: PadId) -> Vec<(u64, Pt)> {
+    fn ways_down(&self, i: usize, planes: &[u8]) -> Vec<(u64, Pt)> {
         let q = &self.prims[i];
-        let vias = self.vias.get(&q.net).into_iter().flatten();
-        let vias = vias.filter_map(|v| self.board.via(*v)).filter(|v| {
+        let bb = Rect::new(q.a, q.b).inflate(q.hw + TOL);
+        let vias = self.vias_near(q.net, bb).filter(|v| {
             let land = v.diameter_on(q.layer).map(|d| d.max(v.hole) / 2);
             planes.iter().any(|l| v.spans(*l))
                 && land.is_some_and(|r| q.d(v.position) <= (r + q.hw + TOL) as f64)
         });
-        let pads = self.pads.get(&q.net).into_iter().flatten();
         let track = self.copper_of(i);
-        let bb = Rect::new(q.a, q.b).inflate(q.hw + TOL);
-        let pads = pads.filter_map(|p| self.board.pad(*p)).filter(|p| {
-            p.id != from
-                && !p.is_smd()
+        let pads = self.pads_near(q.net, bb).filter(|p| {
+            !p.is_smd()
                 && p.hole.as_ref().is_none_or(|h| h.plated)
                 && p.bbox().intersects(&bb)
                 && (self.pad_shape(p, q.layer)).is_some_and(|s| intersects(&s, &track))
         });
-        let vias: Vec<(u64, Pt)> = vias.map(|v| (v.id.0, v.position)).collect();
-        vias.into_iter()
+        vias.map(|v| (v.id.0, v.position))
             .chain(pads.map(|p| (p.id.0, p.position)))
             .collect()
     }
@@ -81,10 +141,11 @@ impl Routed<'_> {
         net: NetId,
         layer: u8,
         planes: &[u8],
+        walk: &mut Walk,
     ) -> Option<(Coord, u64)> {
         let shape = self.pad_shape(pad, layer);
-        let vias = self.vias.get(&net).into_iter().flatten();
-        let on_pad = vias.filter_map(|id| self.board.via(*id)).find(|v| {
+        let mut vias = self.vias_near(net, pad.bbox().inflate(TOL));
+        let on_pad = vias.find(|v| {
             let land = v.diameter_on(layer).map(|d| Shape::Circle {
                 c: v.position,
                 r: d.max(v.hole) / 2 + TOL,
@@ -98,12 +159,17 @@ impl Routed<'_> {
         let ends = self.ends_in_pad(pad, net, layer);
         let mut best: Option<(Coord, u64)> = None;
         let mut heap: BinaryHeap<std::cmp::Reverse<(Coord, usize, bool)>> = BinaryHeap::new();
+        let mut leads = false;
         for i in self.tracks_on_pad(pad, net, layer) {
+            leads |= walk.leads_down(self, i, planes);
             heap.push(std::cmp::Reverse((
                 self.prims[i].len.round() as Coord,
                 i,
                 true,
             )));
+        }
+        if !leads {
+            return None;
         }
         let mut done: HashSet<usize> = HashSet::new();
         while let Some(std::cmp::Reverse((cost, i, first))) = heap.pop() {
@@ -111,7 +177,8 @@ impl Routed<'_> {
                 continue;
             }
             let q = &self.prims[i];
-            for (id, at) in self.ways_down(i, planes, pad.id) {
+            walk.look(self, i, planes);
+            for (id, at) in walk.down[&i].iter().copied() {
                 // a via on the first track counts where it is, from the end of the track in the pad
                 let part = ends
                     .iter()
@@ -127,12 +194,14 @@ impl Routed<'_> {
             if best.is_some_and(|b| b.0 <= cost) {
                 continue;
             }
-            let bb = Rect::new(q.a, q.b).inflate(q.hw + TOL);
-            for j in self.near(net, layer, bb) {
-                let j = j as usize;
-                if !done.contains(&j) && self.is_track(j) && self.joined(i, j, pad.id) {
-                    let more = self.prims[j].len.round() as Coord;
-                    heap.push(std::cmp::Reverse((cost.saturating_add(more), j, false)));
+            for (j, joint) in &walk.next[&i] {
+                let joined = match joint {
+                    Joint::Free => true,
+                    Joint::In(pads) => pads.contains(&pad.id),
+                };
+                if joined && !done.contains(j) {
+                    let more = self.prims[*j].len.round() as Coord;
+                    heap.push(std::cmp::Reverse((cost.saturating_add(more), *j, false)));
                 }
             }
         }
@@ -153,6 +222,7 @@ pub(crate) fn smd_to_plane(c: &Ctx, r: &Routed) -> Vec<Violation> {
     if r.planes.is_empty() {
         return out;
     }
+    let mut walks: HashMap<(NetId, u8), Walk> = HashMap::new();
     for pad in r.board.pads().iter() {
         let (
             Some(net),
@@ -174,7 +244,8 @@ pub(crate) fn smd_to_plane(c: &Ctx, r: &Routed) -> Vec<Violation> {
         let RuleKind::SmdToPlane { distance } = rule.kind else {
             continue;
         };
-        let best = r.way_to_plane(pad, net, layer, planes);
+        let walk = walks.entry((net, layer)).or_default();
+        let best = r.way_to_plane(pad, net, layer, planes, walk);
         let on = c.layer_text(Some(Layer::Copper(layer)));
         let v = match best {
             Some((len, _)) if len <= distance + TOL => continue,
