@@ -13,14 +13,14 @@ use tr_ui::TracetiumApp;
 const MM: i64 = tr_model::units::UNITS_PER_MM;
 
 /// The value a screen reader (and the ui-script step WaitValue) reads from the 3D view.
-fn value(h: &Harness<'static, TracetiumApp>) -> String {
+pub(super) fn value(h: &Harness<'static, TracetiumApp>) -> String {
     egui_kittest::kittest::NodeT::accesskit_node(&h.get_by_label(VIEW_LABEL))
         .value()
         .unwrap_or_default()
 }
 
 /// Runs frames until the worker has built every board scene; returns the view's value.
-fn wait_built(h: &mut Harness<'static, TracetiumApp>) -> String {
+pub(super) fn wait_built(h: &mut Harness<'static, TracetiumApp>) -> String {
     for _ in 0..600 {
         h.run_steps(2);
         let v = value(h);
@@ -33,7 +33,7 @@ fn wait_built(h: &mut Harness<'static, TracetiumApp>) -> String {
 }
 
 /// Show: 3D on the tab of the assembly, built.
-fn show_3d(h: &mut Harness<'static, TracetiumApp>) -> String {
+pub(super) fn show_3d(h: &mut Harness<'static, TracetiumApp>) -> String {
     h.get_by_label("3D").click();
     h.run_steps(3);
     wait_built(h)
@@ -77,7 +77,7 @@ fn middle_drag(h: &mut Harness<'static, TracetiumApp>, from: egui::Pos2, d: egui
     h.run_steps(2);
 }
 
-fn click_at(h: &mut Harness<'static, TracetiumApp>, pos: egui::Pos2) {
+pub(super) fn click_at(h: &mut Harness<'static, TracetiumApp>, pos: egui::Pos2) {
     h.hover_at(pos);
     h.run_steps(2);
     for pressed in [true, false] {

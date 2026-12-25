@@ -192,6 +192,8 @@ pub struct AssemblyDoc {
     /// Selected harness entry, and the wire of it a finding points at ([`crate::assembly_harness`]).
     pub sel_harness: Option<crate::assembly_harness::Selected>,
     /// The Add Harness File window of this tab.
+    /// Why a point of a cable was not taken, and the revision it was about ([`crate::assembly_route`]).
+    pub(crate) route_refused: Option<(u64, String)>,
     pub(crate) add_harness: Option<crate::assembly_harness::AddDialog>,
     /// The board entry whose removal waits for the answer of the prompt (it has connectors).
     pub confirm_remove: Option<OurId>,
@@ -391,6 +393,7 @@ impl AssemblyDoc {
             sel_connectors: Vec::new(),
             sel_connection: None,
             sel_harness: None,
+            route_refused: None,
             add_harness: None,
             confirm_remove: None,
             sel_pair: None,
@@ -1683,7 +1686,9 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut AssemblyDoc, keys: bool) -> Vec<DocReply>
     }
     if let Some(mut r) = right {
         // without the tables the pin map or the wires of the selected connection are shown under the view
-        let detail = doc.sel_connection.is_some() || doc.sel_harness.is_some();
+        // in the 3D view a click on a cable must not change the size of the view under the pointer
+        let detail = doc.sel_connection.is_some()
+            || (doc.sel_harness.is_some() && doc.view_mode != ViewMode::View3d);
         let strip = (left.is_none() && detail).then(|| {
             let h = (r.height() * 0.35).clamp(90.0, 220.0);
             let s = egui::Rect::from_min_max(egui::pos2(r.left(), r.bottom() - h), r.max);

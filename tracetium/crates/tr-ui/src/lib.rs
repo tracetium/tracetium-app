@@ -22,6 +22,7 @@ pub mod assembly_import;
 pub mod assembly_mate;
 mod assembly_open_board;
 pub mod assembly_props;
+pub mod assembly_route;
 pub mod autosave;
 pub mod backannot;
 pub mod board_gpu;

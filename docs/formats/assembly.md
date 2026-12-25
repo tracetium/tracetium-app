@@ -161,8 +161,8 @@ byte for byte what earlier programs wrote. A program older than this key refuses
   connector.
 - `routes`: the way of the cable in the space of the assembly. All wires between two connectors of the harness run
   together; `via` lists the points they pass between the two connectors, X / Y / Z in the file's length unit, from the
-  first connector of `between` (the smaller ID) to the second, at most 10 000 points within ±10 m. `[]` means straight
-  on. Without an entry the program finds a way itself.
+  first connector of `between` (the smaller ID) to the second, at most 10 000 points within ±10 m. Between two of
+  them the program finds the way itself, as it does for the whole cable without an entry or with `[]`.
 - Removing a connector reference or a board pulls the harness out; the harness stays. Plugging an end somewhere else
   forgets the routes of that end.
 - Check Assembly reads the wires as it reads pin maps: nets joined through a cable become one system net, also through
@@ -175,6 +175,14 @@ byte for byte what earlier programs wrote. A program older than this key refuses
   nets. On a selected direct connection the harness takes its place with the same pin map. One undo step; the file
   stays. Add Harness File… takes an existing file, Remove Harness (Del) takes the entry out and leaves the file. The
   Harnesses table renames an entry and plugs its connectors; under it are the wires with the nets they reach.
+- In the 3D view (`tr-ui::assembly_cables`, `tr-model::assembly_tubes`, `tr-3d::route`): every wire is drawn in its
+  colour from pin to pin. A wire is as thick as its `diameter`; else as its `area` with 0.3 mm of insulation; else
+  1.6 mm. The cable keeps 0.5 mm from boards, parts and other cables. It leaves a connector at the top, or at a side
+  when there is no room above. Cables with points are laid first, then the thick ones. They are laid again after every
+  change of the boards. When there is no way, the cable is drawn straight on and a line under the view names it.
+- By hand (`tr-ui::assembly_route`): select the harness; a double-click on its cable in the 3D view adds a point, a
+  drag moves it in the plane of the screen, right-click › Remove Route Point takes it out. Properties lists the points
+  with X, Y and Z. Each change is one undo step. The cable rounds its corners, so it passes close to a point.
 
 ## Block view (view-only data)
 
