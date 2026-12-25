@@ -17,6 +17,7 @@ pub mod assembly_canvas;
 pub mod assembly_cmds;
 pub mod assembly_collide;
 pub mod assembly_doc;
+pub mod assembly_harness;
 pub mod assembly_import;
 pub mod assembly_job;
 pub mod assembly_mate;

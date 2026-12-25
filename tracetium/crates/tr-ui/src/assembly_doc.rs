@@ -240,6 +240,8 @@ pub struct AssemblyDoc {
     status: BTreeMap<OurId, BoardStatus>,
     /// What was read from the board document of each board entry (`Err` = why it was not read).
     read: BTreeMap<OurId, Result<BoardRead, String>>,
+    /// Per harness entry: its harness file as read last ([`crate::assembly_harness`]).
+    pub(crate) harness_read: check::Harnesses,
     connector_status: BTreeMap<OurId, ConnectorStatus>,
     /// Counts the readings of the boards (with the editor's revision: the state a check result belongs to).
     read_generation: u64,
@@ -422,6 +424,7 @@ impl AssemblyDoc {
             reveal: false,
             status: BTreeMap::new(),
             read: BTreeMap::new(),
+            harness_read: BTreeMap::new(),
             connector_status: BTreeMap::new(),
             read_generation: 0,
             reloads: 0,
@@ -591,6 +594,7 @@ impl AssemblyDoc {
         }
         self.status = status;
         self.read = read;
+        changed |= self.refresh_harnesses(reread);
         if changed {
             self.read_generation += 1;
         }
@@ -685,6 +689,7 @@ impl AssemblyDoc {
                     b.side_up = tr_model::assembly::SideUp::Top;
                 }
             }
+            now.forget_routes();
             if stamp.content.as_ref() != Some(&now) {
                 stamp.number += 1;
                 stamp.content = Some(now);
@@ -704,7 +709,7 @@ impl AssemblyDoc {
             warnings: count(check::Severity::Warning),
             infos: count(check::Severity::Info),
             findings: report.findings.clone(),
-            marks: check::marks(self.ed.assembly(), &self.read, &report),
+            marks: check::marks(self.ed.assembly(), &self.read, &self.harness_read, &report),
             state: self.state(),
         });
         self.system_nets = Some((self.state(), report.system_nets.clone()));
@@ -714,7 +719,7 @@ impl AssemblyDoc {
     /// What [`Self::check`] would find now, with nothing kept: the tab's `Last check` line and the Messages stay as
     /// they are (the read-only MCP tool `assembly_check`).
     pub fn report(&self) -> check::Report {
-        check::check(self.ed.assembly(), &self.read)
+        check::check(self.ed.assembly(), &self.read, &self.harness_read)
     }
 
     /// The summary line of a check: `Check Assembly Sys.TrMbd: 3 errors, 4 info – 2 boards, 2 connections, 2 system
@@ -755,7 +760,7 @@ impl AssemblyDoc {
     pub fn system_nets(&mut self) -> &[check::SystemNet] {
         let state = self.state();
         if self.system_nets.as_ref().map(|(s, _)| *s) != Some(state) {
-            let nets = check::system_nets(self.ed.assembly(), &self.read);
+            let nets = check::system_nets(self.ed.assembly(), &self.read, &self.harness_read);
             self.system_nets = Some((state, nets));
         }
         self.system_nets
@@ -769,7 +774,8 @@ impl AssemblyDoc {
     pub fn system_net_reach(&mut self) -> Option<(String, check::Reach)> {
         let name = self.sel_system_net.clone()?;
         let net = self.system_nets().iter().find(|n| n.name == name)?.clone();
-        let reach = check::system_net_reach(self.ed.assembly(), &self.read, &net);
+        let reach =
+            check::system_net_reach(self.ed.assembly(), &self.read, &self.harness_read, &net);
         Some((name, reach))
     }
 
