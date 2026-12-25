@@ -312,6 +312,27 @@ fn the_alignment_point_turns_with_its_text() {
     assert_eq!(mirrored, ([5_000_000; 2], point, [8, 1], vec![]));
 }
 
+/// MEASURED: mirrored and turned by 30° the point (3412894, 4429982) opened one unit beside (500, 500) mil in x and y;
+/// the tool cuts down, so the point is the next whole unit up. The expected points are worked out outside the program
+/// from the offset (1659483, 299903): −1587105.94, −570017.88 for this case.
+#[test]
+fn the_alignment_point_is_rounded_up() {
+    let file = aligned();
+    let at = [5_000_000; 2];
+    let both = top_after(&file, |t| {
+        t.rotation = 30.0;
+        t.mirrored = true;
+        t.layer = Layer::Overlay(Side::Bottom);
+    });
+    assert_eq!(both, (at, [3_412_895, 4_429_983], [8, 1], vec![]));
+    // turned by 30° only: 1287202.94 along x, 1089465.12 along y
+    let turned = top_after(&file, |t| t.rotation = 30.0);
+    assert_eq!(turned, (at, [6_287_203, 6_089_466], [8, 1], vec![]));
+    // a whole result stays as it is
+    let whole = top_after(&file, |t| t.rotation = 270.0);
+    assert_eq!(whole, (at, [5_299_903, 3_340_517], [8, 1], vec![]));
+}
+
 /// With another string or size the point would depend on the size the reference tool gives the string: the text is
 /// aligned left bottom, so that it opens where the board shows it, and the save says so.
 #[test]

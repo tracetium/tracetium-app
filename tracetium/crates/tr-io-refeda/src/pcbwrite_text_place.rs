@@ -63,7 +63,7 @@ pub(super) fn alignment_follows(before: &[u8], r: &mut [u8], resized: bool) -> c
     let (sin, cos) = get_f64(g, 27)?.to_radians().sin_cos();
     // (a saturating cast: a damaged angle or offset ends outside i32 and aligns the text anew)
     let at = |k: usize, d: f64| -> crate::Result<Option<i32>> {
-        let to = get_i32(g, POSITION.start + k)?.saturating_add(d.round() as i64);
+        let to = get_i32(g, POSITION.start + k)?.saturating_add(up(d) as i64);
         Ok(i32::try_from(to).ok())
     };
     let to = (at(0, u * cos - v * sin)?, at(4, u * sin + v * cos)?);
@@ -74,6 +74,14 @@ pub(super) fn alignment_follows(before: &[u8], r: &mut [u8], resized: bool) -> c
     set_i32(g, REPEATED.start, x.into())?;
     set_i32(g, REPEATED.start + 4, y.into())?;
     Ok(false)
+}
+
+/// The next whole number up: measured (2026-12-25), the reference tool cuts the position it works out from the point down
+/// to a whole unit, so a point rounded to the nearest one puts the text a unit beside. What the sines leave behind the
+/// decimal point of a whole number (a turn by 90°) does not count.
+fn up(d: f64) -> f64 {
+    const NOISE: f64 = 1e-3;
+    (d - NOISE).ceil()
 }
 
 /// What the user has to know about `n` texts [`alignment_follows`] aligned anew.
