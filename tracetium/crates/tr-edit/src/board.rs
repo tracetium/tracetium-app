@@ -444,22 +444,22 @@ pub(crate) fn paste_into(
         }
         let mut comp = cc.comp.clone();
         comp.designator = des;
-                if cc.records.is_some() {
-                    // the record written for it has these keys, also when the original's has none
-                    comp.source.get_or_insert_with(|| {
-                        let own = |k: &str| cc.comp.parameters.get(k).cloned().unwrap_or_default();
-                        tr_model::SourceLink {
-                            footprint_library: cc.comp.library.clone(),
-                            lib_reference: own("LibReference"),
-                            description: own("Description"),
-                            ..Default::default()
-                        }
-                    });
+        if cc.records.is_some() {
+            // the record written for it has these keys, also when the original's has none
+            comp.source.get_or_insert_with(|| {
+                let own = |k: &str| cc.comp.parameters.get(k).cloned().unwrap_or_default();
+                tr_model::SourceLink {
+                    footprint_library: cc.comp.library.clone(),
+                    lib_reference: own("LibReference"),
+                    description: own("Description"),
+                    ..Default::default()
                 }
+            });
+        }
         let id = b.add_component_copy(&comp, &parts);
-                if let Some(r) = &cc.records {
-                    b.set_footprint_records(id, r.clone());
-                }
+        if let Some(r) = &cc.records {
+            b.set_footprint_records(id, r.clone());
+        }
         b.translate(id, offset);
         // a PcbDoc needs both strings of a component; a KiCad footprint keeps its name without them
         if tr_model::units::file_unit() == tr_model::units::FILE_UNIT_REFEDA {
@@ -480,7 +480,7 @@ pub(crate) fn paste_into(
         let layer = lay(p.layer);
         let netid = if cu(p.layer) { net(b, n) } else { None };
         let netid = lnet(p.layer, netid);
-                let name = if p.auto_name || p.name.is_empty() {
+        let name = if p.auto_name || p.name.is_empty() {
             b.board().free_polygon_name(layer, netid)
         } else {
             let taken = |x: &str| b.board().polygons().iter().any(|q| q.name == x);
@@ -506,8 +506,8 @@ pub(crate) fn paste_into(
         let id = b.add_polygon(&name, layer, p.outline.clone(), netid, settings);
         if let Some(x) = b.polygon_mut(id) {
             x.fill = if layer == p.layer {
-                        let fill = p.fill.as_ref();
-                        fill.map(|f| f.iter().map(stored_copper).collect())
+                let fill = p.fill.as_ref();
+                fill.map(|f| f.iter().map(stored_copper).collect())
             } else {
                 None
             };

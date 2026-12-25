@@ -7,8 +7,8 @@ use super::*;
 
 mod cursor_scripts;
 mod dimension_scripts;
-mod flip_scripts;
 mod dxf_scripts;
+mod flip_scripts;
 mod guide_scripts;
 mod hierarchy_scripts;
 mod image_scripts;
@@ -17,19 +17,19 @@ mod make_pcblib_scripts;
 mod net_colour_scripts;
 mod pad_scripts;
 mod paste_array_scripts;
+mod paste_between_scripts;
+mod pour_edge_scripts;
 mod region_scripts;
 mod report_scripts;
 mod reposition_scripts;
-mod paste_between_scripts;
 mod room_scripts;
-mod pour_edge_scripts;
 mod save_scripts;
 mod select_scripts;
 mod sheet_from_scripts;
+mod snippet_scripts;
 mod stitching_scripts;
 mod symbol_wizard_scripts;
 mod system_text_scripts;
-mod snippet_scripts;
 
 type Lookup = fn(&str, &str) -> Option<Vec<(String, Step)>>;
 

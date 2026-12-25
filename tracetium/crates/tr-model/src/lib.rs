@@ -25,6 +25,7 @@ pub mod assembly_file;
 pub mod assembly_link;
 pub mod assembly_view;
 pub mod board;
+pub mod bounds;
 pub mod component_texts;
 pub mod contour_edit;
 pub mod dimension;
