@@ -668,20 +668,28 @@ fn new_pad_record(
     orig: &Board,
     map: &crate::pcbdoc::SourceMap,
     before: Option<&Before>,
+    lf: &dyn Fn(u8) -> crate::Result<u8>,
 ) -> crate::Result<Vec<u8>> {
-    let fresh;
+    let copy = |r: Option<&[u8]>, turn: Option<Xf>| -> crate::Result<Vec<u8>> {
+        let mut r = r
+            .ok_or_else(|| err("pad template record missing"))?
+            .to_vec();
+        if let Some(xf) = turn {
+            patch_record(Rec::Pads, false, &mut r, &xf, lf)?;
+        }
+        Ok(r)
+    };
     let (tpl, patch_head) = match masks::pad_source(p, recs, orig, map) {
-        Ok(Some((ix, patch_head))) => (recs.get(ix).copied(), patch_head),
+        Ok(Some((ix, patch_head, turn))) => (copy(recs.get(ix).copied(), turn)?, patch_head),
         none => match before.map(|b| b.pad(p)) {
-            Some(Ok(Some(r))) => (Some(r), true),
+            Some(Ok(Some((r, turn)))) => (copy(Some(r), turn)?, true),
             _ => {
                 none?;
-                fresh = fresh_pad_record(p, map)?;
-                (Some(&fresh[..]), false)
+                (fresh_pad_record(p, map)?, false)
             }
         },
     };
-    let tpl = tpl.ok_or_else(|| err("pad template record missing"))?;
+    let tpl = &tpl[..];
     // blocks: type u8, then 6 × (u32 len | block)
     let mut blocks: Vec<Vec<u8>> = Vec::with_capacity(6);
     let mut i = 1usize;
@@ -809,9 +817,7 @@ pub(crate) fn fresh_pad_record_on(
             ))
         }
     };
-    // the half turn of a flip leaves a simple shape as it is
-    if (p.rotation != 0.0 && p.rotation != 180.0)
-        || p.clearance.is_some()
+    if p.clearance.is_some()
         || p.connect.is_some()
         || p.layer_connects != Default::default()
         || p.solder_mask != tr_model::Expansion::FromRules
@@ -4607,6 +4613,8 @@ mod masks;
 mod props;
 #[path = "pcbwrite_text_place.rs"]
 pub(crate) mod text_place;
+#[path = "pcbwrite_turned_pads.rs"]
+mod turned_pads;
 use bodies::{finish_extruded_body, old_form_to_board};
 use props::PropPatch;
 use text_place::blank_text_record;
@@ -5483,10 +5491,9 @@ fn write_pcbdoc_on(
                 Rec::Pads => {
                     for id in &structure.add_pads {
                         let pd = edited.pads().get(*id).expect("added pad");
-                        tail.push((
-                            pd.id.0,
-                            new_pad_record(pd, &recs, &orig, &map, before.as_ref())?,
-                        ));
+                        let rec =
+                            new_pad_record(pd, &recs, &orig, &map, before.as_ref(), &flip_layer)?;
+                        tail.push((pd.id.0, rec));
                     }
                 }
                 // pour fill records are written in place (above); added free regions go at the end

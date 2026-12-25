@@ -13,7 +13,8 @@ pub(super) fn alike(q: &Pad, p: &Pad) -> bool {
         && q.solder_mask == p.solder_mask
         && q.paste_mask == p.paste_mask
         && q.clearance == p.clearance
-        && q.connect == p.connect
+        && (q.connect, q.connect_detail) == (p.connect, p.connect_detail)
+        && q.layer_connects == p.layer_connects
         && !q.flags.keepout
 }
 

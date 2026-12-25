@@ -416,17 +416,7 @@ pub(super) fn pad_source(
         a.conductor_points.clone_from(&p.conductor_points); // a copy has none
         &a == p
     };
-    let similar = |q: &tr_model::Pad| {
-        q.stack == p.stack
-            && q.hole == p.hole
-            && q.rotation == p.rotation
-            && q.solder_mask == p.solder_mask
-            && q.paste_mask == p.paste_mask
-            && q.clearance == p.clearance
-            && (q.connect, q.connect_detail) == (p.connect, p.connect_detail)
-            && q.layer_connects == p.layer_connects
-            && !q.flags.keepout
-    };
+    let similar = |q: &tr_model::Pad| q.rotation == p.rotation && turned_pads::alike(q, p);
     // a record whose own polygon connection cannot be read is no pattern: the new pad would get it
     let rec_of = |q: &tr_model::Pad| {
         let ix = map.recs.get(&tr_model::ObjectId::from(q.id).0)?.1;

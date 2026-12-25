@@ -5714,6 +5714,9 @@ impl TracetiumApp {
                     if let Some(waits) = board_select::status(self.area_mode, self.pick_cmd) {
                         hint = waits;
                     }
+                    if let Some(t) = self.active_doc.as_ref().filter(|_| board) {
+                        hint = board_clip::status(&ctx, t).unwrap_or(hint);
+                    }
                     if matches!(self.tool, Some(Tool::Wire(_)) | Some(Tool::Bus(_))) {
                         // the wire placement mode (Q-017: Shift+Space cycles, Space Start / End)
                         let d = &self.sheet_defaults;
@@ -17016,8 +17019,9 @@ impl Viewer<'_> {
             // Q-097: right-click › Clear Filter while a Find Similar / Filter result is masked or dimmed (with pours,
             // nets or parts selected the entry heads the menu below)
             let power_menu = self.power.in_menus && pdn::app::copper_selected(lb.board(), &sel_ids);
-            let selection_menu = !sel.is_empty()
-                || !project::dims_valid(dims_map, doc, lb.board().dimensions().len()).is_empty();
+            // Q-479: anything the board clipboard takes has a menu with Cut / Copy With Reference
+            let sel_dims = project::dims_valid(dims_map, doc, lb.board().dimensions().len());
+            let selection_menu = !sel.is_empty() || !sel_dims.is_empty();
             // a right-click that ends a waiting command opens no menu
             let waits = self.area_mode.is_some() || self.pick_cmd.is_some();
             if rf.is_some() && !selection_menu && !board_tool && !stamp_on && !waits {

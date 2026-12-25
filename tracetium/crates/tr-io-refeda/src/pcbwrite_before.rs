@@ -12,11 +12,11 @@ pub(super) struct Before<'a> {
 }
 
 impl Before<'_> {
-    /// The record a new pad can be copied from.
-    pub fn pad(&self, p: &Pad) -> crate::Result<Option<&[u8]>> {
+    /// The record a new pad can be copied from and the move it needs.
+    pub fn pad(&self, p: &Pad) -> crate::Result<Option<(&[u8], Option<super::Xf>)>> {
         let recs: Vec<&[u8]> = self.pads.iter().map(Vec::as_slice).collect();
         let source = masks::pad_source(p, &recs, self.board, self.map)?;
-        Ok(source.and_then(|(ix, _)| self.pads.get(ix).map(Vec::as_slice)))
+        Ok(source.and_then(|(ix, _, turn)| Some((self.pads.get(ix)?.as_slice(), turn))))
     }
 }
 
