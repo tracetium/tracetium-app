@@ -4211,6 +4211,21 @@ $q144Saved = @($q144T.Count, (Get-Q144Near 630 600), (Get-Q144Near 1115 1200), (
 $q144Ok = ($q144Saved[0] -eq 2) -and ($q144Saved[1] -eq 1) -and ($q144Saved[2] -eq 1) -and ($q144Saved[3] -eq 0) -and ($uq144.ok -eq $true) -and ($uq144.steps_done -eq $uq144.steps_total)
 Write-Host "Q-144 q144 $q144Ok $($uq144.steps_done) / $($uq144.steps_total) $($q144Saved -join ',')"
 $sheetsOk = $sheetsOk -and $q144Ok; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $q144Ok'
+# QUEUE Q-479: copyref - the saved track records (1e-4 mil): the original track, the copy turned by Space and then cut is
+# gone from its first place, the pasted cut stands flipped by L on the bottom layer (32) at the exact end points
+$ucref = Read-Json (Join-Path $Out "ui_script_copyref.json")
+$crBytes = Get-CfbStream (Join-Path (Join-Path $Out "sample_copyref") "Demo.PcbDoc") "Tracks6/Data"
+function Get-CopyRefLayers($x1, $y1, $x2, $y2) {
+  $found = @()
+  for ($i = 13; $i -le $crBytes.Length - 16; $i++) {
+    if (([BitConverter]::ToInt32($crBytes, $i) -eq $x1) -and ([BitConverter]::ToInt32($crBytes, $i + 4) -eq $y1) -and ([BitConverter]::ToInt32($crBytes, $i + 8) -eq $x2) -and ([BitConverter]::ToInt32($crBytes, $i + 12) -eq $y2)) { $found += $crBytes[$i - 13] }
+  }
+  $found -join ","
+}
+$crSaved = @((Get-CopyRefLayers 6300000 6000000 10000000 6000000), (Get-CopyRefLayers 13795276 6300000 13795276 10000000), (Get-CopyRefLayers 10929134 10237008 10929134 13937008)) -join ";"
+$copyrefOk = ($crSaved -eq "1;32;") -and ($ucref.ok -eq $true) -and ($ucref.steps_done -eq $ucref.steps_total)
+Write-Host "Q-479 copyref $copyrefOk $($ucref.steps_done) / $($ucref.steps_total) $crSaved"
+$sheetsOk = $sheetsOk -and $copyrefOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $copyrefOk'
 # QUEUE Q-145 (P-pcb-0435): q145 - Measure Distance (result window, clipboard, overlay cleared by Shift+C, Ctrl+M) is
 # checked by the ui-script itself; nothing is saved
 $uq145 = Read-Json (Join-Path $Out "ui_script_q145.json")

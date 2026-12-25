@@ -3209,6 +3209,15 @@ q144_ok = q144_saved == [2, 1, 1, 0] and uq144.get("ok") is True and uq144.get("
 print("Q-144 q144", q144_ok, uq144.get("steps_done"), "/", uq144.get("steps_total"), q144_saved, _q144_t, file=sys.stderr)
 sheets_ok = sheets_ok and q144_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and q144_ok")
+# QUEUE Q-479: copyref – the saved track records (1e-4 mil): the original track, the copy turned by Space and then cut is
+# gone from its first place, the pasted cut stands flipped by L on the bottom layer (32) at the exact end points
+ucref = json.load(open(os.path.join(sys.argv[6], "ui_script_copyref.json")))
+_crd = _cfb_stream(os.path.join(sys.argv[6], "sample_copyref", "Demo.PcbDoc"), "Tracks6/Data")
+_cr = [[_crd[m.start() - 13] for m in _re.finditer(_re.escape(_st.pack("<4i", *t)), _crd)] for t in ((6300000, 6000000, 10000000, 6000000), (13795276, 6300000, 13795276, 10000000), (10929134, 10237008, 10929134, 13937008))]
+copyref_ok = _cr == [[1], [32], []] and ucref.get("ok") is True and ucref.get("steps_done") == ucref.get("steps_total")
+print("Q-479 copyref", copyref_ok, ucref.get("steps_done"), "/", ucref.get("steps_total"), _cr, file=sys.stderr)
+sheets_ok = sheets_ok and copyref_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and copyref_ok")
 # QUEUE Q-145 (P-pcb-0435): q145 – Measure Distance (result window, clipboard, overlay cleared by Shift+C, Ctrl+M) is
 # checked by the ui-script itself; nothing is saved
 uq145 = json.load(open(os.path.join(sys.argv[6], "ui_script_q145.json")))

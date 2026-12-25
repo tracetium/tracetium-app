@@ -399,14 +399,14 @@ pub(super) fn added_sides_difference(a: &Board, b: &Board, orig: &Board) -> Opti
         })
 }
 
-/// The `Pads6` record a new pad is copied from, and whether its head must be patched (sources 1 and 2 of
-/// [`new_pad_record`]); `None` = the file has no such pad.
+/// The `Pads6` record a new pad is copied from, whether its head must be patched (sources 1 and 2 of
+/// [`new_pad_record`]) and the move that makes it the new pad; `None` = the file has no such pad.
 pub(super) fn pad_source(
     p: &tr_model::Pad,
     recs: &[&[u8]],
     orig: &Board,
     map: &crate::pcbdoc::SourceMap,
-) -> crate::Result<Option<(usize, bool)>> {
+) -> crate::Result<Option<(usize, bool, Option<Xf>)>> {
     let same = |q: &tr_model::Pad| {
         let mut a = q.clone();
         a.id = p.id;
@@ -437,9 +437,13 @@ pub(super) fn pad_source(
     let sides = p.mask_sides();
     let sided = || (orig.pads().iter()).filter(|q| q.mask_sides() == sides);
     let exact = (sided().filter(|q| q.component.is_none() && same(q))).find_map(rec_of);
-    let source = exact.map(|ix| (ix, false)).or_else(|| {
+    let source = exact.map(|ix| (ix, false, None)).or_else(|| {
         let mut like = sided().filter(|q| similar(q));
-        like.find_map(rec_of).map(|ix| (ix, true))
+        like.find_map(rec_of).map(|ix| (ix, true, None))
+    });
+    let source = source.or_else(|| {
+        let (q, xf) = turned_pads::source(p, orig)?;
+        rec_of(q).map(|ix| (ix, true, Some(xf)))
     });
     if source.is_none() && sides != Default::default() {
         return Err(no_source(p));
