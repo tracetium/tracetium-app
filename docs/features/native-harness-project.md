@@ -3,6 +3,9 @@
 Status: DRAFT / SCHEMA UNLOCKED. Q-238 step 1 of 9; specification only.
 No harness implementation or installed behavior is claimed. Runtime: UNPROVEN.
 
+The first version of the file is decided: `docs/formats/harness.md` (`.TrHar`, connectors and wires, no geometry).
+Splices, drawing layout, BOM overrides and current or voltage-drop values are not in it yet.
+
 This contract describes an editable harness in our own format. It does not choose
 an extension, serialization grammar, field names, ID representation, or dependency
 API. The terms and example labels below are conceptual, not serialized records.

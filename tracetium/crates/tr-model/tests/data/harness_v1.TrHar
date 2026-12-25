@@ -1,0 +1,86 @@
+{
+  "format": "tracetium-harness",
+  "version": 1,
+  "id": "hrn_3a863cb71ae380add2369a75b262d211",
+  "name": "W1 – \"power\" and light",
+  "length": 15000000000,
+  "note": "synthetic",
+  "connectors": [
+    {
+      "id": "hcn_5248ccae1cd968319951534c1e7fc7bd",
+      "designator": "P2",
+      "mpn": "",
+      "maker": "",
+      "pins": ["1", "2"],
+      "note": ""
+    },
+    {
+      "id": "hcn_add8b887abce54f84fbf81ee56df92c3",
+      "designator": "P1",
+      "mpn": "SYN-H254-04",
+      "maker": "Synthetic",
+      "pins": ["1", "2", "10", "A3"],
+      "note": ""
+    },
+    {
+      "id": "hcn_ce741258f9d47cdf343a82abc0789074",
+      "designator": "P3",
+      "mpn": "",
+      "maker": "",
+      "pins": ["1", "2"],
+      "note": ""
+    }
+  ],
+  "wires": [
+    {
+      "id": "wir_98b20ce416b88af8c6a4106387a6aef2",
+      "from": ["hcn_add8b887abce54f84fbf81ee56df92c3", "A3"],
+      "to": null,
+      "signal": "",
+      "colour": "",
+      "area": 0,
+      "length": 0,
+      "note": "to the chassis screw"
+    },
+    {
+      "id": "wir_acfdc9fe9affdb10576b51543082a63d",
+      "from": ["hcn_add8b887abce54f84fbf81ee56df92c3", "1"],
+      "to": ["hcn_5248ccae1cd968319951534c1e7fc7bd", "1"],
+      "signal": "5V",
+      "colour": "red",
+      "area": 350000,
+      "length": 0,
+      "note": ""
+    },
+    {
+      "id": "wir_c3bea129e1bdcec194974c5b2417aa29",
+      "from": ["hcn_add8b887abce54f84fbf81ee56df92c3", "2"],
+      "to": ["hcn_5248ccae1cd968319951534c1e7fc7bd", "2"],
+      "signal": "GND",
+      "colour": "black",
+      "area": 350000,
+      "length": 0,
+      "note": ""
+    },
+    {
+      "id": "wir_e2ba7cda6276dd1b11ead5a84e065321",
+      "from": ["hcn_add8b887abce54f84fbf81ee56df92c3", "2"],
+      "to": ["hcn_ce741258f9d47cdf343a82abc0789074", "1"],
+      "signal": "GND",
+      "colour": "black",
+      "area": 140000,
+      "length": 22050000000,
+      "note": ""
+    },
+    {
+      "id": "wir_f6c9e839ac5aa45d2acc476881935dec",
+      "from": ["hcn_add8b887abce54f84fbf81ee56df92c3", "10"],
+      "to": ["hcn_ce741258f9d47cdf343a82abc0789074", "2"],
+      "signal": "LED",
+      "colour": "white/blue",
+      "area": 140000,
+      "length": 0,
+      "note": ""
+    }
+  ]
+}
