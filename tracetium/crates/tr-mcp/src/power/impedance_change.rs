@@ -90,15 +90,36 @@ pub(super) fn changed(
     put(target, "supply_v", MICRO, &mut t.supply_uv)?;
     put(target, "ripple_percent", PERCENT, &mut t.ripple_ppm)?;
     put(target, "step_a", MICRO, &mut t.step_ua)?;
-    put(args.as_object(), "f_min_hz", 1.0, &mut z.f_min_hz)?;
-    put(args.as_object(), "f_max_hz", 1.0, &mut z.f_max_hz)?;
+    for (key, slot) in [("f_min_hz", &mut z.f_min_hz), ("f_max_hz", &mut z.f_max_hz)] {
+        let given = args.get(key).and_then(Value::as_f64);
+        if let Some(f) = given.filter(|f| f.fract() != 0.0) {
+            return Err(invalid(format!("{key}: {f} is not a whole number")));
+        }
+        put(args.as_object(), key, 1.0, slot)?;
+    }
     for c in objects(args, "capacitors") {
         capacitors(&mut z, &known, c)?;
     }
     for c in objects(args, "candidates") {
         candidate(&mut z, c)?;
     }
+    one_role(&z)?;
     Ok(z)
+}
+
+/// The load or a regulator counted as a capacitor too would make the rail look better than it is.
+fn one_role(z: &ImpedanceInput) -> Outcome<()> {
+    let regulators = z.regulators.iter().map(|r| (&r.component, "a regulator"));
+    let load = z.load.iter().map(|c| (c, "the load"));
+    let mut other = load.chain(regulators);
+    match other.find(|(c, _)| z.capacitors.iter().any(|x| x.component == **c)) {
+        Some((c, role)) => Err(invalid(format!(
+            "{} is {role} and has values as a capacitor",
+            c.designator
+        ))
+        .hint("null in capacitors takes its values back")),
+        None => Ok(()),
+    }
 }
 
 /// A text or null.

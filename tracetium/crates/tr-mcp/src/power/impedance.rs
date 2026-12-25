@@ -187,11 +187,32 @@ fn input_json(z: &ImpedanceView) -> Map<String, Value> {
     put("capacitors", z.groups.iter().map(group_json).collect());
     put("maybe_capacitors", maybe.collect());
     put("missing", json!(z.blockers));
-    put("notes", json!(z.notes));
+    let mut notes = z.notes.clone();
+    notes.extend(unused(z));
+    put("notes", json!(notes));
     put("free_places", json!(z.places));
     put("offered_parts", json!(z.offered));
     put("proposal_missing", json!(z.proposal_blockers));
     m
+}
+
+/// Parts with values of the user that the reading of the board did not take as capacitors.
+fn unused(z: &ImpedanceView) -> Option<String> {
+    z.read().filter(|_| z.read_fits)?;
+    let found = |name: &str| {
+        let mut parts = z.groups.iter().flat_map(|g| &g.parts);
+        parts.any(|(n, _)| n == name)
+    };
+    let given = z.input.capacitors.iter().filter(|c| !c.left_out);
+    let names = given.map(|c| c.component.designator.as_str());
+    let names: Vec<&str> = names.filter(|n| !found(n)).collect();
+    (!names.is_empty()).then(|| {
+        format!(
+            "Not calculated, because the board does not show a capacitor there: {}. A capacitance_uf makes a part \
+             with pins on both nets one.",
+            names.join(", ")
+        )
+    })
 }
 
 /// Capacitors with the same values: how they were known, and which values are the user's.

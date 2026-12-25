@@ -287,6 +287,19 @@ fn an_unknown_name_is_refused_and_nothing_changes() {
         ),
         (json!({"load": 5}), "load must be a name"),
         (
+            json!({"f_min_hz": 1.5}),
+            "f_min_hz: 1.5 is not a whole number",
+        ),
+        (
+            json!({"capacitors": [{"designators": ["U1"], "capacitance_uf": 100}]}),
+            "U1 is the load and has values as a capacitor",
+        ),
+        (
+            json!({"regulators": [{"designator": "U2"}],
+                "capacitors": [{"designators": ["U2"], "capacitance_uf": 100}]}),
+            "U2 is a regulator and has values as a capacitor",
+        ),
+        (
             json!({"f_min_hz": 100, "f_max_hz": 10}),
             "highest frequency",
         ),
@@ -311,6 +324,22 @@ fn an_unknown_name_is_refused_and_nothing_changes() {
     }
 }
 
+/// Only an ESR does not make a part a capacitor, and the answer says that it is not calculated.
+#[test]
+fn values_of_a_part_that_is_no_capacitor_are_told() {
+    let mut c = Client::new("unused");
+    c.give_all();
+    let more = json!({"rail": "P3V3", "capacitors": [{"designators": ["U2"], "esr_ohm": 0.01}]});
+    c.ok("power_set_impedance", more);
+    let r = c.run(json!({}));
+    let notes = r["notes"].to_string();
+    assert!(
+        notes.contains("does not show a capacitor there: U2."),
+        "{notes}"
+    );
+    assert_eq!(r["result"]["capacitors"], json!(["C1", "C2", "C3", "C4"]));
+}
+
 #[test]
 fn another_load_lets_its_pin_go_and_entries_can_be_removed() {
     let mut c = Client::new("entries");
@@ -331,7 +360,7 @@ fn another_load_lets_its_pin_go_and_entries_can_be_removed() {
     assert_eq!(r["candidates"][0]["capacitance_uf"], json!(1.0));
     let r = c.ok(
         "power_set_impedance",
-        json!({"rail": "P3V3", "load": "C1", "regulators": [{"designator": "U2", "remove": true}],
+        json!({"rail": "P3V3", "load": "U2", "regulators": [{"designator": "U2", "remove": true}],
             "candidates": [{"name": "1u", "remove": true}]}),
     );
     assert_eq!(
@@ -341,7 +370,7 @@ fn another_load_lets_its_pin_go_and_entries_can_be_removed() {
             &r["regulators"],
             &r["candidates"]
         ),
-        (&json!("C1"), &Value::Null, &json!([]), &json!([]))
+        (&json!("U2"), &Value::Null, &json!([]), &json!([]))
     );
 }
 
