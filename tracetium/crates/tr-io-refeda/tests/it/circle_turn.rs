@@ -6,9 +6,14 @@ use tr_io_refeda::pcbdoc::read_pcbdoc_bytes;
 use tr_io_refeda::pcbwrite::write_pcbdoc;
 use tr_model::{mil, Arc, Board, BoardBuilder, ComponentId, Layer, Side};
 
-fn save(tag: &str, board: &Board, bytes: &[u8]) -> Vec<u8> {
-    let name = format!("tr_circle_{tag}_{}.PcbDoc", std::process::id());
-    let path = std::env::temp_dir().join(name);
+/// A file of this test alone: the tests run side by side.
+pub(super) fn temp_file(tag: &str) -> std::path::PathBuf {
+    let (process, thread) = (std::process::id(), std::thread::current().id());
+    std::env::temp_dir().join(format!("tr_circle_{tag}_{process}_{thread:?}.PcbDoc"))
+}
+
+pub(super) fn save(tag: &str, board: &Board, bytes: &[u8]) -> Vec<u8> {
+    let path = temp_file(tag);
     write_pcbdoc(board, bytes, &path).unwrap_or_else(|e| panic!("{tag}: {e}"));
     let out = std::fs::read(&path).unwrap();
     std::fs::remove_file(&path).unwrap();
@@ -16,8 +21,8 @@ fn save(tag: &str, board: &Board, bytes: &[u8]) -> Vec<u8> {
 }
 
 /// The sample board whose first component also owns a full circle and a quarter of one.
-fn with_circle() -> Vec<u8> {
-    let path = std::env::temp_dir().join(format!("tr_circle_s_{}.PcbDoc", std::process::id()));
+pub(super) fn with_circle() -> Vec<u8> {
+    let path = temp_file("sample");
     tr_io_refeda::sample::write_sample_pcbdoc(&path).unwrap();
     let bytes = std::fs::read(&path).unwrap();
     std::fs::remove_file(&path).unwrap();
