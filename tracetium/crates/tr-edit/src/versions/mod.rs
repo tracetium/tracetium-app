@@ -151,9 +151,15 @@ pub(crate) fn sorted(mut v: Vec<Difference>) -> Vec<Difference> {
     v
 }
 
+/// `p - from`, held inside ±`i64::MAX`: a damaged file can name any place.
+pub(crate) fn apart(p: Point, from: Point) -> Point {
+    let d = |p: i64, from: i64| p.saturating_sub(from).max(-i64::MAX);
+    Point::new(d(p.x, from.x), d(p.y, from.y))
+}
+
 /// "moved 2.000 mm".
 pub(crate) fn moved(from: Point, to: Point) -> Detail {
-    let d = to - from;
+    let d = apart(to, from);
     let mm = tr_model::units::to_mm(d.x).hypot(tr_model::units::to_mm(d.y));
     Detail::said(format!("moved {mm:.3} mm"))
 }

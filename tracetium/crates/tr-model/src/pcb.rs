@@ -508,11 +508,12 @@ pub struct Arc {
 }
 
 impl Arc {
+    /// The point of the circle at `deg`; held at the ends of `i64`.
     pub fn point_at(&self, deg: Angle) -> Point {
         let (s, c) = deg.to_radians().sin_cos();
         Point::new(
-            self.center.x + (self.radius as f64 * c).round() as Coord,
-            self.center.y + (self.radius as f64 * s).round() as Coord,
+            (self.center.x).saturating_add((self.radius as f64 * c).round() as Coord),
+            (self.center.y).saturating_add((self.radius as f64 * s).round() as Coord),
         )
     }
     pub fn start_point(&self) -> Point {

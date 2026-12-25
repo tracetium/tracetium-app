@@ -4,7 +4,7 @@
 //! editor. Not compared: snap grids, guides, design rule check options and the data of embedded 3D models (a body
 //! names its model).
 
-use super::{moved, sorted, Change, Detail, Difference, ObjRef};
+use super::{apart, moved, sorted, Change, Detail, Difference, ObjRef};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use tr_model::units::{to_mm, to_refeda};
 use tr_model::{
@@ -73,6 +73,12 @@ impl Item {
 
 fn near(p: Point) -> (i64, i64) {
     (to_refeda(p.x), to_refeda(p.y))
+}
+
+/// The same place inside a component.
+fn close(p: Point, q: Point) -> bool {
+    let d = apart(p, q);
+    d.x.abs() <= TOL && d.y.abs() <= TOL
 }
 
 /// Hundredths of a degree in 0 .. 36000.
@@ -470,6 +476,7 @@ impl<'a> Side<'a> {
             i.field("remove dead copper", yes(s.remove_dead_copper));
             i.field("smallest island", format!("{}", s.min_island_area));
             i.len("smallest neck", s.min_neck);
+            i.field("neck from the rules", yes(s.neck_from_rule));
             i.len("arc tolerance", s.arc_tolerance);
             i.len("outline width", s.outline_width);
             i.field("connection", format!("{:?}", s.connect));
@@ -581,12 +588,8 @@ fn place_details(a: &Item, b: &Item) -> Vec<Detail> {
     if a.places.len() != b.places.len() {
         out.push(Detail::said("outline changed"));
     } else if a.place_key() != b.place_key() {
-        let d = b.at - a.at;
-        let whole = a
-            .places
-            .iter()
-            .zip(&b.places)
-            .all(|(p, q)| ((*q - *p).x - d.x).abs() <= TOL && ((*q - *p).y - d.y).abs() <= TOL);
+        let d = apart(b.at, a.at);
+        let whole = (a.places.iter().zip(&b.places)).all(|(p, q)| close(apart(*q, *p), d));
         if whole {
             out.push(moved(a.at, b.at));
         } else if a.ends.len() == 2 {
@@ -817,10 +820,10 @@ fn compare_parts(
     let at_place = |x: &Item, y: &Item| {
         let Some(place) = place else { return true };
         x.places.len() == y.places.len()
-            && x.places.iter().zip(&y.places).all(|(p, q)| {
-                let d = place(*p) - *q;
-                d.x.abs() <= TOL && d.y.abs() <= TOL
-            })
+            && x.places
+                .iter()
+                .zip(&y.places)
+                .all(|(p, q)| close(place(*p), *q))
             && x.angles.len() == y.angles.len()
             && x.angles.iter().zip(&y.angles).all(|(p, q)| {
                 let square = if x.kind == "Fill" { 90.0 } else { 360.0 };
@@ -858,17 +861,58 @@ fn compare_parts(
     b.iter()
         .for_each(|x| groups.entry(key(x)).or_default().1.push(x));
     let mut out = Vec::new();
-    for ((kind, name), (va, mut vb)) in groups {
+    // A logo has thousands of nameless parts, so each looks only at the parts that can be the same: those in its cell
+    // of the plane or a cell beside it, or on the other side those with its values.
+    type Cell<'x> = (i64, i64, Vec<(&'x str, &'x str)>);
+    let cell = |i: &Item, old: bool| -> (i64, i64) {
+        let p = i.places.first().copied().unwrap_or_default();
+        let p = place.filter(|_| old).map_or(p, |place| place(p));
+        const SIZE: Coord = 2 * TOL;
+        (p.x.div_euclid(SIZE), p.y.div_euclid(SIZE))
+    };
+    fn values(i: &Item, flipped: impl Fn(&str) -> bool) -> Vec<(&str, &str)> {
+        let v = i.fields.iter().map(|(k, v)| (*k, v.as_str()));
+        v.filter(|(k, v)| !v.is_empty() && !flipped(k)).collect()
+    }
+    for ((kind, name), (va, vb)) in groups {
+        let mut cells: HashMap<Cell, Vec<usize>> = HashMap::new();
+        for (k, y) in vb.iter().enumerate() {
+            let (cx, cy) = cell(y, false);
+            let key = match place {
+                Some(_) => (cx, cy, Vec::new()),
+                None => (0, 0, values(y, flipped)),
+            };
+            cells.entry(key).or_default().push(k);
+        }
+        let mut left = vec![true; vb.len()];
         let mut rest: Vec<&Item> = Vec::new();
         for x in va {
-            let hit = Some(rest.len())
-                .filter(|k| vb.get(*k).is_some_and(|y| same(x, y)))
-                .or_else(|| vb.iter().position(|y| same(x, y)));
-            match hit {
-                Some(k) => drop(vb.remove(k)),
-                None => rest.push(x),
+            let keys: Vec<Cell> = match place {
+                Some(_) => {
+                    let (cx, cy) = cell(x, true);
+                    let near = (-1..=1).flat_map(|dx| (-1..=1).map(move |dy| (dx, dy)));
+                    near.map(|(dx, dy)| (cx + dx, cy + dy, Vec::new()))
+                        .collect()
+                }
+                None => vec![(0, 0, values(x, flipped))],
+            };
+            let hit = (keys.iter())
+                .filter_map(|c| cells.get(c)?.iter().find(|k| same(x, vb[**k])).copied())
+                .min();
+            let Some(hit) = hit else {
+                rest.push(x);
+                continue;
+            };
+            left[hit] = false;
+            for c in &keys {
+                if let Some(c) = cells.get_mut(c) {
+                    c.retain(|k| *k != hit);
+                }
             }
         }
+        let vb: Vec<&Item> = (vb.into_iter().zip(left))
+            .filter_map(|(y, left)| left.then_some(y))
+            .collect();
         if rest.is_empty() && vb.is_empty() {
             continue;
         }
@@ -1095,11 +1139,12 @@ const RULE_NOISE: &[&str] = &[
     "UNIQUEID",
 ];
 
-/// The design rules by name, with a detail per value of the record that differs.
+/// The design rules by name (rules of one name by their order), with a detail per value of the record that differs.
 fn rules(a: &Board, b: &Board, out: &mut Vec<Difference>) {
     type Values = BTreeMap<String, String>;
-    let of = |b: &Board| -> BTreeMap<String, Values> {
+    let of = |b: &Board| -> BTreeMap<(String, usize), Values> {
         let mut m = BTreeMap::new();
+        let mut count: HashMap<&str, usize> = HashMap::new();
         for r in b.rules().iter().filter(|r| !r.is_derived()) {
             let mut v: Values = (r.raw.iter())
                 .map(|(k, v)| (k.to_ascii_uppercase(), v.clone()))
@@ -1113,7 +1158,9 @@ fn rules(a: &Board, b: &Board, out: &mut Vec<Difference>) {
                 v.insert("SCOPES".into(), scopes);
                 v.insert("VALUES".into(), format!("{:?}", r.kind));
             }
-            m.insert(r.name.clone(), v);
+            let nth = count.entry(&r.name).or_default();
+            m.insert((r.name.clone(), *nth), v);
+            *nth += 1;
         }
         m
     };
@@ -1139,7 +1186,7 @@ fn rules(a: &Board, b: &Board, out: &mut Vec<Difference>) {
         out.push(Difference {
             change,
             kind: "Design Rule".into(),
-            name: name.clone(),
+            name: name.0.clone(),
             details,
             old: None,
             new: None,
@@ -1244,7 +1291,14 @@ pub fn boards(a: &Board, b: &Board) -> Vec<Difference> {
         };
         let mut details = component_details(cx, cy);
         let turn = cy.rotation - cx.rotation;
-        let place = |p: Point| (p - cx.position + cy.position).rotated(cy.position, turn);
+        let place = |p: Point| {
+            if turn == 0.0 && cx.position == cy.position {
+                return p;
+            }
+            let d = apart(p, cx.position).rotated(Point::ORIGIN, turn);
+            let (x, y) = (cy.position.x, cy.position.y);
+            Point::new(d.x.saturating_add(x), d.y.saturating_add(y))
+        };
         let place: Option<&dyn Fn(Point) -> Point> = (cx.side == cy.side).then_some(&place);
         let (px, py) = (ia.remove(&Some(x)), ib.remove(&Some(y)));
         details.extend(compare_parts(

@@ -4,7 +4,7 @@
 //! They have to be in step with the typed fields: give this module sheets as a file stores them (the caller reads the
 //! edited sheet back from its written form). Not compared: the bytes of embedded pictures.
 
-use super::{moved, sorted, Change, Detail, Difference, ObjRef};
+use super::{apart, moved, sorted, Change, Detail, Difference, ObjRef};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use tr_model::sch::{SchId, SchKind, SchObject, Sheet};
 use tr_model::units::{to_mil, to_refeda};
@@ -236,7 +236,7 @@ fn fields(sheet: &Sheet, o: &SchObject, turned: bool) -> Fields {
             .corner
             .iter()
             .chain(o.points.iter())
-            .map(|p| near(*p - a))
+            .map(|p| near(apart(*p, a)))
             .collect();
         v.push(("shape".into(), Value::Opaque(format!("{shape:?}"))));
     }
@@ -426,7 +426,7 @@ fn compare_units(sa: &Sheet, a: &Unit, sb: &Sheet, b: &Unit) -> Vec<Detail> {
     }
     out.extend(own);
 
-    let rel = |r: &SchObject, c: &SchObject| near(anchor(c) - anchor(r));
+    let rel = |r: &SchObject, c: &SchObject| near(apart(anchor(c), anchor(r)));
     let same = |x: &SchObject, y: &SchObject| {
         fields(sa, x, turned) == fields(sb, y, turned)
             && (turned || placeless(x) || rel(ra, x) == rel(rb, y))

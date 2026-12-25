@@ -207,3 +207,26 @@ fn owners_in_a_circle_do_not_hang() {
     let s = sheet(&r);
     assert_eq!(sheets(&s, &s), []);
 }
+
+/// A damaged file can name any place: the comparison of far objects does not panic.
+#[test]
+fn places_at_the_end_of_the_range_are_compared() {
+    let near = sheet(&records());
+    for (x, y) in [
+        (i64::MIN, i64::MAX),
+        (i64::MAX, i64::MIN),
+        (i64::MIN, i64::MIN),
+    ] {
+        for i in 0..near.objects.len() {
+            let mut far = near.clone();
+            let o = &mut far.objects[i];
+            o.location = Point::new(x, y);
+            if let Some(p) = o.points.first_mut() {
+                *p = Point::new(x, y);
+            }
+            assert_eq!(sheets(&far, &far), [], "{i}");
+            sheets(&near, &far);
+            sheets(&far, &near);
+        }
+    }
+}

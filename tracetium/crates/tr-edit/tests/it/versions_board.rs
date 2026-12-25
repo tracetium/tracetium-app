@@ -389,3 +389,100 @@ fn a_changed_rule_names_its_values() {
     assert_eq!(d.summary(), "Design Rule Clearance GAP 10mil → 8mil");
     assert_eq!(boards(&with("10mil", "TOP"), &with("10mil", "UNKNOWN")), []);
 }
+
+/// Two rules of one name are two rules: a change of the first one is not lost behind the second.
+#[test]
+fn rules_of_one_name_are_compared_one_by_one() {
+    let with = |gaps: &[&str]| {
+        edited(|b| {
+            for gap in gaps {
+                let r = [
+                    ("RULEKIND", "Clearance"),
+                    ("NAME", "Clearance"),
+                    ("GAP", gap),
+                ];
+                let r = r.map(|(k, v)| (k.to_string(), v.to_string()));
+                b.add_rule_record(Some(0), r.to_vec());
+            }
+        })
+    };
+    let d = one(boards(&with(&["10mil", "5mil"]), &with(&["8mil", "5mil"])));
+    assert_eq!(d.summary(), "Design Rule Clearance GAP 10mil → 8mil");
+    let d = one(boards(&with(&["10mil", "5mil"]), &with(&["10mil"])));
+    assert_eq!(d.change, Change::Removed);
+}
+
+#[test]
+fn a_neck_width_taken_from_the_rules_is_a_change() {
+    let d = one(boards(
+        &board(),
+        &edited(|b| {
+            let id = b.board().polygons().iter().next().unwrap().id;
+            b.polygon_mut(id).unwrap().settings.neck_from_rule = true;
+        }),
+    ));
+    assert_eq!(d.summary(), "Polygon POUR neck from the rules no → yes");
+}
+
+/// A damaged file can name any place: a part at the end of the number range is compared like every other.
+#[test]
+fn places_at_the_end_of_the_range_are_compared() {
+    let r1 = |b: &BoardBuilder| b.board().component_by_designator("R1").unwrap().id;
+    let ends = [i64::MIN, -i64::MAX, i64::MAX];
+    for (x, y) in ends.iter().flat_map(|x| ends.map(|y| (*x, y))) {
+        let far = Point::new(x, y);
+        for turn in [0.0, 30.0, 90.0, 180.0, 270.0] {
+            let part = edited(|b| {
+                let c = b.component_mut(r1(b)).unwrap();
+                (c.position, c.rotation) = (far, turn);
+            });
+            assert_eq!(boards(&part, &part), [], "{far:?}");
+            for d in [boards(&board(), &part), boards(&part, &board())] {
+                let d = one(d);
+                assert_eq!((d.change, d.name.as_str()), (Change::Changed, "R1"));
+                assert!(d.summary().contains("moved"), "{}", d.summary());
+            }
+        }
+        // every kind of free object too
+        let all = edited(|b| {
+            let top = Layer::Copper(0);
+            b.add_track(top, far, Point::new(y, x), mm(0.3), None);
+            b.add_via(far, mm(0.6), mm(0.3), None);
+            b.add_arc(top, far, mm(5.0), 0.0, 90.0, mm(0.3), None);
+            b.add_text(Layer::Overlay(Side::Top), far, mm(1.0), "FAR");
+            let ring = Contour::from_points([Point::ORIGIN, far, Point::new(y, 0)]);
+            b.add_polygon("FAR", top, ring, None, PourSettings::default());
+        });
+        assert_eq!(boards(&all, &all), [], "{far:?}");
+        assert_eq!(boards(&board(), &all).len(), 5, "{far:?}");
+        assert_eq!(boards(&all, &board()).len(), 5, "{far:?}");
+    }
+}
+
+/// A logo: thousands of nameless lines of one part, all changed. Each is looked for near its place only.
+#[test]
+fn a_part_with_thousands_of_changed_lines_is_compared_in_time() {
+    let logo = |width: f64, side: Side| {
+        edited(|b| {
+            let c = b.add_component("LOGO", "LOGO", Point::mm(50.0, 40.0), 0.0, side);
+            for i in 0..8000 {
+                let at = Point::mm(f64::from(i % 100) * 0.1, f64::from(i / 100) * 0.1);
+                let to = at + Point::mm(0.05, 0.0);
+                let t = b.add_track(Layer::Overlay(side), at, to, mm(width), None);
+                b.track_mut(t).unwrap().component = Some(c);
+            }
+        })
+    };
+    let (old, new) = (logo(0.1, Side::Top), logo(0.2, Side::Top));
+    let start = std::time::Instant::now();
+    assert_eq!(
+        one(boards(&old, &new)).summary(),
+        "LOGO track: 8000 changed"
+    );
+    let under = logo(0.2, Side::Bottom);
+    let d = one(boards(&old, &under));
+    assert!(d.summary().contains("track: 8000 changed"), "{d:?}");
+    let took = start.elapsed();
+    println!("8000 lines twice: {took:?}");
+    assert!(took.as_secs_f64() < 5.0, "{took:?}");
+}
