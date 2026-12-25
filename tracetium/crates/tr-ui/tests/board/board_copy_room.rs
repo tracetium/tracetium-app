@@ -421,7 +421,16 @@ fn a_target_at_any_angle_is_saved() {
         tr_io_refeda::pcbwrite::write_pcbdoc(&after, &template, &file).unwrap();
         let back = read(&dir.0);
         assert_eq!(on(&back, "MID3"), (2, 1));
-        let differs = tr_io_refeda::pcbwrite::board_difference_by_value(&back, &after);
+        // the writer turns a text once, by the whole turn: the last digit of an angle can differ
+        let even = |b: &Board| {
+            let mut e = BoardBuilder::from_board(b.clone());
+            for t in b.texts().iter() {
+                e.text_mut(t.id).unwrap().rotation = (t.rotation * 1e9).round() / 1e9;
+            }
+            e.build()
+        };
+        let differs =
+            tr_io_refeda::pcbwrite::board_difference_by_value(&even(&back), &even(&after));
         assert_eq!(differs, None, "{angle}");
     }
 }
