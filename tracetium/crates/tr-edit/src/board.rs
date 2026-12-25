@@ -1070,7 +1070,7 @@ impl BoardEditor {
     }
 
     /// Objects among `ids` that Edit › Cut and Copy take to the board clipboard ([`BoardEditor::copy`]; polygon pours
-    /// too since QUEUE Q-023). Cut then removes those of them that are [`BoardEditor::deletable`].
+    /// too). Cut then removes those of them that are [`BoardEditor::deletable`].
     pub fn cuttable(&self, ids: &[ObjectId]) -> Vec<ObjectId> {
         self.free(ids)
     }

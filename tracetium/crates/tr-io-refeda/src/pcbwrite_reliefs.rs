@@ -62,7 +62,7 @@ pub(super) fn renumber(
     forgotten: &HashSet<(Rec, usize)>,
     stats: &mut PcbWriteStats,
 ) -> crate::Result<()> {
-    if st.del_vias.is_empty() {
+    if st.del_vias.is_empty() && forgotten.is_empty() {
         return Ok(());
     }
     let find = |streams: &[(String, Vec<u8>)], key: &str| {
@@ -96,9 +96,9 @@ pub(super) fn renumber(
             let mut pairs = text.trim_end_matches('\0').split('|');
             pairs.find_map(|kv| kv.strip_prefix(key)?.strip_prefix('='))
         };
-        let deleted = match value("OBJECTID") {
-            Some("Pad") => &no_pads,
-            Some("Via") => &st.del_vias,
+        let (rec, deleted) = match value("OBJECTID") {
+            Some("Pad") => (Rec::Pads, &no_pads),
+            Some("Via") => (Rec::Vias, &st.del_vias),
             _ => return Err(unreadable()),
         };
         let index: usize = value("PRIMITIVEINDEX")

@@ -694,7 +694,7 @@ fn new_pad_record(
     before: Option<&Before>,
 ) -> crate::Result<Vec<u8>> {
     let fresh;
-    let (tpl, patch_head) = match masks::pad_source(p, orig, map) {
+    let (tpl, patch_head) = match masks::pad_source(p, recs, orig, map) {
         Ok(Some((ix, patch_head))) => (recs.get(ix).copied(), patch_head),
         none => match before.map(|b| b.pad(p)) {
             Some(Ok(Some(r))) => (Some(r), true),
