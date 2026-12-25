@@ -310,6 +310,15 @@ pub struct SchObject {
     /// so unedited objects round-trip byte for byte. Any edit must clear it ([`SchObject::touch`]). Since 0.3.0.
     #[serde(skip)]
     pub raw: Option<Vec<u8>>,
+    /// The picture of an embedded image as the `Storage` stream holds it behind the name (u32 size + zlib data). It
+    /// goes with every copy, so an image pasted to another sheet is saved there with its picture. `None`: not an
+    /// embedded image, or its file has no picture for it.
+    #[serde(skip)]
+    pub picture: Option<std::sync::Arc<[u8]>>,
+    /// Only in a copy on its way to a sheet and in a library part: the font table that the object's font numbers are
+    /// rows of. The paste looks the fonts up in the table of the target sheet.
+    #[serde(skip)]
+    pub fonts: Option<std::sync::Arc<Vec<SchFont>>>,
     /// Deleted in the editor (tombstone – IDs stay record indices until the file is written; the writer drops it and
     /// renumbers `OwnerIndex`). Readers of the model skip deleted objects ([`Sheet::get`], `of_kind`, `children`).
     #[serde(default)]
@@ -355,6 +364,8 @@ impl SchObject {
             style: 0,
             props: Props::default(),
             raw: None,
+            picture: None,
+            fonts: None,
             deleted: false,
         }
     }
@@ -432,10 +443,22 @@ pub struct SchFont {
     pub rotation: u16,
 }
 
+/// Is `key` a record key that holds a font number (`FontID`, `TextFontID`, `Name_CustomFontID` …)?
+pub fn is_font_key(key: &str) -> bool {
+    let k = key.as_bytes();
+    k.len() >= 6 && k[k.len() - 6..].eq_ignore_ascii_case(b"FontID")
+}
+
 impl SchFont {
+    /// How many fonts a record's table has. Every font has keys of its own, so a damaged count above the number of keys
+    /// is no table of that size.
+    fn count_in(sp: &Props) -> i64 {
+        let n = sp.get_i64("FontIdCount").unwrap_or(0);
+        n.clamp(0, sp.0.len() as i64)
+    }
     /// The sheet font table of a sheet record (`FontIdCount`, `FontName<n>`, `Size<n>`, `Bold<n>` …), 1-based ids.
     pub fn table_from(sp: &Props) -> Vec<SchFont> {
-        let n = sp.get_i64("FontIdCount").unwrap_or(0).max(0);
+        let n = SchFont::count_in(sp);
         (1..=n)
             .map(|i| SchFont {
                 name: sp
@@ -452,7 +475,7 @@ impl SchFont {
     }
     /// Append this font to a sheet record's font table; returns its new 1-based id.
     pub fn append_to(&self, sp: &mut Props) -> u16 {
-        let n = sp.get_i64("FontIdCount").unwrap_or(0).max(0) + 1;
+        let n = SchFont::count_in(sp) + 1;
         sp.set("FontIdCount", n.to_string());
         sp.set(&format!("Size{n}"), self.size.to_string());
         if self.rotation != 0 {

@@ -18,6 +18,7 @@ pub mod board;
 mod contacts;
 mod font_paste;
 pub mod junctions;
+mod picture_paste;
 pub mod was;
 pub mod wiring;
 pub use assembly::{AssemblyCommand, AssemblyEditor, AssemblyTxn};
@@ -823,6 +824,7 @@ impl SheetEditor {
     /// Clipboard copy: the objects with their descendants, owners re-expressed as positions inside the returned list
     /// (`owner = Some(SchId(k))` = the k-th clipboard object). Top-level objects come first.
     pub fn copy(&self, ids: &[SchId]) -> Vec<SchObject> {
+        let fonts = std::sync::Arc::new(self.sheet.fonts.clone());
         let idx: Vec<usize> = self.with_descendants(ids).into_iter().collect();
         let pos: std::collections::HashMap<SchId, usize> = idx
             .iter()
@@ -833,18 +835,27 @@ impl SheetEditor {
             .map(|i| {
                 let mut o = self.sheet.objects[*i].clone();
                 o.owner = o.owner.and_then(|w| pos.get(&w).map(|k| SchId(*k as u32)));
+                o.fonts = Some(fonts.clone());
                 o
             })
             .collect()
     }
 
-    /// Paste clipboard objects moved by `offset` as ONE step; returns the new IDs of the top-level objects.
+    /// Paste clipboard objects moved by `offset` as ONE step; returns the new IDs of the top-level objects. Objects from
+    /// another sheet or a library bring their fonts and pictures along.
     pub fn paste(&mut self, clip: &[SchObject], offset: Point, label: &str) -> Vec<SchId> {
         let base = self.sheet.objects.len();
         let mut changes = Vec::new();
         let mut tops = Vec::new();
+        let mut fonts = font_paste::Target::of(&self.sheet);
+        let names = picture_paste::new_names(&self.sheet, clip);
         for (k, o) in clip.iter().enumerate() {
             let mut n = o.clone();
+            if let Some(name) = names.get(&k) {
+                n.props.set("FileName", name);
+                n.touch();
+            }
+            fonts.take(&mut n);
             n.id = SchId((base + k) as u32);
             n.owner = o.owner.map(|w| SchId(base as u32 + w.0));
             n.deleted = false;
@@ -854,6 +865,11 @@ impl SheetEditor {
             }
             self.sheet.objects.push(n.clone());
             changes.push((base + k, None, Some(n)));
+        }
+        if let Some(after) = fonts.grown(&self.sheet) {
+            let before = self.sheet.objects[0].clone();
+            self.apply(0, Some(after.clone()));
+            changes.insert(0, (0, Some(before), Some(after)));
         }
         self.push(Txn {
             label: label.to_string(),

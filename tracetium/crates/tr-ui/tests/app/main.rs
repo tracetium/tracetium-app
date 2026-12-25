@@ -37,6 +37,7 @@ mod connections;
 mod connections_q093;
 mod connections_q123;
 mod context_menu_q178;
+mod copy_between_sheets;
 mod create_lib_symbol;
 mod cross_map;
 mod cross_probe;

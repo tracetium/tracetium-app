@@ -317,17 +317,8 @@ impl TracetiumApp {
             return Err("place the copy on the cursor first, or press Esc".into());
         }
         let notes = match file::read(path)? {
-            Snippet::Sheet(sheet, images) => {
-                // the images of the target are only of interest when the snippet has some
-                let there: BTreeSet<String> = if images.is_empty() {
-                    BTreeSet::new()
-                } else {
-                    p.embedded_images(&doc)
-                        .into_iter()
-                        .map(|i| i.file_name)
-                        .collect()
-                };
-                let (objs, fonts, notes) = file::sheet_clip(*sheet, &images, &there)?;
+            Snippet::Sheet(sheet) => {
+                let (objs, fonts, notes) = file::sheet_clip(*sheet)?;
                 self.clipboard.set(objs, None);
                 self.clipboard.fonts = fonts;
                 let id = egui::Id::new(("sstamp_paste", doc.as_str()));
