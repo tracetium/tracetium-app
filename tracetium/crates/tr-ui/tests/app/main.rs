@@ -116,6 +116,7 @@ mod placement_tab_sheet;
 mod placement_tab_wire;
 mod pnp_variants_reference;
 mod power_port_styles;
+mod power_sheet_measured;
 mod prjend;
 mod project_windows;
 mod properties;
