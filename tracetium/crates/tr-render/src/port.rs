@@ -1,5 +1,4 @@
-//! The look of a sheet port (record 18; QUEUE Q-228 phase 2, owner click-through 2026-11-21: "direction not kept,
-//! width wrong, text alignment wrong").
+//! The look of a sheet port (record 18; before: "direction not kept, width wrong, text alignment wrong").
 //!
 //! Measured in the reference (scratch sheet of 44 ports: Style 0…6 × I/O type 0…3, widths 500…2000 mil, the three
 //! alignments, four ports with one wire on one end; vector export + captures agree, ±3 mil):

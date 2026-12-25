@@ -1,4 +1,4 @@
-//! QUEUE Q-229 Ph1 (acceptance A): text frame layout in sheet units against the RefEDA measurement Kind 7.
+//! Text frame layout in sheet units against the RefEDA measurement Kind 7.
 //!
 //! Synthetic frame zoo "TFZOO" = the geometry of the measured scratch sheet (16 text frames, generic test strings, no
 //! private data). Expected line texts, baselines and line starts are the Smart PDF lines of that measurement (sheet mil;
@@ -228,7 +228,7 @@ fn lay(c: &Case, serif: &FaceMetrics, sans: &FaceMetrics) -> Layout {
 }
 
 /// Every TFZOO frame: line texts exactly as RefEDA's, baselines ±1.5 mil, line start Left ±1.5 / Centre ±5 /
-/// Right ±7 mil (spec Q-229 §5 A), each plus the reference PDF's rounding [`PDF_GRID_HALF`]. Returns the worst deviations for the evidence.
+/// Right ±7 mil, each plus the reference PDF's rounding [`PDF_GRID_HALF`]. Returns the worst deviations for the evidence.
 fn check(serif: &FaceMetrics, sans: &FaceMetrics, label: &str) {
     let (mut worst_y, mut worst_x, mut worst_over) = (0.0f64, [0.0f64; 3], 0.0f64);
     for c in zoo() {
@@ -410,7 +410,7 @@ fn hard_breaks_and_empty_text() {
 #[test]
 fn descent_metric_is_the_hhea_descender() {
     // RefEDA label (justification 0): baseline = Location.y + 19.4 mil for Times 10 (Kind 8) = the face's descent;
-    // the hhea descender of the Times-compatible face gives 0.216 em = 19.4 mil (used by the label anchor, Ph4)
+    // the hhea descender of the Times-compatible face gives 0.216 em = 19.4 mil (used by the label anchor)
     let serif = FaceMetrics::from_ttf(SERIF, 0).unwrap();
     let d = serif.descender_em() * em_mil(10.0);
     assert!((d - 19.4).abs() <= 1.0, "descent {d} mil");

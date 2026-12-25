@@ -35,6 +35,8 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: toolchain (rust-toolchain.toml pins the compiler)
         run: rustup show active-toolchain || rustup toolchain install; rustup component add rustfmt clippy
+      - name: self-test of the script that runs the tests
+        run: python3 tools/test_ci_cargo_test.py
       - name: fmt
         run: cargo fmt --all --check
       - name: clippy

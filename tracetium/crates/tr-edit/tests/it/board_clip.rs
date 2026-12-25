@@ -1,4 +1,4 @@
-//! Board clipboard (RUNBOOK §4g gap 7): copy / paste of free tracks, arcs, vias and pads – geometry, span and nets
+//! Board clipboard: copy / paste of free tracks, arcs, vias and pads – geometry, span and nets
 //! (by name) kept, one undo step.
 use tr_edit::BoardEditor;
 use tr_model::{mm, BoardBuilder, Layer, ObjectId, Point};
@@ -157,7 +157,7 @@ fn next_free_designator_counts_up() {
     assert_eq!(tr_edit::next_free_designator("U10", &taken), "U11");
 }
 
-/// QUEUE Q-022 (P-pcb-0514, KB-0078): Edit › Paste Special – Paste on current layer moves single-layer free copies
+/// P-pcb-0514, KB-0078: Edit › Paste Special – Paste on current layer moves single-layer free copies
 /// onto the current layer (off copper: no net; vias keep their span), Keep net name off pastes copper without nets,
 /// Duplicate designator keeps the copied designator (and its designator text); one undo step each; the default
 /// options equal the plain paste; `missing_nets` names the nets the target board lacks.
@@ -268,7 +268,7 @@ fn paste_special_layer_nets_and_duplicate_designator() {
     assert_eq!(clip.missing_nets(&other.board), vec!["GND".to_string()]);
 }
 
-/// QUEUE Q-059 (P-pcb-0514, KB-0078): Paste Special › Keep net name creates the nets the target board lacks (plain
+/// P-pcb-0514, KB-0078: Paste Special › Keep net name creates the nets the target board lacks (plain
 /// paste does not), Add to component class puts each pasted component into the user classes of its original
 /// (created on a board without them, never the reference tool's own classes); undo takes nets and members back.
 #[test]

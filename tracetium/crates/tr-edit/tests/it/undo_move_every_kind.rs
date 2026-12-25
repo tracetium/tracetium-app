@@ -294,7 +294,13 @@ fn undo_of_a_board_move_restores_every_field_of_every_object_kind() {
     let mut moved_any = 0;
     for (k, id) in ids.iter().enumerate() {
         for d in deltas(k as u64 + 1, 12) {
+            let depth = ed.undo_depth();
             ed.move_by(&[*id], d, "Move");
+            // a free 3D body stays where it is (Q-473: the file writer cannot save a moved one)
+            if original.kind_of(*id) == Some(ObjKind::Body) {
+                assert_eq!((ed.undo_depth(), &ed.board), (depth, &original));
+                continue;
+            }
             if ed.board != original {
                 moved_any += 1;
             }

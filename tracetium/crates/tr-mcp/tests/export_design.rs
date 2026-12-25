@@ -445,3 +445,40 @@ fn the_mcp_tool_answers_the_export_data() {
     assert_eq!(got, want);
     assert!(got["sheets"][0].get("tiles").is_none());
 }
+
+/// Q-383: the texts no file stores are in the export as the window shows them, and two sheets of one name in two
+/// folders have their own path.
+#[test]
+fn system_texts_are_exported_with_each_sheets_own_path() {
+    let prj = sample("systexts");
+    let dir = prj.parent().unwrap().to_path_buf();
+    let record = "|RECORD=4|Location.X=100|Location.Y=500|Color=8388608|FontID=1|Text=";
+    let records = [
+        format!("{record}=DocumentFullPathAndName"),
+        format!("{record}=ProjectName+' '+VariantName"),
+    ];
+    for folder in ["a", "b"] {
+        std::fs::create_dir_all(dir.join(folder)).unwrap();
+        tr_io_refeda::sample::write_schdoc_records(
+            &dir.join(folder).join("Power.SchDoc"),
+            &records.each_ref().map(String::as_str),
+        )
+        .unwrap();
+    }
+    std::fs::write(
+        &prj,
+        "[Design]\r\nVersion=1.0\r\n[Document1]\r\nDocumentPath=a\\Power.SchDoc\r\n\
+         [Document2]\r\nDocumentPath=b\\Power.SchDoc\r\n",
+    )
+    .unwrap();
+    let mut app = TracetiumApp::new();
+    app.open_project(&prj).unwrap();
+    let d = design_json(&mut app).unwrap();
+    for (i, folder) in ["a", "b"].into_iter().enumerate() {
+        let texts = &d["sheets"][i]["texts"];
+        assert_eq!(texts[0]["text"], "=DocumentFullPathAndName");
+        let path = dir.join(folder).join("Power.SchDoc");
+        assert_eq!(texts[0]["shown"], path.display().to_string());
+        assert_eq!(texts[1]["shown"], "Demo.PrjPcb [No Variations]");
+    }
+}

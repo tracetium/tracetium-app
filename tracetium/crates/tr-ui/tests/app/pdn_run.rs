@@ -10,14 +10,14 @@ use egui_kittest::Harness;
 use tr_edit::BoardEditor;
 use tr_model::units::{mm, Point};
 use tr_model::{Board, Layer, ObjectId};
-use tr_pdn::NetKey;
+use tr_pdn::{CancelToken, NetKey};
 use tr_pdn_tree::edit::{candidates, Part};
-use tr_pdn_tree::settings::{Limit, NetRole, PowerNetwork};
+use tr_pdn_tree::settings::{Detail, Limit, NetRole, PowerNetwork};
 use tr_render::power_map::MapKind;
 use tr_ui::pdn::change::{Change, Field};
 use tr_ui::pdn::results::NO_RESULT;
-use tr_ui::pdn::run::{Analysis, WayOut};
-use tr_ui::pdn::tables::Kind;
+use tr_ui::pdn::run::{analyse, Analysis, Stage, WayOut};
+use tr_ui::pdn::tables::{Kind, Tables};
 use tr_ui::pdn::view::Step;
 use tr_ui::TracetiumApp;
 
@@ -182,7 +182,35 @@ fn the_tables_show_the_result() {
         .iter()
         .filter(|r| r.cells[0].text.starts_with("Via "));
     assert_eq!(free.count(), 4);
+    // J1 sits on top, so its leads are soldered on the bottom: the supply reaches the track on top through the
+    // plating of J1.1. By hand: the track is 50 mm by 2 mm, 25 squares of 0.49 mOhm (35 um at 20 C), plus 0.34 mOhm in
+    // the 1 mm hole; the way through the fills is 2 x 3.75 squares plus four 0.4 mm vias side by side, 3.9 mOhm; U1.1
+    // and U1.2 are one pin, so the track carries 2 A x 3.9 / (12.6 + 3.9) = 0.47 A and the hole drops 0.16 mV
     let pin = vias
+        .rows
+        .iter()
+        .find(|r| r.cells[0].text == "J1.1")
+        .unwrap();
+    let texts: Vec<&str> = pin.cells.iter().map(|c| c.text.as_str()).collect();
+    assert_eq!(texts[3..], ["473.6 mA", "-160 µV", "OK (estimate)"]);
+    // a hole whose soldered layer is not known still holds the pin at one potential and is not checked
+    let a = done(&h);
+    let mut problem = a.problem.clone();
+    for t in problem.nets.iter_mut().flat_map(|n| n.terminals.iter_mut()) {
+        t.soldered = None;
+    }
+    let mut unknown = Analysis {
+        board: a.board.clone(),
+        inputs: a.inputs.clone(),
+        problem,
+        result: a.result.clone(),
+        layers: a.layers.clone(),
+        tables: Default::default(),
+    };
+    unknown.tables = Tables::new(&unknown);
+    let pin = unknown
+        .tables
+        .get(Kind::Vias)
         .rows
         .iter()
         .find(|r| r.cells[0].text == "J1.1")
@@ -232,7 +260,15 @@ fn a_broken_limit_is_named_with_its_place() {
     run(&mut h, "Run Analysis");
     assert!(!done(&h).result.violations.is_empty());
     let text = messages(&h);
-    assert!(text.contains("[Error] P3V3: Via current 37"), "{text}");
+    // the hole of J1.1 first (473.6 mA, see the_tables_show_the_result), then the vias beside the fills, which share
+    // the other 1.53 A
+    assert!(
+        text.contains(
+            "[Error] P3V3: Via current 473.6 mA is over 100 mA, Top Layer at (4.000, 23.000)"
+        ),
+        "{text}"
+    );
+    assert!(text.contains("[Error] P3V3: Via current 38"), "{text}");
     assert!(text.contains("is over 100 mA"), "{text}");
     click(&mut h, "Vias");
     let row = done(&h).tables.get(Kind::Vias).row_text(0);
@@ -256,9 +292,18 @@ fn a_broken_limit_is_named_with_its_place() {
         h.step();
     }
     h.run_steps(6);
+    // the first row is the hole of J1.1: the jump selects the pad's component, as a jump to any pad does
     let p = h.state().project.as_ref().unwrap();
-    assert_eq!(p.board_selection.get(DOC), Some(&place.objects));
     assert_eq!(place.objects.len(), 1);
+    let b = p.boards.get(DOC).unwrap().as_ref().unwrap().board();
+    let j1 = b
+        .pad(tr_model::PadId(place.objects[0].0))
+        .and_then(|x| x.component);
+    assert!(j1.is_some());
+    assert_eq!(
+        p.board_selection.get(DOC),
+        Some(&vec![ObjectId(j1.unwrap().0)])
+    );
 
     for i in 0..3 {
         change(&mut h, Change::Limit(i, Limit::Off));
@@ -352,6 +397,41 @@ fn a_cancelled_run_leaves_the_result() {
     assert!(messages(&h).contains("cancelled"));
 }
 
+/// X2: a cancel reaches the solver at work, which ends early instead of calculating to its end for nobody.
+#[test]
+fn timing_a_cancel_ends_the_solver_early() {
+    use std::time::{Duration, Instant};
+    let mut h = ready("cancel-solver");
+    run(&mut h, "Run Analysis");
+    let a = done(&h);
+    let (board, mut inputs) = (a.board.clone(), a.inputs.clone());
+    inputs.detail = Detail::Fine;
+    // the time from the start of the solver to the answer
+    let solve = |cancel_after: Option<Duration>| {
+        let token = CancelToken::new();
+        let start = std::cell::Cell::new(None);
+        let answer = analyse(board.clone(), inputs.clone(), &token, &|stage| {
+            if stage != Stage::Solve {
+                return;
+            }
+            start.set(Some(Instant::now()));
+            if let Some(wait) = cancel_after {
+                let token = token.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(wait);
+                    token.cancel();
+                });
+            }
+        });
+        (answer.is_some(), start.get().unwrap().elapsed())
+    };
+    let (answered, whole) = solve(None);
+    assert!(answered);
+    let (answered, cut) = solve(Some(whole / 20));
+    assert!(!answered);
+    assert!(cut < whole / 2, "whole {whole:?}, cancelled {cut:?}");
+}
+
 /// X4: a change of the board or of an input marks the result, Undo to what was calculated takes the mark away.
 #[test]
 fn a_change_marks_the_result_until_it_is_undone() {
@@ -408,8 +488,8 @@ fn the_map_follows_the_choice_and_the_layer() {
     assert_eq!(layers(&h), [1]);
     click(&mut h, "All Layers");
     assert_eq!(layers(&h), [1, 0]);
-    // the four vias, not the holes of the three component pins
-    assert_eq!(map(&h).unwrap().vias.len(), 4);
+    // the four vias and the holes of the three component pins, whose soldered layer is known: their plating is solved
+    assert_eq!(map(&h).unwrap().vias.len(), 7);
     click(&mut h, "Current Density");
     assert_eq!(map(&h).unwrap().kind, MapKind::CurrentDensity);
     assert!(has(&h, "Peak at a corner depends on Detail."));

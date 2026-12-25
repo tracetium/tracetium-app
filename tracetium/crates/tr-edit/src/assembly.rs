@@ -1,4 +1,4 @@
-//! Undo / redo for the multi-board assembly document (`.TrMbd`, QUEUE Q-215 phase 2, spec §7b.2).
+//! Undo / redo for the multi-board assembly document (`.TrMbd`).
 //!
 //! An edit is a **transaction**: a label (shown by Edit › Undo / Redo) and a list of commands. Commands carry the
 //! objects they add or take out, never a snapshot of the whole assembly – an assembly with many pin maps stays cheap

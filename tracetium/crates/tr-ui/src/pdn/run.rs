@@ -5,13 +5,13 @@
 //! shown as it is.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use tr_conn::Netlist;
 use tr_model::{Board, NetId, ObjectId, PadId};
 use tr_pdn::{
-    Assumption, DcProblem, DcResult, Device, DeviceId, LayerIndex, NetKey, PdnError, PinRef,
+    Assumption, CancelToken, DcProblem, DcResult, Device, DeviceId, LayerIndex, NetKey, PdnError,
+    PinRef,
 };
 use tr_pdn_extract::{ExtractOptions, Extractor, Finding, Plating};
 use tr_pdn_tree::settings::{Copper, Detail, Limits, NetRole, PowerDevice, PowerNetwork};
@@ -234,15 +234,15 @@ fn layer_names(b: &Board) -> Vec<String> {
     copper.collect()
 }
 
-/// Calculates. `None`: cancelled. The solver itself does not stop half-way: a cancel during [`Stage::Solve`] drops its
-/// result when it is done.
+/// Calculates. `None`: cancelled. The solver looks at `cancel` too; reading the board and making the tables, each short
+/// beside the solver, run to their end.
 pub fn analyse(
     board: Arc<Board>,
     inputs: Inputs,
-    cancel: &AtomicBool,
+    cancel: &CancelToken,
     stage: &dyn Fn(Stage),
 ) -> Option<Result<Analysis, RunError>> {
-    let stopped = || cancel.load(Ordering::Relaxed);
+    let stopped = || cancel.is_cancelled();
     stage(Stage::Copper);
     let (problem, notes) = match copper(&board, &inputs, &stopped)? {
         Ok(p) => p,
@@ -252,7 +252,7 @@ pub fn analyse(
         return None;
     }
     stage(Stage::Solve);
-    let solved = tr_pdn::solve_dc(&problem);
+    let solved = tr_pdn::solve_dc_cancellable(&problem, cancel);
     if stopped() {
         return None;
     }

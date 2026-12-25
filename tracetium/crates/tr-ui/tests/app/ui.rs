@@ -179,9 +179,10 @@ fn ctrl_double_click_on_sheet_symbol_opens_the_child_sheet() {
         .unwrap()
         .sheet
         .clone();
+    let symbol = tr_ui::sheet_hierarchy::pick(&sheet, view.to_world(center), 0).unwrap();
     assert_eq!(
-        tr_ui::project::sheet_symbol_target(&sheet, view.to_world(center)).as_deref(),
-        Some("Child.SchDoc")
+        tr_ui::sheet_hierarchy::child_file(&sheet, symbol),
+        "Child.SchDoc"
     );
     double_click_at(&mut h, center, egui::Modifiers::CTRL);
     assert!(
@@ -1357,7 +1358,7 @@ fn board_select_drag_undo_redo_and_save() {
     assert_eq!(bp, pads2);
 }
 
-/// R3 flip: L while dragging a part flips it to the other side (mirrored about its reference point, pads to the
+/// R3 flip: L while dragging a part flips it to the other side (mirrored about the cursor, pads to the
 /// bottom copper, designator mirrored on the bottom overlay); the drag goes on; Edit › Undo Flip; File › Save writes
 /// it and the re-read board has the part on the bottom; L without a drag stays View Configuration.
 #[test]
@@ -1427,9 +1428,11 @@ fn board_flip_part_with_l_while_dragging_and_save() {
     let b1 = board(&h);
     let c1 = b1.component(c0.id).unwrap().clone();
     assert_eq!(c1.side, Side::Bottom, "L flipped the part");
-    assert_eq!(
-        c1.position.x, c0.position.x,
-        "mirrored about its own reference point"
+    // measured: mirrored about the cursor, which is at 570 mil = 14.478 mm, 14.5 on the grid
+    assert!(
+        (c0.position.x + c1.position.x - 2 * tr_model::units::mm(14.5)).abs() <= 254,
+        "mirrored about the cursor: {}",
+        c1.position.x
     );
     assert_ne!(
         c1.position.y, c0.position.y,

@@ -13,6 +13,7 @@ use crate::messages::{self, Message, Target};
 use tr_model::sch::{DocKind, SchId, SchKind, SchObject, Sheet};
 use tr_model::units::{mil, to_mm, Point, Rect};
 use tr_render::pick;
+use tr_render::sheet::with_system_texts;
 
 /// Most rows one search lists in Messages; the rest is counted in a row of its own.
 pub const MAX_ROWS: usize = 1000;
@@ -530,6 +531,7 @@ impl crate::TracetiumApp {
         let mut first = None;
         let mut errors = Vec::new();
         for d in &docs {
+            let texts = p.system_texts(d, self.variant.as_deref());
             let sheet = match p.load(d) {
                 Ok(s) => s,
                 Err(e) => {
@@ -537,9 +539,10 @@ impl crate::TracetiumApp {
                     continue;
                 }
             };
-            let (hits, skipped): (Vec<Hit>, Vec<Hit>) = find_in_sheet(sheet, &q)
-                .into_iter()
-                .partition(|h| q.hidden || !h.hidden);
+            let (hits, skipped): (Vec<Hit>, Vec<Hit>) =
+                with_system_texts(texts, || find_in_sheet(sheet, &q))
+                    .into_iter()
+                    .partition(|h| q.hidden || !h.hidden);
             unseen += skipped.len();
             sheets += usize::from(!hits.is_empty());
             found += hits.len();
