@@ -21,6 +21,7 @@ pub mod junctions;
 mod place_line;
 pub mod libupdate;
 pub mod paste_array;
+pub mod versions;
 pub mod was;
 pub mod wiring;
 pub use assembly::{AssemblyCommand, AssemblyEditor, AssemblyTxn};

@@ -344,7 +344,7 @@ fn tint(s: &mut Shape, col: Color32) {
 pub(super) fn ground(v: &Version) -> Color32 {
     match &v.content {
         Content::Board(..) => tr_render::board::board_background(),
-        Content::Sheet(s) => tr_render::sheet::paper_color(s),
+        Content::Sheet(s) => tr_render::sheet::paper_colour(s),
     }
 }
 
