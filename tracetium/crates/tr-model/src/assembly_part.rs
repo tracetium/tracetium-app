@@ -3,6 +3,7 @@
 //!
 //! * One file may be used by several entries (four equal wheels), each with its own ID, designator and placement.
 //! * The placement is that of a board: `p_assembly = rotation · p_file + origin`, millimetres of the STEP file.
+//! * Cables end at a part in its own connectors ([`crate::assembly_part_connector`]).
 //! * The look belongs to the entry: one colour for the whole part instead of those in the file, and how opaque it is.
 
 use std::collections::BTreeSet;
@@ -10,6 +11,7 @@ use std::collections::BTreeSet;
 use crate::assembly::{
     check_path, check_text, Assembly, AssemblyError, ErrorKind, Fault, Transform,
 };
+use crate::assembly_part_connector::{self, PartConnector};
 use crate::our_id::{self, IdKind, IdSource, OurId};
 
 /// How opaque a part is when nothing else is said, percent.
@@ -28,6 +30,8 @@ pub struct PartUse {
     pub colour: Option<[u8; 3]>,
     /// 1 (nearly invisible) to [`OPAQUE`], percent.
     pub opacity: u8,
+    /// Where cables end at the part, in the user's order.
+    pub connectors: Vec<PartConnector>,
 }
 
 impl PartUse {
@@ -44,6 +48,7 @@ impl PartUse {
             transform: Transform::IDENTITY,
             colour: None,
             opacity: OPAQUE,
+            connectors: Vec::new(),
         }
     }
 
@@ -68,7 +73,7 @@ impl PartUse {
         if !(1..=OPAQUE).contains(&self.opacity) {
             return value("opacity", format!("must be 1 to {OPAQUE}"));
         }
-        None
+        assembly_part_connector::fault(&self.connectors)
     }
 }
 
@@ -136,18 +141,33 @@ impl Assembly {
     }
 
     pub fn remove_part(&mut self, id: OurId) -> Result<PartUse, AssemblyError> {
-        self.parts.remove(&id).ok_or_else(|| {
+        self.not_plugged(id, None)?;
+        self.take_part(id)
+    }
+
+    fn put_part(&mut self, entry: PartUse) {
+        let id = entry.id;
+        let connectors = entry.connectors.iter().map(|c| (c.id(), id));
+        self.part_connectors.extend(connectors);
+        self.parts.insert(id, entry);
+    }
+
+    fn take_part(&mut self, id: OurId) -> Result<PartUse, AssemblyError> {
+        let entry = self.parts.remove(&id).ok_or_else(|| {
             Fault::new(ErrorKind::UnknownReference, "", "no such part").at("parts", Some(id))
-        })
+        })?;
+        for c in &entry.connectors {
+            self.part_connectors.remove(&c.id());
+        }
+        Ok(entry)
     }
 
     /// Replaces a part entry by another state of it (same ID). A refusal changes nothing.
     pub fn set_part(&mut self, entry: PartUse) -> Result<(), AssemblyError> {
         let id = entry.id;
-        let old = self.remove_part(id)?;
-        self.restore_part(entry).inspect_err(|_| {
-            self.parts.insert(id, old);
-        })
+        self.not_plugged(id, Some(&entry))?;
+        let old = self.take_part(id)?;
+        self.restore_part(entry).inspect_err(|_| self.put_part(old))
     }
 
     /// Adds an entry whose designator the caller already knows to be free (the reader keeps its own set).
@@ -162,14 +182,28 @@ impl Assembly {
                 format!("{} is used twice", entry.id),
             ));
         }
-        self.parts.insert(entry.id, entry);
+        let twice = |c: &&PartConnector| self.part_connectors.contains_key(&c.id());
+        if let Some(c) = entry.connectors.iter().find(twice) {
+            return Err(Fault::new(
+                ErrorKind::DuplicateId,
+                "connectors",
+                format!("{} is used twice", c.id()),
+            ));
+        }
+        self.put_part(entry);
         Ok(())
     }
 
     /// The part list of [`Assembly::validate`].
     pub(crate) fn validate_parts(&self) -> Result<(), AssemblyError> {
         let mut names = BTreeSet::new();
+        let mut ids = BTreeSet::new();
         for entry in self.parts.values() {
+            if let Some(c) = entry.connectors.iter().find(|c| !ids.insert(c.id())) {
+                let why = format!("{} is used twice", c.id());
+                let fault = Fault::new(ErrorKind::DuplicateId, "connectors", why);
+                return Err(fault.at("parts", Some(entry.id)));
+            }
             let fault = entry.fault().or_else(|| {
                 (!names.insert(entry.designator.as_str()))
                     .then(|| duplicate_designator(&entry.designator))

@@ -2,7 +2,7 @@
 //! is and where its wires lie in it. The way in between is found elsewhere (`tr_3d::route`); nothing here is stored.
 //!
 //! * A cable runs between two connectors of a harness that wires join, when both are plugged into a board that is
-//!   read. A harness with three connectors has up to three cables. A wire with a free end is not in one.
+//!   read or into a connector of a mechanical part. A harness with three connectors has up to three cables. A wire with a free end is not in one.
 //! * A cable leaves its connector straight away from the side of the board the connector is on, in the middle of the
 //!   pins its wires go to. An angled connector is not recognised.
 //! * A wire is as thick as its file says; else as its conductor needs with an insulation of 0.3 mm; else 1.6 mm.
@@ -131,6 +131,20 @@ fn pin_place(
     Some(t.apply_mm([to_mm(p[0]), to_mm(p[1]), z]))
 }
 
+/// The end of wire `n` at a connector whose pins have no places of their own (one of a mechanical part): the wires lie
+/// side by side.
+fn beside(exit: &Exit, n: usize, radii: &[f64]) -> [f64; 3] {
+    let out = exit.out;
+    // across the direction the cable leaves in, level where that is possible
+    let across = match out[0].hypot(out[1]) {
+        flat if flat > 1e-3 => [-out[1] / flat, out[0] / flat, 0.0],
+        _ => [1.0, 0.0, 0.0],
+    };
+    let width: f64 = radii.iter().sum();
+    let middle = 2.0 * radii[..n].iter().sum::<f64>() + radii[n] - width;
+    [0, 1, 2].map(|k| exit.at[k] + across[k] * middle)
+}
+
 /// The place where a cable with wires to `pins` leaves connector reference `connector`.
 fn exit(
     asm: &Assembly,
@@ -138,6 +152,16 @@ fn exit(
     connector: OurId,
     pins: &[&str],
 ) -> Option<Exit> {
+    if let Some((part, c)) = asm.part_connector(connector) {
+        let unit = |v: i64| v as f64 / ROTATION_ONE as f64;
+        let turn = &part.transform.rotation;
+        let out = c.out().map(unit);
+        return Some(Exit {
+            connector,
+            at: part.transform.apply_mm(c.at.map(to_mm)),
+            out: [0, 1, 2].map(|i| (0..3).map(|k| unit(turn[i][k]) * out[k]).sum()),
+        });
+    }
     let c = asm.connector(connector)?;
     let facts = boards.get(&c.board())?.as_ref().ok()?;
     let seat = facts.seat(&c.designator)?;
@@ -203,10 +227,11 @@ pub fn runs(
             let (Some(first), Some(second)) = (end(0), end(1)) else {
                 continue;
             };
-            let place = |exit: &Exit, pin: &str| {
-                pin_place(asm, boards, exit.connector, pin).unwrap_or(exit.at)
-            };
             let radii: Vec<f64> = wires.iter().map(|w| wire_radius(w)).collect();
+            let place = |exit: &Exit, wire: usize, pin: &str| {
+                let on_board = pin_place(asm, boards, exit.connector, pin);
+                on_board.unwrap_or_else(|| beside(exit, wire, &radii))
+            };
             let (places, radius) = bundle(&radii);
             let name = |id: OurId| harness.connector(id).map_or("?", |c| c.designator.as_str());
             let [a, b] = connectors;
@@ -227,7 +252,7 @@ pub fn runs(
                     .zip(&radii)
                     .enumerate()
                     .map(|(i, ((w, offset), radius))| Strand {
-                        pins: [place(&first, pins[0][i]), place(&second, pins[1][i])],
+                        pins: [place(&first, i, pins[0][i]), place(&second, i, pins[1][i])],
                         wire: w.id,
                         colour: w.colour.clone(),
                         offset,

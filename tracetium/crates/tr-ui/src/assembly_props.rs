@@ -391,6 +391,9 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut AssemblyDoc) {
     } else {
         ui.strong(format!("Board {}", shown.designator));
     }
+    if part {
+        crate::assembly_part_connectors::section(ui, doc, id);
+    }
     crate::inspector_section(ui, "PLACEMENT");
     egui::Grid::new("assembly_board_placement")
         .num_columns(4)

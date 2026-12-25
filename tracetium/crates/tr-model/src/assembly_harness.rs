@@ -1,9 +1,9 @@
 //! Harnesses in a multi-board assembly: an entry of the assembly refers to a harness file (`.TrHar`,
-//! [`crate::harness`]) and says which connector of the harness is plugged into which connector of a board, and the way
-//! the cable takes in the space of the assembly. The file itself is only read.
+//! [`crate::harness`]) and says which connector of the harness is plugged into which connector of a board or of a
+//! mechanical part, and the way the cable takes in the space of the assembly. The file itself is only read.
 //!
 //! * One harness file may be used by several entries (two equal cables), each with its own ID and designator.
-//! * An end that is not plugged in is simply absent. A connector of a board takes at most one end of an entry.
+//! * An end that is not plugged in is simply absent. A connector takes at most one end of an entry.
 //! * A route belongs to two connectors of the harness: all wires between them run together. It holds the points the
 //!   cable passes between the two connectors; without a route the program finds a way itself.
 
@@ -126,7 +126,7 @@ impl HarnessUse {
                     "not a harness connector ID",
                 ));
             }
-            if asm.connector(*connector).is_none() {
+            if !asm.takes_plug(*connector) {
                 return Some(Fault::new(
                     ErrorKind::UnknownReference,
                     "ends",

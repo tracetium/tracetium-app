@@ -566,11 +566,6 @@ pub fn harness_in(asm: &Assembly, connector: OurId) -> Option<&HarnessUse> {
 
 /// `<board designator>:<connector designator>`.
 fn end_name(asm: &Assembly, connector: OurId) -> String {
-    let Some(c) = asm.connector(connector) else {
-        return connector.to_string();
-    };
-    match asm.board(c.board()) {
-        Some(b) => format!("{}:{}", b.designator, c.designator),
-        None => c.designator.clone(),
-    }
+    asm.plug_name(connector)
+        .unwrap_or_else(|| connector.to_string())
 }

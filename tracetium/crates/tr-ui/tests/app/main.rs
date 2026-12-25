@@ -29,6 +29,7 @@ mod assembly_doc;
 mod assembly_harness;
 mod assembly_mate;
 mod assembly_open_board;
+mod assembly_part_connectors;
 mod assembly_parts;
 mod assembly_props;
 mod assembly_recovery;

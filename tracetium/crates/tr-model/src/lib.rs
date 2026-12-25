@@ -27,6 +27,7 @@ pub mod assembly_harness;
 pub mod assembly_link;
 pub mod assembly_mate;
 pub mod assembly_part;
+pub mod assembly_part_connector;
 pub mod assembly_tubes;
 pub mod assembly_view;
 pub mod board;

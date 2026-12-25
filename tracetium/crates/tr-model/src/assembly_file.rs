@@ -13,7 +13,7 @@
 //! the wrong form or kind, repeated IDs, references to objects that are not in the file, a newer format version,
 //! and input over the [`Limits`].
 //!
-//! Four keys are optional, so a file written before they existed keeps its bytes:
+//! Five keys are optional, so a file written before they existed keeps its bytes:
 //! * `harness_libraries`: a list of relative paths in the user's order (not sorted – the order is
 //!   the lookup order). It is written only when the list is not empty; absent and `[]` read as the same empty list.
 //! * `boards[].block`: `[x, y]`, where the user put the board's block in the block view. It
@@ -21,6 +21,8 @@
 //!   accepted in its place.
 //! * `harnesses`: the harness entries ([`crate::assembly_harness`]), after the connections; written only when not empty.
 //! * `parts`: the mechanical parts ([`crate::assembly_part`]), the last list; written only when not empty.
+//! * `parts[].connectors`: the places cables end at a part ([`crate::assembly_part_connector`]), in the user's order,
+//!   the last key of the part; written only when not empty.
 
 use std::collections::BTreeSet;
 
@@ -30,6 +32,7 @@ use crate::assembly::{
 };
 use crate::assembly_harness::{duplicate_designator, HarnessUse};
 use crate::assembly_part::{self, colour_of_text, colour_text, PartUse, OPAQUE};
+use crate::assembly_part_connector::PartConnector;
 use crate::our_id::{self, IdKind, OurId};
 use crate::our_json::{self, quoted, JsonErrorKind, Node, Val};
 
@@ -180,7 +183,13 @@ fn write(asm: &Assembly) -> String {
                 .colour
                 .map_or("null".to_string(), |c| quoted(&colour_text(c)));
             out.push_str(&format!("      \"colour\": {colour},\n"));
-            out.push_str(&format!("      \"opacity\": {}\n", p.opacity));
+            out.push_str(&format!("      \"opacity\": {}", p.opacity));
+            if !p.connectors.is_empty() {
+                out.push_str(",\n");
+                let list: Vec<String> = p.connectors.iter().map(part_connector).collect();
+                out.push_str(&rows("connectors", &list, "      "));
+            }
+            out.push('\n');
         });
     }
 
@@ -198,6 +207,21 @@ fn write_transform(out: &mut String, t: &Transform) {
     }
     out.push_str("        ]\n");
     out.push_str("      },\n");
+}
+
+fn part_connector(c: &PartConnector) -> String {
+    let pins: Vec<String> = c.pins().iter().map(|p| quoted(p)).collect();
+    let lines = [
+        format!("\"id\": \"{}\"", c.id()),
+        format!("\"designator\": {}", quoted(&c.designator)),
+        format!("\"pins\": [{}]", pins.join(", ")),
+        format!("\"at\": {}", int_row(&c.at)),
+        format!("\"out\": {}", int_row(&c.out())),
+    ];
+    format!(
+        "        {{\n          {}\n        }}",
+        lines.join(",\n          ")
+    )
 }
 
 fn write_harness(out: &mut String, h: &HarnessUse) {
@@ -664,16 +688,17 @@ fn read(text: &str, limits: Limits) -> Result<Assembly, AssemblyError> {
             .map_err(|fault| f.place(fault))?;
     }
 
-    if top.items.iter().any(|(k, _)| k == "harnesses") {
-        let mut names = BTreeSet::new();
-        for (i, node) in top.list("harnesses")?.iter().enumerate() {
-            read_harness(&mut asm, node, &format!("harnesses[{i}]"), &mut names)?;
-        }
-    }
+    // before the harnesses: cables end at parts
     if top.items.iter().any(|(k, _)| k == "parts") {
         let mut names = BTreeSet::new();
         for (i, node) in top.list("parts")?.iter().enumerate() {
             read_part(&mut asm, node, &format!("parts[{i}]"), &mut names)?;
+        }
+    }
+    if top.items.iter().any(|(k, _)| k == "harnesses") {
+        let mut names = BTreeSet::new();
+        for (i, node) in top.list("harnesses")?.iter().enumerate() {
+            read_harness(&mut asm, node, &format!("harnesses[{i}]"), &mut names)?;
         }
     }
     Ok(asm)
@@ -704,7 +729,12 @@ fn read_harness(
         let path = join(&ends_path, &format!("[{i}]"));
         let [end, connector] = pair_of(item, &path, "[harness connector, connector reference]")?;
         let end = id_of(end, &join(&path, "[0]"), IdKind::HarnessConnector)?;
-        let connector = id_of(connector, &join(&path, "[1]"), IdKind::Connector)?;
+        let into = join(&path, "[1]");
+        let kind = match text_of(connector, &into)?.split_once('_') {
+            Some((prefix, _)) if prefix == IdKind::PartConnector.prefix() => IdKind::PartConnector,
+            _ => IdKind::Connector,
+        };
+        let connector = id_of(connector, &into, kind)?;
         if entry.plug(end, Some(connector)).is_some() {
             return Err(twice(&path, item, "a harness connector"));
         }
@@ -770,8 +800,19 @@ fn read_part(
     path: &str,
     names: &mut BTreeSet<String>,
 ) -> Result<(), AssemblyError> {
-    let keys = ["id", "designator", "file", "transform", "colour", "opacity"];
-    let f = Fields::of(node, path, &keys)?;
+    let f = Fields::of(
+        node,
+        path,
+        &[
+            "id",
+            "designator",
+            "file",
+            "transform",
+            "colour",
+            "opacity",
+            "connectors",
+        ],
+    )?;
     let mut entry = PartUse::with_id(
         f.id("id", IdKind::PartUse)?,
         f.text("designator")?,
@@ -800,6 +841,29 @@ fn read_part(
             format!("must be 1 to {OPAQUE}"),
         )
     })?;
+    if f.items.iter().any(|(k, _)| k == "connectors") {
+        let list_path = f.path_of("connectors");
+        for (i, item) in f.list("connectors")?.iter().enumerate() {
+            let c = Fields::of(
+                item,
+                &join(&list_path, &format!("[{i}]")),
+                &["id", "designator", "pins", "at", "out"],
+            )?;
+            let mut made = PartConnector::with_id(
+                c.id("id", IdKind::PartConnector)?,
+                c.text("designator")?,
+                int3(c.get("at")?, &c.path_of("at"))?,
+            );
+            made.set_out(int3(c.get("out")?, &c.path_of("out"))?);
+            let pins_path = c.path_of("pins");
+            let mut pins = Vec::new();
+            for (k, pin) in c.list("pins")?.iter().enumerate() {
+                pins.push(text_of(pin, &join(&pins_path, &format!("[{k}]")))?.to_string());
+            }
+            made.set_pins(pins);
+            entry.connectors.push(made);
+        }
+    }
     if !names.insert(entry.designator.clone()) {
         return Err(f.place(assembly_part::duplicate_designator(&entry.designator)));
     }

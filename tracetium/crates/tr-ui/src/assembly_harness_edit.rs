@@ -630,7 +630,7 @@ fn ends_table(
                         if ui.selectable_label(now.is_none(), "–").clicked() {
                             chosen = Some((c.id, None));
                         }
-                        for to in doc.connector_rows() {
+                        for to in doc.plug_rows() {
                             // a connector of a board takes one end of a harness
                             let free = entry.ends().values().all(|x| *x != to) || now == Some(to);
                             let row = Button::selectable(now == Some(to), doc.ed.end_name(to));
