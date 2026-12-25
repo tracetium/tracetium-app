@@ -49,12 +49,12 @@ pub fn with_pad_lists(file: &[u8]) -> std::io::Result<Vec<u8>> {
         ids.extend((text.len() as u32).to_le_bytes());
         ids.extend(text.as_bytes());
     }
-    // the drill table: one tool for the holes of pad 2 and of the via
+    // the drill table: one tool for the holes of pad 2 and of all vias
     for v in [0u32, 1, 2] {
         drills.extend(v.to_le_bytes());
     }
     drills.extend(b"T1");
-    for v in [1u32, 2, 1, 0] {
+    for v in [1u32, 2, vias].into_iter().chain(0..vias) {
         drills.extend(v.to_le_bytes());
     }
     let lists = [
