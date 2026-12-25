@@ -254,14 +254,14 @@ fn physical_differences_of_the_board_and_the_sheet() {
     assert!(
         pd.items
             .iter()
-            .any(|d| d.text.starts_with("R1 moved 2.000 mm")),
+            .any(|d| d.summary().starts_with("R1 moved 2.000 mm")),
         "{:?}",
         pd.items
     );
     let i = pd
         .items
         .iter()
-        .position(|d| d.text.starts_with("R1 moved"))
+        .position(|d| d.summary().starts_with("R1 moved"))
         .unwrap();
     assert!(h.state_mut().physical_probe(i));
     // a wire deleted on the sheet: an extra object of the saved file
@@ -274,8 +274,8 @@ fn physical_differences_of_the_board_and_the_sheet() {
         assert!(
             pd.items
                 .iter()
-                .any(|d| d.kind == tr_conn::physical::PhysKind::ExtraSecond
-                    && d.text.starts_with("Wire")),
+                .any(|d| d.change == tr_edit::versions::Change::Removed
+                    && d.summary().starts_with("Wire")),
             "{:?}",
             pd.items
         );

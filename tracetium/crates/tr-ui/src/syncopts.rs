@@ -13,14 +13,14 @@
 //! * KB-0145: a designator taken back from the board renames the `Variation<n>` / `ParamDesignator<n>` rows of the
 //!   project's variants that belong to the component (by unique id path, else by the old designator).
 //! * Show Physical Differences: the active sheet / board as it is in the editor against its saved file (or another
-//!   file of the same kind) – `tr_conn::physical` – shown in the Differences panel; a click shows the place.
+//!   file of the same kind) – `tr_edit::versions` – shown in the Differences panel; a click shows the place.
 //!
 //! Licence: MIT OR Apache-2.0.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use tr_conn::physical::{PhysDiff, PhysKind, PhysRef};
 use tr_conn::sync::{ChangeKind, ChangeList, SyncOptions};
+use tr_edit::versions::{Change, Difference, ObjRef};
 
 fn file_name(path: &str) -> &str {
     path.rsplit(['\\', '/']).next().unwrap_or(path)
@@ -208,10 +208,13 @@ pub fn rename_variant_rows(
 pub struct PhysicalData {
     /// The document as it is in the editor.
     pub doc: String,
+    /// What was typed for the second version (empty: the saved file).
+    pub other: String,
     /// Name of the second version ("<file> (saved)" or another file's name).
     pub second: String,
-    pub items: Vec<PhysDiff>,
-    pub collapsed: BTreeSet<PhysKind>,
+    /// The second version is the old one, the document in the editor the new one.
+    pub items: Vec<Difference>,
+    pub collapsed: BTreeSet<Change>,
     pub selected: Option<usize>,
     /// Editor revision the comparison was made at.
     pub revision: u64,
@@ -559,7 +562,7 @@ impl crate::TracetiumApp {
             let (b2, _) = tr_io_refeda::pcbdoc::read_pcbdoc(&path)
                 .map_err(|e| format!("{}: {e}", path.display()))?;
             let lb = p.load_board(doc).as_ref().map_err(|e| e.clone())?;
-            (tr_conn::physical::boards(lb.board(), &b2), lb.ed.revision)
+            (tr_edit::versions::boards(&b2, lb.board()), lb.ed.revision)
         } else {
             if !path
                 .to_string_lossy()
@@ -572,7 +575,17 @@ impl crate::TracetiumApp {
                 .map_err(|e| format!("{}: {e}", path.display()))?;
             p.load(doc)?;
             let ed = p.editor(doc).ok_or("the sheet is not open for editing")?;
-            (tr_conn::physical::sheets(&ed.sheet, &s2), ed.revision)
+            // the sheet as its file would hold it: the values a record carries are set when it is written
+            let (stored, ids) = crate::compare_versions::stored_sheet(&ed.sheet)?;
+            let mut items = tr_edit::versions::sheets(&s2, &stored);
+            for d in &mut items {
+                if let Some(ObjRef::Sheet(id)) = &mut d.new {
+                    *id = *ids
+                        .get(id.0 as usize)
+                        .ok_or("the sheet changed while it was compared")?;
+                }
+            }
+            (items, ed.revision)
         };
         let n = items.len();
         self.messages.push(format!(
@@ -581,6 +594,7 @@ impl crate::TracetiumApp {
         ));
         self.physical_panel = Some(PhysicalData {
             doc: doc.to_string(),
+            other: other.to_string(),
             second,
             items,
             collapsed: BTreeSet::new(),
@@ -602,39 +616,35 @@ impl crate::TracetiumApp {
             return false;
         };
         let doc = pd.doc.clone();
+        let board = doc.to_ascii_lowercase().ends_with(".pcbdoc");
+        let Some(at) = d.at else {
+            // a setting of the document: nothing to zoom to
+            self.open_document(&doc);
+            return true;
+        };
         let half = 2_540_000;
         let bbox = tr_model::Rect {
-            min: tr_model::Point::new(d.at.x - half, d.at.y - half),
-            max: tr_model::Point::new(d.at.x + half, d.at.y + half),
+            min: tr_model::Point::new(at.x - half, at.y - half),
+            max: tr_model::Point::new(at.x + half, at.y + half),
         };
-        let target = match d.first {
-            Some(PhysRef::Sheet(id)) => crate::messages::Target::Sheet {
+        // an object only the second version has: its place in the open document
+        let target = if board {
+            crate::messages::Target::Board {
                 doc,
-                objects: vec![id],
-                bbox: tr_model::Rect::EMPTY,
-            },
-            Some(PhysRef::Board(id)) => crate::messages::Target::Board {
-                doc,
-                at: d.at,
+                at,
                 bbox,
                 layer: None,
-                objects: vec![id],
-            },
-            // only in the second version: its place in the open document
-            None if doc.to_ascii_lowercase().ends_with(".pcbdoc") => {
-                crate::messages::Target::Board {
-                    doc,
-                    at: d.at,
-                    bbox,
-                    layer: None,
-                    objects: Vec::new(),
-                }
+                objects: match d.new {
+                    Some(ObjRef::Board(id)) => vec![id],
+                    _ => Vec::new(),
+                },
             }
-            None => crate::messages::Target::Sheet {
-                doc,
-                objects: Vec::new(),
-                bbox,
-            },
+        } else {
+            let (objects, bbox) = match d.new {
+                Some(ObjRef::Sheet(id)) => (vec![id], tr_model::Rect::EMPTY),
+                _ => (Vec::new(), bbox),
+            };
+            crate::messages::Target::Sheet { doc, objects, bbox }
         };
         self.show_target(target)
     }
@@ -694,8 +704,8 @@ impl crate::TracetiumApp {
     }
 }
 
-/// The physical comparison in the Differences panel. Returns the index clicked.
-pub(crate) fn physical_panel_ui(ui: &mut egui::Ui, pd: &mut PhysicalData) -> Option<usize> {
+/// The physical comparison in the Differences panel. Returns what was clicked.
+pub(crate) fn physical_panel_ui(ui: &mut egui::Ui, pd: &mut PhysicalData) -> Option<crate::Action> {
     let mut click = None;
     ui.horizontal_wrapped(|ui| {
         ui.strong(format!(
@@ -704,6 +714,18 @@ pub(crate) fn physical_panel_ui(ui: &mut egui::Ui, pd: &mut PhysicalData) -> Opt
             pd.second,
             pd.items.len()
         ));
+        if ui
+            .button("Show in a Picture…")
+            .on_hover_text(
+                "Compare Versions: both versions drawn over each other with the differences marked",
+            )
+            .clicked()
+        {
+            click = Some(crate::Action::CompareVersions(
+                pd.doc.clone(),
+                pd.other.clone(),
+            ));
+        }
     });
     if pd.items.is_empty() {
         ui.weak("No differences.");
@@ -713,21 +735,21 @@ pub(crate) fn physical_panel_ui(ui: &mut egui::Ui, pd: &mut PhysicalData) -> Opt
         .id_salt("physical_panel")
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            for k in PhysKind::ALL {
+            for k in [Change::Added, Change::Removed, Change::Changed] {
                 let rows: Vec<usize> = (0..pd.items.len())
-                    .filter(|i| pd.items[*i].kind == k)
+                    .filter(|i| pd.items[*i].change == k)
                     .collect();
                 if rows.is_empty() {
                     continue;
                 }
                 let title = match k {
-                    PhysKind::ExtraFirst => {
+                    Change::Added => {
                         format!("Extra Objects ({}) ({})", file_name(&pd.doc), rows.len())
                     }
-                    PhysKind::ExtraSecond => {
+                    Change::Removed => {
                         format!("Extra Objects ({}) ({})", pd.second, rows.len())
                     }
-                    PhysKind::Changed => format!("Changed Objects ({})", rows.len()),
+                    Change::Changed => format!("Changed Objects ({})", rows.len()),
                 };
                 let folded = pd.collapsed.contains(&k);
                 if ui
@@ -754,14 +776,14 @@ pub(crate) fn physical_panel_ui(ui: &mut egui::Ui, pd: &mut PhysicalData) -> Opt
                             .add(
                                 egui::Button::selectable(
                                     pd.selected == Some(i),
-                                    pd.items[i].text.clone(),
+                                    pd.items[i].summary(),
                                 )
                                 .truncate(),
                             )
                             .on_hover_text("Click: show the place in the open document")
                             .clicked()
                         {
-                            click = Some(i);
+                            click = Some(crate::Action::PhysicalProbe(i));
                         }
                     });
                 }

@@ -4189,6 +4189,16 @@ $syncoptsSaved = @(((Get-Q50Count $p104 "[Difference Levels]`r`nType16=0`r`n") -
 $q104Ok = ($uq104.ok -eq $true) -and ($uq104.steps_done -eq $uq104.steps_total) -and (@($syncoptsSaved | Where-Object { $_ -ne $true }).Count -eq 0)
 $sheetsOk = $sheetsOk -and $q104Ok; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $q104Ok'
 Write-Host "Q-104 syncopts $($uq104.steps_done)/$($uq104.steps_total) $syncoptsSaved"
+# QUEUE Q-505: comparever - Project > Compare Versions... listed the nudged R1 and wrote the page with its
+# picture (its last steps check that the board still waits to be saved)
+$ucv505 = Read-Json (Join-Path $Out "ui_script_comparever.json")
+$cv505 = Join-Path $Out "sample_comparever"
+$cvp505 = Join-Path (Join-Path $cv505 "Project Outputs for Demo") "Version Comparison - Demo.html"
+$cvh505 = if (Test-Path $cvp505) { [IO.File]::ReadAllText($cvp505) } else { "" }
+$compareverSaved = @($cvh505.Contains("<td>Component R1</td>"), $cvh505.Contains("data:image/png;base64,iVBOR"))
+$compareverOk = ($ucv505.ok -eq $true) -and ($ucv505.steps_done -eq $ucv505.steps_total) -and (@($compareverSaved | Where-Object { $_ -ne $true }).Count -eq 0)
+$sheetsOk = $sheetsOk -and $compareverOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $compareverOk'
+Write-Host "Q-505 comparever $($ucv505.steps_done)/$($ucv505.steps_total) $compareverSaved"
 # RUNBOOK §4g gap 13: the dock layout survives a restart – two runs with their own config folder
 $sampleLy = Join-Path $Out "sample_layout"
 $lyCfg = Join-Path $Out "layout_cfg"

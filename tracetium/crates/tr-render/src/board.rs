@@ -1072,6 +1072,43 @@ pub fn paint_partial(
     st
 }
 
+/// Share of the colour the areas (pours, regions, fills) of [`paint_tinted`] take: what lies under them stays visible.
+const TINTED_AREA: f32 = 0.35;
+
+/// A partial scene ([`build_id_scene`]) with everything in ONE colour, over what is already there: the objects that
+/// differ between two versions of a board. No background.
+pub fn paint_tinted(
+    painter: &Painter,
+    view: &View,
+    scene: &BoardScene,
+    visible: &dyn Fn(Layer) -> bool,
+    colour: Color32,
+) -> PaintStats {
+    let mut st = PaintStats::default();
+    let style = crate::viewcfg::current();
+    crate::board_body::BodyPainter {
+        painter,
+        view,
+        visible,
+        current: None,
+        style: &style,
+        color: &|_| colour,
+    }
+    .paint(&scene.bodies, false, &mut st);
+    for lm in scene.layers.iter().filter(|l| visible(l.layer)) {
+        use crate::viewcfg::ObjClass as K;
+        let area = matches!(lm.kind, Some(K::Polygons | K::Regions | K::Fills));
+        let share = if area { TINTED_AREA } else { 1.0 };
+        add_mesh(painter, view, lm, colour.gamma_multiply(share));
+        st.objects += lm.idx.len() / 3;
+    }
+    if !scene.holes.idx.is_empty() {
+        add_mesh(painter, view, &scene.holes, board_background());
+    }
+    paint_texts_in(painter, view, scene, visible, Some(colour), &mut st);
+    st
+}
+
 /// Background of the board canvas: View Configuration › System Colours › Board Area Background (Q-146), else the
 /// brand canvas colour (black in outputs).
 pub fn board_background() -> Color32 {

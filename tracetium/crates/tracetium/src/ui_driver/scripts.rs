@@ -11,6 +11,7 @@ mod dxf_scripts;
 mod flip_scripts;
 mod class_scripts;
 mod component_rule_check_scripts;
+mod compare_scripts;
 mod guide_scripts;
 mod hierarchy_scripts;
 mod image_scripts;
@@ -44,6 +45,7 @@ type Lookup = fn(&str, &str) -> Option<Vec<(String, Step)>>;
 pub(super) const MODULES: &[Lookup] = &[
     assembly_scripts::script,
     cursor_scripts::script,
+    compare_scripts::script,
     design_sync_scripts::script,
     dimension_scripts::script,
     dxf_scripts::script,
