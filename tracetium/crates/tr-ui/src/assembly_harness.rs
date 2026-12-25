@@ -68,6 +68,11 @@ impl AssemblyDoc {
         &self.harness_read
     }
 
+    /// The cables between the boards that are read.
+    pub fn cable_runs(&self) -> Vec<tr_model::assembly_tubes::Run> {
+        tr_model::assembly_tubes::runs(self.assembly(), &self.read, &self.harness_read)
+    }
+
     /// The harness of entry `id` as read last.
     pub fn harness_read(&self, id: OurId) -> Result<&Harness, String> {
         match self.harness_read.get(&id) {

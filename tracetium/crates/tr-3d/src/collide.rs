@@ -82,7 +82,7 @@ impl Box3 {
         (0..3).all(|k| a[k] <= d[k] && c[k] <= b[k])
     }
 
-    fn holds(&self, p: V3) -> bool {
+    pub fn holds(&self, p: V3) -> bool {
         self.meets(&Box3 { min: p, max: p })
     }
 

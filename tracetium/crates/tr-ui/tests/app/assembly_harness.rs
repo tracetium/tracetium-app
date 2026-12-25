@@ -10,7 +10,7 @@ use tr_ui::assembly_harness::read_harness;
 use tr_ui::TracetiumApp;
 
 /// MB1 with J1 and MB2 with J2, both in the assembly (pin 1 VIN, pin 2 GND).
-fn joined(tag: &str) -> (TracetiumApp, String, [OurId; 2]) {
+pub(super) fn joined(tag: &str) -> (TracetiumApp, String, [OurId; 2]) {
     let (mut app, k, b1, b2) = two_boards(tag);
     let doc = app.assembly_docs.get_mut(&k).unwrap();
     for board in [b1, b2] {
