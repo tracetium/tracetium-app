@@ -20,6 +20,7 @@ mod area_select_lib;
 mod arrow_nudge;
 mod assembly_3d;
 mod assembly_bom;
+mod assembly_cables;
 mod assembly_canvas;
 mod assembly_check;
 mod assembly_collide;

@@ -319,7 +319,7 @@ fn field_width(panel: f32) -> f32 {
 
 /// A text field of the section: keeps what is typed until it is left; Enter or leaving returns the text when it
 /// differs from `value`. `bad` draws the text red (a refused text).
-fn field(
+pub(crate) fn field(
     ui: &mut egui::Ui,
     id: egui::Id,
     width: f32,
@@ -364,6 +364,10 @@ enum Act {
 
 /// The Properties panel while an assembly is the document it looks at.
 pub fn ui(ui: &mut egui::Ui, doc: &mut AssemblyDoc) {
+    if let Some(h) = doc.sel_harness.as_ref().map(|s| s.harness) {
+        crate::assembly_route::section(ui, doc, h);
+        return;
+    }
     let Some((id, shown)) = doc
         .selected
         .and_then(|id| Some((id, doc.placement_shown(id)?)))
