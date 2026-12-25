@@ -8787,9 +8787,6 @@ impl TracetiumApp {
                 Tab::ViewConfiguration,
                 Tab::PowerAnalysis,
             ] {
-                if tab == Tab::PowerAnalysis && !self.pdn.in_menus {
-                    continue;
-                }
                 let open = self.tab_window(&tab).is_some();
                 if ui
                     .selectable_label(open, format!("Panels › {}", tab.title()))
@@ -10576,7 +10573,7 @@ impl TabViewer for Viewer<'_> {
                 }
                 let is_setup = |p: &Path| pdn::setup::is_setup_path(&p.to_string_lossy());
                 let setups = self.recent_docs.iter().filter(|e| is_setup(&e.doc));
-                if self.power.in_menus && setups.clone().next().is_some() {
+                if setups.clone().next().is_some() {
                     ui.add_space(8.0);
                     ui.strong("Recent power analysis setups");
                     for e in setups {
@@ -10670,7 +10667,7 @@ impl TabViewer for Viewer<'_> {
                         if let Some(k) = self.project.as_deref().and_then(|p| p.kicad.as_ref()) {
                             kicad::projects_groups(ui, k);
                         }
-                        if let Some(p) = self.project.as_deref().filter(|_| self.power.in_menus) {
+                        if let Some(p) = self.project.as_deref() {
                             let cmd = pdn::app::projects_rows(ui, &p.dir);
                             self.actions.extend(cmd.map(|c| Action::Power(None, c)));
                         }
@@ -17006,7 +17003,7 @@ impl Viewer<'_> {
                 .any(|id| lb.board().kind_of(*id) == Some(tr_model::ObjKind::Component));
             // Q-097: right-click › Clear Filter while a Find Similar / Filter result is masked or dimmed (with pours,
             // nets or parts selected the entry heads the menu below)
-            let power_menu = self.power.in_menus && pdn::app::copper_selected(lb.board(), &sel_ids);
+            let power_menu = pdn::app::copper_selected(lb.board(), &sel_ids);
             let selection_menu = !sel.is_empty()
                 || !project::dims_valid(dims_map, doc, lb.board().dimensions().len()).is_empty();
             // a right-click that ends a waiting command opens no menu

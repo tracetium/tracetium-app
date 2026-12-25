@@ -556,8 +556,9 @@ fn power_word(word: &str) -> bool {
         || voltage_word(word)
 }
 
-/// `5V`, `3V3`, `12V0`, `3P3V`.
+/// `5V`, `3V3`, `12V0`, `3P3V`, with the sign as a letter `P3V3`, `N5V`.
 fn voltage_word(word: &str) -> bool {
+    let word = word.strip_prefix(['P', 'N']).unwrap_or(word);
     let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
     let Some((whole, decimals)) = word.split_once('V') else {
         return false;
