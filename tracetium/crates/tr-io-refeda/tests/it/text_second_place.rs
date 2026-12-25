@@ -151,7 +151,7 @@ fn with_a_wider_track(file: &[u8]) -> (Vec<u8>, String) {
 fn zeros_of_an_earlier_version_are_repaired_on_saving() {
     let old = with_places(&sample(), [0; 8]);
     let (out, said) = with_a_wider_track(&old);
-    assert_eq!(places(&out), [NO_PLACE; 2]);
+    assert_eq!(places(&out), [NO_PLACE; 4]);
     let at = |b: &Board| b.texts().iter().map(|t| t.position).collect::<Vec<_>>();
     assert_eq!(at(&read(&out)), at(&read(&old)));
     assert!(said.contains("2 texts written by an earlier"), "{said}");
