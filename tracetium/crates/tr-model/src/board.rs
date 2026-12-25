@@ -1,5 +1,6 @@
 //! The board document: read-only query API ([`Board`]) and the construction / edit entry ([`BoardBuilder`]).
 
+use crate::dimension::Dimension;
 use crate::ids::*;
 use crate::layer::{Layer, LayerSet, Side, Stackup};
 use crate::pcb::*;
@@ -112,6 +113,9 @@ pub struct Board {
     pub(crate) shape: BoardShape,
     /// User origin (RefEDA "relative origin"); coordinates stay absolute.
     pub(crate) origin: Point,
+    /// The board shows its lengths in mil (RefEDA `DISPLAYUNIT` 1).
+    #[serde(default)]
+    pub(crate) shows_mil: bool,
     pub(crate) defaults: Defaults,
     pub(crate) kinds: BTreeMap<u64, ObjKind>,
     pub(crate) nets: Store<Net>,
@@ -283,44 +287,6 @@ impl ComponentParts {
     }
 }
 
-/// One line RefEDA generates for a dimension object (extension line, dimension line piece, arrow stroke).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct DimLine {
-    pub start: Point,
-    pub end: Point,
-    pub width: Coord,
-}
-
-/// A dimension object (RefEDA `Dimensions6`) and the lines RefEDA draws for it. The member lines are NOT primitives
-/// of the board (no `Tracks6` records): RefEDA rebuilds them from the dimension parameters, so they live here and
-/// never reach the track store / writer.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Dimension {
-    pub layer: Layer,
-    /// RefEDA `DIMENSIONKIND` (1 = linear).
-    pub kind: u8,
-    pub lines: Vec<DimLine>,
-    /// The value text RefEDA generates (prefix + measured value + suffix) with its placement; `None` when the
-    /// reader did not generate one. Old JSON loads as `None`.
-    #[serde(default)]
-    pub text: Option<DimText>,
-}
-
-/// The text RefEDA generates for a dimension object (read-only, like the lines).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct DimText {
-    /// The displayed string, e.g. `53.00mm` (decimal point `.`).
-    pub text: String,
-    /// The text location (RefEDA `XLocation` / `YLocation` of the text: the anchor every board text uses).
-    pub position: Point,
-    pub height: Coord,
-    /// Stroke width (stroke font; RefEDA `TEXTLINEWIDTH`).
-    pub stroke_width: Coord,
-    /// Degrees, counter-clockwise.
-    pub rotation: Angle,
-    pub font: Font,
-}
-
 /// The drill symbol a hole tool gets on the Drill Drawing layer (RefEDA `DrillManager` record `HOLEMARK`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DrillMark {
@@ -389,6 +355,10 @@ impl Board {
     /// coordinates, so moving the origin moves nothing.
     pub fn origin(&self) -> Point {
         self.origin
+    }
+    /// The unit of the board is mil, not mm: a dimension whose unit is automatic shows its length in it.
+    pub fn shows_mil(&self) -> bool {
+        self.shows_mil
     }
     /// Snap grids as stored (index 0 = global). Empty when the file had no grid records.
     pub fn grids(&self) -> &[crate::grid::BoardGrid] {
@@ -1332,6 +1302,7 @@ impl BoardBuilder {
                 stackup: Stackup::simple(copper_layers, thickness),
                 shape: BoardShape::default(),
                 origin: Point::ORIGIN,
+                shows_mil: false,
                 defaults: Defaults::default(),
                 kinds: BTreeMap::new(),
                 nets: Store::default(),
@@ -1409,6 +1380,10 @@ impl BoardBuilder {
     }
     pub fn origin(&mut self, p: Point) -> &mut Self {
         self.b.origin = p;
+        self
+    }
+    pub fn shows_mil(&mut self, yes: bool) -> &mut Self {
+        self.b.shows_mil = yes;
         self
     }
     /// Replace the snap grids (reader; Grid Manager, G menu). Not an object – no journal entry.
@@ -1544,14 +1519,7 @@ impl BoardBuilder {
         let Some(dm) = self.b.dimensions.get_mut(index) else {
             return false;
         };
-        let sh = |p: Point| Point::new(p.x + d.x, p.y + d.y);
-        for l in dm.lines.iter_mut() {
-            l.start = sh(l.start);
-            l.end = sh(l.end);
-        }
-        if let Some(t) = dm.text.as_mut() {
-            t.position = sh(t.position);
-        }
+        dm.shift(d);
         true
     }
     /// Replace the dimension at `index` by `d` with the `Dimensions6` record it was generated from (Properties edit of

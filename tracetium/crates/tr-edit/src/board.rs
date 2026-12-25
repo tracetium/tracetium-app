@@ -10,6 +10,7 @@
 //! applies it once.
 
 use std::sync::Arc;
+use tr_io_refeda::pcbdoc::{follow_associative, follow_edit};
 use tr_model::{
     Board, BoardBuilder, Coord, Layer, NetId, ObjKind, ObjectId, Point, TrackId, ViaId,
 };
@@ -212,6 +213,8 @@ pub struct BoardEditor {
     /// when the step swapped whole boards, i.e. undo / redo of a snapshot step). See
     /// [`BoardEditor::changes_since`].
     journal: std::collections::VecDeque<(u64, Option<Vec<tr_model::Change>>)>,
+    /// See [`BoardEditor::take_lost_references`].
+    lost_references: usize,
 }
 
 /// How many revision steps [`BoardEditor::changes_since`] can look back.
@@ -228,6 +231,7 @@ impl BoardEditor {
             edits: 0,
             revision: 0,
             journal: std::collections::VecDeque::new(),
+            lost_references: 0,
         }
     }
 
@@ -392,6 +396,7 @@ impl BoardEditor {
     }
 
     fn flip_step(&mut self, ids: &[ObjectId], axis: Option<Coord>, label: &str) -> bool {
+        let before = self.before_edit();
         if !self.flip(ids, axis) {
             return false;
         }
@@ -401,11 +406,13 @@ impl BoardEditor {
             op: BoardOp::Flip(axis),
             snap: None,
         });
+        self.follow_step(before);
         true
     }
 
     /// Rotate the selected components by `deg` (CCW, RefEDA Space = 90°) about their reference points, one step.
     pub fn rotate_by(&mut self, ids: &[ObjectId], deg: f64, label: &str) -> bool {
+        let before = self.before_edit();
         if !self.rotate(ids, deg) {
             return false;
         }
@@ -415,7 +422,36 @@ impl BoardEditor {
             op: BoardOp::Rotate(deg),
             snap: None,
         });
+        self.follow_step(before);
         true
+    }
+
+    /// The board before an edit, when it holds a dimension attached to an object. Every step ends in
+    /// `follow_edit` with it: the dimensions follow the objects they measure, whoever makes the edit.
+    fn before_edit(&self) -> Option<Board> {
+        let dimensions = 0..self.board.dimensions().len();
+        let attached = dimensions
+            .into_iter()
+            .any(|k| self.board.dimension_is_associative(k));
+        attached.then(|| self.board.clone())
+    }
+
+    /// Lets the dimensions follow the step just pushed, as part of that step.
+    fn follow_step(&mut self, before: Option<Board>) {
+        let Some(before) = before else {
+            return;
+        };
+        if follow_associative(&before, &self.board).is_empty() {
+            return;
+        }
+        let lost = self.amend(|b| follow_edit(&before, b));
+        self.lost_references += lost.unwrap_or(0);
+    }
+
+    /// How many dimensions lost an object they measured in the steps since the last call: the object was deleted and
+    /// the dimension stays with free points. For a message to the user.
+    pub fn take_lost_references(&mut self) -> usize {
+        std::mem::take(&mut self.lost_references)
     }
 
     fn push(&mut self, t: BoardTxn) {
@@ -440,6 +476,15 @@ impl BoardEditor {
     /// snapshot step). `None` (and nothing done) when there is no step to amend. For what an edit drags along by
     /// rule, e.g. the repour of the pours around a moved cutout.
     pub fn amend_last<R>(&mut self, f: impl FnOnce(&mut BoardBuilder) -> R) -> Option<R> {
+        let before = self.before_edit();
+        let r = self.amend(f);
+        if r.is_some() {
+            self.follow_step(before);
+        }
+        r
+    }
+
+    fn amend<R>(&mut self, f: impl FnOnce(&mut BoardBuilder) -> R) -> Option<R> {
         let t = self.undo.pop()?;
         let before = match (&t.op, &t.snap) {
             (BoardOp::Snapshot, Some((before, _))) => before.clone(),
@@ -475,6 +520,7 @@ impl BoardEditor {
         if d == Point::ORIGIN || ids.is_empty() {
             return;
         }
+        let before = self.before_edit();
         self.translate(ids, d);
         self.push(BoardTxn {
             label: label.into(),
@@ -482,6 +528,7 @@ impl BoardEditor {
             op: BoardOp::Move(d),
             snap: None,
         });
+        self.follow_step(before);
     }
     /// Move objects and the dimensions at the indices `dims` by `d` as ONE undo step (UX baseline gap 8e slice 2);
     /// without dimensions the same as [`BoardEditor::move_by`].
@@ -549,6 +596,7 @@ impl BoardEditor {
         let before = Arc::new(self.board.clone());
         let mut b = BoardBuilder::from_board(self.board.clone());
         let r = f(&mut b);
+        self.lost_references += follow_edit(&before, &mut b);
         let changes = b.take_changes();
         self.board = b.build();
         self.bump(Some(changes));

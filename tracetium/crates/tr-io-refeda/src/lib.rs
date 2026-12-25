@@ -8,11 +8,15 @@
 //! * [`schdoc`] – SchDoc (OLE compound file, stream `FileHeader`) → [`tr_model::sch::Sheet`].
 
 pub mod blank;
+mod dimension_words;
 pub mod outjob;
 pub mod pcbdoc;
+mod pcbdoc_dims;
+mod pcbdoc_follow;
 pub mod pcbgrid;
 pub mod pcblib;
 pub mod pcbwrite;
+mod pcbwrite_dims;
 mod pcbwrite_nets;
 mod pcbwrite_origin;
 mod pcbwrite_params;
@@ -21,6 +25,7 @@ mod pcbwrite_rules;
 pub mod project;
 pub mod records;
 pub mod sample;
+pub mod sample_dims;
 pub mod schdoc;
 pub mod schlib;
 pub mod sheetpage;
