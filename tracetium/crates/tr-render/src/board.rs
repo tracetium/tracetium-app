@@ -220,18 +220,16 @@ pub fn visible_by_default(l: Layer) -> bool {
     )
 }
 
-struct Tess<'a> {
-    /// Areas that need no new cut.
-    cuts: &'a Cuts<'a>,
-    pos: Vec<[f64; 2]>,
+pub(crate) struct Tess {
+    pub(crate) pos: Vec<[f64; 2]>,
     idx: Vec<u32>,
     pieces: Pieces,
     ec: earcut::Earcut<f64>,
     tmp: Vec<u32>,
 }
 
-impl<'a> Tess<'a> {
-    fn new(cuts: &'a Cuts<'a>) -> Tess<'a> {
+impl Tess {
+    pub(crate) fn new() -> Tess {
         Tess {
             cuts,
             pos: Vec::new(),
@@ -253,8 +251,8 @@ impl<'a> Tess<'a> {
         }
         self.pieces.close(&self.pos, &self.idx);
     }
-    /// Any polygon with holes.
-    fn polygon(&mut self, outer: &[[f64; 2]], holes: &[Vec<[f64; 2]>]) {
+    /// Any polygon with holes (earcut).
+    pub(crate) fn polygon(&mut self, outer: &[[f64; 2]], holes: &[Vec<[f64; 2]>]) {
         if outer.len() < 3 {
             return;
         }
@@ -305,7 +303,7 @@ impl<'a> Tess<'a> {
         }
         self.convex(&pts);
     }
-    fn take(&mut self) -> (Vec<[f64; 2]>, Vec<u32>, Pieces) {
+    pub(crate) fn take(&mut self) -> (Vec<[f64; 2]>, Vec<u32>, Pieces) {
         (
             std::mem::take(&mut self.pos),
             std::mem::take(&mut self.idx),

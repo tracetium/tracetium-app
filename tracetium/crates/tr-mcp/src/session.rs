@@ -1366,6 +1366,10 @@ fn message_rows(app: &TracetiumApp) -> Vec<Value> {
                 Some(Target::Assembly { key, .. }) => {
                     m.insert("document".into(), json!(key));
                 }
+                Some(Target::Fabrication { key, at, .. }) => {
+                    m.insert("document".into(), json!(key));
+                    m.insert("at".into(), pt_mm(*at));
+                }
                 None => {}
             }
             Value::Object(m)

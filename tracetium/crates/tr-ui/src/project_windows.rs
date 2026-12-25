@@ -482,8 +482,9 @@ mod tests {
         "exit_confirmed",
         "requests",
         // ---- documents and windows of their own, no part of the board project: harness libraries, assemblies,
-        //      a project that is being created, the Preferences, the recent files, Help
+        //      fabrication files, a project that is being created, the Preferences, the recent files, Help
         "harness_docs",
+        "fab",
         "harness_file",
         "harness_libs",
         "close_key",
