@@ -83,9 +83,17 @@ struct EmbeddedModel {
 /// Errors returned while reading a project or board into an [`McadSnapshot`].
 #[derive(Debug)]
 pub enum McadError {
-    Io { path: PathBuf, message: String },
-    Format { path: PathBuf, message: String },
+    Io {
+        path: PathBuf,
+        message: String,
+    },
+    Format {
+        path: PathBuf,
+        message: String,
+    },
     UnsupportedProject(PathBuf),
+    /// Outside the files [`ProjectSource::reading_only`] lets the source read. Never skipped as unreadable.
+    NotAllowed(PathBuf),
 }
 
 impl std::fmt::Display for McadError {
@@ -100,11 +108,17 @@ impl std::fmt::Display for McadError {
             McadError::UnsupportedProject(p) => {
                 write!(f, "{}: unsupported project or board extension", p.display())
             }
+            McadError::NotAllowed(p) => write!(f, "{}: {NOT_ALLOWED}", p.display()),
         }
     }
 }
 
 impl std::error::Error for McadError {}
+
+const NOT_ALLOWED: &str = "outside the folders that may be read, not opened";
+
+/// Says for a path whether it may be read.
+type ReadGate = std::sync::Arc<dyn Fn(&Path) -> bool + Send + Sync>;
 
 /// Supported project / board source kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -136,6 +150,8 @@ pub struct ProjectSource {
     harness_3d: Vec<HarnessSegment3d>,
     env_overrides: BTreeMap<String, String>,
     skip_unreadable: bool,
+    /// Files outside are not opened; `None` = every file may be read.
+    read_gate: Option<ReadGate>,
     /// Optional hook invoked right after `load_with_states` finishes parsing (`tracetium#18-r1-2` test hook).
     post_parse_hook: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
 }
@@ -150,6 +166,7 @@ impl Clone for ProjectSource {
             harness_3d: self.harness_3d.clone(),
             env_overrides: self.env_overrides.clone(),
             skip_unreadable: self.skip_unreadable,
+            read_gate: self.read_gate.clone(),
             post_parse_hook: self.post_parse_hook.clone(),
         }
     }
@@ -165,6 +182,7 @@ impl std::fmt::Debug for ProjectSource {
             .field("harness_3d", &self.harness_3d)
             .field("env_overrides", &self.env_overrides)
             .field("skip_unreadable", &self.skip_unreadable)
+            .field("has_read_gate", &self.read_gate.is_some())
             .field("has_post_parse_hook", &self.post_parse_hook.is_some())
             .finish()
     }
@@ -192,6 +210,7 @@ impl ProjectSource {
             harness_3d: Vec::new(),
             env_overrides: BTreeMap::new(),
             skip_unreadable: false,
+            read_gate: None,
             post_parse_hook: None,
         })
     }
@@ -218,6 +237,7 @@ impl ProjectSource {
             harness_3d,
             env_overrides: BTreeMap::new(),
             skip_unreadable: false,
+            read_gate: None,
             post_parse_hook: None,
         })
     }
@@ -229,11 +249,33 @@ impl ProjectSource {
         self
     }
 
-    /// A board of an assembly that cannot be read is left out with a warning; without this it fails the whole load,
-    /// which a watcher wants while a file is half written.
+    /// A board that cannot be read is left out with a warning when the assembly or the project has others; without
+    /// this it fails the whole load, which a watcher wants while a file is half written.
     pub fn skipping_unreadable_boards(mut self) -> Self {
         self.skip_unreadable = true;
         self
+    }
+
+    /// Reads only the files `may_read` accepts. Another project or board file fails the load with
+    /// [`McadError::NotAllowed`] before it is opened; a library or a 3D model is left out with a warning.
+    pub fn reading_only(
+        mut self,
+        may_read: impl Fn(&Path) -> bool + Send + Sync + 'static,
+    ) -> Self {
+        self.read_gate = Some(std::sync::Arc::new(may_read));
+        self
+    }
+
+    fn may_read(&self, path: &Path) -> bool {
+        self.read_gate.as_ref().is_none_or(|gate| gate(path))
+    }
+
+    fn check_may_read(&self, path: &Path) -> Result<(), McadError> {
+        if self.may_read(path) {
+            Ok(())
+        } else {
+            Err(McadError::NotAllowed(path.to_path_buf()))
+        }
     }
 
     /// Attach or update 3D harness segments on this source.
@@ -278,7 +320,10 @@ impl ProjectSource {
             ProjectKind::MultiBoardAssembly => {
                 // the file is read on every load: a board moved or added there is a change like any other
                 let from_file = match &self.root_path {
-                    Some(path) => assembly_file_boards(path, &mut watched)?,
+                    Some(path) => {
+                        self.check_may_read(path)?;
+                        assembly_file_boards(path, &mut watched)?
+                    }
                     None => Vec::new(),
                 };
                 for input in self.assembly_boards.iter().chain(&from_file) {
@@ -290,19 +335,9 @@ impl ProjectSource {
                         &mut store,
                     );
                     let (entries, target_warnings) = match read {
-                        Err(e) if self.skip_unreadable => {
-                            snapshot_warnings.push(McadWarning {
-                                kind: McadWarningKind::UnreadableBoard,
-                                board_id: Some(input.board_id.clone()),
-                                designator: None,
-                                path: Some(
-                                    input
-                                        .project_or_board_path
-                                        .to_string_lossy()
-                                        .replace('\\', "/"),
-                                ),
-                                message: format!("board left out: {e}"),
-                            });
+                        Err(e) if self.may_skip(&e) => {
+                            let path = &input.project_or_board_path;
+                            snapshot_warnings.push(board_left_out(&input.board_id, path, &e));
                             continue;
                         }
                         read => read?,
@@ -348,6 +383,11 @@ impl ProjectSource {
         self.load_with_models().map(|(s, _, _)| s)
     }
 
+    /// Is a board that fails with `e` left out?
+    fn may_skip(&self, e: &McadError) -> bool {
+        self.skip_unreadable && !matches!(e, McadError::NotAllowed(_))
+    }
+
     fn load_one_target(
         &self,
         path: &Path,
@@ -358,6 +398,7 @@ impl ProjectSource {
     ) -> Result<(Vec<McadBoardEntry>, Vec<McadWarning>), McadError> {
         let kind =
             classify_path(path).ok_or_else(|| McadError::UnsupportedProject(path.to_path_buf()))?;
+        self.check_may_read(path)?;
         let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
 
         match kind {
@@ -388,9 +429,13 @@ impl ProjectSource {
                         _ => {}
                     }
                 }
+                for (_, pcb_path) in &pcbdocs {
+                    self.check_may_read(pcb_path)?;
+                }
                 discover_sibling_pcblibs(&dir, &mut pcblibs);
-                let libs = load_pcblib_footprints(&pcblibs, watched)?;
+                let mut libs = load_pcblib_footprints(&pcblibs, &|p| self.may_read(p), watched)?;
                 let mut out = Vec::new();
+                let mut failed = None;
                 let multi_in_prj = pcbdocs.len() > 1;
                 for (idx, (rel, pcb_path)) in pcbdocs.into_iter().enumerate() {
                     let board_id = match board_id_override {
@@ -401,21 +446,33 @@ impl ProjectSource {
                             .map(|s| s.to_string_lossy().into_owned())
                             .unwrap_or_else(|| format!("board_{}", idx + 1)),
                     };
-                    out.push(load_refeda_board(
+                    let board = load_refeda_board(
                         &board_id,
                         &pcb_path,
                         &libs,
                         transform_4x4,
                         watched,
                         models,
-                    )?);
+                    );
+                    match board {
+                        Ok(board) => out.push(board),
+                        Err(e) if self.may_skip(&e) => {
+                            libs.warnings.push(board_left_out(&board_id, &pcb_path, &e));
+                            failed = Some(e);
+                        }
+                        Err(e) => return Err(e),
+                    }
                 }
-                Ok((out, libs.warnings))
+                match failed {
+                    // no board is left to show
+                    Some(e) if out.is_empty() => Err(e),
+                    _ => Ok((out, libs.warnings)),
+                }
             }
             ProjectKind::RefEdaBoard => {
                 let mut pcblibs = Vec::new();
                 discover_sibling_pcblibs(&dir, &mut pcblibs);
-                let libs = load_pcblib_footprints(&pcblibs, watched)?;
+                let libs = load_pcblib_footprints(&pcblibs, &|p| self.may_read(p), watched)?;
                 let board_id = board_id_override
                     .map(str::to_string)
                     .or_else(|| path.file_stem().map(|s| s.to_string_lossy().into_owned()))
@@ -492,6 +549,7 @@ impl ProjectSource {
         watched: &mut BTreeMap<PathBuf, FileState>,
         models: &mut ModelStore,
     ) -> Result<McadBoardEntry, McadError> {
+        self.check_may_read(pcb_path)?;
         let bytes = read_watched_bytes(pcb_path, watched)?;
         let source_sha256 = watched
             .get(pcb_path)
@@ -619,7 +677,13 @@ impl ProjectSource {
                 .cloned()
                 .or_else(|| std::env::var(var).ok())
         };
-        let places = kicad_models::candidates(&km.path, project_dir, folders, &env_fn);
+        let mut places = kicad_models::candidates(&km.path, project_dir, folders, &env_fn);
+        let mut not_allowed = false;
+        if let Ok(v) = &mut places {
+            let all = v.len();
+            v.retain(|p| self.may_read(p));
+            not_allowed = v.len() < all;
+        }
         // Every place the model may come from is watched, also while nothing is there: a file created later
         // refreshes the snapshot.
         for p in places.iter().flatten() {
@@ -693,8 +757,13 @@ impl ProjectSource {
             designator: Some(comp.designator.clone()),
             path: Some(km.path.clone()),
             message: format!(
-                "{}: {label} (missing or unresolved 3D model)",
-                comp.designator
+                "{}: {label} ({})",
+                comp.designator,
+                if not_allowed {
+                    NOT_ALLOWED
+                } else {
+                    "missing or unresolved 3D model"
+                }
             ),
         });
         (
@@ -736,7 +805,18 @@ fn is_board_source(path: &Path) -> bool {
     )
 }
 
-/// The boards of the assembly file `path` with their placement.
+/// The warning about the board `path` that is not in the snapshot.
+fn board_left_out(board_id: &str, path: &Path, e: &McadError) -> McadWarning {
+    McadWarning {
+        kind: McadWarningKind::UnreadableBoard,
+        board_id: Some(board_id.to_string()),
+        designator: None,
+        path: Some(path.to_string_lossy().replace('\\', "/")),
+        message: format!("board left out: {e}"),
+    }
+}
+
+/// The boards of the assembly file `path` with their placement. One that is no board document fails when it is loaded.
 fn assembly_file_boards(
     path: &Path,
     watched: &mut BTreeMap<PathBuf, FileState>,
@@ -750,7 +830,7 @@ fn assembly_file_boards(
     // the file has them in the order of their random IDs
     let mut boards: Vec<_> = asm.boards().collect();
     boards.sort_by(|a, b| tr_model::assembly::pin_order(&a.designator, &b.designator));
-    boards
+    Ok(boards
         .into_iter()
         .map(|b| {
             // the board lies beside or below its project file; both paths are stored with `/`
@@ -760,22 +840,19 @@ fn assembly_file_boards(
                 .fold(dir.to_path_buf(), |p, s| p.join(s));
             let folder = project.parent().unwrap_or(Path::new("")).to_path_buf();
             let file = b.board.split(['/', '\\']).fold(folder, |p, s| p.join(s));
-            if !is_board_source(&file) {
-                return Err(McadError::UnsupportedProject(file));
-            }
             let t = &b.transform;
             let row = |i: usize| {
                 let r = t.rotation[i].map(|v| v as f64 / tr_model::assembly::ROTATION_ONE as f64);
                 [r[0], r[1], r[2], to_mm(t.origin[i])]
             };
             let m = [row(0), row(1), row(2), IDENTITY_4X4[3]];
-            Ok(AssemblyBoardInput {
+            AssemblyBoardInput {
                 board_id: b.designator.clone(),
                 project_or_board_path: file,
                 transform_4x4: m,
-            })
+            }
         })
-        .collect()
+        .collect())
 }
 
 fn same_pcblib_path(a: &Path, b: &Path) -> bool {
@@ -1306,6 +1383,7 @@ fn match_failed_pcblib_inputs<'a>(
 
 fn load_pcblib_footprints(
     pcblibs: &[PcbLibCandidate],
+    may_read: &dyn Fn(&Path) -> bool,
     watched: &mut BTreeMap<PathBuf, FileState>,
 ) -> Result<LoadedPcbLibs, McadError> {
     let mut map: BTreeMap<String, LoadedLibFootprint> = BTreeMap::new();
@@ -1322,15 +1400,30 @@ fn load_pcblib_footprints(
         // placeholder) without blocking the project or board from loading; only a transient write
         // in progress (bytes changing across a retry or between stat and read) propagates `Err`
         // into the watcher retry loop.
-        watched.entry(path.clone()).or_insert(FileState {
-            stat: None,
-            sha256: None,
-        });
         let lib_path = path.to_string_lossy().replace('\\', "/");
         let lib_name = path
             .file_name()
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_else(|| lib_path.clone());
+        if !may_read(path) {
+            warnings.push(McadWarning {
+                kind: McadWarningKind::Missing3dModel,
+                board_id: None,
+                designator: None,
+                path: Some(lib_path.clone()),
+                message: format!(".PcbLib library {lib_path}: {NOT_ALLOWED}"),
+            });
+            failed_libs.push(FailedPcbLib {
+                lib_path,
+                lib_name,
+                project_listed,
+            });
+            continue;
+        }
+        watched.entry(path.clone()).or_insert(FileState {
+            stat: None,
+            sha256: None,
+        });
 
         match std::fs::metadata(path) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {

@@ -197,3 +197,34 @@ fn openings_left_out_unreadable_boards_and_the_design_as_output() {
         assert_eq!(std::fs::read(design).unwrap(), before);
     }
 }
+
+/// A model of the design may have the name an exported file gets: a folder with design files is refused, and so is a
+/// JSON file under the name of a STEP file.
+#[test]
+fn the_step_files_do_not_replace_files_of_the_design() {
+    let dir = Folder(std::env::temp_dir().join(format!("tr-mcad-own-{}", std::process::id())));
+    let _ = std::fs::remove_dir_all(&dir.0);
+    let design = dir.0.join("design");
+    std::fs::create_dir_all(&design).unwrap();
+    let prj = tr_io_refeda::sample::write_sample_project(&design).unwrap();
+    std::fs::write(design.join("board_Demo.step"), "mine").unwrap();
+    let before = files(&design);
+    let models = Path::new("--models-dir");
+    let refused = |args: &[&Path], what: &str| {
+        let o = run(args);
+        assert_eq!(o.status.code(), Some(2), "{o:?}");
+        let said = String::from_utf8_lossy(&o.stderr).into_owned();
+        assert!(said.contains(what), "{said}");
+    };
+    refused(&[&prj, models, &design], "files of the design");
+    assert_eq!(files(&design), before);
+
+    let step = dir.0.join("step");
+    let twice = step.join("board_Demo.step");
+    assert!(run(&[&prj, models, &step]).status.success());
+    assert!(run(&[&prj, models, &step]).status.success(), "again");
+    refused(
+        &[&prj, models, &step, Path::new("--out"), &twice],
+        "STEP file",
+    );
+}
