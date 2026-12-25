@@ -44,6 +44,12 @@
 //!   f64 start, end angle – corpus, Q-109) and the holes in the plain f64 form. A record with `ISSHAPEBASED=TRUE` keeps
 //!   true arcs there while `Regions6` holds its outline flattened. Bodies carry `MODEL.2D.X` / `.Y` / `MODEL.3D.ROTZ`.
 use crate::pcbdoc::{read_pcbdoc_bytes, read_pcbdoc_mapped, Rec};
+use crate::pcbdoc::{ARC_KEEPOUT_MASK, FILL_KEEPOUT_MASK, TRACK_KEEPOUT_MASK};
+pub use crate::pcbwrite_dims::shift_dimension_record;
+use crate::pcbwrite_dims::{
+    dimension_frames, dimension_translation, drop_dimension_records, new_dimension_record,
+    number_references, shift_dimension_kv, DimEdits, Gone,
+};
 pub use crate::pcbwrite_stats::PcbWriteStats;
 use std::collections::HashMap;
 use std::io::Read;

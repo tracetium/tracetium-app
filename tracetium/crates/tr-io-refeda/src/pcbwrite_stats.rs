@@ -20,9 +20,15 @@ pub struct PcbWriteStats {
     pub deleted: usize,
     /// An object reads back under another id than the written board has it, whatever the counts say.
     pub renumbered: bool,
+    /// Damaged parts of the file that were kept as they are, one sentence each.
+    pub notes: Vec<String>,
 }
 
 impl PcbWriteStats {
+    /// [`PcbWriteStats::notes`] as the end of a "Saved …" message.
+    pub fn notes_text(&self) -> String {
+        self.notes.iter().map(|n| format!(" – {n}")).collect()
+    }
     /// The file got new / fewer records: object ids of a re-read differ from the editor's (reload after saving).
     pub fn structural(&self) -> bool {
         self.renumbered || self.added + self.deleted > 0
