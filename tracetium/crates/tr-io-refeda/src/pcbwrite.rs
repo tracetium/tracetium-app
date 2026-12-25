@@ -44,42 +44,11 @@
 //!   f64 start, end angle – corpus, Q-109) and the holes in the plain f64 form. A record with `ISSHAPEBASED=TRUE` keeps
 //!   true arcs there while `Regions6` holds its outline flattened. Bodies carry `MODEL.2D.X` / `.Y` / `MODEL.3D.ROTZ`.
 use crate::pcbdoc::{read_pcbdoc_bytes, read_pcbdoc_mapped, Rec};
-use crate::pcbdoc::{ARC_KEEPOUT_MASK, FILL_KEEPOUT_MASK, TRACK_KEEPOUT_MASK};
-pub use crate::pcbwrite_dims::shift_dimension_record;
-use crate::pcbwrite_dims::{
-    dimension_frames, dimension_translation, drop_dimension_records, new_dimension_record,
-    number_references, shift_dimension_kv, DimEdits, Gone,
-};
+pub use crate::pcbwrite_stats::PcbWriteStats;
 use std::collections::HashMap;
 use std::io::Read;
 use tr_model::units::{from_refeda, mirrored_arc, norm_deg, to_refeda, turned_arc};
 use tr_model::{Angle, Board, BoardBuilder, Coord, Point};
-
-/// What the writer did.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct PcbWriteStats {
-    /// Records patched.
-    pub patched: usize,
-    /// Streams rebuilt (all others copied unchanged).
-    pub streams: Vec<String>,
-    /// Records added (tracks, vias) – since writer v1.
-    pub added: usize,
-    /// Records dropped (tracks, vias) – since writer v1.
-    pub deleted: usize,
-    /// Damaged parts of the file that were kept as they are, one sentence each.
-    pub notes: Vec<String>,
-}
-
-impl PcbWriteStats {
-    /// [`PcbWriteStats::notes`] as the end of a "Saved …" message.
-    pub fn notes_text(&self) -> String {
-        self.notes.iter().map(|n| format!(" – {n}")).collect()
-    }
-    /// The file got new / fewer records: object ids of a re-read differ from the editor's (reload after saving).
-    pub fn structural(&self) -> bool {
-        self.added + self.deleted > 0
-    }
-}
 
 /// PrimitiveGuids record kinds (u32 at the start of each 24-byte entry; corpus: identical on every board).
 const GUID_KIND_TRACK: u32 = 0x1004;
@@ -5663,15 +5632,16 @@ fn write_pcbdoc_on(
         }
     }
     if !structure.is_empty() {
-        stats.added = structure.add_tracks.len()
+        stats.added += structure.add_tracks.len()
             + structure.add_vias.len()
             + structure.add_arcs.len()
             + structure.add_fills.len()
             + structure.add_texts.len()
             + structure.add_regions
             + structure.add_pads.len()
+            + structure.add_polys.len()
             + structure.add_dims.len();
-        stats.deleted = structure.del_tracks.len()
+        stats.deleted += structure.del_tracks.len()
             + structure.del_vias.len()
             + structure.del_arcs.len()
             + structure.del_fills.len()
@@ -6136,6 +6106,7 @@ fn write_pcbdoc_on(
             diff.chars().take(4000).collect::<String>()
         )));
     }
+    stats.renumbered = crate::pcbwrite_stats::renumbered(&rb, edited);
     tmp.replace(path)?;
     Ok(stats)
 }
