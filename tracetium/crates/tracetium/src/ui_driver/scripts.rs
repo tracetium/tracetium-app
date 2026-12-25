@@ -7,6 +7,7 @@ use super::*;
 
 mod cursor_scripts;
 mod dimension_scripts;
+mod flip_scripts;
 mod guide_scripts;
 mod hierarchy_scripts;
 mod image_scripts;
@@ -32,6 +33,7 @@ pub(super) const MODULES: &[Lookup] = &[
     design_sync_scripts::script,
     dimension_scripts::script,
     eco_scripts::script,
+    flip_scripts::script,
     guide_scripts::script,
     hierarchy_scripts::script,
     image_scripts::script,

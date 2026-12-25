@@ -25,6 +25,7 @@ mod board_duplicate;
 mod board_fill_props;
 mod board_fill_resize;
 mod board_flip;
+mod board_flip_selection;
 mod board_free_select_move;
 mod board_grids;
 mod board_guides;

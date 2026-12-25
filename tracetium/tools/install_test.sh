@@ -427,6 +427,14 @@ flip_saved = [_tf0.count(b"|LAYER=BOTTOM|"), _tf.count(b"|LAYER=BOTTOM|")]
 flip_ok = flip_saved[1] == flip_saved[0] + 1
 sheets_ok = sheets_ok and ufl.get("ok") is True and ufl.get("steps_done") == ufl.get("steps_total") and flip_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and ufl.get(\"ok\") is True and ufl.get(\"steps_done\") == ufl.get(\"steps_total\") and flip_o")
+# Edit › Move › Flip Selection: the locked R1 is on the bottom and still locked
+ufs = json.load(open(os.path.join(sys.argv[6], "ui_script_flipsel.json")))
+_tfs = open(os.path.join(sys.argv[6], "sample_flipsel", "Demo.PcbDoc"), "rb").read()
+flipsel_saved = [_tfs.count(b"|LAYER=BOTTOM|") - _tf0.count(b"|LAYER=BOTTOM|"), _tfs.count(b"|LOCKED=TRUE") - _tf0.count(b"|LOCKED=TRUE")]
+flipsel_ok = ufs.get("ok") is True and ufs.get("steps_done") == ufs.get("steps_total") and flipsel_saved == [1, 1]
+print("flipsel", ufs.get("ok"), f'{ufs.get("steps_done")}/{ufs.get("steps_total")}', "saved", flipsel_saved, file=sys.stderr)
+sheets_ok = sheets_ok and flipsel_ok
+note_sheets("flipsel: the ui-script or the saved side and lock of R1")
 sheets_ok = sheets_ok and ubs.get("ok") is True and ubs.get("steps_done") == ubs.get("steps_total") and bus_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and ubs.get(\"ok\") is True and ubs.get(\"steps_done\") == ubs.get(\"steps_total\") and bus_ok")
 uks = json.load(open(os.path.join(sys.argv[6], "ui_script_keys.json")))
