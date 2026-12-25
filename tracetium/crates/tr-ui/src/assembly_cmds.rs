@@ -15,6 +15,7 @@ use crate::AssemblyCommandKind;
 pub enum AsmCmd {
     AddBoard,
     RemoveBoard,
+    OpenBoard,
     BoardPlacement,
     PutOnConnected,
     ReloadBoards,
@@ -28,9 +29,10 @@ pub enum AsmCmd {
 
 impl AsmCmd {
     /// Every command, in menu order.
-    pub const ALL: [AsmCmd; 11] = [
+    pub const ALL: [AsmCmd; 12] = [
         AsmCmd::AddBoard,
         AsmCmd::RemoveBoard,
+        AsmCmd::OpenBoard,
         AsmCmd::BoardPlacement,
         AsmCmd::PutOnConnected,
         AsmCmd::ReloadBoards,
@@ -43,9 +45,10 @@ impl AsmCmd {
     ];
 
     /// The items of the Assembly menu (System Nets is listed under View).
-    pub const MENU: [AsmCmd; 10] = [
+    pub const MENU: [AsmCmd; 11] = [
         AsmCmd::AddBoard,
         AsmCmd::RemoveBoard,
+        AsmCmd::OpenBoard,
         AsmCmd::BoardPlacement,
         AsmCmd::PutOnConnected,
         AsmCmd::ReloadBoards,
@@ -61,6 +64,7 @@ impl AsmCmd {
         match self {
             AsmCmd::AddBoard => "Add Board Project…",
             AsmCmd::RemoveBoard => "Remove Board",
+            AsmCmd::OpenBoard => "Open Board Project",
             AsmCmd::BoardPlacement => "Board Placement…",
             AsmCmd::PutOnConnected => "Put on Connected Board",
             AsmCmd::ReloadBoards => "Reload Boards",
@@ -98,6 +102,9 @@ impl AsmCmd {
             AsmCmd::RemoveBoard => {
                 "Remove the selected board entry from the assembly (the board files stay)"
             }
+            AsmCmd::OpenBoard => {
+                "Open the project of the selected board with that board in front; the assembly stays open"
+            }
             AsmCmd::BoardPlacement => {
                 "Where the selected board is in the space of the assembly: X / Y / Z and rotation, in Properties"
             }
@@ -126,7 +133,9 @@ impl AsmCmd {
     pub fn needs(self) -> &'static str {
         match self {
             AsmCmd::AddBoard | AsmCmd::ReloadBoards | AsmCmd::SystemNets => "",
-            AsmCmd::RemoveBoard | AsmCmd::BoardPlacement => "Select a board row first",
+            AsmCmd::RemoveBoard | AsmCmd::OpenBoard | AsmCmd::BoardPlacement => {
+                "Select a board row first"
+            }
             AsmCmd::PutOnConnected => {
                 "Select a board that a direct connection joins to another board first"
             }
@@ -141,7 +150,9 @@ impl AsmCmd {
     pub fn enabled(self, doc: &AssemblyDoc) -> bool {
         match self {
             AsmCmd::AddBoard | AsmCmd::ReloadBoards | AsmCmd::SystemNets => true,
-            AsmCmd::RemoveBoard | AsmCmd::BoardPlacement => doc.selected.is_some(),
+            AsmCmd::RemoveBoard | AsmCmd::OpenBoard | AsmCmd::BoardPlacement => {
+                doc.selected.is_some()
+            }
             AsmCmd::PutOnConnected => !doc.mate_targets().is_empty(),
             AsmCmd::ImportConnectors | AsmCmd::CheckAssembly => {
                 doc.assembly().boards().next().is_some()
@@ -165,6 +176,11 @@ impl crate::TracetiumApp {
             AsmCmd::AddBoard => self.open_add_board(key),
             AsmCmd::RemoveBoard => {
                 self.assembly_remove_selected(key);
+            }
+            AsmCmd::OpenBoard => {
+                if let Some(id) = self.assembly_docs.get(key).and_then(|d| d.selected) {
+                    self.assembly_open_board(key, id);
+                }
             }
             AsmCmd::BoardPlacement => self.assembly_show_placement(key),
             AsmCmd::PutOnConnected => self.assembly_put_on(key),
@@ -218,7 +234,7 @@ impl crate::TracetiumApp {
         });
         if let Some(cmd) = used {
             self.assembly_run(&k, cmd);
-            if self.focused_assembly().as_deref() != Some(k.as_str()) {
+            if cmd != AsmCmd::OpenBoard && self.focused_assembly().as_deref() != Some(k.as_str()) {
                 self.show_assembly(&k);
             }
         }
@@ -284,6 +300,7 @@ mod tests {
         let first = d.assembly().boards().next().map(|b| b.id());
         d.selected = first;
         assert!(AsmCmd::RemoveBoard.enabled(&d));
+        assert!(AsmCmd::OpenBoard.enabled(&d));
         assert!(AsmCmd::BoardPlacement.enabled(&d));
     }
 
@@ -314,6 +331,7 @@ mod tests {
             [
                 "Add Board Project…",
                 "Remove Board  Del",
+                "Open Board Project",
                 "Board Placement…",
                 "Put on Connected Board",
                 "Reload Boards",

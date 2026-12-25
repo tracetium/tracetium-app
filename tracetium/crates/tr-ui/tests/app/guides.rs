@@ -29,6 +29,38 @@ fn with_document(doc: &str) -> H {
     show(app)
 }
 
+/// An assembly of two boards with two connectors, as it is when the guide comes to the menu item `path`: the two
+/// connectors are selected for Connect Direct, a board for everything else.
+fn with_assembly(path: &[&str]) -> H {
+    use super::assembly_connect::{board_project, temp, Fp};
+    let dir = temp(&format!("guide{:?}", std::thread::current().id()));
+    let j1 = |key| Fp {
+        designator: "J1",
+        key: Some(key),
+        system: false,
+        pins: &[("1", "VIN"), ("2", "GND")],
+    };
+    let mut app = TracetiumApp::new();
+    let k = app.new_assembly(&dir, "Sys").unwrap();
+    for (name, key) in [("Main", "/a1"), ("Psu", "/b1")] {
+        let project = board_project(&dir.join("boards"), name, &[j1(key)]);
+        app.assembly_add_board(&k, &project, None).unwrap();
+    }
+    let d = app.assembly_docs.get_mut(&k).unwrap();
+    let picks = d.import_dialog(&k).picks();
+    assert_eq!(d.import_connectors(&picks).unwrap(), 2, "both are selected");
+    if path.last() != Some(&"Connect Direct") {
+        if path.last() == Some(&"Put on Connected Board") {
+            // the step before it in the guide joined the two connectors
+            let ends: Vec<_> = d.assembly().connectors().map(|c| c.id()).collect();
+            d.ed.connect_direct(ends[0], ends[1]).unwrap();
+        }
+        let board = d.board_by_designator("MB1").unwrap();
+        d.select_board(board);
+    }
+    show(app)
+}
+
 fn shown(h: &H, text: &str) -> bool {
     h.query_by_label(text).is_some()
 }
@@ -76,6 +108,7 @@ fn walk_paths(needs: Needs) {
                 Needs::Nothing => show(TracetiumApp::new()),
                 Needs::Project | Needs::Sheet => with_document("Top.SchDoc"),
                 Needs::Board => with_document("Demo.PcbDoc"),
+                Needs::Assembly => with_assembly(step.menu),
             };
             for item in step.menu {
                 if let Err(e) = click_menu_item(&mut h, item) {
@@ -108,6 +141,11 @@ fn menu_paths_that_need_a_sheet_exist_and_are_enabled() {
 #[test]
 fn menu_paths_that_need_a_board_exist_and_are_enabled() {
     walk_paths(Needs::Board);
+}
+
+#[test]
+fn menu_paths_that_need_an_assembly_exist_and_are_enabled() {
+    walk_paths(Needs::Assembly);
 }
 
 #[test]

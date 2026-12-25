@@ -9,8 +9,8 @@
 //!   or the pin map is mirrored. Of several connections between the two boards the one with the most pairs that fits
 //!   counts, and every other one that fits together with it.
 //! * Sides: a connector points away from the side its component is on. A through-hole one may be soldered in from
-//!   the other side although the file has it on the top, as headers under a module often are: when its pins do not
-//!   fit as the file says, the other side is tried (the moved board's connector first).
+//!   the other side. One row of pins fits either way up, so the sides are chosen for all connections between the two
+//!   boards together: the most pins over each other, then the sides the files give.
 //! * Distance: neither board file says how deep a plug goes into its socket. The boards are put as far apart as the
 //!   taller of the joined connectors is high ([`NO_HEIGHT`] when no height is known); the caller says so.
 //! * A connector is taken as pointing straight away from its board. An angled one leaves its board lying flat too.
@@ -116,6 +116,8 @@ pub struct Mated {
     pub transform: Transform,
     /// The connections whose pins lie over each other: connector of the moved board, connector of the other one.
     pub connectors: Vec<(OurId, OurId)>,
+    /// The other direct connections between the two boards: their pins are not over each other.
+    pub missed: Vec<(OurId, OurId)>,
     /// The distance between the two facing sides.
     pub gap: Coord,
     /// The distance is the height of a connector; `false` = [`NO_HEIGHT`].
@@ -279,6 +281,7 @@ pub fn mate(
         Side::Bottom => Side::Top,
     };
     let mut joints: Vec<Joint> = Vec::new();
+    let mut missed: Vec<(OurId, OurId)> = Vec::new();
     let mut why = format!("{} and {} are not connected", m.designator, o.designator);
     for n in asm.connections() {
         let Some((a, b)) = ends(asm, n, moved).filter(|(_, b)| b.board() == other) else {
@@ -290,6 +293,7 @@ pub fn mate(
         );
         let (Some(sa), Some(sb)) = (mf.seat(&a.designator), of.seat(&b.designator)) else {
             why = format!("{names}: a connector is not on its board – Reload Boards");
+            missed.push((a.id(), b.id()));
             continue;
         };
         let mm = |p: &[Coord; 2]| p.map(to_mm);
@@ -322,49 +326,90 @@ pub fn mate(
     // facing sides: connectors on the same side of both boards mean that one board lies upside down on the other
     let flip = |sides: (Side, Side)| if sides.0 == sides.1 { -1.0 } else { 1.0 };
     let limit = to_mm(FIT);
-    let mut best: Option<(Flat, usize, (Side, Side))> = None;
-    'joints: for (i, j) in joints.iter().enumerate() {
-        for (k, sides) in j.sides.iter().enumerate() {
-            match fit(&j.pairs, flip(*sides)) {
-                Some(f) if f.off <= limit => {
-                    best = Some((f, i, *sides));
-                    break 'joints;
+    // one row of pins fits with either side down, so the sides are chosen for all connections together: the most pins
+    // over each other, then the sides the files give for the most of them, then the better fit
+    struct Choice {
+        flat: Flat,
+        sides: (Side, Side),
+        joints: Vec<usize>,
+        /// Pins over each other, connections whose files give these sides.
+        score: (usize, usize),
+    }
+    let mut best: Option<Choice> = None;
+    let mut tried: Vec<(Side, Side)> = Vec::new();
+    for sides in joints.iter().flat_map(|j| j.sides.iter().copied()) {
+        if tried.contains(&sides) {
+            continue;
+        }
+        tried.push(sides);
+        let may: Vec<usize> = (0..joints.len())
+            .filter(|&i| joints[i].sides.contains(&sides) && !joints[i].pairs.is_empty())
+            .collect();
+        for &start in &may {
+            let on = |pairs: &[Pair]| fit(pairs, flip(sides)).filter(|f| f.off <= limit);
+            let mut pairs = joints[start].pairs.clone();
+            let Some(mut flat) = on(&pairs) else {
+                continue;
+            };
+            let mut taken = vec![start];
+            for &i in may.iter().filter(|&&i| i != start) {
+                let before = pairs.len();
+                pairs.extend_from_slice(&joints[i].pairs);
+                match on(&pairs) {
+                    Some(f) => {
+                        flat = f;
+                        taken.push(i);
+                    }
+                    None => pairs.truncate(before),
                 }
-                Some(f) if i == 0 && k == 0 => {
-                    why = format!(
-                        "the pins of {} do not lie over each other (up to {:.1} mm apart) – they are joined by a \
-                         cable, or the pin map is mirrored",
-                        j.names, f.off
-                    );
-                }
-                None if i == 0 && k == 0 => {
-                    why = format!(
-                        "{} have fewer than two joined pins, which does not say how the board is turned",
-                        j.names
-                    );
-                }
-                _ => {}
+            }
+            let as_filed = taken.iter().filter(|&&i| joints[i].sides[0] == sides);
+            let score = (pairs.len(), as_filed.count());
+            let all = taken.len() == may.len();
+            if best.as_ref().is_none_or(|b| {
+                score > b.score || (score == b.score && flat.off + 1e-6 < b.flat.off)
+            }) {
+                best = Some(Choice {
+                    flat,
+                    sides,
+                    joints: taken,
+                    score,
+                });
+            }
+            if all {
+                break;
             }
         }
     }
-    let Some((mut flat, first, sides)) = best else {
+    let Some(Choice {
+        flat,
+        sides,
+        joints: taken,
+        ..
+    }) = best
+    else {
+        if let Some(j) = joints.first() {
+            why = match fit(&j.pairs, flip(j.sides[0])) {
+                Some(f) => format!(
+                    "the pins of {} do not lie over each other (up to {:.1} mm apart) – they are joined by a cable, \
+                     or the pin map is mirrored",
+                    j.names, f.off
+                ),
+                None => format!(
+                    "{} have fewer than two joined pins, which does not say how the board is turned",
+                    j.names
+                ),
+            };
+        }
         return Err(why);
     };
-    let mut pairs = joints[first].pairs.clone();
-    let mut height = joints[first].height;
-    let mut connectors = vec![joints[first].ends];
-    for j in &joints[first + 1..] {
-        if !j.sides.contains(&sides) || j.pairs.is_empty() {
-            continue;
-        }
-        let mut more = pairs.clone();
-        more.extend_from_slice(&j.pairs);
-        if let Some(f) = fit(&more, flip(sides)).filter(|f| f.off <= limit) {
-            (flat, pairs) = (f, more);
-            height = height.max(j.height);
-            connectors.push(j.ends);
-        }
-    }
+    let height = taken.iter().map(|&i| joints[i].height).max().unwrap_or(0);
+    let connectors: Vec<_> = taken.iter().map(|&i| joints[i].ends).collect();
+    missed.extend(
+        (0..joints.len())
+            .filter(|i| !taken.contains(i))
+            .map(|i| joints[i].ends),
+    );
 
     // the moved board in the coordinates of the other one
     let s = flip(sides);
@@ -399,6 +444,7 @@ pub fn mate(
             rotation: product(&o.transform.rotation, &within),
         },
         connectors,
+        missed,
         gap,
         gap_known: height > 0,
         off_mm: flat.off,

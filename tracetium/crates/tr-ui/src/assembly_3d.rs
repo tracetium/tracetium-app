@@ -29,6 +29,7 @@ use tr_model::assembly::{Transform, ROTATION_ONE};
 use tr_model::our_id::OurId;
 
 use crate::assembly_doc::{AssemblyDoc, DocReply, MenuCmd};
+use crate::board_models::{missing_details, missing_text, BoardModels};
 use crate::view3d::{self, Camera, Part, Scene3d, Tri, FLAT};
 
 /// The accessible name of the view (its value text holds the board count and the bounds).
@@ -79,15 +80,8 @@ impl BoardScene {
 
 /// Reads the board document `board` of the board project `project_file` (only reads) and builds its 3D scene.
 pub fn board_scene(project_file: &Path, board: &str) -> Result<Scene3d, String> {
-    let path = crate::assembly_doc::board_file(project_file, board);
-    if crate::kicad::is_kicad_file(project_file) {
-        let f = crate::kicad::read_board(&path, board)?;
-        Ok(view3d::build_scene(&f.board, None))
-    } else {
-        let (b, _) = tr_io_refeda::pcbdoc::read_pcbdoc(&path)
-            .map_err(|e| format!("{}: {e}", path.display()))?;
-        Ok(view3d::build_scene(&b, Some(&path)))
-    }
+    let models = BoardModels::read(project_file, board)?;
+    Ok(view3d::build_scene_of(&models))
 }
 
 /// A drawn board of the assembly: its entry, its placement and the bounds of its own scene (board coordinates, mm).
@@ -292,6 +286,8 @@ pub struct Assembly3d {
     placings: u64,
     value: String,
     notes: Vec<(String, String)>,
+    /// How many of them are boards that are not read.
+    unread: usize,
 }
 
 impl Assembly3d {
@@ -310,7 +306,7 @@ impl Assembly3d {
         &self.value
     }
 
-    /// The lines under the view as drawn last: a board that is not shown and why (`MB3: board not read`, reason).
+    /// The lines under the view as drawn last: what is not shown and why (`MB3: board not read`, reason).
     pub fn notes(&self) -> &[(String, String)] {
         &self.notes
     }
@@ -326,11 +322,13 @@ impl Assembly3d {
         let mut used = BTreeSet::new();
         let mut parts: Vec<(OurId, Transform, u64, Arc<Scene3d>)> = Vec::new();
         self.notes.clear();
+        self.unread = 0;
         for id in doc.rows() {
             let Some(b) = doc.assembly().board(id) else {
                 continue;
             };
             if let Err(why) = doc.board_read(id) {
+                self.unread += 1;
                 self.notes
                     .push((format!("{}: board not read", b.designator), why));
                 continue;
@@ -339,10 +337,18 @@ impl Assembly3d {
             let e = self.scenes.entry(key.clone()).or_default();
             e.update(&key.0, &key.1, reading);
             match &e.scene {
-                Some(Ok(s)) => parts.push((id, b.transform, e.serial, s.clone())),
-                Some(Err(why)) => self
-                    .notes
-                    .push((format!("{}: board not read", b.designator), why.clone())),
+                Some(Ok(s)) => {
+                    if let Some(text) = missing_text(&s.missing) {
+                        let text = format!("{}: {text}", b.designator);
+                        self.notes.push((text, missing_details(&s.missing)));
+                    }
+                    parts.push((id, b.transform, e.serial, s.clone()));
+                }
+                Some(Err(why)) => {
+                    self.unread += 1;
+                    self.notes
+                        .push((format!("{}: board not read", b.designator), why.clone()));
+                }
                 None => {}
             }
             used.insert(key);
@@ -379,8 +385,8 @@ impl Assembly3d {
         if n > 0 {
             v.push_str(&format!(", bounds {}", bounds_text(scene)));
         }
-        if !self.notes.is_empty() {
-            v.push_str(&format!(", {} not read", self.notes.len()));
+        if self.unread > 0 {
+            v.push_str(&format!(", {} not read", self.unread));
         }
         if self.building() {
             v.push_str(", building");
@@ -417,7 +423,7 @@ impl Assembly3d {
         }
         let (resp, painter) = ui.allocate_painter(size, egui::Sense::click_and_drag());
         let rect = resp.rect;
-        painter.rect_filled(rect, 0.0, tr_render::palette::PCB_BG);
+        painter.rect_filled(rect, 0.0, tr_render::palette::VIEW3D_BG);
         if self.building() {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(50));
@@ -646,7 +652,7 @@ impl Assembly3d {
                     &cam,
                     rect,
                     ui.ctx().pixels_per_point(),
-                    tr_render::palette::PCB_BG,
+                    tr_render::palette::VIEW3D_BG,
                 );
                 painter.image(
                     tex,

@@ -71,9 +71,17 @@ impl AssemblyDoc {
                         format!("{} on {}", self.ed.end_name(*a), self.ed.end_name(*b))
                     })
                     .collect();
+                let missed: String = to
+                    .missed
+                    .iter()
+                    .map(|(a, b)| {
+                        let (a, b) = (self.ed.end_name(*a), self.ed.end_name(*b));
+                        format!(" {a} and {b} do not lie over each other.")
+                    })
+                    .collect();
                 let gap = mm_text(to_mm(to.gap));
                 Ok(format!(
-                    "{m} is on {o}: {}. The boards are {gap} mm apart – {}. Correct it in Placement, Z",
+                    "{m} is on {o}: {}.{missed} The boards are {gap} mm apart – {}. Correct it in Placement, Z",
                     on.join(", "),
                     if to.gap_known {
                         "the height of the taller connector"

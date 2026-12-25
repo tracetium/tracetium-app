@@ -20,6 +20,8 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::board_models::{BoardModels, KicadModels, Missing};
+
 /// One world triangle (mm) with its linear RGB colour.
 #[derive(Debug, Clone, Copy)]
 pub struct Tri {
@@ -124,6 +126,8 @@ pub struct Scene3d {
     /// Embedded STEP models meshed / not readable.
     pub models_ok: usize,
     pub models_failed: usize,
+    /// Models the board names that are not on this computer (KiCad boards).
+    pub missing: Vec<Missing>,
     /// Triangles shaded by per-vertex normals (curved surfaces); the rest are flat (QUEUE Q-226).
     pub smooth: usize,
     /// Triangles of the solder-mask sheets of both sides (QUEUE Q-226, 18d).
@@ -203,8 +207,27 @@ impl Scene3d {
     }
 }
 
+/// The colours of a STEP model as the scene has them. The file holds them as the author saw them on the screen
+/// (sRGB), the scene computes light in linear RGB; taken as they are, a full orange came out as a pale one.
+pub(crate) fn linear_colours(mesh: &mut tr_3d::mesh::Mesh) {
+    for v in mesh.colors.iter_mut().flatten() {
+        let c = v.clamp(0.0, 1.0);
+        *v = if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        };
+    }
+}
+
 /// Build the 3D scene of `board` (`path` = its PcbDoc, for the embedded model streams).
 pub fn build_scene(board: &tr_model::Board, path: Option<&Path>) -> Scene3d {
+    build_scene_of(&BoardModels::of(board, path, None))
+}
+
+/// Build the 3D scene of a board and its models.
+pub fn build_scene_of(models: &BoardModels) -> Scene3d {
+    let board = &models.board;
     use tr_3d::from_model as fm;
     let tol = 0.05;
     let opts = fm::ModelExportOptions::default();
@@ -246,64 +269,16 @@ pub fn build_scene(board: &tr_model::Board, path: Option<&Path>) -> Scene3d {
         m.paint([0.25, 0.25, 0.25]);
         meshes.insert(fm::extruded_key(body), m);
     }
-    if let Some(path) = path {
-        let mopts = tr_3d::mesh::MeshOptions {
-            deadline: Some(std::time::Duration::from_secs(10)),
-            ..Default::default()
-        };
-        for m in board.embedded_models() {
-            let Some(stream) = m.stream else { continue };
-            let mesh = tr_io_refeda::pcbdoc::read_embedded_model_raw(path, stream)
-                .ok()
-                .and_then(|raw| fm::embedded_step(&raw).ok())
-                .and_then(|t| tr_3d::mesh::tessellate(&t, &mopts).ok());
-            match mesh {
-                Some((mut mesh, _)) => {
-                    if mesh.colors.len() != mesh.positions.len() {
-                        mesh.paint([0.45, 0.45, 0.48]);
-                    }
-                    meshes.insert(m.id.clone(), mesh);
-                    s.models_ok += 1;
-                }
-                None => s.models_failed += 1,
-            }
-        }
-    }
-    // a part placed from a library and not saved yet: the board file has no stream of its model – the library
-    // records kept with the component hold it (QUEUE Q-096 phase 5)
-    {
-        let mopts = tr_3d::mesh::MeshOptions {
-            deadline: Some(std::time::Duration::from_secs(10)),
-            ..Default::default()
-        };
-        for body in board.bodies().iter() {
-            let tr_model::BodyModel::Step { model_id } = &body.model else {
-                continue;
-            };
-            if meshes.contains_key(model_id) {
-                continue;
-            }
-            let Some(rec) = body.component.and_then(|c| board.footprint_records(c)) else {
-                continue;
-            };
-            let mesh = tr_io_refeda::pcblib::footprint_model_raw(rec, model_id)
-                .and_then(|raw| fm::embedded_step(&raw).ok())
-                .and_then(|t| tr_3d::mesh::tessellate(&t, &mopts).ok());
-            match mesh {
-                Some((mut mesh, _)) => {
-                    if mesh.colors.len() != mesh.positions.len() {
-                        mesh.paint([0.45, 0.45, 0.48]);
-                    }
-                    meshes.insert(model_id.clone(), mesh);
-                    s.models_ok += 1;
-                }
-                None => s.models_failed += 1,
-            }
-        }
-    }
+    let (step, failed) = models.meshes();
+    s.models_ok = step.len();
+    s.models_failed = failed.len();
+    s.missing = models.missing.iter().cloned().chain(failed).collect();
     let (pls, _, _) = fm::placed_bodies(board, spec.thickness);
     for (side, pl) in &pls {
-        if let Some(m) = meshes.get(&pl.model) {
+        if let Some(m) = meshes
+            .get(&pl.model)
+            .or_else(|| step.get(&pl.model).map(|m| &**m))
+        {
             // the body's own side: the painter path draws the far side's bodies before the board (Q-249)
             let g = match side {
                 tr_model::Side::Bottom => BOTTOM_BODY,
@@ -565,7 +540,14 @@ pub struct View3d {
 
 impl View3d {
     /// Start (or keep) building the scene for revision `rev`; collect a finished build.
-    pub fn update(&mut self, board: &tr_model::Board, path: Option<PathBuf>, rev: u64) {
+    /// `kicad` gives the models a KiCad board file names; it is asked only when a build starts.
+    pub fn update(
+        &mut self,
+        board: &tr_model::Board,
+        path: Option<PathBuf>,
+        kicad: impl FnOnce() -> Option<KicadModels>,
+        rev: u64,
+    ) {
         if let Some((r, rx)) = &self.pending {
             match rx.try_recv() {
                 Ok(s) => {
@@ -582,9 +564,10 @@ impl View3d {
         }
         let (tx, rx) = std::sync::mpsc::channel();
         // one copy per model revision (the build runs on a snapshot – ARCHITECTURE §2 threads)
-        let b = board.clone();
+        let (b, kicad) = (board.clone(), kicad());
         std::thread::spawn(move || {
-            let _ = tx.send(build_scene(&b, path.as_deref()));
+            let models = BoardModels::of(&b, path.as_deref(), kicad.as_ref());
+            let _ = tx.send(build_scene_of(&models));
         });
         self.pending = Some((rev, rx));
     }
@@ -606,6 +589,21 @@ mod tests {
     /// QUEUE Q-249: a body on the bottom side was in the top bodies' draw group, so the painter path drew it over the
     /// board seen from the top. Two boxes of different heights at the same place, one on each side: the painter draws
     /// the far one before the board and the near one after it, from either side and tilted.
+    /// The colours of a STEP model are the author's screen colours: 0.5 there is 0.214 in linear light.
+    #[test]
+    fn step_colours_become_linear() {
+        let mut m = tr_3d::mesh::Mesh {
+            colors: vec![[0.0, 0.5, 1.0], [0.04, 2.0, -1.0]],
+            ..Default::default()
+        };
+        linear_colours(&mut m);
+        let want = [[0.0, 0.21404, 1.0], [0.0031, 1.0, 0.0]];
+        for (got, want) in m.colors.iter().flatten().zip(want.iter().flatten()) {
+            let want: f32 = *want;
+            assert!((got - want).abs() < 1e-4, "{got} {want}");
+        }
+    }
+
     #[test]
     fn bodies_are_painted_on_their_own_side_of_the_board() {
         use tr_model::units::{mm, Point};

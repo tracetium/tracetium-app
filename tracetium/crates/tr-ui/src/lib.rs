@@ -15,12 +15,15 @@ pub mod assembly_3d;
 pub mod assembly_canvas;
 pub mod assembly_cmds;
 pub mod assembly_doc;
+pub mod assembly_import;
 pub mod assembly_mate;
+mod assembly_open_board;
 pub mod assembly_props;
 pub mod autosave;
 pub mod backannot;
 pub mod board_gpu;
 mod board_inplace;
+pub mod board_models;
 pub mod board_origin;
 mod board_pick_list;
 mod board_props;
@@ -15315,14 +15318,20 @@ impl Viewer<'_> {
         v3: &mut view3d::View3d,
         board: &tr_model::Board,
         path: PathBuf,
+        kicad: impl FnOnce() -> Option<board_models::KicadModels>,
         rev: u64,
         key: &str,
     ) {
-        v3.update(board, Some(path), rev);
+        v3.update(board, Some(path), kicad, rev);
+        if let Some(scene) = v3.scene.clone() {
+            if board_models::missing_line(ui, &scene.missing) {
+                v3.rev = None;
+            }
+        }
         let size = ui.available_size();
         let (resp, painter) = ui.allocate_painter(size, egui::Sense::click_and_drag());
         let rect = resp.rect;
-        painter.rect_filled(rect, 0.0, tr_render::palette::PCB_BG);
+        painter.rect_filled(rect, 0.0, tr_render::palette::VIEW3D_BG);
         let Some(scene) = v3.scene.clone() else {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(50));
@@ -15369,7 +15378,7 @@ impl Viewer<'_> {
                     &cam,
                     rect,
                     ui.ctx().pixels_per_point(),
-                    tr_render::palette::PCB_BG,
+                    tr_render::palette::VIEW3D_BG,
                 );
                 painter.image(
                     tex,
@@ -15566,7 +15575,11 @@ impl Viewer<'_> {
             let path = p.dir.join(rel);
             let rev = lb.ed.revision;
             let v3 = p.view3d.entry(doc.to_string()).or_default();
-            Self::board_3d(ui, v3, lb.board(), path, rev, doc);
+            let kicad = || {
+                let file = p.kicad.as_ref()?.boards.get(doc)?;
+                Some(board_models::KicadModels::of(file, &p.dir))
+            };
+            Self::board_3d(ui, v3, lb.board(), path, kicad, rev, doc);
             return;
         }
         let size = ui.available_size();

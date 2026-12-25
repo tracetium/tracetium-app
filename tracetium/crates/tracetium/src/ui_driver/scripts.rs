@@ -6,10 +6,12 @@
 use super::*;
 
 mod assembly_mate_scripts;
+mod assembly_start_scripts;
 mod cursor_scripts;
 mod guide_scripts;
 mod hierarchy_scripts;
 mod image_scripts;
+mod kicad3d_scripts;
 mod lib_update_scripts;
 mod net_colour_scripts;
 mod region_scripts;
@@ -28,6 +30,7 @@ type Lookup = fn(&str, &str) -> Option<Vec<(String, Step)>>;
 pub(super) const MODULES: &[Lookup] = &[
     assembly_mate_scripts::script,
     assembly_scripts::script,
+    assembly_start_scripts::script,
     cursor_scripts::script,
     design_sync_scripts::script,
     eco_scripts::script,
@@ -35,6 +38,7 @@ pub(super) const MODULES: &[Lookup] = &[
     hierarchy_scripts::script,
     image_scripts::script,
     kicad_scripts::script,
+    kicad3d_scripts::script,
     net_colour_scripts::script,
     lib_update_scripts::script,
     placetab_scripts::script,

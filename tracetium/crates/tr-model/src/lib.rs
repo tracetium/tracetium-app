@@ -21,6 +21,7 @@ pub struct ReadmeDoctests;
 
 pub mod assembly;
 pub mod assembly_check;
+pub mod assembly_connector;
 pub mod assembly_file;
 pub mod assembly_link;
 pub mod assembly_mate;

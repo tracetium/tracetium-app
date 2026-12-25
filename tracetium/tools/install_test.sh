@@ -3768,6 +3768,32 @@ mbmenu_ok = (_mm_ok_text and _mm_no_orig and umm.get("ok") is True and umm.get("
 print("Q-294 mbmenu", mbmenu_ok, umm.get("steps_done"), "/", umm.get("steps_total"), "empty assembly Sys", _mm_ok_text, "no PrjMbd", _mm_no_orig, file=sys.stderr)
 sheets_ok = sheets_ok and mbmenu_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and mbmenu_ok")
+# mbstart – a new user's first multi-board assembly: the quick guide, + Import Connectors… with the likely connectors
+# ticked and the reason beside each, Open Board Project from the Boards table and from a block (asserted by the script):
+# First/First.TrMbd holds the two boards and the three connectors that were ticked, the screenshot is a PNG file, the
+# four board project files are only read (the fixture texts of mbconnect, LF line ends; install_test.ps1 writes CRLF)
+ums = json.load(open(os.path.join(sys.argv[6], "ui_script_mbstart.json")))
+_ms_dir = os.path.join(sys.argv[6], "sample_mbstart")
+_ms_path = os.path.join(_ms_dir, "First", "First.TrMbd")
+try:
+    _ms = json.loads(open(_ms_path, "rb").read().decode("utf-8", "replace")) if os.path.exists(_ms_path) else {}
+except ValueError:
+    _ms = {}
+_ms_brd = {b.get("id"): b.get("designator") for b in _ms.get("boards", [])}
+_ms_cons = sorted(f'{_ms_brd.get(c.get("board"), "?")}:{c.get("designator")}' for c in _ms.get("connectors", []))
+_ms_file = sorted(_ms_brd.values()) == ["MB1", "MB2"] and _ms_cons == ["MB1:J1", "MB2:J1", "MB2:J2"]
+_ms_png = open(os.path.join(_ms_dir, "mbstart.png"), "rb").read() if os.path.exists(os.path.join(_ms_dir, "mbstart.png")) else b""
+_ms_shot = _ms_png[:8] == b"\x89PNG\r\n\x1a\n" and len(_ms_png) > 5000
+_ms_want = {"main.kicad_pro": "717c7d586c05fd7bcd3db91f41c7f528ab695b14020a5565a0b5e32b74bbc858",
+            "main.kicad_pcb": "396d29ab186399218a19fe29d599aea7e27cbba276fb67a982d3cb1fe6da31d6",
+            "psu.kicad_pro": "3c2297e11d1f78217219e7bb4577484dc63e198c44ae4efae1c9de109ed7e1e6",
+            "psu.kicad_pcb": "085843255ce6eb0bf0c6beb803fdd4d4f67bc806c77d3a997ba5953a2e26ef67"}
+_ms_sha = lambda n: _hl_hash.sha256(open(os.path.join(_ms_dir, n), "rb").read()).hexdigest() if os.path.exists(os.path.join(_ms_dir, n)) else ""
+_ms_read_only = all(_ms_sha(n) == v for n, v in _ms_want.items())
+mbstart_ok = (_ms_file and _ms_shot and _ms_read_only and ums.get("ok") is True and ums.get("steps_done") == ums.get("steps_total"))
+print("mbstart", mbstart_ok, ums.get("steps_done"), "/", ums.get("steps_total"), "connectors", _ms_cons, "file", _ms_file, "screenshot", _ms_shot, "boards unchanged", _ms_read_only, file=sys.stderr)
+sheets_ok = sheets_ok and mbstart_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and mbstart_ok")
 # QUEUE Q-215 ph3: mbconnect – connectors and a Direct connection made in the installed app (Assembly › Import
 # Connectors… on the synthetic projects main / psu, click MB1:J1 + Ctrl+click MB2:J1, Assembly › Connect Direct, the Pin B
 # pick lists cross pins 1 and 2, File › Save, Ctrl+F4, reopened – the script reads the same pairs from the pick lists):
@@ -3803,6 +3829,20 @@ mbconnect_ok = (_mc_file and _mc_read_only and umc.get("ok") is True and umc.get
 print("Q-215 mbconnect", mbconnect_ok, umc.get("steps_done"), "/", umc.get("steps_total"), "connectors", [c[0] for c in _mc_cons], "connections", [[n[1], n[2], n[3]] for n in _mc_cnx], "ids", len(_mc_ids), "file", _mc_file, "boards unchanged", _mc_read_only, file=sys.stderr)
 sheets_ok = sheets_ok and mbconnect_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and mbconnect_ok")
+# kicad3d – the component models a KiCad board names, in its 3D view: the script reads "2 bodies", "1 bottom bodies" and
+# the part whose model file is not there; here: the screenshot of the board with its models is a PNG file and the board
+# files are only read (sha256 of the fixture texts as this script writes them; install_test.ps1 writes CRLF)
+uk3 = json.load(open(os.path.join(sys.argv[6], "ui_script_kicad3d.json")))
+_k3_dir = os.path.join(sys.argv[6], "sample_kicad3d")
+_k3_bytes = lambda n: open(os.path.join(_k3_dir, n), "rb").read() if os.path.exists(os.path.join(_k3_dir, n)) else b""
+_k3_png = _k3_bytes("kicad3d.png")
+_k3_shot = _k3_png[:8] == b"\x89PNG\r\n\x1a\n" and len(_k3_png) > 5000
+_k3_read_only = (_hl_hash.sha256(_k3_bytes("models.kicad_pcb")).hexdigest() == "e9cabf42dec1440aef45ddbafa12dcda5a31927a6008ffa8169301368ee2862d"
+                 and _hl_hash.sha256(_k3_bytes("models.kicad_pro")).hexdigest() == "d4f285b5747e0f64b14d8204ff293181362dad96bc0289f16502f043575ba526")
+kicad3d_ok = _k3_shot and _k3_read_only and uk3.get("ok") is True and uk3.get("steps_done") == uk3.get("steps_total")
+sheets_ok = sheets_ok and kicad3d_ok
+note_sheets("install_test.sh kicad3d_ok")
+print("kicad3d", kicad3d_ok, uk3.get("steps_done"), "/", uk3.get("steps_total"), "screenshot", _k3_shot, len(_k3_png), "board unchanged", _k3_read_only, file=sys.stderr)
 # QUEUE Q-215 ph4: mbcheck – Check Assembly in the installed app on the prepared assembly Nine.TrMbd (fixtures: boards
 # MB1 = main, MB2 = psu, MB3 = a board project that is not there; six connector references, two direct connections).
 # The script opens it with File › Open Project by Path…, presses the tab's Check Assembly button and reads from Messages

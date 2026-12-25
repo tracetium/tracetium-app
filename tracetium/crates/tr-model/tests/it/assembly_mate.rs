@@ -314,3 +314,45 @@ fn a_through_hole_header_may_point_down_although_its_board_has_it_on_the_top() {
     r.seats[1].get_mut("J1").unwrap().through = true;
     assert_eq!(r.mate().unwrap().transform.rotation[2][2], -ROTATION_ONE);
 }
+
+/// A module on two single rows of pins, as most development modules are: the headers go through the board and the
+/// file has them on the top side. One row fits either way up; only both rows together say that the module is not
+/// upside down.
+#[test]
+fn two_single_rows_together_say_which_way_up_the_module_is() {
+    let row = |x: f64| -> Vec<[f64; 2]> { (0..8).map(|i| [x, i as f64 * 2.54]).collect() };
+    let mut r = Rig::new();
+    let a1 = r.connector(0, "J1", Side::Top, 8.5, &row(30.0));
+    let a2 = r.connector(0, "J2", Side::Top, 8.5, &row(45.24));
+    let b1 = r.connector(1, "J1", Side::Top, 2.5, &row(3.0));
+    let b2 = r.connector(1, "J2", Side::Top, 2.5, &row(18.24));
+    for s in r.seats.iter_mut().flat_map(|s| s.values_mut()) {
+        s.through = true;
+    }
+    r.join(a1, b1);
+    // one row alone: the sides of the files
+    assert_eq!(r.mate().unwrap().transform.rotation[2][2], -ROTATION_ONE);
+    r.join(a2, b2);
+    let m = r.mate().unwrap();
+    assert_eq!(m.transform.rotation, Transform::IDENTITY.rotation);
+    assert_eq!((m.connectors.len(), m.missed.len()), (2, 0));
+    for j in ["J1", "J2"] {
+        assert!(r.check(&m.transform, j, j).0 < 1e-3, "{j}");
+    }
+}
+
+/// A connection whose pins cannot lie over each other together with the others is named, not left out silently.
+#[test]
+fn a_connection_that_does_not_fit_with_the_others_is_named() {
+    let row =
+        |x: f64, n: usize| -> Vec<[f64; 2]> { (0..n).map(|i| [x, i as f64 * 2.54]).collect() };
+    let mut r = Rig::new();
+    let a1 = r.connector(0, "J1", Side::Top, 8.5, &row(30.0, 8));
+    let a2 = r.connector(0, "J2", Side::Top, 8.5, &row(60.0, 4));
+    let b1 = r.connector(1, "J1", Side::Bottom, 2.5, &row(3.0, 8));
+    let b2 = r.connector(1, "J2", Side::Bottom, 2.5, &row(18.24, 4));
+    r.join(a1, b1);
+    r.join(a2, b2);
+    let m = r.mate().unwrap();
+    assert_eq!((m.connectors, m.missed), (vec![(b1, a1)], vec![(b2, a2)]));
+}

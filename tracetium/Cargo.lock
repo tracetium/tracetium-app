@@ -3935,6 +3935,7 @@ dependencies = [
  "tr-io-kicad",
  "tr-io-refeda",
  "tr-libgen",
+ "tr-mcad",
  "tr-model",
  "tr-out",
  "tr-pdn",
