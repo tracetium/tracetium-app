@@ -11,7 +11,10 @@
       "designator": "P2",
       "mpn": "",
       "maker": "",
-      "pins": ["1", "2"],
+      "pins": [
+        {"number": "1", "contact": "", "contact_maker": ""},
+        {"number": "2", "contact": "", "contact_maker": ""}
+      ],
       "note": ""
     },
     {
@@ -19,7 +22,12 @@
       "designator": "P1",
       "mpn": "SYN-H254-04",
       "maker": "Synthetic",
-      "pins": ["1", "2", "10", "A3"],
+      "pins": [
+        {"number": "1", "contact": "", "contact_maker": ""},
+        {"number": "2", "contact": "SYN-CRIMP-28", "contact_maker": "Synthetic"},
+        {"number": "10", "contact": "", "contact_maker": ""},
+        {"number": "A3", "contact": "", "contact_maker": ""}
+      ],
       "note": ""
     },
     {
@@ -27,7 +35,10 @@
       "designator": "P3",
       "mpn": "",
       "maker": "",
-      "pins": ["1", "2"],
+      "pins": [
+        {"number": "1", "contact": "", "contact_maker": ""},
+        {"number": "2", "contact": "", "contact_maker": ""}
+      ],
       "note": ""
     }
   ],
@@ -35,10 +46,13 @@
     {
       "id": "wir_98b20ce416b88af8c6a4106387a6aef2",
       "from": ["hcn_add8b887abce54f84fbf81ee56df92c3", "A3"],
-      "to": null,
+      "to": {"mpn": "SYN-RING-M3", "maker": "Synthetic"},
       "signal": "",
       "colour": "",
+      "mpn": "",
+      "maker": "",
       "area": 0,
+      "diameter": 0,
       "length": 0,
       "note": "to the chassis screw"
     },
@@ -48,7 +62,10 @@
       "to": ["hcn_5248ccae1cd968319951534c1e7fc7bd", "1"],
       "signal": "5V",
       "colour": "red",
+      "mpn": "SYN-WIRE-035-RD",
+      "maker": "Synthetic",
       "area": 350000,
+      "diameter": 140000000,
       "length": 0,
       "note": ""
     },
@@ -58,7 +75,10 @@
       "to": ["hcn_5248ccae1cd968319951534c1e7fc7bd", "2"],
       "signal": "GND",
       "colour": "black",
+      "mpn": "",
+      "maker": "",
       "area": 350000,
+      "diameter": 0,
       "length": 0,
       "note": ""
     },
@@ -68,7 +88,10 @@
       "to": ["hcn_ce741258f9d47cdf343a82abc0789074", "1"],
       "signal": "GND",
       "colour": "black",
+      "mpn": "",
+      "maker": "",
       "area": 140000,
+      "diameter": 0,
       "length": 22050000000,
       "note": ""
     },
@@ -78,7 +101,10 @@
       "to": ["hcn_ce741258f9d47cdf343a82abc0789074", "2"],
       "signal": "LED",
       "colour": "white/blue",
+      "mpn": "",
+      "maker": "",
       "area": 140000,
+      "diameter": 0,
       "length": 0,
       "note": ""
     }

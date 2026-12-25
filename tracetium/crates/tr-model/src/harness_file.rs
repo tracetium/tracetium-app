@@ -4,10 +4,10 @@
 //! object written in ONE canonical way (UTF-8, LF, 2 spaces of indent, a final newline, keys in the fixed order of
 //! this module, connectors and wires sorted by ID, integers only), read strictly into a candidate that
 //! [`Harness::validate`] checks. Any problem names the JSON path and the line, and nothing is returned. Every key is
-//! always written; an empty text and 0 mean "not given". A wire end is `["hcn_…", "3"]`, a free end is `null`.
+//! always written; an empty text and 0 mean "not given". A wire end is `["hcn_…", "3"]`, a free end an object with the part on it.
 
-use crate::harness::{Harness, HarnessConnector, HarnessError, Wire, WireEnd};
-use crate::harness_lib_file::{at, check_header, id, list, read_id, texts, utf8, Fields};
+use crate::harness::{Cavity, End, Harness, HarnessConnector, HarnessError, Part, Wire};
+use crate::harness_lib_file::{at, check_header, id, list, read_id, utf8, Fields};
 use crate::our_id::IdKind;
 use crate::our_json::{self, quoted, Limits, Node, Val};
 
@@ -51,11 +51,34 @@ impl Harness {
     }
 }
 
-fn end_text(end: Option<&WireEnd>) -> String {
-    end.map_or_else(
-        || "null".to_string(),
-        |e| format!("[{}, {}]", id(e.connector), quoted(&e.pin)),
-    )
+fn end_text(end: &End) -> String {
+    match end {
+        End::Pin(e) => format!("[{}, {}]", id(e.connector), quoted(&e.pin)),
+        End::Free(part) => format!(
+            "{{\"mpn\": {}, \"maker\": {}}}",
+            quoted(&part.mpn),
+            quoted(&part.maker)
+        ),
+    }
+}
+
+/// The cavities, one on a line.
+fn cavities(pins: &[Cavity]) -> String {
+    if pins.is_empty() {
+        return "[]".to_string();
+    }
+    let lines: Vec<String> = pins
+        .iter()
+        .map(|p| {
+            format!(
+                "        {{\"number\": {}, \"contact\": {}, \"contact_maker\": {}}}",
+                quoted(&p.number),
+                quoted(&p.contact.mpn),
+                quoted(&p.contact.maker)
+            )
+        })
+        .collect();
+    format!("[\n{}\n      ]", lines.join(",\n"))
 }
 
 fn write(h: &Harness) -> String {
@@ -76,7 +99,7 @@ fn write(h: &Harness) -> String {
                 ("designator", quoted(&c.designator)),
                 ("mpn", quoted(&c.mpn)),
                 ("maker", quoted(&c.maker)),
-                ("pins", texts(&c.pins)),
+                ("pins", cavities(&c.pins)),
                 ("note", quoted(&c.note)),
             ]
         })
@@ -88,11 +111,14 @@ fn write(h: &Harness) -> String {
         .map(|w| {
             vec![
                 ("id", id(w.id)),
-                ("from", end_text(w.from.as_ref())),
-                ("to", end_text(w.to.as_ref())),
+                ("from", end_text(&w.from)),
+                ("to", end_text(&w.to)),
                 ("signal", quoted(&w.signal)),
                 ("colour", quoted(&w.colour)),
+                ("mpn", quoted(&w.part.mpn)),
+                ("maker", quoted(&w.part.maker)),
                 ("area", w.area.to_string()),
+                ("diameter", w.diameter.to_string()),
                 ("length", w.length.to_string()),
                 ("note", quoted(&w.note)),
             ]
@@ -114,9 +140,11 @@ const KEYS: [&str; 8] = [
     "wires",
 ];
 const CONNECTOR_KEYS: [&str; 6] = ["id", "designator", "mpn", "maker", "pins", "note"];
-const WIRE_KEYS: [&str; 8] = [
-    "id", "from", "to", "signal", "colour", "area", "length", "note",
+const CAVITY_KEYS: [&str; 3] = ["number", "contact", "contact_maker"];
+const WIRE_KEYS: [&str; 11] = [
+    "id", "from", "to", "signal", "colour", "mpn", "maker", "area", "diameter", "length", "note",
 ];
+const PART_KEYS: [&str; 2] = ["mpn", "maker"];
 
 fn read(root: &Node) -> Result<Harness, HarnessError> {
     check_header(root, FORMAT, VERSION, "a harness")?;
@@ -127,12 +155,24 @@ fn read(root: &Node) -> Result<Harness, HarnessError> {
     let (path, items) = top.items("connectors")?;
     for (i, node) in items.iter().enumerate() {
         let f = Fields::new(&format!("{path}[{i}]"), node, &CONNECTOR_KEYS)?;
+        let mut pins = Vec::new();
+        let (path, items) = f.items("pins")?;
+        for (k, node) in items.iter().enumerate() {
+            let f = Fields::new(&format!("{path}[{k}]"), node, &CAVITY_KEYS)?;
+            pins.push(Cavity {
+                number: f.text("number")?,
+                contact: Part {
+                    mpn: f.text("contact")?,
+                    maker: f.text("contact_maker")?,
+                },
+            });
+        }
         connectors.push(HarnessConnector {
             id: f.id("id", IdKind::HarnessConnector)?,
             designator: f.text("designator")?,
             mpn: f.text("mpn")?,
             maker: f.text("maker")?,
-            pins: f.texts("pins")?,
+            pins,
             note: f.text("note")?,
         });
     }
@@ -146,6 +186,8 @@ fn read(root: &Node) -> Result<Harness, HarnessError> {
             to: wire_end(&f, "to")?,
             signal: f.text("signal")?,
             colour: f.text("colour")?,
+            part: part(&f)?,
+            diameter: f.int("diameter", 0, crate::harness::MAX_DIAMETER)?,
             area: f.int("area", 0, crate::harness::MAX_AREA)?,
             length: f.int("length", 0, crate::harness::MAX_LENGTH)?,
             note: f.text("note")?,
@@ -161,36 +203,43 @@ fn read(root: &Node) -> Result<Harness, HarnessError> {
     })
 }
 
-fn wire_end(f: &Fields, key: &str) -> Result<Option<WireEnd>, HarnessError> {
+fn part(f: &Fields) -> Result<Part, HarnessError> {
+    Ok(Part {
+        mpn: f.text("mpn")?,
+        maker: f.text("maker")?,
+    })
+}
+
+fn wire_end(f: &Fields, key: &str) -> Result<End, HarnessError> {
     let (path, node) = f.get(key);
-    match &node.val {
-        Val::Null => Ok(None),
-        Val::Arr(items) => match items.as_slice() {
-            [connector, pin] => {
-                let connector =
-                    read_id(&format!("{path}[0]"), connector, IdKind::HarnessConnector)?;
-                match &pin.val {
-                    Val::Str(p) => Ok(Some(WireEnd {
-                        connector,
-                        pin: p.clone(),
-                    })),
-                    other => Err(at(
-                        &format!("{path}[1]"),
-                        pin,
-                        format!("a pin number as text is expected, not {}", other.what()),
-                    )),
-                }
-            }
-            _ => Err(at(
+    let items = match &node.val {
+        Val::Obj(_) => return Ok(End::Free(part(&Fields::new(&path, node, &PART_KEYS)?)?)),
+        Val::Arr(items) => items,
+        other => {
+            return Err(at(
                 &path,
                 node,
-                format!("[connector, pin] is expected, not {} entries", items.len()),
-            )),
-        },
-        other => Err(at(
+                format!(
+                    "[connector, pin] or the part of a free end is expected, not {}",
+                    other.what()
+                ),
+            ))
+        }
+    };
+    let [connector, pin] = items.as_slice() else {
+        return Err(at(
             &path,
             node,
-            format!("[connector, pin] or null is expected, not {}", other.what()),
+            format!("[connector, pin] is expected, not {} entries", items.len()),
+        ));
+    };
+    let connector = read_id(&format!("{path}[0]"), connector, IdKind::HarnessConnector)?;
+    match &pin.val {
+        Val::Str(p) => Ok(End::at(connector, p)),
+        other => Err(at(
+            &format!("{path}[1]"),
+            pin,
+            format!("a pin number as text is expected, not {}", other.what()),
         )),
     }
 }
