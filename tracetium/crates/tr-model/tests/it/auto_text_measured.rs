@@ -213,6 +213,20 @@ fn positions_are_whole_mils_of_the_board() {
     }
 }
 
+/// Exact halves of a mil go to the even one: 2983.5 to 2984, 1076.5 to 1076.
+#[test]
+fn a_half_mil_goes_to_the_even_one() {
+    let mut b = BoardBuilder::new(2, 0);
+    let at = Point::mil(3000.0, 1000.0);
+    let c = b.add_component("X", "A", at, 0.0, Side::Top);
+    // outline ±21.5, ±51.5
+    frame(&mut b, c, at, [-19.0, -49.0, 19.0, 49.0], 5.0);
+    let d = string(&mut b, c, TextRole::Designator, "R20", 1);
+    b.text_mut(d).unwrap().stroke_width = mil(5.0);
+    place(&mut b, c);
+    stands(b.board(), d, (2984.0, 1076.0), "halves");
+}
+
 /// The angle goes to the nearest quarter turn, a half of one to the even neighbour, whatever the part does.
 #[test]
 fn the_angle_of_a_string_goes_to_a_quarter_turn() {

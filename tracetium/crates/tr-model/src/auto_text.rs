@@ -239,8 +239,15 @@ fn outline(b: &Board, c: ComponentId) -> Option<Rect> {
     (!r.is_empty() && ![r.min.x, r.min.y, r.max.x, r.max.y].into_iter().any(far)).then_some(r)
 }
 
+/// The nearest whole mil, a half goes to the even one (measured).
 fn whole_mil(v: Coord) -> Coord {
-    (v + UNITS_PER_MIL / 2).div_euclid(UNITS_PER_MIL) * UNITS_PER_MIL
+    let (down, rest) = (v.div_euclid(UNITS_PER_MIL), v.rem_euclid(UNITS_PER_MIL));
+    let up = match (2 * rest).cmp(&UNITS_PER_MIL) {
+        std::cmp::Ordering::Less => 0,
+        std::cmp::Ordering::Equal => down.rem_euclid(2),
+        std::cmp::Ordering::Greater => 1,
+    };
+    (down + up) * UNITS_PER_MIL
 }
 
 /// A visible string on its way to its automatic place.
