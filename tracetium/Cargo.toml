@@ -49,6 +49,11 @@ opt-level = 3
 [profile.test.package.tr-3d]
 opt-level = 2
 
+# the reference cases of the power analysis (tr-pdn-cases) are solved on a fine mesh: 400 s unoptimised, 45 s with this
+# (one thread)
+[profile.test.package.tr-pdn]
+opt-level = 3
+
 # spade's exact geometric predicates (robust crate, not generic, so not covered by tr-3d's opt-level): the hole
 # circles of a board are exactly cocircular, every in-circle test falls back to exact arithmetic, and unoptimised
 # that was ~3/4 of timing_perf_board_mesh_and_scene (2000 holes: 150-190 ms -> ~62 ms on the build PC, D-133 RED b676d49)
