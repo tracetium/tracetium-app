@@ -1,4 +1,4 @@
-//! QUEUE Q-228: an embedded sheet image as measured in the reference (RefEDA "Kind 9", 2026-11-22): drawn exactly in
+//! An embedded sheet image as measured in the reference (RefEDA "Kind 9", 2026-11-22): drawn exactly in
 //! its Location / Corner box, in record order (an object after it covers it, one before it is covered), and in the
 //! vector output as an image XObject at its source resolution with the alpha as a soft mask. Synthetic objects only.
 use egui::{Context, LayerId, Pos2, Rect, Shape, TextureId};

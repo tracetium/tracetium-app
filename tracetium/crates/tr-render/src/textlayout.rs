@@ -1,4 +1,4 @@
-//! Sheet text layout in sheet units (QUEUE Q-229, spec `docs/features/Q-229-sheet-text.md` in the project folder).
+//! Sheet text layout in sheet units.
 //!
 //! The layout of a text – where its lines break, where each line starts and where its baseline lies – is computed
 //! here in sheet mil from the font file's own advance widths, never from the screen. So a text frame breaks its lines
@@ -21,7 +21,7 @@
 //! 31.5/27), so a long unwrapped line there is ≈ 0.5 % wider than the plain advance sum – not reproduced (hinting is
 //! device dependent; the on-screen widths of the reference are UNVERIFIED).
 //!
-//! No egui here: drawing (Ph2), the PDF (Ph4) and the label anchors (Ph4) take their positions from this module.
+//! No egui here: drawing, the PDF and the label anchors take their positions from this module.
 
 use std::collections::HashMap;
 
@@ -103,7 +103,7 @@ impl FaceMetrics {
     }
 
     /// Vertical ink extent of a string in em: (lowest, highest) glyph outline point relative to the baseline (y up);
-    /// `None` when no character has ink (spaces only). Decides whether a frame's clip cuts a line (QUEUE Q-229).
+    /// `None` when no character has ink (spaces only). Decides whether a frame's clip cuts a line.
     pub fn ink_em(&self, s: &str) -> Option<(f64, f64)> {
         let mut r: Option<(i16, i16)> = None;
         for c in s.chars() {
@@ -164,7 +164,7 @@ pub struct Frame {
 ///
 /// Measured: the default `TextMargin=0, TextMargin_Frac=5` gives NO visible margin (Kind 7), so that value is 0. What
 /// other values mean is UNVERIFIED; they keep the reading of the record as 10-mil units + 1/100000 fraction (as
-/// before Q-229), without the former 5-mil minimum.
+/// before), without the former 5-mil minimum.
 pub fn frame_margin_mil(text_margin: i64, text_margin_frac: i64) -> f64 {
     if text_margin == 0 && text_margin_frac == 5 {
         return 0.0;

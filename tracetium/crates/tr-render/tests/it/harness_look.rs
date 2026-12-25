@@ -1,6 +1,6 @@
-//! QUEUE Q-230: the harness objects of a SchDoc (second record list, stream `Additional`) are read, drawn with the
+//! The harness objects of a SchDoc (second record list, stream `Additional`) are read, drawn with the
 //! measured looks (`tr_render::harness`) and kept unchanged by a save. The records below copy the keys of the
-//! reference's own scratch sheet (reports/refeda-session Kind 4); synthetic file, no private data.
+//! reference's own scratch sheet; synthetic file, no private data.
 use egui::{Context, LayerId, Pos2, Rect, Shape};
 use std::io::Read;
 use tr_io_refeda::records::{write_compound_like, write_text_record};
