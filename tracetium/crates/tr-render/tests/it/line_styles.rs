@@ -1,4 +1,4 @@
-//! QUEUE Q-228 phase 1: sheet lines and polylines are drawn in their stored line style – on screen and in the vector
+//! Sheet lines and polylines are drawn in their stored line style – on screen and in the vector
 //! output (the looks and their measurements: `tr_render::linestyle`). Synthetic objects only.
 use egui::{Context, LayerId, Pos2, Rect, Shape};
 use tr_model::sch::{Props, SchId, SchKind, SchObject, Sheet};

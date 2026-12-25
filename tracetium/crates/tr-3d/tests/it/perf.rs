@@ -29,8 +29,8 @@ fn big_board(holes: usize) -> BoardSpec {
     }
 }
 
-/// `limit_ms` is the budget as written; a machine that sets `TR_PERF_SLACK` (the busy self-hosted build machine,
-/// owner D-094 point 4) gets it multiplied by its factor, like every other tr-3d timing test (`tr_3d::perf`).
+/// `limit_ms` is the budget as written; a machine that sets `TR_PERF_SLACK` (the busy self-hosted build machine)
+/// gets it multiplied by its factor, like every other tr-3d timing test (`tr_3d::perf`).
 fn budget(name: &str, ms: f64, limit_ms: f64) {
     let limit_ms = tr_3d::perf::budget_ms(limit_ms);
     eprintln!("PERF {name}: {ms:.1} ms (budget {limit_ms} ms)");
@@ -202,7 +202,7 @@ fn timing_perf_untangle_and_biperiodic() {
     assert_eq!(cov.faces_failed, 0);
 }
 
-/// Board validation alone (run 11: grid boundary lookups, cached cell sides,
+/// Board validation alone (grid boundary lookups, cached cell sides,
 /// no self-intersection test for drills; was ≈ 50 ms for 2000 drills).
 #[test]
 fn timing_perf_board_validation_2000_drills() {
@@ -217,7 +217,7 @@ fn timing_perf_board_validation_2000_drills() {
     budget("board validation 2000 drills", best, 40.0);
 }
 
-/// Run 12: the vetting now runs before every tessellation too (3D view), so
+/// The vetting now runs before every tessellation too (3D view), so
 /// its cost per MB of model text has a budget (board file with 2000 drills,
 /// ≈ 100 k records, clean: full defect scan + cycle search; 21.8 → ≈ 10 ms/MB
 /// with the dense index and the CSR cycle search).
@@ -240,9 +240,9 @@ fn timing_perf_vetting_per_mb() {
     budget("vetting per MB", best / mb, 60.0);
 }
 
-/// Run 17: the finishing work after a face's refinement (≈ 1 µs per vertex)
+/// The finishing work after a face's refinement (≈ 1 µs per vertex)
 /// is reserved in the own-mesher budget – a fine torus at a 300 ms budget
-/// ended at ≈ 385 ms (run 16), now ≈ 260 ms; at 1 s + 1 s a mutated torus
+/// ended at ≈ 385 ms before, now ≈ 260 ms; at 1 s + 1 s a mutated torus
 /// refined to the 200 k cap 2.2 s → ≈ 1 s.
 #[test]
 fn timing_perf_fine_torus_ends_within_the_own_budget() {
@@ -289,12 +289,12 @@ impl Drop for FinishRate {
     }
 }
 
-/// Run 18: the finishing reserve is measured at run time. Meshing the fine
+/// The finishing reserve is measured at run time. Meshing the fine
 /// torus unbudgeted leaves a per-thread estimate in the clamp range; a
 /// pretended slow machine (10 µs per vertex) makes the refinement stop
 /// earlier, so the mesh ends coarser but within the budget.
 ///
-/// Q-241: the coarser-mesh comparison runs on the nominal work clock, so it no
+/// The coarser-mesh comparison runs on the nominal work clock, so it no
 /// longer depends on the machine's load (on the wall clock a busy machine cut
 /// both runs at their first check: 18558 / 18558 triangles). `own_only` routes
 /// every body to `Route::OwnOnly`, which leaves no truck job, so the own mesher
@@ -357,7 +357,7 @@ fn timing_perf_finishing_reserve_is_measured_and_scales() {
          10 µs reserve {slow} triangles ({slow_cut} cut)"
     );
     assert!(slow < fast, "{slow} vs {fast}");
-    // real time of the 150 ms own budget (×TR_PERF_SLACK, D-094) with the measured and a 10 µs reserve
+    // real time of the 150 ms own budget (×TR_PERF_SLACK) with the measured and a 10 µs reserve
     let wall = |rate: f64| {
         let _rate = FinishRate::set(Some(rate));
         let t = Instant::now();
@@ -387,11 +387,11 @@ fn timing_perf_finishing_reserve_is_measured_and_scales() {
 const SEED_CHILD: &str = "TR_3D_PERF_SEED_CHILD";
 const SEED_CHILD_DONE: &str = "seed child: fresh thread checked";
 
-/// Run 19: the measured finishing estimate is shared process-wide, so a
+/// The measured finishing estimate is shared process-wide, so a
 /// fresh thread (each tessellation's truck worker) starts from it instead of
 /// the constant.
 ///
-/// Q-241: the other tests of this binary publish their measurements into the
+/// The other tests of this binary publish their measurements into the
 /// same process-wide estimate, so the check runs once in a child process of
 /// this binary that runs only this test (no other publisher); the parent
 /// asserts that the child ran it and passed.

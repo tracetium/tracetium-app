@@ -3,13 +3,12 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
 use tr_model::our_id::OurId;
-use tr_pdn::{PinRef, Point};
+use tr_pdn::{CancelToken, PinRef, Point};
 use tr_pdn_report::{LimitBases, LimitBasis, ReportInfo};
 use tr_pdn_tree::settings::{Detail, Limit, LimitEstimate, PowerNetwork};
 use tr_render::power_map::PowerScene;
@@ -26,8 +25,8 @@ use crate::{tab_name, Tab, TracetiumApp};
 
 /// Start of the summary line in Messages; the panel reads the source of its rows from it.
 const HEAD: &str = "Power Analysis ";
-/// Most calculations given up but still at work. The solver cannot be stopped half-way: one that never ends would keep
-/// a processor core and its copy of the board for each new try.
+/// Most calculations given up but still at work. A cancelled one ends within moments; one that does not would keep a
+/// processor core and its copy of the board for each new try.
 const MOST_LEFT: usize = 3;
 
 /// What a worker gives back.
@@ -44,7 +43,7 @@ pub struct Running {
     /// The supply net whose impedance is calculated; `None`: the voltage drop of the board.
     pub rail: Option<OurId>,
     rx: mpsc::Receiver<Answer>,
-    cancel: Arc<AtomicBool>,
+    cancel: CancelToken,
     stage: Arc<Mutex<Stage>>,
     worker: JoinHandle<()>,
     /// The board had a tab when the run started: closing it ends the run.
@@ -123,7 +122,7 @@ impl Runs {
     /// Stops the run under way; its result is never shown. The worker ends at its next step, nothing waits for it.
     fn stop(&mut self) -> Option<String> {
         let run = self.running.take()?;
-        run.cancel.store(true, Ordering::Relaxed);
+        run.cancel.cancel();
         self.left.push(run.worker);
         Some(run.board)
     }
@@ -182,7 +181,7 @@ impl TracetiumApp {
     fn start_power_job(
         &mut self,
         board: &str,
-        job: impl FnOnce(&AtomicBool, &dyn Fn(Stage)) -> Answer + Send + 'static,
+        job: impl FnOnce(&CancelToken, &dyn Fn(Stage)) -> Answer + Send + 'static,
     ) -> Result<(), String> {
         self.start_job(board, None, job)
     }
@@ -192,7 +191,7 @@ impl TracetiumApp {
         &mut self,
         board: &str,
         rail: Option<OurId>,
-        job: impl FnOnce(&AtomicBool, &dyn Fn(Stage)) -> Answer + Send + 'static,
+        job: impl FnOnce(&CancelToken, &dyn Fn(Stage)) -> Answer + Send + 'static,
     ) -> Result<(), String> {
         self.pdn.runs.stop();
         if self.pdn.runs.left() >= MOST_LEFT {
@@ -201,7 +200,7 @@ impl TracetiumApp {
             ));
         }
         let (tx, rx) = mpsc::channel();
-        let cancel = Arc::new(AtomicBool::new(false));
+        let cancel = CancelToken::new();
         let stage = Arc::new(Mutex::new(Stage::Copper));
         let ctx = self.egui_ctx.clone();
         let (c, s) = (cancel.clone(), stage.clone());
@@ -605,6 +604,8 @@ fn messages(board: &str, a: &Analysis) -> Vec<Message> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
     use egui_kittest::kittest::Queryable;
     use egui_kittest::Harness;
 

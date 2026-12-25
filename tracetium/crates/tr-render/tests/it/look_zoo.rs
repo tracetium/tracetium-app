@@ -575,6 +575,24 @@ fn a_negated_net_label_has_a_bar_and_no_backslashes() {
     );
 }
 
+/// Q-509: a pin name `C\S\` was drawn as CS without its bar. The rule is the net label's; the place of the bar over a
+/// pin name is not measured, so only its presence over the name is asserted.
+#[test]
+fn a_negated_pin_name_has_a_bar_and_no_backslashes() {
+    let mut p = at(1, SchKind::Pin, 2000.0, 2000.0);
+    p.name = r"C\S\".into();
+    p.show_name = true;
+    p.pin_length = mil(300.0);
+    let scene = painted(&sheet(vec![p]));
+    assert_eq!(scene.texts.len(), 1);
+    assert_eq!(scene.texts[0].0, "CS");
+    let bars = scene.pieces.iter().filter(|((x0, _), (x1, _))| {
+        // the pin line itself is 300 mil long
+        (x1 - x0).abs() < 200.0
+    });
+    assert_eq!(bars.count(), 1, "{:?}", scene.pieces);
+}
+
 /// The zoo is not blind: a case that expects the wrong string or position fails.
 #[test]
 fn the_zoo_notices_a_wrong_expectation() {

@@ -88,6 +88,7 @@ impl OpenProject {
             cutout_watch: Default::default(),
             ghost: Vec::new(),
             ghost_meshes: Vec::new(),
+            cursor_info: Default::default(),
             stats: Default::default(),
         };
         let Some(k) = self.kicad.as_mut() else {
