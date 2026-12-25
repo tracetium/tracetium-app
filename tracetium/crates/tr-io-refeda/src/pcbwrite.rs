@@ -6002,6 +6002,32 @@ fn write_pcbdoc_on(
             .map(|(k, id)| (id, kept + k))
             .collect()
     };
+    let copied = |rec| clones.iter().any(|c| c.parts.iter().any(|q| q.0 == rec));
+    let own_texts = clones.iter().any(|c| !c.own_texts.is_empty());
+    let regions = structure.add_regions > 0;
+    let missing = [
+        ("Components6", !clones.is_empty()),
+        ("Pads6", !structure.add_pads.is_empty() || copied(Rec::Pads)),
+        (
+            "Tracks6",
+            !structure.add_tracks.is_empty() || copied(Rec::Tracks),
+        ),
+        ("Arcs6", !structure.add_arcs.is_empty() || copied(Rec::Arcs)),
+        ("Vias6", !structure.add_vias.is_empty() || copied(Rec::Vias)),
+        (
+            "Fills6",
+            !structure.add_fills.is_empty() || copied(Rec::Fills),
+        ),
+        (
+            "Texts6",
+            !structure.add_texts.is_empty() || own_texts || copied(Rec::Texts),
+        ),
+        ("ShapeBasedRegions6", regions),
+        ("Regions6", regions),
+        ("ShapeBasedComponentBodies6", copied(Rec::Bodies)),
+        ("ComponentBodies6", copied(Rec::Bodies)),
+    ];
+    crate::pcbwrite_empty::add_missing(&mut streams, &missing);
     let mut wide_done: std::collections::HashSet<u32> = Default::default();
     for (name, data) in streams.iter_mut() {
         let key = name.trim_start_matches('/');
@@ -6425,63 +6451,6 @@ fn write_pcbdoc_on(
                     "deleting pads on a board with pad GUID / unique-id entries is not supported yet (library footprints only)",
                 ));
             }
-        }
-        // a file without any arc (no Arcs6 storage, e.g. the synthetic sample): create it for the new arcs
-        if !structure.add_arcs.is_empty()
-            && !streams
-                .iter()
-                .any(|(n, _)| n.trim_start_matches('/') == "Arcs6/Data")
-        {
-            let mut data = Vec::new();
-            for id in &structure.add_arcs {
-                let a = edited.arcs().get(*id).expect("added arc");
-                data.extend_from_slice(&new_arc_record(a, &[], &map)?);
-            }
-            streams.push((
-                "/Arcs6/Header".into(),
-                (structure.add_arcs.len() as u32).to_le_bytes().to_vec(),
-            ));
-            streams.push(("/Arcs6/Data".into(), data));
-            stats.streams.push("Arcs6/Data".into());
-        }
-        // a file without any region (no Regions6 storage – the synthetic sample, small corpus boards): create both
-        // region streams
-        if (!structure.add_free_regions.is_empty() || structure.add_regions > 0)
-            && !streams
-                .iter()
-                .any(|(n, _)| n.trim_start_matches('/') == "Regions6/Data")
-        {
-            for (stem, sb) in [("Regions6", false), ("ShapeBasedRegions6", true)] {
-                let mut data = added_poly_fills(sb)?;
-                for id in &structure.add_free_regions {
-                    let rg = edited.regions().get(*id).expect("added region");
-                    data.extend_from_slice(&new_free_region_record(rg, &[], &map, sb)?);
-                }
-                streams.push((
-                    format!("/{stem}/Header"),
-                    (structure.add_regions as u32).to_le_bytes().to_vec(),
-                ));
-                streams.push((format!("/{stem}/Data"), data));
-                stats.streams.push(format!("{stem}/Data"));
-            }
-        }
-        // a file without any fill (no Fills6 storage – the synthetic sample, small corpus boards): create it
-        if !structure.add_fills.is_empty()
-            && !streams
-                .iter()
-                .any(|(n, _)| n.trim_start_matches('/') == "Fills6/Data")
-        {
-            let mut data = Vec::new();
-            for id in &structure.add_fills {
-                let f = edited.fills().get(*id).expect("added fill");
-                data.extend_from_slice(&new_fill_rect_record(f, &[], &map)?);
-            }
-            streams.push((
-                "/Fills6/Header".into(),
-                (structure.add_fills.len() as u32).to_le_bytes().to_vec(),
-            ));
-            streams.push(("/Fills6/Data".into(), data));
-            stats.streams.push("Fills6/Data".into());
         }
         // edited polygon pours (writer v7): their Polygons6 records patched key by key
         if !structure.mod_polys.is_empty() {

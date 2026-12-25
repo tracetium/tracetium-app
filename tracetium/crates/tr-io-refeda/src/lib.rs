@@ -13,6 +13,7 @@ pub mod pcbdoc;
 pub mod pcbgrid;
 pub mod pcblib;
 pub mod pcbwrite;
+mod pcbwrite_empty;
 mod pcbwrite_nets;
 mod pcbwrite_origin;
 mod pcbwrite_params;
