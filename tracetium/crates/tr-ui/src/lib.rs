@@ -99,6 +99,7 @@ pub(crate) use propfield::{prop_text, prop_value, text_reason, TextLimits};
 pub mod reader_notes;
 pub mod recent;
 mod recent_dialog;
+pub mod region_segments;
 pub mod release;
 pub mod replace_text;
 pub mod route;
@@ -17056,16 +17057,14 @@ impl Viewer<'_> {
                         }
                         Some(_) if ctrl => {
                             if let Some((c, k)) = outline_edit::insert_at(&outline, w, grab_tol) {
-                                let touched = pour_edit::commit(
-                                    &mut lb.ed,
+                                let note = pour_edit::commit_edit(
+                                    lb,
                                     target,
                                     c,
                                     auto_repour,
                                     target.labels().1,
                                 );
-                                if !auto_repour {
-                                    lb.modified_pours.extend(touched);
-                                }
+                                self.actions.extend(note.map(Action::Message));
                                 ui.memory_mut(|m| {
                                     m.data.insert_temp(
                                         picked_id,
@@ -17952,11 +17951,8 @@ impl Viewer<'_> {
                     lb.ed.rollback_to(od.depth);
                     match outline_edit::remove_at(&od.drag.start, i) {
                         Some(c) => {
-                            let touched =
-                                pour_edit::commit(&mut lb.ed, target, c, auto_repour, labels.2);
-                            if !auto_repour {
-                                lb.modified_pours.extend(touched);
-                            }
+                            let note = pour_edit::commit_edit(lb, target, c, auto_repour, labels.2);
+                            self.actions.extend(note.map(Action::Message));
                             shape_changed = target == pour_edit::Target::Board;
                         }
                         None => self.actions.push(Action::Message(
@@ -17994,11 +17990,8 @@ impl Viewer<'_> {
                         let now = target.outline(lb.board()).cloned();
                         lb.ed.rollback_to(od.depth);
                         if let Some(c) = now.filter(|c| *c != od.drag.start) {
-                            let touched =
-                                pour_edit::commit(&mut lb.ed, target, c, auto_repour, labels.0);
-                            if !auto_repour {
-                                lb.modified_pours.extend(touched);
-                            }
+                            let note = pour_edit::commit_edit(lb, target, c, auto_repour, labels.0);
+                            self.actions.extend(note.map(Action::Message));
                             shape_changed = target == pour_edit::Target::Board;
                         }
                         done = true;
@@ -18023,16 +18016,9 @@ impl Viewer<'_> {
                     let outline = pv.target.outline(lb.board()).cloned();
                     match outline.and_then(|o| outline_edit::remove_at(&o, pv.index)) {
                         Some(c) => {
-                            let touched = pour_edit::commit(
-                                &mut lb.ed,
-                                pv.target,
-                                c,
-                                auto_repour,
-                                pv.target.labels().2,
-                            );
-                            if !auto_repour {
-                                lb.modified_pours.extend(touched);
-                            }
+                            let label = pv.target.labels().2;
+                            let note = pour_edit::commit_edit(lb, pv.target, c, auto_repour, label);
+                            self.actions.extend(note.map(Action::Message));
                             shape_changed = pv.target == pour_edit::Target::Board;
                         }
                         None => self.actions.push(Action::Message(
@@ -18734,7 +18720,7 @@ impl Viewer<'_> {
                         .map(|i| tr_model::RegionId(i.0))
                         .collect();
                     if !regions.is_empty() && !handle_held {
-                        pour_edit::turn_regions(
+                        let note = pour_edit::turn_regions(
                             lb,
                             &regions,
                             if shsp {
@@ -18743,6 +18729,7 @@ impl Viewer<'_> {
                                 pour_edit::Turn::Ccw
                             },
                         );
+                        self.actions.extend(note.map(Action::Message));
                     }
                 }
                 // Ctrl+arrow / Ctrl+Shift+arrow: move the selection by 1 / 10 steps of the snap grid (one undo
@@ -18865,7 +18852,8 @@ impl Viewer<'_> {
                         false,
                     ) = (turn, regions.is_empty())
                     {
-                        pour_edit::turn_regions(lb, &regions, t);
+                        let note = pour_edit::turn_regions(lb, &regions, t);
+                        self.actions.extend(note.map(Action::Message));
                         flipped_now = true;
                     }
                 }
@@ -19362,7 +19350,11 @@ impl Viewer<'_> {
                             let text = if od.refused {
                                 format!("{} – the outline would cross itself", od.drag.mode_label())
                             } else {
-                                format!("{}  (Shift+Space: next mode)", od.drag.mode_label())
+                                format!(
+                                    "{}{}  (Shift+Space: next mode)",
+                                    od.drag.mode_label(),
+                                    region_segments::drag_hint(lb.board(), od.target)
+                                )
                             };
                             painter.text(
                                 h + egui::vec2(14.0, 14.0),

@@ -4,6 +4,7 @@
 //! The geometry of every drag lives in [`crate::outline_edit`] (no egui there); this module is the glue between it,
 //! the board editor and the pour engine, plus the painting of the handles.
 use crate::outline_edit::{self, Handle, OutlineDrag};
+use crate::region_segments::{loses_arcs, region_shape};
 use tr_model::{Board, Contour, Point, PolygonId, Rect};
 
 /// Half the side of a handle square on the screen (px).
@@ -394,10 +395,9 @@ pub fn commit(
         Target::Board => commit_board_shape(ed, outline, auto_repour, label),
         Target::Region(id) => {
             // the pours around a cutout follow through the cutout watch ([`watch_cutouts`])
-            let outline = region_ring(&outline);
             ed.edit_with(label, |b| {
                 if let Some(r) = b.region_mut(id) {
-                    r.shape.outer = outline;
+                    r.shape = region_shape(&outline, &r.shape.holes).0;
                 }
             });
             Vec::new()
@@ -405,26 +405,35 @@ pub fn commit(
     }
 }
 
-// ------------------------------------------------------------------------------------------- cutouts (Q-053)
+/// [`commit`] on a loaded board: the pours that wait for a repour are listed as modified. Returns the Messages line
+/// when the step turned arc edges into segments (Q-520).
+pub fn commit_edit(
+    lb: &mut crate::project::LoadedBoard,
+    target: Target,
+    outline: Contour,
+    auto_repour: bool,
+    label: &str,
+) -> Option<String> {
+    let segments = match target {
+        Target::Region(id) => lb
+            .board()
+            .region(id)
+            .is_some_and(|r| loses_arcs(&outline, &r.shape.holes)),
+        _ => false,
+    };
+    let touched = commit(&mut lb.ed, target, outline, auto_repour, label);
+    if !auto_repour {
+        lb.modified_pours.extend(touched);
+    }
+    segments.then(|| crate::region_segments::note(label))
+}
 
-/// Chord tolerance of a region's arc edges (the `ARCRESOLUTION=0.5mil` of every corpus region record).
-pub const REGION_ARC_TOL_MIL: f64 = 0.5;
+// ------------------------------------------------------------------------------------------- cutouts (Q-053)
 
 /// The outer ring a region stores for the outline `c`: arc edges are kept (stored shape-based, Q-109); every corner
 /// and arc centre on the file's 1e-4 mil grid; clockwise (every corpus region record).
 pub fn region_ring(c: &Contour) -> Contour {
     outline_edit::on_file_grid(c).normalised().cw()
-}
-
-/// A HOLE of a region as stored: no corpus record has an arc edge in a hole, so arc edges become chords within
-/// [`REGION_ARC_TOL_MIL`]; file grid; counter-clockwise.
-pub fn region_hole(c: &Contour) -> Contour {
-    let flat = if c.has_arcs() {
-        Contour::from_points(c.flatten(tr_model::units::mil(REGION_ARC_TOL_MIL)))
-    } else {
-        c.clone()
-    };
-    outline_edit::on_file_grid(&flat).normalised().ccw()
 }
 
 /// The outline-handle target of a selected object when it is a free region (no component, no pad shape).
@@ -1758,12 +1767,13 @@ pub(crate) fn turn(
 
 /// Q-109: turn / mirror the free regions `ids` (solid copper, cutouts) about the centre of their outline box while
 /// they are dragged or selected (Space / Shift+Space / X / Y, as pours and parts). Rings stay clockwise and on the
-/// file grid; the pours around a cutout follow through the cutout watch. Locked regions stay. One step.
+/// file grid; the pours around a cutout follow through the cutout watch. Locked regions stay. One step. Returns the
+/// Messages line when arc edges became segments (Q-520).
 pub(crate) fn turn_regions(
     lb: &mut crate::project::LoadedBoard,
     ids: &[tr_model::RegionId],
     t: Turn,
-) {
+) -> Option<String> {
     let g = |v: tr_model::Coord| crate::route::file_len(v);
     let xf = |c: &Contour, ctr: Point| match t {
         Turn::Ccw => c.rotated(ctr, 90.0),
@@ -1771,6 +1781,7 @@ pub(crate) fn turn_regions(
         Turn::MirrorX | Turn::Flip => c.mirrored_x(ctr.x),
         Turn::MirrorY => c.rotated(ctr, 180.0).mirrored_x(ctr.x),
     };
+    let mut segments = false;
     let new: Vec<(tr_model::RegionId, tr_model::Shape)> = ids
         .iter()
         .filter_map(|id| lb.board().region(*id))
@@ -1778,22 +1789,14 @@ pub(crate) fn turn_regions(
         .map(|r| {
             let bb = outline_box(&r.shape.outer);
             let ctr = Point::new(g((bb.min.x + bb.max.x) / 2), g((bb.min.y + bb.max.y) / 2));
-            (
-                r.id,
-                tr_model::Shape {
-                    outer: region_ring(&xf(&r.shape.outer, ctr)),
-                    holes: r
-                        .shape
-                        .holes
-                        .iter()
-                        .map(|h| region_hole(&xf(h, ctr)))
-                        .collect(),
-                },
-            )
+            let holes: Vec<Contour> = r.shape.holes.iter().map(|h| xf(h, ctr)).collect();
+            let (shape, changed) = region_shape(&xf(&r.shape.outer, ctr), &holes);
+            segments |= changed;
+            (r.id, shape)
         })
         .collect();
     if new.is_empty() {
-        return;
+        return None;
     }
     let label = match t {
         Turn::Ccw | Turn::Cw => "Rotate Region",
@@ -1806,6 +1809,7 @@ pub(crate) fn turn_regions(
             }
         }
     });
+    segments.then(|| crate::region_segments::note(label))
 }
 
 /// After the drop of a drag that moved the pours `ids`: with `all_pours` (nothing else was dragged) and auto
