@@ -2103,6 +2103,29 @@ struct AddComp {
 }
 
 impl Structure {
+    /// The new number of a record of the file, by the kind name the lists of the file use; `None` = it was deleted.
+    fn moved(&self, kind: &[u8], ix: usize) -> crate::Result<Option<usize>> {
+        let gone = match kind {
+            b"Track" => &self.del_tracks,
+            b"Via" => &self.del_vias,
+            b"Arc" => &self.del_arcs,
+            b"Fill" => &self.del_fills,
+            b"Text" => &self.del_texts,
+            b"Region" => &self.del_regions,
+            b"Dimension" => &self.del_dims,
+            b"Polygon" => &self.del_polys,
+            // deleted pads left the file before (`pcbwrite_remove`), added ones are at the end; no other kind is deleted
+            _ => return Ok(Some(ix)),
+        };
+        let new = crate::pcbwrite_remove::shift(gone, ix);
+        // fill records of a pour are inserted before the record they replace
+        let added = match kind {
+            b"Region" => self.region_ins.range(..=ix).map(|(_, n)| n).sum(),
+            _ => 0,
+        };
+        Ok(new.map(|n| n + added))
+    }
+
     /// No record is added or dropped (flag patches do not count).
     fn is_empty(&self) -> bool {
         self.add_tracks.is_empty()
@@ -5839,6 +5862,10 @@ fn write_pcbdoc_on(
                 .sum::<usize>();
         }
         renumber_side_streams(&mut streams, &structure, &mut stats)?;
+        reliefs::renumber(&mut streams, &structure, &mut stats)?;
+        let moved = |_: &str, kind: &[u8], ix: usize| structure.moved(kind, ix);
+        let lists = crate::pcbwrite_lists::renumber_all(&mut streams, &moved);
+        stats.streams.extend(lists);
     }
     let flipped = reliefs::forgotten(&orig, edited, &map);
     reliefs::renumber(&mut streams, &structure, &flipped, &mut stats)?;
