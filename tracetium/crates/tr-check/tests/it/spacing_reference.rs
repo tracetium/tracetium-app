@@ -630,6 +630,43 @@ fn sliver_pair(c: &Case, x: &Item, y: &Item, rows: &mut Rows) {
     }
 }
 
+/// Does the strip of width `strip` between two openings belong to one joined opening (measured in RefEDA)? One of the
+/// two objects is a pad or via, and a fill or track on the mask layer touches both; or it touches one and ends closer
+/// to the other, where it has a row of its own in `rows`. `None` = too close to say.
+fn joined(c: &Case, rows: &Rows, (side, ids): &(String, Vec<u64>), strip: f64) -> Option<bool> {
+    let opening = |i: &Item| {
+        let on = i.open.iter().find(|o| format!("{:?}", o.0) == *side);
+        on.map(|o| o.1.clone())
+    };
+    let is_land = |i: &Item| matches!(i.what, What::Via | What::Pad | What::SmdPad);
+    let pair = [0, 1].map(|k| c.items.iter().find(|i| i.id.0 == ids[k]).expect("item"));
+    let ends = pair.map(|i| opening(i).expect("opening"));
+    if !pair.iter().any(|i| is_land(i)) {
+        return Some(false);
+    }
+    let mut answer = Some(false);
+    let others = c
+        .items
+        .iter()
+        .filter(|z| !is_land(z) && !ids.contains(&z.id.0));
+    for (z, third) in others.filter_map(|z| Some((z, opening(z)?))) {
+        for (k, l) in [(0, 1), (1, 0)] {
+            let (near, far) = (gap(&third, &ends[k]), gap(&third, &ends[l]));
+            if near > UNSURE || far >= strip + UNSURE {
+                continue;
+            }
+            let row = rows.get(&(side.clone(), sorted(vec![z.id.0, ids[l]])));
+            if near == 0.0 && (far == 0.0 || far < strip - UNSURE && matches!(row, Some(Some(_)))) {
+                return Some(true);
+            }
+            if far <= UNSURE || row.is_some() {
+                answer = None;
+            }
+        }
+    }
+    answer
+}
+
 /// What the checks must list, by the definitions alone.
 fn expected(c: &Case) -> [Rows; 5] {
     let mut rows = [(); 5].map(|_| Rows::new());
@@ -647,6 +684,17 @@ fn expected(c: &Case) -> [Rows; 5] {
             .map(|((at, ids), v)| ((at, sorted(ids)), v))
             .collect();
     }
+    let all = rows[4].clone();
+    rows[4].retain(|key, row| {
+        let strip = row.as_ref().map(|r| r.2);
+        match strip.map_or(Some(false), |d| joined(c, &all, key, d)) {
+            Some(joined) => !joined,
+            None => {
+                *row = None;
+                true
+            }
+        }
+    });
     rows
 }
 

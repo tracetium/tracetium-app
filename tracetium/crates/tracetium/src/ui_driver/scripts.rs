@@ -5,9 +5,11 @@
 //! branches that each add a module do not conflict. `cargo fmt` puts the lines back in order after such a merge.
 use super::*;
 
+mod body_side_scripts;
 mod class_scripts;
 mod compare_scripts;
 mod component_rule_check_scripts;
+mod copy_scripts;
 mod cursor_scripts;
 mod dimension_scripts;
 mod dxf_scripts;
@@ -25,6 +27,7 @@ mod pad_scripts;
 mod paste_array_scripts;
 mod paste_between_scripts;
 mod pdn_scripts;
+mod port_sheet_scripts;
 mod pour_edge_scripts;
 mod region_scripts;
 mod report_scripts;
@@ -47,6 +50,8 @@ pub(super) const MODULES: &[Lookup] = &[
     assembly_scripts::script,
     cursor_scripts::script,
     compare_scripts::script,
+    body_side_scripts::script,
+    copy_scripts::script,
     design_sync_scripts::script,
     dimension_scripts::script,
     dxf_scripts::script,
@@ -75,6 +80,7 @@ pub(super) const MODULES: &[Lookup] = &[
     room_scripts::script,
     pour_edge_scripts::script,
     route_scripts::script,
+    port_sheet_scripts::script,
     save_scripts::script,
     sheet_from_scripts::script,
     select_scripts::script,

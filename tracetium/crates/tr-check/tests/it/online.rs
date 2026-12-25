@@ -483,7 +483,8 @@ fn a_plane_layer_follows_the_edits() {
     let n = step(&mut b, "via removed", &|e| {
         e.remove(va);
     });
-    assert_eq!(n, n0);
+    // the hole-to-hole row is gone; the track is free on both sides of the second via, which is no end of it
+    assert_eq!(n, n0 + 1);
 }
 
 /// An object inside a model `Keepout` (a rule area) has no gap to compare: it was found and then left out of the list.

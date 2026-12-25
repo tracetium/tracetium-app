@@ -196,7 +196,7 @@ fn counted(n: usize, one: &str) -> String {
 /// Read a file for the panel.
 fn show(path: &Path) -> Result<Shown, String> {
     Ok(match file::read(path)? {
-        Snippet::Sheet(s, _) => {
+        Snippet::Sheet(s) => {
             let parts = s.of_kind(SchKind::Component).count();
             let area = file::picture_box(&s);
             let (area, about) = match area.is_empty() {

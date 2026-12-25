@@ -2,7 +2,7 @@
 //! resistor-like part with two pins, wires, a net label, a power port and a port. Used by UI tests and the installed-app
 //! smoke test (`tracetium --write-sample <dir>`).
 
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 mod power;
@@ -53,6 +53,61 @@ pub fn write_schdoc_records_with_images(
 
 /// The sample's title-block logo (the 64 px brand icon, embedded like a user's logo).
 pub const SAMPLE_LOGO: &[u8] = include_bytes!("../../../assets/brand/icons/tracetium-64.png");
+
+/// A board as a version before the fix of Q-493 saved it: T1 on the top side, B1 and B2 on the bottom side, each with
+/// the STEP model of `SampleBody.PcbLib`, and every `BODYPROJECTION` 0 – the reference tool shows the models of B1 and
+/// B2 above the board.
+pub fn write_sample_old_sides_pcbdoc(path: &Path) -> std::io::Result<()> {
+    use tr_model::{units::mil, Point};
+    let bad = |e: &dyn std::fmt::Display| std::io::Error::other(e.to_string());
+    let lib = path.with_extension("tmp.PcbLib");
+    write_sample_body_pcblib(&lib)?;
+    let parts = crate::pcblib::read_pcblib(&lib);
+    std::fs::remove_file(&lib)?;
+    let parts = parts.map_err(|e| bad(&e))?;
+    let cap = parts.iter().find(|f| f.name == "C0603M");
+    let cap = cap.ok_or_else(|| bad(&"no footprint C0603M"))?;
+    let blank = crate::blank::blank_pcbdoc_bytes()?;
+    let (board, _) = crate::pcbdoc::read_pcbdoc_bytes("OldSides", &blank).map_err(|e| bad(&e))?;
+    let mut b = tr_model::BoardBuilder::from_board(board);
+    for (name, x, bottom) in [
+        ("T1", 1000.0, false),
+        ("B1", 2000.0, true),
+        ("B2", 3000.0, true),
+    ] {
+        let p = cap.placed("SampleBody.PcbLib");
+        let mut c = p.component;
+        c.source = Some(tr_model::SourceLink {
+            footprint_library: c.library.clone(),
+            ..Default::default()
+        });
+        c.designator = name.into();
+        let id = b.add_component_copy(&c, &p.parts);
+        b.set_footprint_records(id, p.records);
+        if bottom {
+            b.flip_component(id, 0);
+        }
+        b.translate(id, Point::new(mil(x), mil(2000.0)));
+    }
+    crate::pcbwrite::write_pcbdoc(&b.build(), &blank, path).map_err(|e| bad(&e))?;
+    let mut c = cfb::open_rw(path)?;
+    for name in ["/ComponentBodies6/Data", "/ShapeBasedComponentBodies6/Data"] {
+        let mut data = Vec::new();
+        c.open_stream(name)?.read_to_end(&mut data)?;
+        let key = b"|BODYPROJECTION=";
+        let at: Vec<usize> = data
+            .windows(key.len())
+            .enumerate()
+            .filter(|(_, w)| w == key)
+            .map(|(k, _)| k + key.len())
+            .collect();
+        for k in at {
+            data[k] = b'0';
+        }
+        c.create_stream(name)?.write_all(&data)?;
+    }
+    c.flush()
+}
 
 /// Create `Demo.PrjPcb`, `Top.SchDoc`, `Child.SchDoc`, `Demo.PcbDoc`, `Sample.SchLib`, `Sample.PcbLib` and `Sample.IntLib` (R5) in `dir` (+ `Dual.SchLib`, not a project document – Q-015); returns the project
 /// path.
@@ -127,6 +182,8 @@ pub fn write_sample_project(dir: &Path) -> std::io::Result<PathBuf> {
     write_sample_0805_pcblib(&dir.join("Sample0805.PcbLib"))?;
     // a third one, also beside the project (Q-096 phase 5: footprints with a via, 3D bodies and a STEP model)
     write_sample_body_pcblib(&dir.join("SampleBody.PcbLib"))?;
+    // a board as an earlier version saved it, also beside the project (Q-493)
+    write_sample_old_sides_pcbdoc(&dir.join("OldSides.PcbDoc"))?;
     write_sample_intlib(&dir.join("Sample.IntLib"))?;
     write_sample_outjob(&dir.join("Demo.OutJob"))?;
     // a second, separate project in its own subfolder (not a document of Demo.PrjPcb; the sample folder itself
@@ -365,13 +422,13 @@ fn legacy_layer_name(n: u32) -> String {
     }
 }
 
-/// The id of the sample board's layer stack; its board region names it.
-const SAMPLE_STACK_ID: &str = "{5A3D0A11-0000-4000-8000-535441434B31}";
+/// The id of the layer stack of the sample board and of a new board; the board region of the sample names it.
+const STACK_ID: &str = "{5A3D0A11-0000-4000-8000-535441434B31}";
 
-/// The layer stack of the sample board in the newer form of the board record (`…_V8` keys: the master stack, its one
+/// The layer stack of a 2-layer board in the newer form of the board record (`…_V8` keys: the master stack, its one
 /// stack and the nine layers from paste to paste, as a new board of the reference has them). RefEDA draws neither the
 /// board nor its 3D models when a board region has no stack to belong to (measured, Q-493).
-fn sample_v8_stack() -> String {
+pub(crate) fn v8_stack_2layer() -> String {
     let id = |n: usize| format!("{{5A3D0A11-0000-4000-8000-5354414C{n:04X}}}");
     let solder = "DIELTYPE=3|DIELCONST=3.500|DIELHEIGHT=0.4mil|DIELMATERIAL=Solder Resist|COVERLAY_EXPANSION=0mil";
     let layers = [
@@ -412,12 +469,12 @@ fn sample_v8_stack() -> String {
     t += &keys(
         "LAYERSUBSTACK_V8_0",
         &format!(
-            "ID={SAMPLE_STACK_ID}|NAME=Board Layer Stack|{shows}|SERVICE=FALSE|USEDBYPRIMS=FALSE|TYPE=1"
+            "ID={STACK_ID}|NAME=Board Layer Stack|{shows}|SERVICE=FALSE|USEDBYPRIMS=FALSE|TYPE=1"
         ),
     );
     for (k, (name, layer, more)) in layers.into_iter().enumerate() {
         t += &keys(
-            &format!("LAYER_V8_{k}_{SAMPLE_STACK_ID}"),
+            &format!("LAYER_V8_{k}_{STACK_ID}"),
             "CONTEXT=0|USEDBYPRIMS=FALSE",
         );
         t += &keys(
@@ -499,7 +556,7 @@ pub fn pcbdoc_file_headers() -> [(&'static str, Vec<u8>); 2] {
 }
 
 pub fn write_sample_pcbdoc(path: &Path) -> std::io::Result<()> {
-    let board = format!("|SELECTION=FALSE|LAYER=UNKNOWN|LOCKED=FALSE|POLYGONOUTLINE=FALSE|USERROUTED=TRUE|KEEPOUT=FALSE|UNIONINDEX=0|KIND=Protel_Advanced_PCB|VERSION=5.01{}|ORIGINX=0mil|ORIGINY=0mil|KIND0=0|VX0=0mil|VY0=0mil|KIND1=0|VX1=1574.8031mil|VY1=0mil|KIND2=0|VX2=1574.8031mil|VY2=1181.1024mil|KIND3=0|VX3=0mil|VY3=1181.1024mil|KIND4=0|VX4=0mil|VY4=0mil", legacy_layer_table_2layer() + &sample_v8_stack());
+    let board = format!("|SELECTION=FALSE|LAYER=UNKNOWN|LOCKED=FALSE|POLYGONOUTLINE=FALSE|USERROUTED=TRUE|KEEPOUT=FALSE|UNIONINDEX=0|KIND=Protel_Advanced_PCB|VERSION=5.01{}|ORIGINX=0mil|ORIGINY=0mil|KIND0=0|VX0=0mil|VY0=0mil|KIND1=0|VX1=1574.8031mil|VY1=0mil|KIND2=0|VX2=1574.8031mil|VY2=1181.1024mil|KIND3=0|VX3=0mil|VY3=1181.1024mil|KIND4=0|VX4=0mil|VY4=0mil", legacy_layer_table_2layer() + &v8_stack_2layer());
     // nets 2 / 3 = a differential pair (R3 Interactive Differential Pair Routing): free SMD pads left and right
     let nets = [
         text_rec("|NAME=GND"),
@@ -632,7 +689,7 @@ pub fn write_sample_pcbdoc(path: &Path) -> std::io::Result<()> {
             0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0, 0,
         ]);
         let props = "V7_LAYER=MULTILAYER|NAME=Board Region|KIND=0|SUBPOLYINDEX=-1|UNIONINDEX=0|ARCRESOLUTION=0.5mil|ISSHAPEBASED=FALSE|CAVITYHEIGHT=0mil|LAYER=KEEPOUT|KEEPOUT=TRUE|ISBOARDCUTOUT=TRUE|OBJECTKIND=BoardRegion|BENDINGLINECOUNT=0";
-        let props = format!("{props}|LAYERSTACKID={SAMPLE_STACK_ID}\0");
+        let props = format!("{props}|LAYERSTACKID={STACK_ID}\0");
         b.extend((props.len() as u32).to_le_bytes());
         b.extend(props.as_bytes());
         let ring = [

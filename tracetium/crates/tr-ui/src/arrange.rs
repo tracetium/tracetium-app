@@ -523,6 +523,7 @@ impl crate::TracetiumApp {
                 self.reposition_selected();
                 ui.close();
             }
+            self.body_side_menu_item(ui); // Q-493
         });
     }
 

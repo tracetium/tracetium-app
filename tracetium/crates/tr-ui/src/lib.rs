@@ -27,6 +27,7 @@ mod board_props;
 pub mod board_report;
 pub mod board_select;
 pub mod boardops;
+pub mod body_side;
 pub mod closecmd;
 pub mod compare_versions;
 pub mod complinks;
@@ -111,13 +112,14 @@ mod placing_ui;
 pub mod polyops;
 pub mod pour_edit;
 pub mod pour_manager;
+pub mod power_presets;
 pub mod prjend;
 pub mod project;
 pub mod project_windows;
 pub mod projopts;
 pub mod propfield;
 pub mod sheet_from;
-pub(crate) use propfield::{prop_text, prop_value, text_reason, TextLimits};
+pub(crate) use propfield::{prop_text, prop_value, sheet_text, text_reason, TextLimits};
 pub mod reader_notes;
 pub mod recent;
 mod recent_dialog;
@@ -669,6 +671,8 @@ pub struct SheetPlaceDefaults {
     /// Place › Power Port: Style of the next power port (stored ordinal, tr_render::power – QUEUE Q-056); the GND /
     /// VCC presets set Power Ground / Bar.
     pub power_style: i32,
+    /// The direction of the next power port (0 right, 1 up, 2 left, 3 down): Place › Power Port repeats the last one.
+    pub power_direction: u8,
     /// Place › Off Sheet Connector (Q-400): name of the next connector (`None` = the automatic OffSheet<n>; a typed name
     /// ending in a number counts up after each placement) and its stored style ([`tr_render::off_sheet::STYLES`]).
     pub off_sheet: Option<String>,
@@ -688,6 +692,7 @@ impl Default for SheetPlaceDefaults {
             port: None,
             power_port: "VCC".into(),
             power_style: tr_render::power::STYLE_BAR,
+            power_direction: 1,
             off_sheet: None,
             off_sheet_style: tr_render::off_sheet::STYLES[0].0,
             text: "Text".into(),
@@ -1927,6 +1932,8 @@ pub struct TracetiumApp {
     pub copy_room: Option<copy_room::Window>,
     /// Q-488: Make Schematic Library, while open.
     pub make_schlib: Option<make_schlib::MakeSchLib>,
+    /// Q-493: 3D Bodies to Component Side, while open.
+    pub body_side: Option<body_side::BodySide>,
     /// The open Project › Project Options window (QUEUE Q-054 phase 7).
     pub project_options: Option<projopts::ProjectOptionsDialog>,
     /// Accept Changes of the Annotate window: the annotation's Engineering Change Order (Q-073).
@@ -2151,6 +2158,7 @@ impl TracetiumApp {
             make_pcblib: None,
             copy_room: None,
             make_schlib: None,
+            body_side: None,
             project_options: None,
             annotate_eco: None,
             back_annotate: None,
@@ -6377,6 +6385,7 @@ impl TracetiumApp {
         self.make_pcblib_window(ui);
         self.copy_room_window(ui);
         self.make_schlib_window(ui);
+        self.body_side_window(ui);
         self.project_options_window(ui);
         self.annotate_eco_window(ui);
         self.back_annotate_window(ui);
@@ -9453,29 +9462,32 @@ impl TracetiumApp {
                 ("Bus  P, B", Tool::Bus(Vec::new())),
                 ("Bus Entry  P, U", Tool::BusEntry(0)),
                 ("Net Label  P, N", Tool::NetLabel),
-                ("Power Port  P, O", Tool::PowerPort(1)),
+                ("Power Port  P, O", self.sheet_defaults.power_tool()),
             ] {
                 if ui.add_enabled(on, egui::Button::new(label)).clicked() {
                     self.tool = Some(tool);
                     ui.close();
                 }
             }
-            // pre-assigned power ports (RefEDA Wiring toolbar GND / VCC): name, style and direction preset
-            for (label, name, style, orient) in [
-                (
-                    "Power Port GND",
-                    "GND",
-                    tr_render::power::STYLE_POWER_GROUND,
-                    3u8,
-                ),
-                ("Power Port VCC", "VCC", tr_render::power::STYLE_BAR, 1u8),
-            ] {
-                if ui.add_enabled(on, egui::Button::new(label)).clicked() {
-                    self.sheet_defaults.power_port = name.into();
-                    self.sheet_defaults.power_style = style;
-                    self.tool = Some(Tool::PowerPort(orient));
-                    ui.close();
+            // the pre-assigned power ports: the two usual ones here, the others one level down
+            let mut preset = None;
+            for p in &power_presets::PRESETS[..power_presets::IN_MENU] {
+                if ui.add_enabled(on, egui::Button::new(p.label)).clicked() {
+                    preset = Some(p);
                 }
+            }
+            ui.add_enabled_ui(on, |ui| {
+                ui.menu_button("More Power Ports", |ui| {
+                    for p in &power_presets::PRESETS[power_presets::IN_MENU..] {
+                        if ui.button(p.label).clicked() {
+                            preset = Some(p);
+                        }
+                    }
+                });
+            });
+            if let Some(p) = preset {
+                self.tool = Some(p.start(&mut self.sheet_defaults));
+                ui.close();
             }
             for (label, tool) in [
                 ("Port  P, R", Tool::Port),
@@ -12176,7 +12188,7 @@ impl Viewer<'_> {
                 *self.tool = Some(match keys[1..].iter().position(|k| *k).unwrap() {
                     0 => Tool::Wire(Vec::new()),
                     1 => Tool::NetLabel,
-                    2 => Tool::PowerPort(1),
+                    2 => self.sheet_defaults.power_tool(),
                     3 => Tool::Port,
                     4 => Tool::Junction,
                     5 => Tool::Bus(Vec::new()),
@@ -12370,15 +12382,15 @@ impl Viewer<'_> {
                         if let Some(c) = cursor {
                             match *start {
                                 None => *start = Some(c),
-                                Some(a) if a.x != c.x && a.y != c.y => {
+                                Some(a) => {
                                     *self.place_count += 1;
                                     let n = *self.place_count;
                                     let (name, file) =
                                         take_sheet_symbol_names(self.sheet_defaults, n);
+                                    let c = place::sheet_symbol_corner(a, c);
                                     place::sheet_symbol(ed, a, c, &name, &file);
                                     *start = None;
                                 }
-                                Some(_) => {}
                             }
                         }
                     }
@@ -12687,7 +12699,7 @@ impl Viewer<'_> {
                     // QUEUE Q-171: X / Y mirror the directive on the cursor (a flag pointing left / right turns
                     // round on X, one pointing up / down on Y – the same rule as Edit › Mirror of a placed one)
                     // (not while a Properties field has the keyboard – Tab pauses for the class names)
-                    if let Tool::Directive(_, o) = &mut *other {
+                    if let Tool::Directive(_, o) | Tool::PowerPort(o) = &mut *other {
                         let (kx, ky) = pin_place::xy_keys(ui);
                         pin_place::mirror_key(o, kx, ky);
                     }
@@ -12702,6 +12714,9 @@ impl Viewer<'_> {
                                     1
                                 }) % 4;
                         }
+                    }
+                    if let Tool::PowerPort(o) = &*other {
+                        self.sheet_defaults.power_direction = *o;
                     }
                     // paused by Tab (gap 17): Properties edits the name / text, clicks place nothing
                     if click && !paused {
@@ -12840,23 +12855,18 @@ impl Viewer<'_> {
                     if sp || kx || ky {
                         // turn / mirror the clipboard copy about its anchor (= the cursor while floating)
                         let mut c = (*st.clip).clone();
-                        for o in c.iter_mut().filter(|o| {
-                            !matches!(
-                                o.kind,
-                                tr_model::sch::SchKind::SheetSymbol
-                                    | tr_model::sch::SchKind::SheetEntry
-                            )
-                        }) {
-                            if sp {
-                                tr_edit::rotate_object_quarters(o, st.anchor, 1);
-                            } else {
-                                tr_edit::mirror_object(o, st.anchor, kx);
-                            }
-                        }
                         // the owners in a clip are positions in it; make the ids say the same (a paste gives new ones)
                         for (k, o) in c.iter_mut().enumerate() {
                             o.id = tr_model::sch::SchId(k as u32);
                         }
+                        let turn = if sp {
+                            tr_edit::Turn::Quarters(1)
+                        } else if kx {
+                            tr_edit::Turn::MirrorX
+                        } else {
+                            tr_edit::Turn::MirrorY
+                        };
+                        tr_edit::turning::turn_objects(&mut c, &ed.sheet.fonts, st.anchor, turn);
                         let turned: Vec<_> = c.iter().collect();
                         for (k, at) in tr_edit::autotext::after_turn(&ed.sheet, &turned) {
                             tr_edit::autotext::put(&mut c[k], at);
@@ -13533,7 +13543,7 @@ impl Viewer<'_> {
                         ("Wire  P, W", Tool::Wire(Vec::new())),
                         ("Bus  P, B", Tool::Bus(Vec::new())),
                         ("Net Label  P, N", Tool::NetLabel),
-                        ("Power Port  P, O", Tool::PowerPort(1)),
+                        ("Power Port  P, O", self.sheet_defaults.power_tool()),
                         ("Port  P, R", Tool::Port),
                         (tr_conn::off_sheet::KIND, Tool::OffSheet(0)),
                         ("Text String  P, T", Tool::Text),
@@ -13898,7 +13908,23 @@ impl Viewer<'_> {
                         ui.memory_mut(|m| m.data.remove::<InPlace>(ip_key));
                         if accept && st.buf != st.orig {
                             let stored = place::stored_text(&st.buf, st.multiline);
-                            place::edit_text(ed, id, &stored);
+                            match propfield::bar_reason(&stored) {
+                                Ok(()) => {
+                                    place::edit_text(ed, id, &stored);
+                                }
+                                Err(why) => {
+                                    let object = sheet_obj_label(&ed.sheet, id);
+                                    let of = ("Text", object.as_str());
+                                    propfield::refuse_on_canvas(
+                                        ui.ctx(),
+                                        doc,
+                                        of,
+                                        &st.buf,
+                                        &st.orig,
+                                        &why,
+                                    );
+                                }
+                            }
                         }
                     } else {
                         ui.memory_mut(|m| m.data.insert_temp(ip_key, st));
@@ -14002,8 +14028,12 @@ impl Viewer<'_> {
             | Tool::SchRect(Some(a))
             | Tool::CompileMask(Some(a)) = t
             {
+                let corner = match t {
+                    Tool::SheetSymbol(_) => view.to_screen(place::sheet_symbol_corner(*a, c)),
+                    _ => cs,
+                };
                 painter.rect_stroke(
-                    egui::Rect::from_two_pos(view.to_screen(*a), cs),
+                    egui::Rect::from_two_pos(view.to_screen(*a), corner),
                     0.0,
                     egui::Stroke::new(1.5, col),
                     egui::StrokeKind::Middle,
@@ -14750,7 +14780,7 @@ impl Viewer<'_> {
                         };
                         ui.horizontal(|ui| {
                             ui.label(label);
-                            if let Some(t) = prop_text(ui, ("pss", c.id.0), &c.text) {
+                            if let Some(t) = sheet_text(ui, ("pss", c.id.0), &c.text, label) {
                                 ed.modify(c.id, &format!("Change {label}"), |x| x.text = t.clone());
                             }
                         });
@@ -14762,7 +14792,7 @@ impl Viewer<'_> {
                 ) {
                     ui.horizontal(|ui| {
                         ui.label("Text");
-                        if let Some(t) = prop_text(ui, ("ptext", o.id.0), &o.text) {
+                        if let Some(t) = sheet_text(ui, ("ptext", o.id.0), &o.text, "Text") {
                             ed.modify(o.id, "Edit Text", |x| x.text = t.clone());
                         }
                     });
@@ -14792,7 +14822,7 @@ impl Viewer<'_> {
                 if o.kind == SchKindAlias::Port {
                     ui.horizontal(|ui| {
                         ui.label("Name");
-                        if let Some(t) = prop_text(ui, ("pname", o.id.0), &o.name) {
+                        if let Some(t) = sheet_text(ui, ("pname", o.id.0), &o.name, "Name") {
                             place::edit_text(ed, o.id, &t);
                         }
                     });
@@ -14836,7 +14866,9 @@ impl Viewer<'_> {
                         let shown = if same_t { t0.clone() } else { "*".to_string() };
                         if let Some(Some(v)) =
                             prop_value(ui, ("pts_text_many", ids[0].0), &shown, "Text", |t| {
-                                propfield::unless_star(t, |t| text_reason(t, TextLimits::NOT_EMPTY))
+                                propfield::unless_star(t, |t| {
+                                    text_reason(t, TextLimits::NOT_EMPTY.on_sheet())
+                                })
                             })
                         {
                             if !same_t || v != t0 {
@@ -20050,11 +20082,7 @@ impl Viewer<'_> {
                             let text = if od.refused {
                                 format!("{} – the outline would cross itself", od.drag.mode_label())
                             } else {
-                                format!(
-                                    "{}{}  (Shift+Space: next mode)",
-                                    od.drag.mode_label(),
-                                    region_segments::drag_hint(lb.board(), od.target)
-                                )
+                                format!("{}  (Shift+Space: next mode)", od.drag.mode_label())
                             };
                             painter.text(
                                 h + egui::vec2(14.0, 14.0),
@@ -21884,7 +21912,7 @@ pub fn mode_hint(tool: Option<&Tool>, board: bool) -> String {
             "Compile Mask · click / Enter = corner · Tab properties · Esc finish".into()
         }
         Tool::SymbolFromSheet(_) => "Sheet Symbol · click places its upper left corner · Esc cancel".into(),
-        Tool::SheetSymbol(_) => "Sheet Symbol · two corner clicks · Tab properties · Esc finish".into(),
+        Tool::SheetSymbol(_) => "Sheet Symbol · click the upper left, then the lower right corner · Tab properties · Esc finish".into(),
         Tool::SheetEntry => {
             "Sheet Entry · click / Enter on a sheet symbol's edge · Tab properties · Esc finish".into()
         }
@@ -22486,7 +22514,7 @@ pub fn repour(
         pour_edit::pour_after_the_others(&mut v, &again);
         v.build()
     };
-    let mut g = tr_geom::model::from_model(&view);
+    let mut g = tr_check::copper_text::geometry_with_texts(&view);
     let rule = tr_geom::model::ModelClearance::new(&view);
     let mut vb = tr_model::BoardBuilder::from_board(view.clone());
     let mut n = 0;

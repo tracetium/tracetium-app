@@ -4,7 +4,7 @@
 //! parameter has on parts of the same library reference in every schematic of the open project (A2).
 
 use crate::{
-    inspector_section, place, prop_text, prop_value, text_reason, SchKindAlias, TextLimits,
+    inspector_section, place, prop_value, sheet_text, text_reason, SchKindAlias, TextLimits,
 };
 
 /// The row menu (… button and right-click on the name) of parameter `c`: Lock / Unlock, Show Parameter Name,
@@ -194,7 +194,7 @@ pub(crate) fn read_only_value(ui: &mut egui::Ui, shown: &str, c: &tr_model::sch:
 fn value_cell(ui: &mut egui::Ui, ed: &mut tr_edit::SheetEditor, c: &tr_model::sch::SchObject) {
     if c.value_locked() {
         read_only_value(ui, &c.text, c);
-    } else if let Some(t) = prop_text(ui, ("ptxt", c.id.0), &c.text) {
+    } else if let Some(t) = sheet_text(ui, ("ptxt", c.id.0), &c.text, &c.name) {
         place::change_parameter(ed, c.id, Some(&t), None);
     }
 }
@@ -309,7 +309,7 @@ pub(crate) fn component_parameters(
                         .context_menu(|ui| row_menu(ui, c, &mut act));
                 } else if let Some(n) =
                     prop_value(ui, ("ppn", c.id.0), &c.name, "Parameter Name", |t| {
-                        text_reason(t.trim(), TextLimits::NOT_EMPTY)
+                        text_reason(t.trim(), TextLimits::NOT_EMPTY.on_sheet())
                     })
                 {
                     place::rename_parameter(ed, c.id, n.trim());
@@ -318,7 +318,7 @@ pub(crate) fn component_parameters(
                     ui.add_enabled(false, egui::Label::new(c.text.as_str()))
                         .on_disabled_hover_text(read_only_hint(c))
                         .context_menu(|ui| row_menu(ui, c, &mut act));
-                } else if let Some(v) = prop_text(ui, ("ppv", c.id.0), &c.text) {
+                } else if let Some(v) = sheet_text(ui, ("ppv", c.id.0), &c.text, &c.name) {
                     place::change_parameter(ed, c.id, Some(&v), None);
                 }
                 // own column: a `horizontal` cell would take the whole width and make the grid grow every frame

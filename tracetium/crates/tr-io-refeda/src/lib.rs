@@ -32,6 +32,7 @@ mod pcbwrite_rules;
 mod pcbwrite_snap;
 mod pcbwrite_stats;
 mod pcbwrite_templates;
+mod polygon_name;
 pub mod project;
 pub mod project_variants;
 pub mod records;
@@ -46,6 +47,7 @@ pub mod sheetpage;
 pub mod smartunion;
 pub mod storage;
 pub mod temp;
+mod unicode_keys;
 
 /// Reader error.
 #[derive(Debug)]

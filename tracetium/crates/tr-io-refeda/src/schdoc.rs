@@ -285,7 +285,15 @@ pub fn parse_additional(data: &[u8]) -> crate::Result<Vec<SchObject>> {
 
 /// Serialise the `FileHeader` stream: untouched objects (with `raw`) are copied byte for byte, edited ones are written
 /// from their properties. Object order = file order (IDs are record indices; `OwnerIndex` refers to them).
+///
+/// A text no record can hold is cut; [`write_schdoc`] refuses it.
 pub fn write_file_header(sheet: &Sheet) -> Vec<u8> {
+    file_header(sheet).0
+}
+
+/// The stream and whether every text written anew fits its record.
+fn file_header(sheet: &Sheet) -> (Vec<u8>, crate::Result<()>) {
+    let mut fits = Ok(());
     // deleted objects are dropped; owner references are renumbered (new index of every kept object)
     let mut map: Vec<Option<usize>> = Vec::with_capacity(sheet.objects.len());
     let mut n = 0usize;
@@ -325,11 +333,15 @@ pub fn write_file_header(sheet: &Sheet) -> Vec<u8> {
                         None => o.props.remove("OwnerIndex"),
                     }
                 }
+                if fits.is_ok() {
+                    let what = format!("{:?} {}", o.kind, o.id.0);
+                    fits = records::check_text_record(&o.props, &what);
+                }
                 out.extend(records::write_text_record(&o.props));
             }
         }
     }
-    out
+    (out, fits)
 }
 
 /// The nearest coordinate the file can hold (a multiple of [`FRAC`], halves up). The rule is the same on both sides of
@@ -645,6 +657,8 @@ pub fn write_schdoc(
     template: Option<&[u8]>,
     path: &std::path::Path,
 ) -> crate::Result<()> {
+    let (header, fits) = file_header(sheet);
+    fits?;
     let mut streams: Vec<(String, Vec<u8>)> = Vec::new();
     if let Some(t) = template {
         let mut comp = cfb::CompoundFile::open(std::io::Cursor::new(t))
@@ -663,10 +677,28 @@ pub fn write_schdoc(
             streams.push((n, data));
         }
     }
-    streams.push(("/FileHeader".into(), write_file_header(sheet)));
+    streams.push(("/FileHeader".into(), header));
+    put_pictures(&mut streams, sheet.objects.iter())?;
     let tmp = crate::temp::Temp::beside(path, "SchDoc")?;
     crate::records::write_compound_like(tmp.path(), template, &streams)?;
     tmp.replace(path)?;
+    Ok(())
+}
+
+/// Add the pictures that images from another sheet carry to the `/Storage` stream among `streams`.
+pub(crate) fn put_pictures<'a>(
+    streams: &mut Vec<(String, Vec<u8>)>,
+    objects: impl Iterator<Item = &'a SchObject>,
+) -> crate::Result<()> {
+    let of = |s: &(String, Vec<u8>)| s.0.eq_ignore_ascii_case("/Storage");
+    let at = streams.iter().position(of);
+    let old = at.map_or(&[][..], |i| &streams[i].1);
+    if let Some(new) = crate::storage::with_pictures(old, objects)? {
+        match at {
+            Some(i) => streams[i].1 = new,
+            None => streams.push(("/Storage".into(), new)),
+        }
+    }
     Ok(())
 }
 
@@ -686,6 +718,12 @@ pub fn read_schdoc_bytes(file_name: &str, bytes: &[u8]) -> crate::Result<Sheet> 
         let mut extra = Vec::new();
         if a.read_to_end(&mut extra).is_ok() {
             sheet.additional = parse_additional(&extra).unwrap_or_default();
+        }
+    }
+    if let Ok(mut s) = comp.open_stream("/Storage") {
+        let mut st = Vec::new();
+        if s.read_to_end(&mut st).is_ok() {
+            crate::storage::attach_pictures(&mut sheet.objects, &st);
         }
     }
     Ok(sheet)
@@ -956,7 +994,8 @@ pub mod new {
         p.set("IsSolid", "T");
         p.set("UniqueID", unique_id(fresh_seed()));
         p.set("SymbolType", "Normal");
-        let off = tr_model::units::mil(100.0); // 10 file units – the corpus offset of both texts
+        // measured: the file name stands on the upper left corner, the designator one text height (font 10) above it
+        let off = tr_model::units::mil(100.0);
         let child = |record: u32, a: Point, text: &str| {
             let mut c = Props(vec![
                 ("RECORD".into(), record.to_string()),
@@ -973,7 +1012,7 @@ pub mod new {
         vec![
             object(0, p),
             child(32, Point::new(top_left.x, top_left.y + off), name),
-            child(33, Point::new(top_left.x, top_left.y - y_size - off), file),
+            child(33, top_left, file),
         ]
     }
     /// Parameter Set directive (record 43, Place › Directives › Parameter Set / Differential Pair – QUEUE Q-054) as

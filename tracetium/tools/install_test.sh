@@ -337,6 +337,13 @@ except Exception as e:
     ibom_ok = False
 sheets_ok = sheets_ok and uib.get("ok") is True and uib.get("steps_done") == uib.get("steps_total") and ibom_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and uib.get(\"ok\") is True and uib.get(\"steps_done\") == uib.get(\"steps_total\") and ibom_ok")
+# all of a sheet copied to another one: the font it needs is added there, the picture of the logo comes along
+uco = json.load(open(os.path.join(sys.argv[6], "ui_script_copysheet.json")))
+_cosheet = _snip("sample_copysheet", "Child.SchDoc")
+copysheet_ok = uco.get("ok") is True and uco.get("steps_done") == uco.get("steps_total") and all(
+    _cosheet.count(t) == 1 for t in (b"|FontIdCount=2|Size1=14|", b"|Size2=10|", b"|HEADER=Icon storage|Weight=1")) and _cosheet.count(b"tracetium-logo.png") == 2
+sheets_ok = sheets_ok and copysheet_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and copysheet_ok")
 up = json.load(open(os.path.join(sys.argv[6], "ui_script_pair.json")))
 sheets_ok = sheets_ok and up.get("ok") is True and up.get("steps_done") == up.get("steps_total")
 note_sheets("install_test.sh sheets_ok = sheets_ok and up.get(\"ok\") is True and up.get(\"steps_done\") == up.get(\"steps_total\")")
@@ -425,6 +432,19 @@ savedel_ok = (sorted(x.split("|")[1] for x in _sd) == sorted(_sd_want) and len(_
               and _sd_one("|RECORD=41|", "|Name=Rule|", "|OwnerIndex=13|"))
 sheets_ok = sheets_ok and usd.get("ok") is True and usd.get("steps_done") == usd.get("steps_total") and savedel_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and usd.get(\"ok\") is True and usd.get(\"steps_done\") == usd.get(\"steps_total\") and savedel_ok")
+# Q-235: the preset -5 points down, the smallest sheet symbol keeps its first corner, Space turned the sample's symbol
+upsh = json.load(open(os.path.join(sys.argv[6], "ui_script_portsheet.json")))
+_pt = open(os.path.join(sys.argv[6], "sample_portsheet", "Top.SchDoc"), "rb").read()
+_pt = [m.group().decode("latin-1") + "|" for m in _re.finditer(rb"\|RECORD=[^\x00]*", _pt)]
+def _pt_one(rec, *keys):
+    return sum(1 for x in _pt if x.startswith(rec) and all(k in x for k in keys)) == 1
+portsheet_ok = (_pt_one("|RECORD=17|", "|Text=-5|", "|Style=2|", "|Orientation=3|")
+                and _pt_one("|RECORD=15|", "|Location.X=600|", "|Location.Y=350|", "|XSize=10|", "|YSize=10|")
+                and _pt_one("|RECORD=15|", "|XSize=100|", "|YSize=200|")
+                and _pt_one("|RECORD=16|", "|Name=IN_POS|", "|Side=3|", "|DistanceFromTop=8|")
+                and _pt_one("|RECORD=16|", "|Name=LIN_TX|", "|Side=2|", "|DistanceFromTop=2|"))
+sheets_ok = sheets_ok and upsh.get("ok") is True and upsh.get("steps_done") == upsh.get("steps_total") and portsheet_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and upsh.get(\"ok\") is True and upsh.get(\"steps_done\") == upsh.get(\"steps_total\") and portsheet_ok")
 # Q-362: after File › Save As the board carries its new name at once - the ODB++ job is board2.tgz, not demo.tgz
 usn = json.load(open(os.path.join(sys.argv[6], "ui_script_saveasname.json")))
 _sn_dir = os.path.join(sys.argv[6], "sample_saveasname", "Project Outputs for Demo", "ODB")
@@ -1393,6 +1413,15 @@ sheetfrom_ok = sheetfrom_saved == [True] * 3 and usf382.get("ok") is True and us
 sheets_ok = sheets_ok and sheetfrom_ok
 note_sheets("install_test.sh Q-382 sheetfrom_ok")
 print("Q-382 sheetfrom", sheetfrom_saved, usf382.get("steps_done"), "/", usf382.get("steps_total"), file=sys.stderr)
+# QUEUE Q-493: bodyside – 3D Bodies to Component Side on the board of an earlier version: B1 has its side in both streams
+# with 3D bodies, B2 (unticked) is as it was
+ubs493 = json.load(open(os.path.join(sys.argv[6], "ui_script_bodyside.json")))
+_bs493 = open(os.path.join(sys.argv[6], "sample_bodyside", "OldSides.PcbDoc"), "rb").read()
+bodyside_saved = [_bs493.count(b"|BODYPROJECTION=0|"), _bs493.count(b"|BODYPROJECTION=1|")]
+bodyside_ok = bodyside_saved == [4, 2] and ubs493.get("ok") is True and ubs493.get("steps_done") == ubs493.get("steps_total")
+sheets_ok = sheets_ok and bodyside_ok
+note_sheets("install_test.sh Q-493 bodyside_ok")
+print("Q-493 bodyside", bodyside_saved, ubs493.get("steps_done"), "/", ubs493.get("steps_total"), file=sys.stderr)
 # QUEUE Q-493: makepcblib – Make PCB Library: Demo.PcbLib with the two footprints of the board, in the project once
 umf493 = json.load(open(os.path.join(sys.argv[6], "ui_script_makepcblib.json")))
 _mf493 = [open(os.path.join(sys.argv[6], "sample_makepcblib", f), "rb").read() for f in ("Demo.PcbLib", "Demo.PrjPcb")]
@@ -2071,7 +2100,8 @@ sheets_ok = sheets_ok and q053_polyops_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and q053_polyops_ok")
 print("Q-053 polyops", uq53p.get("ok"), uq53p.get("steps_done"), "/", uq53p.get("steps_total"), polyops_saved, file=sys.stderr)
 # QUEUE Q-520: regionarc – an arc on a copper region with a hole: both region streams of the saved board hold the region
-# on TOP with one hole (the u16 eight bytes before the text), without arcs, its outline as more than 20 corners
+# on TOP with one hole (the u16 eight bytes before the text); its outline has more than 20 corners in Regions6 and one arc
+# (first byte of a 37-byte corner) in ShapeBasedRegions6
 ura520 = json.load(open(os.path.join(sys.argv[6], "ui_script_regionarc.json")))
 _ra520d = os.path.join(sys.argv[6], "sample_regionarc", "Demo.PcbDoc")
 regionarc_saved = []
@@ -2081,7 +2111,9 @@ for _ra520s in ("Regions6/Data", "ShapeBasedRegions6/Data"):
     while _ra520i >= 0:
         _ra520e = _ra520.find(b"\0", _ra520i)
         if _ra520[_ra520i - 8] == 1:
-            regionarc_saved.append(b"|ISSHAPEBASED=FALSE" in _ra520[_ra520i:_ra520e] and int.from_bytes(_ra520[_ra520e + 1:_ra520e + 5], "little") > 20)
+            _ra520n = int.from_bytes(_ra520[_ra520e + 1:_ra520e + 5], "little")
+            _ra520a = sum(_ra520[_ra520e + 5 + 37 * k] == 1 for k in range(_ra520n)) if "Shape" in _ra520s else None
+            regionarc_saved.append(b"|ISSHAPEBASED=TRUE" in _ra520[_ra520i:_ra520e] and (_ra520n > 20 if _ra520a is None else _ra520a == 1))
         _ra520i = _ra520.find(b"V7_LAYER=TOP|", _ra520e)
 regionarc_ok = regionarc_saved == [True, True] and ura520.get("ok") is True and ura520.get("steps_done") == ura520.get("steps_total")
 sheets_ok = sheets_ok and regionarc_ok
@@ -2721,8 +2753,10 @@ uq325 = json.load(open(os.path.join(sys.argv[6], "ui_script_refusedvalue.json"))
 _rv = [m.group().decode("latin-1") + "|" for m in _re.finditer(rb"\|RECORD=1\|[^\x00]*", open(os.path.join(sys.argv[6], "sample_refusedvalue", "Child.SchDoc"), "rb").read())]
 # Q-326: the switch through File › Recent Projects wrote nothing to the other sample – its R1 keeps Location.X=300
 _rvo = [m.group().decode("latin-1") + "|" for m in _re.finditer(rb"\|RECORD=1\|[^\x00]*", open(os.path.join(sys.argv[6], "sample_refusedvalue_other", "Child.SchDoc"), "rb").read())]
-refused_saved = [any("|Location.X=250|" in x for x in _rv), not any("|Location.X=300|" in x for x in _rv), any("|Location.X=300|" in x for x in _rvo)]
-q325_ok = refused_saved == [True] * 3 and uq325.get("ok") is True and uq325.get("steps_done") == uq325.get("steps_total")
+# a "|" typed into the Designator is refused: the saved record still says R1
+_rvd = [m.group().decode("latin-1") + "|" for m in _re.finditer(rb"\|RECORD=34\|[^\x00]*", open(os.path.join(sys.argv[6], "sample_refusedvalue", "Child.SchDoc"), "rb").read())]
+refused_saved = [any("|Location.X=250|" in x for x in _rv), not any("|Location.X=300|" in x for x in _rv), any("|Location.X=300|" in x for x in _rvo), any("|Text=R1|" in x for x in _rvd)]
+q325_ok = refused_saved == [True] * 4 and uq325.get("ok") is True and uq325.get("steps_done") == uq325.get("steps_total")
 sheets_ok = sheets_ok and q325_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and q325_ok")
 print("Q-325 refusedvalue", refused_saved, f'{uq325.get("steps_done")}/{uq325.get("steps_total")}', file=sys.stderr)

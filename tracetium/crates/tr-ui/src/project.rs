@@ -1638,7 +1638,11 @@ impl OpenProject {
             })
             .collect();
         let template = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        tr_io_refeda::schlib::write_schlib_component(&template, &comp, &edits, &path)
+        let extras = tr_io_refeda::schlib::LibExtras {
+            fonts: &ed.sheet.fonts,
+            pictures: &ed.sheet.objects,
+        };
+        tr_io_refeda::schlib::write_schlib_component_with(&template, &comp, &edits, &extras, &path)
             .map_err(|e| format!("Not saved – {}: {e}", path.display()))?;
         self.libs.remove(&lib);
         let fresh = match self.load_lib(&lib) {
@@ -1663,8 +1667,15 @@ impl OpenProject {
 pub fn lib_component_sheet(c: &tr_io_refeda::schlib::LibComponent) -> Sheet {
     use tr_model::sch::{SchId, SchObject};
     let mut objects = vec![SchObject::new(SchId(0), SchKind::Sheet)];
+    // the library's font table, where a sheet has its own: Properties › Font adds to it
+    let fonts = c.objects.first().and_then(|o| o.fonts.clone());
+    let fonts = fonts.map_or_else(Vec::new, |f| f.to_vec());
+    for f in &fonts {
+        f.append_to(&mut objects[0].props);
+    }
     for (k, o) in c.objects.iter().enumerate() {
         let mut n = o.clone();
+        n.fonts = None;
         n.id = SchId(k as u32 + 1);
         n.owner = o.owner.map(|w| SchId(w.0 + 1));
         // the library record (an edit clears it – the SchLib writer copies untouched records byte for byte)
@@ -1675,7 +1686,7 @@ pub fn lib_component_sheet(c: &tr_io_refeda::schlib::LibComponent) -> Sheet {
         file_name: format!("{}.SchLib", c.name),
         width: 0,
         height: 0,
-        fonts: Vec::new(),
+        fonts,
         snap_grid: tr_model::units::mil(100.0),
         visible_grid: tr_model::units::mil(100.0),
         area_color: 0,

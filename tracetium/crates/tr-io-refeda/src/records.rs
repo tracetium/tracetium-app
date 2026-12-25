@@ -114,6 +114,28 @@ pub(crate) fn cp1252_encode(c: char) -> Option<u8> {
     (0x80u8..0xA0).find(|&b| cp1252(b) == c)
 }
 
+/// Can a text that a record holds as Windows-1252 bytes only (a pad designator) have the character `c`?
+pub fn in_code_page(c: char) -> bool {
+    c != '\0' && cp1252_encode(c).is_some()
+}
+
+/// Why [`write_text_record`] cannot hold `p`: a "|" would start the next field and a NUL ends the record, so the rest
+/// of the text would be lost without a word. `what` names the object in the message.
+pub(crate) fn check_text_record(p: &Props, what: &str) -> crate::Result<()> {
+    let bad = |t: &str| t.contains(['|', '\0']);
+    let Some((k, v)) = p.0.iter().find(|(k, v)| bad(k) || bad(v)) else {
+        return Ok(());
+    };
+    let mut shown: String = v.chars().take(40).collect();
+    if shown.len() < v.len() {
+        shown.push('…');
+    }
+    let k = k.replace(['|', '\0'], "?");
+    Err(crate::Error::Format(format!(
+        "{what}: {k} {shown:?} holds a \"|\" or a NUL character, which the file cannot store – change the text and save again"
+    )))
+}
+
 /// Serialise properties as a text record (u32 header, `|K=V…` payload, NUL). Values that Windows-1252 cannot hold are
 /// written as `?` plus a `%UTF8%K` copy in UTF-8 (the form the reader merges back).
 pub fn write_text_record(p: &Props) -> Vec<u8> {
@@ -145,7 +167,7 @@ pub fn write_text_record(p: &Props) -> Vec<u8> {
 }
 
 /// Decode one byte as Windows-1252 (the common Western code page; other code pages come in `%UTF8%` keys).
-fn cp1252(b: u8) -> char {
+pub(crate) fn cp1252(b: u8) -> char {
     const HI: [u16; 32] = [
         0x20AC, 0x81, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160,
         0x2039, 0x0152, 0x8D, 0x017D, 0x8F, 0x90, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013,
@@ -200,6 +222,16 @@ impl<'a> PropsView<'a> {
             }
         }
         PropsView(v)
+    }
+
+    /// A record of a board, whose `UNICODE__` keys hold the real texts (see [`crate::unicode_keys`]).
+    pub(crate) fn board(body: &'a [u8]) -> Self {
+        let v = Self::parse(body);
+        if !v.0.iter().any(|(k, _)| k.starts_with("UNICODE__")) {
+            return v;
+        }
+        let owned = crate::unicode_keys::props(body).0.into_iter();
+        PropsView(owned.map(|(k, v)| (k.into(), v.into())).collect())
     }
 
     /// The value of the first key equal to `k` in any case, as [`Props::get`].

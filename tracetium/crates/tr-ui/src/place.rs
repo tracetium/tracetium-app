@@ -698,6 +698,14 @@ pub fn draw_angle(deg: f64) -> f64 {
     }
 }
 
+/// The lower right corner that the second click of Place › Sheet Symbol gives for the cursor `c` and the upper left
+/// corner `a`: the symbol grows right and down only and is never under 100 mil (measured), so a drag left or up, or a
+/// second click at the same place, makes the smallest one.
+pub fn sheet_symbol_corner(a: Point, c: Point) -> Point {
+    let least = tr_model::units::mil(100.0);
+    Point::new(c.x.max(a.x + least), c.y.min(a.y - least))
+}
+
 /// Second corner of Place › Sheet Symbol: the symbol between the opposite corners `a` and `c` with its sheet name
 /// (designator) and the file name of the child sheet. Returns the top-level ids (the symbol first); empty when
 /// the corners share an X or a Y – the tool waits for another corner.
@@ -711,13 +719,26 @@ pub fn sheet_symbol(
     if a.x == c.x || a.y == c.y {
         return Vec::new();
     }
-    let objs = new::sheet_symbol(
+    let mut objs = new::sheet_symbol(
         Point::new(a.x.min(c.x), a.y.max(c.y)),
         (a.x - c.x).abs(),
         (a.y - c.y).abs(),
         name,
         file,
     );
+    if ed.sheet.file_name.ends_with(".kicad_sch") {
+        // the two texts are named fields there, and the file name stands below the symbol
+        for o in &mut objs {
+            match o.kind {
+                SchKind::SheetName => o.name = "Sheetname".into(),
+                SchKind::SheetFileName => {
+                    o.name = "Sheetfile".into();
+                    o.location.y = a.y.min(c.y) - tr_model::units::mil(100.0);
+                }
+                _ => {}
+            }
+        }
+    }
     ed.paste(&objs, Point::new(0, 0), "Place Sheet Symbol")
 }
 

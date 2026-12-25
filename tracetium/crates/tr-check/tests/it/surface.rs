@@ -288,6 +288,67 @@ fn a_mask_sliver_inside_joined_openings_is_reported() {
     assert_eq!(rows(&b.build()), [[t[0], t[2]]]);
 }
 
+/// Measured in RefEDA, mil, rule 10, openings 8 apart: a third opening between the two.
+#[test]
+fn a_fill_or_track_on_the_mask_that_bridges_a_pad_leaves_no_sliver() {
+    const MIL: i64 = tr_model::units::UNITS_PER_MIL;
+    let m = |x: i64, y: i64| tr_model::Point::new(x * MIL, y * MIL);
+    let mask = Layer::SolderMask(Side::Top);
+    let board = || {
+        let mut b = empty_board();
+        rule(&mut b, RuleKind::SolderMaskExpansion { expansion: 0 });
+        rule(&mut b, RuleKind::MinSolderMaskSliver { width: 10 * MIL });
+        let n = b.net("A");
+        (b, n)
+    };
+    let gaps = |b: BoardBuilder| {
+        let ty = RuleType::MinimumSolderMaskSliver;
+        let v = check(&b.build(), ty, ViolationKind::MaskSliver).violations;
+        let mils = |v: &tr_check::Violation| (v.actual.unwrap() as f64 / MIL as f64).round();
+        v.iter().map(mils).collect::<Vec<_>>()
+    };
+    // two pads of 40 with their edges at x = 220 and 228
+    let pads = || {
+        let (mut b, n) = board();
+        for (name, x) in [("1", 200), ("2", 248)] {
+            let shape = PadShape::rect(40 * MIL, 40 * MIL);
+            b.add_smd_pad(None, name, m(x, 200), TOP, shape, Some(n));
+        }
+        (b, n)
+    };
+    assert_eq!(gaps(pads().0), [8.0]);
+    // a fill of any height that touches both, a track across, and one that only touches their upper ends
+    for y in [181, 190, 219] {
+        let (mut b, _) = pads();
+        b.add_fill(mask, m(220, 180), m(228, y), 0.0, None);
+        assert_eq!(gaps(b), [0.0; 0], "fill up to {y}");
+    }
+    let (mut b, _) = pads();
+    b.add_track(mask, m(200, 223), m(248, 223), 10 * MIL, None);
+    assert_eq!(gaps(b), [0.0; 0]);
+    // the fill ends 1 before the right pad: that strip is the row
+    let (mut b, _) = pads();
+    b.add_fill(mask, m(215, 190), m(227, 210), 0.0, None);
+    assert_eq!(gaps(b), [1.0]);
+    // a via between them is no bridge
+    let (mut b, n) = pads();
+    b.add_via(m(224, 200), 16 * MIL, 8 * MIL, Some(n));
+    assert_eq!(gaps(b), [8.0]);
+    // nor is anything between two fills
+    let (mut b, _) = board();
+    b.add_fill(mask, m(180, 180), m(220, 220), 0.0, None);
+    b.add_fill(mask, m(228, 180), m(268, 220), 0.0, None);
+    b.add_fill(mask, m(210, 190), m(240, 195), 0.0, None);
+    assert_eq!(gaps(b), [8.0]);
+    // one pad and one fill are bridged like two pads
+    let (mut b, n) = board();
+    let shape = PadShape::rect(40 * MIL, 40 * MIL);
+    b.add_smd_pad(None, "1", m(200, 200), TOP, shape, Some(n));
+    b.add_fill(mask, m(228, 180), m(268, 220), 0.0, None);
+    b.add_fill(mask, m(210, 190), m(240, 195), 0.0, None);
+    assert_eq!(gaps(b), [0.0; 0]);
+}
+
 // ---------------------------------------------------------------- Component Clearance
 
 /// A two-pad component: 0.8 mm pads at x ± 0.6 mm. Its box is 2 mm wide and 0.8 mm high.

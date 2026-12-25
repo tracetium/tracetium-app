@@ -168,7 +168,12 @@ pub(crate) fn stored_sheet(sheet: &Sheet) -> Result<(Sheet, Vec<SchId>), String>
 
 /// The pictures embedded in a sheet file and the names of those that cannot be decoded.
 fn images_of(side: &Side) -> (Vec<DecodedImage>, Vec<String>) {
-    let (images, unreadable, _) = crate::sheet_images::decoded(&side.path);
+    // a picture pasted on an open sheet is not in its file yet
+    let carried = match &side.source {
+        Source::Sheet(s) => crate::sheet_images::carried(s),
+        _ => Vec::new(),
+    };
+    let (images, unreadable, _) = crate::sheet_images::decoded(&side.path, &carried);
     (images, unreadable)
 }
 

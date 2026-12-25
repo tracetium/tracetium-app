@@ -35,20 +35,13 @@ fn add_stream(
 /// 10 mil snap / visible grid), no objects. The record has no `ReferenceZonesOn` key: `T` would switch the reference
 /// zones off ([`tr_model::sch::Sheet::reference_zones`], QUEUE Q-428); without it the sheet shows them.
 pub fn blank_schdoc_bytes() -> std::io::Result<Vec<u8>> {
-    blank_schdoc_bytes_with(&[])
-}
-
-/// [`blank_schdoc_bytes`] with embedded images.
-pub fn blank_schdoc_bytes_with(
-    images: &[crate::storage::EmbeddedImage],
-) -> std::io::Result<Vec<u8>> {
     let mut data = rec(
         "|HEADER=Protel for Windows - Schematic Capture Binary File Version 5.0|Weight=1|MinorVersion=9",
     );
     data.extend(rec("|RECORD=31|FontIdCount=1|Size1=10|FontName1=Times New Roman|UseMBCS=T|IsBOC=T|SheetStyle=0|BorderOn=T|TitleBlockOn=T|SheetNumberSpaceSize=4|AreaColor=16317695|SnapGridOn=T|SnapGridSize=10|VisibleGridOn=T|VisibleGridSize=10|CustomX=1500|CustomY=950|CustomXZones=6|CustomYZones=4|CustomMarginWidth=20|HotSpotGridOn=T|HotSpotGridSize=4|Display_Unit=4"));
     let mut c = mem_cfb()?;
     add_stream(&mut c, "/FileHeader", &data)?;
-    add_stream(&mut c, "/Storage", &crate::storage::write_storage(images))?;
+    add_stream(&mut c, "/Storage", &crate::storage::write_storage(&[]))?;
     c.flush()?;
     Ok(c.into_inner().into_inner())
 }
@@ -56,7 +49,8 @@ pub fn blank_schdoc_bytes_with(
 /// Board outline of a blank board in mil (width, height).
 pub const BLANK_BOARD_MIL: (f64, f64) = (6000.0, 4000.0);
 
-/// An empty 2-layer board: file headers, the board record (full legacy layer table, rectangular outline
+/// An empty 2-layer board: file headers, the board record (full legacy layer table and the layer stack in the newer
+/// form – without it RefEDA shows the board grey and without its solder mask in 3D, Q-493 –, rectangular outline
 /// [`BLANK_BOARD_MIL`]), empty sections for every primitive kind the writer can add records to (each with its
 /// `Header` record count 0) and – like a new board of the reference, which is never without rules (Q-114) – the
 /// design rules of [`crate::sample::default_rules`] and the Design Rule Checker options record of
@@ -72,9 +66,15 @@ pub fn blank_pcbdoc_bytes_of(
     inner: &[u8],
     mechanical: &[(u16, String)],
 ) -> std::io::Result<Vec<u8>> {
+    // the newer form of the stack is known for a plain 2-layer board only
+    let stack = if inner.is_empty() && mechanical.is_empty() {
+        crate::sample::v8_stack_2layer()
+    } else {
+        String::new()
+    };
     let board = format!(
         "|SELECTION=FALSE|LAYER=UNKNOWN|LOCKED=FALSE|POLYGONOUTLINE=FALSE|USERROUTED=TRUE|KEEPOUT=FALSE|UNIONINDEX=0|KIND=Protel_Advanced_PCB|VERSION=5.01{}|ORIGINX=0mil|ORIGINY=0mil|KIND0=0|VX0=0mil|VY0=0mil|KIND1=0|VX1={w}mil|VY1=0mil|KIND2=0|VX2={w}mil|VY2={h}mil|KIND3=0|VX3=0mil|VY3={h}mil|KIND4=0|VX4=0mil|VY4=0mil",
-        crate::sample::legacy_layer_table(inner, mechanical)
+        crate::sample::legacy_layer_table(inner, mechanical) + &stack
     );
     let mut c = mem_cfb()?;
     for (name, data) in crate::sample::pcbdoc_file_headers() {

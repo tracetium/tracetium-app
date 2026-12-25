@@ -579,6 +579,14 @@ try {
   $ibomOk = ($ibR -eq "10k True,10k False,22k True") -and ($ibD.first -eq 1) -and $ib.Contains("default-src 'none'")
 } catch { Write-Host "Q-502 ibom $_" }
 $sheetsOk = $sheetsOk -and ($uib.ok -eq $true) -and ($uib.steps_done -eq $uib.steps_total) -and $ibomOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and ($uib.ok -eq $true) -and ($uib.steps_done -eq $uib.steps_total) -and $ibomOk'
+# all of a sheet copied to another one: the font it needs is added there, the picture of the logo comes along
+$ucoF = Join-Path $Out "ui_script_copysheet.json"
+$uco = Read-Json $ucoF
+$coF = Join-Path $Out "sample_copysheet/Child.SchDoc"
+$coText = if (Test-Path $coF) { [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($coF)) } else { "" }
+$coHits = foreach ($t in '|FontIdCount=2|Size1=14|', '|Size2=10|', '|HEADER=Icon storage|Weight=1', 'tracetium-logo.png') { [regex]::Matches($coText, [regex]::Escape($t)).Count }
+$copysheetOk = ($uco.ok -eq $true) -and ($uco.steps_done -eq $uco.steps_total) -and (($coHits -join ",") -eq "1,1,1,2")
+$sheetsOk = $sheetsOk -and $copysheetOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $copysheetOk'
 $sheetsOk = $sheetsOk -and ($ui.ok -eq $true) -and ($ui.steps_done -eq $ui.steps_total) -and ($ui.steps_total -ge 30); Note-Sheets 'install_test.ps1:204 $sheetsOk = $sheetsOk -and ($ui.ok -eq $true) -and ($ui.steps_done -eq $ui.steps_total) -and ($ui.steps_total '
 # R2–R5 editing paths through real pointer input (drag + Save, Ctrl+double-click, Gerber, library tab)
 $sampleEd = Join-Path $Out "sample_edit"; $sampleFr = Join-Path $Out "sample_fresh"
@@ -1896,6 +1904,14 @@ $sf382Saved = ((Get-Sf382 "Power.SchDoc" "18|") -eq "IN_POS 1,LIN_TX 2") -and ((
 $sheetfromOk = $sf382Saved -and ($usf382.ok -eq $true) -and ($usf382.steps_done -eq $usf382.steps_total)
 $sheetsOk = $sheetsOk -and $sheetfromOk; Note-Sheets 'install_test.ps1 Q-382 sheetfromOk'
 Write-Host "Q-382 sheetfrom saved=$sf382Saved $($usf382.steps_done) / $($usf382.steps_total)"
+# QUEUE Q-493: bodyside - 3D Bodies to Component Side on the board of an earlier version: B1 has its side in both
+# streams with 3D bodies, B2 (unticked) is as it was
+$ubs493 = Read-Json (Join-Path $Out "ui_script_bodyside.json")
+$bs493 = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_bodyside") "OldSides.PcbDoc")))
+$bs493Saved = "$([regex]::Matches($bs493, '\|BODYPROJECTION=0\|').Count) $([regex]::Matches($bs493, '\|BODYPROJECTION=1\|').Count)"
+$bodysideOk = ($bs493Saved -eq "4 2") -and ($ubs493.ok -eq $true) -and ($ubs493.steps_done -eq $ubs493.steps_total)
+$sheetsOk = $sheetsOk -and $bodysideOk; Note-Sheets 'install_test.ps1 Q-493 bodysideOk'
+Write-Host "Q-493 bodyside saved=$bs493Saved $($ubs493.steps_done) / $($ubs493.steps_total)"
 # QUEUE Q-493: makepcblib - Make PCB Library: Demo.PcbLib with the two footprints of the board, in the project once
 $umf493 = Read-Json (Join-Path $Out "ui_script_makepcblib.json")
 function Get-Mf493([string]$file, [string]$text) {
@@ -2858,7 +2874,8 @@ $q053PolyopsOk = $polyopsPolys -and (($polyopsRegions -join ",") -eq "1,1,1,1") 
 $sheetsOk = $sheetsOk -and $q053PolyopsOk; Note-Sheets 'install_test.ps1:1684 $sheetsOk = $sheetsOk -and $q053PolyopsOk'
 Write-Host "Q-053 polyops $($uq53p.ok) $($uq53p.steps_done) / $($uq53p.steps_total) $polyopsPolys $($polyopsRegions -join ',')"
 # QUEUE Q-520: regionarc - an arc on a copper region with a hole: both region streams of the saved board hold the region
-# on TOP with one hole (the u16 eight bytes before the text), without arcs, its outline as more than 20 corners
+# on TOP with one hole (the u16 eight bytes before the text); its outline has more than 20 corners in Regions6 and one arc
+# (first byte of a 37-byte corner) in ShapeBasedRegions6
 $ura520 = Read-Json (Join-Path $Out "ui_script_regionarc.json")
 $ra520Doc = Join-Path (Join-Path $Out "sample_regionarc") "Demo.PcbDoc"
 $ra520Saved = @()
@@ -2867,8 +2884,15 @@ foreach ($ra520s in @("Regions6/Data", "ShapeBasedRegions6/Data")) {
   $ra520t = [System.Text.Encoding]::GetEncoding(28591).GetString($ra520b)
   foreach ($ra520m in [regex]::Matches($ra520t, 'V7_LAYER=TOP\|[^\x00]*')) {
     if ($ra520b[$ra520m.Index - 8] -ne 1) { continue }
-    $ra520n = [System.BitConverter]::ToUInt32($ra520b, $ra520m.Index + $ra520m.Length + 1)
-    $ra520Saved += ($ra520m.Value.Contains('|ISSHAPEBASED=FALSE') -and ($ra520n -gt 20))
+    $ra520r = $ra520m.Index + $ra520m.Length + 1
+    $ra520n = [System.BitConverter]::ToUInt32($ra520b, $ra520r)
+    $ra520ring = $ra520n -gt 20
+    if ($ra520s -like "Shape*") {
+      $ra520arcs = 0
+      for ($ra520k = 0; $ra520k -lt $ra520n; $ra520k++) { if ($ra520b[$ra520r + 4 + 37 * $ra520k] -eq 1) { $ra520arcs++ } }
+      $ra520ring = $ra520arcs -eq 1
+    }
+    $ra520Saved += ($ra520m.Value.Contains('|ISSHAPEBASED=TRUE') -and $ra520ring)
   }
 }
 $regionarcOk = (($ra520Saved -join ',') -eq 'True,True') -and ($ura520.ok -eq $true) -and ($ura520.steps_done -eq $ura520.steps_total)
@@ -3682,9 +3706,11 @@ $rvNo300 = -not ($rvText -match '\|RECORD=1\|([^\x00]*\|)?Location\.X=300\|')
 # Q-326: the switch through File › Recent Projects wrote nothing to the other sample - its R1 keeps Location.X=300
 $rvoText = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_refusedvalue_other") "Child.SchDoc")))
 $rvOther300 = $rvoText -match '\|RECORD=1\|([^\x00]*\|)?Location\.X=300\|'
-$q325Ok = $rvX -and $rvNo300 -and $rvOther300 -and ($uq325.ok -eq $true) -and ($uq325.steps_done -eq $uq325.steps_total)
+# a "|" typed into the Designator is refused: the saved record still says R1
+$rvR1 = $rvText -match '\|RECORD=34\|([^\x00]*\|)?Text=R1\|'
+$q325Ok = $rvX -and $rvNo300 -and $rvOther300 -and $rvR1 -and ($uq325.ok -eq $true) -and ($uq325.steps_done -eq $uq325.steps_total)
 $sheetsOk = $sheetsOk -and $q325Ok; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $q325Ok'
-Write-Host "Q-325 refusedvalue x250=$rvX no300=$rvNo300 other300=$rvOther300 $($uq325.steps_done)/$($uq325.steps_total)"
+Write-Host "Q-325 refusedvalue x250=$rvX no300=$rvNo300 other300=$rvOther300 r1=$rvR1 $($uq325.steps_done)/$($uq325.steps_total)"
 # QUEUE Q-410: parammgr - Tools > Parameter Manager... wrote ONE new parameter (Accuracy = 5%, hidden, no lock) into the
 # sheet that had no tab; the removed column left nothing, the Comment is as it was
 $uq410 = Read-Json (Join-Path $Out "ui_script_parammgr.json")
@@ -5621,6 +5647,13 @@ $sdKindsOk = ((@($sdRecs | ForEach-Object { $_.Split('|')[1] }) | Sort-Object) -
 function Test-SdRec([string]$rec, [string[]]$keys) { @($sdRecs | Where-Object { $r = $_; $r.StartsWith($rec) -and -not (@($keys | Where-Object { -not $r.Contains($_) }).Count) }).Count -eq 1 }
 $savedelOk = $sdKindsOk -and ($sdRecs.Count -eq ($sdRef.Count - 1)) -and (Test-SdRec "|RECORD=22|" @("|Location.X=750|", "|Location.Y=250|")) -and (Test-SdRec "|RECORD=29|" @("|Location.X=300|", "|Location.Y=200|")) -and (Test-SdRec "|RECORD=28|" @("|Text=Note|", "|Location.X=600|", "|Location.Y=300|")) -and (Test-SdRec "|RECORD=43|" @("|Name=Directive|")) -and (Test-SdRec "|RECORD=41|" @("|Name=Rule|", "|OwnerIndex=13|"))
 $sheetsOk = $sheetsOk -and ($usd.ok -eq $true) -and ($usd.steps_done -eq $usd.steps_total) -and $savedelOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and ($usd.ok -eq $true) -and ($usd.steps_done -eq $usd.steps_total) -and $savedelOk'
+# Q-235: the preset -5 points down, the smallest sheet symbol keeps its first corner, Space turned the sample's symbol
+$upsh = Read-Json (Join-Path $Out "ui_script_portsheet.json")
+$ptText = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_portsheet") "Top.SchDoc")))
+$ptRecs = @([regex]::Matches($ptText, "\|RECORD=[^\x00]*") | ForEach-Object { $_.Value + "|" })
+function Test-PtRec([string]$rec, [string[]]$keys) { @($ptRecs | Where-Object { $r = $_; $r.StartsWith($rec) -and -not (@($keys | Where-Object { -not $r.Contains($_) }).Count) }).Count -eq 1 }
+$portsheetOk = (Test-PtRec "|RECORD=17|" @("|Text=-5|", "|Style=2|", "|Orientation=3|")) -and (Test-PtRec "|RECORD=15|" @("|Location.X=600|", "|Location.Y=350|", "|XSize=10|", "|YSize=10|")) -and (Test-PtRec "|RECORD=15|" @("|XSize=100|", "|YSize=200|")) -and (Test-PtRec "|RECORD=16|" @("|Name=IN_POS|", "|Side=3|", "|DistanceFromTop=8|")) -and (Test-PtRec "|RECORD=16|" @("|Name=LIN_TX|", "|Side=2|", "|DistanceFromTop=2|"))
+$sheetsOk = $sheetsOk -and ($upsh.ok -eq $true) -and ($upsh.steps_done -eq $upsh.steps_total) -and $portsheetOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and ($upsh.ok -eq $true) -and ($upsh.steps_done -eq $upsh.steps_total) -and $portsheetOk'
 # Q-362: after File › Save As the board carries its new name at once - the ODB++ job is board2.tgz, not demo.tgz
 $usn = Read-Json (Join-Path $Out "ui_script_saveasname.json")
 $snDir = Join-Path (Join-Path (Join-Path $Out "sample_saveasname") "Project Outputs for Demo") "ODB"

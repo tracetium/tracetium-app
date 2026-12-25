@@ -24,7 +24,9 @@
 #![forbid(unsafe_code)]
 
 pub mod batch;
+mod body_side;
 pub mod copper;
+pub mod copper_text;
 pub mod dfm;
 pub mod dfm_report;
 pub mod fab;

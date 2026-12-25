@@ -11,11 +11,12 @@
 //! installed); a barcode text is not measured, an inverted text's knock-out box is not ink.
 
 use crate::batch::Ctx;
+use crate::copper_text::BoardTexts;
 use crate::violation::{mm_pair, Violation, ViolationKind};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use tr_geom::check::EDGE_SLACK;
 use tr_geom::dist::{core_distance, core_of, core_witness, Core, CoreKind};
-use tr_geom::model::EdgeChecker;
+use tr_geom::model::{EdgeChecker, TextGeom, TextGeometry};
 use tr_geom::shape::{BBox, Pt, Shape};
 use tr_model::edge_clearance::{edge_gaps, has_edge_matrix};
 use tr_model::{
@@ -26,7 +27,6 @@ use tr_model::{
 const TOL: Coord = tr_model::units::UNITS_PER_UM;
 const CELL: Coord = 2 * tr_model::units::UNITS_PER_MM;
 const BIG: i64 = 256;
-const K: Coord = tr_model::units::UNITS_PER_NM;
 
 /// The geometry of board objects on a coarse grid, per object id: which objects are near a box. Objects can be
 /// taken out and put back, so the online check keeps one of these current edit by edit.
@@ -236,54 +236,29 @@ pub(crate) fn text_items(b: &Board, t: &tr_model::Text, layer: Layer) -> Vec<Ite
     if t.layer != layer || t.hidden || matches!(t.font, tr_model::Font::Barcode { .. }) {
         return out;
     }
-    let s = tr_out::font::resolve(b, t);
-    // a TrueType text: the glyph outlines of the installed face (the ink the outputs draw); the stroke glyphs only
-    // when the face is not installed
-    if let tr_model::Font::TrueType { name, bold, italic } = &t.font {
-        let spec = tr_out::ttfont::FontSpec {
-            family: name,
-            bold: *bold,
-            italic: *italic,
-        };
-        if let Some(pieces) = tr_out::ttfont::outline_pieces(
-            spec,
-            &s,
-            tr_out::geom::pt(t.position),
-            tr_out::geom::nm(t.height),
-            t.rotation,
-            t.mirrored,
-        ) {
-            for piece in pieces {
-                let rings: Vec<Vec<Pt>> = piece
-                    .iter()
-                    .map(|r| r.iter().map(|q| Pt::new(q.x * K, q.y * K)).collect())
-                    .collect();
-                let mut it = item(t.id.0, Core::new(CoreKind::Area(rings), 0.0));
-                it.text = true;
-                out.push(it);
-            }
-            return out;
-        }
-    }
-    let w = tr_out::geom::nm(t.stroke_width).max(0);
-    let laid = tr_out::font::layout(
-        &s,
-        tr_out::geom::pt(t.position),
-        tr_out::geom::nm(t.height),
-        w,
-        t.rotation,
-        t.mirrored,
-    );
-    for line in &laid.strokes {
-        let pts: Vec<Pt> = line.iter().map(|q| Pt::new(q.x * K, q.y * K)).collect();
-        let kind = match pts.as_slice() {
-            [] => continue,
-            [p] => CoreKind::Point(*p),
-            _ => CoreKind::Polyline(pts),
-        };
-        let mut it = item(t.id.0, Core::new(kind, (w * K) as f64 / 2.0));
+    let mut add = |kind, r| {
+        let mut it = item(t.id.0, Core::new(kind, r));
         it.text = true;
         out.push(it);
+    };
+    match BoardTexts::of(b).geometry(b, t) {
+        None => {}
+        Some(TextGeom::Areas(areas)) => {
+            for a in areas {
+                let rings = std::iter::once(a.outer).chain(a.holes).collect();
+                add(CoreKind::Area(rings), 0.0);
+            }
+        }
+        Some(TextGeom::Strokes { lines, width }) => {
+            for line in lines {
+                let kind = match line.as_slice() {
+                    [] => continue,
+                    [p] => CoreKind::Point(*p),
+                    _ => CoreKind::Polyline(line),
+                };
+                add(kind, width as f64 / 2.0);
+            }
+        }
     }
     out
 }
@@ -759,9 +734,47 @@ fn ink_to_edge(
     );
 }
 
+/// The strip of width `d` between the openings of `pair` belongs to one joined opening (measured in RefEDA 26.10.1):
+/// one of the two is a pad or via and a fill or track on the mask layer touches both, however much of the strip is
+/// left; or it touches one, ends closer to the other than `d` and has a row of its own there. Regions and arcs on the
+/// mask layer are not measured and hide nothing.
+fn bridged(c: &Ctx, open: &Set, pair: (u64, u64), d: f64, found: &Found) -> bool {
+    let kind = |id: u64| c.board.kind_of(ObjectId(id));
+    let land = |id: u64| matches!(kind(id), Some(ObjKind::Pad | ObjKind::Via));
+    if !land(pair.0) && !land(pair.1) {
+        return false;
+    }
+    let gap = |x: u64, y: u64| {
+        let (x, y) = (open.of(x), open.of(y));
+        let pairs = x.iter().flat_map(|a| y.iter().map(move |b| (a, b)));
+        pairs
+            .map(|(a, b)| core_distance(&a.core, &b.core))
+            .fold(f64::INFINITY, f64::min)
+    };
+    let touch = TOL as f64;
+    let bridges = |z: u64| {
+        let (a, b) = (gap(z, pair.0), gap(z, pair.1));
+        let row = |x: u64| found.contains_key(&(x.min(z), x.max(z)));
+        match (a <= touch, b <= touch) {
+            (true, true) => true,
+            (true, false) => b < d && row(pair.1),
+            (false, true) => a < d && row(pair.0),
+            _ => false,
+        }
+    };
+    let near: BTreeSet<u64> = (open.of(pair.0).iter())
+        .flat_map(|a| open.near(a.bb.inflate(d.ceil() as Coord + TOL)))
+        .collect();
+    near.into_iter()
+        .filter(|z| *z != pair.0 && *z != pair.1)
+        .filter(|z| matches!(kind(*z), Some(ObjKind::Fill | ObjKind::Track)))
+        .any(bridges)
+}
+
 /// **Minimum Solder Mask Sliver**: every pair of different solder-mask openings of a side whose gap is more than 0
 /// and less than the rule's width – the strip of mask between them is the sliver. Openings that touch or overlap
-/// are one opening and leave no sliver. (Batch only: there is no `focus`.)
+/// are one opening and leave no sliver; so do two of which one belongs to a pad or via when a fill or track bridges
+/// them ([`bridged`]). (Batch only: there is no `focus`.)
 fn mask_sliver(c: &Ctx, side: Side, open: &Set, out: &mut Vec<(PairKey, Violation)>) {
     let ty = RuleType::MinimumSolderMaskSliver;
     let Some(max) = reach(c, &ty, sliver_width) else {
@@ -796,6 +809,14 @@ fn mask_sliver(c: &Ctx, side: Side, open: &Set, out: &mut Vec<(PairKey, Violatio
                 }
             }
         }
+    }
+    let covered: Vec<(u64, u64)> = found
+        .iter()
+        .filter(|(pair, f)| bridged(c, open, **pair, f.0, &found))
+        .map(|(pair, _)| *pair)
+        .collect();
+    for pair in covered {
+        found.remove(&pair);
     }
     rows(
         c,

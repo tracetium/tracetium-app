@@ -133,8 +133,8 @@ mod empty;
 #[path = "pcbwrite_polygons.rs"]
 mod polygons;
 use polygons::{
-    hatch_fill_as_tracks, hatch_keys, patch_polygon_records, pour_over_style, pour_track_head,
-    pour_track_leaves, pour_track_ok, write_restore_nets,
+    fills_as_written, hatch_fill_as_tracks, hatch_keys, patch_polygon_records, pour_over_style,
+    pour_track_head, pour_track_leaves, pour_track_ok, write_restore_nets,
 };
 
 fn net_index(net: Option<tr_model::NetId>, map: &crate::pcbdoc::SourceMap) -> crate::Result<u16> {
@@ -207,22 +207,18 @@ fn new_fill_record(
     Ok(out)
 }
 
-/// The rings of a region record: outer clockwise + holes counter-clockwise as plain f64 rings (`Regions6`) or, when
-/// `shape_based`, the outer ring as (n + 1) 37-byte line vertices and the holes in the plain form.
-/// Why a free region's shape cannot be written in a form RefEDA stores (None = it can). RefEDA 26 measured (Q-143,
-/// refeda-session Item 6h): holes are plain point lists in both region streams (no arc vertices), and a region with a
-/// hole is never shape-based – its outline is stored flattened (`ISSHAPEBASED=FALSE`; adding a hole to an arc region
-/// flattened it). Writing such a shape would change it silently, so it is refused by name.
+/// Why a free region's shape cannot be written in a form RefEDA stores (None = it can): the holes are plain point
+/// lists in both region streams (Q-143, measured), an arc in one would change silently. An outline with arcs may have
+/// holes: RefEDA 26 reads, draws and saves such a record with both (Q-520, measured); the holes have to stand in
+/// `ShapeBasedRegions6`, those of `Regions6` alone are lost.
 fn region_save_refusal(sh: &tr_model::Shape) -> Option<&'static str> {
-    if sh.holes.iter().any(|h| h.has_arcs()) {
-        Some("a region hole with arc edges cannot be saved (RefEDA stores holes as plain point lists – Q-143)")
-    } else if sh.outer.has_arcs() && !sh.holes.is_empty() {
-        Some("a region with arc edges and holes cannot be saved (RefEDA stores such a region flattened, no arcs – Q-143)")
-    } else {
-        None
-    }
+    sh.holes.iter().any(|h| h.has_arcs()).then_some(
+        "a region hole with arc edges cannot be saved (RefEDA stores holes as plain point lists – Q-143)",
+    )
 }
 
+/// The rings of a region record: outer clockwise + holes counter-clockwise as plain f64 rings (`Regions6`) or, when
+/// `shape_based`, the outer ring as (n + 1) 37-byte line vertices and the holes in the plain form.
 fn region_rings(out: &mut Vec<u8>, sh: &tr_model::Shape, shape_based: bool) -> crate::Result<()> {
     let pts = |c: &tr_model::Contour| -> Vec<(i64, i64)> {
         c.vertices
@@ -483,7 +479,7 @@ fn new_polygon_record(
             ""
         },
         pour_over_style(s.pour_over()),
-        p.name,
+        crate::polygon_name::encode(&p.name)?,
         s.priority,
         tf(p.ignore_violations)
     ));
@@ -605,8 +601,7 @@ fn new_free_region_record(
         set_or_add_key(&mut props, "CAVITYHEIGHT", &mil_text(rg.cavity_height));
     }
     set_or_add_key(&mut props, "SUBPOLYINDEX", "-1");
-    // Q-109: true arcs live in the shape-based copy only when the record says so (props equal in both streams);
-    // an arc outline with holes never gets here (`region_save_refusal`, Q-143)
+    // Q-109: true arcs live in the shape-based copy only when the record says so (props equal in both streams)
     set_or_add_key(
         &mut props,
         "ISSHAPEBASED",
@@ -628,19 +623,7 @@ fn new_free_region_record(
 /// A `Pads6` record with block 0 (the designator: u8 length + characters) replaced.
 fn with_pad_name(r: &[u8], name: &str) -> crate::Result<Vec<u8>> {
     let n0 = u32_at(r, 1)?;
-    let b: Vec<u8> = name
-        .chars()
-        .map(|c| {
-            if (c as u32) < 256 {
-                c as u32 as u8
-            } else {
-                b'?'
-            }
-        })
-        .collect();
-    if b.len() > 255 {
-        return Err(err("pad designator too long"));
-    }
+    let b = masks::pad_name_bytes(name)?;
     let mut out = vec![r[0]];
     out.extend(((b.len() + 1) as u32).to_le_bytes());
     out.push(b.len() as u8);
@@ -704,20 +687,7 @@ fn new_pad_record(
         );
         i += 4 + n;
     }
-    let name: Vec<u8> = p
-        .name
-        .chars()
-        .map(|c| {
-            if (c as u32) < 256 {
-                c as u32 as u8
-            } else {
-                b'?'
-            }
-        })
-        .collect();
-    if name.len() > 255 {
-        return Err(err("pad designator too long"));
-    }
+    let name = masks::pad_name_bytes(&p.name)?;
     let mut b0 = vec![name.len() as u8];
     b0.extend(name);
     blocks[0] = b0;
@@ -1908,7 +1878,7 @@ fn parts_key(p: &tr_model::ComponentParts) -> tr_model::ComponentParts {
         }
     }
     for x in &mut p.bodies {
-        (x.id, x.component) = (tr_model::BodyId(0), None);
+        (x.id, x.component, x.projection) = (tr_model::BodyId(0), None, None); // see `write_projections`
     }
     for x in &mut p.vias {
         (x.id, x.component, x.net) = (tr_model::ViaId(0), None, None);
@@ -2305,9 +2275,8 @@ pub fn board_difference(a: &Board, b: &Board) -> Option<String> {
     dimension_difference(a, b)
 }
 
-/// Body of a `Rules6` record from its key / value pairs: `|K=V|K=V…` + NUL (every corpus record has exactly this
-/// form – 286 of 286 rebuild byte for byte). A text the single-byte code page or the record syntax cannot hold is
-/// refused.
+/// Body of the rule checker options record from its key / value pairs: `|K=V|K=V…` + NUL. A text the single-byte code
+/// page or the record syntax cannot hold is refused.
 fn rule_body(raw: &[(String, String)]) -> crate::Result<Vec<u8>> {
     let mut out = Vec::new();
     for (k, v) in raw {
@@ -2329,9 +2298,9 @@ fn rule_body(raw: &[(String, String)]) -> crate::Result<Vec<u8>> {
     Ok(out)
 }
 
-/// One `Rules6` record: u16 kind ordinal, u32 body length, body.
-fn rule_record(ordinal: u16, raw: &[(String, String)]) -> crate::Result<Vec<u8>> {
-    let body = rule_body(raw)?;
+/// One `Rules6` record: u16 kind ordinal, u32 body length, body. `old` = the body the file has for the rule, if any.
+fn rule_record(ordinal: u16, old: &[u8], raw: &[(String, String)]) -> crate::Result<Vec<u8>> {
+    let body = crate::unicode_keys::body(old, raw)?;
     let mut out = ordinal.to_le_bytes().to_vec();
     out.extend((body.len() as u32).to_le_bytes());
     out.extend(body);
@@ -2397,13 +2366,14 @@ fn patch_rules(
             }
             Some(e) => {
                 // the record must be one this writer can reproduce, else an edit could change bytes nobody touched
-                if rule_body(&o.raw).ok().as_deref() != Some(&rec[6..]) {
+                let (kind, was) = (u16::from_le_bytes([rec[0], rec[1]]), &rec[6..]);
+                if crate::unicode_keys::body(was, &o.raw).ok().as_deref() != Some(was) {
                     return Err(err(format!(
                         "rule \"{}\": its record has a form this version cannot rewrite – the edit is not saved",
                         o.name
                     )));
                 }
-                out.extend(rule_record(u16::from_le_bytes([rec[0], rec[1]]), &e.raw)?);
+                out.extend(rule_record(kind, was, &e.raw)?);
                 stats.patched += 1;
                 count += 1;
             }
@@ -2426,7 +2396,7 @@ fn patch_rules(
             taken.insert(r.unique_id.clone());
         }
         let to = if k < front.len() { &mut head } else { &mut out };
-        to.extend(rule_record(ordinal, &raw)?);
+        to.extend(rule_record(ordinal, &[], &raw)?);
         stats.added += 1;
         count += 1;
     }
@@ -3177,9 +3147,6 @@ fn plan(
             if p.outline.len() < 2 || (p.outline.len() < 3 && !p.outline.has_arcs()) {
                 return Err(err("an added polygon pour needs ≥ 3 outline vertices"));
             }
-            if p.name.contains('|') || p.name.is_empty() {
-                return Err(err("a polygon name may not be empty or contain '|'"));
-            }
             for sh in p.fill.iter().flatten() {
                 if sh.outer.has_arcs() || sh.holes.iter().any(|h| h.has_arcs()) {
                     return Err(err("a pour fill with arcs cannot be saved yet"));
@@ -3229,9 +3196,6 @@ fn plan(
             }
             if p.outline.len() < 2 || (p.outline.len() < 3 && !p.outline.has_arcs()) {
                 return Err(err("a polygon pour needs ≥ 3 outline vertices"));
-            }
-            if p.name.contains('|') || p.name.is_empty() {
-                return Err(err("a polygon name may not be empty or contain '|'"));
             }
         }
         if !matches!(p.layer, tr_model::Layer::Copper(_)) {
@@ -3860,6 +3824,7 @@ fn plan(
     let rules_of = |b: &Board| -> Vec<(u64, Vec<(String, String)>)> {
         b.rules().iter().map(|r| (r.id.0, r.raw.clone())).collect()
     };
+    bodies::take_projections(&mut expect, e);
     if rules_of(orig) != rules_of(e) {
         expect.copy_rules_from(e);
         expect.refresh_rule_tenting();
@@ -4622,6 +4587,8 @@ mod props;
 pub(crate) mod text_place;
 #[path = "pcbwrite_turned_pads.rs"]
 mod turned_pads;
+#[path = "pcbwrite_wide.rs"]
+mod wide;
 use bodies::{finish_extruded_body, old_form_to_board};
 use props::PropPatch;
 use text_place::blank_text_record;
@@ -4635,6 +4602,7 @@ pub fn write_pcbdoc(
     let (orig, _, map) = read_pcbdoc_mapped(edited.name(), template)?;
     let snapped = crate::pcbwrite_snap::file_form(edited, &orig)?;
     let edited = snapped.as_ref().unwrap_or(edited);
+    let orig = crate::pcbwrite_dims::with_undrawn(orig, edited, &map.undrawn_dims);
     // writer v9 (QUEUE Q-096): components and nets the edited board no longer has are taken out of the raw streams
     // first (`pcbwrite_remove`); everything below then works on a file that never held them
     let removal = crate::pcbwrite_remove::Removal::find(&orig, edited, &map)?;
@@ -4773,6 +4741,13 @@ fn write_pcbdoc_on(
         streams.push((n, data));
     }
     let mut kept_dims = crate::pcbwrite_dims::KeptRecords::new();
+    if edited
+        .texts()
+        .iter()
+        .any(|t| t.text.chars().any(|c| c > '\u{ff}'))
+    {
+        wide::add_table(&mut streams)?;
+    }
     let mut stats = PcbWriteStats {
         patched: plan.len(),
         deleted: removed,
@@ -5296,13 +5271,7 @@ fn write_pcbdoc_on(
             // entries of added texts (board Place › String) and copied component texts: appended with the next free
             // indices
             for (ix, t) in wide_add.iter().chain(&clone_wide_add) {
-                let mut units: Vec<u16> = t.encode_utf16().collect();
-                units.push(0);
-                data.extend(ix.to_le_bytes());
-                data.extend(((units.len() * 2) as u32).to_le_bytes());
-                for u in units {
-                    data.extend(u.to_le_bytes());
-                }
+                wide::push_entry(data, *ix, t);
             }
             stats.streams.push(name.clone());
             continue;
@@ -5457,10 +5426,7 @@ fn write_pcbdoc_on(
                         set_or_add_key(&mut t, k, if *on { "TRUE" } else { "FALSE" });
                     }
                     for (k, v) in kv.into_iter().flatten() {
-                        if v.contains('|') {
-                            return Err(err(format!("{k}: a value may not contain '|'")));
-                        }
-                        set_or_add_key(&mut t, k, v);
+                        crate::unicode_keys::set(&mut t, k, Some(v))?;
                     }
                     r.truncate(4);
                     r.extend_from_slice(&t);
@@ -5669,6 +5635,7 @@ fn write_pcbdoc_on(
         stats.streams.push(key.to_string());
     }
     stats.notes.extend(text_place::aligned_anew(aligned_anew));
+    wide::count_entries(&mut streams);
     // an edited text without a Unicode entry is read from its 8-bit string: Latin-1 only
     for (ix, t) in &wide_new {
         if !wide_done.contains(ix) && !t.chars().all(|c| (c as u32) < 256) {
@@ -5924,6 +5891,9 @@ fn write_pcbdoc_on(
         expected_board = b.build();
         &expected_board
     };
+    let poured = structure.fills.values().chain(&structure.add_polys);
+    let expected_fills = fills_as_written(edited, poured);
+    let edited = expected_fills.as_ref().unwrap_or(edited);
     let expected_unions = crate::smartunion::fixed_unions(orig.smart_unions(), &fixes);
     let rules_structural = stats.added + stats.deleted;
     patch_rules(&mut streams, &orig, edited, &map, &mut stats)?;
@@ -5946,6 +5916,7 @@ fn write_pcbdoc_on(
         stats.patched += 1;
         stats.streams.push("Board6/Data".into());
     }
+    bodies::write_projections(&mut streams, edited, &mut stats)?;
     stats.streams.sort();
     crate::pcbwrite_templates::check_links(&streams, template)?;
     let tmp = crate::temp::Temp::beside(path, "PcbDoc")?;

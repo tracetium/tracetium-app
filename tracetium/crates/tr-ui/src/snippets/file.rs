@@ -12,7 +12,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use tr_edit::{BoardClip, BoardEditor, PasteOptions, SheetEditor};
-use tr_io_refeda::storage::EmbeddedImage;
 use tr_model::sch::{SchFont, SchId, SchKind, SchObject, Sheet, STANDARD_SHEET_ZONES};
 use tr_model::units::{mil, to_mil};
 use tr_model::{Board, CopperKind, Layer, ObjectId, PadStack, Point, Rect, StackEntry, Stackup};
@@ -55,7 +54,7 @@ impl Kind {
 /// A snippet read from its file.
 #[derive(Clone, Debug)]
 pub enum Snippet {
-    Sheet(Box<Sheet>, Vec<EmbeddedImage>),
+    Sheet(Box<Sheet>),
     /// The board and the bytes it was read from (what a component needs to be stored on another board).
     Board(Box<Board>, Vec<u8>),
 }
@@ -73,8 +72,7 @@ pub fn read(path: &Path) -> Result<Snippet, String> {
         Kind::Sheet => {
             let sheet = tr_io_refeda::schdoc::read_schdoc_bytes(&name, &bytes)
                 .map_err(|e| e.to_string())?;
-            let images = tr_io_refeda::storage::read_images(&bytes);
-            Ok(Snippet::Sheet(Box::new(sheet), images))
+            Ok(Snippet::Sheet(Box::new(sheet)))
         }
         Kind::Board => {
             let stem = path.file_stem().unwrap_or_default().to_string_lossy();
@@ -96,13 +94,10 @@ fn drawn(sheet: &Sheet) -> Vec<SchId> {
         .collect()
 }
 
-/// The file names of the embedded images among `objs`.
-fn embedded(objs: &[SchObject]) -> BTreeSet<String> {
-    objs.iter()
-        .filter(|o| o.kind == SchKind::Image && o.props.flag("EmbedImage"))
-        .filter_map(|o| o.props.get("FileName"))
-        .map(str::to_string)
-        .collect()
+/// The embedded images among `objs`.
+fn embedded(objs: &[SchObject]) -> impl Iterator<Item = &SchObject> {
+    let image = |o: &&SchObject| o.kind == SchKind::Image && o.props.flag("EmbedImage");
+    objs.iter().filter(image)
 }
 
 /// The box of the objects `ids` with their texts.
@@ -147,33 +142,21 @@ fn fit_page(sheet: &mut Sheet, need: (i64, i64)) {
     sheet.refresh_page();
 }
 
-/// Write the top-level objects `top` of the sheet in `ed` as the sheet file `to`. `images` are the images embedded in
-/// the source sheet. Returns what the file does not hold.
-pub fn write_sheet(
-    ed: &SheetEditor,
-    top: &[SchId],
-    images: &[EmbeddedImage],
-    to: &Path,
-) -> Result<Vec<String>, String> {
+/// Write the top-level objects `top` of the sheet in `ed` as the sheet file `to`. Returns what the file does not hold.
+pub fn write_sheet(ed: &SheetEditor, top: &[SchId], to: &Path) -> Result<Vec<String>, String> {
     let objs = ed.copy(top);
     if objs.is_empty() {
         return Err("nothing selected".into());
     }
-    let wanted = embedded(&objs);
-    let mut kept: Vec<EmbeddedImage> = Vec::new();
-    for im in images {
-        let known = kept.iter().any(|k| k.file_name == im.file_name);
-        if wanted.contains(&im.file_name) && !known {
-            kept.push(im.clone());
-        }
-    }
-    let notes = wanted
-        .iter()
-        .filter(|w| !kept.iter().any(|k| k.file_name == **w))
-        .map(|w| format!("the embedded image {w} could not be read and is not in the snippet"))
+    let notes = embedded(&objs)
+        .filter(|o| o.picture.is_none())
+        .map(|o| {
+            let name = o.props.get("FileName").unwrap_or("");
+            format!("the embedded image {name} could not be read and is not in the snippet")
+        })
         .collect();
 
-    let blank = tr_io_refeda::blank::blank_schdoc_bytes_with(&kept).map_err(|e| e.to_string())?;
+    let blank = tr_io_refeda::blank::blank_schdoc_bytes().map_err(|e| e.to_string())?;
     let name = to.file_name().unwrap_or_default().to_string_lossy();
     let mut sheet =
         tr_io_refeda::schdoc::read_schdoc_bytes(&name, &blank).map_err(|e| e.to_string())?;
@@ -213,13 +196,8 @@ pub fn write_sheet(
 /// Objects for the clipboard, the font table they use, and what does not come along.
 pub type SheetClip = (Vec<SchObject>, Vec<SchFont>, Vec<String>);
 
-/// The objects of a snippet's sheet for the clipboard, their fonts and what does not come along. `there` are the names
-/// of the images embedded in the target sheet.
-pub fn sheet_clip(
-    sheet: Sheet,
-    images: &[EmbeddedImage],
-    there: &BTreeSet<String>,
-) -> Result<SheetClip, String> {
+/// The objects of a snippet's sheet for the clipboard, their fonts and what does not come along.
+pub fn sheet_clip(sheet: Sheet) -> Result<SheetClip, String> {
     let mut notes = Vec::new();
     if !sheet.additional.is_empty() {
         notes.push(format!(
@@ -232,13 +210,6 @@ pub fn sheet_clip(
     let objs = SheetEditor::new(sheet).copy(&top);
     if objs.is_empty() {
         return Err("the file has no objects to insert".into());
-    }
-    for name in embedded(&objs) {
-        if images.iter().any(|i| i.file_name == name) && !there.contains(&name) {
-            notes.push(format!(
-                "the embedded image {name} does not come along: place it on the sheet again"
-            ));
-        }
     }
     Ok((objs, fonts, notes))
 }
@@ -609,9 +580,9 @@ mod tests {
         d
     }
 
-    fn sheet_of(s: Snippet) -> (Sheet, Vec<EmbeddedImage>) {
+    fn sheet_of(s: Snippet) -> Sheet {
         match s {
-            Snippet::Sheet(s, i) => (*s, i),
+            Snippet::Sheet(s) => *s,
             Snippet::Board(..) => panic!("a board"),
         }
     }
@@ -653,20 +624,18 @@ mod tests {
         let d = folder("sheet");
         tr_io_refeda::sample::write_sample_project(&d).unwrap();
         for name in ["Child.SchDoc", "Top.SchDoc"] {
-            let (sheet, images) = sheet_of(read(&d.join(name)).unwrap());
+            let sheet = sheet_of(read(&d.join(name)).unwrap());
             let ed = SheetEditor::new(sheet);
             let top = drawn(&ed.sheet);
             let before = ed.copy(&top);
             let to = d.join(format!("copy of {name}"));
-            assert_eq!(write_sheet(&ed, &top, &images, &to), Ok(vec![]), "{name}");
+            assert_eq!(write_sheet(&ed, &top, &to), Ok(vec![]), "{name}");
 
-            let (back, kept) = sheet_of(read(&to).unwrap());
-            assert_eq!(kept.len(), embedded(&before).len());
-            assert!(kept.iter().all(|k| images.contains(k)));
+            let back = sheet_of(read(&to).unwrap());
             let area = picture_box(&back);
             assert!(area.min.x >= 0 && area.max.x <= back.width, "{area:?}");
             assert!(area.min.y >= 0 && area.max.y <= back.height, "{area:?}");
-            let (after, fonts, notes) = sheet_clip(back, &kept, &BTreeSet::new()).unwrap();
+            let (after, fonts, notes) = sheet_clip(back).unwrap();
             assert_eq!(fonts, ed.sheet.fonts);
             assert_eq!(without_place(&after), without_place(&before), "{name}");
             // all moved by one whole number of grid steps
@@ -681,10 +650,12 @@ mod tests {
             assert!(moved
                 .iter()
                 .all(|m| m.0 % mil(100.0) == 0 && m.1 % mil(100.0) == 0));
-            assert_eq!(notes.len(), kept.len(), "{notes:?}");
-            let there = embedded(&after);
-            let (again, _) = sheet_of(read(&to).unwrap());
-            assert!(sheet_clip(again, &kept, &there).unwrap().2.is_empty());
+            assert!(notes.is_empty(), "{notes:?}");
+            let pictures = |objs: &[SchObject]| -> Vec<_> {
+                embedded(objs).map(|o| o.picture.clone()).collect()
+            };
+            assert_eq!(pictures(&after), pictures(&before));
+            assert!(pictures(&after).iter().all(Option::is_some));
         }
     }
 

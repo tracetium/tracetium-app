@@ -172,16 +172,19 @@ pub(crate) fn refuse_on_canvas(
 
 /// The bare text field: typing is kept while it has the keyboard (the panel is rebuilt every frame); leaving it
 /// returns the new text when it differs from `value`.
-fn edit(ui: &mut Ui, id: Id, value: &str) -> (Option<String>, egui::Response) {
+fn edit(ui: &mut Ui, id: Id, value: &str, rows: usize) -> (Option<String>, egui::Response) {
     let mut buf = ui
         .data(|d| d.get_temp::<String>(id))
         .unwrap_or_else(|| value.to_string());
-    let r = ui.add(
-        egui::TextEdit::singleline(&mut buf)
-            .id(id.with("edit"))
-            // 150 px, or narrower where a caller sets a smaller `text_edit_width` (Parameters grid, Q-340)
-            .desired_width(ui.spacing().text_edit_width.min(150.0)),
-    );
+    let field = if rows > 1 {
+        egui::TextEdit::multiline(&mut buf)
+            .desired_rows(rows)
+            .desired_width(180.0)
+    } else {
+        // 150 px, or narrower where a caller sets a smaller `text_edit_width` (Parameters grid, Q-340)
+        egui::TextEdit::singleline(&mut buf).desired_width(ui.spacing().text_edit_width.min(150.0))
+    };
+    let r = ui.add(field.id(id.with("edit")));
     // keep the typed text until the field is left – not only while `has_focus()` says so: in the installed app on a
     // window without OS keyboard focus (e.g. under Xvfb) egui edits the field while reporting no focus
     if r.has_focus() || r.changed() || buf != value {
@@ -206,7 +209,30 @@ pub(crate) fn prop_text(
     value: &str,
 ) -> Option<String> {
     let id = ui.make_persistent_id(salt);
-    edit(ui, id, value).0
+    edit(ui, id, value, 1).0
+}
+
+/// [`prop_text`] for a text that a record of a sheet or a symbol library stores ([`bar_reason`]); `field` is the row
+/// label.
+pub(crate) fn sheet_text(
+    ui: &mut Ui,
+    salt: impl Hash + std::fmt::Debug,
+    value: &str,
+    field: &str,
+) -> Option<String> {
+    let parse = |t: &str| bar_reason(t).map(|_| t.to_string());
+    value_field(ui, salt, value, (field, None), 1, parse)
+}
+
+/// [`sheet_text`] with several lines.
+pub(crate) fn sheet_lines(
+    ui: &mut Ui,
+    salt: impl Hash + std::fmt::Debug,
+    value: &str,
+    field: &str,
+) -> Option<String> {
+    let parse = |t: &str| bar_reason(t).map(|_| t.to_string());
+    value_field(ui, salt, value, (field, None), 3, parse)
 }
 
 /// A Properties field holding a parsed value (a length, a number): `parse` turns the committed text into the value
@@ -231,10 +257,21 @@ pub(crate) fn prop_value_of<T>(
     (field, object): (&str, Option<&str>),
     parse: impl FnOnce(&str) -> Result<T, String>,
 ) -> Option<T> {
+    value_field(ui, salt, value, (field, object), 1, parse)
+}
+
+fn value_field<T>(
+    ui: &mut Ui,
+    salt: impl Hash + std::fmt::Debug,
+    value: &str,
+    (field, object): (&str, Option<&str>),
+    rows: usize,
+    parse: impl FnOnce(&str) -> Result<T, String>,
+) -> Option<T> {
     let id = ui.make_persistent_id(salt);
     let ctx = ui.ctx().clone();
     let body = |ui: &mut Ui| {
-        let (typed, r) = edit(ui, id, value);
+        let (typed, r) = edit(ui, id, value, rows);
         if r.changed() {
             clear_note(&ctx, id);
         }
@@ -453,9 +490,24 @@ pub struct TextLimits {
     pub no_dot: bool,
     /// only Latin-1 characters and no NUL (a font name stored as a byte string)
     pub latin1: bool,
+    /// only characters of Windows-1252 (a pad designator: the board file has no other place for it)
+    pub code_page: bool,
 }
 
 impl TextLimits {
+    /// A value a sheet record can hold: everything but a "|", empty and long texts too.
+    pub(crate) const VALUE: Self = Self {
+        empty: true,
+        no_pipe: true,
+        ..Self::NOT_EMPTY
+    };
+    /// These limits for a text of the sheet or symbol being worked on ([`bar_reason`]).
+    pub fn on_sheet(self) -> Self {
+        Self {
+            no_pipe: self.no_pipe || !keeps_bar(),
+            ..self
+        }
+    }
     /// Not empty, nothing else checked.
     pub const NOT_EMPTY: Self = Self {
         empty: false,
@@ -463,11 +515,18 @@ impl TextLimits {
         no_pipe: false,
         no_dot: false,
         latin1: false,
+        code_page: false,
     };
     /// A name or designator of a record: not empty, at most 255 characters, no "|".
     pub const NAME: Self = Self {
         max: 255,
         no_pipe: true,
+        ..Self::NOT_EMPTY
+    };
+    /// A pad designator: not empty, at most 255 characters of Windows-1252.
+    pub const PAD_NAME: Self = Self {
+        max: 255,
+        code_page: true,
         ..Self::NOT_EMPTY
     };
     /// A string of a record: not empty, at most 255 characters ("|" is kept).
@@ -508,6 +567,21 @@ impl TextLimits {
     };
 }
 
+const NO_BAR: &str = "\"|\" cannot be stored (it separates the fields of the file record)";
+
+/// A `.kicad_sch` file keeps a "|", the records of the other sheets and symbol libraries end the text there.
+fn keeps_bar() -> bool {
+    tr_model::units::file_unit() == tr_model::units::FILE_UNIT_KICAD
+}
+
+/// Why the document being worked on cannot store `text` in a sheet object: it holds a "|".
+pub fn bar_reason(text: &str) -> Result<(), String> {
+    if text.contains('|') && !keeps_bar() {
+        return Err(NO_BAR.into());
+    }
+    Ok(())
+}
+
 /// [`text_reason`] for a field that may show several objects (`many`): there "*" (their values differ) is no
 /// change (`Ok(None)`), see [`unless_star`].
 pub fn text_of_many(text: &str, many: bool, limits: TextLimits) -> Result<Option<String>, String> {
@@ -527,11 +601,15 @@ pub fn text_reason(text: &str, limits: TextLimits) -> Result<String, String> {
     } else if n > limits.max {
         Err(format!("{n} characters – at most {}", limits.max))
     } else if limits.no_pipe && text.contains('|') {
-        Err("\"|\" cannot be stored (it separates the fields of the file record)".into())
+        Err(NO_BAR.into())
     } else if limits.no_dot && text.starts_with('.') {
         Err("a text starting with \".\" is a special string (.Designator, .Comment …)".into())
     } else if limits.latin1 && text.chars().any(|c| c == '\0' || c as u32 > 0xFF) {
         Err("only Latin-1 characters can be stored".into())
+    } else if let Some(c) =
+        (text.chars()).find(|c| limits.code_page && !tr_io_refeda::records::in_code_page(*c))
+    {
+        Err(format!("{c:?} cannot be stored in a pad designator"))
     } else {
         Ok(text.to_string())
     }
@@ -733,5 +811,9 @@ mod tests {
             ..TextLimits::NAME
         };
         assert_eq!(text_reason("", class), Ok(String::new()));
+        let pad = TextLimits::PAD_NAME;
+        assert_eq!(text_reason("Ž1", pad), Ok("Ž1".into()));
+        let e = text_reason("Ω1", pad).unwrap_err();
+        assert_eq!(e, "'Ω' cannot be stored in a pad designator");
     }
 }
