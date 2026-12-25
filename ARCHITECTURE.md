@@ -8,6 +8,7 @@ One native Rust process (no WebView, no local HTTP server, no sidecar).
    (FreeCAD for MCAD round trips, ngspice for simulation) – started on demand, never required to edit.
    The program works without a network. Its only connection: opening Help › Quick Guides… downloads the texts of the
    guides from tracetium.com (docs/guides.md); it can be switched off there and never runs with `--mcp`.
+   Encryption is the system's own (on Linux the installed OpenSSL 3 library); no C code is compiled for it.
 2. **Rust only.** No C/C++ in the build. A C++ library via FFI only after an owner decision (fallback, e.g. OpenCascade).
 3. **Licence: MIT OR Apache-2.0** (dual, Rust convention). Consequences:
    - **Clean room.** Never read, copy or translate source code of GPL/AGPL projects – KiCad (GPL-3), AGPL format libraries,

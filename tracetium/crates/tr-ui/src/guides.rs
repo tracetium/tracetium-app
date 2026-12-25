@@ -34,6 +34,13 @@ pub const WEB_DATA: &str = "https://tracetium.com/docs/guides.json";
 /// A larger file from the web is not read.
 pub const MAX_BYTES: usize = 256 * 1024;
 
+/// A file with more guides, steps of a guide, menu items of a step or characters of a text is not used: the window lays
+/// out every text in every frame.
+const MAX_GUIDES: usize = 200;
+const MAX_STEPS: usize = 30;
+const MAX_MENU: usize = 8;
+const MAX_CHARS: usize = 600;
+
 /// The guides that are part of the program.
 pub const BUILT_IN: &str = include_str!("../assets/guides.json");
 
@@ -208,6 +215,21 @@ fn fits(own: Version, from: Option<&str>, until: Option<&str>) -> bool {
         && until.is_none_or(|t| version(t).is_some_and(|v| own <= v))
 }
 
+/// Is the file small enough to be drawn?
+fn within_limits(file: &FileData) -> bool {
+    let short = |t: &String| t.chars().count() <= MAX_CHARS;
+    let step =
+        |s: &StepData| short(&s.text) && s.menu.len() <= MAX_MENU && s.menu.iter().all(short);
+    let guide =
+        |g: &GuideData| short(&g.title) && g.steps.len() <= MAX_STEPS && g.steps.iter().all(step);
+    file.groups.len() <= MAX_GUIDES
+        && file.groups.iter().map(|g| g.guides.len()).sum::<usize>() <= MAX_GUIDES
+        && file
+            .groups
+            .iter()
+            .all(|g| short(&g.title) && g.guides.iter().all(guide))
+}
+
 /// Read a guides file for this version of the program.
 pub fn parse(text: &str) -> Result<Set, String> {
     parse_for(text, own_version())
@@ -229,6 +251,9 @@ fn parse_for(text: &str, own: Version) -> Result<Set, String> {
         return Err(format!("format {} is for another version", head.format));
     }
     let file: FileData = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    if !within_limits(&file) {
+        return Err("too many guides or too long a text".into());
+    }
     let mut titles = std::collections::HashSet::new();
     let mut groups = Vec::new();
     for group in file.groups {
@@ -678,5 +703,24 @@ mod tests {
         }
         assert!(parse(&" ".repeat(MAX_BYTES + 1)).is_err());
         assert!(parse(&"[".repeat(100_000)).is_err(), "deep nesting");
+    }
+
+    #[test]
+    fn a_file_too_large_to_draw_is_an_error() {
+        let file = |guides: usize, steps: usize, menu: usize, chars: usize| {
+            let menu = vec!["m"; menu];
+            let step = serde_json::json!({"text": "é".repeat(chars), "menu": menu});
+            let guides: Vec<_> = (0..guides)
+                .map(|i| serde_json::json!({"title": i.to_string(), "steps": vec![step.clone(); steps]}))
+                .collect();
+            let groups = [serde_json::json!({"title": "A", "guides": guides})];
+            serde_json::json!({"format": 1, "revision": 1, "groups": groups}).to_string()
+        };
+        assert!(parse(&file(200, 1, 8, 9)).is_ok());
+        assert!(parse(&file(1, 30, 1, 600)).is_ok());
+        assert!(parse(&file(201, 1, 1, 9)).is_err());
+        assert!(parse(&file(1, 31, 1, 9)).is_err());
+        assert!(parse(&file(1, 1, 9, 9)).is_err());
+        assert!(parse(&file(1, 1, 1, 601)).is_err());
     }
 }

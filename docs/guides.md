@@ -41,6 +41,9 @@ guide can name one of the commands listed below for its button, nothing else.
 | `menu` | The labels of the real menu items. After two spaces a label names its shortcut: `"Wire  P, W"`. |
 | `from`, `until` | First and last version a guide or a step is for, such as `"0.8.320"`. |
 
+A file is not used when it has more than 256 KB, 200 guides, 30 steps in a guide, 8 menu items in a step or 600
+characters in one text.
+
 A version of the program leaves out what it does not know: a guide with an unknown `needs`, the button of an unknown
 `action`. When a command moves, keep the old step with `until` and add the new one with `from`, because people with the
 older version read the same file.
