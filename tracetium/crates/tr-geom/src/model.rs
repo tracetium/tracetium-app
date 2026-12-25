@@ -3030,12 +3030,13 @@ fn model_shapes<'a>(it: impl Iterator<Item = &'a Vec<Vec<boolean::IP>>>) -> Vec<
 
 /// Geometry rings of model shapes, exactly as [`sync`] reads them.
 fn shape_rings(v: &[tr_model::Shape]) -> Vec<Vec<Pt>> {
-    let mut out = Vec::new();
-    for s in v {
-        out.push(ring_of(&s.outer, CONTOUR_TOL));
-        out.extend(s.holes.iter().map(|h| ring_of(h, CONTOUR_TOL)));
-    }
-    out
+    v.iter().flat_map(piece_rings).collect()
+}
+
+/// Rings of one piece of a fill, in the order connectivity reads them by.
+fn piece_rings(s: &tr_model::Shape) -> Vec<Vec<Pt>> {
+    let holes = s.holes.iter().map(|h| ring_of(h, CONTOUR_TOL));
+    crate::conn_pieces::orient(ring_of(&s.outer, CONTOUR_TOL), holes)
 }
 
 /// The polygon fields a pour depends on (everything but the fill).

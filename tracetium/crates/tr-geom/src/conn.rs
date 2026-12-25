@@ -7,11 +7,19 @@
 //! touches or overlaps there (edge-to-edge distance 0, exact predicates).
 //! Objects on several layers (vias, through pads) connect their layers by
 //! being one object. Same-net objects that merely come close do not connect.
+//!
+//! A pour is one object but may be several pieces of copper: every piece is
+//! connected on its own (`conn_pieces`), so a pad cut off from the
+//! rest of its pour is an open. A piece that reaches nothing but pour copper
+//! is dead copper, no part of the net left to route: it does not count, except
+//! that a pour with no other piece counts once.
 
 use crate::board::{GeomBoard, ShortKey};
+use crate::conn_pieces::{contacts, pour_part, Pieces, Sub};
 use crate::dist::core_dist_below;
 use crate::index::{LayerId, ObjId};
 use crate::shape::BBox;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use tr_model::NetId;
 
 /// Copper of `a` and `b` touches on `layer` (both must have copper there).
@@ -55,7 +63,8 @@ pub fn touching(g: &GeomBoard, id: ObjId) -> Vec<ObjId> {
 /// A connected copper component.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Component {
-    /// Member objects, sorted.
+    /// Member objects, sorted. A pour is a member of every component that
+    /// one of its pieces is in.
     pub objs: Vec<ObjId>,
     /// Nets of the members (sorted, no-net objects excluded).
     pub nets: Vec<NetId>,
@@ -66,8 +75,32 @@ pub struct Component {
 pub struct Connectivity {
     /// Components ordered by their smallest object id.
     pub components: Vec<Component>,
-    /// Component index of each object id (by `ObjId`), for lookups.
-    comp_of: std::collections::HashMap<ObjId, u32>,
+    /// Component index of each object id (the first one of a pour).
+    comp_of: HashMap<ObjId, u32>,
+}
+
+/// Components of pour copper alone, `lonely` (the pours of each, sorted), as
+/// they count: pours that are `placed` in a component with other copper are
+/// left out, and what is left of one pour is one component.
+fn lonely_pours(lonely: Vec<Vec<ObjId>>, placed: impl Fn(ObjId) -> bool) -> Vec<Vec<ObjId>> {
+    let mut out: Vec<Vec<ObjId>> = Vec::new();
+    for mut objs in lonely {
+        objs.retain(|id| !placed(*id));
+        if objs.is_empty() {
+            continue;
+        }
+        out.retain_mut(|o| {
+            let shared = o.iter().any(|id| objs.binary_search(id).is_ok());
+            if shared {
+                objs.append(o);
+                objs.sort_unstable();
+                objs.dedup();
+            }
+            !shared
+        });
+        out.push(objs);
+    }
+    out
 }
 
 /// Nets shorted by copper: the component carrying them.
@@ -115,11 +148,25 @@ impl Connectivity {
 
     fn build_inner(g: &GeomBoard, shorts: Option<&mut Vec<(LayerId, ObjId, ObjId)>>) -> Self {
         let ids: Vec<ObjId> = g.iter().map(|o| o.id).collect();
-        let dense: std::collections::HashMap<ObjId, u32> = ids
+        let dense: HashMap<ObjId, u32> = ids
             .iter()
             .enumerate()
             .map(|(i, id)| (*id, i as u32))
             .collect();
+        // nodes: the objects, then the pieces of the pours (numbered through
+        // over all pours, so piece `s` is node `ids.len() + s - 1`); the node
+        // of a pour itself stays alone
+        let mut next: Sub = 1;
+        let mut node_obj = ids.clone();
+        let mut pours: HashMap<ObjId, Pieces> = HashMap::new();
+        for o in g.iter() {
+            if let Some((l, part)) = pour_part(o).and_then(|p| Some((p.layers.iter().next()?, p))) {
+                let (p, ..) = Pieces::new(l, part, None, &mut next);
+                node_obj.resize(ids.len() + next as usize - 1, o.id);
+                pours.insert(o.id, p);
+            }
+        }
+        let node = |i: u32, s: Sub| if s == 0 { i } else { ids.len() as u32 + s - 1 };
         let keys: Vec<ShortKey> = g.iter().map(ShortKey::of).collect();
         let want_shorts = shorts.is_some();
         // Layers on worker threads, each with its own union-find (so the
@@ -129,28 +176,42 @@ impl Connectivity {
         // components are sorted by their smallest id.
         let per_layer = crate::tiled::par_map(g.n_layers as usize, |l| {
             let l = l as LayerId;
-            let mut dsu = Dsu((0..ids.len() as u32).collect());
+            let mut dsu = Dsu((0..node_obj.len() as u32).collect());
             let (mut edges, mut sv) = (Vec::new(), Vec::new());
+            let mut join = |dsu: &mut Dsu, a: u32, b: u32| {
+                if dsu.find(a) != dsu.find(b) {
+                    dsu.union(a, b);
+                    edges.push((a, b));
+                }
+            };
             g.index.candidate_pairs(l, 0, |a, b| {
                 let (da, db) = (dense[&a], dense[&b]);
-                if want_shorts && keys[da as usize].shorts(&keys[db as usize]) {
-                    if touch_on(g, l, a, b) {
+                let short = want_shorts && keys[da as usize].shorts(&keys[db as usize]);
+                let (pa, pb) = (pours.get(&a), pours.get(&b));
+                if pa.is_some() || pb.is_some() {
+                    let c = contacts(g, l, (a, pa), (b, pb));
+                    if short && !c.is_empty() {
                         sv.push((l, a.min(b), a.max(b)));
-                        if dsu.find(da) != dsu.find(db) {
-                            dsu.union(da, db);
-                            edges.push((da, db));
-                        }
                     }
-                    return;
-                }
-                if dsu.find(da) != dsu.find(db) && touch_on(g, l, a, b) {
-                    dsu.union(da, db);
-                    edges.push((da, db));
+                    for (x, y) in c {
+                        join(&mut dsu, node(da, x), node(db, y));
+                    }
+                } else if (short || dsu.find(da) != dsu.find(db)) && touch_on(g, l, a, b) {
+                    if short {
+                        sv.push((l, a.min(b), a.max(b)));
+                    }
+                    join(&mut dsu, da, db);
                 }
             });
+            for (id, p) in pours.iter().filter(|(_, p)| p.layer == l) {
+                let all: Vec<usize> = (0..p.len()).collect();
+                for (x, y) in p.joints(g.core(*id, l), &all) {
+                    join(&mut dsu, node(0, x), node(0, y));
+                }
+            }
             (edges, sv)
         });
-        let mut dsu = Dsu((0..ids.len() as u32).collect());
+        let mut dsu = Dsu((0..node_obj.len() as u32).collect());
         let mut all_shorts = Vec::new();
         for (edges, sv) in per_layer {
             for (a, b) in edges {
@@ -161,15 +222,29 @@ impl Connectivity {
         if let Some(out) = shorts {
             out.extend(all_shorts);
         }
-        let mut groups: std::collections::BTreeMap<u32, Vec<ObjId>> = Default::default();
-        for (i, id) in ids.iter().enumerate() {
-            let r = dsu.find(i as u32);
-            groups.entry(r).or_default().push(*id);
+        let mut groups: BTreeMap<u32, Vec<ObjId>> = Default::default();
+        for (i, id) in node_obj.iter().enumerate() {
+            if i >= ids.len() || !pours.contains_key(id) {
+                let r = dsu.find(i as u32);
+                groups.entry(r).or_default().push(*id);
+            }
         }
-        let mut components: Vec<Component> = groups
-            .into_values()
-            .map(|mut objs| {
-                objs.sort_unstable();
+        // copper of pours alone is dead unless the pour has no other
+        let (mut found, mut lonely) = (Vec::new(), Vec::new());
+        for mut objs in groups.into_values() {
+            objs.sort_unstable();
+            objs.dedup();
+            if objs.iter().all(|id| pours.contains_key(id)) {
+                lonely.push(objs);
+            } else {
+                found.push(objs);
+            }
+        }
+        let placed: HashSet<ObjId> = found.iter().flatten().copied().collect();
+        found.extend(lonely_pours(lonely, |id| placed.contains(&id)));
+        let mut components: Vec<Component> = found
+            .into_iter()
+            .map(|objs| {
                 let mut nets: Vec<NetId> = objs
                     .iter()
                     .filter_map(|id| g.get(*id).and_then(|o| o.net))
@@ -179,16 +254,27 @@ impl Connectivity {
                 Component { objs, nets }
             })
             .collect();
-        components.sort_by_key(|c| c.objs[0]);
-        let comp_of = components
-            .iter()
-            .enumerate()
-            .flat_map(|(k, c)| c.objs.iter().map(move |id| (*id, k as u32)))
-            .collect();
+        components.sort_by(|a, b| a.objs.cmp(&b.objs));
+        let mut comp_of = HashMap::new();
+        for (k, c) in components.iter().enumerate() {
+            for id in &c.objs {
+                comp_of.entry(*id).or_insert(k as u32);
+            }
+        }
         Connectivity {
             components,
             comp_of,
         }
+    }
+
+    /// The object standing for `net` in component `k`: the smallest member of
+    /// the net, a pour only when it has no other there.
+    pub fn first_of(&self, g: &GeomBoard, k: usize, net: NetId) -> Option<ObjId> {
+        let of_net = |id: &&ObjId| g.get(**id).and_then(|o| o.net) == Some(net);
+        let objs = &self.components[k].objs;
+        let whole = |id: &&ObjId| g.get(**id).and_then(pour_part).is_none();
+        let first = objs.iter().filter(of_net).find(whole);
+        first.or_else(|| objs.iter().find(of_net)).copied()
     }
 
     pub fn component_of(&self, id: ObjId) -> Option<usize> {
@@ -210,8 +296,8 @@ impl Connectivity {
 
     /// Per net, the components holding its copper; a net with more than one is
     /// open (not fully routed). Sorted by net.
-    pub fn islands_per_net(&self) -> std::collections::BTreeMap<NetId, Vec<usize>> {
-        let mut m: std::collections::BTreeMap<NetId, Vec<usize>> = Default::default();
+    pub fn islands_per_net(&self) -> BTreeMap<NetId, Vec<usize>> {
+        let mut m: BTreeMap<NetId, Vec<usize>> = Default::default();
         for (k, c) in self.components.iter().enumerate() {
             for n in &c.nets {
                 m.entry(*n).or_default().push(k);
@@ -238,18 +324,21 @@ impl Connectivity {
 /// [`Connectivity::build`]). Equal to a fresh build after every update (test).
 #[derive(Clone, Debug, Default)]
 pub struct OnlineConn {
-    adj: HashMap<ObjId, Vec<ObjId>>,
-    net_of: HashMap<ObjId, Option<NetId>>,
+    adj: HashMap<Node, Vec<Node>>,
+    net_of: HashMap<Node, Option<NetId>>,
     members: HashMap<NetId, BTreeSet<ObjId>>,
+    /// the pieces of every pour, and the number of the last one made
+    pours: HashMap<ObjId, Pieces>,
+    last_piece: Sub,
     /// (a, b, layer), a < b: touching copper of different nets
     short_pairs: BTreeSet<(ObjId, ObjId, LayerId)>,
-    /// per net: the smallest member of each piece, ascending (len = pieces)
+    /// per net: the object standing for each piece, ascending (len = pieces)
     pieces: BTreeMap<NetId, Vec<ObjId>>,
     /// short keys touched and nets re-counted since the last
     /// [`OnlineConn::take_log`] (only while logging is on)
     log: Option<ConnLog>,
-    /// component label of every object (components cross shorts)
-    label: HashMap<ObjId, u32>,
+    /// component label of every node (components cross shorts)
+    label: HashMap<Node, u32>,
     comps: HashMap<u32, Comp>,
     /// per net: the components holding a member of it
     net_comps: HashMap<NetId, BTreeSet<u32>>,
@@ -258,47 +347,36 @@ pub struct OnlineConn {
     pend: Pending,
 }
 
+/// A node of the online graph: `(0, object)`, or `(piece, pour)` for every
+/// piece of a pour. Whole objects sort first.
+type Node = (Sub, ObjId);
+
 /// One connected component of the online graph.
 #[derive(Clone, Debug, Default)]
 struct Comp {
-    objs: HashSet<ObjId>,
+    objs: HashSet<Node>,
+    /// nodes that are whole objects, not pieces of a pour
+    whole: usize,
     /// members per net (for the smallest member of the net in this component)
-    nets: BTreeMap<NetId, BTreeSet<ObjId>>,
+    nets: BTreeMap<NetId, BTreeSet<Node>>,
 }
 
 /// Component work of one update: components that lost a member or an edge
-/// (with the nodes next to the loss as split seeds), objects to (re-)insert,
-/// edges that appeared between existing objects, nets whose pieces changed.
+/// (with the nodes next to the loss as split seeds), nodes to (re-)insert,
+/// edges that appeared between existing nodes, nets whose pieces changed.
 #[derive(Clone, Debug, Default)]
 struct Pending {
-    seeds: BTreeMap<u32, Vec<ObjId>>,
-    fresh: Vec<ObjId>,
-    edges: Vec<(ObjId, ObjId)>,
+    seeds: BTreeMap<u32, Vec<Node>>,
+    fresh: Vec<Node>,
+    edges: Vec<(Node, Node)>,
     touched: BTreeSet<NetId>,
 }
-
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 /// Touched short keys `(a, b, layer)` and re-counted nets.
 type ConnLog = (Vec<(ObjId, ObjId, LayerId)>, Vec<NetId>);
 
-/// Objects touching `id`, with every layer they touch on.
-fn touching_layers(g: &GeomBoard, id: ObjId, out: &mut Vec<(ObjId, LayerId)>) {
-    out.clear();
-    let Some(o) = g.get(id) else { return };
-    for part in o.parts.iter().filter(|p| !p.npth) {
-        let bb = part.core.bbox();
-        for l in part.layers.iter().filter(|l| *l < g.n_layers) {
-            for other in g.index.query_box(l, bb) {
-                if other != id && touch_on(g, l, id, other) {
-                    out.push((other, l));
-                }
-            }
-        }
-    }
-    out.sort_unstable();
-    out.dedup();
-}
+/// Links found for a node: the node at the other end and the layer.
+type Links = Vec<(Node, LayerId)>;
 
 impl OnlineConn {
     /// Build from scratch (every object is "changed").
@@ -307,34 +385,47 @@ impl OnlineConn {
         // of a box query per object: big pour objects would query the board
         let mut c = OnlineConn::default();
         for o in g.iter() {
-            c.net_of.insert(o.id, o.net);
-            c.adj.insert(o.id, Vec::new());
+            c.renew_pour(g, o.id);
+            let subs: Vec<Sub> = match c.pours.get(&o.id) {
+                Some(p) => p.subs().collect(),
+                None => vec![0],
+            };
+            for s in subs {
+                c.net_of.insert((s, o.id), o.net);
+                c.adj.insert((s, o.id), Vec::new());
+            }
             if let Some(n) = o.net {
                 c.members.entry(n).or_default().insert(o.id);
             }
         }
-        let mut pairs: Vec<(ObjId, ObjId)> = Vec::new();
+        let mut pairs: Vec<(Node, Node)> = Vec::new();
         for l in 0..g.n_layers {
             g.index.candidate_pairs(l, 0, |a, b| {
-                if touch_on(g, l, a, b) {
-                    let (a, b) = (a.min(b), a.max(b));
-                    pairs.push((a, b));
-                    if crate::board::obj_shorts(g.get(a).unwrap(), g.get(b).unwrap()) {
-                        c.short_pairs.insert((a, b, l));
-                    }
+                let (a, b) = (a.min(b), a.max(b));
+                let found = contacts(g, l, (a, c.pours.get(&a)), (b, c.pours.get(&b)));
+                if !found.is_empty()
+                    && crate::board::obj_shorts(g.get(a).unwrap(), g.get(b).unwrap())
+                {
+                    c.short_pairs.insert((a, b, l));
                 }
+                pairs.extend(found.into_iter().map(|(x, y)| ((x, a), (y, b))));
             });
+        }
+        for (id, p) in &c.pours {
+            let all: Vec<usize> = (0..p.len()).collect();
+            let joints = p.joints(g.core(*id, p.layer), &all);
+            pairs.extend(joints.into_iter().map(|(x, y)| ((x, *id), (y, *id))));
         }
         pairs.sort_unstable();
         pairs.dedup();
         for (a, b) in pairs {
-            c.adj.get_mut(&a).expect("object").push(b);
-            c.adj.get_mut(&b).expect("object").push(a);
+            c.adj.get_mut(&a).expect("node").push(b);
+            c.adj.get_mut(&b).expect("node").push(a);
         }
         for v in c.adj.values_mut() {
             v.sort_unstable();
         }
-        let mut ids: Vec<ObjId> = c.adj.keys().copied().collect();
+        let mut ids: Vec<Node> = c.adj.keys().copied().collect();
         ids.sort_unstable();
         let mut stack = Vec::new();
         for start in ids {
@@ -358,6 +449,88 @@ impl OnlineConn {
         c
     }
 
+    /// Read the pieces of `id` from `g`, when it is a pour: the chunks with
+    /// new pieces and the numbers of the pieces that are gone.
+    fn renew_pour(&mut self, g: &GeomBoard, id: ObjId) -> (Vec<usize>, Vec<Sub>) {
+        let old = self.pours.remove(&id);
+        let part = g.get(id).and_then(pour_part);
+        let Some((l, part)) = part.and_then(|p| Some((p.layers.iter().next()?, p))) else {
+            let gone = old.map(|p| p.subs().collect()).unwrap_or_default();
+            return (Vec::new(), gone);
+        };
+        // copper of another net has other shorts: every piece is new
+        let node = |p: &Pieces| p.subs().next().map(|s| (s, id));
+        let net = old
+            .as_ref()
+            .and_then(node)
+            .and_then(|n| self.net_of.get(&n));
+        let keep = net == g.get(id).map(|o| &o.net);
+        let mut next = self.last_piece + 1;
+        let (p, fresh, mut gone) = Pieces::new(l, part, old.as_ref().filter(|_| keep), &mut next);
+        self.last_piece = next - 1;
+        if let Some(o) = old {
+            let now: HashSet<Sub> = p.subs().collect();
+            gone = o.subs().filter(|s| !now.contains(s)).collect();
+        }
+        self.pours.insert(id, p);
+        (fresh, gone)
+    }
+
+    /// Links of the pieces of pour `id` in the chunks `fresh`.
+    fn pour_links(&self, g: &GeomBoard, id: ObjId, fresh: &[usize]) -> HashMap<Node, Links> {
+        let mut out: HashMap<Node, Links> = HashMap::new();
+        let Some(p) = self.pours.get(&id) else {
+            return out;
+        };
+        let l = p.layer;
+        for s in fresh.iter().flat_map(|k| p.subs_of(*k)) {
+            out.insert((s, id), Links::new());
+        }
+        let mut near: BTreeSet<ObjId> = BTreeSet::new();
+        if l < g.n_layers {
+            for bb in fresh.iter().filter_map(|k| p.bbox_of(*k)) {
+                near.extend(g.index.query_box(l, bb).filter(|x| *x != id));
+            }
+        }
+        for other in near {
+            for (s, t) in contacts(g, l, (id, Some(p)), (other, self.pours.get(&other))) {
+                if let Some(v) = out.get_mut(&(s, id)) {
+                    v.push(((t, other), l));
+                }
+            }
+        }
+        for (s, t) in p.joints(g.core(id, l), fresh) {
+            for (x, y) in [(s, t), (t, s)] {
+                if let Some(v) = out.get_mut(&(x, id)) {
+                    v.push(((y, id), l));
+                }
+            }
+        }
+        for v in out.values_mut() {
+            v.sort_unstable();
+            v.dedup();
+        }
+        out
+    }
+
+    /// Links of the whole object `id`.
+    fn object_links(&self, g: &GeomBoard, id: ObjId) -> Links {
+        let mut out = Links::new();
+        let Some(o) = g.get(id) else { return out };
+        for part in o.parts.iter().filter(|p| !p.npth) {
+            let bb = part.core.bbox();
+            for l in part.layers.iter().filter(|l| *l < g.n_layers) {
+                for other in g.index.query_box(l, bb).filter(|x| *x != id) {
+                    let found = contacts(g, l, (id, None), (other, self.pours.get(&other)));
+                    out.extend(found.into_iter().map(|(_, t)| ((t, other), l)));
+                }
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
     /// Bring the graph in line with `g` after the objects `changed` were
     /// added, moved, re-netted or removed (ids no longer in `g` = removed).
     /// Returns the nets whose piece count was re-computed.
@@ -370,6 +543,7 @@ impl OnlineConn {
     /// `PourCache::dirty` returns them. Their contacts are re-tested only with
     /// objects meeting a box – copper outside the boxes is unchanged, so are
     /// its contacts (a contact appears or vanishes only where copper changed).
+    /// A pour needs no boxes: its changed tiles are told by their copper.
     /// An object listed in both `changed` and `regions`, or no longer on the
     /// board, takes the full path.
     pub fn update_with_regions(
@@ -378,21 +552,29 @@ impl OnlineConn {
         changed: &[ObjId],
         regions: &[(ObjId, Vec<BBox>)],
     ) -> Vec<NetId> {
-        self.update_edges(g, changed);
         let mut ch: Vec<ObjId> = changed.to_vec();
+        // objects known as a whole and still on the board with their net are
+        // looked at in their boxes only
+        let in_boxes = |c: &Self, id: ObjId| {
+            let o = g.get(id).filter(|o| pour_part(o).is_none())?;
+            (c.net_of.get(&(0, id)) == Some(&o.net)).then_some(o)
+        };
+        ch.extend(
+            regions
+                .iter()
+                .map(|r| r.0)
+                .filter(|id| in_boxes(self, *id).is_none()),
+        );
         ch.sort_unstable();
+        ch.dedup();
+        self.update_edges(g, &ch);
         for (id, boxes) in regions {
             if ch.binary_search(id).is_ok() {
                 continue;
             }
-            let Some(o) = g.get(*id) else {
-                self.update_edges(g, &[*id]);
+            let Some(o) = in_boxes(self, *id) else {
                 continue;
             };
-            if !self.adj.contains_key(id) || self.net_of.get(id).copied().flatten() != o.net {
-                self.update_edges(g, &[*id]);
-                continue;
-            }
             // candidates: objects meeting a dirty box on a layer of the object
             let mut cand: BTreeSet<ObjId> = BTreeSet::new();
             for part in o.parts.iter().filter(|p| !p.npth) {
@@ -402,20 +584,28 @@ impl OnlineConn {
                     }
                 }
             }
+            let me: Node = (0, *id);
             for other in cand {
                 let mut layers: Vec<LayerId> = Vec::new();
+                let mut now: BTreeSet<Node> = BTreeSet::new();
                 for part in o.parts.iter().filter(|p| !p.npth) {
                     for l in part.layers.iter().filter(|l| *l < g.n_layers) {
-                        if touch_on(g, l, *id, other) {
+                        let c = contacts(g, l, (*id, None), (other, self.pours.get(&other)));
+                        if !c.is_empty() {
                             layers.push(l);
                         }
+                        now.extend(c.into_iter().map(|(_, t)| (t, other)));
                     }
                 }
                 let (a, b) = (id.min(&other), id.max(&other));
-                let had = self
+                let was: BTreeSet<Node> = self
                     .adj
-                    .get(id)
-                    .is_some_and(|v| v.binary_search(&other).is_ok());
+                    .get(&me)
+                    .into_iter()
+                    .flatten()
+                    .filter(|n| n.1 == other)
+                    .copied()
+                    .collect();
                 let old_short: Vec<LayerId> = self
                     .short_pairs
                     .range((*a, *b, 0)..=(*a, *b, LayerId::MAX))
@@ -434,9 +624,9 @@ impl OnlineConn {
                 if let Some(lg) = self.log.as_mut() {
                     lg.0.extend(old_short.iter().chain(&new_short).map(|l| (*a, *b, *l)));
                 }
-                let has = !layers.is_empty();
-                if had != has {
-                    for (p, q) in [(*id, other), (other, *id)] {
+                for &n in was.symmetric_difference(&now) {
+                    let has = now.contains(&n);
+                    for (p, q) in [(me, n), (n, me)] {
                         let v = self.adj.entry(p).or_default();
                         match (v.binary_search(&q), has) {
                             (Err(k), true) => v.insert(k, q),
@@ -447,9 +637,9 @@ impl OnlineConn {
                         }
                     }
                     if has {
-                        self.pend.edges.push((*id, other));
-                    } else if let Some(&c) = self.label.get(id) {
-                        self.pend.seeds.entry(c).or_default().extend([*id, other]);
+                        self.pend.edges.push((me, n));
+                    } else if let Some(&c) = self.label.get(&me) {
+                        self.pend.seeds.entry(c).or_default().extend([me, n]);
                     }
                 }
             }
@@ -458,102 +648,149 @@ impl OnlineConn {
     }
 
     /// Steps 1–2 of an update: edges, shorts and memberships of `changed`;
-    /// objects whose net or neighbours changed leave their component (it
-    /// becomes a split candidate) and are queued for re-insertion.
+    /// nodes whose net or neighbours changed leave their component (it
+    /// becomes a split candidate) and are queued for re-insertion. Of a pour
+    /// only the pieces in tiles with new copper are changed.
     fn update_edges(&mut self, g: &GeomBoard, changed: &[ObjId]) {
-        let mut ch: Vec<ObjId> = changed.to_vec();
+        let mut objs: Vec<ObjId> = changed.to_vec();
+        objs.sort_unstable();
+        objs.dedup();
+        // the nodes to drop, and those to put in
+        let (mut ch, mut add): (Vec<Node>, Vec<Node>) = (Vec::new(), Vec::new());
+        let mut tiles: Vec<(ObjId, Vec<usize>)> = Vec::new();
+        for &id in &objs {
+            if self.net_of.contains_key(&(0, id)) {
+                ch.push((0, id));
+            }
+            let (fresh, gone) = self.renew_pour(g, id);
+            ch.extend(gone.into_iter().map(|s| (s, id)));
+            if let Some(p) = self.pours.get(&id) {
+                add.extend(fresh.iter().flat_map(|k| p.subs_of(*k)).map(|s| (s, id)));
+                tiles.push((id, fresh));
+            } else if g.get(id).is_some() {
+                add.push((0, id));
+            }
+        }
         ch.sort_unstable();
-        ch.dedup();
-        // 1. drop the old edges, shorts and memberships of the changed objects.
+        add.sort_unstable();
+        // 1. drop the old edges, shorts and memberships of the changed nodes.
         // The old neighbour lists are taken before any edge goes: removing a
-        // changed object's edges also removes it from its neighbours' lists,
+        // changed node's edges also removes it from its neighbours' lists,
         // and a later changed neighbour must still see it – else a chain of
         // changed objects (pad – no-net fill – pad of a flipped component)
         // leaves with one-neighbour lists, seeds no split and the pieces on
         // either side stay joined (run 25, component flips).
-        let snap: Vec<Vec<ObjId>> = ch
+        let snap: Vec<Vec<Node>> = ch
             .iter()
-            .map(|id| self.adj.get(id).cloned().unwrap_or_default())
+            .map(|n| self.adj.get(n).cloned().unwrap_or_default())
             .collect();
         // shorts of the changed objects: a short pair always is an edge (both
         // ends in each other's neighbour list), so the old lists find them all
         // – no sweep over every short on the board (run 33: that sweep was
         // ~80 % of a component flip's connectivity update)
-        for (&id, full) in ch.iter().zip(&snap) {
-            for &n in full {
-                let (a, b) = (id.min(n), id.max(n));
-                let ks: Vec<(ObjId, ObjId, LayerId)> = self
-                    .short_pairs
-                    .range((a, b, 0)..=(a, b, LayerId::MAX))
-                    .copied()
-                    .collect();
-                for k in ks {
-                    self.short_pairs.remove(&k);
-                    if let Some(l) = self.log.as_mut() {
-                        l.0.push(k);
-                    }
-                }
+        let mut cut: Vec<(ObjId, ObjId, LayerId)> = Vec::new();
+        for (x, full) in ch.iter().zip(&snap) {
+            for n in full {
+                let (a, b) = (x.1.min(n.1), x.1.max(n.1));
+                cut.extend(
+                    self.short_pairs
+                        .range((a, b, 0)..=(a, b, LayerId::MAX))
+                        .copied(),
+                );
             }
         }
-        debug_assert!(self
-            .short_pairs
-            .iter()
-            .all(|k| ch.binary_search(&k.0).is_err() && ch.binary_search(&k.1).is_err()));
-        let mut old: HashMap<ObjId, (Option<NetId>, Vec<ObjId>)> = HashMap::new();
-        for (&id, full) in ch.iter().zip(snap) {
-            let nb = self.adj.remove(&id).unwrap_or_default();
+        cut.sort_unstable();
+        cut.dedup();
+        for k in &cut {
+            self.short_pairs.remove(k);
+            if let Some(l) = self.log.as_mut() {
+                l.0.push(*k);
+            }
+        }
+        let mut old: HashMap<Node, (Option<NetId>, Vec<Node>)> = HashMap::new();
+        for (&x, full) in ch.iter().zip(snap) {
+            let nb = self.adj.remove(&x).unwrap_or_default();
             for n in &nb {
                 if let Some(v) = self.adj.get_mut(n) {
-                    if let Ok(k) = v.binary_search(&id) {
+                    if let Ok(k) = v.binary_search(&x) {
                         v.remove(k);
                     }
                 }
             }
-            let net = self.net_of.remove(&id).flatten();
-            if let Some(x) = net {
-                if let Some(m) = self.members.get_mut(&x) {
-                    m.remove(&id);
+            let net = self.net_of.remove(&x).flatten();
+            // a pour stays a member while it is on the board with its net
+            if let Some(n) = net.filter(|n| g.get(x.1).and_then(|o| o.net) != Some(*n)) {
+                if let Some(m) = self.members.get_mut(&n) {
+                    m.remove(&x.1);
                 }
             }
-            old.insert(id, (net, full));
+            old.insert(x, (net, full));
         }
-        // 2. new edges of the changed objects still on the board
-        let mut buf = Vec::new();
-        for &id in &ch {
-            let (onet, onb) = old.remove(&id).unwrap_or_default();
-            let Some(o) = g.get(id) else {
-                self.leave(id, onet, onb);
-                continue;
-            };
-            self.net_of.insert(id, o.net);
-            if let Some(x) = o.net {
-                self.members.entry(x).or_default().insert(id);
+        for &x in ch.iter().filter(|x| add.binary_search(x).is_err()) {
+            let (net, nb) = old.remove(&x).unwrap_or_default();
+            self.leave(x, net, nb);
+        }
+        // 2. new edges of the changed nodes still on the board
+        let mut links: HashMap<Node, Links> = HashMap::new();
+        for (id, fresh) in &tiles {
+            links.extend(self.pour_links(g, *id, fresh));
+        }
+        for &x in &add {
+            let id = x.1;
+            let (onet, onb) = old.remove(&x).unwrap_or_default();
+            let Some(o) = g.get(id) else { continue };
+            self.net_of.insert(x, o.net);
+            if let Some(n) = o.net {
+                self.members.entry(n).or_default().insert(id);
             }
-            self.adj.entry(id).or_default();
-            touching_layers(g, id, &mut buf);
-            for &(other, l) in &buf {
-                if g.get(other).is_some_and(|x| crate::board::obj_shorts(o, x)) {
-                    let k = (id.min(other), id.max(other), l);
-                    self.short_pairs.insert(k);
-                    if let Some(lg) = self.log.as_mut() {
-                        lg.0.push(k);
-                    }
-                }
-                for (p, q) in [(id, other), (other, id)] {
+            self.adj.entry(x).or_default();
+            let found = match x.0 {
+                0 => self.object_links(g, id),
+                _ => links.remove(&x).unwrap_or_default(),
+            };
+            for &(other, l) in &found {
+                self.note_short(g, id, other.1, l);
+                for (p, q) in [(x, other), (other, x)] {
                     let v = self.adj.entry(p).or_default();
                     if let Err(k) = v.binary_search(&q) {
                         v.insert(k, q);
                     }
                 }
             }
-            let mut nb: Vec<ObjId> = buf.iter().map(|x| x.0).collect();
+            let mut nb: Vec<Node> = found.iter().map(|x| x.0).collect();
             nb.dedup();
             // same net, same neighbours, still labelled: the components stand
-            if onet == o.net && onb == nb && self.label.contains_key(&id) {
+            if onet == o.net && onb == nb && self.label.contains_key(&x) {
                 continue;
             }
-            self.leave(id, onet, onb);
-            self.pend.fresh.push(id);
+            self.leave(x, onet, onb);
+            self.pend.fresh.push(x);
+        }
+        // a short of a pour stands while any of its other pieces makes it
+        for (a, b, l) in cut {
+            for (p, q) in [(a, b), (b, a)] {
+                let Some(ps) = self.pours.get(&p) else {
+                    continue;
+                };
+                let touches = |s: Sub| self.adj.get(&(s, p)).is_some_and(|v| touches_obj(v, q));
+                if ps.subs().any(touches) {
+                    self.note_short(g, a, b, l);
+                }
+            }
+        }
+    }
+
+    /// Enter the short of `a` and `b`, which touch on `l`, if it is one.
+    fn note_short(&mut self, g: &GeomBoard, a: ObjId, b: ObjId, l: LayerId) {
+        let (Some(x), Some(y)) = (g.get(a), g.get(b)) else {
+            return;
+        };
+        if a != b && crate::board::obj_shorts(x, y) {
+            let k = (a.min(b), a.max(b), l);
+            self.short_pairs.insert(k);
+            if let Some(lg) = self.log.as_mut() {
+                lg.0.push(k);
+            }
         }
     }
 
@@ -564,10 +801,17 @@ impl OnlineConn {
     }
 
     /// Put `id` (net from `net_of`) into component `k`.
-    fn attach(&mut self, id: ObjId, k: u32) {
+    fn attach(&mut self, id: Node, k: u32) {
         let net = self.net_of.get(&id).copied().flatten();
         let c = self.comps.get_mut(&k).expect("component");
         c.objs.insert(id);
+        if id.0 == 0 {
+            c.whole += 1;
+            if c.whole == 1 {
+                // the first copper that is no pour: the pours here count now
+                self.pend.touched.extend(c.nets.keys());
+            }
+        }
         if let Some(n) = net {
             c.nets.entry(n).or_default().insert(id);
             self.net_comps.entry(n).or_default().insert(k);
@@ -577,10 +821,16 @@ impl OnlineConn {
     }
 
     /// Take `id` (member of net `net`) out of its component, if any.
-    fn detach(&mut self, id: ObjId, net: Option<NetId>) -> Option<u32> {
+    fn detach(&mut self, id: Node, net: Option<NetId>) -> Option<u32> {
         let k = self.label.remove(&id)?;
         let c = self.comps.get_mut(&k).expect("component");
         c.objs.remove(&id);
+        if id.0 == 0 {
+            c.whole -= 1;
+            if c.whole == 0 {
+                self.pend.touched.extend(c.nets.keys());
+            }
+        }
         if let Some(n) = net {
             if let Some(m) = c.nets.get_mut(&n) {
                 m.remove(&id);
@@ -601,7 +851,7 @@ impl OnlineConn {
 
     /// `id` (old net, old neighbours) leaves its component; the component
     /// may split where it was attached.
-    fn leave(&mut self, id: ObjId, net: Option<NetId>, nb: Vec<ObjId>) {
+    fn leave(&mut self, id: Node, net: Option<NetId>, nb: Vec<Node>) {
         if let Some(k) = self.detach(id, net) {
             if self.comps.contains_key(&k) && nb.len() > 1 {
                 self.pend.seeds.entry(k).or_default().extend(nb);
@@ -610,7 +860,7 @@ impl OnlineConn {
     }
 
     /// Merge the components of `a` and `b` (small into large).
-    fn union(&mut self, a: ObjId, b: ObjId) {
+    fn union(&mut self, a: Node, b: Node) {
         let (Some(&ka), Some(&kb)) = (self.label.get(&a), self.label.get(&b)) else {
             return;
         };
@@ -628,6 +878,10 @@ impl OnlineConn {
             self.pend.seeds.entry(big).or_default().extend(sd);
         }
         let bc = self.comps.get_mut(&big).expect("component");
+        if (bc.whole == 0) != (sc.whole == 0) {
+            self.pend.touched.extend(bc.nets.keys());
+        }
+        bc.whole += sc.whole;
         for x in &sc.objs {
             bc.objs.insert(*x);
             self.label.insert(*x, big);
@@ -648,8 +902,8 @@ impl OnlineConn {
     /// grow, every exhausted group is a complete piece and moves to a new
     /// component – the cost is the size of the split-off pieces (plus the
     /// meeting walks), not of the whole component.
-    fn split(&mut self, k: u32, seeds: Vec<ObjId>) {
-        let mut s: Vec<ObjId> = seeds
+    fn split(&mut self, k: u32, seeds: Vec<Node>) {
+        let mut s: Vec<Node> = seeds
             .into_iter()
             .filter(|x| self.label.get(x) == Some(&k))
             .collect();
@@ -660,9 +914,9 @@ impl OnlineConn {
             return;
         }
         let mut parent: Vec<usize> = (0..n).collect();
-        let mut queue: Vec<VecDeque<ObjId>> = s.iter().map(|x| VecDeque::from([*x])).collect();
-        let mut nodes: Vec<Vec<ObjId>> = s.iter().map(|x| vec![*x]).collect();
-        let mut owner: HashMap<ObjId, usize> = s.iter().enumerate().map(|(i, x)| (*x, i)).collect();
+        let mut queue: Vec<VecDeque<Node>> = s.iter().map(|x| VecDeque::from([*x])).collect();
+        let mut nodes: Vec<Vec<Node>> = s.iter().map(|x| vec![*x]).collect();
+        let mut owner: HashMap<Node, usize> = s.iter().enumerate().map(|(i, x)| (*x, i)).collect();
         fn find(p: &mut [usize], mut i: usize) -> usize {
             while p[i] != i {
                 p[i] = p[p[i]];
@@ -776,25 +1030,9 @@ impl OnlineConn {
         let touched = std::mem::take(&mut self.pend.touched);
         self.pend = Pending::default();
         for &net in &touched {
-            let v: Vec<ObjId> = match self.net_comps.get(&net) {
-                Some(ks) => {
-                    let mut v: Vec<ObjId> = ks
-                        .iter()
-                        .filter_map(|k| {
-                            self.comps
-                                .get(k)
-                                .and_then(|c| c.nets.get(&net))
-                                .and_then(|m| m.first().copied())
-                        })
-                        .collect();
-                    v.sort_unstable();
-                    v
-                }
-                None => Vec::new(),
-            };
+            let v = self.count_pieces(net);
             if v.is_empty() {
                 self.pieces.remove(&net);
-                self.net_comps.remove(&net);
             } else {
                 self.pieces.insert(net, v);
             }
@@ -803,6 +1041,46 @@ impl OnlineConn {
             lg.1.extend(touched.iter().copied());
         }
         touched.into_iter().collect()
+    }
+
+    /// The object standing for each piece of `net`, ascending: its smallest
+    /// member in the component, a pour only when there is no other. Pieces
+    /// that reach pour copper only count as [`lonely_pours`] says.
+    fn count_pieces(&self, net: NetId) -> Vec<ObjId> {
+        let (mut out, mut lonely) = (Vec::new(), Vec::new());
+        for k in self.net_comps.get(&net).into_iter().flatten() {
+            let c = &self.comps[k];
+            let Some(m) = c.nets.get(&net) else { continue };
+            // whole objects sort first; piece numbers say nothing
+            let whole = m.first().filter(|n| n.0 == 0).map(|n| n.1);
+            if c.whole > 0 {
+                out.extend(whole.or_else(|| m.iter().map(|n| n.1).min()));
+            } else {
+                let mut v: Vec<ObjId> = m.iter().map(|n| n.1).collect();
+                v.sort_unstable();
+                v.dedup();
+                lonely.push(v);
+            }
+        }
+        if !lonely.is_empty() {
+            let mut known: HashMap<ObjId, bool> = HashMap::new();
+            for id in lonely.iter().flatten() {
+                known.entry(*id).or_insert_with(|| self.placed(*id));
+            }
+            out.extend(lonely_pours(lonely, |id| known[&id]).iter().map(|v| v[0]));
+        }
+        out.sort_unstable();
+        out
+    }
+
+    /// Does a piece of pour `id` reach other copper than pours?
+    fn placed(&self, id: ObjId) -> bool {
+        let reaches = |s| {
+            let k = self.label.get(&(s, id));
+            k.and_then(|k| self.comps.get(k))
+                .is_some_and(|c| c.whole > 0)
+        };
+        self.pours.get(&id).is_some_and(|p| p.subs().any(reaches))
     }
 
     /// Nets in more than one piece, with the count (sorted by net) – equal to
@@ -815,7 +1093,7 @@ impl OnlineConn {
             .collect()
     }
 
-    /// Open nets with the smallest object of each of their pieces
+    /// Open nets with the object standing for each of their pieces
     /// (ascending), sorted by net.
     pub fn open_islands(&self) -> impl Iterator<Item = (NetId, &[ObjId])> + '_ {
         self.pieces
@@ -858,7 +1136,8 @@ impl OnlineConn {
         self.short_pairs.contains(&(a, b, layer))
     }
 
-    /// Smallest object of each piece of `net` (ascending), if it has copper.
+    /// The object standing for each piece of `net` (ascending), if it has
+    /// copper: the smallest one, a pour only when there is no other.
     pub fn islands(&self, net: NetId) -> Option<&[ObjId]> {
         self.pieces.get(&net).map(|v| v.as_slice())
     }
@@ -876,17 +1155,51 @@ impl OnlineConn {
             .flat_map(|m| m.iter().copied())
     }
 
-    /// Label of the connected copper piece `id` belongs to (pieces cross
-    /// shorts): two objects are connected exactly when their labels are
-    /// equal. Labels are only stable until the next update.
-    pub fn piece_of(&self, id: ObjId) -> Option<u32> {
-        self.label.get(&id).copied()
+    /// The copper objects of `net` in each connected piece (pieces cross
+    /// shorts), each list ascending; a pour is listed in every piece it has
+    /// copper in.
+    pub fn piece_members(&self, net: NetId) -> impl Iterator<Item = BTreeSet<ObjId>> + '_ {
+        let ks = self.net_comps.get(&net).into_iter().flatten();
+        ks.filter_map(move |k| self.comps.get(k).and_then(|c| c.nets.get(&net)))
+            .map(|m| m.iter().map(|n| n.1).collect())
+    }
+
+    /// The nodes of `id`: the object, or the pieces of a pour.
+    fn nodes_of(&self, id: ObjId) -> Vec<Node> {
+        match self.pours.get(&id) {
+            Some(p) => p.subs().map(|s| (s, id)).collect(),
+            None => vec![(0, id)],
+        }
+    }
+
+    /// Everything connected to `id` through touching copper, itself included
+    /// (empty for an unknown object). From a pour: what any piece reaches.
+    pub fn connected(&self, id: ObjId) -> BTreeSet<ObjId> {
+        let nodes = self.nodes_of(id);
+        let ks: BTreeSet<u32> = nodes
+            .iter()
+            .filter_map(|n| self.label.get(n).copied())
+            .collect();
+        ks.iter()
+            .filter_map(|k| self.comps.get(k))
+            .flat_map(|c| c.objs.iter().map(|n| n.1))
+            .collect()
     }
 
     /// Objects touching `id` (sorted).
-    pub fn neighbours(&self, id: ObjId) -> &[ObjId] {
-        self.adj.get(&id).map(|v| v.as_slice()).unwrap_or(&[])
+    pub fn neighbours(&self, id: ObjId) -> Vec<ObjId> {
+        let nodes = self.nodes_of(id);
+        let near = nodes.iter().filter_map(|n| self.adj.get(n)).flatten();
+        let mut v: Vec<ObjId> = near.map(|n| n.1).filter(|x| *x != id).collect();
+        v.sort_unstable();
+        v.dedup();
+        v
     }
+}
+
+/// Is a node of object `id` among `nodes`?
+fn touches_obj(nodes: &[Node], id: ObjId) -> bool {
+    nodes.iter().any(|n| n.1 == id)
 }
 
 #[cfg(test)]
