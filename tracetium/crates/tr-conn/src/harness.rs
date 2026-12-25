@@ -62,6 +62,17 @@ fn entry(c: &SchObject, e: &SchObject) -> Option<Point> {
     })
 }
 
+/// The connection points of the harness entries of `sheet`; an entry with a damaged size or place is left out.
+pub fn harness_entry_points(sheet: &Sheet) -> Vec<Point> {
+    let live = |k: SchKind| {
+        let all = sheet.additional.iter();
+        all.filter(move |o| !o.deleted && o.kind == k)
+    };
+    // `owner` indexes the second list
+    let of = |e: &SchObject| live(CONNECTOR).find(|c| e.owner == Some(c.id));
+    live(ENTRY).filter_map(|e| entry(of(e)?, e)).collect()
+}
+
 /// 0 = bracket left, 1 (default) = right, 2 = top, 3 = bottom; the entries are on the opposite edge.
 fn side(c: &SchObject) -> i64 {
     c.props.get_i64("HarnessConnectorSide").unwrap_or(1)
