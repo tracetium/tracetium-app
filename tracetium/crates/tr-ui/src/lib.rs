@@ -18,6 +18,7 @@ pub mod assembly_cmds;
 pub mod assembly_collide;
 pub mod assembly_doc;
 pub mod assembly_harness;
+pub mod assembly_harness_edit;
 pub mod assembly_import;
 pub mod assembly_mate;
 mod assembly_open_board;
@@ -4926,13 +4927,14 @@ impl TracetiumApp {
         let Some(d) = self.assembly_docs.get_mut(key) else {
             return false;
         };
-        match d.save() {
-            Ok(()) => true,
-            Err(e) => {
-                self.messages.push(e);
-                false
-            }
+        if let Err(e) = d.save() {
+            self.messages.push(e);
+            return false;
         }
+        for (_, other) in self.assembly_docs.iter_mut().filter(|(k, _)| *k != key) {
+            other.harness_saved_elsewhere();
+        }
+        true
     }
 
     /// Q-215 ph2: the keys of a focused assembly tab – Ctrl+S (save; a designator being edited is committed first),
@@ -4960,10 +4962,9 @@ impl TracetiumApp {
         }
         // from the Properties panel: Ctrl+F4 is not the tab's, Ctrl+Z / Ctrl+Y stay with a text field being typed in
         let on_tab = self.focused_assembly().is_some();
-        let editing = self
-            .assembly_docs
-            .get(&k)
-            .is_some_and(|d| d.rename.is_some() || (!on_tab && ui.ctx().text_edit_focused()));
+        let editing = self.assembly_docs.get(&k).is_some_and(|d| {
+            d.rename.is_some() || d.typing_in_harness() || (!on_tab && ui.ctx().text_edit_focused())
+        });
         let (save, close, undo, redo) = ui.input_mut(|i| {
             use egui::Modifiers as M;
             let mut s = false;

@@ -132,7 +132,7 @@ mean the same. The reader refuses a path that is not relative, uses `\`, is empt
 ## Harnesses
 
 A cable harness has a file of its own, `.TrHar` ([harness.md](harness.md)), which knows nothing about boards. The
-assembly refers to it, and only reads it. `harnesses` is the last list of the file, sorted by ID; without it a file is
+assembly refers to it. `harnesses` is the last list of the file, sorted by ID; without it a file is
 byte for byte what earlier programs wrote. A program older than this key refuses a file that holds it.
 
 ```json
@@ -174,7 +174,14 @@ byte for byte what earlier programs wrote. A program older than this key refuses
   there, and adds the entry with both ends plugged in. The wires join equal pin numbers and are named after the board
   nets. On a selected direct connection the harness takes its place with the same pin map. One undo step; the file
   stays. Add Harness File… takes an existing file, Remove Harness (Del) takes the entry out and leaves the file. The
-  Harnesses table renames an entry and plugs its connectors; under it are the wires with the nets they reach.
+  Harnesses table lists them. For the selected one (`tr-ui::assembly_harness_edit`) the tab shows its designator, the
+  length of its wires, its connectors (where each is plugged in, housing, maker, contacts) and its wires with the nets
+  they reach. Signal, colour, cross-section, diameter, length, part and note are typed in the table; a value typed into
+  a selected wire goes to all selected ones. Add Wire and Remove Wires change the list. Each change is one undo step
+  of the tab.
+- Save writes the changed harness files and then the assembly. A harness file that another program changed since it
+  was read is not written over: Save says so and writes nothing. Reload Boards reads the harness files again, except
+  while the tab has changes of a harness that are not saved. Other open assemblies that use the file take the saved one.
 - In the 3D view (`tr-ui::assembly_cables`, `tr-model::assembly_tubes`, `tr-3d::route`): every wire is drawn in its
   colour from pin to pin. A wire is as thick as its `diameter`; else as its `area` with 0.3 mm of insulation; else
   1.6 mm. The cable keeps 0.5 mm from boards, parts and other cables. It leaves a connector at the top, or at a side

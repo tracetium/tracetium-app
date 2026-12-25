@@ -5192,7 +5192,8 @@ $sheetsOk = $sheetsOk -and $mbmateOk; Note-Sheets 'install_test.ps1 $sheetsOk = 
 # Assembly > Connect with Harness: mbharn - the script opens Stack.TrMbd, puts a harness in the place of the direct
 # connection between J1 of both boards, adds the same harness file once more and removes that entry. Here: the saved
 # assembly has no connection and one harness W1 plugged into both connectors; its file has the connectors P1 and P2 and
-# one wire for each pin, from P1 to P2, named after the nets of MB1; the board files are only read (CRLF fixture texts)
+# one wire for each pin, from P1 to P2, named after the nets of MB1, all of 0.35 mm2 and the first one red as typed in
+# the table; the board files are only read (CRLF fixture texts)
 $umhn = Read-Json (Join-Path $Out "ui_script_mbharn.json")
 $mhnDir = Join-Path $Out "sample_mbharn"
 $mhnRead = {
@@ -5220,11 +5221,11 @@ if ($mhn) {
   }
 }
 if ($mhnH) {
-  foreach ($x in @($mhnH.wires)) { if ($x) { $mhnWires += "$($mhnP[$x.from[0]]).$($x.from[1])>$($mhnP[$x.to[0]]).$($x.to[1]) $($x.signal)" } }
+  foreach ($x in @($mhnH.wires)) { if ($x) { $mhnWires += "$($mhnP[$x.from[0]]).$($x.from[1])>$($mhnP[$x.to[0]]).$($x.to[1]) $($x.signal) $($x.colour) $($x.area)" } }
 }
 $mhnUsesText = (@($mhnUses) | Sort-Object) -join '; '
 $mhnWiresText = (@($mhnWires) | Sort-Object) -join '; '
-$mhnFile = ($mhnConnections -eq 0) -and ($mhnUsesText -ceq 'W1 Harnesses/W1.TrHar P1>MB1:J1,P2>MB2:J1') -and ($mhnWiresText -ceq 'P1.1>P2.1 VIN; P1.2>P2.2 GND; P1.3>P2.3 SIG')
+$mhnFile = ($mhnConnections -eq 0) -and ($mhnUsesText -ceq 'W1 Harnesses/W1.TrHar P1>MB1:J1,P2>MB2:J1') -and ($mhnWiresText -ceq 'P1.1>P2.1 VIN red 350000; P1.2>P2.2 GND  350000; P1.3>P2.3 SIG  350000')
 $mhnReadOnly = $true
 foreach ($mhnName in $mqWant.Keys) {
   $mhnFx = Join-Path $mhnDir $mhnName

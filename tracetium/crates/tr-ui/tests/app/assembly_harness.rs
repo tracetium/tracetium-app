@@ -169,9 +169,182 @@ fn a_file_that_is_no_harness_is_refused_and_a_finding_selects_the_wire() {
     let wire = doc.harness_read(w1).unwrap().wires[0].id;
     doc.clear_selection();
     assert!(doc.show_finding(&Target::Wire { harness: w1, wire }));
-    assert_eq!(doc.sel_harness.as_ref().unwrap().wire, Some(wire));
+    assert_eq!(doc.sel_harness.as_ref().unwrap().wires, [wire]);
     assert!(doc.show_finding(&Target::Harness(w1)));
-    assert_eq!(doc.sel_harness.as_ref().unwrap().wire, None);
+    assert_eq!(doc.sel_harness.as_ref().unwrap().wires, []);
     doc.undo();
     assert!(!doc.show_finding(&Target::Harness(w1)));
+}
+
+/// The value of the text field `label`.
+fn value(h: &egui_kittest::Harness<'static, TracetiumApp>, label: &str) -> String {
+    let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, label);
+    field.value().unwrap_or_default()
+}
+
+fn type_into(h: &mut egui_kittest::Harness<'static, TracetiumApp>, label: &str, text: &str) {
+    use egui::{Key, Modifiers};
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, label)
+        .click();
+    h.run_steps(2);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.run_steps(1);
+    h.event(egui::Event::Text(text.to_string()));
+    h.run_steps(2);
+}
+
+#[test]
+fn wires_are_edited_in_the_table_and_saved_with_the_assembly() {
+    let (mut app, k, ends) = joined("hn-edit");
+    let doc = app.assembly_docs.get_mut(&k).unwrap();
+    doc.sel_connectors = ends.to_vec();
+    doc.connect_with_harness().unwrap();
+    doc.save().unwrap();
+    let w1 = doc.sel_harness.as_ref().unwrap().harness;
+    let file = doc.dir().join("Harnesses/W1.TrHar");
+    let before = std::fs::read(&file).unwrap();
+    let mut h = harness(app);
+    h.run_steps(3);
+
+    // one cell, then one value for both wires
+    type_into(&mut h, "P1.1 colour", "red");
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    let doc = &h.state().assembly_docs[&k];
+    assert_eq!(doc.undo_label(), Some("Change Colour of W1 P1.1"));
+    h.get_by_label("Select All Wires").click();
+    h.run_steps(3);
+    type_into(&mut h, "P1.2 cross-section", "0,35");
+    // leaving the cell by a click that selects something else takes the text
+    h.get_by_label("Cable W1").click();
+    h.run_steps(3);
+    let doc = &h.state().assembly_docs[&k];
+    assert_eq!(
+        doc.undo_label(),
+        Some("Change Cross-section of 2 Wires of W1")
+    );
+    let areas: Vec<_> = doc
+        .harness_read(w1)
+        .unwrap()
+        .wires
+        .iter()
+        .map(|w| w.area)
+        .collect();
+    assert_eq!(areas, [350_000, 350_000]);
+    assert_eq!(value(&h, "P1.1 cross-section"), "0.35");
+    let runs = doc.cable_runs();
+    let colours = runs[0].strands.iter().map(|s| s.colour.as_str());
+    assert_eq!(
+        colours.filter(|c| *c == "red").count(),
+        1,
+        "the 3D view takes it"
+    );
+
+    // refused: the reason is said, the value stays
+    type_into(&mut h, "Harness length", "long");
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    assert!(h.query_by_label_contains("is not a length").is_some());
+    assert_eq!(value(&h, "Harness length"), "");
+    type_into(&mut h, "Harness length", "120");
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+
+    assert_eq!(std::fs::read(&file).unwrap(), before, "nothing written yet");
+    let doc = h.state_mut().assembly_docs.get_mut(&k).unwrap();
+    assert!(doc.is_dirty());
+    doc.save().unwrap();
+    assert!(!doc.is_dirty());
+    let saved = read_harness(&file).unwrap();
+    assert_eq!(saved.length, 12_000_000_000);
+    assert_eq!(&saved, doc.harness_read(w1).unwrap());
+
+    // back over the save: modified again, and saving writes the older content
+    doc.undo();
+    assert!(doc.is_dirty());
+    doc.refresh(true);
+    doc.save().unwrap();
+    assert_eq!(read_harness(&file).unwrap().length, 0);
+}
+
+#[test]
+fn wires_are_added_and_removed() {
+    let (mut app, k, ends) = joined("hn-wires");
+    let doc = app.assembly_docs.get_mut(&k).unwrap();
+    doc.sel_connectors = ends.to_vec();
+    doc.connect_with_harness().unwrap();
+    let w1 = doc.sel_harness.as_ref().unwrap().harness;
+    let mut wires: Vec<_> = doc.harness_read(w1).unwrap().wires.clone();
+    wires.sort_by_key(|w| w.signal != "VIN");
+    doc.sel_harness.as_mut().unwrap().wires = vec![wires[0].id];
+    doc.delete_in_harness().unwrap();
+    assert_eq!(doc.harness_read(w1).unwrap().wires.len(), 1);
+    let new = doc
+        .add_wire(w1, wires[0].from.clone(), wires[0].to.clone())
+        .unwrap();
+    assert_eq!(doc.undo_label(), Some("Add Wire to W1"));
+    let h = doc.harness_read(w1).unwrap();
+    let w = h.wires.iter().find(|w| w.id == new).unwrap();
+    assert_eq!(w.signal, "VIN", "named after the net");
+    let same = wires[0].from.clone();
+    let why = doc.add_wire(w1, same.clone(), same).unwrap_err();
+    assert!(why.contains("same pin"), "{why}");
+    doc.undo();
+    doc.undo();
+    let mut back = doc.harness_read(w1).unwrap().wires.clone();
+    back.sort_by_key(|w| w.signal != "VIN");
+    assert_eq!(back, wires);
+}
+
+#[test]
+fn a_harness_file_changed_by_another_program_is_not_written_over() {
+    let (mut app, k, ends) = joined("hn-other");
+    let doc = app.assembly_docs.get_mut(&k).unwrap();
+    doc.sel_connectors = ends.to_vec();
+    doc.connect_with_harness().unwrap();
+    doc.save().unwrap();
+    let w1 = doc.sel_harness.as_ref().unwrap().harness;
+    let file = doc.dir().join("Harnesses/W1.TrHar");
+    let mut other = read_harness(&file).unwrap();
+    other.note = "from elsewhere".into();
+    std::fs::write(&file, other.to_text().unwrap()).unwrap();
+    let wire = other.wires[0].id;
+    doc.set_wires(
+        w1,
+        &[wire],
+        tr_ui::assembly_harness_edit::Col::Colour,
+        "blue",
+    )
+    .unwrap();
+    let why = doc.save().unwrap_err();
+    assert!(why.contains("changed by another program"), "{why}");
+    assert!(doc.is_dirty());
+    doc.refresh(true);
+    assert_eq!(
+        doc.harness_read(w1)
+            .unwrap()
+            .wires
+            .iter()
+            .filter(|w| w.colour == "blue")
+            .count(),
+        1
+    );
+    assert_eq!(read_harness(&file).unwrap(), other);
+    // as the message says
+    doc.undo();
+    doc.refresh(true);
+    assert_eq!(doc.harness_read(w1).unwrap(), &other);
+    doc.set_wires(
+        w1,
+        &[wire],
+        tr_ui::assembly_harness_edit::Col::Colour,
+        "blue",
+    )
+    .unwrap();
+    doc.save().unwrap();
+    let now = read_harness(&file).unwrap();
+    assert_eq!(
+        (now.note.as_str(), doc.is_dirty()),
+        ("from elsewhere", false)
+    );
 }

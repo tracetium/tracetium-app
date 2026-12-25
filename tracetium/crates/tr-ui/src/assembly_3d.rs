@@ -429,6 +429,13 @@ impl Assembly3d {
             let runs = doc.cable_runs();
             self.cables.update(doc.assembly(), runs, &self.solids)
         };
+        if self.cables.failed() {
+            self.notes.push((
+                "The search for the ways of the cables failed".into(),
+                "No cable is drawn. They are laid again after the next change of the assembly."
+                    .into(),
+            ));
+        }
         for t in self.cables.tubes().iter().filter(|t| !t.free) {
             self.notes.push(if !t.via.is_empty() {
                 (
