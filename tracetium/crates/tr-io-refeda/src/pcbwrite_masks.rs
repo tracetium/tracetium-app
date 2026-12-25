@@ -337,7 +337,7 @@ fn rule_value(v: Option<Coord>) -> crate::Result<i32> {
 }
 
 /// The geometry block of a framed pad record, cut to its stored length.
-fn pad_geometry(r: &mut [u8]) -> crate::Result<&mut [u8]> {
+pub(super) fn pad_geometry(r: &mut [u8]) -> crate::Result<&mut [u8]> {
     let at = pad_geometry_offset(r)?;
     let n = u32_at(r, at - 4)?;
     at.checked_add(n)
@@ -403,6 +403,7 @@ pub(super) fn added_sides_difference(a: &Board, b: &Board, orig: &Board) -> Opti
 /// [`new_pad_record`]); `None` = the file has no such pad.
 pub(super) fn pad_source(
     p: &tr_model::Pad,
+    recs: &[&[u8]],
     orig: &Board,
     map: &crate::pcbdoc::SourceMap,
 ) -> crate::Result<Option<(usize, bool)>> {
@@ -421,10 +422,15 @@ pub(super) fn pad_source(
             && q.solder_mask == p.solder_mask
             && q.paste_mask == p.paste_mask
             && q.clearance == p.clearance
-            && q.connect == p.connect
+            && (q.connect, q.connect_detail) == (p.connect, p.connect_detail)
+            && q.layer_connects == p.layer_connects
             && !q.flags.keepout
     };
-    let rec_of = |q: &tr_model::Pad| map.recs.get(&tr_model::ObjectId::from(q.id).0).map(|r| r.1);
+    // a record whose own polygon connection cannot be read is no pattern: the new pad would get it
+    let rec_of = |q: &tr_model::Pad| {
+        let ix = map.recs.get(&tr_model::ObjectId::from(q.id).0)?.1;
+        crate::own_connect::pad_can_be_copied(recs.get(ix)?).then_some(ix)
+    };
     // the sides of the masks go with a copied pad: a record whose sides differ in another way is no source for it, or
     // the new pad would get or lose the paste or the opening of one side
     let sides = p.mask_sides();

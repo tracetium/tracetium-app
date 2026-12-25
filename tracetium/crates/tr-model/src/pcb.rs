@@ -306,6 +306,37 @@ pub enum ConnectStyle {
     NoConnect,
 }
 
+/// What a connection set on a pad or via itself says beyond its [`ConnectStyle`] (Q-438). Pours read it; inner planes
+/// follow the rules only. The default says nothing: the spoke angle and a closed gap then come from the rules.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub struct ConnectDetail {
+    /// Spoke angle in degrees in the land's frame (RefEDA stores 45 or 90); `None` = the angle of the rule.
+    pub angle: Option<Angle>,
+    /// Conductors Auto: one conductor in the middle of every edge of the land instead of the style's `entries` at the
+    /// angle. The value is the Min Distance between conductors, 0 = none.
+    pub auto: Option<Coord>,
+    /// Width of the closed gap around a [`ConnectStyle::NoConnect`] land; `None` = the clearance rule.
+    pub closed_gap: Option<Coord>,
+}
+
+/// A pour connection set on a pad itself for some of its layers.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct LayerConnect {
+    pub style: ConnectStyle,
+    pub detail: ConnectDetail,
+}
+
+/// Pour connections a pad with its own shape per layer has per layer (Q-438). A layer without one follows the rules.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct LayerConnects {
+    pub top: Option<LayerConnect>,
+    /// Every inner layer that `inner` does not name.
+    pub mid: Option<LayerConnect>,
+    pub bottom: Option<LayerConnect>,
+    /// Copper index → connection.
+    pub inner: BTreeMap<u8, LayerConnect>,
+}
+
 /// Pad stack: which layers carry copper and with which shape.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum PadStack {
@@ -339,6 +370,12 @@ pub struct Pad {
     pub clearance: Option<Coord>,
     /// Per-pad pour connection override.
     pub connect: Option<ConnectStyle>,
+    /// The rest of that override; the default without one.
+    #[serde(default)]
+    pub connect_detail: ConnectDetail,
+    /// Overrides per layer; they are read where `connect` is `None`.
+    #[serde(default)]
+    pub layer_connects: LayerConnects,
     pub flags: PrimFlags,
     /// What the masks above cannot say: the difference between top and bottom. Read it with [`Pad::mask_sides`].
     #[serde(default)]
@@ -371,6 +408,19 @@ impl MaskSides {
 }
 
 impl Pad {
+    /// The pad's own pour connection on copper layer `index` of a board with `copper_count` layers (`None` = rules).
+    pub fn connect_on(&self, index: u8, copper_count: u8) -> Option<LayerConnect> {
+        if let Some(style) = self.connect {
+            let detail = self.connect_detail;
+            return Some(LayerConnect { style, detail });
+        }
+        let own = &self.layer_connects;
+        match index {
+            0 => own.top,
+            i if i + 1 == copper_count => own.bottom,
+            i => own.inner.get(&i).copied().or(own.mid),
+        }
+    }
     /// The difference between the sides that still counts with the pad's masks as they are now.
     pub fn mask_sides(&self) -> MaskSides {
         let manual =
@@ -551,6 +601,12 @@ pub struct Via {
     /// phase 5). `None` = a free via. A via with an owner moves, turns, flips and goes with its component.
     #[serde(default)]
     pub component: Option<ComponentId>,
+    /// Per-via pour connection override, like [`Pad::connect`].
+    #[serde(default)]
+    pub connect: Option<ConnectStyle>,
+    /// The rest of that override; the default without one.
+    #[serde(default)]
+    pub connect_detail: ConnectDetail,
 }
 
 impl Via {
@@ -1084,4 +1140,59 @@ pub struct EmbeddedModel {
     pub dz: Coord,
     /// Index of the data stream in the file (`None` = record without data).
     pub stream: Option<u32>,
+}
+
+/// Mirror a pad shape about its own local x = 0 (the pad-local half of a flip): offset x negated, chamfered corner bits
+/// swapped left ↔ right (bit 0 top-left ↔ bit 1 top-right, bit 2 bottom-left ↔ bit 3 bottom-right), custom contours
+/// mirrored (orientation kept by `mirrored_x`).
+pub fn mirror_pad_local(s: &mut PadShape) {
+    match s {
+        PadShape::Simple { kind, offset, .. } => {
+            offset.x = -offset.x;
+            if let PadShapeKind::Chamfered { corners, .. } = kind {
+                let c = *corners;
+                *corners = (c & !0x0f)
+                    | ((c & 0x01) << 1)
+                    | ((c & 0x02) >> 1)
+                    | ((c & 0x04) << 1)
+                    | ((c & 0x08) >> 1);
+            }
+        }
+        PadShape::Custom { shape } => {
+            *shape = Shape {
+                outer: shape.outer.mirrored_x(0),
+                holes: shape.holes.iter().map(|h| h.mirrored_x(0)).collect(),
+            };
+        }
+    }
+}
+
+/// Mirror a pad shape's local frame in Y ((x, y) → (x, −y)): offset, chamfered corners (top ↔ bottom), custom
+/// contour. Used by `flip_component` since 0.13.1 (pad rotation 180° − θ, RefEDA's form); [`mirror_pad_local`] is the
+/// X variant.
+pub fn mirror_pad_local_y(s: &mut PadShape) {
+    match s {
+        PadShape::Simple { kind, offset, .. } => {
+            offset.y = -offset.y;
+            if let PadShapeKind::Chamfered { corners, .. } = kind {
+                let c = *corners;
+                *corners = (c & !0x0f)
+                    | ((c & 0x01) << 2)
+                    | ((c & 0x04) >> 2)
+                    | ((c & 0x02) << 2)
+                    | ((c & 0x08) >> 2);
+            }
+        }
+        PadShape::Custom { shape } => {
+            // My = R(180°) · Mx
+            *shape = Shape {
+                outer: shape.outer.mirrored_x(0).rotated(Point::ORIGIN, 180.0),
+                holes: shape
+                    .holes
+                    .iter()
+                    .map(|h| h.mirrored_x(0).rotated(Point::ORIGIN, 180.0))
+                    .collect(),
+            };
+        }
+    }
 }

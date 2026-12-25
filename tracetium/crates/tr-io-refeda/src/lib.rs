@@ -9,6 +9,7 @@
 
 pub mod blank;
 pub mod outjob;
+mod own_connect;
 pub mod pcbdoc;
 mod pcbdoc_dims;
 mod pcbdoc_follow;

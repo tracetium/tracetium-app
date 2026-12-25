@@ -1144,7 +1144,7 @@ impl Board {
 
     /// Plane connection of a pad (since 0.5.0, LOUT request 16b/d): the highest-priority `PlaneConnectFull` rule
     /// (else `PlaneConnect`) matching the pad's net / classes / component. `Pad::connect` is a POUR override only –
-    /// planes always follow the rules. Default when no rule matches: relief 10 mil spokes, 4 entries, 10 mil gap,
+    /// planes always follow the rules (measured in RefEDA, Q-438). Default when no rule matches: relief 10 mil spokes, 4 entries, 10 mil gap,
     /// 20 mil expansion (RefEDA's default rule).
     pub fn plane_connection_pad(&self, pad: &Pad) -> PlaneConnection {
         let comp = pad
@@ -1706,6 +1706,8 @@ impl BoardBuilder {
             paste_mask: Expansion::FromRules,
             clearance: None,
             connect: None,
+            connect_detail: ConnectDetail::default(),
+            layer_connects: LayerConnects::default(),
             flags: PrimFlags::default(),
             read_sides: Default::default(),
         });
@@ -1741,6 +1743,8 @@ impl BoardBuilder {
             paste_mask: Expansion::None,
             clearance: None,
             connect: None,
+            connect_detail: ConnectDetail::default(),
+            layer_connects: LayerConnects::default(),
             flags: PrimFlags::default(),
             read_sides: Default::default(),
         });
@@ -1847,6 +1851,8 @@ impl BoardBuilder {
             tented_bottom: false,
             flags: PrimFlags::default(),
             component: None,
+            connect: None,
+            connect_detail: ConnectDetail::default(),
         });
         // a new via follows the board's SolderMaskExpansion rule tenting (RefEDA; since 0.17.0)
         let t = self.b.vias.get(id).map(|v| self.b.via_tenting_by_rule(v));
@@ -2749,6 +2755,12 @@ impl BoardBuilder {
                         *rotation = norm_deg(-*rotation);
                     }
                 }
+                let own = &mut x.layer_connects;
+                std::mem::swap(&mut own.top, &mut own.bottom);
+                own.inner = std::mem::take(&mut own.inner)
+                    .into_iter()
+                    .map(|(k, v)| (n.saturating_sub(1).saturating_sub(k), v))
+                    .collect();
                 match &mut x.stack {
                     PadStack::Smd { layer, shape } => {
                         *layer = layer.flipped(n);
@@ -3094,61 +3106,6 @@ impl ObjDesc {
             ObjKind::Polygon => "Polygon",
             ObjKind::Text => "Text",
             _ => "Object",
-        }
-    }
-}
-
-/// Mirror a pad shape about its own local x = 0 (the pad-local half of a flip): offset x negated, chamfered corner bits
-/// swapped left ↔ right (bit 0 top-left ↔ bit 1 top-right, bit 2 bottom-left ↔ bit 3 bottom-right), custom contours
-/// mirrored (orientation kept by `mirrored_x`).
-pub fn mirror_pad_local(s: &mut PadShape) {
-    match s {
-        PadShape::Simple { kind, offset, .. } => {
-            offset.x = -offset.x;
-            if let PadShapeKind::Chamfered { corners, .. } = kind {
-                let c = *corners;
-                *corners = (c & !0x0f)
-                    | ((c & 0x01) << 1)
-                    | ((c & 0x02) >> 1)
-                    | ((c & 0x04) << 1)
-                    | ((c & 0x08) >> 1);
-            }
-        }
-        PadShape::Custom { shape } => {
-            *shape = Shape {
-                outer: shape.outer.mirrored_x(0),
-                holes: shape.holes.iter().map(|h| h.mirrored_x(0)).collect(),
-            };
-        }
-    }
-}
-
-/// Mirror a pad shape's local frame in Y ((x, y) → (x, −y)): offset, chamfered corners (top ↔ bottom), custom
-/// contour. Used by `flip_component` since 0.13.1 (pad rotation 180° − θ, RefEDA's form); [`mirror_pad_local`] is the
-/// X variant.
-pub fn mirror_pad_local_y(s: &mut PadShape) {
-    match s {
-        PadShape::Simple { kind, offset, .. } => {
-            offset.y = -offset.y;
-            if let PadShapeKind::Chamfered { corners, .. } = kind {
-                let c = *corners;
-                *corners = (c & !0x0f)
-                    | ((c & 0x01) << 2)
-                    | ((c & 0x04) >> 2)
-                    | ((c & 0x02) << 2)
-                    | ((c & 0x08) >> 2);
-            }
-        }
-        PadShape::Custom { shape } => {
-            // My = R(180°) · Mx
-            *shape = Shape {
-                outer: shape.outer.mirrored_x(0).rotated(Point::ORIGIN, 180.0),
-                holes: shape
-                    .holes
-                    .iter()
-                    .map(|h| h.mirrored_x(0).rotated(Point::ORIGIN, 180.0))
-                    .collect(),
-            };
         }
     }
 }
