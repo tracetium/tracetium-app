@@ -4104,6 +4104,23 @@ mbcollide_ok = (_mcl_file and _mcl_shot and _mcl_read_only and umcl.get("ok") is
 print("Q-237 mbcollide", mbcollide_ok, umcl.get("steps_done"), "/", umcl.get("steps_total"), "placements", [b[:2] for b in _mcl_boards], "file", _mcl_file, "screenshot", _mcl_shot, len(_mcl_png), "boards unchanged", _mcl_read_only, file=sys.stderr)
 sheets_ok = sheets_ok and mbcollide_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and mbcollide_ok")
+# QUEUE Q-237: mbcable – a cable without room between two boards is named as a collision, with room there is none (both
+# asserted by the script). Here: Stack.TrMbd has the harness W1 and MB2 at [5, 0, 40 mm]; the screenshot is a PNG file
+umcb = json.load(open(os.path.join(sys.argv[6], "ui_script_mbcable.json")))
+_mcb_dir = os.path.join(sys.argv[6], "sample_mbcable")
+try:
+    _mcb = json.loads(open(os.path.join(_mcb_dir, "Stack.TrMbd"), "rb").read().decode("utf-8", "replace"))
+except (OSError, ValueError):
+    _mcb = {}
+_mcb_at = [(b.get("transform") or {}).get("origin") for b in _mcb.get("boards", []) if b.get("designator") == "MB2"]
+_mcb_file = _mcb_at == [[500000000, 0, 4000000000]] and [h.get("designator") for h in _mcb.get("harnesses", [])] == ["W1"]
+_mcb_png_path = os.path.join(_mcb_dir, "mbcable.png")
+_mcb_png = open(_mcb_png_path, "rb").read() if os.path.exists(_mcb_png_path) else b""
+_mcb_shot = _mcb_png[:8] == b"\x89PNG\r\n\x1a\n" and len(_mcb_png) > 5000
+mbcable_ok = _mcb_file and _mcb_shot and umcb.get("ok") is True and umcb.get("steps_done") == umcb.get("steps_total")
+print("Q-237 mbcable", mbcable_ok, umcb.get("steps_done"), "/", umcb.get("steps_total"), "MB2", _mcb_at, "file", _mcb_file, "screenshot", _mcb_shot, len(_mcb_png), file=sys.stderr)
+sheets_ok = sheets_ok and mbcable_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and mbcable_ok")
 # QUEUE R-Q-115 (review S1-1): rq115 – the via placed with 0.65 / 0.35 mm typed is saved with exactly those sizes:
 # x / y (1000, 401.5748) mil (the click on the 0.1 mm snap grid), diameter 255906, hole 137795 (1e-4 mil)
 urq115 = json.load(open(os.path.join(sys.argv[6], "ui_script_rq115.json")))

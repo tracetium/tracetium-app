@@ -4,18 +4,24 @@
 //! The solids are those the 3D view draws. Parts of ONE board against each other are the business of that board's own
 //! rule check. Two connectors joined by a Direct connection are meant to be inside each other. A part without a 3D
 //! model has no shape and is not checked; the view says how many there are.
+//!
+//! A cable looks for its own way around everything ([`crate::assembly_cables`]) and follows a moved board, so it stops
+//! no board. Where there is no way, [`of_cables`] says what it runs into.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, Mutex};
 
-use tr_3d::collide::{overlap, Box3, Overlap, Solid};
+use tr_3d::collide::{self, overlap, tube_overlap, tubes_overlap, Box3, Overlap, Solid, Tube};
 use tr_3d::geom::{v3, Transform as Place};
+use tr_3d::route::{GAP, LEAD};
 use tr_model::assembly::{Assembly, Axis, ConnectionKind, Transform, ROTATION_ONE};
+use tr_model::assembly_tubes::RunId;
 use tr_model::our_id::OurId;
 use tr_model::units::{Coord, UNITS_PER_MM};
 use tr_out::assembly::natural_cmp;
 
+use crate::assembly_cables::{Cables, Tube as Cable};
 use crate::assembly_doc::AssemblyDoc;
 use crate::view3d::Scene3d;
 
@@ -53,12 +59,15 @@ impl BoardSolids {
     }
 }
 
-/// A board or a part of it.
+/// What can run into something.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Thing {
-    pub board: OurId,
-    /// The designator; `None` is the board itself.
-    pub part: Option<String>,
+pub enum Thing {
+    /// A board entry, or its part with this designator.
+    Board(OurId, Option<String>),
+    /// A cable and its name.
+    Cable(RunId, String),
+    /// Nothing is hit, there is only no room: what a cable without a free way may say.
+    NoWay,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -98,10 +107,8 @@ pub(crate) fn place(t: &Transform) -> Place {
 impl Setup {
     pub fn new(asm: &Assembly, boards: Vec<Placed>) -> Setup {
         let thing = |id: OurId| {
-            asm.connector(id).map(|c| Thing {
-                board: c.board(),
-                part: Some(c.designator.clone()),
-            })
+            asm.connector(id)
+                .map(|c| Thing::Board(c.board(), Some(c.designator.clone())))
         };
         let mated = asm
             .connections()
@@ -138,10 +145,7 @@ impl Setup {
                 if !near {
                     continue;
                 }
-                let thing = |p: &Placed, name: &Option<String>| Thing {
-                    board: p.id,
-                    part: name.clone(),
-                };
+                let thing = |p: &Placed, name: &Option<String>| Thing::Board(p.id, name.clone());
                 let pair = (thing(a, name_a), thing(b, name_b));
                 if self.mated.contains(&pair) {
                     continue;
@@ -263,20 +267,141 @@ fn collisions(found: BTreeMap<(Thing, Thing), Overlap>) -> Vec<Collision> {
             depth: o.depth,
         })
         .collect();
-    let by_name = |a: &Thing, b: &Thing| match (&a.part, &b.part) {
-        (Some(a), Some(b)) => natural_cmp(a, b),
-        (a, b) => a.is_some().cmp(&b.is_some()),
+    let by_name = |a: &Thing, b: &Thing| match (a, b) {
+        (Thing::Board(_, Some(a)), Thing::Board(_, Some(b)))
+        | (Thing::Cable(_, a), Thing::Cable(_, b)) => natural_cmp(a, b),
+        _ => rank(a).cmp(&rank(b)),
     };
     v.sort_by(|x, y| by_name(&x.a, &y.a).then_with(|| by_name(&x.b, &y.b)));
     v
 }
 
-/// `MB1 U3`, or `MB1` for the board itself.
+/// Boards before parts before cables.
+fn rank(t: &Thing) -> u8 {
+    match t {
+        Thing::Board(_, None) => 0,
+        Thing::Board(_, Some(_)) => 1,
+        Thing::Cable(..) => 2,
+        Thing::NoWay => 3,
+    }
+}
+
+/// `tube` without the first `by` mm at its end `k` (0 or 1), along its middle.
+fn shortened(tube: &Tube, k: usize, by: f64) -> Tube {
+    let mut points = tube.points.clone();
+    if k == 0 {
+        points.reverse();
+    }
+    let mut left = by;
+    while let [.., b, a] = points[..] {
+        let len = (b - a).len();
+        points.pop();
+        if len > left {
+            points.push(a + (b - a) * (left / len));
+            break;
+        }
+        left -= len;
+    }
+    if k == 0 {
+        points.reverse();
+    }
+    Tube {
+        points,
+        radius: tube.radius,
+    }
+}
+
+/// What the cables without a free way run into; a cable that only has too little room says so, so every one of them
+/// is named. `into`: board and designator of the connectors at the two ends of each cable. Its round end is in its
+/// own connector and board where it leaves them, that much of it does not count for these two. Close to a shared
+/// connector two cables may lie on each other.
+pub(crate) fn of_cables(
+    cables: &[Cable],
+    boards: &[Placed],
+    into: &[[Option<(OurId, String)>; 2]],
+) -> Vec<Collision> {
+    let places: Vec<Place> = boards.iter().map(|b| place(&b.transform)).collect();
+    let tubes: Vec<Tube> = cables
+        .iter()
+        .map(|c| Tube {
+            points: c.points.iter().map(|p| v3(p[0], p[1], p[2])).collect(),
+            radius: c.radius,
+        })
+        .collect();
+    let near = |i: usize, k: usize, by: f64| {
+        let p = [tubes[i].points.first(), tubes[i].points.last()][k].copied()?;
+        Some(Box3 { min: p, max: p }.grown(by))
+    };
+    let thing = |i: usize| Thing::Cable(cables[i].id, cables[i].name.clone());
+    let mut all = Vec::new();
+    for (i, tube) in tubes.iter().enumerate() {
+        if cables[i].free {
+            continue;
+        }
+        for (b, at) in boards.iter().zip(&places) {
+            let mut found = BTreeMap::new();
+            for (part, solid) in &b.solids.solids {
+                let mut open = tube.clone();
+                for (k, end) in into[i].iter().enumerate() {
+                    let own = |c: &(OurId, String)| {
+                        c.0 == b.id && part.as_ref().is_none_or(|p| *p == c.1)
+                    };
+                    if end.as_ref().is_some_and(own) {
+                        open = shortened(&open, k, tube.radius + GAP);
+                    }
+                }
+                let o = tube_overlap(&open, collide::Placed { solid, at }, &[]);
+                let Some(o) = o else { continue };
+                let deepest = found
+                    .entry((thing(i), Thing::Board(b.id, part.clone())))
+                    .or_insert(o);
+                if o.depth > deepest.depth {
+                    *deepest = o;
+                }
+            }
+            all.extend(collisions(found));
+        }
+        let mut found = BTreeMap::new();
+        for (k, other) in tubes.iter().enumerate() {
+            // two cables without a way are compared once
+            if k == i || (k < i && !cables[k].free) {
+                continue;
+            }
+            // as wide as the search for a way leaves it alone
+            let wide = 3.0 * tube.radius.max(other.radius) + LEAD;
+            let mut shared = Vec::new();
+            for (x, y) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+                if cables[i].ends[x] == cables[k].ends[y] {
+                    shared.extend([near(i, x, wide), near(k, y, wide)].into_iter().flatten());
+                }
+            }
+            if let Some(o) = tubes_overlap(tube, other, &shared) {
+                found.insert((thing(i), thing(k)), o);
+            }
+        }
+        all.extend(collisions(found));
+        let named = all.iter().any(|c| [&c.a, &c.b].contains(&&thing(i)));
+        if !named {
+            let middle = cables[i].points.get(cables[i].points.len() / 2);
+            all.push(Collision {
+                a: thing(i),
+                b: Thing::NoWay,
+                at: middle.map_or([0.0; 3], |p| p.map(|v| v as f32)),
+                depth: 0.0,
+            });
+        }
+    }
+    all
+}
+
+/// `MB1 U3`, `MB1 board`, `cable W1`.
 pub fn thing_text(asm: &Assembly, t: &Thing) -> String {
-    let board = asm.board(t.board).map_or("?", |b| b.designator.as_str());
-    match &t.part {
-        Some(p) => format!("{board} {p}"),
-        None => format!("{board} board"),
+    let board = |id| asm.board(id).map_or("?", |b| b.designator.as_str());
+    match t {
+        Thing::Board(id, Some(p)) => format!("{} {p}", board(*id)),
+        Thing::Board(id, None) => format!("{} board", board(*id)),
+        Thing::Cable(_, name) => format!("cable {name}"),
+        Thing::NoWay => "no free way".into(),
     }
 }
 
@@ -344,16 +469,17 @@ pub fn line(
     ui: &mut egui::Ui,
     asm: &Assembly,
     checker: &Checker,
+    cables: &Cables,
     unchecked: &[String],
 ) -> Option<Collision> {
     let mut clicked = None;
-    let found = checker.found();
+    let found: Vec<&Collision> = checker.found().iter().chain(cables.found()).collect();
     ui.horizontal(|ui| {
-        if checker.running() {
+        if checker.running() || cables.running() {
             ui.weak("Looking for collisions…");
             return;
         }
-        if checker.failed {
+        if checker.failed || cables.failed() {
             ui.colored_label(
                 ui.visuals().warn_fg_color,
                 "The search for collisions failed",
@@ -368,13 +494,19 @@ pub fn line(
             )
             .on_hover_text(
                 "Boards and parts that run into each other, drawn red. Two connectors joined by a Direct connection \
-                 may be inside each other. Overlaps up to 0.1 mm count as touching.",
+                 may be inside each other. A cable goes around everything by itself and is listed when it finds no way. \
+                 Overlaps up to 0.1 mm count as touching.",
             );
         }
         let mut entry = |ui: &mut egui::Ui, c: &Collision| {
             let hit = ui
                 .link(collision_text(asm, c))
-                .on_hover_text(format!("{:.2} mm deep – click shows it", c.depth))
+                .on_hover_text(match c.b {
+                    Thing::NoWay => {
+                        format!("It needs {GAP} mm of room on every side – click shows the cable")
+                    }
+                    _ => format!("{:.2} mm deep – click shows it", c.depth),
+                })
                 .clicked();
             if hit {
                 clicked = Some(c.clone());
@@ -540,8 +672,11 @@ mod tests {
         // 6.6 mm of part and board on both sides, 0.1 mm count as touching
         assert!((at - z(13.1)).abs() <= STEP, "{at}");
         assert_eq!(
-            (c.a.part.as_deref(), c.b.part.as_deref()),
-            (Some("J7"), Some("J1"))
+            (c.a, c.b),
+            (
+                Thing::Board(id, Some("J7".into())),
+                Thing::Board(s.boards[0].id, Some("J1".into()))
+            )
         );
         assert_eq!(s.stopped(id, Axis::Z, z(13.2)), None);
         assert_eq!(s.stopped(id, Axis::Z, z(-40.0)), None);
@@ -553,6 +688,97 @@ mod tests {
         // a board that is in another one is not held
         s.boards[1].transform.origin = [0, z(40.0), z(10.0)];
         assert_eq!(s.stopped(id, Axis::X, z(5.0)), None);
+    }
+
+    /// Cables from J1 to J7 of two boards that stand apart, straight through what is in between.
+    #[test]
+    fn a_cable_without_a_way_names_what_it_runs_into() {
+        let (asm, s) = sandwich(30, false);
+        let ends: Vec<OurId> = s
+            .boards
+            .iter()
+            .map(|b| {
+                let c = asm.connectors().find(|c| c.board() == b.id);
+                c.unwrap().id()
+            })
+            .collect();
+        let into = [("J1", 0), ("J7", 1)].map(|(d, b)| Some((s.boards[b].id, d.to_string())));
+        let cable = |name: &str, points: &[[f64; 3]], free: bool| Cable {
+            id: RunId {
+                harness: ends[0],
+                connectors: [ends[0], ends[1]],
+            },
+            name: name.into(),
+            ends: [ends[0], ends[1]],
+            points: points.to_vec(),
+            radius: 1.0,
+            via: vec![],
+            free,
+        };
+        let said = |cables: &[Cable]| -> Vec<String> {
+            let into = vec![into.clone(); cables.len()];
+            let v = of_cables(cables, &s.boards, &into);
+            v.iter().map(|c| collision_text(&asm, c)).collect()
+        };
+        let none: Vec<String> = vec![];
+        // from the top of J1 (z 6.6) up to J7 (z 23.4): the connectors are its own
+        let up = [[10.0, 20.0, 6.6], [10.0, 20.0, 23.4]];
+        assert_eq!(said(&[cable("W1", &up, false)]), ["cable W1 – no free way"]);
+        // a wire soldered to its board starts on it; far from its ends the board counts
+        let away = [[30.0, 5.0, 1.6], [30.0, 5.0, 15.0]];
+        assert_eq!(
+            said(&[cable("W1", &away, false)]),
+            ["cable W1 – no free way"]
+        );
+        // back into its own board and its own connector
+        let back = [away[0], [30.0, 5.0, 4.6], [30.0, 5.0, 0.8]];
+        assert_eq!(said(&[cable("W1", &back, false)]), ["cable W1 – MB1 board"]);
+        let own = [
+            up[0],
+            [10.0, 20.0, 12.0],
+            [2.0, 20.0, 12.0],
+            [2.0, 20.0, 4.0],
+            [20.0, 20.0, 4.0],
+        ];
+        assert_eq!(said(&[cable("W1", &own, false)]), ["cable W1 – MB1 J1"]);
+        let through = [
+            [10.0, 20.0, 6.6],
+            [10.0, 20.0, 15.0],
+            [35.0, 35.0, 15.0],
+            [35.0, 35.0, -15.0],
+            [70.0, 35.0, -15.0],
+            [70.0, 20.0, 24.0],
+        ];
+        assert_eq!(
+            said(&[cable("W1", &through, false)]),
+            ["cable W1 – MB1 board"]
+        );
+        // a cable that found its way is not looked at, but counts for one that did not
+        assert_eq!(said(&[cable("W1", &through, true)]), none);
+        let across = [[60.0, 35.0, 0.0], [60.0, 35.0, -15.0], [60.0, 0.0, -15.0]];
+        for free in [true, false] {
+            assert_eq!(
+                said(&[cable("W2", &through, free), cable("W10", &across, false)])
+                    .last()
+                    .map(String::as_str),
+                Some(if free {
+                    "cable W10 – cable W2"
+                } else {
+                    "cable W2 – cable W10"
+                })
+            );
+        }
+        // close to the connector they share two cables may touch, further out not
+        let short = [up[0], [10.0, 20.0, 12.0], [40.0, 60.0, 12.0]];
+        assert_eq!(
+            said(&[cable("W1", &up, true), cable("W2", &short, false)]),
+            ["cable W2 – no free way"]
+        );
+        let long = [up[0], [10.0, 20.0, 16.0], [40.0, 60.0, 16.0]];
+        assert_eq!(
+            said(&[cable("W1", &up, true), cable("W2", &long, false)]),
+            ["cable W2 – cable W1"]
+        );
     }
 
     /// A check that breaks off is reported and not started again and again for the same boards.

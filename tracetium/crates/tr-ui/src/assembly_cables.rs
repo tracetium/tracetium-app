@@ -19,7 +19,8 @@ use tr_model::assembly::Assembly;
 use tr_model::assembly_tubes::{Run, RunId};
 use tr_model::our_id::OurId;
 
-use crate::assembly_collide::{place, Placed};
+use crate::assembly_3d::COLLIDES;
+use crate::assembly_collide::{of_cables, place, Collision, Placed, Thing};
 use crate::view3d::{Camera, Part, Scene3d, Tri, TOP_BODY};
 
 /// Flat sides of a drawn wire.
@@ -172,8 +173,15 @@ impl Setup {
 pub struct Cables {
     of: Option<Setup>,
     tubes: Vec<Tube>,
-    running: Option<(Setup, Receiver<Vec<Tube>>)>,
+    /// What the cables without a free way run into.
+    found: Vec<Collision>,
+    /// The search broke off.
+    failed: bool,
+    running: Option<(Setup, Receiver<Laid>)>,
 }
+
+/// The cables and what those without a free way run into.
+type Laid = (Vec<Tube>, Vec<Collision>);
 
 impl Cables {
     /// Takes the ways found and starts looking when something has changed. `true`: [`Self::tubes`] are others.
@@ -190,14 +198,17 @@ impl Cables {
         let mut news = false;
         if let Some((setup, rx)) = self.running.take() {
             match rx.try_recv() {
-                Ok(tubes) => {
+                Ok((tubes, found)) => {
                     news = true;
-                    (self.of, self.tubes) = (Some(setup), tubes);
+                    (self.of, self.tubes, self.found) = (Some(setup), tubes, found);
+                    self.failed = false;
                 }
                 Err(TryRecvError::Empty) => self.running = Some((setup, rx)),
                 // the search broke off: not again until something changes
                 Err(TryRecvError::Disconnected) => {
                     self.tubes.clear();
+                    self.found.clear();
+                    self.failed = true;
                     self.of = Some(setup);
                     news = true;
                 }
@@ -216,15 +227,19 @@ impl Cables {
         } else if !self.tubes.is_empty() {
             // they would hang in the air where the boards were
             self.tubes.clear();
+            self.found.clear();
             news = true;
         }
         if now.runs.is_empty() {
             (self.of, self.running) = (Some(now), None);
+            self.failed = false;
         } else if self.running.is_none() {
             let (tx, rx) = std::sync::mpsc::channel();
             let setup = now.clone();
             std::thread::spawn(move || {
-                let _ = tx.send(setup.tubes());
+                let tubes = setup.tubes();
+                let found = of_cables(&tubes, &setup.boards, &setup.into);
+                let _ = tx.send((tubes, found));
             });
             self.running = Some((now, rx));
         }
@@ -235,11 +250,21 @@ impl Cables {
         &self.tubes
     }
 
+    /// What the cables without a free way run into; of the ways found last.
+    pub fn found(&self) -> &[Collision] {
+        &self.found
+    }
+
+    /// The search for the ways broke off: the cables are not looked at.
+    pub fn failed(&self) -> bool {
+        self.failed
+    }
+
     pub fn running(&self) -> bool {
         self.running.is_some()
     }
 
-    /// Adds the wires of every cable to `scene`, one [`Part`] per cable.
+    /// Adds the wires of every cable to `scene`, one [`Part`] per cable; one that runs into something is red.
     pub fn draw(&self, scene: &mut Scene3d) {
         let Some(setup) = self.of.as_ref().filter(|_| !self.tubes.is_empty()) else {
             return;
@@ -247,9 +272,12 @@ impl Cables {
         for (tube, run) in self.tubes.iter().zip(&setup.runs) {
             let line: Vec<V3> = tube.points.iter().map(|p| v3(p[0], p[1], p[2])).collect();
             let start = scene.tris.len();
+            let hits = |t: &Thing| matches!(t, Thing::Cable(id, _) if *id == tube.id);
+            let red = self.found.iter().any(|c| hits(&c.a) || hits(&c.b));
             for s in &run.strands {
                 let wire = strand(&line, s.offset, s.pins.map(|p| v3(p[0], p[1], p[2])));
-                sweep(&wire, s.radius, colour(&s.colour), &mut scene.tris);
+                let colour = if red { COLLIDES } else { colour(&s.colour) };
+                sweep(&wire, s.radius, colour, &mut scene.tris);
             }
             let mid = tube.points[tube.points.len() / 2];
             scene.parts.push(Part {
