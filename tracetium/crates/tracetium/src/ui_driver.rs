@@ -5404,14 +5404,14 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
             // F3 walks the rows in list order; each jump selects the culprits (a pad or a line of a component
             // selects the component) and makes the row's layer current when the board shows that layer
             for (what, prefix, selected, layer) in [
-                ("SMD to corner", "[SMD To Corner] 0.254 mm < 0.508 mm from the edge of Pad C1 (CORN) to the first corner of Track (CORN)", 3, "Copper(0)"),
+                ("SMD to corner", "[SMD To Corner] 0.254 mm < 0.508 mm from the edge of Pad C1 (CORN) to the end of Track (CORN)", 3, "Copper(0)"),
                 ("component clearance", "[Component Clearance] Component R1 to Component R2 0.152 mm < 0.254 mm", 2, "Copper(0)"),
                 ("SMD to plane", "[SMD To Plane] 5.080 mm > 2.540 mm of track from Pad S1 (PLN) to Via (PLN), which reaches the plane", 2, "Copper(0)"),
                 ("uncoupled length", "[Differential Pairs Routing] net D_P of pair D runs 7.400 mm without its partner > 2.540 mm", 1, "Copper(0)"),
                 ("mask sliver", "[Minimum Solder Mask Sliver] Pad M1 to Pad M2 0.051 mm < 0.203 mm", 2, "Copper(0)"),
                 ("silk to mask", "[Silk To Solder Mask Clearance] Track to Pad K1 0.025 mm < 0.102 mm", 2, "Overlay(Top)"),
                 ("silk to silk", "[Silk To Silk Clearance] Text \"T1\" to Track 0.000 mm < 0.127 mm", 2, "Overlay(Top)"),
-                ("net antenna", "[Net Antennae] Track (ANT) ends open, stub 3.810 mm > 0.000 mm", 1, "Copper(0)"),
+                ("net antenna", "[Net Antennae] Track (ANT) ends open, stub 3.302 mm > 0.000 mm", 1, "Copper(0)"),
                 ("SMD entry", "[SMD Entry] Track (ENTRY) leaves Pad E1 (ENTRY) through a long side of the pad", 2, "Copper(0)"),
             ] {
                 v.push(k(
