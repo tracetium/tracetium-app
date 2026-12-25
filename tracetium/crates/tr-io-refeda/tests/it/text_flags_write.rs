@@ -41,8 +41,8 @@ fn hidden(b: &Board) -> Vec<(TextId, bool)> {
     b.texts().iter().map(|t| (t.id, t.hidden)).collect()
 }
 
-/// The sample board with two more copies of its resistor: three components with a designator and a comment text.
-fn three_parts(path: &Path) -> Vec<u8> {
+/// The sample board with two more copies of its resistor: four components with a designator and a comment text.
+fn four_parts(path: &Path) -> Vec<u8> {
     tr_io_refeda::sample::write_sample_pcbdoc(path).unwrap();
     let sample = std::fs::read(path).unwrap();
     let (board, _) = read_pcbdoc_bytes("T", &sample).unwrap();
@@ -69,7 +69,7 @@ fn hiding_a_text_switches_only_its_own_component() {
     let dir = std::env::temp_dir().join(format!("tr-text-flags-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("T.PcbDoc");
-    let template = three_parts(&path);
+    let template = four_parts(&path);
     let (board, _) = read_pcbdoc_bytes("T", &template).unwrap();
     let (records, others) = split(&template);
     let components: Vec<ComponentId> = board.components().iter().map(|c| c.id).collect();
@@ -103,5 +103,5 @@ fn hiding_a_text_switches_only_its_own_component() {
         switched += 1;
     }
     let _ = std::fs::remove_dir_all(&dir);
-    assert_eq!(switched, 6, "designator and comment of three components");
+    assert_eq!(switched, 8, "designator and comment of four components");
 }

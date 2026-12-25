@@ -25,6 +25,8 @@ mod board_pick_list;
 mod board_props;
 pub mod board_report;
 pub mod board_select;
+mod board_text_place;
+mod board_text_size;
 pub mod boardops;
 pub mod closecmd;
 pub mod complinks;
@@ -1327,7 +1329,7 @@ fn end_board_drag(ui: &egui::Ui, doc: &str, lb: &mut project::LoadedBoard, auto_
             let file_grid = kicad::kicad_ext(doc).is_none();
             lb.ed.amend_last(|b| {
                 for (c, p, d, a) in &turns {
-                    b.rotate_component(*c, *p, *d);
+                    b.turn_component(*c, *p, *d);
                     if let Some(x) = b.component_mut(*c) {
                         x.rotation = *a;
                     }
@@ -2080,6 +2082,7 @@ fn set_title_block_date() {
 impl TracetiumApp {
     pub fn new() -> Self {
         set_title_block_date();
+        tr_model::auto_text::set_letters_of(board_text_size::letters);
         TracetiumApp {
             sheet_images: sheet_images::LoadedImages::new(),
             close_prompt: None,

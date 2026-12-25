@@ -18,6 +18,9 @@ use tr_model::{Board, BoardBuilder, ComponentId, NetId};
 
 #[path = "pcbdoc_board_regions.rs"]
 mod board_regions;
+#[path = "pcbdoc_component_strings.rs"]
+mod component_strings;
+use component_strings::ComponentStrings;
 #[path = "pcbdoc_pad_sides.rs"]
 mod pad_sides;
 
@@ -998,7 +1001,7 @@ pub fn read_pcbdoc_mapped(
 
     // components
     let mut comps: Vec<ComponentId> = Vec::new();
-    let mut comp_show: HashMap<ComponentId, (bool, bool)> = HashMap::new();
+    let mut comp_show: HashMap<ComponentId, ComponentStrings> = HashMap::new();
     for p in stream(&mut comp, "/Components6/Data")
         .map(|d| text_records(&d))
         .unwrap_or_default()
@@ -1069,15 +1072,7 @@ pub fn read_pcbdoc_mapped(
                 cm.kind = tr_model::ComponentKind::from_code(k);
             }
         }
-        comp_show.insert(
-            id,
-            (
-                p.get("NAMEON")
-                    .is_none_or(|v| !v.eq_ignore_ascii_case("FALSE")),
-                p.get("COMMENTON")
-                    .is_none_or(|v| !v.eq_ignore_ascii_case("FALSE")),
-            ),
-        );
+        comp_show.insert(id, ComponentStrings::of(&p));
         map.put(id, Rec::Components, comps.len());
         comps.push(id);
     }
@@ -1489,8 +1484,9 @@ pub fn read_pcbdoc_mapped(
             };
             // the component's NAMEON / COMMENTON switch its designator / comment text (byte-flagged ones)
             if let Some(o) = owner {
-                let (name_on, comment_on) = comp_show.get(&o).copied().unwrap_or((true, true));
-                t.hidden = (is_designator && !name_on) || (is_comment && !comment_on);
+                let strings = comp_show.get(&o).copied().unwrap_or_default();
+                t.hidden = strings.hide(is_designator, is_comment);
+                t.auto_place = strings.auto_place(t);
             }
             t.flags = flags(&h);
         }

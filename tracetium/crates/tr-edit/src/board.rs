@@ -332,7 +332,7 @@ impl BoardEditor {
                 .component(c)
                 .map(|x| x.position)
                 .unwrap_or_default();
-            b.rotate_component(c, at, deg);
+            b.turn_component(c, at, deg);
         }
         let changes = b.take_changes();
         self.board = b.build();
@@ -372,7 +372,7 @@ impl BoardEditor {
         let mut b = BoardBuilder::from_board(std::mem::replace(&mut self.board, empty));
         for c in comps {
             let own = b.board().component(c).map(|x| x.position.x);
-            b.flip_component(c, axis.or(own).unwrap_or(0));
+            b.turn_over_component(c, axis.or(own).unwrap_or(0));
         }
         let changes = b.take_changes();
         self.board = b.build();
@@ -392,30 +392,49 @@ impl BoardEditor {
     }
 
     fn flip_step(&mut self, ids: &[ObjectId], axis: Option<Coord>, label: &str) -> bool {
+        let before = self.unless_reversible(ids);
         if !self.flip(ids, axis) {
             return false;
         }
-        self.push(BoardTxn {
-            label: label.into(),
-            objects: ids.to_vec(),
-            op: BoardOp::Flip(axis),
-            snap: None,
-        });
+        self.push_turn(label, ids, BoardOp::Flip(axis), before);
         true
     }
 
     /// Rotate the selected components by `deg` (CCW, RefEDA Space = 90°) about their reference points, one step.
     pub fn rotate_by(&mut self, ids: &[ObjectId], deg: f64, label: &str) -> bool {
+        let before = self.unless_reversible(ids);
         if !self.rotate(ids, deg) {
             return false;
         }
+        self.push_turn(label, ids, BoardOp::Rotate(deg), before);
+        true
+    }
+
+    /// The board before a rotation or flip of `ids` that the inverse does not take back: strings with an automatic
+    /// place go to their place, wherever they stood before.
+    fn unless_reversible(&self, ids: &[ObjectId]) -> Option<Arc<Board>> {
+        let auto = |i: &ObjectId| self.board.has_auto_texts(tr_model::ComponentId(i.0));
+        ids.iter().any(auto).then(|| Arc::new(self.board.clone()))
+    }
+
+    fn push_turn(
+        &mut self,
+        label: &str,
+        ids: &[ObjectId],
+        op: BoardOp,
+        before: Option<Arc<Board>>,
+    ) {
+        let snap = before.map(|b| (b, Arc::new(self.board.clone())));
         self.push(BoardTxn {
             label: label.into(),
             objects: ids.to_vec(),
-            op: BoardOp::Rotate(deg),
-            snap: None,
+            op: if snap.is_some() {
+                BoardOp::Snapshot
+            } else {
+                op
+            },
+            snap,
         });
-        true
     }
 
     fn push(&mut self, t: BoardTxn) {
@@ -1401,6 +1420,10 @@ impl BoardEditor {
                 comp.designator = des;
                 let id = b.add_component_copy(&comp, &parts);
                 b.translate(id, offset);
+                // a PcbDoc needs both strings of a component; a KiCad footprint keeps its name without them
+                if tr_model::units::file_unit() == tr_model::units::FILE_UNIT_REFEDA {
+                    b.complete_component_texts(id);
+                }
                 out.push(id.into());
             }
             for (d, r) in dims {

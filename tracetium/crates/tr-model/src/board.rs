@@ -1984,6 +1984,7 @@ impl BoardBuilder {
             hidden: false,
             barcode: None,
             inverted: None,
+            auto_place: None,
         });
         id
     }

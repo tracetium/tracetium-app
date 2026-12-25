@@ -5,12 +5,14 @@
 //! process-wide state (environment variables, global setters) keeps its own file directly in tests/.
 
 mod assoc_dimension;
+mod auto_text_place;
 mod back_annotation;
 mod blank_docs;
 mod board_cutout_read;
 mod board_origin;
 mod board_shape_write;
 mod component_copy;
+mod component_names;
 mod drc_options_write;
 mod eco_bodies;
 mod eco_library_shapes;
@@ -52,4 +54,5 @@ mod smartunion;
 mod source_link;
 mod temp_files;
 mod text_flags_write;
+mod text_second_place;
 mod through_hole_paste;

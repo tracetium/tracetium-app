@@ -761,6 +761,9 @@ pub(crate) fn board_properties(
                             }
                         }
                     }
+                    if let Some(x) = board_text_place::rows(ui, board, &[c.id]) {
+                        change = Some(x);
+                    }
                     // Q-216 ph3: the connector's family and mating housings from the harness libraries in use
                     if let Some(v) = harness_use::connector_view(harness.0, harness.1, board, c) {
                         harness_use::connector_ui(ui, &v, id.0);
@@ -1463,6 +1466,14 @@ pub(crate) fn board_properties(
         }
         many => {
             ui.label(format!("{} objects selected", many.len()));
+            let comps: Vec<tr_model::ComponentId> = many
+                .iter()
+                .filter(|i| board.kind_of(**i) == Some(tr_model::ObjKind::Component))
+                .map(|i| tr_model::ComponentId(i.0))
+                .collect();
+            if comps.len() == many.len() {
+                return board_text_place::rows(ui, board, &comps);
+            }
             // common fields of a multi-selection: free tracks + arcs share Width / Layer / Net, vias share Diameter /
             // Hole / Net; mixed values show "*", a typed value applies to all of them as ONE undo step
             let tracks: Vec<&tr_model::Track> = many
