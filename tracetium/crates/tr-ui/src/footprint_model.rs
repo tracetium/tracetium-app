@@ -211,6 +211,7 @@ impl OpenProject {
                     file_name: &m.file_name,
                     place: *place,
                     outline: (x0, y0, x1, y1),
+                    height: mm(hi[2] as f64).max(0),
                 })
             }
             None if had == 0 => return Err(format!("{name} has no 3D model")),

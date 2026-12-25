@@ -11,6 +11,9 @@ use tr_model::units::Coord;
 /// Largest STEP file taken into a library.
 pub const MAX_STEP_BYTES: usize = 64 * 1024 * 1024;
 
+/// The highest a model may reach.
+const MAX_HEIGHT: Coord = 5000 * tr_model::units::UNITS_PER_MM;
+
 const LIST: &str = "/Library/Models/Data";
 const COUNT: &str = "/Library/Models/Header";
 const BODY: u8 = 12;
@@ -34,6 +37,8 @@ pub struct StepModel<'a> {
     pub place: ModelPlace,
     /// Outline of the placed model seen from above: x0, y0, x1, y1.
     pub outline: (Coord, Coord, Coord, Coord),
+    /// The highest point of the placed model above the board (0: nothing is above it).
+    pub height: Coord,
 }
 
 fn err(m: impl Into<String>) -> crate::Error {
@@ -142,11 +147,17 @@ pub fn footprint_model_bytes(
         new.extend(crate::pcblib::new_step_body(
             m.outline,
             Some((m.place.offset, m.place.rotation)),
+            m.height,
             &id,
             checksum,
             &file,
         ));
         count += 1;
+        // an entry with another checksum was written wrong: the file is the same, its id says so
+        let checked = |e: &Entry| {
+            parse_props(&e.record).get("CHECKSUM") == Some(checksum.to_string().as_str())
+        };
+        models.retain(|e| e.id != id || checked(e));
         if !models.iter().any(|e| e.id == id) {
             let record = format!(
                 "|MODELSOURCE=Undefined|ID={id}|ROTX=0.000|ROTY=0.000|ROTZ=0.000|DZ=0|CHECKSUM={checksum}|NAME={file}\0"
@@ -219,6 +230,9 @@ fn check(m: &StepModel) -> crate::Result<()> {
     if x0 >= x1 || y0 >= y1 {
         return Err(err("the outline of the model is empty"));
     }
+    if !(0..=MAX_HEIGHT).contains(&m.height) {
+        return Err(err("the height of the model is out of range"));
+    }
     if m.place.rotation.iter().any(|r| !r.is_finite()) {
         return Err(err("a turn of the model is not a number"));
     }
@@ -264,6 +278,7 @@ fn read_back(
         near(b.position.x, x)
             && near(b.position.y, y)
             && near(b.dz, z)
+            && near(b.overall, m.height)
             && b.rotation
                 .iter()
                 .zip(m.place.rotation)

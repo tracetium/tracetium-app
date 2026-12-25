@@ -46,6 +46,7 @@ fn model(step: &str) -> StepModel<'_> {
         file_name: "part.step",
         place: place(),
         outline: (mm(-0.8), mm(-0.4), mm(0.8), mm(0.4)),
+        height: mm(0.9),
     }
 }
 
@@ -195,4 +196,52 @@ fn a_damaged_model_list_is_an_error_not_a_loss() {
     let bad = tr_io_refeda::records::compound_like_bytes(Some(&lib), &s).unwrap();
     let e = footprint_model_bytes(&bad, "R0603B", None).unwrap_err();
     assert!(e.to_string().contains("damaged"), "{e}");
+}
+
+#[test]
+fn the_body_has_the_height_of_the_model() {
+    let out = footprint_model_bytes(&sample(), "R0603B", Some(&model(SAMPLE_MODEL_STEP))).unwrap();
+    let f = footprint(&out, "R0603B");
+    let body = f.board.bodies().iter().next().unwrap();
+    assert!((body.overall - mm(0.9)).abs() <= 127, "{}", body.overall);
+    let mut m = model(SAMPLE_MODEL_STEP);
+    m.height = -1;
+    assert!(footprint_model_bytes(&sample(), "R0603B", Some(&m)).is_err());
+}
+
+/// The records of the library's model list.
+fn model_list(lib: &[u8]) -> Vec<String> {
+    use std::io::Read;
+    let mut c = cfb::CompoundFile::open(std::io::Cursor::new(lib)).unwrap();
+    let mut d = Vec::new();
+    let mut s = c.open_stream("/Library/Models/Data").unwrap();
+    s.read_to_end(&mut d).unwrap();
+    let text = String::from_utf8_lossy(&d);
+    let records = text.split('\0').filter(|r| r.contains("|CHECKSUM="));
+    records.map(|r| r[r.find('|').unwrap()..].into()).collect()
+}
+
+#[test]
+fn a_wrong_checksum_in_the_model_list_is_put_right() {
+    let m = other_step();
+    let once = footprint_model_bytes(&sample(), "R0603B", Some(&model(&m))).unwrap();
+    let list = model_list(&once);
+    let ours = list.iter().find(|r| r.contains("part.step")).unwrap();
+    // another last digit, in the list record only
+    let end = ours.find("|NAME=").unwrap();
+    let digit = if ours.as_bytes()[end - 1] == b'1' {
+        "2"
+    } else {
+        "1"
+    };
+    let bad = format!("{}{digit}{}", &ours[..end - 1], &ours[end..]);
+    let at = once
+        .windows(ours.len())
+        .position(|w| w == ours.as_bytes())
+        .unwrap();
+    let mut wrong = once.clone();
+    wrong[at..at + bad.len()].copy_from_slice(bad.as_bytes());
+    assert!(model_list(&wrong).contains(&bad));
+    let again = footprint_model_bytes(&wrong, "R0603B", Some(&model(&m))).unwrap();
+    assert_eq!(model_list(&again), list);
 }
