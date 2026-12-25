@@ -1,7 +1,6 @@
 //! Reads the texts of the quick guides from the web site (tr_ui::guides). This is the only connection the program makes:
 //! when the person opens the guides window, unless they have switched it off there. The request names the file and
 //! nothing about the person, the computer or the designs.
-use std::sync::Arc;
 use std::time::Duration;
 use tr_ui::guides;
 
@@ -10,7 +9,7 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The [`guides::Fetcher`] of the program.
 pub fn fetch() -> Result<String, String> {
-    read(guides::WEB_DATA, ureq::tls::RootCerts::WebPki)
+    read(guides::WEB_DATA, ureq::tls::RootCerts::PlatformVerifier)
 }
 
 /// The answer for the ui-script `tour`: the program's own guides with one changed sentence, without a connection.
@@ -26,8 +25,7 @@ pub const STAND_IN: (&str, &str) = (
 
 fn read(url: &str, roots: ureq::tls::RootCerts) -> Result<String, String> {
     let tls = ureq::tls::TlsConfig::builder()
-        .provider(ureq::tls::TlsProvider::Rustls)
-        .unversioned_rustls_crypto_provider(Arc::new(rustls_rustcrypto::provider()))
+        .provider(ureq::tls::TlsProvider::NativeTls)
         .root_certs(roots)
         .build();
     let agent: ureq::Agent = ureq::Agent::config_builder()
@@ -54,7 +52,7 @@ mod tests {
     fn only_an_encrypted_connection_is_made() {
         let e = read(
             "http://localhost:9/guides.json",
-            ureq::tls::RootCerts::WebPki,
+            ureq::tls::RootCerts::PlatformVerifier,
         )
         .unwrap_err();
         assert!(e.contains("https"), "{e}");
@@ -77,7 +75,7 @@ mod tests {
                     .collect();
                 ureq::tls::RootCerts::from(certs)
             }
-            None => ureq::tls::RootCerts::WebPki,
+            None => ureq::tls::RootCerts::PlatformVerifier,
         };
         match std::env::var("TR_TEST_URL") {
             Ok(url) => println!("{} bytes", read(&url, roots).unwrap().len()),
