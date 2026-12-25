@@ -285,17 +285,14 @@ fn arc_hole(c: Pt, radius: Coord, a0: f64, sweep: f64, hw: Coord, tol: Coord) ->
     };
     let mut ring = side(n_out, outer);
     ring.extend(side(n_in, inner).into_iter().rev());
-    let mut parts = vec![normalize(vec![vec![dedupe(&ring)
-        .into_iter()
-        .map(ip)
-        .collect()]])];
+    let mut parts = vec![normalize(vec![vec![grown_ring(dedupe(&ring))]])];
     for a in [a0, a0 + sweep] {
         let end = Pt::new(
             c.x + (radius as f64 * a.cos()).round() as Coord,
             c.y + (radius as f64 * a.sin()).round() as Coord,
         );
         let cap = convex_round(&[end], hw as f64, tol, true);
-        parts.push(vec![vec![cap.into_iter().map(ip).collect()]]);
+        parts.push(vec![vec![grown_ring(cap)]]);
     }
     Some(union_all(parts.iter()))
 }
@@ -339,8 +336,8 @@ fn arc_ring(
             return s;
         }
     }
-    let ro = (radius + hw) as f64;
-    let ri = (radius - hw) as f64;
+    let ro = radius as f64 + hw as f64;
+    let ri = radius as f64 - hw as f64;
     let k = segments_for(ro, tol as f64, sw).max(1);
     let step = sw / k as f64;
     let ro_eff = if circ { ro / (step / 2.0).cos() } else { ro };

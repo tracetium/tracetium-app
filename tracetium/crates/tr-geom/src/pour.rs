@@ -712,16 +712,17 @@ pub const fn neck_reach(min_width: Coord) -> Coord {
     4 * min_width
 }
 
-/// How far the thermal reliefs of the objects on `layer` that carry their own
-/// (pad overrides, which [`pour_reach`] – options only – does not know) reach:
-/// the largest gap and the longest spoke.
+/// How far the thermal reliefs and closed gaps of the objects on `layer` that
+/// carry their own (pad and via overrides, which [`pour_reach`] – options only
+/// – does not know) reach: the largest gap and the longest spoke.
 fn override_reach(board: &GeomBoard, layer: LayerId, sharp_ring: bool) -> Coord {
     let own = board
         .iter()
         .filter(|o| o.part_on(layer).is_some())
-        .filter_map(|o| o.connect);
+        .map(|o| o.connect_on(layer));
     let (gap, spoke) = own.fold((0, 0), |(g, s), c| match c {
-        PadConnect::Thermal { gap, .. } => (g.max(gap), s.max(spoke_reach_of(c))),
+        (Some(c @ PadConnect::Thermal { gap, .. }), _) => (g.max(gap), s.max(spoke_reach_of(c))),
+        (Some(PadConnect::None), own) => (g.max(own.closed_gap.unwrap_or(0)), s),
         _ => (g, s),
     });
     spoke + if sharp_ring { gap + gap / 2 } else { gap }
@@ -814,13 +815,13 @@ pub(crate) fn pour_core(
             let Some(part) = o.part_on(layer) else {
                 continue;
             };
-            let mode = connect_mode(o, opts);
+            let mode = connect_mode(o, layer, opts);
             let own = !part.hole && same_net(o.net, net);
             if own && mode != PadConnect::None {
                 anchors.push(id);
             }
             if let (true, PadConnect::Thermal { gap, spoke_hw, .. }) = (own, mode) {
-                let lines = land_spokes(o, &part.shape, mode, opts);
+                let lines = land_spokes(o, layer, &part.shape, mode, opts);
                 let lines =
                     spokes
                         .get_or_insert_with(block)
@@ -847,7 +848,7 @@ pub(crate) fn pour_core(
             };
             add_clip(
                 &mut ov,
-                measured_hole(o, part, cl, net, opts.tol, qbb)
+                measured_hole(o, part, cl, net, layer, opts, qbb)
                     .unwrap_or_else(|| crate::stage!(13, obstacle(part, cl, opts.tol, qbb))),
             );
             n_obs += 1;
@@ -3557,11 +3558,22 @@ pub(crate) fn kept_clearance(
     }
     if same_net(o.net, net) {
         // RefEDA "no connect": keep the clearance of the pair rule
-        // as if the nets differed (rule for zone net vs itself)
-        return (connect_mode(o, opts) == PadConnect::None)
-            .then(|| zone_self_gap(rule, o, zrep, layer));
+        // as if the nets differed (rule for zone net vs itself), or the
+        // land's own closed gap
+        return (connect_mode(o, layer, opts) == PadConnect::None)
+            .then(|| closed_gap(o, layer).unwrap_or_else(|| zone_self_gap(rule, o, zrep, layer)));
     }
     zone_clearance(rule, o, zrep, layer, opts)
+}
+
+/// The gap a land that is not connected on `layer` brings itself.
+fn closed_gap(o: &Obj, layer: LayerId) -> Option<Coord> {
+    match o.connect_on(layer) {
+        (Some(PadConnect::None), own) => own
+            .closed_gap
+            .map(|gap| gap.clamp(0, crate::model::MAX_NECK_WIDTH)),
+        _ => None,
+    }
 }
 
 /// The holes the pour cuts at clearance `cl` in a way of their own (measured
@@ -3574,14 +3586,26 @@ pub(crate) fn measured_hole(
     part: &crate::board::Part,
     cl: Coord,
     net: Option<NetId>,
-    tol: Coord,
+    layer: LayerId,
+    opts: &PourOpts,
     qbb: BBox,
 ) -> Option<Shapes> {
+    let cl = crate::range::bounded_gap(cl);
     if part.hole {
         return None;
     }
+    if same_net(o.net, net) && closed_gap(o, layer).is_some() {
+        // in the form of a relief: square around a sharp rectangle (measured)
+        return Some(relief_ring(
+            &part.shape,
+            cl,
+            opts.tol,
+            true,
+            opts.relief_shape,
+        ));
+    }
     if o.kind == Kind::Region {
-        return region_hole(part, cl, tol, qbb);
+        return region_hole(part, cl, opts.tol, qbb);
     }
     if sharp_pad(o, part).is_some() {
         let square = ReliefShape {
@@ -3617,7 +3641,7 @@ fn region_hole(part: &crate::board::Part, cl: Coord, tol: Coord, qbb: BBox) -> O
             }
             let r = (cl + boolean::OBSTACLE_SLACK) as f64;
             let grown = boolean::convex_round(&side, r, tol, true);
-            parts.push(vec![vec![grown.into_iter().map(boolean::ip).collect()]]);
+            parts.push(vec![vec![crate::range::grown_ring(grown)]]);
         }
     }
     Some(boolean::union_all(parts.iter()))
@@ -3724,7 +3748,7 @@ pub(crate) fn spoke_channel(
     let (nx, ny) = (-dy / l * spoke_hw as f64, dx / l * spoke_hw as f64);
     let q = |p: Pt, sx: f64, sy: f64| Pt::new(p.x + sx.round() as Coord, p.y + sy.round() as Coord);
     let rect = [q(s, -nx, -ny), q(e, -nx, -ny), q(e, nx, ny), q(s, nx, ny)];
-    ring_of(&rect)
+    crate::range::grown_ring(rect.to_vec())
 }
 
 /// Outer boundary of a relief: `pad` grown by `gap` – the rounded Minkowski

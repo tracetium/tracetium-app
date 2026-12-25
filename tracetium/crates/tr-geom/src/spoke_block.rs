@@ -168,7 +168,7 @@ impl SpokeBlock<'_> {
             return true;
         }
         let behind = core_of_shapes(&strip);
-        let bb = behind.bbox().inflate(around);
+        let bb = boolean::in_range(behind.bbox().inflate(around));
         let at_edge = edges
             .iter()
             .any(|(p, q)| BBox::of_points(&[*p, *q]).intersects(&bb));
@@ -228,7 +228,7 @@ impl SpokeBlock<'_> {
                 let cl = kept_clearance(
                     self.rule, obj, part, self.zrep, self.net, self.layer, self.opts,
                 )?;
-                let own = measured_hole(obj, part, cl, self.net, self.opts.tol, query);
+                let own = measured_hole(obj, part, cl, self.net, self.layer, self.opts, query);
                 let (core, cl) = match &own {
                     Some(t) => (Cow::Owned(core_of_shapes(t)), 0),
                     None => (Cow::Borrowed(&part.core), cl),
@@ -297,9 +297,8 @@ impl Spoke {
     /// The spoke between two places of its axis.
     fn rect(&self, a: f64, b: f64) -> Vec<boolean::IP> {
         let w = self.hw;
-        [(a, -w), (b, -w), (b, w), (a, w)]
-            .map(|(t, side)| boolean::ip(self.at(t, side)))
-            .to_vec()
+        let corners = [(a, -w), (b, -w), (b, w), (a, w)].map(|(t, side)| self.at(t, side));
+        crate::range::grown_ring(corners.to_vec())
     }
 
     /// Where on the axis `body` starts.
@@ -314,8 +313,8 @@ impl Spoke {
     fn moved(&self, shapes: &Shapes) -> Shapes {
         let by = self.at(self.hw, 0.0) - self.from;
         let mut out = shapes.clone();
-        for p in out.iter_mut().flatten().flatten() {
-            *p = boolean::ip(boolean::pt(*p) + by);
+        for ring in out.iter_mut().flatten() {
+            *ring = crate::range::grown_ring(ring.iter().map(|p| boolean::pt(*p) + by).collect());
         }
         out
     }
