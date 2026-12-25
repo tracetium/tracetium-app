@@ -1998,7 +1998,12 @@ fn kind_code(k: tr_model::ComponentKind) -> u8 {
 /// file record and a new record get them): footprint, height, lock, component type, the schematic source and the
 /// show designator / comment switches. `SOURCEDESCRIPTION` exists only while the component has a description (the
 /// reader makes the `Description` parameter from the key's presence).
-fn component_model_keys(t: &mut Vec<u8>, comp: &tr_model::Component, uid: &str, e: &Board) {
+fn component_model_keys(
+    t: &mut Vec<u8>,
+    comp: &tr_model::Component,
+    uid: &str,
+    e: &Board,
+) -> crate::Result<()> {
     let src = comp
         .parameters
         .get("SourceDesignator")
@@ -2010,28 +2015,22 @@ fn component_model_keys(t: &mut Vec<u8>, comp: &tr_model::Component, uid: &str, 
             .iter()
             .any(|x| x.component == Some(comp.id) && x.role == role && x.hidden)
     };
+    let text = crate::unicode_keys::set;
     let tf = |b: bool| if b { "TRUE" } else { "FALSE" };
-    set_or_add_key(t, "PATTERN", &comp.footprint);
+    text(t, "PATTERN", Some(&comp.footprint))?;
     set_or_add_key(t, "HEIGHT", &mil_text(comp.height));
     set_or_add_key(t, "LOCKED", tf(comp.locked));
     set_or_add_key(t, "NAMEON", tf(shown(tr_model::TextRole::Designator)));
     set_or_add_key(t, "COMMENTON", tf(shown(tr_model::TextRole::Comment)));
-    set_or_add_key(t, "SOURCEDESIGNATOR", &src);
-    set_or_add_key(t, "SOURCEUNIQUEID", &link.unique_id);
-    set_or_add_key(t, "SOURCEHIERARCHICALPATH", &link.hierarchical_path);
-    set_or_add_key(t, "SOURCEFOOTPRINTLIBRARY", &comp.library);
-    set_or_add_key(t, "SOURCECOMPONENTLIBRARY", &link.component_library);
-    set_or_add_key(
-        t,
-        "SOURCELIBREFERENCE",
-        comp.parameters
-            .get("LibReference")
-            .map_or("", |s| s.as_str()),
-    );
-    match comp.parameters.get("Description") {
-        Some(d) => set_or_add_key(t, "SOURCEDESCRIPTION", d),
-        None => remove_key_any_case(t, "SOURCEDESCRIPTION"),
-    }
+    text(t, "SOURCEDESIGNATOR", Some(&src))?;
+    text(t, "SOURCEUNIQUEID", Some(&link.unique_id))?;
+    text(t, "SOURCEHIERARCHICALPATH", Some(&link.hierarchical_path))?;
+    text(t, "SOURCEFOOTPRINTLIBRARY", Some(&comp.library))?;
+    text(t, "SOURCECOMPONENTLIBRARY", Some(&link.component_library))?;
+    let of = |key: &str| comp.parameters.get(key).map(|s| s.as_str());
+    let lib = of("LibReference").unwrap_or("");
+    text(t, "SOURCELIBREFERENCE", Some(lib))?;
+    text(t, "SOURCEDESCRIPTION", of("Description"))?;
     let code = kind_code(comp.kind);
     set_or_add_key(
         t,
@@ -2041,6 +2040,7 @@ fn component_model_keys(t: &mut Vec<u8>, comp: &tr_model::Component, uid: &str, 
     set_or_add_key(t, "COMPONENTKINDVERSION2", &code.to_string());
     remove_key_any_case(t, "COMPONENTKINDVERSION3");
     set_or_add_key(t, "UNIQUEID", uid);
+    Ok(())
 }
 
 /// Drop `|KEY=value` from a `|K=V|…` record text, whatever the case of the key.
@@ -2085,7 +2085,7 @@ fn new_component_record(c: &CloneSet, e: &Board) -> crate::Result<Vec<u8>> {
     .map(|ch| u8::try_from(ch as u32).unwrap_or(b'?'))
     .collect();
     t.push(0);
-    component_model_keys(&mut t, comp, &c.uid, e);
+    component_model_keys(&mut t, comp, &c.uid, e)?;
     let mut r = (t.len() as u32).to_le_bytes().to_vec();
     r.extend_from_slice(&t);
     Ok(r)
@@ -2362,7 +2362,7 @@ fn clone_component_record(tpl: &[u8], c: &CloneSet, e: &Board) -> crate::Result<
         .unwrap_or_else(|| comp.designator.clone());
     let mut t = r[4..].to_vec();
     set_or_add_key(&mut t, "UNIQUEID", &c.uid);
-    set_or_add_key(&mut t, "SOURCEDESIGNATOR", &src);
+    crate::unicode_keys::set(&mut t, "SOURCEDESIGNATOR", Some(&src))?;
     let text = String::from_utf8_lossy(&t).to_string();
     if text.contains("|SOURCEUNIQUEID=") {
         set_or_add_key(&mut t, "SOURCEUNIQUEID", "");
@@ -2373,7 +2373,7 @@ fn clone_component_record(tpl: &[u8], c: &CloneSet, e: &Board) -> crate::Result<
     if c.placed {
         // placed from this footprint for another schematic part: its own library, description and link, and no
         // item / vault link of the template
-        component_model_keys(&mut t, comp, &c.uid, e);
+        component_model_keys(&mut t, comp, &c.uid, e)?;
         for k in ["ITEMGUID", "ITEMREVISIONGUID", "VAULTGUID"] {
             if text.contains(&format!("|{k}=")) {
                 set_or_add_key(&mut t, k, "");
@@ -3092,9 +3092,8 @@ pub fn board_difference(a: &Board, b: &Board) -> Option<String> {
     dimension_difference(a, b)
 }
 
-/// Body of a `Rules6` record from its key / value pairs: `|K=V|K=V…` + NUL (every corpus record has exactly this
-/// form – 286 of 286 rebuild byte for byte). A text the single-byte code page or the record syntax cannot hold is
-/// refused.
+/// Body of the rule checker options record from its key / value pairs: `|K=V|K=V…` + NUL. A text the single-byte code
+/// page or the record syntax cannot hold is refused.
 fn rule_body(raw: &[(String, String)]) -> crate::Result<Vec<u8>> {
     let mut out = Vec::new();
     for (k, v) in raw {
@@ -3116,9 +3115,9 @@ fn rule_body(raw: &[(String, String)]) -> crate::Result<Vec<u8>> {
     Ok(out)
 }
 
-/// One `Rules6` record: u16 kind ordinal, u32 body length, body.
-fn rule_record(ordinal: u16, raw: &[(String, String)]) -> crate::Result<Vec<u8>> {
-    let body = rule_body(raw)?;
+/// One `Rules6` record: u16 kind ordinal, u32 body length, body. `old` = the body the file has for the rule, if any.
+fn rule_record(ordinal: u16, old: &[u8], raw: &[(String, String)]) -> crate::Result<Vec<u8>> {
+    let body = crate::unicode_keys::body(old, raw)?;
     let mut out = ordinal.to_le_bytes().to_vec();
     out.extend((body.len() as u32).to_le_bytes());
     out.extend(body);
@@ -3184,13 +3183,14 @@ fn patch_rules(
             }
             Some(e) => {
                 // the record must be one this writer can reproduce, else an edit could change bytes nobody touched
-                if rule_body(&o.raw).ok().as_deref() != Some(&rec[6..]) {
+                let (kind, was) = (u16::from_le_bytes([rec[0], rec[1]]), &rec[6..]);
+                if crate::unicode_keys::body(was, &o.raw).ok().as_deref() != Some(was) {
                     return Err(err(format!(
                         "rule \"{}\": its record has a form this version cannot rewrite – the edit is not saved",
                         o.name
                     )));
                 }
-                out.extend(rule_record(u16::from_le_bytes([rec[0], rec[1]]), &e.raw)?);
+                out.extend(rule_record(kind, was, &e.raw)?);
                 stats.patched += 1;
                 count += 1;
             }
@@ -3213,7 +3213,7 @@ fn patch_rules(
             taken.insert(r.unique_id.clone());
         }
         let to = if k < front.len() { &mut head } else { &mut out };
-        to.extend(rule_record(ordinal, &raw)?);
+        to.extend(rule_record(ordinal, &[], &raw)?);
         stats.added += 1;
         count += 1;
     }
@@ -6185,10 +6185,7 @@ fn write_pcbdoc_on(
                         set_or_add_key(&mut t, k, if *on { "TRUE" } else { "FALSE" });
                     }
                     for (k, v) in kv.into_iter().flatten() {
-                        if v.contains('|') {
-                            return Err(err(format!("{k}: a value may not contain '|'")));
-                        }
-                        set_or_add_key(&mut t, k, v);
+                        crate::unicode_keys::set(&mut t, k, Some(v))?;
                     }
                     r.truncate(4);
                     r.extend_from_slice(&t);

@@ -111,7 +111,7 @@ fn text_records(data: &[u8]) -> Vec<Props> {
     while i + 4 <= data.len() {
         let n = u32::from_le_bytes([data[i], data[i + 1], data[i + 2], data[i + 3]]) as usize;
         let end = (i + 4 + n).min(data.len());
-        out.push(parse_props(&data[i + 4..end]));
+        out.push(crate::unicode_keys::props(&data[i + 4..end]));
         i = end;
     }
     out
@@ -1776,7 +1776,7 @@ pub fn read_pcbdoc_mapped(
             let ordinal = u16::from_le_bytes([d[i], d[i + 1]]);
             let n = u32::from_le_bytes([d[i + 2], d[i + 3], d[i + 4], d[i + 5]]) as usize;
             let end = (i + 6 + n).min(d.len());
-            let p = parse_props(&d[i + 6..end]);
+            let p = crate::unicode_keys::props(&d[i + 6..end]);
             i = end;
             let before = b.board().rules().len();
             let ignored = tr_model::rule_record::ignored_connect_options(&p.0);
