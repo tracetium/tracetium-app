@@ -17,7 +17,7 @@ already known, and without a surprise: nothing runs by itself (D-049), nothing i
 | current arrows, probe | heat of the copper fed back into its temperature | thermal simulation |
 | tables of pins, vias, rails, violations | comparison of two runs, what-if edits | automatic changes of copper |
 | report file, MCP tools | map in the 3D view | |
-| impedance over frequency against a target, proposal of capacitors (section 3.10) | impedance in the report and in MCP | package and die of the load |
+| impedance over frequency against a target, proposal of capacitors (section 3.10) | impedance in MCP | package and die of the load |
 
 Release (maintainer, 2026-12-23): Nightly first; part of a public release only after a check on a real board.
 
@@ -171,6 +171,8 @@ without a limit.
 | Z7 | A change of the board or a value marks the result `Outdated`; the board is read again only when it or what is read from it changed | K |
 | Z8 | `Capacitor Proposal`: free places (parts that are not fitted, and parts the user has unticked), parts of the rail with all values known, `Add Part` for others with name, capacitance, ESR and ESL; `Propose Capacitors` on the worker thread | K: the same choice as the search of `tr-pdn-ac` alone; a missing value, target or place is named; a cancelled search gives nothing. S: 10 µF at C5 brings the rail below 82.5 mOhm from 100 kHz to 2 MHz |
 | Z9 | The proposal says per capacitor its resonance and the worst place before and after it, what was tried and not needed, and from which frequency no part at these places can help. A target that is not reached is said, never as proof that there is no solution. The chart shows the rail with the proposal dashed | K: board and setup are the same before and after |
+| Z10 | `Write Report…` writes `Project Outputs for <project>/Impedance - <board>.html` with every rail whose result fits: chart, bands above the target, parts, proposal, assumptions, formulas. The page of section 3.9 holds the same section. An outdated rail is not written; Messages names it | K, S: the file exists and holds the proposal; without a result of now the button is disabled |
+| Z11 | A new result scrolls to the chart; drawing the panel never changes the setup | K |
 
 Limits of the model, said beside the button: the supply and the return are one pair of planes, taken as a rectangle of the
 same area; other layers, slots, and the package and die of the load are not in it.

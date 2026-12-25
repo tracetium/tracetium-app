@@ -74,7 +74,28 @@ pub struct ReportInfo {
     pub temperature_assumed: bool,
 }
 
-/// The impedance of one rail seen from one load, for [`html_with_impedance`].
+/// What stands at the head and the foot of every page.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PageAbout<'a> {
+    pub board: &'a str,
+    /// Empty = not shown.
+    pub project: &'a str,
+    pub date: &'a str,
+    pub version: &'a str,
+}
+
+impl ReportInfo {
+    fn about(&self) -> PageAbout<'_> {
+        PageAbout {
+            board: &self.board,
+            project: &self.project,
+            date: &self.date,
+            version: &self.version,
+        }
+    }
+}
+
+/// The impedance of one rail seen from one load, for [`html_with_impedance`] and [`impedance_html`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RailImpedance<'a> {
     pub net: &'a NetKey,
@@ -99,12 +120,21 @@ pub const NOT_MEASURED: &str =
 
 /// File name of the report of a board: `Power Analysis - <board without extension>.html`.
 pub fn file_name(board_doc: &str) -> String {
+    format!("Power Analysis - {}.html", stem(board_doc))
+}
+
+/// File name of the page with the impedance alone: `Impedance - <board without extension>.html`.
+pub fn impedance_file_name(board_doc: &str) -> String {
+    format!("Impedance - {}.html", stem(board_doc))
+}
+
+/// Name of a board document without folder and extension.
+fn stem(board_doc: &str) -> &str {
     let base = board_doc.rsplit(['/', '\\']).next().unwrap_or(board_doc);
-    let stem = match base.rfind('.') {
+    match base.rfind('.') {
         Some(i) if i > 0 => &base[..i],
         _ => base,
-    };
-    format!("Power Analysis - {stem}.html")
+    }
 }
 
 /// Code of an assumption that tells something about the copper of a net the user should look at.
@@ -131,6 +161,11 @@ pub fn assumption_name(code: &str) -> &str {
         SCHEMATIC_DIFFERS => "Schematic and board differ",
         other => other,
     }
+}
+
+/// The page with the impedance of `rails` alone, for a board without a result of the voltage drop.
+pub fn impedance_html(about: &PageAbout<'_>, rails: &[RailImpedance<'_>]) -> String {
+    page::impedance_page(about, rails)
 }
 
 /// The report page.

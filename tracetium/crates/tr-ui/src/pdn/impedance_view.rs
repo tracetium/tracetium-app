@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use tr_model::our_id::OurId;
 use tr_model::Board;
-use tr_pdn_ac::DesignInput;
+use tr_pdn_ac::{DesignInput, TargetImpedance};
 use tr_pdn_ac_extract::{AcInput, Finding};
 use tr_pdn_tree::impedance::{CapacitorValues, ImpedanceInput};
 use tr_pdn_tree::settings::{ComponentRef, NetRole, PowerNetwork};
@@ -43,6 +43,7 @@ pub struct ImpedanceView {
     /// µV of the rail in the power tree.
     pub rail_uv: Option<i64>,
     pub target_ohm: Option<f64>,
+    pub target: Option<TargetImpedance>,
     /// What has to be done before a calculation.
     pub blockers: Vec<String>,
     /// What a calculation takes, once everything is chosen.
@@ -169,6 +170,7 @@ impl ImpedanceView {
                 .collect(),
             rail_uv,
             target_ohm,
+            target: target.filter(|_| target_ohm.is_some()),
             blockers,
             read_fits,
             swept_fits,

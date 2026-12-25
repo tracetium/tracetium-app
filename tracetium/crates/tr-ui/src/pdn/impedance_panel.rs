@@ -95,7 +95,20 @@ pub fn show(ui: &mut Ui, panel: &mut Panel, v: &View, run: RunView<'_>, out: &mu
         .show(ui, |ui| {
             seen_from(ui, panel, z, &mut new);
             if let Some(s) = z.swept() {
+                let top = ui.next_widget_position();
                 result(ui, z, s);
+                // a new result comes into view, wherever the button was pressed
+                let shown = f.at.with("shown");
+                let number = z
+                    .answer
+                    .as_ref()
+                    .map(|a| std::sync::Arc::as_ptr(a) as usize);
+                if ui.data(|d| d.get_temp(shown)) != number {
+                    ui.data_mut(|d| d.insert_temp(shown, number.unwrap_or_default()));
+                    let bottom = ui.next_widget_position();
+                    let all = egui::Rect::from_two_pos(top, bottom);
+                    ui.scroll_to_rect(all, Some(egui::Align::TOP));
+                }
             }
             target(ui, z, &mut new, &mut f);
             regulators(ui, z, &mut new, &mut f);
@@ -109,6 +122,7 @@ pub fn show(ui: &mut Ui, panel: &mut Panel, v: &View, run: RunView<'_>, out: &mu
             }
             notes(ui, z);
         });
+    tidy(&mut new, &z.input);
     if new != z.input {
         out.push(Cmd::Change(Change::Impedance(Box::new(new))));
     }
@@ -221,7 +235,7 @@ fn result(ui: &mut Ui, z: &ImpedanceView, s: &Swept) {
     let proposed = z
         .proposal
         .as_ref()
-        .filter(|p| z.proposal_fits && !p.design.added.is_empty());
+        .filter(|p| z.swept_fits && z.proposal_fits && !p.design.added.is_empty());
     let proposed = proposed.map(|p| &p.design.after);
     z_chart::show(
         ui,
@@ -276,6 +290,9 @@ fn result(ui: &mut Ui, z: &ImpedanceView, s: &Swept) {
                 }
             });
     }
+    let text = "The way from the planes to the pins of the load and of the regulators is not in it. A ceramic \
+                capacitor has less capacitance at its voltage: give the value there.";
+    wrapped(ui, RichText::new(text).weak());
     let beta = RichText::new(tr_pdn_report::NOT_MEASURED).color(pal.wrn);
     wrapped(ui, beta);
 }
@@ -484,8 +501,14 @@ fn capacitors(
             }
         }
     }
-    new.capacitors
-        .retain(|c| c.left_out || c.c_ff.is_some() || c.esr_uohm.is_some() || c.esl_fh.is_some());
+}
+
+/// Entries that a change left without a value go; the ones that came so from the file stay.
+fn tidy(new: &mut ImpedanceInput, old: &ImpedanceInput) {
+    new.capacitors.retain(|c| {
+        let given = c.c_ff.is_some() || c.esr_uohm.is_some() || c.esl_fh.is_some();
+        c.left_out || given || old.capacitors.contains(c)
+    });
 }
 
 fn group(ui: &mut Ui, g: &Group, new: &mut ImpedanceInput, f: &mut Fields, out: &mut Vec<Cmd>) {
@@ -594,13 +617,23 @@ fn footer(ui: &mut Ui, z: &ImpedanceView, run: RunView<'_>, out: &mut Vec<Cmd>) 
         true => "A run is under way".to_string(),
         false => z.blockers.join("\n"),
     };
-    let r = ui.add_enabled(free, button);
-    if r.on_hover_text("Read planes, vias and capacitors from the board and calculate")
-        .on_disabled_hover_text(why)
-        .clicked()
-    {
-        out.push(Cmd::Impedance(z.supply));
-    }
+    ui.horizontal_wrapped(|ui| {
+        let r = ui.add_enabled(free, button);
+        if r.on_hover_text("Read planes, vias and capacitors from the board and calculate")
+            .on_disabled_hover_text(why)
+            .clicked()
+        {
+            out.push(Cmd::Impedance(z.supply));
+        }
+        let report = ui.add_enabled(z.swept_fits, egui::Button::new("Write Report…"));
+        if report
+            .on_hover_text("One page with the impedance, for the output folder of the project")
+            .on_disabled_hover_text("Calculate the impedance first")
+            .clicked()
+        {
+            out.push(Cmd::ImpedanceReport);
+        }
+    });
     if let Some(first) = z.blockers.first() {
         let more = match z.blockers.len() {
             1 => String::new(),

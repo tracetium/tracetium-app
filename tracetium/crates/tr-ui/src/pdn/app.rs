@@ -210,6 +210,7 @@ impl TracetiumApp {
             (Cmd::Jump(place), Some(b)) => self.show_power_place(&b, place),
             (Cmd::Impedance(rail), Some(b)) => self.start_impedance_run(&b, rail),
             (Cmd::Propose(rail), Some(b)) => self.start_proposal(&b, rail),
+            (Cmd::ImpedanceReport, Some(b)) => self.impedance_report_command(&b),
             (Cmd::Report, Some(b)) => self.power_report_command(&b),
             (Cmd::Open(path), _) => {
                 if let Err(e) = self.open_input(&path.to_string_lossy()) {
