@@ -18434,8 +18434,7 @@ impl Viewer<'_> {
                         let csel =
                             project::dims_valid(dims_map, doc, lb.ed.board.dimensions().len());
                         let mut msgs = Vec::new();
-                        let ask =
-                            board_clip::cut_question(&lb.ed.board, doc, pk, sel, &csel, anchor);
+                        let ask = board_clip::cut_question(&lb.ed, doc, pk, sel, &csel, anchor);
                         cut_asks = ask.is_some();
                         let cleared = ask.is_none()
                             && board_copy_cut(

@@ -5,14 +5,11 @@
 //! The named commands put the picked point exactly on the snapped cursor ([`BoardClip::picked`]), as on a sheet
 //! ([`crate::sch_clip`]). Both share the pick itself (`bref_pick` in the board canvas) and the clipboard.
 
-use crate::pour_edit::{region_hole, region_ring, Turn};
+use crate::pour_edit::Turn;
 use crate::{dim_edit, BoardRefPick, BoardStamp};
 use tr_edit::{BoardClip, BoardEditor};
 use tr_model::units::Point;
-use tr_model::{
-    Board, BoardBuilder, Component, ComponentParts, Contour, Layer, ObjKind, ObjectId, PrimFlags,
-    Shape, Side, Track, TrackId,
-};
+use tr_model::{Board, BoardBuilder, Component, ComponentParts, Contour, ObjKind, ObjectId, Side};
 
 impl BoardRefPick {
     /// The command as the user started it.
@@ -122,7 +119,7 @@ pub(crate) fn status(ctx: &egui::Context, doc: &str) -> Option<String> {
 
 /// A Cut that would orphan associative dimensions asks before it removes anything (as the Delete key).
 pub(crate) fn cut_question(
-    board: &Board,
+    ed: &tr_edit::BoardEditor,
     doc: &str,
     pk: BoardRefPick,
     sel: &[ObjectId],
@@ -132,7 +129,7 @@ pub(crate) fn cut_question(
     if !pk.cut {
         return None;
     }
-    let referencing = dim_edit::referencing_unselected(board, sel, dims);
+    let referencing = dim_edit::referencing_unselected(ed, sel, dims);
     (!referencing.is_empty()).then(|| dim_edit::DeleteAsk {
         doc: doc.to_string(),
         objects: sel.to_vec(),
@@ -253,11 +250,7 @@ fn turn_part(
 fn turn_free(clip: &mut BoardClip, board: &Board, c: Point, t: Turn) {
     let parts = ComponentParts {
         pads: clip.pads.iter().map(|x| x.0.clone()).collect(),
-        tracks: clip
-            .tracks
-            .iter()
-            .map(|&(layer, start, end, width, _)| free_track(layer, start, end, width))
-            .collect(),
+        tracks: clip.tracks.iter().map(|x| x.0.clone()).collect(),
         arcs: clip.arcs.iter().map(|x| x.0.clone()).collect(),
         fills: clip.fills.iter().map(|x| x.0.clone()).collect(),
         regions: clip.regions.iter().map(|x| x.0.clone()).collect(),
@@ -275,7 +268,7 @@ fn turn_free(clip: &mut BoardClip, board: &Board, c: Point, t: Turn) {
     };
     let new = turn_part(&holder, &parts, board, c, t).1;
     for (x, n) in clip.tracks.iter_mut().zip(new.tracks) {
-        (x.0, x.1, x.2) = (n.layer, n.start, n.end);
+        (x.0.layer, x.0.start, x.0.end) = (n.layer, n.start, n.end);
     }
     for (x, mut n) in clip.arcs.iter_mut().zip(new.arcs) {
         n.component = None;
@@ -303,27 +296,9 @@ fn turn_free(clip: &mut BoardClip, board: &Board, c: Point, t: Turn) {
         *x = n;
     }
     for (x, mut n) in clip.regions.iter_mut().zip(new.regions) {
-        n.shape = Shape {
-            outer: region_ring(&n.shape.outer),
-            holes: n.shape.holes.iter().map(region_hole).collect(),
-        };
+        n.shape = crate::region_segments::region_shape(&n.shape.outer, &n.shape.holes).0;
         n.component = None;
         x.0 = n;
-    }
-}
-
-fn free_track(layer: Layer, start: Point, end: Point, width: i64) -> Track {
-    Track {
-        id: TrackId(0),
-        layer,
-        start,
-        end,
-        width,
-        net: None,
-        component: None,
-        flags: PrimFlags::default(),
-        union_index: 0,
-        pour: None,
     }
 }
 
@@ -331,7 +306,7 @@ fn free_track(layer: Layer, start: Point, end: Point, width: i64) -> Track {
 mod tests {
     use super::*;
     use tr_model::units::mil;
-    use tr_model::{PourSettings, RegionKind};
+    use tr_model::{Layer, PourSettings, RegionKind, Shape};
 
     /// One free object of every kind the clipboard takes, on a four-layer board.
     fn board_with_everything() -> (BoardEditor, Vec<ObjectId>) {
@@ -443,10 +418,10 @@ mod tests {
         let p = Point::mil;
         assert_eq!(t.anchor, c.anchor);
         assert_eq!(
-            (t.tracks[0].1, t.tracks[0].2),
+            (t.tracks[0].0.start, t.tracks[0].0.end),
             (p(30.0, 110.0), p(-20.0, 310.0))
         );
-        assert_eq!(t.tracks[0].4.as_deref(), Some("GND"), "the net name stays");
+        assert_eq!(t.tracks[0].1.as_deref(), Some("GND"), "the net name stays");
         assert_eq!(t.arcs[0].0.center, p(-170.0, 10.0));
         assert_eq!(
             (t.arcs[0].0.start_angle, t.arcs[0].0.end_angle),
@@ -489,9 +464,9 @@ mod tests {
         let (ed, c) = clip();
         let t = turned(&c, &ed.board, Turn::Flip).unwrap();
         let (p, bottom) = (Point::mil, Layer::Copper(3));
-        assert_eq!(t.tracks[0].0, bottom);
+        assert_eq!(t.tracks[0].0.layer, bottom);
         assert_eq!(
-            (t.tracks[0].1, t.tracks[0].2),
+            (t.tracks[0].0.start, t.tracks[0].0.end),
             (p(-80.0, 0.0), p(-280.0, 50.0))
         );
         assert_eq!(
@@ -527,6 +502,9 @@ mod tests {
             kind: 1,
             lines: Vec::new(),
             text: None,
+            arcs: Vec::new(),
+            measured: Vec::new(),
+            more_texts: Vec::new(),
         };
         c.dimensions.push((d, Vec::new()));
         assert!(turned(&c, &ed.board, Turn::Ccw)
@@ -551,7 +529,7 @@ mod tests {
         let clip = BoardEditor::new(b.build()).copy(&ids);
         let two = BoardBuilder::new(2, mil(62.0)).build();
         let once = all(&clip, &two, &[Turn::Flip]);
-        let layers = |c: &BoardClip| (c.tracks[0].0, c.fills[0].0.layer);
+        let layers = |c: &BoardClip| (c.tracks[0].0.layer, c.fills[0].0.layer);
         assert_eq!(layers(&once), (Layer::Copper(0), Layer::Copper(0)));
         let twice = all(&clip, &two, &[Turn::Flip, Turn::Flip]);
         assert_eq!(layers(&twice), (Layer::Copper(1), Layer::Copper(1)));
