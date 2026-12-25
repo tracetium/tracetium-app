@@ -851,7 +851,16 @@ struct Ctx<'a> {
     wire_segments: Option<Vec<(Point, Point)>>,
 }
 
+/// Radius of a connection dot (mil). On buses and harnesses its size and colour are not measured: like on a wire, in the
+/// colour of the line.
+const DOT_MIL: f64 = 20.0;
+
 impl Ctx<'_> {
+    fn dot(&mut self, at: Point, ink: Color32) {
+        let (c, r) = (self.v.to_screen(at), self.v.len(mil(DOT_MIL)).max(1.5));
+        self.shapes.push(Shape::circle_filled(c, r, ink));
+    }
+
     /// The objects of `Sheet::additional` with the measured harness looks ([`crate::harness`]); another kind there
     /// gets the placeholder like any unsupported object.
     fn additional(&mut self) {
@@ -1708,14 +1717,7 @@ fn shapes_of(
                 let ry = if o.radius2 > 0 { o.radius2 } else { o.radius };
                 cx.arc(o.location, o.radius, ry, o.start_angle, o.end_angle, st)
             }
-            SchKind::Junction => {
-                let c = view.to_screen(o.location);
-                cx.shapes.push(Shape::circle_filled(
-                    c,
-                    view.len(mil(20.0)).max(1.5),
-                    ink(o, false),
-                ));
-            }
+            SchKind::Junction => cx.dot(o.location, ink(o, false)),
             SchKind::NoErc => {
                 // the measured glyph of its Symbol (QUEUE Q-228, crate::noerc)
                 let look = crate::noerc::look(o);
@@ -2073,6 +2075,12 @@ fn shapes_of(
     }
     // the file's second record list: harness connectors, entries, types, signal harnesses (QUEUE Q-230)
     cx.additional();
+    let reach = Point::new(mil(DOT_MIL), mil(DOT_MIL));
+    for (p, line) in tr_model::line_dots::line_dots(sheet) {
+        if WRect::new(p - reach, p + reach).intersects(&cx.vis) {
+            cx.dot(p, ink(line, false));
+        }
+    }
     (cx.shapes, cx.stats)
 }
 

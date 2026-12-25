@@ -156,7 +156,7 @@ impl SheetEditor {
                 .collect();
             let pts = junctions::candidates(&self.sheet, &objs);
             if !pts.is_empty() {
-                let extra = self.sync_auto_junctions(&pts);
+                let extra = self.sync_auto_junctions(&pts, &t.changes);
                 t.changes.extend(extra);
             }
         }
