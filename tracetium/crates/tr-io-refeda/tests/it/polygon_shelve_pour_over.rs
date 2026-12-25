@@ -401,3 +401,117 @@ fn added_shelved_pour_with_a_net_beside_a_deleted_one_is_saved() {
     );
     assert_ne!(key(&recs[0], "SHELVED"), Some("TRUE"), "{}", recs[0]);
 }
+
+/// Shelved together with a new layer, a new net or both in one save: the record is the one of the same change saved
+/// in two steps, the old copper leaves both region streams, and nothing else of the board changes.
+#[test]
+fn a_pour_shelved_together_with_a_new_layer_or_net_is_saved() {
+    let t = tmp("shelve_moved");
+    let (bytes1, fill) = with_free_pour(&t);
+    let (b1, _) = read_pcbdoc_bytes("t", &bytes1).unwrap();
+    let id = b1.polygons().iter().nth(1).unwrap().id;
+    let gnd = b1.nets().iter().find(|n| n.name == "GND").unwrap().id;
+    let other = b1.nets().iter().find(|n| n.id != gnd).unwrap().id;
+    let bottom = b1.polygons().iter().next().unwrap().layer;
+    let top = Layer::Copper(0);
+    assert_ne!(bottom, top);
+    let edit = |b: &Board, f: &dyn Fn(&mut tr_model::Polygon)| {
+        let mut b = BoardBuilder::from_board(b.clone());
+        f(b.polygon_mut(id).unwrap());
+        b.build()
+    };
+    let shelve = |p: &mut tr_model::Polygon| {
+        p.shelved = true;
+        p.fill = None;
+    };
+    for (layer, net) in [
+        (bottom, None),
+        (top, Some(gnd)),
+        (bottom, Some(gnd)),
+        (top, Some(other)),
+    ] {
+        let what = format!("{layer:?} {net:?}");
+        let change = |p: &mut tr_model::Polygon| {
+            p.layer = layer;
+            p.net = net;
+            p.fill = None;
+        };
+        let at_once = edit(&edit(&b1, &change), &shelve);
+        let bytes2 = save(&t, "once.PcbDoc", &at_once, &bytes1).unwrap();
+        let step = save(&t, "step.PcbDoc", &edit(&b1, &change), &bytes1).unwrap();
+        let (b, _) = read_pcbdoc_bytes("t", &step).unwrap();
+        let two_steps = save(&t, "steps.PcbDoc", &edit(&b, &shelve), &step).unwrap();
+        assert_eq!(poly_records(&bytes2), poly_records(&two_steps), "{what}");
+        let rec = &poly_records(&bytes2)[1];
+        let want = if layer == top { "TOP" } else { "BOTTOM" };
+        assert_eq!(key(rec, "LAYER"), Some(want), "{rec}");
+        assert_eq!(key(rec, "RESTORELAYER"), Some(want), "{rec}");
+        let name = net.map_or("", |n| b1.nets().get(n).unwrap().name.as_str());
+        assert_eq!(key(rec, "RESTORENET"), Some(name), "{rec}");
+        assert_eq!(refs_of(&bytes2, 1), (0, 0), "{what}: the old copper");
+        for s in ["Regions6", "ShapeBasedRegions6"] {
+            let s = format!("/{s}/Data");
+            assert_eq!(stream(&bytes2, &s), stream(&two_steps, &s), "{what} {s}");
+        }
+        assert_eq!(refs_of(&bytes2, 0), refs_of(&bytes1, 0), "{what}");
+        let (b2, _) = read_pcbdoc_bytes("t", &bytes2).unwrap();
+        assert!(b2.polygons().iter().eq(at_once.polygons().iter()), "{what}");
+
+        // saved again without a change, then restored with new copper
+        let bytes3 = save(&t, "again.PcbDoc", &b2, &bytes2).unwrap();
+        assert_eq!(poly_records(&bytes3), poly_records(&bytes2), "{what}");
+        let restored = edit(&b2, &|p| {
+            p.shelved = false;
+            p.fill = Some(fill.clone());
+        });
+        let bytes4 = save(&t, "restored.PcbDoc", &restored, &bytes3).unwrap();
+        assert_eq!(refs_of(&bytes4, 1), (1, 1), "{what}");
+        let (b4, _) = read_pcbdoc_bytes("t", &bytes4).unwrap();
+        assert!(b4.polygons().iter().eq(restored.polygons().iter()));
+    }
+}
+
+/// The only pour of a layer moved to a layer where the file has no pour copper: there is no record to copy the form
+/// from, so its copper is written like that of a new pour. With a deleted and an added pour in the same save too.
+#[test]
+fn a_pour_moved_to_a_layer_without_poured_copper_is_saved() {
+    let t = tmp("fill_no_tpl");
+    let bytes0 = sample(&t);
+    let (b0, _) = read_pcbdoc_bytes("t", &bytes0).unwrap();
+    let old = b0.polygons().iter().next().unwrap().clone();
+    assert!(old.fill.is_some() && old.layer != Layer::Copper(0));
+    let (_, fill) = with_free_pour(&t);
+    let mut b = BoardBuilder::from_board(b0.clone());
+    let q = b.polygon_mut(old.id).unwrap();
+    (q.layer, q.fill) = (Layer::Copper(0), Some(fill.clone()));
+    let moved = b.build();
+    let bytes1 = save(&t, "moved.PcbDoc", &moved, &bytes0).unwrap();
+    assert_eq!(refs_of(&bytes1, 0), (1, 1));
+    let (b1, _) = read_pcbdoc_bytes("t", &bytes1).unwrap();
+    assert!(b1.polygons().iter().eq(moved.polygons().iter()));
+    assert!(b1.regions().iter().eq(b0.regions().iter()));
+
+    // the pour of the bottom layer goes to the top while the one there is deleted and a third is added
+    let (bytes2, fill) = with_free_pour(&t);
+    let (b2, _) = read_pcbdoc_bytes("t", &bytes2).unwrap();
+    let ids: Vec<_> = b2.polygons().iter().map(|p| p.id).collect();
+    let mut b = BoardBuilder::from_board(b2.clone());
+    let q = b.polygon_mut(ids[0]).unwrap();
+    (q.layer, q.fill) = (Layer::Copper(0), Some(fill.clone()));
+    b.remove(ids[1]).unwrap();
+    let c = Contour::from_points([pt(100., 100.), pt(200., 100.), pt(200., 200.)]);
+    let s = PourSettings::default();
+    let new = b.add_polygon("NEW", Layer::Copper(0), c, None, s);
+    b.polygon_mut(new).unwrap().fill = Some(fill.clone());
+    let want = b.build();
+    let bytes3 = save(&t, "mixed.PcbDoc", &want, &bytes2).unwrap();
+    let (b3, _) = read_pcbdoc_bytes("t", &bytes3).unwrap();
+    let key = |b: &Board| -> Vec<_> {
+        let p = b.polygons().iter();
+        p.map(|p| (p.name.clone(), p.layer, p.net, p.fill.clone()))
+            .collect()
+    };
+    assert_eq!(key(&b3), key(&want));
+    let bytes4 = save(&t, "again.PcbDoc", &b3, &bytes3).unwrap();
+    assert_eq!(poly_records(&bytes4), poly_records(&bytes3));
+}
