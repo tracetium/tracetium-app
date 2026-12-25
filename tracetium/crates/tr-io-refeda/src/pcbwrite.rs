@@ -4608,10 +4608,10 @@ use text_flags::TextFlags;
 mod before;
 use before::Before;
 
-#[path = "pcbwrite_angles.rs"]
-mod angles;
 #[path = "pcbwrite_added_texts.rs"]
 mod added_texts;
+#[path = "pcbwrite_angles.rs"]
+mod angles;
 #[path = "pcbwrite_bodies.rs"]
 mod bodies;
 #[path = "pcbwrite_flips.rs"]

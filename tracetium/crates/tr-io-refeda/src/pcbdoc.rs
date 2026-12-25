@@ -6,10 +6,10 @@
 //! lengths with unit suffix ("12.5mil"). Binary streams: u8 record type + u32 length + body; the common primitive head is
 //! `layer u8 | flags u16 | net u16 | polygon u16 | component u16 | 4 bytes`, coordinates i32 in 1/10000 mil.
 
+use crate::hole_masks;
 pub use crate::pcbdoc_follow::{
     detach_dimension_refs, dims_referencing, follow_associative, follow_edit, FollowedDimension,
 };
-use crate::hole_masks;
 use crate::records::parse_props;
 use std::collections::HashMap;
 use std::io::Read;
