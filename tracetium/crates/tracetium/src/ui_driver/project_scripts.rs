@@ -454,6 +454,8 @@ pub(super) fn net_scope(arg: &str) -> Option<Vec<(String, Step)>> {
         k(
             "Allow Single Pin Nets on",
             Step::Click(c("Allow Single Pin Nets")),
+            "Append Sheet Numbers to Local Nets on",
+            Step::Click(c("Append Sheet Numbers to Local Nets")),
         ),
         k(
             "5 options changed",

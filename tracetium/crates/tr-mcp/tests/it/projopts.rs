@@ -747,6 +747,7 @@ fn what_names_a_net_through_the_tools() {
             "power_port_names_take_priority",
             "higher_level_names_take_priority",
             "allow_single_pin_nets",
+            "append_sheet_numbers_to_local_nets",
         ]
         .map(|k| o[k].as_bool().unwrap())
     };
@@ -757,6 +758,7 @@ fn what_names_a_net_through_the_tools() {
         "set_project_options",
         json!({"ports_name_nets": false, "sheet_entries_name_nets": false, "power_port_names_take_priority": true,
             "higher_level_names_take_priority": true, "allow_single_pin_nets": true}),
+            "higher_level_names_take_priority": true, "append_sheet_numbers_to_local_nets": true}),
     );
     assert_eq!(r["changed"].as_array().unwrap().len(), 5, "{r}");
     assert_eq!(boxes(&r), [false, false, true, true, true], "{r}");
@@ -772,6 +774,7 @@ fn what_names_a_net_through_the_tools() {
         "PowerPortNamesTakePriority=1",
         "NameNetsHierarchically=1",
         "NetlistSinglePinNets=1",
+        "AppendSheetNumberToLocalNets=1",
     ] {
         assert_eq!(f.matches(line).count(), 1, "{line} {f}");
     }

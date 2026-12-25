@@ -131,6 +131,10 @@ pub fn higher_level_first(prjpcb: &str) -> bool {
 /// The project option "Allow Single Pin Nets" (`NetlistSinglePinNets` of `[Design]`). Off without the key (MEASURED).
 pub fn single_pin_nets_allowed(prjpcb: &str) -> bool {
     design_value(prjpcb, "NetlistSinglePinNets") == Some("1")
+/// The project option "Append Sheet Numbers to Local Nets" (`AppendSheetNumberToLocalNets` of `[Design]`). Off without
+/// the key.
+pub fn sheet_numbers(prjpcb: &str) -> bool {
+    design_value(prjpcb, "AppendSheetNumberToLocalNets") == Some("1")
 }
 
 fn design_value<'a>(prjpcb: &'a str, key: &str) -> Option<&'a str> {
@@ -512,6 +516,9 @@ pub struct Options {
     /// highest sheet ([`higher_level_first`], MEASURED on two levels); not in Flat and Global scope (MEASURED). Off =
     /// the first in the alphabet on any sheet.
     pub higher_level_first: bool,
+    /// A net named by a net label gets the number of its sheet ([`sheet_numbers`]; what gets none:
+    /// `sheet_number.rs`).
+    pub sheet_numbers: bool,
     /// Net names as KiCad's own netlist gives them (measured against that program's netlist export, tr-io-kicad):
     /// labels with their sheet path, `Net-(R1-Pad1)` / `unconnected-(U1-NC-Pad5)` for the others. `Some(format
     /// version of the root sheet)` – one detail follows the release that wrote the file. `None` = the reference
@@ -545,6 +552,7 @@ impl Default for Options {
             entry_names: true,
             power_names_first: false,
             higher_level_first: false,
+            sheet_numbers: false,
             kicad_names: None,
             footprint_field: false,
             class_gen: classes::ClassGen::default(),
@@ -580,6 +588,7 @@ impl Options {
             entry_names: sheet_entries_name_nets(text),
             power_names_first: power_ports_first(text),
             higher_level_first: higher_level_first(text),
+            sheet_numbers: sheet_numbers(text),
             kicad_names: None,
             footprint_field: false,
             class_gen: classes::ClassGen::from_prjpcb(text),
@@ -708,6 +717,8 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
     let mut join: HashMap<String, Vec<usize>> = HashMap::new();
     let mut idents: Vec<(usize, &'static str, String)> = Vec::new();
     let scope = opts.scope.in_use(sheets);
+    // filled with `Options::sheet_numbers`
+    let mut numbers = sheet_number::Numbers::new(scope);
     let by_file: HashMap<String, usize> = sheets
         .iter()
         .enumerate()
@@ -1151,10 +1162,12 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
             net_objects.push((n, si, o.id));
             off_sheet_links.connector(connector_group[ii], &o.text, n);
         }
+        let mut own_labels: Vec<(usize, &str)> = Vec::new();
         for o in sh.of_kind(SchKind::NetLabel) {
             let n = d.add();
             attach(&mut d, n, o.location, true);
             label_nodes.push((n, o.id, o.text.clone()));
+            own_labels.push((n, o.text.as_str()));
             ident(&mut join, &mut names, ii, n, 1, &local(&o.text));
             knames.push((n, (2, kdepth), format!("{kpath}{}", kicad_escape(&o.text))));
             idents.push((n, "Net Label", o.text.clone()));
@@ -1164,8 +1177,15 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
                 join.entry(format!("lbl:{}", o.text)).or_default().push(n);
             }
         }
+        // only a hierarchical scope has channels
+        if opts.sheet_numbers && (chan.is_none() || !scope.is_hierarchical()) {
+            numbers.sheet(ii, sh, own_labels.into_iter());
+        }
         for o in sh.of_kind(SchKind::Port) {
             let n = d.add();
+            if opts.sheet_numbers {
+                numbers.port(n, ii);
+            }
             if port_far_end(o).is_none() {
                 out_of_range.push(format!("{}: the far end of port {}", s.doc, o.name));
             }
@@ -1225,6 +1245,16 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
                     if bus_elements(&e.name).is_some() {
                         bus_links.push((ii, ci, e.name.clone()));
                     }
+                }
+            }
+        }
+        if opts.sheet_numbers {
+            for (p, elements) in sheet_number::taps(sh) {
+                // looked up, not attached: wires that cross there stay apart
+                let wire = wires.iter().position(|w| on_line(w, p));
+                let pin = || at.get(&(p.x, p.y)).and_then(|v| v.first().copied());
+                if let Some(n) = wire.map(|w| wnode[w]).or_else(pin) {
+                    numbers.tap(n, ii, elements);
                 }
             }
         }
@@ -1646,8 +1676,8 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
         let r = d.find(n);
         id_of.entry(r).or_default().push((k, t));
     }
-    // (rank, level, name)
-    let mut found: HashMap<usize, (u8, usize, String)> = HashMap::new();
+    // (rank, level, name, its node)
+    let mut found: HashMap<usize, (u8, usize, String, usize)> = HashMap::new();
     for (n, prio, name) in names {
         if name.is_empty() || shared.contains(&n) || without_name.contains(&n) {
             continue;
@@ -1656,14 +1686,25 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
         let at = (prio, level(n));
         let better = found
             .get(&r)
-            .is_none_or(|(p, l, m)| at < (*p, *l) || (at == (*p, *l) && first_name(&name, m)));
+            .is_none_or(|(p, l, m, _)| at < (*p, *l) || (at == (*p, *l) && first_name(&name, m)));
         if better {
-            found.insert(r, (at.0, at.1, name));
+            found.insert(r, (at.0, at.1, name, n));
         }
     }
     let mut best: HashMap<usize, (u8, String)> = found
         .into_iter()
-        .map(|(r, (prio, _, name))| (r, (prio, name)))
+        .map(|(r, (prio, _, name, n))| {
+            let power = || {
+                id_of
+                    .get(&r)
+                    .is_some_and(|v| v.iter().any(|(kind, _)| *kind == "Power Port"))
+            };
+            let name = match numbers.of(n, &mut d) {
+                Some(number) if !power() => sheet_number::with_number(&name, number),
+                _ => name,
+            };
+            (r, (prio, name))
+        })
         .collect();
     if opts.kicad_names.is_some() {
         best.clear();
@@ -2313,6 +2354,7 @@ mod pair_changes;
 pub mod protel;
 mod rule_compare;
 pub mod same_name;
+mod sheet_number;
 pub mod sync;
 
 pub use harness::harness_entry_points;
