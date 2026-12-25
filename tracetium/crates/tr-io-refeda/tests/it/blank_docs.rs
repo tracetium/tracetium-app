@@ -59,6 +59,22 @@ fn wire_added_to_a_blank_sheet_saves_and_reads_back() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A new bus is stored with the line width of a new wire, as the reference tool does (measured in 26.10.1).
+#[test]
+fn a_new_bus_is_as_wide_as_the_reference_makes_it() {
+    let dir = tmp("bus");
+    let p = dir.join("Sheet1.SchDoc");
+    let bytes = blank_schdoc_bytes().unwrap();
+    let mut s = tr_io_refeda::schdoc::read_schdoc_bytes("Sheet1.SchDoc", &bytes).unwrap();
+    let ends = [Point::mil(100.0, 100.0), Point::mil(500.0, 100.0)];
+    s.objects.push(tr_io_refeda::schdoc::new::bus(&ends));
+    tr_io_refeda::schdoc::write_schdoc(&s, Some(&bytes), &p).unwrap();
+    let back = tr_io_refeda::schdoc::read_schdoc(&p).unwrap();
+    let bus = back.of_kind(tr_model::sch::SchKind::Bus).next().unwrap();
+    assert_eq!((bus.props.get("LineWidth"), bus.line_width), (Some("1"), 1));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// QUEUE Q-428: a new sheet has no `ReferenceZonesOn` key (`T` would switch the zones off) and shows its zones.
 #[test]
 fn blank_sheet_shows_its_reference_zones() {

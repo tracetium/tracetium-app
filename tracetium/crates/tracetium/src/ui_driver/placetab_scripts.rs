@@ -969,10 +969,7 @@ pub(super) fn placetabw(arg: &str) -> Option<Vec<(String, Step)>> {
         k("settle", Step::Frames(3)),
         key("Tab pauses the bus placement", egui::Key::Tab),
         k("paused", Step::WaitLabel(paused.clone(), 1)),
-        k(
-            "Properties › Width combo (Medium)",
-            Step::Click(c("Medium")),
-        ),
+        k("Properties › Width combo (Small)", Step::Click(c("Small"))),
         k("settle (list open)", Step::Frames(5)),
         k("Width list › Smallest", Step::Click(c("Smallest"))),
         k("settle", Step::Frames(5)),
