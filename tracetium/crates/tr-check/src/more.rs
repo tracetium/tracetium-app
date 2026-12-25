@@ -761,9 +761,7 @@ pub fn entry_fault(
     let cut = |x: Coord, y: Coord| -> Coord {
         let short = hx.min(hy) * 2;
         match kind {
-            PadShapeKind::Octagon => {
-                (short as f64 * (1.0 - std::f64::consts::FRAC_1_SQRT_2)).round() as Coord
-            }
+            PadShapeKind::Octagon => (short as f64 * tr_model::OCTAGON_CUT).round() as Coord,
             PadShapeKind::Chamfered {
                 chamfer_pct,
                 corners,

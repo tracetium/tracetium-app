@@ -1073,3 +1073,47 @@ fn pour_settings_q099_fields_default_and_helpers() {
     solid.set_hatch_mode(HatchMode::Vertical);
     assert_eq!((solid, solid.hatch_mode()), (PourFill::Solid, None));
 }
+
+/// Q-438: the corner cuts RefEDA writes for octagonal pads, in mil, and those of a chamfered pad.
+#[test]
+fn cut_corners_of_octagonal_and_chamfered_pads() {
+    for (x, y, cut) in [
+        (80.0, 80.0, 20.0),
+        (40.0, 40.0, 10.0),
+        (100.0, 60.0, 15.0),
+        (60.0, 100.0, 15.0),
+        (200.0, 40.0, 10.0),
+    ] {
+        let (hx, hy) = (x / 2.0, y / 2.0);
+        assert_eq!(
+            PadShapeKind::Octagon.cut_rect(x, y),
+            [
+                (-hx, -hy + cut),
+                (-hx + cut, -hy),
+                (hx - cut, -hy),
+                (hx, -hy + cut),
+                (hx, hy - cut),
+                (hx - cut, hy),
+                (-hx + cut, hy),
+                (-hx, hy - cut),
+            ]
+        );
+    }
+    let top_right = PadShapeKind::Chamfered {
+        chamfer_pct: 50,
+        corners: 0b0010,
+    };
+    assert_eq!(
+        top_right.cut_rect(4.0, 2.0),
+        [
+            (-2.0, -1.0),
+            (2.0, -1.0),
+            (2.0, 0.5),
+            (1.5, 1.0),
+            (-2.0, 1.0)
+        ]
+    );
+    let sharp = [(-2.0, -1.0), (2.0, -1.0), (2.0, 1.0), (-2.0, 1.0)];
+    assert_eq!(PadShapeKind::Rect.cut_rect(4.0, 2.0), sharp);
+    assert_eq!(PadShapeKind::Octagon.corner_cut(0.0), None);
+}

@@ -20,7 +20,6 @@ use crate::brep::{
 };
 use crate::from_model::contour_profile;
 use crate::mesh::Mesh;
-use std::f64::consts::FRAC_1_SQRT_2;
 use tr_model::units::to_mm;
 use tr_model::{
     Board, Expansion, HoleKind, Layer, PadShape, PadShapeKind, Shape, Side, StackEntry,
@@ -159,7 +158,7 @@ fn simple_land(kind: PadShapeKind, sx: f64, sy: f64) -> Profile {
             }
         }
         PadShapeKind::Octagon => {
-            let c = m * (1.0 - FRAC_1_SQRT_2);
+            let c = m * tr_model::OCTAGON_CUT;
             polygon(&[
                 [-hx + c, -hy],
                 [hx - c, -hy],
@@ -798,8 +797,8 @@ pub fn layer_shapes(
     (out, rep)
 }
 
-/// Pad land grown by `e` mm, exact (with arcs) for round / obround, rect and
-/// rounded-rect pads; `None` for the other kinds (polygon offset instead).
+/// Pad land grown by `e` mm, exact (with arcs) for round / obround, rect,
+/// rounded-rect and octagonal pads (the octagon of the grown size, as RefEDA); `None` for the other kinds (polygon offset instead).
 fn grown_land(s: &PadShape, e: f64) -> Option<Profile> {
     let PadShape::Simple {
         kind,
@@ -816,12 +815,8 @@ fn grown_land(s: &PadShape, e: f64) -> Option<Profile> {
         return None;
     }
     let r0 = match *kind {
-        PadShapeKind::Round => {
-            return Some(place(
-                &simple_land(PadShapeKind::Round, gx, gy),
-                0.0,
-                mm2(*offset),
-            ))
+        PadShapeKind::Round | PadShapeKind::Octagon => {
+            return Some(place(&simple_land(*kind, gx, gy), 0.0, mm2(*offset)))
         }
         PadShapeKind::Rect => 0.0,
         PadShapeKind::RoundedRect { radius_pct } => {
@@ -1269,8 +1264,17 @@ mod tests {
         assert!((a(PadShapeKind::Round, 1.0, 1.0) - PI / 4.0).abs() < 1e-3);
         assert!((a(PadShapeKind::Round, 2.0, 1.0) - (1.0 + PI / 4.0)).abs() < 1e-3);
         assert!((a(PadShapeKind::Round, 1.0, 3.0) - (2.0 + PI / 4.0)).abs() < 1e-3);
-        // regular octagon of width 1: 2(√2 − 1)
-        assert!((a(PadShapeKind::Octagon, 1.0, 1.0) - 2.0 * (2f64.sqrt() - 1.0)).abs() < 1e-12);
+        // octagon of width 1: four corners of 0.25 × 0.25 / 2 off
+        assert!((a(PadShapeKind::Octagon, 1.0, 1.0) - 0.875).abs() < 1e-12);
+        // its mask opening is the octagon of the grown size: 1.5 wide, 0.375 cut
+        let pad = PadShape::Simple {
+            kind: PadShapeKind::Octagon,
+            size_x: tr_model::mm(1.0),
+            size_y: tr_model::mm(1.0),
+            offset: tr_model::Point::ORIGIN,
+        };
+        let opening = signed_area(&grown_land(&pad, 0.25).unwrap());
+        assert!((opening - (2.25 - 2.0 * 0.375 * 0.375)).abs() < 1e-9);
         // rounded rect 2×1, 50 % → r = 0.25
         let rr = 2.0 - (4.0 - PI) * 0.25 * 0.25;
         assert!((a(PadShapeKind::RoundedRect { radius_pct: 50 }, 2.0, 1.0) - rr).abs() < 1e-3);

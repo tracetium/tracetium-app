@@ -141,8 +141,7 @@ pub enum Shape {
         rot_deg: f64,
         corner: Corner,
     },
-    /// Regular-ish PCB octagon = rectangle with 45° chamfers of
-    /// `min(hx,hy) * (1 - 1/(1+sqrt2))`-style legs; stored as chamfered rect.
+    /// Octagonal pad = rectangle with 45° chamfers of [`Shape::octagon_leg`].
     Octagon {
         c: Pt,
         hx: Coord,
@@ -166,12 +165,9 @@ impl Shape {
         }
     }
 
-    /// Octagon chamfer leg for a given half extent pair (regular octagon when square).
+    /// Octagon chamfer leg for a given half extent pair: [`tr_model::OCTAGON_CUT`] of the shorter side.
     pub fn octagon_leg(hx: Coord, hy: Coord) -> Coord {
-        let m = hx.min(hy) as f64;
-        // side of regular octagon with inradius m: s = 2m(sqrt2-1); leg = (2m - s)/2
-        let s = 2.0 * m * (std::f64::consts::SQRT_2 - 1.0);
-        ((2.0 * m - s) / 2.0).round() as Coord
+        (2.0 * hx.min(hy) as f64 * tr_model::OCTAGON_CUT).round() as Coord
     }
 }
 
