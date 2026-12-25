@@ -621,6 +621,22 @@ fn line_width(class: u8) -> Coord {
     }
 }
 
+/// Width of a wire, bus or bus entry by its `LineWidth`. Measured in the vector export of the reference tool, whose pens are
+/// rounded to 1/300 inch of paper: a bus is a step wider than a wire, like a signal harness ([`crate::harness`]). A KiCad
+/// sheet keeps the default widths, its lines have no such classes.
+fn conductor_width(sheet: &Sheet, o: &SchObject) -> Coord {
+    let class = if sheet.stores_bus_dots() {
+        1
+    } else {
+        o.line_width.min(3)
+    };
+    if o.kind == SchKind::Bus {
+        mil([20.0, 30.0, 50.0, 70.0][usize::from(class)])
+    } else {
+        line_width(class)
+    }
+}
+
 /// Justification 0..=8 → anchor (bottom-left … top-right, 3 per row).
 fn anchor(j: u8) -> Align2 {
     match j {
@@ -1608,11 +1624,13 @@ fn shapes_of(
         let st = cx.stroke(o);
         match o.kind {
             SchKind::Wire => {
-                let s = Stroke::new(view.len(mil(10.0)).max(1.0), ink(o, false));
+                let width = view.len(conductor_width(sheet, o)).max(1.0);
+                let s = Stroke::new(width, ink(o, false));
                 cx.poly(&o.points, false, s, None);
             }
             SchKind::Bus => {
-                let s = Stroke::new(view.len(mil(30.0)).max(2.0), ink(o, false));
+                let width = view.len(conductor_width(sheet, o)).max(2.0);
+                let s = Stroke::new(width, ink(o, false));
                 cx.poly(&o.points, false, s, None);
             }
             SchKind::Polyline => cx.styled(o, &o.points, st),
@@ -2065,12 +2083,9 @@ fn shapes_of(
             }
             SchKind::BusEntry => {
                 if let Some(c) = o.corner {
-                    cx.poly(
-                        &[o.location, c],
-                        false,
-                        Stroke::new(view.len(mil(10.0)).max(1.0), ink(o, false)),
-                        None,
-                    );
+                    let width = view.len(conductor_width(sheet, o)).max(1.0);
+                    let s = Stroke::new(width, ink(o, false));
+                    cx.poly(&[o.location, c], false, s, None);
                 }
             }
             // a kind without a look of its own: the visible placeholder, never nothing (QUEUE Q-227)
