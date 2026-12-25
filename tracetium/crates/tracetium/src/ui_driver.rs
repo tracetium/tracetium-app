@@ -4585,6 +4585,31 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                 ),
                 k("no marker", Step::WaitMarkers(pcb.clone(), 0)),
                 k("no online row", Step::WaitNoPrefix(c("[Online DRC]"))),
+                // a string on the Top Layer is copper: across the SIG track it is a short, undo takes it away
+                k("Place", Step::Click(c("Place"))),
+                k("Place › String", Step::Click(c("String  P, S"))),
+                k(
+                    "click places a string across the SIG track",
+                    Step::ClickWorld(pcb.clone(), 780.0, 600.0),
+                ),
+                k(
+                    "Esc leaves the tool",
+                    Step::Key(egui::Key::Escape, egui::Modifiers::NONE),
+                ),
+                k(
+                    "Messages: the text touches the net",
+                    Step::WaitPrefix(c("[Online DRC] [Short-Circuit] ")),
+                ),
+                k("Edit", Step::Click(c("Edit"))),
+                k(
+                    "Edit › Undo Place String",
+                    Step::Click(c("Undo Place String  Ctrl+Z")),
+                ),
+                k(
+                    "no online row after the undo",
+                    Step::WaitNoPrefix(c("[Online DRC]")),
+                ),
+                k("no marker", Step::WaitMarkers(pcb.clone(), 0)),
                 k(
                     "click the SIG track (selects it)",
                     Step::ClickWorld(pcb.clone(), 815.0, 600.0),
