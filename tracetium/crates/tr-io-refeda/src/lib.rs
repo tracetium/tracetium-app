@@ -11,6 +11,7 @@ pub mod blank;
 mod dimension_words;
 mod model_checksum;
 mod moved_conductors;
+mod hole_masks;
 pub mod outjob;
 mod own_connect;
 pub mod pcbdoc;

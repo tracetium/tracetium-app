@@ -37,6 +37,10 @@ pub(super) fn mask_sides(g: &[u8], p: &tr_model::Pad, tented: (bool, bool)) -> t
     let manual = g.get(102) == Some(&2);
     let own = (manual && !tented.1 && g.len() >= PAD_BOTTOM + 5 && g[PAD_BOTTOM] == 1)
         .then(|| pad_expansion(i32_at(g, PAD_BOTTOM + 1), 2))
+        .map(|below| match g.get(hole_masks::PAD_FROM_HOLE) {
+            Some(1) => hole_masks::from_hole(below),
+            _ => below,
+        })
         .filter(|below| *below != p.solder_mask);
     tr_model::MaskSides {
         no_paste: one(switch & PASTE_TOP == 0, switch & PASTE_BOTTOM == 0)

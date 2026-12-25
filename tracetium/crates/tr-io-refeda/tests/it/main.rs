@@ -31,6 +31,7 @@ mod generated_io;
 mod grids_pads_write;
 mod keepout_restrictions;
 mod make_pcblib;
+mod mask_from_hole;
 mod mm_round_trip;
 mod moved_relief_conductors;
 mod net_switches;

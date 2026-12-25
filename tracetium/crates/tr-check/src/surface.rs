@@ -311,21 +311,44 @@ fn grown(id: u64, copper: Core, exp: Coord) -> Item {
     it
 }
 
+/// An opening that counts from the edge of the hole; `covers` = it reaches past the copper on every side. Else the
+/// opening itself stands for the copper in it.
+fn from_hole(id: u64, copper: Core, hole: Core, exp: Coord, covers: bool) -> Item {
+    let mut it = grown(id, hole, exp);
+    it.exposed = Some(if covers { copper } else { it.core.clone() });
+    it
+}
+
 fn pad_opening(b: &Board, p: &tr_model::Pad, side: Side) -> Option<Item> {
-    let shape = p.shape_on(outer_index(b, side), b.copper_count())?;
-    let exp = b.mask_expansion_on(p, side)?;
-    let s = tr_geom::model::pad_shape(shape, p.position, p.rotation);
-    Some(grown(p.id.0, core_of(&s, tol()), exp))
+    let core = |p: &tr_model::Pad| {
+        let shape = p.shape_on(outer_index(b, side), b.copper_count())?;
+        let s = tr_geom::model::pad_shape(shape, p.position, p.rotation);
+        Some(core_of(&s, tol()))
+    };
+    let copper = core(p)?;
+    let (land, exp) = b.pad_mask_opening(p, side)?;
+    if matches!(land, std::borrow::Cow::Borrowed(_)) {
+        return Some(grown(p.id.0, copper, exp));
+    }
+    let covers = b.least_mask_growth(p, side)? >= 0;
+    Some(from_hole(p.id.0, copper, core(&land)?, exp, covers))
 }
 
 fn via_opening(b: &Board, v: &tr_model::Via, side: Side) -> Option<Item> {
-    let d = v.diameter_on(outer_index(b, side))?;
-    let exp = b.via_mask_expansion_on(v, side)?;
-    let s = Shape::Circle {
-        c: v.position,
-        r: d.max(v.hole) / 2,
+    let d = v.diameter_on(outer_index(b, side))?.max(v.hole);
+    let (land, exp) = b.via_mask_opening(v, side)?;
+    let core = |d: Coord| {
+        let s = Shape::Circle {
+            c: v.position,
+            r: d / 2,
+        };
+        core_of(&s, tol())
     };
-    Some(grown(v.id.0, core_of(&s, tol()), exp))
+    if matches!(land, std::borrow::Cow::Borrowed(_)) {
+        return Some(grown(v.id.0, core(d), exp));
+    }
+    let covers = v.hole / 2 + exp >= d / 2;
+    Some(from_hole(v.id.0, core(d), core(v.hole), exp, covers))
 }
 
 /// The solder-mask openings of one side: pads (copper shape grown by the pad's mask expansion; a tented pad has

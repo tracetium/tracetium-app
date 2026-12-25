@@ -9,6 +9,7 @@
 pub use crate::pcbdoc_follow::{
     detach_dimension_refs, dims_referencing, follow_associative, follow_edit, FollowedDimension,
 };
+use crate::hole_masks;
 use crate::records::parse_props;
 use std::collections::HashMap;
 use std::io::Read;
@@ -1272,6 +1273,9 @@ pub fn read_pcbdoc_mapped(
                 } else {
                     tr_model::Expansion::Manual(from_refeda(v as i64))
                 };
+                if r.get(hole_masks::VIA_FROM_HOLE) == Some(&1) {
+                    x.solder_mask = hole_masks::from_hole(x.solder_mask);
+                }
                 x.tented_top = h.flags & VIA_TENTED_TOP != 0;
                 x.tented_bottom = h.flags & VIA_TENTED_BOTTOM != 0;
             }
@@ -1426,6 +1430,9 @@ pub fn read_pcbdoc_mapped(
                     pad_expansion(i32_at(g, 86), g[101])
                 };
                 p.solder_mask = pad_expansion(i32_at(g, 90), g[102]);
+                if g.get(hole_masks::PAD_FROM_HOLE) == Some(&1) {
+                    p.solder_mask = hole_masks::from_hole(p.solder_mask);
+                }
             } else if g.len() >= 94 {
                 if i32_at(g, 86) <= PAD_NO_OPENING {
                     p.paste_mask = tr_model::Expansion::None;
@@ -1888,6 +1895,7 @@ pub fn read_pcbdoc_mapped(
             b.mark_rule_tented_pad(id);
         }
     }
+    hole_masks::unmeasured(b.board(), &mut st.skipped);
     for (pi, shapes) in poly_fill {
         if let Some(pid) = polys.get(pi as usize) {
             if let Some(p) = b.polygon_mut(*pid) {

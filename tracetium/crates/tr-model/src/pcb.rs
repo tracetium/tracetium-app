@@ -318,6 +318,9 @@ pub enum Expansion {
     #[default]
     FromRules,
     Manual(Coord),
+    /// Solder mask only: a per-object value that counts from the edge of the hole, not of the copper (Q-284, see
+    /// [`crate::Board::pad_mask_opening`]).
+    FromHole(Coord),
     /// Tented / no opening.
     None,
 }
@@ -465,8 +468,8 @@ impl Pad {
     }
     /// The difference between the sides that still counts with the pad's masks as they are now.
     pub fn mask_sides(&self) -> MaskSides {
-        let manual =
-            |e: Expansion, s: Option<Side>| s.filter(|_| matches!(e, Expansion::Manual(_)));
+        let own = |e| matches!(e, Expansion::Manual(_) | Expansion::FromHole(_));
+        let manual = |e: Expansion, s: Option<Side>| s.filter(|_| own(e));
         let s = self.read_sides;
         MaskSides {
             no_paste: manual(self.paste_mask, s.no_paste),

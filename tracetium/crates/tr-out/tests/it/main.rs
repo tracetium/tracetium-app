@@ -22,6 +22,7 @@ mod ipc2581_keepout;
 mod ipc2581_layer_names;
 mod ipc2581_npth_pads;
 mod ipc2581_stackup;
+mod mask_from_hole;
 mod mask_offset;
 mod mask_paste_fills;
 mod mirrored_print;
