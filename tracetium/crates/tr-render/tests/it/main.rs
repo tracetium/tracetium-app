@@ -23,6 +23,7 @@ mod off_sheet_look;
 mod pick_kinds;
 mod pin_symbols_look;
 mod port_look;
+mod pour_many_holes;
 mod power_map;
 mod power_styles;
 mod sheet_cull;

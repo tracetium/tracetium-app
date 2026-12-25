@@ -20,6 +20,8 @@
 //!   Similar Objects), made once
 //! - after an edit …: the scene again after one object moved that leaves the pour alone, all of it anew and with the
 //!   pour of the scene before
+//! - pour the bottom side, scene after it: Repour of a pour over the bottom side, and the scene with its new copper
+//! - open, poured: that board from the bytes of its file to its scene
 //! - save: the whole file again after one object moved
 //! - rule check: Tools › Design Rule Check with its default options
 use egui::{Context, LayerId, Painter, Pos2};
@@ -314,6 +316,41 @@ fn pointer_rows(table: &Table, n: usize, b: &Board, view: &View) {
     assert!(triangles[1] > triangles[0]);
 }
 
+/// A pour over the bottom side of `b`: poured by Repour, and in the file.
+fn pour_rows(table: &Table, n: usize, b: &Board, blank: &[u8]) {
+    let mut e = BoardBuilder::from_board(b.clone());
+    let net = e.net("GND");
+    let outline = b.outline().clone();
+    // nothing on the board belongs to this net, so none of the copper is connected
+    let how = tr_model::PourSettings {
+        remove_dead_copper: false,
+        ..Default::default()
+    };
+    e.add_polygon("GND", Layer::Copper(1), outline, Some(net), how);
+    let bare = e.build();
+    let (t, (poured, _)) = Times::of(|| tr_ui::repour(&bare, None));
+    table.row(n, "pour the bottom side", &t);
+    let holes = |b: &Board| -> usize {
+        let fills = b.polygons().iter().flat_map(|g| g.fill.iter().flatten());
+        fills.map(|s| s.holes.len()).sum()
+    };
+    assert!(holes(&poured) > n / 20, "{} holes", holes(&poured));
+    let before = tr_render::board::build_scene(&bare);
+    let (t, _) = Times::of(|| tr_render::board::rebuild_scene(&poured, &[], &before, &[]));
+    table.row(n, "scene after it", &t);
+    let path = tmp("Poured.PcbDoc");
+    tr_io_refeda::pcbwrite::write_pcbdoc(&poured, blank, &path).unwrap();
+    let bytes = std::fs::read(&path).unwrap();
+    let _ = std::fs::remove_file(&path);
+    let (t, (read, _)) = Times::of(|| {
+        let (b, _) = tr_io_refeda::pcbdoc::read_pcbdoc_bytes("Poured", &bytes).unwrap();
+        let scene = tr_render::board::build_scene(&b);
+        (b, scene)
+    });
+    table.row(n, "open, poured", &t);
+    assert_eq!(holes(&read), holes(&poured));
+}
+
 #[test]
 fn board_speed_table() {
     let sizes: &[usize] = if full() {
@@ -362,6 +399,7 @@ fn board_speed_table() {
         assert!(triangles > 0);
 
         pointer_rows(&table, n, &b, &all);
+        pour_rows(&table, n, &made, &blank);
 
         let mut e = BoardBuilder::from_board(b.clone());
         let id = b.tracks().iter().find(|t| t.net.is_some()).unwrap().id;
