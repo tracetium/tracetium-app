@@ -407,10 +407,14 @@ fn pads_of_pin(map: &BTreeMap<String, Vec<String>>, pin: &str) -> Vec<String> {
 }
 
 /// Hot spot of a sheet entry: on the symbol edge given by its side, DistanceFromTop below the top edge (left / right)
-/// or right of the left edge (top / bottom). `None` also when a damaged distance puts it outside the coordinate range.
+/// or right of the left edge (top / bottom). `None` also when a damaged distance puts it outside the coordinate range
+/// or is itself beyond it (a reader holds a distance that is too large at the largest one a file can store).
 pub fn sheet_entry_point(sheet: &Sheet, e: &SchObject) -> Option<Point> {
     let sym = e.owner.and_then(|s| sheet.get(s))?;
     let c = sym.corner?;
+    if !tr_model::bounds::fits(&e.radius) {
+        return None;
+    }
     Some(match e.style {
         1 => Point::new(c.x, sym.location.y.checked_sub(e.radius)?),
         2 => Point::new(sym.location.x.checked_add(e.radius)?, sym.location.y),

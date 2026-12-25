@@ -261,7 +261,7 @@ impl PadShape {
                 ..
             } => (size_x / 2, size_y / 2, *offset),
             PadShape::Custom { shape } => {
-                let b = shape.bbox();
+                let b = shape.bbox_with_holes();
                 if b.is_empty() {
                     (0, 0, Point::ORIGIN)
                 } else {
@@ -624,6 +624,32 @@ impl Arc {
             Point::new(self.center.x + r, self.center.y + r),
         )
     }
+    /// The box of what is drawn: the ends, and the axis points the arc passes.
+    pub fn drawn_bbox(&self) -> Rect {
+        let angles = (self.start_angle, self.end_angle);
+        arc_bbox(self.center, self.radius, angles, self.width)
+    }
+}
+
+/// See [`Arc::drawn_bbox`].
+pub(crate) fn arc_bbox(c: Point, radius: Coord, (from, to): (Angle, Angle), width: Coord) -> Rect {
+    let at = |deg: Angle| {
+        let (s, co) = deg.to_radians().sin_cos();
+        let q = |v: f64| (radius as f64 * v).round() as Coord;
+        Point::new(c.x.saturating_add(q(co)), c.y.saturating_add(q(s)))
+    };
+    let mut r = Rect::new(at(from), at(to));
+    let sweep = crate::units::norm_deg(to - from);
+    for quarter in [0.0, 90.0, 180.0, 270.0] {
+        if sweep == 0.0 || crate::units::norm_deg(quarter - from) <= sweep {
+            r.include(at(quarter));
+        }
+    }
+    if radius < 0 {
+        // a damaged file: whatever is drawn lies within the circle
+        r = r.union(Rect::new(c, c).inflate(radius.saturating_abs()));
+    }
+    r.inflate((width / 2).max(0))
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

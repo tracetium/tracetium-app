@@ -256,7 +256,7 @@ impl SmartUnion {
 
 /// Everything a component owns (UX baseline gap 7b – component copy / paste): its pads, tracks, arcs, fills, regions,
 /// texts (designator / comment / other) and 3D bodies in board order, each with its own ID and `component` set.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct ComponentParts {
     pub pads: Vec<Pad>,
     pub tracks: Vec<Track>,

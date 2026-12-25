@@ -36,6 +36,9 @@ use crate::{natural, CompiledComponent, Netlist};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use tr_model::{Board, ComponentId, ComponentKind, Coord, DiffPairId, NetId, Point};
 
+mod cursor;
+use cursor::Cursor;
+
 /// Options of the comparison.
 #[derive(Debug, Clone)]
 pub struct SyncOptions {
@@ -1808,6 +1811,9 @@ impl Footprint {
 
     fn taken(board: &Board, c: ComponentId, own_texts: bool) -> Option<Footprint> {
         let comp = board.component(c)?.clone();
+        if !tr_model::bounds::fits(&comp) || !tr_model::bounds::fits(&board.component_parts(c)) {
+            return None;
+        }
         let mut b = tr_model::BoardBuilder::from_board(board.clone());
         if comp.side == tr_model::Side::Bottom {
             b.flip_component(c, comp.position.x);
@@ -1986,65 +1992,6 @@ impl Default for Placement {
             text_width: tr_model::mil(10.0),
             parameter_lists: false,
         }
-    }
-}
-
-struct Cursor {
-    x0: Coord,
-    x: Coord,
-    y: Coord,
-    row_h: Coord,
-    max_w: Coord,
-    sheet: Option<String>,
-}
-
-impl Cursor {
-    fn new(board: &Board, pl: &Placement) -> Cursor {
-        let bb = board.outline().bbox();
-        let (x0, y, w) = if bb.is_empty() {
-            (0, 0, tr_model::mm(100.0))
-        } else {
-            (
-                bb.max.x + pl.gap,
-                bb.max.y,
-                (bb.max.x - bb.min.x).max(tr_model::mm(60.0)),
-            )
-        };
-        Cursor {
-            x0,
-            x: x0,
-            y,
-            row_h: 0,
-            max_w: w,
-            sheet: None,
-        }
-    }
-    /// Reference point for a footprint with box `bb` (relative to its reference point) of sheet `sheet`.
-    fn next(&mut self, bb: tr_model::Rect, sheet: &str, pl: &Placement) -> Point {
-        let (w, h) = (bb.max.x - bb.min.x, bb.max.y - bb.min.y);
-        let new_sheet = self.sheet.as_deref().is_some_and(|s| s != sheet);
-        if new_sheet || (self.x > self.x0 && self.x + w > self.x0 + self.max_w) {
-            self.y -= self.row_h + if new_sheet { pl.gap } else { pl.spacing };
-            self.x = self.x0;
-            self.row_h = 0;
-        }
-        self.sheet = Some(sheet.to_string());
-        let snap = |v: Coord| {
-            if pl.grid > 0 {
-                (v as f64 / pl.grid as f64).round() as Coord * pl.grid
-            } else {
-                v
-            }
-        };
-        // the box's top left corner goes to (x, y); a board file stores whole units of 1e-4 mil, so the grid point
-        // is rounded to them (0.1 mm is not a whole number of those units)
-        let p = Point::new(
-            file_unit(snap(self.x - bb.min.x)),
-            file_unit(snap(self.y - bb.max.y)),
-        );
-        self.x += w + pl.spacing;
-        self.row_h = self.row_h.max(h);
-        p
     }
 }
 
@@ -2324,6 +2271,16 @@ fn swap_footprint(
     Some(id)
 }
 
+/// `Err` when a damaged library footprint has a place or size outside the coordinate range: it cannot be placed.
+fn in_range(fp: &Footprint, name: &str) -> Result<(), String> {
+    if tr_model::bounds::fits(&fp.component) && tr_model::bounds::fits(&fp.parts) {
+        return Ok(());
+    }
+    Err(format!(
+        "footprint {name} has a place or size outside the coordinate range"
+    ))
+}
+
 /// Run the active rows in order on `b`. `gate(row)` says whether a row may run (Validate: every active row;
 /// Execute: active rows whose check passed); the result of every row that ran is returned by id.
 fn run(
@@ -2422,6 +2379,7 @@ fn run(
                         &d.designator,
                         &d.comment,
                     )?;
+                    in_range(&fp, &d.footprint)?;
                     let at = cursor.next(fp.bbox(), &d.doc, pl);
                     let id = place(b, &fp, d, at, pl);
                     added.insert(d.designator.clone(), id);
@@ -2480,6 +2438,14 @@ fn run(
                         ));
                     }
                     let id = now(&remap, *board);
+                    in_range(&fp, to)?;
+                    let old = b.board().component(id).ok_or("component is gone")?;
+                    if !tr_model::bounds::fits(old) {
+                        return Err(format!(
+                            "the place of {} on the board is outside the coordinate range",
+                            old.designator
+                        ));
+                    }
                     let n = swap_footprint(b, id, &fp, to, &d.footprint_library)
                         .ok_or("component is gone")?;
                     remap.insert(*board, n);
