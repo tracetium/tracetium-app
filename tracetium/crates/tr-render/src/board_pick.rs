@@ -108,6 +108,12 @@ pub fn object_box(board: &Board, id: ObjectId) -> Rect {
             .get(tr_model::RegionId(id.0))
             .map(region_box)
             .unwrap_or(Rect::EMPTY),
+        // Q-473: a free 3D body is framed by its outline
+        Some(ObjKind::Body) => board
+            .bodies()
+            .get(tr_model::BodyId(id.0))
+            .map(|b| b.outline.bbox())
+            .unwrap_or(Rect::EMPTY),
         _ => Rect::EMPTY,
     }
 }
@@ -210,7 +216,7 @@ fn in_ring(p: Point, ring: &[Point]) -> bool {
     inside
 }
 
-/// The object under `p` (free via > free track / arc > free pad > free text > free fill > free region > component, smallest component first) on visible
+/// The object under `p` (free via > free track / arc > free pad > free text > free fill > component > free 3D body > free region, smallest component first) on visible
 /// layers.
 pub fn pick_board(
     board: &Board,
@@ -329,6 +335,29 @@ pub fn pick_board_where(
         .map(|(c, _)| c.into());
     if comp.is_some() {
         return comp;
+    }
+    // free 3D bodies (Q-473; a body of a part is picked as its part above): inside the outline or within `tol` of it,
+    // on a visible layer while Object Visibility shows 3D bodies, smallest outline first
+    let body = board
+        .bodies()
+        .iter()
+        .filter(|b| b.component.is_none() && visible(b.layer) && on(ObjClass::Bodies))
+        .filter(|b| allow(b.id.into()))
+        .filter_map(|b| {
+            let ring = b.outline.flatten(tr_model::units::mil(0.5));
+            let bb = bbox_of(ring.iter().copied());
+            if ring.len() < 3 || !bb.inflate(tol).contains(p) {
+                return None;
+            }
+            let near = (0..ring.len())
+                .any(|i| seg_dist2(p, ring[i], ring[(i + 1) % ring.len()]) <= (tol as f64).powi(2));
+            (near || in_ring(p, &ring))
+                .then(|| (b.id, (bb.width() as i128) * (bb.height() as i128)))
+        })
+        .min_by_key(|(_, a)| *a)
+        .map(|(id, _)| id.into());
+    if body.is_some() {
+        return body;
     }
     // free regions (UX baseline gap 8, Place › Solid Region; cutouts since Q-053) – lowest priority, smallest first:
     // inside the outer ring and in no hole, or within `tol` of the outer ring
@@ -878,6 +907,74 @@ mod tests {
             let place = b.component(id).unwrap().position;
             assert_eq!(r.contains(place), k == KINDS + 1, "U{k}: {r:?}");
         }
+    }
+
+    /// Q-473: a click picks a free 3D body by its outline (inside, or within the tolerance of its edge), the smaller of
+    /// two nested ones first, never on a hidden layer; a body of a part still picks the part; the selection frame is
+    /// the box of the outline.
+    #[test]
+    fn a_free_3d_body_is_picked_by_its_outline() {
+        let mut b = BoardBuilder::new(2, tr_model::units::mm(1.6));
+        let p = |x: f64, y: f64| Point::new(mil(x), mil(y));
+        let (top, model) = (tr_model::Side::Top, tr_model::BodyModel::Extruded);
+        let body = |b: &mut BoardBuilder, c, x0: f64, y0: f64, x1: f64, y1: f64| {
+            let id = b.add_body(
+                c,
+                Layer::Mechanical(1),
+                top,
+                model.clone(),
+                p(x0, y0),
+                [0.0; 3],
+                0,
+            );
+            let r = Rect::new(p(x0, y0), p(x1, y1));
+            b.body_mut(id).unwrap().outline = tr_model::shape::Contour::rect(r);
+            id
+        };
+        let big = body(&mut b, None, 0.0, 0.0, 400.0, 300.0);
+        let small = body(&mut b, None, 100.0, 100.0, 200.0, 200.0);
+        let u1 = b.add_component("U1", "FP", p(1000.0, 0.0), 0.0, top);
+        let owned = body(&mut b, Some(u1), 950.0, -50.0, 1050.0, 50.0);
+        let b = b.build();
+        let all = |_: Layer| true;
+        let tol = mil(5.0);
+        let at = |x, y| pick_board(&b, p(x, y), tol, &all);
+        assert_eq!(at(50.0, 50.0), Some(big.into()), "inside the big body only");
+        assert_eq!(
+            at(150.0, 150.0),
+            Some(small.into()),
+            "the smaller nested body first"
+        );
+        assert_eq!(
+            at(403.0, 150.0),
+            Some(big.into()),
+            "within the tolerance of the edge"
+        );
+        assert_eq!(at(420.0, 150.0), None, "beside the body");
+        assert_eq!(
+            at(1000.0, 0.0),
+            Some(u1.into()),
+            "a body of a part picks the part"
+        );
+        let none = |l: Layer| l != Layer::Mechanical(1);
+        assert_eq!(
+            pick_board(&b, p(50.0, 50.0), tol, &none),
+            None,
+            "hidden layer"
+        );
+        let under = pick_all_board_where(&b, p(150.0, 150.0), tol, &all, &|_| true);
+        assert_eq!(under, [ObjectId::from(small), big.into()]);
+        let only_big = pick_board_where(&b, p(150.0, 150.0), tol, &all, &|id| id != small.into());
+        assert_eq!(
+            only_big,
+            Some(big.into()),
+            "the Selection Filter skips one body"
+        );
+        assert_eq!(
+            object_box(&b, small.into()),
+            Rect::new(p(100.0, 100.0), p(200.0, 200.0))
+        );
+        assert!(!b.bodies().get(owned).unwrap().outline.is_empty());
     }
 
     /// Q-096 phase 7 (found by M1 step 11): two SMD pads 60 mil apart and a pick tolerance wider than the gap between

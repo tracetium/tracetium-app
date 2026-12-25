@@ -306,3 +306,64 @@ fn a_close_neighbour_that_is_not_under_the_pointer_opens_no_list() {
     assert!(rows(&h).is_empty());
     assert_eq!(sel(&h), [top]);
 }
+
+/// A free 3D body (no part) whose outline covers [`AT`]: 200 × 160 mil on Mechanical 1.
+fn free_body(h: &mut Harness<'static, TracetiumApp>) -> ObjectId {
+    let p = h.state_mut().project.as_mut().unwrap();
+    let ed = p.board_editor(PCB).unwrap();
+    let mut b = tr_model::BoardBuilder::from_board(ed.board.clone());
+    let side = tr_model::layer::Side::Top;
+    let model = tr_model::BodyModel::Extruded;
+    let id = b.add_body(
+        None,
+        Layer::Mechanical(1),
+        side,
+        model,
+        at(0.0, 0.0),
+        [0.0; 3],
+        0,
+    );
+    let r = tr_model::Rect::new(at(-100.0, -80.0), at(100.0, 80.0));
+    b.body_mut(id).unwrap().outline = tr_model::Contour::rect(r);
+    ed.board = b.build();
+    h.run();
+    id.into()
+}
+
+/// QUEUE Q-473: a click in the 2D board view selects a free 3D body by its outline, and where tracks lie on it the
+/// pick list has a row for the body after them; choosing that row selects the body.
+#[test]
+fn a_click_selects_a_free_3d_body_also_from_the_list() {
+    let mut h = harness("body");
+    let body = free_body(&mut h);
+    assert_eq!(
+        h.state().project.as_ref().unwrap().boards[PCB]
+            .as_ref()
+            .unwrap()
+            .board()
+            .kind_of(body),
+        Some(ObjKind::Body)
+    );
+    // inside the outline, away from anything else: the body at once, no list
+    click(&mut h, at(60.0, 50.0));
+    assert!(rows(&h).is_empty(), "one object opens no list");
+    assert_eq!(sel(&h), [body]);
+    click(&mut h, at(400.0, 0.0));
+    assert!(
+        sel(&h).is_empty(),
+        "a click beside the body selects nothing"
+    );
+    // tracks on the body: the list offers the tracks first, then the body
+    let [top, bottom] = two_tracks(&mut h);
+    click(&mut h, at(0.0, 0.0));
+    let r = rows(&h);
+    let ids: Vec<u64> = r.iter().map(|x| x.0).collect();
+    assert_eq!(ids, [top.0, bottom.0, body.0]);
+    assert!(
+        r[2].1.starts_with("3D Body ("),
+        "row of the body: {}",
+        r[2].1
+    );
+    choose(&mut h, &r[2].1);
+    assert_eq!(sel(&h), [body]);
+}
