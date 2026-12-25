@@ -12,10 +12,10 @@ pub mod watcher;
 
 pub use diff::{BoardChangeKind, McadBoardDiff, McadDiff, McadPartChange, PartChangeKind};
 pub use snapshot::{
-    export_models_dir, transform_from_3d, transform_to_3d, HarnessSegment3d, McadBoardEntry,
-    McadBoardSpec, McadCutout, McadHole, McadModelKind, McadModelRef, McadPlacedPart, McadProfile,
-    McadProfileSeg, McadSide, McadSlot, McadSnapshot, McadWarning, McadWarningKind, Transform4x4,
-    DEFAULT_PLACEHOLDER_BBOX_MM, IDENTITY_4X4,
+    export_models_dir, transform_from_3d, transform_to_3d, ExportedModels, HarnessSegment3d,
+    McadBoardEntry, McadBoardSpec, McadCutout, McadHole, McadModelKind, McadModelRef,
+    McadPlacedPart, McadProfile, McadProfileSeg, McadSide, McadSlot, McadSnapshot, McadWarning,
+    McadWarningKind, Transform4x4, DEFAULT_PLACEHOLDER_BBOX_MM, IDENTITY_4X4,
 };
 pub use source::{AssemblyBoardInput, LoadedProject, McadError, ProjectKind, ProjectSource};
 pub use watcher::{ProjectWatcher, WatchEvent, WatcherConfig};

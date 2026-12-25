@@ -114,6 +114,9 @@ app_step "$bin" --text-bench "$out/text_bench.json" "$out/sample/Demo.PrjPcb" --
 # PNG tiles of every sheet; stdout names the counts – checked below
 ed_rc=0; app_step "$bin" --export-design "$out/sample/Demo.PrjPcb" "$out/export_design" > "$out/export_design.log" 2> "$out/export_design.err" || ed_rc=$?
 echo "$ed_rc" > "$out/export_design.rc"
+# Q-237: the sample's board for a mechanical design program (no window): JSON file + one STEP file per board and model
+ms_rc=0; app_step "$bin" --mcad-snapshot "$out/sample/Demo.PrjPcb" --out "$out/mcad.json" --models-dir "$out/mcad_step" > "$out/mcad.log" 2> "$out/mcad.err" || ms_rc=$?
+echo "$ms_rc" > "$out/mcad.rc"
 # Q-005: the ui-script steps are defined ONCE in tools/install_steps.json (order, sample folders, fixtures, config
 # folder) and run by the loop below; install_test.ps1 runs the same file. The checks of the saved files follow.
 # Linux-only steps (platform "linux") run through their hook_<script> function (fake helper programs, buses).
@@ -2602,6 +2605,27 @@ text_bench_ok = (tb.get("ok") is True and tb.get("frames") == 60 and tb.get("ms_
 sheets_ok = sheets_ok and text_bench_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and text_bench_ok")
 print("Q-212 text bench", text_bench_ok, tb, file=sys.stderr)
+# Q-237: --mcad-snapshot wrote the board of the sample: exit 0, the stdout line, one board at the origin with an outline
+# and parts, every STEP file the JSON names is there
+def _q237():
+    d = sys.argv[6]
+    v = json.load(open(os.path.join(d, "mcad.json"), encoding="utf-8"))
+    names = v.get("files", {})
+    b = v["boards"][0]
+    step = lambda n: open(os.path.join(d, "mcad_step", n), "rb").read(13) == b"ISO-10303-21;"
+    return [open(os.path.join(d, "mcad.rc")).read().strip() == "0",
+            open(os.path.join(d, "mcad.log"), encoding="utf-8").read().startswith(f"mcad-snapshot: Demo \u2013 1 board, {len(b['parts'])} parts,"),
+            len(v["boards"]) == 1 and len(b["parts"]) > 0 and len(b["board_spec"]["outline"]["segments"]) >= 4,
+            b["transform_4x4"] == [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]],
+            "board:" + b["board_id"] in names and all(step(n) for n in names.values())]
+try:
+    q237_checks = _q237()
+except Exception as e:
+    q237_checks = [False, str(e)]
+q237_ok = q237_checks == [True] * 5
+sheets_ok = sheets_ok and q237_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and q237_ok")
+print("Q-237 mcad snapshot", q237_ok, q237_checks, file=sys.stderr)
 # Q-225 (D-111): --export-design wrote the sample's design facts and the PNG tiles of both sheets: exit 0, the stdout
 # line with the counts, R1 (footprint, pins, not fitted in "Without R1"), GND with R1-1, both sheets with 150 dpi tiles
 # whose PNG files exist with the listed pixel size, nothing left unexported, no load error, no absolute path of the PC
@@ -3831,7 +3855,8 @@ sheets_ok = sheets_ok and mbconnect_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and mbconnect_ok")
 # kicad3d – the component models a KiCad board names, in its 3D view: the script reads "2 bodies", "1 bottom bodies" and
 # the part whose model file is not there; here: the screenshot of the board with its models is a PNG file and the board
-# files are only read (sha256 of the fixture texts as this script writes them; install_test.ps1 writes CRLF)
+# files are only read (sha256 of the fixture texts as this script writes them; install_test.ps1 writes CRLF); File ›
+# Export › STEP 3D… wrote the board, U1 and U2
 uk3 = json.load(open(os.path.join(sys.argv[6], "ui_script_kicad3d.json")))
 _k3_dir = os.path.join(sys.argv[6], "sample_kicad3d")
 _k3_bytes = lambda n: open(os.path.join(_k3_dir, n), "rb").read() if os.path.exists(os.path.join(_k3_dir, n)) else b""
@@ -3839,10 +3864,12 @@ _k3_png = _k3_bytes("kicad3d.png")
 _k3_shot = _k3_png[:8] == b"\x89PNG\r\n\x1a\n" and len(_k3_png) > 5000
 _k3_read_only = (_hl_hash.sha256(_k3_bytes("models.kicad_pcb")).hexdigest() == "e9cabf42dec1440aef45ddbafa12dcda5a31927a6008ffa8169301368ee2862d"
                  and _hl_hash.sha256(_k3_bytes("models.kicad_pro")).hexdigest() == "d4f285b5747e0f64b14d8204ff293181362dad96bc0289f16502f043575ba526")
-kicad3d_ok = _k3_shot and _k3_read_only and uk3.get("ok") is True and uk3.get("steps_done") == uk3.get("steps_total")
+_k3_step = _k3_bytes(os.path.join("Project Outputs for models", "STEP", "models.step"))
+_k3_parts = _k3_step.count(b"=NEXT_ASSEMBLY_USAGE_OCCURRENCE(") == 3 and b"'U1'" in _k3_step and b"'U2'" in _k3_step and b"'U3'" not in _k3_step
+kicad3d_ok = _k3_shot and _k3_read_only and _k3_parts and uk3.get("ok") is True and uk3.get("steps_done") == uk3.get("steps_total")
 sheets_ok = sheets_ok and kicad3d_ok
 note_sheets("install_test.sh kicad3d_ok")
-print("kicad3d", kicad3d_ok, uk3.get("steps_done"), "/", uk3.get("steps_total"), "screenshot", _k3_shot, len(_k3_png), "board unchanged", _k3_read_only, file=sys.stderr)
+print("kicad3d", kicad3d_ok, uk3.get("steps_done"), "/", uk3.get("steps_total"), "screenshot", _k3_shot, len(_k3_png), "board unchanged", _k3_read_only, "STEP parts", _k3_parts, file=sys.stderr)
 # QUEUE Q-215 ph4: mbcheck – Check Assembly in the installed app on the prepared assembly Nine.TrMbd (fixtures: boards
 # MB1 = main, MB2 = psu, MB3 = a board project that is not there; six connector references, two direct connections).
 # The script opens it with File › Open Project by Path…, presses the tab's Check Assembly button and reads from Messages

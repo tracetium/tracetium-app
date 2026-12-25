@@ -21,6 +21,10 @@
 //!                            blocks, texts and No-ERC markers) and PNG tiles of every sheet (sheets/*.png, 150 dpi)
 //!                            into <folder> for an AI review; never saves a document; exit code 2 on an error
 //!                            (Q-225, D-111)
+//!   tracetium --mcad-snapshot <project> [--out <file.json>] [--models-dir <folder>]  headless: the boards of a project,
+//!                            a board file or a multi-board assembly for a mechanical design program – outline, holes,
+//!                            parts and 3D models in mm as JSON (stdout, or the file --out) and, with --models-dir, one
+//!                            STEP file per board and model; only reads the design; exit code 2 on an error (Q-237)
 //!   tracetium --mcp [project]  the main window AND a Model Context Protocol server on stdin / stdout in the same process
 //!                            (crate tr-mcp): a chat client starts the program and calls tools that run the commands
 //!                            the menus run; the user sees every change. Never a listening port; stdout carries only
@@ -738,6 +742,20 @@ fn main() -> eframe::Result {
             }
             Err(e) => {
                 eprintln!("export-design: {e}");
+                std::process::exit(2);
+            }
+        }
+    }
+    // Q-237: the boards for a mechanical design program – no window; exit code 2 on a usage / read / write error
+    if let Some(i) = args.iter().position(|a| a == "--mcad-snapshot") {
+        attach_parent_console();
+        match tr_mcp::mcad::command_line(&args[i + 1..]) {
+            Ok(text) => {
+                println!("{text}");
+                std::process::exit(0);
+            }
+            Err(e) => {
+                eprintln!("mcad-snapshot: {e}");
                 std::process::exit(2);
             }
         }

@@ -148,7 +148,11 @@ fn an_assembly_draws_the_models_of_a_kicad_board() {
     assert_eq!((s.models_ok, s.models_failed), (1, 1));
     let u10 = s.missing.iter().find(|m| m.designators == ["U10"]).unwrap();
     assert!(u10.why.starts_with("cannot be read – "), "{}", u10.why);
-    assert!(u10.why.contains("gone.step"), "{}", u10.why);
+    assert!(
+        u10.why.ends_with("gone.step: not a STEP file"),
+        "{}",
+        u10.why
+    );
 }
 
 #[test]
@@ -170,4 +174,54 @@ fn an_export_gets_the_model_files_and_the_parts_without_one() {
         without_text(&without).as_deref(),
         Some("no 3D model for 3 parts: C1, R1, U10")
     );
+}
+
+#[test]
+fn the_step_export_of_a_board_has_the_models_and_names_the_parts_without_one() {
+    let dir = Folder::new("step");
+    write_box(&dir.0.join("body.step"));
+    let project = write_project(&dir.0);
+    let mut app = TracetiumApp::new();
+    app.open_project(&project).unwrap();
+    app.open_document("m.kicad_pcb");
+    let written = app.generate_outputs("m.kicad_pcb", tr_ui::OutputKind::Step);
+    assert_eq!(written.len(), 1, "{:?}", app.messages);
+    assert!(written[0].ends_with("STEP/m.step"), "{written:?}");
+    let text = std::fs::read_to_string(&written[0]).unwrap();
+    // the board and one part of 4 × 2 × 3 mm, used twice
+    for name in ["U1", "U2"] {
+        assert!(text.contains(&format!("'{name}'")), "{name}");
+    }
+    assert_eq!(text.matches("NEXT_ASSEMBLY_USAGE_OCCURRENCE(").count(), 3);
+    let line = |part: &str| app.messages.iter().filter(|m| m.contains(part)).count();
+    assert_eq!(line("no 3D model for 3 parts: C1, R1, U10"), 1);
+    assert_eq!(line("3D model of R1 not found: "), 1);
+    assert_eq!(line("3D model of U10 not found: "), 1);
+}
+
+/// A hole over the edge or over another hole cannot be in the board solid: Messages names each.
+#[test]
+fn the_step_export_says_which_holes_it_leaves_out() {
+    let dir = Folder::new("holes");
+    let project = write_project(&dir.0);
+    let file = dir.0.join("m.kicad_pcb");
+    let hole = |name: &str, x: f64| {
+        format!(
+            "(footprint \"t:H\" (layer \"F.Cu\") (at {x} 8)
+              (fp_text reference \"{name}\" (at 0 0) (layer \"F.SilkS\"))
+              (pad \"1\" thru_hole circle (at 0 0) (size 3 3) (drill 2) (layers \"*.Cu\")))\n"
+        )
+    };
+    let holes = hole("H1", 20.0) + &hole("H2", 21.0) + &hole("H3", 0.5);
+    let board = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, board.replacen("(gr_rect", &(holes + "(gr_rect"), 1)).unwrap();
+    let mut app = TracetiumApp::new();
+    app.open_project(&project).unwrap();
+    app.open_document("m.kicad_pcb");
+    let written = app.generate_outputs("m.kicad_pcb", tr_ui::OutputKind::Step);
+    assert_eq!(written.len(), 1, "{:?}", app.messages);
+    let line = |part: &str| app.messages.iter().filter(|m| m.contains(part)).count();
+    assert_eq!(line("crosses the board edge or a cut-out"), 1);
+    assert_eq!(line("overlaps pad "), 1);
+    assert_eq!(line("not provided"), 0);
 }

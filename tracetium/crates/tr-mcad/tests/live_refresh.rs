@@ -261,7 +261,7 @@ fn single_board_refeda_snapshot_and_bounded_model_refs() {
 
     // Verify on-demand STEP export writes valid STEP AP214 files to models_dir.
     let models_dir = tmp.path().join("exported_models");
-    let exported = export_models_dir(&snap, &steps, &models_dir).unwrap();
+    let exported = export_models_dir(&snap, &steps, &models_dir).unwrap().files;
     let board_step_path = exported.get("board:Demo").expect("board STEP exported");
     let board_step_text = std::fs::read_to_string(board_step_path).unwrap();
     assert!(board_step_text.starts_with("ISO-10303-21;"));
@@ -1003,4 +1003,66 @@ fn two_board_project_emits_single_library_warning() {
             b.board_id
         );
     }
+}
+
+/// Two boards name different part bodies alike: each keeps its own, in the model files and in the board files.
+#[test]
+fn boards_of_an_assembly_do_not_share_bodies_of_one_name() {
+    use tr_io_refeda::pcblib;
+    let tmp = TempDir::new("two_bodies");
+    let mut boards = Vec::new();
+    for (name, half) in [("one", 40.0), ("two", 200.0), ("three", 40.0)] {
+        let dir = tmp.path().join(name);
+        let prj = tr_io_refeda::sample::write_sample_project(&dir).unwrap();
+        let lib = dir.join("Sample.PcbLib");
+        let parts = pcblib::read_pcblib(&lib).unwrap();
+        let part = parts.iter().find(|f| f.name == "R0603").unwrap();
+        pcblib::remove_pcblib_footprint(&std::fs::read(&lib).unwrap(), "R0603", &lib).unwrap();
+        let mil = tr_model::mil;
+        let body = pcblib::LibBody {
+            rect: (mil(-half), mil(-20.0), mil(half), mil(20.0)),
+            standoff: 0,
+            overall: mil(18.0),
+            colour: 0x202020,
+            cylinder: false,
+        };
+        pcblib::add_pcblib_footprint_with_bodies(
+            &std::fs::read(&lib).unwrap(),
+            "R0603",
+            "x",
+            mil(20.0),
+            &part.board,
+            &[body],
+            &lib,
+        )
+        .unwrap();
+        boards.push(AssemblyBoardInput {
+            board_id: name.into(),
+            project_or_board_path: prj,
+            transform_4x4: IDENTITY_4X4,
+        });
+    }
+    let src = ProjectSource::multi_board("Set", boards, Vec::new()).unwrap();
+    let (snap, _, steps) = src.load_with_models().unwrap();
+    let files = export_models_dir(&snap, &steps, &tmp.path().join("m"))
+        .unwrap()
+        .files;
+    let mut ids = Vec::new();
+    for b in &snap.boards {
+        let r1 = b.parts.iter().find(|p| p.designator == "R1").unwrap();
+        let m = &r1.models[0];
+        let read = |id: &str| {
+            let text = std::fs::read_to_string(&files[id]).unwrap();
+            tr_3d::p21::parse(&text).unwrap()
+        };
+        let file = tr_mcad::snapshot::step_file_bbox_mm(&read(&m.model_id)).unwrap();
+        assert_eq!(file, m.bbox_mm, "{}", b.board_id);
+        // the corners of the body are in the board file: 5.08 mm only where the wide one is
+        let text = read(&format!("board:{}", b.board_id)).to_step();
+        let wide = text.contains("(5.08,");
+        assert_eq!(wide, b.board_id == "two", "{}", b.board_id);
+        ids.push(m.model_id.clone());
+    }
+    assert_ne!(ids[0], ids[1]);
+    assert_eq!(ids[0], ids[2]);
 }
