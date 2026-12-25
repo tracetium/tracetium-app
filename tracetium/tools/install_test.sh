@@ -715,6 +715,13 @@ boardshape_saved = ["|VX0=255.9055mil|VY0=78.7402mil|" in _bsh, "|VX1=1496.063mi
 boardshape_ok = boardshape_saved == [True] * 6
 sheets_ok = sheets_ok and ubsh.get("ok") is True and ubsh.get("steps_done") == ubsh.get("steps_total") and boardshape_ok
 note_sheets("install_test.sh Q-043 boardshape_ok")
+# File > Import > DXF...: the board shape of the drawing (corners 10 / 10 and 60 / 50 mm), its text in the saved board
+udxf = json.load(open(os.path.join(sys.argv[6], "ui_script_importdxf.json")))
+_dxf_pcb = os.path.join(sys.argv[6], "sample_importdxf", "Demo.PcbDoc")
+_dxf = _q43_board_record(_dxf_pcb)
+importdxf_ok = "=393.7008mil|VY0=393.7008mil|" in _dxf and "=2362.2047mil|VY2=1968.5039mil|" in _dxf and b"IMPORTED" in open(_dxf_pcb, "rb").read()
+sheets_ok = sheets_ok and udxf.get("ok") is True and udxf.get("steps_done") == udxf.get("steps_total") and importdxf_ok
+note_sheets("install_test.sh importdxf_ok")
 # gap 16: Selection Filter – locked-out kinds are not selected, All - On restores (steps only)
 usf = json.load(open(os.path.join(sys.argv[6], "ui_script_selfilter.json")))
 sheets_ok = sheets_ok and usf.get("ok") is True and usf.get("steps_done") == usf.get("steps_total")

@@ -75,6 +75,7 @@ impl TracetiumApp {
             sheet_align,
             flip_ask,
             snippets,
+            import_dxf,
             find_similar,
             post_filter,
             pour_net_pick,
@@ -179,6 +180,7 @@ impl TracetiumApp {
         close_of(&mut sheet_align.move_by, gone, |w| &w.doc);
         // the panel, its folder and its question about a file have no part in a project
         close_of(&mut snippets.save, gone, |w| &w.doc);
+        close_of(&mut import_dxf.window, gone, |w| &w.doc);
         close_of(find_similar, gone, |w| &w.doc);
         close_of(post_filter, gone, |w| &w.doc);
         close_of(pour_net_pick, gone, |w| &w.0);
