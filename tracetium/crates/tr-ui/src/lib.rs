@@ -7646,7 +7646,9 @@ impl TracetiumApp {
             .collect();
         let nl = tr_conn::compile(&ins, &opts);
         let comps = tr_conn::protel::components(&ins, &nl);
-        let text = tr_conn::protel::protel(&nl, &comps);
+        let nets = tr_conn::protel::listed_nets(&nl, opts.single_pin_nets);
+        let left_out = nl.nets.iter().filter(|n| !n.pins.is_empty()).count() - nets.len();
+        let text = tr_conn::protel::protel(&nets, &comps);
         let prj_name = p
             .file
             .file_stem()
@@ -7664,11 +7666,16 @@ impl TracetiumApp {
                 format!(
                     "Netlist {prj_name}: {} components, {} nets → {}",
                     comps.len(),
-                    nl.nets.iter().filter(|n| !n.pins.is_empty()).count(),
+                    nets.len(),
                     path.display()
                 ),
             ),
             Err(e) => msgs.insert(0, format!("[Error] {}: {e}", path.display())),
+        }
+        if left_out > 0 {
+            msgs.push(format!(
+                "[Info] nets of one pin left out of the netlist: {left_out} (the project option Allow Single Pin Nets is off)"
+            ));
         }
         for (_, note) in &nl.placing_notes {
             msgs.push(format!("[Warning] {note}"));

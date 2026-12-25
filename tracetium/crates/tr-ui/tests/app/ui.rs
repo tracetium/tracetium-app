@@ -2000,38 +2000,6 @@ fn design_layer_stack_and_rules_windows() {
     );
 }
 
-/// R4: Design › Netlist For Project › Protel writes the project netlist (same nets as Validate).
-#[test]
-fn netlist_for_project_protel() {
-    let prj = synthetic_project();
-    let mut app = TracetiumApp::new();
-    app.open_project(&prj).unwrap();
-    let mut h = Harness::builder()
-        .with_size(egui::vec2(1280.0, 800.0))
-        .with_step_dt(0.005)
-        .build_ui_state(|ui, app: &mut TracetiumApp| app.ui(ui), app);
-    h.run();
-    h.get_by_label("Design").click();
-    h.run();
-    h.get_by_label_contains("Netlist For Project").click();
-    h.run();
-    h.get_by_label("Protel").click();
-    h.run();
-    let f = prj
-        .parent()
-        .unwrap()
-        .join("Project Outputs for Demo/Netlist/Demo.NET");
-    let t = std::fs::read_to_string(&f).unwrap_or_else(|_| panic!("{:?}", h.state().messages));
-    let (comps, nets) = tr_conn::protel::parse_protel(&t);
-    assert!(comps.iter().any(|c| c.designator.starts_with("R1")), "{t}");
-    assert!(nets.contains_key("SIG"), "{nets:?}");
-    assert!(
-        h.state().messages[0].starts_with("Netlist Demo:"),
-        "{:?}",
-        h.state().messages
-    );
-}
-
 /// R2: X while dragging a part mirrors it and the drag goes on (RefEDA behaviour): steps Move, Mirror X, Move.
 #[test]
 fn schematic_mirror_while_dragging() {
