@@ -25,6 +25,7 @@ use tr_model::assembly::ROTATION_ONE;
 use tr_model::units::to_mm;
 
 use crate::assembly_doc::{board_file, AssemblyDoc};
+use crate::board_models::{without_text, BoardModels};
 use crate::toast::{Toast, ToastAction, ToastKind};
 
 /// The end of a message about an export the user stopped.
@@ -216,8 +217,7 @@ fn run(plan: &Plan, cancel: &Arc<AtomicBool>, say: &dyn Fn(String)) -> StepDone 
     // every board document once
     let mut index: BTreeMap<(PathBuf, String), Result<usize, String>> = BTreeMap::new();
     let mut boards: Vec<SystemBoardModel> = vec![];
-    let mut without: Vec<Vec<String>> = vec![];
-    let mut model_notes: Vec<Vec<String>> = vec![];
+    let mut parts: Vec<Parts> = vec![];
     let mut entries: Vec<(&Entry, usize)> = vec![];
     for e in &plan.entries {
         if stopped() {
@@ -226,14 +226,14 @@ fn run(plan: &Plan, cancel: &Arc<AtomicBool>, say: &dyn Fn(String)) -> StepDone 
         let key = (e.project_file.clone(), e.board.clone());
         let at = index.entry(key).or_insert_with(|| {
             say(format!("reading {}", e.designator));
-            let read = read_board(&e.project_file, &e.board)?;
+            let read = BoardModels::read(&e.project_file, &e.board)?;
+            let (models, notes) = read.step_files();
+            parts.push(Parts::of(&read, &models, notes));
             boards.push(SystemBoardModel {
                 name: board_name(&e.board),
                 board: read.board,
-                models: read.models,
+                models,
             });
-            without.push(read.without);
-            model_notes.push(read.notes);
             Ok(boards.len() - 1)
         });
         match at {
@@ -299,22 +299,24 @@ fn run(plan: &Plan, cancel: &Arc<AtomicBool>, say: &dyn Fn(String)) -> StepDone 
             return nothing(notes, &format!("{why}, no file written"));
         }
     };
-    let mut parts = 0usize;
+    let mut without = 0usize;
     for (e, i) in &entries {
         let d = &e.designator;
         match &rep.boards[*i] {
             Err(why) => leave_out(&mut notes, d, why),
             Ok(r) => {
-                // parts without any 3D body, and parts whose model could not be used
-                let mut names = without[*i].clone();
-                names.extend(r.skipped.iter().cloned());
-                names.sort_by(|a, b| tr_model::assembly::pin_order(a, b));
-                names.dedup();
-                parts += names.len();
-                if !names.is_empty() {
-                    notes.push(format!("[Warning] {d}: {}", without_text(&names)));
+                let (names, partly) = parts[*i].missing(&r.skipped);
+                without += names.len();
+                if let Some(t) = without_text(&names) {
+                    notes.push(format!("[Warning] {d}: {t}"));
                 }
-                for n in &model_notes[*i] {
+                if !partly.is_empty() {
+                    notes.push(format!(
+                        "[Warning] {d}: a 3D model of {} is damaged and left out",
+                        partly.join(", ")
+                    ));
+                }
+                for n in &parts[*i].notes {
                     notes.push(format!("[Warning] {d}: {n}"));
                 }
             }
@@ -333,67 +335,64 @@ fn run(plan: &Plan, cancel: &Arc<AtomicBool>, say: &dyn Fn(String)) -> StepDone 
         file: Some(plan.file.clone()),
         messages: notes,
         boards_left_out: left_out,
-        parts_without_model: parts,
+        parts_without_model: without,
         cancelled: false,
     }
 }
 
-/// A board document read for the export.
-struct ReadBoard {
-    board: tr_model::Board,
-    models: BTreeMap<String, StepFile>,
-    /// Designators of the parts without a 3D body.
+/// Most model files that are not on the computer, each named with its reason, per board.
+const MAX_MISSING_LINES: usize = 5;
+
+/// What a board has to say about its parts; the model data itself goes into the export.
+struct Parts {
+    /// Parts nothing is shown for: no 3D body, or its model is not there.
     without: Vec<String>,
+    /// 3D bodies per designator.
+    bodies: BTreeMap<String, usize>,
     notes: Vec<String>,
 }
 
-fn without_text(names: &[String]) -> String {
-    let n = names.len();
-    format!(
-        "no 3D model for {n} part{}: {}",
-        if n == 1 { "" } else { "s" },
-        names.join(", ")
-    )
-}
-
-fn read_board(project_file: &Path, doc: &str) -> Result<ReadBoard, String> {
-    let path = board_file(project_file, doc);
-    let mut models = BTreeMap::new();
-    let mut notes = vec![];
-    let board = if crate::kicad::is_kicad_file(project_file) {
-        crate::kicad::read_board(&path, doc)?.board
-    } else {
-        let (b, _) = tr_io_refeda::pcbdoc::read_pcbdoc(&path)
-            .map_err(|e| format!("{}: {e}", path.display()))?;
-        for m in b.embedded_models() {
-            let Some(stream) = m.stream else { continue };
-            let parsed = tr_io_refeda::pcbdoc::read_embedded_model_raw(&path, stream)
-                .ok()
-                .and_then(|raw| tr_3d::from_model::embedded_step(&raw).ok())
-                .and_then(|t| tr_3d::p21::parse(&t).ok());
-            match parsed {
-                Some(f) => {
-                    models.insert(m.id.clone(), f);
-                }
-                None => notes.push(format!("the 3D model {} cannot be read", m.name)),
+impl Parts {
+    fn of(b: &BoardModels, files: &BTreeMap<String, StepFile>, mut notes: Vec<String>) -> Parts {
+        let mut bodies: BTreeMap<String, usize> = BTreeMap::new();
+        for c in b.board.bodies().iter().filter_map(|x| x.component) {
+            if let Some(c) = b.board.component(c) {
+                *bodies.entry(c.designator.clone()).or_default() += 1;
             }
         }
-        b
-    };
-    let with: std::collections::BTreeSet<_> =
-        board.bodies().iter().filter_map(|b| b.component).collect();
-    let without = board
-        .components()
-        .iter()
-        .filter(|c| !with.contains(&c.id))
-        .map(|c| c.designator.clone())
-        .collect();
-    Ok(ReadBoard {
-        board,
-        models,
-        without,
-        notes,
-    })
+        for m in b.missing.iter().take(MAX_MISSING_LINES) {
+            notes.push(format!("{}: {}", m.designators.join(", "), m.why));
+        }
+        let more = b.missing.len().saturating_sub(MAX_MISSING_LINES);
+        if more > 0 {
+            notes.push(format!("{more} more model files not found"));
+        }
+        Parts {
+            without: b.parts_without(files),
+            bodies,
+            notes,
+        }
+    }
+
+    /// (parts nothing is in the file for, parts with only some of their bodies), given the bodies the writer
+    /// left out.
+    fn missing(&self, skipped: &[String]) -> (Vec<String>, Vec<String>) {
+        let mut without = self.without.clone();
+        let mut partly = vec![];
+        let mut left: BTreeMap<&String, usize> = BTreeMap::new();
+        for d in skipped {
+            *left.entry(d).or_default() += 1;
+        }
+        for (d, n) in left {
+            if without.contains(d) {
+                continue;
+            }
+            let all = self.bodies.get(d).is_none_or(|b| n >= *b);
+            if all { &mut without } else { &mut partly }.push(d.clone());
+        }
+        without.sort_by(|a, b| tr_model::assembly::pin_order(a, b));
+        (without, partly)
+    }
 }
 
 impl crate::TracetiumApp {
@@ -487,6 +486,19 @@ fn toast(r: &StepDone) -> Toast {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_part_is_without_a_model_only_when_all_its_bodies_are_left_out() {
+        let p = Parts {
+            without: vec!["C10".into()],
+            bodies: [("U1".to_string(), 2), ("C2".to_string(), 1)].into(),
+            notes: vec![],
+        };
+        let skipped = ["U1", "C2", "C10"].map(String::from);
+        let (without, partly) = p.missing(&skipped);
+        assert_eq!(without, ["C2", "C10"]);
+        assert_eq!(partly, ["U1"]);
+    }
 
     #[test]
     fn a_cancelled_export_writes_nothing_and_says_so() {

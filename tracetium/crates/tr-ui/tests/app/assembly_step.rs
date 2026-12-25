@@ -168,3 +168,58 @@ fn the_export_is_in_the_file_menu_too_and_greyed_without_an_assembly() {
     wait_done(&mut h, &k);
     assert!(out_file(&h, &k).is_file());
 }
+
+/// KiCad boards name their models as files: the parts with a file are in the export, exactly where the 3D view of
+/// the assembly draws them (one board tilted), the others are named with the reason.
+#[test]
+fn parts_of_kicad_boards_are_where_the_3d_view_draws_them() {
+    use tr_model::assembly::{Axis, Transform};
+    let f = super::kicad_models::Folder::new("asm-step");
+    super::kicad_models::write_box(&f.0.join("body.step"));
+    let project = super::kicad_models::write_project(&f.0);
+    let mut app = TracetiumApp::new();
+    let k = app.new_assembly(&f.0, "Sys").unwrap();
+    app.assembly_add_board(&k, &project, None).unwrap();
+    app.assembly_add_board(&k, &project, None).unwrap();
+    let mm = tr_model::units::UNITS_PER_MM;
+    let tilted = Transform {
+        origin: [7 * mm, -3 * mm, 25 * mm],
+        ..Transform::IDENTITY
+    }
+    .quarter_turned(Axis::X, 1)
+    .quarter_turned(Axis::Z, 1);
+    let d = app.assembly_docs.get_mut(&k).unwrap();
+    let id = d.board_by_designator("MB2").unwrap();
+    d.ed.set_origin(id, tilted.origin).unwrap();
+    d.ed.turn_board(id, Axis::X, 1).unwrap();
+    d.ed.turn_board(id, Axis::Z, 1).unwrap();
+    assert_eq!(d.assembly().board(id).unwrap().transform, tilted);
+    let mut h = harness(app);
+    assert!(h.state_mut().assembly_export_step(&k));
+    wait_done(&mut h, &k);
+    let text = std::fs::read_to_string(out_file(&h, &k)).unwrap();
+    // one board document: its parts are in the file once, placed twice
+    assert_eq!(
+        instances(&tr_3d::p21::parse(&text).unwrap()),
+        ["m PCB", "U1", "U2", "MB1", "MB2"]
+    );
+    let (mesh, _) = tr_3d::mesh::tessellate(&text, &Default::default()).unwrap();
+    let scene = tr_ui::assembly_3d::board_scene(&project, "m.kicad_pcb").unwrap();
+    let view = tr_ui::assembly_3d::place(&[(Transform::IDENTITY, &scene), (tilted, &scene)]);
+    for i in 0..3 {
+        let v = mesh.positions.iter().map(|p| p[i]);
+        let (lo, hi) = (
+            v.clone().fold(f32::MAX, f32::min),
+            v.fold(f32::MIN, f32::max),
+        );
+        assert!((lo - view.min[i]).abs() < 1e-3, "{i}: {lo} {}", view.min[i]);
+        assert!((hi - view.max[i]).abs() < 1e-3, "{i}: {hi} {}", view.max[i]);
+    }
+    let m = &h.state().messages;
+    for d in ["MB1", "MB2"] {
+        let line = format!("[Warning] {d}: no 3D model for 3 parts: C1, R1, U10");
+        assert!(m.contains(&line), "{m:?}");
+        let why = format!("[Warning] {d}: U10: ");
+        assert!(m.iter().any(|l| l.starts_with(&why)), "{m:?}");
+    }
+}
