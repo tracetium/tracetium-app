@@ -90,6 +90,14 @@ impl TracetiumApp {
 }
 
 impl OpenProject {
+    /// The images embedded in the file of the sheet `doc` as they are stored.
+    pub(crate) fn embedded_images(&self, doc: &str) -> Vec<tr_io_refeda::storage::EmbeddedImage> {
+        match std::fs::read(self.resolve(doc)) {
+            Ok(bytes) => tr_io_refeda::storage::read_images(&bytes),
+            Err(_) => Vec::new(),
+        }
+    }
+
     /// The images embedded in the sheet `doc`, for a picture without a window (`--export-design`).
     pub fn sheet_images(&self, doc: &str) -> Vec<DecodedImage> {
         decoded(&self.resolve(doc)).0

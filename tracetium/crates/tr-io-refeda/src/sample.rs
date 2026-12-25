@@ -317,14 +317,44 @@ fn legacy_layer_name(n: u32) -> String {
 /// RefEDA refuses a Board6 record with only the used layers ("exception whilst loading section … Catastrophic
 /// failure", oracle bisect R20261102T2207) – the full table loads.
 pub fn legacy_layer_table_2layer() -> String {
+    legacy_layer_table(&[], &[])
+}
+
+/// [`legacy_layer_table_2layer`] with the `inner` layers between Top and Bottom Layer, in stack order, as layer ids
+/// (2 ..= 31 Mid-Layer 1 ..= 30, 39 ..= 54 Internal Plane 1 ..= 16; another id is left out), and with the `mechanical`
+/// layers (1 ..= 16, name) enabled. The 59 mil of the core are shared by the dielectrics, core and prepreg in turn.
+pub fn legacy_layer_table(inner: &[u8], mechanical: &[(u16, String)]) -> String {
+    let mut chain = vec![1u32];
+    for id in inner.iter().map(|id| u32::from(*id)) {
+        if matches!(id, 2..=31 | 39..=54) && !chain.contains(&id) {
+            chain.push(id);
+        }
+    }
+    chain.push(32);
+    let gaps = chain.len() - 1;
     let mut s = String::new();
     for n in 1..=82u32 {
-        let prev = if n == 32 { 1 } else { 0 };
-        let next = if n == 1 { 32 } else { 0 };
-        let (dt, dh) = if n == 1 { (1, "59mil") } else { (0, "12.6mil") };
+        let at = chain.iter().position(|id| *id == n);
+        let prev = at.map_or(0, |i| if i == 0 { 0 } else { chain[i - 1] });
+        let next = at.and_then(|i| chain.get(i + 1)).copied().unwrap_or(0);
+        let (dt, dh) = match at.filter(|i| *i < gaps) {
+            Some(_) if gaps == 1 => (1, "59mil".to_string()),
+            Some(i) => (2 - i % 2, format!("{:.4}mil", 59.0 / gaps as f64)),
+            None => (0, "12.6mil".to_string()),
+        };
+        let mech = n.checked_sub(56).and_then(|m| {
+            mechanical
+                .iter()
+                .find(|(k, _)| u32::from(*k) == m && m <= 16)
+        });
+        // a separator or a line end inside the name would end the value
+        let name = mech
+            .map(|(_, name)| name.replace(|c: char| c == '|' || c.is_control(), " "))
+            .filter(|name| !name.trim().is_empty())
+            .unwrap_or_else(|| legacy_layer_name(n));
+        let on = if mech.is_some() { "TRUE" } else { "FALSE" };
         s.push_str(&format!(
-            "|LAYER{n}NAME={}|LAYER{n}PREV={prev}|LAYER{n}NEXT={next}|LAYER{n}MECHENABLED=FALSE|LAYER{n}COPTHICK=1.4mil|LAYER{n}DIELTYPE={dt}|LAYER{n}DIELCONST=4.800|LAYER{n}DIELHEIGHT={dh}|LAYER{n}DIELMATERIAL=FR-4",
-            legacy_layer_name(n)
+            "|LAYER{n}NAME={name}|LAYER{n}PREV={prev}|LAYER{n}NEXT={next}|LAYER{n}MECHENABLED={on}|LAYER{n}COPTHICK=1.4mil|LAYER{n}DIELTYPE={dt}|LAYER{n}DIELCONST=4.800|LAYER{n}DIELHEIGHT={dh}|LAYER{n}DIELMATERIAL=FR-4"
         ));
     }
     s

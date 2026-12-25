@@ -932,6 +932,7 @@ fn main() -> eframe::Result {
         folder::open_folder
     };
     app.folder_opener = Some(opener);
+    app.snippets.recycler = Some(folder::recycle);
     if let Some(p) = project_arg {
         match app.open_input(&p) {
             Ok(()) => {

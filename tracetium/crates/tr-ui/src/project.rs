@@ -501,9 +501,7 @@ impl OpenProject {
             let (board, rs) =
                 tr_io_refeda::pcbdoc::read_pcbdoc_bytes(lb.ed.board.name(), &bytes)
                     .map_err(|e| format!("re-read after save – {}: {e}", path.display()))?;
-            let rev = lb.ed.revision + 1;
-            lb.ed = tr_edit::BoardEditor::new(board);
-            lb.ed.revision = rev;
+            lb.ed.read_again(board);
             lb.stats = rs;
             if let Some(sel) = self.board_selection.get_mut(doc) {
                 sel.clear();

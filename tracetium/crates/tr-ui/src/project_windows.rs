@@ -71,6 +71,7 @@ impl TracetiumApp {
             pick_choice,
             locked_ask,
             sheet_align,
+            snippets,
             find_similar,
             post_filter,
             pour_net_pick,
@@ -160,6 +161,8 @@ impl TracetiumApp {
         close_of(locked_ask, gone, |w| &w.0);
         close_of(&mut sheet_align.align, gone, |w| &w.0);
         close_of(&mut sheet_align.move_by, gone, |w| &w.doc);
+        // the panel, its folder and its question about a file have no part in a project
+        close_of(&mut snippets.save, gone, |w| &w.doc);
         close_of(find_similar, gone, |w| &w.doc);
         close_of(post_filter, gone, |w| &w.doc);
         close_of(pour_net_pick, gone, |w| &w.0);

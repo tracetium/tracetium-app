@@ -25,6 +25,10 @@ tr-render = { version = "0.8.0", path = "../tr-render" }
 tr-out = { path = "../tr-out" }
 tr-route = { path = "../tr-route" }
 
+# deleted snippets go to the recycle bin (MIT, Rust only): Windows shell, macOS Finder, the freedesktop trash folder.
+# 5.4 or later: a file the bin cannot take stays where it is, it is never deleted for good
+trash = "5.4.2"
+
 # native open dialog (MIT; Windows IFileDialog, macOS NSOpenPanel – no C/C++ build). Not on Linux / BSD: its portal
 # backend starts a helper program when no portal answers (audit F-E03) – src/portal.rs talks to the portal itself.
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]

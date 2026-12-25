@@ -545,6 +545,27 @@ $sheetsOk = $sheetsOk -and ($uag.ok -eq $true) -and ($uag.steps_done -eq $uag.st
 $utrF = Join-Path $Out "ui_script_tour.json"
 $utr = Read-Json $utrF
 $sheetsOk = $sheetsOk -and ($utr.ok -eq $true) -and ($utr.steps_done -eq $utr.steps_total); Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and ($utr.ok -eq $true) -and ($utr.steps_done -eq $utr.steps_total)'
+# Q-496: snippets - a sheet and a board saved as files, each inserted twice: three times the parts in the saved
+# documents, every unique id once
+$usnF = Join-Path $Out "ui_script_snippets.json"
+$usn = Read-Json $usnF
+$snDir = Join-Path $Out "snippets_docs/Tracetium/Snippets"
+$snText = foreach ($f in (Join-Path $snDir "Filter.SchDoc"), (Join-Path $Out "sample_snippets/Child.SchDoc"), (Join-Path $snDir "Cell.PcbDoc"), (Join-Path $Out "sample_snippets/Demo.PcbDoc")) {
+  if (Test-Path $f) { [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($f)) } else { "" }
+}
+$snParts = @([regex]::Matches($snText[0], '\|RECORD=1\|').Count, [regex]::Matches($snText[1], '\|RECORD=1\|').Count, [regex]::Matches($snText[2], '\|SOURCEDESIGNATOR=').Count, [regex]::Matches($snText[3], '\|SOURCEDESIGNATOR=').Count) -join ","
+$snIds = @([regex]::Matches($snText[1], '\|UniqueID=[A-Z]{8}') | ForEach-Object { $_.Value })
+$snippetsOk = ($usn.ok -eq $true) -and ($usn.steps_done -eq $usn.steps_total) -and ($snParts -eq "1,3,2,6") -and ($snIds.Count -eq @($snIds | Select-Object -Unique).Count)
+$sheetsOk = $sheetsOk -and $snippetsOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $snippetsOk'
+# components copied from one board and pasted twice on a new one, which is saved
+$upbF = Join-Path $Out "ui_script_pasteboards.json"
+$upb = Read-Json $upbF
+$pbParts = @(foreach ($n in "Demo.PcbDoc", "PCB1.PcbDoc") {
+  $f = Join-Path $Out "sample_pasteboards/$n"
+  if (Test-Path $f) { [regex]::Matches([Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($f)), '\|SOURCEDESIGNATOR=').Count } else { 0 }
+}) -join ","
+$pasteBoardsOk = ($upb.ok -eq $true) -and ($upb.steps_done -eq $upb.steps_total) -and ($pbParts -eq "2,4")
+$sheetsOk = $sheetsOk -and $pasteBoardsOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $pasteBoardsOk'
 $sheetsOk = $sheetsOk -and ($ui.ok -eq $true) -and ($ui.steps_done -eq $ui.steps_total) -and ($ui.steps_total -ge 30); Note-Sheets 'install_test.ps1:204 $sheetsOk = $sheetsOk -and ($ui.ok -eq $true) -and ($ui.steps_done -eq $ui.steps_total) -and ($ui.steps_total '
 # R2–R5 editing paths through real pointer input (drag + Save, Ctrl+double-click, Gerber, library tab)
 $sampleEd = Join-Path $Out "sample_edit"; $sampleFr = Join-Path $Out "sample_fresh"
