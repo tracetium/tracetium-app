@@ -1,11 +1,18 @@
 //! Netlist exports: IPC-D-356A (bare-board test, fixed 80-column records) and a simple CSV pin list.
 //!
-//! IPC-D-356A layout used (1-based columns): 1–3 record code (317 through, 327 SMD, 367 non-plated hole),
-//! 4–17 net name (`N/C` = unconnected; longer names via `P  NNAME<k> <name>` aliases), 21–26 designator (`VIA` for
+//! IPC-D-356A layout used (1-based columns): 1–3 record code (317 through, 327 SMD, 367 non-plated hole, 307 blind or
+//! buried via), 4–17 net name (`N/C` = unconnected, also a net of a single pad or via, as RefEDA writes it; longer
+//! names and names with a space or comma via `P  NNAME<k>` aliases), 21–26 designator (`VIA` for
 //! vias), 27 `-`, 28–31 pin, 32 `M` (mid-net point: vias), 33 `D` + 34–37 hole diameter, 38 `P`/`U` plating,
 //! 39 `A` + 40–41 access layer (00 = both sides, else copper layer 1..n), 42 `X` + 43–49 signed X, 50 `Y` + 51–57
 //! signed Y, 58 `X` + 59–62 width, 63 `Y` + 64–67 height, 68 `R` + 69–71 rotation (degrees), 73 `S` + 74 mask
-//! (0 none, 1 primary / top, 2 secondary / bottom, 3 both). Units `P  UNITS CUST 1`: mm, lengths in 0.001 mm.
+//! (0 none, 1 primary / top, 2 secondary / bottom, 3 both), 75–80 `L<first>L<last>` of a 307 record. Units
+//! `P  UNITS CUST 1`: mm, lengths in 0.001 mm.
+//!
+//! The size as RefEDA writes it (measured, `tests/it/ipc356_measured.rs`): a rectangular land has width, height and
+//! rotation; a round, oval or octagonal one only its smaller side as the width; a drilled land has the width 0000. A
+//! 307 record has no size, a second line 027 tells it for the outer layer the via reaches. A buried via reaches none
+//! and has no such line (UNPROVEN: no reference file has one).
 //!
 //! Field overflow (designators > 6 or pins > 4 characters, sizes ≥ 10 mm) cannot be expressed: such fields are
 //! clamped / truncated and counted in [`Ipc356::clamped`] so the caller can report it.
@@ -13,7 +20,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use tr_model::{Board, NetId, Pad, PadShape, Side};
+use tr_model::{Board, NetId, Pad, PadShape, PadShapeKind, Side};
 
 use crate::assembly::natural_cmp;
 use crate::expansion::Mask;
@@ -39,10 +46,23 @@ struct Rec {
     access: u8,
     x: Nm,
     y: Nm,
-    w: Nm,
-    h: Nm,
-    rot: i32,
+    size: Size,
     mask: u8,
+    /// First and last layer (1-based) of a blind or buried via.
+    span: Option<(u8, u8)>,
+}
+
+/// The size columns 58–71 of a record.
+#[derive(Clone, Copy)]
+enum Size {
+    /// A drilled land: the tester reaches the hole.
+    Drilled,
+    /// Round, oval or octagonal: the smaller side.
+    Round(Nm),
+    /// Width, height and rotation (thousandths of a degree).
+    Rect(Nm, Nm, i32),
+    /// A blind or buried via; the diameter on the outer layer it reaches goes to the line 027.
+    Span(Option<Nm>),
 }
 
 /// Length in µm (CUST 1), rounded half away from zero.
@@ -84,7 +104,7 @@ fn net_ok(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 14
         && s.is_ascii()
-        && !s.contains(' ')
+        && !s.contains([' ', ','])
         && s != "N/C"
         && !s.starts_with("NNAME")
 }
@@ -113,6 +133,19 @@ fn shape_size(s: &PadShape) -> (Nm, Nm) {
     }
 }
 
+/// The size of an undrilled land. Rounded and chamfered rectangles and free shapes were not measured; their box is
+/// told.
+fn land_size(s: &PadShape, rot: i32) -> Size {
+    let (w, h) = shape_size(s);
+    match s {
+        PadShape::Simple {
+            kind: PadShapeKind::Round | PadShapeKind::Octagon,
+            ..
+        } => Size::Round(w.min(h)),
+        _ => Size::Rect(w, h, rot),
+    }
+}
+
 fn pad_mask_open(board: &Board, p: &Pad, side: Side) -> bool {
     let n = board.copper_count();
     let li = if side == Side::Top {
@@ -126,6 +159,30 @@ fn pad_mask_open(board: &Board, p: &Pad, side: Side) -> bool {
     crate::expansion::pad_expansion(board, p, Mask::Solder, side).is_some()
 }
 
+/// Columns 39–57: the access layer and the position.
+fn place(out: &mut String, r: &Rec, origin: (Nm, Nm), clamped: &mut BTreeMap<&'static str, usize>) {
+    out.push('A');
+    num(out, i64::from(r.access), 2, clamped, "access");
+    for (k, v, o) in [('X', r.x, origin.0), ('Y', r.y, origin.1)] {
+        let v = v.saturating_sub(o);
+        out.push(k);
+        out.push(if v < 0 { '-' } else { '+' });
+        num(out, um(v), 6, clamped, "coordinate");
+    }
+}
+
+/// Has the pad a record: it has a hole or lies on copper?
+fn listed(p: &Pad) -> bool {
+    p.hole.is_some()
+        || matches!(
+            p.stack,
+            tr_model::PadStack::Smd {
+                layer: tr_model::Layer::Copper(_),
+                ..
+            }
+        )
+}
+
 /// IPC-D-356A netlist of all pads and vias.
 pub fn ipc356(board: &Board) -> Ipc356 {
     ipc356_from(board, (0, 0))
@@ -135,15 +192,26 @@ pub fn ipc356(board: &Board) -> Ipc356 {
 pub fn ipc356_from(board: &Board, origin: (Nm, Nm)) -> Ipc356 {
     let n = board.copper_count();
     let mut clamped: BTreeMap<&'static str, usize> = BTreeMap::new();
+    // A net of a single pad or via connects nothing: N/C.
+    let mut points: BTreeMap<NetId, usize> = BTreeMap::new();
+    let pads = board.pads().iter().filter(|p| listed(p)).map(|p| p.net);
+    let vias = board.vias().iter();
+    let vias = vias.filter(|v| crate::excellon::via_span(v, n).is_some());
+    for id in pads.chain(vias.map(|v| v.net)).flatten() {
+        *points.entry(id).or_default() += 1;
+    }
     // Net names / aliases.
     let mut alias: BTreeMap<NetId, String> = BTreeMap::new();
     let mut alias_lines = Vec::new();
     for net in board.nets().iter() {
+        if points.get(&net.id).is_none_or(|k| *k < 2) {
+            continue;
+        }
         if net_ok(&net.name) {
             alias.insert(net.id, net.name.clone());
         } else {
             let a = format!("NNAME{}", alias_lines.len() + 1);
-            alias_lines.push(format!("P  {a} {}", net.name));
+            alias_lines.push(format!("P  {a:<10} {}", net.name));
             alias.insert(net.id, a);
         }
     }
@@ -163,16 +231,9 @@ pub fn ipc356_from(board: &Board, origin: (Nm, Nm)) -> Ipc356 {
             pad_mask_open(board, p, Side::Top),
             pad_mask_open(board, p, Side::Bottom),
         );
-        let rot = mdeg(p.rotation);
         match &p.hole {
             Some(h) => {
                 let (c, _) = hole_geometry(p, h);
-                let shape = p
-                    .shape_on(0, n)
-                    .or_else(|| p.shape_on(n.saturating_sub(1), n));
-                let (w, hh) = shape
-                    .map(shape_size)
-                    .unwrap_or((nm(h.diameter), nm(h.diameter)));
                 recs.push(Rec {
                     code: if h.plated { 317 } else { 367 },
                     net: net_of(p.net),
@@ -183,10 +244,9 @@ pub fn ipc356_from(board: &Board, origin: (Nm, Nm)) -> Ipc356 {
                     access: 0,
                     x: c.x,
                     y: c.y,
-                    w,
-                    h: hh,
-                    rot,
+                    size: Size::Drilled,
                     mask: mask_code(top, bot),
+                    span: None,
                 });
             }
             None => {
@@ -198,7 +258,6 @@ pub fn ipc356_from(board: &Board, origin: (Nm, Nm)) -> Ipc356 {
                 };
                 let g = crate::pads::pad_geom(shape, p.rotation, 0);
                 let at = pt(p.position) + g.offset;
-                let (w, hh) = shape_size(shape);
                 recs.push(Rec {
                     code: 327,
                     net: net_of(p.net),
@@ -209,22 +268,24 @@ pub fn ipc356_from(board: &Board, origin: (Nm, Nm)) -> Ipc356 {
                     access: li + 1,
                     x: at.x,
                     y: at.y,
-                    w,
-                    h: hh,
-                    rot,
+                    size: land_size(shape, mdeg(p.rotation)),
                     mask: mask_code(top, bot),
+                    span: None,
                 });
             }
         }
     }
     for v in board.vias().iter() {
-        let access = match crate::excellon::via_span(v, n) {
+        use crate::excellon::Span;
+        let d = nm(v.diameter);
+        let (access, size, span) = match crate::excellon::via_span(v, n) {
             None => continue, // wholly outside the stack: not a feature of this board
-            Some((crate::excellon::Span::Pth, _)) => 0,
-            Some((crate::excellon::Span::Blind(0, _), _)) => 1,
-            Some((crate::excellon::Span::Blind(..), _)) => n,
-            Some((crate::excellon::Span::Buried(a, _), _)) => a + 1,
-            Some((crate::excellon::Span::Npth, _)) => 0,
+            Some((Span::Pth | Span::Npth, _)) => (0, Size::Drilled, None),
+            Some((Span::Blind(a, b), _)) => {
+                let outer = if a == 0 { 1 } else { n };
+                (outer, Size::Span(Some(d)), Some((a + 1, b + 1)))
+            }
+            Some((Span::Buried(a, b), _)) => (a + 1, Size::Span(None), Some((a + 1, b + 1))),
         };
         let open = |side: Side, tented: bool| -> bool {
             let li = if side == Side::Top {
@@ -234,9 +295,8 @@ pub fn ipc356_from(board: &Board, origin: (Nm, Nm)) -> Ipc356 {
             };
             !tented && v.spans(li) && crate::expansion::via_expansion(board, v, side).is_some()
         };
-        let d = nm(v.diameter);
         recs.push(Rec {
-            code: 317,
+            code: if span.is_some() { 307 } else { 317 },
             net: net_of(v.net),
             refdes: "VIA".into(),
             pin: String::new(),
@@ -245,9 +305,8 @@ pub fn ipc356_from(board: &Board, origin: (Nm, Nm)) -> Ipc356 {
             access,
             x: nm(v.position.x),
             y: nm(v.position.y),
-            w: d,
-            h: d,
-            rot: 0,
+            size,
+            span,
             mask: mask_code(
                 open(Side::Top, v.tented_top),
                 open(Side::Bottom, v.tented_bottom),
@@ -295,30 +354,42 @@ pub fn ipc356_from(board: &Board, origin: (Nm, Nm)) -> Ipc356 {
             }
             None => s.push_str("      "),
         }
-        s.push('A');
-        num(&mut s, r.access as i64, 2, &mut clamped, "access");
-        for (k, v, o) in [('X', r.x, origin.0), ('Y', r.y, origin.1)] {
-            let v = v.saturating_sub(o);
-            s.push(k);
-            s.push(if v < 0 { '-' } else { '+' });
-            num(&mut s, um(v), 6, &mut clamped, "coordinate");
+        place(&mut s, r, origin, &mut clamped);
+        match r.size {
+            Size::Drilled => s.push_str("X0000         "),
+            Size::Round(d) => {
+                s.push('X');
+                num(&mut s, um(d), 4, &mut clamped, "feature size");
+                s.push_str("         ");
+            }
+            Size::Rect(w, h, rot) => {
+                s.push('X');
+                num(&mut s, um(w), 4, &mut clamped, "feature size");
+                s.push('Y');
+                num(&mut s, um(h), 4, &mut clamped, "feature size");
+                s.push('R');
+                let degrees = (i64::from(rot) + 500) / 1000 % 360;
+                num(&mut s, degrees, 3, &mut clamped, "rotation");
+            }
+            Size::Span(_) => s.push_str("              "),
         }
-        s.push('X');
-        num(&mut s, um(r.w), 4, &mut clamped, "feature size");
-        s.push('Y');
-        num(&mut s, um(r.h), 4, &mut clamped, "feature size");
-        s.push('R');
-        num(
-            &mut s,
-            (r.rot as i64 + 500) / 1000 % 360,
-            3,
-            &mut clamped,
-            "rotation",
-        );
-        s.push_str(" S");
-        let _ = write!(s, "{}", r.mask);
-        s.push_str("      \n");
+        let _ = write!(s, " S{}", r.mask);
+        match r.span {
+            Some((a, b)) => {
+                let _ = write!(s, "L{a:02}L{b:02}");
+            }
+            None => s.push_str("      "),
+        }
+        s.push('\n');
         debug_assert_eq!(s.len() - start, 81, "{}", &s[start..]);
+        if let Size::Span(Some(d)) = r.size {
+            let _ = write!(s, "027{:17}{:<6}-{:11}", "", r.refdes, "");
+            place(&mut s, r, origin, &mut clamped);
+            s.push('X');
+            num(&mut s, um(d), 4, &mut clamped, "feature size");
+            let _ = writeln!(s, "{:18}", "");
+            debug_assert_eq!(s.len() - start, 162, "{}", &s[start..]);
+        }
     }
     s.push_str("999\n");
     Ipc356 {
@@ -477,6 +548,12 @@ mod t {
             Some(long),
         );
         b.pad_mut(p).unwrap().rotation = 90.0;
+        let mut oval = PadShape::round(mm(0.3));
+        if let PadShape::Simple { size_y, .. } = &mut oval {
+            *size_y = mm(0.8);
+        }
+        let at = Point::mm(10.0, 7.0);
+        b.add_smd_pad(Some(u1), "2", at, Layer::Copper(0), oval, Some(long));
         let j1 = b.add_component("J1", "HDR", Point::mm(-1.5, 2.0), 0.0, Side::Top);
         b.add_th_pad(
             Some(j1),
@@ -498,15 +575,17 @@ mod t {
                 "C  IPC-D-356A netlist generated by Tracetium tr-out",
                 "P  JOB t1",
                 "P  UNITS CUST 1",
-                "P  NNAME1 VERY_LONG_NET_NAME_X",
-                "317GND              J1    -2    D1000PA00X-001500Y+002000X1700Y1700R000 S3      ",
-                "317GND              VIA   -    MD0200PA04X+001000Y+001000X0450Y0450R000 S2      ",
+                "P  NNAME1     VERY_LONG_NET_NAME_X",
+                "317GND              J1    -2    D1000PA00X-001500Y+002000X0000          S3      ",
+                "307GND              VIA   -    MD0200PA04X+001000Y+001000               S2L03L04",
+                "027                 VIA   -           A04X+001000Y+001000X0450                  ",
                 "327NNAME1           U1    -1          A01X+010000Y+005000X0300Y0800R090 S1      ",
+                "327NNAME1           U1    -2          A01X+010000Y+007000X0300          S1      ",
                 "999",
             ]
         );
         assert!(r.clamped.is_empty());
-        assert_eq!(r.records, 3);
+        assert_eq!(r.records, 4);
     }
 
     #[test]

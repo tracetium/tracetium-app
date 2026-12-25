@@ -1,6 +1,6 @@
 //! Every export that carries nets – IPC-D-356A, IPC-2581 and ODB++ – lists every net of the board that has copper:
 //! short and long names (longer than the 14 characters of an IPC-D-356A net field), names with a leading sign or a
-//! dollar, lower case, a net with a single pad and a net that is only a via.
+//! dollar, lower case, a net with a single pad and a net that is only a via. IPC-D-356A lists the last two as N/C.
 
 use tr_model::{mm, Board, Hole, Layer, PadShape, Point, Rect, Side};
 use tr_out::assembly::Variant;
@@ -75,7 +75,7 @@ fn all_nets() -> Vec<&'static str> {
 }
 
 #[test]
-fn ipc_d_356a_lists_every_net() {
+fn ipc_d_356a_lists_every_net_of_two_or_more_points() {
     let bd = board();
     let text = String::from_utf8_lossy(&tr_out::netlist::ipc356(&bd).bytes).into_owned();
     // a name is in a record's net field (columns 4–17) or, when too long for it, in an alias line whose alias a
@@ -92,7 +92,7 @@ fn ipc_d_356a_lists_every_net() {
         }
     }
     let mut missing = Vec::new();
-    for n in all_nets() {
+    for n in NETS.iter().copied() {
         let direct = field_names.contains(n);
         let via_alias = aliases
             .iter()
@@ -102,6 +102,15 @@ fn ipc_d_356a_lists_every_net() {
         }
     }
     assert!(missing.is_empty(), "missing nets {missing:?} in\n{text}");
+    // a net of one pad or one via connects nothing: its record is there, as N/C (measured, ipc356_measured.rs)
+    for (net, record) in [
+        (SINGLE, "327N/C              J1    -1   "),
+        (VIA_ONLY, "317N/C              VIA   -"),
+    ] {
+        assert!(!text.contains(net), "{net} in\n{text}");
+        let of = text.lines().filter(|l| l.starts_with(record));
+        assert_eq!(of.count(), 1, "{net} in\n{text}");
+    }
 }
 
 #[test]
