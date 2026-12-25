@@ -797,13 +797,7 @@ fn conn_findings(
             }
             let mut objs: Vec<ObjId> = comps
                 .iter()
-                .map(|k| {
-                    *conn.components[*k]
-                        .objs
-                        .iter()
-                        .find(|id| g.get(**id).and_then(|o| o.net) == Some(net))
-                        .unwrap()
-                })
+                .filter_map(|k| conn.first_of(g, *k, net))
                 .collect();
             objs.sort_unstable();
             out.push(open_finding(g, net, objs));
