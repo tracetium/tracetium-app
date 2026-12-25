@@ -37,6 +37,8 @@ pub enum OdbSource {
     Components(Side),
     /// Dielectric of the stack-up: index into `Stackup::entries` (empty feature file, matrix row only).
     Dielectric(usize),
+    /// The milling lines of a board with cut-outs ([`crate::odbpp_rout`]).
+    Rout,
 }
 
 /// Copper layer name: `top`, `l2` … `bottom` (IPC-2581 layer names; ODB++ uses [`odb_copper_name`]).
@@ -202,6 +204,13 @@ pub fn odb_layers(board: &Board) -> Vec<OdbLayer> {
             source: OdbSource::Components(Side::Bottom),
         });
     }
+    if !crate::regions::board_profile(board).cutouts.is_empty() {
+        v.push(OdbLayer {
+            name: crate::odbpp_rout::NAME.into(),
+            kind: "ROUT",
+            source: OdbSource::Rout,
+        });
+    }
     // layer names must be unique (two stack entries may share a display name)
     let mut used = std::collections::HashSet::new();
     for l in &mut v {
@@ -364,6 +373,15 @@ pub fn odb_token(s: &str) -> String {
         "_".into()
     } else {
         t
+    }
+}
+
+/// The part name of a `CMP` record: the comment, `empty_part_name` when there is none (measured in RefEDA 26).
+fn part_name(comment: &str) -> String {
+    if comment.is_empty() {
+        "empty_part_name".into()
+    } else {
+        odb_token(comment)
     }
 }
 
@@ -1503,6 +1521,10 @@ pub(crate) fn odbpp_cached(
                     odb_copper_name(board, b - 1).to_uppercase(),
                 )
             }
+            OdbSource::Rout => (
+                odb_copper_name(board, 0).to_uppercase(),
+                odb_copper_name(board, n.saturating_sub(1)).to_uppercase(),
+            ),
             _ => (String::new(), String::new()),
         };
         // dielectric rows like RefEDA's: DIELECTRIC_TYPE (PREPREG / CORE) + DIELECTRIC_NAME (the material)
@@ -1523,7 +1545,11 @@ pub(crate) fn odbpp_cached(
         m.push_str(&format!(
             "LAYER {{\n   ROW={row}\n   CONTEXT=BOARD\n   TYPE={}\n   ID={row}\n   NAME={}\n   POLARITY=POSITIVE\n   START_NAME={start}\n   END_NAME={end}\n   OLD_NAME=\n{diel}}}\n\n",
             l.kind,
-            l.name.to_uppercase(),
+            if l.source == OdbSource::Rout {
+                l.name.clone()
+            } else {
+                l.name.to_uppercase()
+            },
             row = i + 1,
         ));
     }
@@ -1674,6 +1700,14 @@ pub(crate) fn odbpp_cached(
                     *skipped.entry(k).or_default() += v;
                 }
                 files.push((path, drill_features(set, o)));
+            }
+            OdbSource::Rout => {
+                other_lyr.push(l.name.clone());
+                files.push((
+                    format!("{step}/layers/{}/tools", l.name),
+                    crate::odbpp_rout::tools(),
+                ));
+                files.push((path, crate::odbpp_rout::features(&profile, o)));
             }
             OdbSource::Components(_) | OdbSource::Dielectric(_) => {
                 if matches!(l.source, OdbSource::Dielectric(_)) {
@@ -2098,7 +2132,7 @@ pub(crate) fn odbpp_cached(
                     })),
                     odb_token(&c.designator),
                     // part name = the Comment like RefEDA's own export (oracle R20261103T2107, 206 components)
-                    odb_token(&c.comment)
+                    part_name(&c.comment)
                 )
                 .as_bytes(),
             );
