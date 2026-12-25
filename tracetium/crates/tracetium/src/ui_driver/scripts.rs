@@ -25,6 +25,7 @@ mod report_scripts;
 mod reposition_scripts;
 mod room_scripts;
 mod route_scripts;
+mod net_highlight_scripts;
 mod save_scripts;
 mod select_scripts;
 mod sheet_from_scripts;
@@ -55,6 +56,7 @@ pub(super) const MODULES: &[Lookup] = &[
     paste_array_scripts::script,
     make_pcblib_scripts::script,
     paste_between_scripts::script,
+    net_highlight_scripts::script,
     placetab_scripts::script,
     reposition_scripts::script,
     report_scripts::script,

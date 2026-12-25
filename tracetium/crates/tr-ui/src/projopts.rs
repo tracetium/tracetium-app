@@ -1244,6 +1244,10 @@ impl crate::TracetiumApp {
         };
         match prj::rewrite_project_file(&file, |t| Ok(w.now.write(&w.original, t))) {
             Ok(()) => {
+                if let Some(p) = &mut self.project {
+                    // the options decide which nets are one: what was looked up in the compiled sheets is old
+                    p.loads += 1;
+                }
                 // =Name special strings on the sheets resolve to the new parameter values at once
                 if w.now.parameters != w.original.parameters {
                     tr_render::sheet::set_project_parameters(w.now.parameters.clone());

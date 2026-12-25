@@ -142,7 +142,8 @@ pub struct OpenProject {
     /// [`crate::TracetiumApp::conn_prefs`] when the project was opened, then every change in View Configuration).
     pub conn_defaults: crate::connections::ConnPrefs,
     /// How many times a sheet or a board was read into `sheets` / `boards`: a document read again starts at the edit
-    /// revision it had before, so its revision alone does not tell the two apart (Q-233).
+    /// revision it had before, so its revision alone does not tell the two apart (Q-233). Changed project options count
+    /// too.
     pub loads: u64,
     /// The sheet ↔ board mapping made last (Q-233, [`crate::cross_map`]). Session state.
     pub cross: crate::cross_map::CrossCache,
@@ -152,6 +153,8 @@ pub struct OpenProject {
     pub net_colours: crate::net_colours::NetColours,
     /// Boards read again after a save, for what the application itself keeps by id ([`crate::new_ids`]).
     pub(crate) moved_ids: Vec<(String, std::sync::Arc<crate::new_ids::NewIds>)>,
+    /// The net highlighted on the sheets ([`crate::net_highlight`]).
+    pub net_highlight: crate::net_highlight::NetHighlight,
 }
 
 /// Board view layer state (RefEDA: layer tabs at the bottom, View Configuration panel, single-layer mode Shift+S).
@@ -387,6 +390,7 @@ impl OpenProject {
             cross: Default::default(),
             cross_seen: None,
             net_colours: Default::default(),
+            net_highlight: Default::default(),
             kicad,
         })
     }

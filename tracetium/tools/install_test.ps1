@@ -1678,6 +1678,12 @@ $nc483 = @(foreach ($n in 'Top.SchDoc', 'Child.SchDoc', 'Demo.PrjPcb') {
 $netcolorsOk = ($nc483.Count -eq 3) -and ($nc483 -notcontains $false) -and ($unc483.ok -eq $true) -and ($unc483.steps_done -eq $unc483.steps_total)
 $sheetsOk = $sheetsOk -and $netcolorsOk; Note-Sheets 'install_test.ps1 Q-483 netcolorsOk'
 Write-Host "Q-483 netcolors $nc483 $($unc483.steps_done) / $($unc483.steps_total)"
+# QUEUE Q-386: sheetnet - the net highlight on the sheets and Edit > Select > Connection (edits nothing, so the
+# report is the proof)
+$unh386 = Read-Json (Join-Path $Out "ui_script_sheetnet.json")
+$sheetnetOk = ($unh386.ok -eq $true) -and ($unh386.steps_done -eq $unh386.steps_total)
+$sheetsOk = $sheetsOk -and $sheetnetOk; Note-Sheets 'install_test.ps1 Q-386 sheetnetOk'
+Write-Host "Q-386 sheetnet $sheetnetOk $($unh386.steps_done) / $($unh386.steps_total)"
 # QUEUE Q-233: xselect - Tools > Cross Select Mode, sheet to board and back (edits nothing, so the report is the proof)
 $uxs233 = Read-Json (Join-Path $Out "ui_script_xselect.json")
 $xselectOk = ($uxs233.ok -eq $true) -and ($uxs233.steps_done -eq $uxs233.steps_total)
