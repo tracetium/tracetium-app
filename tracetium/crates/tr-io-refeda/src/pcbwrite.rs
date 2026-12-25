@@ -5038,7 +5038,7 @@ fn xf_record_with_props(
         .get(ps..ps + pl)
         .ok_or_else(|| err("props run past the record"))?
         .to_vec();
-    let (mut extruded, mut extruded_keep) = (false, false);
+    let mut extruded = false;
     if body_props {
         let text = String::from_utf8_lossy(&props).to_string();
         let grab = |k: &str| {
@@ -5056,10 +5056,12 @@ fn xf_record_with_props(
             // tr-model `ComponentBody::extruded_origin`: a body without an outline turns as before (ROTZ)
             let ring = u32_at(r, ps + pl).unwrap_or(0) > 0;
             match grab("MODEL.MODELTYPE").trim() {
-                kind if kind == "1" || !ring => bodies::turn_model(&mut props, xf, kind == "1")?,
+                kind if kind == "1" || !ring => set_key(&mut props, "MODEL.3D.ROTZ", |v| {
+                    format!("{:.3}", xf.a_body(num_of(v)))
+                })?,
                 // extruded (RefEDA session Item 6i, Q-319): ROTZ stays, the turn lives in the vertices; a new
                 // MODELID / CHECKSUM per turned shape (identical shapes keep sharing one), from the old id and the
-                // turn so both body streams get the same text; the box centre and BODYPROJECTION follow the rings
+                // turn so both body streams get the same text; the box centre follows the rings
                 "0" => {
                     let mut seed = grab("MODELID").into_bytes();
                     seed.extend(format!("|{}|{}", xf.theta, xf.mirror.is_some()).into_bytes());
@@ -5069,8 +5071,11 @@ fn xf_record_with_props(
                     extruded = true;
                 }
                 // the other non-STEP kinds (2 = cylinder, 3 = sphere) are extruded bodies in tr-model too: only the
-                // box centre of the turned outline it holds; ROTZ, id and BODYPROJECTION unchanged (UNVERIFIED)
-                _ => extruded_keep = true,
+                // box centre of the turned outline it holds; ROTZ and id unchanged (UNVERIFIED)
+                _ => extruded = true,
+            }
+            if xf.mirror.is_some() {
+                bodies::swap_projection(&mut props)?;
             }
         }
     }
@@ -5096,8 +5101,8 @@ fn xf_record_with_props(
     r.truncate(5);
     r.extend_from_slice(&body);
     refresh_len(r, Framing::Bin);
-    if extruded || extruded_keep {
-        finish_extruded_body(r, shape_based, extruded && xf.mirror.is_some(), false)?;
+    if extruded {
+        finish_extruded_body(r, shape_based, false)?;
     }
     Ok(())
 }

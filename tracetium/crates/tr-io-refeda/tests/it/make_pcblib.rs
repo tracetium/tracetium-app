@@ -629,23 +629,29 @@ fn body_values(file: &[u8], key: &str) -> Vec<String> {
     plain
 }
 
-/// The side a STEP model is projected to follows its part: measured 0 on the top side and 1 on the bottom side. A
+/// The side a 3D body is projected to follows its part, for a STEP model, an extruded body and a cylinder: measured 0 on the top side and 1 on the bottom side. A
 /// flip there and back gives the first value again; a turn alone does not touch it.
 #[test]
-fn a_step_model_is_projected_to_the_side_of_its_part() {
+fn a_body_is_projected_to_the_side_of_its_part() {
+    const TOP_FIRST: [&str; 6] = ["0", "1", "0", "0", "1", "1"];
+    const TOP_LAST: [&str; 6] = ["1", "0", "1", "1", "0", "0"];
     let dir = dir("projection");
     let lib = body_library(&dir);
     let f = lib.iter().find(|f| f.name == "C0603M").unwrap();
+    let g = lib.iter().find(|f| f.name == "R0603B").unwrap();
     let at = |k: usize| Point::new(mil(1000.0 + 300.0 * k as f64), mil(1000.0));
     let (mut bytes, mut board) = saved(&dir, |b| {
         place(b, f, "T", at(0), 0.0, Side::Top);
         place(b, f, "B", at(1), 90.0, Side::Bottom);
+        // an extruded body and a cylinder
+        place(b, g, "XT", at(2), 0.0, Side::Top);
+        place(b, g, "XB", at(3), 90.0, Side::Bottom);
     });
-    assert_eq!(body_values(&bytes, "BODYPROJECTION"), ["0", "1"]);
+    assert_eq!(body_values(&bytes, "BODYPROJECTION"), TOP_FIRST);
     let path = dir.join("Flipped.PcbDoc");
-    for (flip, want) in [(true, ["1", "0"]), (false, ["1", "0"]), (true, ["0", "1"])] {
+    for (flip, want) in [(true, TOP_LAST), (false, TOP_LAST), (true, TOP_FIRST)] {
         let ids: Vec<_> = (board.components().iter())
-            .filter(|c| c.footprint == "C0603M")
+            .filter(|c| ["C0603M", "R0603B"].contains(&c.footprint.as_str()))
             .map(|c| (c.id, c.position))
             .collect();
         let mut b = BoardBuilder::from_board(board);
