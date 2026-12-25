@@ -65,16 +65,16 @@ fn comparator_and_eco_generation_options_are_written_and_obeyed() {
     let before = prj_text(&dir);
     h.state_mut().open_project_options();
     let mut w = h.state().project_options.clone().unwrap();
-    w.now.sync.levels.diff.insert(15, 0); // Different Comments: Ignore Differences
-    w.now.sync.levels.eco.insert(8, 0); // Change Component Footprints: Ignore Differences
+    w.now.sync.levels.diff.insert(16, 0); // Different Comments: Ignore Differences
+    w.now.sync.levels.eco.insert(9, 0); // Change Component Footprints: Ignore Differences
     assert_eq!(h.state_mut().project_options_apply(&w), 2);
     let after = prj_text(&dir);
     assert!(
-        after.contains("[Difference Levels]\r\nType15=0\r\n"),
+        after.contains("[Difference Levels]\r\nType16=0\r\n"),
         "{after}"
     );
     assert!(
-        after.contains("[Modification Levels]\r\nType8=0\r\n"),
+        after.contains("[Modification Levels]\r\nType9=0\r\n"),
         "{after}"
     );
     // every other line unchanged
