@@ -212,7 +212,7 @@ fn a_designator_placed_by_hand_turns_with_its_part() {
     assert_eq!(d(&e), (Point::mil(-100.0, -50.0), 2, 0));
 }
 
-/// Not measured, so the texts only turn with the part as before: a part of several parts, one without a body, one with a
+/// Not measured, so the texts only turn with the part as before: a part without a body, one with a
 /// label outside the body; and a sheet of another format.
 #[test]
 fn parts_that_were_not_measured_keep_turning_their_texts() {
@@ -229,9 +229,6 @@ fn parts_that_were_not_measured_keep_turning_their_texts() {
     let only_turned = (Point::mil(-53.0, -37.0), 1);
     assert_ne!(turned(base.clone(), true), only_turned);
     assert_eq!(turned(base.clone(), false), only_turned);
-    let mut several = base.clone();
-    several[0].part_count = 3;
-    assert_eq!(turned(several, true), only_turned);
     let mut bare = base.clone();
     bare[1].kind = SchKind::Label;
     assert_eq!(turned(bare, true), only_turned);
@@ -256,4 +253,57 @@ fn turning_a_text_alone_places_nothing() {
     e.rotate90(&[d.id], d.location, "Rotate");
     let now = e.sheet.get(d.id).unwrap();
     assert_eq!((now.location, now.orientation), (d.location, 1));
+}
+
+/// Measured: of a component of several parts only the shown one counts, with its body and its pins; a pin that all
+/// parts share takes its side, but does not count towards the two pins that put the `Value` second.
+#[test]
+fn of_several_parts_the_shown_one_decides() {
+    // part 1: body 400 x 200 below the origin, pins left and right; part 2: larger, with pins up and down
+    let component = |own_right: bool, shown: i32| {
+        let mut objects = part("M4-A1").objects;
+        objects[0].part_count = 3;
+        objects[0].current_part = shown;
+        for o in &mut objects[1..4] {
+            o.owner_part = 1;
+        }
+        objects[3].owner_part = i32::from(own_right);
+        for (kind, x, y, direction) in [
+            (SchKind::Rectangle, 0.0, -600.0, 0),
+            (SchKind::Pin, 300.0, 0.0, 1),
+            (SchKind::Pin, 300.0, -600.0, 3),
+            (SchKind::Pin, 400.0, -600.0, 3),
+        ] {
+            let mut o = SchObject::new(SchId(objects.len() as u32), kind);
+            o.owner = Some(SchId(0));
+            o.owner_part = 2;
+            o.location = Point::mil(x, y);
+            o.corner = (kind == SchKind::Rectangle).then_some(Point::mil(600.0, 0.0));
+            o.pin_length = mil(100.0);
+            o.orientation = direction;
+            objects.push(o);
+        }
+        for o in &mut objects {
+            rotate_object_quarters(o, O, 3);
+        }
+        let mut e = editor(objects);
+        e.rotate90(&[SchId(0)], O, "Rotate");
+        ["Designator", "Value", "Comment"].map(|n| {
+            let o = e.sheet.live().find(|o| o.name == n).unwrap();
+            o.location
+        })
+    };
+    let p = Point::mil;
+    assert_eq!(
+        component(true, 1),
+        [p(0.0, 0.0), p(0.0, -300.0), p(0.0, -400.0)]
+    );
+    assert_eq!(
+        component(false, 1),
+        [p(0.0, 0.0), p(0.0, -400.0), p(0.0, -300.0)]
+    );
+    assert_eq!(
+        component(true, 2),
+        [p(600.0, -100.0), p(600.0, -300.0), p(600.0, -200.0)]
+    );
 }

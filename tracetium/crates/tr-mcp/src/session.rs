@@ -3936,8 +3936,16 @@ fn move_component(app: &mut TracetiumApp, args: &Value) -> ToolResult {
             steps.push("Rotate");
         }
     }
-    if flip && ed.flip_by(&[id], "Flip Component") {
-        steps.push("Flip Component");
+    if flip {
+        // `to` names the place of the reference point, so it stays there; without it the part stays where it is
+        let flipped = if to.is_some() {
+            ed.flip_by(&[id], "Flip Component")
+        } else {
+            tr_ui::flip::flip_component(ed, cid, "Flip Component")
+        };
+        if flipped {
+            steps.push("Flip Component");
+        }
     }
     if steps.is_empty() {
         return Err(ToolError::new(
