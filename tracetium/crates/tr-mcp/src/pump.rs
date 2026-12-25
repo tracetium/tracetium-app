@@ -157,6 +157,16 @@ impl Pump {
                 self.write(&crate::proto::result(&id, v));
                 return;
             }
+            crate::server::Pending::Power(job) => {
+                if crate::power::running(app, &job, std::time::Duration::ZERO) {
+                    self.server.pending = Some((id, crate::server::Pending::Power(job)));
+                    return;
+                }
+                let res = crate::power::finish(app, &job);
+                let v = self.server.finish(job.tool, res, None);
+                self.write(&crate::proto::result(&id, v));
+                return;
+            }
         };
         job.frames += 1;
         let done = match (job.frames, shot) {

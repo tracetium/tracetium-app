@@ -28,6 +28,11 @@ pub const F_MAX_HZ: i64 = 1_000_000_000;
 /// Fine enough for resonances with a quality factor of about 40.
 const PER_DECADE: u32 = 100;
 
+/// What the numbers leave out, for the window and the tools.
+pub const MODEL: &str =
+    "The supply and the return are one pair of planes, taken as a rectangle of the same area.\n\
+     Other layers, slots and the package and die of the load are not in the model.";
+
 /// What is read from the board. Two equal ones on equal boards give the same [`AcInput`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct Chosen {
