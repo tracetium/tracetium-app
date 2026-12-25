@@ -1178,3 +1178,108 @@ fn reset_placement_is_one_undo_step_and_no_edit_on_a_board_that_was_never_placed
     assert!(e.reset_placement(nobody).is_err());
     assert_eq!(e.revision(), revision);
 }
+
+// ---- harnesses ----
+
+#[test]
+fn harness_edits_are_one_transaction_each_and_undo_restores_the_text() {
+    let (mut e, [_, b2], [j1, other, j3], _) = connected();
+    let mut ids = SeededIds::new(90);
+    let ends =
+        ["P1", "P2"].map(|d| tr_model::harness::HarnessConnector::new(&mut ids, d, &["1"]).id);
+    let start = e.assembly().to_text().unwrap();
+    let mut texts = vec![start];
+    let w = e.add_harness("W1.TrHar", &[(ends[0], j1)]).unwrap();
+    let via = vec![[1, 2, 3], [4, 5, 6]];
+    type Step<'a> = Box<dyn Fn(&mut AssemblyEditor) + 'a>;
+    let steps: Vec<(Step, &str)> = vec![
+        (Box::new(|_| {}), "Add Harness W1"),
+        (
+            Box::new(|e| e.plug_harness(w, ends[1], Some(j3)).unwrap()),
+            "Plug W1 into MB2:J3",
+        ),
+        (
+            Box::new(|e| {
+                e.set_routes("Route Cables", vec![(w, ends, Some(via.clone()))])
+                    .unwrap()
+            }),
+            "Route Cables",
+        ),
+        (
+            Box::new(|e| e.rename_harness(w, "MAIN").unwrap()),
+            "Rename W1 to MAIN",
+        ),
+        (
+            Box::new(|e| e.plug_harness(w, ends[1], None).unwrap()),
+            "Unplug MAIN from MB2:J3",
+        ),
+        (
+            Box::new(|e| e.remove_connector(j1).unwrap()),
+            "Remove Connector MB1:J1",
+        ),
+        (
+            Box::new(|e| e.plug_harness(w, ends[0], Some(other)).unwrap()),
+            "Plug MAIN into MB2:J1",
+        ),
+        (
+            Box::new(|e| e.remove_board(b2).unwrap()),
+            "Remove Board MB2",
+        ),
+        (
+            Box::new(|e| e.remove_harness(w).unwrap()),
+            "Remove Harness MAIN",
+        ),
+    ];
+    let count = steps.len();
+    for (step, label) in steps {
+        step(&mut e);
+        assert_eq!(e.undo_label(), Some(label));
+        texts.push(e.assembly().to_text().unwrap());
+        match label {
+            // the route led to the place the end is not at any more
+            "Route Cables" => assert_eq!(
+                e.assembly().harness(w).unwrap().route(ends[0], ends[1]),
+                Some(via.clone())
+            ),
+            "Unplug MAIN from MB2:J3" => {
+                assert!(e.assembly().harness(w).unwrap().routes().is_empty())
+            }
+            "Remove Connector MB1:J1" | "Remove Board MB2" => {
+                assert!(
+                    e.assembly().harness(w).unwrap().ends().is_empty(),
+                    "the harness stays"
+                );
+            }
+            _ => {}
+        }
+    }
+    for k in (0..count).rev() {
+        assert!(e.undo());
+        assert_eq!(e.assembly().to_text().unwrap(), texts[k], "undo to {k}");
+    }
+    for text in &texts[1..] {
+        assert!(e.redo());
+        assert_eq!(&e.assembly().to_text().unwrap(), text);
+    }
+}
+
+#[test]
+fn harness_edits_that_change_nothing_or_are_refused_leave_no_transaction() {
+    let (mut e, _, [j1, ..], _) = connected();
+    let mut ids = SeededIds::new(91);
+    let ends =
+        ["P1", "P2"].map(|d| tr_model::harness::HarnessConnector::new(&mut ids, d, &["1"]).id);
+    let w = e.add_harness("W1.TrHar", &[(ends[0], j1)]).unwrap();
+    let depth = e.undo_depth();
+    e.plug_harness(w, ends[0], Some(j1)).unwrap();
+    e.plug_harness(w, ends[1], None).unwrap();
+    e.rename_harness(w, "W1").unwrap();
+    e.set_routes("Route Cables", vec![(w, ends, None)]).unwrap();
+    assert!(e.plug_harness(w, ends[1], Some(j1)).is_err(), "taken");
+    assert!(e.rename_harness(w, "").is_err());
+    assert!(e.add_harness("/abs.TrHar", &[]).is_err());
+    assert!(e.remove_harness(j1).is_err());
+    assert_eq!(e.undo_depth(), depth);
+    assert_eq!(e.add_harness("W1.TrHar", &[]).map(|id| id == w), Ok(false));
+    assert_eq!(e.undo_label(), Some("Add Harness W2"));
+}

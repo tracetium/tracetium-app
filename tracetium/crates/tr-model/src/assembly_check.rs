@@ -1,10 +1,12 @@
 //! The check of a multi-board assembly and its system nets. Nothing here reads a file,
 //! changes the assembly or is stored: [`check`] takes the [`Assembly`] and what each of its boards says NOW
-//! ([`BoardFacts`], or the reason the board was not read) and returns the findings and the system nets.
+//! ([`BoardFacts`], or the reason the board was not read) and each of its harness files ([`Harnesses`]) and returns
+//! the findings and the system nets.
 //!
 //! * A connector reference is looked up on its board the way a reload does ([`crate::assembly_link::resolve`]:
 //!   source key first, then designator).
-//! * A **system net** is a set of board nets joined through the pin maps of the `Direct` connections. Its members
+//! * A **system net** is a set of board nets joined through the pin maps of the `Direct` connections and the
+//!   wires of the harnesses (pin 3 of a harness connector is pin 3 of the connector it is plugged into). Its members
 //!   read `MB1:GND`; its name is the first member in alphabetical order.
 //! * The findings are listed by kind in the order of [`FindingKind`], inside a kind by the names of the rows they
 //!   point at.
@@ -19,7 +21,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::assembly::{pin_order, Assembly, ConnectionKind};
 use crate::assembly_link::{board_components, resolve, BoardComponent};
 use crate::board::Board;
+use crate::harness::{Harness, WireEnd};
 use crate::our_id::OurId;
+
+/// Per harness entry of the assembly: its harness file as read now, or the reason it was not read.
+pub type Harnesses = BTreeMap<OurId, Result<Harness, String>>;
 
 /// What the check needs from one board document, as read now.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -133,23 +139,29 @@ pub enum FindingKind {
     UnresolvedConnector,
     /// Two connector references mean the same component of one board entry.
     DuplicateReference,
-    /// A connector reference is an end of two or more `Direct` connections.
+    /// A connector reference is an end of two or more `Direct` connections and harnesses.
     ConnectorInSeveralConnections,
     /// The two connectors of a `Direct` connection have different numbers of pins.
     PinCountDiffers,
-    /// A pair of a pin map names a pin its connector does not have.
+    /// A pair of a pin map, or a wire of a harness, needs a pin the connector does not have.
     MappedPinMissing,
     /// One pin is in two or more pairs of a pin map.
     PinInSeveralPairs,
-    /// The two pins of a pair are on nets with different names (names may differ per board: information only).
+    /// The two pins of a pair, or the two ends of a wire, are on nets with different names (names may differ per board: information only).
     NetNamesDiffer,
     /// A system net holds two different named nets of one board.
     PowerNetsJoined,
+    /// A harness whose file could not be read.
+    MissingHarness,
+    /// The entry of a harness names a connector the harness file does not have (any more).
+    HarnessEndGone,
+    /// A connector of a harness that has wires is not plugged into a connector.
+    HarnessEndOpen,
 }
 
 impl FindingKind {
     /// Every kind, in listing order.
-    pub const ALL: [FindingKind; 9] = [
+    pub const ALL: [FindingKind; 12] = [
         FindingKind::MissingBoard,
         FindingKind::UnresolvedConnector,
         FindingKind::DuplicateReference,
@@ -159,12 +171,15 @@ impl FindingKind {
         FindingKind::PinInSeveralPairs,
         FindingKind::NetNamesDiffer,
         FindingKind::PowerNetsJoined,
+        FindingKind::MissingHarness,
+        FindingKind::HarnessEndGone,
+        FindingKind::HarnessEndOpen,
     ];
 
     /// How serious a finding of this kind is.
     pub fn severity(self) -> Severity {
         match self {
-            FindingKind::PinCountDiffers => Severity::Warning,
+            FindingKind::PinCountDiffers | FindingKind::HarnessEndOpen => Severity::Warning,
             FindingKind::NetNamesDiffer => Severity::Info,
             _ => Severity::Error,
         }
@@ -182,6 +197,9 @@ impl FindingKind {
             FindingKind::PinInSeveralPairs => "pin_in_several_pairs",
             FindingKind::NetNamesDiffer => "net_names_differ",
             FindingKind::PowerNetsJoined => "power_nets_joined",
+            FindingKind::MissingHarness => "missing_harness",
+            FindingKind::HarnessEndGone => "harness_end_gone",
+            FindingKind::HarnessEndOpen => "harness_end_open",
         }
     }
 }
@@ -203,6 +221,10 @@ pub enum Target {
     },
     /// The system net of that name.
     SystemNet(String),
+    /// A harness of the assembly.
+    Harness(OurId),
+    /// One wire of a harness.
+    Wire { harness: OurId, wire: OurId },
 }
 
 /// One line of the check.
@@ -317,8 +339,13 @@ impl Classes {
 }
 
 /// Checks `assembly` against its boards as read now. `boards` holds, per board entry, the facts of its board or
-/// the reason it was not read; an entry that is absent counts as `board not read`.
-pub fn check(assembly: &Assembly, boards: &BTreeMap<OurId, Result<BoardFacts, String>>) -> Report {
+/// the reason it was not read; an entry that is absent counts as `board not read`. `harnesses` holds the same per
+/// harness entry.
+pub fn check(
+    assembly: &Assembly,
+    boards: &BTreeMap<OurId, Result<BoardFacts, String>>,
+    harnesses: &Harnesses,
+) -> Report {
     let mut by_kind: BTreeMap<FindingKind, Vec<(String, Finding)>> = BTreeMap::new();
     let mut add = |kind: FindingKind, sort: String, text: String, target: Target| {
         by_kind.entry(kind).or_default().push((
@@ -505,16 +532,142 @@ pub fn check(assembly: &Assembly, boards: &BTreeMap<OurId, Result<BoardFacts, St
             }
         }
     }
-    for (id, n) in uses {
-        if n > 1 {
-            let name = &ends[&id].name;
+
+    // harnesses: a wire joins two pins as a pair of a pin map does; wires that meet in one pin of the harness join
+    // whatever they lead to, also when that pin is not plugged in
+    let mut cables: BTreeMap<OurId, Vec<&str>> = BTreeMap::new();
+    for entry in assembly.harnesses() {
+        let name = entry.designator.as_str();
+        for connector in entry.ends().values() {
+            cables.entry(*connector).or_default().push(name);
+        }
+        let harness = match harnesses.get(&entry.id()) {
+            Some(Ok(h)) => h,
+            other => {
+                let why = match other {
+                    Some(Err(why)) => why.as_str(),
+                    _ => "harness not read",
+                };
+                add(
+                    FindingKind::MissingHarness,
+                    name.to_string(),
+                    format!("{name}: {why}"),
+                    Target::Harness(entry.id()),
+                );
+                continue;
+            }
+        };
+        let gone = entry.ends().iter();
+        for (_, connector) in gone.filter(|(e, _)| harness.connector(**e).is_none()) {
             add(
-                FindingKind::ConnectorInSeveralConnections,
-                name.clone(),
-                format!("{name} is used by {n} direct connections"),
-                Target::Connector(id),
+                FindingKind::HarnessEndGone,
+                name.to_string(),
+                format!(
+                    "{name}: the end plugged into {} is not in the harness any more",
+                    ends.get(connector).map_or("?", |e| e.name.as_str())
+                ),
+                Target::Harness(entry.id()),
             );
         }
+        for c in &harness.connectors {
+            let wired = || {
+                let mut all = harness.wires.iter().flat_map(|w| w.ends());
+                all.any(|e| e.connector == c.id)
+            };
+            if !entry.ends().contains_key(&c.id) && wired() {
+                add(
+                    FindingKind::HarnessEndOpen,
+                    format!("{name}:{}", c.designator),
+                    format!("{name}: {} is not plugged into a connector", c.designator),
+                    Target::Harness(entry.id()),
+                );
+            }
+        }
+        // the first system net node of every pin of the harness, joined along the wires
+        let mut pins = Classes::default();
+        let mut on_pin: Vec<(usize, usize)> = Vec::new();
+        for (i, w) in harness.wires_in_order().into_iter().enumerate() {
+            let target = Target::Wire {
+                harness: entry.id(),
+                wire: w.id,
+            };
+            let label = |e: Option<&WireEnd>| harness.end_text(e).unwrap_or("free end".to_string());
+            let wire = format!(
+                "{name}: wire {} – {}",
+                label(w.from.as_ref()),
+                label(w.to.as_ref())
+            );
+            let mut nets: Vec<&[String]> = Vec::new();
+            let mut last: Option<usize> = None;
+            for (side, e) in w.ends().enumerate() {
+                let pin = pins.node(e.connector, &e.pin);
+                if let Some(other) = last.replace(pin) {
+                    pins.join(other, pin);
+                }
+                let Some(end) = entry.ends().get(&e.connector).and_then(|c| ends.get(c)) else {
+                    continue;
+                };
+                if !end.pins.contains(&e.pin) {
+                    add(
+                        FindingKind::MappedPinMissing,
+                        format!("{name}\u{0}{i:09}{side}"),
+                        format!("{wire}: {} has no pin {}", end.name, e.pin),
+                        target.clone(),
+                    );
+                }
+                nets.push(end.nets(&e.pin));
+                for net in end.nets(&e.pin) {
+                    on_pin.push((pin, classes.node(end.board, net)));
+                }
+            }
+            if let [a, b] = nets[..] {
+                if !a.is_empty() && !b.is_empty() && a != b {
+                    add(
+                        FindingKind::NetNamesDiffer,
+                        format!("{name}\u{0}{i:09}0"),
+                        format!(
+                            "{wire}: net names differ ({} / {})",
+                            a.join(", "),
+                            b.join(", ")
+                        ),
+                        target,
+                    );
+                }
+            }
+        }
+        let mut first: BTreeMap<usize, usize> = BTreeMap::new();
+        for (pin, node) in on_pin {
+            let one = *first.entry(pins.root(pin)).or_insert(node);
+            classes.join(one, node);
+        }
+    }
+    for names in cables.values_mut() {
+        names.sort_by(|a, b| pin_order(a, b));
+    }
+    let used: BTreeSet<OurId> = uses.keys().chain(cables.keys()).copied().collect();
+    for id in used {
+        let direct = uses.get(&id).copied().unwrap_or_default();
+        let cables = cables.get(&id).map(Vec::as_slice).unwrap_or_default();
+        if direct + cables.len() < 2 {
+            continue;
+        }
+        let name = &ends[&id].name;
+        let by = match (direct, cables) {
+            (n, []) => format!("{n} direct connections"),
+            (0, _) => format!("the harnesses {}", listed(cables)),
+            (n, _) => format!(
+                "{n} direct connection{} and the harness{} {}",
+                if n == 1 { "" } else { "s" },
+                if cables.len() == 1 { "" } else { "es" },
+                listed(cables)
+            ),
+        };
+        add(
+            FindingKind::ConnectorInSeveralConnections,
+            name.clone(),
+            format!("{name} is used by {by}"),
+            Target::Connector(id),
+        );
     }
 
     // system nets
@@ -578,8 +731,9 @@ pub fn check(assembly: &Assembly, boards: &BTreeMap<OurId, Result<BoardFacts, St
 pub fn system_nets(
     assembly: &Assembly,
     boards: &BTreeMap<OurId, Result<BoardFacts, String>>,
+    harnesses: &Harnesses,
 ) -> Vec<SystemNet> {
-    check(assembly, boards).system_nets
+    check(assembly, boards, harnesses).system_nets
 }
 
 /// What a system net runs through in the assembly (the block view highlights it).
@@ -589,6 +743,8 @@ pub struct Reach {
     pub connectors: BTreeSet<OurId>,
     /// `Direct` connections with at least one pair whose pin is on a member net.
     pub connections: BTreeSet<OurId>,
+    /// Wires with a plugged end on a member net: (harness entry, wire).
+    pub wires: BTreeSet<(OurId, OurId)>,
 }
 
 /// The connector references and connections system net `net` reaches, from the boards as read now. A connector is
@@ -597,6 +753,7 @@ pub struct Reach {
 pub fn system_net_reach(
     assembly: &Assembly,
     boards: &BTreeMap<OurId, Result<BoardFacts, String>>,
+    harnesses: &Harnesses,
     net: &SystemNet,
 ) -> Reach {
     let members: BTreeSet<&str> = net.members.iter().map(String::as_str).collect();
@@ -654,6 +811,19 @@ pub fn system_net_reach(
             reach.connections.insert(cnx.id());
         }
     }
+    for entry in assembly.harnesses() {
+        let Some(Ok(harness)) = harnesses.get(&entry.id()) else {
+            continue;
+        };
+        for w in &harness.wires {
+            let mut plugged = w
+                .ends()
+                .filter_map(|e| Some((entry.ends().get(&e.connector)?, e.pin.as_str())));
+            if plugged.any(|(c, pin)| on_net(*c, pin)) {
+                reach.wires.insert((entry.id(), w.id));
+            }
+        }
+    }
     reach
 }
 
@@ -682,6 +852,7 @@ impl Marks {
 pub fn marks(
     assembly: &Assembly,
     boards: &BTreeMap<OurId, Result<BoardFacts, String>>,
+    harnesses: &Harnesses,
     report: &Report,
 ) -> Marks {
     let mut marks = Marks::default();
@@ -690,6 +861,17 @@ pub fn marks(
             .connection(connection)
             .map(|c| std::iter::once(c.a()).chain(c.b()).collect())
             .unwrap_or_default()
+    };
+    let wire_ends = |entry: OurId, wire: OurId| -> Vec<OurId> {
+        let (Some(entry), Some(Ok(h))) = (assembly.harness(entry), harnesses.get(&entry)) else {
+            return Vec::new();
+        };
+        h.wires
+            .iter()
+            .filter(|w| w.id == wire)
+            .flat_map(|w| w.ends())
+            .filter_map(|e| entry.ends().get(&e.connector).copied())
+            .collect()
     };
     for (i, f) in report.findings.iter().enumerate() {
         let ports: Vec<OurId> = match &f.target {
@@ -707,13 +889,21 @@ pub fn marks(
                 .iter()
                 .find(|n| &n.name == name)
                 .map(|n| {
-                    system_net_reach(assembly, boards, n)
+                    let reach = system_net_reach(assembly, boards, harnesses, n);
+                    let wires = reach.wires.into_iter();
+                    reach
                         .connections
                         .into_iter()
                         .flat_map(ends)
+                        .chain(wires.flat_map(|(h, w)| wire_ends(h, w)))
                         .collect()
                 })
                 .unwrap_or_default(),
+            Target::Harness(id) => assembly
+                .harness(*id)
+                .map(|h| h.ends().values().copied().collect())
+                .unwrap_or_default(),
+            Target::Wire { harness, wire } => wire_ends(*harness, *wire),
         };
         for p in ports {
             if assembly.connector(p).is_some() {

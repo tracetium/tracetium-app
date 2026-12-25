@@ -5,10 +5,12 @@ use std::collections::BTreeMap;
 
 use tr_model::assembly::Assembly;
 use tr_model::assembly_check::{
-    check, is_generated_net_name, system_nets, BoardFacts, Finding, FindingKind, Report, Severity,
-    Target,
+    check, is_generated_net_name, system_nets, BoardFacts, Finding, FindingKind, Harnesses, Report,
+    Severity, Target,
 };
+use tr_model::assembly_harness::HarnessUse;
 use tr_model::assembly_link::BoardComponent;
+use tr_model::harness::{Harness, HarnessConnector, Wire, WireEnd};
 use tr_model::our_id::{OurId, SeededIds};
 use tr_model::units::{mm, Point};
 use tr_model::{Board, Layer, PadShape, Side, SourceLink};
@@ -44,6 +46,7 @@ struct Rack {
     mb1: OurId,
     mb2: OurId,
     boards: Boards,
+    harnesses: Harnesses,
 }
 
 impl Rack {
@@ -60,6 +63,7 @@ impl Rack {
             mb1,
             mb2,
             boards: Boards::new(),
+            harnesses: Harnesses::new(),
         }
     }
 
@@ -82,7 +86,7 @@ impl Rack {
     }
 
     fn check(&self) -> Report {
-        check(&self.asm, &self.boards)
+        check(&self.asm, &self.boards, &self.harnesses)
     }
 }
 
@@ -131,7 +135,10 @@ fn equal_boards_joined_one_to_one_give_no_finding_and_three_system_nets() {
     );
     let names: Vec<&str> = report.system_nets.iter().map(|n| n.name.as_str()).collect();
     assert_eq!(names, ["MB1:+5V", "MB1:GND", "MB1:SIG"]);
-    assert_eq!(system_nets(&r.asm, &r.boards), report.system_nets);
+    assert_eq!(
+        system_nets(&r.asm, &r.boards, &r.harnesses),
+        report.system_nets
+    );
     // the same input gives the same result
     assert_eq!(r.check(), report);
 }
@@ -480,6 +487,15 @@ fn findings_come_by_kind_in_the_listed_order_and_rows_in_pin_order() {
             &[("J1", "1", "LINK"), ("J1", "2", "Y")],
         )),
     );
+    // W1: a file that is not read; W2: an end that is gone, another one that is open
+    let missing = HarnessUse::new(&mut r.ids, "W1", "W1.TrHar");
+    r.asm.restore_harness(missing).unwrap();
+    let mut cut = HarnessUse::new(&mut r.ids, "W2", "W2.TrHar");
+    let free = r.connector(r.mb1, "J1", P3);
+    cut.plug(HarnessConnector::new(&mut r.ids, "P9", P3).id, Some(free));
+    let open = Harness::between("Cut", &mut r.ids, [P3, P3], &[("1", "1")]);
+    r.harnesses.insert(cut.id(), Ok(open));
+    r.asm.restore_harness(cut).unwrap();
     let report = r.check();
     let kinds: Vec<FindingKind> = report.findings.iter().map(|f| f.kind).collect();
     let mut sorted = kinds.clone();
@@ -648,7 +664,7 @@ fn a_system_net_reaches_the_connectors_and_connections_whose_pins_are_on_it() {
         .iter()
         .find(|n| n.name == "MB1:GND")
         .expect("system net MB1:GND");
-    let reach = system_net_reach(&r.asm, &r.boards, gnd);
+    let reach = system_net_reach(&r.asm, &r.boards, &r.harnesses, gnd);
     assert_eq!(
         reach.connectors.iter().copied().collect::<Vec<_>>(),
         {
@@ -661,7 +677,7 @@ fn a_system_net_reaches_the_connectors_and_connections_whose_pins_are_on_it() {
     assert_eq!(reach.connections.iter().copied().collect::<Vec<_>>(), [c]);
     // a board that is not read reaches nothing on its side
     r.boards.insert(r.mb2, Err("file not found".into()));
-    let reach = system_net_reach(&r.asm, &r.boards, gnd);
+    let reach = system_net_reach(&r.asm, &r.boards, &r.harnesses, gnd);
     assert!(!reach.connectors.contains(&b) && !reach.connectors.contains(&j8));
     assert!(reach.connectors.contains(&a) && reach.connectors.contains(&j9));
     assert_eq!(
@@ -683,7 +699,7 @@ fn the_marks_of_a_report_name_the_ports_and_blocks_of_its_findings() {
         .add_board(&mut r.ids, "c/C.PrjPcb", "C.PcbDoc")
         .unwrap();
     let report = r.check();
-    let m = marks(&r.asm, &r.boards, &report);
+    let m = marks(&r.asm, &r.boards, &r.harnesses, &report);
     assert_eq!(m.boards.keys().copied().collect::<Vec<_>>(), [mb3]);
     assert_eq!(
         Marks::worst(&report.findings, &m.boards[&mb3]),
@@ -716,7 +732,171 @@ fn the_marks_of_a_report_name_the_ports_and_blocks_of_its_findings() {
     // a report with no findings marks nothing
     let (clean, ..) = joined(["A", "B", "C"], ["A", "B", "C"]);
     assert_eq!(
-        marks(&clean.asm, &clean.boards, &clean.check()),
+        marks(&clean.asm, &clean.boards, &clean.harnesses, &clean.check()),
         Marks::default()
     );
+}
+
+// ---- harnesses ----
+
+/// Boards MB1:J1 and MB2:J1 with a cable W1 between them, one wire per pin, both ends plugged in.
+fn cabled(nets1: [&str; 3], nets2: [&str; 3]) -> (Rack, OurId) {
+    let (mut r, a, b, direct) = joined(nets1, nets2);
+    r.asm.remove_connection(direct).unwrap();
+    let map: Vec<(&str, &str)> = P3.iter().map(|p| (*p, *p)).collect();
+    let h = Harness::between("Cable", &mut r.ids, [P3, P3], &map);
+    let mut entry = HarnessUse::new(&mut r.ids, "W1", "cables/W1.TrHar");
+    entry.plug(h.connectors[0].id, Some(a));
+    entry.plug(h.connectors[1].id, Some(b));
+    let id = entry.id();
+    r.asm.restore_harness(entry).unwrap();
+    r.harnesses.insert(id, Ok(h));
+    (r, id)
+}
+
+/// Changes the harness file of entry `id`.
+fn file(r: &mut Rack, id: OurId) -> &mut Harness {
+    r.harnesses.get_mut(&id).unwrap().as_mut().unwrap()
+}
+
+#[test]
+fn a_cable_joins_the_nets_of_the_boards_as_a_direct_connection_does() {
+    let nets = (["+5V", "GND", "SIG"], ["VIN", "GND", "SIG"]);
+    let (direct, ..) = joined(nets.0, nets.1);
+    let (r, id) = cabled(nets.0, nets.1);
+    let report = r.check();
+    assert_eq!(report.system_nets, direct.check().system_nets);
+    assert_eq!(report.findings.len(), 1);
+    let f = &report.findings[0];
+    assert_eq!(f.text, "W1: wire P1.1 – P2.1: net names differ (+5V / VIN)");
+    let Target::Wire { harness, wire } = f.target else {
+        panic!("{:?}", f.target)
+    };
+    assert_eq!(harness, id);
+    // the wire is reached by its system net and marks both connectors
+    use tr_model::assembly_check::{marks, system_net_reach};
+    let reach = system_net_reach(&r.asm, &r.boards, &r.harnesses, &report.system_nets[0]);
+    assert_eq!(reach.wires, [(id, wire)].into());
+    assert_eq!(reach.connectors.len(), 2);
+    let marks = marks(&r.asm, &r.boards, &r.harnesses, &report);
+    assert_eq!(marks.connectors.len(), 2);
+}
+
+#[test]
+fn a_crossed_pair_of_wires_joins_two_named_nets() {
+    let (mut r, id) = cabled(["+5V", "GND", "SIG"], ["+5V", "GND", "SIG"]);
+    assert_eq!(r.check().findings, []);
+    let h = file(&mut r, id);
+    let p2 = h.connectors[1].id;
+    h.wires[0].to = Some(WireEnd {
+        connector: p2,
+        pin: "2".into(),
+    });
+    let report = r.check();
+    assert_eq!(
+        texts(&report.of(FindingKind::PowerNetsJoined)),
+        ["system net MB1:+5V joins +5V and GND of MB1"]
+    );
+}
+
+#[test]
+fn wires_that_meet_in_a_pin_that_is_not_plugged_in_still_join() {
+    let (mut r, id) = cabled(["A", "B", "C"], ["A", "B", "C"]);
+    let hub = HarnessConnector::new(&mut r.ids, "P3", &["1"]);
+    let end = |connector, pin: &str| {
+        Some(WireEnd {
+            connector,
+            pin: pin.into(),
+        })
+    };
+    let (p1, p2) = {
+        let h = file(&mut r, id);
+        (h.connectors[0].id, h.connectors[1].id)
+    };
+    let wires = [
+        Wire::new(&mut r.ids, end(p1, "1"), end(hub.id, "1")),
+        Wire::new(&mut r.ids, end(hub.id, "1"), end(p2, "3")),
+        Wire::new(&mut r.ids, end(p2, "2"), None),
+    ];
+    let h = file(&mut r, id);
+    h.wires = wires.to_vec();
+    h.connectors.push(hub);
+    let report = r.check();
+    assert_eq!(members(&report), [vec!["MB1:A", "MB2:C"], vec!["MB2:B"]]);
+    assert_eq!(
+        texts(&report.of(FindingKind::HarnessEndOpen)),
+        ["W1: P3 is not plugged into a connector"]
+    );
+    assert_eq!(FindingKind::HarnessEndOpen.severity(), Severity::Warning);
+}
+
+#[test]
+fn what_is_wrong_with_a_harness_is_said_in_words() {
+    let nets = ["A", "B", "C"];
+    // a pin the connector of the board does not have
+    let (mut r, id) = cabled(nets, nets);
+    let h = file(&mut r, id);
+    h.connectors[0].pins.push("4".into());
+    h.wires[0].from.as_mut().unwrap().pin = "4".into();
+    assert_eq!(
+        texts(&r.check().of(FindingKind::MappedPinMissing)),
+        ["W1: wire P1.4 – P2.1: MB1:J1 has no pin 4"]
+    );
+    // a connector that is gone from the file; the end that is left is not joined to anything
+    let (mut r, id) = cabled(nets, nets);
+    let h = file(&mut r, id);
+    h.connectors.remove(1);
+    h.wires.clear();
+    let report = r.check();
+    assert_eq!(
+        texts(&report.of(FindingKind::HarnessEndGone)),
+        ["W1: the end plugged into MB2:J1 is not in the harness any more"]
+    );
+    assert_eq!(report.system_nets, []);
+    // the file is not read, or nothing is known about it
+    let (mut r, id) = cabled(nets, nets);
+    r.harnesses
+        .insert(id, Err("the harness file W1.TrHar is not there".into()));
+    let report = r.check();
+    assert_eq!(
+        texts(&report.findings.iter().collect::<Vec<_>>()),
+        ["W1: the harness file W1.TrHar is not there"]
+    );
+    assert_eq!(report.findings[0].target, Target::Harness(id));
+    r.harnesses.clear();
+    assert_eq!(
+        texts(&r.check().of(FindingKind::MissingHarness)),
+        ["W1: harness not read"]
+    );
+    // two cables, or a cable and a board, on one connector
+    let (mut r, id) = cabled(nets, nets);
+    let (a, b) = {
+        let ends: Vec<OurId> = r
+            .asm
+            .harness(id)
+            .unwrap()
+            .ends()
+            .values()
+            .copied()
+            .collect();
+        (ends[0], ends[1])
+    };
+    r.connect(a, b);
+    let used = |r: &Rack| texts(&r.check().of(FindingKind::ConnectorInSeveralConnections));
+    assert_eq!(
+        used(&r),
+        [
+            "MB1:J1 is used by 1 direct connection and the harness W1",
+            "MB2:J1 is used by 1 direct connection and the harness W1"
+        ]
+    );
+    let mut second = HarnessUse::new(&mut r.ids, "W2", "cables/W2.TrHar");
+    let own = HarnessConnector::new(&mut r.ids, "P1", P3).id;
+    second.plug(own, Some(b));
+    r.asm.restore_harness(second).unwrap();
+    let of_b = r.asm.connector(b).unwrap().board() == r.mb1;
+    let line = if of_b { "MB1" } else { "MB2" };
+    assert!(used(&r).contains(&format!(
+        "{line}:J1 is used by 1 direct connection and the harnesses W1 and W2"
+    )));
 }

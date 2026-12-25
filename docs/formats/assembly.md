@@ -28,6 +28,7 @@ Every object has an ID of the form `<kind>_<32 lowercase hex digits>` (128 rando
 | `brd` | a board entry |
 | `con` | a reference to a connector on a board |
 | `cnx` | a connection |
+| `hin` | a harness of the assembly (refers to a harness file) |
 
 - An ID is made once, when the object is created, and never changes – not by editing, moving, undo / redo,
   saving, reloading or reordering the file. A copy of an object gets a new ID.
@@ -114,6 +115,7 @@ shows as a small difference in version control:
 | `connections[].kind` | `direct` (board to board) or `harness` |
 | `connections[].a`, `.b` | connector references (`con_…`); `direct` needs two different ones, `harness` has `b: null` (the harness end is added by the harness project) |
 | `connections[].pin_map` | pairs `[pin of a, pin of b]`; no pair twice |
+| `harnesses` | optional: the cable harnesses (see "Harnesses"); written only when there is one |
 
 Integers are stored instead of decimal numbers so that a placement written and read back is exactly the same.
 A rotation must be a rotation: entries within ±1e9, rows of length 1 and at right angles within 1e-6, no mirror.
@@ -126,6 +128,47 @@ Preferences › Harness Libraries; a Preferences entry naming the same file as a
 in the assembly's place. Without the key only the Preferences list is used. The key is written after `name` on
 one line, e.g. `"harness_libraries": ["libs/connectors.TrHlib", "../shared/common.TrHlib"],`; absent and `[]`
 mean the same. The reader refuses a path that is not relative, uses `\`, is empty or is listed twice.
+
+## Harnesses
+
+A cable harness has a file of its own, `.TrHar` ([harness.md](harness.md)), which knows nothing about boards. The
+assembly refers to it, and only reads it. `harnesses` is the last list of the file, sorted by ID; without it a file is
+byte for byte what earlier programs wrote. A program older than this key refuses a file that holds it.
+
+```json
+    {
+      "id": "hin_464d29cb0fbde7d146baf81ef4d01eb2",
+      "designator": "W1",
+      "file": "cables/Power.TrHar",
+      "ends": [
+        ["hcn_2a8e80d0bea7e5b71420e7b229e50edf", "con_1b6178a12e90715db248943e0d9d2495"]
+      ],
+      "routes": [
+        {
+          "between": ["hcn_2a8e80d0bea7e5b71420e7b229e50edf", "hcn_435e0c66ba169dbd13b49d65d1086da1"],
+          "via": [
+            [1500000000, 0, 2000000000]
+          ]
+        }
+      ]
+    }
+```
+
+- `designator`: unique among the harnesses; new ones get `W1`, `W2`, … `file`: relative to the assembly file, `/`
+  between folders. Two entries may refer to one file (two equal cables).
+- `ends`: pairs `[connector of the harness, connector reference]`, sorted. An end that is not plugged in is absent. A
+  connector reference takes at most one end of an entry. Pin 3 of the harness connector is pin 3 of the board
+  connector.
+- `routes`: the way of the cable in the space of the assembly. All wires between two connectors of the harness run
+  together; `via` lists the points they pass between the two connectors, X / Y / Z in the file's length unit, from the
+  first connector of `between` (the smaller ID) to the second, at most 10 000 points within ±10 m. `[]` means straight
+  on. Without an entry the program finds a way itself.
+- Removing a connector reference or a board pulls the harness out; the harness stays. Plugging an end somewhere else
+  forgets the routes of that end.
+- Check Assembly reads the wires as it reads pin maps: nets joined through a cable become one system net, also through
+  wires that meet in one pin of the harness. It reports a harness file that is not read, an end that is not in the
+  file any more, a wired connector that is not plugged in (a warning), a pin the board connector does not have, and a
+  connector used by a direct connection and a cable or by two cables. Routes are not part of the check.
 
 ## Block view (view-only data)
 

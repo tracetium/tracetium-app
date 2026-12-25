@@ -28,6 +28,7 @@ use tr_model::assembly::{
     check_block, check_origin, Assembly, AssemblyError, Axis, BoardEntry, Connection, ConnectorRef,
     ConnectorState, ErrorKind, SideUp, Transform,
 };
+use tr_model::assembly_harness::{HarnessUse, Via};
 use tr_model::assembly_link::{is_referenced_by, BoardComponent, Resolved};
 use tr_model::assembly_view;
 use tr_model::our_id::{IdSource, OsIds, OurId};
@@ -75,6 +76,11 @@ pub enum AssemblyCommand {
         id: OurId,
         old: Option<[Coord; 2]>,
         new: Option<[Coord; 2]>,
+    },
+    /// Puts a harness entry in (`old` is `None`), takes it out (`new` is `None`) or replaces it by another state.
+    SetHarness {
+        old: Option<HarnessUse>,
+        new: Option<HarnessUse>,
     },
     /// Changes the placement of board entry `id` in space: the transform and the side that faces up.
     SetPlacement {
@@ -225,14 +231,14 @@ impl AssemblyEditor {
             .cloned()
             .collect();
         let label = format!("Remove Board {}", entry.designator);
-        self.run(
-            &label,
-            vec![AssemblyCommand::RemoveBoard {
-                entry,
-                connectors,
-                connections,
-            }],
-        )
+        let gone: Vec<OurId> = connectors.iter().map(ConnectorRef::id).collect();
+        let mut commands = self.unplug_from(&gone);
+        commands.push(AssemblyCommand::RemoveBoard {
+            entry,
+            connectors,
+            connections,
+        });
+        self.run(&label, commands)
     }
 
     /// Renames board entry `id` as one transaction "Rename <old> to <new>". Refused – nothing changed, no
@@ -449,10 +455,142 @@ impl AssemblyEditor {
             .cloned()
             .collect();
         let label = format!("Remove Connector {}", self.end_name(id));
-        self.run(
-            &label,
-            vec![AssemblyCommand::RemoveConnector { entry, connections }],
-        )
+        let mut commands = self.unplug_from(&[id]);
+        commands.push(AssemblyCommand::RemoveConnector { entry, connections });
+        self.run(&label, commands)
+    }
+
+    /// The commands that pull every harness out of the connector references `gone` (the harnesses stay).
+    fn unplug_from(&self, gone: &[OurId]) -> Vec<AssemblyCommand> {
+        let mut commands = Vec::new();
+        for old in self.asm.harnesses() {
+            let mut new = old.clone();
+            for (end, connector) in old.ends() {
+                if gone.contains(connector) {
+                    new.plug(*end, None);
+                }
+            }
+            if new != *old {
+                commands.push(AssemblyCommand::SetHarness {
+                    old: Some(old.clone()),
+                    new: Some(new),
+                });
+            }
+        }
+        commands
+    }
+
+    /// Adds a harness: an entry that refers to `file` (relative to the assembly file) with the next free designator,
+    /// its connectors plugged in as `ends` says (harness connector, connector reference), as one transaction
+    /// "Add Harness W1".
+    pub fn add_harness(
+        &mut self,
+        file: &str,
+        ends: &[(OurId, OurId)],
+    ) -> Result<OurId, AssemblyError> {
+        let name = self.asm.next_harness_designator();
+        let mut entry = HarnessUse::new(self.ids.as_mut(), &name, file);
+        for (end, connector) in ends {
+            entry.plug(*end, Some(*connector));
+        }
+        let id = entry.id();
+        self.change_harness(&format!("Add Harness {name}"), None, Some(entry))?;
+        Ok(id)
+    }
+
+    /// Takes harness `id` out of the assembly as one transaction "Remove Harness W1". The harness file stays.
+    pub fn remove_harness(&mut self, id: OurId) -> Result<(), AssemblyError> {
+        let old = self.harness(id)?;
+        let label = format!("Remove Harness {}", old.designator);
+        self.change_harness(&label, Some(old), None)
+    }
+
+    /// Renames harness `id` as one transaction "Rename W1 to MAIN".
+    pub fn rename_harness(&mut self, id: OurId, name: &str) -> Result<(), AssemblyError> {
+        let old = self.harness(id)?;
+        let label = format!("Rename {} to {name}", old.designator);
+        let mut new = old.clone();
+        new.designator = name.to_string();
+        self.change_harness(&label, Some(old), Some(new))
+    }
+
+    /// Plugs connector `end` of harness `id` into connector reference `into`, or pulls it out (`None`), as one
+    /// transaction "Plug W1 into MB1:J1" / "Unplug W1 from MB1:J1". The routes of that end are forgotten: they led
+    /// to the old place.
+    pub fn plug_harness(
+        &mut self,
+        id: OurId,
+        end: OurId,
+        into: Option<OurId>,
+    ) -> Result<(), AssemblyError> {
+        let old = self.harness(id)?;
+        let mut new = old.clone();
+        let before = new.plug(end, into);
+        if before == into {
+            return Ok(());
+        }
+        let gone: Vec<(OurId, OurId)> = old
+            .routes()
+            .keys()
+            .filter(|(a, b)| *a == end || *b == end)
+            .copied()
+            .collect();
+        for (a, b) in gone {
+            new.set_route(a, b, None);
+        }
+        let label = match (into, before) {
+            (Some(c), _) => format!("Plug {} into {}", old.designator, self.end_name(c)),
+            (None, Some(c)) => format!("Unplug {} from {}", old.designator, self.end_name(c)),
+            (None, None) => return Ok(()),
+        };
+        self.change_harness(&label, Some(old), Some(new))
+    }
+
+    /// Stores routes – harness, its two connectors, the points between them or `None` for no route – as one
+    /// transaction named `label`. The same routes again are no edit.
+    pub fn set_routes(
+        &mut self,
+        label: &str,
+        routes: Vec<(OurId, [OurId; 2], Option<Via>)>,
+    ) -> Result<(), AssemblyError> {
+        let mut changed: Vec<(HarnessUse, HarnessUse)> = Vec::new();
+        for (id, [a, b], via) in routes {
+            if !changed.iter().any(|(old, _)| old.id() == id) {
+                let old = self.harness(id)?;
+                changed.push((old.clone(), old));
+            }
+            if let Some((_, new)) = changed.iter_mut().find(|(old, _)| old.id() == id) {
+                new.set_route(a, b, via);
+            }
+        }
+        let commands = changed
+            .into_iter()
+            .filter(|(old, new)| old != new)
+            .map(|(old, new)| AssemblyCommand::SetHarness {
+                old: Some(old),
+                new: Some(new),
+            })
+            .collect();
+        self.run(label, commands)
+    }
+
+    fn harness(&self, id: OurId) -> Result<HarnessUse, AssemblyError> {
+        self.asm
+            .harness(id)
+            .cloned()
+            .ok_or_else(|| unknown("harnesses", id, "no such harness"))
+    }
+
+    fn change_harness(
+        &mut self,
+        label: &str,
+        old: Option<HarnessUse>,
+        new: Option<HarnessUse>,
+    ) -> Result<(), AssemblyError> {
+        if old == new {
+            return Ok(());
+        }
+        self.run(label, vec![AssemblyCommand::SetHarness { old, new }])
     }
 
     /// Connect Direct: joins connector references `a` and `b` with the default pin map (every pin number both
@@ -713,6 +851,20 @@ fn set_placement(
     Ok(())
 }
 
+/// Harness entry `from` becomes `to`; `None` = the entry is not there.
+fn set_harness(
+    asm: &mut Assembly,
+    from: Option<&HarnessUse>,
+    to: Option<&HarnessUse>,
+) -> Result<(), AssemblyError> {
+    match (from, to) {
+        (Some(_), Some(to)) => asm.set_harness(to.clone()),
+        (None, Some(to)) => asm.restore_harness(to.clone()),
+        (Some(from), None) => asm.remove_harness(from.id()).map(|_| ()),
+        (None, None) => Ok(()),
+    }
+}
+
 /// Forward step of [`AssemblyCommand::RemoveConnector`]; on a refusal the connections already taken out are put
 /// back.
 fn remove_connector_with_connections(
@@ -782,6 +934,7 @@ fn forward(asm: &mut Assembly, command: &AssemblyCommand) -> Result<(), Assembly
         AssemblyCommand::SetPinMap { id, new, .. } => set_pin_map(asm, *id, new),
         AssemblyCommand::SetBlock { id, new, .. } => set_block(asm, *id, *new),
         AssemblyCommand::SetPlacement { id, new, .. } => set_placement(asm, *id, new),
+        AssemblyCommand::SetHarness { old, new } => set_harness(asm, old.as_ref(), new.as_ref()),
     }
 }
 
@@ -817,6 +970,7 @@ fn backward(asm: &mut Assembly, command: &AssemblyCommand) -> Result<(), Assembl
         AssemblyCommand::SetPinMap { id, old, .. } => set_pin_map(asm, *id, old),
         AssemblyCommand::SetBlock { id, old, .. } => set_block(asm, *id, *old),
         AssemblyCommand::SetPlacement { id, old, .. } => set_placement(asm, *id, old),
+        AssemblyCommand::SetHarness { old, new } => set_harness(asm, new.as_ref(), old.as_ref()),
     }
 }
 
