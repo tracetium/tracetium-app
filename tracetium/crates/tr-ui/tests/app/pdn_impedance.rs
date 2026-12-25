@@ -3,7 +3,6 @@
 //! C2 to C4 of 100 nF and C5, which is not fitted.
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -390,13 +389,14 @@ fn a_cancelled_run_gives_nothing() {
     let basis = h.state_mut().power_basis(DOC).unwrap();
     let b = Arc::new(board(&mut h).board.clone());
     let what = || impedance::prepare(&doc, &z, &basis.netlist, &b).unwrap();
-    let cancel = AtomicBool::new(true);
+    let cancel = tr_pdn::CancelToken::new();
+    cancel.cancel();
     assert!(impedance::calculate(b.clone(), what(), None, &cancel, &|_| {}).is_none());
     // and once the frequencies have begun
-    let cancel = AtomicBool::new(false);
+    let cancel = tr_pdn::CancelToken::new();
     let at_sweep = |s| {
         if s == tr_ui::pdn::run::Stage::Frequencies {
-            cancel.store(true, Ordering::Relaxed);
+            cancel.cancel();
         }
     };
     assert!(impedance::calculate(b.clone(), what(), None, &cancel, &at_sweep).is_none());
@@ -645,7 +645,8 @@ fn a_cancelled_search_gives_nothing() {
     calculate(&mut h);
     let view = h.state_mut().impedance_now(DOC, z.supply).unwrap();
     let input = view.search.unwrap();
-    let cancel = AtomicBool::new(true);
+    let cancel = tr_pdn::CancelToken::new();
+    cancel.cancel();
     assert!(proposal::search(input, &cancel, &|_| {}).is_none());
 }
 

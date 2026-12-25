@@ -8,31 +8,31 @@ use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
 /// Bump when tessellation output changes, to invalidate old cache entries.
-/// 4: untangled / fallback faces, v-periodic generic surfaces (run 5).
-/// 5: vetted models – damaged records outside the shape pruned before meshing, vet tag in the meta (run 12).
-/// 6: repeated bodies meshed once and copied, at most `scene::MAX_BODIES` bodies (run 14).
+/// 4: untangled / fallback faces, v-periodic generic surfaces.
+/// 5: vetted models – damaged records outside the shape pruned before meshing, vet tag in the meta.
+/// 6: repeated bodies meshed once and copied, at most `scene::MAX_BODIES` bodies.
 /// 7: warm-started foot points on revolved / extruded faces (faces formerly given up at tight budgets now
-///    meshed), polled chord pass (run 15).
-/// 8: Steiner grid for collinear boundaries, watertight budget-cut ear clip (run 16).
-/// 9: Steiner grid also for one long collinear run and for any boundary ≥ 20 k vertices (run 17).
-/// 10: boundaries > 1024 vertices by randomised incremental insertion (hierarchy hints), no Steiner grid (run 18).
-/// 11: Q-226 – damped multi-start B-spline foot points, simple BREP_WITH_VOIDS solids, seamless periodic bands
+///    meshed), polled chord pass.
+/// 8: Steiner grid for collinear boundaries, watertight budget-cut ear clip.
+/// 9: Steiner grid also for one long collinear run and for any boundary ≥ 20 k vertices.
+/// 10: boundaries > 1024 vertices by randomised incremental insertion (hierarchy hints), no Steiner grid.
+/// 11: damped multi-start B-spline foot points, simple BREP_WITH_VOIDS solids, seamless periodic bands
 ///     (ring faces between two closed circles) meshed as one band.
-/// 12: Q-226 – seamless torus rings around the tube (bent wires / pins) meshed as the band in v,
+/// 12: seamless torus rings around the tube (bent wires / pins) meshed as the band in v,
 ///     seamless sphere / cone caps bounded by one circle meshed up to their pole / apex.
-/// 13: Q-226 – a seamless torus band whose second coordinate is periodic too takes the half its
+/// 13: a seamless torus band whose second coordinate is periodic too takes the half its
 ///     boundaries bound (a torus half between its equators was the other half).
-/// 14: Q-226 – the chord-error refinement no longer checks boundary (constraint) edge midpoints:
+/// 14: the chord-error refinement no longer checks boundary (constraint) edge midpoints:
 ///     it inserted slivers along coarse boundaries that folded over their neighbours.
-/// 15: Q-226 – slivers whose own normal is within position rounding take the winding of their
+/// 15: slivers whose own normal is within position rounding take the winding of their
 ///     parameter-space triangle (fillet run-outs were folded against their neighbours).
-/// 16: Q-226 – a boundary point on a collapsed side of a free-form patch runs along that side;
+/// 16: a boundary point on a collapsed side of a free-form patch runs along that side;
 ///     triangle winding from the centroid normal when the vertex normals disagree; pole normals.
-/// 17: Q-226 – a triangle whose winding disagrees with the majority of its face takes it from
+/// 17: a triangle whose winding disagrees with the majority of its face takes it from
 ///     the surface around its (u, v) centroid (folded triangles of narrow bent bands).
-/// 18: Q-226 – that orientation is firm by the surface's Jacobian, not by the triangle's own
+/// 18: that orientation is firm by the surface's Jacobian, not by the triangle's own
 ///     (u, v) shape (thin fan triangles next to a collapsed side stayed turned over).
-/// 19: Q-226 – faces and extrusion profiles are triangulated by fixed-order incremental insertion instead
+/// 19: faces and extrusion profiles are triangulated by fixed-order incremental insertion instead
 ///     of spade's bulk load (its hash-set order made the triangle order differ from run to run).
 pub const MESHER_VERSION: u32 = 19;
 
@@ -136,7 +136,7 @@ impl MeshCache {
     }
 
     /// Replace the cache entry for STEP `contents` with a mesh produced by an
-    /// external mesher (`source`, e.g. "freecad"; see DESIGN.md part 3). Later
+    /// external mesher (`source`, e.g. "freecad"). Later
     /// lookups of the same contents return it with `meta.source == source`.
     pub fn put_external(
         &self,

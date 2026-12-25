@@ -199,6 +199,19 @@ fn edit_menu_duplicate_turns_a_part_with_space_and_leaves_its_wires_alone() {
     assert!(kids
         .iter()
         .any(|o| o.kind == SchKind::Parameter && o.text == "10k"));
+    // Q-466: turned, its pins point left and right, so the designator stands on the body and the comment below it
+    let texts: Vec<_> = kids
+        .iter()
+        .filter(|o| matches!(o.kind, SchKind::Designator | SchKind::Parameter))
+        .map(|o| (o.text.as_str(), o.location, o.orientation, o.justification))
+        .collect();
+    assert_eq!(
+        texts,
+        [
+            ("R1", p(4300.0, 1600.0), 0, 0),
+            ("10k", p(4300.0, 1300.0), 0, 0)
+        ]
+    );
     // the original's wires were not stretched by the floating copy
     assert_eq!(of(&s, SchKind::Wire), wires0, "wires unchanged");
     assert_eq!(

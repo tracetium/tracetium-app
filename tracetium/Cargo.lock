@@ -3834,6 +3834,7 @@ dependencies = [
  "serde_json",
  "tr-model",
  "tr-pdn",
+ "tr-pdn-ac",
  "tr-pdn-extract",
 ]
 
@@ -3872,6 +3873,7 @@ dependencies = [
  "earcut",
  "egui",
  "serde",
+ "spade",
  "tr-io-refeda",
  "tr-model",
  "tr-out",

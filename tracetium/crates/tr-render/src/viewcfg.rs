@@ -1,4 +1,4 @@
-//! View Configuration of the board canvas (QUEUE Q-146, P-pcb-0040): layer colours, system colours and the
+//! View Configuration of the board canvas: layer colours, system colours and the
 //! visibility / transparency of each object kind. The UI keeps the configurations (built-in and the user's own,
 //! stored in the per-user config folder) and hands the active one to the renderer with [`set_current`] every frame;
 //! the board painter, the layer colours and the board picking read it with [`current`]. Outputs (Smart PDF, Gerber,
@@ -28,7 +28,7 @@ pub enum ObjClass {
     Cutouts,
     Dimensions,
     Texts,
-    /// 3D bodies in the 2D view (Q-437).
+    /// 3D bodies in the 2D view.
     Bodies,
 }
 
@@ -196,7 +196,7 @@ pub fn layer_key(l: Layer, copper_count: u8) -> String {
     }
 }
 
-/// Group of the View Configuration layer list (QUEUE Q-234, owner click-through 2026-11-21 §17). Documented (local
+/// Group of the View Configuration layer list. Documented (local
 /// reference notes, PCB layer model and mechanical layers): electrical layers; component layers whose objects flip to
 /// the partner layer (overlay, solder, paste and the user's Component Layer Pairs, listed above the single mechanical
 /// layers); single mechanical layers; the other layers (keep-out, multi-layer, drill drawing / guide).

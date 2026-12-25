@@ -373,8 +373,8 @@ fn heads(ui: &mut Ui, choice: &mut TableChoice, table: &Table, widths: &[f32]) {
             let (rect, r) = ui.allocate_exact_size(egui::vec2(*w, ROW), Sense::click());
             let sorted = choice.sort.filter(|s| s.0 == c);
             let mark = match sorted {
-                Some((_, true)) => " ▼",
-                Some((_, false)) => " ▲",
+                Some((_, true)) => " ⏷",
+                Some((_, false)) => " ⏶",
                 None => "",
             };
             let font = TextStyle::Body.resolve(ui.style());
