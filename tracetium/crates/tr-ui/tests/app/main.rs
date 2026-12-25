@@ -24,6 +24,7 @@ mod assembly_check;
 mod assembly_collide;
 mod assembly_connect;
 mod assembly_doc;
+mod assembly_mate;
 mod assembly_open_board;
 mod assembly_props;
 mod auto_junctions_ui;

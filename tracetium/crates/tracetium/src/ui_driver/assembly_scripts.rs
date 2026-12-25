@@ -691,6 +691,29 @@ pub(super) fn stack_3d(arg: &str) -> Option<Vec<(String, Step)>> {
         sk("reopened: two boards", Step::WaitLabel(c("Boards (2)"), 1)),
         sk("reopened: Show: 3D", Step::Click(c("3D"))),
         value("reopened 3D view: the saved placement of MB2", MB3D_TURNED),
+        sk(
+            "key 2 shows the block view",
+            Step::Key(egui::Key::Num2, egui::Modifiers::NONE),
+        ),
+        sk(
+            "the block view is there",
+            Step::WaitLabel(c("Block view canvas"), 1),
+        ),
+        sk("View", Step::Click(c("View"))),
+        sk("View › Both is listed", Step::WaitLabel(c("Both"), 2)),
+        sk("View › 3D (3)", Step::Click(c("3D  3"))),
+        value("3D view from the View menu", MB3D_TURNED),
+        sk("View", Step::Click(c("View"))),
+        sk("View › Block View (2)", Step::Click(c("Block View  2"))),
+        sk(
+            "the block view from the View menu",
+            Step::WaitLabel(c("Block view canvas"), 1),
+        ),
+        sk(
+            "key 3 shows the 3D view",
+            Step::Key(egui::Key::Num3, egui::Modifiers::NONE),
+        ),
+        value("3D view from the key 3", MB3D_TURNED),
         sk("File", Step::Click(c("File"))),
         sk(
             "looking at the assembly changed nothing (File › Save disabled)",

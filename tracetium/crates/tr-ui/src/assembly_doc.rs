@@ -200,6 +200,8 @@ pub struct AssemblyDoc {
     pub stop_at_collisions: bool,
     /// Why the last placement is not the one asked for.
     pub placement_note: Option<crate::assembly_props::Note>,
+    /// What the last Put on … said ([`crate::assembly_mate`]).
+    pub(crate) mate_note: Option<crate::assembly_mate::Note>,
     /// The System Nets list is shown in the tab (View › System Nets).
     pub show_system_nets: bool,
     /// Selected system net (its name).
@@ -387,6 +389,7 @@ impl AssemblyDoc {
             placement_refused: None,
             stop_at_collisions: true,
             placement_note: None,
+            mate_note: None,
             show_system_nets: false,
             sel_system_net: None,
             last_check: None,
@@ -821,6 +824,11 @@ impl AssemblyDoc {
         }
         self.refresh_connectors();
         notes
+    }
+
+    /// What was read from the board documents, by board entry.
+    pub(crate) fn readings(&self) -> &BTreeMap<OurId, Result<BoardRead, String>> {
+        &self.read
     }
 
     /// What was read from the board document of board entry `id` (`Err` = why not).
@@ -1425,6 +1433,8 @@ pub enum MenuCmd {
     /// Assembly › Board Placement… / right-click a block › Placement…: the Properties panel comes to the front
     /// with the Placement section of the selected board entry (Q-215 ph5 b).
     Placement,
+    /// Assembly › Put on Connected Board ([`crate::assembly_mate`]).
+    PutOn,
     /// A click on a check mark: finding number n of the last check is shown in Messages (its row selected) and
     /// its row of the assembly is selected, as a double-click on that Messages row does.
     ShowFinding(usize),
@@ -1447,6 +1457,12 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut AssemblyDoc, keys: bool) -> Vec<DocReply>
             doc.cancel_rename();
         } else if enter {
             let _ = doc.commit_rename();
+        }
+    }
+    // keys 2 / 3 as on a board tab: block view / 3D view (never while the designator is typed)
+    if keys && doc.rename.is_none() {
+        if let Some(m) = crate::assembly_cmds::view_from_keys(ui) {
+            doc.set_view_mode(m);
         }
     }
     ui.horizontal(|ui| {

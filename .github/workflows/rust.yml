@@ -37,6 +37,8 @@ jobs:
         run: rustup show active-toolchain || rustup toolchain install; rustup component add rustfmt clippy
       - name: self-test of the script that runs the tests
         run: python3 tools/test_ci_cargo_test.py
+      - name: self-test of the script that deletes the branches of landed pull requests
+        run: python3 tools/test_landed_branches.py
       - name: fmt
         run: cargo fmt --all --check
       - name: clippy

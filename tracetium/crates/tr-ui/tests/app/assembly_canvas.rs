@@ -761,3 +761,195 @@ fn a_right_click_on_a_check_mark_lists_every_finding_and_system_nets_brings_the_
     assert_eq!(d.view_mode, ViewMode::Both);
     assert!(h.query_by_label_contains("System Nets (").is_some());
 }
+
+// ---- the views of the tab from the View menu and the keys 2 / 3, as on a board tab ----
+
+fn press(h: &mut Harness<'static, TracetiumApp>, k: egui::Key, m: egui::Modifiers) {
+    for pressed in [true, false] {
+        h.event(egui::Event::Key {
+            key: k,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: m,
+        });
+    }
+    h.run_steps(4);
+}
+
+fn mode(h: &Harness<'static, TracetiumApp>, k: &str) -> ViewMode {
+    h.state().assembly_docs[k].view_mode
+}
+
+/// Whether the menu item `label` (drawn last, after the tab's own switch) carries the mark.
+fn marked(h: &Harness<'static, TracetiumApp>, label: &str) -> bool {
+    use egui_kittest::kittest::NodeT;
+    let n = h.query_all_by_label(label).last().expect(label);
+    let a = n.accesskit_node();
+    a.is_selected() == Some(true) || a.toggled() == Some(egui::accesskit::Toggled::True)
+}
+
+#[test]
+fn keys_2_and_3_show_the_block_view_and_the_3d_view() {
+    let (mut h, k) = two_boards("keys23");
+    assert_eq!(h.state().focused_assembly().as_deref(), Some(k.as_str()));
+    assert_eq!(mode(&h, &k), ViewMode::Both);
+    press(&mut h, egui::Key::Num3, egui::Modifiers::NONE);
+    assert_eq!(mode(&h, &k), ViewMode::View3d);
+    assert!(h.query_by_label(tr_ui::assembly_3d::VIEW_LABEL).is_some());
+    // 0 in the 3D view stays the top view: the view is kept
+    press(&mut h, egui::Key::Num0, egui::Modifiers::NONE);
+    assert_eq!(mode(&h, &k), ViewMode::View3d);
+    press(&mut h, egui::Key::Num2, egui::Modifiers::NONE);
+    assert_eq!(mode(&h, &k), ViewMode::BlockView);
+    assert!(h.query_by_label("Block view canvas").is_some());
+    // a held modifier: no key acts
+    for m in [
+        egui::Modifiers::CTRL,
+        egui::Modifiers::SHIFT,
+        egui::Modifiers::ALT,
+    ] {
+        press(&mut h, egui::Key::Num3, m);
+        assert_eq!(mode(&h, &k), ViewMode::BlockView, "{m:?}");
+    }
+    // the hover texts of the switch name the keys
+    let hints = [ViewMode::BlockView, ViewMode::View3d].map(|m| m.hint());
+    assert!(hints[0].ends_with("(key 2)") && hints[1].ends_with("(key 3)"));
+}
+
+#[test]
+fn the_view_menu_lists_the_four_views_with_a_mark_at_the_current_one() {
+    let (mut h, k) = two_boards("viewmenu");
+    let items = ["Tables", "Block View  2", "3D  3", "Both"];
+    let modes = [
+        ViewMode::Tables,
+        ViewMode::BlockView,
+        ViewMode::View3d,
+        ViewMode::Both,
+    ];
+    h.get_by_label("View").click();
+    h.run_steps(3);
+    for (i, m) in items.iter().zip(modes) {
+        // Tables and Both: the item of the tab's switch and that of the menu
+        let n = h.query_all_by_label(i).count();
+        assert_eq!(n, if i.contains("  ") { 1 } else { 2 }, "{i}");
+        assert_eq!(marked(&h, i), m == ViewMode::Both, "{i}");
+    }
+    h.get_by_label("View").click();
+    h.run_steps(3);
+    for (i, m) in items.iter().zip(modes).rev() {
+        h.get_by_label("View").click();
+        h.run_steps(3);
+        h.query_all_by_label(i).last().unwrap().click();
+        h.run_steps(4);
+        assert_eq!(mode(&h, &k), m, "{i}");
+        assert!(
+            h.query_by_label("Block View  2").is_none(),
+            "the menu closed"
+        );
+        h.get_by_label("View").click();
+        h.run_steps(3);
+        for (j, n) in items.iter().zip(modes) {
+            assert_eq!(marked(&h, j), n == m, "{i}: {j}");
+        }
+        h.get_by_label("View").click();
+        h.run_steps(3);
+    }
+    // the menu and the switch show the same view
+    assert_eq!(
+        h.state().assembly_docs[&k].view_mode,
+        ViewMode::Tables,
+        "the last one clicked"
+    );
+    assert!(h.query_by_label("Block view canvas").is_none());
+}
+
+#[test]
+fn without_an_assembly_tab_the_view_menu_has_no_assembly_views() {
+    let dir = temp("viewmenu-none");
+    let prj = tr_io_refeda::sample::write_sample_project(&dir.join("sample")).unwrap();
+    let mut app = TracetiumApp::new();
+    app.open_project(&prj).unwrap();
+    app.open_document("Demo.PcbDoc");
+    let mut h = harness(app);
+    h.get_by_label("View").click();
+    h.run_steps(3);
+    assert!(h.query_by_label("2D Layout Mode  2").is_some());
+    for i in ["Block View  2", "3D  3"] {
+        assert!(h.query_by_label(i).is_none(), "{i}");
+    }
+}
+
+#[test]
+fn a_digit_typed_into_the_designator_field_does_not_switch_the_view() {
+    let (mut h, k) = two_boards("keys-field");
+    h.get_by_label("MB2").click();
+    h.run_steps(3);
+    press(&mut h, egui::Key::Enter, egui::Modifiers::NONE);
+    assert!(h.state().assembly_docs[&k].rename.is_some());
+    for (key, text) in [(egui::Key::Num2, "2"), (egui::Key::Num3, "3")] {
+        h.event(egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+        h.event(egui::Event::Text(text.into()));
+        h.event(egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: false,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+        h.run_steps(4);
+        assert_eq!(mode(&h, &k), ViewMode::Both, "{text}");
+    }
+    let typed = h.state().assembly_docs[&k]
+        .rename
+        .as_ref()
+        .unwrap()
+        .text
+        .clone();
+    assert!(
+        typed.ends_with("23"),
+        "the digits went into the field: {typed:?}"
+    );
+    // Esc ends the editor: the keys act again
+    press(&mut h, egui::Key::Escape, egui::Modifiers::NONE);
+    assert!(h.state().assembly_docs[&k].rename.is_none());
+    press(&mut h, egui::Key::Num2, egui::Modifiers::NONE);
+    assert_eq!(mode(&h, &k), ViewMode::BlockView);
+}
+
+#[test]
+fn the_board_tab_still_answers_to_2_and_3_beside_an_assembly() {
+    let dir = temp("keys-board");
+    let prj = tr_io_refeda::sample::write_sample_project(&dir.join("sample")).unwrap();
+    let mut app = TracetiumApp::new();
+    app.open_project(&prj).unwrap();
+    app.open_document("Demo.PcbDoc");
+    let k = app.new_assembly(&dir, "Sys").unwrap();
+    let mut h = harness(app);
+    h.run_steps(6);
+    assert_eq!(h.state().focused_assembly().as_deref(), Some(k.as_str()));
+    h.get_by_label("Demo.PcbDoc tab").click();
+    h.run_steps(10);
+    assert_eq!(h.state().focused_assembly(), None);
+    let in_3d =
+        |h: &Harness<'static, TracetiumApp>| h.query_by_label_contains("3D view · ").is_some();
+    assert!(!in_3d(&h));
+    let canvas = h.get_by_label("Demo.PcbDoc tab").rect().center() + egui::vec2(0.0, 300.0);
+    h.hover_at(canvas);
+    h.run_steps(2);
+    press(&mut h, egui::Key::Num3, egui::Modifiers::NONE);
+    assert!(in_3d(&h), "3 = 3D Layout Mode of the board");
+    h.hover_at(canvas);
+    h.run_steps(2);
+    press(&mut h, egui::Key::Num2, egui::Modifiers::NONE);
+    assert!(!in_3d(&h), "2 = 2D Layout Mode of the board");
+    // the keys went to the board, not to the assembly behind it
+    assert_eq!(mode(&h, &k), ViewMode::Both);
+    let _ = std::fs::remove_dir_all(&dir);
+}

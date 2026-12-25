@@ -27,7 +27,7 @@ pub enum Needs {
     Project,
     Sheet,
     Board,
-    /// A guide that begins with an empty window and makes an assembly: its later steps work on that assembly.
+    /// The menus of the guide work on an assembly. Its first step makes one or says to open one, so there is no note.
     Assembly,
 }
 
@@ -329,9 +329,14 @@ pub const GROUPS: &[Group] = &[
                             &["Assembly", "Check Assembly"],
                         ),
                         s(
-                            "Choose Show: 3D above the document to see the boards in space. Select a board and set \
-                             where it stands. It stops in front of another board, and the line under the view \
-                             names everything that collides.",
+                            "Choose Show: 3D above the document to see the boards in space. Select a board: this \
+                             command puts it where its connectors plug into the board it is connected to.",
+                            &["Assembly", "Put on Connected Board"],
+                        ),
+                        s(
+                            "Correct the distance in Z, or set the whole placement of a board joined by a cable. It \
+                             stops in front of another board, and the line under the view names everything that \
+                             collides.",
                             &["Assembly", "Board Placement…"],
                         ),
                         s(
@@ -342,6 +347,15 @@ pub const GROUPS: &[Group] = &[
                     ],
                 ),
                 GuideAction::NewAssembly,
+            ),
+            g(
+                "Look at an assembly",
+                Needs::Assembly,
+                &[
+                    s("Click the tab of an open assembly. The keys are the ones of a board.", &[]),
+                    s("The boards as blocks, their connections as lines:", &["View", "Block View  2"]),
+                    s("The boards placed in space:", &["View", "3D  3"]),
+                ],
             ),
             with(
                 g(

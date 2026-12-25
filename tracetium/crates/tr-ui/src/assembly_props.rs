@@ -358,6 +358,8 @@ enum Act {
     Text(Field, String),
     Turn(Axis, i32),
     Reset,
+    /// Put on the connected board ([`crate::assembly_mate`]).
+    PutOn(OurId),
 }
 
 /// The Properties panel while an assembly is the document it looks at.
@@ -446,6 +448,9 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut AssemblyDoc) {
     {
         acts.push(Act::Reset);
     }
+    if let Some(other) = crate::assembly_mate::buttons(ui, doc) {
+        acts.push(Act::PutOn(other));
+    }
     ui.add_space(4.0);
     ui.weak(
         "X / Y / Z: where the board's own origin is in the assembly. Rotation: about the assembly's X axis \
@@ -520,6 +525,7 @@ fn apply(doc: &mut AssemblyDoc, id: OurId, acts: Vec<Act>) {
             Act::Text(f, text) => doc.set_placement_text(id, f, &text),
             Act::Turn(axis, quarters) => doc.turn_board(id, axis, quarters),
             Act::Reset => doc.reset_placement(id),
+            Act::PutOn(other) => doc.put_on(Some(other)).map(|_| ()),
         };
     }
 }
