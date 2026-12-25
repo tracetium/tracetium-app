@@ -159,8 +159,7 @@ mod tests {
         assert_eq!(cut("/WideStrings6/Data", &wide[..18]), Some(2));
     }
     /// A wiped part of a stream reads as empty records: the time grows with its length, not with the square of it.
-    #[test]
-    fn a_megabyte_of_zeros_is_checked_at_once() {
+    fn check_a_megabyte_of_zeros() -> std::time::Duration {
         let mut data = vec![0; 1 << 20];
         let start = std::time::Instant::now();
         for name in ["/Nets6/Data", "/Pads6/Data"] {
@@ -169,6 +168,17 @@ mod tests {
         data.extend([3, 0, 0, 0, b'|']);
         let found = cut_record(&data, framing("/Nets6/Data").unwrap());
         assert_eq!(found, Some((1 << 18) + 1));
-        assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
+        start.elapsed()
+    }
+
+    #[test]
+    fn a_megabyte_of_zeros_is_checked_at_once() {
+        check_a_megabyte_of_zeros();
+    }
+
+    #[test]
+    fn timing_a_megabyte_of_zeros_is_checked_at_once() {
+        let took = check_a_megabyte_of_zeros();
+        assert!(took.as_secs() < 10, "{took:?}");
     }
 }

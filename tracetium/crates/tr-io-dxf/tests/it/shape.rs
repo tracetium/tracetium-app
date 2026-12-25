@@ -90,8 +90,7 @@ fn what_is_no_board_shape_is_refused_with_the_place() {
     assert!(p.text.contains("no lines"));
 }
 
-#[test]
-fn a_shape_with_too_many_pieces_is_refused_at_once() {
+fn refuse_a_shape_with_too_many_pieces() -> std::time::Duration {
     let lines: Vec<String> = (0..6000)
         .map(|i| {
             format!(
@@ -103,5 +102,16 @@ fn a_shape_with_too_many_pieces_is_refused_at_once() {
     let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
     let t = std::time::Instant::now();
     assert!(shape(&lines).unwrap_err().text.contains("6000 loose lines"));
-    assert!(t.elapsed().as_secs() < 5);
+    t.elapsed()
+}
+
+#[test]
+fn a_shape_with_too_many_pieces_is_refused_at_once() {
+    refuse_a_shape_with_too_many_pieces();
+}
+
+#[test]
+fn timing_a_shape_with_too_many_pieces_is_refused_at_once() {
+    let took = refuse_a_shape_with_too_many_pieces();
+    assert!(took.as_secs() < 5, "{took:?}");
 }

@@ -37,8 +37,7 @@ fn try_file(data: &[u8]) -> bool {
     true
 }
 
-#[test]
-fn randomly_damaged_files_never_panic() {
+fn read_randomly_damaged_files() -> std::time::Duration {
     let odd: [&[u8]; 14] = [
         b"1e308",
         b"-1e308",
@@ -101,7 +100,18 @@ fn randomly_damaged_files_never_panic() {
         read_anyway > 1000,
         "the damage must reach the objects: {read_anyway}"
     );
-    assert!(start.elapsed().as_secs() < 120);
+    start.elapsed()
+}
+
+#[test]
+fn randomly_damaged_files_never_panic() {
+    read_randomly_damaged_files();
+}
+
+#[test]
+fn timing_randomly_damaged_files_never_panic() {
+    let took = read_randomly_damaged_files();
+    assert!(took.as_secs() < 120, "{took:?}");
 }
 
 #[test]
@@ -140,8 +150,7 @@ fn the_objects_before_a_damaged_line_are_read() {
     assert_eq!(d.left_out.get("damaged objects"), Some(&1));
 }
 
-#[test]
-fn hostile_texts_and_long_objects_take_no_long_time() {
+fn read_hostile_texts_and_long_objects() -> std::time::Duration {
     let start = Instant::now();
     // switches whose end is searched for, a text of megabytes, a polyline with half a million corners
     let mut s = String::from("0\nSECTION\n2\nENTITIES\n0\nMTEXT\n8\nA\n10\n0\n20\n0\n40\n1\n1\n");
@@ -154,7 +163,18 @@ fn hostile_texts_and_long_objects_take_no_long_time() {
     let d = read(s.as_bytes()).unwrap();
     assert_eq!(d.entities.len(), 1, "{:?}", d.left_out);
     assert!(try_file(s.as_bytes()));
-    assert!(start.elapsed().as_secs() < 30, "{:?}", start.elapsed());
+    start.elapsed()
+}
+
+#[test]
+fn hostile_texts_and_long_objects_take_no_long_time() {
+    read_hostile_texts_and_long_objects();
+}
+
+#[test]
+fn timing_hostile_texts_and_long_objects_take_no_long_time() {
+    let took = read_hostile_texts_and_long_objects();
+    assert!(took.as_secs() < 30, "{took:?}");
 }
 
 #[test]

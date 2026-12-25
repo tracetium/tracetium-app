@@ -30,3 +30,5 @@ tracetium/crates/tr-ui/tests/app/view3d.rs::corpus_board_scene_timing  # prints 
 tracetium/crates/tr-ui/tests/gpu3d.rs::corpus_board_gpu_frame_time  # prints a time only, no time assert
 tracetium/crates/tr-ui/tests/gpu3d/board2d.rs::measure_the_time_of_a_large_board  # ignored measurement: prints frame times and bytes handed to the card, asserts nothing on time
 tracetium/crates/xcheck-lout/tests/it/planes.rs::budget_board_plane_differences_are_spoke_only  # prints a time only, no time assert
+tracetium/crates/tr-ui/tests/board/board_via_stitching.rs::a_large_board_takes_seconds  # ignored measurement: prints a time only, no time assert
+tracetium/crates/tr-fanout/tests/it/fanout.rs::times  # ignored measurement: prints a time only, no time assert
