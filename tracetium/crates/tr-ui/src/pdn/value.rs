@@ -20,6 +20,14 @@ pub enum Unit {
     Celsius,
     /// A thickness, stored in nm; a bare number is µm.
     Micrometre,
+    /// Stored in fF; the unit has to be written.
+    Farad,
+    /// Stored in fH; the unit has to be written.
+    Henry,
+    /// Stored in Hz.
+    Hertz,
+    /// A number without a unit, stored in millionths.
+    Plain,
 }
 
 impl Unit {
@@ -29,6 +37,8 @@ impl Unit {
             Unit::SmallAmpere => 1e9,
             Unit::Percent => 1e4,
             Unit::Celsius | Unit::Micrometre => 1e3,
+            Unit::Farad | Unit::Henry => 1e15,
+            Unit::Hertz => 1.0,
             _ => 1e6,
         }
     }
@@ -58,6 +68,28 @@ impl Unit {
             Unit::Density => &[("A/mm²", 1.0), ("A/mm2", 1.0)],
             Unit::Celsius => &[("°C", 1.0), ("C", 1.0)],
             Unit::Micrometre => &[("um", 1.0), ("mm", 1e3), ("mil", 25.4)],
+            Unit::Farad => &[
+                ("F", 1.0),
+                ("mF", 1e-3),
+                ("uF", 1e-6),
+                ("nF", 1e-9),
+                ("pF", 1e-12),
+                ("u", 1e-6),
+                ("n", 1e-9),
+                ("p", 1e-12),
+            ],
+            Unit::Henry => &[
+                ("H", 1.0),
+                ("mH", 1e-3),
+                ("uH", 1e-6),
+                ("nH", 1e-9),
+                ("pH", 1e-12),
+                ("u", 1e-6),
+                ("n", 1e-9),
+                ("p", 1e-12),
+            ],
+            Unit::Hertz => &[("Hz", 1.0), ("kHz", 1e3), ("MHz", 1e6), ("GHz", 1e9)],
+            Unit::Plain => &[],
         }
     }
 
@@ -71,6 +103,10 @@ impl Unit {
             Unit::Density => "30 A/mm²",
             Unit::Celsius => "60 °C",
             Unit::Micrometre => "25 µm",
+            Unit::Farad => "100 nF",
+            Unit::Henry => "0.4 nH",
+            Unit::Hertz => "10 kHz",
+            Unit::Plain => "4.2",
         }
     }
 
@@ -84,6 +120,9 @@ impl Unit {
             Unit::Density => "A/mm²",
             Unit::Celsius => "°C",
             Unit::Micrometre => "µm",
+            Unit::Hertz => "Hz",
+            Unit::Farad | Unit::Henry => return format!("e.g. {}, with its unit", self.example()),
+            Unit::Plain => return format!("e.g. {}", self.example()),
         };
         format!(
             "e.g. {}; a number without a unit is in {bare}",
@@ -115,6 +154,14 @@ impl Unit {
         let number: f64 = number.replace(',', ".").parse().map_err(|_| wrong())?;
         let unit = unit.trim();
         let factor = match unit {
+            // nobody means 100 F by 100
+            "" if number != 0.0 && matches!(self, Unit::Farad | Unit::Henry) => {
+                return Err(format!(
+                    "{} needs its unit, e.g. {}",
+                    text.trim(),
+                    self.example()
+                ))
+            }
             "" => 1.0,
             u => {
                 // the exact text goes first, then `ohm`, `OHM`, `a`, `v`; but `m` is never read as `M`
@@ -161,6 +208,22 @@ impl Unit {
             Unit::Density => &[(1.0, "A/mm²")],
             Unit::Celsius => &[(1.0, "°C")],
             Unit::Micrometre => &[(1.0, "µm")],
+            Unit::Farad => &[
+                (1.0, "F"),
+                (1e-3, "mF"),
+                (1e-6, "µF"),
+                (1e-9, "nF"),
+                (1e-12, "pF"),
+            ],
+            Unit::Henry => &[
+                (1.0, "H"),
+                (1e-3, "mH"),
+                (1e-6, "µH"),
+                (1e-9, "nH"),
+                (1e-12, "pH"),
+            ],
+            Unit::Hertz => &[(1e9, "GHz"), (1e6, "MHz"), (1e3, "kHz"), (1.0, "Hz")],
+            Unit::Plain => &[(1.0, "")],
         };
         let (factor, unit) = steps
             .iter()
@@ -171,7 +234,7 @@ impl Unit {
             .unwrap_or((1.0, ""));
         let digits = format!("{:.6}", v / factor);
         let digits = digits.trim_end_matches('0').trim_end_matches('.');
-        format!("{digits} {unit}")
+        format!("{digits} {unit}").trim_end().to_string()
     }
 }
 
@@ -211,6 +274,14 @@ mod tests {
             (Unit::Celsius, "65.5", 65_500),
             (Unit::Micrometre, "25 µm", 25_000),
             (Unit::Micrometre, "1 mil", 25_400),
+            (Unit::Farad, "100 nF", 100_000_000),
+            (Unit::Farad, "4.7µF", 4_700_000_000),
+            (Unit::Farad, "22p", 22_000),
+            (Unit::Henry, "0,4 nH", 400_000),
+            (Unit::Henry, "0", 0),
+            (Unit::Hertz, "1 GHz", 1_000_000_000),
+            (Unit::Plain, "4.2", 4_200_000),
+            (Unit::Plain, "0.015", 15_000),
         ] {
             assert_eq!(unit.parse(text), Ok(Some(want)), "{text}");
         }
@@ -228,6 +299,10 @@ mod tests {
             (Unit::Ohm, "10 MR"),
             (Unit::Volt, "1 MV"),
             (Unit::Ampere, "1 MA"),
+            // a bare capacitance is no number of farads
+            (Unit::Farad, "100"),
+            (Unit::Henry, "0.4"),
+            (Unit::Plain, "4 mm"),
         ] {
             assert!(unit.parse(text).is_err(), "{text}");
         }
@@ -254,6 +329,10 @@ mod tests {
             Unit::Density,
             Unit::Celsius,
             Unit::Micrometre,
+            Unit::Farad,
+            Unit::Henry,
+            Unit::Hertz,
+            Unit::Plain,
         ] {
             for v in [0, 1, 999, 1_000, 350_000, 3_300_000, 12_000_001, -5_000_000] {
                 let text = unit.text(v);
@@ -262,5 +341,7 @@ mod tests {
         }
         assert_eq!(Unit::Ampere.text(350_000), "350 mA");
         assert_eq!(Unit::Ohm.text(0), "0 Ohm");
+        assert_eq!(Unit::Farad.text(100_000_000), "100 nF");
+        assert_eq!(Unit::Plain.text(4_200_000), "4.2");
     }
 }

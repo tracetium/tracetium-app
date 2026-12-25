@@ -24,6 +24,8 @@ pub enum Step {
     Devices,
     Limits,
     Results,
+    /// Not a step of the voltage drop: the impedance over frequency, which needs the nets only.
+    Impedance,
 }
 
 /// Something that has to be done before a calculation, and where.

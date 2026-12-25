@@ -2,6 +2,7 @@
 
 use tr_model::our_id::{IdSource, OurId};
 use tr_pdn_tree::edit::{self, Part};
+use tr_pdn_tree::impedance::ImpedanceInput;
 use tr_pdn_tree::settings::{
     ComponentRef, Detail, DeviceKind, Limit, LoadCurrent, NetRole, PowerNetwork, RegulatorInput,
     LIMIT_ESTIMATES,
@@ -50,6 +51,8 @@ pub enum Change {
     Temperature(Option<i64>),
     Plating(Option<i64>),
     Detail(Detail),
+    /// The impedance input of its supply net, whole.
+    Impedance(Box<ImpedanceInput>),
 }
 
 impl Change {
@@ -68,6 +71,7 @@ impl Change {
             Change::Temperature(_) => "Change Copper Temperature",
             Change::Plating(_) => "Change Via Plating",
             Change::Detail(_) => "Change Detail",
+            Change::Impedance(_) => "Change Impedance Input",
         }
     }
 
@@ -154,6 +158,12 @@ impl Change {
             Change::Temperature(v) => doc.copper.temperature_mc = v,
             Change::Plating(v) => doc.copper.plating_nm = v,
             Change::Detail(d) => doc.detail = d,
+            Change::Impedance(new) => {
+                match doc.impedance.iter_mut().find(|i| i.supply == new.supply) {
+                    Some(i) => *i = *new,
+                    None => doc.impedance.push(*new),
+                }
+            }
         }
         Ok(())
     }
