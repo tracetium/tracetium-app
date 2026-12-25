@@ -1,5 +1,6 @@
 //! The sample project `PadLists/PadLists.PrjPcb`: the sample board with the lists by which a file names its pads by
-//! their record number – GUIDs, unique ids, library links and the drill table.
+//! their record number – GUIDs, unique ids and the drill table. The project has no library links: a link names a
+//! template, and the reference tool opens a board that names a missing template empty.
 
 use std::path::{Path, PathBuf};
 
@@ -13,7 +14,7 @@ pub fn write_pad_lists_project(dir: &Path) -> std::io::Result<PathBuf> {
     std::fs::create_dir_all(dir)?;
     let doc = dir.join("PadLists.PcbDoc");
     crate::sample::write_sample_pcbdoc(&doc)?;
-    let bytes = with_pad_lists(&std::fs::read(&doc)?)?;
+    let bytes = with_lists(&std::fs::read(&doc)?, false)?;
     std::fs::write(&doc, bytes)?;
     let prj = dir.join("PadLists.PrjPcb");
     std::fs::write(
@@ -23,8 +24,13 @@ pub fn write_pad_lists_project(dir: &Path) -> std::io::Result<PathBuf> {
     Ok(prj)
 }
 
-/// The bytes of the sample board `file` with the lists.
+/// The bytes of the sample board `file` with the lists and with library links. The templates that the links name are
+/// not in the file, so this is a board for tests of our own reader and writer only.
 pub fn with_pad_lists(file: &[u8]) -> std::io::Result<Vec<u8>> {
+    with_lists(file, true)
+}
+
+fn with_lists(file: &[u8], library_links: bool) -> std::io::Result<Vec<u8>> {
     let failed = |e: crate::Error| std::io::Error::other(e.to_string());
     let mut streams = crate::pcbwrite_remove::read_streams(file).map_err(failed)?;
     let (board, _) = crate::pcbdoc::read_pcbdoc_bytes("PadLists", file).map_err(failed)?;
@@ -64,6 +70,9 @@ pub fn with_pad_lists(file: &[u8]) -> std::io::Result<Vec<u8>> {
         ("DrillManager", 1, drills),
     ];
     for (name, count, data) in lists {
+        if name == "PadViaCacheLibraryLinksSection" && !library_links {
+            continue;
+        }
         streams.push((format!("/{name}/Header"), count.to_le_bytes().to_vec()));
         streams.push((format!("/{name}/Data"), data));
     }

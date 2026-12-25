@@ -349,3 +349,16 @@ fn trailing_pins_move_behind_the_last_pin_run() {
     let v = vec![e("1", "c"), e("2", "a"), e("14", "r")];
     assert_eq!(ids(&pins_not_last(&v)), "c,a,r");
 }
+
+/// The reference tool opens a board empty when a pad or via names a template that the file does not hold; the sample
+/// board with lists holds no templates, so it has no library links either.
+#[test]
+fn the_sample_board_with_lists_names_no_missing_template() {
+    let dir = std::env::temp_dir().join(format!("tr_sample_no_links_{}", std::process::id()));
+    let prj = tr_io_refeda::sample_pads::write_pad_lists_project(&dir).unwrap();
+    let file = cfb::open(prj.with_extension("PcbDoc")).unwrap();
+    assert!(file.exists("/PrimitiveGuids/Data"));
+    assert!(!file.exists("/PadViaCacheLibraryLinksSection"));
+    drop(file);
+    let _ = std::fs::remove_dir_all(&dir);
+}
