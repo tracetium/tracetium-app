@@ -387,8 +387,6 @@ fn saving_an_edited_text_with_a_damaged_geometry_length_is_an_error() {
     assert!(e.contains("geometry runs past the record"), "{e}");
 }
 
-// The next tests show faults of `pcbdoc.rs`, which other open changes work on. They are to be fixed there.
-
 /// The messages of a board that a sound one does not have.
 fn new_messages(file: &[u8]) -> Vec<String> {
     let (_, before) = pcbdoc::read_pcbdoc_bytes("sound", &board()).unwrap();

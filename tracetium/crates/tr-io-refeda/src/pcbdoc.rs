@@ -31,7 +31,6 @@ use crate::dimension_words::value_format;
 use board_regions::{board_region_ring, wider_than};
 use pad_sides::{copper_shift, mask_sides, through_hole_paste};
 pub(crate) use pad_sides::{COPPER_SHIFT, SHIFT_ENTRIES};
-use pad_sides::{mask_sides, through_hole_paste};
 use source::{stream, Source};
 
 /// Statistics of one read (counts per kind, skipped records) – for oracle tests and the Messages panel.
