@@ -8,7 +8,8 @@
 //! Layers: [`proto`] (JSON-RPC framing) → [`server`] (initialize / tools/list / tools/call) → [`tools`] (the tool
 //! table with JSON schemas, checked by [`schema`]) → [`session`] (one function per tool) with the limits of [`safety`].
 //! [`client`] is the test client of the installed-app proof. [`export`] writes the same design facts without a window
-//! (`tracetium --export-design`, Q-225) with the sheet tiles of [`tiles`].
+//! (`tracetium --export-design`, Q-225) with the sheet tiles of [`tiles`]. [`mcad`] writes the boards for a mechanical
+//! design program (`tracetium --mcad-snapshot`, Q-237).
 
 pub mod assembly;
 pub mod client;
@@ -22,6 +23,7 @@ pub mod harness;
 pub mod image;
 pub mod library;
 pub mod library_symbol;
+pub mod mcad;
 mod power;
 pub mod proto;
 pub mod pump;

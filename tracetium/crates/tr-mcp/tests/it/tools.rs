@@ -118,6 +118,7 @@ fn initialize_and_tool_list() {
         "list_parts",
         "list_nets",
         "export_design",
+        "get_mcad_snapshot",
         "get_rules",
         "get_messages",
         "validate",

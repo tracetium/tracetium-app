@@ -406,6 +406,10 @@ Invoke-App @("--text-bench", "`"$tbF`"", "`"$(Join-Path $sampleDir 'Demo.PrjPcb'
 $edDir = Join-Path $Out "export_design"
 $edP = Invoke-App @("--export-design", "`"$(Join-Path $sampleDir 'Demo.PrjPcb')`"", "`"$edDir`"")
 $edExit = $edP.ExitCode; $edLog = $script:lastOut
+# Q-237: the sample's board for a mechanical design program (no window): JSON file + one STEP file per board and model
+$msF = Join-Path $Out "mcad.json"; $msDir = Join-Path $Out "mcad_step"
+$msP = Invoke-App @("--mcad-snapshot", "`"$(Join-Path $sampleDir 'Demo.PrjPcb')`"", "--out", "`"$msF`"", "--models-dir", "`"$msDir`"")
+$msExit = $msP.ExitCode; $msLog = $script:lastOut
 $oq = Read-Json $oqF; $of = Read-Json $ofF; $om = Read-Json $omF
 $openOk = ($oq.ok -eq $true) -and ($oq.sheets.Count -eq 3) -and ($of.ok -eq $true) -and ($of.sheets.Count -eq 3) -and ("$($om.open_error)".StartsWith("Not found:")) -and (-not "$($om.open_error)".Contains("os error"))
 # CI diagnosis (desktop run 43456251764: ok=false while every ui-script passed): the first check that turns $sheetsOk
@@ -3522,6 +3526,29 @@ $tb = Read-Json $tbF
 $textBenchOk = ($tb.ok -eq $true) -and ($tb.frames -eq 60) -and ($tb.ms_p95 -gt 0) -and ($tb.texts -gt 0) -and ("$($tb.sheet)".StartsWith("sheet 1 of ")) -and (-not ((Get-Content -Raw -LiteralPath $tbF).Contains(".SchDoc")))
 $sheetsOk = $sheetsOk -and $textBenchOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $textBenchOk'
 Write-Host "Q-212 text bench $textBenchOk sheet=$($tb.sheet) texts=$($tb.texts) p95=$($tb.ms_p95) ms"
+# Q-237: --mcad-snapshot wrote the board of the sample: exit 0, the stdout line, one board at the origin with an outline
+# and parts, every STEP file the JSON names is there
+$q237 = @($false)
+try {
+  $ms = [System.IO.File]::ReadAllText($msF, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+  $msOut = [System.IO.File]::ReadAllText($msLog, [System.Text.Encoding]::UTF8)
+  $msB = @($ms.boards)[0]
+  $msParts = @($msB.parts).Count
+  $msNames = @($ms.files.PSObject.Properties)
+  $msStep = ($msNames.Count -gt 0) -and (@($msNames | ForEach-Object { $_.Name }) -ccontains "board:$($msB.board_id)")
+  foreach ($n in $msNames) {
+    $msT = ""; $msP2 = Join-Path $msDir $n.Value
+    if (Test-Path -LiteralPath $msP2) { $msT = [System.IO.File]::ReadAllText($msP2) }
+    $msStep = $msStep -and $msT.StartsWith("ISO-10303-21;")
+  }
+  $msAt = (@($msB.transform_4x4) | ForEach-Object { @($_ | ForEach-Object { [int]$_ }) -join "," }) -join ";"
+  $q237 = @(($msExit -eq 0), $msOut.StartsWith("mcad-snapshot: Demo " + [char]0x2013 + " 1 board, $msParts parts,"),
+    ((@($ms.boards).Count -eq 1) -and ($msParts -gt 0) -and (@($msB.board_spec.outline.segments).Count -ge 4)),
+    ($msAt -eq "1,0,0,0;0,1,0,0;0,0,1,0;0,0,0,1"), $msStep)
+} catch { $q237 = @($false, "$_") }
+$q237Ok = ($q237.Count -eq 5) -and (@($q237 | Where-Object { $_ -ne $true }).Count -eq 0)
+$sheetsOk = $sheetsOk -and $q237Ok; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $q237Ok'
+Write-Host "Q-237 mcad snapshot $q237Ok $($q237 -join ' ')"
 # Q-225 (D-111): --export-design wrote the sample's design facts and the PNG tiles of both sheets: exit 0, the stdout
 # line with the counts, R1 (footprint, pins, not fitted in "Without R1"), GND with R1-1, both sheets with 150 dpi tiles
 # whose PNG files exist with the listed pixel size, nothing left unexported, no load error, no absolute path of the PC

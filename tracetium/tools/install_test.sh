@@ -114,6 +114,9 @@ app_step "$bin" --text-bench "$out/text_bench.json" "$out/sample/Demo.PrjPcb" --
 # PNG tiles of every sheet; stdout names the counts – checked below
 ed_rc=0; app_step "$bin" --export-design "$out/sample/Demo.PrjPcb" "$out/export_design" > "$out/export_design.log" 2> "$out/export_design.err" || ed_rc=$?
 echo "$ed_rc" > "$out/export_design.rc"
+# Q-237: the sample's board for a mechanical design program (no window): JSON file + one STEP file per board and model
+ms_rc=0; app_step "$bin" --mcad-snapshot "$out/sample/Demo.PrjPcb" --out "$out/mcad.json" --models-dir "$out/mcad_step" > "$out/mcad.log" 2> "$out/mcad.err" || ms_rc=$?
+echo "$ms_rc" > "$out/mcad.rc"
 # Q-005: the ui-script steps are defined ONCE in tools/install_steps.json (order, sample folders, fixtures, config
 # folder) and run by the loop below; install_test.ps1 runs the same file. The checks of the saved files follow.
 # Linux-only steps (platform "linux") run through their hook_<script> function (fake helper programs, buses).
@@ -2602,6 +2605,27 @@ text_bench_ok = (tb.get("ok") is True and tb.get("frames") == 60 and tb.get("ms_
 sheets_ok = sheets_ok and text_bench_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and text_bench_ok")
 print("Q-212 text bench", text_bench_ok, tb, file=sys.stderr)
+# Q-237: --mcad-snapshot wrote the board of the sample: exit 0, the stdout line, one board at the origin with an outline
+# and parts, every STEP file the JSON names is there
+def _q237():
+    d = sys.argv[6]
+    v = json.load(open(os.path.join(d, "mcad.json"), encoding="utf-8"))
+    names = v.get("files", {})
+    b = v["boards"][0]
+    step = lambda n: open(os.path.join(d, "mcad_step", n), "rb").read(13) == b"ISO-10303-21;"
+    return [open(os.path.join(d, "mcad.rc")).read().strip() == "0",
+            open(os.path.join(d, "mcad.log"), encoding="utf-8").read().startswith(f"mcad-snapshot: Demo \u2013 1 board, {len(b['parts'])} parts,"),
+            len(v["boards"]) == 1 and len(b["parts"]) > 0 and len(b["board_spec"]["outline"]["segments"]) >= 4,
+            b["transform_4x4"] == [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]],
+            "board:" + b["board_id"] in names and all(step(n) for n in names.values())]
+try:
+    q237_checks = _q237()
+except Exception as e:
+    q237_checks = [False, str(e)]
+q237_ok = q237_checks == [True] * 5
+sheets_ok = sheets_ok and q237_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and q237_ok")
+print("Q-237 mcad snapshot", q237_ok, q237_checks, file=sys.stderr)
 # Q-225 (D-111): --export-design wrote the sample's design facts and the PNG tiles of both sheets: exit 0, the stdout
 # line with the counts, R1 (footprint, pins, not fitted in "Without R1"), GND with R1-1, both sheets with 150 dpi tiles
 # whose PNG files exist with the listed pixel size, nothing left unexported, no load error, no absolute path of the PC

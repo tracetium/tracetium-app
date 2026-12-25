@@ -275,6 +275,28 @@ pub fn all() -> Vec<ToolDef> {
             edits: false,
         },
         ToolDef {
+            name: "get_mcad_snapshot",
+            title: "Boards for a mechanical design program",
+            description: "The boards of a project or a multi-board assembly as a mechanical design program needs them, \
+                in mm: outline, cutouts, holes, thickness, the place of each board in the assembly (transform_4x4) and \
+                every part with its side, position, height and 3D models (name, checksum, transform, box). Read from \
+                the files on disk, so unsaved changes are not in it (unsaved lists them). Long answers are cut to \
+                256 KiB: left_out says what is missing; board and offset ask for the rest. The geometry itself: \
+                `tracetium --mcad-snapshot <project> --models-dir <folder>` writes STEP files.",
+            input: obj(json!({"project": {"type": "string", "description": "A project, board or assembly file in the \
+                    folder of the open project or in the projects folder (default: the open project)"},
+                "board": {"type": "string", "description": "Only the board with this board_id"},
+                "offset": {"type": "integer", "minimum": 0, "description": "Index of the first part of each board \
+                    (default 0)"}}), &[]),
+            output: out(json!({"name": {"type": "string"}, "content_sha256": {"type": "string"},
+                "boards": {"type": "array", "items": {"type": "object"}},
+                "warnings": {"type": "array", "items": {"type": "object"}},
+                "unsaved": {"type": "array", "items": {"type": "string"}},
+                "left_out": {"type": "array", "items": {"type": "string"}}})),
+            read_only: true,
+            edits: false,
+        },
+        ToolDef {
             name: "get_rules",
             title: "Design rules of a board",
             description: "The design rules of a board document as the Rules editor lists them: name, kind, enabled, \
