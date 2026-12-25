@@ -430,7 +430,19 @@ pub(crate) fn table(ui: &mut Ui, doc: &mut AssemblyDoc) -> Vec<DocReply> {
                 if doc.part_missing(*id) {
                     ui.colored_label(ui.visuals().error_fg_color, "file missing");
                 } else {
-                    ui.label("ok");
+                    match doc.view3d.part_read(&doc.project_path(&p.file)) {
+                        Some(Err(why)) => {
+                            ui.colored_label(ui.visuals().error_fg_color, "not read")
+                                .on_hover_text(why);
+                        }
+                        Some(Ok(())) => {
+                            ui.label("ok");
+                        }
+                        None => {
+                            ui.label("file found")
+                                .on_hover_text("The 3D view reads it when it is shown");
+                        }
+                    }
                 }
                 ui.end_row();
             }

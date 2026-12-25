@@ -158,4 +158,14 @@ fn the_window_adds_one_part_after_another_and_a_missing_file_is_named() {
     show_3d(&mut h);
     assert!(h.query_by_label("Case: part not read").is_some());
     assert!(value(&h).contains("1 not read"));
+
+    // a file that is there and is no STEP file: the table says so as well
+    std::fs::write(dir.join("parts/Case.step"), "no STEP file").unwrap();
+    h.state_mut().assembly_run(&k, AsmCmd::ReloadBoards);
+    show_3d(&mut h);
+    let doc = h.state_mut().assembly_docs.get_mut(&k).unwrap();
+    doc.set_view_mode(tr_ui::assembly_canvas::ViewMode::Tables);
+    h.run_steps(3);
+    assert!(h.query_by_label("not read").is_some());
+    assert!(h.query_by_label("file missing").is_none());
 }

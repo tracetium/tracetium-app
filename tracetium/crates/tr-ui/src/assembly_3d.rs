@@ -422,6 +422,12 @@ impl Assembly3d {
         (self.collisions.found(), !self.collisions.running())
     }
 
+    /// Whether the STEP file `file` of a mechanical part could be read, and why not; `None`: not read yet.
+    pub(crate) fn part_read(&self, file: &std::path::Path) -> Option<Result<(), &str>> {
+        let read = self.files.get(file)?.scene.as_ref()?;
+        Some(read.as_ref().map(|_| ()).map_err(String::as_str))
+    }
+
     /// The cables as they are drawn now; empty while their ways are looked for.
     pub fn tubes(&self) -> &[Tube] {
         self.cables.tubes()

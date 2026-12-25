@@ -415,11 +415,16 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_assembly_offers_add_reload_and_system_nets_only() {
+    fn an_empty_assembly_offers_add_reload_parts_and_system_nets_only() {
         let d = doc(0, 0);
         assert_eq!(
             on(&d),
-            vec![AsmCmd::AddBoard, AsmCmd::ReloadBoards, AsmCmd::SystemNets]
+            vec![
+                AsmCmd::AddBoard,
+                AsmCmd::ReloadBoards,
+                AsmCmd::AddPart,
+                AsmCmd::SystemNets
+            ]
         );
     }
 
@@ -433,6 +438,7 @@ mod tests {
                 AsmCmd::ReloadBoards,
                 AsmCmd::ImportConnectors,
                 AsmCmd::AddHarness,
+                AsmCmd::AddPart,
                 AsmCmd::CheckAssembly,
                 AsmCmd::SystemNets
             ]
@@ -482,6 +488,8 @@ mod tests {
                 "Connect with Harness",
                 "Add Harness File…",
                 "Remove Harness  Del",
+                "Add Mechanical Part…",
+                "Remove Mechanical Part  Del",
                 "Check Assembly",
             ]
         );
@@ -489,7 +497,7 @@ mod tests {
         for c in AsmCmd::ALL {
             let always = matches!(
                 c,
-                AsmCmd::AddBoard | AsmCmd::ReloadBoards | AsmCmd::SystemNets
+                AsmCmd::AddBoard | AsmCmd::ReloadBoards | AsmCmd::AddPart | AsmCmd::SystemNets
             );
             assert_eq!(c.needs().is_empty(), always, "{c:?}");
             assert!(!c.hover().is_empty(), "{c:?}");
