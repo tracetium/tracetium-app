@@ -65,6 +65,7 @@ mod fill_place;
 pub mod find_similar;
 pub mod find_text;
 pub mod flip;
+pub mod footprint_model;
 pub mod fpwizard;
 mod free_documents;
 pub mod golden3d;
@@ -557,6 +558,8 @@ enum Action {
     OpenAssembly,
     /// PCB Library › Footprint Wizard… / Tools › IPC Compliant Footprint Wizard… for this library (R5).
     FootprintWizard(String),
+    /// PCB Library › 3D Model…: library and footprint.
+    FootprintModel(String, String),
     /// SCH Library › Symbol Wizard… of a library.
     SymbolWizard(String),
     OpenByPath,
@@ -1932,6 +1935,11 @@ pub struct TracetiumApp {
     pub(crate) image_picker_unavailable: Option<String>,
     /// Assembly › Add Mechanical Part… › Browse… (set by the binary, same contract as `was_picker`).
     pub part_picker: Option<FilePicker>,
+    /// The open 3D Model window of a footprint library.
+    pub footprint_model: Option<footprint_model::FootprintModelWindow>,
+    /// Its Browse… (set by the binary, same contract as `was_picker`) and why that is off.
+    pub step_picker: Option<FilePicker>,
+    pub(crate) step_picker_unavailable: Option<String>,
     /// Design › Update PCB Document / Import Changes: the open Engineering Change Order window (Q-044).
     pub eco: Option<eco::EcoDialog>,
     /// Project › Show Differences…: the open Differences window (Q-050).
@@ -2137,6 +2145,9 @@ impl TracetiumApp {
             image_picker: None,
             image_picker_unavailable: None,
             part_picker: None,
+            footprint_model: None,
+            step_picker: None,
+            step_picker_unavailable: None,
             eco: None,
             differences: None,
             differences_choose: None,
@@ -6087,6 +6098,7 @@ impl TracetiumApp {
                     self.drc_start(&doc);
                 }
                 Action::SymbolWizard(d) => self.open_symbol_wizard(&d),
+                Action::FootprintModel(d, name) => self.open_footprint_model(&d, &name),
                 Action::FootprintWizard(d) => {
                     self.fp_wizard = Some(fpwizard::FpWizard::new(&d));
                     self.fp_wizard_error = None;
@@ -6293,6 +6305,7 @@ impl TracetiumApp {
         self.annotate_eco_window(ui);
         self.back_annotate_window(ui);
         self.place_image_window(ui);
+        self.footprint_model_window(ui);
         self.all_recent_window(ui);
         self.eco_window(ui);
         self.differences_window(ui);
@@ -11360,6 +11373,12 @@ impl Viewer<'_> {
             // R5: the footprint opens in the board editor as its own tab; File › Save writes it into the PcbLib
             if editable && ui.button("Edit Footprint").clicked() {
                 edit = true;
+            }
+            let model = egui::Button::new(footprint_model::BUTTON);
+            let hint = "The STEP model of this footprint: add, place or remove it";
+            if editable && ui.add(model).on_hover_text(hint).clicked() {
+                let (doc, name) = (doc.to_string(), fp.name.clone());
+                self.actions.push(Action::FootprintModel(doc, name));
             }
         });
         if edit {

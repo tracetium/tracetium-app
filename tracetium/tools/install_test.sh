@@ -1134,6 +1134,15 @@ placeimage_ok = placeimage_holes == [0, 0, 1, 1] and upi504.get("ok") is True an
 sheets_ok = sheets_ok and placeimage_ok
 note_sheets("install_test.sh Q-504 placeimage_ok")
 print("Q-504 placeimage", placeimage_holes, upi504.get("steps_done"), "/", upi504.get("steps_total"), file=sys.stderr)
+# fpmodel – PCB Library › 3D Model…: the body record of R0603 in the saved Sample.PcbLib names the embedded model, turned by
+# 90 degrees about Z and 0.1 mm above the board
+ufpm = json.load(open(os.path.join(sys.argv[6], "ui_script_fpmodel.json")))
+_fpm = open(os.path.join(sys.argv[6], "sample_fpmodel", "Sample.PcbLib"), "rb").read()
+fpmodel_saved = b"|MODEL.EMBED=TRUE|MODEL.NAME=box.step|" in _fpm and b"|MODEL.3D.ROTZ=90.000|MODEL.3D.DZ=3.937mil|" in _fpm
+fpmodel_ok = fpmodel_saved and ufpm.get("ok") is True and ufpm.get("steps_done") == ufpm.get("steps_total")
+sheets_ok = sheets_ok and fpmodel_ok
+note_sheets("install_test.sh fpmodel_ok")
+print("fpmodel", fpmodel_saved, ufpm.get("steps_done"), "/", ufpm.get("steps_total"), file=sys.stderr)
 # QUEUE Q-395: boardorigin – Edit › Origin › Set: the board record of the saved Demo.PcbDoc has the clicked origin
 uo395 = json.load(open(os.path.join(sys.argv[6], "ui_script_boardorigin.json")))
 _o395 = open(os.path.join(sys.argv[6], "sample_boardorigin", "Demo.PcbDoc"), "rb").read()

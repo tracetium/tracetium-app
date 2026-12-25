@@ -456,6 +456,17 @@ fn native_part_dialog(
     )
 }
 
+/// PCB Library › 3D Model… › Browse…: STEP files, starting in the project folder.
+fn native_step_dialog(
+    start: Option<&std::path::Path>,
+) -> Result<Option<std::path::PathBuf>, String> {
+    native_filter_dialog(
+        tr_ui::footprint_model::NAME,
+        &tr_ui::footprint_model::FILTERS,
+        start,
+    )
+}
+
 /// The platform's file dialog with these file kinds (description, extensions).
 #[cfg(any(windows, target_os = "macos"))]
 fn native_filter_dialog(
@@ -991,6 +1002,12 @@ fn main() -> eframe::Result {
         native_part_dialog
     };
     app.part_picker = Some(part_picker);
+    let step_picker: tr_ui::FilePicker = if driver.is_some() {
+        no_file_dialog_in_scripts
+    } else {
+        native_step_dialog
+    };
+    app.step_picker = Some(step_picker);
     let save_picker: tr_ui::SavePicker = if driver.is_some() {
         no_save_dialog_in_scripts
     } else {

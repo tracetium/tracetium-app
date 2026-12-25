@@ -1509,7 +1509,7 @@ mod tests {
             ("tr-ui/src/lib.rs", "paint_brand_mark", "token-def", 9),
             // design-layer (1 entry, 1 hit)
             ("tr-ui/src/lib.rs", "library_document", "design-layer", 1),
-            // user-color (18 entries, 26 hits)
+            // user-color (19 entries, 27 hits)
             // the colour the user gives a mechanical part
             ("tr-ui/src/assembly_parts.rs", "picker", "user-color", 1),
             // the colour of a wire as its harness file names it
@@ -1521,6 +1521,8 @@ mod tests {
             ),
             ("tr-ui/src/connections.rs", "refeda_color", "user-color", 1),
             ("tr-ui/src/editnet.rs", "edit_net_window", "user-color", 1),
+            // the faces of a STEP model in the colours of its file
+            ("tr-ui/src/footprint_model.rs", "faces", "user-color", 1),
             ("tr-ui/src/grids.rs", "color_of", "user-color", 1),
             ("tr-ui/src/grids.rs", "shade", "user-color", 1),
             ("tr-ui/src/grids.rs", "paint_grids_with", "user-color", 1),
