@@ -1742,6 +1742,14 @@ q052_ok = drcmore_report == [True] * 11 and uq52.get("ok") is True and uq52.get(
 sheets_ok = sheets_ok and q052_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and q052_ok")
 print("Q-052 drcmore", uq52.get("ok"), uq52.get("steps_done"), "/", uq52.get("steps_total"), drcmore_report, file=sys.stderr)
+# QUEUE Q-518 deletepad: 6 of the 7 pads are saved, each with its GUID (the via has one, too) and its unique id
+udp = json.load(open(os.path.join(sys.argv[6], "ui_script_deletepad.json")))
+_dpf = os.path.join(sys.argv[6], "sample_deletepad", "PadLists", "PadLists.PcbDoc")
+deletepad_saved = [int.from_bytes(_cfb_stream(_dpf, f"{s}/Header")[:4], "little") for s in ("Pads6", "PrimitiveGuids", "UniqueIDPrimitiveInformation")] if os.path.isfile(_dpf) else []
+deletepad_ok = udp.get("ok") is True and udp.get("steps_done") == udp.get("steps_total") and deletepad_saved == [6, 7, 6]
+print("Q-518 deletepad", udp.get("ok"), f'{udp.get("steps_done")}/{udp.get("steps_total")}', "saved pads, guids, ids", deletepad_saved, file=sys.stderr)
+sheets_ok = sheets_ok and deletepad_ok
+note_sheets("deletepad: the ui-script or the number of saved pads and entries")
 # QUEUE Q-431: angleneck – Acute Angle and SMD Neck-Down rules made, checked by the batch check and saved
 uq431 = json.load(open(os.path.join(sys.argv[6], "ui_script_angleneck.json")))
 _q431 = _cfb_stream(os.path.join(sys.argv[6], "sample_angleneck", "Demo.PcbDoc"), "Rules6/Data").decode("latin1")
@@ -1856,6 +1864,17 @@ q113_ok = q113_saved == [True] * 3 and uq113.get("ok") is True and uq113.get("st
 sheets_ok = sheets_ok and q113_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and q113_ok")
 print("Q-113 q113dims", uq113.get("ok"), uq113.get("steps_done"), "/", uq113.get("steps_total"), q113_saved, file=sys.stderr)
+# Q-137: q137kinds – the saved DimensionKinds.PcbDoc: six dimension records left (the leader exploded, the
+# radius gone with its arc), arc 2 now named as arc 1, the diameter on the top of its smaller arc (500 + 170 mil), the leader's words in Texts6
+uq137 = json.load(open(os.path.join(sys.argv[6], "ui_script_q137kinds.json")))
+_q137f = os.path.join(sys.argv[6], "sample_q137kinds", "DimensionKinds", "DimensionKinds.PcbDoc")
+_q137d = _cfb_stream(_q137f, "Dimensions6/Data").decode("latin1")
+_q137t = _cfb_stream(_q137f, "Texts6/Data")
+q137_saved = [_q137d.count("DIMENSIONKIND=") == 6, "DIMENSIONKIND=4|" not in _q137d, "DIMENSIONKIND=3|" not in _q137d, "REFERENCE0PRIM=1|REFERENCE0OBJECTID=1|" in _q137d and "REFERENCE0PRIM=2|REFERENCE0OBJECTID=1|" not in _q137d, "REFERENCE0POINTY=670mil" in _q137d, b"Fiducial" in _q137t]
+q137_ok = q137_saved == [True] * 6 and uq137.get("ok") is True and uq137.get("steps_done") == uq137.get("steps_total")
+sheets_ok = sheets_ok and q137_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and q137_ok")
+print("Q-137 q137kinds", uq137.get("ok"), uq137.get("steps_done"), "/", uq137.get("steps_total"), q137_saved, file=sys.stderr)
 # QUEUE Q-131: q131dims – the saved Dimensions.PcbDoc: ONE dimension record (the other exploded) with its text moved
 # by hand (TEXTPOSITION=Manual), both references free (NoObject) and turned to 31.228 degrees; the exploded string
 # 12.70mm written in the dimension's TrueType font (Consolas, UTF-16 in Texts6)

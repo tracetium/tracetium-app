@@ -502,8 +502,9 @@ impl OpenProject {
                 tr_io_refeda::pcbdoc::read_pcbdoc_bytes(lb.ed.board.name(), &bytes)
                     .map_err(|e| format!("re-read after save – {}: {e}", path.display()))?;
             let rev = lb.ed.revision + 1;
+            let pads_stay = lb.ed.pads_stay.take();
             lb.ed = tr_edit::BoardEditor::new(board);
-            lb.ed.revision = rev;
+            (lb.ed.revision, lb.ed.pads_stay) = (rev, pads_stay);
             lb.stats = rs;
             if let Some(sel) = self.board_selection.get_mut(doc) {
                 sel.clear();
@@ -641,11 +642,19 @@ impl OpenProject {
                 self.boards.insert(doc.to_string(), r);
                 return &self.boards[doc];
             }
-            let r = tr_io_refeda::pcbdoc::read_pcbdoc(&path)
-                .map(|(board, stats)| {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            let r = std::fs::read(&path)
+                .map_err(Into::into)
+                .and_then(|file| {
+                    let (board, stats) = tr_io_refeda::pcbdoc::read_pcbdoc_bytes(&name, &file)?;
+                    Ok((board, stats, tr_io_refeda::pcbwrite::removal_refusal(&file)))
+                })
+                .map(|(board, stats, pads_stay)| {
                     let scene = tr_render::board::build_scene(&board);
+                    let mut ed = tr_edit::BoardEditor::new(board);
+                    ed.pads_stay = pads_stay;
                     LoadedBoard {
-                        ed: tr_edit::BoardEditor::new(board),
+                        ed,
                         scene,
                         scene_rev: 0,
                         modified_pours: Default::default(),
@@ -655,7 +664,7 @@ impl OpenProject {
                         stats,
                     }
                 })
-                .map_err(|e| format!("{}: {e}", path.display()));
+                .map_err(|e: tr_io_refeda::Error| format!("{}: {e}", path.display()));
             self.boards.insert(doc.to_string(), r);
         }
         &self.boards[doc]

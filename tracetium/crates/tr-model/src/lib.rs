@@ -26,6 +26,7 @@ pub mod assembly_link;
 pub mod assembly_view;
 pub mod board;
 pub mod contour_edit;
+pub mod dimension;
 pub mod drc_options;
 pub mod grid;
 pub mod harness_lib;
@@ -51,9 +52,10 @@ pub mod store;
 pub mod units;
 
 pub use board::{
-    Board, BoardBuilder, Change, ComponentParts, CopperRef, Defaults, DimLine, DimText, Dimension,
-    DrillMark, DrillSymbols, FootprintRecords, ObjDesc, ObjKind, SmartUnion,
+    Board, BoardBuilder, Change, ComponentParts, CopperRef, Defaults, DrillMark, DrillSymbols,
+    FootprintRecords, ObjDesc, ObjKind, SmartUnion,
 };
+pub use dimension::{DimArc, DimLine, DimText, Dimension};
 pub use drc_options::{DrcFlag, DrcList, DrcOptions};
 pub use grid::{BoardGrid, GridDraw, GuideKind, PolarGrid, SnapGuide};
 pub use ids::*;

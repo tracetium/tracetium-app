@@ -1269,9 +1269,7 @@ fn end_board_drag(ui: &egui::Ui, doc: &str, lb: &mut project::LoadedBoard, auto_
         }
         None => (Vec::new(), false),
     };
-    let assoc0 = assoc_before(lb.board());
     lb.ed.drag_end();
-    follow_associative_dims(&mut lb.ed, assoc0.as_ref(), depth0);
     // Q-075 (P-pcb-0325): a component dropped onto a polar grid turns to face the grid's origin (in the move's step)
     if !comps.is_empty() && lb.ed.undo_depth() > depth0 {
         let turns = polar_turns(lb.board(), &comps, tr_model::Point::ORIGIN);
@@ -1299,39 +1297,6 @@ fn end_board_drag(ui: &egui::Ui, doc: &str, lb: &mut project::LoadedBoard, auto_
         });
         pour_edit::after_drag(lb, auto_repour, depth, &pours, all);
     }
-}
-
-/// QUEUE Q-076 (P-pcb-0415): associative dimensions follow the pads / tracks they reference – after an edit step that
-/// moved objects (`before` = the board before it, `depth0` = the undo depth before it) every dimension whose
-/// referenced object now stands elsewhere is regenerated in that same step (one undo step). `before` is `None` when
-/// the board has no associative dimension (nothing to do).
-pub(crate) fn follow_associative_dims(
-    ed: &mut tr_edit::BoardEditor,
-    before: Option<&tr_model::Board>,
-    depth0: usize,
-) {
-    let Some(before) = before else {
-        return;
-    };
-    if ed.undo_depth() <= depth0 {
-        return;
-    }
-    let edits = tr_io_refeda::pcbdoc::follow_associative(before, &ed.board);
-    if edits.is_empty() {
-        return;
-    }
-    ed.amend_last(|b| {
-        for (k, d, rec) in edits {
-            b.replace_dimension(k, d, rec);
-        }
-    });
-}
-
-/// The board before an edit when it holds an associative dimension (for [`follow_associative_dims`]).
-pub(crate) fn assoc_before(b: &tr_model::Board) -> Option<tr_model::Board> {
-    (0..b.dimensions().len())
-        .any(|k| b.dimension_is_associative(k))
-        .then(|| b.clone())
 }
 
 /// Corner of a "Line 45 Degree" segment from `a` to `b`: straight along the major axis, then 45° (RefEDA default
@@ -5502,6 +5467,7 @@ impl TracetiumApp {
 
     /// Draw one frame.
     pub fn ui(&mut self, ui: &mut egui::Ui) {
+        self.lost_reference_messages();
         fill_place::sync_axis(
             ui.ctx(),
             self.active_doc.as_deref(),
@@ -8375,7 +8341,7 @@ impl TracetiumApp {
                         .count();
                     let mut new_sel: Option<Vec<tr_model::ObjectId>> = None;
                     // Q-131: Cut / Delete of objects associative dimensions reference ask first (as the Delete key)
-                    let referencing = dim_edit::referencing_unselected(&ed.board, &bsel, &bdims);
+                    let referencing = dim_edit::referencing_unselected(ed, &bsel, &bdims);
                     let ask = |cut: bool| dim_edit::DeleteAsk {
                         doc: d.clone(),
                         objects: bsel.clone(),
@@ -8558,6 +8524,7 @@ impl TracetiumApp {
                             n_del > 0 || !bdims.is_empty() || only_guides,
                             egui::Button::new("Delete  Del"),
                         )
+                        .on_disabled_hover_text(ed.pads_kept(&bsel).unwrap_or_default())
                         .clicked();
                     if del_clicked && only_guides {
                         // R-Q-136: only snap guides selected – as Delete on the canvas (asks like the Guide Manager)
@@ -14089,9 +14056,7 @@ impl Viewer<'_> {
                     }
                     Some(BoardPropChange::Move(ids, delta)) => {
                         if let Some(ed) = self.project.as_mut().and_then(|p| p.board_editor(&d)) {
-                            let (assoc0, depth0) = (assoc_before(&ed.board), ed.undo_depth());
                             ed.move_by(&ids, delta, "Move");
-                            follow_associative_dims(ed, assoc0.as_ref(), depth0);
                         }
                     }
                     Some(BoardPropChange::Rotate(id, deg)) => {
@@ -14466,6 +14431,9 @@ fn board_copy_cut(
         msgs.push(format!(
             "Cut: {n_comps} component(s) copied but left on the board – removing components is not saved yet (use Copy, then delete later)"
         ));
+    }
+    if let Some(why) = ed.pads_kept(sel).filter(|_| cut) {
+        msgs.push(format!("Cut: pads copied but left on the board – {why}"));
     }
     if dims_left > 0 {
         msgs.push(format!(
@@ -18792,14 +18760,12 @@ impl Viewer<'_> {
                                 .copied()
                                 .partition(|id| lb.ed.locked_objects(&[*id]).is_empty());
                         let depth = lb.ed.undo_depth();
-                        let assoc0 = assoc_before(lb.board());
                         lb.ed.move_with_dimensions(
                             &free,
                             &mdims,
                             tr_model::Point::new(q(nx * g0.step_x), q(ny * g0.step_y)),
                             "Move",
                         );
-                        follow_associative_dims(&mut lb.ed, assoc0.as_ref(), depth);
                         // Q-043: moved polygon pours are poured again (pours only: one step with the move)
                         let pours: Vec<tr_model::PolygonId> = free
                             .iter()
@@ -18884,7 +18850,7 @@ impl Viewer<'_> {
                 let csel = project::dims_valid(dims_map, doc, lb.ed.board.dimensions().len());
                 // Q-131: Ctrl+X of objects associative dimensions reference asks first (as the Delete key)
                 let cut_refs = if cut && !lb.ed.dragging() {
-                    dim_edit::referencing_unselected(&lb.ed.board, sel, &csel)
+                    dim_edit::referencing_unselected(&lb.ed, sel, &csel)
                 } else {
                     Vec::new()
                 };
@@ -18972,14 +18938,7 @@ impl Viewer<'_> {
                     ));
                 }
                 // Q-113: objects associative dimensions (not themselves deleted) reference – ask first
-                let referencing: Vec<(usize, Vec<usize>)> = if sel.is_empty() {
-                    Vec::new()
-                } else {
-                    tr_io_refeda::pcbdoc::dims_referencing(&lb.ed.board, sel)
-                        .into_iter()
-                        .filter(|(k, _)| !dsel.contains(k))
-                        .collect()
-                };
+                let referencing = dim_edit::referencing_unselected(&lb.ed, sel, &dsel);
                 if ui.input(|i| i.key_pressed(egui::Key::Delete))
                     && !referencing.is_empty()
                     && !lb.ed.dragging()
@@ -18996,11 +18955,15 @@ impl Viewer<'_> {
                     && !lb.ed.dragging()
                 {
                     // gap 8e: selected dimensions go in the same undo step
+                    let pads = lb.ed.pads_kept(sel).map(str::to_string);
                     let n = lb.ed.delete_with_dimensions(sel, &dsel, "Delete");
                     let left = (sel.len() + dsel.len()).saturating_sub(n);
                     sel.retain(|id| lb.ed.board.kind_of(*id).is_some());
                     dims_map.remove(doc);
-                    if left > 0 {
+                    if let Some(why) = pads {
+                        let line = format!("Delete: pads stay on this board – {why}");
+                        self.actions.push(Action::Message(line));
+                    } else if left > 0 {
                         self.actions.push(Action::Message(format!(
                             "Delete: {left} selected object(s) kept – component primitives and pour fill pieces are not deleted on their own"
                         )));
