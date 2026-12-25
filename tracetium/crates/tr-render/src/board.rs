@@ -694,13 +694,15 @@ pub(crate) fn scene_of(
                 prims += 1;
             }
         }
-        // cavity regions (Q-109): no copper – a dashed outline on their layer
+        // cavity regions (Q-109) and named regions (Q-520): no copper – a dashed outline on their layer
         if all {
-            for r in board
-                .regions()
-                .iter()
-                .filter(|x| x.layer == l && x.kind == tr_model::RegionKind::Cavity)
-            {
+            for r in board.regions().iter().filter(|x| {
+                x.layer == l
+                    && matches!(
+                        x.kind,
+                        tr_model::RegionKind::Cavity | tr_model::RegionKind::Named
+                    )
+            }) {
                 let pts = r.shape.outer.flatten(tr_model::units::um(5.0));
                 let dash = tr_model::units::mm(0.4) as f64;
                 let b0 = t.idx.len();

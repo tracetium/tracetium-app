@@ -452,7 +452,7 @@ pub fn set_region_kind(
             r.layer = Layer::MultiLayer;
             r.net = None;
         }
-        RegionKind::PolygonCutout | RegionKind::Copper | RegionKind::Cavity => {
+        RegionKind::PolygonCutout | RegionKind::Copper | RegionKind::Cavity | RegionKind::Named => {
             let off_copper = kind == RegionKind::PolygonCutout && !r.layer.is_copper();
             if r.layer == Layer::MultiLayer || off_copper {
                 r.layer = copper.filter(|l| l.is_copper()).unwrap_or(Layer::Copper(0));

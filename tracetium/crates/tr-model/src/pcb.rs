@@ -638,6 +638,9 @@ pub enum RegionKind {
     /// Cavity definition (embedded components, Q-109): no copper effect; its depth is
     /// [`Region::cavity_height`]. Stored as RefEDA `KIND=4` + `CAVITYHEIGHT` (Q-143, measured).
     Cavity,
+    /// Named region (RefEDA `KIND=2`): no copper and in no fabrication file; a pour keeps its clearance from it like
+    /// from a copper region without a net (Q-520, measured).
+    Named,
 }
 
 /// Solid region (RefEDA Region / KiCad zone fill without pour logic).

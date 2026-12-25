@@ -1181,9 +1181,9 @@ pub fn cutout(
             }
             (layer, "Place Polygon Pour Cutout")
         }
-        tr_model::RegionKind::Copper | tr_model::RegionKind::Cavity => {
-            return Err("not a cutout kind".to_string())
-        }
+        tr_model::RegionKind::Copper
+        | tr_model::RegionKind::Cavity
+        | tr_model::RegionKind::Named => return Err("not a cutout kind".to_string()),
     };
     let outer = crate::pour_edit::region_ring(c);
     Ok(ed.edit_with(label, |b| {

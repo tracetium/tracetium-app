@@ -555,7 +555,9 @@ pub fn selection_color() -> Color32 {
 pub fn region_class(r: &tr_model::Region) -> ObjClass {
     match r.kind {
         tr_model::RegionKind::Copper | tr_model::RegionKind::BoardCutout => ObjClass::Regions,
-        tr_model::RegionKind::PolygonCutout | tr_model::RegionKind::Cavity => ObjClass::Cutouts,
+        tr_model::RegionKind::PolygonCutout
+        | tr_model::RegionKind::Cavity
+        | tr_model::RegionKind::Named => ObjClass::Cutouts,
     }
 }
 

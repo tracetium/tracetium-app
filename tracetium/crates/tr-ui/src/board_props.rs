@@ -30,6 +30,7 @@ fn regions_properties(
         K::PolygonCutout => "Polygon Cutout",
         K::BoardCutout => "Board Cutout",
         K::Cavity => "Cavity",
+        K::Named => "Named Region",
     };
     let first = regions.first()?;
     let same_kind = regions
@@ -976,6 +977,7 @@ pub(crate) fn board_properties(
                                 tr_model::RegionKind::PolygonCutout => "Polygon Cutout",
                                 tr_model::RegionKind::BoardCutout => "Board Cutout",
                                 tr_model::RegionKind::Cavity => "Cavity",
+                                tr_model::RegionKind::Named => "Named Region",
                             };
                             if r.component.is_none() && r.pad.is_none() {
                                 // Q-053 spec §4.1: the three kinds of a free region; a board cutout lives on

@@ -5407,6 +5407,7 @@ fn region_json(b: &tr_model::Board, g: &tr_model::Region) -> Value {
         tr_model::RegionKind::PolygonCutout => "polygon_pour_cutout",
         tr_model::RegionKind::BoardCutout => "board_cutout",
         tr_model::RegionKind::Cavity => "cavity",
+        tr_model::RegionKind::Named => "named_region",
     };
     let bb = tr_ui::pour_edit::outline_box(&g.shape.outer);
     json!({"id": g.id.0, "kind": kind, "layer": b.stackup().layer_name(g.layer), "net": b.net_name(g.net),

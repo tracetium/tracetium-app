@@ -2071,6 +2071,15 @@ pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) 
         let gap = keepout_gap(b, p, kind, comp);
         cut.push(boolean::inflated(&s, gap + slack, tol, true));
     }
+    // named regions are no copper, but the pour keeps the clearance of a region without a net from them (Q-520,
+    // measured)
+    for r in b.regions().iter() {
+        if r.layer == p.layer && r.kind == RegionKind::Named {
+            let s = Shape::Polygon(poly_of(&r.shape, CONTOUR_TOL));
+            let gap = keepout_gap(b, p, "Region", r.component);
+            cut.push(boolean::inflated(&s, gap + slack, tol, true));
+        }
+    }
     if !cut.is_empty() {
         z = boolean::difference(&z, &boolean::union_all(cut.iter()));
     }
