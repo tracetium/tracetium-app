@@ -36,6 +36,7 @@ pub mod records;
 pub mod sample;
 pub mod sample_dims;
 pub mod sample_pads;
+pub mod sample_channels;
 pub mod schdoc;
 pub mod schlib;
 pub mod sheetpage;

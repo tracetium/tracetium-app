@@ -31,6 +31,7 @@ pub mod closecmd;
 pub mod complinks;
 pub mod connections;
 pub mod convert;
+pub mod copy_room;
 pub mod copytext;
 pub mod cross_map;
 pub mod cross_probe;
@@ -1883,6 +1884,8 @@ pub struct TracetiumApp {
     pub sheet_choice: Option<sheet_from::SheetChoice>,
     /// Q-493: Make PCB Library, while open.
     pub make_pcblib: Option<make_pcblib::MakePcbLib>,
+    /// Design › Copy Room Layout.
+    pub copy_room: Option<copy_room::Window>,
     /// The open Project › Project Options window (QUEUE Q-054 phase 7).
     pub project_options: Option<projopts::ProjectOptionsDialog>,
     /// Accept Changes of the Annotate window: the annotation's Engineering Change Order (Q-073).
@@ -2095,6 +2098,7 @@ impl TracetiumApp {
             hierarchy_choice: None,
             sheet_choice: None,
             make_pcblib: None,
+            copy_room: None,
             project_options: None,
             annotate_eco: None,
             back_annotate: None,
@@ -4284,6 +4288,7 @@ impl TracetiumApp {
                         .messages
                         .push("Design Rules: open a board first".into()),
                 },
+                C::CopyRoomLayout => self.open_copy_room(),
                 C::UpdatePcb => self.update_pcb_command(None),
                 C::UpdateSchematics => match self.eco_default_board() {
                     Some(b) => self.update_schematics_command(&b),
@@ -6271,6 +6276,7 @@ impl TracetiumApp {
         self.entry_sync_window(ui);
         self.sheet_choice_window(ui);
         self.make_pcblib_window(ui);
+        self.copy_room_window(ui);
         self.project_options_window(ui);
         self.annotate_eco_window(ui);
         self.back_annotate_window(ui);
@@ -10089,6 +10095,7 @@ impl TracetiumApp {
             self.sheet_from_menu_items(ui); // Q-382
             self.entry_sync_menu_item(ui); // Q-399
             self.make_pcblib_menu_item(ui); // Q-493
+            self.copy_room_menu_item(ui); // Q-510
             let has_project = self.project.is_some();
             ui.menu_button("Netlist For Project", |ui| {
                 if ui

@@ -134,6 +134,7 @@ pub fn write_sample_project(dir: &Path) -> std::io::Result<PathBuf> {
     crate::sample_pads::write_pad_lists_project(dir)?;
     // and one dimension of each other kind that a file holds as a record only (Q-137)
     crate::sample_dims::write_dimension_kinds_project(dir)?;
+    crate::sample_channels::write_channels_project(dir)?;
     // a fifth one (Q-230): a sheet whose harness objects live in the second record list (stream `Additional`)
     write_harness_project(dir)?;
     let prj = dir.join("Demo.PrjPcb");

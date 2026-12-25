@@ -2596,6 +2596,14 @@ if (Test-Path -LiteralPath $m1PdfF) {
 $m1OutputsOk = $m1OutG1 -and $m1OutG2 -and $m1OutDrl -and $m1OutPp -and $m1OutBom -and $m1OutPdf
 $sheetsOk = $sheetsOk -and $m1OutputsOk; Note-Sheets 'install_test.ps1 Q-096 m1OutputsOk'
 Write-Host "Q-096 m1 steps 11 + 14 routed board / outputs $m1OutG1 $m1OutG2 $m1OutDrl $m1OutPp $m1OutBom $m1OutPdf"
+# QUEUE Q-510 copyroom: the board of three channels is saved with the tracks and vias of the first one in all three
+$ucr = Read-Json (Join-Path $Out "ui_script_copyroom.json")
+$crFile = Join-Path (Join-Path (Join-Path $Out "sample_copyroom") "Channels") "Channels.PcbDoc"
+$crSaved = ""
+if (Test-Path $crFile) { $crSaved = (@("Tracks6", "Vias6") | ForEach-Object { [BitConverter]::ToUInt32((Get-CfbStream $crFile "$_/Header"), 0) }) -join "," }
+$copyroomOk = ($ucr.ok -eq $true) -and ($ucr.steps_done -eq $ucr.steps_total) -and ($crSaved -eq "7,4")
+Write-Host "Q-510 copyroom $($ucr.ok) $($ucr.steps_done)/$($ucr.steps_total) saved tracks, vias $crSaved"
+$sheetsOk = $sheetsOk -and $copyroomOk; Note-Sheets 'copyroom: the ui-script or the number of saved tracks and vias'
 # QUEUE Q-074: drccopper - Report Dead Copper ticked in the window: the report page lists the island of GND_BOTTOM
 # and says which area was used
 $uq74 = Read-Json (Join-Path $Out "ui_script_drccopper.json")

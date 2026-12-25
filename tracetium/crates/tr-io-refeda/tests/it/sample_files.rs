@@ -42,6 +42,8 @@ fn sample_project_writes_exactly_its_documents_and_reads_back() {
         "Harness",
         // subfolder with the seventh project (Q-518): a board that lists its pads by record number
         "PadLists",
+        // subfolder with the seventh project (Q-510): three channels, only the first one arranged
+        "Channels",
     ]
     .iter()
     .map(|s| s.to_string())
