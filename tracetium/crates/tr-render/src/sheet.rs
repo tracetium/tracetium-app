@@ -191,6 +191,15 @@ pub fn ink(o: &SchObject, fill: bool) -> Color32 {
     }
 }
 
+/// Colour of a dot that follows from the lines.
+fn dot_ink() -> Color32 {
+    if crate::palette::brand() {
+        crate::palette::SCH_WIRE
+    } else {
+        color(DOT_COLOUR)
+    }
+}
+
 /// Colour of an object's own text (port name, sheet entry name, text frame): the record's `TextColor`, or the brand
 /// palette's text colour when document colours are off (BRAND.md §2 – canvases use the brand roles).
 pub fn text_ink(o: &SchObject) -> Color32 {
@@ -851,13 +860,13 @@ struct Ctx<'a> {
     wire_segments: Option<Vec<(Point, Point)>>,
 }
 
-/// Radius of a connection dot (mil). On buses and harnesses its size and colour are not measured: like on a wire, in the
-/// colour of the line.
-const DOT_MIL: f64 = 20.0;
+/// Document colour of the dots that the reference tool places by itself (dark blue in its factory settings, whatever
+/// colour the lines and the record have).
+const DOT_COLOUR: u32 = 0x80_00_00;
 
 impl Ctx<'_> {
-    fn dot(&mut self, at: Point, ink: Color32) {
-        let (c, r) = (self.v.to_screen(at), self.v.len(mil(DOT_MIL)).max(1.5));
+    fn dot(&mut self, at: Point, diameter: Coord, ink: Color32) {
+        let (c, r) = (self.v.to_screen(at), self.v.len(diameter / 2).max(1.5));
         self.shapes.push(Shape::circle_filled(c, r, ink));
     }
 
@@ -1582,6 +1591,7 @@ fn shapes_of(
     net_bands(&mut cx);
     // the object being painted and the shape count before it (for the inventory's trace; an arm may `continue`)
     let mut painting: Option<(SchId, usize)> = None;
+    let junctions = tr_model::line_dots::JunctionSizes::new(sheet);
     for o in draw_order(sheet).into_iter().map(|i| &sheet.objects[i]) {
         if let (Some((id, n)), Some(t)) = (painting.take(), trace.as_deref_mut()) {
             t.push((id, cx.shapes.len() > n));
@@ -1717,7 +1727,14 @@ fn shapes_of(
                 let ry = if o.radius2 > 0 { o.radius2 } else { o.radius };
                 cx.arc(o.location, o.radius, ry, o.start_angle, o.end_angle, st)
             }
-            SchKind::Junction => cx.dot(o.location, ink(o, false)),
+            SchKind::Junction => {
+                // a coloured net colours its dots, too
+                let own = sheet.stores_bus_dots()
+                    || o.props.flag("Locked")
+                    || crate::net_colours::ink(o).is_some();
+                let ink = if own { ink(o, false) } else { dot_ink() };
+                cx.dot(o.location, junctions.diameter(o), ink);
+            }
             SchKind::NoErc => {
                 // the measured glyph of its Symbol (QUEUE Q-228, crate::noerc)
                 let look = crate::noerc::look(o);
@@ -2075,10 +2092,10 @@ fn shapes_of(
     }
     // the file's second record list: harness connectors, entries, types, signal harnesses (QUEUE Q-230)
     cx.additional();
-    let reach = Point::new(mil(DOT_MIL), mil(DOT_MIL));
-    for (p, line) in tr_model::line_dots::line_dots(sheet) {
+    for (p, diameter) in tr_model::line_dots::line_dots(sheet) {
+        let reach = Point::new(diameter / 2, diameter / 2);
         if WRect::new(p - reach, p + reach).intersects(&cx.vis) {
-            cx.dot(p, ink(line, false));
+            cx.dot(p, diameter, dot_ink());
         }
     }
     (cx.shapes, cx.stats)

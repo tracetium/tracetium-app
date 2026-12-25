@@ -235,10 +235,11 @@ fn a_cut_bus_is_joined_again_and_an_old_record_goes() {
     let mut old = tr_edit::junctions::auto_junction(p(500.0, 0.0));
     old.id = SchId(sheet.objects.len() as u32);
     sheet.objects.push(old);
-    assert!(
-        tr_model::line_dots::line_dots(&sheet).is_empty(),
-        "drawn once"
-    );
+    // the dot of the bus lies over the record: the same place and colour, and it is not smaller
+    let dots = tr_model::line_dots::line_dots(&sheet);
+    let sizes = tr_model::line_dots::JunctionSizes::new(&sheet);
+    let record = sizes.diameter(sheet.objects.last().unwrap());
+    assert!(matches!(dots[..], [(at, size)] if at == p(500.0, 0.0) && size >= record));
     let mut ed = SheetEditor::new(sheet);
     ed.delete(&[stub], "Delete");
     assert!(junctions(&ed).is_empty());

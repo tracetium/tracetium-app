@@ -916,3 +916,76 @@ fn buses_and_harnesses_have_dots_without_a_record() {
         assert_eq!(dots(&s), [], "{end:?} on {through:?}");
     }
 }
+
+/// Every dot had one size, and an automatic one the colour of its record or line. Measured: an automatic dot is dark blue
+/// and as wide as the widest line at it asks for, one that the user placed has its own size and colour.
+#[test]
+fn dots_have_the_measured_size_and_colour() {
+    const HARNESS: SchKind = SchKind::Other(tr_render::harness::SIGNAL_HARNESS);
+    let line = |kind: SchKind, class: u8, ends: [(f64, f64); 2]| {
+        let mut o = SchObject::new(SchId(0), kind);
+        o.points = ends.map(|(x, y)| Point::mil(x, y)).to_vec();
+        o.color = 255;
+        o.line_width = class;
+        o.props.set("LineWidth", class.to_string());
+        o
+    };
+    let junction = |size: Option<u8>| {
+        let mut o = SchObject::new(SchId(0), SchKind::Junction);
+        o.location = Point::mil(2000.0, 2000.0);
+        o.color = 128;
+        if let Some(size) = size {
+            o.props.set("Locked", "T");
+            o.props.set("Size", size.to_string());
+        }
+        o
+    };
+    // diameter in mil and colour of every dot
+    let dots = |s: &Sheet| -> Vec<(i64, Color32)> {
+        let mut out = Vec::new();
+        let mut full = Context::default().run_ui(Default::default(), |ui| {
+            let painter = ui.ctx().layer_painter(LayerId::background());
+            let mut v = View::new(Rect::from_min_max(Pos2::ZERO, Pos2::new(1800.0, 1200.0)));
+            let page = WRect::new(Point::ORIGIN, Point::new(s.width, s.height));
+            v.fit(page, 0.0);
+            let (shapes, _) = sheet_shapes(&painter, &v, s);
+            let one = v.len(mil(1000.0)) / 1000.0;
+            let circles = shapes.iter().filter_map(|shape| match shape {
+                Shape::Circle(c) => Some(((2.0 * c.radius / one).round() as i64, c.fill)),
+                _ => None,
+            });
+            out = circles.collect();
+        });
+        full.textures_delta.clear();
+        out
+    };
+    let blue = Color32::from_rgb(0, 0, 128);
+    let (long, stub) = (
+        [(1000.0, 2000.0), (3000.0, 2000.0)],
+        [(2000.0, 2000.0), (2000.0, 3000.0)],
+    );
+    for (class, wire, bus) in [(0, 40, 60), (1, 40, 60), (2, 60, 100), (3, 100, 140)] {
+        // the widest line decides, the one that passes or the one that ends
+        for (a, b) in [(class, 0), (0, class)] {
+            let w = |c, ends| line(SchKind::Wire, c, ends);
+            let s = sheet(vec![w(a, long), w(b, stub), junction(None)]);
+            assert_eq!(dots(&s), [(wire, blue)], "wire {a} {b}");
+            for kind in [SchKind::Bus, HARNESS] {
+                let mut s = sheet(vec![]);
+                let list = if kind == HARNESS {
+                    &mut s.additional
+                } else {
+                    &mut s.objects
+                };
+                list.extend([line(kind, a, long), line(kind, b, stub)]);
+                assert_eq!(dots(&s), [(bus, blue)], "{kind:?} {a} {b}");
+            }
+        }
+    }
+    let own = Color32::from_rgb(128, 0, 0);
+    for (size, diameter) in [(0, 40), (1, 60), (2, 100), (3, 200)] {
+        let wide = line(SchKind::Wire, 3, long);
+        let s = sheet(vec![wide, junction(Some(size))]);
+        assert_eq!(dots(&s), [(diameter, own)], "placed, size {size}");
+    }
+}
