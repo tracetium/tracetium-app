@@ -62,12 +62,17 @@ fn a_comment_that_is_not_set_becomes_the_name_of_the_placed_part() {
         assert_eq!(comment(&library_clip(&lib)).text, placed, "{stored:?}");
         assert_eq!(comment(&lib.objects).text, stored);
     }
-    // a part without a Comment gets none
+    // measured: a part without a Comment record gets a visible one with its name at the automatic position
     let mut lib = part("*", &[2]);
     lib.objects.remove(2);
-    assert!(library_clip(&lib)
-        .iter()
-        .all(|o| o.kind != SchKind::Parameter));
+    let clip = library_clip(&lib);
+    let c = comment(&clip);
+    assert_eq!((c.text.as_str(), c.hidden), ("PART7", false));
+    assert_eq!(c.owner, Some(SchId(0)));
+    assert_eq!(c.location, Point::mil(0.0, -100.0));
+    let keys: Vec<&str> = c.props.0.iter().map(|(k, _)| k.as_str()).collect();
+    let measured = "RECORD OwnerIndex IndexInSheet OwnerPartId Location.X Location.Y Color FontID Text Name UniqueID";
+    assert_eq!(keys.join(" "), measured);
 }
 
 #[test]

@@ -1,12 +1,14 @@
 //! What placing a library part does to its texts (Q-329, Q-466, measured): a comment that is not set (`*` or empty)
-//! becomes the name of the part, and the designator and the Comment with automatic position leave the place they have
-//! in the library for the one computed from the part's graphics and pins as they lie after turning and mirroring
-//! ([`tr_edit::autotext`]). A part with no Comment record gets none here.
+//! becomes the name of the part, a part without a Comment record gets one with its name, and the designator and the
+//! Comment with automatic position leave the place they have in the library for the one computed from the part's
+//! graphics and pins as they lie after turning and mirroring ([`tr_edit::autotext`]).
+use tr_io_refeda::schdoc::new;
 use tr_io_refeda::schlib::LibComponent;
-use tr_model::sch::{SchKind, SchObject};
+use tr_model::sch::{SchId, SchKind, SchObject};
 use tr_model::units::mil;
 
-/// The objects of a library part as they hang on the cursor: a Comment that is not set shows the part's name.
+/// The objects of a library part as they hang on the cursor: a Comment that is not set or missing shows the part's
+/// name.
 pub fn library_clip(part: &LibComponent) -> Vec<SchObject> {
     let mut clip = part.objects.clone();
     if let Some(c) = comment_mut(&mut clip) {
@@ -14,6 +16,10 @@ pub fn library_clip(part: &LibComponent) -> Vec<SchObject> {
             c.text = part.name.clone();
             c.touch();
         }
+    } else if let Some(first) = clip.first().filter(|c| c.kind == SchKind::Component) {
+        // clipboard form: the owner is the component's index
+        let c = new::comment(SchId(0), first.location, &part.name);
+        clip.push(c);
     }
     settle_texts(&mut clip);
     clip

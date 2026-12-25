@@ -276,10 +276,17 @@ fn a_part_changes_its_designator_and_comment_and_keeps_its_pins() {
         json!({"document": SCH, "id": id, "text": "R77"}),
     );
     assert_eq!(t["kind"], "Designator");
-    // the sample resistor has no Comment parameter: the tool names the fields the part has
+    // the sample resistor has no Comment in the library: placing gives it one with the part's name (measured)
+    assert_eq!(part["object"]["comment"], "RES");
+    let t = c.ok(
+        "set_text",
+        json!({"document": SCH, "id": id, "text": "1k", "field": "Comment"}),
+    );
+    assert_eq!(t["kind"], "Parameter");
+    // a field the part does not have: the tool names those it has
     let e = c.err(
         "set_text",
-        json!({"document": SCH, "id": id, "text": "x", "field": "Comment"}),
+        json!({"document": SCH, "id": id, "text": "x", "field": "Tolerance"}),
     );
     assert_eq!(e["code"], "not_found");
     let s = c.ok(
