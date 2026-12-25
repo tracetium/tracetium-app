@@ -16,6 +16,7 @@ mod erc_noerc;
 mod erc_offgrid;
 mod erc_places;
 mod erc_unconnected;
+mod footprint_update;
 mod geometry_and_names;
 mod measured_differences;
 mod net_names;

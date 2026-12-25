@@ -1604,6 +1604,13 @@ $fpmSaved = $fpmText.Contains('|MODEL.EMBED=TRUE|MODEL.NAME=box.step|') -and $fp
 $fpmodelOk = $fpmSaved -and ($ufpm.ok -eq $true) -and ($ufpm.steps_done -eq $ufpm.steps_total)
 $sheetsOk = $sheetsOk -and $fpmodelOk; Note-Sheets 'install_test.ps1 fpmodelOk'
 Write-Host "fpmodel saved=$fpmSaved $($ufpm.steps_done) / $($ufpm.steps_total)"
+# fpupdate - Tools > Update Footprints From Libraries...: the saved Demo.PcbDoc has the 3D model of R1 from Sample.PcbLib
+$ufpu = Read-Json (Join-Path $Out "ui_script_fpupdate.json")
+$fpuText = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_fpupdate") "Demo.PcbDoc")))
+$fpuSaved = $fpuText.Contains('|MODEL.NAME=box.step|')
+$fpupdateOk = $fpuSaved -and ($ufpu.ok -eq $true) -and ($ufpu.steps_done -eq $ufpu.steps_total)
+$sheetsOk = $sheetsOk -and $fpupdateOk; Note-Sheets 'install_test.ps1 fpupdateOk'
+Write-Host "fpupdate saved=$fpuSaved $($ufpu.steps_done) / $($ufpu.steps_total)"
 # QUEUE Q-395: boardorigin - Edit > Origin > Set: the board record of the saved Demo.PcbDoc has the clicked origin
 $uo395 = Read-Json (Join-Path $Out "ui_script_boardorigin.json")
 $o395Text = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_boardorigin") "Demo.PcbDoc")))

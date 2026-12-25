@@ -11,6 +11,7 @@
 //! (`tracetium --export-design`, Q-225) with the sheet tiles of [`tiles`].
 
 pub mod assembly;
+mod board_footprints;
 pub mod client;
 mod client_harness;
 mod client_kicad;

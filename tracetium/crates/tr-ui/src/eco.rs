@@ -88,6 +88,11 @@ impl EcoFootprints {
         }
     }
 
+    /// From now on only libraries are searched, not the parts of the board.
+    pub(crate) fn forget_board(&mut self) {
+        self.board = tr_model::BoardBuilder::new(2, 0).build();
+    }
+
     fn lib_footprint(&self, f: &LibFootprint, library: &str) -> Footprint {
         let p = f.placed(file_name(library));
         if p.left_out > 0 {
@@ -229,7 +234,9 @@ impl EcoFootprints {
                 return Ok(f);
             }
         }
-        looked.push("the board".into());
+        if !self.board.components().is_empty() {
+            looked.push("the board".into());
+        }
         Err(format!(
             "footprint {name} not found (looked in: {})",
             looked.join(", ")
@@ -860,7 +867,7 @@ impl crate::TracetiumApp {
     }
 
     /// The footprint sources for board `board` (loads the project's footprint libraries).
-    fn eco_footprints(&mut self, board: &str) -> Option<EcoFootprints> {
+    pub(crate) fn eco_footprints(&mut self, board: &str) -> Option<EcoFootprints> {
         let p = self.project.as_mut()?;
         let lib_docs: Vec<String> = p
             .project

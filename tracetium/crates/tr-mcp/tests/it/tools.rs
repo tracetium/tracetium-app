@@ -158,6 +158,7 @@ fn initialize_and_tool_list() {
         "list_footprints",
         "set_footprint",
         "set_footprint_model",
+        "update_footprints",
         "import_library_items",
         "add_existing_document",
         "add_rule",
