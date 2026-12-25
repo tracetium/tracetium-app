@@ -30,6 +30,8 @@ pub mod board;
 pub mod contour_edit;
 pub mod drc_options;
 pub mod grid;
+pub mod harness;
+pub mod harness_file;
 pub mod harness_lib;
 pub mod harness_lib_file;
 pub mod harness_lookup;
