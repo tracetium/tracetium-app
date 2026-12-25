@@ -1109,7 +1109,7 @@ pub fn diff(design: &Netlist, board: &Board, opts: &SyncOptions) -> ChangeList {
     let given = crate::net_renames::given(&kinds);
     // ECO Generation (Q-104): ignored modification types never reach the list
     if opts.eco_filter {
-        kinds.retain(|(k, _)| opts.eco_allowed(k));
+        kinds.retain(|(k, _)| opts.eco_allowed(k, board));
     }
 
     let left_out = crate::net_renames::left_out(given, &kinds);
