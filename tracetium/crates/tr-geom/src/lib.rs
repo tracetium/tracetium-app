@@ -12,6 +12,7 @@ pub(crate) mod board_edge;
 pub mod boolean;
 pub mod check;
 pub mod conn;
+mod conn_pieces;
 mod contours;
 pub mod diag;
 pub mod dist;

@@ -43,6 +43,7 @@ mod online_props;
 mod outline_hole_properties;
 mod plane_props;
 mod pour_board_edge;
+mod pour_pieces;
 mod pour_props;
 mod pour_rule_cases;
 mod pour_thin_pieces;

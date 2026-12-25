@@ -209,7 +209,9 @@ impl Pieces {
             }
         });
         if out.len() == from {
-            self.holding(core, other.any_point(), None, out);
+            if let Some(p) = other.any_point() {
+                self.holding(core, p, None, out);
+            }
         }
     }
 

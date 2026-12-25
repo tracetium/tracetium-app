@@ -884,7 +884,7 @@ impl Core {
     }
 
     /// `None`: an area or a line without a corner.
-    fn any_point(&self) -> Option<Pt> {
+    pub(crate) fn any_point(&self) -> Option<Pt> {
         Some(match &self.kind {
             CoreKind::Point(p) => *p,
             CoreKind::Seg(a, _) => *a,

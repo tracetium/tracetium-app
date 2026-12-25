@@ -491,10 +491,8 @@ pub fn obj_of_planes(c: CopperRef<'_>, n: u8, planes: u64) -> Option<Obj> {
             // the computed fill (if poured) is copper; all pieces as one even-odd area
             let fill = p.fill.as_ref().filter(|f| !f.is_empty())?;
             let mut rings: Vec<Vec<Pt>> = Vec::new();
-            // a piece without a corner (a damaged file) is no copper
-            for s in fill.iter().filter(|s| !s.outer.vertices.is_empty()) {
-                rings.push(ring_of(&s.outer, CONTOUR_TOL));
-                rings.extend(rings_of(&s.holes, CONTOUR_TOL));
+            for s in fill {
+                rings.extend(piece_rings(s));
             }
             if rings.is_empty() {
                 return None;
@@ -3035,7 +3033,11 @@ fn shape_rings(v: &[tr_model::Shape]) -> Vec<Vec<Pt>> {
 
 /// Rings of one piece of a fill, in the order connectivity reads them by.
 fn piece_rings(s: &tr_model::Shape) -> Vec<Vec<Pt>> {
-    let holes = s.holes.iter().map(|h| ring_of(h, CONTOUR_TOL));
+    // a piece without a corner (a damaged file) is no copper
+    if s.outer.vertices.is_empty() {
+        return Vec::new();
+    }
+    let holes = rings_of(&s.holes, CONTOUR_TOL);
     crate::conn_pieces::orient(ring_of(&s.outer, CONTOUR_TOL), holes)
 }
 
