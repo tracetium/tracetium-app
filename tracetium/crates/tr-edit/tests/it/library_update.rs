@@ -322,6 +322,38 @@ fn what_cannot_be_compared_says_why() {
     assert!(compare(&ed.sheet, id, &[]).is_err());
 }
 
+/// The sheet draws in record order: a box taken from the library must stay before the pins it lay before, also when the
+/// library symbol has more graphics than the placed one, or its filled shape is not the first.
+#[test]
+fn a_taken_box_stays_below_the_pin_names() {
+    const HEAD: &str = "|RECORD=1|LibReference=BOX|PartCount=2|DisplayModeCount=1|CurrentPartId=1";
+    const PIN: &str = "|RECORD=2|OwnerIndex=0|OwnerPartId=1|Location.X=-10|PinLength=10|PinConglomerate=58|Name=IN|Designator=1|Electrical=0";
+    const BOX: &str = "|RECORD=14|OwnerIndex=0|OwnerPartId=1|Location.X=-10|Location.Y=-6|Corner.X=10|Corner.Y=9|Color=128|AreaColor=11599871|IsSolid=T";
+    const WIDE: &str = "|RECORD=14|OwnerIndex=0|OwnerPartId=1|Location.X=-10|Location.Y=-6|Corner.X=30|Corner.Y=9|Color=128|AreaColor=11599871|IsSolid=T";
+    const LINE: &str = "|RECORD=13|OwnerIndex=0|OwnerPartId=1|Location.X=0|Location.Y=0|Corner.X=3|Corner.Y=5|Color=128";
+    let symbol = |r: &[&str]| {
+        let mut v = objects(r);
+        v[0].owner = None;
+        v
+    };
+    for new in [
+        symbol(&[HEAD, WIDE, PIN]),
+        symbol(&[HEAD, LINE, WIDE, PIN]),
+        symbol(&[HEAD, PIN, LINE, WIDE, LINE]),
+    ] {
+        let mut ed = SheetEditor::new(empty_sheet());
+        let id = ed.paste(&symbol(&[HEAD, BOX, PIN]), at(300, 200), "Place Part")[0];
+        update_all(&mut ed, id, &new);
+        assert_eq!(differences(&ed, id, &new), []);
+        let place = |kind| {
+            let live: Vec<_> = ed.sheet.children(id).filter(|o| o.kind == kind).collect();
+            assert_eq!(live.len(), 1, "{kind:?}");
+            live[0].id
+        };
+        assert!(place(SchKind::Rectangle) < place(SchKind::Pin));
+    }
+}
+
 #[test]
 fn a_picture_is_left_alone() {
     let (ed, id) = placed(1);
