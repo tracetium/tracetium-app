@@ -109,3 +109,30 @@ fn the_ticked_components_get_their_side_in_one_undo_step() {
     click(&mut h, "3D Bodies to Component Side…");
     assert!(h.state().body_side.is_none());
 }
+
+/// Saving with the window open reads the board again and gives the components new ids: the one that was unticked stays
+/// as it is.
+#[test]
+fn an_unticked_component_stays_unticked_after_a_save() {
+    let (_, mut h) = opened("save");
+    let p = h.state_mut().project.as_mut().unwrap();
+    let ed = p.board_editor(BOARD).unwrap();
+    let id = |b: &Board, name: &str| {
+        b.components()
+            .iter()
+            .find(|c| c.designator == name)
+            .unwrap()
+            .id
+    };
+    let (t1, b1) = (id(&ed.board, "T1"), id(&ed.board, "B1"));
+    ed.edit_with("Remove T1", |b| b.remove(t1));
+    h.run_steps(6);
+    command(&mut h);
+    click(&mut h, "3D Bodies to Component Side…");
+    click(&mut h, "B2 (bottom side)");
+    h.state_mut().project.as_mut().unwrap().save(BOARD).unwrap();
+    assert_ne!(id(board(h.state()), "B1"), b1, "the save gave new ids");
+    h.run_steps(6);
+    click(&mut h, "Change Side");
+    assert_eq!(wrong(board(h.state())), ["B2"]);
+}

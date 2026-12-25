@@ -4642,12 +4642,12 @@ fn plan(
     let rules_of = |b: &Board| -> Vec<(u64, Vec<(String, String)>)> {
         b.rules().iter().map(|r| (r.id.0, r.raw.clone())).collect()
     };
+    bodies::take_projections(&mut expect, e);
     if rules_of(orig) != rules_of(e) {
         expect.copy_rules_from(e);
         expect.refresh_rule_tenting();
     }
     masks::plan_masks(&mut expect, e, map, &mut st.props)?;
-    bodies::take_projections(&mut expect, e);
     if let Some(diff) = board_difference(&expect.build(), &e_old.build()) {
         return Err(err(format!(
             "PcbDoc writer saves component moves / rotations / flips, primitive moves, added / deleted tracks, arcs and vias, free track / arc width, layer, net and via size, net only – other change: {}",

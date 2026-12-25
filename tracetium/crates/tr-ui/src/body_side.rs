@@ -5,7 +5,7 @@
 //! Tracetium have it on the bottom side. A body may stand there on purpose, so the window lists the components and
 //! the user decides. Only the side in the file changes: this program always draws a body on the side of its component.
 
-use tr_model::{Board, BoardBuilder, ComponentId};
+use tr_model::{Board, BoardBuilder, ComponentId, Point};
 
 pub const MENU: &str = "3D Bodies to Component Side…";
 const TITLE: &str = "3D Bodies to Component Side";
@@ -15,12 +15,22 @@ const TITLE: &str = "3D Bodies to Component Side";
 pub struct BodySide {
     /// The board document.
     pub doc: String,
-    /// Component, its designator and side as shown, and whether its bodies are to change.
-    pub rows: Vec<(ComponentId, String, bool)>,
+    pub rows: Vec<Row>,
 }
 
-/// The components with a body on the other side, by designator.
-fn found(board: &Board) -> Vec<(ComponentId, String, bool)> {
+/// A component of the window.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Row {
+    pub id: ComponentId,
+    /// Its designator and side as shown.
+    pub name: String,
+    pub at: Point,
+    /// Its bodies are to change.
+    pub on: bool,
+}
+
+/// The components with a body on the other side, by designator, all ticked.
+fn found(board: &Board) -> Vec<Row> {
     let ids: std::collections::BTreeSet<_> = (board.bodies().iter())
         .filter(|x| x.on_other_side())
         .filter_map(|x| x.component)
@@ -32,10 +42,37 @@ fn found(board: &Board) -> Vec<(ComponentId, String, bool)> {
                 tr_model::Side::Top => "top",
                 tr_model::Side::Bottom => "bottom",
             };
-            (c.id, format!("{} ({side} side)", c.designator), true)
+            Row {
+                id: c.id,
+                name: format!("{} ({side} side)", c.designator),
+                at: c.position,
+                on: true,
+            }
         })
         .collect();
-    rows.sort_by(|a, b| tr_conn::natural(&a.1, &b.1));
+    rows.sort_by(|a, b| tr_conn::natural(&a.name, &b.name));
+    rows
+}
+
+/// The rows of the board as it is now with the ticks of the rows shown before. Saving reads the board again and
+/// gives its components new ids, so a component is known by its designator and place, or by a designator that only one
+/// has. A component not shown before is not ticked: nobody has seen it.
+fn refreshed(board: &Board, shown: &[Row]) -> Vec<Row> {
+    let mut rows = found(board);
+    let single = |rows: &[Row], name: &str| rows.iter().filter(|r| r.name == name).count() == 1;
+    let on: Vec<bool> = (rows.iter())
+        .map(|r| {
+            let same = (shown.iter()).find(|s| s.name == r.name && s.at == r.at);
+            let named = || {
+                let only = single(&rows, &r.name) && single(shown, &r.name);
+                shown.iter().find(|s| only && s.name == r.name)
+            };
+            same.or_else(named).is_some_and(|s| s.on)
+        })
+        .collect();
+    for (r, on) in rows.iter_mut().zip(on) {
+        r.on = on;
+    }
     rows
 }
 
@@ -97,6 +134,15 @@ impl crate::TracetiumApp {
         let Some(mut w) = self.body_side.take() else {
             return;
         };
+        // the board may have changed or been read again since the last frame
+        let board = self.project.as_ref().and_then(|p| p.boards.get(&w.doc));
+        let Some(Ok(lb)) = board else {
+            return;
+        };
+        w.rows = refreshed(&lb.ed.board, &w.rows);
+        if w.rows.is_empty() {
+            return;
+        }
         let (mut open, mut cancel, mut change) = (true, false, false);
         let dlg = crate::dialog_window(ui.ctx(), TITLE)
             .open(&mut open)
@@ -111,12 +157,12 @@ impl crate::TracetiumApp {
                 ));
                 ui.label("Boards saved by an earlier version have this fault. Untick a component whose body stands there on purpose.");
                 egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
-                    for (_, name, on) in &mut w.rows {
-                        ui.checkbox(on, name.as_str());
+                    for r in &mut w.rows {
+                        ui.checkbox(&mut r.on, r.name.as_str());
                     }
                 });
                 ui.horizontal(|ui| {
-                    let any = w.rows.iter().any(|r| r.2);
+                    let any = w.rows.iter().any(|r| r.on);
                     change = ui
                         .add_enabled(any, egui::Button::new("Change Side"))
                         .on_disabled_hover_text("Tick a component first")
@@ -126,7 +172,7 @@ impl crate::TracetiumApp {
             });
         crate::esc_closes(ui.ctx(), &dlg, &mut open);
         if change {
-            let ids: Vec<_> = w.rows.iter().filter(|r| r.2).map(|r| r.0).collect();
+            let ids: Vec<_> = w.rows.iter().filter(|r| r.on).map(|r| r.id).collect();
             self.bodies_to_component_side(&w.doc, &ids);
         } else if open && !cancel {
             self.body_side = Some(w);
