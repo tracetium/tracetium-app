@@ -1788,6 +1788,8 @@ pub fn read_pcbdoc_mapped(
             let before = b.board().rules().len();
             let ignored = tr_model::rule_record::ignored_connect_options(&p.0);
             st.skipped.extend(ignored.into_iter().map(String::from));
+            let unread = tr_model::rule_fields::unreadable_clearance(&p.0);
+            st.skipped.extend(unread.map(String::from));
             let id = b.add_rule_record(Some(ordinal), p.0);
             map.rules.push(id);
             // via / pad tenting of a SolderMaskExpansion rule (applied below)
@@ -1848,7 +1850,8 @@ pub fn read_pcbdoc_mapped(
         });
         let mut tented = false;
         if let (Some((top, bottom)), Some(p)) = (t, b.pad_mut(id)) {
-            apply_pad_tenting(p, layer, top, bottom, &mut st.skipped);
+            // a side the rule closes alone is closed by the rule's value of that side: nothing is left out
+            apply_pad_tenting(p, layer, top, bottom, &mut Vec::new());
             tented = p.solder_mask == tr_model::Expansion::None;
         }
         if tented {

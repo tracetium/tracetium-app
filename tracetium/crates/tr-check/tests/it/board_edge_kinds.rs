@@ -188,6 +188,17 @@ fn only_copper_and_the_silkscreen_are_checked() {
     }
 }
 
+/// An "I" whose leftmost centre line is 30 mil from the outline.
+fn text_30_from_the_edge(b: &mut BoardBuilder, layer: Layer, width: f64) {
+    let t = b.add_text(layer, at(0.0, 1000.0), mil(60.0), "I");
+    b.text_mut(t).unwrap().stroke_width = mil(width);
+    let nm = tr_out::geom::nm;
+    let origin = tr_out::geom::pt(at(0.0, 1000.0));
+    let laid = tr_out::font::layout("I", origin, nm(mil(60.0)), nm(mil(width)), 0.0, false);
+    let left = laid.strokes.iter().flatten().map(|p| p.x).min().unwrap();
+    b.text_mut(t).unwrap().position.x = mil(30.0) - left * 100;
+}
+
 /// RefEDA takes the whole stroke width of a text off the distance of its centre line, not half of it (measured: 24 mil
 /// for a stroke of 6 mil whose centre line is 30 mil from the edge).
 #[test]
@@ -195,14 +206,7 @@ fn a_text_counts_with_its_whole_stroke_width() {
     for layer in [TOP, SILK] {
         for (width, generic, rows) in [(6.0, "25mil", 1), (6.0, "24mil", 0), (4.0, "25mil", 0)] {
             let mut b = board(generic, "");
-            let t = b.add_text(layer, at(0.0, 1000.0), mil(60.0), "I");
-            b.text_mut(t).unwrap().stroke_width = mil(width);
-            // put the leftmost centre line 30 mil from the outline
-            let nm = tr_out::geom::nm;
-            let origin = tr_out::geom::pt(at(0.0, 1000.0));
-            let laid = tr_out::font::layout("I", origin, nm(mil(60.0)), nm(mil(width)), 0.0, false);
-            let left = laid.strokes.iter().flatten().map(|p| p.x).min().unwrap();
-            b.text_mut(t).unwrap().position.x = mil(30.0) - left * 100;
+            text_30_from_the_edge(&mut b, layer, width);
             let v = values(&found(b));
             assert_eq!(v.len(), rows, "{layer:?} {width} {generic}");
             assert!(v.iter().all(|v| (v.1 - 24.0).abs() < 0.001), "{v:?}");
@@ -281,5 +285,32 @@ fn a_plain_rule_does_not_ask_the_silkscreen() {
         b.add_rule("Edge", 1, Scope::All, Scope::All, kind);
         put(&mut b, "Track", layer, 0.0);
         assert_eq!(found(b).len(), n, "{layer:?}");
+    }
+}
+
+/// Only the rules of RefEDA take the whole stroke width of a text; elsewhere its ink counts (30 mil less half of 6).
+#[test]
+fn a_plain_rule_measures_the_ink_of_a_text() {
+    for (gap, n) in [(26.0, 0), (28.0, 1)] {
+        let mut b = Board::builder(2, mil(63.0));
+        b.outline(rect(0.0, 0.0, 2000.0, 2000.0));
+        let kind = RuleKind::BoardOutlineClearance { gap: mil(gap) };
+        b.add_rule("Edge", 1, Scope::All, Scope::All, kind);
+        text_30_from_the_edge(&mut b, TOP, 6.0);
+        let v = values(&found(b));
+        assert_eq!(v.len(), n, "{gap}");
+        assert!(v.iter().all(|v| (v.1 - 27.0).abs() < 0.001), "{v:?}");
+    }
+}
+
+/// A value for all kinds that is no length does not switch the check off: `GAP` stands in.
+#[test]
+fn an_unreadable_value_for_all_kinds_takes_the_other_one() {
+    for generic in ["x", "", "NaNmil", "99999999999mil"] {
+        let mut b = board(generic, "");
+        put(&mut b, "Track", TOP, 0.0);
+        let v = values(&found(b));
+        // from the outline and from the cut-out
+        assert_eq!(v, [(900.0, 20.0), (900.0, 885.0)], "{generic:?}");
     }
 }

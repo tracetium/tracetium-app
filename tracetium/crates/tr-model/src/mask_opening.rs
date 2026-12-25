@@ -1,6 +1,6 @@
-//! What the mask rules give a pad or via on one side, and its solder-mask opening with the option From Hole Edge (Q-284): the outline of the hole grown by
-//! the value, whatever the size and the shape of the copper. Measured in the reference tool 26.10.1 for round and
-//! square holes and slots of pads and for vias; each side is on its own.
+//! What the mask rules give a pad or via on one side, and its solder-mask opening with the option From Hole Edge
+//! (Q-284): the outline of the hole grown by the value, whatever the size and the shape of the copper. Measured in the
+//! reference tool 26.10.1 for round and square holes and slots of pads and for vias; each side is on its own.
 use crate::rule_record::parse_length;
 use crate::{
     Board, Coord, Expansion, HoleKind, Pad, PadShape, PadShapeKind, PadStack, Point, Rule,

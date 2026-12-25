@@ -730,8 +730,10 @@ fn ink_to_edge(
             _ => continue,
         };
         let need = edge_gaps(rule, Some(kind));
+        // the whole line width of a text counts in the rules of RefEDA only
+        let box_text = has_edge_matrix(rule);
         for it in ink.of(id) {
-            for e in rim.short_edges(&it.core, it.text, need, || EDGE_SLACK) {
+            for e in rim.short_edges(&it.core, box_text && it.text, need, || EDGE_SLACK) {
                 let key = (id, e.edge);
                 keep(&mut found, key, e.actual, || e.at, rule, e.required);
             }

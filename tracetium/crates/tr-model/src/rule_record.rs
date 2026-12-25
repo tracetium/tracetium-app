@@ -10,20 +10,22 @@ use crate::units::{mil, mm, read_refeda, to_refeda, Coord, MAX_REFEDA};
 /// Length text of a record: `12.5mil`, `0.2mm`, or a bare number in 1/10000 mil. Unreadable text and a
 /// length no file can hold ([`MAX_REFEDA`]) = 0.
 pub fn parse_length(s: &str) -> Coord {
+    read_length(s).unwrap_or(0)
+}
+
+/// [`parse_length`]; `None` = unreadable text or a length no file can hold.
+pub fn read_length(s: &str) -> Option<Coord> {
     let t = s.trim();
+    let number = |v: &str| v.trim().parse::<f64>().ok().filter(|v| v.is_finite());
     let c = if let Some(v) = t.strip_suffix("mil") {
-        mil(v.trim().parse().unwrap_or(0.0))
+        mil(number(v)?)
     } else if let Some(v) = t.strip_suffix("mm") {
-        mm(v.trim().parse().unwrap_or(0.0))
+        mm(number(v)?)
     } else {
-        t.parse().ok().and_then(read_refeda).unwrap_or(0)
+        read_refeda(t.parse().ok()?)?
     };
     // `unsigned_abs`: a number far too large ends at the limits of 64 bits
-    if c.unsigned_abs() > MAX_REFEDA as u64 {
-        0
-    } else {
-        c
-    }
+    (c.unsigned_abs() <= MAX_REFEDA as u64).then_some(c)
 }
 
 /// Length as the records write it: mils with up to four decimals, trailing zeros dropped (`5.9055mil`, `10mil`).
@@ -253,7 +255,10 @@ pub const COMMON_KEYS: [&str; 18] = [
 pub fn kind_of(raw: &[(String, String)], layer_keys: &[(String, u8)]) -> RuleKind {
     let p = Rec(raw);
     match p.get("RULEKIND").unwrap_or("") {
-        "Clearance" => RuleKind::Clearance { gap: p.len("GAP") },
+        // GAP has no effect in RefEDA either (measured), it writes the same value into both when it saves
+        "Clearance" => RuleKind::Clearance {
+            gap: crate::rule_fields::clearance_generic(raw),
+        },
         "Width" => RuleKind::Width {
             width: p.r3("MINLIMIT", "PREFEREDWIDTH", "MAXLIMIT"),
         },

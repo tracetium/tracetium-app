@@ -190,3 +190,44 @@ fn a_copied_pad_keeps_the_switch_and_its_sides() {
         );
     }
 }
+
+/// What the reader says about a file with one more rule.
+fn notes_with_rule(t: &Tmp, kind: &str, keys: &str) -> Vec<String> {
+    let file = with_stream(&t.sample(), "/Rules6/Data", |d| {
+        let text = format!(
+            "|RULEKIND={kind}|SCOPE1EXPRESSION=All|SCOPE2EXPRESSION=All|NAME=One|ENABLED=TRUE|PRIORITY=1\
+             |UNIQUEID=ONERULEX|{keys}\0"
+        );
+        d.extend(13u16.to_le_bytes());
+        d.extend((text.len() as u32).to_le_bytes());
+        d.extend(text.as_bytes());
+    });
+    read_pcbdoc_bytes("t", &file).unwrap().1.skipped
+}
+
+#[test]
+fn a_side_closed_by_a_rule_alone_is_no_skipped_thing() {
+    let t = Tmp::new("rule_side");
+    let keys = "EXPANSION=4mil|ISTENTINGTOP=TRUE|ISTENTINGBOTTOM=FALSE";
+    let notes = notes_with_rule(&t, "SolderMaskExpansion", keys);
+    assert!(!notes.iter().any(|n| n.contains("tented")), "{notes:?}");
+}
+
+#[test]
+fn a_clearance_that_is_no_length_is_reported() {
+    let t = Tmp::new("rule_clearance");
+    let cell = "ClearanceObj_Track-ClearanceObj_OutlineEdge";
+    let cases = [
+        ("10mil", " ".to_string(), 0),
+        ("10mil", format!("{cell}:100000;"), 0),
+        ("x", " ".to_string(), 1),
+        ("10mil", format!("{cell}:x"), 1),
+        ("10mil", format!("{cell}:99999999999999"), 1),
+    ];
+    for (generic, cells, n) in cases {
+        let keys = format!("GAP=10mil|GENERICCLEARANCE={generic}|OBJECTCLEARANCES={cells}");
+        let notes = notes_with_rule(&t, "BoardOutlineClearance", &keys);
+        let said = notes.iter().filter(|n| n.contains("is no length")).count();
+        assert_eq!(said, n, "{generic} {cells}: {notes:?}");
+    }
+}

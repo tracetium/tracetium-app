@@ -519,6 +519,24 @@ pub const CLEARANCE_KIND_NAMES: [&str; 10] = [
     "Arc", "Track", "SMD Pad", "TH Pad", "Via", "Fill", "Poly", "Region", "Text", "Hole",
 ];
 
+/// The edges a Board Outline Clearance rule has a value for, per object kind, in the order of the pairs in a file
+/// (UNVERIFIED where a kind has values for several edges). `SplitBarrior` is how the files spell it.
+pub const EDGE_KINDS: [&str; 5] = [
+    "OutlineEdge",
+    "CavityEdge",
+    "CutoutEdge",
+    "SplitBarrior",
+    "SplitContinuation",
+];
+/// Display names of [`EDGE_KINDS`].
+pub const EDGE_KIND_NAMES: [&str; 5] = [
+    "Outline Edge",
+    "Cavity Edge",
+    "Cutout Edge",
+    "Split Barrier",
+    "Split Continuation",
+];
+
 /// The stored pairs of `OBJECTCLEARANCES` in file order: `(kind a, kind b, gap)`.
 pub fn clearance_cells(raw: &[(String, String)]) -> Vec<(String, String, Coord)> {
     let Some(v) = get(raw, "OBJECTCLEARANCES") else {
@@ -535,13 +553,25 @@ pub fn clearance_cells(raw: &[(String, String)]) -> Vec<(String, String, Coord)>
         .collect()
 }
 
-/// The rule's clearance for objects without a stored pair (`GENERICCLEARANCE`, else `GAP`).
+/// The rule's clearance for objects without a stored pair: `GENERICCLEARANCE`, or `GAP` when that is missing or no
+/// length.
 pub fn clearance_generic(raw: &[(String, String)]) -> Coord {
-    parse_length(
-        get(raw, "GENERICCLEARANCE")
-            .or_else(|| get(raw, "GAP"))
-            .unwrap_or("0"),
-    )
+    let length = |key| get(raw, key).and_then(crate::rule_record::read_length);
+    length("GENERICCLEARANCE")
+        .or_else(|| length("GAP"))
+        .unwrap_or(0)
+}
+
+/// Says that a clearance rule holds something that is no length: the value for all kinds, where `GAP` stands in, or that
+/// of a pair, which then takes the one for all kinds.
+pub fn unreadable_clearance(raw: &[(String, String)]) -> Option<&'static str> {
+    get(raw, "RULEKIND").filter(|k| ["Clearance", "BoardOutlineClearance"].contains(&k.trim()))?;
+    let generic = get(raw, "GENERICCLEARANCE");
+    let pairs = get(raw, "OBJECTCLEARANCES").unwrap_or_default();
+    let stored = pairs.split(';').filter(|e| !e.trim().is_empty()).count();
+    let bad = generic.is_some_and(|v| crate::rule_record::read_length(v).is_none())
+        || stored != clearance_cells(raw).len();
+    bad.then_some("clearance of a design rule that is no length (the rule's other value used)")
 }
 
 /// Clearance between object kinds `a` and `b`: the stored pair (either order), else the generic value.
@@ -561,7 +591,9 @@ fn write_cells(raw: &mut Vec<(String, String)>, cells: &[(String, String, Coord)
         .map(|(a, b, g)| format!("ClearanceObj_{a}-ClearanceObj_{b}:{}", to_refeda(*g)))
         .collect::<Vec<_>>()
         .join(";");
-    crate::rule_record::set_key(raw, "OBJECTCLEARANCES", &text)
+    // no pair is one blank, as RefEDA writes it (measured)
+    let text = if text.is_empty() { " " } else { &text };
+    crate::rule_record::set_key(raw, "OBJECTCLEARANCES", text)
 }
 
 /// Set the clearance of one pair of object kinds. A stored pair keeps its place and spelling; a value equal to the
@@ -587,8 +619,7 @@ pub fn set_clearance_cell(raw: &mut Vec<(String, String)>, a: &str, b: &str, gap
         None if gap == generic => return false,
         None => {
             let ix = |k: &str| {
-                CLEARANCE_KINDS
-                    .iter()
+                (CLEARANCE_KINDS.iter().chain(&EDGE_KINDS))
                     .position(|c| c.eq_ignore_ascii_case(k))
                     .unwrap_or(usize::MAX)
             };
@@ -768,7 +799,7 @@ mod tests {
             "ClearanceObj_Arc-ClearanceObj_Hole:120000"
         );
         assert!(clear_clearance_cells(&mut r) && !clear_clearance_cells(&mut r));
-        assert_eq!(get(&r, "OBJECTCLEARANCES"), Some(""));
+        assert_eq!(get(&r, "OBJECTCLEARANCES"), Some(" "));
         assert_eq!(clearance_cell(&r, "Arc", "Hole"), mil(10.0));
         // a record without the key is never given one
         let mut b = rec("RULEKIND=Clearance|GAP=6mil");

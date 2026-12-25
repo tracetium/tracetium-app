@@ -654,7 +654,7 @@ fn values_units_clearance_matrix_and_invalid_ranges() {
         |h: &Harness<'static, TracetiumApp>| h.get_by_label("Minimum Clearance field").value();
     assert_eq!(value(&h).as_deref(), Some("N/A"));
     type_into(&mut h, "Minimum Clearance field", "8");
-    assert_eq!(raw(&h, "OBJECTCLEARANCES"), "");
+    assert_eq!(raw(&h, "OBJECTCLEARANCES"), " ");
     assert_eq!(raw(&h, "GENERICCLEARANCE"), "8mil");
     assert_eq!(value(&h).as_deref(), Some("8 mil"));
     click(&mut h, "Cell Hole Via");
@@ -1183,4 +1183,78 @@ fn component_clearance_vertical_mode_and_key_only_boxes() {
         .next()
         .is_some());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Measured in RefEDA: a Board Outline Clearance rule has a value per object kind and edge; Minimum Clearance is "N/A"
+/// while they differ, and a value typed over it is that of all 45, also of those that were 0.
+#[test]
+fn a_board_edge_rule_shows_and_edits_a_value_per_kind_and_edge() {
+    let (mut h, _) = harness("edge-cells");
+    open_window(&mut h);
+    let k = ed_mut(&mut h)
+        .new_rule(&RuleType::BoardOutlineClearance)
+        .unwrap();
+    ed_mut(&mut h).mil = true;
+    ed_mut(&mut h).selected = Node::Rule(k);
+    h.run_steps(6);
+    let raw = |h: &Harness<'static, TracetiumApp>, key: &str| -> String {
+        let raw = &ed(h).rule(k).unwrap().raw;
+        raw.iter().find(|(x, _)| x == key).unwrap().1.clone()
+    };
+    let min = |h: &Harness<'static, TracetiumApp>| {
+        h.get_by_label("Minimum Clearance field").value().unwrap()
+    };
+    let set = |h: &mut Harness<'static, TracetiumApp>, value: &str| {
+        type_into(h, "Clearance for the selected cells", value);
+    };
+    // a new rule: Split Continuation is not checked
+    assert_eq!(min(&h), "N/A");
+    type_into(&mut h, "Minimum Clearance field", "15");
+    assert_eq!(min(&h), "15 mil");
+    assert_eq!(raw(&h, "GAP"), "15mil");
+    assert_eq!(raw(&h, "GENERICCLEARANCE"), "15mil");
+    assert_eq!(raw(&h, "OBJECTCLEARANCES"), " ");
+    // one cell: just that pair, the minimum stays
+    click(&mut h, "Cell Track Outline Edge");
+    set(&mut h, "0");
+    assert_eq!(min(&h), "N/A");
+    assert_eq!(raw(&h, "GENERICCLEARANCE"), "15mil");
+    let pair = "ClearanceObj_Track-ClearanceObj_OutlineEdge:0";
+    assert_eq!(raw(&h, "OBJECTCLEARANCES"), pair);
+    // a row and a column
+    click(&mut h, "Row Via");
+    assert_eq!(ed(&h).cells.len(), 5);
+    click(&mut h, "Column Cutout Edge");
+    assert_eq!(ed(&h).cells.len(), 9);
+    // all cells at once are the minimum clearance
+    let all = (0..9).flat_map(|r| (0..5).map(move |c| (r, c))).collect();
+    ed_mut(&mut h).cells = all;
+    h.run_steps(3);
+    set(&mut h, "0");
+    assert_eq!(min(&h), "0 mil");
+    assert_eq!(raw(&h, "GAP"), "0mil");
+    assert_eq!(raw(&h, "GENERICCLEARANCE"), "0mil");
+    assert_eq!(raw(&h, "OBJECTCLEARANCES"), " ");
+}
+
+/// When every pair has the same value of its own, Minimum Clearance shows it: nothing differs.
+#[test]
+fn pairs_that_all_have_one_value_show_it() {
+    let (mut h, _) = harness("same-cells");
+    open_window(&mut h);
+    let k = key(&h, "Clearance");
+    ed_mut(&mut h).mil = true;
+    ed_mut(&mut h).selected = Node::Rule(k);
+    let kinds = tr_model::rule_fields::CLEARANCE_KINDS;
+    let pair = |(a, b): (&str, &str)| format!("ClearanceObj_{a}-ClearanceObj_{b}:90000");
+    let pairs = (0..10).flat_map(|i| (i..10).map(move |j| (kinds[i], kinds[j])));
+    let pairs: Vec<String> = pairs.map(pair).collect();
+    ed_mut(&mut h).set_param(k, "OBJECTCLEARANCES", &pairs.join(";"));
+    h.run_steps(6);
+    let value = h.get_by_label("Minimum Clearance field").value();
+    assert_eq!(value.as_deref(), Some("9 mil"));
+    ed_mut(&mut h).set_param(k, "OBJECTCLEARANCES", &pairs[1..].join(";"));
+    h.run_steps(6);
+    let value = h.get_by_label("Minimum Clearance field").value();
+    assert_eq!(value.as_deref(), Some("N/A"));
 }

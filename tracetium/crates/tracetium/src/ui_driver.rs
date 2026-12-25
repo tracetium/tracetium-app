@@ -6011,6 +6011,48 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                     Step::WaitContains(c("every pair of object kinds uses the minimum clearance")),
                 ),
                 k("settle (matrix shown)", Step::Frames(20)),
+                // Board Outline Clearance: a value per object kind and edge; one typed over "N/A" is every pair's
+                k(
+                    "tree › Board Outline Clearance",
+                    Step::Click(c("Board Outline Clearance rules")),
+                ),
+                k("settle (grid shown)", Step::Frames(10)),
+                k("Board Outline Clearance › New Rule", Step::Click(c("New Rule"))),
+                k(
+                    "a value per object kind and edge",
+                    Step::WaitLabel(c("Cell Track Outline Edge"), 1),
+                ),
+                k("settle (matrix shown)", Step::Frames(20)),
+                k("matrix › Track / Outline Edge", Step::Click(c("Cell Track Outline Edge"))),
+                k(
+                    "matrix › value field",
+                    Step::ClickField(c("Clearance for the selected cells")),
+                ),
+                k("matrix › type 0.4", Step::Type(c("0.4"))),
+                k(
+                    "matrix › Enter",
+                    Step::Key(egui::Key::Enter, egui::Modifiers::NONE),
+                ),
+                k("settle (value taken)", Step::Frames(10)),
+                k(
+                    "the kinds differ",
+                    Step::WaitLabel(c("A value typed here is set for every object kind and edge."), 1),
+                ),
+                k(
+                    "Minimum Clearance › field (N/A)",
+                    Step::ClickField(c("Minimum Clearance field")),
+                ),
+                k("Minimum Clearance › select all", ctrl_a()),
+                k("Minimum Clearance › type 0.5", Step::Type(c("0.5"))),
+                k(
+                    "Minimum Clearance › Enter",
+                    Step::Key(egui::Key::Enter, egui::Modifiers::NONE),
+                ),
+                k(
+                    "every kind and edge has the value",
+                    Step::WaitGone(c("A value typed here is set for every object kind and edge.")),
+                ),
+                k("settle (matrix shown)", Step::Frames(20)),
                 // Q-438: No Connect can be chosen for a polygon connect rule, the grid follows
                 k(
                     "tree › Polygon Connect Style",
