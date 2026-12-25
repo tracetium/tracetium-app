@@ -500,13 +500,33 @@ impl AssemblyEditor {
         file: &str,
         ends: &[(OurId, OurId)],
     ) -> Result<OurId, AssemblyError> {
+        self.harness_instead(file, ends, None)
+    }
+
+    /// [`Self::add_harness`] that takes connection `instead` out in the same transaction.
+    pub fn harness_instead(
+        &mut self,
+        file: &str,
+        ends: &[(OurId, OurId)],
+        instead: Option<OurId>,
+    ) -> Result<OurId, AssemblyError> {
+        let mut commands = Vec::new();
+        if let Some(id) = instead {
+            let entry = self.asm.connection(id).cloned();
+            let entry = entry.ok_or_else(|| unknown("connections", id, "no such connection"))?;
+            commands.push(AssemblyCommand::RemoveConnection(entry));
+        }
         let name = self.asm.next_harness_designator();
         let mut entry = HarnessUse::new(self.ids.as_mut(), &name, file);
         for (end, connector) in ends {
             entry.plug(*end, Some(*connector));
         }
         let id = entry.id();
-        self.change_harness(&format!("Add Harness {name}"), None, Some(entry))?;
+        commands.push(AssemblyCommand::SetHarness {
+            old: None,
+            new: Some(entry),
+        });
+        self.run(&format!("Add Harness {name}"), commands)?;
         Ok(id)
     }
 

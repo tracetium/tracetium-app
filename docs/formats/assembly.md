@@ -169,12 +169,19 @@ byte for byte what earlier programs wrote. A program older than this key refuses
   wires that meet in one pin of the harness. It reports a harness file that is not read, an end that is not in the
   file any more, a wired connector that is not plugged in (a warning), a pin the board connector does not have, and a
   connector used by a direct connection and a cable or by two cables. Routes are not part of the check.
+- In the application: Assembly › Connect with Harness (also in the menu of a port or a connection of the block view)
+  writes a new file `Harnesses/W1.TrHar` beside the assembly for the two selected connectors, never over a file that is
+  there, and adds the entry with both ends plugged in. The wires join equal pin numbers and are named after the board
+  nets. On a selected direct connection the harness takes its place with the same pin map. One undo step; the file
+  stays. Add Harness File… takes an existing file, Remove Harness (Del) takes the entry out and leaves the file. The
+  Harnesses table renames an entry and plugs its connectors; under it are the wires with the nets they reach.
 
 ## Block view (view-only data)
 
 The block view is a second picture of the same document: every board entry is a block, the connector references
 of the assembly are ports on the left or right edge of their block, a `direct` connection is a line from port to
-port and a `harness` connection a line from its port to a stub. The file keeps exactly one thing for it:
+port and a `harness` connection a line from its port to a stub. An entry of `harnesses` is a thicker line with its
+designator, from every port it is plugged into. The file keeps exactly one thing for it:
 
 - `boards[].block` = `[x, y]`: the top-left corner of the block, X to the right, Y **down**, integers in the
   file's length unit (10 pm), each within ±10 m. The application writes places on a 2.54 mm grid; the reader

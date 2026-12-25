@@ -30,7 +30,7 @@ fn with_document(doc: &str) -> H {
 }
 
 /// An assembly of two boards with two connectors, as it is when the guide comes to the menu item `path`: the two
-/// connectors are selected for Connect Direct, a board for everything else.
+/// connectors are selected for the commands that join them, a board for everything else.
 fn with_assembly(path: &[String]) -> H {
     use super::assembly_connect::{board_project, temp, Fp};
     let dir = temp(&format!("guide{:?}", std::thread::current().id()));
@@ -50,7 +50,7 @@ fn with_assembly(path: &[String]) -> H {
     let picks = d.import_dialog(&k).picks();
     assert_eq!(d.import_connectors(&picks).unwrap(), 2, "both are selected");
     let last = path.last().map(String::as_str);
-    if last != Some("Connect Direct") {
+    if !matches!(last, Some("Connect Direct" | "Connect with Harness")) {
         if last == Some("Put on Connected Board") {
             // the step before it in the guide joined the two connectors
             let ends: Vec<_> = d.assembly().connectors().map(|c| c.id()).collect();

@@ -5298,6 +5298,78 @@ $mrFiles = @(
 $mbrecOk = ($umr1.ok -eq $true) -and ($umr1.steps_done -eq $umr1.steps_total) -and ($umr2.ok -eq $true) -and ($umr2.steps_done -eq $umr2.steps_total) -and (@($mrFiles | Where-Object { $_ -ne $true }).Count -eq 0)
 Write-Host "Q-262 autosave_assembly $mbrecOk $($umr1.steps_done)/$($umr1.steps_total) $($umr2.steps_done)/$($umr2.steps_total) restored, backup, no copy, boards unchanged $mrFiles"
 $sheetsOk = $sheetsOk -and $mbrecOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $mbrecOk'
+# Assembly > Connect with Harness: mbharn - the script opens Stack.TrMbd, puts a harness in the place of the direct
+# connection between J1 of both boards, adds the same harness file once more and removes that entry. Here: the saved
+# assembly has no connection and one harness W1 plugged into both connectors; its file has the connectors P1 and P2 and
+# one wire for each pin, from P1 to P2, named after the nets of MB1; the board files are only read (CRLF fixture texts)
+$umhn = Read-Json (Join-Path $Out "ui_script_mbharn.json")
+$mhnDir = Join-Path $Out "sample_mbharn"
+$mhnRead = {
+  param($name)
+  $path = Join-Path $mhnDir $name
+  try { if (Test-Path $path) { return ([System.Text.Encoding]::UTF8.GetString([System.IO.File]::ReadAllBytes($path)) | ConvertFrom-Json) } } catch { }
+  return $null
+}
+$mhn = & $mhnRead "Stack.TrMbd"
+$mhnH = & $mhnRead (Join-Path "Harnesses" "W1.TrHar")
+$mhnP = @{}; $mhnB = @{}; $mhnC = @{}
+if ($mhnH) { foreach ($x in @($mhnH.connectors)) { if ($x) { $mhnP[$x.id] = $x.designator } } }
+if ($mhn) {
+  foreach ($x in @($mhn.boards)) { if ($x) { $mhnB[$x.id] = $x.designator } }
+  foreach ($x in @($mhn.connectors)) { if ($x) { $mhnC[$x.id] = "$($mhnB[$x.board]):$($x.designator)" } }
+}
+$mhnUses = @(); $mhnWires = @(); $mhnConnections = -1
+if ($mhn) {
+  $mhnConnections = @($mhn.connections | Where-Object { $_ }).Count
+  foreach ($x in @($mhn.harnesses)) {
+    if ($x) {
+      $mhnEnds = @(); foreach ($e in @($x.ends)) { if ($e) { $mhnEnds += "$($mhnP[$e[0]])>$($mhnC[$e[1]])" } }
+      $mhnUses += "$($x.designator) $($x.file) $((@($mhnEnds) | Sort-Object) -join ',')"
+    }
+  }
+}
+if ($mhnH) {
+  foreach ($x in @($mhnH.wires)) { if ($x) { $mhnWires += "$($mhnP[$x.from[0]]).$($x.from[1])>$($mhnP[$x.to[0]]).$($x.to[1]) $($x.signal)" } }
+}
+$mhnUsesText = (@($mhnUses) | Sort-Object) -join '; '
+$mhnWiresText = (@($mhnWires) | Sort-Object) -join '; '
+$mhnFile = ($mhnConnections -eq 0) -and ($mhnUsesText -ceq 'W1 Harnesses/W1.TrHar P1>MB1:J1,P2>MB2:J1') -and ($mhnWiresText -ceq 'P1.1>P2.1 VIN; P1.2>P2.2 GND; P1.3>P2.3 SIG')
+$mhnReadOnly = $true
+foreach ($mhnName in $mqWant.Keys) {
+  $mhnFx = Join-Path $mhnDir $mhnName
+  $mhnHex = ""; if (Test-Path $mhnFx) { $mhnHex = ($hlSha.ComputeHash([System.IO.File]::ReadAllBytes($mhnFx)) | ForEach-Object { $_.ToString('x2') }) -join '' }
+  if ($mhnHex -ne $mqWant[$mhnName]) { $mhnReadOnly = $false }
+}
+$mbharnOk = $mhnFile -and $mhnReadOnly -and ($umhn.ok -eq $true) -and ($umhn.steps_done -eq $umhn.steps_total)
+Write-Host "mbharn $mbharnOk $($umhn.steps_done) / $($umhn.steps_total) harnesses [$mhnUsesText] wires [$mhnWiresText] file $mhnFile boards unchanged $mhnReadOnly"
+$sheetsOk = $sheetsOk -and $mbharnOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $mbharnOk'
+# QUEUE Q-237: mbcollide - two boards of an assembly at the same place are named as a collision under the 3D view,
+# 20 mm up there is none, with Stop at Collisions MB2 stops in front of MB1 (all asserted by the script). Here:
+# Stack/Stack.TrMbd read - MB1 at the origin, MB2 at [0, 0, 1.51 mm] (10 pm units), neither turned; the screenshot is a
+# PNG file; the four board project files are only read (the CRLF fixture texts of mbblock)
+$uclash = Read-Json (Join-Path $Out "ui_script_mbcollide.json")
+$clashDir = Join-Path $Out "sample_mbcollide"
+$clashPath = Join-Path (Join-Path $clashDir "Stack") "Stack.TrMbd"
+$clashText = ""; if (Test-Path $clashPath) { $clashText = [System.Text.Encoding]::UTF8.GetString([System.IO.File]::ReadAllBytes($clashPath)) }
+$clash = $null; try { if ($clashText) { $clash = $clashText | ConvertFrom-Json } } catch { $clash = $null }
+$clashBoards = @()
+if ($clash) {
+  foreach ($b in @($clash.boards)) { if ($b) { $clashBoards += "$($b.designator) $(@($b.transform.origin) -join ',') $((@($b.transform.rotation) | ForEach-Object { @($_) -join ',' }) -join '/')" } }
+}
+$clashBoardsText = (@($clashBoards) | Sort-Object) -join '; '
+$clashFile = ($clashBoardsText -ceq 'MB1 0,0,0 1000000000,0,0/0,1000000000,0/0,0,1000000000; MB2 0,0,151000000 1000000000,0,0/0,1000000000,0/0,0,1000000000')
+$clashPngPath = Join-Path $clashDir "mbcollide.png"
+$clashPng = [byte[]]@(); if (Test-Path $clashPngPath) { $clashPng = [System.IO.File]::ReadAllBytes($clashPngPath) }
+$clashShot = ($clashPng.Length -gt 5000) -and ((($clashPng[0..7] | ForEach-Object { $_.ToString('x2') }) -join '') -eq '89504e470d0a1a0a')
+$clashReadOnly = $true
+foreach ($clashName in $mqWant.Keys) {
+  $clashFx = Join-Path $clashDir $clashName
+  $clashHex = ""; if (Test-Path $clashFx) { $clashHex = ($hlSha.ComputeHash([System.IO.File]::ReadAllBytes($clashFx)) | ForEach-Object { $_.ToString('x2') }) -join '' }
+  if ($clashHex -ne $mqWant[$clashName]) { $clashReadOnly = $false }
+}
+$mbcollideOk = $clashFile -and $clashShot -and $clashReadOnly -and ($uclash.ok -eq $true) -and ($uclash.steps_done -eq $uclash.steps_total)
+Write-Host "Q-237 mbcollide $mbcollideOk $($uclash.steps_done) / $($uclash.steps_total) placements [$clashBoardsText] file $clashFile screenshot $clashShot $($clashPng.Length) boards unchanged $clashReadOnly"
+$sheetsOk = $sheetsOk -and $mbcollideOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $mbcollideOk'
 # QUEUE R-Q-115 (review S1-1): rq115 - the via placed with 0.65 / 0.35 mm typed is saved with exactly those sizes:
 # x / y (1000, 401.5748) mil (the click on the 0.1 mm snap grid), diameter 255906, hole 137795 (1e-4 mil)
 $urq115 = Read-Json (Join-Path $Out "ui_script_rq115.json")
