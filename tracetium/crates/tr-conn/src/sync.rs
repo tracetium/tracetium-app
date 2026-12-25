@@ -946,18 +946,13 @@ pub fn diff(design: &Netlist, board: &Board, opts: &SyncOptions) -> ChangeList {
         }
     }
     // two nets that exchange their names only because pins of one component were swapped keep them
-    let renames = opts
-        .project
-        .levels
-        .eco_on(crate::options::ECO_CHANGE_NET_NAME);
     let swapped = crate::net_renames::pin_swaps(
         board,
         &pair_b,
         &by_hand,
         &board_members,
         &design_members,
-        renames,
-        !opts.eco_filter,
+        opts,
     );
     for (a, b) in swapped {
         for x in [a, b] {
@@ -1111,12 +1106,13 @@ pub fn diff(design: &Netlist, board: &Board, opts: &SyncOptions) -> ChangeList {
     // --- classes and differential pairs (Q-054) -----------------------------------------------------------------
     class_rows(design, board, &mut kinds);
     rule_rows(design, board, &mut kinds);
+    let given = crate::net_renames::given(&kinds);
     // ECO Generation (Q-104): ignored modification types never reach the list
-    let left_out = if opts.eco_filter {
-        crate::net_renames::leave_out(&mut kinds, opts, board)
-    } else {
-        BTreeMap::new()
-    };
+    if opts.eco_filter {
+        kinds.retain(|(k, _)| opts.eco_allowed(k));
+    }
+
+    let left_out = crate::net_renames::left_out(given, &kinds);
 
     // --- order, ids, dependencies -------------------------------------------------------------------------------
     kinds.sort_by(|a, b| {

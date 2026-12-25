@@ -285,10 +285,17 @@ fn every_small_case_gives_each_name_to_one_net() {
     assert!(cases > 200, "{cases}");
 }
 
-/// The project ignores Change Net Names (Type15=0): the exchange is done with the pins, also with one pin more.
+/// A project that ignores Change Net Names; its number in the project file comes from the table.
+fn renames_ignored() -> SyncOptions {
+    let mut types = tr_conn::options::ECO_TYPES.iter();
+    let n = types.find(|t| t.1 == "Change Net Names").unwrap().0;
+    SyncOptions::from_prjpcb(&format!("[Modification Levels]\r\nType{n}=0\r\n"))
+}
+
+/// The project ignores Change Net Names: the exchange is done with the pins, also with one pin more.
 #[test]
 fn an_exchange_is_done_with_the_pins_where_the_project_ignores_renames() {
-    let o = SyncOptions::from_prjpcb("[Modification Levels]\r\nType15=0\r\n");
+    let o = renames_ignored();
     for more in [false, true] {
         let mut b = board_of(2, &[Some("A"), Some("B"), None]);
         let mut d = design_of(2, &[Some("B"), Some("A"), None]);
@@ -315,7 +322,7 @@ fn an_exchange_is_done_with_the_pins_where_the_project_ignores_renames() {
 /// A chain whose renames the project ignores: a row that needs one of the names must not take the net that has it now.
 #[test]
 fn a_row_that_needs_an_ignored_rename_is_refused_with_the_reason() {
-    let o = SyncOptions::from_prjpcb("[Modification Levels]\r\nType15=0\r\n");
+    let o = renames_ignored();
     let mut b = board_of(2, &[Some("A"), Some("B"), None]);
     let mut d = design_of(2, &[Some("B"), Some("C"), None]);
     d.components[0].pins[2].1 = Some("B".into());
@@ -330,7 +337,7 @@ fn a_row_that_needs_an_ignored_rename_is_refused_with_the_reason() {
 /// The same for a pin that has a net: it keeps that net, it is not left without one.
 #[test]
 fn a_pin_that_cannot_go_to_an_ignored_name_keeps_its_net() {
-    let o = SyncOptions::from_prjpcb("[Modification Levels]\r\nType15=0\r\n");
+    let o = renames_ignored();
     let mut b = board_of(2, &[Some("A"), Some("B"), Some("D"), Some("D")]);
     let mut d = design_of(2, &[Some("B"), Some("C"), Some("D"), Some("D")]);
     d.components[0].pins[2].1 = Some("B".into());

@@ -14,20 +14,20 @@ type Members = BTreeSet<(usize, String)>;
 /// swap. Every other exchange is a rename, which keeps the routed copper on its pads (the reference tool does that also
 /// when all the pads belong to one component, measured). It is a swap when all pads that go from one of the two nets to
 /// the other are pads of one component and another pad stays on one of the two nets, so that net is the same net still.
-/// A comparison that can also change the sheet (`both_ways`) does not need the other pad: a rename has no way back into
+/// A comparison that can also change the sheet (`eco_filter` off) does not need the other pad: a rename has no way back into
 /// the sheet, swapped pins or parts have.
 ///
 /// A couple the user matched by hand (`by_hand`) is always renamed. Where the project ignores Change Net Names
-/// (`renames` off), every exchange is done with the pins.
+/// ([`generated`]), every exchange is done with the pins.
 pub(crate) fn pin_swaps(
     board: &Board,
     pair_b: &BTreeMap<NetId, &str>,
     by_hand: &BTreeSet<NetId>,
     on_board: &BTreeMap<NetId, Members>,
     in_design: &BTreeMap<&str, Members>,
-    renames: bool,
-    both_ways: bool,
+    opts: &SyncOptions,
 ) -> Vec<(NetId, NetId)> {
+    let (renames, both_ways) = (generated(opts), !opts.eco_filter);
     let by_name: HashMap<&str, NetId> = board
         .nets()
         .iter()
@@ -67,40 +67,46 @@ pub(crate) fn pin_swaps(
         .collect()
 }
 
-/// Take the rows out of the list that ECO Generation ignores (Q-104). Returns why the board does not have a net under
-/// the design's name then, by that name: another net of the board can have it, and no row may take that one for it.
-pub(crate) fn leave_out(
-    kinds: &mut Vec<(ChangeKind, Option<Probe>)>,
-    opts: &SyncOptions,
-    board: &tr_model::Board,
-) -> BTreeMap<String, String> {
-    let ignored = "is ignored (Project Options › ECO Generation)";
-    let mut nets = BTreeMap::new();
-    kinds.retain(|(k, _)| {
-        let keep = opts.eco_allowed(k, board);
-        match k {
-            ChangeKind::ChangeNetName { from, to, .. } if !keep => {
-                nets.insert(
-                    to.clone(),
-                    format!(
-                        "net {from} keeps its name instead of {to}: Change Net Names {ignored}"
-                    ),
-                );
-            }
-            ChangeKind::AddNet { name } if !keep => {
-                nets.insert(
-                    name.clone(),
-                    format!("net {name} is not added: Add Nets {ignored}"),
-                );
-            }
-            _ => {}
-        }
-        keep
-    });
-    nets
+/// Does the project generate Change Net Names rows (ECO Generation, Q-104)?
+fn generated(opts: &SyncOptions) -> bool {
+    let (board, from, to) = (NetId(0), String::new(), String::new());
+    let row = ChangeKind::ChangeNetName { board, from, to };
+    crate::options::eco_ordinal(&row).is_none_or(|n| opts.project.levels.eco_on(n))
 }
 
-/// Why the row cannot be carried out: it names a net the board does not have under that name ([`leave_out`]).
+/// The names the rows give to nets of the board, by a rename or a new net, each with the sentence why the board does not
+/// get it when ECO Generation ignores the row ([`left_out`]).
+pub(crate) fn given(kinds: &[(ChangeKind, Option<Probe>)]) -> BTreeMap<String, String> {
+    let ignored = "is ignored (Project Options › ECO Generation)";
+    let name = |(k, _): &(ChangeKind, Option<Probe>)| match k {
+        ChangeKind::ChangeNetName { from, to, .. } => Some((
+            to.clone(),
+            format!("net {from} keeps its name instead of {to}: Change Net Names {ignored}"),
+        )),
+        ChangeKind::AddNet { name } => Some((
+            name.clone(),
+            format!("net {name} is not added: Add Nets {ignored}"),
+        )),
+        _ => None,
+    };
+    kinds.iter().filter_map(name).collect()
+}
+
+/// The names of `given` whose rows are not in the list any more: another net of the board can have such a name, and no
+/// row may take that one for it.
+pub(crate) fn left_out(
+    mut given: BTreeMap<String, String>,
+    kinds: &[(ChangeKind, Option<Probe>)],
+) -> BTreeMap<String, String> {
+    for (k, _) in kinds {
+        if let ChangeKind::ChangeNetName { to: name, .. } | ChangeKind::AddNet { name } = k {
+            given.remove(name);
+        }
+    }
+    given
+}
+
+/// Why the row cannot be carried out: it names a net the board does not have under that name ([`left_out`]).
 pub(crate) fn without_net(
     kind: &ChangeKind,
     left_out: &BTreeMap<String, String>,
