@@ -5,6 +5,7 @@
 //! process-wide state (environment variables, global setters) keeps its own file directly in tests/.
 
 mod assoc_dimension;
+mod auto_text_place;
 mod back_annotation;
 mod blank_docs;
 mod board_cutout_read;

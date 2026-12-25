@@ -76,6 +76,25 @@ pub(super) fn alignment_follows(before: &[u8], r: &mut [u8], resized: bool) -> c
     Ok(false)
 }
 
+/// The position of text record `r` was `before` until its properties were edited: a second place would put it back.
+pub(super) fn place_is_position(before: &[u8], r: &mut [u8]) -> crate::Result<()> {
+    let at = |r: &[u8]| {
+        r.get(5 + POSITION.start..5 + POSITION.end)
+            .map(<[u8]>::to_vec)
+    };
+    if at(before) == at(r) {
+        return Ok(());
+    }
+    let g = geometry(r)?;
+    if let Some(p) = g.get_mut(PLACE) {
+        p.copy_from_slice(&NO_PLACE);
+    }
+    if g.len() >= REPEATED.end && g[ALIGNED] == 0 {
+        g.copy_within(POSITION, REPEATED.start);
+    }
+    Ok(())
+}
+
 /// What the user has to know about `n` texts [`alignment_follows`] aligned anew.
 pub(super) fn aligned_anew(n: usize) -> Option<String> {
     match n {

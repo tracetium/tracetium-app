@@ -914,6 +914,10 @@ pub struct Text {
     /// `None` = normal text. Old JSON loads as `None`.
     #[serde(default)]
     pub inverted: Option<(Coord, Coord)>,
+    /// Automatic place of a designator / comment string beside its component; `None` = placed by hand. Old JSON loads
+    /// as `None`.
+    #[serde(default)]
+    pub auto_place: Option<crate::auto_text::AutoPlace>,
 }
 
 /// How a barcode is sized (RefEDA "render mode").

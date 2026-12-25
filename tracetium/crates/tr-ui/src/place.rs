@@ -925,7 +925,7 @@ pub fn rotate_component_on(
         let Some(at) = b.board().component(c).map(|x| x.position) else {
             return;
         };
-        b.rotate_component(c, at, deg);
+        b.turn_component(c, at, deg);
         if snap_to_file_grid {
             tr_io_refeda::pcbwrite::snap_component_to_file_grid(b, c);
         }

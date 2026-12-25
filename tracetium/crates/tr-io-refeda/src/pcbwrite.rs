@@ -2080,6 +2080,7 @@ fn new_component_record(c: &CloneSet, e: &Board) -> crate::Result<Vec<u8>> {
     .collect();
     t.push(0);
     component_model_keys(&mut t, comp, &c.uid, e);
+    auto_text::set_places(&mut t, c.id, e);
     let mut r = (t.len() as u32).to_le_bytes().to_vec();
     r.extend_from_slice(&t);
     Ok(r)
@@ -2374,6 +2375,7 @@ fn clone_component_record(tpl: &[u8], c: &CloneSet, e: &Board) -> crate::Result<
             }
         }
     }
+    auto_text::set_places(&mut t, c.id, e);
     r.truncate(4);
     r.extend_from_slice(&t);
     refresh_len(&mut r, Framing::Text);
@@ -4165,6 +4167,7 @@ fn plan(
         )*}}
         owned!(pads, tracks, arcs, fills, regions, texts, bodies, vias);
     }
+    auto_text::plan(&mut expect, e, map, &mut st)?;
     macro_rules! free {
         ($store:ident, $anchor:expr) => {
             for x in e.$store().iter().filter(|x| x.component.is_none()) {
@@ -5357,6 +5360,8 @@ use text_flags::TextFlags;
 
 #[path = "pcbwrite_added_texts.rs"]
 mod added_texts;
+#[path = "pcbwrite_auto_text.rs"]
+mod auto_text;
 #[path = "pcbwrite_bodies.rs"]
 mod bodies;
 #[path = "pcbwrite_masks.rs"]
@@ -6138,6 +6143,7 @@ fn write_pcbdoc_on(
             if let Some(o) = unedited.filter(|o| *o != r) {
                 let sized = o.get(26..30) != r.get(26..30) || o.get(41..45) != r.get(41..45);
                 let resized = sized || structure.text_strings.contains_key(&ix);
+                text_place::place_is_position(&o, &mut r)?;
                 aligned_anew += usize::from(text_place::alignment_follows(&o, &mut r, resized)?);
             }
             if rec == Rec::Pads {
