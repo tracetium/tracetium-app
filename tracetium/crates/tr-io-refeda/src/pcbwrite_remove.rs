@@ -12,6 +12,7 @@
 //!   at 7. A removed net on a record that stays becomes "no net" (0xffff); a via of a removed component goes with
 //!   it like every other primitive (since Q-096 phase 5 – the model knows the owner of a via).
 //! * region properties `PADINDEX=<pad index + 1>` (custom pad shape): the region goes with its pad.
+//! * `Connections6`: net u16 at 3 of a record; see `pcbwrite_connections`.
 //! * `Polygons6` `NET=<net index>` (a pour of a removed net loses the key).
 //! * `PrimitiveGuids`: `u32 kind | u32 index | guid` – one entry per net (0x0208), component (0x0309) and primitive.
 //! * text side streams: `UniqueIDPrimitiveInformation` (`PRIMITIVEOBJECTID` + `PRIMITIVEINDEX`), `CustomShapes` /
@@ -31,6 +32,7 @@
 //! Licence: MIT OR Apache-2.0.
 
 use crate::pcbdoc::{Rec, SourceMap};
+use crate::pcbwrite_connections as connections;
 use std::collections::BTreeSet;
 use tr_model::{Board, BoardBuilder};
 
@@ -91,13 +93,13 @@ const HANDLED: &[&str] = &[
     "CustomShapes",
     "CustomMaskShapes",
     CUSTOM_RELIEFS,
+    connections::STREAM,
     "SharedUnion",
     "LettersGeometry",
 ];
 
 /// Streams whose layout is unknown: fine while they are empty (they are on every corpus board but one).
 const MUST_BE_EMPTY: &[&str] = &[
-    "Connections6",
     "FromTos6",
     "PinPairsSection",
     "ExtendedPrimitiveInformation",
@@ -121,14 +123,17 @@ fn is_violation(stem: &str) -> bool {
     stem.len() > 10 && stem.starts_with('T') && stem.ends_with("Violation")
 }
 
-fn find<'a>(streams: &'a [(String, Vec<u8>)], key: &str) -> Option<&'a Vec<u8>> {
+pub(crate) fn find<'a>(streams: &'a [(String, Vec<u8>)], key: &str) -> Option<&'a Vec<u8>> {
     streams
         .iter()
         .find(|(n, _)| n.trim_start_matches('/') == key)
         .map(|(_, d)| d)
 }
 
-fn find_mut<'a>(streams: &'a mut [(String, Vec<u8>)], key: &str) -> Option<&'a mut Vec<u8>> {
+pub(crate) fn find_mut<'a>(
+    streams: &'a mut [(String, Vec<u8>)],
+    key: &str,
+) -> Option<&'a mut Vec<u8>> {
     streams
         .iter_mut()
         .find(|(n, _)| n.trim_start_matches('/') == key)
@@ -190,6 +195,11 @@ pub fn refusal(streams: &[(String, Vec<u8>)]) -> Option<String> {
     if let Some(d) = find(streams, &format!("{CUSTOM_RELIEFS}/Data")) {
         if !names_pads_and_vias(d) {
             return refuse(CUSTOM_RELIEFS, "cannot be read");
+        }
+    }
+    if let Some(d) = find(streams, &format!("{}/Data", connections::STREAM)) {
+        if !connections::readable(d) {
+            return refuse(connections::STREAM, "cannot be read");
         }
     }
     None
@@ -260,6 +270,8 @@ pub(crate) struct Removal {
     pub comps: BTreeSet<usize>,
     /// `Nets6` record indices.
     pub nets: BTreeSet<usize>,
+    /// Where connection lines may end on the lands that go.
+    pub line_ends: std::collections::HashSet<connections::NetPoint>,
     comp_ids: Vec<tr_model::ComponentId>,
     net_ids: Vec<tr_model::NetId>,
     /// The objects that the dimensions of the file measure.
@@ -305,7 +317,7 @@ impl Dropped {
     }
 }
 
-fn shift(set: &BTreeSet<usize>, ix: usize) -> Option<usize> {
+pub(crate) fn shift(set: &BTreeSet<usize>, ix: usize) -> Option<usize> {
     if set.contains(&ix) {
         None
     } else {
@@ -343,6 +355,7 @@ impl Removal {
                 r.net_ids.push(*id);
             }
         }
+        r.line_ends = connections::ends_of(orig, map, &r.comp_ids);
         Ok(r)
     }
 
@@ -440,7 +453,7 @@ fn block_frames(d: &[u8], blocks: usize, what: &str) -> crate::Result<Vec<(usize
     Ok(out)
 }
 
-fn text_frames(d: &[u8], what: &str) -> crate::Result<Vec<(usize, usize)>> {
+pub(crate) fn text_frames(d: &[u8], what: &str) -> crate::Result<Vec<(usize, usize)>> {
     let mut out = Vec::new();
     let mut i = 0usize;
     while i < d.len() {
@@ -538,7 +551,7 @@ fn framed_text(body: &[u8]) -> Vec<u8> {
     out
 }
 
-fn set_header(streams: &mut [(String, Vec<u8>)], stem: &str, n: usize) {
+pub(crate) fn set_header(streams: &mut [(String, Vec<u8>)], stem: &str, n: usize) {
     if let Some(h) = find_mut(streams, &format!("{stem}/Header")) {
         if h.len() >= 4 {
             h[0..4].copy_from_slice(&(n as u32).to_le_bytes());
@@ -791,6 +804,7 @@ fn pass(streams: &mut [(String, Vec<u8>)], rm: &Removal) -> crate::Result<Droppe
         }
         set_header(streams, st, fr.len() - set.len());
     }
+    connections::remove(streams, rm)?;
     // 4. Polygons6: NET = net index
     if let Some(data) = find(streams, "Polygons6/Data").cloned() {
         let mut out = Vec::with_capacity(data.len());
