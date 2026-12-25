@@ -73,9 +73,15 @@ pub fn blank_pcbdoc_bytes_of(
     inner: &[u8],
     mechanical: &[(u16, String)],
 ) -> std::io::Result<Vec<u8>> {
+    // the newer form of the stack is known for a plain 2-layer board only
+    let stack = if inner.is_empty() && mechanical.is_empty() {
+        crate::sample::v8_stack_2layer()
+    } else {
+        String::new()
+    };
     let board = format!(
         "|SELECTION=FALSE|LAYER=UNKNOWN|LOCKED=FALSE|POLYGONOUTLINE=FALSE|USERROUTED=TRUE|KEEPOUT=FALSE|UNIONINDEX=0|KIND=Protel_Advanced_PCB|VERSION=5.01{}|ORIGINX=0mil|ORIGINY=0mil|KIND0=0|VX0=0mil|VY0=0mil|KIND1=0|VX1={w}mil|VY1=0mil|KIND2=0|VX2={w}mil|VY2={h}mil|KIND3=0|VX3=0mil|VY3={h}mil|KIND4=0|VX4=0mil|VY4=0mil",
-        crate::sample::legacy_layer_table(inner, mechanical)
+        crate::sample::legacy_layer_table(inner, mechanical) + &stack
     );
     let mut c = mem_cfb()?;
     for (name, data) in crate::sample::pcbdoc_file_headers() {
