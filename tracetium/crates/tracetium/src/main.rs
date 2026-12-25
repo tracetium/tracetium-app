@@ -130,6 +130,10 @@ impl eframe::App for Host {
                 .map(|t| t.title().to_string())
                 .collect();
             st.layout_ok = tr_ui::layout_ok(self.app.dock());
+            // canvas overlays (tool bar, beta notice) of this frame and their layout problems (Step::WaitOverlaysClear)
+            let overlays = tr_ui::overlay::last(ui.ctx());
+            st.overlay_problems = tr_ui::overlay::problems(&overlays, 0.5);
+            st.overlays = overlays.iter().map(|o| o.name.to_string()).collect();
             // Q-232 ph2: the extra native windows and their tabs (Step::InWindow / WaitWindows / WaitTabInWindow)
             st.windows = self
                 .app
@@ -883,6 +887,12 @@ fn main() -> eframe::Result {
     {
         app.autosave.suspended = true;
     }
+    // the welcome tour shows itself at the first start of a person's own window: not over a project or link given on the
+    // command line, not in the window of an assistant or a test (the ui-script `tour` checks exactly this)
+    let own_window = !mcp && !test_window && project_arg.is_none() && link_arg.is_none();
+    if own_window || driver.as_ref().is_some_and(|d| d.name.starts_with("tour")) {
+        app.first_start_tour();
+    }
     app.file_picker = Some(native_open_dialog);
     let folder_picker: tr_ui::FilePicker = if driver.is_some() {
         no_folder_dialog_in_scripts
@@ -1002,6 +1012,8 @@ fn main() -> eframe::Result {
             // board 3D views render on the GPU through eframe's own wgpu device
             if let Some(rs) = &cc.wgpu_render_state {
                 tr_ui::gpu3d::install(rs);
+                // large boards in the 2D view stay in the graphics memory (Q-445)
+                tr_ui::board_gpu::install(&cc.egui_ctx, rs);
             }
             if let Some(d) = &driver {
                 cc.egui_ctx

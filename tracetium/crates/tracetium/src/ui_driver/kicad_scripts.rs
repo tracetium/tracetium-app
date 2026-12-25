@@ -1,6 +1,28 @@
 //! ui-scripts on KiCad projects: open, edit, save, autosave, rules and ECO; a module of its own (G22 module split).
 use super::*;
 
+/// The scripts of this module by name.
+pub(super) fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
+    match name {
+        "kicad_sch" => kicad_sch(arg),
+        "kicad_inst" => kicad_inst(arg),
+        "kicad_turn" => kicad_turn(arg),
+        "kicad_paste" => kicad_paste(arg),
+        "kicad_place" => kicad_place(arg),
+        "kicad_entry" => kicad_entry(arg),
+        "autosave_kicad" => autosave_kicad(arg),
+        "autosave_kicad_recover" => autosave_kicad_recover(arg),
+        "kicad_open" => kicad_open(arg),
+        "kicad_rules" => kicad_rules(arg),
+        "kicad_pcb" => kicad_pcb(arg),
+        "kicad_gfx" => kicad_gfx(arg),
+        "kicad_eco" => kicad_eco(arg),
+        "kicad_glued" => kicad_glued(arg),
+        "kicad_flip" => kicad_flip(arg),
+        _ => None,
+    }
+}
+
 // QUEUE Q-094 phase 2 (native KiCad projects, schematic reading): the two-sheet KiCad project written beside
 // the sample (install_steps.json fixtures) opens by path; Projects shows the project file, both sheets and the
 // format in the status bar; the root sheet draws; a click on R1 / R4 shows the part in Properties; Project ›
@@ -1281,6 +1303,10 @@ pub(super) fn kicad_pcb(arg: &str) -> Option<Vec<(String, Step)>> {
         ),
         k("demo.kicad_pcb tab open", Step::WaitTab(pcb.clone())),
         k(
+            "Messages: the file has no layer stack-up, default values are used",
+            Step::WaitContains(c("no layer stack-up in the file")),
+        ),
+        k(
             "layer bar: the file's own layer names",
             Step::WaitLabel(c("Edge.Cuts"), 1),
         ),
@@ -1291,6 +1317,7 @@ pub(super) fn kicad_pcb(arg: &str) -> Option<Vec<(String, Step)>> {
             "board: click the via at (118, 64) mm",
             Step::ClickWorld(pcb.clone(), vx, vy),
         ),
+        k("pick list › the via", Step::ClickContains(c("Via "))), // Q-397: tracks end in it
         k("Properties shows Via", Step::WaitLabel(c("Via"), 1)),
         k(
             "board: click the track from J1 at (106, 57.46) mm",
@@ -1796,6 +1823,7 @@ pub(super) fn kicad_glued(arg: &str) -> Option<Vec<(String, Step)>> {
             "board: click the via at (118, 64) mm",
             Step::ClickWorld(pcb.clone(), vx, vy),
         ),
+        k("pick list › the via", Step::ClickContains(c("Via "))), // Q-397: tracks end in it
         k("Properties shows Via", Step::WaitLabel(c("Via"), 1)),
         k(
             "drag the via 2 mm down (document modified)",

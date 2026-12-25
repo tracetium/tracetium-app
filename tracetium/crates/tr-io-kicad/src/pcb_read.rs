@@ -15,6 +15,8 @@
 //! are read in a simplified form are counted in [`BoardFile::approximated`].
 
 use crate::num::{decimal, mm_to_coord};
+use crate::pcb_stack::{read_stackup, BoardThickness};
+use crate::range::{reach, MAX_REACH};
 use crate::sexpr::{Doc, Node, ParseError};
 use std::collections::{BTreeMap, HashMap};
 use tr_model::units::{Coord, Point, UNITS_PER_MM};
@@ -59,6 +61,9 @@ pub struct BoardFile {
     pub kept: Vec<(String, usize)>,
     /// What was read in a simplified form (what → count), for the open report and the tests.
     pub approximated: Vec<(String, usize)>,
+    /// What of the layer stack-up is not in the file or could not be used, and what the model has instead: one
+    /// sentence each, for the user. Empty when the whole stack-up came from the file.
+    pub stack_notes: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -68,12 +73,15 @@ pub enum ReadError {
     NotBoard(String),
     /// Written by a release older than 6.0 (version token found).
     TooOld(u32),
+    /// A position or size beyond [`crate::range::MAX_COORD`] (the sentence which one).
+    OutOfRange(String),
 }
 
 impl std::fmt::Display for ReadError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             ReadError::Parse(e) => write!(f, "{e}"),
+            ReadError::OutOfRange(e) => write!(f, "the file is damaged – {e}"),
             ReadError::NotBoard(r) => {
                 write!(f, "not a KiCad board (the file starts with \"{r}\")")
             }
@@ -251,8 +259,8 @@ impl Frame {
         let (s, c) = self.sc;
         let (lx, ly) = (x as f64, -y as f64);
         Point::new(
-            self.at.x + (lx * c - ly * s).round() as Coord,
-            self.at.y + (lx * s + ly * c).round() as Coord,
+            self.at.x + reach(lx * c - ly * s),
+            self.at.y + reach(lx * s + ly * c),
         )
     }
 }
@@ -298,13 +306,13 @@ pub fn arc_three(s: Point, m: Point, e: Point) -> Option<(Point, Coord, bool)> {
     let ux = (cy * b2 - by * c2) / d;
     let uy = (bx * c2 - cx * b2) / d;
     let r = (ux * ux + uy * uy).sqrt();
+    // so flat that it is a straight line at any size a board can have
+    if r > MAX_REACH as f64 {
+        return None;
+    }
     // cross of (m − s) and (e − m): positive = counter-clockwise turn
     let ccw = bx * (cy - by) - by * (cx - bx) > 0.0;
-    Some((
-        Point::new(s.x + ux.round() as Coord, s.y + uy.round() as Coord),
-        r.round() as Coord,
-        ccw,
-    ))
+    Some((Point::new(s.x + reach(ux), s.y + reach(uy)), reach(r), ccw))
 }
 
 fn angle_of(c: Point, p: Point) -> f64 {
@@ -478,7 +486,7 @@ impl<'a> Reader<'a> {
             },
             "circle" => {
                 if let (Some(c), Some(e)) = (p("center"), p("end")) {
-                    let r = (((e.x - c.x) as f64).hypot((e.y - c.y) as f64)).round() as Coord;
+                    let r = reach(((e.x - c.x) as f64).hypot((e.y - c.y) as f64));
                     if self.filled(n, false) {
                         let id = self.b.add_region(
                             layer,
@@ -645,8 +653,8 @@ impl<'a> Reader<'a> {
         let (s, c) = angle.to_radians().sin_cos();
         let anchor = fr.pt(x, y);
         let pos = Point::new(
-            anchor.x + (dx * c - dy * s).round() as Coord,
-            anchor.y + (dx * s + dy * c).round() as Coord,
+            anchor.x + reach(dx * c - dy * s),
+            anchor.y + reach(dx * s + dy * c),
         );
         self.note("text anchor estimated from the character count");
         let id = self.b.add_text(layer, pos, h, value);
@@ -1169,11 +1177,10 @@ pub fn read_pcb_bytes(name: &str, bytes: Vec<u8>) -> Result<BoardFile, ReadError
     if version < MIN_PCB_VERSION {
         return Err(ReadError::TooOld(version));
     }
+    crate::range::check(root, src).map_err(ReadError::OutOfRange)?;
     let layers = Layers::read(root, src);
-    let thickness = root
-        .child(src, "general")
-        .and_then(|g| mm_child(g, src, "thickness"))
-        .unwrap_or(16 * UNITS_PER_MM / 10);
+    let total = BoardThickness::read(root, src, layers.copper);
+    let thickness = total.divided;
     let mut b = BoardBuilder::new(layers.copper, thickness);
     b.name(name);
     // the stack: copper layers under the file's own names; the other layers the model shows as mechanical
@@ -1193,6 +1200,16 @@ pub fn read_pcb_bytes(name: &str, bytes: Vec<u8>) -> Result<BoardFile, ReadError
             }
         }
     }
+    let stack_notes = read_stackup(
+        root,
+        src,
+        |name| match layers.get(name) {
+            Some(Layer::Copper(i)) => Some(i),
+            _ => None,
+        },
+        &total,
+        &mut stack,
+    );
     stack.mechanical = layers
         .rows
         .iter()
@@ -1337,6 +1354,7 @@ pub fn read_pcb_bytes(name: &str, bytes: Vec<u8>) -> Result<BoardFile, ReadError
         layers: layers.rows,
         kept,
         approximated: approx.into_iter().collect(),
+        stack_notes,
         doc,
     })
 }

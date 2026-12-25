@@ -90,6 +90,7 @@ pub(crate) fn differences(b: &SchObject, e: &SchObject) -> Changes {
         show_name,
         show_designator,
         locked,
+        half_lock,
         param_name_shown,
         style,
         props,
@@ -151,7 +152,7 @@ pub(crate) fn differences(b: &SchObject, e: &SchObject) -> Changes {
 
     let is_one_of = |list: &[&str], key: &str| list.iter().any(|k| k.eq_ignore_ascii_case(key));
     let mut keys: Vec<String> = Vec::new();
-    let mut lock = b.locked != *locked;
+    let mut lock = (b.locked, b.half_lock) != (*locked, *half_lock);
     for (key, _) in b.props.0.iter().chain(&props.0) {
         if b.props.get(key) == props.get(key) || keys.iter().any(|k| k.eq_ignore_ascii_case(key)) {
             continue;

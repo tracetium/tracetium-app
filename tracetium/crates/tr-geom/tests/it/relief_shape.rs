@@ -88,7 +88,7 @@ fn fill(rot: f64, style: f64, rs: ReliefShape, frame: SpokeFrame) -> Fill {
     let opts = PourOpts {
         tol: UM,
         smd_connect: mode,
-        relief_angle: style,
+        relief_angles: tr_geom::pour::ReliefAngles::all(style),
         spoke_frame: frame,
         relief_shape: rs,
         ..PourOpts::default()
@@ -289,7 +289,7 @@ fn random_rect_reliefs_connect_in_the_refeda_form() {
         );
         let opts = PourOpts {
             tol: 2 * UM,
-            relief_angle: angle,
+            relief_angles: tr_geom::pour::ReliefAngles::all(angle),
             spoke_frame: SpokeFrame::Pad,
             relief_shape: ReliefShape::REFEDA,
             ..PourOpts::default()

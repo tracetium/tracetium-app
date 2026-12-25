@@ -67,6 +67,8 @@ pub struct Prefs {
     /// Edit › Reset Designators on Paste (QUEUE Q-341): pasted schematic parts get `<prefix>?`. Default off: a pasted
     /// copy keeps its designator as before (the installed check kicad_paste relies on it, plan gate A0).
     pub reset_designators_on_paste: bool,
+    /// Tools › Cross Select Mode (QUEUE Q-233, [`crate::cross_select`]).
+    pub cross_select: bool,
 }
 
 impl Default for Prefs {
@@ -81,6 +83,7 @@ impl Default for Prefs {
                 .collect(),
             part_suffix: Default::default(),
             reset_designators_on_paste: false,
+            cross_select: false,
         }
     }
 }
@@ -653,6 +656,10 @@ impl TracetiumApp {
                     if self.autosave.prefs.autosave_minutes != m {
                         self.autosave.last = None; // the new interval counts from now
                     }
+                    // what a menu switched while the window was open stays
+                    let now = &self.autosave.prefs;
+                    w.prefs.cross_select = now.cross_select;
+                    w.prefs.reset_designators_on_paste = now.reset_designators_on_paste;
                     self.autosave.prefs = w.prefs;
                     tr_model::sch::set_part_suffix_style(self.autosave.prefs.part_suffix);
                     ui.ctx().request_repaint();
@@ -845,6 +852,7 @@ mod tests {
             autosave_minutes: 0.5,
             harness_libraries: vec!["/x/Syn.TrHlib".into()],
             reset_designators_on_paste: true,
+            cross_select: true,
             ..Prefs::default()
         };
         p.save(&d).unwrap();

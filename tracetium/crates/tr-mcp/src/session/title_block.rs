@@ -124,8 +124,8 @@ pub(super) fn fill_title_block(app: &mut TracetiumApp, args: &Value) -> ToolResu
         let why = if title_block(&ed.sheet) == TitleBlock::Off {
             "shows no Standard title block – there is nothing to fill"
         } else {
-            "has a title block whose field positions are not known: only the Standard block of an A4 sheet with its \
-             border on is supported"
+            "has a title block whose field positions are not known: only the Standard block is supported, on \
+             a standard sheet size or a custom one without a stored standard size"
         };
         return Err(ToolError::new("invalid", format!("{doc} {why}"))
             .hint("place_text puts a text such as =Title at a point you choose"));

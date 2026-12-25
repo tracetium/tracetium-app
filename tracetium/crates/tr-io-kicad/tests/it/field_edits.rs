@@ -5,7 +5,7 @@ use std::path::Path;
 use tr_edit::SheetEditor;
 use tr_io_kicad::sch_read::{read_sch_bytes, SheetFile};
 use tr_io_kicad::sch_write::{patch, Patched};
-use tr_model::sch::{PinElectrical, SchId, SchKind, SchObject, Sheet};
+use tr_model::sch::{HalfLock, PinElectrical, SchId, SchKind, SchObject, Sheet};
 use tr_model::units::Point;
 
 const FOLDERS: [&str; 4] = ["demo7", "demo10", "inst7", "inst10"];
@@ -316,7 +316,7 @@ type Edit = (&'static str, fn(&mut SchObject));
 /// refused, or named in a note. Before, a renamed field or an edited pin counted as saved with nothing written.
 #[test]
 fn no_changed_member_of_any_object_is_lost_without_a_word() {
-    let edits: [Edit; 27] = [
+    let edits: [Edit; 28] = [
         ("location", |o| o.location.x += 12_700),
         ("corner", |o| o.corner = Some(Point::new(1, 1))),
         ("points", |o| o.points.push(Point::new(1, 1))),
@@ -348,6 +348,7 @@ fn no_changed_member_of_any_object_is_lost_without_a_word() {
             o.param_name_shown = !o.param_name_shown
         }),
         ("locked", |o| o.locked = !o.locked),
+        ("half_lock", |o| o.half_lock = Some(HalfLock::Name)),
         ("style", |o| o.style += 1),
         ("props", |o| o.props.set("Alignment", "2")),
     ];

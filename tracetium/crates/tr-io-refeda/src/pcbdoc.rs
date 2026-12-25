@@ -16,6 +16,14 @@ use tr_model::shape::{ArcEdge, Contour, Shape, Vertex};
 use tr_model::units::{from_refeda, mil, to_refeda, Coord, Point};
 use tr_model::{Board, BoardBuilder, ComponentId, NetId};
 
+#[path = "pcbdoc_board_regions.rs"]
+mod board_regions;
+#[path = "pcbdoc_pad_sides.rs"]
+mod pad_sides;
+
+use board_regions::{board_region_ring, wider_than};
+use pad_sides::{mask_sides, through_hole_paste};
+
 /// Statistics of one read (counts per kind, skipped records) – for oracle tests and the Messages panel.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PcbReadStats {
@@ -35,6 +43,8 @@ pub struct PcbReadStats {
     /// Design rules read (tr-model 0.4.0).
     pub rules: usize,
     pub skipped: Vec<String>,
+    /// Values the file does not state or that could not be used, one sentence each; no object is lost by them.
+    pub notes: Vec<String>,
     /// Records of the `BoardRegions` stream (Q-043 spec §11a): 1 on an ordinary board (the board shape, flattened), more
     /// on a rigid-flex board – there the board shape commands are disabled; 0 = the file has no such stream.
     pub board_regions: usize,
@@ -88,8 +98,7 @@ fn pour_settings(p: &Props) -> PourSettings {
         connect: None,
         clearance: None,
         outline_width: length(p.get("TRACKWIDTH").unwrap_or("8mil")),
-        // corpus: POUROVER=TRUE ↔ POUROVERSTYLE=1, FALSE ↔ 2; 0 was never seen – ASSUMPTION (UNVERIFIED, Q-099):
-        // it is the third state "Don't Pour Over Same Net Objects"
+        // measured: POUROVERSTYLE 0 / 1 / 2 with POUROVER FALSE / TRUE / FALSE; 0 = "Don't Pour Over Same Net Objects"
         clear_same_net_pours: !p.flag("POUROVER") && p.get("POUROVERSTYLE") == Some("0"),
         // corpus: the key is `TRUE` or absent (Q-099 spec §2)
         neck_from_rule: p.flag("NECKWIDTHFROMRULE"),
@@ -158,6 +167,17 @@ fn bin_records(data: &[u8]) -> Vec<(u8, &[u8])> {
         i = end;
     }
     out
+}
+
+/// Do the records of [`bin_records`] fill the stream? A last one that is cut off, also within its first 5 bytes, does
+/// not.
+pub(crate) fn records_whole(data: &[u8]) -> bool {
+    let mut at = 0usize;
+    while let Some(n) = data.get(at..).and_then(|d| d.get(1..5)) {
+        let n = u32::from_le_bytes([n[0], n[1], n[2], n[3]]) as usize;
+        at = at.saturating_add(5).saturating_add(n);
+    }
+    at == data.len()
 }
 
 fn u16_at(b: &[u8], o: usize) -> u16 {
@@ -542,6 +562,7 @@ fn stack_from_board(p: &Props) -> (Stackup, HashMap<u8, u8>) {
             mechanical_names,
             mechanical_kinds,
             solder_mask,
+            finished_thickness: None,
         },
         map,
     )
@@ -767,6 +788,17 @@ fn pad_expansion(value: i32, mode: u8) -> tr_model::Expansion {
     }
 }
 
+/// Byte of the pad geometry block that switches a manual paste of a through-hole pad (bits [`PASTE_TOP`],
+/// [`PASTE_BOTTOM`]) and says whether its value counts: bit 2 set or bit 1 clear, and bit 4 clear – else the value is
+/// 0. Measured in the reference tool 26.10.1 for all values 0–31. With the paste from the rules the byte has no say.
+pub(crate) const PAD_PASTE_SWITCH: usize = 185;
+pub(crate) const PASTE_TOP: u8 = 0x08;
+pub(crate) const PASTE_BOTTOM: u8 = 0x10;
+
+/// Flag byte "the bottom side has its own solder value" of a through-hole pad's geometry block; the value follows it.
+/// Shorter records have neither.
+pub(crate) const PAD_BOTTOM: usize = 120;
+
 /// Head flag of a polygon pour's track that runs along the pour's border (N-051, measured: border 0x000E, hatch
 /// 0x000C).
 pub(crate) const POUR_OUTLINE_FLAG: u16 = 0x0002;
@@ -850,12 +882,31 @@ pub fn read_pcbdoc_mapped(
         &board_p,
         stream(&mut comp, "/DrillManager/Data").as_deref(),
     ));
+    let region_data = stream(&mut comp, "/BoardRegions/Data").unwrap_or_default();
+    let region_recs = bin_records(&region_data);
     let mut st = PcbReadStats {
-        board_regions: stream(&mut comp, "/BoardRegions/Data")
-            .map(|d| bin_records(&d).len())
-            .unwrap_or(0),
+        board_regions: region_recs.len(),
         ..Default::default()
     };
+    // all or none: a missing region would make the copper on it lie outside the board
+    let regions = region_recs.iter().map(|(_, r)| board_region_ring(r));
+    match regions.collect::<Option<Vec<Contour>>>() {
+        // several regions are joined to one shape; the overlay of the rule check holds about a metre
+        Some(regions) if regions.len() > 1 && wider_than(&regions, tr_model::units::mm(1000.0)) => {
+            (st.skipped).push("board regions (over 1 m wide; the board outline is used)".into());
+        }
+        Some(regions) if records_whole(&region_data) => {
+            b.board_regions(regions);
+        }
+        _ => (st.skipped).push("board regions (malformed; the board outline is used)".into()),
+    }
+    // the u16 at 14..16 of a region's head counts its holes; RefEDA itself stores none here but respects one (Q-224)
+    if region_recs
+        .iter()
+        .any(|(_, r)| r.len() > 15 && u16_at(r, 14) != 0)
+    {
+        (st.skipped).push("hole in a board region (not read)".into());
+    }
     let mut map = SourceMap {
         copper: copper.clone(),
         ..Default::default()
@@ -1334,7 +1385,11 @@ pub fn read_pcbdoc_mapped(
             // <= PAD_NO_OPENING means RefEDA writes no paste (41 pads) / no mask opening (18 pads) for that pad,
             // whatever the rule; other values keep the rule-driven expansion (unchanged)
             if g.len() >= 103 {
-                p.paste_mask = pad_expansion(i32_at(g, 86), g[101]);
+                p.paste_mask = if h.layer == 74 {
+                    through_hole_paste(g, &mut st.skipped)
+                } else {
+                    pad_expansion(i32_at(g, 86), g[101])
+                };
                 p.solder_mask = pad_expansion(i32_at(g, 90), g[102]);
             } else if g.len() >= 94 {
                 if i32_at(g, 86) <= PAD_NO_OPENING {
@@ -1355,6 +1410,9 @@ pub fn read_pcbdoc_mapped(
                 h.flags & VIA_TENTED_TOP != 0,
                 h.flags & VIA_TENTED_BOTTOM != 0,
             );
+            if h.layer == 74 {
+                p.read_sides = mask_sides(g, p, (tt, tb));
+            }
             if g.get(102) == Some(&2) {
                 apply_pad_tenting(p, h.layer, tt, tb, &mut st.skipped);
             } else if p.solder_mask == tr_model::Expansion::FromRules {
@@ -1570,11 +1628,18 @@ pub fn read_pcbdoc_mapped(
         }
         // Q-143: KIND 4 = Cavity with its depth in CAVITYHEIGHT (RefEDA 26 measured, refeda-session Item 6h:
         // eRegionKind_Cavity 4, `CAVITYHEIGHT=20mil` / `12.5mil`, the key written on every region, `0mil` default)
+        // Q-224 (RefEDA 26 measured): RefEDA stores a board cut-out as `KIND=0` with `ISBOARDCUTOUT=TRUE`, layer byte
+        // Keep-Out and `V7_LAYER=MULTILAYER`; it takes `KIND=3` alone as one too. Its layer here is Multi-Layer.
         let kind = match props.get_i64("KIND").unwrap_or(0) {
+            _ if props.flag("ISBOARDCUTOUT") => RegionKind::BoardCutout,
             1 => RegionKind::PolygonCutout,
             3 => RegionKind::BoardCutout,
             4 => RegionKind::Cavity,
             _ => RegionKind::Copper,
+        };
+        let layer = match kind {
+            RegionKind::BoardCutout if layer == Layer::KeepOut => Layer::MultiLayer,
+            _ => layer,
         };
         let id = b.add_region(layer, shape, kind, net(h.net));
         if let Some(x) = b.region_mut(id) {
@@ -1714,6 +1779,8 @@ pub fn read_pcbdoc_mapped(
             let p = parse_props(&d[i + 6..end]);
             i = end;
             let before = b.board().rules().len();
+            let ignored = tr_model::rule_record::ignored_connect_options(&p.0);
+            st.skipped.extend(ignored.into_iter().map(String::from));
             let id = b.add_rule_record(Some(ordinal), p.0);
             map.rules.push(id);
             // via / pad tenting of a SolderMaskExpansion rule (applied below)
@@ -2964,12 +3031,12 @@ mod tests {
     use crate::records::parse_props;
 
     /// QUEUE Q-099: the keys of a `Polygons6` record behind the three Pour Over states, Obey Rules and the hatch
-    /// modes. POUROVERSTYLE=0 and the spellings Horizontal / Vertical are UNVERIFIED (never seen, never written).
+    /// modes. POUROVERSTYLE 0 / 1 / 2 is measured; the spellings Horizontal / Vertical are UNVERIFIED (never seen).
     #[test]
     fn pour_settings_pour_over_obey_rules_hatch_modes() {
         use tr_model::{HatchMode, PourOver};
         let st = |t: &str| pour_settings(&parse_props(t.as_bytes()));
-        // the two pairs of the corpus
+        // the three measured pairs (0 below)
         assert_eq!(
             st("|POUROVER=TRUE|POUROVERSTYLE=1").pour_over(),
             PourOver::AllSameNetObjects

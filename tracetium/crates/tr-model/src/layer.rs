@@ -182,6 +182,26 @@ pub struct Stackup {
     /// dielectrics; RefEDA's IPC-2581 `Stackup` counts it (overall thickness incl. both coats – oracle refout, 3 boards).
     #[serde(default)]
     pub solder_mask: [Option<MaskCoat>; 2],
+    /// The thickness of the finished board as the source file states it, apart from its layers (KiCad's general
+    /// board thickness, solder mask included). `None` = the file states none. Use [`Stackup::board_thickness`].
+    #[serde(default)]
+    pub finished_thickness: Option<Coord>,
+}
+
+/// εr of a dielectric whose source file states none: no solid has 1.
+pub const UNSET_DK: f64 = 1.0;
+/// Loss tangent of a dielectric whose source file states none: no real material has 0.
+pub const UNSET_DF: f64 = 0.0;
+
+/// The relative permittivity stored as `dk` when it is a real one, `None` when it is not set ([`UNSET_DK`]) or
+/// damaged. What leaves the program (files, tables) shows a value only then.
+pub fn known_dk(dk: f64) -> Option<f64> {
+    (dk.is_finite() && dk > UNSET_DK).then_some(dk)
+}
+
+/// The loss tangent stored as `df` when it is a real one, as [`known_dk`].
+pub fn known_df(df: f64) -> Option<f64> {
+    (df.is_finite() && df > UNSET_DF).then_some(df)
 }
 
 /// A solder-mask coating of one board side.
@@ -243,6 +263,7 @@ impl Stackup {
             mechanical_names: Default::default(),
             mechanical_kinds: Default::default(),
             solder_mask: [None, None],
+            finished_thickness: None,
         }
     }
 
@@ -305,6 +326,12 @@ impl Stackup {
                 .unwrap_or_else(|| l.default_name(0)),
             _ => l.default_name(self.copper_count()),
         }
+    }
+
+    /// The thickness a manufacturer is told: the finished thickness of the source file, else the sum of the layers.
+    /// Geometry (3D, depth of holes) uses [`Stackup::thickness`].
+    pub fn board_thickness(&self) -> Coord {
+        self.finished_thickness.unwrap_or_else(|| self.thickness())
     }
 
     /// Total thickness of all entries.
