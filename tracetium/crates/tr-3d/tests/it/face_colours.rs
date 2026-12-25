@@ -78,3 +78,25 @@ ENDSEC;END-ISO-10303-21;";
     assert_eq!(coloured.len(), 3);
     assert!(coloured.iter().all(|p| p[2] == 0.0), "{coloured:?}");
 }
+
+/// Two solids over the same faces share one mesh even when their shells list
+/// the faces in a different order: every face still shows its own colour.
+#[test]
+fn shared_mesh_with_the_faces_in_another_order() {
+    let text = "ISO-10303-21;HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AUTOMOTIVE_DESIGN'));ENDSEC;DATA;\
+#1=CARTESIAN_POINT('',(0.,0.,0.));#2=CARTESIAN_POINT('',(1.,0.,0.));#3=CARTESIAN_POINT('',(0.,1.,0.));#4=CARTESIAN_POINT('',(0.,0.,1.));\
+#5=POLY_LOOP('',(#1,#3,#2));#6=POLY_LOOP('',(#1,#2,#4));#7=POLY_LOOP('',(#2,#3,#4));#8=POLY_LOOP('',(#3,#1,#4));\
+#9=FACE_OUTER_BOUND('',#5,.T.);#10=FACE_OUTER_BOUND('',#6,.T.);#11=FACE_OUTER_BOUND('',#7,.T.);#12=FACE_OUTER_BOUND('',#8,.T.);\
+#13=FACE('',(#9));#14=FACE('',(#10));#15=FACE('',(#11));#16=FACE('',(#12));\
+#17=CLOSED_SHELL('',(#13,#14,#15,#16));#18=FACETED_BREP('',#17);#19=CLOSED_SHELL('',(#16,#15,#14,#13));#20=FACETED_BREP('',#19);\
+ENDSEC;END-ISO-10303-21;";
+    let red = [1.0, 0.0, 0.0];
+    let (m, cov) = tessellate(&styled(text, 13, red, 100), &MeshOptions::default()).unwrap();
+    assert_eq!(cov.bodies, 2);
+    let coloured: Vec<_> = (0..m.positions.len())
+        .filter(|&i| m.colors[i] == red)
+        .map(|i| m.positions[i])
+        .collect();
+    assert_eq!(coloured.len(), 6);
+    assert!(coloured.iter().all(|p| p[2] == 0.0), "{coloured:?}");
+}

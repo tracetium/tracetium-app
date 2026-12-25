@@ -1654,7 +1654,9 @@ pub fn tessellate_parsed(
                     .or_else(|| colours.get(&b.shell))
                     .copied()
                     .unwrap_or(DEFAULT_COLOR);
-                paint_faces(&mut m, &face_colours(f, b.shell, &colours), c);
+                // the marks count along the face list of the shell that was meshed
+                let meshed = bs[leader[i]].shell;
+                paint_faces(&mut m, &face_colours(f, meshed, &colours), c);
                 mesh.append(&m);
             }
             Err(e) => {
