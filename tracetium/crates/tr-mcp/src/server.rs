@@ -26,7 +26,7 @@ pub struct Server {
     /// The last tool call in one line: "<tool> – <result text>" (shown to the user by the host).
     pub last_call: Option<String>,
     /// A call whose answer comes in a later frame: its request id and what it waits for (a `get_image` call waits
-    /// for the window's frame, a `dfm_check` and a calculation of the power analysis for their worker – Q-151). While
+    /// for the window's frame, a `dfm_check` and a calculation of the power analysis for their worker). While
     /// it waits no other request is taken (answers keep the order of the requests).
     pub pending: Option<(Value, Pending)>,
     /// Long checks answer from a later frame instead of blocking the window (set by the pump; a bare server – tests,
