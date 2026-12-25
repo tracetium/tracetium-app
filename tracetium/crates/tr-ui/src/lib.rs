@@ -6488,6 +6488,7 @@ impl TracetiumApp {
         std::fs::write(dir.join("checks/validate.txt"), erc.join("\n") + "\n")
             .map_err(|e| io(e, &dir))?;
         let mut outputs = 0usize;
+        let mut past_outline = Vec::new();
         if let Some(b) = &board {
             self.design_rule_check(b);
             let drc = self.messages.clone();
@@ -6518,7 +6519,9 @@ impl TracetiumApp {
                         .join(format!("Project Outputs for {prj_name}"))
                         .join(k.folder())
                 });
-                for f in self.generate_outputs(b, k) {
+                let files = self.generate_outputs(b, k);
+                order::keep_outline_warnings(&mut past_outline, &self.messages);
+                for f in files {
                     let rel = gen_dir
                         .as_ref()
                         .and_then(|g| f.strip_prefix(g).ok())
@@ -6550,6 +6553,7 @@ impl TracetiumApp {
                 .iter()
                 .map(|(k, n)| format!("[Info] release check {k}: {n}")),
         );
+        msgs.extend(past_outline);
         self.messages = msgs;
         Ok(zip)
     }
@@ -6681,6 +6685,7 @@ impl TracetiumApp {
         ) {
             let name = cur_variant.as_ref().map_or("", |v| v.name.as_str());
             extra_msgs.extend(order::paste_note(board, &variant, name));
+            extra_msgs.extend(order::outline_warning(board));
         }
         let files: Vec<tr_out::OutFile> = match kind {
             OutputKind::Gerber => {
@@ -7102,6 +7107,7 @@ impl TracetiumApp {
                         };
                         written.extend(self.generate_outputs(b, k));
                         notes.extend(order::paste_notes_of(&self.messages, &o.name));
+                        order::keep_outline_warnings(&mut notes, &self.messages);
                         self.outjob_pnp = None;
                         self.outjob_naming = None;
                         self.outjob_gerber_x2 = false;
@@ -21312,6 +21318,23 @@ pub fn rule_kind_name(k: &tr_model::RuleKind) -> &'static str {
     }
 }
 
+/// [`rule_value`] of a rule with what its record says beyond the kind: the bottom's own mask expansion, and a paste
+/// expansion in percent of the area, which replaces the length.
+pub fn rule_text(r: &tr_model::Rule) -> String {
+    let value = rule_value(&r.kind);
+    if let Some(percent) = r.paste_percent() {
+        return format!("{percent} % of the pad's area");
+    }
+    if let tr_model::RuleKind::SolderMaskExpansion { expansion } = r.kind {
+        let bottom = r.mask_value_on(tr_model::Side::Bottom);
+        if bottom != expansion {
+            let mm = tr_model::units::to_mm(bottom);
+            return format!("{value}, bottom {mm:.4} mm");
+        }
+    }
+    value
+}
+
 /// Main value(s) of a rule as a short sentence, lengths in mm (the Value column of the rules editor's lists and the
 /// `value` of the MCP tool get_rules). Every kind has its own arm – a new kind does not compile without its sentence
 /// (Q-115) – and nothing is printed as debug text. A value whose meaning is UNVERIFIED is shown as stored ("usage
@@ -21718,8 +21741,6 @@ pub fn outjob_kind(kind: &str) -> Option<OutJobAction> {
     })
 }
 
-pub use tr_check::pour_view;
-
 /// Re-pour polygons with tr-geom (Tools › Polygon Pours): `only` = these polygons (others keep their fill), `None` =
 /// all, in pour order. Returns the board with the new fills (`Polygon::fill`) and the number of polygons poured.
 pub fn repour(
@@ -21729,7 +21750,7 @@ pub fn repour(
     // an outline-only pour (Fill Mode None) is poured solid – every clearance, cutout and connect rule applies – and
     // then cut down to the band along its outline (Q-043 spec §4.3); a shelved pour is not poured and has no copper
     let view = {
-        let mut v = tr_model::BoardBuilder::from_board(pour_view(board));
+        let mut v = tr_model::BoardBuilder::from_board(board.clone());
         let ids: Vec<tr_model::PolygonId> = v.board().polygons().iter().map(|p| p.id).collect();
         for id in ids {
             if let Some(p) = v.polygon_mut(id) {

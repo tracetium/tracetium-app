@@ -189,49 +189,6 @@ pub fn poured_board(board: &Board) -> (Board, HashMap<u64, PolygonId>) {
     (e.build(), owner)
 }
 
-/// Board copy used for pouring: every enabled `BoardOutlineClearance` rule whose first scope is a query that names
-/// object kinds (`IsPoly`, `IsElectrical` …) and is true for a polygon is given scope `All` – tr-geom resolves the
-/// board-edge rule with a net-only context, where such queries cannot be evaluated (without this a pour ignores the
-/// board-edge clearance of such a rule). Other rules are unchanged.
-pub fn pour_view(board: &Board) -> Board {
-    use tr_model::rules::{eval_query, ObjCtx, Scope};
-    let fix: Vec<tr_model::rules::Rule> = board
-        .rules()
-        .iter()
-        .filter(|r| r.enabled && matches!(r.kind, RuleKind::BoardOutlineClearance { .. }))
-        .filter(|r| match &r.scope1 {
-            Scope::Query(q) => {
-                let ctx = ObjCtx {
-                    net: None,
-                    classes: &[],
-                    layer: None,
-                    component: None,
-                    diff_pair: None,
-                };
-                eval_query(q, &ctx, None).is_none()
-                    && eval_query(q, &ctx, Some("Polygon")) == Some(true)
-            }
-            _ => false,
-        })
-        .cloned()
-        .collect();
-    if fix.is_empty() {
-        return board.clone();
-    }
-    let mut b = tr_model::BoardBuilder::from_board(board.clone());
-    for r in fix {
-        b.remove(r.id);
-        b.add_rule(
-            &r.name,
-            r.priority,
-            Scope::All,
-            r.scope2.clone(),
-            r.kind.clone(),
-        );
-    }
-    b.build()
-}
-
 /// The starved thermal reliefs of `board` (report option, [`BatchOptions::starved_thermals`]): every polygon is
 /// poured again by tr-geom on a scratch copy – the stored copper of the board says nothing about spokes – and the
 /// reliefs of the fresh pours (and of plane layers) are counted. A relief is listed when it keeps less than
@@ -249,10 +206,9 @@ pub fn starved_thermal_findings(board: &Board, percent: u32, parallel: bool) -> 
     if board.polygons().is_empty() && !planes {
         return Vec::new();
     }
-    let view = pour_view(board);
-    let mut g = tr_geom::model::from_model(&view);
-    let rule = tr_geom::model::ModelClearance::new(&view);
-    let mut scratch = tr_model::BoardBuilder::from_board(view);
+    let mut g = tr_geom::model::from_model(board);
+    let rule = tr_geom::model::ModelClearance::new(board);
+    let mut scratch = tr_model::BoardBuilder::from_board(board.clone());
     let mut cache = tr_geom::model::PourCache::new(tr_geom::model::PourCache::RECOMMENDED_TILE);
     cache.pour_all(&mut g, &mut scratch, &rule);
     let opts = CheckOpts {
@@ -297,14 +253,14 @@ fn clearance_and_edge(
     parallel: bool,
 ) -> (Vec<tr_geom::drc::Violation>, Vec<tr_geom::drc::Violation>) {
     let b = poured;
+    // the regions `poured_board` added are poured copper
+    let pieces = b.regions().iter().map(|r| r.id);
+    let added = pieces.filter(|id| board.region(*id).is_none()).min();
+    let pour_from = added.map_or(u64::MAX, |id| id.0);
     let mut v = Vec::new();
     if clearance {
         let mut rule = tr_geom::model::ModelClearance::new(b);
-        // the regions `poured_board` added are poured copper
-        let pieces = b.regions().iter().map(|r| r.id);
-        if let Some(id) = pieces.filter(|id| board.region(*id).is_none()).min() {
-            rule.pour_pieces_from(id.0);
-        }
+        rule.pour_pieces_from(pour_from);
         // tolerance: pour-arc resolution for poured copper, `pair_slack` for other pairs
         let arc_tol = pour_tolerance(board);
         let is_pour = |id: u64| matches!(b.kind_of(ObjectId(id)), Some(ObjKind::Region));
@@ -325,7 +281,7 @@ fn clearance_and_edge(
             .collect();
     }
     let e = if edge {
-        tr_geom::model::check_board_edge(g, b)
+        tr_geom::model::check_board_edge_poured(g, b, pour_from)
     } else {
         Vec::new()
     };
@@ -743,6 +699,44 @@ pub(crate) fn scans(
     out
 }
 
+/// What the copper clearance check leaves out: rules for objects of the same net, `ExistsOnLayer` of vias on a board
+/// with blind ones, and rules beyond the number the geometry takes.
+fn clearance_warnings(board: &Board) -> Vec<String> {
+    use tr_geom::model::MAX_CLEARANCE_RULES;
+    let (same, rest): (Vec<_>, Vec<_>) = board
+        .rules()
+        .iter()
+        .filter(|r| r.enabled && matches!(r.kind, RuleKind::Clearance { .. }))
+        .partition(|r| r.net_scope == tr_model::NetScope::SameNet);
+    let mut out: Vec<String> = same
+        .iter()
+        .map(|r| {
+            format!(
+                "Rule \"{}\" is for objects of the same net: not checked in this version",
+                r.name
+            )
+        })
+        .collect();
+    // on such a board the look-up does not know which layers a via is on
+    if !board.vias_span_all() {
+        let asks = |s: &tr_model::Scope| matches!(s, tr_model::Scope::Query(q) if q.to_ascii_lowercase().contains("existsonlayer"));
+        let of = rest.iter().filter(|r| asks(&r.scope1) || asks(&r.scope2));
+        out.extend(of.map(|r| {
+            format!(
+                "Rule \"{}\": ExistsOnLayer is not evaluated for vias, the board has blind or buried ones",
+                r.name
+            )
+        }));
+    }
+    if rest.len() > MAX_CLEARANCE_RULES {
+        out.push(format!(
+            "Clearance: {} rules are enabled, only the {MAX_CLEARANCE_RULES} with the highest priority are checked",
+            rest.len()
+        ));
+    }
+    out
+}
+
 /// The smaller land size of a pad: the smaller side of its top shape (a surface-mount pad: its one shape).
 fn pad_land(p: &tr_model::Pad) -> Option<Coord> {
     let shape = match &p.stack {
@@ -1146,6 +1140,11 @@ pub fn run_batch(
         )
     }));
 
+    // the board edge check is not ticked: poured copper past the outline is said anyway
+    if !outline {
+        res.warnings.extend(crate::past_outline::warning(board));
+    }
+
     stop_if_cancelled!("Connectivity, holes and widths");
     let geo = CheckOpts {
         keepouts: has(RuleType::Clearance),
@@ -1184,6 +1183,9 @@ pub fn run_batch(
 
     stop_if_cancelled!("Object limits");
     all.extend(scans(&ctx, &opts.types, &mut res.warnings));
+    if has(RuleType::Clearance) {
+        res.warnings.extend(clearance_warnings(board));
+    }
     all.extend(pad_hole_options(&ctx, opts));
     all.extend(crate::copper::copper_options(
         &ctx,

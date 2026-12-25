@@ -1,5 +1,5 @@
 //! More batch checks (spec Q-052 phase 2): the board-surface family – Silk To Solder Mask Clearance, Silk To Silk
-//! Clearance, Minimum Solder Mask Sliver – and Component Clearance.
+//! Clearance, Minimum Solder Mask Sliver, the silkscreen and texts in Board Outline Clearance – and Component Clearance.
 //!
 //! Silkscreen objects, solder-mask openings and component bodies become distance cores of tr-geom
 //! ([`tr_geom::dist::Core`]) on a coarse grid; every check is a scan over near pairs. What each check measures is
@@ -13,9 +13,15 @@
 use crate::batch::Ctx;
 use crate::violation::{mm_pair, Violation, ViolationKind};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use tr_geom::check::EDGE_SLACK;
 use tr_geom::dist::{core_distance, core_of, core_witness, Core, CoreKind};
+use tr_geom::model::EdgeChecker;
 use tr_geom::shape::{BBox, Pt, Shape};
-use tr_model::{Board, ComponentId, Coord, Layer, ObjKind, ObjectId, RuleKind, RuleType, Side};
+use tr_model::edge_clearance::{edge_gaps, has_edge_matrix};
+use tr_model::{
+    Board, ComponentId, Coord, Layer, ObjKind, ObjectId, PadShape, PadShapeKind, RuleKind,
+    RuleType, Side,
+};
 
 const TOL: Coord = tr_model::units::UNITS_PER_UM;
 const CELL: Coord = 2 * tr_model::units::UNITS_PER_MM;
@@ -271,6 +277,13 @@ fn text_items(b: &Board, t: &tr_model::Text, layer: Layer) -> Vec<Item> {
     out
 }
 
+/// The ink of the texts on the copper layer `l`.
+fn copper_texts(b: &Board, l: u8) -> Vec<Item> {
+    let layer = Layer::Copper(l);
+    let texts = b.texts().iter();
+    texts.flat_map(|t| text_items(b, t, layer)).collect()
+}
+
 /// The silkscreen of one side: drawn primitives and the ink of every shown text.
 fn silk(b: &Board, side: Side) -> Vec<Item> {
     let layer = Layer::Overlay(side);
@@ -301,31 +314,65 @@ fn outer_index(b: &Board, side: Side) -> u8 {
     }
 }
 
-/// A land grown by its mask expansion: the opening, and the copper that shows through it.
-fn grown(id: u64, copper: Core, exp: Coord) -> Item {
-    let mut open = copper.clone();
-    open.r = (open.r + exp as f64).max(0.0);
+/// The mask opening `open` of a pad or via, and the copper that shows through it: all of the `copper` when the opening
+/// `covers` it (reaches past it on every side), else the opening itself stands for the copper in it.
+fn opening(id: u64, open: Core, copper: Core, covers: bool) -> Item {
     let mut it = item(id, open);
-    // exposed copper: the copper itself, or the smaller opening when the mask covers the pad edge
-    it.exposed = Some(if exp >= 0 { copper } else { it.core.clone() });
+    it.exposed = Some(if covers { copper } else { it.core.clone() });
     it
 }
 
+/// `land` of `pad` grown by `grow`; `None` = a negative value closes the opening. Straight edges move in as far as round
+/// ones, except on lands with corners cut or shapes of their own, which keep their size.
+fn grown_land(pad: &tr_model::Pad, land: &PadShape, grow: Coord) -> Option<Core> {
+    let core = |s: &PadShape| {
+        let s = tr_geom::model::pad_shape(s, pad.position, pad.rotation);
+        core_of(&s, tol())
+    };
+    let (hx, hy, _) = land.half_extent();
+    if hx.min(hy) + grow <= 0 {
+        return None;
+    }
+    match land {
+        PadShape::Simple {
+            kind: kind @ (PadShapeKind::Rect | PadShapeKind::Round),
+            size_x,
+            size_y,
+            offset,
+        } if grow < 0 => Some(core(&PadShape::Simple {
+            kind: *kind,
+            size_x: size_x + 2 * grow,
+            size_y: size_y + 2 * grow,
+            offset: *offset,
+        })),
+        _ => {
+            let mut c = core(land);
+            c.r = (c.r + grow as f64).max(0.0);
+            Some(c)
+        }
+    }
+}
+
 fn pad_opening(b: &Board, p: &tr_model::Pad, side: Side) -> Option<Item> {
-    let shape = p.shape_on(outer_index(b, side), b.copper_count())?;
-    let exp = b.mask_expansion_on(p, side)?;
-    let s = tr_geom::model::pad_shape(shape, p.position, p.rotation);
-    Some(grown(p.id.0, core_of(&s, tol()), exp))
+    let (index, n) = (outer_index(b, side), b.copper_count());
+    let shape = p.shape_on(index, n)?;
+    let from = b.pad_mask_opening(p, side)?;
+    let open = grown_land(&from.0, from.0.shape_on(index, n)?, from.1)?;
+    let covers = b.mask_growth_past(p, side, &from) >= 0;
+    let copper = tr_geom::model::pad_shape(shape, p.position, p.rotation);
+    Some(opening(p.id.0, open, core_of(&copper, tol()), covers))
 }
 
 fn via_opening(b: &Board, v: &tr_model::Via, side: Side) -> Option<Item> {
-    let d = v.diameter_on(outer_index(b, side))?;
-    let exp = b.via_mask_expansion_on(v, side)?;
-    let s = Shape::Circle {
-        c: v.position,
-        r: d.max(v.hole) / 2,
+    let d = v.diameter_on(outer_index(b, side))?.max(v.hole);
+    let (land, exp) = b.via_mask_opening(v, side)?;
+    let from = match land {
+        std::borrow::Cow::Borrowed(_) => d,
+        std::borrow::Cow::Owned(_) => v.hole,
     };
-    Some(grown(v.id.0, core_of(&s, tol()), exp))
+    let core = |r: Coord| core_of(&Shape::Circle { c: v.position, r }, tol());
+    let r = from / 2 + exp;
+    (r > 0).then(|| opening(v.id.0, core(r), core(d / 2), r >= d / 2))
 }
 
 /// The solder-mask openings of one side: pads (copper shape grown by the pad's mask expansion; a tented pad has
@@ -647,6 +694,57 @@ fn silk_to_silk(
         ViolationKind::SilkToSilk,
         "Silk To Silk Clearance",
         Some(Layer::Overlay(side)),
+        found,
+        out,
+    );
+}
+
+/// **Board Outline Clearance** of the silkscreen and of copper texts: RefEDA checks both like other copper, with the
+/// distances of the object's kind (measured; mechanical layers, solder mask, paste and keep-outs are not checked).
+/// The rest of the copper is tr-geom's ([`tr_geom::model::check_board_edge`]), which has no texts. A rule without
+/// values per object kind (another format, the manufacturing check) is for copper alone. `ink` = what is on `layer`.
+fn ink_to_edge(
+    c: &Ctx,
+    layer: Layer,
+    ink: &Set,
+    rim: &EdgeChecker,
+    focus: Option<&BTreeSet<u64>>,
+    out: &mut Vec<(PairKey, Violation)>,
+) {
+    let copper = matches!(layer, Layer::Copper(_));
+    let ty = RuleType::BoardOutlineClearance;
+    let mut found = Found::new();
+    for id in ink.ids(focus) {
+        let row = c.facts.index_of(ObjectId(id));
+        let rule = row.and_then(|r| c.rules.rule_for(&ty, r).rule);
+        let rule = rule.and_then(|r| c.board.rules().get(r.id));
+        let Some(rule) = rule.filter(|r| copper || has_edge_matrix(r)) else {
+            continue;
+        };
+        let kind = match c.board.kind_of(ObjectId(id)) {
+            Some(ObjKind::Track) => "Track",
+            Some(ObjKind::Arc) => "Arc",
+            Some(ObjKind::Fill) => "Fill",
+            Some(ObjKind::Region) => "Region",
+            Some(ObjKind::Text) => "Text",
+            _ => continue,
+        };
+        let need = edge_gaps(rule, Some(kind));
+        // the whole line width of a text counts in the rules of RefEDA only
+        let box_text = has_edge_matrix(rule);
+        for it in ink.of(id) {
+            for e in rim.short_edges(&it.core, box_text && it.text, need, || EDGE_SLACK) {
+                let key = (id, e.edge);
+                keep(&mut found, key, e.actual, || e.at, rule, e.required);
+            }
+        }
+    }
+    rows(
+        c,
+        ty,
+        ViolationKind::BoardEdge,
+        "Board Outline Clearance",
+        Some(layer),
         found,
         out,
     );
@@ -1038,6 +1136,7 @@ fn distance_line(bodies: &Set, a: u64, b: u64) -> Option<(tr_model::Point, tr_mo
 pub(crate) struct Want {
     pub silk_to_mask: bool,
     pub silk_to_silk: bool,
+    pub edge: bool,
     pub sliver: bool,
     pub components: bool,
 }
@@ -1049,12 +1148,16 @@ impl Want {
         Want {
             silk_to_mask: has(&RuleType::SilkToSolderMaskClearance),
             silk_to_silk: has(&RuleType::SilkToSilkClearance),
+            edge: has(&RuleType::BoardOutlineClearance),
             sliver: has(&RuleType::MinimumSolderMaskSliver),
             components: has(&RuleType::ComponentClearance),
         }
     }
     pub(crate) fn any(&self) -> bool {
-        self.silk_to_mask || self.silk_to_silk || self.sliver || self.components
+        self.silkscreen() || self.sliver || self.components
+    }
+    fn silkscreen(&self) -> bool {
+        self.silk_to_mask || self.silk_to_silk || self.edge
     }
 }
 
@@ -1070,6 +1173,10 @@ pub(crate) struct Surface {
     silk: [Set; 2],
     open: [Set; 2],
     bodies: [Set; 2],
+    /// The texts on the copper layers, for the board edge.
+    labels: Vec<Set>,
+    /// The board edge silkscreen and texts are checked against (another edge is another [`Surface`]).
+    rim: Option<EdgeChecker>,
 }
 
 impl Surface {
@@ -1079,9 +1186,18 @@ impl Surface {
             silk: Default::default(),
             open: Default::default(),
             bodies: Default::default(),
+            labels: Vec::new(),
+            rim: want.edge.then(|| EdgeChecker::new(b)),
         };
+        if want.edge {
+            for l in 0..b.copper_count() {
+                let mut set = Set::default();
+                set.extend(copper_texts(b, l));
+                s.labels.push(set);
+            }
+        }
         for (i, side) in sides() {
-            if want.silk_to_mask || want.silk_to_silk {
+            if want.silkscreen() {
                 s.silk[i].extend(silk(b, side));
             }
             if want.silk_to_mask || want.sliver {
@@ -1117,13 +1233,21 @@ impl Surface {
     pub(crate) fn sync(&mut self, b: &Board, ids: &BTreeSet<u64>, comps: &BTreeSet<u64>) {
         for (i, side) in sides() {
             for id in ids {
-                if self.want.silk_to_mask || self.want.silk_to_silk {
+                if self.want.silkscreen() {
                     self.silk[i].remove(*id);
                     self.silk[i].extend(silk_one(b, *id, side));
                 }
                 if self.want.silk_to_mask || self.want.sliver {
                     self.open[i].remove(*id);
                     self.open[i].extend(opening_one(b, *id, side));
+                }
+            }
+        }
+        for (l, set) in self.labels.iter_mut().enumerate() {
+            for id in ids {
+                set.remove(*id);
+                if let Some(t) = b.texts().get(tr_model::TextId(*id)) {
+                    set.extend(text_items(b, t, Layer::Copper(l as u8)));
                 }
             }
         }
@@ -1138,6 +1262,11 @@ impl Surface {
                 }
             }
         }
+    }
+
+    /// Is the object a cut-out silkscreen and texts are checked against?
+    pub(crate) fn is_edge(&self, id: u64) -> bool {
+        self.rim.as_ref().is_some_and(|rim| rim.is_edge(id))
     }
 
     /// The objects that can be in a row with one of `focus`: everything within the largest gap of an enabled rule
@@ -1191,8 +1320,17 @@ impl Surface {
             if self.want.silk_to_silk && now.silk_to_silk {
                 silk_to_silk(c, side, &self.silk[i], focus, &mut out);
             }
+            if let Some(rim) = self.rim.as_ref().filter(|_| now.edge) {
+                let layer = Layer::Overlay(side);
+                ink_to_edge(c, layer, &self.silk[i], rim, focus, &mut out);
+            }
             if self.want.sliver && now.sliver && focus.is_none() {
                 mask_sliver(c, side, &self.open[i], &mut out);
+            }
+        }
+        if let Some(rim) = self.rim.as_ref().filter(|_| now.edge) {
+            for (l, set) in self.labels.iter().enumerate() {
+                ink_to_edge(c, Layer::Copper(l as u8), set, rim, focus, &mut out);
             }
         }
         if self.want.components && now.components {
@@ -1211,6 +1349,7 @@ impl Want {
         Want {
             silk_to_mask: has(&RuleType::SilkToSolderMaskClearance),
             silk_to_silk: has(&RuleType::SilkToSilkClearance),
+            edge: has(&RuleType::BoardOutlineClearance),
             sliver: has(&RuleType::MinimumSolderMaskSliver),
             components: has(&RuleType::ComponentClearance),
         }

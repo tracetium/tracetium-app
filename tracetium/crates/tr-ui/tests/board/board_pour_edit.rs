@@ -5,6 +5,7 @@
 //! fresh Repour All gives. The edited pour is saved and read back equal.
 use egui_kittest::Harness;
 use tr_model::units::{mil, mm, Point};
+use tr_model::{Board, BoardBuilder, Contour, Layer, PourSettings, Rect};
 use tr_ui::TracetiumApp;
 
 const DOC: &str = "Demo.PcbDoc";
@@ -540,5 +541,66 @@ fn held_handle_and_moved_pour_draw_the_copper_ghosted() {
         let (g, m, top) = state(&h);
         assert!(g.is_empty() && m == 0, "nothing ghosted after the release");
         assert_eq!(top, full, "the copper is back in the layer mesh");
+    }
+}
+
+/// Repour All and the repour after an edit read a board edge rule whose scope names object kinds with all its values
+/// (measured in RefEDA: a scope of `IsPolygon` alone counts at the outline and not at a cut-out, where the Clearance
+/// rule is left).
+#[test]
+fn pours_keep_the_values_of_an_edge_rule_whose_scope_names_kinds() {
+    let rect = |a: f64, b: f64, c: f64, d: f64| {
+        Contour::rect(Rect::new(Point::mil(a, b), Point::mil(c, d)))
+    };
+    let pairs = "ClearanceObj_Poly-ClearanceObj_OutlineEdge:440000;ClearanceObj_Poly-ClearanceObj_CutoutEdge:460000";
+    for (scope, want) in [
+        ("All", (44.0, 46.0)),
+        ("IsElectrical or IsPolygon", (44.0, 46.0)),
+        ("IsElectrical or IsPoly", (44.0, 46.0)),
+        ("IsPolygon", (44.0, 12.0)),
+    ] {
+        let mut b = Board::builder(2, mil(62.0));
+        b.pours_pass_edge(true);
+        b.outline(rect(0.0, 0.0, 2000.0, 1000.0));
+        b.add_cutout(rect(800.0, 300.0, 1200.0, 700.0));
+        for (kind, scope, gap, pairs) in [
+            ("BoardOutlineClearance", scope, "13mil", pairs),
+            ("Clearance", "All", "12mil", " "),
+        ] {
+            let raw = [
+                ("RULEKIND", kind),
+                ("NAME", kind),
+                ("ENABLED", "TRUE"),
+                ("PRIORITY", "1"),
+                ("SCOPE1EXPRESSION", scope),
+                ("SCOPE2EXPRESSION", "All"),
+                ("GAP", gap),
+                ("GENERICCLEARANCE", gap),
+                ("OBJECTCLEARANCES", pairs),
+            ];
+            b.add_rule_record(None, raw.map(|(k, v)| (k.into(), v.into())).to_vec());
+        }
+        let settings = PourSettings {
+            remove_dead_copper: false,
+            ..PourSettings::default()
+        };
+        let area = rect(-500.0, -500.0, 2500.0, 1500.0);
+        let p = b.add_polygon("P", Layer::Copper(0), area, None, settings);
+        let distances = |b: &Board| {
+            let fill = b.polygon(p).unwrap().fill.as_ref().unwrap();
+            let left = |c: &Contour| c.bbox().min.x as f64 / mil(1.0) as f64;
+            (left(&fill[0].outer), 800.0 - left(&fill[0].holes[0]))
+        };
+        let all = distances(&tr_ui::repour(b.board(), None).0);
+        let mut edit = BoardBuilder::from_board(b.board().clone());
+        tr_ui::pour_edit::repour_in(&mut edit, &[p]);
+        for (what, got) in [
+            ("Repour All", all),
+            ("after an edit", distances(edit.board())),
+        ] {
+            let near = |x: f64, y: f64| (x - y).abs() < 1.5;
+            let ok = near(got.0, want.0) && near(got.1, want.1);
+            assert!(ok, "{scope}, {what}: {got:?}, wanted {want:?}");
+        }
     }
 }

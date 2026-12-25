@@ -369,11 +369,14 @@ fn primitives_from_board_shape() {
     save_and_compare(&mut h, &dir);
 }
 
-/// Cavity kind (Q-109 I): a polygon cutout re-kinded to Cavity gives the pour its copper back (a cavity has no copper
-/// effect) in the same undo step, carries a Cavity Height, keeps no net; File › Save stores it (Q-143: `KIND=4` +
+/// Cavity kind (Q-109 I): a polygon cutout re-kinded to Cavity keeps the pour away by the clearance rule (Q-520,
+/// measured: as a region without a net) in the same undo step, moved it takes the gap along, deleted it gives the
+/// copper back; it carries a Cavity Height, keeps no net; File › Save stores it (Q-143: `KIND=4` +
 /// `CAVITYHEIGHT`, RefEDA measured) and the reopened file equals the model.
 #[test]
-fn cavity_kind_has_no_copper_effect_and_is_saved() {
+fn a_cavity_keeps_the_pour_away_and_is_saved() {
+    /// The clearance rule of the sample board (mil).
+    const GAP: f64 = 10.0;
     let (mut h, dir) = harness("cavity");
     let pour = board(&h)
         .polygons()
@@ -427,15 +430,34 @@ fn cavity_kind_has_no_copper_effect_and_is_saved() {
         (r.kind, r.net, r.cavity_height),
         (tr_model::RegionKind::Cavity, None, mil(12.5))
     );
-    assert!(
-        copper_at(&b, c),
-        "a cavity has no copper effect – the pour is whole again"
-    );
+    let beside = |mils: f64| c + Point::new(mm(2.0) + mil(mils), 0);
+    assert!(!copper_at(&b, c), "no copper in the cavity");
+    assert!(!copper_at(&b, beside(GAP - 0.5)), "nor within the rule");
+    assert!(copper_at(&b, beside(GAP + 1.0)), "copper beyond it");
     assert_eq!(
         lb(&mut h).ed.undo_depth(),
         depth + 1,
         "one step with its repour"
     );
+    // moved and deleted, each one step with its repour; Undo brings the copper back as it was
+    let fill = b.polygon(pour).unwrap().fill.clone();
+    for (what, by) in [("Move", Some(Point::new(mm(5.0), 0))), ("Delete", None)] {
+        lb(&mut h).ed.edit_with(what, move |b| match by {
+            Some(d) => b.translate(rid, d),
+            None => b.remove(rid).is_some(),
+        });
+        h.run();
+        h.run();
+        assert!(copper_at(&board(&h), c), "{what}: copper where it was");
+        if let Some(d) = by {
+            let near = c + d + Point::new(mm(2.0) + mil(GAP - 0.5), 0);
+            assert!(!copper_at(&board(&h), near), "the gap goes along");
+        }
+        assert_eq!(lb(&mut h).ed.undo_depth(), depth + 2, "{what}: one step");
+        assert!(lb(&mut h).ed.undo());
+        h.run();
+        assert_eq!(board(&h).polygon(pour).unwrap().fill, fill, "{what}");
+    }
     save_and_compare(&mut h, &dir);
     let (back, _) = tr_io_refeda::pcbdoc::read_pcbdoc(&dir.join(DOC)).unwrap();
     let cav: Vec<_> = back

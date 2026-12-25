@@ -853,10 +853,13 @@ fn mask_openings(
     let mut out: Vec<Vec<Profile>> = vec![];
     let mut grown = vec![];
     for pad in b.pads().iter() {
-        let Some(shape) = pad.shape_on(index, n) else {
+        if pad.shape_on(index, n).is_none() {
+            continue;
+        }
+        let Some((pad, e)) = b.pad_mask_opening(pad, side) else {
             continue;
         };
-        let Some(e) = b.mask_expansion_on(pad, side) else {
+        let Some(shape) = pad.shape_on(index, n) else {
             continue;
         };
         if let Some(g) = grown_land(shape, to_mm(e)) {
@@ -878,11 +881,11 @@ fn mask_openings(
         }
     }
     for v in b.vias().iter() {
-        let Some(d) = v.diameter_on(index) else {
+        // tr-model 0.6: tented / Expansion::None → None; rules resolved per side (IsVia, net, layer scopes)
+        let Some((v, e)) = b.via_mask_opening(v, side) else {
             continue;
         };
-        // tr-model 0.6: tented / Expansion::None → None; rules resolved per side (IsVia, net, layer scopes)
-        let Some(e) = b.via_mask_expansion_on(v, side) else {
+        let Some(d) = v.diameter_on(index) else {
             continue;
         };
         let r = to_mm(d) / 2.0 + to_mm(e);

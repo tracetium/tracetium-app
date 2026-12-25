@@ -486,15 +486,16 @@ pub struct CutoutWatch {
     primed: bool,
 }
 
+/// Is a region of this kind a hole in the pours around it?
+fn cuts_pours(kind: tr_model::RegionKind) -> bool {
+    use tr_model::RegionKind as K;
+    matches!(kind, K::PolygonCutout | K::BoardCutout | K::Cavity)
+}
+
 fn cutouts_now(b: &Board) -> Vec<CutoutSeen> {
     b.regions()
         .iter()
-        .filter(|r| {
-            matches!(
-                r.kind,
-                tr_model::RegionKind::PolygonCutout | tr_model::RegionKind::BoardCutout
-            )
-        })
+        .filter(|r| cuts_pours(r.kind))
         .map(|r| CutoutSeen {
             id: r.id,
             kind: r.kind,
@@ -505,8 +506,8 @@ fn cutouts_now(b: &Board) -> Vec<CutoutSeen> {
 }
 
 /// The poured pours a change of cutouts from `old` to `new` reaches: a polygon pour cutout cuts the pours of its
-/// own layer, a board cutout the pours of every layer (it keeps the board-edge clearance, so the reach is wider by
-/// [`EDGE_MARGIN_MM`]). Returns them with the area that changed.
+/// own layer, a cavity too, a board cutout the pours of every layer (the last two keep a clearance, so the reach is
+/// wider by [`EDGE_MARGIN_MM`]). Returns them with the area that changed.
 pub fn pours_at_cutouts(
     board: &Board,
     old: &[CutoutSeen],
@@ -528,7 +529,8 @@ pub fn pours_at_cutouts(
     let mut ids: Vec<PolygonId> = Vec::new();
     for c in &changed {
         let board_cut = c.kind == tr_model::RegionKind::BoardCutout;
-        let bb = outline_box(&c.shape.outer).inflate(if board_cut { margin } else { 0 });
+        let bare = c.kind == tr_model::RegionKind::PolygonCutout;
+        let bb = outline_box(&c.shape.outer).inflate(if bare { 0 } else { margin });
         area = area.union(bb);
         for p in board.polygons().iter() {
             if p.shelved || p.fill.is_none() || ids.contains(&p.id) {
@@ -568,12 +570,7 @@ pub fn watch_cutouts(lb: &mut crate::project::LoadedBoard, auto_repour: bool, bu
                 .board()
                 .regions()
                 .iter()
-                .filter(|r| {
-                    matches!(
-                        r.kind,
-                        tr_model::RegionKind::PolygonCutout | tr_model::RegionKind::BoardCutout
-                    )
-                })
+                .filter(|r| cuts_pours(r.kind))
                 .count()
         && lb.cutout_watch.seen.iter().all(|s| {
             lb.board()

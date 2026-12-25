@@ -354,7 +354,7 @@ fn redefine_and_edit_the_board_shape() {
     );
     assert_eq!(board(&h).outline(), b4.outline(), "the handles are gone");
 
-    // File › Save: the shape reads back equal and the board region holds it flattened
+    // File › Save: the shape reads back equal; the sample has no board region record and gets none
     h.get_by_label("File").click();
     h.run();
     h.get_by_label("Save  Ctrl+S").click();
@@ -366,7 +366,7 @@ fn redefine_and_edit_the_board_shape() {
     );
     let (back, st) = tr_io_refeda::pcbdoc::read_pcbdoc(&dir.join(DOC)).unwrap();
     assert_eq!(back.outline(), b4.outline());
-    assert_eq!(st.board_regions, 1);
+    assert_eq!(st.board_regions, 0);
 }
 
 /// The accelerators D, S, R and D, S, E start the two commands over the board.

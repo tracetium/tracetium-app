@@ -573,15 +573,14 @@ placestring_ok = placestring_saved == 2
 sheets_ok = sheets_ok and upst.get("ok") is True and upst.get("steps_done") == upst.get("steps_total") and placestring_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and upst.get(\"ok\") is True and upst.get(\"steps_done\") == upst.get(\"steps_total\") and pla")
 # gap 8 Place › Solid Region: two free copper regions in BOTH region streams (props "KIND=0|SUBPOLYINDEX=-1" 4 times –
-# the sample's pour fill record has SUBPOLYINDEX=0 – and once more in the sample's board region record, Q-043: 5 in
-# the file), the first square's corner (250,1100) mil stored as an i32 pair
+# the sample's pour fill record has SUBPOLYINDEX=0, and it has no board region record, Q-224), the first square's corner (250,1100) mil stored as an i32 pair
 # (shape-based vertex, within 0.1 mm), the pasted-then-deleted copy (~644,1100) not stored
 uprg = json.load(open(os.path.join(sys.argv[6], "ui_script_placeregion.json")))
 _prg = open(os.path.join(sys.argv[6], "sample_placeregion", "Demo.PcbDoc"), "rb").read()
 _prg_q = [_st.unpack_from("<2i", _prg, i) for i in range(len(_prg) - 7)]
 _prg_near = lambda w: sum(1 for q in _prg_q if all(abs(a - b * 10000) <= 39370 for a, b in zip(q, w)))
 placeregion_saved = [_prg.count(b"KIND=0|SUBPOLYINDEX=-1"), _prg_near((250, 1100)), _prg_near((644, 1100))]
-placeregion_ok = placeregion_saved[0] == 5 and placeregion_saved[1] >= 1 and placeregion_saved[2] == 0
+placeregion_ok = placeregion_saved[0] == 4 and placeregion_saved[1] >= 1 and placeregion_saved[2] == 0
 sheets_ok = sheets_ok and uprg.get("ok") is True and uprg.get("steps_done") == uprg.get("steps_total") and placeregion_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and uprg.get(\"ok\") is True and uprg.get(\"steps_done\") == uprg.get(\"steps_total\") and pla")
 # Q-236 step 2 (D-129): the editor beta notice once per project session (Messages row + canvas Dismiss), ui-script only
@@ -1080,6 +1079,15 @@ arrangerect_ok = arrangerect_saved == [True] * 2 and uar398.get("ok") is True an
 sheets_ok = sheets_ok and arrangerect_ok
 note_sheets("install_test.sh Q-398 arrangerect_ok")
 print("Q-398 arrangerect", arrangerect_saved, uar398.get("steps_done"), "/", uar398.get("steps_total"), file=sys.stderr)
+# QUEUE Q-456: pouredge – the GND pour dragged over the right board edge (40 mm): its copper beyond 40.5 mm is in the
+# Gerber file of the bottom layer, and the script has seen the warning at the output and in Order PCB
+uo456 = json.load(open(os.path.join(sys.argv[6], "ui_script_pouredge.json")))
+_o456 = open(os.path.join(sys.argv[6], "sample_pouredge", "Project Outputs for Demo", "Gerber", "copper_l2.gbr")).read()
+pouredge_copper = max((int(x) for x in _re.findall(r"(?m)^X(\d+)Y", _o456)), default=0) > 40500000
+pouredge_ok = pouredge_copper and uo456.get("ok") is True and uo456.get("steps_done") == uo456.get("steps_total")
+sheets_ok = sheets_ok and pouredge_ok
+note_sheets("install_test.sh Q-456 pouredge_ok")
+print("Q-456 pouredge", pouredge_copper, uo456.get("steps_done"), "/", uo456.get("steps_total"), file=sys.stderr)
 # QUEUE Q-395: boardorigin – Edit › Origin › Set: the board record of the saved Demo.PcbDoc has the clicked origin
 uo395 = json.load(open(os.path.join(sys.argv[6], "ui_script_boardorigin.json")))
 _o395 = open(os.path.join(sys.argv[6], "sample_boardorigin", "Demo.PcbDoc"), "rb").read()

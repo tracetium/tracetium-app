@@ -6,6 +6,7 @@
 //! lengths with unit suffix ("12.5mil"). Binary streams: u8 record type + u32 length + body; the common primitive head is
 //! `layer u8 | flags u16 | net u16 | polygon u16 | component u16 | 4 bytes`, coordinates i32 in 1/10000 mil.
 
+use crate::hole_masks;
 use crate::records::parse_props;
 use std::collections::HashMap;
 use std::io::Read;
@@ -1240,6 +1241,9 @@ pub fn read_pcbdoc_mapped(
                 } else {
                     tr_model::Expansion::Manual(from_refeda(v as i64))
                 };
+                if r.get(hole_masks::VIA_FROM_HOLE) == Some(&1) {
+                    x.solder_mask = hole_masks::from_hole(x.solder_mask);
+                }
                 x.tented_top = h.flags & VIA_TENTED_TOP != 0;
                 x.tented_bottom = h.flags & VIA_TENTED_BOTTOM != 0;
             }
@@ -1391,6 +1395,9 @@ pub fn read_pcbdoc_mapped(
                     pad_expansion(i32_at(g, 86), g[101])
                 };
                 p.solder_mask = pad_expansion(i32_at(g, 90), g[102]);
+                if g.get(hole_masks::PAD_FROM_HOLE) == Some(&1) {
+                    p.solder_mask = hole_masks::from_hole(p.solder_mask);
+                }
             } else if g.len() >= 94 {
                 if i32_at(g, 86) <= PAD_NO_OPENING {
                     p.paste_mask = tr_model::Expansion::None;
@@ -1781,6 +1788,8 @@ pub fn read_pcbdoc_mapped(
             let before = b.board().rules().len();
             let ignored = tr_model::rule_record::ignored_connect_options(&p.0);
             st.skipped.extend(ignored.into_iter().map(String::from));
+            let unread = tr_model::rule_fields::unreadable_clearance(&p.0);
+            st.skipped.extend(unread.map(String::from));
             let id = b.add_rule_record(Some(ordinal), p.0);
             map.rules.push(id);
             // via / pad tenting of a SolderMaskExpansion rule (applied below)
@@ -1841,7 +1850,8 @@ pub fn read_pcbdoc_mapped(
         });
         let mut tented = false;
         if let (Some((top, bottom)), Some(p)) = (t, b.pad_mut(id)) {
-            apply_pad_tenting(p, layer, top, bottom, &mut st.skipped);
+            // a side the rule closes alone is closed by the rule's value of that side: nothing is left out
+            apply_pad_tenting(p, layer, top, bottom, &mut Vec::new());
             tented = p.solder_mask == tr_model::Expansion::None;
         }
         if tented {
@@ -1849,6 +1859,7 @@ pub fn read_pcbdoc_mapped(
             b.mark_rule_tented_pad(id);
         }
     }
+    hole_masks::unmeasured(b.board(), &mut st.skipped);
     for (pi, shapes) in poly_fill {
         if let Some(pid) = polys.get(pi as usize) {
             if let Some(p) = b.polygon_mut(*pid) {
@@ -1894,6 +1905,7 @@ pub fn read_pcbdoc_mapped(
             }
         }
     }
+    b.pours_pass_edge(true);
     Ok((b.build(), st, map))
 }
 

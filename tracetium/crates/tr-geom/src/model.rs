@@ -9,14 +9,15 @@
 use crate::board::{GeomBoard, Kind, Obj, Part, Pin};
 use crate::board_edge::{self, BoardEdge};
 use crate::boolean::{self, Shapes};
-use crate::check::{chord_slack, short_of, EDGE_SLACK};
+use crate::check::{chord_slack, EDGE_SLACK};
 use crate::drc::ClearanceRule;
 use crate::index::{LayerId, LayerMask, ObjId, Placement};
 use crate::pour::{Hatch, PadConnect, PourOpts, ReliefAngles, Zone};
 use crate::shape::*;
 use crate::spokes::{spoke_angle, AutoSpokes};
 use std::collections::HashMap;
-use tr_model::rules::{scope_matches, scope_matches_kind, ObjCtx, Scope};
+use tr_model::edge_clearance::{edge_gaps, EdgeGaps};
+use tr_model::rules::{NetScope, ObjCtx, Scope};
 use tr_model::{
     Board, ConnectStyle, Contour, CopperRef, Layer, NetId, ObjKind, ObjectId, PadShape,
     PadShapeKind, PolygonId, PourFill, RegionKind, RuleKind,
@@ -528,7 +529,8 @@ pub fn obj_of_planes(c: CopperRef<'_>, n: u8, planes: u64) -> Option<Obj> {
         CopperRef::Fill(t) => t.component,
         CopperRef::Region(t) => t.component,
         CopperRef::Pad(t) => t.component,
-        CopperRef::Via(_) | CopperRef::Polygon(_) => None,
+        CopperRef::Via(t) => t.component,
+        CopperRef::Polygon(_) => None,
     };
     o.filter(|o| !o.parts.is_empty()).map(|mut o| {
         o.comp = comp.map(|c| c.0);
@@ -1134,7 +1136,7 @@ pub fn sync_changes(g: &mut GeomBoard, b: &Board, changes: &[tr_model::Change]) 
 /// contexts first seen later are evaluated on the fly. Boards without
 /// object-level rules take the net-only path (no hashing).
 ///
-/// Rebuild after rule, net-class or component-designator edits
+/// Rebuild after rule, net-class or component edits
 /// ([`Applied::needs_rebuild`] tells).
 pub struct ModelClearance {
     n_layers: u8,
@@ -1144,16 +1146,20 @@ pub struct ModelClearance {
     /// net slot (by NetId raw; 0 = no net) → dense index
     slot: Vec<u32>,
     /// [dense net][layer] → (scope1 mask, scope2 mask), net-level rules only
-    masks: Vec<(u64, u64)>,
+    masks: Vec<(Mask, Mask)>,
     max: Coord,
     /// object-level rules: (bit, scope1, scope2); empty = fast path
     obj_rules: Vec<(u32, Scope, Scope)>,
     /// per dense net: name, classes, diff pair
     net_ctx: Vec<NetCtx>,
-    designators: HashMap<u64, String>,
+    /// designator and footprint per component
+    components: HashMap<u64, (String, String)>,
+    /// name of every copper layer
+    layer_names: Vec<String>,
+    vias_span_all: bool,
     /// (dense net, kind code, component) → index into `ctx_masks` (× layers)
     ctx_index: HashMap<(u32, u8, Option<u64>), u32>,
-    ctx_masks: Vec<(u64, u64)>,
+    ctx_masks: Vec<(Mask, Mask)>,
     /// plane copper layers (bit mask) and the `PlaneClearance` gap per
     /// [dense net][layer] (anti-pad gap; 0 on other layers)
     planes: u64,
@@ -1165,6 +1171,15 @@ pub struct ModelClearance {
     /// region ids from here on are pieces of poured copper ([`ModelClearance::pour_pieces_from`])
     pub(crate) pour_from: u64,
 }
+
+/// One bit per clearance rule, the lowest bit = the first rule in priority order.
+type Mask = u128;
+
+/// Clearance rules beyond this number (the lowest priorities) are not looked at.
+pub const MAX_CLEARANCE_RULES: usize = Mask::BITS as usize;
+
+mod scopes;
+use scopes::{layer_scope, object_scope};
 
 /// Object-kind code of a drill hole in the per-kind tables (RefEDA "Hole").
 const HOLE: u8 = 10;
@@ -1250,30 +1265,6 @@ pub(crate) fn kind_code(o: &Obj) -> u8 {
     }
 }
 
-/// Does the scope's value depend on the object (kind, component) rather than
-/// only on its net and layer?
-fn object_scope(s: &Scope) -> bool {
-    match s {
-        Scope::Component(_) => true,
-        Scope::Query(q) => {
-            // drop quoted literals (net names like 'ISO_5V'), then look at words
-            let mut plain = String::with_capacity(q.len());
-            let mut quoted = false;
-            for ch in q.chars() {
-                if ch == '\'' {
-                    quoted = !quoted;
-                } else if !quoted {
-                    plain.push(ch.to_ascii_lowercase());
-                }
-            }
-            plain
-                .split(|c: char| !(c.is_alphanumeric() || c == '_'))
-                .any(|w| w == "incomponent" || (w.len() > 2 && w.starts_with("is")))
-        }
-        _ => false,
-    }
-}
-
 impl ModelClearance {
     pub fn new(b: &Board) -> Self {
         let n = b.copper_count();
@@ -1281,9 +1272,11 @@ impl ModelClearance {
             .rules()
             .iter()
             .filter(|r| r.enabled && matches!(r.kind, RuleKind::Clearance { .. }))
+            // only pairs of different nets are asked for
+            .filter(|r| r.net_scope != NetScope::SameNet)
             .collect();
         rules.sort_by_key(|r| (r.priority, r.id));
-        rules.truncate(64); // documented limit (MODEL_REQUESTS notes); more rules: lowest priority ignored
+        rules.truncate(MAX_CLEARANCE_RULES);
         let gaps: Vec<Coord> = rules
             .iter()
             .map(|r| {
@@ -1337,15 +1330,15 @@ impl ModelClearance {
                     component: None,
                     diff_pair: nc.diff_pair.as_deref(),
                 };
-                let (mut m1, mut m2) = (0u64, 0u64);
+                let (mut m1, mut m2): (Mask, Mask) = (0, 0);
                 for (i, r) in rules.iter().enumerate() {
                     if is_obj[i] {
                         continue;
                     }
-                    if scope_matches(&r.scope1, &ctx) == Some(true) {
+                    if b.scope_holds(&r.scope1, &ctx, None) == Some(true) {
                         m1 |= 1 << i;
                     }
-                    if scope_matches(&r.scope2, &ctx) == Some(true) {
+                    if b.scope_holds(&r.scope2, &ctx, None) == Some(true) {
                         m2 |= 1 << i;
                     }
                 }
@@ -1363,8 +1356,8 @@ impl ModelClearance {
         // object-level rules count always (contexts may appear later)
         let (o1, o2) = masks
             .iter()
-            .fold((0u64, 0u64), |(x, y), (m1, m2)| (x | m1, y | m2));
-        let usable = (o1 & o2) | obj_rules.iter().fold(0u64, |a, r| a | 1 << r.0);
+            .fold((0, 0), |(x, y), (m1, m2)| (x | m1, y | m2));
+        let usable = (o1 & o2) | obj_rules.iter().fold(0, |a: Mask, r| a | 1 << r.0);
         let rule_max = gaps
             .iter()
             .zip(&tables)
@@ -1409,11 +1402,13 @@ impl ModelClearance {
             max,
             obj_rules,
             net_ctx,
-            designators: b
+            components: b
                 .components()
                 .iter()
-                .map(|c| (c.id.0, c.designator.clone()))
+                .map(|c| (c.id.0, (c.designator.clone(), c.footprint.clone())))
                 .collect(),
+            layer_names: b.copper_names(),
+            vias_span_all: b.vias_span_all(),
             ctx_index: HashMap::new(),
             ctx_masks: Vec::new(),
         };
@@ -1424,7 +1419,7 @@ impl ModelClearance {
                 for c in b.copper_on(l) {
                     let (code, comp) = match c {
                         CopperRef::Pad(p) => (if p.is_smd() { 2 } else { 1 }, p.component),
-                        CopperRef::Via(_) => (3, None),
+                        CopperRef::Via(v) => (3, v.component),
                         CopperRef::Track(t) => (4, t.component),
                         CopperRef::Arc(t) => (5, t.component),
                         CopperRef::Fill(t) => (6, t.component),
@@ -1450,12 +1445,10 @@ impl ModelClearance {
             }
             keys.sort_unstable();
             keys.dedup();
-            // object-level scopes never test the layer (queries have no layer
-            // predicate); only a `Scope::Layer` partner makes masks per layer
             let per_layer = mc
                 .obj_rules
                 .iter()
-                .any(|(_, a, b)| matches!(a, Scope::Layer(_)) || matches!(b, Scope::Layer(_)));
+                .any(|(_, a, b)| layer_scope(a) || layer_scope(b));
             mc.ctx_masks.reserve(keys.len() * n as usize);
             for k in keys {
                 let idx = mc.ctx_index.len() as u32;
@@ -1471,34 +1464,8 @@ impl ModelClearance {
         mc
     }
 
-    /// Object-level rule bits of a context on a layer.
-    fn eval_obj(&self, (dense, kind, comp): (u32, u8, Option<u64>), l: LayerId) -> (u64, u64) {
-        let nc = &self.net_ctx[dense as usize];
-        let classes: Vec<&str> = nc.classes.iter().map(String::as_str).collect();
-        let ctx = ObjCtx {
-            net: nc.name.as_deref(),
-            classes: &classes,
-            layer: Some(Layer::Copper(l)),
-            component: comp
-                .and_then(|c| self.designators.get(&c))
-                .map(String::as_str),
-            diff_pair: nc.diff_pair.as_deref(),
-        };
-        let kind = KIND_NAMES[kind as usize];
-        let (mut m1, mut m2) = (0u64, 0u64);
-        for (bit, s1, s2) in &self.obj_rules {
-            if scope_matches_kind(s1, &ctx, kind) == Some(true) {
-                m1 |= 1 << bit;
-            }
-            if scope_matches_kind(s2, &ctx, kind) == Some(true) {
-                m2 |= 1 << bit;
-            }
-        }
-        (m1, m2)
-    }
-
     #[inline]
-    fn obj_masks(&self, key: (u32, u8, Option<u64>), l: usize) -> (u64, u64) {
+    fn obj_masks(&self, key: (u32, u8, Option<u64>), l: usize) -> (Mask, Mask) {
         match self.ctx_index.get(&key) {
             Some(i) => self.ctx_masks[*i as usize * self.n_layers as usize + l],
             None => self.eval_obj(key, l as LayerId),
@@ -1509,9 +1476,13 @@ impl ModelClearance {
     /// Still valid for `b` after the context edits `ctx` (journal entries of
     /// nets / classes / diff pairs / components): every net's name, classes
     /// and diff pair as captured (no net added or removed), and – when
-    /// object-level rules exist – the designators of the edited components.
+    /// object-level rules exist – the designators and footprints of the edited
+    /// components.
     /// Rule edits are not covered (see [`Applied::rules_changed`]).
     pub fn is_current(&self, b: &Board, ctx: &[(ObjectId, ObjKind)]) -> bool {
+        if !self.obj_rules.is_empty() && self.vias_span_all != b.vias_span_all() {
+            return false;
+        }
         if ctx
             .iter()
             .any(|(_, k)| matches!(k, ObjKind::Net | ObjKind::NetClass | ObjKind::DiffPair))
@@ -1540,8 +1511,9 @@ impl ModelClearance {
                 if *k == ObjKind::Component {
                     let now = b
                         .component(tr_model::ComponentId(id.0))
-                        .map(|c| c.designator.as_str());
-                    if now != self.designators.get(&id.0).map(String::as_str) {
+                        .map(|c| (c.designator.as_str(), c.footprint.as_str()));
+                    let seen = self.components.get(&id.0);
+                    if now != seen.map(|(d, f)| (d.as_str(), f.as_str())) {
                         return false;
                     }
                 }
@@ -1568,7 +1540,7 @@ impl ModelClearance {
     }
 
     #[inline]
-    fn pick(&self, m: u64) -> Coord {
+    fn pick(&self, m: Mask) -> Coord {
         if m == 0 {
             self.default
         } else {
@@ -1614,7 +1586,7 @@ impl ModelClearance {
 
     /// Bits of the clearance rules that match the pair (either order).
     #[inline]
-    fn mask_objs(&self, a: &Obj, b: &Obj, layer: LayerId) -> u64 {
+    fn mask_objs(&self, a: &Obj, b: &Obj, layer: LayerId) -> Mask {
         let l = layer.min(self.n_layers.saturating_sub(1)) as usize;
         let n = self.n_layers as usize;
         let (da, db) = (self.dense(a.net), self.dense(b.net));
@@ -1629,7 +1601,7 @@ impl ModelClearance {
     }
 
     #[inline]
-    fn pick_kinds(&self, m: u64, ka: u8, kb: u8) -> Coord {
+    fn pick_kinds(&self, m: Mask, ka: u8, kb: u8) -> Coord {
         if m == 0 {
             return self.default;
         }
@@ -1722,7 +1694,10 @@ pub fn pour_opts(b: &Board, p: &tr_model::Polygon) -> PourOpts {
         classes: &classes,
         layer: Some(p.layer),
         component: None,
-        diff_pair: None,
+        diff_pair: p
+            .net
+            .and_then(|x| b.diff_pair_of(x))
+            .map(|d| d.name.as_str()),
     };
     // Connect rules are binary (object, polygon): each land kind is resolved
     // as the pair (pour-net land of that kind, the polygon), so scopes such as
@@ -1864,7 +1839,10 @@ pub fn width_rule_min(b: &Board, p: &tr_model::Polygon) -> Option<Coord> {
         classes: &classes,
         layer: Some(p.layer),
         component: None,
-        diff_pair: None,
+        diff_pair: p
+            .net
+            .and_then(|x| b.diff_pair_of(x))
+            .map(|d| d.name.as_str()),
     };
     match resolve_unary(
         b,
@@ -1942,9 +1920,9 @@ pub fn pour_all(g: &mut GeomBoard, b: &mut tr_model::BoardBuilder, rule: &dyn Cl
     }
 }
 
-/// The area a polygon may pour into: its outline ∩ board outline − board
-/// cut-outs − polygon cut-out regions on its layer − keepouts that restrict
-/// pours on its layer.
+/// The area a polygon may pour into: its outline ∩ board outline
+/// (see [`Board::pours_pass_edge`]) − board cut-outs − polygon cut-out regions on its layer − cavities on its
+/// layer with their clearance − keepouts that restrict pours on its layer.
 pub fn zone_of(b: &Board, p: &tr_model::Polygon, tol: Coord) -> Zone {
     zone_of_slits(b, p, tol, OUTLINE_SLITS)
 }
@@ -1963,7 +1941,9 @@ pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) 
             false,
         )
     };
-    let edge = edge_clearance_for(b, p.net, p.layer, Some("Polygon"));
+    // a polygon that is not checked against an edge ends at it
+    let gaps = edge_clearance_for(b, p.net, p.layer, Some("Polygon"));
+    let (edge, cut_gap) = (gaps.outline.unwrap_or(0), gaps.cutout.unwrap_or(0));
     let mut z = poly(&p.outline);
     // The board contours are flattened with chord tolerance `tol` (chords
     // up to `tol` off the true arcs), and the DRC measures against the true
@@ -1976,7 +1956,7 @@ pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) 
     // circumscribed N-gon of the rule (`boolean::ngon_erode`), as RefEDA does
     // (main's R3 corpus comparison, run 15): straight edges then keep between
     // the rule and rule / cos(π/N) (≤ rule + tol) depending on direction.
-    if !b.outline().is_empty() {
+    if !b.outline().is_empty() && (edge > 0 || !b.pours_pass_edge()) {
         let d = edge + slack + arc_extra(b.outline());
         let o = if edge > 0 {
             boolean::ngon_erode(&poly(b.outline()), d, tol)
@@ -1985,11 +1965,12 @@ pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) 
         };
         z = boolean::intersection(&z, &o);
     }
+    let cut_gap = crate::pour_edge::cutout_gap(b, p, cut_gap);
     let mut cut: Vec<Shapes> = b
         .board_cutouts()
         .map(|(_, c)| {
-            if edge > 0 {
-                boolean::ngon_dilate(&poly(c), edge + slack + arc_extra(c), tol)
+            if cut_gap > 0 {
+                boolean::ngon_dilate(&poly(c), cut_gap + slack + arc_extra(c), tol)
             } else {
                 boolean::inflated_area(&poly(c), arc_extra(c).max(boolean::GRID), tol)
             }
@@ -1997,7 +1978,7 @@ pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) 
         .collect();
     // zero-area contour parts (outline slits / spikes, flat cut-outs) are
     // lost by the overlay but measured by the board-edge check (run 24)
-    let lost_hw = |c: &Contour| {
+    let lost_hw = |c: &Contour, edge: Coord| {
         if edge > 0 {
             edge + slack + arc_extra(c)
         } else {
@@ -2008,7 +1989,7 @@ pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) 
         cut.extend(boolean::lost_contour_edges(
             &ring_of(b.outline(), tol),
             true,
-            lost_hw(b.outline()),
+            lost_hw(b.outline(), edge),
             tol,
         ));
     }
@@ -2016,7 +1997,7 @@ pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) 
         cut.extend(boolean::lost_contour_edges(
             &ring_of(c, tol),
             false,
-            lost_hw(c),
+            lost_hw(c, cut_gap),
             tol,
         ));
     }
@@ -2031,6 +2012,7 @@ pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) 
             ));
         }
     }
+    cut.extend(crate::pour_edge::cavities(b, p, slack, tol));
     for k in b.keepouts().iter() {
         if k.restrict.pours && k.layers.contains(p.layer, n) {
             let s = match &k.geom {
@@ -2624,7 +2606,7 @@ impl KeepoutChecker {
 /// the kind (`IsElectrical or IsPoly` …) are skipped – see
 /// [`edge_clearance_for`].
 pub fn edge_clearance(b: &Board, net: Option<NetId>, layer: Layer) -> Coord {
-    edge_clearance_for(b, net, layer, None)
+    edge_clearance_for(b, net, layer, None).max()
 }
 
 /// Board-edge clearance for copper of `net` on `layer` of object kind `kind`
@@ -2632,35 +2614,43 @@ pub fn edge_clearance(b: &Board, net: Option<NetId>, layer: Layer) -> Coord {
 /// "Region", "Polygon", "Text"), so kind queries such as the common
 /// `IsElectrical or IsPoly` scope evaluate (run 15, main's R3 finding 1: with
 /// the kind unknown every such rule was skipped and the edge gap was 0).
-/// Pours use "Polygon", the DRC the object's own kind.
+/// Pours use "Polygon", the DRC the object's own kind. The outline and the
+/// cut-outs have a distance each ([`tr_model::edge_clearance`]).
 pub fn edge_clearance_for(
     b: &Board,
     net: Option<NetId>,
     layer: Layer,
     kind: Option<&str>,
-) -> Coord {
+) -> EdgeGaps {
+    edge_clearance_in(b, net, layer, kind, None, false)
+}
+
+/// [`edge_clearance_for`] of copper that belongs to component `comp`; `pour` = a region that is poured copper.
+fn edge_clearance_in(
+    b: &Board,
+    net: Option<NetId>,
+    layer: Layer,
+    kind: Option<&str>,
+    comp: Option<u64>,
+    pour: bool,
+) -> EdgeGaps {
     let name = b.net_name(net);
     let classes: Vec<&str> = net
         .map(|x| b.classes_of(x).map(|c| c.name.as_str()).collect())
         .unwrap_or_default();
+    let component = comp.and_then(|c| b.component(tr_model::ComponentId(c)));
     let ctx = ObjCtx {
         net: name,
         classes: &classes,
         layer: Some(layer),
-        component: None,
-        diff_pair: None,
+        component: component.map(|c| c.designator.as_str()),
+        diff_pair: net.and_then(|x| b.diff_pair_of(x)).map(|d| d.name.as_str()),
     };
-    match resolve_unary(
-        b,
-        |k| matches!(k, RuleKind::BoardOutlineClearance { .. }),
-        &ctx,
-        kind,
-    ) {
-        Some(tr_model::Rule {
-            kind: RuleKind::BoardOutlineClearance { gap },
-            ..
-        }) => *gap,
-        _ => 0,
+    let of_type = |k: &RuleKind| matches!(k, RuleKind::BoardOutlineClearance { .. });
+    let cell = if pour { Some("Poly") } else { kind };
+    match resolve_unary(b, of_type, &ctx, kind) {
+        Some(rule) => edge_gaps(rule, cell),
+        None => EdgeGaps::both(0),
     }
 }
 
@@ -2701,7 +2691,17 @@ pub const OUTLINE_ID: ObjId = ObjId::MAX;
 /// Outline and cut-out edges sit in an R-tree; a part whose bbox (+ rule) meets
 /// no edge is entirely inside or outside, which one representative point decides.
 pub fn check_board_edge(g: &GeomBoard, b: &Board) -> Vec<crate::drc::Violation> {
-    let mut ec = EdgeChecker::new(b);
+    check_board_edge_poured(g, b, ObjId::MAX)
+}
+
+/// [`check_board_edge`] of a view whose regions with the id `pour_from` or
+/// above are pieces of poured copper.
+pub fn check_board_edge_poured(
+    g: &GeomBoard,
+    b: &Board,
+    pour_from: ObjId,
+) -> Vec<crate::drc::Violation> {
+    let mut ec = EdgeChecker::new(b).pour_pieces_from(pour_from);
     let mut out = Vec::new();
     for o in g.iter() {
         ec.check_obj(b, g.n_layers, o, &mut out);
@@ -2712,15 +2712,20 @@ pub fn check_board_edge(g: &GeomBoard, b: &Board) -> Vec<crate::drc::Violation> 
 
 type EdgeSeg = rstar::primitives::GeomWithData<rstar::primitives::Rectangle<[f64; 2]>, u32>;
 
+type EdgeKey = (Option<NetId>, u8, u8, Option<u64>, bool);
+
 /// The board outline and cut-outs prepared for per-object board-edge checks
 /// ([`check_board_edge`] is a loop over [`EdgeChecker::check_obj`]); valid
 /// until the outline, a cut-out or a `BoardOutlineClearance` rule changes.
 pub struct EdgeChecker {
     /// The outside of the board, then its cut-outs.
-    edges: Vec<BoardEdge>,
-    tree: rstar::RTree<EdgeSeg>,
-    outline_k: Option<usize>,
-    gaps: std::collections::HashMap<(Option<NetId>, u8, u8), Coord>,
+    pub(crate) edges: Vec<BoardEdge>,
+    pub(crate) tree: rstar::RTree<EdgeSeg>,
+    pub(crate) outline_k: Option<usize>,
+    /// By net, layer, kind, component and whether it is a piece of poured copper.
+    gaps: std::collections::HashMap<EdgeKey, EdgeGaps>,
+    /// Region ids from here on are pieces of poured copper.
+    pub(crate) pour_from: ObjId,
     /// Whether plane pieces are checked ([`PLANE_EDGE_RULE`]).
     plane_rule: bool,
 }
@@ -2766,8 +2771,15 @@ impl EdgeChecker {
             tree: rstar::RTree::bulk_load(segs),
             outline_k,
             gaps: Default::default(),
+            pour_from: ObjId::MAX,
             plane_rule,
         }
+    }
+
+    /// Regions with the id `first` or above are pieces of poured copper.
+    pub fn pour_pieces_from(mut self, first: ObjId) -> Self {
+        self.pour_from = first;
+        self
     }
 
     /// Board-edge violations of one object on copper layers `< n_layers`,
@@ -2779,76 +2791,35 @@ impl EdgeChecker {
         o: &crate::board::Obj,
         out: &mut Vec<crate::drc::Violation>,
     ) {
-        use crate::dist::core_witness;
-        use rstar::AABB;
         if !self.plane_rule && crate::plane::is_plane_id(o.id) {
             return;
         }
-        let mut near: Vec<usize> = Vec::new();
+        let kc = kind_code(o);
+        let pour = o.kind == Kind::Region && o.id >= self.pour_from;
         for part in o.parts.iter().filter(|p| !p.npth) {
-            let c = &part.core;
-            let rep = core_point(c);
             for l in part.layers.iter().filter(|l| *l < n_layers) {
-                let kc = kind_code(o);
-                let gap = *self.gaps.entry((o.net, l, kc)).or_insert_with(|| {
-                    edge_clearance_for(b, o.net, Layer::Copper(l), KIND_NAMES[kc as usize])
+                let key = (o.net, l, kc, o.comp, pour);
+                let need = *self.gaps.entry(key).or_insert_with(|| {
+                    let kind = KIND_NAMES[kc as usize];
+                    edge_clearance_in(b, o.net, Layer::Copper(l), kind, o.comp, pour)
                 });
-                let bb = c.bbox().inflate(gap);
-                near.clear();
-                let env = AABB::from_corners(
-                    [bb.min.x as f64, bb.min.y as f64],
-                    [bb.max.x as f64, bb.max.y as f64],
-                );
-                near.extend(
-                    self.tree
-                        .locate_in_envelope_intersecting(env)
-                        .map(|s| s.data as usize),
-                );
-                near.sort_unstable();
-                near.dedup();
-                for (k, edge) in self.edges.iter().enumerate() {
-                    let is_outline = Some(k) == self.outline_k;
-                    if near.binary_search(&k).is_err() {
-                        // no edge within reach: entirely inside or outside this contour
-                        if edge.contains(rep) != is_outline {
-                            out.push(crate::drc::Violation {
-                                layer: l,
-                                a: o.id,
-                                b: edge.id,
-                                actual: 0.0,
-                                required: gap,
-                                at: rep,
-                            });
-                        }
-                        continue;
-                    }
-                    let (distance, line) = edge.nearest(c);
-                    let raw = distance - c.r;
-                    // copper crossing the outline / sitting in a cut-out counts as 0
-                    let wrong_side = raw <= 0.0 || edge.contains(rep) != is_outline;
-                    let actual = if wrong_side { 0.0 } else { raw };
-                    let short = || {
-                        let slack = EDGE_SLACK + edge.slack + chord_slack(b, o.id, l);
-                        short_of(raw, gap, slack)
-                    };
-                    if wrong_side || short() {
-                        out.push(crate::drc::Violation {
-                            layer: l,
-                            a: o.id,
-                            b: edge.id,
-                            actual,
-                            required: gap,
-                            at: core_witness(c, line),
-                        });
-                    }
-                }
+                let slack = || EDGE_SLACK + chord_slack(b, o.id, l);
+                let found = self.short_edges(&part.core, o.kind == Kind::Text, need, slack);
+                out.extend(found.into_iter().map(|e| crate::drc::Violation {
+                    layer: l,
+                    a: o.id,
+                    b: e.edge,
+                    actual: e.actual,
+                    required: e.required,
+                    at: e.at,
+                }));
             }
         }
     }
 }
 
 /// A point of a core's skeleton (first vertex).
-fn core_point(c: &crate::dist::Core) -> Pt {
+pub(crate) fn core_point(c: &crate::dist::Core) -> Pt {
     use crate::dist::CoreKind;
     match &c.kind {
         CoreKind::Point(p) | CoreKind::Seg(p, _) => *p,
