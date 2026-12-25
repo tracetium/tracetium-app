@@ -95,6 +95,7 @@ are in mm. `document` is the document's path as the project lists it, or simply 
 | `create_symbol` | a new part in a schematic library of the project: body rectangle, pins (number, name, type, side), designator prefix, footprint link; a project without a .SchLib gets `<project>.SchLib` | SCH Library › Add, then drawing the part |
 | `import_library_items` | a footprint file (`.kicad_mod`) becomes a footprint of the project's footprint library, or the symbols of a symbol library file (`.kicad_sym`) become parts of its schematic library; the file can lie anywhere and is only read; a project without the library gets `<project>.PcbLib` / `<project>.SchLib`; what could not be taken over is listed in the answer | – (no menu yet) |
 | `set_footprint_model` | a STEP file becomes the 3D model of a footprint of the project's footprint library, with its offset and turns; or the 3D bodies of the footprint are taken away; written at once | PCB Library › 3D Model… |
+| `update_footprints` | lists the parts of a board whose library footprint has changed (pads, drawing, 3D model) and gives them the new one, one undo step | Tools › Update Footprints From Libraries… |
 | `place_part` | places a library component: position, rotation, mirror, designator, comment; returns its pin points | Place › Part |
 | `place_wire` | one wire through the given vertices | Place › Wire |
 | `place_net_label` | a net label on a wire | Place › Net Label |

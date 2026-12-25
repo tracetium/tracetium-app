@@ -12,6 +12,7 @@
 //! design program (`tracetium --mcad-snapshot`, Q-237).
 
 pub mod assembly;
+mod board_footprints;
 pub mod client;
 mod client_harness;
 mod client_kicad;

@@ -102,6 +102,7 @@ impl TracetiumApp {
             edit_net,
             place_image,
             footprint_model,
+            footprint_update,
             drc_run,
             dfm_dialog,
             dfm_run,
@@ -205,6 +206,7 @@ impl TracetiumApp {
         });
         close_of(place_image, gone, |w| &w.doc);
         close_of(footprint_model, gone, |w| &w.doc);
+        close_of(footprint_update, gone, |w| &w.doc);
         close_of(dfm_dialog, gone, |w| &w.doc);
         close_of(paste_special, gone, |w| w);
         close_of(kicad_part, gone, |w| &w.doc);

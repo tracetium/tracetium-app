@@ -387,3 +387,34 @@ fn a_step_file_becomes_the_model_of_a_footprint() {
     );
     assert!(r["text"].as_str().unwrap().contains("1 3D body removed"));
 }
+
+#[test]
+fn a_changed_library_footprint_comes_to_the_board() {
+    let dir = folder("update-footprints");
+    let prj = tr_io_refeda::sample::write_sample_project(&dir).unwrap();
+    let step = dir.join("box.step");
+    std::fs::write(&step, tr_io_refeda::sample::SAMPLE_MODEL_STEP).unwrap();
+    let mut c = Client::open(&prj);
+    c.ok(
+        "set_footprint_model",
+        json!({"footprint": "R0603", "path": step}),
+    );
+    let dry = c.ok("update_footprints", json!({"dry_run": true}));
+    let row = &dry["changed"][0];
+    assert_eq!(
+        (&row["footprint"], &row["parts"]),
+        (&json!("R0603"), &json!(["R1"]))
+    );
+    let what = row["differences"].as_array().unwrap();
+    assert!(what.contains(&json!("3D model")), "{dry}");
+    assert_eq!((&dry["updated"], &dry["undo"]), (&json!(0), &json!(null)));
+    let e = c.err("update_footprints", json!({"footprints": ["NONE"]}));
+    assert_eq!(e["code"], "invalid", "{e}");
+    let r = c.ok("update_footprints", json!({"footprints": ["R0603"]}));
+    assert_eq!(r["updated"], 1, "{r}");
+    let again = c.ok("update_footprints", json!({}));
+    assert_eq!(
+        (&again["changed"], &again["updated"]),
+        (&json!([]), &json!(0))
+    );
+}
