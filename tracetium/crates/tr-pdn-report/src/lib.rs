@@ -15,6 +15,8 @@ mod map;
 mod page;
 mod text;
 
+pub use map::base64;
+
 use std::collections::BTreeMap;
 
 use tr_pdn::{Assumption, DcProblem, DcResult, NetKey, Point};

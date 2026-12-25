@@ -22,5 +22,7 @@ mod resize;
 mod rotate_any;
 mod sheet_entry;
 mod undo_move_every_kind;
+mod versions_board;
+mod versions_sheet;
 mod wire_vertex;
 mod wiring;

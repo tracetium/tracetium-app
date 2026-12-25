@@ -23,6 +23,7 @@ pub mod pinsym;
 pub mod port;
 pub mod power;
 pub mod power_map;
+pub mod raster;
 pub mod selfilter;
 pub mod sheet;
 pub mod sheet_entry;

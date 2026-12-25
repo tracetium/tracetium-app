@@ -27,7 +27,7 @@ pub(crate) fn with_images_of<R>(loaded: &LoadedImages, doc: &str, f: impl FnOnce
 /// The embedded images (`Storage` stream) of a sheet file. Q-228 (RefEDA "Kind 9"): the alpha-keeping PNG after the
 /// stored bitmap when there is one. Second: the names of the images that cannot be decoded. Third: what
 /// the reader could not use of the stream.
-fn decoded(path: &Path) -> (Vec<DecodedImage>, Vec<String>, Vec<String>) {
+pub(crate) fn decoded(path: &Path) -> (Vec<DecodedImage>, Vec<String>, Vec<String>) {
     let bytes = std::fs::read(path).unwrap_or_default();
     let (mut images, mut unreadable) = (Vec::new(), Vec::new());
     let (read, notes) = tr_io_refeda::storage::read_images_reported(&bytes);

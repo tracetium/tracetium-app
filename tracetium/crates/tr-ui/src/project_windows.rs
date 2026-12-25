@@ -85,6 +85,7 @@ impl TracetiumApp {
             differences_panel,
             physical_choose,
             physical_panel,
+            compare_versions,
             complinks,
             grid_editor,
             snap_grid_dialog,
@@ -174,6 +175,9 @@ impl TracetiumApp {
         close_of(differences_panel, gone, |w| &w.board);
         close_of(physical_choose, gone, |w| &w.doc);
         close_of(physical_panel, gone, |w| &w.doc);
+        if gone == Gone::Project || compare_versions.doc().is_some_and(|d| gone.takes(d)) {
+            *compare_versions = Default::default();
+        }
         close_of(complinks, gone, |w| &w.board);
         close_of(grid_editor, gone, |w| &w.doc);
         close_of(snap_grid_dialog, gone, |w| &w.doc);
