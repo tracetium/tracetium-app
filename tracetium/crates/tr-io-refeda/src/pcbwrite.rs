@@ -3871,7 +3871,6 @@ fn plan(
     }
     masks::plan_masks(&mut expect, e, map, &mut st.props)?;
     reliefs::plan_forgotten(&mut expect, e, map, &mut st.props)?;
-    if let Some(diff) = board_difference(&expect.build(), &e_old.build()) {
     let (expect, e_old) = (expect.build(), e_old.build());
     let expect = angles::like(&expect, &e_old).unwrap_or(expect);
     if let Some(diff) = board_difference(&expect, &e_old) {
