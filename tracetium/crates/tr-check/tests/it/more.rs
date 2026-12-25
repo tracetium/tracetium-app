@@ -232,8 +232,48 @@ fn smd_to_corner_measures_from_the_pad_edge_to_the_first_bend() {
     // at the limit and 1 µm inside it
     assert!(c(&corner_board(500 * UM, true)).is_empty());
     assert_eq!(c(&corner_board(502 * UM, true)).len(), 1);
-    // a straight track has no corner
-    assert!(c(&corner_board(600 * UM, false)).is_empty());
+    // measured in RefEDA: the joint of two tracks in one line is a corner too
+    let v = c(&corner_board(600 * UM, false));
+    assert_eq!((v.len(), v[0].actual), (1, Some(500 * UM)));
+    // 0 checks nothing
+    assert!(c(&corner_board(0, true)).is_empty());
+}
+
+/// Measured in RefEDA: a change of width and a via are corners, and a pad with a hole is checked like an SMD pad.
+#[test]
+fn smd_to_corner_ends_at_every_joint_and_checks_pads_with_a_hole() {
+    let c = |b: BoardBuilder| {
+        check(
+            &b.build(),
+            RuleType::SmdToCorner,
+            ViolationKind::SmdToCorner,
+        )
+    };
+    let board = |hole: bool| {
+        let mut b = empty_board();
+        rule(&mut b, RuleKind::SmdToCorner { distance: 600 * UM });
+        let a = b.net("A");
+        if hole {
+            let (land, hole) = (PadShape::rect(MM, MM), Hole::round(500 * UM, true));
+            b.add_th_pad(None, "P", p(5_000, 5_000), land, hole, Some(a));
+        } else {
+            pad(&mut b, 5_000, 5_000, a);
+        }
+        b.add_track(TOP, p(5_000, 5_000), p(6_000, 5_000), 200 * UM, Some(a));
+        (b, a)
+    };
+    for hole in [false, true] {
+        let (mut b, a) = board(hole);
+        b.add_track(TOP, p(6_000, 5_000), p(9_000, 5_000), 400 * UM, Some(a));
+        assert_eq!(c(b)[0].actual, Some(500 * UM), "width, hole {hole}");
+        let (mut b, a) = board(hole);
+        let via = b.add_via(p(6_000, 5_000), 600 * UM, 300 * UM, Some(a));
+        let v = c(b);
+        assert_eq!((v.len(), v[0].actual), (1, Some(500 * UM)));
+        assert_eq!(v[0].objects[2], via.into());
+        // the other end is open: not measured, not reported
+        assert!(c(board(hole).0).is_empty());
+    }
 }
 
 // ---------------------------------------------------------------- SMD Entry
@@ -398,11 +438,17 @@ fn smd_to_plane_is_the_track_length_to_the_via_that_reaches_the_plane() {
         v[0].message
     );
     assert_eq!(v[0].actual, None);
-    // a via on the pad itself: length 0
+    // a via on the pad itself or touching it passes
     let mut b = plane_board(0, false);
     let g = b.net("GND");
     b.add_via(p(10_200, 10_000), 600 * UM, 300 * UM, Some(g));
     assert!(c(&b.build()).is_empty());
+    let mut b = plane_board(0, false);
+    b.add_via(p(10_000, 10_790), 600 * UM, 300 * UM, Some(g));
+    assert!(c(&b.build()).is_empty(), "touches with 10 µm");
+    let mut b = plane_board(0, false);
+    b.add_via(p(10_000, 10_810), 600 * UM, 300 * UM, Some(g));
+    assert_eq!(c(&b.build()).len(), 1, "10 µm beside the pad");
     // a blind via that does not reach the plane layer does not count; a pad of a net without a plane is not checked
     let mut b = plane_board(10 * MM, false);
     let (g, s) = (b.net("GND"), b.net("SIG"));
@@ -411,18 +457,46 @@ fn smd_to_plane_is_the_track_length_to_the_via_that_reaches_the_plane() {
     assert_eq!(c(&b.build()).len(), 1);
 }
 
+/// Measured in RefEDA: a pad of 40 mil with a via 40 mil from its edge gives 60 mil, wherever in the pad the track
+/// starts; another SMD pad, an arc and a fill on the way end the search.
 #[test]
-fn smd_to_plane_follows_the_shortest_path_through_other_pads() {
-    let c = |b: &Board| check(b, RuleType::SmdToPlane, ViolationKind::SmdToPlane);
-    // pad – 2 mm – second pad – 1 mm – via: 3 mm for the first pad, 1 mm for the second
-    let mut b = plane_board(1500 * UM, false);
-    let g = b.net("GND");
+fn smd_to_plane_counts_from_the_pad_centre_along_tracks_only() {
+    let c = |b: BoardBuilder| check(&b.build(), RuleType::SmdToPlane, ViolationKind::SmdToPlane);
+    let board = || {
+        let mut b = plane_board(0, false);
+        let g = b.net("GND");
+        (b, g)
+    };
+    // the track starts 0.3 mm beside the centre and ends in a via 1 mm further
+    let (mut b, g) = board();
+    pad(&mut b, 30_000, 10_000, g);
+    b.add_track(TOP, p(30_300, 10_000), p(31_300, 10_000), 200 * UM, Some(g));
+    b.add_via(p(31_300, 10_000), 600 * UM, 300 * UM, Some(g));
+    let lengths: Vec<_> = c(b).iter().map(|v| v.actual).collect();
+    assert_eq!(lengths, [None, Some(1300 * UM)]);
+    // two ways to a via: the shorter one
+    let (mut b, g) = board();
+    b.add_track(TOP, p(12_000, 10_000), p(12_000, 14_000), 200 * UM, Some(g));
+    b.add_track(TOP, p(12_000, 10_000), p(12_000, 9_000), 200 * UM, Some(g));
+    b.add_via(p(12_000, 14_000), 600 * UM, 300 * UM, Some(g));
+    b.add_via(p(12_000, 9_000), 600 * UM, 300 * UM, Some(g));
+    assert_eq!(c(b)[0].actual, Some(3 * MM));
+    // pad – 2 mm – second pad – 1 mm – via: only the second pad has a path
+    let (mut b, g) = board();
     pad(&mut b, 12_000, 10_000, g);
     b.add_track(TOP, p(12_000, 10_000), p(12_000, 11_000), 200 * UM, Some(g));
     b.add_via(p(12_000, 11_000), 600 * UM, 300 * UM, Some(g));
-    let v = c(&b.build());
-    assert_eq!(v.len(), 1);
-    assert_eq!(v[0].actual, Some(3 * MM));
+    let lengths: Vec<_> = c(b).iter().map(|v| v.actual).collect();
+    assert_eq!(lengths, [None, Some(MM)]);
+    // the track goes on as an arc, or through a fill
+    let (mut b, g) = board();
+    b.add_arc(TOP, p(12_000, 11_000), MM, 270.0, 360.0, 200 * UM, Some(g));
+    b.add_via(p(13_000, 11_000), 600 * UM, 300 * UM, Some(g));
+    assert_eq!(c(b)[0].actual, None);
+    let (mut b, g) = board();
+    b.add_fill(TOP, p(11_900, 9_500), p(14_000, 10_500), 0.0, Some(g));
+    b.add_via(p(14_000, 10_000), 600 * UM, 300 * UM, Some(g));
+    assert_eq!(c(b)[0].actual, None);
 }
 
 /// One SMD pad of `shape` at (10, 10) mm and one 0.2 mm track from `from` to `to` that leaves it (the far end on
