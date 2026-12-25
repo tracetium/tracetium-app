@@ -1040,6 +1040,7 @@ impl crate::TracetiumApp {
             MenuCmd::ImportConnectors => self.open_import_connectors(key),
             MenuCmd::ReloadBoards => self.assembly_reload(key),
             MenuCmd::Placement => self.assembly_show_placement(key),
+            MenuCmd::PutOn => self.assembly_put_on(key),
             MenuCmd::ShowFinding(i) => {
                 self.assembly_check_mark(key, i);
             }

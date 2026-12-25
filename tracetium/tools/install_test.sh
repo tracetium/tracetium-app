@@ -3895,6 +3895,26 @@ mb3d_ok = (_m3_file and _m3_shot and _m3_read_only and um3.get("ok") is True and
 print("Q-215 mb3d", mb3d_ok, um3.get("steps_done"), "/", um3.get("steps_total"), "placements", [[b[0], b[3], b[4], b[5]] for b in _m3_boards], "file", _m3_file, "screenshot", _m3_shot, len(_m3_png), "boards unchanged", _m3_read_only, file=sys.stderr)
 sheets_ok = sheets_ok and mb3d_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and mb3d_ok")
+# Assembly › Put on Connected Board: mbmate – the script opens Stack.TrMbd (a direct connection joins J1 of both
+# boards), selects MB2 and puts it on MB1, checks the bounds of the 3D view, takes it back and does it again with the
+# button in Properties. Here: the saved placement, worked out by hand – pins 1 to 3 of both J1 at (105, -60),
+# (105, -62.54), (105, -65.08) mm, both on the top side, so MB2 is turned half a turn about Y (x -> 210 - x, y kept);
+# its top face at 1.6 + 10 mm faces down: Z = 1.6 + 10 + 1.6; the board files are only read
+ummt = json.load(open(os.path.join(sys.argv[6], "ui_script_mbmate.json")))
+_mmt_dir = os.path.join(sys.argv[6], "sample_mbmate")
+try:
+    _mmt = json.loads(open(os.path.join(_mmt_dir, "Stack.TrMbd"), "rb").read().decode("utf-8", "replace"))
+except (OSError, ValueError):
+    _mmt = {}
+_mmt_boards = {b.get("designator"): [(b.get("transform") or {}).get("origin"), (b.get("transform") or {}).get("rotation"), b.get("side_up")] for b in _mmt.get("boards", [])}
+_mmt_file = _mmt_boards == {"MB1": [[0, 0, 0], [[_m3_one, 0, 0], [0, _m3_one, 0], [0, 0, _m3_one]], "top"],
+                            "MB2": [[21000000000, 0, 1320000000], [[-_m3_one, 0, 0], [0, _m3_one, 0], [0, 0, -_m3_one]], "bottom"]}
+_mmt_sha = lambda n: _hl_hash.sha256(open(os.path.join(_mmt_dir, n), "rb").read()).hexdigest() if os.path.exists(os.path.join(_mmt_dir, n)) else ""
+_mmt_read_only = all(_mmt_sha(n) == v for n, v in _mq_want.items())
+mbmate_ok = _mmt_file and _mmt_read_only and ummt.get("ok") is True and ummt.get("steps_done") == ummt.get("steps_total")
+print("mbmate", mbmate_ok, ummt.get("steps_done"), "/", ummt.get("steps_total"), "placements", _mmt_boards, "file", _mmt_file, "boards unchanged", _mmt_read_only, file=sys.stderr)
+sheets_ok = sheets_ok and mbmate_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and mbmate_ok")
 # QUEUE R-Q-115 (review S1-1): rq115 – the via placed with 0.65 / 0.35 mm typed is saved with exactly those sizes:
 # x / y (1000, 401.5748) mil (the click on the 0.1 mm snap grid), diameter 255906, hole 137795 (1e-4 mil)
 urq115 = json.load(open(os.path.join(sys.argv[6], "ui_script_rq115.json")))

@@ -16,6 +16,7 @@ pub enum AsmCmd {
     AddBoard,
     RemoveBoard,
     BoardPlacement,
+    PutOnConnected,
     ReloadBoards,
     ImportConnectors,
     ConnectDirect,
@@ -27,10 +28,11 @@ pub enum AsmCmd {
 
 impl AsmCmd {
     /// Every command, in menu order.
-    pub const ALL: [AsmCmd; 10] = [
+    pub const ALL: [AsmCmd; 11] = [
         AsmCmd::AddBoard,
         AsmCmd::RemoveBoard,
         AsmCmd::BoardPlacement,
+        AsmCmd::PutOnConnected,
         AsmCmd::ReloadBoards,
         AsmCmd::ImportConnectors,
         AsmCmd::ConnectDirect,
@@ -41,10 +43,11 @@ impl AsmCmd {
     ];
 
     /// The items of the Assembly menu (System Nets is listed under View).
-    pub const MENU: [AsmCmd; 9] = [
+    pub const MENU: [AsmCmd; 10] = [
         AsmCmd::AddBoard,
         AsmCmd::RemoveBoard,
         AsmCmd::BoardPlacement,
+        AsmCmd::PutOnConnected,
         AsmCmd::ReloadBoards,
         AsmCmd::ImportConnectors,
         AsmCmd::ConnectDirect,
@@ -59,6 +62,7 @@ impl AsmCmd {
             AsmCmd::AddBoard => "Add Board Project…",
             AsmCmd::RemoveBoard => "Remove Board",
             AsmCmd::BoardPlacement => "Board Placement…",
+            AsmCmd::PutOnConnected => "Put on Connected Board",
             AsmCmd::ReloadBoards => "Reload Boards",
             AsmCmd::ImportConnectors => "Import Connectors…",
             AsmCmd::ConnectDirect => "Connect Direct",
@@ -97,6 +101,9 @@ impl AsmCmd {
             AsmCmd::BoardPlacement => {
                 "Where the selected board is in the space of the assembly: X / Y / Z and rotation, in Properties"
             }
+            AsmCmd::PutOnConnected => {
+                "Move and turn the selected board so that its connectors plug into the ones of the board it is connected to"
+            }
             AsmCmd::ReloadBoards => "Read the board projects again and refresh the Status column",
             AsmCmd::ImportConnectors => {
                 "Take the connectors of the boards into the assembly (the boards are only read)"
@@ -120,6 +127,9 @@ impl AsmCmd {
         match self {
             AsmCmd::AddBoard | AsmCmd::ReloadBoards | AsmCmd::SystemNets => "",
             AsmCmd::RemoveBoard | AsmCmd::BoardPlacement => "Select a board row first",
+            AsmCmd::PutOnConnected => {
+                "Select a board that a direct connection joins to another board first"
+            }
             AsmCmd::ImportConnectors | AsmCmd::CheckAssembly => "Add a board first",
             AsmCmd::ConnectDirect => "Select two connectors first (Ctrl+click adds the second)",
             AsmCmd::Disconnect => "Select a connection first",
@@ -132,6 +142,7 @@ impl AsmCmd {
         match self {
             AsmCmd::AddBoard | AsmCmd::ReloadBoards | AsmCmd::SystemNets => true,
             AsmCmd::RemoveBoard | AsmCmd::BoardPlacement => doc.selected.is_some(),
+            AsmCmd::PutOnConnected => !doc.mate_targets().is_empty(),
             AsmCmd::ImportConnectors | AsmCmd::CheckAssembly => {
                 doc.assembly().boards().next().is_some()
             }
@@ -156,6 +167,7 @@ impl crate::TracetiumApp {
                 self.assembly_remove_selected(key);
             }
             AsmCmd::BoardPlacement => self.assembly_show_placement(key),
+            AsmCmd::PutOnConnected => self.assembly_put_on(key),
             AsmCmd::ReloadBoards => self.assembly_reload(key),
             AsmCmd::ImportConnectors => self.open_import_connectors(key),
             AsmCmd::ConnectDirect => {
@@ -303,6 +315,7 @@ mod tests {
                 "Add Board Project…",
                 "Remove Board  Del",
                 "Board Placement…",
+                "Put on Connected Board",
                 "Reload Boards",
                 "Import Connectors…",
                 "Connect Direct",
