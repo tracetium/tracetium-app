@@ -27,6 +27,7 @@ pub mod sheetpage;
 pub mod smartunion;
 pub mod storage;
 pub mod temp;
+mod unicode_keys;
 
 /// Reader error.
 #[derive(Debug)]

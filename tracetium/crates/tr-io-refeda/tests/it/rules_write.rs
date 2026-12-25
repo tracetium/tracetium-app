@@ -422,7 +422,7 @@ fn priority_swap_round_trips() {
 fn a_value_the_format_cannot_hold_is_refused() {
     let (dir, bytes) = sample("refuse");
     let (board, _) = read_pcbdoc_bytes("t", &bytes).unwrap();
-    for bad in ["a|b", "Ω"] {
+    for bad in ["a|b", "a\0b"] {
         let mut b = BoardBuilder::from_board(board.clone());
         let id = rule(b.board(), "Width").id;
         b.set_rule_param(id, "COMMENT", bad);
