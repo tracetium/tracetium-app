@@ -23,6 +23,7 @@ use crate::item::{
 };
 use crate::router::{RouteMode, RouteSettings, Transaction};
 use crate::world::World;
+use tr_model::edge_clearance::{edge_gaps, has_edge_matrix, largest_edge_gap};
 
 /// Chord tolerance for arc flattening (the chord capsules are widened by twice this).
 pub fn arc_tolerance() -> Coord {
@@ -1045,6 +1046,8 @@ pub struct BoardRules<'b> {
     /// Clearance to board-edge / keep-out walls (`FIXED_NET`): the highest-priority
     /// board-outline clearance rule, else the default clearance.
     edge: Coord,
+    /// The Board Outline Clearance rule when it has values per object kind.
+    edge_rule: Option<&'b tr_model::Rule>,
     cache: RefCell<HashMap<(u64, u64, u8), Coord>>,
     /// The world whose imported items carry per-object context (pad clearance overrides,
     /// object descriptions) – resolved lazily per item, see [`BoardRules::with_overrides`].
@@ -1192,21 +1195,20 @@ impl<'b> BoardRules<'b> {
                 _ => None,
             })
             .fold(board.defaults().clearance, Coord::max);
-        let edge = board
+        let edge_rule = board
             .rules()
             .iter()
-            .filter(|r| r.enabled)
-            .filter_map(|r| match r.kind {
-                RuleKind::BoardOutlineClearance { gap } => Some((r.priority, gap)),
-                _ => None,
-            })
-            .min_by_key(|x| x.0)
-            .map(|x| x.1)
-            .unwrap_or(board.defaults().clearance);
+            .filter(|r| r.enabled && matches!(r.kind, RuleKind::BoardOutlineClearance { .. }))
+            .min_by_key(|r| r.priority);
+        let edge = match edge_rule.map(|r| &r.kind) {
+            Some(RuleKind::BoardOutlineClearance { gap }) => *gap,
+            _ => board.defaults().clearance,
+        };
         BoardRules {
             board,
-            max: max.max(edge),
+            max: max.max(edge).max(edge_rule.map_or(0, largest_edge_gap)),
             edge,
+            edge_rule: edge_rule.filter(|r| has_edge_matrix(r)),
             cache: RefCell::new(HashMap::new()),
             world: None,
             has_overrides: false,
@@ -1461,6 +1463,18 @@ impl<'b> BoardRules<'b> {
         }
     }
 
+    /// What `it` keeps from the board edge: the larger of its kind's distances from the outline and from a cut-out –
+    /// the walls of the router do not tell which of the two they are.
+    fn edge_gap(&self, rule: &tr_model::Rule, it: &Item) -> Coord {
+        let kinds = self.features(it).into_iter().flatten();
+        let gaps = kinds.map(|(_, kind, _)| match kind {
+            // the hole of a pad or via has no value of its own
+            "Hole" => 0,
+            kind => edge_gaps(rule, Some(kind)).max(),
+        });
+        gaps.max().unwrap_or(0)
+    }
+
     /// Gap between two features (cached): the first enabled clearance rule by priority whose
     /// scopes match the pair (the tr-model resolver: kind / component queries evaluated, rules
     /// it cannot evaluate skipped), its table's gap for the two kinds when it has one, raised
@@ -1591,7 +1605,11 @@ impl ClearanceProvider for BoardRules<'_> {
             return 0;
         }
         if is_wall_net(a.net) || is_wall_net(b.net) {
-            return self.edge;
+            return match self.edge_rule {
+                Some(rule) if a.net == FIXED_NET => self.edge_gap(rule, b),
+                Some(rule) if b.net == FIXED_NET => self.edge_gap(rule, a),
+                _ => self.edge,
+            };
         }
         let l = common_layer(a, b);
         if !self.tables.is_empty() {

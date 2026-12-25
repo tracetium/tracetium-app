@@ -32,6 +32,7 @@ pub mod component_texts;
 pub mod contour_edit;
 pub mod dimension;
 pub mod drc_options;
+pub mod edge_clearance;
 pub mod grid;
 pub mod harness_lib;
 pub mod harness_lib_file;

@@ -460,7 +460,8 @@ pub fn plane_edge_distance_rule(b: &Board, layer: LayerId, tol: Coord, rule: boo
             plane_net_of(b, layer),
             Layer::Copper(layer),
             Some("Polygon"),
-        ))
+        )
+        .max()
     } else {
         0
     };
