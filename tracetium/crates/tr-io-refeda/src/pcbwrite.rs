@@ -2612,6 +2612,8 @@ struct Xf {
     d: Point,
     /// Flip to the other side first (R3 `L`): mirror in X about this axis, layers to the opposite side.
     mirror: Option<Coord>,
+    /// The part is on the bottom side afterwards.
+    bottom: bool,
 }
 
 impl Xf {
@@ -2621,6 +2623,7 @@ impl Xf {
             theta: 0.0,
             d,
             mirror: None,
+            bottom: false,
         }
     }
     /// Angles change (rotation or mirror).
@@ -2655,12 +2658,11 @@ impl Xf {
             None => self.a(a),
         }
     }
-    /// A 3D body's rotation about Z: a flipped body is turned over, rotation[2] + 180° (tr-model 0.13.1, L3D 8).
+    /// A 3D body's rotation about Z: a flipped body is turned over, rotation[2] + 180° (tr-model 0.13.1, L3D 8). On the
+    /// bottom side the part's turn is subtracted (measured, Q-493).
     fn a_body(&self, a: Angle) -> Angle {
-        match self.mirror {
-            Some(_) => norm_deg(a + 180.0 + self.theta),
-            None => self.a(a),
-        }
+        let over = if self.mirror.is_some() { 180.0 } else { 0.0 };
+        norm_deg(a + over + if self.bottom { -self.theta } else { self.theta })
     }
     /// An arc's (start, end) angles: mirrored arcs run the other way, so start and end swap.
     fn arc(&self, s: Angle, e: Angle) -> (Angle, Angle) {
@@ -2731,12 +2733,15 @@ fn clone_xf(
     tp: &tr_model::ComponentParts,
     c: &tr_model::Component,
     cp: &tr_model::ComponentParts,
-    copper: u8,
+    orig: &Board,
 ) -> Option<Xf> {
     if tp.len() != cp.len() {
         return None;
     }
-    let mut m = BoardBuilder::new(copper.max(2), 0);
+    let mut m = BoardBuilder::new(orig.copper_count().max(2), 0);
+    let mut stack = m.board().stackup().clone();
+    stack.mechanical_pairs = orig.stackup().mechanical_pairs.clone();
+    m.stackup(stack);
     let id = m.add_component_copy(t, tp);
     // on the other side (QUEUE Q-044: a part placed from a library and flipped before the first save): mirrored
     // about the template's reference point first, as a flipped component of the file is
@@ -2758,6 +2763,7 @@ fn clone_xf(
         theta,
         d,
         mirror,
+        bottom: c.side == tr_model::Side::Bottom,
     })
 }
 
@@ -3517,7 +3523,7 @@ fn plan(
                 continue;
             }
             let tp = orig.component_parts(t.id);
-            if let Some(xf) = clone_xf(t, &tp, c, &ep, orig.copper_count()) {
+            if let Some(xf) = clone_xf(t, &tp, c, &ep, orig) {
                 found = Some((Tpl::File(ti), xf, None));
                 break;
             }
@@ -3529,7 +3535,7 @@ fn plan(
         if found.is_none() {
             if let Some(&di) = donors.of.get(&c.id) {
                 let d = &donors.list[di];
-                found = clone_xf(&d.comp, &d.parts, c, &ep_fp, orig.copper_count())
+                found = clone_xf(&d.comp, &d.parts, c, &ep_fp, orig)
                     .map(|xf| (Tpl::Donor(di), xf, Some(own.clone())));
             }
         }
@@ -3543,7 +3549,7 @@ fn plan(
                     continue;
                 }
                 let (tp, _) = split_own_texts(&orig.component_parts(t.id));
-                if let Some(xf) = clone_xf(t, &tp, c, &ep_fp, orig.copper_count()) {
+                if let Some(xf) = clone_xf(t, &tp, c, &ep_fp, orig) {
                     found = Some((Tpl::File(ti), xf, Some(own.clone())));
                     break;
                 }
@@ -4164,6 +4170,7 @@ fn plan(
             theta,
             d,
             mirror,
+            bottom: c.side == tr_model::Side::Bottom,
         };
         put(c.id.into(), xf)?;
         macro_rules! owned { ($($s:ident),*) => {$(
@@ -5031,7 +5038,7 @@ fn xf_record_with_props(
         .get(ps..ps + pl)
         .ok_or_else(|| err("props run past the record"))?
         .to_vec();
-    let (mut extruded, mut extruded_keep) = (false, false);
+    let mut extruded = false;
     if body_props {
         let text = String::from_utf8_lossy(&props).to_string();
         let grab = |k: &str| {
@@ -5049,15 +5056,12 @@ fn xf_record_with_props(
             // tr-model `ComponentBody::extruded_origin`: a body without an outline turns as before (ROTZ)
             let ring = u32_at(r, ps + pl).unwrap_or(0) > 0;
             match grab("MODEL.MODELTYPE").trim() {
-                "1" => set_key(&mut props, "MODEL.3D.ROTZ", |v| {
-                    format!("{:.3}", xf.a_body(num_of(v)))
-                })?,
-                _ if !ring => set_key(&mut props, "MODEL.3D.ROTZ", |v| {
+                kind if kind == "1" || !ring => set_key(&mut props, "MODEL.3D.ROTZ", |v| {
                     format!("{:.3}", xf.a_body(num_of(v)))
                 })?,
                 // extruded (RefEDA session Item 6i, Q-319): ROTZ stays, the turn lives in the vertices; a new
                 // MODELID / CHECKSUM per turned shape (identical shapes keep sharing one), from the old id and the
-                // turn so both body streams get the same text; the box centre and BODYPROJECTION follow the rings
+                // turn so both body streams get the same text; the box centre follows the rings
                 "0" => {
                     let mut seed = grab("MODELID").into_bytes();
                     seed.extend(format!("|{}|{}", xf.theta, xf.mirror.is_some()).into_bytes());
@@ -5067,8 +5071,11 @@ fn xf_record_with_props(
                     extruded = true;
                 }
                 // the other non-STEP kinds (2 = cylinder, 3 = sphere) are extruded bodies in tr-model too: only the
-                // box centre of the turned outline it holds; ROTZ, id and BODYPROJECTION unchanged (UNVERIFIED)
-                _ => extruded_keep = true,
+                // box centre of the turned outline it holds; ROTZ and id unchanged (UNVERIFIED)
+                _ => extruded = true,
+            }
+            if xf.mirror.is_some() {
+                bodies::swap_projection(&mut props)?;
             }
         }
     }
@@ -5094,8 +5101,8 @@ fn xf_record_with_props(
     r.truncate(5);
     r.extend_from_slice(&body);
     refresh_len(r, Framing::Bin);
-    if extruded || extruded_keep {
-        finish_extruded_body(r, shape_based, extruded && xf.mirror.is_some(), false)?;
+    if extruded {
+        finish_extruded_body(r, shape_based, false)?;
     }
     Ok(())
 }
@@ -5510,7 +5517,17 @@ fn write_pcbdoc_on(
         let Some(l) = crate::pcbdoc::layer_of(id, &map.copper) else {
             return Ok(id);
         };
-        crate::pcbdoc::layer_id(l.flipped(n_copper), &map.copper)
+        // the two layers of a mechanical pair change places, as in `BoardBuilder::flip_component`
+        let partner = |k: u16| {
+            let pairs = orig.stackup().mechanical_pairs.iter();
+            let mut both = pairs.flat_map(|&(a, b)| [(a, b), (b, a)]);
+            both.find(|p| p.0 == k).map_or(k, |p| p.1)
+        };
+        let other = match l {
+            tr_model::Layer::Mechanical(k) => tr_model::Layer::Mechanical(partner(k)),
+            l => l.flipped(n_copper),
+        };
+        crate::pcbdoc::layer_id(other, &map.copper)
             .ok_or_else(|| err(format!("flip: layer {l:?} has no counterpart in the file")))
     };
     let mut by_stream: HashMap<Rec, HashMap<usize, Xf>> = HashMap::new();

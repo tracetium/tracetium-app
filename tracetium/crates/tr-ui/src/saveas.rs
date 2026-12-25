@@ -230,7 +230,7 @@ fn problem(p: &OpenProject, doc: &str, target: Option<&Path>) -> Option<String> 
 
 impl OpenProject {
     /// The template bytes a copy of `doc` starts from: the blank bytes of a never-saved document, else its file.
-    fn template_bytes(&self, doc: &str) -> Result<Vec<u8>, String> {
+    pub(crate) fn template_bytes(&self, doc: &str) -> Result<Vec<u8>, String> {
         if let Some(b) = self.new_docs.get(doc) {
             return Ok(b.clone());
         }

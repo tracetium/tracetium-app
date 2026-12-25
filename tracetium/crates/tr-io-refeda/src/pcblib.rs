@@ -12,6 +12,10 @@ use std::io::{Read, Write};
 use tr_model::units::Coord;
 use tr_model::Board;
 
+#[path = "pcblib_make.rs"]
+mod make;
+pub use make::{make_pcblib, make_pcblib_of, MadeLibrary};
+
 /// One footprint of a library: name, description / height from its parameters, primitives as a board (no
 /// component – everything free, footprint origin = board origin).
 #[derive(Debug, Clone)]

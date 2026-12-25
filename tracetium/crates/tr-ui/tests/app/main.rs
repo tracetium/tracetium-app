@@ -76,6 +76,7 @@ mod layer_sets;
 mod layout;
 mod library_comment;
 mod location_links;
+mod make_pcblib;
 mod mcp_guide;
 mod messages_jump;
 mod messages_panel;
