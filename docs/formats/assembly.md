@@ -221,7 +221,10 @@ resolved; the board file stays the source of truth.
 - `pins` are the names of the component's pads, each once; pads without a name are left out.
 - The components offered as connectors of a board are those with the parameter `System` = `Connector` (name and
   value compared without case). A board that marks none offers the components whose designator starts with `J`,
-  `P`, `X` or `CN` followed by a digit, for the user to pick from.
+  `P`, `X`, `CN`, `CON` or `CONN` followed by a digit. The likely ones are ticked at first, each with the reason
+  beside it (`tr-model`, module `assembly_connector`): a footprint name or comment that names a connector, or a
+  designator other than `P` / `X` on a component with two or more pins. A name that says crystal, jumper, test point,
+  fiducial or mounting hole keeps the component unticked. Nothing is imported before Import is pressed.
 - When a board is read again, each reference of that board is looked up by `source_key` first (exactly one
   component with that key; when the file repeats the key, the one that also has the stored designator), then by
   `designator` (exactly one component with it). A reference found gets the component's designator, key and pins –
@@ -298,13 +301,19 @@ is not one a tool generates for an unnamed net (`Net<designator>_<pin>`, `Net-(�
   application asks Save / Don't Save / Cancel. The assembly has no autosave copy yet.
 - Connectors. The board document of every board entry is read (only read) when the assembly is opened, when a
   board is added and on Reload Boards. Assembly › Import Connectors… lists, per board entry, the components
-  offered as connectors (rule above) with a tick box each – marked connectors are ticked, connectors offered by
-  designator are not; a component that already is a connector of the assembly is greyed. Import adds the ticked
-  ones (one Undo step per board entry). The Connectors table shows Connector (`MB1:J1`), Pins and Status: `ok`,
+  offered as connectors (rule above) with a tick box, the footprint and comment, and the reason each – marked and
+  likely connectors are ticked; on a board that has connectors in the assembly already only marked ones are. A
+  component that already is a connector of the assembly is greyed. Show all components lists every other component
+  with pins too (a cable may end on a motor or a battery), with a field to find one. Import adds the ticked ones (one Undo step per
+  board entry). The Connectors table shows Connector (`MB1:J1`), Pins and Status: `ok`,
   `changed on the board (<what>) – Reload Boards updates it`, in red `not on the board any more`, or `board not
   read`. Opening an assembly never modifies it: a difference to the board is shown in Status, and Reload Boards
   stores it (one Undo step `Update Connectors <board>`, one Messages line per change). A board that cannot be read
   changes nothing and reports nothing about its connectors.
+- Open Board Project (a click on the project name in the Boards table, the right-click menu of a board there, in the
+  block view and in the Projects panel, a double-click in the Projects panel, or the Assembly menu) opens the project
+  of a board with that board in front. It replaces the open project after the usual question about unsaved documents;
+  the assembly stays open.
 - Connections. A click selects a connector, Ctrl+click adds a second one; Assembly › Connect Direct joins the two
   with the default pin map (equal pin numbers). The Connections table shows Connection (`MB1:J1 – MB2:J1`), Kind
   and Pairs. Under it the pin map of the selected direct connection: Pin A, Net A, Pin B, Net B – one row per pin
