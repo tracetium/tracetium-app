@@ -1,57 +1,23 @@
 //! `Connections6`: the connection lines between the lands of a net that copper does not join yet (Q-438). A record of
 //! 47 bytes has a net, two points and their layers, and names no pad. The reference tool 26.10.1 shows on opening
-//! exactly the lines of the stream and computes them anew only on demand (measured), so a removed component must take
-//! its lines along, or they end in an empty place, and the lands it joined get a line between them, or an open
-//! connection is not seen.
-use crate::pcbdoc::SourceMap;
+//! exactly the lines of the stream and computes them anew only for a net that is edited there (measured). So a save
+//! computes the lines of every net whose copper changed, or old lines end in empty places and an open connection is
+//! not seen; the records of the other nets stay as they are.
+use crate::pcbdoc::{layer_id, SourceMap};
 use crate::pcbwrite_remove::{find, find_mut, set_header, shift, text_frames, Removal};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
+use tr_geom::board::{GeomBoard, Obj};
+use tr_geom::conn::OnlineConn;
+use tr_geom::ratsnest::{self, Line};
 use tr_model::units::to_refeda;
-use tr_model::{Board, ComponentId, NetId, Point};
+use tr_model::{Board, Layer, NetId, ObjectId, PadStack, Point, PrimFlags};
 
 pub(crate) const STREAM: &str = "Connections6";
 
-// offsets in a record, after its length
+/// Offset of the net in a record, after its length.
 const NET: usize = 3;
-/// Two points (x, y as i32), then per point its layer byte, and after one more field its long layer code.
-const POINTS: [usize; 2] = [13, 21];
-const LAYERS: [usize; 2] = [29, 30];
-const LONG_LAYERS: [usize; 2] = [35, 39];
 const LEN: usize = 43;
 const NO_NET: u16 = 0xffff;
-
-/// A point of a net (its index in the file) in units of the file.
-pub(crate) type NetPoint = (usize, [i32; 2]);
-
-/// One end of a line, with its layers.
-#[derive(Clone, Copy)]
-struct End {
-    at: [i32; 2],
-    layer: u8,
-    long_layer: [u8; 4],
-}
-
-fn i32_at(b: &[u8], at: usize) -> i32 {
-    i32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]])
-}
-
-/// `body` has at least [`LEN`] bytes.
-fn end(body: &[u8], k: usize) -> End {
-    let (p, l) = (POINTS[k], LONG_LAYERS[k]);
-    End {
-        at: [i32_at(body, p), i32_at(body, p + 4)],
-        layer: body[LAYERS[k]],
-        long_layer: [body[l], body[l + 1], body[l + 2], body[l + 3]],
-    }
-}
-
-fn set_end(body: &mut [u8], k: usize, e: End) {
-    let (p, l) = (POINTS[k], LONG_LAYERS[k]);
-    body[p..p + 4].copy_from_slice(&e.at[0].to_le_bytes());
-    body[p + 4..p + 8].copy_from_slice(&e.at[1].to_le_bytes());
-    body[LAYERS[k]] = e.layer;
-    body[l..l + 4].copy_from_slice(&e.long_layer);
-}
 
 fn bodies(data: &[u8]) -> Option<Vec<&[u8]>> {
     let frames = text_frames(data, STREAM).ok()?;
@@ -63,143 +29,182 @@ pub(crate) fn readable(data: &[u8]) -> bool {
     bodies(data).is_some()
 }
 
-/// Where lines may end on the lands of the components `gone`, except where something else of the same net is too.
-pub(crate) fn ends_of(b: &Board, map: &SourceMap, gone: &[ComponentId]) -> HashSet<NetPoint> {
-    let nets: BTreeMap<NetId, usize> = (map.nets.iter().enumerate())
-        .map(|(ix, n)| (*n, ix))
-        .collect();
-    let pads = (b.pads().iter()).map(|p| (p.component, p.net, vec![p.position]));
-    let vias = (b.vias().iter()).map(|v| (v.component, v.net, vec![v.position]));
-    let tracks = (b.tracks().iter()).map(|t| (t.component, t.net, vec![t.start, t.end]));
-    let (mut going, mut staying) = (HashSet::new(), HashSet::new());
-    for (component, net, points) in pads.chain(vias).chain(tracks) {
-        let Some(net) = net.and_then(|n| nets.get(&n)) else {
-            continue;
-        };
-        let goes = component.is_some_and(|c| gone.contains(&c));
-        let set = if goes { &mut going } else { &mut staying };
-        set.extend(points.iter().filter_map(|p| Some((*net, in_file(*p)?))));
+fn net_of(body: &[u8]) -> u16 {
+    u16::from_le_bytes([body[NET], body[NET + 1]])
+}
+
+fn unreadable() -> crate::Error {
+    crate::Error::Format(format!("{STREAM}: a record cannot be read"))
+}
+
+fn store(streams: &mut [(String, Vec<u8>)], records: &[Vec<u8>]) {
+    let mut out = Vec::with_capacity(records.len() * (LEN + 4));
+    for body in records {
+        out.extend((body.len() as u32).to_le_bytes());
+        out.extend(body);
     }
-    going.difference(&staying).copied().collect()
+    if let Some(d) = find_mut(streams, &format!("{STREAM}/Data")) {
+        *d = out;
+    }
+    set_header(streams, STREAM, records.len());
 }
 
-fn in_file(p: Point) -> Option<[i32; 2]> {
-    let of = |v| i32::try_from(to_refeda(v)).ok();
-    Some([of(p.x)?, of(p.y)?])
-}
-
-/// Drop the lines of the removed nets and components, join what the removed lands joined, and renumber the nets.
+/// Drop the lines of the removed nets and renumber the nets of the others.
 pub(crate) fn remove(streams: &mut [(String, Vec<u8>)], rm: &Removal) -> crate::Result<()> {
-    let key = format!("{STREAM}/Data");
-    let Some(data) = find(streams, &key) else {
+    let Some(data) = find(streams, &format!("{STREAM}/Data")) else {
         return Ok(());
     };
-    let bodies = bodies(data)
-        .ok_or_else(|| crate::Error::Format(format!("{STREAM}: a record cannot be read")))?;
     let mut kept: Vec<Vec<u8>> = Vec::new();
-    let mut islands = Islands::default();
-    for body in bodies {
-        let old = u16::from_le_bytes([body[NET], body[NET + 1]]);
+    for body in bodies(data).ok_or_else(unreadable)? {
         let mut body = body.to_vec();
-        let net = usize::from(old);
-        if old != NO_NET {
-            let Some(new) = shift(&rm.nets, net) else {
+        let net = net_of(&body);
+        if net != NO_NET {
+            let Some(new) = shift(&rm.nets, usize::from(net)) else {
                 continue;
             };
             body[NET..NET + 2].copy_from_slice(&(new as u16).to_le_bytes());
         }
-        let ends = [end(&body, 0), end(&body, 1)];
-        match ends.map(|e| rm.line_ends.contains(&(net, e.at))) {
-            [false, false] => kept.push(body),
-            [true, true] => islands.join((net, ends[0].at), (net, ends[1].at)),
-            [gone, _] => {
-                let (gone, stays) = if gone { (0, 1) } else { (1, 0) };
-                islands.add((net, ends[gone].at), ends[stays], body);
-            }
-        }
+        kept.push(body);
     }
-    kept.extend(islands.lines());
-    let mut out = Vec::with_capacity(kept.len() * (LEN + 4));
-    for body in &kept {
-        out.extend((body.len() as u32).to_le_bytes());
-        out.extend(body);
-    }
-    if let Some(d) = find_mut(streams, &key) {
-        *d = out;
-    }
-    set_header(streams, STREAM, kept.len());
+    store(streams, &kept);
     Ok(())
 }
 
-/// The removed lands that lines joined with each other, and the ends of the lines from them to lands that stay. The
-/// lines of a net are a tree, so without the removed lands nothing joins these ends.
-#[derive(Default)]
-struct Islands {
-    /// Removed land → its island.
-    of: BTreeMap<NetPoint, usize>,
-    /// Per island the ends that stay, and a record of its net.
-    ends: Vec<(Vec<End>, Vec<u8>)>,
+/// Replace the lines of the nets whose copper differs between `before` (the board as read) and `now`. `map` has the
+/// numbers of the nets as the file will have them. Returns whether the stream changed; one that cannot be read stays.
+pub(crate) fn recount(
+    streams: &mut [(String, Vec<u8>)],
+    before: &Board,
+    now: &Board,
+    map: &SourceMap,
+) -> bool {
+    let Some(old) = find(streams, &format!("{STREAM}/Data")).and_then(|d| bodies(d)) else {
+        return false;
+    };
+    let changed = changed_nets(before, now);
+    if changed.is_empty() {
+        return false;
+    }
+    let number = |n: NetId| {
+        let ix = map.nets.iter().position(|m| *m == n)?;
+        u16::try_from(ix).ok().filter(|n| *n != NO_NET)
+    };
+    let numbers: BTreeSet<u16> = changed.iter().filter_map(|n| number(*n)).collect();
+    let stays = |b: &&[u8]| !numbers.contains(&net_of(b));
+    let mut records: Vec<Vec<u8>> = old.into_iter().filter(stays).map(<[u8]>::to_vec).collect();
+    // each net alone: copper of another net that touches two lands does not join them
+    let geom = tr_geom::model::from_model(now);
+    let mut copper: HashMap<NetId, Vec<Obj>> = HashMap::new();
+    for o in geom.iter() {
+        if let Some(net) = o.net.filter(|n| changed.contains(n)) {
+            copper.entry(net).or_default().push(o.clone());
+        }
+    }
+    for net in changed {
+        let (Some(number), Some(own)) = (number(net), copper.remove(&net)) else {
+            continue;
+        };
+        let own = GeomBoard::new(geom.n_layers, geom.outline, own);
+        let lines = ratsnest::net_lines(&own, &OnlineConn::full(&own), net);
+        records.extend(lines.iter().filter_map(|l| record(l, number, now, map)));
+    }
+    let old = find(streams, &format!("{STREAM}/Data")).cloned();
+    store(streams, &records);
+    old.as_ref() != find(streams, &format!("{STREAM}/Data"))
 }
 
-impl Islands {
-    fn island(&mut self, land: NetPoint) -> usize {
-        let next = self.ends.len();
-        let k = *self.of.entry(land).or_insert(next);
-        if k == next {
-            self.ends.push(Default::default());
-        }
-        k
-    }
-
-    fn join(&mut self, a: NetPoint, b: NetPoint) {
-        let (a, b) = (self.island(a), self.island(b));
-        if a == b {
-            return;
-        }
-        let (ends, record) = std::mem::take(&mut self.ends[b]);
-        self.ends[a].0.extend(ends);
-        if self.ends[a].1.is_empty() {
-            self.ends[a].1 = record;
-        }
-        self.of
-            .values_mut()
-            .filter(|k| **k == b)
-            .for_each(|k| *k = a);
-    }
-
-    fn add(&mut self, land: NetPoint, end: End, record: Vec<u8>) {
-        let k = self.island(land);
-        let island = &mut self.ends[k];
-        if island.0.iter().all(|e| e.at != end.at) {
-            island.0.push(end);
-        }
-        island.1 = record;
-    }
-
-    /// The shortest lines that join the ends of each island.
-    fn lines(self) -> Vec<Vec<u8>> {
-        let mut out = Vec::new();
-        for (mut open, record) in self.ends {
-            let Some(first) = open.pop() else { continue };
-            // the nearest joined end of every open one
-            let mut near: Vec<(End, End)> = open.into_iter().map(|e| (e, first)).collect();
-            let dist = |a: End, b: End| {
-                let d = |k: usize| (i128::from(a.at[k]) - i128::from(b.at[k])).pow(2);
-                d(0) + d(1)
-            };
-            while let Some(k) = (0..near.len()).min_by_key(|&k| dist(near[k].0, near[k].1)) {
-                let (e, joined) = near.swap_remove(k);
-                let mut body = record.clone();
-                set_end(&mut body, 0, joined);
-                set_end(&mut body, 1, e);
-                out.push(body);
-                for (o, n) in &mut near {
-                    if dist(*o, e) < dist(*o, *n) {
-                        *n = e;
-                    }
+/// The nets with copper that is new, gone, or has another shape, place, layer or net.
+fn changed_nets(before: &Board, now: &Board) -> BTreeSet<NetId> {
+    let mut out = BTreeSet::new();
+    macro_rules! compare {
+        ($store:ident, $copper:expr) => {{
+            // what is not copper does not count
+            let old: HashMap<_, _> = before.$store().iter().map(|o| (o.id, o)).collect();
+            for o in now.$store().iter() {
+                match old.get(&o.id) {
+                    Some(p) if *p == o || $copper(p) == $copper(o) => {}
+                    p => out.extend(p.and_then(|p| p.net).into_iter().chain(o.net)),
                 }
             }
-        }
-        out
+            let kept: std::collections::HashSet<_> = now.$store().iter().map(|o| o.id).collect();
+            out.extend((old.values().filter(|o| !kept.contains(&o.id))).filter_map(|o| o.net));
+        }};
     }
+    compare!(pads, |p: &tr_model::Pad| (
+        p.net,
+        p.position,
+        p.rotation,
+        p.stack.clone(),
+        p.hole
+    ));
+    compare!(vias, |v: &tr_model::Via| (
+        (v.net, v.position, v.diameter, v.hole),
+        (v.from, v.to, v.per_layer.clone())
+    ));
+    compare!(tracks, |t: &tr_model::Track| (
+        t.net, t.layer, t.start, t.end, t.width
+    ));
+    compare!(arcs, |a: &tr_model::Arc| (
+        (a.net, a.layer, a.center, a.radius),
+        (a.start_angle, a.end_angle, a.width)
+    ));
+    compare!(fills, |f: &tr_model::Fill| (
+        f.net, f.layer, f.corner1, f.corner2, f.rotation
+    ));
+    compare!(regions, |r: &tr_model::Region| tr_model::Region {
+        flags: PrimFlags::default(),
+        component: None,
+        ..r.clone()
+    });
+    compare!(polygons, |p: &tr_model::Polygon| (
+        p.net,
+        p.layer,
+        p.fill.clone()
+    ));
+    out
+}
+
+/// A line as the reference tool writes it.
+fn record(line: &Line, net: u16, b: &Board, map: &SourceMap) -> Option<Vec<u8>> {
+    let ends = [(line.obj_a, line.a), (line.obj_b, line.b)].map(|(obj, at)| {
+        let pad = b.pad(tr_model::PadId(obj));
+        // the tool draws to the hole of a pad with a copper offset
+        (layer_of(b, ObjectId(obj)), pad.map_or(at, |p| p.position))
+    });
+    // a land on every layer takes the layer of the other end, or the top one
+    let any = ends[0].0.or(ends[1].0).unwrap_or(Layer::Copper(0));
+    let layers = ends.map(|e| layer_id(e.0.unwrap_or(any), &map.copper));
+    let layers = [layers[0]?, layers[1]?];
+    let mut r = vec![75, 12, 0];
+    r.extend(net.to_le_bytes());
+    r.extend([0xff; 8]);
+    for (_, p) in ends {
+        let p: Point = p;
+        r.extend(i32::try_from(to_refeda(p.x)).ok()?.to_le_bytes());
+        r.extend(i32::try_from(to_refeda(p.y)).ok()?.to_le_bytes());
+    }
+    r.extend(layers);
+    // the long code of the layer Connections (75), then those of the ends
+    r.extend(0x0103_0010u32.to_le_bytes());
+    for l in layers {
+        r.extend(crate::pcbwrite::v7_code(l)?.to_le_bytes());
+    }
+    debug_assert_eq!(r.len(), LEN);
+    Some(r)
+}
+
+/// The one copper layer of an object; `None` = it is on several.
+fn layer_of(b: &Board, id: ObjectId) -> Option<Layer> {
+    let k = id.0;
+    if let Some(p) = b.pad(tr_model::PadId(k)) {
+        return match p.stack {
+            PadStack::Smd { layer, .. } => Some(layer),
+            PadStack::Through { .. } => None,
+        };
+    }
+    (b.track(tr_model::TrackId(k)).map(|t| t.layer))
+        .or_else(|| b.arc(tr_model::ArcId(k)).map(|a| a.layer))
+        .or_else(|| b.fill(tr_model::FillId(k)).map(|f| f.layer))
+        .or_else(|| b.region(tr_model::RegionId(k)).map(|r| r.layer))
+        .filter(|l| l.is_copper())
 }

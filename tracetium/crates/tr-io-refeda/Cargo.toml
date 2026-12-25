@@ -19,6 +19,8 @@ miniz_oxide = "0.8"
 uuid = "1"
 tr-dim = { path = "../tr-dim" }
 tr-model = { workspace = true }
+# which lands of a net are not joined yet: the connection lines a save computes anew
+tr-geom = { path = "../tr-geom" }
 
 [dev-dependencies]
 tr-conn = { path = "../tr-conn" }
