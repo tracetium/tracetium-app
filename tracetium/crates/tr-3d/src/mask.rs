@@ -76,7 +76,14 @@ fn ring_area(r: &[IP]) -> f64 {
     a / 2.0
 }
 
+/// Largest coordinate (nm) of the booleans; a point beyond it would land somewhere else.
+const REACH_NM: f64 = (1i64 << 30) as f64;
+
 fn ring(pts: &[[f64; 2]], ccw: bool) -> Option<Vec<IP>> {
+    let far = |v: &f64| (v * NM_PER_MM).abs() > REACH_NM;
+    if pts.iter().flatten().any(far) {
+        return None;
+    }
     let mut out: Vec<IP> = Vec::with_capacity(pts.len());
     for p in pts {
         let q = IP::new(

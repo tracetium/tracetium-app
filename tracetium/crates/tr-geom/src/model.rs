@@ -10,9 +10,12 @@ use crate::board::{GeomBoard, Kind, Obj, Part, Pin};
 use crate::board_edge::{self, BoardEdge};
 use crate::boolean::{self, Shapes};
 use crate::check::{chord_slack, short_of, EDGE_SLACK};
+use crate::contours::rings_of;
+pub use crate::contours::{poly_of, ring_of};
 use crate::drc::ClearanceRule;
 use crate::index::{LayerId, LayerMask, ObjId, Placement};
 use crate::pour::{Hatch, PadConnect, PourOpts, ReliefAngles, Zone};
+use crate::range::bounded_gap;
 use crate::shape::*;
 use crate::spokes::{spoke_angle, AutoSpokes};
 use std::collections::HashMap;
@@ -142,28 +145,15 @@ pub fn connect_of(c: ConnectStyle, angle_deg: f64) -> PadConnect {
             entries,
             air_gap,
         } => PadConnect::Thermal {
-            gap: air_gap,
-            spoke_hw: conductor_width / 2,
+            gap: bounded_gap(air_gap),
+            spoke_hw: bounded_gap(conductor_width) / 2,
             spokes: entries,
             angle_deg: spoke_angle(entries, angle_deg),
         },
     }
 }
 
-/// Closed ring of a contour; arcs flattened with chord error ≤ `tol`.
-pub fn ring_of(c: &Contour, tol: Coord) -> Vec<Pt> {
-    c.flatten(tol)
-}
-
-/// tr-model area → geometry polygon (even-odd rings).
-pub fn poly_of(s: &tr_model::Shape, tol: Coord) -> Poly {
-    Poly {
-        outer: ring_of(&s.outer, tol),
-        holes: s.holes.iter().map(|h| ring_of(h, tol)).collect(),
-    }
-}
-
-/// Pad copper shape at `pos` rotated by `rot` (degrees).
+/// Pad copper shape at `pos` rotated by `rot` (degrees). A custom shape without a corner is a point.
 pub fn pad_shape(ps: &PadShape, pos: Pt, rot: f64) -> Shape {
     match ps {
         PadShape::Simple {
@@ -256,6 +246,9 @@ pub fn pad_shape(ps: &PadShape, pos: Pt, rot: f64) -> Shape {
                 }
             }
         }
+        PadShape::Custom { shape } if shape.outer.vertices.is_empty() => {
+            Shape::Circle { c: pos, r: 0 }
+        }
         PadShape::Custom { shape } => {
             let moved = tr_model::Shape {
                 outer: shape.outer.rotated(Pt::new(0, 0), rot).translated(pos),
@@ -299,9 +292,12 @@ fn group_parts_h(items: Vec<(LayerId, Shape, PartTag)>) -> Vec<Part> {
         .collect()
 }
 
-/// A pad land that is no copper at all (zero size).
+/// A pad land that is no copper at all (zero size, or a custom shape without a corner).
 fn degenerate_land(s: &PadShape) -> bool {
-    matches!(s, PadShape::Simple { size_x, size_y, .. } if *size_x <= 0 || *size_y <= 0)
+    match s {
+        PadShape::Simple { size_x, size_y, .. } => *size_x <= 0 || *size_y <= 0,
+        PadShape::Custom { shape } => shape.outer.vertices.is_empty(),
+    }
 }
 
 /// Per-layer shapes of a pad incl. its drill (DESIGN.md §6b): the land where
@@ -507,9 +503,13 @@ pub fn obj_of_planes(c: CopperRef<'_>, n: u8, planes: u64) -> Option<Obj> {
             // the computed fill (if poured) is copper; all pieces as one even-odd area
             let fill = p.fill.as_ref().filter(|f| !f.is_empty())?;
             let mut rings: Vec<Vec<Pt>> = Vec::new();
-            for s in fill {
+            // a piece without a corner (a damaged file) is no copper
+            for s in fill.iter().filter(|s| !s.outer.vertices.is_empty()) {
                 rings.push(ring_of(&s.outer, CONTOUR_TOL));
-                rings.extend(s.holes.iter().map(|h| ring_of(h, CONTOUR_TOL)));
+                rings.extend(rings_of(&s.holes, CONTOUR_TOL));
+            }
+            if rings.is_empty() {
+                return None;
             }
             let outer = rings.remove(0);
             one(
@@ -1963,7 +1963,7 @@ pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) 
             false,
         )
     };
-    let edge = edge_clearance_for(b, p.net, p.layer, Some("Polygon"));
+    let edge = bounded_gap(edge_clearance_for(b, p.net, p.layer, Some("Polygon")));
     let mut z = poly(&p.outline);
     // The board contours are flattened with chord tolerance `tol` (chords
     // up to `tol` off the true arcs), and the DRC measures against the true
@@ -2068,7 +2068,7 @@ pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) 
     // keep-out flag their own layer), grown by the clearance rule between the
     // pour and the keep-out object (main's R3 RefEDA DRC finding 1, §6v)
     for (s, kind, comp) in keepout_prims(b, p.layer) {
-        let gap = keepout_gap(b, p, kind, comp);
+        let gap = bounded_gap(keepout_gap(b, p, kind, comp));
         cut.push(boolean::inflated(&s, gap + slack, tol, true));
     }
     if !cut.is_empty() {

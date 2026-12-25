@@ -7907,6 +7907,48 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                     Step::Key(egui::Key::Escape, egui::Modifiers::NONE),
                 ),
                 k("settle", Step::Frames(5)),
+                // a corner of the pour 1.5 m away (after the save): the pour is named and keeps its copper, no crash
+                k(
+                    "board: click the pour again",
+                    Step::ClickWorld(pcb.clone(), 149.6063, 129.9213),
+                ),
+                k(
+                    "Properties › Outline Vertices",
+                    Step::WaitLabel(c("OUTLINE VERTICES"), 1),
+                ),
+                k(
+                    "Properties › scroll to the X of corner 2",
+                    Step::ScrollToField(c("38mm")),
+                ),
+                k("settle (scrolled)", Step::Frames(10)),
+                k(
+                    "Properties › X of corner 2",
+                    Step::ClickField(c("38mm")),
+                ),
+                k(
+                    "select the number",
+                    Step::Key(egui::Key::A, egui::Modifiers::COMMAND),
+                ),
+                k("type 1500mm", Step::Type(c("1500mm"))),
+                k("Enter", Step::Key(egui::Key::Enter, egui::Modifiers::NONE)),
+                k(
+                    "Messages: the pour cannot be poured",
+                    Step::WaitPrefix(c("[Warning] 1 polygon(s) cannot be poured")),
+                ),
+                k("Tools", Step::Click(c("Tools"))),
+                k(
+                    "Tools › Polygon Pours",
+                    Step::ClickContains(c("Polygon Pours")),
+                ),
+                k(
+                    "Tools › Polygon Pours › Repour All",
+                    Step::Click(c("Repour All")),
+                ),
+                k(
+                    "Messages: Repour All names the pour that is left",
+                    Step::WaitPrefix(c("[Warning] Repour All Demo.PcbDoc: 0 polygon(s) poured")),
+                ),
+                k("settle", Step::Frames(5)),
             ])
         }
         // R3 arc: Place › Arc (Center) – centre, radius / start, end clicks; Undo label; File › Save

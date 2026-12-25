@@ -677,6 +677,31 @@ fn a_cutout_the_window_refuses_is_refused_and_automatic_repour_off_is_respected(
     assert!(a1 < a0 - 30.0, "{a0} → {a1}");
 }
 
+#[test]
+fn a_pour_too_far_from_the_origin_is_named_in_the_answers() {
+    let mut c = Client::open("farpour");
+    let r = c.tool(
+        "place_polygon_pour",
+        json!({"layer": "Top Layer", "net": "GND", "points": rect(1502.0, 12.0, 1538.0, 28.0)}),
+    );
+    assert!(r.to_string().contains("cannot be poured, they keep"), "{r}");
+    let r = c.ok("repour", json!({}));
+    let m = r["message"].as_str().unwrap();
+    assert!(m.starts_with("[Warning] Repour All"), "{m}");
+    assert!(m.contains("1 polygon(s) NOT poured"), "{m}");
+    let far = c.app.modified_polygons(PCB);
+    assert_eq!(far.len(), 1, "it waits in Repour Modified");
+    // back on the board it is poured in the step of the move, and nothing waits any more
+    c.ok(
+        "move_objects",
+        json!({"document": PCB, "ids": [far[0].0], "dx": -1500.0, "dy": 0.0}),
+    );
+    let all = polygons(&mut c);
+    let g = all.iter().find(|g| g["id"] == far[0].0).unwrap();
+    assert!(g["copper_area_mm2"].as_f64().unwrap() > 100.0, "{g}");
+    assert!(c.app.modified_polygons(PCB).is_empty());
+}
+
 /// Sampled on a 0.1 mm grid, without the pour's own geometry code: the copper of the pours `a` and `b` never lies
 /// closer together than 0.2 mm (the board's clearance is wider).
 fn keep_apart(c: &Client, a: &Value, b: &Value) -> bool {

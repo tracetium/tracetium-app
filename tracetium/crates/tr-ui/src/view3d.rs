@@ -128,6 +128,8 @@ pub struct Scene3d {
     pub smooth: usize,
     /// Triangles of the solder-mask sheets of both sides (QUEUE Q-226, 18d).
     pub mask: usize,
+    /// The solder mask is missing because the board lies too far from the origin.
+    pub mask_left_out: bool,
     pub min: [f32; 3],
     pub max: [f32; 3],
     /// The boards of a scene made of several placed boards (multi-board assembly, `assembly_3d`); empty = the
@@ -216,7 +218,8 @@ pub fn build_scene(board: &tr_model::Board, path: Option<&Path>) -> Scene3d {
         mask: Some(tr_3d::mask::MaskOptions::default()),
         ..Default::default()
     };
-    let (art, _) = tr_3d::layers::layer_art_on(board, &spec.loops(), spec.thickness, &lo);
+    let (art, rep) = tr_3d::layers::layer_art_on(board, &spec.loops(), spec.thickness, &lo);
+    s.mask_left_out = rep.mask_left_out;
     let mid = (spec.thickness / 2.0) as f32;
     for l in &art {
         let top = l.mesh.positions.first().is_none_or(|p| p[2] >= mid);

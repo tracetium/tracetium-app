@@ -153,18 +153,22 @@ pub fn repour_in(b: &mut tr_model::BoardBuilder, ids: &[PolygonId]) -> usize {
 }
 
 /// Q-121: the tracks a hatched / outline-only pour of the file holds as its copper (`Track::pour`) go when the pour
-/// is poured again – its new copper replaces them (a shelved pour is not poured and keeps them).
+/// is poured again – its new copper replaces them (a shelved pour, or one that cannot be computed, is not poured and
+/// keeps them).
 pub(crate) fn drop_pour_tracks(b: &mut tr_model::BoardBuilder, ids: &[PolygonId]) {
     let poured =
         |p: PolygonId| ids.contains(&p) && b.board().polygon(p).is_some_and(|p| !p.shelved);
-    let gone: Vec<tr_model::TrackId> = b
+    let mut gone: Vec<(tr_model::TrackId, PolygonId)> = b
         .board()
         .tracks()
         .iter()
-        .filter(|t| t.pour.is_some_and(poured))
-        .map(|t| t.id)
+        .filter_map(|t| t.pour.filter(|p| poured(*p)).map(|p| (t.id, p)))
         .collect();
-    for t in gone {
+    if !gone.is_empty() {
+        let left = crate::pour_left::left_pours(b.board());
+        gone.retain(|(_, p)| !left.contains_key(p));
+    }
+    for (t, _) in gone {
         b.remove(t);
     }
 }
@@ -246,6 +250,7 @@ pub fn move_objects(
     let fill = |b: &Board, id: PolygonId| b.polygon(id).and_then(|p| p.fill.clone());
     let was: Vec<_> = set.iter().map(|id| fill(lb.board(), *id)).collect();
     lb.ed.amend_last(|b| repour_in(b, &set));
+    crate::pour_left::poured(lb, &set);
     let mut was = was.into_iter();
     set.retain(|id| was.next() != Some(fill(lb.board(), *id)));
     set
@@ -293,7 +298,9 @@ pub(crate) fn apply(
             repour_in(b, &all);
         }
     });
-    if !auto_repour {
+    if auto_repour {
+        crate::pour_left::poured(lb, ids);
+    } else {
         lb.modified_pours.extend(ids.iter().copied());
     }
 }
@@ -1928,6 +1935,7 @@ pub(crate) fn after_drag(
             let set = repour_set(lb.board(), ids, Rect::EMPTY);
             lb.ed
                 .edit_with("Repour Moved Polygons", |b| repour_in(b, &set));
+            crate::pour_left::poured(lb, &set);
         }
     }
 }
@@ -2242,11 +2250,11 @@ impl crate::TracetiumApp {
                 let n = lb
                     .ed
                     .edit_with("Repour Violating Polygons", |b| repour_in(b, &set));
-                lb.modified_pours.retain(|id| !set.contains(id));
-                self.messages = vec![format!(
+                let line = format!(
                     "Repour Violating Polygons {doc}: {} pour(s) named in a violation, {n} polygon(s) poured – run the rule check again to see what is left",
                     ids.len()
-                )];
+                );
+                self.messages = vec![crate::pour_left::after_repour(lb, &set, line)];
             }
             PourCmd::Shelve | PourCmd::Restore => {
                 let shelve = cmd == PourCmd::Shelve;

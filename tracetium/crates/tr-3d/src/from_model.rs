@@ -515,7 +515,14 @@ fn export_common(
 ) -> Result<(String, ExportReport), ExportError> {
     let (spec, mut warn) = board_spec(b, opts);
     let shapes = match &opts.layers {
-        Some(lo) => crate::layers::layer_shapes_on(b, &spec.loops(), spec.thickness, lo).0,
+        Some(lo) => {
+            let (shapes, rep) =
+                crate::layers::layer_shapes_on(b, &spec.loops(), spec.thickness, lo);
+            if rep.mask_left_out {
+                warn.push(crate::layers::MASK_LEFT_OUT.to_string());
+            }
+            shapes
+        }
         None => vec![],
     };
     let parts = crate::layers::layer_generated_parts(&shapes);

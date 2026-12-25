@@ -23,7 +23,7 @@
 //! width at the constriction (`w` for a bridge or spur of width `w`, ~0 for an
 //! acute corner). Deterministic (integer booleans, fixed iteration count).
 
-use crate::boolean::{self, Join, Shapes, GRID, OFFSET_REL};
+use crate::boolean::{self, Join, Place, Shapes, GRID, OFFSET_REL};
 use crate::shape::{BBox, Coord, Pt, NM};
 use rstar::primitives::{GeomWithData, Line, Rectangle};
 use rstar::{PointDistance, RTree, AABB};
@@ -549,6 +549,9 @@ impl FillCells {
             .collect();
         let conv: Vec<Option<Shapes>> = crate::tiled::par_map(fill.len(), |i| {
             (!old.contains_key(&hashes[i])).then(|| {
+                if fill[i].outer.vertices.is_empty() {
+                    return Vec::new();
+                }
                 boolean::to_polys(
                     &crate::shape::Shape::Polygon(crate::model::poly_of(&fill[i], tol)),
                     tol,
@@ -1005,8 +1008,47 @@ pub fn polygon_blocks_cells(
     let w = polygon_min_width(p, override_width);
     let fill = p.fill.as_ref().filter(|f| !f.is_empty() && w > 0)?;
     let tol = crate::model::pour_tol(p.settings.arc_tolerance);
-    let cells = FillCells::of_model_fill(fill, tol);
-    Some((BlockSites::new(&cells, w, tol, BLOCK_PITCH), cells))
+    sites_of_model_fill(fill, w, tol)
+}
+
+/// The sites of a model fill at `width`, with the cells they were taken from. Copper beyond the range of the overlay
+/// is computed near the origin (the cells then lie there, the sites at their place). `None`: the fill is
+/// [`too_large`].
+pub fn sites_of_model_fill(
+    fill: &[tr_model::Shape],
+    width: Coord,
+    tol: Coord,
+) -> Option<(BlockSites, FillCells)> {
+    let d = match place(fill) {
+        Place::InRange => {
+            let cells = FillCells::of_model_fill(fill, tol);
+            return Some((BlockSites::new(&cells, width, tol, BLOCK_PITCH), cells));
+        }
+        Place::Move(d) => d,
+        Place::TooLarge => return None,
+    };
+    let moved: Vec<_> = fill.iter().map(|s| s.translated(d)).collect();
+    let cells = FillCells::of_model_fill(&moved, tol);
+    let mut found = BlockSites::new(&cells, width, tol, BLOCK_PITCH);
+    let back = |p: Pt| Pt::new(p.x - d.x, p.y - d.y);
+    for s in &mut found.sites {
+        s.at = back(s.at);
+        s.bbox = BBox {
+            min: back(s.bbox.min),
+            max: back(s.bbox.max),
+        };
+    }
+    Some((found, cells))
+}
+
+pub(crate) fn place(fill: &[tr_model::Shape]) -> Place {
+    let boxes = fill.iter().map(tr_model::Shape::bbox_with_holes);
+    boolean::place_of(boxes.filter(|r| !r.is_empty()).map(BBox::from))
+}
+
+/// Is the fill larger than the overlay can hold (over 2 m), so that its narrow places are not looked for?
+pub fn too_large(fill: &[tr_model::Shape]) -> bool {
+    place(fill) == Place::TooLarge
 }
 
 #[cfg(test)]

@@ -287,6 +287,7 @@ fn loaded(board: tr_model::Board) -> LoadedBoard {
         scene_rev: ed.revision,
         modified_pours: Default::default(),
         cutout_watch: Default::default(),
+        left_watch: Default::default(),
         ghost: Vec::new(),
         ghost_meshes: Vec::new(),
         cursor_info: Default::default(),

@@ -11,6 +11,7 @@
 //! (witness) of an arc uses a fine polyline.
 
 use crate::shape::*;
+use std::cmp::Ordering;
 use std::sync::Arc;
 
 /// Areas with more edges than this get an edge R-tree (pour fills, planes,
@@ -73,17 +74,18 @@ impl EdgeGrid {
                 min: Pt::new(0, 0),
                 max: Pt::new(0, 0),
             });
-        let (w, h) = (
-            (bb.max.x - bb.min.x).max(1) as f64,
-            (bb.max.y - bb.min.y).max(1) as f64,
+        let (wide, high) = (
+            bb.max.x.abs_diff(bb.min.x).max(1),
+            bb.max.y.abs_diff(bb.min.y).max(1),
         );
+        let (w, h) = (wide as f64, high as f64);
         // ~2 edges per cell on average
         let cells = (n as f64 / 2.0).max(1.0);
         let cs = ((w * h / cells).sqrt().ceil() as Coord)
             .max(1)
             .max((w.max(h) / 4096.0).ceil() as Coord);
-        let nx = ((w as Coord) / cs + 1) as usize;
-        let ny = ((h as Coord) / cs + 1) as usize;
+        let nx = (wide / cs as u64 + 1) as usize;
+        let ny = (high / cs as u64 + 1) as usize;
         let mut ix = EdgeGrid {
             org: bb.min,
             cs,
@@ -128,7 +130,10 @@ impl EdgeGrid {
 
     #[inline]
     fn cell(&self, v: Coord, o: Coord, n: usize) -> usize {
-        ((v - o).div_euclid(self.cs)).clamp(0, n as Coord - 1) as usize
+        if v <= o {
+            return 0;
+        }
+        (v.abs_diff(o) / self.cs as u64).min(n as u64 - 1) as usize
     }
 
     /// Cell range (inclusive) covered by a bbox, clamped to the grid.
@@ -144,12 +149,13 @@ impl EdgeGrid {
 
     /// Every edge whose bbox meets `q`, once: `f(ring, index)`.
     fn locate(&self, q: BBox, mut f: impl FnMut(u32, u32)) {
+        let end = |o: Coord, n: usize| {
+            let v = o as i128 + self.cs as i128 * n as i128;
+            v.min(Coord::MAX as i128) as Coord
+        };
         let gb = BBox {
             min: self.org,
-            max: Pt::new(
-                self.org.x + self.cs * self.nx as Coord,
-                self.org.y + self.cs * self.ny as Coord,
-            ),
+            max: Pt::new(end(self.org.x, self.nx), end(self.org.y, self.ny)),
         };
         if !q.intersects(&gb) {
             return;
@@ -286,8 +292,11 @@ impl EdgeIndex {
                     .enumerate()
                     .filter_map(|(k, c)| {
                         let bb = c.bb?;
-                        let dx = (bb.min.x - p.x).max(p.x - bb.max.x).max(0) as f64;
-                        let dy = (bb.min.y - p.y).max(p.y - bb.max.y).max(0) as f64;
+                        let gap = |lo: Coord, hi: Coord, v: Coord| {
+                            lo.saturating_sub(v).max(v.saturating_sub(hi)).max(0) as f64
+                        };
+                        let dx = gap(bb.min.x, bb.max.x, p.x);
+                        let dy = gap(bb.min.y, bb.max.y, p.y);
                         Some((dx * dx + dy * dy, k))
                     })
                     .collect();
@@ -334,8 +343,8 @@ impl ArcG {
             .map(|i| {
                 let a = a0 + sw * i as f64 / n as f64;
                 Pt::new(
-                    c.x + (radius as f64 * a.cos()).round() as Coord,
-                    c.y + (radius as f64 * a.sin()).round() as Coord,
+                    c.x.saturating_add((radius as f64 * a.cos()).round() as Coord),
+                    c.y.saturating_add((radius as f64 * a.sin()).round() as Coord),
                 )
             })
             .collect();
@@ -567,12 +576,8 @@ impl Core {
             CoreKind::Polyline(v) => BBox::of_points(v),
             CoreKind::Arc(a) => a.bbox(),
             // all rings: a pour fill may hold several outer rings (even-odd)
-            CoreKind::Area(rings) => rings
-                .iter()
-                .filter(|r| !r.is_empty())
-                .map(|r| BBox::of_points(r))
-                .reduce(|a, b| a.union(b))
-                .expect("empty area"),
+            // (an area without a corner, from a damaged file, has no edge and no inside: any box will do)
+            CoreKind::Area(rings) => BBox::of_rings(rings),
         };
         Core {
             kind,
@@ -617,7 +622,7 @@ impl Core {
     /// Replace the rings of some chunks of a chunked area core (`changes`:
     /// chunk index → its new rings; indices distinct and in range) and
     /// rebuild only their grids. `false` (nothing changed) when this is not
-    /// a chunked area, an index is out of range, or no ring would be left.
+    /// a chunked area, an index is out of range, or no ring with a corner would be left.
     pub fn splice_chunks(&mut self, mut changes: Vec<(usize, Vec<Vec<Pt>>)>) -> bool {
         let Some(ranges) = self.chunk_ranges() else {
             return false;
@@ -625,14 +630,12 @@ impl Core {
         if changes.iter().any(|(k, _)| *k >= ranges.len()) {
             return false;
         }
-        let new_rings: usize = changes.iter().map(|(_, r)| r.len()).sum();
-        let kept: usize = ranges
-            .iter()
-            .enumerate()
-            .filter(|(k, _)| !changes.iter().any(|c| c.0 == *k))
-            .map(|(_, r)| r.1)
-            .sum();
-        if new_rings + kept == 0 {
+        let Some(EdgeIndex::Chunked(old)) = self.edges.as_deref() else {
+            return false;
+        };
+        let kept = |(k, c): (usize, &Chunk)| c.bb.is_some() && !changes.iter().any(|x| x.0 == k);
+        let new_ring = changes.iter().any(|(_, r)| r.iter().any(|r| !r.is_empty()));
+        if !new_ring && !old.iter().enumerate().any(kept) {
             return false;
         }
         changes.sort_by_key(|c| std::cmp::Reverse(c.0));
@@ -716,12 +719,12 @@ impl Core {
         if p.x < bb.min.x || p.x > bb.max.x || p.y < bb.min.y || p.y > bb.max.y {
             return false;
         }
-        // ray direction: 0 = +x, 1 = -x, 2 = +y, 3 = -y; map to the +x case
+        // ray direction: 0 = +x, 1 = -x, 2 = +y, 3 = -y; map to the +x case (`!v` = -v - 1, defined for every value)
         let dists = [
-            bb.max.x - p.x,
-            p.x - bb.min.x,
-            bb.max.y - p.y,
-            p.y - bb.min.y,
+            bb.max.x.abs_diff(p.x),
+            p.x.abs_diff(bb.min.x),
+            bb.max.y.abs_diff(p.y),
+            p.y.abs_diff(bb.min.y),
         ];
         let dir = (0..4).min_by_key(|&i| (dists[i], i)).unwrap();
         let (seg, map): (BBox, fn(Pt) -> Pt) = match dir {
@@ -737,7 +740,7 @@ impl Core {
                     min: Pt::new(bb.min.x, p.y),
                     max: p,
                 },
-                |q| Pt::new(-q.x, q.y),
+                |q| Pt::new(!q.x, q.y),
             ),
             2 => (
                 BBox {
@@ -751,7 +754,7 @@ impl Core {
                     min: Pt::new(p.x, bb.min.y),
                     max: p,
                 },
-                |q| Pt::new(-q.y, q.x),
+                |q| Pt::new(!q.y, q.x),
             ),
         };
         let mp = map(p);
@@ -777,7 +780,7 @@ impl Core {
     }
 
     pub fn bbox(&self) -> BBox {
-        self.cbb.inflate(self.r.ceil() as Coord)
+        self.cbb.inflate(self.r.max(0.0).ceil() as Coord)
     }
 
     fn for_each_edge(&self, mut f: impl FnMut(Pt, Pt)) {
@@ -804,21 +807,26 @@ impl Core {
         }
     }
 
-    fn any_point(&self) -> Pt {
-        match &self.kind {
+    /// `None`: an area or a line without a corner.
+    fn any_point(&self) -> Option<Pt> {
+        Some(match &self.kind {
             CoreKind::Point(p) => *p,
             CoreKind::Seg(a, _) => *a,
-            CoreKind::Polyline(v) => v[0],
-            CoreKind::Arc(a) => a.poly[0],
-            CoreKind::Area(r) => r[0][0],
-        }
+            CoreKind::Polyline(v) => return v.first().copied(),
+            CoreKind::Arc(a) => return a.poly.first().copied(),
+            CoreKind::Area(r) => return r.iter().flatten().next().copied(),
+        })
+    }
+
+    fn contains_point_of(&self, o: &Core) -> bool {
+        o.any_point().is_some_and(|p| self.area_contains(p))
     }
 }
 
 fn rot(c: Pt, dx: f64, dy: f64, cs: f64, sn: f64) -> Pt {
     Pt::new(
-        c.x + (dx * cs - dy * sn).round() as Coord,
-        c.y + (dx * sn + dy * cs).round() as Coord,
+        c.x.saturating_add((dx * cs - dy * sn).round() as Coord),
+        c.y.saturating_add((dx * sn + dy * cs).round() as Coord),
     )
 }
 
@@ -866,8 +874,8 @@ pub fn arc_polyline(
         .map(|i| {
             let a = a0 + step * i as f64;
             Pt::new(
-                c.x + (r * a.cos()).round() as Coord,
-                c.y + (r * a.sin()).round() as Coord,
+                c.x.saturating_add((r * a.cos()).round() as Coord),
+                c.y.saturating_add((r * a.sin()).round() as Coord),
             )
         })
         .collect();
@@ -895,7 +903,7 @@ pub fn core_of(s: &Shape, tol: Coord) -> Core {
             rot_deg,
             corner,
         } => {
-            let m = (*hx).min(*hy);
+            let m = (*hx).min(*hy).max(0);
             match corner {
                 Corner::Sharp => Core::new(
                     CoreKind::Area(vec![rect_ring(*c, *hx as f64, *hy as f64, *rot_deg, 0.0)]),
@@ -939,9 +947,55 @@ pub fn core_of(s: &Shape, tol: Coord) -> Core {
     }
 }
 
+/// Side of `c` seen along `a` → `b`: `Greater` = left, exact for every coordinate.
 #[inline]
-fn orient(a: Pt, b: Pt, c: Pt) -> i128 {
-    (b.x - a.x) as i128 * (c.y - a.y) as i128 - (b.y - a.y) as i128 * (c.x - a.x) as i128
+fn orient(a: Pt, b: Pt, c: Pt) -> Ordering {
+    cmp_products((b.x, a.x), (c.y, a.y), (b.y, a.y), (c.x, a.x))
+}
+
+/// Compares (a.0 - a.1)·(b.0 - b.1) with (c.0 - c.1)·(d.0 - d.1), exact for every coordinate.
+#[inline]
+fn cmp_products(
+    a: (Coord, Coord),
+    b: (Coord, Coord),
+    c: (Coord, Coord),
+    d: (Coord, Coord),
+) -> Ordering {
+    let sub = |v: (Coord, Coord)| v.0.checked_sub(v.1);
+    match (sub(a), sub(b), sub(c), sub(d)) {
+        (Some(a), Some(b), Some(c), Some(d)) => {
+            (a as i128 * b as i128).cmp(&(c as i128 * d as i128))
+        }
+        _ => cmp_far_products(a, b, c, d),
+    }
+}
+
+/// [`cmp_products`] for differences beyond i64 (a damaged file): sign and size of each product apart.
+#[cold]
+fn cmp_far_products(
+    a: (Coord, Coord),
+    b: (Coord, Coord),
+    c: (Coord, Coord),
+    d: (Coord, Coord),
+) -> Ordering {
+    let product = |p: (Coord, Coord), q: (Coord, Coord)| {
+        let size = p.0.abs_diff(p.1) as u128 * q.0.abs_diff(q.1) as u128;
+        let below = (p.0 < p.1) != (q.0 < q.1);
+        (below && size > 0, size)
+    };
+    let ((neg0, size0), (neg1, size1)) = (product(a, b), product(c, d));
+    match (neg0, neg1) {
+        (true, false) => Ordering::Less,
+        (false, true) => Ordering::Greater,
+        (false, false) => size0.cmp(&size1),
+        (true, true) => size1.cmp(&size0),
+    }
+}
+
+/// `a - b`, for every coordinate.
+#[inline]
+fn diff(a: Coord, b: Coord) -> f64 {
+    (a as i128 - b as i128) as f64
 }
 
 #[inline]
@@ -955,13 +1009,15 @@ pub fn segs_intersect(a: Pt, b: Pt, c: Pt, d: Pt) -> bool {
     let d2 = orient(c, d, b);
     let d3 = orient(a, b, c);
     let d4 = orient(a, b, d);
-    if ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0)) {
+    // on opposite sides, neither on the line
+    let apart = |m: Ordering, n: Ordering| m.is_ne() && m == n.reverse();
+    if apart(d1, d2) && apart(d3, d4) {
         return true;
     }
-    (d1 == 0 && on_seg(c, d, a))
-        || (d2 == 0 && on_seg(c, d, b))
-        || (d3 == 0 && on_seg(a, b, c))
-        || (d4 == 0 && on_seg(a, b, d))
+    (d1.is_eq() && on_seg(c, d, a))
+        || (d2.is_eq() && on_seg(c, d, b))
+        || (d3.is_eq() && on_seg(a, b, c))
+        || (d4.is_eq() && on_seg(a, b, d))
 }
 
 pub fn pt_seg_dist2(p: Pt, a: Pt, b: Pt) -> f64 {
@@ -989,26 +1045,25 @@ pub fn seg_seg_dist2(a: Pt, b: Pt, c: Pt, d: Pt) -> f64 {
         .min(pt_seg_dist2(d, a, b))
 }
 
-/// Does the ray from `p` to +x cross edge (a, b)? Half-open in y, exact (i128).
+/// Does the ray from `p` to +x cross edge (a, b)? Half-open in y, exact.
 #[inline]
 fn crossing_right(p: Pt, a: Pt, b: Pt) -> bool {
     if (a.y > p.y) == (b.y > p.y) {
         return false;
     }
     // x of intersection > p.x ?
-    let lhs = (p.x - a.x) as i128 * (b.y - a.y) as i128;
-    let rhs = (b.x - a.x) as i128 * (p.y - a.y) as i128;
+    let side = cmp_products((p.x, a.x), (b.y, a.y), (b.x, a.x), (p.y, a.y));
     if b.y > a.y {
-        lhs < rhs
+        side.is_lt()
     } else {
-        lhs > rhs
+        side.is_gt()
     }
 }
 
 /// Even-odd point-in-rings (boundary counts as inside only via the edge test elsewhere).
 pub fn point_in_rings(p: Pt, rings: &[Vec<Pt>]) -> bool {
     let mut inside = false;
-    for ring in rings {
+    for ring in rings.iter().filter(|r| !r.is_empty()) {
         let n = ring.len();
         let mut j = n - 1;
         for i in 0..n {
@@ -1057,10 +1112,11 @@ pub fn annular_ring(land: &Core, hole: &Core) -> f64 {
         CoreKind::Seg(a, b) => {
             for k in 0..=8 {
                 let t = k as f64 / 8.0;
-                pts.push(Pt::new(
-                    a.x + ((b.x - a.x) as f64 * t).round() as Coord,
-                    a.y + ((b.y - a.y) as f64 * t).round() as Coord,
-                ));
+                let at = |a: Coord, b: Coord| {
+                    let v = a as i128 + (diff(b, a) * t).round() as i128;
+                    v.clamp(a.min(b) as i128, a.max(b) as i128) as Coord
+                };
+                pts.push(Pt::new(at(a.x, b.x), at(a.y, b.y)));
             }
         }
         CoreKind::Area(rings) => pts.extend(rings.iter().flatten().copied()),
@@ -1074,7 +1130,7 @@ pub fn annular_ring(land: &Core, hole: &Core) -> f64 {
 }
 
 pub fn core_dist(a: &Core, b: &Core) -> f64 {
-    if a.area_contains(b.any_point()) || b.area_contains(a.any_point()) {
+    if a.contains_point_of(b) || b.contains_point_of(a) {
         return 0.0;
     }
     if let CoreKind::Arc(x) = &a.kind {
@@ -1114,7 +1170,7 @@ fn arc_core_d2(x: &ArcG, o: &Core) -> f64 {
             let mut best = f64::INFINITY;
             if o.edges.is_some() {
                 // an upper bound from one arc point limits the edges to test
-                let reach = o.point_dist2_ub(x.poly[0]).sqrt().ceil() as Coord + 2;
+                let reach = (o.point_dist2_ub(x.poly[0]).sqrt().ceil() as Coord).saturating_add(2);
                 o.edges_in(x.bbox().inflate(reach), |p, q| {
                     if best > 0.0 {
                         best = best.min(seg_arc_d2(p, q, x));
@@ -1145,7 +1201,7 @@ pub fn core_dist_below(a: &Core, b: &Core, limit: f64) -> Option<f64> {
         && !matches!(a.kind, CoreKind::Arc(_))
         && !matches!(b.kind, CoreKind::Arc(_))
     {
-        if a.area_contains(b.any_point()) || b.area_contains(a.any_point()) {
+        if a.contains_point_of(b) || b.contains_point_of(a) {
             return Some(0.0);
         }
         // a slightly generous start bound: the true minimum (if below the
@@ -1166,7 +1222,10 @@ pub fn core_dist_below(a: &Core, b: &Core, limit: f64) -> Option<f64> {
 /// against `y`'s edges near them.
 fn indexed_dist2(a: &Core, b: &Core) -> f64 {
     let (x, y) = indexed_order(a, b);
-    let best = x.point_dist2_ub(y.any_point());
+    let Some(p) = y.any_point() else {
+        return f64::INFINITY; // nothing there
+    };
+    let best = x.point_dist2_ub(p);
     if best == 0.0 {
         return 0.0;
     }
@@ -1201,9 +1260,9 @@ fn seg_bbox_d2(p: Pt, q: Pt, s: Pt, t: Pt) -> f64 {
     let gap = |a0: Coord, a1: Coord, b0: Coord, b1: Coord| -> f64 {
         let (lo_a, hi_a, lo_b, hi_b) = (a0.min(a1), a0.max(a1), b0.min(b1), b0.max(b1));
         if hi_a < lo_b {
-            (lo_b - hi_a) as f64
+            lo_b.abs_diff(hi_a) as f64
         } else if hi_b < lo_a {
-            (lo_a - hi_b) as f64
+            lo_a.abs_diff(hi_b) as f64
         } else {
             0.0
         }
@@ -1215,7 +1274,7 @@ fn seg_bbox_d2(p: Pt, q: Pt, s: Pt, t: Pt) -> f64 {
 /// Edges of indexed `x` near `y`, each against `y`'s edges near it, starting
 /// from the bound `best` (squared).
 fn indexed_search(x: &Core, y: &Core, mut best: f64) -> f64 {
-    let reach = |d2: f64| d2.sqrt().ceil() as Coord + 1;
+    let reach = |d2: f64| (d2.sqrt().ceil() as Coord).saturating_add(1);
     let yb = y.core_bbox();
     x.edges_in(yb.inflate(reach(best)), |p, q| {
         if best == 0.0 {
@@ -1238,9 +1297,14 @@ fn indexed_search(x: &Core, y: &Core, mut best: f64) -> f64 {
     best
 }
 
+fn midpoint(p: Pt, q: Pt) -> (f64, f64) {
+    let mid = |a: Coord, b: Coord| (a as i128 + b as i128) as f64 / 2.0;
+    (mid(p.x, q.x), mid(p.y, q.y))
+}
+
 fn closest_on_seg(p: (f64, f64), a: Pt, b: Pt) -> (f64, f64) {
     let (ax, ay) = a.f();
-    let (dx, dy) = ((b.x - a.x) as f64, (b.y - a.y) as f64);
+    let (dx, dy) = (diff(b.x, a.x), diff(b.y, a.y));
     let l2 = dx * dx + dy * dy;
     let t = if l2 == 0.0 {
         0.0
@@ -1261,12 +1325,12 @@ pub fn core_witness(a: &Core, b: &Core) -> Pt {
 pub fn core_witness_at(a: &Core, b: &Core, d: f64) -> Pt {
     let mut best = (f64::INFINITY, (0.0, 0.0));
     // restrict to edges within the actual core distance of the other core
-    let d = d.ceil() as Coord + 2;
+    let d = (d.ceil() as Coord).saturating_add(2);
     let (ab, bb) = (a.core_bbox().inflate(d), b.core_bbox().inflate(d));
     a.edges_in(bb, |p, q| {
         b.edges_in(ab, |s, t| {
             if segs_intersect(p, q, s, t) {
-                let m = (((p.x + q.x) as f64) / 2.0, ((p.y + q.y) as f64) / 2.0);
+                let m = midpoint(p, q);
                 if best.0 > 0.0 {
                     best = (0.0, m);
                 }
@@ -1294,12 +1358,12 @@ pub fn core_witness_at(a: &Core, b: &Core, d: f64) -> Pt {
 pub fn core_closest_points(a: &Core, b: &Core) -> (Pt, Pt) {
     let d0 = core_dist(a, b);
     let mut best = (f64::INFINITY, (0.0, 0.0), (0.0, 0.0));
-    let d = d0.ceil() as Coord + 2;
+    let d = (d0.ceil() as Coord).saturating_add(2);
     let (ab, bb) = (a.core_bbox().inflate(d), b.core_bbox().inflate(d));
     a.edges_in(bb, |p, q| {
         b.edges_in(ab, |s, t| {
             if segs_intersect(p, q, s, t) {
-                let m = (((p.x + q.x) as f64) / 2.0, ((p.y + q.y) as f64) / 2.0);
+                let m = midpoint(p, q);
                 if best.0 > 0.0 {
                     best = (0.0, m, m);
                 }
@@ -1355,12 +1419,26 @@ pub fn contains_point(s: &Shape, p: Pt) -> bool {
     intersects(s, &Shape::Circle { c: p, r: 0 })
 }
 
+fn core_bbox(s: &Shape) -> BBox {
+    core_of(s, DEFAULT_CHORD_TOL).bbox()
+}
+
 /// True if `outer` fully contains `inner`. Exact for area-like outers with r=0
 /// (polygons, sharp/chamfered rects, octagons); for round-cornered outers it
-/// uses a conservative polygonal inner approximation.
+/// uses a conservative polygonal inner approximation. False for shapes over 2 m, which the overlay cannot hold.
 pub fn contains(outer: &Shape, inner: &Shape) -> bool {
+    use crate::boolean::{place_of, Place};
     // Approach: inner ⊆ outer  <=>  inner ∩ complement(outer) = ∅.
-    // Use booleans for generality.
+    // Use booleans for generality; beyond the engine's range near the origin.
+    let moved;
+    let (outer, inner) = match place_of([core_bbox(outer), core_bbox(inner)]) {
+        Place::InRange => (outer, inner),
+        Place::Move(d) => {
+            moved = [outer, inner].map(|s| crate::board::translate(s, d.x, d.y));
+            (&moved[0], &moved[1])
+        }
+        Place::TooLarge => return false,
+    };
     let a = crate::boolean::to_polys(outer, DEFAULT_CHORD_TOL, false);
     let b = crate::boolean::to_polys(inner, DEFAULT_CHORD_TOL, true);
     let diff = crate::boolean::difference(&b, &a);

@@ -182,6 +182,7 @@ impl OpenProject {
                         scene_rev: 0,
                         modified_pours: Default::default(),
                         cutout_watch: Default::default(),
+                        left_watch: Default::default(),
                         ghost: Vec::new(),
                         ghost_meshes: Vec::new(),
                         cursor_info: Default::default(),

@@ -190,6 +190,18 @@ pub fn run(
         return Outcome::Refused(why);
     }
     let src = Source::of(lb.board(), sel);
+    if outer_edges {
+        let line = |t: &tr_model::Track| tr_model::Rect::new(t.start, t.end).inflate(t.width);
+        let mut boxes = src.tracks.iter().map(line);
+        let mut arcs = src.arcs.iter().map(|a| a.drawn_bbox());
+        let near = tr_geom::reach::in_reach;
+        if !boxes.all(near) || !arcs.all(near) {
+            return Outcome::Refused(format!(
+                "The selected primitives reach farther than {}.",
+                tr_geom::reach::REACH_TEXT
+            ));
+        }
+    }
     let contours: Vec<Contour> = if outer_edges {
         let tracks: Vec<&tr_model::Track> = src.tracks.iter().collect();
         let arcs: Vec<&tr_model::Arc> = src.arcs.iter().collect();

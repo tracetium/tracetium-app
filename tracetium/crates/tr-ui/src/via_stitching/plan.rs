@@ -219,10 +219,17 @@ pub fn refusal(o: &Options) -> Option<&'static str> {
     }
 }
 
+const FAR_PLANES: &str =
+    "The copper of the plane layers is not computed: the board or an object on it reaches farther \
+    than 1.07 m from the origin.";
+
 /// The vias of `o` that fit on `board`. None when `stop` was set meanwhile.
 pub fn plan(board: &Board, o: &Options, stop: &AtomicBool) -> Result<Option<Plan>, String> {
     if let Some(why) = refusal(o) {
         return Err(why.into());
+    }
+    if tr_geom::reach::plane_board(board).1.is_some() {
+        return Err(FAR_PLANES.into());
     }
     let mut out = Plan::default();
     let grid = points(board, o)?;

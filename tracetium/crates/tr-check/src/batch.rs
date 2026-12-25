@@ -232,6 +232,21 @@ pub fn pour_view(board: &Board) -> Board {
     b.build()
 }
 
+/// One sentence for each pour whose narrow places are not looked for.
+pub(crate) fn too_large_pours(board: &Board) -> Vec<String> {
+    board
+        .polygons()
+        .iter()
+        .filter(|p| p.fill.as_deref().is_some_and(tr_geom::neck::too_large))
+        .map(|p| {
+            format!(
+                "Polygon {}: larger than 2 m – its narrow places are not checked",
+                p.name
+            )
+        })
+        .collect()
+}
+
 /// The starved thermal reliefs of `board` (report option, [`BatchOptions::starved_thermals`]): every polygon is
 /// poured again by tr-geom on a scratch copy – the stored copper of the board says nothing about spokes – and the
 /// reliefs of the fresh pours (and of plane layers) are counted. A relief is listed when it keeps less than
@@ -249,7 +264,7 @@ pub fn starved_thermal_findings(board: &Board, percent: u32, parallel: bool) -> 
     if board.polygons().is_empty() && !planes {
         return Vec::new();
     }
-    let view = pour_view(board);
+    let view = pour_view(&board.within_reach().0);
     let mut g = tr_geom::model::from_model(&view);
     let rule = tr_geom::model::ModelClearance::new(&view);
     let mut scratch = tr_model::BoardBuilder::from_board(view);
@@ -281,6 +296,7 @@ pub fn drc_violations(
     Vec<tr_geom::drc::Violation>,
     Vec<tr_geom::drc::Violation>,
 ) {
+    let board = &*board.bounded().0;
     let (poured, _) = poured_board(board);
     let g = tr_geom::model::from_model(&poured);
     let (v, edge) = clearance_and_edge(board, &poured, &g, true, true, false);
@@ -1089,6 +1105,10 @@ pub fn run_batch(
     progress: &mut dyn FnMut(Progress),
 ) -> BatchResult {
     let mut res = BatchResult::default();
+    // what a damaged file put outside the coordinate range is left out and said
+    let (board, damaged) = board.bounded();
+    let board = &*board;
+    res.warnings.extend(damaged);
     let steps = 6;
     let mut step = 0;
     let mut next = |what: &str, progress: &mut dyn FnMut(Progress)| -> bool {
@@ -1166,6 +1186,9 @@ pub fn run_batch(
         || geo.widths
         || geo.necks;
     if any_geo {
+        if geo.necks {
+            res.warnings.extend(too_large_pours(board));
+        }
         let g = match geometry {
             Some(g) => {
                 let regions = owner.keys().map(|id| ObjectId(*id));
@@ -1178,6 +1201,12 @@ pub fn run_batch(
         all.extend(found.iter().filter_map(|f| ctx.finding(f)));
     }
     if let Some(percent) = opts.starved_thermals {
+        let said = board.within_reach().1;
+        if !said.is_empty() && !board.polygons().is_empty() {
+            res.warnings.push(
+                "Starved thermals: only copper up to 0.95 m from the origin is checked".into(),
+            );
+        }
         let found = starved_thermal_findings(board, percent, opts.parallel);
         all.extend(found.iter().filter_map(|f| ctx.finding(f)));
     }

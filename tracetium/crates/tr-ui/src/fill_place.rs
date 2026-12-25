@@ -103,6 +103,10 @@ fn reset_axis(ui: &egui::Ui, doc: &str) {
     });
 }
 
+const FAR_PLANE: &str =
+    "Place Fill: the plane copper is not computed, the board or an object reaches farther than \
+    1.07 m from the origin - placed without a net";
+
 /// Distinct nets whose actual copper touches the rectangle, independent of either corner.
 fn contacts(
     board: &Board,
@@ -125,7 +129,11 @@ fn contacts(
     });
     // Normalize only nearby copper on signal layers; avoid rebuilding the whole spatial index per click.
     let planes = tr_geom::plane::plane_mask(board);
-    let plane_geom = (planes >> l & 1 == 1).then(|| tr_geom::model::from_model(board));
+    let on_plane = planes >> l & 1 == 1;
+    if on_plane && tr_geom::reach::plane_board(board).1.is_some() {
+        return Err(FAR_PLANE);
+    }
+    let plane_geom = on_plane.then(|| tr_geom::model::from_model(board));
     let mut objects = Vec::new();
     if let Some(geom) = plane_geom.as_ref() {
         objects.extend(geom.iter().filter(|o| o.part_on(l).is_some()).cloned());
@@ -242,6 +250,31 @@ mod tests {
             size_x: mm(1.0),
             size_y: mm(1.0),
             offset: Point::new(0, 0),
+        }
+    }
+
+    #[test]
+    fn a_fill_on_a_plane_layer_of_a_board_out_of_range_says_that_its_net_is_unknown() {
+        for side in [50.0, 1500.0] {
+            let mut b = BoardBuilder::new(4, mm(1.6));
+            let net = b.net("GND");
+            b.outline(shape(p(-1.0, -1.0), p(side, side)).outer);
+            let mut st = b.board().stackup().clone();
+            for e in &mut st.entries {
+                if let tr_model::StackEntry::Copper {
+                    index: 1,
+                    kind,
+                    plane_net,
+                    ..
+                } = e
+                {
+                    (*kind, *plane_net) = (tr_model::CopperKind::Plane, Some("GND".into()));
+                }
+            }
+            b.stackup(st);
+            let got = contacts(&b.build(), Layer::Copper(1), p(5.0, 5.0), p(7.0, 7.0));
+            let near = side < 1000.0;
+            assert_eq!(got, near.then(|| BTreeSet::from([net])).ok_or(FAR_PLANE));
         }
     }
 

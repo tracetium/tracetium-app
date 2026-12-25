@@ -17,6 +17,8 @@ pub struct LoadedBoard {
     /// The cutout regions as the cutout watch last saw them (Q-053: the pours around a changed cutout are poured
     /// again in the step that changed it – [`crate::pour_edit::watch_cutouts`]).
     pub cutout_watch: crate::pour_edit::CutoutWatch,
+    /// The pours the user knows cannot be computed ([`crate::pour_left::watch`]).
+    pub left_watch: crate::pour_left::LeftWatch,
     /// The pours drawn ghosted now (Q-099: a handle of the pour is held, or the pour is being moved) – their copper
     /// is left out of `scene` and kept in `ghost_meshes`, drawn at 30 %.
     pub ghost: Vec<tr_model::PolygonId>,
@@ -607,6 +609,7 @@ impl OpenProject {
                             scene_rev: 0,
                             modified_pours: Default::default(),
                             cutout_watch: Default::default(),
+                            left_watch: Default::default(),
                             ghost: Vec::new(),
                             ghost_meshes: Vec::new(),
                             cursor_info: Default::default(),
@@ -644,6 +647,7 @@ impl OpenProject {
                         stats,
                         modified_pours: Default::default(),
                         cutout_watch: Default::default(),
+                        left_watch: Default::default(),
                         ghost: Vec::new(),
                         ghost_meshes: Vec::new(),
                         cursor_info: Default::default(),
@@ -661,6 +665,7 @@ impl OpenProject {
                         scene_rev: 0,
                         modified_pours: Default::default(),
                         cutout_watch: Default::default(),
+                        left_watch: Default::default(),
                         ghost: Vec::new(),
                         ghost_meshes: Vec::new(),
                         cursor_info: Default::default(),
