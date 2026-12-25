@@ -334,6 +334,8 @@ fn template_record<'a>(recs: &[&'a [u8]], prefer_len: Option<usize>) -> Option<&
 }
 
 // Q-121: the Polygons6 record patching (Pour Over, shelved, pour settings) lives in its own file (G23 ceiling)
+#[path = "pcbwrite_empty.rs"]
+mod empty;
 #[path = "pcbwrite_polygons.rs"]
 mod polygons;
 use polygons::{
@@ -5360,8 +5362,6 @@ fn patch_record(
 mod text_flags;
 use text_flags::TextFlags;
 
-#[path = "pcbwrite_empty.rs"]
-mod empty;
 #[path = "pcbwrite_bodies.rs"]
 mod bodies;
 #[path = "pcbwrite_masks.rs"]
