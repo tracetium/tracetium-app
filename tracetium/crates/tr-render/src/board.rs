@@ -253,7 +253,7 @@ impl<'a> Tess<'a> {
         }
         self.pieces.close(&self.pos, &self.idx);
     }
-    /// Any polygon with holes (earcut).
+    /// Any polygon with holes.
     fn polygon(&mut self, outer: &[[f64; 2]], holes: &[Vec<[f64; 2]>]) {
         if outer.len() < 3 {
             return;
@@ -269,6 +269,8 @@ impl<'a> Tess<'a> {
         let b = self.pos.len() as u32;
         if let Some((cut, first)) = self.cuts.find(&data, &hi) {
             self.idx.extend(cut.iter().map(|i| i - first + b));
+        } else if let Some(cut) = crate::triangulate::many_holes(&data, &hi) {
+            self.idx.extend(cut.iter().map(|i| b + i));
         } else {
             self.ec.earcut(data.iter().copied(), &hi, &mut self.tmp);
             self.idx.extend(self.tmp.iter().map(|i| b + i));

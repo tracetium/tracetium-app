@@ -34,6 +34,7 @@ pub mod sheet_fonts;
 pub mod sheet_pdf;
 pub mod special;
 pub mod textlayout;
+mod triangulate;
 pub mod view;
 pub mod viewcfg;
 
