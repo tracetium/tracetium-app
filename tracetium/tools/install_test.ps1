@@ -1600,6 +1600,14 @@ $pi504Holes = @([regex]::Matches($pi504Text, 'V7_LAYER=BOTTOMOVERLAY\|') | ForEa
 $placeimageOk = ($pi504Holes -eq '0,0,1,1') -and ($upi504.ok -eq $true) -and ($upi504.steps_done -eq $upi504.steps_total)
 $sheetsOk = $sheetsOk -and $placeimageOk; Note-Sheets 'install_test.ps1 Q-504 placeimageOk'
 Write-Host "Q-504 placeimage holes=$pi504Holes $($upi504.steps_done) / $($upi504.steps_total)"
+# fpmodel - PCB Library > 3D Model...: the body record of R0603 in the saved Sample.PcbLib names the embedded model, turned by
+# 90 degrees about Z and 0.1 mm above the board
+$ufpm = Read-Json (Join-Path $Out "ui_script_fpmodel.json")
+$fpmText = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_fpmodel") "Sample.PcbLib")))
+$fpmSaved = $fpmText.Contains('|MODEL.EMBED=TRUE|MODEL.NAME=box.step|') -and $fpmText.Contains('|MODEL.3D.ROTZ=90.000|MODEL.3D.DZ=3.937mil|')
+$fpmodelOk = $fpmSaved -and ($ufpm.ok -eq $true) -and ($ufpm.steps_done -eq $ufpm.steps_total)
+$sheetsOk = $sheetsOk -and $fpmodelOk; Note-Sheets 'install_test.ps1 fpmodelOk'
+Write-Host "fpmodel saved=$fpmSaved $($ufpm.steps_done) / $($ufpm.steps_total)"
 # QUEUE Q-395: boardorigin - Edit > Origin > Set: the board record of the saved Demo.PcbDoc has the clicked origin
 $uo395 = Read-Json (Join-Path $Out "ui_script_boardorigin.json")
 $o395Text = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_boardorigin") "Demo.PcbDoc")))

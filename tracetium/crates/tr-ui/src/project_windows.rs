@@ -101,6 +101,7 @@ impl TracetiumApp {
             stitching,
             edit_net,
             place_image,
+            footprint_model,
             drc_run,
             dfm_dialog,
             dfm_run,
@@ -203,6 +204,7 @@ impl TracetiumApp {
             Gone::Document(d) => Some(d),
         });
         close_of(place_image, gone, |w| &w.doc);
+        close_of(footprint_model, gone, |w| &w.doc);
         close_of(dfm_dialog, gone, |w| &w.doc);
         close_of(paste_special, gone, |w| w);
         close_of(kicad_part, gone, |w| &w.doc);
@@ -535,6 +537,8 @@ mod tests {
         "assembly_picker",
         "was_picker",
         "was_picker_unavailable",
+        "step_picker",
+        "step_picker_unavailable",
         "image_picker",
         "part_picker",
         "image_picker_unavailable",

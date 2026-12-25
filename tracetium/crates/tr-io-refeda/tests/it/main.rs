@@ -31,6 +31,7 @@ mod pad_via_masks_round_trip;
 mod paste_switch;
 mod pcb_write;
 mod pcblib;
+mod pcblib_model;
 mod pin_wire_mm_grid;
 mod polygon_closing_vertex;
 mod polygon_delete;
