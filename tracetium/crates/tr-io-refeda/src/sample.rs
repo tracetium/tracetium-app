@@ -397,9 +397,9 @@ pub fn write_sample_pcbdoc(path: &Path) -> std::io::Result<()> {
     via[5..5 + 13].copy_from_slice(&prim_head(74, 1, 0xffff));
     let pad = sample_pad;
     // R1's designator (shown, byte 41) and comment (hidden by COMMENTON=FALSE, byte 40) on the top overlay
-    let text = |s: &str, y: f64, comment: bool| -> Vec<u8> {
-        let mut g = prim_head(33, 0xffff, 0);
-        for v in [600.0, y, 40.0] {
+    let text = |s: &str, comp: u16, (x, y): (f64, f64), comment: bool| -> Vec<u8> {
+        let mut g = prim_head(33, 0xffff, comp);
+        for v in [x, y, 40.0] {
             g.extend(mil4(v));
         }
         g.extend([0u8, 0]); // 25..27
@@ -409,6 +409,7 @@ pub fn write_sample_pcbdoc(path: &Path) -> std::io::Result<()> {
         g.push(comment as u8); // 40: comment text
         g.push(!comment as u8); // 41: designator text
         g.resize(252, 0);
+        crate::pcbwrite::text_place::stands_at_position(&mut g);
         let mut out = vec![5u8];
         out.extend((g.len() as u32).to_le_bytes());
         out.extend(g);
@@ -418,7 +419,14 @@ pub fn write_sample_pcbdoc(path: &Path) -> std::io::Result<()> {
         out.extend(sb);
         out
     };
-    let texts = [text("R1", 640.0, false), text("10k", 560.0, true)].concat();
+    // MH1's are both hidden: without them RefEDA names the part "Designator1" and its name is lost
+    let texts = [
+        text("R1", 0, (600.0, 640.0), false),
+        text("10k", 0, (600.0, 560.0), true),
+        text("MH1", 1, (1100.0, 850.0), false),
+        text(" ", 1, (1100.0, 850.0), true),
+    ]
+    .concat();
     let pads = [
         pad("1", 1, 570.0, 600.0, 35.0, 35.0, 0.0, 0, 0),
         pad("2", 1, 630.0, 600.0, 35.0, 35.0, 0.0, 1, 0),
@@ -530,7 +538,7 @@ pub fn write_sample_pcbdoc(path: &Path) -> std::io::Result<()> {
             "/Classes6" => 3,
             "/Components6" => 2,
             "/Pads6" => 7,
-            "/Texts6" => 2,
+            "/Texts6" => 4,
             "/Rules6" => SAMPLE_RULES as u32,
             _ => 1,
         };
@@ -1771,6 +1779,7 @@ fn more_violations_pcbdoc(path: &Path, fixed: bool, courtyard: bool) -> std::io:
     g.push(0);
     g.extend(mil4(5.0));
     g.resize(252, 0);
+    crate::pcbwrite::text_place::stands_at_position(&mut g);
     let mut text = vec![5u8];
     text.extend((g.len() as u32).to_le_bytes());
     text.extend(g);

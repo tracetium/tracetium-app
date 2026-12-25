@@ -1098,6 +1098,7 @@ pub fn dimension_text(layer: Layer, dt: &tr_model::DimText) -> tr_model::Text {
         hidden: false,
         barcode: None,
         inverted: None,
+        auto_place: None,
     }
 }
 

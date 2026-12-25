@@ -20,6 +20,7 @@ mod sheet_from_scripts;
 mod stitching_scripts;
 mod symbol_wizard_scripts;
 mod system_text_scripts;
+mod text_place_scripts;
 
 type Lookup = fn(&str, &str) -> Option<Vec<(String, Step)>>;
 
@@ -40,6 +41,7 @@ pub(super) const MODULES: &[Lookup] = &[
     report_scripts::script,
     region_scripts::script,
     save_scripts::script,
+    text_place_scripts::script,
     sheet_from_scripts::script,
     select_scripts::script,
     stitching_scripts::script,

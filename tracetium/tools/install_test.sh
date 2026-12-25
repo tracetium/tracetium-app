@@ -1835,6 +1835,19 @@ q431_ok = q431_saved == [True] * 4 and uq431.get("ok") is True and uq431.get("st
 sheets_ok = sheets_ok and q431_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and q431_ok")
 print("Q-431 angleneck", uq431.get("ok"), uq431.get("steps_done"), "/", uq431.get("steps_total"), q431_saved, file=sys.stderr)
+# QUEUE Q-137: every text of the board saved by placestring stands at its position in RefEDA too – geometry bytes 232..240
+# say "no second place" (zeros there open the text at 0, 0) and 244..252 repeat the position at 13..21
+_q137, _q137g = _cfb_stream(os.path.join(sys.argv[6], "sample_placestring", "Demo.PcbDoc"), "Texts6/Data"), []
+_q137i = 0
+while _q137i + 5 <= len(_q137):
+    _q137e = _q137i + 5 + _st.unpack_from("<I", _q137, _q137i + 1)[0]
+    _q137g.append(_q137[_q137i + 5:_q137e])
+    _q137i = _q137e + 4 + _st.unpack_from("<I", _q137, _q137e)[0]
+q137_places = sum(g[232:240] == bytes([0, 0, 0, 128] * 2) and g[244:252] == g[13:21] for g in _q137g)
+q137_ok = len(_q137g) >= 4 and q137_places == len(_q137g)
+sheets_ok = sheets_ok and q137_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and q137_ok")
+print("Q-137 text places", q137_places, "/", len(_q137g), file=sys.stderr)
 # QUEUE Q-135: q135cc – Component Clearance Vertical Clearance Mode Infinite + the two key-only boxes, saved board
 uq135 = json.load(open(os.path.join(sys.argv[6], "ui_script_q135cc.json")))
 _q135p = os.path.join(sys.argv[6], "sample_q135cc", "MoreViolations", "MoreViolations.PcbDoc")
@@ -2994,6 +3007,11 @@ _dp = open(os.path.join(sys.argv[6], "sample_dimprops", "Demo.PcbDoc"), "rb").re
 dimprops_ok = _dp.count(b"|DIMENSIONKIND=") == 1 and all(t in _dp for t in (b"|TEXTHEIGHT=59.0551mil|", b"|TEXTDIMENSIONUNIT=Mils|", b"|TEXTSUFFIX=mil|"))
 print("Q-024 dimprops", dimprops_ok, file=sys.stderr)
 sheets_ok = sheets_ok and udp.get("ok") is True and udp.get("steps_done") == udp.get("steps_total") and dimprops_ok
+# QUEUE Q-137: Properties gives the designator of R1 an automatic place, saved in the component record
+utp = json.load(open(os.path.join(sys.argv[6], "ui_script_textplace.json")))
+textplace_ok = open(os.path.join(sys.argv[6], "sample_textplace", "Demo.PcbDoc"), "rb").read().count(b"|NAMEAUTOPOSITION=8") == 1
+print("Q-137 textplace", textplace_ok, file=sys.stderr)
+sheets_ok = sheets_ok and utp.get("ok") is True and utp.get("steps_done") == utp.get("steps_total") and textplace_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and udp.get(\"ok\") is True and udp.get(\"steps_done\") == udp.get(\"steps_total\") and dimpro")
 # QUEUE Q-076: the associative dimension followed pad A2 (reference 843.3071 mil, still Pad), a free one placed with
 # numpad + / Shift+Space and turned to 0° in Properties – 3 Dimensions6 records, all on Mechanical 1 at 0°
