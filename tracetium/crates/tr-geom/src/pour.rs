@@ -10,13 +10,14 @@
 //! 3. optional min-width opening (offset −w/2 then +w/2);
 //! 4. islands that touch no same-net object are removed (dead copper).
 //!
-//! Hatched fill = the zone first intersected with a hatch grid.
+//! Hatched fill = the strokes that fit in that copper ([`crate::hatch`]).
 
 use crate::board::{same_net, GeomBoard, Kind, NetId, Obj};
 use crate::boolean::{self, Join, Shapes, GRID, IP};
 use crate::dist::point_in_rings;
 use crate::drc::ClearanceRule;
 use crate::edgegrid::{EdgeGrid, Nearest};
+use crate::hatch::{hatched_copper, hatched_obstacle, Relief};
 use crate::index::{LayerId, ObjId};
 use crate::shape::*;
 use crate::spoke_block::{spoke_reach_of, zone_edges, SpokeBlock};
@@ -177,7 +178,8 @@ pub struct PourOpts {
     /// `false`: the copper of OTHER same-net pours keeps the clearance like
     /// another net's copper ("Don't Pour Over Same Net Objects").
     pub pour_over_same_net_pours: bool,
-    /// Minimum copper width; 0 disables the opening step.
+    /// Minimum copper width; 0 disables the opening step. A hatched pour is
+    /// drawn with its line width even if that is smaller.
     pub min_width: Coord,
     /// Erosion join of the opening step ([`remove_necks_with`]).
     pub neck_erosion: NeckErosion,
@@ -195,6 +197,9 @@ pub struct PourOpts {
     /// Objects ignored by this pour (sorted): the zone's own previous fill
     /// and the fills of pours poured after it (lower priority).
     pub skip: Vec<ObjId>,
+    /// The other hatched pours of the layer (sorted by id): this pour gives
+    /// way to their outlines, not to every grid line ([`crate::hatch`]).
+    pub hatched_pours: Vec<(ObjId, Hatch)>,
 }
 
 impl Default for PourOpts {
@@ -230,6 +235,7 @@ impl Default for PourOpts {
             clearance: None,
             min_island_area: 0.0,
             skip: Vec::new(),
+            hatched_pours: Vec::new(),
         }
     }
 }
@@ -393,7 +399,8 @@ pub fn hatch_grid(bb: BBox, line: Coord, pitch: Coord) -> Shapes {
     vec![shape]
 }
 
-/// Hatch pattern: lines `line` wide with period `pitch`, orthogonal or at 45°.
+/// Hatch pattern: lines `line` wide with period `pitch`, orthogonal or at 45°
+/// (how a pour is drawn with it: [`crate::hatch`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Hatch {
     pub line: Coord,
@@ -417,163 +424,6 @@ pub struct PourResult {
     pub copper: Shapes,
     pub obstacles: usize,
     pub islands_removed: usize,
-}
-
-/// Hatch holes (CCW squares, to be added as clip contours) of the hatch grid
-/// anchored at `origin` (the zone bbox), restricted to those touching `region`.
-/// Grid lines are `line` wide with period `pitch`; the grid border runs along
-/// the origin bbox, so tiled and untiled pours produce the same holes.
-pub fn hatch_holes(origin: BBox, region: BBox, h: &Hatch) -> Vec<Vec<IP>> {
-    if h.diagonal && h.lines == HatchLines::Both {
-        return hatch_holes_45(origin, region, h.line, h.pitch);
-    }
-    let (line, pitch) = (h.line, h.pitch);
-    let hole = pitch - line;
-    let mut out = Vec::new();
-    if hole <= 0 || pitch <= 0 {
-        return out;
-    }
-    let first = |o: Coord, r: Coord| -> Coord {
-        // smallest k with o + line + k*pitch + hole > r
-        let k = (r - o - line - hole).div_euclid(pitch);
-        o + line + k.max(0) * pitch
-    };
-    // lines of one direction only: the holes are strips between the lines,
-    // from border line to border line of the origin bbox (the border along
-    // the bbox stays, like the grid's). A strip is the same in every tile,
-    // so tiled and untiled pours agree.
-    if h.lines != HatchLines::Both {
-        let horizontal = h.lines == HatchLines::Horizontal;
-        let (lo, hi, rlo, rhi) = if horizontal {
-            (origin.min.y, origin.max.y, region.min.y, region.max.y)
-        } else {
-            (origin.min.x, origin.max.x, region.min.x, region.max.x)
-        };
-        let (a0, a1) = if horizontal {
-            (origin.min.x + line, origin.max.x - line)
-        } else {
-            (origin.min.y + line, origin.max.y - line)
-        };
-        if a1 <= a0 {
-            return out;
-        }
-        let mut v = first(lo, rlo);
-        while v + hole <= hi - line && v < rhi {
-            out.push(if horizontal {
-                ring_of(&[
-                    Pt::new(a0, v),
-                    Pt::new(a1, v),
-                    Pt::new(a1, v + hole),
-                    Pt::new(a0, v + hole),
-                ])
-            } else {
-                ring_of(&[
-                    Pt::new(v, a0),
-                    Pt::new(v + hole, a0),
-                    Pt::new(v + hole, a1),
-                    Pt::new(v, a1),
-                ])
-            });
-            v += pitch;
-        }
-        return out;
-    }
-    let mut y = first(origin.min.y, region.min.y);
-    while y + hole <= origin.max.y && y < region.max.y {
-        let mut x = first(origin.min.x, region.min.x);
-        while x + hole <= origin.max.x && x < region.max.x {
-            out.push(ring_of(&[
-                Pt::new(x, y),
-                Pt::new(x + hole, y),
-                Pt::new(x + hole, y + hole),
-                Pt::new(x, y + hole),
-            ]));
-            x += pitch;
-        }
-        y += pitch;
-    }
-    out
-}
-
-/// 45° hatch: diamond holes (squares of side `pitch - line` turned 45°) on
-/// the lattice origin.min + i·(q, q) + j·(−q, q), q = pitch/√2; only holes
-/// that keep a `line` wide border inside `origin` are made (border along the
-/// zone bbox, like the orthogonal hatch). Every vertex is computed from the
-/// integer lattice indices alone, so tiles agree with the untiled pour.
-fn hatch_holes_45(origin: BBox, region: BBox, line: Coord, pitch: Coord) -> Vec<Vec<IP>> {
-    let mut out = Vec::new();
-    if pitch <= line || pitch <= 0 || !region.intersects(&origin) {
-        return out;
-    }
-    // holes lie inside `origin`: a window far larger adds only lattice points
-    let region = BBox {
-        min: Pt::new(
-            region.min.x.max(origin.min.x),
-            region.min.y.max(origin.min.y),
-        ),
-        max: Pt::new(
-            region.max.x.min(origin.max.x),
-            region.max.y.min(origin.max.y),
-        ),
-    };
-    let q = pitch as f64 / std::f64::consts::SQRT_2;
-    let hd = ((pitch - line) as f64 / std::f64::consts::SQRT_2).floor() as Coord; // half diagonal
-    let o = origin.min;
-    let centre = |i: i64, j: i64| {
-        Pt::new(
-            o.x + ((i - j) as f64 * q).round() as Coord,
-            o.y + ((i + j) as f64 * q).round() as Coord,
-        )
-    };
-    // lattice index range covering the region (+1 margin)
-    let ij = |p: Pt| {
-        let (dx, dy) = ((p.x - o.x) as f64 / q, (p.y - o.y) as f64 / q);
-        ((dx + dy) / 2.0, (dy - dx) / 2.0)
-    };
-    let corners = [
-        region.min,
-        Pt::new(region.max.x, region.min.y),
-        region.max,
-        Pt::new(region.min.x, region.max.y),
-    ];
-    let (mut i0, mut i1, mut j0, mut j1) = (f64::MAX, f64::MIN, f64::MAX, f64::MIN);
-    for c in corners {
-        let (i, j) = ij(c);
-        i0 = i0.min(i);
-        i1 = i1.max(i);
-        j0 = j0.min(j);
-        j1 = j1.max(j);
-    }
-    let (i0, i1, j0, j1) = (
-        i0.floor() as i64 - 1,
-        i1.ceil() as i64 + 1,
-        j0.floor() as i64 - 1,
-        j1.ceil() as i64 + 1,
-    );
-    let inner = origin.inflate(-line);
-    for i in i0..=i1 {
-        for j in j0..=j1 {
-            let c = centre(i, j);
-            let hb = BBox::around(c, hd, hd);
-            if hb.min.x < inner.min.x
-                || hb.max.x > inner.max.x
-                || hb.min.y < inner.min.y
-                || hb.max.y > inner.max.y
-            {
-                continue;
-            }
-            if !hb.intersects(&region) {
-                continue;
-            }
-            out.push(ring_of(&[
-                Pt::new(c.x, c.y - hd),
-                Pt::new(c.x + hd, c.y),
-                Pt::new(c.x, c.y + hd),
-                Pt::new(c.x - hd, c.y),
-            ]));
-        }
-    }
-    out
 }
 
 pub fn rect_shapes(b: BBox) -> Shapes {
@@ -694,6 +544,7 @@ pub fn pour_reach(rule: &dyn ClearanceRule, opts: &PourOpts) -> Coord {
             .into_iter()
             .fold(0, Coord::max)
         + neck_reach(opts.min_width)
+        + crate::hatch::outline_reach(opts)
         + 2 * opts.tol
         + 2 * GRID
 }
@@ -784,10 +635,9 @@ pub(crate) fn pour_core(
             }
         }
     };
-    for h in hatch {
-        ov.add_contour(h, ShapeType::Clip);
-    }
     let mut n_obs = 0;
+    // thermal reliefs of a hatched pour: it is drawn around them, the spokes are strokes of their own
+    let mut reliefs: Vec<Relief> = Vec::new();
     let mut anchors: Vec<ObjId> = Vec::new();
     let cand: Vec<ObjId> = crate::stage!(1, {
         let mut c: Vec<ObjId> = board.index.query_box(layer, qbb).collect();
@@ -822,6 +672,11 @@ pub(crate) fn pour_core(
             }
             if let (true, PadConnect::Thermal { gap, spoke_hw, .. }) = (own, mode) {
                 let lines = land_spokes(o, layer, &part.shape, mode, opts);
+                if opts.hatch.is_some() {
+                    reliefs.push(Relief::new(&part.shape, gap, spoke_hw, lines, opts));
+                    n_obs += 1;
+                    continue;
+                }
                 let lines =
                     spokes
                         .get_or_insert_with(block)
@@ -848,7 +703,8 @@ pub(crate) fn pour_core(
             };
             add_clip(
                 &mut ov,
-                measured_hole(o, part, cl, net, layer, opts, qbb)
+                hatched_obstacle(id, part, own, cl, opts, qbb)
+                    .or_else(|| measured_hole(o, part, cl, net, layer, opts, qbb))
                     .unwrap_or_else(|| crate::stage!(13, obstacle(part, cl, opts.tol, qbb))),
             );
             n_obs += 1;
@@ -856,7 +712,11 @@ pub(crate) fn pour_core(
     );
     // the big boolean
     let mut copper = crate::stage!(3, ov.overlay(OverlayRule::Difference, FillRule::NonZero));
-    if opts.min_width > 0 {
+    if let Some(h) = &opts.hatch {
+        copper = hatched_copper(&copper, &reliefs, hatch, h.line, opts);
+    }
+    // the strokes of a hatched pour are as wide as their line, whatever the neck width
+    if opts.min_width > 0 && opts.hatch.is_none() {
         let h = opts.min_width / 2;
         let (kept, cuts) = remove_necks_cuts(
             &copper,
@@ -3405,10 +3265,7 @@ pub fn pour(
 ) -> PourResult {
     let zbb = zone.bbox;
     let zone_s = &zone.shapes;
-    let hatch = match opts.hatch {
-        Some(h) => hatch_holes(zbb, zbb, &h),
-        None => Vec::new(),
-    };
+    let hatch = crate::hatch::cells(opts.hatch, zbb, zbb);
     let qbb = zbb.inflate(pour_reach_on(board, layer, rule, opts));
     let (copper, anchors, n_obs) = pour_core(
         board, layer, net, zone_s, zone_s, &hatch, qbb, rule, opts, None,
@@ -3984,8 +3841,8 @@ mod tests {
     }
 
     /// QUEUE Q-099: Hatch Mode Horizontal / Vertical = the border along the
-    /// zone box plus parallel lines of ONE direction; the openings are
-    /// strips from border to border.
+    /// zone plus parallel lines of ONE direction on the whole multiples of the
+    /// pitch (measured, Q-438); the openings are strips from border to border.
     #[test]
     fn hatch_lines_of_one_direction_are_strips() {
         let objs = vec![Obj::single(
@@ -4010,30 +3867,22 @@ mod tests {
                 diagonal: true,
                 lines,
             };
-            let holes = hatch_holes(zone.bbox, zone.bbox, &h);
-            // 10 mm box, 0.3 mm border, period 1 mm: strips at 0.3, 1.3 … 8.3 (the next would cut the border)
-            assert_eq!(holes.len(), 9, "{lines:?}");
-            for r in &holes {
+            let holes = crate::hatch::hatch_holes(zone.bbox, &h);
+            // 10 mm box, lines on the whole mm from −5 to 5: the strips between them and the one behind the last
+            assert_eq!(holes.len(), 11, "{lines:?}");
+            for (k, r) in (-5i64..).zip(&holes) {
                 let pts: Vec<Pt> = r.iter().map(|p| boolean::pt(*p)).collect();
                 let bb = BBox::of_points(&pts);
-                let (w, hgt) = (bb.max.x - bb.min.x, bb.max.y - bb.min.y);
-                let (along, across) = if lines == HatchLines::Horizontal {
-                    (w, hgt)
+                let ((a0, a1), (c0, c1)) = if lines == HatchLines::Horizontal {
+                    ((bb.min.x, bb.max.x), (bb.min.y, bb.max.y))
                 } else {
-                    (hgt, w)
+                    ((bb.min.y, bb.max.y), (bb.min.x, bb.max.x))
                 };
+                assert!(a0 <= -5 * MM && a1 >= 5 * MM, "{lines:?}");
                 assert_eq!(
-                    (along, across),
-                    (10 * MM - 2 * line, pitch - line),
+                    (c0, c1),
+                    (k * pitch + line / 2, (k + 1) * pitch - line / 2),
                     "{lines:?}"
-                );
-                assert!(
-                    bb.min.x >= zone.bbox.min.x + line && bb.max.x <= zone.bbox.max.x - line,
-                    "border kept"
-                );
-                assert!(
-                    bb.min.y >= zone.bbox.min.y + line && bb.max.y <= zone.bbox.max.y - line,
-                    "border kept"
                 );
             }
             let opts = PourOpts {
@@ -4049,8 +3898,8 @@ mod tests {
                 &opts,
             );
             let a = boolean::area(&r.copper);
-            // 9 strips of 9.4 × 0.7 mm are open: 59.22 of 100 mm²
-            assert!((a / full - 0.4078).abs() < 0.01, "{lines:?}: {}", a / full);
+            // inside the 0.3 mm border the nine lines from −4 to 4 stand in 9.4 × 9.4 mm: 62.98 of 100 mm² are open
+            assert!((a / full - 0.3702).abs() < 0.001, "{lines:?}: {}", a / full);
             assert_eq!(r.copper.len(), 1, "the border joins the lines");
             areas.push(a);
         }

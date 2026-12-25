@@ -1,5 +1,5 @@
 //! Review R-Q-126 (S1-1 of the Q-126 review): Explode of a hatched pour puts its tracks on the copper bars of the
-//! lattice the pour engine made (anchored at the ZONE box – the outline clipped by the board edge clearance), never a
+//! lattice the pour engine made, never a
 //! track shorter than 1 µm, and solid copper stays whole as free regions for every hatch mode; a region turned into a
 //! Polygon Cutout stays on copper (the current copper layer); Modify Board Shape finishes a single straight leg on
 //! the border, places one leg with look-ahead on, and dashes exactly the look-ahead leg.
@@ -270,16 +270,16 @@ fn hatched_45_border_copper_stays_whole() {
     assert!(e.regions.len() <= 10, "{} regions", e.regions.len());
 }
 
-/// S1-1 (1): a 90° pour whose box is no whole number of pitches leaves a solid strip along one side – it becomes a
-/// free region (the reviewed build made tracks only and lost it), tracks on the bars.
+/// S1-1 (1): a 90° pour whose box is no whole number of pitches has its closed outline there and no solid strip
+/// (measured, Q-485): the tracks alone cover the copper, on the bars.
 #[test]
-fn hatched_90_off_pitch_strip_becomes_a_region() {
+fn hatched_90_off_pitch_border_is_a_closed_outline() {
     let (mut h, _dir) = harness("strip90");
     let id = hatched_pour(&mut h, &rect(12.0, 17.5, 22.65, 28.15), false);
     let e = explode(&mut h, id);
     assert_tracks_on_bars(&e);
     assert_regions_not_sliced(&e);
-    assert!(!e.regions.is_empty(), "the strip is a region");
+    assert!(e.regions.is_empty(), "no solid strip is left");
     assert_covered(&e, (p(12.0, 17.5), p(22.65, 28.15)));
 }
 

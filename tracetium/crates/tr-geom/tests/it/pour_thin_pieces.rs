@@ -413,7 +413,9 @@ fn an_absurd_neck_width_pours_in_tiles_on_a_large_board() {
         let mm2 = (MM * MM) as f64;
         let what = format!("board {size}, neck {neck}, arc {arc}");
         assert!((tiled - whole).abs() < mm2, "{what}: {tiled} / {whole}");
-        assert_eq!(tiled > 0.0, neck != Coord::MAX || size > 250 * MM, "{what}");
+        // the lines of a hatched pour do not depend on the neck width
+        let poured = neck != Coord::MAX || size > 250 * MM || fill == hatched;
+        assert_eq!(tiled > 0.0, poured, "{what}");
     }
 }
 

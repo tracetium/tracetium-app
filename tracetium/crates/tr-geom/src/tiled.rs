@@ -20,7 +20,7 @@ use crate::boolean::{self, snap_down, Shapes};
 use crate::drc::ClearanceRule;
 use crate::index::{LayerId, ObjId};
 use crate::pour::{
-    anchored_pieces, hatch_holes, pour_core, pour_reach_on, rect_shapes, rings_of, PourOpts, Zone,
+    anchored_pieces, pour_core, pour_reach_on, rect_shapes, rings_of, PourOpts, Zone,
 };
 use crate::shape::*;
 
@@ -78,6 +78,8 @@ pub struct TiledPour {
     /// Pour reach on this layer ([`pour_reach_on`]: rules, options and the
     /// largest per-pad relief gap); refreshed on every update.
     reach: Coord,
+    /// [`crate::hatch::stroke_reach`] of a hatched pour.
+    stroke_reach: Coord,
     /// Layout generation: bumped whenever the tile set may have been
     /// re-indexed ([`Self::rezone`]); a store that splices tiles
     /// (`model::PourCache`, DESIGN.md §6s) rebuilds fully when it changed.
@@ -175,6 +177,7 @@ impl TiledPour {
             islands_removed: 0,
             components: 0,
             reach: pour_reach_on(board, layer, rule, opts),
+            stroke_reach: crate::hatch::stroke_reach(opts, crate::pour::pour_reach(rule, opts)),
             gen: 0,
             changed: Vec::new(),
         };
@@ -253,7 +256,7 @@ impl TiledPour {
             .iter()
             .map(|sh| BBox::of_points(&sh[0].iter().map(|p| boolean::pt(*p)).collect::<Vec<_>>()))
             .collect();
-        let margin = crate::pour::neck_reach(self.opts.min_width) + 2 * self.opts.tol + 10 * UM;
+        let margin = self.neck_margin();
         let (ix0, iy0, nx, ny) = Self::range(zone.bbox, self.tile);
         let old = std::mem::take(&mut self.tiles);
         let old_keep = std::mem::take(&mut self.keep);
@@ -316,12 +319,8 @@ impl TiledPour {
         // pour is a pure difference, which is local: (zone ∩ tile) ∖ clips
         // equals ((zone ∩ margin rect) ∖ clips) ∩ tile, so the subject is the
         // tile itself and the clip boolean is skipped (DESIGN.md §6t)
-        let local = o.min_width == 0;
-        let margin = if local {
-            0
-        } else {
-            crate::pour::neck_reach(o.min_width) + 2 * o.tol + 10 * UM
-        };
+        let local = o.min_width == 0 && o.hatch.is_none();
+        let margin = if local { 0 } else { self.neck_margin() };
         let mrect = rect.inflate(margin);
         let subject = crate::stage!(
             0,
@@ -337,10 +336,7 @@ impl TiledPour {
                 obstacles: 0,
             };
         }
-        let hatch = match o.hatch {
-            Some(h) => hatch_holes(self.zone.bbox, mrect, &h),
-            None => Vec::new(),
-        };
+        let hatch = crate::hatch::cells(o.hatch, self.zone.bbox, mrect);
         let qbb = mrect.inflate(self.reach);
         let (copper, anchors, n_obs) = pour_core(
             board,
@@ -520,11 +516,21 @@ impl TiledPour {
         self.islands_removed = removed_roots.len();
     }
 
+    /// How far from a changed place the steps after the big boolean (neck
+    /// removal, strokes of a hatched pour) can change the copper.
+    fn neck_margin(&self) -> Coord {
+        let o = &self.opts;
+        let steps = match o.hatch {
+            Some(_) => self.stroke_reach,
+            None => crate::pour::neck_reach(o.min_width),
+        };
+        steps + 2 * o.tol + 10 * UM
+    }
+
     /// Tiles affected by changes inside the given bboxes (old and new bbox of
     /// every moved / added / removed object).
     pub fn dirty_tiles(&self, _rule: &dyn ClearanceRule, changed: &[BBox]) -> Vec<usize> {
-        let reach =
-            self.reach + crate::pour::neck_reach(self.opts.min_width) + 2 * self.opts.tol + 10 * UM;
+        let reach = self.reach + self.neck_margin();
         let mut d: Vec<usize> = (0..self.tiles.len())
             .filter(|&i| {
                 changed

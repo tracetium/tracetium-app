@@ -245,6 +245,11 @@ impl SpokeBlock<'_> {
     }
 }
 
+/// Where the axis of `line` leaves the relief `closed` (the land with its gap).
+pub(crate) fn axis_end(line: SpokeLine, closed: &Shapes) -> Option<Pt> {
+    Spoke::new(line, 0, closed).map(|s| s.at(s.end, 0.0))
+}
+
 /// One spoke: its axis from a point of the land on, half its width, and how far along the axis the gap ends.
 struct Spoke {
     from: Pt,

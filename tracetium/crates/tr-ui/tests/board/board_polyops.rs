@@ -1136,9 +1136,9 @@ fn hatched_pour_explodes_to_tracks() {
     assert_eq!(board(&h).polygon(id), Some(&g0));
 }
 
-/// Q-126: a 45° hatched pour explodes to the lattice tracks AND free copper regions for the solid copper the lattice
-/// leaves where no whole diamond fits (along the border box and the outline): together they cover the old copper
-/// (sampled, 99.5 %), no region reaches outside it, the file reads back equal, one undo step brings the pour back.
+/// Q-126, Q-485: a 45° hatched pour is drawn with its closed outline and the grid lines (measured), so it explodes to
+/// these tracks and leaves no solid copper along the border: the tracks cover the old copper (sampled, 99.5 %), no
+/// region is made, the file reads back equal, one undo step brings the pour back.
 #[test]
 fn hatched_45_pour_explodes_with_its_border_copper() {
     let (mut h, dir) = harness("hatch45x");
@@ -1175,7 +1175,7 @@ fn hatched_45_pour_explodes_with_its_border_copper() {
     assert!(b1.polygon(id).is_none());
     let m = messages(&h);
     assert!(
-        m.contains("track(s)") && m.contains("free region(s)"),
+        m.contains("track(s)") && !m.contains("free region(s)"),
         "{m}"
     );
     let tracks: Vec<tr_model::Track> = b1
@@ -1191,7 +1191,7 @@ fn hatched_45_pour_explodes_with_its_border_copper() {
         .cloned()
         .collect();
     assert!(tracks.len() > 10, "{}", tracks.len());
-    assert!(!regions.is_empty() && b1.regions().len() > n_regions0);
+    assert_eq!(b1.regions().len(), n_regions0);
     let in_shape = |s: &tr_model::Shape, q: Point| {
         tr_ui::pour_edit::inside(&s.outer, q)
             && !s.holes.iter().any(|x| tr_ui::pour_edit::inside(x, q))
@@ -1230,21 +1230,6 @@ fn hatched_45_pour_explodes_with_its_border_copper() {
     assert!(
         cu > 0 && hit as f64 >= 0.995 * cu as f64,
         "{hit} of {cu} copper samples covered"
-    );
-    let by_tracks = (0..120)
-        .flat_map(|i| (0..120).map(move |j| (i, j)))
-        .map(|(i, j)| {
-            p(
-                12.0 + 10.0 * (i as f64 + 0.5) / 120.0,
-                17.5 + 10.0 * (j as f64 + 0.5) / 120.0,
-            )
-        })
-        .filter(|q| inside(*q) && tracks.iter().any(|t| seg(*q, t) <= mm(0.15) as f64 + 1.0))
-        .count();
-    // the lattice tracks alone leave a visible part uncovered (about 11 % here) – the regions close it
-    assert!(
-        (by_tracks as f64) < 0.95 * cu as f64,
-        "{by_tracks} of {cu} by tracks"
     );
     assert_eq!(outside, 0, "region samples outside the old copper");
     undo(&mut h);

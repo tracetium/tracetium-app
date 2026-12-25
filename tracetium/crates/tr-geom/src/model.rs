@@ -16,7 +16,7 @@ use crate::drc::ClearanceRule;
 use crate::index::{LayerId, LayerMask, ObjId, Placement};
 pub use crate::land_connect::connect_of;
 use crate::land_connect::layer_connects;
-use crate::pour::{Hatch, PadConnect, PourOpts, ReliefAngles, Zone};
+use crate::pour::{PadConnect, PourOpts, ReliefAngles, Zone};
 use crate::range::bounded_gap;
 use crate::shape::*;
 use crate::spokes::AutoSpokes;
@@ -340,7 +340,7 @@ fn pad_items(p: &tr_model::Pad, n: u8, strip: u64) -> Vec<(LayerId, Shape, PartT
     out
 }
 
-fn copper_index(l: Layer, n: u8) -> Option<LayerId> {
+pub(crate) fn copper_index(l: Layer, n: u8) -> Option<LayerId> {
     match l {
         Layer::Copper(i) if i < n => Some(i),
         _ => None,
@@ -1747,24 +1747,6 @@ pub fn pour_opts(b: &Board, p: &tr_model::Polygon) -> PourOpts {
         ),
         None => (th, smd, via),
     };
-    let hatch = match s.fill {
-        PourFill::Hatched {
-            track_width,
-            grid,
-            hatch_45,
-            lines,
-        } => Some(Hatch {
-            line: track_width,
-            pitch: grid,
-            diagonal: hatch_45,
-            lines: match lines {
-                tr_model::HatchLines::Both => crate::pour::HatchLines::Both,
-                tr_model::HatchLines::Horizontal => crate::pour::HatchLines::Horizontal,
-                tr_model::HatchLines::Vertical => crate::pour::HatchLines::Vertical,
-            },
-        }),
-        _ => None,
-    };
     PourOpts {
         connect: th,
         smd_connect: smd,
@@ -1793,11 +1775,12 @@ pub fn pour_opts(b: &Board, p: &tr_model::Polygon) -> PourOpts {
         neck_erosion: NECK_EROSION,
         thin_pieces: THIN_PIECES,
         remove_islands: s.remove_dead_copper,
-        hatch,
-        tol: pour_tol(s.arc_tolerance),
+        hatch: crate::hatch::hatch_of(s),
+        tol: crate::hatch::stroke_tol(s, pour_tol(s.arc_tolerance)),
         clearance: s.clearance,
         min_island_area: s.min_island_area.max(0.0),
         skip: skip_list(b, p),
+        hatched_pours: crate::hatch::hatched_pours(b, p),
     }
 }
 
@@ -1936,7 +1919,7 @@ pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) 
         bounded_gap(gaps.outline.unwrap_or(0)),
         bounded_gap(gaps.cutout.unwrap_or(0)),
     );
-    let mut z = poly(&p.outline);
+    let mut z = crate::hatch::drawn_outline(poly(&p.outline), p, tol);
     // The board contours are flattened with chord tolerance `tol` (chords
     // up to `tol` off the true arcs), and the DRC measures against the true
     // contours and reports copper that touches them (distance 0) even with no
@@ -3667,6 +3650,9 @@ impl PourCache {
             }
         }
         for id in pour_order(b.board()) {
+            if let (Some(tp), Some(p)) = (self.pours.get_mut(&id.0), b.board().polygon(id)) {
+                tp.opts.hatched_pours = crate::hatch::hatched_pours(b.board(), p);
+            }
             // tiles this pour re-zoned: passed on to later pours, not re-poured again here
             let mut own: Vec<BBox> = Vec::new();
             if work.rezone.contains(&id.0) && !full.contains(&id.0) {

@@ -19,6 +19,7 @@ pub mod dist;
 pub mod drc;
 pub mod edgegrid;
 pub mod full_width;
+pub mod hatch;
 pub mod holes;
 pub mod index;
 mod keepout_overlap;

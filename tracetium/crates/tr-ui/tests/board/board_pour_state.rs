@@ -373,8 +373,8 @@ fn hatch_mode_horizontal_and_vertical() {
     retype(&mut h, "0.508mm", "40mil");
     let hatched = area(&poly(&h, id));
     // Hatch Mode Horizontal / Vertical (Q-099): parallel tracks of one direction – the openings are strips
-    // scans across the pour, away from its corners: (copper / open changes along the vertical line x = 550 mil,
-    // the same along the horizontal line y = 540 mil); the lattice starts at the outline box, 10 mil tracks every 40
+    // scans across the pour, away from its corners: (copper / open changes along the vertical line x = 500 mil,
+    // the same along the horizontal line y = 540 mil); 10 mil tracks on the whole multiples of 40 mil
     let scans = |q: &tr_model::Polygon| -> (usize, usize) {
         let copper = |pt: Point| {
             q.fill.iter().flatten().any(|s| {
@@ -391,7 +391,7 @@ fn hatch_mode_horizontal_and_vertical() {
                 .count()
         };
         (
-            changes((0..=60).map(|k| p(550.0, 380.0 + 4.0 * k as f64)).collect()),
+            changes((0..=60).map(|k| p(500.0, 380.0 + 4.0 * k as f64)).collect()),
             changes((0..=60).map(|k| p(380.0 + 4.0 * k as f64, 540.0)).collect()),
         )
     };

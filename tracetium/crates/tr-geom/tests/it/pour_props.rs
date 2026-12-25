@@ -18,8 +18,9 @@ use tr_geom::board::{GeomBoard, Kind, Obj};
 use tr_geom::boolean::{self, Shapes, GRID, IP};
 use tr_geom::dist::{distance, intersects};
 use tr_geom::drc::UniformClearance;
+use tr_geom::hatch::hatch_holes;
 use tr_geom::index::LayerMask;
-use tr_geom::pour::{hatch_holes, pour, Hatch, NeckErosion, PadConnect, PourOpts, Zone};
+use tr_geom::pour::{pour, Hatch, NeckErosion, PadConnect, PourOpts, Zone};
 use tr_geom::shape::*;
 use tr_geom::synth::Rng;
 use tr_geom::tiled::TiledPour;
@@ -334,12 +335,12 @@ fn random_pours_are_clean_contained_anchored_and_tile_independent() {
         let tile = r.range(2, 9) * MM;
         let t = TiledPour::new(&b, 0, Some(ZNET), &zone, &rule, &opts, tile);
         let (af, at) = (boolean::area(&res.copper), t.area());
-        // min-width opening: tile and board offsets place their round-join
+        // min-width opening, outlines of a hatched pour: tile and board offsets place their round-join
         // vertices differently – slivers up to the chord tolerance along the
         // re-grown boundary
         let atol = 1e-6 * af
             + 1e6 * (NM * NM) as f64
-            + if opts.min_width > 0 {
+            + if opts.min_width > 0 || opts.hatch.is_some() {
                 per * opts.tol as f64
             } else {
                 0.0
@@ -700,12 +701,13 @@ fn ring_info(p: Pt, rings: &[&Vec<IP>]) -> (f64, bool) {
 /// Hatched pours and min-width pours against a point oracle (run 14). For
 /// random sample points p:
 /// * p in copper (by more than the vertex rounding) ⇒ p in the zone, in no
-///   hatch hole, and at least the rule from every other-net object;
+///   hatch hole unless an edge or an object is near enough for an outline
+///   (measured, Q-438), and at least the rule from every other-net object;
 /// * without island removal: p in the zone and in no hole with a free disc of
 ///   radius min_width/2 around it (zone boundary, hole boundaries and every
 ///   object − its largest possible gap all farther than min_width/2 + margin)
 ///   ⇒ p is copper (the opening keeps every point of a free disc);
-/// * min width: opening the copper again changes nothing (area within the
+/// * min width (a hatched pour: at most its line width): opening the copper again changes nothing (area within the
 ///   chord tolerance × perimeter) – no neck thinner than min_width survives;
 /// * tiled (random tile) = untiled at every sample point.
 #[test]
@@ -740,7 +742,7 @@ fn random_hatched_and_min_width_pours_match_the_point_oracle() {
         let tiled = tp.merged();
         let holes = opts
             .hatch
-            .map(|h| hatch_holes(zone.bbox, zone.bbox, &h))
+            .map(|h| hatch_holes(zone.bbox, &h))
             .unwrap_or_default();
         let zr: Vec<&Vec<IP>> = zone.shapes.iter().flatten().collect();
         let cr: Vec<&Vec<IP>> = res.copper.iter().flatten().collect();
@@ -769,8 +771,17 @@ fn random_hatched_and_min_width_pours_match_the_point_oracle() {
                     inz || dz <= m as f64,
                     "case {case}: copper point {p:?} outside the zone"
                 );
+                // in a grid cell only the closed outlines (one line wide, along the zone edge and what the
+                // pour keeps clear of) and the lands with their reliefs have copper
+                let line = opts.hatch.map_or(0, |h| h.line);
+                let outlined = || {
+                    dz <= (line + m) as f64
+                        || b.iter().any(|o| {
+                            distance(o.shape(), &pc) <= (gap_max.max(clear) + line + m) as f64
+                        })
+                };
                 assert!(
-                    !inh || dh <= m as f64,
+                    !inh || dh <= m as f64 || outlined(),
                     "case {case}: copper point {p:?} inside a hatch hole"
                 );
                 for o in b.iter().filter(|o| o.net != Some(ZNET)) {
@@ -779,11 +790,12 @@ fn random_hatched_and_min_width_pours_match_the_point_oracle() {
                 }
             }
             if !opts.remove_islands && inz && !inh {
-                let free = (h + m) as f64;
+                // an outline takes the place of a grid line up to one line width from the edge
+                let free = (h.max(opts.hatch.map_or(0, |h| h.line)) + m) as f64;
                 if dz > free
-                    && dh > free
+                    && dh > (h + m) as f64
                     && b.iter()
-                        .all(|o| distance(o.shape(), &pc) > (gap_max.max(clear) + h + m) as f64)
+                        .all(|o| distance(o.shape(), &pc) > (gap_max.max(clear)) as f64 + free)
                 {
                     forced_pts += 1;
                     assert!(inc, "case {case}: free point {p:?} (zone {dz:.0}, hole {dh:.0}) is not copper; min_width {}, hatch {:?}", opts.min_width, opts.hatch);
@@ -798,7 +810,12 @@ fn random_hatched_and_min_width_pours_match_the_point_oracle() {
                 );
             }
         }
-        if opts.min_width > 0 && !res.copper.is_empty() {
+        // the lines of a hatched pour are drawn also where they are thinner than the neck width
+        let min_width = opts.hatch.map_or(opts.min_width, |h| {
+            opts.min_width.min(h.line - 2 * opts.tol)
+        });
+        if min_width > 0 && !res.copper.is_empty() {
+            let h = min_width / 2;
             let again = boolean::offset(
                 &boolean::offset(&res.copper, -h, boolean::Join::Miter(0.5)),
                 h,

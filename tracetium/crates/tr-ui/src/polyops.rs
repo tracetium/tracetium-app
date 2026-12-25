@@ -387,8 +387,8 @@ pub struct Exploded {
     pub regions: Vec<tr_model::Shape>,
     pub tracks: Vec<(Point, Point, Coord)>,
     pub arcs: Vec<(Point, Coord, f64, f64, Coord)>,
-    /// The first `border` tracks run along the pour's border (Q-121: the zone-box frame of a lattice, every track of
-    /// an outline-only pour) – RefEDA marks them with head flag 0x0002 (N-051).
+    /// The first `border` tracks run along the pour's border (Q-121: the closed outlines of a hatched pour, every
+    /// track of an outline-only pour) – RefEDA marks them with head flag 0x0002 (N-051).
     pub border: usize,
 }
 
@@ -521,13 +521,10 @@ fn clip_to_copper(fill: &[tr_model::Shape], a: Point, b: Point, hw: Coord) -> Ve
 }
 
 /// The free primitives a poured pour explodes into (spec §4.6 + Q-109): a solid pour → its copper as regions (outer
-/// clockwise, holes counter-clockwise); a hatched pour → TRACKS of the hatch width on the centre lines of the hatch
-/// (the lattice and its border along the ZONE box – the outline clipped by the board edge clearance, cut-outs and
-/// keep-outs, the box the pour engine anchors its hatch at, `tr_geom::pour::hatch_holes`) where they run in the copper
-/// bars; an outline-only pour → the centre line of its outline band as tracks and arcs (an arc that leaves the copper
-/// is cut into tracks). Q-126 / R-Q-126: copper wider than a bar (no whole hole fits there: along the box, the outline,
-/// the remainder strip of a box that is no whole number of pitches) gets no track through it – it and every other
-/// piece the tracks do not cover become free regions ([`uncovered`]), one per solid piece instead of slices.
+/// clockwise, holes counter-clockwise); a hatched pour → the tracks it is drawn with ([`tr_geom::hatch::strokes`]: the
+/// closed outlines, the grid lines, the spokes of its thermal reliefs); an outline-only pour → the centre line of its
+/// outline band as tracks and arcs (an arc that leaves the copper is cut into tracks). Q-126: copper of a hatched pour
+/// that no track covers (a land inside its relief) becomes free regions ([`uncovered`]).
 pub fn exploded(board: &Board, p: &tr_model::Polygon) -> Exploded {
     let fill: Vec<tr_model::Shape> = p.fill.clone().unwrap_or_default();
     let mut e = Exploded::default();
@@ -541,98 +538,20 @@ pub fn exploded(board: &Board, p: &tr_model::Polygon) -> Exploded {
                 })
                 .collect();
         }
-        tr_model::PourFill::Hatched {
-            track_width,
-            grid,
-            hatch_45,
-            lines,
-        } => {
+        tr_model::PourFill::Hatched { track_width, .. } => {
+            // the strokes the engine draws the pour with: closed outlines, grid lines, spokes
             let w = track_width.max(1);
-            let hw = w / 2;
-            // R-Q-126: the lattice is anchored at the zone box like the pour's (not the outline box: the board edge
-            // clearance or a cut-out moves its corner, and the lines would run through the holes)
-            let tol = tr_geom::model::pour_tol(p.settings.arc_tolerance);
-            let zb = tr_geom::model::zone_of(board, p, tol).bbox;
-            let bb = tr_model::Rect::new(zb.min, zb.max);
-            let (x0, y0, x1, y1) = (bb.min.x + hw, bb.min.y + hw, bb.max.x - hw, bb.max.y - hw);
-            let mut lines_v: Vec<(Point, Point)> = vec![
-                (Point::new(x0, y0), Point::new(x1, y0)),
-                (Point::new(x1, y0), Point::new(x1, y1)),
-                (Point::new(x1, y1), Point::new(x0, y1)),
-                (Point::new(x0, y1), Point::new(x0, y0)),
-            ];
-            let pitch = grid.max(w + 1);
-            let diag = hatch_45 && lines == tr_model::HatchLines::Both;
-            if diag {
-                // bars between the diamond holes: dx + dy = (2i + 1)·q and dy − dx = (2j + 1)·q, q = pitch / √2
-                let q = pitch as f64 / std::f64::consts::SQRT_2;
-                let (wd, ht) = ((bb.max.x - bb.min.x) as f64, (bb.max.y - bb.min.y) as f64);
-                let o = bb.min;
-                let kmax = ((wd + ht) / q).ceil() as i64 + 1;
-                for k in 0..=kmax {
-                    let c = (2 * k + 1) as f64 * q;
-                    // dx + dy = c, clipped to the box
-                    let (xa, xb) = ((c - ht).max(0.0), c.min(wd));
-                    if xa < xb {
-                        lines_v.push((
-                            Point::new(o.x + xa as Coord, o.y + (c - xa) as Coord),
-                            Point::new(o.x + xb as Coord, o.y + (c - xb) as Coord),
-                        ));
-                    }
-                }
-                for k in -kmax..=kmax {
-                    let c = (2 * k + 1) as f64 * q;
-                    // dy − dx = c
-                    let (xa, xb) = ((-c).max(0.0), (ht - c).min(wd));
-                    if xa < xb {
-                        lines_v.push((
-                            Point::new(o.x + xa as Coord, o.y + (c + xa) as Coord),
-                            Point::new(o.x + xb as Coord, o.y + (c + xb) as Coord),
-                        ));
-                    }
-                }
-            } else {
-                if lines != tr_model::HatchLines::Horizontal {
-                    let mut x = x0 + pitch;
-                    while x < x1 {
-                        lines_v.push((Point::new(x, y0), Point::new(x, y1)));
-                        x += pitch;
-                    }
-                }
-                if lines != tr_model::HatchLines::Vertical {
-                    let mut y = y0 + pitch;
-                    while y < y1 {
-                        lines_v.push((Point::new(x0, y), Point::new(x1, y)));
-                        y += pitch;
-                    }
+            let strokes = tr_geom::hatch::strokes(board, p, &to_bo(&fill));
+            for ring in &strokes.outlines {
+                for (i, a) in ring.iter().enumerate() {
+                    e.tracks.push((*a, ring[(i + 1) % ring.len()], w));
                 }
             }
-            // R-Q-126: the tracks run only in the bars – solid copper (where a disc wider than a crossing of two bars
-            // fits: radius 3/4 of the bar width, a crossing holds w/√2) stops them, so it stays in one piece
-            let bars = bar_copper(&fill, w * 3 / 4);
-            for (k, (a, b)) in lines_v.into_iter().enumerate() {
-                if k == 4 {
-                    // Q-121: the four frame lines come first
-                    e.border = e.tracks.len();
-                }
-                // R-Q-126: each line reaches a bar width past the box, so an end on the copper edge is a copper stop
-                // (pulled back) and never a free line end
-                let (dx, dy) = ((b.x - a.x) as f64, (b.y - a.y) as f64);
-                let l = (dx * dx + dy * dy).sqrt().max(1.0);
-                let (ex, ey) = (
-                    (dx / l * w as f64).round() as Coord,
-                    (dy / l * w as f64).round() as Coord,
-                );
-                let (a, b) = (
-                    Point::new(a.x - ex, a.y - ey),
-                    Point::new(b.x + ex, b.y + ey),
-                );
-                for (s, t) in clip_to_copper(&bars, a, b, hw) {
-                    e.tracks.push((s, t, w));
-                }
-            }
-            // Q-126: what the tracks do not cover (the solid copper, the corners beside track ends) becomes free
-            // copper regions – for every hatch mode (a 90° box that is no whole number of pitches leaves a strip)
+            e.border = e.tracks.len();
+            e.tracks
+                .extend(strokes.grid.into_iter().map(|(a, b)| (a, b, w)));
+            e.tracks.extend(strokes.spokes);
+            // Q-126: what the tracks do not cover (lands inside their relief) becomes free copper regions
             e.regions = uncovered(&fill, &e.tracks);
         }
         tr_model::PourFill::None => {
@@ -693,11 +612,10 @@ pub fn exploded(board: &Board, p: &tr_model::Polygon) -> Exploded {
 }
 
 /// Q-121 part 2: the board in the form a RefEDA file keeps it – a poured hatched / outline-only pour has its copper
-/// as tracks carrying the pour (`Track::pour`, `polygon_fill`; border tracks `pour_outline`), the lattice / band of
+/// as tracks carrying the pour (`Track::pour`, `polygon_fill`; border tracks `pour_outline`), the strokes / band of
 /// [`exploded`], and no areas (N-051, measured: hatch tracks 0x000C, border 0x000E, no region). The tracks of any
-/// poured pour that came from the file go (the pour is written anew). Copper the lattice tracks do not cover (the
-/// solid pieces `exploded` gives as regions) is NOT saved – how RefEDA keeps such copper of a hatched pour is not
-/// measured. `Ok(None)` = nothing to change.
+/// poured pour that came from the file go (the pour is written anew). Copper the tracks do not cover (the pieces
+/// `exploded` gives as regions) is NOT saved: it lies on the lands of the net. `Ok(None)` = nothing to change.
 pub fn file_form(board: &Board) -> Result<Option<Board>, String> {
     let poured: Vec<&tr_model::Polygon> = board
         .polygons()
@@ -788,18 +706,6 @@ fn from_bo(rest: &tr_geom::boolean::Shapes) -> Vec<tr_model::Shape> {
                 .collect(),
         })
         .collect()
-}
-
-/// The hatch bars of `fill` (R-Q-126): the copper minus its solid part, the opening by a disc of radius `r` (what
-/// discs of radius `r` that lie inside the copper cover). A bar of width w and the crossing of two (w/√2) hold no disc
-/// of radius 3w/4; copper where no whole hole fits does.
-pub fn bar_copper(fill: &[tr_model::Shape], r: Coord) -> Vec<tr_model::Shape> {
-    use tr_geom::boolean as bo;
-    let copper = to_bo(fill);
-    let round = bo::Join::Round(tr_model::units::UNITS_PER_UM);
-    let opened = bo::offset(&bo::offset(&copper, -r, round), r, round);
-    let solid = bo::intersection(&opened, &copper);
-    from_bo(&bo::difference(&copper, &solid))
 }
 
 /// The copper of `fill` that the round-ended `tracks` leave uncovered (Q-126), as region shapes (outer clockwise,

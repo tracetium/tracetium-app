@@ -24,6 +24,7 @@ mod diag;
 mod far_shapes;
 mod fill_splice;
 mod flip;
+mod hatched_pours;
 mod hole_kinds;
 mod holes_of;
 mod huge_rule_values;

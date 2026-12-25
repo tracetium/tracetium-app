@@ -979,7 +979,9 @@ pub fn polygon_min_width(p: &tr_model::Polygon, override_width: Coord) -> Coord 
     let w = if override_width > 0 {
         override_width
     } else {
-        p.settings.min_neck
+        // a hatched pour is drawn with its line width even if that is smaller
+        crate::hatch::hatch_of(&p.settings)
+            .map_or(p.settings.min_neck, |h| p.settings.min_neck.min(h.line))
     };
     w.clamp(0, crate::model::MAX_NECK_WIDTH)
 }
