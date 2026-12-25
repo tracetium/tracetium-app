@@ -329,8 +329,12 @@ pub const GROUPS: &[Group] = &[
                             &["Assembly", "Check Assembly"],
                         ),
                         s(
-                            "Choose Show: 3D above the document to see the boards in space. Select a board and set \
-                             where it stands.",
+                            "Choose Show: 3D above the document to see the boards in space. Select a board: this \
+                             command puts it where its connectors plug into the board it is connected to.",
+                            &["Assembly", "Put on Connected Board"],
+                        ),
+                        s(
+                            "Correct the distance in Z, or set the whole placement of a board joined by a cable.",
                             &["Assembly", "Board Placement…"],
                         ),
                         s(

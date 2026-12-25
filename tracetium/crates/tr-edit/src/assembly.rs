@@ -361,6 +361,18 @@ impl AssemblyEditor {
         self.set_placement(id, &label, Transform::IDENTITY)
     }
 
+    /// Gives board entry `id` the placement `to` on the board named `other` as one transaction "Put <designator> on
+    /// <other>". The placement it already has is no edit; a place out of range is refused.
+    pub fn put_board_on(
+        &mut self,
+        id: OurId,
+        other: &str,
+        to: Transform,
+    ) -> Result<(), AssemblyError> {
+        let label = format!("Put {} on {other}", self.placed(id)?.designator);
+        self.set_placement(id, &label, to)
+    }
+
     fn placed(&self, id: OurId) -> Result<&BoardEntry, AssemblyError> {
         self.asm
             .board(id)

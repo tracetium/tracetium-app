@@ -196,6 +196,8 @@ pub struct AssemblyDoc {
     pub sel_pair: Option<(OurId, String, String)>,
     /// A text typed into Properties › Placement that was not taken (Q-215 ph5 b, [`crate::assembly_props`]).
     pub placement_refused: Option<crate::assembly_props::Refused>,
+    /// What the last Put on … said ([`crate::assembly_mate`]).
+    pub(crate) mate_note: Option<crate::assembly_mate::Note>,
     /// The System Nets list is shown in the tab (View › System Nets).
     pub show_system_nets: bool,
     /// Selected system net (its name).
@@ -383,6 +385,7 @@ impl AssemblyDoc {
             confirm_remove: None,
             sel_pair: None,
             placement_refused: None,
+            mate_note: None,
             show_system_nets: false,
             sel_system_net: None,
             last_check: None,
@@ -821,6 +824,11 @@ impl AssemblyDoc {
         }
         self.refresh_connectors();
         notes
+    }
+
+    /// What was read from the board documents, by board entry.
+    pub(crate) fn readings(&self) -> &BTreeMap<OurId, Result<BoardRead, String>> {
+        &self.read
     }
 
     /// What was read from the board document of board entry `id` (`Err` = why not).
@@ -1425,6 +1433,8 @@ pub enum MenuCmd {
     /// Assembly › Board Placement… / right-click a block › Placement…: the Properties panel comes to the front
     /// with the Placement section of the selected board entry (Q-215 ph5 b).
     Placement,
+    /// Assembly › Put on Connected Board ([`crate::assembly_mate`]).
+    PutOn,
     /// A click on a check mark: finding number n of the last check is shown in Messages (its row selected) and
     /// its row of the assembly is selected, as a double-click on that Messages row does.
     ShowFinding(usize),
