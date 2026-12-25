@@ -1722,6 +1722,14 @@ m1_outputs = ["%TF.FileFunction,Copper,L1,Top" in _m1o_rd("Gerber", "copper_l1.g
 sheets_ok = sheets_ok and m1_outputs == [True] * 6
 note_sheets("install_test.sh Q-096 m1_outputs")
 print("Q-096 m1 steps 11 + 14 routed board / outputs", m1_outputs, file=sys.stderr)
+# QUEUE Q-510 copyroom: the board of three channels is saved with the tracks and vias of the first one in all three
+ucr = json.load(open(os.path.join(sys.argv[6], "ui_script_copyroom.json")))
+_crf = os.path.join(sys.argv[6], "sample_copyroom", "Channels", "Channels.PcbDoc")
+copyroom_saved = [int.from_bytes(_cfb_stream(_crf, f"{s}/Header")[:4], "little") for s in ("Tracks6", "Vias6")] if os.path.isfile(_crf) else []
+copyroom_ok = ucr.get("ok") is True and ucr.get("steps_done") == ucr.get("steps_total") and copyroom_saved == [7, 4]
+print("Q-510 copyroom", ucr.get("ok"), f'{ucr.get("steps_done")}/{ucr.get("steps_total")}', "saved tracks, vias", copyroom_saved, file=sys.stderr)
+sheets_ok = sheets_ok and copyroom_ok
+note_sheets("copyroom: the ui-script or the number of saved tracks and vias")
 # QUEUE Q-074: drccopper – Report Dead Copper ticked in the window: the report page lists the island of GND_BOTTOM
 # and says which area was used
 uq74 = json.load(open(os.path.join(sys.argv[6], "ui_script_drccopper.json")))

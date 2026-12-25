@@ -15,6 +15,7 @@ mod board_arrange;
 mod board_clipboard;
 mod board_component_clipboard;
 mod board_convert;
+mod board_copy_room;
 mod board_cutouts;
 mod board_dimension_edit;
 mod board_dimension_follow;
