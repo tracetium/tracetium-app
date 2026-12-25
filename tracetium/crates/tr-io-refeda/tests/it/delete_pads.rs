@@ -2,6 +2,7 @@
 //! the drill table lose the entries of the pads that go, and the entries of all others name the same pads as before.
 use crate::pad_via_mask_records::{read, streams, with_stream, Tmp};
 use std::collections::{BTreeMap, BTreeSet};
+use tr_io_refeda::pcbwrite::removal_refusal;
 use tr_io_refeda::sample_pads::with_pad_lists;
 use tr_model::{mil, Board, BoardBuilder, Contour, Layer, PadId, Point, Rect, RegionKind, Shape};
 
@@ -271,12 +272,22 @@ fn damaged_lists_refuse_the_deletion() {
         with_stream(&file, "/DrillManager/Data", huge(8)),
         with_stream(&file, "/DrillManager/Data", huge(14)),
         with_stream(&file, "/UniqueIDPrimitiveInformation/Data", huge(0)),
+        // kinds of objects this version does not know
+        with_stream(&file, "/PadViaCacheLibraryLinksSection/Data", |d| d[5] = 9),
+        with_stream(&file, "/UniqueIDPrimitiveInformation/Data", |d| {
+            let at = d.windows(4).position(|w| w == b"=Pad").unwrap();
+            d[at + 1..at + 4].copy_from_slice(b"Zap");
+        }),
     ];
+    assert_eq!(removal_refusal(&file), None);
     for (n, file) in bad.iter().enumerate() {
         let b = read(file);
         let pad = b.pads().iter().next().unwrap().id;
         let e = t.save(&without(&b, &[pad]), file);
         assert!(e.is_err(), "{n}");
+        // the window knows it before anything is deleted
+        let why = removal_refusal(file).unwrap_or_else(|| panic!("{n}"));
+        assert!(e.unwrap_err().contains(&why), "{n}: {why}");
     }
 }
 

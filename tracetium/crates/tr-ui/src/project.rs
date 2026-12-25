@@ -642,12 +642,17 @@ impl OpenProject {
                 self.boards.insert(doc.to_string(), r);
                 return &self.boards[doc];
             }
-            let r = tr_io_refeda::pcbdoc::read_pcbdoc(&path)
-                .map(|(board, stats)| {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            let r = std::fs::read(&path)
+                .map_err(Into::into)
+                .and_then(|file| {
+                    let (board, stats) = tr_io_refeda::pcbdoc::read_pcbdoc_bytes(&name, &file)?;
+                    Ok((board, stats, tr_io_refeda::pcbwrite::removal_refusal(&file)))
+                })
+                .map(|(board, stats, pads_stay)| {
                     let scene = tr_render::board::build_scene(&board);
                     let mut ed = tr_edit::BoardEditor::new(board);
-                    let file = std::fs::read(&path).ok();
-                    ed.pads_stay = file.and_then(|f| tr_io_refeda::pcbwrite::removal_refusal(&f));
+                    ed.pads_stay = pads_stay;
                     LoadedBoard {
                         ed,
                         scene,
@@ -659,7 +664,7 @@ impl OpenProject {
                         stats,
                     }
                 })
-                .map_err(|e| format!("{}: {e}", path.display()));
+                .map_err(|e: tr_io_refeda::Error| format!("{}: {e}", path.display()));
             self.boards.insert(doc.to_string(), r);
         }
         &self.boards[doc]

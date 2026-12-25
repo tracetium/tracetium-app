@@ -208,12 +208,17 @@ fn names_pads_and_vias(d: &[u8]) -> bool {
     text_frames(d, CUSTOM_RELIEFS).is_ok_and(|f| f.into_iter().all(named))
 }
 
-/// [`refusal`] of a board file's bytes.
+/// Why nothing can be removed from a board file: [`refusal`], or what the pass finds in the lists when it reads all of
+/// them and takes nothing out (Q-518).
 pub fn removal_refusal(template: &[u8]) -> Option<String> {
-    match read_streams(template) {
-        Ok(s) => refusal(&s),
-        Err(e) => Some(e.to_string()),
-    }
+    let mut streams = match read_streams(template) {
+        Ok(s) => s,
+        Err(e) => return Some(e.to_string()),
+    };
+    refusal(&streams).or_else(|| match pass(&mut streams, &Removal::default()) {
+        Err(crate::Error::Format(why)) => Some(why),
+        other => other.err().map(|e| e.to_string()),
+    })
 }
 
 /// Every stream of a compound file, in walk order.
