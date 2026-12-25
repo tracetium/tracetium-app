@@ -5216,6 +5216,35 @@ foreach ($mmtName in $mqWant.Keys) {
 $mbmateOk = $mmtFile -and $mmtReadOnly -and ($ummt.ok -eq $true) -and ($ummt.steps_done -eq $ummt.steps_total)
 Write-Host "mbmate $mbmateOk $($ummt.steps_done) / $($ummt.steps_total) placements [$mmtBoardsText] file $mmtFile boards unchanged $mmtReadOnly"
 $sheetsOk = $sheetsOk -and $mbmateOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $mbmateOk'
+# QUEUE Q-262: autosave_assembly, then autosave_assembly_recover - a new assembly Rec with the board MB1 = main added and
+# not saved is auto-saved with no project open, the program is killed, opening Rec.TrMbd offers the copy and Restore
+# puts it in place. Here: Rec/Rec.TrMbd holds exactly MB1, the replaced file is kept with no board, no copy is left and
+# the board project files are only read
+$umr1 = Read-Json (Join-Path $Out "ui_script_autosave_assembly.json")
+$umr2 = Read-Json (Join-Path $Out "ui_script_autosave_assembly_recover.json")
+$mrDir = Join-Path $Out "sample_mbrec"
+$mrRec = Join-Path (Join-Path $mrDir "Rec") ".tracetium-recovery"
+function MbRec-Boards([string]$Path) {
+  if (-not (Test-Path -LiteralPath $Path)) { return "missing" }
+  try { $a = [System.Text.Encoding]::UTF8.GetString([System.IO.File]::ReadAllBytes($Path)) | ConvertFrom-Json } catch { return "unreadable" }
+  $t = @(); foreach ($b in @($a.boards)) { if ($b) { $t += "$($b.designator) $($b.project) $($b.board)" } }
+  return "boards: " + ($t -join '; ')
+}
+$mrReadOnly = $true
+foreach ($mrName in @("main.kicad_pro", "main.kicad_pcb")) {
+  $mrFx = Join-Path $mrDir $mrName
+  $mrHex = ""; if (Test-Path $mrFx) { $mrHex = ($hlSha.ComputeHash([System.IO.File]::ReadAllBytes($mrFx)) | ForEach-Object { $_.ToString('x2') }) -join '' }
+  if ($mrHex -ne $mqWant[$mrName]) { $mrReadOnly = $false }
+}
+$mrFiles = @(
+  ((MbRec-Boards (Join-Path (Join-Path $mrDir "Rec") "Rec.TrMbd")) -ceq 'boards: MB1 ../main.kicad_pro main.kicad_pcb'),
+  ((MbRec-Boards (Join-Path $mrRec "Rec.TrMbd.before-restore")) -ceq 'boards: '),
+  (-not (Test-Path -LiteralPath (Join-Path $mrRec "Rec.TrMbd"))),
+  $mrReadOnly
+)
+$mbrecOk = ($umr1.ok -eq $true) -and ($umr1.steps_done -eq $umr1.steps_total) -and ($umr2.ok -eq $true) -and ($umr2.steps_done -eq $umr2.steps_total) -and (@($mrFiles | Where-Object { $_ -ne $true }).Count -eq 0)
+Write-Host "Q-262 autosave_assembly $mbrecOk $($umr1.steps_done)/$($umr1.steps_total) $($umr2.steps_done)/$($umr2.steps_total) restored, backup, no copy, boards unchanged $mrFiles"
+$sheetsOk = $sheetsOk -and $mbrecOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $mbrecOk'
 # QUEUE R-Q-115 (review S1-1): rq115 - the via placed with 0.65 / 0.35 mm typed is saved with exactly those sizes:
 # x / y (1000, 401.5748) mil (the click on the 0.1 mm snap grid), diameter 255906, hole 137795 (1e-4 mil)
 $urq115 = Read-Json (Join-Path $Out "ui_script_rq115.json")

@@ -3980,6 +3980,24 @@ mbmate_ok = _mmt_file and _mmt_read_only and ummt.get("ok") is True and ummt.get
 print("mbmate", mbmate_ok, ummt.get("steps_done"), "/", ummt.get("steps_total"), "placements", _mmt_boards, "file", _mmt_file, "boards unchanged", _mmt_read_only, file=sys.stderr)
 sheets_ok = sheets_ok and mbmate_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and mbmate_ok")
+# QUEUE Q-262: autosave_assembly, then autosave_assembly_recover – a new assembly Rec with the board MB1 = main added and
+# not saved is auto-saved with no project open, the program is killed, opening Rec.TrMbd offers the copy and Restore
+# puts it in place. Here: Rec/Rec.TrMbd holds exactly MB1, the replaced file is kept with no board, no copy is left and
+# the board project files are only read
+umr = [json.load(open(os.path.join(sys.argv[6], "ui_script_autosave_assembly.json"))), json.load(open(os.path.join(sys.argv[6], "ui_script_autosave_assembly_recover.json")))]
+_mr_dir = os.path.join(sys.argv[6], "sample_mbrec")
+_mr_rec = os.path.join(_mr_dir, "Rec", ".tracetium-recovery")
+def _mr_boards(path):
+    try:
+        return [[b.get("designator"), b.get("project"), b.get("board")] for b in json.loads(open(path, "rb").read().decode("utf-8", "replace"))["boards"]]
+    except (OSError, ValueError, KeyError):
+        return None
+_mr_sha = lambda n: _hl_hash.sha256(open(os.path.join(_mr_dir, n), "rb").read()).hexdigest() if os.path.exists(os.path.join(_mr_dir, n)) else ""
+_mr_files = [_mr_boards(os.path.join(_mr_dir, "Rec", "Rec.TrMbd")) == [["MB1", "../main.kicad_pro", "main.kicad_pcb"]], _mr_boards(os.path.join(_mr_rec, "Rec.TrMbd.before-restore")) == [], not os.path.exists(os.path.join(_mr_rec, "Rec.TrMbd")), all(_mr_sha(n) == v for n, v in _mq_want.items() if n.startswith("main."))]
+mbrec_ok = _mr_files == [True] * 4 and all(u.get("ok") is True and u.get("steps_done") == u.get("steps_total") for u in umr)
+print("Q-262 autosave_assembly", mbrec_ok, [f'{u.get("steps_done")}/{u.get("steps_total")}' for u in umr], "restored, backup, no copy, boards unchanged", _mr_files, file=sys.stderr)
+sheets_ok = sheets_ok and mbrec_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and mbrec_ok")
 # QUEUE R-Q-115 (review S1-1): rq115 – the via placed with 0.65 / 0.35 mm typed is saved with exactly those sizes:
 # x / y (1000, 401.5748) mil (the click on the 0.1 mm snap grid), diameter 255906, hole 137795 (1e-4 mil)
 urq115 = json.load(open(os.path.join(sys.argv[6], "ui_script_rq115.json")))

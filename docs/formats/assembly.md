@@ -316,7 +316,13 @@ is not one a tool generates for an unnamed net (`Net<designator>_<pin>`, `Net-(�
   removes the selected entry with its connectors and connections. Every edit is one Undo step named in Edit › Undo /
   Redo; IDs survive undo and redo; undoing back to the saved state makes the document unmodified again.
 - Ctrl+S / File › Save / Save All write only the `.TrMbd`, never a board file. Closing a modified tab or the
-  application asks Save / Don't Save / Cancel. The assembly has no autosave copy yet.
+  application asks Save / Don't Save / Cancel.
+- Auto save and recovery (Tools › Preferences… › Auto Save, 2 minutes by default). A modified assembly is copied to
+  `.tracetium-recovery/<name>.TrMbd` beside it, with or without an open board project; the user's file is untouched.
+  The copy goes when the assembly is saved, undone to its saved state or closed, and at a normal end of the program.
+  A copy left by a crash is offered in Recover Documents when the assembly is opened: Restore puts it in place (the
+  replaced file is kept as `<name>.TrMbd.before-restore` in that folder), Discard deletes it, Later keeps it.
+  Before the first new copy a kept or unreadable one is renamed to `<name>.TrMbd.kept` (Messages name the file).
 - Connectors. The board document of every board entry is read (only read) when the assembly is opened, when a
   board is added and on Reload Boards. Assembly › Import Connectors… lists, per board entry, the components
   offered as connectors (rule above) with a tick box, the footprint and comment, and the reason each – marked and
