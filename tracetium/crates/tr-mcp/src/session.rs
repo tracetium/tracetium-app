@@ -7572,15 +7572,14 @@ fn generate_outputs(app: &mut TracetiumApp, args: &Value) -> ToolResult {
     let dir = p.dir.clone();
     let kind = args["kind"].as_str().unwrap_or_default();
     let before = app.messages.len();
-    // Smart PDF replaces the Messages panel with its own lines
-    let mut whole_panel = false;
+    // every output but the netlist replaces the lines of the Messages panel with its own
+    let whole_panel = kind != "netlist";
     let files: Vec<std::path::PathBuf> = if kind == "netlist" {
         app.export_netlist().into_iter().collect()
     } else if kind == "smart_pdf" {
         // File › Smart PDF…: every sheet and board of the project in one file (drawn with the window's fonts)
         let was = app.messages.clone();
         let pdf = app.smart_pdf_now();
-        whole_panel = true;
         if pdf.is_none() && app.messages == was {
             return Err(ToolError::new(
                 "not_available",
