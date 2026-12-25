@@ -57,6 +57,12 @@ impl Client {
             _ => panic!("{doc} is not loaded"),
         }
     }
+    fn undo_depth(&self, doc: &str) -> usize {
+        match self.app.project.as_ref().unwrap().boards.get(doc) {
+            Some(Ok(b)) => b.ed.undo_depth(),
+            _ => panic!("{doc} is not loaded"),
+        }
+    }
     fn board(&self, doc: &str) -> &tr_model::Board {
         match self.app.project.as_ref().unwrap().boards.get(doc) {
             Some(Ok(lb)) => lb.board(),
@@ -445,6 +451,34 @@ fn board_tools_place_what_the_board_editor_places() {
         json!({"document": PCB, "ids": [vid], "dx": 1.0, "dy": 0}),
     );
     assert_eq!(m["units"], "mm");
+    assert_eq!(m["not_moved"], json!([]));
+    // Q-394: a pad of a component stays in its footprint – alone it is refused and leaves no undo step, beside another
+    // object it is reported, with its component it moves
+    let (pad, owner, at) = {
+        let b = c.board(PCB);
+        let p = b.pads().iter().find(|p| p.component.is_some()).unwrap();
+        (p.id, p.component.unwrap(), p.position)
+    };
+    let place = |c: &Client| c.board(PCB).pad(pad).unwrap().position;
+    let mv = |ids: Value| json!({"document": PCB, "ids": ids, "dx": 1.0, "dy": 0});
+    let steps = c.undo_depth(PCB);
+    let e = c.err("move_objects", mv(json!([pad.0])));
+    assert_eq!(e["code"], "invalid");
+    assert_eq!((place(&c), c.undo_depth(PCB)), (at, steps));
+    let m = c.ok("move_objects", mv(json!([vid, pad.0])));
+    assert_eq!(
+        (&m["moved"], &m["not_moved"]),
+        (&json!([vid]), &json!([pad.0]))
+    );
+    assert_eq!(place(&c), at);
+    let m = c.ok("move_objects", mv(json!([owner.0, pad.0])));
+    assert_eq!(m["moved"], json!([owner.0, pad.0]));
+    assert_eq!(m["not_moved"], json!([]));
+    // (a board move lands on the 2.54 nm steps of the file)
+    let off = place(&c).x - at.x - tr_model::units::mm(1.0);
+    assert!(off.abs() < 254, "1 mm to the right, off by {off}");
+    c.ok("undo", json!({"document": PCB}));
+    c.ok("undo", json!({"document": PCB}));
     let comp =
         c.ok("get_board", json!({"document": PCB, "part": "components"}))["items"][0].clone();
     let cid = comp["id"].as_u64().unwrap();

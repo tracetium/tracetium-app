@@ -20,6 +20,7 @@ fn key(s: &str) -> NetKey {
 
 fn pad(c: &str, pin: &str, layer: u32, poly: Poly) -> Terminal {
     Terminal {
+        soldered: None,
         pad_id: format!("pad:{c}.{pin}"),
         pin: PinRef::new(c, pin),
         contacts: vec![LayerContact {
@@ -1460,6 +1461,119 @@ fn a_rail_behind_a_fuse_that_another_supply_stands_on_keeps_its_own_limit() {
     );
 }
 
+/// Net `p`: a 20 × 4 mm strip on top from the source pin at x 0–1 to a through-hole pad of the load at x 18–20,
+/// which also has a land on the bottom; a 1 mm barrel with 25 µm plating at (19, 2). The load's lead is soldered on
+/// `soldered`; 2 A.
+fn through_hole_load(soldered: Option<u32>) -> DcResult {
+    let holed = |x0: f64, x1: f64| {
+        let mut q = rect(x0, 0.0, x1, 4.0);
+        q.holes.push(circ(19.0, 2.0, 0.5));
+        q
+    };
+    let mut lead = pad("L", "1", 0, holed(18.0, 20.0));
+    lead.contacts.push(LayerContact {
+        layer: LayerIndex(1),
+        poly: holed(18.0, 20.0),
+    });
+    lead.soldered = soldered.map(LayerIndex);
+    let mut hot = net(
+        "p",
+        0,
+        vec![holed(0.0, 20.0)],
+        vec![pad("J", "1", 0, rect(0.0, 0.0, 1.0, 4.0)), lead],
+    );
+    hot.areas.push(LayerCopper {
+        layer: LayerIndex(1),
+        polys: vec![holed(18.0, 20.0)],
+    });
+    hot.barrels.push(Barrel {
+        id: "pad:L.1".into(),
+        at: p(19.0, 2.0),
+        drill_m: 1.0 * MM,
+        plating_m: 25e-6,
+        from: LayerIndex(0),
+        to: LayerIndex(1),
+    });
+    let gnd = st(
+        "gnd",
+        1,
+        10.0,
+        20.0,
+        4.0,
+        &[("J", "2", 0.0), ("L", "2", 19.0)],
+    );
+    solve_dc(&problem(
+        two_layers(),
+        vec![hot, gnd],
+        vec![
+            src("s", 5.0, 0.0, dt("p", "J", "1"), dt("gnd", "J", "2")),
+            snk("l", 2.0, dt("p", "L", "1"), dt("gnd", "L", "2")),
+        ],
+    ))
+    .expect("solves")
+}
+
+#[test]
+fn a_lead_soldered_on_the_far_side_takes_its_current_through_the_pad_plating() {
+    // wall 1.6 mm long, π (0.5² − 0.475²) mm² in cross-section: R = 1.6e-3 / (5.8e7 · 7.658e-8) = 0.3602 mΩ
+    let area = std::f64::consts::PI * (0.5f64.powi(2) - 0.475f64.powi(2)) * MM * MM;
+    let r_wall = 1.6 * MM / (5.8e7 * area);
+    let r = through_hole_load(Some(1));
+    let b = r
+        .barrels
+        .iter()
+        .find(|b| b.id == "pad:L.1")
+        .expect("barrel");
+    // the whole 2 A goes down the plating, from top (from) to bottom (to): positive
+    assert!(rel(b.current, 2.0) < 1e-6, "{}", b.current);
+    assert!(
+        rel(b.voltage_drop, 2.0 * r_wall) < 1e-6,
+        "{} vs {}",
+        b.voltage_drop,
+        2.0 * r_wall
+    );
+    assert!(r
+        .assumptions
+        .iter()
+        .all(|a| a.code != Assumption::PAD_PLATING_NOT_CHECKED));
+    // the load sees the plating's 0.72 mV more than with its lead on top
+    let top = through_hole_load(Some(0));
+    let extra = pin(&top, "L", "1").voltage - pin(&r, "L", "1").voltage;
+    assert!(
+        rel(extra, 2.0 * r_wall) < 1e-3,
+        "{extra} vs {}",
+        2.0 * r_wall
+    );
+    // soldered on top, the bottom land carries nothing
+    let b = top
+        .barrels
+        .iter()
+        .find(|b| b.id == "pad:L.1")
+        .expect("barrel");
+    assert!(b.current < 1e-9, "{}", b.current);
+}
+
+#[test]
+fn a_through_hole_pad_without_its_soldered_layer_is_held_at_one_potential_and_says_so() {
+    for soldered in [None, Some(3)] {
+        let r = through_hole_load(soldered);
+        let a: Vec<_> = r
+            .assumptions
+            .iter()
+            .filter(|a| a.code == Assumption::PAD_PLATING_NOT_CHECKED)
+            .collect();
+        assert_eq!(a.len(), 1, "{soldered:?}: {:?}", r.assumptions);
+        assert!(a[0].detail.contains("L.1"), "{}", a[0].detail);
+        // both lands are one node: the plating carries nothing
+        let b = r
+            .barrels
+            .iter()
+            .find(|b| b.id == "pad:L.1")
+            .expect("barrel");
+        assert!(b.current < 1e-9, "{soldered:?}: {}", b.current);
+    }
+}
+
 /// 12 V and 5 V on GND, a 0.05 Ω ferrite to AGND, a 1 mΩ link to PGND; 5 A from 5 V into PGND, so it passes AGND.
 /// With `ldo`, a 3.3 V regulator from 12 V returns into AGND; with `direct`, also 1 mA from 5 V straight into AGND.
 fn ground_chain(ldo: bool, direct: bool) -> DcResult {
@@ -2144,6 +2258,15 @@ fn a_load_with_both_ends_behind_nets_of_other_supplies_keeps_its_supply_s_limit(
 /// 5 V; its 0.1 A load returns into g16, reached from gnd through 16 stages of two parts side by side, one with no
 /// drop and one with 0.1 V / 2^stage (`distinct`, 65 536 paths of equal length with as many sums of drops) or 0 V.
 fn sixteen_stages(distinct: bool) -> Result<DcResult, PdnError> {
+    staged(distinct, true)
+}
+
+fn staged(distinct: bool, limited: bool) -> Result<DcResult, PdnError> {
+    staged_tail(distinct, limited, 0)
+}
+
+/// [`staged`], and behind g16 a chain of `tail` more ground nets joined by 10 mΩ parts, 1 mA from 5 V into its end.
+fn staged_tail(distinct: bool, limited: bool, tail: usize) -> Result<DcResult, PdnError> {
     // 5 V; its 0.1 A load returns into g16, reached from gnd through 16 stages of two parts side by side, one with
     // no drop and one with 0.1 V / 2^stage: 65 536 paths of equal length, each with its own sum of drops
     let mut nets = vec![
@@ -2153,7 +2276,7 @@ fn sixteen_stages(distinct: bool) -> Result<DcResult, PdnError> {
             0.0,
             20.0,
             4.0,
-            &[("J", "1", 0.0), ("L", "1", 19.0)],
+            &[("J", "1", 0.0), ("L", "1", 19.0), ("M", "1", 10.0)],
         ),
         st(
             "g0",
@@ -2175,6 +2298,9 @@ fn sixteen_stages(distinct: bool) -> Result<DcResult, PdnError> {
             pads.push((nb.as_str(), "2", 19.0));
         } else {
             pads.push(("L", "2", 19.0));
+            if tail > 0 {
+                pads.push(("T0", "1", 10.0));
+            }
         }
         nets.push(st(&name, 1, 6.0 * i as f64, 20.0, 4.0, &pads));
         let prev = format!("g{}", i - 1);
@@ -2201,7 +2327,129 @@ fn sixteen_stages(distinct: bool) -> Result<DcResult, PdnError> {
         }
     }
     d.push(snk("l", 0.1, dt("p5", "L", "1"), dt("g16", "L", "2")));
-    solve_dc(&lim(problem(two_layers(), nets, d)))
+    let mut last = "g16".to_string();
+    for k in 1..=tail {
+        let name = format!("t{k}");
+        let (inp, out) = (format!("T{}", k - 1), format!("T{k}"));
+        let mut pads = vec![(inp.as_str(), "2", 0.0)];
+        if k < tail {
+            pads.push((out.as_str(), "1", 19.0));
+        } else {
+            pads.push(("M", "2", 19.0));
+        }
+        nets.push(st(&name, 1, 100.0 + 6.0 * k as f64, 20.0, 4.0, &pads));
+        d.push(dev(
+            &inp.to_lowercase(),
+            DeviceKind::Series {
+                r: 0.01,
+                v_drop: 0.0,
+                a: dt(&last, &inp, "1"),
+                b: dt(&name, &inp, "2"),
+            },
+        ));
+        last = name;
+    }
+    if tail > 0 {
+        d.push(snk("m", 0.001, dt("p5", "M", "1"), dt(&last, "M", "2")));
+    }
+    let pr = problem(two_layers(), nets, d);
+    solve_dc(&if limited { lim(pr) } else { pr })
+}
+
+#[test]
+fn without_a_drop_limit_a_net_with_too_many_references_is_left_unjudged_and_named() {
+    let r = staged(true, false).expect("solves without a limit");
+    assert!(r.rails.iter().all(|g| g.net != key("g16")));
+    assert!(
+        r.assumptions
+            .iter()
+            .any(|a| a.code == Assumption::NET_NOT_A_RAIL
+                && a.detail.contains("g16")
+                && a.detail.contains("4096")),
+        "{:?}",
+        r.assumptions
+    );
+    // the nets before the stages where the references grow past the bound are judged
+    assert_eq!(rail_of(&r, "g1").limit_basis, 5.0);
+    // the nets behind it take no references from it: unjudged and named too
+    let r = staged_tail(true, false, 20).expect("solves without a limit");
+    for n in ["t1", "t20"] {
+        assert!(r.rails.iter().all(|g| g.net != key(n)), "{n}");
+        assert!(
+            r.assumptions
+                .iter()
+                .any(|a| a.code == Assumption::NET_NOT_A_RAIL
+                    && a.detail.contains(&format!("net {n}:"))),
+            "{n}: {:?}",
+            r.assumptions
+        );
+    }
+}
+
+#[test]
+fn a_nominal_that_drops_to_zero_is_zero_in_whatever_order_the_drops_come() {
+    // 0.3 V less 0.1 V and 0.2 V: −2.7e-17 or −2.0e-17 V in floating point, in either order 0 V
+    for drops in [[0.1, 0.2], [0.2, 0.1]] {
+        let sr = |id: &str, v_drop: f64, a, b| {
+            dev(
+                id,
+                DeviceKind::Series {
+                    r: 0.01,
+                    v_drop,
+                    a,
+                    b,
+                },
+            )
+        };
+        let nets = vec![
+            st("p", 0, 0.0, 20.0, 4.0, &[("J", "1", 0.0), ("A", "1", 19.0)]),
+            st(
+                "m",
+                0,
+                10.0,
+                20.0,
+                4.0,
+                &[("A", "2", 0.0), ("B", "1", 19.0)],
+            ),
+            st(
+                "e",
+                0,
+                20.0,
+                20.0,
+                4.0,
+                &[("B", "2", 0.0), ("L", "1", 19.0)],
+            ),
+            st(
+                "gnd",
+                1,
+                0.0,
+                20.0,
+                4.0,
+                &[("J", "2", 0.0), ("L", "2", 19.0)],
+            ),
+        ];
+        let d = vec![
+            src("s", 0.3, 0.0, dt("p", "J", "1"), dt("gnd", "J", "2")),
+            sr("a", drops[0], dt("p", "A", "1"), dt("m", "A", "2")),
+            sr("b", drops[1], dt("m", "B", "1"), dt("e", "B", "2")),
+            snk("l", 1e-6, dt("e", "L", "1"), dt("gnd", "L", "2")),
+        ];
+        let r = solve_dc(&lim(problem(two_layers(), nets, d))).expect("solves");
+        let e = rail_of(&r, "e");
+        assert_eq!(e.nominal, 0.0, "{drops:?}");
+        assert!(
+            r.violations.iter().all(|v| v.at.net != key("e")),
+            "{drops:?}: {:?}",
+            r.violations
+        );
+        assert!(
+            r.assumptions
+                .iter()
+                .any(|a| a.code == Assumption::NET_NOT_A_RAIL && a.detail.contains("net e:")),
+            "{drops:?}: {:?}",
+            r.assumptions
+        );
+    }
 }
 
 #[test]
@@ -2332,5 +2580,200 @@ fn a_later_drop_after_a_dropped_reference_gives_no_false_violation() {
         r.violations.iter().all(|v| v.at.net != key("end")),
         "{:?}",
         r.violations
+    );
+}
+
+/// A 3 × 3 mm pad of p on every layer of `layers` at (19, 2), with `hole` drilled in it and the given barrels of p
+/// inside it, its lead soldered on the bottom layer; 2 A from a 5 V source on the top layer to gnd on the bottom.
+fn pad_with_barrels(layers: Vec<CopperLayer>, hole: Vec<Point>, barrels: Vec<Barrel>) -> DcResult {
+    let bottom = layers.len() as u32 - 1;
+    let holed = |x0: f64, x1: f64| {
+        let mut q = rect(x0, 0.5, x1, 3.5);
+        q.holes.push(hole.clone());
+        q
+    };
+    let mut lead = pad("L", "1", 0, holed(17.5, 20.5));
+    for l in 1..=bottom {
+        lead.contacts.push(LayerContact {
+            layer: LayerIndex(l),
+            poly: holed(17.5, 20.5),
+        });
+    }
+    lead.soldered = Some(LayerIndex(bottom));
+    let mut hot = net(
+        "p",
+        0,
+        vec![holed(0.0, 20.5)],
+        vec![pad("J", "1", 0, rect(0.0, 0.5, 1.0, 3.5)), lead],
+    );
+    for l in 1..=bottom {
+        hot.areas.push(LayerCopper {
+            layer: LayerIndex(l),
+            polys: vec![holed(17.5, 20.5)],
+        });
+    }
+    hot.barrels = barrels;
+    let gnd = net(
+        "gnd",
+        bottom,
+        vec![rect(0.0, 10.0, 20.0, 14.0)],
+        vec![
+            pad("J", "2", bottom, rect(0.0, 10.0, 1.0, 14.0)),
+            pad("L", "2", bottom, rect(19.0, 10.0, 20.0, 14.0)),
+        ],
+    );
+    solve_dc(&problem(
+        layers,
+        vec![hot, gnd],
+        vec![
+            src("s", 5.0, 0.0, dt("p", "J", "1"), dt("gnd", "J", "2")),
+            snk("l", 2.0, dt("p", "L", "1"), dt("gnd", "L", "2")),
+        ],
+    ))
+    .expect("solves as with the pad at one potential")
+}
+
+fn barrel(id: &str, x: f64, drill_mm: f64, from: u32, to: u32) -> Barrel {
+    Barrel {
+        id: id.into(),
+        at: p(x, 2.0),
+        drill_m: drill_mm * MM,
+        plating_m: 25e-6,
+        from: LayerIndex(from),
+        to: LayerIndex(to),
+    }
+}
+
+fn says_plating_not_checked(r: &DcResult) {
+    let a: Vec<_> = r
+        .assumptions
+        .iter()
+        .filter(|a| a.code == Assumption::PAD_PLATING_NOT_CHECKED)
+        .collect();
+    assert_eq!(a.len(), 1, "{:?}", r.assumptions);
+    assert!(
+        a[0].detail.contains("L.1") && a[0].detail.contains("joins all their layers"),
+        "{}",
+        a[0].detail
+    );
+}
+
+#[test]
+fn a_pad_whose_overlapping_holes_join_no_barrel_is_held_at_one_potential_and_says_so() {
+    // the pad's 1.0 mm hole and a 0.5 mm via 0.6 mm beside it run into one hole that matches neither drill, so
+    // neither barrel joins the copper: the soldered bottom layer has no plating to the top
+    let hole = circ(19.3, 2.0, 0.85);
+    let r = pad_with_barrels(
+        two_layers(),
+        hole,
+        vec![
+            barrel("pad:L.1", 19.0, 1.0, 0, 1),
+            barrel("via", 19.6, 0.5, 0, 1),
+        ],
+    );
+    says_plating_not_checked(&r);
+}
+
+#[test]
+fn a_pad_with_only_a_blind_via_short_of_its_soldered_layer_is_held_at_one_potential_and_says_so() {
+    // four layers, an unplated 1.0 mm hole, a blind via from layer 0 to 1 a millimetre beside it: nothing joins
+    // the soldered bottom layer to the others
+    let z = [1.6, 1.1, 0.5, 0.0];
+    let layers: Vec<CopperLayer> = z
+        .iter()
+        .enumerate()
+        .map(|(i, &z)| CopperLayer {
+            index: LayerIndex(i as u32),
+            thickness_m: 35e-6,
+            z_m: z * MM,
+        })
+        .collect();
+    let mut hole = circ(19.0, 2.0, 0.5);
+    let r = pad_with_barrels(
+        layers,
+        std::mem::take(&mut hole),
+        vec![barrel("via", 20.0, 0.3, 0, 1)],
+    );
+    says_plating_not_checked(&r);
+}
+
+#[test]
+fn a_pad_joined_only_by_a_via_elsewhere_is_solved_through_it_and_says_so() {
+    // the pad's own barrel meets a hole that matches no drill (as two overlapping holes do), but the bottom land
+    // runs on to a via 7 mm away: the 2 A reach the soldered bottom layer through that via
+    let hole = || {
+        let mut q = rect(17.5, 0.5, 20.5, 3.5);
+        q.holes.push(circ(19.3, 2.0, 0.85));
+        q
+    };
+    let strip = |x0: f64| {
+        let mut q = rect(x0, 0.5, 20.5, 3.5);
+        q.holes.push(circ(19.3, 2.0, 0.85));
+        q
+    };
+    let mut lead = pad("L", "1", 0, hole());
+    lead.contacts.push(LayerContact {
+        layer: LayerIndex(1),
+        poly: hole(),
+    });
+    lead.soldered = Some(LayerIndex(1));
+    let mut hot = net(
+        "p",
+        0,
+        vec![strip(0.0)],
+        vec![pad("J", "1", 0, rect(0.0, 0.5, 1.0, 3.5)), lead],
+    );
+    hot.areas.push(LayerCopper {
+        layer: LayerIndex(1),
+        polys: vec![strip(11.0)],
+    });
+    hot.barrels = vec![
+        Barrel {
+            id: "pad:L.1".into(),
+            at: p(19.0, 2.0),
+            drill_m: 1.0 * MM,
+            plating_m: 25e-6,
+            from: LayerIndex(0),
+            to: LayerIndex(1),
+        },
+        Barrel {
+            id: "via:far".into(),
+            at: p(12.0, 2.0),
+            drill_m: 0.3 * MM,
+            plating_m: 25e-6,
+            from: LayerIndex(0),
+            to: LayerIndex(1),
+        },
+    ];
+    let gnd = net(
+        "gnd",
+        1,
+        vec![rect(0.0, 10.0, 20.0, 14.0)],
+        vec![
+            pad("J", "2", 1, rect(0.0, 10.0, 1.0, 14.0)),
+            pad("L", "2", 1, rect(19.0, 10.0, 20.0, 14.0)),
+        ],
+    );
+    let r = solve_dc(&problem(
+        two_layers(),
+        vec![hot, gnd],
+        vec![
+            src("s", 5.0, 0.0, dt("p", "J", "1"), dt("gnd", "J", "2")),
+            snk("l", 2.0, dt("p", "L", "1"), dt("gnd", "L", "2")),
+        ],
+    ))
+    .expect("solves");
+    let far = r.barrels.iter().find(|b| b.id == "via:far").expect("via");
+    assert!(rel(far.current, 2.0) < 1e-6, "{}", far.current);
+    let a: Vec<_> = r
+        .assumptions
+        .iter()
+        .filter(|a| a.code == Assumption::PAD_PLATING_NOT_CHECKED)
+        .collect();
+    assert_eq!(a.len(), 1, "{:?}", r.assumptions);
+    assert!(
+        a[0].detail.contains("L.1") && a[0].detail.contains("no barrel inside the pad"),
+        "{}",
+        a[0].detail
     );
 }

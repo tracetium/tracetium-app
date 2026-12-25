@@ -91,7 +91,7 @@ pub enum SchKind {
     ImplMapList,        // 46
     ImplMap,            // 47
     ImplParamList,      // 48
-    /// Compile Mask directive (record 211): an active one hides what it encloses from the compiler (Q-092).
+    /// Compile Mask directive (record 211): an active one hides what it encloses from the compiler.
     CompileMask, // 211
     Other(u32),
 }
@@ -229,7 +229,7 @@ impl PinElectrical {
     }
 }
 
-/// Line style of a sheet line / polyline (records 13 and 6; reference measurement 2026-11-21, QUEUE Q-228).
+/// Line style of a sheet line / polyline (records 13 and 6; reference measurement 2026-11-21).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum LineStyle {
     Solid,
@@ -289,8 +289,8 @@ pub struct SchObject {
     pub electrical: Option<PinElectrical>,
     pub show_name: bool,
     pub show_designator: bool,
-    /// Lock of a parameter row (Properties › Parameters, QUEUE Q-340): its name and value are read-only until
-    /// unlocked; the row itself can still be removed. Record key `ReadOnlyState=3`, absent when off (measured, Q-355);
+    /// Lock of a parameter row (Properties › Parameters): its name and value are read-only until
+    /// unlocked; the row itself can still be removed. Record key `ReadOnlyState=3`, absent when off (measured);
     /// see `half_lock` for its other values.
     #[serde(default)]
     pub locked: bool,
@@ -382,14 +382,14 @@ impl SchObject {
     pub fn touch(&mut self) {
         self.raw = None;
     }
-    /// An Off Sheet Connector (QUEUE Q-400, measured): the file stores it as a power port record with
+    /// An Off Sheet Connector (measured): the file stores it as a power port record with
     /// `IsCrossSheetConnector=T`, so it has the kind [`SchKind::PowerPort`] but none of a power port's rules – it
     /// joins only connectors and ports of its name and says nothing about power.
     pub fn is_off_sheet_connector(&self) -> bool {
         self.kind == SchKind::PowerPort && self.props.flag("IsCrossSheetConnector")
     }
     /// Line style as stored: `LineStyleExt` when the record has it, else `LineStyle`, else solid. The reference
-    /// writes Dashed (1) and Dotted (2) into both keys and Dash-dot ONLY as `LineStyleExt=3` (measured, QUEUE Q-228);
+    /// writes Dashed (1) and Dotted (2) into both keys and Dash-dot ONLY as `LineStyleExt=3` (measured);
     /// a value outside 1..=3 is not known and reads as solid.
     pub fn line_style(&self) -> LineStyle {
         let v = self
@@ -494,14 +494,14 @@ pub struct Sheet {
     #[serde(skip)]
     pub raw_header: Option<Vec<u8>>,
     /// Objects of the file's second record list (the stream `Additional` of a SchDoc: harness connectors, harness
-    /// entries, connector types, signal harnesses – QUEUE Q-230). Drawn, never edited: a SchDoc save copies that
+    /// entries, connector types, signal harnesses). Drawn, never edited: a SchDoc save copies that
     /// stream from the original file unchanged. `additional[i].id == SchId(i)`; their `owner` indexes this list.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub additional: Vec<SchObject>,
 }
 
-/// Reference zones of the standard sheet styles, measured in RefEDA 26.10.1 (lane L20261123T0343, QUEUE Q-030,
-/// reports/refeda-session/README.md Item 6k): `(label, width, height, columns, rows, margin)`, sizes and margin in
+/// Reference zones of the standard sheet styles, measured in RefEDA 26.10.1:
+/// `(label, width, height, columns, rows, margin)`, sizes and margin in
 /// 10 mil units (the SheetStyle ordinal = index). Rows are always A–D from the top, columns 1..n from the left.
 pub const STANDARD_SHEET_ZONES: [(&str, i64, i64, i64, i64, i64); 18] = [
     ("A4", 1150, 760, 4, 4, 20),
@@ -569,7 +569,7 @@ impl Sheet {
             .filter(|o| !o.is_off_sheet_connector())
     }
 
-    /// Snap grid state of the sheet (QUEUE Q-348): whether the sheet record stores it (`stored`), snap on / off and the
+    /// Snap grid state of the sheet: whether the sheet record stores it (`stored`), snap on / off and the
     /// effective step. Only a sheet read from a sheet file (header record `HEADER` + sheet record first) stores the
     /// grid; other sheets (`.kicad_sch`, library symbols) report snap on with today's step. `step` falls back to
     /// 100 mil when the sheet has no positive `snap_grid`.
@@ -612,13 +612,13 @@ impl Sheet {
     /// and row letters A…n along left / right): `(columns, rows, margin)`, or `None` without zones. A custom sheet
     /// (`UseCustomSheet`) takes `CustomXZones` / `CustomYZones` / `CustomMarginWidth` (10 mil units) from the sheet
     /// record; a standard style takes its zones and margin from [`STANDARD_SHEET_ZONES`] (measured in RefEDA for all
-    /// 18 styles, QUEUE Q-030), matched by the sheet size. Any other size without `UseCustomSheet` (e.g. a portrait
+    /// 18 styles), matched by the sheet size. Any other size without `UseCustomSheet` (e.g. a portrait
     /// sheet) keeps the old estimate: 4 rows, one column per ~280 units of width, 200 mil margin (UNVERIFIED).
     ///
     /// `ReferenceZonesOn` of the sheet record means the opposite of its name (measured in RefEDA 26.10.1 on A4
-    /// sheets, QUEUE Q-428): `T` switches the zones off – no inner frame, no labels, the title block moves into the
+    /// sheets): `T` switches the zones off – no inner frame, no labels, the title block moves into the
     /// sheet corner; `F` or no key at all shows them. Switching the border off takes away the frames only: ticks and
-    /// labels stay (measured on an A3 sheet, Q-306). A sheet without a sheet record of its own (`.kicad_sch`, library
+    /// labels stay (measured on an A3 sheet). A sheet without a sheet record of its own (`.kicad_sch`, library
     /// symbol) shows zones only with its border.
     pub fn reference_zones(&self) -> Option<(u32, u32, Coord)> {
         if !self.border && self.header.get("HEADER").is_none() {
@@ -693,13 +693,13 @@ impl Sheet {
             && child.owner_display_mode == owner.display_mode
     }
     /// The designator text as drawn: a Designator of a component with more than one part gets the suffix of the
-    /// component's current part in the user's [`PartSuffixStyle`] (`U3` part 2 → `U3B`, `U3.2` or `U3:2`; QUEUE Q-015,
-    /// Q-032, P-schematic-0170). The file keeps `U3` and the part number (`CurrentPartId`); `PartCount` is stored as
+    /// component's current part in the user's [`PartSuffixStyle`] (`U3` part 2 → `U3B`, `U3.2` or `U3:2`;
+    /// P-schematic-0170). The file keeps `U3` and the part number (`CurrentPartId`); `PartCount` is stored as
     /// parts + 1.
     pub fn designator_shown<'a>(&self, o: &'a SchObject) -> std::borrow::Cow<'a, str> {
         if o.kind == SchKind::Parameter && o.param_name_shown && !o.text.is_empty() {
-            // Show Parameter Name (Q-340): the name, a colon and one space before the value (measured on the screen
-            // of the reference tool, Q-355). UNVERIFIED: a parameter with an empty value (drawn as nothing here)
+            // Show Parameter Name: the name, a colon and one space before the value (measured on the screen
+            // of the reference tool). UNVERIFIED: a parameter with an empty value (drawn as nothing here)
             return std::borrow::Cow::Owned(format!("{}: {}", o.name, o.text));
         }
         if o.kind != SchKind::Designator {
@@ -746,8 +746,8 @@ pub struct Project {
     pub documents: Vec<ProjectDoc>,
 }
 
-/// The alphabetic part suffix of part `n` (1-based) of a multi-part component: 1 → `A`, 26 → `Z`, 27 → `AA`
-/// (QUEUE Q-015). Beyond `Z` the letters continue like spreadsheet columns (measured up to part 54 = `BB`, Q-305;
+/// The alphabetic part suffix of part `n` (1-based) of a multi-part component: 1 → `A`, 26 → `Z`, 27 → `AA`.
+/// Beyond `Z` the letters continue like spreadsheet columns (measured up to part 54 = `BB`;
 /// beyond `ZZ` UNVERIFIED).
 pub fn part_suffix(n: i32) -> String {
     let mut n = n.max(1) as u32;
@@ -762,8 +762,8 @@ pub fn part_suffix(n: i32) -> String {
 }
 
 /// How the part of a multi-part component is appended to its designator on the sheet (RefEDA Preferences ›
-/// Schematic › General › Alpha Numeric Suffix, measured 2026-11-21, reports/refeda-session/README.md Item 6b,
-/// QUEUE Q-032): `U1A` / `U1.1` / `U1:1`, the number = `CurrentPartId` from 1, no padding. A per-user environment
+/// Schematic › General › Alpha Numeric Suffix, measured 2026-11-21):
+/// `U1A` / `U1.1` / `U1:1`, the number = `CurrentPartId` from 1, no padding. A per-user environment
 /// preference – nothing of it is stored in a SchDoc.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum PartSuffixStyle {
@@ -791,7 +791,7 @@ impl PartSuffixStyle {
 }
 
 /// The suffix of part `n` (1-based) in `style`: Alpha = [`part_suffix`], Dot = `.n`, Colon = `:n` (0 or less → 1).
-/// Measured up to part 54, no padding (Q-305).
+/// Measured up to part 54, no padding.
 pub fn part_suffix_in(n: i32, style: PartSuffixStyle) -> String {
     let separator = match style {
         PartSuffixStyle::Alpha => "",
@@ -801,7 +801,7 @@ pub fn part_suffix_in(n: i32, style: PartSuffixStyle) -> String {
     format!("{separator}{}", part_name_in(n, style))
 }
 
-/// Part `n` (1-based) named on its own, without designator and separator (Properties › Part, measured Q-305):
+/// Part `n` (1-based) named on its own, without designator and separator (Properties › Part, measured):
 /// `AA` with Alpha, `27` with a numeric style.
 pub fn part_name_in(n: i32, style: PartSuffixStyle) -> String {
     match style {
@@ -825,7 +825,7 @@ pub fn part_suffix_style() -> PartSuffixStyle {
     SUFFIX_STYLE.with(|s| s.get())
 }
 
-/// Snap grid state of a sheet, see [`Sheet::snap`] (QUEUE Q-348).
+/// Snap grid state of a sheet, see [`Sheet::snap`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SheetSnap {
     /// Snap to the grid is on (`SnapGridOn=T`; always true when not stored).
@@ -903,7 +903,7 @@ mod part_suffix_tests {
         );
     }
 
-    /// The measured table of a 60-part symbol (Q-305).
+    /// The measured table of a 60-part symbol.
     #[test]
     fn suffixes_of_many_parts_are_the_measured_ones() {
         for (n, alpha) in [

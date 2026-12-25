@@ -24,6 +24,8 @@ struct Key {
 #[derive(Debug, Default)]
 pub struct CrossCache {
     design: Option<(Key, tr_conn::Netlist)>,
+    /// Counts the compiled designs.
+    designs: u64,
     /// The mapping with its board document and the edit revision of that. Goes with the design.
     map: Option<(String, u64, Arc<CrossMap>)>,
 }
@@ -33,6 +35,32 @@ impl crate::project::OpenProject {
     /// (unsaved edits included). Loads what is not loaded yet. `Err`: a sheet or the board does not load – a mapping
     /// without it would call its parts missing.
     pub fn cross_map(&mut self, board: &str) -> Result<Arc<CrossMap>, String> {
+        self.compiled_design()?;
+        if let Err(e) = self.load_board(board) {
+            return Err(e.clone());
+        }
+        // a board read just now can change the key
+        self.compiled_design()?;
+        let Some(Ok(lb)) = self.boards.get(board) else {
+            return Err(format!("{board} is not loaded"));
+        };
+        let kept = &mut self.cross;
+        if let Some((b, revision, map)) = &kept.map {
+            if b == board && *revision == lb.ed.revision {
+                return Ok(map.clone());
+            }
+        }
+        let Some((_, design)) = &kept.design else {
+            return Err("the sheets are not compiled".into());
+        };
+        let map = Arc::new(CrossMap::build(design, lb.board()));
+        kept.map = Some((board.to_string(), lb.ed.revision, map.clone()));
+        Ok(map)
+    }
+
+    /// The compiled sheets of the project as they are in the editors, with a number that changes with every new
+    /// compilation. Loads what is not loaded yet.
+    pub fn compiled_design(&mut self) -> Result<(u64, &tr_conn::Netlist), String> {
         let docs: Vec<String> = self
             .project
             .documents
@@ -46,16 +74,10 @@ impl crate::project::OpenProject {
         for d in &docs {
             self.load(d)?;
         }
-        if let Err(e) = self.load_board(board) {
-            return Err(e.clone());
-        }
         let mut options = self.conn_options();
         options.board_designators = std::fs::read(crate::syncopts::annotation_file_of(&self.file))
             .map(|b| tr_conn::parse_board_designators(&String::from_utf8_lossy(&b)))
             .unwrap_or_default();
-        let Some(Ok(lb)) = self.boards.get(board) else {
-            return Err(format!("{board} is not loaded"));
-        };
         let sheets: Vec<(&str, &tr_edit::SheetEditor)> = docs
             .iter()
             .filter_map(|d| Some((d.as_str(), self.sheets.get(d)?.as_ref().ok()?)))
@@ -80,17 +102,11 @@ impl crate::project::OpenProject {
                 .collect();
             let design = tr_conn::compile(&ins, &key.options);
             kept.design = Some((key, design));
+            kept.designs += 1;
         }
-        if let Some((b, revision, map)) = &kept.map {
-            if b == board && *revision == lb.ed.revision {
-                return Ok(map.clone());
-            }
+        match &kept.design {
+            Some((_, design)) => Ok((kept.designs, design)),
+            None => Err("the sheets are not compiled".into()),
         }
-        let Some((_, design)) = &kept.design else {
-            return Err("the sheets are not compiled".into());
-        };
-        let map = Arc::new(CrossMap::build(design, lb.board()));
-        kept.map = Some((board.to_string(), lb.ed.revision, map.clone()));
-        Ok(map)
     }
 }

@@ -1,4 +1,4 @@
-//! QUEUE Q-018 (P-schematic-0061, P-schematic-0057): auto-junctions follow the edits inside the same undo step, the
+//! P-schematic-0061, P-schematic-0057: auto-junctions follow the edits inside the same undo step, the
 //! "Break Wires At Autojunctions" option cuts the through wire, junction-aware delete removes the dot and merges the
 //! two remaining collinear wires, manual (Locked) junctions are never touched.
 use tr_edit::junctions::is_manual;

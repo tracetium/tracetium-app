@@ -9,6 +9,7 @@ fn pin(c: &str, p: &str) -> PinRef {
 fn term(pad: &str, c: &str, p: &str, at: Point) -> Terminal {
     let h = 0.5e-3;
     Terminal {
+        soldered: None,
         pad_id: pad.into(),
         pin: pin(c, p),
         contacts: vec![LayerContact {

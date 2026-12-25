@@ -2,14 +2,14 @@
 //! off-screen view of the whole sheet are written as PDF path / text operators in millimetres (lines, polylines,
 //! filled polygons, rectangles, circles, Helvetica text with rotation). The page is assembled by the caller (tr-out's
 //! PDF writer, font resources `/F1` Helvetica, `/F2` Helvetica-Bold, `/F3` Helvetica-Oblique, `/F4`
-//! Helvetica-BoldOblique; underlined sheet fonts get a line under each row – QUEUE Q-020). Text outside printable
-//! ASCII becomes `?` (base-14 font). Text the view drew with the document's own face (QUEUE Q-055) is set with that
+//! Helvetica-BoldOblique; underlined sheet fonts get a line under each row). Text outside printable
+//! ASCII becomes `?` (base-14 font). Text the view drew with the document's own face is set with that
 //! face embedded as a TrueType font (`/T<n>`, [`PdfPage::fonts`] / the caller's font list; Type0 / Identity-H glyph
-//! ids `<…> Tj` with a ToUnicode map, so every character the face has – Czech diacritics too, QUEUE Q-379 – is kept; italic = the
+//! ids `<…> Tj` with a ToUnicode map, so every character the face has – Czech diacritics too – is kept; italic = the
 //! upright face sheared like egui's slant), so its widths are the canvas widths.
 //! Every text row starts at the galley's own glyph origin (baseline and line start exactly where the screen draws them);
 //! text-frame lines cut by their ClipToRect frame arrive as [`crate::sheet::OutputClip`] and are written inside
-//! `q <frame> re W n … Q` (QUEUE Q-229 ph4, RefEDA Kind 7 – only the lines that need it).
+//! `q <frame> re W n … Q` (RefEDA Kind 7 – only the lines that need it).
 use crate::sheet::{sheet_shapes, PaintStats};
 use crate::View;
 use egui::{epaint, Color32, Painter, Pos2, Shape};
@@ -103,7 +103,7 @@ impl W<'_> {
     fn shape(&mut self, s: &Shape) {
         match s {
             Shape::Vec(v) => v.iter().for_each(|x| self.shape(x)),
-            // an embedded sheet image (Q-228): the painter's output stand-in texture → image XObject in its box
+            // an embedded sheet image: the painter's output stand-in texture → image XObject in its box
             Shape::Mesh(m) => {
                 let Some(px) = crate::sheet::output_image(m.texture_id) else {
                     return;
@@ -125,7 +125,7 @@ impl W<'_> {
                 self.n(y);
                 let _ = writeln!(self.out, "cm /I{n} Do Q");
             }
-            // a text-frame line cut by its ClipToRect frame (QUEUE Q-229 ph4): the line as text inside a clip group
+            // a text-frame line cut by its ClipToRect frame: the line as text inside a clip group
             Shape::Callback(cb) => {
                 let Some(oc) = cb.callback.downcast_ref::<crate::sheet::OutputClip>() else {
                     return;
@@ -254,7 +254,7 @@ impl W<'_> {
                     .unwrap_or(t.fallback_color);
                 // screen angle a (y down) = PDF angle −a (y up). Each row starts at the galley's own glyph origin
                 // (row position + first glyph: x along the text, baseline below the galley top – the same point the
-                // screen draws, QUEUE Q-229 ph4); a row without glyphs ≈ 0.8 × size below its top
+                // screen draws); a row without glyphs ≈ 0.8 × size below its top
                 let a = -(t.angle as f64);
                 let (sn, cs) = a.sin_cos();
                 let rows: Vec<&str> = text.split('\n').collect();

@@ -17,6 +17,7 @@ mod flip_custom_pads;
 mod hotspot_snap;
 mod junctions_move_undo;
 mod keep_connections;
+mod library_update;
 mod ortho;
 mod resize;
 mod rotate_any;
