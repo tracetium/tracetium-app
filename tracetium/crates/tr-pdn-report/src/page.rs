@@ -108,6 +108,8 @@ pub(crate) struct Page<'a> {
     result: &'a DcResult,
     info: &'a ReportInfo,
     impedance: &'a [RailImpedance<'a>],
+    /// Nets whose impedance is outdated and not shown.
+    left_out: &'a [String],
     limits: [Limit<'a>; 3],
     /// Violations, the largest excess first; their place in this list is their number on the page.
     violations: Vec<&'a Violation>,
@@ -210,7 +212,11 @@ fn rail_assumptions(
 }
 
 /// The page with the impedance alone. Nets are shown by their keys.
-pub(crate) fn impedance_page(about: &PageAbout<'_>, rails: &[RailImpedance<'_>]) -> String {
+pub(crate) fn impedance_page(
+    about: &PageAbout<'_>,
+    rails: &[RailImpedance<'_>],
+    left_out: &[String],
+) -> String {
     let mut out = String::with_capacity(16 * 1024);
     head(
         &mut out,
@@ -219,7 +225,7 @@ pub(crate) fn impedance_page(about: &PageAbout<'_>, rails: &[RailImpedance<'_>])
         about,
     );
     put!(out, "<p><strong>{}</strong></p>", crate::NOT_MEASURED);
-    out.push_str(&ac::section(rails, |net| esc(&net.0)));
+    out.push_str(&ac::section(rails, left_out, |net| esc(&net.0)));
     let rows = rail_assumptions(rails, |net| esc(&net.0), esc);
     assumption_table(&mut out, &rows);
     foot(&mut out, about.version);
@@ -232,6 +238,7 @@ impl<'a> Page<'a> {
         result: &'a DcResult,
         info: &'a ReportInfo,
         impedance: &'a [RailImpedance<'a>],
+        left_out: &'a [String],
     ) -> Self {
         let l = &problem.limits;
         let limits = [
@@ -268,6 +275,7 @@ impl<'a> Page<'a> {
             result,
             info,
             impedance,
+            left_out,
             limits,
             violations,
             bases: result.rails.iter().map(|r| (&r.net, r)).collect(),
@@ -467,7 +475,7 @@ impl<'a> Page<'a> {
     }
 
     fn impedance(&mut self) {
-        let text = ac::section(self.impedance, |net| self.net(net));
+        let text = ac::section(self.impedance, self.left_out, |net| self.net(net));
         self.out.push_str(&text);
     }
 

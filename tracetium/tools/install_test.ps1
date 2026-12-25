@@ -3151,6 +3151,14 @@ if (Test-Path -LiteralPath $mlibLib) {
         if (-not ($mlibData -cmatch $mlibWant)) { $mlibComments = $false }
     }
 }
+# the impedance tools: the ESR they were given and the load are in the setup saved beside the sample
+$mlibZFile = Join-Path (Join-Path (Join-Path $Out "sample_mcp_lib") "PowerPlanes") "PowerPlanes.TrPdn"
+$mlibZ = $false
+if (Test-Path -LiteralPath $mlibZFile) {
+    $mlibZSet = @((Read-Json $mlibZFile).impedance)
+    $mlibZEsr = @($mlibZSet[0].capacitors | ForEach-Object { $_.esr_uohm }) -join ","
+    $mlibZ = ($mlibZSet.Count -eq 1) -and ($mlibZSet[0].load.designator -eq "U1") -and ($mlibZEsr -eq "5000,20000,20000,20000")
+}
 $mlibSaved = @(
     $mlibPrjText.Contains("DocumentPath=Lib.SchLib"),
     $mlibPrjText.Contains("DocumentPath=Lib.PcbLib"),
@@ -3162,9 +3170,10 @@ $mlibSaved = @(
     $mlibImpFp,
     $mlibImpSym,
     $mlibBodyFirst,
-    $mlibComments
+    $mlibComments,
+    $mlibZ
 )
-$mlibOk = (@($mlibSaved | Where-Object { $_ -ne $true }).Count -eq 0) -and ($mlibSaved.Count -eq 11) -and ($umlib.ok -eq $true) -and ($umlib.steps_done -eq $umlib.steps_total)
+$mlibOk = (@($mlibSaved | Where-Object { $_ -ne $true }).Count -eq 0) -and ($mlibSaved.Count -eq 12) -and ($umlib.ok -eq $true) -and ($umlib.steps_done -eq $umlib.steps_total)
 $sheetsOk = $sheetsOk -and $mlibOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $mlibOk'
 Write-Host "Q-302/Q-330 mcp_lib $($umlib.ok) $($umlib.steps_done)/$($umlib.steps_total) saved $($mlibSaved -join ',')"
 # QUEUE Q-430: ui-script mcp_harness is an MCP client that calls harness_library_summary, connector_family, mating_parts

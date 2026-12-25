@@ -504,11 +504,11 @@ impl TracetiumApp {
             },
             temperature_assumed: a.inputs.temperature_assumed(),
         };
-        let (rails, _) = self.impedance_of_board(board);
+        let (rails, old) = self.impedance_of_board(board);
         let rails: Vec<_> = rails.iter().filter_map(|r| r.for_report()).collect();
         // the rails were looked up, which can load the board; the result is still there
         let a = &self.pdn.runs.done(board).ok_or(NO_RESULT)?.analysis;
-        let page = tr_pdn_report::html_with_impedance(&a.problem, &a.result, &info, &rails);
+        let page = tr_pdn_report::html_with_impedance(&a.problem, &a.result, &info, &rails, &old);
         self.write_output(&tr_pdn_report::file_name(board), &page)
     }
 

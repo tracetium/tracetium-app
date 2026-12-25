@@ -177,13 +177,29 @@ pub(crate) fn pointer(rails: &[RailImpedance<'_>]) -> String {
     )
 }
 
-/// The whole section, empty without a rail. `net` gives the escaped display name of a net.
-pub(crate) fn section(rails: &[RailImpedance<'_>], net: impl Fn(&NetKey) -> String) -> String {
+/// The whole section, empty without a rail. `net` gives the escaped display name of a net. `left_out`: nets whose
+/// result is outdated and not shown.
+pub(crate) fn section(
+    rails: &[RailImpedance<'_>],
+    left_out: &[String],
+    net: impl Fn(&NetKey) -> String,
+) -> String {
     let mut out = String::new();
-    if rails.is_empty() {
+    if rails.is_empty() && left_out.is_empty() {
         return out;
     }
     line!(out, "<h2>Impedance</h2>");
+    if !left_out.is_empty() {
+        line!(
+            out,
+            "<p class=\"note\">Not in this report: {}. The board or a value changed after its impedance was \
+             calculated.</p>",
+            esc(&left_out.join(", "))
+        );
+    }
+    if rails.is_empty() {
+        return out;
+    }
     line!(
         out,
         "<p>Size of the impedance |Z| between supply and return, seen from a load, over frequency. The target is the \
@@ -584,6 +600,12 @@ fn proposal(out: &mut String, r: &RailImpedance<'_>, input: &DesignInput, design
             out,
             "<p>Tried and taken out again, because later capacitors made them unnecessary: {}.</p>",
             list.join(", ")
+        );
+    }
+    if !design.added.is_empty() {
+        line!(
+            out,
+            "<p>Whether a part fits the pads of its place and stands the voltage is not checked.</p>"
         );
     }
 }

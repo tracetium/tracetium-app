@@ -2310,7 +2310,11 @@ mlib_saved = ["DocumentPath=Lib.SchLib" in _mlibp, "DocumentPath=Lib.PcbLib" in 
               os.path.isfile(_mlibl) and b"|modelname=c_0603_v7" in _cfb_stream(_mlibl, "TWO_PIN/Data").lower(),
               os.path.isfile(_mlibl) and all(_q377_body_first(_cfb_stream(_mlibl, n + "/Data")) for n in ("CAP", "LED")),
               os.path.isfile(_mlibl) and all(_q329_comment(_cfb_stream(_mlibl, n + "/Data"), t) for n, t in (("CAP", b"TEXT=100n"), ("LED", b"TEXT=*"), ("TWO_PIN", b"TEXT=TWO_PIN")))]
-mlib_ok = mlib_saved == [True] * 11 and umlib.get("ok") is True and umlib.get("steps_done") == umlib.get("steps_total")
+# the impedance tools: the ESR they were given and the load are in the setup saved beside the sample
+_mlibz = os.path.join(sys.argv[6], "sample_mcp_lib", "PowerPlanes", "PowerPlanes.TrPdn")
+_mlibz = json.load(open(_mlibz, encoding="utf-8")).get("impedance", []) if os.path.isfile(_mlibz) else []
+mlib_saved.append(len(_mlibz) == 1 and _mlibz[0]["load"]["designator"] == "U1" and [c["esr_uohm"] for c in _mlibz[0]["capacitors"]] == [5000, 20000, 20000, 20000])
+mlib_ok = mlib_saved == [True] * 12 and umlib.get("ok") is True and umlib.get("steps_done") == umlib.get("steps_total")
 sheets_ok = sheets_ok and mlib_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and mlib_ok")
 print("Q-302/Q-330 mcp_lib", umlib.get("ok"), f'{umlib.get("steps_done")}/{umlib.get("steps_total")}', "saved", mlib_saved, file=sys.stderr)

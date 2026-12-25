@@ -164,22 +164,27 @@ pub fn assumption_name(code: &str) -> &str {
 }
 
 /// The page with the impedance of `rails` alone, for a board without a result of the voltage drop.
-pub fn impedance_html(about: &PageAbout<'_>, rails: &[RailImpedance<'_>]) -> String {
-    page::impedance_page(about, rails)
+pub fn impedance_html(
+    about: &PageAbout<'_>,
+    rails: &[RailImpedance<'_>],
+    left_out: &[String],
+) -> String {
+    page::impedance_page(about, rails, left_out)
 }
 
 /// The report page.
 pub fn html(problem: &DcProblem, result: &DcResult, info: &ReportInfo) -> String {
-    html_with_impedance(problem, result, info, &[])
+    html_with_impedance(problem, result, info, &[], &[])
 }
 
-/// The report page with a section on the impedance of `rails`, in the given order. Without a rail it is the page of
-/// [`html`].
+/// The report page with a section on the impedance of `rails`, in the given order. `left_out` names the
+/// nets whose impedance is outdated and not shown. Without any of them it is the page of [`html`].
 pub fn html_with_impedance(
     problem: &DcProblem,
     result: &DcResult,
     info: &ReportInfo,
     rails: &[RailImpedance<'_>],
+    left_out: &[String],
 ) -> String {
-    page::Page::new(problem, result, info, rails).build()
+    page::Page::new(problem, result, info, rails, left_out).build()
 }

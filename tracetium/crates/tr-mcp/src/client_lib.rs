@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// The steps of `mcp_lib`, in order (the report's `steps_total`).
-pub const LIB_STEPS: [&str; 12] = [
+pub const LIB_STEPS: [&str; 13] = [
     "initialize, tools/list: footprint_wizard, create_symbol and import_library_items are listed",
     "create_project Lib (no schematic or footprint library) in an --mcp-root folder, add_document schematic + pcb saved, list_footprints: none",
     "footprint_wizard Chip 0805: a new Lib.PcbLib, created and added to the project; SOIC-8, SOT-23, QFN-16 into it; list_footprints shows the four with their pads",
@@ -29,6 +29,7 @@ pub const LIB_STEPS: [&str; 12] = [
     "board: set_board_shape 30 x 20 mm, move_component, route_track VIN / VOUT on the top layer and GND over the bottom layer with two vias, run_drc 0 violations",
     "save; open_project again: the five footprints in Lib.PcbLib, the three parts in Lib.SchLib, the board as saved, update_pcb finds no differences",
     "power_get_setup: proposals and no rails; power_set_setup: an unknown net refused, then a source, a series part and a load in one undo step, saved as Main.TrPdn, there again after open_project, the board file unchanged",
+    "PowerPlanes of the sample folder: power_set_impedance, power_run_impedance names the missing ESR, ESL and loss tangent, with them it answers the numbers worked out by hand, power_propose_capacitors fills a free place, a changed value makes the result outdated; saved as PowerPlanes.TrPdn, the board file unchanged",
     "stdout carried protocol lines only; the window stays when stdin closes",
 ];
 
@@ -87,7 +88,7 @@ pub(crate) fn lib(
     )?;
     let import = sample_dir.join("McpImport");
     std::fs::create_dir_all(&import).map_err(|e| format!("{}: {e}", import.display()))?;
-    let r = lib_steps(&mut peer, &work, &import, log, extra);
+    let r = lib_steps(&mut peer, &sample_dir, &work, &import, log, extra);
     // whatever happened: the server process must not outlive the test
     let _ = peer.child.kill();
     let _ = peer.child.wait();
@@ -154,6 +155,7 @@ fn two_pin_symbol(
 #[allow(clippy::too_many_lines)]
 fn lib_steps(
     peer: &mut Peer,
+    sample_dir: &Path,
     work: &Path,
     import: &Path,
     log: &mut Vec<(String, bool, String)>,
@@ -621,7 +623,12 @@ fn lib_steps(
     let detail = crate::client_power::setup_step(peer, &dir, PCB)?;
     pass(log, detail);
 
-    // 12 the protocol checks of every script
+    // 12 the impedance of a rail
+    let planes = sample_dir.join("PowerPlanes");
+    let detail = crate::client_power::impedance_step(peer, &planes)?;
+    pass(log, detail);
+
+    // 13 the protocol checks of every script
     want(peer.dirty.is_empty(), || {
         format!(
             "{} of {} stdout lines are not protocol: {:?}",
