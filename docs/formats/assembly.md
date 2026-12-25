@@ -313,13 +313,20 @@ side); the assembly's space is right-handed with Z up.
   be read, the parts without a 3D model, and the holes and cut-outs the board solid cannot have (over the board edge
   or over another hole) are named in Messages, the first five per board entry, the rest counted. How a particular
   mechanical CAD shows the names is UNPROVEN; OpenCascade reads names and places as written.
+  The mechanical parts stand beside the boards, each named by its designator (`Chassis`, for a STEP file with several
+  root products also `Chassis (2)`), in the colour the assembly gives them; the opacity is only for the 3D view. A
+  part whose STEP file cannot be used is named in Messages. Cables are not in the file; Messages name them.
 - Assembly › Assembly BOM (also a button of the tab and Reports › Assembly BOM) writes one bill of materials for all
   boards, `Project Outputs for <assembly>/BOM/<assembly> BOM.csv` and `.xlsx`. Every part is named with its board
   (`MB1:R5`); parts with the same value, footprint and parameters are one line, as in the bill of materials of one
   board, and a board that is in the assembly twice counts twice. The projects are read from the disk, without a
   variant (Messages say so when a project has variants). Parts of the schematic without a footprint are listed for
   the board; in a project with several boards they are only named in Messages, because the schematic does not say
-  which board they are for.
+  which board they are for. A mechanical part is a line with the
+  name of its STEP file, parts of one file together; files of the same name in different folders are told apart by
+  their path. A cable is listed as its housings (`W1:P1`), named contacts
+  (`W1:P1.3`) and wires (`W1:wire 2`, with colour, area and length); equal wires of equal length are one line. The
+  cables are taken as the open tab has them, a cable whose file cannot be read is named in Messages.
 
 Example: a board 20 mm above the origin, turned half a turn about X (its bottom side up):
 `"origin": [0, 0, 2000000000]`, `"rotation": [[1000000000, 0, 0], [0, -1000000000, 0], [0, 0, -1000000000]]`,

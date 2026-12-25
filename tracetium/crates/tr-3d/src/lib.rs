@@ -30,6 +30,7 @@ pub mod mesh;
 pub mod p21;
 pub mod perf;
 pub mod pgeom;
+pub mod recolour;
 pub mod reseam;
 pub mod route;
 pub mod scene;

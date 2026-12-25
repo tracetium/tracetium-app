@@ -5371,8 +5371,19 @@ foreach ($mptName in $mptWant.Keys) {
   $mptHex = ""; if (Test-Path $mptFx) { $mptHex = ($hlSha.ComputeHash([System.IO.File]::ReadAllBytes($mptFx)) | ForEach-Object { $_.ToString('x2') }) -join '' }
   if ($mptHex -ne $mptWant[$mptName]) { $mptReadOnly = $false }
 }
-$mbpartOk = $mptFile -and $mptReadOnly -and ($umpt.ok -eq $true) -and ($umpt.steps_done -eq $umpt.steps_total)
-Write-Host "mbpart $mbpartOk $($umpt.steps_done) / $($umpt.steps_total) parts [$mptText] file $mptFile boards and STEP file unchanged $mptReadOnly"
+# the part is in both exports: the STEP file has it in the colour of the assembly, the bill of materials as a line
+$mptOut = Join-Path $mptDir "Project Outputs for Stack"
+$mptStepPath = Join-Path (Join-Path $mptOut "STEP") "Stack.step"
+$mptStepText = ""; if (Test-Path $mptStepPath) { $mptStepText = [System.IO.File]::ReadAllText($mptStepPath) }
+$mptStep = $mptStepText.TrimEnd().EndsWith("END-ISO-10303-21;")
+foreach ($mptWord in @("'MB1'", "'MB2'", "'Housing'", "COLOUR_RGB('',0.7529411764705882,0.25098039215686274,0.12549019607843137)")) {
+  if (-not $mptStepText.Contains($mptWord)) { $mptStep = $false }
+}
+$mptBomPath = Join-Path (Join-Path $mptOut "BOM") "Stack BOM.csv"
+$mptBomText = ""; if (Test-Path $mptBomPath) { $mptBomText = [System.IO.File]::ReadAllText($mptBomPath) }
+$mptBom = @($mptBomText -split "`r?`n") -ccontains '1,1,Housing,Case,,,,Yes'
+$mbpartOk = $mptFile -and $mptReadOnly -and $mptStep -and $mptBom -and ($umpt.ok -eq $true) -and ($umpt.steps_done -eq $umpt.steps_total)
+Write-Host "mbpart $mbpartOk $($umpt.steps_done) / $($umpt.steps_total) parts [$mptText] file $mptFile STEP $mptStep BOM $mptBom boards and STEP file unchanged $mptReadOnly"
 $sheetsOk = $sheetsOk -and $mbpartOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $mbpartOk'
 # QUEUE Q-237: mbcollide - two boards of an assembly at the same place are named as a collision under the 3D view,
 # 20 mm up there is none, with Stop at Collisions MB2 stops in front of MB1 (all asserted by the script). Here:

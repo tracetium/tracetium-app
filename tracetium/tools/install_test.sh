@@ -4094,8 +4094,15 @@ _mpt_parts = [[p.get("designator"), p.get("file"), p.get("transform", {}).get("o
 _mpt_file = len(_mpt.get("boards", [])) == 2 and _mpt_parts == [["Housing", "Mechanics/Case.step", [0, 0, 6000000000], "#c04020", 40]]
 _mpt_sha = lambda n: _hl_hash.sha256(open(os.path.join(_mpt_dir, n), "rb").read()).hexdigest() if os.path.exists(os.path.join(_mpt_dir, n)) else ""
 _mpt_read_only = all(_mpt_sha(n) == v for n, v in _mq_want.items()) and _mpt_sha(os.path.join("Mechanics", "Case.step")) == "81a15af86292180577735012a2c7c9aa6b263959f28c905074c16a77546b4b6b"
-mbpart_ok = _mpt_file and _mpt_read_only and umpt.get("ok") is True and umpt.get("steps_done") == umpt.get("steps_total")
-print("mbpart", mbpart_ok, umpt.get("steps_done"), "/", umpt.get("steps_total"), "parts", _mpt_parts, "file", _mpt_file, "boards and STEP file unchanged", _mpt_read_only, file=sys.stderr)
+# the part is in both exports: the STEP file has it in the colour of the assembly, the bill of materials as a line
+_mpt_out = os.path.join(_mpt_dir, "Project Outputs for Stack")
+_mpt_text = lambda *n: open(os.path.join(_mpt_out, *n), "rb").read().decode("utf-8", "replace") if os.path.exists(os.path.join(_mpt_out, *n)) else ""
+_mpt_step_text = _mpt_text("STEP", "Stack.step")
+_mpt_step = (all(t in _mpt_step_text for t in ("'MB1'", "'MB2'", "'Housing'", "COLOUR_RGB('',0.7529411764705882,0.25098039215686274,0.12549019607843137)"))
+             and _mpt_step_text.rstrip().endswith("END-ISO-10303-21;"))
+_mpt_bom = "1,1,Housing,Case,,,,Yes" in _mpt_text("BOM", "Stack BOM.csv").splitlines()
+mbpart_ok = _mpt_file and _mpt_read_only and _mpt_step and _mpt_bom and umpt.get("ok") is True and umpt.get("steps_done") == umpt.get("steps_total")
+print("mbpart", mbpart_ok, umpt.get("steps_done"), "/", umpt.get("steps_total"), "parts", _mpt_parts, "file", _mpt_file, "STEP", _mpt_step, "BOM", _mpt_bom, "boards and STEP file unchanged", _mpt_read_only, file=sys.stderr)
 sheets_ok = sheets_ok and mbpart_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and mbpart_ok")
 # QUEUE Q-237: mbcollide – two boards of an assembly at the same place are named as a collision under the 3D view, 20 mm

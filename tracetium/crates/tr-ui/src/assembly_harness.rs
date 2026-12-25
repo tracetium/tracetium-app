@@ -15,8 +15,9 @@ use crate::assembly_doc::{clean_path, relative_path, AssemblyDoc, DocReply};
 use egui::{Align, Button, TextEdit, Ui, WidgetInfo, WidgetType};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use tr_model::assembly::{pin_order, ConnectionKind};
+use tr_model::assembly::{pin_order, Assembly, ConnectionKind};
 use tr_model::assembly_check::Harnesses;
+use tr_model::assembly_harness::HarnessUse;
 use tr_model::assembly_view::harness_in;
 use tr_model::harness::{End, Harness};
 use tr_model::harness_file::EXTENSION;
@@ -52,6 +53,13 @@ pub fn read_harness(file: &Path) -> Result<Harness, String> {
     Harness::from_bytes(&bytes).map_err(|e| format!("{name}: {e}"))
 }
 
+/// The harness entries of `asm` in designator order.
+pub(crate) fn harness_rows(asm: &Assembly) -> impl Iterator<Item = &HarnessUse> {
+    let mut v: Vec<_> = asm.harnesses().collect();
+    v.sort_by(|a, b| pin_order(&a.designator, &b.designator));
+    v.into_iter()
+}
+
 impl AssemblyDoc {
     /// The harness files as read last, by entry.
     pub fn harnesses_read(&self) -> &Harnesses {
@@ -74,9 +82,7 @@ impl AssemblyDoc {
 
     /// Harness entries in designator order.
     pub fn harness_rows(&self) -> Vec<OurId> {
-        let mut v: Vec<_> = self.assembly().harnesses().collect();
-        v.sort_by(|a, b| pin_order(&a.designator, &b.designator));
-        v.into_iter().map(|h| h.id()).collect()
+        harness_rows(self.assembly()).map(|h| h.id()).collect()
     }
 
     /// Selects harness entry `id` (its connectors and wires are shown).

@@ -467,7 +467,7 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_assembly_offers_add_reload_and_system_nets() {
+    fn an_empty_assembly_offers_add_reload_parts_and_system_nets_only() {
         let d = doc(0, 0);
         assert_eq!(
             on(&d),

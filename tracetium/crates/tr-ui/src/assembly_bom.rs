@@ -6,6 +6,8 @@
 //!   board that is in the assembly twice is counted twice.
 //! * Each board gives what Reports › Bill of Materials gives for it without a variant: its components, and the parts
 //!   of the compiled schematic that have no footprint on it.
+//! * The mechanical parts are listed with the name of their STEP file, the cables with their housings, contacts and
+//!   wires (`W1:P1`, `W1:P1.3`, `W1:wire 2`); equal wires of equal length are one line.
 //! * The projects are read from the disk, on a worker thread. A board that cannot be read is named and left out.
 //!
 //! Licence: MIT OR Apache-2.0.
@@ -16,10 +18,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use tr_conn::protel::SchPart;
+use tr_model::harness::{End, Harness, Part};
+use tr_model::harness_lookup::{mm2_text, mm_text};
 use tr_model::sch::DocKind;
 use tr_model::{Board, BoardBuilder, Point, Side};
 use tr_out::assembly::{bom_csv, bom_lines, bom_xlsx, Variant};
 
+use crate::assembly_cmds::AsmCmd;
 use crate::assembly_doc::{board_file, AssemblyDoc};
 use crate::assembly_job::{Done, ExportJob, CANCELLED};
 use crate::project::{bom_board, OpenProject};
@@ -27,6 +32,15 @@ use crate::toast::{Toast, ToastAction, ToastKind};
 
 /// Most lines of one kind per project in Messages; the rest is counted.
 const MAX_LINES: usize = 5;
+
+/// Something that is on no board.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Item {
+    designator: String,
+    value: String,
+    /// Columns of its own (name, text); empty ones are left out.
+    parameters: Vec<(&'static str, String)>,
+}
 
 #[derive(Debug, Clone)]
 struct Entry {
@@ -42,10 +56,92 @@ struct Plan {
     /// The written files without their extension.
     stem: PathBuf,
     entries: Vec<Entry>,
+    parts: Vec<Item>,
+    /// Designator and what the cable is made of, or why its file is not read.
+    cables: Vec<(String, Result<Vec<Item>, String>)>,
+}
+
+fn maker(p: &Part) -> (&'static str, String) {
+    ("Manufacturer", p.maker.clone())
+}
+
+/// What the harness `h`, used as `w`, is made of.
+fn cable_items(w: &str, h: &Harness) -> Vec<Item> {
+    let mut v = vec![];
+    for c in &h.connectors {
+        let housing = Part {
+            mpn: c.mpn.clone(),
+            maker: c.maker.clone(),
+        };
+        let value = match housing.mpn.as_str() {
+            "" => format!("Connector, {}", count(c.pins.len(), "pin")),
+            mpn => mpn.to_string(),
+        };
+        v.push(Item {
+            designator: format!("{w}:{}", c.designator),
+            value,
+            parameters: vec![maker(&housing)],
+        });
+        for p in c.pins.iter().filter(|p| !p.contact.mpn.is_empty()) {
+            v.push(Item {
+                designator: format!("{w}:{}.{}", c.designator, p.number),
+                value: p.contact.mpn.clone(),
+                parameters: vec![maker(&p.contact)],
+            });
+        }
+    }
+    for (i, x) in h.wires_in_order().into_iter().enumerate() {
+        let name = format!("{w}:wire {}", i + 1);
+        let value = match x.part.mpn.as_str() {
+            "" => "Wire",
+            mpn => mpn,
+        };
+        let area = u64::try_from(x.area).ok().filter(|a| *a > 0);
+        v.push(Item {
+            designator: name.clone(),
+            value: value.to_string(),
+            parameters: vec![
+                maker(&x.part),
+                ("Wire colour", x.colour.clone()),
+                ("Wire area", area.map(mm2_text).unwrap_or_default()),
+                (
+                    "Wire length",
+                    h.wire_length(x).map(mm_text).unwrap_or_default(),
+                ),
+            ],
+        });
+        for (end, n) in [(&x.from, 1), (&x.to, 2)] {
+            if let End::Free(p) = end {
+                if !p.mpn.is_empty() {
+                    v.push(Item {
+                        designator: format!("{name} end {n}"),
+                        value: p.mpn.clone(),
+                        parameters: vec![maker(p)],
+                    });
+                }
+            }
+        }
+    }
+    v
+}
+
+/// What a mechanical part is called in the bill of materials: the name of its STEP file, or the whole path when `files`
+/// (all files of the assembly, as it names them) has another file of that name.
+fn part_value(file: &str, files: &[&str]) -> String {
+    let stem = |f: &str| {
+        let s = Path::new(f).file_stem().unwrap_or_default();
+        s.to_string_lossy().into_owned()
+    };
+    let own = stem(file);
+    match files.iter().any(|f| *f != file && stem(f) == own) {
+        true => file.to_string(),
+        false => own,
+    }
 }
 
 fn plan(doc: &AssemblyDoc) -> Plan {
     let stem = doc.path.file_stem().unwrap_or_default().to_string_lossy();
+    let files: Vec<&str> = doc.assembly().parts().map(|p| p.file.as_str()).collect();
     Plan {
         assembly: doc.assembly().name.clone(),
         stem: doc
@@ -61,6 +157,25 @@ fn plan(doc: &AssemblyDoc) -> Plan {
                 designator: b.designator.clone(),
                 project_file: doc.project_path(&b.project),
                 board: b.board.clone(),
+            })
+            .collect(),
+        parts: doc
+            .part_rows()
+            .into_iter()
+            .filter_map(|id| doc.assembly().part(id))
+            .map(|p| Item {
+                designator: p.designator.clone(),
+                value: part_value(&p.file, &files),
+                parameters: vec![],
+            })
+            .collect(),
+        cables: doc
+            .harness_rows()
+            .into_iter()
+            .filter_map(|id| {
+                let w = &doc.assembly().harness(id)?.designator;
+                let items = doc.harness_read(id).map(|h| cable_items(w, h));
+                Some((w.clone(), items))
             })
             .collect(),
     }
@@ -194,6 +309,7 @@ struct BomDone {
     dir: Option<PathBuf>,
     messages: Vec<String>,
     boards_left_out: usize,
+    cables_left_out: usize,
     parts: usize,
     lines: usize,
     cancelled: bool,
@@ -285,11 +401,34 @@ fn run(plan: &Plan, cancel: &Arc<AtomicBool>, say: &dyn Fn(String)) -> BomDone {
         r.messages.insert(0, line);
         r
     };
-    if read == 0 {
+    if read == 0 && !plan.entries.is_empty() {
         return failed(r, "no board could be read");
     }
     if stopped() {
         return cancelled();
+    }
+    let mut items: Vec<&Item> = plan.parts.iter().collect();
+    let mut cables = 0usize;
+    for (w, made_of) in &plan.cables {
+        match made_of {
+            Ok(v) => {
+                cables += 1;
+                items.extend(v);
+            }
+            Err(why) => {
+                r.cables_left_out += 1;
+                r.messages
+                    .push(format!("[Error] {w}: cable left out – {why}"));
+            }
+        }
+    }
+    for i in items {
+        let id = all.add_component(&i.designator, "", Point::ORIGIN, 0.0, Side::Top);
+        if let Some(to) = all.component_mut(id) {
+            to.comment = i.value.clone();
+            let known = i.parameters.iter().filter(|(_, v)| !v.is_empty());
+            to.parameters = known.map(|(k, v)| (k.to_string(), v.clone())).collect();
+        }
     }
     say("writing the files".into());
     let all = all.build();
@@ -318,10 +457,15 @@ fn run(plan: &Plan, cancel: &Arc<AtomicBool>, say: &dyn Fn(String)) -> BomDone {
         return failed(r, "neither file could be written");
     }
     r.dir = Some(dir.to_path_buf());
+    let mut what = count(read, "board");
+    for (n, name) in [(plan.parts.len(), "mechanical part"), (cables, "cable")] {
+        if n > 0 {
+            what.push_str(&format!(", {}", count(n, name)));
+        }
+    }
     let line = format!(
-        "BOM of {}: {}, {} in {} → {} ({} ms)",
+        "BOM of {}: {what}, {} in {} → {} ({} ms)",
         plan.assembly,
-        count(read, "board"),
         count(r.parts, "part"),
         count(r.lines, "line"),
         written.join(", "),
@@ -347,10 +491,11 @@ fn toast(r: &BomDone) -> Toast {
         count(r.lines, "line")
     );
     let failed = r.messages.iter().any(|m| m.starts_with("[Error]"));
-    if r.boards_left_out > 0 {
-        let n = count(r.boards_left_out, "board");
-        text.push_str(&format!(" · {n} left out"));
-    } else if failed {
+    let left_out = [(r.boards_left_out, "board"), (r.cables_left_out, "cable")];
+    for (n, what) in left_out.into_iter().filter(|(n, _)| *n > 0) {
+        text.push_str(&format!(" · {} left out", count(n, what)));
+    }
+    if failed && r.boards_left_out + r.cables_left_out == 0 {
         text.push_str(" · one file not written (see Messages)");
     }
     let kind = if failed {
@@ -380,7 +525,7 @@ impl crate::TracetiumApp {
         let Some(d) = self.assembly_docs.get_mut(key) else {
             return false;
         };
-        if d.export_job.is_some() || d.assembly().boards().next().is_none() {
+        if !AsmCmd::ExportBom.enabled(d) {
             return false;
         }
         let p = plan(d);
@@ -409,6 +554,7 @@ impl crate::TracetiumApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tr_model::harness::Wire;
 
     #[test]
     fn a_cancelled_export_writes_nothing_and_says_so() {
@@ -421,10 +567,58 @@ mod tests {
                 project_file: dir.join("a.kicad_pro"),
                 board: "a.kicad_pcb".into(),
             }],
+            parts: vec![],
+            cables: vec![],
         };
         let r = run(&plan, &Arc::new(AtomicBool::new(true)), &|_| {});
         assert!(r.cancelled && r.dir.is_none() && !dir.exists());
         assert_eq!(r.messages, ["BOM of Sys: cancelled, no file written"]);
         assert_eq!(toast(&r).text, "Assembly BOM: cancelled");
+    }
+
+    #[test]
+    fn a_cable_is_its_housings_contacts_and_wires() {
+        use tr_model::harness::HarnessConnector;
+        use tr_model::our_id::SeededIds;
+        use tr_model::units::UNITS_PER_MM as MM;
+        let ids = &mut SeededIds::new(1);
+        let part = |mpn: &str, maker: &str| Part {
+            mpn: mpn.into(),
+            maker: maker.into(),
+        };
+        let mut h = Harness::new("Motor", ids);
+        let mut p1 = HarnessConnector::new(ids, "P1", &["1", "2"]);
+        (p1.mpn, p1.maker) = ("PHR-2".into(), "JST".into());
+        p1.pins[1].contact = part("SPH-002", "JST");
+        let p2 = HarnessConnector::new(ids, "P2", &["1"]);
+        let mut red = Wire::new(ids, End::at(p1.id, "1"), End::at(p2.id, "1"));
+        (red.colour, red.area) = ("red".into(), 220_000);
+        let mut loose = Wire::new(ids, End::at(p1.id, "2"), End::Free(part("RV1-4", "")));
+        (loose.part, loose.length) = (part("1061", "Lapp"), 80 * MM);
+        h.length = 150 * MM;
+        h.connectors = vec![p1, p2];
+        h.wires = vec![red, loose];
+        let rows: Vec<(String, String, String)> = cable_items("W1", &h)
+            .into_iter()
+            .map(|i| {
+                let known = i.parameters.iter().filter(|(_, v)| !v.is_empty());
+                let text: Vec<_> = known.map(|(k, v)| format!("{k}={v}")).collect();
+                (i.designator, i.value, text.join(", "))
+            })
+            .collect();
+        let row = |a: &str, b: &str, c: &str| (a.to_string(), b.to_string(), c.to_string());
+        let want = [
+            row("W1:P1", "PHR-2", "Manufacturer=JST"),
+            row("W1:P1.2", "SPH-002", "Manufacturer=JST"),
+            row("W1:P2", "Connector, 1 pin", ""),
+            row(
+                "W1:wire 1",
+                "Wire",
+                "Wire colour=red, Wire area=0.22 mm², Wire length=150 mm",
+            ),
+            row("W1:wire 2", "1061", "Manufacturer=Lapp, Wire length=80 mm"),
+            row("W1:wire 2 end 2", "RV1-4", ""),
+        ];
+        assert_eq!(rows, want);
     }
 }

@@ -14,7 +14,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use crate::assembly_doc::board_file;
 use crate::assembly_job::CANCELLED;
-use crate::assembly_step::{unfinished, StepDone};
+use crate::assembly_step::{count, unfinished, StepDone};
 use crate::board_models::BoardModels;
 use crate::toast::{Toast, ToastKind};
 use crate::{recent, OutputKind, TracetiumApp};
@@ -315,13 +315,17 @@ impl TracetiumApp {
         let new = self.step_live.new_notes(doc, &notes);
         let mut text = format!("{what} STEP updated");
         let mut kind = ToastKind::Ok;
-        if r.boards_left_out > 0 {
-            let s = if r.boards_left_out == 1 { "" } else { "s" };
-            text += &format!(" · {} board{s} left out", r.boards_left_out);
+        let left_out = [
+            (r.boards_left_out, "board"),
+            (r.parts_left_out, "mechanical part"),
+        ];
+        for (n, what) in left_out.into_iter().filter(|(n, _)| *n > 0) {
+            text += &format!(" · {} left out", count(n, what));
             kind = ToastKind::Warning;
-        } else if !new.is_empty() {
-            let s = if new.len() == 1 { "" } else { "s" };
-            text += &format!(" · {} new warning{s} in Messages", new.len());
+        }
+        let warnings = new.iter().filter(|n| !n.starts_with("[Info]")).count();
+        if kind == ToastKind::Ok && warnings > 0 {
+            text += &format!(" · {} in Messages", count(warnings, "new warning"));
             kind = ToastKind::Warning;
         }
         self.toast = Some(Toast::new(text, kind));

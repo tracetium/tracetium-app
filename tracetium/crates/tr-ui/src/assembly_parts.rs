@@ -14,7 +14,7 @@ use crate::assembly_props::field;
 use egui::{Align, Button, TextEdit, Ui, WidgetInfo, WidgetType};
 use std::collections::BTreeSet;
 use std::path::Path;
-use tr_model::assembly::Transform;
+use tr_model::assembly::{Assembly, Transform};
 use tr_model::assembly_part::{colour_of_text, colour_text, PartUse, OPAQUE};
 use tr_model::our_id::{IdKind, OurId};
 
@@ -109,6 +109,15 @@ fn name_of(file: &Path) -> String {
         .unwrap_or_default()
 }
 
+/// The mechanical parts of `asm` in the order of the table: by name.
+pub(crate) fn part_rows(asm: &Assembly) -> impl Iterator<Item = &PartUse> {
+    let mut v: Vec<&PartUse> = asm.parts().collect();
+    v.sort_by(|a, b| {
+        tr_out::assembly::natural_cmp(&a.designator, &b.designator).then(a.id().cmp(&b.id()))
+    });
+    v.into_iter()
+}
+
 impl AssemblyDoc {
     /// Selects the board entry or mechanical part `id`, the only selected row of the tab.
     pub fn select_part(&mut self, id: OurId) {
@@ -127,11 +136,7 @@ impl AssemblyDoc {
 
     /// The mechanical parts in the order of the table: by name.
     pub fn part_rows(&self) -> Vec<OurId> {
-        let mut v: Vec<&PartUse> = self.assembly().parts().collect();
-        v.sort_by(|a, b| {
-            tr_out::assembly::natural_cmp(&a.designator, &b.designator).then(a.id().cmp(&b.id()))
-        });
-        v.into_iter().map(PartUse::id).collect()
+        part_rows(self.assembly()).map(PartUse::id).collect()
     }
 
     /// Looks whether the files of the parts are there.
