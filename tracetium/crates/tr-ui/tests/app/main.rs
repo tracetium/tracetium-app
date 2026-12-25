@@ -98,6 +98,7 @@ mod param_manager;
 mod params_grid;
 mod part_properties;
 mod pdn_app;
+mod pdn_impedance;
 mod pdn_panel;
 mod pdn_run;
 mod pdn_setup;

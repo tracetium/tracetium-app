@@ -15,6 +15,7 @@ use tr_pdn_tree::settings::{
 
 use super::change::{estimate, value, Change, Field};
 use super::field::{self, Spec, ANY, NOT_NEGATIVE};
+use super::impedance_panel;
 use super::map::MapChoice;
 use super::results::{self, RunView, TableChoice, NO_RESULT};
 use super::run::WayOut;
@@ -41,6 +42,8 @@ pub enum Cmd {
     /// Show a place of the result on the board.
     Jump(Place),
     Report,
+    /// Calculate the impedance of this supply net.
+    Impedance(OurId),
     /// Open a setup file.
     Open(PathBuf),
     /// Right-click on copper: this net of the board.
@@ -67,6 +70,8 @@ pub struct Panel {
     added: Option<ComponentRef>,
     pub map: MapChoice,
     pub table: TableChoice,
+    /// The supply net of the Impedance part.
+    pub rail: Option<OurId>,
 }
 
 /// From this width on a net, a limit, or a device with its fields, stands on one line of a table. The panel opens beside
@@ -167,6 +172,10 @@ pub fn show(
     });
     step_strip(ui, panel, v, run);
     ui.separator();
+    if panel.step == Step::Impedance {
+        impedance_panel::show(ui, panel, v, run, &mut out);
+        return out;
+    }
     // the lines the footer needs: in a narrow panel the buttons and what stands beside them take two
     let told = run.stage.is_some() || run.error.is_some();
     let more = [told, !v.blockers.is_empty()];
@@ -188,7 +197,7 @@ pub fn show(
                 Step::Rails => rails(ui, panel, v, &mut out),
                 Step::Devices => devices(ui, panel, v, selected.as_ref(), &mut out),
                 Step::Limits => limits(ui, v, &mut out),
-                Step::Results => {}
+                Step::Results | Step::Impedance => {}
             });
     }
     ui.separator();
@@ -236,6 +245,15 @@ fn step_strip(ui: &mut Ui, panel: &mut Panel, v: &View, run: RunView<'_>) {
             panel.step = Step::Results;
             panel.picker = None;
         }
+        // no dash: it does not follow from the results
+        let on = panel.step == Step::Impedance;
+        let r = ui.selectable_label(on, "Impedance");
+        if r.on_hover_text("Impedance of a supply over frequency, against its target")
+            .clicked()
+        {
+            panel.step = Step::Impedance;
+            panel.picker = None;
+        }
     });
 }
 
@@ -247,7 +265,7 @@ fn footer(ui: &mut Ui, panel: &mut Panel, v: &View, run: RunView<'_>, out: &mut 
         let next = match panel.step {
             Step::Rails => Some((Step::Devices, "Next: Sources and Loads")),
             Step::Devices => Some((Step::Limits, "Next: Limits")),
-            Step::Limits | Step::Results => None,
+            Step::Limits | Step::Results | Step::Impedance => None,
         };
         if let Some((step, text)) = next {
             // the way on is lit once this step has all it needs

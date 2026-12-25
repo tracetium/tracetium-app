@@ -3936,6 +3936,8 @@ dependencies = [
  "tr-model",
  "tr-out",
  "tr-pdn",
+ "tr-pdn-ac",
+ "tr-pdn-ac-extract",
  "tr-pdn-cases",
  "tr-pdn-extract",
  "tr-pdn-report",

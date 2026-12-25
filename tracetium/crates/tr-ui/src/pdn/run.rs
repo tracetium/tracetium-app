@@ -27,6 +27,9 @@ pub enum Stage {
     /// The solver divides the copper and solves in one step.
     Solve,
     Tables,
+    /// The impedance: planes, vias and capacitors of the board.
+    Planes,
+    Frequencies,
 }
 
 impl Stage {
@@ -35,6 +38,8 @@ impl Stage {
             Stage::Copper => "Copper",
             Stage::Solve => "Mesh and Solve",
             Stage::Tables => "Tables",
+            Stage::Planes => "Planes and Capacitors",
+            Stage::Frequencies => "Frequencies",
         }
     }
 }

@@ -205,12 +205,26 @@ impl Pdn {
     /// narrower than the grid step can still be missed: 50 points per decade resolve quality factors to about 20
     /// safely.
     pub fn sweep(&self, range: SweepRange) -> Result<Sweep, PdnAcError> {
+        let points = self.prepare(&[])?.refined(&range.frequencies()?);
+        Ok(self.swept(points, range))
+    }
+
+    /// [`Pdn::sweep`] that asks `stop` before every frequency and returns `None` once it says yes.
+    pub fn sweep_unless(
+        &self,
+        range: SweepRange,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<Option<Sweep>, PdnAcError> {
         let grid = range.frequencies()?;
-        let net = self.prepare(&[])?;
-        Ok(Sweep {
-            points: net.refined(&grid),
+        let points = self.prepare(&[])?.refined_unless(&grid, stop);
+        Ok(points.map(|p| self.swept(p, range)))
+    }
+
+    fn swept(&self, points: Vec<ZPoint>, range: SweepRange) -> Sweep {
+        Sweep {
+            points,
             cautions: self.cautions(range.f_max_hz),
-        })
+        }
     }
 
     pub(crate) fn prepare(&self, extra: &[Port]) -> Result<Prepared<'_>, PdnAcError> {
@@ -378,14 +392,23 @@ impl Prepared<'_> {
 
     /// The grid points plus every extremum of |Z| between them.
     pub(crate) fn refined(&self, grid: &[f64]) -> Vec<ZPoint> {
-        let plain: Vec<ZPoint> = grid
-            .iter()
-            .map(|&f_hz| ZPoint {
+        // never stopped, so there is always an answer
+        self.refined_unless(grid, &|| false).unwrap_or_default()
+    }
+
+    /// [`Prepared::refined`]; `None` once `stop` says yes.
+    fn refined_unless(&self, grid: &[f64], stop: &dyn Fn() -> bool) -> Option<Vec<ZPoint>> {
+        let mut plain: Vec<ZPoint> = Vec::with_capacity(grid.len());
+        for &f_hz in grid {
+            if stop() {
+                return None;
+            }
+            plain.push(ZPoint {
                 f_hz,
                 z: self.impedance(f_hz),
                 extremum: None,
-            })
-            .collect();
+            });
+        }
         let mut out = plain.clone();
         for w in plain.windows(3) {
             let (l, m, r) = (w[0].z.norm(), w[1].z.norm(), w[2].z.norm());
@@ -396,10 +419,13 @@ impl Prepared<'_> {
             } else {
                 continue;
             };
+            if stop() {
+                return None;
+            }
             out.push(self.locate(kind, w[0].f_hz, w[2].f_hz));
         }
         out.sort_by(|a, b| a.f_hz.total_cmp(&b.f_hz));
-        out
+        Some(out)
     }
 
     /// Golden-section search for the extremum of |Z| between two frequencies.
