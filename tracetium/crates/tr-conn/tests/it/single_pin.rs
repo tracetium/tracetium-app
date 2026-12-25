@@ -195,3 +195,97 @@ fn the_key_counts_in_the_design_section_only() {
         assert_eq!(Options::from_prjpcb(text).single_pin_nets, on, "{text:?}");
     }
 }
+
+/// Parts of one hidden pin each: (designator, net of the parameter HiddenNet, key HiddenNetName of the pin itself),
+/// and a visible part R9 with `on` on its wire.
+fn hidden_pins(parts: &[(&str, Option<&str>, Option<&str>)], on: &[On]) -> Project {
+    let mut d = Draw::default().part("R9", true, on);
+    let mut pins = Vec::new();
+    for (des, net, key) in parts {
+        d = d.part(des, false, &[]);
+        let mut o = Draw::at(SchKind::Parameter, 0.0, 0.0);
+        o.name = "HiddenNet".into();
+        o.text = net.unwrap_or_default().into();
+        pins.push((d.add(o), key.map(String::from)));
+    }
+    let mut p = Project::one(d);
+    let objects = &mut p.0[0].1.objects;
+    for (parameter, key) in pins {
+        let i = parameter.0 as usize; // the pin is the object before its parameter
+        assert_eq!(objects[i - 1].kind, SchKind::Pin);
+        objects[i - 1].hidden = true;
+        if let Some(key) = key {
+            objects[i - 1].props.set("HiddenNetName", key);
+        }
+        objects[i].owner = Some(objects[i - 1].id);
+    }
+    p
+}
+
+/// `part: net` of every pad with a net, the option off or on.
+fn part_nets(p: &Project, single_pin_nets: bool) -> Vec<String> {
+    let nl = p.compile_with(&Options {
+        single_pin_nets,
+        ..Options::default()
+    });
+    let of = |c: &tr_conn::CompiledComponent| {
+        let net = c.pins[0].1.clone()?;
+        Some(format!("{}: {net}", c.designator))
+    };
+    nl.components.iter().filter_map(of).collect()
+}
+
+#[test]
+fn hidden_pins_are_on_the_net_their_parameter_names() {
+    // measured: one pin counts with the option only, two pins always, the key of the pin itself names nothing
+    let one = hidden_pins(&[("U1", Some("VHID"), None)], &[Label("SIG")]);
+    assert_eq!(part_nets(&one, false), ["R9: SIG"]);
+    assert_eq!(part_nets(&one, true), ["R9: SIG", "U1: VHID"]);
+    let two = [("U1", Some("VHID"), None), ("U2", Some("VHID"), None)];
+    let two = hidden_pins(&two, &[Label("SIG")]);
+    for on in [false, true] {
+        assert_eq!(part_nets(&two, on), ["R9: SIG", "U1: VHID", "U2: VHID"]);
+    }
+    let key = [("U1", None, Some("VHID")), ("U2", None, Some("VHID"))];
+    let key = hidden_pins(&key, &[Label("SIG")]);
+    for on in [false, true] {
+        assert_eq!(part_nets(&key, on), ["R9: SIG"]);
+    }
+}
+
+#[test]
+fn a_hidden_pin_joins_the_power_port_of_its_name_and_not_what_it_lies_on() {
+    // not measured: the documented purpose of a hidden pin's net, and no short to a wire drawn over the pin
+    let u1 = [("U1", Some("GND"), None)];
+    let p = hidden_pins(&u1, &[Power("GND")]);
+    assert_eq!(part_nets(&p, false), ["R9: GND", "U1: GND"]);
+    let mut p = hidden_pins(&u1, &[Label("SIG")]);
+    let objects = &mut p.0[0].1.objects;
+    let pin = objects.iter().find(|o| o.hidden).unwrap();
+    let mut wire = Draw::at(SchKind::Wire, 0.0, 0.0);
+    wire.points = vec![pin.pin_end(), Point::mil(500.0, 0.0)];
+    wire.id = tr_model::sch::SchId(objects.len() as u32);
+    objects.push(wire);
+    assert_eq!(part_nets(&p, true), ["R9: SIG", "U1: GND"]);
+}
+
+#[test]
+fn the_net_of_a_hidden_pin_is_read_from_a_sheet_file() {
+    let file = std::env::temp_dir().join(format!("tr-conn-hidden-{}.SchDoc", std::process::id()));
+    let mut records = Vec::new();
+    for (i, x) in [(1, 300), (2, 600)] {
+        let part = records.len() + 1;
+        records.extend([
+            format!("|RECORD=1|Location.X={x}|Location.Y=300|CurrentPartId=1|PartCount=2|LibReference=IC|UniqueID=PART{i}"),
+            format!("|RECORD=2|OwnerIndex={part}|OwnerPartId=1|Location.X={x}|Location.Y=320|PinLength=20|PinConglomerate=37|Electrical=7|Designator=1|Name=VCC"),
+            format!("|RECORD=41|OwnerIndex={}|IsHidden=T|Name=HiddenNet|Text=VHID", part + 1),
+            format!("|RECORD=34|OwnerIndex={part}|Location.X={x}|Location.Y=305|Text=U{i}|Name=Designator"),
+        ]);
+    }
+    let records: Vec<&str> = records.iter().map(String::as_str).collect();
+    tr_io_refeda::sample::write_schdoc_records(&file, &records).unwrap();
+    let sheet = tr_io_refeda::schdoc::read_schdoc(&file).unwrap();
+    std::fs::remove_file(&file).unwrap();
+    let p = Project(vec![("A.SchDoc", sheet)]);
+    assert_eq!(part_nets(&p, false), ["U1: VHID", "U2: VHID"]);
+}

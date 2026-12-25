@@ -29,7 +29,8 @@
 //! Hierarchical scope: a port name (as drawn) on several separate nets names each of them when ports may name nets
 //! (MEASURED); the check for duplicate net names reports them.
 //! `Repeat(name, first, last)` symbols place their sheet once per channel ([`placement`]).
-//! Not yet: buses / harnesses, hidden power pins – reported in `Netlist::unsupported`.
+//! A hidden pin that names a net ([`hidden_net`]) is on that net by its name.
+//! Not yet: buses / harnesses – reported in `Netlist::unsupported`.
 //!
 //! Licence: MIT OR Apache-2.0.
 
@@ -126,6 +127,18 @@ pub fn power_ports_first(prjpcb: &str) -> bool {
 /// The project option "Higher Level Names Take Priority" (`NameNetsHierarchically` of `[Design]`). Off without the key.
 pub fn higher_level_first(prjpcb: &str) -> bool {
     design_value(prjpcb, "NameNetsHierarchically") == Some("1")
+}
+
+/// The net a hidden pin joins by name: the text of its parameter `HiddenNet`. A key `HiddenNetName` of the pin itself
+/// names nothing (both MEASURED). `None` for a visible pin.
+pub(crate) fn hidden_net<'a>(sheet: &'a Sheet, pin: &SchObject) -> Option<&'a str> {
+    if !pin.hidden {
+        return None;
+    }
+    let mut own = sheet.children(pin.id);
+    let named =
+        own.find(|o| o.kind == SchKind::Parameter && o.name.eq_ignore_ascii_case("HiddenNet"))?;
+    Some(named.text.as_str()).filter(|text| !text.is_empty())
 }
 
 /// The project option "Allow Single Pin Nets" (`NetlistSinglePinNets` of `[Design]`). Off without the key (MEASURED).
@@ -1024,6 +1037,8 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
                 kflags.push(n);
             }
         }
+        // (node, net) of the hidden pins that name their net
+        let mut hidden_pins: Vec<(usize, &str)> = Vec::new();
         for c in sh.of_kind(SchKind::Component) {
             if dropped.contains(&(ii, c.id)) {
                 continue;
@@ -1053,7 +1068,14 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
                     && o.owner_display_mode == c.display_mode
             }) {
                 let n = d.add();
+                let named = hidden_net(sh, p).filter(|_| opts.kicad_names.is_none());
+                if let Some(net) = named {
+                    hidden_pins.push((n, net));
+                }
                 match p.checked_pin_end() {
+                    // nothing shows where a hidden pin is: one that names its net takes no other net from its place
+                    // (UNVERIFIED)
+                    Some(_) if named.is_some() => {}
                     Some(end) => attach(&mut d, n, end, false),
                     None => out_of_range.push(format!("{}: pin {} of {des}", s.doc, p.text)),
                 }
@@ -1126,6 +1148,13 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
             }
             _ => text.to_string(),
         };
+        // like a power port of that name (two pins of one name are one net: MEASURED; the rest UNVERIFIED)
+        for (n, net) in hidden_pins {
+            ident(&mut join, &mut names, ii, n, power_rank, net);
+            if scope != Scope::StrictHierarchical {
+                join.entry(format!("pwr:{net}")).or_default().push(n);
+            }
+        }
         for o in sh.power_ports() {
             let n = d.add();
             // a power symbol connects like a pin; a design-wide label like a label

@@ -550,7 +550,10 @@ pub fn connection_problems(
                 .children(c.id)
                 .filter(|o| o.kind == SchKind::Pin && sh.child_visible(o))
             {
-                let k = raw(&mut isl, p.pin_end());
+                let k = match crate::hidden_net(sh, p) {
+                    Some(net) => Key::Power(local_power.then_some(si), net.to_string()),
+                    None => raw(&mut isl, p.pin_end()),
+                };
                 objs.push((k, format!("Pin {des}-{}", p.text), pin_col(p.electrical)));
                 obj_place.push(child_place(doc, sh, p.id));
             }
