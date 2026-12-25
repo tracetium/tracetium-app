@@ -21312,6 +21312,23 @@ pub fn rule_kind_name(k: &tr_model::RuleKind) -> &'static str {
     }
 }
 
+/// [`rule_value`] of a rule with what its record says beyond the kind: the bottom's own mask expansion, and a paste
+/// expansion in percent of the area, which replaces the length.
+pub fn rule_text(r: &tr_model::Rule) -> String {
+    let value = rule_value(&r.kind);
+    if let Some(percent) = r.paste_percent() {
+        return format!("{percent} % of the pad's area");
+    }
+    if let tr_model::RuleKind::SolderMaskExpansion { expansion } = r.kind {
+        let bottom = r.mask_value_on(tr_model::Side::Bottom);
+        if bottom != expansion {
+            let mm = tr_model::units::to_mm(bottom);
+            return format!("{value}, bottom {mm:.4} mm");
+        }
+    }
+    value
+}
+
 /// Main value(s) of a rule as a short sentence, lengths in mm (the Value column of the rules editor's lists and the
 /// `value` of the MCP tool get_rules). Every kind has its own arm – a new kind does not compile without its sentence
 /// (Q-115) – and nothing is printed as debug text. A value whose meaning is UNVERIFIED is shown as stored ("usage

@@ -797,3 +797,23 @@ fn a_length_outside_the_file_range_is_unreadable() {
         );
     }
 }
+
+/// Measured: RefEDA reads `GENERICCLEARANCE` of a clearance rule and never `GAP`; an older record has `GAP` alone.
+#[test]
+fn a_clearance_rule_takes_the_value_for_all_kinds_and_not_the_gap() {
+    let gap = |keys: &str| {
+        let text = format!("RULEKIND=Clearance|{keys}");
+        let raw: Vec<(String, String)> = text
+            .split('|')
+            .filter_map(|e| e.split_once('='))
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        match tr_model::rule_record::kind_of(&raw, &[]) {
+            tr_model::RuleKind::Clearance { gap } => gap / tr_model::units::UNITS_PER_MIL,
+            k => panic!("{k:?}"),
+        }
+    };
+    assert_eq!(gap("GAP=11mil|GENERICCLEARANCE=13mil"), 13);
+    assert_eq!(gap("GAP=11mil"), 11);
+    assert_eq!(gap("GAP=11mil|GENERICCLEARANCE=x"), 11);
+}

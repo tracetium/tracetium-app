@@ -11,6 +11,8 @@ use tr_ui::TracetiumApp;
 mod off_sheet;
 mod params;
 use params::set_parameter;
+mod rule_values;
+use rule_values::set_rule_value;
 mod text_frame;
 mod title_block;
 
@@ -1268,7 +1270,7 @@ fn get_rules(app: &mut TracetiumApp, args: &Value) -> ToolResult {
                 "type": work.map(|w| w.ty.display_name().to_string()), "enabled": r.enabled,
                 "priority": r.priority, "scope1": format!("{:?}", r.scope1), "scope2": format!("{:?}", r.scope2),
                 "scope1_text": work.map(|w| w.scope(1)), "scope2_text": work.filter(|w| w.binary()).map(|w| w.scope(2)),
-                "value": tr_ui::rule_value(&r.kind), "comment": r.comment, "fields": fields})
+                "value": tr_ui::rule_text(r), "comment": r.comment, "fields": fields})
         })
         .collect();
     ok(
@@ -4136,96 +4138,6 @@ fn route_track(app: &mut TracetiumApp, args: &Value) -> ToolResult {
     )
 }
 
-/// One value of set_rule's `values` written into the working copy; Err = the sentence for the client.
-fn set_rule_value(
-    w: &mut tr_ui::rules_editor::RulesEditor,
-    key: u32,
-    name: &str,
-    v: &Value,
-) -> Result<(), String> {
-    use tr_model::rule_fields::FieldKind as K;
-    let fields = w.form_fields(key);
-    let Some(f) = fields
-        .iter()
-        .find(|f| f.key.eq_ignore_ascii_case(name))
-        .or_else(|| fields.iter().find(|f| f.label.eq_ignore_ascii_case(name)))
-    else {
-        let names: Vec<&str> = fields
-            .iter()
-            .filter(|f| f.kind != K::Text)
-            .map(|f| f.key.as_str())
-            .collect();
-        return Err(if names.is_empty() {
-            format!("the rule has no value named {name:?} (this rule type has no editable values in this version)")
-        } else {
-            format!(
-                "the rule has no value named {name:?}; its values: {}",
-                names.join(", ")
-            )
-        });
-    };
-    let k = f.key.clone();
-    match f.kind {
-        K::Length => {
-            let Some(n) = v
-                .as_f64()
-                .filter(|n| n.is_finite() && (0.0..=1000.0).contains(n))
-            else {
-                return Err(format!(
-                    "{k} is a length: give a number of mm between 0 and 1000"
-                ));
-            };
-            let c = file_grid(tr_model::units::mm(n));
-            if k == tr_ui::rules_editor::CLEARANCE_FIELD {
-                w.commit_clearance(key, c);
-            } else {
-                w.commit_length(key, &k, c);
-            }
-        }
-        K::Bool => {
-            let Some(on) = v.as_bool() else {
-                return Err(format!("{k} is true or false"));
-            };
-            w.commit_bool(key, &k, on);
-        }
-        K::Flag => {
-            let Some(on) = v.as_bool() else {
-                return Err(format!("{k} is true or false"));
-            };
-            w.commit_flag(key, &k, on);
-        }
-        K::Int => {
-            let Some(n) = v.as_i64().filter(|n| (0..=1_000_000).contains(n)) else {
-                return Err(format!("{k} is a whole number between 0 and 1000000"));
-            };
-            w.set_param(key, &k, &n.to_string());
-        }
-        K::Float => {
-            let Some(n) = v.as_f64().filter(|n| n.is_finite()) else {
-                return Err(format!("{k} is a number"));
-            };
-            w.commit_float(key, &k, n);
-        }
-        K::Choice(list) => {
-            let Some(t) = v.as_str() else {
-                return Err(format!("{k} is one of: {}", list.join(", ")));
-            };
-            let Some(pick) = list
-                .iter()
-                .copied()
-                .find(|c| c.eq_ignore_ascii_case(t.trim()))
-            else {
-                return Err(format!("{k} is one of: {}", list.join(", ")));
-            };
-            w.set_param(key, &k, pick);
-        }
-        K::Text => {
-            return Err(format!("{k} is shown but not editable in this version"));
-        }
-    }
-    Ok(())
-}
-
 /// The edits of one rule a tool call asks for, made in the Rules editor's working copy exactly as its form makes
 /// them: enabled, the scopes, the values of the Constraints form, the name and the place in the priority order
 /// of its type. Returns how many things were asked for.
@@ -4379,6 +4291,13 @@ fn set_rule(app: &mut TracetiumApp, args: &Value) -> ToolResult {
     let key = rule_key(&w, name)?;
     let invalid =
         |m: String| ToolError::new("invalid", m).hint("get_rules lists each rule's fields");
+    let pairs = |w: &tr_ui::rules_editor::RulesEditor| {
+        let raw = w
+            .rule(key)
+            .map(|r| tr_model::rule_fields::clearance_cells(&r.raw));
+        raw.map_or(0, |c| c.len())
+    };
+    let own = pairs(&w);
     let (rule_name, fixed) = match w.rule(key) {
         Some(r) => (r.name().to_string(), r.fixed.is_some()),
         None => return Err(failed("the rule vanished")),
@@ -4410,11 +4329,18 @@ fn set_rule(app: &mut TracetiumApp, args: &Value) -> ToolResult {
         .rule(key)
         .map(|r| r.name().to_string())
         .unwrap_or_default();
+    let dropped = own.saturating_sub(pairs(&w));
     let undo = rules_apply(app, &doc, w)?;
     let after = rules_after(app, &doc)?;
     let rule = after.key_of(&now_named).map(|k| rule_json(&after, k));
+    let note = match dropped {
+        0 => String::new(),
+        n => format!(
+            "; the new clearance replaced the values {n} pairs of object kinds had of their own"
+        ),
+    };
     ok(
-        format!("{doc}: design rule {now_named} changed (undo: {undo}); run run_drc to check the board against it"),
+        format!("{doc}: design rule {now_named} changed{note} (undo: {undo}); run run_drc to check the board against it"),
         json!({"document": doc, "rule": rule, "undo": undo, "modified": [doc]}),
     )
 }

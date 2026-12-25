@@ -343,3 +343,21 @@ fn what_the_editor_refuses_is_refused_and_nothing_is_written() {
     assert_eq!(e["code"], "busy");
     assert!(c.app.rules_editor.is_some());
 }
+
+/// A new clearance is every pair's; the answer says how many had a value of their own.
+#[test]
+fn set_rule_says_which_values_a_new_clearance_replaced() {
+    let mut c = Client::open("edge");
+    let edge = json!({"type": "Board Outline Clearance", "name": "Edge"});
+    c.ok("add_rule", edge);
+    let set = |c: &mut Client, mm: f64| {
+        let r = c.tool(
+            "set_rule",
+            json!({"name": "Edge", "values": {"CLEARANCE": mm}}),
+        );
+        assert_eq!(r["isError"], false, "{r}");
+        r.to_string().contains("replaced the values 9 pairs")
+    };
+    assert!(set(&mut c, 0.5));
+    assert!(!set(&mut c, 0.6), "none is left");
+}
