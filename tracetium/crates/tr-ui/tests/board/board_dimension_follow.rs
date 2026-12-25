@@ -292,7 +292,8 @@ fn a_dimension_follows_what_flip_selection_moves() {
         let b = board(&h);
         let follow = tr_io_refeda::pcbdoc::follow_associative(&before, &b);
         assert!(!follow.is_empty(), "the objects moved");
-        for (k, want, _) in follow {
+        for f in follow {
+            let (k, want) = (f.index, f.dimension);
             assert_eq!(
                 b.dimensions()[k],
                 want,

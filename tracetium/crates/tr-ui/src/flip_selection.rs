@@ -133,14 +133,11 @@ pub(crate) fn flip(lb: &mut LoadedBoard, auto_repour: bool, ids: &[ObjectId]) ->
         }
     };
     let count = objects.len();
-    let depth = lb.ed.undo_depth();
-    let assoc = crate::assoc_before(lb.board());
     if pours.is_empty() {
         lb.ed.edit_with(NAME, change);
     } else {
         pour_edit::apply(lb, auto_repour, NAME, &pours, change);
     }
-    crate::follow_associative_dims(&mut lb.ed, assoc.as_ref(), depth);
     Some(Flipped {
         count,
         left: ids.len().saturating_sub(count),
