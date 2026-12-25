@@ -25,6 +25,8 @@ fn sample_project_writes_exactly_its_documents_and_reads_back() {
         "Sample0805.PcbLib",
         // a third one (Q-096 phase 5): footprints with a via, 3D bodies and an embedded STEP model
         "SampleBody.PcbLib",
+        // a board as an earlier version saved it, no project document: 3D bodies of the bottom side on the top (Q-493)
+        "OldSides.PcbDoc",
         "Sample.IntLib",
         "Demo.OutJob",
         "Demo.PrjPcb",

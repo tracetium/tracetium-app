@@ -58,6 +58,8 @@ pub enum ViolationKind {
     /// touching no other copper of its net) or copper without a net, including every piece of a plane layer that
     /// has no plane net (Q-074, Q-287).
     DeadCopper,
+    /// A 3D body that the file puts on the other side of the board than its component (Q-493).
+    BodySide,
     /// A manufacturability finding that no rule type covers (DFM check, QUEUE Q-118): hole aspect ratio, solder
     /// mask opening, silkscreen line width and text height.
     Manufacturing,
@@ -191,6 +193,7 @@ impl Violation {
             (None, ViolationKind::ZeroHolePad) => "Multilayer pad with 0 size hole",
             (None, ViolationKind::BrokenPlane) => "Broken plane",
             (None, ViolationKind::DeadCopper) => "Dead copper",
+            (None, ViolationKind::BodySide) => "3D body on the other side",
             (None, ViolationKind::Manufacturing) => "Manufacturing",
             (None, _) => "Check",
         }

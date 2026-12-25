@@ -1722,6 +1722,11 @@ pub fn read_pcbdoc_mapped(
         }
         if let Some(x) = b.body_mut(id) {
             x.outline = Contour::from_points(pts);
+            x.projection = match p.get("BODYPROJECTION").map(str::trim) {
+                Some("0") => Some(Side::Top),
+                Some("1") => Some(Side::Bottom),
+                _ => None,
+            };
             x.standoff = length(p.get("STANDOFFHEIGHT").unwrap_or("0"));
             x.overall = length(p.get("OVERALLHEIGHT").unwrap_or("0"));
         }

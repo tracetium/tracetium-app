@@ -9,6 +9,7 @@ mod common;
 
 mod batch;
 mod board_edge_regions;
+mod body_side;
 mod clearance_matrix;
 mod copper_options;
 mod dfm_sliver_raster;

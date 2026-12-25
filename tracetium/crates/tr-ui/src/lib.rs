@@ -24,6 +24,7 @@ pub mod board_origin;
 mod board_pick_list;
 mod board_props;
 pub mod boardops;
+pub mod body_side;
 pub mod closecmd;
 pub mod complinks;
 pub mod connections;
@@ -62,6 +63,7 @@ pub mod libclip;
 pub mod libimport;
 pub mod libimport_sym;
 pub mod links;
+pub mod make_pcblib;
 pub mod mcp_guide;
 pub mod measure;
 pub mod messages;
@@ -1843,6 +1845,10 @@ pub struct TracetiumApp {
     pub sheet_numbering: Option<sheetnum::SheetNumDialog>,
     /// Q-399: Synchronize Sheet Entries and Ports, while open.
     pub entry_sync: Option<entrysync::EntrySync>,
+    /// Q-493: Make PCB Library, while open.
+    pub make_pcblib: Option<make_pcblib::MakePcbLib>,
+    /// Q-493: 3D Bodies to Component Side, while open.
+    pub body_side: Option<body_side::BodySide>,
     /// The open Project › Project Options window (QUEUE Q-054 phase 7).
     pub project_options: Option<projopts::ProjectOptionsDialog>,
     /// Accept Changes of the Annotate window: the annotation's Engineering Change Order (Q-073).
@@ -2038,6 +2044,8 @@ impl TracetiumApp {
             prj_end: None,
             sheet_numbering: None,
             entry_sync: None,
+            make_pcblib: None,
+            body_side: None,
             project_options: None,
             annotate_eco: None,
             back_annotate: None,
@@ -6149,6 +6157,8 @@ impl TracetiumApp {
         self.shape_cutouts_window(ui);
         self.sheet_numbering_window(ui);
         self.entry_sync_window(ui);
+        self.make_pcblib_window(ui);
+        self.body_side_window(ui);
         self.project_options_window(ui);
         self.annotate_eco_window(ui);
         self.back_annotate_window(ui);
@@ -9912,6 +9922,7 @@ impl TracetiumApp {
             }
             ui.separator();
             self.entry_sync_menu_item(ui); // Q-399
+            self.make_pcblib_menu_item(ui); // Q-493
             let has_project = self.project.is_some();
             ui.menu_button("Netlist For Project", |ui| {
                 if ui

@@ -2398,6 +2398,7 @@ impl BoardBuilder {
         self.b.bodies.insert(ComponentBody {
             id,
             component,
+            projection: None,
             layer,
             side,
             model,
@@ -2713,7 +2714,9 @@ impl BoardBuilder {
                     Some(o) => x.position = o,
                     None => {
                         x.position = r(x.position);
-                        x.rotation[2] = norm_deg(x.rotation[2] + deg);
+                        // seen from below the model turns the other way (measured, see `ComponentBody`)
+                        let turn = if x.side == Side::Bottom { -deg } else { deg };
+                        x.rotation[2] = norm_deg(x.rotation[2] + turn);
                     }
                 }
             }
@@ -2728,8 +2731,8 @@ impl BoardBuilder {
 
     /// Flip a component to the other board side (RefEDA `L`): everything it owns is mirrored in X about the vertical
     /// line through `axis_x` and moved to the opposite layer (copper top ↔ bottom, overlay / paste / mask sides,
-    /// a mechanical layer of a pair of `Stackup::mechanical_pairs` ↔ its partner – tracks, arcs, fills, regions and
-    /// texts; through-hole stacks swap top / bottom), texts toggle `mirrored`, angles become their mirror images, the
+    /// a mechanical layer of a pair of `Stackup::mechanical_pairs` ↔ its partner – tracks, arcs, fills, regions,
+    /// texts and 3D bodies; through-hole stacks swap top / bottom), texts toggle `mirrored`, angles become their mirror images, the
     /// component's side flips and its rotation becomes `180 − rotation` (RefEDA's own flip; see
     /// [`Component::rotation`], since 0.13.1 – was `360 − rotation`); 3D bodies are turned over (`rotation[2] + 180°`, see [`ComponentBody`], since 0.13.1); an extruded body only
     /// mirrors its outline and keeps `rotation` ([`ComponentBody::extruded_origin`], Q-319).
@@ -2882,11 +2885,8 @@ impl BoardBuilder {
                     x.rotation[2] = norm_deg(x.rotation[2] + 180.0);
                 }
                 x.outline = x.outline.mirrored_x(axis_x);
-                if let Some(o) = x.extruded_origin() {
-                    x.position = o;
-                }
-                x.side = x.side.flip();
-                x.layer = x.layer.flipped(n);
+                x.change_side();
+                x.layer = fl(x.layer);
             }
         }
         // a via of the footprint: mirrored place, the span and the per-layer lands counted from the other side

@@ -1185,6 +1185,7 @@ pub fn run_batch(
     stop_if_cancelled!("Object limits");
     all.extend(scans(&ctx, &opts.types, &mut res.warnings));
     all.extend(pad_hole_options(&ctx, opts));
+    all.extend(crate::body_side::other_side(&ctx));
     all.extend(crate::copper::copper_options(
         &ctx,
         &poured,
