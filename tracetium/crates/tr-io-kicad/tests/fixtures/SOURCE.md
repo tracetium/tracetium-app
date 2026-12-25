@@ -187,3 +187,9 @@ in all four releases). The 10.0.6 re-save shows the three `library_board` files 
 everything but the net of two tracks: the change order moved R1 pad 1 from VIN to /VOUT and left the old track on it
 (copper is never re-netted by a change order), and the tool gives a track that ends on a pad of another net the
 pad's net when it re-saves – fact (5) of the paragraph above, not a difference of the saved file.
+
+Fields of a symbol (`tests/it/field_edits.rs`, `TR_KICAD_DUMP`; black box, 7.0.11): the saved root sheets of `demo7`
+and `inst7` with a new hidden field `MPN` = `RC-10k` on R1 and with that field renamed to `Part "No"` load; the tool's
+netlist (`sch export netlist --format kicadsexpr`) of each equals the netlist of the original project line for line
+(date and source path apart) but for the new field, listed in `(fields …)` and as a `(property …)` of R1 with the
+name and value saved. The 10.0 sheets (`demo10`, `inst10`) were not run: UNPROVEN in that release.

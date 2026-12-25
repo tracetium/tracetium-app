@@ -275,3 +275,40 @@ fn file_menu_offers_the_copy_and_shows_save_as_disabled() {
         .unwrap()
         .starts_with("Save As – load.kicad_sch: a KiCad sheet is found by the file name stored in its sheet symbol"));
 }
+
+/// A renamed field reaches the file; a lock, which a KiCad sheet cannot hold, is named in the message of the save.
+#[test]
+fn a_renamed_field_is_saved_and_a_lock_is_named_in_the_message() {
+    let prj = sample("field");
+    let mut app = TracetiumApp::new();
+    app.open_project(&prj).unwrap();
+    app.open_document(SHEET);
+    let p = app.project.as_mut().unwrap();
+    let ed = p.editor(SHEET).unwrap();
+    let r4 = ed
+        .sheet
+        .of_kind(tr_model::sch::SchKind::Component)
+        .next()
+        .unwrap()
+        .id;
+    tr_ui::place::add_parameter(ed, r4, "MPN", "RC-4k7", false).unwrap();
+    let said = p.save(SHEET).unwrap();
+    assert!(said.contains("0 changed, 1 added, 0 removed"), "{said}");
+    let ed = p.editor(SHEET).unwrap();
+    let id = ed
+        .sheet
+        .objects
+        .iter()
+        .find(|o| o.name == "MPN")
+        .unwrap()
+        .id;
+    tr_ui::place::rename_parameter(ed, id, "Part No").unwrap();
+    tr_ui::place::set_parameter_locked(ed, id, true).unwrap();
+    let said = p.save(SHEET).unwrap();
+    assert!(said.contains("1 changed, 0 added, 0 removed"), "{said}");
+    assert!(said.contains("1 changed lock is not in the file"), "{said}");
+    let text = std::fs::read_to_string(prj.with_file_name(SHEET)).unwrap();
+    assert!(text.contains("(property \"Part No\" \"RC-4k7\""));
+    assert!(!text.contains("\"MPN\""));
+    let _ = std::fs::remove_dir_all(prj.parent().unwrap());
+}

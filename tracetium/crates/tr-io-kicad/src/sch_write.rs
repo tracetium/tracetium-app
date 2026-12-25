@@ -13,7 +13,8 @@
 //! text, symbols
 //! (with their fields), power symbols and sheet symbols (with their pins); resizing a sheet symbol; a pin of a sheet
 //! symbol slid along its side or put on another side, deleted, or new; wires that gained corners; new text of
-//! labels and of symbol fields (reference, value, others); deleting any of these; new wires, buses, junctions,
+//! labels and of symbol fields (reference, value, others); renamed, deleted and new fields of a symbol
+//! ([`crate::sch_fields`]); deleting any of these; new wires, buses, junctions,
 //! no-connects and local labels; turning and mirroring; new symbols, power symbols, global and hierarchical labels
 //! as copies of one the sheet already holds (paste, duplicate); new free text. Everything else (symbols from a library, resizing …) is refused with a
 //! sentence naming the object.
@@ -23,8 +24,11 @@
 //! `Reference` property – a copy of the first placement listed – follows only when that is the one shown.
 
 use crate::num::{coord_to_mm, mm_to_coord};
+use crate::sch_fields::{self, differences, Changes};
 use crate::sch_place::{Placing, Template};
-use crate::sch_read::{field_view, justify, read_sch_bytes, Link, Placement, SheetFile};
+use crate::sch_read::{
+    field_base, field_view, justify, read_sch_bytes, Link, Placement, SheetFile,
+};
 use crate::sexpr::{Doc, Kind, Node};
 use std::collections::BTreeMap;
 use tr_model::sch::{SchKind, SchObject, Sheet};
@@ -163,6 +167,12 @@ struct Turn {
     turns: u8,
     flip: bool,
 }
+
+/// The symbol lies as it did.
+const STILL: Turn = Turn {
+    turns: 0,
+    flip: false,
+};
 
 impl Turn {
     fn apply(self, p: Point) -> Point {
@@ -555,7 +565,9 @@ fn describe(o: &SchObject) -> String {
         SchKind::SheetFileName => "sheet file name",
         _ => "object",
     };
-    let t = if o.text.is_empty() { &o.name } else { &o.text };
+    // a field is known by its name, everything else by the text it shows
+    let by_name = o.text.is_empty() || (o.kind == SchKind::Parameter && !o.name.is_empty());
+    let t = if by_name { &o.name } else { &o.text };
     if t.is_empty() {
         what.to_string()
     } else {
@@ -572,54 +584,6 @@ fn describe_symbol(sheet: &Sheet, o: &SchObject) -> String {
         .map(|c| c.text.as_str())
         .unwrap_or_default();
     format!("symbol {reference} ({})", o.name)
-}
-
-/// What differs between the read and the edited object, by field name (fields no handler writes included).
-fn differences(b: &SchObject, e: &SchObject) -> Vec<&'static str> {
-    let mut v = Vec::new();
-    if b.location != e.location {
-        v.push("position");
-    }
-    if b.points != e.points {
-        v.push("points");
-    }
-    if b.corner != e.corner {
-        v.push("size");
-    }
-    if b.text != e.text {
-        v.push("text");
-    }
-    if b.orientation != e.orientation {
-        v.push("rotation");
-    }
-    if b.mirrored != e.mirrored {
-        v.push("mirror");
-    }
-    if b.hidden != e.hidden {
-        v.push("visibility");
-    }
-    if b.current_part != e.current_part {
-        v.push("unit");
-    }
-    if b.display_mode != e.display_mode {
-        v.push("body style");
-    }
-    if b.style != e.style {
-        v.push("style");
-    }
-    if b.justification != e.justification {
-        v.push("justification");
-    }
-    if b.font_id != e.font_id {
-        v.push("font");
-    }
-    if b.color != e.color || b.area_color != e.area_color {
-        v.push("colour");
-    }
-    if b.line_width != e.line_width {
-        v.push("line width");
-    }
-    v
 }
 
 /// A new root-level list in the file's own dialect. `body` uses `{nl}` for a line break with one more indent step
@@ -1447,6 +1411,12 @@ pub fn patch_with(
     // pins of sheet symbols: (root index, item index) to take out; (root index, new pin list) to put in
     let mut inner_remove: Vec<(u32, u32)> = Vec::new();
     let mut inner_insert: Vec<(u32, Node)> = Vec::new();
+    // fields of symbols to take out: (root index, item index)
+    let mut field_remove: Vec<(u32, u32)> = Vec::new();
+    // symbols whose drawn pins or graphics were edited (they may only follow their symbol); true = one was turned
+    let mut redrawn: BTreeMap<u32, bool> = BTreeMap::new();
+    // changes a KiCad sheet has no place for
+    let (mut locks, mut grids) = (0usize, false);
     // root index → the placement a turned symbol gets
     let mut placements: Vec<(u32, Placement)> = Vec::new();
     // templates of symbols fresh from a library, and the library symbols to embed for them
@@ -1491,6 +1461,17 @@ pub fn patch_with(
                         inner_remove.push((root, item));
                     }
                 }
+                // a field leaves its symbol's list
+                Link::Inner { root, item } if sch_fields::is_symbol_field(base, b) => {
+                    if !root_deleted(i) {
+                        match sch_fields::can_delete(version, b, items.get(root as usize), src) {
+                            Ok(()) => field_remove.push((root, item)),
+                            Err(why) => {
+                                problems.push(format!("deleting the {}: {why}", describe(b)))
+                            }
+                        }
+                    }
+                }
                 Link::Inner { .. } | Link::Derived { .. } => {
                     if !root_deleted(i) {
                         problems.push(format!(
@@ -1499,11 +1480,28 @@ pub fn patch_with(
                         ));
                     }
                 }
-                Link::None => {}
+                Link::None => problems.push(format!("deleting the {}", describe(b))),
             }
             continue;
         }
-        let mut diff = differences(b, e);
+        let changes = differences(b, e);
+        if i == 0 && e.kind == SchKind::Sheet {
+            match sch_fields::sheet_changes(base, edited, &changes) {
+                Ok(only_grids) => grids = only_grids,
+                Err(why) => problems.push(why),
+            }
+            continue;
+        }
+        let Changes {
+            members: mut diff,
+            keys,
+            lock,
+        } = changes;
+        locks += usize::from(lock);
+        if !keys.is_empty() {
+            let keys = keys.join(", ");
+            problems.push(format!("{}: changed property {keys}", describe(e)));
+        }
         // a pin of a sheet symbol is placed by its side and its distance along it (and by its symbol's outline)
         if e.kind == SchKind::SheetEntry
             && entry_point(base, b) != entry_point(edited, e)
@@ -1518,13 +1516,21 @@ pub fn patch_with(
             problems.push(format!("{}: changed {}", describe(e), fields.join(", ")));
         };
         match link {
-            Link::None => {
-                if e.kind != SchKind::Sheet {
-                    refuse(&mut problems, &diff);
+            Link::None => refuse(&mut problems, &diff),
+            // pins and body graphics are drawn from the library symbol: they follow their symbol
+            Link::Derived { root } => {
+                let own: Vec<&str> = diff
+                    .iter()
+                    .copied()
+                    .filter(|f| !sch_fields::follows_its_symbol(e.kind, f))
+                    .collect();
+                if own.is_empty() {
+                    *redrawn.entry(root).or_default() |=
+                        diff.contains(&"rotation") || diff.contains(&"arc angles");
+                } else {
+                    refuse(&mut problems, &own);
                 }
             }
-            // pins and body graphics are drawn from the library symbol: they follow their symbol
-            Link::Derived { .. } => {}
             Link::Root(r) => {
                 let Some(node) = items.get_mut(r as usize) else {
                     problems.push(format!("{}: its list is missing", describe(e)));
@@ -1650,7 +1656,14 @@ pub fn patch_with(
                         ) {
                             // written after the walk: a `(mirror …)` list added or taken out shifts the places
                             // of the symbol's fields, which the objects still to come are found by
-                            res = turn_of(file, edited, i, root_index).map(|t| {
+                            let turn = turn_of(file, edited, i, root_index).and_then(|t| {
+                                if t == STILL {
+                                    Err("its pins and graphics did not turn with it".to_string())
+                                } else {
+                                    Ok(t)
+                                }
+                            });
+                            res = turn.map(|t| {
                                 let was = placement_of(node, src);
                                 let p = turned_placement(was, t);
                                 if p != was {
@@ -1744,6 +1757,17 @@ pub fn patch_with(
                 }
             }
             Link::Inner { root: r, item } => {
+                let symbol_field = sch_fields::is_symbol_field(edited, e);
+                let mut any = false;
+                let mut why: Option<String> = None;
+                if symbol_field && b.name != e.name {
+                    if let Some(symbol) = items.get_mut(r as usize) {
+                        match sch_fields::rename(version, edited, b, e, symbol, item, src) {
+                            Ok(()) => any = true,
+                            Err(w) => why = Some(w),
+                        }
+                    }
+                }
                 let Some(node) = items
                     .get_mut(r as usize)
                     .and_then(|p| p.items_mut())
@@ -1752,22 +1776,17 @@ pub fn patch_with(
                     problems.push(format!("{}: its list is missing", describe(e)));
                     continue;
                 };
-                let symbol_field = matches!(e.kind, SchKind::Designator | SchKind::Parameter)
-                    && e.owner.is_some_and(|o| {
-                        edited.get(o).is_some_and(|p| p.kind == SchKind::Component)
-                    });
                 let sheet_pin = e.kind == SchKind::SheetEntry;
                 let mut left: Vec<&str> = diff
                     .iter()
                     .copied()
                     .filter(|f| {
                         !matches!(*f, "position" | "text")
-                            && !(symbol_field && matches!(*f, "rotation" | "justification"))
+                            && !(symbol_field
+                                && matches!(*f, "name" | "rotation" | "justification"))
                             && !(sheet_pin && *f == "style")
                     })
                     .collect();
-                let mut any = false;
-                let mut why: Option<String> = None;
                 // A field stands along or across its symbol (the file's 0 or 90, relative to the symbol; the other
                 // program draws it readable either way). It went round with a turned symbol by itself; turned on
                 // its own by a quarter it changes between the two.
@@ -1846,18 +1865,15 @@ pub fn patch_with(
                             }
                         }
                         SchKind::Designator | SchKind::Parameter | SchKind::SheetName => {
-                            let is_field_of_symbol = e.kind != SchKind::SheetName
-                                && e.owner.is_some_and(|o| {
-                                    edited.get(o).is_some_and(|p| p.kind == SchKind::Component)
-                                });
+                            let value_at = field_base(node, src) + 1;
                             let per_instance =
                                 matches!(e.name.as_str(), "Designator" | "Comment" | "Footprint");
-                            if is_field_of_symbol && per_instance && version < INSTANCES_IN_SYMBOL {
+                            if symbol_field && per_instance && version < INSTANCES_IN_SYMBOL {
                                 why = Some(
                                     "this file keeps references and values in a table of the root sheet (6.0 format) – changing them is not saved yet"
                                         .into(),
                                 );
-                            } else if is_field_of_symbol
+                            } else if symbol_field
                                 && e.kind == SchKind::Designator
                                 && stored_paths(file, base, e).len() > 1
                             {
@@ -1868,7 +1884,8 @@ pub fn patch_with(
                                 let stored = stored_paths(file, base, e);
                                 match &file.shown {
                                     Some(shown) if stored.iter().any(|p| p == shown) => {
-                                        if stored.first() == Some(shown) && !node.set_arg(1, &e.text) {
+                                        let first = stored.first() == Some(shown);
+                                        if first && !node.set_arg(value_at, &e.text) {
                                             why = Some("the field has no value argument".into());
                                         }
                                         any = true;
@@ -1887,7 +1904,7 @@ pub fn patch_with(
                                         ))
                                     }
                                 }
-                            } else if node.set_arg(1, &e.text) {
+                            } else if node.set_arg(value_at, &e.text) {
                                 any = true;
                                 if e.kind == SchKind::Designator {
                                     new_reference = Some(e.text.clone());
@@ -1968,10 +1985,11 @@ pub fn patch_with(
             continue;
         };
         let (b, e) = (&base.objects[k], &edited.objects[k]);
-        let of_symbol = matches!(e.kind, SchKind::Designator | SchKind::Parameter)
-            && e.owner
-                .is_some_and(|o| edited.get(o).is_some_and(|p| p.kind == SchKind::Component));
-        if b.deleted || e.deleted || !of_symbol || remove.contains(&root) {
+        if b.deleted
+            || e.deleted
+            || !sch_fields::is_symbol_field(edited, e)
+            || remove.contains(&root)
+        {
             continue;
         }
         let turned = placements.iter().find(|(r, _)| *r == root).map(|(_, p)| *p);
@@ -1988,9 +2006,42 @@ pub fn patch_with(
         };
         match show_field(field, src, place, e) {
             // counted here only when the walk above had nothing to write for this field
-            Ok(true) if b.location == e.location && b.text == e.text => cx.changed += 1,
+            Ok(true) if b.location == e.location && b.text == e.text && b.name == e.name => {
+                cx.changed += 1
+            }
             Ok(_) => {}
             Err(why) => problems.push(format!("{}: {why}", describe(e))),
+        }
+    }
+
+    // drawn pins and graphics of a symbol lie where the symbol puts them, or the file would show others
+    for (r, turned) in redrawn {
+        if remove.contains(&r) {
+            continue;
+        }
+        let Some(k) = sch_fields::symbol_of(file, r) else {
+            continue;
+        };
+        let why = match turn_of(file, edited, k, r) {
+            Ok(t) if turned && t == STILL => "one of its pins or graphics was turned alone".into(),
+            Ok(_) => continue,
+            Err(why) => why,
+        };
+        problems.push(format!(
+            "{}: {why}",
+            describe_symbol(edited, &edited.objects[k])
+        ));
+    }
+
+    // deleted fields leave now: every place inside a symbol's list is used, and a `(mirror …)` list that comes or
+    // goes with the placements would shift them
+    field_remove.sort_unstable();
+    field_remove.dedup();
+    for (r, k) in field_remove.iter().rev() {
+        if let Some(list) = items.get_mut(*r as usize).and_then(|c| c.items_mut()) {
+            if (*k as usize) < list.len() {
+                list.remove(*k as usize);
+            }
         }
     }
 
@@ -2042,8 +2093,32 @@ pub fn patch_with(
                 continue;
             }
         }
-        if e.owner.is_some() {
-            // children of a new object are reported with it
+        if let Some(owner) = e.owner {
+            let k = owner.0 as usize;
+            if k >= n || edited.objects[k].deleted {
+                // children of a new object are reported with it
+                continue;
+            }
+            // a new field of a symbol the file already holds
+            let made = match file.links.get(k) {
+                Some(Link::Root(r)) if sch_fields::is_symbol_field(edited, e) => {
+                    match items.get_mut(*r as usize) {
+                        Some(symbol) => {
+                            let place = placement_of(symbol, src);
+                            sch_fields::add(file, edited, e, *r, symbol, place, |node, place| {
+                                cx.set_point(node, "at", e.location)?;
+                                show_field(node, src, place, e).map(|_| ())
+                            })
+                        }
+                        None => Err("its symbol's list is missing".into()),
+                    }
+                }
+                _ => Err("the file has no place for it in its owner – not saved yet".into()),
+            };
+            match made {
+                Ok(()) => added += 1,
+                Err(why) => problems.push(format!("new {}: {why}", describe(e))),
+            }
             continue;
         }
         let (name, nodes): (&str, Vec<Node>) = match e.kind {
@@ -2292,7 +2367,7 @@ pub fn patch_with(
     // insert and remove from the back, so that the indices in front stay valid
     remove.sort_unstable();
     remove.dedup();
-    let deleted = remove.len() + inner_remove.len();
+    let deleted = remove.len() + inner_remove.len() + field_remove.len();
     let mut steps: Vec<u32> = insert
         .keys()
         .copied()
@@ -2319,7 +2394,7 @@ pub fn patch_with(
         changed,
         added,
         deleted,
-        notes: Vec::new(),
+        notes: sch_fields::notes(locks, grids),
     })
 }
 
@@ -2365,16 +2440,18 @@ fn picture(s: &Sheet) -> Vec<String> {
                     o.text
                 ));
             }
-            // a field of a symbol: also the way it reads and the side it hangs to
+            // a field of a symbol: also its name, whether it shows, the way it reads and the side it hangs to
             SchKind::Designator | SchKind::Parameter
                 if o.owner
                     .is_some_and(|c| s.get(c).is_some_and(|c| c.kind == SchKind::Component)) =>
             {
                 let (turn, side) = readable(o.orientation, o.justification);
                 v.push(format!(
-                    "{:?} {} {turn} {side} {:?}",
+                    "{:?} {:?} {} {turn} {side} {} {:?}",
                     o.kind,
+                    o.name,
                     p(o.location),
+                    if o.hidden { "hidden" } else { "shown" },
                     o.text
                 ));
             }

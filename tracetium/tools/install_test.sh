@@ -2025,7 +2025,8 @@ note_sheets("install_test.sh sheets_ok = sheets_ok and mhl_ok")
 print("Q-430 mcp_harness", umhl.get("ok"), f'{umhl.get("steps_done")}/{umhl.get("steps_total")}', "unchanged", mhl_same, file=sys.stderr)
 # QUEUE Q-094 phases 2, 3, 5, 6: a native KiCad project opened by path, its sheets (kicad_sch) and its board (kicad_pcb).
 # kicad_sch drags R4 on the child sheet and saves: load.kicad_sch must be the patched KiCad file (same format line,
-# the symbol and its value field 7.62 mm further left, the two wires re-shaped into four). kicad_pcb drags the via
+# the symbol and its value field 7.62 mm further left, the two wires re-shaped into four). Then a field is added to
+# R4, saved, renamed to MPN and saved: the file holds the field once, under its new name. kicad_pcb drags the via
 # 2 mm down with the router and saves: demo.kicad_pcb keeps its format line, its four footprints and its zone, the
 # via stands at (118, 66) with its size and drill as written before, seven track pieces are left. The project file
 # and the root sheet keep their bytes: SHA-256 of the text without carriage returns
@@ -2036,7 +2037,7 @@ _q94want = {"demo.kicad_pro": "3e1477ed63129b0b3b93e6e5f6f297863fbf7f3f9a361b2ad
 _q94dir = os.path.join(sys.argv[6], "sample_kicad")
 kicad_untouched = [hashlib.sha256(open(os.path.join(_q94dir, n), "rb").read().replace(b"\r", b"")).hexdigest() == h for n, h in sorted(_q94want.items())]
 _q94load = open(os.path.join(_q94dir, "load.kicad_sch"), "rb").read().replace(b"\r", b"").decode("utf-8")
-kicad_saved = [_q94load.startswith("(kicad_sch (version 20230121) (generator eeschema)"), '(symbol (lib_id "syn:R") (at 93.98 54.61 0) (unit 1)' in _q94load, '(property "Value" "4k7" (at 96.52 55.88 0)' in _q94load, _q94load.count("(wire (pts") == 4, _q94load.count("(uuid ") == 11]
+kicad_saved = [_q94load.startswith("(kicad_sch (version 20230121) (generator eeschema)"), '(symbol (lib_id "syn:R") (at 93.98 54.61 0) (unit 1)' in _q94load, '(property "Value" "4k7" (at 96.52 55.88 0)' in _q94load, _q94load.count("(wire (pts") == 4, _q94load.count("(uuid ") == 11, _q94load.count('(property "MPN" "" (at 93.98 54.61 ') == 1 and "Parameter1" not in _q94load]
 _q94pcb = open(os.path.join(_q94dir, "demo.kicad_pcb"), "rb").read().replace(b"\r", b"").decode("utf-8")
 # (QUEUE Q-120: the dragged via keeps its list - the id it had in the file; the router rebuilds a dragged via and
 # its tracks as new objects, the writer gives each the list of the deleted object it replaces)
@@ -2044,7 +2045,7 @@ _q94pcb = open(os.path.join(_q94dir, "demo.kicad_pcb"), "rb").read().replace(b"\
 # the window's points on its 1 nm grid; the nearest points of the 1e-4 mil grid of a PcbDoc are 104.49999928 / 70.50000124)
 kicad_board_saved = [_q94pcb.startswith("(kicad_pcb (version 20221018) (generator pcbnew)"), '(via (at 118 66) (size 0.8) (drill 0.4) (layers "F.Cu" "B.Cu") (net 3) (tstamp 30000000-0000-4000-8000-000000000056))' in _q94pcb, _q94pcb.count("(via ") == 2 and "(via (at 104.5 70.5) (size " in _q94pcb, _q94pcb.count("(segment ") == 7, _q94pcb.count("(footprint ") == 4, '(zone (net 1) (net_name "GND") (layer "B.Cu")' in _q94pcb, "(at 110 60 90)" in _q94pcb]
 kicad_files = sorted(n for n in os.listdir(_q94dir) if "kicad" in n.lower())
-q094_ok = all(u.get("ok") is True and u.get("steps_done") == u.get("steps_total") for u in (uq94s, uq94p)) and kicad_untouched == [True] * 2 and kicad_saved == [True] * 5 and kicad_board_saved == [True] * 7 and kicad_files == ["demo.kicad_pcb", "demo.kicad_pro", "demo.kicad_sch", "load.kicad_sch"]
+q094_ok = all(u.get("ok") is True and u.get("steps_done") == u.get("steps_total") for u in (uq94s, uq94p)) and kicad_untouched == [True] * 2 and kicad_saved == [True] * 6 and kicad_board_saved == [True] * 7 and kicad_files == ["demo.kicad_pcb", "demo.kicad_pro", "demo.kicad_sch", "load.kicad_sch"]
 sheets_ok = sheets_ok and q094_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and q094_ok")
 print("Q-094 kicad_sch", uq94s.get("ok"), "kicad_pcb", uq94p.get("ok"), "saved sheet", kicad_saved, "saved board", kicad_board_saved, "files untouched", kicad_untouched, kicad_files, file=sys.stderr)

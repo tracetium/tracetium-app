@@ -2825,7 +2825,8 @@ $sheetsOk = $sheetsOk -and $mhlOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sh
 Write-Host "Q-430 mcp_harness $($umhl.ok) $($umhl.steps_done)/$($umhl.steps_total) unchanged $($mhlSame -join ',')"
 # QUEUE Q-094 phases 2, 3, 5, 6: a native KiCad project opened by path, its sheets (kicad_sch) and its board (kicad_pcb).
 # kicad_sch drags R4 on the child sheet and saves: load.kicad_sch must be the patched KiCad file (same format line,
-# the symbol and its value field 7.62 mm further left, the two wires re-shaped into four). kicad_pcb drags the via
+# the symbol and its value field 7.62 mm further left, the two wires re-shaped into four). Then a field is added to
+# R4, saved, renamed to MPN and saved: the file holds the field once, under its new name. kicad_pcb drags the via
 # 2 mm down with the router and saves: demo.kicad_pcb keeps its format line, its four footprints and its zone, the
 # via stands at (118, 66) with its size and drill as written before, seven track pieces are left. The project file
 # and the root sheet keep their bytes: SHA-256 of the text without carriage returns
@@ -2847,7 +2848,8 @@ $kicadSaved = @(
   $q94Load.Contains('(symbol (lib_id "syn:R") (at 93.98 54.61 0) (unit 1)'),
   $q94Load.Contains('(property "Value" "4k7" (at 96.52 55.88 0)'),
   ((Q94-Count $q94Load '(wire (pts') -eq 4),
-  ((Q94-Count $q94Load '(uuid ') -eq 11)
+  ((Q94-Count $q94Load '(uuid ') -eq 11),
+  (((Q94-Count $q94Load '(property "MPN" "" (at 93.98 54.61 ') -eq 1) -and (-not $q94Load.Contains('Parameter1')))
 )
 # (QUEUE Q-120: the dragged via keeps its list - the id it had in the file; the router rebuilds a dragged via and
 # its tracks as new objects, the writer gives each the list of the deleted object it replaces)
