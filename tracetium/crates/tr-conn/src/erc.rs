@@ -292,7 +292,13 @@ pub fn check_with(nl: &Netlist, sheets: &[(&str, &Sheet)], levels: &Levels) -> V
             .iter()
             .filter(|p| p.electrical == Some(PinElectrical::Input))
             .count();
-        if inputs > 0 && n.pins.len() == 1 {
+        // MEASURED: nothing about its one pin when that is a hidden pin
+        let hidden = |p: &crate::PinRef| {
+            let sheet = sheets.iter().find(|(doc, _)| *doc == p.sheet);
+            let pin = sheet.zip(p.object).and_then(|((_, sh), o)| sh.get(o));
+            pin.is_some_and(|o| o.hidden)
+        };
+        if inputs > 0 && n.pins.len() == 1 && !hidden(&n.pins[0]) {
             v.push(Violation {
                 kind: "Nets containing floating input pins",
                 level: default_level(10),
@@ -328,7 +334,7 @@ pub fn check_with(nl: &Netlist, sheets: &[(&str, &Sheet)], levels: &Levels) -> V
             });
         }
     }
-    for (name, nets) in crate::same_name::nets_of_one_name(&nl.nets) {
+    for (name, nets) in crate::same_name::nets_of_one_name(nl) {
         let mut places = Vec::new();
         for n in &nets {
             let names: Vec<&str> = n.identifiers.iter().map(|(_, t)| t.as_str()).collect();

@@ -243,3 +243,90 @@ fn the_net_is_read_from_a_sheet_file() {
     );
     assert_eq!(nl.components[1].pins[0].1.as_deref(), Some("VHID"));
 }
+
+/// Two parts on `Label("SIG")` of the top sheet and `sub` below it.
+fn beside_sig(sub: Draw) -> Project {
+    let mut top = Draw::default();
+    top.add(Draw::at(SchKind::Junction, -500.0, -500.0)); // the parts in rows away from the sheet entry
+    let top = top.part("R1", true, &[Label("SIG")]);
+    let top = top.part("R2", true, &[Label("SIG")]);
+    Project::of(vec![
+        ("Top.SchDoc", with_entry_out(top)),
+        ("Sub.SchDoc", sub),
+    ])
+}
+
+#[test]
+fn a_net_left_off_the_board_does_not_block_another_net_of_its_name() {
+    // the hidden pin alone on its net disappears (measured), so SIG is one net; with the option on there are two
+    let p = beside_sig(hidden(Draw::default(), "U1", "SIG"));
+    let duplicates = |on: bool| {
+        let nl = compile(&p, Scope::Automatic, on);
+        tr_conn::same_name::nets_of_one_name(&nl).len()
+    };
+    assert_eq!(
+        on_board(&p, Scope::Automatic, false),
+        ["R1: SIG", "R2: SIG"]
+    );
+    assert_eq!((duplicates(false), duplicates(true)), (0, 1));
+    // the same for a visible pin whose port a sheet entry joins, while ports name nets
+    let mut port = beside_sig(Draw::default().part("U1", true, &[Port("OUT")]));
+    let labels = port.0[0].1.objects.iter_mut();
+    let labels = labels.filter(|o| o.kind == SchKind::NetLabel);
+    labels.for_each(|o| o.text = "OUT".into());
+    let nl = port.compile_with(&Options {
+        port_names: true,
+        ..Options::default()
+    });
+    assert!(tr_conn::same_name::nets_of_one_name(&nl).is_empty());
+    assert_eq!(nl.components[2].pins[0].1, None);
+    // two such nets of one name, each on its sheet
+    let top = with_entry_out(hidden(Draw::default(), "U1", "SIG"));
+    let sub = hidden(Draw::default(), "U2", "SIG");
+    let strict = Project::of(vec![("Top.SchDoc", top), ("Sub.SchDoc", sub)]);
+    assert!(on_board(&strict, Scope::StrictHierarchical, false).is_empty());
+    let nl = compile(&strict, Scope::StrictHierarchical, false);
+    assert!(tr_conn::same_name::nets_of_one_name(&nl).is_empty());
+    // Update PCB puts the two parts on their net
+    let nl = compile(&p, Scope::Automatic, false);
+    let mut b = super::sync::board();
+    for (i, c) in nl.components.iter().enumerate() {
+        let at = (5.0 * i as f64, 5.0);
+        super::sync::bcomp(&mut b, &c.designator, &c.uid_path, "", at, &[("1", None)]);
+    }
+    let mut list = tr_conn::sync::diff(&nl, b.board(), &Default::default());
+    tr_conn::sync::execute(&mut list, &nl, &mut b, &NoLibrary, &Default::default());
+    let board = b.board();
+    let net = |des: &str| {
+        let c = board.component_by_designator(des).unwrap().id;
+        let pad = board.pads_of(c).next().unwrap();
+        board.net_name(pad.net).map(str::to_string)
+    };
+    let sig = Some("SIG".to_string());
+    assert_eq!([net("R1"), net("R2"), net("U1")], [sig.clone(), sig, None]);
+}
+
+struct NoLibrary;
+impl tr_conn::sync::FootprintSource for NoLibrary {
+    fn find(&self, name: &str, _: &str) -> Result<tr_conn::sync::Footprint, String> {
+        Err(format!("no footprint {name}"))
+    }
+}
+
+#[test]
+fn a_net_of_one_hidden_pin_is_not_reported_as_unconnected() {
+    let messages = [true, false].map(|is_hidden| {
+        let mut p = Project::one(hidden(Draw::default(), "U1", "SIG"));
+        let objects = &mut p.0[0].1.objects;
+        let pin = objects.iter_mut().find(|o| o.hidden).unwrap();
+        pin.hidden = is_hidden;
+        pin.electrical = Some(tr_model::sch::PinElectrical::Input);
+        let nl = compile(&p, Scope::Automatic, true);
+        assert_eq!(nl.nets.len(), 1);
+        let sheets: Vec<_> = p.0.iter().map(|(d, s)| (*d, s)).collect();
+        let found = tr_conn::erc::check_project(&nl, &sheets, "");
+        let one_pin = |v: &&tr_conn::erc::Violation| v.kind == "Unconnected objects in net";
+        found.iter().filter(one_pin).count()
+    });
+    assert_eq!(messages, [0, 1]);
+}

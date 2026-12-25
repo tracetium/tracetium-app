@@ -2361,7 +2361,7 @@ fn run(
     });
     // a board knows a net by its name only: pins of several sheet nets of one name would be joined there. No pin goes to
     // such a net, and a pin that should go there keeps the net it has.
-    let several: HashMap<&str, String> = crate::same_name::nets_of_one_name(&design.nets)
+    let several: HashMap<&str, String> = crate::same_name::nets_of_one_name(design)
         .into_iter()
         .map(|(name, nets)| (name, crate::same_name::text(name, &nets)))
         .collect();
