@@ -1,4 +1,4 @@
-//! QUEUE Q-229 Ph4 (acceptance D, E, G of spec `docs/features/Q-229-sheet-text.md` in the project folder).
+//! Sheet text in the Smart PDF and label baselines, checks D, E and G.
 //!
 //! D: the Smart PDF writes text-frame lines from the same layout as the screen – same line texts and baselines
 //! (±1.5 mil), lines that cross a ClipToRect frame inside a `q <frame> re W n … Q` group and only those.
@@ -196,7 +196,7 @@ fn nums(s: &str) -> Vec<f64> {
 }
 
 /// Text rows of the page: base-14 `(text) Tj`, embedded faces `/T<n> … <glyph ids> Tj` decoded through that font's
-/// used glyphs (Type0 / Identity-H, QUEUE Q-379).
+/// used glyphs (Type0 / Identity-H).
 fn pdf_lines(pg: &tr_render::sheet_pdf::PdfPage) -> Vec<PdfLine> {
     let mut out = Vec::new();
     let mut clip: Option<[f64; 4]> = None;
@@ -392,7 +392,7 @@ fn label_justification_zero_sits_on_its_baseline_box() {
     assert_eq!(pg.stats.baseline_texts, 1);
 }
 
-/// Q-428: justification 1 (bottom-centre) sits on the same baseline as justification 0 (measured in RefEDA: 0.0 mil
+/// Justification 1 (bottom-centre) sits on the same baseline as justification 0 (measured in RefEDA: 0.0 mil
 /// apart) and is centred on Location.x, on the screen and in the PDF.
 #[test]
 fn label_justification_one_shares_the_baseline_of_zero() {

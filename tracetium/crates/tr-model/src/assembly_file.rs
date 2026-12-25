@@ -14,9 +14,9 @@
 //! and input over the [`Limits`].
 //!
 //! Two keys are optional, so a file written before they existed keeps its bytes:
-//! * `harness_libraries` (QUEUE Q-258): a list of relative paths in the user's order (not sorted – the order is
+//! * `harness_libraries`: a list of relative paths in the user's order (not sorted – the order is
 //!   the lookup order). It is written only when the list is not empty; absent and `[]` read as the same empty list.
-//! * `boards[].block` (QUEUE Q-215 phase 4b): `[x, y]`, where the user put the board's block in the block view. It
+//! * `boards[].block`: `[x, y]`, where the user put the board's block in the block view. It
 //!   is written (last in the board entry) only for a block the user placed; absent = not placed. `null` is not
 //!   accepted in its place.
 

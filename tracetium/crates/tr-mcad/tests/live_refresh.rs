@@ -1,4 +1,4 @@
-//! Integration tests for `tr-mcad` (`Q-237` Step 1/4).
+//! Integration tests for `tr-mcad`.
 //!
 //! Covers:
 //! 1. Single-board RefEDA (`Demo.PrjPcb` / `Demo.PcbDoc` + `SampleBody.PcbLib` with
@@ -8,11 +8,11 @@
 //! 3. `McadModelRef` size and content bound (no inline STEP text, B-rep entities, or meshes)
 //!    plus on-demand STEP export to `--models-dir` via `export_models_dir`.
 //! 4. KiCad external 3D model resolution (`${KIPRJMOD}/x.step` and custom env vars), watch-set
-//!    inclusion, and visible `D-112` placeholder (`unsupported: 3d-model <path>`) + `McadWarning`
-//!    when a model is missing or unresolved (`Q-237-p1-6`, `Q-237-p3-1`).
+//!    inclusion, and visible placeholder (`unsupported: 3d-model <path>`) + `McadWarning`
+//!    when a model is missing or unresolved.
 //! 5. Content-addressed watcher: identical SHA-256 after touch / re-save / checkout returns
-//!    `Ok(None)` (`Q-237-p1-5`).
-//! 6. Partial-write retry success and 5 × 50 ms retry exhaustion (`Q-237-p2-6`: keeps last good
+//!    `Ok(None)`.
+//! 6. Partial-write retry success and 5 × 50 ms retry exhaustion (keeps last good
 //!    snapshot + SHA-256, emits one `ParseRetryExhausted` warning, returns `Ok(None)`, and
 //!    recovers on the next poll once the write completes).
 //! 7. Structural diff (`McadDiff`) across board geometry, component moves, 3D model updates, and
@@ -58,7 +58,7 @@ fn kicad_fixture_dir() -> PathBuf {
 }
 
 /// Build a KiCad project in `dir` from the existing `rules_probe2/probe.kicad_{pro,pcb}` fixture
-/// and inject footprints with `(model ...)` lists (a list `pcb_write.rs` already knows, `Q-237-p3-1`).
+/// and inject footprints with `(model ...)` lists (a list `pcb_write.rs` already knows).
 fn write_kicad_probe_with_models(dir: &Path, models: &[(&str, &str, [f64; 2])]) -> PathBuf {
     std::fs::create_dir_all(dir).unwrap();
     let src_dir = kicad_fixture_dir();
@@ -252,7 +252,7 @@ fn single_board_refeda_snapshot_and_bounded_model_refs() {
         assert!(m.bbox_mm[5] <= 1e-6 && m.bbox_mm[2] < 0.0);
     }
 
-    // Verify snapshot JSON never inlines STEP entities or meshes and is well under 256 KiB (Q-237-p2-4).
+    // Verify snapshot JSON never inlines STEP entities or meshes and is well under 256 KiB.
     let json = serde_json::to_string_pretty(&snap).unwrap();
     assert!(json.len() < 32 * 1024, "snapshot JSON size: {}", json.len());
     assert!(!json.contains("ISO-10303-21"));
@@ -288,7 +288,7 @@ fn kicad_external_3d_model_watch_and_missing_placeholder() {
     assert_eq!(snap.boards.len(), 1);
     let b = &snap.boards[0];
 
-    // Both existing and not-yet-existing `${KIPRJMOD}/*.step` paths join the watch set (Q-237-p1-6).
+    // Both existing and not-yet-existing `${KIPRJMOD}/*.step` paths join the watch set.
     assert!(watched.iter().any(|p| p.ends_with("box.step")));
     assert!(watched.iter().any(|p| p.ends_with("missing_part.step")));
 
@@ -298,7 +298,7 @@ fn kicad_external_3d_model_watch_and_missing_placeholder() {
     assert_eq!(u1.models[0].kind, McadModelKind::ExternalStep);
     assert!((u1.models[0].bbox_mm[3] - 0.8).abs() < 1e-6);
 
-    // U2 (missing file) and U3 (unset env var) emit visible D-112 placeholders + McadWarning.
+    // U2 (missing file) and U3 (unset env var) emit visible placeholders + McadWarning.
     let u2 = b.parts.iter().find(|p| p.designator == "U2").unwrap();
     assert_eq!(
         u2.models[0].kind,
@@ -324,7 +324,7 @@ fn kicad_external_3d_model_watch_and_missing_placeholder() {
     assert_eq!(missing_warnings.len(), 2);
 
     // Non-unit KiCad `(scale (xyz ...))` emits `Unsupported3dModelScale` instead of being
-    // silently ignored (`tracetium#18-r1-4`, `RUNBOOK §0.7` / `D-112`).
+    // silently ignored (`tracetium#18-r1-4`).
     let pcb_path = tmp.path().join("probe.kicad_pcb");
     let scaled_pcb = std::fs::read_to_string(&pcb_path)
         .unwrap()
@@ -514,7 +514,7 @@ fn watcher_partial_write_retry_exhaustion_and_recovery() {
         ProjectWatcher::with_config(ProjectSource::open(&pro_path).unwrap(), cfg).unwrap();
     let initial_sha = watcher.snapshot().content_sha256.clone();
 
-    // Case A: All 5 retries fail on a truncated partial write (`Q-237-p2-6`, `tracetium#18-r1-1`).
+    // Case A: All 5 retries fail on a truncated partial write (`tracetium#18-r1-1`).
     std::fs::write(
         &pcb_path,
         "(kicad_pcb (version 20221018) (footprint \"broken",
@@ -639,7 +639,7 @@ fn watcher_partial_write_retry_exhaustion_and_recovery() {
     // 2. When `Sample.PcbLib` becomes unreadable (e.g. replaced by a directory) or unparseable
     //    (`b"corrupt partial pcblib bytes"`), the board still refreshes with a warning naming
     //    `Sample.PcbLib`, `Sample.PcbLib` stays in `watched_paths()`, and `R1` (which resolves
-    //    its body from `Sample.PcbLib`) receives the visible `D-112` placeholder
+    //    its body from `Sample.PcbLib`) receives the visible placeholder
     //    `unsupported: 3d-model Sample.PcbLib#R0603`.
     // 3. When `Missing.PcbLib`, `Old.PcbLib`, or `Sample.PcbLib` later becomes a valid `.PcbLib`
     //    on disk, `poll()` emits a `WatchEvent` (and `R1` transitions from `Placeholder` to
@@ -731,7 +731,7 @@ fn watcher_partial_write_retry_exhaustion_and_recovery() {
 
     // 1. Replace `Sample.PcbLib` with a directory (`tracetium#18-r2-1`, `tracetium#18-r3-1`):
     //    must stay watched, emit a snapshot warning naming `Sample.PcbLib`, and give `R1` the
-    //    neutral D-112 placeholder (`Missing.PcbLib` is also listed in `.PrjPcb`).
+    //    neutral placeholder (`Missing.PcbLib` is also listed in `.PrjPcb`).
     std::fs::remove_file(&sample_lib).unwrap();
     std::fs::create_dir(&sample_lib).unwrap();
     lib_watcher.invalidate_stat_gate();
@@ -775,7 +775,7 @@ fn watcher_partial_write_retry_exhaustion_and_recovery() {
 
     // 2. Replace with an unparseable `.PcbLib` (`tracetium#18-r2-3`, `tracetium#18-r3-1`):
     //    emits `Unsupported3dModelFormat` naming `Sample.PcbLib` at snapshot level and keeps `R1`
-    //    on the neutral D-112 placeholder.
+    //    on the neutral placeholder.
     std::fs::remove_dir(&sample_lib).unwrap();
     std::fs::write(&sample_lib, b"corrupt partial pcblib bytes").unwrap();
     lib_watcher.invalidate_stat_gate();

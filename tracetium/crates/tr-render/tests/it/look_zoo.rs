@@ -556,6 +556,30 @@ fn a_centred_label_stands_on_the_line_of_a_left_aligned_one() {
     assert!((2900.0..2990.0).contains(&centred.1 .0), "{texts:?}");
 }
 
+/// Q-404: the arrow at the end of a line (EndLineShape 2) was not drawn; measured: its tip lies 15 mil beyond the last
+/// vertex, its base 40 mil before it and 40 mil wide, filled in the colour of the line.
+#[test]
+fn a_line_with_an_end_shape_has_its_arrow_head() {
+    let mut line = at(1, SchKind::Polyline, 0.0, 0.0);
+    line.points = vec![Point::mil(1000.0, 1000.0), Point::mil(2000.0, 1000.0)];
+    line.line_width = 1;
+    line.props.set("EndLineShape", "2");
+    let scene = painted(&sheet(vec![line]));
+    let head = scene
+        .paths
+        .iter()
+        .find(|p| p.fill != Color32::TRANSPARENT && p.points.len() == 3)
+        .expect("a filled triangle");
+    for (x, y) in [(2015.0, 1000.0), (1960.0, 1020.0), (1960.0, 980.0)] {
+        assert!(
+            head.points
+                .iter()
+                .any(|p| (p.0 - x).abs() < 0.5 && (p.1 - y).abs() < 0.5),
+            "{head:?}"
+        );
+    }
+}
+
 /// Q-338: a net label `R\E\S\E\T\` was drawn with its backslashes; the reference shows RESET under one bar whose centre
 /// lies 97.9 mil above the hot spot (Arial 10). The bar is a line beside a text, so it is not a row of `cases()`.
 #[test]
@@ -573,6 +597,24 @@ fn a_negated_net_label_has_a_bar_and_no_backslashes() {
         (y0 - 2097.9).abs() <= 3.5 && (y1 - y0).abs() <= 0.1,
         "{y0} {y1}"
     );
+}
+
+/// Q-509: a pin name `C\S\` was drawn as CS without its bar. The rule is the net label's; the place of the bar over a
+/// pin name is not measured, so only its presence over the name is asserted.
+#[test]
+fn a_negated_pin_name_has_a_bar_and_no_backslashes() {
+    let mut p = at(1, SchKind::Pin, 2000.0, 2000.0);
+    p.name = r"C\S\".into();
+    p.show_name = true;
+    p.pin_length = mil(300.0);
+    let scene = painted(&sheet(vec![p]));
+    assert_eq!(scene.texts.len(), 1);
+    assert_eq!(scene.texts[0].0, "CS");
+    let bars = scene.pieces.iter().filter(|((x0, _), (x1, _))| {
+        // the pin line itself is 300 mil long
+        (x1 - x0).abs() < 200.0
+    });
+    assert_eq!(bars.count(), 1, "{:?}", scene.pieces);
 }
 
 /// The zoo is not blind: a case that expects the wrong string or position fails.
@@ -837,4 +879,202 @@ fn a_track_on_each_mechanical_layer_has_the_measured_colour() {
     assert_eq!(output(32), Color32::BLACK);
     assert_eq!(output(0), rgb(MEASURED[0]));
     assert_eq!(output(u16::MAX), rgb(MEASURED[2]));
+}
+
+/// Dots of buses and signal harnesses were not drawn (harness) or only from a record that the reference never stores
+/// (bus). Measured: a bus that ends on a harness and a harness that ends on a bus have a dot, a wire on either has none.
+#[test]
+fn buses_and_harnesses_have_dots_without_a_record() {
+    const HARNESS: SchKind = SchKind::Other(tr_render::harness::SIGNAL_HARNESS);
+    let long = [(1000.0, 2000.0), (3000.0, 2000.0)];
+    let stub = [(2000.0, 2000.0), (2000.0, 3000.0)];
+    let line = |id: u32, kind: SchKind, ends: [(f64, f64); 2]| {
+        let mut o = SchObject::new(SchId(id), kind);
+        o.points = ends.map(|(x, y)| Point::mil(x, y)).to_vec();
+        o
+    };
+    let dots = |s: &Sheet| -> Vec<(i64, i64)> {
+        let mut out = Vec::new();
+        let mut full = Context::default().run_ui(Default::default(), |ui| {
+            let painter = ui.ctx().layer_painter(LayerId::background());
+            let mut v = View::new(Rect::from_min_max(Pos2::ZERO, Pos2::new(1800.0, 1200.0)));
+            v.fit(
+                WRect::new(Point::ORIGIN, Point::new(s.width, s.height)),
+                0.0,
+            );
+            let (shapes, _) = sheet_shapes(&painter, &v, s);
+            let centres = shapes.iter().filter_map(|shape| match shape {
+                Shape::Circle(c) => Some(v.to_world(c.center)),
+                _ => None,
+            });
+            let whole = |c| (c as f64 / mil(1.0) as f64).round() as i64;
+            out = centres.map(|c| (whole(c.x), whole(c.y))).collect();
+        });
+        full.textures_delta.clear();
+        out
+    };
+    let (wire, bus) = (SchKind::Wire, SchKind::Bus);
+    for (through, end, dot) in [
+        (bus, bus, true),
+        (HARNESS, HARNESS, true),
+        (HARNESS, bus, true),
+        (bus, HARNESS, true),
+        (bus, wire, false),
+        (wire, bus, false),
+        (HARNESS, wire, false),
+        (wire, HARNESS, false),
+    ] {
+        let mut s = sheet(vec![]);
+        for (kind, ends) in [(through, long), (end, stub)] {
+            let list = if kind == HARNESS {
+                &mut s.additional
+            } else {
+                &mut s.objects
+            };
+            list.push(line(list.len() as u32, kind, ends));
+        }
+        let want = if dot { vec![(2000, 2000)] } else { vec![] };
+        assert_eq!(dots(&s), want, "{end:?} on {through:?}");
+        // a KiCad sheet has a record for each of its dots
+        s.file_name = "LookZoo.kicad_sch".into();
+        assert_eq!(dots(&s), [], "{end:?} on {through:?}");
+    }
+}
+
+/// Every dot had one size, and an automatic one the colour of its record or line. Measured: an automatic dot is dark blue
+/// and as wide as the widest line at it asks for, one that the user placed has its own size and colour.
+#[test]
+fn dots_have_the_measured_size_and_colour() {
+    const HARNESS: SchKind = SchKind::Other(tr_render::harness::SIGNAL_HARNESS);
+    let line = |kind: SchKind, class: u8, ends: [(f64, f64); 2]| {
+        let mut o = SchObject::new(SchId(0), kind);
+        o.points = ends.map(|(x, y)| Point::mil(x, y)).to_vec();
+        o.color = 255;
+        o.line_width = class;
+        o.props.set("LineWidth", class.to_string());
+        o
+    };
+    let junction = |size: Option<u8>| {
+        let mut o = SchObject::new(SchId(0), SchKind::Junction);
+        o.location = Point::mil(2000.0, 2000.0);
+        o.color = 128;
+        if let Some(size) = size {
+            o.props.set("Locked", "T");
+            o.props.set("Size", size.to_string());
+        }
+        o
+    };
+    // diameter in mil and colour of every dot
+    let dots = |s: &Sheet| -> Vec<(i64, Color32)> {
+        let mut out = Vec::new();
+        let mut full = Context::default().run_ui(Default::default(), |ui| {
+            let painter = ui.ctx().layer_painter(LayerId::background());
+            let mut v = View::new(Rect::from_min_max(Pos2::ZERO, Pos2::new(1800.0, 1200.0)));
+            let page = WRect::new(Point::ORIGIN, Point::new(s.width, s.height));
+            v.fit(page, 0.0);
+            let (shapes, _) = sheet_shapes(&painter, &v, s);
+            let one = v.len(mil(1000.0)) / 1000.0;
+            let circles = shapes.iter().filter_map(|shape| match shape {
+                Shape::Circle(c) => Some(((2.0 * c.radius / one).round() as i64, c.fill)),
+                _ => None,
+            });
+            out = circles.collect();
+        });
+        full.textures_delta.clear();
+        out
+    };
+    let blue = Color32::from_rgb(0, 0, 128);
+    let (long, stub) = (
+        [(1000.0, 2000.0), (3000.0, 2000.0)],
+        [(2000.0, 2000.0), (2000.0, 3000.0)],
+    );
+    for (class, wire, bus) in [(0, 40, 60), (1, 40, 60), (2, 60, 100), (3, 100, 140)] {
+        // the widest line decides, the one that passes or the one that ends
+        for (a, b) in [(class, 0), (0, class)] {
+            let w = |c, ends| line(SchKind::Wire, c, ends);
+            let s = sheet(vec![w(a, long), w(b, stub), junction(None)]);
+            assert_eq!(dots(&s), [(wire, blue)], "wire {a} {b}");
+            for kind in [SchKind::Bus, HARNESS] {
+                let mut s = sheet(vec![]);
+                let list = if kind == HARNESS {
+                    &mut s.additional
+                } else {
+                    &mut s.objects
+                };
+                list.extend([line(kind, a, long), line(kind, b, stub)]);
+                assert_eq!(dots(&s), [(bus, blue)], "{kind:?} {a} {b}");
+            }
+        }
+    }
+    let own = Color32::from_rgb(128, 0, 0);
+    for (size, diameter) in [(0, 40), (1, 60), (2, 100), (3, 200)] {
+        let wide = line(SchKind::Wire, 3, long);
+        let s = sheet(vec![wide, junction(Some(size))]);
+        assert_eq!(dots(&s), [(diameter, own)], "placed, size {size}");
+    }
+}
+
+/// Wires, buses and bus entries had one width whatever `LineWidth` they have. Measured in the vector export, with pens
+/// that are whole steps of 1/300 inch on a page of scale 0.516: 1 / 2 / 5 / 8 steps for a wire and a bus entry, 3 / 5 / 8 /
+/// 11 for a bus. The PDF output has the same widths as the screen.
+#[test]
+fn wires_and_buses_are_as_wide_as_their_line_width() {
+    const STEP: f64 = 1000.0 / 300.0 / 0.516;
+    // widths in mil of the lines on the screen and in the PDF
+    let widths = |s: &Sheet| -> (Vec<f64>, Vec<f64>) {
+        let (mut screen, mut pdf) = (Vec::new(), Vec::new());
+        let mut full = Context::default().run_ui(Default::default(), |ui| {
+            let painter = ui.ctx().layer_painter(LayerId::background());
+            let mut v = View::new(Rect::from_min_max(Pos2::ZERO, Pos2::new(9000.0, 6000.0)));
+            let page = WRect::new(Point::ORIGIN, Point::new(s.width, s.height));
+            v.fit(page, 0.0);
+            let (shapes, _) = tr_render::sheet::object_shapes(&painter, &v, s);
+            let one = f64::from(v.len(mil(1000.0))) / 1000.0;
+            screen = (shapes.iter())
+                .filter_map(|shape| match shape {
+                    Shape::LineSegment { stroke, .. } => Some(f64::from(stroke.width) / one),
+                    Shape::Path(p) => Some(f64::from(p.stroke.width) / one),
+                    _ => None,
+                })
+                .collect();
+            let content = tr_render::sheet_pdf::sheet_page(&painter, s).content;
+            let words: Vec<&str> = content.split_whitespace().collect();
+            pdf = (words.windows(2))
+                .filter(|w| w[1] == "w")
+                .map(|w| w[0].parse::<f64>().unwrap() / 0.0254)
+                .collect();
+        });
+        full.textures_delta.clear();
+        (screen, pdf)
+    };
+    for (kind, steps) in [
+        (SchKind::Wire, [1.0, 2.0, 5.0, 8.0]),
+        (SchKind::BusEntry, [1.0, 2.0, 5.0, 8.0]),
+        (SchKind::Bus, [3.0, 5.0, 8.0, 11.0]),
+    ] {
+        let mut o = at(1, kind, 1000.0, 1000.0);
+        if kind == SchKind::BusEntry {
+            o.corner = Some(Point::mil(1100.0, 1100.0));
+        } else {
+            o.points = vec![Point::mil(1000.0, 1000.0), Point::mil(2000.0, 1000.0)];
+        }
+        let mut drawn = Vec::new();
+        for (class, steps) in (0..).zip(steps) {
+            o.line_width = class;
+            let (screen, pdf) = widths(&sheet(vec![o.clone()]));
+            assert_eq!(screen.len(), 1, "{kind:?} {class}");
+            let pen = (screen[0] / STEP).round().max(1.0);
+            assert_eq!(pen, steps, "{kind:?} {class}: {} mil", screen[0]);
+            // the thinnest line is one device step in both, not a size in mil
+            let same = |w: &f64| (w - screen[0]).abs() < 0.2;
+            assert!(class == 0 && kind != SchKind::Bus || pdf.iter().any(same));
+            drawn.push(screen[0]);
+        }
+        assert!(drawn.windows(2).all(|w| w[0] < w[1]), "{kind:?} {drawn:?}");
+        // a KiCad sheet has no such classes
+        o.line_width = 3;
+        let mut s = sheet(vec![o]);
+        s.file_name = "LookZoo.kicad_sch".into();
+        assert!((widths(&s).0[0] - drawn[1]).abs() < 0.01, "{kind:?}");
+    }
 }

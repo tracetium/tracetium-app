@@ -315,7 +315,7 @@ fn from_board(m: &CrossMap, b: &Board, id: ObjectId) -> Result<Found, String> {
 
 /// What a probe zooms to: the counterpart fills a third of the view; one that is larger than half of the document
 /// (the copper of a net, mostly) is shown whole.
-fn zoom_on(b: Rect, document: Rect, min_side: Coord) -> Rect {
+pub(crate) fn zoom_on(b: Rect, document: Rect, min_side: Coord) -> Rect {
     let large = !document.is_empty()
         && (b.width() > document.width() / 2 || b.height() > document.height() / 2);
     if large {

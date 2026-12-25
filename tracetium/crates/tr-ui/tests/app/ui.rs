@@ -179,9 +179,10 @@ fn ctrl_double_click_on_sheet_symbol_opens_the_child_sheet() {
         .unwrap()
         .sheet
         .clone();
+    let symbol = tr_ui::sheet_hierarchy::pick(&sheet, view.to_world(center), 0).unwrap();
     assert_eq!(
-        tr_ui::project::sheet_symbol_target(&sheet, view.to_world(center)).as_deref(),
-        Some("Child.SchDoc")
+        tr_ui::sheet_hierarchy::child_file(&sheet, symbol),
+        "Child.SchDoc"
     );
     double_click_at(&mut h, center, egui::Modifiers::CTRL);
     assert!(

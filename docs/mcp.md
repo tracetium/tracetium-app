@@ -115,7 +115,7 @@ are in mm. `document` is the document's path as the project lists it, or simply 
 | `place_directive` | a Parameter Set directive (net class of the net or bus it stands on) or a Differential Pair directive (two of them, on nets named `…_P` / `…_N`, make a pair; optional pair class); the answer names the net it stands on | Place › Directives › Parameter Set / Differential Pair |
 | `place_compile_mask` | a compile mask: a rectangle that hides what lies wholly inside it from the compiler – such parts, wires and net names are in no net, are not checked and do not reach the board; the answer lists what it hides (`get_sheet` and `list_parts` mark hidden objects with `masked`) | Place › Directives › Compile Mask |
 | `set_compile_mask` | collapses a compile mask (disabled, hides nothing) or makes it active again | Properties › Collapsed of a compile mask |
-| `move_objects` | moves objects of a sheet (mil) or a board (mm) by an offset | dragging the selection |
+| `move_objects` | moves objects of a sheet (mil) or a board (mm) by an offset; a pad of a component moves only with it (`not_moved`) | dragging the selection |
 | `delete_objects` | deletes objects of a document – one undo step brings them back | Delete key |
 | `set_text` | changes a net label, power port, port name, text, or a part's designator / comment / parameter | editing in place (F2) |
 | `set_text_frame` | changes the look of one or more text frames: border on / off, border colour and width, fill on / off and fill colour, text colour, alignment, word wrap, clip to area (a border colour or width alone also turns the border on) | Properties of a text frame (Border, Border Colour, Border Width, Fill, Fill Colour, Text Colour, Alignment, Word Wrap, Clip to Area) |
@@ -244,7 +244,8 @@ Not every edit can be written to those files yet. The rule the assistant can rel
   make pictures for the reader (a box around a block, an arrow, a divider). A drawn line that touches two pins does
   not join them – only `place_wire` does. Line width (smallest, small, medium, large) and fill are those of the
   window's paused tool unless the call names them; a call does not change what your own next drawing gets. An
-  ellipse, and the whole circle an arc is part of, must lie on the sheet.
+  ellipse, and the whole circle an arc is part of, must lie on the sheet. `draw_line` can end in an arrow, a tail, a
+  circle or a square (`start_shape`, `end_shape`, `shape_size`).
 - **What is left to route.** `get_board` with part `connections` lists the connection lines the window draws:
   every pair of points of a net that copper does not join yet, and `to_route` – 0 means the board is routed.
   Hiding lines (`set_net`, `set_connections`) changes the picture only: hidden lines stay in that list, marked,

@@ -389,7 +389,7 @@ fn solid_with_voids_in_simple_form_is_meshed_by_its_outer_shell() {
 /// by one circle only and reaches to its pole (south for the bottom cap, north
 /// for the top). Before, the circle was a zero-area line in the face's
 /// parameters and the cap came out with no triangles: an open hole on each
-/// end (Q-226 phase 6).
+/// end.
 #[test]
 fn seamless_sphere_caps_are_meshed_up_to_their_pole() {
     for (r, h) in [(0.5, 2.0), (1.25, 0.6), (2.0, 5.0)] {
@@ -461,7 +461,7 @@ fn seamless_sphere_caps_are_meshed_up_to_their_pole() {
 /// the tube (the torus's second parameter). The face is the band between them
 /// in that parameter. Before, both boundaries were zero-area lines in the
 /// face's parameters and the face came out with no triangles at all: the tube
-/// was drawn as two lone discs, every circle edge open (Q-226 phase 6).
+/// was drawn as two lone discs, every circle edge open.
 #[test]
 fn seamless_tube_bends_are_meshed_as_the_band_around_the_tube() {
     for (big, small, angle) in [(1.71, 0.7, PI / 2.0), (3.0, 0.5, PI), (2.0, 1.0, 1.0)] {
@@ -530,7 +530,7 @@ fn seamless_tube_bends_are_meshed_as_the_band_around_the_tube() {
     }
 }
 
-/// Q-226: a turned part whose side face has no seam edge – a cylinder or cone
+/// A turned part whose side face has no seam edge – a cylinder or cone
 /// ring bounded only by the two full cap circles – is the parameter band
 /// between both circles. Before, each circle was a separate zero-area loop in
 /// the face's parameters, the triangulation refused the face and the
@@ -750,7 +750,7 @@ fn same_direction_edges(m: &tr_3d::mesh::Mesh) -> usize {
 
 #[test]
 fn a_free_form_face_whose_sense_flag_contradicts_its_loop_follows_its_loop() {
-    // Q-226 phase 8: a kernel wrote a B-spline face with the wrong same_sense flag – its loop
+    // a kernel wrote a B-spline face with the wrong same_sense flag – its loop
     // (and every neighbour's use of the shared edges) says the face normal points out, the flag
     // says in. The face was meshed reversed against all its neighbours.
     let (l, w, h, bump) = (3.0, 2.0, 1.0, 0.5);
@@ -804,7 +804,7 @@ fn a_free_form_face_whose_sense_flag_contradicts_its_loop_follows_its_loop() {
     }
 }
 
-/// Q-226 phase 9: a cylinder patch far from the origin whose top-left corner ends in a tiny,
+/// A cylinder patch far from the origin whose top-left corner ends in a tiny,
 /// nearly straight edge (a fillet run-out a few µm wide): its samples and the left line form
 /// slivers narrower than the f32 grid of the positions.
 fn cylinder_patch_with_runout(same_sense: bool, wiggle: f64) -> p21::StepFile {
@@ -887,7 +887,7 @@ fn cylinder_patch_with_runout(same_sense: bool, wiggle: f64) -> p21::StepFile {
 
 #[test]
 fn slivers_of_a_tiny_corner_runout_keep_the_winding_of_their_face() {
-    // Q-226 phase 9: the run-out samples and the straight side
+    // the run-out samples and the straight side
     // form slivers a few µm wide at 8 mm from the origin; their own normals are f32 rounding
     // noise and the per-triangle winding fix flipped some of them against their neighbours
     // (1 to 3 edges used twice in one direction before the fix, for each of these wiggles).
@@ -981,7 +981,7 @@ fn corner_patch_with_collapsed_side(same_sense: bool, r: f64, lift: f64) -> p21:
 
 #[test]
 fn a_free_form_corner_patch_with_a_collapsed_side_keeps_its_winding_at_the_pole() {
-    // Q-226 phase 9: the pole of such a patch projected to one end of the collapsed side,
+    // the pole of such a patch projected to one end of the collapsed side,
     // so its (u, v) loop cut the corner with a straight chord between the two rim edges; the
     // evaluated normal at the pole (cross product with a zero derivative) is noise, and the
     // per-triangle winding fix took it from a pole vertex: triangles at the pole were folded
@@ -1083,7 +1083,7 @@ fn band_bent_in_its_plane(same_sense: bool, w: f64, bow: f64) -> p21::StepFile {
 
 #[test]
 fn a_narrow_band_bent_in_its_own_plane_has_no_folded_triangles() {
-    // Q-226 phase 9: a long triangle across such a band (two corners on one rim, one on the
+    // a long triangle across such a band (two corners on one rim, one on the
     // other) has its image turned over when the rim's chord passes beyond the other rim; no
     // refinement unfolds it (the rim edges are never split), and the per-triangle winding fix
     // turned it against its neighbours (board corpus: a face on a uv strip 1 x 0.001 of its
@@ -1210,7 +1210,7 @@ fn twisted_wedge_patch(same_sense: bool, sx: f64, dip: f64, n: usize, twist: f64
 
 #[test]
 fn a_fan_of_thin_triangles_towards_a_collapsed_side_keeps_the_winding_of_its_face() {
-    // Q-226 phase 9: next to the pole of a twisted wedge patch the CDT fans one inner point out
+    // next to the pole of a twisted wedge patch the CDT fans one inner point out
     // to the densely sampled trim curve. Each fan triangle is long and thin in (u, v) and its
     // image is turned nearly edge-on, so its stored winding was noise; the minority fix judged
     // the triangle's own (u, v) shape (a sliver) as no firm orientation and left it turned
