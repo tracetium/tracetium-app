@@ -63,6 +63,10 @@ fn nets(s: &Source, l: &Lengths) -> Table {
         .rules()
         .iter()
         .any(|r| matches!(r.kind, tr_model::RuleKind::Length { .. }));
+    let mut pads: BTreeMap<NetId, usize> = BTreeMap::new();
+    for n in s.board.pads().iter().filter_map(|p| p.net) {
+        *pads.entry(n).or_default() += 1;
+    }
     for n in s.board.nets().iter() {
         let (len, open) = (l.of(n.id), l.open(n.id));
         let rule = has_rule.then(|| s.board.length_rule(n.id)).flatten();
@@ -70,6 +74,9 @@ fn nets(s: &Source, l: &Lengths) -> Table {
         let max = rule.filter(|(min, max)| max > min).map(|r| r.1);
         let state = if open > 0 {
             "Not routed"
+        } else if len.total() == 0.0 && pads.get(&n.id).is_none_or(|p| *p < 2) {
+            // one pin or none: a length rule has nothing to measure
+            "Nothing to route"
         } else if rule.is_some_and(|r| len.total() < r.0 as f64) {
             "Too short"
         } else if max.is_some_and(|m| len.total() > m as f64) {

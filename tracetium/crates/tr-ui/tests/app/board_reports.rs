@@ -96,9 +96,13 @@ fn known_board() -> Board {
         mm(2.0),
         270.0,
         90.0,
-        mm(0.2),
+        mm(0.12),
         Some(a),
     );
+    // a track of a hatched pour is no route
+    let (from, to) = (Point::mm(0.0, 25.0), Point::mm(5.0, 25.0));
+    let hatch = b.add_track(l(0), from, to, mm(0.1), Some(a));
+    b.track_mut(hatch).unwrap().pour = Some(tr_model::PolygonId(999));
     // a through via used on one layer only adds nothing
     b.add_via(Point::mm(9.0, 8.0), mm(0.6), mm(0.3), Some(a));
     // the pair: 10 mm and 10.5 mm
@@ -189,7 +193,7 @@ fn board_information_of_a_known_board_matches_the_hand_calculation() {
         ("Nets", "3"),
         ("Holes", "3"),
         ("Smallest hole", "0.300"),
-        ("Narrowest copper track", "0.150"),
+        ("Narrowest copper track or arc", "0.120"),
     ] {
         assert_eq!(row(g, name)[1], value, "{name}");
     }
@@ -201,12 +205,31 @@ fn board_information_of_a_known_board_matches_the_hand_calculation() {
     assert_eq!(texts(table(&t, "Holes")), holes);
     let objects = table(&t, "Objects");
     assert_eq!(row(objects, "Tracks"), ["Tracks", "4", "0"]);
+    assert_eq!(row(objects, "Tracks of hatched pours")[1], "1");
     assert_eq!(row(objects, "Through pads"), ["Through pads", "1", "1"]);
     assert_eq!(row(objects, "Blind and buried vias")[1], "1");
     let layers = texts(table(&t, "Layers"));
     let physical = layers.iter().filter(|r| !r[2].is_empty());
     assert_eq!(physical.count(), 7);
     assert_eq!(layers[1], ["D1", "Core", "0.200", "FR-4", "4.20", ""]);
+}
+
+#[test]
+fn a_net_with_one_pad_is_not_too_short_for_its_length_rule() {
+    let mut b = Board::builder(2, mm(1.6));
+    let [lone, two] = ["LONE", "TWO"].map(|n| b.net(n));
+    for (x, net) in [(0.0, lone), (5.0, two), (9.0, two)] {
+        let hole = Hole::round(mm(1.0), true);
+        let shape = tr_model::PadShape::round(mm(2.0));
+        b.add_th_pad(None, "1", Point::mm(x, 0.0), shape, hole, Some(net));
+    }
+    let (min, max) = (mm(5.0), mm(12.0));
+    let kind = RuleKind::Length { min, max };
+    b.add_rule("Length", 1, Scope::All, Scope::All, kind);
+    let t = tables(&b.build(), Report::NetLengths);
+    let state = |net: &str| row(table(&t, "Nets"), net)[9].to_string();
+    assert_eq!(state("LONE"), "Nothing to route");
+    assert_eq!(state("TWO"), "Too short");
 }
 
 #[test]
@@ -444,6 +467,59 @@ fn the_tables_follow_an_edit_and_its_undo_and_the_length_unit() {
     let (mil, unit) = width(&h);
     assert_eq!(unit, "mil");
     assert!((mil * 0.0254 - metric).abs() < 0.001, "{mil} {metric}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn the_distances_follow_a_drag_while_the_button_is_down() {
+    let (dir, mut h) = sample("drag");
+    h.state_mut()
+        .open_board_report(PCB, Report::BoardInformation);
+    h.run();
+    let distance = |h: &Harness<'static, TracetiumApp>| {
+        let t = &h.state().board_info.as_ref().unwrap().tables;
+        row(table(t, "Unrouted"), "DP_P")[3].to_string()
+    };
+    let b = board(&h, PCB);
+    let net = b.net_by_name("DP_P").unwrap().id;
+    let mut ends: Vec<Point> = b
+        .pads()
+        .iter()
+        .filter(|p| p.net == Some(net))
+        .map(|p| p.position)
+        .collect();
+    ends.sort_by_key(|p| p.x);
+    let before = distance(&h);
+    let pos = h.state().project.as_ref().unwrap().views[PCB].to_screen(ends[1]);
+    let press = |h: &mut Harness<'static, TracetiumApp>, pos, pressed| {
+        let button = egui::PointerButton::Primary;
+        let modifiers = egui::Modifiers::NONE;
+        h.event(egui::Event::PointerButton {
+            pos,
+            button,
+            pressed,
+            modifiers,
+        });
+    };
+    h.hover_at(pos);
+    h.run();
+    press(&mut h, pos, true);
+    h.run_steps(2);
+    let mut to = pos;
+    for _ in 0..8 {
+        to += egui::vec2(6.0, 9.0);
+        h.hover_at(to);
+        h.run_steps(2);
+    }
+    let p = h.state().project.as_ref().unwrap();
+    let ed = &p.boards[PCB].as_ref().unwrap().ed;
+    let (_, delta) = ed.drag_state().expect("the button is still down");
+    let now = ends[1] + delta - ends[0];
+    let now = (now.x as f64).hypot(now.y as f64) / mm(1.0) as f64;
+    assert_ne!(distance(&h), before);
+    assert_eq!(distance(&h), format!("{now:.3}"));
+    press(&mut h, to, false);
+    h.run();
     let _ = std::fs::remove_dir_all(dir);
 }
 

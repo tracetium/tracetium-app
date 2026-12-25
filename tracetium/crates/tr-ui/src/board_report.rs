@@ -63,6 +63,8 @@ struct ReadFrom {
     /// Differs when the file was loaded again (the revision starts anew then).
     next_id: u64,
     unrouted: usize,
+    /// A drag under way and its frames so far: the connections follow the dragged copper.
+    drag: (bool, u64),
     modified: BTreeSet<PolygonId>,
     unit: Unit,
 }
@@ -156,6 +158,11 @@ impl crate::TracetiumApp {
             revision: lb.ed.revision,
             next_id: lb.board().next_id(),
             unrouted: lines.total(),
+            drag: match w.report {
+                Report::BoardInformation => (lines.live(), lines.live_frames),
+                // the length of a net comes from the board itself, which a drag has not changed yet
+                Report::NetLengths => (false, 0),
+            },
             modified: lb.modified_pours.clone(),
             unit: Unit { mil },
         };
@@ -395,8 +402,8 @@ fn heads(ui: &mut Ui, table: &Table, sort: &mut Option<(usize, bool)>, widths: &
         ui.spacing_mut().item_spacing.x = 0.0;
         for (c, (head, w)) in table.heads.iter().zip(widths).enumerate() {
             let mark = match *sort {
-                Some((s, true)) if s == c => " ↓",
-                Some((s, false)) if s == c => " ↑",
+                Some((s, true)) if s == c => " ⏷",
+                Some((s, false)) if s == c => " ⏶",
                 _ => "",
             };
             let text = RichText::new(format!("{head}{mark}")).strong();
