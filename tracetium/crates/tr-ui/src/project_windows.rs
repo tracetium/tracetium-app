@@ -102,6 +102,7 @@ impl TracetiumApp {
             fp_wizard,
             fp_wizard_error,
             paste_special,
+            paste_array,
             kicad_part,
             active_board,
             active_sheet,
@@ -187,6 +188,8 @@ impl TracetiumApp {
         close_of(edit_net, gone, |w| &w.doc);
         close_of(dfm_dialog, gone, |w| &w.doc);
         close_of(paste_special, gone, |w| w);
+        close_of(&mut paste_array.doc, gone, |w| w);
+        close_of(&mut paste_array.placing, gone, |w| w);
         close_of(kicad_part, gone, |w| &w.doc);
         close_of(active_board, gone, |w| w);
         close_of(active_sheet, gone, |w| w);

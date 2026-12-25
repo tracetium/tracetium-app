@@ -1548,6 +1548,14 @@ pastespec_ok = pastespec_saved == [True] * 5 and ups22.get("ok") is True and ups
 sheets_ok = sheets_ok and pastespec_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and pastespec_ok")
 print("Q-022 pastespec", pastespec_saved, file=sys.stderr)
+# QUEUE Q-506: Paste Array - three copies of R1 in a line and four in a circle are in the saved board, each one once
+upa506 = json.load(open(os.path.join(sys.argv[6], "ui_script_pastearray.json")))
+_pa506 = open(os.path.join(sys.argv[6], "sample_pastearray", "Demo.PcbDoc"), "rb").read()
+pastearray_saved = [_pa506.count(b"PATTERN=R0603") == 8] + [_pa506.count(b"SOURCEDESIGNATOR=R%d|" % n) == 1 for n in range(1, 9)]
+pastearray_ok = pastearray_saved == [True] * 9 and upa506.get("ok") is True and upa506.get("steps_done") == upa506.get("steps_total")
+sheets_ok = sheets_ok and pastearray_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and pastearray_ok")
+print("Q-506 pastearray", pastearray_saved, file=sys.stderr)
 # QUEUE Q-059: Paste Special › Add to component class put R1's copy R2 into the sample's class Passives (members
 # M0=R1, M1=R2); the track with net SIG pasted into a new board with Keep net name created the net SIG there
 upc = json.load(open(os.path.join(sys.argv[6], "ui_script_pasteclass.json")))

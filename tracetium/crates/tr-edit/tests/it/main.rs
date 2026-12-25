@@ -18,6 +18,7 @@ mod hotspot_snap;
 mod junctions_move_undo;
 mod keep_connections;
 mod ortho;
+mod paste_array;
 mod resize;
 mod rotate_any;
 mod sheet_entry;
