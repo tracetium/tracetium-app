@@ -529,15 +529,6 @@ impl AssemblyEditor {
         if before == into {
             return Ok(());
         }
-        let gone: Vec<(OurId, OurId)> = old
-            .routes()
-            .keys()
-            .filter(|(a, b)| *a == end || *b == end)
-            .copied()
-            .collect();
-        for (a, b) in gone {
-            new.set_route(a, b, None);
-        }
         let label = match (into, before) {
             (Some(c), _) => format!("Plug {} into {}", old.designator, self.end_name(c)),
             (None, Some(c)) => format!("Unplug {} from {}", old.designator, self.end_name(c)),

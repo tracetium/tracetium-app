@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::assembly::{pin_order, Assembly, ConnectionKind};
 use crate::assembly_link::{board_components, resolve, BoardComponent};
 use crate::board::Board;
-use crate::harness::{Harness, WireEnd};
+use crate::harness::{self, Harness};
 use crate::our_id::OurId;
 
 /// Per harness entry of the assembly: its harness file as read now, or the reason it was not read.
@@ -557,8 +557,13 @@ pub fn check(
                 continue;
             }
         };
+        let names: BTreeMap<OurId, &str> = harness
+            .connectors
+            .iter()
+            .map(|c| (c.id, c.designator.as_str()))
+            .collect();
         let gone = entry.ends().iter();
-        for (_, connector) in gone.filter(|(e, _)| harness.connector(**e).is_none()) {
+        for (_, connector) in gone.filter(|(e, _)| !names.contains_key(e)) {
             add(
                 FindingKind::HarnessEndGone,
                 name.to_string(),
@@ -569,12 +574,13 @@ pub fn check(
                 Target::Harness(entry.id()),
             );
         }
+        let wired: BTreeSet<OurId> = harness
+            .wires
+            .iter()
+            .flat_map(|w| w.ends().map(|e| e.connector))
+            .collect();
         for c in &harness.connectors {
-            let wired = || {
-                let mut all = harness.wires.iter().flat_map(|w| w.ends());
-                all.any(|e| e.connector == c.id)
-            };
-            if !entry.ends().contains_key(&c.id) && wired() {
+            if !entry.ends().contains_key(&c.id) && wired.contains(&c.id) {
                 add(
                     FindingKind::HarnessEndOpen,
                     format!("{name}:{}", c.designator),
@@ -591,12 +597,15 @@ pub fn check(
                 harness: entry.id(),
                 wire: w.id,
             };
-            let label = |e: Option<&WireEnd>| harness.end_text(e).unwrap_or("free end".to_string());
-            let wire = format!(
-                "{name}: wire {} – {}",
-                label(w.from.as_ref()),
-                label(w.to.as_ref())
-            );
+            let label = |e: &harness::End| match e.pin() {
+                Some(e) => format!(
+                    "{}.{}",
+                    names.get(&e.connector).copied().unwrap_or("?"),
+                    e.pin
+                ),
+                None => "free end".to_string(),
+            };
+            let wire = format!("{name}: wire {} – {}", label(&w.from), label(&w.to));
             let mut nets: Vec<&[String]> = Vec::new();
             let mut last: Option<usize> = None;
             for (side, e) in w.ends().enumerate() {

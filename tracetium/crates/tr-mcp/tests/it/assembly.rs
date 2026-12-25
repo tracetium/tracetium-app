@@ -169,8 +169,8 @@ fn the_prepared_assembly_has_exactly_one_finding_of_each_kind_read_from_its_file
     // assembly has no harness, tr-model tests them)
     let keys: Vec<&str> = FindingKind::ALL.iter().map(|k| k.key()).collect();
     let harness = ["missing_harness", "harness_end_gone", "harness_end_open"];
-    let nine = NINE.iter().map(|n| n.0);
-    assert_eq!(keys, nine.chain(harness).collect::<Vec<_>>());
+    let own = NINE.iter().map(|n| n.0);
+    assert_eq!(keys, own.chain(harness).collect::<Vec<_>>());
 
     let (dir, files) = fixture("file");
     let path = dir.join("Nine.TrMbd").display().to_string();

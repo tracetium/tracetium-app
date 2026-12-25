@@ -10,7 +10,7 @@ use tr_model::assembly_check::{
 };
 use tr_model::assembly_harness::HarnessUse;
 use tr_model::assembly_link::BoardComponent;
-use tr_model::harness::{Harness, HarnessConnector, Wire, WireEnd};
+use tr_model::harness::{Cavity, End, Harness, HarnessConnector, Part, Wire};
 use tr_model::our_id::{OurId, SeededIds};
 use tr_model::units::{mm, Point};
 use tr_model::{Board, Layer, PadShape, Side, SourceLink};
@@ -788,10 +788,7 @@ fn a_crossed_pair_of_wires_joins_two_named_nets() {
     assert_eq!(r.check().findings, []);
     let h = file(&mut r, id);
     let p2 = h.connectors[1].id;
-    h.wires[0].to = Some(WireEnd {
-        connector: p2,
-        pin: "2".into(),
-    });
+    h.wires[0].to = End::at(p2, "2");
     let report = r.check();
     assert_eq!(
         texts(&report.of(FindingKind::PowerNetsJoined)),
@@ -803,20 +800,14 @@ fn a_crossed_pair_of_wires_joins_two_named_nets() {
 fn wires_that_meet_in_a_pin_that_is_not_plugged_in_still_join() {
     let (mut r, id) = cabled(["A", "B", "C"], ["A", "B", "C"]);
     let hub = HarnessConnector::new(&mut r.ids, "P3", &["1"]);
-    let end = |connector, pin: &str| {
-        Some(WireEnd {
-            connector,
-            pin: pin.into(),
-        })
-    };
     let (p1, p2) = {
         let h = file(&mut r, id);
         (h.connectors[0].id, h.connectors[1].id)
     };
     let wires = [
-        Wire::new(&mut r.ids, end(p1, "1"), end(hub.id, "1")),
-        Wire::new(&mut r.ids, end(hub.id, "1"), end(p2, "3")),
-        Wire::new(&mut r.ids, end(p2, "2"), None),
+        Wire::new(&mut r.ids, End::at(p1, "1"), End::at(hub.id, "1")),
+        Wire::new(&mut r.ids, End::at(hub.id, "1"), End::at(p2, "3")),
+        Wire::new(&mut r.ids, End::at(p2, "2"), End::Free(Part::default())),
     ];
     let h = file(&mut r, id);
     h.wires = wires.to_vec();
@@ -836,8 +827,12 @@ fn what_is_wrong_with_a_harness_is_said_in_words() {
     // a pin the connector of the board does not have
     let (mut r, id) = cabled(nets, nets);
     let h = file(&mut r, id);
-    h.connectors[0].pins.push("4".into());
-    h.wires[0].from.as_mut().unwrap().pin = "4".into();
+    let four = Cavity {
+        number: "4".into(),
+        contact: Part::default(),
+    };
+    h.connectors[0].pins.push(four);
+    h.wires[0].from = End::at(h.connectors[0].id, "4");
     assert_eq!(
         texts(&r.check().of(FindingKind::MappedPinMissing)),
         ["W1: wire P1.4 – P2.1: MB1:J1 has no pin 4"]

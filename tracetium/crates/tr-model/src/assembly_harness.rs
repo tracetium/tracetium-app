@@ -62,12 +62,16 @@ impl HarnessUse {
     }
 
     /// Plugs connector `end` of the harness into connector reference `into`; `None` pulls it out. Returns what it
-    /// was plugged into before.
+    /// was plugged into before. The routes of an end that changes its place are forgotten: they led there.
     pub fn plug(&mut self, end: OurId, into: Option<OurId>) -> Option<OurId> {
-        match into {
+        let before = match into {
             Some(connector) => self.ends.insert(end, connector),
             None => self.ends.remove(&end),
+        };
+        if before != into {
+            self.routes.retain(|(a, b), _| *a != end && *b != end);
         }
+        before
     }
 
     /// The routes by their two harness connectors, the smaller ID first; the points run from the first to the second.

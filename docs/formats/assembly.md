@@ -113,7 +113,7 @@ shows as a small difference in version control:
 | `connectors[].source_key` | the board file's own identity of the component when the file has one, else `null` |
 | `connectors[].pins` | the connector's pin numbers when the reference was last resolved; no pin twice |
 | `connections[].kind` | `direct` (board to board) or `harness` |
-| `connections[].a`, `.b` | connector references (`con_…`); `direct` needs two different ones, `harness` has `b: null` (the harness end is added by the harness project) |
+| `connections[].a`, `.b` | connector references (`con_…`); `direct` needs two different ones, `harness` has `b: null`: an older way to mark a connector that a cable goes to, which joins nothing; the list `harnesses` takes its place |
 | `connections[].pin_map` | pairs `[pin of a, pin of b]`; no pair twice |
 | `harnesses` | optional: the cable harnesses (see "Harnesses"); written only when there is one |
 
