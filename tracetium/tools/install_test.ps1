@@ -5020,6 +5020,27 @@ foreach ($mcName in $mcWant.Keys) {
 $mbconnectOk = $mcFile -and $mcReadOnly -and ($umc.ok -eq $true) -and ($umc.steps_done -eq $umc.steps_total)
 Write-Host "Q-215 mbconnect $mbconnectOk $($umc.steps_done) / $($umc.steps_total) connectors [$mcConsText] connections [$mcCnxText] ids $mcIds file $mcFile boards unchanged $mcReadOnly"
 $sheetsOk = $sheetsOk -and $mbconnectOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $mbconnectOk'
+# kicad3d - the component models a KiCad board names, in its 3D view: the script reads "2 bodies", "1 bottom bodies" and
+# the part whose model file is not there; here: the screenshot of the board with its models is a PNG file and the board
+# files are only read (sha256 of the fixture texts as THIS script writes them, CRLF line ends)
+$uk3 = Read-Json (Join-Path $Out "ui_script_kicad3d.json")
+$k3Dir = Join-Path $Out "sample_kicad3d"
+$k3Path = Join-Path $k3Dir "kicad3d.png"
+$k3Shot = $false
+if (Test-Path -LiteralPath $k3Path) {
+  $k3Png = [System.IO.File]::ReadAllBytes($k3Path)
+  $k3Shot = ($k3Png.Length -gt 5000) -and ([System.BitConverter]::ToString($k3Png, 0, 8) -eq "89-50-4E-47-0D-0A-1A-0A")
+}
+$k3Want = @{ 'models.kicad_pcb' = 'fbc3857ccaeda54b7d158612449fe90ab5a0f7e304e20525288b795803b1f4cf'; 'models.kicad_pro' = 'c22cc7aa3ac139ee83cad7713631c57f16186e286f375aee30373d3a8a708dcc' }
+$k3ReadOnly = $true
+foreach ($k3Name in $k3Want.Keys) {
+  $k3Fx = Join-Path $k3Dir $k3Name
+  $k3Hex = ""; if (Test-Path $k3Fx) { $k3Hex = ($hlSha.ComputeHash([System.IO.File]::ReadAllBytes($k3Fx)) | ForEach-Object { $_.ToString('x2') }) -join '' }
+  if ($k3Hex -ne $k3Want[$k3Name]) { $k3ReadOnly = $false }
+}
+$kicad3dOk = $k3Shot -and $k3ReadOnly -and ($uk3.ok -eq $true) -and ($uk3.steps_done -eq $uk3.steps_total)
+$sheetsOk = $sheetsOk -and $kicad3dOk; Note-Sheets 'install_test.ps1 kicad3dOk'
+Write-Host "kicad3d $kicad3dOk $($uk3.steps_done) / $($uk3.steps_total) screenshot=$k3Shot board unchanged=$k3ReadOnly"
 # QUEUE Q-215 ph4: mbcheck - Check Assembly in the installed app on the prepared assembly Nine.TrMbd (fixtures: boards
 # MB1 = main, MB2 = psu, MB3 = a board project that is not there; six connector references, two direct connections).
 # The script opens it with File > Open Project by Path..., presses the tab's Check Assembly button and reads from

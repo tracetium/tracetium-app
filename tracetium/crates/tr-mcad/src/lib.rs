@@ -5,6 +5,7 @@
 //! `tr-io-refeda` and `tr-io-kicad` without modifying any design file on disk.
 
 pub mod diff;
+pub mod kicad_models;
 pub mod snapshot;
 pub mod source;
 pub mod watcher;
