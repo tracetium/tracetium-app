@@ -1042,6 +1042,9 @@ impl crate::TracetiumApp {
             MenuCmd::ExportStep => {
                 self.assembly_export_step(key);
             }
+            MenuCmd::ExportBom => {
+                self.assembly_export_bom(key);
+            }
             MenuCmd::Placement => self.assembly_show_placement(key),
             MenuCmd::ShowFinding(i) => {
                 self.assembly_check_mark(key, i);

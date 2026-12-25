@@ -193,6 +193,13 @@ side); the assembly's space is right-handed with Z up.
   be read, the parts without a 3D model, and the holes and cut-outs the board solid cannot have (over the board edge
   or over another hole) are named in Messages, the first five per board entry, the rest counted. How a particular
   mechanical CAD shows the names is UNPROVEN; OpenCascade reads names and places as written.
+- Assembly › Assembly BOM (also a button of the tab and Reports › Assembly BOM) writes one bill of materials for all
+  boards, `Project Outputs for <assembly>/BOM/<assembly> BOM.csv` and `.xlsx`. Every part is named with its board
+  (`MB1:R5`); parts with the same value, footprint and parameters are one line, as in the bill of materials of one
+  board, and a board that is in the assembly twice counts twice. The projects are read from the disk, without a
+  variant (Messages say so when a project has variants). Parts of the schematic without a footprint are listed for
+  the board; in a project with several boards they are only named in Messages, because the schematic does not say
+  which board they are for.
 
 Example: a board 20 mm above the origin, turned half a turn about X (its bottom side up):
 `"origin": [0, 0, 2000000000]`, `"rotation": [[1000000000, 0, 0], [0, -1000000000, 0], [0, 0, -1000000000]]`,

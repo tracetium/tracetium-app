@@ -529,7 +529,8 @@ const MB3D_TURNED: &str =
 /// Bottom) → Ctrl+Z with the keyboard on the button takes the last quarter turn back, the button makes it again →
 /// a screenshot of the window → File › Save → Ctrl+F4 → File › Open Project by Path… Stack.TrMbd → Show: 3D shows
 /// the same bounds from the saved placement → the tab's Export STEP writes both boards as one file (toast with the
-/// number of parts without a 3D model; File › Export › Assembly STEP is enabled). The install test reads Stack/Stack.TrMbd (the placement of both
+/// number of parts without a 3D model; File › Export › Assembly STEP is enabled) → the tab's
+/// Assembly BOM writes one bill of materials for both. The install test reads Stack/Stack.TrMbd (the placement of both
 /// boards as integers) and checks that the board project files were only read.
 pub(super) fn stack_3d(arg: &str) -> Option<Vec<(String, Step)>> {
     let dir = std::path::absolute(arg)
@@ -706,6 +707,12 @@ pub(super) fn stack_3d(arg: &str) -> Option<Vec<(String, Step)>> {
         esc(),
         esc(),
         sk("settle", Step::Frames(5)),
+        // one bill of materials for both boards
+        sk("the tab's Assembly BOM", Step::Click(c("Assembly BOM"))),
+        sk(
+            "the files are written, the parts and lines are counted",
+            Step::WaitContains(c("Assembly BOM written · 4 parts in 2 lines")),
+        ),
         sk("File", Step::Click(c("File"))),
         sk(
             "looking at the assembly changed nothing (File › Save disabled)",

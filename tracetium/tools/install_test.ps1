@@ -5138,8 +5138,13 @@ $m3Step = $m3StepText.TrimEnd().EndsWith("END-ISO-10303-21;")
 foreach ($m3Part in @("PRODUCT('Stack','Stack'", "PRODUCT('main','main'", "PRODUCT('psu','psu'", "NEXT_ASSEMBLY_USAGE_OCCURRENCE('3','MB1'", "NEXT_ASSEMBLY_USAGE_OCCURRENCE('4','MB2'", "CARTESIAN_POINT('',(0.,0.,20.))")) {
   if (-not $m3StepText.Contains($m3Part)) { $m3Step = $false }
 }
-$mb3dOk = $m3File -and $m3Shot -and $m3Step -and $m3ReadOnly -and ($um3.ok -eq $true) -and ($um3.steps_done -eq $um3.steps_total)
-Write-Host "Q-215 mb3d $mb3dOk $($um3.steps_done) / $($um3.steps_total) placements [$m3BoardsText] file $m3File screenshot $m3Shot $($m3Png.Length) STEP $m3Step boards unchanged $m3ReadOnly"
+# Assembly BOM: equal parts of both boards on one line, each named with its board
+$m3BomPath = Join-Path (Join-Path (Join-Path (Join-Path $m3Dir "Stack") "Project Outputs for Stack") "BOM") "Stack BOM.csv"
+$m3BomText = ""; if (Test-Path $m3BomPath) { $m3BomText = [System.IO.File]::ReadAllText($m3BomPath) }
+$m3BomWant = @("Line,Quantity,Designators,Value,Footprint,KiCadAttr,System,Fitted", "1,1,MB1:J1,V,Header,through_hole,Connector,Yes", '2,3,"MB1:U1, MB2:J1, MB2:J2",V,Header,through_hole,,Yes') -join "`r`n"
+$m3Bom = ($m3BomText.TrimEnd() -ceq $m3BomWant) -and (Test-Path ($m3BomPath -replace 'csv$', 'xlsx'))
+$mb3dOk = $m3File -and $m3Shot -and $m3Step -and $m3Bom -and $m3ReadOnly -and ($um3.ok -eq $true) -and ($um3.steps_done -eq $um3.steps_total)
+Write-Host "Q-215 mb3d $mb3dOk $($um3.steps_done) / $($um3.steps_total) placements [$m3BoardsText] file $m3File screenshot $m3Shot $($m3Png.Length) STEP $m3Step BOM $m3Bom boards unchanged $m3ReadOnly"
 $sheetsOk = $sheetsOk -and $mb3dOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $mb3dOk'
 # QUEUE R-Q-115 (review S1-1): rq115 - the via placed with 0.65 / 0.35 mm typed is saved with exactly those sizes:
 # x / y (1000, 401.5748) mil (the click on the 0.1 mm snap grid), diameter 255906, hole 137795 (1e-4 mil)

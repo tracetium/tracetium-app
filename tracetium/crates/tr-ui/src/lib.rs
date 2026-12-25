@@ -12,9 +12,11 @@ pub mod adddoc;
 pub mod annotate;
 pub mod arrange;
 pub mod assembly_3d;
+pub mod assembly_bom;
 pub mod assembly_canvas;
 pub mod assembly_cmds;
 pub mod assembly_doc;
+pub mod assembly_job;
 pub mod assembly_props;
 pub mod assembly_step;
 pub mod autosave;
@@ -4878,7 +4880,7 @@ impl TracetiumApp {
 
     /// Q-215 ph2 (c): the Add Board Project window (drawn with the other windows of our own documents).
     fn assembly_windows(&mut self, ctx: &egui::Context) {
-        self.assembly_step_poll(ctx);
+        self.assembly_export_poll(ctx);
         // Q-215 ph3 (b): the Import Connectors window
         if let Some(mut d) = self.assembly_import.take() {
             if self.assembly_docs.contains_key(&d.key) {
@@ -8230,7 +8232,7 @@ impl TracetiumApp {
                     }
                     ui.close();
                 }
-                self.export_assembly_item(ui);
+                self.export_assembly_item(ui, assembly_cmds::AsmCmd::ExportStep, "Assembly STEP");
             });
             ui.menu_button("Fabrication Outputs", |ui| {
                 for k in [
@@ -10097,6 +10099,8 @@ impl TracetiumApp {
                 }
                 ui.close();
             }
+            let bom = assembly_cmds::AsmCmd::ExportBom;
+            self.export_assembly_item(ui, bom, bom.label());
         });
         ui.menu_button("Window", |ui| {
             // Q-147 (P-env-0136): the zoom commands of the active sheet or board (also the Z menu at the pointer)
