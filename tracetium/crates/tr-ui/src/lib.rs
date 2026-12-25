@@ -145,6 +145,7 @@ pub mod textbench;
 pub mod theme;
 pub mod toast;
 pub mod tour;
+pub mod update_footprints;
 pub mod update_from_libs;
 pub mod via_stitching;
 pub mod view3d;
@@ -1935,6 +1936,8 @@ pub struct TracetiumApp {
     pub(crate) image_picker_unavailable: Option<String>,
     /// Assembly › Add Mechanical Part… › Browse… (set by the binary, same contract as `was_picker`).
     pub part_picker: Option<FilePicker>,
+    /// The open Update Footprints From Libraries window.
+    pub footprint_update: Option<update_footprints::FootprintUpdate>,
     /// The open 3D Model window of a footprint library.
     pub footprint_model: Option<footprint_model::FootprintModelWindow>,
     /// Its Browse… (set by the binary, same contract as `was_picker`) and why that is off.
@@ -2145,6 +2148,7 @@ impl TracetiumApp {
             image_picker: None,
             image_picker_unavailable: None,
             part_picker: None,
+            footprint_update: None,
             footprint_model: None,
             step_picker: None,
             step_picker_unavailable: None,
@@ -6306,6 +6310,7 @@ impl TracetiumApp {
         self.back_annotate_window(ui);
         self.place_image_window(ui);
         self.footprint_model_window(ui);
+        self.update_footprints_window(ui);
         self.all_recent_window(ui);
         self.eco_window(ui);
         self.differences_window(ui);
@@ -9479,6 +9484,7 @@ impl TracetiumApp {
             self.annotation_menu(ui);
             self.param_manager_menu(ui); // Q-410
             self.update_from_libs_menu(ui); // Q-492
+            self.update_footprints_menu(ui);
             ui.separator();
             self.cross_probe_menu(ui); // Q-233
             self.cross_select_menu(ui);

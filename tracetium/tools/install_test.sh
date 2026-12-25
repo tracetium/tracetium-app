@@ -1143,6 +1143,13 @@ fpmodel_ok = fpmodel_saved and ufpm.get("ok") is True and ufpm.get("steps_done")
 sheets_ok = sheets_ok and fpmodel_ok
 note_sheets("install_test.sh fpmodel_ok")
 print("fpmodel", fpmodel_saved, ufpm.get("steps_done"), "/", ufpm.get("steps_total"), file=sys.stderr)
+# fpupdate – Tools › Update Footprints From Libraries…: the saved Demo.PcbDoc has the 3D model of R1 from Sample.PcbLib
+ufpu = json.load(open(os.path.join(sys.argv[6], "ui_script_fpupdate.json")))
+fpupdate_saved = b"|MODEL.NAME=box.step|" in open(os.path.join(sys.argv[6], "sample_fpupdate", "Demo.PcbDoc"), "rb").read()
+fpupdate_ok = fpupdate_saved and ufpu.get("ok") is True and ufpu.get("steps_done") == ufpu.get("steps_total")
+sheets_ok = sheets_ok and fpupdate_ok
+note_sheets("install_test.sh fpupdate_ok")
+print("fpupdate", fpupdate_saved, ufpu.get("steps_done"), "/", ufpu.get("steps_total"), file=sys.stderr)
 # QUEUE Q-395: boardorigin – Edit › Origin › Set: the board record of the saved Demo.PcbDoc has the clicked origin
 uo395 = json.load(open(os.path.join(sys.argv[6], "ui_script_boardorigin.json")))
 _o395 = open(os.path.join(sys.argv[6], "sample_boardorigin", "Demo.PcbDoc"), "rb").read()

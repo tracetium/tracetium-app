@@ -2240,7 +2240,7 @@ fn set_own_texts(b: &mut tr_model::BoardBuilder, id: ComponentId, designator: &s
 
 /// Replace the footprint of board component `c` by `fp`: same place, turn, side, designator and comment strings (the
 /// old strings move to the new component); pads take the nets of the old pads of the same name.
-fn swap_footprint(
+pub(crate) fn swap_footprint(
     b: &mut tr_model::BoardBuilder,
     c: ComponentId,
     fp: &Footprint,

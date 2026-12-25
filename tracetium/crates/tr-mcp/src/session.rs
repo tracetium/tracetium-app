@@ -384,6 +384,7 @@ fn call_tool(app: &mut TracetiumApp, name: &str, args: &Value) -> ToolResult {
             let back = name == "undo";
             crate::power::undo_redo(app, args, back).unwrap_or_else(|| undo_redo(app, args, back))
         }
+        "update_footprints" => crate::board_footprints::update_footprints(app, args),
         n if crate::library::handles(n) => crate::library::call(app, n, args),
         _ => Err(ToolError::new(
             "unknown_tool",
@@ -3301,7 +3302,7 @@ fn list_filter_keywords(args: &Value) -> ToolResult {
 // ------------------------------------------------------------------------------------------------ board edits
 
 /// The board document of a board placement tool: shown in the window and loaded.
-fn board_for_edit(app: &mut TracetiumApp, args: &Value) -> Result<String, ToolError> {
+pub(crate) fn board_for_edit(app: &mut TracetiumApp, args: &Value) -> Result<String, ToolError> {
     let p = app.project.as_ref().ok_or_else(no_project)?;
     let doc = board_doc(p, args)?;
     app.open_document(&doc);

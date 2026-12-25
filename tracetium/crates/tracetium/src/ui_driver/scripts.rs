@@ -12,6 +12,7 @@ mod assembly_recovery_scripts;
 mod assembly_start_scripts;
 mod cursor_scripts;
 mod footprint_model_scripts;
+mod footprint_update_scripts;
 mod guide_scripts;
 mod hierarchy_scripts;
 mod image_scripts;
@@ -49,6 +50,7 @@ pub(super) const MODULES: &[Lookup] = &[
     kicad3d_scripts::script,
     net_colour_scripts::script,
     lib_update_scripts::script,
+    footprint_update_scripts::script,
     placetab_scripts::script,
     reposition_scripts::script,
     report_scripts::script,

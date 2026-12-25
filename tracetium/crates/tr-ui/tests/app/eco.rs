@@ -1662,3 +1662,37 @@ fn close_still_works_after_report_changes_in_a_long_project_folder() {
     assert!(h.state().eco.is_none(), "Close closes the window");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// A part turned by 45° takes another footprint: its pads come to lie between the units of the board file, which the
+/// save refuses. Update PCB Document puts them on the units.
+#[test]
+fn a_changed_footprint_of_a_part_under_an_angle_is_saved() {
+    for (tag, bottom) in [("turned", false), ("turnedbottom", true)] {
+        let (mut h, dir) = harness(tag);
+        h.state_mut().open_document(BOARD);
+        {
+            let p = h.state_mut().project.as_mut().unwrap();
+            let ed = p.board_editor(BOARD).unwrap();
+            ed.edit_with("Turn", |b| {
+                let c = b.board().component_by_designator("R1").unwrap().clone();
+                if bottom {
+                    b.flip_component(c.id, c.position.x);
+                }
+                b.rotate_component(c.id, c.position, 45.0);
+                tr_io_refeda::pcbwrite::snap_component_to_file_grid(b, c.id);
+            });
+            p.save_board(BOARD).unwrap();
+        }
+        let part = r1(&mut h);
+        set_footprint(h.state_mut(), part, "R0805", "Sample0805.PcbLib");
+        assert_eq!(h.state_mut().open_eco(BOARD), Some(1));
+        assert_eq!(h.state_mut().eco_execute(), 1);
+        let p = h.state_mut().project.as_mut().unwrap();
+        p.save(CHILD).unwrap();
+        p.save_board(BOARD).unwrap_or_else(|e| panic!("{tag}: {e}"));
+        let mut again = TracetiumApp::new();
+        again.open_project(&dir.join("Demo.PrjPcb")).unwrap();
+        assert_eq!(again.open_eco(BOARD), Some(0), "{:?}", again.messages);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

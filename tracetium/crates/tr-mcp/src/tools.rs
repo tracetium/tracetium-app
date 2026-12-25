@@ -659,7 +659,7 @@ pub fn all() -> Vec<ToolDef> {
                 is the top face of the board. remove = true takes the 3D bodies of the footprint away instead. \
                 library = a .PcbLib document of the project (path or file name), default the first. Written at once \
                 and read back before the file is replaced, no undo step. Parts already on a board keep the footprint \
-                they were placed with.",
+                they were placed with until update_footprints.",
             input: obj(json!({"footprint": {"type": "string", "maxLength": 255},
                 "library": {"type": "string", "maxLength": 1024, "description": "A .PcbLib document of the project"},
                 "path": {"type": "string", "maxLength": 4096, "description": "The STEP file"},
@@ -669,6 +669,27 @@ pub fn all() -> Vec<ToolDef> {
             output: out(json!({"library": {"type": "string"}, "footprint": {"type": "string"},
                 "size_mm": {"type": ["array", "null"], "items": {"type": "number"},
                     "description": "Size of the model as it stands: X, Y, Z"}})),
+            read_only: false,
+            edits: true,
+        },
+        ToolDef {
+            name: "update_footprints",
+            title: "Take changed library footprints onto the board",
+            description: "Tools › Update Footprints From Libraries…: lists the parts of a board whose footprint is not \
+                the one of the project's footprint library any more (differences: pads, pad masks, vias, drawing, 3D model) and \
+                gives them the library footprint as ONE undo step. A part keeps its place, side, turn, designator and \
+                nets; masks and clearances set on single pads of the board are lost. dry_run true = only the list. \
+                footprints = only these footprint names (default every listed one). A footprint without a pad that \
+                has a net on the board is blocked and stays. missing = footprints no library of the project has. \
+                Not for KiCad boards.",
+            input: obj(json!({"document": {"type": "string", "description": DOC},
+                "dry_run": {"type": "boolean", "description": "Only list the parts (default false)"},
+                "footprints": {"type": "array", "maxItems": 1000, "items": {"type": "string", "maxLength": 255}}}), &[]),
+            output: out(json!({"document": {"type": "string"}, "updated": {"type": "integer"},
+                "same": {"type": "integer", "description": "Parts as in the library"},
+                "changed": {"type": "array", "items": {"type": "object"}},
+                "missing": {"type": "array", "items": {"type": "object"}},
+                "undo": {"type": ["string", "null"]}})),
             read_only: false,
             edits: true,
         },
