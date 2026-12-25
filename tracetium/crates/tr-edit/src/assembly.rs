@@ -22,7 +22,12 @@
 //! was placed. Phase 5 (spec §7f): the placement of a board in space. Setting the origin, a quarter turn and
 //! setting the three angles are one transaction each; the stored `side_up` follows the rotation in the same step.
 //!
+//! Harness files: a change of a harness document (`.TrHar`) the assembly refers to is a step of the same history
+//! ([`AssemblyEditor::edit_harness_file`]); the contents changed here are kept per file until the tab writes them.
+//!
 //! Licence: MIT OR Apache-2.0.
+
+use std::collections::BTreeMap;
 
 use tr_model::assembly::{
     check_block, check_origin, Assembly, AssemblyError, Axis, BoardEntry, Connection, ConnectorRef,
@@ -31,6 +36,7 @@ use tr_model::assembly::{
 use tr_model::assembly_harness::{HarnessUse, Via};
 use tr_model::assembly_link::{is_referenced_by, BoardComponent, Resolved};
 use tr_model::assembly_view;
+use tr_model::harness::{Harness, HarnessError};
 use tr_model::our_id::{IdSource, OsIds, OurId};
 use tr_model::units::Coord;
 
@@ -82,6 +88,12 @@ pub enum AssemblyCommand {
         old: Option<HarnessUse>,
         new: Option<HarnessUse>,
     },
+    /// Changes the content of the harness file `file` (relative to the assembly file).
+    SetHarnessFile {
+        file: String,
+        old: Box<Harness>,
+        new: Box<Harness>,
+    },
     /// Changes the placement of board entry `id` in space: the transform and the side that faces up.
     SetPlacement {
         id: OurId,
@@ -111,6 +123,8 @@ pub struct AssemblyEditor {
     saved_revision: Option<u64>,
     /// The next unused revision number.
     next_revision: u64,
+    /// The harness files a step of the history has changed, with their content now.
+    harness_files: BTreeMap<String, Harness>,
     /// Where the IDs of new objects come from.
     ids: Box<dyn IdSource>,
 }
@@ -143,6 +157,7 @@ impl AssemblyEditor {
             revision: 0,
             saved_revision: Some(0),
             next_revision: 1,
+            harness_files: BTreeMap::new(),
             ids,
         }
     }
@@ -734,6 +749,7 @@ impl AssemblyEditor {
                 return Err(error);
             }
         }
+        keep_files(&mut self.harness_files, commands.iter(), true);
         let before = self.revision;
         let after = self.fresh_revision();
         self.revision = after;
@@ -761,6 +777,7 @@ impl AssemblyEditor {
         for command in txn.commands.iter().rev() {
             backward(&mut self.asm, command).expect("undo of a recorded command");
         }
+        keep_files(&mut self.harness_files, txn.commands.iter().rev(), false);
         self.revision = txn.before;
         self.redo.push(txn);
         true
@@ -774,15 +791,70 @@ impl AssemblyEditor {
         for command in &txn.commands {
             forward(&mut self.asm, command).expect("redo of a recorded command");
         }
+        keep_files(&mut self.harness_files, txn.commands.iter(), true);
         self.revision = txn.after;
         self.undo.push(txn);
         true
+    }
+
+    /// Changes the content of the harness file `file` from `old` to `new` as one transaction named `label`; the same
+    /// content is no step. Refused when `new` breaks an invariant of the harness document.
+    pub fn edit_harness_file(
+        &mut self,
+        label: &str,
+        file: &str,
+        old: &Harness,
+        mut new: Harness,
+    ) -> Result<(), HarnessError> {
+        new.validate()?;
+        // in the order of the file, so that it equals what is read back from there
+        new.normalize();
+        if *old != new {
+            let command = AssemblyCommand::SetHarnessFile {
+                file: file.to_string(),
+                old: Box::new(old.clone()),
+                new: Box::new(new),
+            };
+            self.run(label, vec![command])
+                .expect("the assembly itself is not changed");
+        }
+        Ok(())
+    }
+
+    /// The harness files a step of the history has changed, with their content now.
+    pub fn harness_files(&self) -> &BTreeMap<String, Harness> {
+        &self.harness_files
+    }
+
+    /// The history ends here: no step can be undone or redone, and no content of a harness file is kept (another
+    /// program wrote one, so the steps no longer fit it).
+    pub fn forget_history(&mut self) {
+        if self.is_dirty() {
+            self.saved_revision = None;
+        }
+        self.undo.clear();
+        self.redo.clear();
+        self.harness_files.clear();
     }
 
     fn fresh_revision(&mut self) -> u64 {
         let r = self.next_revision;
         self.next_revision += 1;
         r
+    }
+}
+
+/// Keeps the contents of the harness files after (`new`) or before the commands.
+fn keep_files<'a>(
+    files: &mut BTreeMap<String, Harness>,
+    commands: impl Iterator<Item = &'a AssemblyCommand>,
+    forward: bool,
+) {
+    for command in commands {
+        if let AssemblyCommand::SetHarnessFile { file, old, new } = command {
+            let now = if forward { new } else { old };
+            files.insert(file.clone(), (**now).clone());
+        }
     }
 }
 
@@ -958,6 +1030,8 @@ fn forward(asm: &mut Assembly, command: &AssemblyCommand) -> Result<(), Assembly
         AssemblyCommand::SetBlock { id, new, .. } => set_block(asm, *id, *new),
         AssemblyCommand::SetPlacement { id, new, .. } => set_placement(asm, *id, new),
         AssemblyCommand::SetHarness { old, new } => set_harness(asm, old.as_ref(), new.as_ref()),
+        // the content is kept beside the assembly (`keep_files`)
+        AssemblyCommand::SetHarnessFile { .. } => Ok(()),
     }
 }
 
@@ -994,6 +1068,7 @@ fn backward(asm: &mut Assembly, command: &AssemblyCommand) -> Result<(), Assembl
         AssemblyCommand::SetBlock { id, old, .. } => set_block(asm, *id, *old),
         AssemblyCommand::SetPlacement { id, old, .. } => set_placement(asm, *id, old),
         AssemblyCommand::SetHarness { old, new } => set_harness(asm, new.as_ref(), old.as_ref()),
+        AssemblyCommand::SetHarnessFile { .. } => Ok(()),
     }
 }
 

@@ -208,9 +208,9 @@ pub struct AssemblyDoc {
     pub sel_connection: Option<OurId>,
     /// Selected harness entry, and the wire of it a finding points at ([`crate::assembly_harness`]).
     pub sel_harness: Option<crate::assembly_harness::Selected>,
-    /// The Add Harness File window of this tab.
     /// Why a point of a cable was not taken, and the revision it was about ([`crate::assembly_route`]).
     pub(crate) route_refused: Option<(u64, String)>,
+    /// The Add Harness File window of this tab.
     pub(crate) add_harness: Option<crate::assembly_harness::AddDialog>,
     /// The board entry whose removal waits for the answer of the prompt (it has connectors).
     pub confirm_remove: Option<OurId>,
@@ -248,9 +248,13 @@ pub struct AssemblyDoc {
     pub(crate) read: BTreeMap<OurId, Result<BoardRead, String>>,
     /// Per harness entry: its harness file as read last ([`crate::assembly_harness`]).
     pub(crate) harness_read: check::Harnesses,
+    /// The harness files as they are on the disk, as far as this tab knows ([`crate::assembly_harness_edit`]).
+    pub(crate) harness_disk: BTreeMap<String, tr_model::harness::Harness>,
+    /// Lines for Messages from places that draw nothing.
+    pub(crate) said: Vec<String>,
     connector_status: BTreeMap<OurId, ConnectorStatus>,
     /// Counts the readings of the boards (with the editor's revision: the state a check result belongs to).
-    read_generation: u64,
+    pub(crate) read_generation: u64,
     /// Counts the times every board was read again (opening, Reload Boards): what was built from a board file
     /// before is old then.
     reloads: u64,
@@ -434,6 +438,8 @@ impl AssemblyDoc {
             status: BTreeMap::new(),
             read: BTreeMap::new(),
             harness_read: BTreeMap::new(),
+            harness_disk: BTreeMap::new(),
+            said: Vec::new(),
             connector_status: BTreeMap::new(),
             read_generation: 0,
             reloads: 0,
@@ -474,7 +480,7 @@ impl AssemblyDoc {
     }
 
     pub fn is_dirty(&self) -> bool {
-        self.ed.is_dirty()
+        self.ed.is_dirty() || self.typing_in_harness()
     }
 
     pub fn undo_label(&self) -> Option<&str> {
@@ -557,7 +563,7 @@ impl AssemblyDoc {
 
     /// Recomputes the Status columns. The board projects are listed again; a board document is read again only
     /// with `reread` (or when it was not read yet).
-    pub(crate) fn refresh(&mut self, reread: bool) {
+    pub fn refresh(&mut self, reread: bool) {
         let mut listed: BTreeMap<String, Result<Vec<String>, String>> = BTreeMap::new();
         let mut fresh: BTreeMap<(String, String), Result<BoardRead, String>> = BTreeMap::new();
         let mut old = std::mem::take(&mut self.read);
@@ -953,10 +959,10 @@ impl AssemblyDoc {
 
     /// Nothing is selected (a click on empty space of the block view).
     pub fn clear_selection(&mut self) {
+        self.leave_harness();
         self.selected = None;
         self.sel_connectors.clear();
         self.sel_connection = None;
-        self.sel_harness = None;
         self.sel_pair = None;
         self.sel_system_net = None;
     }
@@ -1425,10 +1431,12 @@ impl AssemblyDoc {
         if self.rename.is_some() {
             self.commit_rename()?;
         }
+        self.take_typed_cell()?;
         let text = self
             .assembly()
             .to_text()
             .map_err(|e| format!("{} not saved: {e}", self.path.display()))?;
+        self.save_harness_files()?;
         std::fs::write(&self.path, text)
             .map_err(|e| crate::open_input::readable_io_error(&e, &self.path))?;
         self.ed.mark_saved();
@@ -1603,27 +1611,35 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut AssemblyDoc, keys: bool) -> Vec<DocReply>
     let mut acts: Vec<Act> = Vec::new();
     // Q-215 ph4b: tables, block view, or the tables left and the block view right
     let full = ui.available_rect_before_wrap();
+    // the wires of a selected harness are wider than the pane of the tables: they take the whole width below
+    let mut panes = full;
+    let below = (doc.view_mode == ViewMode::Both && doc.sel_harness.is_some()).then(|| {
+        let mut s = full;
+        s.min.y = s.max.y - (full.height() * 0.4).clamp(120.0, 320.0);
+        panes.max.y = s.top() - 6.0;
+        s
+    });
     let (left, right) = match doc.view_mode {
-        ViewMode::Tables => (Some(full), None),
-        ViewMode::BlockView | ViewMode::View3d => (None, Some(full)),
+        ViewMode::Tables => (Some(panes), None),
+        ViewMode::BlockView | ViewMode::View3d => (None, Some(panes)),
         ViewMode::Both => {
-            let x = full.left()
-                + (full.width() * 0.45)
+            let x = panes.left()
+                + (panes.width() * 0.45)
                     .clamp(300.0, 640.0)
-                    .min(full.width() * 0.6);
+                    .min(panes.width() * 0.6);
             ui.painter().vline(
                 x + 4.0,
-                full.y_range(),
+                panes.y_range(),
                 ui.visuals().widgets.noninteractive.bg_stroke,
             );
             (
                 Some(egui::Rect::from_min_max(
-                    full.min,
-                    egui::pos2(x, full.bottom()),
+                    panes.min,
+                    egui::pos2(x, panes.bottom()),
                 )),
                 Some(egui::Rect::from_min_max(
-                    egui::pos2(x + 8.0, full.top()),
-                    full.max,
+                    egui::pos2(x + 8.0, panes.top()),
+                    panes.max,
                 )),
             )
         }
@@ -1767,10 +1783,22 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut AssemblyDoc, keys: bool) -> Vec<DocReply>
                     .auto_shrink(false)
                     .show(ui, |ui| {
                         pin_map_table(ui, doc, &mut acts);
-                        out.extend(crate::assembly_harness::detail(ui, doc));
+                        out.extend(crate::assembly_harness_edit::detail(ui, doc));
                     });
             });
         }
+    }
+    if let Some(s) = below {
+        let line = ui.visuals().widgets.noninteractive.bg_stroke;
+        ui.painter().hline(s.x_range(), s.top() - 3.0, line);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(s), |ui| {
+            egui::ScrollArea::both()
+                .id_salt("assembly_harness_scroll")
+                .auto_shrink(false)
+                .show(ui, |ui| {
+                    out.extend(crate::assembly_harness_edit::detail(ui, doc));
+                });
+        });
     }
     ui.advance_cursor_after_rect(full);
     doc.reveal = false;
@@ -1809,7 +1837,9 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut AssemblyDoc, keys: bool) -> Vec<DocReply>
             }
         }
     }
+    doc.take_hidden_cell();
     out.extend(crate::assembly_harness::add_dialog(ui.ctx(), doc));
+    out.extend(doc.said.drain(..).map(DocReply::Message));
     // Remove Board of a board entry with connectors asks once (spec §7b.7)
     if let Some(id) = doc.confirm_remove {
         let ctx = ui.ctx().clone();
@@ -1858,7 +1888,7 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut AssemblyDoc, keys: bool) -> Vec<DocReply>
         } else if del {
             // Delete on the selected harness, connection or connectors
             let r = if doc.sel_harness.is_some() {
-                doc.remove_selected_harness()
+                doc.delete_in_harness()
             } else if doc.sel_connection.is_some() {
                 doc.disconnect_selected()
             } else if !doc.sel_connectors.is_empty() {

@@ -1,42 +1,32 @@
 //! The harnesses of a multi-board assembly in its tab: the harness files (`.TrHar`) the entries refer to, as read
 //! last, the commands that add, plug and remove them, and their tables.
 //!
-//! * The files are read with the boards – when the tab opens and by Reload Boards. An existing file is never written
-//!   from here.
+//! * The files are read with the boards – when the tab opens and by Reload Boards. Their connectors and wires are
+//!   edited in [`crate::assembly_harness_edit`].
 //! * Assembly › Connect with Harness makes a new file `Harnesses/W1.TrHar` beside the assembly for two connectors –
 //!   the two selected ones, or those of the selected direct connection, which the harness then takes the place of
 //!   (its pin map becomes the wires). One undo step; undo leaves the file on the disk.
 //! * Assembly › Add Harness File… takes a file that exists; its connectors are plugged in one by one in the table.
 
+pub use crate::assembly_harness_edit::Selected;
+
+use crate::assembly_canvas::ViewMode;
 use crate::assembly_doc::{clean_path, relative_path, AssemblyDoc, DocReply};
 use egui::{Align, Button, TextEdit, Ui, WidgetInfo, WidgetType};
-use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use tr_model::assembly::{pin_order, ConnectionKind};
 use tr_model::assembly_check::Harnesses;
 use tr_model::assembly_view::harness_in;
-use tr_model::harness::{End, Harness, Wire};
+use tr_model::harness::{End, Harness};
 use tr_model::harness_file::EXTENSION;
 use tr_model::our_id::{OsIds, OurId};
-use tr_model::units::to_mm;
 
 /// The folder beside the assembly file that new harness files go to.
 pub const FOLDER: &str = "Harnesses";
 /// How deep and how many files Add Harness File looks at below the folder of the assembly.
 const SEARCH_DEPTH: usize = 4;
 const SEARCH_FILES: usize = 20_000;
-
-/// The selected harness entry of a tab.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Selected {
-    pub harness: OurId,
-    /// The wire a check finding points at.
-    pub wire: Option<OurId>,
-    /// The designator as typed, and why it was refused.
-    name: String,
-    refused: Option<String>,
-}
 
 /// Assembly › Add Harness File…: a path field and the harness files below the folder of the assembly.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -82,27 +72,6 @@ impl AssemblyDoc {
         }
     }
 
-    /// Reads the harness files again – all with `reread`, else only those not read yet. True: a reading is not the
-    /// one it was.
-    pub(crate) fn refresh_harnesses(&mut self, reread: bool) -> bool {
-        let mut fresh: BTreeMap<String, Result<Harness, String>> = BTreeMap::new();
-        let mut now = Harnesses::new();
-        for h in self.ed.assembly().harnesses() {
-            let read = match self.harness_read.get(&h.id()) {
-                Some(Ok(before)) if !reread => Ok(before.clone()),
-                _ => fresh
-                    .entry(h.file.clone())
-                    .or_insert_with(|| read_harness(&self.project_path(&h.file)))
-                    .clone(),
-            };
-            now.insert(h.id(), read);
-        }
-        let changed = now != self.harness_read;
-        self.harness_read = now;
-        self.harness_selection_after_edit();
-        changed
-    }
-
     /// Harness entries in designator order.
     pub fn harness_rows(&self) -> Vec<OurId> {
         let mut v: Vec<_> = self.assembly().harnesses().collect();
@@ -113,29 +82,14 @@ impl AssemblyDoc {
     /// Selects harness entry `id` (its connectors and wires are shown).
     pub fn select_harness(&mut self, id: OurId) {
         self.clear_selection();
-        self.sel_harness = self.assembly().harness(id).map(|h| Selected {
-            harness: id,
-            wire: None,
-            name: h.designator.clone(),
-            refused: None,
-        });
+        self.sel_harness = self.assembly().harness(id).map(|_| Selected::new(id));
     }
 
     /// Selects harness entry `id` with `wire` marked in its table.
     pub(crate) fn select_wire(&mut self, id: OurId, wire: OurId) {
         self.select_harness(id);
         if let Some(sel) = &mut self.sel_harness {
-            sel.wire = Some(wire);
-        }
-    }
-
-    /// The selection follows an undo, a redo or a removal: a harness that is gone is not selected.
-    fn harness_selection_after_edit(&mut self) {
-        if let Some(sel) = &mut self.sel_harness {
-            match self.ed.assembly().harness(sel.harness) {
-                Some(h) => sel.name.clone_from(&h.designator),
-                None => self.sel_harness = None,
-            }
+            sel.wires = vec![wire];
         }
     }
 
@@ -263,12 +217,13 @@ impl AssemblyDoc {
             ""
         };
         Ok(format!(
-            "Harness {name} connects {a} and {b} with {wires} wires, file {file}.{none}"
+            "Harness {name} connects {a} and {b} with {wires} {}, file {file}.{none}",
+            if wires == 1 { "wire" } else { "wires" }
         ))
     }
 
     /// Writes `harness` to a file that does not exist yet and returns its path relative to the assembly.
-    fn write_new_harness(&self, name: &str, harness: &Harness) -> Result<String, String> {
+    fn write_new_harness(&mut self, name: &str, harness: &Harness) -> Result<String, String> {
         let text = harness
             .to_text()
             .map_err(|e| format!("The harness cannot be written: {e}"))?;
@@ -281,12 +236,22 @@ impl AssemblyDoc {
                 n => format!("{name}-{n}.{EXTENSION}"),
             };
             let path = dir.join(&file);
+            let stored = format!("{FOLDER}/{file}");
+            // an undo may bring the harness back that had this name
+            if self.ed.harness_files().contains_key(&stored) {
+                continue;
+            }
             // never over a file that is there, also when it appears in this moment
             match std::fs::File::create_new(&path) {
                 Ok(mut f) => {
-                    f.write_all(text.as_bytes())
-                        .map_err(|e| failed(&e, &path))?;
-                    return Ok(format!("{FOLDER}/{file}"));
+                    if let Err(e) = f.write_all(text.as_bytes()) {
+                        // no half of a harness stays behind
+                        drop(f);
+                        let _ = std::fs::remove_file(&path);
+                        return Err(failed(&e, &path));
+                    }
+                    self.harness_disk.remove(&stored);
+                    return Ok(stored);
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
                 Err(e) => return Err(failed(&e, &path)),
@@ -306,7 +271,7 @@ impl AssemblyDoc {
     }
 
     /// The board net a wire end reaches (empty: the end is free or not plugged in, or the pin has no net).
-    fn net_of_end(&self, harness: OurId, end: &End) -> String {
+    pub(crate) fn net_of_end(&self, harness: OurId, end: &End) -> String {
         let at = || {
             let end = end.pin()?;
             let into = self
@@ -352,6 +317,7 @@ impl AssemblyDoc {
         let stored = relative_path(&self.dir(), &path).ok_or_else(|| {
             "The harness file is on another drive – the assembly stores the way to it from its own folder".to_string()
         })?;
+        self.read_harness_anew(&stored);
         let id = self
             .ed
             .add_harness(&stored, &[])
@@ -497,180 +463,10 @@ pub(crate) fn tables(ui: &mut Ui, doc: &mut AssemblyDoc) -> Vec<DocReply> {
     if let Some(id) = select {
         doc.select_harness(id);
     }
-    detail(ui, doc)
-}
-
-/// The selected harness: its designator, where each of its connectors is plugged in, and its wires.
-pub(crate) fn detail(ui: &mut Ui, doc: &mut AssemblyDoc) -> Vec<DocReply> {
-    let Some(mut sel) = doc.sel_harness.clone() else {
-        return Vec::new();
-    };
-    let id = sel.harness;
-    let Some(entry) = doc.assembly().harness(id).cloned() else {
-        return Vec::new();
-    };
-    ui.add_space(10.0);
-    let mut renamed = false;
-    ui.horizontal(|ui| {
-        ui.strong(format!("Harness {}", entry.designator));
-        ui.label("Designator:");
-        let r = ui.add(TextEdit::singleline(&mut sel.name).desired_width(80.0));
-        r.widget_info(|| WidgetInfo::labeled(WidgetType::TextEdit, true, "Harness designator"));
-        renamed = r.lost_focus() && sel.name.trim() != entry.designator;
-    });
-    if renamed {
-        sel.name = sel.name.trim().to_string();
-        let done = doc.ed.rename_harness(id, &sel.name);
-        sel.refused = done.err().map(|e| e.message);
+    match doc.view_mode {
+        ViewMode::Both => Vec::new(), // below both panes
+        _ => crate::assembly_harness_edit::detail(ui, doc),
     }
-    if let Some(why) = &sel.refused {
-        ui.colored_label(ui.visuals().error_fg_color, why);
-    }
-    let marked = sel.wire;
-    doc.sel_harness = Some(sel);
-    let harness = match doc.harness_read(id) {
-        Ok(h) => h.clone(),
-        Err(why) => {
-            ui.colored_label(ui.visuals().error_fg_color, why);
-            return Vec::new();
-        }
-    };
-    let plug = ends_table(ui, doc, &entry, &harness);
-    wires_table(ui, doc, id, &harness, marked);
-    let Some((end, into)) = plug else {
-        return Vec::new();
-    };
-    let done = doc.ed.plug_harness(id, end, into);
-    doc.refresh(false);
-    done.err()
-        .map(|e| DocReply::Message(format!("Harness {}: {e}", entry.designator)))
-        .into_iter()
-        .collect()
-}
-
-/// One row for each connector of the harness with a list of the connectors it can be plugged into. Returns the
-/// choice: the connector of the harness and the new place.
-fn ends_table(
-    ui: &mut Ui,
-    doc: &AssemblyDoc,
-    entry: &tr_model::assembly_harness::HarnessUse,
-    harness: &Harness,
-) -> Option<(OurId, Option<OurId>)> {
-    let mut connectors: Vec<_> = harness.connectors.iter().collect();
-    connectors.sort_by(|a, b| pin_order(&a.designator, &b.designator));
-    let mut chosen = None;
-    egui::Grid::new("assembly_harness_ends")
-        .striped(true)
-        .num_columns(4)
-        .show(ui, |ui| {
-            for h in ["Connector", "Pins", "Part", "Plugged into"] {
-                ui.strong(h);
-            }
-            ui.end_row();
-            for c in connectors {
-                ui.label(&c.designator);
-                ui.label(c.pins.len().to_string());
-                ui.label(&c.mpn);
-                let now = entry.ends().get(&c.id).copied();
-                let shown = now.map_or("–".to_string(), |x| doc.ed.end_name(x));
-                let combo = egui::ComboBox::from_id_salt(("assembly_harness_end", c.id))
-                    .selected_text(&shown)
-                    .show_ui(ui, |ui| {
-                        if ui.selectable_label(now.is_none(), "–").clicked() {
-                            chosen = Some((c.id, None));
-                        }
-                        for to in doc.connector_rows() {
-                            // a connector of a board takes one end of a harness
-                            let free = entry.ends().values().all(|x| *x != to) || now == Some(to);
-                            let row = Button::selectable(now == Some(to), doc.ed.end_name(to));
-                            let r = ui.add_enabled(free, row).on_disabled_hover_text(
-                                "Another connector of this harness is plugged in there",
-                            );
-                            if r.clicked() {
-                                chosen = Some((c.id, Some(to)));
-                            }
-                        }
-                    });
-                let name = format!("{} is plugged into", c.designator);
-                combo.response.widget_info(|| {
-                    let mut info = WidgetInfo::labeled(WidgetType::ComboBox, true, &name);
-                    info.current_text_value = Some(shown.clone());
-                    info
-                });
-                ui.end_row();
-            }
-        });
-    chosen
-}
-
-/// The wires in the order of the wire list, with the nets their ends reach.
-fn wires_table(
-    ui: &mut Ui,
-    doc: &AssemblyDoc,
-    id: OurId,
-    harness: &Harness,
-    marked: Option<OurId>,
-) {
-    ui.add_space(6.0);
-    if harness.wires.is_empty() {
-        ui.label("The harness has no wires.");
-        return;
-    }
-    let end = |e: &End| match e {
-        End::Pin(_) => harness.end_text(e).unwrap_or_default(),
-        End::Free(part) if part.mpn.is_empty() => "free end".to_string(),
-        End::Free(part) => format!("free end, {}", part.mpn),
-    };
-    let row = |w: &Wire| {
-        let length = harness.wire_length(w).map(|l| number(to_mm(l)));
-        [
-            doc.net_of_end(id, &w.from),
-            end(&w.to),
-            doc.net_of_end(id, &w.to),
-            w.signal.clone(),
-            w.colour.clone(),
-            if w.area > 0 {
-                number(w.area as f64 / 1e6)
-            } else {
-                String::new()
-            },
-            length.unwrap_or_default(),
-        ]
-    };
-    egui::Grid::new("assembly_harness_wires")
-        .striped(true)
-        .num_columns(8)
-        .show(ui, |ui| {
-            for h in [
-                "From",
-                "Net",
-                "To",
-                "Net",
-                "Signal",
-                "Colour",
-                "mm²",
-                "Length mm",
-            ] {
-                ui.strong(h);
-            }
-            ui.end_row();
-            for w in harness.wires_in_order() {
-                let r = ui.selectable_label(marked == Some(w.id), end(&w.from));
-                if marked == Some(w.id) && doc.reveal {
-                    r.scroll_to_me(Some(Align::Center));
-                }
-                for text in row(w) {
-                    ui.label(text);
-                }
-                ui.end_row();
-            }
-        });
-}
-
-/// A number with at most three decimals, without trailing zeros.
-fn number(v: f64) -> String {
-    let s = format!("{v:.3}");
-    s.trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
 /// Draws the Add Harness File window of the tab.

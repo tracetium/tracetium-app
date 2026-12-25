@@ -61,14 +61,30 @@ impl Setup {
         self.runs == o.runs && self.same_boards(o)
     }
 
-    /// The same cables between the same places, whatever their routes.
+    /// The same ways: at most the colours of the wires are others.
+    fn same_ways(&self, o: &Setup) -> bool {
+        let plain = |r: &Run| {
+            let mut r = r.clone();
+            r.strands.iter_mut().for_each(|s| s.colour.clear());
+            r
+        };
+        self.runs.len() == o.runs.len()
+            && self
+                .runs
+                .iter()
+                .zip(&o.runs)
+                .all(|(a, b)| plain(a) == plain(b))
+            && self.same_boards(o)
+    }
+
+    /// The same cables between the same places, whatever their routes and wires.
     fn same_places(&self, o: &Setup) -> bool {
         self.runs.len() == o.runs.len()
             && self
                 .runs
                 .iter()
                 .zip(&o.runs)
-                .all(|(a, b)| a.id == b.id && a.exits == b.exits && a.strands == b.strands)
+                .all(|(a, b)| a.id == b.id && a.exits == b.exits)
             && self.same_boards(o)
     }
 
@@ -217,8 +233,13 @@ impl Cables {
         if self.of.as_ref().is_some_and(|s| s.same(&now)) {
             return news;
         }
+        // without cables drawn a search is still to end
+        if !self.tubes.is_empty() && self.of.as_ref().is_some_and(|s| s.same_ways(&now)) {
+            (self.of, self.running) = (Some(now), None);
+            return true;
+        }
         if self.of.as_ref().is_some_and(|s| s.same_places(&now)) {
-            // only a route is another one: the cables stay as they are until the new ways are found
+            // a route or a wire is another one: the cables stay as they are until the new ways are found
             for t in &mut self.tubes {
                 if let Some(r) = now.runs.iter().find(|r| r.id == t.id) {
                     t.via.clone_from(&r.via);
@@ -314,9 +335,25 @@ impl Cables {
     }
 }
 
+/// The names of the colours [`colour`] knows.
+pub(crate) const COLOURS: [&str; 12] = [
+    "black",
+    "brown",
+    "red",
+    "orange",
+    "yellow",
+    "green",
+    "blue",
+    "violet",
+    "grey",
+    "white",
+    "pink",
+    "turquoise",
+];
+
 /// The colour of a wire by its name in the harness file (linear RGB). Of two (`white/blue`) the first is the
 /// insulation, the second a stripe that is not drawn.
-fn colour(name: &str) -> [f32; 3] {
+pub(crate) fn colour(name: &str) -> [f32; 3] {
     let name = name.to_lowercase();
     let first = name.split(['/', '-', ' ']).find(|w| !w.is_empty());
     match first.unwrap_or("") {
@@ -485,6 +522,53 @@ mod tests {
         assert_eq!(wire[2], line[1]);
         assert_eq!(*wire.last().unwrap(), v3(18.0, 0.0, 5.0));
         assert_eq!(wire.len(), 6);
+    }
+
+    #[test]
+    fn a_colour_changed_while_no_cable_is_drawn_does_not_end_the_search() {
+        use tr_model::our_id::{mint, IdKind, SeededIds};
+        let mut ids = SeededIds::new(1);
+        let asm = Assembly::new("Sys", &mut ids).unwrap();
+        let connectors = [0, 1].map(|_| mint(IdKind::Connector, &mut ids));
+        let run = |x: f64, colour: &str| Run {
+            id: RunId {
+                harness: connectors[0],
+                connectors,
+            },
+            name: "W1".into(),
+            exits: [0, 1].map(|k| tr_model::assembly_tubes::Exit {
+                connector: connectors[k],
+                at: [x + 40.0 * k as f64, 0.0, 0.0],
+                out: [0.0, 0.0, 1.0],
+            }),
+            strands: vec![tr_model::assembly_tubes::Strand {
+                wire: connectors[0],
+                colour: colour.into(),
+                offset: [0.0; 2],
+                radius: 0.5,
+                pins: [[x, 0.0, 0.0], [x + 40.0, 0.0, 0.0]],
+            }],
+            radius: 0.5,
+            via: Vec::new(),
+        };
+        let mut cables = Cables::default();
+        let settle = |cables: &mut Cables, x: f64, colour: &str| {
+            for _ in 0..2000 {
+                cables.update(&asm, vec![run(x, colour)], &[]);
+                if !cables.running() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            assert!(!cables.running());
+        };
+        settle(&mut cables, 0.0, "red");
+        assert_eq!(cables.tubes().len(), 1);
+        // the end moves, and before the new way is found it is back with another colour
+        cables.update(&asm, vec![run(30.0, "red")], &[]);
+        assert!(cables.tubes().is_empty());
+        settle(&mut cables, 0.0, "blue");
+        assert_eq!(cables.tubes().len(), 1);
     }
 
     #[test]

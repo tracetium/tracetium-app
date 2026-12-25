@@ -10,7 +10,9 @@
 //! project file (Save As, Add New / Existing) asks [`OpenProject::kicad_refusal`] /
 //! [`OpenProject::kicad_save_as_refusal`] first – a KiCad file is never overwritten in another format.
 use crate::project::OpenProject;
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use tr_model::sch::{DocKind, Project, ProjectDoc};
 
 mod addnew;
@@ -337,12 +339,32 @@ pub fn rule_change_labels(changes: &[tr_io_kicad::rules_write::KeyChange]) -> St
 pub const RULES_WRITABLE: &str =
     "the values can be changed here: File › Save writes them into the project file";
 
-/// Replace a file's content: temporary file in the same folder, then rename over the target.
-pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+/// The name `path` has until it is complete; another one for every write.
+fn unfinished(path: &Path) -> PathBuf {
+    static N: AtomicU64 = AtomicU64::new(0);
+    let n = N.fetch_add(1, Ordering::Relaxed);
     let mut tmp = path.as_os_str().to_owned();
-    tmp.push(".tracetium-tmp");
-    let tmp = PathBuf::from(tmp);
-    std::fs::write(&tmp, bytes).map_err(|e| format!("Not saved – {}: {e}", tmp.display()))?;
+    tmp.push(format!(".{}.{n}.tracetium-tmp", std::process::id()));
+    PathBuf::from(tmp)
+}
+
+/// Replace a file's content: temporary file in the same folder, then rename over the target. A file that has the
+/// temporary name already is not touched.
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let (tmp, mut file) = loop {
+        let tmp = unfinished(path);
+        match std::fs::File::create_new(&tmp) {
+            Ok(file) => break (tmp, file),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(format!("Not saved – {}: {e}", tmp.display())),
+        }
+    };
+    let written = file.write_all(bytes);
+    drop(file);
+    written.map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("Not saved – {}: {e}", tmp.display())
+    })?;
     std::fs::rename(&tmp, path).map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
         format!("Not saved – {}: {e}", path.display())
