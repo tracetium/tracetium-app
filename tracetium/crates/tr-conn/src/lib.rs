@@ -22,8 +22,9 @@
 //! a wire without a pin only ([`Options::entry_names`]). Among names of one
 //! kind the first in the alphabet wins, with [`Options::higher_level_first`] the one of the highest sheet.
 //! Auto names `Net<designator>_<pin>` are taken from the first pin in designator order.
-//! Multi-channel (hierarchical scopes): a sheet placed by several sheet symbols is compiled once per symbol; its designators follow the
-//! project's channel designator format (`$Component`, `$RoomName` = symbol name, `$ChannelAlpha`, `$ChannelIndex`).
+//! Multi-channel (hierarchical scopes): a sheet placed by several sheet symbols is compiled once per symbol; its
+//! designators follow the project's channel designator format (`$Component`, `$RoomName` = symbol name,
+//! `$ChannelAlpha`, `$ChannelIndex`).
 //! Duplicate designators: of several different parts with one designator only the first in compile order is in the
 //! netlist ([`Netlist::duplicates`]).
 //! Hierarchical scope: a port name (as drawn) on several separate nets names each of them when ports may name nets
@@ -216,9 +217,9 @@ pub struct Netlist {
     /// so nets and `links` are not complete. The same sentences are in `classes.warnings`.
     pub damaged: Vec<String>,
     /// Where the sheet symbols do not give what is drawn or what the reference tool compiles – (ERC level, sentence):
-    /// several top sheets (QUEUE Q-390); an entry `Repeat(port)` that connects no channel, a `Repeat(…)` that cannot be
-    /// read, a sheet that Flat or Global scope does not repeat (QUEUE Q-418). The same sentences are in
-    /// `classes.warnings`.
+    /// several top sheets (QUEUE Q-390); an entry `Repeat(port)` that connects no channel or whose sheet has no
+    /// such port, a `Repeat(…)` that cannot be read, a sheet that Flat or Global scope does not repeat (QUEUE Q-418).
+    /// The same sentences are in `classes.warnings`.
     pub placing_notes: Vec<(u8, String)>,
 }
 
@@ -1250,33 +1251,69 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
                 .filter(|e| !members.is_empty() && !members.contains(*e))
                 .map(String::as_str)
                 .collect();
-            let note = if elements.is_empty() {
-                Some((
-                    2,
-                    format!(
-                        "Sheet entry {drawn} on {} connects no channel: its wire needs a net label without a number",
-                        s.doc
-                    ),
-                ))
-            } else if off_bus.is_empty() {
-                None
-            } else {
-                Some((
-                    1,
-                    format!(
-                        "Sheet entry {drawn} on {}: the bus on its wire does not have the nets {}",
-                        s.doc,
-                        off_bus.join(", ")
-                    ),
-                ))
+            let mut notes: Vec<(u8, String)> = Vec::new();
+            let mut say = |level: u8, what: String| {
+                notes.push((level, format!("Sheet entry {drawn} on {}{what}", s.doc)));
             };
-            if let Some(note) = note.filter(|n| !placing_notes.contains(n)) {
-                placing_notes.push(note);
+            // every channel has the same sheet
+            let child = placements.first().map(|ci| &sheets[insts[*ci].sheet]);
+            let ports: Vec<&str> = child
+                .iter()
+                .flat_map(|c| c.sheet.of_kind(SchKind::Port))
+                .map(|p| p.name.as_str())
+                .collect();
+            let to = child.map_or("", |c| c.doc);
+            // UNVERIFIED: whether the reference tool connects these two
+            let other_case = |p: &&&str| p.to_lowercase() == port.to_lowercase();
+            if bus_elements(&port).is_some() {
+                say(
+                    1,
+                    format!(": the port {port} is a bus, its nets are connected to no channel"),
+                );
+            } else if !ports.contains(&port.as_str()) {
+                say(
+                    1,
+                    match ports.iter().find(other_case) {
+                        Some(p) => format!(
+                            " is not connected to the port {p} of {to}: upper and lower case differ"
+                        ),
+                        None => format!(": {to} has no port {port}"),
+                    },
+                );
+            }
+            if elements.is_empty() {
+                say(
+                    2,
+                    " connects no channel: its wire needs a net label without a number".into(),
+                );
+            } else if !off_bus.is_empty() {
+                let nets = off_bus.join(", ");
+                say(
+                    1,
+                    format!(": the bus on its wire does not have the nets {nets}"),
+                );
             }
             // the wire stands for these nets like a bus, not for a net of its label
-            let carries_pins = pins[pins_from..]
+            let mut on_entry: Vec<String> = pins[pins_from..]
                 .iter()
-                .any(|(p, _)| d.find(*p) == entry_root);
+                .filter(|(p, _)| d.find(*p) == entry_root)
+                .map(|(_, p)| format!("{}-{}", p.designator, p.pin))
+                .collect();
+            let carries_pins = !on_entry.is_empty();
+            if !elements.is_empty() && carries_pins {
+                on_entry.sort();
+                on_entry.dedup();
+                let pins = on_entry.join(", ");
+                say(
+                    1,
+                    format!(": its wire has the pins {pins}, which are connected to no channel"),
+                );
+            }
+            for note in notes {
+                if !placing_notes.contains(&note) {
+                    placing_notes.push(note);
+                }
+            }
             if !elements.is_empty() && !carries_pins {
                 let elements = std::rc::Rc::new(elements);
                 net_objects.retain(|(o, sheet, id)| {

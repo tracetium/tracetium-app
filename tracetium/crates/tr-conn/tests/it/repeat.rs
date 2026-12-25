@@ -556,3 +556,60 @@ fn measured_the_board_links_to_a_channel_by_its_place() {
         assert_eq!(got, want, "{inner}");
     }
 }
+
+/// What a `Repeat(port)` entry does not connect is said, once, and Validate says it, too.
+#[test]
+fn an_entry_that_leaves_something_unconnected_says_so() {
+    let run = |entry: &str, pin_on_wire: bool| {
+        let mut t = top("Repeat(CH,1,3)", "STK[1..3]", 3);
+        for o in &mut t.objects {
+            if o.kind == SchKind::SheetEntry && o.name == "Repeat(SIG)" {
+                o.name = entry.into();
+            }
+        }
+        if pin_on_wire {
+            let mut d = Draw(std::mem::take(&mut t.objects));
+            d.part("P80", 4100.0, 6900.0);
+            t.objects = d.0;
+        }
+        let c = channel();
+        let sheets = [("Top.SchDoc", &t), ("CH.SchDoc", &c)];
+        let nl = built(&sheets, Scope::Automatic);
+        let found = erc::check_project(&nl, &sheets, "");
+        let found = found.into_iter().filter(|v| v.kind == "Sheet symbols");
+        let found: Vec<_> = found.map(|v| (v.level, v.text)).collect();
+        assert_eq!(found, nl.placing_notes);
+        (found, net_with(&nl, "R1_CH2"))
+    };
+    let warning = |text: &str| vec![(1, format!("Sheet entry {text}"))];
+    let connected = ["P2", "R1_CH2"];
+    assert_eq!(
+        run("Repeat(SIG)", false),
+        (vec![], connected.map(String::from).to_vec())
+    );
+    let (said, net) = run("Repeat(SIGNAL)", false);
+    assert_eq!(
+        said,
+        warning("Repeat(SIGNAL) on Top.SchDoc: CH.SchDoc has no port SIGNAL")
+    );
+    assert_eq!(net, ["R1_CH2"]);
+    let (said, net) = run("Repeat(sig)", false);
+    assert_eq!(
+        said,
+        warning(
+            "Repeat(sig) on Top.SchDoc is not connected to the port SIG of CH.SchDoc: upper and lower case differ"
+        )
+    );
+    assert_eq!(net, ["R1_CH2"]);
+    let (said, _) = run("Repeat(D[0..3])", false);
+    assert_eq!(
+        said,
+        warning("Repeat(D[0..3]) on Top.SchDoc: the port D[0..3] is a bus, its nets are connected to no channel")
+    );
+    let (said, net) = run("Repeat(SIG)", true);
+    assert_eq!(
+        said,
+        warning("Repeat(SIG) on Top.SchDoc: its wire has the pins P80-1, which are connected to no channel")
+    );
+    assert_eq!(net, connected, "the channels are connected all the same");
+}
