@@ -357,6 +357,61 @@ fn jpg_and_bmp_give_the_same_area() {
     }
 }
 
+/// A JPG that ends anywhere before its end marker is refused, also when it has a preview with an end marker of its
+/// own in a header; bytes behind the end are not looked at.
+#[test]
+fn a_cut_jpg_is_refused() {
+    let img = image::DynamicImage::ImageLumaA8(drawn(200, 200, |x, y| {
+        (x - 100.0).hypot(y - 100.0) < 60.0
+    }))
+    .to_rgb8();
+    let mut out = Cursor::new(Vec::new());
+    img.write_to(&mut out, image::ImageFormat::Jpeg).unwrap();
+    let plain = out.into_inner();
+    let mut preview = vec![0xFF, 0xD8, 0xFF, 0xE5, 0, 10];
+    preview.extend([0xFF, 0xDA, 0, 2, 7, 7, 0xFF, 0xD9]);
+    preview.extend(&plain[2..]);
+    for whole in [plain, preview] {
+        assert!(read(&whole).is_ok());
+        for n in 0..whole.len() {
+            assert!(read(&whole[..n]).is_err(), "{n} of {} bytes", whole.len());
+        }
+        let why = read(&whole[..whole.len() * 3 / 4]).unwrap_err();
+        assert!(why.contains("not complete"), "{why}");
+        let mut longer = whole;
+        longer.extend(*b"more");
+        assert!(read(&longer).is_ok());
+    }
+}
+
+/// A picture over [`GRID`] whose size is no multiple of a cell ends where the picture ends.
+#[test]
+fn a_picture_that_fills_no_whole_cells_keeps_its_size() {
+    for (w, h) in [(3001, 1001), (2049, 1025), (1500, 2999), (20_000, 21)] {
+        let mut o = options(mm(100.0));
+        o.min_line = 0;
+        let art = cells(&drawn(w, h, |_, _| true)).trace(&o);
+        let pts = &art.areas[0].outer;
+        for (max, size) in [
+            (pts.iter().map(|p| p.x).max(), art.width),
+            (pts.iter().map(|p| p.y).max(), art.height),
+            (pts.iter().map(|p| -p.x).max(), art.width),
+            (pts.iter().map(|p| -p.y).max(), art.height),
+        ] {
+            let off = (max.unwrap() - size / 2).abs();
+            assert!(off < mm(0.001), "{w} × {h}: {off}");
+        }
+        // a line in the middle stays in the middle
+        let half = f64::from(w) / 2.0;
+        let art = cells(&drawn(w, h, |x, _| x < half)).trace(&o);
+        let right = art.areas[0].outer.iter().map(|p| p.x).max().unwrap();
+        assert!(
+            right.abs() < mm(100.0) / i64::from(w) * 2,
+            "{w} × {h}: {right}"
+        );
+    }
+}
+
 /// The distances the thin-line filter works with, against the plain definition.
 #[test]
 fn distances_are_exact() {
