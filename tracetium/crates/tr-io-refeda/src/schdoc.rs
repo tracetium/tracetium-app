@@ -773,11 +773,11 @@ pub mod new {
         }
         object(0, p)
     }
-    /// Bus (record 26): the wire record with the bus line width (2 = medium) – no corpus instance; RefEDA-opens
-    /// check pending.
+    /// Bus (record 26): the key set of the wire record, line width 1 (small) like a new bus of the reference tool
+    /// (measured in 26.10.1).
     pub fn bus(points: &[Point]) -> SchObject {
         let mut p = base(26);
-        p.set("LineWidth", "2");
+        p.set("LineWidth", "1");
         p.set("Color", "8388608");
         p.set("UniqueID", unique_id(fresh_seed()));
         p.set("LocationCount", points.len().to_string());

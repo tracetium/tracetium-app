@@ -553,7 +553,7 @@ pub struct SheetPlaceDefaults {
     pub power_port: String,
     pub text: String,
     /// Place › Wire / Place › Bus line width (slice 6): 0 Smallest, 1 Small, 2 Medium, 3 Large – RefEDA defaults
-    /// Small for wires, Medium for buses.
+    /// Small for both (measured in 26.10.1).
     pub wire_width: u8,
     pub bus_width: u8,
     /// Place › Sheet Symbol (slice 6): Designator (sheet name) and File Name; `None` = the automatic Sheet<n> /
@@ -628,7 +628,7 @@ impl Default for SheetPlaceDefaults {
             off_sheet_style: tr_render::off_sheet::STYLES[0].0,
             text: "Text".into(),
             wire_width: 1,
-            bus_width: 2,
+            bus_width: 1,
             sheet_name: None,
             sheet_file: None,
             entry: None,
