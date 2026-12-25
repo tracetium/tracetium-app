@@ -3640,6 +3640,7 @@ dependencies = [
 name = "tr-check"
 version = "0.8.0"
 dependencies = [
+ "cfb",
  "serde",
  "serde_json",
  "tr-geom",

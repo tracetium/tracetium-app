@@ -3,10 +3,12 @@
 //! (measured in 26.10.1). A board without regions – not from such a file, or its outline was edited since – has its
 //! outline as the edge.
 use crate::boolean::{self, Shapes, GRID};
-use crate::dist::{core_dist, point_in_rings, Core, CoreKind};
+use crate::check::short_of;
+use crate::dist::{core_dist, core_witness, point_in_rings, Core, CoreKind};
 use crate::index::ObjId;
-use crate::model::{ring_of, CONTOUR_TOL, OUTLINE_SLITS};
+use crate::model::{core_point, ring_of, EdgeChecker, CONTOUR_TOL, OUTLINE_SLITS};
 use crate::shape::{Coord, Pt};
+use tr_model::edge_clearance::EdgeGaps;
 use tr_model::{Board, Contour};
 
 /// Adjacent board regions of one board share their edge, each with its own rounded corners: gaps and overlaps up to
@@ -57,6 +59,83 @@ impl BoardEdge {
                 best
             }
         })
+    }
+}
+
+/// An edge of the board something is too close to.
+pub struct ShortEdge {
+    /// [`crate::model::OUTLINE_ID`] or the id of the cut-out.
+    pub edge: ObjId,
+    /// 0 for what crosses the edge or lies outside the board or in a cut-out.
+    pub actual: f64,
+    pub required: Coord,
+    pub at: Pt,
+}
+
+impl EdgeChecker {
+    /// Is `id` one of the cut-outs?
+    pub fn is_edge(&self, id: ObjId) -> bool {
+        self.edges.iter().any(|e| e.id == id)
+    }
+
+    /// The edges `c` is closer to than `need`, on the wrong side of, or across. `slack` = how far the gap may be
+    /// short of the limit. The gap of `text` is measured from the centre line of its strokes less their whole
+    /// width, not half of it, as RefEDA does (measured: 24 mil reported where 27 are free).
+    pub fn short_edges(
+        &self,
+        c: &Core,
+        text: bool,
+        need: EdgeGaps,
+        slack: impl Fn() -> Coord,
+    ) -> Vec<ShortEdge> {
+        use rstar::AABB;
+        let ink = if text { c.r } else { 0.0 };
+        let bb = c.bbox().inflate(need.max() + ink.ceil() as Coord);
+        let env = AABB::from_corners(
+            [bb.min.x as f64, bb.min.y as f64],
+            [bb.max.x as f64, bb.max.y as f64],
+        );
+        let near: std::collections::BTreeSet<usize> = self
+            .tree
+            .locate_in_envelope_intersecting(env)
+            .map(|s| s.data as usize)
+            .collect();
+        let rep = core_point(c);
+        let mut out = Vec::new();
+        for (k, edge) in self.edges.iter().enumerate() {
+            let is_outline = Some(k) == self.outline_k;
+            let limit = if is_outline {
+                need.outline
+            } else {
+                need.cutout
+            };
+            let Some(required) = limit else { continue };
+            let mut short = |actual: f64, at: Pt| {
+                out.push(ShortEdge {
+                    edge: edge.id,
+                    actual,
+                    required,
+                    at,
+                })
+            };
+            let wrong_side = edge.contains(rep) != is_outline;
+            if !near.contains(&k) {
+                // no edge within reach: entirely inside or outside this contour
+                if wrong_side {
+                    short(0.0, rep);
+                }
+                continue;
+            }
+            let (distance, line) = edge.nearest(c);
+            let gap = distance - c.r;
+            // copper crossing the outline / sitting in a cut-out counts as 0
+            if gap <= 0.0 || wrong_side {
+                short(0.0, core_witness(c, line));
+            } else if short_of(gap - ink, required, slack() + edge.slack) {
+                short((gap - ink).max(0.0), core_witness(c, line));
+            }
+        }
+        out
     }
 }
 

@@ -8,6 +8,7 @@
 mod common;
 
 mod batch;
+mod board_edge_kinds;
 mod board_edge_regions;
 mod clearance_matrix;
 mod copper_options;
@@ -22,7 +23,9 @@ mod pad_options;
 mod padexit;
 mod report;
 mod rule_limit_rounding;
+mod rule_scope_reference;
 mod ruleset;
 mod shared_geometry;
+mod spacing_reference;
 mod surface;
 mod violation_message_precision;
