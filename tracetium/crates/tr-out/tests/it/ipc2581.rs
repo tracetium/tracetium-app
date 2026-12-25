@@ -2,6 +2,7 @@
 //! (tests/ipc2581_check.py), and optional XSD validation (lxml) when `TR_OUT_IPC2581_XSD` names a local schema.
 //! Skipped when python3 + gerbonara are missing, unless TR_OUT_REQUIRE_GERBONARA=1.
 
+use crate::image_compare::{every_damage_is_noticed, run_check};
 use std::process::Command;
 
 use tr_out::assembly::{pick_and_place_csv, PnpOptions};
@@ -30,6 +31,8 @@ fn ipc2581_matches_gerber_set() {
     let (board, variant) = synth_board_variant(11, 6, 3000);
     assert!(!variant.not_fitted.is_empty());
     check(&board, &variant, "ipc2581");
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("ipc2581");
+    every_damage_is_noticed("ipc2581_check.py", &dir);
     // every TH pad "remove unused": the document must follow the reduced inner copper
     let flagged = tr_out::synth::with_unused_inner_removed(board);
     assert!((1..5).any(|i| !tr_out::unused::removed_on_layer(&flagged, i).is_empty()));
@@ -147,20 +150,7 @@ fn run(
     };
     let doc = ipc2581(board, variant, &opts);
     std::fs::write(dir.join("ipc2581.xml"), &doc.bytes).unwrap();
-    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/ipc2581_check.py");
-    let out = Command::new("python3")
-        .arg("-I")
-        .arg(script)
-        .arg(&dir)
-        .output()
-        .unwrap();
-    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
-    if !out.status.success() {
-        return Err(format!(
-            "{stdout}\n{}",
-            String::from_utf8_lossy(&out.stderr)
-        ));
-    }
+    let stdout = run_check("ipc2581_check.py", &dir)?;
     eprintln!("{stdout}");
     if let Ok(xsd) = std::env::var("TR_OUT_IPC2581_XSD") {
         xsd_check(&xsd, &dir.join("ipc2581.xml"));
@@ -183,7 +173,12 @@ fn check_fields(stdout: &str) {
         "pad extents must be exercised"
     );
     assert!(field("objects=") > 5000);
-    assert!(field("layers=") >= 17);
+    // pours are compared by area (Gerber: outline with clear holes, document: one contour)
+    assert!(field("area_rows=") > 5000);
+    // 6 copper, 2 mask, 2 paste, 2 silk layers and 3 drill guides. The older number 17 does not fit the layers the
+    // document has: one drill guide per layer pair, plated and unplated holes together, and the outline in `Profile`.
+    // The script checks that every drill file and board layer of the Gerber set was compared with a layer.
+    assert_eq!(field("layers="), 15);
 }
 
 fn xsd_check(xsd: &str, xml: &std::path::Path) {

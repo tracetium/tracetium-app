@@ -2,14 +2,15 @@
 parsed by gerbonara (Apache-2.0), its graphic primitives are flattened and filled with Pillow in the same pixel
 grid, and the two images are compared.  Both readers are used only as black boxes in tests.
 
-usage: pygerber_check.py <dir> <dpmm> [<file for pygerber>=<file for gerbonara> ...]
+usage: pygerber_check.py <dir> <dpmm>[:<tolerance>] [<file for pygerber>=<file for gerbonara> ...]
        Without pairs every *.gbr in <dir> is checked against itself.  A pair renders the first file with pygerber
        and the second with gerbonara (the mutation test uses it to prove the comparison is sensitive).
 
 stdout, one line per file:
   <name> <pg_minx> <pg_miny> <pg_maxx> <pg_maxy> <gb_minx> <gb_miny> <gb_maxx> <gb_maxy> <pg_dark> <gb_dark> <bad>
-bad = pixels dark in one image whose 2-pixel neighbourhood is not dark in the other (edge rounding of the two
-rasterisers is up to ~1 px; anything beyond that is a real geometric difference).
+bad = pixels dark in one image without a dark pixel of the other within the tolerance (2 pixels unless given). The two
+rasterisers round edges by up to ~1 px. On top of that pygerber cuts the size of a flash down to whole pixels and
+snaps its place: the straight edge of a rectangle ends up to 2.5 px early, at any resolution (`quirk_check`).
 """
 
 import io
@@ -39,7 +40,7 @@ SCHEME = ColorScheme(
     clear_region_color=BLACK,
     solid_region_color=WHITE,
 )
-TOL = 2  # pixels
+TOL = 2  # pixels, without a tolerance on the command line
 
 
 def dilate(a, r):
@@ -264,11 +265,11 @@ def register(a, b):
     return best[1]
 
 
-def check(pg_path, gb_path, dpmm):
+def check(pg_path, gb_path, dpmm, tol=TOL):
     a, pg_box = pg_render(pg_path, dpmm)
     b, gb_box = gb_render(gb_path, dpmm, pg_box, a.shape)
     b = register(a, b)
-    bad = int(np.count_nonzero(a & ~dilate(b, TOL)) + np.count_nonzero(b & ~dilate(a, TOL)))
+    bad = int(np.count_nonzero(a & ~dilate(b, tol)) + np.count_nonzero(b & ~dilate(a, tol)))
     vals = [*pg_box, *gb_box]
     print(Path(gb_path).name, *(f"{v:.4f}" for v in vals), int(a.sum()), int(b.sum()), bad, flush=True)
 
@@ -276,7 +277,7 @@ def check(pg_path, gb_path, dpmm):
 def quirk_check():
     """Canonical file: region (0,0) -> G03 arc centre (0,2) -> (0,4) -> back.  By the spec the arc bulges to +X.
     Prints `quirk <raw ok> <adapted ok>` for region arcs, then for rotated macro circles; the Rust test expects
-    `quirk 0 1 0 1` (region arcs, rotated macro circles) (if a future pygerber
+    `quirk 0 1 0 1 1` (region arcs, rotated macro circles, short edges of rectangle flashes) (if a future pygerber
     fixes the bug this fails and the adapter must go)."""
     src = ("%FSLAX46Y46*%\n%MOMM*%\n%LPD*%\nG75*\nG36*\nX0Y0D02*\nG03X0Y4000000I0J2000000D01*\nG01*\n"
            "X0Y0D01*\nG37*\nM02*\n")
@@ -303,6 +304,19 @@ def quirk_check():
 
         # spec: circle at (1, 0) rotated 90° about the macro origin -> centre (0, 1)
         res.append(int(px(0, 1) and not px(1, 0)))
+    # flashes of a 2.526 x 8.343 mm rectangle at places a fraction of a pixel apart: where does the right edge end?
+    short = []
+    for dpmm in (20, 30):
+        for k in range(12):
+            x = 5 + k * 0.0137
+            rect = ("%FSLAX46Y46*%\n%MOMM*%\n%ADD10R,2.526X8.343*%\n%ADD11C,0.01*%\nD11*\nX-5000000Y-5000000D03*\n"
+                    f"X15000000Y15000000D03*\nD10*\nX{round(x * 1e6)}Y5000000D03*\nM02*\n")
+            img, box = pg_render_text(rect, dpmm)
+            row = np.nonzero(img[int((box[3] - 5) * dpmm)])[0]
+            short.append((x + 1.263 - box[0]) * dpmm - (row.max() + 1))
+    # more than 2 px at both resolutions, never more than 3: this is what the tolerance of the test rests on
+    n = len(short) // 2
+    res.append(int(max(short[:n]) > 2 and max(short[n:]) > 2 and max(short) <= 3))
     print("quirk", *res, flush=True)
 
 
@@ -311,15 +325,16 @@ def main():
         quirk_check()
         return
     root = Path(sys.argv[1])
-    dpmm = int(sys.argv[2])
+    dpmm, _, tol = sys.argv[2].partition(":")
+    dpmm, tol = int(dpmm), int(tol or TOL)
     pairs = sys.argv[3:]
     if pairs:
         for p in pairs:
             x, y = p.split("=")
-            check(root / x, root / y, dpmm)
+            check(root / x, root / y, dpmm, tol)
     else:
         for f in sorted(root.glob("*.gbr")):
-            check(f, f, dpmm)
+            check(f, f, dpmm, tol)
 
 
 main()

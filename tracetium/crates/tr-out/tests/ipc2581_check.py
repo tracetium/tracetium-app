@@ -5,17 +5,22 @@ Usage: python3 -I ipc2581_check.py <dir>   (dir holds ipc2581.xml, the Gerber/dr
 1. XML well-formed (stdlib parser), root namespace + revision.
 2. Reference integrity: every LayerRef / layerRef / StandardPrimitiveRef / LineDescRef / packageRef / StepRef /
    BomRef / PinRef / Span resolves; Content lists exactly the CadData layers.
-3. Geometry: per layer, pads / lines / arcs / contours of the IPC-2581 LayerFeature equal the objects gerbonara
-   (Apache-2.0, independent reader) reads from the matching Gerber / Excellon file - counts and exact nm sums.
+3. Geometry: per layer, pads / lines / arcs / contours of the IPC-2581 LayerFeature against the objects gerbonara
+   (Apache-2.0, independent reader) reads from the matching Gerber file: equal objects, and equal area where the two
+   formats use other objects for the same copper (image_compare.py). Drill layers: counts and exact nm sums.
 4. Components: positions and rotations equal pick_place.csv (+ Datum); every package pin transformed by its
    component's Xform lands on that component's pad (PinRef) on the component layer (<= 2 um).
 5. BOM: every RefDes is a component; quantities add up; populate=false exactly for parts missing from the PnP.
 Prints 'OK <summary>' or the list of problems (exit 1).
 """
-import sys, pathlib, csv, math, warnings
+import sys, pathlib, csv, math, re, warnings
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(pathlib.Path(__file__).parent))
 import xml.etree.ElementTree as ET
 warnings.simplefilter("ignore")
 from gerbonara import GerberFile, ExcellonFile
+from gerbonara.utils import MM
+import image_compare
 
 NS = "{http://webstds.ipc.org/2581}"
 d = pathlib.Path(sys.argv[1])
@@ -134,6 +139,34 @@ def ipc_stats(lf):
                     s["region"] += 1; s["region_pts"] += len(pts); s["sum"] += sum(x + y for x, y in pts)
     return s
 
+def is_fill(o):
+    # a copper fill is a flash in the Gerber file (function Conductor / NonConductor, no pad or via) and a contour here
+    f = dict(o.aperture.attrs or {}).get(".AperFunction")
+    return type(o).__name__ == "Flash" and bool(f) and f[0] in ("Conductor", "NonConductor")
+
+def ipc_objects(lf):
+    out = []
+    for st in lf.findall(T("Set")) if lf is not None else []:
+        dark = st.get("polarity") != "NEGATIVE"
+        for p in st.findall(T("Pad")):
+            loc = p.find(T("Location")); out.append(("F", nm(loc.get("x")), nm(loc.get("y")), dark))
+        for f in st.findall(T("Features")):
+            for e in f:
+                t = e.tag.replace(NS, "")
+                w = lines[e.find(T("LineDescRef")).get("id")] if t in ("Line", "Arc") else 0
+                at = lambda *ks: tuple(nm(e.get(k)) for k in ks)
+                if t == "Line": out.append(("L", *at("startX", "startY", "endX", "endY"), w, dark))
+                elif t == "Arc": out.append(("A", *at("startX", "startY", "endX", "endY", "centerX", "centerY"), e.get("clockwise") == "true", w, dark))
+                elif t == "Contour":
+                    pts = []
+                    for q in e.find(T("Polygon")):
+                        v = (nm(q.get("x")), nm(q.get("y")))
+                        if q.get("centerX") is None: pts.append(v)
+                        else: pts += image_compare.flat_arc(pts[-1], v, (nm(q.get("centerX")), nm(q.get("centerY"))), q.get("clockwise") == "true")
+                    out.append(("R", [pts[:-1] if pts[0] == pts[-1] else pts], dark))
+                else: err(f"unexpected feature {t}")
+    return out
+
 def gb_stats(path):
     s = dict(flash=0, line=0, arc=0, arc_cw=0, region=0, region_pts=0, sum=0, clear=0)
     f = (ExcellonFile if path.suffix == ".drl" else GerberFile).open(path)
@@ -168,7 +201,6 @@ def prim_extent(e, rot):
         pts = [(float(q.get("x")), float(q.get("y"))) for q in e.find(T("Polygon"))]
         xs, ys = [q[0] for q in pts], [q[1] for q in pts]; return (max(xs) - min(xs), max(ys) - min(ys))
     raise ValueError(t)
-from gerbonara.utils import MM
 def pad_boxes_ipc(lf):
     out = {}
     if lf is None: return out
@@ -182,7 +214,7 @@ def pad_boxes_ipc(lf):
 def pad_boxes_gb(path):
     out = {}
     for o in GerberFile.open(path).objects:
-        if type(o).__name__ == "Flash":
+        if type(o).__name__ == "Flash" and not is_fill(o):
             (x0, y0), (x1, y1) = o.bounding_box(MM)
             out.setdefault((nm(o.x), nm(o.y)), []).append((x1 - x0, y1 - y0))
     return out
@@ -198,13 +230,14 @@ for lname in layers:
             if abs(w1 - w2) > 0.002 or abs(h1 - h2) > 0.002:
                 err(f"{lname} pad at {k}: ipc extent ({w1:.4f},{h1:.4f}) gerber ({w2:.4f},{h2:.4f})")
 
-checked = 0; objects = 0
+checked = objects = area_rows = 0; compared = set()
 for lname, l in layers.items():
     g = gerber_name(lname, ncu)
     if g is None: continue
     if isinstance(g, list):
         # drill guide: union of the drill files of the pair; plating split checked via platingStatus
         files = [d / x for x in g if (d / x).exists()]
+        compared.update(p.name for p in files)
         if not files and feats.get(lname) is not None: err(f"no drill file {g} for {lname}"); continue
         a, b = ipc_stats(feats.get(lname)), dict(flash=0, line=0, arc=0, arc_cw=0, region=0, region_pts=0, sum=0, clear=0)
         for p in files:
@@ -220,11 +253,19 @@ for lname, l in layers.items():
         continue
     path = d / g
     if not path.exists(): err(f"no file {g} for {lname}"); continue
+    compared.add(g)
     a, b = ipc_stats(feats.get(lname)), gb_stats(path)
     if l.get("layerFunction") == "BOARD_OUTLINE" and feats.get(lname) is None:
         err("outline layer without features")
-    if a != b: err(f"{lname} vs {g}: ipc {a} gerbonara {b}")
+    # pours and fills are the objects with two forms, on copper only
+    why, scanned = image_compare.compare(
+        ipc_objects(feats.get(lname)), image_compare.gerber_objects(path, is_fill), "R" if g.startswith("copper_") else "")
+    if why: err(f"{lname} vs {g}: {why}; ipc {a} gerbonara {b}")
+    area_rows += scanned
     checked += 1; objects += a["flash"] + a["line"] + a["arc"] + a["region"]
+# no layer of the board and no drill file may be missing in the document
+for p in sorted(d.iterdir()):
+    if re.fullmatch(r"(copper|mask|paste|silk)_\w+\.gbr|drill_\w+\.drl", p.name) and p.name not in compared: err(f"{p.name}: no layer of the document has it")
 # profile polygon vs profile Gerber strokes: vertex count = stroke count
 prof = step.find(T("Profile"))
 nsteps = sum(len(p) - 1 for p in list(prof))
@@ -290,4 +331,4 @@ if seen != set(comps): err("BOM does not cover every component")
 if errs:
     print("\n".join(errs)); sys.exit(1)
 print(f"OK layers={checked} objects={objects} components={len(comps)} packages={len(packages)} "
-      f"pin_checks={pin_checks} pad_box_checks={pad_box_checks} prims={len(prims)} lines={len(lines)} bom_items={len(bom.findall(T('BomItem')))}")
+      f"pin_checks={pin_checks} pad_box_checks={pad_box_checks} area_rows={area_rows} prims={len(prims)} lines={len(lines)} bom_items={len(bom.findall(T('BomItem')))}")
