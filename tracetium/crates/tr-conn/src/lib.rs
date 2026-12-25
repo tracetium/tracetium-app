@@ -973,7 +973,7 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
     }
     // bus runs (positional buses): per run the bus-named things on it as (instance whose labels carry the members,
     // member names in order, design-wide)
-    let mut bus_runs: Vec<Vec<BusPort>> = Vec::new();
+    let mut bus_runs: Vec<BusRun> = Vec::new();
     // Q-044: the placed parts in compile order – (physical designator, instance, component object)
     let mut placed: Vec<(String, usize, SchId)> = Vec::new();
     // nodes of wires and net identifiers: a pin whose net holds none of them and no other pin touches nothing
@@ -1002,6 +1002,8 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
     let mut net_objects: Vec<(usize, usize, SchId)> = Vec::new();
     let mut pin_objects: Vec<(usize, usize, SchId, String, Vec<String>)> = Vec::new();
     let mut bus_objects: Vec<(usize, SchId, std::rc::Rc<Vec<String>>)> = Vec::new();
+    // the same for the buses of KiCad: the nodes of the members
+    let mut bus_nodes: Vec<(usize, SchId, std::rc::Rc<Vec<usize>>)> = Vec::new();
     for ii in 0..insts.len() {
         let si = insts[ii].sheet;
         let s = &sheets[si];
@@ -1424,10 +1426,11 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
         // one node per (placement, member name), tied to the labels of that name there
         let mut member: HashMap<(usize, String), usize> = HashMap::new();
         for run in &bus_runs {
-            let width = run.iter().map(|p| p.members.len()).max().unwrap_or(0);
+            let width = run.ports.iter().map(|p| p.members.len()).max().unwrap_or(0);
+            let mut here = Vec::new();
             for k in 0..width {
                 let mut first: Option<usize> = None;
-                for port in run {
+                for port in &run.ports {
                     let Some(name) = port.members.get(k) else {
                         continue;
                     };
@@ -1436,6 +1439,9 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
                         .or_insert_with(|| d.add());
                     if port.global {
                         join.entry(format!("pwr:{name}")).or_default().push(n);
+                    }
+                    if !port.pin {
+                        here.push(n);
                     }
                     if opts.kicad_names.is_some() && !port.pin {
                         // a member of a labelled bus is named like a label of that name on the bus's sheet
@@ -1464,6 +1470,9 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
                     }
                 }
             }
+            let here = std::rc::Rc::new(here);
+            let objects = run.objects.iter().map(|o| (run.inst, *o, here.clone()));
+            bus_nodes.extend(objects);
         }
         for ((inst, name), n) in &member {
             if let Some(v) = labels_at.get(&(*inst, name.clone())) {
@@ -1863,15 +1872,21 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
             bus: false,
         });
     }
-    for (ii, object, members) in bus_objects {
+    let labelled = bus_objects.into_iter().map(|(ii, object, members)| {
+        let nodes = members
+            .iter()
+            .filter_map(|m| labels_at.get(&(ii, m.clone())))
+            .flatten()
+            .copied();
+        (ii, object, std::rc::Rc::new(nodes.collect::<Vec<_>>()))
+    });
+    for (ii, object, nodes) in labelled.chain(bus_nodes) {
         let mut nets: Vec<String> = Vec::new();
-        for m in members.iter() {
-            for n in labels_at.get(&(ii, m.clone())).into_iter().flatten() {
-                if let Some(name) = name_of_root.get(&d.find(*n)) {
-                    if !nets.contains(name) {
-                        nets.push(name.clone());
-                    }
-                }
+        let mut seen = HashSet::new();
+        for r in nodes.iter().map(|n| d.find(*n)) {
+            // a member without a pin anywhere is no net
+            if pins_in_root.contains_key(&r) && seen.insert(r) {
+                nets.extend(name_of_root.get(&r).cloned());
             }
         }
         nl.links.push(cross::SheetLink {
@@ -2174,7 +2189,14 @@ mod rule_compare;
 pub mod same_name;
 pub mod sync;
 
-/// Elements of a bus name (`D[0..7]` → D0 … D7, `A[3..1]` → A3, A2, A1); `None` for a plain net name.
+/// A run of connected bus lines of one sheet placement.
+struct BusRun {
+    inst: usize,
+    /// The bus lines and the bus entries on them.
+    objects: Vec<SchId>,
+    ports: Vec<BusPort>,
+}
+
 /// One bus-named thing on a run of bus lines.
 struct BusPort {
     /// The placement whose net labels carry the member names.
@@ -2320,7 +2342,7 @@ pub fn kicad_bus_members(
 
 /// The runs of connected bus lines of one sheet placement with the bus-named things on each (see
 /// [`Options::positional_buses`]). Bus lines join where their end points meet or a junction lies on both.
-fn kicad_bus_runs(sh: &Sheet, ii: usize, inst: &Inst, opts: &Options) -> Vec<Vec<BusPort>> {
+fn kicad_bus_runs(sh: &Sheet, ii: usize, inst: &Inst, opts: &Options) -> Vec<BusRun> {
     let buses: Vec<&SchObject> = sh
         .live()
         .filter(|o| o.kind == SchKind::Bus && o.points.len() >= 2)
@@ -2443,9 +2465,26 @@ fn kicad_bus_runs(sh: &Sheet, ii: usize, inst: &Inst, opts: &Options) -> Vec<Vec
             run.extend(here);
         }
     }
-    runs.into_values().collect()
+    let mut objects: HashMap<usize, Vec<SchId>> = HashMap::new();
+    for (i, b) in buses.iter().enumerate() {
+        objects.entry(g.find(i)).or_default().push(b.id);
+    }
+    for e in sh.of_kind(SchKind::BusEntry) {
+        let hit = |p: Point| (0..buses.len()).find(|&i| on(buses[i], p));
+        if let Some(i) = hit(e.location).or_else(|| e.corner.and_then(hit)) {
+            objects.entry(g.find(i)).or_default().push(e.id);
+        }
+    }
+    runs.into_iter()
+        .map(|(root, ports)| BusRun {
+            inst: ii,
+            objects: objects.remove(&root).unwrap_or_default(),
+            ports,
+        })
+        .collect()
 }
 
+/// Elements of a bus name (`D[0..7]` → D0 … D7, `A[3..1]` → A3, A2, A1); `None` for a plain net name.
 pub fn bus_elements(name: &str) -> Option<Vec<String>> {
     let (prefix, rest) = name.split_once('[')?;
     let inner = rest.strip_suffix(']')?;

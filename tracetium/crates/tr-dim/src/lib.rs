@@ -91,7 +91,7 @@ pub struct Style {
     pub arrow_size: Coord,
     /// `ARROWLENGTH`: length of the line behind an outside head.
     pub arrow_length: Coord,
-    /// `ARROWLINEWIDTH`: width of the heads and of the dimension line.
+    /// `ARROWLINEWIDTH`: width of the heads and of the dimension line or arc.
     pub arrow_line_width: Coord,
     /// `EXTENSIONOFFSET`: how far an extension line runs beyond the dimension line.
     pub extension_offset: Coord,
@@ -208,22 +208,20 @@ pub enum Finding {
     ShortLineWithTrueType,
     /// The text is wider than the space between the arrows: the gap in the line may be elsewhere.
     TextWiderThanSpace,
-    /// A horizontal text on a line that is not horizontal: the gap in the line was not measured.
+    /// A horizontal text on a line of a slope below 30 degrees, or one so narrow that the line leaves its box
+    /// sideways: the gap in the line was not measured.
     HorizontalTextOnTiltedLine,
     /// A stored text place in a kind where the lines around it were not measured.
     ManualText,
     /// The record asks for a stored text place but holds none: the text is left out.
     ManualTextMissing,
-    /// Arrow and extension lines have different widths; which one the dimension line takes was not measured.
-    DimensionLineWidth,
     /// A text with a prefix was not measured.
     PrefixText,
     /// More decimals than a record can ask for; the text has five.
     Precision,
-    /// The numbering of the four sectors was not measured beyond "neighbours differ by one".
-    SectorNumbering,
-    /// The extension lines of an angular dimension were not measured and are left out.
-    AngularExtensionLines,
+    /// The arc of an angular dimension passes so close to a measured point that the extension line there was not
+    /// measured.
+    ArcNearPoint,
     /// Angular dimensions with a radius below 300 mil were not compared.
     SmallRadius,
     /// The lines behind outside heads are longer than the circle allows.
@@ -232,8 +230,6 @@ pub enum Finding {
     LeaderShape,
     /// The dot of a leader was not measured; an arrow head is drawn.
     LeaderDot,
-    /// A datum value on the negative side of the first point: its sign was not measured.
-    DatumSide,
     /// A datum point lies on the text row, so its line has no direction: line and text are left out.
     DatumPointOnRow,
 }
@@ -282,11 +278,5 @@ impl Style {
             self.extension_line_width,
             self.extension_pick_gap,
         ])
-    }
-
-    fn note_line_width(&self, out: &mut Drawing) {
-        if self.arrow_line_width != self.extension_line_width {
-            out.note(Finding::DimensionLineWidth);
-        }
     }
 }

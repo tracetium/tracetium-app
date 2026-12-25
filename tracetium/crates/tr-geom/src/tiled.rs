@@ -39,7 +39,7 @@ pub struct Tile {
 }
 
 fn rect_shapes_rot(r: [Pt; 4]) -> Shapes {
-    vec![vec![r.iter().map(|p| boolean::ip(*p)).collect()]]
+    vec![vec![crate::range::grown_ring(r.to_vec())]]
 }
 
 /// Spokes of one thermal relief: asked for vs actually connected.
