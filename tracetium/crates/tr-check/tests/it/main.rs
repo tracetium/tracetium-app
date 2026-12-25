@@ -26,6 +26,7 @@ mod padexit;
 mod past_outline;
 mod report;
 mod rule_limit_rounding;
+mod rule_limit_saved;
 mod rule_scope_reference;
 mod ruleset;
 mod shared_geometry;
