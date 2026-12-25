@@ -113,6 +113,16 @@ pub(crate) fn cp1252_encode(c: char) -> Option<u8> {
     (0x80u8..0xA0).find(|&b| cp1252(b) == c)
 }
 
+/// Can a text that a record holds as Windows-1252 bytes only (a pad designator) have the character `c`?
+pub fn in_code_page(c: char) -> bool {
+    c != '\0' && cp1252_encode(c).is_some()
+}
+
+/// The text of Windows-1252 bytes.
+pub(crate) fn cp1252_text(bytes: &[u8]) -> String {
+    bytes.iter().map(|&b| cp1252(b)).collect()
+}
+
 /// Serialise properties as a text record (u32 header, `|K=V…` payload, NUL). Values that Windows-1252 cannot hold are
 /// written as `?` plus a `%UTF8%K` copy in UTF-8 (the form the reader merges back).
 pub fn write_text_record(p: &Props) -> Vec<u8> {

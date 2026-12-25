@@ -1301,7 +1301,7 @@ pub fn read_pcbdoc_mapped(
         }
         let name = blocks[0]
             .get(1..)
-            .map(|s| s.iter().map(|&b| b as char).collect::<String>())
+            .map(crate::records::cp1252_text)
             .unwrap_or_default();
         let g = blocks[4];
         let h = head(g);

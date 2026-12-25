@@ -26,6 +26,7 @@ mod new_dimension;
 mod new_library_bytes;
 mod new_object_defaults;
 mod outjob;
+mod pad_names;
 mod pad_via_mask_records;
 mod pad_via_masks_round_trip;
 mod paste_switch;
