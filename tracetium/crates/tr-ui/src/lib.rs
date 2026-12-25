@@ -13,15 +13,20 @@ pub mod annotate;
 pub mod arrange;
 pub mod assembly_3d;
 pub mod assembly_bom;
+pub mod assembly_cables;
 pub mod assembly_canvas;
 pub mod assembly_cmds;
 pub mod assembly_collide;
 pub mod assembly_doc;
+pub mod assembly_harness;
+pub mod assembly_harness_edit;
 pub mod assembly_import;
 pub mod assembly_job;
 pub mod assembly_mate;
 mod assembly_open_board;
+pub mod assembly_parts;
 pub mod assembly_props;
+pub mod assembly_route;
 pub mod assembly_step;
 pub mod autosave;
 pub mod backannot;
@@ -1919,6 +1924,8 @@ pub struct TracetiumApp {
     /// Its Browse… (set by the binary, same contract as `was_picker`) and why that is off.
     pub image_picker: Option<FilePicker>,
     pub(crate) image_picker_unavailable: Option<String>,
+    /// Assembly › Add Mechanical Part… › Browse… (set by the binary, same contract as `was_picker`).
+    pub part_picker: Option<FilePicker>,
     /// Design › Update PCB Document / Import Changes: the open Engineering Change Order window (Q-044).
     pub eco: Option<eco::EcoDialog>,
     /// Project › Show Differences…: the open Differences window (Q-050).
@@ -2123,6 +2130,7 @@ impl TracetiumApp {
             place_image: None,
             image_picker: None,
             image_picker_unavailable: None,
+            part_picker: None,
             eco: None,
             differences: None,
             differences_choose: None,
@@ -4719,7 +4727,7 @@ impl TracetiumApp {
         let Some(d) = self.assembly_docs.get_mut(key) else {
             return false;
         };
-        let Some(id) = d.selected else {
+        let Some(id) = d.selected_board() else {
             return false;
         };
         d.cancel_rename();
@@ -4927,13 +4935,14 @@ impl TracetiumApp {
         let Some(d) = self.assembly_docs.get_mut(key) else {
             return false;
         };
-        match d.save() {
-            Ok(()) => true,
-            Err(e) => {
-                self.messages.push(e);
-                false
-            }
+        if let Err(e) = d.save() {
+            self.messages.push(e);
+            return false;
         }
+        for (_, other) in self.assembly_docs.iter_mut().filter(|(k, _)| *k != key) {
+            other.harness_saved_elsewhere();
+        }
+        true
     }
 
     /// Q-215 ph2: the keys of a focused assembly tab – Ctrl+S (save; a designator being edited is committed first),
@@ -4961,10 +4970,9 @@ impl TracetiumApp {
         }
         // from the Properties panel: Ctrl+F4 is not the tab's, Ctrl+Z / Ctrl+Y stay with a text field being typed in
         let on_tab = self.focused_assembly().is_some();
-        let editing = self
-            .assembly_docs
-            .get(&k)
-            .is_some_and(|d| d.rename.is_some() || (!on_tab && ui.ctx().text_edit_focused()));
+        let editing = self.assembly_docs.get(&k).is_some_and(|d| {
+            d.rename.is_some() || d.typing_in_harness() || (!on_tab && ui.ctx().text_edit_focused())
+        });
         let (save, close, undo, redo) = ui.input_mut(|i| {
             use egui::Modifiers as M;
             let mut s = false;

@@ -535,6 +535,7 @@ mod tests {
         "was_picker",
         "was_picker_unavailable",
         "image_picker",
+        "part_picker",
         "image_picker_unavailable",
         "assembly_picker_unavailable",
         "folder_picker_unavailable",

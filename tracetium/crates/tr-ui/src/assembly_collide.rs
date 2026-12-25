@@ -86,7 +86,7 @@ pub struct Setup {
     mated: BTreeSet<(Thing, Thing)>,
 }
 
-fn place(t: &Transform) -> Place {
+pub(crate) fn place(t: &Transform) -> Place {
     let o = t.origin.map(|v| v as f64 / UNITS_PER_MM as f64);
     Place {
         r: t.rotation
@@ -271,10 +271,12 @@ fn collisions(found: BTreeMap<(Thing, Thing), Overlap>) -> Vec<Collision> {
     v
 }
 
-/// `MB1 U3`, or `MB1` for the board itself.
+/// `MB1 U3`, `MB1 board` for the board itself, `Chassis` for a mechanical part.
 pub fn thing_text(asm: &Assembly, t: &Thing) -> String {
-    let board = asm.board(t.board).map_or("?", |b| b.designator.as_str());
+    let board = asm.placed(t.board).map_or("?", |p| p.0);
     match &t.part {
+        // a mechanical part is one thing
+        None if asm.part(t.board).is_some() => board.to_string(),
         Some(p) => format!("{board} {p}"),
         None => format!("{board} board"),
     }

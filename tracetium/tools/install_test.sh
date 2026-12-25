@@ -3950,6 +3950,73 @@ mb3d_ok = (_m3_file and _m3_shot and _m3_step and _m3_bom and _m3_read_only and 
 print("Q-215 mb3d", mb3d_ok, um3.get("steps_done"), "/", um3.get("steps_total"), "placements", [[b[0], b[3], b[4], b[5]] for b in _m3_boards], "file", _m3_file, "screenshot", _m3_shot, len(_m3_png), "STEP", _m3_step, "BOM", _m3_bom, "boards unchanged", _m3_read_only, file=sys.stderr)
 sheets_ok = sheets_ok and mb3d_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and mb3d_ok")
+# Assembly › Put on Connected Board: mbmate – the script opens Stack.TrMbd (a direct connection joins J1 of both
+# boards), selects MB2 and puts it on MB1, checks the bounds of the 3D view, takes it back and does it again with the
+# button in Properties. Here: the saved placement, worked out by hand – pins 1 to 3 of both J1 at (105, -60),
+# (105, -62.54), (105, -65.08) mm, both on the top side, so MB2 is turned half a turn about Y (x -> 210 - x, y kept);
+# its top face at 1.6 + 10 mm faces down: Z = 1.6 + 10 + 1.6; the board files are only read
+ummt = json.load(open(os.path.join(sys.argv[6], "ui_script_mbmate.json")))
+_mmt_dir = os.path.join(sys.argv[6], "sample_mbmate")
+try:
+    _mmt = json.loads(open(os.path.join(_mmt_dir, "Stack.TrMbd"), "rb").read().decode("utf-8", "replace"))
+except (OSError, ValueError):
+    _mmt = {}
+_mmt_boards = {b.get("designator"): [(b.get("transform") or {}).get("origin"), (b.get("transform") or {}).get("rotation"), b.get("side_up")] for b in _mmt.get("boards", [])}
+_mmt_file = _mmt_boards == {"MB1": [[0, 0, 0], [[_m3_one, 0, 0], [0, _m3_one, 0], [0, 0, _m3_one]], "top"],
+                            "MB2": [[21000000000, 0, 1320000000], [[-_m3_one, 0, 0], [0, _m3_one, 0], [0, 0, -_m3_one]], "bottom"]}
+_mmt_sha = lambda n: _hl_hash.sha256(open(os.path.join(_mmt_dir, n), "rb").read()).hexdigest() if os.path.exists(os.path.join(_mmt_dir, n)) else ""
+_mmt_read_only = all(_mmt_sha(n) == v for n, v in _mq_want.items())
+mbmate_ok = _mmt_file and _mmt_read_only and ummt.get("ok") is True and ummt.get("steps_done") == ummt.get("steps_total")
+print("mbmate", mbmate_ok, ummt.get("steps_done"), "/", ummt.get("steps_total"), "placements", _mmt_boards, "file", _mmt_file, "boards unchanged", _mmt_read_only, file=sys.stderr)
+sheets_ok = sheets_ok and mbmate_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and mbmate_ok")
+# Assembly › Connect with Harness: mbharn – the script opens Stack.TrMbd, puts a harness in the place of the direct
+# connection between J1 of both boards, adds the same harness file once more and removes that entry. Here: the saved
+# assembly has no connection and one harness W1 plugged into both connectors; its file has the connectors P1 and P2 and
+# one wire for each pin, from P1 to P2, named after the nets of MB1, all of 0.35 mm² and the first one red as typed in
+# the table; the board files are only read
+umhn = json.load(open(os.path.join(sys.argv[6], "ui_script_mbharn.json")))
+_mhn_dir = os.path.join(sys.argv[6], "sample_mbharn")
+def _mhn_read(*path):
+    try:
+        return json.loads(open(os.path.join(_mhn_dir, *path), "rb").read().decode("utf-8", "replace"))
+    except (OSError, ValueError):
+        return {}
+_mhn = _mhn_read("Stack.TrMbd")
+_mhn_h = _mhn_read("Harnesses", "W1.TrHar")
+_mhn_p = {c.get("id"): c.get("designator") for c in _mhn_h.get("connectors", [])}
+_mhn_b = {b.get("id"): b.get("designator") for b in _mhn.get("boards", [])}
+_mhn_c = {c.get("id"): "%s:%s" % (_mhn_b.get(c.get("board")), c.get("designator")) for c in _mhn.get("connectors", [])}
+_mhn_uses = [[h.get("designator"), h.get("file"), sorted([_mhn_p.get(e[0]), _mhn_c.get(e[1])] for e in h.get("ends", []))] for h in _mhn.get("harnesses", [])]
+_mhn_wires = sorted([_mhn_p.get(w["from"][0]), w["from"][1], _mhn_p.get(w["to"][0]), w["to"][1], w["signal"], w["colour"], w["area"]] for w in _mhn_h.get("wires", []))
+_mhn_file = (_mhn.get("connections") == [] and _mhn_uses == [["W1", "Harnesses/W1.TrHar", [["P1", "MB1:J1"], ["P2", "MB2:J1"]]]]
+             and _mhn_wires == [["P1", "1", "P2", "1", "VIN", "red", 350000], ["P1", "2", "P2", "2", "GND", "", 350000], ["P1", "3", "P2", "3", "SIG", "", 350000]])
+_mhn_sha = lambda n: _hl_hash.sha256(open(os.path.join(_mhn_dir, n), "rb").read()).hexdigest() if os.path.exists(os.path.join(_mhn_dir, n)) else ""
+_mhn_read_only = all(_mhn_sha(n) == v for n, v in _mq_want.items())
+# the cable led by hand: one route with one point, its Z the typed 40 mm
+_mhn_via = [r.get("via") for h in _mhn.get("harnesses", []) for r in h.get("routes", [])]
+_mhn_route = len(_mhn_via) == 1 and len(_mhn_via[0]) == 1 and _mhn_via[0][0][2] == 4000000000
+mbharn_ok = _mhn_file and _mhn_route and _mhn_read_only and umhn.get("ok") is True and umhn.get("steps_done") == umhn.get("steps_total")
+print("mbharn", mbharn_ok, umhn.get("steps_done"), "/", umhn.get("steps_total"), "harnesses", _mhn_uses, "wires", _mhn_wires, "file", _mhn_file, "route", _mhn_via, "boards unchanged", _mhn_read_only, file=sys.stderr)
+sheets_ok = sheets_ok and mbharn_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and mbharn_ok")
+# Assembly › Add Mechanical Part…: mbpart – the script adds the box of Mechanics/Case.step twice, removes the second
+# part and gives the first one a name, a colour, 40 % opacity and the place Z 60 mm. Here: the saved assembly holds that
+# one part and still both boards; the board files and the STEP file are only read
+umpt = json.load(open(os.path.join(sys.argv[6], "ui_script_mbpart.json")))
+_mpt_dir = os.path.join(sys.argv[6], "sample_mbpart")
+try:
+    _mpt = json.loads(open(os.path.join(_mpt_dir, "Stack.TrMbd"), "rb").read().decode("utf-8", "replace"))
+except (OSError, ValueError):
+    _mpt = {}
+_mpt_parts = [[p.get("designator"), p.get("file"), p.get("transform", {}).get("origin"), p.get("colour"), p.get("opacity")] for p in _mpt.get("parts", [])]
+_mpt_file = len(_mpt.get("boards", [])) == 2 and _mpt_parts == [["Housing", "Mechanics/Case.step", [0, 0, 6000000000], "#c04020", 40]]
+_mpt_sha = lambda n: _hl_hash.sha256(open(os.path.join(_mpt_dir, n), "rb").read()).hexdigest() if os.path.exists(os.path.join(_mpt_dir, n)) else ""
+_mpt_read_only = all(_mpt_sha(n) == v for n, v in _mq_want.items()) and _mpt_sha(os.path.join("Mechanics", "Case.step")) == "81a15af86292180577735012a2c7c9aa6b263959f28c905074c16a77546b4b6b"
+mbpart_ok = _mpt_file and _mpt_read_only and umpt.get("ok") is True and umpt.get("steps_done") == umpt.get("steps_total")
+print("mbpart", mbpart_ok, umpt.get("steps_done"), "/", umpt.get("steps_total"), "parts", _mpt_parts, "file", _mpt_file, "boards and STEP file unchanged", _mpt_read_only, file=sys.stderr)
+sheets_ok = sheets_ok and mbpart_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and mbpart_ok")
 # QUEUE Q-237: mbcollide – two boards of an assembly at the same place are named as a collision under the 3D view, 20 mm
 # up there is none, with Stop at Collisions MB2 stops in front of MB1 (all asserted by the script). Here:
 # Stack/Stack.TrMbd read – MB1 at the origin, MB2 at [0, 0, 1.51 mm] (10 pm units), neither turned; the screenshot is a
@@ -3974,26 +4041,6 @@ mbcollide_ok = (_mcl_file and _mcl_shot and _mcl_read_only and umcl.get("ok") is
 print("Q-237 mbcollide", mbcollide_ok, umcl.get("steps_done"), "/", umcl.get("steps_total"), "placements", [b[:2] for b in _mcl_boards], "file", _mcl_file, "screenshot", _mcl_shot, len(_mcl_png), "boards unchanged", _mcl_read_only, file=sys.stderr)
 sheets_ok = sheets_ok and mbcollide_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and mbcollide_ok")
-# Assembly › Put on Connected Board: mbmate – the script opens Stack.TrMbd (a direct connection joins J1 of both
-# boards), selects MB2 and puts it on MB1, checks the bounds of the 3D view, takes it back and does it again with the
-# button in Properties. Here: the saved placement, worked out by hand – pins 1 to 3 of both J1 at (105, -60),
-# (105, -62.54), (105, -65.08) mm, both on the top side, so MB2 is turned half a turn about Y (x -> 210 - x, y kept);
-# its top face at 1.6 + 10 mm faces down: Z = 1.6 + 10 + 1.6; the board files are only read
-ummt = json.load(open(os.path.join(sys.argv[6], "ui_script_mbmate.json")))
-_mmt_dir = os.path.join(sys.argv[6], "sample_mbmate")
-try:
-    _mmt = json.loads(open(os.path.join(_mmt_dir, "Stack.TrMbd"), "rb").read().decode("utf-8", "replace"))
-except (OSError, ValueError):
-    _mmt = {}
-_mmt_boards = {b.get("designator"): [(b.get("transform") or {}).get("origin"), (b.get("transform") or {}).get("rotation"), b.get("side_up")] for b in _mmt.get("boards", [])}
-_mmt_file = _mmt_boards == {"MB1": [[0, 0, 0], [[_m3_one, 0, 0], [0, _m3_one, 0], [0, 0, _m3_one]], "top"],
-                            "MB2": [[21000000000, 0, 1320000000], [[-_m3_one, 0, 0], [0, _m3_one, 0], [0, 0, -_m3_one]], "bottom"]}
-_mmt_sha = lambda n: _hl_hash.sha256(open(os.path.join(_mmt_dir, n), "rb").read()).hexdigest() if os.path.exists(os.path.join(_mmt_dir, n)) else ""
-_mmt_read_only = all(_mmt_sha(n) == v for n, v in _mq_want.items())
-mbmate_ok = _mmt_file and _mmt_read_only and ummt.get("ok") is True and ummt.get("steps_done") == ummt.get("steps_total")
-print("mbmate", mbmate_ok, ummt.get("steps_done"), "/", ummt.get("steps_total"), "placements", _mmt_boards, "file", _mmt_file, "boards unchanged", _mmt_read_only, file=sys.stderr)
-sheets_ok = sheets_ok and mbmate_ok
-note_sheets("install_test.sh sheets_ok = sheets_ok and mbmate_ok")
 # QUEUE R-Q-115 (review S1-1): rq115 – the via placed with 0.65 / 0.35 mm typed is saved with exactly those sizes:
 # x / y (1000, 401.5748) mil (the click on the 0.1 mm snap grid), diameter 255906, hole 137795 (1e-4 mil)
 urq115 = json.load(open(os.path.join(sys.argv[6], "ui_script_rq115.json")))

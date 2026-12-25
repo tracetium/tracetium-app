@@ -5176,6 +5176,107 @@ $m3Bom = ($m3BomText.TrimEnd() -ceq $m3BomWant) -and (Test-Path ($m3BomPath -rep
 $mb3dOk = $m3File -and $m3Shot -and $m3Step -and $m3Bom -and $m3ReadOnly -and ($um3.ok -eq $true) -and ($um3.steps_done -eq $um3.steps_total)
 Write-Host "Q-215 mb3d $mb3dOk $($um3.steps_done) / $($um3.steps_total) placements [$m3BoardsText] file $m3File screenshot $m3Shot $($m3Png.Length) STEP $m3Step BOM $m3Bom boards unchanged $m3ReadOnly"
 $sheetsOk = $sheetsOk -and $mb3dOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $mb3dOk'
+# Assembly > Put on Connected Board: mbmate - the script opens Stack.TrMbd (a direct connection joins J1 of both
+# boards), selects MB2 and puts it on MB1, checks the bounds of the 3D view, takes it back and does it again with the
+# button in Properties. Here: the saved placement, worked out by hand - pins 1 to 3 of both J1 at (105, -60),
+# (105, -62.54), (105, -65.08) mm, both on the top side, so MB2 is turned half a turn about Y (x -> 210 - x, y kept);
+# its top face at 1.6 + 10 mm faces down: Z = 1.6 + 10 + 1.6; the board files are only read (CRLF fixture texts)
+$ummt = Read-Json (Join-Path $Out "ui_script_mbmate.json")
+$mmtDir = Join-Path $Out "sample_mbmate"
+$mmtPath = Join-Path $mmtDir "Stack.TrMbd"
+$mmtText = ""; if (Test-Path $mmtPath) { $mmtText = [System.Text.Encoding]::UTF8.GetString([System.IO.File]::ReadAllBytes($mmtPath)) }
+$mmt = $null; try { if ($mmtText) { $mmt = $mmtText | ConvertFrom-Json } } catch { $mmt = $null }
+$mmtBoards = @()
+if ($mmt) {
+  foreach ($b in @($mmt.boards)) { if ($b) { $mmtBoards += "$($b.designator) $(@($b.transform.origin) -join ',') $((@($b.transform.rotation) | ForEach-Object { @($_) -join ',' }) -join '/') $($b.side_up)" } }
+}
+$mmtBoardsText = (@($mmtBoards) | Sort-Object) -join '; '
+$mmtFile = ($mmtBoardsText -ceq 'MB1 0,0,0 1000000000,0,0/0,1000000000,0/0,0,1000000000 top; MB2 21000000000,0,1320000000 -1000000000,0,0/0,1000000000,0/0,0,-1000000000 bottom')
+$mmtReadOnly = $true
+foreach ($mmtName in $mqWant.Keys) {
+  $mmtFx = Join-Path $mmtDir $mmtName
+  $mmtHex = ""; if (Test-Path $mmtFx) { $mmtHex = ($hlSha.ComputeHash([System.IO.File]::ReadAllBytes($mmtFx)) | ForEach-Object { $_.ToString('x2') }) -join '' }
+  if ($mmtHex -ne $mqWant[$mmtName]) { $mmtReadOnly = $false }
+}
+$mbmateOk = $mmtFile -and $mmtReadOnly -and ($ummt.ok -eq $true) -and ($ummt.steps_done -eq $ummt.steps_total)
+Write-Host "mbmate $mbmateOk $($ummt.steps_done) / $($ummt.steps_total) placements [$mmtBoardsText] file $mmtFile boards unchanged $mmtReadOnly"
+$sheetsOk = $sheetsOk -and $mbmateOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $mbmateOk'
+# Assembly > Connect with Harness: mbharn - the script opens Stack.TrMbd, puts a harness in the place of the direct
+# connection between J1 of both boards, adds the same harness file once more and removes that entry. Here: the saved
+# assembly has no connection and one harness W1 plugged into both connectors; its file has the connectors P1 and P2 and
+# one wire for each pin, from P1 to P2, named after the nets of MB1, all of 0.35 mm2 and the first one red as typed in
+# the table; the board files are only read (CRLF fixture texts)
+$umhn = Read-Json (Join-Path $Out "ui_script_mbharn.json")
+$mhnDir = Join-Path $Out "sample_mbharn"
+$mhnRead = {
+  param($name)
+  $path = Join-Path $mhnDir $name
+  try { if (Test-Path $path) { return ([System.Text.Encoding]::UTF8.GetString([System.IO.File]::ReadAllBytes($path)) | ConvertFrom-Json) } } catch { }
+  return $null
+}
+$mhn = & $mhnRead "Stack.TrMbd"
+$mhnH = & $mhnRead (Join-Path "Harnesses" "W1.TrHar")
+$mhnP = @{}; $mhnB = @{}; $mhnC = @{}
+if ($mhnH) { foreach ($x in @($mhnH.connectors)) { if ($x) { $mhnP[$x.id] = $x.designator } } }
+if ($mhn) {
+  foreach ($x in @($mhn.boards)) { if ($x) { $mhnB[$x.id] = $x.designator } }
+  foreach ($x in @($mhn.connectors)) { if ($x) { $mhnC[$x.id] = "$($mhnB[$x.board]):$($x.designator)" } }
+}
+$mhnUses = @(); $mhnWires = @(); $mhnConnections = -1
+if ($mhn) {
+  $mhnConnections = @($mhn.connections | Where-Object { $_ }).Count
+  foreach ($x in @($mhn.harnesses)) {
+    if ($x) {
+      $mhnEnds = @(); foreach ($e in @($x.ends)) { if ($e) { $mhnEnds += "$($mhnP[$e[0]])>$($mhnC[$e[1]])" } }
+      $mhnUses += "$($x.designator) $($x.file) $((@($mhnEnds) | Sort-Object) -join ',')"
+    }
+  }
+}
+if ($mhnH) {
+  foreach ($x in @($mhnH.wires)) { if ($x) { $mhnWires += "$($mhnP[$x.from[0]]).$($x.from[1])>$($mhnP[$x.to[0]]).$($x.to[1]) $($x.signal) $($x.colour) $($x.area)" } }
+}
+$mhnUsesText = (@($mhnUses) | Sort-Object) -join '; '
+$mhnWiresText = (@($mhnWires) | Sort-Object) -join '; '
+$mhnFile = ($mhnConnections -eq 0) -and ($mhnUsesText -ceq 'W1 Harnesses/W1.TrHar P1>MB1:J1,P2>MB2:J1') -and ($mhnWiresText -ceq 'P1.1>P2.1 VIN red 350000; P1.2>P2.2 GND  350000; P1.3>P2.3 SIG  350000')
+$mhnReadOnly = $true
+foreach ($mhnName in $mqWant.Keys) {
+  $mhnFx = Join-Path $mhnDir $mhnName
+  $mhnHex = ""; if (Test-Path $mhnFx) { $mhnHex = ($hlSha.ComputeHash([System.IO.File]::ReadAllBytes($mhnFx)) | ForEach-Object { $_.ToString('x2') }) -join '' }
+  if ($mhnHex -ne $mqWant[$mhnName]) { $mhnReadOnly = $false }
+}
+# the cable led by hand: one route with one point, its Z the typed 40 mm
+$mhnVia = @()
+if ($mhn) { foreach ($x in @($mhn.harnesses)) { if ($x) { foreach ($r in @($x.routes)) { if ($r) { foreach ($q in @($r.via)) { if ($q) { $mhnVia += "$($q[2])" } } } } } } }
+$mhnRoute = ((@($mhnVia)) -join ',') -ceq '4000000000'
+$mbharnOk = $mhnFile -and $mhnRoute -and $mhnReadOnly -and ($umhn.ok -eq $true) -and ($umhn.steps_done -eq $umhn.steps_total)
+Write-Host "mbharn $mbharnOk $($umhn.steps_done) / $($umhn.steps_total) harnesses [$mhnUsesText] wires [$mhnWiresText] file $mhnFile route [$($mhnVia -join ',')] boards unchanged $mhnReadOnly"
+$sheetsOk = $sheetsOk -and $mbharnOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $mbharnOk'
+# Assembly > Add Mechanical Part: mbpart - the script adds the box of Mechanics/Case.step twice, removes the second
+# part and gives the first one a name, a colour, 40 % opacity and the place Z 60 mm. Here: the saved assembly holds that
+# one part and still both boards; the board files and the STEP file are only read (CRLF fixture texts)
+$umpt = Read-Json (Join-Path $Out "ui_script_mbpart.json")
+$mptDir = Join-Path $Out "sample_mbpart"
+$mpt = $null
+$mptPath = Join-Path $mptDir "Stack.TrMbd"
+try { if (Test-Path $mptPath) { $mpt = [System.Text.Encoding]::UTF8.GetString([System.IO.File]::ReadAllBytes($mptPath)) | ConvertFrom-Json } } catch { }
+$mptParts = @(); $mptBoards = 0
+if ($mpt) {
+  $mptBoards = @($mpt.boards | Where-Object { $_ }).Count
+  foreach ($x in @($mpt.parts)) { if ($x) { $mptParts += "$($x.designator) $($x.file) $(@($x.transform.origin) -join ',') $($x.colour) $($x.opacity)" } }
+}
+$mptText = @($mptParts) -join '; '
+$mptFile = ($mptBoards -eq 2) -and ($mptText -ceq 'Housing Mechanics/Case.step 0,0,6000000000 #c04020 40')
+$mptReadOnly = $true
+$mptWant = @{ 'Mechanics/Case.step' = 'eb4f6df5fcff70dc2c0b53096256aabd853dce847877dfb75aa33d18900ca0eb' }
+foreach ($mptName in $mqWant.Keys) { $mptWant[$mptName] = $mqWant[$mptName] }
+foreach ($mptName in $mptWant.Keys) {
+  $mptFx = Join-Path $mptDir $mptName
+  $mptHex = ""; if (Test-Path $mptFx) { $mptHex = ($hlSha.ComputeHash([System.IO.File]::ReadAllBytes($mptFx)) | ForEach-Object { $_.ToString('x2') }) -join '' }
+  if ($mptHex -ne $mptWant[$mptName]) { $mptReadOnly = $false }
+}
+$mbpartOk = $mptFile -and $mptReadOnly -and ($umpt.ok -eq $true) -and ($umpt.steps_done -eq $umpt.steps_total)
+Write-Host "mbpart $mbpartOk $($umpt.steps_done) / $($umpt.steps_total) parts [$mptText] file $mptFile boards and STEP file unchanged $mptReadOnly"
+$sheetsOk = $sheetsOk -and $mbpartOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $mbpartOk'
 # QUEUE Q-237: mbcollide - two boards of an assembly at the same place are named as a collision under the 3D view,
 # 20 mm up there is none, with Stop at Collisions MB2 stops in front of MB1 (all asserted by the script). Here:
 # Stack/Stack.TrMbd read - MB1 at the origin, MB2 at [0, 0, 1.51 mm] (10 pm units), neither turned; the screenshot is a
@@ -5203,31 +5304,6 @@ foreach ($clashName in $mqWant.Keys) {
 $mbcollideOk = $clashFile -and $clashShot -and $clashReadOnly -and ($uclash.ok -eq $true) -and ($uclash.steps_done -eq $uclash.steps_total)
 Write-Host "Q-237 mbcollide $mbcollideOk $($uclash.steps_done) / $($uclash.steps_total) placements [$clashBoardsText] file $clashFile screenshot $clashShot $($clashPng.Length) boards unchanged $clashReadOnly"
 $sheetsOk = $sheetsOk -and $mbcollideOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $mbcollideOk'
-# Assembly > Put on Connected Board: mbmate - the script opens Stack.TrMbd (a direct connection joins J1 of both
-# boards), selects MB2 and puts it on MB1, checks the bounds of the 3D view, takes it back and does it again with the
-# button in Properties. Here: the saved placement, worked out by hand - pins 1 to 3 of both J1 at (105, -60),
-# (105, -62.54), (105, -65.08) mm, both on the top side, so MB2 is turned half a turn about Y (x -> 210 - x, y kept);
-# its top face at 1.6 + 10 mm faces down: Z = 1.6 + 10 + 1.6; the board files are only read (CRLF fixture texts)
-$ummt = Read-Json (Join-Path $Out "ui_script_mbmate.json")
-$mmtDir = Join-Path $Out "sample_mbmate"
-$mmtPath = Join-Path $mmtDir "Stack.TrMbd"
-$mmtText = ""; if (Test-Path $mmtPath) { $mmtText = [System.Text.Encoding]::UTF8.GetString([System.IO.File]::ReadAllBytes($mmtPath)) }
-$mmt = $null; try { if ($mmtText) { $mmt = $mmtText | ConvertFrom-Json } } catch { $mmt = $null }
-$mmtBoards = @()
-if ($mmt) {
-  foreach ($b in @($mmt.boards)) { if ($b) { $mmtBoards += "$($b.designator) $(@($b.transform.origin) -join ',') $((@($b.transform.rotation) | ForEach-Object { @($_) -join ',' }) -join '/') $($b.side_up)" } }
-}
-$mmtBoardsText = (@($mmtBoards) | Sort-Object) -join '; '
-$mmtFile = ($mmtBoardsText -ceq 'MB1 0,0,0 1000000000,0,0/0,1000000000,0/0,0,1000000000 top; MB2 21000000000,0,1320000000 -1000000000,0,0/0,1000000000,0/0,0,-1000000000 bottom')
-$mmtReadOnly = $true
-foreach ($mmtName in $mqWant.Keys) {
-  $mmtFx = Join-Path $mmtDir $mmtName
-  $mmtHex = ""; if (Test-Path $mmtFx) { $mmtHex = ($hlSha.ComputeHash([System.IO.File]::ReadAllBytes($mmtFx)) | ForEach-Object { $_.ToString('x2') }) -join '' }
-  if ($mmtHex -ne $mqWant[$mmtName]) { $mmtReadOnly = $false }
-}
-$mbmateOk = $mmtFile -and $mmtReadOnly -and ($ummt.ok -eq $true) -and ($ummt.steps_done -eq $ummt.steps_total)
-Write-Host "mbmate $mbmateOk $($ummt.steps_done) / $($ummt.steps_total) placements [$mmtBoardsText] file $mmtFile boards unchanged $mmtReadOnly"
-$sheetsOk = $sheetsOk -and $mbmateOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $mbmateOk'
 # QUEUE R-Q-115 (review S1-1): rq115 - the via placed with 0.65 / 0.35 mm typed is saved with exactly those sizes:
 # x / y (1000, 401.5748) mil (the click on the 0.1 mm snap grid), diameter 255906, hole 137795 (1e-4 mil)
 $urq115 = Read-Json (Join-Path $Out "ui_script_rq115.json")

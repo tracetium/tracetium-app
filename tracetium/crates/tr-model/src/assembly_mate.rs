@@ -118,6 +118,8 @@ pub struct Mated {
     pub connectors: Vec<(OurId, OurId)>,
     /// The other direct connections between the two boards: their pins are not over each other.
     pub missed: Vec<(OurId, OurId)>,
+    /// The direct connections with a connector that is not on its board any more.
+    pub gone: Vec<(OurId, OurId)>,
     /// The distance between the two facing sides.
     pub gap: Coord,
     /// The distance is the height of a connector; `false` = [`NO_HEIGHT`].
@@ -281,7 +283,7 @@ pub fn mate(
         Side::Bottom => Side::Top,
     };
     let mut joints: Vec<Joint> = Vec::new();
-    let mut missed: Vec<(OurId, OurId)> = Vec::new();
+    let mut gone: Vec<(OurId, OurId)> = Vec::new();
     let mut why = format!("{} and {} are not connected", m.designator, o.designator);
     for n in asm.connections() {
         let Some((a, b)) = ends(asm, n, moved).filter(|(_, b)| b.board() == other) else {
@@ -293,7 +295,7 @@ pub fn mate(
         );
         let (Some(sa), Some(sb)) = (mf.seat(&a.designator), of.seat(&b.designator)) else {
             why = format!("{names}: a connector is not on its board – Reload Boards");
-            missed.push((a.id(), b.id()));
+            gone.push((a.id(), b.id()));
             continue;
         };
         let mm = |p: &[Coord; 2]| p.map(to_mm);
@@ -405,11 +407,10 @@ pub fn mate(
     };
     let height = taken.iter().map(|&i| joints[i].height).max().unwrap_or(0);
     let connectors: Vec<_> = taken.iter().map(|&i| joints[i].ends).collect();
-    missed.extend(
-        (0..joints.len())
-            .filter(|i| !taken.contains(i))
-            .map(|i| joints[i].ends),
-    );
+    let missed = (0..joints.len())
+        .filter(|i| !taken.contains(i))
+        .map(|i| joints[i].ends)
+        .collect();
 
     // the moved board in the coordinates of the other one
     let s = flip(sides);
@@ -445,6 +446,7 @@ pub fn mate(
         },
         connectors,
         missed,
+        gone,
         gap,
         gap_known: height > 0,
         off_mm: flat.off,

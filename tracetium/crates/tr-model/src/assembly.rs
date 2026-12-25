@@ -15,6 +15,8 @@
 //!   by the harness project);
 //! * pin lists and pin maps hold no entry twice and are kept in one canonical order;
 //! * the assembly's own harness libraries are relative paths, none listed twice, kept in the order the user gave;
+//! * a harness entry ([`crate::assembly_harness`]) is plugged only into existing connector references;
+//! * a mechanical part ([`crate::assembly_part`]) names a relative path and stands in a rotated place, not a mirrored one;
 //! * a stored block place ([`BoardEntry::block`]) lies within ±[`BLOCK_LIMIT`].
 
 use std::cmp::Ordering;
@@ -514,7 +516,7 @@ pub(crate) struct Fault {
 }
 
 impl Fault {
-    fn new(kind: ErrorKind, field: &'static str, message: impl Into<String>) -> Fault {
+    pub(crate) fn new(kind: ErrorKind, field: &'static str, message: impl Into<String>) -> Fault {
         Fault {
             kind,
             field,
@@ -523,7 +525,7 @@ impl Fault {
     }
 
     /// The error for an entry of `list` (named by its ID when known), outside a file.
-    fn at(self, list: &str, id: Option<OurId>) -> AssemblyError {
+    pub(crate) fn at(self, list: &str, id: Option<OurId>) -> AssemblyError {
         let mut field = match id {
             Some(id) => format!("{list}[{id}]"),
             None => list.to_string(),
@@ -577,7 +579,7 @@ pub fn pin_order(a: &str, b: &str) -> Ordering {
 }
 
 /// `Err(reason)` for a text the file must not hold in a name, designator, pin number or key.
-fn check_text(text: &str) -> Result<(), String> {
+pub(crate) fn check_text(text: &str) -> Result<(), String> {
     if text.is_empty() {
         return Err("must not be empty".to_string());
     }
@@ -588,7 +590,7 @@ fn check_text(text: &str) -> Result<(), String> {
 }
 
 /// `Err(reason)` unless `path` is a relative path with `/` separators.
-fn check_path(path: &str) -> Result<(), String> {
+pub(crate) fn check_path(path: &str) -> Result<(), String> {
     check_text(path)?;
     if path.contains('\\') {
         return Err("must use '/' between folders, not '\\'".to_string());
@@ -700,6 +702,10 @@ pub struct Assembly {
     boards: BTreeMap<OurId, BoardEntry>,
     connectors: BTreeMap<OurId, ConnectorRef>,
     connections: BTreeMap<OurId, Connection>,
+    /// See [`crate::assembly_harness`].
+    pub(crate) harnesses: BTreeMap<OurId, crate::assembly_harness::HarnessUse>,
+    /// See [`crate::assembly_part`].
+    pub(crate) parts: BTreeMap<OurId, crate::assembly_part::PartUse>,
 }
 
 impl Assembly {
@@ -719,6 +725,8 @@ impl Assembly {
             boards: BTreeMap::new(),
             connectors: BTreeMap::new(),
             connections: BTreeMap::new(),
+            harnesses: BTreeMap::new(),
+            parts: BTreeMap::new(),
         })
     }
 
@@ -896,7 +904,7 @@ impl Assembly {
         Ok(id)
     }
 
-    /// Takes a connector reference out. Refused while a connection names it.
+    /// Takes a connector reference out. Refused while a connection names it or a harness is plugged into it.
     pub fn remove_connector(&mut self, id: OurId) -> Result<ConnectorRef, AssemblyError> {
         let users = self
             .connections
@@ -908,6 +916,18 @@ impl Assembly {
                 ErrorKind::Referenced,
                 "",
                 format!("{users} connection(s) still use it"),
+            )
+            .at("connectors", Some(id)));
+        }
+        if let Some(h) = self
+            .harnesses
+            .values()
+            .find(|h| h.ends().values().any(|c| *c == id))
+        {
+            return Err(Fault::new(
+                ErrorKind::Referenced,
+                "",
+                format!("harness {} is plugged into it", h.designator),
             )
             .at("connectors", Some(id)));
         }
@@ -1015,7 +1035,8 @@ impl Assembly {
             self.connection_fault(entry)
                 .map_or(Ok(()), |fault| Err(fault.at("connections", Some(entry.id))))?;
         }
-        Ok(())
+        self.validate_harnesses()?;
+        self.validate_parts()
     }
 
     /// Adds a board entry whose designator the caller already knows to be free (the reader keeps its own set).

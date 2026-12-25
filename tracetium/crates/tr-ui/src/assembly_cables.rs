@@ -1,0 +1,516 @@
+//! The cables of the harnesses in the 3D view of a multi-board assembly: every wire a round line in its colour, on a
+//! way around the boards, their parts and the other cables ([`tr_3d::route`]).
+//!
+//! * The ways are looked for on a worker thread after every change of the boards or the harnesses. A cable goes
+//!   through the points of its stored route.
+//! * A cable leaves its connector at the top, or at a side when there is no room above. The place is taken from the
+//!   drawn connector; without a 3D model the height in the board file counts.
+//! * At its ends every wire comes out over its own pin and joins the others. What is beside a wide connector there is
+//!   not looked at.
+//! * A colour the file names in words the program does not know is drawn grey.
+
+use std::sync::mpsc::{Receiver, TryRecvError};
+use std::sync::Arc;
+
+use tr_3d::collide::Placed as Solid;
+use tr_3d::geom::{any_perp, v3, Transform as Place, V3};
+use tr_3d::route::{lay, Cable, End};
+use tr_model::assembly::Assembly;
+use tr_model::assembly_tubes::{Run, RunId};
+use tr_model::our_id::OurId;
+
+use crate::assembly_collide::{place, Placed};
+use crate::view3d::{Camera, Part, Scene3d, Tri, TOP_BODY};
+
+/// Flat sides of a drawn wire.
+const SIDES: usize = 8;
+/// Colour of a wire without a known colour (linear RGB).
+const NO_COLOUR: [f32; 3] = [0.2, 0.2, 0.2];
+/// A cable is hit this many points beside it.
+const SLACK: f32 = 4.0;
+
+/// A cable on its way through the assembly.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tube {
+    pub id: RunId,
+    /// `W1`, or `W1 P1–P3` in a harness with more than two connectors.
+    pub name: String,
+    /// The connector references it is plugged into, in the order of [`RunId::connectors`].
+    pub ends: [OurId; 2],
+    /// The middle line, mm in the assembly.
+    pub points: Vec<[f64; 3]>,
+    pub radius: f64,
+    /// The points of its route that are stored in the assembly: it goes through them wherever the boards are.
+    pub via: Vec<[f64; 3]>,
+    /// It runs into nothing. `false`: there is no way, it is drawn straight on where it is missing.
+    pub free: bool,
+}
+
+/// What the ways depend on.
+#[derive(Clone)]
+struct Setup {
+    runs: Vec<Run>,
+    boards: Vec<Placed>,
+    /// Per run, per end: board and designator of the connector.
+    into: Vec<[Option<(OurId, String)>; 2]>,
+}
+
+impl Setup {
+    fn same(&self, o: &Setup) -> bool {
+        self.runs == o.runs && self.same_boards(o)
+    }
+
+    /// The same ways: at most the colours of the wires are others.
+    fn same_ways(&self, o: &Setup) -> bool {
+        let plain = |r: &Run| {
+            let mut r = r.clone();
+            r.strands.iter_mut().for_each(|s| s.colour.clear());
+            r
+        };
+        self.runs.len() == o.runs.len()
+            && self
+                .runs
+                .iter()
+                .zip(&o.runs)
+                .all(|(a, b)| plain(a) == plain(b))
+            && self.same_boards(o)
+    }
+
+    /// The same cables between the same places, whatever their routes and wires.
+    fn same_places(&self, o: &Setup) -> bool {
+        self.runs.len() == o.runs.len()
+            && self
+                .runs
+                .iter()
+                .zip(&o.runs)
+                .all(|(a, b)| a.id == b.id && a.exits == b.exits)
+            && self.same_boards(o)
+    }
+
+    fn same_boards(&self, o: &Setup) -> bool {
+        self.boards.len() == o.boards.len()
+            && self.boards.iter().zip(&o.boards).all(|(a, b)| {
+                a.id == b.id && a.transform == b.transform && Arc::ptr_eq(&a.solids, &b.solids)
+            })
+    }
+
+    fn tubes(&self) -> Vec<Tube> {
+        let places: Vec<Place> = self.boards.iter().map(|b| place(&b.transform)).collect();
+        let mut solids: Vec<Solid> = Vec::new();
+        let mut names: Vec<(OurId, Option<&str>)> = Vec::new();
+        for (b, at) in self.boards.iter().zip(&places) {
+            for (part, solid) in &b.solids.solids {
+                solids.push(Solid { solid, at });
+                names.push((b.id, part.as_deref()));
+            }
+        }
+        let point = |p: [f64; 3]| v3(p[0], p[1], p[2]);
+        let end = |run: usize, side: usize| {
+            let exit = &self.runs[run].exits[side];
+            let (at, out) = (point(exit.at), point(exit.out));
+            let mut own: Vec<usize> = match &self.into[run][side] {
+                Some((board, part)) => (0..names.len())
+                    .filter(|i| names[*i] == (*board, Some(part.as_str())))
+                    .collect(),
+                None => Vec::new(),
+            };
+            // the box of the connector as it is drawn: up, right and back in its board, from the pins
+            let right = any_perp(out);
+            let axes = [out, right, out.cross(right)];
+            let mut reach = [[f64::INFINITY, f64::NEG_INFINITY]; 3];
+            for i in &own {
+                let (Some(b), t) = (solids[*i].solid.bounds(), solids[*i].at) else {
+                    continue;
+                };
+                for c in 0..8 {
+                    let k = |bit: usize, lo: f64, hi: f64| if c >> bit & 1 == 0 { lo } else { hi };
+                    let corner = t.apply(v3(
+                        k(0, b.min.x, b.max.x),
+                        k(1, b.min.y, b.max.y),
+                        k(2, b.min.z, b.max.z),
+                    ));
+                    for (axis, r) in axes.iter().zip(&mut reach) {
+                        let d = (corner - at).dot(*axis);
+                        *r = [r[0].min(d), r[1].max(d)];
+                    }
+                }
+            }
+            let mut exits = vec![(at, out)];
+            if reach[0][1].is_finite() {
+                exits = vec![(at + out * reach[0][1], out)];
+                // no room above: out of the side that is nearest to the pins
+                let half = at + out * ((reach[0][0].max(0.0) + reach[0][1]) / 2.0);
+                let mut sides: Vec<(f64, V3)> = [1, 2]
+                    .into_iter()
+                    .flat_map(|k| [(-reach[k][0], -axes[k]), (reach[k][1], axes[k])])
+                    .collect();
+                sides.sort_by(|a, b| a.0.total_cmp(&b.0));
+                exits.extend(sides.into_iter().map(|(d, way)| (half + way * d, way)));
+            }
+            // cables of one connector share its key
+            let key = self
+                .runs
+                .iter()
+                .flat_map(|r| r.exits.iter().map(|e| e.connector))
+                .position(|c| c == exit.connector)
+                .unwrap_or(0) as u64;
+            // a wire soldered to the board starts on it
+            if let Some((board, _)) = &self.into[run][side] {
+                own.extend((0..names.len()).filter(|i| names[*i] == (*board, None)));
+            }
+            End { exits, key, own }
+        };
+        let cables: Vec<Cable> = (0..self.runs.len())
+            .map(|i| Cable {
+                ends: [end(i, 0), end(i, 1)],
+                radius: self.runs[i].radius,
+                via: self.runs[i].via.iter().map(|p| point(*p)).collect(),
+            })
+            .collect();
+        self.runs
+            .iter()
+            .zip(lay(&cables, &solids))
+            .map(|(r, laid)| Tube {
+                id: r.id,
+                name: r.name.clone(),
+                ends: [r.exits[0].connector, r.exits[1].connector],
+                points: laid.points.iter().map(|p| p.arr()).collect(),
+                radius: r.radius,
+                via: r.via.clone(),
+                free: laid.free,
+            })
+            .collect()
+    }
+}
+
+/// The cables of the assembly as they are drawn.
+#[derive(Default)]
+pub struct Cables {
+    of: Option<Setup>,
+    tubes: Vec<Tube>,
+    running: Option<(Setup, Receiver<Vec<Tube>>)>,
+    /// The last search ended without an answer.
+    failed: bool,
+}
+
+impl Cables {
+    /// Takes the ways found and starts looking when something has changed. `true`: [`Self::tubes`] are others.
+    pub fn update(&mut self, asm: &Assembly, runs: Vec<Run>, boards: &[Placed]) -> bool {
+        let into = |c: OurId| asm.connector(c).map(|c| (c.board(), c.designator.clone()));
+        let now = Setup {
+            into: runs
+                .iter()
+                .map(|r| [into(r.exits[0].connector), into(r.exits[1].connector)])
+                .collect(),
+            runs,
+            boards: boards.to_vec(),
+        };
+        let mut news = false;
+        if let Some((setup, rx)) = self.running.take() {
+            match rx.try_recv() {
+                Ok(tubes) => {
+                    news = true;
+                    self.failed = false;
+                    (self.of, self.tubes) = (Some(setup), tubes);
+                }
+                Err(TryRecvError::Empty) => self.running = Some((setup, rx)),
+                // the search broke off: not again until something changes
+                Err(TryRecvError::Disconnected) => {
+                    self.tubes.clear();
+                    self.failed = true;
+                    self.of = Some(setup);
+                    news = true;
+                }
+            }
+        }
+        if self.of.as_ref().is_some_and(|s| s.same(&now)) {
+            return news;
+        }
+        if self.of.as_ref().is_some_and(|s| s.same_ways(&now)) {
+            (self.of, self.running) = (Some(now), None);
+            return true;
+        }
+        if self.of.as_ref().is_some_and(|s| s.same_places(&now)) {
+            // a route or a wire is another one: the cables stay as they are until the new ways are found
+            for t in &mut self.tubes {
+                if let Some(r) = now.runs.iter().find(|r| r.id == t.id) {
+                    t.via.clone_from(&r.via);
+                }
+            }
+        } else if !self.tubes.is_empty() {
+            // they would hang in the air where the boards were
+            self.tubes.clear();
+            news = true;
+        }
+        if now.runs.is_empty() {
+            (self.of, self.running) = (Some(now), None);
+        } else if self.running.is_none() {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let setup = now.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(setup.tubes());
+            });
+            self.running = Some((now, rx));
+        }
+        news
+    }
+
+    pub fn tubes(&self) -> &[Tube] {
+        &self.tubes
+    }
+
+    /// The last search ended without an answer, so no cable is drawn.
+    pub fn failed(&self) -> bool {
+        self.failed && self.tubes.is_empty()
+    }
+
+    pub fn running(&self) -> bool {
+        self.running.is_some()
+    }
+
+    /// Adds the wires of every cable to `scene`, one [`Part`] per cable.
+    pub fn draw(&self, scene: &mut Scene3d) {
+        let Some(setup) = self.of.as_ref().filter(|_| !self.tubes.is_empty()) else {
+            return;
+        };
+        for (tube, run) in self.tubes.iter().zip(&setup.runs) {
+            let line: Vec<V3> = tube.points.iter().map(|p| v3(p[0], p[1], p[2])).collect();
+            let start = scene.tris.len();
+            for s in &run.strands {
+                let wire = strand(&line, s.offset, s.pins.map(|p| v3(p[0], p[1], p[2])));
+                sweep(&wire, s.radius, colour(&s.colour), &mut scene.tris);
+            }
+            let mid = tube.points[tube.points.len() / 2];
+            scene.parts.push(Part {
+                start,
+                end: scene.tris.len(),
+                normal: [0.0, 0.0, 1.0],
+                center: mid.map(|v| v as f32),
+                alpha: 1.0,
+            });
+        }
+        scene.finish();
+    }
+
+    /// The harness whose cable is under `pos`, the one nearest to the viewer.
+    pub fn pick(&self, cam: &Camera, rect: egui::Rect, pos: egui::Pos2) -> Option<&Tube> {
+        let mut best: Option<(f32, &Tube)> = None;
+        for t in &self.tubes {
+            let reach = (t.radius as f32 * cam.scale).max(SLACK);
+            for w in t.points.windows(2) {
+                let [a, b] = [w[0], w[1]].map(|p| cam.project(p.map(|v| v as f32), rect));
+                let d = b.0 - a.0;
+                let len = d.length_sq();
+                let k = if len > 0.0 {
+                    ((pos - a.0).dot(d) / len).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let near = a.1 + (b.1 - a.1) * k;
+                if (a.0 + d * k).distance(pos) <= reach && best.is_none_or(|(n, _)| near > n) {
+                    best = Some((near, t));
+                }
+            }
+        }
+        best.map(|(_, t)| t)
+    }
+}
+
+/// The names of the colours [`colour`] knows.
+pub(crate) const COLOURS: [&str; 12] = [
+    "black",
+    "brown",
+    "red",
+    "orange",
+    "yellow",
+    "green",
+    "blue",
+    "violet",
+    "grey",
+    "white",
+    "pink",
+    "turquoise",
+];
+
+/// The colour of a wire by its name in the harness file (linear RGB). Of two (`white/blue`) the first is the
+/// insulation, the second a stripe that is not drawn.
+pub(crate) fn colour(name: &str) -> [f32; 3] {
+    let name = name.to_lowercase();
+    let first = name.split(['/', '-', ' ']).find(|w| !w.is_empty());
+    match first.unwrap_or("") {
+        "black" | "bk" => [0.012, 0.012, 0.012],
+        "brown" | "bn" => [0.13, 0.045, 0.015],
+        "red" | "rd" => [0.6, 0.012, 0.012],
+        "orange" | "og" => [0.85, 0.2, 0.01],
+        "yellow" | "ye" => [0.85, 0.65, 0.01],
+        "green" | "gn" => [0.02, 0.32, 0.05],
+        "blue" | "bu" => [0.015, 0.08, 0.6],
+        "violet" | "purple" | "vt" => [0.2, 0.03, 0.4],
+        "grey" | "gray" | "gy" => NO_COLOUR,
+        "white" | "wh" => [0.8, 0.8, 0.8],
+        "pink" | "pk" => [0.8, 0.25, 0.35],
+        "turquoise" | "tq" => [0.02, 0.45, 0.45],
+        _ => NO_COLOUR,
+    }
+}
+
+/// The line without points that lie on each other.
+fn plain(line: &[V3]) -> Vec<V3> {
+    let mut line = line.to_vec();
+    line.dedup_by(|a, b| (*a - *b).len() < 1e-6);
+    line
+}
+
+/// Along the line and out of two of its sides, at every point; carried along the line without turning around it.
+fn frames(line: &[V3]) -> Vec<[V3; 3]> {
+    let way = |i: usize| (line[i + 1] - line[i]).norm();
+    let last = line.len() - 1;
+    let mut side = any_perp(way(0));
+    (0..=last)
+        .map(|i| {
+            let along = match i {
+                0 => way(0),
+                _ if i == last => way(last - 1),
+                _ => {
+                    let sum = way(i - 1) + way(i);
+                    if sum.len() < 1e-6 {
+                        way(i)
+                    } else {
+                        sum.norm()
+                    }
+                }
+            };
+            let flat = side - along * side.dot(along);
+            side = if flat.len() < 1e-6 {
+                any_perp(along)
+            } else {
+                flat.norm()
+            };
+            [along, side, along.cross(side)]
+        })
+        .collect()
+}
+
+/// The middle line of a wire that lies `offset` beside the middle of its cable `line` and starts and ends over
+/// `pins`.
+fn strand(line: &[V3], offset: [f64; 2], pins: [V3; 2]) -> Vec<V3> {
+    let line = plain(line);
+    if line.len() < 3 {
+        return line;
+    }
+    let mut wire: Vec<V3> = line
+        .iter()
+        .zip(frames(&line))
+        .map(|(p, [_, side, up])| *p + side * offset[0] + up * offset[1])
+        .collect();
+    let n = line.len();
+    // over the pin, level with the end of the cable, and a little way straight out
+    let over = |end: V3, next: V3, pin: V3| {
+        let out = (next - end).norm();
+        let at = pin + out * (end - pin).dot(out);
+        [at, at + out * ((next - end).len() * 0.4)]
+    };
+    let first = over(line[0], line[1], pins[0]);
+    let last = over(line[n - 1], line[n - 2], pins[1]);
+    wire.splice(n - 1..n, [last[1], last[0]]);
+    wire.splice(0..1, first);
+    wire
+}
+
+/// A round line along `line`.
+fn sweep(line: &[V3], radius: f64, color: [f32; 3], out: &mut Vec<Tri>) {
+    let line = plain(line);
+    if line.len() < 2 {
+        return;
+    }
+    // the directions out of the sides of the wire, at every point of the line
+    let rings: Vec<[(V3, V3); SIDES]> = line
+        .iter()
+        .zip(frames(&line))
+        .map(|(mid, [_, side, up])| {
+            std::array::from_fn(|k| {
+                let (s, c) = (std::f64::consts::TAU * k as f64 / SIDES as f64).sin_cos();
+                let n = side * c + up * s;
+                (*mid + n * radius, n)
+            })
+        })
+        .collect();
+    let last = line.len() - 1;
+    let way = |i: usize| (line[i + 1] - line[i]).norm();
+    let p = |v: V3| v.arr().map(|c| c as f32);
+    let n = |v: V3| v.arr().map(|c| (c * 127.0).round() as i8);
+    let mut tri = |t: [(V3, V3); 3]| {
+        out.push(Tri {
+            p: t.map(|c| p(c.0)),
+            color,
+            group: TOP_BODY,
+            n: t.map(|c| n(c.1)),
+        });
+    };
+    for w in rings.windows(2) {
+        for k in 0..SIDES {
+            let l = (k + 1) % SIDES;
+            tri([w[0][k], w[0][l], w[1][l]]);
+            tri([w[0][k], w[1][l], w[1][k]]);
+        }
+    }
+    for (ring, out) in [(&rings[0], way(0) * -1.0), (&rings[last], way(last - 1))] {
+        for k in 1..SIDES - 1 {
+            tri([0, k, k + 1].map(|i| (ring[i].0, out)));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_wire_is_as_thick_as_it_says_and_keeps_its_place() {
+        let line = [v3(0.0, 0.0, 0.0), v3(0.0, 0.0, 10.0), v3(20.0, 0.0, 10.0)];
+        let mut tris = Vec::new();
+        sweep(&line[..2], 0.5, [1.0; 3], &mut tris);
+        let far = tris.iter().flat_map(|t| t.p);
+        let out = far.map(|p| p[0].hypot(p[1])).fold(0f32, f32::max);
+        assert!((out - 0.5).abs() < 1e-4, "{out}");
+        assert_eq!(tris.len(), 2 * SIDES + 2 * (SIDES - 2));
+        let one = tris.len();
+        sweep(&line, 0.5, [1.0; 3], &mut tris);
+        assert_eq!(tris.len() - one, 4 * SIDES + 2 * (SIDES - 2));
+        // out of one piece into the next the sides do not turn: no triangle crosses the wire
+        for t in &tris[one..one + 4 * SIDES] {
+            let d =
+                |a: usize, b: usize| (0..3).map(|k| (t.p[a][k] - t.p[b][k]).powi(2)).sum::<f32>();
+            assert!([d(0, 1), d(1, 2), d(2, 0)].iter().any(|v| *v < 0.5));
+        }
+    }
+
+    #[test]
+    fn a_wire_starts_over_its_pin_and_joins_the_cable() {
+        let line = [
+            v3(0.0, 0.0, 5.0),
+            v3(0.0, 0.0, 10.0),
+            v3(20.0, 0.0, 10.0),
+            v3(20.0, 0.0, 5.0),
+        ];
+        let wire = strand(&line, [0.0; 2], [v3(3.0, 1.0, 0.0), v3(18.0, 0.0, 0.0)]);
+        assert_eq!(
+            wire[0],
+            v3(3.0, 1.0, 5.0),
+            "level with the end of the cable"
+        );
+        assert_eq!(wire[1], v3(3.0, 1.0, 7.0));
+        assert_eq!(wire[2], line[1]);
+        assert_eq!(*wire.last().unwrap(), v3(18.0, 0.0, 5.0));
+        assert_eq!(wire.len(), 6);
+    }
+
+    #[test]
+    fn colours_by_name() {
+        assert_eq!(colour("Red"), colour("red/black"));
+        assert_eq!(colour("BU"), colour("blue"));
+        assert_eq!(colour(""), NO_COLOUR);
+        assert_eq!(colour("mauve"), NO_COLOUR);
+        assert_ne!(colour("white"), colour("black"));
+    }
+}

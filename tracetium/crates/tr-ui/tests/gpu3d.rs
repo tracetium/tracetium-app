@@ -607,3 +607,48 @@ fn sample_board_matches_its_golden_3d_views() {
         eprintln!("golden gate sees missing {name}: {}", d.join(" | "));
     }
 }
+
+/// A mechanical part of an assembly with less than full opacity: what lies behind it shows through, whatever the order
+/// in the scene; what lies in front of it does not get lighter.
+#[test]
+fn a_part_with_half_opacity_lets_the_one_behind_it_through() {
+    let _serial = serial();
+    let Some((adapter, dev, q)) = device() else {
+        eprintln!("no wgpu adapter – skipped");
+        return;
+    };
+    // the red one, half seen through, is listed first and lies above the blue one
+    let mut s = Scene3d::default();
+    s.tris.extend(quad(1.0, [1.0, 0.0, 0.0], TOP_ART));
+    s.tris.extend(quad(0.0, [0.0, 0.0, 1.0], TOP_ART));
+    s.parts = [(0, 2, 0.5), (2, 4, 1.0)]
+        .map(|(start, end, alpha)| tr_ui::view3d::Part {
+            start,
+            end,
+            alpha,
+            normal: [0.0, 0.0, 1.0],
+            center: [5.0, 5.0, 0.5],
+        })
+        .to_vec();
+    s.max = [10.0, 10.0, 1.0];
+    let core = Core::new(&dev, Core::samples_for(&adapter));
+    let mesh = core.upload(&dev, &q, &s);
+    let t = core.target(&dev, [32, 32]);
+    let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(32.0, 32.0));
+    let top = Camera::fit(&s, rect);
+    let shot = |cam: &Camera| {
+        core.render(&dev, &q, &t, &mesh, &s, cam, [32.0, 32.0], BG);
+        pixel(&read_rgba(&dev, &q, &t), 32, 16, 16)
+    };
+    let c = shot(&top);
+    assert!(c[0] > 60 && c[2] > 60, "both show from above: {c:?}");
+    let below = Camera {
+        pitch: std::f32::consts::PI,
+        ..top
+    };
+    let c = shot(&below);
+    assert!(
+        c[2] > 100 && c[0] < 30,
+        "only the full one from below: {c:?}"
+    );
+}

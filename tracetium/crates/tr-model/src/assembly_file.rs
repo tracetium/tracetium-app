@@ -13,12 +13,14 @@
 //! the wrong form or kind, repeated IDs, references to objects that are not in the file, a newer format version,
 //! and input over the [`Limits`].
 //!
-//! Two keys are optional, so a file written before they existed keeps its bytes:
+//! Four keys are optional, so a file written before they existed keeps its bytes:
 //! * `harness_libraries`: a list of relative paths in the user's order (not sorted – the order is
 //!   the lookup order). It is written only when the list is not empty; absent and `[]` read as the same empty list.
 //! * `boards[].block`: `[x, y]`, where the user put the board's block in the block view. It
 //!   is written (last in the board entry) only for a block the user placed; absent = not placed. `null` is not
 //!   accepted in its place.
+//! * `harnesses`: the harness entries ([`crate::assembly_harness`]), after the connections; written only when not empty.
+//! * `parts`: the mechanical parts ([`crate::assembly_part`]), the last list; written only when not empty.
 
 use std::collections::BTreeSet;
 
@@ -26,6 +28,8 @@ use crate::assembly::{
     harness_library_list, Assembly, AssemblyError, BoardEntry, Connection, ConnectionKind,
     ConnectorRef, ErrorKind, Fault, SideUp, Transform,
 };
+use crate::assembly_harness::{duplicate_designator, HarnessUse};
+use crate::assembly_part::{self, colour_of_text, colour_text, PartUse, OPAQUE};
 use crate::our_id::{self, IdKind, OurId};
 use crate::our_json::{self, quoted, JsonErrorKind, Node, Val};
 
@@ -106,18 +110,7 @@ fn write(asm: &Assembly) -> String {
         ));
         out.push_str(&format!("      \"project\": {},\n", quoted(&b.project)));
         out.push_str(&format!("      \"board\": {},\n", quoted(&b.board)));
-        out.push_str("      \"transform\": {\n");
-        out.push_str(&format!(
-            "        \"origin\": {},\n",
-            int_row(&b.transform.origin)
-        ));
-        out.push_str("        \"rotation\": [\n");
-        for (i, row) in b.transform.rotation.iter().enumerate() {
-            let comma = if i < 2 { "," } else { "" };
-            out.push_str(&format!("          {}{comma}\n", int_row(row)));
-        }
-        out.push_str("        ]\n");
-        out.push_str("      },\n");
+        write_transform(out, &b.transform);
         let comma = if b.block.is_some() { "," } else { "" };
         out.push_str(&format!(
             "      \"side_up\": \"{}\"{comma}\n",
@@ -141,11 +134,13 @@ fn write(asm: &Assembly) -> String {
         out.push_str(&format!("      \"pins\": [{}]\n", pins.join(", ")));
     });
 
+    let harnesses = asm.harnesses().next().is_some();
+    let parts = asm.parts().next().is_some();
     list(
         &mut out,
         "connections",
         asm.connections(),
-        false,
+        harnesses || parts,
         |out, c| {
             out.push_str(&format!("      \"id\": \"{}\",\n", c.id()));
             out.push_str(&format!("      \"kind\": \"{}\",\n", c.kind().as_str()));
@@ -169,9 +164,80 @@ fn write(asm: &Assembly) -> String {
             }
         },
     );
+    if harnesses {
+        list(&mut out, "harnesses", asm.harnesses(), parts, write_harness);
+    }
+    if parts {
+        list(&mut out, "parts", asm.parts(), false, |out, p| {
+            out.push_str(&format!("      \"id\": \"{}\",\n", p.id()));
+            out.push_str(&format!(
+                "      \"designator\": {},\n",
+                quoted(&p.designator)
+            ));
+            out.push_str(&format!("      \"file\": {},\n", quoted(&p.file)));
+            write_transform(out, &p.transform);
+            let colour = p
+                .colour
+                .map_or("null".to_string(), |c| quoted(&colour_text(c)));
+            out.push_str(&format!("      \"colour\": {colour},\n"));
+            out.push_str(&format!("      \"opacity\": {}\n", p.opacity));
+        });
+    }
 
     out.push_str("}\n");
     out
+}
+
+fn write_transform(out: &mut String, t: &Transform) {
+    out.push_str("      \"transform\": {\n");
+    out.push_str(&format!("        \"origin\": {},\n", int_row(&t.origin)));
+    out.push_str("        \"rotation\": [\n");
+    for (i, row) in t.rotation.iter().enumerate() {
+        let comma = if i < 2 { "," } else { "" };
+        out.push_str(&format!("          {}{comma}\n", int_row(row)));
+    }
+    out.push_str("        ]\n");
+    out.push_str("      },\n");
+}
+
+fn write_harness(out: &mut String, h: &HarnessUse) {
+    out.push_str(&format!("      \"id\": \"{}\",\n", h.id()));
+    out.push_str(&format!(
+        "      \"designator\": {},\n",
+        quoted(&h.designator)
+    ));
+    out.push_str(&format!("      \"file\": {},\n", quoted(&h.file)));
+    let ends: Vec<String> = h
+        .ends()
+        .iter()
+        .map(|(end, connector)| format!("        [\"{end}\", \"{connector}\"]"))
+        .collect();
+    out.push_str(&rows("ends", &ends, "      "));
+    out.push_str(",\n");
+    let routes: Vec<String> = h
+        .routes()
+        .iter()
+        .map(|((a, b), via)| {
+            let points: Vec<String> = via
+                .iter()
+                .map(|p| format!("            {}", int_row(p)))
+                .collect();
+            format!(
+                "        {{\n          \"between\": [\"{a}\", \"{b}\"],\n{}\n        }}",
+                rows("via", &points, "          ")
+            )
+        })
+        .collect();
+    out.push_str(&rows("routes", &routes, "      "));
+    out.push('\n');
+}
+
+/// `"key": [` with one ready row per entry, `]`; `[]` when empty. No line end after it.
+fn rows(key: &str, entries: &[String], indent: &str) -> String {
+    if entries.is_empty() {
+        return format!("{indent}\"{key}\": []");
+    }
+    format!("{indent}\"{key}\": [\n{}\n{indent}]", entries.join(",\n"))
 }
 
 /// One top-level list of objects: `"key": [ { … }, { … } ]`, one object per entry, `[]` when empty.
@@ -409,6 +475,8 @@ fn read(text: &str, limits: Limits) -> Result<Assembly, AssemblyError> {
             "boards",
             "connectors",
             "connections",
+            "harnesses",
+            "parts",
         ],
     )?;
 
@@ -465,30 +533,7 @@ fn read(text: &str, limits: Limits) -> Result<Assembly, AssemblyError> {
                 "block",
             ],
         )?;
-        let t = Fields::of(
-            f.get("transform")?,
-            &f.path_of("transform"),
-            &["origin", "rotation"],
-        )?;
-        let rows_path = t.path_of("rotation");
-        let rows_node = t.get("rotation")?;
-        let rows = list_of(rows_node, &rows_path)?;
-        if rows.len() != 3 {
-            return Err(error(
-                ErrorKind::Value,
-                &rows_path,
-                rows_node.line,
-                format!("must have 3 rows, found {}", rows.len()),
-            ));
-        }
-        let mut rotation = [[0i64; 3]; 3];
-        for (r, row) in rows.iter().enumerate() {
-            rotation[r] = int3(row, &join(&rows_path, &format!("[{r}]")))?;
-        }
-        let transform = Transform {
-            origin: int3(t.get("origin")?, &t.path_of("origin"))?,
-            rotation,
-        };
+        let transform = read_transform(&f)?;
         let side_node = f.get("side_up")?;
         let side_up = SideUp::from_text(f.text("side_up")?).ok_or_else(|| {
             error(
@@ -619,5 +664,158 @@ fn read(text: &str, limits: Limits) -> Result<Assembly, AssemblyError> {
             .map_err(|fault| f.place(fault))?;
     }
 
+    if top.items.iter().any(|(k, _)| k == "harnesses") {
+        let mut names = BTreeSet::new();
+        for (i, node) in top.list("harnesses")?.iter().enumerate() {
+            read_harness(&mut asm, node, &format!("harnesses[{i}]"), &mut names)?;
+        }
+    }
+    if top.items.iter().any(|(k, _)| k == "parts") {
+        let mut names = BTreeSet::new();
+        for (i, node) in top.list("parts")?.iter().enumerate() {
+            read_part(&mut asm, node, &format!("parts[{i}]"), &mut names)?;
+        }
+    }
     Ok(asm)
+}
+
+fn read_harness(
+    asm: &mut Assembly,
+    node: &Node,
+    path: &str,
+    names: &mut BTreeSet<String>,
+) -> Result<(), AssemblyError> {
+    let f = Fields::of(node, path, &["id", "designator", "file", "ends", "routes"])?;
+    let mut entry = HarnessUse::with_id(
+        f.id("id", IdKind::HarnessUse)?,
+        f.text("designator")?,
+        f.text("file")?,
+    );
+    let twice = |path: &str, node: &Node, what: &str| {
+        error(
+            ErrorKind::Value,
+            path,
+            node.line,
+            format!("{what} is listed twice"),
+        )
+    };
+    let ends_path = f.path_of("ends");
+    for (i, item) in f.list("ends")?.iter().enumerate() {
+        let path = join(&ends_path, &format!("[{i}]"));
+        let [end, connector] = pair_of(item, &path, "[harness connector, connector reference]")?;
+        let end = id_of(end, &join(&path, "[0]"), IdKind::HarnessConnector)?;
+        let connector = id_of(connector, &join(&path, "[1]"), IdKind::Connector)?;
+        if entry.plug(end, Some(connector)).is_some() {
+            return Err(twice(&path, item, "a harness connector"));
+        }
+    }
+    let routes_path = f.path_of("routes");
+    for (i, item) in f.list("routes")?.iter().enumerate() {
+        let path = join(&routes_path, &format!("[{i}]"));
+        let r = Fields::of(item, &path, &["between", "via"])?;
+        let between = r.path_of("between");
+        let [a, b] = pair_of(r.get("between")?, &between, "two harness connectors")?;
+        let a = id_of(a, &join(&between, "[0]"), IdKind::HarnessConnector)?;
+        let b = id_of(b, &join(&between, "[1]"), IdKind::HarnessConnector)?;
+        if entry.route(a, b).is_some() {
+            return Err(twice(&path, item, "a route"));
+        }
+        let via_path = r.path_of("via");
+        let via = r
+            .list("via")?
+            .iter()
+            .enumerate()
+            .map(|(k, p)| int3(p, &join(&via_path, &format!("[{k}]"))))
+            .collect::<Result<Vec<_>, _>>()?;
+        entry.set_route(a, b, Some(via));
+    }
+    if !names.insert(entry.designator.clone()) {
+        return Err(f.place(duplicate_designator(&entry.designator)));
+    }
+    asm.insert_harness_unique(entry)
+        .map_err(|fault| f.place(fault))
+}
+
+/// The `transform` of an entry.
+fn read_transform(f: &Fields) -> Result<Transform, AssemblyError> {
+    let t = Fields::of(
+        f.get("transform")?,
+        &f.path_of("transform"),
+        &["origin", "rotation"],
+    )?;
+    let rows_path = t.path_of("rotation");
+    let rows_node = t.get("rotation")?;
+    let rows = list_of(rows_node, &rows_path)?;
+    if rows.len() != 3 {
+        return Err(error(
+            ErrorKind::Value,
+            &rows_path,
+            rows_node.line,
+            format!("must have 3 rows, found {}", rows.len()),
+        ));
+    }
+    let mut rotation = [[0i64; 3]; 3];
+    for (r, row) in rows.iter().enumerate() {
+        rotation[r] = int3(row, &join(&rows_path, &format!("[{r}]")))?;
+    }
+    Ok(Transform {
+        origin: int3(t.get("origin")?, &t.path_of("origin"))?,
+        rotation,
+    })
+}
+
+fn read_part(
+    asm: &mut Assembly,
+    node: &Node,
+    path: &str,
+    names: &mut BTreeSet<String>,
+) -> Result<(), AssemblyError> {
+    let keys = ["id", "designator", "file", "transform", "colour", "opacity"];
+    let f = Fields::of(node, path, &keys)?;
+    let mut entry = PartUse::with_id(
+        f.id("id", IdKind::PartUse)?,
+        f.text("designator")?,
+        f.text("file")?,
+    );
+    entry.transform = read_transform(&f)?;
+    let colour = f.get("colour")?;
+    if !matches!(colour.val, Val::Null) {
+        let text = text_of(colour, &f.path_of("colour"))?;
+        entry.colour = Some(colour_of_text(text).ok_or_else(|| {
+            error(
+                ErrorKind::Value,
+                &f.path_of("colour"),
+                colour.line,
+                "must be \"#rrggbb\" or null",
+            )
+        })?);
+    }
+    let opacity = f.get("opacity")?;
+    let number = int_of(opacity, &f.path_of("opacity"))?;
+    entry.opacity = u8::try_from(number).map_err(|_| {
+        error(
+            ErrorKind::Value,
+            &f.path_of("opacity"),
+            opacity.line,
+            format!("must be 1 to {OPAQUE}"),
+        )
+    })?;
+    if !names.insert(entry.designator.clone()) {
+        return Err(f.place(assembly_part::duplicate_designator(&entry.designator)));
+    }
+    asm.insert_part_unique(entry)
+        .map_err(|fault| f.place(fault))
+}
+
+/// The two entries of a list that must have two.
+fn pair_of<'a>(node: &'a Node, path: &str, wanted: &str) -> Result<[&'a Node; 2], AssemblyError> {
+    match list_of(node, path)? {
+        [a, b] => Ok([a, b]),
+        other => Err(error(
+            ErrorKind::Value,
+            path,
+            node.line,
+            format!("must be {wanted}, found {} entries", other.len()),
+        )),
+    }
 }

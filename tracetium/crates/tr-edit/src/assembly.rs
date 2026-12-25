@@ -22,14 +22,22 @@
 //! was placed. Phase 5 (spec §7f): the placement of a board in space. Setting the origin, a quarter turn and
 //! setting the three angles are one transaction each; the stored `side_up` follows the rotation in the same step.
 //!
+//! Harness files: a change of a harness document (`.TrHar`) the assembly refers to is a step of the same history
+//! ([`AssemblyEditor::edit_harness_file`]); the contents changed here are kept per file until the tab writes them.
+//!
 //! Licence: MIT OR Apache-2.0.
+
+use std::collections::BTreeMap;
 
 use tr_model::assembly::{
     check_block, check_origin, Assembly, AssemblyError, Axis, BoardEntry, Connection, ConnectorRef,
     ConnectorState, ErrorKind, SideUp, Transform,
 };
+use tr_model::assembly_harness::{HarnessUse, Via};
 use tr_model::assembly_link::{is_referenced_by, BoardComponent, Resolved};
+use tr_model::assembly_part::PartUse;
 use tr_model::assembly_view;
+use tr_model::harness::{Harness, HarnessError};
 use tr_model::our_id::{IdSource, OsIds, OurId};
 use tr_model::units::Coord;
 
@@ -76,6 +84,22 @@ pub enum AssemblyCommand {
         old: Option<[Coord; 2]>,
         new: Option<[Coord; 2]>,
     },
+    /// Puts a harness entry in (`old` is `None`), takes it out (`new` is `None`) or replaces it by another state.
+    SetHarness {
+        old: Option<HarnessUse>,
+        new: Option<HarnessUse>,
+    },
+    /// Puts a mechanical part in (`old` is `None`), takes it out (`new` is `None`) or replaces it by another state.
+    SetPart {
+        old: Option<PartUse>,
+        new: Option<PartUse>,
+    },
+    /// Changes the content of the harness file `file` (relative to the assembly file).
+    SetHarnessFile {
+        file: String,
+        old: Box<Harness>,
+        new: Box<Harness>,
+    },
     /// Changes the placement of board entry `id` in space: the transform and the side that faces up.
     SetPlacement {
         id: OurId,
@@ -105,6 +129,8 @@ pub struct AssemblyEditor {
     saved_revision: Option<u64>,
     /// The next unused revision number.
     next_revision: u64,
+    /// The harness files a step of the history has changed, with their content now.
+    harness_files: BTreeMap<String, Harness>,
     /// Where the IDs of new objects come from.
     ids: Box<dyn IdSource>,
 }
@@ -137,6 +163,7 @@ impl AssemblyEditor {
             revision: 0,
             saved_revision: Some(0),
             next_revision: 1,
+            harness_files: BTreeMap::new(),
             ids,
         }
     }
@@ -225,14 +252,14 @@ impl AssemblyEditor {
             .cloned()
             .collect();
         let label = format!("Remove Board {}", entry.designator);
-        self.run(
-            &label,
-            vec![AssemblyCommand::RemoveBoard {
-                entry,
-                connectors,
-                connections,
-            }],
-        )
+        let gone: Vec<OurId> = connectors.iter().map(ConnectorRef::id).collect();
+        let mut commands = self.unplug_from(&gone);
+        commands.push(AssemblyCommand::RemoveBoard {
+            entry,
+            connectors,
+            connections,
+        });
+        self.run(&label, commands)
     }
 
     /// Renames board entry `id` as one transaction "Rename <old> to <new>". Refused – nothing changed, no
@@ -295,11 +322,11 @@ impl AssemblyEditor {
     /// transaction "Move <designator>"; the rotation stays. The place it already has is no edit (`Ok`, no
     /// transaction); a place further than the placement limit from the assembly's origin is refused.
     pub fn set_origin(&mut self, id: OurId, origin: [Coord; 3]) -> Result<(), AssemblyError> {
-        let entry = self.placed(id)?;
-        let label = format!("Move {}", entry.designator);
+        let (name, now) = self.placed(id)?;
+        let label = format!("Move {name}");
         let to = Transform {
             origin,
-            rotation: entry.transform.rotation,
+            rotation: now.rotation,
         };
         self.set_placement(id, &label, to)
     }
@@ -313,19 +340,15 @@ impl AssemblyEditor {
         axis: Axis,
         quarters: i32,
     ) -> Result<(), AssemblyError> {
-        let entry = self.placed(id)?;
+        let (name, now) = self.placed(id)?;
         let angle = match quarters.rem_euclid(4) {
             0 => return Ok(()),
             1 => "90°",
             2 => "180°",
             _ => "−90°",
         };
-        let label = format!(
-            "Rotate {} {angle} about {}",
-            entry.designator,
-            axis.as_str()
-        );
-        let to = entry.transform.quarter_turned(axis, quarters);
+        let label = format!("Rotate {name} {angle} about {}", axis.as_str());
+        let to = now.quarter_turned(axis, quarters);
         self.set_placement(id, &label, to)
     }
 
@@ -333,8 +356,8 @@ impl AssemblyEditor {
     /// assembly – [`Transform::rotation_of_angles`]) as one transaction "Rotate <designator>"; the origin stays.
     /// The rotation it already has is no edit; an angle that is not a number is refused.
     pub fn set_angles(&mut self, id: OurId, degrees: [f64; 3]) -> Result<(), AssemblyError> {
-        let entry = self.placed(id)?;
-        let label = format!("Rotate {}", entry.designator);
+        let (name, now) = self.placed(id)?;
+        let label = format!("Rotate {name}");
         let rotation = Transform::rotation_of_angles(degrees).map_err(|why| AssemblyError {
             kind: ErrorKind::Value,
             field: format!("boards[{id}].transform.rotation"),
@@ -342,7 +365,7 @@ impl AssemblyEditor {
             message: why,
         })?;
         let to = Transform {
-            origin: entry.transform.origin,
+            origin: now.origin,
             rotation,
         };
         self.set_placement(id, &label, to)
@@ -351,7 +374,7 @@ impl AssemblyEditor {
     /// Puts board entry `id` back where a new board entry is: origin at the assembly's origin, no rotation, top
     /// side up – one transaction "Reset Placement <designator>". A board that is there already is no edit.
     pub fn reset_placement(&mut self, id: OurId) -> Result<(), AssemblyError> {
-        let label = format!("Reset Placement {}", self.placed(id)?.designator);
+        let label = format!("Reset Placement {}", self.placed(id)?.0);
         self.set_placement(id, &label, Transform::IDENTITY)
     }
 
@@ -363,14 +386,13 @@ impl AssemblyEditor {
         other: &str,
         to: Transform,
     ) -> Result<(), AssemblyError> {
-        let label = format!("Put {} on {other}", self.placed(id)?.designator);
+        let label = format!("Put {} on {other}", self.placed(id)?.0);
         self.set_placement(id, &label, to)
     }
 
-    fn placed(&self, id: OurId) -> Result<&BoardEntry, AssemblyError> {
-        self.asm
-            .board(id)
-            .ok_or_else(|| unknown("boards", id, "no such board entry"))
+    /// Designator and placement of a board entry or a mechanical part.
+    fn placed(&self, id: OurId) -> Result<(&str, Transform), AssemblyError> {
+        self.asm.placed(id).ok_or_else(|| no_board(id))
     }
 
     /// One transaction `label` that gives board entry `id` the transform `to` and the side up that follows from
@@ -381,12 +403,7 @@ impl AssemblyEditor {
         label: &str,
         to: Transform,
     ) -> Result<(), AssemblyError> {
-        let entry = self.placed(id)?;
-        let old = (entry.transform, entry.side_up);
-        let new = (to, to.side_up());
-        if old == new {
-            return Ok(());
-        }
+        self.placed(id)?;
         if let Err(why) = check_origin(to.origin) {
             return Err(AssemblyError {
                 kind: ErrorKind::Value,
@@ -395,7 +412,72 @@ impl AssemblyEditor {
                 message: why,
             });
         }
+        if let Some(old) = self.asm.part(id).cloned() {
+            let mut new = old.clone();
+            new.transform = to;
+            return self.change_part(label, Some(old), Some(new));
+        }
+        let entry = self.asm.board(id).ok_or_else(|| no_board(id))?;
+        let old = (entry.transform, entry.side_up);
+        let new = (to, to.side_up());
+        if old == new {
+            return Ok(());
+        }
         self.run(label, vec![AssemblyCommand::SetPlacement { id, old, new }])
+    }
+
+    /// Adds a mechanical part: an entry named after `name` that refers to the STEP file `file` (relative to the
+    /// assembly file), placed at `at`, as one transaction "Add Part Chassis".
+    pub fn add_part(
+        &mut self,
+        name: &str,
+        file: &str,
+        at: Transform,
+    ) -> Result<OurId, AssemblyError> {
+        let name = self.asm.next_part_designator(name);
+        let mut new = PartUse::new(self.ids.as_mut(), &name, file);
+        new.transform = at;
+        let id = new.id();
+        self.change_part(&format!("Add Part {name}"), None, Some(new))?;
+        Ok(id)
+    }
+
+    /// Takes part `id` out of the assembly as one transaction "Remove Part Chassis". The STEP file stays.
+    pub fn remove_part(&mut self, id: OurId) -> Result<(), AssemblyError> {
+        let old = self.part(id)?;
+        let label = format!("Remove Part {}", old.designator);
+        self.change_part(&label, Some(old), None)
+    }
+
+    /// Changes part `id` by `change` as one transaction "<what> <designator>"; nothing changed = no transaction.
+    pub fn edit_part(
+        &mut self,
+        id: OurId,
+        what: &str,
+        change: impl FnOnce(&mut PartUse),
+    ) -> Result<(), AssemblyError> {
+        let old = self.part(id)?;
+        let mut new = old.clone();
+        change(&mut new);
+        let label = format!("{what} {}", old.designator);
+        self.change_part(&label, Some(old), Some(new))
+    }
+
+    fn part(&self, id: OurId) -> Result<PartUse, AssemblyError> {
+        let part = self.asm.part(id).cloned();
+        part.ok_or_else(|| unknown("parts", id, "no such part"))
+    }
+
+    fn change_part(
+        &mut self,
+        label: &str,
+        old: Option<PartUse>,
+        new: Option<PartUse>,
+    ) -> Result<(), AssemblyError> {
+        if old == new {
+            return Ok(());
+        }
+        self.run(label, vec![AssemblyCommand::SetPart { old, new }])
     }
 
     /// Import Connectors: adds a connector reference on board entry `board` for each of `components` that the
@@ -461,10 +543,153 @@ impl AssemblyEditor {
             .cloned()
             .collect();
         let label = format!("Remove Connector {}", self.end_name(id));
-        self.run(
-            &label,
-            vec![AssemblyCommand::RemoveConnector { entry, connections }],
-        )
+        let mut commands = self.unplug_from(&[id]);
+        commands.push(AssemblyCommand::RemoveConnector { entry, connections });
+        self.run(&label, commands)
+    }
+
+    /// The commands that pull every harness out of the connector references `gone` (the harnesses stay).
+    fn unplug_from(&self, gone: &[OurId]) -> Vec<AssemblyCommand> {
+        let mut commands = Vec::new();
+        for old in self.asm.harnesses() {
+            let mut new = old.clone();
+            for (end, connector) in old.ends() {
+                if gone.contains(connector) {
+                    new.plug(*end, None);
+                }
+            }
+            if new != *old {
+                commands.push(AssemblyCommand::SetHarness {
+                    old: Some(old.clone()),
+                    new: Some(new),
+                });
+            }
+        }
+        commands
+    }
+
+    /// Adds a harness: an entry that refers to `file` (relative to the assembly file) with the next free designator,
+    /// its connectors plugged in as `ends` says (harness connector, connector reference), as one transaction
+    /// "Add Harness W1".
+    pub fn add_harness(
+        &mut self,
+        file: &str,
+        ends: &[(OurId, OurId)],
+    ) -> Result<OurId, AssemblyError> {
+        self.harness_instead(file, ends, None)
+    }
+
+    /// [`Self::add_harness`] that takes connection `instead` out in the same transaction.
+    pub fn harness_instead(
+        &mut self,
+        file: &str,
+        ends: &[(OurId, OurId)],
+        instead: Option<OurId>,
+    ) -> Result<OurId, AssemblyError> {
+        let mut commands = Vec::new();
+        if let Some(id) = instead {
+            let entry = self.asm.connection(id).cloned();
+            let entry = entry.ok_or_else(|| unknown("connections", id, "no such connection"))?;
+            commands.push(AssemblyCommand::RemoveConnection(entry));
+        }
+        let name = self.asm.next_harness_designator();
+        let mut entry = HarnessUse::new(self.ids.as_mut(), &name, file);
+        for (end, connector) in ends {
+            entry.plug(*end, Some(*connector));
+        }
+        let id = entry.id();
+        commands.push(AssemblyCommand::SetHarness {
+            old: None,
+            new: Some(entry),
+        });
+        self.run(&format!("Add Harness {name}"), commands)?;
+        Ok(id)
+    }
+
+    /// Takes harness `id` out of the assembly as one transaction "Remove Harness W1". The harness file stays.
+    pub fn remove_harness(&mut self, id: OurId) -> Result<(), AssemblyError> {
+        let old = self.harness(id)?;
+        let label = format!("Remove Harness {}", old.designator);
+        self.change_harness(&label, Some(old), None)
+    }
+
+    /// Renames harness `id` as one transaction "Rename W1 to MAIN".
+    pub fn rename_harness(&mut self, id: OurId, name: &str) -> Result<(), AssemblyError> {
+        let old = self.harness(id)?;
+        let label = format!("Rename {} to {name}", old.designator);
+        let mut new = old.clone();
+        new.designator = name.to_string();
+        self.change_harness(&label, Some(old), Some(new))
+    }
+
+    /// Plugs connector `end` of harness `id` into connector reference `into`, or pulls it out (`None`), as one
+    /// transaction "Plug W1 into MB1:J1" / "Unplug W1 from MB1:J1". The routes of that end are forgotten: they led
+    /// to the old place.
+    pub fn plug_harness(
+        &mut self,
+        id: OurId,
+        end: OurId,
+        into: Option<OurId>,
+    ) -> Result<(), AssemblyError> {
+        let old = self.harness(id)?;
+        let mut new = old.clone();
+        let before = new.plug(end, into);
+        if before == into {
+            return Ok(());
+        }
+        let label = match (into, before) {
+            (Some(c), _) => format!("Plug {} into {}", old.designator, self.end_name(c)),
+            (None, Some(c)) => format!("Unplug {} from {}", old.designator, self.end_name(c)),
+            (None, None) => return Ok(()),
+        };
+        self.change_harness(&label, Some(old), Some(new))
+    }
+
+    /// Stores routes – harness, its two connectors, the points between them or `None` for no route – as one
+    /// transaction named `label`. The same routes again are no edit.
+    pub fn set_routes(
+        &mut self,
+        label: &str,
+        routes: Vec<(OurId, [OurId; 2], Option<Via>)>,
+    ) -> Result<(), AssemblyError> {
+        let mut changed: Vec<(HarnessUse, HarnessUse)> = Vec::new();
+        for (id, [a, b], via) in routes {
+            if !changed.iter().any(|(old, _)| old.id() == id) {
+                let old = self.harness(id)?;
+                changed.push((old.clone(), old));
+            }
+            if let Some((_, new)) = changed.iter_mut().find(|(old, _)| old.id() == id) {
+                new.set_route(a, b, via);
+            }
+        }
+        let commands = changed
+            .into_iter()
+            .filter(|(old, new)| old != new)
+            .map(|(old, new)| AssemblyCommand::SetHarness {
+                old: Some(old),
+                new: Some(new),
+            })
+            .collect();
+        self.run(label, commands)
+    }
+
+    fn harness(&self, id: OurId) -> Result<HarnessUse, AssemblyError> {
+        self.asm
+            .harness(id)
+            .cloned()
+            .ok_or_else(|| unknown("harnesses", id, "no such harness"))
+    }
+
+    fn change_harness(
+        &mut self,
+        label: &str,
+        old: Option<HarnessUse>,
+        new: Option<HarnessUse>,
+    ) -> Result<(), AssemblyError> {
+        if old == new {
+            return Ok(());
+        }
+        self.run(label, vec![AssemblyCommand::SetHarness { old, new }])
     }
 
     /// Connect Direct: joins connector references `a` and `b` with the default pin map (every pin number both
@@ -585,6 +810,7 @@ impl AssemblyEditor {
                 return Err(error);
             }
         }
+        keep_files(&mut self.harness_files, commands.iter(), true);
         let before = self.revision;
         let after = self.fresh_revision();
         self.revision = after;
@@ -612,6 +838,7 @@ impl AssemblyEditor {
         for command in txn.commands.iter().rev() {
             backward(&mut self.asm, command).expect("undo of a recorded command");
         }
+        keep_files(&mut self.harness_files, txn.commands.iter().rev(), false);
         self.revision = txn.before;
         self.redo.push(txn);
         true
@@ -625,9 +852,48 @@ impl AssemblyEditor {
         for command in &txn.commands {
             forward(&mut self.asm, command).expect("redo of a recorded command");
         }
+        keep_files(&mut self.harness_files, txn.commands.iter(), true);
         self.revision = txn.after;
         self.undo.push(txn);
         true
+    }
+
+    /// Changes the content of the harness file `file` from `old` to `new` as one transaction named `label`; the same
+    /// content is no step. Refused when `new` breaks an invariant of the harness document.
+    pub fn edit_harness_file(
+        &mut self,
+        label: &str,
+        file: &str,
+        old: &Harness,
+        new: Harness,
+    ) -> Result<(), HarnessError> {
+        new.validate()?;
+        if *old != new {
+            let command = AssemblyCommand::SetHarnessFile {
+                file: file.to_string(),
+                old: Box::new(old.clone()),
+                new: Box::new(new),
+            };
+            self.run(label, vec![command])
+                .expect("the assembly itself is not changed");
+        }
+        Ok(())
+    }
+
+    /// The harness files a step of the history has changed, with their content now.
+    pub fn harness_files(&self) -> &BTreeMap<String, Harness> {
+        &self.harness_files
+    }
+
+    /// The history ends here: no step can be undone or redone, and no content of a harness file is kept (another
+    /// program wrote one, so the steps no longer fit it).
+    pub fn forget_history(&mut self) {
+        if self.is_dirty() {
+            self.saved_revision = None;
+        }
+        self.undo.clear();
+        self.redo.clear();
+        self.harness_files.clear();
     }
 
     fn fresh_revision(&mut self) -> u64 {
@@ -635,6 +901,24 @@ impl AssemblyEditor {
         self.next_revision += 1;
         r
     }
+}
+
+/// Keeps the contents of the harness files after (`new`) or before the commands.
+fn keep_files<'a>(
+    files: &mut BTreeMap<String, Harness>,
+    commands: impl Iterator<Item = &'a AssemblyCommand>,
+    forward: bool,
+) {
+    for command in commands {
+        if let AssemblyCommand::SetHarnessFile { file, old, new } = command {
+            let now = if forward { new } else { old };
+            files.insert(file.clone(), (**now).clone());
+        }
+    }
+}
+
+fn no_board(id: OurId) -> AssemblyError {
+    unknown("boards", id, "no such board entry")
 }
 
 fn unknown(list: &str, id: OurId, message: &str) -> AssemblyError {
@@ -725,6 +1009,34 @@ fn set_placement(
     Ok(())
 }
 
+/// Mechanical part `from` becomes `to`; `None` = the part is not there.
+fn set_part(
+    asm: &mut Assembly,
+    from: Option<&PartUse>,
+    to: Option<&PartUse>,
+) -> Result<(), AssemblyError> {
+    match (from, to) {
+        (Some(_), Some(to)) => asm.set_part(to.clone()),
+        (None, Some(to)) => asm.restore_part(to.clone()),
+        (Some(from), None) => asm.remove_part(from.id()).map(|_| ()),
+        (None, None) => Ok(()),
+    }
+}
+
+/// Harness entry `from` becomes `to`; `None` = the entry is not there.
+fn set_harness(
+    asm: &mut Assembly,
+    from: Option<&HarnessUse>,
+    to: Option<&HarnessUse>,
+) -> Result<(), AssemblyError> {
+    match (from, to) {
+        (Some(_), Some(to)) => asm.set_harness(to.clone()),
+        (None, Some(to)) => asm.restore_harness(to.clone()),
+        (Some(from), None) => asm.remove_harness(from.id()).map(|_| ()),
+        (None, None) => Ok(()),
+    }
+}
+
 /// Forward step of [`AssemblyCommand::RemoveConnector`]; on a refusal the connections already taken out are put
 /// back.
 fn remove_connector_with_connections(
@@ -794,6 +1106,10 @@ fn forward(asm: &mut Assembly, command: &AssemblyCommand) -> Result<(), Assembly
         AssemblyCommand::SetPinMap { id, new, .. } => set_pin_map(asm, *id, new),
         AssemblyCommand::SetBlock { id, new, .. } => set_block(asm, *id, *new),
         AssemblyCommand::SetPlacement { id, new, .. } => set_placement(asm, *id, new),
+        AssemblyCommand::SetHarness { old, new } => set_harness(asm, old.as_ref(), new.as_ref()),
+        AssemblyCommand::SetPart { old, new } => set_part(asm, old.as_ref(), new.as_ref()),
+        // the content is kept beside the assembly (`keep_files`)
+        AssemblyCommand::SetHarnessFile { .. } => Ok(()),
     }
 }
 
@@ -829,6 +1145,9 @@ fn backward(asm: &mut Assembly, command: &AssemblyCommand) -> Result<(), Assembl
         AssemblyCommand::SetPinMap { id, old, .. } => set_pin_map(asm, *id, old),
         AssemblyCommand::SetBlock { id, old, .. } => set_block(asm, *id, *old),
         AssemblyCommand::SetPlacement { id, old, .. } => set_placement(asm, *id, old),
+        AssemblyCommand::SetHarness { old, new } => set_harness(asm, new.as_ref(), old.as_ref()),
+        AssemblyCommand::SetPart { old, new } => set_part(asm, new.as_ref(), old.as_ref()),
+        AssemblyCommand::SetHarnessFile { .. } => Ok(()),
     }
 }
 

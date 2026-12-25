@@ -1,5 +1,5 @@
-//! Stable IDs of the objects in **our own file formats** (the assembly file and the harness library now; the
-//! harness project adds its kinds later, same form).
+//! Stable IDs of the objects in **our own file formats** (the assembly file, the harness library, the harness
+//! document and the power network document).
 //!
 //! Text form: `<kind>_<32 lowercase hex digits>` – a kind prefix of 2–4 lowercase letters and 128 random bits,
 //! e.g. `brd_0123456789abcdef0123456789abcdef`. The form cannot be mistaken for an ID of an imported file (8 upper
@@ -59,11 +59,21 @@ pub enum IdKind {
     PowerRail,
     /// `pdv` – a device (source, regulator, load, series part) of a power network document.
     PowerDevice,
+    /// `hrn` – a harness document.
+    Harness,
+    /// `hcn` – a connector of a harness.
+    HarnessConnector,
+    /// `wir` – a wire of a harness.
+    Wire,
+    /// `hin` – a harness of an assembly (an entry that refers to a harness document).
+    HarnessUse,
+    /// `mpt` – a mechanical part of an assembly (an entry that refers to a STEP file).
+    PartUse,
 }
 
 impl IdKind {
     /// Every kind known to this version.
-    pub const ALL: [IdKind; 12] = [
+    pub const ALL: [IdKind; 17] = [
         IdKind::Assembly,
         IdKind::Board,
         IdKind::Connector,
@@ -76,6 +86,11 @@ impl IdKind {
         IdKind::PowerNetwork,
         IdKind::PowerRail,
         IdKind::PowerDevice,
+        IdKind::Harness,
+        IdKind::HarnessConnector,
+        IdKind::Wire,
+        IdKind::HarnessUse,
+        IdKind::PartUse,
     ];
 
     /// The prefix written before the underscore.
@@ -93,6 +108,11 @@ impl IdKind {
             IdKind::PowerNetwork => "pdn",
             IdKind::PowerRail => "prl",
             IdKind::PowerDevice => "pdv",
+            IdKind::Harness => "hrn",
+            IdKind::HarnessConnector => "hcn",
+            IdKind::Wire => "wir",
+            IdKind::HarnessUse => "hin",
+            IdKind::PartUse => "mpt",
         }
     }
 

@@ -24,6 +24,11 @@ pub enum AsmCmd {
     ConnectDirect,
     Disconnect,
     RemoveConnector,
+    ConnectHarness,
+    AddHarness,
+    RemoveHarness,
+    AddPart,
+    RemovePart,
     CheckAssembly,
     ExportStep,
     ExportBom,
@@ -32,7 +37,7 @@ pub enum AsmCmd {
 
 impl AsmCmd {
     /// Every command, in menu order.
-    pub const ALL: [AsmCmd; 14] = [
+    pub const ALL: [AsmCmd; 19] = [
         AsmCmd::AddBoard,
         AsmCmd::RemoveBoard,
         AsmCmd::OpenBoard,
@@ -43,6 +48,11 @@ impl AsmCmd {
         AsmCmd::ConnectDirect,
         AsmCmd::Disconnect,
         AsmCmd::RemoveConnector,
+        AsmCmd::ConnectHarness,
+        AsmCmd::AddHarness,
+        AsmCmd::RemoveHarness,
+        AsmCmd::AddPart,
+        AsmCmd::RemovePart,
         AsmCmd::CheckAssembly,
         AsmCmd::ExportStep,
         AsmCmd::ExportBom,
@@ -50,7 +60,7 @@ impl AsmCmd {
     ];
 
     /// The items of the Assembly menu (System Nets is listed under View).
-    pub const MENU: [AsmCmd; 13] = [
+    pub const MENU: [AsmCmd; 18] = [
         AsmCmd::AddBoard,
         AsmCmd::RemoveBoard,
         AsmCmd::OpenBoard,
@@ -61,6 +71,11 @@ impl AsmCmd {
         AsmCmd::ConnectDirect,
         AsmCmd::Disconnect,
         AsmCmd::RemoveConnector,
+        AsmCmd::ConnectHarness,
+        AsmCmd::AddHarness,
+        AsmCmd::RemoveHarness,
+        AsmCmd::AddPart,
+        AsmCmd::RemovePart,
         AsmCmd::CheckAssembly,
         AsmCmd::ExportStep,
         AsmCmd::ExportBom,
@@ -79,6 +94,11 @@ impl AsmCmd {
             AsmCmd::ConnectDirect => "Connect Direct",
             AsmCmd::Disconnect => "Disconnect",
             AsmCmd::RemoveConnector => "Remove Connector",
+            AsmCmd::ConnectHarness => "Connect with Harness",
+            AsmCmd::AddHarness => "Add Harness File…",
+            AsmCmd::RemoveHarness => "Remove Harness",
+            AsmCmd::AddPart => "Add Mechanical Part…",
+            AsmCmd::RemovePart => "Remove Mechanical Part",
             AsmCmd::CheckAssembly => "Check Assembly",
             AsmCmd::ExportStep => "Export STEP",
             AsmCmd::ExportBom => "Assembly BOM",
@@ -89,7 +109,11 @@ impl AsmCmd {
     /// The key of the command in the focused assembly tab, if it has one.
     pub fn shortcut(self) -> Option<&'static str> {
         match self {
-            AsmCmd::RemoveBoard | AsmCmd::Disconnect | AsmCmd::RemoveConnector => Some("Del"),
+            AsmCmd::RemoveBoard
+            | AsmCmd::Disconnect
+            | AsmCmd::RemoveConnector
+            | AsmCmd::RemoveHarness
+            | AsmCmd::RemovePart => Some("Del"),
             _ => None,
         }
     }
@@ -115,7 +139,7 @@ impl AsmCmd {
                 "Open the project of the selected board with that board in front; the assembly stays open"
             }
             AsmCmd::BoardPlacement => {
-                "Where the selected board is in the space of the assembly: X / Y / Z and rotation, in Properties"
+                "Where the selected board or part is in the space of the assembly: X / Y / Z and rotation, in Properties"
             }
             AsmCmd::PutOnConnected => {
                 "Move and turn the selected board so that its connectors plug into the ones of the board it is connected to"
@@ -129,17 +153,32 @@ impl AsmCmd {
             AsmCmd::RemoveConnector => {
                 "Remove the selected connectors and their connections from the assembly (the boards stay)"
             }
+            AsmCmd::ConnectHarness => {
+                "Join the two selected connectors with a cable in a new harness file; a selected direct connection becomes a cable with the same pin map"
+            }
+            AsmCmd::AddHarness => {
+                "Use an existing harness file (.TrHar) in this assembly; its connectors are plugged in under Harnesses"
+            }
+            AsmCmd::RemoveHarness => {
+                "Remove the selected harness from the assembly (the harness file stays)"
+            }
+            AsmCmd::AddPart => {
+                "Put a STEP file into the assembly: a chassis, a bracket, a battery; the file is only read"
+            }
+            AsmCmd::RemovePart => {
+                "Remove the selected mechanical part from the assembly (its file stays)"
+            }
             AsmCmd::CheckAssembly => {
                 "Check connectors, pin maps and joined nets against the boards as read last; findings go to Messages"
             }
             AsmCmd::ExportStep => {
-                "Write all boards with their parts as one STEP file, placed as in the 3D view, for a mechanical CAD (into Project Outputs beside the assembly)"
+                "Write all boards with their parts and the mechanical parts as one STEP file, placed as in the 3D view, for a mechanical CAD (into Project Outputs beside the assembly)"
             }
             AsmCmd::ExportBom => {
-                "Write one bill of materials for all boards, equal parts on one line and named with their board (MB1:R5), as CSV and Excel (into Project Outputs beside the assembly)"
+                "Write one bill of materials for all boards, mechanical parts and cables, equal parts on one line and named with their board (MB1:R5), as CSV and Excel (into Project Outputs beside the assembly)"
             }
             AsmCmd::SystemNets => {
-                "List the board nets that the direct connections of the assembly join into one system net"
+                "List the board nets that the connections and harnesses of the assembly join into one system net"
             }
         }
     }
@@ -147,16 +186,22 @@ impl AsmCmd {
     /// What to do first while the command is greyed although an assembly is the target (empty: never greyed then).
     pub fn needs(self) -> &'static str {
         match self {
-            AsmCmd::AddBoard | AsmCmd::ReloadBoards | AsmCmd::SystemNets => "",
-            AsmCmd::RemoveBoard | AsmCmd::OpenBoard | AsmCmd::BoardPlacement => {
-                "Select a board row first"
-            }
+            AsmCmd::AddBoard | AsmCmd::ReloadBoards | AsmCmd::AddPart | AsmCmd::SystemNets => "",
+            AsmCmd::RemoveBoard | AsmCmd::OpenBoard => "Select a board row first",
+            AsmCmd::BoardPlacement => "Select a board or a mechanical part first",
+            AsmCmd::RemovePart => "Select a mechanical part first",
             AsmCmd::PutOnConnected => {
                 "Select a board that a direct connection joins to another board first"
             }
-            AsmCmd::ImportConnectors | AsmCmd::CheckAssembly => "Add a board first",
+            AsmCmd::ImportConnectors | AsmCmd::AddHarness | AsmCmd::CheckAssembly => {
+                "Add a board first"
+            }
+            AsmCmd::ConnectHarness => {
+                "Select two connectors without a connection, or a direct connection, first"
+            }
+            AsmCmd::RemoveHarness => "Select a harness first",
             AsmCmd::ExportStep | AsmCmd::ExportBom => {
-                "Add a board first; while an export runs, wait or cancel it in the tab"
+                "Add a board or a mechanical part first; while an export runs, wait or cancel it in the tab"
             }
             AsmCmd::ConnectDirect => "Select two connectors first (Ctrl+click adds the second)",
             AsmCmd::Disconnect => "Select a connection first",
@@ -167,26 +212,36 @@ impl AsmCmd {
     /// Whether the command can run on `doc` as it is now.
     pub fn enabled(self, doc: &AssemblyDoc) -> bool {
         match self {
-            AsmCmd::AddBoard | AsmCmd::ReloadBoards | AsmCmd::SystemNets => true,
-            AsmCmd::RemoveBoard | AsmCmd::OpenBoard | AsmCmd::BoardPlacement => {
-                doc.selected.is_some()
-            }
+            AsmCmd::AddBoard | AsmCmd::ReloadBoards | AsmCmd::AddPart | AsmCmd::SystemNets => true,
+            AsmCmd::RemoveBoard | AsmCmd::OpenBoard => doc.selected_board().is_some(),
+            AsmCmd::BoardPlacement => doc.selected.is_some(),
+            AsmCmd::RemovePart => doc.selected_part().is_some(),
             AsmCmd::PutOnConnected => !doc.mate_targets().is_empty(),
-            AsmCmd::ImportConnectors | AsmCmd::CheckAssembly => {
+            AsmCmd::ImportConnectors | AsmCmd::AddHarness | AsmCmd::CheckAssembly => {
                 doc.assembly().boards().next().is_some()
             }
             AsmCmd::ExportStep | AsmCmd::ExportBom => {
-                doc.export_job.is_none() && doc.assembly().boards().next().is_some()
+                let a = doc.assembly();
+                let something = a.boards().next().is_some() || a.parts().next().is_some();
+                doc.export_job.is_none() && something
             }
             AsmCmd::ConnectDirect => doc.connect_pair().is_ok(),
             AsmCmd::Disconnect => doc.sel_connection.is_some(),
             AsmCmd::RemoveConnector => !doc.sel_connectors.is_empty(),
+            AsmCmd::ConnectHarness => doc.can_connect_harness().is_ok(),
+            AsmCmd::RemoveHarness => doc.sel_harness.is_some(),
         }
     }
 
-    /// A separator goes above this item in a menu (the groups boards / connectors / check).
+    /// A separator goes above this item in a menu (the groups boards / connectors / harnesses / parts / check).
     pub fn starts_group(self) -> bool {
-        matches!(self, AsmCmd::ImportConnectors | AsmCmd::CheckAssembly)
+        matches!(
+            self,
+            AsmCmd::ImportConnectors
+                | AsmCmd::ConnectHarness
+                | AsmCmd::AddPart
+                | AsmCmd::CheckAssembly
+        )
     }
 }
 
@@ -267,7 +322,7 @@ impl crate::TracetiumApp {
                 self.assembly_remove_selected(key);
             }
             AsmCmd::OpenBoard => {
-                if let Some(id) = self.assembly_docs.get(key).and_then(|d| d.selected) {
+                if let Some(id) = self.assembly_docs.get(key).and_then(|d| d.selected_board()) {
                     self.assembly_open_board(key, id);
                 }
             }
@@ -283,6 +338,23 @@ impl crate::TracetiumApp {
             }
             AsmCmd::RemoveConnector => {
                 self.assembly_command(key, AssemblyCommandKind::RemoveConnector);
+            }
+            AsmCmd::ConnectHarness => self.assembly_harness_command(key, false),
+            AsmCmd::RemoveHarness => self.assembly_harness_command(key, true),
+            AsmCmd::AddHarness => {
+                if let Some(doc) = self.assembly_docs.get_mut(key) {
+                    doc.open_add_harness();
+                }
+            }
+            AsmCmd::AddPart => {
+                if let Some(doc) = self.assembly_docs.get_mut(key) {
+                    doc.open_add_part();
+                }
+            }
+            AsmCmd::RemovePart => {
+                if let Some(doc) = self.assembly_docs.get_mut(key) {
+                    self.messages.extend(doc.remove_selected_part().err());
+                }
             }
             AsmCmd::CheckAssembly => {
                 self.assembly_check(key);
@@ -395,11 +467,16 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_assembly_offers_add_reload_and_system_nets_only() {
+    fn an_empty_assembly_offers_add_reload_and_system_nets() {
         let d = doc(0, 0);
         assert_eq!(
             on(&d),
-            vec![AsmCmd::AddBoard, AsmCmd::ReloadBoards, AsmCmd::SystemNets]
+            vec![
+                AsmCmd::AddBoard,
+                AsmCmd::ReloadBoards,
+                AsmCmd::AddPart,
+                AsmCmd::SystemNets
+            ]
         );
     }
 
@@ -412,6 +489,8 @@ mod tests {
                 AsmCmd::AddBoard,
                 AsmCmd::ReloadBoards,
                 AsmCmd::ImportConnectors,
+                AsmCmd::AddHarness,
+                AsmCmd::AddPart,
                 AsmCmd::CheckAssembly,
                 AsmCmd::ExportStep,
                 AsmCmd::ExportBom,
@@ -460,6 +539,11 @@ mod tests {
                 "Connect Direct",
                 "Disconnect  Del",
                 "Remove Connector  Del",
+                "Connect with Harness",
+                "Add Harness File…",
+                "Remove Harness  Del",
+                "Add Mechanical Part…",
+                "Remove Mechanical Part  Del",
                 "Check Assembly",
                 "Export STEP",
                 "Assembly BOM",
@@ -469,7 +553,7 @@ mod tests {
         for c in AsmCmd::ALL {
             let always = matches!(
                 c,
-                AsmCmd::AddBoard | AsmCmd::ReloadBoards | AsmCmd::SystemNets
+                AsmCmd::AddBoard | AsmCmd::ReloadBoards | AsmCmd::AddPart | AsmCmd::SystemNets
             );
             assert_eq!(c.needs().is_empty(), always, "{c:?}");
             assert!(!c.hover().is_empty(), "{c:?}");
