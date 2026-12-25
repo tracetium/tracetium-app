@@ -145,6 +145,13 @@ impl BoardBuilder {
                     *rotation = norm_deg(-*rotation);
                 }
             }
+            x.conductor_points.clear();
+            let own = &mut x.layer_connects;
+            std::mem::swap(&mut own.top, &mut own.bottom);
+            own.inner = std::mem::take(&mut own.inner)
+                .into_iter()
+                .map(|(k, v)| (n.saturating_sub(1).saturating_sub(k), v))
+                .collect();
             match &mut x.stack {
                 PadStack::Smd { layer, shape } => {
                     *layer = layer.flipped(n);
@@ -266,6 +273,7 @@ impl BoardBuilder {
                     .map(|(k, v)| (f(k), v))
                     .collect();
             }
+            x.conductor_points.clear();
             // a manual mask opening goes over with the via; a "from rule" via keeps what the rules give each side
             if x.solder_mask != Expansion::FromRules {
                 std::mem::swap(&mut x.tented_top, &mut x.tented_bottom);
