@@ -10,6 +10,7 @@ mod blank_docs;
 mod board_cutout_read;
 mod board_origin;
 mod board_shape_write;
+mod circle_turn;
 mod component_copy;
 mod connection_lines;
 mod delete_listed;

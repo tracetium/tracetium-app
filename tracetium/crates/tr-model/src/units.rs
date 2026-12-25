@@ -116,6 +116,24 @@ pub fn norm_deg(a: Angle) -> Angle {
     }
 }
 
+/// Start and end of an arc turned by `deg`. Both ends of a full circle are the same point wherever it is, so it keeps
+/// its angles: 0° to 360° would come out as 0° to 0°, another arc for whoever compares the two.
+pub fn turned_arc(start: Angle, end: Angle, deg: Angle) -> (Angle, Angle) {
+    if norm_deg(end - start) == 0.0 {
+        return (start, end);
+    }
+    (norm_deg(start + deg), norm_deg(end + deg))
+}
+
+/// Start and end of an arc mirrored in X. It runs the other way, so the two ends change places; a full circle keeps
+/// its angles as in [`turned_arc`].
+pub fn mirrored_arc(start: Angle, end: Angle) -> (Angle, Angle) {
+    if norm_deg(end - start) == 0.0 {
+        return (start, end);
+    }
+    (norm_deg(180.0 - end), norm_deg(180.0 - start))
+}
+
 /// A point / vector in internal units.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Hash, Default, PartialOrd, Ord, Serialize, Deserialize,
