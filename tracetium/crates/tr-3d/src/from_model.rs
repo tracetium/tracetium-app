@@ -13,7 +13,7 @@
 
 use crate::assembly::{
     export_assembly_to, export_system_to, BoardSpec, ExportError, ExportReport, Placement, Side,
-    SystemBoard, SystemInstance, SystemReport,
+    SystemBoard, SystemInstance, SystemPart, SystemReport,
 };
 use crate::brep::{Profile, Seg};
 use crate::geom::Transform;
@@ -731,15 +731,52 @@ pub struct SystemBoardModel {
     pub models: BTreeMap<String, StepFile>,
 }
 
+/// A mechanical part of a multi-board assembly for [`export_system_step`].
+pub struct SystemPartModel {
+    /// Instance name (the designator, `Chassis`).
+    pub name: String,
+    /// Name of the STEP file and what is in it; parts from one file are written once.
+    pub file: String,
+    pub model: std::sync::Arc<StepFile>,
+    /// One colour (sRGB, 0 to 1) for the whole part instead of those in the file.
+    pub colour: Option<[f64; 3]>,
+    /// File frame → assembly frame.
+    pub transform: Transform,
+}
+
+/// Key of the model `file` in `models`: that of an equal one, else `key`, with `other` behind it when it is taken.
+fn shared_key(
+    models: &mut BTreeMap<String, StepFile>,
+    key: &str,
+    other: &str,
+    file: StepFile,
+) -> String {
+    let same = models
+        .iter()
+        .find(|(_, f)| f.entities.len() == file.entities.len() && f.entities == file.entities);
+    if let Some((k, _)) = same {
+        return k.clone();
+    }
+    let mut k = key.to_string();
+    if models.contains_key(&k) {
+        k = format!("{key} ({other})");
+    }
+    models.insert(k.clone(), file);
+    k
+}
+
 /// Several boards with their 3D bodies as one STEP file: the root product `name`, one sub-assembly per instance
 /// (a board entry of the assembly, `transform` = its placement) and in it the board solid and the bodies as
 /// [`export_board_step_bodies`] writes them. The board frame (bottom face at z = 0) is the one of
 /// [`bodies_scene`], so the same placement puts the board where the 3D view shows it. Equal models of different
-/// boards are written once. The report has one entry per board of `boards`.
+/// boards are written once. Beside the boards stand the mechanical `parts`. The report has one entry per board of
+/// `boards` and one per part.
+#[allow(clippy::too_many_arguments)]
 pub fn export_system_step(
     name: &str,
     boards: Vec<SystemBoardModel>,
     instances: &[SystemInstance],
+    parts: Vec<SystemPartModel>,
     opts: &ModelExportOptions,
     file_name: &str,
     timestamp: &str,
@@ -756,20 +793,7 @@ pub fn export_system_step(
         // the board's own model keys → keys of the whole file
         let mut keys: BTreeMap<String, String> = BTreeMap::new();
         for (key, file) in b.models.into_iter().chain(generated) {
-            let same = models
-                .iter()
-                .find(|(_, f)| {
-                    f.entities.len() == file.entities.len() && f.entities == file.entities
-                })
-                .map(|(k, _)| k.clone());
-            let global = same.unwrap_or_else(|| {
-                let mut k = key.clone();
-                if models.contains_key(&k) {
-                    k = format!("{key} (board {})", i + 1);
-                }
-                models.insert(k.clone(), file);
-                k
-            });
+            let global = shared_key(&mut models, &key, &format!("board {}", i + 1), file);
             keys.insert(key, global);
         }
         // a model this board does not have: never the model another board has under that key
@@ -794,10 +818,26 @@ pub fn export_system_step(
         });
         notes.push((warn, skip));
     }
+    let mut out_parts = vec![];
+    for (i, p) in parts.into_iter().enumerate() {
+        let (key, file) = match p.colour {
+            Some(rgb) => (
+                format!("{} {rgb:.3?}", p.file),
+                crate::recolour::recoloured(&p.model, rgb),
+            ),
+            None => (p.file, StepFile::clone(&p.model)),
+        };
+        out_parts.push(SystemPart {
+            name: p.name,
+            model: shared_key(&mut models, &key, &format!("part {}", i + 1), file),
+            transform: p.transform,
+        });
+    }
     let (text, mut rep) = export_system_to(
         name,
         &out_boards,
         instances,
+        &out_parts,
         &models,
         file_name,
         timestamp,

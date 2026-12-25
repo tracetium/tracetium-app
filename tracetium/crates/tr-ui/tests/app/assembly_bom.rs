@@ -2,6 +2,8 @@
 //! boards on one line, every part named with its board, a board used twice counted twice. The expected files are
 //! written out by hand. Synthetic projects only.
 use super::assembly_connect::{harness, temp};
+use super::assembly_harness::joined;
+use super::assembly_parts::{with_case, BOX};
 use super::assembly_step::wait_done;
 use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::Harness;
@@ -237,4 +239,71 @@ fn the_bom_is_in_the_reports_menu_too_and_greyed_without_an_assembly() {
     item.expect("in the menu").click();
     wait_done(&mut h, &k);
     assert!(bom_dir(&h, &k).join("Sys BOM.csv").is_file());
+}
+
+/// Two wheels from one file are one line; the cable is its housings and wires until its file is gone.
+#[test]
+fn mechanical_parts_and_cables_are_listed_and_a_lost_cable_is_named() {
+    let (mut app, k, ends) = joined("bom-parts");
+    let doc = app.assembly_docs.get_mut(&k).unwrap();
+    doc.sel_connectors = ends.to_vec();
+    doc.connect_with_harness().unwrap();
+    std::fs::write(doc.dir().join("Wheel.step"), BOX).unwrap();
+    for _ in 0..2 {
+        doc.add_part_file(&doc.dir().join("Wheel.step")).unwrap();
+    }
+    let mut h = harness(app);
+    export(&mut h, &k);
+    let text = csv(&h, &k);
+    for row in [
+        ",2,\"Wheel, Wheel 2\",Wheel,,",
+        ",2,\"W1:P1, W1:P2\",\"Connector, 2 pins\",,",
+        ",2,\"W1:wire 1, W1:wire 2\",Wire,,",
+    ] {
+        assert!(text.contains(row), "{row} in {text}");
+    }
+    let m = &h.state().messages;
+    let line = "BOM of Sys: 2 boards, 2 mechanical parts, 1 cable, ";
+    assert!(m.iter().any(|l| l.starts_with(line)), "{m:?}");
+    // the 3D file has no cables and says so
+    assert!(h.state_mut().assembly_export_step(&k));
+    wait_done(&mut h, &k);
+    let said = "[Info] cables are not in the STEP file: W1";
+    assert!(h.state().messages.iter().any(|l| l == said));
+
+    let file = h.state().assembly_docs[&k].dir().join("Harnesses/W1.TrHar");
+    std::fs::remove_file(file).unwrap();
+    h.state_mut().assembly_reload(&k);
+    export(&mut h, &k);
+    assert!(!csv(&h, &k).contains("W1:"));
+    let app = h.state();
+    let start = "[Error] W1: cable left out – ";
+    assert!(app.messages.iter().any(|l| l.starts_with(start)));
+    let toast = app.toast.as_ref().unwrap();
+    assert_eq!(toast.kind, ToastKind::Warning);
+    assert!(
+        toast.text.ends_with(" · 1 cable left out"),
+        "{}",
+        toast.text
+    );
+}
+
+#[test]
+fn different_files_of_one_name_are_different_lines() {
+    let (mut app, k, _, dir) = with_case("bom-names");
+    std::fs::create_dir_all(dir.join("other")).unwrap();
+    std::fs::write(dir.join("other/Case.step"), BOX).unwrap();
+    let doc = app.assembly_docs.get_mut(&k).unwrap();
+    for file in ["parts/Case.step", "other/Case.step", "parts/Case.step"] {
+        doc.add_part_file(&dir.join(file)).unwrap();
+    }
+    let mut h = harness(app);
+    export(&mut h, &k);
+    let text = csv(&h, &k);
+    for row in [
+        ",2,\"Case, Case 3\",parts/Case.step,,",
+        ",1,Case 2,other/Case.step,,",
+    ] {
+        assert!(text.contains(row), "{row} in {text}");
+    }
 }

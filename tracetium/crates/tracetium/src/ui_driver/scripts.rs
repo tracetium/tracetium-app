@@ -7,8 +7,8 @@ use super::*;
 
 mod assembly_harness_scripts;
 mod assembly_mate_scripts;
-mod assembly_recovery_scripts;
 mod assembly_parts_scripts;
+mod assembly_recovery_scripts;
 mod assembly_start_scripts;
 mod cursor_scripts;
 mod guide_scripts;
