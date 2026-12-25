@@ -150,3 +150,55 @@ fn a_move_before_the_boards_are_read_says_so() {
     d.turn_board(b2, tr_model::assembly::Axis::Z, 2).unwrap();
     assert_eq!(d.placement_note(b2), None);
 }
+
+/// A cable goes around everything by itself. Through a stored point inside a board there is no way: the cable and what
+/// it runs into are listed and red, and a click selects its harness. It stops no board.
+#[test]
+fn a_cable_that_has_no_way_is_a_collision() {
+    let (mut app, k, ends) = super::assembly_harness::joined("collide-cable");
+    let d = app.assembly_docs.get_mut(&k).unwrap();
+    d.sel_connectors = ends.to_vec();
+    d.connect_with_harness().unwrap();
+    let b2 = d.board_by_designator("MB2").unwrap();
+    d.select_board(b2);
+    let mut h = super::assembly_connect::harness(app);
+    h.get_by_label("3D").click();
+    h.run_steps(3);
+    type_into(&mut h, "Placement Z", "40");
+    wait_checked(&mut h, &k);
+    let tube = h.state().assembly_docs[&k].view3d.tubes()[0].clone();
+    assert!(tube.free);
+    assert!(h.query_by_label("No collisions").is_some());
+
+    // a point in the middle of the thickness of MB1, away from the pins of J1
+    let [x, y] = [150.0, -70.0];
+    let point = [x, y, 0.8].map(|v| (v * tr_model::units::UNITS_PER_MM as f64) as i64);
+    let d = h.state_mut().assembly_docs.get_mut(&k).unwrap();
+    let route = (tube.id.harness, tube.id.connectors, Some(vec![point]));
+    d.ed.set_routes("Route Cables", vec![route]).unwrap();
+    wait_checked(&mut h, &k);
+    // straight down from its connector on MB2 to the point
+    assert!(h.query_by_label("2 collisions").is_some());
+    assert!(h.query_by_label("cable W1 – MB2 board").is_some());
+    assert!(red(&h, &k) > 0);
+    h.get_by_label("cable W1 – MB1 board").click();
+    h.run_steps(3);
+    let d = &h.state().assembly_docs[&k];
+    assert_eq!(d.sel_harness.as_ref().unwrap().harness, tube.id.harness);
+
+    // the board goes where it is sent
+    h.state_mut()
+        .assembly_docs
+        .get_mut(&k)
+        .unwrap()
+        .select_board(b2);
+    h.run_steps(2);
+    type_into(&mut h, "Placement Z", "50");
+    assert_eq!(origin(&h, &k, b2)[2], "50mm");
+
+    h.state_mut().assembly_docs.get_mut(&k).unwrap().undo();
+    h.state_mut().assembly_docs.get_mut(&k).unwrap().undo();
+    wait_checked(&mut h, &k);
+    assert!(h.query_by_label("No collisions").is_some());
+    assert_eq!(red(&h, &k), 0);
+}

@@ -9,6 +9,7 @@ pub(super) fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
         "mbblock" => block_view(arg),
         "mb3d" => stack_3d(arg),
         "mbcollide" => collisions(arg),
+        "mbcable" => cable_collision(arg),
         _ => None,
     }
 }
@@ -723,6 +724,66 @@ pub(super) fn stack_3d(arg: &str) -> Option<Vec<(String, Step)>> {
         sk("settle", Step::Frames(5)),
     ]);
     Some(v)
+}
+
+/// `mbcable` (QUEUE Q-237) on the sample folder given as `arg` (the fixtures of `mbharn`): Stack.TrMbd, in which MB2 lies
+/// 1.4 mm over MB1 → Connect with Harness → Show: 3D: there is no room for the cable, `cable W1 – MB2 board` is named,
+/// a click on it and a screenshot → MB2 selected and Placement Z `40`: the cable finds its way, `No collisions` →
+/// File › Save. The install test reads the placement and the harness from Stack.TrMbd.
+pub(super) fn cable_collision(arg: &str) -> Option<Vec<(String, Step)>> {
+    let dir = std::path::absolute(arg)
+        .unwrap_or_else(|_| std::path::PathBuf::from(arg))
+        .parent()
+        .map(|d| d.to_path_buf())
+        .unwrap_or_default();
+    let file = dir.join("Stack.TrMbd").to_string_lossy().into_owned();
+    let label = |what: &str, text: &str| sk(what, Step::WaitLabel(c(text), 1));
+    Some(vec![
+        sk("File", Step::Click(c("File"))),
+        sk(
+            "File › Open Project by Path…",
+            Step::Click(c("Open Project by Path…")),
+        ),
+        sk("Open Project › path field", Step::ClickTextInput),
+        sk("Open Project › type the .TrMbd path", Step::Type(file)),
+        sk("Open Project › Open", Step::Click(c("Open"))),
+        sk("Stack.TrMbd tab", Step::WaitTab(c("Stack.TrMbd"))),
+        sk(
+            "block view: the direct connection",
+            Step::Click(c("Connection MB1:J1 – MB2:J1")),
+        ),
+        sk("Assembly", Step::Click(c("Assembly"))),
+        sk(
+            "Assembly › Connect with Harness",
+            Step::Click(c("Connect with Harness")),
+        ),
+        label("block view: the cable W1", "Cable W1"),
+        sk("Show: 3D", Step::Click(c("3D"))),
+        sk(
+            "no room between the boards: what the cable runs into",
+            Step::Click(c("cable W1 – MB2 board")),
+        ),
+        sk("settle (view drawn)", Step::Frames(5)),
+        sk(
+            "screenshot: the red cable in the 3D view",
+            Step::SaveShot(dir.join("mbcable.png").to_string_lossy().into_owned()),
+        ),
+        sk("Show: Tables", Step::Click(c("Tables"))),
+        sk("Boards › MB2", Step::Click(c("MB2"))),
+        sk("Show: 3D", Step::Click(c("3D"))),
+        sk(
+            "Properties › Placement Z field",
+            Step::ClickField(c("Placement Z")),
+        ),
+        sk("settle (field focused)", Step::Frames(5)),
+        ctrl_a(),
+        sk("type 40", Step::Type(c("40"))),
+        sk("Enter", Step::Key(egui::Key::Enter, egui::Modifiers::NONE)),
+        label("with room the cable finds its way", "No collisions"),
+        sk("File", Step::Click(c("File"))),
+        sk("File › Save", Step::Click(c("Save  Ctrl+S"))),
+        sk("settle (saved)", Step::Frames(10)),
+    ])
 }
 
 /// `mbcollide` (QUEUE Q-237) on the sample folder given as `arg` (the board files of `mb3d`): Stack with MB1 = main and

@@ -32,7 +32,7 @@ use tr_model::assembly::{Transform, ROTATION_ONE};
 use tr_model::our_id::OurId;
 
 use crate::assembly_cables::{Cables, Tube};
-use crate::assembly_collide::{self, BoardSolids, Checker, Collision, Setup};
+use crate::assembly_collide::{self, BoardSolids, Checker, Collision, Setup, Thing};
 use crate::assembly_doc::{AssemblyDoc, DocReply, MenuCmd};
 use crate::board_models::{missing_details, missing_text, BoardModels};
 use crate::view3d::{self, Camera, Part, Scene3d, Tri, FLAT};
@@ -342,9 +342,15 @@ impl Assembly3d {
         self.scenes.values().any(|s| s.pending.is_some())
     }
 
-    /// The collisions found last, and whether they are of the boards as they are placed now.
-    pub fn collisions(&self) -> (&[Collision], bool) {
-        (self.collisions.found(), !self.collisions.running())
+    /// The collisions found last, those of cables behind the others, and whether they are of the boards as they are
+    /// placed now.
+    pub fn collisions(&self) -> (Vec<&Collision>, bool) {
+        let now = !self.collisions.running() && !self.cables.running();
+        (self.all_collisions().collect(), now)
+    }
+
+    fn all_collisions(&self) -> impl Iterator<Item = &Collision> {
+        self.collisions.found().iter().chain(self.cables.found())
     }
 
     /// The cables as they are drawn now; empty while their ways are looked for.
@@ -444,13 +450,16 @@ impl Assembly3d {
         let placed: Vec<(Transform, &Scene3d)> =
             parts.iter().map(|(_, t, _, s)| (*t, s.as_ref())).collect();
         let mut scene = place(&placed);
-        for c in self.collisions.found() {
+        for c in self.all_collisions() {
             for thing in [&c.a, &c.b] {
-                let Some(i) = parts.iter().position(|p| p.0 == thing.board) else {
+                let Thing::Board(board, part) = thing else {
+                    continue;
+                };
+                let Some(i) = parts.iter().position(|p| p.0 == *board) else {
                     continue;
                 };
                 let start = scene.parts[i].start;
-                for s in parts[i].3.solids.iter().filter(|s| s.part == thing.part) {
+                for s in parts[i].3.solids.iter().filter(|s| s.part == *part) {
                     for t in &mut scene.tris[start + s.start..start + s.end] {
                         t.color = COLLIDES;
                     }
@@ -526,7 +535,7 @@ impl Assembly3d {
         });
         let notes = self.notes.clone();
         let mut size = ui.available_size();
-        let checked = drawn && self.solids.len() > 1;
+        let checked = drawn && (self.solids.len() > 1 || !self.cables.found().is_empty());
         for _ in 0..usize::from(!notes.is_empty()) + usize::from(checked) {
             size.y = (size.y - ui.text_style_height(&egui::TextStyle::Body) - 8.0).max(40.0);
         }
@@ -593,12 +602,19 @@ impl Assembly3d {
             info
         });
         if checked {
-            let clicked =
-                assembly_collide::line(ui, doc.assembly(), &self.collisions, &self.unchecked);
+            let clicked = assembly_collide::line(
+                ui,
+                doc.assembly(),
+                &self.collisions,
+                &self.cables,
+                &self.unchecked,
+            );
             if let Some(c) = clicked {
                 self.show_collision(&c, rect);
-                if doc.selected != Some(c.b.board) {
-                    doc.select_board(c.b.board);
+                match (&c.a, &c.b) {
+                    (Thing::Cable(id, _), _) => doc.select_harness(id.harness),
+                    (_, Thing::Board(id, _)) if doc.selected != Some(*id) => doc.select_board(*id),
+                    _ => {}
                 }
                 self.shown = Some(c);
                 ui.ctx().request_repaint();
@@ -851,7 +867,7 @@ impl Assembly3d {
             ));
         }
         // the place may be inside a part: a ring says where, the one that was clicked is thicker
-        for c in self.collisions.found() {
+        for c in self.all_collisions() {
             let at = cam.project(c.at, rect).0;
             let wide = if self.shown.as_ref() == Some(c) {
                 3.0
