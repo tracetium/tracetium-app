@@ -27,6 +27,7 @@ mod ipc2581_stackup;
 mod mask_from_hole;
 mod mask_offset;
 mod mask_paste_fills;
+mod mask_rule_sides;
 mod mirrored_print;
 mod net_exports;
 mod not_fitted_paste_image;

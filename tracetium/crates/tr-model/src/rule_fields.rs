@@ -77,8 +77,19 @@ const TESTPOINT_USAGE: &[Field] = &[
     f!("ALLOWMULTIPLE", "Allow More Testpoints", Bool),
     f!("VALID", "Testpoint", Text),
 ];
+const PASTE: &[Field] = &[
+    f!("EXPANSION", "Expansion", Length),
+    f!("PERCENT", "Expansion (% of the area)", Float),
+];
+
 const MASK: &[Field] = &[
     f!("EXPANSION", "Expansion", Length),
+    f!(
+        "USESEPARATEEXPANSIONS",
+        "Bottom has its own Expansion",
+        Bool
+    ),
+    f!("EXPANSIONBOTTOM", "Expansion Bottom", Length),
     f!("ISTENTINGTOP", "Tented Top", Bool),
     f!("ISTENTINGBOTTOM", "Tented Bottom", Bool),
 ];
@@ -206,7 +217,8 @@ pub fn fields(ty: &RuleType) -> &'static [Field] {
         ],
         T::LayerPairs => &[f!("ENFORCE", "Enforce layer pairs settings", Bool)],
         T::PlaneClearance => &[f!("CLEARANCE", "Clearance", Length)],
-        T::SolderMaskExpansion | T::PasteMaskExpansion => MASK,
+        T::SolderMaskExpansion => MASK,
+        T::PasteMaskExpansion => PASTE,
         T::SmdToCorner | T::SmdToPlane => &[f!("DISTANCE", "Distance", Length)],
         T::SmdEntry => &[
             f!("ANYANGLE", "Any Angle", Bool),

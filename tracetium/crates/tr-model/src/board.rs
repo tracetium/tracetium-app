@@ -1030,16 +1030,7 @@ impl Board {
             .component
             .and_then(|c| self.component(c))
             .map(|c| c.designator.as_str());
-        self.side_expansion(pad.solder_mask, pad.net, comp, side, true)
-    }
-    /// Paste opening growth of a pad on one side (since 0.6.0), see [`Board::mask_expansion_on`]; layer scopes are
-    /// evaluated with the side's paste layer or outer copper layer. Default 0.
-    pub fn paste_expansion_on(&self, pad: &Pad, side: Side) -> Option<Coord> {
-        let comp = pad
-            .component
-            .and_then(|c| self.component(c))
-            .map(|c| c.designator.as_str());
-        self.side_expansion(pad.paste_mask, pad.net, comp, side, false)
+        self.side_expansion_kind(pad.solder_mask, pad.net, comp, side, "Pad")
     }
     /// Solder-mask opening growth of a via on one side (since 0.6.0, LOUT request 19): `None` when the via is tented
     /// on that side (`tented_top` / `tented_bottom`) or its expansion is `Expansion::None`; `Manual(v)` → v; else the
@@ -1052,17 +1043,7 @@ impl Board {
         if tented {
             return None;
         }
-        self.side_expansion_kind(via.solder_mask, via.net, None, side, true, "Via")
-    }
-    fn side_expansion(
-        &self,
-        e: Expansion,
-        net: Option<NetId>,
-        comp: Option<&str>,
-        side: Side,
-        mask: bool,
-    ) -> Option<Coord> {
-        self.side_expansion_kind(e, net, comp, side, mask, "Pad")
+        self.side_expansion_kind(via.solder_mask, via.net, None, side, "Via")
     }
     fn side_expansion_kind(
         &self,
@@ -1070,22 +1051,10 @@ impl Board {
         net: Option<NetId>,
         comp: Option<&str>,
         side: Side,
-        mask: bool,
         kind: &str,
     ) -> Option<Coord> {
-        match e {
-            Expansion::Manual(v) | Expansion::FromHole(v) => return Some(v),
-            Expansion::None => return None,
-            Expansion::FromRules => {}
-        }
-        match self
-            .side_rule_kind(net, comp, side, mask, kind)
-            .map(|r| &r.kind)
-        {
-            Some(RuleKind::SolderMaskExpansion { expansion })
-            | Some(RuleKind::PasteMaskExpansion { expansion }) => Some(*expansion),
-            _ => Some(if mask { crate::units::mil(4.0) } else { 0 }),
-        }
+        let rule = || self.side_rule_kind(net, comp, side, true, kind);
+        Self::mask_growth(e, side, rule).map(|(grow, _)| grow)
     }
 
     /// The `SolderMaskExpansion` rule that applies to a via on one side (R20261104T2109): the first enabled rule by
@@ -1117,7 +1086,7 @@ impl Board {
         self.side_rule_kind(pad.net, comp, side, true, "Pad")
     }
 
-    fn side_rule_kind(
+    pub(crate) fn side_rule_kind(
         &self,
         net: Option<NetId>,
         comp: Option<&str>,
