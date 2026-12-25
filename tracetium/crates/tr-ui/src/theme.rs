@@ -1559,6 +1559,12 @@ mod tests {
                 1,
             ),
             ("tr-ui/src/route/mod.rs", "lock_glyph", "canvas-overlay", 2),
+            (
+                "tr-ui/src/route_cmds/fanout.rs",
+                "paint",
+                "canvas-overlay",
+                1,
+            ),
             ("tr-ui/src/toast.rs", "show", "canvas-overlay", 1),
             ("tr-ui/src/via_stitching.rs", "paint", "canvas-overlay", 1),
             ("tr-ui/src/violations.rs", "paint", "canvas-overlay", 2),

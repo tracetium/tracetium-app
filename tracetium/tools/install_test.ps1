@@ -2489,6 +2489,12 @@ if (Test-Path $phFile) {
   $pourhatchOk = ($phPolys.Count -eq 2) -and $phPolys[1].Contains("|HATCHSTYLE=Vertical|") -and $phPolys[1].Contains("|GRIDSIZE=20mil|") -and $phPolys[1].Contains("|TRACKWIDTH=8mil|") -and ($phTracks.Count -ge 8) -and ($phKinds -eq "12,14") -and ($phRegions.Count -eq 0)
 }
 $sheetsOk = $sheetsOk -and ($uphh.ok -eq $true) -and ($uphh.steps_done -eq $uphh.steps_total) -and $pourhatchOk; Note-Sheets 'install_test.ps1 Q-121 pourhatchOk'
+# QUEUE Q-507 fanout: the connection of R1 (a track and a via) is gone, two stubs with a via each are saved
+$ufo = Read-Json (Join-Path $Out "ui_script_fanout.json")
+$foFile = Join-Path (Join-Path $Out "sample_fanout") "Demo.PcbDoc"
+$foSaved = @()
+if (Test-Path $foFile) { $foSaved = @("Tracks6/Header", "Vias6/Header" | ForEach-Object { [BitConverter]::ToUInt32((Get-CfbStream $foFile $_), 0) }) }
+$sheetsOk = $sheetsOk -and ($ufo.ok -eq $true) -and ($ufo.steps_done -eq $ufo.steps_total) -and (($foSaved -join ",") -eq "2,2"); Note-Sheets "install_test.ps1 Q-507 fanout: saved tracks and vias $($foSaved -join ',')"
 # Q-374 fillextras: exactly three saved fills (Fills6 bodies: layer u8 0 - 1 top / 32 bottom, net u16 3 - index in Nets6,
 # 0xffff none, corners 4 x i32 13..29 in 1e-4 mil, within 0.1 mm): the one over R1 pad 1 took its net GND, the one after L
 # is on the bottom layer, the Alt one keeps the second corner at y 850 (the click was at 860); the last two have no net

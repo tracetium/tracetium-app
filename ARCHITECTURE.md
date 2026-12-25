@@ -41,6 +41,7 @@ One native Rust process (no WebView, no local HTTP server, no sidecar).
 | `tr-out` | Gerber X2, NC drill, ODB++, IPC-2581, BOM, pick & place, netlists, reports, vector PDF (`krilla`), DXF |
 | `tr-check` | ERC, DRC (on demand); rule packs (house rules = optional data file) |
 | `tr-route` | interactive router: walkaround, push & shove, diff pairs, length tuning – clean room |
+| `tr-fanout` | Route menu: which tracks, arcs and vias Un-Route removes; stubs with vias for SMD pads (Fanout), every place asked of the online check through `tr_check::fit` |
 | `tr-3d` | STEP export of the board assembly (board solid + placed component STEP models, transform only – no CAD kernel); 3D view via `truck` tessellation, mesh cache (glTF) next to the library, FreeCAD conversion as fallback |
 | `tr-render` | GPU renderer (`wgpu`): one 2D pipeline for schematic + PCB (instanced primitives, tessellated polygons, text via glyph atlas), layer colours, selection/hover overlays |
 | `tr-ui` | `egui` + `egui_dock`: menus, tabs, Projects / Properties / Messages / Navigator / Components panels, dialogs, keyboard + mouse map (RefEDA behaviour, W97 spec) |

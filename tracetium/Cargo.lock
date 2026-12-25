@@ -3720,6 +3720,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "tr-fanout"
+version = "0.8.0"
+dependencies = [
+ "tr-check",
+ "tr-geom",
+ "tr-model",
+ "tr-route",
+]
+
+[[package]]
 name = "tr-geom"
 version = "0.0.1"
 dependencies = [
@@ -3978,6 +3988,7 @@ dependencies = [
  "tr-conn",
  "tr-edit",
  "tr-export",
+ "tr-fanout",
  "tr-geom",
  "tr-io-dxf",
  "tr-io-kicad",

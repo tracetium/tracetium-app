@@ -60,6 +60,7 @@ mod board_q126;
 mod board_q136;
 mod board_region_arc_hole;
 mod board_reposition;
+mod board_route_menu;
 mod board_rq115;
 mod board_rq126;
 mod board_rq136;

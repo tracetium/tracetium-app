@@ -27,6 +27,8 @@ tr-pdn-report = { path = "../tr-pdn-report" }
 tr-pdn-tree = { path = "../tr-pdn-tree" }
 # LRT lane router (path dependency, like tr-out / tr-geom)
 tr-route = { path = "../tr-route" }
+# Route › Fanout and Un-Route (Q-507)
+tr-fanout = { path = "../tr-fanout" }
 # L3D lane STEP export (path dependency)
 tr-3d = { path = "../tr-3d" }
 # geometry / DRC from the LGEO lane (crates/tr-geom)
