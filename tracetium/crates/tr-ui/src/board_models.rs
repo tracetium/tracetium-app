@@ -427,6 +427,19 @@ fn kept_meshes() -> std::sync::MutexGuard<'static, Kept> {
     KEPT.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// The scene of a STEP file that is a part of an assembly by itself. A file that failed before is tried again.
+pub(crate) fn step_scene(file: &Path) -> Result<crate::view3d::Scene3d, String> {
+    kept_meshes().retain(|k, m| k.0 != file || m.is_ok());
+    let mesh = file_mesh(&kicad_models::ModelFile {
+        path: file.to_path_buf(),
+        scale: [1.0; 3],
+    })?;
+    if mesh.indices.is_empty() {
+        return Err("the file has no shape in it".into());
+    }
+    Ok(crate::view3d::scene_of_mesh(&mesh))
+}
+
 /// The mesh of a model file in the size it has on the board.
 fn file_mesh(f: &kicad_models::ModelFile) -> Result<Arc<Mesh>, String> {
     let meta = std::fs::metadata(&f.path).map_err(|e| format!("{}: {e}", f.path.display()))?;

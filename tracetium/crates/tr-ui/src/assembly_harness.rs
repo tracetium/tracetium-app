@@ -24,7 +24,7 @@ use tr_model::our_id::{OsIds, OurId};
 
 /// The folder beside the assembly file that new harness files go to.
 pub const FOLDER: &str = "Harnesses";
-/// How deep and how many files Add Harness File looks at below the folder of the assembly.
+/// How deep and how many files Add Harness File and Add Mechanical Part look at below the folder of the assembly.
 const SEARCH_DEPTH: usize = 4;
 const SEARCH_FILES: usize = 20_000;
 
@@ -299,7 +299,7 @@ impl AssemblyDoc {
     pub(crate) fn open_add_harness(&mut self) {
         self.add_harness = Some(AddDialog {
             path: String::new(),
-            found: harness_files(&self.dir()),
+            found: files_below(&self.dir(), &[EXTENSION]),
             error: None,
         });
     }
@@ -352,7 +352,7 @@ struct Joined {
 }
 
 /// The harness files below `dir`, relative to it, sorted.
-fn harness_files(dir: &Path) -> Vec<String> {
+pub(crate) fn files_below(dir: &Path, endings: &[&str]) -> Vec<String> {
     let mut found = Vec::new();
     let mut folders: Vec<(PathBuf, usize)> = vec![(dir.to_path_buf(), 0)];
     let mut looked = 0;
@@ -373,7 +373,7 @@ fn harness_files(dir: &Path) -> Vec<String> {
                     if t.is_file()
                         && path
                             .extension()
-                            .is_some_and(|e| e.eq_ignore_ascii_case(EXTENSION)) =>
+                            .is_some_and(|e| endings.iter().any(|x| e.eq_ignore_ascii_case(x))) =>
                 {
                     found.extend(relative_path(dir, &path));
                 }

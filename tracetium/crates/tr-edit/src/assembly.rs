@@ -35,6 +35,7 @@ use tr_model::assembly::{
 };
 use tr_model::assembly_harness::{HarnessUse, Via};
 use tr_model::assembly_link::{is_referenced_by, BoardComponent, Resolved};
+use tr_model::assembly_part::PartUse;
 use tr_model::assembly_view;
 use tr_model::harness::{Harness, HarnessError};
 use tr_model::our_id::{IdSource, OsIds, OurId};
@@ -87,6 +88,11 @@ pub enum AssemblyCommand {
     SetHarness {
         old: Option<HarnessUse>,
         new: Option<HarnessUse>,
+    },
+    /// Puts a mechanical part in (`old` is `None`), takes it out (`new` is `None`) or replaces it by another state.
+    SetPart {
+        old: Option<PartUse>,
+        new: Option<PartUse>,
     },
     /// Changes the content of the harness file `file` (relative to the assembly file).
     SetHarnessFile {
@@ -316,11 +322,11 @@ impl AssemblyEditor {
     /// transaction "Move <designator>"; the rotation stays. The place it already has is no edit (`Ok`, no
     /// transaction); a place further than the placement limit from the assembly's origin is refused.
     pub fn set_origin(&mut self, id: OurId, origin: [Coord; 3]) -> Result<(), AssemblyError> {
-        let entry = self.placed(id)?;
-        let label = format!("Move {}", entry.designator);
+        let (name, now) = self.placed(id)?;
+        let label = format!("Move {name}");
         let to = Transform {
             origin,
-            rotation: entry.transform.rotation,
+            rotation: now.rotation,
         };
         self.set_placement(id, &label, to)
     }
@@ -334,19 +340,15 @@ impl AssemblyEditor {
         axis: Axis,
         quarters: i32,
     ) -> Result<(), AssemblyError> {
-        let entry = self.placed(id)?;
+        let (name, now) = self.placed(id)?;
         let angle = match quarters.rem_euclid(4) {
             0 => return Ok(()),
             1 => "90°",
             2 => "180°",
             _ => "−90°",
         };
-        let label = format!(
-            "Rotate {} {angle} about {}",
-            entry.designator,
-            axis.as_str()
-        );
-        let to = entry.transform.quarter_turned(axis, quarters);
+        let label = format!("Rotate {name} {angle} about {}", axis.as_str());
+        let to = now.quarter_turned(axis, quarters);
         self.set_placement(id, &label, to)
     }
 
@@ -354,8 +356,8 @@ impl AssemblyEditor {
     /// assembly – [`Transform::rotation_of_angles`]) as one transaction "Rotate <designator>"; the origin stays.
     /// The rotation it already has is no edit; an angle that is not a number is refused.
     pub fn set_angles(&mut self, id: OurId, degrees: [f64; 3]) -> Result<(), AssemblyError> {
-        let entry = self.placed(id)?;
-        let label = format!("Rotate {}", entry.designator);
+        let (name, now) = self.placed(id)?;
+        let label = format!("Rotate {name}");
         let rotation = Transform::rotation_of_angles(degrees).map_err(|why| AssemblyError {
             kind: ErrorKind::Value,
             field: format!("boards[{id}].transform.rotation"),
@@ -363,7 +365,7 @@ impl AssemblyEditor {
             message: why,
         })?;
         let to = Transform {
-            origin: entry.transform.origin,
+            origin: now.origin,
             rotation,
         };
         self.set_placement(id, &label, to)
@@ -372,7 +374,7 @@ impl AssemblyEditor {
     /// Puts board entry `id` back where a new board entry is: origin at the assembly's origin, no rotation, top
     /// side up – one transaction "Reset Placement <designator>". A board that is there already is no edit.
     pub fn reset_placement(&mut self, id: OurId) -> Result<(), AssemblyError> {
-        let label = format!("Reset Placement {}", self.placed(id)?.designator);
+        let label = format!("Reset Placement {}", self.placed(id)?.0);
         self.set_placement(id, &label, Transform::IDENTITY)
     }
 
@@ -384,14 +386,13 @@ impl AssemblyEditor {
         other: &str,
         to: Transform,
     ) -> Result<(), AssemblyError> {
-        let label = format!("Put {} on {other}", self.placed(id)?.designator);
+        let label = format!("Put {} on {other}", self.placed(id)?.0);
         self.set_placement(id, &label, to)
     }
 
-    fn placed(&self, id: OurId) -> Result<&BoardEntry, AssemblyError> {
-        self.asm
-            .board(id)
-            .ok_or_else(|| unknown("boards", id, "no such board entry"))
+    /// Designator and placement of a board entry or a mechanical part.
+    fn placed(&self, id: OurId) -> Result<(&str, Transform), AssemblyError> {
+        self.asm.placed(id).ok_or_else(|| no_board(id))
     }
 
     /// One transaction `label` that gives board entry `id` the transform `to` and the side up that follows from
@@ -402,12 +403,7 @@ impl AssemblyEditor {
         label: &str,
         to: Transform,
     ) -> Result<(), AssemblyError> {
-        let entry = self.placed(id)?;
-        let old = (entry.transform, entry.side_up);
-        let new = (to, to.side_up());
-        if old == new {
-            return Ok(());
-        }
+        self.placed(id)?;
         if let Err(why) = check_origin(to.origin) {
             return Err(AssemblyError {
                 kind: ErrorKind::Value,
@@ -416,7 +412,72 @@ impl AssemblyEditor {
                 message: why,
             });
         }
+        if let Some(old) = self.asm.part(id).cloned() {
+            let mut new = old.clone();
+            new.transform = to;
+            return self.change_part(label, Some(old), Some(new));
+        }
+        let entry = self.asm.board(id).ok_or_else(|| no_board(id))?;
+        let old = (entry.transform, entry.side_up);
+        let new = (to, to.side_up());
+        if old == new {
+            return Ok(());
+        }
         self.run(label, vec![AssemblyCommand::SetPlacement { id, old, new }])
+    }
+
+    /// Adds a mechanical part: an entry named after `name` that refers to the STEP file `file` (relative to the
+    /// assembly file), placed at `at`, as one transaction "Add Part Chassis".
+    pub fn add_part(
+        &mut self,
+        name: &str,
+        file: &str,
+        at: Transform,
+    ) -> Result<OurId, AssemblyError> {
+        let name = self.asm.next_part_designator(name);
+        let mut new = PartUse::new(self.ids.as_mut(), &name, file);
+        new.transform = at;
+        let id = new.id();
+        self.change_part(&format!("Add Part {name}"), None, Some(new))?;
+        Ok(id)
+    }
+
+    /// Takes part `id` out of the assembly as one transaction "Remove Part Chassis". The STEP file stays.
+    pub fn remove_part(&mut self, id: OurId) -> Result<(), AssemblyError> {
+        let old = self.part(id)?;
+        let label = format!("Remove Part {}", old.designator);
+        self.change_part(&label, Some(old), None)
+    }
+
+    /// Changes part `id` by `change` as one transaction "<what> <designator>"; nothing changed = no transaction.
+    pub fn edit_part(
+        &mut self,
+        id: OurId,
+        what: &str,
+        change: impl FnOnce(&mut PartUse),
+    ) -> Result<(), AssemblyError> {
+        let old = self.part(id)?;
+        let mut new = old.clone();
+        change(&mut new);
+        let label = format!("{what} {}", old.designator);
+        self.change_part(&label, Some(old), Some(new))
+    }
+
+    fn part(&self, id: OurId) -> Result<PartUse, AssemblyError> {
+        let part = self.asm.part(id).cloned();
+        part.ok_or_else(|| unknown("parts", id, "no such part"))
+    }
+
+    fn change_part(
+        &mut self,
+        label: &str,
+        old: Option<PartUse>,
+        new: Option<PartUse>,
+    ) -> Result<(), AssemblyError> {
+        if old == new {
+            return Ok(());
+        }
+        self.run(label, vec![AssemblyCommand::SetPart { old, new }])
     }
 
     /// Import Connectors: adds a connector reference on board entry `board` for each of `components` that the
@@ -858,6 +919,10 @@ fn keep_files<'a>(
     }
 }
 
+fn no_board(id: OurId) -> AssemblyError {
+    unknown("boards", id, "no such board entry")
+}
+
 fn unknown(list: &str, id: OurId, message: &str) -> AssemblyError {
     AssemblyError {
         kind: ErrorKind::UnknownReference,
@@ -946,6 +1011,20 @@ fn set_placement(
     Ok(())
 }
 
+/// Mechanical part `from` becomes `to`; `None` = the part is not there.
+fn set_part(
+    asm: &mut Assembly,
+    from: Option<&PartUse>,
+    to: Option<&PartUse>,
+) -> Result<(), AssemblyError> {
+    match (from, to) {
+        (Some(_), Some(to)) => asm.set_part(to.clone()),
+        (None, Some(to)) => asm.restore_part(to.clone()),
+        (Some(from), None) => asm.remove_part(from.id()).map(|_| ()),
+        (None, None) => Ok(()),
+    }
+}
+
 /// Harness entry `from` becomes `to`; `None` = the entry is not there.
 fn set_harness(
     asm: &mut Assembly,
@@ -1030,6 +1109,7 @@ fn forward(asm: &mut Assembly, command: &AssemblyCommand) -> Result<(), Assembly
         AssemblyCommand::SetBlock { id, new, .. } => set_block(asm, *id, *new),
         AssemblyCommand::SetPlacement { id, new, .. } => set_placement(asm, *id, new),
         AssemblyCommand::SetHarness { old, new } => set_harness(asm, old.as_ref(), new.as_ref()),
+        AssemblyCommand::SetPart { old, new } => set_part(asm, old.as_ref(), new.as_ref()),
         // the content is kept beside the assembly (`keep_files`)
         AssemblyCommand::SetHarnessFile { .. } => Ok(()),
     }
@@ -1068,6 +1148,7 @@ fn backward(asm: &mut Assembly, command: &AssemblyCommand) -> Result<(), Assembl
         AssemblyCommand::SetBlock { id, old, .. } => set_block(asm, *id, *old),
         AssemblyCommand::SetPlacement { id, old, .. } => set_placement(asm, *id, old),
         AssemblyCommand::SetHarness { old, new } => set_harness(asm, new.as_ref(), old.as_ref()),
+        AssemblyCommand::SetPart { old, new } => set_part(asm, new.as_ref(), old.as_ref()),
         AssemblyCommand::SetHarnessFile { .. } => Ok(()),
     }
 }

@@ -394,10 +394,12 @@ pub(crate) fn of_cables(
     all
 }
 
-/// `MB1 U3`, `MB1 board`, `cable W1`.
+/// `MB1 U3`, `MB1 board` for the board itself, `Chassis` for a mechanical part, `cable W1`.
 pub fn thing_text(asm: &Assembly, t: &Thing) -> String {
-    let board = |id| asm.board(id).map_or("?", |b| b.designator.as_str());
+    let board = |id| asm.placed(id).map_or("?", |p| p.0);
     match t {
+        // a mechanical part is one thing
+        Thing::Board(id, None) if asm.part(*id).is_some() => board(*id).to_string(),
         Thing::Board(id, Some(p)) => format!("{} {p}", board(*id)),
         Thing::Board(id, None) => format!("{} board", board(*id)),
         Thing::Cable(_, name) => format!("cable {name}"),

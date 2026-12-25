@@ -16,6 +16,7 @@
 //! * pin lists and pin maps hold no entry twice and are kept in one canonical order;
 //! * the assembly's own harness libraries are relative paths, none listed twice, kept in the order the user gave;
 //! * a harness entry ([`crate::assembly_harness`]) is plugged only into existing connector references;
+//! * a mechanical part ([`crate::assembly_part`]) names a relative path and stands in a rotated place, not a mirrored one;
 //! * a stored block place ([`BoardEntry::block`]) lies within ±[`BLOCK_LIMIT`].
 
 use std::cmp::Ordering;
@@ -206,7 +207,7 @@ pub fn check_origin(origin: [Coord; 3]) -> Result<(), String> {
         .iter()
         .any(|v| v.unsigned_abs() > PLACEMENT_LIMIT as u64)
     {
-        return Err("a board is placed within ±10 000 mm of the assembly's origin".to_string());
+        return Err("it has to be placed within ±10 000 mm of the assembly's origin".to_string());
     }
     Ok(())
 }
@@ -703,6 +704,8 @@ pub struct Assembly {
     connections: BTreeMap<OurId, Connection>,
     /// See [`crate::assembly_harness`].
     pub(crate) harnesses: BTreeMap<OurId, crate::assembly_harness::HarnessUse>,
+    /// See [`crate::assembly_part`].
+    pub(crate) parts: BTreeMap<OurId, crate::assembly_part::PartUse>,
 }
 
 impl Assembly {
@@ -723,6 +726,7 @@ impl Assembly {
             connectors: BTreeMap::new(),
             connections: BTreeMap::new(),
             harnesses: BTreeMap::new(),
+            parts: BTreeMap::new(),
         })
     }
 
@@ -1031,7 +1035,8 @@ impl Assembly {
             self.connection_fault(entry)
                 .map_or(Ok(()), |fault| Err(fault.at("connections", Some(entry.id))))?;
         }
-        self.validate_harnesses()
+        self.validate_harnesses()?;
+        self.validate_parts()
     }
 
     /// Adds a board entry whose designator the caller already knows to be free (the reader keeps its own set).

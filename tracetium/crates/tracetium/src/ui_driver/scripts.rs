@@ -8,6 +8,7 @@ use super::*;
 mod assembly_harness_scripts;
 mod assembly_mate_scripts;
 mod assembly_recovery_scripts;
+mod assembly_parts_scripts;
 mod assembly_start_scripts;
 mod cursor_scripts;
 mod guide_scripts;
@@ -31,6 +32,7 @@ type Lookup = fn(&str, &str) -> Option<Vec<(String, Step)>>;
 /// Every module's lookup. The order has no meaning: each name belongs to one module (tested).
 pub(super) const MODULES: &[Lookup] = &[
     assembly_harness_scripts::script,
+    assembly_parts_scripts::script,
     assembly_mate_scripts::script,
     assembly_recovery_scripts::script,
     assembly_scripts::script,
