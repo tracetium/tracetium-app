@@ -153,7 +153,7 @@ pub struct Solid {
 pub struct Overlap {
     /// The deepest point found.
     pub at: V3,
-    /// How deep it is inside both, at least.
+    /// How far that point of one solid is from the surface of the other one.
     pub depth: f64,
 }
 

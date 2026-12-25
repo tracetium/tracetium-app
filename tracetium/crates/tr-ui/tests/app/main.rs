@@ -21,6 +21,7 @@ mod arrow_nudge;
 mod assembly_3d;
 mod assembly_canvas;
 mod assembly_check;
+mod assembly_collide;
 mod assembly_connect;
 mod assembly_doc;
 mod assembly_open_board;

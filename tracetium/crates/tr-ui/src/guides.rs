@@ -330,7 +330,8 @@ pub const GROUPS: &[Group] = &[
                         ),
                         s(
                             "Choose Show: 3D above the document to see the boards in space. Select a board and set \
-                             where it stands.",
+                             where it stands. It stops in front of another board, and the line under the view \
+                             names everything that collides.",
                             &["Assembly", "Board Placement…"],
                         ),
                         s(

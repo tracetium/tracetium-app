@@ -15,6 +15,7 @@
 //! * A click on a board selects its row (the tab's one selection); the selected board gets an outline box. A
 //!   double-click or right-click › Placement… brings its Properties › Placement to the front; hovering names it.
 //! * An empty view carries the button that fills it (`+ Add Board Project…`, `Reload Boards`).
+//! * Boards and parts that run into each other are red and named in a line under the view ([`assembly_collide`]).
 //! * AccessKit: one node `Assembly 3D view` whose value is `2 boards, bounds X a..b Y c..d Z e..f mm · yaw … pitch …`
 //!   (millimetres of the assembly) for screen readers, the ui-script and the app tests.
 //!
@@ -28,12 +29,16 @@ use std::sync::Arc;
 use tr_model::assembly::{Transform, ROTATION_ONE};
 use tr_model::our_id::OurId;
 
+use crate::assembly_collide::{self, BoardSolids, Checker, Collision, Setup};
 use crate::assembly_doc::{AssemblyDoc, DocReply, MenuCmd};
 use crate::board_models::{missing_details, missing_text, BoardModels};
 use crate::view3d::{self, Camera, Part, Scene3d, Tri, FLAT};
 
 /// The accessible name of the view (its value text holds the board count and the bounds).
 pub const VIEW_LABEL: &str = "Assembly 3D view";
+
+/// Colour of what runs into something else (linear RGB).
+pub const COLLIDES: [f32; 3] = [0.75, 0.02, 0.02];
 
 /// Direction of the first view: turned 30° about Z, tilted 55° from the top view towards the front edge.
 pub const FIRST_YAW: f32 = -std::f32::consts::FRAC_PI_6;
@@ -45,10 +50,17 @@ struct BoardScene {
     /// The reading ([`AssemblyDoc::reloads`]) `scene` was built for.
     reading: Option<u64>,
     /// The scene, or why the board file could not be read by the worker.
-    scene: Option<Result<Arc<Scene3d>, String>>,
+    scene: Option<Result<Shapes, String>>,
     /// Goes up with every finished build (tells the placed scene that its triangles are old).
     serial: u64,
-    pending: Option<(u64, Receiver<Result<Scene3d, String>>)>,
+    pending: Option<(u64, Receiver<Result<Shapes, String>>)>,
+}
+
+/// The triangles of one board document to draw, and its solids to look for collisions.
+#[derive(Clone)]
+struct Shapes {
+    scene: Arc<Scene3d>,
+    solids: Arc<BoardSolids>,
 }
 
 impl BoardScene {
@@ -58,7 +70,7 @@ impl BoardScene {
             match rx.try_recv() {
                 Ok(s) => {
                     self.reading = Some(*r);
-                    self.scene = Some(s.map(Arc::new));
+                    self.scene = Some(s);
                     self.serial += 1;
                     self.pending = None;
                 }
@@ -72,7 +84,10 @@ impl BoardScene {
         let (tx, rx) = std::sync::mpsc::channel();
         let (file, board) = (project_file.to_path_buf(), board.to_string());
         std::thread::spawn(move || {
-            let _ = tx.send(board_scene(&file, &board));
+            let _ = tx.send(board_scene(&file, &board).map(|s| Shapes {
+                solids: Arc::new(BoardSolids::of(&s)),
+                scene: Arc::new(s),
+            }));
         });
         self.pending = Some((reading, rx));
     }
@@ -284,6 +299,13 @@ pub struct Assembly3d {
     fitted: Option<(u64, [i32; 2])>,
     /// Counts the placed scenes.
     placings: u64,
+    /// The boards as they are placed now, for the collisions.
+    solids: Vec<assembly_collide::Placed>,
+    collisions: Checker,
+    /// The collision that was clicked last.
+    shown: Option<Collision>,
+    /// Parts without a 3D model, with their board.
+    unchecked: Vec<String>,
     value: String,
     notes: Vec<(String, String)>,
     /// How many of them are boards that are not read.
@@ -316,11 +338,32 @@ impl Assembly3d {
         self.scenes.values().any(|s| s.pending.is_some())
     }
 
+    /// The collisions found last, and whether they are of the boards as they are placed now.
+    pub fn collisions(&self) -> (&[Collision], bool) {
+        (self.collisions.found(), !self.collisions.running())
+    }
+
+    pub(crate) fn setup(&self, asm: &tr_model::assembly::Assembly) -> Setup {
+        Setup::new(asm, self.solids.clone())
+    }
+
+    /// Reads the boards of `doc` that are not read yet although the view is not shown: a placement typed in the
+    /// Properties panel stops in front of a collision too. `true` while there is something to wait for.
+    pub fn keep_ready(doc: &mut AssemblyDoc) -> bool {
+        let mut state = std::mem::take(&mut doc.view3d);
+        state.update(doc);
+        let busy = state.building() || state.collisions.running();
+        doc.view3d = state;
+        busy
+    }
+
     /// Collects finished builds, starts missing ones and places the scenes of the boards that are read.
     fn update(&mut self, doc: &AssemblyDoc) {
         let reading = doc.reloads();
         let mut used = BTreeSet::new();
         let mut parts: Vec<(OurId, Transform, u64, Arc<Scene3d>)> = Vec::new();
+        self.solids.clear();
+        self.unchecked.clear();
         self.notes.clear();
         self.unread = 0;
         for id in doc.rows() {
@@ -337,7 +380,14 @@ impl Assembly3d {
             let e = self.scenes.entry(key.clone()).or_default();
             e.update(&key.0, &key.1, reading);
             match &e.scene {
-                Some(Ok(s)) => {
+                Some(Ok(Shapes { scene: s, solids })) => {
+                    self.solids.push(assembly_collide::Placed {
+                        id,
+                        transform: b.transform,
+                        solids: solids.clone(),
+                    });
+                    self.unchecked
+                        .extend(s.without.iter().map(|d| format!("{} {d}", b.designator)));
                     if let Some(text) = missing_text(&s.missing) {
                         let text = format!("{}: {text}", b.designator);
                         self.notes.push((text, missing_details(&s.missing)));
@@ -356,15 +406,37 @@ impl Assembly3d {
         self.scenes.retain(|k, _| used.contains(k));
         let key: Vec<(OurId, Transform, u64)> =
             parts.iter().map(|(id, t, n, _)| (*id, *t, *n)).collect();
-        if self.placed.as_ref().is_some_and(|p| p.key == key) {
+        let building = self.building();
+        let red = !building && {
+            let setup = self.setup(doc.assembly());
+            self.collisions.update(&setup)
+        };
+        let same = self.placed.as_ref().is_some_and(|p| p.key == key);
+        if same && !red {
             return;
         }
         let placed: Vec<(Transform, &Scene3d)> =
             parts.iter().map(|(_, t, _, s)| (*t, s.as_ref())).collect();
-        self.placings += 1;
+        let mut scene = place(&placed);
+        for c in self.collisions.found() {
+            for thing in [&c.a, &c.b] {
+                let Some(i) = parts.iter().position(|p| p.0 == thing.board) else {
+                    continue;
+                };
+                let start = scene.parts[i].start;
+                for s in parts[i].3.solids.iter().filter(|s| s.part == thing.part) {
+                    for t in &mut scene.tris[start + s.start..start + s.end] {
+                        t.color = COLLIDES;
+                    }
+                }
+            }
+        }
+        if !same {
+            self.placings += 1;
+        }
         self.placed = Some(Placed {
             key,
-            scene: Arc::new(place(&placed)),
+            scene: Arc::new(scene),
             boxes: parts
                 .iter()
                 .filter(|(_, _, _, s)| !s.tris.is_empty())
@@ -418,13 +490,14 @@ impl Assembly3d {
         });
         let notes = self.notes.clone();
         let mut size = ui.available_size();
-        if !notes.is_empty() {
+        let checked = drawn && self.solids.len() > 1;
+        for _ in 0..usize::from(!notes.is_empty()) + usize::from(checked) {
             size.y = (size.y - ui.text_style_height(&egui::TextStyle::Body) - 8.0).max(40.0);
         }
         let (resp, painter) = ui.allocate_painter(size, egui::Sense::click_and_drag());
         let rect = resp.rect;
         painter.rect_filled(rect, 0.0, tr_render::palette::VIEW3D_BG);
-        if self.building() {
+        if self.building() || self.collisions.running() {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(50));
         }
@@ -483,6 +556,18 @@ impl Assembly3d {
             info.current_text_value = Some(value.clone());
             info
         });
+        if checked {
+            let clicked =
+                assembly_collide::line(ui, doc.assembly(), &self.collisions, &self.unchecked);
+            if let Some(c) = clicked {
+                self.show_collision(&c, rect);
+                if doc.selected != Some(c.b.board) {
+                    doc.select_board(c.b.board);
+                }
+                self.shown = Some(c);
+                ui.ctx().request_repaint();
+            }
+        }
         if !notes.is_empty() {
             ui.horizontal_wrapped(|ui| {
                 for (text, why) in &notes {
@@ -497,6 +582,15 @@ impl Assembly3d {
                     out.push(DocReply::Menu(MenuCmd::ReloadBoards));
                 }
             });
+        }
+    }
+
+    /// The place of the collision in the middle, near enough to see it, looked at from the same side.
+    fn show_collision(&mut self, c: &Collision, rect: egui::Rect) {
+        if let Some(cam) = &mut self.camera {
+            cam.target = c.at;
+            cam.scale = cam.scale.max(rect.width().min(rect.height()) / 60.0);
+            self.touched = true;
         }
     }
 
@@ -670,6 +764,17 @@ impl Assembly3d {
                     }
                 }
             }
+        }
+        // the place may be inside a part: a ring says where, the one that was clicked is thicker
+        for c in self.collisions.found() {
+            let at = cam.project(c.at, rect).0;
+            let wide = if self.shown.as_ref() == Some(c) {
+                3.0
+            } else {
+                1.5
+            };
+            let red = egui::Stroke::new(wide, ui.visuals().error_fg_color);
+            painter.with_clip_rect(rect).circle_stroke(at, 9.0, red);
         }
         let font = egui::FontId::monospace(11.0);
         let weak = ui.visuals().weak_text_color();
