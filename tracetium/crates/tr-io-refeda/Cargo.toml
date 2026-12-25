@@ -17,6 +17,7 @@ cfb = "0.15.0"
 miniz_oxide = "0.8"
 # CLSIDs of compound-file storages (the cfb crate's id type; Apache-2.0 OR MIT)
 uuid = "1"
+tr-dim = { path = "../tr-dim" }
 tr-model = { workspace = true }
 
 [dev-dependencies]
