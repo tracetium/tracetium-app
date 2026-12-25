@@ -34,6 +34,8 @@ pub struct Picture {
     grey: Vec<u8>,
     /// Pixels per cell (below 1 when the pixels of a small black-and-white picture are divided).
     step: f64,
+    /// Width of the last column and height of the last row, in cells: they take what is left of the picture.
+    last: (f64, f64),
 }
 
 /// Read a PNG, JPG or BMP file. `Err` = why not, for the user.
@@ -42,12 +44,10 @@ pub fn read(bytes: &[u8]) -> Result<Picture, String> {
     let mut reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .map_err(|e| e.to_string())?;
-    if !matches!(
-        reader.format(),
-        Some(ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::Bmp)
-    ) {
+    let Some(format @ (ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::Bmp)) = reader.format()
+    else {
         return Err("this is not a PNG, JPG or BMP picture".into());
-    }
+    };
     let mut limits = image::Limits::default();
     limits.max_alloc = Some(MAX_PIXELS * 8);
     reader.limits(limits);
@@ -69,8 +69,40 @@ pub fn read(bytes: &[u8]) -> Result<Picture, String> {
     // a camera stores a turned picture with a note how to turn it
     let turn = decoder.orientation().map_err(damaged)?;
     let mut img = DynamicImage::from_decoder(decoder).map_err(damaged)?;
+    // the decoder fills the rows that are missing with grey and says nothing
+    if format == ImageFormat::Jpeg && !jpeg_is_whole(bytes) {
+        return Err(
+            "the picture is not complete, its end is missing – copy or export the file again"
+                .into(),
+        );
+    }
     img.apply_orientation(turn);
     Ok(cells(&img.into_luma_alpha8()))
+}
+
+/// Does the JPG file reach its end marker (ITU-T T.81, B.1.1)? The marker is looked for behind the picture data only:
+/// the small preview a camera stores in a header has one of its own.
+fn jpeg_is_whole(bytes: &[u8]) -> bool {
+    let mut at = 2; // behind the start marker
+    let mut data = false;
+    while let Some(&b) = bytes.get(at) {
+        let next = bytes.get(at + 1).copied();
+        match (b, next) {
+            (0xFF, Some(0xD9)) => return data,
+            // a filled 0xFF, 0xFF as data, a restart marker or a marker without a length
+            (0xFF, Some(0xFF)) => at += 1,
+            (0xFF, Some(0x00 | 0x01 | 0xD0..=0xD8)) => at += 2,
+            (0xFF, Some(marker)) => {
+                let Some(&[hi, lo]) = bytes.get(at + 2..at + 4) else {
+                    return false;
+                };
+                data |= marker == 0xDA;
+                at += 2 + usize::from(u16::from_be_bytes([hi, lo]));
+            }
+            _ => at += 1,
+        }
+    }
+    false
 }
 
 /// The picture in cells.
@@ -95,16 +127,20 @@ fn cells(img: &image::GrayAlphaImage) -> Picture {
             h: h as usize,
             grey,
             step: 1.0 / f64::from(split),
+            last: (1.0, 1.0),
         };
     }
     let join = long.div_ceil(GRID);
-    let (w, h) = (pw.div_ceil(join), ph.div_ceil(join));
+    // the last column and row take the rest: half a cell to one and a half
+    let count = |n: u32| ((n + join / 2) / join).max(1);
+    let (w, h) = (count(pw), count(ph));
+    let end = |i: u32, n: u32, size: u32| if i + 1 == n { size } else { (i + 1) * join };
     let mut grey = Vec::with_capacity(w as usize * h as usize);
     for y in 0..h {
         for x in 0..w {
             let (mut sum, mut n) = (0_u64, 0_u64);
-            for sy in y * join..((y + 1) * join).min(ph) {
-                for sx in x * join..((x + 1) * join).min(pw) {
+            for sy in y * join..end(y, h, ph) {
+                for sx in x * join..end(x, w, pw) {
                     sum += u64::from(grey_at(sx, sy));
                     n += 1;
                 }
@@ -118,6 +154,10 @@ fn cells(img: &image::GrayAlphaImage) -> Picture {
         h: h as usize,
         grey,
         step: f64::from(join),
+        last: (
+            f64::from(pw) / f64::from(join) - f64::from(w - 1),
+            f64::from(ph) / f64::from(join) - f64::from(h - 1),
+        ),
     }
 }
 
@@ -186,7 +226,8 @@ impl Picture {
         (height as f64 * f64::from(self.pixels.0) / f64::from(self.pixels.1)).round() as Coord
     }
 
-    /// The areas of the picture.
+    /// The areas of the picture. Neither its width nor its height may be over 1 m (the window asks for that): the
+    /// cutting of holes works with 32-bit lengths.
     pub fn trace(&self, o: &Options) -> Art {
         let cell = o.width as f64 / f64::from(self.pixels.0) * self.step;
         let limit = f32::from(o.threshold) - 0.5;
@@ -313,14 +354,10 @@ impl Picture {
                 .flatten()
                 .find(|i| ink[*i])
                 .map_or(0, |i| part[i]);
-            // lattice point (1, 1) is the middle of the first cell
-            let (x, y, t) = (x as f64 - 0.5, y as f64 - 0.5, f64::from(t));
-            let p = if e.is_multiple_of(2) {
-                (x + t, y)
-            } else {
-                (x, y + t)
-            };
-            (label, p)
+            let t = f64::from(t);
+            let (xa, ya) = (middle(x, w, self.last.0), middle(y, h, self.last.1));
+            let (xb, yb) = (middle(x1, w, self.last.0), middle(y1, h, self.last.1));
+            (label, (xa + t * (xb - xa), ya + t * (yb - ya)))
         };
         let mut out = Vec::new();
         for start in 0..next.len() {
@@ -337,6 +374,17 @@ impl Picture {
             out.push((label, ring));
         }
         out
+    }
+}
+
+/// Where lattice point `i` of a row of `n` cells is: point 1 is the middle of the first cell, points 0 and n + 1 are as
+/// far outside the picture as their neighbours are inside. The last cell is `last` cells wide.
+fn middle(i: usize, n: usize, last: f64) -> f64 {
+    let width = |i: usize| if i == n { last } else { 1.0 };
+    match i {
+        0 => -width(1) / 2.0,
+        i if i <= n => (i - 1) as f64 + width(i) / 2.0,
+        _ => (n - 1) as f64 + 1.5 * last,
     }
 }
 
