@@ -27,6 +27,7 @@ mod reposition_scripts;
 mod room_scripts;
 mod route_scripts;
 mod net_highlight_scripts;
+mod ibom_scripts;
 mod save_scripts;
 mod select_scripts;
 mod sheet_from_scripts;
@@ -52,6 +53,7 @@ pub(super) const MODULES: &[Lookup] = &[
     guide_scripts::script,
     hierarchy_scripts::script,
     image_scripts::script,
+    ibom_scripts::script,
     kicad_scripts::script,
     net_colour_scripts::script,
     lib_update_scripts::script,

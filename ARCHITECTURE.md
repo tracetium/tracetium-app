@@ -39,6 +39,7 @@ One native Rust process (no WebView, no local HTTP server, no sidecar).
 | `tr-io-dxf` | ASCII DXF drawings: reader (clean room, public format reference) and their placing in board units on board layers |
 | `tr-io-*` | KiCad, Eagle, PADS, Gerber import; later own open text format (owner decision later) |
 | `tr-out` | Gerber X2, NC drill, ODB++, IPC-2581, BOM, pick & place, netlists, reports, vector PDF (`krilla`), DXF |
+| `tr-ibom` | interactive bill of materials: the parts list with a picture of the board in one HTML file with its own script, no network |
 | `tr-check` | ERC, DRC (on demand); rule packs (house rules = optional data file) |
 | `tr-route` | interactive router: walkaround, push & shove, diff pairs, length tuning – clean room |
 | `tr-fanout` | Route menu: which tracks, arcs and vias Un-Route removes; stubs with vias for SMD pads (Fanout), every place asked of the online check through `tr_check::fit` |

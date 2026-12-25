@@ -608,7 +608,7 @@ pub fn merge_full_circles(prims: &[Prim]) -> std::borrow::Cow<'_, [Prim]> {
 }
 
 /// Is `pad` an unplated hole whose copper would be swallowed by the hole (mounting hole)? Then no copper flash.
-pub(crate) fn npth_without_copper(pad: &Pad, shape: &PadShape) -> bool {
+pub fn npth_without_copper(pad: &Pad, shape: &PadShape) -> bool {
     match pad.hole {
         Some(Hole {
             plated: false,

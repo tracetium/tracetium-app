@@ -276,6 +276,10 @@ pub const GROUPS: &[Group] = &[
                     ),
                     s("The list of parts to buy:", &["Reports", "Bill of Materials"]),
                     s(
+                        "A parts list with a picture of the board, for placing by hand:",
+                        &["Reports", "Interactive BOM (HTML)"],
+                    ),
+                    s(
                         "All of it in one package for a PCB maker:",
                         &["File", "Fabrication Outputs", "Order PCB…"],
                     ),

@@ -3754,6 +3754,13 @@ version = "0.8.0"
 dependencies = [
  "tr-export",
  "tr-model",
+name = "tr-ibom"
+version = "0.8.0"
+dependencies = [
+ "serde_json",
+ "sha2",
+ "tr-model",
+ "tr-out",
 ]
 
 [[package]]
@@ -3991,6 +3998,7 @@ dependencies = [
  "tr-fanout",
  "tr-geom",
  "tr-io-dxf",
+ "tr-ibom",
  "tr-io-kicad",
  "tr-io-refeda",
  "tr-libgen",

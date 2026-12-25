@@ -62,6 +62,7 @@ pub mod grids;
 pub mod guides;
 pub mod harness_doc;
 pub mod harness_use;
+pub mod ibom;
 pub mod icons;
 pub mod import_dxf;
 pub mod inventory;
@@ -10290,6 +10291,7 @@ impl TracetiumApp {
                 }
                 ui.close();
             }
+            self.interactive_bom_menu_item(ui); // Q-502
         });
         ui.menu_button("Window", |ui| {
             // Q-147 (P-env-0136): the zoom commands of the active sheet or board (also the Z menu at the pointer)

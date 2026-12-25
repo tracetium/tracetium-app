@@ -566,6 +566,19 @@ $pbParts = @(foreach ($n in "Demo.PcbDoc", "PCB1.PcbDoc") {
 }) -join ","
 $pasteBoardsOk = ($upb.ok -eq $true) -and ($upb.steps_done -eq $upb.steps_total) -and ($pbParts -eq "2,4")
 $sheetsOk = $sheetsOk -and $pasteBoardsOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $pasteBoardsOk'
+# Q-502: Reports > Interactive BOM (HTML): one page with the three variants, the current one first, R1 not fitted in it
+$uibF = Join-Path $Out "ui_script_ibom.json"
+$uib = Read-Json $uibF
+$ibomOk = $false
+try {
+  $ibP = Join-Path (Join-Path (Join-Path (Join-Path $Out "sample_ibom") "Project Outputs for Demo") "BOM") "Demo Interactive BOM.html"
+  $ib = [IO.File]::ReadAllText($ibP, [Text.Encoding]::UTF8)
+  $ibA = $ib.IndexOf('id="data">') + 10
+  $ibD = $ib.Substring($ibA, $ib.IndexOf('</script>', $ibA) - $ibA) | ConvertFrom-Json
+  $ibR = @(foreach ($v in $ibD.variants) { foreach ($l in $v.lines) { if ($l.parts[0][0] -eq "R1") { "$($l.value) $($l.fitted)" } } }) -join ","
+  $ibomOk = ($ibR -eq "10k True,10k False,22k True") -and ($ibD.first -eq 1) -and $ib.Contains("default-src 'none'")
+} catch { Write-Host "Q-502 ibom $_" }
+$sheetsOk = $sheetsOk -and ($uib.ok -eq $true) -and ($uib.steps_done -eq $uib.steps_total) -and $ibomOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and ($uib.ok -eq $true) -and ($uib.steps_done -eq $uib.steps_total) -and $ibomOk'
 $sheetsOk = $sheetsOk -and ($ui.ok -eq $true) -and ($ui.steps_done -eq $ui.steps_total) -and ($ui.steps_total -ge 30); Note-Sheets 'install_test.ps1:204 $sheetsOk = $sheetsOk -and ($ui.ok -eq $true) -and ($ui.steps_done -eq $ui.steps_total) -and ($ui.steps_total '
 # R2–R5 editing paths through real pointer input (drag + Save, Ctrl+double-click, Gerber, library tab)
 $sampleEd = Join-Path $Out "sample_edit"; $sampleFr = Join-Path $Out "sample_fresh"
