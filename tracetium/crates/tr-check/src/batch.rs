@@ -759,6 +759,44 @@ pub(crate) fn scans(
     out
 }
 
+/// What the copper clearance check leaves out: rules for objects of the same net, `ExistsOnLayer` of vias on a board
+/// with blind ones, and rules beyond the number the geometry takes.
+fn clearance_warnings(board: &Board) -> Vec<String> {
+    use tr_geom::model::MAX_CLEARANCE_RULES;
+    let (same, rest): (Vec<_>, Vec<_>) = board
+        .rules()
+        .iter()
+        .filter(|r| r.enabled && matches!(r.kind, RuleKind::Clearance { .. }))
+        .partition(|r| r.net_scope == tr_model::NetScope::SameNet);
+    let mut out: Vec<String> = same
+        .iter()
+        .map(|r| {
+            format!(
+                "Rule \"{}\" is for objects of the same net: not checked in this version",
+                r.name
+            )
+        })
+        .collect();
+    // on such a board the look-up does not know which layers a via is on
+    if !board.vias_span_all() {
+        let asks = |s: &tr_model::Scope| matches!(s, tr_model::Scope::Query(q) if q.to_ascii_lowercase().contains("existsonlayer"));
+        let of = rest.iter().filter(|r| asks(&r.scope1) || asks(&r.scope2));
+        out.extend(of.map(|r| {
+            format!(
+                "Rule \"{}\": ExistsOnLayer is not evaluated for vias, the board has blind or buried ones",
+                r.name
+            )
+        }));
+    }
+    if rest.len() > MAX_CLEARANCE_RULES {
+        out.push(format!(
+            "Clearance: {} rules are enabled, only the {MAX_CLEARANCE_RULES} with the highest priority are checked",
+            rest.len()
+        ));
+    }
+    out
+}
+
 /// The smaller land size of a pad: the smaller side of its top shape (a surface-mount pad: its one shape).
 fn pad_land(p: &tr_model::Pad) -> Option<Coord> {
     let shape = match &p.stack {
@@ -1218,6 +1256,9 @@ pub fn run_batch(
 
     stop_if_cancelled!("Object limits");
     all.extend(scans(&ctx, &opts.types, &mut res.warnings));
+    if has(RuleType::Clearance) {
+        res.warnings.extend(clearance_warnings(board));
+    }
     all.extend(pad_hole_options(&ctx, opts));
     all.extend(crate::copper::copper_options(
         &ctx,

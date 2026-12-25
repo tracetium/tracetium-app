@@ -326,18 +326,20 @@ pub fn width_finding(b: &Board, id: tr_model::ObjectId) -> Option<Finding> {
     use crate::model::{copper_ref, resolve_unary};
     use tr_model::rules::{ObjCtx, RuleKind};
     use tr_model::CopperRef;
-    let (layer, width, net, kind, flags, at) = match copper_ref(b, id)? {
+    let (layer, width, net, comp, kind, flags, at) = match copper_ref(b, id)? {
         CopperRef::Track(t) => (
             t.layer,
             t.width,
             t.net,
+            t.component,
             "Track",
             t.flags,
             Pt::new(t.start.x / 2 + t.end.x / 2, t.start.y / 2 + t.end.y / 2),
         ),
         CopperRef::Arc(a) => {
             let m = a.start_angle + (a.end_angle - a.start_angle).rem_euclid(360.0) / 2.0;
-            (a.layer, a.width, a.net, "Arc", a.flags, a.point_at(m))
+            let at = a.point_at(m);
+            (a.layer, a.width, a.net, a.component, "Arc", a.flags, at)
         }
         _ => return None,
     };
@@ -355,8 +357,10 @@ pub fn width_finding(b: &Board, id: tr_model::ObjectId) -> Option<Finding> {
         net: name,
         classes: &classes,
         layer: Some(layer),
-        component: None,
-        diff_pair: None,
+        component: comp
+            .and_then(|c| b.component(c))
+            .map(|c| c.designator.as_str()),
+        diff_pair: net.and_then(|x| b.diff_pair_of(x)).map(|d| d.name.as_str()),
     };
     let Some(tr_model::Rule {
         kind: RuleKind::Width { width: r },
