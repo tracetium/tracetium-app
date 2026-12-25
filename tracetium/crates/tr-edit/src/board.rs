@@ -68,6 +68,31 @@ pub struct ClipComponent {
     /// User component classes the original was a member of when copied (Paste Special › Add to component
     /// class).
     pub classes: Vec<String>,
+    /// What the file writer needs to store the copy on another board (`Board::footprint_records`), if known.
+    pub records: Option<Arc<tr_model::FootprintRecords>>,
+}
+
+/// Poured copper as a new record of a board file holds it: the outline clockwise, the cut-outs counter-clockwise, arcs
+/// as straight pieces 0.5 mil or less beside them (the writer refuses arcs in the copper of a pour).
+fn stored_copper(s: &tr_model::Shape) -> tr_model::Shape {
+    let straight = |c: &tr_model::Contour| {
+        if !c.has_arcs() {
+            return c.clone();
+        }
+        let on_grid = |v: Coord| tr_model::units::file_len(v);
+        let mut pts: Vec<Point> = c.flatten(tr_model::mil(0.5));
+        pts.iter_mut()
+            .for_each(|p| *p = Point::new(on_grid(p.x), on_grid(p.y)));
+        pts.dedup();
+        if pts.len() > 1 && pts.first() == pts.last() {
+            pts.pop();
+        }
+        tr_model::Contour::from_points(pts)
+    };
+    tr_model::Shape {
+        outer: straight(&s.outer).cw(),
+        holes: s.holes.iter().map(|h| straight(h).ccw()).collect(),
+    }
 }
 
 /// The next designator after `d` that is not in `taken` (RefEDA paste without "Duplicate designator"): the trailing
@@ -1457,6 +1482,7 @@ impl BoardEditor {
                     .component_classes_of(&comp.designator)
                     .map(str::to_string)
                     .collect(),
+                records: b.footprint_records(cid).cloned(),
                 parts,
             });
         }

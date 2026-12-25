@@ -174,6 +174,8 @@ impl TracetiumApp {
         close_of(flip_ask, gone, |w| w);
         close_of(&mut sheet_align.align, gone, |w| &w.0);
         close_of(&mut sheet_align.move_by, gone, |w| &w.doc);
+        // the panel, its folder and its question about a file have no part in a project
+        close_of(&mut snippets.save, gone, |w| &w.doc);
         close_of(find_similar, gone, |w| &w.doc);
         close_of(post_filter, gone, |w| &w.doc);
         close_of(pour_net_pick, gone, |w| &w.0);

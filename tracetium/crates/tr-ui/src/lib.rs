@@ -208,6 +208,8 @@ pub enum Tab {
     /// Tools › Power Analysis… ([`pdn`]): a panel beside Properties, not in the default layout. It shows the setup of
     /// the board drawn last.
     PowerAnalysis,
+    /// The files of the snippets folder ([`snippets`]): a panel beside Properties, not in the default layout.
+    Snippets,
     /// Q-216 ph2: a harness library (`.TrHlib`, our format) by its file path – a document of its own, outside any
     /// project ([`harness_doc`]).
     HarnessLib(String),
@@ -227,6 +229,7 @@ impl Tab {
             Tab::Filter => "Filter",
             Tab::ViewConfiguration => "View Configuration",
             Tab::PowerAnalysis => "Power Analysis",
+            Tab::Snippets => "Snippets",
             Tab::Document(p) | Tab::HarnessLib(p) | Tab::Assembly(p) => {
                 p.rsplit(['\\', '/']).next().unwrap_or(p)
             }
@@ -2352,6 +2355,7 @@ impl TracetiumApp {
         self.config_dir = recent::config_dir();
         self.projects_dir = newproject::app_projects_dir();
         self.templates_dir = newproject_template::app_templates_dir();
+        self.snippets.load(self.config_dir.as_deref());
         // Q-132: settings of the previous product name are taken over once (copies; the old folder stays)
         match migrate::config_once(
             migrate::legacy_config_dir().as_deref(),
@@ -5524,7 +5528,10 @@ impl TracetiumApp {
         }
         // Differences shares the leaf of Messages (a second tab there), else of Properties; View Configuration
         // (Q-232 ph1) the leaf of Properties, else of Messages
-        let beside_properties = matches!(tab, Tab::ViewConfiguration | Tab::PowerAnalysis);
+        let beside_properties = matches!(
+            tab,
+            Tab::ViewConfiguration | Tab::PowerAnalysis | Tab::Snippets
+        );
         if tab == Tab::Differences || tab == Tab::Filter || beside_properties {
             let order = if beside_properties {
                 [Tab::Properties, Tab::Messages]
@@ -5878,6 +5885,7 @@ impl TracetiumApp {
             place_prefix: &mut self.place_prefix,
             place_count: &mut self.place_count,
             clipboard: &mut self.clipboard,
+            snippets: &mut self.snippets,
             board_clipboard: &mut self.board_clipboard,
             guide_clipboard: &mut self.guide_clipboard,
             recent: &self.recent,
@@ -5980,6 +5988,7 @@ impl TracetiumApp {
         for a in actions {
             match a {
                 Action::Power(board, c) => self.power_command(board, c),
+                Action::Snippet(c) => self.snippet_command(c),
                 Action::OwnDocMessage(m) => self.messages.push(m),
                 Action::AssemblyCheck(k) => {
                     self.assembly_check(&k);
@@ -8384,6 +8393,7 @@ impl TracetiumApp {
             });
             self.align_menu(ui);
             self.origin_menu(ui); // Q-395
+            self.snippet_menu(ui);
             ui.separator();
             if self.power_edit_menu(ui) {
                 return;
@@ -8809,6 +8819,7 @@ impl TracetiumApp {
                 Tab::Filter,
                 Tab::ViewConfiguration,
                 Tab::PowerAnalysis,
+                Tab::Snippets,
             ] {
                 if tab == Tab::PowerAnalysis && !self.pdn.in_menus {
                     continue;
@@ -10287,6 +10298,7 @@ struct Viewer<'a> {
     place_prefix: &'a mut bool,
     place_count: &'a mut u32,
     clipboard: &'a mut sch_clip::SchClip,
+    snippets: &'a mut snippets::Snippets,
     board_clipboard: &'a mut tr_edit::BoardClip,
     guide_clipboard: &'a mut Vec<tr_model::SnapGuide>,
     recent: &'a [PathBuf],
@@ -10757,6 +10769,11 @@ impl TabViewer for Viewer<'_> {
                 let (board, cmds) = pdn::app::tab(ui, self.power, self.project.as_deref());
                 let act = |c| Action::Power(board.clone(), c);
                 self.actions.extend(cmds.into_iter().map(act));
+            }
+            Tab::Snippets => {
+                let doc = self.active_doc.as_deref();
+                let cmd = self.snippets.panel(ui, self.project.as_deref(), doc);
+                self.actions.extend(cmd.map(Action::Snippet));
             }
             Tab::Filter => {
                 let doc = self.active_doc.clone();
@@ -12543,6 +12560,14 @@ impl Viewer<'_> {
                         && i.key_pressed(egui::Key::R)
                 });
             let mut stamp = ui.memory(|m| m.data.get_temp::<SheetStamp>(stamp_id));
+            // a snippet on the clipboard: it floats like a duplicate, one click places it and ends
+            if stamp.is_none() && !ed.dragging() {
+                stamp = sch_clip::floating_paste(ui, doc, ed, self.clipboard);
+                if stamp.is_some() {
+                    self.actions
+                        .push(Action::Message(sch_clip::FLOATING_HINT.into()));
+                }
+            }
             if (req || key) && stamp.is_none() && !ed.dragging() {
                 let top = top_level(&ed.sheet, sel);
                 let clip = ed.copy(&top);
@@ -12550,6 +12575,8 @@ impl Viewer<'_> {
                     Some(anchor) => {
                         stamp = Some(SheetStamp {
                             clip: std::sync::Arc::new(clip),
+                            fonts: Default::default(),
+                            label: "Duplicate",
                             anchor,
                             depth0: ed.undo_depth(),
                             off: None,
@@ -12613,7 +12640,7 @@ impl Viewer<'_> {
                     };
                     if st.off != Some(off) {
                         ed.rollback_to(st.depth0);
-                        *sel = ed.paste(&st.clip, off, "Duplicate");
+                        *sel = ed.paste_with_fonts(&st.clip, &st.fonts, off, st.label);
                         st.off = Some(off);
                     }
                     if resp.clicked() {
@@ -12621,9 +12648,12 @@ impl Viewer<'_> {
                         ed.rollback_to(st.depth0);
                         let mut c = (*st.clip).clone();
                         tr_io_refeda::schdoc::fresh_unique_ids(&mut c);
-                        *sel = ed.paste(&c, off, "Duplicate");
+                        *sel = ed.paste_with_fonts(&c, &st.fonts, off, st.label);
                         st.depth0 = ed.undo_depth();
                         st.off = None;
+                        if st.label == "Paste" {
+                            stamp = None;
+                        }
                     }
                 }
             }
@@ -13193,6 +13223,7 @@ impl Viewer<'_> {
             let mut chosen: Option<&'static str> = None;
             let mut place: Option<Tool> = None;
             let probe_refused = cross_probe::refusal(&p.project, Some(doc));
+            let snip_refused = snippets::selection_refusal(p.kicad.is_some(), doc, sel.len());
             resp.context_menu(|ui| {
                 for (label, en) in [
                     ("Copy  Ctrl+C", has),
@@ -13246,6 +13277,8 @@ impl Viewer<'_> {
                 let c = sheet_align::context_items(ui, &ed.sheet, sel);
                 self.actions
                     .extend(c.map(|c| Action::Align(doc.to_string(), c)));
+                let c = snippets::menu_items(ui, snip_refused);
+                self.actions.extend(c.map(Action::Snippet));
                 ui.separator();
                 ui.menu_button("Place", |ui| {
                     for (label, tool) in [
@@ -14727,6 +14760,10 @@ fn trim_mm(v: tr_model::Coord) -> String {
 #[derive(Clone)]
 struct SheetStamp {
     clip: std::sync::Arc<Vec<tr_model::sch::SchObject>>,
+    /// Fonts of the objects, as in [`sch_clip::SchClip::fonts`].
+    fonts: std::sync::Arc<Vec<tr_model::sch::SchFont>>,
+    /// "Duplicate", or "Paste" for one copy only.
+    label: &'static str,
     anchor: tr_model::units::Point,
     depth0: usize,
     off: Option<tr_model::units::Point>,
@@ -17074,6 +17111,8 @@ impl Viewer<'_> {
                 let filtered = rf.is_some();
                 let mut sel_conn: Option<PickCmd> = None;
                 let probe_refused = cross_probe::refusal(&p.project, Some(doc));
+                let snip_refused =
+                    snippets::selection_refusal(p.kicad.is_some(), doc, sel_ids.len());
                 resp.context_menu(|ui| {
                     if filtered && ui.button("Clear Filter  Shift+C").clicked() {
                         self.actions.push(Action::ClearFilter(doc.to_string()));
@@ -17092,6 +17131,8 @@ impl Viewer<'_> {
                             true,
                         ));
                     }
+                    let c = snippets::menu_items(ui, snip_refused);
+                    self.actions.extend(c.map(Action::Snippet));
                     // Q-371 / Q-372 (desktop-ux-review D5): the selected copper grows to its piece / connection
                     if !sel_nets.is_empty() {
                         sel_conn = connections::grow_menu(ui);

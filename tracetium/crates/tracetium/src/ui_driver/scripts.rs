@@ -25,6 +25,7 @@ mod sheet_from_scripts;
 mod stitching_scripts;
 mod symbol_wizard_scripts;
 mod system_text_scripts;
+mod snippet_scripts;
 
 type Lookup = fn(&str, &str) -> Option<Vec<(String, Step)>>;
 
@@ -55,6 +56,7 @@ pub(super) const MODULES: &[Lookup] = &[
     stitching_scripts::script,
     system_text_scripts::script,
     symbol_wizard_scripts::script,
+    snippet_scripts::script,
 ];
 
 pub(super) fn by_name(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
