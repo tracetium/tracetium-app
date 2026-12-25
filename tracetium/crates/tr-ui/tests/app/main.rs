@@ -56,6 +56,7 @@ mod drc_dialog;
 mod drc_options;
 mod eco;
 mod eco_kicad;
+mod eco_net_names;
 mod editor_beta;
 mod entry_sync;
 mod filter_query_q124;
