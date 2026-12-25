@@ -44,7 +44,7 @@ impl Source {
             }
         };
         tr_3d::from_model::embedded_step(&raw).map_err(|e| match self {
-            Source::File(f) => format!("{}: {e}", f.path.display()),
+            Source::File(f) => format!("{}: not a STEP file", f.path.display()),
             _ => e.to_string(),
         })
     }
@@ -284,6 +284,10 @@ pub fn missing_text(missing: &[Missing]) -> Option<String> {
     if missing.is_empty() {
         return None;
     }
+    if n == 0 {
+        // bodies that belong to the board and to no part
+        return Some("3D models of the board not shown".into());
+    }
     let mut shown: Vec<&str> = parts.into_iter().collect();
     shown.sort_by(|a, b| natural_cmp(a, b));
     shown.truncate(6);
@@ -392,4 +396,29 @@ fn file_mesh(f: &kicad_models::ModelFile) -> Result<Arc<Mesh>, String> {
         }
     }
     Ok(Arc::new(m))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_missing_line_with_and_without_parts() {
+        let missing = |designators: &[&str]| {
+            missing_text(&[Missing {
+                designators: designators.iter().map(|d| d.to_string()).collect(),
+                why: "cannot be read".into(),
+                own_file: false,
+            }])
+        };
+        assert_eq!(missing_text(&[]), None);
+        assert_eq!(
+            missing(&["R10", "R2"]).as_deref(),
+            Some("3D models not shown for 2 parts: R2, R10")
+        );
+        assert_eq!(
+            missing(&[]).as_deref(),
+            Some("3D models of the board not shown")
+        );
+    }
 }

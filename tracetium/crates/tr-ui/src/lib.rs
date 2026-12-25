@@ -1579,7 +1579,7 @@ pub enum OutputKind {
     DocPdf,
     /// R4: board DXF (R12, mm) for mechanical CAD (File › Export › DXF).
     Dxf,
-    /// R4/R6: 3D STEP of the board assembly (board solid + the board's own embedded component models and extruded
+    /// R4/R6: 3D STEP of the board assembly (board solid + the board's own component models and extruded
     /// bodies) by tr-3d (L3D lane) – File › Export › STEP 3D, OutJob ExportSTEP.
     Step,
 }
@@ -6736,6 +6736,13 @@ impl TracetiumApp {
         } else {
             (Vec::new(), Vec::new())
         };
+        // what a KiCad board file names as 3D models; the file is there once the board is loaded
+        let kicad_models = if kind == OutputKind::Step && p.load_board(doc).is_ok() {
+            let file = p.kicad.as_ref().and_then(|k| k.boards.get(doc));
+            file.map(|f| board_models::KicadModels::of(f, &p.dir))
+        } else {
+            None
+        };
         let lb = match p.load_board(doc) {
             Ok(lb) => lb,
             Err(e) => {
@@ -6779,6 +6786,7 @@ impl TracetiumApp {
         let stem = tab_name(doc)
             .trim_end_matches(".PcbDoc")
             .trim_end_matches(".pcbdoc")
+            .trim_end_matches(".kicad_pcb")
             .to_string();
         // Fabrication and test files count from the board origin like the pick-and-place file, unless an OutJob output
         // asks for the absolute one (Q-395, measured)
@@ -6957,43 +6965,43 @@ impl TracetiumApp {
                 ]
             }
             OutputKind::Step => {
-                // the board's embedded models (stream → zlib STEP text → parsed) keyed by model id
-                let path = &board_path;
-                let mut models = std::collections::BTreeMap::new();
-                let mut skipped: Vec<(&'static str, usize)> = Vec::new();
-                let mut bad = 0usize;
-                for m in board.embedded_models() {
-                    let Some(stream) = m.stream else { continue };
-                    let parsed = tr_io_refeda::pcbdoc::read_embedded_model_raw(path, stream)
-                        .ok()
-                        .and_then(|raw| tr_3d::from_model::embedded_step(&raw).ok())
-                        .and_then(|t| tr_3d::p21::parse(&t).ok());
-                    match parsed {
-                        Some(f) => {
-                            models.insert(m.id.clone(), f);
-                        }
-                        None => bad += 1,
-                    }
-                }
-                if bad > 0 {
-                    skipped.push(("embedded 3D models that could not be read", bad));
-                }
+                let models =
+                    board_models::BoardModels::of(board, Some(&board_path), kicad_models.as_ref());
+                let (step_files, notes) = models.step_files();
+                extra_msgs.extend(notes.iter().map(|n| format!("[Warning] {stem}: {n}")));
                 let opts = tr_3d::from_model::ModelExportOptions::default();
                 match tr_3d::from_model::export_board_step_bodies(
-                    board,
-                    &models,
+                    &models.board,
+                    &step_files,
                     &opts,
                     &format!("{stem}.step"),
                     "2026-01-01T00:00:00",
                 ) {
                     Ok((text, rep)) => {
-                        if !rep.skipped.is_empty() {
-                            skipped.push(("bodies without a model", rep.skipped.len()));
+                        // holes left out, damaged models; a model that is not there is named below
+                        let mut said: Vec<String> = rep.warnings;
+                        said.retain(|w| !w.ends_with("' not provided"));
+                        let more = said.len().saturating_sub(20);
+                        said.truncate(20);
+                        if more > 0 {
+                            said.push(format!("{more} more about the board and its models"));
+                        }
+                        extra_msgs.extend(said.iter().map(|w| format!("[Warning] {stem}: {w}")));
+                        for m in &models.missing {
+                            extra_msgs.push(format!(
+                                "[Warning] {stem}: 3D model of {} not found: {}",
+                                m.designators.join(", "),
+                                m.why
+                            ));
+                        }
+                        let without = models.parts_without(&step_files);
+                        if let Some(t) = board_models::without_text(&without) {
+                            extra_msgs.push(format!("[Warning] {stem}: {t}"));
                         }
                         vec![tr_out::OutFile {
                             name: format!("{stem}.step"),
                             bytes: text.into_bytes(),
-                            skipped,
+                            skipped: Vec::new(),
                         }]
                     }
                     Err(e) => {
@@ -8210,7 +8218,7 @@ impl TracetiumApp {
             ui.menu_button("Export", |ui| {
                 if ui
                     .add_enabled(board.is_some(), egui::Button::new(OutputKind::Step.label()))
-                    .on_hover_text("Board assembly as STEP AP214: board solid, embedded component models, extruded bodies")
+                    .on_hover_text("Board assembly as STEP AP214: board solid, component models, extruded bodies")
                     .clicked()
                 {
                     if let Some(b) = board.clone() {
