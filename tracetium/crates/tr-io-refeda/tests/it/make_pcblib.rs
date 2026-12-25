@@ -607,18 +607,67 @@ fn a_step_model_has_the_measured_angle_on_both_sides() {
 
 /// `MODEL.3D.ROTZ` of the STEP models of a board file, in file order; both body streams say the same.
 fn model_angles(file: &[u8]) -> Vec<String> {
+    body_values(file, "MODEL.3D.ROTZ")
+}
+
+/// One key of the 3D bodies of a board file, in file order; both body streams say the same.
+fn body_values(file: &[u8], key: &str) -> Vec<String> {
     use std::io::Read;
     let mut c = cfb::CompoundFile::open(std::io::Cursor::new(file)).unwrap();
     let mut read = |name: &str| {
         let mut d = Vec::new();
         c.open_stream(name).unwrap().read_to_end(&mut d).unwrap();
         let text = String::from_utf8_lossy(&d).to_string();
-        let angles = text.split("MODEL.3D.ROTZ=").skip(1);
-        angles
+        let bar = format!("|{key}=");
+        text.split(&bar)
+            .skip(1)
             .map(|t| t.split('|').next().unwrap_or("").to_string())
             .collect::<Vec<_>>()
     };
     let plain = read("/ComponentBodies6/Data");
     assert_eq!(read("/ShapeBasedComponentBodies6/Data"), plain);
     plain
+}
+
+/// The side a 3D body is projected to follows its part, for a STEP model, an extruded body and a cylinder: measured 0 on the top side and 1 on the bottom side. A
+/// flip there and back gives the first value again; a turn alone does not touch it.
+#[test]
+fn a_body_is_projected_to_the_side_of_its_part() {
+    const TOP_FIRST: [&str; 6] = ["0", "1", "0", "0", "1", "1"];
+    const TOP_LAST: [&str; 6] = ["1", "0", "1", "1", "0", "0"];
+    let dir = dir("projection");
+    let lib = body_library(&dir);
+    let f = lib.iter().find(|f| f.name == "C0603M").unwrap();
+    let g = lib.iter().find(|f| f.name == "R0603B").unwrap();
+    let at = |k: usize| Point::new(mil(1000.0 + 300.0 * k as f64), mil(1000.0));
+    let (mut bytes, mut board) = saved(&dir, |b| {
+        place(b, f, "T", at(0), 0.0, Side::Top);
+        place(b, f, "B", at(1), 90.0, Side::Bottom);
+        // an extruded body and a cylinder
+        place(b, g, "XT", at(2), 0.0, Side::Top);
+        place(b, g, "XB", at(3), 90.0, Side::Bottom);
+    });
+    assert_eq!(body_values(&bytes, "BODYPROJECTION"), TOP_FIRST);
+    let path = dir.join("Flipped.PcbDoc");
+    for (flip, want) in [(true, TOP_LAST), (false, TOP_LAST), (true, TOP_FIRST)] {
+        let ids: Vec<_> = (board.components().iter())
+            .filter(|c| ["C0603M", "R0603B"].contains(&c.footprint.as_str()))
+            .map(|c| (c.id, c.position))
+            .collect();
+        let mut b = BoardBuilder::from_board(board);
+        for (id, at) in ids {
+            if flip {
+                b.flip_component(id, at.x);
+            } else {
+                b.rotate_component(id, at, 90.0);
+            }
+        }
+        tr_io_refeda::pcbwrite::write_pcbdoc(&b.build(), &bytes, &path).unwrap();
+        bytes = std::fs::read(&path).unwrap();
+        board = tr_io_refeda::pcbdoc::read_pcbdoc_bytes("Flipped", &bytes)
+            .unwrap()
+            .0;
+        assert_eq!(body_values(&bytes, "BODYPROJECTION"), want);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }

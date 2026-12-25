@@ -115,7 +115,7 @@ pub(super) fn old_form_to_board(r: &[u8]) -> crate::Result<(Vec<u8>, Option<Vec<
     out.extend(t);
     out.extend_from_slice(&r[ps + pl..]);
     refresh_len(&mut out, Framing::Bin);
-    finish_extruded_body(&mut out, false, false, true)?;
+    finish_extruded_body(&mut out, false, true)?;
     debug_assert!(!crate::pcblib::old_form_body(&out));
     let twin = arcs.then(|| {
         let pl = u32_at(&out, 5 + 18).unwrap_or(0);
@@ -131,14 +131,13 @@ pub(super) fn old_form_to_board(r: &[u8]) -> crate::Result<(Vec<u8>, Option<Vec<
 }
 
 /// The outline keys of an extruded 3D body (`MODEL.MODELTYPE=0`, RefEDA session Item 6i): `MODEL.2D.X` / `.Y` =
-/// centre of the outline's bounding box; `flipped` toggles `BODYPROJECTION` (top → bottom measured 0 → 1); `new_id`:
+/// centre of the outline's bounding box; `new_id`:
 /// `MODELID` / `MODEL.CHECKSUM` derived from the outline relative to its box and the heights (identical shapes share
 /// one id, as measured). Used for the library body at the component origin and, without `new_id`, for a placed body
 /// whose component turned or flipped ([`xf_record_with_props`], Q-319; tr-model `ComponentBody::extruded_origin`).
 pub(super) fn finish_extruded_body(
     r: &mut Vec<u8>,
     shape_based: bool,
-    flipped: bool,
     new_id: bool,
 ) -> crate::Result<()> {
     let pl = u32_at(r, 5 + 18)?;
@@ -200,15 +199,6 @@ pub(super) fn finish_extruded_body(
     let from = tr_model::units::from_refeda;
     set_key(&mut props, "MODEL.2D.X", |_| mil_text(from((x0 + x1) / 2)))?;
     set_key(&mut props, "MODEL.2D.Y", |_| mil_text(from((y0 + y1) / 2)))?;
-    if flipped {
-        set_key(&mut props, "BODYPROJECTION", |v| {
-            if v.trim() == "0" {
-                "1".into()
-            } else {
-                "0".into()
-            }
-        })?;
-    }
     if new_id {
         let text = String::from_utf8_lossy(&props).to_string();
         let grab = |k: &str| {
@@ -231,4 +221,16 @@ pub(super) fn finish_extruded_body(
     r.splice(ps..ring, props);
     refresh_len(r, Framing::Bin);
     Ok(())
+}
+
+/// `BODYPROJECTION` of a body whose part goes to the other side: 0 on the top side, 1 on the bottom side (measured for
+/// extruded bodies, cylinders and STEP models; RefEDA shows a body on the bottom side with 0 above the board and does
+/// not repair it). A record without the key is left without it.
+pub(super) fn swap_projection(props: &mut Vec<u8>) -> crate::Result<()> {
+    if !String::from_utf8_lossy(props).contains("|BODYPROJECTION=") {
+        return Ok(());
+    }
+    set_key(props, "BODYPROJECTION", |v| {
+        if v.trim() == "0" { "1" } else { "0" }.into()
+    })
 }
