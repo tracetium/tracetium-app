@@ -112,7 +112,7 @@ impl Col {
             }
             Col::Diameter => w.diameter = length(text)?,
             Col::Length => w.length = length(text)?,
-            Col::Part => w.part.mpn = text.to_string(),
+            Col::Part => order(&mut w.part, text),
             Col::Note => w.note = text.to_string(),
         }
         Ok(())
@@ -140,6 +140,8 @@ pub struct Selected {
     pub wires: Vec<OurId>,
     /// A cell that is being typed in, and why the last text was refused.
     typing: Option<(Cell, String)>,
+    /// The cell being typed in was drawn in this frame.
+    drawn: bool,
     refused: Option<String>,
     /// The ends picked for Add Wire.
     new_wire: [Option<End>; 2],
@@ -151,6 +153,7 @@ impl Selected {
             harness,
             wires: Vec::new(),
             typing: None,
+            drawn: false,
             refused: None,
             new_wire: [None, None],
         }
@@ -174,6 +177,16 @@ fn length(text: &str) -> Result<i64, String> {
     crate::parse_length(text, UNITS_PER_MM)
         .filter(|v| *v >= 0)
         .ok_or_else(|| format!("\"{text}\" is not a length – type a number in mm, e.g. 120"))
+}
+
+/// Another order number is not a part of the same maker.
+fn order(part: &mut Part, mpn: &str) {
+    if part.mpn != mpn {
+        *part = Part {
+            mpn: mpn.to_string(),
+            maker: String::new(),
+        };
+    }
 }
 
 /// The one contact in all cavities of `c`, or that there are several.
@@ -312,9 +325,11 @@ impl AssemblyDoc {
                     match cell {
                         Cell::Housing(_) => c.mpn = text.to_string(),
                         Cell::Maker(_) => c.maker = text.to_string(),
+                        // the word for different contacts is not an order number
+                        _ if text == contact_text(c) => {}
                         _ => {
                             for p in &mut c.pins {
-                                p.contact.mpn = text.to_string();
+                                order(&mut p.contact, text);
                             }
                         }
                     }
@@ -360,12 +375,52 @@ impl AssemblyDoc {
             .is_some_and(|s| s.typing.is_some())
     }
 
-    /// The harness files with changes that are not on the disk.
+    /// The end of a frame: a cell being typed in that is not on the screen any more, because the view changed, is
+    /// taken. A refusal goes to Messages.
+    pub(crate) fn take_hidden_cell(&mut self) {
+        let Some(sel) = &mut self.sel_harness else {
+            return;
+        };
+        let drawn = std::mem::take(&mut sel.drawn);
+        if !drawn {
+            if let Err(why) = self.take_typed_cell() {
+                self.said.push(format!("Not changed: {why}"));
+            }
+        }
+    }
+
+    /// The harness files of the assembly with changes that are not on the disk.
     fn harness_files_unsaved(&self) -> Vec<(&String, &Harness)> {
+        let used = |file: &String| self.assembly().harnesses().any(|h| h.file == *file);
         let edited = self.ed.harness_files().iter();
         edited
-            .filter(|(file, now)| self.harness_disk.get(*file) != Some(now))
+            .filter(|(file, now)| used(file) && self.harness_disk.get(*file) != Some(now))
             .collect()
+    }
+
+    /// The harness file `file` is about to be used by a new entry: it is read as it is now, unless it has changes of
+    /// our own.
+    pub(crate) fn read_harness_anew(&mut self, file: &str) {
+        let ours = |(f, _): &(&String, &Harness)| *f == file;
+        if self.harness_files_unsaved().iter().any(ours) {
+            return;
+        }
+        self.harness_disk.remove(file);
+        let now = read_harness(&self.project_path(file)).ok();
+        let old = self.ed.harness_files().get(file);
+        if old.is_some() && old != now.as_ref() {
+            self.forget_harness_history(file);
+        }
+    }
+
+    /// Another program wrote `file`: the steps of our history do not fit it any more.
+    fn forget_harness_history(&mut self, file: &str) {
+        if self.undo_label().is_some() || self.redo_label().is_some() {
+            self.said.push(format!(
+                "The harness file {file} was changed outside this tab. The steps before that cannot be undone any more."
+            ));
+        }
+        self.ed.forget_history();
     }
 
     /// Reads the harness files again – all with `reread`, else only those not read yet. A file with changes of our
@@ -380,9 +435,7 @@ impl AssemblyDoc {
             .collect();
         let mut fresh = std::collections::BTreeMap::new();
         for file in files {
-            let known = self.harness_disk.contains_key(&file)
-                || self.ed.harness_files().contains_key(&file);
-            if reread || !known {
+            if reread || !self.harness_disk.contains_key(&file) {
                 let read = read_harness(&self.project_path(&file));
                 match &read {
                     Ok(h) => self.harness_disk.insert(file.clone(), h.clone()),
@@ -391,12 +444,12 @@ impl AssemblyDoc {
                 fresh.insert(file, read);
             }
         }
-        // another program wrote a file of our history: the steps do not fit it any more
-        let other = |(file, now): (&String, &Harness)| {
-            fresh.get(file).is_some_and(|r| r.as_ref() != Ok(now))
+        let other = |(file, now): &(&String, &Harness)| {
+            fresh.get(*file).is_some_and(|r| r.as_ref() != Ok(*now))
         };
-        if self.ed.harness_files().iter().any(other) {
-            self.ed.forget_history();
+        let written = self.ed.harness_files().iter().find(other);
+        if let Some(file) = written.map(|(file, _)| file.clone()) {
+            self.forget_harness_history(&file);
         }
         let mut now = tr_model::assembly_check::Harnesses::new();
         for h in self.ed.assembly().harnesses() {
@@ -427,13 +480,14 @@ impl AssemblyDoc {
         }
     }
 
-    /// Writes the harness files that were changed here. A file that is not the one read last stays as it is.
+    /// Writes the harness files that were changed here. When one of them is not the one read last, none is written.
     pub(crate) fn save_harness_files(&mut self) -> Result<(), String> {
         let unsaved: Vec<(String, Harness)> = self
             .harness_files_unsaved()
             .into_iter()
             .map(|(f, h)| (f.clone(), h.clone()))
             .collect();
+        let mut texts = Vec::new();
         for (file, now) in unsaved {
             let path = self.project_path(&file);
             if path.exists() && read_harness(&path).ok().as_ref() != self.harness_disk.get(&file) {
@@ -445,6 +499,9 @@ impl AssemblyDoc {
             let text = now
                 .to_text()
                 .map_err(|e| format!("{file} not saved: {e}"))?;
+            texts.push((path, text, file, now));
+        }
+        for (path, text, file, now) in texts {
             crate::kicad::write_atomic(&path, text.as_bytes())?;
             self.harness_disk.insert(file, now);
         }
@@ -522,7 +579,10 @@ fn cell(
         sel.typing = Some((cell, buf));
         sel.refused = None;
     }
-    if r.lost_focus() && sel.typing.as_ref().is_some_and(|t| t.0 == cell) {
+    let typing = sel.typing.as_ref().is_some_and(|t| t.0 == cell);
+    sel.drawn |= typing;
+    // without the keyboard: left just now, or while the tab was not shown
+    if typing && !r.has_focus() {
         if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
             sel.typing = None;
         } else {

@@ -6,7 +6,9 @@ use egui_kittest::kittest::Queryable;
 use tr_model::assembly_check::Target;
 use tr_model::our_id::OurId;
 use tr_ui::assembly_cmds::AsmCmd;
+use tr_ui::assembly_doc::AssemblyDoc;
 use tr_ui::assembly_harness::read_harness;
+use tr_ui::assembly_harness_edit::Col;
 use tr_ui::TracetiumApp;
 
 /// MB1 with J1 and MB2 with J2, both in the assembly (pin 1 VIN, pin 2 GND).
@@ -347,4 +349,117 @@ fn a_harness_file_changed_by_another_program_is_not_written_over() {
         (now.note.as_str(), doc.is_dirty()),
         ("from elsewhere", false)
     );
+}
+
+/// The harness of [`joined`] made with Connect with Harness, saved: its entry, its file and its first wire.
+fn with_w1(
+    app: &mut TracetiumApp,
+    k: &str,
+    ends: [OurId; 2],
+) -> (OurId, std::path::PathBuf, OurId) {
+    let doc = app.assembly_docs.get_mut(k).unwrap();
+    doc.sel_connectors = ends.to_vec();
+    doc.connect_with_harness().unwrap();
+    doc.save().unwrap();
+    let w1 = doc.sel_harness.as_ref().unwrap().harness;
+    let file = doc.project_path(&doc.assembly().harness(w1).unwrap().file.clone());
+    (w1, file, doc.harness_read(w1).unwrap().wires[0].id)
+}
+
+#[test]
+fn a_cell_being_typed_in_is_taken_when_the_view_changes() {
+    let (mut app, k, ends) = joined("type-view");
+    let (w1, ..) = with_w1(&mut app, &k, ends);
+    let mut h = harness(app);
+    h.run_steps(3);
+    type_into(&mut h, "P1.1 colour", "red");
+    let dirty = h.state().assembly_docs[&k].is_dirty();
+    assert!(dirty, "closing the tab asks for a text not taken yet");
+    let at = h.get_by_label("3D").rect().center();
+    super::assembly_3d::click_at(&mut h, at);
+    h.run_steps(5);
+    let d = &h.state().assembly_docs[&k];
+    let wires = &d.harness_read(w1).unwrap().wires;
+    assert!(wires.iter().any(|w| w.colour == "red"));
+    assert_eq!(d.undo_label(), Some("Change Colour of W1 P1.1"));
+}
+
+/// Connect with Harness, Undo, the file that is left deleted, Connect with Harness again.
+#[test]
+fn a_new_harness_with_the_name_of_an_old_one_is_read_from_its_file() {
+    let (mut app, k, ends) = joined("same-name");
+    let doc = app.assembly_docs.get_mut(&k).unwrap();
+    doc.sel_connectors = ends.to_vec();
+    doc.connect_with_harness().unwrap();
+    let file = doc.dir().join("Harnesses/W1.TrHar");
+    doc.undo();
+    std::fs::remove_file(&file).unwrap();
+    doc.sel_connectors = ends.to_vec();
+    doc.connect_with_harness().unwrap();
+    let w1 = doc.sel_harness.as_ref().unwrap().harness;
+    assert_eq!(doc.harness_read(w1), Ok(&read_harness(&file).unwrap()));
+    assert_eq!(doc.harness_ends_text(w1), "P1 → MB1:J1, P2 → MB2:J2");
+    let wire = doc.harness_read(w1).unwrap().wires[0].id;
+    doc.set_wires(w1, &[wire], Col::Colour, "red").unwrap();
+    doc.save().unwrap();
+}
+
+#[test]
+fn a_harness_file_that_changed_since_is_read_again_when_it_is_added() {
+    let (mut app, k, ends) = joined("add-again");
+    let (_, file, _) = with_w1(&mut app, &k, ends);
+    let doc = app.assembly_docs.get_mut(&k).unwrap();
+    doc.remove_selected_harness().unwrap();
+    let mut other = read_harness(&file).unwrap();
+    other.note = "from elsewhere".into();
+    std::fs::write(&file, other.to_text().unwrap()).unwrap();
+    let id = doc.add_harness_file(&file).unwrap();
+    assert_eq!(doc.harness_read(id).unwrap().note, "from elsewhere");
+}
+
+#[test]
+fn a_save_that_is_refused_writes_none_of_the_harness_files() {
+    let (mut app, k, ends) = joined("two-files");
+    let (w1, f1, wire) = with_w1(&mut app, &k, ends);
+    let doc = app.assembly_docs.get_mut(&k).unwrap();
+    let f2 = doc.dir().join("Harnesses/W2.TrHar");
+    std::fs::copy(&f1, &f2).unwrap();
+    let w2 = doc.add_harness_file(&f2).unwrap();
+    doc.save().unwrap();
+    let before = std::fs::read(&f1).unwrap();
+    doc.set_wires(w1, &[wire], Col::Colour, "red").unwrap();
+    doc.set_wires(w2, &[wire], Col::Colour, "blue").unwrap();
+    let mut other = read_harness(&f2).unwrap();
+    other.note = "from elsewhere".into();
+    std::fs::write(&f2, other.to_text().unwrap()).unwrap();
+    assert!(doc.save().unwrap_err().contains("W2.TrHar was changed"));
+    assert_eq!(std::fs::read(&f1).unwrap(), before);
+}
+
+#[test]
+fn a_harness_taken_out_keeps_its_file_and_another_order_number_loses_the_maker() {
+    let (mut app, k, ends) = joined("taken-out");
+    let (w1, file, wire) = with_w1(&mut app, &k, ends);
+    let doc = app.assembly_docs.get_mut(&k).unwrap();
+    let mut h = read_harness(&file).unwrap();
+    h.wires[0].part.mpn = "A-1".into();
+    h.wires[0].part.maker = "Maker A".into();
+    std::fs::write(&file, h.to_text().unwrap()).unwrap();
+    doc.refresh(true);
+    let part = |doc: &AssemblyDoc| {
+        let h = doc.harness_read(w1).unwrap();
+        h.wires.iter().find(|w| w.id == wire).unwrap().part.clone()
+    };
+    doc.set_wires(w1, &[wire], Col::Part, "A-1").unwrap();
+    assert_eq!(part(doc).maker, "Maker A");
+    doc.set_wires(w1, &[wire], Col::Part, "B-2").unwrap();
+    assert_eq!(
+        (part(doc).mpn.as_str(), part(doc).maker.as_str()),
+        ("B-2", "")
+    );
+    let before = std::fs::read(&file).unwrap();
+    doc.select_harness(w1);
+    doc.delete_in_harness().unwrap();
+    doc.save().unwrap();
+    assert_eq!(std::fs::read(&file).unwrap(), before);
 }

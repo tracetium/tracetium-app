@@ -202,7 +202,7 @@ impl AssemblyDoc {
     }
 
     /// Writes `harness` to a file that does not exist yet and returns its path relative to the assembly.
-    fn write_new_harness(&self, name: &str, harness: &Harness) -> Result<String, String> {
+    fn write_new_harness(&mut self, name: &str, harness: &Harness) -> Result<String, String> {
         let text = harness
             .to_text()
             .map_err(|e| format!("The harness cannot be written: {e}"))?;
@@ -215,6 +215,11 @@ impl AssemblyDoc {
                 n => format!("{name}-{n}.{EXTENSION}"),
             };
             let path = dir.join(&file);
+            let stored = format!("{FOLDER}/{file}");
+            // an undo may bring the harness back that had this name
+            if self.ed.harness_files().contains_key(&stored) {
+                continue;
+            }
             // never over a file that is there, also when it appears in this moment
             match std::fs::File::create_new(&path) {
                 Ok(mut f) => {
@@ -224,7 +229,8 @@ impl AssemblyDoc {
                         let _ = std::fs::remove_file(&path);
                         return Err(failed(&e, &path));
                     }
-                    return Ok(format!("{FOLDER}/{file}"));
+                    self.harness_disk.remove(&stored);
+                    return Ok(stored);
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
                 Err(e) => return Err(failed(&e, &path)),
@@ -290,6 +296,7 @@ impl AssemblyDoc {
         let stored = relative_path(&self.dir(), &path).ok_or_else(|| {
             "The harness file is on another drive – the assembly stores the way to it from its own folder".to_string()
         })?;
+        self.read_harness_anew(&stored);
         let id = self
             .ed
             .add_harness(&stored, &[])

@@ -457,7 +457,7 @@ impl AssemblyDoc {
     }
 
     pub fn is_dirty(&self) -> bool {
-        self.ed.is_dirty()
+        self.ed.is_dirty() || self.typing_in_harness()
     }
 
     pub fn undo_label(&self) -> Option<&str> {
@@ -1415,11 +1415,11 @@ impl AssemblyDoc {
             self.commit_rename()?;
         }
         self.take_typed_cell()?;
-        self.save_harness_files()?;
         let text = self
             .assembly()
             .to_text()
             .map_err(|e| format!("{} not saved: {e}", self.path.display()))?;
+        self.save_harness_files()?;
         std::fs::write(&self.path, text)
             .map_err(|e| crate::open_input::readable_io_error(&e, &self.path))?;
         self.ed.mark_saved();
@@ -1779,6 +1779,7 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut AssemblyDoc, keys: bool) -> Vec<DocReply>
             }
         }
     }
+    doc.take_hidden_cell();
     out.extend(crate::assembly_harness::add_dialog(ui.ctx(), doc));
     out.extend(doc.said.drain(..).map(DocReply::Message));
     // Remove Board of a board entry with connectors asks once (spec §7b.7)
