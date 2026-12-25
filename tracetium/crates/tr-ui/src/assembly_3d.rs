@@ -417,7 +417,7 @@ impl Assembly3d {
         }
         let (resp, painter) = ui.allocate_painter(size, egui::Sense::click_and_drag());
         let rect = resp.rect;
-        painter.rect_filled(rect, 0.0, tr_render::palette::PCB_BG);
+        painter.rect_filled(rect, 0.0, tr_render::palette::VIEW3D_BG);
         if self.building() {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(50));
@@ -636,7 +636,7 @@ impl Assembly3d {
                     &cam,
                     rect,
                     ui.ctx().pixels_per_point(),
-                    tr_render::palette::PCB_BG,
+                    tr_render::palette::VIEW3D_BG,
                 );
                 painter.image(
                     tex,

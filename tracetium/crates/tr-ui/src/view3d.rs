@@ -203,6 +203,19 @@ impl Scene3d {
     }
 }
 
+/// The colours of a STEP model as the scene has them. The file holds them as the author saw them on the screen
+/// (sRGB), the scene computes light in linear RGB; taken as they are, a full orange came out as a pale one.
+fn linear_colours(mesh: &mut tr_3d::mesh::Mesh) {
+    for v in mesh.colors.iter_mut().flatten() {
+        let c = v.clamp(0.0, 1.0);
+        *v = if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        };
+    }
+}
+
 /// Build the 3D scene of `board` (`path` = its PcbDoc, for the embedded model streams).
 pub fn build_scene(board: &tr_model::Board, path: Option<&Path>) -> Scene3d {
     use tr_3d::from_model as fm;
@@ -259,6 +272,7 @@ pub fn build_scene(board: &tr_model::Board, path: Option<&Path>) -> Scene3d {
                 .and_then(|t| tr_3d::mesh::tessellate(&t, &mopts).ok());
             match mesh {
                 Some((mut mesh, _)) => {
+                    linear_colours(&mut mesh);
                     if mesh.colors.len() != mesh.positions.len() {
                         mesh.paint([0.45, 0.45, 0.48]);
                     }
@@ -291,6 +305,7 @@ pub fn build_scene(board: &tr_model::Board, path: Option<&Path>) -> Scene3d {
                 .and_then(|t| tr_3d::mesh::tessellate(&t, &mopts).ok());
             match mesh {
                 Some((mut mesh, _)) => {
+                    linear_colours(&mut mesh);
                     if mesh.colors.len() != mesh.positions.len() {
                         mesh.paint([0.45, 0.45, 0.48]);
                     }
@@ -606,6 +621,21 @@ mod tests {
     /// QUEUE Q-249: a body on the bottom side was in the top bodies' draw group, so the painter path drew it over the
     /// board seen from the top. Two boxes of different heights at the same place, one on each side: the painter draws
     /// the far one before the board and the near one after it, from either side and tilted.
+    /// The colours of a STEP model are the author's screen colours: 0.5 there is 0.214 in linear light.
+    #[test]
+    fn step_colours_become_linear() {
+        let mut m = tr_3d::mesh::Mesh {
+            colors: vec![[0.0, 0.5, 1.0], [0.04, 2.0, -1.0]],
+            ..Default::default()
+        };
+        linear_colours(&mut m);
+        let want = [[0.0, 0.21404, 1.0], [0.0031, 1.0, 0.0]];
+        for (got, want) in m.colors.iter().flatten().zip(want.iter().flatten()) {
+            let want: f32 = *want;
+            assert!((got - want).abs() < 1e-4, "{got} {want}");
+        }
+    }
+
     #[test]
     fn bodies_are_painted_on_their_own_side_of_the_board() {
         use tr_model::units::{mm, Point};
