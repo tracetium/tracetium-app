@@ -177,6 +177,10 @@ pub struct ParamManager {
     ask_discard: bool,
     /// What the last command did.
     info: String,
+    /// The value typed last cannot be stored: why. The next typing ends it.
+    refused: Option<String>,
+    /// The window stayed open once to show `refused`; the next OK / × closes it.
+    refusal_shown: bool,
 }
 
 pub(crate) fn plural(n: usize, one: &str) -> String {
@@ -427,7 +431,7 @@ impl ParamManager {
         if self.kicad {
             return Err(KICAD_FIELDS.into());
         }
-        let n = text_reason(name.trim(), TextLimits::NOT_EMPTY)?;
+        let n = text_reason(name.trim(), TextLimits::NOT_EMPTY.on_sheet())?;
         if n.eq_ignore_ascii_case(COMMENT) {
             return Err("Comment is the part's own comment – choose another name".into());
         }
@@ -450,9 +454,20 @@ impl ParamManager {
         }
     }
 
+    /// `Ok` when a sheet of the project can hold `text` as a value of the column `col`, else the refusal.
+    fn storable(&self, col: &str, text: &str) -> Result<(), String> {
+        if self.kicad {
+            return Ok(());
+        }
+        text_reason(text, TextLimits::VALUE)
+            .map(|_| ())
+            .map_err(|why| format!("{col} \"{text}\" refused – {why}"))
+    }
+
     /// Add Column: a parameter `name`, with a `value` on every part. An empty value leaves the cells empty.
     pub fn add_column(&mut self, name: &str, value: &str) -> Result<usize, String> {
         let name = self.column_name(None, name)?;
+        self.storable(&name, value)?;
         self.columns.push(Column::new(&name, false));
         let col = self.columns.len() - 1;
         for row in 0..self.rows.len() {
@@ -618,9 +633,23 @@ impl ParamManager {
 
     /// Take over what is typed in the open cell.
     fn commit(&mut self) {
-        if let Some(e) = self.editing.take() {
+        let Some(e) = self.editing.take() else {
+            return;
+        };
+        self.refused = self.storable(&self.columns[e.col].name, &e.text).err();
+        self.refusal_shown = false;
+        if self.refused.is_none() {
             self.set_value(e.row, e.col, &e.text);
         }
+    }
+
+    /// [`Self::commit`] before the window closes: false once when the value typed last was refused (pressing the
+    /// button already left the cell), so the window stays and shows why.
+    fn commit_to_close(&mut self) -> bool {
+        self.commit();
+        let stay = self.refused.is_some() && !self.refusal_shown;
+        self.refusal_shown |= stay;
+        !stay
     }
 
     /// Esc while a cell or a menu is open.
@@ -659,7 +688,9 @@ impl ParamManager {
 
     /// The line under the table: what waits, else what the last command did.
     fn waiting_text(&self) -> String {
-        if self.pending() {
+        if let Some(why) = &self.refused {
+            why.clone()
+        } else if self.pending() {
             format!("Waiting for OK or Apply: {}", self.waiting_list())
         } else {
             self.info.clone()
@@ -778,8 +809,10 @@ impl crate::TracetiumApp {
         if !esc && inner {
             m.leave_inner(ui.ctx());
         } else if !open || !esc {
-            m.commit();
-            if m.pending() {
+            if !m.commit_to_close() {
+                // stays open with the refusal
+            } else if m.pending() {
+                m.refused = None;
                 m.ask_discard = true;
             } else {
                 ask.close = true;

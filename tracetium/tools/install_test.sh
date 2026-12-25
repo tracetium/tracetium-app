@@ -2743,8 +2743,10 @@ uq325 = json.load(open(os.path.join(sys.argv[6], "ui_script_refusedvalue.json"))
 _rv = [m.group().decode("latin-1") + "|" for m in _re.finditer(rb"\|RECORD=1\|[^\x00]*", open(os.path.join(sys.argv[6], "sample_refusedvalue", "Child.SchDoc"), "rb").read())]
 # Q-326: the switch through File › Recent Projects wrote nothing to the other sample – its R1 keeps Location.X=300
 _rvo = [m.group().decode("latin-1") + "|" for m in _re.finditer(rb"\|RECORD=1\|[^\x00]*", open(os.path.join(sys.argv[6], "sample_refusedvalue_other", "Child.SchDoc"), "rb").read())]
-refused_saved = [any("|Location.X=250|" in x for x in _rv), not any("|Location.X=300|" in x for x in _rv), any("|Location.X=300|" in x for x in _rvo)]
-q325_ok = refused_saved == [True] * 3 and uq325.get("ok") is True and uq325.get("steps_done") == uq325.get("steps_total")
+# a "|" typed into the Designator is refused: the saved record still says R1
+_rvd = [m.group().decode("latin-1") + "|" for m in _re.finditer(rb"\|RECORD=34\|[^\x00]*", open(os.path.join(sys.argv[6], "sample_refusedvalue", "Child.SchDoc"), "rb").read())]
+refused_saved = [any("|Location.X=250|" in x for x in _rv), not any("|Location.X=300|" in x for x in _rv), any("|Location.X=300|" in x for x in _rvo), any("|Text=R1|" in x for x in _rvd)]
+q325_ok = refused_saved == [True] * 4 and uq325.get("ok") is True and uq325.get("steps_done") == uq325.get("steps_total")
 sheets_ok = sheets_ok and q325_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and q325_ok")
 print("Q-325 refusedvalue", refused_saved, f'{uq325.get("steps_done")}/{uq325.get("steps_total")}', file=sys.stderr)

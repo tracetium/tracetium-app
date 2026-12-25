@@ -285,7 +285,15 @@ pub fn parse_additional(data: &[u8]) -> crate::Result<Vec<SchObject>> {
 
 /// Serialise the `FileHeader` stream: untouched objects (with `raw`) are copied byte for byte, edited ones are written
 /// from their properties. Object order = file order (IDs are record indices; `OwnerIndex` refers to them).
+///
+/// A text no record can hold is cut; [`write_schdoc`] refuses it.
 pub fn write_file_header(sheet: &Sheet) -> Vec<u8> {
+    file_header(sheet).0
+}
+
+/// The stream and whether every text written anew fits its record.
+fn file_header(sheet: &Sheet) -> (Vec<u8>, crate::Result<()>) {
+    let mut fits = Ok(());
     // deleted objects are dropped; owner references are renumbered (new index of every kept object)
     let mut map: Vec<Option<usize>> = Vec::with_capacity(sheet.objects.len());
     let mut n = 0usize;
@@ -325,11 +333,15 @@ pub fn write_file_header(sheet: &Sheet) -> Vec<u8> {
                         None => o.props.remove("OwnerIndex"),
                     }
                 }
+                if fits.is_ok() {
+                    let what = format!("{:?} {}", o.kind, o.id.0);
+                    fits = records::check_text_record(&o.props, &what);
+                }
                 out.extend(records::write_text_record(&o.props));
             }
         }
     }
-    out
+    (out, fits)
 }
 
 /// The nearest coordinate the file can hold (a multiple of [`FRAC`], halves up). The rule is the same on both sides of
@@ -645,6 +657,8 @@ pub fn write_schdoc(
     template: Option<&[u8]>,
     path: &std::path::Path,
 ) -> crate::Result<()> {
+    let (header, fits) = file_header(sheet);
+    fits?;
     let mut streams: Vec<(String, Vec<u8>)> = Vec::new();
     if let Some(t) = template {
         let mut comp = cfb::CompoundFile::open(std::io::Cursor::new(t))
@@ -663,7 +677,7 @@ pub fn write_schdoc(
             streams.push((n, data));
         }
     }
-    streams.push(("/FileHeader".into(), write_file_header(sheet)));
+    streams.push(("/FileHeader".into(), header));
     let tmp = crate::temp::Temp::beside(path, "SchDoc")?;
     crate::records::write_compound_like(tmp.path(), template, &streams)?;
     tmp.replace(path)?;

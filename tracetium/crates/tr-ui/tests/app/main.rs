@@ -28,6 +28,7 @@ mod auto_junctions_ui;
 mod autosave;
 mod autosave_kicad;
 mod back_sync;
+mod bar_in_text;
 mod board_layers_q227;
 mod board_reports;
 mod board_undrawn_q227;

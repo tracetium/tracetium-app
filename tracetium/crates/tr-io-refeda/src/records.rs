@@ -117,6 +117,21 @@ pub(crate) fn cp1252_encode(c: char) -> Option<u8> {
 /// Can a text that a record holds as Windows-1252 bytes only (a pad designator) have the character `c`?
 pub fn in_code_page(c: char) -> bool {
     c != '\0' && cp1252_encode(c).is_some()
+/// Why [`write_text_record`] cannot hold `p`: a "|" would start the next field and a NUL ends the record, so the rest
+/// of the text would be lost without a word. `what` names the object in the message.
+pub(crate) fn check_text_record(p: &Props, what: &str) -> crate::Result<()> {
+    let bad = |t: &str| t.contains(['|', '\0']);
+    let Some((k, v)) = p.0.iter().find(|(k, v)| bad(k) || bad(v)) else {
+        return Ok(());
+    };
+    let mut shown: String = v.chars().take(40).collect();
+    if shown.len() < v.len() {
+        shown.push('…');
+    }
+    let k = k.replace(['|', '\0'], "?");
+    Err(crate::Error::Format(format!(
+        "{what}: {k} {shown:?} holds a \"|\" or a NUL character, which the file cannot store – change the text and save again"
+    )))
 }
 
 /// Serialise properties as a text record (u32 header, `|K=V…` payload, NUL). Values that Windows-1252 cannot hold are

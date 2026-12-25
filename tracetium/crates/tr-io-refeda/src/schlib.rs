@@ -870,6 +870,7 @@ fn encode_component(
         if props.get("RECORD").is_none() {
             props.set("RECORD", o.props.get("RECORD").unwrap_or("0"));
         }
+        records::check_text_record(&props, &format!("symbol object {i}"))?;
         data.extend(records::write_text_record(&props));
         owners.push(owner);
     }
