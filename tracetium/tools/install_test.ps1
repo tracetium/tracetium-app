@@ -2526,6 +2526,31 @@ foreach ($q53ps in @("Regions6/Data", "ShapeBasedRegions6/Data")) { $q53pt = [Sy
 $q053PolyopsOk = $polyopsPolys -and (($polyopsRegions -join ",") -eq "1,1,1,1") -and ($uq53p.ok -eq $true) -and ($uq53p.steps_done -eq $uq53p.steps_total)
 $sheetsOk = $sheetsOk -and $q053PolyopsOk; Note-Sheets 'install_test.ps1:1684 $sheetsOk = $sheetsOk -and $q053PolyopsOk'
 Write-Host "Q-053 polyops $($uq53p.ok) $($uq53p.steps_done) / $($uq53p.steps_total) $polyopsPolys $($polyopsRegions -join ',')"
+# QUEUE Q-520: regionarc - an arc on a copper region with a hole: both region streams of the saved board hold the region
+# on TOP with one hole (the u16 eight bytes before the text); its outline has more than 20 corners in Regions6 and one arc
+# (first byte of a 37-byte corner) in ShapeBasedRegions6
+$ura520 = Read-Json (Join-Path $Out "ui_script_regionarc.json")
+$ra520Doc = Join-Path (Join-Path $Out "sample_regionarc") "Demo.PcbDoc"
+$ra520Saved = @()
+foreach ($ra520s in @("Regions6/Data", "ShapeBasedRegions6/Data")) {
+  $ra520b = [byte[]](Get-CfbStream $ra520Doc $ra520s)
+  $ra520t = [System.Text.Encoding]::GetEncoding(28591).GetString($ra520b)
+  foreach ($ra520m in [regex]::Matches($ra520t, 'V7_LAYER=TOP\|[^\x00]*')) {
+    if ($ra520b[$ra520m.Index - 8] -ne 1) { continue }
+    $ra520r = $ra520m.Index + $ra520m.Length + 1
+    $ra520n = [System.BitConverter]::ToUInt32($ra520b, $ra520r)
+    $ra520ring = $ra520n -gt 20
+    if ($ra520s -like "Shape*") {
+      $ra520arcs = 0
+      for ($ra520k = 0; $ra520k -lt $ra520n; $ra520k++) { if ($ra520b[$ra520r + 4 + 37 * $ra520k] -eq 1) { $ra520arcs++ } }
+      $ra520ring = $ra520arcs -eq 1
+    }
+    $ra520Saved += ($ra520m.Value.Contains('|ISSHAPEBASED=TRUE') -and $ra520ring)
+  }
+}
+$regionarcOk = (($ra520Saved -join ',') -eq 'True,True') -and ($ura520.ok -eq $true) -and ($ura520.steps_done -eq $ura520.steps_total)
+$sheetsOk = $sheetsOk -and $regionarcOk; Note-Sheets 'install_test.ps1 Q-520 regionarcOk'
+Write-Host "Q-520 regionarc $($ra520Saved -join ',') $($ura520.steps_done) / $($ura520.steps_total)"
 # QUEUE Q-053: moveshape - Move Board Shape (turned 90 deg, mirrored, put down at (2, 2) mm); the saved board record is
 # the 30 x 40 mm outline from (2, 2) mm and the board cutout region is there once in both region streams
 $uq53m = Read-Json (Join-Path $Out "ui_script_moveshape.json")

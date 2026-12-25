@@ -1793,6 +1793,26 @@ q053_polyops_ok = polyops_saved == [4, True, True, True, 1, 1, 1, 1] and uq53p.g
 sheets_ok = sheets_ok and q053_polyops_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and q053_polyops_ok")
 print("Q-053 polyops", uq53p.get("ok"), uq53p.get("steps_done"), "/", uq53p.get("steps_total"), polyops_saved, file=sys.stderr)
+# QUEUE Q-520: regionarc – an arc on a copper region with a hole: both region streams of the saved board hold the region
+# on TOP with one hole (the u16 eight bytes before the text); its outline has more than 20 corners in Regions6 and one arc
+# (first byte of a 37-byte corner) in ShapeBasedRegions6
+ura520 = json.load(open(os.path.join(sys.argv[6], "ui_script_regionarc.json")))
+_ra520d = os.path.join(sys.argv[6], "sample_regionarc", "Demo.PcbDoc")
+regionarc_saved = []
+for _ra520s in ("Regions6/Data", "ShapeBasedRegions6/Data"):
+    _ra520 = _cfb_stream(_ra520d, _ra520s)
+    _ra520i = _ra520.find(b"V7_LAYER=TOP|")
+    while _ra520i >= 0:
+        _ra520e = _ra520.find(b"\0", _ra520i)
+        if _ra520[_ra520i - 8] == 1:
+            _ra520n = int.from_bytes(_ra520[_ra520e + 1:_ra520e + 5], "little")
+            _ra520a = sum(_ra520[_ra520e + 5 + 37 * k] == 1 for k in range(_ra520n)) if "Shape" in _ra520s else None
+            regionarc_saved.append(b"|ISSHAPEBASED=TRUE" in _ra520[_ra520i:_ra520e] and (_ra520n > 20 if _ra520a is None else _ra520a == 1))
+        _ra520i = _ra520.find(b"V7_LAYER=TOP|", _ra520e)
+regionarc_ok = regionarc_saved == [True, True] and ura520.get("ok") is True and ura520.get("steps_done") == ura520.get("steps_total")
+sheets_ok = sheets_ok and regionarc_ok
+note_sheets("install_test.sh Q-520 regionarc_ok")
+print("Q-520 regionarc", regionarc_saved, ura520.get("steps_done"), "/", ura520.get("steps_total"), file=sys.stderr)
 # QUEUE Q-053: moveshape – Move Board Shape (turned 90°, mirrored, put down at (2, 2) mm); the saved board record is
 # the 30 × 40 mm outline from (2, 2) mm and the board cutout region is there once in both region streams
 uq53m = json.load(open(os.path.join(sys.argv[6], "ui_script_moveshape.json")))
