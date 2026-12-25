@@ -8,6 +8,7 @@ pub(super) fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
         "mbconnect" => connect(arg),
         "mbblock" => block_view(arg),
         "mb3d" => stack_3d(arg),
+        "mbcollide" => collisions(arg),
         _ => None,
     }
 }
@@ -719,6 +720,112 @@ pub(super) fn stack_3d(arg: &str) -> Option<Vec<(String, Step)>> {
             Step::WaitEnabled(c("Save  Ctrl+S"), false),
         ),
         esc(),
+        sk("settle", Step::Frames(5)),
+    ]);
+    Some(v)
+}
+
+/// `mbcollide` (QUEUE Q-237) on the sample folder given as `arg` (the board files of `mb3d`): Stack with MB1 = main and
+/// MB2 = psu → Show: 3D → both boards lie at the same place, `1 collision` is named under the view → Placement Z `20`:
+/// `No collisions` → `Stop at Collisions` off and Z `0.5`: the collision is back, a click on it and a screenshot →
+/// Ctrl+Z, the option on again and Z `0.5`: MB2 stops at 1.51 mm and Properties says in front of what → File › Save.
+/// The install test reads the placement from Stack/Stack.TrMbd and checks that the board project files were only read.
+pub(super) fn collisions(arg: &str) -> Option<Vec<(String, Step)>> {
+    let dir = std::path::absolute(arg)
+        .unwrap_or_else(|_| std::path::PathBuf::from(arg))
+        .parent()
+        .map(|d| d.to_path_buf())
+        .unwrap_or_default();
+    let label = |what: &str, text: &str| sk(what, Step::WaitLabel(c(text), 1));
+    let height = |z: &str| {
+        [
+            sk(
+                "Properties › Placement Z field",
+                Step::ClickField(c("Placement Z")),
+            ),
+            sk("settle (field focused)", Step::Frames(5)),
+            ctrl_a(),
+            sk(&format!("type {z}"), Step::Type(c(z))),
+            sk("Enter", Step::Key(egui::Key::Enter, egui::Modifiers::NONE)),
+        ]
+    };
+    let stop = || {
+        sk(
+            "Properties › Placement › Stop at Collisions",
+            Step::Click(c("Stop at Collisions")),
+        )
+    };
+    let mut v = new_assembly(&dir, "Stack");
+    v.extend(add_board(
+        &dir,
+        vec![sk(
+            "empty block view › + Add Board Project…",
+            Step::Click(c("+ Add Board Project…")),
+        )],
+        "MB1",
+        "main",
+    ));
+    v.extend(add_board(
+        &dir,
+        vec![
+            sk("Assembly", Step::Click(c("Assembly"))),
+            sk(
+                "Assembly › Add Board Project…",
+                Step::Click(c("Add Board Project…")),
+            ),
+        ],
+        "MB2",
+        "psu",
+    ));
+    v.extend([
+        label("two boards", "Boards (2)"),
+        sk("Show: 3D", Step::Click(c("3D"))),
+        label("both boards lie at the same place", "1 collision"),
+        label("the collision is named", "MB1 board – MB2 board"),
+    ]);
+    v.extend(height("20"));
+    v.extend([
+        label("MB2 is 20 mm up", "No collisions"),
+        stop(),
+        sk("settle", Step::Frames(3)),
+    ]);
+    v.extend(height("0.5"));
+    v.extend([
+        label("not stopped: MB2 is in MB1", "1 collision"),
+        sk(
+            "the collision under the 3D view",
+            Step::Click(c("MB1 board – MB2 board")),
+        ),
+        sk("settle (view drawn)", Step::Frames(5)),
+        sk(
+            "screenshot: the red boards in the 3D view",
+            Step::SaveShot(dir.join("mbcollide.png").to_string_lossy().into_owned()),
+        ),
+        sk("Ctrl+Z", Step::Key(egui::Key::Z, egui::Modifiers::COMMAND)),
+        label("MB2 is 20 mm up again", "No collisions"),
+        label("a click on a collision keeps MB2 selected", "Board MB2"),
+        stop(),
+        sk("settle", Step::Frames(3)),
+    ]);
+    v.extend(height("0.5"));
+    v.extend([
+        label(
+            "MB2 stops in front of MB1",
+            "Stopped at Z 1.51mm: MB2 board – MB1 board",
+        ),
+        label("no collision after the stop", "No collisions"),
+        sk("File", Step::Click(c("File"))),
+        sk("File › Save", Step::Click(c("Save  Ctrl+S"))),
+        sk("settle (saved)", Step::Frames(10)),
+        sk("File", Step::Click(c("File"))),
+        sk(
+            "File › Save is disabled after saving",
+            Step::WaitEnabled(c("Save  Ctrl+S"), false),
+        ),
+        sk(
+            "close the menu (Escape)",
+            Step::Key(egui::Key::Escape, egui::Modifiers::NONE),
+        ),
         sk("settle", Step::Frames(5)),
     ]);
     Some(v)

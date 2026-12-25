@@ -14,6 +14,7 @@ pub mod arrange;
 pub mod assembly_3d;
 pub mod assembly_canvas;
 pub mod assembly_cmds;
+pub mod assembly_collide;
 pub mod assembly_doc;
 pub mod assembly_import;
 pub mod assembly_mate;

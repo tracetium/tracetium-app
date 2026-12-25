@@ -5164,6 +5164,33 @@ foreach ($m3Name in $mqWant.Keys) {
 $mb3dOk = $m3File -and $m3Shot -and $m3ReadOnly -and ($um3.ok -eq $true) -and ($um3.steps_done -eq $um3.steps_total)
 Write-Host "Q-215 mb3d $mb3dOk $($um3.steps_done) / $($um3.steps_total) placements [$m3BoardsText] file $m3File screenshot $m3Shot $($m3Png.Length) boards unchanged $m3ReadOnly"
 $sheetsOk = $sheetsOk -and $mb3dOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $mb3dOk'
+# QUEUE Q-237: mbcollide - two boards of an assembly at the same place are named as a collision under the 3D view,
+# 20 mm up there is none, with Stop at Collisions MB2 stops in front of MB1 (all asserted by the script). Here:
+# Stack/Stack.TrMbd read - MB1 at the origin, MB2 at [0, 0, 1.51 mm] (10 pm units), neither turned; the screenshot is a
+# PNG file; the four board project files are only read (the CRLF fixture texts of mbblock)
+$uclash = Read-Json (Join-Path $Out "ui_script_mbcollide.json")
+$clashDir = Join-Path $Out "sample_mbcollide"
+$clashPath = Join-Path (Join-Path $clashDir "Stack") "Stack.TrMbd"
+$clashText = ""; if (Test-Path $clashPath) { $clashText = [System.Text.Encoding]::UTF8.GetString([System.IO.File]::ReadAllBytes($clashPath)) }
+$clash = $null; try { if ($clashText) { $clash = $clashText | ConvertFrom-Json } } catch { $clash = $null }
+$clashBoards = @()
+if ($clash) {
+  foreach ($b in @($clash.boards)) { if ($b) { $clashBoards += "$($b.designator) $(@($b.transform.origin) -join ',') $((@($b.transform.rotation) | ForEach-Object { @($_) -join ',' }) -join '/')" } }
+}
+$clashBoardsText = (@($clashBoards) | Sort-Object) -join '; '
+$clashFile = ($clashBoardsText -ceq 'MB1 0,0,0 1000000000,0,0/0,1000000000,0/0,0,1000000000; MB2 0,0,151000000 1000000000,0,0/0,1000000000,0/0,0,1000000000')
+$clashPngPath = Join-Path $clashDir "mbcollide.png"
+$clashPng = [byte[]]@(); if (Test-Path $clashPngPath) { $clashPng = [System.IO.File]::ReadAllBytes($clashPngPath) }
+$clashShot = ($clashPng.Length -gt 5000) -and ((($clashPng[0..7] | ForEach-Object { $_.ToString('x2') }) -join '') -eq '89504e470d0a1a0a')
+$clashReadOnly = $true
+foreach ($clashName in $mqWant.Keys) {
+  $clashFx = Join-Path $clashDir $clashName
+  $clashHex = ""; if (Test-Path $clashFx) { $clashHex = ($hlSha.ComputeHash([System.IO.File]::ReadAllBytes($clashFx)) | ForEach-Object { $_.ToString('x2') }) -join '' }
+  if ($clashHex -ne $mqWant[$clashName]) { $clashReadOnly = $false }
+}
+$mbcollideOk = $clashFile -and $clashShot -and $clashReadOnly -and ($uclash.ok -eq $true) -and ($uclash.steps_done -eq $uclash.steps_total)
+Write-Host "Q-237 mbcollide $mbcollideOk $($uclash.steps_done) / $($uclash.steps_total) placements [$clashBoardsText] file $clashFile screenshot $clashShot $($clashPng.Length) boards unchanged $clashReadOnly"
+$sheetsOk = $sheetsOk -and $mbcollideOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $mbcollideOk'
 # Assembly > Put on Connected Board: mbmate - the script opens Stack.TrMbd (a direct connection joins J1 of both
 # boards), selects MB2 and puts it on MB1, checks the bounds of the 3D view, takes it back and does it again with the
 # button in Properties. Here: the saved placement, worked out by hand - pins 1 to 3 of both J1 at (105, -60),
