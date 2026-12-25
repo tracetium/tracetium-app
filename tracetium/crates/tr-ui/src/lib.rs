@@ -21898,7 +21898,6 @@ pub fn mode_hint(tool: Option<&Tool>, board: bool) -> String {
             "Compile Mask · click / Enter = corner · Tab properties · Esc finish".into()
         }
         Tool::SymbolFromSheet(_) => "Sheet Symbol · click places its upper left corner · Esc cancel".into(),
-        Tool::SheetSymbol(_) => "Sheet Symbol · two corner clicks · Tab properties · Esc finish".into(),
         Tool::SheetSymbol(_) => "Sheet Symbol · click the upper left, then the lower right corner · Tab properties · Esc finish".into(),
         Tool::SheetEntry => {
             "Sheet Entry · click / Enter on a sheet symbol's edge · Tab properties · Esc finish".into()
