@@ -28,6 +28,9 @@ Every object has an ID of the form `<kind>_<32 lowercase hex digits>` (128 rando
 | `brd` | a board entry |
 | `con` | a reference to a connector on a board |
 | `cnx` | a connection |
+| `hin` | a harness of the assembly (refers to a harness file) |
+| `mpt` | a mechanical part |
+| `mcn` | a connector of a mechanical part |
 
 - An ID is made once, when the object is created, and never changes – not by editing, moving, undo / redo,
   saving, reloading or reordering the file. A copy of an object gets a new ID.
@@ -112,8 +115,10 @@ shows as a small difference in version control:
 | `connectors[].source_key` | the board file's own identity of the component when the file has one, else `null` |
 | `connectors[].pins` | the connector's pin numbers when the reference was last resolved; no pin twice |
 | `connections[].kind` | `direct` (board to board) or `harness` |
-| `connections[].a`, `.b` | connector references (`con_…`); `direct` needs two different ones, `harness` has `b: null` (the harness end is added by the harness project) |
+| `connections[].a`, `.b` | connector references (`con_…`); `direct` needs two different ones, `harness` has `b: null`: an older way to mark a connector that a cable goes to, which joins nothing; the list `harnesses` takes its place |
 | `connections[].pin_map` | pairs `[pin of a, pin of b]`; no pair twice |
+| `harnesses` | optional: the cable harnesses (see "Harnesses"); written only when there is one |
+| `parts` | optional: the mechanical parts (see "Mechanical parts"); written only when there is one |
 
 Integers are stored instead of decimal numbers so that a placement written and read back is exactly the same.
 A rotation must be a rotation: entries within ±1e9, rows of length 1 and at right angles within 1e-6, no mirror.
@@ -127,11 +132,141 @@ in the assembly's place. Without the key only the Preferences list is used. The 
 one line, e.g. `"harness_libraries": ["libs/connectors.TrHlib", "../shared/common.TrHlib"],`; absent and `[]`
 mean the same. The reader refuses a path that is not relative, uses `\`, is empty or is listed twice.
 
+## Harnesses
+
+A cable harness has a file of its own, `.TrHar` ([harness.md](harness.md)), which knows nothing about boards. The
+assembly refers to it. `harnesses` is a list after the ones above, sorted by ID; without it a file is
+byte for byte what earlier programs wrote. A program older than this key refuses a file that holds it.
+
+```json
+    {
+      "id": "hin_464d29cb0fbde7d146baf81ef4d01eb2",
+      "designator": "W1",
+      "file": "cables/Power.TrHar",
+      "ends": [
+        ["hcn_2a8e80d0bea7e5b71420e7b229e50edf", "con_1b6178a12e90715db248943e0d9d2495"]
+      ],
+      "routes": [
+        {
+          "between": ["hcn_2a8e80d0bea7e5b71420e7b229e50edf", "hcn_435e0c66ba169dbd13b49d65d1086da1"],
+          "via": [
+            [1500000000, 0, 2000000000]
+          ]
+        }
+      ]
+    }
+```
+
+- `designator`: unique among the harnesses; new ones get `W1`, `W2`, … `file`: relative to the assembly file, `/`
+  between folders. Two entries may refer to one file (two equal cables).
+- `ends`: pairs `[connector of the harness, connector reference]`, sorted. The reference is a connector of a board
+  (`con_…`) or of a mechanical part (`mcn_…`). An end that is not plugged in is absent. A connector reference takes at
+  most one end of an entry. Pin 3 of the harness connector is pin 3 of the board
+  connector.
+- `routes`: the way of the cable in the space of the assembly. All wires between two connectors of the harness run
+  together; `via` lists the points they pass between the two connectors, X / Y / Z in the file's length unit, from the
+  first connector of `between` (the smaller ID) to the second, at most 10 000 points within ±10 m. Between two of
+  them the program finds the way itself, as it does for the whole cable without an entry or with `[]`.
+- Removing a connector reference, a board or a mechanical part pulls the harness out; the harness stays. Plugging an end somewhere else
+  forgets the routes of that end.
+- Check Assembly reads the wires as it reads pin maps: nets joined through a cable become one system net, also through
+  wires that meet in one pin of the harness. It reports a harness file that is not read, an end that is not in the
+  file any more, a wired connector that is not plugged in (a warning), a pin the board connector does not have, and a
+  connector used by a direct connection and a cable or by two cables. Routes are not part of the check.
+- In the application: Assembly › Connect with Harness (also in the menu of a port or a connection of the block view)
+  writes a new file `Harnesses/W1.TrHar` beside the assembly for the two selected connectors, never over a file that is
+  there, and adds the entry with both ends plugged in. The wires join equal pin numbers and are named after the board
+  nets. On a selected direct connection the harness takes its place with the same pin map. One undo step; the file
+  stays. Add Harness File… takes an existing file, Remove Harness (Del) takes the entry out and leaves the file. The
+  Harnesses table lists them. For the selected one (`tr-ui::assembly_harness_edit`) the tab shows its designator, the
+  length of its wires, its connectors (where each is plugged in, housing, maker, contacts) and its wires with the nets
+  they reach. Signal, colour, cross-section, diameter, length, part and note are typed in the table; a value typed into
+  a selected wire goes to all selected ones. Add Wire and Remove Wires change the list. Each change is one undo step
+  of the tab.
+- Lengths: the column 3D way tells how long each wire is in the 3D view, from connector to connector; a wire that is
+  shorter is marked. Take Lengths from 3D makes these the lengths of the selected wires, else of all, with an addition
+  for the ends (20 mm unless another is typed), rounded up to whole millimetres. A file used twice takes the longer
+  way. The 3D view has to have laid the cables of the assembly as it is now.
+- Assembly › Wire List (`tr-ui::assembly_wire_list`) writes `Project Outputs for <assembly>/Wire List/<assembly> Wire
+  List.csv`, a line for each wire of each entry, and `<assembly> Harness Parts.csv`: housings, a contact for every
+  cavity with a wire, parts at free ends and the metres of each wire. UTF-8, commas, CRLF.
+- Save writes the changed harness files and then the assembly. A harness file that another program changed since it
+  was read is not written over: Save says so and writes nothing. Reload Boards reads the harness files again, except
+  while the tab has changes of a harness that are not saved. Other open assemblies that use the file take the saved one.
+- In the 3D view (`tr-ui::assembly_cables`, `tr-model::assembly_tubes`, `tr-3d::route`): every wire is drawn in its
+  colour from pin to pin. A wire is as thick as its `diameter`; else as its `area` with 0.3 mm of insulation; else
+  1.6 mm. The cable keeps 0.5 mm from boards, parts and other cables. It leaves a connector at the top, or at a side
+  when there is no room above. Cables with points are laid first, then the thick ones. They are laid again after every
+  change of the boards. When there is no way, the cable is drawn straight on and a line under the view names it.
+- By hand (`tr-ui::assembly_route`): select the harness; a double-click on its cable in the 3D view adds a point, a
+  drag moves it in the plane of the screen, right-click › Remove Route Point takes it out. Properties lists the points
+  with X, Y and Z. Each change is one undo step. The cable rounds its corners, so it passes close to a point.
+
+## Mechanical parts
+
+A chassis, a bracket, a battery: a STEP file (`.step`, `.stp`) that is on no board. `parts` is the last list of the
+file, sorted by ID; without it a file is byte for byte what earlier programs wrote. A program older than this key
+refuses a file that holds it. The STEP file is only read, its lengths are taken in millimetres.
+
+```json
+    {
+      "id": "mpt_2093024ca55f1bcf0aacc09348ead078",
+      "designator": "Diffuser 2",
+      "file": "mechanics/diffuser.step",
+      "transform": {
+        "origin": [0, 0, 0],
+        "rotation": [
+          [1000000000, 0, 0],
+          [0, 1000000000, 0],
+          [0, 0, 1000000000]
+        ]
+      },
+      "colour": null,
+      "opacity": 100
+    }
+```
+
+- `designator`: unique among the parts; a new part is named after its file, a second one from the same file gets `2`
+  after the name. `file`: relative to the assembly file, `/` between folders. Two entries may refer to one file.
+- `transform`: as for a board, `p_assembly = rotation · p_file + origin`.
+- `colour`: `#rrggbb` (sRGB) for the whole part, or `null` = the colours in the file. `opacity`: 1 to 100 percent.
+- In the application: Assembly › Add Mechanical Part… lists the STEP files in the folder of the assembly; a new part is
+  placed as the selected part is, so files drawn around one origin fit together at once. Properties give a part its
+  name, file, colour, opacity and placement, each one undo step. The 3D view draws it, a click on it selects it, and
+  the search for collisions and the ways of the cables take it as they take a board. A file that is not there is
+  named under the view and in the table; the entry stays.
+- `connectors`: optional, the last key of a part, in the order they were added: the places where a cable ends at the part – the lead of a
+  battery, the tags of a motor. Written only when there is one; a program older than this key refuses the file.
+
+```json
+      "connectors": [
+        {
+          "id": "mcn_90217a2ec14c6efec79370fa0ebfe345",
+          "designator": "J1",
+          "pins": ["1", "2"],
+          "at": [-3264000000, -2365000000, 1376000000],
+          "out": [1000000000, 0, 0]
+        }
+      ]
+```
+
+  - `designator`: unique in the part, new ones get `J1`, `J2`, … `pins`: no pin twice, in pin order; a new one has `1` and `2`.
+  - `at`: where the cable ends, X / Y / Z in the coordinates of the STEP file; `out`: the direction in which the cable
+    leaves, a vector of length 1, entries ×1e9, in the same coordinates. Both move and turn with the part.
+  - A connector of a part has no nets and takes no direct connection. Check Assembly reports a wire that names a pin it
+    does not have; a wire that ends at it joins no net there.
+  - In the application (`tr-ui::assembly_part_connectors`): Properties of the part › Add Connector, then a click on the
+    part in the 3D view. The cable ends at the clicked place and leaves at right angles to the surface. A click beside
+    the part is refused, Escape stops. Name, pins, place and direction can be typed, Place in 3D View takes another
+    click, Remove pulls a cable out. The Connectors table lists it below those of the boards; Connect with Harness and
+    the column Plugged into take it. Each change is one undo step.
+
 ## Block view (view-only data)
 
 The block view is a second picture of the same document: every board entry is a block, the connector references
 of the assembly are ports on the left or right edge of their block, a `direct` connection is a line from port to
-port and a `harness` connection a line from its port to a stub. The file keeps exactly one thing for it:
+port and a `harness` connection a line from its port to a stub. An entry of `harnesses` is a thicker line with its
+designator, from every port it is plugged into. The file keeps exactly one thing for it:
 
 - `boards[].block` = `[x, y]`: the top-left corner of the block, X to the right, Y **down**, integers in the
   file's length unit (10 pm), each within ±10 m. The application writes places on a 2.54 mm grid; the reader
@@ -187,7 +322,8 @@ side); the assembly's space is right-handed with Z up.
   changes nothing: it stays in its field with the reason under it and in the status bar. With `Stop at Collisions`
   (on after opening, not stored) a board sent along an axis into another board stops in front of it, and a turn
   into another board is refused; the panel names the two parts. The line under the 3D view lists every collision of
-  the assembly. Overlaps up to 0.1 mm count as touching, and two connectors joined by a Direct connection may be
+  the assembly, also every cable that finds no free way, with what it runs into or `no free way`; a cable stops no board, it is laid again
+  around it. Overlaps up to 0.1 mm count as touching, and two connectors joined by a Direct connection may be
   inside each other. The placement is not part of what Check Assembly looks at – placing a board does not make the
   last check old.
 - Assembly › Put on Connected Board (also in the menu of a block or a board in 3D, and the button "Put on MB1" in
@@ -203,6 +339,28 @@ side); the assembly's space is right-handed with Z up.
   - The gap between the boards is the greatest height of the joined connectors. When neither board file gives a
     height, it is 10 mm and the application says that this is a guess.
   - The other board stays where it is, also when it is turned. Wires and harness connections place nothing.
+
+- Assembly › Export STEP (also a button of the tab and File › Export › Assembly STEP) writes the boards as one STEP
+  AP214 file, `Project Outputs for <assembly>/STEP/<assembly>.step` beside the assembly: the root product is the
+  assembly, each board entry a sub-assembly instance named by its designator (`MB1`) at the placement above, in it
+  the board solid and every part by its own designator. The board files are read from the disk. A board that cannot
+  be read, the parts without a 3D model, and the holes and cut-outs the board solid cannot have (over the board edge
+  or over another hole) are named in Messages, the first five per board entry, the rest counted. How a particular
+  mechanical CAD shows the names is UNPROVEN; OpenCascade reads names and places as written.
+  The mechanical parts stand beside the boards, each named by its designator (`Chassis`, for a STEP file with several
+  root products also `Chassis (2)`), in the colour the assembly gives them; the opacity is only for the 3D view. A
+  part whose STEP file cannot be used is named in Messages. Cables are not in the file; Messages name them.
+- Assembly › Assembly BOM (also a button of the tab and Reports › Assembly BOM) writes one bill of materials for all
+  boards, `Project Outputs for <assembly>/BOM/<assembly> BOM.csv` and `.xlsx`. Every part is named with its board
+  (`MB1:R5`); parts with the same value, footprint and parameters are one line, as in the bill of materials of one
+  board, and a board that is in the assembly twice counts twice. The projects are read from the disk, without a
+  variant (Messages say so when a project has variants). Parts of the schematic without a footprint are listed for
+  the board; in a project with several boards they are only named in Messages, because the schematic does not say
+  which board they are for. A mechanical part is a line with the
+  name of its STEP file, parts of one file together; files of the same name in different folders are told apart by
+  their path. A cable is listed as its housings (`W1:P1`), named contacts
+  (`W1:P1.3`) and wires (`W1:wire 2`, with colour, area and length); equal wires of equal length are one line. The
+  cables are taken as the open tab has them, a cable whose file cannot be read is named in Messages.
 
 Example: a board 20 mm above the origin, turned half a turn about X (its bottom side up):
 `"origin": [0, 0, 2000000000]`, `"rotation": [[1000000000, 0, 0], [0, -1000000000, 0], [0, 0, -1000000000]]`,
@@ -316,7 +474,13 @@ is not one a tool generates for an unnamed net (`Net<designator>_<pin>`, `Net-(�
   removes the selected entry with its connectors and connections. Every edit is one Undo step named in Edit › Undo /
   Redo; IDs survive undo and redo; undoing back to the saved state makes the document unmodified again.
 - Ctrl+S / File › Save / Save All write only the `.TrMbd`, never a board file. Closing a modified tab or the
-  application asks Save / Don't Save / Cancel. The assembly has no autosave copy yet.
+  application asks Save / Don't Save / Cancel.
+- Auto save and recovery (Tools › Preferences… › Auto Save, 2 minutes by default). A modified assembly is copied to
+  `.tracetium-recovery/<name>.TrMbd` beside it, with or without an open board project; the user's file is untouched.
+  The copy goes when the assembly is saved, undone to its saved state or closed, and at a normal end of the program.
+  A copy left by a crash is offered in Recover Documents when the assembly is opened: Restore puts it in place (the
+  replaced file is kept as `<name>.TrMbd.before-restore` in that folder), Discard deletes it, Later keeps it.
+  Before the first new copy a kept or unreadable one is renamed to `<name>.TrMbd.kept` (Messages name the file).
 - Connectors. The board document of every board entry is read (only read) when the assembly is opened, when a
   board is added and on Reload Boards. Assembly › Import Connectors… lists, per board entry, the components
   offered as connectors (rule above) with a tick box, the footprint and comment, and the reason each – marked and

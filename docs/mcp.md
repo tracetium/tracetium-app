@@ -75,6 +75,7 @@ are in mm. `document` is the document's path as the project lists it, or simply 
 | `list_parts` | every part on the schematic sheets, with the component classes the design gives it | the list of Tools › Annotation › Annotate Schematics |
 | `list_nets` | nets of the compiled schematics with their pins, the net classes and the differential pair the directives give them, and what cannot be transferred (`class_warnings`); or the nets of a board | the compilation of Project › Validate |
 | `export_design` | everything a design review needs in one answer: the `design.json` data of `tracetium --export-design` (parts with parameters and DNP variants, every pin with its net, nets, sheets with title-block facts, texts and No-ERC markers); the sheet PNG tiles only from the command line | the compilation of Project › Validate, the sheet painter |
+| `get_mcad_snapshot` | the boards of a project or a multi-board assembly for a mechanical design program, in mm: outline, holes, thickness, place of each board, parts with height and 3D models; read from the saved files, at most 256 KiB per answer (`board` and `offset` ask for the rest) | `tracetium --mcad-snapshot` |
 | `get_rules` | design rules of a board, each with the values of its Constraints form | Design › Rules |
 | `get_messages` | lines of the Messages panel with the objects they point to | Messages panel |
 | `assembly_summary` | a multi-board assembly (`.TrMbd`): boards with their status and placement in space (`origin_mm`, `rotation`, `rotation_deg`, `side_up`), connectors with pins and status, connections with their pin maps – of the assembly open in the window, or of a `.TrMbd` file by path (read from the disk, nothing opens) | the tables of the assembly tab |
@@ -93,6 +94,8 @@ are in mm. `document` is the document's path as the project lists it, or simply 
 | `set_footprint` | changes the footprint a part goes to the board with; `update_pcb` then exchanges it on the board | Properties › Footprint of a part |
 | `create_symbol` | a new part in a schematic library of the project: body rectangle, pins (number, name, type, side), designator prefix, footprint link; a project without a .SchLib gets `<project>.SchLib` | SCH Library › Add, then drawing the part |
 | `import_library_items` | a footprint file (`.kicad_mod`) becomes a footprint of the project's footprint library, or the symbols of a symbol library file (`.kicad_sym`) become parts of its schematic library; the file can lie anywhere and is only read; a project without the library gets `<project>.PcbLib` / `<project>.SchLib`; what could not be taken over is listed in the answer | – (no menu yet) |
+| `set_footprint_model` | a STEP file becomes the 3D model of a footprint of the project's footprint library, with its offset and turns; or the 3D bodies of the footprint are taken away; written at once | PCB Library › 3D Model… |
+| `update_footprints` | lists the parts of a board whose library footprint has changed (pads, drawing, 3D model) and gives them the new one, one undo step | Tools › Update Footprints From Libraries… |
 | `place_part` | places a library component: position, rotation, mirror, designator, comment; returns its pin points | Place › Part |
 | `place_wire` | one wire through the given vertices | Place › Wire |
 | `place_net_label` | a net label on a wire | Place › Net Label |
@@ -220,7 +223,8 @@ Not every edit can be written to those files yet. The rule the assistant can rel
   name in the project folder. No tool deletes or renames a file, and an existing file is never overwritten by a first
   save or by creating a project. Creating a project is the one write elsewhere: a new project file in the folder you
   name. Libraries are only read, from wherever they are – except that `create_symbol` and `import_library_items` add parts to a .SchLib and
-  `footprint_wizard` and `import_library_items` add footprints to a library inside the project folder.
+  `footprint_wizard` and `import_library_items` add footprints to a library inside the project folder, and
+  `set_footprint_model` changes the 3D model of one.
 - **New library parts are simple.** `create_symbol` writes a part into a .SchLib inside the project folder at once
   (undo does not take it back): one body rectangle and its pins on the 100-mil grid, the designator, the comment and the
   footprint link – only records known from original library files. A footprint

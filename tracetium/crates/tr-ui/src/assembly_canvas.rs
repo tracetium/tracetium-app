@@ -67,7 +67,7 @@ impl ViewMode {
         match self {
             ViewMode::Tables => "Show only the tables of boards, connectors and connections",
             ViewMode::BlockView => {
-                "Show only the block view: boards as blocks, connectors as ports, connections as lines (key 2)"
+                "Show only the block view: boards as blocks, connectors as ports, connections and harnesses as lines (key 2)"
             }
             ViewMode::View3d => {
                 "Show only the 3D view: every board that is read, where Properties › Placement puts it (key 3)"
@@ -148,6 +148,7 @@ enum Act {
     Board(OurId),
     Connector(OurId, bool),
     Connection(OurId),
+    Harness(OurId),
     Clear,
     Move(OurId, [Coord; 2]),
     Drop(OurId, OurId),
@@ -157,8 +158,10 @@ enum Act {
     /// Placement… of a block: its board entry selected, the Properties panel to the front.
     Placement(OurId),
     ConnectSelected,
+    ConnectHarness,
     RemoveConnectors,
     Disconnect,
+    RemoveHarness,
     Fit,
     Reply(DocReply),
 }
@@ -319,13 +322,44 @@ fn check_mark(
     asked
 }
 
-/// One line as drawn: its corner points on the screen and the place of its handle.
+/// One line as drawn: a connection, or a harness with a line from each of its ends to the handle.
 struct LinkShape {
-    connection: OurId,
+    /// The connection or the harness entry.
+    id: OurId,
     name: String,
-    points: Vec<Pos2>,
+    /// Corner points on the screen, a list for each line.
+    paths: Vec<Vec<Pos2>>,
     handle: Pos2,
-    harness: bool,
+    kind: Line,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Line {
+    Direct,
+    /// A connection of the kind harness: a stub that ends in the open.
+    Stub,
+    /// A harness entry, drawn thicker with its designator on the handle.
+    Cable,
+}
+
+impl LinkShape {
+    fn segments(&self) -> impl Iterator<Item = [Pos2; 2]> + '_ {
+        self.paths
+            .iter()
+            .flat_map(|p| p.windows(2).map(|w| [w[0], w[1]]))
+    }
+
+    fn is_at(&self, p: Pos2) -> bool {
+        self.segments()
+            .any(|[a, b]| segment_distance(p, a, b) <= 5.0)
+    }
+
+    fn select(&self) -> Act {
+        match self.kind {
+            Line::Cable => Act::Harness(self.id),
+            Line::Direct | Line::Stub => Act::Connection(self.id),
+        }
+    }
 }
 
 /// Draws the block view of `doc` into the rest of `ui` and applies what the pointer did. Returns what the app has
@@ -478,68 +512,109 @@ pub fn show(ui: &mut egui::Ui, doc: &mut AssemblyDoc, keys: bool) -> Vec<DocRepl
                 None => (vec![a, b], a + (b - a) * 0.5),
             };
             Some(LinkShape {
-                connection: l.connection,
+                id: l.connection,
                 name: doc.ed.connection_name(n),
-                points,
+                paths: vec![points],
                 handle,
-                harness: l.kind != ConnectionKind::Direct,
+                kind: match l.kind {
+                    ConnectionKind::Direct => Line::Direct,
+                    ConnectionKind::Harness => Line::Stub,
+                },
             })
         })
+        .chain(layout.cables.iter().filter_map(|c| {
+            let entry = doc.assembly().harness(c.harness)?;
+            let handle = sp(c.hub);
+            let path = |(at, side): &([Coord; 2], Side)| {
+                let at = sp(*at);
+                vec![at, at + out_of(*side), handle]
+            };
+            Some(LinkShape {
+                id: c.harness,
+                name: entry.designator.clone(),
+                paths: c.ends.iter().map(path).collect(),
+                handle,
+                kind: Line::Cable,
+            })
+        }))
         .collect();
+    let selected_harness = doc.sel_harness.as_ref().map(|s| s.harness);
     for s in &shapes {
-        let selected = doc.sel_connection == Some(s.connection);
+        let cable = s.kind == Line::Cable;
+        let selected = [doc.sel_connection, selected_harness].contains(&Some(s.id));
         let r = ui.interact(
             Rect::from_center_size(s.handle, Vec2::splat(18.0)),
-            egui::Id::new(("assembly_link", &key, s.connection)),
+            egui::Id::new(("assembly_link", &key, s.id)),
             if picking {
                 Sense::hover()
             } else {
                 Sense::click()
             },
         );
-        let label = format!("Connection {}", s.name);
+        let what = if cable { "Cable" } else { "Connection" };
+        let label = format!("{what} {}", s.name);
         r.widget_info(|| {
             egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, &label)
         });
         if r.clicked() || r.secondary_clicked() {
-            acts.push(Act::Connection(s.connection));
+            acts.push(s.select());
         }
         r.context_menu(|ui| {
-            if ui
-                .button("Disconnect")
-                .on_hover_text("Remove this connection (the connectors stay)")
-                .clicked()
-            {
-                acts.push(Act::Connection(s.connection));
-                acts.push(Act::Disconnect);
-                ui.close();
+            let mut item = |cmd: AsmCmd, act: Act| {
+                if ui.button(cmd.label()).on_hover_text(cmd.hover()).clicked() {
+                    acts.push(s.select());
+                    acts.push(act);
+                    ui.close();
+                }
+            };
+            if cable {
+                item(AsmCmd::RemoveHarness, Act::RemoveHarness);
+            } else {
+                item(AsmCmd::Disconnect, Act::Disconnect);
+                if s.kind == Line::Direct {
+                    item(AsmCmd::ConnectHarness, Act::ConnectHarness);
+                }
             }
         });
-        let near = pointer.is_some_and(|p| {
-            drag.is_none()
-                && rect.contains(p)
-                && s.points
-                    .windows(2)
-                    .any(|w| segment_distance(p, w[0], w[1]) <= 5.0)
-        });
+        let near = pointer.is_some_and(|p| drag.is_none() && rect.contains(p) && s.is_at(p));
+        let thicker = if cable { 2.0 } else { 0.0 };
         let stroke = if selected {
-            Stroke::new(3.0, accent)
+            Stroke::new(3.0 + thicker, accent)
         } else if near || r.hovered() {
-            Stroke::new(2.5, line)
+            Stroke::new(2.5 + thicker, line)
         } else {
-            Stroke::new(1.5, line)
+            Stroke::new(1.5 + thicker, line)
         };
-        if reach.connections.contains(&s.connection) {
-            for w in s.points.windows(2) {
-                painter.line_segment([w[0], w[1]], Stroke::new(8.0, glow));
+        if reach.connections.contains(&s.id) || reach.wires.iter().any(|(h, _)| *h == s.id) {
+            for w in s.segments() {
+                painter.line_segment(w, Stroke::new(8.0 + thicker, glow));
             }
         }
-        for w in s.points.windows(2) {
-            painter.line_segment([w[0], w[1]], stroke);
+        for w in s.segments() {
+            painter.line_segment(w, stroke);
         }
-        painter.circle_filled(s.handle, 3.5, stroke.color);
-        if s.harness {
-            let end = *s.points.last().unwrap_or(&s.handle);
+        if cable {
+            // the designator on the cable, as on a tag
+            let tag = painter.layout_no_wrap(s.name.clone(), font.clone(), text);
+            let at = Rect::from_center_size(s.handle, tag.size() + egui::vec2(10.0, 4.0));
+            painter.rect(
+                at,
+                3.0,
+                vis.extreme_bg_color,
+                Stroke::new(1.5, stroke.color),
+                egui::StrokeKind::Inside,
+            );
+            painter.galley(at.min + egui::vec2(5.0, 2.0), tag, text);
+        } else {
+            painter.circle_filled(s.handle, 3.5, stroke.color);
+        }
+        if s.kind == Line::Stub {
+            let end = s
+                .paths
+                .last()
+                .and_then(|p| p.last())
+                .copied()
+                .unwrap_or(s.handle);
             painter.circle_stroke(end, 4.0, stroke);
             if readable {
                 painter.text(
@@ -551,7 +626,15 @@ pub fn show(ui: &mut egui::Ui, doc: &mut AssemblyDoc, keys: bool) -> Vec<DocRepl
                 );
             }
         }
-        r.on_hover_text(format!("{} – click to show its pin map", s.name));
+        r.on_hover_text(if cable {
+            let ends = doc.harness_ends_text(s.id);
+            format!(
+                "Harness {}: {ends} – click to show its connectors and wires",
+                s.name
+            )
+        } else {
+            format!("{} – click to show its pin map", s.name)
+        });
     }
 
     // blocks and their ports
@@ -732,6 +815,16 @@ pub fn show(ui: &mut egui::Ui, doc: &mut AssemblyDoc, keys: bool) -> Vec<DocRepl
                     acts.push(Act::ConnectSelected);
                     ui.close();
                 }
+                let harness = AsmCmd::ConnectHarness;
+                if ui
+                    .add_enabled(harness.enabled(doc), egui::Button::new(harness.label()))
+                    .on_hover_text(harness.hover())
+                    .on_disabled_hover_text(harness.needs())
+                    .clicked()
+                {
+                    acts.push(Act::ConnectHarness);
+                    ui.close();
+                }
                 if ui
                     .button("Remove Connector")
                     .on_hover_text(
@@ -895,15 +988,11 @@ pub fn show(ui: &mut egui::Ui, doc: &mut AssemblyDoc, keys: bool) -> Vec<DocRepl
 
     // a click on empty space: the line under the pointer, else nothing is selected
     if resp.clicked() && !picking {
-        let hit = resp.interact_pointer_pos().and_then(|p| {
-            shapes.iter().find(|s| {
-                s.points
-                    .windows(2)
-                    .any(|w| segment_distance(p, w[0], w[1]) <= 5.0)
-            })
-        });
+        let hit = resp
+            .interact_pointer_pos()
+            .and_then(|p| shapes.iter().find(|s| s.is_at(p)));
         acts.push(match hit {
-            Some(s) => Act::Connection(s.connection),
+            Some(s) => s.select(),
             None => Act::Clear,
         });
     }
@@ -972,6 +1061,10 @@ pub fn show(ui: &mut egui::Ui, doc: &mut AssemblyDoc, keys: bool) -> Vec<DocRepl
                 doc.select_connection(id);
                 doc.canvas.status = None;
             }
+            Act::Harness(id) => {
+                doc.select_harness(id);
+                doc.canvas.status = None;
+            }
             Act::Clear => {
                 doc.clear_selection();
                 doc.canvas.status = None;
@@ -1000,6 +1093,14 @@ pub fn show(ui: &mut egui::Ui, doc: &mut AssemblyDoc, keys: bool) -> Vec<DocRepl
             Act::RemoveBoard(id) => {
                 doc.select_board(id);
                 if let Err(e) = doc.request_remove_board(id) {
+                    out.push(DocReply::Message(e));
+                }
+            }
+            Act::ConnectHarness => out.push(DocReply::Message(
+                doc.connect_with_harness().unwrap_or_else(|e| e),
+            )),
+            Act::RemoveHarness => {
+                if let Err(e) = doc.remove_selected_harness() {
                     out.push(DocReply::Message(e));
                 }
             }
@@ -1045,8 +1146,20 @@ impl crate::TracetiumApp {
             MenuCmd::AddBoard => self.open_add_board(key),
             MenuCmd::ImportConnectors => self.open_import_connectors(key),
             MenuCmd::ReloadBoards => self.assembly_reload(key),
+            MenuCmd::ExportStep => {
+                self.assembly_export_step(key);
+            }
+            MenuCmd::ExportBom => {
+                self.assembly_export_bom(key);
+            }
+            MenuCmd::StepLive(on) => {
+                if let Some(path) = self.assembly_docs.get(key).map(|d| d.path.clone()) {
+                    self.set_step_live(&path, on);
+                }
+            }
             MenuCmd::Placement => self.assembly_show_placement(key),
             MenuCmd::PutOn => self.assembly_put_on(key),
+            MenuCmd::BrowsePart => self.assembly_browse_part(key),
             MenuCmd::OpenBoard(id) => self.assembly_open_board(key, id),
             MenuCmd::ShowFinding(i) => {
                 self.assembly_check_mark(key, i);

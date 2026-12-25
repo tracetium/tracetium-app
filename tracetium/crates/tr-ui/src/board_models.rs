@@ -44,7 +44,7 @@ impl Source {
             }
         };
         tr_3d::from_model::embedded_step(&raw).map_err(|e| match self {
-            Source::File(f) => format!("{}: {e}", f.path.display()),
+            Source::File(f) => format!("{}: not a STEP file", f.path.display()),
             _ => e.to_string(),
         })
     }
@@ -239,6 +239,35 @@ impl BoardModels {
         (files, notes)
     }
 
+    /// The board `stem` as the text of a STEP file, and the warnings about what is not in it.
+    pub fn export(&self, stem: &str) -> Result<(String, Vec<String>), String> {
+        let (step_files, mut said) = self.step_files();
+        let (text, rep) = tr_3d::from_model::export_board_step_bodies(
+            &self.board,
+            &step_files,
+            &tr_3d::from_model::ModelExportOptions::default(),
+            &format!("{stem}.step"),
+            "2026-01-01T00:00:00",
+        )
+        .map_err(|e| format!("{e:?}"))?;
+        // holes left out, damaged models; a model that is not there is named below
+        let mut writer: Vec<String> = rep.warnings;
+        writer.retain(|w| !w.ends_with("' not provided"));
+        let more = writer.len().saturating_sub(20);
+        writer.truncate(20);
+        said.extend(writer);
+        if more > 0 {
+            said.push(format!("{more} more about the board and its models"));
+        }
+        said.extend(self.missing.iter().map(|m| {
+            let of = m.designators.join(", ");
+            format!("3D model of {of} not found: {}", m.why)
+        }));
+        said.extend(without_text(&self.parts_without(&step_files)));
+        let line = |t: String| format!("[Warning] {stem}: {t}");
+        Ok((text, said.into_iter().map(line).collect()))
+    }
+
     /// The parts that use the model `id`.
     fn parts_with(&self, id: &str) -> Vec<&str> {
         self.board
@@ -284,6 +313,10 @@ pub fn missing_text(missing: &[Missing]) -> Option<String> {
     let n = parts.len();
     if missing.is_empty() {
         return None;
+    }
+    if n == 0 {
+        // bodies that belong to the board and to no part
+        return Some("3D models of the board not shown".into());
     }
     let mut shown: Vec<&str> = parts.into_iter().collect();
     shown.sort_by(|a, b| natural_cmp(a, b));
@@ -364,6 +397,19 @@ fn kept_meshes() -> std::sync::MutexGuard<'static, Kept> {
     KEPT.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// The scene of a STEP file that is a part of an assembly by itself. A file that failed before is tried again.
+pub(crate) fn step_scene(file: &Path) -> Result<crate::view3d::Scene3d, String> {
+    kept_meshes().retain(|k, m| k.0 != file || m.is_ok());
+    let mesh = file_mesh(&kicad_models::ModelFile {
+        path: file.to_path_buf(),
+        scale: [1.0; 3],
+    })?;
+    if mesh.indices.is_empty() {
+        return Err("the file has no shape in it".into());
+    }
+    Ok(crate::view3d::scene_of_mesh(&mesh))
+}
+
 /// The mesh of a model file in the size it has on the board.
 fn file_mesh(f: &kicad_models::ModelFile) -> Result<Arc<Mesh>, String> {
     let meta = std::fs::metadata(&f.path).map_err(|e| format!("{}: {e}", f.path.display()))?;
@@ -393,4 +439,29 @@ fn file_mesh(f: &kicad_models::ModelFile) -> Result<Arc<Mesh>, String> {
         }
     }
     Ok(Arc::new(m))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_missing_line_with_and_without_parts() {
+        let missing = |designators: &[&str]| {
+            missing_text(&[Missing {
+                designators: designators.iter().map(|d| d.to_string()).collect(),
+                why: "cannot be read".into(),
+                own_file: false,
+            }])
+        };
+        assert_eq!(missing_text(&[]), None);
+        assert_eq!(
+            missing(&["R10", "R2"]).as_deref(),
+            Some("3D models not shown for 2 parts: R2, R10")
+        );
+        assert_eq!(
+            missing(&[]).as_deref(),
+            Some("3D models of the board not shown")
+        );
+    }
 }

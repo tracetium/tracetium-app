@@ -101,6 +101,8 @@ impl TracetiumApp {
             stitching,
             edit_net,
             place_image,
+            footprint_model,
+            footprint_update,
             drc_run,
             dfm_dialog,
             dfm_run,
@@ -203,6 +205,8 @@ impl TracetiumApp {
             Gone::Document(d) => Some(d),
         });
         close_of(place_image, gone, |w| &w.doc);
+        close_of(footprint_model, gone, |w| &w.doc);
+        close_of(footprint_update, gone, |w| &w.doc);
         close_of(dfm_dialog, gone, |w| &w.doc);
         close_of(paste_special, gone, |w| w);
         close_of(kicad_part, gone, |w| &w.doc);
@@ -478,6 +482,7 @@ mod tests {
         "show_mcp_guide",
         "guides",
         "tour",
+        "step_live",
         // ---- the clipboards and the library browser: made to carry objects from one project to another
         "clipboard",
         "board_clipboard",
@@ -534,7 +539,10 @@ mod tests {
         "assembly_picker",
         "was_picker",
         "was_picker_unavailable",
+        "step_picker",
+        "step_picker_unavailable",
         "image_picker",
+        "part_picker",
         "image_picker_unavailable",
         "assembly_picker_unavailable",
         "folder_picker_unavailable",

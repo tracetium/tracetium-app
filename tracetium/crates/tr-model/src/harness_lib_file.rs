@@ -43,18 +43,7 @@ impl HarnessLibrary {
 
     /// Reads a library from the bytes of a file (must be UTF-8).
     pub fn from_bytes(bytes: &[u8]) -> Result<HarnessLibrary, HlibError> {
-        let text = std::str::from_utf8(bytes).map_err(|e| {
-            let line = 1 + bytes[..e.valid_up_to()]
-                .iter()
-                .filter(|b| **b == b'\n')
-                .count();
-            HlibError {
-                path: String::new(),
-                line: Some(u32::try_from(line).unwrap_or(u32::MAX)),
-                message: "the file is not UTF-8 text".to_string(),
-            }
-        })?;
-        HarnessLibrary::from_text(text)
+        HarnessLibrary::from_text(utf8(bytes)?)
     }
 
     /// Reads a library from its text with the given limits.
@@ -72,6 +61,57 @@ impl HarnessLibrary {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// shared with the harness document (`crate::harness_file`)
+
+/// The bytes of a file as text.
+pub(crate) fn utf8(bytes: &[u8]) -> Result<&str, HlibError> {
+    std::str::from_utf8(bytes).map_err(|e| {
+        let line = 1 + bytes[..e.valid_up_to()]
+            .iter()
+            .filter(|b| **b == b'\n')
+            .count();
+        HlibError {
+            path: String::new(),
+            line: Some(u32::try_from(line).unwrap_or(u32::MAX)),
+            message: "the file is not UTF-8 text".to_string(),
+        }
+    })
+}
+
+/// `format` and `version` of the file, before its keys: another file and a newer one say so instead of failing on a
+/// key this program does not know. `what` names the file kind: "a harness library".
+pub(crate) fn check_header(
+    root: &Node,
+    format: &str,
+    version: i64,
+    what: &str,
+) -> Result<(), HlibError> {
+    let Val::Obj(entries) = &root.val else {
+        return Ok(()); // the key reader names it
+    };
+    for (key, node) in entries {
+        match (key.as_str(), &node.val) {
+            ("format", Val::Str(f)) if f != format => {
+                return Err(at(
+                    "format",
+                    node,
+                    format!("\"{f}\" is not {what} (expected \"{format}\")"),
+                ));
+            }
+            ("version", Val::Int(v)) if *v > version => {
+                return Err(at(
+                    "version",
+                    node,
+                    format!("version {v} is newer than this program reads ({version})"),
+                ));
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------------------------
 // writer
 
 /// A rendered JSON value of one key.
@@ -79,7 +119,7 @@ fn s(text: &str) -> String {
     quoted(text)
 }
 
-fn id(id: OurId) -> String {
+pub(crate) fn id(id: OurId) -> String {
     format!("\"{id}\"")
 }
 
@@ -91,7 +131,7 @@ fn opt_word(v: Option<&'static str>) -> String {
     v.map_or_else(|| "null".to_string(), |w| format!("\"{w}\""))
 }
 
-fn texts(list: &[String]) -> String {
+pub(crate) fn texts(list: &[String]) -> String {
     let items: Vec<String> = list.iter().map(|t| quoted(t)).collect();
     format!("[{}]", items.join(", "))
 }
@@ -102,7 +142,7 @@ fn ids(list: &[OurId]) -> String {
 }
 
 /// `"key": [ { … }, … ]` with each object's keys in the given order; `[]` when empty.
-fn list(out: &mut String, key: &str, objects: &[Vec<(&str, String)>], last: bool) {
+pub(crate) fn list(out: &mut String, key: &str, objects: &[Vec<(&str, String)>], last: bool) {
     let end = if last { "\n" } else { ",\n" };
     if objects.is_empty() {
         out.push_str(&format!("  \"{key}\": []{end}"));
@@ -219,7 +259,7 @@ fn write(lib: &HarnessLibrary) -> String {
 // ---------------------------------------------------------------------------------------------------------------
 // reader
 
-fn at(path: &str, node: &Node, message: impl Into<String>) -> HlibError {
+pub(crate) fn at(path: &str, node: &Node, message: impl Into<String>) -> HlibError {
     HlibError {
         path: path.to_string(),
         line: Some(node.line),
@@ -228,14 +268,14 @@ fn at(path: &str, node: &Node, message: impl Into<String>) -> HlibError {
 }
 
 /// The keys of one object: every key must be known, present once and used.
-struct Fields<'a> {
+pub(crate) struct Fields<'a> {
     path: String,
     node: &'a Node,
     entries: &'a [(String, Node)],
 }
 
 impl<'a> Fields<'a> {
-    fn new(path: &str, node: &'a Node, keys: &[&str]) -> Result<Fields<'a>, HlibError> {
+    pub(crate) fn new(path: &str, node: &'a Node, keys: &[&str]) -> Result<Fields<'a>, HlibError> {
         let Val::Obj(entries) = &node.val else {
             return Err(at(
                 path,
@@ -264,7 +304,7 @@ impl<'a> Fields<'a> {
         })
     }
 
-    fn get(&self, key: &str) -> (String, &'a Node) {
+    pub(crate) fn get(&self, key: &str) -> (String, &'a Node) {
         let node = self
             .entries
             .iter()
@@ -273,7 +313,7 @@ impl<'a> Fields<'a> {
         (join(&self.path, key), node)
     }
 
-    fn text(&self, key: &str) -> Result<String, HlibError> {
+    pub(crate) fn text(&self, key: &str) -> Result<String, HlibError> {
         let (path, node) = self.get(key);
         match &node.val {
             Val::Str(t) => Ok(t.clone()),
@@ -285,7 +325,7 @@ impl<'a> Fields<'a> {
         }
     }
 
-    fn int(&self, key: &str, min: i64, max: i64) -> Result<i64, HlibError> {
+    pub(crate) fn int(&self, key: &str, min: i64, max: i64) -> Result<i64, HlibError> {
         let (path, node) = self.get(key);
         match &node.val {
             Val::Int(v) if (min..=max).contains(v) => Ok(*v),
@@ -310,7 +350,7 @@ impl<'a> Fields<'a> {
         Ok(self.int(key, 0, i64::MAX)? as u64)
     }
 
-    fn id(&self, key: &str, kind: IdKind) -> Result<OurId, HlibError> {
+    pub(crate) fn id(&self, key: &str, kind: IdKind) -> Result<OurId, HlibError> {
         let (path, node) = self.get(key);
         read_id(&path, node, kind)
     }
@@ -347,7 +387,7 @@ impl<'a> Fields<'a> {
         }
     }
 
-    fn items(&self, key: &str) -> Result<(String, &'a [Node]), HlibError> {
+    pub(crate) fn items(&self, key: &str) -> Result<(String, &'a [Node]), HlibError> {
         let (path, node) = self.get(key);
         match &node.val {
             Val::Arr(items) => Ok((path, items)),
@@ -359,7 +399,7 @@ impl<'a> Fields<'a> {
         }
     }
 
-    fn texts(&self, key: &str) -> Result<Vec<String>, HlibError> {
+    pub(crate) fn texts(&self, key: &str) -> Result<Vec<String>, HlibError> {
         let (path, items) = self.items(key)?;
         items
             .iter()
@@ -393,7 +433,7 @@ fn join(path: &str, key: &str) -> String {
     }
 }
 
-fn read_id(path: &str, node: &Node, kind: IdKind) -> Result<OurId, HlibError> {
+pub(crate) fn read_id(path: &str, node: &Node, kind: IdKind) -> Result<OurId, HlibError> {
     let Val::Str(text) = &node.val else {
         return Err(at(
             path,
@@ -460,28 +500,7 @@ const GENDER_WORDS: [&str; 2] = ["pin", "socket"];
 const PLATING_WORDS: [&str; 4] = ["Sn", "Au", "Ag", "other"];
 
 fn read_library(root: &Node) -> Result<HarnessLibrary, HlibError> {
-    // format and version first, so a newer file says so instead of failing on a key it added
-    if let Val::Obj(entries) = &root.val {
-        for (key, node) in entries {
-            match (key.as_str(), &node.val) {
-                ("format", Val::Str(f)) if f != FORMAT => {
-                    return Err(at(
-                        "format",
-                        node,
-                        format!("\"{f}\" is not a harness library (expected \"{FORMAT}\")"),
-                    ));
-                }
-                ("version", Val::Int(v)) if *v > VERSION => {
-                    return Err(at(
-                        "version",
-                        node,
-                        format!("version {v} is newer than this program reads ({VERSION})"),
-                    ));
-                }
-                _ => {}
-            }
-        }
-    }
+    check_header(root, FORMAT, VERSION, "a harness library")?;
     let f = Fields::new("", root, &LIB_KEYS)?;
     let format = f.text("format")?;
     if format != FORMAT {

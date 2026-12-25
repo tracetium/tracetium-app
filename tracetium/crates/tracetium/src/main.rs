@@ -21,6 +21,10 @@
 //!                            blocks, texts and No-ERC markers) and PNG tiles of every sheet (sheets/*.png, 150 dpi)
 //!                            into <folder> for an AI review; never saves a document; exit code 2 on an error
 //!                            (Q-225, D-111)
+//!   tracetium --mcad-snapshot <project> [--out <file.json>] [--models-dir <folder>]  headless: the boards of a project,
+//!                            a board file or a multi-board assembly for a mechanical design program – outline, holes,
+//!                            parts and 3D models in mm as JSON (stdout, or the file --out) and, with --models-dir, one
+//!                            STEP file per board and model; only reads the design; exit code 2 on an error (Q-237)
 //!   tracetium --mcp [project]  the main window AND a Model Context Protocol server on stdin / stdout in the same process
 //!                            (crate tr-mcp): a chat client starts the program and calls tools that run the commands
 //!                            the menus run; the user sees every change. Never a listening port; stdout carries only
@@ -441,6 +445,28 @@ fn native_image_dialog(
     )
 }
 
+/// Assembly › Add Mechanical Part… › Browse….
+fn native_part_dialog(
+    start: Option<&std::path::Path>,
+) -> Result<Option<std::path::PathBuf>, String> {
+    native_filter_dialog(
+        tr_ui::assembly_parts::NAME,
+        &tr_ui::assembly_parts::FILTERS,
+        start,
+    )
+}
+
+/// PCB Library › 3D Model… › Browse…: STEP files, starting in the project folder.
+fn native_step_dialog(
+    start: Option<&std::path::Path>,
+) -> Result<Option<std::path::PathBuf>, String> {
+    native_filter_dialog(
+        tr_ui::footprint_model::NAME,
+        &tr_ui::footprint_model::FILTERS,
+        start,
+    )
+}
+
 /// The platform's file dialog with these file kinds (description, extensions).
 #[cfg(any(windows, target_os = "macos"))]
 fn native_filter_dialog(
@@ -743,6 +769,20 @@ fn main() -> eframe::Result {
             }
         }
     }
+    // Q-237: the boards for a mechanical design program – no window; exit code 2 on a usage / read / write error
+    if let Some(i) = args.iter().position(|a| a == "--mcad-snapshot") {
+        attach_parent_console();
+        match tr_mcp::mcad::command_line(&args[i + 1..]) {
+            Ok(text) => {
+                println!("{text}");
+                std::process::exit(0);
+            }
+            Err(e) => {
+                eprintln!("mcad-snapshot: {e}");
+                std::process::exit(2);
+            }
+        }
+    }
     let mcp = args.iter().any(|a| a == "--mcp");
     let mut smoke = args.iter().position(|a| a == "--smoke").map(|i| {
         Smoke::new(
@@ -956,6 +996,18 @@ fn main() -> eframe::Result {
         native_image_dialog
     };
     app.image_picker = Some(image_picker);
+    let part_picker: tr_ui::FilePicker = if driver.is_some() {
+        no_file_dialog_in_scripts
+    } else {
+        native_part_dialog
+    };
+    app.part_picker = Some(part_picker);
+    let step_picker: tr_ui::FilePicker = if driver.is_some() {
+        no_file_dialog_in_scripts
+    } else {
+        native_step_dialog
+    };
+    app.step_picker = Some(step_picker);
     let save_picker: tr_ui::SavePicker = if driver.is_some() {
         no_save_dialog_in_scripts
     } else {

@@ -7,6 +7,7 @@
 //! * [`scene`]: body/placement resolution for STEP shape structure.
 //! * [`mesh`], [`glb`], [`cache`]: truck tessellation, glTF writer, mesh cache.
 //! * [`collide`]: collisions between placed solids and cables.
+//! * [`route`]: the ways of cables around placed solids and around each other.
 //! * [`synth`]: synthetic test models.
 
 pub mod assembly;
@@ -29,7 +30,9 @@ pub mod mesh;
 pub mod p21;
 pub mod perf;
 pub mod pgeom;
+pub mod recolour;
 pub mod reseam;
+pub mod route;
 pub mod scene;
 pub mod stl;
 pub mod style;

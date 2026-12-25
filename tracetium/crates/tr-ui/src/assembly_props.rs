@@ -1,4 +1,4 @@
-//! Properties of a board entry of a multi-board assembly (QUEUE Q-215 phase 5 step b, spec docs/features Q-215
+//! Properties of a board entry or a mechanical part ([`crate::assembly_parts`]) of a multi-board assembly (QUEUE Q-215 phase 5 step b, spec docs/features Q-215
 //! §7f.4): the section `Placement` – where the board is in the space of the assembly.
 //!
 //! `X`, `Y`, `Z` are the place of the board's own origin (millimetres shown; a typed value may carry any unit,
@@ -15,7 +15,7 @@ use crate::assembly_doc::{self, AssemblyDoc};
 use crate::{Tab, TracetiumApp};
 use std::collections::BTreeMap;
 use tr_model::assembly::{Axis, SideUp, Transform};
-use tr_model::our_id::OurId;
+use tr_model::our_id::{IdKind, OurId};
 
 /// One text field of the section.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -131,8 +131,8 @@ impl AssemblyDoc {
     /// The placement of board entry `id` as the section shows it (`None` = no such board entry). A field whose
     /// typed text was refused shows that text.
     pub fn placement_shown(&self, id: OurId) -> Option<Shown> {
-        let b = self.assembly().board(id)?;
-        let t = b.transform;
+        let (designator, t) = self.assembly().placed(id)?;
+        let board = self.assembly().board(id);
         let a = t.angles();
         let mut texts = [
             length_text(t.origin[0]),
@@ -146,10 +146,10 @@ impl AssemblyDoc {
             texts[r.field.index()] = r.text.clone();
         }
         Some(Shown {
-            designator: b.designator.clone(),
+            designator: designator.to_string(),
             texts,
             side_up: t.side_up(),
-            is_reset: t == Transform::IDENTITY && b.side_up == SideUp::Top,
+            is_reset: t == Transform::IDENTITY && board.is_none_or(|b| b.side_up == SideUp::Top),
         })
     }
 
@@ -163,10 +163,9 @@ impl AssemblyDoc {
     /// The status bar text of a refused placement text: `MB2 Placement X "abc": <why>`.
     pub fn placement_status(&self) -> Option<String> {
         let r = self.placement_refusal()?;
-        let b = self.assembly().board(r.board)?;
+        let (name, _) = self.assembly().placed(r.board)?;
         Some(format!(
-            "{} {} \"{}\": {}",
-            b.designator,
+            "{name} {} \"{}\": {}",
             r.field.title(),
             r.text,
             r.why
@@ -183,7 +182,7 @@ impl AssemblyDoc {
         field: Field,
         text: &str,
     ) -> Result<(), String> {
-        let Some(t) = self.assembly().board(id).map(|b| b.transform) else {
+        let Some((_, t)) = self.assembly().placed(id) else {
             return Err("no such board entry".to_string());
         };
         let mut note = self.not_looked();
@@ -271,8 +270,9 @@ impl AssemblyDoc {
     /// assembly through the board's origin – one undo step "Rotate MB2 90° about X".
     pub fn turn_board(&mut self, id: OurId, axis: Axis, quarters: i32) -> Result<(), String> {
         self.placement_refused = None;
-        let to = self.assembly().board(id).map(|b| b.transform);
-        let blocked = to.and_then(|t| self.turn_blocked(id, t.quarter_turned(axis, quarters)));
+        let now = self.assembly().placed(id);
+        let blocked =
+            now.and_then(|(_, t)| self.turn_blocked(id, t.quarter_turned(axis, quarters)));
         if let Some(why) = blocked {
             let why = format!("Not turned, there is no room: {why}");
             self.set_note(id, Some(why.clone()));
@@ -319,7 +319,7 @@ fn field_width(panel: f32) -> f32 {
 
 /// A text field of the section: keeps what is typed until it is left; Enter or leaving returns the text when it
 /// differs from `value`. `bad` draws the text red (a refused text).
-fn field(
+pub(crate) fn field(
     ui: &mut egui::Ui,
     id: egui::Id,
     width: f32,
@@ -364,6 +364,10 @@ enum Act {
 
 /// The Properties panel while an assembly is the document it looks at.
 pub fn ui(ui: &mut egui::Ui, doc: &mut AssemblyDoc) {
+    if let Some(h) = doc.sel_harness.as_ref().map(|s| s.harness) {
+        crate::assembly_route::section(ui, doc, h);
+        return;
+    }
     let Some((id, shown)) = doc
         .selected
         .and_then(|id| Some((id, doc.placement_shown(id)?)))
@@ -379,7 +383,17 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut AssemblyDoc) {
     let key = doc.path.to_string_lossy().to_string();
     let mut acts: Vec<Act> = Vec::new();
     let width = field_width(ui.available_width());
-    ui.strong(format!("Board {}", shown.designator));
+    let part = doc.selected_part().is_some();
+    if part {
+        ui.strong(format!("Part {}", shown.designator));
+        crate::inspector_section(ui, "MECHANICAL PART");
+        crate::assembly_parts::section(ui, doc, id);
+    } else {
+        ui.strong(format!("Board {}", shown.designator));
+    }
+    if part {
+        crate::assembly_part_connectors::section(ui, doc, id);
+    }
     crate::inspector_section(ui, "PLACEMENT");
     egui::Grid::new("assembly_board_placement")
         .num_columns(4)
@@ -400,7 +414,7 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut AssemblyDoc) {
                 if let Field::Angle(axis) = f {
                     for (text, quarters, way) in [("−90°", -1, "clockwise"), ("+90°", 1, "counter-clockwise")] {
                         let r = ui.small_button(text).on_hover_text(format!(
-                            "Turn the board a quarter turn about the assembly's {} axis through the board's \
+                            "A quarter turn about the assembly's {} axis through the board's or part's \
                              origin ({way} seen from the axis' positive end)",
                             axis.as_str()
                         ));
@@ -423,6 +437,9 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut AssemblyDoc) {
                     ui.end_row();
                 }
             }
+            if part {
+                return;
+            }
             ui.label("Side up");
             ui.label(match shown.side_up {
                 SideUp::Top => "Top",
@@ -436,14 +453,14 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut AssemblyDoc) {
     }
     ui.checkbox(&mut doc.stop_at_collisions, "Stop at Collisions")
         .on_hover_text(
-            "A board that is moved stops in front of another board or a part on it, and is not turned into one. \
-             A board it already runs into does not hold it.",
+            "A board or part that is moved stops in front of the others and is not turned into one. What it already \
+             runs into does not hold it.",
         );
     ui.add_space(4.0);
     if ui
         .add_enabled(!shown.is_reset, egui::Button::new("Reset Placement"))
-        .on_hover_text("Put the board back at the assembly's origin, not rotated (one undo step)")
-        .on_disabled_hover_text("The board is at the assembly's origin and not rotated")
+        .on_hover_text("Back at the assembly's origin, not rotated (one undo step)")
+        .on_disabled_hover_text("Already at the assembly's origin and not rotated")
         .clicked()
     {
         acts.push(Act::Reset);
@@ -452,10 +469,11 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut AssemblyDoc) {
         acts.push(Act::PutOn(other));
     }
     ui.add_space(4.0);
-    ui.weak(
-        "X / Y / Z: where the board's own origin is in the assembly. Rotation: about the assembly's X axis \
-         first, then Y, then Z, through the board's origin.",
-    );
+    let of = if part { "part" } else { "board" };
+    ui.weak(format!(
+        "X / Y / Z: where the {of}'s own origin is in the assembly. Rotation: about the assembly's X axis \
+         first, then Y, then Z, through the {of}'s origin."
+    ));
     apply(doc, id, acts);
 }
 
@@ -463,6 +481,7 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut AssemblyDoc) {
 /// field of its selected board but not entered yet is taken as Enter would take it. `Err(reason)` = the text was
 /// not taken (it stays red in its field with the reason, as after Enter) – the caller does not save then.
 pub fn take_typed_placement(ctx: &egui::Context, doc: &mut AssemblyDoc) -> Result<(), String> {
+    crate::assembly_parts::take_typed(ctx, doc)?;
     let Some((id, shown)) = doc
         .selected
         .and_then(|id| Some((id, doc.placement_shown(id)?)))
@@ -480,30 +499,35 @@ pub fn take_typed_placement(ctx: &egui::Context, doc: &mut AssemblyDoc) -> Resul
     Ok(())
 }
 
-/// No board entry is selected: the boards of the assembly as buttons that select one.
+/// Nothing is selected: the boards and mechanical parts of the assembly as buttons that select one.
 fn nothing_selected(ui: &mut egui::Ui, doc: &mut AssemblyDoc) {
     ui.label("Nothing selected");
     let boards: Vec<(OurId, String)> = doc
         .rows()
         .into_iter()
-        .filter_map(|id| Some((id, doc.assembly().board(id)?.designator.clone())))
+        .chain(doc.part_rows())
+        .filter_map(|id| Some((id, doc.assembly().placed(id)?.0.to_string())))
         .collect();
     if boards.is_empty() {
         return;
     }
-    crate::inspector_section(ui, "BOARDS");
-    ui.weak("Select a board to place it in the space of the assembly:");
+    crate::inspector_section(ui, "BOARDS AND PARTS");
+    ui.weak("Select one to place it in the space of the assembly:");
     let mut acts = Vec::new();
     ui.horizontal_wrapped(|ui| {
         for (id, name) in &boards {
+            let what = match id.kind() {
+                IdKind::PartUse => "part",
+                _ => "board",
+            };
             let r = ui
                 .button(name)
-                .on_hover_text(format!("Select board {name} of the assembly"));
+                .on_hover_text(format!("Select {what} {name} of the assembly"));
             r.widget_info(|| {
                 egui::WidgetInfo::labeled(
                     egui::WidgetType::Button,
                     true,
-                    format!("Select board {name}"),
+                    format!("Select {what} {name}"),
                 )
             });
             if r.clicked() {

@@ -12,14 +12,25 @@ pub mod adddoc;
 pub mod annotate;
 pub mod arrange;
 pub mod assembly_3d;
+pub mod assembly_bom;
+pub mod assembly_cables;
 pub mod assembly_canvas;
 pub mod assembly_cmds;
 pub mod assembly_collide;
 pub mod assembly_doc;
+pub mod assembly_harness;
+pub mod assembly_harness_edit;
 pub mod assembly_import;
+pub mod assembly_job;
 pub mod assembly_mate;
 mod assembly_open_board;
+pub mod assembly_part_connectors;
+pub mod assembly_parts;
 pub mod assembly_props;
+pub mod assembly_recovery;
+pub mod assembly_route;
+pub mod assembly_step;
+mod assembly_wire_list;
 pub mod autosave;
 pub mod backannot;
 pub mod board_gpu;
@@ -54,6 +65,7 @@ mod fill_place;
 pub mod find_similar;
 pub mod find_text;
 pub mod flip;
+pub mod footprint_model;
 pub mod fpwizard;
 mod free_documents;
 pub mod golden3d;
@@ -125,6 +137,7 @@ mod sheet_images;
 mod sheet_props;
 pub mod sheetgrid;
 pub mod sheetnum;
+pub mod step_live;
 pub mod symwizard;
 pub mod syncopts;
 mod system_texts;
@@ -132,6 +145,7 @@ pub mod textbench;
 pub mod theme;
 pub mod toast;
 pub mod tour;
+pub mod update_footprints;
 pub mod update_from_libs;
 pub mod via_stitching;
 pub mod view3d;
@@ -545,6 +559,8 @@ enum Action {
     OpenAssembly,
     /// PCB Library › Footprint Wizard… / Tools › IPC Compliant Footprint Wizard… for this library (R5).
     FootprintWizard(String),
+    /// PCB Library › 3D Model…: library and footprint.
+    FootprintModel(String, String),
     /// SCH Library › Symbol Wizard… of a library.
     SymbolWizard(String),
     OpenByPath,
@@ -1583,7 +1599,7 @@ pub enum OutputKind {
     DocPdf,
     /// R4: board DXF (R12, mm) for mechanical CAD (File › Export › DXF).
     Dxf,
-    /// R4/R6: 3D STEP of the board assembly (board solid + the board's own embedded component models and extruded
+    /// R4/R6: 3D STEP of the board assembly (board solid + the board's own component models and extruded
     /// bodies) by tr-3d (L3D lane) – File › Export › STEP 3D, OutJob ExportSTEP.
     Step,
 }
@@ -1693,6 +1709,8 @@ pub struct TracetiumApp {
     pub guides: guides::Guides,
     /// The welcome tour (tour.rs); the binary starts it at the first start.
     pub tour: tour::Tour,
+    /// The documents whose STEP file is written again after a save.
+    pub step_live: step_live::StepLive,
     show_open: bool,
     /// File › New › Project…: the open Create Project window (QUEUE Q-011).
     pub new_project: Option<newproject::NewProject>,
@@ -1916,6 +1934,15 @@ pub struct TracetiumApp {
     /// Its Browse… (set by the binary, same contract as `was_picker`) and why that is off.
     pub image_picker: Option<FilePicker>,
     pub(crate) image_picker_unavailable: Option<String>,
+    /// Assembly › Add Mechanical Part… › Browse… (set by the binary, same contract as `was_picker`).
+    pub part_picker: Option<FilePicker>,
+    /// The open Update Footprints From Libraries window.
+    pub footprint_update: Option<update_footprints::FootprintUpdate>,
+    /// The open 3D Model window of a footprint library.
+    pub footprint_model: Option<footprint_model::FootprintModelWindow>,
+    /// Its Browse… (set by the binary, same contract as `was_picker`) and why that is off.
+    pub step_picker: Option<FilePicker>,
+    pub(crate) step_picker_unavailable: Option<String>,
     /// Design › Update PCB Document / Import Changes: the open Engineering Change Order window (Q-044).
     pub eco: Option<eco::EcoDialog>,
     /// Project › Show Differences…: the open Differences window (Q-050).
@@ -2120,6 +2147,11 @@ impl TracetiumApp {
             place_image: None,
             image_picker: None,
             image_picker_unavailable: None,
+            part_picker: None,
+            footprint_update: None,
+            footprint_model: None,
+            step_picker: None,
+            step_picker_unavailable: None,
             eco: None,
             differences: None,
             differences_choose: None,
@@ -2187,6 +2219,7 @@ impl TracetiumApp {
             show_mcp_guide: false,
             guides: guides::Guides::default(),
             tour: tour::Tour::default(),
+            step_live: step_live::StepLive::default(),
             show_open: false,
             new_project: None,
             add_existing: None,
@@ -2392,6 +2425,7 @@ impl TracetiumApp {
         }
         self.recent = recent::load(self.config_dir.as_deref());
         self.recent_docs = recent::load_docs(self.config_dir.as_deref());
+        self.step_live = step_live::StepLive::load(self.config_dir.as_deref());
         self.load_prefs();
         self
     }
@@ -4601,6 +4635,7 @@ impl TracetiumApp {
         if !self.assembly_docs.contains_key(&key) {
             let doc = assembly_doc::AssemblyDoc::open(&abs)?;
             self.assembly_docs.insert(key.clone(), doc);
+            self.assembly_copy_offer(&key);
         }
         self.show_assembly(&key);
         // Q-262: File › Recent Projects and the Start page list assemblies too (one most-recent-first list)
@@ -4716,7 +4751,7 @@ impl TracetiumApp {
         let Some(d) = self.assembly_docs.get_mut(key) else {
             return false;
         };
-        let Some(id) = d.selected else {
+        let Some(id) = d.selected_board() else {
             return false;
         };
         d.cancel_rename();
@@ -4746,7 +4781,9 @@ impl TracetiumApp {
             rows.len() - bad,
             bad
         );
+        let kept = d.not_reloaded();
         self.messages.push(line);
+        self.messages.extend(kept);
         for n in notes {
             self.messages.push(n);
         }
@@ -4881,6 +4918,8 @@ impl TracetiumApp {
 
     /// Q-215 ph2 (c): the Add Board Project window (drawn with the other windows of our own documents).
     fn assembly_windows(&mut self, ctx: &egui::Context) {
+        self.assembly_export_poll(ctx);
+        self.step_live_poll(ctx);
         // Q-215 ph3 (b): the Import Connectors window
         if let Some(mut d) = self.assembly_import.take() {
             if self.assembly_docs.contains_key(&d.key) {
@@ -4923,13 +4962,14 @@ impl TracetiumApp {
         let Some(d) = self.assembly_docs.get_mut(key) else {
             return false;
         };
-        match d.save() {
-            Ok(()) => true,
-            Err(e) => {
-                self.messages.push(e);
-                false
-            }
+        if let Err(e) = d.save() {
+            self.messages.push(e);
+            return false;
         }
+        for (_, other) in self.assembly_docs.iter_mut().filter(|(k, _)| *k != key) {
+            other.harness_saved_elsewhere();
+        }
+        true
     }
 
     /// Q-215 ph2: the keys of a focused assembly tab – Ctrl+S (save; a designator being edited is committed first),
@@ -4957,10 +4997,9 @@ impl TracetiumApp {
         }
         // from the Properties panel: Ctrl+F4 is not the tab's, Ctrl+Z / Ctrl+Y stay with a text field being typed in
         let on_tab = self.focused_assembly().is_some();
-        let editing = self
-            .assembly_docs
-            .get(&k)
-            .is_some_and(|d| d.rename.is_some() || (!on_tab && ui.ctx().text_edit_focused()));
+        let editing = self.assembly_docs.get(&k).is_some_and(|d| {
+            d.rename.is_some() || d.typing_in_harness() || (!on_tab && ui.ctx().text_edit_focused())
+        });
         let (save, close, undo, redo) = ui.input_mut(|i| {
             use egui::Modifiers as M;
             let mut s = false;
@@ -6063,6 +6102,7 @@ impl TracetiumApp {
                     self.drc_start(&doc);
                 }
                 Action::SymbolWizard(d) => self.open_symbol_wizard(&d),
+                Action::FootprintModel(d, name) => self.open_footprint_model(&d, &name),
                 Action::FootprintWizard(d) => {
                     self.fp_wizard = Some(fpwizard::FpWizard::new(&d));
                     self.fp_wizard_error = None;
@@ -6269,6 +6309,8 @@ impl TracetiumApp {
         self.annotate_eco_window(ui);
         self.back_annotate_window(ui);
         self.place_image_window(ui);
+        self.footprint_model_window(ui);
+        self.update_footprints_window(ui);
         self.all_recent_window(ui);
         self.eco_window(ui);
         self.differences_window(ui);
@@ -6300,6 +6342,7 @@ impl TracetiumApp {
             && (self.exit_confirmed || !self.any_unsaved())
         {
             self.autosave_clear();
+            self.assembly_copies_clear();
         }
         if ui.input(|i| i.viewport().close_requested())
             && self.draft_cmd.is_none()
@@ -6744,6 +6787,13 @@ impl TracetiumApp {
         } else {
             (Vec::new(), Vec::new())
         };
+        // what a KiCad board file names as 3D models; the file is there once the board is loaded
+        let kicad_models = if kind == OutputKind::Step && p.load_board(doc).is_ok() {
+            let file = p.kicad.as_ref().and_then(|k| k.boards.get(doc));
+            file.map(|f| board_models::KicadModels::of(f, &p.dir))
+        } else {
+            None
+        };
         let lb = match p.load_board(doc) {
             Ok(lb) => lb,
             Err(e) => {
@@ -6787,6 +6837,7 @@ impl TracetiumApp {
         let stem = tab_name(doc)
             .trim_end_matches(".PcbDoc")
             .trim_end_matches(".pcbdoc")
+            .trim_end_matches(".kicad_pcb")
             .to_string();
         // Fabrication and test files count from the board origin like the pick-and-place file, unless an OutJob output
         // asks for the absolute one (Q-395, measured)
@@ -6965,47 +7016,20 @@ impl TracetiumApp {
                 ]
             }
             OutputKind::Step => {
-                // the board's embedded models (stream → zlib STEP text → parsed) keyed by model id
-                let path = &board_path;
-                let mut models = std::collections::BTreeMap::new();
-                let mut skipped: Vec<(&'static str, usize)> = Vec::new();
-                let mut bad = 0usize;
-                for m in board.embedded_models() {
-                    let Some(stream) = m.stream else { continue };
-                    let parsed = tr_io_refeda::pcbdoc::read_embedded_model_raw(path, stream)
-                        .ok()
-                        .and_then(|raw| tr_3d::from_model::embedded_step(&raw).ok())
-                        .and_then(|t| tr_3d::p21::parse(&t).ok());
-                    match parsed {
-                        Some(f) => {
-                            models.insert(m.id.clone(), f);
-                        }
-                        None => bad += 1,
-                    }
-                }
-                if bad > 0 {
-                    skipped.push(("embedded 3D models that could not be read", bad));
-                }
-                let opts = tr_3d::from_model::ModelExportOptions::default();
-                match tr_3d::from_model::export_board_step_bodies(
-                    board,
-                    &models,
-                    &opts,
-                    &format!("{stem}.step"),
-                    "2026-01-01T00:00:00",
-                ) {
-                    Ok((text, rep)) => {
-                        if !rep.skipped.is_empty() {
-                            skipped.push(("bodies without a model", rep.skipped.len()));
-                        }
+                let models =
+                    board_models::BoardModels::of(board, Some(&board_path), kicad_models.as_ref());
+                match models.export(&stem) {
+                    Ok((text, notes)) => {
+                        self.step_live.new_notes(&board_path, &notes);
+                        extra_msgs.extend(notes);
                         vec![tr_out::OutFile {
                             name: format!("{stem}.step"),
                             bytes: text.into_bytes(),
-                            skipped,
+                            skipped: Vec::new(),
                         }]
                     }
                     Err(e) => {
-                        self.messages = vec![format!("[Error] STEP export: {e:?}")];
+                        self.messages = vec![format!("[Error] STEP export: {e}")];
                         return Vec::new();
                     }
                 }
@@ -8218,7 +8242,7 @@ impl TracetiumApp {
             ui.menu_button("Export", |ui| {
                 if ui
                     .add_enabled(board.is_some(), egui::Button::new(OutputKind::Step.label()))
-                    .on_hover_text("Board assembly as STEP AP214: board solid, embedded component models, extruded bodies")
+                    .on_hover_text("Board assembly as STEP AP214: board solid, component models, extruded bodies")
                     .clicked()
                 {
                     if let Some(b) = board.clone() {
@@ -8236,6 +8260,9 @@ impl TracetiumApp {
                     }
                     ui.close();
                 }
+                self.export_assembly_item(ui, assembly_cmds::AsmCmd::ExportStep, "Assembly STEP");
+                ui.separator();
+                self.step_live_item(ui);
             });
             ui.menu_button("Fabrication Outputs", |ui| {
                 for k in [
@@ -9457,6 +9484,7 @@ impl TracetiumApp {
             self.annotation_menu(ui);
             self.param_manager_menu(ui); // Q-410
             self.update_from_libs_menu(ui); // Q-492
+            self.update_footprints_menu(ui);
             ui.separator();
             self.cross_probe_menu(ui); // Q-233
             self.cross_select_menu(ui);
@@ -10103,6 +10131,8 @@ impl TracetiumApp {
                 }
                 ui.close();
             }
+            let bom = assembly_cmds::AsmCmd::ExportBom;
+            self.export_assembly_item(ui, bom, bom.label());
         });
         ui.menu_button("Window", |ui| {
             // Q-147 (P-env-0136): the zoom commands of the active sheet or board (also the Z menu at the pointer)
@@ -11349,6 +11379,12 @@ impl Viewer<'_> {
             // R5: the footprint opens in the board editor as its own tab; File › Save writes it into the PcbLib
             if editable && ui.button("Edit Footprint").clicked() {
                 edit = true;
+            }
+            let model = egui::Button::new(footprint_model::BUTTON);
+            let hint = "The STEP model of this footprint: add, place or remove it";
+            if editable && ui.add(model).on_hover_text(hint).clicked() {
+                let (doc, name) = (doc.to_string(), fp.name.clone());
+                self.actions.push(Action::FootprintModel(doc, name));
             }
         });
         if edit {

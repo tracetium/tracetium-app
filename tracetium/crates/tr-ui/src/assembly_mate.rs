@@ -74,9 +74,13 @@ impl AssemblyDoc {
                 let missed: String = to
                     .missed
                     .iter()
-                    .map(|(a, b)| {
-                        let (a, b) = (self.ed.end_name(*a), self.ed.end_name(*b));
-                        format!(" {a} and {b} do not lie over each other.")
+                    .map(|ends| (ends, "do not lie over each other"))
+                    .chain(to.gone.iter().map(|ends| {
+                        let why = "were not looked at, a connector is not on its board – Reload Boards";
+                        (ends, why)
+                    }))
+                    .map(|((a, b), why)| {
+                        format!(" {} and {} {why}.", self.ed.end_name(*a), self.ed.end_name(*b))
                     })
                     .collect();
                 let gap = mm_text(to_mm(to.gap));
