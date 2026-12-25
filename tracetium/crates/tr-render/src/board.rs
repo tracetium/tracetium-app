@@ -220,7 +220,9 @@ pub fn visible_by_default(l: Layer) -> bool {
     )
 }
 
-pub(crate) struct Tess {
+pub(crate) struct Tess<'a> {
+    /// Areas that need no new cut.
+    cuts: &'a Cuts<'a>,
     pub(crate) pos: Vec<[f64; 2]>,
     idx: Vec<u32>,
     pieces: Pieces,
@@ -228,8 +230,8 @@ pub(crate) struct Tess {
     tmp: Vec<u32>,
 }
 
-impl Tess {
-    pub(crate) fn new() -> Tess {
+impl<'a> Tess<'a> {
+    pub(crate) fn new(cuts: &'a Cuts<'a>) -> Tess<'a> {
         Tess {
             cuts,
             pos: Vec::new(),

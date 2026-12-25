@@ -94,6 +94,8 @@ pub struct DfmRun {
     board: Option<Arc<tr_model::Board>>,
     /// The fabrication tab whose files are checked (its key).
     view: Option<String>,
+    /// Set when the board was read again while the check ran.
+    pub(crate) moved: Vec<Arc<crate::new_ids::NewIds>>,
 }
 
 impl DfmRun {
@@ -418,6 +420,7 @@ impl TracetiumApp {
         profile_id: &str,
         folder: Option<&str>,
     ) -> Result<(), String> {
+        self.follow_moved_ids();
         let p = self.project.as_mut().ok_or("No project is open.")?;
         let lb = p.load_board(doc).as_ref().map_err(|e| e.clone())?;
         let board = Arc::new(lb.board().clone());
@@ -454,7 +457,7 @@ impl TracetiumApp {
         let cancel = Arc::new(AtomicBool::new(false));
         let progress = Arc::new(Mutex::new((0, 9, "Starting".to_string())));
         let (pf, c, pr) = (profile.clone(), cancel.clone(), progress.clone());
-        let ctx = self.egui_ctx.clone();
+        let wake = Wake::new(self.egui_ctx.clone(), &cancel);
         std::thread::Builder::new()
             .name("dfm-check".into())
             .spawn(move || {
@@ -472,9 +475,7 @@ impl TracetiumApp {
                 let (fab, folder, view) = match source {
                     Source::Board(b) => {
                         let _ = tx.send(Ok((tr_check::dfm::run(&b, &pf, &c, &mut prog), None)));
-                        if let Some(ctx) = &ctx {
-                            ctx.request_repaint();
-                        }
+                        wake.wake();
                         return;
                     }
                     Source::Folder(b, f) => {
@@ -526,6 +527,7 @@ impl TracetiumApp {
             started: std::time::Instant::now(),
             profile,
             board,
+            moved: Vec::new(),
             view: view_key,
         });
         Ok(())
@@ -607,6 +609,7 @@ impl TracetiumApp {
                     }
                     (None, Some(board)) => {
                         self.dfm_finish(&run.doc, board, run.profile, res, ms);
+                        self.finished_follows(crate::new_ids::Finished::Dfm, &run.doc, &run.moved);
                     }
                     (None, None) => {}
                 }

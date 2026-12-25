@@ -74,7 +74,8 @@ impl SideView {
 impl AreaMesh {
     pub fn new(shapes: &[Shape]) -> AreaMesh {
         let mut out = AreaMesh::default();
-        let mut tess = Tess::new();
+        let cuts = crate::board_cuts::Cuts::default();
+        let mut tess = Tess::new(&cuts);
         for s in shapes {
             let (outer, holes) = shape_pts(s);
             tess.polygon(&outer, &holes);
@@ -86,7 +87,7 @@ impl AreaMesh {
         out
     }
 
-    fn close(&mut self, tess: &mut Tess) {
+    fn close(&mut self, tess: &mut Tess<'_>) {
         let (pos, idx, _) = tess.take();
         if idx.is_empty() {
             return;

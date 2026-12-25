@@ -241,6 +241,7 @@ impl Tab {
             Tab::Filter => "Filter",
             Tab::ViewConfiguration => "View Configuration",
             Tab::PowerAnalysis => "Power Analysis",
+            Tab::Snippets => "Snippets",
             Tab::Document(p) | Tab::HarnessLib(p) | Tab::Assembly(p) | Tab::FabView(p) => {
                 p.rsplit(['\\', '/']).next().unwrap_or(p)
             }
