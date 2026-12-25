@@ -598,12 +598,12 @@ impl AssemblyDoc {
                             let mut scratch = (*stored).clone();
                             match scratch.set_state(&x.state) {
                                 Ok(()) if scratch == **stored => ConnectorStatus::Ok,
-                                _ => ConnectorStatus::Changed(
-                                    x.notes
-                                        .first()
-                                        .cloned()
-                                        .unwrap_or_else(|| "its source key is known now".into()),
-                                ),
+                                // no note: the file has no source key yet, on the board nothing changed
+                                _ => x
+                                    .notes
+                                    .first()
+                                    .cloned()
+                                    .map_or(ConnectorStatus::Ok, ConnectorStatus::Changed),
                             }
                         };
                         out.insert(x.connector, st);

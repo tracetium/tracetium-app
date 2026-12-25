@@ -142,7 +142,8 @@ port and a `harness` connection a line from its port to a stub. The file keeps e
   `version` stays `1`. A program older than this key refuses a file that holds it (unknown key, with line and
   field) instead of dropping the places silently.
 - A block without a stored place gets an automatic one: one row in designator order (`MB2` before `MB10`), the
-  first block at `[0, 0]` – or right of the right-most placed block – with 20.32 mm between blocks. Moving a block
+  first block at `[0, 0]` – or right of the right-most placed block – with 20.32 mm between blocks. More than three
+  blocks of which none has a stored place stand in columns around the board joined to most others. Moving a block
   is one Undo step (`Move Block MB1`); the first move also stores the automatic places of the blocks that had
   none, so no block shifts because another one was placed. A board entry added later starts without a place.
 - Everything else is computed and never stored: a block is 30.48 mm wide and as high as the ports of its fuller
