@@ -1,4 +1,4 @@
-//! QUEUE Q-400 step 2: an Off Sheet Connector draws its own symbol (a stem and two chevrons) and its name in the
+//! An Off Sheet Connector draws its own symbol (a stem and two chevrons) and its name in the
 //! sheet's system font, on the canvas and on the Smart PDF page, and is hit on what it draws. Every expected number is
 //! a point measured in the reference tool's output, written out here and not taken from the code under test.
 //! Synthetic sheet.

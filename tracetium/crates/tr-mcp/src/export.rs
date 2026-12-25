@@ -228,7 +228,12 @@ pub fn design_json(app: &mut TracetiumApp) -> Result<Value, String> {
         .iter()
         .filter(|d| d.kind == DocKind::Schematic)
         .filter_map(|d| match p.sheets.get(&d.path) {
-            Some(Ok(e)) => Some(sheet_json(&d.path, &e.sheet, &nl, &mentions)),
+            Some(Ok(e)) => {
+                let texts = p.system_texts(&d.path, app.variant.as_deref());
+                Some(tr_render::sheet::with_system_texts(texts, || {
+                    sheet_json(&d.path, &e.sheet, &nl, &mentions)
+                }))
+            }
             _ => None,
         })
         .collect();
@@ -821,9 +826,12 @@ fn write_tiles(app: &mut TracetiumApp, d: &mut Value, folder: &Path) -> Result<u
             continue;
         };
         let stem = crate::tiles::stem(i, &doc);
+        let texts = p.system_texts(&doc, app.variant.as_deref());
         let tiles = tr_render::sheet::with_mentions(names.clone(), || {
             tr_render::sheet::with_images(p.sheet_images(&doc), || {
-                renderer.sheet_tiles(&e.sheet, &dir, &stem)
+                tr_render::sheet::with_system_texts(texts, || {
+                    renderer.sheet_tiles(&e.sheet, &dir, &stem)
+                })
             })
         })?;
         count += tiles.len();

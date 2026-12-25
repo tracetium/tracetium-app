@@ -1,4 +1,4 @@
-//! Auto-junctions (QUEUE Q-018, P-schematic-0061 / P-schematic-0057): the junction dots the editor places and removes
+//! Auto-junctions (P-schematic-0061 / P-schematic-0057): the junction dots the editor places and removes
 //! by itself, the "Break Wires At Autojunctions" option and junction-aware delete.
 //!
 //! Rule (checked against every junction of the corpus sheets, a local reference test): an auto-junction sits

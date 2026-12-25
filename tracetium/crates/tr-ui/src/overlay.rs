@@ -56,6 +56,15 @@ pub fn last(ctx: &Context) -> Vec<Overlay> {
         .unwrap_or_default()
 }
 
+/// Overlays on the canvas of `doc` recorded so far in this pass, without the one called `but`.
+pub(crate) fn drawn(ctx: &Context, doc: &str, but: &str) -> Vec<Overlay> {
+    let nr = ctx.cumulative_pass_nr();
+    let mut list = ctx.data(|d| d.get_temp::<Pass>(id())).unwrap_or_default();
+    list.list
+        .retain(|o| list.nr == nr && o.doc == doc && o.name != but);
+    list.list
+}
+
 /// Every layout problem among `list`: overlapping overlays of one canvas, an overlay leaving its canvas, content
 /// leaving its box. Empty when the layout is clean. `slack` points of rounding are tolerated.
 pub fn problems(list: &[Overlay], slack: f32) -> Vec<String> {

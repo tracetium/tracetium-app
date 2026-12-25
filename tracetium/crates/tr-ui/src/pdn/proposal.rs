@@ -1,8 +1,6 @@
 //! The capacitor proposal of a rail without the window: free places of the board, parts to choose from and the search
 //! of `tr-pdn-ac`. It is text for the user; neither the board nor the setup is changed by it.
 
-use std::sync::atomic::{AtomicBool, Ordering};
-
 use tr_pdn_ac::{
     design_unless, Capacitor, Design, DesignInput, Pdn, Site, Step as Added, MAX_ADDED,
 };
@@ -113,11 +111,11 @@ pub fn prepare(
 /// Searches. `None`: cancelled.
 pub fn search(
     input: DesignInput,
-    cancel: &AtomicBool,
+    cancel: &tr_pdn::CancelToken,
     stage: &dyn Fn(Stage),
 ) -> Option<Result<Proposal, RunError>> {
     stage(Stage::Proposal);
-    match design_unless(&input, &|| cancel.load(Ordering::Relaxed)) {
+    match design_unless(&input, &|| cancel.is_cancelled()) {
         Ok(design) => Some(Ok(Proposal {
             design: design?,
             input,

@@ -4,12 +4,11 @@
 //! named, and there is no sweep.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use tr_conn::Netlist;
 use tr_model::{Board, ComponentId, NetId};
-use tr_pdn::Material;
+use tr_pdn::{CancelToken, Material};
 use tr_pdn_ac::{
     Capacitor, Pdn, PlacedCapacitor, PlacedRegulator, Regulator, Spreading, Sweep, SweepRange,
     TargetImpedance,
@@ -362,10 +361,10 @@ pub fn calculate(
     board: Arc<Board>,
     (chosen, plan): (Chosen, Plan),
     known: Option<Arc<BoardRead>>,
-    cancel: &AtomicBool,
+    cancel: &CancelToken,
     stage: &dyn Fn(Stage),
 ) -> Option<Result<Answer, RunError>> {
-    let stopped = || cancel.load(Ordering::Relaxed);
+    let stopped = || cancel.is_cancelled();
     let plain = |text: String| Some(Err(RunError { text, way: None }));
     let read = match known {
         Some(r) => r,

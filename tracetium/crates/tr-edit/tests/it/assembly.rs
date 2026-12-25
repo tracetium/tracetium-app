@@ -1,5 +1,4 @@
-//! Undo / redo of the multi-board assembly (QUEUE Q-215 phase 2 step (a), spec §7b.2 / §7b.11; phase 3 step (a),
-//! spec §7c.4: connector references, connections, pin maps, reload).
+//! Undo / redo of the multi-board assembly, also of connector references, connections, pin maps and reload.
 
 use tr_edit::assembly::{AssemblyCommand, AssemblyEditor};
 use tr_model::assembly::{Assembly, ErrorKind};
