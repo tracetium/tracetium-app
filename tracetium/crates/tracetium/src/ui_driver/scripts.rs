@@ -7,11 +7,11 @@ use super::*;
 
 mod cursor_scripts;
 mod guide_scripts;
-mod pdn_scripts;
 mod hierarchy_scripts;
 mod image_scripts;
 mod lib_update_scripts;
 mod net_colour_scripts;
+mod pdn_scripts;
 mod region_scripts;
 mod report_scripts;
 mod reposition_scripts;
