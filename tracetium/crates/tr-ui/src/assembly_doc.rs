@@ -543,6 +543,7 @@ impl AssemblyDoc {
 
     /// Switches what the tab shows. `Both` keeps the view shown last on its right side.
     pub fn set_view_mode(&mut self, mode: ViewMode) {
+        self.stop_connector_pick();
         match mode {
             ViewMode::View3d => self.view3d.last = true,
             ViewMode::BlockView => self.view3d.last = false,
@@ -670,7 +671,7 @@ impl AssemblyDoc {
             .sel_connectors
             .iter()
             .copied()
-            .filter(|id| asm.connector(*id).is_some())
+            .filter(|id| asm.takes_plug(*id))
             .collect();
         let connection = self
             .sel_connection
@@ -960,6 +961,7 @@ impl AssemblyDoc {
     /// Nothing is selected (a click on empty space of the block view).
     pub fn clear_selection(&mut self) {
         self.leave_harness();
+        self.stop_connector_pick();
         self.selected = None;
         self.sel_connectors.clear();
         self.sel_connection = None;
@@ -1103,7 +1105,12 @@ impl AssemblyDoc {
     /// The two connectors Connect Direct would join, or why it cannot.
     pub fn connect_pair(&self) -> Result<(OurId, OurId), String> {
         match self.sel_connectors.as_slice() {
-            [a, b] => Ok((*a, *b)),
+            v @ [a, b] => match v.iter().find(|c| self.assembly().connector(**c).is_none()) {
+                None => Ok((*a, *b)),
+                Some(_) => {
+                    Err("A cable goes to a mechanical part: use Connect with Harness".into())
+                }
+            },
             _ => Err("Select two connectors first (Ctrl+click adds the second)".into()),
         }
     }
@@ -1143,7 +1150,12 @@ impl AssemblyDoc {
         let mut n = 0;
         let mut refused = None;
         for id in ids {
-            match self.ed.remove_connector(id) {
+            let gone = if self.assembly().part_connector(id).is_some() {
+                self.ed.remove_part_connector(id)
+            } else {
+                self.ed.remove_connector(id)
+            };
+            match gone {
                 Ok(()) => n += 1,
                 Err(e) => {
                     refused = Some(format!("Remove Connector refused: {e}"));
@@ -1938,7 +1950,7 @@ enum Act {
 fn connector_tables(ui: &mut egui::Ui, doc: &AssemblyDoc, acts: &mut Vec<Act>) {
     let asm = doc.assembly();
     ui.add_space(10.0);
-    let rows = doc.connector_rows();
+    let rows = doc.plug_rows();
     ui.strong(format!("Connectors ({})", rows.len()));
     if rows.is_empty() {
         ui.label("No connectors yet – Assembly › Import Connectors… reads them from the boards.");
@@ -1962,9 +1974,6 @@ fn connector_tables(ui: &mut egui::Ui, doc: &AssemblyDoc, acts: &mut Vec<Act>) {
                 }
                 ui.end_row();
                 for id in &rows {
-                    let Some(c) = asm.connector(*id) else {
-                        continue;
-                    };
                     let sel = doc.sel_connectors.contains(id);
                     let r = ui.selectable_label(sel, doc.ed.end_name(*id));
                     if sel && doc.reveal {
@@ -1976,7 +1985,12 @@ fn connector_tables(ui: &mut egui::Ui, doc: &AssemblyDoc, acts: &mut Vec<Act>) {
                         });
                         acts.push(Act::Connector(*id, add));
                     }
-                    ui.label(c.pins().len().to_string());
+                    ui.label(asm.plug_pins(*id).len().to_string());
+                    if asm.part_connector(*id).is_some() {
+                        ui.label("on a mechanical part");
+                        ui.end_row();
+                        continue;
+                    }
                     let st = doc.connector_status(*id);
                     match st {
                         ConnectorStatus::Ok => ui.label(st.text()),

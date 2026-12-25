@@ -4105,6 +4105,37 @@ mbpart_ok = _mpt_file and _mpt_read_only and _mpt_step and _mpt_bom and umpt.get
 print("mbpart", mbpart_ok, umpt.get("steps_done"), "/", umpt.get("steps_total"), "parts", _mpt_parts, "file", _mpt_file, "STEP", _mpt_step, "BOM", _mpt_bom, "boards and STEP file unchanged", _mpt_read_only, file=sys.stderr)
 sheets_ok = sheets_ok and mbpart_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and mbpart_ok")
+# A cable to a mechanical part: mbplug – the script places the box in the middle of the 3D view, puts a connector on it
+# with a click there, names it Lead with the pins 1, 2, 3 and joins it to MB1:J1 with Connect with Harness. Here: the
+# saved part has that connector on its top face, the cable leaving upwards; W1 is plugged into both and has a wire for
+# each pin; the board files and the STEP file are only read
+umpg = json.load(open(os.path.join(sys.argv[6], "ui_script_mbplug.json")))
+_mpg_dir = os.path.join(sys.argv[6], "sample_mbplug")
+def _mpg_read(*path):
+    try:
+        return json.loads(open(os.path.join(_mpg_dir, *path), "rb").read().decode("utf-8", "replace"))
+    except (OSError, ValueError):
+        return {}
+_mpg = _mpg_read("Stack.TrMbd")
+_mpg_h = _mpg_read("Harnesses", "W1.TrHar")
+_mpg_p = {c.get("id"): c.get("designator") for c in _mpg_h.get("connectors", [])}
+_mpg_b = {b.get("id"): b.get("designator") for b in _mpg.get("boards", [])}
+_mpg_c = {c.get("id"): "%s:%s" % (_mpg_b.get(c.get("board")), c.get("designator")) for c in _mpg.get("connectors", [])}
+_mpg_plugs = [(p.get("designator"), c) for p in _mpg.get("parts", []) for c in p.get("connectors", [])]
+_mpg_c.update({c.get("id"): "%s:%s" % (n, c.get("designator")) for n, c in _mpg_plugs})
+_mpg_uses = [[h.get("designator"), h.get("file"), sorted([_mpg_p.get(e[0]), _mpg_c.get(e[1])] for e in h.get("ends", []))] for h in _mpg.get("harnesses", [])]
+_mpg_wires = sorted([_mpg_p.get(w["from"][0]), w["from"][1], _mpg_p.get(w["to"][0]), w["to"][1], w["signal"]] for w in _mpg_h.get("wires", []))
+_mpg_at = [[c.get("designator"), c.get("pins"), c.get("out"), c.get("at")] for _, c in _mpg_plugs]
+_mpg_file = (_mpg_uses == [["W1", "Harnesses/W1.TrHar", [["P1", "MB1:J1"], ["P2", "Case:Lead"]]]]
+             and _mpg_wires == [["P1", "1", "P2", "1", "VIN"], ["P1", "2", "P2", "2", "GND"], ["P1", "3", "P2", "3", "SIG"]])
+_mpg_top = (len(_mpg_at) == 1 and _mpg_at[0][:3] == ["Lead", ["1", "2", "3"], [0, 0, 1000000000]]
+            and abs(_mpg_at[0][3][0]) <= 80000000 and abs(_mpg_at[0][3][1]) <= 40000000 and _mpg_at[0][3][2] == 45000000)
+_mpg_sha = lambda n: _hl_hash.sha256(open(os.path.join(_mpg_dir, n), "rb").read()).hexdigest() if os.path.exists(os.path.join(_mpg_dir, n)) else ""
+_mpg_read_only = all(_mpg_sha(n) == v for n, v in _mq_want.items()) and _mpg_sha(os.path.join("Mechanics", "Case.step")) == "81a15af86292180577735012a2c7c9aa6b263959f28c905074c16a77546b4b6b"
+mbplug_ok = _mpg_file and _mpg_top and _mpg_read_only and umpg.get("ok") is True and umpg.get("steps_done") == umpg.get("steps_total")
+print("mbplug", mbplug_ok, umpg.get("steps_done"), "/", umpg.get("steps_total"), "harnesses", _mpg_uses, "wires", _mpg_wires, "file", _mpg_file, "connector", _mpg_at, "on top", _mpg_top, "boards and STEP file unchanged", _mpg_read_only, file=sys.stderr)
+sheets_ok = sheets_ok and mbplug_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and mbplug_ok")
 # QUEUE Q-237: mbcollide – two boards of an assembly at the same place are named as a collision under the 3D view, 20 mm
 # up there is none, with Stop at Collisions MB2 stops in front of MB1 (all asserted by the script). Here:
 # Stack/Stack.TrMbd read – MB1 at the origin, MB2 at [0, 0, 1.51 mm] (10 pm units), neither turned; the screenshot is a

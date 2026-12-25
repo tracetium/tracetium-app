@@ -130,8 +130,7 @@ impl AssemblyDoc {
                 ));
             }
         }
-        let pins = |id| asm.connector(id).map(|c| c.pins().to_vec());
-        let (pins_a, pins_b) = (pins(a).unwrap_or_default(), pins(b).unwrap_or_default());
+        let (pins_a, pins_b) = (asm.plug_pins(a).to_vec(), asm.plug_pins(b).to_vec());
         let map = match instead.and_then(|id| asm.connection(id)) {
             Some(n) => n.pin_map().to_vec(),
             None => pins_a

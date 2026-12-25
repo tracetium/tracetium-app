@@ -27,7 +27,7 @@ fn cabled(tag: &str) -> (Harness<'static, TracetiumApp>, String) {
 }
 
 /// The cable once it is laid.
-fn laid(h: &mut Harness<'static, TracetiumApp>, k: &str) -> Tube {
+pub(super) fn laid(h: &mut Harness<'static, TracetiumApp>, k: &str) -> Tube {
     for _ in 0..600 {
         h.run_steps(2);
         if value(h).contains("1 cable") && !value(h).contains("laying") {
@@ -39,7 +39,7 @@ fn laid(h: &mut Harness<'static, TracetiumApp>, k: &str) -> Tube {
 }
 
 /// Where `p` (mm) is on the screen.
-fn on_screen(h: &Harness<'static, TracetiumApp>, k: &str, p: [f64; 3]) -> egui::Pos2 {
+pub(super) fn on_screen(h: &Harness<'static, TracetiumApp>, k: &str, p: [f64; 3]) -> egui::Pos2 {
     let rect = h.get_by_label(VIEW_LABEL).rect();
     let cam = h.state().assembly_docs[k].view3d.camera.unwrap();
     cam.project(p.map(|v| v as f32), rect).0

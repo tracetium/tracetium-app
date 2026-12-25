@@ -47,13 +47,16 @@ pub struct Tube {
     pub free: bool,
 }
 
+/// The board and the connector on it, or the mechanical part, a cable is plugged into.
+type Into = (OurId, Option<String>);
+
 /// What the ways depend on.
 #[derive(Clone)]
 struct Setup {
     runs: Vec<Run>,
     boards: Vec<Placed>,
-    /// Per run, per end: board and designator of the connector.
-    into: Vec<[Option<(OurId, String)>; 2]>,
+    /// Per run, per end: what it is plugged into.
+    into: Vec<[Option<Into>; 2]>,
 }
 
 impl Setup {
@@ -110,10 +113,10 @@ impl Setup {
             let exit = &self.runs[run].exits[side];
             let (at, out) = (point(exit.at), point(exit.out));
             let mut own: Vec<usize> = match &self.into[run][side] {
-                Some((board, part)) => (0..names.len())
+                Some((board, Some(part))) => (0..names.len())
                     .filter(|i| names[*i] == (*board, Some(part.as_str())))
                     .collect(),
-                None => Vec::new(),
+                _ => Vec::new(),
             };
             // the box of the connector as it is drawn: up, right and back in its board, from the pins
             let right = any_perp(out);
@@ -155,9 +158,11 @@ impl Setup {
                 .flat_map(|r| r.exits.iter().map(|e| e.connector))
                 .position(|c| c == exit.connector)
                 .unwrap_or(0) as u64;
-            // a wire soldered to the board starts on it
-            if let Some((board, _)) = &self.into[run][side] {
-                own.extend((0..names.len()).filter(|i| names[*i] == (*board, None)));
+            // a wire soldered to the board starts on it, one of a mechanical part anywhere on that
+            if let Some((of, part)) = &self.into[run][side] {
+                let bare =
+                    |i: &usize| names[*i].0 == *of && (part.is_none() || names[*i].1.is_none());
+                own.extend((0..names.len()).filter(bare));
             }
             End { exits, key, own }
         };
@@ -202,7 +207,12 @@ type Laid = (Vec<Tube>, Vec<Collision>);
 impl Cables {
     /// Takes the ways found and starts looking when something has changed. `true`: [`Self::tubes`] are others.
     pub fn update(&mut self, asm: &Assembly, runs: Vec<Run>, boards: &[Placed]) -> bool {
-        let into = |c: OurId| asm.connector(c).map(|c| (c.board(), c.designator.clone()));
+        let into = |c: OurId| match asm.part_connector(c) {
+            Some((part, _)) => Some((part.id(), None)),
+            None => asm
+                .connector(c)
+                .map(|c| (c.board(), Some(c.designator.clone()))),
+        };
         let now = Setup {
             into: runs
                 .iter()
