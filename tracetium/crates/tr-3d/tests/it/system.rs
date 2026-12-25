@@ -1,13 +1,15 @@
 //! Several boards in one STEP file (`from_model::export_system_step`): the product tree, the names, the place of
 //! every part, what is shared and what is reported.
 use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 use tr_3d::assembly::{SystemInstance, SystemReport};
 use tr_3d::from_model::{
     export_board_step_bodies, export_system_step, ModelExportOptions, SystemBoardModel,
+    SystemPartModel,
 };
 use tr_3d::geom::{v3, Transform};
 use tr_3d::p21::{self, Param, StepFile};
-use tr_3d::{check, scene, synth};
+use tr_3d::{check, scene, style, synth};
 
 fn catalog() -> BTreeMap<String, StepFile> {
     synth::catalog()
@@ -33,10 +35,19 @@ fn at(name: &str, board: usize, transform: Transform) -> SystemInstance {
 }
 
 fn export(boards: Vec<SystemBoardModel>, inst: &[SystemInstance]) -> (StepFile, SystemReport) {
+    export_with(boards, inst, vec![])
+}
+
+fn export_with(
+    boards: Vec<SystemBoardModel>,
+    inst: &[SystemInstance],
+    parts: Vec<SystemPartModel>,
+) -> (StepFile, SystemReport) {
     let (text, rep) = export_system_step(
         "Stack",
         boards,
         inst,
+        parts,
         &ModelExportOptions::default(),
         "stack.step",
         "2026-01-01T00:00:00",
@@ -77,6 +88,28 @@ fn tree(f: &StepFile) -> HashMap<String, Vec<(String, String)>> {
         out.entry(end(3)).or_default().push((text(&p[1]), end(4)));
     }
     out
+}
+
+fn part(name: &str, file: &str, model: &StepFile, transform: Transform) -> SystemPartModel {
+    SystemPartModel {
+        name: name.into(),
+        file: file.into(),
+        model: Arc::new(model.clone()),
+        colour: None,
+        transform,
+    }
+}
+
+/// `a` and `b` side by side in one file, each a root product of its own.
+fn two_roots(a: &StepFile, b: &StepFile) -> StepFile {
+    let mut f = a.clone();
+    let by = a.max_id();
+    for (id, r) in &b.entities {
+        let mut r = r.clone();
+        r.map_refs(&|id| id + by);
+        f.entities.insert(id + by, r);
+    }
+    f
 }
 
 /// Where the parts of the one-board export are, in the board frame.
@@ -202,10 +235,107 @@ fn equal_board_names_are_told_apart_and_a_board_without_outline_is_reported() {
         "S",
         vec![],
         &[],
+        vec![],
         &ModelExportOptions::default(),
         "s.step",
         "t",
         None,
     );
     assert!(none.is_err());
+}
+
+/// Mechanical parts stand beside the boards under their designators, where their placement puts them.
+#[test]
+fn mechanical_parts_are_placed_beside_the_boards_and_one_file_is_written_once() {
+    let wheel = synth::cylinder_part(4.0, 2.0);
+    let left = Transform::translation(v3(1.0, 2.0, 3.0)).then_after(&Transform::rot_x(90.0));
+    let right = Transform::translation(v3(50.0, 2.0, 3.0));
+    let (f, rep) = export_with(
+        vec![board("A", catalog())],
+        &[at("MB1", 0, Transform::IDENTITY)],
+        vec![
+            part("Left", "wheel.step", &wheel, left),
+            part("Right", "wheel.step", &wheel, right),
+        ],
+    );
+    assert_eq!(rep.parts, [Ok(vec![]), Ok(vec![])]);
+    let t = tree(&f);
+    let names: Vec<&str> = t["Stack"].iter().map(|(n, _)| n.as_str()).collect();
+    assert_eq!(names, ["MB1", "Left", "Right"]);
+    let bodies = scene::bodies(&f);
+    let two = &bodies[bodies.len() - 2..];
+    assert_eq!(two[0].item, two[1].item);
+    // by hand: (1, 0, 2) stands up about X to (1, -2, 0)
+    let p = two[0].transform.apply(v3(1.0, 0.0, 2.0));
+    assert!((p - v3(2.0, 0.0, 3.0)).len() < 1e-9, "{p:?}");
+    assert!(two[1].transform.approx_eq(&right, 1e-9));
+}
+
+#[test]
+fn every_root_product_of_a_mechanical_part_is_in_the_file() {
+    let both = two_roots(
+        &synth::box_part(10.0, 5.0, 2.0),
+        &synth::cylinder_part(1.0, 8.0),
+    );
+    let place = Transform::translation(v3(0.0, 0.0, 9.0));
+    // an assembly of mechanical parts alone is written too
+    let (f, _) = export_with(vec![], &[], vec![part("Case", "case.step", &both, place)]);
+    let names: Vec<String> = tree(&f)["Stack"].iter().map(|(n, _)| n.clone()).collect();
+    assert_eq!(names, ["Case", "Case (2)"]);
+    let bodies = scene::bodies(&f);
+    assert_eq!(bodies.len(), 2);
+    assert_ne!(bodies[0].item, bodies[1].item);
+    assert!(bodies.iter().all(|b| b.transform.approx_eq(&place, 1e-9)));
+}
+
+/// The colour of the assembly replaces those of the file, also where the file has none.
+#[test]
+fn a_part_has_the_colour_the_assembly_gives_it() {
+    let red = [1.0, 0.25, 0.0];
+    for (what, model) in [
+        ("without colours", synth::box_part(10.0, 5.0, 2.0)),
+        ("with colours", synth::chip_0603()),
+    ] {
+        let id = Transform::IDENTITY;
+        let mut painted = part("Red", "x.step", &model, id);
+        painted.colour = Some(red);
+        let (f, _) = export_with(
+            vec![],
+            &[],
+            vec![part("Plain", "x.step", &model, id), painted],
+        );
+        let was = style::item_colours(&model);
+        let is = style::item_colours(&f);
+        let bodies = scene::bodies(&f);
+        let n = bodies.len() / 2;
+        assert!(n > 0 && bodies.len() == 2 * n);
+        let of = |b: &scene::Body| is.get(&b.item).copied();
+        for (i, b) in bodies[n..].iter().enumerate() {
+            assert_eq!(of(b), Some(red.map(|v| v as f32)), "{what}, body {i}");
+        }
+        let plain: Vec<_> = bodies[..n].iter().map(of).collect();
+        let source: Vec<_> = scene::bodies(&model)
+            .iter()
+            .map(|b| was.get(&b.item).copied())
+            .collect();
+        assert_eq!(plain, source, "{what}");
+    }
+}
+
+#[test]
+fn a_mechanical_part_without_a_shape_is_reported_and_the_rest_is_written() {
+    let id = Transform::IDENTITY;
+    let empty = StepFile::default();
+    let good = synth::box_part(1.0, 1.0, 1.0);
+    let parts = vec![
+        part("Bad", "bad.step", &empty, id),
+        part("Good", "good.step", &good, id),
+    ];
+    let (f, rep) = export_with(vec![], &[], parts);
+    assert!(
+        rep.parts[0].is_err() && rep.parts[1].is_ok(),
+        "{:?}",
+        rep.parts
+    );
+    assert_eq!(scene::bodies(&f).len(), 1);
 }

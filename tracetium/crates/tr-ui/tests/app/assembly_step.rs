@@ -2,12 +2,14 @@
 //! placed as Properties › Placement and the 3D view have it; what is missing in the file is named in Messages; the
 //! assembly, its boards and an older file stay as they are when nothing can be written. Synthetic board files only.
 use super::assembly_connect::harness;
+use super::assembly_parts::{with_case, BOX};
 use super::assembly_props::{two_boards, type_into};
 use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::Harness;
 use std::path::PathBuf;
 use tr_3d::geom::v3;
 use tr_3d::p21::{Param, StepFile};
+use tr_ui::assembly_parts::Field;
 use tr_ui::TracetiumApp;
 
 /// Runs frames until the export of `k` has finished.
@@ -301,4 +303,43 @@ fn holes_that_are_not_in_the_file_are_named() {
     assert_eq!(named.count(), 5, "{m:?}");
     let more = "[Warning] MB1: 1 more warning about the board and its models";
     assert!(m.iter().any(|l| l == more), "{m:?}");
+}
+
+/// Two parts of one file, one painted, one with a file that is gone.
+#[test]
+fn mechanical_parts_are_in_the_file_and_what_is_left_out_is_named() {
+    let (mut app, k, _, dir) = with_case("step-parts");
+    let doc = app.assembly_docs.get_mut(&k).unwrap();
+    std::fs::copy(dir.join("parts/Case.step"), dir.join("parts/Lid.step")).unwrap();
+    let case = doc.add_part_file(&dir.join("parts/Case.step")).unwrap();
+    let place = [150, 80, 40].map(|mm| mm * tr_model::units::UNITS_PER_MM);
+    doc.ed.set_origin(case, place).unwrap();
+    doc.set_part_text(case, Field::Colour, "#ff0000").unwrap();
+    doc.add_part_file(&dir.join("parts/Lid.step")).unwrap();
+    std::fs::remove_file(dir.join("parts/Lid.step")).unwrap();
+    let mut h = harness(app);
+    assert!(h.state_mut().assembly_export_step(&k));
+    wait_done(&mut h, &k);
+    let f = tr_3d::p21::parse(&std::fs::read_to_string(out_file(&h, &k)).unwrap()).unwrap();
+    assert_eq!(instances(&f), ["Main PCB", "Psu PCB", "MB1", "MB2", "Case"]);
+    let bodies = tr_3d::scene::bodies(&f);
+    let body = bodies.last().unwrap();
+    // the placement is the one of the file's own origin, without the thickness of a board
+    let own = tr_3d::p21::parse(std::str::from_utf8(BOX).unwrap()).unwrap();
+    let own = tr_3d::scene::bodies(&own)[0].transform;
+    let p = v3(0.1, 0.2, 0.3);
+    let want = own.apply(p) + v3(150.0, 80.0, 40.0);
+    assert!((body.transform.apply(p) - want).len() < 1e-6);
+    let colours = tr_3d::style::item_colours(&f);
+    assert_eq!(colours.get(&body.item), Some(&[1.0, 0.0, 0.0]));
+    let app = h.state();
+    let m = &app.messages;
+    let has = |start: &str| m.iter().any(|l| l.starts_with(start));
+    assert!(
+        has("STEP export of Sys: 2 boards, 1 mechanical part → "),
+        "{m:?}"
+    );
+    assert!(has("[Error] Lid: mechanical part left out – "), "{m:?}");
+    let toast = &app.toast.as_ref().unwrap().text;
+    assert!(toast.contains(" · 1 mechanical part left out"), "{toast}");
 }

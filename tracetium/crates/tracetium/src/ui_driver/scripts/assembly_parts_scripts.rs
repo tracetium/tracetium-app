@@ -9,7 +9,7 @@ pub(super) fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
 /// File › Open Project by Path… Stack.TrMbd (written by the install test) → Assembly › Add Mechanical Part… → the
 /// STEP file in the folder of the assembly, twice → Del removes the second one → Show: 3D → Properties give the first
 /// one a name, a colour, 40 % opacity and the place Z 60 mm, each one undo step → a colour that is none is refused with
-/// the reason → File › Save. The install tests read the saved assembly.
+/// the reason → File › Save → Export STEP → Assembly BOM. The install tests read the saved assembly and both exports.
 fn add_a_part(arg: &str) -> Vec<(String, Step)> {
     let k = |path: &str, s: Step| (c(path), s);
     let key = |what: &str, key: egui::Key| k(what, Step::Key(key, egui::Modifiers::NONE));
@@ -132,6 +132,18 @@ fn add_a_part(arg: &str) -> Vec<(String, Step)> {
             Step::WaitEnabled(c("Save  Ctrl+S"), false),
         ),
         key("close the menu (Escape)", egui::Key::Escape),
+        k("settle", Step::Frames(5)),
+        // the part is in the STEP file and in the bill of materials of the assembly
+        k("Export STEP", Step::Click(c("Export STEP"))),
+        k(
+            "the STEP file is written",
+            Step::WaitContains(c("Assembly STEP written")),
+        ),
+        k("Assembly BOM", Step::Click(c("Assembly BOM"))),
+        k(
+            "the bill of materials is written",
+            Step::WaitContains(c("Assembly BOM written · 5 parts in 3 lines")),
+        ),
         k("settle", Step::Frames(5)),
     ]);
     v

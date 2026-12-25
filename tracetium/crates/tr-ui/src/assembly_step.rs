@@ -6,8 +6,8 @@
 //!   ([`crate::assembly_3d`]) shows it: the same board frame, the same placement.
 //! * The boards are read from the disk (as the 3D view reads them) and written on a worker thread; the tab shows the
 //!   progress and a Cancel button. The finished file replaces an older one only when it is complete.
-//! * What is not in the file is named: a board that cannot be read, the parts without a 3D model, the
-//!   holes and cut-outs the board solid could not take.
+//! * What is not in the file is named: a board or a mechanical part that cannot be read, the parts without a 3D model, the
+//!   holes and cut-outs the board solid could not take, the cables.
 //!
 //! Licence: MIT OR Apache-2.0.
 
@@ -18,12 +18,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use tr_3d::assembly::SystemInstance;
-use tr_3d::from_model::{export_system_step, ModelExportOptions, SystemBoardModel};
+use tr_3d::from_model::{
+    export_system_step, ModelExportOptions, SystemBoardModel, SystemPartModel,
+};
 use tr_3d::geom::{v3, Transform};
 use tr_3d::p21::StepFile;
 use tr_model::assembly::ROTATION_ONE;
 use tr_model::units::to_mm;
 
+use crate::assembly_cmds::AsmCmd;
 use crate::assembly_doc::{board_file, AssemblyDoc};
 use crate::assembly_job::{Done, ExportJob, CANCELLED};
 use crate::board_models::{without_text, BoardModels};
@@ -38,12 +41,26 @@ struct Entry {
     transform: Transform,
 }
 
+/// A mechanical part to export.
+#[derive(Debug, Clone)]
+struct PartEntry {
+    designator: String,
+    /// As the assembly names it.
+    file: String,
+    path: PathBuf,
+    colour: Option<[u8; 3]>,
+    transform: Transform,
+}
+
 /// Everything the worker needs; made from the open document, so the export is the assembly as it is on the screen.
 #[derive(Debug, Clone)]
 struct Plan {
     assembly: String,
     file: PathBuf,
     entries: Vec<Entry>,
+    parts: Vec<PartEntry>,
+    /// Cables of the assembly; they are not in the file.
+    cables: Vec<String>,
     /// Boards that were not read when the export started, and why.
     not_read: Vec<(String, String)>,
 }
@@ -59,6 +76,8 @@ pub struct StepDone {
     pub boards_left_out: usize,
     /// Parts without a 3D model, over all board entries.
     pub parts_without_model: usize,
+    /// Mechanical parts that are not in the file.
+    pub parts_left_out: usize,
     /// What else the writer left out or changed (holes, cut-outs, damaged models), over all board entries.
     pub warnings: usize,
     pub cancelled: bool,
@@ -89,6 +108,23 @@ fn plan(doc: &AssemblyDoc) -> Plan {
             .join("STEP")
             .join(format!("{stem}.step")),
         entries: vec![],
+        parts: doc
+            .part_rows()
+            .into_iter()
+            .filter_map(|id| asm.part(id))
+            .map(|p| PartEntry {
+                designator: p.designator.clone(),
+                file: p.file.clone(),
+                path: doc.project_path(&p.file),
+                colour: p.colour,
+                transform: placement(&p.transform),
+            })
+            .collect(),
+        cables: doc
+            .harness_rows()
+            .into_iter()
+            .filter_map(|id| Some(asm.harness(id)?.designator.clone()))
+            .collect(),
         not_read: vec![],
     };
     for b in doc.rows().into_iter().filter_map(|id| asm.board(id)) {
@@ -187,8 +223,44 @@ fn run(plan: &Plan, cancel: &Arc<AtomicBool>, say: &dyn Fn(String)) -> StepDone 
         let line = format!("[Error] STEP export of {}: {why}", plan.assembly);
         end(line, notes, false)
     };
-    if entries.is_empty() {
+    if entries.is_empty() && !(plan.entries.is_empty() && plan.not_read.is_empty()) {
         return nothing(notes, "no board could be read, no file written");
+    }
+    // every STEP file once
+    let mut files: BTreeMap<&Path, Result<Arc<StepFile>, String>> = BTreeMap::new();
+    let mut parts_left_out = 0usize;
+    let mut part_out = |notes: &mut Vec<String>, designator: &str, why: &str| {
+        parts_left_out += 1;
+        notes.push(format!(
+            "[Error] {designator}: mechanical part left out – {why}"
+        ));
+    };
+    let mut mechanical: Vec<&PartEntry> = vec![];
+    let mut models: Vec<SystemPartModel> = vec![];
+    for p in &plan.parts {
+        if stopped() {
+            return cancelled();
+        }
+        let read = files.entry(&p.path).or_insert_with(|| {
+            say(format!("reading {}", p.designator));
+            read_step(&p.path).map(Arc::new)
+        });
+        match read {
+            Ok(model) => {
+                mechanical.push(p);
+                models.push(SystemPartModel {
+                    name: p.designator.clone(),
+                    file: p.file.clone(),
+                    model: model.clone(),
+                    colour: p.colour.map(|c| c.map(|v| f64::from(v) / 255.0)),
+                    transform: p.transform,
+                });
+            }
+            Err(why) => part_out(&mut notes, &p.designator, why),
+        }
+    }
+    if entries.is_empty() && models.is_empty() {
+        return nothing(notes, "nothing could be read, no file written");
     }
     if stopped() {
         return cancelled();
@@ -218,6 +290,7 @@ fn run(plan: &Plan, cancel: &Arc<AtomicBool>, say: &dyn Fn(String)) -> StepDone 
             &plan.assembly,
             boards,
             &instances,
+            models,
             &ModelExportOptions::default(),
             &plan
                 .file
@@ -272,11 +345,32 @@ fn run(plan: &Plan, cancel: &Arc<AtomicBool>, say: &dyn Fn(String)) -> StepDone 
             }
         }
     }
-    let n = rep.placed;
+    let mut placed = 0usize;
+    for (p, done) in mechanical.iter().zip(&rep.parts) {
+        match done {
+            Err(why) => part_out(&mut notes, &p.designator, why),
+            Ok(said) => {
+                placed += 1;
+                warnings += said.len();
+                for n in said {
+                    notes.push(format!("[Warning] {}: {n}", p.designator));
+                }
+            }
+        }
+    }
+    if !plan.cables.is_empty() {
+        notes.push(format!(
+            "[Info] cables are not in the STEP file: {}",
+            plan.cables.join(", ")
+        ));
+    }
+    let mut what = count(rep.placed, "board");
+    if placed > 0 {
+        what.push_str(&format!(", {}", count(placed, "mechanical part")));
+    }
     let line = format!(
-        "STEP export of {}: {n} board{} → {} ({} ms)",
+        "STEP export of {}: {what} → {} ({} ms)",
         plan.assembly,
-        if n == 1 { "" } else { "s" },
         plan.file.display(),
         t0.elapsed().as_millis()
     );
@@ -286,9 +380,22 @@ fn run(plan: &Plan, cancel: &Arc<AtomicBool>, say: &dyn Fn(String)) -> StepDone 
         messages: notes,
         boards_left_out: left_out,
         parts_without_model: without,
+        parts_left_out,
         warnings,
         cancelled: false,
     }
+}
+
+fn count(n: usize, what: &str) -> String {
+    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
+}
+
+fn read_step(path: &Path) -> Result<StepFile, String> {
+    let raw = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    tr_3d::from_model::embedded_step(&raw)
+        .map_err(|e| e.to_string())
+        .and_then(|text| tr_3d::p21::parse(&text).map_err(|e| e.to_string()))
+        .map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// Most model files that are not on the computer, each named with its reason, per board.
@@ -367,7 +474,7 @@ impl crate::TracetiumApp {
         let Some(d) = self.assembly_docs.get_mut(key) else {
             return false;
         };
-        if d.export_job.is_some() || d.assembly().boards().next().is_none() {
+        if !AsmCmd::ExportStep.enabled(d) {
             return false;
         }
         let p = plan(d);
@@ -412,12 +519,17 @@ fn toast(r: &StepDone) -> Toast {
         };
         return Toast::new(text, kind).with_action("Show", ToastAction::ShowMessages);
     };
-    let count = |n: usize, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
     let mut text = String::from("Assembly STEP written");
     if r.boards_left_out > 0 {
         text.push_str(&format!(
             " · {} left out",
             count(r.boards_left_out, "board")
+        ));
+    }
+    if r.parts_left_out > 0 {
+        text.push_str(&format!(
+            " · {} left out",
+            count(r.parts_left_out, "mechanical part")
         ));
     }
     if r.parts_without_model > 0 {
@@ -429,7 +541,7 @@ fn toast(r: &StepDone) -> Toast {
     if r.warnings > 0 {
         text.push_str(&format!(" · {} in Messages", count(r.warnings, "warning")));
     }
-    let kind = if r.boards_left_out > 0 {
+    let kind = if r.boards_left_out + r.parts_left_out > 0 {
         ToastKind::Warning
     } else {
         ToastKind::Ok
@@ -466,6 +578,8 @@ mod tests {
                 board: "a.kicad_pcb".into(),
                 transform: Transform::IDENTITY,
             }],
+            parts: vec![],
+            cables: vec![],
             not_read: vec![],
         };
         let r = run(&plan, &Arc::new(AtomicBool::new(true)), &|_| {});

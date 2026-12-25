@@ -253,7 +253,7 @@ pub fn merge_graph(w: &mut Writer, src: &StepFile) -> HashMap<u64, u64> {
     map
 }
 
-fn rep_context_in(f: &StepFile, rep: u64) -> Option<u64> {
+pub(crate) fn rep_context_in(f: &StepFile, rep: u64) -> Option<u64> {
     match f.entities.get(&rep)? {
         Record::Simple(p) => p.params.get(2)?.as_ref_id(),
         Record::Complex(ps) => ps
@@ -281,11 +281,11 @@ fn push_rep_item(rec: &mut Record, item: u64) {
 
 /// Copy `src` into `w` with fresh ids (works in streaming mode: records are
 /// emitted once, already edited). An identity AXIS2_PLACEMENT_3D is added to
-/// the items of `root_rep`; returns (old→new id map, that placement's id).
+/// the items of every `root_reps`; returns (old→new id map, that placement's id).
 pub fn merge_graph_with_origin(
     w: &mut Writer,
     src: &StepFile,
-    root_rep: u64,
+    root_reps: &[u64],
 ) -> (HashMap<u64, u64>, u64) {
     let base = w.reserve(src.entities.len() as u64);
     let map: HashMap<u64, u64> = src
@@ -299,7 +299,7 @@ pub fn merge_graph_with_origin(
         let mut r = rec.clone();
         r.map_refs(&|x| *map.get(&x).unwrap_or(&DANGLING));
         unset_dangling(&mut r);
-        if *id == root_rep {
+        if root_reps.contains(id) {
             push_rep_item(&mut r, origin);
         }
         w.insert(map[id], r);
@@ -428,8 +428,8 @@ struct Shared {
     app: u64,
     ctx: u64,
     styles: Styles,
-    /// Model key → the product the model was written as.
-    merged: HashMap<String, ChildShape>,
+    /// Model key → the root products the model was written as (mostly one).
+    merged: HashMap<String, Vec<ChildShape>>,
     /// Model key → why the model is left out.
     rejected: HashMap<String, String>,
     /// Running number of the instances (NAUO ids).
@@ -613,85 +613,21 @@ fn write_board(
             );
             continue;
         };
-        if let Some(why) = shared.rejected.get(&pl.model) {
-            rep.skipped.push(pl.refdes.clone());
-            rep.warnings.push(format!("{}: {why}", pl.refdes));
-            continue;
-        }
-        let entry = match shared.merged.get(&pl.model) {
-            Some(e) => *e,
-            None => {
-                // one broken library model must not cost the whole board export, and
-                // copied verbatim it would break the board file for other readers
-                let (pruned, why) = match crate::vet::prune(model) {
-                    Ok(p) => (p, None),
-                    Err(e) => (None, Some(format!("model '{}' left out: {e}", pl.model))),
-                };
-                if let Some(p) = &pruned {
-                    rep.warnings.push(format!(
-                        "model '{}': {} damaged record(s) outside the shape removed ({} presentation) – first defect: {}",
-                        pl.model, p.removed, p.presentation_removed, p.first_defect
-                    ));
-                    rep.models_pruned += 1;
-                }
-                let model = pruned.as_ref().map(|p| &p.file).unwrap_or(model);
-                let roots = if why.is_none() {
-                    find_roots(model)
-                } else {
-                    vec![]
-                };
-                let why = why.or_else(|| {
-                    roots.is_empty().then(|| {
-                        ExportError::NoRootProduct {
-                            model: pl.model.clone(),
-                        }
-                        .to_string()
-                    })
-                });
-                if let Some(why) = why {
-                    rep.skipped.push(pl.refdes.clone());
-                    rep.warnings.push(format!("{}: {why}", pl.refdes));
-                    shared.rejected.insert(pl.model.clone(), why);
-                    continue;
-                }
-                let root = roots[0];
-                if roots.len() > 1 {
+        let entry = match merge_model(w, shared, &pl.model, model, rep) {
+            Ok((roots, new)) => {
+                if new && roots.len() > 1 {
                     rep.warnings.push(format!(
                         "model '{}': {} root products, using the first",
                         pl.model,
                         roots.len()
                     ));
                 }
-                match length_unit_mm(model) {
-                    Some(u) if (u - 1.0).abs() > 1e-12 => rep.warnings.push(format!(
-                        "model '{}': length unit is {u} mm (kept; the reader converts per context)",
-                        pl.model
-                    )),
-                    None => rep
-                        .warnings
-                        .push(format!("model '{}': length unit not recognised", pl.model)),
-                    _ => {}
-                }
-                if rep_context_in(model, root.rep).is_none() {
-                    rep.warnings.push(format!(
-                        "model '{}': root representation has no context",
-                        pl.model
-                    ));
-                }
-                let dangling = dangling_refs(model);
-                if dangling > 0 {
-                    rep.warnings.push(format!("model '{}': {dangling} reference(s) to missing entities written as unset ($)", pl.model));
-                }
-                let (map, origin) = merge_graph_with_origin(w, model, root.rep);
-                // find_roots only returns roots whose PD and representation exist
-                let e = ChildShape {
-                    pd: map[&root.pd],
-                    rep: map[&root.rep],
-                    origin,
-                };
-                rep.models_merged += 1;
-                shared.merged.insert(pl.model.clone(), e);
-                e
+                roots[0]
+            }
+            Err(why) => {
+                rep.skipped.push(pl.refdes.clone());
+                rep.warnings.push(format!("{}: {why}", pl.refdes));
+                continue;
             }
         };
         let t = pl.transform(board.thickness);
@@ -718,6 +654,87 @@ fn write_board(
     }
 }
 
+/// Writes the model `key` when the file does not have it yet. Returns its root products (at least one) and whether it
+/// was written now; `Err` = why the model cannot be in the file.
+fn merge_model(
+    w: &mut Writer,
+    shared: &mut Shared,
+    key: &str,
+    model: &StepFile,
+    rep: &mut ExportReport,
+) -> Result<(Vec<ChildShape>, bool), String> {
+    if let Some(why) = shared.rejected.get(key) {
+        return Err(why.clone());
+    }
+    if let Some(e) = shared.merged.get(key) {
+        return Ok((e.clone(), false));
+    }
+    // one broken library model must not cost the whole board export, and
+    // copied verbatim it would break the board file for other readers
+    let (pruned, why) = match crate::vet::prune(model) {
+        Ok(p) => (p, None),
+        Err(e) => (None, Some(format!("model '{key}' left out: {e}"))),
+    };
+    if let Some(p) = &pruned {
+        rep.warnings.push(format!(
+            "model '{key}': {} damaged record(s) outside the shape removed ({} presentation) – first defect: {}",
+            p.removed, p.presentation_removed, p.first_defect
+        ));
+        rep.models_pruned += 1;
+    }
+    let model = pruned.as_ref().map(|p| &p.file).unwrap_or(model);
+    let roots = if why.is_none() {
+        find_roots(model)
+    } else {
+        vec![]
+    };
+    let why = why.or_else(|| {
+        roots.is_empty().then(|| {
+            ExportError::NoRootProduct {
+                model: key.to_string(),
+            }
+            .to_string()
+        })
+    });
+    if let Some(why) = why {
+        shared.rejected.insert(key.to_string(), why.clone());
+        return Err(why);
+    }
+    match length_unit_mm(model) {
+        Some(u) if (u - 1.0).abs() > 1e-12 => rep.warnings.push(format!(
+            "model '{key}': length unit is {u} mm (kept; the reader converts per context)"
+        )),
+        None => rep
+            .warnings
+            .push(format!("model '{key}': length unit not recognised")),
+        _ => {}
+    }
+    if rep_context_in(model, roots[0].rep).is_none() {
+        rep.warnings
+            .push(format!("model '{key}': root representation has no context"));
+    }
+    let dangling = dangling_refs(model);
+    if dangling > 0 {
+        rep.warnings.push(format!(
+            "model '{key}': {dangling} reference(s) to missing entities written as unset ($)"
+        ));
+    }
+    let reps: Vec<u64> = roots.iter().map(|r| r.rep).collect();
+    let (map, origin) = merge_graph_with_origin(w, model, &reps);
+    // find_roots only returns roots whose PD and representation exist
+    let e: Vec<ChildShape> = roots
+        .iter()
+        .map(|root| ChildShape {
+            pd: map[&root.pd],
+            rep: map[&root.rep],
+            origin,
+        })
+        .collect();
+    rep.models_merged += 1;
+    shared.merged.insert(key.to_string(), e.clone());
+    Ok((e, true))
+}
+
 /// A board of a multi-board assembly ([`export_system_to`]).
 pub struct SystemBoard {
     /// Product name of the board with its parts.
@@ -737,6 +754,17 @@ pub struct SystemInstance {
     pub transform: Transform,
 }
 
+/// A mechanical part of the assembly that is on no board: a whole STEP model.
+#[derive(Clone, Debug)]
+pub struct SystemPart {
+    /// Instance name (the designator, `Chassis`).
+    pub name: String,
+    /// Key into the models.
+    pub model: String,
+    /// Model frame → assembly frame.
+    pub transform: Transform,
+}
+
 /// Result of [`export_system_to`].
 #[derive(Debug, Default, Clone)]
 pub struct SystemReport {
@@ -744,17 +772,23 @@ pub struct SystemReport {
     pub boards: Vec<Result<ExportReport, String>>,
     /// Boards placed in the file.
     pub placed: usize,
+    /// What happened to each mechanical part, in the order given: warnings about its model, or why it is left out.
+    pub parts: Vec<Result<Vec<String>, String>>,
     pub entities: usize,
     pub bytes: u64,
 }
 
 /// Several boards as one STEP file, two levels deep: the root product `name` holds one sub-assembly per
-/// [`SystemInstance`], and each of those the board solid and the component models of its board. A board placed
-/// more than once and a model used on several boards (same key in `models`) are written once.
+/// [`SystemInstance`], and each of those the board solid and the component models of its board. Beside them it
+/// holds the mechanical `parts`; a model with several root products gives one instance per root (`Chassis`,
+/// `Chassis (2)`). A board placed more than once and a model used in several places (same key in `models`) are
+/// written once.
+#[allow(clippy::too_many_arguments)]
 pub fn export_system_to(
     name: &str,
     boards: &[SystemBoard],
     instances: &[SystemInstance],
+    parts: &[SystemPart],
     models: &BTreeMap<String, StepFile>,
     file_name: &str,
     timestamp: &str,
@@ -764,9 +798,10 @@ pub fn export_system_to(
         .iter()
         .map(|b| crate::boardcheck::sanitize(&b.board))
         .collect();
-    if !instances
-        .iter()
-        .any(|i| checked.get(i.board).is_some_and(|c| c.is_ok()))
+    if parts.is_empty()
+        && !instances
+            .iter()
+            .any(|i| checked.get(i.board).is_some_and(|c| c.is_ok()))
     {
         let why = checked.iter().find_map(|c| c.as_ref().err());
         return Err(ExportError::BadBoard(why.map_or_else(
@@ -822,6 +857,25 @@ pub fn export_system_to(
         let (_, place) = instance(&mut w, root, child, &n.transform, &n.name, shared.seq);
         items.push(Param::Ref(place));
         report.placed += 1;
+    }
+    for p in parts {
+        let mut r = ExportReport::default();
+        let merged = match models.get(&p.model) {
+            Some(m) => merge_model(&mut w, &mut shared, &p.model, m, &mut r),
+            None => Err(format!("model '{}' not provided", p.model)),
+        };
+        report.parts.push(merged.map(|(roots, _)| {
+            for (i, child) in roots.into_iter().enumerate() {
+                let name = match i {
+                    0 => p.name.clone(),
+                    _ => format!("{} ({})", p.name, i + 1),
+                };
+                shared.seq += 1;
+                let (_, place) = instance(&mut w, root, child, &p.transform, &name, shared.seq);
+                items.push(Param::Ref(place));
+            }
+            r.warnings
+        }));
     }
     w.insert(
         rep,

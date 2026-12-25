@@ -10,10 +10,10 @@ use tr_ui::assembly_parts::Field;
 use tr_ui::TracetiumApp;
 
 /// A box of 1.6 × 0.8 × 0.45 mm, centred over the origin, standing on Z 0.
-const BOX: &[u8] = include_bytes!("../../../tr-io-refeda/src/sample_box.step");
+pub(super) const BOX: &[u8] = include_bytes!("../../../tr-io-refeda/src/sample_box.step");
 
 /// Two boards and the folder of the assembly with `parts/Case.step` in it.
-fn with_case(tag: &str) -> (TracetiumApp, String, [OurId; 2], PathBuf) {
+pub(super) fn with_case(tag: &str) -> (TracetiumApp, String, [OurId; 2], PathBuf) {
     let (app, k, b1, b2) = two_boards(tag);
     let dir = app.assembly_docs[&k].dir();
     std::fs::create_dir_all(dir.join("parts")).unwrap();
