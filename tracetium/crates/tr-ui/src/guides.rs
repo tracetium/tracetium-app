@@ -325,7 +325,7 @@ pub const GROUPS: &[Group] = &[
                         ),
                         s(
                             "For a cable between two boards select the connection, or both connectors. The command \
-                             makes a harness file with a wire for each pair of pins.",
+                             makes a harness file that joins the same pairs of pins.",
                             &["Assembly", "Connect with Harness"],
                         ),
                         s(
