@@ -6980,7 +6980,7 @@ impl TracetiumApp {
                     "2026-01-01T00:00:00",
                 ) {
                     Ok((text, rep)) => {
-                        // holes left out, damaged models; a model that is not there is named below
+                        // holes left out, damaged models; a model that is not there is named by `step_files` and below
                         let mut said: Vec<String> = rep.warnings;
                         said.retain(|w| !w.ends_with("' not provided"));
                         let more = said.len().saturating_sub(20);
