@@ -1,0 +1,49 @@
+# The timing_* tests (they assert on wall-clock time, Q-304, Q-516), one at a time on a machine of their own.
+# Own workflow and NOT a required check: a busy machine must not block or delay a merge. It runs after every change of
+# main, by hand, and on a pull request that changes how it runs. What these tests check besides the time has a test
+# without the prefix, which runs in the required job `test` of rust.yml.
+name: timing
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - .github/workflows/timing.yml
+      - tracetium/tools/ci_cargo_test.sh
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: timing-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}   # a started main run finishes, only the newest waits
+env:
+  # as in rust.yml: the build of its job `test` is restored from the cache
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: never
+jobs:
+  timing:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: tracetium
+    env:
+      GALLIUM_DRIVER: llvmpipe
+      LIBGL_ALWAYS_SOFTWARE: "1"
+      TR_PERF_SLACK: "2"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: disk – preinstalled toolchains this job does not use
+        working-directory: .
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+      - name: system libraries
+        run: sudo apt-get update -q && sudo apt-get install -y -q libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dri libgl1 libegl1 mesa-vulkan-drivers fontconfig fonts-dejavu-core fonts-liberation
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: tracetium
+          shared-key: test   # the cache of the job `test`, read only: a second one would push others out
+          save-if: false
+      - name: timing tests, one at a time
+        run: tools/ci_cargo_test.sh timing

@@ -535,9 +535,33 @@ fn the_strokes_of_a_thin_text_are_one_finding() {
         .unwrap();
     assert_eq!(s.errors, 2);
 }
+/// As many vias and copper tracks are read back from the files as the board has.
+fn assert_same_copper(read: &Board, board: &Board) {
+    let copper = |b: &Board| {
+        (b.tracks().iter())
+            .filter(|t| matches!(t.layer, Layer::Copper(_)))
+            .count()
+    };
+    assert_eq!(read.vias().len(), board.vias().len());
+    assert_eq!(copper(read), copper(board));
+}
+
+#[test]
+fn the_files_of_the_largest_synthetic_board_are_read_and_checked() {
+    let s = tr_geom::synth::generate(&tr_geom::synth::GenSpec::budget());
+    let profile = tr_check::dfm::bundled_profiles()
+        .into_iter()
+        .find(|p| p.id == "jlcpcb-4l")
+        .unwrap();
+    let fab = read_fab(&files_of(&s.board), 1_600 * UM).unwrap();
+    let r = run_fab(&fab, &profile, &AtomicBool::new(false), &mut |_| {});
+    assert!(!r.cancelled);
+    assert_same_copper(&fab.board, &s.board);
+}
+
 /// Budget: the files of the largest synthetic board are read and checked in under ten seconds (release build).
 #[test]
-fn budget_the_files_of_the_largest_synthetic_board() {
+fn timing_budget_the_files_of_the_largest_synthetic_board() {
     let s = tr_geom::synth::generate(&tr_geom::synth::GenSpec::budget());
     let files = files_of(&s.board);
     let profile = tr_check::dfm::bundled_profiles()
@@ -551,19 +575,7 @@ fn budget_the_files_of_the_largest_synthetic_board() {
     let secs = t.elapsed().as_secs_f64();
     println!("DFM of the files of the budget board: read {read:.2} s, total {secs:.2} s, {} errors, {} warnings", r.errors(), r.warnings());
     assert!(!r.cancelled);
-    assert_eq!(fab.board.vias().len(), s.board.vias().len());
-    assert_eq!(
-        fab.board
-            .tracks()
-            .iter()
-            .filter(|t| matches!(t.layer, Layer::Copper(_)))
-            .count(),
-        s.board
-            .tracks()
-            .iter()
-            .filter(|t| matches!(t.layer, Layer::Copper(_)))
-            .count()
-    );
+    assert_same_copper(&fab.board, &s.board);
     if !cfg!(debug_assertions) {
         assert!(secs < 10.0, "{secs:.2} s");
     }
