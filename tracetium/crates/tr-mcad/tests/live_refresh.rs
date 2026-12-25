@@ -1170,3 +1170,19 @@ fn a_file_outside_is_not_opened() {
         assert!(matches!(e, McadError::NotAllowed(_)), "{e}");
     }
 }
+
+/// A board outside the project folder is listed with its full path.
+#[test]
+fn a_board_listed_with_its_full_path_is_read() {
+    let (tmp, away) = (TempDir::new("full"), TempDir::new("full_away"));
+    let prj = write_sample_project(tmp.path()).unwrap();
+    let board = away.path().join("Demo.PcbDoc");
+    std::fs::rename(tmp.path().join("Demo.PcbDoc"), &board).unwrap();
+    let doc = board.to_string_lossy().into_owned();
+    let text = std::fs::read_to_string(&prj).unwrap();
+    let listed = text.replace("DocumentPath=Demo.PcbDoc", &format!("DocumentPath={doc}"));
+    assert_ne!(text, listed);
+    std::fs::write(&prj, listed).unwrap();
+    let s = ProjectSource::open(&prj).unwrap().load_snapshot().unwrap();
+    assert_eq!(s.boards.len(), 1);
+}

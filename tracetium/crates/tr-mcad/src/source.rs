@@ -414,7 +414,7 @@ impl ProjectSource {
                 let mut pcbdocs = Vec::new();
                 for doc in &prj.documents {
                     let rel = doc.path.replace('\\', "/");
-                    let full = dir.join(rel.split('/').collect::<PathBuf>());
+                    let full = listed_file(&dir, &doc.path);
                     match doc.kind {
                         DocKind::Pcb => pcbdocs.push((rel, full)),
                         DocKind::Library
@@ -805,6 +805,15 @@ fn is_board_source(path: &Path) -> bool {
     )
 }
 
+/// The file of the document `doc` as a project in `dir` lists it: below or beside it, or with its full path.
+fn listed_file(dir: &Path, doc: &str) -> PathBuf {
+    if Path::new(doc).is_absolute() {
+        return PathBuf::from(doc);
+    }
+    doc.split(['/', '\\'])
+        .fold(dir.to_path_buf(), |p, s| p.join(s))
+}
+
 /// The warning about the board `path` that is not in the snapshot.
 fn board_left_out(board_id: &str, path: &Path, e: &McadError) -> McadWarning {
     McadWarning {
@@ -838,8 +847,8 @@ fn assembly_file_boards(
                 .project
                 .split('/')
                 .fold(dir.to_path_buf(), |p, s| p.join(s));
-            let folder = project.parent().unwrap_or(Path::new("")).to_path_buf();
-            let file = b.board.split(['/', '\\']).fold(folder, |p, s| p.join(s));
+            let folder = project.parent().unwrap_or(Path::new(""));
+            let file = listed_file(folder, &b.board);
             let t = &b.transform;
             let row = |i: usize| {
                 let r = t.rotation[i].map(|v| v as f64 / tr_model::assembly::ROTATION_ONE as f64);
