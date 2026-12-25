@@ -1,0 +1,181 @@
+{
+  "format": 1,
+  "revision": 1,
+  "groups": [
+    {
+      "title": "First steps",
+      "guides": [
+        {
+          "title": "Open a project",
+          "action": "open_project",
+          "steps": [
+            {"text": "Choose a project file (.PrjPcb or .kicad_pro).", "menu": ["File", "Open Project…"]},
+            {"text": "Double-click a sheet or a board in the Projects panel to open it."},
+            {"text": "The Start page lists the projects you used last.", "menu": ["View", "Home"]}
+          ]
+        },
+        {
+          "title": "Create a project",
+          "action": "new_project",
+          "steps": [
+            {"text": "Name the project and choose its folder.", "menu": ["File", "New", "Project…"]},
+            {"text": "Add a schematic sheet, a board or a library: right-click the project in the Projects panel and choose Add New to Project."}
+          ]
+        },
+        {
+          "title": "Find a command, a part or a net",
+          "steps": [
+            {"text": "Press Ctrl+Shift+P, or click the search field at the top right, and type a part of the name."}
+          ]
+        },
+        {
+          "title": "Bring back a closed panel",
+          "steps": [
+            {"text": "The project tree:", "menu": ["View", "Panels › Projects"]},
+            {"text": "The values of the selected object:", "menu": ["View", "Panels › Properties"]},
+            {"text": "Results, warnings and errors:", "menu": ["View", "Panels › Messages"]},
+            {"text": "Everything back in its first place:", "menu": ["View", "Reset Layout"]}
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Schematic",
+      "guides": [
+        {
+          "title": "Place parts and connect them",
+          "needs": "sheet",
+          "steps": [
+            {"text": "Pick a part from a library and click where it goes.", "menu": ["Place", "Part…  P, P"]},
+            {"text": "Draw wires from pin to pin.", "menu": ["Place", "Wire  P, W"]},
+            {"text": "Give a wire a net name.", "menu": ["Place", "Net Label  P, N"]},
+            {"text": "Place a supply or ground symbol.", "menu": ["Place", "Power Port  P, O"]},
+            {"text": "Esc ends a command."}
+          ]
+        },
+        {
+          "title": "Number the parts",
+          "needs": "sheet",
+          "steps": [
+            {"text": "Gives R?, C? and the others their numbers.", "menu": ["Tools", "Annotation", "Annotate Schematics…"]}
+          ]
+        },
+        {
+          "title": "Check the schematic",
+          "needs": "sheet",
+          "steps": [
+            {"text": "The findings are listed in the Messages panel.", "menu": ["Project", "Validate PCB Project"]}
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Board",
+      "guides": [
+        {
+          "title": "Bring the schematic to the board",
+          "needs": "board",
+          "steps": [
+            {"text": "Lists what differs between the schematics and the board.", "menu": ["Design", "Update PCB Document"]},
+            {"text": "In that window press Validate Changes, then Execute Changes."}
+          ]
+        },
+        {
+          "title": "Set the board shape, layers and rules",
+          "needs": "board",
+          "steps": [
+            {"text": "Click the corners of the board outline.", "menu": ["Design", "Board Shape", "Redefine Board Shape  D, S, R"]},
+            {"text": "Copper and insulation layers:", "menu": ["Design", "Layer Stack Manager…"]},
+            {"text": "Clearances, widths and the other design rules:", "menu": ["Design", "Rules…"]}
+          ]
+        },
+        {
+          "title": "Route tracks and pour copper",
+          "needs": "board",
+          "steps": [
+            {"text": "Click a pad and lead the track.", "menu": ["Place", "Interactive Routing  Ctrl+W"]},
+            {"text": "Click the corners of a copper area.", "menu": ["Place", "Polygon Pour  P, G"]},
+            {"text": "Pour all copper areas again after a change.", "menu": ["Tools", "Polygon Pours", "Repour All"]}
+          ]
+        },
+        {
+          "title": "Look at the board and measure",
+          "needs": "board",
+          "steps": [
+            {"text": "The board in 3D:", "menu": ["View", "3D Layout Mode  3"]},
+            {"text": "Back to the flat view:", "menu": ["View", "2D Layout Mode  2"]},
+            {"text": "Which layers are shown and in which colours:", "menu": ["View", "View Configuration…  L"]},
+            {"text": "The distance between two points:", "menu": ["Reports", "Measure Distance  Ctrl+M"]}
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Check and produce",
+      "guides": [
+        {
+          "title": "Check the board",
+          "needs": "board",
+          "steps": [
+            {"text": "Checks the design rules. Violations are marked on the board and listed in Messages.", "menu": ["Tools", "Design Rule Check…"]},
+            {"text": "Checks whether a PCB maker's process can build the board.", "menu": ["Tools", "DFM Check…"]}
+          ]
+        },
+        {
+          "title": "Make the production files",
+          "needs": "board",
+          "steps": [
+            {"text": "Gerber and drill files:", "menu": ["File", "Fabrication Outputs", "Gerber Files + NC Drill"]},
+            {"text": "Positions of the parts:", "menu": ["File", "Assembly Outputs", "Pick and Place File"]},
+            {"text": "The list of parts to buy:", "menu": ["Reports", "Bill of Materials"]},
+            {"text": "All of it in one package for a PCB maker:", "menu": ["File", "Fabrication Outputs", "Order PCB…"]}
+          ]
+        },
+        {
+          "title": "Print the design to PDF",
+          "needs": "project",
+          "steps": [
+            {"text": "Every sheet and the board in one PDF file.", "menu": ["File", "Smart PDF…"]}
+          ]
+        }
+      ]
+    },
+    {
+      "title": "More",
+      "guides": [
+        {
+          "title": "Connect several boards",
+          "needs": "assembly",
+          "action": "new_assembly",
+          "steps": [
+            {"text": "Create an assembly. It holds the boards of several projects and the connections between them.", "menu": ["File", "New", "Multi-board Assembly…"]},
+            {"text": "Add the project of each board, one after another. Board projects are only read.", "menu": ["Assembly", "Add Board Project…"]},
+            {"text": "Choose the connectors of the boards. The likely ones are ticked and each says why; correct the ticks and press Import. Show all components also offers a motor or a battery.", "menu": ["Assembly", "Import Connectors…"]},
+            {"text": "Join the connectors: in the block view drag one onto the other. Or select both in the Connectors table (Ctrl+click the second one).", "menu": ["Assembly", "Connect Direct"]},
+            {"text": "Click the connection to see its pin map. Pins with the same number are joined at first; a list in the column Pin B changes a pair."},
+            {"text": "Check the connectors, the pins and the joined nets. A double-click on a line in Messages shows the place.", "menu": ["Assembly", "Check Assembly"]},
+            {"text": "Choose Show: 3D above the document to see the boards in space. Select a board: this command puts it where its connectors plug into the board it is connected to.", "menu": ["Assembly", "Put on Connected Board"]},
+            {"text": "Correct the distance in Z, or set the whole placement of a board joined by a cable.", "menu": ["Assembly", "Board Placement…"]},
+            {"text": "To change a board, select it and open its project; after saving it, Reload Boards brings the change into the assembly.", "menu": ["Assembly", "Open Board Project"]}
+          ]
+        },
+        {
+          "title": "Look at an assembly",
+          "needs": "assembly",
+          "steps": [
+            {"text": "Click the tab of an open assembly. The keys are the ones of a board."},
+            {"text": "The boards as blocks, their connections as lines:", "menu": ["View", "Block View  2"]},
+            {"text": "The boards placed in space:", "menu": ["View", "3D  3"]}
+          ]
+        },
+        {
+          "title": "Let an AI assistant work in Tracetium",
+          "action": "assistant_guide",
+          "steps": [
+            {"text": "Shows the setup texts, ready to copy.", "menu": ["Help", "Connect an AI Assistant (MCP)…"]}
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -24,6 +24,11 @@ tr-io-refeda = { version = "0.8.0", path = "../tr-io-refeda" }
 tr-render = { version = "0.8.0", path = "../tr-render" }
 tr-out = { path = "../tr-out" }
 tr-route = { path = "../tr-route" }
+# Help › Quick Guides…: the newest texts of the guides from the web site (src/web_guides.rs), the only connection the
+# program makes. HTTPS in Rust alone: the usual TLS providers (ring, aws-lc-rs) build C code, this one does not. It has
+# had no audit, which is acceptable only because nothing secret is sent and the answer is read as untrusted text.
+ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+rustls-rustcrypto = "=0.1.0-pre.0"
 
 # native open dialog (MIT; Windows IFileDialog, macOS NSOpenPanel – no C/C++ build). Not on Linux / BSD: its portal
 # backend starts a helper program when no portal answers (audit F-E03) – src/portal.rs talks to the portal itself.
