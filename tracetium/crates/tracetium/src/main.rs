@@ -46,6 +46,7 @@ mod nofocus;
 mod portal;
 mod smoke;
 mod ui_driver;
+mod web_guides;
 
 use smoke::Smoke;
 use std::time::Instant;
@@ -932,6 +933,15 @@ fn main() -> eframe::Result {
     let own_window = !mcp && !test_window && project_arg.is_none() && link_arg.is_none();
     if own_window || driver.as_ref().is_some_and(|d| d.name.starts_with("tour")) {
         app.first_start_tour();
+    }
+    // the guides window may read newer texts from the web: only in a person's own window, never for an assistant
+    // (docs/mcp.md: no network), a test or --smoke
+    if !mcp && !test_window {
+        let config_dir = app.config_dir.clone();
+        app.guides
+            .load_from_web(web_guides::fetch, config_dir.as_deref());
+    } else if driver.as_ref().is_some_and(|d| d.name.starts_with("tour")) {
+        app.guides.load_from_web(web_guides::stand_in, None);
     }
     app.file_picker = Some(native_open_dialog);
     let folder_picker: tr_ui::FilePicker = if driver.is_some() {

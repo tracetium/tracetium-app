@@ -6348,7 +6348,11 @@ impl TracetiumApp {
 
     /// The quick guides and the welcome tour, with what their buttons ask for.
     fn help_windows(&mut self, ctx: &egui::Context) {
-        match guides::window(ctx, &mut self.guides) {
+        let asked = guides::window(ctx, &mut self.guides);
+        if let Some(e) = asked.error {
+            self.messages.push(e);
+        }
+        match asked.action {
             Some(guides::GuideAction::OpenProject) => {
                 if self.file_picker.is_some() {
                     self.pick_pending = true;
