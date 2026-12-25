@@ -27,12 +27,14 @@ pub enum Needs {
     Project,
     Sheet,
     Board,
+    /// A guide that begins with an empty window and makes an assembly: its later steps work on that assembly.
+    Assembly,
 }
 
 impl Needs {
     fn note(self) -> Option<&'static str> {
         match self {
-            Needs::Nothing => None,
+            Needs::Nothing | Needs::Assembly => None,
             Needs::Project => Some("Open a project first."),
             Needs::Sheet => Some("Open a schematic sheet first: double-click it in Projects."),
             Needs::Board => Some("Open a board first: double-click it in Projects."),
@@ -294,11 +296,49 @@ pub const GROUPS: &[Group] = &[
             with(
                 g(
                     "Connect several boards",
-                    Needs::Nothing,
-                    &[s(
-                        "An assembly holds the boards of several projects and the connections between them.",
-                        &["File", "New", "Multi-board Assembly…"],
-                    )],
+                    Needs::Assembly,
+                    &[
+                        s(
+                            "Create an assembly. It holds the boards of several projects and the connections between \
+                             them.",
+                            &["File", "New", "Multi-board Assembly…"],
+                        ),
+                        s(
+                            "Add the project of each board, one after another. Board projects are only read.",
+                            &["Assembly", "Add Board Project…"],
+                        ),
+                        s(
+                            "Choose the connectors of the boards. The likely ones are ticked and each says why; \
+                             correct the ticks and press Import. Show all components also \
+                             offers a motor or a battery.",
+                            &["Assembly", "Import Connectors…"],
+                        ),
+                        s(
+                            "Join the connectors: in the block view drag one onto the other. Or select both in the \
+                             Connectors table (Ctrl+click the second one).",
+                            &["Assembly", "Connect Direct"],
+                        ),
+                        s(
+                            "Click the connection to see its pin map. Pins with the same number are joined at first; \
+                             a list in the column Pin B changes a pair.",
+                            &[],
+                        ),
+                        s(
+                            "Check the connectors, the pins and the joined nets. A double-click on a line in Messages \
+                             shows the place.",
+                            &["Assembly", "Check Assembly"],
+                        ),
+                        s(
+                            "Choose Show: 3D above the document to see the boards in space. Select a board and set \
+                             where it stands.",
+                            &["Assembly", "Board Placement…"],
+                        ),
+                        s(
+                            "To change a board, select it and open its project; after saving it, Reload Boards \
+                             brings the change into the assembly.",
+                            &["Assembly", "Open Board Project"],
+                        ),
+                    ],
                 ),
                 GuideAction::NewAssembly,
             ),

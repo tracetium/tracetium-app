@@ -283,8 +283,8 @@ fn the_prepared_assembly_has_exactly_one_finding_of_each_kind_read_from_its_file
         texts(&s["connectors"], "status"),
         [
             "ok",
-            // the second reference to J2 was made by designator: the board knows the component's key
-            "changed on the board (its source key is known now) – Reload Boards updates it",
+            // the second reference to J2 was made by designator: nothing changed on the board
+            "ok",
             "ok",
             "ok",
             "ok",

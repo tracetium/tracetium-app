@@ -23,6 +23,7 @@ mod assembly_canvas;
 mod assembly_check;
 mod assembly_connect;
 mod assembly_doc;
+mod assembly_open_board;
 mod assembly_props;
 mod assembly_step;
 mod auto_junctions_ui;

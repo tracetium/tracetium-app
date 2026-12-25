@@ -45,7 +45,10 @@ pub const NONE_FOCUSED: &str = "Click the tab of the assembly first";
 use tr_edit::assembly::AssemblyEditor;
 use tr_model::assembly::{pin_order, Assembly, ConnectionKind, ConnectorRef};
 use tr_model::assembly_check as check;
-use tr_model::assembly_link::{self as link, BoardComponent, CandidateRule};
+use tr_model::assembly_connector;
+use tr_model::assembly_link::{self as link, BoardComponent};
+
+pub use crate::assembly_import::{import_dialog, ImportDialog, ImportGroup, ImportRow};
 use tr_model::our_id::{IdSource, OurId};
 use tr_model::sch::DocKind;
 
@@ -156,7 +159,7 @@ pub struct PinRow {
     pub a_known: bool,
 }
 
-fn pins_text(n: usize) -> String {
+pub(crate) fn pins_text(n: usize) -> String {
     if n == 1 {
         "1 pin".into()
     } else {
@@ -601,12 +604,12 @@ impl AssemblyDoc {
                             let mut scratch = (*stored).clone();
                             match scratch.set_state(&x.state) {
                                 Ok(()) if scratch == **stored => ConnectorStatus::Ok,
-                                _ => ConnectorStatus::Changed(
-                                    x.notes
-                                        .first()
-                                        .cloned()
-                                        .unwrap_or_else(|| "its source key is known now".into()),
-                                ),
+                                // no note: the file has no source key yet, on the board nothing changed
+                                _ => x
+                                    .notes
+                                    .first()
+                                    .cloned()
+                                    .map_or(ConnectorStatus::Ok, ConnectorStatus::Changed),
                             }
                         };
                         out.insert(x.connector, st);
@@ -976,30 +979,40 @@ impl AssemblyDoc {
                     rule: None,
                     error: None,
                     rows: Vec::new(),
+                    others: Vec::new(),
                 };
                 match self.board_read(id) {
                     Ok(r) => {
                         let c = link::connector_candidates(&r.components);
                         let refs = self.connectors_of(id);
                         g.rule = Some(c.rule);
-                        g.rows = c
-                            .list
-                            .iter()
-                            .map(|component| {
-                                let known = refs.iter().any(|x| {
-                                    link::is_referenced_by(
-                                        component,
-                                        &x.designator,
-                                        x.source_key.as_deref(),
-                                    )
-                                });
-                                ImportRow {
-                                    component: (*component).clone(),
-                                    ticked: !known && c.rule == CandidateRule::System,
-                                    known,
-                                }
-                            })
-                            .collect();
+                        let offered =
+                            |x: &BoardComponent| c.list.iter().any(|o| std::ptr::eq(*o, x));
+                        let row = |component: &BoardComponent| {
+                            let known = refs.iter().any(|x| {
+                                link::is_referenced_by(
+                                    component,
+                                    &x.designator,
+                                    x.source_key.as_deref(),
+                                )
+                            });
+                            let reason = assembly_connector::reason(component);
+                            ImportRow {
+                                component: component.clone(),
+                                // once a board has connectors here, the ones left out were left out on purpose
+                                ticked: !known
+                                    && offered(component)
+                                    && (component.system_connector
+                                        || refs.is_empty() && reason.likely()),
+                                known,
+                                reason,
+                            }
+                        };
+                        let (rows, others): (Vec<_>, Vec<_>) =
+                            r.components.iter().partition(|x| offered(x));
+                        g.rows = rows.into_iter().map(row).collect();
+                        let with_pins = others.into_iter().filter(|x| !x.pins.is_empty());
+                        g.others = with_pins.map(row).collect();
                     }
                     Err(e) => g.error = Some(e),
                 }
@@ -1009,6 +1022,8 @@ impl AssemblyDoc {
         ImportDialog {
             key: key.to_string(),
             groups,
+            show_all: false,
+            find: String::new(),
         }
     }
 
@@ -1412,6 +1427,8 @@ pub enum MenuCmd {
     /// A click on a check mark: finding number n of the last check is shown in Messages (its row selected) and
     /// its row of the assembly is selected, as a double-click on that Messages row does.
     ShowFinding(usize),
+    /// Open Board Project on a board entry: its project becomes the open one, with that board in front.
+    OpenBoard(OurId),
 }
 
 /// Draws the document. `keys` = this document has the keyboard (its tab is the focused one).
@@ -1622,17 +1639,26 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut AssemblyDoc, keys: bool) -> Vec<DocReply>
                                         out.push(DocReply::Menu(MenuCmd::Placement));
                                         ui.close();
                                     }
+                                    let c = crate::assembly_cmds::AsmCmd::OpenBoard;
+                                    if ui.button(c.label()).on_hover_text(c.hover()).clicked() {
+                                        out.push(DocReply::Menu(MenuCmd::OpenBoard(*id)));
+                                        ui.close();
+                                    }
                                 });
                             }
                             // the project file name; the full path and the stored text in the hover (Q-298)
                             let st = doc.status(*id);
                             let name = project_file(&b.project);
-                            let cell = if st.is_ok() {
-                                ui.label(name)
+                            let hover = doc.project_hover(*id);
+                            if st.is_ok() {
+                                let hover = format!("{hover}\nClick to open this project");
+                                if ui.link(name).on_hover_text(hover).clicked() {
+                                    out.push(DocReply::Menu(MenuCmd::OpenBoard(*id)));
+                                }
                             } else {
                                 ui.colored_label(ui.visuals().error_fg_color, name)
-                            };
-                            cell.on_hover_text(doc.project_hover(*id));
+                                    .on_hover_text(hover);
+                            }
                             ui.label(&b.board);
                             if st.is_ok() {
                                 ui.label(st.text());
@@ -1689,6 +1715,7 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut AssemblyDoc, keys: bool) -> Vec<DocReply>
     }
     for act in acts {
         match act {
+            Act::Import => out.push(DocReply::Menu(MenuCmd::ImportConnectors)),
             Act::Connector(id, add) => doc.select_connector(id, add),
             Act::Connection(id) => doc.select_connection(id),
             Act::SystemNet(name) => {
@@ -1775,6 +1802,8 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut AssemblyDoc, keys: bool) -> Vec<DocReply>
 
 /// What a click in the Connectors / Connections / pin map tables asks for.
 enum Act {
+    /// The + Import Connectors… button of the empty Connectors table.
+    Import,
     /// A connector row (`true` = Ctrl / Shift held: add to / take out of the selection).
     Connector(OurId, bool),
     Connection(OurId),
@@ -1799,6 +1828,16 @@ fn connector_tables(ui: &mut egui::Ui, doc: &AssemblyDoc, acts: &mut Vec<Act>) {
     ui.strong(format!("Connectors ({})", rows.len()));
     if rows.is_empty() {
         ui.label("No connectors yet – Assembly › Import Connectors… reads them from the boards.");
+        let import = ui
+            .add_enabled(
+                asm.boards().next().is_some(),
+                egui::Button::new("+ Import Connectors…"),
+            )
+            .on_hover_text("Choose the connectors of the boards; the likely ones are ticked")
+            .on_disabled_hover_text("Add a board first");
+        if import.clicked() {
+            acts.push(Act::Import);
+        }
     } else {
         egui::Grid::new("assembly_connectors")
             .striped(true)
@@ -1844,7 +1883,8 @@ fn connector_tables(ui: &mut egui::Ui, doc: &AssemblyDoc, acts: &mut Vec<Act>) {
     ui.strong(format!("Connections ({})", rows.len()));
     if rows.is_empty() {
         ui.label(
-            "No connections yet – select two connectors (Ctrl+click adds the second), then Assembly › Connect Direct.",
+            "No connections yet – drag one connector onto another in the block view, or select two connectors here (Ctrl+click \
+             adds the second), then Assembly › Connect Direct.",
         );
         return;
     }
@@ -2024,142 +2064,6 @@ fn system_nets_table(
                 ui.end_row();
             }
         });
-}
-
-/// One candidate of the Import Connectors window.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ImportRow {
-    pub component: BoardComponent,
-    pub ticked: bool,
-    /// Already a connector of the assembly (shown greyed, never imported twice).
-    pub known: bool,
-}
-
-/// The candidates of one board entry.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ImportGroup {
-    pub board: OurId,
-    pub designator: String,
-    /// Why these components are offered (`None` when the board was not read).
-    pub rule: Option<CandidateRule>,
-    /// Why the board was not read.
-    pub error: Option<String>,
-    pub rows: Vec<ImportRow>,
-}
-
-/// Assembly › Import Connectors… (spec §5.3, §7c.2): per board entry the components its board marks as connectors
-/// (parameter System = Connector; all ticked) or – when it marks none – the components whose designator starts
-/// with J, P, X or CN and a digit (none ticked).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ImportDialog {
-    /// The assembly the connectors are imported into (key of its tab).
-    pub key: String,
-    pub groups: Vec<ImportGroup>,
-}
-
-impl ImportDialog {
-    /// The ticked components per board entry (boards without a ticked one left out).
-    pub fn picks(&self) -> Vec<(OurId, Vec<BoardComponent>)> {
-        self.groups
-            .iter()
-            .filter_map(|g| {
-                let v: Vec<BoardComponent> = g
-                    .rows
-                    .iter()
-                    .filter(|r| r.ticked && !r.known)
-                    .map(|r| r.component.clone())
-                    .collect();
-                (!v.is_empty()).then_some((g.board, v))
-            })
-            .collect()
-    }
-
-    /// Ticks (or unticks) the candidate `designator` of the board entry shown as `board`; false when it is not
-    /// offered or already a connector.
-    pub fn tick(&mut self, board: &str, designator: &str, on: bool) -> bool {
-        self.groups
-            .iter_mut()
-            .filter(|g| g.designator == board)
-            .flat_map(|g| g.rows.iter_mut())
-            .find(|r| r.component.designator == designator && !r.known)
-            .map(|r| r.ticked = on)
-            .is_some()
-    }
-}
-
-/// Draws the Import Connectors window; the ticked components when Import was pressed. `open` turns false on
-/// Cancel / × / Esc.
-pub fn import_dialog(
-    ctx: &egui::Context,
-    d: &mut ImportDialog,
-    open: &mut bool,
-) -> Option<Vec<(OurId, Vec<BoardComponent>)>> {
-    let mut go = false;
-    let mut cancel = false;
-    let dlg = crate::dialog_window(ctx, "Import Connectors")
-        .open(open)
-        .collapsible(false)
-        .resizable(false)
-        .show(ctx, |ui| {
-            if d.groups.is_empty() {
-                ui.label("The assembly has no boards yet – add one with Add Board Project….");
-            }
-            egui::ScrollArea::vertical()
-                .id_salt("assembly_import_list")
-                .max_height(360.0)
-                .show(ui, |ui| {
-                    for g in &mut d.groups {
-                        let why = match g.rule {
-                            Some(CandidateRule::System) => {
-                                "components marked System = Connector".to_string()
-                            }
-                            Some(CandidateRule::Prefix) => {
-                                "no component is marked as a connector; designators J, P, X, CN offered"
-                                    .to_string()
-                            }
-                            None => "board not read".to_string(),
-                        };
-                        ui.strong(format!("{} – {why}", g.designator));
-                        if let Some(e) = &g.error {
-                            ui.colored_label(ui.visuals().error_fg_color, e);
-                        } else if g.rows.is_empty() {
-                            ui.weak("(no connector candidates)");
-                        }
-                        for r in &mut g.rows {
-                            let mut text = format!(
-                                "{}:{} – {}",
-                                g.designator,
-                                r.component.designator,
-                                pins_text(r.component.pins.len())
-                            );
-                            if r.known {
-                                text.push_str(" (already a connector)");
-                                let mut off = false;
-                                ui.add_enabled(false, egui::Checkbox::new(&mut off, text));
-                            } else {
-                                ui.checkbox(&mut r.ticked, text);
-                            }
-                        }
-                        ui.add_space(6.0);
-                    }
-                });
-            let any = !d.picks().is_empty();
-            ui.horizontal(|ui| {
-                go = ui
-                    .add_enabled(any, egui::Button::new("Import"))
-                    .on_disabled_hover_text("Tick a connector first")
-                    .clicked();
-                cancel = ui.button("Cancel").clicked();
-            });
-        });
-    crate::esc_closes(ctx, &dlg, open);
-    if cancel {
-        *open = false;
-    }
-    if !go || !*open {
-        return None;
-    }
-    Some(d.picks())
 }
 
 /// Whether the file name ends like a board project we read (`.PrjPcb` / `.kicad_pro`, any case).

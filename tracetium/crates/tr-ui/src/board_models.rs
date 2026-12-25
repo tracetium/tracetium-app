@@ -59,6 +59,7 @@ impl Source {
                 Source::File(f) => format!("{}: {e}", f.path.display()),
                 _ => e.to_string(),
             })?;
+        crate::view3d::linear_colours(&mut mesh);
         if mesh.colors.len() != mesh.positions.len() {
             mesh.paint([0.45, 0.45, 0.48]);
         }

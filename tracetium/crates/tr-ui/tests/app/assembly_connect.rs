@@ -263,7 +263,7 @@ fn connectors_imported_connected_and_the_pin_map_edited() {
     h.get_by_label("Import Connectors…").click();
     h.run_steps(10);
 
-    // Import Connectors: MB1 marks its connectors (ticked), MB2 marks none – J / P / X / CN offered, not ticked
+    // Import Connectors: MB1 marks its connectors (ticked), MB2 marks none – the likely ones ticked
     {
         let d = h.state().assembly_import.as_ref().expect("the window");
         let seen: Vec<(String, Offered)> = d
@@ -292,9 +292,9 @@ fn connectors_imported_connected_and_the_pin_map_edited() {
                 (
                     "MB2".to_string(),
                     vec![
-                        ("J3".to_string(), false, false),
-                        ("J4".to_string(), false, false),
-                        ("P2".to_string(), false, false)
+                        ("J3".to_string(), true, false),
+                        ("J4".to_string(), true, false),
+                        ("P2".to_string(), true, false)
                     ]
                 ),
             ]
@@ -307,6 +307,12 @@ fn connectors_imported_connected_and_the_pin_map_edited() {
         .query_by_label_contains("MB2 – no component is marked as a connector")
         .is_some());
     assert!(h.query_by_label("MB1:J2 – 1 pin").is_some());
+    assert!(h.query_by_label("5 of 5 ticked").is_some());
+    let because = "header (footprint name)";
+    assert_eq!(h.query_all_by_label(because).count(), 3, "each says why");
+    h.get_by_label("Untick all of MB2").click();
+    h.run_steps(5);
+    assert!(h.query_by_label("2 of 5 ticked").is_some());
     h.get_by_label("MB2:J3 – 3 pins").click();
     h.run_steps(5);
     h.get_by_label("Import").click();
@@ -525,6 +531,7 @@ fn reload_follows_a_renamed_connector_and_keeps_a_deleted_one() {
     {
         let d = app.assembly_import.as_mut().unwrap();
         assert!(d.tick("MB2", "J3", true));
+        assert!(d.tick("MB2", "J4", false));
         assert!(d.tick("MB2", "P2", true));
         assert!(!d.tick("MB2", "JP1", true), "not a connector designator");
         assert!(!d.tick("MB2", "PS1", true));
@@ -831,9 +838,7 @@ fn the_mbconnect_script_sequence_on_its_install_fixtures() {
         .query_by_label("MB1 – components marked System = Connector")
         .is_some());
     assert!(h
-        .query_by_label(
-            "MB2 – no component is marked as a connector; designators J, P, X, CN offered"
-        )
+        .query_by_label("MB2 – no component is marked as a connector; the likely ones are ticked")
         .is_some());
     assert!(h.query_by_label("MB1:J1 – 3 pins").is_some());
     assert!(h.query_by_label("MB2:J2 – 2 pins").is_some());
@@ -841,7 +846,7 @@ fn the_mbconnect_script_sequence_on_its_install_fixtures() {
         h.query_by_label_contains("MB1:U1").is_none(),
         "U1 is no connector"
     );
-    h.get_by_label("MB2:J1 – 3 pins").click();
+    h.get_by_label("MB2:J2 – 2 pins").click();
     h.run_steps(5);
     h.get_by_label("Import").click();
     h.run_steps(10);
@@ -928,5 +933,67 @@ fn the_mbconnect_script_sequence_on_its_install_fixtures() {
         "opening writes nothing"
     );
     assert_eq!(fixture_bytes(), before, "the board projects are only read");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A new user on boards that mark no connector: the likely ones are ticked, a board without any says what to do.
+#[test]
+fn unclear_parts_stay_unticked_and_a_board_without_connectors_says_what_to_do() {
+    let dir = temp("likely");
+    let fp = |designator, key| Fp {
+        designator,
+        key: Some(key),
+        system: false,
+        pins: MAIN_PINS,
+    };
+    let main = board_project(&dir, "Main", &[fp("J1", "/a1"), fp("X1", "/a2")]);
+    // X1 gets a crystal footprint, the rest of the synthetic board stays
+    let file = main.with_extension("kicad_pcb");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let at = text.rfind("syn:Header").unwrap();
+    let crystal = format!("{}syn:Crystal_SMD{}", &text[..at], &text[at + 10..]);
+    std::fs::write(&file, crystal).unwrap();
+    let bare = board_project(&dir, "Bare", &[fp("U1", "/b1")]);
+    let mut app = TracetiumApp::new();
+    let k = app.new_assembly(&dir, "Sys").unwrap();
+    app.assembly_add_board(&k, &main, None).unwrap();
+    app.assembly_add_board(&k, &bare, None).unwrap();
+    let mut h = harness(app);
+    // the empty Connectors table has the button that fills it
+    h.get_by_label("+ Import Connectors…").click();
+    h.run_steps(10);
+    let d = h.state().assembly_import.as_ref().expect("the window");
+    let ticks: Vec<bool> = d.groups[0].rows.iter().map(|r| r.ticked).collect();
+    assert_eq!(ticks, [true, false]);
+    assert!(h
+        .query_by_label("looks like a crystal (footprint name)")
+        .is_some());
+    assert!(h
+        .query_by_label_contains("No component has the designator of a connector")
+        .is_some());
+    assert_eq!(connectors(h.state(), &k).len(), 0, "nothing before Import");
+    // a cable that ends on a part which is no connector: Show all components, find it, tick it
+    assert!(h.query_by_label("MB2:U1 – 3 pins").is_none());
+    h.get_by_label("Show all components").click();
+    h.run_steps(5);
+    assert!(h.query_by_label("MB2:U1 – 3 pins").is_some());
+    h.state_mut().assembly_import.as_mut().unwrap().find = "zz".into();
+    h.run_steps(5);
+    assert!(h.query_by_label("MB2:U1 – 3 pins").is_none());
+    h.state_mut().assembly_import.as_mut().unwrap().find = "u1".into();
+    h.run_steps(5);
+    h.get_by_label("MB2:U1 – 3 pins").click();
+    h.run_steps(5);
+    h.get_by_label("Show all components").click();
+    h.run_steps(5);
+    assert!(
+        h.query_by_label("MB2:U1 – 3 pins").is_some(),
+        "a ticked one stays in sight"
+    );
+    assert!(h.query_by_label("2 of 3 ticked").is_some());
+    h.get_by_label("Import").click();
+    h.run_steps(10);
+    let names: Vec<String> = connectors(h.state(), &k).into_iter().map(|c| c.0).collect();
+    assert_eq!(names, ["MB1:J1", "MB2:U1"]);
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -15,6 +15,8 @@ pub mod assembly_3d;
 pub mod assembly_canvas;
 pub mod assembly_cmds;
 pub mod assembly_doc;
+pub mod assembly_import;
+mod assembly_open_board;
 pub mod assembly_props;
 pub mod assembly_step;
 pub mod autosave;
@@ -15331,7 +15333,7 @@ impl Viewer<'_> {
         let size = ui.available_size();
         let (resp, painter) = ui.allocate_painter(size, egui::Sense::click_and_drag());
         let rect = resp.rect;
-        painter.rect_filled(rect, 0.0, tr_render::palette::PCB_BG);
+        painter.rect_filled(rect, 0.0, tr_render::palette::VIEW3D_BG);
         let Some(scene) = v3.scene.clone() else {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(50));
@@ -15378,7 +15380,7 @@ impl Viewer<'_> {
                     &cam,
                     rect,
                     ui.ctx().pixels_per_point(),
-                    tr_render::palette::PCB_BG,
+                    tr_render::palette::VIEW3D_BG,
                 );
                 painter.image(
                     tex,
