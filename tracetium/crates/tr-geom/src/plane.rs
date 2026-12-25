@@ -30,6 +30,7 @@ use crate::board::{GeomBoard, Kind, Obj, Part};
 use crate::boolean::{self, Shapes};
 use crate::index::{LayerId, LayerMask, ObjId, Placement, SpatialIndex};
 use crate::model::{poly_of, ring_of};
+use crate::range::{bounded_gap, grown_ring};
 use crate::shape::*;
 use std::collections::HashMap;
 use tr_model::rules::{resolve, ObjCtx};
@@ -171,7 +172,7 @@ pub fn relief_cut(
             rot_deg: a,
             corner: Corner::Sharp,
         };
-        spokes.extend(boolean::to_polys(&r, tol, false));
+        spokes.extend(boolean::grown_polys(&r, tol, false));
     }
     boolean::difference(&ring, &spokes)
 }
@@ -242,6 +243,21 @@ impl PlaneRelief {
     }
 }
 
+/// `c` with its lengths as [`bounded_gap`] allows them.
+fn bounded(mut c: tr_model::PlaneConnection) -> tr_model::PlaneConnection {
+    c.expansion = bounded_gap(c.expansion);
+    if let ConnectStyle::Relief {
+        conductor_width,
+        air_gap,
+        ..
+    } = &mut c.style
+    {
+        *conductor_width = bounded_gap(*conductor_width);
+        *air_gap = bounded_gap(*air_gap);
+    }
+    c
+}
+
 /// [`cut_of`] plus the relief it makes (same-net `Relief` drills).
 pub fn cut_info(
     b: &Board,
@@ -277,6 +293,7 @@ pub fn cut_info(
                     (v.net, b.plane_connection_via(v))
                 }
             };
+            let conn = bounded(conn);
             let connected = plated && onet.is_some() && onet == net;
             match (connected, conn.style) {
                 (true, ConnectStyle::Direct) => return None,
@@ -323,7 +340,12 @@ pub fn cut_info(
                 }
                 _ => {
                     return Some((
-                        boolean::inflated(&hole, plane_clearance(b, onet, layer), tol, true),
+                        boolean::inflated(
+                            &hole,
+                            bounded_gap(plane_clearance(b, onet, layer)),
+                            tol,
+                            true,
+                        ),
                         None,
                     ))
                 }
@@ -431,14 +453,14 @@ pub fn plane_edge_distance(b: &Board, layer: LayerId, tol: Coord) -> Coord {
 /// ignores the `BoardOutlineClearance` rule (bare pull-back plus the slack),
 /// see [`crate::model::PLANE_EDGE_RULE`].
 pub fn plane_edge_distance_rule(b: &Board, layer: LayerId, tol: Coord, rule: bool) -> Coord {
-    let pull = b.stackup().plane_pullback(layer);
+    let pull = bounded_gap(b.stackup().plane_pullback(layer));
     let gap = if rule {
-        crate::model::edge_clearance_for(
+        bounded_gap(crate::model::edge_clearance_for(
             b,
             plane_net_of(b, layer),
             Layer::Copper(layer),
             Some("Polygon"),
-        )
+        ))
     } else {
         0
     };
@@ -926,7 +948,6 @@ impl PlaneLayer {
                         c.y + (s * uy + w * ux).round() as Coord,
                     )
                 };
-                let q = |s: f64, w: f64| boolean::ip(qp(s, w));
                 if fast {
                     // no copper in the (2-grid-unit grown) channel: empty overlay
                     let g2 = (2 * boolean::GRID) as f64;
@@ -944,8 +965,8 @@ impl PlaneLayer {
                         continue;
                     }
                 }
-                let channel: Shapes =
-                    vec![vec![vec![q(0.0, -hw), q(len, -hw), q(len, hw), q(0.0, hw)]]];
+                let channel = [qp(0.0, -hw), qp(len, -hw), qp(len, hw), qp(0.0, hw)];
+                let channel: Shapes = vec![vec![grown_ring(channel.to_vec())]];
                 let pieces = boolean::intersection(&copper, &channel);
                 let ok = pieces.iter().any(|sh| {
                     let d: Vec<f64> = sh

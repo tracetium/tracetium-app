@@ -592,6 +592,7 @@ pub fn rect_shapes(b: BBox) -> Shapes {
 /// within `cl` of the subject lies in `qbb` and the result is exact there –
 /// a tile no longer offsets a whole board-sized fill.
 pub(crate) fn obstacle(part: &crate::board::Part, cl: Coord, tol: Coord, qbb: BBox) -> Shapes {
+    let cl = crate::range::bounded_gap(cl);
     let cb = part.core.core_bbox();
     let inside = cb.min.x >= qbb.min.x
         && cb.min.y >= qbb.min.y
@@ -613,6 +614,7 @@ pub(crate) fn obstacle(part: &crate::board::Part, cl: Coord, tol: Coord, qbb: BB
 /// text frame (square corners), not a rounded offset. `None` for every other
 /// part. Corners rounded outward (+1 nm) so the hole contains the true one.
 pub fn text_box_obstacle(o: &Obj, part: &crate::board::Part, cl: Coord) -> Option<Shapes> {
+    let cl = crate::range::bounded_gap(cl);
     let r = text_box_ring(o, part)?;
     let d = cl.max(0) as f64 + 1.0;
     let n = r.len();
@@ -633,7 +635,7 @@ pub fn text_box_obstacle(o: &Obj, part: &crate::board::Part, cl: Coord) -> Optio
         .collect();
     Some(boolean::to_polys(
         &Shape::Polygon(crate::shape::Poly {
-            outer: grown,
+            outer: crate::range::clip_ring(grown),
             holes: vec![],
         }),
         UM,
@@ -3639,7 +3641,7 @@ fn relief_obstacle(
         let q =
             |p: Pt, sx: f64, sy: f64| Pt::new(p.x + sx.round() as Coord, p.y + sy.round() as Coord);
         let rect = [q(s, -nx, -ny), q(e, -nx, -ny), q(e, nx, ny), q(s, nx, ny)];
-        ov.add_contour(&ring_of(&rect), ShapeType::Clip);
+        ov.add_contour(&crate::range::grown_ring(rect.to_vec()), ShapeType::Clip);
     }
     ov.overlay(OverlayRule::Difference, FillRule::NonZero)
 }
@@ -3669,7 +3671,7 @@ pub(crate) fn relief_ring(
                 } else {
                     0
                 };
-            boolean::to_polys(
+            boolean::grown_polys(
                 &Shape::Rect {
                     c: *c,
                     hx: hx + d,

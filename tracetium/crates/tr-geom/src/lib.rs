@@ -31,6 +31,7 @@ pub mod pour;
 mod pour_edge;
 mod pour_kinds;
 pub mod prof;
+mod range;
 pub mod ratsnest;
 pub mod routed;
 pub mod shape;
