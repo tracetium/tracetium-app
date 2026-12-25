@@ -79,6 +79,8 @@ pub struct DfmRun {
     profile: Profile,
     /// The checked snapshot (texts of the result refer to it).
     board: Arc<tr_model::Board>,
+    /// Set when the board was read again while the check ran.
+    pub(crate) moved: Vec<Arc<crate::new_ids::NewIds>>,
 }
 
 impl DfmRun {
@@ -357,6 +359,7 @@ impl TracetiumApp {
         profile_id: &str,
         folder: Option<&str>,
     ) -> Result<(), String> {
+        self.follow_moved_ids();
         self.dfm_cancel();
         let (profiles, problems) = self.dfm_profiles();
         let Some(profile) = profiles.into_iter().find(|p| p.id == profile_id) else {
@@ -436,6 +439,7 @@ impl TracetiumApp {
             started: std::time::Instant::now(),
             profile,
             board,
+            moved: Vec::new(),
         });
         Ok(())
     }
@@ -486,6 +490,7 @@ impl TracetiumApp {
     }
 
     fn dfm_take(&mut self, block: bool) {
+        self.follow_moved_ids();
         let Some(run) = self.dfm_run.as_ref() else {
             return;
         };
@@ -502,7 +507,10 @@ impl TracetiumApp {
                 }
                 let ms = run.started.elapsed().as_secs_f64() * 1000.0;
                 match fab {
-                    None => self.dfm_finish(&run.doc, &run.board, run.profile, res, ms),
+                    None => {
+                        self.dfm_finish(&run.doc, &run.board, run.profile, res, ms);
+                        self.finished_follows(crate::new_ids::Finished::Dfm, &run.doc, &run.moved);
+                    }
                     Some((board, src)) => {
                         self.dfm_finish_with(&run.doc, &board, run.profile, res, ms, Some(src))
                     }
