@@ -369,6 +369,19 @@ savedel_ok = (sorted(x.split("|")[1] for x in _sd) == sorted(_sd_want) and len(_
               and _sd_one("|RECORD=41|", "|Name=Rule|", "|OwnerIndex=13|"))
 sheets_ok = sheets_ok and usd.get("ok") is True and usd.get("steps_done") == usd.get("steps_total") and savedel_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and usd.get(\"ok\") is True and usd.get(\"steps_done\") == usd.get(\"steps_total\") and savedel_ok")
+# Q-235: the preset -5 points down, the smallest sheet symbol keeps its first corner, Space turned the sample's symbol
+upsh = json.load(open(os.path.join(sys.argv[6], "ui_script_portsheet.json")))
+_pt = open(os.path.join(sys.argv[6], "sample_portsheet", "Top.SchDoc"), "rb").read()
+_pt = [m.group().decode("latin-1") + "|" for m in _re.finditer(rb"\|RECORD=[^\x00]*", _pt)]
+def _pt_one(rec, *keys):
+    return sum(1 for x in _pt if x.startswith(rec) and all(k in x for k in keys)) == 1
+portsheet_ok = (_pt_one("|RECORD=17|", "|Text=-5|", "|Style=2|", "|Orientation=3|")
+                and _pt_one("|RECORD=15|", "|Location.X=600|", "|Location.Y=350|", "|XSize=10|", "|YSize=10|")
+                and _pt_one("|RECORD=15|", "|XSize=100|", "|YSize=200|")
+                and _pt_one("|RECORD=16|", "|Name=IN_POS|", "|Side=3|", "|DistanceFromTop=8|")
+                and _pt_one("|RECORD=16|", "|Name=LIN_TX|", "|Side=2|", "|DistanceFromTop=2|"))
+sheets_ok = sheets_ok and upsh.get("ok") is True and upsh.get("steps_done") == upsh.get("steps_total") and portsheet_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and upsh.get(\"ok\") is True and upsh.get(\"steps_done\") == upsh.get(\"steps_total\") and portsheet_ok")
 # Q-362: after File › Save As the board carries its new name at once - the ODB++ job is board2.tgz, not demo.tgz
 usn = json.load(open(os.path.join(sys.argv[6], "ui_script_saveasname.json")))
 _sn_dir = os.path.join(sys.argv[6], "sample_saveasname", "Project Outputs for Demo", "ODB")
