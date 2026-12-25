@@ -464,7 +464,8 @@ type Drawn = (u8, f32, [egui::Pos2; 3], [egui::Color32; 3]);
 /// The triangles [`paint`] draws, back to front. A scene of several placed boards ([`Scene3d::parts`]) is drawn
 /// board by board, the board whose centre is farther from the viewer first, each in the order of a single board
 /// about its own top-side direction (boards that run through each other are not sorted triangle by triangle –
-/// the GPU path with its depth buffer is exact). What can be seen through comes after everything else.
+/// the GPU path with its depth buffer is exact). What can be seen through comes after everything else, the part
+/// that reaches nearest to the viewer last: a part around another one is drawn over it.
 fn draw_order(scene: &Scene3d, cam: &Camera, rect: egui::Rect) -> Vec<Drawn> {
     let mut order: Vec<Drawn> = Vec::with_capacity(scene.tris.len());
     if scene.parts.is_empty() {
@@ -474,7 +475,18 @@ fn draw_order(scene: &Scene3d, cam: &Camera, rect: egui::Rect) -> Vec<Drawn> {
     let mut parts: Vec<(f32, &Part)> = scene
         .parts
         .iter()
-        .map(|p| (cam.view(p.center)[2], p))
+        .map(|p| {
+            let end = p.end.min(scene.tris.len());
+            let corners = scene.tris[p.start.min(end)..end].iter().flat_map(|t| t.p);
+            let depth = if p.alpha < 1.0 {
+                corners
+                    .map(|p| cam.view(p)[2])
+                    .fold(f32::NEG_INFINITY, f32::max)
+            } else {
+                cam.view(p.center)[2]
+            };
+            (depth, p)
+        })
         .collect();
     let clear = |p: &Part| p.alpha < 1.0;
     parts.sort_by(|a, b| clear(a.1).cmp(&clear(b.1)).then(a.0.total_cmp(&b.0)));
@@ -800,6 +812,39 @@ mod tests {
                 .map(|d| (d.0, d.1, d.3))
                 .collect();
             assert_eq!(a, b);
+        }
+    }
+
+    #[test]
+    fn a_part_around_another_one_is_drawn_after_it() {
+        // both can be seen through; the middle of the inner one is nearer to the viewer than that of the outer one
+        let tri = |z: f32, x: f32| Tri {
+            p: [[0.0, 0.0, z], [10.0, 0.0, z], [0.0, 10.0, z]],
+            color: [x, 0.0, 0.0],
+            group: TOP_ART,
+            n: FLAT,
+        };
+        for swap in [false, true] {
+            let mut parts = vec![vec![tri(0.0, 1.0), tri(3.0, 1.0)], vec![tri(2.5, 0.2)]];
+            if swap {
+                parts.reverse();
+            }
+            let mut s = Scene3d::default();
+            for tris in &parts {
+                let start = s.tris.len();
+                s.tris.extend(tris);
+                s.parts.push(Part {
+                    start,
+                    end: s.tris.len(),
+                    normal: [0.0, 0.0, 1.0],
+                    center: [5.0, 5.0, if tris.len() == 2 { 1.5 } else { 2.5 }],
+                    alpha: 0.5,
+                });
+            }
+            s.finish();
+            let o = draw_order(&s, &Camera::fit(&s, rect()), rect());
+            let red: Vec<u8> = o.iter().map(|d| d.3[0].r()).collect();
+            assert!(red[0] < red[1] && red[1] == red[2], "{red:?}");
         }
     }
 

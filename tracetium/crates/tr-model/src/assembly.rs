@@ -207,7 +207,7 @@ pub fn check_origin(origin: [Coord; 3]) -> Result<(), String> {
         .iter()
         .any(|v| v.unsigned_abs() > PLACEMENT_LIMIT as u64)
     {
-        return Err("a board is placed within ±10 000 mm of the assembly's origin".to_string());
+        return Err("it has to be placed within ±10 000 mm of the assembly's origin".to_string());
     }
     Ok(())
 }
