@@ -147,7 +147,7 @@ class Dialog:
         return 0 if self.answer else 1
 
 
-design = types.SimpleNamespace(rootComponent=Component(), snapshots=Snapshots())
+design = types.SimpleNamespace(rootComponent=Component(), snapshots=Snapshots(), designType="with history")
 panel = types.SimpleNamespace(controls=Definitions())
 ui = types.SimpleNamespace(
     activeCommand="SelectCommand",
@@ -185,6 +185,7 @@ adsk.core.Application = types.SimpleNamespace(get=lambda: app)
 adsk.core.Matrix3D = types.SimpleNamespace(create=Matrix)
 adsk.core.DialogResults = types.SimpleNamespace(DialogOK=0)
 adsk.fusion.Design = types.SimpleNamespace(cast=lambda product: product)
+adsk.fusion.DesignTypes = types.SimpleNamespace(ParametricDesignType="with history")
 sys.modules.update({"adsk": adsk, "adsk.core": adsk.core, "adsk.fusion": adsk.fusion})
 # the add-in runs from a copy: it keeps its settings beside itself
 shutil.copytree(pathlib.Path(__file__).parent / "tracetium_fusion_live", WORK / "addin" / "tracetium_fusion_live")
@@ -291,6 +292,41 @@ wait(lambda: len(imports) == 3)
 assert imports[-1] == "board_MB2.step"
 assert boards() == first
 assert first["MB2"].component.occurrences.count == 1
+
+# saved while another workspace is in front: taken when the design is back
+app.activeProduct = None
+write_board(56)
+time.sleep(2)
+events[addin.EVENT].fire()
+app.activeProduct = design
+wait(lambda: len(imports) == 4)
+
+# saved while the first snapshot after Update runs, by a board file the add-in does not watch yet
+real = core.take_snapshot
+
+
+def saved_meanwhile(*args):
+    snapshot = real(*args)
+    core.take_snapshot = real
+    write_board(57)
+    return snapshot
+
+
+core.take_snapshot = saved_meanwhile
+press("TracetiumUpdateBoards")
+wait(lambda: len(imports) == 5)
+assert "57." in first["MB2"].component.occurrences.item(0).text
+
+# a board that cannot be read stays and is named, the other one is still followed
+good = OTHER.read_text(encoding="utf-8")
+OTHER.write_text("(kicad_pcb", encoding="utf-8")
+wait(lambda: ui.said)
+assert "Board MB2: " in ui.said.pop()
+assert boards() == first
+OTHER.write_text(good, encoding="utf-8")
+time.sleep(1)
+imports.clear()
+imports.extend(["earlier"] * 3)
 
 # a file that cannot be read is reported once and the boards stay; the next good save is taken
 ASSEMBLY.write_text("{", encoding="utf-8")

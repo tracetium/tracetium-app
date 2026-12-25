@@ -85,9 +85,20 @@ class Link:
             except Exception:  # the thread must live on; the text reaches the user
                 news = core.LinkError(traceback.format_exc(limit=1))
             if news is not None:
+                self.empty()  # an older one is of no use any more
                 self.found.put(news)
             if not self.found.empty():
                 app.fireCustomEvent(EVENT, "")
+        self.empty()
+
+    def empty(self):
+        while True:
+            try:
+                news = self.found.get_nowait()
+            except queue.Empty:
+                return
+            if isinstance(news, dict):
+                core.remove_folder(news["folder"])
 
     def show_active(self):
         """Follows the project of the design in front."""
@@ -109,23 +120,19 @@ class OnSnapshot(adsk.core.CustomEventHandler):
         # a command in progress is the user's: the worker fires again in a moment
         if ui.activeCommand != "SelectCommand":
             return
-        latest = None
-        while True:
-            try:
-                news = link.found.get_nowait()
-            except queue.Empty:
-                break
-            if isinstance(latest, dict):
-                core.remove_folder(latest["folder"])
-            latest = news
-        if latest is None:
+        # another workspace, such as Manufacture, is in front: wait until the design is back
+        design = active_design()
+        if not design:
+            return
+        try:
+            latest = link.found.get_nowait()
+        except queue.Empty:
             return
         if isinstance(latest, core.LinkError):
             ui.messageBox("The linked Tracetium boards were not updated:\n{}".format(latest))
             return
         try:
-            design = active_design()
-            if design and linked_project(design) == latest["project"]:
+            if linked_project(design) == latest["project"]:
                 show(design, latest)
         finally:
             core.remove_folder(latest["folder"])
@@ -192,35 +199,46 @@ def fill(design, occurrence, board):
 
 
 def show(design, snapshot):
-    """Makes the boards in the design the boards of the snapshot. A board that did not change is not touched."""
+    """Makes the boards in the design the boards of the snapshot. A board that did not change is not touched; what
+    goes wrong with one board does not keep the others from being updated."""
     want = core.boards_of(snapshot)
+    unusable = core.unusable_boards(snapshot)
     there = board_occurrences(design)
     have = {i: {"shape": stored(o, "shape"), "place": stored(o, "place")} for i, o in there.items()}
     done = []
-    for what, name in core.steps(have, want):
-        if what == "remove":
-            there[name].deleteMe()
-        elif what == "add":
-            board = want[name]
-            o = design.rootComponent.occurrences.addNewComponent(matrix(board["place"]))
-            o.component.name = "Board " + name
-            o.attributes.add(GROUP, "board", name)
-            o.attributes.add(GROUP, "place", board["place"])
-            fill(design, o, board)
-        elif what == "shape":
-            fill(design, there[name], want[name])
-        else:
-            there[name].transform2 = matrix(want[name]["place"])
-            there[name].attributes.add(GROUP, "place", want[name]["place"])
-            # a moved occurrence of a parametric design jumps back unless its position is captured
-            if design.snapshots.hasPendingSnapshot:
-                design.snapshots.add()
-        done.append("{} {}".format(what, name))
+    failed = ["Board {}: {}".format(name, why) for name, why in unusable.items()]
+    for what, name in core.steps(have, want, unusable):
+        try:
+            change(design, there.get(name), what, name, want.get(name))
+            done.append("{} {}".format(what, name))
+        except Exception as e:  # Fusion raises RuntimeError, whatever the reason
+            failed.append("Board {}: {}".format(name, e))
     if done:
         log("{}: {}".format(snapshot["name"], ", ".join(done)))
         for name, board in want.items():
             for w in board["warnings"]:
                 log("{}: {}".format(name, w))
+    if failed:
+        ui.messageBox("Some linked Tracetium boards were not updated:\n" + "\n".join(failed))
+
+
+def change(design, occurrence, what, name, board):
+    if what == "remove":
+        occurrence.deleteMe()
+    elif what == "add":
+        o = design.rootComponent.occurrences.addNewComponent(matrix(board["place"]))
+        o.component.name = "Board " + name
+        o.attributes.add(GROUP, "board", name)
+        o.attributes.add(GROUP, "place", board["place"])
+        fill(design, o, board)
+    elif what == "shape":
+        fill(design, occurrence, board)
+    else:
+        occurrence.transform2 = matrix(board["place"])
+        occurrence.attributes.add(GROUP, "place", board["place"])
+        # a moved occurrence of a design with history jumps back unless its position is captured
+        if design.designType == adsk.fusion.DesignTypes.ParametricDesignType and design.snapshots.hasPendingSnapshot:
+            design.snapshots.add()
 
 
 def choose_file(title, filters, folder=None):
@@ -308,11 +326,8 @@ def finish():
     global link
     if link:
         link.stopping.set()
+        # a program that still runs is not waited for; the worker removes its folder when it ends
         link.thread.join(5)
-        while not link.found.empty():
-            news = link.found.get_nowait()
-            if isinstance(news, dict):
-                core.remove_folder(news["folder"])
         link = None
     for event, handler in handlers:
         event.remove(handler)

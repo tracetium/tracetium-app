@@ -29,9 +29,11 @@ After you save in Tracetium the design follows within a few seconds:
 
 - A board moved in the assembly moves in Fusion. Nothing is imported again.
 - A board with another outline, hole, part or model is replaced inside its component `Board <name>`. The component
-  stays; joints to faces inside the old board have to be set again.
+  stays; joints to faces inside the old board have to be set again, and anything you added inside that component is
+  removed with the old board. Put your own parts beside it.
 - A board removed from the assembly is removed. Boards that did not change are not touched.
-- While a Fusion command is open, the update waits until you finish it.
+- While a Fusion command is open, or another workspace than Design, the update waits until you are back.
+- A board whose file cannot be read stays as it was, and a message names it. The others are updated.
 
 What was updated, and models that are missing, is written to Fusion's Text Commands window. If a file cannot be read, one
 message says so and the boards stay as they were.

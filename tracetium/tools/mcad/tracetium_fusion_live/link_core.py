@@ -9,10 +9,12 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 
 POLL_SECONDS = 1.0
 RETRY_SECONDS = 10.0
 RUN_SECONDS = 300
+CLOCK_SECONDS = 2  # file systems and file servers do not keep the time of this computer exactly
 PROJECT_FILTER = (
     "Tracetium boards (*.TrMbd;*.PrjPcb;*.PcbDoc;*.kicad_pro;*.kicad_pcb)"
     ";;All files (*.*)"
@@ -71,7 +73,10 @@ def boards_of(snapshot):
     placement of the board in the assembly."""
     boards = {}
     for b in snapshot["boards"]:
-        path = os.path.join(snapshot["folder"], snapshot["files"]["board:" + b["board_id"]])
+        name = snapshot["files"].get("board:" + b["board_id"])
+        if name is None:
+            continue  # see unusable_boards
+        path = os.path.join(snapshot["folder"], name)
         with open(path, "rb") as f:
             shape = hashlib.sha256(f.read()).hexdigest()
         boards[b["board_id"]] = {
@@ -83,9 +88,21 @@ def boards_of(snapshot):
     return boards
 
 
-def steps(have, want):
-    """What makes the boards `have` (`{board_id: {"shape", "place"}}`) the boards `want`, as (what, board_id)."""
-    out = [("remove", i) for i in have if i not in want]
+def unusable_boards(snapshot):
+    """`{board_id: why}`: boards of the project that cannot be read now, or have no shape."""
+    out = {
+        w["board_id"]: w["message"] for w in snapshot["warnings"] if w["kind"] == "unreadable_board" and w["board_id"]
+    }
+    for b in snapshot["boards"]:
+        if "board:" + b["board_id"] not in snapshot["files"]:
+            out[b["board_id"]] = "; ".join(w["message"] for w in b["warnings"]) or "no STEP file"
+    return out
+
+
+def steps(have, want, keep=()):
+    """What makes the boards `have` (`{board_id: {"shape", "place"}}`) the boards `want`, as (what, board_id). The
+    boards `keep` stay as they are."""
+    out = [("remove", i) for i in have if i not in want and i not in keep]
     for i, b in want.items():
         if i not in have:
             out.append(("add", i))
@@ -153,6 +170,7 @@ class Follower:
             self._waiting = state
             return None
         self._waiting = None
+        started = time.time() - CLOCK_SECONDS
         folder = tempfile.mkdtemp(prefix="tracetium-link-")
         try:
             snapshot = take_snapshot(program, project, folder)
@@ -163,11 +181,18 @@ class Follower:
             self._seen = (target, state)
             return (e if isinstance(e, LinkError) else LinkError(str(e))) if first else None
         self._retry_at = 0.0
-        # `state` is from before the run: a file saved during it is seen as changed at the next look
-        before = {p: s for p, *s in state}
+        # a file saved during the run is seen as changed at the next look: of the files known before by their state
+        # from before the run, of the others by their time
+        before = {p: (size, saved) for p, size, saved in state}
         self._watched = snapshot["watched_files"]
-        after = file_state(self._watched)
-        self._seen = (target, [(p, *before.get(p, s)) for p, *s in after])
+        seen = []
+        for p, size, saved in file_state(self._watched):
+            if p in before:
+                size, saved = before[p]
+            elif saved is not None and saved >= started * 1e9:
+                size, saved = None, None
+            seen.append((p, size, saved))
+        self._seen = (target, seen)
         snapshot["project"] = project
         return snapshot
 
