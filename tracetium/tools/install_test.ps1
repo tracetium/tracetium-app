@@ -2527,7 +2527,8 @@ $q053PolyopsOk = $polyopsPolys -and (($polyopsRegions -join ",") -eq "1,1,1,1") 
 $sheetsOk = $sheetsOk -and $q053PolyopsOk; Note-Sheets 'install_test.ps1:1684 $sheetsOk = $sheetsOk -and $q053PolyopsOk'
 Write-Host "Q-053 polyops $($uq53p.ok) $($uq53p.steps_done) / $($uq53p.steps_total) $polyopsPolys $($polyopsRegions -join ',')"
 # QUEUE Q-520: regionarc - an arc on a copper region with a hole: both region streams of the saved board hold the region
-# on TOP with one hole (the u16 eight bytes before the text), without arcs, its outline as more than 20 corners
+# on TOP with one hole (the u16 eight bytes before the text); its outline has more than 20 corners in Regions6 and one arc
+# (first byte of a 37-byte corner) in ShapeBasedRegions6
 $ura520 = Read-Json (Join-Path $Out "ui_script_regionarc.json")
 $ra520Doc = Join-Path (Join-Path $Out "sample_regionarc") "Demo.PcbDoc"
 $ra520Saved = @()
@@ -2536,8 +2537,15 @@ foreach ($ra520s in @("Regions6/Data", "ShapeBasedRegions6/Data")) {
   $ra520t = [System.Text.Encoding]::GetEncoding(28591).GetString($ra520b)
   foreach ($ra520m in [regex]::Matches($ra520t, 'V7_LAYER=TOP\|[^\x00]*')) {
     if ($ra520b[$ra520m.Index - 8] -ne 1) { continue }
-    $ra520n = [System.BitConverter]::ToUInt32($ra520b, $ra520m.Index + $ra520m.Length + 1)
-    $ra520Saved += ($ra520m.Value.Contains('|ISSHAPEBASED=FALSE') -and ($ra520n -gt 20))
+    $ra520r = $ra520m.Index + $ra520m.Length + 1
+    $ra520n = [System.BitConverter]::ToUInt32($ra520b, $ra520r)
+    $ra520ring = $ra520n -gt 20
+    if ($ra520s -like "Shape*") {
+      $ra520arcs = 0
+      for ($ra520k = 0; $ra520k -lt $ra520n; $ra520k++) { if ($ra520b[$ra520r + 4 + 37 * $ra520k] -eq 1) { $ra520arcs++ } }
+      $ra520ring = $ra520arcs -eq 1
+    }
+    $ra520Saved += ($ra520m.Value.Contains('|ISSHAPEBASED=TRUE') -and $ra520ring)
   }
 }
 $regionarcOk = (($ra520Saved -join ',') -eq 'True,True') -and ($ura520.ok -eq $true) -and ($ura520.steps_done -eq $ura520.steps_total)

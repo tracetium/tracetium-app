@@ -411,22 +411,18 @@ fn new_fill_record(
     Ok(out)
 }
 
-/// The rings of a region record: outer clockwise + holes counter-clockwise as plain f64 rings (`Regions6`) or, when
-/// `shape_based`, the outer ring as (n + 1) 37-byte line vertices and the holes in the plain form.
-/// Why a free region's shape cannot be written in a form RefEDA stores (None = it can). RefEDA 26 measured (Q-143,
-/// refeda-session Item 6h): holes are plain point lists in both region streams (no arc vertices), and a region with a
-/// hole is never shape-based – its outline is stored flattened (`ISSHAPEBASED=FALSE`; adding a hole to an arc region
-/// flattened it). Writing such a shape would change it silently, so it is refused by name.
+/// Why a free region's shape cannot be written in a form RefEDA stores (None = it can): the holes are plain point
+/// lists in both region streams (Q-143, measured), an arc in one would change silently. An outline with arcs may have
+/// holes: RefEDA 26 reads, draws and saves such a record with both (Q-520, measured); the holes have to stand in
+/// `ShapeBasedRegions6`, those of `Regions6` alone are lost.
 fn region_save_refusal(sh: &tr_model::Shape) -> Option<&'static str> {
-    if sh.holes.iter().any(|h| h.has_arcs()) {
-        Some("a region hole with arc edges cannot be saved (RefEDA stores holes as plain point lists – Q-143)")
-    } else if sh.outer.has_arcs() && !sh.holes.is_empty() {
-        Some("a region with arc edges and holes cannot be saved (RefEDA stores such a region flattened, no arcs – Q-143)")
-    } else {
-        None
-    }
+    sh.holes.iter().any(|h| h.has_arcs()).then_some(
+        "a region hole with arc edges cannot be saved (RefEDA stores holes as plain point lists – Q-143)",
+    )
 }
 
+/// The rings of a region record: outer clockwise + holes counter-clockwise as plain f64 rings (`Regions6`) or, when
+/// `shape_based`, the outer ring as (n + 1) 37-byte line vertices and the holes in the plain form.
 fn region_rings(out: &mut Vec<u8>, sh: &tr_model::Shape, shape_based: bool) -> crate::Result<()> {
     let pts = |c: &tr_model::Contour| -> Vec<(i64, i64)> {
         c.vertices
@@ -805,8 +801,7 @@ fn new_free_region_record(
         set_or_add_key(&mut props, "CAVITYHEIGHT", &mil_text(rg.cavity_height));
     }
     set_or_add_key(&mut props, "SUBPOLYINDEX", "-1");
-    // Q-109: true arcs live in the shape-based copy only when the record says so (props equal in both streams);
-    // an arc outline with holes never gets here (`region_save_refusal`, Q-143)
+    // Q-109: true arcs live in the shape-based copy only when the record says so (props equal in both streams)
     set_or_add_key(
         &mut props,
         "ISSHAPEBASED",

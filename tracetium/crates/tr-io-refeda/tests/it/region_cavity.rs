@@ -1,7 +1,7 @@
 //! Q-143 – region storage measured in RefEDA 26 (refeda-session Item 6h): a Cavity region is `KIND=4` with its depth in
-//! `CAVITYHEIGHT=<v>mil` (on a signal or a mechanical layer); a region with holes is never shape-based (`ISSHAPEBASED=
-//! FALSE` in both streams), the head's u16 at 14..16 holds the hole count and every hole is a plain point list – an arc
-//! outline with holes (RefEDA keeps it only flattened) is refused by name. Save → reopen on the synthetic sample.
+//! `CAVITYHEIGHT=<v>mil` (on a signal or a mechanical layer); a region with a straight outline is not
+//! shape-based (`ISSHAPEBASED=FALSE` in both streams), with or without holes, the head's u16 at 14..16 holds the hole
+//! count and every hole is a plain point list. An arc outline is shape-based with holes too (measured, Q-520). Save → reopen on the synthetic sample.
 use std::io::Read;
 use tr_io_refeda::pcbdoc::read_pcbdoc_bytes;
 use tr_io_refeda::pcbwrite::write_pcbdoc;
@@ -122,7 +122,7 @@ fn cavity_region_is_kind_4_with_its_height_and_round_trips() {
 }
 
 #[test]
-fn holes_are_counted_in_the_head_and_an_arc_outline_with_holes_is_refused() {
+fn holes_are_counted_in_the_head_of_a_straight_and_of_a_round_region() {
     let dir = tmp("hole");
     let p0 = dir.join("Demo.PcbDoc");
     tr_io_refeda::sample::write_sample_pcbdoc(&p0).unwrap();
@@ -147,7 +147,7 @@ fn holes_are_counted_in_the_head_and_an_arc_outline_with_holes_is_refused() {
     assert_eq!(r.shape.holes.len(), 2);
     let area = |c: &Contour| c.signed_area().abs();
     assert_eq!(area(&r.shape.holes[0]), area(&square(0.0, 0.0, 100.0)));
-    // the same with a half-circle right end: RefEDA stores it only flattened – refused by name, nothing written
+    // the same with a half-circle right end: shape-based, the holes counted in both streams
     let p = |x: f64, y: f64| Point::new(mil(x), mil(y));
     let outer = Contour {
         vertices: vec![
@@ -168,11 +168,17 @@ fn holes_are_counted_in_the_head_and_an_arc_outline_with_holes_is_refused() {
     let mut sh2 = Shape::new(outer);
     sh2.holes = sh.holes.clone();
     let mut b2 = BoardBuilder::from_board(board);
-    b2.add_region(Layer::Copper(0), sh2, RegionKind::Copper, None);
+    b2.add_region(Layer::Copper(0), sh2.clone(), RegionKind::Copper, None);
     let p2 = dir.join("two.PcbDoc");
-    let e = write_pcbdoc(&b2.build(), &bytes0, &p2).unwrap_err();
-    assert!(e.to_string().contains("arc edges and holes"), "{e}");
-    assert!(!p2.exists());
+    write_pcbdoc(&b2.build(), &bytes0, &p2).unwrap();
+    let bytes2 = std::fs::read(&p2).unwrap();
+    for st in ["/Regions6/Data", "/ShapeBasedRegions6/Data"] {
+        let (holes, props) = last_region(&stream(&bytes2, st));
+        assert_eq!(holes, 2, "{st}: head hole count");
+        assert!(props.contains("|ISSHAPEBASED=TRUE"), "{st}: {props}");
+    }
+    let (back, _) = read_pcbdoc_bytes("t", &bytes2).unwrap();
+    assert_eq!(back.regions().iter().last().unwrap().shape, sh2);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

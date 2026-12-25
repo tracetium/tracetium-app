@@ -418,7 +418,7 @@ pub fn commit_edit(
         Target::Region(id) => lb
             .board()
             .region(id)
-            .is_some_and(|r| loses_arcs(&outline, &r.shape.holes)),
+            .is_some_and(|r| loses_arcs(&r.shape.holes)),
         _ => false,
     };
     let touched = commit(&mut lb.ed, target, outline, auto_repour, label);

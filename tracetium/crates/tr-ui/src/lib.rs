@@ -19350,11 +19350,7 @@ impl Viewer<'_> {
                             let text = if od.refused {
                                 format!("{} – the outline would cross itself", od.drag.mode_label())
                             } else {
-                                format!(
-                                    "{}{}  (Shift+Space: next mode)",
-                                    od.drag.mode_label(),
-                                    region_segments::drag_hint(lb.board(), od.target)
-                                )
+                                format!("{}  (Shift+Space: next mode)", od.drag.mode_label())
                             };
                             painter.text(
                                 h + egui::vec2(14.0, 14.0),

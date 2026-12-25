@@ -861,7 +861,7 @@ pub fn explode(lb: &mut LoadedBoard, sel: &[PolygonId]) -> Result<(String, Vec<O
         .filter_map(|id| board.polygon(*id))
         .filter(|p| p.settings.fill == tr_model::PourFill::Solid)
         .flat_map(|p| p.fill.iter().flatten())
-        .any(|s| crate::region_segments::loses_arcs(&s.outer, &s.holes));
+        .any(|s| crate::region_segments::loses_arcs(&s.holes));
     let with2 = with.clone();
     let g = |q: Point| Point::new(crate::route::file_len(q.x), crate::route::file_len(q.y));
     let made: Vec<ObjectId> = lb
@@ -874,7 +874,7 @@ pub fn explode(lb: &mut LoadedBoard, sel: &[PolygonId]) -> Result<(String, Vec<O
                 };
                 let e = exploded(b.board(), &p);
                 // every corner on the file grid (1 nm on a KiCad board, 1e-4 mil on a binary one), like the tracks: a region the writer can hold as it is
-                // (Q-520: copper with a hole and arc edges becomes segments, the form the file has for it)
+                // (Q-520: arcs in a hole become segments, the form the file has for them)
                 let area = |c: &tr_model::Contour| c.len() >= 3 && c.signed_area().abs() >= 1.0;
                 let regions = e.regions.iter().filter_map(|s| {
                     let (mut shape, _) = crate::region_segments::region_shape(&s.outer, &s.holes);
