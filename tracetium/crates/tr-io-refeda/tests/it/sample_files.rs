@@ -360,5 +360,50 @@ fn the_sample_board_with_lists_names_no_missing_template() {
     assert!(file.exists("/PrimitiveGuids/Data"));
     assert!(!file.exists("/PadViaCacheLibraryLinksSection"));
     drop(file);
+/// Q-493: the region of the board belongs to the board's layer stack. The reference tool draws neither the board nor
+/// its 3D models when a region names no stack, or one the board record does not have (measured).
+#[test]
+fn the_board_region_belongs_to_the_layer_stack_of_the_board() {
+    let dir = std::env::temp_dir().join(format!("tr-sample-region-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("Demo.PcbDoc");
+    tr_io_refeda::sample::write_sample_pcbdoc(&file).unwrap();
+    let mut cf = cfb::open(&file).unwrap();
+    let mut text = |stream: &str| {
+        let mut d = Vec::new();
+        std::io::Read::read_to_end(&mut cf.open_stream(stream).unwrap(), &mut d).unwrap();
+        String::from_utf8_lossy(&d).into_owned()
+    };
+    let (region, board) = (text("/BoardRegions/Data"), text("/Board6/Data"));
+    let (_, id) = region.split_once("|LAYERSTACKID=").unwrap();
+    let id = id.split(['|', '\0']).next().unwrap();
+    assert!(id.starts_with('{') && id.ends_with('}'), "{id}");
+    assert!(board.contains(&format!("|LAYERSUBSTACK_V8_0ID={id}|")));
+    // from paste to paste, every layer in the stack
+    let layers: Vec<_> = (0..9)
+        .map(|k| {
+            assert!(
+                board.contains(&format!("|LAYER_V8_{k}_{id}CONTEXT=0|")),
+                "{k}"
+            );
+            let (_, rest) = board.split_once(&format!("|LAYER_V8_{k}NAME=")).unwrap();
+            rest.split('|').next().unwrap()
+        })
+        .collect();
+    assert_eq!(
+        layers,
+        [
+            "Top Paste",
+            "Top Overlay",
+            "Top Solder",
+            "Top Layer",
+            "Dielectric 1",
+            "Bottom Layer",
+            "Bottom Solder",
+            "Bottom Overlay",
+            "Bottom Paste"
+        ]
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
