@@ -51,12 +51,12 @@ pub(super) fn move_objects(app: &mut TracetiumApp, args: &Value) -> ToolResult {
                 "dx and dy are both 0 – nothing to move",
             ));
         }
-        // a pad of a component stays in its footprint unless the component moves too
+        // a pad of a component stays in its footprint unless the component moves too, a free 3D body always
         let left: Vec<u64> = lb.ed.left_behind(&bids).iter().map(|id| id.0).collect();
         if left.len() == bids.len() {
             return Err(ToolError::new(
                 "invalid",
-                "nothing moved – a pad of a component moves only with its component",
+                "nothing moved – a pad of a component moves only with its component, a free 3D body cannot be moved yet",
             )
             .hint("move the component: get_board, part \"components\", lists their ids"));
         }
@@ -71,7 +71,7 @@ pub(super) fn move_objects(app: &mut TracetiumApp, args: &Value) -> ToolResult {
     );
     if !left.is_empty() {
         text.push_str(&format!(
-            "; not moved: {} pad(s) of components, they move only with the component",
+            "; not moved: {} object(s) – pads of components move only with the component, free 3D bodies not yet",
             left.len()
         ));
     }

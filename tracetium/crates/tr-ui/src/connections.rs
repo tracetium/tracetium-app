@@ -903,13 +903,26 @@ pub fn copper_under(
         })
 }
 
-/// Q-394: the Messages line of a move that leaves pads behind – pads selected without their component stay in the
-/// footprint (`BoardEditor::movable`). `None` when everything selected moves.
+/// Q-394: the Messages line of a move that leaves objects behind (`BoardEditor::movable`) – pads selected without their
+/// component stay in the footprint, a free 3D body cannot be moved yet (Q-473). `None` when everything selected moves.
 pub(crate) fn pads_stay_message(ed: &tr_edit::BoardEditor, sel: &[ObjectId]) -> Option<String> {
-    let n = ed.left_behind(sel).len();
-    (n > 0).then(|| {
-        format!("{n} pad(s) of components not moved – a pad moves with its component, select that")
-    })
+    let left = ed.left_behind(sel);
+    let is_body = |id: &&ObjectId| ed.board.kind_of(**id) == Some(ObjKind::Body);
+    let bodies = left.iter().filter(is_body).count();
+    let pads = left.len() - bodies;
+    let mut parts = Vec::new();
+    if pads > 0 {
+        parts.push(format!(
+            "{pads} pad(s) of components not moved – a pad moves with its component, select that"
+        ));
+    }
+    if bodies > 0 {
+        let word = if bodies == 1 { "body" } else { "bodies" };
+        parts.push(format!(
+            "{bodies} free 3D {word} not moved – moving a 3D body without a component is not supported yet"
+        ));
+    }
+    (!parts.is_empty()).then(|| parts.join("; "))
 }
 
 /// Q-371: the Messages line of one Select Connected Copper click – `selected` objects, `filtered` more kept out by

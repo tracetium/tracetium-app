@@ -513,22 +513,27 @@ impl BoardEditor {
             }
         });
     }
-    /// The objects among `ids` a move takes: all but the pads of components. Such a pad can be selected on its own
-    /// (Select Connected Copper, Find Similar), but it stays in its footprint and moves only with the component.
+    /// The objects among `ids` a move takes: all but the pads of components and the free 3D bodies. Such a pad can be
+    /// selected on its own (Select Connected Copper, Find Similar), but it stays in its footprint and moves only with
+    /// the component. The PcbDoc writer cannot save a changed free body: one moved body made the whole board
+    /// unsaveable (Q-473).
     pub fn movable(&self, ids: &[ObjectId]) -> Vec<ObjectId> {
+        let part_of = |id: ObjectId| match self.board.kind_of(id)? {
+            ObjKind::Pad => self.board.pad(tr_model::PadId(id.0))?.component,
+            _ => None,
+        };
         ids.iter()
             .copied()
-            .filter(|id| {
-                self.board.kind_of(*id) != Some(ObjKind::Pad)
-                    || self
-                        .board
-                        .pad(tr_model::PadId(id.0))
-                        .is_none_or(|p| p.component.is_none())
-            })
+            .filter(|id| part_of(*id).is_none() && !self.is_free_body(*id))
             .collect()
     }
 
-    /// The objects among `ids` a move leaves where they are: pads whose component is not among `ids`.
+    fn is_free_body(&self, id: ObjectId) -> bool {
+        let body = self.board.bodies().get(tr_model::BodyId(id.0));
+        body.is_some_and(|b| b.component.is_none())
+    }
+
+    /// The objects among `ids` a move leaves where they are: pads whose component is not among `ids`, free 3D bodies.
     pub fn left_behind(&self, ids: &[ObjectId]) -> Vec<ObjectId> {
         let stays = |id: &ObjectId| {
             let pad = (self.board.kind_of(*id) == Some(ObjKind::Pad))
@@ -537,7 +542,10 @@ impl BoardEditor {
             pad.and_then(|p| p.component)
                 .is_some_and(|c| !ids.contains(&c.into()))
         };
-        ids.iter().copied().filter(stays).collect()
+        ids.iter()
+            .copied()
+            .filter(|id| stays(id) || self.is_free_body(*id))
+            .collect()
     }
 
     /// Number of undo steps (a cancelled gesture rolls back to the depth it started at).
@@ -1536,6 +1544,28 @@ mod tests {
         assert!(e.undo() && e.undo());
         assert_eq!(at(&e), Point::mil(30.0, 0.0));
         assert_eq!(e.board.track(track).unwrap().start, Point::mil(30.0, 0.0));
+    }
+
+    /// Q-473: the PcbDoc writer refuses a board with a changed free 3D body, so a move leaves it, and says so.
+    #[test]
+    fn a_free_3d_body_stays_and_the_body_of_a_component_goes_with_it() {
+        let mut b = BoardBuilder::new(2, 0);
+        let top = tr_model::Side::Top;
+        let comp = b.add_component("R1", "R0603", Point::ORIGIN, 0.0, top);
+        let mut body = |c| {
+            let model = tr_model::BodyModel::Extruded;
+            let layer = Layer::Mechanical(1);
+            b.add_body(c, layer, top, model, Point::ORIGIN, [0.0; 3], 0)
+        };
+        let (free, own) = (body(None), body(Some(comp)));
+        let mut e = BoardEditor::new(b.build());
+        let at = |e: &BoardEditor, id| e.board.bodies().get(id).unwrap().position;
+        let d = Point::mil(5.0, 0.0);
+        e.move_by(&[free.into()], d, "Move");
+        assert_eq!(e.undo_depth(), 0, "nothing to move, no undo step");
+        assert_eq!(e.left_behind(&[free.into(), comp.into()]), [free.into()]);
+        e.move_by(&[free.into(), comp.into()], d, "Move");
+        assert_eq!((at(&e, free), at(&e, own)), (Point::ORIGIN, d));
     }
 
     /// A follow-up change folded into the last step – a move step and a snapshot step alike undo and
