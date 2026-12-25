@@ -96,12 +96,7 @@ fn region(x: f64, key: &str) -> Vec<u8> {
 }
 
 fn file() -> Vec<u8> {
-    let dir = tmpdir();
-    let sample = dir.join("in.PcbDoc");
-    tr_io_refeda::sample::write_sample_pcbdoc(&sample).unwrap();
-    let bytes = std::fs::read(&sample).unwrap();
-    let mut s = streams(&bytes);
-    for (key, records) in [
+    file_of(vec![
         (
             "Tracks6",
             vec![
@@ -123,7 +118,17 @@ fn file() -> Vec<u8> {
                 region(500.0, "|KEEPOUTRESTRICTIONS=x"),
             ],
         ),
-    ] {
+    ])
+}
+
+/// The sample board with the records of the given streams replaced.
+fn file_of(streams_of: Vec<(&str, Vec<Vec<u8>>)>) -> Vec<u8> {
+    let dir = tmpdir();
+    let sample = dir.join("in.PcbDoc");
+    tr_io_refeda::sample::write_sample_pcbdoc(&sample).unwrap();
+    let bytes = std::fs::read(&sample).unwrap();
+    let mut s = streams(&bytes);
+    for (key, records) in streams_of {
         s.retain(|(n, _)| !n.trim_start_matches('/').starts_with(&format!("{key}/")));
         let count = (records.len() as u32).to_le_bytes().to_vec();
         s.push((format!("/{key}/Header"), count));
@@ -236,4 +241,116 @@ fn keepouts_brought_back_after_a_save_keep_their_restrictions() {
     let again = save(b.board(), &without);
     let got = masks(&read(&again));
     assert_eq!(got[..3], expected()[..3]);
+}
+
+/// The records of the regions, `KEEPOUTRESTRICTIONS` of each.
+fn region_keys(bytes: &[u8]) -> Vec<Option<String>> {
+    let data = stream(bytes, "Regions6/Data");
+    let text = String::from_utf8_lossy(&data);
+    text.split("V7_LAYER=")
+        .skip(1)
+        .map(|r| {
+            let r = r.split('\0').next().unwrap();
+            let v = r
+                .split('|')
+                .find_map(|kv| kv.strip_prefix("KEEPOUTRESTRICTIONS="));
+            v.map(str::to_string)
+        })
+        .collect()
+}
+
+/// A copy of the keep-out region `r` moved by `by`.
+fn add_region(b: &mut BoardBuilder, r: &tr_model::Region, by: Point) {
+    let outer = r.shape.outer.translated(by);
+    let id = b.add_region(r.layer, tr_model::Shape::new(outer), r.kind, None);
+    b.region_mut(id).unwrap().flags = r.flags;
+}
+
+/// Copies of every keep-out (Paste adds the same objects), then a save: the copies are keep-outs with the same restrictions in the file.
+#[test]
+fn copies_of_keepouts_are_saved_as_keepouts() {
+    let original = file();
+    let b = read(&original);
+    let mut e = BoardBuilder::from_board(b.clone());
+    let by = |p: Point| p + Point::mil(0.0, 1000.0);
+    for t in b.tracks().iter() {
+        let id = e.add_track(t.layer, by(t.start), by(t.end), t.width, None);
+        e.track_mut(id).unwrap().flags = t.flags;
+    }
+    for a in b.arcs().iter() {
+        let (s, t) = (a.start_angle, a.end_angle);
+        let id = e.add_arc(a.layer, by(a.center), a.radius, s, t, a.width, None);
+        e.arc_mut(id).unwrap().flags = a.flags;
+    }
+    for f in b.fills().iter() {
+        let id = e.add_fill(f.layer, by(f.corner1), by(f.corner2), f.rotation, None);
+        e.fill_mut(id).unwrap().flags = f.flags;
+    }
+    for r in b.regions().iter() {
+        add_region(&mut e, r, Point::mil(0.0, 1000.0));
+    }
+    let saved = save(e.board(), &original);
+    let twice = |v: &[(bool, u8)]| [v, v].concat();
+    let [tracks, arcs, fills, regions] = expected();
+    let got = masks(&read(&saved));
+    assert_eq!(got[1..], [twice(&arcs), twice(&fills), twice(&regions)]);
+    let paired: Vec<_> = tracks.iter().flat_map(|t| [*t, *t]).collect();
+    assert_eq!(got[0], paired);
+    let keys: Vec<Option<String>> = [
+        Some("16"),
+        None,
+        Some("x"),
+        Some("16"),
+        Some("31"),
+        Some("31"),
+    ]
+    .map(|k| k.map(str::to_string))
+    .to_vec();
+    assert_eq!(region_keys(&saved), keys);
+}
+
+/// A keep-out region into a board without one, then deleted again.
+#[test]
+fn a_keepout_region_can_be_added_to_another_board_and_deleted() {
+    let source = read(&file());
+    let region = source.regions().iter().next().unwrap();
+    let dir = tmpdir();
+    let plain = dir.join("plain.PcbDoc");
+    tr_io_refeda::sample::write_sample_pcbdoc(&plain).unwrap();
+    let plain = std::fs::read(&plain).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    let mut e = BoardBuilder::from_board(read(&plain));
+    add_region(&mut e, region, Point::ORIGIN);
+    let saved = save(e.board(), &plain);
+    let b = read(&saved);
+    let keepouts: Vec<_> = b.regions().iter().filter(|r| r.flags.keepout).collect();
+    assert_eq!(keepouts.len(), 1);
+    assert_eq!(keepouts[0].flags.keepout_restrictions(), 16);
+    assert_eq!(keepouts[0].layer, Layer::Copper(0));
+    let id = tr_model::ObjectId::from(keepouts[0].id);
+    let mut b = BoardBuilder::from_board(b);
+    b.remove(id);
+    let after = read(&save(b.board(), &saved));
+    assert_eq!(
+        after.regions().iter().filter(|r| r.flags.keepout).count(),
+        0
+    );
+}
+
+/// The only track of the file is a short record of an old file, without a byte for the restrictions.
+#[test]
+fn a_new_keepout_does_not_need_a_long_record_in_the_file() {
+    let original = file_of(vec![("Tracks6", vec![track(1, false, 100.0, 45, 0)])]);
+    let mut b = BoardBuilder::from_board(read(&original));
+    for (y, mask) in [(500.0, 27), (600.0, 31)] {
+        let (p, q) = (Point::mil(900.0, y), Point::mil(950.0, y));
+        let id = b.add_track(Layer::Copper(0), p, q, tr_model::mil(10.0), None);
+        let f = &mut b.track_mut(id).unwrap().flags;
+        f.keepout = true;
+        f.set_keepout_restrictions(mask);
+    }
+    let saved = read(&save(b.board(), &original));
+    let mut got = masks(&saved)[0].clone();
+    got.sort_unstable();
+    assert_eq!(got, [(false, 31), (true, 27), (true, 31)]);
 }
