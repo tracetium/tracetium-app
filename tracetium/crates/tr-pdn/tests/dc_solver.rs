@@ -36,6 +36,7 @@ fn key(s: &str) -> NetKey {
 
 fn pad(id: &str, c: &str, pin: &str, layer: u32, poly: Poly) -> Terminal {
     Terminal {
+        soldered: None,
         pad_id: id.into(),
         pin: PinRef::new(c, pin),
         contacts: vec![LayerContact {

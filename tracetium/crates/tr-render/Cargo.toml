@@ -17,6 +17,7 @@ tr-model = { workspace = true }
 tr-pdn = { path = "../tr-pdn" }
 egui = "0.36"
 earcut = "0.4.11"
+spade = "2.15.1"
 # View Configuration styles are stored as JSON by the UI (QUEUE Q-146)
 serde = { workspace = true }
 # sheet fonts (QUEUE Q-055): installed-face lookup + embedded PDF fonts (lane crate, path dependency)

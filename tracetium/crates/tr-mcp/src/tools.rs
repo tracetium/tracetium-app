@@ -815,11 +815,16 @@ pub fn all() -> Vec<ToolDef> {
             description: "Place › Drawing Tools › Line: a drawn line through the given vertices (mil), at least two, \
                 any angle – a picture for the reader (a border, an arrow, a divider). It is NOT a wire: it connects \
                 nothing and the compiler ignores it (a connection is place_wire). line_width: smallest, small, \
-                medium or large (default: the Line tool's own, small unless the user changed it). get_sheet lists \
+                medium or large (default: the Line tool's own, small unless the user changed it). start_shape and \
+                end_shape put an arrow, a tail, a circle or a square on the first and the last vertex, shape_size \
+                (default smallest) is the size of both; they also grow with line_width. get_sheet lists \
                 it as kind Polyline. One undo step (Place Line).",
             input: obj(json!({"document": {"type": "string", "description": DOC},
                 "points": {"type": "array", "minItems": 2, "maxItems": 500, "items": point("Vertex, mil")},
-                "line_width": {"type": "string", "enum": ["smallest", "small", "medium", "large"]}}), &["document", "points"]),
+                "line_width": {"type": "string", "enum": ["smallest", "small", "medium", "large"]},
+                "start_shape": {"type": "string", "enum": ["none", "arrow", "solid_arrow", "tail", "solid_tail", "circle", "square"]},
+                "end_shape": {"type": "string", "enum": ["none", "arrow", "solid_arrow", "tail", "solid_tail", "circle", "square"]},
+                "shape_size": {"type": "string", "enum": ["smallest", "small", "medium", "large"]}}), &["document", "points"]),
             output: out(json!({"document": {"type": "string"}, "id": {"type": "integer"}, "object": {"type": "object"},
                 "undo": {"type": "string"}})),
             read_only: false,
@@ -1060,13 +1065,19 @@ pub fn all() -> Vec<ToolDef> {
             title: "Move objects",
             description: "Move objects of a sheet (dx, dy in mil) or of a board (dx, dy in mm) by an offset, like \
                 dragging the selection: x right, y up. A part moves with its pins and texts; wires do not follow – \
-                move or redraw them too. Locked board objects are refused. One undo step (\"Move\").",
+                move or redraw them too. Locked board objects are refused. A pad of a component moves only with the \
+                component; without it the pad is listed in not_moved. A moved polygon pour is poured again, and \
+                so are the pours around its old and new place (`repoured`; with automatic repour switched off the \
+                moved pours wait in `modified_pours` for repour). One undo step (\"Move\").",
             input: obj(json!({"document": {"type": "string", "description": DOC},
                 "ids": {"type": "array", "minItems": 1, "maxItems": 1000, "items": {"type": "integer", "minimum": 0}},
                 "dx": {"type": "number", "minimum": -1000000, "maximum": 1000000},
                 "dy": {"type": "number", "minimum": -1000000, "maximum": 1000000}}), &["document", "ids", "dx", "dy"]),
             output: out(json!({"document": {"type": "string"}, "moved": {"type": "array", "items": {"type": "integer"}},
-                "units": {"type": "string"}, "undo": {"type": "string"}})),
+                "not_moved": {"type": "array", "items": {"type": "integer"}},
+                "units": {"type": "string"}, "undo": {"type": "string"},
+                "repoured": {"type": "array", "items": {"type": "object"}},
+                "modified_pours": {"type": "array", "items": {"type": "integer"}}})),
             read_only: false,
             edits: true,
         },

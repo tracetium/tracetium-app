@@ -189,7 +189,7 @@ fn de_boor_run(deg: usize, knots: &[f64], t: f64, k: usize, d: &mut [[f64; 4]]) 
     d[deg]
 }
 
-/// Degrees below this run de Boor on the stack (Q-226: the heap vector per evaluation was half the time of
+/// Degrees below this run de Boor on the stack (the heap vector per evaluation was half the time of
 /// meshing a B-spline face).
 const DE_BOOR_STACK: usize = 16;
 
@@ -423,7 +423,7 @@ const CURVE_WALK_STEPS: usize = 1_000_000;
 
 thread_local! {
     /// (records on the current path, steps left) of the running [`curve`]
-    /// read – run 13: a SURFACE_CURVE whose 3D curve and PCURVEs all lead
+    /// read – a SURFACE_CURVE whose 3D curve and PCURVEs all lead
     /// back to itself branched (1 + k)-fold per level up to depth 16.
     static CURVE_WALK: std::cell::RefCell<(Vec<u64>, usize)> = const { std::cell::RefCell::new((Vec::new(), CURVE_WALK_STEPS)) };
 }
@@ -697,7 +697,7 @@ fn project_sampled(lo: f64, hi: f64, n: usize, g: impl Fn(f64) -> f64) -> f64 {
 /// Foot-point parameter on `[lo, hi]`: first a local golden-section search
 /// around the previous point's parameter (`guess`, a window of 1/128 of the
 /// domain), accepted when the distance is below `tol` (the point lies on the
-/// curve / surface), else the global sampled search. Run 15: boundary points
+/// curve / surface), else the global sampled search. Boundary points
 /// of a finely sampled revolved face cost 256 + 60 profile evaluations each
 /// (12 k points: 125 ms, past a 50 ms budget the face was given up); the
 /// neighbour's parameter is almost always right next to the foot point.
@@ -964,7 +964,7 @@ pub struct BSplineSurf {
     memo: SurfMemo,
 }
 
-/// Q-226: per-surface values a foot-point search needs on every call – the coarse start grid over the whole
+/// Per-surface values a foot-point search needs on every call – the coarse start grid over the whole
 /// domain (625 evaluations per projected point otherwise) and the closed / periodic tests.
 #[derive(Clone, Debug, Default)]
 struct SurfMemo {
@@ -1312,7 +1312,7 @@ impl PSurf {
     }
     /// Up to `k` (u, v) starts from a coarse grid over `win` (u0, u1, v0, v1):
     /// the grid's local minima of the distance, nearest first. Several starts
-    /// from distinct basins (Q-226): on a strongly curved or self-overlapping
+    /// from distinct basins: on a strongly curved or self-overlapping
     /// surface the nearest grid point often lies in the basin of a wrong
     /// local minimum.
     fn grid_guesses(&self, p: V3, win: [f64; 4], k: usize) -> Vec<[f64; 2]> {
@@ -1378,7 +1378,7 @@ impl PSurf {
         mins.into_iter().take(k.max(1)).map(|x| x.1).collect()
     }
     /// Damped Gauss-Newton (Levenberg-Marquardt) foot-point iteration: a step
-    /// is taken only when it brings the point closer (Q-226: the undamped
+    /// is taken only when it brings the point closer (the undamped
     /// iteration overshot on strongly curved B-splines and ended far from the
     /// foot point); returns (uv, distance).
     fn newton(
@@ -1623,7 +1623,7 @@ mod tests {
         BSplineSurf::new(3, 2, ctrl, uk, vk)
     }
 
-    /// Q-226: the span-limited, allocation-free evaluation gives the very same bits as evaluating every row in v
+    /// The span-limited, allocation-free evaluation gives the very same bits as evaluating every row in v
     /// and then the column in u (the mesh of every face stays identical).
     #[test]
     fn bspline_surface_evaluation_of_the_span_rows_equals_evaluating_every_row() {
@@ -1681,7 +1681,7 @@ mod tests {
         assert!(n > 10_000);
     }
 
-    /// Q-226: the whole-domain start grid kept per surface gives the same foot points as a surface that has to
+    /// The whole-domain start grid kept per surface gives the same foot points as a surface that has to
     /// evaluate it first, and as a search over the grid recomputed for every point.
     #[test]
     fn bspline_foot_points_with_the_kept_start_grid_equal_a_fresh_search() {
@@ -1738,8 +1738,8 @@ mod tests {
     /// A cubic sleeve wrapping 380° (the parameter range overlaps itself, as
     /// in kernel-extended surfaces) with a bulge: boundary points slightly off
     /// the surface (edge geometry within the modelling tolerance) projected
-    /// along a closed loop with warm guesses, as the face mesher does. Q-226:
-    /// the plain Gauss-Newton search lost ~25 % of such points (foot points
+    /// along a closed loop with warm guesses, as the face mesher does.
+    /// The plain Gauss-Newton search lost ~25 % of such points (foot points
     /// 1 mm off on a 11 mm part) and jumped between the overlapping sheets,
     /// which tangled the loop in parameter space and folded the mesh.
     #[test]

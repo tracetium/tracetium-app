@@ -16,6 +16,7 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 tools/ci_cargo_test.sh      # all tests except timing_*, which need a quiet machine
 ```
+Kinds of tests, where a new one goes, how to run one and what `timing_*` means: [docs/testing.md](docs/testing.md).
 
 ## Pull requests
 - One change per pull request, with a test that fails without it. Never skip or weaken a failing test.

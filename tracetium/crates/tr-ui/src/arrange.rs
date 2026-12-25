@@ -69,7 +69,7 @@ impl Arranged {
 }
 
 /// At most ten designators, then how many more there are.
-fn names(list: &[String]) -> String {
+pub(crate) fn names(list: &[String]) -> String {
     let head = list.iter().take(10).cloned().collect::<Vec<_>>().join(", ");
     match list.len().saturating_sub(10) {
         0 => head,
@@ -491,14 +491,14 @@ pub fn refused(board: &Board, ids: &[ObjectId]) -> Option<String> {
 pub const HINT: &str = "Click two corners of a rectangle: the selected components are put into it in rows, spaced by the Component Clearance rule. One undo step. Locked components stay; routed tracks do not follow.";
 
 impl crate::TracetiumApp {
-    /// Tools › Component Placement ⏵ – listed always; its command needs selected components on the active board.
+    /// Tools › Component Placement ⏵ – listed always; its commands need selected components on the active board.
     pub(crate) fn component_placement_menu(&mut self, ui: &mut egui::Ui) {
         ui.menu_button("Component Placement", |ui| {
             let board = self
                 .active_board
                 .as_ref()
                 .filter(|b| self.active_doc.as_ref() == Some(*b));
-            let why = match board
+            let of = |refused: fn(&Board, &[ObjectId]) -> Option<String>| match board
                 .zip(self.project.as_ref())
                 .and_then(|(b, p)| Some((p.boards.get(b)?.as_ref().ok()?, p, b)))
             {
@@ -508,12 +508,22 @@ impl crate::TracetiumApp {
                 }
                 None => Some("open a board first".into()),
             };
+            let (why, why_not_one_by_one) = (of(refused), of(crate::reposition::refused));
             let r = ui
                 .add_enabled(why.is_none(), egui::Button::new(NAME))
                 .on_hover_text(HINT)
                 .on_disabled_hover_text(why.unwrap_or_default());
             if r.clicked() {
                 self.tool = Some(crate::Tool::BoardArrange(None));
+                ui.close();
+            }
+            let one_by_one = egui::Button::new(crate::reposition::NAME);
+            let r = ui
+                .add_enabled(why_not_one_by_one.is_none(), one_by_one)
+                .on_hover_text(crate::reposition::HINT)
+                .on_disabled_hover_text(why_not_one_by_one.unwrap_or_default());
+            if r.clicked() {
+                self.reposition_selected();
                 ui.close();
             }
         });

@@ -1,4 +1,4 @@
-//! The block view of an assembly (QUEUE Q-215 phase 4b step (a), spec §7e.3): places, sizes, port sides, lines and
+//! The block view of an assembly: places, sizes, port sides, lines and
 //! the rule of a port dropped on a port.
 
 use tr_model::assembly::{Assembly, ConnectionKind};

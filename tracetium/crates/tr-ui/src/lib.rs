@@ -23,6 +23,8 @@ mod board_inplace;
 pub mod board_origin;
 mod board_pick_list;
 mod board_props;
+pub mod board_report;
+pub mod board_select;
 mod board_text_place;
 mod board_text_size;
 pub mod boardops;
@@ -34,6 +36,7 @@ pub mod copytext;
 pub mod cross_map;
 pub mod cross_probe;
 pub mod cross_select;
+pub mod cursor_info;
 pub mod dfm;
 pub mod dialog;
 pub mod differences;
@@ -69,6 +72,7 @@ pub mod measure;
 pub mod messages;
 pub mod migrate;
 pub mod moveshape;
+pub mod net_colours;
 pub mod newproject;
 mod newproject_app;
 pub mod newproject_template;
@@ -85,8 +89,10 @@ pub mod param_manager;
 mod params_grid;
 mod part_properties;
 pub mod pdn;
+mod pick_prompt;
 pub mod pin_place;
 pub mod place;
+pub mod place_image;
 pub mod placedefs;
 mod placing_ui;
 pub mod polyops;
@@ -97,26 +103,34 @@ pub mod project;
 pub mod project_windows;
 pub mod projopts;
 pub mod propfield;
+pub mod sheet_from;
 pub(crate) use propfield::{prop_text, prop_value, text_reason, TextLimits};
 pub mod reader_notes;
 pub mod recent;
 mod recent_dialog;
+pub mod region_segments;
 pub mod release;
 pub mod replace_text;
+pub mod reposition;
 pub mod route;
 pub mod rules_editor;
 pub mod saveas;
 pub mod sch_clip;
 pub mod sheet_align;
+pub mod sheet_hierarchy;
 mod sheet_images;
 mod sheet_props;
 pub mod sheetgrid;
 pub mod sheetnum;
+pub mod symwizard;
 pub mod syncopts;
+mod system_texts;
 pub mod textbench;
 pub mod theme;
 pub mod toast;
 pub mod tour;
+pub mod update_from_libs;
+pub mod via_stitching;
 pub mod view3d;
 pub mod view3d_presets;
 pub mod viewcfg;
@@ -445,10 +459,14 @@ enum Action {
     /// Right-click menu of a sheet: Align ⏵ / Move Selection by X, Y….
     Align(String, sheet_align::Cmd),
     OpenDocument(String),
-    /// Open the project document with this file name (sheet symbol target).
-    OpenSheetFile(String),
+    /// Q-481: go where a sheet symbol, sheet entry or port of a sheet leads; the click's place on the screen.
+    Hierarchy(String, tr_model::sch::SchId, egui::Pos2),
+    /// Q-481: a row of the list of the sheets above.
+    HierarchyUp(usize),
     /// Q-399: Synchronize Sheet Entries and Ports for this sheet symbol of this sheet.
     SyncEntries(String, tr_model::sch::SchId),
+    /// Create Sheet From Sheet Symbol (Q-382) for a sheet symbol of a document.
+    SheetFromSymbol(String, tr_model::sch::SchId),
     /// Show the View Configuration panel (Q-232 ph1: a dock tab; its content follows the board drawn last).
     ViewConfig(String),
     /// Q-123: View Configuration changed the connection-line options – they apply to every board.
@@ -469,6 +487,8 @@ enum Action {
     FilterApply,
     /// Shift+C / right-click › Clear Filter / Filter panel › Clear Filter on this document (Q-097).
     ClearFilter(String),
+    /// Q-385: right-click › Deselect on a board.
+    Deselect(String, board_select::Deselect),
     /// New pour priorities of this board from Edit › Move on a board (Q-097): (board, priorities, undo label).
     PourOrder(String, Vec<(tr_model::PolygonId, u32)>, String),
     /// Place › Slice Polygon Pour: the path ended on this board and layer (Q-053).
@@ -488,6 +508,8 @@ enum Action {
     ModifyShape(String, Vec<tr_model::Vertex>, tr_model::Coord),
     /// Define Board Shape from 3D Body clicked: (board, point) – Q-109.
     ShapeFrom3d(String, tr_model::units::Point),
+    /// Q-483: a click of View › Set Net Colors on a sheet – the object under it and the colour (`None` = none).
+    NetColour(String, Option<tr_model::sch::SchId>, Option<egui::Color32>),
     /// Q-233: a click of Cross Probe on an object of this document (true: go to its counterpart).
     CrossProbe(String, cross_probe::Picked, bool),
     /// A grid command over this board (G menu, Ctrl+G, Ctrl+Shift+G – Q-071), with the cursor position.
@@ -520,6 +542,8 @@ enum Action {
     OpenAssembly,
     /// PCB Library › Footprint Wizard… / Tools › IPC Compliant Footprint Wizard… for this library (R5).
     FootprintWizard(String),
+    /// SCH Library › Symbol Wizard… of a library.
+    SymbolWizard(String),
     OpenByPath,
     /// Start page › Set Up an AI Assistant… (the Help › Connect an AI Assistant (MCP)… window).
     McpGuide,
@@ -885,11 +909,17 @@ pub struct BoardPlaceDefaults {
     /// are placed switched off – edited in Properties while the placement is paused by Tab.
     pub guide_color: Option<i64>,
     pub guide_disabled: bool,
+    /// View › Cursor Information and Highlight Net Under Cursor (Q-495): the panel with the data at the pointer, the net
+    /// under it drawn brighter.
+    pub cursor_info: bool,
+    pub hover_net: bool,
 }
 
 /// Placement tool active on the focused sheet (Place menu / P + key, RefEDA style).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Tool {
+    /// Q-483, View › Set Net Colors: every click on a sheet gives the net this colour (`None`: takes it away).
+    NetColour(Option<egui::Color32>),
     /// Wire: vertices placed so far (orthogonal: each click adds the corner and the point).
     Wire(Vec<tr_model::units::Point>),
     /// Bus (R2, P, B): like a wire – orthogonal vertices, double-click / right-click ends one bus, Esc leaves.
@@ -908,6 +938,9 @@ pub enum Tool {
     /// Place › Sheet Symbol (P, S): first click = one corner, second click = the opposite corner (name Sheet<n>,
     /// file Sheet<n>.SchDoc); Esc steps back / leaves.
     SheetSymbol(Option<tr_model::units::Point>),
+    /// Design › Create Sheet Symbol From Sheet (Q-382): the finished symbol on the pointer; a click places it and ends
+    /// the tool.
+    SymbolFromSheet(Box<sheet_from::SymbolTemplate>),
     /// Place › Sheet Entry (P, A – Q-120): the entry floats with the cursor and jumps onto the nearest edge of the
     /// sheet symbol under it; a click / Enter anchors it there (nothing away from a sheet symbol). The tool repeats,
     /// Esc / right-click leaves.
@@ -1078,9 +1111,16 @@ pub enum Tool {
     /// second click arranges the selected components in the rectangle (one undo step) and leaves the tool; Esc /
     /// right-click drops the corner, then leaves.
     BoardArrange(Option<tr_model::units::Point>),
+    /// Board: Tools › Component Placement › Reposition Selected Components (Q-482).
+    BoardReposition(reposition::Session),
+    /// Board: Place › Image… (Q-504) – the areas of a picture at the pointer; a click places them (one undo step) and
+    /// leaves the tool, Space turns, Esc / right-click cancels.
+    BoardImage(place_image::Stamp),
     /// Sheet and board: Tools › Cross Probe (Q-233) – a click shows the counterpart in the other editor; Esc /
     /// right-click ends.
     CrossProbe,
+    /// Sheet: Tools › Up/Down Hierarchy (Q-481) – a click goes to the sheet below or above; Esc / right-click ends.
+    Hierarchy,
 }
 
 pub use route::{
@@ -1102,7 +1142,7 @@ impl Tool {
             Tool::Directive(false, _) => "Parameter Set",
             Tool::Directive(true, _) => "Differential Pair",
             Tool::Text => "Text String",
-            Tool::SheetSymbol(_) => "Sheet Symbol",
+            Tool::SheetSymbol(_) | Tool::SymbolFromSheet(_) => "Sheet Symbol",
             Tool::SheetEntry => "Sheet Entry",
             Tool::TextFrame(_) => "Text Frame",
             Tool::CompileMask(_) => "Compile Mask",
@@ -1145,7 +1185,11 @@ impl Tool {
             Tool::ExplodeDimension => "Explode Dimension",
             Tool::BoardMeasure(_) => "Measure Distance",
             Tool::BoardArrange(_) => arrange::NAME,
+            Tool::BoardReposition(_) => reposition::NAME,
+            Tool::BoardImage(_) => place_image::NAME,
             Tool::CrossProbe => cross_probe::NAME,
+            Tool::Hierarchy => sheet_hierarchy::NAME,
+            Tool::NetColour(_) => net_colours::NAME,
         }
     }
     /// The tuning command of a tuning tool.
@@ -1189,6 +1233,8 @@ impl Tool {
                 | Tool::ExplodeDimension
                 | Tool::BoardMeasure(_)
                 | Tool::BoardArrange(_)
+                | Tool::BoardReposition(_)
+                | Tool::BoardImage(_)
         )
     }
 }
@@ -1504,6 +1550,7 @@ fn take_dialog_esc(ctx: &egui::Context) {
         d.remove::<egui::LayerId>(egui::Id::new(DIALOG_FRONT));
         d.remove::<egui::LayerId>(egui::Id::new(DIALOG_ESC));
     });
+    cursor_info::note_window(ctx, front.is_some());
     if let Some(layer) = front {
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
             ctx.data_mut(|d| d.insert_temp(egui::Id::new(DIALOG_ESC), layer));
@@ -1743,6 +1790,8 @@ pub struct TracetiumApp {
     view_cfgs_stored: Option<viewcfg::ViewConfigs>,
     /// Q-025: Edit › Find Similar Objects / Bring To Front / Send To Back wait for a click on an object.
     pub pick_cmd: Option<PickCmd>,
+    /// Q-394: the status bar switched the waiting copper selection command to adding to the selection (pick_prompt.rs).
+    pub pick_add: bool,
     /// Q-097: the overlap chooser of the waiting command (several objects under its click).
     pub pick_choice: Option<PickChoice>,
     /// Q-097: the Filter panel (expression, options, veil levels).
@@ -1759,6 +1808,8 @@ pub struct TracetiumApp {
     pub find_text: find_text::FindText,
     pub replace_text: replace_text::ReplaceText,
     pub sheet_align: sheet_align::SheetAlign,
+    /// Q-490: Tools › Via Stitching, its window and the groups placed since the boards were opened.
+    pub stitching: via_stitching::Stitching,
     /// Q-025: the open Find Similar Objects window.
     pub find_similar: Option<find_similar::FindSimilar>,
     /// Q-025: post-selection filter of the Properties panel – the selection it narrowed (document, full selection).
@@ -1837,6 +1888,8 @@ pub struct TracetiumApp {
     pub annotate_confirm: Option<annotate::AnnotateConfirm>,
     /// Tools › Parameter Manager…: the open window (Q-410).
     pub param_manager: Option<param_manager::ParamManager>,
+    /// The open Update From Libraries window (Q-492).
+    pub lib_update: Option<update_from_libs::LibUpdate>,
     /// D-080 (Q-163): the warning window of a project linked to a Workspace (on open; before the first save).
     pub ws_ask: Option<wslink::WsAsk>,
     /// Q-442: the open project file ends with a sheet – Repair Project File in the Messages panel.
@@ -1845,12 +1898,21 @@ pub struct TracetiumApp {
     pub sheet_numbering: Option<sheetnum::SheetNumDialog>,
     /// Q-399: Synchronize Sheet Entries and Ports, while open.
     pub entry_sync: Option<entrysync::EntrySync>,
+    /// Q-481: the list of the sheets above a port.
+    pub hierarchy_choice: Option<sheet_hierarchy::Choice>,
+    /// Design › Create Sheet Symbol From Sheet: the window that asks for the sheet (Q-382).
+    pub sheet_choice: Option<sheet_from::SheetChoice>,
     /// The open Project › Project Options window (QUEUE Q-054 phase 7).
     pub project_options: Option<projopts::ProjectOptionsDialog>,
     /// Accept Changes of the Annotate window: the annotation's Engineering Change Order (Q-073).
     pub annotate_eco: Option<annotate::AnnotateEco>,
     /// Tools › Annotation › Back Annotate Schematics…: the open Choose WAS-IS File window (Q-106).
     pub back_annotate: Option<backannot::BackAnnotateWindow>,
+    /// Place › Image… window (Q-504).
+    pub place_image: Option<place_image::PlaceImageWindow>,
+    /// Its Browse… (set by the binary, same contract as `was_picker`) and why that is off.
+    pub image_picker: Option<FilePicker>,
+    pub(crate) image_picker_unavailable: Option<String>,
     /// Design › Update PCB Document / Import Changes: the open Engineering Change Order window (Q-044).
     pub eco: Option<eco::EcoDialog>,
     /// Project › Show Differences…: the open Differences window (Q-050).
@@ -1889,6 +1951,10 @@ pub struct TracetiumApp {
     pub autotune: Option<route::AutoTuneWindow>,
     /// Tools › Polygon Pours › Polygon Manager… window (QUEUE Q-023).
     pub pour_manager: Option<pour_manager::PourManager>,
+    /// Q-503: Reports › Board Information….
+    pub board_info: Option<board_report::ReportWindow>,
+    /// Q-503: Reports › Net Lengths….
+    pub net_lengths: Option<board_report::ReportWindow>,
     /// Q-102: the Edit Net window (right-click › Net Actions › Edit Net…).
     pub edit_net: Option<editnet::EditNet>,
     /// Wall times of the router sessions' preview updates of this run, per session kind (Q-042 spec §7).
@@ -1910,6 +1976,8 @@ pub struct TracetiumApp {
     /// Tools › IPC Compliant Footprint Wizard… window (R5) and its last write error.
     pub fp_wizard: Option<fpwizard::FpWizard>,
     pub fp_wizard_error: Option<String>,
+    /// Tools › Symbol Wizard…: the open window.
+    pub symbol_wizard: Option<symwizard::SymWizard>,
     /// Board document drawn last (the focused board tab) – target of View › View Configuration….
     pub active_board: Option<String>,
     /// Schematic document drawn last (the focused sheet tab) – target of Edit › Undo / Redo and File › Save.
@@ -2037,13 +2105,19 @@ impl TracetiumApp {
             annotate_settings: Default::default(),
             annotate_confirm: None,
             param_manager: None,
+            lib_update: None,
             ws_ask: None,
             prj_end: None,
             sheet_numbering: None,
             entry_sync: None,
+            hierarchy_choice: None,
+            sheet_choice: None,
             project_options: None,
             annotate_eco: None,
             back_annotate: None,
+            place_image: None,
+            image_picker: None,
+            image_picker_unavailable: None,
             eco: None,
             differences: None,
             differences_choose: None,
@@ -2066,6 +2140,8 @@ impl TracetiumApp {
             matched: None,
             autotune: None,
             pour_manager: None,
+            board_info: None,
+            net_lengths: None,
             edit_net: None,
             preview_times: route::PreviewTimes::default(),
             drc_run: None,
@@ -2151,6 +2227,7 @@ impl TracetiumApp {
             persist_view_cfgs: false,
             view_cfgs_stored: None,
             pick_cmd: None,
+            pick_add: false,
             pick_choice: None,
             filter_panel: find_similar::FilterPanel::default(),
             locked_ask: None,
@@ -2159,6 +2236,7 @@ impl TracetiumApp {
             find_text: Default::default(),
             replace_text: Default::default(),
             sheet_align: Default::default(),
+            stitching: Default::default(),
             find_similar: None,
             post_filter: None,
             string_defaults: Default::default(),
@@ -2194,6 +2272,7 @@ impl TracetiumApp {
             rules_editor: None,
             fp_wizard: None,
             fp_wizard_error: None,
+            symbol_wizard: None,
             active_board: None,
             active_sheet: None,
             active_doc: None,
@@ -3488,6 +3567,7 @@ impl TracetiumApp {
             return false;
         }
         self.pick_cmd = Some(cmd);
+        self.pick_add = false;
         self.pick_choice = None;
         self.messages.push(format!(
             "{}: {}{} (Esc or right-click cancels)",
@@ -3530,6 +3610,7 @@ impl TracetiumApp {
             return;
         }
         self.align_keys(&ctx);
+        self.net_colours_key(&ctx);
         // Q-025: Shift+F = Find Similar Objects (click the reference); Esc cancels a command waiting for a click
         if self.tool.is_none()
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::SHIFT, egui::Key::F))
@@ -3580,6 +3661,8 @@ impl TracetiumApp {
                 self.pick_cmd = None;
             }
         }
+        self.pick_ignore_space(&ctx);
+        self.end_waiting_select(&ctx);
         let (now, letters) = ctx.input(|i| {
             let letters: String = i
                 .events
@@ -4184,8 +4267,10 @@ impl TracetiumApp {
                 C::FindText => self.find_text_open(),
                 C::ReplaceText => self.replace_text_open(),
                 C::ParameterManager => self.open_param_manager(),
+                C::UpdateFromLibraries => self.open_update_from_libs(),
                 C::Align => self.align_palette(sheet_align::Cmd::Window),
                 C::MoveBy => self.align_palette(sheet_align::Cmd::MoveBy),
+                C::AddStitchingVias => self.open_stitching(),
                 C::FitDocument => {
                     if let Some(d) = &self.active_doc {
                         ctx.memory_mut(|m| {
@@ -5647,9 +5732,16 @@ impl TracetiumApp {
                             ui.separator();
                         }
                     }
-                    let mut hint = mode_hint(self.tool.as_ref(), board);
+                    // Q-394: a command waiting for a click says so here for as long as it waits
+                    let mut hint = match self.pick_cmd {
+                        Some(c) if self.tool.is_none() && (board || sheet) => c.status_hint(board),
+                        _ => mode_hint(self.tool.as_ref(), board),
+                    };
                     if let Some(said) = cross_probe::status(&ctx, self.tool.as_ref()) {
                         hint = said;
+                    }
+                    if let Some(waits) = board_select::status(self.area_mode, self.pick_cmd) {
+                        hint = waits;
                     }
                     if matches!(self.tool, Some(Tool::Wire(_)) | Some(Tool::Bus(_))) {
                         // the wire placement mode (Q-017: Shift+Space cycles, Space Start / End)
@@ -5694,8 +5786,11 @@ impl TracetiumApp {
                     } else {
                         None
                     };
+                    let mut add_click = false;
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let mono = |t: String| egui::RichText::new(t).monospace();
+                        // Q-394: the add-to-the-selection switch of a waiting copper selection command
+                        add_click = board && self.pick_add_button(ui);
                         if let Some(z) = zoom {
                             ui.label(mono(format!("Zoom {z:.0}%")));
                             ui.separator();
@@ -5720,6 +5815,9 @@ impl TracetiumApp {
                             ui.label(mono(format!("Grid {g}")));
                         }
                     });
+                    if add_click {
+                        self.toggle_pick_add();
+                    }
                     if snap_click {
                         if let (Some(d), Some(p)) = (self.active_doc.clone(), self.project.as_mut())
                         {
@@ -5734,6 +5832,7 @@ impl TracetiumApp {
         let area = ui.available_rect_before_wrap();
         ui.ctx()
             .data_mut(|d| d.insert_temp(egui::Id::new(DIALOG_AREA), area));
+        self.end_reposition_elsewhere(); // Q-482
         self.keyboard_shortcuts(ui);
         // the accelerator typed so far, for the board's N menu (Q-093: it stays open while the chord starts with N)
         let chord_now = self.chord.clone();
@@ -5772,6 +5871,7 @@ impl TracetiumApp {
         let mut viewer = Viewer {
             capture_canvas: self.capture_canvas,
             sheet_images: &self.sheet_images,
+            variant: self.variant.as_deref(),
             messages: &self.messages,
             message_targets: &self.message_targets,
             prj_end: self.prj_end.as_ref(),
@@ -5803,7 +5903,9 @@ impl TracetiumApp {
             placement_paused: &mut self.placement_paused,
             area_mode: &mut self.area_mode,
             pick_cmd: &mut self.pick_cmd,
+            pick_add: self.pick_add,
             pick_choice: &mut self.pick_choice,
+            hierarchy_choice: &mut self.hierarchy_choice,
             filter_panel: &mut self.filter_panel,
             locked_ask: &mut self.locked_ask,
             find_similar: &mut self.find_similar,
@@ -5916,6 +6018,7 @@ impl TracetiumApp {
                     self.filter_panel_apply();
                 }
                 Action::Align(d, c) => self.align_command(&d, c),
+                Action::Deselect(d, cmd) => self.deselect(&d, cmd),
                 Action::ClearFilter(d) => {
                     self.clear_result_filter(&d);
                 }
@@ -5934,6 +6037,9 @@ impl TracetiumApp {
                 Action::ShapeFrom3d(d, at) => self.shape_from_body_here(&d, at),
                 Action::CrossProbe(d, from, jump) => {
                     self.cross_probe(&d, from, jump);
+                }
+                Action::NetColour(d, at, colour) => {
+                    self.set_net_colour(&d, at, colour);
                 }
                 Action::Grid(d, cmd, at) => self.grid_menu_cmd(&d, cmd, at),
                 Action::GridManager(d, cmd) => self.grid_cmd(&d, cmd),
@@ -5954,6 +6060,7 @@ impl TracetiumApp {
                 Action::DrcRunAgain(doc) => {
                     self.drc_start(&doc);
                 }
+                Action::SymbolWizard(d) => self.open_symbol_wizard(&d),
                 Action::FootprintWizard(d) => {
                     self.fp_wizard = Some(fpwizard::FpWizard::new(&d));
                     self.fp_wizard_error = None;
@@ -6012,16 +6119,16 @@ impl TracetiumApp {
                 Action::Save(d) => self.save_interactive(&d),
                 Action::OpenDocument(d) => self.open_document(&d),
                 Action::SyncEntries(doc, symbol) => self.open_entry_sync(Some((doc, symbol))),
-                Action::OpenSheetFile(f) => {
-                    match self.project.as_ref().and_then(|p| p.find_by_file_name(&f)) {
-                        Some(d) => self.open_document(&d),
-                        None => self
-                            .messages
-                            .push(format!("Sheet {f} is not part of the project")),
-                    }
+                Action::SheetFromSymbol(doc, symbol) => {
+                    self.sheet_from_symbol_command(&doc, symbol)
                 }
+                Action::Hierarchy(d, id, at) => {
+                    self.hierarchy_go(&d, id, at);
+                }
+                Action::HierarchyUp(row) => self.hierarchy_up(row),
             }
         }
+        self.hierarchy_tidy();
         if self.pick_pending {
             self.pick_pending = false;
             self.browse_open();
@@ -6140,11 +6247,14 @@ impl TracetiumApp {
         self.matched_lengths_window(ui);
         self.auto_tune_window(ui);
         self.pour_manager_window(ui);
+        self.board_report_windows(ui);
+        self.stitching_window(ui);
         self.edit_net_window(ui);
         self.locked_ask_window(ui);
         self.annotate_window(ui);
         self.annotate_confirm_window(ui);
         self.param_manager_window(ui);
+        self.update_from_libs_window(ui);
         self.ws_window(ui);
         self.convert_window(ui);
         self.prims_window(ui);
@@ -6152,9 +6262,11 @@ impl TracetiumApp {
         self.shape_cutouts_window(ui);
         self.sheet_numbering_window(ui);
         self.entry_sync_window(ui);
+        self.sheet_choice_window(ui);
         self.project_options_window(ui);
         self.annotate_eco_window(ui);
         self.back_annotate_window(ui);
+        self.place_image_window(ui);
         self.all_recent_window(ui);
         self.eco_window(ui);
         self.differences_window(ui);
@@ -6166,6 +6278,7 @@ impl TracetiumApp {
         self.recover_window(ui);
         self.prefs_window(ui);
         self.fp_wizard_window(ui);
+        self.symbol_wizard_window(ui);
         self.place_part_dialog(ui);
         self.kicad_part_dialog(ui);
         self.jump_window(ui);
@@ -6220,6 +6333,7 @@ impl TracetiumApp {
         self.store_conn_prefs();
         self.store_view_cfgs();
         self.cross_select_sync(ui.ctx());
+        self.net_colours_sync(ui.ctx());
     }
 
     /// The quick guides and the welcome tour, with what their buttons ask for.
@@ -7120,7 +7234,11 @@ impl TracetiumApp {
                 },
                 Some(OutJobAction::Pdf) => {
                     if !pdf_done {
+                        // `=VariantName` on the sheets: the output's own variant, else the current one
+                        let keep = self.variant.clone();
+                        self.variant = job.variant_of(o).or(self.variant.take());
                         written.extend(self.smart_pdf_now());
+                        self.variant = keep;
                         pdf_done = true;
                     }
                     done += 1;
@@ -7247,9 +7365,10 @@ impl TracetiumApp {
         self.smart_pdf_wait = 0;
         let mut sheets = 0;
         for (d, _) in docs.iter().filter(|(_, k)| *k == DocKind::Schematic) {
+            let texts = p.system_texts(d, self.variant.as_deref());
             match p.load(d) {
                 Ok(sh) => {
-                    let pg = sheet_images::with_images_of(&self.sheet_images, d, || {
+                    let pg = sheet_images::with_images_of(&self.sheet_images, d, texts, || {
                         tr_render::sheet_pdf::sheet_page_with(&painter, sh, &mut fonts, &mut images)
                     });
                     pages.push(tr_out::pdf::Page {
@@ -8188,10 +8307,7 @@ impl TracetiumApp {
                         ("Touching Rectangle", AreaMode::Touching),
                     ] {
                         if ui.button(label).clicked() {
-                            self.area_mode = Some(m);
-                            self.messages.push(format!(
-                                "Select {label}: drag the rectangle on the document"
-                            ));
+                            self.start_area(m);
                             ui.close();
                         }
                     }
@@ -8212,6 +8328,7 @@ impl TracetiumApp {
                         }
                         ui.close();
                     }
+                    self.board_select_menu(ui); // Q-373
                     // Q-043 spec §5 (KB-0142): what a changed board shape left outside
                     let board = self.active_board.clone();
                     // Q-371 (P-pcb-0003): the copper connected to the clicked copper object, click after click
@@ -8231,6 +8348,7 @@ impl TracetiumApp {
                     }
                 });
             });
+            self.deselect_menu(ui); // Q-385
             // Q-025: Find Similar Objects (sheets + boards) and the drawing-order commands (sheets) take the next click
             let (on_sheet, on_board) = match (self.active_doc.as_deref(), self.project.as_ref()) {
                 (Some(d), Some(p)) => (
@@ -8857,6 +8975,7 @@ impl TracetiumApp {
             });
             // View › Connections (Q-045): show / hide connection lines – all, one net, the nets of a component
             self.connections_menu(ui);
+            self.net_colours_menu(ui); // Q-483
             ui.separator();
             let board = self.active_board.clone();
             let on3d = match (&board, self.project.as_ref()) {
@@ -8889,6 +9008,13 @@ impl TracetiumApp {
                 self.show_panel(Tab::ViewConfiguration);
                 ui.close();
             }
+            // Q-495: the data at the pointer and the net under it
+            let off = if board.is_none() || self.active_doc != board {
+                Some("A board document must be active")
+            } else {
+                on3d.then_some("Only in the 2D Layout Mode (key 2)")
+            };
+            cursor_info::view_items(ui, &mut self.board_defaults, off);
         });
         ui.menu_button("Project", |ui| {
             // QUEUE Q-012: Add New to Project / Add Existing to Project… (also on the project's right-click menu)
@@ -9039,6 +9165,7 @@ impl TracetiumApp {
                         ui.close();
                     }
                 }
+                self.place_image_item(ui);
                 // Q-053 spec §4.1: a region of kind Polygon Cutout on the current copper layer
                 {
                     let doc = self.active_board.clone().unwrap_or_default();
@@ -9322,9 +9449,11 @@ impl TracetiumApp {
             // Q-070: Annotate Schematics…, the reset commands, Annotate Quietly, Force Annotate
             self.annotation_menu(ui);
             self.param_manager_menu(ui); // Q-410
+            self.update_from_libs_menu(ui); // Q-492
             ui.separator();
             self.cross_probe_menu(ui); // Q-233
             self.cross_select_menu(ui);
+            self.hierarchy_menu(ui); // Q-481
             ui.separator();
             // R5 library wizard: enabled while a PCB library tab is the active document
             let pcblib = self
@@ -9344,6 +9473,7 @@ impl TracetiumApp {
                 }
                 ui.close();
             }
+            self.symbol_wizard_menu(ui);
             ui.separator();
             let board = self.active_board.clone();
             if ui
@@ -9633,6 +9763,7 @@ impl TracetiumApp {
                     ui.close();
                 }
             });
+            self.stitching_menu(ui);
             ui.menu_button("Polygon Pours", |ui| {
                 // Q-023: every pour of the board in one grid (P-pcb-0761)
                 if ui
@@ -9914,6 +10045,7 @@ impl TracetiumApp {
                 }
             }
             ui.separator();
+            self.sheet_from_menu_items(ui); // Q-382
             self.entry_sync_menu_item(ui); // Q-399
             let has_project = self.project.is_some();
             ui.menu_button("Netlist For Project", |ui| {
@@ -9941,6 +10073,7 @@ impl TracetiumApp {
                 self.tool = Some(Tool::BoardMeasure(None));
                 ui.close();
             }
+            self.board_report_menu(ui);
             ui.separator();
             if ui
                 .add_enabled(board.is_some(), egui::Button::new("Bill of Materials"))
@@ -10113,6 +10246,8 @@ struct Viewer<'a> {
     capture_canvas: bool,
     /// The images each sheet embeds.
     sheet_images: &'a sheet_images::LoadedImages,
+    /// The current project variant (`=VariantName`).
+    variant: Option<&'a str>,
     messages: &'a [String],
     message_targets: &'a messages::Targets,
     prj_end: Option<&'a prjend::Offer>,
@@ -10144,7 +10279,9 @@ struct Viewer<'a> {
     placement_paused: &'a mut bool,
     area_mode: &'a mut Option<AreaMode>,
     pick_cmd: &'a mut Option<PickCmd>,
+    pick_add: bool,
     pick_choice: &'a mut Option<PickChoice>,
+    hierarchy_choice: &'a mut Option<sheet_hierarchy::Choice>,
     filter_panel: &'a mut find_similar::FilterPanel,
     locked_ask: &'a mut Option<(String, pour_edit::Target)>,
     find_similar: &'a mut Option<find_similar::FindSimilar>,
@@ -10548,7 +10685,13 @@ impl TabViewer for Viewer<'_> {
                 // the document drawn decides the file grid of what its editor places (Q-115); afterwards the
                 // active document's again – the other panels (Properties) work on that one
                 route::set_file_unit_for(Some(doc));
-                sheet_images::with_images_of(self.sheet_images, doc, || self.document(ui, doc));
+                let texts = self
+                    .project
+                    .as_deref()
+                    .and_then(|p| p.system_texts(doc, self.variant));
+                sheet_images::with_images_of(self.sheet_images, doc, texts, || {
+                    self.document(ui, doc)
+                });
                 route::set_file_unit_for(self.active_doc.as_deref());
             }
             Tab::HarnessLib(k) => match self.harness_docs.get_mut(k.as_str()) {
@@ -11268,6 +11411,9 @@ impl Viewer<'_> {
                             lib_op = Some(false);
                         }
                     });
+                    if ui.button("Symbol Wizard…").clicked() {
+                        self.actions.push(Action::SymbolWizard(doc.to_string()));
+                    }
                 }
                 ui.add(egui::TextEdit::singleline(filter).hint_text("Filter"));
                 egui::ScrollArea::vertical().show(ui, |ui| {
@@ -11786,9 +11932,24 @@ impl Viewer<'_> {
                 *self.place_prefix = false;
             }
         }
-        let probing = matches!(self.tool, Some(Tool::CrossProbe));
+        let climbing = matches!(self.tool, Some(Tool::Hierarchy));
+        let probing = climbing || matches!(self.tool, Some(Tool::CrossProbe));
         let mut tool_active = probing;
-        if probing {
+        let choosing = self.hierarchy_choice.as_ref().is_some_and(|c| c.doc == doc);
+        sheet_hierarchy::choice_ui(ui, &resp, doc, self.hierarchy_choice, self.actions);
+        if climbing {
+            let acts = &mut *self.actions;
+            if sheet_hierarchy::tool_frame(ui, &resp, &ed.sheet, view, doc, choosing, acts) {
+                *self.tool = None;
+            }
+        } else if let Some(Tool::NetColour(c)) = *self.tool {
+            tool_active = true;
+            let allow = |o: &tr_model::sch::SchObject| rf_allows_sheet(&ed.sheet, o);
+            let on = (doc, &ed.sheet);
+            if net_colours::tool_frame(ui, &resp, on, view, c, self.actions, &allow) {
+                *self.tool = None;
+            }
+        } else if probing {
             let ends = cross_probe::tool_frame(ui, &resp, doc, self.actions, |pos| {
                 let allow = |o: &tr_model::sch::SchObject| {
                     sf.allows_sheet(&ed.sheet, o) && rf_allows_sheet(&ed.sheet, o)
@@ -11925,6 +12086,14 @@ impl Viewer<'_> {
                         }
                     }
                     exit = esc;
+                }
+                Tool::SymbolFromSheet(t) => {
+                    if let (true, Some(c)) = (click, cursor) {
+                        let (Ok(m) | Err(m)) = t.place(doc, ed, c);
+                        self.actions.push(Action::Message(m));
+                        exit = true;
+                    }
+                    exit |= esc;
                 }
                 Tool::SheetSymbol(start) => {
                     // paused by Tab (gap 17 slice 6): Properties edits Designator / File Name, clicks fix no corner
@@ -12451,14 +12620,12 @@ impl Viewer<'_> {
         }
         let stamp_on =
             stamp_was_on || ui.memory(|m| m.data.get_temp::<SheetStamp>(stamp_id).is_some());
-        // Ctrl + double-click on a sheet symbol opens the child sheet (plain double-click = properties)
+        // Q-481: Ctrl + double-click on a sheet symbol, sheet entry or port goes down or up (plain = properties)
         if tool_active {
         } else if resp.double_clicked() && (mods.ctrl || mods.command) {
             if let Some(pos) = resp.interact_pointer_pos() {
-                let w = view.to_world(pos);
-                if let Some(file) = project::sheet_symbol_target(&ed.sheet, w) {
-                    self.actions.push(Action::OpenSheetFile(file));
-                }
+                let go = sheet_hierarchy::action_at(&ed.sheet, view, doc, pos);
+                self.actions.extend(go);
             }
         } else if resp.double_clicked() && !mods.any() {
             // RefEDA: a double-click on an object selects it and opens its properties (not in-place editing)
@@ -12670,6 +12837,7 @@ impl Viewer<'_> {
             let touching = now.x < origin.x;
             if cancel {
                 ui.memory_mut(|m| m.data.remove::<egui::Pos2>(egui::Id::new(("rubber0", doc))));
+                *self.area_mode = None;
             } else if down {
                 rubber_frame = Some((egui::Rect::from_two_pos(origin, now), touching));
             } else {
@@ -12958,6 +13126,11 @@ impl Viewer<'_> {
                 }
             }
         }
+        // a right-click cancels a waiting area selection and nothing else
+        let area_ends = self.area_mode.is_some() && resp.secondary_clicked();
+        if area_ends {
+            *self.area_mode = None;
+        }
         // Q-025: a right-click cancels a command that waits for an object click
         if self.pick_cmd.is_some() && resp.secondary_clicked() {
             *self.pick_cmd = None;
@@ -12966,6 +13139,7 @@ impl Viewer<'_> {
         // idle right-click (no tool, no drag; a right-drag still pans): context menu at the object under the pointer
         if self.tool.is_none()
             && !probing
+            && !area_ends
             && self.pick_cmd.is_none()
             && !ed.dragging()
             && !was_dragging
@@ -13015,11 +13189,15 @@ impl Viewer<'_> {
                 }
                 self.actions
                     .extend(entrysync::symbol_menu_item(ui, doc, &ed.sheet, sel)); // Q-399
-                                                                                   // Q-097: end a masked Find Similar / Filter result
+                self.actions
+                    .extend(sheet_from::symbol_menu_item(ui, doc, &ed.sheet, sel)); // Q-382
+                                                                                    // Q-097: end a masked Find Similar / Filter result
                 if rf.is_some() && ui.button("Clear Filter  Shift+C").clicked() {
                     chosen = Some("Clear Filter  Shift+C");
                     ui.close();
                 }
+                self.actions
+                    .extend(sheet_hierarchy::menu_entry(ui, doc, &ed.sheet, sel)); // Q-481
                 if cross_probe::menu_entry(ui, probe_refused, sel.len()) {
                     self.actions.push(Action::CrossProbe(
                         doc.to_string(),
@@ -13158,7 +13336,11 @@ impl Viewer<'_> {
         }
         let painter = painter.with_clip_rect(rect);
         painter.rect_filled(rect, 0.0, tr_render::palette::SCH_BG);
-        let mut stats = tr_render::paint_sheet(&painter, view, &ed.sheet);
+        let mut stats = tr_render::net_colours::with_sheet(
+            p.net_colours.sheet(doc),
+            tr_render::sheet::paper_colour(&ed.sheet),
+            || tr_render::paint_sheet(&painter, view, &ed.sheet),
+        );
         // Q-097: a masked / dimmed result – a veil over the sheet, the matched objects again on top of it
         if let Some(r) = rf
             .as_ref()
@@ -13551,6 +13733,12 @@ impl Viewer<'_> {
                         ));
                     }
                 }
+            }
+            if let Tool::SymbolFromSheet(t) = t {
+                let fl = floating_part_sheet(&ed.sheet, &t.objects(c), c);
+                let (shapes, st) = tr_render::sheet::object_shapes(&painter, view, &fl);
+                painter.extend(shapes);
+                stats.floating = st.objects;
             }
             if let Tool::Part(_, clip) = t {
                 // the part floats on the cursor as it will be placed (Q-015, P-schematic-0182)
@@ -14827,6 +15015,10 @@ pub enum PickCmd {
     /// Edit › Select › Physical Connection / … Single Layer (board; Q-372, P-pcb-0004): every click selects the
     /// tracks, arcs and vias that route the clicked connection from pad to pad (on its layer only: up to a via).
     SelectPhysicalConnection { single_layer: bool },
+    /// Design › Create Sheet From Sheet Symbol (Q-382): the clicked sheet symbol gets its child sheet.
+    SheetFromSymbol,
+    /// Edit › Select › Toggle Selection (board; Q-373): every click works like Shift+click.
+    ToggleSelection,
 }
 
 impl PickCmd {
@@ -14837,6 +15029,8 @@ impl PickCmd {
             PickCmd::SendToBack => "Send To Back",
             PickCmd::BringToFrontOf { .. } => "Bring To Front Of",
             PickCmd::SendToBackOf { .. } => "Send To Back Of",
+            PickCmd::SheetFromSymbol => sheet_from::SHEET_FROM_SYMBOL,
+            PickCmd::ToggleSelection => "Toggle Selection",
             c => c.copper_label(),
         }
     }
@@ -14858,6 +15052,7 @@ impl PickCmd {
             PickCmd::SendToBackOf { first: Some(_) } => {
                 "click the object to draw it directly below".into()
             }
+            PickCmd::SheetFromSymbol => "click the sheet symbol".into(),
             _ => "click the object".into(),
         }
     }
@@ -14893,6 +15088,9 @@ pub enum AreaMode {
     Inside,
     Outside,
     Touching,
+    /// Edit › Deselect (board; Q-385).
+    DeselectInside,
+    DeselectOutside,
 }
 
 /// Apply a finished area selection: `inside` / `touching` = the objects the rectangle holds / touches, `all` = every
@@ -14907,6 +15105,8 @@ fn apply_area<T: PartialEq + Copy>(
     add: bool,
 ) {
     let hits = match mode {
+        // `board_select::deselect_area` has taken the objects out
+        Some(AreaMode::DeselectInside | AreaMode::DeselectOutside) => return,
         Some(AreaMode::Inside) => inside,
         Some(AreaMode::Touching) => touching(),
         Some(AreaMode::Outside) => all().into_iter().filter(|x| !inside.contains(x)).collect(),
@@ -15627,8 +15827,10 @@ impl Viewer<'_> {
                     *self.tool = None;
                 }
             } else if board_tool {
-                // Q-398: Arrange Within Rectangle works on the selection
-                if !matches!(self.tool, Some(Tool::BoardArrange(_))) {
+                // Q-398, Q-482: these tools work on the selection
+                let keeps =
+                    |t: &Tool| matches!(t, Tool::BoardArrange(_) | Tool::BoardReposition(_));
+                if !self.tool.as_ref().is_some_and(keeps) {
                     sel.clear();
                 }
                 let layer = match st.current {
@@ -16358,6 +16560,23 @@ impl Viewer<'_> {
                         }
                         exit = done;
                     }
+                    Some(Tool::BoardReposition(s)) => {
+                        let input = reposition::Input {
+                            doc,
+                            pointer: resp.hover_pos().map(|p| view.to_world(p)),
+                            put: click || outline_enter,
+                            end: resp.secondary_clicked(),
+                            file_grid: kicad::kicad_ext(doc).is_none(),
+                        };
+                        if let Some(said) = reposition::frame(ui, s, lb, view, &input) {
+                            self.actions.push(Action::Message(said));
+                            exit = true;
+                        }
+                    }
+                    Some(Tool::BoardImage(stamp)) => {
+                        let input = (cursor, click || outline_enter, esc);
+                        exit = place_image::tool_input(ui, stamp, lb, doc, input, self.actions);
+                    }
                     Some(Tool::BoardMoveBoard) => {
                         // Q-109: click / Enter puts the board down, right-click / Esc cancels
                         let enter =
@@ -16791,14 +17010,11 @@ impl Viewer<'_> {
             // Q-097: right-click › Clear Filter while a Find Similar / Filter result is masked or dimmed (with pours,
             // nets or parts selected the entry heads the menu below)
             let power_menu = self.power.in_menus && pdn::app::copper_selected(lb.board(), &sel_ids);
-            let selection_menu =
-                pours_selected || !sel_nets.is_empty() || comps_selected || power_menu;
-            if rf.is_some()
-                && !selection_menu
-                && !board_tool
-                && !stamp_on
-                && self.pick_cmd.is_none()
-            {
+            let selection_menu = !sel.is_empty()
+                || !project::dims_valid(dims_map, doc, lb.board().dimensions().len()).is_empty();
+            // a right-click that ends a waiting command opens no menu
+            let waits = self.area_mode.is_some() || self.pick_cmd.is_some();
+            if rf.is_some() && !selection_menu && !board_tool && !stamp_on && !waits {
                 resp.context_menu(|ui| {
                     if ui.button("Clear Filter  Shift+C").clicked() {
                         self.actions.push(Action::ClearFilter(doc.to_string()));
@@ -16806,7 +17022,8 @@ impl Viewer<'_> {
                     }
                 });
             }
-            if (pours_selected || !sel_nets.is_empty() || comps_selected || power_menu)
+            if selection_menu
+                && !waits
                 && !board_tool
                 && !stamp_on
                 && !handle_held
@@ -16907,8 +17124,24 @@ impl Viewer<'_> {
                                 *self.tool = Some(Tool::BoardArrange(None)); // Q-398
                                 ui.close();
                             }
+                            let started = reposition::start(doc, board, &sel_ids);
+                            let why = started.as_ref().err().cloned();
+                            if ui
+                                .add_enabled(why.is_none(), egui::Button::new(reposition::NAME))
+                                .on_hover_text(reposition::HINT)
+                                .on_disabled_hover_text(why.unwrap_or_default())
+                                .clicked()
+                            {
+                                if let Ok(session) = started {
+                                    *self.tool = Some(Tool::BoardReposition(session));
+                                }
+                                ui.close();
+                            }
                         });
                     }
+                    let cmd = board_select::context_menu(ui, st.current); // Q-385
+                    self.actions
+                        .extend(cmd.map(|c| Action::Deselect(doc.to_string(), c)));
                     if !pours_selected {
                         return;
                     }
@@ -17059,16 +17292,14 @@ impl Viewer<'_> {
                         }
                         Some(_) if ctrl => {
                             if let Some((c, k)) = outline_edit::insert_at(&outline, w, grab_tol) {
-                                let touched = pour_edit::commit(
-                                    &mut lb.ed,
+                                let note = pour_edit::commit_edit(
+                                    lb,
                                     target,
                                     c,
                                     auto_repour,
                                     target.labels().1,
                                 );
-                                if !auto_repour {
-                                    lb.modified_pours.extend(touched);
-                                }
+                                self.actions.extend(note.map(Action::Message));
                                 ui.memory_mut(|m| {
                                     m.data.insert_temp(
                                         picked_id,
@@ -17120,11 +17351,18 @@ impl Viewer<'_> {
                 });
             // Q-025 / Q-097: Find Similar Objects waits for the reference object, Edit › Move on a board for a polygon
             // pour (a click on empty space keeps waiting); several objects under the click open the overlap chooser
-            let picking = self.pick_cmd.is_some();
-            if picking && resp.secondary_clicked() {
+            if waits && resp.secondary_clicked() {
                 *self.pick_cmd = None;
                 *self.pick_choice = None;
+                *self.area_mode = None;
             }
+            // Q-373: Toggle Selection takes a plain click as a Shift+click, and a drag draws a frame
+            let toggling = board_select::toggling(*self.pick_cmd);
+            let picking = self.pick_cmd.is_some() && !toggling;
+            let mods = egui::Modifiers {
+                shift: mods.shift || toggling,
+                ..mods
+            };
             // Q-397: without a waiting command the open list belongs to a plain click
             let mine = self.pick_choice.as_ref().is_some_and(|c| c.doc == doc);
             if mine && !picking {
@@ -17170,10 +17408,21 @@ impl Viewer<'_> {
                     let w = view.to_world(pos);
                     let (ids, msg) =
                         bc.select_click(cmd, lb.board(), w, tol, st.current, &vis, &allow);
+                    // Q-394: Shift+click, or the switch in the status bar, adds to the selection
+                    let add = mods.shift || self.pick_add;
+                    let (ids, msg) = match ids {
+                        Some(ids) if add => {
+                            let (all, msg) = pick_prompt::accumulate(sel, ids, msg);
+                            (Some(all), msg)
+                        }
+                        ids => (ids, msg),
+                    };
                     self.actions.push(Action::Message(msg));
                     if let Some(ids) = ids {
                         *sel = ids;
-                        dims_map.remove(doc);
+                        if !add {
+                            dims_map.remove(doc);
+                        }
                     }
                 } else if let (Some(pos), Some(cmd)) = (resp.interact_pointer_pos(), *self.pick_cmd)
                 {
@@ -17191,13 +17440,13 @@ impl Viewer<'_> {
                     } else {
                         Vec::new()
                     };
-                    // Find Similar takes a pour only where nothing else is under the click (as a plain click)
-                    if sf.allows_polygons() && hits.is_empty() {
-                        for g in tr_render::board_pick::polygons_at(lb.board(), w, &vis) {
-                            if rf_allows_board(lb.board(), g.into()) {
-                                hits.push(g.into());
-                            }
-                        }
+                    // Find Similar takes a pour or a free 3D body only where nothing else is under the click (as a
+                    // plain click)
+                    if hits.is_empty() {
+                        hits = tr_render::board_pick::areas_at(lb.board(), w, &vis);
+                        hits.retain(|id| {
+                            sf.allows_board(lb.board(), *id) && rf_allows_board(lb.board(), *id)
+                        });
                     }
                     match hits.as_slice() {
                         [] => {}
@@ -17245,7 +17494,6 @@ impl Viewer<'_> {
                         allow: &|id| {
                             sf.allows_board(lb.board(), id) && rf_allows_board(lb.board(), id)
                         },
-                        polygons: sf.allows_polygons(),
                         others: sf.allows_dimensions(),
                     };
                     board_pick_list::click(ui.ctx(), lb.board(), self.pick_choice, &c, &what)
@@ -17275,12 +17523,13 @@ impl Viewer<'_> {
                     };
                     let hit_obj = hit;
                     let hit = hit.or_else(|| {
-                        // nothing else under the pointer: the polygon pour whose area it is in (click selects it)
-                        (dim_hit.is_none() && sf.allows_polygons()).then(|| {
-                            tr_render::board_pick::polygon_at(lb.board(), view.to_world(pos), &vis)
-                                .map(Into::into)
-                                .filter(|id| rf_allows_board(lb.board(), *id))
-                        })?
+                        // nothing else under the pointer: the pour or free 3D body whose area it is in
+                        let areas = || {
+                            tr_render::board_pick::areas_at(lb.board(), view.to_world(pos), &vis)
+                        };
+                        (dim_hit.is_none().then(areas)?).into_iter().find(|id| {
+                            sf.allows_board(lb.board(), *id) && rf_allows_board(lb.board(), *id)
+                        })
                     });
                     let mut dsel = project::dims_valid(dims_map, doc, ndim);
                     // Shift or Ctrl + click toggles (RefEDA)
@@ -17372,7 +17621,7 @@ impl Viewer<'_> {
             if resp.drag_started_by(egui::PointerButton::Primary)
                 && !board_tool
                 && !stamp_on
-                && self.area_mode.is_some()
+                && (self.area_mode.is_some() || toggling)
             {
                 if let Some(pos) = resp.interact_pointer_pos() {
                     let origin = ui.input(|i| i.pointer.press_origin()).unwrap_or(pos);
@@ -17552,6 +17801,8 @@ impl Viewer<'_> {
                                 lb.board(),
                                 &project::dims_valid(dims_map, doc, lb.board().dimensions().len()),
                             );
+                            let stay = connections::pads_stay_message(&lb.ed, sel);
+                            self.actions.extend(stay.map(Action::Message));
                             lb.ed.drag_begin_with_dimensions(sel, &mdims, "Move");
                             ui.memory_mut(|m| {
                                 m.data.insert_temp(egui::Id::new(("bdrag0", doc)), start);
@@ -17579,6 +17830,8 @@ impl Viewer<'_> {
                             )));
                         }
                         if !(mdims.is_empty() && sel.is_empty()) {
+                            let stay = connections::pads_stay_message(&lb.ed, sel);
+                            self.actions.extend(stay.map(Action::Message));
                             let depth = lb.ed.undo_depth();
                             lb.ed.drag_begin_with_dimensions(sel, &mdims, "Move");
                             ui.memory_mut(|m| {
@@ -17599,11 +17852,14 @@ impl Viewer<'_> {
                         && lb.ed.locked_objects(sel).is_empty()
                     {
                         // Q-043 spec §4.2: a press-drag inside a SELECTED polygon pour (away from its handles and
-                        // edges) moves the selection; Space / Shift+Space, X, Y, L turn the pours on the way
+                        // edges) moves the selection; Space / Shift+Space, X, Y, L turn the pours on the way. The area of a
+                        // selected free 3D body draws the frame: the body cannot be moved (Q-473)
                         let (mdims, _) = movable_dims(
                             lb.board(),
                             &project::dims_valid(dims_map, doc, lb.board().dimensions().len()),
                         );
+                        let stay = connections::pads_stay_message(&lb.ed, sel);
+                        self.actions.extend(stay.map(Action::Message));
                         let depth = lb.ed.undo_depth();
                         lb.ed.drag_begin_with_dimensions(sel, &mdims, "Move");
                         ui.memory_mut(|m| {
@@ -17784,6 +18040,7 @@ impl Viewer<'_> {
                     });
                 }
                 if cancel {
+                    *self.area_mode = None;
                 } else if down {
                     ui.memory_mut(|m| {
                         m.data.insert_temp(
@@ -17819,7 +18076,15 @@ impl Viewer<'_> {
                         },
                         add,
                     );
-                    dims_map.insert(doc.to_string(), (ndim, dsel));
+                    let mut gs = grids::guide_selection(ui.ctx(), doc);
+                    // Q-385: Deselect Inside / Outside Area
+                    let mut picked = board_select::Picked {
+                        ids: std::mem::take(sel),
+                        dims: dsel,
+                    };
+                    board_select::deselect_area(b, mode, area, &mut picked, &mut gs);
+                    *sel = picked.ids;
+                    dims_map.insert(doc.to_string(), (ndim, picked.dims));
                     apply_area(
                         sel,
                         mode,
@@ -17858,7 +18123,6 @@ impl Viewer<'_> {
                     );
                     // Q-128: snap guides join an area selection – inside: point guides in the frame; touching: also
                     // the linear guides crossing it (same modes, Shift / Ctrl add)
-                    let mut gs = grids::guide_selection(ui.ctx(), doc);
                     // Q-136: no guides when the Selection Filter's "Other" is off
                     let no_guides: &[tr_model::SnapGuide] = &[];
                     let guides = if sf.allows_dimensions() {
@@ -17917,6 +18181,8 @@ impl Viewer<'_> {
                 if let Some(yes) = answer {
                     ui.memory_mut(|m| m.data.remove::<LockPend>(pend_id));
                     if yes {
+                        let stay = connections::pads_stay_message(&lb.ed, &ids);
+                        self.actions.extend(stay.map(Action::Message));
                         lb.ed.drag_begin(&ids, "Move");
                         ui.memory_mut(|m| {
                             m.data.insert_temp(egui::Id::new(("bdrag0", doc)), start);
@@ -17955,11 +18221,8 @@ impl Viewer<'_> {
                     lb.ed.rollback_to(od.depth);
                     match outline_edit::remove_at(&od.drag.start, i) {
                         Some(c) => {
-                            let touched =
-                                pour_edit::commit(&mut lb.ed, target, c, auto_repour, labels.2);
-                            if !auto_repour {
-                                lb.modified_pours.extend(touched);
-                            }
+                            let note = pour_edit::commit_edit(lb, target, c, auto_repour, labels.2);
+                            self.actions.extend(note.map(Action::Message));
                             shape_changed = target == pour_edit::Target::Board;
                         }
                         None => self.actions.push(Action::Message(
@@ -17997,11 +18260,8 @@ impl Viewer<'_> {
                         let now = target.outline(lb.board()).cloned();
                         lb.ed.rollback_to(od.depth);
                         if let Some(c) = now.filter(|c| *c != od.drag.start) {
-                            let touched =
-                                pour_edit::commit(&mut lb.ed, target, c, auto_repour, labels.0);
-                            if !auto_repour {
-                                lb.modified_pours.extend(touched);
-                            }
+                            let note = pour_edit::commit_edit(lb, target, c, auto_repour, labels.0);
+                            self.actions.extend(note.map(Action::Message));
                             shape_changed = target == pour_edit::Target::Board;
                         }
                         done = true;
@@ -18026,16 +18286,9 @@ impl Viewer<'_> {
                     let outline = pv.target.outline(lb.board()).cloned();
                     match outline.and_then(|o| outline_edit::remove_at(&o, pv.index)) {
                         Some(c) => {
-                            let touched = pour_edit::commit(
-                                &mut lb.ed,
-                                pv.target,
-                                c,
-                                auto_repour,
-                                pv.target.labels().2,
-                            );
-                            if !auto_repour {
-                                lb.modified_pours.extend(touched);
-                            }
+                            let label = pv.target.labels().2;
+                            let note = pour_edit::commit_edit(lb, pv.target, c, auto_repour, label);
+                            self.actions.extend(note.map(Action::Message));
                             shape_changed = pv.target == pour_edit::Target::Board;
                         }
                         None => self.actions.push(Action::Message(
@@ -18695,6 +18948,8 @@ impl Viewer<'_> {
                                 | Tool::BoardMoveShape(_)
                                 | Tool::BoardMoveBoard
                                 | Tool::BoardArrange(_)
+                                | Tool::BoardReposition(_)
+                                | Tool::BoardImage(_)
                                 | Tool::BoardModifyShape(_)
                                 | Tool::WorkGuide(_)
                                 | Tool::BoardPairRoute
@@ -18737,7 +18992,7 @@ impl Viewer<'_> {
                         .map(|i| tr_model::RegionId(i.0))
                         .collect();
                     if !regions.is_empty() && !handle_held {
-                        pour_edit::turn_regions(
+                        let note = pour_edit::turn_regions(
                             lb,
                             &regions,
                             if shsp {
@@ -18746,6 +19001,7 @@ impl Viewer<'_> {
                                 pour_edit::Turn::Ccw
                             },
                         );
+                        self.actions.extend(note.map(Action::Message));
                     }
                 }
                 // Ctrl+arrow / Ctrl+Shift+arrow: move the selection by 1 / 10 steps of the snap grid (one undo
@@ -18816,6 +19072,8 @@ impl Viewer<'_> {
                             &pours,
                             pours.len() == free.len() && mdims.is_empty(),
                         );
+                        let stay = connections::pads_stay_message(&lb.ed, sel);
+                        self.actions.extend(stay.map(Action::Message));
                         if !locked.is_empty() {
                             let names = lb.ed.locked_objects(&locked).join(", ");
                             self.actions.push(Action::Message(format!(
@@ -18868,7 +19126,8 @@ impl Viewer<'_> {
                         false,
                     ) = (turn, regions.is_empty())
                     {
-                        pour_edit::turn_regions(lb, &regions, t);
+                        let note = pour_edit::turn_regions(lb, &regions, t);
+                        self.actions.extend(note.map(Action::Message));
                         flipped_now = true;
                     }
                 }
@@ -19097,17 +19356,27 @@ impl Viewer<'_> {
                 g.at = gd.at;
             }
         }
-        let mut stats = tr_render::board::paint_board_over(
-            &painter,
-            view,
-            &lb.scene,
-            &|l| state.is_visible(l),
-            state.current,
-            &|pt| {
-                *yielded.borrow_mut() =
-                    grids::paint_grids_with(pt, view, gboard, &live_guides, &guide_sel, guide_hover)
-            },
-        );
+        // Q-483: the copper of coloured nets
+        let net_copper = p.net_colours.board(doc, &lb.ed, p.loads);
+        let mut stats = tr_render::net_colours::with_board(net_copper, || {
+            tr_render::board::paint_board_over(
+                &painter,
+                view,
+                &lb.scene,
+                &|l| state.is_visible(l),
+                state.current,
+                &|pt| {
+                    *yielded.borrow_mut() = grids::paint_grids_with(
+                        pt,
+                        view,
+                        gboard,
+                        &live_guides,
+                        &guide_sel,
+                        guide_hover,
+                    )
+                },
+            )
+        });
         grids::set_grid_paint(
             ui.ctx(),
             doc,
@@ -19124,26 +19393,45 @@ impl Viewer<'_> {
             &|l| state.is_visible(l),
             lb.scene.copper_count,
         );
+        // Q-495: the net under the pointer drawn brighter, Shift+H
+        let state_visible = |l: tr_model::Layer| state.is_visible(l);
+        let canvas = cursor_info::Canvas {
+            doc,
+            view,
+            visible: &state_visible,
+            current: state.current,
+            routing: self.drag_route.is_some()
+                || self.tool.as_ref().is_some_and(|t| {
+                    t.tune_kind().is_some() || matches!(t, Tool::BoardRoute | Tool::BoardPairRoute)
+                }),
+            choosing: self.pick_choice.is_some(),
+            plain: self.capture_canvas
+                || (p.connections.get(doc)).is_some_and(|c| !c.highlight().is_empty()),
+        };
+        cursor_info::update(ui, &painter, &resp, lb, self.board_defaults, &canvas);
         // connection lines + net highlight (Q-045), over the copper and below the selection
         {
             let bc = p
                 .connections
                 .entry(doc.to_string())
                 .or_insert_with(|| connections::BoardConnections::new(&lb.ed));
-            connections::paint(
-                ui,
-                &painter,
-                view,
-                &resp,
-                doc,
-                &mut p.conn_ui,
-                bc,
-                &lb.ed,
-                &|l| state.is_visible(l),
-                state.current,
-                self.tool.is_some(),
-                state.line_look(),
-            );
+            bc.net_colours = p.net_colours.of_board(doc);
+            reposition::while_lifted(self.tool.as_ref(), doc, lb, |lb| {
+                connections::paint(
+                    ui,
+                    &painter,
+                    view,
+                    &resp,
+                    doc,
+                    &mut p.conn_ui,
+                    bc,
+                    lb,
+                    &|l| state.is_visible(l),
+                    state.current,
+                    self.tool.is_some(),
+                    state.line_look(),
+                )
+            });
         }
         // Q-097: a masked / dimmed result – a veil over the board, the matched objects again on top of it
         if let Some(r) = rf
@@ -19172,7 +19460,7 @@ impl Viewer<'_> {
                     egui::Color32::from_black_alpha((a * 230.0) as u8),
                 );
             }
-            let scene = find_similar::masked_scene(ui.ctx(), doc, lb.ed.revision, lb.board(), r);
+            let scene = find_similar::masked_scene(ui.ctx(), doc, lb, r);
             tr_render::board::paint_partial(
                 &painter,
                 view,
@@ -19267,6 +19555,7 @@ impl Viewer<'_> {
         }
         // Q-395: the marker of the relative origin
         board_origin::paint(ui, &painter, view, doc, lb.board());
+        via_stitching::paint(ui, &painter, view, doc);
         // violation markers of the board's last design rule check (violations.rs)
         violations::paint(
             ui,
@@ -19365,7 +19654,11 @@ impl Viewer<'_> {
                             let text = if od.refused {
                                 format!("{} – the outline would cross itself", od.drag.mode_label())
                             } else {
-                                format!("{}  (Shift+Space: next mode)", od.drag.mode_label())
+                                format!(
+                                    "{}{}  (Shift+Space: next mode)",
+                                    od.drag.mode_label(),
+                                    region_segments::drag_hint(lb.board(), od.target)
+                                )
                             };
                             painter.text(
                                 h + egui::vec2(14.0, 14.0),
@@ -19645,6 +19938,14 @@ impl Viewer<'_> {
                 }
             }
         }
+        cursor_info::collect(
+            ui.ctx(),
+            &resp,
+            lb,
+            self.board_defaults.cursor_info,
+            cursor,
+            &canvas,
+        );
         // status bar: the grid under the cursor (Q-071)
         match cursor {
             Some(c) => {
@@ -20036,6 +20337,12 @@ impl Viewer<'_> {
                 ts.angle = a;
                 pt.add(ts);
             }
+            if let Tool::BoardReposition(s) = t {
+                reposition::paint(pt, view, doc, lb.board(), s);
+            }
+            if let Tool::BoardImage(stamp) = t {
+                stamp.draw(pt, view, c, col);
+            }
             if let Tool::BoardFill(Some(a)) | Tool::BoardArrange(Some(a)) = t {
                 let r = egui::Rect::from_two_pos(view.to_screen(*a), view.to_screen(c));
                 pt.rect_filled(r, 0.0, col.gamma_multiply(0.35));
@@ -20242,6 +20549,9 @@ impl Viewer<'_> {
         let capture = self.capture_canvas;
         if let Some(p) = self.project.as_deref_mut().filter(|_| !capture) {
             editor_beta_banner::paint(ui, &painter, rect, doc, true, p);
+        }
+        if !capture {
+            cursor_info::draw(ui, doc, rect);
         }
 
         self.paint.insert(doc.to_string(), stats);
@@ -20727,7 +21037,20 @@ fn sheet_pick_apply(
 ) -> Option<PickCmd> {
     match cmd {
         // a board command (Q-371, Q-372): a click on a sheet ends it
-        PickCmd::SelectConnectedCopper | PickCmd::SelectPhysicalConnection { .. } => None,
+        PickCmd::SelectConnectedCopper
+        | PickCmd::SelectPhysicalConnection { .. }
+        | PickCmd::ToggleSelection => None,
+        PickCmd::SheetFromSymbol => {
+            let hit = sheet_from::symbol_of(&ed.sheet, &[id]);
+            match hit {
+                Some(symbol) => actions.push(Action::SheetFromSymbol(doc.to_string(), symbol)),
+                None => actions.push(Action::Message(format!(
+                    "{}: that is no sheet symbol – click one (Esc cancels)",
+                    cmd.label()
+                ))),
+            }
+            hit.is_none().then_some(cmd)
+        }
         PickCmd::FindSimilar => {
             *find_similar = sheet_find_similar(doc, &ed.sheet, id);
             None
@@ -20849,8 +21172,11 @@ fn board_pick_apply(
                 }
             }
         }
-        PickCmd::FindSimilar => None,
-        PickCmd::SelectConnectedCopper | PickCmd::SelectPhysicalConnection { .. } => None,
+        // a sheet command never gets here with a pour (Q-382)
+        PickCmd::FindSimilar | PickCmd::SheetFromSymbol => None,
+        PickCmd::SelectConnectedCopper
+        | PickCmd::SelectPhysicalConnection { .. }
+        | PickCmd::ToggleSelection => None,
     }
 }
 
@@ -21161,6 +21487,7 @@ pub fn mode_hint(tool: Option<&Tool>, board: bool) -> String {
         Tool::CompileMask(_) => {
             "Compile Mask · click / Enter = corner · Tab properties · Esc finish".into()
         }
+        Tool::SymbolFromSheet(_) => "Sheet Symbol · click places its upper left corner · Esc cancel".into(),
         Tool::SheetSymbol(_) => "Sheet Symbol · two corner clicks · Tab properties · Esc finish".into(),
         Tool::SheetEntry => {
             "Sheet Entry · click / Enter on a sheet symbol's edge · Tab properties · Esc finish".into()
@@ -21198,8 +21525,14 @@ pub fn mode_hint(tool: Option<&Tool>, board: bool) -> String {
         }
         Tool::Part(..) => "Part · click places · Space / Shift+Space rotate · X / Y mirror · Tab properties · Esc finish".into(),
         Tool::CrossProbe => cross_probe::HINT.into(),
+        Tool::Hierarchy => sheet_hierarchy::HINT.into(),
+        Tool::NetColour(c) => net_colours::hint(*c),
         Tool::BoardArrange(_) => {
             "Arrange Within Rectangle · click two opposite corners · right-click / Esc back".into()
+        }
+        Tool::BoardReposition(s) => s.status(),
+        Tool::BoardImage(_) => {
+            "Place Image · click sets the middle · Space / Shift+Space turn · right-click / Esc cancel".into()
         }
         Tool::BoardFill(_) => "Fill · two corner clicks · Tab properties · Esc finish".into(),
         Tool::BoardArc(..) => {
@@ -21753,6 +22086,7 @@ pub fn repour(
             .map(|p| p.id)
             .collect();
         pour_edit::drop_pour_tracks(&mut v, &again);
+        pour_edit::pour_after_the_others(&mut v, &again);
         v.build()
     };
     let mut g = tr_geom::model::from_model(&view);

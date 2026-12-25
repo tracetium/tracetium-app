@@ -35,6 +35,7 @@ pub mod harness_lib_file;
 pub mod harness_lookup;
 pub mod ids;
 pub mod layer;
+pub mod line_dots;
 pub mod our_id;
 pub mod our_json;
 pub mod outline;

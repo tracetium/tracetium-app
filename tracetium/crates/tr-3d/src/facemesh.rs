@@ -411,12 +411,12 @@ fn curvatures(
 
 /// Below this ratio of a triangle's doubled area to its longest edge squared
 /// (≈ twice the sine of its smallest angle) its own normal does not decide its
-/// winding (Q-226 phase 9).
+/// winding.
 const SLIVER_SINE: f64 = 1e-3;
 
 /// A triangle's doubled area below this many f32 epsilons times its largest
 /// coordinate times its longest edge is within the rounding of its stored
-/// positions: its own normal does not decide its winding (Q-226 phase 9).
+/// positions: its own normal does not decide its winding.
 const POSITION_NOISE: f64 = 32.0 * f32::EPSILON as f64;
 
 /// Points, triangles, and per vertex its (loop, index) in the caller's loops
@@ -434,11 +434,11 @@ type CdtMesh = (Vec<[f64; 2]>, Vec<[usize; 3]>, Vec<(usize, usize)>);
 ///
 /// The phase time is the calling thread's CPU time where the platform has a
 /// thread clock (unix; wall clock elsewhere): on a loaded machine a sound
-/// phase gets less than its share of the wall clock, and run 19 found the
-/// fine torus face given up (body drawn as a box) with three busy threads on
+/// phase gets less than its share of the wall clock, and the
+/// fine torus face was given up (body drawn as a box) with three busy threads on
 /// two cores. Hostile input is still stopped after the grace of CPU time.
 ///
-/// Under the nominal clock of a deterministic tessellation (Q-226) the phase
+/// Under the nominal clock of a deterministic tessellation the phase
 /// time is that clock's (counted work), so the decision does not depend on
 /// the machine's load either; uncounted work stays bounded by its wall cap.
 struct PhaseGrace(std::time::Duration, std::time::Duration);
@@ -509,15 +509,15 @@ type Cdt = spade::ConstrainedDelaunayTriangulation<
 /// Boundaries with more vertices than this get the helper grid of
 /// [`constrained_polled`]; smaller ones are inserted without it. spade's bulk
 /// load is not used: it cannot be interrupted, is quadratic on some
-/// boundaries (run 18) and its order depends on hash-set iteration (Q-226).
+/// boundaries and its order depends on hash-set iteration.
 const CONSTRAINTS_POLLED_FROM: usize = 1024;
 
 /// Extra phase grace per boundary vertex for the vertex insertion of
 /// [`constrained_polled`] (≈ 1.3 µs per vertex measured on a 48 k seam rectangle).
 const INSERT_GRACE_PER_VERTEX: f64 = 3e-6;
 
-/// Extra phase grace per constraint edge of [`constrained_polled`] (run 19:
-/// ≈ 2.9 µs per edge CPU on the fine torus face, 12 k edges = 35 ms of the
+/// Extra phase grace per constraint edge of [`constrained_polled`]
+/// (≈ 2.9 µs per edge CPU on the fine torus face, 12 k edges = 35 ms of the
 /// former fixed 50 ms grace; a loaded machine pushed it past and the face was
 /// given up).
 const CONSTRAIN_GRACE_PER_EDGE: f64 = 6e-6;
@@ -528,11 +528,11 @@ const CONSTRAIN_GRACE_PER_EDGE: f64 = 6e-6;
 /// budget every 256 vertices / 32 edges. Returns the triangulation and, for
 /// every input vertex, its vertex index in it.
 ///
-/// Run 13 (mutation seed 95048): a 10 k-vertex boundary at an extreme
+/// Mutation seed 95048: a 10 k-vertex boundary at an extreme
 /// coordinate took 3.8 s inside one bulk load with its constraints – hence
-/// constraints one by one. Run 18 (V2 seed 130005): the vertex bulk load
+/// constraints one by one. V2 seed 130005: the vertex bulk load
 /// alone is quadratic on a long, nearly straight but not exactly collinear
-/// run (9 k points 1 s; with run 16's Steiner grid > 60 s) – it was the last
+/// run (9 k points 1 s; with the former Steiner grid > 60 s) – it was the last
 /// uninterruptible step; the randomised insertion takes 7 ms there and
 /// 30–80 ms on the 48 k seam rectangle / 60 k half disc the grid was made for.
 /// `None` on a conflict (crossing constraints), duplicate vertices or an
@@ -553,7 +553,7 @@ fn constrained_polled(
 /// the bounding box at irrational cell offsets, inserted in the same random
 /// order as the boundary. The refinement of a boundary-only triangulation of
 /// a long thin seam rectangle starts from fans of slivers; with the grid it
-/// is ≈ 30 % faster (fine torus to the 200 k cap) – run 16's Steiner grid
+/// is ≈ 30 % faster (fine torus to the 200 k cap) – the former Steiner grid
 /// had this as a side effect. Grid points outside the loops end in no
 /// emitted triangle; inside ones are ordinary interior vertices.
 fn helper_grid(verts: &[spade::Point2<f64>]) -> Vec<spade::Point2<f64>> {
@@ -651,7 +651,7 @@ fn constrained_polled_with(
 /// Cheap rejection of input spade cannot triangulate as given, before its
 /// bulk load: repeated vertices (a closed loop through one point twice, or a
 /// hole touching the outer loop – the load drops one and the vertex count no
-/// longer matches) and loops of (nearly) zero area. Run 15, mutation seed
+/// longer matches) and loops of (nearly) zero area. Mutation seed
 /// 111092: a 16 k-point boundary on one line (x = ±0) took spade's bulk load
 /// 2.3 s – past the 1 s budget, inside one uninterruptible call – only to be
 /// refused; ear clipping handles both cases.
@@ -696,14 +696,14 @@ fn cdt_input_ok(verts: &[spade::Point2<f64>], loops: &[Vec<[f64; 2]>]) -> bool {
 
 /// Finishing work per mesh vertex after a face's refinement (seconds),
 /// reserved in the own-mesher budget until a measurement exists on the
-/// thread (measured ≈ 0.8–1.1 µs in the run-17 container).
+/// thread (measured ≈ 0.8–1.1 µs in a test container).
 const FINISH_PER_VERTEX: f64 = 1.2e-6;
 
-/// Run-time measured finishing cost (run 18): the constant above was right
+/// Run-time measured finishing cost: the constant above was right
 /// for one machine only; a slower one overshot the budget by the difference.
 /// Every face meshed through the CDT with at least [`finish::MIN_VERTICES`]
 /// vertices updates a per-thread estimate (seconds per vertex) that the
-/// reserve uses from then on. Run 19: the latest measured estimate is also
+/// reserve uses from then on. The latest measured estimate is also
 /// published process-wide and seeds threads without their own (each
 /// tessellation's fresh truck worker started from the constant); a thread
 /// whose estimate was set by hand ([`finish::set`]) does not publish.
@@ -746,7 +746,7 @@ pub mod finish {
     }
 
     /// Seconds per vertex to reserve for the finishing work.
-    /// Under the nominal clock (Q-226) the reserve is the constant (a hand-set
+    /// Under the nominal clock the reserve is the constant (a hand-set
     /// estimate still wins): a measured rate would carry the machine's load
     /// into the mesh.
     pub fn per_vertex() -> f64 {
@@ -853,7 +853,7 @@ fn cdt_refined(
     if !cdt_input_ok(&verts, loops) {
         return None;
     }
-    // Q-226: never spade's bulk load – it inserts the vertices it skipped and their constraints by iterating
+    // never spade's bulk load – it inserts the vertices it skipped and their constraints by iterating
     // std hash sets (seeded per process), so the face order of the same face changed from run to run; the
     // fixed-seed incremental insertion is repeatable. The helper grid only for large boundaries.
     let (cdt, at) = if nv > CONSTRAINTS_POLLED_FROM {
@@ -872,7 +872,7 @@ fn cdt_refined(
     // constraint (boundary) edges are never split, so neighbouring faces keep
     // identical boundary vertices
     // spade's refinement cannot be interrupted: run it in chunks of new
-    // vertices and poll the own-mesher budget in between (run 12: a cylinder
+    // vertices and poll the own-mesher budget in between (a cylinder
     // face refined to the 200 k-vertex cap took ≈ 5 s inside one call, past
     // every budget; a call that adds fewer vertices than its chunk is done)
     // – and with thousands of boundary vertices the 20° angle bound is
@@ -886,14 +886,14 @@ fn cdt_refined(
     const ANGLE_MAX_BOUNDARY: usize = 4096;
     let angle = if nv > ANGLE_MAX_BOUNDARY { 0.0 } else { 20.0 };
     let mut left = max_new;
-    // time-adaptive chunks (run 16): under a budget the first chunk is a
+    // time-adaptive chunks: under a budget the first chunk is a
     // probe; later ones are sized from the measured cost per new vertex
     // (call overhead included) to end near the budget instead of up to a
     // full 8192-vertex chunk past it
     let mut per_vertex: Option<f64> = None;
     // the finishing work after the refinement (inside test, surface
     // evaluation, weld, orientation: ≈ 1 µs per vertex) is reserved in the
-    // budget – run 17: a fine torus face refined to the 200 k cap ended
+    // budget – a fine torus face refined to the 200 k cap ended
     // 0.2 s past a 1 s budget in that work
     let fpv = finish::per_vertex();
     let refine_left =
@@ -955,7 +955,7 @@ fn cdt_refined(
         let inside = parity_inside(&cdt)?;
         let mut add: Vec<[f64; 2]> = vec![];
         // the scan evaluates the surface seven times per triangle: polled
-        // too (run 15: one unpolled pass over 600 k triangles of a fine
+        // too (one unpolled pass over 600 k triangles of a fine
         // torus took 0.25–0.8 s past the budget)
         let mut expired = false;
         for (k, f) in cdt.inner_faces().enumerate() {
@@ -1054,9 +1054,9 @@ pub const MAX_OWN_PLANE_LOOPS: usize = 100_000;
 /// ones) and free-form surfaces pgeom evaluates (B-spline incl. rational,
 /// extrusion, revolution, offset), incl. seam faces and vertex loops, whose
 /// edge curves pgeom reads. truck stays the rescue for faces the own mesher
-/// fails on (and hangs on some rational surfaces – run 3).
+/// fails on (and hangs on some rational surfaces).
 /// On the OpenCascade-written model set the own mesher is closer to the
-/// kernel volume than truck for every elementary-surface model (run 3);
+/// kernel volume than truck for every elementary-surface model;
 /// truck 0.6 also mis-meshes some of these (planes bounded by reversed
 /// FACE_BOUNDs, fillet cylinders/spheres from other kernels) without
 /// reporting failure – found with OpenCascade-written fillet boxes.
@@ -1245,7 +1245,7 @@ pub fn mesh_face_with(
         Vec<Option<V3>>,
         Vec<Vec<Option<V3>>>,
     );
-    // Q-226 phase 9: sides of a free-form surface's parameter rectangle that collapse to
+    // sides of a free-form surface's parameter rectangle that collapse to
     // one point (a B-spline corner patch whose whole side is a single control point):
     // (side index 0..4 = u lo, u hi, v lo, v hi; its parameter value)
     let collapsed: Vec<(usize, f64)> = match (&s.gen, s.u_period(), s.v_period()) {
@@ -1335,7 +1335,7 @@ pub fn mesh_face_with(
         // raw surface parameters of every boundary point (projection once per point)
         let is_plane = matches!(kind, Kind::Plane);
         // (projections onto a B-spline surface are iterative: past the budget
-        // and the phase's grace the face is given up – run 13, mutation seed
+        // and the phase's grace the face is given up – mutation seed
         // 94093 spent > 1 s here; a face that merely starts past its budget
         // still meshes, coarse)
         let phase = PhaseGrace::start();
@@ -1394,7 +1394,7 @@ pub fn mesh_face_with(
                 // each loop unwrapped continuously from its first point (wrapped into
                 // [0, period)); a loop that then leaves [0, period) – its boundary covers every
                 // angle, so no gap is free for the cut – moves by whole periods until its mean
-                // lies inside (Q-226: wrapping point by point folded such loops at the cut, the
+                // lies inside (wrapping point by point folded such loops at the cut, the
                 // CDT refused them and the ear-clip fallback drew folded strips)
                 let out = vals
                     .iter()
@@ -1531,14 +1531,14 @@ pub fn mesh_face_with(
         }
         // boundary points inserted in parameter space below (no 3D sample of an edge)
         let mut synth: Vec<Vec<bool>> = loops3.iter().map(|l| vec![false; l.1.len()]).collect();
-        // Q-226: a periodic face between two closed boundaries that each wind once around the
+        // a periodic face between two closed boundaries that each wind once around the
         // axis (a ring of a cylinder, cone or torus written without a seam edge) is the
         // parameter band between them: ONE loop = A across the period, a cut line to B, B back
         // across the period, the same cut line one period on. Without this both boundaries were
         // separate zero-area loops, the CDT refused the face and the ear clip folded it
         // The band runs along u, or along v when no boundary winds around u and exactly two
         // wind around v: a torus ring around its TUBE (a bent wire or pin written without a
-        // seam edge; Q-226 phase 6 – such faces came out with no triangles). The v case runs
+        // seam edge; such faces came out with no triangles). The v case runs
         // the same code with both coordinates exchanged.
         let winding = |l: &[(f64, f64, f64)], ok: &[bool], per: f64, second: bool| -> i64 {
             let xs: Vec<f64> = l
@@ -1617,7 +1617,7 @@ pub fn mesh_face_with(
                 })
             {
                 let (ia, ib) = (band[0], band[1]);
-                // Q-226 phase 7: when the other coordinate is periodic too (a torus), B can sit a
+                // when the other coordinate is periodic too (a torus), B can sit a
                 // period above or below A and both bands are closed – the face is the one its
                 // boundaries bound. σu × σv points along the surface normal: in (u, v) the face
                 // lies left of A when its normal is the surface's, right of it otherwise (the
@@ -1836,7 +1836,7 @@ pub fn mesh_face_with(
                 std::mem::swap(&mut us_l, &mut vs_l);
             }
         }
-        // Q-226 phase 6: a sphere or cone face bounded by ONE closed boundary that winds once
+        // a sphere or cone face bounded by ONE closed boundary that winds once
         // around the axis (a dome or a tip written without a seam edge) reaches from it to the
         // pole / apex on the side the face lies on. Its loop: the boundary across the period, a
         // meridian up to the pole, the pole line back across the period, the same meridian one
@@ -2034,7 +2034,7 @@ pub fn mesh_face_with(
     if outer2.len() < 3 {
         return None;
     }
-    // Q-226 phase 8: a free-form face (no period) with one boundary whose loop runs against
+    // a free-form face (no period) with one boundary whose loop runs against
     // its normal (surface normal x same_sense) – the file's topology (every neighbour uses the
     // shared edges the other way) says the loop is right: the face is meshed to agree with
     // its loop. Such faces (a sense flag written wrong) were drawn reversed against all their
@@ -2121,8 +2121,8 @@ pub fn mesh_face_with(
     // Overflowing parameter loops (area / perimeter not finite): the face is
     // given up – untangling cannot move points at ±inf apart and ear clipping
     // a 16 k-point loop through them spent the whole budget, each for a
-    // couple of non-finite triangles removed afterwards anyway (run 15,
-    // mutation seed 111092: 2.3 s bulk load + 1.2 s untangle / ear clip).
+    // couple of non-finite triangles removed afterwards anyway
+    // (mutation seed 111092: 2.3 s bulk load + 1.2 s untangle / ear clip).
     let overflowing: bool = {
         let sc = |l: &Vec<[f64; 2]>| l.iter().map(|p| [p[0] * us, p[1] * vs]).collect::<Vec<_>>();
         let area: f64 = loops_uv
@@ -2212,7 +2212,7 @@ pub fn mesh_face_with(
     // more than the tolerance at the centroid or an edge midpoint gets its
     // centroid inserted
     let to_uv = |p: [f64; 2]| [p[0] / su_r, p[1] / sv_r];
-    // Q-226 phase 8: the midpoint of a boundary (constraint) edge is not checked – that edge
+    // the midpoint of a boundary (constraint) edge is not checked – that edge
     // is never split, so its error (the 3D chord between two boundary samples vs the surface
     // at the parameter midpoint) stays whatever centroid goes in. Checking it inserted
     // centroids ever closer to the boundary until the area limit: slivers whose surface
@@ -2237,7 +2237,7 @@ pub fn mesh_face_with(
         }
         let area = ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])).abs();
         // overflowing surfaces (positions at ±inf / NaN) are not refined:
-        // no split makes their chord error finite (run 12)
+        // no split makes their chord error finite
         (err.is_finite() && err > tol && area > 1e-6).then_some(cen)
     };
     // CDT; on refusal untangle the loops in parameter space (3D boundary
@@ -2321,7 +2321,7 @@ pub fn mesh_face_with(
         }
     };
     // a budget-cut ear clip closes its remaining polygon with a fan whose
-    // collinear triangles must stay (dropping them opens the mesh – run 16)
+    // collinear triangles must stay (dropping them opens the mesh)
     let fan = path == FacePath::Fallback && fan_closed;
     // original 3D point of a CDT input vertex
     let orig = |vi: usize| -> Option<V3> {
@@ -2341,7 +2341,7 @@ pub fn mesh_face_with(
         ((hi[0] - lo[0]) * (hi[1] - lo[1])).max(1e-300)
     };
     // subdivision level from the chord tolerance
-    // Q-226 phase 9: the normal at a point of a collapsed side (σ along the side is zero, the
+    // the normal at a point of a collapsed side (σ along the side is zero, the
     // evaluated cross product is noise) is the surface normal just inside the domain
     let pole_normal = |q: [f64; 2]| -> Option<V3> {
         let g = s.gen.as_ref()?;
@@ -2406,7 +2406,7 @@ pub fn mesh_face_with(
             v3(q[0] as f64, q[1] as f64, q[2] as f64)
         };
         let mut geo = (p(t[1]) - p(t[0])).cross(p(t[2]) - p(t[0]));
-        // Q-226 phase 9: a sliver of original boundary samples (a nearly
+        // a sliver of original boundary samples (a nearly
         // straight run of edge points, e.g. the run-out of a fillet) has no
         // reliable normal of its own – its width is below the f32 grid of the
         // positions or the samples' distance from the surface, so the sign is
@@ -2451,7 +2451,7 @@ pub fn mesh_face_with(
         };
         dec.push((geo.dot(nn) < 0.0, geo.len(), nn));
     }
-    // Q-226 phase 9: the triangles of one face share their parameter-space orientation, so on a
+    // the triangles of one face share their parameter-space orientation, so on a
     // regular surface they all keep or all turn their vertex order. A triangle whose stored
     // image is turned over (a narrow band bent within its own plane, sampled to a chord
     // tolerance wider than the band: a rim chord passes beyond the other rim and no refinement
@@ -2476,7 +2476,7 @@ pub fn mesh_face_with(
         }
         let [a, b, c] = uvt.map(|vi| poly[vi]);
         let cen = [0, 1].map(|j| (a[j] + b[j] + c[j]) / 3.0);
-        // Q-226 phase 9 step 4: the orientation is the surface's Jacobian σu × σv at the
+        // the orientation is the surface's Jacobian σu × σv at the
         // centroid times the sign of the (u, v) triangle. Its firmness is the sine between σu
         // and σv – a property of the surface there, not of the triangle: a long thin (u, v)
         // triangle (a fan from one inner point to a densely sampled boundary near a collapsed
@@ -2552,7 +2552,7 @@ pub fn mesh_face_with(
 mod tests {
     use super::*;
 
-    /// Run 19: the phase grace is thread CPU time – time the thread does not
+    /// The phase grace is thread CPU time – time the thread does not
     /// run (a loaded machine; here a sleep) does not use it up.
     #[test]
     #[cfg(unix)]
@@ -2581,7 +2581,7 @@ mod tests {
         v
     }
 
-    /// Machine speed reference for the CDT load budgets (run 19: the test
+    /// Machine speed reference for the CDT load budgets (the test
     /// host's speed varied by 3× between runs): the load of a regular n-gon
     /// (no collinear runs – the well-behaved case), best of two, in ms.
     fn ngon_load_ms(n: usize) -> f64 {
@@ -2601,9 +2601,9 @@ mod tests {
             .fold(f64::MAX, f64::min)
     }
 
-    /// Run 16: a 49 k-vertex seam rectangle took spade's load 0.66 s
+    /// A 49 k-vertex seam rectangle took spade's load 0.66 s
     /// (quadratic in collinear runs); with the Steiner grid ≈ 50 ms, with
-    /// the randomised insertion of run 18 ≈ 80 ms.
+    /// the randomised insertion ≈ 80 ms.
     #[test]
     fn timing_collinear_boundary_loads_near_linear() {
         let l = rectangle(12288, 18.5, 6.5);
@@ -2612,9 +2612,9 @@ mod tests {
             .expect("rectangle triangulates");
         let ms = t.elapsed().as_secs_f64() * 1e3;
         let r = ngon_load_ms(l.len());
-        // n-gon and rectangle load alike (run 19); the quadratic load this
+        // n-gon and rectangle load alike; the quadratic load this
         // guards against took 0.66 s where the rectangle now takes ≈ 80 ms
-        // the n-gon reference is measured at another moment: the busy build machine's slack covers both (Q-304)
+        // the n-gon reference is measured at another moment: the busy build machine's slack covers both
         let lim = crate::perf::budget_ms(300f64.max(2.5 * r));
         eprintln!("PERF 49 k collinear boundary CDT: {ms:.1} ms (budget {lim:.0} ms = slack × max(300, 2.5 × n-gon {r:.1} ms))");
         assert!(ms < lim, "{ms:.1} ms");
@@ -2627,9 +2627,9 @@ mod tests {
         assert!((area - 18.5 * 6.5).abs() < 1e-6 * area, "{area}");
     }
 
-    /// Run 17: one long straight run on an otherwise curved boundary (half
+    /// One long straight run on an otherwise curved boundary (half
     /// disc, 30 k arc + 20 k diameter points) loaded plainly in 3.4 s; with
-    /// the grid ≈ 90 ms, with the randomised insertion (run 18) similar.
+    /// the grid ≈ 90 ms, with the randomised insertion similar.
     #[test]
     fn timing_long_collinear_run_on_a_curved_boundary_loads_fast() {
         let half_disc = |nc: usize, nl: usize| -> Vec<[f64; 2]> {
@@ -2662,7 +2662,7 @@ mod tests {
         assert!((area - exact).abs() < 1e-6, "{area} vs {exact}");
     }
 
-    /// Run 18 (V2 sweep seed 130005, a cloned B-spline record): a 9 k-point
+    /// V2 sweep seed 130005 (a cloned B-spline record): a 9 k-point
     /// boundary run that is nearly but not exactly straight (y = 1e-20 ·
     /// (1 + 2.3e-4 √x), the rest of the loop a unit triangle). spade's vertex
     /// bulk load took 1 s on it, with the Steiner grid > 60 s, both
@@ -2706,7 +2706,7 @@ mod tests {
     /// grid load refuse; the retry without the grid triangulates the face.
     #[test]
     fn chord_refinement_is_told_which_triangle_edges_are_boundary_edges() {
-        // Q-226 phase 8: the split callback gets, per triangle edge k (vertex k to k + 1),
+        // the split callback gets, per triangle edge k (vertex k to k + 1),
         // whether it is a constraint (boundary) edge – the chord error of such an edge is not
         // lowered by any interior point, checking it inserted slivers along the boundary
         let l = vec![[0.0, 0.0], [2.0, 0.0], [2.0, 1.0], [1.0, 1.5], [0.0, 1.0]];
@@ -2761,11 +2761,11 @@ mod tests {
         );
     }
 
-    /// Run 16: area refinement in time-adaptive chunks ends near the budget
+    /// Area refinement in time-adaptive chunks ends near the budget
     /// (the gain over fixed 8192-vertex chunks shows on large meshes – fine
-    /// torus at 150 ms: 234 → 200 ms – where a chunk costs more). Q-157 /
-    /// D-076: measured on the budget's work clock (10 µs per new vertex), not
-    /// on the wall clock – desktop run 44089667987 failed here because a busy
+    /// torus at 150 ms: 234 → 200 ms – where a chunk costs more).
+    /// Measured on the budget's work clock (10 µs per new vertex), not
+    /// on the wall clock – a test run failed here because a busy
     /// build machine gave the thread 47.8 ms for nothing. The same property:
     /// real work is done (> 1000 vertices) and the chunks end at the budget,
     /// at most one smallest chunk (256 vertices = 2.56 ms) past it, where one
@@ -2796,7 +2796,7 @@ mod tests {
 
 #[cfg(test)]
 mod repeatable_cdt_tests {
-    /// Q-226: the same boundary gives the same triangles in the same order on every call (spade's bulk load
+    /// The same boundary gives the same triangles in the same order on every call (spade's bulk load
     /// inserted its skipped vertices in std hash-set order, which differs per set instance and per process).
     #[test]
     fn the_same_boundary_triangulates_in_the_same_order_every_time() {

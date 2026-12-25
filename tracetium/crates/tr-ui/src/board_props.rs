@@ -1416,6 +1416,36 @@ pub(crate) fn board_properties(
                     change = pour_edit::properties(ui, board, &[g]);
                 }
             }
+            // Q-473: a free 3D body picked by a click – what it is, read-only (no field of it is edited here yet)
+            Some(tr_model::ObjKind::Body) => {
+                if let Some(b) = board.bodies().get(tr_model::BodyId(id.0)) {
+                    ui.strong("3D Body");
+                    egui::Grid::new(("bp_body", id.0))
+                        .num_columns(2)
+                        .show(ui, |ui| {
+                            ui.label("Layer");
+                            ui.label(board.stackup().layer_name(b.layer));
+                            ui.end_row();
+                            ui.label("Model");
+                            ui.label(match &b.model {
+                                tr_model::BodyModel::Extruded => "Extruded".to_string(),
+                                tr_model::BodyModel::Step { model_id } => {
+                                    format!("STEP {model_id}")
+                                }
+                            });
+                            ui.end_row();
+                            if b.model == tr_model::BodyModel::Extruded {
+                                ui.label("Standoff Height");
+                                ui.label(mm_text(b.standoff));
+                                ui.end_row();
+                                ui.label("Overall Height");
+                                ui.label(mm_text(b.overall));
+                                ui.end_row();
+                            }
+                        });
+                    ui.weak("Read-only: the fields of a 3D body cannot be edited here yet.");
+                }
+            }
             Some(k) => {
                 ui.strong(format!("{k:?}"));
             }

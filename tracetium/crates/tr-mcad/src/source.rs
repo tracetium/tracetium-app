@@ -1,4 +1,4 @@
-//! Read-only project, board, assembly, and external 3D model loader (`Q-237` Step 1/4).
+//! Read-only project, board, assembly, and external 3D model loader.
 //!
 //! Supports:
 //! - RefEDA `.PrjPcb` projects and standalone `.PcbDoc` boards (including embedded
@@ -10,10 +10,9 @@
 //! - KiCad `.kicad_pro` projects and standalone `.kicad_pcb` boards, including
 //!   footprint `(model "<path>" (offset (xyz ...)) (scale (xyz ...)) (rotate (xyz ...)))`
 //!   extraction via `tr_io_kicad::sexpr::Doc` and path variable expansion via
-//!   `tr_io_kicad::libtable::expand` (`${KIPRJMOD}` and environment variables,
-//!   answering `Q-237-p3-1`).
+//!   `tr_io_kicad::libtable::expand` (`${KIPRJMOD}` and environment variables).
 //! - Multi-board assemblies combining multiple single-board projects/boards with
-//!   distinct 4×4 rigid transforms (`Q-237-p1-4`, `Q-237-p2-5`).
+//!   distinct 4×4 rigid transforms.
 
 use crate::snapshot::{
     sha256_hex, step_file_bbox_mm, transform_from_3d, HarnessSegment3d, McadBoardEntry,
@@ -85,7 +84,7 @@ pub enum ProjectKind {
     MultiBoardAssembly,
 }
 
-/// One board occurrence in a multi-board assembly source (`Q-237-p1-4`, `Q-237-p2-5`).
+/// One board occurrence in a multi-board assembly source.
 #[derive(Clone, Debug)]
 pub struct AssemblyBoardInput {
     /// Stable board occurrence identifier (e.g. `brd_...` or `MB1`).
@@ -161,7 +160,7 @@ impl ProjectSource {
     }
 
     /// Construct a multi-board assembly source combining multiple existing single-board projects
-    /// or boards with distinct 3D transforms (`Q-237-p1-4`, `Q-237-p2-5`).
+    /// or boards with distinct 3D transforms.
     pub fn multi_board(
         name: impl Into<String>,
         boards: Vec<AssemblyBoardInput>,
@@ -451,7 +450,7 @@ impl ProjectSource {
             })
             .collect();
 
-        // Extract footprint `(model ...)` lists from the lossless S-expression tree (`Q-237-p3-1`).
+        // Extract footprint `(model ...)` lists from the lossless S-expression tree.
         let fp_models = extract_kicad_footprint_models(&bf.doc);
 
         let mut parts = Vec::new();
@@ -514,7 +513,7 @@ impl ProjectSource {
             .any(|&s| !s.is_finite() || (s - 1.0).abs() > 1e-6);
         if non_unit_scale {
             // `tracetium#18-r1-4`: rigid 4×4 STEP assembly transforms do not support non-unit scale;
-            // emit an explicit warning instead of dropping `(scale ...)` silently (`RUNBOOK §0.7`, `D-112`).
+            // emit an explicit warning instead of dropping `(scale ...)` silently.
             warnings.push(McadWarning {
                 kind: McadWarningKind::Unsupported3dModelScale,
                 board_id: Some(board_id.to_string()),
@@ -552,7 +551,7 @@ impl ProjectSource {
 
         if let Some(ref full_path) = resolved_path {
             // Always register the resolved external model path in the watch set so that
-            // creating, updating, or replacing the file on disk triggers a live refresh (`Q-237-p1-6`).
+            // creating, updating, or replacing the file on disk triggers a live refresh.
             let raw_bytes_opt = read_optional_watched_bytes(full_path, watched);
             let lower = full_path.to_string_lossy().to_ascii_lowercase();
             let is_step_ext = lower.ends_with(".step") || lower.ends_with(".stp");
@@ -607,7 +606,7 @@ impl ProjectSource {
             }
         }
 
-        // Unresolved variable, missing file, or invalid STEP -> D-112 visible placeholder + warning.
+        // Unresolved variable, missing file, or invalid STEP -> visible placeholder + warning.
         let label = format!("unsupported: 3d-model {}", km.raw_path);
         let sha = sha256_hex(label.as_bytes());
         warnings.push(McadWarning {
@@ -897,7 +896,7 @@ fn load_refeda_board(
             match_failed_pcblib(comp, &libs.failed, libs.project_listed_count)
         {
             // `tracetium#18-r2-3`, `tracetium#18-r3-1`, `tracetium#18-r4-1`: emit a visible
-            // `D-112` placeholder and per-part warning only when the part names a failed
+            // placeholder and per-part warning only when the part names a failed
             // library or a project-listed `.PcbLib` failed. Opening a bare `.PcbDoc`
             // (`ProjectKind::RefEdaBoard`, `project_listed_count == 0`) yields only sibling
             // libraries and therefore emits the snapshot-level library warning without
@@ -1184,7 +1183,7 @@ fn load_pcblib_footprints(
         // `tracetium#18-r2-1`, `tracetium#18-r2-3`, `tracetium#18-r3-1`: every project-listed or
         // sibling `.PcbLib` is always registered in `watched` before reading. Missing or
         // unparseable `.PcbLib` files emit an `McadWarning` naming the library and record it in
-        // `failed_libs` (so parts that would have resolved a body from it receive a visible `D-112`
+        // `failed_libs` (so parts that would have resolved a body from it receive a visible
         // placeholder) without blocking the project or board from loading; only a transient write
         // in progress (bytes changing across a retry or between stat and read) propagates `Err`
         // into the watcher retry loop.
@@ -1401,7 +1400,7 @@ fn load_pcblib_footprints(
 }
 
 /// Parsed `(model "<path>" (offset (xyz x y z)) (scale (xyz sx sy sz)) (rotate (xyz rx ry rz)))`
-/// entry from a `.kicad_pcb` footprint (`Q-237-p3-1`, `tracetium#18-r1-4`).
+/// entry from a `.kicad_pcb` footprint (`tracetium#18-r1-4`).
 #[derive(Clone, Debug)]
 struct KiCadFootprintModel {
     raw_path: String,
@@ -1457,7 +1456,7 @@ fn parse_xyz_child(node: &Node, src: &str, child_name: &str) -> Option<[f64; 3]>
     Some([x, y, z])
 }
 
-/// UNVERIFIED (`tracetium#18-r1-4`, `RUNBOOK §0.7` / `D-112`): KiCad footprint 3D model
+/// UNVERIFIED (`tracetium#18-r1-4`): KiCad footprint 3D model
 /// `(offset (xyz x y z))` and `(rotate (xyz rx ry rz))` sign/axis convention relative to
 /// `tr_3d::from_model::placement` (no Y flip on offset; rotations composed as
 /// `Rz(-rz) · Ry(-ry) · Rx(-rx)`). Non-unit `(scale (xyz ...))` emits

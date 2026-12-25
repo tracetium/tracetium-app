@@ -21,11 +21,17 @@ pub struct LoadedBoard {
     /// is left out of `scene` and kept in `ghost_meshes`, drawn at 30 %.
     pub ghost: Vec<tr_model::PolygonId>,
     pub ghost_meshes: Vec<tr_render::board::LayerMesh>,
+    /// The data at the pointer (Q-495).
+    pub cursor_info: crate::cursor_info::CursorInfo,
 }
 
 impl LoadedBoard {
     pub fn board(&self) -> &tr_model::Board {
         &self.ed.board
+    }
+    /// `scene` when it shows the board as it is, with every pour in it.
+    pub fn whole_scene(&self) -> Option<&tr_render::board::BoardScene> {
+        (self.scene_rev == self.ed.revision && self.ghost.is_empty()).then_some(&self.scene)
     }
     /// Rebuild the tessellated scene after a model change.
     pub fn refresh(&mut self) {
@@ -34,13 +40,13 @@ impl LoadedBoard {
         }
     }
     fn rebuild_scene(&mut self) {
-        if self.ghost.is_empty() {
-            self.scene = tr_render::board::build_scene(&self.ed.board);
-            self.ghost_meshes.clear();
-        } else {
-            (self.scene, self.ghost_meshes) =
-                tr_render::board::build_scene_ghosted(&self.ed.board, &self.ghost);
-        }
+        // pours the edit left alone keep their triangles: cutting a large one again takes seconds
+        (self.scene, self.ghost_meshes) = tr_render::board::rebuild_scene(
+            &self.ed.board,
+            &self.ghost,
+            &self.scene,
+            &self.ghost_meshes,
+        );
         self.scene_rev = self.ed.revision;
     }
     /// Say which pours are drawn ghosted from now on (an empty list = none); the scene follows at once.
@@ -142,6 +148,8 @@ pub struct OpenProject {
     pub cross: crate::cross_map::CrossCache,
     /// What Cross Select Mode has carried over ([`crate::cross_select`]). Session state.
     pub(crate) cross_seen: Option<crate::cross_select::Seen>,
+    /// The colours of nets set with View › Set Net Colors ([`crate::net_colours`]). Session state, never in a file.
+    pub net_colours: crate::net_colours::NetColours,
 }
 
 /// Board view layer state (RefEDA: layer tabs at the bottom, View Configuration panel, single-layer mode Shift+S).
@@ -375,6 +383,7 @@ impl OpenProject {
             loads: 0,
             cross: Default::default(),
             cross_seen: None,
+            net_colours: Default::default(),
             kicad,
         })
     }
@@ -602,6 +611,7 @@ impl OpenProject {
                             cutout_watch: Default::default(),
                             ghost: Vec::new(),
                             ghost_meshes: Vec::new(),
+                            cursor_info: Default::default(),
                             stats: Default::default(),
                         })
                         .ok_or_else(|| format!("{lib}: no footprint {name}")),
@@ -638,6 +648,7 @@ impl OpenProject {
                         cutout_watch: Default::default(),
                         ghost: Vec::new(),
                         ghost_meshes: Vec::new(),
+                        cursor_info: Default::default(),
                     }
                 });
                 self.boards.insert(doc.to_string(), r);
@@ -654,6 +665,7 @@ impl OpenProject {
                         cutout_watch: Default::default(),
                         ghost: Vec::new(),
                         ghost_meshes: Vec::new(),
+                        cursor_info: Default::default(),
                         stats,
                     }
                 })
@@ -728,23 +740,6 @@ impl OpenProject {
             .collect();
         (top, children)
     }
-}
-
-/// Child sheet file named by the sheet symbol under `p` (world), if any.
-pub fn sheet_symbol_target(sheet: &Sheet, p: tr_model::units::Point) -> Option<String> {
-    for sym in sheet.of_kind(SchKind::SheetSymbol) {
-        let Some(c) = sym.corner else { continue };
-        let r = tr_model::units::Rect::new(sym.location, c);
-        if r.contains(p) {
-            if let Some(f) = sheet
-                .children(sym.id)
-                .find(|o| o.kind == SchKind::SheetFileName)
-            {
-                return Some(f.text.clone());
-            }
-        }
-    }
-    None
 }
 
 impl OpenProject {
@@ -857,7 +852,7 @@ impl PinSide {
     }
     /// The pin's orientation bits (`PinConglomerate` & 3): the electrical end points away from the body
     /// ([`tr_model::sch::SchObject::pin_end`] = location + length in this direction, y up).
-    fn orientation(self) -> u8 {
+    pub(crate) fn orientation(self) -> u8 {
         match self {
             PinSide::Right => 0,
             PinSide::Top => 1,
