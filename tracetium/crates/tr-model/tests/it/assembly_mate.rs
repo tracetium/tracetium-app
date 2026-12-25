@@ -355,4 +355,9 @@ fn a_connection_that_does_not_fit_with_the_others_is_named() {
     r.join(a2, b2);
     let m = r.mate().unwrap();
     assert_eq!((m.connectors, m.missed), (vec![(b1, a1)], vec![(b2, a2)]));
+    assert_eq!(m.gone, vec![]);
+    // a connector that is not on its board any more is not said to lie somewhere else
+    r.seats[1].remove("J2");
+    let m = r.mate().unwrap();
+    assert_eq!((m.missed, m.gone), (vec![], vec![(b2, a2)]));
 }

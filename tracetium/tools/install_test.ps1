@@ -5188,6 +5188,51 @@ foreach ($mmtName in $mqWant.Keys) {
 $mbmateOk = $mmtFile -and $mmtReadOnly -and ($ummt.ok -eq $true) -and ($ummt.steps_done -eq $ummt.steps_total)
 Write-Host "mbmate $mbmateOk $($ummt.steps_done) / $($ummt.steps_total) placements [$mmtBoardsText] file $mmtFile boards unchanged $mmtReadOnly"
 $sheetsOk = $sheetsOk -and $mbmateOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $mbmateOk'
+# Assembly > Connect with Harness: mbharn - the script opens Stack.TrMbd, puts a harness in the place of the direct
+# connection between J1 of both boards, adds the same harness file once more and removes that entry. Here: the saved
+# assembly has no connection and one harness W1 plugged into both connectors; its file has the connectors P1 and P2 and
+# one wire for each pin, from P1 to P2, named after the nets of MB1; the board files are only read (CRLF fixture texts)
+$umhn = Read-Json (Join-Path $Out "ui_script_mbharn.json")
+$mhnDir = Join-Path $Out "sample_mbharn"
+$mhnRead = {
+  param($name)
+  $path = Join-Path $mhnDir $name
+  try { if (Test-Path $path) { return ([System.Text.Encoding]::UTF8.GetString([System.IO.File]::ReadAllBytes($path)) | ConvertFrom-Json) } } catch { }
+  return $null
+}
+$mhn = & $mhnRead "Stack.TrMbd"
+$mhnH = & $mhnRead (Join-Path "Harnesses" "W1.TrHar")
+$mhnP = @{}; $mhnB = @{}; $mhnC = @{}
+if ($mhnH) { foreach ($x in @($mhnH.connectors)) { if ($x) { $mhnP[$x.id] = $x.designator } } }
+if ($mhn) {
+  foreach ($x in @($mhn.boards)) { if ($x) { $mhnB[$x.id] = $x.designator } }
+  foreach ($x in @($mhn.connectors)) { if ($x) { $mhnC[$x.id] = "$($mhnB[$x.board]):$($x.designator)" } }
+}
+$mhnUses = @(); $mhnWires = @(); $mhnConnections = -1
+if ($mhn) {
+  $mhnConnections = @($mhn.connections | Where-Object { $_ }).Count
+  foreach ($x in @($mhn.harnesses)) {
+    if ($x) {
+      $mhnEnds = @(); foreach ($e in @($x.ends)) { if ($e) { $mhnEnds += "$($mhnP[$e[0]])>$($mhnC[$e[1]])" } }
+      $mhnUses += "$($x.designator) $($x.file) $((@($mhnEnds) | Sort-Object) -join ',')"
+    }
+  }
+}
+if ($mhnH) {
+  foreach ($x in @($mhnH.wires)) { if ($x) { $mhnWires += "$($mhnP[$x.from[0]]).$($x.from[1])>$($mhnP[$x.to[0]]).$($x.to[1]) $($x.signal)" } }
+}
+$mhnUsesText = (@($mhnUses) | Sort-Object) -join '; '
+$mhnWiresText = (@($mhnWires) | Sort-Object) -join '; '
+$mhnFile = ($mhnConnections -eq 0) -and ($mhnUsesText -ceq 'W1 Harnesses/W1.TrHar P1>MB1:J1,P2>MB2:J1') -and ($mhnWiresText -ceq 'P1.1>P2.1 VIN; P1.2>P2.2 GND; P1.3>P2.3 SIG')
+$mhnReadOnly = $true
+foreach ($mhnName in $mqWant.Keys) {
+  $mhnFx = Join-Path $mhnDir $mhnName
+  $mhnHex = ""; if (Test-Path $mhnFx) { $mhnHex = ($hlSha.ComputeHash([System.IO.File]::ReadAllBytes($mhnFx)) | ForEach-Object { $_.ToString('x2') }) -join '' }
+  if ($mhnHex -ne $mqWant[$mhnName]) { $mhnReadOnly = $false }
+}
+$mbharnOk = $mhnFile -and $mhnReadOnly -and ($umhn.ok -eq $true) -and ($umhn.steps_done -eq $umhn.steps_total)
+Write-Host "mbharn $mbharnOk $($umhn.steps_done) / $($umhn.steps_total) harnesses [$mhnUsesText] wires [$mhnWiresText] file $mhnFile boards unchanged $mhnReadOnly"
+$sheetsOk = $sheetsOk -and $mbharnOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $mbharnOk'
 # QUEUE R-Q-115 (review S1-1): rq115 - the via placed with 0.65 / 0.35 mm typed is saved with exactly those sizes:
 # x / y (1000, 401.5748) mil (the click on the 0.1 mm snap grid), diameter 255906, hole 137795 (1e-4 mil)
 $urq115 = Read-Json (Join-Path $Out "ui_script_rq115.json")

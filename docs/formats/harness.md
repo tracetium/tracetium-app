@@ -5,7 +5,8 @@ nothing about boards, so the same harness can be used in several assemblies. Whi
 which connector of a board, and the way the cable takes in space, belong to the assembly.
 
 Code: `tr-model::harness` (model, invariants) and `tr-model::harness_file` (reader / writer).
-Status: model and file only. The application does not open or make the file yet – UNPROVEN in the application.
+Status: the application makes the file (Assembly › Connect with Harness) and shows its wires in the assembly; it does
+not edit it yet.
 
 ## Text form
 The rules of the harness library file ([harness-library.md](harness-library.md)): UTF-8 JSON, LF, 2 spaces of indent,

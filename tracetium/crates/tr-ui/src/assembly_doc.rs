@@ -189,6 +189,10 @@ pub struct AssemblyDoc {
     pub sel_connectors: Vec<OurId>,
     /// Selected connection (its pin map is shown under the Connections table).
     pub sel_connection: Option<OurId>,
+    /// Selected harness entry, and the wire of it a finding points at ([`crate::assembly_harness`]).
+    pub sel_harness: Option<crate::assembly_harness::Selected>,
+    /// The Add Harness File window of this tab.
+    pub(crate) add_harness: Option<crate::assembly_harness::AddDialog>,
     /// The board entry whose removal waits for the answer of the prompt (it has connectors).
     pub confirm_remove: Option<OurId>,
     /// The pair of a pin map a check finding points at (connection, pin of A, pin of B) – shown marked in the pin
@@ -211,7 +215,7 @@ pub struct AssemblyDoc {
     /// Camera and scenes of the 3D view (Q-215 ph5 c).
     pub view3d: crate::assembly_3d::Assembly3d,
     /// The selected row still has to be scrolled into view (a Messages row took the user to it).
-    reveal: bool,
+    pub(crate) reveal: bool,
     status: BTreeMap<OurId, BoardStatus>,
     /// What was read from the board document of each board entry (`Err` = why it was not read).
     read: BTreeMap<OurId, Result<BoardRead, String>>,
@@ -382,6 +386,8 @@ impl AssemblyDoc {
             rename: None,
             sel_connectors: Vec::new(),
             sel_connection: None,
+            sel_harness: None,
+            add_harness: None,
             confirm_remove: None,
             sel_pair: None,
             placement_refused: None,
@@ -525,7 +531,7 @@ impl AssemblyDoc {
 
     /// Recomputes the Status columns. The board projects are listed again; a board document is read again only
     /// with `reread` (or when it was not read yet).
-    fn refresh(&mut self, reread: bool) {
+    pub(crate) fn refresh(&mut self, reread: bool) {
         let mut listed: BTreeMap<String, Result<Vec<String>, String>> = BTreeMap::new();
         let mut fresh: BTreeMap<(String, String), Result<BoardRead, String>> = BTreeMap::new();
         let mut old = std::mem::take(&mut self.read);
@@ -762,10 +768,7 @@ impl AssemblyDoc {
         if !self.system_nets().iter().any(|n| n.name == name) {
             return false;
         }
-        self.selected = None;
-        self.sel_connectors.clear();
-        self.sel_connection = None;
-        self.sel_pair = None;
+        self.clear_selection();
         self.show_system_nets = true;
         self.sel_system_net = Some(name.to_string());
         true
@@ -787,6 +790,10 @@ impl AssemblyDoc {
             check::Target::Pair { connection, a, b } if asm.connection(*connection).is_some() => {
                 self.select_connection(*connection);
                 self.sel_pair = Some((*connection, a.clone(), b.clone()));
+            }
+            check::Target::Harness(id) if asm.harness(*id).is_some() => self.select_harness(*id),
+            check::Target::Wire { harness, wire } if asm.harness(*harness).is_some() => {
+                self.select_wire(*harness, *wire)
             }
             check::Target::SystemNet(name) => {
                 if !self.select_system_net(name) {
@@ -893,20 +900,16 @@ impl AssemblyDoc {
 
     /// Selects board entry `id` (the only selected row of the tab).
     pub fn select_board(&mut self, id: OurId) {
+        self.clear_selection();
         self.selected = Some(id);
-        self.sel_connectors.clear();
-        self.sel_connection = None;
-        self.sel_pair = None;
-        self.sel_system_net = None;
     }
 
     /// A click on a connector row: it becomes the only selected row; with `add` (Ctrl / Shift held) it is added
     /// to – or, when already selected, taken out of – the selected connectors.
     pub fn select_connector(&mut self, id: OurId, add: bool) {
-        self.selected = None;
-        self.sel_connection = None;
-        self.sel_pair = None;
-        self.sel_system_net = None;
+        let before = std::mem::take(&mut self.sel_connectors);
+        self.clear_selection();
+        self.sel_connectors = before;
         if !add {
             self.sel_connectors = vec![id];
         } else if let Some(i) = self.sel_connectors.iter().position(|x| *x == id) {
@@ -918,10 +921,7 @@ impl AssemblyDoc {
 
     /// Selects connection `id` (its pin map is shown).
     pub fn select_connection(&mut self, id: OurId) {
-        self.selected = None;
-        self.sel_connectors.clear();
-        self.sel_pair = None;
-        self.sel_system_net = None;
+        self.clear_selection();
         self.sel_connection = Some(id);
     }
 
@@ -930,6 +930,7 @@ impl AssemblyDoc {
         self.selected = None;
         self.sel_connectors.clear();
         self.sel_connection = None;
+        self.sel_harness = None;
         self.sel_pair = None;
         self.sel_system_net = None;
     }
@@ -1057,8 +1058,7 @@ impl AssemblyDoc {
             }
         }
         if !added.is_empty() {
-            self.selected = None;
-            self.sel_connection = None;
+            self.clear_selection();
             self.sel_connectors = added.clone();
         }
         self.refresh_connectors();
@@ -1660,6 +1660,7 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut AssemblyDoc, keys: bool) -> Vec<DocReply>
                         }
                     });
                 connector_tables(ui, doc, &mut acts);
+                out.extend(crate::assembly_harness::tables(ui, doc));
                 if let Some(nets) = &nets {
                     system_nets_table(ui, doc, nets, &mut acts);
                 }
@@ -1669,8 +1670,9 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut AssemblyDoc, keys: bool) -> Vec<DocReply>
         ui.scope_builder(egui::UiBuilder::new().max_rect(r), |ui| tables(ui, doc));
     }
     if let Some(mut r) = right {
-        // without the tables the pin map of the selected connection is shown under the view
-        let strip = (left.is_none() && doc.sel_connection.is_some()).then(|| {
+        // without the tables the pin map or the wires of the selected connection are shown under the view
+        let detail = doc.sel_connection.is_some() || doc.sel_harness.is_some();
+        let strip = (left.is_none() && detail).then(|| {
             let h = (r.height() * 0.35).clamp(90.0, 220.0);
             let s = egui::Rect::from_min_max(egui::pos2(r.left(), r.bottom() - h), r.max);
             r.max.y = s.top() - 6.0;
@@ -1688,7 +1690,10 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut AssemblyDoc, keys: bool) -> Vec<DocReply>
                 egui::ScrollArea::both()
                     .id_salt("assembly_pin_map_scroll")
                     .auto_shrink(false)
-                    .show(ui, |ui| pin_map_table(ui, doc, &mut acts));
+                    .show(ui, |ui| {
+                        pin_map_table(ui, doc, &mut acts);
+                        out.extend(crate::assembly_harness::detail(ui, doc));
+                    });
             });
         }
     }
@@ -1729,6 +1734,7 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut AssemblyDoc, keys: bool) -> Vec<DocReply>
             }
         }
     }
+    out.extend(crate::assembly_harness::add_dialog(ui.ctx(), doc));
     // Remove Board of a board entry with connectors asks once (spec §7b.7)
     if let Some(id) = doc.confirm_remove {
         let ctx = ui.ctx().clone();
@@ -1775,8 +1781,10 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut AssemblyDoc, keys: bool) -> Vec<DocReply>
                 }
             }
         } else if del {
-            // Delete on the selected connection / connectors
-            let r = if doc.sel_connection.is_some() {
+            // Delete on the selected harness, connection or connectors
+            let r = if doc.sel_harness.is_some() {
+                doc.remove_selected_harness()
+            } else if doc.sel_connection.is_some() {
                 doc.disconnect_selected()
             } else if !doc.sel_connectors.is_empty() {
                 doc.remove_selected_connectors().map(|_| ())
@@ -2012,7 +2020,7 @@ fn system_nets_table(
     ui.strong(format!("System Nets ({})", nets.len()));
     if nets.is_empty() {
         ui.horizontal_wrapped(|ui| {
-            ui.label("No system nets yet – a direct connection between pins that have nets makes one.");
+            ui.label("No system nets yet – a connection or a harness between pins that have nets makes one.");
             if ui
                 .add_enabled(
                     doc.connect_pair().is_ok(),

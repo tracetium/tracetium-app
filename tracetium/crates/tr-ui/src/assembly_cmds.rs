@@ -23,13 +23,16 @@ pub enum AsmCmd {
     ConnectDirect,
     Disconnect,
     RemoveConnector,
+    ConnectHarness,
+    AddHarness,
+    RemoveHarness,
     CheckAssembly,
     SystemNets,
 }
 
 impl AsmCmd {
     /// Every command, in menu order.
-    pub const ALL: [AsmCmd; 12] = [
+    pub const ALL: [AsmCmd; 15] = [
         AsmCmd::AddBoard,
         AsmCmd::RemoveBoard,
         AsmCmd::OpenBoard,
@@ -40,12 +43,15 @@ impl AsmCmd {
         AsmCmd::ConnectDirect,
         AsmCmd::Disconnect,
         AsmCmd::RemoveConnector,
+        AsmCmd::ConnectHarness,
+        AsmCmd::AddHarness,
+        AsmCmd::RemoveHarness,
         AsmCmd::CheckAssembly,
         AsmCmd::SystemNets,
     ];
 
     /// The items of the Assembly menu (System Nets is listed under View).
-    pub const MENU: [AsmCmd; 11] = [
+    pub const MENU: [AsmCmd; 14] = [
         AsmCmd::AddBoard,
         AsmCmd::RemoveBoard,
         AsmCmd::OpenBoard,
@@ -56,6 +62,9 @@ impl AsmCmd {
         AsmCmd::ConnectDirect,
         AsmCmd::Disconnect,
         AsmCmd::RemoveConnector,
+        AsmCmd::ConnectHarness,
+        AsmCmd::AddHarness,
+        AsmCmd::RemoveHarness,
         AsmCmd::CheckAssembly,
     ];
 
@@ -72,6 +81,9 @@ impl AsmCmd {
             AsmCmd::ConnectDirect => "Connect Direct",
             AsmCmd::Disconnect => "Disconnect",
             AsmCmd::RemoveConnector => "Remove Connector",
+            AsmCmd::ConnectHarness => "Connect with Harness",
+            AsmCmd::AddHarness => "Add Harness File…",
+            AsmCmd::RemoveHarness => "Remove Harness",
             AsmCmd::CheckAssembly => "Check Assembly",
             AsmCmd::SystemNets => "System Nets",
         }
@@ -80,7 +92,10 @@ impl AsmCmd {
     /// The key of the command in the focused assembly tab, if it has one.
     pub fn shortcut(self) -> Option<&'static str> {
         match self {
-            AsmCmd::RemoveBoard | AsmCmd::Disconnect | AsmCmd::RemoveConnector => Some("Del"),
+            AsmCmd::RemoveBoard
+            | AsmCmd::Disconnect
+            | AsmCmd::RemoveConnector
+            | AsmCmd::RemoveHarness => Some("Del"),
             _ => None,
         }
     }
@@ -120,11 +135,20 @@ impl AsmCmd {
             AsmCmd::RemoveConnector => {
                 "Remove the selected connectors and their connections from the assembly (the boards stay)"
             }
+            AsmCmd::ConnectHarness => {
+                "Join the two selected connectors with a cable in a new harness file; a selected direct connection becomes a cable with the same pin map"
+            }
+            AsmCmd::AddHarness => {
+                "Use an existing harness file (.TrHar) in this assembly; its connectors are plugged in under Harnesses"
+            }
+            AsmCmd::RemoveHarness => {
+                "Remove the selected harness from the assembly (the harness file stays)"
+            }
             AsmCmd::CheckAssembly => {
                 "Check connectors, pin maps and joined nets against the boards as read last; findings go to Messages"
             }
             AsmCmd::SystemNets => {
-                "List the board nets that the direct connections of the assembly join into one system net"
+                "List the board nets that the connections and harnesses of the assembly join into one system net"
             }
         }
     }
@@ -139,7 +163,13 @@ impl AsmCmd {
             AsmCmd::PutOnConnected => {
                 "Select a board that a direct connection joins to another board first"
             }
-            AsmCmd::ImportConnectors | AsmCmd::CheckAssembly => "Add a board first",
+            AsmCmd::ImportConnectors | AsmCmd::AddHarness | AsmCmd::CheckAssembly => {
+                "Add a board first"
+            }
+            AsmCmd::ConnectHarness => {
+                "Select two connectors without a connection, or a direct connection, first"
+            }
+            AsmCmd::RemoveHarness => "Select a harness first",
             AsmCmd::ConnectDirect => "Select two connectors first (Ctrl+click adds the second)",
             AsmCmd::Disconnect => "Select a connection first",
             AsmCmd::RemoveConnector => "Select a connector first",
@@ -154,18 +184,23 @@ impl AsmCmd {
                 doc.selected.is_some()
             }
             AsmCmd::PutOnConnected => !doc.mate_targets().is_empty(),
-            AsmCmd::ImportConnectors | AsmCmd::CheckAssembly => {
+            AsmCmd::ImportConnectors | AsmCmd::AddHarness | AsmCmd::CheckAssembly => {
                 doc.assembly().boards().next().is_some()
             }
             AsmCmd::ConnectDirect => doc.connect_pair().is_ok(),
             AsmCmd::Disconnect => doc.sel_connection.is_some(),
             AsmCmd::RemoveConnector => !doc.sel_connectors.is_empty(),
+            AsmCmd::ConnectHarness => doc.can_connect_harness().is_ok(),
+            AsmCmd::RemoveHarness => doc.sel_harness.is_some(),
         }
     }
 
-    /// A separator goes above this item in a menu (the groups boards / connectors / check).
+    /// A separator goes above this item in a menu (the groups boards / connectors / harnesses / check).
     pub fn starts_group(self) -> bool {
-        matches!(self, AsmCmd::ImportConnectors | AsmCmd::CheckAssembly)
+        matches!(
+            self,
+            AsmCmd::ImportConnectors | AsmCmd::ConnectHarness | AsmCmd::CheckAssembly
+        )
     }
 }
 
@@ -194,6 +229,13 @@ impl crate::TracetiumApp {
             }
             AsmCmd::RemoveConnector => {
                 self.assembly_command(key, AssemblyCommandKind::RemoveConnector);
+            }
+            AsmCmd::ConnectHarness => self.assembly_harness_command(key, false),
+            AsmCmd::RemoveHarness => self.assembly_harness_command(key, true),
+            AsmCmd::AddHarness => {
+                if let Some(doc) = self.assembly_docs.get_mut(key) {
+                    doc.open_add_harness();
+                }
             }
             AsmCmd::CheckAssembly => {
                 self.assembly_check(key);
@@ -293,6 +335,7 @@ mod tests {
                 AsmCmd::AddBoard,
                 AsmCmd::ReloadBoards,
                 AsmCmd::ImportConnectors,
+                AsmCmd::AddHarness,
                 AsmCmd::CheckAssembly,
                 AsmCmd::SystemNets
             ]
@@ -339,6 +382,9 @@ mod tests {
                 "Connect Direct",
                 "Disconnect  Del",
                 "Remove Connector  Del",
+                "Connect with Harness",
+                "Add Harness File…",
+                "Remove Harness  Del",
                 "Check Assembly",
             ]
         );

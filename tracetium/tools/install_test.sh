@@ -3955,6 +3955,32 @@ mbmate_ok = _mmt_file and _mmt_read_only and ummt.get("ok") is True and ummt.get
 print("mbmate", mbmate_ok, ummt.get("steps_done"), "/", ummt.get("steps_total"), "placements", _mmt_boards, "file", _mmt_file, "boards unchanged", _mmt_read_only, file=sys.stderr)
 sheets_ok = sheets_ok and mbmate_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and mbmate_ok")
+# Assembly › Connect with Harness: mbharn – the script opens Stack.TrMbd, puts a harness in the place of the direct
+# connection between J1 of both boards, adds the same harness file once more and removes that entry. Here: the saved
+# assembly has no connection and one harness W1 plugged into both connectors; its file has the connectors P1 and P2 and
+# one wire for each pin, from P1 to P2, named after the nets of MB1; the board files are only read
+umhn = json.load(open(os.path.join(sys.argv[6], "ui_script_mbharn.json")))
+_mhn_dir = os.path.join(sys.argv[6], "sample_mbharn")
+def _mhn_read(*path):
+    try:
+        return json.loads(open(os.path.join(_mhn_dir, *path), "rb").read().decode("utf-8", "replace"))
+    except (OSError, ValueError):
+        return {}
+_mhn = _mhn_read("Stack.TrMbd")
+_mhn_h = _mhn_read("Harnesses", "W1.TrHar")
+_mhn_p = {c.get("id"): c.get("designator") for c in _mhn_h.get("connectors", [])}
+_mhn_b = {b.get("id"): b.get("designator") for b in _mhn.get("boards", [])}
+_mhn_c = {c.get("id"): "%s:%s" % (_mhn_b.get(c.get("board")), c.get("designator")) for c in _mhn.get("connectors", [])}
+_mhn_uses = [[h.get("designator"), h.get("file"), sorted([_mhn_p.get(e[0]), _mhn_c.get(e[1])] for e in h.get("ends", []))] for h in _mhn.get("harnesses", [])]
+_mhn_wires = sorted([_mhn_p.get(w["from"][0]), w["from"][1], _mhn_p.get(w["to"][0]), w["to"][1], w["signal"]] for w in _mhn_h.get("wires", []))
+_mhn_file = (_mhn.get("connections") == [] and _mhn_uses == [["W1", "Harnesses/W1.TrHar", [["P1", "MB1:J1"], ["P2", "MB2:J1"]]]]
+             and _mhn_wires == [["P1", "1", "P2", "1", "VIN"], ["P1", "2", "P2", "2", "GND"], ["P1", "3", "P2", "3", "SIG"]])
+_mhn_sha = lambda n: _hl_hash.sha256(open(os.path.join(_mhn_dir, n), "rb").read()).hexdigest() if os.path.exists(os.path.join(_mhn_dir, n)) else ""
+_mhn_read_only = all(_mhn_sha(n) == v for n, v in _mq_want.items())
+mbharn_ok = _mhn_file and _mhn_read_only and umhn.get("ok") is True and umhn.get("steps_done") == umhn.get("steps_total")
+print("mbharn", mbharn_ok, umhn.get("steps_done"), "/", umhn.get("steps_total"), "harnesses", _mhn_uses, "wires", _mhn_wires, "file", _mhn_file, "boards unchanged", _mhn_read_only, file=sys.stderr)
+sheets_ok = sheets_ok and mbharn_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and mbharn_ok")
 # QUEUE R-Q-115 (review S1-1): rq115 – the via placed with 0.65 / 0.35 mm typed is saved with exactly those sizes:
 # x / y (1000, 401.5748) mil (the click on the 0.1 mm snap grid), diameter 255906, hole 137795 (1e-4 mil)
 urq115 = json.load(open(os.path.join(sys.argv[6], "ui_script_rq115.json")))
