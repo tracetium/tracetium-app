@@ -123,6 +123,9 @@ jobs:
           case "$RUNNER_OS" in Windows) f=nsis ;; Linux) f=deb,appimage ;; macOS) f=dmg ;; esac
           "$RUNNER_TEMP/cargo-packager/bin/cargo-packager" --release -f "$f"
           ls -l ../../target/packager
+      - name: the Linux packages cover every linked library
+        if: runner.os == 'Linux'
+        run: tracetium/tools/check_linux_packages.sh tracetium/target/packager
       - name: smoke (macOS, unpacked binary)
         if: runner.os == 'macOS'
         run: mkdir -p out && tracetium/target/release/tracetium --smoke out/smoke.json && cat out/smoke.json
