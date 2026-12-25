@@ -423,6 +423,47 @@ pub fn export_assembly_to(
     Ok((end.text, rep))
 }
 
+/// What the boards of one output file share: contexts, colour styles and the component models written so far.
+struct Shared {
+    app: u64,
+    ctx: u64,
+    styles: Styles,
+    /// Model key → the product the model was written as.
+    merged: HashMap<String, ChildShape>,
+    /// Model key → why the model is left out.
+    rejected: HashMap<String, String>,
+    /// Running number of the instances (NAUO ids).
+    seq: usize,
+}
+
+impl Shared {
+    fn new(w: &mut Writer) -> Shared {
+        Shared {
+            app: w.application_context(),
+            ctx: w.context_mm(1e-7),
+            styles: Styles::default(),
+            merged: HashMap::new(),
+            rejected: HashMap::new(),
+            seq: 0,
+        }
+    }
+
+    /// Colours of all solids; written once, last.
+    fn finish(self, w: &mut Writer) {
+        if self.styles.styled.is_empty() {
+            return;
+        }
+        w.simple(
+            "MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION",
+            vec![
+                Param::text(""),
+                Param::List(self.styles.styled.iter().map(|&s| Param::Ref(s)).collect()),
+                Param::Ref(self.ctx),
+            ],
+        );
+    }
+}
+
 /// Emit the assembly into `w` (store or stream mode).
 pub fn write_assembly(
     w: &mut Writer,
@@ -435,25 +476,51 @@ pub fn write_assembly(
     // drop openings that would break the face (each reported)
     let (checked, board_warnings) =
         crate::boardcheck::sanitize(board).map_err(ExportError::BadBoard)?;
-    let board = &checked;
     let mut rep = ExportReport {
         warnings: board_warnings,
         ..ExportReport::default()
     };
-    let app = w.application_context();
-    let ctx = w.context_mm(1e-7);
-    let mut styles = Styles::default();
+    let mut shared = Shared::new(w);
+    let names = ["PCB_ASSEMBLY", "PCB assembly"];
+    write_board(
+        w,
+        &mut shared,
+        names,
+        &checked,
+        models,
+        generated,
+        placements,
+        &mut rep,
+    );
+    shared.finish(w);
+    rep.entities = w.entity_count() as usize;
+    Ok(rep)
+}
+
+/// One board with its parts as an assembly product (`names` = product id and name); `board` is sanitised.
+/// Returns the product, so it can be placed inside another assembly.
+#[allow(clippy::too_many_arguments)]
+fn write_board(
+    w: &mut Writer,
+    shared: &mut Shared,
+    names: [&str; 2],
+    board: &BoardSpec,
+    models: &BTreeMap<String, StepFile>,
+    generated: Vec<GeneratedPart<'_>>,
+    placements: &[Placement],
+    rep: &mut ExportReport,
+) -> ChildShape {
+    let (app, ctx) = (shared.app, shared.ctx);
 
     // --- assembly root (its representation is written last, with all placements)
     let asm_origin = w.axis2(V3::default(), V3::Z, V3::X);
     let asm_rep = w.reserve(1);
-    let asm_pd = w.product(app, "PCB_ASSEMBLY", "PCB assembly", asm_rep, "assembly");
+    let asm_pd = w.product(app, names[0], names[1], asm_rep, "assembly");
     let asm = AsmTarget {
         pd: asm_pd,
         rep: asm_rep,
     };
     let mut asm_items = vec![asm_origin];
-    let mut seq = 0usize;
 
     // --- board part
     let loops = board.loops();
@@ -476,9 +543,9 @@ pub fn write_assembly(
     );
     let board_pd = w.product(app, &board.name, &board.name, board_rep, "part");
     if let Some(c) = board.color {
-        styles.style(w, solid, c);
+        shared.styles.style(w, solid, c);
     }
-    seq += 1;
+    shared.seq += 1;
     asm_items.push(
         instance(
             w,
@@ -490,7 +557,7 @@ pub fn write_assembly(
             },
             &Transform::IDENTITY,
             &board.name,
-            seq,
+            shared.seq,
         )
         .1,
     );
@@ -511,10 +578,10 @@ pub fn write_assembly(
         let pd = w.product(app, &g.product, &g.product, prep, "part");
         for &(s, c) in &solids {
             if let Some(c) = c {
-                styles.style(w, s, c);
+                shared.styles.style(w, s, c);
             }
         }
-        seq += 1;
+        shared.seq += 1;
         asm_items.push(
             instance(
                 w,
@@ -526,7 +593,7 @@ pub fn write_assembly(
                 },
                 &Transform::IDENTITY,
                 &g.name,
-                seq,
+                shared.seq,
             )
             .1,
         );
@@ -534,8 +601,6 @@ pub fn write_assembly(
     }
 
     // --- components
-    let mut merged: HashMap<String, (u64, u64, u64)> = HashMap::new(); // model -> (pd, rep, origin)
-    let mut rejected: HashMap<String, String> = HashMap::new(); // model -> why it is left out
     for pl in placements {
         let Some(model) = models.get(&pl.model) else {
             rep.skipped.push(pl.refdes.clone());
@@ -548,12 +613,12 @@ pub fn write_assembly(
             );
             continue;
         };
-        if let Some(why) = rejected.get(&pl.model) {
+        if let Some(why) = shared.rejected.get(&pl.model) {
             rep.skipped.push(pl.refdes.clone());
             rep.warnings.push(format!("{}: {why}", pl.refdes));
             continue;
         }
-        let entry = match merged.get(&pl.model) {
+        let entry = match shared.merged.get(&pl.model) {
             Some(e) => *e,
             None => {
                 // one broken library model must not cost the whole board export, and
@@ -586,7 +651,7 @@ pub fn write_assembly(
                 if let Some(why) = why {
                     rep.skipped.push(pl.refdes.clone());
                     rep.warnings.push(format!("{}: {why}", pl.refdes));
-                    rejected.insert(pl.model.clone(), why);
+                    shared.rejected.insert(pl.model.clone(), why);
                     continue;
                 }
                 let root = roots[0];
@@ -619,29 +684,19 @@ pub fn write_assembly(
                 }
                 let (map, origin) = merge_graph_with_origin(w, model, root.rep);
                 // find_roots only returns roots whose PD and representation exist
-                let e = (map[&root.pd], map[&root.rep], origin);
+                let e = ChildShape {
+                    pd: map[&root.pd],
+                    rep: map[&root.rep],
+                    origin,
+                };
                 rep.models_merged += 1;
-                merged.insert(pl.model.clone(), e);
+                shared.merged.insert(pl.model.clone(), e);
                 e
             }
         };
         let t = pl.transform(board.thickness);
-        seq += 1;
-        asm_items.push(
-            instance(
-                w,
-                asm,
-                ChildShape {
-                    pd: entry.0,
-                    rep: entry.1,
-                    origin: entry.2,
-                },
-                &t,
-                &pl.refdes,
-                seq,
-            )
-            .1,
-        );
+        shared.seq += 1;
+        asm_items.push(instance(w, asm, entry, &t, &pl.refdes, shared.seq).1);
         rep.instances += 1;
     }
 
@@ -650,24 +705,142 @@ pub fn write_assembly(
         Record::simple(
             "SHAPE_REPRESENTATION",
             vec![
-                Param::text("PCB assembly"),
+                Param::text(names[1]),
                 Param::List(asm_items.iter().map(|&i| Param::Ref(i)).collect()),
                 Param::Ref(ctx),
             ],
         ),
     );
-    if !styles.styled.is_empty() {
-        w.simple(
-            "MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION",
-            vec![
-                Param::text(""),
-                Param::List(styles.styled.iter().map(|&s| Param::Ref(s)).collect()),
-                Param::Ref(ctx),
-            ],
-        );
+    ChildShape {
+        pd: asm_pd,
+        rep: asm_rep,
+        origin: asm_origin,
     }
-    rep.entities = w.entity_count() as usize;
-    Ok(rep)
+}
+
+/// A board of a multi-board assembly ([`export_system_to`]).
+pub struct SystemBoard {
+    /// Product name of the board with its parts.
+    pub name: String,
+    pub board: BoardSpec,
+    pub placements: Vec<Placement>,
+}
+
+/// One place of a [`SystemBoard`] in the assembly.
+#[derive(Clone, Debug)]
+pub struct SystemInstance {
+    /// Instance name (the designator of the board entry, `MB1`).
+    pub name: String,
+    /// Index into the boards.
+    pub board: usize,
+    /// Board frame (bottom face at z = 0) → assembly frame.
+    pub transform: Transform,
+}
+
+/// Result of [`export_system_to`].
+#[derive(Debug, Default, Clone)]
+pub struct SystemReport {
+    /// What happened to each board, in the order given; `Err` = the board has no usable outline and is left out.
+    pub boards: Vec<Result<ExportReport, String>>,
+    /// Boards placed in the file.
+    pub placed: usize,
+    pub entities: usize,
+    pub bytes: u64,
+}
+
+/// Several boards as one STEP file, two levels deep: the root product `name` holds one sub-assembly per
+/// [`SystemInstance`], and each of those the board solid and the component models of its board. A board placed
+/// more than once and a model used on several boards (same key in `models`) are written once.
+pub fn export_system_to(
+    name: &str,
+    boards: &[SystemBoard],
+    instances: &[SystemInstance],
+    models: &BTreeMap<String, StepFile>,
+    file_name: &str,
+    timestamp: &str,
+    out: Option<Box<dyn std::io::Write + Send>>,
+) -> Result<(String, SystemReport), ExportError> {
+    let checked: Vec<Result<(BoardSpec, Vec<String>), String>> = boards
+        .iter()
+        .map(|b| crate::boardcheck::sanitize(&b.board))
+        .collect();
+    if !instances
+        .iter()
+        .any(|i| checked.get(i.board).is_some_and(|c| c.is_ok()))
+    {
+        let why = checked.iter().find_map(|c| c.as_ref().err());
+        return Err(ExportError::BadBoard(why.map_or_else(
+            || "no board to export".to_string(),
+            |w| w.to_string(),
+        )));
+    }
+    let mut w = Writer::streaming(&StepFile::ap214_header(file_name, timestamp), out);
+    w.share_geometry(true);
+    let mut shared = Shared::new(&mut w);
+    let origin = w.axis2(V3::default(), V3::Z, V3::X);
+    let rep = w.reserve(1);
+    let root = AsmTarget {
+        pd: w.product(shared.app, name, name, rep, "assembly"),
+        rep,
+    };
+    let mut report = SystemReport::default();
+    let mut shapes: Vec<Option<ChildShape>> = vec![];
+    for (i, (b, c)) in boards.iter().zip(checked).enumerate() {
+        let used = instances.iter().any(|n| n.board == i);
+        match c {
+            Ok((spec, warnings)) => {
+                let mut r = ExportReport {
+                    warnings,
+                    ..ExportReport::default()
+                };
+                shapes.push(used.then(|| {
+                    write_board(
+                        &mut w,
+                        &mut shared,
+                        [&b.name, &b.name],
+                        &spec,
+                        models,
+                        vec![],
+                        &b.placements,
+                        &mut r,
+                    )
+                }));
+                report.boards.push(Ok(r));
+            }
+            Err(e) => {
+                shapes.push(None);
+                report.boards.push(Err(e));
+            }
+        }
+    }
+    let mut items = vec![Param::Ref(origin)];
+    for n in instances {
+        let Some(child) = shapes.get(n.board).copied().flatten() else {
+            continue;
+        };
+        shared.seq += 1;
+        let (_, place) = instance(&mut w, root, child, &n.transform, &n.name, shared.seq);
+        items.push(Param::Ref(place));
+        report.placed += 1;
+    }
+    w.insert(
+        rep,
+        Record::simple(
+            "SHAPE_REPRESENTATION",
+            vec![
+                Param::text(name),
+                Param::List(items),
+                Param::Ref(shared.ctx),
+            ],
+        ),
+    );
+    shared.finish(&mut w);
+    report.entities = w.entity_count() as usize;
+    let end = w
+        .finish_stream()
+        .map_err(|e| ExportError::Io(e.to_string()))?;
+    report.bytes = end.bytes;
+    Ok((end.text, report))
 }
 
 /// Assembly product/representation that receives instances.

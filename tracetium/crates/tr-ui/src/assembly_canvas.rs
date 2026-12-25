@@ -1039,6 +1039,9 @@ impl crate::TracetiumApp {
             MenuCmd::AddBoard => self.open_add_board(key),
             MenuCmd::ImportConnectors => self.open_import_connectors(key),
             MenuCmd::ReloadBoards => self.assembly_reload(key),
+            MenuCmd::ExportStep => {
+                self.assembly_export_step(key);
+            }
             MenuCmd::Placement => self.assembly_show_placement(key),
             MenuCmd::ShowFinding(i) => {
                 self.assembly_check_mark(key, i);

@@ -24,6 +24,7 @@ mod assembly_check;
 mod assembly_connect;
 mod assembly_doc;
 mod assembly_props;
+mod assembly_step;
 mod auto_junctions_ui;
 mod autosave;
 mod autosave_kicad;

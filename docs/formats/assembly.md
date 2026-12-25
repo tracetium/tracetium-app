@@ -186,6 +186,13 @@ side); the assembly's space is right-handed with Z up.
   changes nothing: it stays in its field with the reason under it and in the status bar. The placement is not
   part of what Check Assembly looks at – placing a board does not make the last check old.
 
+- Assembly › Export STEP (also a button of the tab and File › Export › Assembly STEP) writes the boards as one STEP
+  AP214 file, `Project Outputs for <assembly>/STEP/<assembly>.step` beside the assembly: the root product is the
+  assembly, each board entry a sub-assembly instance named by its designator (`MB1`) at the placement above, in it
+  the board solid and every part by its own designator. The board files are read from the disk. A board that cannot
+  be read and the parts without a 3D model are named in Messages. The components of a KiCad board have no 3D model
+  yet. How a particular mechanical CAD shows the names is UNPROVEN; OpenCascade reads names and places as written.
+
 Example: a board 20 mm above the origin, turned half a turn about X (its bottom side up):
 `"origin": [0, 0, 2000000000]`, `"rotation": [[1000000000, 0, 0], [0, -1000000000, 0], [0, 0, -1000000000]]`,
 `"side_up": "bottom"`.

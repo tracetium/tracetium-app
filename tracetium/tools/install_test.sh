@@ -3891,8 +3891,15 @@ _m3_png = open(_m3_png_path, "rb").read() if os.path.exists(_m3_png_path) else b
 _m3_shot = _m3_png[:8] == b"\x89PNG\r\n\x1a\n" and len(_m3_png) > 5000
 _m3_sha = lambda n: _hl_hash.sha256(open(os.path.join(_m3_dir, n), "rb").read()).hexdigest() if os.path.exists(os.path.join(_m3_dir, n)) else ""
 _m3_read_only = all(_m3_sha(n) == v for n, v in _mq_want.items())
-mb3d_ok = (_m3_file and _m3_shot and _m3_read_only and um3.get("ok") is True and um3.get("steps_done") == um3.get("steps_total"))
-print("Q-215 mb3d", mb3d_ok, um3.get("steps_done"), "/", um3.get("steps_total"), "placements", [[b[0], b[3], b[4], b[5]] for b in _m3_boards], "file", _m3_file, "screenshot", _m3_shot, len(_m3_png), "boards unchanged", _m3_read_only, file=sys.stderr)
+# Export STEP: both boards as named sub-assemblies of Stack, MB2 placed at Z 20
+_m3_step_path = os.path.join(_m3_dir, "Stack", "Project Outputs for Stack", "STEP", "Stack.step")
+_m3_step_text = open(_m3_step_path, encoding="utf-8").read() if os.path.exists(_m3_step_path) else ""
+_m3_step = (all(t in _m3_step_text for t in ("PRODUCT('Stack','Stack'", "PRODUCT('main','main'", "PRODUCT('psu','psu'",
+                "NEXT_ASSEMBLY_USAGE_OCCURRENCE('3','MB1'", "NEXT_ASSEMBLY_USAGE_OCCURRENCE('4','MB2'",
+                "CARTESIAN_POINT('',(0.,0.,20.))"))
+            and _m3_step_text.rstrip().endswith("END-ISO-10303-21;"))
+mb3d_ok = (_m3_file and _m3_shot and _m3_step and _m3_read_only and um3.get("ok") is True and um3.get("steps_done") == um3.get("steps_total"))
+print("Q-215 mb3d", mb3d_ok, um3.get("steps_done"), "/", um3.get("steps_total"), "placements", [[b[0], b[3], b[4], b[5]] for b in _m3_boards], "file", _m3_file, "screenshot", _m3_shot, len(_m3_png), "STEP", _m3_step, "boards unchanged", _m3_read_only, file=sys.stderr)
 sheets_ok = sheets_ok and mb3d_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and mb3d_ok")
 # QUEUE R-Q-115 (review S1-1): rq115 – the via placed with 0.65 / 0.35 mm typed is saved with exactly those sizes:
