@@ -44,12 +44,12 @@
 //!   f64 start, end angle – corpus, Q-109) and the holes in the plain f64 form. A record with `ISSHAPEBASED=TRUE` keeps
 //!   true arcs there while `Regions6` holds its outline flattened. Bodies carry `MODEL.2D.X` / `.Y` / `MODEL.3D.ROTZ`.
 use crate::pcbdoc::{read_pcbdoc_bytes, read_pcbdoc_mapped, Rec};
+use crate::pcbdoc::{ARC_KEEPOUT_MASK, FILL_KEEPOUT_MASK, TRACK_KEEPOUT_MASK};
 pub use crate::pcbwrite_dims::shift_dimension_record;
 use crate::pcbwrite_dims::{
     dimension_frames, dimension_translation, drop_dimension_records, new_dimension_record,
     number_references, shift_dimension_kv, DimEdits, Gone,
 };
-use crate::pcbdoc::{ARC_KEEPOUT_MASK, FILL_KEEPOUT_MASK, TRACK_KEEPOUT_MASK};
 use std::collections::HashMap;
 use std::io::Read;
 use tr_model::units::{from_refeda, norm_deg, to_refeda};
@@ -4608,13 +4608,13 @@ mod bodies;
 mod keepout;
 #[path = "pcbwrite_masks.rs"]
 mod masks;
-#[path = "pcbwrite_text_place.rs"]
-pub(crate) mod text_place;
 #[path = "pcbwrite_props.rs"]
 mod props;
+#[path = "pcbwrite_text_place.rs"]
+pub(crate) mod text_place;
 use bodies::{finish_extruded_body, old_form_to_board};
-use text_place::blank_text_record;
 use props::PropPatch;
+use text_place::blank_text_record;
 
 /// Write `edited` (read from `template` and then moved / rotated) to `path`.
 pub fn write_pcbdoc(
