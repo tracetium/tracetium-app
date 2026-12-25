@@ -4,12 +4,14 @@
 //! tests/timing/main.rs when it has a `timing_*` test (run serially, `--test-threads=1`, Q-304). A test that changes
 //! process-wide state (environment variables, global setters) keeps its own file directly in tests/.
 
+mod angle_rounding;
 mod assoc_dimension;
 mod back_annotation;
 mod blank_docs;
 mod board_cutout_read;
 mod board_origin;
 mod board_shape_write;
+mod circle_turn;
 mod component_copy;
 mod drc_options_write;
 mod eco_bodies;
