@@ -151,6 +151,7 @@ mod sheet_from;
 mod sheet_hierarchy;
 mod sheet_page;
 mod sheet_snap;
+mod single_pin_nets;
 mod snippets;
 mod statusbar;
 mod symbol_wizard;

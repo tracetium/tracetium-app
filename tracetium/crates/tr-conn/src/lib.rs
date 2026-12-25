@@ -1775,7 +1775,11 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
             let named = nets_on_pins.entry(des.clone()).or_default();
             named.extend(root.and_then(name));
             let net = root
-                .filter(|r| touched.contains(r) || pins_in_root.get(r).copied().unwrap_or(0) > 1)
+                .filter(|r| {
+                    every_pin
+                        || touched.contains(r)
+                        || pins_in_root.get(r).copied().unwrap_or(0) > 1
+                })
                 .and_then(name);
             part_pins.extend(
                 pads_of_pin(&map, &p.text)
