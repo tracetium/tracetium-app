@@ -4,8 +4,9 @@
 //! Rule (checked against every junction of the corpus sheets, a local reference test): an auto-junction sits
 //! on every point where a wire ENDS (end point or corner vertex, a pin end, a power port) and at least three
 //! connections meet – a wire segment ending at the point counts 1, a segment passing through it counts 2, a pin end /
-//! power port counts 1. A plain crossing of two wires (nothing ends there) is not a junction. Buses get their own
-//! auto-junctions from bus segments alone. In the file an auto-junction is a junction record WITHOUT `Locked=T`
+//! power port counts 1. A plain crossing of two wires (nothing ends there) is not a junction. Buses follow the same rule
+//! among themselves, but get a record on a KiCad sheet only: elsewhere their dots are drawn, not stored
+//! ([`tr_model::line_dots`]). In the file an auto-junction is a junction record WITHOUT `Locked=T`
 //! (corpus: 306 such records, no UniqueID); a junction the user placed carries `Locked=T` and is never touched here.
 //!
 //! [`SheetEditor`] keeps the auto-junctions in step after every edit (inside the same undo step, see
@@ -18,6 +19,7 @@
 
 use crate::SheetEditor;
 use std::collections::BTreeSet;
+use tr_model::line_dots::{meeting, strictly_inside};
 use tr_model::sch::{SchKind, SchObject, Sheet};
 use tr_model::units::Point;
 
@@ -26,46 +28,21 @@ pub fn is_manual(o: &SchObject) -> bool {
     o.kind == SchKind::Junction && o.props.flag("Locked")
 }
 
-fn strictly_inside(p: Point, a: Point, b: Point) -> bool {
-    if p == a || p == b {
-        return false;
-    }
-    let cross =
-        (b.x - a.x) as i128 * (p.y - a.y) as i128 - (b.y - a.y) as i128 * (p.x - a.x) as i128;
-    cross == 0
-        && p.x >= a.x.min(b.x)
-        && p.x <= a.x.max(b.x)
-        && p.y >= a.y.min(b.y)
-        && p.y <= a.y.max(b.y)
-}
-
 /// Connections meeting at `p` for wires (`bus = false`: wire segments, shown pin ends, power ports) or buses.
 /// Returns (count, something ends at p).
 pub fn incidence(sheet: &Sheet, p: Point, bus: bool) -> (usize, bool) {
     let kind = if bus { SchKind::Bus } else { SchKind::Wire };
-    let (mut n, mut ends) = (0, false);
-    for o in sheet.live() {
-        if o.kind == kind {
-            for w in o.points.windows(2) {
-                if w[0] == p || w[1] == p {
-                    n += 1;
-                    ends = true;
-                } else if strictly_inside(p, w[0], w[1]) {
-                    n += 2;
-                }
-            }
-        } else if !bus {
-            match o.kind {
-                SchKind::Pin if sheet.child_visible(o) && o.pin_end() == p => {
-                    n += 1;
-                    ends = true;
-                }
-                SchKind::PowerPort if o.location == p => {
-                    n += 1;
-                    ends = true;
-                }
-                _ => {}
-            }
+    let lines = sheet.live().filter(|o| o.kind == kind);
+    let (mut n, mut ends) = meeting(lines, p);
+    for o in sheet.live().filter(|_| !bus) {
+        let hot = match o.kind {
+            SchKind::Pin => sheet.child_visible(o) && o.pin_end() == p,
+            SchKind::PowerPort => o.location == p,
+            _ => false,
+        };
+        if hot {
+            n += 1;
+            ends = true;
         }
     }
     (n, ends)
@@ -74,6 +51,20 @@ pub fn incidence(sheet: &Sheet, p: Point, bus: bool) -> (usize, bool) {
 /// Whether an auto-junction belongs at `p` (wires or buses).
 pub fn wants_junction(sheet: &Sheet, p: Point, bus: bool) -> bool {
     let (n, ends) = incidence(sheet, p, bus);
+    ends && n >= 3
+}
+
+/// Did the buses have a dot at `p` before `changes` were made to the sheet?
+fn had_bus_dot(sheet: &Sheet, changes: &[Change], p: Point) -> bool {
+    let touched: BTreeSet<usize> = changes.iter().map(|c| c.0).collect();
+    let same = (sheet.objects.iter().enumerate())
+        .filter(|(i, _)| !touched.contains(i))
+        .map(|(_, o)| o);
+    // the first change of an object has its state before the step
+    let mut first = BTreeSet::new();
+    let old = changes.iter().filter(|c| first.insert(c.0));
+    let all = same.chain(old.filter_map(|c| c.1.as_ref()));
+    let (n, ends) = meeting(all.filter(|o| o.kind == SchKind::Bus && !o.deleted), p);
     ends && n >= 3
 }
 
@@ -165,18 +156,23 @@ pub fn auto_junction(p: Point) -> SchObject {
     o
 }
 
+/// One changed object: its index, before and after.
+type Change = (usize, Option<SchObject>, Option<SchObject>);
+
 /// File unit of 10 mil in model coordinates (the writer re-syncs Location from the typed field anyway).
 const UNIT: i64 = tr_model::units::UNITS_PER_MIL * 10;
 
 impl SheetEditor {
     /// Bring the auto-junctions at `points` in step with the wiring; with `break_wires` cut wires that pass through a
     /// new junction and merge two collinear wire ends left alone by a removed one. Returns the changes made (index,
-    /// before, after), already applied to the sheet.
+    /// before, after), already applied to the sheet. `done` = the changes of the step so far.
     pub(crate) fn sync_auto_junctions(
         &mut self,
         points: &BTreeSet<(i64, i64)>,
-    ) -> Vec<(usize, Option<SchObject>, Option<SchObject>)> {
+        done: &[Change],
+    ) -> Vec<Change> {
         let mut changes = Vec::new();
+        let bus_records = self.sheet.stores_bus_dots();
         for &(x, y) in points {
             let p = Point::new(x, y);
             for bus in [false, true] {
@@ -198,7 +194,7 @@ impl SheetEditor {
                     .filter(|i| !is_manual(&self.sheet.objects[*i]))
                     .collect();
                 if want {
-                    if autos.is_empty() && !manual {
+                    if autos.is_empty() && !manual && (!bus || bus_records) {
                         let i = self.sheet.objects.len();
                         let mut j = auto_junction(p);
                         j.id = tr_model::sch::SchId(i as u32);
@@ -210,7 +206,7 @@ impl SheetEditor {
                         changes.extend(self.cut_wires_at(p, bus));
                     }
                 } else if !other {
-                    let removed = !autos.is_empty();
+                    let removed = !autos.is_empty() || (bus && had_bus_dot(&self.sheet, done, p));
                     for i in autos {
                         let before = self.sheet.objects[i].clone();
                         let mut after = before.clone();
@@ -228,11 +224,7 @@ impl SheetEditor {
     }
 
     /// Cut every wire (bus) that passes through `p` into two wires at `p`.
-    fn cut_wires_at(
-        &mut self,
-        p: Point,
-        bus: bool,
-    ) -> Vec<(usize, Option<SchObject>, Option<SchObject>)> {
+    fn cut_wires_at(&mut self, p: Point, bus: bool) -> Vec<Change> {
         let kind = if bus { SchKind::Bus } else { SchKind::Wire };
         let mut changes = Vec::new();
         let n = self.sheet.objects.len();
@@ -278,11 +270,7 @@ impl SheetEditor {
     }
 
     /// Exactly two wires (buses) end at `p` with collinear end segments and nothing else is there: join them.
-    fn merge_wires_at(
-        &mut self,
-        p: Point,
-        bus: bool,
-    ) -> Vec<(usize, Option<SchObject>, Option<SchObject>)> {
+    fn merge_wires_at(&mut self, p: Point, bus: bool) -> Vec<Change> {
         let kind = if bus { SchKind::Bus } else { SchKind::Wire };
         let (n, _) = incidence(&self.sheet, p, bus);
         if n != 2 {

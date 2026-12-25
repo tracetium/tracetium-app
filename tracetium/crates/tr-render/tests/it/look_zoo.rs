@@ -838,3 +838,63 @@ fn a_track_on_each_mechanical_layer_has_the_measured_colour() {
     assert_eq!(output(0), rgb(MEASURED[0]));
     assert_eq!(output(u16::MAX), rgb(MEASURED[2]));
 }
+
+/// Dots of buses and signal harnesses were not drawn (harness) or only from a record that the reference never stores
+/// (bus). Measured: a bus that ends on a harness and a harness that ends on a bus have a dot, a wire on either has none.
+#[test]
+fn buses_and_harnesses_have_dots_without_a_record() {
+    const HARNESS: SchKind = SchKind::Other(tr_render::harness::SIGNAL_HARNESS);
+    let long = [(1000.0, 2000.0), (3000.0, 2000.0)];
+    let stub = [(2000.0, 2000.0), (2000.0, 3000.0)];
+    let line = |id: u32, kind: SchKind, ends: [(f64, f64); 2]| {
+        let mut o = SchObject::new(SchId(id), kind);
+        o.points = ends.map(|(x, y)| Point::mil(x, y)).to_vec();
+        o
+    };
+    let dots = |s: &Sheet| -> Vec<(i64, i64)> {
+        let mut out = Vec::new();
+        let mut full = Context::default().run_ui(Default::default(), |ui| {
+            let painter = ui.ctx().layer_painter(LayerId::background());
+            let mut v = View::new(Rect::from_min_max(Pos2::ZERO, Pos2::new(1800.0, 1200.0)));
+            v.fit(
+                WRect::new(Point::ORIGIN, Point::new(s.width, s.height)),
+                0.0,
+            );
+            let (shapes, _) = sheet_shapes(&painter, &v, s);
+            let centres = shapes.iter().filter_map(|shape| match shape {
+                Shape::Circle(c) => Some(v.to_world(c.center)),
+                _ => None,
+            });
+            let whole = |c| (c as f64 / mil(1.0) as f64).round() as i64;
+            out = centres.map(|c| (whole(c.x), whole(c.y))).collect();
+        });
+        full.textures_delta.clear();
+        out
+    };
+    let (wire, bus) = (SchKind::Wire, SchKind::Bus);
+    for (through, end, dot) in [
+        (bus, bus, true),
+        (HARNESS, HARNESS, true),
+        (HARNESS, bus, true),
+        (bus, HARNESS, true),
+        (bus, wire, false),
+        (wire, bus, false),
+        (HARNESS, wire, false),
+        (wire, HARNESS, false),
+    ] {
+        let mut s = sheet(vec![]);
+        for (kind, ends) in [(through, long), (end, stub)] {
+            let list = if kind == HARNESS {
+                &mut s.additional
+            } else {
+                &mut s.objects
+            };
+            list.push(line(list.len() as u32, kind, ends));
+        }
+        let want = if dot { vec![(2000, 2000)] } else { vec![] };
+        assert_eq!(dots(&s), want, "{end:?} on {through:?}");
+        // a KiCad sheet has a record for each of its dots
+        s.file_name = "LookZoo.kicad_sch".into();
+        assert_eq!(dots(&s), [], "{end:?} on {through:?}");
+    }
+}
