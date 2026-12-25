@@ -42,3 +42,31 @@ fn a_polygon_connect_value_names_auto_conductors_and_each_angle() {
         assert_eq!(tr_ui::rule_value(kind), *want);
     }
 }
+
+#[test]
+fn a_mask_or_paste_value_names_the_bottom_and_the_percent() {
+    let text = |kind: &str, keys: &[(&str, &str)]| {
+        let mut b = tr_model::Board::builder(2, mm(1.6));
+        let head = [("RULEKIND", kind), ("NAME", "R"), ("EXPANSION", "0.1mm")];
+        let raw = head.iter().chain(keys);
+        let raw = raw.map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        b.add_rule_record(None, raw);
+        let b = b.build();
+        let first = b.rules().iter().next().unwrap();
+        tr_ui::rule_text(first)
+    };
+    let bottom = ("EXPANSIONBOTTOM", "0.2mm");
+    let separate = ("USESEPARATEEXPANSIONS", "TRUE");
+    let mask = "SolderMaskExpansion";
+    assert_eq!(text(mask, &[bottom]), "0.1000 mm");
+    assert_eq!(
+        text(mask, &[bottom, separate]),
+        "0.1000 mm, bottom 0.2000 mm"
+    );
+    let paste = "PasteMaskExpansion";
+    assert_eq!(text(paste, &[]), "0.1000 mm");
+    assert_eq!(
+        text(paste, &[("PERCENT", "-10")]),
+        "-10 % of the pad's area"
+    );
+}

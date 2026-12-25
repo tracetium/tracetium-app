@@ -280,7 +280,7 @@ impl QueryRuleCheck for BoardBuilder {
         self.add_rule(
             "raw",
             0,
-            Scope::Query("HasFootprint('X')".into()),
+            Scope::Query("HasPad('X-1')".into()),
             Scope::All,
             RuleKind::Clearance { gap: 3 * MM },
         );
@@ -1496,6 +1496,7 @@ fn annular_ring_check() {
 #[test]
 fn board_edge_rule_with_a_kind_query_scope() {
     use tr_geom::model::{check_board_edge, edge_clearance, edge_clearance_for, OUTLINE_ID};
+    use tr_model::edge_clearance::EdgeGaps;
     let mut b = Board::builder(2, MM * 16 / 10);
     b.outline_rect(Rect::new(Point::new(0, 0), Point::new(30 * MM, 30 * MM)));
     b.add_rule(
@@ -1538,11 +1539,11 @@ fn board_edge_rule_with_a_kind_query_scope() {
     );
     assert_eq!(
         edge_clearance_for(b.board(), Some(gnd), Layer::Copper(0), Some("Track")),
-        500 * UM
+        EdgeGaps::both(500 * UM)
     );
     assert_eq!(
         edge_clearance_for(b.board(), Some(gnd), Layer::Copper(0), Some("Polygon")),
-        500 * UM
+        EdgeGaps::both(500 * UM)
     );
     let g = from_model(b.board());
     let v = check_board_edge(&g, b.board());

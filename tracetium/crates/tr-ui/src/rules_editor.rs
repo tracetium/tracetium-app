@@ -21,7 +21,10 @@ use tr_model::{
 
 type Record = Vec<(String, String)>;
 
+mod clearance;
 mod component_clearance;
+mod fields;
+use fields::{commit_field, length_field, length_or_na_field, rule_length};
 
 fn get<'a>(raw: &'a [(String, String)], key: &str) -> Option<&'a str> {
     raw.iter()
@@ -378,11 +381,9 @@ impl RulesEditor {
             });
         }
         if let Some((ty, name)) = selected_name {
-            self.selected = self
-                .rules
-                .iter()
-                .find(|r| r.ty == ty && r.name() == name)
-                .map_or(Node::Type(ty), |r| Node::Rule(r.key));
+            let same = self.rules.iter().find(|r| r.ty == ty && r.name() == name);
+            let node = same.map_or(Node::Type(ty.clone()), |r| Node::Rule(r.key));
+            self.show(node);
         }
         let mut nets: Vec<String> = board.nets().iter().map(|n| n.name.clone()).collect();
         nets.sort();
@@ -654,7 +655,7 @@ impl RulesEditor {
         }
         if let Node::Rule(k) = self.selected {
             if self.rule(k).is_none() {
-                self.selected = Node::Root;
+                self.show(Node::Root);
             }
         }
         self.grid.retain(|k| self.rules.iter().any(|r| r.key == *k));
@@ -733,11 +734,6 @@ impl RulesEditor {
     /// A check box of the Constraints form.
     pub fn commit_bool(&mut self, key: u32, record_key: &str, on: bool) -> bool {
         self.set_param(key, record_key, bool_text(on))
-    }
-
-    /// Minimum Clearance of the clearance form (Clearance, Board Outline Clearance).
-    pub fn commit_clearance(&mut self, key: u32, gap: Coord) -> bool {
-        self.edit(key, |raw| rf::set_clearance_generic(raw, gap))
     }
 
     /// The values the Constraints form of a rule shows and lets the user change, in the form's order: the clearance
@@ -1151,68 +1147,6 @@ fn decorated(
     t
 }
 
-/// A text field that keeps what is typed until it is left; Enter or leaving returns the text when it differs from
-/// `value`. `ok` tells whether the typed text could be taken (else it is drawn red).
-fn commit_field(
-    ui: &mut egui::Ui,
-    salt: impl std::hash::Hash + std::fmt::Debug,
-    value: &str,
-    width: f32,
-    label: &str,
-    ok: impl Fn(&str) -> bool,
-) -> Option<String> {
-    // a global id: a line that appears above the field (an error text) must not move the keyboard focus away
-    let id = egui::Id::new(("rules_editor_field", salt));
-    let mut buf = ui
-        .data(|d| d.get_temp::<String>(id))
-        .unwrap_or_else(|| value.to_string());
-    let bad = buf != value && !ok(&buf);
-    let mut edit = egui::TextEdit::singleline(&mut buf)
-        .id(id.with("edit"))
-        .desired_width(width);
-    if bad {
-        edit = edit.text_color(ui.visuals().error_fg_color);
-    }
-    let r = ui.add(edit);
-    labeled(&r, egui::WidgetType::TextEdit, &format!("{label} field"));
-    if r.has_focus() || r.changed() || buf != value {
-        ui.data_mut(|d| d.insert_temp(id, buf.clone()));
-    }
-    if r.lost_focus() {
-        ui.data_mut(|d| d.remove::<String>(id));
-        if buf != value && ok(&buf) {
-            return Some(buf);
-        }
-    }
-    None
-}
-
-/// A length typed for a rule: not negative and not longer than a file can hold (a longer one would read back as 0).
-fn rule_length(text: &str, unit: Coord) -> Option<Coord> {
-    crate::parse_length(text, unit).filter(|v| (0..=tr_model::units::MAX_REFEDA).contains(v))
-}
-
-/// A length in the window's units; `Some` = a new value was entered.
-fn length_field(
-    ui: &mut egui::Ui,
-    salt: impl std::hash::Hash + std::fmt::Debug,
-    label: &str,
-    value: Coord,
-    mil: bool,
-) -> Option<Coord> {
-    let unit = if mil {
-        tr_model::units::UNITS_PER_MIL
-    } else {
-        tr_model::units::UNITS_PER_MM
-    };
-    let parse = move |s: &str| rule_length(s, unit);
-    commit_field(ui, (salt, mil), &fmt_len(value, mil), 110.0, label, |s| {
-        parse(s).is_some()
-    })
-    .and_then(|s| parse(&s))
-    .filter(|v| *v != value)
-}
-
 /// A comparison with a boolean operand: almost always missing brackets (`Net = 'A' And Layer = 'B'`).
 fn needs_brackets(e: &tr_model::query::Expr) -> bool {
     use tr_model::query::{BinOp as B, Expr as E};
@@ -1565,222 +1499,6 @@ impl RulesEditor {
                 });
                 ui.end_row();
             }
-        }
-    }
-
-    fn clearance_ui(&mut self, ui: &mut egui::Ui, key: u32) {
-        let Some(r) = self.rule(key) else {
-            return;
-        };
-        let (ty, raw) = (r.ty.clone(), r.raw.clone());
-        let generic = rf::clearance_generic(&raw);
-        let cells = rf::clearance_cells(&raw);
-        let mil = self.mil;
-        egui::Grid::new(("rule_clear", key))
-            .num_columns(2)
-            .show(ui, |ui| {
-                if ty == RuleType::Clearance {
-                    if let Some(ns) = get(&raw, "NETSCOPE") {
-                        ui.label("Applies to");
-                        let list: Vec<String> = NET_SCOPES.iter().map(|s| s.to_string()).collect();
-                        if let Some(v) = pick(ui, ("rule_netscope", key), "Net scope", ns, &list) {
-                            self.set_param(key, "NETSCOPE", &v);
-                        }
-                        ui.end_row();
-                    }
-                }
-                ui.label("Minimum Clearance");
-                if let Some(v) =
-                    length_field(ui, ("rule_gap", key), "Minimum Clearance", generic, mil)
-                {
-                    self.commit_clearance(key, v);
-                }
-                ui.end_row();
-            });
-        if get(&raw, "OBJECTCLEARANCES").is_none() {
-            return;
-        }
-        if ty != RuleType::Clearance {
-            // the pairs of another clearance type (board outline): the stored ones, one by one
-            if !cells.is_empty() {
-                ui.label("Stored object pairs (they replace the minimum clearance for that pair):");
-                egui::Grid::new(("rule_pairs", key)).num_columns(2).show(ui, |ui| {
-                    for (a, b, g) in &cells {
-                        ui.label(format!("{a} – {b}"));
-                        let label = format!("Clearance {a} {b}");
-                        if let Some(v) = length_field(ui, ("rule_pair", key, a, b), &label, *g, mil) {
-                            if v == generic {
-                                self.status = format!(
-                                    "{a} – {b}: a stored pair cannot be set to the minimum clearance here (it would \
-                                     leave the file's pair list)"
-                                );
-                            } else {
-                                self.edit(key, |raw| rf::set_clearance_cell(raw, a, b, v));
-                            }
-                        }
-                        ui.end_row();
-                    }
-                });
-            }
-            return;
-        }
-        ui.horizontal(|ui| {
-            if ui.selectable_label(!self.advanced, "Simple").clicked() {
-                self.advanced = false;
-            }
-            if ui.selectable_label(self.advanced, "Advanced").clicked() {
-                self.advanced = true;
-                self.reveal_matrix = true;
-            }
-            if cells.is_empty() {
-                ui.weak("every pair of object kinds uses the minimum clearance");
-            } else {
-                ui.weak(format!(
-                    "{} object pairs differ from the minimum clearance",
-                    cells.len()
-                ));
-            }
-        });
-        if !self.advanced {
-            for (a, b, g) in &cells {
-                ui.weak(format!("{a} – {b}: {}", fmt_len(*g, mil)));
-            }
-            return;
-        }
-        let kinds = rf::CLEARANCE_KIND_NAMES;
-        let n = kinds.len();
-        let mut click: Option<(usize, usize)> = None;
-        let mut header: Option<usize> = None;
-        let mods = ui.input(|i| i.modifiers);
-        egui::Grid::new(("rule_matrix", key))
-            .num_columns(n + 1)
-            .striped(true)
-            .show(ui, |ui| {
-                ui.label("");
-                for (c, name) in kinds.iter().enumerate() {
-                    let r = ui.add(egui::Button::new(*name).frame(false));
-                    labeled(&r, egui::WidgetType::Button, &format!("Column {name}"));
-                    if r.on_hover_text("Click: every pair with this object kind")
-                        .clicked()
-                    {
-                        header = Some(c);
-                    }
-                }
-                ui.end_row();
-                for row in 0..n {
-                    let r = ui.add(egui::Button::new(kinds[row]).frame(false));
-                    labeled(&r, egui::WidgetType::Button, &format!("Row {}", kinds[row]));
-                    if r.on_hover_text("Click: every pair with this object kind")
-                        .clicked()
-                    {
-                        header = Some(row);
-                    }
-                    for col in 0..=row {
-                        let (a, b) = (rf::CLEARANCE_KINDS[col], rf::CLEARANCE_KINDS[row]);
-                        let v = rf::clearance_cell(&raw, a, b);
-                        let stored = v != generic;
-                        let mut t = egui::RichText::new(
-                            fmt_len(v, mil).replace(" mm", "").replace(" mil", ""),
-                        );
-                        if stored {
-                            t = t.strong();
-                        }
-                        let sel = self.cells.contains(&(row, col));
-                        let r = ui.selectable_label(sel, t);
-                        let l = format!("Cell {} {}", kinds[row], kinds[col]);
-                        r.widget_info(|| {
-                            egui::WidgetInfo::selected(
-                                egui::WidgetType::SelectableLabel,
-                                true,
-                                sel,
-                                &l,
-                            )
-                        });
-                        if r.clicked() {
-                            click = Some((row, col));
-                        }
-                    }
-                    ui.end_row();
-                }
-            });
-        if let Some(k) = header {
-            let set: BTreeSet<(usize, usize)> = (0..n).map(|o| (k.max(o), k.min(o))).collect();
-            if mods.command {
-                self.cells.extend(set);
-            } else {
-                self.cells = set;
-            }
-            self.cell_anchor = None;
-        }
-        if let Some((row, col)) = click {
-            if let (true, Some((ar, ac))) = (mods.shift, self.cell_anchor) {
-                let (r0, r1) = (ar.min(row), ar.max(row));
-                let (c0, c1) = (ac.min(col), ac.max(col));
-                self.cells = (r0..=r1)
-                    .flat_map(|r| (c0..=c1).map(move |c| (r, c)))
-                    .filter(|(r, c)| c <= r)
-                    .collect();
-            } else if mods.command {
-                if !self.cells.remove(&(row, col)) {
-                    self.cells.insert((row, col));
-                }
-                self.cell_anchor = Some((row, col));
-            } else {
-                self.cells = BTreeSet::from([(row, col)]);
-                self.cell_anchor = Some((row, col));
-            }
-        }
-        // Ctrl+A: every cell (while no text field has the keyboard)
-        if !ui.ctx().egui_wants_keyboard_input()
-            && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::A))
-        {
-            self.cells = (0..n).flat_map(|r| (0..=r).map(move |c| (r, c))).collect();
-        }
-        ui.horizontal(|ui| {
-            let count = self.cells.len();
-            ui.label(format!("Clearance for the {count} selected cells"));
-            let unit = if mil {
-                tr_model::units::UNITS_PER_MIL
-            } else {
-                tr_model::units::UNITS_PER_MM
-            };
-            let r = ui.add_enabled(
-                count > 0,
-                egui::TextEdit::singleline(&mut self.cell_text)
-                    .id(egui::Id::new("rules_editor_cells"))
-                    .desired_width(90.0),
-            );
-            labeled(&r, egui::WidgetType::TextEdit, "Clearance for the selected cells");
-            let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            let value = rule_length(&self.cell_text, unit);
-            let set = ui
-                .add_enabled(count > 0 && value.is_some(), egui::Button::new("Set"))
-                .on_hover_text("Enter in the field does the same; a value equal to the minimum clearance removes the pair's own value")
-                .clicked();
-            if (enter || set) && count > 0 {
-                if let Some(v) = value {
-                    let cells: Vec<(usize, usize)> = self.cells.iter().copied().collect();
-                    self.edit(key, |raw| {
-                        let mut changed = false;
-                        for (row, col) in cells {
-                            changed |= rf::set_clearance_cell(
-                                raw,
-                                rf::CLEARANCE_KINDS[col],
-                                rf::CLEARANCE_KINDS[row],
-                                v,
-                            );
-                        }
-                        changed
-                    });
-                    self.cell_text.clear();
-                }
-            }
-        });
-        ui.weak("Bold = the pair has its own value in the file.");
-        if self.reveal_matrix {
-            // Advanced was just chosen: bring the matrix and its value field into view
-            ui.scroll_to_cursor(Some(egui::Align::BOTTOM));
-            self.reveal_matrix = false;
         }
     }
 
@@ -2510,21 +2228,24 @@ impl RulesEditor {
         }
     }
 
+    /// Show another page of the window. The cells picked in the matrix belong to the rule shown before.
+    fn show(&mut self, node: Node) {
+        self.cells.clear();
+        self.cell_anchor = None;
+        self.cell_text.clear();
+        self.selected = node;
+    }
+
     fn run(&mut self, cmd: Cmd) {
         match cmd {
             Cmd::Select(n) => {
-                if let Node::Rule(_) = n {
-                    self.cells.clear();
-                    self.cell_anchor = None;
-                    self.cell_text.clear();
-                }
                 self.grid.clear();
                 self.grid_anchor = None;
-                self.selected = n;
+                self.show(n);
             }
             Cmd::New(ty) => match self.new_rule(&ty) {
                 Ok(k) => {
-                    self.selected = Node::Rule(k);
+                    self.show(Node::Rule(k));
                     self.collapsed.remove(&format!("t:{}", ty.display_name()));
                     self.status = format!(
                         "New {} rule \"{}\" (priority 1) – pending until Apply",
@@ -2545,7 +2266,7 @@ impl RulesEditor {
                         self.rule(k).map_or("", |r| r.name())
                     );
                     if matches!(self.selected, Node::Rule(_)) {
-                        self.selected = Node::Rule(k);
+                        self.show(Node::Rule(k));
                     }
                 }
             }
