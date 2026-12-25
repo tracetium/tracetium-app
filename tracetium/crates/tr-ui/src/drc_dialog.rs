@@ -211,6 +211,31 @@ enum Choice {
     Cancel,
 }
 
+/// Asks for a frame from the worker thread of a check, to show its progress or its result – only while the run is
+/// wanted: a cancelled worker goes on to its next step, and what it reports there is shown nowhere.
+pub(crate) struct Wake {
+    ctx: Option<egui::Context>,
+    cancel: Arc<AtomicBool>,
+}
+
+impl Wake {
+    pub(crate) fn new(ctx: Option<egui::Context>, cancel: &Arc<AtomicBool>) -> Self {
+        Wake {
+            ctx,
+            cancel: cancel.clone(),
+        }
+    }
+
+    pub(crate) fn wake(&self) {
+        if self.cancel.load(Ordering::Relaxed) {
+            return;
+        }
+        if let Some(ctx) = &self.ctx {
+            ctx.request_repaint();
+        }
+    }
+}
+
 impl crate::TracetiumApp {
     /// Store new Design Rule Checker options on board `doc` as ONE undo step ("Design Rule Checker Options").
     /// Returns false (and changes nothing) when the board is not loaded, the options are the ones it already has, or
@@ -402,7 +427,7 @@ impl crate::TracetiumApp {
             cancel.clone(),
             progress.clone(),
         );
-        let ctx = self.egui_ctx.clone();
+        let wake = Wake::new(self.egui_ctx.clone(), &cancel);
         let spawned = std::thread::Builder::new()
             .name("design-rule-check".into())
             .spawn(move || {
@@ -410,14 +435,10 @@ impl crate::TracetiumApp {
                     if let Ok(mut g) = pr.lock() {
                         *g = (p.step, p.steps, p.what.to_string());
                     }
-                    if let Some(ctx) = &ctx {
-                        ctx.request_repaint();
-                    }
+                    wake.wake();
                 });
                 let _ = tx.send(res);
-                if let Some(ctx) = &ctx {
-                    ctx.request_repaint();
-                }
+                wake.wake();
             });
         if let Err(e) = spawned {
             self.messages = vec![format!(
@@ -990,5 +1011,25 @@ mod tests {
             "The file also ticks rule kinds this version cannot name – they are kept as they are. Batch: 64, 67."
         );
         assert_eq!(unknown_text(&dialog("0", "0").options), None);
+    }
+
+    /// A worker that notices the cancel late asks for no more frames: they cost work for nothing, and on a loaded
+    /// machine they kept the window from coming to rest after Esc.
+    #[test]
+    fn a_cancelled_check_asks_for_no_more_frames() {
+        let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let ctx = egui::Context::default();
+        let n = asked.clone();
+        ctx.set_request_repaint_callback(move |_| {
+            n.fetch_add(1, Ordering::Relaxed);
+        });
+        let cancel = Arc::new(AtomicBool::new(false));
+        let wake = Wake::new(Some(ctx), &cancel);
+        wake.wake();
+        let shown = asked.load(Ordering::Relaxed);
+        assert_eq!(shown, 1, "progress of a running check is shown");
+        cancel.store(true, Ordering::Relaxed);
+        wake.wake();
+        assert_eq!(asked.load(Ordering::Relaxed), shown);
     }
 }
