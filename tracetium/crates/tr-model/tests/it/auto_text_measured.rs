@@ -113,7 +113,13 @@ fn frame(b: &mut BoardBuilder, c: ComponentId, at: Point, r: [f64; 4], width: f6
     }
 }
 
-fn string(b: &mut BoardBuilder, c: ComponentId, role: TextRole, words: &str, place: i64) -> TextId {
+pub(super) fn string(
+    b: &mut BoardBuilder,
+    c: ComponentId,
+    role: TextRole,
+    words: &str,
+    place: i64,
+) -> TextId {
     let at = b.board().component(c).unwrap().position;
     let t = b.add_text(Layer::Overlay(Side::Top), at, mil(60.0), words);
     let x = b.text_mut(t).unwrap();
@@ -124,7 +130,7 @@ fn string(b: &mut BoardBuilder, c: ComponentId, role: TextRole, words: &str, pla
 
 /// The lopsided part of the measurement at 0 degrees: pads of 60 × 60 mil at (0, 0) and (200, 0), the second one with a
 /// mask 24 mil larger, a silkscreen frame from (−100, −150) to (340, 90) with lines of 10 mil.
-fn lopsided(at: (f64, f64)) -> (BoardBuilder, ComponentId) {
+pub(super) fn lopsided(at: (f64, f64)) -> (BoardBuilder, ComponentId) {
     let at = Point::mil(at.0, at.1);
     let mut b = BoardBuilder::new(2, 0);
     let c = b.add_component("X", "B", at, 0.0, Side::Top);
@@ -147,7 +153,7 @@ fn to_bottom(b: &mut BoardBuilder, c: ComponentId) {
 }
 
 /// The strings go to their places: a rotation by nothing works them out like any other.
-fn place(b: &mut BoardBuilder, c: ComponentId) {
+pub(super) fn place(b: &mut BoardBuilder, c: ComponentId) {
     let at = b.board().component(c).unwrap().position;
     assert!(b.turn_component(c, at, 0.0));
 }

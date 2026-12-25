@@ -10,6 +10,7 @@ mod assembly_link;
 mod assembly_view;
 mod auto_text;
 mod auto_text_measured;
+mod auto_text_more;
 mod harness_lib;
 mod harness_lookup;
 mod harness_starter;

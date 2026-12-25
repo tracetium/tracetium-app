@@ -2,7 +2,7 @@
 //! string says where it stands around the component (`NAMEAUTOPOSITION` / `COMMENTAUTOPOSITION` of a PcbDoc, 0 or
 //! missing = placed by hand).
 //!
-//! Measured in the reference tool 26.10.1 (2026-12-25, stroke font, over 1100 strings). The place is worked out anew
+//! Measured in the reference tool 26.10.1 (2026-12-25, over 1100 strings, a few of them in Arial). The place is worked out anew
 //! when the component is rotated or flipped, not when it is moved, takes another footprint or its string gets other
 //! words. The gap of 20 mil lies between the outline of the component and the outline of the string, which has the
 //! whole stroke width around its axes:
@@ -113,13 +113,39 @@ fn glyph(c: char) -> Option<(u32, u32)> {
     })
 }
 
-/// Box of a string with its stroke width and the border of an inverted one, from its position, before it is mirrored
-/// and turned. `None` when its size in the reference tool is not known: another font than the stroke font, several
-/// lines, a character that was not measured.
+/// Outline of the letters of a string in an outline font from its position, before it is mirrored and turned. `None` =
+/// not known here.
+pub type LettersOf = fn(&Text) -> Option<Rect>;
+
+static LETTERS: std::sync::OnceLock<LettersOf> = std::sync::OnceLock::new();
+
+/// The program that can read the installed fonts gives the size of their strings here, once. Without it a string in
+/// such a font goes with its component like one placed by hand.
+pub fn set_letters_of(f: LettersOf) {
+    // a second window of the same process gives the same function
+    let _ = LETTERS.set(f);
+}
+
+/// Outline of a string with the border of an inverted one, from its position, before it is mirrored and turned: the
+/// stroke font with the whole stroke width around it, the bare letters of an outline font (measured with Arial).
+/// `None` when its size in the reference tool is not known.
 fn text_box(t: &Text) -> Option<Rect> {
-    if t.font != Font::Stroke || t.text.is_empty() || t.height.max(t.stroke_width) > FAR {
+    if t.text.is_empty() || t.height.max(t.stroke_width) > FAR {
         return None;
     }
+    let letters = match &t.font {
+        Font::Stroke => strokes(t)?.inflate(t.stroke_width.max(0)),
+        Font::TrueType { .. } => LETTERS.get()?(t).filter(|r| !r.is_empty())?,
+        Font::Barcode { .. } => return None,
+    };
+    let (across, up) = t.inverted.unwrap_or((0, 0));
+    let border = Point::new(across.clamp(0, FAR), up.clamp(0, FAR));
+    Some(Rect::new(letters.min - border, letters.max + border))
+}
+
+/// Outline of the axes of a string in the stroke font. `None` for several lines and for a character that was not
+/// measured.
+fn strokes(t: &Text) -> Option<Rect> {
     let (mut width, mut at) = (0, 0u32);
     for c in t.text.chars() {
         let (step, strokes) = glyph(c)?;
@@ -133,14 +159,10 @@ fn text_box(t: &Text) -> Option<Rect> {
     } else {
         0.0
     };
-    let axes = Rect::new(
+    Some(Rect::new(
         Point::new(0, sixths(-below)),
         Point::new(sixths(f64::from(width)), sixths(6.0)),
-    );
-    let (across, up) = t.inverted.unwrap_or((0, 0));
-    let border = |v: Coord| t.stroke_width.max(0) + v.clamp(0, FAR);
-    let border = Point::new(border(across), border(up));
-    Some(Rect::new(axes.min - border, axes.max + border))
+    ))
 }
 
 /// Upright box around `r` (relative to a point) after it is turned by `deg`.
@@ -393,7 +415,7 @@ impl Board {
             return Some("The component has no such string.");
         }
         if own.any(|t| text_box(t).is_none()) {
-            return Some("An automatic place needs a string of one line in the stroke font.");
+            return Some("The size of this string is not known: it has several lines, or its font is not installed.");
         }
         let none = outline(self, c).is_none();
         none.then_some("The component has no pads, silkscreen or body the string could stand by.")
@@ -454,7 +476,8 @@ impl BoardBuilder {
 
     /// Gives the designator or comment string of `c` an automatic place and puts it there, or leaves it where it is and
     /// placed by hand (`None`). `false` = nothing changed, see [`Board::auto_place_refused`]. A hidden string is placed
-    /// as if it were alone (not measured), so that it stands right when it is shown.
+    /// as if it were alone, so that it stands right when it is shown. The reference tool leaves it where it was, also
+    /// after it is shown (measured); its file holds the position either way.
     pub fn set_text_place(
         &mut self,
         c: ComponentId,

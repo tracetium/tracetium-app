@@ -24,6 +24,7 @@ pub mod board_origin;
 mod board_pick_list;
 mod board_props;
 mod board_text_place;
+mod board_text_size;
 pub mod boardops;
 pub mod closecmd;
 pub mod complinks;
@@ -2013,6 +2014,7 @@ fn set_title_block_date() {
 impl TracetiumApp {
     pub fn new() -> Self {
         set_title_block_date();
+        tr_model::auto_text::set_letters_of(board_text_size::letters);
         TracetiumApp {
             sheet_images: sheet_images::LoadedImages::new(),
             close_prompt: None,
