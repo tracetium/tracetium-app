@@ -285,3 +285,99 @@ fn damaged_cavities_do_not_stop_a_pour() {
     let right = fill.iter().map(|s| s.outer.bbox().max.x).max().unwrap();
     assert_gap(1500.0 - right as f64 / mil(1.0) as f64, 12.0, "far away");
 }
+
+/// The rules, layers and nets of a cavity (Q-520), measured on a square cavity of 200 mil with a hole of 120: the copper
+/// keeps the pair Poly–Region of the clearance rule outside and in the hole, 0 lets it touch.
+#[test]
+fn a_cavity_counts_by_the_clearance_rule_and_its_layer() {
+    let top = Layer::Copper(0);
+    let multi = Layer::MultiLayer;
+    let mech = Layer::Mechanical(1);
+    let pairs = "ClearanceObj_Arc-ClearanceObj_Poly:220000;ClearanceObj_Poly-ClearanceObj_Region:300000;ClearanceObj_Poly-ClearanceObj_Track:340000";
+    let edge = "ClearanceObj_CavityEdge-ClearanceObj_Poly:500000";
+    let hatch = PourFill::Hatched {
+        track_width: mil(8.0),
+        grid: mil(20.0),
+        hatch_45: false,
+        lines: HatchLines::Both,
+    };
+    // clearance and its pairs, pairs of the board edge rule, layer and net of the cavity, fill, gap (None = no gap)
+    let solid = PourFill::Solid;
+    let measured = [
+        (12, "", "", top, None, solid, Some(12.24)),
+        (12, pairs, "", top, None, solid, Some(30.26)),
+        (12, "", edge, top, None, solid, Some(12.24)),
+        (0, "", edge, top, None, solid, Some(0.0)),
+        (12, "", "", top, Some("GND"), solid, Some(12.24)),
+        (12, "", "", top, Some("VCC"), solid, Some(12.24)),
+        (12, "", "", multi, None, solid, Some(12.24)),
+        (12, "", "", mech, None, solid, None),
+        (12, "", "", Layer::Copper(1), None, solid, None),
+        // the axis of the outermost track at 16.31 and 34.29, half its width nearer the copper
+        (12, "", "", top, None, hatch, Some(12.31)),
+        (12, pairs, "", top, None, hatch, Some(30.29)),
+    ];
+    for (clearance, pairs, edges, layer, net, form, gap) in measured {
+        let what = format!("{clearance} {pairs} {edges} {layer:?} {net:?} {form:?}");
+        let (mut b, p) = board(1.0, None, true);
+        let old = b.board().rules().iter().next().unwrap().id;
+        b.remove(old);
+        for (kind, generic, pairs) in [
+            ("BoardOutlineClearance", 13, edges),
+            ("Clearance", clearance, pairs),
+        ] {
+            let generic = format!("{generic}mil");
+            let raw = [
+                ("RULEKIND", kind),
+                ("NAME", kind),
+                ("ENABLED", "TRUE"),
+                ("PRIORITY", "1"),
+                ("SCOPE1EXPRESSION", "All"),
+                ("SCOPE2EXPRESSION", "All"),
+                ("GAP", &generic),
+                ("GENERICCLEARANCE", &generic),
+                ("OBJECTCLEARANCES", pairs),
+            ];
+            b.add_rule_record(None, raw.map(|(k, v)| (k.into(), v.into())).to_vec());
+        }
+        let gnd = b.net("GND");
+        let pour = b.polygon_mut(p).unwrap();
+        (pour.net, pour.settings.fill) = (Some(gnd), form);
+        let net = net.map(|n| b.net(n));
+        let at = Point::mil(400.0, 500.0);
+        let square = |half: f64| {
+            let d = Point::mil(half, half);
+            Contour::rect(Rect::new(at - d, at + d))
+        };
+        let mut ring = Shape::new(square(100.0));
+        ring.holes = vec![square(60.0)];
+        b.add_region(layer, ring, RegionKind::Cavity, net);
+        let fill = poured(b.board(), p);
+        let rings: Vec<Vec<_>> = fill
+            .iter()
+            .map(|s| [&s.outer].into_iter().chain(&s.holes))
+            .map(|all| all.map(|c| c.flatten(mil(0.01))).collect())
+            .collect();
+        // the copper on the row of the centre, in steps of 0.01 mil from the edge of the cavity
+        let copper = |x: f64, y: f64| {
+            let q = at + Point::mil(x, y);
+            rings.iter().any(|r| tr_geom::dist::point_in_rings(q, r))
+        };
+        let Some(gap) = gap else {
+            assert!(copper(80.0, 0.0), "{what}");
+            continue;
+        };
+        assert!(!copper(80.0, 0.0), "{what}");
+        let from = |edge: f64, sign: f64| {
+            let steps = (0..6000).map(|i| f64::from(i) * 0.01);
+            let mut steps = steps.filter(|d| copper(edge + sign * d, 0.0));
+            steps.next().unwrap()
+        };
+        let outside = from(100.0, 1.0);
+        assert!((outside - gap).abs() < 0.1, "{what}: {outside}");
+        if gap < 20.0 {
+            let hole = from(60.0, -1.0);
+            assert!((hole - gap).abs() < 0.1, "{what}: {hole} in the hole");
+        }
+    }
+}

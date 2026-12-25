@@ -6,7 +6,7 @@ use crate::boolean::{self, Shapes};
 use crate::model::{keepout_gap, poly_of, CONTOUR_TOL};
 use crate::shape::{Shape, UM};
 use tr_model::rules::{scope_matches, ObjCtx};
-use tr_model::{Board, Coord, Polygon, RegionKind, RuleKind, Scope};
+use tr_model::{Board, Coord, Layer, Polygon, RegionKind, RuleKind, Scope};
 
 /// The gap between pour `p` and a board cut-out; `edge` = the `BoardOutlineClearance` value for `p` at a cut-out.
 /// In a RefEDA board a cut-out also counts as a region without a net, and the larger of the two rules holds; the
@@ -55,14 +55,15 @@ fn copper_edge_gap(b: &Board, p: &Polygon) -> Coord {
 /// A cavity of a damaged file ends here: the polygon engine takes about 1.07 m to each side.
 const FAR: Coord = 1_000_000 * UM;
 
-/// What the cavities on the layer of pour `p` take from it. A cavity is no copper, but the pour keeps the clearance
-/// rule from it as from a region without a net, also inside a hole of the cavity; a board edge rule with a larger
-/// value for all kinds has no part in it (measured on a top layer with one value for all kinds of objects).
-/// UNVERIFIED: that the pair Poly–Region is the one that counts, and that the pair Poly–CavityEdge is not.
+/// What the cavities take from pour `p`: those on its layer, on Multi-Layer from the pours of every layer. A cavity is
+/// no copper, but the pour keeps the clearance rule from it (the pair Poly–Region) as from a region of another net,
+/// also in a hole of the cavity and whatever the cavity's own net is. The board edge rule has no part in it, not even
+/// with its pair Poly–CavityEdge; plane layers and the rule check take no notice (all measured, Q-520).
+/// UNVERIFIED: a cavity on Multi-Layer with a pour on another layer than the top one.
 pub(crate) fn cavities(b: &Board, p: &Polygon, slack: Coord, tol: Coord) -> Vec<Shapes> {
     let regions = b.regions().iter();
     regions
-        .filter(|r| r.kind == RegionKind::Cavity && r.layer == p.layer)
+        .filter(|r| r.kind == RegionKind::Cavity && [p.layer, Layer::MultiLayer].contains(&r.layer))
         .filter_map(|r| {
             let mut poly = poly_of(&r.shape, CONTOUR_TOL);
             poly.holes.retain(|h| h.len() > 2);

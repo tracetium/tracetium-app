@@ -506,7 +506,7 @@ fn cutouts_now(b: &Board) -> Vec<CutoutSeen> {
 }
 
 /// The poured pours a change of cutouts from `old` to `new` reaches: a polygon pour cutout cuts the pours of its
-/// own layer, a cavity too, a board cutout the pours of every layer (the last two keep a clearance, so the reach is
+/// own layer, a cavity too (on Multi-Layer those of every layer), a board cutout the pours of every layer (the last two keep a clearance, so the reach is
 /// wider by [`EDGE_MARGIN_MM`]). Returns them with the area that changed.
 pub fn pours_at_cutouts(
     board: &Board,
@@ -536,7 +536,8 @@ pub fn pours_at_cutouts(
             if p.shelved || p.fill.is_none() || ids.contains(&p.id) {
                 continue;
             }
-            if (board_cut || p.layer == c.layer) && outline_box(&p.outline).intersects(&bb) {
+            let every = board_cut || c.layer == tr_model::Layer::MultiLayer;
+            if (every || p.layer == c.layer) && outline_box(&p.outline).intersects(&bb) {
                 ids.push(p.id);
             }
         }
