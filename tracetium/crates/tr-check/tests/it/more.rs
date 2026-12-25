@@ -229,9 +229,10 @@ fn smd_to_corner_measures_from_the_pad_edge_to_the_first_bend() {
         "{}",
         v[0].message
     );
-    // at the limit and 1 µm inside it
-    assert!(c(&corner_board(500 * UM, true)).is_empty());
-    assert_eq!(c(&corner_board(502 * UM, true)).len(), 1);
+    // measured in RefEDA: only what is more than 1 mil short is reported
+    let mil = tr_model::units::mil(1.0);
+    assert!(c(&corner_board(500 * UM + mil, true)).is_empty());
+    assert_eq!(c(&corner_board(500 * UM + mil + 1, true)).len(), 1);
     // measured in RefEDA: the joint of two tracks in one line is a corner too
     let v = c(&corner_board(600 * UM, false));
     assert_eq!((v.len(), v[0].actual), (1, Some(500 * UM)));
@@ -239,7 +240,8 @@ fn smd_to_corner_measures_from_the_pad_edge_to_the_first_bend() {
     assert!(c(&corner_board(0, true)).is_empty());
 }
 
-/// Measured in RefEDA: a change of width and a via are corners, and a pad with a hole is checked like an SMD pad.
+/// Measured in RefEDA: the end of the first track counts whatever is there, and a pad with a hole is checked like an SMD
+/// pad.
 #[test]
 fn smd_to_corner_ends_at_every_joint_and_checks_pads_with_a_hole() {
     let c = |b: BoardBuilder| {
@@ -271,8 +273,24 @@ fn smd_to_corner_ends_at_every_joint_and_checks_pads_with_a_hole() {
         let v = c(b);
         assert_eq!((v.len(), v[0].actual), (1, Some(500 * UM)));
         assert_eq!(v[0].objects[2], via.into());
-        // the other end is open: not measured, not reported
-        assert!(c(board(hole).0).is_empty());
+        let v = c(board(hole).0);
+        assert_eq!((v.len(), v[0].actual), (1, Some(500 * UM)), "open end");
+        assert_eq!(v[0].objects.len(), 2);
+        // in the middle of another pad, of 0.9 mm: a row for each pad
+        let (mut b, a) = board(hole);
+        let size = PadShape::rect(900 * UM, 900 * UM);
+        b.add_smd_pad(None, "Q", p(6_000, 5_000), TOP, size, Some(a));
+        let mut gaps: Vec<_> = c(b).iter().map(|v| v.actual.unwrap() / UM).collect();
+        gaps.sort();
+        assert_eq!(gaps, [500, 550], "hole {hole}");
+        // a track that runs through another pad and ends far behind it passes
+        let mut b = empty_board();
+        rule(&mut b, RuleKind::SmdToCorner { distance: 600 * UM });
+        let a = b.net("A");
+        pad(&mut b, 5_000, 5_000, a);
+        pad(&mut b, 6_500, 5_000, a);
+        b.add_track(TOP, p(5_000, 5_000), p(9_000, 5_000), 200 * UM, Some(a));
+        assert!(c(b).is_empty());
     }
 }
 
@@ -438,6 +456,9 @@ fn smd_to_plane_is_the_track_length_to_the_via_that_reaches_the_plane() {
         v[0].message
     );
     assert_eq!(v[0].actual, None);
+    // 0 stays switched on: only a via in the pad or touching it passes
+    let v = c(&plane_board(0, true).build());
+    assert_eq!((v.len(), v[0].required), (1, Some(0)));
     // a via on the pad itself or touching it passes
     let mut b = plane_board(0, false);
     let g = b.net("GND");
@@ -1141,7 +1162,7 @@ fn the_sample_board_has_one_violation_of_each_of_the_nine_checks() {
     }
     let nine = [
         (NetAntenna, RuleType::NetAntennae, "Net Antennae: Track (ANT) ends open, stub 3.810 mm > 0.000 mm on Top Layer"),
-        (SmdToCorner, RuleType::SmdToCorner, "SMD To Corner: 0.254 mm < 0.508 mm from the edge of Pad C1 (CORN) to the first corner of Track (CORN) on Top Layer"),
+        (SmdToCorner, RuleType::SmdToCorner, "SMD To Corner: 0.254 mm < 0.508 mm from the edge of Pad C1 (CORN) to the end of Track (CORN) on Top Layer"),
         (SmdEntry, RuleType::SmdEntry, "SMD Entry: Track (ENTRY) leaves Pad E1 (ENTRY) through a long side of the pad, which the rule does not allow on Top Layer"),
         (SmdToPlane, RuleType::SmdToPlane, "SMD To Plane: 5.080 mm > 2.540 mm of track from Pad S1 (PLN) to Via (PLN), which reaches the plane on Top Layer"),
         (UncoupledLength, RuleType::DiffPairsRouting, "Differential Pairs Routing: net D_P of pair D runs"),

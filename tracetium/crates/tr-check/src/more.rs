@@ -25,6 +25,9 @@ const TOL: Coord = tr_model::units::UNITS_PER_UM;
 const CELL: Coord = 2 * tr_model::units::UNITS_PER_MM;
 /// A primitive that covers more cells than this is kept in the per-net list of long primitives instead.
 const BIG: i64 = 64;
+/// How much less than the limit SMD To Corner lets pass (measured: at 20 mil 19 passes and 18.5 is reported, at 50 mil
+/// 49 and 48).
+const CORNER_SLACK: Coord = tr_model::units::UNITS_PER_MIL;
 /// Two directions closer than this are the same direction (sine of 0.5°).
 const SAME_DIR_SIN: f64 = 0.008_726_5;
 
@@ -640,9 +643,11 @@ fn unit(a: Pt, b: Pt) -> (f64, f64) {
 }
 
 /// **SMD To Corner**: for every track that leaves a pad, the length of track from the pad's EDGE (where the centre line
-/// leaves the pad copper) to the track's other end. Violation when shorter than the rule's distance. Measured in RefEDA:
-/// a corner is any joint, so a track that goes straight on, another width and a via count too, and pads with a hole are
-/// checked like SMD pads. A track that runs to another pad, into a pour or ends open passes; that is UNVERIFIED.
+/// leaves the pad copper) to the track's other end. Measured in RefEDA: that end counts whatever is there – a bend, a
+/// track that goes straight on, a via, another pad (a row for each of the two pads), a fill or nothing – and pads with
+/// a hole are checked like SMD pads. Violation when shorter than the rule's distance less [`CORNER_SLACK`]; 0 checks
+/// nothing. UNVERIFIED: limits up to 1 mil (they report nothing here). RefEDA also reports a track of another net or
+/// without a net that starts in the pad; this check looks at the tracks of the pad's net.
 pub(crate) fn smd_to_corner(c: &Ctx, r: &Routed) -> Vec<Violation> {
     let mut out = Vec::new();
     let layers = |pad: &Pad| match pad.stack {
@@ -662,24 +667,19 @@ pub(crate) fn smd_to_corner(c: &Ctx, r: &Routed) -> Vec<Violation> {
         };
         for e in exits {
             let (far, hw) = (e.outside, r.prims[e.prim].hw);
-            let run = dist(e.at, far);
-            if r.pad_at(net, layer, far, hw, Some(pad.id)).is_some() {
+            let run = dist(e.at, far).round() as Coord;
+            if run >= distance - CORNER_SLACK {
                 continue;
             }
+            // what the track ends at, for the row
             let joined = r.at(net, layer, far, hw, Some(e.prim)).into_iter();
-            let track = (joined.map(|(j, _)| &r.prims[j])).find(|q| !q.fill);
-            let via = || r.via_at(net, layer, far, hw).map(|v| v.id.0);
-            let Some(next) = track.map(|q| q.id).or_else(via) else {
-                continue;
-            };
-            let run = run.round() as Coord;
-            if run + TOL >= distance {
-                continue;
-            }
+            let next = (joined.map(|(j, _)| r.prims[j].id).next())
+                .or_else(|| r.via_at(net, layer, far, hw).map(|v| v.id.0))
+                .or_else(|| r.pad_at(net, layer, far, hw, Some(pad.id)).map(|p| p.id.0));
             let track = r.prims[e.prim].id;
             let (run_s, dist_s) = mm_pair(run, distance);
             let message = format!(
-                "SMD To Corner: {run_s} < {dist_s} from the edge of {} to the first corner of {}{}",
+                "SMD To Corner: {run_s} < {dist_s} from the edge of {} to the end of {}{}",
                 c.text(pad.id.0),
                 c.text(track),
                 c.layer_text(Some(Layer::Copper(layer)))
@@ -697,7 +697,7 @@ pub(crate) fn smd_to_corner(c: &Ctx, r: &Routed) -> Vec<Violation> {
                 Some(net),
                 message,
             );
-            if let Some(o) = c.object(next) {
+            if let Some(o) = next.and_then(|id| c.object(id)) {
                 v.objects.push(o);
             }
             out.push(v);
