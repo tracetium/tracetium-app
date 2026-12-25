@@ -2931,17 +2931,8 @@ fn outjob_document_generate_content() {
         "{pnp}"
     );
     assert!(!pnp.contains("\"MH1\""), "Standard (No BOM) not placed");
-    // the text file beside it: the same rows, its own name in the head
-    let name = "Demo_Generates pick and place files.txt";
-    let text = std::fs::read_to_string(out.join("OUTING_Demo_Rev_B/Demo_Pick Place").join(name));
-    let text = text.unwrap();
-    let rows: Vec<&str> = text.split("\r\n").collect();
-    assert_eq!(rows.len(), lines.len());
-    assert!(rows[1].ends_with(name), "{}", rows[1]);
-    assert!(rows[12].starts_with("Designator ") && rows[12].ends_with("Rotation "));
-    assert!(rows
-        .iter()
-        .any(|l| l.starts_with("R1 ") && l.contains(" TopLayer ")));
+    let pnp_dir = out.join("OUTING_Demo_Rev_B/Demo_Pick Place");
+    crate::pnp_variants_reference::text_file_beside(&pnp_dir, lines.len());
     assert!(!m.iter().any(|l| l.contains("Pick Place:")), "{m:?}");
     assert!(
         !out.join("Test Points").exists(),

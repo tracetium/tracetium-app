@@ -305,3 +305,16 @@ fn bom_per_variant_lists_the_reference_parts() {
     }
     assert!(checked > 0);
 }
+
+/// The text file beside the CSV of the pick and place output: as many rows, its own name in the head.
+pub fn text_file_beside(dir: &std::path::Path, want: usize) {
+    let name = "Demo_Generates pick and place files.txt";
+    let text = std::fs::read_to_string(dir.join(name)).unwrap();
+    let rows: Vec<&str> = text.split("\r\n").collect();
+    assert_eq!(rows.len(), want);
+    assert!(rows[1].ends_with(name), "{}", rows[1]);
+    assert!(rows[12].starts_with("Designator ") && rows[12].ends_with("Rotation "));
+    assert!(rows
+        .iter()
+        .any(|l| l.starts_with("R1 ") && l.contains(" TopLayer ")));
+}
