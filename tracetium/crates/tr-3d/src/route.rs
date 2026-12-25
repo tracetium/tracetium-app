@@ -25,7 +25,7 @@ const MARGIN: f64 = 30.0;
 /// The search gives up after this many places.
 const MAX_PLACES: usize = 60_000;
 /// The longest straight piece at a connector, mm.
-const LEAD: f64 = 5.0;
+pub const LEAD: f64 = 5.0;
 /// Pieces a rounded corner has.
 const ROUND: usize = 6;
 

@@ -5374,6 +5374,24 @@ foreach ($clashName in $mqWant.Keys) {
 $mbcollideOk = $clashFile -and $clashShot -and $clashReadOnly -and ($uclash.ok -eq $true) -and ($uclash.steps_done -eq $uclash.steps_total)
 Write-Host "Q-237 mbcollide $mbcollideOk $($uclash.steps_done) / $($uclash.steps_total) placements [$clashBoardsText] file $clashFile screenshot $clashShot $($clashPng.Length) boards unchanged $clashReadOnly"
 $sheetsOk = $sheetsOk -and $mbcollideOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $mbcollideOk'
+# QUEUE Q-237: mbcable - a cable without room between two boards is named as a collision, with room there is none (both
+# asserted by the script). Here: Stack.TrMbd has the harness W1 and MB2 at [5, 0, 40 mm]; the screenshot is a PNG file
+$ucable = Read-Json (Join-Path $Out "ui_script_mbcable.json")
+$cableDir = Join-Path $Out "sample_mbcable"
+$cablePath = Join-Path $cableDir "Stack.TrMbd"
+$cableAsm = $null; try { if (Test-Path $cablePath) { $cableAsm = [System.Text.Encoding]::UTF8.GetString([System.IO.File]::ReadAllBytes($cablePath)) | ConvertFrom-Json } } catch { $cableAsm = $null }
+$cableAt = ""; $cableNames = ""
+if ($cableAsm) {
+  foreach ($b in @($cableAsm.boards)) { if ($b -and ($b.designator -ceq 'MB2')) { $cableAt = @($b.transform.origin) -join ',' } }
+  $cableNames = (@($cableAsm.harnesses) | ForEach-Object { $_.designator }) -join ','
+}
+$cableFile = ($cableAt -ceq '500000000,0,4000000000') -and ($cableNames -ceq 'W1')
+$cablePngPath = Join-Path $cableDir "mbcable.png"
+$cablePng = [byte[]]@(); if (Test-Path $cablePngPath) { $cablePng = [System.IO.File]::ReadAllBytes($cablePngPath) }
+$cableShot = ($cablePng.Length -gt 5000) -and ((($cablePng[0..7] | ForEach-Object { $_.ToString('x2') }) -join '') -eq '89504e470d0a1a0a')
+$mbcableOk = $cableFile -and $cableShot -and ($ucable.ok -eq $true) -and ($ucable.steps_done -eq $ucable.steps_total)
+Write-Host "Q-237 mbcable $mbcableOk $($ucable.steps_done) / $($ucable.steps_total) MB2 [$cableAt] harnesses [$cableNames] file $cableFile screenshot $cableShot $($cablePng.Length)"
+$sheetsOk = $sheetsOk -and $mbcableOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $mbcableOk'
 # QUEUE R-Q-115 (review S1-1): rq115 - the via placed with 0.65 / 0.35 mm typed is saved with exactly those sizes:
 # x / y (1000, 401.5748) mil (the click on the 0.1 mm snap grid), diameter 255906, hole 137795 (1e-4 mil)
 $urq115 = Read-Json (Join-Path $Out "ui_script_rq115.json")
