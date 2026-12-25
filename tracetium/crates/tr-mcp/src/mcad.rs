@@ -10,7 +10,7 @@ use crate::safety::inside_folder;
 use crate::session::{failed, no_project, ok, project_roots, ToolError, ToolResult};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use tr_mcad::snapshot::{export_models_dir, McadSnapshot};
+use tr_mcad::snapshot::{export_models_dir, McadSnapshot, McadWarningKind};
 use tr_mcad::source::ProjectSource;
 use tr_ui::TracetiumApp;
 
@@ -60,18 +60,44 @@ impl Request {
 pub fn command_line(args: &[String]) -> Result<String, String> {
     let r = Request::parse(args)?;
     let project = std::path::absolute(&r.project).unwrap_or_else(|_| r.project.clone());
-    let (snapshot, watched, steps) = ProjectSource::open(&project)
-        .and_then(|s| s.load_with_models())
+    let (mut snapshot, watched, steps) = ProjectSource::open(&project)
+        .and_then(|s| s.skipping_unreadable_boards().load_with_models())
         .map_err(|e| e.to_string())?;
+    if let Some(out) = &r.out {
+        let real = |p: &Path| p.canonicalize().ok();
+        if real(out).is_some_and(|o| watched.iter().any(|w| real(w).as_ref() == Some(&o))) {
+            return Err(format!(
+                "--out {}: this is a file of the design, which is only read",
+                out.display()
+            ));
+        }
+    }
+    let written = match &r.models_dir {
+        Some(dir) => Some(export_models_dir(&snapshot, &steps, dir)?),
+        None => None,
+    };
+    if let Some(w) = &written {
+        // with the board they are about, as the other warnings of a board
+        for warning in &w.warnings {
+            let board = snapshot
+                .boards
+                .iter_mut()
+                .find(|b| Some(&b.board_id) == warning.board_id.as_ref());
+            match board {
+                Some(b) => b.warnings.push(warning.clone()),
+                None => snapshot.warnings.push(warning.clone()),
+            }
+        }
+    }
     let mut v = serde_json::to_value(&snapshot).map_err(|e| e.to_string())?;
     // the files a change of which gives another snapshot, also those a model may still arrive as
     v["watched_files"] = watched.iter().map(|p| json!(p.to_string_lossy())).collect();
     let mut files = 0;
-    if let Some(dir) = &r.models_dir {
-        let written = export_models_dir(&snapshot, &steps, dir)?;
-        files = written.len();
+    if let Some(written) = written {
+        files = written.files.len();
         // the names a reader finds in that folder: `board:<board_id>` and `<model_id>`
         v["files"] = written
+            .files
             .into_iter()
             .filter_map(|(id, p)| Some((id, json!(p.file_name()?.to_string_lossy()))))
             .collect::<serde_json::Map<_, _>>()
@@ -129,6 +155,9 @@ pub(crate) fn get_mcad_snapshot(app: &mut TracetiumApp, args: &Value) -> ToolRes
         .project
         .as_ref()
         .map(|p| (p.dir.clone(), p.file.clone()));
+    let mut folders = project_roots(app);
+    folders.extend(open.iter().map(|(dir, _)| dir.clone()));
+    let allowed = |p: &Path| folders.iter().any(|f| inside_folder(f, p).is_ok());
     let path = match (text_arg("project"), &open) {
         (Some(given), _) => {
             let given = PathBuf::from(given);
@@ -136,19 +165,30 @@ pub(crate) fn get_mcad_snapshot(app: &mut TracetiumApp, args: &Value) -> ToolRes
                 Some((dir, _)) => dir.join(given),
                 None => given,
             };
-            let mut folders = project_roots(app);
-            folders.extend(open.iter().map(|(dir, _)| dir.clone()));
-            folders
-                .iter()
-                .find_map(|f| inside_folder(f, &given).ok().map(|_| given.clone()))
-                .ok_or_else(|| not_allowed(&given, &folders))?
+            // the path that is checked is the path that is opened, whatever the working folder is
+            let given = std::path::absolute(&given).unwrap_or(given);
+            if !allowed(&given) {
+                return Err(not_allowed(&given, &folders));
+            }
+            given
         }
         (None, Some((_, file))) => file.clone(),
         (None, None) => return Err(no_project()),
     };
     let mut snapshot = ProjectSource::open(&path)
-        .and_then(|s| s.load_snapshot())
+        .and_then(|s| s.skipping_unreadable_boards().load_snapshot())
         .map_err(|e| failed(e.to_string()))?;
+    // an assembly may name boards anywhere
+    let boards = snapshot.boards.iter().map(|b| &b.source_path);
+    let left_out = snapshot
+        .warnings
+        .iter()
+        .filter(|w| w.kind == McadWarningKind::UnreadableBoard)
+        .filter_map(|w| w.path.as_ref());
+    let mut files = boards.chain(left_out).map(Path::new);
+    if let Some(p) = files.find(|p| !allowed(p)) {
+        return Err(not_allowed(p, &folders));
+    }
     let summary = summary(&snapshot);
     if let Some(id) = text_arg("board") {
         let known: Vec<String> = snapshot.boards.iter().map(|b| b.board_id.clone()).collect();

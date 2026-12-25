@@ -399,6 +399,8 @@ pub enum McadWarningKind {
     InvalidExtrudedBody,
     /// Drill/cutout geometry note from `tr_3d::from_model::board_spec`.
     BoardGeometry,
+    /// A board of an assembly that cannot be read is not in the snapshot.
+    UnreadableBoard,
     /// Watcher exhausted all 5 × 50 ms partial-write retries; last good snapshot kept.
     ParseRetryExhausted,
 }
@@ -462,22 +464,32 @@ fn step_file_name(kind: &str, id: &str, taken: &mut BTreeSet<String>) -> String 
     name
 }
 
+/// The STEP files of a snapshot.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ExportedModels {
+    /// The written files by `board:<board_id>` and `<model_id>`.
+    pub files: BTreeMap<String, PathBuf>,
+    /// Where a STEP file has less than the snapshot: an opening the board solid cannot have, a board without a usable
+    /// outline.
+    pub warnings: Vec<McadWarning>,
+}
+
 /// Export per-board STEP assemblies (and individual part/placeholder STEP files) on demand
-/// into `models_dir` using `tr_3d`. Returns the written file paths keyed by board/model id.
+/// into `models_dir` using `tr_3d`.
 pub fn export_models_dir(
     snapshot: &McadSnapshot,
     step_cache: &BTreeMap<String, StepFile>,
     models_dir: &Path,
-) -> Result<BTreeMap<String, PathBuf>, String> {
+) -> Result<ExportedModels, String> {
     std::fs::create_dir_all(models_dir).map_err(|e| format!("{}: {e}", models_dir.display()))?;
-    let mut out = BTreeMap::new();
+    let mut out = ExportedModels::default();
     let mut taken = BTreeSet::new();
     for (id, step) in step_cache {
         let file_name = step_file_name("model", id, &mut taken);
         let path = models_dir.join(&file_name);
         let text = step.to_step();
         std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
-        out.insert(id.clone(), path);
+        out.files.insert(id.clone(), path);
     }
     for board in &snapshot.boards {
         let spec = board.board_spec.to_board_spec();
@@ -508,16 +520,33 @@ pub fn export_models_dir(
         }
         let file_name = step_file_name("board", &board.board_id, &mut taken);
         let path = models_dir.join(&file_name);
-        let (step_text, _) = tr_3d::assembly::export_assembly(
+        let mut warn = |message: String| {
+            out.warnings.push(McadWarning {
+                kind: McadWarningKind::BoardGeometry,
+                board_id: Some(board.board_id.clone()),
+                designator: None,
+                path: Some(file_name.clone()),
+                message,
+            })
+        };
+        let step_text = match tr_3d::assembly::export_assembly(
             &spec,
             &local_models,
             &pls,
             &file_name,
             "2026-01-01T00:00:00",
-        )
-        .map_err(|e| format!("export_assembly {}: {e}", board.board_id))?;
+        ) {
+            Ok((text, report)) => {
+                report.warnings.into_iter().for_each(&mut warn);
+                text
+            }
+            Err(e) => {
+                warn(format!("no STEP file of the board: {e}"));
+                continue;
+            }
+        };
         std::fs::write(&path, step_text).map_err(|e| format!("{}: {e}", path.display()))?;
-        out.insert(format!("board:{}", board.board_id), path);
+        out.files.insert(format!("board:{}", board.board_id), path);
     }
     Ok(out)
 }

@@ -3,6 +3,8 @@
 use serde_json::json;
 use std::path::PathBuf;
 use tr_mcp::session::call;
+use tr_model::assembly::Assembly;
+use tr_model::our_id::OsIds;
 use tr_ui::TracetiumApp;
 
 struct Folder(PathBuf);
@@ -66,4 +68,49 @@ fn the_open_project_and_nothing_outside_its_folder() {
     // the folder allowed at start
     app.mcp_project_roots.push(other.0.clone());
     assert!(ask(&mut app, json!({"project": away.display().to_string()})).is_ok());
+}
+
+/// A relative path is checked against the folder it is opened from, and an assembly inside an allowed folder does not
+/// open the boards outside it.
+#[test]
+fn a_relative_path_and_an_assembly_do_not_lead_outside() {
+    let (ours, other) = (Folder::new("rel-ours"), Folder::new("rel-other"));
+    tr_io_refeda::sample::write_sample_project(&ours.0).unwrap();
+    tr_io_refeda::sample::write_sample_project(&other.0).unwrap();
+    let mut app = TracetiumApp::new();
+    app.projects_dir = None;
+    app.mcp_project_roots.push(ours.0.clone());
+
+    // a file of the working folder, which is not allowed, under a name the allowed folder has too
+    let here = PathBuf::from("Cargo.toml");
+    assert!(here.is_file());
+    std::fs::write(ours.0.join("Cargo.toml"), "").unwrap();
+    let e = call(
+        &mut app,
+        "get_mcad_snapshot",
+        &json!({"project": "Cargo.toml"}),
+    )
+    .unwrap_err();
+    assert_eq!(e.code, "not_allowed", "{}", e.message);
+
+    let other_name = other.0.file_name().unwrap().to_str().unwrap();
+    for (project, code) in [
+        (format!("../{other_name}/Demo.PrjPcb"), Some("not_allowed")),
+        (
+            format!("../{other_name}/Gone/x.PrjPcb"),
+            Some("not_allowed"),
+        ),
+        ("Demo.PrjPcb".to_string(), None),
+    ] {
+        let mut asm = Assembly::new("Pair", &mut OsIds).unwrap();
+        asm.add_board(&mut OsIds, &project, "Demo.PcbDoc").unwrap();
+        let file = ours.0.join("Pair.TrMbd");
+        std::fs::write(&file, asm.to_text().unwrap()).unwrap();
+        let got = call(
+            &mut app,
+            "get_mcad_snapshot",
+            &json!({"project": file.display().to_string()}),
+        );
+        assert_eq!(got.as_ref().err().map(|e| e.code), code);
+    }
 }

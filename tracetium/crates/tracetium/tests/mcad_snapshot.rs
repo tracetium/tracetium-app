@@ -124,3 +124,76 @@ fn an_assembly_with_placed_boards_as_json_and_step() {
         assert!(String::from_utf8_lossy(&o.stderr).starts_with("mcad-snapshot: "));
     }
 }
+
+fn kicad_board(dir: &Path, name: &str, edge: &str) -> PathBuf {
+    let rect = |a: &str, b: &str| {
+        format!(
+            "(gr_rect (start {a}) (end {b}) (stroke (width 0.1) (type solid)) (fill none) (layer \"Edge.Cuts\"))"
+        )
+    };
+    let edges = match edge {
+        "cut" => rect("0 0", "40 30") + &rect("35 10", "45 20"),
+        _ => String::new(),
+    };
+    let p = dir.join(format!("{name}.kicad_pcb"));
+    let text = format!(
+        "(kicad_pcb (version 20221018) (generator pcbnew) (general (thickness 1.6)) (paper \"A4\") \
+         (layers (0 \"F.Cu\" signal) (31 \"B.Cu\" signal) (44 \"Edge.Cuts\" user)) \
+         (setup (pad_to_mask_clearance 0)) (net 0 \"\") {edges})"
+    );
+    std::fs::write(&p, text).unwrap();
+    std::fs::write(dir.join(format!("{name}.kicad_pro")), "{}").unwrap();
+    p
+}
+
+/// What the STEP files do not show is said, one bad board does not take the others along, and `--out` never writes over
+/// the design.
+#[test]
+fn openings_left_out_unreadable_boards_and_the_design_as_output() {
+    let dir = Folder(std::env::temp_dir().join(format!("tr-mcad-bad-{}", std::process::id())));
+    let _ = std::fs::remove_dir_all(&dir.0);
+    std::fs::create_dir_all(&dir.0).unwrap();
+    let cut = kicad_board(&dir.0, "cut", "cut");
+    kicad_board(&dir.0, "bare", "none");
+    let mut asm = Assembly::new("Mix", &mut OsIds).unwrap();
+    for (name, file) in [("MB1", "cut"), ("MB2", "gone"), ("MB3", "bare")] {
+        let id = asm
+            .add_board(
+                &mut OsIds,
+                &format!("{file}.kicad_pro"),
+                &format!("{file}.kicad_pcb"),
+            )
+            .unwrap();
+        asm.board_mut(id).unwrap().designator = name.into();
+    }
+    let trmbd = dir.0.join("Mix.TrMbd");
+    std::fs::write(&trmbd, asm.to_text().unwrap()).unwrap();
+
+    let o = run(&[&trmbd, Path::new("--models-dir"), &dir.0.join("step")]);
+    assert!(o.status.success(), "{o:?}");
+    let v: Value = serde_json::from_slice(&o.stdout).unwrap();
+    let about = |id: &str| {
+        let own = v["boards"].as_array().unwrap().iter();
+        let own = own.filter(|b| b["board_id"] == id).map(|b| &b["warnings"]);
+        let all: Vec<&Value> = own.chain([&v["warnings"]]).collect();
+        serde_json::to_string(&all).unwrap()
+    };
+    assert_eq!(
+        v["boards"][0]["board_spec"]["cutouts"]
+            .as_array()
+            .map(Vec::len),
+        Some(1)
+    );
+    assert!(about("MB1").contains("cut-out"), "{}", about("MB1"));
+    assert!(about("MB2").contains("board left out"), "{}", about("MB2"));
+    assert!(about("MB3").contains("no STEP file"), "{}", about("MB3"));
+    assert_eq!(v["files"]["board:MB1"], "board_MB1.step");
+    assert!(v["files"].get("board:MB3").is_none());
+
+    for design in [&trmbd, &cut] {
+        let before = std::fs::read(design).unwrap();
+        let o = run(&[&trmbd, Path::new("--out"), design]);
+        assert_eq!(o.status.code(), Some(2), "{o:?}");
+        assert_eq!(std::fs::read(design).unwrap(), before);
+    }
+}
