@@ -5010,6 +5010,35 @@ $mmNoOrig = -not (Test-Path (Join-Path $mmDir "Sys.PrjMbd"))
 $mbmenuOk = $mmOkText -and $mmNoOrig -and ($umm.ok -eq $true) -and ($umm.steps_done -eq $umm.steps_total)
 Write-Host "Q-294 mbmenu $mbmenuOk $($umm.steps_done) / $($umm.steps_total) empty assembly Sys $mmOkText no PrjMbd $mmNoOrig"
 $sheetsOk = $sheetsOk -and $mbmenuOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $mbmenuOk'
+# mbstart - a new user's first multi-board assembly: the quick guide, + Import Connectors... with the likely connectors
+# ticked and the reason beside each, Open Board Project from the Boards table and from a block (asserted by the script):
+# First\First.TrMbd holds the two boards and the three connectors that were ticked, the screenshot is a PNG file, the
+# four board project files are only read (the fixture texts of mbconnect, CRLF line ends as THIS script writes them)
+$ums = Read-Json (Join-Path $Out "ui_script_mbstart.json")
+$msDir = Join-Path $Out "sample_mbstart"
+$msPath = Join-Path (Join-Path $msDir "First") "First.TrMbd"
+$ms = $null; if (Test-Path $msPath) { try { $ms = [System.Text.Encoding]::UTF8.GetString([System.IO.File]::ReadAllBytes($msPath)) | ConvertFrom-Json } catch { $ms = $null } }
+$msBrd = @{}; $msCons = @()
+if ($ms) {
+  foreach ($b in @($ms.boards)) { if ($b) { $msBrd[[string]$b.id] = [string]$b.designator } }
+  foreach ($c in @($ms.connectors)) { if ($c) { $msCons += "$($msBrd[[string]$c.board]):$($c.designator)" } }
+}
+$msBrdText = (@($msBrd.Values) | Sort-Object) -join ','
+$msConsText = (@($msCons) | Sort-Object) -join ','
+$msFile = ($msBrdText -ceq 'MB1,MB2') -and ($msConsText -ceq 'MB1:J1,MB2:J1,MB2:J2')
+$msShotPath = Join-Path $msDir "mbstart.png"
+$msPng = [byte[]]@(); if (Test-Path $msShotPath) { $msPng = [System.IO.File]::ReadAllBytes($msShotPath) }
+$msShot = ($msPng.Length -gt 5000) -and ((@($msPng[0..7]) -join ',') -eq '137,80,78,71,13,10,26,10')
+$msWant = @{ 'main.kicad_pro' = '16961f2ad7d35912f7b085ebfd9178cdf11d347278eb67fadce320b27377766a'; 'main.kicad_pcb' = '63fcebf90a198911cf0fe58ffec362b08393145b4af8e662b286261eda42736d'; 'psu.kicad_pro' = 'c8e6f3682050e5977ad4cb80ebae00b860902ac4444f367ff2440ab1c142c04f'; 'psu.kicad_pcb' = '9c74097eb8a4bf628622ef7eeac6030ccbb76cdb16d5119cf936fa99c1508c99' }
+$msReadOnly = $true
+foreach ($msName in $msWant.Keys) {
+  $msFx = Join-Path $msDir $msName
+  $msHex = ""; if (Test-Path $msFx) { $msHex = ($hlSha.ComputeHash([System.IO.File]::ReadAllBytes($msFx)) | ForEach-Object { $_.ToString('x2') }) -join '' }
+  if ($msHex -ne $msWant[$msName]) { $msReadOnly = $false }
+}
+$mbstartOk = $msFile -and $msShot -and $msReadOnly -and ($ums.ok -eq $true) -and ($ums.steps_done -eq $ums.steps_total)
+Write-Host "mbstart $mbstartOk $($ums.steps_done) / $($ums.steps_total) connectors [$msConsText] file $msFile screenshot $msShot boards unchanged $msReadOnly"
+$sheetsOk = $sheetsOk -and $mbstartOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $mbstartOk'
 # QUEUE Q-215 ph3: mbconnect - connectors and a Direct connection made in the installed app (Assembly > Import
 # Connectors... on the synthetic projects main / psu, click MB1:J1 + Ctrl+click MB2:J1, Assembly > Connect Direct, the
 # Pin B pick lists cross pins 1 and 2, File > Save, Ctrl+F4, reopened - the script reads the same pairs from the pick
