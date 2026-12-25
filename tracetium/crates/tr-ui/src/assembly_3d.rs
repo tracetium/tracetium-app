@@ -417,8 +417,18 @@ pub struct Assembly3d {
     notes: Vec<(String, String)>,
     /// How many of them are boards or parts that are not read.
     unread: usize,
+    /// [`AssemblyDoc::reloads`] when the boards were taken last.
+    reading: u64,
+    /// The STEP files of the mechanical parts when they were taken last.
+    part_files: Vec<(OurId, PathBuf)>,
     /// How many boards are drawn.
     boards: usize,
+}
+
+/// The STEP file of every mechanical part of `doc`.
+fn part_files(doc: &AssemblyDoc) -> Vec<(OurId, PathBuf)> {
+    let parts = doc.assembly().parts();
+    parts.map(|p| (p.id(), doc.project_path(&p.file))).collect()
 }
 
 impl Assembly3d {
@@ -477,6 +487,16 @@ impl Assembly3d {
         self.cables.tubes()
     }
 
+    /// How long every wire is on its way, mm ([`Cables::wire_ways`]); nothing while the cables are not laid for the
+    /// assembly as it is now, as before the 3D view was shown.
+    pub fn wire_ways(&self, doc: &AssemblyDoc) -> Option<BTreeMap<(OurId, OurId), Option<f64>>> {
+        if self.reading != doc.reloads() || self.building() || self.part_files != part_files(doc) {
+            return None;
+        }
+        self.cables
+            .wire_ways(doc.assembly(), doc.cable_runs(), self.unread)
+    }
+
     pub(crate) fn setup(&self, asm: &tr_model::assembly::Assembly) -> Setup {
         Setup::new(asm, self.solids.clone())
     }
@@ -494,6 +514,8 @@ impl Assembly3d {
     /// Collects finished builds, starts missing ones and places the scenes of the boards that are read.
     fn update(&mut self, doc: &AssemblyDoc) {
         let reading = doc.reloads();
+        self.reading = reading;
+        self.part_files = part_files(doc);
         let mut used = BTreeSet::new();
         let mut parts: Vec<(Stamp, Arc<Scene3d>)> = Vec::new();
         self.solids.clear();

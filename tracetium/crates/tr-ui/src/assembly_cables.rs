@@ -9,6 +9,7 @@
 //!   not looked at.
 //! * A colour the file names in words the program does not know is drawn grey.
 
+use std::collections::BTreeMap;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::Arc;
 
@@ -48,7 +49,7 @@ pub struct Tube {
 }
 
 /// The board and the connector on it, or the mechanical part, a cable is plugged into.
-type Into = (OurId, Option<String>);
+pub(crate) type Into = (OurId, Option<String>);
 
 /// What the ways depend on.
 #[derive(Clone)]
@@ -78,6 +79,17 @@ impl Setup {
                 .zip(&o.runs)
                 .all(|(a, b)| plain(a) == plain(b))
             && self.same_boards(o)
+    }
+
+    /// The boards and parts are the ones of `asm`, where it has them; `unread` ones are not in here.
+    fn fits(&self, asm: &Assembly, unread: usize) -> bool {
+        let of = |id: OurId| {
+            let board = asm.board(id).map(|b| b.transform);
+            board.or_else(|| asm.part(id).map(|p| p.transform))
+        };
+        let all = asm.boards().count() + asm.parts().count();
+        all == self.boards.len() + unread
+            && self.boards.iter().all(|b| of(b.id) == Some(b.transform))
     }
 
     /// The same cables between the same places, whatever their routes and wires.
@@ -278,6 +290,36 @@ impl Cables {
 
     pub fn tubes(&self) -> &[Tube] {
         &self.tubes
+    }
+
+    /// How long every wire is on its way, mm, by harness entry and wire; `None`: there is no free way for its cable.
+    /// Nothing while the ways are not those of `runs` in `asm` as they are now. `unread` boards and parts are not
+    /// drawn.
+    pub fn wire_ways(
+        &self,
+        asm: &Assembly,
+        runs: Vec<Run>,
+        unread: usize,
+    ) -> Option<BTreeMap<(OurId, OurId), Option<f64>>> {
+        let of = self.of.as_ref()?;
+        let now = Setup {
+            runs,
+            boards: of.boards.clone(),
+            into: Vec::new(),
+        };
+        if self.running.is_some() || self.failed || !of.same_ways(&now) || !of.fits(asm, unread) {
+            return None;
+        }
+        let mut ways = BTreeMap::new();
+        for (tube, run) in self.tubes.iter().zip(&of.runs) {
+            let line: Vec<V3> = tube.points.iter().map(|p| v3(p[0], p[1], p[2])).collect();
+            for s in &run.strands {
+                let wire = strand(&line, s.offset, s.pins.map(|p| v3(p[0], p[1], p[2])));
+                let long: f64 = wire.windows(2).map(|w| (w[1] - w[0]).len()).sum();
+                ways.insert((run.id.harness, s.wire), tube.free.then_some(long));
+            }
+        }
+        Some(ways)
     }
 
     /// What the cables without a free way run into; of the ways found last.

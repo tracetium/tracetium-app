@@ -12,7 +12,7 @@ use tr_ui::TracetiumApp;
 const MM: i64 = tr_model::units::UNITS_PER_MM;
 
 /// Two boards beside each other, J1 of the first and J2 of the second joined by the harness W1, shown in 3D.
-fn cabled(tag: &str) -> (Harness<'static, TracetiumApp>, String) {
+pub(super) fn cabled(tag: &str) -> (Harness<'static, TracetiumApp>, String) {
     let (mut app, k, ends) = joined(tag);
     let doc = app.assembly_docs.get_mut(&k).unwrap();
     let b2 = doc.assembly().connector(ends[1]).unwrap().board();

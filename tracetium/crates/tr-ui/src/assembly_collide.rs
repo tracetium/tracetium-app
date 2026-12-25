@@ -21,7 +21,7 @@ use tr_model::our_id::OurId;
 use tr_model::units::{Coord, UNITS_PER_MM};
 use tr_out::assembly::natural_cmp;
 
-use crate::assembly_cables::{Cables, Tube as Cable};
+use crate::assembly_cables::{Cables, Into, Tube as Cable};
 use crate::assembly_doc::AssemblyDoc;
 use crate::view3d::Scene3d;
 
@@ -312,13 +312,13 @@ fn shortened(tube: &Tube, k: usize, by: f64) -> Tube {
 }
 
 /// What the cables without a free way run into; a cable that only has too little room says so, so every one of them
-/// is named. `into`: board and designator of the connectors at the two ends of each cable. Its round end is in its
+/// is named. `into`: what the two ends of each cable are plugged into. Its round end is in its
 /// own connector and board where it leaves them, that much of it does not count for these two. Close to a shared
 /// connector two cables may lie on each other.
 pub(crate) fn of_cables(
     cables: &[Cable],
     boards: &[Placed],
-    into: &[[Option<(OurId, String)>; 2]],
+    into: &[[Option<Into>; 2]],
 ) -> Vec<Collision> {
     let places: Vec<Place> = boards.iter().map(|b| place(&b.transform)).collect();
     let tubes: Vec<Tube> = cables
@@ -343,9 +343,8 @@ pub(crate) fn of_cables(
             for (part, solid) in &b.solids.solids {
                 let mut open = tube.clone();
                 for (k, end) in into[i].iter().enumerate() {
-                    let own = |c: &(OurId, String)| {
-                        c.0 == b.id && part.as_ref().is_none_or(|p| *p == c.1)
-                    };
+                    let own =
+                        |c: &Into| c.0 == b.id && (part.is_none() || c.1.is_none() || *part == c.1);
                     if end.as_ref().is_some_and(own) {
                         open = shortened(&open, k, tube.radius + GAP);
                     }
@@ -704,7 +703,7 @@ mod tests {
                 c.unwrap().id()
             })
             .collect();
-        let into = [("J1", 0), ("J7", 1)].map(|(d, b)| Some((s.boards[b].id, d.to_string())));
+        let into = [("J1", 0), ("J7", 1)].map(|(d, b)| Some((s.boards[b].id, Some(d.to_string()))));
         let cable = |name: &str, points: &[[f64; 3]], free: bool| Cable {
             id: RunId {
                 harness: ends[0],
