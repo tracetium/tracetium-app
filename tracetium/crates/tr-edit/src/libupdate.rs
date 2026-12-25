@@ -81,6 +81,15 @@ fn is_body(k: SchKind) -> bool {
     )
 }
 
+/// Graphics that can be filled and so hide what was drawn before them.
+fn is_closed(k: SchKind) -> bool {
+    use SchKind::*;
+    matches!(
+        k,
+        Polygon | Ellipse | Piechart | RoundRect | Rectangle | TextFrame
+    )
+}
+
 /// The parts a component has (`PartCount` is stored as parts + 1).
 fn parts(c: &SchObject) -> i32 {
     c.part_count.saturating_sub(1).max(1)
@@ -693,12 +702,7 @@ impl Making<'_> {
         let l = &lib[0];
         match what {
             What::Graphics => {
-                for o in sheet.children(part).filter(|o| is_body(o.kind)) {
-                    self.delete(o.id);
-                }
-                for o in body_of(lib) {
-                    self.add(o, part);
-                }
+                self.take_body(part, lib);
                 if let (true, Some(c)) = (modes(c) != modes(l), self.edit(part)) {
                     c.props.set("DisplayModeCount", modes(l).to_string());
                 }
@@ -749,6 +753,36 @@ impl Making<'_> {
                 }
             }
             What::Footprint => self.take_footprints(part, lib),
+        }
+    }
+
+    /// The library's graphics in the records of the old ones. The sheet draws in record order, so a filled box that
+    /// came after the pins would cover their names. When the library has more objects than the part had, the closed
+    /// shapes get the old records first; the others follow at the end of the sheet.
+    fn take_body(&mut self, part: SchId, lib: &[SchObject]) {
+        let sheet = self.sheet;
+        let old: Vec<&SchObject> = sheet.children(part).filter(|o| is_body(o.kind)).collect();
+        let new: Vec<&SchObject> = body_of(lib).collect();
+        let mut first: Vec<usize> = (0..new.len()).collect();
+        first.sort_by_key(|&i| !is_closed(new[i].kind));
+        first.truncate(old.len());
+        first.sort_unstable();
+        for (o, &i) in old.iter().zip(&first) {
+            let mut n = new[i].clone();
+            (n.id, n.owner, n.deleted) = (o.id, Some(part), false);
+            match o.props.get("UniqueID") {
+                Some(u) => n.props.set("UniqueID", u.to_string()),
+                None => n.props.remove("UniqueID"),
+            }
+            self.changed.insert(o.id, n);
+        }
+        for o in old.iter().skip(first.len()) {
+            self.delete(o.id);
+        }
+        for (i, o) in new.iter().enumerate() {
+            if !first.contains(&i) {
+                self.add(o, part);
+            }
         }
     }
 
