@@ -73,6 +73,7 @@ impl TracetiumApp {
             locked_ask,
             sheet_align,
             flip_ask,
+            snippets,
             find_similar,
             post_filter,
             pour_net_pick,

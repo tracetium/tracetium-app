@@ -12,6 +12,7 @@ mod dimension_words;
 mod hole_masks;
 mod model_checksum;
 mod moved_conductors;
+pub mod board_footprint;
 pub mod outjob;
 mod own_connect;
 pub mod pcbdoc;

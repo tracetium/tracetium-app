@@ -19,6 +19,8 @@ pub enum PaletteCmd {
     Align,
     MoveBy,
     FlipSelection,
+    SaveSnippet,
+    InsertSnippet,
     FitDocument,
     Home,
     ThemeDark,
@@ -36,7 +38,7 @@ pub enum PaletteCmd {
 }
 
 impl PaletteCmd {
-    pub const ALL: [PaletteCmd; 27] = [
+    pub const ALL: [PaletteCmd; 29] = [
         PaletteCmd::OpenProject,
         PaletteCmd::OpenByPath,
         PaletteCmd::Save,
@@ -50,6 +52,8 @@ impl PaletteCmd {
         PaletteCmd::Align,
         PaletteCmd::MoveBy,
         PaletteCmd::FlipSelection,
+        PaletteCmd::SaveSnippet,
+        PaletteCmd::InsertSnippet,
         PaletteCmd::FitDocument,
         PaletteCmd::Home,
         PaletteCmd::ThemeDark,
@@ -81,6 +85,8 @@ impl PaletteCmd {
             PaletteCmd::Align => "Edit › Align › Align…",
             PaletteCmd::MoveBy => "Edit › Move › Move Selection by X, Y…",
             PaletteCmd::FlipSelection => "Edit › Move › Flip Selection",
+            PaletteCmd::SaveSnippet => "Edit › Snippet › Save Selection as Snippet…",
+            PaletteCmd::InsertSnippet => "Edit › Snippet › Insert Snippet…",
             PaletteCmd::FitDocument => "View › Fit Document",
             PaletteCmd::Home => "View › Home",
             PaletteCmd::ThemeDark => "View › Theme › Dark",

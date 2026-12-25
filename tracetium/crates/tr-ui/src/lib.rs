@@ -124,6 +124,7 @@ mod sheet_images;
 mod sheet_props;
 pub mod sheetgrid;
 pub mod sheetnum;
+pub mod snippets;
 pub mod symwizard;
 pub mod syncopts;
 mod system_texts;
@@ -465,6 +466,7 @@ enum Action {
     Align(String, sheet_align::Cmd),
     /// Right-click menu of the board in front: Flip Selection.
     FlipSelection,
+    Snippet(snippets::Cmd),
     OpenDocument(String),
     /// Q-481: go where a sheet symbol, sheet entry or port of a sheet leads; the click's place on the screen.
     Hierarchy(String, tr_model::sch::SchId, egui::Pos2),
@@ -1784,6 +1786,8 @@ pub struct TracetiumApp {
     pub stitching: via_stitching::Stitching,
     /// The board whose Flip Selection waits for the answer about its locked objects.
     pub flip_ask: Option<String>,
+    /// The snippets folder, its panel and windows.
+    pub snippets: snippets::Snippets,
     /// Q-025: the open Find Similar Objects window.
     pub find_similar: Option<find_similar::FindSimilar>,
     /// Q-025: post-selection filter of the Properties panel – the selection it narrowed (document, full selection).
@@ -2216,6 +2220,7 @@ impl TracetiumApp {
             sheet_align: Default::default(),
             stitching: Default::default(),
             flip_ask: None,
+            snippets: Default::default(),
             find_similar: None,
             post_filter: None,
             string_defaults: Default::default(),
@@ -4259,6 +4264,8 @@ impl TracetiumApp {
                 C::MoveBy => self.align_palette(sheet_align::Cmd::MoveBy),
                 C::AddStitchingVias => self.open_stitching(),
                 C::FlipSelection => self.flip_selection(),
+                C::SaveSnippet => self.snippet_command(snippets::Cmd::Save),
+                C::InsertSnippet => self.snippet_command(snippets::Cmd::Show),
                 C::FitDocument => {
                     if let Some(d) = &self.active_doc {
                         ctx.memory_mut(|m| {
@@ -6286,6 +6293,7 @@ impl TracetiumApp {
         self.replace_text_window(ui);
         self.align_windows(ui);
         self.flip_ask_window(ui);
+        self.snippet_windows(ui);
         self.find_similar_window(&ui.ctx().clone());
         self.connections_windows(ui);
         self.palette_window(ui);
