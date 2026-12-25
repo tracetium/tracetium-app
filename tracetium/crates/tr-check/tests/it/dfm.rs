@@ -1786,6 +1786,23 @@ fn user_profiles_join_the_bundled_ones_and_a_broken_file_is_named() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The largest synthetic board checked against a bundled 4-layer profile: the check runs to its end.
+fn check_the_budget_board() -> DfmResult {
+    let s = tr_geom::synth::generate(&tr_geom::synth::GenSpec::budget());
+    let profile = bundled_profiles()
+        .into_iter()
+        .find(|p| p.id == "jlcpcb-4l")
+        .unwrap();
+    run(&s.board, &profile, &AtomicBool::new(false), &mut |_| {})
+}
+
+#[test]
+fn the_largest_synthetic_board_is_checked_to_the_end() {
+    let r = check_the_budget_board();
+    assert!(!r.cancelled);
+    assert_eq!(r.summary.len(), DfmCheck::ALL.len());
+}
+
 /// Acceptance 8 (budget): the whole check of the repository's largest synthetic board – 4 layers, 100 × 100 mm,
 /// 2 000 pads, 10 000 track segments, 500 vias – against a bundled 4-layer profile stays under 5 s in a release
 /// build (a debug build only reports its time). The corpus boards are not in the repository: their time is

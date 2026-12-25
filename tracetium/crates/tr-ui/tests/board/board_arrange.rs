@@ -397,10 +397,13 @@ fn add_dense_field(h: &mut Harness<'static, TracetiumApp>, n: usize) -> Vec<Obje
     ids
 }
 
-/// 2000 components among 2000 that stay: a place is found, nothing overlaps, and the window does not hang (the time
-/// limit is wide: the first version needed minutes).
-#[test]
-fn timing_thousands_of_components_go_around_thousands_in_a_short_time() {
+/// Arrange 2000 components among 2000 that stay: the window, the first one that stays, the number placed and the time.
+fn arrange_among_thousands() -> (
+    Harness<'static, TracetiumApp>,
+    ObjectId,
+    usize,
+    std::time::Duration,
+) {
     let (mut h, _dir) = harness("dense");
     let field = add_dense_field(&mut h, 2000);
     let sizes: Vec<(f64, f64)> = (0..2000)
@@ -409,13 +412,19 @@ fn timing_thousands_of_components_go_around_thousands_in_a_short_time() {
     let ids = add_parts(&mut h, "R", &sizes, Side::Top);
     let t = std::time::Instant::now();
     let done = arrange(lb(&mut h), &ids, pt(100.0, 1090.0), pt(110.0, 1100.0)).unwrap();
-    let took = t.elapsed();
-    assert_eq!(done.count, 2000);
+    (h, field[0], done.count, t.elapsed())
+}
+
+/// 2000 components among 2000 that stay: a place is found and nothing overlaps.
+#[test]
+fn thousands_of_components_go_around_thousands() {
+    let (mut h, first, count, _) = arrange_among_thousands();
+    assert_eq!(count, 2000);
     let b = lb(&mut h).board();
     let mut all: Vec<Rect> = Vec::new();
     for p in b.pads().iter() {
         let id = p.component.map(ObjectId::from);
-        if id.is_some_and(|i| i.0 >= field[0].0) {
+        if id.is_some_and(|i| i.0 >= first.0) {
             all.push(p.bbox());
         }
     }
@@ -426,6 +435,13 @@ fn timing_thousands_of_components_go_around_thousands_in_a_short_time() {
             assert!(space(a, c) >= -300, "{a:?} {c:?}");
         }
     }
+}
+
+/// The window does not hang meanwhile (the time limit is wide: the first version needed minutes).
+#[test]
+fn timing_thousands_of_components_go_around_thousands_in_a_short_time() {
+    let (_, _, count, took) = arrange_among_thousands();
+    assert_eq!(count, 2000);
     assert!(took < std::time::Duration::from_secs(30), "{took:?}");
 }
 

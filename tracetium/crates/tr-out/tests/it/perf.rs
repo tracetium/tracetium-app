@@ -27,7 +27,7 @@ fn run(objects: usize) -> (u128, usize, usize) {
 }
 
 #[test]
-fn budget_20k_objects_6_layers() {
+fn timing_budget_20k_objects_6_layers() {
     let (us, n, bytes) = run(20_000);
     let release = !cfg!(debug_assertions);
     eprintln!(
@@ -50,6 +50,31 @@ fn stretch_200k_objects_recorded() {
         "PERF stretch: {n} objects, {bytes} bytes, {:.2} ms",
         us as f64 / 1000.0
     );
+}
+
+/// The outputs of the 20k-object board are written, with and without the silk clip. No clock: the `timing_*` tests of
+/// this file measure the same work, and CI runs them outside the required checks.
+#[test]
+fn the_outputs_of_a_20k_object_board_are_written() {
+    let b = synth_board(42, 6, 20_000);
+    assert!(object_count(&b) >= 20_000);
+    let pdf = tr_out::pdf::documentation_pdf(&b);
+    assert!(pdf.starts_with(b"%PDF-"));
+    let (b, v) = tr_out::synth::synth_board_variant(42, 6, 20_000);
+    let o = Default::default();
+    let fab = tr_out::FabOptions {
+        silk_clip: Some(tr_out::silk_clip::ClipOptions::from_coord(
+            tr_model::units::mm(0.1),
+        )),
+    };
+    let plain = tr_out::output_package(&b, &v, &o);
+    let clipped = tr_out::output_package_with(&b, &v, &o, &fab);
+    for files in [&plain, &clipped] {
+        assert!(files.iter().all(|f| !f.bytes.is_empty()), "no empty files");
+        for n in ["copper_l1.gbr", "documentation.pdf", "ipc2581.xml"] {
+            assert!(files.iter().any(|f| f.name == n), "{n} missing");
+        }
+    }
 }
 
 /// Documentation PDF (all layer pages + 2 assembly pages) for the 20k-object board. Budget 1 s release
@@ -163,10 +188,7 @@ fn output_package_complete() {
     assert!(files.iter().all(|f| !f.bytes.is_empty()), "no empty files");
 }
 
-/// Text-heavy silkscreen: 20 000 texts of 6–8 characters (≈ 400 k strokes) on the top silk. Budget 1 s release
-/// (provisional, lane-set; recorded in REPORT.md).
-#[test]
-fn timing_text_heavy_silk() {
+fn text_heavy_board() -> tr_model::Board {
     use tr_model::{units::mm, BoardBuilder, Contour, Layer, Point, Rect, Side};
     let mut b = BoardBuilder::new(2, mm(1.6));
     b.outline(Contour::rect(Rect::new(
@@ -178,13 +200,36 @@ fn timing_text_heavy_silk() {
         let t = b.add_text(Layer::Overlay(Side::Top), at, mm(0.8), &format!("R{i}_x"));
         b.text_mut(t).unwrap().rotation = (i % 8) as f64 * 45.0;
     }
-    let board = b.build();
+    b.build()
+}
+
+/// The Gerber file of the top silkscreen of `board`.
+fn silk_gerber(board: &tr_model::Board) -> Vec<u8> {
+    let silk = tr_out::image::OutLayer::Silk(tr_model::Side::Top);
+    let mut img = tr_out::image::layer_image(board, silk);
+    tr_out::gerber::write_gerber(&mut img, board, &Default::default())
+}
+
+/// Every one of the 20 000 texts is drawn: at least one stroke each.
+#[test]
+fn a_text_heavy_silk_is_written() {
+    let g = silk_gerber(&text_heavy_board());
+    let strokes = (g.split(|c| *c == b'\n'))
+        .filter(|l| l.ends_with(b"D01*"))
+        .count();
+    assert!(strokes >= 20_000, "{strokes} strokes");
+}
+
+/// Text-heavy silkscreen: 20 000 texts of 6–8 characters (≈ 400 k strokes) on the top silk. Budget 1 s release
+/// (provisional, lane-set; recorded in REPORT.md).
+#[test]
+fn timing_text_heavy_silk() {
+    let board = text_heavy_board();
     let mut best = u128::MAX;
     let mut bytes = 0;
     for _ in 0..3 {
         let t = Instant::now();
-        let mut img = tr_out::image::layer_image(&board, tr_out::image::OutLayer::Silk(Side::Top));
-        let g = tr_out::gerber::write_gerber(&mut img, &board, &Default::default());
+        let g = silk_gerber(&board);
         best = best.min(t.elapsed().as_micros());
         bytes = g.len();
     }
@@ -196,15 +241,27 @@ fn timing_text_heavy_silk() {
     assert!(best / 1000 < limit);
 }
 
+/// The number of inner lands taken away on the four inner layers of `b`.
+fn removed_inner_lands(b: &tr_model::Board) -> usize {
+    (1..5)
+        .map(|i| tr_out::unused::removed_on_layer(b, i).len())
+        .sum()
+}
+
+#[test]
+fn unused_inner_pads_of_a_20k_object_board_are_removed() {
+    let b = tr_out::synth::with_unused_inner_removed(synth_board(42, 6, 20_000));
+    assert!(removed_inner_lands(&b) > 0);
+    assert!(!fabrication_set(&b, &Default::default()).is_empty());
+}
+
 /// Full Gerber + drill set with EVERY through-hole pad flagged `remove_unused_inner` (the connectivity search of
 /// `tr_out::unused` on all inner signal layers). Same 1 s budget as the plain set.
 #[test]
 fn timing_budget_20k_objects_unused_inner_pads() {
     let b = tr_out::synth::with_unused_inner_removed(synth_board(42, 6, 20_000));
     let ths = b.pads().iter().filter(|p| !p.is_smd()).count();
-    let removed: usize = (1..5)
-        .map(|i| tr_out::unused::removed_on_layer(&b, i).len())
-        .sum();
+    let removed = removed_inner_lands(&b);
     let opts = Default::default();
     let mut best = u128::MAX;
     for _ in 0..3 {
@@ -224,6 +281,25 @@ fn timing_budget_20k_objects_unused_inner_pads() {
     assert!(best / 1000 < limit);
 }
 
+/// `(footprints, findings, findings other than pin 1 of R0805)` of the placed-vs-library check of `b`.
+fn footprint_findings(b: &tr_model::Board) -> (usize, usize, usize) {
+    use tr_out::footprint::{footprint_check, FootprintDiff, FootprintLib};
+    let lib = FootprintLib::from_placed(b);
+    let f = footprint_check(b, &lib);
+    let pin_1 = FootprintDiff::LandDiffers { pin: "1".into() };
+    let odd = (f.iter())
+        .filter(|x| x.footprint != "R0805" || x.diff != pin_1)
+        .count();
+    (lib.len(), f.len(), odd)
+}
+
+#[test]
+fn only_the_chamfered_pin_1_differs_on_a_20k_object_board() {
+    let (_, findings, odd) = footprint_findings(&synth_board(42, 6, 20_000));
+    assert!(findings > 0);
+    assert_eq!(odd, 0, "only the chamfered R0805 pin 1 differs");
+}
+
 /// Footprint library from the board + placed-vs-library check of the 20k-object board (run 12). Provisional
 /// budget 200 ms release. The synthetic generator gives one generator kind of R0805 a chamfered pin 1 (a second land
 /// under the same footprint name), so the only findings are `LandDiffers` on pin 1 of R0805 parts.
@@ -231,23 +307,11 @@ fn timing_budget_20k_objects_unused_inner_pads() {
 fn timing_footprint_check_20k_objects_recorded() {
     let b = synth_board(42, 6, 20_000);
     let mut best = u128::MAX;
-    let mut findings = 0;
-    let mut names = 0;
-    let mut odd = 0;
+    let (mut names, mut findings, mut odd) = (0, 0, 0);
     for _ in 0..3 {
         let t = Instant::now();
-        let lib = tr_out::footprint::FootprintLib::from_placed(&b);
-        let f = tr_out::footprint::footprint_check(&b, &lib);
+        (names, findings, odd) = footprint_findings(&b);
         best = best.min(t.elapsed().as_micros());
-        findings = f.len();
-        names = lib.len();
-        odd = f
-            .iter()
-            .filter(|x| {
-                x.footprint != "R0805"
-                    || x.diff != (tr_out::footprint::FootprintDiff::LandDiffers { pin: "1".into() })
-            })
-            .count();
     }
     let release = !cfg!(debug_assertions);
     eprintln!(

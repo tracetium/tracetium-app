@@ -8,7 +8,6 @@ tracetium/crates/tr-conn/tests/it/cross.rs::measure_the_mapping_of_a_large_proje
 tracetium/crates/tr-geom/tests/it/block_edit.rs::block_edits_live_equal_check_all  # prints a time only, no time assert
 tracetium/crates/tr-geom/tests/it/flip.rs::component_moves_rotations_flips_live_equal_check_all  # prints a time only, no time assert
 tracetium/crates/tr-geom/tests/it/routed.rs::budget_routed_board_checks_and_pours  # prints a time only, no time assert
-tracetium/crates/tr-pdn/tests/cancel.rs::a_token_cancelled_from_another_thread_ends_a_running_solve  # checks that a cancel ends the solve; the 30 s bound only catches a solve that ignores the cancel, a timing_ name would drop it from the CI run
 tracetium/crates/tr-pdn/tests/dc_review.rs::nine_hundred_vias_are_solved_and_timed  # ignored measurement: prints node count and solve time, asserts only the 900 barrels
 tracetium/crates/tr-pdn/tests/dc_solver.rs::a_plane_with_over_200k_nodes_is_solved_and_timed  # ignored measurement: prints solve time and residual, asserts only the node count
 tracetium/crates/tr-render/tests/it/board_cull.rs::measure_the_time_of_a_frame  # ignored measurement: prints median frame times and GPU bytes with and without culling

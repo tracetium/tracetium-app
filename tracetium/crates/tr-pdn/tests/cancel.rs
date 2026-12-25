@@ -125,10 +125,24 @@ fn plane(edge_mm: f64, strips: usize) -> DcProblem {
 }
 
 #[test]
-fn timing_a_token_cancelled_before_the_start_stops_at_once() {
+fn a_token_cancelled_before_the_start_stops_the_solve() {
     let token = CancelToken::new();
     token.cancel();
     assert!(token.is_cancelled());
+    assert_eq!(
+        solve_dc_cancellable(&plane(0.265, 0), &token),
+        Err(PdnError::Cancelled)
+    );
+    assert_eq!(
+        PdnError::Cancelled.to_string(),
+        "the computation was cancelled"
+    );
+}
+
+#[test]
+fn timing_a_token_cancelled_before_the_start_stops_at_once() {
+    let token = CancelToken::new();
+    token.cancel();
     let start = Instant::now();
     assert_eq!(
         solve_dc_cancellable(&plane(0.265, 0), &token),
@@ -138,10 +152,6 @@ fn timing_a_token_cancelled_before_the_start_stops_at_once() {
         start.elapsed() < Duration::from_millis(100),
         "{:?}",
         start.elapsed()
-    );
-    assert_eq!(
-        PdnError::Cancelled.to_string(),
-        "the computation was cancelled"
     );
 }
 
@@ -153,9 +163,9 @@ fn an_untouched_token_gives_the_result_of_solve_dc() {
     assert!(!token.is_cancelled());
 }
 
-#[test]
-fn a_token_cancelled_from_another_thread_ends_a_running_solve() {
-    // a large plane and sixteen more nets to mesh: far more work than the time before the cancel
+/// Solve a large plane and sixteen more nets to mesh, far more work than the 50 ms before another thread cancels it.
+/// Returns the result and the time from the cancel to the return.
+fn solve_cancelled_while_it_runs() -> (Result<DcResult, PdnError>, Duration) {
     let pr = plane(0.265, 16);
     let token = CancelToken::new();
     let other = token.clone();
@@ -167,9 +177,20 @@ fn a_token_cancelled_from_another_thread_ends_a_running_solve() {
     let r = solve_dc_cancellable(&pr, &token);
     let done = Instant::now();
     let cancelled_at = stopper.join().expect("joins");
+    (r, done.saturating_duration_since(cancelled_at))
+}
+
+#[test]
+fn a_token_cancelled_from_another_thread_ends_a_running_solve() {
+    // a solve that ignores the cancel gives a result here
+    assert_eq!(solve_cancelled_while_it_runs().0, Err(PdnError::Cancelled));
+}
+
+/// It ends within about one step (here the mesh of one layer) after the cancel.
+#[test]
+fn timing_a_running_solve_ends_soon_after_the_cancel() {
+    let (r, late) = solve_cancelled_while_it_runs();
     assert_eq!(r, Err(PdnError::Cancelled));
-    // it ends within about one step (here the mesh of one layer) after the cancel
-    let late = done.saturating_duration_since(cancelled_at);
     println!("returned {late:?} after the cancel");
     assert!(late < Duration::from_secs(30), "{late:?}");
 }
