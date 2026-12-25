@@ -3115,7 +3115,7 @@ print("Q-050 backsync", f'{uq50b.get("steps_done")}/{uq50b.get("steps_total")}',
 # key untouched), nothing else of the sample was saved by the script
 uq104 = json.load(open(os.path.join(sys.argv[6], "ui_script_syncopts.json")))
 _p104 = open(os.path.join(sys.argv[6], "sample_syncopts", "Demo.PrjPcb"), "rb").read()
-syncopts_saved = [_p104.count(b"[Difference Levels]\r\nType15=0\r\n") == 1, _p104.count(b"[Modification Levels]\r\nType8=0\r\n") == 1, _p104.count(b"Type") == 2]
+syncopts_saved = [_p104.count(b"[Difference Levels]\r\nType16=0\r\n") == 1, _p104.count(b"[Modification Levels]\r\nType9=0\r\n") == 1, _p104.count(b"Type") == 2]
 q104_ok = syncopts_saved == [True] * 3 and uq104.get("ok") is True and uq104.get("steps_done") == uq104.get("steps_total")
 sheets_ok = sheets_ok and q104_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and q104_ok")

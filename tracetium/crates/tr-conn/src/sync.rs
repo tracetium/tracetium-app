@@ -89,20 +89,6 @@ impl SyncOptions {
         o.project = project;
         o
     }
-    /// Is this board row generated (ECO Generation and its source comparison type)?
-    pub fn eco_allowed(&self, k: &ChangeKind) -> bool {
-        crate::options::eco_ordinal(k).is_none_or(|n| self.project.levels.eco_on(n))
-    }
-    /// Comments compared exactly (Comparator level 2 of Different Comments); else case and blanks are ignored.
-    pub fn comment_exact(&self) -> bool {
-        self.project.levels.diff_level(15) == 2
-    }
-    /// Show Manual Matching Dialog of nets: for unmatched objects.
-    pub fn show_net_match(&self) -> bool {
-        self.project
-            .criteria_of("Net")
-            .is_some_and(|c| c.show_match)
-    }
 }
 
 /// A component pin: (physical designator, pin / pad designator).

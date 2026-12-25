@@ -2452,14 +2452,38 @@ mod tests {
     }
 
     #[test]
+    fn types_and_levels_the_program_does_not_know_stay_in_the_file() {
+        let prj = PRJ.to_string()
+            + "[Difference Levels]\r\nType1=0\r\nType16=7\r\nType95=0\r\n[Modification Levels]\r\nType171=3\r\n";
+        let was = Settings::from_text(&prj, &docs());
+        assert_eq!(was.write(&was, &prj), prj);
+        // Different Footprints and Add Components switched off: two new lines, the others as they were
+        let mut now = was.clone();
+        now.sync.levels.diff.insert(15, 0);
+        now.sync.levels.eco.insert(14, 0);
+        let t = now.write(&was, &prj);
+        for l in [
+            "Type1=0",
+            "Type16=7",
+            "Type95=0",
+            "Type171=3",
+            "Type15=0",
+            "Type14=0",
+        ] {
+            assert_eq!(t.lines().filter(|x| *x == l).count(), 1, "{l}: {t}");
+        }
+        assert_eq!(t.lines().count(), prj.lines().count() + 2);
+    }
+
+    #[test]
     fn set_to_installation_defaults_resets_only_its_own_tab_and_writes_on_ok() {
         // the project: user-defined component classes off, one sheet without component classes, a custom pair
         // suffix, one comparison ignored, one change order ignored, pin swapping by labels off
         let prj = PRJ.replace(
             "ClassGenCCAutoEnabled=1",
             "ClassGenCCAutoEnabled=0",
-        ) + "[DiffPairSuffix1]\r\nPositive=_H\r\nNegative=_L\r\n[Difference Levels]\r\nType1=0\r\n\
-             [Modification Levels]\r\nType13=0\r\n";
+        ) + "[DiffPairSuffix1]\r\nPositive=_H\r\nNegative=_L\r\n[Difference Levels]\r\nType2=0\r\n\
+             [Modification Levels]\r\nType14=0\r\n";
         let prj = prj.replace(
             "[Design]\r\nVersion=1.0\r\n",
             "[Design]\r\nVersion=1.0\r\nPinSwapBy_Netlabel=0\r\n",
@@ -2467,8 +2491,8 @@ mod tests {
         let was = Settings::from_text(&prj, &docs());
         assert!(!was.comp_manual && !was.sheets[0].component_classes);
         assert_eq!(was.suffixes.len(), 1);
-        assert_eq!(was.sync.levels.diff_level(1), 0);
-        assert_eq!(was.sync.levels.eco_level(13), 0);
+        assert_eq!(was.sync.levels.diff_level(2), 0);
+        assert_eq!(was.sync.levels.eco_level(14), 0);
         assert!(!was.sync.pin_swap_by_label);
         // Class Generation: only its own options
         let mut now = was.clone();
@@ -2487,15 +2511,15 @@ mod tests {
         // Comparator: every comparison found again, nothing else
         let mut now = was.clone();
         now.set_tab_defaults(Tab::Comparator);
-        assert_eq!(now.sync.levels.diff_level(1), 1);
-        assert_eq!(now.sync.levels.eco_level(13), 0);
+        assert_eq!(now.sync.levels.diff_level(2), 1);
+        assert_eq!(now.sync.levels.eco_level(14), 0);
         assert_eq!(now.comp_manual, was.comp_manual);
         assert_eq!(now.changes(&was).len(), 1, "{:?}", now.changes(&was));
         // ECO Generation: every change order made again
         let mut now = was.clone();
         now.set_tab_defaults(Tab::EcoGeneration);
-        assert_eq!(now.sync.levels.eco_level(13), 1);
-        assert_eq!(now.sync.levels.diff_level(1), 0);
+        assert_eq!(now.sync.levels.eco_level(14), 1);
+        assert_eq!(now.sync.levels.diff_level(2), 0);
         // Options: pin swapping on, no custom suffixes
         let mut now = was.clone();
         now.set_tab_defaults(Tab::Options);
