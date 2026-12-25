@@ -1,4 +1,4 @@
-//! The fabrication package (QUEUE Q-116): the board parameters a maker's order form asks for, computed by ONE
+//! The fabrication package: the board parameters a maker's order form asks for, computed by ONE
 //! function from the model, the file set of the package and its manifest.
 use tr_model::{
     mm, Board, BoardBuilder, Hole, Layer, PadShape, Point, Rect, RuleKind, Scope, Side,
@@ -300,7 +300,7 @@ fn the_manifest_names_the_parameters_and_every_file_with_its_size_and_digest() {
     };
     let m = manifest_json(&pkg, &meta, &digest);
     assert_eq!(m, manifest_json(&pkg, &meta, &digest), "deterministic");
-    // the other source of the bill of materials is named as such (Q-149)
+    // the other source of the bill of materials is named as such
     let sch = ManifestMeta {
         bom_source: tr_out::fab_package::BomSource::Schematic,
         ..meta.clone()
@@ -383,7 +383,7 @@ fn what_a_file_format_could_not_represent_is_carried_into_the_manifest() {
     );
 }
 
-/// Q-149: a clearance rule's per object-kind table is part of what the design allows – a pair's value replaces the
+/// A clearance rule's per object-kind table is part of what the design allows – a pair's value replaces the
 /// rule's gap for that pair of kinds.
 #[test]
 fn the_smallest_clearance_reads_the_per_kind_table_of_an_enabled_rule() {

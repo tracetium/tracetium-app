@@ -2,7 +2,7 @@
 //! black box (module [`LEGACY_MODULE`]): it writes its synthetic sample board (CLI command `sample`) and that board's
 //! Gerber + drill set (`gerber`).  The same PcbDoc is read by tr-io-refeda and written by tr-out; `reference_check.py`
 //! (gerbonara) compares the two sets layer by layer.  Only output files are compared – the reference's writer
-//! source is never read (DESIGN §7.4).
+//! source is never read.
 //!
 //! Opt-in: `TR_OUT_REFERENCE_PY=<python with the reference installed>` (e.g. a venv made with
 //! `pip install` of the dependencies listed in `legacy/pyproject.toml` + `pip install --no-deps -e legacy`).
@@ -25,7 +25,7 @@ const EXACT: &[(&str, &str)] = &[
     ("Legend_Bot.gbr", "silk_bot.gbr"),
     ("Profile.gbr", "profile.gbr"),
     // the reference ignores the SolderMaskExpansion rule: its masks = tr-out's masks of the same board with a
-    // top-priority 0-expansion rule added (`zero/`, run 11)
+    // top-priority 0-expansion rule added (`zero/`)
     ("Soldermask_Top.gbr", "zero/mask_top.gbr"),
     ("Soldermask_Bot.gbr", "zero/mask_bot.gbr"),
 ];
@@ -37,7 +37,7 @@ const CROSS: &[(&str, &str)] = &[
     ("Soldermask_Bot.gbr", "copper_l2.gbr"),
 ];
 
-/// Pairs that differ today, with the cause (REPORT run 9; the bottom copper pair left with tr-model 0.7.0 = #20).
+/// Pairs that differ today, with the cause (the bottom copper pair left with tr-model 0.7.0).
 const KNOWN: &[(&str, &str, &str)] = &[
     (
         "Soldermask_Top.gbr",
@@ -59,7 +59,7 @@ const KNOWN: &[(&str, &str, &str)] = &[
 const DRILLS: &[(&str, &str)] = &[("PTH.drl", "drill_pth.drl"), ("NPTH.drl", "drill_npth.drl")];
 
 /// Python module of the frozen first prototype that serves as the reference (archive repository, `legacy/`): it kept
-/// its name when the product was renamed (N-058), so the module is NOT called tracetium (R-Q-140).
+/// its name when the product was renamed, so the module is NOT called tracetium.
 const LEGACY_MODULE: &str = "esencium"; // module of the frozen legacy/ oracle
 
 fn reference_python() -> Option<String> {
@@ -452,7 +452,7 @@ fn assembly_vs_reference(py: &str, dir: &Path, pcb: &Path, board: &tr_model::Boa
         );
     }
 
-    // BOM: the same grouping of designators, footprint, Comment (tr-model 0.8.0: the comment text, #21a) and
+    // BOM: the same grouping of designators, footprint, Comment (tr-model 0.8.0: the comment text) and
     // Description (SOURCEDESCRIPTION, kept as parameter `Description`) per line.
     type Line = (Vec<String>, String, String, String);
     let rb = csv(&std::fs::read_to_string(dir.join("asm/BOM.csv")).unwrap());
@@ -585,8 +585,8 @@ fn ipc_vs_reference(
     }
 }
 
-/// ODB++ comparisons that differ today, by the line prefix `reference_odb_check.py` prints, with the cause
-/// (REPORT run 10). Every other `DIFF` line fails the test; a known one that turns `SAME` is reported.
+/// ODB++ comparisons that differ today, by the line prefix `reference_odb_check.py` prints, with the cause.
+/// Every other `DIFF` line fails the test; a known one that turns `SAME` is reported.
 const ODB_KNOWN: &[(&str, &str)] = &[
     ("layer SOLDER_MASK:top", "tr-out applies the SolderMaskExpansion rule (4 mil), the reference does not"),
     ("layer SOLDER_MASK:bot", "mask expansion as above"),
@@ -704,7 +704,7 @@ fn reference_sample_odbpp() {
         );
     }
     // Sensitivity: one top copper pad of tr-out moved by 0.1 mm must be reported.
-    // top copper = the first SIGNAL row of the matrix (layer names follow the stack-up since R20261104T0908)
+    // top copper = the first SIGNAL row of the matrix (layer names follow the stack-up)
     let mx = std::fs::read_to_string(tr_job.join("matrix/matrix")).unwrap();
     let top = mx
         .split("LAYER {")
@@ -758,7 +758,7 @@ const EDITED_EXACT: &[(&str, &str)] = &[
     ("Soldermask_Top.gbr", "zero/mask_top.gbr"),
     ("Soldermask_Bot.gbr", "zero/mask_bot.gbr"),
 ];
-/// ODB++ differences of the edited board on top of `ODB_KNOWN` (run 11). The reference's ODB++ paste / mask symbols
+/// ODB++ differences of the edited board on top of `ODB_KNOWN`. The reference's ODB++ paste / mask symbols
 /// of a part rotated by 90° / 270° keep the unrotated land size (e.g. `rect1300x600` where its own copper layer has
 /// `rect599.999x1300` at the same place, orient 0) – a reference defect: its Gerber paste of the same file equals
 /// tr-out's (`EDITED_EXACT`), and tr-out's ODB++ paste uses the copper's rotated size.
@@ -821,7 +821,7 @@ fn reference_edited_sample() {
     // --- edit: rotate every component by a different angle, move two of them ---
     let mut b = tr_model::BoardBuilder::from_board(board.clone());
     // Orthogonal only: a 30° / 45° rotation puts owned pads off the file's 1e-4 mil grid and the writer's self-check
-    // refuses the file (MODEL_REQUESTS #22); the non-orthogonal case is covered by tr-out's own tests.
+    // refuses the file; the non-orthogonal case is covered by tr-out's own tests.
     let angles = [90.0, 180.0, 270.0, 90.0, 270.0];
     let mut rotated = Vec::new();
     for (i, c) in board.components().iter().enumerate() {
@@ -886,7 +886,7 @@ fn reference_edited_sample() {
     let (edited, added) = chosen.expect("writer accepts at least the rotations / moves");
     eprintln!("edited: {rotated:?}, added records {added}");
 
-    // MODEL_REQUESTS #22a (fixed in 0.8.0): the writer keeps the template's CFB version (3) and CLSIDs, so the
+    // fixed in 0.8.0: the writer keeps the template's CFB version (3) and CLSIDs, so the
     // reference reads the written file as is – no re-wrap any more.
     assert_eq!(
         cfb::open(&pcb).unwrap().version(),
@@ -1032,7 +1032,7 @@ fn reference_edited_sample() {
     }
 }
 
-/// Library footprints of the reference sample (run 12, DESIGN §4a): the reference writes `Sample.PcbLib` next to
+/// Library footprints of the reference sample: the reference writes `Sample.PcbLib` next to
 /// its sample board; tr-io-refeda reads both. The placed parts must equal their library footprints in pin names,
 /// positions (≤ 1 µm) and holes. Observed and asserted: the only difference is the corner radius of the
 /// rounded-rectangle lands (library 25 %, board 50 % – the file bytes say so; the reference's own `footprints`
@@ -1057,7 +1057,7 @@ fn reference_sample_footprints() {
     let (board, _) =
         tr_io_refeda::pcbdoc::read_pcbdoc(&dir.join("samp/Sample.PcbDoc")).expect("read sample");
     let fps = tr_io_refeda::pcblib::read_pcblib(&dir.join("samp/Sample.PcbLib")).expect("read lib");
-    // MODEL_REQUESTS #23 (fixed in tr-io-refeda, the model notes round 8): no non-footprint storage is returned
+    // fixed in tr-io-refeda: no non-footprint storage is returned
     assert_eq!(
         fps.len(),
         4,
@@ -1154,7 +1154,7 @@ fn reference_sample_footprints() {
     }
 }
 
-/// Realistic land patterns as a footprint library (run 12): the reference's IPC-7351B generator (CLI command
+/// Realistic land patterns as a footprint library: the reference's IPC-7351B generator (CLI command
 /// `footprint`, black box) writes chip, MELF, SOIC, QFP, BGA and 2-row header PcbLibs; tr-io-refeda reads them. Each
 /// footprint is placed through tr-model at 0 / 90 / 180 / 270 / 30 / 45° on both sides (bottom = mirror Y, then
 /// rotate): `footprint_check` must be clean, `from_placed` must equal the library pins, and the IPC-2581 / ODB++

@@ -1,4 +1,4 @@
-//! Silk clipped at solder-mask openings (run 22, `tr_out::silk_clip`, DESIGN §6f).
+//! Silk clipped at solder-mask openings (`tr_out::silk_clip`).
 //!
 //! - the default fabrication set is unchanged (byte for byte) and a board without silk near openings gives the same
 //!   bytes with the clip on;
@@ -393,7 +393,7 @@ fn clearance_from_the_board_rule() {
     );
 }
 
-/// Run 23: `output_package_with` clips the Gerber silk, IPC-2581 and ODB++ silk alike and reports it per file;
+/// `output_package_with` clips the Gerber silk, IPC-2581 and ODB++ silk alike and reports it per file;
 /// the default package is unchanged and the result is reproducible.
 #[test]
 fn output_package_with_clip() {
@@ -421,7 +421,7 @@ fn output_package_with_clip() {
         "default options = output_package"
     );
     let get = |v: &[tr_out::OutFile], n: &str| v.iter().find(|f| f.name == n).cloned().unwrap();
-    // the package's Gerber set is the fabrication set of its variant (Q-288: paste without the not-fitted parts)
+    // the package's Gerber set is the fabrication set of its variant (paste without the not-fitted parts)
     for f in tr_out::fabrication_set_variant(&board, &variant, &opts, &fab) {
         assert_eq!(get(&with, &f.name).bytes, f.bytes, "{}", f.name);
     }

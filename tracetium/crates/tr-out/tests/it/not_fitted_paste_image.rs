@@ -1,4 +1,4 @@
-//! Paste of a part the assembly variant does not fit (Q-288): its pads, custom-pad paste regions and the free paste
+//! Paste of a part the assembly variant does not fit: its pads, custom-pad paste regions and the free paste
 //! primitives it owns (fills, regions, tracks) leave the paste file; a fitted part keeps them, every other file and
 //! the default variant stay byte for byte as before.
 use std::collections::BTreeSet;

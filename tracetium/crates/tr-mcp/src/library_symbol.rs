@@ -1,4 +1,4 @@
-//! R14 phase 3 (Q-302): `create_symbol` – a new part of a schematic library of the project: one body rectangle, its
+//! `create_symbol` – a new part of a schematic library of the project: one body rectangle, its
 //! pins (number, name, type, side), the designator prefix and the footprint link, written at once by
 //! [`tr_ui::project::OpenProject::create_lib_symbol`] (SCH Library › Add writes at once too). Without `library` the
 //! part goes into the project's first SchLib, else into a new `<project>.SchLib` that joins the project. The library
@@ -100,7 +100,7 @@ fn reload_place_library(app: &mut TracetiumApp, library: &str, warnings: &mut Ve
     }
 }
 
-/// `import_library_items` for a `.kicad_sym` file (Q-301 step 7): the symbols named in `symbols` (default all, at
+/// `import_library_items` for a `.kicad_sym` file: the symbols named in `symbols` (default all, at
 /// most 50) → new parts in a schematic library of the project ([`tr_ui::project::OpenProject::import_symbols`]);
 /// Place › Part reads that library afterwards, as after `create_symbol`.
 pub fn import_symbols(app: &mut TracetiumApp, src: &std::path::Path, args: &Value) -> ToolResult {
