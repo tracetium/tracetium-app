@@ -1,17 +1,68 @@
 //! `CustomReliefs`: where the thermal relief conductors of pads and vias were moved to by hand. Its text records name
 //! their pad or via by the number of its record (`OBJECTID` + `PRIMITIVEINDEX`, measured in the reference tool 26.10.1,
-//! Q-438), so a deleted pad or via takes its records along and the later ones are renumbered.
-use super::{err, frames, refresh_len, set_key, Framing, PcbWriteStats, Structure};
+//! Q-438), so a deleted pad or via takes its records along and the later ones are renumbered. The record of a pad or
+//! via that lost its moved conductors on the board (its component was flipped, perhaps back again) goes too.
+use super::{err, frames, refresh_len, set_key, Framing, PcbWriteStats, PropPatch, Structure};
+use crate::pcbdoc::{Rec, SourceMap};
+use std::collections::{HashMap, HashSet};
+use tr_model::{Board, BoardBuilder, ObjectId};
 
 const DATA: &str = "CustomReliefs/Data";
 const HEADER: &str = "CustomReliefs/Header";
 
+/// Pads and vias with moved conductors in `before` that are still in `now` and have none there.
+fn lost(before: &Board, now: &Board) -> Vec<ObjectId> {
+    let pads = before.pads().iter().filter(|p| {
+        let now = now.pad(p.id);
+        !p.conductor_points.is_empty() && now.is_some_and(|q| q.conductor_points.is_empty())
+    });
+    let vias = before.vias().iter().filter(|v| {
+        let now = now.via(v.id);
+        !v.conductor_points.is_empty() && now.is_some_and(|w| w.conductor_points.is_empty())
+    });
+    pads.map(|p| ObjectId::from(p.id))
+        .chain(vias.map(|v| ObjectId::from(v.id)))
+        .collect()
+}
+
+/// Records of the pads and vias that had moved conductors when the file was read and have none now.
+pub(super) fn forgotten(orig: &Board, edited: &Board, map: &SourceMap) -> HashSet<(Rec, usize)> {
+    let lost = lost(orig, edited);
+    let rec_of = |id: &ObjectId| map.recs.get(&id.0).copied();
+    lost.iter().filter_map(rec_of).collect()
+}
+
+/// Pads and vias that lost their moved conductors although `expect`, the file's board with every other change made,
+/// still has them: a component flipped there and back. Their records then say that nothing was moved.
+pub(super) fn plan_forgotten(
+    expect: &mut BoardBuilder,
+    edited: &Board,
+    map: &SourceMap,
+    props: &mut HashMap<(Rec, usize), PropPatch>,
+) -> crate::Result<()> {
+    for id in lost(expect.board(), edited) {
+        let rec = map
+            .recs
+            .get(&id.0)
+            .ok_or_else(|| err("a pad or via without its moved conductors has no source record"))?;
+        props.entry(*rec).or_default().forget_moved = true;
+        if let Some(p) = expect.pad_mut(tr_model::PadId(id.0)) {
+            p.conductor_points.clear();
+        }
+        if let Some(v) = expect.via_mut(tr_model::ViaId(id.0)) {
+            v.conductor_points.clear();
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn renumber(
     streams: &mut [(String, Vec<u8>)],
     st: &Structure,
+    forgotten: &HashSet<(Rec, usize)>,
     stats: &mut PcbWriteStats,
 ) -> crate::Result<()> {
-    if st.del_pads.is_empty() && st.del_vias.is_empty() {
+    if st.del_pads.is_empty() && st.del_vias.is_empty() && forgotten.is_empty() {
         return Ok(());
     }
     let find = |streams: &[(String, Vec<u8>)], key: &str| {
@@ -24,7 +75,7 @@ pub(super) fn renumber(
     };
     let data = &streams[at].1;
     let unreadable = || {
-        err("the moved thermal relief conductors of this file cannot be read – no pad or via can be deleted from it")
+        err("the moved thermal relief conductors of this file cannot be read – no pad or via can be deleted from it and no such component flipped")
     };
     let records = frames(data, Framing::Text);
     // `frames` ends a record that runs past the stream at its end
@@ -43,15 +94,15 @@ pub(super) fn renumber(
             let mut pairs = text.trim_end_matches('\0').split('|');
             pairs.find_map(|kv| kv.strip_prefix(key)?.strip_prefix('='))
         };
-        let deleted = match value("OBJECTID") {
-            Some("Pad") => &st.del_pads,
-            Some("Via") => &st.del_vias,
+        let (rec, deleted) = match value("OBJECTID") {
+            Some("Pad") => (Rec::Pads, &st.del_pads),
+            Some("Via") => (Rec::Vias, &st.del_vias),
             _ => return Err(unreadable()),
         };
         let index: usize = value("PRIMITIVEINDEX")
             .and_then(|v| v.parse().ok())
             .ok_or_else(unreadable)?;
-        if deleted.contains(&index) {
+        if deleted.contains(&index) || forgotten.contains(&(rec, index)) {
             continue;
         }
         let before = deleted.range(..index).count();

@@ -347,6 +347,16 @@ pub struct ConnectDetail {
     pub closed_gap: Option<Coord>,
 }
 
+/// Where a thermal relief conductor moved by hand (RefEDA Edit Points) leaves the land's outline (Q-438). It stands
+/// square to the outline there and turns with the land.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ConductorPoint {
+    /// Side or corner of the outline, numbered as in RefEDA; the order depends on the shape (tr-geom `moved_spokes`).
+    pub edge: u8,
+    /// Place along it, 0 to 1.
+    pub at: f64,
+}
+
 /// A pour connection set on a pad itself for some of its layers.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct LayerConnect {
@@ -401,6 +411,10 @@ pub struct Pad {
     /// The rest of that override; the default without one.
     #[serde(default)]
     pub connect_detail: ConnectDetail,
+    /// The conductors of that override where they were moved by hand, all of them; empty = not moved. A copy and a
+    /// flipped pad have none.
+    #[serde(default)]
+    pub conductor_points: Vec<ConductorPoint>,
     /// Overrides per layer; they are read where `connect` is `None`.
     #[serde(default)]
     pub layer_connects: LayerConnects,
@@ -635,6 +649,9 @@ pub struct Via {
     /// The rest of that override; the default without one.
     #[serde(default)]
     pub connect_detail: ConnectDetail,
+    /// Like [`Pad::conductor_points`].
+    #[serde(default)]
+    pub conductor_points: Vec<ConductorPoint>,
 }
 
 impl Via {

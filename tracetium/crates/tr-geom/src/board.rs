@@ -106,6 +106,8 @@ pub struct Obj {
     pub connect: Option<PadConnect>,
     /// What that override says beyond its mode: spoke angle, Conductors Auto, width of a closed gap.
     pub connect_detail: tr_model::ConnectDetail,
+    /// Its relief conductors where they were moved by hand; empty = not moved.
+    pub conductor_points: Vec<tr_model::ConductorPoint>,
     /// Overrides for single layers; read where `connect` is `None` ([`Obj::connect_on`]).
     pub layer_connects: std::collections::BTreeMap<LayerId, (PadConnect, tr_model::ConnectDetail)>,
     /// Owning component (raw `ComponentId`), for component-scoped rules.
@@ -152,6 +154,7 @@ impl Obj {
             clearance: None,
             connect: None,
             connect_detail: Default::default(),
+            conductor_points: Vec::new(),
             layer_connects: Default::default(),
             comp: None,
             pin: None,
@@ -192,6 +195,7 @@ impl Obj {
             clearance: self.clearance,
             connect: None,
             connect_detail: Default::default(),
+            conductor_points: Vec::new(),
             layer_connects: Default::default(),
             comp: self.comp,
             pin: self.pin,
