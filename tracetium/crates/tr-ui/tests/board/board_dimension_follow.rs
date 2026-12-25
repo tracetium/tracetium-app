@@ -277,6 +277,7 @@ fn a_dimension_follows_what_flip_selection_moves() {
     // both pads swap their places, then one of them and the track go to the other side of a line between them
     for ids in [pads.clone(), vec![pads[0], track.into()]] {
         let d0 = depth(&mut h);
+        let was = board(&h);
         let p = h.state_mut().project.as_mut().unwrap();
         p.board_selection.insert(DOC.into(), ids);
         h.run();
@@ -290,7 +291,14 @@ fn a_dimension_follows_what_flip_selection_moves() {
         }
         assert_eq!(depth(&mut h), d0 + 1, "one undo step");
         let b = board(&h);
-        let follow = tr_io_refeda::pcbdoc::follow_associative(&before, &b);
+        // the moved objects with the dimensions as they were before the step
+        let mut stale = tr_model::BoardBuilder::from_board(b.clone());
+        for (k, d) in was.dimensions().iter().enumerate() {
+            let record = was.dimension_record(k).or(was.dimension_file_record(k));
+            stale.replace_dimension(k, d.clone(), record.unwrap().to_vec());
+            stale.set_dimension_associative(k, was.dimension_is_associative(k));
+        }
+        let follow = tr_io_refeda::pcbdoc::follow_associative(&was, stale.board());
         assert!(!follow.is_empty(), "the objects moved");
         for f in follow {
             let (k, want) = (f.index, f.dimension);
