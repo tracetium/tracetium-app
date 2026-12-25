@@ -101,7 +101,7 @@ pub(super) fn geometry(r: &mut [u8]) -> crate::Result<&mut [u8]> {
 }
 
 /// The other points of text record `r` go with the text, whose position `xf` has moved already. Zeros in the second
-/// place are what this writer once left there: no place.
+/// place would put it at (0, 0) again: no place.
 pub(super) fn move_other_points(r: &mut [u8], xf: &Xf) -> crate::Result<()> {
     let g = geometry(r)?;
     if is_zero(g, PLACE) {
@@ -123,8 +123,20 @@ fn is_whole(r: &[u8]) -> bool {
     end(1).and_then(end) == Some(r.len())
 }
 
-/// Texts written with zeros by an earlier version stand at their position, so saving such a board repairs it. A
-/// damaged end of the stream stays as it is and is named in the notes.
+/// The parts of a geometry block that Tracetium left zero until 2026-12-24: the size of the string, its alignment, both
+/// points and what lies between. The other bytes hold what a text can have there (the font, the wide string, the layer).
+const LEFT_ZERO: [std::ops::Range<usize>; 3] = [111..115, 119..226, 230..252];
+
+/// `g` is a text as Tracetium wrote it until 2026-12-24, and it opens at (0, 0) instead of at its position. The
+/// reference tool fills in the size and the alignment of every text it saves, so a text of its own never looks like this,
+/// even with zeros in the second place. A text that does stand at (0, 0) needs no repair.
+fn lost_its_place(g: &[u8]) -> bool {
+    let zero = |at: &std::ops::Range<usize>| g[at.clone()].iter().all(|b| *b == 0);
+    g.len() == 252 && LEFT_ZERO.iter().all(zero) && !is_zero(g, POSITION)
+}
+
+/// Texts that an earlier version wrote without their place stand at their position from now on, and the notes say so.
+/// Every other text stays byte for byte. A damaged end of the stream stays as it is and is named in the notes.
 pub(super) fn repair_zero_places(streams: &mut [(String, Vec<u8>)], stats: &mut PcbWriteStats) {
     let texts = streams
         .iter_mut()
@@ -141,7 +153,7 @@ pub(super) fn repair_zero_places(streams: &mut [(String, Vec<u8>)], stats: &mut 
         let Ok(g) = geometry(&mut data[s..e]) else {
             continue;
         };
-        if is_zero(g, PLACE) {
+        if lost_its_place(g) {
             stands_at_position(g);
             repaired += 1;
         }
@@ -154,6 +166,15 @@ pub(super) fn repair_zero_places(streams: &mut [(String, Vec<u8>)], stats: &mut 
     if repaired > 0 {
         stats.patched += repaired;
         stats.streams.push("Texts6/Data".into());
+        let texts = if repaired == 1 {
+            "1 text".into()
+        } else {
+            format!("{repaired} texts")
+        };
+        stats.notes.push(format!(
+            "{texts} written by an earlier version of Tracetium would have opened at (0, 0) in other programs, \
+             this is repaired now"
+        ));
     }
 }
 
