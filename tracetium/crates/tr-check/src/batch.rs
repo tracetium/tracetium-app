@@ -1291,6 +1291,7 @@ pub fn run_batch(
         res.warnings.extend(clearance_warnings(board));
     }
     all.extend(pad_hole_options(&ctx, opts));
+    all.extend(crate::body_side::other_side(&ctx));
     all.extend(crate::copper::copper_options(
         &ctx,
         &poured,

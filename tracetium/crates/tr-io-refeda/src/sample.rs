@@ -2,7 +2,7 @@
 //! resistor-like part with two pins, wires, a net label, a power port and a port. Used by UI tests and the installed-app
 //! smoke test (`tracetium --write-sample <dir>`).
 
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 mod power;
@@ -53,6 +53,61 @@ pub fn write_schdoc_records_with_images(
 
 /// The sample's title-block logo (the 64 px brand icon, embedded like a user's logo).
 pub const SAMPLE_LOGO: &[u8] = include_bytes!("../../../assets/brand/icons/tracetium-64.png");
+
+/// A board as a version before the fix of Q-493 saved it: T1 on the top side, B1 and B2 on the bottom side, each with
+/// the STEP model of `SampleBody.PcbLib`, and every `BODYPROJECTION` 0 – the reference tool shows the models of B1 and
+/// B2 above the board.
+pub fn write_sample_old_sides_pcbdoc(path: &Path) -> std::io::Result<()> {
+    use tr_model::{units::mil, Point};
+    let bad = |e: &dyn std::fmt::Display| std::io::Error::other(e.to_string());
+    let lib = path.with_extension("tmp.PcbLib");
+    write_sample_body_pcblib(&lib)?;
+    let parts = crate::pcblib::read_pcblib(&lib);
+    std::fs::remove_file(&lib)?;
+    let parts = parts.map_err(|e| bad(&e))?;
+    let cap = parts.iter().find(|f| f.name == "C0603M");
+    let cap = cap.ok_or_else(|| bad(&"no footprint C0603M"))?;
+    let blank = crate::blank::blank_pcbdoc_bytes()?;
+    let (board, _) = crate::pcbdoc::read_pcbdoc_bytes("OldSides", &blank).map_err(|e| bad(&e))?;
+    let mut b = tr_model::BoardBuilder::from_board(board);
+    for (name, x, bottom) in [
+        ("T1", 1000.0, false),
+        ("B1", 2000.0, true),
+        ("B2", 3000.0, true),
+    ] {
+        let p = cap.placed("SampleBody.PcbLib");
+        let mut c = p.component;
+        c.source = Some(tr_model::SourceLink {
+            footprint_library: c.library.clone(),
+            ..Default::default()
+        });
+        c.designator = name.into();
+        let id = b.add_component_copy(&c, &p.parts);
+        b.set_footprint_records(id, p.records);
+        if bottom {
+            b.flip_component(id, 0);
+        }
+        b.translate(id, Point::new(mil(x), mil(2000.0)));
+    }
+    crate::pcbwrite::write_pcbdoc(&b.build(), &blank, path).map_err(|e| bad(&e))?;
+    let mut c = cfb::open_rw(path)?;
+    for name in ["/ComponentBodies6/Data", "/ShapeBasedComponentBodies6/Data"] {
+        let mut data = Vec::new();
+        c.open_stream(name)?.read_to_end(&mut data)?;
+        let key = b"|BODYPROJECTION=";
+        let at: Vec<usize> = data
+            .windows(key.len())
+            .enumerate()
+            .filter(|(_, w)| w == key)
+            .map(|(k, _)| k + key.len())
+            .collect();
+        for k in at {
+            data[k] = b'0';
+        }
+        c.create_stream(name)?.write_all(&data)?;
+    }
+    c.flush()
+}
 
 /// Create `Demo.PrjPcb`, `Top.SchDoc`, `Child.SchDoc`, `Demo.PcbDoc`, `Sample.SchLib`, `Sample.PcbLib` and `Sample.IntLib` (R5) in `dir` (+ `Dual.SchLib`, not a project document – Q-015); returns the project
 /// path.
@@ -127,6 +182,8 @@ pub fn write_sample_project(dir: &Path) -> std::io::Result<PathBuf> {
     write_sample_0805_pcblib(&dir.join("Sample0805.PcbLib"))?;
     // a third one, also beside the project (Q-096 phase 5: footprints with a via, 3D bodies and a STEP model)
     write_sample_body_pcblib(&dir.join("SampleBody.PcbLib"))?;
+    // a board as an earlier version saved it, also beside the project (Q-493)
+    write_sample_old_sides_pcbdoc(&dir.join("OldSides.PcbDoc"))?;
     write_sample_intlib(&dir.join("Sample.IntLib"))?;
     write_sample_outjob(&dir.join("Demo.OutJob"))?;
     // a second, separate project in its own subfolder (not a document of Demo.PrjPcb; the sample folder itself

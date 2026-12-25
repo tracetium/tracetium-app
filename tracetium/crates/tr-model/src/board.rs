@@ -2357,6 +2357,7 @@ impl BoardBuilder {
         self.b.bodies.insert(ComponentBody {
             id,
             component,
+            projection: None,
             layer,
             side,
             model,

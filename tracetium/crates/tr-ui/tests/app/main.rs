@@ -31,6 +31,7 @@ mod back_sync;
 mod board_layers_q227;
 mod board_reports;
 mod board_undrawn_q227;
+mod body_side;
 mod close_commands;
 mod close_prompt;
 mod compare_versions;

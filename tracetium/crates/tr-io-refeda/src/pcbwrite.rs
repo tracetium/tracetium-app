@@ -1883,7 +1883,7 @@ fn parts_key(p: &tr_model::ComponentParts) -> tr_model::ComponentParts {
         }
     }
     for x in &mut p.bodies {
-        (x.id, x.component) = (tr_model::BodyId(0), None);
+        (x.id, x.component, x.projection) = (tr_model::BodyId(0), None, None); // see `write_projections`
     }
     for x in &mut p.vias {
         (x.id, x.component, x.net) = (tr_model::ViaId(0), None, None);
@@ -3829,6 +3829,7 @@ fn plan(
     let rules_of = |b: &Board| -> Vec<(u64, Vec<(String, String)>)> {
         b.rules().iter().map(|r| (r.id.0, r.raw.clone())).collect()
     };
+    bodies::take_projections(&mut expect, e);
     if rules_of(orig) != rules_of(e) {
         expect.copy_rules_from(e);
         expect.refresh_rule_tenting();
@@ -5920,6 +5921,7 @@ fn write_pcbdoc_on(
         stats.patched += 1;
         stats.streams.push("Board6/Data".into());
     }
+    bodies::write_projections(&mut streams, edited, &mut stats)?;
     stats.streams.sort();
     crate::pcbwrite_templates::check_links(&streams, template)?;
     let tmp = crate::temp::Temp::beside(path, "PcbDoc")?;

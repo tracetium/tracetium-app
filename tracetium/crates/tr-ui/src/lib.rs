@@ -27,6 +27,7 @@ mod board_props;
 pub mod board_report;
 pub mod board_select;
 pub mod boardops;
+pub mod body_side;
 pub mod closecmd;
 pub mod compare_versions;
 pub mod complinks;
