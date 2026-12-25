@@ -31,6 +31,7 @@ mod pcbwrite_remove;
 mod pcbwrite_rules;
 mod pcbwrite_snap;
 mod pcbwrite_stats;
+mod pcbwrite_templates;
 pub mod project;
 pub mod project_variants;
 pub mod records;

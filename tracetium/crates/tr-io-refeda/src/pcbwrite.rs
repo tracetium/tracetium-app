@@ -4646,6 +4646,7 @@ pub fn write_pcbdoc(
     let mut streams = crate::pcbwrite_remove::read_streams(template)?;
     let pads = before::pad_records(&streams);
     let dropped = crate::pcbwrite_remove::remove_from_streams(&mut streams, &removal)?;
+    crate::pcbwrite_templates::check_links(&streams, template)?;
     let (reduced, reduced_map) = removal.reduce(&orig, &map, &dropped);
     let bytes = crate::records::compound_like_bytes(Some(template), &streams)?;
     // the pass and the reduced board must agree: what the reader makes of the reduced file has exactly the records
@@ -5946,6 +5947,7 @@ fn write_pcbdoc_on(
         stats.streams.push("Board6/Data".into());
     }
     stats.streams.sort();
+    crate::pcbwrite_templates::check_links(&streams, template)?;
     let tmp = crate::temp::Temp::beside(path, "PcbDoc")?;
     crate::records::write_compound_like(tmp.path(), Some(template), &streams)?;
     // self-check: what was written must read back as the edited board

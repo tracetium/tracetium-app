@@ -72,6 +72,7 @@ mod sheet_page;
 mod smartunion;
 mod source_link;
 mod temp_files;
+mod template_links;
 mod text_flags_write;
 mod text_second_place;
 mod through_hole_paste;
