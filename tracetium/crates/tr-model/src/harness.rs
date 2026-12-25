@@ -9,7 +9,7 @@
 //! * the pins of a connector are given and unique, kept in the order the user gave (the order of the cavities);
 //! * a wire has at least one end on a connector; an end names a connector of this harness and one of its pins; the
 //!   two ends of a wire are different pins. Several wires on one pin are allowed (a double crimp);
-//! * areas and lengths are within [`MAX_AREA`] and [`MAX_LENGTH`]; texts hold no control characters.
+//! * areas, diameters and lengths are within [`MAX_AREA`], [`MAX_DIAMETER`] and [`MAX_LENGTH`]; texts hold no control characters.
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
@@ -23,6 +23,8 @@ pub use crate::harness_lib::HlibError as HarnessError;
 
 /// The largest cross-section of a wire: 1000 mm², in µm².
 pub const MAX_AREA: i64 = 1_000_000_000;
+/// The largest outer diameter of a wire: 1 m.
+pub const MAX_DIAMETER: Coord = 1_000 * UNITS_PER_MM;
 /// The largest length of a wire: 1 km.
 pub const MAX_LENGTH: Coord = 1_000_000 * UNITS_PER_MM;
 
@@ -31,6 +33,49 @@ pub const MAX_LENGTH: Coord = 1_000_000 * UNITS_PER_MM;
 pub struct WireEnd {
     pub connector: OurId,
     pub pin: String,
+}
+
+/// An order number and its maker; both empty = not given.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Part {
+    pub mpn: String,
+    pub maker: String,
+}
+
+/// Where a wire ends.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum End {
+    Pin(WireEnd),
+    /// Not on a connector: a stripped or tinned end, or one with a part on it (a ring terminal, a ferrule).
+    /// [`Wire::note`] says what it goes to.
+    Free(Part),
+}
+
+impl End {
+    /// The end on `pin` of `connector`.
+    pub fn at(connector: OurId, pin: &str) -> End {
+        End::Pin(WireEnd {
+            connector,
+            pin: pin.to_string(),
+        })
+    }
+
+    /// The pin it is on; `None` for a free end.
+    pub fn pin(&self) -> Option<&WireEnd> {
+        match self {
+            End::Pin(end) => Some(end),
+            End::Free(_) => None,
+        }
+    }
+}
+
+/// One cavity of a connector.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cavity {
+    /// The pin number.
+    pub number: String,
+    /// The crimp contact in it.
+    pub contact: Part,
 }
 
 /// A connector of the harness: the cable-side part that plugs into a connector of a board.
@@ -42,23 +87,27 @@ pub struct HarnessConnector {
     /// Order number and maker of the housing.
     pub mpn: String,
     pub maker: String,
-    /// The cavities by number, in the user's order.
-    pub pins: Vec<String>,
+    /// The cavities, in the user's order.
+    pub pins: Vec<Cavity>,
     pub note: String,
 }
 
-/// A wire. An end that is `None` is free: a stripped or tinned end; [`Wire::note`] says what it goes to.
+/// A wire.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Wire {
     pub id: OurId,
-    pub from: Option<WireEnd>,
-    pub to: Option<WireEnd>,
+    pub from: End,
+    pub to: End,
     /// What runs through the wire, as the wire list shows it. The nets of the boards are not read from it.
     pub signal: String,
     /// The colour of the insulation as the user names it, e.g. `red` or `white/blue`.
     pub colour: String,
     /// Cross-section of the conductor in µm² (0.35 mm² = 350 000).
     pub area: i64,
+    /// Outer diameter with the insulation; 0 = not given.
+    pub diameter: Coord,
+    /// The wire itself.
+    pub part: Part,
     /// Length of this wire; 0 = the length of the harness.
     pub length: Coord,
     pub note: String,
@@ -83,14 +132,24 @@ impl HarnessConnector {
             designator: designator.to_string(),
             mpn: String::new(),
             maker: String::new(),
-            pins: pins.iter().map(|p| (*p).to_string()).collect(),
+            pins: pins
+                .iter()
+                .map(|p| Cavity {
+                    number: (*p).to_string(),
+                    contact: Part::default(),
+                })
+                .collect(),
             note: String::new(),
         }
+    }
+
+    pub fn has_pin(&self, number: &str) -> bool {
+        self.pins.iter().any(|p| p.number == number)
     }
 }
 
 impl Wire {
-    pub fn new(ids: &mut dyn IdSource, from: Option<WireEnd>, to: Option<WireEnd>) -> Wire {
+    pub fn new(ids: &mut dyn IdSource, from: End, to: End) -> Wire {
         Wire {
             id: our_id::mint(IdKind::Wire, ids),
             from,
@@ -98,6 +157,8 @@ impl Wire {
             signal: String::new(),
             colour: String::new(),
             area: 0,
+            diameter: 0,
+            part: Part::default(),
             length: 0,
             note: String::new(),
         }
@@ -105,7 +166,7 @@ impl Wire {
 
     /// The ends that are on a connector.
     pub fn ends(&self) -> impl Iterator<Item = &WireEnd> {
-        self.from.iter().chain(self.to.iter())
+        self.from.pin().into_iter().chain(self.to.pin())
     }
 }
 
@@ -123,7 +184,8 @@ impl Harness {
     }
 
     /// A cable with the connectors `P1` and `P2` that carry the pins of two board connectors, and one wire for each
-    /// pair of `pin_map` (pin of P1, pin of P2). A pair that names a pin its connector does not have is left out.
+    /// pair of `pin_map` (pin of P1, pin of P2). An empty or repeated pin number is left out, as is a pair that
+    /// names a pin its connector does not have.
     pub fn between(
         name: &str,
         ids: &mut dyn IdSource,
@@ -131,17 +193,21 @@ impl Harness {
         pin_map: &[(&str, &str)],
     ) -> Harness {
         let mut h = Harness::new(name, ids);
-        let p1 = HarnessConnector::new(ids, "P1", pins[0]);
-        let p2 = HarnessConnector::new(ids, "P2", pins[1]);
+        let pins = pins.map(|list| {
+            let mut seen = BTreeSet::new();
+            let mut usable = Vec::new();
+            for pin in list {
+                if given("", pin).is_ok() && seen.insert(*pin) {
+                    usable.push(*pin);
+                }
+            }
+            usable
+        });
+        let p1 = HarnessConnector::new(ids, "P1", &pins[0]);
+        let p2 = HarnessConnector::new(ids, "P2", &pins[1]);
         for (a, b) in pin_map {
             if pins[0].contains(a) && pins[1].contains(b) {
-                let end = |connector: OurId, pin: &str| {
-                    Some(WireEnd {
-                        connector,
-                        pin: pin.to_string(),
-                    })
-                };
-                let wire = Wire::new(ids, end(p1.id, a), end(p2.id, b));
+                let wire = Wire::new(ids, End::at(p1.id, a), End::at(p2.id, b));
                 h.wires.push(wire);
             }
         }
@@ -159,8 +225,8 @@ impl Harness {
     }
 
     /// `P1.3` of a wire end; a free end is `None`.
-    pub fn end_text(&self, end: Option<&WireEnd>) -> Option<String> {
-        let end = end?;
+    pub fn end_text(&self, end: &End) -> Option<String> {
+        let end = end.pin()?;
         let c = self.connector(end.connector)?;
         Some(format!("{}.{}", c.designator, end.pin))
     }
@@ -177,7 +243,7 @@ impl Harness {
                     c.id,
                     (
                         c.designator.as_str(),
-                        pins.map(|(i, p)| (p.as_str(), i)).collect(),
+                        pins.map(|(i, p)| (p.number.as_str(), i)).collect(),
                     ),
                 )
             })
@@ -202,8 +268,8 @@ impl Harness {
         };
         let mut out: Vec<&Wire> = self.wires.iter().collect();
         out.sort_by(|a, b| {
-            by_end(a.from.as_ref(), b.from.as_ref())
-                .then_with(|| by_end(a.to.as_ref(), b.to.as_ref()))
+            by_end(a.from.pin(), b.from.pin())
+                .then_with(|| by_end(a.to.pin(), b.to.pin()))
                 .then_with(|| a.id.cmp(&b.id))
         });
         out
@@ -242,13 +308,16 @@ impl Harness {
             }
             let own = pins.entry(c.id).or_default();
             for (k, pin) in c.pins.iter().enumerate() {
-                given(&format!("{path}.pins[{k}]"), pin)?;
-                if !own.insert(pin) {
+                let path = format!("{path}.pins[{k}]");
+                given(&format!("{path}.number"), &pin.number)?;
+                if !own.insert(&pin.number) {
                     return Err(fail(
-                        format!("{path}.pins[{k}]"),
-                        format!("the pin \"{pin}\" is listed twice"),
+                        format!("{path}.number"),
+                        format!("the pin \"{}\" is listed twice", pin.number),
                     ));
                 }
+                plain(&format!("{path}.contact"), &pin.contact.mpn)?;
+                plain(&format!("{path}.contact_maker"), &pin.contact.maker)?;
             }
         }
         for (i, w) in self.wires.iter().enumerate() {
@@ -256,7 +325,14 @@ impl Harness {
             check_kind(&format!("{path}.id"), w.id, IdKind::Wire)?;
             once(&path, w.id, &mut ids)?;
             for (key, end) in [("from", &w.from), ("to", &w.to)] {
-                let Some(end) = end else { continue };
+                let end = match end {
+                    End::Pin(end) => end,
+                    End::Free(part) => {
+                        plain(&format!("{path}.{key}.mpn"), &part.mpn)?;
+                        plain(&format!("{path}.{key}.maker"), &part.maker)?;
+                        continue;
+                    }
+                };
                 let Some(own) = pins.get(&end.connector) else {
                     return Err(fail(
                         format!("{path}.{key}"),
@@ -270,7 +346,7 @@ impl Harness {
                     ));
                 }
             }
-            if w.from.is_none() && w.to.is_none() {
+            if w.ends().next().is_none() {
                 return Err(fail(path, "both ends of the wire are free"));
             }
             if w.from == w.to {
@@ -282,11 +358,14 @@ impl Harness {
             for (key, text) in [
                 ("signal", &w.signal),
                 ("colour", &w.colour),
+                ("mpn", &w.part.mpn),
+                ("maker", &w.part.maker),
                 ("note", &w.note),
             ] {
                 plain(&format!("{path}.{key}"), text)?;
             }
             in_range(&format!("{path}.area"), w.area, MAX_AREA)?;
+            in_range(&format!("{path}.diameter"), w.diameter, MAX_DIAMETER)?;
             in_range(&format!("{path}.length"), w.length, MAX_LENGTH)?;
         }
         Ok(())

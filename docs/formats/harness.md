@@ -26,11 +26,12 @@ Top level: `format` (`"tracetium-harness"`), `version` (1), `id` (`hrn_…`), `n
 | `length` | length of every wire that has none of its own |
 | `connectors[].designator` | user text, unique in the harness, e.g. `P1` |
 | `connectors[].mpn`, `.maker` | the housing on the cable; not checked against a harness library |
-| `connectors[].pins` | the numbers of the cavities, no number twice |
-| `wires[].from`, `.to` | `[connector, pin]`, e.g. `["hcn_…", "3"]`, or `null` for a free end (stripped, tinned, a ring terminal); `note` says what a free end goes to. At least one end is on a connector |
+| `connectors[].pins` | the cavities: `number` (no number twice), `contact` and `contact_maker` = the crimp contact in it |
+| `wires[].from`, `.to` | `[connector, pin]`, e.g. `["hcn_…", "3"]`, or for a free end the part on it, `{"mpn": "…", "maker": "…"}` (a ring terminal, a ferrule; both empty: stripped or tinned); `note` says what a free end goes to. At least one end is on a connector |
 | `wires[].signal` | what runs through the wire, for the wire list; the nets of the boards are never read from it |
 | `wires[].colour` | the insulation as the user names it: `red`, `white/blue` |
-| `wires[].area`, `.length` | cross-section of the conductor; length of this wire |
+| `wires[].mpn`, `.maker` | the wire itself |
+| `wires[].area`, `.diameter`, `.length` | cross-section of the conductor; outer diameter with the insulation; length of this wire |
 | `note` | free text |
 
 Example of a wire:
@@ -42,7 +43,10 @@ Example of a wire:
       "to": ["hcn_5248ccae1cd968319951534c1e7fc7bd", "1"],
       "signal": "5V",
       "colour": "red",
+      "mpn": "",
+      "maker": "",
       "area": 350000,
+      "diameter": 140000000,
       "length": 0,
       "note": ""
     }
@@ -54,8 +58,10 @@ Each error names the JSON path and the line; the reader never panics and checks 
 - a different `format`, a newer `version`, unknown, repeated or missing keys, a value of the wrong type;
 - an ID of the wrong form or kind, or used twice; a designator used twice; a pin listed twice or empty;
 - a wire end on a connector or a pin that the harness does not have; both ends free; both ends on one pin;
-- an area over 1000 mm², a length over 1 km, a negative number, a number with a fraction;
+- an area over 1000 mm², a diameter over 1 m, a length over 1 km, a negative number, a number with a fraction;
 - a control character in a text.
+
+Later kinds of data – twisted pairs, shields, splices, branches – come as new lists; what is above stays.
 
 Allowed: several wires on one pin (a double crimp), a wire between two pins of one connector (a bridge), a connector
 without wires.
