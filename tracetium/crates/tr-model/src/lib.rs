@@ -33,6 +33,7 @@ pub mod harness_lib_file;
 pub mod harness_lookup;
 pub mod ids;
 pub mod layer;
+pub mod mask_opening;
 pub mod our_id;
 pub mod our_json;
 pub mod outline;

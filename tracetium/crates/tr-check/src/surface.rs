@@ -15,7 +15,10 @@ use crate::violation::{mm_pair, Violation, ViolationKind};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use tr_geom::dist::{core_distance, core_of, core_witness, Core, CoreKind};
 use tr_geom::shape::{BBox, Pt, Shape};
-use tr_model::{Board, ComponentId, Coord, Layer, ObjKind, ObjectId, RuleKind, RuleType, Side};
+use tr_model::{
+    Board, ComponentId, Coord, Layer, ObjKind, ObjectId, PadShape, PadShapeKind, RuleKind,
+    RuleType, Side,
+};
 
 const TOL: Coord = tr_model::units::UNITS_PER_UM;
 const CELL: Coord = 2 * tr_model::units::UNITS_PER_MM;
@@ -301,31 +304,65 @@ fn outer_index(b: &Board, side: Side) -> u8 {
     }
 }
 
-/// A land grown by its mask expansion: the opening, and the copper that shows through it.
-fn grown(id: u64, copper: Core, exp: Coord) -> Item {
-    let mut open = copper.clone();
-    open.r = (open.r + exp as f64).max(0.0);
+/// The mask opening `open` of a pad or via, and the copper that shows through it: all of the `copper` when the opening
+/// `covers` it (reaches past it on every side), else the opening itself stands for the copper in it.
+fn opening(id: u64, open: Core, copper: Core, covers: bool) -> Item {
     let mut it = item(id, open);
-    // exposed copper: the copper itself, or the smaller opening when the mask covers the pad edge
-    it.exposed = Some(if exp >= 0 { copper } else { it.core.clone() });
+    it.exposed = Some(if covers { copper } else { it.core.clone() });
     it
 }
 
+/// `land` of `pad` grown by `grow`; `None` = a negative value closes the opening. Straight edges move in as far as round
+/// ones, except on lands with corners cut or shapes of their own, which keep their size.
+fn grown_land(pad: &tr_model::Pad, land: &PadShape, grow: Coord) -> Option<Core> {
+    let core = |s: &PadShape| {
+        let s = tr_geom::model::pad_shape(s, pad.position, pad.rotation);
+        core_of(&s, tol())
+    };
+    let (hx, hy, _) = land.half_extent();
+    if hx.min(hy) + grow <= 0 {
+        return None;
+    }
+    match land {
+        PadShape::Simple {
+            kind: kind @ (PadShapeKind::Rect | PadShapeKind::Round),
+            size_x,
+            size_y,
+            offset,
+        } if grow < 0 => Some(core(&PadShape::Simple {
+            kind: *kind,
+            size_x: size_x + 2 * grow,
+            size_y: size_y + 2 * grow,
+            offset: *offset,
+        })),
+        _ => {
+            let mut c = core(land);
+            c.r = (c.r + grow as f64).max(0.0);
+            Some(c)
+        }
+    }
+}
+
 fn pad_opening(b: &Board, p: &tr_model::Pad, side: Side) -> Option<Item> {
-    let shape = p.shape_on(outer_index(b, side), b.copper_count())?;
-    let exp = b.mask_expansion_on(p, side)?;
-    let s = tr_geom::model::pad_shape(shape, p.position, p.rotation);
-    Some(grown(p.id.0, core_of(&s, tol()), exp))
+    let (index, n) = (outer_index(b, side), b.copper_count());
+    let shape = p.shape_on(index, n)?;
+    let from = b.pad_mask_opening(p, side)?;
+    let open = grown_land(&from.0, from.0.shape_on(index, n)?, from.1)?;
+    let covers = b.mask_growth_past(p, side, &from) >= 0;
+    let copper = tr_geom::model::pad_shape(shape, p.position, p.rotation);
+    Some(opening(p.id.0, open, core_of(&copper, tol()), covers))
 }
 
 fn via_opening(b: &Board, v: &tr_model::Via, side: Side) -> Option<Item> {
-    let d = v.diameter_on(outer_index(b, side))?;
-    let exp = b.via_mask_expansion_on(v, side)?;
-    let s = Shape::Circle {
-        c: v.position,
-        r: d.max(v.hole) / 2,
+    let d = v.diameter_on(outer_index(b, side))?.max(v.hole);
+    let (land, exp) = b.via_mask_opening(v, side)?;
+    let from = match land {
+        std::borrow::Cow::Borrowed(_) => d,
+        std::borrow::Cow::Owned(_) => v.hole,
     };
-    Some(grown(v.id.0, core_of(&s, tol()), exp))
+    let core = |r: Coord| core_of(&Shape::Circle { c: v.position, r }, tol());
+    let r = from / 2 + exp;
+    (r > 0).then(|| opening(v.id.0, core(r), core(d / 2), r >= d / 2))
 }
 
 /// The solder-mask openings of one side: pads (copper shape grown by the pad's mask expansion; a tented pad has

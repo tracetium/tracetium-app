@@ -12,8 +12,11 @@
 //! Files written here open there with the masks they were given; "no opening" shows as a manual value and has none.
 //! The paste of a through-hole pad also needs its switch (geometry byte 185, see `pcbdoc::PAD_PASTE_SWITCH`): a block
 //! of 103 bytes ends before it and is lengthened to the tool's own 202 bytes when the pad gets a manual paste.
+//! A solder value can count from the edge of the hole (pad byte 125, via byte 258): a changed solder mask always sets
+//! the switch to what the model says, else the tool would measure the new value from the wrong edge.
 
 use super::*;
+use crate::hole_masks::{PAD_FROM_HOLE, VIA_FROM_HOLE};
 use crate::pcbdoc::{
     PAD_BOTTOM, PAD_NO_OPENING, PAD_PASTE_SWITCH, PASTE_BOTTOM, PASTE_TOP, VIA_TENTED_BOTTOM,
     VIA_TENTED_TOP,
@@ -69,7 +72,7 @@ impl Setting {
     /// `rule` = what the rules give the object (top, bottom); used only when it follows them.
     fn new(own: Expansion, rule: (Option<Coord>, Option<Coord>)) -> crate::Result<Setting> {
         let (value, bottom) = match own {
-            Expansion::Manual(v) => (manual_value(v)?, manual_value(v)?),
+            Expansion::Manual(v) | Expansion::FromHole(v) => (manual_value(v)?, manual_value(v)?),
             Expansion::None => (PAD_NO_OPENING, PAD_NO_OPENING),
             Expansion::FromRules => (rule_value(rule.0)?, rule_value(rule.1)?),
         };
@@ -123,7 +126,9 @@ pub(super) fn plan_masks(
         let rule = |f: fn(&Board, &tr_model::Pad, Side) -> Option<Coord>| {
             (f(edited, &ruled, sides.0), f(edited, &ruled, sides.1))
         };
-        let solder = solder.then(|| Setting::new(new, rule(Board::mask_expansion_on)));
+        let solder_rule =
+            |b: &Board, p: &tr_model::Pad, side| ruled_mask(b.pad_mask_rule_on(p, side), side);
+        let solder = solder.then(|| Setting::new(new, rule(solder_rule)));
         let paste = paste.then(|| Setting::new(x.paste_mask, rule(Board::paste_expansion_on)));
         props.entry(rec_of(x.id.into())?).or_default().masks = Some(MaskPatch {
             solder: solder.transpose()?,
@@ -147,11 +152,9 @@ pub(super) fn plan_masks(
         }
         let by_rule = tr_model::Via {
             solder_mask: Expansion::FromRules,
-            tented_top: false,
-            tented_bottom: false,
             ..x.clone()
         };
-        let rule = |side| edited.via_mask_expansion_on(&by_rule, side);
+        let rule = |side| ruled_mask(edited.via_mask_rule_on(&by_rule, side), side);
         let solder = solder
             .then(|| Setting::new(x.solder_mask, (rule(Side::Top), rule(Side::Bottom))))
             .transpose()?;
@@ -179,7 +182,9 @@ pub(super) fn patch_masks(
 ) -> crate::Result<()> {
     match rec {
         Rec::Pads => {
-            if matches!(m.paste, Some(p) if matches!(p.own, Expansion::Manual(_))) {
+            if matches!(m.paste, Some(p) if matches!(p.own, Expansion::Manual(_)))
+                || matches!(m.solder, Some(p) if matches!(p.own, Expansion::FromHole(_)))
+            {
                 lengthen(r, ix)?;
             }
             patch_pad(pad_geometry(r)?, m)
@@ -205,13 +210,18 @@ fn patch_pad(g: &mut [u8], m: &MaskPatch) -> crate::Result<()> {
         put_mask(g, PAD_SOLDER, &p)?;
         if g[0] == THROUGH_HOLE {
             put_bottom(g, PAD_BOTTOM, p.bottom)?;
+        } else if matches!(p.own, Expansion::FromHole(_)) {
+            return Err(err(
+                "a surface pad has no hole its solder mask could count from",
+            ));
         }
+        put_from_hole(g, PAD_FROM_HOLE, p.own)?;
         let (top, bottom) = tenting(g);
         if !was_manual || p.own == Expansion::FromRules {
             // bits of a mask that follows the rules have no meaning: they must not get one with the manual mode (the
             // value alone says what the pad is), and none are left behind when the pad goes back
             set_tenting(g, false, false);
-        } else if matches!(p.own, Expansion::Manual(_)) {
+        } else if matches!(p.own, Expansion::Manual(_) | Expansion::FromHole(_)) {
             // open the sides the pad has: a surface pad its own, a through-hole pad tented on both sides both. One
             // tented side of a through-hole pad stays – the model does not know it, so it was not edited.
             match g[0] {
@@ -234,6 +244,7 @@ fn patch_via(g: &mut [u8], m: &MaskPatch) -> crate::Result<()> {
     if let Some(p) = m.solder {
         put_mask(g, VIA_SOLDER, &p)?;
         put_bottom(g, VIA_BOTTOM, p.bottom)?;
+        put_from_hole(g, VIA_FROM_HOLE, p.own)?;
     }
     if let Some((top, bottom)) = m.tented {
         // both bits, also when only the value changed: a via that followed the rules may carry set bits which had no
@@ -272,7 +283,7 @@ fn put_paste_switch(g: &mut [u8], p: &Setting, was_manual: bool) {
         // a through-hole pad with paste on one side only keeps that: the model does not know it, so it was not edited
         Expansion::Manual(_) if hole && was_manual && *b & SIDES != 0 => (*b & SIDES, PASTE_VALUE),
         Expansion::Manual(_) if hole => (SIDES, PASTE_VALUE),
-        Expansion::Manual(_) => (0, PASTE_VALUE),
+        Expansion::Manual(_) | Expansion::FromHole(_) => (0, PASTE_VALUE),
         Expansion::None => (0, PASTE_NO_VALUE),
         // a surface pad has paste by the rules; for a through-hole pad only the rule itself counts
         Expansion::FromRules => (0, if hole { PASTE_NO_VALUE } else { PASTE_VALUE }),
@@ -281,8 +292,9 @@ fn put_paste_switch(g: &mut [u8], p: &Setting, was_manual: bool) {
     *b = (*b & 0xe0) | keep | new;
 }
 
-/// Give a through-hole pad whose geometry block ends before the paste switch the rest of the block. Its GUID comes
-/// from the record and its index, so that the same edit of the same file always gives the same bytes.
+/// Give a through-hole pad whose geometry block ends before the paste switch the rest of the block (the switch "From
+/// Hole Edge" is in it too). Its GUID comes from the record and its index, so that the same edit of the same file
+/// always gives the same bytes.
 fn lengthen(r: &mut Vec<u8>, ix: usize) -> crate::Result<()> {
     let at = pad_geometry_offset(r)?;
     let g = pad_geometry(r)?;
@@ -320,6 +332,21 @@ fn put_bottom(g: &mut [u8], flag: usize, value: i32) -> crate::Result<()> {
     Ok(())
 }
 
+/// The switch "From Hole Edge" that goes with a changed solder mask; a record that ends before it can only be without.
+fn put_from_hole(g: &mut [u8], at: usize, own: Expansion) -> crate::Result<()> {
+    let on = matches!(own, Expansion::FromHole(_));
+    match g.get_mut(at) {
+        Some(b) => *b = on.into(),
+        None if on => {
+            return Err(err(
+                "the record has no place for a solder mask that counts from the hole edge",
+            ))
+        }
+        None => {}
+    }
+    Ok(())
+}
+
 /// The stored value of a manual mask. A value the file cannot hold exactly is refused.
 fn manual_value(v: Coord) -> crate::Result<i32> {
     i32::try_from(to_refeda(v))
@@ -328,6 +355,13 @@ fn manual_value(v: Coord) -> crate::Result<i32> {
         .ok_or_else(|| {
             err("a mask expansion must be a multiple of 0.0001 mil within the file's range")
         })
+}
+
+/// The solder-mask value a rule gives on a side, also a rule that closes it (that is no part of the value).
+fn ruled_mask(rule: Option<&tr_model::Rule>, side: Side) -> Option<Coord> {
+    Some(rule.map_or(tr_model::mask_opening::DEFAULT_MASK, |r| {
+        r.mask_value_on(side)
+    }))
 }
 
 /// The stored copy of a rule's value (rounded to the file's unit: the mode byte says that the rule itself counts).

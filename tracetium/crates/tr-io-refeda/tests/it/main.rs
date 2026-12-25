@@ -19,6 +19,7 @@ mod eco_write;
 mod electrical_grid;
 mod generated_io;
 mod grids_pads_write;
+mod mask_from_hole;
 mod mm_round_trip;
 mod net_switches;
 mod nets_classes_write;

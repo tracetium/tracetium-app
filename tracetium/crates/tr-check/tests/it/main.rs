@@ -15,6 +15,7 @@ mod dfm_sliver_raster;
 mod drc_correctness;
 mod fab_robust;
 mod fab_view_data;
+mod mask_from_hole;
 mod more;
 mod notch_reference;
 mod online;
