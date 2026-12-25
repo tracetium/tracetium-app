@@ -10,6 +10,9 @@ use tr_model::{
     ArcId, Board, ComponentId, Coord, Layer, NetId, ObjKind, ObjectId, PadId, Point, TrackId, ViaId,
 };
 
+/// Ends closer than this lie in the same place.
+const SAME_PLACE: f64 = tr_model::units::UNITS_PER_UM as f64;
+
 /// What to un-route.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Scope {
@@ -190,20 +193,86 @@ impl Walk<'_> {
             .any(|o| !ends.iter().any(|e| self.reaches(*o, *e, hw)))
     }
 
-    fn at_end(&self, id: ObjectId, end: Point, hw: Coord) -> Next {
-        let all = self.conn.neighbours(id.0);
-        let is_pad = |n: &u64| self.board.kind_of(ObjectId(*n)) == Some(ObjKind::Pad);
-        if all
-            .iter()
-            .any(|n| is_pad(n) && self.reaches(ObjectId(*n), end, hw))
-        {
-            return Next::End;
+    /// How far the centre line of `id` (the centre of a via) is from `p`.
+    fn distance(&self, id: ObjectId, p: Point) -> f64 {
+        let d = match self.board.kind_of(id) {
+            Some(ObjKind::Via) => self.board.via(ViaId(id.0)).map(|v| (v.position - p).len()),
+            Some(ObjKind::Track) => self
+                .board
+                .track(TrackId(id.0))
+                .map(|t| tr_route::geom::dist_point_seg(p, t.start, t.end)),
+            Some(ObjKind::Arc) => self.board.arc(ArcId(id.0)).map(|a| {
+                let v = p - a.center;
+                let angle = (v.y as f64).atan2(v.x as f64).to_degrees();
+                let sweep = (a.end_angle - a.start_angle).rem_euclid(360.0);
+                if sweep == 0.0 || (angle - a.start_angle).rem_euclid(360.0) <= sweep {
+                    (v.len() - a.radius as f64).abs()
+                } else {
+                    let to = |q: Point| (q - p).len();
+                    to(a.point_at(a.start_angle)).min(to(a.point_at(a.end_angle)))
+                }
+            }),
+            _ => None,
+        };
+        d.unwrap_or(f64::INFINITY)
+    }
+
+    /// The pieces of `near` that really start at `p`. Copper is wider than a short piece is long, so the piece behind a
+    /// short one reaches `p` too: whatever is closer to the far end of a piece that lies nearer to `p` hangs on that
+    /// piece, and what meets `p` in the middle of a via hangs on the via. `from` = the piece the walk comes from.
+    fn starting_at(&self, p: Point, near: Vec<ObjectId>, from: Option<ObjectId>) -> Vec<ObjectId> {
+        let mut near: Vec<(i64, bool, ObjectId)> = near
+            .into_iter()
+            .map(|o| {
+                let steps = (self.distance(o, p) / SAME_PLACE).round() as i64;
+                (steps, self.ends(o).is_some(), o)
+            })
+            .collect();
+        near.sort();
+        let far_end = |o: ObjectId| {
+            let (e, _) = self.ends(o)?;
+            let far = |i: usize| (e[i] - p).len();
+            Some(if far(0) > far(1) { e[0] } else { e[1] })
+        };
+        let hangs = |o: ObjectId, on: ObjectId| match far_end(on) {
+            Some(f) => self.distance(o, f) + SAME_PLACE < self.distance(o, p),
+            None => self
+                .board
+                .via(ViaId(on.0))
+                .is_some_and(|v| self.distance(o, v.position) <= self.distance(o, p) + SAME_PLACE),
+        };
+        let mut out = Vec::new();
+        for (i, (_, _, o)) in near.iter().enumerate() {
+            let before = near[..i].iter().map(|x| x.2).chain(from);
+            if !before.into_iter().any(|m| hangs(*o, m)) {
+                out.push(*o);
+            }
         }
+        out
+    }
+
+    fn at_end(&self, id: ObjectId, end: Point, hw: Coord) -> Next {
         let mut here = self.routing_at(id);
         here.retain(|o| self.reaches(*o, end, hw));
+        let here = self.starting_at(end, here, Some(id));
         let [next] = here[..] else {
             return Next::End;
         };
+        // at a pad the connection ends, except for a last short piece inside it: that one belongs to what arrives there
+        let pads = self.conn.neighbours(id.0).iter();
+        let mut pads = pads.filter_map(|n| self.board.pad(PadId(*n)));
+        if let Some(pad) = pads.find(|x| self.reaches(x.id.into(), end, hw)) {
+            let last_piece = |o: ObjectId| {
+                self.ends(o).is_some_and(|(e, _)| {
+                    let deep = |q: Point| (q - pad.position).len();
+                    e.iter().all(|q| pad.bbox().contains(*q) || *q == end)
+                        && e.iter().any(|q| deep(*q) < deep(end))
+                })
+            };
+            if !last_piece(next) && !last_piece(id) {
+                return Next::End;
+            }
+        }
         self.passable(next, end, hw)
     }
 
@@ -211,7 +280,7 @@ impl Walk<'_> {
     /// ends there and carries no branch.
     fn passable(&self, next: ObjectId, at: Point, hw: Coord) -> Next {
         let ok = match self.ends(next) {
-            None => self.routing_at(next).len() <= 2 && !self.on_pad(next),
+            None => self.at_via(next).len() <= 2 && !self.on_pad(next),
             Some((ends, w)) => {
                 ends.iter().any(|e| (*e - at).len() <= (w + hw) as f64) && !self.branches_on(next)
             }
@@ -221,6 +290,14 @@ impl Walk<'_> {
         } else {
             Next::End
         }
+    }
+
+    /// The pieces that start at a via.
+    fn at_via(&self, id: ObjectId) -> Vec<ObjectId> {
+        let Some(v) = self.board.via(ViaId(id.0)) else {
+            return Vec::new();
+        };
+        self.starting_at(v.position, self.routing_at(id), None)
     }
 
     /// A via that sits in a pad is part of the pad.
@@ -246,7 +323,7 @@ impl Walk<'_> {
                     })
                     .collect(),
                 None => {
-                    let r = self.routing_at(id);
+                    let r = self.at_via(id);
                     let v = self.board.via(ViaId(id.0));
                     match v {
                         // a picked via takes both of its sides; one with more connections is taken alone

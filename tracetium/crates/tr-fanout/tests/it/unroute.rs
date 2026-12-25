@@ -137,3 +137,167 @@ fn locked_pieces_stay_and_are_named() {
     assert_eq!(f.locked, s.set("t2"));
     assert_eq!(f.remove, s.set("t1 t3 v1 v2"));
 }
+
+/// Tracks of `width` µm through `points` between a pad of A at the first and one of B at the last point.
+fn chain(points: &[(f64, f64)], width: f64) -> (Board, Vec<ObjectId>, tr_model::ComponentId) {
+    let mut b = board(&FINE);
+    let ends = [("A", points[0]), ("B", points[points.len() - 1])];
+    let parts = ends.map(|(name, (x, y))| {
+        let c = Placer::new(&mut b, name, at(x, y), 0.0, Side::Top);
+        c.pad(&mut b, "1", 0.0, 0.0, (1.0, 1.0), Some("N"));
+        c.id
+    });
+    let n = b.net("N");
+    let steps = points.windows(2).map(|w| {
+        let (p, q) = (at(w[0].0, w[0].1), at(w[1].0, w[1].1));
+        ObjectId::from(b.add_track(Layer::Copper(0), p, q, um(width), Some(n)))
+    });
+    let ids = steps.collect();
+    (b.build(), ids, parts[0])
+}
+
+/// Every piece picked alone, and the component at the start, give the whole chain.
+fn all_of(points: &[(f64, f64)], width: f64, what: &str) {
+    let (b, ids, part) = chain(points, width);
+    for (i, s) in ids.iter().enumerate() {
+        let f = find(&b, &Scope::Connections(vec![*s]));
+        assert_eq!(f.remove, ids, "{what}: piece {i}");
+    }
+    let f = find(&b, &Scope::Components(BTreeSet::from([part])));
+    assert_eq!(f.remove, ids, "{what}: component");
+}
+
+#[test]
+fn a_jog_shorter_than_the_track_is_wide_does_not_end_the_connection() {
+    for j in [1.0, 0.3, 0.2, 0.1, 0.05, 0.01] {
+        let slant = [
+            (5.0, 5.0),
+            (10.0, 5.0),
+            (10.0 + j, 5.0 + j),
+            (15.0, 5.0 + j),
+        ];
+        all_of(&slant, 250.0, &format!("slant {j}"));
+        let step = [(5.0, 5.0), (10.0, 5.0), (10.0, 5.0 + j), (15.0, 5.0 + j)];
+        all_of(&step, 250.0, &format!("step {j}"));
+        let corner = [
+            (5.0, 5.0),
+            (10.0, 5.0),
+            (10.0 + j, 5.0 + j),
+            (10.0 + j, 15.0),
+        ];
+        all_of(&corner, 250.0, &format!("corner {j}"));
+        // the last piece leads into the middle of the pad
+        let pad = [
+            (5.0, 5.0),
+            (10.0, 5.0),
+            (15.0 - j, 5.0),
+            (15.0, 5.0 + j / 2.0),
+        ];
+        all_of(&pad, 250.0, &format!("pad {j}"));
+    }
+}
+
+#[test]
+fn an_arc_drawn_as_short_tracks_is_one_connection() {
+    for (radius, step) in [(1.0, 6.0f64), (1.0, 3.0), (0.5, 5.0), (3.0, 1.0)] {
+        let mut points = vec![(20.0 + radius, 5.0)];
+        for k in 0..=(180.0 / step) as i32 {
+            let a = (k as f64 * step).to_radians();
+            points.push((20.0 + radius * a.cos(), 20.0 + radius * a.sin()));
+        }
+        points.push((20.0 - radius, 5.0));
+        all_of(&points, 250.0, &format!("radius {radius}, {step} degrees"));
+    }
+}
+
+#[test]
+fn a_branch_at_a_short_piece_still_ends_the_connection() {
+    for j in [0.3, 0.1, 0.05] {
+        // the branch starts at either end of the jog or on its middle
+        for along in [0.0, 0.5, 1.0] {
+            let points = [
+                (5.0, 5.0),
+                (10.0, 5.0),
+                (10.0 + j, 5.0 + j),
+                (15.0, 5.0 + j),
+            ];
+            let (b, ids, _) = chain(&points, 250.0);
+            let mut b = BoardBuilder::from_board(b);
+            let n = b.net("N");
+            let p = at(10.0 + j * along, 5.0 + j * along);
+            let q = at(10.0 + j * along, 12.0);
+            let branch = b.add_track(Layer::Copper(0), p, q, um(250.0), Some(n));
+            let b = b.build();
+            let first = find(&b, &Scope::Connections(vec![ids[0]])).remove;
+            let last = find(&b, &Scope::Connections(vec![ids[2]])).remove;
+            assert!(!first.contains(&ids[2]), "{j} {along}: {first:?}");
+            assert!(!last.contains(&ids[0]), "{j} {along}: {last:?}");
+            for f in [first, last] {
+                assert!(!f.contains(&branch.into()), "{j} {along}: {f:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_via_is_passed_on_one_layer_and_with_short_tracks_at_it() {
+    for (layer, j) in [(0, 1.0), (0, 0.1), (3, 1.0), (3, 0.1), (3, 0.05)] {
+        let mut b = board(&FINE);
+        let n = b.net("N");
+        let mut t = |l, x0, x1, y0, y1| -> ObjectId {
+            let (p, q) = (at(x0, y0), at(x1, y1));
+            b.add_track(Layer::Copper(l), p, q, um(200.0), Some(n))
+                .into()
+        };
+        let mut all = vec![
+            t(0, 5.0, 10.0 - j, 5.0, 5.0),
+            t(0, 10.0 - j, 10.0, 5.0, 5.0),
+            t(layer, 10.0, 10.0, 5.0, 5.0 + j),
+            t(layer, 10.0, 15.0, 5.0 + j, 5.0 + j),
+        ];
+        all.push(
+            b.add_via(at(10.0, 5.0), um(450.0), um(200.0), Some(n))
+                .into(),
+        );
+        let third = b.add_track(
+            Layer::Copper(1),
+            at(10.0, 5.0),
+            at(5.0, 9.0),
+            um(200.0),
+            Some(n),
+        );
+        let branched = b.build();
+        let mut b = BoardBuilder::from_board(branched.clone());
+        b.remove(third);
+        let b = b.build();
+        all.sort();
+        for s in &all {
+            let f = find(&b, &Scope::Connections(vec![*s]));
+            assert_eq!(f.remove, all, "layer {layer}, {j}: {s:?}");
+        }
+        // a third connection at the via ends all of them there
+        let f = find(&branched, &Scope::Connections(vec![all[0]]));
+        assert_eq!(f.remove.len(), 2, "layer {layer}, {j}: {f:?}");
+    }
+}
+
+#[test]
+fn short_pieces_inside_a_pad_do_not_lead_into_the_next_connection() {
+    let mut b = board(&FINE);
+    let c = Placer::new(&mut b, "A", at(10.0, 10.0), 0.0, Side::Top);
+    c.pad(&mut b, "1", 0.0, 0.0, (1.0, 1.0), Some("N"));
+    let n = b.net("N");
+    let mut t = |x0, y0, x1, y1| -> ObjectId {
+        b.add_track(Layer::Copper(0), at(x0, y0), at(x1, y1), um(250.0), Some(n))
+            .into()
+    };
+    // left and right, each with a piece from the edge of the pad to its middle
+    let left = vec![t(5.0, 10.0, 9.6, 10.0), t(9.6, 10.0, 10.0, 10.0)];
+    let right = vec![t(15.0, 10.0, 10.4, 10.0), t(10.4, 10.0, 10.0, 10.0)];
+    let b = b.build();
+    for side in [left, right] {
+        for s in &side {
+            assert_eq!(find(&b, &Scope::Connections(vec![*s])).remove, side);
+        }
+    }
+}
