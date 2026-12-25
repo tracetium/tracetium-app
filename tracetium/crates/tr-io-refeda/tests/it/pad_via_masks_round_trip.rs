@@ -141,6 +141,20 @@ fn last_via(file: &[u8]) -> ([i32; 2], u8, u8) {
     ([value(54), value(242)], g[66], g[1] & 0x60)
 }
 
+/// Give the last via of the file a mask of its own at the bottom, counted from the edge of the hole.
+fn set_side_and_hole_switches(path: &std::path::Path) {
+    let mut c = cfb::open_rw(path).unwrap();
+    let mut s = c.open_stream("/Vias6/Data").unwrap();
+    let mut d = Vec::new();
+    std::io::Read::read_to_end(&mut s, &mut d).unwrap();
+    let start = d.len() - 321;
+    let g = &mut d[start..];
+    (g[241], g[258]) = (1, 1);
+    g[242..246].copy_from_slice(&70_000i32.to_le_bytes());
+    std::io::Seek::rewind(&mut s).unwrap();
+    std::io::Write::write_all(&mut s, &d).unwrap();
+}
+
 /// A new via is copied from a via of the file and gets its own mask. Before, the save of the whole board was refused
 /// ("vias: …") whenever the two differed, also for a plain new via beside one with a manual mask.
 #[test]
@@ -164,6 +178,9 @@ fn a_new_via_has_its_own_mask_beside_any_via_of_the_file() {
         let mut b = BoardBuilder::from_board(board);
         set(&mut b, id, *old);
         write_pcbdoc(&b.build(), &sample, &out).unwrap();
+        if matches!(old.0, Expansion::Manual(_)) {
+            set_side_and_hole_switches(&out);
+        }
         let file = std::fs::read(&out).unwrap();
         for new in &settings {
             let (board, _) = read_pcbdoc_bytes("s", &file).unwrap();
@@ -187,7 +204,7 @@ fn a_new_via_has_its_own_mask_beside_any_via_of_the_file() {
                     let v = (v / mil(0.0001)) as i32;
                     assert_eq!((values, mode, tented), ([v; 2], 2, bits), "{new:?}");
                 }
-                Expansion::None => assert_eq!((mode, tented), (2, bits), "{new:?}"),
+                _ => assert_eq!((mode, tented), (2, bits), "{new:?}"),
             }
         }
     }
