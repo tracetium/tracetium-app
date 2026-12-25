@@ -1203,6 +1203,15 @@ entrysync_ok = entrysync_saved == [True] * 2 and ues399.get("ok") is True and ue
 sheets_ok = sheets_ok and entrysync_ok
 note_sheets("install_test.sh Q-399 entrysync_ok")
 print("Q-399 entrysync", entrysync_saved, ues399.get("steps_done"), "/", ues399.get("steps_total"), file=sys.stderr)
+# QUEUE Q-493: bodyside – 3D Bodies to Component Side on the board of an earlier version: B1 has its side in both streams
+# with 3D bodies, B2 (unticked) is as it was
+ubs493 = json.load(open(os.path.join(sys.argv[6], "ui_script_bodyside.json")))
+_bs493 = open(os.path.join(sys.argv[6], "sample_bodyside", "OldSides.PcbDoc"), "rb").read()
+bodyside_saved = [_bs493.count(b"|BODYPROJECTION=0|"), _bs493.count(b"|BODYPROJECTION=1|")]
+bodyside_ok = bodyside_saved == [4, 2] and ubs493.get("ok") is True and ubs493.get("steps_done") == ubs493.get("steps_total")
+sheets_ok = sheets_ok and bodyside_ok
+note_sheets("install_test.sh Q-493 bodyside_ok")
+print("Q-493 bodyside", bodyside_saved, ubs493.get("steps_done"), "/", ubs493.get("steps_total"), file=sys.stderr)
 # QUEUE Q-493: makepcblib – Make PCB Library: Demo.PcbLib with the two footprints of the board, in the project once
 umf493 = json.load(open(os.path.join(sys.argv[6], "ui_script_makepcblib.json")))
 _mf493 = [open(os.path.join(sys.argv[6], "sample_makepcblib", f), "rb").read() for f in ("Demo.PcbLib", "Demo.PrjPcb")]

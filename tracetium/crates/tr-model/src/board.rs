@@ -2398,6 +2398,7 @@ impl BoardBuilder {
         self.b.bodies.insert(ComponentBody {
             id,
             component,
+            projection: None,
             layer,
             side,
             model,
@@ -2884,10 +2885,7 @@ impl BoardBuilder {
                     x.rotation[2] = norm_deg(x.rotation[2] + 180.0);
                 }
                 x.outline = x.outline.mirrored_x(axis_x);
-                if let Some(o) = x.extruded_origin() {
-                    x.position = o;
-                }
-                x.side = x.side.flip();
+                x.change_side();
                 x.layer = fl(x.layer);
             }
         }

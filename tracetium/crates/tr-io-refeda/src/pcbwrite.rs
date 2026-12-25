@@ -2712,7 +2712,7 @@ fn parts_key(p: &tr_model::ComponentParts) -> tr_model::ComponentParts {
         }
     }
     for x in &mut p.bodies {
-        (x.id, x.component) = (tr_model::BodyId(0), None);
+        (x.id, x.component, x.projection) = (tr_model::BodyId(0), None, None); // see `write_projections`
     }
     for x in &mut p.vias {
         (x.id, x.component, x.net) = (tr_model::ViaId(0), None, None);
@@ -4647,6 +4647,7 @@ fn plan(
         expect.refresh_rule_tenting();
     }
     masks::plan_masks(&mut expect, e, map, &mut st.props)?;
+    bodies::take_projections(&mut expect, e);
     if let Some(diff) = board_difference(&expect.build(), &e_old.build()) {
         return Err(err(format!(
             "PcbDoc writer saves component moves / rotations / flips, primitive moves, added / deleted tracks, arcs and vias, free track / arc width, layer, net and via size, net only – other change: {}",
@@ -6731,6 +6732,7 @@ fn write_pcbdoc_on(
         stats.patched += 1;
         stats.streams.push("Board6/Data".into());
     }
+    bodies::write_projections(&mut streams, edited, &mut stats)?;
     stats.streams.sort();
     let tmp = crate::temp::Temp::beside(path, "PcbDoc")?;
     crate::records::write_compound_like(tmp.path(), Some(template), &streams)?;

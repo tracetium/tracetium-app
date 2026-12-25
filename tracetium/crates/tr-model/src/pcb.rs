@@ -1033,6 +1033,10 @@ pub enum BodyModel {
 pub struct ComponentBody {
     pub id: BodyId,
     pub component: Option<ComponentId>,
+    /// The side the FILE names for the body (RefEDA `BODYPROJECTION`: 0 top, 1 bottom); `None` when it names none.
+    /// RefEDA draws the body there, whatever side its component is on ([`ComponentBody::on_other_side`]).
+    #[serde(default)]
+    pub projection: Option<Side>,
     /// Layer the body is attached to (a mechanical layer or the top / bottom overlay side). Use [`ComponentBody::side`].
     pub layer: Layer,
     pub side: Side,
@@ -1052,6 +1056,22 @@ pub struct ComponentBody {
 }
 
 impl ComponentBody {
+    /// Does the file put this body of a component on the other side of the board than the component? A free body has
+    /// no side to compare with.
+    pub fn on_other_side(&self) -> bool {
+        self.component.is_some() && self.projection.is_some_and(|p| p != self.side)
+    }
+
+    /// The body goes to the other side with its component, its outline is there already: the side, the side the file
+    /// names and the origin of an extruded body.
+    pub(crate) fn change_side(&mut self) {
+        if let Some(o) = self.extruded_origin() {
+            self.position = o;
+        }
+        self.side = self.side.flip();
+        self.projection = self.projection.map(Side::flip);
+    }
+
     /// The origin an extruded body has after its component turned or flipped (RefEDA session Item 6i, Q-319): the
     /// centre of the box of its outline, in the file's 1e-4 mil grid (`MODEL.2D.X` / `.Y`; ROTZ stays, the turn
     /// lives in the outline). `None` for a STEP body or an extruded body without an outline.

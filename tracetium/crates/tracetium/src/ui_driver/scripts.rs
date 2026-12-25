@@ -5,6 +5,7 @@
 //! branches that each add a module do not conflict. `cargo fmt` puts the lines back in order after such a merge.
 use super::*;
 
+mod body_side_scripts;
 mod guide_scripts;
 mod make_pcblib_scripts;
 mod save_scripts;
@@ -14,6 +15,7 @@ type Lookup = fn(&str, &str) -> Option<Vec<(String, Step)>>;
 /// Every module's lookup. The order has no meaning: each name belongs to one module (tested).
 pub(super) const MODULES: &[Lookup] = &[
     assembly_scripts::script,
+    body_side_scripts::script,
     design_sync_scripts::script,
     eco_scripts::script,
     guide_scripts::script,

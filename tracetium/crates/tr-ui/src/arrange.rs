@@ -516,6 +516,7 @@ impl crate::TracetiumApp {
                 self.tool = Some(crate::Tool::BoardArrange(None));
                 ui.close();
             }
+            self.body_side_menu_item(ui); // Q-493
         });
     }
 

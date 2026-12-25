@@ -146,6 +146,7 @@ impl TracetiumApp {
             prj_end,
             entry_sync,
             make_pcblib,
+            body_side,
             param_manager,
             // what stays: `STAYS` in the test below
             ..
@@ -255,6 +256,7 @@ impl TracetiumApp {
         *prj_end = None;
         *entry_sync = None;
         *make_pcblib = None;
+        *body_side = None;
         *param_manager = None;
     }
 

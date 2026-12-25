@@ -1677,6 +1677,14 @@ $es399Saved = ((Get-Es399 "Child.SchDoc" "18|") -eq "IN_POS 1,LIN_TX 2,SIG 3") -
 $entrysyncOk = $es399Saved -and ($ues399.ok -eq $true) -and ($ues399.steps_done -eq $ues399.steps_total)
 $sheetsOk = $sheetsOk -and $entrysyncOk; Note-Sheets 'install_test.ps1 Q-399 entrysyncOk'
 Write-Host "Q-399 entrysync saved=$es399Saved $($ues399.steps_done) / $($ues399.steps_total)"
+# QUEUE Q-493: bodyside - 3D Bodies to Component Side on the board of an earlier version: B1 has its side in both
+# streams with 3D bodies, B2 (unticked) is as it was
+$ubs493 = Read-Json (Join-Path $Out "ui_script_bodyside.json")
+$bs493 = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_bodyside") "OldSides.PcbDoc")))
+$bs493Saved = "$([regex]::Matches($bs493, '\|BODYPROJECTION=0\|').Count) $([regex]::Matches($bs493, '\|BODYPROJECTION=1\|').Count)"
+$bodysideOk = ($bs493Saved -eq "4 2") -and ($ubs493.ok -eq $true) -and ($ubs493.steps_done -eq $ubs493.steps_total)
+$sheetsOk = $sheetsOk -and $bodysideOk; Note-Sheets 'install_test.ps1 Q-493 bodysideOk'
+Write-Host "Q-493 bodyside saved=$bs493Saved $($ubs493.steps_done) / $($ubs493.steps_total)"
 # QUEUE Q-493: makepcblib - Make PCB Library: Demo.PcbLib with the two footprints of the board, in the project once
 $umf493 = Read-Json (Join-Path $Out "ui_script_makepcblib.json")
 function Get-Mf493([string]$file, [string]$text) {

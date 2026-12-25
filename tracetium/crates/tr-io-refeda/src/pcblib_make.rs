@@ -359,7 +359,7 @@ fn footprint_only(p: &mut ComponentParts) {
         x.flags.locked = false;
     }
     for x in &mut p.bodies {
-        (x.id, x.component) = (tr_model::BodyId(0), None);
+        (x.id, x.component, x.projection) = (tr_model::BodyId(0), None, None);
     }
     for x in &mut p.vias {
         if x.solder_mask == tr_model::Expansion::FromRules {
