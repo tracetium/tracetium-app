@@ -9292,7 +9292,7 @@ impl TracetiumApp {
                 .active_sheet
                 .as_deref()
                 .is_some_and(|d| project::lib_component_key(d).is_some());
-            if on && !lib_tab {
+            if on {
                 ui.menu_button("Drawing Tools", |ui| {
                     for (label, tool) in drawing_tools() {
                         if ui.button(label).clicked() {
@@ -11898,7 +11898,6 @@ impl Viewer<'_> {
                     *self.tool = pick;
                 }
             } else if *self.place_prefix
-                && project::lib_component_key(doc).is_none()
                 && ui.input(|i| !i.modifiers.any() && i.key_pressed(egui::Key::D))
             {
                 *self.place_prefix = false;

@@ -4119,6 +4119,14 @@ view3dpresets_ok = _vp396_shot and uvp396.get("ok") is True and uvp396.get("step
 sheets_ok = sheets_ok and view3dpresets_ok
 note_sheets("install_test.sh Q-396 view3dpresets_ok")
 print("Q-396 view3dpresets", view3dpresets_ok, uvp396.get("steps_done"), "/", uvp396.get("steps_total"), "screenshot", _vp396_shot, len(_vp396_png), file=sys.stderr)
+# symboldraw - the arc and the polygon drawn in the library editor are in the saved library, as parts of the symbol
+usdraw = json.load(open(os.path.join(sys.argv[6], "ui_script_symboldraw.json")))
+_sd_lib = open(os.path.join(sys.argv[6], "sample_symboldraw", "Sample.SchLib"), "rb").read()
+symdraw_saved = [_sd_lib.count(b"|RECORD=" + r + b"|IsNotAccesible=T|OwnerPartId=1|") for r in (b"12", b"7")]
+symdraw_ok = symdraw_saved == [1, 1] and usdraw.get("ok") is True and usdraw.get("steps_done") == usdraw.get("steps_total")
+sheets_ok = sheets_ok and symdraw_ok
+note_sheets("install_test.sh symdraw_ok")
+print("symboldraw", symdraw_saved, usdraw.get("steps_done"), "/", usdraw.get("steps_total"), file=sys.stderr)
 # Q-509: symbolwizard - the part made from pins.csv is in the library (2 parts, the negated name) and on the saved sheet
 usw509 = json.load(open(os.path.join(sys.argv[6], "ui_script_symbolwizard.json")))
 _sw_lib = open(os.path.join(sys.argv[6], "sample_symbolwizard", "Sample.SchLib"), "rb").read()

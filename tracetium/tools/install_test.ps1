@@ -743,6 +743,13 @@ if (Test-Path -LiteralPath $vp396Path) {
 $view3dpresetsOk = $vp396Shot -and ($uvp396.ok -eq $true) -and ($uvp396.steps_done -eq $uvp396.steps_total)
 $sheetsOk = $sheetsOk -and $view3dpresetsOk; Note-Sheets 'install_test.ps1 Q-396 view3dpresetsOk'
 Write-Host "Q-396 view3dpresets $view3dpresetsOk $($uvp396.steps_done) / $($uvp396.steps_total) screenshot=$vp396Shot"
+# symboldraw - the arc and the polygon drawn in the library editor are in the saved library, as parts of the symbol
+$usdraw = Read-Json (Join-Path $Out "ui_script_symboldraw.json")
+$sdLib = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_symboldraw") "Sample.SchLib")))
+$sdSaved = $sdLib.Contains('|RECORD=12|IsNotAccesible=T|OwnerPartId=1|') -and $sdLib.Contains('|RECORD=7|IsNotAccesible=T|OwnerPartId=1|')
+$symdrawOk = $sdSaved -and ($usdraw.ok -eq $true) -and ($usdraw.steps_done -eq $usdraw.steps_total)
+$sheetsOk = $sheetsOk -and $symdrawOk; Note-Sheets 'install_test.ps1 symdrawOk'
+Write-Host "symboldraw saved=$sdSaved $($usdraw.steps_done)/$($usdraw.steps_total)"
 # Q-509: symbolwizard - the part made from pins.csv is in the library (2 parts, the negated name) and on the saved sheet
 $usw509 = Read-Json (Join-Path $Out "ui_script_symbolwizard.json")
 function Get-SwText([string]$file) { [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_symbolwizard") $file))) }
