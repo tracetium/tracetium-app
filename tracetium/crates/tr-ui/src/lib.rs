@@ -7208,6 +7208,7 @@ impl TracetiumApp {
                             relative.push(o.name.clone());
                         }
                         self.outjob_mech = o.gerber_plot_mechanical();
+                        notes.extend(o.gerber_settings_not_applied());
                         // the output's own settings (R4): Pick Place units / columns / format
                         self.outjob_pnp = if k == OutputKind::PickPlace {
                             o.pnp_settings()
