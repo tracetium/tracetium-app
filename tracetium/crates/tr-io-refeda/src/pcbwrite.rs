@@ -4598,11 +4598,10 @@ mod keepout;
 mod masks;
 #[path = "pcbwrite_text_place.rs"]
 pub(crate) mod text_place;
-use bodies::{finish_extruded_body, old_form_to_board};
-use text_place::blank_text_record;
 #[path = "pcbwrite_props.rs"]
 mod props;
 use bodies::{finish_extruded_body, old_form_to_board};
+use text_place::blank_text_record;
 use props::PropPatch;
 
 /// Write `edited` (read from `template` and then moved / rotated) to `path`.
