@@ -50,6 +50,11 @@ fn with_assembly(path: &[&str]) -> H {
     let picks = d.import_dialog(&k).picks();
     assert_eq!(d.import_connectors(&picks).unwrap(), 2, "both are selected");
     if path.last() != Some(&"Connect Direct") {
+        if path.last() == Some(&"Put on Connected Board") {
+            // the step before it in the guide joined the two connectors
+            let ends: Vec<_> = d.assembly().connectors().map(|c| c.id()).collect();
+            d.ed.connect_direct(ends[0], ends[1]).unwrap();
+        }
         let board = d.board_by_designator("MB1").unwrap();
         d.select_board(board);
     }

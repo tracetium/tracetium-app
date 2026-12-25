@@ -16,6 +16,7 @@ pub mod assembly_canvas;
 pub mod assembly_cmds;
 pub mod assembly_doc;
 pub mod assembly_import;
+pub mod assembly_mate;
 mod assembly_open_board;
 pub mod assembly_props;
 pub mod autosave;

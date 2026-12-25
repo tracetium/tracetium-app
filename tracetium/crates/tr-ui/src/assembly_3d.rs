@@ -556,6 +556,16 @@ impl Assembly3d {
                 out.push(DocReply::Menu(MenuCmd::Placement));
                 ui.close();
             }
+            let put = crate::assembly_cmds::AsmCmd::PutOnConnected;
+            if ui
+                .add_enabled(put.enabled(doc), egui::Button::new(put.label()))
+                .on_hover_text(put.hover())
+                .on_disabled_hover_text(put.needs())
+                .clicked()
+            {
+                out.push(DocReply::Menu(MenuCmd::PutOn));
+                ui.close();
+            }
             if ui
                 .button("Add Board Project…")
                 .on_hover_text("Reference a board of a board project; it is drawn here")
