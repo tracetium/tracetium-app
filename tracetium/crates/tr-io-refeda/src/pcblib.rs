@@ -1378,8 +1378,8 @@ pub(crate) fn fnv64(data: &[u8], seed: u64) -> u64 {
     h
 }
 
-/// `MODELID` (a GUID) and `MODEL.CHECKSUM` derived from `shape` (identical shapes share one id, as in the reference
-/// files; the reference tool's own checksum algorithm is not known).
+/// `MODELID` (a GUID) and `MODEL.CHECKSUM` of a body without a model file, derived from `shape` (identical shapes
+/// share one id, as in the reference files; what the reference tool writes for such a body is not known).
 pub(crate) fn shape_id(shape: &[u8]) -> (String, u32) {
     let (h1, h2) = (fnv64(shape, 1), fnv64(shape, 2));
     let guid = format!(
@@ -1503,7 +1503,7 @@ fn new_body(b: &LibBody) -> Vec<u8> {
 pub(crate) fn new_step_body(
     rect: (Coord, Coord, Coord, Coord),
     model_id: &str,
-    checksum: u32,
+    checksum: i32,
     name: &str,
 ) -> Vec<u8> {
     let r = new_body(&LibBody {
