@@ -6488,6 +6488,7 @@ impl TracetiumApp {
         std::fs::write(dir.join("checks/validate.txt"), erc.join("\n") + "\n")
             .map_err(|e| io(e, &dir))?;
         let mut outputs = 0usize;
+        let mut past_outline = Vec::new();
         if let Some(b) = &board {
             self.design_rule_check(b);
             let drc = self.messages.clone();
@@ -6518,7 +6519,9 @@ impl TracetiumApp {
                         .join(format!("Project Outputs for {prj_name}"))
                         .join(k.folder())
                 });
-                for f in self.generate_outputs(b, k) {
+                let files = self.generate_outputs(b, k);
+                order::keep_outline_warnings(&mut past_outline, &self.messages);
+                for f in files {
                     let rel = gen_dir
                         .as_ref()
                         .and_then(|g| f.strip_prefix(g).ok())
@@ -6550,6 +6553,7 @@ impl TracetiumApp {
                 .iter()
                 .map(|(k, n)| format!("[Info] release check {k}: {n}")),
         );
+        msgs.extend(past_outline);
         self.messages = msgs;
         Ok(zip)
     }
@@ -6681,6 +6685,7 @@ impl TracetiumApp {
         ) {
             let name = cur_variant.as_ref().map_or("", |v| v.name.as_str());
             extra_msgs.extend(order::paste_note(board, &variant, name));
+            extra_msgs.extend(order::outline_warning(board));
         }
         let files: Vec<tr_out::OutFile> = match kind {
             OutputKind::Gerber => {
@@ -7102,6 +7107,7 @@ impl TracetiumApp {
                         };
                         written.extend(self.generate_outputs(b, k));
                         notes.extend(order::paste_notes_of(&self.messages, &o.name));
+                        order::keep_outline_warnings(&mut notes, &self.messages);
                         self.outjob_pnp = None;
                         self.outjob_naming = None;
                         self.outjob_gerber_x2 = false;

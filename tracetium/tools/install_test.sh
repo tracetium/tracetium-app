@@ -1079,6 +1079,15 @@ arrangerect_ok = arrangerect_saved == [True] * 2 and uar398.get("ok") is True an
 sheets_ok = sheets_ok and arrangerect_ok
 note_sheets("install_test.sh Q-398 arrangerect_ok")
 print("Q-398 arrangerect", arrangerect_saved, uar398.get("steps_done"), "/", uar398.get("steps_total"), file=sys.stderr)
+# QUEUE Q-456: pouredge – the GND pour dragged over the right board edge (40 mm): its copper beyond 40.5 mm is in the
+# Gerber file of the bottom layer, and the script has seen the warning at the output and in Order PCB
+uo456 = json.load(open(os.path.join(sys.argv[6], "ui_script_pouredge.json")))
+_o456 = open(os.path.join(sys.argv[6], "sample_pouredge", "Project Outputs for Demo", "Gerber", "copper_l2.gbr")).read()
+pouredge_copper = max((int(x) for x in _re.findall(r"(?m)^X(\d+)Y", _o456)), default=0) > 40500000
+pouredge_ok = pouredge_copper and uo456.get("ok") is True and uo456.get("steps_done") == uo456.get("steps_total")
+sheets_ok = sheets_ok and pouredge_ok
+note_sheets("install_test.sh Q-456 pouredge_ok")
+print("Q-456 pouredge", pouredge_copper, uo456.get("steps_done"), "/", uo456.get("steps_total"), file=sys.stderr)
 # QUEUE Q-395: boardorigin – Edit › Origin › Set: the board record of the saved Demo.PcbDoc has the clicked origin
 uo395 = json.load(open(os.path.join(sys.argv[6], "ui_script_boardorigin.json")))
 _o395 = open(os.path.join(sys.argv[6], "sample_boardorigin", "Demo.PcbDoc"), "rb").read()

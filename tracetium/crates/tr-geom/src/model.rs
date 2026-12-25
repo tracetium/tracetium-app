@@ -1920,8 +1920,8 @@ pub fn pour_all(g: &mut GeomBoard, b: &mut tr_model::BoardBuilder, rule: &dyn Cl
     }
 }
 
-/// The area a polygon may pour into: its outline ∩ board outline − board
-/// cut-outs − polygon cut-out regions on its layer − keepouts that restrict
+/// The area a polygon may pour into: its outline ∩ board outline
+/// (see [`Board::pours_pass_edge`]) − board cut-outs − polygon cut-out regions on its layer − keepouts that restrict
 /// pours on its layer.
 pub fn zone_of(b: &Board, p: &tr_model::Polygon, tol: Coord) -> Zone {
     zone_of_slits(b, p, tol, OUTLINE_SLITS)
@@ -1956,7 +1956,7 @@ pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) 
     // circumscribed N-gon of the rule (`boolean::ngon_erode`), as RefEDA does
     // (main's R3 corpus comparison, run 15): straight edges then keep between
     // the rule and rule / cos(π/N) (≤ rule + tol) depending on direction.
-    if !b.outline().is_empty() {
+    if !b.outline().is_empty() && (edge > 0 || !b.pours_pass_edge()) {
         let d = edge + slack + arc_extra(b.outline());
         let o = if edge > 0 {
             boolean::ngon_erode(&poly(b.outline()), d, tol)
@@ -1965,6 +1965,7 @@ pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) 
         };
         z = boolean::intersection(&z, &o);
     }
+    let cut_gap = crate::pour_edge::cutout_gap(b, p, cut_gap);
     let mut cut: Vec<Shapes> = b
         .board_cutouts()
         .map(|(_, c)| {

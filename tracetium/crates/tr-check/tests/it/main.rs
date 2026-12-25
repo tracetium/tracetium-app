@@ -22,6 +22,7 @@ mod notch_reference;
 mod online;
 mod pad_options;
 mod padexit;
+mod past_outline;
 mod report;
 mod rule_limit_rounding;
 mod rule_scope_reference;
