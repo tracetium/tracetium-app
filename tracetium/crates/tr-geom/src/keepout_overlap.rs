@@ -6,6 +6,7 @@ use crate::board::Obj;
 use crate::boolean;
 use crate::dist::{core_of, segs_intersect, Core};
 use crate::model::{pour_tol, CONTOUR_TOL};
+use crate::range::clip_ring;
 use crate::shape::{BBox, Coord, Poly, Pt, Shape, NM, UM};
 use std::collections::HashMap;
 use tr_model::{Board, PolygonId};
@@ -49,12 +50,23 @@ impl Overlap {
             return r - raw > tol as f64;
         }
         let shrunk = || {
-            let ko = boolean::to_polys(shape, CONTOUR_TOL, false);
+            let ko = boolean::to_polys(&in_range(shape), CONTOUR_TOL, false);
             let inner = boolean::offset(&ko, -tol, boolean::Join::Miter(0.5));
             inner.iter().filter_map(|s| area_core(s)).collect()
         };
         let inner = self.inner.entry((k, tol)).or_insert_with(shrunk);
         inner.iter().any(|i| areas_meet(copper, i))
+    }
+}
+
+/// The part of `shape` inside the coordinate range: a damaged file can hold a corner anywhere.
+fn in_range(shape: &Shape) -> Shape {
+    match shape {
+        Shape::Polygon(p) => Shape::Polygon(Poly {
+            outer: clip_ring(p.outer.clone()),
+            holes: p.holes.iter().map(|h| clip_ring(h.clone())).collect(),
+        }),
+        s => s.clone(),
     }
 }
 

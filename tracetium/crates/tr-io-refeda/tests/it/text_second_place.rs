@@ -154,7 +154,7 @@ fn zeros_of_an_earlier_version_are_repaired_on_saving() {
     assert_eq!(places(&out), [NO_PLACE; 4]);
     let at = |b: &Board| b.texts().iter().map(|t| t.position).collect::<Vec<_>>();
     assert_eq!(at(&read(&out)), at(&read(&old)));
-    assert!(said.contains("2 texts written by an earlier"), "{said}");
+    assert!(said.contains("4 texts written by an earlier"), "{said}");
     // the points are all that changed
     let (before, mut after) = (texts(&old), texts(&out));
     for (s, _) in blocks(&after) {
