@@ -188,3 +188,47 @@ fn name_pins_place_and_direction_are_typed_and_a_wrong_text_says_why() {
     assert_eq!(names.len(), 2);
     assert!(names.contains(&"J1".to_string()), "{names:?}");
 }
+
+#[test]
+fn a_refused_text_is_told_when_ctrl_s_takes_it_and_nothing_is_saved() {
+    let (mut h, k, part, _) = case("pc-save");
+    on_top(&mut h, &k);
+    on_top(&mut h, &k);
+    let doc = h.state_mut().assembly_docs.get_mut(&k).unwrap();
+    doc.save().unwrap();
+    let file = doc.path.clone();
+    let before = std::fs::read(&file).unwrap();
+    for (field, text, why) in [
+        ("Connector J1 name", "J2", "connector 'J2' is used twice"),
+        ("Connector J1 X", "far", "Not a length"),
+    ] {
+        // typed, not entered
+        h.get_by_label(field).focus();
+        h.run_steps(2);
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+        h.run_steps(2);
+        h.get_by_label(field).type_text(text);
+        h.run_steps(2);
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::S);
+        h.run_steps(3);
+        assert!(h.query_by_label_contains(why).is_some(), "{field}: {why}");
+        assert_eq!(std::fs::read(&file).unwrap(), before);
+        assert_eq!(connectors(&h, &k, part)[0].designator, "J1");
+    }
+}
+
+#[test]
+fn another_selection_or_view_ends_the_wait_for_a_click() {
+    let (mut h, k, part, _) = case("pc-ends");
+    let doc = h.state_mut().assembly_docs.get_mut(&k).unwrap();
+    let board = doc.rows()[0];
+    doc.pick_connector_place(part, None);
+    assert!(doc.connector_pick().is_some());
+    doc.select_board(board);
+    doc.select_part(part);
+    assert!(doc.connector_pick().is_none());
+    doc.pick_connector_place(part, None);
+    doc.set_view_mode(ViewMode::Tables);
+    doc.set_view_mode(ViewMode::View3d);
+    assert!(doc.connector_pick().is_none());
+}

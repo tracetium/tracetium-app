@@ -530,6 +530,7 @@ impl AssemblyDoc {
 
     /// Switches what the tab shows. `Both` keeps the view shown last on its right side.
     pub fn set_view_mode(&mut self, mode: ViewMode) {
+        self.stop_connector_pick();
         match mode {
             ViewMode::View3d => self.view3d.last = true,
             ViewMode::BlockView => self.view3d.last = false,
@@ -947,6 +948,7 @@ impl AssemblyDoc {
     /// Nothing is selected (a click on empty space of the block view).
     pub fn clear_selection(&mut self) {
         self.leave_harness();
+        self.stop_connector_pick();
         self.selected = None;
         self.sel_connectors.clear();
         self.sel_connection = None;

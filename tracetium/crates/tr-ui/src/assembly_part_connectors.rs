@@ -126,12 +126,13 @@ impl AssemblyDoc {
         rows
     }
 
-    /// The next click on `part` in the 3D view, which is shown, says where the connector is.
+    /// The next click on `part` in the 3D view, which is shown, says where the connector is. Escape, another selection
+    /// and another view end it.
     pub fn pick_connector_place(&mut self, part: OurId, connector: Option<OurId>) {
-        self.parts.pick = Some(Pick { part, connector });
         if !(self.view_mode == ViewMode::Both && self.view3d.last) {
             self.set_view_mode(ViewMode::View3d);
         }
+        self.parts.pick = Some(Pick { part, connector });
     }
 
     /// What the next click in the 3D view is for.
@@ -226,11 +227,19 @@ pub(crate) fn take_typed(
             let fid = field_id(doc, c.id(), f);
             let typed = ctx.data_mut(|d| d.remove_temp::<String>(fid));
             if let Some(t) = typed.filter(|t| *t != f.text(&c)) {
-                doc.set_connector_text(c.id(), f, &t)?;
+                let done = doc.set_connector_text(c.id(), f, &t);
+                said(doc, &done);
+                done?;
             }
         }
     }
     Ok(())
+}
+
+/// Keeps why a change was refused; Properties shows it until the next change of the assembly.
+fn said(doc: &mut AssemblyDoc, done: &Result<(), String>) {
+    let revision = doc.ed.revision();
+    doc.parts.connector_refused = done.as_ref().err().map(|why| (revision, why.clone()));
 }
 
 /// Properties of a mechanical part: its connectors.
@@ -328,8 +337,7 @@ pub(crate) fn section(ui: &mut Ui, doc: &mut AssemblyDoc, part: OurId) {
         );
     }
     if let Some(done) = done {
-        let revision = doc.ed.revision();
-        doc.parts.connector_refused = done.err().map(|why| (revision, why));
+        said(doc, &done);
     }
     let refused = doc.parts.connector_refused.as_ref();
     if let Some((_, why)) = refused.filter(|r| r.0 == doc.ed.revision()) {

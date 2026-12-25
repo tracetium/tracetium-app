@@ -228,7 +228,7 @@ refuses a file that holds it. The STEP file is only read, its lengths are taken 
   name, file, colour, opacity and placement, each one undo step. The 3D view draws it, a click on it selects it, and
   the search for collisions and the ways of the cables take it as they take a board. A file that is not there is
   named under the view and in the table; the entry stays.
-- `connectors`: optional, the last key of a part, sorted by ID: the places where a cable ends at the part – the lead of a
+- `connectors`: optional, the last key of a part, in the order they were added: the places where a cable ends at the part – the lead of a
   battery, the tags of a motor. Written only when there is one; a program older than this key refuses the file.
 
 ```json
