@@ -322,7 +322,8 @@ side); the assembly's space is right-handed with Z up.
   variant (Messages say so when a project has variants). Parts of the schematic without a footprint are listed for
   the board; in a project with several boards they are only named in Messages, because the schematic does not say
   which board they are for. A mechanical part is a line with the
-  name of its STEP file, equal files together. A cable is listed as its housings (`W1:P1`), named contacts
+  name of its STEP file, parts of one file together; files of the same name in different folders are told apart by
+  their path. A cable is listed as its housings (`W1:P1`), named contacts
   (`W1:P1.3`) and wires (`W1:wire 2`, with colour, area and length); equal wires of equal length are one line. The
   cables are taken as the open tab has them, a cable whose file cannot be read is named in Messages.
 

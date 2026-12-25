@@ -1,7 +1,7 @@
 //! Assembly › Export STEP: the whole multi-board assembly as one STEP file – one named sub-assembly per board entry,
 //! placed as Properties › Placement and the 3D view have it; what is missing in the file is named in Messages; the
 //! assembly, its boards and an older file stay as they are when nothing can be written. Synthetic board files only.
-use super::assembly_connect::harness;
+use super::assembly_connect::{harness, temp};
 use super::assembly_parts::{with_case, BOX};
 use super::assembly_props::{two_boards, type_into};
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -342,4 +342,32 @@ fn mechanical_parts_are_in_the_file_and_what_is_left_out_is_named() {
     assert!(has("[Error] Lid: mechanical part left out – "), "{m:?}");
     let toast = &app.toast.as_ref().unwrap().text;
     assert!(toast.contains(" · 1 mechanical part left out"), "{toast}");
+}
+
+#[test]
+fn a_part_without_a_shape_does_not_replace_the_older_file_with_an_empty_one() {
+    let dir = temp("step-empty");
+    let mut app = TracetiumApp::new();
+    let k = app.new_assembly(&dir, "Sys").unwrap();
+    let doc = app.assembly_docs.get_mut(&k).unwrap();
+    let case = doc.dir().join("Case.step");
+    std::fs::write(&case, BOX).unwrap();
+    doc.add_part_file(&case).unwrap();
+    let mut h = harness(app);
+    assert!(h.state_mut().assembly_export_step(&k));
+    wait_done(&mut h, &k);
+    let first = std::fs::read(out_file(&h, &k)).unwrap();
+
+    let text = "ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\n#1=CARTESIAN_POINT('',(0.,0.,0.));\nENDSEC;\nEND-ISO-10303-21;\n";
+    std::fs::write(&case, text).unwrap();
+    assert!(h.state_mut().assembly_export_step(&k));
+    wait_done(&mut h, &k);
+    assert_eq!(std::fs::read(out_file(&h, &k)).unwrap(), first);
+    let folder = out_file(&h, &k).parent().unwrap().to_path_buf();
+    assert_eq!(std::fs::read_dir(folder).unwrap().count(), 1);
+    let app = h.state();
+    let toast = &app.toast.as_ref().unwrap().text;
+    assert_eq!(toast, "Assembly STEP: nothing written");
+    let m = app.messages.join("\n");
+    assert!(m.contains("nothing to export – Case: "), "{m}");
 }

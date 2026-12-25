@@ -339,3 +339,59 @@ fn a_mechanical_part_without_a_shape_is_reported_and_the_rest_is_written() {
     );
     assert_eq!(scene::bodies(&f).len(), 1);
 }
+
+/// Nothing but parts without a shape: an error that names each, so no empty file takes the place of an older one.
+#[test]
+fn an_export_with_nothing_in_it_is_an_error() {
+    let empty = StepFile::default();
+    let mut bare = board("Main", catalog());
+    bare.board = tr_model::Board::builder(2, 0).build();
+    for (boards, inst) in [
+        (vec![], vec![]),
+        (vec![bare], vec![at("MB1", 0, Transform::IDENTITY)]),
+    ] {
+        let why = export_system_step(
+            "S",
+            boards,
+            &inst,
+            vec![part("Case", "case.step", &empty, Transform::IDENTITY)],
+            &ModelExportOptions::default(),
+            "s.step",
+            "t",
+            None,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(why.starts_with("nothing to export – "), "{why}");
+        assert!(why.contains("Case: "), "{why}");
+    }
+}
+
+#[test]
+fn a_further_root_product_never_takes_the_name_of_another_part() {
+    let small = synth::box_part(1.0, 1.0, 1.0);
+    let both = two_roots(&small, &synth::cylinder_part(1.0, 8.0));
+    let id = Transform::IDENTITY;
+    let parts = vec![
+        part("Case", "case.step", &both, id),
+        part("Case (2)", "small.step", &small, id),
+    ];
+    let (f, _) = export_with(vec![], &[], parts);
+    let names: Vec<String> = tree(&f)["Stack"].iter().map(|(n, _)| n.clone()).collect();
+    assert_eq!(names, ["Case", "Case (3)", "Case (2)"]);
+}
+
+/// A file may use the highest record number there is.
+#[test]
+fn a_model_with_the_highest_record_number_is_recoloured() {
+    let mut model = synth::box_part(1.0, 1.0, 1.0);
+    let point = model.ids_of("CARTESIAN_POINT").next().unwrap();
+    let last = model.get(point).unwrap().clone();
+    model.entities.insert(u64::MAX, last);
+    let mut p = part("Red", "x.step", &model, Transform::IDENTITY);
+    p.colour = Some([1.0, 0.0, 0.0]);
+    let (f, _) = export_with(vec![], &[], vec![p]);
+    let body = &scene::bodies(&f)[0];
+    let colours = style::item_colours(&f);
+    assert_eq!(colours.get(&body.item), Some(&[1.0, 0.0, 0.0]));
+}

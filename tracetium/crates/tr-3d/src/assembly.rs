@@ -97,6 +97,8 @@ pub enum ExportError {
         model: String,
     },
     BadBoard(String),
+    /// Nothing can be placed in the file; the reasons.
+    Empty(String),
     /// Writing the output failed.
     Io(String),
 }
@@ -112,6 +114,7 @@ impl fmt::Display for ExportError {
                 "model '{model}': no root product with a shape representation"
             ),
             ExportError::BadBoard(m) => write!(f, "board: {m}"),
+            ExportError::Empty(m) => write!(f, "nothing to export – {m}"),
             ExportError::Io(m) => write!(f, "write: {m}"),
         }
     }
@@ -798,11 +801,10 @@ pub fn export_system_to(
         .iter()
         .map(|b| crate::boardcheck::sanitize(&b.board))
         .collect();
-    if parts.is_empty()
-        && !instances
-            .iter()
-            .any(|i| checked.get(i.board).is_some_and(|c| c.is_ok()))
-    {
+    let no_board = !instances
+        .iter()
+        .any(|i| checked.get(i.board).is_some_and(|c| c.is_ok()));
+    if parts.is_empty() && no_board {
         let why = checked.iter().find_map(|c| c.as_ref().err());
         return Err(ExportError::BadBoard(why.map_or_else(
             || "no board to export".to_string(),
@@ -858,6 +860,8 @@ pub fn export_system_to(
         items.push(Param::Ref(place));
         report.placed += 1;
     }
+    let mut names: HashSet<String> = instances.iter().map(|i| i.name.clone()).collect();
+    names.extend(parts.iter().map(|p| p.name.clone()));
     for p in parts {
         let mut r = ExportReport::default();
         let merged = match models.get(&p.model) {
@@ -865,17 +869,30 @@ pub fn export_system_to(
             None => Err(format!("model '{}' not provided", p.model)),
         };
         report.parts.push(merged.map(|(roots, _)| {
+            let mut n = 1usize;
             for (i, child) in roots.into_iter().enumerate() {
-                let name = match i {
-                    0 => p.name.clone(),
-                    _ => format!("{} ({})", p.name, i + 1),
-                };
+                let mut name = p.name.clone();
+                // a further root product gets a name nothing else has
+                while i > 0 && !names.insert(name.clone()) {
+                    n += 1;
+                    name = format!("{} ({n})", p.name);
+                }
                 shared.seq += 1;
                 let (_, place) = instance(&mut w, root, child, &p.transform, &name, shared.seq);
                 items.push(Param::Ref(place));
             }
             r.warnings
         }));
+    }
+    // a file without anything in it is no export
+    if no_board && report.parts.iter().all(|p| p.is_err()) {
+        let boards = report.boards.iter().filter_map(|b| b.as_ref().err());
+        let left_out = parts.iter().zip(&report.parts);
+        let why: Vec<String> = boards
+            .cloned()
+            .chain(left_out.filter_map(|(p, e)| Some(format!("{}: {}", p.name, e.as_ref().err()?))))
+            .collect();
+        return Err(ExportError::Empty(why.join("; ")));
     }
     w.insert(
         rep,

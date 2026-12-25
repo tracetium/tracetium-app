@@ -39,9 +39,10 @@ pub fn recoloured(f: &StepFile, rgb: [f64; 3]) -> StepFile {
     if bodies.is_empty() {
         return out;
     }
-    let mut next = f.max_id();
+    // numbers the file does not use; counting on from the highest one could run out of numbers
+    let mut free = (1..).filter(|id| !f.entities.contains_key(id));
     let mut add = |r: Record| {
-        next += 1;
+        let next = free.next().unwrap_or(u64::MAX);
         out.entities.insert(next, r);
         next
     };

@@ -125,8 +125,23 @@ fn cable_items(w: &str, h: &Harness) -> Vec<Item> {
     v
 }
 
+/// What a mechanical part is called in the bill of materials: the name of its STEP file, or the whole path when `files`
+/// (all files of the assembly, as it names them) has another file of that name.
+fn part_value(file: &str, files: &[&str]) -> String {
+    let stem = |f: &str| {
+        let s = Path::new(f).file_stem().unwrap_or_default();
+        s.to_string_lossy().into_owned()
+    };
+    let own = stem(file);
+    match files.iter().any(|f| *f != file && stem(f) == own) {
+        true => file.to_string(),
+        false => own,
+    }
+}
+
 fn plan(doc: &AssemblyDoc) -> Plan {
     let stem = doc.path.file_stem().unwrap_or_default().to_string_lossy();
+    let files: Vec<&str> = doc.assembly().parts().map(|p| p.file.as_str()).collect();
     Plan {
         assembly: doc.assembly().name.clone(),
         stem: doc
@@ -150,11 +165,7 @@ fn plan(doc: &AssemblyDoc) -> Plan {
             .filter_map(|id| doc.assembly().part(id))
             .map(|p| Item {
                 designator: p.designator.clone(),
-                value: Path::new(&p.file)
-                    .file_stem()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .into_owned(),
+                value: part_value(&p.file, &files),
                 parameters: vec![],
             })
             .collect(),
