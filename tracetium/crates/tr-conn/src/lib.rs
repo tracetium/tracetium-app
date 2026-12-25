@@ -29,7 +29,8 @@
 //! Hierarchical scope: a port name (as drawn) on several separate nets names each of them when ports may name nets
 //! (MEASURED); the check for duplicate net names reports them.
 //! `Repeat(name, first, last)` symbols place their sheet once per channel ([`placement`]).
-//! Not yet: buses / harnesses, hidden power pins – reported in `Netlist::unsupported`.
+//! A hidden pin is on the net it names and never on what lies at its place ([`hidden_pins`]).
+//! Not yet: buses / harnesses – reported in `Netlist::unsupported`.
 //!
 //! Licence: MIT OR Apache-2.0.
 
@@ -240,6 +241,9 @@ pub struct Netlist {
     /// read, a sheet that Flat or Global scope does not repeat (QUEUE Q-418). The same sentences are in
     /// `classes.warnings`.
     pub placing_notes: Vec<(u8, String)>,
+    /// The nets that reach one pad only and do not go to the board ([`Options::single_pin_nets`]), each by its first
+    /// pin (designator, pin). Such a net is no second net of its name there ([`same_name::nets_of_one_name`]).
+    pub not_on_board: BTreeSet<(String, String)>,
 }
 
 /// A footprint model (`ModelType=PCBLIB` implementation) of a schematic part.
@@ -331,8 +335,9 @@ pub struct CompiledComponent {
     /// The part objects: (sheet document, component object).
     pub objects: Vec<(String, SchId)>,
     /// (PAD designator, net name) of every pin – the pad of the pin's own designator, or the pads the footprint
-    /// model's pin map gives the pin (one pin may feed several pads). `None`: the pin is alone on a
-    /// net that nothing names, and the project does not allow single pin nets ([`Options::single_pin_nets`]).
+    /// model's pin map gives the pin (one pin may feed several pads). `None`: the pin is on no net, or
+    /// alone on one that is not kept ([`Net::kept_with_one_pin`]) while the project does not allow single pin nets
+    /// ([`Options::single_pin_nets`]).
     pub pins: Vec<(String, Option<String>)>,
     /// Sheet objects behind the component – for changes that go back to the sheets (Q-050).
     pub back: SheetFacts,
@@ -717,6 +722,7 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
     let mut no_erc_nodes: Vec<usize> = Vec::new();
     let mut join: HashMap<String, Vec<usize>> = HashMap::new();
     let mut idents: Vec<(usize, &'static str, String)> = Vec::new();
+    let mut hidden_links = hidden_pins::Links::default();
     let scope = opts.scope.in_use(sheets);
     let by_file: HashMap<String, usize> = sheets
         .iter()
@@ -957,6 +963,7 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
         net_objects.extend(wires.iter().zip(&wnode).map(|(w, n)| (*n, si, w.id)));
         // Q-134: what this placement adds – its pins, identifiers and net labels (for `sole_labels`)
         let (pins_from, idents_from) = (pins.len(), idents.len());
+        hidden_links.sheet_from(ii, idents_from);
         let mut label_nodes: Vec<(usize, SchId, String)> = Vec::new();
         if first_inst_of_sheet.insert(si) {
             for (wi, w) in wires.iter().enumerate() {
@@ -1052,8 +1059,18 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
                     && (o.owner_part <= 0 || o.owner_part == unit)
                     && o.owner_display_mode == c.display_mode
             }) {
+                let by_name = p.hidden && opts.kicad_names.is_none();
+                let hidden_net = hidden_pins::net(sh, p).filter(|_| by_name);
+                if by_name && hidden_net.is_none() {
+                    continue; // on no net, whatever lies at its place (MEASURED)
+                }
                 let n = d.add();
+                if let Some(net) = hidden_net {
+                    names.push((n, power_rank, net.to_string()));
+                    hidden_links.pin(ii, net, n);
+                }
                 match p.checked_pin_end() {
+                    Some(_) if by_name => {}
                     Some(end) => attach(&mut d, n, end, false),
                     None => out_of_range.push(format!("{}: pin {} of {des}", s.doc, p.text)),
                 }
@@ -1516,6 +1533,7 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
         }
     }
     off_sheet_links.join(&mut d);
+    hidden_links.join(&mut d, &idents, scope);
     // R2 bus: a sheet entry / port named like `D[0..7]` carries the signals D0 … D7 between the parent and the child
     // sheet (hierarchical scope), or between all sheets with a port of that name (flat scope) – each element joins the
     // net labels of that name on them (in global scope same-named labels connect anyway)
@@ -1579,7 +1597,7 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
     // scope); a port does name each of them (MEASURED: two nets of one name)
     let raw: HashMap<usize, String> = idents.iter().map(|(n, _, t)| (*n, t.clone())).collect();
     // the project's options: ports name nets when allowed, sheet entries wires without a pin
-    let without_name: HashSet<usize> = idents
+    let mut without_name: HashSet<usize> = idents
         .iter()
         .filter(|(n, kind, _)| match *kind {
             "Port" => !opts.port_names,
@@ -1590,6 +1608,7 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
         })
         .map(|(n, _, _)| *n)
         .collect();
+    without_name.extend(hidden_links.named_by_others(&mut d, &idents));
     let ports: HashSet<usize> = idents
         .iter()
         .filter(|(_, kind, _)| *kind == "Port")
@@ -1662,6 +1681,8 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
     let no_erc_roots: HashSet<usize> = no_erc_nodes.iter().map(|n| d.find(*n)).collect();
     let mut name_of_root: HashMap<usize, String> =
         best.iter().map(|(r, (_, n))| (*r, n.clone())).collect();
+    // nets that go to the board only with a second pad, by their first pin
+    let mut not_kept: HashMap<usize, (String, String)> = HashMap::new();
     for (r, mut ps) in groups {
         ps.sort_by(|a, b| natural(&a.designator, &b.designator).then(natural(&a.pin, &b.pin)));
         ps.dedup_by(|a, b| a.designator == b.designator && a.pin == b.pin);
@@ -1706,19 +1727,26 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
         };
         let identifiers = id_of.remove(&r).unwrap_or_default();
         name_of_root.insert(r, name.clone());
-        nl.nets.push(Net {
+        let net = Net {
             name,
             named,
             pins: ps,
             identifiers,
             no_erc: no_erc_roots.contains(&r),
-        });
+        };
+        if !opts.single_pin_nets && !net.kept_with_one_pin() {
+            let first = (net.pins[0].designator.clone(), net.pins[0].pin.clone());
+            not_kept.insert(r, first);
+        }
+        nl.nets.push(net);
     }
     nl.nets.sort_by(|a, b| a.name.cmp(&b.name));
-    // "Allow Single Pin Nets": every visible pin has a net, one that touches nothing too
+    // "Allow Single Pin Nets": every pin of a net counts, one that touches nothing too
     let every_pin = opts.single_pin_nets && opts.kicad_names.is_none();
     // Q-044: the physical components
     let mut comps: BTreeMap<String, CompiledComponent> = BTreeMap::new();
+    // (designator, pad) → net root
+    let mut pad_root: HashMap<(String, String), usize> = HashMap::new();
     for (des, ii, cid) in placed {
         let s = &sheets[insts[ii].sheet];
         let sh = s.sheet;
@@ -1747,19 +1775,21 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
             .children(c.id)
             .filter(|o| o.kind == SchKind::Pin && sh.child_visible(o))
         {
-            let net = pin_root
+            let root = pin_root
                 .get(&(des.clone(), p.text.clone()))
+                .copied()
                 .filter(|r| {
-                    (every_pin && !p.hidden)
+                    every_pin
                         || touched.contains(r)
                         || pins_in_root.get(r).copied().unwrap_or(0) > 1
-                })
-                .and_then(|r| name_of_root.get(r).cloned());
-            part_pins.extend(
-                pads_of_pin(&map, &p.text)
-                    .into_iter()
-                    .map(|x| (x, net.clone())),
-            );
+                });
+            let net = root.and_then(|r| name_of_root.get(&r).cloned());
+            for pad in pads_of_pin(&map, &p.text) {
+                if let Some(r) = root {
+                    pad_root.entry((des.clone(), pad.clone())).or_insert(r);
+                }
+                part_pins.push((pad, net.clone()));
+            }
         }
         let mut facts = protel::sheet_facts(sh, s.doc, c);
         facts.parts.push(PartFacts {
@@ -1859,28 +1889,31 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
                 .iter()
                 .any(|o| users.get(o).copied().unwrap_or(0) > 1);
     }
-    // single-pin nets that nothing names: not transferred unless the project allows them (counted in pads – one pin
-    // may feed several)
-    if !opts.single_pin_nets {
-        let mut pads_of_net: HashMap<String, usize> = HashMap::new();
+    // single-pin nets that are not kept (`Net::kept_with_one_pin`): not transferred unless the project allows them
+    // (counted in pads – one pin may feed several)
+    if !not_kept.is_empty() {
+        let root = |c: &CompiledComponent, pad: &(String, Option<String>)| {
+            pad.1.as_ref()?;
+            let key = (c.designator.clone(), pad.0.clone());
+            pad_root.get(&key).copied()
+        };
+        let mut pads_of_root: HashMap<usize, usize> = HashMap::new();
         for c in &nl.components {
-            for (_, n) in &c.pins {
-                if let Some(n) = n {
-                    *pads_of_net.entry(n.clone()).or_default() += 1;
-                }
+            for r in c.pins.iter().filter_map(|pad| root(c, pad)) {
+                *pads_of_root.entry(r).or_default() += 1;
             }
         }
-        let kept = nl.nets.iter().filter(|n| n.kept_with_one_pin());
-        let kept: HashSet<&str> = kept.map(|n| n.name.as_str()).collect();
+        not_kept.retain(|r, _| pads_of_root.get(r) == Some(&1));
         for c in &mut nl.components {
-            for (_, n) in &mut c.pins {
-                if n.as_ref()
-                    .is_some_and(|x| pads_of_net.get(x) == Some(&1) && !kept.contains(x.as_str()))
-                {
-                    *n = None;
+            let mut pins = std::mem::take(&mut c.pins);
+            for pad in &mut pins {
+                if root(c, pad).is_some_and(|r| not_kept.contains_key(&r)) {
+                    pad.1 = None;
                 }
             }
+            c.pins = pins;
         }
+        nl.not_on_board = not_kept.into_values().collect();
     }
     for c in &mut nl.components {
         c.pins.sort_by(|a, b| natural(&a.0, &b.0));
@@ -1899,10 +1932,8 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
     }
     for (n, si, object, designator, pads) in pin_objects {
         let r = d.find(n);
-        let hidden = sheets[si].sheet.get(object).is_some_and(|p| p.hidden);
-        let has_net = (every_pin && !hidden)
-            || touched.contains(&r)
-            || pins_in_root.get(&r).copied().unwrap_or(0) > 1;
+        let has_net =
+            every_pin || touched.contains(&r) || pins_in_root.get(&r).copied().unwrap_or(0) > 1;
         let net = has_net.then(|| name_of_root.get(&r).cloned()).flatten();
         nl.links.push(cross::SheetLink {
             doc: sheets[si].doc.to_string(),
@@ -2103,11 +2134,11 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
         nl.classes.warnings.extend(note.clone());
         nl.placing_notes.extend(note.map(|n| (1, n)));
     }
-    nl.classes.warnings.extend(
-        same_name::nets_of_one_name(&nl.nets)
-            .iter()
-            .map(|(name, nets)| same_name::text(name, nets)),
-    );
+    let same_name: Vec<String> = same_name::nets_of_one_name(&nl)
+        .iter()
+        .map(|(name, nets)| same_name::text(name, nets))
+        .collect();
+    nl.classes.warnings.extend(same_name);
     // once for a sheet that is placed more than once
     let mut said = std::collections::HashSet::new();
     out_of_range.retain(|w| said.insert(w.clone()));
@@ -2224,6 +2255,7 @@ pub mod compare;
 pub mod cross;
 pub mod erc;
 mod harness;
+mod hidden_pins;
 pub mod mask;
 pub mod off_sheet;
 pub mod options;
