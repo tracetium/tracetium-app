@@ -40,8 +40,7 @@ pub enum PaletteCmd {
 }
 
 impl PaletteCmd {
-    pub const ALL: [PaletteCmd; 30] = [
-    pub const ALL: [PaletteCmd; 25] = [
+    pub const ALL: [PaletteCmd; 31] = [
         PaletteCmd::OpenProject,
         PaletteCmd::OpenByPath,
         PaletteCmd::Save,
