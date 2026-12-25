@@ -689,4 +689,19 @@ fn a_pour_too_far_from_the_origin_is_named_in_the_answers() {
     let m = r["message"].as_str().unwrap();
     assert!(m.starts_with("[Warning] Repour All"), "{m}");
     assert!(m.contains("1 polygon(s) NOT poured"), "{m}");
+    let far = c.app.modified_polygons(PCB);
+    assert_eq!(far.len(), 1, "it waits in Repour Modified");
+    // back on the board the next change of the pour pours it, and nothing waits any more
+    c.ok(
+        "move_objects",
+        json!({"document": PCB, "ids": [far[0].0], "dx": -1500.0, "dy": 0.0}),
+    );
+    c.ok(
+        "set_polygon_pour",
+        json!({"document": PCB, "ids": [far[0].0], "remove_dead_copper": false}),
+    );
+    let all = polygons(&mut c);
+    let g = all.iter().find(|g| g["id"] == far[0].0).unwrap();
+    assert!(g["copper_area_mm2"].as_f64().unwrap() > 100.0, "{g}");
+    assert!(c.app.modified_polygons(PCB).is_empty());
 }

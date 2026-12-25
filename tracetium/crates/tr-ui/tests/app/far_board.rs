@@ -189,6 +189,26 @@ fn a_board_with_planes_opens_and_says_what_its_connections_do_not_know() {
 }
 
 #[test]
+fn commands_on_a_board_with_planes_and_a_far_shape_do_not_crash() {
+    let mut a = app("plane-commands", |b| {
+        with_plane(b);
+        pour(b, "NEAR", 0.0);
+        b.outline(square(0.0, 1500.0));
+    });
+    a.repour_all(DOC);
+    let line = a.messages.last().unwrap();
+    assert!(line.contains("NEAR (the board shape reaches"), "{line}");
+    a.repour_modified(DOC);
+    let line = a.messages.last().unwrap();
+    assert!(line.contains("NEAR (the board shape reaches"), "{line}");
+    a.design_rule_check(DOC);
+    use tr_ui::OutputKind as K;
+    for kind in [K::Gerber, K::Odb, K::Ipc2581, K::Dxf, K::DocPdf, K::Step] {
+        assert!(!a.generate_outputs(DOC, kind).is_empty(), "{kind:?}");
+    }
+}
+
+#[test]
 fn the_polygon_actions_refuse_a_far_pour_and_name_it() {
     use tr_ui::polyops;
     let mut ids = Vec::new();

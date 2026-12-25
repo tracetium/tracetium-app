@@ -56,6 +56,16 @@ pub fn after_repour(lb: &mut LoadedBoard, set: &[PolygonId], line: String) -> St
     )
 }
 
+/// The pours `ids` were poured again on their own: those that could be are no longer modified.
+pub fn poured(lb: &mut LoadedBoard, ids: &[PolygonId]) {
+    if lb.modified_pours.is_empty() {
+        return;
+    }
+    let left = left_pours(lb.board());
+    lb.modified_pours
+        .retain(|id| !ids.contains(id) || left.contains_key(id));
+}
+
 /// Once per frame after the edits of a board, when pours are poured again on their own: the message about pours that
 /// an edit put (or found) out of range, once for each pour. They wait in Repour Modified.
 pub fn watch(lb: &mut LoadedBoard, auto_repour: bool, busy: bool) -> Option<String> {

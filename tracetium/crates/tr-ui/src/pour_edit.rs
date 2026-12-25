@@ -232,7 +232,9 @@ pub(crate) fn apply(
             repour_in(b, &all);
         }
     });
-    if !auto_repour {
+    if auto_repour {
+        crate::pour_left::poured(lb, ids);
+    } else {
         lb.modified_pours.extend(ids.iter().copied());
     }
 }
@@ -1864,6 +1866,7 @@ pub(crate) fn after_drag(
             let set = repour_set(lb.board(), ids, Rect::EMPTY);
             lb.ed
                 .edit_with("Repour Moved Polygons", |b| repour_in(b, &set));
+            crate::pour_left::poured(lb, &set);
         }
     }
 }

@@ -21637,7 +21637,8 @@ pub fn repour(
     let near = tr_geom::reach::pourable(&view);
     left.extend(near.left);
     let view = near.board;
-    let mut g = tr_geom::model::from_model(&view);
+    // the planes of a board whose shape is out of range cannot be computed; none of its pours is poured either
+    let mut g = tr_geom::model::from_model(&tr_geom::reach::plane_board(&view).0);
     let rule = tr_geom::model::ModelClearance::new(&view);
     let mut vb = tr_model::BoardBuilder::from_board(view.clone().into_owned());
     let mut n = 0;
