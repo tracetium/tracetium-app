@@ -3,6 +3,7 @@
 //! object is tessellated again, which is quick.
 
 use crate::board::{draw_order, scene_of, BoardScene, Only};
+use crate::board_cuts::Cuts;
 use crate::viewcfg::ObjClass;
 use std::collections::BTreeSet;
 use tr_model::{Board, Layer, NetId, Polygon};
@@ -27,7 +28,7 @@ fn part(
 ) -> BoardScene {
     shown
         .and_then(|s| with_pours_of(board, s, only, wanted))
-        .unwrap_or_else(|| scene_of(board, Some(only), &[], None))
+        .unwrap_or_else(|| scene_of(board, Some(only), &[], &Cuts::default(), None))
 }
 
 /// `None` when `shown` does not hold the pours of `board` as they are (one of them is drawn ghosted).
@@ -40,7 +41,7 @@ fn with_pours_of(
     let pours = || board.polygons().iter();
     let skip: Vec<_> = pours().filter(|g| wanted(g)).map(|g| g.id).collect();
     let layers: BTreeSet<Layer> = pours().filter(|g| wanted(g)).map(|g| g.layer).collect();
-    let mut out = scene_of(board, Some(only), &skip, None);
+    let mut out = scene_of(board, Some(only), &skip, &Cuts::default(), None);
     let order = draw_order(board);
     let level = |l: Layer| order.iter().position(|x| *x == l);
     for layer in layers {

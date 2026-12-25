@@ -135,6 +135,7 @@ mod save_after_delete;
 mod save_all;
 mod save_as;
 mod save_as_browse;
+mod scene_rebuild;
 mod sch_clipboard;
 mod select_connected;
 mod select_physical;

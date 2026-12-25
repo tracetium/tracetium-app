@@ -2,6 +2,7 @@
 //! only transforms vertices and hands one mesh per layer to the GPU (egui-wgpu).
 
 use crate::board_cull::{mesh_in, Pieces};
+use crate::board_cuts::Cuts;
 use crate::view::View;
 use crate::PaintStats;
 use egui::epaint::{Mesh, Vertex as EVertex};
@@ -219,7 +220,9 @@ pub fn visible_by_default(l: Layer) -> bool {
     )
 }
 
-struct Tess {
+struct Tess<'a> {
+    /// Areas that need no new cut.
+    cuts: &'a Cuts<'a>,
     pos: Vec<[f64; 2]>,
     idx: Vec<u32>,
     pieces: Pieces,
@@ -227,9 +230,10 @@ struct Tess {
     tmp: Vec<u32>,
 }
 
-impl Tess {
-    fn new() -> Tess {
+impl<'a> Tess<'a> {
+    fn new(cuts: &'a Cuts<'a>) -> Tess<'a> {
         Tess {
+            cuts,
             pos: Vec::new(),
             idx: Vec::new(),
             pieces: Pieces::default(),
@@ -262,11 +266,15 @@ impl Tess {
                 data.extend_from_slice(h);
             }
         }
-        self.ec.earcut(data.iter().copied(), &hi, &mut self.tmp);
         let b = self.pos.len() as u32;
+        if let Some((cut, first)) = self.cuts.find(&data, &hi) {
+            self.idx.extend(cut.iter().map(|i| i - first + b));
+        } else {
+            self.ec.earcut(data.iter().copied(), &hi, &mut self.tmp);
+            self.idx.extend(self.tmp.iter().map(|i| b + i));
+        }
         self.pos.extend_from_slice(&data);
-        self.idx.extend(self.tmp.iter().map(|i| b + i));
-        self.pieces.close(&self.pos, &self.idx);
+        self.pieces.close_with_holes(&self.pos, &self.idx, &hi);
     }
     fn circle(&mut self, c: Point, r: f64) {
         let n = 20;
@@ -382,7 +390,7 @@ pub(crate) fn pad_outline(shape: &PadShape, at: Point, rot: f64) -> Vec<[f64; 2]
 
 /// Tessellate the whole board.
 pub fn build_scene(board: &Board) -> BoardScene {
-    scene_of(board, None, &[], None)
+    scene_of(board, None, &[], &Cuts::default(), None)
 }
 
 /// Share of its colour a ghosted pour is drawn with ([`paint_ghosts`]).
@@ -394,14 +402,36 @@ pub fn build_scene_ghosted(
     board: &Board,
     ghost: &[tr_model::PolygonId],
 ) -> (BoardScene, Vec<LayerMesh>) {
-    let scene = scene_of(board, None, ghost, None);
+    with_cuts(board, ghost, &Cuts::default())
+}
+
+/// [`build_scene_ghosted`] after an edit: areas of copper that are the same in the scene before it (`shown`, and its
+/// ghosted pours `ghosts`) are not cut into triangles again. The result is the same as without them.
+pub fn rebuild_scene(
+    board: &Board,
+    ghost: &[tr_model::PolygonId],
+    shown: &BoardScene,
+    ghosts: &[LayerMesh],
+) -> (BoardScene, Vec<LayerMesh>) {
+    use crate::viewcfg::ObjClass::{Polygons, Regions};
+    let areas = |m: &&LayerMesh| matches!(m.kind, Some(Polygons | Regions));
+    let cuts = Cuts::of(shown.layers.iter().filter(areas).chain(ghosts));
+    with_cuts(board, ghost, &cuts)
+}
+
+fn with_cuts(
+    board: &Board,
+    ghost: &[tr_model::PolygonId],
+    cuts: &Cuts,
+) -> (BoardScene, Vec<LayerMesh>) {
+    let scene = scene_of(board, None, ghost, cuts, None);
     let n = board.copper_count();
     let mut meshes = Vec::new();
     for id in ghost {
         let Some(p) = board.polygon(*id) else {
             continue;
         };
-        let mut t = Tess::new();
+        let mut t = Tess::new(cuts);
         for s in p.fill.iter().flatten() {
             let (o, h) = shape_pts(s);
             t.polygon(&o, &h);
@@ -441,14 +471,14 @@ pub fn build_net_scene(
     board: &Board,
     nets: &std::collections::BTreeSet<tr_model::NetId>,
 ) -> BoardScene {
-    scene_of(board, Some(Only::Nets(nets)), &[], None)
+    scene_of(board, Some(Only::Nets(nets)), &[], &Cuts::default(), None)
 }
 
 /// Tessellate only the objects in `ids` (raw object ids) and the primitives of the components in `ids` – the bright
 /// copy drawn over the dimmed board while a Find Similar Objects / Filter result is masked or dimmed (QUEUE Q-097).
 /// No outline, texts or dimensions.
 pub fn build_id_scene(board: &Board, ids: &std::collections::BTreeSet<u64>) -> BoardScene {
-    scene_of(board, Some(Only::Ids(ids)), &[], None)
+    scene_of(board, Some(Only::Ids(ids)), &[], &Cuts::default(), None)
 }
 
 /// What a partial scene keeps.
@@ -558,6 +588,7 @@ pub(crate) fn scene_of(
     board: &Board,
     only: Option<Only>,
     skip_fills: &[tr_model::PolygonId],
+    cuts: &Cuts,
     mut trace: Option<&mut SceneTrace>,
 ) -> BoardScene {
     // `drew!(before, id)`: the object `id` added triangles since the index count `before`
@@ -581,7 +612,7 @@ pub(crate) fn scene_of(
     let all = only.is_none();
     let n = board.copper_count();
     let order = draw_order(board);
-    let mut t = Tess::new();
+    let mut t = Tess::new(cuts);
     let mut layers = Vec::new();
     let mut placeholders: Vec<BoardPlaceholder> = Vec::new();
     let mut prims = 0usize;

@@ -40,13 +40,13 @@ impl LoadedBoard {
         }
     }
     fn rebuild_scene(&mut self) {
-        if self.ghost.is_empty() {
-            self.scene = tr_render::board::build_scene(&self.ed.board);
-            self.ghost_meshes.clear();
-        } else {
-            (self.scene, self.ghost_meshes) =
-                tr_render::board::build_scene_ghosted(&self.ed.board, &self.ghost);
-        }
+        // pours the edit left alone keep their triangles: cutting a large one again takes seconds
+        (self.scene, self.ghost_meshes) = tr_render::board::rebuild_scene(
+            &self.ed.board,
+            &self.ghost,
+            &self.scene,
+            &self.ghost_meshes,
+        );
         self.scene_rev = self.ed.revision;
     }
     /// Say which pours are drawn ghosted from now on (an empty list = none); the scene follows at once.

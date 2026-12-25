@@ -18,6 +18,8 @@
 //!   first move after an edit does once, a move, and the frame with the net of the pour bright
 //! - highlight, masked result: the bright copy of the poured net (Ctrl + click, or the pointer) and of the pour (Find
 //!   Similar Objects), made once
+//! - after an edit …: the scene again after one object moved that leaves the pour alone, all of it anew and with the
+//!   pour of the scene before
 //! - save: the whole file again after one object moved
 //! - rule check: Tools › Design Rule Check with its default options
 use egui::{Context, LayerId, Painter, Pos2};
@@ -281,6 +283,16 @@ fn pointer_rows(table: &Table, n: usize, b: &Board, view: &View) {
     let ids = b.polygons().iter().map(|g| g.id.0).collect();
     let (t, _) = Times::of(|| board_part::id_scene(&b, Some(&scene), &ids));
     table.row(n, "masked result, new", &t);
+    let mut e = BoardBuilder::from_board(b.clone());
+    e.translate(b.texts().iter().next().unwrap().id, Point::new(mil(1.0), 0));
+    let edited = e.build();
+    let (t, anew) = Times::of(|| tr_render::board::build_scene(&edited));
+    table.row(n, "after an edit, all anew", &t);
+    let (t, kept) = Times::of(|| tr_render::board::rebuild_scene(&edited, &[], &scene, &[]).0);
+    table.row(n, "after an edit", &t);
+    for (a, k) in anew.layers.iter().zip(&kept.layers) {
+        assert!(a.pos == k.pos && a.idx == k.idx);
+    }
     let ctx = context();
     let mut triangles = [0; 2];
     for (k, step) in ["whole view, poured", "the same, net bright"]

@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use tr_model::units::{mil, Point, Rect};
 use tr_model::{Board, BoardBuilder, Contour, Layer, NetId, ObjectId, PadShape, Shape};
 use tr_render::board::{
-    build_id_scene, build_net_scene, build_scene, build_scene_ghosted, BoardScene,
+    build_id_scene, build_net_scene, build_scene, build_scene_ghosted, rebuild_scene, BoardScene,
 };
 use tr_render::board_hover::HoverIndex;
 use tr_render::board_part::{id_scene, net_scene};
@@ -152,4 +152,38 @@ fn a_scene_without_all_pours_is_not_used() {
     let nets = [m.nets[0]].into();
     let fresh = meshes(&build_net_scene(&m.board, &nets));
     assert_eq!(meshes(&net_scene(&m.board, Some(&without), &nets)), fresh);
+}
+
+/// The first and the last triangle of the pours on the bottom (drawn first: of equal areas the first one is taken).
+fn ends(s: &mut BoardScene) -> [&mut [u32]; 2] {
+    let kind = Some(tr_render::viewcfg::ObjClass::Polygons);
+    let mut on = s.layers.iter_mut();
+    let mesh = on.find(|l| l.layer == BOTTOM && l.kind == kind).unwrap();
+    let last = mesh.idx.len() - 3;
+    let (a, b) = mesh.idx.split_at_mut(last);
+    [&mut a[..3], b]
+}
+
+/// The scene before the edit is marked: the corners of two triangles are named in another order. The mark is in the
+/// new scene where an area was taken over, and gone where it was cut again.
+#[test]
+fn only_an_area_with_every_corner_the_same_is_not_cut_again() {
+    let m = board();
+    let mut shown = build_scene(&m.board);
+    ends(&mut shown).into_iter().for_each(|t| t.rotate_left(1));
+    let mut unchanged = rebuild_scene(&m.board, &[], &shown, &[]).0;
+    assert_eq!(ends(&mut unchanged), ends(&mut shown));
+
+    let mut e = BoardBuilder::from_board(m.board.clone());
+    let mut pours = m.board.polygons().iter();
+    let first = pours.find(|g| g.layer == BOTTOM).unwrap().id;
+    let fill = e.polygon_mut(first).unwrap().fill.as_mut().unwrap();
+    fill[0].holes[0] = area(180.0, 180.0, 220.0, 221.0);
+    let edited = e.build();
+    let mut fresh = build_scene(&edited);
+    let mut kept = rebuild_scene(&edited, &[], &shown, &[]).0;
+    assert_eq!(ends(&mut kept)[0], ends(&mut fresh)[0]);
+    let last = ends(&mut kept)[1].to_vec();
+    assert_eq!(last, ends(&mut shown)[1]);
+    assert_ne!(last, ends(&mut fresh)[1]);
 }
