@@ -11,6 +11,7 @@ use tr_ui::TracetiumApp;
 mod off_sheet;
 mod params;
 use params::set_parameter;
+mod line_ends;
 mod text_frame;
 mod title_block;
 
@@ -680,14 +681,7 @@ fn sch_object(sheet: &Sheet, o: &SchObject) -> Value {
             "line_width".into(),
             json!(DRAW_WIDTHS[usize::from(o.line_width.min(3))]),
         );
-        let ends = tr_render::line_ends::stored(o);
-        for (key, end) in ["start_shape", "end_shape"].into_iter().zip(ends) {
-            if let Some(e) = end {
-                m.insert(key.into(), json!(LINE_ENDS[e as usize]));
-                let size = tr_render::line_ends::size(o);
-                m.insert("shape_size".into(), json!(DRAW_WIDTHS[usize::from(size)]));
-            }
-        }
+        line_ends::describe(o, &mut m);
         if !matches!(o.kind, SchKind::Polyline | SchKind::Arc) {
             m.insert("filled".into(), json!(o.solid));
         }
@@ -2351,50 +2345,6 @@ enum Draw {
 
 /// The names of the four line widths of a sheet drawing, as Properties lists them.
 const DRAW_WIDTHS: [&str; 4] = ["smallest", "small", "medium", "large"];
-/// Names of the line end shapes by stored value.
-const LINE_ENDS: [&str; 7] = [
-    "none",
-    "arrow",
-    "solid_arrow",
-    "tail",
-    "solid_tail",
-    "circle",
-    "square",
-];
-
-/// The value of the word argument `key` in `names`; `None` = not given.
-fn draw_word(args: &Value, key: &str, names: &[&str]) -> Result<Option<usize>, ToolError> {
-    let Some(w) = args.get(key).and_then(Value::as_str) else {
-        return Ok(None);
-    };
-    let i = names.iter().position(|n| n.eq_ignore_ascii_case(w));
-    i.map(Some).ok_or_else(|| {
-        ToolError::new(
-            "invalid",
-            format!("{key} {w:?} is not one of {}", names.join(", ")),
-        )
-    })
-}
-
-/// The keys of the end shapes a draw_line call asks for, as the reference stores them (0 = no key).
-fn line_end_keys(args: &Value) -> Result<Vec<(&'static str, usize)>, ToolError> {
-    let start = draw_word(args, "start_shape", &LINE_ENDS)?.unwrap_or(0);
-    let end = draw_word(args, "end_shape", &LINE_ENDS)?.unwrap_or(0);
-    let size = draw_word(args, "shape_size", &DRAW_WIDTHS)?;
-    if size.is_some() && start == 0 && end == 0 {
-        return Err(ToolError::new(
-            "invalid",
-            "shape_size needs a start_shape or an end_shape",
-        ));
-    }
-    let mut keys = vec![
-        ("StartLineShape", start),
-        ("EndLineShape", end),
-        ("LineShapeSize", size.unwrap_or(0)),
-    ];
-    keys.retain(|k| k.1 != 0);
-    Ok(keys)
-}
 
 /// A length argument of a sheet drawing (mil, > 0) as the canvas tools store it.
 fn draw_len(args: &Value, key: &str) -> Result<tr_model::Coord, ToolError> {
@@ -2422,10 +2372,10 @@ fn draw_shape(app: &mut TracetiumApp, args: &Value, kind: Draw) -> ToolResult {
         Draw::Arc => (4, "arc"),
     };
     let mut d = app.sheet_defaults.clone();
-    if let Some(i) = draw_word(args, "line_width", &DRAW_WIDTHS)? {
+    if let Some(i) = line_ends::word(args, "line_width", &DRAW_WIDTHS)? {
         d.draw_width[k] = i as u8;
     }
-    let ends = line_end_keys(args)?;
+    let ends = line_ends::keys(args)?;
     if let Some(f) = args.get("filled").and_then(Value::as_bool) {
         if (1..=3).contains(&k) {
             d.draw_solid[k - 1] = f;

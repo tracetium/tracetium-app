@@ -71,7 +71,8 @@ pub fn reach(o: &SchObject) -> Coord {
     if stored(o) == [None, None] {
         0
     } else {
-        4 * unit(o)
+        // the farthest corner is the base of the solid arrow: (4, 2) units away, 4.47
+        5 * unit(o)
     }
 }
 
