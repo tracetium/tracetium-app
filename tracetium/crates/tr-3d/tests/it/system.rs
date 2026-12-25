@@ -100,6 +100,15 @@ fn part(name: &str, file: &str, model: &StepFile, transform: Transform) -> Syste
     }
 }
 
+/// The model without the styles that colour its bodies.
+fn uncoloured(mut f: StepFile) -> StepFile {
+    let styles = "MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION";
+    f.entities
+        .retain(|_, r| !r.is("STYLED_ITEM") && !r.is(styles));
+    assert!(style::item_colours(&f).is_empty());
+    f
+}
+
 /// `a` and `b` side by side in one file, each a root product of its own.
 fn two_roots(a: &StepFile, b: &StepFile) -> StepFile {
     let mut f = a.clone();
@@ -293,7 +302,10 @@ fn every_root_product_of_a_mechanical_part_is_in_the_file() {
 fn a_part_has_the_colour_the_assembly_gives_it() {
     let red = [1.0, 0.25, 0.0];
     for (what, model) in [
-        ("without colours", synth::box_part(10.0, 5.0, 2.0)),
+        (
+            "without colours",
+            uncoloured(synth::box_part(10.0, 5.0, 2.0)),
+        ),
         ("with colours", synth::chip_0603()),
     ] {
         let id = Transform::IDENTITY;
@@ -394,4 +406,29 @@ fn a_model_with_the_highest_record_number_is_recoloured() {
     let body = &scene::bodies(&f)[0];
     let colours = style::item_colours(&f);
     assert_eq!(colours.get(&body.item), Some(&[1.0, 0.0, 0.0]));
+}
+
+/// A colour does not hide damage: with any one record missing, the painted part is taken or refused as the plain one.
+#[test]
+fn a_damaged_part_is_refused_with_a_colour_as_without() {
+    let whole = uncoloured(synth::box_part(1.0, 1.0, 1.0));
+    let id = Transform::IDENTITY;
+    let good = synth::cylinder_part(1.0, 1.0);
+    let mut refused = 0;
+    for gone in whole.entities.keys() {
+        let mut model = whole.clone();
+        model.entities.remove(gone);
+        let mut painted = part("Red", "x.step", &model, id);
+        painted.colour = Some([1.0, 0.0, 0.0]);
+        let parts = vec![
+            part("Plain", "x.step", &model, id),
+            painted,
+            part("Good", "good.step", &good, id),
+        ];
+        let (_, rep) = export_with(vec![], &[], parts);
+        let ok: Vec<bool> = rep.parts.iter().map(|p| p.is_ok()).collect();
+        assert_eq!(ok[0], ok[1], "without #{gone}: {:?}", rep.parts);
+        refused += usize::from(!ok[0]);
+    }
+    assert!(refused > 30, "{refused} of {}", whole.entities.len());
 }

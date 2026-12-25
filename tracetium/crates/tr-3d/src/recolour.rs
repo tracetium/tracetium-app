@@ -2,7 +2,7 @@
 //!
 //! Licence: MIT OR Apache-2.0.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 use crate::assembly::{find_roots, rep_context_in};
 use crate::p21::{Param, Record, StepFile};
@@ -39,8 +39,15 @@ pub fn recoloured(f: &StepFile, rgb: [f64; 3]) -> StepFile {
     if bodies.is_empty() {
         return out;
     }
-    // numbers the file does not use; counting on from the highest one could run out of numbers
-    let mut free = (1..).filter(|id| !f.entities.contains_key(id));
+    // Numbers the file neither has nor refers to: a reference to a missing record must stay one, else a damaged shape
+    // would pass for a sound one. Counting on from the highest number could run out of numbers.
+    let mut used: HashSet<u64> = f.entities.keys().copied().collect();
+    for r in f.entities.values() {
+        r.for_each_ref(&mut |id| {
+            used.insert(id);
+        });
+    }
+    let mut free = (1..).filter(|id| !used.contains(id));
     let mut add = |r: Record| {
         let next = free.next().unwrap_or(u64::MAX);
         out.entities.insert(next, r);
