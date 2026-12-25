@@ -327,7 +327,7 @@ pub fn diff_ordinal(ty: DiffType, class: Option<ClassKind>) -> Option<u32> {
 }
 
 /// The modification type Change Net Name.
-pub(crate) const ECO_CHANGE_NET_NAME: u32 = 14;
+pub(crate) const ECO_CHANGE_NET_NAME: u32 = 15;
 
 /// Modification type (ordinal) of a board row; `None` = always generated.
 pub fn eco_ordinal(k: &ChangeKind) -> Option<u32> {
@@ -339,11 +339,11 @@ pub fn eco_ordinal(k: &ChangeKind) -> Option<u32> {
         ChangeKind::ChangeComment { .. } => 10,
         ChangeKind::ChangeParameters { .. } => 40,
         ChangeKind::UpdateLink { .. } => return None,
-        ChangeKind::AddNet { .. } => 15,
-        ChangeKind::RemoveNet { .. } => 6,
+        ChangeKind::AddNet { .. } => 16,
+        ChangeKind::RemoveNet { .. } => 7,
         ChangeKind::ChangeNetName { .. } => ECO_CHANGE_NET_NAME,
-        ChangeKind::AddPinToNet { .. } => 16,
-        ChangeKind::RemovePinFromNet { .. } => 1,
+        ChangeKind::AddPinToNet { .. } => 17,
+        ChangeKind::RemovePinFromNet { .. } => 2,
         ChangeKind::AddClass { kind, .. } => match kind {
             ClassKind::Component => 27,
             ClassKind::Net => 28,

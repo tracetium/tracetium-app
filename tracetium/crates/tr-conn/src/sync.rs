@@ -1113,7 +1113,7 @@ pub fn diff(design: &Netlist, board: &Board, opts: &SyncOptions) -> ChangeList {
     rule_rows(design, board, &mut kinds);
     // ECO Generation (Q-104): ignored modification types never reach the list
     let left_out = if opts.eco_filter {
-        crate::net_renames::leave_out(&mut kinds, opts)
+        crate::net_renames::leave_out(&mut kinds, opts, board)
     } else {
         BTreeMap::new()
     };

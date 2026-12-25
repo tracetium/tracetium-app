@@ -72,11 +72,12 @@ pub(crate) fn pin_swaps(
 pub(crate) fn leave_out(
     kinds: &mut Vec<(ChangeKind, Option<Probe>)>,
     opts: &SyncOptions,
+    board: &tr_model::Board,
 ) -> BTreeMap<String, String> {
     let ignored = "is ignored (Project Options › ECO Generation)";
     let mut nets = BTreeMap::new();
     kinds.retain(|(k, _)| {
-        let keep = opts.eco_allowed(k);
+        let keep = opts.eco_allowed(k, board);
         match k {
             ChangeKind::ChangeNetName { from, to, .. } if !keep => {
                 nets.insert(
