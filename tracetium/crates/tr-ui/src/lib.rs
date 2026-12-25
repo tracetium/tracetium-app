@@ -17676,15 +17676,13 @@ impl Viewer<'_> {
                         // Q-110: a press-drag on a linear guide (nothing else under it) moves it across
                         begin_guide_drag(ui, doc, lb.board(), gi, start, sel);
                         dims_map.remove(doc);
-                    } else if (tr_render::board_pick::polygon_at(lb.board(), start, &vis)
+                    } else if tr_render::board_pick::polygon_at(lb.board(), start, &vis)
                         .is_some_and(|pid| sel.contains(&pid.into()))
-                        || tr_render::board_pick::body_areas_at(lb.board(), start, &vis)
-                            .iter()
-                            .any(|id| sel.contains(id)))
                         && lb.ed.locked_objects(sel).is_empty()
                     {
                         // Q-043 spec §4.2: a press-drag inside a SELECTED polygon pour (away from its handles and
-                        // edges) or free 3D body (Q-473) moves the selection; Space / Shift+Space, X, Y, L turn the pours on the way
+                        // edges) moves the selection; Space / Shift+Space, X, Y, L turn the pours on the way. The area of a
+                        // selected free 3D body draws the frame: the body cannot be moved (Q-473)
                         let (mdims, _) = movable_dims(
                             lb.board(),
                             &project::dims_valid(dims_map, doc, lb.board().dimensions().len()),

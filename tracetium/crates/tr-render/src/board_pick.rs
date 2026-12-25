@@ -489,12 +489,6 @@ fn bodies_around(
     free_bodies(board, p, 0, visible, &|ring| in_ring(p, ring))
 }
 
-/// The free 3D bodies `p` lies in, smallest first.
-pub fn body_areas_at(board: &Board, p: Point, visible: &dyn Fn(Layer) -> bool) -> Vec<ObjectId> {
-    let found = bodies_around(board, p, visible);
-    found.into_iter().map(|x| x.1).collect()
-}
-
 /// The areas `p` lies in, smallest first: polygon pours and free 3D bodies (Q-473). An enclosure covers the whole board
 /// as a pour does, so both are taken only where nothing else is under the pointer.
 pub fn areas_at(board: &Board, p: Point, visible: &dyn Fn(Layer) -> bool) -> Vec<ObjectId> {

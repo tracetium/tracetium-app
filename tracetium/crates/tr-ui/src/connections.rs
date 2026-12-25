@@ -914,8 +914,9 @@ pub(crate) fn pads_stay_message(ed: &tr_edit::BoardEditor, sel: &[ObjectId]) -> 
         ));
     }
     if bodies > 0 {
+        let word = if bodies == 1 { "body" } else { "bodies" };
         parts.push(format!(
-            "{bodies} free 3D body(s) not moved – moving a 3D body without a component is not supported yet"
+            "{bodies} free 3D {word} not moved – moving a 3D body without a component is not supported yet"
         ));
     }
     (!parts.is_empty()).then(|| parts.join("; "))

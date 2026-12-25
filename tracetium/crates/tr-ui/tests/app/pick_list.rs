@@ -460,9 +460,40 @@ fn a_body_over_the_whole_board_hides_nothing_in_it() {
     let p = h.state_mut().project.as_mut().unwrap();
     p.board_selection.insert(PCB.into(), vec![body, bottom]);
     h.run();
-    drag(&mut h, at(-120.0, 120.0), at(-60.0, 120.0));
+    drag(&mut h, at(0.0, 60.0), at(60.0, 60.0));
     assert_eq!(place(&mut h), home);
     assert_eq!(steps(&mut h), before + 1);
     let said = h.state().messages.join("\n");
-    assert!(said.contains("1 free 3D body(s) not moved"), "{said}");
+    assert!(said.contains("1 free 3D body not moved"), "{said}");
+}
+
+/// Where no pour lies under the pointer a click on bare board selects the enclosure; a frame drawn from there still
+/// selects what it surrounds.
+#[test]
+fn a_frame_can_be_drawn_inside_a_selected_enclosure() {
+    let mut h = harness("frame");
+    let body = enclosure(&mut h);
+    let tracks = two_tracks(&mut h);
+    let p = h.state_mut().project.as_mut().unwrap();
+    p.board_editor(PCB).unwrap().edit_with("test", |b| {
+        let pours: Vec<_> = b.board().polygons().iter().map(|g| g.id).collect();
+        for g in pours {
+            b.remove(g).unwrap();
+        }
+    });
+    h.run();
+    let steps = |h: &Harness<'static, TracetiumApp>| {
+        let p = h.state().project.as_ref().unwrap();
+        p.boards[PCB].as_ref().unwrap().ed.undo_depth()
+    };
+    let before = steps(&h);
+    click(&mut h, at(-120.0, 120.0));
+    assert_eq!(sel(&h), [body]);
+    drag(&mut h, at(-120.0, 120.0), at(120.0, -120.0));
+    let mut got = sel(&h);
+    got.sort_by_key(|i| i.0);
+    assert_eq!(got, tracks);
+    assert_eq!(steps(&h), before, "nothing moved");
+    let said = h.state().messages.join("\n");
+    assert!(!said.contains("not moved"), "{said}");
 }
