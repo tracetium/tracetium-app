@@ -449,7 +449,11 @@ pub fn read_schlib_reported(bytes: &[u8]) -> crate::Result<(Vec<LibComponent>, V
     };
     let pictures = stream("/Storage");
     let head = stream("/FileHeader");
-    let fonts = SchFont::table_from(&records::parse_props(head.get(4..).unwrap_or(&[])));
+    let head = records::parse_props(head.get(4..).unwrap_or(&[]));
+    let fonts = font_table(&head).unwrap_or_else(|e| {
+        notes.push(format!("/FileHeader: the font table is left out: {e}"));
+        Vec::new()
+    });
     let fonts = std::sync::Arc::new(fonts);
     for s in datas {
         let storage = s.trim_end_matches("/Data");
@@ -758,7 +762,7 @@ pub fn write_schlib_component_with(
     let mut objects = objects.to_vec();
     if let Some((_, d)) = streams.iter_mut().find(|(n, _)| n == "/FileHeader") {
         let mut h = records::parse_props(d.get(4..).unwrap_or(&[]));
-        if put_fonts(&mut h, extras.fonts, &mut objects) {
+        if put_fonts(&mut h, extras.fonts, &mut objects)? {
             *d = records::write_text_record(&h);
         }
     }
@@ -801,8 +805,11 @@ pub fn write_schlib_component_with(
 
 /// Give the edited `objects` the rows of the library's font table (in its file header `h`) for their font numbers,
 /// which count in `fonts`. A font the library lacks is added behind its last one; `true` when there was one.
-fn put_fonts(h: &mut Props, fonts: &[SchFont], objects: &mut [LibEdit]) -> bool {
-    let mut table = SchFont::table_from(h);
+fn put_fonts(h: &mut Props, fonts: &[SchFont], objects: &mut [LibEdit]) -> crate::Result<bool> {
+    if fonts.is_empty() {
+        return Ok(false);
+    }
+    let mut table = font_table(h)?;
     let old = table.len();
     for o in objects.iter_mut().filter(|o| !o.untouched) {
         for (_, v) in o.props.0.iter_mut().filter(|(k, _)| is_font_key(k)) {
@@ -825,7 +832,7 @@ fn put_fonts(h: &mut Props, fonts: &[SchFont], objects: &mut [LibEdit]) -> bool 
         }
     }
     if table.len() == old {
-        return false;
+        return Ok(false);
     }
     let mut keys = Props::default();
     keys.set("FontIdCount", old.to_string());
@@ -845,7 +852,14 @@ fn put_fonts(h: &mut Props, fonts: &[SchFont], objects: &mut [LibEdit]) -> bool 
     let at = at.map_or(h.0.len(), |i| i + 1);
     h.0.splice(at..at, rows);
     h.set("FontIdCount", table.len().to_string());
-    true
+    Ok(true)
+}
+
+/// The font table in a library's file header `h`. Every font has keys of its own: a count above the number of keys is
+/// damaged.
+fn font_table(h: &Props) -> crate::Result<Vec<SchFont>> {
+    crate::schdoc::count_key(0, h, "FontIdCount", h.0.len())?;
+    Ok(SchFont::table_from(h))
 }
 
 /// The keys of a font table, each followed by the number of its font.

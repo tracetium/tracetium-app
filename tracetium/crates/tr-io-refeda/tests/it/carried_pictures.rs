@@ -302,6 +302,42 @@ fn a_library_takes_fonts_and_pictures() {
     assert_eq!(des.unwrap().props.get("FontID"), Some("2"));
 }
 
+#[test]
+fn a_damaged_font_count_of_a_library_is_reported() {
+    let d = folder("fontcount");
+    let path = d.join("a.SchLib");
+    tr_io_refeda::sample::write_sample_project(&d).unwrap();
+    std::fs::copy(d.join("Sample.SchLib"), &path).unwrap();
+    let mut head = stream(&std::fs::read(&path).unwrap(), "/FileHeader");
+    let at = head
+        .windows(13)
+        .position(|w| w == b"FontIdCount=1")
+        .unwrap();
+    head.splice(at + 12..at + 13, *b"2000000000");
+    let len = (head.len() - 4) as u32;
+    head[..4].copy_from_slice(&len.to_le_bytes());
+    let mut c = cfb::open_rw(&path).unwrap();
+    std::io::Write::write_all(&mut c.create_stream("/FileHeader").unwrap(), &head).unwrap();
+    drop(c);
+
+    let bytes = std::fs::read(&path).unwrap();
+    let (parts, notes) = schlib::read_schlib_reported(&bytes).unwrap();
+    assert!(notes.iter().any(|n| n.contains("font table")), "{notes:?}");
+    assert!(parts[0].objects[0].fonts.as_ref().unwrap().is_empty());
+    // a font the table cannot take: the file stays as it is
+    let edits: Vec<LibEdit> = (parts[0].objects.iter().enumerate())
+        .map(|(k, o)| LibEdit {
+            props: o.props.clone(),
+            record: Some(k),
+            untouched: true,
+        })
+        .collect();
+    let fonts = [font("Arial", 14)];
+    let extras = extras_of(&fonts);
+    schlib::write_schlib_component_with(&bytes, &parts[0], &edits, &extras, &path).unwrap_err();
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+}
+
 fn extras_of(fonts: &[SchFont]) -> LibExtras<'_> {
     LibExtras {
         fonts,
