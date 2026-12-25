@@ -1283,8 +1283,12 @@ pub fn write_violations_pcbdoc(path: &Path) -> std::io::Result<()> {
         track(top, 0x000c, net("THIN"), 1100.0, 100.0, 1300.0, 100.0, 4.0),
         // routing layers: the rule allows the top layer only
         track(bottom, 0x000c, net("LOW"), 100.0, 250.0, 400.0, 250.0, 10.0),
-        // keep-out track (keep-out layer + keep-out flag), 2 mil from pad K1
-        track(keepout, 0x020c, NONE, 650.0, 400.0, 650.0, 500.0, 10.0),
+        // keep-out track (keep-out layer + keep-out flag, everything restricted), 2 mil from pad K1
+        {
+            let mut r = track(keepout, 0x020c, NONE, 650.0, 400.0, 650.0, 500.0, 10.0);
+            r[5 + crate::pcbdoc::TRACK_KEEPOUT_MASK] = tr_model::PrimFlags::KEEPOUT_ALL;
+            r
+        },
         // three sides around the thermal pad T1: the pour's clearance to them cuts three of its four spokes
         track(top, 0x000c, net("CUT"), 1100.0, 800.0, 1100.0, 900.0, 10.0),
         track(top, 0x000c, net("CUT"), 1200.0, 800.0, 1200.0, 900.0, 10.0),

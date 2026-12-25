@@ -21,6 +21,34 @@ pub struct PrimFlags {
     /// track carrying a polygon index – border 0x000E, hatch 0x000C; N-051, measured). Since Q-121; old JSON: false.
     #[serde(default)]
     pub pour_outline: bool,
+    /// Kinds of objects a keep-out lets through ([`PrimFlags::KEEPOUT_VIA`] …; 0 = it forbids everything, as in old
+    /// JSON). The file stores the opposite, the forbidden kinds: [`PrimFlags::keepout_restrictions`].
+    #[serde(default, skip_serializing_if = "forbids_all")]
+    pub keepout_allows: u8,
+}
+
+fn forbids_all(allows: &u8) -> bool {
+    *allows == 0
+}
+
+/// The boxes "Keepout Restrictions" of the reference tool with the bits of its files (measured).
+impl PrimFlags {
+    pub const KEEPOUT_VIA: u8 = 1;
+    /// Tracks and arcs.
+    pub const KEEPOUT_TRACK: u8 = 2;
+    /// Fills, regions, texts and poured polygons.
+    pub const KEEPOUT_COPPER: u8 = 4;
+    pub const KEEPOUT_SMD_PAD: u8 = 8;
+    pub const KEEPOUT_TH_PAD: u8 = 16;
+    pub const KEEPOUT_ALL: u8 = 31;
+
+    /// The forbidden kinds as the file stores them.
+    pub fn keepout_restrictions(&self) -> u8 {
+        Self::KEEPOUT_ALL & !self.keepout_allows
+    }
+    pub fn set_keepout_restrictions(&mut self, mask: u8) {
+        self.keepout_allows = Self::KEEPOUT_ALL & !mask;
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

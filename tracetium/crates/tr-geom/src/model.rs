@@ -2067,7 +2067,8 @@ pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) 
     // Keep-Out layer restrict every copper layer, copper primitives with the
     // keep-out flag their own layer), grown by the clearance rule between the
     // pour and the keep-out object (main's R3 RefEDA DRC finding 1, §6v)
-    for (s, kind, comp) in keepout_prims(b, p.layer) {
+    let solid = matches!(p.settings.fill, tr_model::PourFill::Solid);
+    for (s, kind, comp) in keepout_prims(b, p.layer, solid) {
         let gap = keepout_gap(b, p, kind, comp);
         cut.push(boolean::inflated(&s, gap + slack, tol, true));
     }
@@ -2131,65 +2132,42 @@ pub fn is_keepout_prim(b: &Board, id: ObjectId) -> bool {
     false
 }
 
-/// Keep-out primitives restricting copper layer `on`: (shape, rule-query
-/// kind, component).
+/// Bits per [`KIND_NAMES`] code of the copper a keep-out primitive forbids. The restrictions of a keep-out on a net and
+/// of a region on the Keep-Out layer were not measured: such keep-outs forbid everything.
+fn forbidden_kinds(layer: Layer, flags: &tr_model::PrimFlags, on_net: bool, region: bool) -> u16 {
+    use tr_model::PrimFlags as F;
+    if on_net || (region && layer == Layer::KeepOut) {
+        return u16::MAX;
+    }
+    let mask = flags.keepout_restrictions();
+    if mask == F::KEEPOUT_ALL {
+        return u16::MAX;
+    }
+    [
+        (F::KEEPOUT_TH_PAD, 1 << 1),
+        (F::KEEPOUT_SMD_PAD, 1 << 2),
+        (F::KEEPOUT_VIA, 1 << 3),
+        (F::KEEPOUT_TRACK, 1 << 4 | 1 << 5),
+        (F::KEEPOUT_COPPER, 1 << 6 | 1 << 7 | 1 << POUR | 1 << 9),
+    ]
+    .iter()
+    .filter(|(bit, _)| mask & bit != 0)
+    .fold(0, |all, (_, kinds)| all | kinds)
+}
+
+/// Keep-out primitives restricting pours on copper layer `on`: (shape, rule-query kind, component). With
+/// `restrictions` those that let poured copper through are left out; a hatched pour was not measured and keeps off all.
 pub fn keepout_prims(
     b: &Board,
     on: Layer,
+    restrictions: bool,
 ) -> Vec<(Shape, &'static str, Option<tr_model::ComponentId>)> {
-    let ko = |l: Layer, f: &tr_model::PrimFlags| is_keepout_for(l, f, Some(on));
-    let mut out = Vec::new();
-    for t in b.tracks().iter().filter(|t| ko(t.layer, &t.flags)) {
-        out.push((
-            Shape::Capsule {
-                a: t.start,
-                b: t.end,
-                hw: t.width / 2,
-            },
-            "Track",
-            t.component,
-        ));
-    }
-    for a in b.arcs().iter().filter(|t| ko(t.layer, &t.flags)) {
-        let mut sw = tr_model::units::norm_deg(a.end_angle - a.start_angle);
-        if sw == 0.0 {
-            sw = 360.0;
-        }
-        out.push((
-            Shape::Arc {
-                c: a.center,
-                radius: a.radius,
-                start_deg: a.start_angle,
-                sweep_deg: sw,
-                hw: a.width / 2,
-            },
-            "Arc",
-            a.component,
-        ));
-    }
-    for f in b.fills().iter().filter(|t| ko(t.layer, &t.flags)) {
-        let r = tr_model::Rect::new(f.corner1, f.corner2);
-        let s = Shape::Rect {
-            c: r.center(),
-            hx: (r.max.x - r.min.x) / 2,
-            hy: (r.max.y - r.min.y) / 2,
-            rot_deg: f.rotation,
-            corner: Corner::Sharp,
-        };
-        out.push((s, "Fill", f.component));
-    }
-    for r in b
-        .regions()
-        .iter()
-        .filter(|r| r.kind == RegionKind::Copper && ko(r.layer, &r.flags))
-    {
-        out.push((
-            Shape::Polygon(poly_of(&r.shape, CONTOUR_TOL)),
-            "Region",
-            r.component,
-        ));
-    }
-    out
+    keepout_prims_all(b)
+        .into_iter()
+        .filter(|k| k.layer.is_none_or(|l| l == on))
+        .filter(|k| !restrictions || k.forbids & (1 << POUR) != 0)
+        .map(|k| (k.shape, k.kind, k.comp))
+        .collect()
 }
 
 /// Clearance between pour `p` and a keep-out object of rule-query kind
@@ -2265,33 +2243,36 @@ pub fn keepout_gap_for(
 }
 
 /// One keep-out primitive of [`keepout_prims_all`].
-pub type KeepoutPrim = (
-    ObjId,
-    Option<Layer>,
-    Shape,
-    &'static str,
-    Option<tr_model::ComponentId>,
-);
+pub struct KeepoutPrim {
+    pub id: ObjId,
+    /// Copper layer it restricts; `None` = every copper layer (Keep-Out layer).
+    pub layer: Option<Layer>,
+    pub shape: Shape,
+    /// Rule-query kind.
+    pub kind: &'static str,
+    pub comp: Option<tr_model::ComponentId>,
+    /// Kinds of copper it forbids, a bit per code of the object kinds.
+    forbids: u16,
+}
 
-/// Keep-out primitives of the board with their ids: (id, copper layer it
-/// restricts – `None` = every copper layer (Keep-Out layer), shape, rule-query
-/// kind, component).
+/// Keep-out primitives of the board.
 pub fn keepout_prims_all(b: &Board) -> Vec<KeepoutPrim> {
     let on = |l: Layer| if l == Layer::KeepOut { None } else { Some(l) };
     let ko = |l: Layer, f: &tr_model::PrimFlags| is_keepout_for(l, f, None);
     let mut out = Vec::new();
     for t in b.tracks().iter().filter(|t| ko(t.layer, &t.flags)) {
-        out.push((
-            gid(t.id),
-            on(t.layer),
-            Shape::Capsule {
+        out.push(KeepoutPrim {
+            id: gid(t.id),
+            layer: on(t.layer),
+            shape: Shape::Capsule {
                 a: t.start,
                 b: t.end,
                 hw: t.width / 2,
             },
-            "Track",
-            t.component,
-        ));
+            kind: "Track",
+            comp: t.component,
+            forbids: forbidden_kinds(t.layer, &t.flags, t.net.is_some(), false),
+        });
     }
     for a in b.arcs().iter().filter(|t| ko(t.layer, &t.flags)) {
         let mut sw = tr_model::units::norm_deg(a.end_angle - a.start_angle);
@@ -2305,7 +2286,14 @@ pub fn keepout_prims_all(b: &Board) -> Vec<KeepoutPrim> {
             sweep_deg: sw,
             hw: a.width / 2,
         };
-        out.push((gid(a.id), on(a.layer), s, "Arc", a.component));
+        out.push(KeepoutPrim {
+            id: gid(a.id),
+            layer: on(a.layer),
+            shape: s,
+            kind: "Arc",
+            comp: a.component,
+            forbids: forbidden_kinds(a.layer, &a.flags, a.net.is_some(), false),
+        });
     }
     for f in b.fills().iter().filter(|t| ko(t.layer, &t.flags)) {
         let r = tr_model::Rect::new(f.corner1, f.corner2);
@@ -2316,20 +2304,28 @@ pub fn keepout_prims_all(b: &Board) -> Vec<KeepoutPrim> {
             rot_deg: f.rotation,
             corner: Corner::Sharp,
         };
-        out.push((gid(f.id), on(f.layer), s, "Fill", f.component));
+        out.push(KeepoutPrim {
+            id: gid(f.id),
+            layer: on(f.layer),
+            shape: s,
+            kind: "Fill",
+            comp: f.component,
+            forbids: forbidden_kinds(f.layer, &f.flags, f.net.is_some(), false),
+        });
     }
     for r in b
         .regions()
         .iter()
         .filter(|r| r.kind == RegionKind::Copper && ko(r.layer, &r.flags))
     {
-        out.push((
-            gid(r.id),
-            on(r.layer),
-            Shape::Polygon(poly_of(&r.shape, CONTOUR_TOL)),
-            "Region",
-            r.component,
-        ));
+        out.push(KeepoutPrim {
+            id: gid(r.id),
+            layer: on(r.layer),
+            shape: Shape::Polygon(poly_of(&r.shape, CONTOUR_TOL)),
+            kind: "Region",
+            comp: r.component,
+            forbids: forbidden_kinds(r.layer, &r.flags, r.net.is_some(), true),
+        });
     }
     out
 }
@@ -2338,8 +2334,8 @@ pub fn keepout_prims_all(b: &Board) -> Vec<KeepoutPrim> {
 /// track too close to a region on the Keep-Out layer as a clearance
 /// violation; main's R3 DRC finding, DESIGN.md §6w): every copper object of
 /// `g` against every keep-out primitive restricting its layer, with the gap
-/// of [`keepout_gap_for`]. A keep-out owned by a component is checked
-/// against that component's own copper too (RefEDA probe K1, run 45: no
+/// of [`keepout_gap_for`], for the kinds of copper the keep-out forbids. A
+/// keep-out owned by a component is checked against that component's own copper too (RefEDA probe K1, run 45: no
 /// same-component exemption); drill holes (npth, landless barrels) are not
 /// checked (probe K2: RefEDA agrees). Model `Keepout` objects (the editor's keep-outs) are
 /// checked too, for the kinds they restrict (tracks → tracks / arcs, vias,
@@ -2398,23 +2394,23 @@ impl KeepoutChecker {
         use rstar::primitives::{GeomWithData, Rectangle};
         let n = b.copper_count();
         let mut items = Vec::new();
-        for (id, layer, s, kind, comp) in keepout_prims_all(b) {
-            let layers = match layer {
+        for k in keepout_prims_all(b) {
+            let layers = match k.layer {
                 None => LayerMask::all(n),
                 Some(l) => match copper_index(l, n) {
                     Some(i) => LayerMask::single(i),
                     None => continue,
                 },
             };
-            let core = crate::dist::core_of(&s, CONTOUR_TOL);
+            let core = crate::dist::core_of(&k.shape, CONTOUR_TOL);
             items.push(KoItem {
-                id,
+                id: k.id,
                 layers,
                 core,
-                shape: s,
-                kind,
-                comp,
-                kinds: u16::MAX,
+                shape: k.shape,
+                kind: k.kind,
+                comp: k.comp,
+                kinds: k.forbids,
                 exact: false,
             });
         }
