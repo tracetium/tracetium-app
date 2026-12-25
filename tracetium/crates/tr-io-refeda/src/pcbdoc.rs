@@ -1920,7 +1920,10 @@ pub fn read_pcbdoc_mapped(
         let names = stream(&mut comp, "/UnionNames/Data")
             .map(|n| crate::smartunion::union_names(&n))
             .unwrap_or_default();
-        b.set_smart_unions(crate::smartunion::parse_unions(&d, &names));
+        let unions = crate::smartunion::parse_unions(&d, &names);
+        st.skipped
+            .extend(crate::smartunion::tuning_problems(&unions));
+        b.set_smart_unions(unions);
     }
     // dimension objects: RefEDA rebuilds their lines from the parameters (no Tracks6 records) – generated here
     if let Some(d) = stream(&mut comp, "/Dimensions6/Data") {
