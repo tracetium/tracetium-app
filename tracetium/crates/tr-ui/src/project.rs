@@ -502,8 +502,9 @@ impl OpenProject {
                 tr_io_refeda::pcbdoc::read_pcbdoc_bytes(lb.ed.board.name(), &bytes)
                     .map_err(|e| format!("re-read after save – {}: {e}", path.display()))?;
             let rev = lb.ed.revision + 1;
+            let pads_stay = lb.ed.pads_stay.take();
             lb.ed = tr_edit::BoardEditor::new(board);
-            lb.ed.revision = rev;
+            (lb.ed.revision, lb.ed.pads_stay) = (rev, pads_stay);
             lb.stats = rs;
             if let Some(sel) = self.board_selection.get_mut(doc) {
                 sel.clear();
@@ -644,8 +645,11 @@ impl OpenProject {
             let r = tr_io_refeda::pcbdoc::read_pcbdoc(&path)
                 .map(|(board, stats)| {
                     let scene = tr_render::board::build_scene(&board);
+                    let mut ed = tr_edit::BoardEditor::new(board);
+                    let file = std::fs::read(&path).ok();
+                    ed.pads_stay = file.and_then(|f| tr_io_refeda::pcbwrite::removal_refusal(&f));
                     LoadedBoard {
-                        ed: tr_edit::BoardEditor::new(board),
+                        ed,
                         scene,
                         scene_rev: 0,
                         modified_pours: Default::default(),

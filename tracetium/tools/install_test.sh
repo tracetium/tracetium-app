@@ -1742,6 +1742,14 @@ q052_ok = drcmore_report == [True] * 11 and uq52.get("ok") is True and uq52.get(
 sheets_ok = sheets_ok and q052_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and q052_ok")
 print("Q-052 drcmore", uq52.get("ok"), uq52.get("steps_done"), "/", uq52.get("steps_total"), drcmore_report, file=sys.stderr)
+# QUEUE Q-518 deletepad: 6 of the 7 pads are saved, each with its GUID (the via has one, too) and its unique id
+udp = json.load(open(os.path.join(sys.argv[6], "ui_script_deletepad.json")))
+_dpf = os.path.join(sys.argv[6], "sample_deletepad", "PadLists", "PadLists.PcbDoc")
+deletepad_saved = [int.from_bytes(_cfb_stream(_dpf, f"{s}/Header")[:4], "little") for s in ("Pads6", "PrimitiveGuids", "UniqueIDPrimitiveInformation")] if os.path.isfile(_dpf) else []
+deletepad_ok = udp.get("ok") is True and udp.get("steps_done") == udp.get("steps_total") and deletepad_saved == [6, 7, 6]
+print("Q-518 deletepad", udp.get("ok"), f'{udp.get("steps_done")}/{udp.get("steps_total")}', "saved pads, guids, ids", deletepad_saved, file=sys.stderr)
+sheets_ok = sheets_ok and deletepad_ok
+note_sheets("deletepad: the ui-script or the number of saved pads and entries")
 # QUEUE Q-431: angleneck – Acute Angle and SMD Neck-Down rules made, checked by the batch check and saved
 uq431 = json.load(open(os.path.join(sys.argv[6], "ui_script_angleneck.json")))
 _q431 = _cfb_stream(os.path.join(sys.argv[6], "sample_angleneck", "Demo.PcbDoc"), "Rules6/Data").decode("latin1")

@@ -2475,6 +2475,14 @@ foreach ($q52n in @("SMDToCorner", "ComponentClearance", "SMDToPlane", "DiffPair
 $q052Ok = $drcmoreOk -and ($uq52.ok -eq $true) -and ($uq52.steps_done -eq $uq52.steps_total)
 $sheetsOk = $sheetsOk -and $q052Ok; Note-Sheets 'install_test.ps1:1648 $sheetsOk = $sheetsOk -and $q052Ok'
 Write-Host "Q-052 drcmore $($uq52.ok) $($uq52.steps_done) / $($uq52.steps_total) $drcmoreOk"
+# QUEUE Q-518 deletepad: 6 of the 7 pads are saved, each with its GUID (the via has one, too) and its unique id
+$udp = Read-Json (Join-Path $Out "ui_script_deletepad.json")
+$dpFile = Join-Path (Join-Path (Join-Path $Out "sample_deletepad") "PadLists") "PadLists.PcbDoc"
+$dpSaved = ""
+if (Test-Path $dpFile) { $dpSaved = (@("Pads6", "PrimitiveGuids", "UniqueIDPrimitiveInformation") | ForEach-Object { [BitConverter]::ToUInt32((Get-CfbStream $dpFile "$_/Header"), 0) }) -join "," }
+$deletepadOk = ($udp.ok -eq $true) -and ($udp.steps_done -eq $udp.steps_total) -and ($dpSaved -eq "6,7,6")
+Write-Host "Q-518 deletepad $($udp.ok) $($udp.steps_done)/$($udp.steps_total) saved pads, guids, ids $dpSaved"
+$sheetsOk = $sheetsOk -and $deletepadOk; Note-Sheets 'deletepad: the ui-script or the number of saved pads and entries'
 # QUEUE Q-431: angleneck - Acute Angle and SMD Neck-Down rules made, checked by the batch check and saved
 $uq431 = Read-Json (Join-Path $Out "ui_script_angleneck.json")
 $q431Text = [System.Text.Encoding]::ASCII.GetString((Get-CfbStream (Join-Path (Join-Path $Out "sample_angleneck") "Demo.PcbDoc") "Rules6/Data"))

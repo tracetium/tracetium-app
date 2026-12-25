@@ -2968,7 +2968,16 @@ impl BoardBuilder {
                     self.remove(ObjectId(o));
                 }
             }
-            ObjKind::Pad => drop(b.pads.remove(PadId(raw))),
+            ObjKind::Pad => {
+                let p = PadId(raw);
+                b.pads.remove(p);
+                // the regions of its custom shape go with it (Q-518)
+                let shape = b.regions.iter().filter(|r| r.pad == Some(p));
+                let shape: Vec<RegionId> = shape.map(|r| r.id).collect();
+                for r in shape {
+                    self.remove(r);
+                }
+            }
             ObjKind::Track => drop(b.tracks.remove(TrackId(raw))),
             ObjKind::Arc => drop(b.arcs.remove(ArcId(raw))),
             ObjKind::Via => drop(b.vias.remove(ViaId(raw))),

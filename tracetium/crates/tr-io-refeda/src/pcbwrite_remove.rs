@@ -1,6 +1,8 @@
 //! PcbDoc writer v9 (QUEUE Q-096): components and nets REMOVED from a board file (Engineering Change Order rows
 //! Remove Component, Remove Net and the old half of Change Component Footprint).
 //!
+//! Pads deleted one by one, and parts deleted from a component that stays, go the same way (Q-518).
+//!
 //! ONE pass over the raw streams, run before every other part of the writer: the records of the removed components
 //! (the `Components6` record and every primitive that names it) and the removed `Nets6` records are dropped, and
 //! every place of the file that names a record by its INDEX is shifted. The rest of the writer then works on a
@@ -260,6 +262,8 @@ pub(crate) struct Removal {
     pub comps: BTreeSet<usize>,
     /// `Nets6` record indices.
     pub nets: BTreeSet<usize>,
+    /// Records of single pads, and of parts of a component that stays (Q-518).
+    pub parts: Dropped,
     comp_ids: Vec<tr_model::ComponentId>,
     net_ids: Vec<tr_model::NetId>,
     /// The objects that the dimensions of the file measure.
@@ -289,6 +293,19 @@ impl Dropped {
             + self.texts.len()
             + self.bodies.len()
             + self.vias.len()
+    }
+    fn of_mut(&mut self, r: Rec) -> Option<&mut BTreeSet<usize>> {
+        Some(match r {
+            Rec::Pads => &mut self.pads,
+            Rec::Tracks => &mut self.tracks,
+            Rec::Arcs => &mut self.arcs,
+            Rec::Fills => &mut self.fills,
+            Rec::Regions => &mut self.regions,
+            Rec::Texts => &mut self.texts,
+            Rec::Bodies => &mut self.bodies,
+            Rec::Vias => &mut self.vias,
+            Rec::Components => return None,
+        })
     }
     fn of(&self, r: Rec) -> Option<&BTreeSet<usize>> {
         Some(match r {
@@ -343,11 +360,37 @@ impl Removal {
                 r.net_ids.push(*id);
             }
         }
+        r.find_parts(orig, e, map)?;
         Ok(r)
     }
 
+    /// Pads, free ones too, and other parts of components that are gone while their component stays. The designator
+    /// and the comment are left to the writer, which refuses to lose them.
+    fn find_parts(&mut self, orig: &Board, e: &Board, map: &SourceMap) -> crate::Result<()> {
+        let stays = |c: Option<tr_model::ComponentId>| c.is_some_and(|c| e.component(c).is_some());
+        let mut gone: Vec<tr_model::ObjectId> = Vec::new();
+        let pads = orig.pads().iter().filter(|p| e.pad(p.id).is_none());
+        let pads = pads.filter(|p| p.component.is_none() || stays(p.component));
+        gone.extend(pads.map(|p| tr_model::ObjectId::from(p.id)));
+        macro_rules! parts {
+            ($($store:ident),*) => {$(
+                let lost = orig.$store().iter().filter(|x| e.$store().get(x.id).is_none());
+                let lost = lost.filter(|x| stays(x.component));
+                gone.extend(lost.map(|x| tr_model::ObjectId::from(x.id)));
+            )*};
+        }
+        parts!(tracks, arcs, vias, fills, regions, bodies);
+        for id in gone {
+            let record = map.recs.get(&id.0);
+            let set = record.and_then(|(rec, ix)| Some((self.parts.of_mut(*rec)?, *ix)));
+            let (set, ix) = set.ok_or_else(|| err("a deleted object has no source record"))?;
+            set.insert(ix);
+        }
+        Ok(())
+    }
+
     pub fn is_empty(&self) -> bool {
-        self.comps.is_empty() && self.nets.is_empty()
+        self.comps.is_empty() && self.nets.is_empty() && self.parts.count() == 0
     }
 
     /// Records of `Components6` and `Nets6` dropped.
@@ -631,6 +674,20 @@ const PRIMS: &[(&str, Option<usize>)] = &[
     ("Texts6", Some(2)),
 ];
 
+/// The kind of the records of a primitive stream; the twin streams share it.
+fn stream_kind(st: &str) -> Rec {
+    match st {
+        "Pads6" => Rec::Pads,
+        "Tracks6" => Rec::Tracks,
+        "Arcs6" => Rec::Arcs,
+        "Vias6" => Rec::Vias,
+        "Fills6" => Rec::Fills,
+        "Regions6" | "ShapeBasedRegions6" => Rec::Regions,
+        "Texts6" => Rec::Texts,
+        _ => Rec::Bodies,
+    }
+}
+
 fn prim_frames(st: &str, blocks: Option<usize>, d: &[u8]) -> crate::Result<Vec<(usize, usize)>> {
     match blocks {
         Some(k) => block_frames(d, k, st),
@@ -650,13 +707,13 @@ fn region_pad(rec: &[u8]) -> Option<(usize, usize, usize)> {
 
 fn pass(streams: &mut [(String, Vec<u8>)], rm: &Removal) -> crate::Result<Dropped> {
     let mut d = Dropped::default();
-    // 1. which primitive records go: the ones that name a removed component, and the custom shape regions of the
-    //    pads that go
+    // 1. which primitive records go: the parts deleted one by one, the ones that name a removed component, and the
+    //    custom shape regions of the pads that go
     for (st, blocks) in PRIMS {
         let Some(data) = find(streams, &format!("{st}/Data")) else {
             continue;
         };
-        let mut set = BTreeSet::new();
+        let mut set = rm.parts.of(stream_kind(st)).cloned().unwrap_or_default();
         for (ix, (s, e)) in prim_frames(st, *blocks, data)?.into_iter().enumerate() {
             let rec = &data[s..e];
             let h = head_at(rec, *st == "Pads6")?;
@@ -1018,7 +1075,7 @@ fn pass(streams: &mut [(String, Vec<u8>)], rm: &Removal) -> crate::Result<Droppe
                 out.extend_from_slice(data.get(o..name_end).ok_or_else(bad)?);
                 o = name_end;
                 let np = u32_le(&data, o).ok_or_else(bad)?;
-                let mut pads = Vec::with_capacity(np);
+                let mut pads = Vec::new();
                 for k in 0..np {
                     let p = u32_le(&data, o + 4 + 4 * k).ok_or_else(bad)?;
                     if let Some(x) = shift(&d.pads, p) {
@@ -1031,7 +1088,7 @@ fn pass(streams: &mut [(String, Vec<u8>)], rm: &Removal) -> crate::Result<Droppe
                     out.extend_from_slice(&p.to_le_bytes());
                 }
                 let nv = u32_le(&data, o).ok_or_else(bad)?;
-                let mut vias = Vec::with_capacity(nv);
+                let mut vias = Vec::new();
                 for k in 0..nv {
                     let v = u32_le(&data, o + 4 + 4 * k).ok_or_else(bad)?;
                     if let Some(x) = shift(&d.vias, v) {
