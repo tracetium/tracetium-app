@@ -237,7 +237,7 @@ side); the assembly's space is right-handed with Z up.
   changes nothing: it stays in its field with the reason under it and in the status bar. With `Stop at Collisions`
   (on after opening, not stored) a board sent along an axis into another board stops in front of it, and a turn
   into another board is refused; the panel names the two parts. The line under the 3D view lists every collision of
-  the assembly, also a cable that finds no free way and what it runs into; a cable stops no board, it is laid again
+  the assembly, also every cable that finds no free way, with what it runs into or `no free way`; a cable stops no board, it is laid again
   around it. Overlaps up to 0.1 mm count as touching, and two connectors joined by a Direct connection may be
   inside each other. The placement is not part of what Check Assembly looks at – placing a board does not make the
   last check old.

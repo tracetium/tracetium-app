@@ -186,6 +186,28 @@ fn a_cable_that_has_no_way_is_a_collision() {
     let d = &h.state().assembly_docs[&k];
     assert_eq!(d.sel_harness.as_ref().unwrap().harness, tube.id.harness);
 
+    // right under the end of the cable on MB1, inside the board; and with less room over the board than it needs
+    let ends = [tube.points[0], tube.points[tube.points.len() - 1]];
+    let start = if ends[0][2] < ends[1][2] {
+        ends[0]
+    } else {
+        ends[1]
+    };
+    let low = [start[0], start[1], start[2] - 1.0];
+    let near = [150.0, -70.0, 1.6 + tube.radius + 0.2];
+    let texts = ["cable W1 – MB1 board", "cable W1 – no free way"];
+    for (p, text) in [low, near].into_iter().zip(texts) {
+        let point = p.map(|v| (v * tr_model::units::UNITS_PER_MM as f64) as i64);
+        let d = h.state_mut().assembly_docs.get_mut(&k).unwrap();
+        d.undo();
+        let route = (tube.id.harness, tube.id.connectors, Some(vec![point]));
+        d.ed.set_routes("Route Cables", vec![route]).unwrap();
+        wait_checked(&mut h, &k);
+        assert!(h.query_by_label(text).is_some(), "{text}");
+        assert!(h.query_by_label("No collisions").is_none());
+        assert!(red(&h, &k) > 0);
+    }
+
     // the board goes where it is sent
     h.state_mut()
         .assembly_docs

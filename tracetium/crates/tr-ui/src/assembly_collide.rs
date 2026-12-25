@@ -66,6 +66,8 @@ pub enum Thing {
     Board(OurId, Option<String>),
     /// A cable and its name.
     Cable(RunId, String),
+    /// Nothing is hit, there is only no room: what a cable without a free way may say.
+    NoWay,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -280,12 +282,39 @@ fn rank(t: &Thing) -> u8 {
         Thing::Board(_, None) => 0,
         Thing::Board(_, Some(_)) => 1,
         Thing::Cable(..) => 2,
+        Thing::NoWay => 3,
     }
 }
 
-/// What the cables without a free way run into. `into`: board and designator of the connectors at the two ends of
-/// each cable. A connector does not count for its own cable, nor does its board where the cable starts; close to a
-/// shared connector two cables may lie on each other.
+/// `tube` without the first `by` mm at its end `k` (0 or 1), along its middle.
+fn shortened(tube: &Tube, k: usize, by: f64) -> Tube {
+    let mut points = tube.points.clone();
+    if k == 0 {
+        points.reverse();
+    }
+    let mut left = by;
+    while let [.., b, a] = points[..] {
+        let len = (b - a).len();
+        points.pop();
+        if len > left {
+            points.push(a + (b - a) * (left / len));
+            break;
+        }
+        left -= len;
+    }
+    if k == 0 {
+        points.reverse();
+    }
+    Tube {
+        points,
+        radius: tube.radius,
+    }
+}
+
+/// What the cables without a free way run into; a cable that only has too little room says so, so every one of them
+/// is named. `into`: board and designator of the connectors at the two ends of each cable. Its round end is in its
+/// own connector and board where it leaves them, that much of it does not count for these two. Close to a shared
+/// connector two cables may lie on each other.
 pub(crate) fn of_cables(
     cables: &[Cable],
     boards: &[Placed],
@@ -312,19 +341,16 @@ pub(crate) fn of_cables(
         for (b, at) in boards.iter().zip(&places) {
             let mut found = BTreeMap::new();
             for (part, solid) in &b.solids.solids {
-                let ends =
-                    [0, 1].map(|k| into[i][k].as_ref().filter(|c| c.0 == b.id).map(|c| &c.1));
-                if part.is_some() && ends.contains(&part.as_ref()) {
-                    continue;
+                let mut open = tube.clone();
+                for (k, end) in into[i].iter().enumerate() {
+                    let own = |c: &(OurId, String)| {
+                        c.0 == b.id && part.as_ref().is_none_or(|p| *p == c.1)
+                    };
+                    if end.as_ref().is_some_and(own) {
+                        open = shortened(&open, k, tube.radius + GAP);
+                    }
                 }
-                let own = part.is_none();
-                let but: Vec<Box3> = [0, 1]
-                    .into_iter()
-                    .filter(|k| own && ends[*k].is_some())
-                    // where it leaves the board its round end is in it
-                    .filter_map(|k| near(i, k, 2.0 * tube.radius + GAP))
-                    .collect();
-                let o = tube_overlap(tube, collide::Placed { solid, at }, &but);
+                let o = tube_overlap(&open, collide::Placed { solid, at }, &[]);
                 let Some(o) = o else { continue };
                 let deepest = found
                     .entry((thing(i), Thing::Board(b.id, part.clone())))
@@ -354,6 +380,16 @@ pub(crate) fn of_cables(
             }
         }
         all.extend(collisions(found));
+        let named = all.iter().any(|c| [&c.a, &c.b].contains(&&thing(i)));
+        if !named {
+            let middle = cables[i].points.get(cables[i].points.len() / 2);
+            all.push(Collision {
+                a: thing(i),
+                b: Thing::NoWay,
+                at: middle.map_or([0.0; 3], |p| p.map(|v| v as f32)),
+                depth: 0.0,
+            });
+        }
     }
     all
 }
@@ -365,6 +401,7 @@ pub fn thing_text(asm: &Assembly, t: &Thing) -> String {
         Thing::Board(id, Some(p)) => format!("{} {p}", board(*id)),
         Thing::Board(id, None) => format!("{} board", board(*id)),
         Thing::Cable(_, name) => format!("cable {name}"),
+        Thing::NoWay => "no free way".into(),
     }
 }
 
@@ -464,7 +501,12 @@ pub fn line(
         let mut entry = |ui: &mut egui::Ui, c: &Collision| {
             let hit = ui
                 .link(collision_text(asm, c))
-                .on_hover_text(format!("{:.2} mm deep – click shows it", c.depth))
+                .on_hover_text(match c.b {
+                    Thing::NoWay => {
+                        format!("It needs {GAP} mm of room on every side – click shows the cable")
+                    }
+                    _ => format!("{:.2} mm deep – click shows it", c.depth),
+                })
                 .clicked();
             if hit {
                 clicked = Some(c.clone());
@@ -680,13 +722,28 @@ mod tests {
         };
         let none: Vec<String> = vec![];
         // from the top of J1 (z 6.6) up to J7 (z 23.4): the connectors are its own
-        let up = [[10.0, 20.0, 6.0], [10.0, 20.0, 24.0]];
-        assert_eq!(said(&[cable("W1", &up, false)]), none);
+        let up = [[10.0, 20.0, 6.6], [10.0, 20.0, 23.4]];
+        assert_eq!(said(&[cable("W1", &up, false)]), ["cable W1 – no free way"]);
         // a wire soldered to its board starts on it; far from its ends the board counts
         let away = [[30.0, 5.0, 1.6], [30.0, 5.0, 15.0]];
-        assert_eq!(said(&[cable("W1", &away, false)]), none);
+        assert_eq!(
+            said(&[cable("W1", &away, false)]),
+            ["cable W1 – no free way"]
+        );
+        // back into its own board and its own connector
+        let back = [away[0], [30.0, 5.0, 4.6], [30.0, 5.0, 0.8]];
+        assert_eq!(said(&[cable("W1", &back, false)]), ["cable W1 – MB1 board"]);
+        let own = [
+            up[0],
+            [10.0, 20.0, 12.0],
+            [2.0, 20.0, 12.0],
+            [2.0, 20.0, 4.0],
+            [20.0, 20.0, 4.0],
+        ];
+        assert_eq!(said(&[cable("W1", &own, false)]), ["cable W1 – MB1 J1"]);
         let through = [
-            [10.0, 20.0, 6.0],
+            [10.0, 20.0, 6.6],
+            [10.0, 20.0, 15.0],
             [35.0, 35.0, 15.0],
             [35.0, 35.0, -15.0],
             [70.0, 35.0, -15.0],
@@ -715,7 +772,7 @@ mod tests {
         let short = [up[0], [10.0, 20.0, 12.0], [40.0, 60.0, 12.0]];
         assert_eq!(
             said(&[cable("W1", &up, true), cable("W2", &short, false)]),
-            none
+            ["cable W2 – no free way"]
         );
         let long = [up[0], [10.0, 20.0, 16.0], [40.0, 60.0, 16.0]];
         assert_eq!(
