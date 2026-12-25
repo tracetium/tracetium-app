@@ -5191,8 +5191,15 @@ foreach ($m3Name in $mqWant.Keys) {
   $m3Hex = ""; if (Test-Path $m3Fx) { $m3Hex = ($hlSha.ComputeHash([System.IO.File]::ReadAllBytes($m3Fx)) | ForEach-Object { $_.ToString('x2') }) -join '' }
   if ($m3Hex -ne $mqWant[$m3Name]) { $m3ReadOnly = $false }
 }
-$mb3dOk = $m3File -and $m3Shot -and $m3ReadOnly -and ($um3.ok -eq $true) -and ($um3.steps_done -eq $um3.steps_total)
-Write-Host "Q-215 mb3d $mb3dOk $($um3.steps_done) / $($um3.steps_total) placements [$m3BoardsText] file $m3File screenshot $m3Shot $($m3Png.Length) boards unchanged $m3ReadOnly"
+# Export STEP: both boards as named sub-assemblies of Stack, MB2 placed at Z 20
+$m3StepPath = Join-Path (Join-Path (Join-Path (Join-Path $m3Dir "Stack") "Project Outputs for Stack") "STEP") "Stack.step"
+$m3StepText = ""; if (Test-Path $m3StepPath) { $m3StepText = [System.IO.File]::ReadAllText($m3StepPath) }
+$m3Step = $m3StepText.TrimEnd().EndsWith("END-ISO-10303-21;")
+foreach ($m3Part in @("PRODUCT('Stack','Stack'", "PRODUCT('main','main'", "PRODUCT('psu','psu'", "NEXT_ASSEMBLY_USAGE_OCCURRENCE('3','MB1'", "NEXT_ASSEMBLY_USAGE_OCCURRENCE('4','MB2'", "CARTESIAN_POINT('',(0.,0.,20.))")) {
+  if (-not $m3StepText.Contains($m3Part)) { $m3Step = $false }
+}
+$mb3dOk = $m3File -and $m3Shot -and $m3Step -and $m3ReadOnly -and ($um3.ok -eq $true) -and ($um3.steps_done -eq $um3.steps_total)
+Write-Host "Q-215 mb3d $mb3dOk $($um3.steps_done) / $($um3.steps_total) placements [$m3BoardsText] file $m3File screenshot $m3Shot $($m3Png.Length) STEP $m3Step boards unchanged $m3ReadOnly"
 $sheetsOk = $sheetsOk -and $mb3dOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $mb3dOk'
 # Assembly > Put on Connected Board: mbmate - the script opens Stack.TrMbd (a direct connection joins J1 of both
 # boards), selects MB2 and puts it on MB1, checks the bounds of the 3D view, takes it back and does it again with the

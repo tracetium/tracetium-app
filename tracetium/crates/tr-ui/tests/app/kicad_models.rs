@@ -6,9 +6,9 @@ use std::path::{Path, PathBuf};
 use tr_ui::board_models::{without_text, BoardModels};
 use tr_ui::TracetiumApp;
 
-struct Folder(PathBuf);
+pub(super) struct Folder(pub(super) PathBuf);
 impl Folder {
-    fn new(tag: &str) -> Folder {
+    pub(super) fn new(tag: &str) -> Folder {
         let d = std::env::temp_dir().join(format!("tr-ui-kicad3d-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
@@ -22,13 +22,13 @@ impl Drop for Folder {
 }
 
 /// A box of 4 × 2 × 3 mm around the middle of its bottom face.
-fn write_box(path: &Path) {
+pub(super) fn write_box(path: &Path) {
     std::fs::write(path, tr_3d::synth::box_part(4.0, 2.0, 3.0).to_step()).unwrap();
 }
 
 /// A board of 40 × 30 mm: U1 on top and U2 below name `body.step`, U10 and R1 name files that are not there, C1 names
 /// nothing.
-fn write_project(dir: &Path) -> PathBuf {
+pub(super) fn write_project(dir: &Path) -> PathBuf {
     let part = |name: &str, side: &str, x: f64, model: &str| {
         let model = match model {
             "" => String::new(),

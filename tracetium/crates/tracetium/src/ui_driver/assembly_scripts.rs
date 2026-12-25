@@ -530,7 +530,8 @@ const MB3D_TURNED: &str =
 /// `Rotate +90° about X` twice (the bounds after each quarter turn; the side up is
 /// Bottom) → Ctrl+Z with the keyboard on the button takes the last quarter turn back, the button makes it again →
 /// a screenshot of the window → File › Save → Ctrl+F4 → File › Open Project by Path… Stack.TrMbd → Show: 3D shows
-/// the same bounds from the saved placement. The install test reads Stack/Stack.TrMbd (the placement of both
+/// the same bounds from the saved placement → the tab's Export STEP writes both boards as one file (toast with the
+/// number of parts without a 3D model; File › Export › Assembly STEP is enabled). The install test reads Stack/Stack.TrMbd (the placement of both
 /// boards as integers) and checks that the board project files were only read.
 pub(super) fn stack_3d(arg: &str) -> Option<Vec<(String, Step)>> {
     let dir = std::path::absolute(arg)
@@ -713,6 +714,23 @@ pub(super) fn stack_3d(arg: &str) -> Option<Vec<(String, Step)>> {
             Step::Key(egui::Key::Num3, egui::Modifiers::NONE),
         ),
         value("3D view from the key 3", MB3D_TURNED),
+        // the whole assembly for a mechanical CAD; its result is said in words in the window
+        sk("the tab's Export STEP", Step::Click(c("Export STEP"))),
+        sk(
+            "the file is written, the parts without a 3D model are counted",
+            Step::WaitContains(c(
+                "Assembly STEP written · 4 parts without a 3D model (see Messages)",
+            )),
+        ),
+        sk("File", Step::Click(c("File"))),
+        sk("File › Export", Step::Click(c("Export ⏵"))),
+        sk(
+            "File › Export › Assembly STEP is on again",
+            Step::WaitEnabled(c("Assembly STEP"), true),
+        ),
+        esc(),
+        esc(),
+        sk("settle", Step::Frames(5)),
         sk("File", Step::Click(c("File"))),
         sk(
             "looking at the assembly changed nothing (File › Save disabled)",

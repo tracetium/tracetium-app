@@ -19,6 +19,7 @@ pub mod assembly_import;
 pub mod assembly_mate;
 mod assembly_open_board;
 pub mod assembly_props;
+pub mod assembly_step;
 pub mod autosave;
 pub mod backannot;
 pub mod board_gpu;
@@ -4880,6 +4881,7 @@ impl TracetiumApp {
 
     /// Q-215 ph2 (c): the Add Board Project window (drawn with the other windows of our own documents).
     fn assembly_windows(&mut self, ctx: &egui::Context) {
+        self.assembly_step_poll(ctx);
         // Q-215 ph3 (b): the Import Connectors window
         if let Some(mut d) = self.assembly_import.take() {
             if self.assembly_docs.contains_key(&d.key) {
@@ -8239,6 +8241,7 @@ impl TracetiumApp {
                     }
                     ui.close();
                 }
+                self.export_assembly_item(ui);
             });
             ui.menu_button("Fabrication Outputs", |ui| {
                 for k in [
