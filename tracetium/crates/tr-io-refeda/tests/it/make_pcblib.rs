@@ -607,18 +607,92 @@ fn a_step_model_has_the_measured_angle_on_both_sides() {
 
 /// `MODEL.3D.ROTZ` of the STEP models of a board file, in file order; both body streams say the same.
 fn model_angles(file: &[u8]) -> Vec<String> {
+    body_values(file, "MODEL.3D.ROTZ")
+}
+
+/// One key of the 3D bodies of a board file, in file order; both body streams say the same.
+fn body_values(file: &[u8], key: &str) -> Vec<String> {
     use std::io::Read;
     let mut c = cfb::CompoundFile::open(std::io::Cursor::new(file)).unwrap();
     let mut read = |name: &str| {
         let mut d = Vec::new();
         c.open_stream(name).unwrap().read_to_end(&mut d).unwrap();
         let text = String::from_utf8_lossy(&d).to_string();
-        let angles = text.split("MODEL.3D.ROTZ=").skip(1);
-        angles
+        let bar = format!("|{key}=");
+        text.split(&bar)
+            .skip(1)
             .map(|t| t.split('|').next().unwrap_or("").to_string())
             .collect::<Vec<_>>()
     };
     let plain = read("/ComponentBodies6/Data");
     assert_eq!(read("/ShapeBasedComponentBodies6/Data"), plain);
     plain
+}
+
+/// A part turned by an angle with decimals can be saved: 270° + 123.4° is not exactly 33.4° in floating point.
+#[test]
+fn a_part_turned_by_an_odd_angle_is_saved() {
+    let dir = dir("odd");
+    let lib = body_library(&dir);
+    let f = lib.iter().find(|f| f.name == "C0603M").unwrap();
+    let mut refused = Vec::new();
+    for (k, turn) in [123.4, 0.1, 33.3, 217.7, 359.9, 33.3333, 359.9998]
+        .into_iter()
+        .enumerate()
+    {
+        for side in [Side::Top, Side::Bottom] {
+            for from in [0.0, 90.0, 180.0, 270.0] {
+                let at = Point::new(mil(1000.0), mil(1000.0 + 10.0 * k as f64));
+                let (bytes, board) = saved(&dir, |b| place(b, f, "X1", at, from, side));
+                let mut b = BoardBuilder::from_board(board);
+                let id = b.board().components().iter().find(|c| c.designator == "X1");
+                let id = id.unwrap().id;
+                b.rotate_component(id, at, turn);
+                tr_io_refeda::pcbwrite::snap_component_to_file_grid(&mut b, id);
+                let path = dir.join("Odd.PcbDoc");
+                if let Err(e) = tr_io_refeda::pcbwrite::write_pcbdoc(&b.build(), &bytes, &path) {
+                    refused.push(format!("{side:?} {from} + {turn}: {e}"));
+                }
+            }
+        }
+    }
+    assert!(refused.is_empty(), "{refused:#?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The side a STEP model is projected to follows its part: measured 0 on the top side and 1 on the bottom side. A
+/// flip there and back gives the first value again; a turn alone does not touch it.
+#[test]
+fn a_step_model_is_projected_to_the_side_of_its_part() {
+    let dir = dir("projection");
+    let lib = body_library(&dir);
+    let f = lib.iter().find(|f| f.name == "C0603M").unwrap();
+    let at = |k: usize| Point::new(mil(1000.0 + 300.0 * k as f64), mil(1000.0));
+    let (mut bytes, mut board) = saved(&dir, |b| {
+        place(b, f, "T", at(0), 0.0, Side::Top);
+        place(b, f, "B", at(1), 90.0, Side::Bottom);
+    });
+    assert_eq!(body_values(&bytes, "BODYPROJECTION"), ["0", "1"]);
+    let path = dir.join("Flipped.PcbDoc");
+    for (flip, want) in [(true, ["1", "0"]), (false, ["1", "0"]), (true, ["0", "1"])] {
+        let ids: Vec<_> = (board.components().iter())
+            .filter(|c| c.footprint == "C0603M")
+            .map(|c| (c.id, c.position))
+            .collect();
+        let mut b = BoardBuilder::from_board(board);
+        for (id, at) in ids {
+            if flip {
+                b.flip_component(id, at.x);
+            } else {
+                b.rotate_component(id, at, 90.0);
+            }
+        }
+        tr_io_refeda::pcbwrite::write_pcbdoc(&b.build(), &bytes, &path).unwrap();
+        bytes = std::fs::read(&path).unwrap();
+        board = tr_io_refeda::pcbdoc::read_pcbdoc_bytes("Flipped", &bytes)
+            .unwrap()
+            .0;
+        assert_eq!(body_values(&bytes, "BODYPROJECTION"), want);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }

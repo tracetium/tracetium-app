@@ -201,13 +201,7 @@ pub(super) fn finish_extruded_body(
     set_key(&mut props, "MODEL.2D.X", |_| mil_text(from((x0 + x1) / 2)))?;
     set_key(&mut props, "MODEL.2D.Y", |_| mil_text(from((y0 + y1) / 2)))?;
     if flipped {
-        set_key(&mut props, "BODYPROJECTION", |v| {
-            if v.trim() == "0" {
-                "1".into()
-            } else {
-                "0".into()
-            }
-        })?;
+        swap_projection(&mut props)?;
     }
     if new_id {
         let text = String::from_utf8_lossy(&props).to_string();
@@ -230,5 +224,26 @@ pub(super) fn finish_extruded_body(
     r[5 + 18..ps].copy_from_slice(&(props.len() as u32).to_le_bytes());
     r.splice(ps..ring, props);
     refresh_len(r, Framing::Bin);
+    Ok(())
+}
+
+/// `BODYPROJECTION` of a body whose part goes to the other side (measured: 0 on the top side, 1 on the bottom side,
+/// for extruded bodies and for STEP models).
+pub(super) fn swap_projection(props: &mut Vec<u8>) -> crate::Result<()> {
+    set_key(props, "BODYPROJECTION", |v| {
+        if v.trim() == "0" { "1" } else { "0" }.into()
+    })
+}
+
+/// A body whose angle stands in `MODEL.3D.ROTZ` (a STEP model, or a body without an outline) turned with its part. A
+/// flipped STEP model is projected to the other side as well; for the bodies without an outline that is UNVERIFIED and
+/// the value stays. A record without `BODYPROJECTION` is left without it.
+pub(super) fn turn_model(props: &mut Vec<u8>, xf: &Xf, step: bool) -> crate::Result<()> {
+    let turned = |v: &str| angles::rotz_text(xf.a_body(num_of(v)));
+    set_key(props, "MODEL.3D.ROTZ", turned)?;
+    let said = String::from_utf8_lossy(props).contains("|BODYPROJECTION=");
+    if step && xf.mirror.is_some() && said {
+        swap_projection(props)?;
+    }
     Ok(())
 }

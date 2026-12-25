@@ -2758,7 +2758,7 @@ fn clone_xf(
     let d = c.position - t.position;
     m.translate(id, d);
     let mp = m.board().component_parts(id);
-    (parts_key(&mp) == parts_key(cp)).then_some(Xf {
+    angles::same_parts(&parts_key(&mp), &parts_key(cp)).then_some(Xf {
         pivot: t.position,
         theta,
         d,
@@ -3040,7 +3040,7 @@ pub fn board_difference_by_value(a: &Board, b: &Board) -> Option<String> {
                 return Some(format!("{}: {} vs {} objects", stringify!($s), x.len(), y.len()));
             }
             for (p, q) in x.iter().zip(&y) {
-                if p != q {
+                if !angles::same(p, q) {
                     return Some(format!("{}: {:?} vs {:?}", stringify!($s), p, q));
                 }
             }
@@ -3073,7 +3073,7 @@ pub fn board_difference(a: &Board, b: &Board) -> Option<String> {
                 return Some(format!("{}: {} vs {} objects", stringify!($s), x.len(), y.len()));
             }
             for (p, q) in x.iter().zip(&y) {
-                if p != q {
+                if !angles::same(*p, *q) {
                     return Some(format!("{}: {:?} vs {:?}", stringify!($s), p, q));
                 }
             }
@@ -3088,7 +3088,7 @@ pub fn board_difference(a: &Board, b: &Board) -> Option<String> {
         let same = p == q || {
             let mut p = p.clone();
             p.read_sides = q.read_sides;
-            &p == q
+            angles::same(&p, q)
         };
         if !same {
             return Some(format!("pads: {p:?} vs {q:?}"));
@@ -5056,12 +5056,7 @@ fn xf_record_with_props(
             // tr-model `ComponentBody::extruded_origin`: a body without an outline turns as before (ROTZ)
             let ring = u32_at(r, ps + pl).unwrap_or(0) > 0;
             match grab("MODEL.MODELTYPE").trim() {
-                "1" => set_key(&mut props, "MODEL.3D.ROTZ", |v| {
-                    format!("{:.3}", xf.a_body(num_of(v)))
-                })?,
-                _ if !ring => set_key(&mut props, "MODEL.3D.ROTZ", |v| {
-                    format!("{:.3}", xf.a_body(num_of(v)))
-                })?,
+                kind if kind == "1" || !ring => bodies::turn_model(&mut props, xf, kind == "1")?,
                 // extruded (RefEDA session Item 6i, Q-319): ROTZ stays, the turn lives in the vertices; a new
                 // MODELID / CHECKSUM per turned shape (identical shapes keep sharing one), from the old id and the
                 // turn so both body streams get the same text; the box centre and BODYPROJECTION follow the rings
@@ -5367,6 +5362,8 @@ fn patch_record(
 mod text_flags;
 use text_flags::TextFlags;
 
+#[path = "pcbwrite_angles.rs"]
+mod angles;
 #[path = "pcbwrite_bodies.rs"]
 mod bodies;
 #[path = "pcbwrite_masks.rs"]
