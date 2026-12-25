@@ -17,6 +17,7 @@ mod pad_scripts;
 mod region_scripts;
 mod report_scripts;
 mod reposition_scripts;
+mod paste_array_scripts;
 mod save_scripts;
 mod select_scripts;
 mod sheet_from_scripts;
@@ -40,6 +41,7 @@ pub(super) const MODULES: &[Lookup] = &[
     kicad_scripts::script,
     net_colour_scripts::script,
     lib_update_scripts::script,
+    paste_array_scripts::script,
     placetab_scripts::script,
     reposition_scripts::script,
     report_scripts::script,

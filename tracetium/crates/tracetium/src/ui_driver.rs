@@ -12886,8 +12886,8 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                     Step::WaitEnabled(c("Add to component class"), true),
                 ),
                 k(
-                    "Paste Special shows Paste Array… (disabled)",
-                    Step::WaitEnabled(c("Paste Array…"), false),
+                    "Paste Special shows Paste Array…",
+                    Step::WaitEnabled(c("Paste Array…"), true),
                 ),
                 k(
                     "Duplicate designator on",

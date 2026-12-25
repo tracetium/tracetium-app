@@ -2319,6 +2319,13 @@ $ps22Text = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllByt
 $pastespecOk = (([regex]::Matches($ps22Text, "PATTERN=R0603")).Count -eq 5) -and (([regex]::Matches($ps22Text, "SOURCEDESIGNATOR=R1\|")).Count -eq 2) -and $ps22Text.Contains("SOURCEDESIGNATOR=R2|") -and $ps22Text.Contains("SOURCEDESIGNATOR=R3|") -and $ps22Text.Contains("SOURCEDESIGNATOR=R4|")
 $sheetsOk = $sheetsOk -and ($ups22.ok -eq $true) -and ($ups22.steps_done -eq $ups22.steps_total) -and $pastespecOk; Note-Sheets 'install_test.ps1:1503 $sheetsOk = $sheetsOk -and ($ups22.ok -eq $true) -and ($ups22.steps_done -eq $ups22.steps_total) -and $pastesp'
 Write-Host "Q-022 pastespec $pastespecOk"
+# QUEUE Q-506: Paste Array - three copies of R1 in a line and four in a circle are in the saved board, each one once
+$upa506 = Read-Json (Join-Path $Out "ui_script_pastearray.json")
+$pa506Text = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_pastearray") "Demo.PcbDoc")))
+$pastearrayOk = ([regex]::Matches($pa506Text, "PATTERN=R0603")).Count -eq 8
+foreach ($n in 1..8) { $pastearrayOk = $pastearrayOk -and (([regex]::Matches($pa506Text, "SOURCEDESIGNATOR=R$n\|")).Count -eq 1) }
+$sheetsOk = $sheetsOk -and ($upa506.ok -eq $true) -and ($upa506.steps_done -eq $upa506.steps_total) -and $pastearrayOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and pastearray'
+Write-Host "Q-506 pastearray $pastearrayOk"
 # QUEUE Q-059: Paste Special › Add to component class put R1's copy R2 into the sample's class Passives (members
 # M0=R1, M1=R2); the track with net SIG pasted into a new board with Keep net name created the net SIG there
 $upc = Read-Json (Join-Path $Out "ui_script_pasteclass.json")

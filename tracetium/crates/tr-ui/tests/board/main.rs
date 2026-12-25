@@ -36,6 +36,7 @@ mod board_measure;
 mod board_move_shape;
 mod board_origin;
 mod board_outline_modes;
+mod board_paste_array;
 mod board_paste_class;
 mod board_paste_special;
 mod board_place_dimension;

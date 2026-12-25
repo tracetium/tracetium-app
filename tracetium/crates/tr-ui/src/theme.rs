@@ -1550,6 +1550,7 @@ mod tests {
                 "canvas-overlay",
                 5,
             ),
+            ("tr-ui/src/paste_array.rs", "paint", "canvas-overlay", 2),
             ("tr-ui/src/pour_manager.rs", "preview", "canvas-overlay", 2),
             (
                 "tr-ui/src/route/mod.rs",
