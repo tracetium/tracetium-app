@@ -1,4 +1,4 @@
-//! QUEUE Q-215 ph4 step (c) (spec docs/features Q-215 §5.9, §6 ph4, §7d.6): the read-only tools `assembly_summary`
+//! The read-only tools `assembly_summary`
 //! and `assembly_check`. The assembly is the prepared one of the installed-app step `mbcheck` – its files are
 //! written from `tools/install_steps.json`, so this test and the installed test read the same synthetic texts: three
 //! board entries (one board project is not there), six connector references, two direct connections, and exactly
@@ -383,7 +383,7 @@ fn an_open_assembly_is_checked_as_its_tab_holds_it_and_the_tab_is_not_touched() 
     assert_eq!(s["open"], true);
     assert_eq!(s["modified"], true);
     assert_eq!(texts(&s["connections"], "name"), ["MB1:J1 – MB2:J1"]);
-    // Q-215 ph5 (b): the placement of every board – a board that was never placed, then MB2 20 mm up, turned over
+    // the placement of every board – a board that was never placed, then MB2 20 mm up, turned over
     for b in s["boards"].as_array().unwrap() {
         assert_eq!(b["origin_mm"], json!([0.0, 0.0, 0.0]), "{b}");
         assert_eq!(

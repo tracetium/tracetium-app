@@ -1,4 +1,4 @@
-//! Q-300 step 3 (R14 §8.1-2): the tool footprint_wizard = Tools › IPC Compliant Footprint Wizard… › Finish. Chip 0805,
+//! The tool footprint_wizard = Tools › IPC Compliant Footprint Wizard… › Finish. Chip 0805,
 //! SOIC-8, SOT-23 and QFN-16 go into the project's PcbLib and list_footprints returns them (also after reopening);
 //! the pads equal those of the window's Finish with the same input (bit-identical as read back); a project without
 //! footprint library gets `<project>.PcbLib`; wrong input, an existing name, a library outside the project folder and

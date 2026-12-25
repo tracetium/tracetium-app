@@ -1,4 +1,4 @@
-//! R14 phase 3 (Q-302 step 3): `create_symbol` – a new library part over MCP that the placement tools see at once,
+//! `create_symbol` – a new library part over MCP that the placement tools see at once,
 //! that `place_part` places with its pins where the answer says, that reaches the board through `update_pcb` with
 //! its footprint and that is still there after the project is opened again; every error code of the tool.
 
@@ -217,7 +217,7 @@ fn the_footprint_of_a_created_part_reaches_the_board_through_update_pcb() {
     assert_eq!(j1["footprint"], "R0603", "{j1}");
 }
 
-/// Q-377 (owner MCP test 2026-12-18): the picture of a part made by `create_symbol` showed pin numbers only – the
+/// Found in an MCP test: the picture of a part made by `create_symbol` showed pin numbers only – the
 /// solid body was written after the pins and a sheet is painted in record order, so the body covered every pin name.
 /// The placed, saved and re-read part paints each pin name with no filled shape over it afterwards.
 #[test]
@@ -292,7 +292,7 @@ fn the_picture_of_a_placed_created_part_shows_its_pin_names() {
     assert_eq!(names, 3, "the three pin names are painted");
 }
 
-/// Q-361 (owner MCP test 2026-12-16): place_part comment=... was refused for a part made without a comment; the text
+/// Found in an MCP test: place_part comment=... was refused for a part made without a comment; the text
 /// now becomes the placed part's Comment in the same single undo step of the placement.
 #[test]
 fn a_comment_given_at_placement_reaches_the_board_and_the_bom() {

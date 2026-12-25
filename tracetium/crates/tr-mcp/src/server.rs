@@ -26,7 +26,7 @@ pub struct Server {
     /// The last tool call in one line: "<tool> – <result text>" (shown to the user by the host).
     pub last_call: Option<String>,
     /// A call whose answer comes in a later frame: its request id and what it waits for (a `get_image` call waits
-    /// for the window's frame, a `dfm_check` for its worker – Q-151). While it waits no other request is taken
+    /// for the window's frame, a `dfm_check` for its worker). While it waits no other request is taken
     /// (answers keep the order of the requests).
     pub pending: Option<(Value, Pending)>,
     /// Long checks answer from a later frame instead of blocking the window (set by the pump; a bare server – tests,
@@ -257,7 +257,7 @@ fn guarded<T>(
 mod tests {
     use super::*;
 
-    /// Q-359: every answer carries `structuredContent` and the same JSON in a text block after the summary; the
+    /// Every answer carries `structuredContent` and the same JSON in a text block after the summary; the
     /// picture of `get_image` stays the first block.
     #[test]
     fn every_answer_has_the_structured_content_also_as_json_text_after_the_summary() {

@@ -1,4 +1,4 @@
-//! Phase 13 (spec R3 §11, after Q-053 phases 4–6): the polygon and board-shape commands of the window through the
+//! The polygon and board-shape commands of the window through the
 //! tools – convert tracks into a pour / region / cutout / board shape, slice, combine, subtract and explode polygon
 //! pours, move the board shape. Each tool runs the function the menu command runs: one undo step with the window's
 //! label, a refused call changes nothing and opens no window.
@@ -384,7 +384,7 @@ fn an_open_outline_is_refused_with_its_place_and_opens_no_window() {
         .as_str()
         .unwrap()
         .contains("from the outer edges"));
-    // Q-109: the round ends are true arcs – the extremes lie on them, so the region's bbox (not its corners) tells
+    // the round ends are true arcs – the extremes lie on them, so the region's bbox (not its corners) tells
     let bb = &r["regions"][0]["bbox"];
     let (x1, y1, x2, y2) = (
         bb["min"][0].as_f64().unwrap(),

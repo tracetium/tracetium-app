@@ -1,4 +1,4 @@
-//! Schematic work through the tools only (spec R3 §8 C, D): a project from nothing, parts from the synthetic sample
+//! Schematic work through the tools only: a project from nothing, parts from the synthetic sample
 //! library, wires, net labels, power ports, annotation, validation, save and reopen – and every tool call is one
 //! undo step that Edit › Undo takes back.
 
@@ -476,7 +476,7 @@ fn the_tools_place_what_the_click_places() {
     }
 }
 
-/// Q-162 (D-079): create_project only creates projects in the application's projects folder (created when missing;
+/// create_project only creates projects in the application's projects folder (created when missing;
 /// the default when location is omitted) and in folders allowed with --mcp-root; anywhere else it is refused with
 /// not_allowed and a hint that names the folder to allow. The Create Project window is not limited.
 #[test]
@@ -560,7 +560,7 @@ fn create_project_only_in_the_projects_folder_and_allowed_roots() {
         "{e}"
     );
 
-    // Q-207 (rust.yml 44567886095, ui-script mcp_m1 step 4): a RELATIVE location is the server's working
+    // seen in CI (rust.yml, ui-script mcp_m1 step 4): a RELATIVE location is the server's working
     // directory, not a path inside an allowed folder – it was let through and the project was created there
     struct Gone(PathBuf);
     impl Drop for Gone {
@@ -621,7 +621,7 @@ fn create_project_only_in_the_projects_folder_and_allowed_roots() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
-/// Q-400: place_off_sheet_connector places what the click places and tells it from a power port.
+/// place_off_sheet_connector places what the click places and tells it from a power port.
 #[test]
 fn an_off_sheet_connector_is_placed_like_by_the_click() {
     let lib = sample_library("offsheet");
