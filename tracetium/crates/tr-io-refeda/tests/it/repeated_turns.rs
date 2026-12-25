@@ -262,3 +262,107 @@ fn a_free_object_moved_by_one_unit_is_saved_there() {
     let moved = again.tracks().iter().last().unwrap().start;
     assert_eq!(moved, Point::new(at.x + UNIT, at.y));
 }
+
+/// `MODEL.3D.ROTZ` of the 3D bodies of a board file; both body streams say the same.
+fn model_angles(bytes: &[u8]) -> Vec<String> {
+    let mut file = cfb::CompoundFile::open(std::io::Cursor::new(bytes)).unwrap();
+    let mut read = |stream: &str| -> Vec<String> {
+        let mut data = Vec::new();
+        let mut from = file.open_stream(stream).unwrap();
+        from.read_to_end(&mut data).unwrap();
+        let text = String::from_utf8_lossy(&data).to_string();
+        let angles = text.split("MODEL.3D.ROTZ=").skip(1);
+        angles
+            .map(|t| t.split('|').next().unwrap().to_string())
+            .collect()
+    };
+    let plain = read("/ComponentBodies6/Data");
+    assert_eq!(read("/ShapeBasedComponentBodies6/Data"), plain);
+    plain
+}
+
+/// The sample with a part from a library that has a STEP model.
+fn with_model() -> (Vec<u8>, ComponentId) {
+    let path = temp_file("model_lib");
+    tr_io_refeda::sample::write_sample_body_pcblib(&path).unwrap();
+    let lib = tr_io_refeda::pcblib::read_pcblib(&path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    let placed = lib.iter().find(|f| f.name == "C0603M").unwrap();
+    let placed = placed.placed("SampleBody.PcbLib");
+    let mut part = placed.component;
+    part.designator = "C1".into();
+    part.source = Some(tr_model::SourceLink {
+        footprint_library: "SampleBody.PcbLib".into(),
+        ..Default::default()
+    });
+    let bytes = with_circle();
+    let mut b = BoardBuilder::from_board(read(&bytes));
+    let id = b.add_component_copy(&part, &placed.parts);
+    b.set_footprint_records(id, placed.records);
+    b.translate(id, Point::new(mil(1000.0), mil(1000.0)));
+    let bytes = save("model", &b.build(), &bytes);
+    let board = read(&bytes);
+    let id = board.component_by_designator("C1").unwrap().id;
+    (bytes, id)
+}
+
+fn model_angle(board: &Board, id: ComponentId) -> f64 {
+    board.component_parts(id).bodies[0].rotation[2]
+}
+
+/// The file holds the angle of a STEP model with three decimals. A part turned by more of them was refused ("other
+/// change: bodies"). The angle written is the one of the window rounded once, also after many saves of one session.
+#[test]
+fn a_part_with_a_step_model_is_saved_at_any_angle() {
+    let (first, id) = with_model();
+    for deg in [33.3333, 0.0004, 0.0005, 123.45678, 359.9996, 16.66665] {
+        for flipped in [false, true] {
+            let mut bytes = first.clone();
+            let mut board = read(&bytes);
+            if flipped {
+                board = flip(board, id);
+            }
+            for _ in 0..12 {
+                board = turn(board, id, deg);
+                bytes = save("model", &board, &bytes);
+                let shown = model_angle(&board, id);
+                let told = model_angles(&bytes);
+                let [told] = told.as_slice() else {
+                    panic!("{told:?}")
+                };
+                let off = (told.parse::<f64>().unwrap() - shown).abs();
+                assert!(off.min(360.0 - off) <= 0.000_500_001, "{told} for {shown}");
+                assert_eq!(told.split('.').nth(1).map(str::len), Some(3), "{told}");
+                assert_ne!(told, "360.000");
+            }
+            // the board as the window has it is saved again without a change, and so is a copy turned on
+            assert_eq!(
+                model_angles(&save("again", &board, &bytes)),
+                model_angles(&bytes)
+            );
+            let source = board.component(id).unwrap().clone();
+            let mut b = BoardBuilder::from_board(board.clone());
+            let copy = b.add_component_copy(&source, &board.component_parts(id));
+            b.translate(copy, Point::new(mil(700.0), 0));
+            let board = turn(b.build(), copy, deg);
+            let told = model_angles(&save("copy", &board, &bytes));
+            let off = (told[1].parse::<f64>().unwrap() - model_angle(&board, copy)).abs();
+            assert!(off.min(360.0 - off) <= 0.000_500_001, "{told:?}");
+        }
+    }
+}
+
+/// A model turned by the last decimal of the file, without its part, is no rounding.
+#[test]
+fn a_model_that_really_turned_is_refused() {
+    let (bytes, id) = with_model();
+    for by in [0.001, 0.0006, 1.0] {
+        let board = turn(read(&bytes), id, 33.3333);
+        let body = board.component_parts(id).bodies[0].id;
+        let mut b = BoardBuilder::from_board(board);
+        b.body_mut(body).unwrap().rotation[2] += by;
+        let path = temp_file("model_refused");
+        let e = write_pcbdoc(&b.build(), &bytes, &path).unwrap_err();
+        assert!(e.to_string().contains("other change: bodies"), "{e}");
+    }
+}
