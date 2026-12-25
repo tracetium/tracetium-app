@@ -3729,6 +3729,7 @@ dependencies = [
  "miniz_oxide 0.8.9",
  "serde_json",
  "tr-conn",
+ "tr-dim",
  "tr-model",
  "uuid",
 ]

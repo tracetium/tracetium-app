@@ -1,6 +1,6 @@
 //! Values as words and the box of the stroke font.
 
-use tr_dim::{stroke_box, TextBox, TextPosition, Unit, ValueFormat};
+use tr_dim::{stroke_box, TextPosition, Unit, ValueFormat};
 use tr_model::units::{mil, mm};
 
 #[test]
@@ -31,21 +31,32 @@ fn an_exact_angle_survives_cutting() {
 }
 
 #[test]
-fn stroke_digits_have_the_measured_widths() {
-    // 795 in a height of 60: three digits of 0.99968 * 60 = 59.9808
-    let b = |words| stroke_box(words, mil(60.0));
-    assert_eq!(
-        b("795"),
-        Some(TextBox {
-            width: mil(179.9424),
-            height: mil(59.9808)
-        })
-    );
-    // 5/6 for a 1, 2/3 for a 1 at the end, half for the point, a full one for the space
-    let units = 5.0 / 6.0 + 0.5 + 1.0 + 1.0 + 2.0 / 3.0;
-    assert_eq!(b("1. 01").map(|b| b.width), Some(mil(units * 59.9808)));
-    assert_eq!(b("795mil"), None);
-    assert_eq!(b(""), None);
+fn stroke_texts_have_the_measured_boxes() {
+    // measured at a height of 1000 with a stroke of 50, whose double is not part of the box here
+    for (words, width) in [
+        ("0", 666.451),
+        ("00", 1666.128),
+        ("000", 2665.805),
+        ("0.0", 2499.192),
+        ("0°", 1166.290),
+        ("010", 2499.192),
+        ("01", 1332.902),
+        ("0r0", 2665.805),
+        ("0r", 1499.515),
+        ("0j", 1332.902),
+        ("Fiducial", 6997.738),
+    ] {
+        let b = stroke_box(words, mil(1000.0)).expect(words);
+        // the digit height has five places: 0.00003 of the text height
+        assert!((b.width - mil(width)).abs() <= mil(0.03), "{words} {b:?}");
+    }
+    let height = |words| stroke_box(words, mil(60.0)).map(|b| b.height);
+    assert_eq!(height("795"), Some(mil(59.9808)));
+    assert_eq!(height("45°"), Some(mil(69.9776)));
+    assert_eq!(height("String"), Some(mil(79.9744)));
+    for words in ["", ".", "mm", "795 (mil)", "g 45°"] {
+        assert_eq!(height(words), None, "{words}");
+    }
 }
 
 #[test]

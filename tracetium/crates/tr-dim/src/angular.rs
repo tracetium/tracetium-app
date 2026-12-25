@@ -41,6 +41,11 @@ struct Sweep {
 }
 
 impl Sweep {
+    /// The lines run in one direction: no angle between them.
+    fn is_flat(&self) -> bool {
+        self.sweep == 0.0
+    }
+
     /// The point `along` degrees after the start.
     fn at(&self, along: Angle) -> V {
         self.center + V::unit(self.start + along) * self.radius
@@ -114,8 +119,12 @@ impl Angular {
         self.extension_lines(&mut out, &arc);
 
         // an Auto text always stands on the arc, with the heads inside
-        let outside = style.arrow_position == ArrowPosition::Outside
-            && style.text_position != TextPosition::Auto;
+        let outside = arc.is_flat()
+            || style.arrow_position == ArrowPosition::Outside
+                && style.text_position != TextPosition::Auto;
+        if arc.is_flat() {
+            out.note(Finding::ParallelLines);
+        }
         let label = Label::of_style(style.format.angle(arc.sweep), style, measure);
         let corner = self.place(&mut out, &arc, outside, &label);
 
@@ -160,6 +169,19 @@ impl Angular {
     fn extension_lines(&self, out: &mut Drawing, arc: &Sweep) {
         let [_, first, _, second] = &self.references;
         let beyond = self.style.extension_offset as f64;
+        if arc.is_flat() {
+            // both lines lead to the one end of the arc
+            for r in [first, second] {
+                let way = arc.at(0.0) - V::of(r.point);
+                if way.len() > start_gap(r, &self.style) {
+                    let dir = way * (1.0 / way.len());
+                    let start = V::of(r.point) + dir * start_gap(r, &self.style);
+                    let end = arc.at(0.0) + dir * beyond;
+                    out.line(start, end, self.style.extension_line_width);
+                }
+            }
+            return;
+        }
         for (r, ray) in [first, second].into_iter().zip(arc.line_ends) {
             let at = (V::of(r.point) - arc.center).dot(ray);
             // half a unit is only rounding: a point on the vertex has its line
@@ -187,9 +209,19 @@ impl Angular {
             return Err(DimError::NoDirection);
         }
         let cross = p.cross(q);
-        // parallel lines have no vertex
         if cross.abs() <= 1e-9 * p.len() * q.len() {
-            return Err(DimError::NoDirection);
+            // parallel lines have no vertex: RefEDA takes the first point. Only lines of one direction were measured.
+            if p.dot(q) < 0.0 || self.sector != 3 {
+                return Err(DimError::NoDirection);
+            }
+            let up = p * (1.0 / p.len());
+            return Ok(Sweep {
+                center: b,
+                radius: self.radius as f64,
+                start: p.deg(),
+                sweep: 0.0,
+                line_ends: [up, up],
+            });
         }
         let center = a + p * ((c - a).cross(q) / cross);
         check_points(&[center.point()])?;
@@ -238,6 +270,7 @@ impl Angular {
         };
         match self.style.text_position {
             TextPosition::Right => beside(out, 0.0, -90.0, beyond),
+            TextPosition::Auto if arc.is_flat() => beside(out, 0.0, -90.0, beyond),
             TextPosition::Left => beside(out, arc.sweep, 90.0, beyond),
             TextPosition::InsideRight => beside(out, 0.0, 90.0, within),
             TextPosition::InsideLeft => beside(out, arc.sweep, -90.0, within),
