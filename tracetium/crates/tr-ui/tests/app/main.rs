@@ -27,6 +27,7 @@ mod assembly_doc;
 mod assembly_mate;
 mod assembly_open_board;
 mod assembly_props;
+mod assembly_recovery;
 mod auto_junctions_ui;
 mod autosave;
 mod autosave_kicad;
