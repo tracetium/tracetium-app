@@ -345,7 +345,10 @@ fn dimension_properties(
             ui.end_row();
             for (key, label) in [("TEXTPREFIX", "Prefix"), ("TEXTSUFFIX", "Suffix")] {
                 ui.label(label);
-                let cur = common(key);
+                // the text the dimension shows: the plain key can differ from it
+                let first = pd::dimension_affix(&recs[0], key);
+                let same = recs.iter().all(|r| pd::dimension_affix(r, key) == first);
+                let cur = same.then_some(first);
                 let shown = cur.clone().unwrap_or_else(|| "*".into());
                 if let Some(t) = prop_text(ui, ("bp_dim_affix", key, salt), &shown) {
                     if Some(&t) != cur.as_ref() {

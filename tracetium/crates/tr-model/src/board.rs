@@ -113,6 +113,9 @@ pub struct Board {
     pub(crate) shape: BoardShape,
     /// User origin (RefEDA "relative origin"); coordinates stay absolute.
     pub(crate) origin: Point,
+    /// The board shows its lengths in mil (RefEDA `DISPLAYUNIT` 1).
+    #[serde(default)]
+    pub(crate) shows_mil: bool,
     pub(crate) defaults: Defaults,
     pub(crate) kinds: BTreeMap<u64, ObjKind>,
     pub(crate) nets: Store<Net>,
@@ -352,6 +355,10 @@ impl Board {
     /// coordinates, so moving the origin moves nothing.
     pub fn origin(&self) -> Point {
         self.origin
+    }
+    /// The unit of the board is mil, not mm: a dimension whose unit is automatic shows its length in it.
+    pub fn shows_mil(&self) -> bool {
+        self.shows_mil
     }
     /// Snap grids as stored (index 0 = global). Empty when the file had no grid records.
     pub fn grids(&self) -> &[crate::grid::BoardGrid] {
@@ -1295,6 +1302,7 @@ impl BoardBuilder {
                 stackup: Stackup::simple(copper_layers, thickness),
                 shape: BoardShape::default(),
                 origin: Point::ORIGIN,
+                shows_mil: false,
                 defaults: Defaults::default(),
                 kinds: BTreeMap::new(),
                 nets: Store::default(),
@@ -1372,6 +1380,10 @@ impl BoardBuilder {
     }
     pub fn origin(&mut self, p: Point) -> &mut Self {
         self.b.origin = p;
+        self
+    }
+    pub fn shows_mil(&mut self, yes: bool) -> &mut Self {
+        self.b.shows_mil = yes;
         self
     }
     /// Replace the snap grids (reader; Grid Manager, G menu). Not an object – no journal entry.

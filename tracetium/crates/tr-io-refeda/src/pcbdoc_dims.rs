@@ -7,12 +7,13 @@
 //! A record holds no radius for the kinds that measure an arc: it comes from the arc `REFERENCE0PRIM` names, as the
 //! centre does for kind 9 (its `REFERENCE0POINT` is a point of the circle).
 
+use crate::dimension_words::{value_format, words};
 use crate::pcbdoc::length;
 use std::collections::HashMap;
 use tr_dim::{
     ArrowPosition, Baseline, BaselineLine, Center, Datum, DatumItem, Drawing, Finding, Leader,
     LeaderShape, LinearDiameter, Radial, RadialDiameter, Reference, StoredText, Style, TextBox,
-    TextPosition, Unit, ValueFormat, MAX_COORD,
+    TextPosition, ValueFormat, MAX_COORD,
 };
 use tr_model::sch::Props;
 use tr_model::{
@@ -48,8 +49,10 @@ pub(crate) fn dimension_of_record(
     // everything is computed from this point, so a record moved as a whole gives exactly the moved picture
     let anchor = rec.point("REFERENCE0POINT")?;
     let rec = Record { anchor, ..rec };
-    let style = rec.style(kind);
+    let format = value_format(&|k| rec.keys.get(k).copied(), kind, board.shows_mil());
+    let style = rec.style(format);
     let words = rec.words("TEXTFORMAT");
+    // a dimension without a text is drawn around an empty box, and its words are left out at the end
     let measure = |w: &str| rec.text_box(w);
     let measured = &rec.measured;
     let arc = (measured.first().copied().flatten())
@@ -304,54 +307,15 @@ impl<'a> Record<'a> {
         })
     }
 
-    /// The words of a text key. RefEDA repeats them as character codes, which keep what the code page of the file
-    /// cannot hold: `<key>UNIV`, or `UNICODE__<key>`.
     fn words(&self, key: &str) -> String {
-        let codes = |k: String| {
-            let list = self.word(&k);
-            list.split(',')
-                .map(|c| c.trim().parse().ok().and_then(char::from_u32))
-                .collect::<Option<String>>()
-        };
-        codes(format!("{key}UNIV"))
-            .or_else(|| codes(format!("UNICODE__{key}")))
-            .unwrap_or_else(|| self.keys.get(key).copied().unwrap_or("").to_string())
+        words(&|k| self.keys.get(k).copied(), key).unwrap_or_default()
     }
 
     fn true_type(&self) -> bool {
         self.word("USETTFONTS").eq_ignore_ascii_case("TRUE")
     }
 
-    fn style(&self, kind: u8) -> Style {
-        let mut format = ValueFormat {
-            prefix: self.words("TEXTPREFIX"),
-            suffix: self.words("TEXTSUFFIX"),
-            unit: match self.word("TEXTDIMENSIONUNIT") {
-                "Mils" => Unit::Mils,
-                "Inches" => Unit::Inches,
-                "Centimeters" => Unit::Centimeters,
-                "Meters" => Unit::Meters,
-                _ => Unit::Millimeters,
-            },
-            precision: self.word("TEXTPRECISION").parse().unwrap_or(2),
-        };
-        // RefEDA adds this prefix to a radius whose record names none
-        let named = ["TEXTPREFIX", "TEXTPREFIXUNIV", "UNICODE__TEXTPREFIX"];
-        if kind == 3 && !named.iter().any(|k| self.keys.contains_key(*k)) {
-            format.prefix = "R ".into();
-        }
-        // the sign of a diameter cannot be left out: RefEDA puts it back for an empty prefix too
-        if matches!(kind, 9 | 10) && format.prefix.is_empty() {
-            format.prefix = "ø ".into();
-        }
-        // an angle is written by a pattern with whole degrees, whatever TEXTPRECISION says
-        if kind == 2 {
-            if let Some((before, after)) = self.words("TEXTFORMAT").split_once("%d") {
-                format.prefix.push_str(before);
-                format.suffix.insert_str(0, after);
-                format.precision = 0;
-            }
-        }
+    fn style(&self, format: ValueFormat) -> Style {
         Style {
             text_position: TextPosition::from_word(self.word("TEXTPOSITION")).unwrap_or_default(),
             text_height: self.length("TEXTHEIGHT"),
@@ -450,7 +414,12 @@ impl<'a> Record<'a> {
                 Finding::DatumPointOnRow | Finding::ManualTextMissing | Finding::ManualText
             )
         });
-        let mut texts = d.texts.iter().enumerate().map(|(k, t)| {
+        let shown = d
+            .texts
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| !t.words.is_empty());
+        let mut texts = shown.map(|(k, t)| {
             // no record has this number
             let place = self.text_place(t, if all { k + 1 } else { usize::MAX });
             DimText {

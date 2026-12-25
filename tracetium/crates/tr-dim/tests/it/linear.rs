@@ -43,6 +43,20 @@ fn a_centred_text_stands_one_gap_left_of_the_middle_and_breaks_the_line() {
 }
 
 #[test]
+fn no_words_leave_two_gaps_before_the_middle_of_the_line() {
+    let mut empty = style(P::Center);
+    empty.format.no_value = true;
+    let d = draw(&flat(500.0, empty));
+    assert_eq!(d.texts[0].words, "");
+    // 500/2 - 2 * 10 = 230
+    assert_pieces(
+        &d,
+        ((0.0, 200.0), (230.0, 200.0)),
+        ((250.0, 200.0), (500.0, 200.0)),
+    );
+}
+
+#[test]
 fn a_text_beside_the_line_leaves_the_line_whole() {
     // Top one box above, Bottom two boxes below; Right 500 + 10, Left -10 - 110
     for (position, corner) in [

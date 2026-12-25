@@ -10,6 +10,7 @@ fn a_length_is_rounded_half_up_in_the_unit_of_the_record() {
         suffix: "u".into(),
         unit,
         precision,
+        no_value: false,
     };
     let len = mm(25.4) as f64;
     assert_eq!(f(Unit::Mils, 0).length(len), "~1000u");
@@ -20,6 +21,21 @@ fn a_length_is_rounded_half_up_in_the_unit_of_the_record() {
     // 1.005 is held a little below: it still rounds up
     assert_eq!(f(Unit::Millimeters, 2).length(mm(1.005) as f64), "~1.01u");
     assert_eq!(f(Unit::Millimeters, 99).length(len), "~25.40000u");
+}
+
+#[test]
+fn a_length_rounds_in_two_steps() {
+    let f = |v: f64, precision| {
+        let format = ValueFormat {
+            precision,
+            ..Default::default()
+        };
+        format.length(v * mm(1.0) as f64)
+    };
+    assert_eq!(f(2.004_999_6, 2), "2.01");
+    assert_eq!(f(3.25, 4), "3.2500");
+    assert_eq!(f(0.125, 3), "0.125");
+    assert_eq!(f(12.0, 0), "12");
 }
 
 #[test]
