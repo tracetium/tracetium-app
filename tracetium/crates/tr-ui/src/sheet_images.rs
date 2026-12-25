@@ -5,9 +5,8 @@ use crate::reader_notes::Part;
 use crate::{decode_rgba, TracetiumApp};
 use std::path::Path;
 use std::sync::Arc;
-use tr_render::sheet::{with_system_texts, DecodedImage, SheetImages, SystemValues};
 use tr_model::sch::{SchKind, Sheet};
-use tr_render::sheet::{DecodedImage, SheetImages};
+use tr_render::sheet::{with_system_texts, DecodedImage, SheetImages, SystemValues};
 
 /// The images of one loaded sheet; the handles keep the textures alive.
 pub(crate) struct Loaded {
@@ -22,10 +21,10 @@ pub(crate) struct Loaded {
 }
 
 /// File name and picture of an embedded image ([`SchObject::picture`]).
-type Carried = (String, Arc<[u8]>);
+pub(crate) type Carried = (String, Arc<[u8]>);
 
 /// The different pictures that the images of `sheet` carry: a pasted one is not in the sheet's file yet.
-fn carried(sheet: &Sheet) -> Vec<Carried> {
+pub(crate) fn carried(sheet: &Sheet) -> Vec<Carried> {
     let mut list: Vec<Carried> = Vec::new();
     for o in sheet.of_kind(SchKind::Image) {
         if let (Some(p), Some(name)) = (&o.picture, o.props.get("FileName")) {
@@ -52,14 +51,13 @@ pub(crate) fn with_images_of<R>(
     with_system_texts(texts, || tr_render::sheet::with_sheet_images(images, f))
 }
 
-/// The embedded images (`Storage` stream) of a sheet file. Q-228 (RefEDA "Kind 9"): the alpha-keeping PNG after the
-/// stored bitmap when there is one. Second: the names of the images that cannot be decoded. Third: what
-/// the reader could not use of the stream.
-pub(crate) fn decoded(path: &Path) -> (Vec<DecodedImage>, Vec<String>, Vec<String>) {
 /// The embedded images of a sheet: those its objects carry and the others in the `Storage` stream of its file. Q-228
 /// (RefEDA "Kind 9"): the alpha-keeping PNG after the stored bitmap when there is one. Second: the names of the images
 /// that cannot be decoded. Third: what the reader could not use of the stream.
-fn decoded(path: &Path, carried: &[Carried]) -> (Vec<DecodedImage>, Vec<String>, Vec<String>) {
+pub(crate) fn decoded(
+    path: &Path,
+    carried: &[Carried],
+) -> (Vec<DecodedImage>, Vec<String>, Vec<String>) {
     let bytes = std::fs::read(path).unwrap_or_default();
     let (mut images, mut unreadable) = (Vec::new(), Vec::new());
     let (mut read, notes) = tr_io_refeda::storage::read_images_reported(&bytes);

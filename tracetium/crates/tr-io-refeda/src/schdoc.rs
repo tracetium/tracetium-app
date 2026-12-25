@@ -678,7 +678,6 @@ pub fn write_schdoc(
         }
     }
     streams.push(("/FileHeader".into(), header));
-    streams.push(("/FileHeader".into(), write_file_header(sheet)));
     put_pictures(&mut streams, sheet.objects.iter())?;
     let tmp = crate::temp::Temp::beside(path, "SchDoc")?;
     crate::records::write_compound_like(tmp.path(), template, &streams)?;
