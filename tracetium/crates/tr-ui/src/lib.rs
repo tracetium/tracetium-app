@@ -129,6 +129,7 @@ mod sheet_images;
 mod sheet_props;
 pub mod sheetgrid;
 pub mod sheetnum;
+pub mod step_live;
 pub mod symwizard;
 pub mod syncopts;
 mod system_texts;
@@ -1697,6 +1698,8 @@ pub struct TracetiumApp {
     pub guides: guides::Guides,
     /// The welcome tour (tour.rs); the binary starts it at the first start.
     pub tour: tour::Tour,
+    /// The documents whose STEP file is written again after a save.
+    pub step_live: step_live::StepLive,
     show_open: bool,
     /// File › New › Project…: the open Create Project window (QUEUE Q-011).
     pub new_project: Option<newproject::NewProject>,
@@ -2191,6 +2194,7 @@ impl TracetiumApp {
             show_mcp_guide: false,
             guides: guides::Guides::default(),
             tour: tour::Tour::default(),
+            step_live: step_live::StepLive::default(),
             show_open: false,
             new_project: None,
             add_existing: None,
@@ -2396,6 +2400,7 @@ impl TracetiumApp {
         }
         self.recent = recent::load(self.config_dir.as_deref());
         self.recent_docs = recent::load_docs(self.config_dir.as_deref());
+        self.step_live = step_live::StepLive::load(self.config_dir.as_deref());
         self.load_prefs();
         self
     }
@@ -4887,6 +4892,7 @@ impl TracetiumApp {
     /// Q-215 ph2 (c): the Add Board Project window (drawn with the other windows of our own documents).
     fn assembly_windows(&mut self, ctx: &egui::Context) {
         self.assembly_export_poll(ctx);
+        self.step_live_poll(ctx);
         // Q-215 ph3 (b): the Import Connectors window
         if let Some(mut d) = self.assembly_import.take() {
             if self.assembly_docs.contains_key(&d.key) {
@@ -6982,37 +6988,10 @@ impl TracetiumApp {
             OutputKind::Step => {
                 let models =
                     board_models::BoardModels::of(board, Some(&board_path), kicad_models.as_ref());
-                let (step_files, notes) = models.step_files();
-                extra_msgs.extend(notes.iter().map(|n| format!("[Warning] {stem}: {n}")));
-                let opts = tr_3d::from_model::ModelExportOptions::default();
-                match tr_3d::from_model::export_board_step_bodies(
-                    &models.board,
-                    &step_files,
-                    &opts,
-                    &format!("{stem}.step"),
-                    "2026-01-01T00:00:00",
-                ) {
-                    Ok((text, rep)) => {
-                        // holes left out, damaged models; a model that is not there is named by `step_files` and below
-                        let mut said: Vec<String> = rep.warnings;
-                        said.retain(|w| !w.ends_with("' not provided"));
-                        let more = said.len().saturating_sub(20);
-                        said.truncate(20);
-                        if more > 0 {
-                            said.push(format!("{more} more about the board and its models"));
-                        }
-                        extra_msgs.extend(said.iter().map(|w| format!("[Warning] {stem}: {w}")));
-                        for m in &models.missing {
-                            extra_msgs.push(format!(
-                                "[Warning] {stem}: 3D model of {} not found: {}",
-                                m.designators.join(", "),
-                                m.why
-                            ));
-                        }
-                        let without = models.parts_without(&step_files);
-                        if let Some(t) = board_models::without_text(&without) {
-                            extra_msgs.push(format!("[Warning] {stem}: {t}"));
-                        }
+                match models.export(&stem) {
+                    Ok((text, notes)) => {
+                        self.step_live.new_notes(&board_path, &notes);
+                        extra_msgs.extend(notes);
                         vec![tr_out::OutFile {
                             name: format!("{stem}.step"),
                             bytes: text.into_bytes(),
@@ -7020,7 +6999,7 @@ impl TracetiumApp {
                         }]
                     }
                     Err(e) => {
-                        self.messages = vec![format!("[Error] STEP export: {e:?}")];
+                        self.messages = vec![format!("[Error] STEP export: {e}")];
                         return Vec::new();
                     }
                 }
@@ -8252,6 +8231,8 @@ impl TracetiumApp {
                     ui.close();
                 }
                 self.export_assembly_item(ui, assembly_cmds::AsmCmd::ExportStep, "Assembly STEP");
+                ui.separator();
+                self.step_live_item(ui);
             });
             ui.menu_button("Fabrication Outputs", |ui| {
                 for k in [

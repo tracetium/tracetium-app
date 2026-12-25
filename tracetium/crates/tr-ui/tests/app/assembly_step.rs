@@ -302,3 +302,181 @@ fn holes_that_are_not_in_the_file_are_named() {
     let more = "[Warning] MB1: 1 more warning about the board and its models";
     assert!(m.iter().any(|l| l == more), "{m:?}");
 }
+
+/// Runs frames for as long as `until` says no, at most 10 s.
+fn wait_for(h: &mut Harness<'static, TracetiumApp>, until: impl Fn(&TracetiumApp) -> bool) {
+    for _ in 0..500 {
+        h.run_steps(1);
+        if until(h.state()) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    panic!("waited too long; Messages: {:?}", h.state().messages);
+}
+
+/// Update on Save: the file follows a saved placement and a board that another program wrote; unsaved changes wait.
+#[test]
+fn the_step_file_follows_every_save() {
+    let (mut app, k, b1, b2) = two_boards("step-live");
+    let d = app.assembly_docs.get_mut(&k).unwrap();
+    d.save().unwrap();
+    d.select_board(b2);
+    let board = d.project_path(&d.assembly().board(b1).unwrap().project);
+    let board = board.with_extension("kicad_pcb");
+    let mut h = harness(app);
+    let file = out_file(&h, &k);
+    let text = || std::fs::read_to_string(&file).unwrap_or_default();
+
+    // switched on, the file is there without a further command
+    h.get_by_label("Update on Save").click();
+    wait_for(&mut h, |_| file.exists());
+    wait_done(&mut h, &k);
+    let first = text();
+    assert_eq!(
+        h.state().toast.as_ref().unwrap().text,
+        "Assembly STEP updated · 2 new warnings in Messages",
+        "nobody has seen them yet"
+    );
+
+    type_into(&mut h, "Placement Z", "20");
+    let t = std::time::Instant::now();
+    while t.elapsed() < std::time::Duration::from_millis(1500) {
+        h.run_steps(1);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(text(), first, "not saved yet");
+    let lines = h.state().messages.len();
+    assert!(h.state_mut().save_assembly(&k));
+    wait_for(&mut h, |_| text() != first);
+    wait_done(&mut h, &k);
+    let second = text();
+    let f = tr_3d::p21::parse(&second).unwrap();
+    let up = tr_3d::scene::bodies(&f)[1]
+        .transform
+        .apply(v3(0.0, 0.0, 0.0));
+    assert!((up - v3(0.0, 0.0, 20.0)).len() < 1e-6, "{up:?}");
+    let new = &h.state().messages[lines..];
+    assert!(
+        matches!(new, [l] if l.starts_with("STEP export of Sys: 2 boards → ")),
+        "{new:?}"
+    );
+
+    // a board saved by its own project or another program
+    let pcb = std::fs::read_to_string(&board).unwrap();
+    std::fs::write(&board, pcb.replace("(thickness 1.6)", "(thickness 1.0)")).unwrap();
+    wait_for(&mut h, |_| text() != second);
+    wait_done(&mut h, &k);
+
+    // off again: nothing follows
+    let third = text();
+    h.get_by_label("Update on Save").click();
+    h.run_steps(2);
+    std::fs::write(&board, &pcb).unwrap();
+    let t = std::time::Instant::now();
+    while t.elapsed() < std::time::Duration::from_millis(1500) {
+        h.run_steps(1);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(text(), third);
+}
+
+/// Update on Save when something is wrong: a board that is gone and new warnings are named, a file that could not be
+/// written is tried again.
+#[test]
+fn the_step_file_that_follows_says_what_is_wrong() {
+    let (mut app, k, b1, b2) = two_boards("step-live-wrong");
+    let d = app.assembly_docs.get_mut(&k).unwrap();
+    d.save().unwrap();
+    d.select_board(b2);
+    let board = d.project_path(&d.assembly().board(b1).unwrap().project);
+    let board = board.with_extension("kicad_pcb");
+    let mut h = harness(app);
+    let file = out_file(&h, &k);
+    let text = || std::fs::read_to_string(&file).unwrap_or_default();
+    let toast = |a: &TracetiumApp| a.toast.as_ref().map_or(String::new(), |t| t.text.clone());
+    h.get_by_label("Update on Save").click();
+    wait_for(&mut h, |_| file.exists());
+    wait_done(&mut h, &k);
+
+    // a hole off the board: said once
+    let pcb = std::fs::read_to_string(&board).unwrap();
+    let hole = "(footprint \"t:H\" (layer \"F.Cu\") (at 0 0) (fp_text reference \"H9\" (at 0 0) (layer \"F.SilkS\")) \
+                (pad \"1\" thru_hole circle (at 0 0) (size 3 3) (drill 2) (layers \"*.Cu\"))))\n";
+    let with_hole = pcb.trim_end().strip_suffix(')').unwrap().to_string() + hole;
+    std::fs::write(&board, &with_hole).unwrap();
+    let named = |a: &TracetiumApp| a.messages.iter().filter(|l| l.contains("pad H9-1")).count();
+    wait_for(&mut h, |a| named(a) == 1);
+    assert!(
+        toast(h.state()).contains(" in Messages"),
+        "{}",
+        toast(h.state())
+    );
+    let before = text();
+    let thinner = with_hole.replace("(thickness 1.6)", "(thickness 1.0)");
+    std::fs::write(&board, thinner).unwrap();
+    wait_for(&mut h, |_| text() != before);
+    wait_done(&mut h, &k);
+    assert_eq!(named(h.state()), 1);
+    assert_eq!(toast(h.state()), "Assembly STEP updated");
+
+    // the file cannot be written for a moment
+    let dir = file.parent().unwrap().to_path_buf();
+    std::fs::remove_dir_all(&dir).unwrap();
+    std::fs::write(&dir, "x").unwrap();
+    std::fs::write(&board, &pcb).unwrap();
+    wait_for(&mut h, |a| toast(a) == "Assembly STEP not updated");
+    std::fs::remove_file(&dir).unwrap();
+    wait_for(&mut h, |_| file.exists());
+    wait_done(&mut h, &k);
+
+    // a board is gone: the others are written and it is named
+    std::fs::remove_file(&board).unwrap();
+    wait_for(&mut h, |a| toast(a).ends_with(" · 1 board left out"));
+    let named = |l: &String| l.starts_with("[Error] MB1: board left out – ");
+    assert_eq!(h.state().messages.iter().filter(|l| named(l)).count(), 1);
+    let f = tr_3d::p21::parse(&text()).unwrap();
+    assert_eq!(tr_3d::scene::bodies(&f).len(), 1);
+}
+
+/// Update on Save switched off while the file is written: the export stops and leaves nothing. On again, it is written.
+#[test]
+fn a_running_update_stops_when_it_is_switched_off() {
+    let (mut app, k, _, _) = two_boards("step-live-off");
+    let d = app.assembly_docs.get_mut(&k).unwrap();
+    d.save().unwrap();
+    let doc = d.path.clone();
+    let mut h = harness(app);
+    let file = out_file(&h, &k);
+    let running = |a: &TracetiumApp| a.assembly_docs[&k].export_job.is_some();
+    let stopped = |a: &TracetiumApp| {
+        let line = |l: &String| l.contains("cancelled, no file written");
+        a.messages.iter().any(line)
+    };
+    // on a busy computer the file may be finished before the switch: then once more
+    for _ in 0..20 {
+        h.state_mut().toast = None;
+        h.state_mut().set_step_live(&doc, true);
+        wait_for(&mut h, running);
+        h.state_mut().set_step_live(&doc, false);
+        wait_done(&mut h, &k);
+        h.run_steps(3);
+        if stopped(h.state()) {
+            break;
+        }
+        let _ = std::fs::remove_file(&file);
+    }
+    let m = &h.state().messages;
+    assert!(stopped(h.state()) && !file.exists(), "{m:?}");
+    assert!(h.state().toast.is_none());
+    let left = std::fs::read_dir(file.parent().unwrap()).map_or(0, |d| d.count());
+    assert_eq!(left, 0);
+
+    // on, off and on again while it runs: the last choice counts
+    h.state_mut().set_step_live(&doc, true);
+    wait_for(&mut h, running);
+    h.state_mut().set_step_live(&doc, false);
+    h.state_mut().set_step_live(&doc, true);
+    wait_for(&mut h, |_| file.exists());
+    wait_done(&mut h, &k);
+}

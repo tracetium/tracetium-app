@@ -75,7 +75,10 @@ fn click(h: &mut H, label: &str) {
 /// Find and click the menu item that is called `item` (or begins with it); the error names what is wrong with it.
 fn click_menu_item(h: &mut H, item: &str) -> Result<(), String> {
     {
-        let exact: Vec<_> = h.query_all_by_label(item).collect();
+        // a submenu carries an arrow; a button of the tab may begin with the same word
+        let submenu = format!("{item} ⏵");
+        let submenu = h.query_all_by_label(&submenu);
+        let exact: Vec<_> = h.query_all_by_label(item).chain(submenu).collect();
         let nodes: Vec<_> = if exact.is_empty() {
             h.query_all_by_label_contains(item)
                 .filter(|n| {

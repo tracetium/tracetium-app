@@ -14,20 +14,28 @@
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
 use tr_3d::assembly::SystemInstance;
 use tr_3d::from_model::{export_system_step, ModelExportOptions, SystemBoardModel};
 use tr_3d::geom::{v3, Transform};
 use tr_3d::p21::StepFile;
-use tr_model::assembly::ROTATION_ONE;
+use tr_model::assembly::{Assembly, ROTATION_ONE};
+use tr_model::our_id::OurId;
 use tr_model::units::to_mm;
 
-use crate::assembly_doc::{board_file, AssemblyDoc};
+use crate::assembly_doc::{board_file, board_rows, stored_path};
 use crate::assembly_job::{Done, ExportJob, CANCELLED};
 use crate::board_models::{without_text, BoardModels};
 use crate::toast::{Toast, ToastAction, ToastKind};
+
+/// The name `file` has until it is complete; another one for every export, as two may write the same file.
+pub(crate) fn unfinished(file: &Path) -> PathBuf {
+    static N: AtomicU64 = AtomicU64::new(0);
+    let n = N.fetch_add(1, Ordering::Relaxed);
+    file.with_extension(format!("step.{}.{n}.tmp", std::process::id()))
+}
 
 /// A board entry to export.
 #[derive(Debug, Clone)]
@@ -74,32 +82,34 @@ fn placement(t: &tr_model::assembly::Transform) -> Transform {
     }
 }
 
-fn plan(doc: &AssemblyDoc) -> Plan {
-    let asm = doc.assembly();
-    let stem = doc
-        .path
-        .file_stem()
-        .map(|s| s.to_string_lossy().to_string())
-        .unwrap_or_default();
+/// Where the STEP file of the assembly file `doc` goes.
+pub(crate) fn out_file(doc: &Path) -> PathBuf {
+    let stem = doc.file_stem().unwrap_or_default().to_string_lossy();
+    doc.parent()
+        .unwrap_or(Path::new(""))
+        .join(format!("Project Outputs for {stem}"))
+        .join("STEP")
+        .join(format!("{stem}.step"))
+}
+
+/// The export of `asm`, the assembly of the file `path`; `not_read` says why a board is known to be unreadable.
+fn plan(path: &Path, asm: &Assembly, not_read: impl Fn(OurId) -> Option<String>) -> Plan {
     let mut p = Plan {
         assembly: asm.name.clone(),
-        file: doc
-            .dir()
-            .join(format!("Project Outputs for {stem}"))
-            .join("STEP")
-            .join(format!("{stem}.step")),
+        file: out_file(path),
         entries: vec![],
         not_read: vec![],
     };
-    for b in doc.rows().into_iter().filter_map(|id| asm.board(id)) {
-        match doc.board_read(b.id()) {
-            Ok(_) => p.entries.push(Entry {
+    let dir = path.parent().unwrap_or(Path::new(""));
+    for b in board_rows(asm).into_iter().filter_map(|id| asm.board(id)) {
+        match not_read(b.id()) {
+            None => p.entries.push(Entry {
                 designator: b.designator.clone(),
-                project_file: doc.project_path(&b.project),
+                project_file: stored_path(dir, &b.project),
                 board: b.board.clone(),
                 transform: placement(&b.transform),
             }),
-            Err(why) => p.not_read.push((b.designator.clone(), why)),
+            Some(why) => p.not_read.push((b.designator.clone(), why)),
         }
     }
     p
@@ -203,9 +213,7 @@ fn run(plan: &Plan, cancel: &Arc<AtomicBool>, say: &dyn Fn(String)) -> StepDone 
         })
         .collect();
     // written beside the target and renamed: a cancelled or failed export leaves the older file as it was
-    let tmp = plan
-        .file
-        .with_extension(format!("step.{}.tmp", std::process::id()));
+    let tmp = unfinished(&plan.file);
     let written = (|| {
         let dir = plan.file.parent().unwrap_or(Path::new("."));
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -228,6 +236,9 @@ fn run(plan: &Plan, cancel: &Arc<AtomicBool>, say: &dyn Fn(String)) -> StepDone 
             Some(Box::new(sink)),
         )
         .map_err(|e| e.to_string())?;
+        if stopped() {
+            return Err(CANCELLED.into());
+        }
         std::fs::rename(&tmp, &plan.file).map_err(|e| format!("{}: {e}", plan.file.display()))?;
         Ok::<_, String>(rep)
     })();
@@ -370,7 +381,7 @@ impl crate::TracetiumApp {
         if d.export_job.is_some() || d.assembly().boards().next().is_none() {
             return false;
         }
-        let p = plan(d);
+        let p = plan(&d.path, d.assembly(), |id| d.board_read(id).err());
         for e in &p.entries {
             if unsaved.contains(&board_file(&e.project_file, &e.board)) {
                 self.messages.push(format!(
@@ -379,14 +390,33 @@ impl crate::TracetiumApp {
                 ));
             }
         }
-        d.export_job = Some(ExportJob::start("STEP", move |cancel, say| {
-            let r = run(&p, cancel, say);
-            Done {
-                toast: toast(&r),
-                messages: r.messages,
-            }
-        }));
+        d.export_job = Some(start(p, false));
         true
+    }
+
+    /// The STEP file of the assembly `key` again, after a save: from the files, which another program may have written.
+    pub(crate) fn assembly_update_step(&mut self, key: &str) {
+        let Some(d) = self.assembly_docs.get_mut(key) else {
+            return;
+        };
+        let read = std::fs::read(&d.path)
+            .map_err(|e| e.to_string())
+            .and_then(|b| Assembly::from_bytes(&b).map_err(|e| e.to_string()));
+        match read {
+            Ok(asm) if asm.boards().next().is_none() => {}
+            Ok(asm) => {
+                d.export_job = Some(start(plan(&d.path, &asm, |_| None), true));
+            }
+            Err(why) => {
+                let path = d.path.clone();
+                let line = format!("[Error] STEP export of {}: {why}", path.display());
+                let failed = StepDone {
+                    messages: vec![line],
+                    ..Default::default()
+                };
+                self.live_step_done(&path, "Assembly", failed);
+            }
+        }
     }
 
     /// Board files of the open project with changes that are not saved.
@@ -400,6 +430,18 @@ impl crate::TracetiumApp {
             .map(|d| p.resolve(d))
             .collect()
     }
+}
+
+/// Runs the export on a worker thread; `live`: started by a save ([`crate::step_live`]).
+fn start(p: Plan, live: bool) -> ExportJob {
+    ExportJob::start("STEP", live, move |cancel, say| {
+        let r = run(&p, cancel, say);
+        Done {
+            toast: toast(&r),
+            messages: r.messages.clone(),
+            step: Some(r),
+        }
+    })
 }
 
 /// The note at the bottom right: the file and what is missing in it.

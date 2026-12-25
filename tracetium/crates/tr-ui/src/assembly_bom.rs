@@ -394,11 +394,12 @@ impl crate::TracetiumApp {
                 e.designator
             ));
         }
-        d.export_job = Some(ExportJob::start("BOM", move |cancel, say| {
+        d.export_job = Some(ExportJob::start("BOM", false, move |cancel, say| {
             let r = run(&p, cancel, say);
             Done {
                 toast: toast(&r),
                 messages: r.messages,
+                step: None,
             }
         }));
         true

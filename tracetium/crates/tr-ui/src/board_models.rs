@@ -250,6 +250,35 @@ impl BoardModels {
         (files, notes)
     }
 
+    /// The board `stem` as the text of a STEP file, and the warnings about what is not in it.
+    pub fn export(&self, stem: &str) -> Result<(String, Vec<String>), String> {
+        let (step_files, mut said) = self.step_files();
+        let (text, rep) = tr_3d::from_model::export_board_step_bodies(
+            &self.board,
+            &step_files,
+            &tr_3d::from_model::ModelExportOptions::default(),
+            &format!("{stem}.step"),
+            "2026-01-01T00:00:00",
+        )
+        .map_err(|e| format!("{e:?}"))?;
+        // holes left out, damaged models; a model that is not there is named below
+        let mut writer: Vec<String> = rep.warnings;
+        writer.retain(|w| !w.ends_with("' not provided"));
+        let more = writer.len().saturating_sub(20);
+        writer.truncate(20);
+        said.extend(writer);
+        if more > 0 {
+            said.push(format!("{more} more about the board and its models"));
+        }
+        said.extend(self.missing.iter().map(|m| {
+            let of = m.designators.join(", ");
+            format!("3D model of {of} not found: {}", m.why)
+        }));
+        said.extend(without_text(&self.parts_without(&step_files)));
+        let line = |t: String| format!("[Warning] {stem}: {t}");
+        Ok((text, said.into_iter().map(line).collect()))
+    }
+
     /// What the model `id` belongs to, for a message: `U1, U2`, or `the board itself` for a body of no part.
     fn owners(&self, id: &str) -> String {
         let mut v = self.parts_with(id);

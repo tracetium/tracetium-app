@@ -6,8 +6,8 @@
 use super::*;
 
 mod assembly_mate_scripts;
-mod assembly_start_scripts;
 mod assembly_recovery_scripts;
+mod assembly_start_scripts;
 mod cursor_scripts;
 mod guide_scripts;
 mod hierarchy_scripts;
