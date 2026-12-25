@@ -6,6 +6,11 @@
 //! twice) = "no second place"; all 7439 texts of the 264 boards saved by that tool that were looked at hold it.
 //! A text saved by that tool repeats its position at 244 / 248; alone it does not decide where the text opens.
 //! Older, shorter blocks have no such fields.
+//!
+//! A text aligned in another way than left bottom has 1 in byte 240, and then 244 / 248 is its alignment point. Measured
+//! (2026-12-24): on opening the tool puts the text by that point and works its position out anew, from the size of the
+//! string. So the point has to change with the text ([`alignment_follows`]). Byte 132 names the alignment: 3 left bottom,
+//! 5 centre, 8 right centre, …; with 0 in byte 240 the position counts whatever byte 132 says.
 
 use super::*;
 
@@ -15,13 +20,72 @@ const POSITION: std::ops::Range<usize> = 13..21;
 /// The position once more.
 const REPEATED: std::ops::Range<usize> = 244..252;
 
-/// The text of geometry block `g` stands at its position (bytes 13 / 17).
+/// 1: the point at 244 / 248 places the text.
+const ALIGNED: usize = 240;
+const ALIGNMENT: usize = 132;
+const LEFT_BOTTOM: u8 = 3;
+
+/// The text of geometry block `g` stands at its position (bytes 13 / 17), aligned left bottom.
 pub(crate) fn stands_at_position(g: &mut [u8]) {
     if let Some(p) = g.get_mut(PLACE) {
         p.copy_from_slice(&NO_PLACE);
     }
     if g.len() >= REPEATED.end {
         g.copy_within(POSITION, REPEATED.start);
+        if g[ALIGNED] != 0 {
+            g[ALIGNED] = 0;
+            g[ALIGNMENT] = LEFT_BOTTOM;
+        }
+    }
+}
+
+/// Text record `r` was `before` until its properties were edited (`resized`: its string, height or stroke width). It
+/// stands at its position now; make its alignment point say the same. Returns true when the text is aligned left bottom
+/// from now on: where the point lies depends on the size of the string as the reference tool draws it, which we do not
+/// know, and a wrong one would put the text elsewhere there.
+pub(super) fn alignment_follows(before: &[u8], r: &mut [u8], resized: bool) -> crate::Result<bool> {
+    let g = geometry(r)?;
+    if g.len() < REPEATED.end || g[ALIGNED] == 0 {
+        return Ok(false);
+    }
+    let from = 5 + POSITION.start;
+    let point = 5 + REPEATED.start;
+    let offset = |k: usize| -> crate::Result<f64> {
+        Ok((get_i32(before, point + k)? - get_i32(before, from + k)?) as f64)
+    };
+    // as (along the text, across it)
+    let (sin, cos) = get_f64(before, 5 + 27)?.to_radians().sin_cos();
+    let (x, y) = (offset(0)?, offset(4)?);
+    let (mut u, v) = (x * cos + y * sin, y * cos - x * sin);
+    if before.get(5 + 35) != Some(&g[35]) {
+        u = -u;
+    }
+    let (sin, cos) = get_f64(g, 27)?.to_radians().sin_cos();
+    // (a saturating cast: a damaged angle or offset ends outside i32 and aligns the text anew)
+    let at = |k: usize, d: f64| -> crate::Result<Option<i32>> {
+        let to = get_i32(g, POSITION.start + k)?.saturating_add(d.round() as i64);
+        Ok(i32::try_from(to).ok())
+    };
+    let to = (at(0, u * cos - v * sin)?, at(4, u * sin + v * cos)?);
+    let (Some(x), Some(y), true) = (to.0, to.1, !resized && sin.is_finite()) else {
+        stands_at_position(g);
+        return Ok(true);
+    };
+    set_i32(g, REPEATED.start, x.into())?;
+    set_i32(g, REPEATED.start + 4, y.into())?;
+    Ok(false)
+}
+
+/// What the user has to know about `n` texts [`alignment_follows`] aligned anew.
+pub(super) fn aligned_anew(n: usize) -> Option<String> {
+    match n {
+        0 => None,
+        1 => Some(
+            "1 text with a new string or size is aligned left bottom now, at the same place".into(),
+        ),
+        _ => Some(format!(
+            "{n} texts with a new string or size are aligned left bottom now, at the same place"
+        )),
     }
 }
 
