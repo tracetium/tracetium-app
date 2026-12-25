@@ -65,10 +65,18 @@ pub fn make_pcblib(doc: &[u8], target: &Path) -> crate::Result<MadeLibrary> {
     for (k, name) in kinds.iter().zip(names) {
         match source.footprint(&board, &map, k, target) {
             Ok(data) => {
-                let odd = |t: &&tr_model::Text| t.text.chars().any(|c| (c as u32) > 255);
-                let odd = k.parts.texts.iter().filter(odd);
-                out.lost
-                    .extend(odd.map(|t| format!("the string \"{}\" of {name}", t.text)));
+                for t in k.parts.texts.iter() {
+                    // a text record holds 255 characters of one byte
+                    if t.text.chars().any(|c| (c as u32) > 255) {
+                        let line = format!("the string \"{}\" of {name}", t.text);
+                        out.lost.push(line);
+                    } else if t.text.chars().count() > 255 {
+                        let head: String = t.text.chars().take(20).collect();
+                        out.lost.push(format!(
+                            "the string \"{head}…\" of {name} after 255 characters"
+                        ));
+                    }
+                }
                 let mut heights = k.of.iter().filter_map(|c| board.component(*c));
                 if k.settings_differ || heights.any(|c| c.height != data.height) {
                     out.values_differ.push(name.clone());
@@ -76,7 +84,7 @@ pub fn make_pcblib(doc: &[u8], target: &Path) -> crate::Result<MadeLibrary> {
                 out.components += k.of.len();
                 lib.footprints.push(Footprint { name, data });
             }
-            Err(e) => out.left_out.push(format!("{} ({e})", k.name)),
+            Err(e) => out.left_out.push(format!("{} ({})", k.name, reason(&e))),
         }
     }
     if lib.footprints.is_empty() {
@@ -111,6 +119,16 @@ impl MadeLibrary {
         std::fs::write(tmp.path(), &self.bytes)?;
         tmp.replace(path)?;
         Ok(())
+    }
+}
+
+/// Why a footprint is left out, without the records the writer's own check lists.
+fn reason(e: &crate::Error) -> String {
+    let e = e.to_string();
+    if e.contains("self-check failed") {
+        "its records cannot be put back to 0° on the top side".into()
+    } else {
+        e
     }
 }
 
@@ -864,10 +882,6 @@ impl NewLibrary {
         for f in &self.footprints {
             let read = (back.iter().find(|b| b.name == f.name))
                 .ok_or_else(|| err(format!("the new library reads back without {}", f.name)))?;
-            let hidden = format!("{}: ", read.storage);
-            if notes.iter().any(|n| n.starts_with(&hidden)) {
-                continue;
-            }
             if !same_footprint(&in_library(&f.data.parts), &in_library(&all_of(read))) {
                 return Err(err(format!("{} did not read back as it was", f.name)));
             }
@@ -893,6 +907,13 @@ fn all_of(f: &LibFootprint) -> ComponentParts {
 fn in_library(p: &ComponentParts) -> ComponentParts {
     let mut p = p.clone();
     let bottom = p.copper.saturating_sub(1);
+    // what stands on inner layers is in the records, but the library view has no place for it (said by a note)
+    macro_rules! outer {
+        ($($list:ident),*) => {$(
+            p.$list.retain(|x| !matches!(x.layer, tr_model::Layer::Copper(k) if k > 0 && k < bottom));
+        )*};
+    }
+    outer!(tracks, arcs, fills, regions, texts);
     macro_rules! layers {
         ($($list:ident),*) => {$(
             for x in &mut p.$list {

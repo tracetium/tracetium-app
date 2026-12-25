@@ -2731,12 +2731,15 @@ fn clone_xf(
     tp: &tr_model::ComponentParts,
     c: &tr_model::Component,
     cp: &tr_model::ComponentParts,
-    copper: u8,
+    orig: &Board,
 ) -> Option<Xf> {
     if tp.len() != cp.len() {
         return None;
     }
-    let mut m = BoardBuilder::new(copper.max(2), 0);
+    let mut m = BoardBuilder::new(orig.copper_count().max(2), 0);
+    let mut stack = m.board().stackup().clone();
+    stack.mechanical_pairs = orig.stackup().mechanical_pairs.clone();
+    m.stackup(stack);
     let id = m.add_component_copy(t, tp);
     // on the other side (QUEUE Q-044: a part placed from a library and flipped before the first save): mirrored
     // about the template's reference point first, as a flipped component of the file is
@@ -3517,7 +3520,7 @@ fn plan(
                 continue;
             }
             let tp = orig.component_parts(t.id);
-            if let Some(xf) = clone_xf(t, &tp, c, &ep, orig.copper_count()) {
+            if let Some(xf) = clone_xf(t, &tp, c, &ep, orig) {
                 found = Some((Tpl::File(ti), xf, None));
                 break;
             }
@@ -3529,7 +3532,7 @@ fn plan(
         if found.is_none() {
             if let Some(&di) = donors.of.get(&c.id) {
                 let d = &donors.list[di];
-                found = clone_xf(&d.comp, &d.parts, c, &ep_fp, orig.copper_count())
+                found = clone_xf(&d.comp, &d.parts, c, &ep_fp, orig)
                     .map(|xf| (Tpl::Donor(di), xf, Some(own.clone())));
             }
         }
@@ -3543,7 +3546,7 @@ fn plan(
                     continue;
                 }
                 let (tp, _) = split_own_texts(&orig.component_parts(t.id));
-                if let Some(xf) = clone_xf(t, &tp, c, &ep_fp, orig.copper_count()) {
+                if let Some(xf) = clone_xf(t, &tp, c, &ep_fp, orig) {
                     found = Some((Tpl::File(ti), xf, Some(own.clone())));
                     break;
                 }
@@ -5510,7 +5513,17 @@ fn write_pcbdoc_on(
         let Some(l) = crate::pcbdoc::layer_of(id, &map.copper) else {
             return Ok(id);
         };
-        crate::pcbdoc::layer_id(l.flipped(n_copper), &map.copper)
+        // the two layers of a mechanical pair change places, as in `BoardBuilder::flip_component`
+        let partner = |k: u16| {
+            let pairs = orig.stackup().mechanical_pairs.iter();
+            let mut both = pairs.flat_map(|&(a, b)| [(a, b), (b, a)]);
+            both.find(|p| p.0 == k).map_or(k, |p| p.1)
+        };
+        let other = match l {
+            tr_model::Layer::Mechanical(k) => tr_model::Layer::Mechanical(partner(k)),
+            l => l.flipped(n_copper),
+        };
+        crate::pcbdoc::layer_id(other, &map.copper)
             .ok_or_else(|| err(format!("flip: layer {l:?} has no counterpart in the file")))
     };
     let mut by_stream: HashMap<Rec, HashMap<usize, Xf>> = HashMap::new();

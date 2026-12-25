@@ -43,9 +43,20 @@ fn place(b: &mut BoardBuilder, f: &LibFootprint, des: &str, at: Point, turn: f64
 
 /// The sample board with `edit` applied, saved: the file and what it reads back as.
 fn saved(dir: &std::path::Path, edit: impl FnOnce(&mut BoardBuilder)) -> (Vec<u8>, Board) {
-    let path = dir.join("Board.PcbDoc");
+    let path = dir.join("Sample.PcbDoc");
     tr_io_refeda::sample::write_sample_pcbdoc(&path).unwrap();
     let template = std::fs::read(&path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    saved_from(dir, template, edit)
+}
+
+/// The board file `template` with `edit` applied, saved.
+fn saved_from(
+    dir: &std::path::Path,
+    template: Vec<u8>,
+    edit: impl FnOnce(&mut BoardBuilder),
+) -> (Vec<u8>, Board) {
+    let path = dir.join("Board.PcbDoc");
     let (board, _) = tr_io_refeda::pcbdoc::read_pcbdoc_bytes("Board", &template).unwrap();
     let mut b = BoardBuilder::from_board(board);
     edit(&mut b);
@@ -360,7 +371,7 @@ fn another_shape_of_the_same_name_is_kept_under_a_name_with_a_number() {
 }
 
 /// `file` with `edit` applied to each of the `streams`.
-fn edited(file: &[u8], streams: &[&str], edit: impl Fn(&mut [u8])) -> Vec<u8> {
+fn edited(file: &[u8], streams: &[&str], edit: impl Fn(&mut Vec<u8>)) -> Vec<u8> {
     use std::io::{Read, Write};
     let mut c = cfb::CompoundFile::open(std::io::Cursor::new(file.to_vec())).unwrap();
     for name in streams {
@@ -459,4 +470,106 @@ fn a_board_without_components_makes_no_library() {
     let e = make_pcblib(&bytes, &dir.join("Board.PcbLib")).unwrap_err();
     assert!(e.to_string().contains("no component"), "{e}");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The sample board with Mechanical 13 and 14 as a pair of layers, as the file says it.
+fn paired_board(dir: &std::path::Path) -> Vec<u8> {
+    let path = dir.join("Pairs.PcbDoc");
+    tr_io_refeda::sample::write_sample_pcbdoc(&path).unwrap();
+    let file = std::fs::read(&path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    let file = edited(&file, &["/Board6/Data"], |d| {
+        let n = u32::from_le_bytes([d[0], d[1], d[2], d[3]]) as usize;
+        let pair = b"|MECHPAIR0L1=MECHANICAL13|MECHPAIR0L2=MECHANICAL14";
+        // in front of the zero that ends the record
+        let at = 4 + n - 1;
+        assert_eq!(d[at], 0);
+        d.splice(at..at, *pair);
+        d[..4].copy_from_slice(&((n + pair.len()) as u32).to_le_bytes());
+    });
+    let (board, _) = tr_io_refeda::pcbdoc::read_pcbdoc_bytes("Pairs", &file).unwrap();
+    assert!(board.stackup().mechanical_pairs.contains(&(13, 14)));
+    file
+}
+
+/// A line on one layer of a pair (a courtyard) stands on the other one on the bottom side: a footprint that is only
+/// there comes into the library on the layer of the top side.
+#[test]
+fn a_footprint_only_on_the_bottom_keeps_its_paired_layers() {
+    use tr_model::Layer::Mechanical;
+    let dir = dir("pairs");
+    let mut f = body_library(&dir)
+        .into_iter()
+        .find(|f| f.name == "C0603M")
+        .unwrap();
+    let mut b = BoardBuilder::from_board(f.board.clone());
+    let end = |x: f64, y: f64| Point::new(mil(x), mil(y));
+    b.add_track(
+        Mechanical(13),
+        end(-60.0, 40.0),
+        end(60.0, 40.0),
+        mil(4.0),
+        None,
+    );
+    // a layer without a partner stays what it is
+    b.add_track(
+        Mechanical(2),
+        end(-60.0, 50.0),
+        end(60.0, 50.0),
+        mil(4.0),
+        None,
+    );
+    f = with_board(&dir, &f, b.build());
+    let template = paired_board(&dir);
+    let (bytes, board) = saved_from(&dir, template.clone(), |b| {
+        place(b, &f, "X1", end(1000.0, 1000.0), 0.0, Side::Bottom);
+        place(b, &f, "X2", end(1000.0, 1500.0), 180.0, Side::Bottom);
+    });
+    let layers = |b: &Board, y: i64| {
+        let of = b.tracks().iter().filter(|t| t.start.y.abs() == y);
+        of.map(|t| t.layer).collect::<Vec<_>>()
+    };
+    let x1 = board.components().iter().find(|c| c.designator == "X1");
+    let x1 = x1.unwrap().id;
+    let mine = board.tracks().iter().filter(|t| t.component == Some(x1));
+    let mine: Vec<_> = mine.map(|t| t.layer).collect();
+    assert!(mine.contains(&Mechanical(14)) && mine.contains(&Mechanical(2)));
+    assert!(!mine.contains(&Mechanical(13)));
+    // measured in the reference tool: the layer of a 3D body changes with its pair, too
+    let body = |b: &Board| b.bodies().iter().map(|x| x.layer).collect::<Vec<_>>();
+    assert_eq!(body(&board), [Mechanical(14); 2]);
+    let made = make_pcblib(&bytes, &dir.join("Board.PcbLib")).unwrap();
+    assert!(made.left_out.is_empty(), "{:?}", made.left_out);
+    assert!(made.other_look.is_empty(), "{:?}", made.other_look);
+    let lib = read_pcblib_bytes(&made.bytes).unwrap();
+    let is = &lib.iter().find(|x| x.name == "C0603M").unwrap().board;
+    assert_eq!(layers(is, mil(40.0)), [Mechanical(13)]);
+    assert_eq!(layers(is, mil(50.0)), [Mechanical(2)]);
+    assert_eq!(body(is), [Mechanical(13)]);
+
+    // the same writer saves a part that is flipped in the editor, there and back
+    let id = |b: &Board| {
+        let c = b.components().iter().find(|c| c.designator == "X1");
+        c.unwrap().id
+    };
+    let mut b = BoardBuilder::from_board(board.clone());
+    b.flip_component(id(&board), mil(1000.0));
+    let path = dir.join("Flipped.PcbDoc");
+    tr_io_refeda::pcbwrite::write_pcbdoc(&b.build(), &bytes, &path).unwrap();
+    let file = std::fs::read(&path).unwrap();
+    let (back, _) = tr_io_refeda::pcbdoc::read_pcbdoc_bytes("Flipped", &file).unwrap();
+    let x1 = id(&back);
+    let mine = back.tracks().iter().filter(|t| t.component == Some(x1));
+    let mine: Vec<_> = mine.map(|t| t.layer).collect();
+    assert!(mine.contains(&Mechanical(13)) && !mine.contains(&Mechanical(14)));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `f` with the primitives of `board`, through its library file.
+fn with_board(dir: &std::path::Path, f: &LibFootprint, board: Board) -> LibFootprint {
+    let path = dir.join("SampleBody.PcbLib");
+    let template = std::fs::read(&path).unwrap();
+    tr_io_refeda::pcblib::write_pcblib_footprint(&template, f, &board, &path).unwrap();
+    let all = read_pcblib(&path).unwrap();
+    all.into_iter().find(|x| x.name == f.name).unwrap()
 }
