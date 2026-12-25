@@ -52,6 +52,7 @@ mod board_properties;
 mod board_q109;
 mod board_q126;
 mod board_q136;
+mod board_region_arc_hole;
 mod board_reposition;
 mod board_rq115;
 mod board_rq126;
