@@ -178,6 +178,21 @@ fn lock_into(r: &mut [u8], locked: bool) {
     }
 }
 
+/// A new record of a keep-out track, arc or fill (one that was deleted, saved and brought back by Undo): the head flag
+/// and the kinds it forbids at body byte `at` – `head_into` writes every new record as no keep-out.
+fn keepout_into(r: &mut [u8], f: &tr_model::PrimFlags, at: usize) -> crate::Result<()> {
+    if !f.keepout {
+        return Ok(());
+    }
+    r[7] |= 0x02;
+    match r.get_mut(5 + at) {
+        Some(b) => *b = f.keepout_restrictions(),
+        None if f.keepout_allows == 0 => {}
+        None => return Err(err("no room for the keep-out restrictions in a new record")),
+    }
+    Ok(())
+}
+
 fn head_into(r: &mut [u8], layer: u8, net: u16) {
     r[5] = layer;
     // not a keep-out, not locked (a template record may be a locked one – R3 lock bit)
@@ -896,6 +911,7 @@ fn new_track_record(
     set_v7_new(&mut r, 5 + 41, layer); // RefEDA takes the layer from this code, not from the byte
     head_into(&mut r, layer, net_index(t.net, map)?);
     lock_into(&mut r, t.flags.locked);
+    keepout_into(&mut r, &t.flags, crate::pcbdoc::TRACK_KEEPOUT_MASK)?;
     set_i32(&mut r, 5 + 13, to_refeda(t.start.x))?;
     set_i32(&mut r, 5 + 17, to_refeda(t.start.y))?;
     set_i32(&mut r, 5 + 21, to_refeda(t.end.x))?;
@@ -938,6 +954,7 @@ fn new_arc_record(
     set_v7_new(&mut r, 5 + 52, layer); // RefEDA takes the layer from this code, not from the byte
     head_into(&mut r, layer, net_index(a.net, map)?);
     lock_into(&mut r, a.flags.locked);
+    keepout_into(&mut r, &a.flags, crate::pcbdoc::ARC_KEEPOUT_MASK)?;
     set_i32(&mut r, 5 + 13, to_refeda(a.center.x))?;
     set_i32(&mut r, 5 + 17, to_refeda(a.center.y))?;
     set_i32(&mut r, 5 + 21, to_refeda(a.radius))?;
@@ -979,6 +996,7 @@ fn new_fill_rect_record(
     }
     head_into(&mut r, layer, net_index(f.net, map)?);
     lock_into(&mut r, f.flags.locked);
+    keepout_into(&mut r, &f.flags, crate::pcbdoc::FILL_KEEPOUT_MASK)?;
     set_i32(&mut r, 5 + 13, to_refeda(f.corner1.x))?;
     set_i32(&mut r, 5 + 17, to_refeda(f.corner1.y))?;
     set_i32(&mut r, 5 + 21, to_refeda(f.corner2.x))?;
