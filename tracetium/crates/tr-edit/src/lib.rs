@@ -17,6 +17,7 @@ pub mod autotext;
 pub mod board;
 mod contacts;
 pub mod junctions;
+pub mod libupdate;
 pub mod paste_array;
 pub mod was;
 pub mod wiring;
