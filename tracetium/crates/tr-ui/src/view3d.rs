@@ -137,6 +137,18 @@ pub struct Scene3d {
     /// The boards of a scene made of several placed boards (multi-board assembly, `assembly_3d`); empty = the
     /// scene is one board lying in the XY plane with its top side towards +Z.
     pub parts: Vec<Part>,
+    /// The board and the bodies on it, each as a range of `tris` (scene of one board).
+    pub solids: Vec<SceneSolid>,
+    /// Parts of the board nothing is drawn for.
+    pub without: Vec<String>,
+}
+
+/// `Scene3d::tris[start..end]` are the board (`part` is `None`) or a body of a part.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SceneSolid {
+    pub part: Option<String>,
+    pub start: usize,
+    pub end: usize,
 }
 
 /// One placed board of a scene of several boards: its triangles and where its top side points.
@@ -235,6 +247,11 @@ pub fn build_scene_of(models: &BoardModels) -> Scene3d {
     let mut s = Scene3d::default();
     let id = tr_3d::geom::Transform::IDENTITY;
     s.push_mesh(&tr_3d::view::board_mesh(&spec, tol), &id, BOARD);
+    s.solids.push(SceneSolid {
+        part: None,
+        start: 0,
+        end: s.tris.len(),
+    });
     let lo = tr_3d::layers::LayerArtOptions {
         mask: Some(tr_3d::mask::MaskOptions::default()),
         ..Default::default()
@@ -284,11 +301,27 @@ pub fn build_scene_of(models: &BoardModels) -> Scene3d {
                 tr_model::Side::Bottom => BOTTOM_BODY,
                 tr_model::Side::Top => TOP_BODY,
             };
+            let start = s.tris.len();
             s.push_mesh(m, &pl.transform(spec.thickness), g);
+            s.solids.push(SceneSolid {
+                part: Some(pl.refdes.clone()),
+                start,
+                end: s.tris.len(),
+            });
             s.bodies += 1;
             s.bottom_bodies += usize::from(g == BOTTOM_BODY);
         }
     }
+    let drawn: std::collections::BTreeSet<&str> =
+        s.solids.iter().filter_map(|b| b.part.as_deref()).collect();
+    s.without = board
+        .components()
+        .iter()
+        .map(|c| c.designator.clone())
+        .filter(|d| !drawn.contains(d.as_str()))
+        .collect();
+    s.without
+        .sort_by(|a, b| tr_out::assembly::natural_cmp(a, b));
     s.finish();
     s
 }

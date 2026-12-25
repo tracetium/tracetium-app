@@ -14,6 +14,7 @@ pub mod arrange;
 pub mod assembly_3d;
 pub mod assembly_canvas;
 pub mod assembly_cmds;
+pub mod assembly_collide;
 pub mod assembly_doc;
 pub mod assembly_harness;
 pub mod assembly_import;
@@ -8828,6 +8829,7 @@ impl TracetiumApp {
                 }
                 ui.close();
             }
+            self.assembly_view_items(ui);
             ui.separator();
             // Q-147 (P-env-0136): the zoom commands of the active sheet or board (also the Z menu at the pointer)
             let zdoc = self.active_doc.clone().filter(|d| {

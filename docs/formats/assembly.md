@@ -234,8 +234,12 @@ side); the assembly's space is right-handed with Z up.
   `Rotation X`, `Rotation Y`, `Rotation Z` in degrees with a `−90°` and a `+90°` button each (the exact quarter
   turn above), `Side up` (read-only) and Reset Placement (origin 0, no rotation). Each change is one undo step. A
   typed angle sets the matrix from the three angles shown. A text that is not a number, or a place out of range,
-  changes nothing: it stays in its field with the reason under it and in the status bar. The placement is not
-  part of what Check Assembly looks at – placing a board does not make the last check old.
+  changes nothing: it stays in its field with the reason under it and in the status bar. With `Stop at Collisions`
+  (on after opening, not stored) a board sent along an axis into another board stops in front of it, and a turn
+  into another board is refused; the panel names the two parts. The line under the 3D view lists every collision of
+  the assembly. Overlaps up to 0.1 mm count as touching, and two connectors joined by a Direct connection may be
+  inside each other. The placement is not part of what Check Assembly looks at – placing a board does not make the
+  last check old.
 - Assembly › Put on Connected Board (also in the menu of a block or a board in 3D, and the button "Put on MB1" in
   Properties) works the placement out from the direct connections of the selected board to another one, as one undo
   step. Only `transform` and `side_up` change:

@@ -5136,7 +5136,8 @@ $sheetsOk = $sheetsOk -and $mbblockOk; Note-Sheets 'install_test.ps1 $sheetsOk =
 # Assembly... Stack, the boards main / psu added, Show: 3D reads out two boards and the bounds of the files,
 # Properties > Placement Z = 20 and Rotate +90 deg about X twice move the bounds as computed, Ctrl+Z takes the last
 # quarter turn back and the button makes it again, screenshot, File > Save, the tab closed and the file opened again
-# by path shows the same bounds - all asserted by the script). Here: Stack/Stack.TrMbd read - MB1 not placed (origin
+# by path shows the same bounds, the keys 2 and 3 and View > Block View / 3D switch the views (Q-525) - all asserted
+# by the script). Here: Stack/Stack.TrMbd read - MB1 not placed (origin
 # 0, the unit rotation, top side up), MB2 at [0, 0, 20 mm] (10 pm units) turned half a turn about X (rotation rows in
 # 1e-9: X kept, Y and Z negated) with the bottom side up; the screenshot mb3d.png is a PNG file; the four board
 # project files are only read (the CRLF fixture texts of mbblock)
@@ -5233,6 +5234,33 @@ foreach ($mhnName in $mqWant.Keys) {
 $mbharnOk = $mhnFile -and $mhnReadOnly -and ($umhn.ok -eq $true) -and ($umhn.steps_done -eq $umhn.steps_total)
 Write-Host "mbharn $mbharnOk $($umhn.steps_done) / $($umhn.steps_total) harnesses [$mhnUsesText] wires [$mhnWiresText] file $mhnFile boards unchanged $mhnReadOnly"
 $sheetsOk = $sheetsOk -and $mbharnOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $mbharnOk'
+# QUEUE Q-237: mbcollide - two boards of an assembly at the same place are named as a collision under the 3D view,
+# 20 mm up there is none, with Stop at Collisions MB2 stops in front of MB1 (all asserted by the script). Here:
+# Stack/Stack.TrMbd read - MB1 at the origin, MB2 at [0, 0, 1.51 mm] (10 pm units), neither turned; the screenshot is a
+# PNG file; the four board project files are only read (the CRLF fixture texts of mbblock)
+$uclash = Read-Json (Join-Path $Out "ui_script_mbcollide.json")
+$clashDir = Join-Path $Out "sample_mbcollide"
+$clashPath = Join-Path (Join-Path $clashDir "Stack") "Stack.TrMbd"
+$clashText = ""; if (Test-Path $clashPath) { $clashText = [System.Text.Encoding]::UTF8.GetString([System.IO.File]::ReadAllBytes($clashPath)) }
+$clash = $null; try { if ($clashText) { $clash = $clashText | ConvertFrom-Json } } catch { $clash = $null }
+$clashBoards = @()
+if ($clash) {
+  foreach ($b in @($clash.boards)) { if ($b) { $clashBoards += "$($b.designator) $(@($b.transform.origin) -join ',') $((@($b.transform.rotation) | ForEach-Object { @($_) -join ',' }) -join '/')" } }
+}
+$clashBoardsText = (@($clashBoards) | Sort-Object) -join '; '
+$clashFile = ($clashBoardsText -ceq 'MB1 0,0,0 1000000000,0,0/0,1000000000,0/0,0,1000000000; MB2 0,0,151000000 1000000000,0,0/0,1000000000,0/0,0,1000000000')
+$clashPngPath = Join-Path $clashDir "mbcollide.png"
+$clashPng = [byte[]]@(); if (Test-Path $clashPngPath) { $clashPng = [System.IO.File]::ReadAllBytes($clashPngPath) }
+$clashShot = ($clashPng.Length -gt 5000) -and ((($clashPng[0..7] | ForEach-Object { $_.ToString('x2') }) -join '') -eq '89504e470d0a1a0a')
+$clashReadOnly = $true
+foreach ($clashName in $mqWant.Keys) {
+  $clashFx = Join-Path $clashDir $clashName
+  $clashHex = ""; if (Test-Path $clashFx) { $clashHex = ($hlSha.ComputeHash([System.IO.File]::ReadAllBytes($clashFx)) | ForEach-Object { $_.ToString('x2') }) -join '' }
+  if ($clashHex -ne $mqWant[$clashName]) { $clashReadOnly = $false }
+}
+$mbcollideOk = $clashFile -and $clashShot -and $clashReadOnly -and ($uclash.ok -eq $true) -and ($uclash.steps_done -eq $uclash.steps_total)
+Write-Host "Q-237 mbcollide $mbcollideOk $($uclash.steps_done) / $($uclash.steps_total) placements [$clashBoardsText] file $clashFile screenshot $clashShot $($clashPng.Length) boards unchanged $clashReadOnly"
+$sheetsOk = $sheetsOk -and $mbcollideOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $mbcollideOk'
 # QUEUE R-Q-115 (review S1-1): rq115 - the via placed with 0.65 / 0.35 mm typed is saved with exactly those sizes:
 # x / y (1000, 401.5748) mil (the click on the 0.1 mm snap grid), diameter 255906, hole 137795 (1e-4 mil)
 $urq115 = Read-Json (Join-Path $Out "ui_script_rq115.json")
