@@ -39,6 +39,14 @@ fn connect_with_harness(arg: &str) -> Vec<(String, Step)> {
         k("Open Project › Open", Step::Click(c("Open"))),
         k("Stack.TrMbd tab", Step::WaitTab(c("Stack.TrMbd"))),
         k("no harnesses yet", Step::WaitLabel(c("Harnesses (0)"), 1)),
+        k(
+            "the empty table: a file can be added",
+            Step::WaitEnabled(c("+ Add Harness File…"), true),
+        ),
+        k(
+            "the empty table: nothing is selected to connect",
+            Step::WaitEnabled(c("Connect Selected with Harness"), false),
+        ),
         k("Assembly", Step::Click(c("Assembly"))),
         k(
             "nothing is selected: the command is greyed",
@@ -49,6 +57,10 @@ fn connect_with_harness(arg: &str) -> Vec<(String, Step)> {
         k(
             "block view: the direct connection",
             Step::Click(c(connection)),
+        ),
+        k(
+            "the button of the empty table is for the selected connection",
+            Step::WaitEnabled(c("Connect Selected with Harness"), true),
         ),
         k("Assembly", Step::Click(c("Assembly"))),
         k("Assembly › Connect with Harness", Step::Click(c(command))),

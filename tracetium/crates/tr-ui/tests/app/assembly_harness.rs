@@ -98,6 +98,40 @@ fn a_direct_connection_becomes_a_harness_with_its_pin_map() {
 }
 
 #[test]
+fn the_empty_table_has_buttons_for_a_new_harness_and_for_a_file() {
+    let (app, k, ends) = joined("hn-empty");
+    let mut h = harness(app);
+    let new = "Connect Selected with Harness";
+    let file = "+ Add Harness File…";
+    assert!(super::assembly_connect::disabled(&h, new));
+    h.get_by_label(file).click();
+    h.run_steps(3);
+    assert!(h.query_by_label("Add Harness").is_some(), "the window");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    let doc = h.state_mut().assembly_docs.get_mut(&k).unwrap();
+    doc.sel_connectors = ends.to_vec();
+    h.run_steps(3);
+    h.get_by_label(new).click();
+    h.run_steps(3);
+    assert_eq!(
+        h.state().messages.last().map(String::as_str),
+        Some("Harness W1 connects MB1:J1 and MB2:J2 with 2 wires, file Harnesses/W1.TrHar.")
+    );
+    assert!(h.query_by_label("Harnesses (1)").is_some());
+    assert!(h.query_by_label(new).is_none() && h.query_by_label(file).is_none());
+
+    // a harness stays when a board it is plugged into goes
+    let doc = &h.state().assembly_docs[&k];
+    let board = doc.assembly().connector(ends[0]).unwrap().board();
+    assert_eq!(
+        doc.remove_question(board),
+        "MB1 has 1 connector and 0 connections. They are removed with it (Undo brings them back). \
+         Harness W1 is unplugged from it and stays."
+    );
+}
+
+#[test]
 fn a_harness_is_picked_plugged_renamed_and_removed_in_the_window() {
     let (mut app, k, ends) = joined("hn-window");
     let doc = app.assembly_docs.get_mut(&k).unwrap();
