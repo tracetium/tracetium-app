@@ -9,6 +9,7 @@
 
 pub mod blank;
 mod dimension_words;
+mod model_checksum;
 mod moved_conductors;
 pub mod outjob;
 mod own_connect;
