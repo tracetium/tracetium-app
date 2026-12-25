@@ -132,6 +132,7 @@ fn expansion(e: tr_model::Expansion) -> String {
     match e {
         tr_model::Expansion::FromRules => "from the rules".into(),
         tr_model::Expansion::Manual(v) => mm_text(v),
+        tr_model::Expansion::FromHole(v) => format!("{} from the edge of the hole", mm_text(v)),
         tr_model::Expansion::None => "none".into(),
     }
 }

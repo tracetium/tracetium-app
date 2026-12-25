@@ -259,8 +259,8 @@ impl Walk<'_> {
             return Next::End;
         };
         // at a pad the connection ends, except for a last short piece inside it: that one belongs to what arrives there
-        let pads = self.conn.neighbours(id.0).iter();
-        let mut pads = pads.filter_map(|n| self.board.pad(PadId(*n)));
+        let pads = self.conn.neighbours(id.0);
+        let mut pads = pads.iter().filter_map(|n| self.board.pad(PadId(*n)));
         if let Some(pad) = pads.find(|x| self.reaches(x.id.into(), end, hw)) {
             let last_piece = |o: ObjectId| {
                 self.ends(o).is_some_and(|(e, _)| {
