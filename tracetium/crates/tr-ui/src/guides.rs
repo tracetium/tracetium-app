@@ -27,6 +27,7 @@ pub enum Needs {
     Project,
     Sheet,
     Board,
+    Assembly,
 }
 
 impl Needs {
@@ -36,6 +37,9 @@ impl Needs {
             Needs::Project => Some("Open a project first."),
             Needs::Sheet => Some("Open a schematic sheet first: double-click it in Projects."),
             Needs::Board => Some("Open a board first: double-click it in Projects."),
+            Needs::Assembly => Some(
+                "Open or create an assembly first (File › New › Multi-board Assembly… or File › Open Multi-board Assembly…).",
+            ),
         }
     }
 }
@@ -301,6 +305,14 @@ pub const GROUPS: &[Group] = &[
                     )],
                 ),
                 GuideAction::NewAssembly,
+            ),
+            g(
+                "Look at an assembly",
+                Needs::Assembly,
+                &[
+                    s("The boards as blocks, their connections as lines:", &["View", "Block View  2"]),
+                    s("The boards placed in space:", &["View", "3D  3"]),
+                ],
             ),
             with(
                 g(

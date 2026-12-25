@@ -29,6 +29,20 @@ fn with_document(doc: &str) -> H {
     show(app)
 }
 
+/// An empty assembly, its tab in front.
+fn with_assembly() -> H {
+    let dir = std::env::temp_dir().join(format!(
+        "tr-ui-guides-asm-{}-{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut app = TracetiumApp::new();
+    app.new_assembly(&dir, "Sys").unwrap();
+    show(app)
+}
+
 fn shown(h: &H, text: &str) -> bool {
     h.query_by_label(text).is_some()
 }
@@ -76,6 +90,7 @@ fn walk_paths(needs: Needs) {
                 Needs::Nothing => show(TracetiumApp::new()),
                 Needs::Project | Needs::Sheet => with_document("Top.SchDoc"),
                 Needs::Board => with_document("Demo.PcbDoc"),
+                Needs::Assembly => with_assembly(),
             };
             for item in step.menu {
                 if let Err(e) = click_menu_item(&mut h, item) {
@@ -108,6 +123,11 @@ fn menu_paths_that_need_a_sheet_exist_and_are_enabled() {
 #[test]
 fn menu_paths_that_need_a_board_exist_and_are_enabled() {
     walk_paths(Needs::Board);
+}
+
+#[test]
+fn menu_paths_that_need_an_assembly_exist_and_are_enabled() {
+    walk_paths(Needs::Assembly);
 }
 
 #[test]
