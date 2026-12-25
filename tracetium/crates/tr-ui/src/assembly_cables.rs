@@ -58,8 +58,22 @@ struct Setup {
 
 impl Setup {
     fn same(&self, o: &Setup) -> bool {
-        self.runs == o.runs
-            && self.boards.len() == o.boards.len()
+        self.runs == o.runs && self.same_boards(o)
+    }
+
+    /// The same cables between the same places, whatever their routes.
+    fn same_places(&self, o: &Setup) -> bool {
+        self.runs.len() == o.runs.len()
+            && self
+                .runs
+                .iter()
+                .zip(&o.runs)
+                .all(|(a, b)| a.id == b.id && a.exits == b.exits && a.strands == b.strands)
+            && self.same_boards(o)
+    }
+
+    fn same_boards(&self, o: &Setup) -> bool {
+        self.boards.len() == o.boards.len()
             && self.boards.iter().zip(&o.boards).all(|(a, b)| {
                 a.id == b.id && a.transform == b.transform && Arc::ptr_eq(&a.solids, &b.solids)
             })
@@ -184,13 +198,25 @@ impl Cables {
                     (self.of, self.tubes, self.found) = (Some(setup), tubes, found);
                 }
                 Err(TryRecvError::Empty) => self.running = Some((setup, rx)),
-                Err(TryRecvError::Disconnected) => {}
+                // the search broke off: not again until something changes
+                Err(TryRecvError::Disconnected) => {
+                    self.tubes.clear();
+                    self.of = Some(setup);
+                    news = true;
+                }
             }
         }
         if self.of.as_ref().is_some_and(|s| s.same(&now)) {
             return news;
         }
-        if !self.tubes.is_empty() {
+        if self.of.as_ref().is_some_and(|s| s.same_places(&now)) {
+            // only a route is another one: the cables stay as they are until the new ways are found
+            for t in &mut self.tubes {
+                if let Some(r) = now.runs.iter().find(|r| r.id == t.id) {
+                    t.via.clone_from(&r.via);
+                }
+            }
+        } else if !self.tubes.is_empty() {
             // they would hang in the air where the boards were
             self.tubes.clear();
             self.found.clear();

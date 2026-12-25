@@ -3978,8 +3978,11 @@ _mhn_file = (_mhn.get("connections") == [] and _mhn_uses == [["W1", "Harnesses/W
              and _mhn_wires == [["P1", "1", "P2", "1", "VIN"], ["P1", "2", "P2", "2", "GND"], ["P1", "3", "P2", "3", "SIG"]])
 _mhn_sha = lambda n: _hl_hash.sha256(open(os.path.join(_mhn_dir, n), "rb").read()).hexdigest() if os.path.exists(os.path.join(_mhn_dir, n)) else ""
 _mhn_read_only = all(_mhn_sha(n) == v for n, v in _mq_want.items())
-mbharn_ok = _mhn_file and _mhn_read_only and umhn.get("ok") is True and umhn.get("steps_done") == umhn.get("steps_total")
-print("mbharn", mbharn_ok, umhn.get("steps_done"), "/", umhn.get("steps_total"), "harnesses", _mhn_uses, "wires", _mhn_wires, "file", _mhn_file, "boards unchanged", _mhn_read_only, file=sys.stderr)
+# the cable led by hand: one route with one point, its Z the typed 40 mm
+_mhn_via = [r.get("via") for h in _mhn.get("harnesses", []) for r in h.get("routes", [])]
+_mhn_route = len(_mhn_via) == 1 and len(_mhn_via[0]) == 1 and _mhn_via[0][0][2] == 4000000000
+mbharn_ok = _mhn_file and _mhn_route and _mhn_read_only and umhn.get("ok") is True and umhn.get("steps_done") == umhn.get("steps_total")
+print("mbharn", mbharn_ok, umhn.get("steps_done"), "/", umhn.get("steps_total"), "harnesses", _mhn_uses, "wires", _mhn_wires, "file", _mhn_file, "route", _mhn_via, "boards unchanged", _mhn_read_only, file=sys.stderr)
 sheets_ok = sheets_ok and mbharn_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and mbharn_ok")
 # QUEUE Q-237: mbcollide – two boards of an assembly at the same place are named as a collision under the 3D view, 20 mm

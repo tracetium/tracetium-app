@@ -17,7 +17,7 @@
 //! * An empty view carries the button that fills it (`+ Add Board Project…`, `Reload Boards`).
 //! * Boards and parts that run into each other are red and named in a line under the view ([`assembly_collide`]).
 //! * Cables of harnesses run between their connectors around everything else ([`crate::assembly_cables`]); a click on
-//!   one selects its harness.
+//!   one selects its harness. The points a cable goes through are set here too ([`crate::assembly_route`]).
 //! * AccessKit: one node `Assembly 3D view` whose value is `2 boards, bounds X a..b Y c..d Z e..f mm · yaw … pitch …`
 //!   (millimetres of the assembly) for screen readers, the ui-script and the app tests.
 //!
@@ -34,6 +34,7 @@ use tr_model::our_id::OurId;
 use crate::assembly_cables::{Cables, Tube};
 use crate::assembly_collide::{self, BoardSolids, Checker, Collision, Setup, Thing};
 use crate::assembly_doc::{AssemblyDoc, DocReply, MenuCmd};
+use crate::assembly_route::{self, Grip};
 use crate::board_models::{missing_details, missing_text, BoardModels};
 use crate::view3d::{self, Camera, Part, Scene3d, Tri, FLAT};
 
@@ -306,6 +307,10 @@ pub struct Assembly3d {
     solids: Vec<assembly_collide::Placed>,
     collisions: Checker,
     cables: Cables,
+    /// The point of a cable that is being dragged.
+    grip: Option<Grip>,
+    /// The cable the right-click menu is about, the place on it and its point there.
+    menu_at: Option<(Tube, [f64; 3], Option<Grip>)>,
     /// The collision that was clicked last.
     shown: Option<Collision>,
     /// Parts without a 3D model, with their board.
@@ -443,8 +448,8 @@ impl Assembly3d {
                 )
             });
         }
-        let same = !laid && self.placed.as_ref().is_some_and(|p| p.key == key);
-        if same && !red {
+        let same = self.placed.as_ref().is_some_and(|p| p.key == key);
+        if same && !red && !laid {
             return;
         }
         let placed: Vec<(Transform, &Scene3d)> =
@@ -676,21 +681,67 @@ impl Assembly3d {
                 i.smooth_scroll_delta.y,
             )
         });
+        let chosen = doc.sel_harness.as_ref().map(|s| s.harness);
+        let origin = ui.input(|i| i.pointer.press_origin());
+        if resp.drag_started_by(egui::PointerButton::Primary) {
+            self.grip = origin
+                .and_then(|p| assembly_route::grip_at(self.cables.tubes(), chosen, &cam, rect, p));
+        }
+        if let Some(g) = &mut self.grip {
+            // from where the button went down: the first points of the way start the drag
+            if let (Some(from), Some(to)) = (origin, resp.interact_pointer_pos()) {
+                let d = assembly_route::screen_move(&cam, to - from);
+                g.at = [0, 1, 2].map(|k| g.from[k] + d[k]);
+            }
+        }
+        let mut route = Ok(());
+        if resp.drag_stopped() {
+            if let Some(g) = self.grip.take() {
+                route = doc.move_route_point(g.run, g.point, g.at);
+            }
+        }
         let mut menu_fit = false;
         let mut menu_top = false;
         // the right-click menu is about the board under the pointer: it is selected first
         if resp.secondary_clicked() {
-            if let Some(id) = resp
-                .interact_pointer_pos()
-                .and_then(|p| pick(boxes, &cam, rect, p, 3.0 / cam.scale))
-            {
+            let at = resp.interact_pointer_pos();
+            self.menu_at = at.and_then(|p| {
+                let tube = self.cables.pick(&cam, rect, p)?.clone();
+                let place = assembly_route::under(&tube, &cam, rect, p);
+                let of = Some(tube.id.harness);
+                let point = assembly_route::grip_at(self.cables.tubes(), of, &cam, rect, p);
+                Some((tube, place, point))
+            });
+            if let Some((tube, ..)) = &self.menu_at {
+                doc.select_harness(tube.id.harness);
+            } else if let Some(id) = at.and_then(|p| pick(boxes, &cam, rect, p, 3.0 / cam.scale)) {
                 if doc.selected != Some(id) {
                     doc.select_board(id);
                 }
             }
         }
         let selected = doc.selected;
+        let menu_at = self.menu_at.clone();
         resp.context_menu(|ui| {
+            if let Some((tube, place, point)) = &menu_at {
+                if ui
+                    .button("Add Route Point")
+                    .on_hover_text("The cable goes through this place; drag it where you want it")
+                    .clicked()
+                {
+                    route = doc.add_route_point(tube, *place);
+                    ui.close();
+                }
+                let there = egui::Button::new("Remove Route Point");
+                let r = ui
+                    .add_enabled(point.is_some(), there)
+                    .on_disabled_hover_text("Right-click a point of the cable");
+                if let (true, Some(g)) = (r.clicked(), point) {
+                    route = doc.remove_route_point(g.run, g.point);
+                    ui.close();
+                }
+                ui.separator();
+            }
             if ui
                 .add_enabled(selected.is_some(), egui::Button::new("Placement…"))
                 .on_hover_text(
@@ -775,6 +826,21 @@ impl Assembly3d {
                 }
                 None => doc.clear_selection(),
             }
+        }
+        // a double-click on a cable puts a point there
+        let twice = resp
+            .double_clicked()
+            .then(|| resp.interact_pointer_pos())
+            .flatten();
+        if let Some(p) = twice {
+            let hit = self.cables.pick(&cam, rect, p).cloned();
+            let on_point = assembly_route::grip_at(self.cables.tubes(), chosen, &cam, rect, p);
+            if let (Some(t), None) = (hit, on_point) {
+                route = doc.add_route_point(&t, assembly_route::under(&t, &cam, rect, p));
+            }
+        }
+        if let Err(why) = route {
+            out.push(DocReply::Message(why));
         }
         // a double-click on a board is its Placement (Properties to the front), as the block's menu entry
         if resp.double_clicked() && doc.selected.is_some() {
@@ -866,6 +932,14 @@ impl Assembly3d {
                 egui::Stroke::new(2.0, tr_render::palette::ACCENT),
             ));
         }
+        assembly_route::draw(
+            &painter.with_clip_rect(rect),
+            self.cables.tubes(),
+            chosen,
+            self.grip,
+            &cam,
+            rect,
+        );
         // the place may be inside a part: a ring says where, the one that was clicked is thicker
         for c in self.all_collisions() {
             let at = cam.project(c.at, rect).0;

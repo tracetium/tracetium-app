@@ -185,8 +185,9 @@ impl Space<'_> {
             }
         }
         let micro = |v: f64| (v * 1e3).round() as u64;
-        // (cost with what is ahead, order of finding, cell, the one before, cost so far)
-        let mut open: BinaryHeap<Reverse<(u64, u64, Cell, Cell, u64)>> = BinaryHeap::new();
+        /// Cost with what is ahead, order of finding, cell, the one before, cost so far.
+        type Step = (u64, u64, Cell, Cell, u64);
+        let mut open: BinaryHeap<Reverse<Step>> = BinaryHeap::new();
         let mut before: HashMap<Cell, Cell> = HashMap::new();
         let mut cheapest: HashMap<(Cell, Cell), u64> = HashMap::new();
         let mut seen: HashSet<Cell> = HashSet::new();

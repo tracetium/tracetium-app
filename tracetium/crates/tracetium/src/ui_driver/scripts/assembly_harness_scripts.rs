@@ -9,7 +9,7 @@ pub(super) fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
 /// File › Open Project by Path… Stack.TrMbd (written by the install test; a direct connection joins J1 of both
 /// boards) → Assembly › Connect with Harness is greyed → the connection picked in the block view → the command → the
 /// cable W1 in the block view, its connectors and wires in the table, one undo step → Check Assembly names the
-/// three pairs of differently named nets →
+/// three pairs of differently named nets → Show: 3D, Properties › Add Point and its Z 40 mm lead the cable by hand →
 /// Assembly › Add Harness File… takes the same file as W2 → Del removes W2 → File › Save. The install tests read the
 /// saved assembly and the harness file.
 fn connect_with_harness(arg: &str) -> Vec<(String, Step)> {
@@ -83,6 +83,29 @@ fn connect_with_harness(arg: &str) -> Vec<(String, Step)> {
             "the check finds only nets of different names",
             Step::WaitLabel(c("Last check: 3 info"), 1),
         ),
+        k("Show: 3D", Step::Click(c("3D"))),
+        k(
+            "Properties: the cable is laid",
+            Step::WaitLabel(c("Laid by the program"), 1),
+        ),
+        k("Add Point", Step::Click(c("Add Point"))),
+        k(
+            "the cable has a point",
+            Step::WaitLabel(c("Remove W1 point 1"), 1),
+        ),
+        k("settle (laid again)", Step::Frames(20)),
+        k("its field Z", Step::ClickField(c("W1 point 1 Z"))),
+        k("Ctrl+A", Step::Key(egui::Key::A, egui::Modifiers::COMMAND)),
+        k("type 40", Step::Type(c("40"))),
+        k("Enter", Step::Key(egui::Key::Enter, egui::Modifiers::NONE)),
+        settle(),
+        k("Edit", Step::Click(c("Edit"))),
+        k(
+            "one undo step Move Route Point",
+            Step::WaitLabel(c("Undo Move Route Point of W1  Ctrl+Z"), 1),
+        ),
+        esc(),
+        k("Show: Both", Step::Click(c("Both"))),
         k("Assembly", Step::Click(c("Assembly"))),
         k(
             "Assembly › Add Harness File…",
