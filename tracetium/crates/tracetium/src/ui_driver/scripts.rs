@@ -9,6 +9,7 @@ mod cursor_scripts;
 mod guide_scripts;
 mod hierarchy_scripts;
 mod image_scripts;
+mod kicad3d_scripts;
 mod lib_update_scripts;
 mod net_colour_scripts;
 mod region_scripts;
@@ -33,6 +34,7 @@ pub(super) const MODULES: &[Lookup] = &[
     hierarchy_scripts::script,
     image_scripts::script,
     kicad_scripts::script,
+    kicad3d_scripts::script,
     net_colour_scripts::script,
     lib_update_scripts::script,
     placetab_scripts::script,

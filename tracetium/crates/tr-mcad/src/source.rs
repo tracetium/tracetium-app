@@ -14,6 +14,7 @@
 //! - Multi-board assemblies combining multiple single-board projects/boards with
 //!   distinct 4×4 rigid transforms.
 
+use crate::kicad_models::{self, FootprintModel, KicadFolders, Unusable};
 use crate::snapshot::{
     sha256_hex, step_file_bbox_mm, transform_from_3d, HarnessSegment3d, McadBoardEntry,
     McadBoardSpec, McadModelKind, McadModelRef, McadPlacedPart, McadSide, McadSnapshot,
@@ -29,7 +30,6 @@ use tr_3d::from_model::{
 };
 use tr_3d::geom::{v3, Transform};
 use tr_3d::p21::{parse as parse_step, StepFile};
-use tr_io_kicad::sexpr::{Doc, Node};
 use tr_model::sch::DocKind;
 use tr_model::units::to_mm;
 use tr_model::{BodyModel, Component, Side};
@@ -451,20 +451,19 @@ impl ProjectSource {
             .collect();
 
         // Extract footprint `(model ...)` lists from the lossless S-expression tree.
-        let fp_models = extract_kicad_footprint_models(&bf.doc);
+        let fp_models = kicad_models::footprint_models(&bf);
+        let folders = KicadFolders::of_this_computer();
 
         let mut parts = Vec::new();
-        for (comp_idx, comp) in bf.board.components().iter().enumerate() {
+        for comp in bf.board.components().iter() {
             let mut models = Vec::new();
-            let raw_models = fp_models.get(comp_idx).map(Vec::as_slice).unwrap_or(&[]);
-
-            for km in raw_models {
+            for km in fp_models.get(&comp.id).into_iter().flatten() {
                 let (model_ref, mut model_warnings) = self.resolve_kicad_model(
                     board_id,
                     comp,
                     km,
                     spec.thickness,
-                    project_dir,
+                    (project_dir, &folders),
                     watched,
                     step_cache,
                 );
@@ -500,69 +499,77 @@ impl ProjectSource {
         &self,
         board_id: &str,
         comp: &Component,
-        km: &KiCadFootprintModel,
+        km: &FootprintModel,
         board_thickness_mm: f64,
-        project_dir: &Path,
+        (project_dir, folders): (&Path, &KicadFolders),
         watched: &mut BTreeMap<PathBuf, FileState>,
         step_cache: &mut BTreeMap<String, StepFile>,
     ) -> (McadModelRef, Vec<McadWarning>) {
         let mut warnings = Vec::new();
-        let non_unit_scale = km
-            .scale
-            .iter()
-            .any(|&s| !s.is_finite() || (s - 1.0).abs() > 1e-6);
-        if non_unit_scale {
+        if !km.unit_scale() {
             // `tracetium#18-r1-4`: rigid 4×4 STEP assembly transforms do not support non-unit scale;
             // emit an explicit warning instead of dropping `(scale ...)` silently.
             warnings.push(McadWarning {
                 kind: McadWarningKind::Unsupported3dModelScale,
                 board_id: Some(board_id.to_string()),
                 designator: Some(comp.designator.clone()),
-                path: Some(km.raw_path.clone()),
+                path: Some(km.path.clone()),
                 message: format!(
-                    "{}: unsupported non-unit 3D model scale ({:.4}, {:.4}, {:.4}) on {} (UNVERIFIED, rigid unit scale used)",
-                    comp.designator, km.scale[0], km.scale[1], km.scale[2], km.raw_path
+                    "{}: unsupported non-unit 3D model scale ({:.4}, {:.4}, {:.4}) on {} (shown in its own size)",
+                    comp.designator, km.scale[0], km.scale[1], km.scale[2], km.path
                 ),
             });
         }
-        let transform_4x4 = transform_from_3d(&kicad_model_transform(comp, km, board_thickness_mm));
+        let transform_4x4 = match km.body(comp, String::new()) {
+            Some(body) => transform_from_3d(&body_transform(&body, board_thickness_mm)),
+            None => {
+                // damaged numbers: the placeholder stands on the footprint
+                let z = match comp.side {
+                    Side::Top => board_thickness_mm,
+                    Side::Bottom => 0.0,
+                };
+                warnings.push(McadWarning {
+                    kind: McadWarningKind::Missing3dModel,
+                    board_id: Some(board_id.to_string()),
+                    designator: Some(comp.designator.clone()),
+                    path: Some(km.path.clone()),
+                    message: format!("{}: {}", comp.designator, Unusable::BadNumbers),
+                });
+                transform_from_3d(&Transform::translation(v3(
+                    to_mm(comp.position.x),
+                    to_mm(comp.position.y),
+                    z,
+                )))
+            }
+        };
         let env_fn = |var: &str| -> Option<String> {
             self.env_overrides
                 .get(var)
                 .cloned()
                 .or_else(|| std::env::var(var).ok())
         };
-        let expanded = tr_io_kicad::libtable::expand(&km.raw_path, project_dir, &env_fn);
-        let resolved_path: Option<PathBuf> = match expanded {
-            Ok(p) => {
-                let pb = if cfg!(windows) {
-                    PathBuf::from(p.replace('/', "\\"))
-                } else {
-                    PathBuf::from(p)
-                };
-                Some(if pb.is_relative() {
-                    project_dir.join(pb)
-                } else {
-                    pb
-                })
-            }
-            Err(_) => None,
-        };
+        let places = kicad_models::candidates(&km.path, project_dir, folders, &env_fn);
+        // Every place the model may come from is watched, also while nothing is there: a file created later
+        // refreshes the snapshot.
+        for p in places.iter().flatten() {
+            let _ = read_optional_watched_bytes(p, watched);
+        }
+        let resolved_path: Option<PathBuf> = places
+            .ok()
+            .and_then(|v| v.iter().find(|p| p.is_file()).or_else(|| v.last()).cloned());
 
         if let Some(ref full_path) = resolved_path {
-            // Always register the resolved external model path in the watch set so that
-            // creating, updating, or replacing the file on disk triggers a live refresh.
             let raw_bytes_opt = read_optional_watched_bytes(full_path, watched);
             let lower = full_path.to_string_lossy().to_ascii_lowercase();
             let is_step_ext = lower.ends_with(".step") || lower.ends_with(".stp");
             if !is_step_ext && raw_bytes_opt.is_some() {
-                let label = format!("unsupported: 3d-model {}", km.raw_path);
+                let label = format!("unsupported: 3d-model {}", km.path);
                 let sha = sha256_hex(label.as_bytes());
                 warnings.push(McadWarning {
                     kind: McadWarningKind::Unsupported3dModelFormat,
                     board_id: Some(board_id.to_string()),
                     designator: Some(comp.designator.clone()),
-                    path: Some(km.raw_path.clone()),
+                    path: Some(km.path.clone()),
                     message: format!(
                         "{}: {} (only STEP .step/.stp B-rep models are imported)",
                         comp.designator, label
@@ -571,7 +578,7 @@ impl ProjectSource {
                 return (
                     McadModelRef {
                         model_id: format!("placeholder:{}", sha),
-                        source_path: km.raw_path.clone(),
+                        source_path: km.path.clone(),
                         sha256: sha,
                         transform_4x4,
                         bbox_mm: DEFAULT_PLACEHOLDER_BBOX_MM,
@@ -607,13 +614,13 @@ impl ProjectSource {
         }
 
         // Unresolved variable, missing file, or invalid STEP -> visible placeholder + warning.
-        let label = format!("unsupported: 3d-model {}", km.raw_path);
+        let label = format!("unsupported: 3d-model {}", km.path);
         let sha = sha256_hex(label.as_bytes());
         warnings.push(McadWarning {
             kind: McadWarningKind::Missing3dModel,
             board_id: Some(board_id.to_string()),
             designator: Some(comp.designator.clone()),
-            path: Some(km.raw_path.clone()),
+            path: Some(km.path.clone()),
             message: format!(
                 "{}: {label} (missing or unresolved 3D model)",
                 comp.designator
@@ -622,7 +629,7 @@ impl ProjectSource {
         (
             McadModelRef {
                 model_id: format!("placeholder:{}", &sha[..16]),
-                source_path: km.raw_path.clone(),
+                source_path: km.path.clone(),
                 sha256: sha,
                 transform_4x4,
                 bbox_mm: DEFAULT_PLACEHOLDER_BBOX_MM,
@@ -1397,88 +1404,6 @@ fn load_pcblib_footprints(
         project_listed_count,
         warnings,
     })
-}
-
-/// Parsed `(model "<path>" (offset (xyz x y z)) (scale (xyz sx sy sz)) (rotate (xyz rx ry rz)))`
-/// entry from a `.kicad_pcb` footprint (`tracetium#18-r1-4`).
-#[derive(Clone, Debug)]
-struct KiCadFootprintModel {
-    raw_path: String,
-    offset_mm: [f64; 3],
-    scale: [f64; 3],
-    rotate_deg: [f64; 3],
-}
-
-fn extract_kicad_footprint_models(doc: &Doc) -> Vec<Vec<KiCadFootprintModel>> {
-    let src = doc.src();
-    let Some(root) = doc.root() else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for fp in root.children(src, "footprint") {
-        let mut models = Vec::new();
-        for m in fp.children(src, "model") {
-            if m.has_flag(src, "hide") {
-                continue;
-            }
-            let Some(raw_path) = m.arg(src, 0).map(|s| s.into_owned()) else {
-                continue;
-            };
-            let offset_mm = parse_xyz_child(m, src, "offset")
-                .or_else(|| parse_xyz_child(m, src, "at"))
-                .unwrap_or([0.0, 0.0, 0.0]);
-            let scale = parse_xyz_child(m, src, "scale").unwrap_or([1.0, 1.0, 1.0]);
-            let rotate_deg = parse_xyz_child(m, src, "rotate").unwrap_or([0.0, 0.0, 0.0]);
-            models.push(KiCadFootprintModel {
-                raw_path,
-                offset_mm,
-                scale,
-                rotate_deg,
-            });
-        }
-        out.push(models);
-    }
-    out
-}
-
-fn parse_xyz_child(node: &Node, src: &str, child_name: &str) -> Option<[f64; 3]> {
-    let c = node.child(src, child_name)?;
-    let xyz = c.child(src, "xyz").unwrap_or(c);
-    let x = xyz
-        .arg(src, 0)
-        .and_then(|v| tr_io_kicad::num::decimal(&v))?;
-    let y = xyz
-        .arg(src, 1)
-        .and_then(|v| tr_io_kicad::num::decimal(&v))?;
-    let z = xyz
-        .arg(src, 2)
-        .and_then(|v| tr_io_kicad::num::decimal(&v))?;
-    Some([x, y, z])
-}
-
-/// UNVERIFIED (`tracetium#18-r1-4`): KiCad footprint 3D model
-/// `(offset (xyz x y z))` and `(rotate (xyz rx ry rz))` sign/axis convention relative to
-/// `tr_3d::from_model::placement` (no Y flip on offset; rotations composed as
-/// `Rz(-rz) · Ry(-ry) · Rx(-rx)`). Non-unit `(scale (xyz ...))` emits
-/// [`McadWarningKind::Unsupported3dModelScale`].
-fn kicad_model_transform(
-    comp: &Component,
-    km: &KiCadFootprintModel,
-    board_thickness_mm: f64,
-) -> Transform {
-    let model_offset =
-        Transform::translation(v3(km.offset_mm[0], km.offset_mm[1], km.offset_mm[2]))
-            .then_after(&Transform::rot_z(-km.rotate_deg[2]))
-            .then_after(&Transform::rot_y(-km.rotate_deg[1]))
-            .then_after(&Transform::rot_x(-km.rotate_deg[0]));
-    let pl = tr_3d::from_model::placement(
-        comp,
-        &tr_3d::from_model::ModelRef {
-            key: km.raw_path.clone(),
-            offset: model_offset,
-        },
-    );
-    pl.transform(board_thickness_mm)
 }
 
 pub(crate) fn file_stat(path: &Path) -> Result<Option<(u128, u64)>, McadError> {

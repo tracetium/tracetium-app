@@ -3803,6 +3803,20 @@ mbconnect_ok = (_mc_file and _mc_read_only and umc.get("ok") is True and umc.get
 print("Q-215 mbconnect", mbconnect_ok, umc.get("steps_done"), "/", umc.get("steps_total"), "connectors", [c[0] for c in _mc_cons], "connections", [[n[1], n[2], n[3]] for n in _mc_cnx], "ids", len(_mc_ids), "file", _mc_file, "boards unchanged", _mc_read_only, file=sys.stderr)
 sheets_ok = sheets_ok and mbconnect_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and mbconnect_ok")
+# kicad3d – the component models a KiCad board names, in its 3D view: the script reads "2 bodies", "1 bottom bodies" and
+# the part whose model file is not there; here: the screenshot of the board with its models is a PNG file and the board
+# files are only read (sha256 of the fixture texts as this script writes them; install_test.ps1 writes CRLF)
+uk3 = json.load(open(os.path.join(sys.argv[6], "ui_script_kicad3d.json")))
+_k3_dir = os.path.join(sys.argv[6], "sample_kicad3d")
+_k3_bytes = lambda n: open(os.path.join(_k3_dir, n), "rb").read() if os.path.exists(os.path.join(_k3_dir, n)) else b""
+_k3_png = _k3_bytes("kicad3d.png")
+_k3_shot = _k3_png[:8] == b"\x89PNG\r\n\x1a\n" and len(_k3_png) > 5000
+_k3_read_only = (_hl_hash.sha256(_k3_bytes("models.kicad_pcb")).hexdigest() == "e9cabf42dec1440aef45ddbafa12dcda5a31927a6008ffa8169301368ee2862d"
+                 and _hl_hash.sha256(_k3_bytes("models.kicad_pro")).hexdigest() == "d4f285b5747e0f64b14d8204ff293181362dad96bc0289f16502f043575ba526")
+kicad3d_ok = _k3_shot and _k3_read_only and uk3.get("ok") is True and uk3.get("steps_done") == uk3.get("steps_total")
+sheets_ok = sheets_ok and kicad3d_ok
+note_sheets("install_test.sh kicad3d_ok")
+print("kicad3d", kicad3d_ok, uk3.get("steps_done"), "/", uk3.get("steps_total"), "screenshot", _k3_shot, len(_k3_png), "board unchanged", _k3_read_only, file=sys.stderr)
 # QUEUE Q-215 ph4: mbcheck – Check Assembly in the installed app on the prepared assembly Nine.TrMbd (fixtures: boards
 # MB1 = main, MB2 = psu, MB3 = a board project that is not there; six connector references, two direct connections).
 # The script opens it with File › Open Project by Path…, presses the tab's Check Assembly button and reads from Messages
