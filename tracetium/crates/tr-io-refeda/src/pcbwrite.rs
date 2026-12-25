@@ -5653,23 +5653,6 @@ fn write_pcbdoc_on(
             + structure.del_texts.len()
             + structure.del_regions.len()
             + structure.del_dims.len();
-        if !structure.del_pads.is_empty() {
-            // pads carry PrimitiveGuids / UniqueID entries on boards – not renumbered for deletes yet
-            let pad_entries = streams.iter().any(|(n, d)| {
-                (n.ends_with("PrimitiveGuids/Data")
-                    && d.as_chunks::<24>()
-                        .0
-                        .iter()
-                        .any(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]) == 0x0E02))
-                    || (n.ends_with("UniqueIDPrimitiveInformation/Data")
-                        && String::from_utf8_lossy(d).contains("PRIMITIVEOBJECTID=Pad"))
-            });
-            if pad_entries {
-                return Err(err(
-                    "deleting pads on a board with pad GUID / unique-id entries is not supported yet (library footprints only)",
-                ));
-            }
-        }
         // edited polygon pours (writer v7): their Polygons6 records patched key by key
         if !structure.mod_polys.is_empty() {
             let (_, d) = streams
