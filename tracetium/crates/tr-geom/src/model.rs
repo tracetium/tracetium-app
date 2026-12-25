@@ -10,6 +10,8 @@ use crate::board::{GeomBoard, Kind, Obj, Part, Pin};
 use crate::board_edge::{self, BoardEdge};
 use crate::boolean::{self, Shapes};
 use crate::check::{chord_slack, EDGE_SLACK};
+use crate::contours::rings_of;
+pub use crate::contours::{poly_of, ring_of};
 use crate::drc::ClearanceRule;
 use crate::index::{LayerId, LayerMask, ObjId, Placement};
 pub use crate::land_connect::connect_of;
@@ -1930,7 +1932,10 @@ pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) 
     };
     // a polygon that is not checked against an edge ends at it
     let gaps = edge_clearance_for(b, p.net, p.layer, Some("Polygon"));
-    let (edge, cut_gap) = (gaps.outline.unwrap_or(0), gaps.cutout.unwrap_or(0));
+    let (edge, cut_gap) = (
+        bounded_gap(gaps.outline.unwrap_or(0)),
+        bounded_gap(gaps.cutout.unwrap_or(0)),
+    );
     let mut z = poly(&p.outline);
     // The board contours are flattened with chord tolerance `tol` (chords
     // up to `tol` off the true arcs), and the DRC measures against the true
@@ -1952,7 +1957,7 @@ pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) 
         };
         z = boolean::intersection(&z, &o);
     }
-    let cut_edge = crate::pour_edge::cutout_gap(b, p, edge);
+    let cut_gap = crate::pour_edge::cutout_gap(b, p, cut_gap);
     let mut cut: Vec<Shapes> = b
         .board_cutouts()
         .map(|(_, c)| {

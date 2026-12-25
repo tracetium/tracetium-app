@@ -461,7 +461,7 @@ pub fn plane_edge_distance_rule(b: &Board, layer: LayerId, tol: Coord, rule: boo
             Layer::Copper(layer),
             Some("Polygon"),
         )
-        .max()
+        .max())
     } else {
         0
     };

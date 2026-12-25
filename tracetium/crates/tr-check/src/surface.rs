@@ -18,7 +18,10 @@ use tr_geom::dist::{core_distance, core_of, core_witness, Core, CoreKind};
 use tr_geom::model::EdgeChecker;
 use tr_geom::shape::{BBox, Pt, Shape};
 use tr_model::edge_clearance::{edge_gaps, has_edge_matrix};
-use tr_model::{Board, ComponentId, Coord, Layer, ObjKind, ObjectId, RuleKind, RuleType, Side};
+use tr_model::{
+    Board, ComponentId, Coord, Layer, ObjKind, ObjectId, PadShape, PadShapeKind, RuleKind,
+    RuleType, Side,
+};
 
 const TOL: Coord = tr_model::units::UNITS_PER_UM;
 const CELL: Coord = 2 * tr_model::units::UNITS_PER_MM;

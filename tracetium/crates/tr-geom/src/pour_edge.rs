@@ -5,7 +5,7 @@
 use tr_model::rules::{scope_matches, ObjCtx};
 use tr_model::{Board, Coord, Polygon, RuleKind, Scope};
 
-/// The gap between pour `p` and a board cut-out; `edge` = the `BoardOutlineClearance` value for `p` at the outline.
+/// The gap between pour `p` and a board cut-out; `edge` = the `BoardOutlineClearance` value for `p` at a cut-out.
 /// In a RefEDA board a cut-out also counts as a region without a net, and the larger of the two rules holds; the
 /// board edge rule is looked up for the copper of the pour, not for the pour itself (both measured).
 pub(crate) fn cutout_gap(b: &Board, p: &Polygon, edge: Coord) -> Coord {
@@ -39,8 +39,9 @@ fn copper_edge_gap(b: &Board, p: &Polygon) -> Coord {
     let rules = b.rules().iter().filter(|r| r.enabled);
     rules
         .filter_map(|r| match r.kind {
-            RuleKind::BoardOutlineClearance { gap } if applies(&r.scope1) == Some(true) => {
-                Some((r.priority, r.id, gap))
+            RuleKind::BoardOutlineClearance { .. } if applies(&r.scope1) == Some(true) => {
+                let gap = tr_model::edge_clearance::edge_gaps(r, Some("Polygon")).cutout;
+                Some((r.priority, r.id, gap.unwrap_or(0)))
             }
             _ => None,
         })
