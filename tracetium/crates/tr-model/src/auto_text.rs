@@ -22,6 +22,7 @@ use crate::pcb::{Font, Pad, PadShape, PadShapeKind, PadStack, Text, TextRole};
 use crate::units::{file_len, norm_deg, Angle, Coord, Point, Rect, UNITS_PER_MIL};
 use crate::{Board, Layer, Side};
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Gap between the outline of the component and the outline of the string.
 const GAP: Coord = 20 * UNITS_PER_MIL;
@@ -232,17 +233,25 @@ fn line_box(from: Point, to: Point, w: Coord) -> Rect {
     Rect::new(from, to).inflate(grow)
 }
 
-/// Outline the automatic places of component `c` are measured from: its pads with their mask, what it has on the
-/// silkscreen and on mechanical layers, and its 3D bodies. `None` for a component without any of them.
-fn outline(b: &Board, c: ComponentId) -> Option<Rect> {
+/// Outlines the automatic places of the components `of` are measured from, in one pass over the board: their pads with
+/// the mask, what they have on the silkscreen and on mechanical layers, and their 3D bodies. A component without any
+/// of them is not listed.
+fn outlines(b: &Board, of: &BTreeSet<ComponentId>) -> BTreeMap<ComponentId, Rect> {
     let drawn = |l: Layer| matches!(l, Layer::Overlay(_) | Layer::Mechanical(_));
-    let mut r = b
-        .pads_of(c)
-        .fold(Rect::EMPTY, |r, p| r.union(pad_box(b, p)));
+    let mut out: BTreeMap<ComponentId, Rect> = BTreeMap::new();
+    let mut add = |c: Option<ComponentId>, bbox: &dyn Fn() -> Rect| {
+        if let Some(c) = c.filter(|c| of.contains(c)) {
+            let r = out.entry(c).or_insert(Rect::EMPTY);
+            *r = r.union(bbox());
+        }
+    };
+    for p in b.pads().iter() {
+        add(p.component, &|| pad_box(b, p));
+    }
     macro_rules! drawings {
         ($($store:ident: $bbox:expr),*) => {$(
-            for o in b.$store().iter().filter(|o| o.component == Some(c) && drawn(o.layer)) {
-                r = r.union($bbox(o));
+            for o in b.$store().iter().filter(|o| drawn(o.layer)) {
+                add(o.component, &|| $bbox(o));
             }
         )*};
     }
@@ -252,11 +261,17 @@ fn outline(b: &Board, c: ComponentId) -> Option<Rect> {
         fills: |o: &crate::Fill| o.contour().bbox(),
         regions: |o: &crate::Region| o.shape.bbox()
     );
-    for o in b.bodies().iter().filter(|o| o.component == Some(c)) {
-        r = r.union(o.outline.bbox());
+    for o in b.bodies().iter() {
+        add(o.component, &|| o.outline.bbox());
     }
-    let far = |v: Coord| !(-FAR..=FAR).contains(&v);
-    (!r.is_empty() && ![r.min.x, r.min.y, r.max.x, r.max.y].into_iter().any(far)).then_some(r)
+    let near = |v: Coord| (-FAR..=FAR).contains(&v);
+    out.retain(|_, r| !r.is_empty() && [r.min.x, r.min.y, r.max.x, r.max.y].into_iter().all(near));
+    out
+}
+
+/// [`outlines`] of one component.
+fn outline(b: &Board, c: ComponentId) -> Option<Rect> {
+    outlines(b, &BTreeSet::from([c])).remove(&c)
 }
 
 /// The nearest whole mil, a half goes to the even one (measured).
@@ -369,6 +384,21 @@ fn make_room(d: &mut Placed, c: &mut Placed, side: Side) {
     }
 }
 
+/// The visible ones of the strings of one component with an automatic place, at their places.
+fn visible(texts: &[&Text], outline: Rect, side: Side) -> Vec<Placed> {
+    let shown = texts.iter().filter(|t| !t.hidden);
+    let mut placed: Vec<Placed> = shown
+        .filter_map(|t| Placed::alone(t, outline, side))
+        .collect();
+    placed.sort_by_key(|p| p.role != TextRole::Designator);
+    if let [d, c] = &mut placed[..] {
+        if d.place == c.place && d.role != c.role {
+            make_room(d, c, side);
+        }
+    }
+    placed
+}
+
 impl Text {
     /// The automatic place of a designator or comment string; `None` when it was placed by hand.
     pub fn auto_place_of_component(&self) -> Option<(ComponentId, AutoPlace)> {
@@ -388,15 +418,43 @@ impl Board {
 
     /// Why the designator or comment string of `c` cannot be given an automatic place; `None` = it can.
     pub fn auto_place_refused(&self, c: ComponentId, role: TextRole) -> Option<&'static str> {
-        let mut own = self.component_strings(c, role).peekable();
-        if own.peek().is_none() {
-            return Some("The component has no such string.");
+        self.auto_places_refused(&[c], role).remove(&c)
+    }
+
+    /// The components of `comps` whose designator or comment string cannot be given an automatic place, each with the
+    /// reason. One pass over the board, whatever the number of components.
+    pub fn auto_places_refused(
+        &self,
+        comps: &[ComponentId],
+        role: TextRole,
+    ) -> BTreeMap<ComponentId, &'static str> {
+        let of: BTreeSet<ComponentId> = comps.iter().copied().collect();
+        let outlines = outlines(self, &of);
+        // is the size of every string of the component known?
+        let mut known: BTreeMap<ComponentId, bool> = BTreeMap::new();
+        for (c, t) in self.strings_of(&of, role) {
+            *known.entry(c).or_insert(true) &= text_box(t).is_some();
         }
-        if own.any(|t| text_box(t).is_none()) {
-            return Some("An automatic place needs a string of one line in the stroke font.");
-        }
-        let none = outline(self, c).is_none();
-        none.then_some("The component has no pads, silkscreen or body the string could stand by.")
+        let why = |c: &ComponentId| match known.get(c) {
+            None => Some("The component has no such string."),
+            Some(false) => {
+                Some("An automatic place needs a string of one line in the stroke font.")
+            }
+            Some(true) if outlines.contains_key(c) => None,
+            _ => Some("The component has no pads, silkscreen or body the string could stand by."),
+        };
+        of.iter().filter_map(|c| Some((*c, why(c)?))).collect()
+    }
+
+    /// The designator or comment strings of the components `of`, special strings left out, in one pass.
+    pub fn strings_of<'a>(
+        &'a self,
+        of: &'a BTreeSet<ComponentId>,
+        role: TextRole,
+    ) -> impl Iterator<Item = (ComponentId, &'a Text)> + 'a {
+        let own = move |t: &&Text| t.role == role && t.is_component_string();
+        let texts = self.texts().iter().filter(own);
+        texts.filter_map(move |t| Some((t.component.filter(|c| of.contains(c))?, t)))
     }
 
     /// The designator or comment strings of `c`, special strings left out.
@@ -452,39 +510,64 @@ impl BoardBuilder {
         true
     }
 
-    /// Gives the designator or comment string of `c` an automatic place and puts it there, or leaves it where it is and
-    /// placed by hand (`None`). `false` = nothing changed, see [`Board::auto_place_refused`]. A hidden string is placed
-    /// as if it were alone (not measured), so that it stands right when it is shown.
+    /// [`BoardBuilder::set_text_places`] of one component.
     pub fn set_text_place(
         &mut self,
         c: ComponentId,
         role: TextRole,
         place: Option<AutoPlace>,
     ) -> bool {
+        self.set_text_places(&[c], role, place)
+    }
+
+    /// Gives the designator or comment strings of `comps` an automatic place and puts them there, or leaves them where
+    /// they are and placed by hand (`None`). `false` = nothing changed; a component of
+    /// [`Board::auto_places_refused`] stays as it is. A hidden string is placed as if it were alone, so that it stands
+    /// right when it is shown. The reference tool leaves it where it was, also after it is shown (measured); its file
+    /// holds the position either way.
+    pub fn set_text_places(
+        &mut self,
+        comps: &[ComponentId],
+        role: TextRole,
+        place: Option<AutoPlace>,
+    ) -> bool {
         let b = self.board();
-        if place.is_some() && b.auto_place_refused(c, role).is_some() {
-            return false;
+        let mut of: BTreeSet<ComponentId> = comps.iter().copied().collect();
+        if place.is_some() {
+            let refused = b.auto_places_refused(comps, role);
+            of.retain(|c| !refused.contains_key(c));
         }
-        let own = b.component_strings(c, role);
-        let own: Vec<TextId> = own
-            .filter(|t| t.auto_place != place)
-            .map(|t| t.id)
-            .collect();
-        for id in &own {
+        let own = b.strings_of(&of, role);
+        let own = own.filter(|(_, t)| t.auto_place != place);
+        let own: Vec<(ComponentId, TextId)> = own.map(|(c, t)| (c, t.id)).collect();
+        for (_, id) in &own {
             if let Some(t) = self.text_mut(*id) {
                 t.auto_place = place;
             }
         }
-        if place.is_some() && !own.is_empty() {
+        if place.is_some() {
+            let changed: BTreeSet<ComponentId> = own.iter().map(|(c, _)| *c).collect();
             let b = self.board();
-            if let Some((comp, outline)) = b.component(c).zip(outline(b, c)) {
-                let hidden = own.iter().filter_map(|id| b.texts().get(*id));
-                let hidden = hidden.filter(|t| t.hidden);
-                let placed = hidden.filter_map(|t| Placed::alone(t, outline, comp.side));
-                let placed = placed.collect();
-                self.put(placed);
+            let outlines = outlines(b, &changed);
+            let hidden = own.iter().filter_map(|(c, id)| {
+                let t = b.texts().get(*id).filter(|t| t.hidden)?;
+                Placed::alone(t, *outlines.get(c)?, b.component(*c)?.side)
+            });
+            let mut placed: Vec<Placed> = hidden.collect();
+            let mut texts: BTreeMap<ComponentId, Vec<&Text>> = BTreeMap::new();
+            for t in b.texts().iter() {
+                if let Some((c, _)) = t.auto_place_of_component() {
+                    if changed.contains(&c) {
+                        texts.entry(c).or_default().push(t);
+                    }
+                }
             }
-            self.place_visible(c, None);
+            for (c, texts) in texts {
+                if let Some((comp, outline)) = b.component(c).zip(outlines.get(&c)) {
+                    placed.extend(visible(&texts, *outline, comp.side));
+                }
+            }
+            self.put(placed);
         }
         !own.is_empty()
     }
@@ -500,19 +583,8 @@ impl BoardBuilder {
         let Some((comp, outline)) = b.component(c).zip(outline(b, c)) else {
             return;
         };
-        let side = side.unwrap_or(comp.side);
-        let mut placed: Vec<Placed> = texts
-            .iter()
-            .filter(|t| !t.hidden)
-            .filter_map(|t| Placed::alone(t, outline, side))
-            .collect();
-        placed.sort_by_key(|p| p.role != TextRole::Designator);
-        if let [d, c] = &mut placed[..] {
-            if d.place == c.place && d.role != c.role {
-                make_room(d, c, side);
-            }
-        }
-        self.put(placed);
+        let texts: Vec<&Text> = texts.iter().collect();
+        self.put(visible(&texts, outline, side.unwrap_or(comp.side)));
     }
 
     fn put(&mut self, placed: Vec<Placed>) {

@@ -271,3 +271,41 @@ fn the_second_string_set_to_a_place_moves_the_first() {
     assert!((k[1] - (125.0 + 20.0)).abs() <= 0.51, "{k:?}");
     assert!((d[1] - (k[3] + 20.0)).abs() <= 1.01, "{d:?} {k:?}");
 }
+
+/// Many parts set at once stand as when they are set one by one; the one that cannot be placed stays by hand and keeps
+/// no other from its place.
+#[test]
+fn many_parts_at_once_stand_as_one_by_one() {
+    let (mut b, c, _) = part(0, Side::Top);
+    let role = TextRole::Designator;
+    let mut all = vec![c];
+    for i in 1..6 {
+        let one = b.board().component(c).cloned().unwrap();
+        let parts = b.board().component_parts(c);
+        let n = b.add_component_copy(&one, &parts);
+        b.translate(n, Point::mil(700.0 * f64::from(i), 13.0));
+        let t = b.board().component_strings(n, role).next().unwrap().id;
+        b.text_mut(t).unwrap().hidden = i == 2;
+        if i == 3 {
+            b.text_mut(t).unwrap().text = "two\nlines".into();
+        }
+        if i == 4 {
+            assert!(b.flip_component(n, mil(3000.0)));
+        }
+        all.push(n);
+    }
+    let refused = b.board().auto_places_refused(&all, role);
+    assert_eq!(refused.keys().copied().collect::<Vec<_>>(), [all[3]]);
+    let mut single = BoardBuilder::from_board(b.board().clone());
+    let place = AutoPlace::from_code(8);
+    assert!(b.set_text_places(&all, role, place));
+    for c in &all {
+        assert_eq!(single.set_text_place(*c, role, place), *c != all[3]);
+    }
+    for t in b.board().texts().iter() {
+        assert_eq!(Some(t), single.board().texts().get(t.id));
+    }
+    let now = |c| b.board().component_strings(c, role).next().unwrap();
+    assert_eq!(now(all[3]).auto_place, None);
+    assert_eq!(now(all[1]).auto_place, place);
+}

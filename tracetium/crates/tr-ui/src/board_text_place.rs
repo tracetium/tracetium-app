@@ -1,5 +1,6 @@
 //! Properties of one or more board components: the automatic place of the designator and comment (Q-137).
 use super::BoardPropChange;
+use std::collections::BTreeSet;
 use tr_model::auto_text::AutoPlace;
 use tr_model::{Board, ComponentId, TextRole};
 
@@ -15,7 +16,8 @@ pub(crate) fn rows(
     comps: &[ComponentId],
 ) -> Option<BoardPropChange> {
     let mut change = None;
-    let key = comps.first()?.0;
+    let of: BTreeSet<ComponentId> = comps.iter().copied().collect();
+    let key = key_of(comps);
     // a KiCad board has no such places
     if tr_model::units::file_unit() == tr_model::units::FILE_UNIT_KICAD {
         return None;
@@ -27,7 +29,7 @@ pub(crate) fn rows(
                 (TextRole::Designator, "Designator Position"),
                 (TextRole::Comment, "Comment Position"),
             ] {
-                change = row(ui, board, comps, role, label).or(change.take());
+                change = row(ui, board, (&of, key), role, label).or(change.take());
             }
         });
     change
@@ -36,64 +38,54 @@ pub(crate) fn rows(
 fn row(
     ui: &mut egui::Ui,
     board: &Board,
-    comps: &[ComponentId],
+    (comps, key): (&BTreeSet<ComponentId>, u64),
     role: TextRole,
     label: &'static str,
 ) -> Option<BoardPropChange> {
-    let with: Vec<ComponentId> = comps
-        .iter()
-        .copied()
-        .filter(|c| board.component_strings(*c, role).next().is_some())
-        .collect();
-    let strings = with.iter().flat_map(|c| board.component_strings(*c, role));
-    let places: Vec<Option<AutoPlace>> = strings.map(|t| t.auto_place).collect();
+    let strings = board.strings_of(comps, role);
+    let (with, places): (Vec<ComponentId>, Vec<Option<AutoPlace>>) =
+        strings.map(|(c, t)| (c, t.auto_place)).unzip();
     let first = *places.first()?;
     let same = places.iter().all(|p| *p == first);
-    let refused: Vec<&str> = with
-        .iter()
-        .filter_map(|c| board.auto_place_refused(*c, role))
-        .collect();
     let name = |p: Option<AutoPlace>| p.map_or(MANUAL, AutoPlace::name);
     let mut picked = None;
     ui.label(label).on_hover_text(HOVER);
-    egui::ComboBox::from_id_salt(("bp_text_place", key_of(comps), label))
+    egui::ComboBox::from_id_salt(("bp_text_place", key, label))
         .selected_text(if same { name(first) } else { "*" })
         .height(320.0)
         .show_ui(ui, |ui| {
+            // the outlines of the components are worked out only while the list is open
+            let refused = board.auto_places_refused(&with, role);
+            let why = refused.values().next();
+            let all: BTreeSet<ComponentId> = with.iter().copied().collect();
+            let some = refused.len() < all.len();
             let now = |p| same && p == first;
             if ui.selectable_label(now(None), MANUAL).clicked() {
                 picked = Some(None);
             }
             for p in AutoPlace::all().map(Some) {
                 let item = egui::Button::selectable(now(p), name(p));
-                let mut r = ui.add_enabled(refused.len() < with.len(), item);
-                if let Some(why) = refused.first() {
+                let mut r = ui.add_enabled(some, item);
+                if let Some(why) = why {
                     r = r.on_disabled_hover_text(*why);
                 }
                 if r.clicked() {
                     picked = Some(p);
                 }
             }
+            if let Some(why) = why.filter(|_| some) {
+                ui.weak(format!("{} of {} would stay", refused.len(), all.len()))
+                    .on_hover_text(*why);
+            }
         })
         .response
         .on_hover_text(HOVER);
     ui.end_row();
-    if let Some(why) = refused.first().filter(|_| refused.len() < with.len()) {
-        ui.label("");
-        let n = refused.len();
-        ui.weak(format!("{n} of {} stay as they are", with.len()))
-            .on_hover_text(*why);
-        ui.end_row();
-    }
     let place = picked.filter(|p| !(same && *p == first))?;
-    Some(BoardPropChange::edit(
-        &format!("Change {label}"),
-        move |b| {
-            for c in with {
-                b.set_text_place(c, role, place);
-            }
-        },
-    ))
+    let change = move |b: &mut tr_model::BoardBuilder| {
+        b.set_text_places(&with, role, place);
+    };
+    Some(BoardPropChange::edit(&format!("Change {label}"), change))
 }
 
 fn key_of(comps: &[ComponentId]) -> u64 {
