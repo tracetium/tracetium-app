@@ -956,7 +956,8 @@ pub mod new {
         p.set("IsSolid", "T");
         p.set("UniqueID", unique_id(fresh_seed()));
         p.set("SymbolType", "Normal");
-        let off = tr_model::units::mil(100.0); // 10 file units – the corpus offset of both texts
+        // measured: the file name stands on the upper left corner, the designator one text height (font 10) above it
+        let off = tr_model::units::mil(100.0);
         let child = |record: u32, a: Point, text: &str| {
             let mut c = Props(vec![
                 ("RECORD".into(), record.to_string()),
@@ -973,7 +974,7 @@ pub mod new {
         vec![
             object(0, p),
             child(32, Point::new(top_left.x, top_left.y + off), name),
-            child(33, Point::new(top_left.x, top_left.y - y_size - off), file),
+            child(33, top_left, file),
         ]
     }
     /// Parameter Set directive (record 43, Place › Directives › Parameter Set / Differential Pair – QUEUE Q-054) as

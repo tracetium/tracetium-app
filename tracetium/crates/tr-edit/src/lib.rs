@@ -22,6 +22,7 @@ pub mod libupdate;
 pub mod paste_array;
 mod place_line;
 pub mod versions;
+pub mod turning;
 pub mod was;
 pub mod wiring;
 pub use assembly::{AssemblyCommand, AssemblyEditor, AssemblyTxn};
@@ -31,6 +32,7 @@ pub use board::{
 };
 pub use contacts::{connection_points, ContactChange};
 pub use paste_array::{PasteArray, Pasted, Spread};
+pub use turning::Turn;
 
 use std::collections::{BTreeMap, BTreeSet};
 use tr_model::sch::{SchFont, SchId, SchKind, SchObject, Sheet};
@@ -883,20 +885,27 @@ impl SheetEditor {
 
     /// Rotate `turns` × 90° counter-clockwise about `center` as ONE step (Properties › Rotation).
     pub fn rotate_quarters(&mut self, ids: &[SchId], center: Point, turns: u8, label: &str) {
-        let idx = self.with_descendants(ids);
+        self.turn(ids, center, Turn::Quarters(turns), label);
+    }
+
+    /// One step that turns or mirrors objects with their descendants ([`turning::turn_objects`]).
+    fn turn(&mut self, ids: &[SchId], center: Point, turn: Turn, label: &str) {
+        let idx: Vec<usize> = self.with_descendants(ids).into_iter().collect();
+        let mut turned: Vec<SchObject> =
+            idx.iter().map(|i| self.sheet.objects[*i].clone()).collect();
+        turning::turn_objects(&mut turned, &self.sheet.fonts, center, turn);
         let mut changes = Vec::new();
-        for i in idx {
+        for (i, mut o) in idx.into_iter().zip(turned) {
             let before = self.sheet.objects[i].clone();
-            if matches!(before.kind, SchKind::SheetSymbol | SchKind::SheetEntry) {
+            if before.kind == SchKind::SheetEntry && o == before {
+                // an entry without its symbol does not turn
                 continue;
             }
-            let mut o = before.clone();
-            rotate_object_quarters(&mut o, center, turns);
             o.touch();
             self.sheet.objects[i] = o.clone();
             changes.push((i, Some(before), Some(o)));
         }
-        if !turns.is_multiple_of(4) {
+        if !matches!(turn, Turn::Quarters(n) if n.is_multiple_of(4)) {
             self.settle_texts(&mut changes);
         }
         self.push(Txn {
@@ -927,29 +936,13 @@ impl SheetEditor {
     /// stored flipped in WORLD x, pin orientation 0 ↔ 2. A Y mirror = X mirror + 180° (orientation + 2), pins 1 ↔ 3.
     /// Text children (designator, parameters) move with the flip and keep orientation / justification (UNVERIFIED);
     /// those with automatic position are placed anew ([`autotext`], measured).
-    /// Sheet symbols and entries are left out (as by `rotate90`).
     pub fn mirror(&mut self, ids: &[SchId], center: Point, horizontal: bool, label: &str) {
-        let idx = self.with_descendants(ids);
-        let mut changes = Vec::new();
-        for i in idx {
-            let before = self.sheet.objects[i].clone();
-            if matches!(before.kind, SchKind::SheetSymbol | SchKind::SheetEntry) {
-                continue;
-            }
-            let mut o = before.clone();
-            mirror_object(&mut o, center, horizontal);
-            o.touch();
-            self.sheet.objects[i] = o.clone();
-            changes.push((i, Some(before), Some(o)));
-        }
-        if changes.is_empty() {
-            return;
-        }
-        self.settle_texts(&mut changes);
-        self.push(Txn {
-            label: label.to_string(),
-            changes,
-        });
+        let turn = if horizontal {
+            Turn::MirrorX
+        } else {
+            Turn::MirrorY
+        };
+        self.turn(ids, center, turn, label);
     }
 
     /// Drawing order (QUEUE Q-025, Edit › Move › Bring To Front / Send To Back): objects are drawn in record order,
@@ -1453,7 +1446,7 @@ pub fn translate(o: &mut SchObject, d: Point) {
 
 /// Rotate one object `turns` × 90° counter-clockwise about `center` (the geometry part of
 /// `SheetEditor::rotate_quarters`, also used for the part on the cursor during Place › Part – UX baseline gap 17 slice 8).
-/// Sheet symbols / entries are the caller's business.
+/// A group with sheet symbols and their entries turns by [`turning::turn_objects`].
 pub fn rotate_object_quarters(o: &mut SchObject, center: Point, turns: u8) {
     let r1 = |p: Point| Point::new(center.x - (p.y - center.y), center.y + (p.x - center.x));
     let r = |p: Point| (0..turns).fold(p, |q, _| r1(q));

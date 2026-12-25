@@ -5629,6 +5629,13 @@ $sdKindsOk = ((@($sdRecs | ForEach-Object { $_.Split('|')[1] }) | Sort-Object) -
 function Test-SdRec([string]$rec, [string[]]$keys) { @($sdRecs | Where-Object { $r = $_; $r.StartsWith($rec) -and -not (@($keys | Where-Object { -not $r.Contains($_) }).Count) }).Count -eq 1 }
 $savedelOk = $sdKindsOk -and ($sdRecs.Count -eq ($sdRef.Count - 1)) -and (Test-SdRec "|RECORD=22|" @("|Location.X=750|", "|Location.Y=250|")) -and (Test-SdRec "|RECORD=29|" @("|Location.X=300|", "|Location.Y=200|")) -and (Test-SdRec "|RECORD=28|" @("|Text=Note|", "|Location.X=600|", "|Location.Y=300|")) -and (Test-SdRec "|RECORD=43|" @("|Name=Directive|")) -and (Test-SdRec "|RECORD=41|" @("|Name=Rule|", "|OwnerIndex=13|"))
 $sheetsOk = $sheetsOk -and ($usd.ok -eq $true) -and ($usd.steps_done -eq $usd.steps_total) -and $savedelOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and ($usd.ok -eq $true) -and ($usd.steps_done -eq $usd.steps_total) -and $savedelOk'
+# Q-235: the preset -5 points down, the smallest sheet symbol keeps its first corner, Space turned the sample's symbol
+$upsh = Read-Json (Join-Path $Out "ui_script_portsheet.json")
+$ptText = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_portsheet") "Top.SchDoc")))
+$ptRecs = @([regex]::Matches($ptText, "\|RECORD=[^\x00]*") | ForEach-Object { $_.Value + "|" })
+function Test-PtRec([string]$rec, [string[]]$keys) { @($ptRecs | Where-Object { $r = $_; $r.StartsWith($rec) -and -not (@($keys | Where-Object { -not $r.Contains($_) }).Count) }).Count -eq 1 }
+$portsheetOk = (Test-PtRec "|RECORD=17|" @("|Text=-5|", "|Style=2|", "|Orientation=3|")) -and (Test-PtRec "|RECORD=15|" @("|Location.X=600|", "|Location.Y=350|", "|XSize=10|", "|YSize=10|")) -and (Test-PtRec "|RECORD=15|" @("|XSize=100|", "|YSize=200|")) -and (Test-PtRec "|RECORD=16|" @("|Name=IN_POS|", "|Side=3|", "|DistanceFromTop=8|")) -and (Test-PtRec "|RECORD=16|" @("|Name=LIN_TX|", "|Side=2|", "|DistanceFromTop=2|"))
+$sheetsOk = $sheetsOk -and ($upsh.ok -eq $true) -and ($upsh.steps_done -eq $upsh.steps_total) -and $portsheetOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and ($upsh.ok -eq $true) -and ($upsh.steps_done -eq $upsh.steps_total) -and $portsheetOk'
 # Q-362: after File › Save As the board carries its new name at once - the ODB++ job is board2.tgz, not demo.tgz
 $usn = Read-Json (Join-Path $Out "ui_script_saveasname.json")
 $snDir = Join-Path (Join-Path (Join-Path $Out "sample_saveasname") "Project Outputs for Demo") "ODB"

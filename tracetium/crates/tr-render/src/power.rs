@@ -41,11 +41,29 @@ pub struct Stroke {
     pub filled: bool,
 }
 
-/// A power port symbol: its strokes and where its name sits (u, mil) beyond the symbol.
+/// A power port symbol: its strokes.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Glyph {
     pub strokes: Vec<Stroke>,
-    pub text_u: f64,
+}
+
+/// Where the name of a power port stands and how it hangs there: the point (u, 0) in mil and its justification. The
+/// name is always horizontal and centred on the axis of the port; its text box starts at `u` (measured with fonts 10
+/// and 20), 20 mil further for a port that points right or left. An unknown ordinal is drawn as Bar.
+pub fn name_place(style: i32, orientation: u8) -> ((f64, f64), u8) {
+    let u = match style {
+        4..=6 | 10 => 200.0,
+        8 => 240.0,
+        9 => 280.0,
+        _ => 100.0,
+    };
+    let (beside, just) = match orientation & 3 {
+        0 => (20.0, 3),
+        1 => (0.0, 1),
+        2 => (20.0, 5),
+        _ => (0.0, 7),
+    };
+    ((u + beside, 0.0), just)
 }
 
 fn line(pts: &[(f64, f64)]) -> Stroke {
@@ -71,7 +89,7 @@ fn bar(u: f64, half: f64) -> Stroke {
 /// The glyph of a stored style; an unknown ordinal draws as Bar.
 pub fn glyph(style: i32) -> Glyph {
     let stem = |len: f64| line(&[(0.0, 0.0), (len, 0.0)]);
-    let (strokes, text_u) = match style {
+    let strokes = match style {
         // Circle: short stem, open circle on the end
         0 => {
             let (c, r) = (80.0, 20.0);
@@ -81,16 +99,13 @@ pub fn glyph(style: i32) -> Glyph {
                     (c + r * t.cos(), r * t.sin())
                 })
                 .collect();
-            (vec![stem(c - r), shape(&ring, false)], c + r)
+            vec![stem(c - r), shape(&ring, false)]
         }
         // Arrow: stem, open triangle pointing away from the hot spot
-        1 => (
-            vec![
-                stem(70.0),
-                shape(&[(70.0, -25.0), (100.0, 0.0), (70.0, 25.0)], false),
-            ],
-            100.0,
-        ),
+        1 => vec![
+            stem(70.0),
+            shape(&[(70.0, -25.0), (100.0, 0.0), (70.0, 25.0)], false),
+        ],
         // Wave: stem, one sine period across the end
         3 => {
             let wave: Vec<(f64, f64)> = (0..=16)
@@ -102,52 +117,40 @@ pub fn glyph(style: i32) -> Glyph {
                     )
                 })
                 .collect();
-            (vec![stem(90.0), line(&wave)], 100.0)
+            vec![stem(90.0), line(&wave)]
         }
         // Power Ground: stem, three bars getting shorter
-        4 => (
-            vec![
-                stem(100.0),
-                bar(100.0, 50.0),
-                bar(120.0, 32.0),
-                bar(140.0, 14.0),
-            ],
-            140.0,
-        ),
+        4 => vec![
+            stem(100.0),
+            bar(100.0, 50.0),
+            bar(120.0, 32.0),
+            bar(140.0, 14.0),
+        ],
         // Signal Ground: stem, open triangle pointing away
-        5 => (
-            vec![
-                stem(100.0),
-                shape(&[(100.0, -50.0), (100.0, 50.0), (140.0, 0.0)], false),
-            ],
-            140.0,
-        ),
+        5 => vec![
+            stem(100.0),
+            shape(&[(100.0, -50.0), (100.0, 50.0), (140.0, 0.0)], false),
+        ],
         // Earth: stem, bar, three slanted strokes below it
         6 => {
             let mut s = vec![stem(100.0), bar(100.0, 50.0)];
             for v in [50.0, 10.0, -30.0] {
                 s.push(line(&[(100.0, v), (130.0, v - 20.0)]));
             }
-            (s, 130.0)
+            s
         }
         // GOST Arrow: stem with an open arrow head (two strokes) at the end
-        7 => (
-            vec![
-                stem(100.0),
-                line(&[(75.0, -15.0), (100.0, 0.0), (75.0, 15.0)]),
-            ],
-            100.0,
-        ),
+        7 => vec![
+            stem(100.0),
+            line(&[(75.0, -15.0), (100.0, 0.0), (75.0, 15.0)]),
+        ],
         // GOST Power Ground: stem, three bars of equal spacing, the first one the widest
-        8 => (
-            vec![
-                stem(100.0),
-                bar(100.0, 50.0),
-                bar(115.0, 30.0),
-                bar(130.0, 10.0),
-            ],
-            130.0,
-        ),
+        8 => vec![
+            stem(100.0),
+            bar(100.0, 50.0),
+            bar(115.0, 30.0),
+            bar(130.0, 10.0),
+        ],
         // GOST Earth: stem, bar, short hatching strokes under it
         9 => {
             let mut s = vec![stem(100.0), bar(100.0, 50.0)];
@@ -155,24 +158,21 @@ pub fn glyph(style: i32) -> Glyph {
                 let v = 50.0 - 20.0 * k as f64;
                 s.push(line(&[(100.0, v), (115.0, v - 15.0)]));
             }
-            (s, 115.0)
+            s
         }
         // GOST Bar: stem, bar, filled square marker in the middle of the bar
-        10 => (
-            vec![
-                stem(100.0),
-                bar(100.0, 50.0),
-                shape(
-                    &[(92.0, -8.0), (100.0, -8.0), (100.0, 8.0), (92.0, 8.0)],
-                    true,
-                ),
-            ],
-            100.0,
-        ),
+        10 => vec![
+            stem(100.0),
+            bar(100.0, 50.0),
+            shape(
+                &[(92.0, -8.0), (100.0, -8.0), (100.0, 8.0), (92.0, 8.0)],
+                true,
+            ),
+        ],
         // Bar (2) and anything unknown: stem, bar across the end
-        _ => (vec![stem(100.0), bar(100.0, 50.0)], 100.0),
+        _ => vec![stem(100.0), bar(100.0, 50.0)],
     };
-    Glyph { strokes, text_u }
+    Glyph { strokes }
 }
 
 /// Glyph point (u, v) in mil → world offset from the hot spot for a port of `orientation` (0 = right, 1 = up, 2 =

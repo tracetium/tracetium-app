@@ -27,6 +27,7 @@ mod place_line;
 mod resize;
 mod rotate_any;
 mod sheet_entry;
+mod turn_sheet_symbol;
 mod undo_move_every_kind;
 mod versions_board;
 mod versions_sheet;
