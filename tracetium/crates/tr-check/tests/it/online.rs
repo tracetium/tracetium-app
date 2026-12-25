@@ -485,3 +485,62 @@ fn a_plane_layer_follows_the_edits() {
     });
     assert_eq!(n, n0);
 }
+
+/// An object inside a model `Keepout` (a rule area) has no gap to compare: it was found and then left out of the list.
+#[test]
+fn an_object_in_a_keep_out_area_is_listed_and_follows_the_edits() {
+    let top = Layer::Copper(0);
+    let types = q041_types();
+    let area = |r: tr_model::Rect| {
+        tr_model::KeepoutGeom::Area(tr_model::Shape::new(tr_model::Contour::rect(r)))
+    };
+    let mut e = BoardBuilder::from_board(clean_board());
+    let net = e.net("KEPT");
+    let ko = e.add_keepout(
+        tr_model::LayerSet::One(top),
+        area(tr_model::Rect::new(
+            p(200_000, 200_000),
+            p(204_000, 204_000),
+        )),
+        tr_model::KeepoutRestrict::default(),
+    );
+    let across = e.add_track(
+        top,
+        p(199_000, 202_000),
+        p(205_000, 202_000),
+        200 * UM,
+        Some(net),
+    );
+    // its round end touches the edge of the area
+    e.add_track(
+        top,
+        p(197_000, 203_000),
+        p(199_900, 203_000),
+        200 * UM,
+        Some(net),
+    );
+    let mut b = e.build();
+    let listed = |v: &[Violation]| -> Vec<(Vec<u64>, String)> {
+        v.iter()
+            .filter(|v| v.detail == ViolationKind::Keepout)
+            .map(|v| (v.objects.iter().map(|o| o.0).collect(), v.message.clone()))
+            .collect()
+    };
+    let want = vec![(
+        vec![across.0],
+        "Keep-out: Track (KEPT) is inside Keep-out on Top Layer".to_string(),
+    )];
+    let mut s = OnlineState::new(&b, &types);
+    assert_eq!(listed(&s.violations()), want);
+    for (d, there) in [(p(0, 10_000), false), (p(0, -10_000), true)] {
+        let (next, changes) = edit(&b, |e| assert!(e.translate(across, d)));
+        b = next;
+        s.update(&b, Some(&changes), &types);
+        same(&s, &b, "track moved");
+        assert_eq!(!listed(&s.violations()).is_empty(), there);
+    }
+    let (next, changes) = edit(&b, |e| assert!(e.remove(ko).is_some()));
+    s.update(&next, Some(&changes), &types);
+    same(&s, &next, "keep-out removed");
+    assert!(listed(&s.violations()).is_empty());
+}

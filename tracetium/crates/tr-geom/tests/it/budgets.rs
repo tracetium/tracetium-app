@@ -1775,3 +1775,45 @@ fn timing_budget_model_repour_corpus_settings() {
         );
     }
 }
+
+/// Rule areas in a big pour: only the copper near an area is compared, not the whole outline of the fill again for each.
+#[test]
+fn timing_budget_keepout_areas_in_a_big_pour() {
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    use tr_geom::model::{check_keepouts, pour_all};
+    use tr_model::{
+        Board, Contour, KeepoutGeom, KeepoutRestrict, LayerSet, PourSettings, Rect, Shape,
+    };
+    let top = Layer::Copper(0);
+    let all = Contour::rect(Rect::new(Point::new(0, 0), Point::new(200 * MM, 200 * MM)));
+    let mut b = Board::builder(2, 1_600 * UM);
+    b.outline(all.clone());
+    let (gnd, sig) = (b.net("GND"), b.net("SIG"));
+    for i in 0..3600 {
+        let at = Point::new((3 + 3 * (i / 60)) * MM, (3 + 3 * (i % 60)) * MM);
+        b.add_via(at, 600 * UM, 300 * UM, Some(sig));
+    }
+    // the pour keeps the piece that reaches its net
+    b.add_via(Point::new(MM, MM), 600 * UM, 300 * UM, Some(gnd));
+    b.add_polygon("P", top, all, Some(gnd), PourSettings::default());
+    for i in 0..40 {
+        let at = Point::new((10 + 4 * i) * MM, (10 + 4 * i) * MM);
+        b.add_keepout(
+            LayerSet::One(top),
+            KeepoutGeom::Area(Shape::new(Contour::circle(at, MM))),
+            KeepoutRestrict {
+                vias: false,
+                ..KeepoutRestrict::default()
+            },
+        );
+    }
+    let rule = ModelClearance::new(b.board());
+    let mut g = from_model(b.board());
+    pour_all(&mut g, &mut b, &rule);
+    let t = Instant::now();
+    let found = check_keepouts(&g, b.board());
+    let t = t.elapsed();
+    println!("BUDGET keepout areas: {:.1} ms", t.as_secs_f64() * 1e3);
+    assert!(found.is_empty(), "{found:?}");
+    assert!(t < perf::budget(Duration::from_millis(300)), "{t:?}");
+}

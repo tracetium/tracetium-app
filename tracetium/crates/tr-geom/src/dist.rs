@@ -750,7 +750,7 @@ impl Core {
     }
 
     /// Edges whose bbox meets `b` (all edges when not indexed).
-    fn edges_in(&self, b: BBox, mut f: impl FnMut(Pt, Pt)) {
+    pub(crate) fn edges_in(&self, b: BBox, mut f: impl FnMut(Pt, Pt)) {
         match &self.edges {
             Some(ix) => {
                 ix.locate(b, |ri, i| {
@@ -859,7 +859,7 @@ impl Core {
         self.cbb.inflate(self.r.max(0.0).ceil() as Coord)
     }
 
-    fn for_each_edge(&self, mut f: impl FnMut(Pt, Pt)) {
+    pub(crate) fn for_each_edge(&self, mut f: impl FnMut(Pt, Pt)) {
         match &self.kind {
             CoreKind::Point(p) => f(*p, *p),
             CoreKind::Seg(a, b) => f(*a, *b),

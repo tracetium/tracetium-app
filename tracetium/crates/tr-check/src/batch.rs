@@ -583,6 +583,22 @@ impl Ctx<'_> {
         let on = self.layer_text(layer);
         let first = f.objs.first().map(|id| self.text(*id)).unwrap_or_default();
         Some(match f.kind {
+            // an object inside a keep-out area (a `Keepout` of the model): tr-geom asks for no gap there and has
+            // already left out what only touches the edge, so there is no distance to compare
+            FindingKind::Keepout if f.required == 0 => {
+                let area = f.objs.get(1).map(|id| self.text(*id)).unwrap_or_default();
+                self.violation(
+                    Some(RuleType::Clearance),
+                    ViolationKind::Keepout,
+                    layer,
+                    &f.objs,
+                    None,
+                    None,
+                    at,
+                    nets,
+                    format!("Keep-out: {first} is inside {area}{on}"),
+                )
+            }
             FindingKind::Keepout | FindingKind::HoleToHole => {
                 let (ty, detail, word) = if f.kind == FindingKind::Keepout {
                     (
