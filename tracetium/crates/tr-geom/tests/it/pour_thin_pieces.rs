@@ -12,10 +12,11 @@
 
 use tr_geom::boolean;
 use tr_geom::full_width::full_width_pieces;
-use tr_geom::model::{from_model, pour_opts, pour_polygon, ModelClearance, PourCache};
+use tr_geom::model::{from_model, pour_opts, pour_polygon, zone_of, ModelClearance, PourCache};
 use tr_geom::neck::{neck_sites, FillCells};
 use tr_geom::pour::{drop_thin_pieces, remove_necks_cuts, THIN_PIECE_SPAN};
 use tr_geom::shape::{BBox, Pt, NM};
+use tr_geom::tiled::TiledPour;
 use tr_model::*;
 
 const UM: Coord = 1000 * NM;
@@ -190,6 +191,11 @@ impl Rng {
 /// A 14 × 14 mm board full of other-net copper with 40 same-net vias on
 /// thermal reliefs; the seed also picks the neck width and the tolerance.
 fn dense_board(seed: u64) -> (BoardBuilder, PolygonId) {
+    dense_board_with(seed, 40, true)
+}
+
+/// [`dense_board`] with `vias` same-net vias; `remove_dead`: islands go.
+fn dense_board_with(seed: u64, vias: usize, remove_dead: bool) -> (BoardBuilder, PolygonId) {
     let mut r = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
     let neck = [100, 150, 250][(seed % 3) as usize] * UM;
     let tol = [127 * UM / 10, 5 * UM, 25 * UM][(seed / 3 % 3) as usize];
@@ -226,13 +232,14 @@ fn dense_board(seed: u64) -> (BoardBuilder, PolygonId) {
             }
         }
     }
-    for _ in 0..40 {
+    for _ in 0..vias {
         let q = Point::new(r.range(1000, 13000) * UM, r.range(1000, 13000) * UM);
         b.add_via(q, 500 * UM, 250 * UM, Some(gnd));
     }
     let settings = PourSettings {
         min_neck: neck,
         arc_tolerance: tol,
+        remove_dead_copper: remove_dead,
         ..PourSettings::default()
     };
     let zone = rect(MM / 2, MM / 2, 27 * MM / 2, 27 * MM / 2);
@@ -276,6 +283,136 @@ fn every_small_piece_of_a_dense_pour_is_as_wide_as_the_neck_width() {
     });
     // the scraps that are wide enough stay
     assert!(small.iter().sum::<usize>() >= 10, "{small:?}");
+}
+
+/// Q-433: a pour in tiles is the pour in one go, whatever the tile size. The
+/// flat cut of a tip beside a round clearance depended on where a tile had
+/// clipped the copper: scraps up to 0.1 mm wide and 0.3 mm long stayed (or
+/// went) in the tiles only. Boards found by a sweep of seeds 1–1500 with and
+/// without the vias, at tiles of 1, 2, 5, 8.33 and 12.5 mm; what is left
+/// there is one difference 3 µm wide at a rounded corner (seed 1002).
+#[test]
+fn a_dense_pour_in_tiles_has_no_scrap_the_whole_pour_has_not() {
+    let cases = [
+        (138, 40, 1000),
+        (348, 40, 1000),
+        (573, 40, 1000),
+        (1068, 40, 1000),
+        (1077, 40, 1000),
+        (1068, 40, 12_500),
+        (374, 0, 1000),
+        (474, 0, 1000),
+        (1261, 0, 1000),
+    ];
+    let wrong = tr_geom::tiled::par_map(cases.len(), |i| {
+        let (seed, vias, tile) = cases[i];
+        let (b, id) = dense_board_with(seed, vias, false);
+        let at = tiles_differ(&b, id, tile * UM);
+        (!at.is_empty()).then(|| format!("seed {seed}, {vias} vias, tile {tile} µm: {at:?}"))
+    });
+    let wrong: Vec<_> = wrong.into_iter().flatten().collect();
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The difference between a pour in tiles and in one go, wider than 4 µm.
+fn tiles_differ(b: &BoardBuilder, id: PolygonId, tile: Coord) -> Vec<BBox> {
+    let (g, rule) = (from_model(b.board()), ModelClearance::new(b.board()));
+    let p = b.board().polygon(id).unwrap();
+    let opts = pour_opts(b.board(), p);
+    let zone = zone_of(b.board(), p, opts.tol);
+    let whole = tr_geom::pour::pour(&g, 0, p.net, &zone, &rule, &opts).copper;
+    let tiled = TiledPour::new(&g, 0, p.net, &zone, &rule, &opts, tile).merged();
+    let differ = boolean::xor(&whole, &tiled);
+    let wide = boolean::offset(&differ, -2 * UM, boolean::Join::Miter(0.5));
+    boolean::shape_bboxes(&wide)
+}
+
+/// Q-433, the review's boards 1665, 2069 and 1071 cut down to the objects that matter. Three more places where rounding
+/// decided about the flat cut of a tip: an opened edge drifting 0.5 µm off the copper edge it follows, a strip exactly
+/// the neck width wide, and a regrowth vertex touching the copper between two arcs.
+#[test]
+fn a_flat_cut_does_not_hang_on_the_rounding_of_a_tile() {
+    let layer = Layer::Copper(0);
+    let at = |(x, y): (i64, i64)| Point::new(x * UM, y * UM);
+    let start = |size: i64, gap: i64| {
+        let mut b = Board::builder(2, 1600 * UM);
+        b.outline_rect(Rect::new(Point::new(0, 0), at((size, size))));
+        let nets = (b.net("GND"), Some(b.net("S")));
+        let gap = RuleKind::Clearance { gap };
+        b.add_rule("all", 1, Scope::All, Scope::All, gap);
+        (b, nets.0, nets.1)
+    };
+    let pour = |b: &mut BoardBuilder, gnd, zone: &[(i64, i64)], tol: Coord| {
+        let settings = PourSettings {
+            min_neck: 254 * UM,
+            arc_tolerance: tol,
+            remove_dead_copper: false,
+            ..PourSettings::default()
+        };
+        let zone = Contour::from_points(zone.iter().map(|p| at(*p)));
+        b.add_polygon("G", layer, zone, Some(gnd), settings)
+    };
+
+    let (mut b, gnd, sig) = start(16_000, 152_777 * NM);
+    for (from, to) in [
+        ((8980, 13820), (8000, 12840)),
+        ((8000, 12840), (6160, 12840)),
+        ((6160, 12840), (3950, 12840)),
+    ] {
+        b.add_track(layer, at(from), at(to), 150 * UM, sig);
+    }
+    let shape = PadShape::rect(1080 * UM, 324 * UM);
+    let pad = b.add_smd_pad(None, "1", at((4240, 11900)), layer, shape, sig);
+    b.pad_mut(pad).unwrap().rotation = 45.0;
+    let zone = [(500, 500), (15500, 500), (15500, 15500), (500, 15500)];
+    let id = pour(&mut b, gnd, &zone, UM);
+    for tile in [1000, 3300, 6250] {
+        assert_eq!(tiles_differ(&b, id, tile * UM), [], "drift, {tile} µm");
+    }
+
+    let (mut b, gnd, sig) = start(10_000, 300 * UM);
+    b.add_via(at((3760, 907)), 500 * UM, 250 * UM, Some(gnd));
+    b.add_arc(
+        layer,
+        at((3320, 3110)),
+        2075 * UM,
+        344.0,
+        546.0,
+        333 * UM,
+        sig,
+    );
+    for (from, to, width) in [
+        ((5740, 1750), (3770, 1750), 300),
+        ((3770, 1750), (2420, 1750), 300),
+        ((1080, 4520), (-290, 3150), 150),
+    ] {
+        b.add_track(layer, at(from), at(to), width * UM, sig);
+    }
+    let zone = [
+        (500, 1000),
+        (4000, 500),
+        (9500, 2000),
+        (9000, 9500),
+        (5000, 7000),
+        (500, 8500),
+    ];
+    let id = pour(&mut b, gnd, &zone, 127 * UM / 10);
+    for tile in [1000, 2500] {
+        assert_eq!(tiles_differ(&b, id, tile * UM), [], "strip, {tile} µm");
+    }
+
+    let (mut b, gnd, _) = start(9000, 300 * UM);
+    b.add_via(at((8045, 3362)), 500 * UM, 250 * UM, Some(gnd));
+    let zone = [
+        (500, 1000),
+        (3600, 500),
+        (8500, 1800),
+        (8000, 8500),
+        (4500, 6300),
+        (500, 7500),
+    ];
+    let id = pour(&mut b, gnd, &zone, 127 * UM / 10);
+    assert_eq!(tiles_differ(&b, id, MM), [], "touch");
 }
 
 /// Equilateral triangles at neck width 15 mil, tips cut flat at their 15 mil

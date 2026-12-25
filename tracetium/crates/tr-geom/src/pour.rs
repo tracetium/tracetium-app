@@ -2330,109 +2330,8 @@ fn cusp_caps(
                 break;
             }
         }
-        // run 79 (pour sweep seed 2057 case 18; DESIGN §7b addendum 39): an
-        // opened edge from a vertex on the copper to one off it that passes
-        // through a copper vertex (within `CUSP_ON_CHAIN` of the segment, not
-        // the on end's own) leaves the copper there – that copper vertex is
-        // inserted, on the copper, as the chain's end. The opened ring ran
-        // straight on along a copper edge 2.011 µm past its end vertex `C` in
-        // some clippings (1.1 nm off the line, the next vertex 391 nm off the
-        // copper – just outside `CUSP_SNAP_VERT`) and had its vertex exactly
-        // at `C` in others; the chain then started one edge earlier and the
-        // opened sides read the tip wide enough (11 500 µm² XOR). The copper
-        // vertex farthest from the on end (where the ring departs) is taken.
-        {
-            let n0 = ring.len();
-            let own = CUSP_ON_CHAIN * g;
-            let mut ins: Vec<(usize, IP)> = Vec::new();
-            for i in 0..n0 {
-                let j = (i + 1) % n0;
-                if on[i] == on[j] {
-                    continue;
-                }
-                let (u, v) = if on[i] {
-                    (fp(ring[i]), fp(ring[j]))
-                } else {
-                    (fp(ring[j]), fp(ring[i]))
-                };
-                let (dx, dy) = (v[0] - u[0], v[1] - u[1]);
-                let l2 = dx * dx + dy * dy;
-                if l2 <= own * own {
-                    continue;
-                }
-                let lo = [u[0].min(v[0]) - own, u[1].min(v[1]) - own];
-                let hi = [u[0].max(v[0]) + own, u[1].max(v[1]) + own];
-                let mut best: Option<(f64, [f64; 2])> = None;
-                for c in edge_tree()
-                    .intersecting(AABB::from_corners(lo, hi))
-                    .flat_map(|e| [e.geom().from, e.geom().to])
-                {
-                    let t = ((c[0] - u[0]) * dx + (c[1] - u[1]) * dy) / l2;
-                    if t <= 0.0 || t >= 1.0 {
-                        continue;
-                    }
-                    let off = ((c[0] - u[0]) * dy - (c[1] - u[1]) * dx).abs() / l2.sqrt();
-                    if off > own
-                        || (c[0] - u[0]).hypot(c[1] - u[1]) <= own
-                        || (c[0] - v[0]).hypot(c[1] - v[1]) <= own
-                    {
-                        continue;
-                    }
-                    // only a shallow copper corner (|turn| < `CUSP_PASS_TURN`;
-                    // 2057: −11.25°, a polygonized clearance arc's vertex);
-                    // at a sharp one (a hatch hole's 90° corner, seed 60 case
-                    // 22 – broke without this limit, as did seeds 95 / 135 /
-                    // 199 / …) the straight run is the opening's own and the
-                    // side walk handles it
-                    // (the grid returns an edge once per cell it is stored in)
-                    let ends = |inc: bool| -> Vec<[f64; 2]> {
-                        let mut v: Vec<[f64; 2]> = edge_tree()
-                            .within(c, 1.0)
-                            .filter(|e| {
-                                if inc {
-                                    e.geom().to == c
-                                } else {
-                                    e.geom().from == c
-                                }
-                            })
-                            .map(|e| if inc { e.geom().from } else { e.geom().to })
-                            .collect();
-                        v.sort_by(|a, b| a.partial_cmp(b).unwrap());
-                        v.dedup();
-                        v
-                    };
-                    let (inc, out) = (ends(true), ends(false));
-                    if inc.len() != 1 || out.len() != 1 {
-                        continue;
-                    }
-                    let (e1, e2) = (
-                        (c[0] - inc[0][0], c[1] - inc[0][1]),
-                        (out[0][0] - c[0], out[0][1] - c[1]),
-                    );
-                    let turn = (e1.0 * e2.1 - e1.1 * e2.0).atan2(e1.0 * e2.0 + e1.1 * e2.1);
-                    if turn.abs() >= CUSP_PASS_TURN {
-                        continue;
-                    }
-                    if best
-                        .is_none_or(|(t0, c0)| t > t0 || (t == t0 && (c[0], c[1]) < (c0[0], c0[1])))
-                    {
-                        best = Some((t, c));
-                    }
-                }
-                if let Some((_, c)) = best {
-                    ins.push((
-                        j,
-                        boolean::ip(Pt::new(c[0].round() as Coord, c[1].round() as Coord)),
-                    ));
-                }
-            }
-            // insert back to front so earlier indices stay valid
-            for (j, c) in ins.into_iter().rev() {
-                let at = if j == 0 { n0 } else { j };
-                ring.insert(at, c);
-                on.insert(at, true);
-            }
-        }
+        crate::tip_ends::insert_ends(&mut ring, &mut on, edge_tree, hf);
+        crate::tip_ends::drop_touches(&ring, &mut on, edge_tree, near_vert, hf);
         let n = ring.len();
         let ring = &ring;
         if on.iter().all(|&o| o) || on.iter().all(|&o| !o) {
@@ -2667,6 +2566,22 @@ fn cusp_caps(
                         return out;
                     }
                     if !near_side(q, s) {
+                        // a side cut at the reach circle in the middle of a
+                        // copper edge: that edge's far vertex, not the stub up
+                        // to the circle (Q-433, dense boards 348, 573 and
+                        // 1077: the stub was shorter than CUSP_SIMPLIFY and
+                        // took the turn into the edge with it, in the tiles
+                        // whose clip ended the edge short of a vertex)
+                        let p = fp(r[if forward {
+                            (j + m - 1) % m
+                        } else {
+                            (j + 1) % m
+                        }]);
+                        let on_edge = Line::new(p, q).distance_2(&last) <= tol * tol;
+                        if s.len() > 1 && on_edge && near_side(p, s) {
+                            out.pop();
+                            out.push(q);
+                        }
                         return out;
                     }
                     j = if forward {
@@ -2758,6 +2673,22 @@ fn cusp_caps(
                 }
                 best
             };
+            // the run p → e drifts off the copper edge p → q it follows, whose
+            // far vertex `q` the opened ring cut by a few µm: the point of
+            // that edge as far out as `e` (Q-433, dense board 1665: 0.5 µm
+            // over 3.2 mm in one go, and none in a tile that ended the edge)
+            let edge_run_end =
+                |p: [f64; 2], e: [f64; 2], q: Option<&[f64; 2]>| -> Option<[f64; 2]> {
+                    let q = q?;
+                    let l = (q[0] - p[0]).hypot(q[1] - p[1]);
+                    let d = (e[0] - p[0]).hypot(e[1] - p[1]);
+                    if d <= 0.0 || d > l {
+                        return None;
+                    }
+                    let x = [p[0] + (q[0] - p[0]) * d / l, p[1] + (q[1] - p[1]) * d / l];
+                    let off = (x[0] - e[0]).hypot(x[1] - e[1]);
+                    (off <= CUSP_SIMPLIFY as f64).then_some(x)
+                };
             let straight = |s: Vec<[f64; 2]>, c: &[[f64; 2]], ni: usize| -> Vec<[f64; 2]> {
                 let p0 = s[0];
                 if s.iter()
@@ -2800,7 +2731,7 @@ fn cusp_caps(
                     // it, with a vertex at the copper corner in the tiles
                     // (the run ended there, a side) and without one untiled
                     // (the run reached the walk limit off the copper: no side)
-                    match copper_run_end(last, e) {
+                    match copper_run_end(last, e).or_else(|| edge_run_end(last, e, c.get(k))) {
                         Some(q) if (q[0] - p0[0]).hypot(q[1] - p0[1]) >= 0.5 * hf => q,
                         _ => return s,
                     }
@@ -2992,6 +2923,10 @@ fn cusp_caps(
             let Some(w0) = width(t0) else { continue };
             let sgn = if w0 >= 0.0 { 1.0 } else { -1.0 };
             let need = 2.0 * hf;
+            // sides that run parallel `2h` apart are wide enough whichever
+            // way the grid rounded them (Q-433, dense board 2069: 2 nm less
+            // in one tile, and its cap went on to the end of the strip)
+            let full = need - NECK_SLACK as f64;
             // run 75 (pour sweep seed 394 case 10): an h-disk tangent to
             // both sides leaves w0 ≤ 2h (= 2h where the sides are parallel at
             // the tangent points – a clearance arc meeting a side almost
@@ -3015,18 +2950,18 @@ fn cusp_caps(
             for &t in &ts {
                 let Some(w) = width(t) else { break };
                 let w = sgn * w;
-                if w >= need {
+                if w >= full {
                     let f = if w > prev.1 {
-                        (need - prev.1) / (w - prev.1)
+                        ((need - prev.1) / (w - prev.1)).min(1.0)
                     } else {
                         1.0
                     };
-                    cut = Some(prev.0 + f * (t - prev.0));
+                    cut = Some((prev.0 + f * (t - prev.0)).min(t));
                     break;
                 }
                 prev = (t, w);
             }
-            if sgn * w0 >= need {
+            if sgn * w0 >= full {
                 cut = Some(t0);
             }
             let Some(tc) = cut else { continue };
@@ -3133,15 +3068,11 @@ struct Apex {
 /// for [`cusp_caps`]' chain extraction (run 74: 16, was [`CUSP_ON`] = 8 – with
 /// the copper apex, pour sweep seed 227 case 8 still differed at 8 and passes
 /// at 16; regrowth vertices on copper edges stray by up to ~15 nm, run 73).
-const CUSP_ON_CHAIN: f64 = 16.0;
+pub(crate) const CUSP_ON_CHAIN: f64 = 16.0;
 
 /// Distance (grid units) within which [`cusp_caps`] snaps a regrowth vertex
 /// next to a vertex on the copper onto a copper vertex (run 77: 2 µm).
 const CUSP_SNAP_VERT: f64 = 2000.0;
-
-/// Largest turn (30°, either way) of a copper vertex that an opened edge
-/// running through it may leave the copper at ([`cusp_caps`], run 79).
-const CUSP_PASS_TURN: f64 = std::f64::consts::PI / 6.0;
 
 /// Largest distance (grid units) of a vertex from the line through its
 /// neighbours for which [`cusp_caps`] drops it (run 69: 2; run 70: 4 – tiled
