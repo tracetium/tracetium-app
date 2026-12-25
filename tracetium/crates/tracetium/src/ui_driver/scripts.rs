@@ -10,6 +10,7 @@ mod dimension_scripts;
 mod dxf_scripts;
 mod flip_scripts;
 mod class_scripts;
+mod component_rule_check_scripts;
 mod guide_scripts;
 mod hierarchy_scripts;
 mod image_scripts;
@@ -47,6 +48,7 @@ pub(super) const MODULES: &[Lookup] = &[
     eco_scripts::script,
     flip_scripts::script,
     class_scripts::script,
+    component_rule_check_scripts::script,
     guide_scripts::script,
     hierarchy_scripts::script,
     image_scripts::script,

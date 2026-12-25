@@ -1358,6 +1358,14 @@ makeschlib_ok = makeschlib_saved == [1, 1, 1] and uml488.get("ok") is True and u
 sheets_ok = sheets_ok and makeschlib_ok
 note_sheets("install_test.sh Q-488 makeschlib_ok")
 print("Q-488 makeschlib", makeschlib_saved, uml488.get("steps_done"), "/", uml488.get("steps_total"), file=sys.stderr)
+# QUEUE Q-508: comprulecheck – Component Rule Check: the CSV file with the one finding of Sample.PcbLib
+ucr508 = json.load(open(os.path.join(sys.argv[6], "ui_script_comprulecheck.json")))
+_cr508 = os.path.join(sys.argv[6], "sample_comprulecheck", "Project Outputs for Demo", "Component Rule Check - Sample.PcbLib.csv")
+comprulecheck_saved = open(_cr508, encoding="utf-8").read().splitlines() if os.path.exists(_cr508) else []
+comprulecheck_ok = comprulecheck_saved == ["Component,Check,Finding", "R0603,No 3D body,the footprint has no 3D body"] and ucr508.get("ok") is True and ucr508.get("steps_done") == ucr508.get("steps_total")
+sheets_ok = sheets_ok and comprulecheck_ok
+note_sheets("install_test.sh Q-508 comprulecheck_ok")
+print("Q-508 comprulecheck", comprulecheck_saved, ucr508.get("steps_done"), "/", ucr508.get("steps_total"), file=sys.stderr)
 # QUEUE Q-017: wire modes on Top.SchDoc (file units of 10 mil) – 45 Degree End wire with the last segment undone, an
 # Any Angle wire and an Auto Wire routed orthogonally round the sheet symbol (100..300 x 400..500)
 uwm17 = json.load(open(os.path.join(sys.argv[6], "ui_script_wiremode.json")))

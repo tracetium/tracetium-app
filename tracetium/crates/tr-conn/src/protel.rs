@@ -39,7 +39,7 @@ pub(crate) fn comment_of(sh: &Sheet, c: &SchObject) -> String {
 /// to something else than the pad of their own name are listed (file: `ImplMap` records under the model's map list,
 /// `DesIntf` = pin, `DesImpCount` / `DesImp<n>` = pads; a record without `DesIntf` maps nothing – on the corpus every
 /// such record is a lone entry that names no pin of its part).
-pub(crate) fn pin_map(sh: &Sheet, c: &SchObject) -> BTreeMap<String, Vec<String>> {
+pub fn pin_map(sh: &Sheet, c: &SchObject) -> BTreeMap<String, Vec<String>> {
     let mut first: Option<BTreeMap<String, Vec<String>>> = None;
     for list in sh
         .children(c.id)
@@ -83,7 +83,7 @@ pub(crate) fn pin_map(sh: &Sheet, c: &SchObject) -> BTreeMap<String, Vec<String>
 }
 
 /// (footprint name, library named by the model) of a part – see [`footprint`].
-pub(crate) fn footprint_model(sh: &Sheet, c: &SchObject) -> (String, String) {
+pub fn footprint_model(sh: &Sheet, c: &SchObject) -> (String, String) {
     let mut first = None;
     for list in sh
         .children(c.id)

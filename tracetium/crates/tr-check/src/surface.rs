@@ -109,10 +109,10 @@ impl Set {
 }
 
 /// One piece of geometry of a board object (a text has one item per stroke, a component one per body).
-struct Item {
-    id: u64,
-    core: Core,
-    bb: BBox,
+pub(crate) struct Item {
+    pub(crate) id: u64,
+    pub(crate) core: Core,
+    pub(crate) bb: BBox,
     /// The object is a text.
     text: bool,
     /// Mask openings: the copper that shows through the opening (`None`: an opening drawn on the mask layer).
@@ -165,13 +165,13 @@ fn fill_item(f: &tr_model::Fill) -> Option<Item> {
     Core::area_chunked(vec![vec![ring]]).map(|core| item(f.id.0, core))
 }
 
-fn region_item(r: &tr_model::Region) -> Item {
+pub(crate) fn region_item(r: &tr_model::Region) -> Item {
     let p = tr_geom::model::poly_of(&r.shape, tol());
     item(r.id.0, core_of(&Shape::Polygon(p), tol()))
 }
 
 /// The drawn primitives (tracks, arcs, fills, regions) of `layer` as items.
-fn drawn(b: &Board, layer: Layer) -> Vec<Item> {
+pub(crate) fn drawn(b: &Board, layer: Layer) -> Vec<Item> {
     let mut out = Vec::new();
     for t in b
         .tracks()
@@ -228,7 +228,7 @@ fn drawn_one(b: &Board, id: u64, layer: Layer) -> Option<Item> {
 }
 
 /// The ink of a silkscreen text of `layer` (nothing for a hidden or a barcode text, or a text of another layer).
-fn text_items(b: &Board, t: &tr_model::Text, layer: Layer) -> Vec<Item> {
+pub(crate) fn text_items(b: &Board, t: &tr_model::Text, layer: Layer) -> Vec<Item> {
     let mut out = Vec::new();
     if t.layer != layer || t.hidden || matches!(t.font, tr_model::Font::Barcode { .. }) {
         return out;

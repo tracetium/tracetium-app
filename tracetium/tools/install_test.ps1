@@ -1853,6 +1853,13 @@ $ml488Saved = "$(Get-Ml488 'Demo.SchLib' '|LIBREFERENCE=RES|') $(Get-Ml488 'Demo
 $makeschlibOk = ($ml488Saved -eq "1 1 1") -and ($uml488.ok -eq $true) -and ($uml488.steps_done -eq $uml488.steps_total)
 $sheetsOk = $sheetsOk -and $makeschlibOk; Note-Sheets 'install_test.ps1 Q-488 makeschlibOk'
 Write-Host "Q-488 makeschlib saved=$ml488Saved $($uml488.steps_done) / $($uml488.steps_total)"
+# QUEUE Q-508: comprulecheck - Component Rule Check: the CSV file with the one finding of Sample.PcbLib
+$ucr508 = Read-Json (Join-Path $Out "ui_script_comprulecheck.json")
+$cr508F = Join-Path $Out "sample_comprulecheck\Project Outputs for Demo\Component Rule Check - Sample.PcbLib.csv"
+$cr508Saved = if (Test-Path $cr508F) { @(Get-Content $cr508F) -join '|' } else { '' }
+$comprulecheckOk = ($cr508Saved -eq "Component,Check,Finding|R0603,No 3D body,the footprint has no 3D body") -and ($ucr508.ok -eq $true) -and ($ucr508.steps_done -eq $ucr508.steps_total)
+$sheetsOk = $sheetsOk -and $comprulecheckOk; Note-Sheets 'install_test.ps1 Q-508 comprulecheckOk'
+Write-Host "Q-508 comprulecheck saved=$cr508Saved $($ucr508.steps_done) / $($ucr508.steps_total)"
 # QUEUE Q-017: wire modes on Top.SchDoc (file units of 10 mil) - 45 Degree End wire with the last segment undone, an
 # Any Angle wire and an Auto Wire routed orthogonally round the sheet symbol (100..300 x 400..500)
 $uwm17F = Join-Path $Out "ui_script_wiremode.json"
