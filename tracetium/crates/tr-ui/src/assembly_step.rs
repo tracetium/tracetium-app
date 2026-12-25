@@ -14,7 +14,7 @@
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, Mutex};
 
@@ -31,7 +31,14 @@ use crate::board_models::{without_text, BoardModels};
 use crate::toast::{Toast, ToastAction, ToastKind};
 
 /// The end of a message about an export the user stopped.
-const CANCELLED: &str = "cancelled, no file written";
+pub(crate) const CANCELLED: &str = "cancelled, no file written";
+
+/// The name `file` has until it is complete; another one for every export, as two may write the same file.
+pub(crate) fn unfinished(file: &Path) -> PathBuf {
+    static N: AtomicU64 = AtomicU64::new(0);
+    let n = N.fetch_add(1, Ordering::Relaxed);
+    file.with_extension(format!("step.{}.{n}.tmp", std::process::id()))
+}
 
 /// A board entry to export.
 #[derive(Debug, Clone)]
@@ -104,6 +111,11 @@ impl StepJob {
     pub fn progress(&self) -> String {
         let p = self.progress.lock().map(|p| p.clone()).unwrap_or_default();
         format!("Exporting STEP: {p}…")
+    }
+
+    /// Whether a save started it, not a command.
+    pub(crate) fn live(&self) -> bool {
+        self.live
     }
 
     pub fn cancel(&self) {
@@ -270,9 +282,7 @@ fn run(plan: &Plan, cancel: &Arc<AtomicBool>, say: &dyn Fn(String)) -> StepDone 
         })
         .collect();
     // written beside the target and renamed: a cancelled or failed export leaves the older file as it was
-    let tmp = plan
-        .file
-        .with_extension(format!("step.{}.tmp", std::process::id()));
+    let tmp = unfinished(&plan.file);
     let written = (|| {
         let dir = plan.file.parent().unwrap_or(Path::new("."));
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -295,6 +305,9 @@ fn run(plan: &Plan, cancel: &Arc<AtomicBool>, say: &dyn Fn(String)) -> StepDone 
             Some(Box::new(sink)),
         )
         .map_err(|e| e.to_string())?;
+        if stopped() {
+            return Err(CANCELLED.into());
+        }
         std::fs::rename(&tmp, &plan.file).map_err(|e| format!("{}: {e}", plan.file.display()))?;
         Ok::<_, String>(rep)
     })();

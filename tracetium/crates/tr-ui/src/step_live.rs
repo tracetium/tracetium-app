@@ -7,11 +7,13 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError};
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::assembly_doc::board_file;
-use crate::assembly_step::StepDone;
+use crate::assembly_step::{unfinished, StepDone, CANCELLED};
 use crate::board_models::BoardModels;
 use crate::toast::{Toast, ToastKind};
 use crate::{recent, OutputKind, TracetiumApp};
@@ -92,6 +94,18 @@ impl Watch {
     }
 }
 
+/// A running export of a single board. Dropped, it stops.
+struct BoardJob {
+    rx: Receiver<StepDone>,
+    cancel: Arc<AtomicBool>,
+}
+
+impl Drop for BoardJob {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+}
+
 /// The documents whose STEP file follows them.
 #[derive(Default)]
 pub struct StepLive {
@@ -99,7 +113,7 @@ pub struct StepLive {
     watched: HashMap<PathBuf, Watch>,
     next: Option<Instant>,
     /// Running exports of single boards.
-    boards: HashMap<PathBuf, Receiver<StepDone>>,
+    boards: HashMap<PathBuf, BoardJob>,
     /// The lines of the last export of a document, also of one started by a command.
     said: HashMap<PathBuf, BTreeSet<String>>,
 }
@@ -125,6 +139,9 @@ impl StepLive {
             self.chosen.insert(doc);
         } else {
             self.chosen.remove(&doc);
+            if let Some(job) = self.boards.get(&doc) {
+                job.cancel.store(true, Ordering::Relaxed);
+            }
         }
         let lines = self.chosen.iter().map(|p| p.to_string_lossy().to_string());
         recent::write_lines(dir, FILE, lines, LABEL)
@@ -148,8 +165,17 @@ impl StepLive {
 
 impl TracetiumApp {
     /// Switches Update STEP on Save for the document file `doc`. Switched on, the file is written at once when it is
-    /// not there or older than the document.
+    /// not there or older than the document. Switched off, a running update stops and the file stays as it is.
     pub fn set_step_live(&mut self, doc: &Path, on: bool) {
+        if !on {
+            let doc = recent::canonical(doc);
+            for d in self.assembly_docs.values() {
+                let job = d.step_job.as_ref().filter(|j| j.live());
+                if let Some(job) = job.filter(|_| recent::canonical(&d.path) == doc) {
+                    job.cancel();
+                }
+            }
+        }
         if let Err(e) = self.step_live.set(doc, on, self.config_dir.as_deref()) {
             self.messages.push(e);
         }
@@ -229,10 +255,15 @@ impl TracetiumApp {
             if self.step_live.due(&path, sources, &step) {
                 let (tx, rx) = std::sync::mpsc::channel();
                 let (project, doc) = (p.file.clone(), doc.clone());
+                let cancel = Arc::new(AtomicBool::new(false));
+                let job = BoardJob {
+                    rx,
+                    cancel: cancel.clone(),
+                };
                 std::thread::spawn(move || {
-                    let _ = tx.send(write_board(&project, &doc, &step));
+                    let _ = tx.send(write_board(&project, &doc, &step, &cancel));
                 });
-                self.step_live.boards.insert(key, rx);
+                self.step_live.boards.insert(key, job);
             }
         }
     }
@@ -240,8 +271,8 @@ impl TracetiumApp {
     /// Takes the results of finished exports of single boards.
     fn board_steps_done(&mut self) {
         let mut done = Vec::new();
-        self.step_live.boards.retain(|doc, rx| {
-            let r = match rx.try_recv() {
+        self.step_live.boards.retain(|doc, job| {
+            let r = match job.rx.try_recv() {
                 Ok(r) => r,
                 Err(TryRecvError::Empty) => return true,
                 Err(TryRecvError::Disconnected) => StepDone {
@@ -301,16 +332,24 @@ impl TracetiumApp {
 }
 
 /// Writes the STEP file `step` of the board document `doc` of the project `project_file` as it is on the disk. Blocks;
-/// runs on a thread of its own. An older file stays as it was when this goes wrong.
-fn write_board(project_file: &Path, doc: &str, step: &Path) -> StepDone {
+/// runs on a thread of its own. An older file stays as it was when this goes wrong or `cancel` is set.
+fn write_board(project_file: &Path, doc: &str, step: &Path, cancel: &AtomicBool) -> StepDone {
     let t0 = Instant::now();
     let stem = step.file_stem().unwrap_or_default().to_string_lossy();
-    let tmp = step.with_extension(format!("step.{}.tmp", std::process::id()));
+    let tmp = unfinished(step);
+    let go_on = || match cancel.load(Ordering::Relaxed) {
+        true => Err(CANCELLED.to_string()),
+        false => Ok(()),
+    };
     let written = (|| {
-        let (text, notes) = BoardModels::read(project_file, doc)?.export(&stem)?;
+        let models = BoardModels::read(project_file, doc)?;
+        go_on()?;
+        let (text, notes) = models.export(&stem)?;
+        go_on()?;
         let dir = step.parent().unwrap_or(Path::new("."));
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         std::fs::write(&tmp, text).map_err(|e| format!("{}: {e}", tmp.display()))?;
+        go_on()?;
         std::fs::rename(&tmp, step).map_err(|e| format!("{}: {e}", step.display()))?;
         Ok::<_, String>(notes)
     })();
@@ -327,6 +366,13 @@ fn write_board(project_file: &Path, doc: &str, step: &Path) -> StepDone {
         }
         Err(why) => {
             let _ = std::fs::remove_file(&tmp);
+            if go_on().is_err() {
+                return StepDone {
+                    messages: vec![format!("STEP export of {stem}: {CANCELLED}")],
+                    cancelled: true,
+                    ..Default::default()
+                };
+            }
             StepDone {
                 messages: vec![format!(
                     "[Error] STEP export of {stem}: {why}, no file written"
@@ -397,6 +443,76 @@ mod tests {
             assert!(w.due(vec![at(5), at(12)], step));
             assert!(!w.due(vec![at(5), at(12)], step));
         }
+    }
+
+    /// The sample project in a new folder, and the STEP file of its board.
+    fn sample(tag: &str) -> (PathBuf, PathBuf, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("tr-step-live-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let prj = tr_io_refeda::sample::write_sample_project(&dir).unwrap();
+        let step = dir.join("STEP").join("Demo.step");
+        (dir, prj, step)
+    }
+
+    #[test]
+    fn exports_of_one_file_at_a_time_do_not_meet() {
+        let (dir, prj, step) = sample("same");
+        assert_ne!(unfinished(&step), unfinished(&step));
+        let write = || write_board(&prj, "Demo.PcbDoc", &step, &AtomicBool::new(false));
+        std::thread::scope(|s| {
+            let jobs: Vec<_> = (0..8).map(|_| s.spawn(write)).collect();
+            for job in jobs {
+                let r = job.join().unwrap();
+                assert!(r.file.is_some(), "{:?}", r.messages);
+            }
+        });
+        let left = std::fs::read_dir(step.parent().unwrap()).unwrap().count();
+        assert_eq!(left, 1, "only the finished file");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn switched_off_a_running_update_leaves_the_file() {
+        let (dir, _, step) = sample("off");
+        let doc = dir.join("Demo.PcbDoc");
+        let mut s = StepLive::default();
+        s.set(&doc, true, Some(&dir)).unwrap();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (_tx, rx) = std::sync::mpsc::channel();
+        let job = BoardJob {
+            rx,
+            cancel: cancel.clone(),
+        };
+        s.boards.insert(recent::canonical(&doc), job);
+        s.set(&doc, false, Some(&dir)).unwrap();
+        assert!(cancel.load(Ordering::Relaxed));
+
+        std::fs::create_dir_all(step.parent().unwrap()).unwrap();
+        std::fs::write(&step, "old").unwrap();
+        let r = write_board(&dir.join("Demo.PrjPcb"), "Demo.PcbDoc", &step, &cancel);
+        assert!(r.cancelled && r.file.is_none(), "{:?}", r.messages);
+        assert_eq!(std::fs::read_to_string(&step).unwrap(), "old");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A board outside the project folder is listed with its full path.
+    #[test]
+    fn a_board_listed_with_its_full_path_is_found() {
+        let (dir, _, step) = sample("full");
+        let away = dir.join("away");
+        std::fs::create_dir_all(&away).unwrap();
+        let board = away.join("B.PcbDoc");
+        std::fs::rename(dir.join("Demo.PcbDoc"), &board).unwrap();
+        let doc = board.to_string_lossy().into_owned();
+        let r = write_board(
+            &dir.join("Demo.PrjPcb"),
+            &doc,
+            &step,
+            &AtomicBool::new(false),
+        );
+        assert_eq!(r.file.as_deref(), Some(&*step), "{:?}", r.messages);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

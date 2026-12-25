@@ -100,6 +100,10 @@ fn net_text(read: &BoardRead, designator: &str, pin: &str) -> String {
 
 /// The file of the board document `board` (as the project lists it) of the board project `project_file`.
 pub fn board_file(project_file: &Path, board: &str) -> PathBuf {
+    // a document outside the project folder may be listed with its full path (Add Existing), as in `OpenProject::resolve`
+    if Path::new(board).is_absolute() {
+        return PathBuf::from(board);
+    }
     let dir = project_file
         .parent()
         .map(Path::to_path_buf)
