@@ -1,0 +1,243 @@
+//! Vias, tracks, fills and other parts deleted from a file whose lists name them by record number: the drill table, the
+//! library links, the unions and the stored violations name the same objects afterwards.
+use crate::pad_via_mask_records::{read, streams, with_stream, Tmp};
+use std::collections::BTreeMap;
+use tr_io_refeda::sample_pads::with_pad_lists;
+use tr_model::{mil, Board, BoardBuilder, Contour, Layer, ObjectId, Point, RegionKind, Shape};
+
+const VIOLATION: &str = "/TClearanceViolation/Data";
+const UNION: &str = "/SharedUnion/Data";
+const LINKS: &str = "/PadViaCacheLibraryLinksSection/Data";
+const DRILLS: &str = "/DrillManager/Data";
+
+fn word(d: &[u8], at: usize) -> usize {
+    u32::from_le_bytes(d[at..at + 4].try_into().unwrap()) as usize
+}
+
+/// Each object by its kind and record number, told apart by its place.
+fn objects(b: &Board) -> BTreeMap<(&'static str, usize), (ObjectId, String)> {
+    let mut out = BTreeMap::new();
+    macro_rules! kind {
+        ($name:literal, $store:ident, $place:expr) => {
+            for (ix, x) in b.$store().iter().enumerate() {
+                let place = format!("{} {:?}", $name, $place(x));
+                out.insert(($name, ix), (x.id.into(), place));
+            }
+        };
+    }
+    kind!("Pad", pads, |p: &tr_model::Pad| p.position);
+    kind!("Via", vias, |v: &tr_model::Via| v.position);
+    kind!("Track", tracks, |t: &tr_model::Track| (t.start, t.end));
+    kind!("Fill", fills, |f: &tr_model::Fill| (f.corner1, f.corner2));
+    out
+}
+
+fn text(t: &str) -> Vec<u8> {
+    let mut out = (t.len() as u32 + 1).to_le_bytes().to_vec();
+    out.extend(t.bytes());
+    out.push(0);
+    out
+}
+
+fn texts(d: &[u8]) -> Vec<String> {
+    let (mut out, mut at) = (Vec::new(), 0);
+    while at < d.len() {
+        let n = word(d, at);
+        out.push(String::from_utf8_lossy(&d[at + 4..at + 3 + n]).into_owned());
+        at += 4 + n;
+    }
+    out
+}
+
+/// What the lists say, with the place of an object instead of its number. Reads the streams on its own.
+fn said(file: &[u8]) -> Vec<String> {
+    let (s, b) = (streams(file), read(file));
+    let all = objects(&b);
+    let place = |kind: &'static str, ix: usize| match all.get(&(kind, ix)) {
+        Some((_, place)) => place.clone(),
+        None => format!("{kind} {ix} IS NOT THERE"),
+    };
+    let mut out = Vec::new();
+    assert_eq!(
+        word(&s["/PadViaCacheLibraryLinksSection/Header"], 0),
+        s[LINKS].len() / 10
+    );
+    for l in s[LINKS].chunks(10) {
+        let kind = if l[5] == 2 { "Pad" } else { "Via" };
+        out.push(format!("link {} {}", word(l, 6), place(kind, word(l, 1))));
+    }
+    let d = &s[DRILLS];
+    let mut at = 14;
+    for kind in ["Pad", "Via"] {
+        let n = word(d, at);
+        out.extend((1..=n).map(|k| format!("drill {}", place(kind, word(d, at + 4 * k)))));
+        at += 4 + 4 * n;
+    }
+    assert_eq!(at, d.len());
+    for (name, keys) in [
+        (
+            VIOLATION,
+            ["PRIM1ID", "PRIM1INDEX", "PRIM2ID", "PRIM2INDEX"],
+        ),
+        (
+            UNION,
+            ["OBJECTID", "PRIMITIVEINDEX", "REF0OBJID", "REF0INDEX"],
+        ),
+    ] {
+        let records = texts(&s[name]);
+        assert_eq!(word(&s[&name.replace("Data", "Header")], 0), records.len());
+        for r in records {
+            let value = |key: &str| {
+                let hit = r
+                    .split('|')
+                    .find_map(|kv| kv.strip_prefix(key)?.strip_prefix('='));
+                hit.unwrap().to_string()
+            };
+            let of = |id: &str, ix: &str| {
+                let kind = ["Pad", "Via", "Track", "Fill"]
+                    .into_iter()
+                    .find(|k| *k == value(id));
+                place(kind.unwrap(), value(ix).parse().unwrap())
+            };
+            let pair = [of(keys[0], keys[1]), of(keys[2], keys[3])];
+            out.push(format!("{name} {} with {}", pair[0], pair[1]));
+        }
+    }
+    out
+}
+
+/// The sample board with three more vias and a fill, all its lists, a violation and a union for every pair of
+/// neighbours in the list of all objects.
+fn listed(t: &Tmp) -> Vec<u8> {
+    let file = t.sample();
+    let mut b = BoardBuilder::from_board(read(&file));
+    for x in [900.0, 1000.0, 1100.0] {
+        b.add_via(Point::mil(x, 900.0), mil(30.0), mil(15.0), None);
+    }
+    for x in [100.0, 1200.0] {
+        let end = Point::mil(x, 700.0);
+        b.add_track(Layer::Copper(0), Point::mil(x, 600.0), end, mil(8.0), None);
+    }
+    let file = with_pad_lists(&t.save(&b.build(), &file).unwrap()).unwrap();
+    let all: Vec<_> = objects(&read(&file)).into_keys().collect();
+    let (mut violations, mut unions) = (Vec::new(), Vec::new());
+    for w in all.windows(2) {
+        let [(a, i), (b, j)] = [w[0], w[1]];
+        violations.extend(text(&format!(
+            "|PRIM1ID={a}|PRIM1INDEX={i}|PRIM2ID={b}|PRIM2INDEX={j}|NAME=N"
+        )));
+        unions.extend(text(&format!(
+            "|OBJECTID={a}|PRIMITIVEINDEX={i}|REF0OBJID={b}|REF0INDEX={j}"
+        )));
+    }
+    let count = (all.len() as u32 - 1).to_le_bytes().to_vec();
+    let file = with_list(file, VIOLATION, &violations, &count);
+    with_list(file, UNION, &unions, &count)
+}
+
+fn with_list(file: Vec<u8>, name: &str, data: &[u8], count: &[u8]) -> Vec<u8> {
+    let mut c = cfb::CompoundFile::open(std::io::Cursor::new(file)).unwrap();
+    c.create_storage(name.trim_end_matches("/Data")).unwrap();
+    for (n, d) in [
+        (name.to_string(), data),
+        (name.replace("Data", "Header"), count),
+    ] {
+        std::io::Write::write_all(&mut c.create_stream(n).unwrap(), d).unwrap();
+    }
+    c.flush().unwrap();
+    c.into_inner().into_inner()
+}
+
+#[test]
+fn the_lists_name_the_same_objects_after_a_deletion() {
+    let t = Tmp::new("delete_listed");
+    let file = listed(&t);
+    let b = read(&file);
+    let all = objects(&b);
+    let before = said(&file);
+    assert!(!before.iter().any(|l| l.contains("IS NOT THERE")));
+    let free = |k: &&(&str, usize)| match k.0 {
+        "Via" => b.vias().iter().nth(k.1).unwrap().component.is_none(),
+        "Track" => b.tracks().iter().nth(k.1).unwrap().component.is_none(),
+        "Pad" => b.pads().iter().nth(k.1).unwrap().component.is_none(),
+        _ => true,
+    };
+    let keys: Vec<_> = all.keys().filter(free).copied().collect();
+    let vias = keys.iter().filter(|k| k.0 == "Via").count();
+    let tracks = keys.iter().filter(|k| k.0 == "Track").count();
+    assert!(vias >= 4 && tracks >= 3, "{keys:?}");
+    let each = keys.iter().map(|k| vec![*k]);
+    let several = [vec![("Via", 0), ("Via", 2), ("Track", 1)], keys.clone()];
+    for gone in each.chain(several) {
+        let mut e = BoardBuilder::from_board(b.clone());
+        for k in &gone {
+            e.remove(all[k].0);
+        }
+        let saved = t.save(&e.build(), &file).unwrap();
+        let places: Vec<&String> = gone.iter().map(|k| &all[k].1).collect();
+        let expected = before
+            .iter()
+            .filter(|l| !places.iter().any(|p| l.contains(*p)));
+        assert_eq!(
+            said(&saved),
+            expected.cloned().collect::<Vec<_>>(),
+            "{gone:?}"
+        );
+    }
+}
+
+/// A pour that gets more pieces than it had moves the free regions behind it in the file.
+#[test]
+fn a_poured_polygon_moves_the_numbers_of_later_regions() {
+    let t = Tmp::new("pour_listed");
+    let file = t.sample();
+    // clockwise, as the file has its pieces
+    let square = |x: f64| {
+        let corners = [(x, 720.0), (x + 20.0, 720.0), (x + 20.0, 700.0), (x, 700.0)];
+        Shape::new(Contour::from_points(corners.map(|(x, y)| Point::mil(x, y))))
+    };
+    let mut b = BoardBuilder::from_board(read(&file));
+    b.add_region(Layer::Copper(1), square(100.0), RegionKind::Copper, None);
+    let file = t.save(&b.build(), &file).unwrap();
+    let count = |f: &[u8]| word(&streams(f)["/Regions6/Header"], 0);
+    let last = count(&file) - 1;
+    let entry = text(&format!(
+        "|PRIM1ID=Region|PRIM1INDEX={last}|PRIM2ID=Via|PRIM2INDEX=0"
+    ));
+    let file = with_list(file, VIOLATION, &entry, &1u32.to_le_bytes());
+    let mut b = BoardBuilder::from_board(read(&file));
+    let pour = read(&file).polygons().iter().next().unwrap().id;
+    b.polygon_mut(pour).unwrap().fill = Some([500.0, 550.0, 600.0].map(square).to_vec());
+    let saved = t.save(&b.build(), &file).unwrap();
+    assert!(count(&saved) > last + 1, "the pour has more pieces");
+    let new = format!("|PRIM1INDEX={}|", count(&saved) - 1);
+    let list = texts(&streams(&saved)[VIOLATION]);
+    assert!(list[0].contains(&new), "{list:?}");
+}
+
+/// A list that cannot be read is left alone; the via is deleted and the other lists are right.
+#[test]
+fn a_damaged_list_does_not_keep_the_board_from_being_saved() {
+    let t = Tmp::new("damaged_listed");
+    let file = listed(&t);
+    let b = read(&file);
+    let mut e = BoardBuilder::from_board(b.clone());
+    e.remove(b.vias().iter().next().unwrap().id);
+    let e = e.build();
+    let whole = streams(&t.save(&e, &file).unwrap());
+    for name in [VIOLATION, UNION, LINKS, DRILLS] {
+        for cut in [1, 3, 7] {
+            let damaged = with_stream(&file, name, |d| d.truncate(d.len() - cut));
+            let saved = streams(&t.save(&e, &damaged).unwrap());
+            assert_eq!(saved[name], streams(&damaged)[name], "{name} {cut}");
+            for other in [VIOLATION, UNION, LINKS, DRILLS] {
+                assert!(other == name || saved[other] == whole[other], "{name}");
+            }
+        }
+        // counts and lengths of any size
+        for at in [0, 4, 8] {
+            let damaged = with_stream(&file, name, |d| d[at..at + 4].fill(0xff));
+            t.save(&e, &damaged).unwrap();
+        }
+    }
+}

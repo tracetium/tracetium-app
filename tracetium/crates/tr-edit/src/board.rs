@@ -10,6 +10,7 @@
 //! applies it once.
 
 use std::sync::Arc;
+use tr_io_refeda::pcbdoc::{follow_associative, follow_edit};
 use tr_model::{
     Board, BoardBuilder, Coord, Layer, NetId, ObjKind, ObjectId, Point, TrackId, ViaId,
 };
@@ -208,10 +209,14 @@ pub struct BoardEditor {
     edits: u64,
     /// Incremented on every model change (the UI rebuilds its scene when it differs).
     pub revision: u64,
+    /// Why no pad can be deleted from the file of this board, if so (Q-518): a list in it that is not understood.
+    pub pads_stay: Option<String>,
     /// What the last model changes touched: (revision reached, the model's edit journal of that step – `None`
     /// when the step swapped whole boards, i.e. undo / redo of a snapshot step). See
     /// [`BoardEditor::changes_since`].
     journal: std::collections::VecDeque<(u64, Option<Vec<tr_model::Change>>)>,
+    /// See [`BoardEditor::take_lost_references`].
+    lost_references: usize,
 }
 
 /// How many revision steps [`BoardEditor::changes_since`] can look back.
@@ -227,7 +232,9 @@ impl BoardEditor {
             drag: None,
             edits: 0,
             revision: 0,
+            pads_stay: None,
             journal: std::collections::VecDeque::new(),
+            lost_references: 0,
         }
     }
 
@@ -392,6 +399,7 @@ impl BoardEditor {
     }
 
     fn flip_step(&mut self, ids: &[ObjectId], axis: Option<Coord>, label: &str) -> bool {
+        let before = self.before_edit();
         if !self.flip(ids, axis) {
             return false;
         }
@@ -401,11 +409,13 @@ impl BoardEditor {
             op: BoardOp::Flip(axis),
             snap: None,
         });
+        self.follow_step(before);
         true
     }
 
     /// Rotate the selected components by `deg` (CCW, RefEDA Space = 90°) about their reference points, one step.
     pub fn rotate_by(&mut self, ids: &[ObjectId], deg: f64, label: &str) -> bool {
+        let before = self.before_edit();
         if !self.rotate(ids, deg) {
             return false;
         }
@@ -415,7 +425,36 @@ impl BoardEditor {
             op: BoardOp::Rotate(deg),
             snap: None,
         });
+        self.follow_step(before);
         true
+    }
+
+    /// The board before an edit, when it holds a dimension attached to an object. Every step ends in
+    /// `follow_edit` with it: the dimensions follow the objects they measure, whoever makes the edit.
+    fn before_edit(&self) -> Option<Board> {
+        let dimensions = 0..self.board.dimensions().len();
+        let attached = dimensions
+            .into_iter()
+            .any(|k| self.board.dimension_is_associative(k));
+        attached.then(|| self.board.clone())
+    }
+
+    /// Lets the dimensions follow the step just pushed, as part of that step.
+    fn follow_step(&mut self, before: Option<Board>) {
+        let Some(before) = before else {
+            return;
+        };
+        if follow_associative(&before, &self.board).is_empty() {
+            return;
+        }
+        let lost = self.amend(|b| follow_edit(&before, b));
+        self.lost_references += lost.unwrap_or(0);
+    }
+
+    /// How many dimensions lost an object they measured in the steps since the last call: the object was deleted and
+    /// the dimension stays with free points. For a message to the user.
+    pub fn take_lost_references(&mut self) -> usize {
+        std::mem::take(&mut self.lost_references)
     }
 
     fn push(&mut self, t: BoardTxn) {
@@ -440,6 +479,15 @@ impl BoardEditor {
     /// snapshot step). `None` (and nothing done) when there is no step to amend. For what an edit drags along by
     /// rule, e.g. the repour of the pours around a moved cutout.
     pub fn amend_last<R>(&mut self, f: impl FnOnce(&mut BoardBuilder) -> R) -> Option<R> {
+        let before = self.before_edit();
+        let r = self.amend(f);
+        if r.is_some() {
+            self.follow_step(before);
+        }
+        r
+    }
+
+    fn amend<R>(&mut self, f: impl FnOnce(&mut BoardBuilder) -> R) -> Option<R> {
         let t = self.undo.pop()?;
         let before = match (&t.op, &t.snap) {
             (BoardOp::Snapshot, Some((before, _))) => before.clone(),
@@ -475,6 +523,7 @@ impl BoardEditor {
         if d == Point::ORIGIN || ids.is_empty() {
             return;
         }
+        let before = self.before_edit();
         self.translate(ids, d);
         self.push(BoardTxn {
             label: label.into(),
@@ -482,6 +531,7 @@ impl BoardEditor {
             op: BoardOp::Move(d),
             snap: None,
         });
+        self.follow_step(before);
     }
     /// Move objects and the dimensions at the indices `dims` by `d` as ONE undo step (UX baseline gap 8e slice 2);
     /// without dimensions the same as [`BoardEditor::move_by`].
@@ -549,6 +599,7 @@ impl BoardEditor {
         let before = Arc::new(self.board.clone());
         let mut b = BoardBuilder::from_board(self.board.clone());
         let r = f(&mut b);
+        self.lost_references += follow_edit(&before, &mut b);
         let changes = b.take_changes();
         self.board = b.build();
         self.bump(Some(changes));
@@ -912,6 +963,22 @@ impl BoardEditor {
     /// pour), vias, free pads / fills / strings / copper regions and polygon pours (UX baseline gap 8d – the pour with
     /// its fill) – what the PcbDoc writer can save.
     pub fn deletable(&self, ids: &[ObjectId]) -> Vec<ObjectId> {
+        let mut free = self.free(ids);
+        if self.pads_stay.is_some() {
+            free.retain(|id| self.board.kind_of(*id) != Some(ObjKind::Pad));
+        }
+        free
+    }
+
+    /// Why a free pad among `ids` cannot be deleted from this board ([`BoardEditor::pads_stay`]).
+    pub fn pads_kept(&self, ids: &[ObjectId]) -> Option<&str> {
+        let why = self.pads_stay.as_deref()?;
+        let pad = |id: &ObjectId| self.board.kind_of(*id) == Some(ObjKind::Pad);
+        self.free(ids).iter().any(pad).then_some(why)
+    }
+
+    /// Objects among `ids` that belong to no component and no pour.
+    fn free(&self, ids: &[ObjectId]) -> Vec<ObjectId> {
         ids.iter()
             .copied()
             .filter(|id| match self.board.kind_of(*id) {
@@ -921,7 +988,7 @@ impl BoardEditor {
                     .board
                     .via(ViaId(id.0))
                     .is_some_and(|v| v.component.is_none()),
-                // free pads (footprint editor; the PcbDoc writer refuses pad deletions on boards with pad GUIDs)
+                // a pad of a component goes only with it
                 Some(ObjKind::Pad) => self
                     .board
                     .pad(tr_model::PadId(id.0))
@@ -955,10 +1022,10 @@ impl BoardEditor {
             .collect()
     }
 
-    /// Objects among `ids` that Edit › Cut removes: the deletable ones the board clipboard can take
-    /// ([`BoardEditor::copy`]; polygon pours too since QUEUE Q-023).
+    /// Objects among `ids` that Edit › Cut and Copy take to the board clipboard ([`BoardEditor::copy`]; polygon pours
+    /// too since QUEUE Q-023). Cut then removes those of them that are [`BoardEditor::deletable`].
     pub fn cuttable(&self, ids: &[ObjectId]) -> Vec<ObjectId> {
-        self.deletable(ids)
+        self.free(ids)
     }
 
     /// Delete the deletable objects among `ids` as one undo step; returns how many were deleted (others stay).
@@ -1011,7 +1078,7 @@ impl BoardEditor {
         let b = &self.board;
         let name = |n: Option<NetId>| b.net_name(n).map(str::to_string);
         let mut c = BoardClip::default();
-        for id in self.deletable(ids) {
+        for id in self.free(ids) {
             match b.kind_of(id) {
                 Some(ObjKind::Track) => {
                     if let Some(t) = b.track(TrackId(id.0)) {
@@ -1117,7 +1184,9 @@ impl BoardEditor {
         ks.dedup();
         for k in ks {
             let d = &b.dimensions()[k];
-            let rec = if b.dimension_is_associative(k) {
+            // a radius or a diameter that lost its arc has no length in a file: a copy of it could not be saved
+            let of_arc = matches!(d.kind, 3 | 9 | 10);
+            let rec = if of_arc || b.dimension_is_associative(k) {
                 None
             } else {
                 b.dimension_record(k).or_else(|| b.dimension_file_record(k))

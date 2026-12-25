@@ -104,18 +104,11 @@ impl DimDrag {
         }
     }
     /// The dimension as the drop makes it: (dimension, record, associative) – `None` when the drop gives no length.
-    /// The reference not dragged keeps its point and its attachment (found again from the record's state).
+    /// The reference not dragged keeps its point and its object.
     pub fn result(&self, board: &tr_model::Board) -> Option<pd::ReshapedDimension> {
         let mut refs = self.h0.refs;
         let mut line = self.h0.line;
-        // keep = the record's attachment of that reference (re-found at its point)
-        let keep = |k: usize| {
-            if self.h0.attached[k] {
-                pd::dim_attach_at(board, self.h0.refs[k], 25_400).map(|(a, _)| a)
-            } else {
-                None
-            }
-        };
+        let keep = |k: usize| DimAttach::of_reference(board, self.index, k);
         let mut attach = [keep(0), keep(1)];
         let mut angle = None;
         match self.handle {
@@ -256,7 +249,7 @@ pub fn paint(
     }
 }
 
-/// Explode the dimensions `dims` (indices) into free primitives: every dimension line a track of its width on the
+/// Explode the dimensions `dims` (indices) into free primitives: every dimension line a track (an arc an arc) of its width on the
 /// dimension's layer, the value text a free string (the dimension's font, its height / line width / rotation / place); the
 /// dimensions are removed. Returns the number of tracks and strings made.
 pub fn explode(b: &mut tr_model::BoardBuilder, dims: &[usize]) -> (usize, usize) {
@@ -278,7 +271,13 @@ pub fn explode(b: &mut tr_model::BoardBuilder, dims: &[usize]) -> (usize, usize)
                 nt += 1;
             }
         }
-        if let Some(t) = &d.text {
+        for a in &d.arcs {
+            let end = a.start_angle + a.sweep;
+            let (r, w) = (q(a.radius).max(1), q(a.width).max(1));
+            b.add_arc(d.layer, qp(a.center), r, a.start_angle, end, w, None);
+            nt += 1;
+        }
+        for t in d.texts() {
             let id = b.add_text(d.layer, qp(t.position), q(t.height), &t.text);
             if let Some(x) = b.text_mut(id) {
                 x.stroke_width = q(t.stroke_width);
@@ -320,17 +319,17 @@ pub struct DeleteAsk {
     pub cut: bool,
 }
 
-/// QUEUE Q-131: the associative dimensions (not among `dims`) that reference an object of `objects` – the delete
-/// question is asked when this is not empty (Delete key, Edit › Delete, Edit › Cut, Ctrl+X).
+/// QUEUE Q-131: the associative dimensions (not among `dims`) that reference an object of `objects` that can be deleted
+/// – the delete question is asked when this is not empty (Delete key, Edit › Delete, Edit › Cut, Ctrl+X).
 pub fn referencing_unselected(
-    board: &tr_model::Board,
+    ed: &tr_edit::BoardEditor,
     objects: &[tr_model::ObjectId],
     dims: &[usize],
 ) -> Vec<(usize, Vec<usize>)> {
     if objects.is_empty() {
         return Vec::new();
     }
-    pd::dims_referencing(board, objects)
+    pd::dims_referencing(&ed.board, &ed.deletable(objects))
         .into_iter()
         .filter(|(k, _)| !dims.contains(k))
         .collect()
@@ -378,42 +377,50 @@ impl crate::TracetiumApp {
         }
         dims.sort_unstable();
         dims.dedup();
-        // the detached records are made on the board before the delete (indices as they are now)
-        #[allow(clippy::type_complexity)]
-        let detached: Vec<(usize, tr_model::Dimension, Vec<(String, String)>, bool)> =
-            if answer == DeleteAnswer::No {
-                ask.referencing
-                    .iter()
-                    .filter(|(k, _)| !dims.contains(k))
-                    .filter_map(|(k, refs)| {
-                        let (d, r, a) = pd::detach_dimension_refs(&ed.board, *k, refs)?;
-                        Some((*k, d, r, a))
-                    })
-                    .collect()
-            } else {
-                Vec::new()
-            };
-        let depth = ed.undo_depth();
-        let n = ed.delete_with_dimensions(&objects, &dims, label);
-        if ed.undo_depth() > depth && !detached.is_empty() {
-            ed.amend_last(|b| {
-                for (k, d, r, a) in &detached {
-                    // later indices moved down by the deleted dimensions before them
-                    let k2 = k - dims.iter().filter(|x| **x < *k).count();
-                    b.replace_dimension(k2, d.clone(), r.clone());
-                    b.set_dimension_associative(k2, *a);
-                }
-            });
+        // the editor detaches the dimensions that stay; a radius or a diameter shows nothing without its arc
+        let unmeasured = |(k, refs): &&(usize, Vec<usize>)| {
+            !dims.contains(k) && pd::detach_dimension_refs(&ed.board, *k, refs).is_none()
+        };
+        let mut lost = Vec::new();
+        if answer == DeleteAnswer::No {
+            lost.extend(ask.referencing.iter().filter(unmeasured).map(|(k, _)| *k));
         }
+        dims.extend(&lost);
+        dims.sort_unstable();
+        let lost = lost.len();
+        let n = ed.delete_with_dimensions(&objects, &dims, label);
+        ed.take_lost_references();
         let nd = ask.referencing.len();
         Some(match answer {
             DeleteAnswer::Yes => {
                 format!("{label}: {n} object(s), with {nd} dimension(s) that referenced them")
             }
+            _ if lost > 0 => format!(
+                "{label}: {} object(s), with {lost} dimension(s) that measured an arc and cannot stay without it; {} kept with their references detached",
+                n.saturating_sub(lost),
+                nd - lost
+            ),
             _ => format!(
                 "{label}: {n} object(s); {nd} dimension(s) kept with their references detached"
             ),
         })
+    }
+
+    /// Messages: the dimensions that an edit without the delete question (Update PCB, an MCP tool)
+    /// left without an object they measured.
+    pub(crate) fn lost_reference_messages(&mut self) {
+        let Some(p) = self.project.as_mut() else {
+            return;
+        };
+        for (doc, board) in &mut p.boards {
+            let Ok(board) = board else { continue };
+            let n = board.ed.take_lost_references();
+            if n > 0 {
+                self.messages.push(format!(
+                    "{doc}: {n} dimension(s) measured an object that is gone – they keep their last points, no longer attached to it"
+                ));
+            }
+        }
     }
 
     /// Tools › Convert › Explode Dimension to Free Primitives: the selected dimensions of board `doc` now, else the
@@ -456,7 +463,7 @@ impl crate::TracetiumApp {
                     "{} dimension(s) reference the object(s) being deleted. Delete the dimension(s) too?",
                     ask.referencing.len()
                 ));
-                ui.weak("No keeps them as free (non-referenced) dimensions.");
+                ui.weak("No keeps them as free (non-referenced) dimensions; a radius or diameter goes with its arc.");
                 ui.horizontal(|ui| {
                     if ui.button("Yes").clicked() {
                         answer = Some(DeleteAnswer::Yes);
@@ -489,6 +496,43 @@ impl crate::TracetiumApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_exploded_arc_and_every_text_become_free_primitives() {
+        let layer = tr_model::Layer::Mechanical(13);
+        let text = |words: &str| tr_model::DimText {
+            text: words.into(),
+            position: Point::mil(10.0, 20.0),
+            height: tr_model::mil(60.0),
+            stroke_width: tr_model::mil(6.0),
+            rotation: 0.0,
+            font: tr_model::Font::Stroke,
+        };
+        let mut b = tr_model::BoardBuilder::new(2, 0);
+        b.push_dimension(tr_model::Dimension {
+            measured: Vec::new(),
+            layer,
+            kind: 2,
+            lines: Vec::new(),
+            arcs: vec![tr_model::DimArc {
+                center: Point::mil(100.0, 200.0),
+                radius: tr_model::mil(300.0),
+                start_angle: 30.0,
+                sweep: 45.0,
+                width: tr_model::mil(8.0),
+            }],
+            text: Some(text("45")),
+            more_texts: vec![text("90")],
+        });
+        assert_eq!(explode(&mut b, &[0]), (1, 2));
+        let board = b.build();
+        assert!(board.dimensions().is_empty());
+        let arc = board.arcs().iter().next().unwrap();
+        assert_eq!((arc.start_angle, arc.end_angle), (30.0, 75.0));
+        assert_eq!(arc.center, Point::mil(100.0, 200.0));
+        let words: Vec<_> = board.texts().iter().map(|t| t.text.clone()).collect();
+        assert_eq!(words, ["45", "90"]);
+    }
 
     #[test]
     fn handles_are_grabbed_nearest_first() {

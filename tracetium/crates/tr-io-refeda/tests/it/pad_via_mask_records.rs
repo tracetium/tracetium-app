@@ -18,7 +18,7 @@ const R1_1: usize = 0;
 pub(crate) const HOLE_PAD: usize = 2;
 pub(crate) const SMD_PAD: usize = 3;
 
-pub(crate) struct Tmp(std::path::PathBuf);
+pub(crate) struct Tmp(pub(crate) std::path::PathBuf);
 impl Tmp {
     pub(crate) fn new(tag: &str) -> Tmp {
         let d = std::env::temp_dir().join(format!("tr_mask_rec_{}_{tag}", std::process::id()));

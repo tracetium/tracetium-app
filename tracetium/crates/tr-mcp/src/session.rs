@@ -2993,6 +2993,12 @@ fn delete_objects(app: &mut TracetiumApp, args: &Value) -> ToolResult {
             .ok_or_else(|| failed("board not loaded"))?;
         let bids = board_ids(&ed.board, &ids)?;
         let del = ed.deletable(&bids);
+        if let Some(why) = ed.pads_kept(&bids).filter(|_| del.is_empty()) {
+            return Err(ToolError::new(
+                "invalid",
+                format!("Pads stay on this board: {why}"),
+            ));
+        }
         if del.is_empty() {
             return Err(ToolError::new(
                 "invalid",
@@ -3799,11 +3805,9 @@ fn dimension_json(b: &tr_model::Board, index: usize) -> Value {
     m.insert("index".into(), json!(index));
     m.insert(
         "kind".into(),
-        json!(if d.kind == 1 {
-            "linear".to_string()
-        } else {
-            format!("kind {}", d.kind)
-        }),
+        json!(d
+            .kind_name()
+            .map_or_else(|| format!("kind {}", d.kind), str::to_lowercase)),
     );
     m.insert("layer".into(), json!(b.stackup().layer_name(d.layer)));
     if let Some(t) = &d.text {
@@ -3815,7 +3819,10 @@ fn dimension_json(b: &tr_model::Board, index: usize) -> Value {
         bbox.include(l.start);
         bbox.include(l.end);
     }
-    if !d.lines.is_empty() {
+    for a in &d.arcs {
+        a.points(10.0).into_iter().for_each(|p| bbox.include(p));
+    }
+    if !(d.lines.is_empty() && d.arcs.is_empty()) {
         m.insert("box".into(), json!([pt_mm(bbox.min), pt_mm(bbox.max)]));
     }
     m.insert("lines".into(), json!(d.lines.len()));

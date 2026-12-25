@@ -32,12 +32,16 @@ fn sample_project_writes_exactly_its_documents_and_reads_back() {
         "MoreViolations",
         // subfolder with the second project (Q-041): a board that breaks every checked rule
         "Violations",
+        // subfolder with one dimension of every other kind (Q-137)
+        "DimensionKinds",
         // subfolder with the fourth project (Q-076): associative dimensions on two pads and a track
         "Dimensions",
         // subfolder with the fifth project (Q-122): courtyards on a CourtyardTop layer, free SMD pads to route
         "Courtyard",
         // subfolder with the sixth project (Q-230): harness objects in the sheet's second record list
         "Harness",
+        // subfolder with the seventh project (Q-518): a board that lists its pads by record number
+        "PadLists",
     ]
     .iter()
     .map(|s| s.to_string())
@@ -336,4 +340,17 @@ fn trailing_pins_move_behind_the_last_pin_run() {
     // already fine / only pins: unchanged
     let v = vec![e("1", "c"), e("2", "a"), e("14", "r")];
     assert_eq!(ids(&pins_not_last(&v)), "c,a,r");
+}
+
+/// The reference tool opens a board empty when a pad or via names a template that the file does not hold; the sample
+/// board with lists holds no templates, so it has no library links either.
+#[test]
+fn the_sample_board_with_lists_names_no_missing_template() {
+    let dir = std::env::temp_dir().join(format!("tr_sample_no_links_{}", std::process::id()));
+    let prj = tr_io_refeda::sample_pads::write_pad_lists_project(&dir).unwrap();
+    let file = cfb::open(prj.with_extension("PcbDoc")).unwrap();
+    assert!(file.exists("/PrimitiveGuids/Data"));
+    assert!(!file.exists("/PadViaCacheLibraryLinksSection"));
+    drop(file);
+    let _ = std::fs::remove_dir_all(&dir);
 }

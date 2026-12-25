@@ -44,6 +44,11 @@
 //!   f64 start, end angle – corpus, Q-109) and the holes in the plain f64 form. A record with `ISSHAPEBASED=TRUE` keeps
 //!   true arcs there while `Regions6` holds its outline flattened. Bodies carry `MODEL.2D.X` / `.Y` / `MODEL.3D.ROTZ`.
 use crate::pcbdoc::{read_pcbdoc_bytes, read_pcbdoc_mapped, Rec};
+pub use crate::pcbwrite_dims::shift_dimension_record;
+use crate::pcbwrite_dims::{
+    dimension_frames, dimension_translation, drop_dimension_records, new_dimension_record,
+    number_references, shift_dimension_kv, DimEdits, Gone,
+};
 use std::collections::HashMap;
 use std::io::Read;
 use tr_model::units::{from_refeda, norm_deg, to_refeda};
@@ -104,201 +109,6 @@ const GUID_KIND_SB_BODY: u32 = 0x165A;
 /// Kinds a first block of dimension entries follows (corpus order: … 0x0309, 0x040A, 0x050B …).
 const GUID_DIMENSION_AFTER: [u32; 6] = [0x040A, 0x0309, 0x0208, 0x0116, 0x0054, 0x0053];
 
-/// Edited file dimensions: `Dimensions6` record index → (index into `Board::dimensions`, edited record) – QUEUE Q-024.
-type DimEdits = std::collections::BTreeMap<usize, (usize, Vec<(String, String)>)>;
-
-/// Records of a `Dimensions6/Data` stream: `u16 tag | u32 len | |K=V|…\0` (corpus tag 1).
-fn dimension_frames(data: &[u8]) -> usize {
-    let mut i = 0usize;
-    let mut n = 0usize;
-    while i + 6 <= data.len() {
-        let len = u32::from_le_bytes([data[i + 2], data[i + 3], data[i + 4], data[i + 5]]) as usize;
-        i = (i + 6 + len).min(data.len());
-        n += 1;
-    }
-    n
-}
-
-/// `b` = `a` moved by some vector (lines, text position; everything else equal) → that vector.
-pub(crate) fn dimension_translation(
-    a: &tr_model::Dimension,
-    b: &tr_model::Dimension,
-) -> Option<Point> {
-    let d = match (a.lines.first(), b.lines.first(), &a.text, &b.text) {
-        (Some(p), Some(q), _, _) => q.start - p.start,
-        (None, None, Some(p), Some(q)) => q.position - p.position,
-        _ => return None,
-    };
-    let mut m = a.clone();
-    let sh = |p: Point| Point::new(p.x + d.x, p.y + d.y);
-    for l in m.lines.iter_mut() {
-        l.start = sh(l.start);
-        l.end = sh(l.end);
-    }
-    if let Some(t) = m.text.as_mut() {
-        t.position = sh(t.position);
-    }
-    (&m == b && d != Point::ORIGIN).then_some(d)
-}
-
-/// Axis of a `Dimensions6` coordinate key: 0 = x, 1 = y (X1 / Y1 / X2 / Y2, LX / LY / HX / HY, TEXTX / TEXTY,
-/// TEXTnX / TEXTnY, REFERENCEnPOINTX / Y); `None` for every other key.
-fn dimension_coord_axis(k: &str) -> Option<usize> {
-    let axis = |c: char| match c {
-        'X' => Some(0),
-        'Y' => Some(1),
-        _ => None,
-    };
-    match k {
-        "X1" | "X2" | "LX" | "HX" => return Some(0),
-        "Y1" | "Y2" | "LY" | "HY" => return Some(1),
-        _ => {}
-    }
-    let last = k.chars().last()?;
-    if let Some(mid) = k.strip_prefix("TEXT").map(|r| &r[..r.len() - 1]) {
-        if mid.chars().all(|c| c.is_ascii_digit()) {
-            return axis(last);
-        }
-    }
-    if let Some(r) = k.strip_prefix("REFERENCE") {
-        let r = &r[..r.len() - 1];
-        if let Some(n) = r.strip_suffix("POINT") {
-            if !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) {
-                return axis(last);
-            }
-        }
-    }
-    None
-}
-
-/// Shift every coordinate key of a dimension record by `d` (values written like the file: `1234.5678mil`).
-fn shift_dimension_kv(kv: &mut [(String, String)], d: Point) {
-    for (k, v) in kv.iter_mut() {
-        if let Some(a) = dimension_coord_axis(k) {
-            let c = crate::pcbdoc::length(v) + if a == 0 { d.x } else { d.y };
-            *v = mil_text(c);
-        }
-    }
-}
-
-/// Shift every coordinate key of a `Dimensions6` record (key / value pairs, e.g. [`tr_model::Board::dimension_record`]
-/// or [`tr_model::Board::dimension_file_record`]) by `d` – the record of a pasted copy (UX baseline gap 8e slice 3).
-/// `d` should lie on the file's 1e-4 mil grid.
-pub fn shift_dimension_record(kv: &mut [(String, String)], d: Point) {
-    shift_dimension_kv(kv, d);
-}
-
-/// A `Dimensions6` record body (`|K=V|…\0`) with every coordinate key shifted by `d`; other bytes unchanged.
-fn shift_dimension_body(body: &[u8], d: Point) -> Vec<u8> {
-    let nul = body.last() == Some(&0);
-    let text: String = body[..body.len() - usize::from(nul)]
-        .iter()
-        .map(|&b| b as char)
-        .collect();
-    let segs: Vec<String> = text
-        .split('|')
-        .map(|seg| match seg.split_once('=') {
-            Some((k, v)) if dimension_coord_axis(k).is_some() => {
-                let mut kv = [(k.to_string(), v.to_string())];
-                shift_dimension_kv(&mut kv, d);
-                format!("{k}={}", kv[0].1)
-            }
-            _ => seg.to_string(),
-        })
-        .collect();
-    let mut out: Vec<u8> = segs.join("|").chars().map(|c| c as u32 as u8).collect();
-    if nul {
-        out.push(0);
-    }
-    out
-}
-
-/// A `Dimensions6/Data` stream without the records at `del` (record indices); every kept record whose
-/// `VINDEXFORSAVE` equals its old index gets its new index (RefEDA writes the record index there).
-fn drop_dimension_records(
-    data: &[u8],
-    del: &std::collections::BTreeSet<usize>,
-    moves: &std::collections::BTreeMap<usize, Point>,
-    edits: &DimEdits,
-) -> crate::Result<Vec<u8>> {
-    let mut out = Vec::with_capacity(data.len());
-    let (mut i, mut k, mut kept) = (0usize, 0usize, 0usize);
-    while i + 6 <= data.len() {
-        let len = u32::from_le_bytes([data[i + 2], data[i + 3], data[i + 4], data[i + 5]]) as usize;
-        let end = i + 6 + len;
-        if end > data.len() {
-            return Err(err("Dimensions6: truncated record"));
-        }
-        if let Some((_, rec)) = edits.get(&k).filter(|_| !del.contains(&k)) {
-            // an edited record (QUEUE Q-024): written from its key / value pairs, the frame tag kept
-            let mut f = new_dimension_record(rec, kept)?;
-            f[..2].copy_from_slice(&data[i..i + 2]);
-            out.extend_from_slice(&f);
-            kept += 1;
-        } else if !del.contains(&k) {
-            // a moved record: coordinate keys shifted (gap 8e slice 2)
-            let shifted = moves
-                .get(&k)
-                .map(|d| shift_dimension_body(&data[i + 6..end], *d));
-            let body: &[u8] = shifted.as_deref().unwrap_or(&data[i + 6..end]);
-            let old = format!("|VINDEXFORSAVE={k}|");
-            let pos = body.windows(old.len()).position(|w| w == old.as_bytes());
-            match pos {
-                Some(p) if kept != k => {
-                    let mut b = body[..p].to_vec();
-                    b.extend_from_slice(format!("|VINDEXFORSAVE={kept}|").as_bytes());
-                    b.extend_from_slice(&body[p + old.len()..]);
-                    out.extend_from_slice(&data[i..i + 2]);
-                    out.extend_from_slice(&(b.len() as u32).to_le_bytes());
-                    out.extend_from_slice(&b);
-                }
-                _ if shifted.is_some() => {
-                    out.extend_from_slice(&data[i..i + 2]);
-                    out.extend_from_slice(&(body.len() as u32).to_le_bytes());
-                    out.extend_from_slice(body);
-                }
-                _ => out.extend_from_slice(&data[i..end]),
-            }
-            kept += 1;
-        }
-        i = end;
-        k += 1;
-    }
-    out.extend_from_slice(&data[i..]);
-    Ok(out)
-}
-
-/// One `Dimensions6` record of a dimension added in the editor: tag 1, length, `|K=V|…` with `VINDEXFORSAVE` = its
-/// index in the stream, NUL-terminated (corpus form).
-pub(crate) fn new_dimension_record(
-    rec: &[(String, String)],
-    index: usize,
-) -> crate::Result<Vec<u8>> {
-    let mut body = String::new();
-    for (k, v) in rec {
-        if k.contains(['|', '=']) || v.contains('|') || v.contains('\0') {
-            return Err(err("a dimension property may not contain '|' or NUL"));
-        }
-        let v = if k == "VINDEXFORSAVE" {
-            index.to_string()
-        } else {
-            v.clone()
-        };
-        body.push('|');
-        body.push_str(k);
-        body.push('=');
-        body.push_str(&v);
-    }
-    let mut b: Vec<u8> = body
-        .chars()
-        .map(|c| u8::try_from(c as u32).unwrap_or(b'?'))
-        .collect();
-    b.push(0);
-    let mut out = vec![1u8, 0u8];
-    out.extend_from_slice(&(b.len() as u32).to_le_bytes());
-    out.extend_from_slice(&b);
-    Ok(out)
-}
 const GUID_KIND_SB_REGION: u32 = 0x1459;
 
 pub(crate) fn fresh_guid(salt: u64) -> [u8; 16] {
@@ -333,6 +143,8 @@ fn template_record<'a>(recs: &[&'a [u8]], prefer_len: Option<usize>) -> Option<&
         .copied()
 }
 
+#[path = "pcbwrite_reliefs.rs"]
+mod reliefs;
 // Q-121: the Polygons6 record patching (Pour Over, shelved, pour settings) lives in its own file (G23 ceiling)
 #[path = "pcbwrite_polygons.rs"]
 mod polygons;
@@ -868,22 +680,21 @@ fn new_pad_record(
     recs: &[&[u8]],
     orig: &Board,
     map: &crate::pcbdoc::SourceMap,
+    before: Option<&Before>,
 ) -> crate::Result<Vec<u8>> {
-    let (tpl_ix, patch_head) = match masks::pad_source(p, orig, map)? {
-        Some((ix, patch_head)) => (Some(ix), patch_head),
-        None => (None, true),
-    };
     let fresh;
-    let tpl: &[u8] = match tpl_ix {
-        Some(ix) => recs
-            .get(ix)
-            .copied()
-            .ok_or_else(|| err("pad template record missing"))?,
-        None => {
-            fresh = fresh_pad_record(p, map)?;
-            &fresh
-        }
+    let (tpl, patch_head) = match masks::pad_source(p, orig, map) {
+        Ok(Some((ix, patch_head))) => (recs.get(ix).copied(), patch_head),
+        none => match before.map(|b| b.pad(p)) {
+            Some(Ok(Some(r))) => (Some(r), true),
+            _ => {
+                none?;
+                fresh = fresh_pad_record(p, map)?;
+                (Some(&fresh[..]), false)
+            }
+        },
     };
+    let tpl = tpl.ok_or_else(|| err("pad template record missing"))?;
     // blocks: type u8, then 6 × (u32 len | block)
     let mut blocks: Vec<Vec<u8>> = Vec::with_capacity(6);
     let mut i = 1usize;
@@ -913,7 +724,7 @@ fn new_pad_record(
     let mut b0 = vec![name.len() as u8];
     b0.extend(name);
     blocks[0] = b0;
-    if patch_head && tpl_ix.is_some() {
+    if patch_head {
         let g = &mut blocks[4];
         if g.len() < 14 {
             return Err(err("pad template geometry too short"));
@@ -2795,7 +2606,7 @@ fn same_ids(orig: &Board, e: &Board) -> crate::Result<()> {
 
 /// Added / deleted tracks and vias (writer v1).
 #[derive(Debug, Default)]
-struct Structure {
+pub(crate) struct Structure {
     add_tracks: Vec<tr_model::TrackId>,
     add_vias: Vec<tr_model::ViaId>,
     /// Added / dropped free arcs (Place › Arc, R3).
@@ -2851,23 +2662,21 @@ struct Structure {
     add_dims: Vec<usize>,
     /// `Dimensions6` record indices of deleted file dimensions (UX baseline gap 8e): dropped, later records and their
     /// `PrimitiveGuids` 0x050B entries renumbered.
-    del_dims: std::collections::BTreeSet<usize>,
+    pub(crate) del_dims: std::collections::BTreeSet<usize>,
     /// Moved file dimensions (UX baseline gap 8e slice 2): `Dimensions6` record index → shift; their coordinate keys
     /// are shifted in place.
-    move_dims: std::collections::BTreeMap<usize, Point>,
+    pub(crate) move_dims: std::collections::BTreeMap<usize, Point>,
     /// Added dimensions moved after placement: index into `Board::dimensions` → shift of their editor record.
     add_dims_shift: HashMap<usize, Point>,
     /// File dimensions edited in Properties (QUEUE Q-024): `Dimensions6` record index → (index into
     /// `Board::dimensions`, the edited record); written in place of the old record.
-    edit_dims: DimEdits,
+    pub(crate) edit_dims: DimEdits,
     /// Old region record index → number of new fill records written right BEFORE it (RefEDA's own repour keeps a
     /// polygon's fill records where the old ones were; fill records appended at the end of the stream are dropped
     /// by RefEDA on load – oracle R20261102T1725).
     region_ins: std::collections::BTreeMap<usize, usize>,
-    /// Added free pads (a copy of a pad record of the same file with the same pad definition) and dropped free pads
-    /// (writer v2 – only in files whose PrimitiveGuids / UniqueID streams hold no pad entries: library footprints).
+    /// Added free pads (a copy of a pad record of the same file with the same pad definition; writer v2).
     add_pads: Vec<tr_model::PadId>,
-    del_pads: std::collections::BTreeSet<usize>,
     /// Pads6 record → new designator of a free pad (name block replaced; writer v2).
     pad_names: HashMap<usize, String>,
     /// Property edits of free tracks / arcs and vias (PCB Properties panel, writer v3): (stream, record) → patch.
@@ -2914,6 +2723,29 @@ struct PropPatch {
 }
 
 impl Structure {
+    /// The new number of a record of the file, by the kind name the lists of the file use; `None` = it was deleted.
+    fn moved(&self, kind: &[u8], ix: usize) -> crate::Result<Option<usize>> {
+        let gone = match kind {
+            b"Track" => &self.del_tracks,
+            b"Via" => &self.del_vias,
+            b"Arc" => &self.del_arcs,
+            b"Fill" => &self.del_fills,
+            b"Text" => &self.del_texts,
+            b"Region" => &self.del_regions,
+            b"Dimension" => &self.del_dims,
+            b"Polygon" => &self.del_polys,
+            // deleted pads left the file before (`pcbwrite_remove`), added ones are at the end; no other kind is deleted
+            _ => return Ok(Some(ix)),
+        };
+        let new = crate::pcbwrite_remove::shift(gone, ix);
+        // fill records of a pour are inserted before the record they replace
+        let added = match kind {
+            b"Region" => self.region_ins.range(..=ix).map(|(_, n)| n).sum(),
+            _ => 0,
+        };
+        Ok(new.map(|n| n + added))
+    }
+
     /// No record is added or dropped (flag patches do not count).
     fn is_empty(&self) -> bool {
         self.add_tracks.is_empty()
@@ -2936,7 +2768,6 @@ impl Structure {
             && self.edit_dims.is_empty()
             && self.del_regions.is_empty()
             && self.add_pads.is_empty()
-            && self.del_pads.is_empty()
             && self.add_comps.is_empty()
             && self.mod_polys.is_empty()
     }
@@ -3047,12 +2878,18 @@ pub fn board_difference_by_value(a: &Board, b: &Board) -> Option<String> {
 
 /// First difference of the dimension objects (layer, kind, generated lines and text), if any.
 fn dimension_difference(a: &Board, b: &Board) -> Option<String> {
-    let (x, y) = (a.dimensions(), b.dimensions());
+    // the ids of the measured objects are new after every reading
+    let shown = |b: &Board| {
+        let mut d = b.dimensions().to_vec();
+        d.iter_mut().for_each(|d| d.measured.clear());
+        d
+    };
+    let (x, y) = (shown(a), shown(b));
     if x.len() != y.len() {
         return Some(format!("dimensions: {} vs {} objects", x.len(), y.len()));
     }
     x.iter()
-        .zip(y)
+        .zip(&y)
         .find(|(p, q)| p != q)
         .map(|(p, q)| format!("dimensions: {p:?} vs {q:?}"))
 }
@@ -3599,19 +3436,30 @@ fn plan(
                     // a file dimension edited in Properties (QUEUE Q-024): its record differs from the file's;
                     // the graphics generated from the edited record (moved since, maybe) must be what the editor
                     // shows – then the edited record replaces the old one in place
-                    let edited = o.and_then(|j| {
+                    let same_record = o.is_some_and(|j| {
+                        orig.dimension_file_record(j) == e.dimension_file_record(k)
+                    });
+                    // what an attached dimension shows follows from its record and its object
+                    let follows = e.dimension_is_associative(k)
+                        || o.is_some_and(|j| orig.dimension_is_associative(j));
+                    let edited = o.and_then(|_| {
                         let rec = e.dimension_file_record(k)?;
-                        if Some(rec) == orig.dimension_file_record(j) {
+                        if same_record {
                             return None;
                         }
                         let g = crate::pcbdoc::dimension_lines(
                             &tr_model::sch::Props(rec.to_vec()),
                             &map.copper,
                             e,
-                        )?;
+                            &d.measured,
+                        );
                         let mut rec = rec.to_vec();
-                        if &g != d {
-                            shift_dimension_kv(&mut rec, dimension_translation(&g, d)?);
+                        if g.as_ref() != Some(d) {
+                            match g.and_then(|g| dimension_translation(&g, d)) {
+                                Some(by) => shift_dimension_kv(&mut rec, by),
+                                None if follows => {}
+                                None => return None,
+                            }
                         }
                         Some(rec)
                     });
@@ -3622,7 +3470,7 @@ fn plan(
                             st.edit_dims
                                 .insert(src as usize, (k, edited.expect("checked")));
                         }
-                        Some(j) if &od[j] == d && in_order => {
+                        Some(j) if (&od[j] == d || follows && same_record) && in_order => {
                             kept.insert(src);
                             last = Some(src);
                         }
@@ -3647,6 +3495,7 @@ fn plan(
                         &tr_model::sch::Props(rec.to_vec()),
                         &map.copper,
                         e,
+                        &d.measured,
                     );
                     match gen {
                         Some(g) if &g == d => {}
@@ -3770,17 +3619,6 @@ fn plan(
                 return Err(err("an added pad may not belong to a component"));
             }
             st.add_pads.push(p.id);
-        }
-    }
-    for p in orig.pads().iter() {
-        if e.pads().get(p.id).is_none() {
-            if p.component.is_some() {
-                return Err(err("deleting a component's pad is not supported"));
-            }
-            let Some(&(_, ix)) = map.recs.get(&tr_model::ObjectId::from(p.id).0) else {
-                return Err(err("deleted pad has no source record"));
-            };
-            st.del_pads.insert(ix);
         }
     }
     let mut expect_del: Vec<tr_model::ObjectId> = Vec::new();
@@ -4577,6 +4415,15 @@ fn plan(
         if let Some((k, rec)) = src.and_then(|s| st.edit_dims.get(&s)) {
             expect.replace_dimension(j, e.dimensions()[*k].clone(), rec.clone());
         }
+        // an attached dimension is drawn again when its object changes; its record says what it is
+        let k =
+            (0..e.dimensions().len()).find(|k| e.dimension_source(*k).map(|s| s as usize) == src);
+        let attached = |k: usize| orig.dimension_is_associative(j) || e.dimension_is_associative(k);
+        if let Some(k) = k.filter(|k| src.is_some() && attached(*k)) {
+            if let Some(rec) = e.dimension_file_record(k) {
+                expect.replace_dimension(j, e.dimensions()[k].clone(), rec.to_vec());
+            }
+        }
         if src.is_some_and(|s| st.del_dims.contains(&s)) {
             expect.remove_dimension(j);
         }
@@ -5360,6 +5207,10 @@ fn patch_record(
 mod text_flags;
 use text_flags::TextFlags;
 
+#[path = "pcbwrite_before.rs"]
+mod before;
+use before::Before;
+
 #[path = "pcbwrite_bodies.rs"]
 mod bodies;
 #[path = "pcbwrite_masks.rs"]
@@ -5373,6 +5224,7 @@ pub fn write_pcbdoc(
     path: &std::path::Path,
 ) -> crate::Result<PcbWriteStats> {
     let (orig, _, map) = read_pcbdoc_mapped(edited.name(), template)?;
+    let orig = crate::pcbwrite_dims::with_undrawn(orig, edited, &map.undrawn_dims);
     // writer v9 (QUEUE Q-096): components and nets the edited board no longer has are taken out of the raw streams
     // first (`pcbwrite_remove`); everything below then works on a file that never held them
     let removal = crate::pcbwrite_remove::Removal::find(&orig, edited, &map)?;
@@ -5382,6 +5234,7 @@ pub fn write_pcbdoc(
     let renewed = renew_moved_texts(&orig, edited);
     let edited = renewed.as_ref().unwrap_or(edited);
     let mut streams = crate::pcbwrite_remove::read_streams(template)?;
+    let pads = before::pad_records(&streams);
     let dropped = crate::pcbwrite_remove::remove_from_streams(&mut streams, &removal)?;
     let (reduced, reduced_map) = removal.reduce(&orig, &map, &dropped);
     let bytes = crate::records::compound_like_bytes(Some(template), &streams)?;
@@ -5399,7 +5252,10 @@ pub fn write_pcbdoc(
     } else if rmap.nets.len() != reduced_map.nets.len() {
         Some("the nets of the file and of the board differ".to_string())
     } else {
-        board_difference_by_value(&rb, &reduced)
+        // a dimension of a removed object lost its reference in the file
+        let records = crate::pcbwrite_dims::records_read(&rb);
+        let shown = crate::pcbwrite_dims::as_read_back(&reduced, &reduced_map.copper, &records);
+        board_difference_by_value(&rb, shown.as_ref().unwrap_or(&reduced))
     };
     if let Some(why) = why {
         return Err(err(format!(
@@ -5413,7 +5269,11 @@ pub fn write_pcbdoc(
         path,
         reduced,
         reduced_map,
-        Some(&orig),
+        Some(Before {
+            board: &orig,
+            map: &map,
+            pads,
+        }),
         removal.count() + dropped.count(),
     )
 }
@@ -5463,20 +5323,20 @@ pub fn removal_refusal(template: &[u8]) -> Option<String> {
     crate::pcbwrite_remove::removal_refusal(template)
 }
 
-/// The writer proper. `orig` / `map` = the board and the source map of `template`; `named` = the board whose
-/// classes and differential pairs the template's `Classes6` / `DifferentialPairs6` records spell (the file before a
-/// removal pass – those streams name nets and components by NAME and are not touched by the pass); `removed` = records
-/// the removal pass dropped.
+/// The writer proper. `orig` / `map` = the board and the source map of `template`; `before` = the file before the removal
+/// pass: its board has the classes and differential pairs that the template's `Classes6` / `DifferentialPairs6` records
+/// spell (those streams name nets and components by NAME and are not touched by the pass); `removed` = records the
+/// removal pass dropped.
 fn write_pcbdoc_on(
     edited: &Board,
     template: &[u8],
     path: &std::path::Path,
     orig: Board,
     mut map: crate::pcbdoc::SourceMap,
-    named: Option<&Board>,
+    before: Option<Before>,
     removed: usize,
 ) -> crate::Result<PcbWriteStats> {
-    let named: &Board = named.unwrap_or(&orig);
+    let named: &Board = before.as_ref().map_or(&orig, |b| b.board);
     // nets added in the editor (Paste Special › Keep net name, Q-059): appended to `Nets6`, so the file's own net
     // indices stay and new primitives can name the new ones
     let new_nets: Vec<crate::pcbwrite_nets::NewNet> = edited
@@ -5530,6 +5390,7 @@ fn write_pcbdoc_on(
         comp.open_stream(&n)?.read_to_end(&mut data)?;
         streams.push((n, data));
     }
+    let mut kept_dims = crate::pcbwrite_dims::KeptRecords::new();
     let mut stats = PcbWriteStats {
         patched: plan.len(),
         deleted: removed,
@@ -5984,8 +5845,7 @@ fn write_pcbdoc_on(
         let kept = streams
             .iter()
             .find(|(n, _)| n.trim_start_matches('/') == "Pads6/Data")
-            .map_or(0, |(_, d)| frames(d, Framing::Blocks(6)).len())
-            .saturating_sub(structure.del_pads.len());
+            .map_or(0, |(_, d)| frames(d, Framing::Blocks(6)).len());
         let mut tail: Vec<u64> = structure
             .add_pads
             .iter()
@@ -6045,7 +5905,6 @@ fn write_pcbdoc_on(
             Rec::Fills => Some(&structure.del_fills),
             Rec::Texts => Some(&structure.del_texts),
             Rec::Regions => Some(&structure.del_regions),
-            Rec::Pads => Some(&structure.del_pads),
             _ => None,
         };
         let adds = match rec {
@@ -6241,7 +6100,10 @@ fn write_pcbdoc_on(
                 Rec::Pads => {
                     for id in &structure.add_pads {
                         let pd = edited.pads().get(*id).expect("added pad");
-                        tail.push((pd.id.0, new_pad_record(pd, &recs, &orig, &map)?));
+                        tail.push((
+                            pd.id.0,
+                            new_pad_record(pd, &recs, &orig, &map, before.as_ref())?,
+                        ));
                     }
                 }
                 // pour fill records are written in place (above); added free regions go at the end
@@ -6407,25 +6269,7 @@ fn write_pcbdoc_on(
             + structure.del_fills.len()
             + structure.del_texts.len()
             + structure.del_regions.len()
-            + structure.del_pads.len()
             + structure.del_dims.len();
-        if !structure.del_pads.is_empty() {
-            // pads carry PrimitiveGuids / UniqueID entries on boards – not renumbered for deletes yet
-            let pad_entries = streams.iter().any(|(n, d)| {
-                (n.ends_with("PrimitiveGuids/Data")
-                    && d.as_chunks::<24>()
-                        .0
-                        .iter()
-                        .any(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]) == 0x0E02))
-                    || (n.ends_with("UniqueIDPrimitiveInformation/Data")
-                        && String::from_utf8_lossy(d).contains("PRIMITIVEOBJECTID=Pad"))
-            });
-            if pad_entries {
-                return Err(err(
-                    "deleting pads on a board with pad GUID / unique-id entries is not supported yet (library footprints only)",
-                ));
-            }
-        }
         // a file without any arc (no Arcs6 storage, e.g. the synthetic sample): create it for the new arcs
         if !structure.add_arcs.is_empty()
             && !streams
@@ -6521,20 +6365,27 @@ fn write_pcbdoc_on(
         }
         // deleted file dimensions: their records dropped; a kept record's VINDEXFORSAVE that held its old index
         // follows the new one (UX baseline gap 8e)
+        let numbers = crate::pcbwrite_dims::numbers(&orig, &map.recs);
+        let no_pads = std::collections::BTreeSet::new();
+        let gone = Gone {
+            numbers: &numbers,
+            arcs: &structure.del_arcs,
+            // deleted pads went in the removal pass
+            pads: &no_pads,
+            tracks: &structure.del_tracks,
+            vias: &structure.del_vias,
+        };
         if !(structure.del_dims.is_empty()
             && structure.move_dims.is_empty()
-            && structure.edit_dims.is_empty())
+            && structure.edit_dims.is_empty()
+            && gone.is_empty())
         {
             if let Some((_, d)) = streams
                 .iter_mut()
                 .find(|(n, _)| n.trim_start_matches('/') == "Dimensions6/Data")
             {
-                *d = drop_dimension_records(
-                    d,
-                    &structure.del_dims,
-                    &structure.move_dims,
-                    &structure.edit_dims,
-                )?;
+                (*d, kept_dims) =
+                    drop_dimension_records(d, &structure, &gone, &orig, edited, &map.recs)?;
                 stats.streams.push("Dimensions6/Data".into());
                 stats.patched += structure.move_dims.len() + structure.edit_dims.len();
             }
@@ -6554,6 +6405,12 @@ fn write_pcbdoc_on(
                 if let Some(d) = structure.add_dims_shift.get(k) {
                     shift_dimension_kv(&mut rec, *d);
                 }
+                number_references(
+                    &mut rec,
+                    &edited.dimensions()[*k].measured,
+                    &map.recs,
+                    &gone,
+                );
                 add.extend_from_slice(&new_dimension_record(&rec, have + j)?);
             }
             match streams
@@ -6616,6 +6473,10 @@ fn write_pcbdoc_on(
                 .sum::<usize>();
         }
         renumber_side_streams(&mut streams, &structure, &mut stats)?;
+        reliefs::renumber(&mut streams, &structure, &mut stats)?;
+        let moved = |_: &str, kind: &[u8], ix: usize| structure.moved(kind, ix);
+        let lists = crate::pcbwrite_lists::renumber_all(&mut streams, &moved);
+        stats.streams.extend(lists);
     }
     // SmartUnions (type 9 parametric rectangles): RefEDA rebuilds the members from the union on load, so an edited member
     // must either move the union (pure translation of all members) or leave it (docs/smartunion.md)
@@ -6746,6 +6607,8 @@ fn write_pcbdoc_on(
     } else {
         edited
     };
+    let read_back = crate::pcbwrite_dims::as_read_back(expect, &map.copper, &kept_dims);
+    let expect = read_back.as_ref().unwrap_or(expect);
     let diff = if structure.is_empty()
         && !rules_structural
         && new_nets.is_empty()
