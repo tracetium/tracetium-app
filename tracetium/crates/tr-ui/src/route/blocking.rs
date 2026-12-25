@@ -58,9 +58,10 @@ fn describe(
     // walls: the board outline / cut-outs (no board object) and keep-outs
     if it.net == tr_route::item::FIXED_NET && kind.is_none() {
         return match outline_rule(board) {
-            Some((name, gap)) => format!(
-                "Blocked by the board edge – rule Board Outline Clearance \"{name}\" ({})",
-                mm(gap)
+            Some(rule) => format!(
+                "Blocked by the board edge – rule Board Outline Clearance \"{}\" ({})",
+                rule.name,
+                mm(tr_model::edge_clearance::edge_gaps(rule, Some("Track")).max())
             ),
             None => format!(
                 "Blocked by the board edge – Board Outline Clearance (no rule: the default clearance {})",
@@ -116,20 +117,20 @@ fn is_keepout(board: &tr_model::Board, o: tr_model::ObjectId) -> bool {
     }
 }
 
-/// The enabled Board Outline Clearance rule of highest priority: name and gap.
-fn outline_rule(board: &tr_model::Board) -> Option<(String, tr_model::Coord)> {
+/// The enabled Board Outline Clearance rule of highest priority.
+fn outline_rule(board: &tr_model::Board) -> Option<&tr_model::rules::Rule> {
+    let of_type = |r: &&tr_model::rules::Rule| {
+        r.enabled
+            && matches!(
+                r.kind,
+                tr_model::rules::RuleKind::BoardOutlineClearance { .. }
+            )
+    };
     board
         .rules()
         .iter()
-        .filter(|r| r.enabled)
-        .filter_map(|r| match r.kind {
-            tr_model::rules::RuleKind::BoardOutlineClearance { gap } => {
-                Some((r.priority, r.name.clone(), gap))
-            }
-            _ => None,
-        })
-        .min_by_key(|x| x.0)
-        .map(|x| (x.1, x.2))
+        .filter(of_type)
+        .min_by_key(|r| r.priority)
 }
 
 /// Name of the clearance rule between a track of `net` and object `b` on copper `layer` – the same choice as
