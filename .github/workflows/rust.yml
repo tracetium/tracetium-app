@@ -1,6 +1,6 @@
 # fmt, clippy, tests, licence gate, wasm ABI and guards on GitHub's own machines (free for a public repository).
 # This repository uses NO self-hosted runner: a pull request from a fork could run its own code on it.
-# Installers and the installed-app tests: desktop.yml. Wall-clock (timing_*) tests: on a quiet machine, not here.
+# Installers and the installed-app tests: desktop.yml. Wall-clock (timing_*) tests: timing.yml.
 name: rust
 on:
   push:
@@ -27,6 +27,10 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      # here and not in pr-guards.yml: this job sees a pull request merged with main, so a branch older than a rename passes
+      - name: tests that assert on time are named timing_*
+        working-directory: .
+        run: python3 tracetium/tools/check_timing_names.py .
       - name: system libraries
         run: sudo apt-get update -q && sudo apt-get install -y -q libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
