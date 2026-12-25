@@ -73,7 +73,7 @@ fn made(
         return Ok(Vec::new());
     }
     // one pass over the whole file, then every component from the small one
-    let small = written(&only(edited, ids), template)?;
+    let small = written(&only(edited, ids), &without_board_data(template)?)?;
     let small = without_layer_pairs(&small)?;
     let (board, _, _) = read_pcbdoc_mapped(edited.name(), &small)?;
     let places: Vec<ComponentId> = board.components().iter().map(|c| c.id).collect();
@@ -132,6 +132,44 @@ fn written(b: &Board, template: &[u8]) -> crate::Result<Vec<u8>> {
     let file = crate::temp::Temp::beside(&std::env::temp_dir().join(name), "PcbDoc")?;
     write_pcbdoc(b, template, file.path())?;
     Ok(std::fs::read(file.path())?)
+}
+
+/// `file` with nothing in the streams that say something about the whole board and nothing about a component: unrouted
+/// connections, dimensions, texts of coordinates, embedded boards … The writer removes nothing from a file while their
+/// layout is unknown or a dimension is attached to what goes.
+fn without_board_data(file: &[u8]) -> crate::Result<Vec<u8>> {
+    const BOARD_DATA: [&str; 7] = [
+        "Connections6",
+        "Coordinates6",
+        "Dimensions6",
+        "EmbeddedBoards6",
+        "FromTos6",
+        "PinPairsSection",
+        "WaivedViolations",
+    ];
+    let mut streams = crate::pcbwrite_remove::read_streams(file)?;
+    let mut any = false;
+    for (name, d) in &mut streams {
+        let (storage, part) = name
+            .trim_start_matches('/')
+            .split_once('/')
+            .unwrap_or_default();
+        if !BOARD_DATA.contains(&storage) {
+            continue;
+        }
+        if part == "Header" {
+            // the number of records
+            any |= d.iter().any(|b| *b != 0);
+            d.iter_mut().for_each(|b| *b = 0);
+        } else {
+            any |= !d.is_empty();
+            d.clear();
+        }
+    }
+    if !any {
+        return Ok(file.to_vec());
+    }
+    crate::records::compound_like_bytes(Some(file), &streams)
 }
 
 /// `file` without the pairs of mechanical layers: a flip would move objects to the partner layer, and the writer
@@ -552,6 +590,30 @@ mod tests {
         // the parts of one side share their records, whatever their angle
         assert!(Arc::ptr_eq(&taken[0].records, &taken[2].records));
         assert!(Arc::ptr_eq(&taken[1].records, &taken[3].records));
+    }
+
+    /// The writer removes nothing from such a file, but a component can be taken from it.
+    #[test]
+    fn connections_and_attached_dimensions_do_not_stand_in_the_way() {
+        let (b, file) = board("data", 2);
+        let mut streams = crate::pcbwrite_remove::read_streams(&file).unwrap();
+        let mut put = |name: &str, data: Vec<u8>| {
+            streams.retain(|(n, _)| n.trim_start_matches('/') != name);
+            streams.push((format!("/{name}"), data));
+        };
+        put("Connections6/Header", vec![1, 0, 0, 0]);
+        put("Connections6/Data", vec![7; 40]);
+        // attached to the first pad, which is not of the component that is taken
+        let text = b"|DIMENSIONKIND=1|REFERENCES_COUNT=1|REFERENCE0OBJECTID=2|REFERENCE0PRIM=0\0";
+        let mut record = vec![1, 0];
+        record.extend_from_slice(&(text.len() as u32).to_le_bytes());
+        record.extend_from_slice(text);
+        put("Dimensions6/Header", vec![1, 0, 0, 0]);
+        put("Dimensions6/Data", record);
+        let file = crate::records::compound_like_bytes(Some(&file), &streams).unwrap();
+        let id = b.components().iter().last().unwrap().id;
+        assert!(written(&only(&b, &[id]), &file).is_err());
+        assert_eq!(take_components(&b, &file, &[id]).unwrap().len(), 1);
     }
 
     #[test]
