@@ -4,6 +4,11 @@
 //!
 //! The same goes for places: the editor rounds what a component owns to whole file units after every turn that is no
 //! quarter, the writer rounds once. The file gets the places rounded once, which are the closer ones.
+//!
+//! The file holds the angle of a 3D model with three decimals only ([`body_angle`]).
+use std::collections::HashMap;
+
+use super::{refresh_len, set_key, u32_at, Framing};
 use tr_model::shape::Contour;
 use tr_model::units::{from_refeda, norm_deg};
 use tr_model::{
@@ -15,6 +20,9 @@ use tr_model::{
 /// window has three decimals.
 const ROUNDING: Angle = 1e-9;
 
+/// Half of the last decimal of `MODEL.3D.ROTZ`, and [`ROUNDING`].
+const MODEL_ROUNDING: Angle = 0.0005 + ROUNDING;
+
 /// Largest difference along an axis that counts as the rounding of many turns: 9 file units, just under the 0.001 mil
 /// that is the smallest step of a coordinate in a window. Some fifty turns stay below it.
 const DRIFT: u64 = from_refeda(9) as u64;
@@ -22,9 +30,13 @@ const DRIFT: u64 = from_refeda(9) as u64;
 /// `a` and `b` are one angle but for rounding. 0° and 359.999…° are neighbours, 0° and 360° are not: an arc from 0°
 /// to 360° is a circle.
 fn near(a: Angle, b: Angle) -> bool {
+    within(ROUNDING, a, b)
+}
+
+fn within(rounding: Angle, a: Angle, b: Angle) -> bool {
     let d = (a - b).abs();
     let turn = |x: Angle| (0.0..360.0).contains(&x);
-    d <= ROUNDING || (d >= 360.0 - ROUNDING && turn(a) && turn(b))
+    d <= rounding || (d >= 360.0 - rounding && turn(a) && turn(b))
 }
 
 /// Makes `a` the angle `b` when only rounding is between them. Returns whether `a` changed.
@@ -182,8 +194,12 @@ impl Turned for ComponentBody {
         self.component
     }
     fn settle_angles(&mut self, b: &Self) -> bool {
-        let turned = self.rotation.iter_mut().zip(b.rotation);
-        turned.fold(false, |any, (x, y)| settle(x, y) | any)
+        let ([x, y, z], [bx, by, bz]) = (&mut self.rotation, b.rotation);
+        let turned = *z != bz && within(MODEL_ROUNDING, *z, bz);
+        if turned {
+            *z = bz;
+        }
+        settle(x, bx) | settle(y, by) | turned
     }
     fn settle_places(&mut self, b: &Self) -> bool {
         settle_points([&mut self.position], [b.position])
@@ -210,6 +226,39 @@ pub(super) fn turn(from: Angle, to: Angle) -> Angle {
     } else {
         t
     }
+}
+
+/// The angle of the model of every body record of the file, by the number of the record, as the edited board has it.
+pub(super) fn of_body_records(b: &Board, map: &crate::pcbdoc::SourceMap) -> HashMap<usize, Angle> {
+    let of = |x: &ComponentBody| {
+        let (_, ix) = map.recs.get(&x.id.0)?;
+        Some((*ix, x.rotation[2]))
+    };
+    b.bodies().iter().filter_map(of).collect()
+}
+
+/// The writer has turned the framed body record `r` from the angle in the file, which was rounded already. It gets the
+/// angle `to` of the edited board, rounded once: else the two part a little more with every save of a session.
+pub(super) fn body_angle(r: &mut Vec<u8>, to: Option<Angle>) -> crate::Result<()> {
+    let from = 5 + 22;
+    let end = u32_at(r, 5 + 18)?.saturating_add(from);
+    let (Some(props), Some(to)) = (r.get(from..end), to) else {
+        return Ok(());
+    };
+    let mut props = props.to_vec();
+    // (359.9996° is 0.000)
+    let text = format!("{:.3}", norm_deg((to * 1000.0).round() / 1000.0));
+    let own = |v: &str| match v.trim().parse::<Angle>() {
+        // rounded once and from a rounded angle: at most the whole last decimal apart
+        Ok(a) if within(2.0 * MODEL_ROUNDING, norm_deg(a), norm_deg(to)) => text.clone(),
+        _ => v.to_string(),
+    };
+    if set_key(&mut props, "MODEL.3D.ROTZ", own).is_ok() {
+        r[5 + 18..from].copy_from_slice(&(props.len() as u32).to_le_bytes());
+        r.splice(from..end, props);
+        refresh_len(r, Framing::Bin);
+    }
+    Ok(())
 }
 
 /// `a` with the angles of `b`, and with the places of `b` for what a component owns, where the two differ by rounding
@@ -333,6 +382,30 @@ mod tests {
             assert_eq!(settle_points([&mut p, &mut q], target), same);
             let expected = if same { target } else { [first, at(100, 1)] };
             assert_eq!([p, q], expected);
+        }
+    }
+
+    #[test]
+    fn the_angle_of_a_model_settles_to_three_decimals() {
+        let mut b = BoardBuilder::new(2, 0);
+        let mech = Layer::Mechanical(1);
+        let model = tr_model::BodyModel::Extruded;
+        let id = b.add_body(None, mech, Side::Top, model, Point::ORIGIN, [0.0; 3], 0);
+        let body = b.build().bodies().get(id).unwrap().clone();
+        let with = |x: Angle, z: Angle| ComponentBody {
+            rotation: [x, 0.0, z],
+            ..body.clone()
+        };
+        for (file, shown, same) in [
+            (with(0.0, 33.333), with(0.0, 33.3333), true),
+            (with(0.0, 0.0), with(0.0, 359.9996), true),
+            (with(0.0, 33.333), with(0.0, 33.334), false),
+            (with(0.0, 33.333), with(0.0, 33.3336), false),
+            (with(33.333, 0.0), with(33.3333, 0.0), false),
+        ] {
+            let mut x = file;
+            assert_eq!(x.settle_angles(&shown), same);
+            assert_eq!(x == shown, same);
         }
     }
 
