@@ -44,9 +44,9 @@ impl FootprintModel {
         let path = node.arg(src, 0)?.into_owned();
         Some(FootprintModel {
             path,
-            // `at` is the older spelling of the offset
+            // `at` is the older spelling of the offset, in inches
             offset_mm: xyz(node, src, "offset")
-                .or_else(|| xyz(node, src, "at"))
+                .or_else(|| Some(xyz(node, src, "at")?.map(|v| v * 25.4)))
                 .unwrap_or([0.0; 3]),
             scale: xyz(node, src, "scale").unwrap_or([1.0; 3]),
             rotate_deg: xyz(node, src, "rotate").unwrap_or([0.0; 3]),

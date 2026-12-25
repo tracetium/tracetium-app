@@ -18,7 +18,7 @@ fn kicad3d(arg: &str) -> Option<Vec<(String, Step)>> {
     let pro = std::path::Path::new(arg).with_file_name("models.kicad_pro");
     let shot = std::path::Path::new(arg).with_file_name("kicad3d.png");
     let pcb = c("models.kicad_pcb");
-    let missing = c("3D models not found for 1 part: U3");
+    let missing = c("3D models not shown for 1 part: U3");
     Some(vec![
         k("File", Step::Click(c("File"))),
         k(

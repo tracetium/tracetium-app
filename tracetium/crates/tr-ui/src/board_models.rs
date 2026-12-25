@@ -49,16 +49,20 @@ impl Source {
         })
     }
 
-    fn mesh(&self) -> Option<Mesh> {
+    fn mesh(&self) -> Result<Mesh, String> {
         let opts = tr_3d::mesh::MeshOptions {
             deadline: Some(MESH_TIME),
             ..Default::default()
         };
-        let (mut mesh, _) = tr_3d::mesh::tessellate(&self.text().ok()?, &opts).ok()?;
+        let (mut mesh, _) =
+            tr_3d::mesh::tessellate(&self.text()?, &opts).map_err(|e| match self {
+                Source::File(f) => format!("{}: {e}", f.path.display()),
+                _ => e.to_string(),
+            })?;
         if mesh.colors.len() != mesh.positions.len() {
             mesh.paint([0.45, 0.45, 0.48]);
         }
-        Some(mesh)
+        Ok(mesh)
     }
 }
 
@@ -79,11 +83,13 @@ impl KicadModels {
     }
 }
 
-/// Models that are named and not there, for one reason.
+/// Models that are not there or cannot be read, for one reason.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Missing {
     pub designators: Vec<String>,
     pub why: String,
+    /// The board file only names the model; its file belongs on this computer.
+    pub own_file: bool,
 }
 
 /// A board with all its 3D bodies and where their models are.
@@ -113,7 +119,11 @@ impl BoardModels {
             }
             let missing = why
                 .into_iter()
-                .map(|(why, designators)| Missing { designators, why })
+                .map(|(why, designators)| Missing {
+                    designators,
+                    why,
+                    own_file: true,
+                })
                 .collect();
             return BoardModels {
                 board: b.board,
@@ -162,10 +172,10 @@ impl BoardModels {
         }
     }
 
-    /// The meshes of the models by `model_id`, and how many models could not be meshed.
-    pub fn meshes(&self) -> (BTreeMap<String, Arc<Mesh>>, usize) {
+    /// The meshes of the models by `model_id`, and the models that could not be read or meshed.
+    pub fn meshes(&self) -> (BTreeMap<String, Arc<Mesh>>, Vec<Missing>) {
         let work = Mutex::new(self.sources.iter());
-        let done = Mutex::new((BTreeMap::new(), 0));
+        let done = Mutex::new((BTreeMap::new(), BTreeMap::new()));
         let next = || work.lock().unwrap_or_else(|e| e.into_inner()).next();
         let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
         std::thread::scope(|s| {
@@ -178,16 +188,27 @@ impl BoardModels {
                         };
                         let mut done = done.lock().unwrap_or_else(|e| e.into_inner());
                         match mesh {
-                            Some(m) => {
+                            Ok(m) => {
                                 done.0.insert(id.clone(), m);
                             }
-                            None => done.1 += 1,
+                            Err(why) => {
+                                done.1.insert(id, (why, matches!(source, Source::File(_))));
+                            }
                         }
                     }
                 });
             }
         });
-        done.into_inner().unwrap_or_else(|e| e.into_inner())
+        let (meshes, failed) = done.into_inner().unwrap_or_else(|e| e.into_inner());
+        let failed = failed
+            .into_iter()
+            .map(|(id, (why, own_file))| Missing {
+                designators: self.parts_with(id).into_iter().map(String::from).collect(),
+                why: format!("cannot be read – {why}"),
+                own_file,
+            })
+            .collect();
+        (meshes, failed)
     }
 
     /// The models as STEP files by `model_id`, for the export, and one line for each that cannot be used as it is.
@@ -253,7 +274,7 @@ impl BoardModels {
     }
 }
 
-/// `3D models not found for 5 parts: C1, C2, R1 and 2 more`; `None` when none is missing.
+/// `3D models not shown for 5 parts: C1, C2, R1 and 2 more`; `None` when none is missing.
 pub fn missing_text(missing: &[Missing]) -> Option<String> {
     let parts: BTreeSet<&str> = missing
         .iter()
@@ -272,7 +293,7 @@ pub fn missing_text(missing: &[Missing]) -> Option<String> {
     };
     let s = if n == 1 { "" } else { "s" };
     Some(format!(
-        "3D models not found for {n} part{s}: {}{more}",
+        "3D models not shown for {n} part{s}: {}{more}",
         shown.join(", ")
     ))
 }
@@ -287,11 +308,13 @@ pub fn missing_details(missing: &[Missing]) -> String {
     if missing.len() > t.len() {
         t.push(format!("… and {} more models", missing.len() - t.len()));
     }
-    t.push(
-        "The board file only names its models. Install the 3D model libraries of the program it was drawn in, or put \
+    if missing.iter().any(|m| m.own_file) {
+        t.push(
+            "The board file only names its models. Install the 3D model libraries of the program it was drawn in, or put \
          the files where the lines above say."
-            .into(),
-    );
+                .into(),
+        );
+    }
     t.join("\n")
 }
 
@@ -301,14 +324,19 @@ pub fn missing_line(ui: &mut egui::Ui, missing: &[Missing]) -> bool {
     let Some(text) = missing_text(missing) else {
         return false;
     };
-    ui.horizontal(|ui| {
-        ui.colored_label(ui.visuals().warn_fg_color, text)
-            .on_hover_text(missing_details(missing));
-        ui.small_button("Look Again")
-            .on_hover_text("Look for the model files again and draw the board anew")
-            .clicked()
-    })
-    .inner
+    let again = ui
+        .horizontal(|ui| {
+            ui.colored_label(ui.visuals().warn_fg_color, text)
+                .on_hover_text(missing_details(missing));
+            ui.small_button("Look Again")
+                .on_hover_text("Look for the model files again and draw the board anew")
+                .clicked()
+        })
+        .inner;
+    if again {
+        kept_meshes().retain(|_, m| m.is_ok());
+    }
+    again
 }
 
 /// `no 3D model for 3 parts: C1, C2, U5`; `None` when every part has one.
@@ -326,17 +354,23 @@ pub fn without_text(designators: &[String]) -> Option<String> {
 /// A file in the state it was meshed: path, size, time of the last change.
 type FileKey = (PathBuf, u64, Option<SystemTime>);
 
-/// The mesh of a model file. Kept for the whole session: a board names the same few files again and again, and the
-/// scene is built anew after every edit.
-fn file_mesh(f: &kicad_models::ModelFile) -> Option<Arc<Mesh>> {
-    static KEPT: Mutex<BTreeMap<FileKey, Option<Arc<Mesh>>>> = Mutex::new(BTreeMap::new());
-    let kept = || KEPT.lock().unwrap_or_else(|e| e.into_inner());
-    let meta = std::fs::metadata(&f.path).ok()?;
+type Kept = BTreeMap<FileKey, Result<Arc<Mesh>, String>>;
+
+/// The meshes of model files. Kept for the whole session: a board names the same few files again and again, and the
+/// scene is built anew after every edit. A file that failed is tried again with Look Again.
+fn kept_meshes() -> std::sync::MutexGuard<'static, Kept> {
+    static KEPT: Mutex<Kept> = Mutex::new(BTreeMap::new());
+    KEPT.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The mesh of a model file in the size it has on the board.
+fn file_mesh(f: &kicad_models::ModelFile) -> Result<Arc<Mesh>, String> {
+    let meta = std::fs::metadata(&f.path).map_err(|e| format!("{}: {e}", f.path.display()))?;
     let key = (f.path.clone(), meta.len(), meta.modified().ok());
-    let known = kept().get(&key).cloned();
+    let known = kept_meshes().get(&key).cloned();
     let mesh = known.unwrap_or_else(|| {
         let m = Source::File(f.clone()).mesh().map(Arc::new);
-        let mut kept = kept();
+        let mut kept = kept_meshes();
         if kept.len() >= MAX_KEPT_MESHES {
             kept.clear();
         }
@@ -344,7 +378,7 @@ fn file_mesh(f: &kicad_models::ModelFile) -> Option<Arc<Mesh>> {
         m
     })?;
     if f.scale == [1.0; 3] {
-        return Some(mesh);
+        return Ok(mesh);
     }
     let mut m = Mesh::clone(&mesh);
     for p in &mut m.positions {
@@ -357,5 +391,5 @@ fn file_mesh(f: &kicad_models::ModelFile) -> Option<Arc<Mesh>> {
             *v /= s as f32;
         }
     }
-    Some(Arc::new(m))
+    Ok(Arc::new(m))
 }
