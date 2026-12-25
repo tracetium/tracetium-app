@@ -290,6 +290,7 @@ fn loaded(board: tr_model::Board) -> LoadedBoard {
         left_watch: Default::default(),
         ghost: Vec::new(),
         ghost_meshes: Vec::new(),
+        cursor_info: Default::default(),
         ed,
         scene,
         stats: Default::default(),

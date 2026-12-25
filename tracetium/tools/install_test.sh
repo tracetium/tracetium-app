@@ -301,9 +301,26 @@ note_sheets("install_test.sh sheets_ok = sheets_ok and us.get(\"ok\") is True an
 uag = json.load(open(os.path.join(sys.argv[6], "ui_script_assistant_guide.json")))
 sheets_ok = sheets_ok and uag.get("ok") is True and uag.get("steps_done") == uag.get("steps_total")
 note_sheets("install_test.sh sheets_ok = sheets_ok and uag.get(\"ok\") is True and uag.get(\"steps_done\") == uag.get(\"steps_total\")")
+# the welcome tour of a first start, the quick guides and the light bulb
+utr = json.load(open(os.path.join(sys.argv[6], "ui_script_tour.json")))
+sheets_ok = sheets_ok and utr.get("ok") is True and utr.get("steps_done") == utr.get("steps_total")
+note_sheets("install_test.sh sheets_ok = sheets_ok and utr.get(\"ok\") is True and utr.get(\"steps_done\") == utr.get(\"steps_total\")")
 up = json.load(open(os.path.join(sys.argv[6], "ui_script_pair.json")))
 sheets_ok = sheets_ok and up.get("ok") is True and up.get("steps_done") == up.get("steps_total")
 note_sheets("install_test.sh sheets_ok = sheets_ok and up.get(\"ok\") is True and up.get(\"steps_done\") == up.get(\"steps_total\")")
+# Q-503: Reports › Board Information… and Net Lengths…: the CSV files of the sample board (40 x 30 mm, one via, one
+# through pad, SIG = one straight track of 9.398 mm)
+ubr = json.load(open(os.path.join(sys.argv[6], "ui_script_boardreports.json")))
+def _report_rows(name):
+    path = os.path.join(sys.argv[6], "sample_boardreports", "Project Outputs for Demo", name + ".csv")
+    return [l.split(",") for l in open(path, encoding="utf-8").read().splitlines()] if os.path.exists(path) else []
+_br_general = _report_rows("Board Information - Demo - General")
+_br_holes = _report_rows("Board Information - Demo - Holes")
+_br_nets = _report_rows("Net Lengths - Demo - Nets")
+boardreports_ok = (["Board width", "40.000", "mm"] in _br_general and ["Board height", "30.000", "mm"] in _br_general
+    and [r[0] for r in _br_holes[1:]] == ["0.305", "1.016"] and [r[2] for r in _br_nets if r[0] == "SIG"] == ["9.398"])
+sheets_ok = sheets_ok and ubr.get("ok") is True and ubr.get("steps_done") == ubr.get("steps_total") and boardreports_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and ubr.get(\"ok\") is True and ubr.get(\"steps_done\") == ubr.get(\"steps_total\") and boardreports_ok")
 ul = json.load(open(os.path.join(sys.argv[6], "ui_script_library.json")))
 libs_changed = int(open(os.path.join(sys.argv[6], "libs_changed.txt")).read().strip())
 sheets_ok = sheets_ok and ul.get("ok") is True and ul.get("steps_done") == ul.get("steps_total") and libs_changed == 2
@@ -725,14 +742,14 @@ partkeys_saved = [r.split(b"\x00")[0] + b"|" for r in _pk.split(b"|RECORD=1|")[1
 partkeys_ok = len(partkeys_saved) == 1 and b"Orientation=1|" in partkeys_saved[0] and b"IsMirrored=T|" in partkeys_saved[0]
 sheets_ok = sheets_ok and upk.get("ok") is True and upk.get("steps_done") == upk.get("steps_total") and partkeys_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and upk.get(\"ok\") is True and upk.get(\"steps_done\") == upk.get(\"steps_total\") and partke")
-# Q-364: a part turned 180° keeps its designator readable - saved part at 150,150 with Orientation=2, no designator at 180/270, its justification turned (8)
+# Q-364: a part turned 180° keeps its designator readable - saved part at 150,150 with Orientation=2, no designator at 180/270, the new one level at its automatic place, the top left corner of the body (Q-466)
 upu = json.load(open(os.path.join(sys.argv[6], "ui_script_partupright.json")))
 _pu = open(os.path.join(sys.argv[6], "sample_partupright", "Child.SchDoc"), "rb").read()
 _pu_parts = [r.split(b"\x00")[0] + b"|" for r in _pu.split(b"|RECORD=1|")[1:] if all(k in r.split(b"\x00")[0] + b"|" for k in (b"Location.X=150|", b"Location.Y=150|"))]
 _pu_desig = [r.split(b"\x00")[0] + b"|" for r in _pu.split(b"|RECORD=34|")[1:]]
 partupright_ok = (len(_pu_parts) == 1 and b"Orientation=2|" in _pu_parts[0] and len(_pu_desig) >= 2
                   and not any(b"Orientation=2|" in r or b"Orientation=3|" in r for r in _pu_desig)
-                  and any(b"Justification=8|" in r for r in _pu_desig))
+                  and any(b"Location.X=140|" in r and b"Location.Y=154|" in r and b"Justification=" not in r for r in _pu_desig))
 sheets_ok = sheets_ok and upu.get("ok") is True and upu.get("steps_done") == upu.get("steps_total") and partupright_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and upu.get(\"ok\") is True and upu.get(\"steps_done\") == upu.get(\"steps_total\") and partupright_ok")
 # gap 17 slice 7: the rectangle (1500,1200)-(1900,1500) mil placed after the Tab pause is Large (LineWidth=3) and not
@@ -880,12 +897,26 @@ offplace_ok = offplace_saved == [1, 1] and uop.get("ok") is True and uop.get("st
 sheets_ok = sheets_ok and offplace_ok
 note_sheets("install_test.sh Q-400 offplace_ok")
 print("Q-400 offplace", offplace_saved, f'{uop.get("steps_done")}/{uop.get("steps_total")}', file=sys.stderr)
+# QUEUE Q-418: repeatsheet – a sheet symbol Repeat(CH,1,3) places its sheet three times (every check is a step of the
+# script; nothing is saved)
+urs = json.load(open(os.path.join(sys.argv[6], "ui_script_repeatsheet.json")))
+repeatsheet_ok = urs.get("ok") is True and urs.get("steps_done") == urs.get("steps_total")
+sheets_ok = sheets_ok and repeatsheet_ok
+note_sheets("install_test.sh Q-418 repeatsheet_ok")
+print("Q-418 repeatsheet", f'{urs.get("steps_done")}/{urs.get("steps_total")}', file=sys.stderr)
 # QUEUE Q-408: findtext – Edit › Find Text… (every check is a step of the script; nothing is saved)
 uft = json.load(open(os.path.join(sys.argv[6], "ui_script_findtext.json")))
 findtext_ok = uft.get("ok") is True and uft.get("steps_done") == uft.get("steps_total")
 sheets_ok = sheets_ok and findtext_ok
 note_sheets("install_test.sh Q-408 findtext_ok")
 print("Q-408 findtext", f'{uft.get("steps_done")}/{uft.get("steps_total")}', file=sys.stderr)
+# QUEUE Q-383: systexts – special strings no file stores: found by their value, saved as typed
+ust383 = json.load(open(os.path.join(sys.argv[6], "ui_script_systexts.json")))
+systexts_saved = b"|Text==ProjectName+' '+VariantName+' '+CurrentDate|" in open(os.path.join(sys.argv[6], "sample_systexts", "Top.SchDoc"), "rb").read()
+systexts_ok = systexts_saved and ust383.get("ok") is True and ust383.get("steps_done") == ust383.get("steps_total")
+sheets_ok = sheets_ok and systexts_ok
+note_sheets("install_test.sh Q-383 systexts_ok")
+print("Q-383 systexts", systexts_saved, f'{ust383.get("steps_done")}/{ust383.get("steps_total")}', file=sys.stderr)
 # QUEUE Q-409: replacetext – Edit › Replace Text…: the saved sheets have the port and the net label SYNC (was SIG) and the
 # designator R7 (was R1)
 urt = json.load(open(os.path.join(sys.argv[6], "ui_script_replacetext.json")))
@@ -1053,6 +1084,13 @@ selphys_ok = usc372.get("ok") is True and usc372.get("steps_done") == usc372.get
 sheets_ok = sheets_ok and selphys_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and selphys_ok")
 print("Q-372 selphys", selphys_ok, usc372.get("steps_done"), "/", usc372.get("steps_total"), file=sys.stderr)
+# QUEUE Q-373, Q-385: boardselect – Edit › Select and Edit › Deselect on Demo.PcbDoc, the script waits for the number
+# of selected objects after every command
+ubs373 = json.load(open(os.path.join(sys.argv[6], "ui_script_boardselect.json")))
+boardselect_ok = ubs373.get("ok") is True and ubs373.get("steps_done") == ubs373.get("steps_total")
+sheets_ok = sheets_ok and boardselect_ok
+note_sheets("install_test.sh Q-373 boardselect_ok")
+print("Q-373 boardselect", boardselect_ok, ubs373.get("steps_done"), "/", ubs373.get("steps_total"), file=sys.stderr)
 # QUEUE Q-397: picklist – a click on two board objects on top of each other opens the pick list; Esc, a chosen row, one
 # object without a list, the preference off (every check is a step of the script)
 upl397 = json.load(open(os.path.join(sys.argv[6], "ui_script_picklist.json")))
@@ -1060,6 +1098,12 @@ picklist_ok = upl397.get("ok") is True and upl397.get("steps_done") == upl397.ge
 sheets_ok = sheets_ok and picklist_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and picklist_ok")
 print("Q-397 picklist", picklist_ok, upl397.get("steps_done"), "/", upl397.get("steps_total"), file=sys.stderr)
+# QUEUE Q-495: cursorinfo – Shift+H and the net under the pointer on Demo.PcbDoc (every check is a step of the script)
+uci495 = json.load(open(os.path.join(sys.argv[6], "ui_script_cursorinfo.json")))
+cursorinfo_ok = uci495.get("ok") is True and uci495.get("steps_done") == uci495.get("steps_total")
+sheets_ok = sheets_ok and cursorinfo_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and cursorinfo_ok")
+print("Q-495 cursorinfo", cursorinfo_ok, uci495.get("steps_done"), "/", uci495.get("steps_total"), file=sys.stderr)
 # QUEUE Q-398: arrangerect – Tools › Component Placement › Arrange Within Rectangle: the saved Demo.PcbDoc has R1 and MH1
 # at their places in the clicked rectangle (800 ... 1300 x 700 ... 1000 mil), side by side on the 0.1 mm snap grid
 uar398 = json.load(open(os.path.join(sys.argv[6], "ui_script_arrangerect.json")))
@@ -1069,6 +1113,24 @@ arrangerect_ok = arrangerect_saved == [True] * 2 and uar398.get("ok") is True an
 sheets_ok = sheets_ok and arrangerect_ok
 note_sheets("install_test.sh Q-398 arrangerect_ok")
 print("Q-398 arrangerect", arrangerect_saved, uar398.get("steps_done"), "/", uar398.get("steps_total"), file=sys.stderr)
+# QUEUE Q-482: reposition – the saved Demo.PcbDoc has R1, turned by 90°, and MH1 at the clicked places (900, 700) and
+# (1200, 700) mil on the 0.1 mm snap grid
+urp482 = json.load(open(os.path.join(sys.argv[6], "ui_script_reposition.json")))
+_rp482 = open(os.path.join(sys.argv[6], "sample_reposition", "Demo.PcbDoc"), "rb").read()
+reposition_saved = [x in _rp482 for x in (b"|X=901.5748mil|Y=700.7874mil|PATTERN=R0603|ROTATION= 9.00000000000000E+0001|", b"|X=1200.7874mil|Y=700.7874mil|PATTERN=MH|ROTATION= 0.0|")]
+reposition_ok = reposition_saved == [True] * 2 and urp482.get("ok") is True and urp482.get("steps_done") == urp482.get("steps_total")
+sheets_ok = sheets_ok and reposition_ok
+note_sheets("install_test.sh Q-482 reposition_ok")
+print("Q-482 reposition", reposition_saved, urp482.get("steps_done"), "/", urp482.get("steps_total"), file=sys.stderr)
+# QUEUE Q-504: placeimage – Place › Image…: the saved Demo.PcbDoc has two regions on Bottom Overlay, in both region streams,
+# one of them with one hole (the u16 eight bytes before the text of the record)
+upi504 = json.load(open(os.path.join(sys.argv[6], "ui_script_placeimage.json")))
+_pi504 = open(os.path.join(sys.argv[6], "sample_placeimage", "Demo.PcbDoc"), "rb").read()
+placeimage_holes = sorted(x[-8] for x in _pi504.split(b"V7_LAYER=BOTTOMOVERLAY|")[:-1])
+placeimage_ok = placeimage_holes == [0, 0, 1, 1] and upi504.get("ok") is True and upi504.get("steps_done") == upi504.get("steps_total")
+sheets_ok = sheets_ok and placeimage_ok
+note_sheets("install_test.sh Q-504 placeimage_ok")
+print("Q-504 placeimage", placeimage_holes, upi504.get("steps_done"), "/", upi504.get("steps_total"), file=sys.stderr)
 # QUEUE Q-395: boardorigin – Edit › Origin › Set: the board record of the saved Demo.PcbDoc has the clicked origin
 uo395 = json.load(open(os.path.join(sys.argv[6], "ui_script_boardorigin.json")))
 _o395 = open(os.path.join(sys.argv[6], "sample_boardorigin", "Demo.PcbDoc"), "rb").read()
@@ -1109,6 +1171,15 @@ xprobe_ok = uxp233.get("ok") is True and uxp233.get("steps_done") == uxp233.get(
 sheets_ok = sheets_ok and xprobe_ok
 note_sheets("install_test.sh Q-233 xprobe_ok")
 print("Q-233 xprobe", xprobe_ok, uxp233.get("steps_done"), "/", uxp233.get("steps_total"), file=sys.stderr)
+# QUEUE Q-483: netcolors – View › Set Net Colors on two sheets, F5 on the board, clearing; the sheets and the project file
+# are the same bytes as those of the xprobe sample, which never had a net color
+unc483 = json.load(open(os.path.join(sys.argv[6], "ui_script_netcolors.json")))
+_nc483 = lambda d, n: open(os.path.join(sys.argv[6], d, n), "rb").read()
+netcolors_same = [_nc483("sample_netcolors", n) == _nc483("sample_xprobe", n) for n in ("Top.SchDoc", "Child.SchDoc", "Demo.PrjPcb")]
+netcolors_ok = netcolors_same == [True] * 3 and unc483.get("ok") is True and unc483.get("steps_done") == unc483.get("steps_total")
+sheets_ok = sheets_ok and netcolors_ok
+note_sheets("install_test.sh Q-483 netcolors_ok")
+print("Q-483 netcolors", netcolors_same, unc483.get("steps_done"), "/", unc483.get("steps_total"), file=sys.stderr)
 # QUEUE Q-233: xselect – Tools › Cross Select Mode, sheet to board and back (edits nothing, so the report is the proof)
 uxs233 = json.load(open(os.path.join(sys.argv[6], "ui_script_xselect.json")))
 xselect_ok = uxs233.get("ok") is True and uxs233.get("steps_done") == uxs233.get("steps_total")
@@ -1121,6 +1192,12 @@ xwindows_ok = uxw233.get("ok") is True and uxw233.get("steps_done") == uxw233.ge
 sheets_ok = sheets_ok and xwindows_ok
 note_sheets("install_test.sh Q-233 xwindows_ok")
 print("Q-233 xwindows", xwindows_ok, uxw233.get("steps_done"), "/", uxw233.get("steps_total"), file=sys.stderr)
+# QUEUE Q-481: hierarchy – Tools › Up/Down Hierarchy and Ctrl + double-click between the sheets (the patch hit once)
+uhi481 = json.load(open(os.path.join(sys.argv[6], "ui_script_hierarchy.json")))
+hierarchy_ok = open(os.path.join(sys.argv[6], "patch_hierarchy.txt")).read().split() == ["1"] and uhi481.get("ok") is True and uhi481.get("steps_done") == uhi481.get("steps_total")
+sheets_ok = sheets_ok and hierarchy_ok
+note_sheets("install_test.sh Q-481 hierarchy_ok")
+print("Q-481 hierarchy", hierarchy_ok, uhi481.get("steps_done"), "/", uhi481.get("steps_total"), file=sys.stderr)
 # QUEUE Q-285: pinshort – pads of R1 and R2 without a net dragged onto each other are a short; the report page (written
 # by the last check, after Redo) names both pads
 uq285 = json.load(open(os.path.join(sys.argv[6], "ui_script_pinshort.json")))
@@ -1192,6 +1269,17 @@ entrysync_ok = entrysync_saved == [True] * 2 and ues399.get("ok") is True and ue
 sheets_ok = sheets_ok and entrysync_ok
 note_sheets("install_test.sh Q-399 entrysync_ok")
 print("Q-399 entrysync", entrysync_saved, ues399.get("steps_done"), "/", ues399.get("steps_total"), file=sys.stderr)
+# QUEUE Q-382: sheetfrom – a sheet symbol made from Child.SchDoc and the sheet Power.SchDoc made from a sheet symbol
+usf382 = json.load(open(os.path.join(sys.argv[6], "ui_script_sheetfrom.json")))
+def _sf382(doc, rec):
+    d = open(os.path.join(sys.argv[6], "sample_sheetfrom", doc), "rb").read()
+    recs = [r.split(b"\x00")[0] + b"|" for r in d.split(b"|RECORD=")[1:]]
+    return sorted((_pm15_get(r, b"Name"), _pm15_get(r, b"IOType")) for r in recs if r.startswith(rec))
+sheetfrom_saved = [_sf382("Power.SchDoc", b"18|") == [(b"IN_POS", b"1"), (b"LIN_TX", b"2")], _sf382("Top.SchDoc", b"16|") == [(b"IN_POS", b"1"), (b"LIN_TX", b"2"), (b"SIG", b"3")], b"DocumentPath=Power.SchDoc" in open(os.path.join(sys.argv[6], "sample_sheetfrom", "Demo.PrjPcb"), "rb").read()]
+sheetfrom_ok = sheetfrom_saved == [True] * 3 and usf382.get("ok") is True and usf382.get("steps_done") == usf382.get("steps_total")
+sheets_ok = sheets_ok and sheetfrom_ok
+note_sheets("install_test.sh Q-382 sheetfrom_ok")
+print("Q-382 sheetfrom", sheetfrom_saved, usf382.get("steps_done"), "/", usf382.get("steps_total"), file=sys.stderr)
 # QUEUE Q-017: wire modes on Top.SchDoc (file units of 10 mil) – 45 Degree End wire with the last segment undone, an
 # Any Angle wire and an Auto Wire routed orthogonally round the sheet symbol (100..300 x 400..500)
 uwm17 = json.load(open(os.path.join(sys.argv[6], "ui_script_wiremode.json")))
@@ -1284,8 +1372,11 @@ _sd21_xy = lambda r: (int(_pm15_get(r, rb"Location\.X") or 0), int(_pm15_get(r, 
 _sd21_notes = sorted(_sd21_xy(r) for r in _sd21_recs if r.startswith(b"28|"))
 _sd21_parts = [r for r in _sd21_recs if r.startswith(b"1|")]
 _sd21_copy = next((r for r in _sd21_parts if _sd21_xy(r) == (450, 150)), b"")
-sheetdup_saved = [_sd21_notes == [(50, 50), (50, 150), (600, 300)], len(_sd21_parts) == 2, _pm15_get(_sd21_copy, b"Orientation") == b"1", _pm15_get(_sd21_copy, b"UniqueID") not in (None, b"ABCDEFGH")]
-sheetdup_ok = sheetdup_saved == [True] * 4 and usd21.get("ok") is True and usd21.get("steps_done") == usd21.get("steps_total")
+sheetdup_saved = [_sd21_notes == [(50, 50), (50, 150), (600, 300)], len(_sd21_parts) == 2, _pm15_get(_sd21_copy, b"Orientation") == b"1", _pm15_get(_sd21_copy, b"UniqueID") not in (None, b"ABCDEFGH"),
+                  # Q-466: the texts of the turned copy at their automatic places, level
+                  all(any(_sd21_xy(r) == at and r.startswith(rec) and text in r and b"|Orientation=" not in r for r in _sd21_recs)
+                      for rec, text, at in ((b"34|", b"|Text=R1|", (430, 160)), (b"41|", b"|Text=10k|", (430, 130))))]
+sheetdup_ok = sheetdup_saved == [True] * 5 and usd21.get("ok") is True and usd21.get("steps_done") == usd21.get("steps_total")
 sheets_ok = sheets_ok and sheetdup_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and sheetdup_ok")
 print("Q-021 sheetdup", sheetdup_saved, _sd21_notes, file=sys.stderr)
@@ -1643,6 +1734,14 @@ fillextras_saved = [len(_fx) == 3, _fx_nets[:1] == [b"GND"]] + [sum(l == wl and 
 fillextras_ok = fillextras_saved == [True] * 5
 sheets_ok = sheets_ok and ufx.get("ok") is True and ufx.get("steps_done") == ufx.get("steps_total") and fillextras_ok
 note_sheets(f"install_test.sh Q-374 fillextras_ok {fillextras_saved} {_fx}")
+# QUEUE Q-490 stitch: the via of the sample board and the 8 stitching vias are saved
+ust = json.load(open(os.path.join(sys.argv[6], "ui_script_stitch.json")))
+_stf = os.path.join(sys.argv[6], "sample_stitch", "Demo.PcbDoc")
+stitch_saved = int.from_bytes(_cfb_stream(_stf, "Vias6/Header")[:4], "little") if os.path.isfile(_stf) else 0
+stitch_ok = ust.get("ok") is True and ust.get("steps_done") == ust.get("steps_total") and stitch_saved == 9
+print("Q-490 stitch", ust.get("ok"), f'{ust.get("steps_done")}/{ust.get("steps_total")}', "saved vias", stitch_saved, file=sys.stderr)
+sheets_ok = sheets_ok and stitch_ok
+note_sheets("stitch: the ui-script or the number of saved vias")
 _q41d = _cfb_stream(os.path.join(sys.argv[6], "sample_drcdialog", "Demo.PcbDoc"), "Design Rule Checker Options6/Data")
 _q41p = os.path.join(sys.argv[6], "sample_drcdialog", "Project Outputs for Demo", "Design Rule Check - Demo.html")
 _q41h = open(_q41p, encoding="utf-8").read() if os.path.exists(_q41p) else ""
@@ -1779,6 +1878,23 @@ q053_polyops_ok = polyops_saved == [4, True, True, True, 1, 1, 1, 1] and uq53p.g
 sheets_ok = sheets_ok and q053_polyops_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and q053_polyops_ok")
 print("Q-053 polyops", uq53p.get("ok"), uq53p.get("steps_done"), "/", uq53p.get("steps_total"), polyops_saved, file=sys.stderr)
+# QUEUE Q-520: regionarc – an arc on a copper region with a hole: both region streams of the saved board hold the region
+# on TOP with one hole (the u16 eight bytes before the text), without arcs, its outline as more than 20 corners
+ura520 = json.load(open(os.path.join(sys.argv[6], "ui_script_regionarc.json")))
+_ra520d = os.path.join(sys.argv[6], "sample_regionarc", "Demo.PcbDoc")
+regionarc_saved = []
+for _ra520s in ("Regions6/Data", "ShapeBasedRegions6/Data"):
+    _ra520 = _cfb_stream(_ra520d, _ra520s)
+    _ra520i = _ra520.find(b"V7_LAYER=TOP|")
+    while _ra520i >= 0:
+        _ra520e = _ra520.find(b"\0", _ra520i)
+        if _ra520[_ra520i - 8] == 1:
+            regionarc_saved.append(b"|ISSHAPEBASED=FALSE" in _ra520[_ra520i:_ra520e] and int.from_bytes(_ra520[_ra520e + 1:_ra520e + 5], "little") > 20)
+        _ra520i = _ra520.find(b"V7_LAYER=TOP|", _ra520e)
+regionarc_ok = regionarc_saved == [True, True] and ura520.get("ok") is True and ura520.get("steps_done") == ura520.get("steps_total")
+sheets_ok = sheets_ok and regionarc_ok
+note_sheets("install_test.sh Q-520 regionarc_ok")
+print("Q-520 regionarc", regionarc_saved, ura520.get("steps_done"), "/", ura520.get("steps_total"), file=sys.stderr)
 # QUEUE Q-053: moveshape – Move Board Shape (turned 90°, mirrored, put down at (2, 2) mm); the saved board record is
 # the 30 × 40 mm outline from (2, 2) mm and the board cutout region is there once in both region streams
 uq53m = json.load(open(os.path.join(sys.argv[6], "ui_script_moveshape.json")))
@@ -2407,6 +2523,21 @@ q410_ok = parammgr_saved == [True] * 4 and uq410.get("ok") is True and uq410.get
 sheets_ok = sheets_ok and q410_ok
 note_sheets("install_test.sh Q-410 q410_ok")
 print("Q-410 parammgr", parammgr_saved, f'{uq410.get("steps_done")}/{uq410.get("steps_total")}', file=sys.stderr)
+# QUEUE Q-492: libupdate – Tools › Update From Libraries… gave R1 the body and the pins of the library component; the part
+# itself (place, unique ID, designator, Comment) is as it was
+uq492 = json.load(open(os.path.join(sys.argv[6], "ui_script_libupdate.json")))
+_lu = [m.group().decode("latin-1") + "|" for m in _re.finditer(rb"\|RECORD=\d+\|[^\x00]*", open(os.path.join(sys.argv[6], "sample_libupdate", "Child.SchDoc"), "rb").read())]
+_luc = [x for x in _lu if x.startswith("|RECORD=1|")]
+_lup = [x for x in _lu if x.startswith("|RECORD=2|")]
+_lub = [x for x in _lu if x.startswith("|RECORD=14|")]
+libupdate_saved = [len(_luc) == 1 and all(t in _luc[0] for t in ("|Location.X=300|", "|Location.Y=300|", "|UniqueID=ABCDEFGH|", "|ComponentDescription=Resistor|")),
+                   sorted(x.split("|Name=")[1][:2] for x in _lup) == ["A|", "B|"] and all("|PinLength=10|" in x for x in _lup),
+                   len(_lub) == 1 and "|Location.Y=296|" in _lub[0] and "|Corner.Y=304|" in _lub[0],
+                   sum("|Text=R1|" in x or "|Text=10k|" in x for x in _lu) == 2]
+q492_ok = libupdate_saved == [True] * 4 and uq492.get("ok") is True and uq492.get("steps_done") == uq492.get("steps_total")
+sheets_ok = sheets_ok and q492_ok
+note_sheets("install_test.sh Q-492 q492_ok")
+print("Q-492 libupdate", libupdate_saved, f'{uq492.get("steps_done")}/{uq492.get("steps_total")}', file=sys.stderr)
 # QUEUE Q-340 step 2: paramgrid – Parameters grid Add / Duplicate / Value ▾ / Lock / Visible / Show Parameter Name; the
 # saved Child.SchDoc holds Parameter1=5% on R1 and on its copy, and ShowName=T and the lock (ReadOnlyState=3, Q-355) on exactly one; one of the two Comments is locked too
 uq340 = json.load(open(os.path.join(sys.argv[6], "ui_script_paramgrid.json")))
@@ -3903,6 +4034,16 @@ view3dpresets_ok = _vp396_shot and uvp396.get("ok") is True and uvp396.get("step
 sheets_ok = sheets_ok and view3dpresets_ok
 note_sheets("install_test.sh Q-396 view3dpresets_ok")
 print("Q-396 view3dpresets", view3dpresets_ok, uvp396.get("steps_done"), "/", uvp396.get("steps_total"), "screenshot", _vp396_shot, len(_vp396_png), file=sys.stderr)
+# Q-509: symbolwizard - the part made from pins.csv is in the library (2 parts, the negated name) and on the saved sheet
+usw509 = json.load(open(os.path.join(sys.argv[6], "ui_script_symbolwizard.json")))
+_sw_lib = open(os.path.join(sys.argv[6], "sample_symbolwizard", "Sample.SchLib"), "rb").read()
+_sw_doc = open(os.path.join(sys.argv[6], "sample_symbolwizard", "Child.SchDoc"), "rb").read()
+symwiz_saved = [_sw_lib.count(b"|LIBREFERENCE=WIZ6|") == 1, b"\x0aR\\E\\S\\E\\T\\\x012" in _sw_lib,
+                b"|LibReference=WIZ6|" in _sw_doc, b"|Name=R\\E\\S\\E\\T\\|" in _sw_doc]
+symwiz_ok = symwiz_saved == [True] * 4 and usw509.get("ok") is True and usw509.get("steps_done") == usw509.get("steps_total")
+sheets_ok = sheets_ok and symwiz_ok
+note_sheets("install_test.sh Q-509 symwiz_ok")
+print("Q-509 symbolwizard", symwiz_saved, usw509.get("steps_done"), "/", usw509.get("steps_total"), file=sys.stderr)
 ufw = json.load(open(os.path.join(sys.argv[6], "ui_script_fpwizard.json")))
 _fl = open(os.path.join(sys.argv[6], "sample_fpwizard", "Sample.PcbLib"), "rb").read()
 fpw_saved = [_fl.count(b"|PATTERN=RESC1608X55L|"), _fl.count(b"|PATTERN=SOIC127P600X175-14N|")]

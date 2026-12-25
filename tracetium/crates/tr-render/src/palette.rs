@@ -90,6 +90,10 @@ pub const PCB_PASTE: Color32 = hex(0x8f949c);
 pub const PCB_OUTLINE: Color32 = hex(0xeceef0);
 /// Connection lines (what is left to route) – a light neutral that reads on every layer colour.
 pub const PCB_CONNECTION: Color32 = hex(0xb9bec6);
+/// The marker of the relative origin of a board.
+pub const PCB_ORIGIN_MARKER: Color32 = hex(0xffffff);
+/// Laid thinly over the copper of the net under the pointer (Q-495, [`crate::board_hover::paint_tint`]).
+pub const PCB_HOVER_NET: Color32 = hex(0xffffff);
 
 /// Measured default colours of the mechanical layers 1 to 4 (Q-279); the following layers repeat them in fours.
 pub const MECH_REPEAT: [Color32; 4] = [hex(0xff00ff), hex(0x800080), hex(0x008000), hex(0x808000)];
@@ -117,6 +121,8 @@ pub const PDN_SCALE: [Color32; 5] = [
 pub const PDN_INK_DARK: Color32 = hex(0x111214);
 /// Hatch on dark map colours, core of arrows and marks, text of the scale and of the via labels.
 pub const PDN_INK_LIGHT: Color32 = hex(0xf4f5f7);
+/// Laid over a power map whose result no longer fits the board.
+pub const PDN_VEIL: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 140);
 
 #[cfg(test)]
 mod tests {

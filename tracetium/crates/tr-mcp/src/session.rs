@@ -8,9 +8,12 @@ use tr_model::units::{to_mil, to_mm, Point};
 use tr_ui::project::OpenProject;
 use tr_ui::TracetiumApp;
 
+mod move_objects;
 mod off_sheet;
 mod params;
 use params::set_parameter;
+mod line_ends;
+mod pour_follow;
 mod text_frame;
 mod title_block;
 
@@ -213,7 +216,7 @@ fn follow_cutouts(app: &mut TracetiumApp, r: &mut ToolOk) {
                 " – {} polygon pour(s) poured again around the changed cutout, in the same undo step",
                 repoured.len()
             ));
-            m.insert("repoured".into(), Value::Array(repoured));
+            pour_follow::merge_repoured(m, repoured);
         }
         if !auto && lb.modified_pours.len() > waiting {
             r.text.push_str(
@@ -329,7 +332,7 @@ fn call_tool(app: &mut TracetiumApp, name: &str, args: &Value) -> ToolResult {
         "place_directive" => place_directive(app, args),
         "place_compile_mask" => place_compile_mask(app, args),
         "set_compile_mask" => set_compile_mask(app, args),
-        "move_objects" => move_objects(app, args),
+        "move_objects" => move_objects::move_objects(app, args),
         "delete_objects" => delete_objects(app, args),
         "set_text" => set_text(app, args),
         "set_parameter" => set_parameter(app, args),
@@ -378,9 +381,12 @@ fn call_tool(app: &mut TracetiumApp, name: &str, args: &Value) -> ToolResult {
         "get_drc_options" => get_drc_options(app, args),
         "set_drc_options" => set_drc_options(app, args),
         "generate_outputs" => generate_outputs(app, args),
-        "save" => save(app, args),
-        "undo" => undo_redo(app, args, true),
-        "redo" => undo_redo(app, args, false),
+        n if crate::power::handles(n) => crate::power::call(app, n, args),
+        "save" => crate::power::save(app, args).unwrap_or_else(|| save(app, args)),
+        "undo" | "redo" => {
+            let back = name == "undo";
+            crate::power::undo_redo(app, args, back).unwrap_or_else(|| undo_redo(app, args, back))
+        }
         n if crate::library::handles(n) => crate::library::call(app, n, args),
         _ => Err(ToolError::new(
             "unknown_tool",
@@ -681,6 +687,7 @@ fn sch_object(sheet: &Sheet, o: &SchObject) -> Value {
             "line_width".into(),
             json!(DRAW_WIDTHS[usize::from(o.line_width.min(3))]),
         );
+        line_ends::describe(o, &mut m);
         if !matches!(o.kind, SchKind::Polyline | SchKind::Arc) {
             m.insert("filled".into(), json!(o.solid));
         }
@@ -1473,13 +1480,15 @@ fn save(app: &mut TracetiumApp, args: &Value) -> ToolResult {
         }
         let before = app.messages.len();
         saved = app.save_all();
+        saved.extend(crate::power::save_all(app)?);
         let still = app.dirty_documents();
         if !still.is_empty() {
             let why = app.messages[before.min(app.messages.len())..].join(" | ");
             return Err(failed(format!("Not saved: {} – {why}", still.join(", "))));
         }
     }
-    let still = app.dirty_documents();
+    let mut still = app.dirty_documents();
+    still.extend(crate::power::unsaved(app));
     let mut data = json!({"saved": saved, "still_modified": still});
     if let Some(w) = &warning {
         data["warning"] = json!(w);
@@ -1544,8 +1553,9 @@ fn undo_redo(app: &mut TracetiumApp, args: &Value, undo: bool) -> ToolResult {
 
 /// Refuse `what` (it closes the project) while the application would ask about unsaved documents or about windows with
 /// changes nobody applied.
-fn unsaved_first(app: &TracetiumApp, what: &str) -> Result<(), ToolError> {
-    let dirty = app.dirty_documents();
+fn unsaved_first(app: &mut TracetiumApp, what: &str) -> Result<(), ToolError> {
+    let mut dirty = app.dirty_documents();
+    dirty.extend(crate::power::unsaved(app));
     if !dirty.is_empty() {
         return Err(ToolError::new(
             "busy",
@@ -2241,7 +2251,7 @@ fn place_part(app: &mut TracetiumApp, args: &Value) -> ToolResult {
         )));
     }
     prepare_clip(&mut clip, args)?;
-    tr_ui::libclip::settle_comment(&mut clip);
+    tr_ui::libclip::settle_texts(&mut clip);
     let doc = sheet_for_edit(app, args)?;
     let p = app.project.as_mut().ok_or_else(no_project)?;
     let ed = p.editor(&doc).ok_or_else(|| failed("sheet not loaded"))?;
@@ -2368,15 +2378,10 @@ fn draw_shape(app: &mut TracetiumApp, args: &Value, kind: Draw) -> ToolResult {
         Draw::Arc => (4, "arc"),
     };
     let mut d = app.sheet_defaults.clone();
-    if let Some(w) = args.get("line_width").and_then(Value::as_str) {
-        let Some(i) = DRAW_WIDTHS.iter().position(|n| n.eq_ignore_ascii_case(w)) else {
-            return Err(ToolError::new(
-                "invalid",
-                format!("line_width {w:?} is not one of {}", DRAW_WIDTHS.join(", ")),
-            ));
-        };
+    if let Some(i) = line_ends::word(args, "line_width", &DRAW_WIDTHS)? {
         d.draw_width[k] = i as u8;
     }
+    let ends = line_ends::keys(args)?;
     if let Some(f) = args.get("filled").and_then(Value::as_bool) {
         if (1..=3).contains(&k) {
             d.draw_solid[k - 1] = f;
@@ -2419,7 +2424,11 @@ fn draw_shape(app: &mut TracetiumApp, args: &Value, kind: Draw) -> ToolResult {
                 }
                 tr_ui::place::draw_polygon(ed, &pts, &d)
             } else {
-                tr_ui::place::draw_line(ed, &pts, &d)
+                tr_ui::place::draw_line_with(ed, &pts, &d, |o| {
+                    for (key, v) in ends {
+                        o.props.set(key, v.to_string());
+                    }
+                })
             }
         }
         Draw::Rectangle => {
@@ -2893,66 +2902,6 @@ fn board_ids(board: &tr_model::Board, ids: &[u64]) -> Result<Vec<tr_model::Objec
         out.push(id);
     }
     Ok(out)
-}
-
-fn move_objects(app: &mut TracetiumApp, args: &Value) -> ToolResult {
-    let (doc, kind) = doc_for_edit(app, args)?;
-    let ids = id_list(args);
-    let (dx, dy) = (
-        args["dx"].as_f64().unwrap_or_default(),
-        args["dy"].as_f64().unwrap_or_default(),
-    );
-    let p = app.project.as_mut().ok_or_else(no_project)?;
-    let (delta, unit, undo) = if kind == DocKind::Schematic {
-        let ed = p.editor(&doc).ok_or_else(|| failed("sheet not loaded"))?;
-        let sids = sheet_ids(&ed.sheet, &ids)?;
-        let delta = Point::mil(dx, dy);
-        if delta == Point::ORIGIN {
-            return Err(ToolError::new(
-                "invalid",
-                "dx and dy are both 0 – nothing to move",
-            ));
-        }
-        ed.move_by(&sids, delta, "Move");
-        (
-            delta,
-            "mil",
-            ed.undo_label().unwrap_or_default().to_string(),
-        )
-    } else {
-        let ed = p
-            .board_editor(&doc)
-            .ok_or_else(|| failed("board not loaded"))?;
-        let bids = board_ids(&ed.board, &ids)?;
-        let locked = ed.locked_objects(&bids);
-        if !locked.is_empty() {
-            return Err(ToolError::new(
-                "invalid",
-                format!(
-                    "Locked – the window would ask the user before moving: {}",
-                    locked.join(", ")
-                ),
-            )
-            .hint("ask the user to unlock it (Properties › Locked) or leave it where it is"));
-        }
-        let delta = board_xy(dx, dy);
-        if delta == Point::ORIGIN {
-            return Err(ToolError::new(
-                "invalid",
-                "dx and dy are both 0 – nothing to move",
-            ));
-        }
-        ed.move_by(&bids, delta, "Move");
-        (delta, "mm", ed.undo_label().unwrap_or_default().to_string())
-    };
-    let _ = delta;
-    ok(
-        format!(
-            "{doc}: moved {} object(s) by ({dx}, {dy}) {unit} (undo: {undo})",
-            ids.len()
-        ),
-        json!({"document": doc, "moved": ids, "by": [dx, dy], "units": unit, "undo": undo, "modified": [doc]}),
-    )
 }
 
 fn delete_objects(app: &mut TracetiumApp, args: &Value) -> ToolResult {
@@ -3933,8 +3882,16 @@ fn move_component(app: &mut TracetiumApp, args: &Value) -> ToolResult {
             steps.push("Rotate");
         }
     }
-    if flip && ed.flip_by(&[id], "Flip Component") {
-        steps.push("Flip Component");
+    if flip {
+        // `to` names the place of the reference point, so it stays there; without it the part stays where it is
+        let flipped = if to.is_some() {
+            ed.flip_by(&[id], "Flip Component")
+        } else {
+            tr_ui::flip::flip_component(ed, cid, "Flip Component")
+        };
+        if flipped {
+            steps.push("Flip Component");
+        }
     }
     if steps.is_empty() {
         return Err(ToolError::new(

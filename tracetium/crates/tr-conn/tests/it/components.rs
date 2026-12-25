@@ -1,6 +1,6 @@
 //! The physical components of a compiled design (QUEUE Q-044): unique id paths, multi-part merge, channel copies,
 //! pins with and without a net – what the board comparison (`tr_conn::sync`) starts from.
-use tr_conn::{compile, Options, SheetIn};
+use tr_conn::{compile, Options, Scope, SheetIn};
 use tr_model::sch::{Props, SchId, SchKind, SchObject, Sheet};
 use tr_model::units::{mil, Point};
 
@@ -277,7 +277,11 @@ fn channel_copies_have_the_sheet_symbol_in_their_link_and_their_channel_designat
                 sheet: &ch,
             },
         ],
-        &Options::default(),
+        // Automatic scope takes sheets without a port or a sheet entry for a flat design (measured, Q-418)
+        &Options {
+            scope: Scope::Hierarchical,
+            ..Options::default()
+        },
     );
     let got: Vec<(&str, &str, &str, Vec<String>)> = nl
         .components
@@ -576,7 +580,11 @@ fn q050_parts_of_a_repeated_sheet_are_marked_shared() {
                 sheet: &ch,
             },
         ],
-        &Options::default(),
+        // Automatic scope takes sheets without a port or a sheet entry for a flat design (measured, Q-418)
+        &Options {
+            scope: Scope::Hierarchical,
+            ..Options::default()
+        },
     );
     let shared: Vec<(&str, bool)> = nl
         .components

@@ -1497,7 +1497,7 @@ mod tests {
     fn chrome_and_status_colours_use_semantic_tokens() {
         const WHOLE_FILE_EXEMPT: &[(&str, usize)] = &[
             ("tr-ui/src/theme.rs", 32),
-            ("tr-render/src/palette.rs", 38),
+            ("tr-render/src/palette.rs", 41),
             ("tr-render/src/board.rs", 19),
             ("tr-render/src/sheet.rs", 17),
             ("tr-render/src/viewcfg.rs", 2),
@@ -1509,7 +1509,7 @@ mod tests {
             ("tr-ui/src/lib.rs", "paint_brand_mark", "token-def", 9),
             // design-layer (1 entry, 1 hit)
             ("tr-ui/src/lib.rs", "library_document", "design-layer", 1),
-            // user-color (10 entries, 10 hits)
+            // user-color (16 entries, 24 hits)
             ("tr-ui/src/connections.rs", "refeda_color", "user-color", 1),
             ("tr-ui/src/editnet.rs", "edit_net_window", "user-color", 1),
             ("tr-ui/src/grids.rs", "color_of", "user-color", 1),
@@ -1520,7 +1520,14 @@ mod tests {
             ("tr-ui/src/view3d.rs", "part_order", "user-color", 1),
             ("tr-ui/src/viewcfg.rs", "system_default", "user-color", 1),
             ("tr-ui/src/viewcfg.rs", "sections", "user-color", 1),
-            // canvas-overlay (18 entries, 60 hits)
+            // Q-483: the net colours the user picks, and what makes them readable on the user's paper
+            ("tr-ui/src/net_colours.rs", "<module>", "user-color", 7),
+            ("tr-ui/src/net_colours.rs", "default", "user-color", 1),
+            ("tr-ui/src/net_colours.rs", "board", "user-color", 1),
+            ("tr-render/src/net_colours.rs", "mix", "user-color", 1),
+            ("tr-render/src/net_colours.rs", "dark", "user-color", 2),
+            ("tr-render/src/net_colours.rs", "readable", "user-color", 2),
+            // canvas-overlay (19 entries, 61 hits)
             ("tr-ui/src/assembly_3d.rs", "draw", "canvas-overlay", 1),
             ("tr-ui/src/connections.rs", "paint", "canvas-overlay", 1),
             ("tr-ui/src/dfm.rs", "paint", "canvas-overlay", 1),
@@ -1552,6 +1559,7 @@ mod tests {
             ),
             ("tr-ui/src/route/mod.rs", "lock_glyph", "canvas-overlay", 2),
             ("tr-ui/src/toast.rs", "show", "canvas-overlay", 1),
+            ("tr-ui/src/via_stitching.rs", "paint", "canvas-overlay", 1),
             ("tr-ui/src/violations.rs", "paint", "canvas-overlay", 2),
             ("tr-ui/src/zoom.rs", "run", "canvas-overlay", 2),
         ];

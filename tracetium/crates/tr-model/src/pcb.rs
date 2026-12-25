@@ -340,9 +340,48 @@ pub struct Pad {
     /// Per-pad pour connection override.
     pub connect: Option<ConnectStyle>,
     pub flags: PrimFlags,
+    /// What the masks above cannot say: the difference between top and bottom. Read it with [`Pad::mask_sides`].
+    #[serde(default)]
+    pub read_sides: MaskSides,
+}
+
+/// How the manual masks of a through-hole pad differ between top and bottom in its file (Q-284); the default = no
+/// difference. Read from the file, never edited: it goes with the pad, so that a copy of it is saved from a record with
+/// the same sides or not at all.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub struct MaskSides {
+    /// The side a manual paste is missing on.
+    pub no_paste: Option<Side>,
+    /// The side whose manual solder mask is closed.
+    pub tented: Option<Side>,
+    /// A solder value of its own for the bottom (`Expansion::None` = closed), and the pad's `solder_mask` it was read
+    /// next to: a new solder mask replaces both.
+    pub own_bottom: Option<(Expansion, Expansion)>,
+}
+
+impl MaskSides {
+    /// For the pad on the other side of the board: a bottom value of its own stays where it is, as in the file.
+    pub(crate) fn flipped(self) -> MaskSides {
+        MaskSides {
+            no_paste: self.no_paste.map(Side::flip),
+            tented: self.tented.map(Side::flip),
+            own_bottom: self.own_bottom,
+        }
+    }
 }
 
 impl Pad {
+    /// The difference between the sides that still counts with the pad's masks as they are now.
+    pub fn mask_sides(&self) -> MaskSides {
+        let manual =
+            |e: Expansion, s: Option<Side>| s.filter(|_| matches!(e, Expansion::Manual(_)));
+        let s = self.read_sides;
+        MaskSides {
+            no_paste: manual(self.paste_mask, s.no_paste),
+            tented: manual(self.solder_mask, s.tented),
+            own_bottom: s.own_bottom.filter(|(_, with)| *with == self.solder_mask),
+        }
+    }
     pub fn is_smd(&self) -> bool {
         matches!(self.stack, PadStack::Smd { .. })
     }
@@ -766,7 +805,7 @@ pub struct PourSettings {
     // `arc_tolerance` = chord tolerance: the largest distance between an arc and the straight segments that replace it
     // (RefEDA "ArcResolution"); `pour_over_same_net` false = same-net tracks / arcs / fills keep their clearance like
     // other nets (pads and vias still connect by the connect style) – RefEDA "Don't pour over same net objects"
-    // (UNVERIFIED against the reference's pour output, R3).
+    // (measured, Q-438: `tr-geom/tests/it/same_net_pours.rs` holds the table).
     /// Pour order: lower = poured first (RefEDA "pour index").
     pub priority: u32,
     pub pour_over_same_net: bool,
@@ -987,10 +1026,16 @@ pub struct Keepout {
 }
 
 /// Board outline + cut-outs (holes in the board, milled).
+///
+/// `regions` = the areas the file keeps next to the outline as the shape of the board (RefEDA `BoardRegions`: one on an
+/// ordinary board, more on a rigid-flex board; arcs already flattened). The board-edge check measures to them. Empty
+/// when the file has none and after every edit of the outline, which then is the shape.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct BoardShape {
     pub outline: Contour,
     pub cutouts: Vec<(CutoutId, Contour)>,
+    #[serde(default)]
+    pub regions: Vec<Contour>,
 }
 
 /// What a [`ComponentBody`] shows in 3D (since 0.3.0).

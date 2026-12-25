@@ -1,4 +1,4 @@
-//! QUEUE Q-146 (P-pcb-0040): View Configuration in the board renderer – one mesh per object kind on a layer, layer
+//! View Configuration in the board renderer – one mesh per object kind on a layer, layer
 //! colour overrides on screen only (outputs keep the defaults), hidden kinds are not picked.
 use tr_model::layer::Layer;
 use tr_model::units::{mil, Point};
@@ -6,8 +6,8 @@ use tr_render::viewcfg::{self, ObjClass, ObjLook, SysColor, ViewStyle};
 
 fn board() -> tr_model::Board {
     // One folder per call: the tests of this file run on parallel threads of ONE process, so a folder named by the
-    // process id alone was rewritten by one test while another was reading its board (Windows desktop run
-    // 44498471126: "0 bytes is too small").
+    // process id alone was rewritten by one test while another was reading its board (on Windows:
+    // "0 bytes is too small").
     static CALL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let n = CALL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let path = std::env::temp_dir().join(format!("tr-render-q146-{}-{n}", std::process::id()));
@@ -149,7 +149,7 @@ fn transparent_2d_fades_the_pours() {
     assert_eq!(viewcfg::layer_key(Layer::Copper(2), 4), "Mid-Layer 2");
 }
 
-/// QUEUE Q-234 (owner click-through 2026-11-21 §17): the layer list groups the layers like the reference panel and a
+/// The layer list groups the layers like the reference panel and a
 /// pair (overlay, solder, paste, a mechanical pair) shares one row, top first; a pair layer without its partner and an
 /// unpaired mechanical layer keep a row of their own.
 #[test]

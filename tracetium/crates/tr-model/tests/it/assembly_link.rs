@@ -1,4 +1,4 @@
-//! Connector references against a board read from its file (QUEUE Q-215 phase 3 step (a), spec §7c.1–§7c.3).
+//! Connector references against a board read from its file.
 
 use tr_model::assembly::{Assembly, ConnectorRef, ConnectorState, ErrorKind};
 use tr_model::assembly_link::{

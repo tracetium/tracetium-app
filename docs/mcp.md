@@ -83,6 +83,8 @@ are in mm. `document` is the document's path as the project lists it, or simply 
 | `connector_family` | the family of a board component of the open project from the board MPN tables of the libraries in use (the open assembly's own list first, then Preferences): MPN and the parameter it came from, family, library, role, positions – or "unknown family" with the reason; `not_read` names listed files that could not be read | Properties › HARNESS of a board component |
 | `mating_parts` | every housing of the libraries in use judged against that connector: verified / suggestion (offered) / incompatible with the first failing condition and the reason | Mating housings in Properties › HARNESS |
 | `contact_options` | the crimp contacts of a housing (by MPN) that take a wire (cross-section in µm², insulation diameter in mm – both required, no default gauge), with a mixed-plating warning against `mate_plating`, and the reason for every contact that does not fit | – (the contact filter of the harness libraries) |
+| `power_get_setup` | the setup of the power analysis of a board: rails with their nominal voltage and the current their loads draw, sources, regulators, loads and series parts with their pins and values, limits (which ones are only estimates, and why), copper data; what is still missing or no longer fits the design; and the nets that look like power nets, each with its reasons | the Power Analysis panel, steps 1 to 3 (not in the menus of this version) |
+| `power_set_setup` | changes that setup: rails, devices, ignored components, limits, copper data, detail. Only what is named changes, one call is one undo step | editing that panel |
 | `validate` | compiles the schematics and runs the electrical rules check | Project › Validate PCB Project |
 | `add_existing_document` | adds a document file that already exists (a sheet, a board, a library) to the project | Projects › Add Existing to Project… |
 | `list_library_parts` | components of a schematic library (.SchLib / .IntLib) | the list of Place › Part… |
@@ -113,7 +115,7 @@ are in mm. `document` is the document's path as the project lists it, or simply 
 | `place_directive` | a Parameter Set directive (net class of the net or bus it stands on) or a Differential Pair directive (two of them, on nets named `…_P` / `…_N`, make a pair; optional pair class); the answer names the net it stands on | Place › Directives › Parameter Set / Differential Pair |
 | `place_compile_mask` | a compile mask: a rectangle that hides what lies wholly inside it from the compiler – such parts, wires and net names are in no net, are not checked and do not reach the board; the answer lists what it hides (`get_sheet` and `list_parts` mark hidden objects with `masked`) | Place › Directives › Compile Mask |
 | `set_compile_mask` | collapses a compile mask (disabled, hides nothing) or makes it active again | Properties › Collapsed of a compile mask |
-| `move_objects` | moves objects of a sheet (mil) or a board (mm) by an offset | dragging the selection |
+| `move_objects` | moves objects of a sheet (mil) or a board (mm) by an offset; a pad of a component moves only with it (`not_moved`) | dragging the selection |
 | `delete_objects` | deletes objects of a document – one undo step brings them back | Delete key |
 | `set_text` | changes a net label, power port, port name, text, or a part's designator / comment / parameter | editing in place (F2) |
 | `set_text_frame` | changes the look of one or more text frames: border on / off, border colour and width, fill on / off and fill colour, text colour, alignment, word wrap, clip to area (a border colour or width alone also turns the border on) | Properties of a text frame (Border, Border Colour, Border Width, Fill, Fill Colour, Text Colour, Alignment, Word Wrap, Clip to Area) |
@@ -242,7 +244,8 @@ Not every edit can be written to those files yet. The rule the assistant can rel
   make pictures for the reader (a box around a block, an arrow, a divider). A drawn line that touches two pins does
   not join them – only `place_wire` does. Line width (smallest, small, medium, large) and fill are those of the
   window's paused tool unless the call names them; a call does not change what your own next drawing gets. An
-  ellipse, and the whole circle an arc is part of, must lie on the sheet.
+  ellipse, and the whole circle an arc is part of, must lie on the sheet. `draw_line` can end in an arrow, a tail, a
+  circle or a square (`start_shape`, `end_shape`, `shape_size`).
 - **What is left to route.** `get_board` with part `connections` lists the connection lines the window draws:
   every pair of points of a net that copper does not join yet, and `to_route` – 0 means the board is routed.
   Hiding lines (`set_net`, `set_connections`) changes the picture only: hidden lines stay in that list, marked,
@@ -339,6 +342,15 @@ Not every edit can be written to those files yet. The rule the assistant can rel
   the last check; it does not know about edits made after that check – run `run_drc` again after changing the board.
   A board file without an options record is checked with the defaults and its options cannot be changed.
 - **You see every call.** After each tool call the status bar shows `Assistant: <tool> – <result>` for five seconds.
+- **The setup of the power analysis asks, it does not guess.** `power_get_setup` proposes nets with the reason for each;
+  `name_only` marks those that only have a telling name. Nothing gets into the setup until `power_set_setup` names it, a
+  value nobody gave is `null` and stands in `missing`, and a rail with an open load has a current of `at_least_a`, never
+  a total. A limit is an `estimate` until you change or confirm it. An unknown net, component or pin is refused by its
+  name and nothing changes. A net that devices are on leaves the setup only together with them. Values are plain numbers
+  in the unit of their name (`current_a`: 0.35, not "350mA"). The setup is a file of its own beside the project
+  (`<board>.TrPdn`); no design file is changed, and its undo steps are its own: `save`, `undo` and `redo` take that name
+  (`setup_document`) as their `document`. `save` without a document saves it too, and `open_project` / `create_project`
+  are refused while it has unsaved changes. These two tools compute nothing: the analysis itself has no tool yet.
 - **Every change is one undo step.** A tool that changes a document makes exactly one step in that document's undo
   history, with the same name the menu command gives it (annotation: one step per changed sheet). Saving a file cannot be undone – work on a copy of anything
   you cannot recreate.

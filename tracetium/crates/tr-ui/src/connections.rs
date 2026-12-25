@@ -112,6 +112,8 @@ pub struct BoardConnections {
     live: Option<Live>,
     /// Nets whose connection lines are hidden (the nets' Hide Connections switch, as of `revision`).
     hidden: BTreeSet<NetId>,
+    /// Q-483: nets coloured in the schematic; their lines have that colour.
+    pub(crate) net_colours: BTreeMap<NetId, egui::Color32>,
     /// Highlighted nets (Ctrl+click).
     highlight: BTreeSet<NetId>,
     /// The bright copper of the highlighted nets: (revision, nets) it was tessellated for.
@@ -211,6 +213,7 @@ impl BoardConnections {
             hidden: hidden_of(board),
             highlight: BTreeSet::new(),
             hl_scene: None,
+            net_colours: BTreeMap::new(),
             live_frames: 0,
             rebuilds: 0,
             plane_updates: 0,
@@ -443,9 +446,9 @@ impl BoardConnections {
     }
     /// Q-371 (Select Connected Copper, P-pcb-0003): the board objects of the copper piece `seed` belongs to – all
     /// copper reached from it through touching copper (the graph of [`OnlineConn`], which crosses shorts and
-    /// goes through plane copper), ascending by id. Copper a component owns (its pads and the primitives of its
-    /// footprint) carries the connection but is not listed: the board selection holds components and free
-    /// primitives; the second value counts it. Empty when `seed` is no copper object.
+    /// goes through plane copper), ascending by id. A pad of a component is listed on its own, never its component
+    /// (measured, Q-394); the other copper of a footprint carries the connection but is not listed, the second
+    /// value counts it. Empty when `seed` is no copper object.
     pub fn connected_copper(&self, board: &Board, seed: ObjectId) -> (Vec<ObjectId>, usize) {
         if self.geom.get(seed.0).is_none() {
             return (Vec::new(), 0);
@@ -466,9 +469,6 @@ impl BoardConnections {
             let of_part = match board.kind_of(id) {
                 // plane copper and other geometry without a board object
                 None | Some(ObjKind::Component) => continue,
-                Some(ObjKind::Pad) => board
-                    .pad(tr_model::PadId(g))
-                    .is_some_and(|x| x.component.is_some()),
                 Some(ObjKind::Track) => board
                     .track(tr_model::TrackId(g))
                     .is_some_and(|x| x.component.is_some()),
@@ -495,8 +495,9 @@ impl BoardConnections {
         (ids, owned)
     }
 
-    /// Q-371: one click of Select Connected Copper at `at` – the new selection (None: no copper under the click,
-    /// the selection stays) and the Messages line. `allow` = Selection Filter and a masked filter result.
+    /// Q-371 / Q-394: one click of Select Connected Copper at `at` – the new selection and the Messages line. A
+    /// click beside copper or on the copper of a pour finds nothing, the new selection is empty. `allow` = Selection
+    /// Filter and a masked filter result.
     pub fn select_connected_click(
         &self,
         board: &Board,
@@ -505,16 +506,23 @@ impl BoardConnections {
         current: Option<tr_model::Layer>,
         visible: &dyn Fn(tr_model::Layer) -> bool,
         allow: &dyn Fn(ObjectId) -> bool,
-    ) -> (Option<Vec<ObjectId>>, String) {
+    ) -> (Vec<ObjectId>, String) {
         let Some(seed) = copper_under(self, board, at, tol, current, visible) else {
-            let t = "Select Connected Copper: no copper under the click – click a track, pad, via or pour (Esc ends)";
-            return (None, t.to_string());
+            let what = if tr_render::board_pick::polygons_at(board, at, visible).is_empty() {
+                "no copper under the click"
+            } else {
+                "only a polygon pour under the click"
+            };
+            let t = format!(
+                "Select Connected Copper: {what} – click a track, arc, pad, via or fill (Esc ends)"
+            );
+            return (Vec::new(), t);
         };
         let (ids, owned) = self.connected_copper(board, seed);
         let found = ids.len();
         let ids: Vec<ObjectId> = ids.into_iter().filter(|id| allow(*id)).collect();
         let msg = connected_copper_message(ids.len(), found - ids.len(), owned, false);
-        (Some(ids), msg)
+        (ids, msg)
     }
 
     /// Q-371 (right-click › Select Connected Copper): the selection `sel` plus the copper piece of each of its
@@ -622,7 +630,8 @@ impl BoardConnections {
         allow: &dyn Fn(ObjectId) -> bool,
     ) -> (Option<Vec<ObjectId>>, String) {
         let crate::PickCmd::SelectPhysicalConnection { single_layer } = cmd else {
-            return self.select_connected_click(board, at, tol, current, visible, allow);
+            let (ids, msg) = self.select_connected_click(board, at, tol, current, visible, allow);
+            return (Some(ids), msg);
         };
         let takes = |id: ObjectId| {
             self.geom.get(id.0).is_some()
@@ -900,7 +909,7 @@ pub fn net_under(
 
 /// Q-371: the copper object under a board point that Select Connected Copper starts from – a pad (also a
 /// component's; the active layer first), else the first free copper primitive the pick order gives on the visible
-/// layers, else the polygon pour whose area the point is in. Only objects that are copper in `bc`.
+/// layers. Never a polygon pour (measured, Q-394). Only objects that are copper in `bc`.
 pub fn copper_under(
     bc: &BoardConnections,
     board: &Board,
@@ -918,17 +927,37 @@ pub fn copper_under(
     current
         .and_then(|l| pad(Some(l)))
         .or_else(|| pad(None))
-        .or_else(|| tr_render::board_pick::pick_board_where(board, at, tol, visible, &|id| has(id)))
         .or_else(|| {
-            tr_render::board_pick::polygons_at(board, at, visible)
-                .into_iter()
-                .map(ObjectId::from)
-                .find(|id| has(*id))
+            tr_render::board_pick::pick_board_where(board, at, tol, visible, &|id| {
+                has(id) && board.kind_of(id) != Some(ObjKind::Polygon)
+            })
         })
 }
 
+/// Q-394: the Messages line of a move that leaves objects behind (`BoardEditor::movable`) – pads selected without their
+/// component stay in the footprint, a free 3D body cannot be moved yet (Q-473). `None` when everything selected moves.
+pub(crate) fn pads_stay_message(ed: &tr_edit::BoardEditor, sel: &[ObjectId]) -> Option<String> {
+    let left = ed.left_behind(sel);
+    let is_body = |id: &&ObjectId| ed.board.kind_of(**id) == Some(ObjKind::Body);
+    let bodies = left.iter().filter(is_body).count();
+    let pads = left.len() - bodies;
+    let mut parts = Vec::new();
+    if pads > 0 {
+        parts.push(format!(
+            "{pads} pad(s) of components not moved – a pad moves with its component, select that"
+        ));
+    }
+    if bodies > 0 {
+        let word = if bodies == 1 { "body" } else { "bodies" };
+        parts.push(format!(
+            "{bodies} free 3D {word} not moved – moving a 3D body without a component is not supported yet"
+        ));
+    }
+    (!parts.is_empty()).then(|| parts.join("; "))
+}
+
 /// Q-371: the Messages line of one Select Connected Copper click – `selected` objects, `filtered` more kept out by
-/// the Selection Filter / a masked filter result, `owned` copper objects of components that connect the piece.
+/// the Selection Filter / a masked filter result, `owned` tracks, arcs, fills … of footprints in the piece.
 pub fn connected_copper_message(
     selected: usize,
     filtered: usize,
@@ -943,7 +972,7 @@ pub fn connected_copper_message(
     let mut t = format!("Select Connected Copper: {selected} object(s) {what}");
     if owned > 0 {
         t.push_str(&format!(
-            "; {owned} pad(s) / primitive(s) of components connect them and are not selected"
+            "; {owned} track(s) / fill(s) of footprints connect them and are not selected"
         ));
     }
     if filtered > 0 {
@@ -1019,7 +1048,7 @@ const COPPER_SELECT: [(crate::PickCmd, &str, &str); 3] = [
     (
         crate::PickCmd::SelectConnectedCopper,
         "Connected Copper  Ctrl+H",
-        "Click a track, pad, via or pour: all copper connected to it is selected. Esc ends.",
+        "Click a track, arc, pad, via or fill: all copper connected to it is selected. Shift+click adds. Esc ends.",
     ),
     (
         crate::PickCmd::SelectPhysicalConnection { single_layer: false },
@@ -1059,7 +1088,7 @@ impl crate::PickCmd {
             crate::PickCmd::SelectPhysicalConnection { single_layer: true } => {
                 "click a track or arc – the routing of its connection on that layer is selected, up to the next via or pad; the next click starts again"
             }
-            _ => "click a track, pad, via or pour – the copper connected to it is selected; the next click starts again",
+            _ => "choose an object on signal layers (track, arc, pad, via or fill) – the copper connected to it is selected; the next click starts again, Shift+click adds",
         }
     }
 }
@@ -1245,12 +1274,13 @@ pub fn paint(
     doc: &str,
     cu: &mut ConnUi,
     bc: &mut BoardConnections,
-    ed: &tr_edit::BoardEditor,
+    lb: &crate::project::LoadedBoard,
     visible: &dyn Fn(tr_model::Layer) -> bool,
     current: Option<tr_model::Layer>,
     tool_active: bool,
     look: LineLook,
 ) {
+    let ed = &lb.ed;
     if bc.poll(ed) {
         // the status bar (drawn before the documents) shows the new count in the next frame
         ui.ctx().request_repaint();
@@ -1291,7 +1321,8 @@ pub fn paint(
             .as_ref()
             .is_some_and(|(r, nets, _)| *r == ed.revision && *nets == bc.highlight);
         if !fresh {
-            let scene = tr_render::board::build_net_scene(&ed.board, &bc.highlight);
+            let scene =
+                tr_render::board_part::net_scene(&ed.board, lb.whole_scene(), &bc.highlight);
             bc.hl_scene = Some((ed.revision, bc.highlight.clone(), scene));
         }
         if let Some((_, _, scene)) = &bc.hl_scene {
@@ -1318,7 +1349,12 @@ pub fn paint(
             continue;
         }
         drawn += 1;
-        let base = line_color(board, l.net, look.system);
+        let own = bc
+            .net_colours
+            .get(&l.net)
+            .copied()
+            .map(tr_render::net_colours::on_board);
+        let base = own.unwrap_or_else(|| line_color(board, l.net, look.system));
         let col = if hl && !bc.highlight.contains(&l.net) {
             base.gamma_multiply(0.25)
         } else {

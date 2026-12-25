@@ -42,6 +42,82 @@ fn point(description: &str) -> Value {
             "y": {"type": "number", "minimum": -1000000, "maximum": 1000000}}})
 }
 
+/// One entry of `devices` of `power_set_setup`.
+fn power_device() -> Value {
+    let mut props = serde_json::Map::new();
+    for (key, v) in [
+        (
+            "id",
+            json!({"type": "string", "description": "A device of power_get_setup"}),
+        ),
+        (
+            "designator",
+            json!({"type": "string", "minLength": 1, "maxLength": 200}),
+        ),
+        (
+            "kind",
+            json!({"type": "string", "enum": ["source", "regulator", "load", "series"]}),
+        ),
+        ("remove", json!({"type": "boolean"})),
+        (
+            "voltage_v",
+            json!({"type": ["number", "null"], "description": "Source, regulator output"}),
+        ),
+        (
+            "drop_v",
+            json!({"type": ["number", "null"], "description": "Series: fixed drop from a to b"}),
+        ),
+    ] {
+        props.insert(key.into(), v);
+    }
+    for (key, what) in [
+        ("output_resistance_ohm", "Source, regulator; 0 = ideal"),
+        (
+            "max_current_a",
+            "Source, regulator: the most it can deliver",
+        ),
+        ("bias_current_a", "Linear regulator: its own consumption"),
+        ("current_a", "The whole load"),
+        ("resistance_ohm", "Series part"),
+    ] {
+        let value = json!({"type": ["number", "null"], "minimum": 0, "description": what});
+        props.insert(key.into(), value);
+    }
+    props.insert(
+        "efficiency_percent".into(),
+        json!({"type": ["number", "null"], "exclusiveMinimum": 0, "maximum": 100,
+            "description": "Switching regulator"}),
+    );
+    props.insert(
+        "pin_currents".into(),
+        json!({"type": "array", "maxItems": 1000, "description": "Load: current per supply pin instead of current_a",
+            "items": obj(json!({"pin": {"type": "string", "minLength": 1},
+                "current_a": {"type": ["number", "null"], "minimum": 0}}), &["pin", "current_a"])}),
+    );
+    let pins = json!({"type": "array", "minItems": 1, "maxItems": 5000, "items": {"type": "string", "minLength": 1}});
+    for key in [
+        "pos", "neg", "in_pos", "in_neg", "out_pos", "out_neg", "a", "b",
+    ] {
+        let net = json!({"type": "string", "minLength": 1, "maxLength": 1000});
+        props.insert(key.into(), obj(json!({"net": net, "pins": pins}), &["net"]));
+    }
+    obj(Value::Object(props), &[])
+}
+
+/// The answer of the setup tools of the power analysis: the setup and what `more` adds.
+fn power_output(more: Value) -> Value {
+    let objects = json!({"type": "array", "items": {"type": "object"}});
+    let texts = json!({"type": "array", "items": {"type": "string"}});
+    let mut props = json!({"board": {"type": "string"}, "setup_document": {"type": "string"},
+        "unsaved": {"type": "boolean"}, "on_disk": {"type": "boolean"}, "rails": objects, "devices": objects,
+        "ignored": texts, "limits": {"type": "object"}, "copper": {"type": "object"}, "detail": {"type": "string"},
+        "missing": texts, "notes": texts, "complete": {"type": "boolean"}});
+    if let (Some(all), Value::Object(more)) = (props.as_object_mut(), more) {
+        all.extend(more);
+    }
+    out(props)
+}
+
 const DOC: &str = "Document path as the project lists it, or its file name";
 const BOARD_LAYER: &str = "Layer name as the board shows it: a copper layer, an overlay, paste or solder mask layer, the keep-out layer or a mechanical layer – the error of a wrong name lists them";
 
@@ -338,6 +414,63 @@ pub fn all() -> Vec<ToolDef> {
                 "not_read": {"type": "array", "items": {"type": "string"}}})),
             read_only: true,
             edits: false,
+        },
+        ToolDef {
+            name: "power_get_setup",
+            title: "Setup of the power analysis",
+            description: "The setup of the power analysis of a board (the one the Power Analysis panel edits; in this \
+                version no menu opens the panel yet): rails (net, role supply / ground / \
+                not_power; a supply also has its nominal voltage_v and the current its loads draw – total_a, or \
+                at_least_a with the devices whose current is unknown), devices (source, regulator, load, series part; \
+                id, pins per net, values – null = not given, never 0), ignored components, limits (state estimate = \
+                filled in by the program with a reason and not confirmed by the user, set, off), copper \
+                (temperature_assumed = nobody gave it) and detail. missing = what is still needed or does not fit the \
+                design before anything can be computed, complete = there is no such point, notes = worth a look. proposals = nets that look like power nets and are not in the setup, with the \
+                reasons; name_only = nothing but the name speaks for it: ask the user before you take it in. A board \
+                without a setup answers with empty rails and the proposals. Nothing is computed or changed.",
+            input: obj(json!({"document": {"type": "string", "description": "Board document when the project has several"},
+                "offset": offset, "limit": limit}), &[]),
+            output: power_output(json!({"proposals": {"type": "array", "items": {"type": "object"}},
+                "proposals_total": {"type": "integer"}, "warnings": {"type": "array", "items": {"type": "string"}}})),
+            read_only: true,
+            edits: false,
+        },
+        ToolDef {
+            name: "power_set_setup",
+            title: "Change the setup of the power analysis",
+            description: "Changes the setup of the power analysis of a board; only what is named changes, everything \
+                in one undo step (Power Analysis Setup). An unknown net, component or pin is refused by its name and \
+                nothing changes. rails: role undecided takes a net out of the setup (its devices must go in the same \
+                call). devices: without id a new device (designator and kind needed), with id a change of that one, \
+                with id and remove it goes. Terminals: source and load pos + neg, regulator in_pos, in_neg, out_pos, \
+                out_neg, series a + b; a terminal without pins takes every pin of the component on that net, and its \
+                net must be a rail of the setup or of this call. A part that feeds or loads several rails is one \
+                device per rail. Values are plain numbers in the unit of their name; null = not given. Never invent a \
+                current, voltage or resistance: leave it out and tell the user what is missing. A series part \
+                needs drop_v 0 unless it has a fixed drop (a diode). limits: a number, \"confirm\" (the user agrees \
+                with the estimate), \"estimate\" or \"off\". The setup is a file of its own beside the project; no \
+                design file changes. save, undo and redo take setup_document as their document. Returns the setup as \
+                power_get_setup, without proposals.",
+            input: obj(json!({"document": {"type": "string", "description": "Board document when the project has several"},
+                "rails": {"type": "array", "maxItems": 1000, "items": obj(json!({
+                    "net": {"type": "string", "minLength": 1, "maxLength": 1000},
+                    "role": {"type": "string", "enum": ["supply", "ground", "not_power", "undecided"]}}), &["net", "role"])},
+                "devices": {"type": "array", "maxItems": 1000, "items": power_device()},
+                "ignore": {"type": "array", "maxItems": 1000, "items": {"type": "string", "minLength": 1},
+                    "description": "Designators left out on purpose; their devices go"},
+                "unignore": {"type": "array", "maxItems": 1000, "items": {"type": "string", "minLength": 1}},
+                "limits": obj(json!({
+                    "max_drop_percent": {"type": ["number", "string"], "description": "Voltage drop in % of the rail"},
+                    "max_current_density_a_per_mm2": {"type": ["number", "string"]},
+                    "max_hole_current_a": {"type": ["number", "string"], "description": "Current of one via or plated hole"}}), &[]),
+                "copper": obj(json!({
+                    "temperature_c": {"type": ["number", "null"], "minimum": -100, "maximum": 300},
+                    "plating_um": {"type": ["number", "null"], "exclusiveMinimum": 0, "maximum": 1000,
+                        "description": "Copper on the hole walls, µm"}}), &[]),
+                "detail": {"type": "string", "enum": ["coarse", "normal", "fine"]}}), &[]),
+            output: power_output(json!({"changed": {"type": "boolean"}, "undo": {"type": ["string", "null"]}})),
+            read_only: false,
+            edits: true,
         },
         ToolDef {
             name: "validate",
@@ -682,11 +815,16 @@ pub fn all() -> Vec<ToolDef> {
             description: "Place › Drawing Tools › Line: a drawn line through the given vertices (mil), at least two, \
                 any angle – a picture for the reader (a border, an arrow, a divider). It is NOT a wire: it connects \
                 nothing and the compiler ignores it (a connection is place_wire). line_width: smallest, small, \
-                medium or large (default: the Line tool's own, small unless the user changed it). get_sheet lists \
+                medium or large (default: the Line tool's own, small unless the user changed it). start_shape and \
+                end_shape put an arrow, a tail, a circle or a square on the first and the last vertex, shape_size \
+                (default smallest) is the size of both; they also grow with line_width. get_sheet lists \
                 it as kind Polyline. One undo step (Place Line).",
             input: obj(json!({"document": {"type": "string", "description": DOC},
                 "points": {"type": "array", "minItems": 2, "maxItems": 500, "items": point("Vertex, mil")},
-                "line_width": {"type": "string", "enum": ["smallest", "small", "medium", "large"]}}), &["document", "points"]),
+                "line_width": {"type": "string", "enum": ["smallest", "small", "medium", "large"]},
+                "start_shape": {"type": "string", "enum": ["none", "arrow", "solid_arrow", "tail", "solid_tail", "circle", "square"]},
+                "end_shape": {"type": "string", "enum": ["none", "arrow", "solid_arrow", "tail", "solid_tail", "circle", "square"]},
+                "shape_size": {"type": "string", "enum": ["smallest", "small", "medium", "large"]}}), &["document", "points"]),
             output: out(json!({"document": {"type": "string"}, "id": {"type": "integer"}, "object": {"type": "object"},
                 "undo": {"type": "string"}})),
             read_only: false,
@@ -927,13 +1065,19 @@ pub fn all() -> Vec<ToolDef> {
             title: "Move objects",
             description: "Move objects of a sheet (dx, dy in mil) or of a board (dx, dy in mm) by an offset, like \
                 dragging the selection: x right, y up. A part moves with its pins and texts; wires do not follow – \
-                move or redraw them too. Locked board objects are refused. One undo step (\"Move\").",
+                move or redraw them too. Locked board objects are refused. A pad of a component moves only with the \
+                component; without it the pad is listed in not_moved. A moved polygon pour is poured again, and \
+                so are the pours around its old and new place (`repoured`; with automatic repour switched off the \
+                moved pours wait in `modified_pours` for repour). One undo step (\"Move\").",
             input: obj(json!({"document": {"type": "string", "description": DOC},
                 "ids": {"type": "array", "minItems": 1, "maxItems": 1000, "items": {"type": "integer", "minimum": 0}},
                 "dx": {"type": "number", "minimum": -1000000, "maximum": 1000000},
                 "dy": {"type": "number", "minimum": -1000000, "maximum": 1000000}}), &["document", "ids", "dx", "dy"]),
             output: out(json!({"document": {"type": "string"}, "moved": {"type": "array", "items": {"type": "integer"}},
-                "units": {"type": "string"}, "undo": {"type": "string"}})),
+                "not_moved": {"type": "array", "items": {"type": "integer"}},
+                "units": {"type": "string"}, "undo": {"type": "string"},
+                "repoured": {"type": "array", "items": {"type": "object"}},
+                "modified_pours": {"type": "array", "items": {"type": "integer"}}})),
             read_only: false,
             edits: true,
         },
@@ -1235,7 +1379,7 @@ pub fn all() -> Vec<ToolDef> {
                 "designator": {"type": "string", "maxLength": 255},
                 "to": point("New position of the reference point, mm"),
                 "rotate_by": {"type": "number", "minimum": -360, "maximum": 360},
-                "flip": {"type": "boolean"}}), &["designator"]),
+                "flip": {"type": "boolean", "description": "To the other board side: mirrored about the middle of its outline, with `to` about its reference point"}}), &["designator"]),
             output: out(json!({"document": {"type": "string"}, "designator": {"type": "string"}, "id": {"type": "integer"},
                 "rotation": {"type": "number"}, "side": {"type": "string"},
                 "undo": {"type": "array", "items": {"type": "string"}}})),
@@ -2116,7 +2260,8 @@ pub fn all() -> Vec<ToolDef> {
                 undo history starts again. In a KiCad \
                 project a document holding an edit its file format cannot take yet is refused with the reason and \
                 its file stays as it is (get_status lists cannot_save per document). The first save of a project \
-                linked to a Workspace answers warning (the same sentence the window shows); it still saves.",
+                linked to a Workspace answers warning (the same sentence the window shows); it still saves. The setup_document \
+                of power_get_setup is saved here too.",
             input: obj(json!({"document": {"type": "string", "description": DOC},
                 "file_name": {"type": "string", "maxLength": 200, "description": "First save of a new document: its file name (no folder)"}}), &[]),
             output: out(json!({"saved": {"type": "array", "items": {"type": "string"}},
@@ -2129,7 +2274,8 @@ pub fn all() -> Vec<ToolDef> {
             name: "undo",
             title: "Undo",
             description: "Edit › Undo on a document: takes back its last change (yours or the user's). Returns the \
-                label of the step undone and what the next undo would take back.",
+                label of the step undone and what the next undo would take back. The setup of the power analysis has \
+                steps of its own: give its setup_document.",
             input: obj(json!({"document": {"type": "string", "description": DOC}}), &["document"]),
             output: out(json!({"document": {"type": "string"}, "undone": {"type": "string"},
                 "next_undo": {"type": ["string", "null"]}, "next_redo": {"type": ["string", "null"]}})),
@@ -2139,7 +2285,7 @@ pub fn all() -> Vec<ToolDef> {
         ToolDef {
             name: "redo",
             title: "Redo",
-            description: "Edit › Redo on a document: repeats the change the last undo took back.",
+            description: "Edit › Redo on a document (or a setup_document): repeats the change the last undo took back.",
             input: obj(json!({"document": {"type": "string", "description": DOC}}), &["document"]),
             output: out(json!({"document": {"type": "string"}, "redone": {"type": "string"},
                 "next_undo": {"type": ["string", "null"]}, "next_redo": {"type": ["string", "null"]}})),

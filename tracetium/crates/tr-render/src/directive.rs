@@ -1,5 +1,5 @@
-//! The look of a directive – a Parameter Set (record 43) and the differential-pair directive (QUEUE Q-228, owner
-//! click-through 2026-11-21: sheet objects must look like the reference).
+//! The look of a directive – a Parameter Set (record 43) and the differential-pair directive (sheet objects must
+//! look like the reference).
 //!
 //! Measured in the reference (scratch sheet with sets of both Styles at Orientation 0..3, long names, a set with a
 //! visible parameter and two differential-pair directives; read from its vector export, the captures agree). Location

@@ -6,6 +6,7 @@
 
 mod assembly;
 mod auto_junctions;
+mod auto_texts;
 mod board_clip;
 mod drag_hotspot_snap;
 mod drag_kinds;
@@ -16,6 +17,7 @@ mod flip_custom_pads;
 mod hotspot_snap;
 mod junctions_move_undo;
 mod keep_connections;
+mod library_update;
 mod ortho;
 mod resize;
 mod rotate_any;

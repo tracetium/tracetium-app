@@ -113,6 +113,32 @@ fn a_track_that_leaves_the_range_stops_only_the_pours_it_touches() {
 }
 
 #[test]
+fn the_copper_of_a_pour_that_is_left_is_an_obstacle_whatever_the_order() {
+    for kept_first in [true, false] {
+        let mut a = app(&format!("order-{kept_first}"), |b| {
+            b.outline(square(-5.0, 60.0));
+            let (kept, other) = (pour(b, "KEPT", 0.0), pour(b, "OTHER", 5.0));
+            let sig = b.net("OTHER_NET");
+            b.polygon_mut(other).unwrap().net = Some(sig);
+            b.polygon_mut(kept).unwrap().fill = Some(vec![Shape::new(square(0.0, 10.0))]);
+            b.polygon_mut(kept).unwrap().settings.priority = u32::from(!kept_first);
+            b.polygon_mut(other).unwrap().settings.priority = u32::from(kept_first);
+            // beside the kept pour, too far from the other one
+            track(b, (-0.5, 5.0), (-0.5, -3000.0));
+        });
+        a.repour_all(DOC);
+        let line = a.messages.last().unwrap();
+        assert!(
+            line.contains("KEPT (a track") && !line.contains("OTHER ("),
+            "{line}"
+        );
+        let fill = fill_of(&a, "OTHER").unwrap();
+        let left = fill.iter().map(|s| s.outer.bbox().min.x).min().unwrap();
+        assert!(left > mm(10.0), "kept first {kept_first}: {left}");
+    }
+}
+
+#[test]
 fn an_edit_that_moves_the_board_shape_away_says_so_once() {
     let mut h = show(app("shape", |b| {
         pour(b, "NEAR", 0.0);
@@ -201,6 +227,18 @@ fn commands_on_a_board_with_planes_and_a_far_shape_do_not_crash() {
     a.repour_modified(DOC);
     let line = a.messages.last().unwrap();
     assert!(line.contains("NEAR (the board shape reaches"), "{line}");
+    use tr_ui::via_stitching::plan;
+    let o = plan::Options {
+        net: board(&a).nets().iter().next().unwrap().id,
+        layers: [0, 3].into(),
+        pitch: mm(2.0),
+        offset_rows: false,
+        diameter: mm(0.6),
+        hole: mm(0.3),
+        inside: None,
+    };
+    let why = plan::plan(board(&a), &o, &false.into()).unwrap_err();
+    assert!(why.contains("plane layers is not computed"), "{why}");
     a.design_rule_check(DOC);
     use tr_ui::OutputKind as K;
     for kind in [K::Gerber, K::Odb, K::Ipc2581, K::Dxf, K::DocPdf, K::Step] {

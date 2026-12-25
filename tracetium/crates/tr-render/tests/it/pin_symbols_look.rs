@@ -1,4 +1,4 @@
-//! QUEUE Q-228: a pin carries the direction symbol of its electrical type as measured in the reference
+//! A pin carries the direction symbol of its electrical type as measured in the reference
 //! (`tr_render::pinsym`): Input = one triangle pointing into the body, Output = one pointing away, I/O = both, every
 //! other type the plain line; on screen and in the vector output. Synthetic objects only: one part, body edge at
 //! x 2000 mil, pins to the left (Orientation 2) 200 mil apart, length 300 mil, one per type 0..7.

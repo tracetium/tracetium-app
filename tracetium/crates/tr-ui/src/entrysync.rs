@@ -40,7 +40,7 @@ pub const IO_TYPES: [&str; 5] = [
 ];
 
 impl Key {
-    fn of(o: &SchObject) -> Key {
+    pub(crate) fn of(o: &SchObject) -> Key {
         let io_type = match o.props.get("KiCadShape") {
             Some("output") => 1,
             Some("input") => 2,
@@ -50,7 +50,9 @@ impl Key {
             None => o.props.get_i64("IOType").unwrap_or(0).clamp(0, 3) as u8,
         };
         Key {
-            name: repeated_name(&o.name).unwrap_or(&o.name).to_string(),
+            name: tr_conn::repeated_entry(&o.name)
+                .unwrap_or(&o.name)
+                .to_string(),
             io_type,
             harness: o.props.get("HarnessType").unwrap_or_default().to_string(),
         }
@@ -64,13 +66,6 @@ impl Key {
     fn matches(&self, other: &Key, kicad: bool) -> bool {
         self.name == other.name && (kicad || self == other)
     }
-}
-
-/// `NAME` of a sheet entry `Repeat(NAME)` (one net per channel of a repeated sheet symbol).
-fn repeated_name(name: &str) -> Option<&str> {
-    let head = name.get(..7)?;
-    let inner = name[7..].strip_suffix(')')?.trim();
-    (head.eq_ignore_ascii_case("repeat(") && !inner.is_empty()).then_some(inner)
 }
 
 /// One line of a list: the objects with the same key (a sheet may hold the same port twice).
@@ -245,7 +240,7 @@ impl Command {
 /// `o` with the name and types of `key`.
 fn renamed(o: &SchObject, key: &Key, kicad: bool) -> SchObject {
     let mut n = o.clone();
-    let name = match repeated_name(&o.name) {
+    let name = match tr_conn::repeated_entry(&o.name) {
         Some(_) if o.kind == SchKind::SheetEntry => format!("Repeat({})", key.name),
         _ => key.name.clone(),
     };

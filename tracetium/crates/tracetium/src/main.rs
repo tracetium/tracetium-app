@@ -423,13 +423,33 @@ fn native_assembly_dialog(
 
 /// Tools › Annotation › Back Annotate Schematics › Browse… (QUEUE Q-106): the platform's own open dialog with RefEDA's
 /// filters (`tr_ui::backannot::FILTERS`), starting in the project folder. Same hosts as [`native_open_dialog`].
-#[cfg(any(windows, target_os = "macos"))]
 fn native_was_dialog(
     start: Option<&std::path::Path>,
 ) -> Result<Option<std::path::PathBuf>, String> {
-    let mut d = rfd::FileDialog::new().set_title(tr_ui::backannot::TITLE);
-    for (name, exts) in tr_ui::backannot::FILTERS {
-        d = d.add_filter(name, exts);
+    native_filter_dialog(tr_ui::backannot::TITLE, &tr_ui::backannot::FILTERS, start)
+}
+
+/// Place › Image… › Browse… (Q-504): pictures, starting in the project folder.
+fn native_image_dialog(
+    start: Option<&std::path::Path>,
+) -> Result<Option<std::path::PathBuf>, String> {
+    native_filter_dialog(
+        tr_ui::place_image::NAME,
+        &tr_ui::place_image::FILTERS,
+        start,
+    )
+}
+
+/// The platform's file dialog with these file kinds (description, extensions).
+#[cfg(any(windows, target_os = "macos"))]
+fn native_filter_dialog(
+    title: &str,
+    filters: &[(&str, &[&str])],
+    start: Option<&std::path::Path>,
+) -> Result<Option<std::path::PathBuf>, String> {
+    let mut d = rfd::FileDialog::new().set_title(title);
+    for (name, exts) in filters {
+        d = d.add_filter(*name, exts);
     }
     if let Some(s) = start {
         d = d.set_directory(s);
@@ -438,10 +458,12 @@ fn native_was_dialog(
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
-fn native_was_dialog(
+fn native_filter_dialog(
+    title: &str,
+    filters: &[(&str, &[&str])],
     start: Option<&std::path::Path>,
 ) -> Result<Option<std::path::PathBuf>, String> {
-    let pats: Vec<Vec<String>> = tr_ui::backannot::FILTERS
+    let pats: Vec<Vec<String>> = filters
         .iter()
         .map(|(_, exts)| exts.iter().map(|e| format!("*.{e}")).collect())
         .collect();
@@ -453,12 +475,12 @@ fn native_was_dialog(
                 .collect()
         })
         .collect();
-    let filters: Vec<(&str, &[&str])> = tr_ui::backannot::FILTERS
+    let filters: Vec<(&str, &[&str])> = filters
         .iter()
         .zip(&pats)
         .map(|((n, _), p)| (*n, p.as_slice()))
         .collect();
-    portal::open_file(tr_ui::backannot::TITLE, &filters, start)
+    portal::open_file(title, &filters, start)
 }
 
 /// A ui-script never opens a system dialog (it would wait for a person): Add Board Project › Browse… goes off with
@@ -887,6 +909,12 @@ fn main() -> eframe::Result {
     {
         app.autosave.suspended = true;
     }
+    // the welcome tour shows itself at the first start of a person's own window: not over a project or link given on the
+    // command line, not in the window of an assistant or a test (the ui-script `tour` checks exactly this)
+    let own_window = !mcp && !test_window && project_arg.is_none() && link_arg.is_none();
+    if own_window || driver.as_ref().is_some_and(|d| d.name.starts_with("tour")) {
+        app.first_start_tour();
+    }
     app.file_picker = Some(native_open_dialog);
     let folder_picker: tr_ui::FilePicker = if driver.is_some() {
         no_folder_dialog_in_scripts
@@ -912,6 +940,12 @@ fn main() -> eframe::Result {
         native_was_dialog
     };
     app.was_picker = Some(was_picker);
+    let image_picker: tr_ui::FilePicker = if driver.is_some() {
+        no_file_dialog_in_scripts
+    } else {
+        native_image_dialog
+    };
+    app.image_picker = Some(image_picker);
     let save_picker: tr_ui::SavePicker = if driver.is_some() {
         no_save_dialog_in_scripts
     } else {

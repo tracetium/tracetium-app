@@ -806,7 +806,7 @@ impl crate::TracetiumApp {
     }
 
     /// Show a part on its sheet, selected.
-    fn show_part(&mut self, doc: String, part: SchId) {
+    pub(crate) fn show_part(&mut self, doc: String, part: SchId) {
         let sheet = self.project.as_mut().and_then(|p| p.editor(&doc));
         let bbox: Option<Rect> = sheet.map(|e| tr_render::pick::object_box(&e.sheet, part));
         if let Some(bbox) = bbox {

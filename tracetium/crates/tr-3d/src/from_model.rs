@@ -5,7 +5,7 @@
 //! Conventions taken from tr-model (README): coordinates in 10 pm units, Y up,
 //! angles CCW in degrees as seen from the top, bottom-side part = T · Rz(θ) · MirrorY (tr-model 0.13.1; was
 //! documented as mirror X).
-//! Assumptions not (yet) fixed by the model are listed in MODEL_REQUESTS.md:
+//! Assumptions not (yet) fixed by the model:
 //! a slot's `length` is end-to-end; slot `rotation` and the hole `offset` are
 //! relative to the pad (offset rotated by the pad rotation, slot rotation added
 //! to it); a bottom component's `rotation` is measured as seen from the top
@@ -50,7 +50,7 @@ impl Default for ModelExportOptions {
 }
 
 /// Where a component's 3D model comes from (the model has no 3D-model
-/// reference yet, see MODEL_REQUESTS.md item 5 – the caller resolves it).
+/// reference yet – the caller resolves it).
 #[derive(Clone, Debug)]
 pub struct ModelRef {
     /// Key into the STEP model map.
@@ -645,7 +645,7 @@ pub fn body_placements(
 /// A 3D body's placement with the board side the body is mounted on.
 pub type PlacedBody = (tr_model::Side, Placement);
 
-/// [`body_placements`] with the side of every body (QUEUE Q-249), for a view that treats the two sides differently.
+/// [`body_placements`] with the side of every body, for a view that treats the two sides differently.
 pub fn placed_bodies(
     b: &Board,
     thickness: f64,
@@ -802,7 +802,7 @@ pub fn bodies_scene_layers_to<W: std::io::Write>(
     ))
 }
 
-/// Scene-level vetting summary of a board's 3D bodies (run 13): every model
+/// Scene-level vetting summary of a board's 3D bodies: every model
 /// once, with its tag and designators ([`crate::vet::model_list`]). Generated
 /// extruded bodies are always clean; `tag_of` answers for STEP models (e.g.
 /// `GlbMeta::vet` of their cache entries).
@@ -823,7 +823,7 @@ pub fn bodies_model_list(
 
 /// [`bodies_model_list`] from the cache metadata of each STEP model
 /// (`GlbMeta`: vetting tag and whether the native mesh needs the fallback
-/// mesher – run 14). Generated extruded bodies are clean and complete.
+/// mesher). Generated extruded bodies are clean and complete.
 pub fn bodies_model_list_meta(
     b: &Board,
     meta_of: &dyn Fn(&str) -> Option<crate::glb::GlbMeta>,
