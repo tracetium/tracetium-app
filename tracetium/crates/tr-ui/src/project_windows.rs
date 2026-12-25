@@ -478,6 +478,7 @@ mod tests {
         "show_mcp_guide",
         "guides",
         "tour",
+        "step_live",
         // ---- the clipboards and the library browser: made to carry objects from one project to another
         "clipboard",
         "board_clipboard",

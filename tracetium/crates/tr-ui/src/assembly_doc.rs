@@ -108,6 +108,18 @@ pub fn board_file(project_file: &Path, board: &str) -> PathBuf {
     board.split(['\\', '/']).fold(dir, |p, s| p.join(s))
 }
 
+/// The board project stored as `stored` in an assembly of the folder `dir`.
+pub(crate) fn stored_path(dir: &Path, stored: &str) -> PathBuf {
+    stored.split('/').fold(dir.to_path_buf(), |p, s| p.join(s))
+}
+
+/// Board entries in designator order (digit runs as numbers: MB2 before MB10).
+pub(crate) fn board_rows(asm: &Assembly) -> Vec<OurId> {
+    let mut v: Vec<_> = asm.boards().map(|b| (&b.designator, b.id())).collect();
+    v.sort_by(|a, b| tr_model::assembly::pin_order(a.0, b.0));
+    v.into_iter().map(|(_, id)| id).collect()
+}
+
 /// Reads the board document `board` (as the project lists it) of the board project `project_file` – only reads.
 pub fn read_board(project_file: &Path, board: &str) -> Result<BoardRead, String> {
     let path = board_file(project_file, board);
@@ -217,6 +229,8 @@ pub struct AssemblyDoc {
     pub view3d: crate::assembly_3d::Assembly3d,
     /// The running Export STEP of this assembly.
     pub export_job: Option<crate::assembly_job::ExportJob>,
+    /// What the box Update on Save shows; the choice itself is the app's ([`crate::step_live`]).
+    pub(crate) step_live: bool,
     /// The selected row still has to be scrolled into view (a Messages row took the user to it).
     reveal: bool,
     status: BTreeMap<OurId, BoardStatus>,
@@ -400,6 +414,7 @@ impl AssemblyDoc {
             canvas: Default::default(),
             view3d: Default::default(),
             export_job: None,
+            step_live: false,
             reveal: false,
             status: BTreeMap::new(),
             read: BTreeMap::new(),
@@ -454,15 +469,9 @@ impl AssemblyDoc {
         self.ed.redo_label()
     }
 
-    /// Board entries in designator order (digit runs as numbers: MB2 before MB10).
+    /// Board entries in designator order.
     pub fn rows(&self) -> Vec<OurId> {
-        let mut v: Vec<(String, OurId)> = self
-            .assembly()
-            .boards()
-            .map(|b| (b.designator.clone(), b.id()))
-            .collect();
-        v.sort_by(|a, b| tr_model::assembly::pin_order(&a.0, &b.0));
-        v.into_iter().map(|(_, id)| id).collect()
+        board_rows(self.assembly())
     }
 
     /// The board entry with designator `d`.
@@ -480,7 +489,7 @@ impl AssemblyDoc {
     /// Where the board project stored as `stored` (relative to the assembly folder, `/` between parts) is on disk:
     /// the assembly folder joined with every part as written (the Status columns read this file).
     pub fn project_path(&self, stored: &str) -> PathBuf {
-        stored.split('/').fold(self.dir(), |p, s| p.join(s))
+        stored_path(&self.dir(), stored)
     }
 
     /// The hover text of a board's Project cell (QUEUE Q-298): the full path of the board project (lexically
@@ -1438,6 +1447,8 @@ pub enum MenuCmd {
     ExportStep,
     /// Assembly › Assembly BOM
     ExportBom,
+    /// The box beside it: the file is written again after a save ([`crate::step_live`]).
+    StepLive(bool),
     /// Assembly › Board Placement… / right-click a block › Placement…: the Properties panel comes to the front
     /// with the Placement section of the selected board entry (Q-215 ph5 b).
     Placement,
@@ -1502,6 +1513,17 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut AssemblyDoc, keys: bool) -> Vec<DocReply>
                 .clicked()
             {
                 out.push(DocReply::Menu(menu));
+            }
+            // beside the STEP export it belongs to
+            let live = export == AsmCmd::ExportStep && doc.export_job.is_none();
+            if live
+                && ui
+                    .add_enabled(export.enabled(doc), egui::Checkbox::new(&mut doc.step_live, "Update on Save"))
+                    .on_hover_text(crate::step_live::HINT)
+                    .on_disabled_hover_text(export.needs())
+                    .changed()
+            {
+                out.push(DocReply::Menu(MenuCmd::StepLive(doc.step_live)));
             }
         }
         if let Some(job) = &doc.export_job {

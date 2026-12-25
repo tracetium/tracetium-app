@@ -1051,6 +1051,11 @@ impl crate::TracetiumApp {
             MenuCmd::ExportBom => {
                 self.assembly_export_bom(key);
             }
+            MenuCmd::StepLive(on) => {
+                if let Some(path) = self.assembly_docs.get(key).map(|d| d.path.clone()) {
+                    self.set_step_live(&path, on);
+                }
+            }
             MenuCmd::Placement => self.assembly_show_placement(key),
             MenuCmd::PutOn => self.assembly_put_on(key),
             MenuCmd::OpenBoard(id) => self.assembly_open_board(key, id),

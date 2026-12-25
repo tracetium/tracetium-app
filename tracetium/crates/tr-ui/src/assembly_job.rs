@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, Mutex};
 
+use crate::assembly_step::StepDone;
 use crate::toast::{Toast, ToastAction, ToastKind};
 
 /// The end of a message about an export the user stopped.
@@ -18,6 +19,8 @@ pub struct Done {
     /// Lines for the Messages panel, the result first.
     pub messages: Vec<String>,
     pub toast: Toast,
+    /// The STEP export, for [`crate::step_live`].
+    pub(crate) step: Option<StepDone>,
 }
 
 /// A running export of one assembly tab. Dropped with its tab, it stops.
@@ -27,12 +30,15 @@ pub struct ExportJob {
     cancel: Arc<AtomicBool>,
     /// What the worker does now (`reading MB2`).
     progress: Arc<Mutex<String>>,
+    /// Started by a save ([`crate::step_live`]).
+    live: bool,
 }
 
 impl ExportJob {
     /// Starts `work` on a worker thread. It gets the flag that Cancel sets, and a function that shows its progress.
     pub(crate) fn start(
         what: &'static str,
+        live: bool,
         work: impl FnOnce(&Arc<AtomicBool>, &dyn Fn(String)) -> Done + Send + 'static,
     ) -> ExportJob {
         let (tx, rx) = std::sync::mpsc::channel();
@@ -52,6 +58,7 @@ impl ExportJob {
             rx,
             cancel,
             progress,
+            live,
         }
     }
 
@@ -80,6 +87,7 @@ impl ExportJob {
                     ToastKind::Error,
                 )
                 .with_action("Show", ToastAction::ShowMessages),
+                step: None,
             }),
         }
     }
@@ -99,13 +107,24 @@ impl crate::TracetiumApp {
             let Some(job) = &d.export_job else { continue };
             match job.poll() {
                 Some(r) => {
+                    done.push((d.path.clone(), r, job.live));
                     d.export_job = None;
-                    done.push(r);
                 }
                 None => ctx.request_repaint_after(std::time::Duration::from_millis(100)),
             }
         }
-        for r in done {
+        for (path, r, live) in done {
+            if live {
+                let step = r.step.unwrap_or_else(|| StepDone {
+                    messages: r.messages,
+                    ..Default::default()
+                });
+                self.live_step_done(&path, "Assembly", step);
+                continue;
+            }
+            if let Some(step) = &r.step {
+                self.step_live.new_notes(&path, &step.messages);
+            }
             self.toast = Some(r.toast);
             self.messages.extend(r.messages);
         }

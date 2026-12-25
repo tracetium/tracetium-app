@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "revision": 2,
+  "revision": 3,
   "groups": [
     {
       "title": "First steps",
@@ -166,6 +166,15 @@
             {"text": "Click the tab of an open assembly. The keys are the ones of a board."},
             {"text": "The boards as blocks, their connections as lines:", "menu": ["View", "Block View  2"]},
             {"text": "The boards placed in space:", "menu": ["View", "3D  3"]}
+          ]
+        },
+        {
+          "title": "Keep a mechanical CAD up to date",
+          "needs": "assembly",
+          "steps": [
+            {"text": "Write the STEP file of the assembly. A single board has STEP 3D… in the same menu.", "menu": ["File", "Export", "Assembly STEP"]},
+            {"text": "Switch this on: every save of the assembly or of one of its boards writes the file again.", "menu": ["File", "Export", "Update STEP on Save"]},
+            {"text": "In the mechanical CAD insert the file with a link and draw the mechanics around it. In SolidCraft that is Insert › Insert STEP; Insert › Update Links brings a change in, and what you drew stays."}
           ]
         },
         {

@@ -3977,6 +3977,18 @@ mb3d_ok = (_m3_file and _m3_shot and _m3_step and _m3_bom and _m3_read_only and 
 print("Q-215 mb3d", mb3d_ok, um3.get("steps_done"), "/", um3.get("steps_total"), "placements", [[b[0], b[3], b[4], b[5]] for b in _m3_boards], "file", _m3_file, "screenshot", _m3_shot, len(_m3_png), "STEP", _m3_step, "BOM", _m3_bom, "boards unchanged", _m3_read_only, file=sys.stderr)
 sheets_ok = sheets_ok and mb3d_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and mb3d_ok")
+# QUEUE Q-237: mbstep – with Update on Save the STEP file of an assembly is written by File › Save alone (asserted by the
+# script). Here: Stack.step names both boards and has MB2 20 mm up; the choice is kept in the config folder
+umst = json.load(open(os.path.join(sys.argv[6], "ui_script_mbstep.json")))
+_mst_path = os.path.join(sys.argv[6], "sample_mbstep", "Stack", "Project Outputs for Stack", "STEP", "Stack.step")
+_mst_text = open(_mst_path, "rb").read().decode("utf-8", "replace") if os.path.exists(_mst_path) else ""
+_mst_file = _mst_text.startswith("ISO-10303-21;") and all("'%s'" % n in _mst_text for n in ("MB1", "MB2")) and "(0.,0.,20.)" in _mst_text
+_mst_cfg = os.path.join(sys.argv[6], "mbstep_cfg", "step_live.txt")
+_mst_kept = os.path.exists(_mst_cfg) and "Stack.TrMbd" in open(_mst_cfg, "rb").read().decode("utf-8", "replace")
+mbstep_ok = (_mst_file and _mst_kept and umst.get("ok") is True and umst.get("steps_done") == umst.get("steps_total"))
+print("Q-237 mbstep", mbstep_ok, umst.get("steps_done"), "/", umst.get("steps_total"), "file", _mst_file, len(_mst_text), "kept", _mst_kept, file=sys.stderr)
+sheets_ok = sheets_ok and mbstep_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and mbstep_ok")
 # QUEUE Q-237: mbcollide – two boards of an assembly at the same place are named as a collision under the 3D view, 20 mm
 # up there is none, with Stop at Collisions MB2 stops in front of MB1 (all asserted by the script). Here:
 # Stack/Stack.TrMbd read – MB1 at the origin, MB2 at [0, 0, 1.51 mm] (10 pm units), neither turned; the screenshot is a

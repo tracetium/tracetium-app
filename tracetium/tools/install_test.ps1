@@ -5206,6 +5206,17 @@ $m3Bom = ($m3BomText.TrimEnd() -ceq $m3BomWant) -and (Test-Path ($m3BomPath -rep
 $mb3dOk = $m3File -and $m3Shot -and $m3Step -and $m3Bom -and $m3ReadOnly -and ($um3.ok -eq $true) -and ($um3.steps_done -eq $um3.steps_total)
 Write-Host "Q-215 mb3d $mb3dOk $($um3.steps_done) / $($um3.steps_total) placements [$m3BoardsText] file $m3File screenshot $m3Shot $($m3Png.Length) STEP $m3Step BOM $m3Bom boards unchanged $m3ReadOnly"
 $sheetsOk = $sheetsOk -and $mb3dOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $mb3dOk'
+# QUEUE Q-237: mbstep - with Update on Save the STEP file of an assembly is written by File > Save alone (asserted by
+# the script). Here: Stack.step names both boards and has MB2 20 mm up; the choice is kept in the config folder
+$umst = Read-Json (Join-Path $Out "ui_script_mbstep.json")
+$mstPath = Join-Path (Join-Path (Join-Path (Join-Path (Join-Path $Out "sample_mbstep") "Stack") "Project Outputs for Stack") "STEP") "Stack.step"
+$mstText = ""; if (Test-Path $mstPath) { $mstText = [System.Text.Encoding]::UTF8.GetString([System.IO.File]::ReadAllBytes($mstPath)) }
+$mstFile = $mstText.StartsWith('ISO-10303-21;') -and $mstText.Contains("'MB1'") -and $mstText.Contains("'MB2'") -and $mstText.Contains('(0.,0.,20.)')
+$mstCfg = Join-Path (Join-Path $Out "mbstep_cfg") "step_live.txt"
+$mstKept = $false; if (Test-Path $mstCfg) { $mstKept = [System.Text.Encoding]::UTF8.GetString([System.IO.File]::ReadAllBytes($mstCfg)).Contains('Stack.TrMbd') }
+$mbstepOk = $mstFile -and $mstKept -and ($umst.ok -eq $true) -and ($umst.steps_done -eq $umst.steps_total)
+Write-Host "Q-237 mbstep $mbstepOk $($umst.steps_done) / $($umst.steps_total) file $mstFile $($mstText.Length) kept $mstKept"
+$sheetsOk = $sheetsOk -and $mbstepOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $mbstepOk'
 # QUEUE Q-237: mbcollide - two boards of an assembly at the same place are named as a collision under the 3D view,
 # 20 mm up there is none, with Stop at Collisions MB2 stops in front of MB1 (all asserted by the script). Here:
 # Stack/Stack.TrMbd read - MB1 at the origin, MB2 at [0, 0, 1.51 mm] (10 pm units), neither turned; the screenshot is a
